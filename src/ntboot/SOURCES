@@ -1,0 +1,19 @@
+# The NT 4.0 DDK build file of rdcuboot.sys, the boot piece of NT 3.1 to
+# 4.0's driver disk under rdc-winwdm (design record 0068, section 6),
+# built by scripts\build-ntboot.ps1 in a stage that also holds the
+# generated rdcuboot.rc, the images it carries and the key list.
+
+TARGETNAME=rdcuboot
+TARGETPATH=obj
+TARGETTYPE=DRIVER
+
+INCLUDES=$(BASEDIR)\src\input\inc
+
+SUBSYSTEM_VERSION=3.10
+
+# The host reads RCDATA after DriverEntry returns (design record 0101).
+LINKER_FLAGS=$(LINKER_FLAGS) -SECTION:.rsrc,!d
+
+SOURCES=rdcuboot.c \
+        rdcubtp.c \
+        rdcuboot.rc

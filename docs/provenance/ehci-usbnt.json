@@ -1,0 +1,14 @@
+{
+  "about": "The arrival of USBNT's Windows 2000 and XP URB layer, usbdi.c, in src/wdm/ehci as rdcuehci.sys's device layer (roadmap task 24.5; design record 0016, section 3; roadmap questions 167 and 240): the URBs, the port requests, the USBDI bus interface, a device's ids and names, which interfaces go to Windows, and the device PDO's Plug and Play and power answers, on rdc-usb-core's interim seam as rdcuehci.sys hosts it. USBNT's wdmmain.c, wdmbus.c and wdmtree.c do not arrive: the controller FDO and the worker are the first image's (rdcu_ehci_pnp.c), and the per-controller tree of question 168 is written new (rdcu_ehci_tree.c). What arrives differs from USBNT's text by the regions of ehci-permitted-differences.json, each with its reason; the rename map's rows are the src/nt arrival's and touch nothing in this file.",
+  "source_snapshot": "WINUSB 1.4 NT-line snapshot",
+  "dest": "src/wdm/ehci",
+  "manifest": "src/wdm/ehci/ARRIVAL.tsv",
+  "permitted": "ehci-permitted-differences.json",
+  "design_record": "roadmap task 24.5; docs/design/0016-rdcuehci-device-layer.md (proposed), section 3",
+  "path_rules": [],
+  "files": [
+    {
+      "source": "src/usbdi.c"
+    }
+  ]
+}

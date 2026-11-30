@@ -1,0 +1,15 @@
+{
+ "source": "results/wininst-ehcibox-me-ich9/screens/watch.ppm",
+ "size": [
+  640,
+  480
+ ],
+ "titlebar": [
+  195,
+  147,
+  503
+ ],
+ "face_share": 0.9285185185185185,
+ "white_field": false,
+ "dialog": "box"
+}

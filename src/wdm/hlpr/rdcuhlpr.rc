@@ -1,0 +1,47 @@
+/*
+ * rdcuhlpr.rc - the file version resource of rdcuhlpr.sys, the x86 helper
+ * (src/wdm/hlpr/README.md). Arrived from xHCI98 3.6.0.0
+ * (https://github.com/yeokm1/xhci98), src/hlpr/xhcihlpr.rc, with the
+ * names and strings of design record 0001, section 6. The version is the
+ * package's, from rdcu_version.h, so the helper and the HCD of one package
+ * cannot disagree and rdcuxhci.inf's DriverVer is checked against the same
+ * header.
+ */
+
+#include <windows.h>
+#include "rdcu_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#if DBG
+FILEFLAGS       VS_FF_DEBUG
+#else
+FILEFLAGS       0
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DRV
+FILESUBTYPE     VFT2_DRV_SYSTEM
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "USB 3 helper for 32-bit Windows 2000 to 10 (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcuhlpr.sys\0"
+            /* xHCI98's own line, which the repository's LICENSE carries:
+             * "Copyright (c) 2026 Yeo Kheng Meng. GNU GPL v2 or later." */
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "rdcuhlpr.sys\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

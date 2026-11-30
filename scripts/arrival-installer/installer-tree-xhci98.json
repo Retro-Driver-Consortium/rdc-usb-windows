@@ -1,0 +1,811 @@
+{
+  "about": "The arrival of xHCI98's installer (xhciinst) and its USB Tree (xhcitr) in src/installer and src/tree, with the host suites that run on the arrived files alone, in tests/host. What comes and what is held back, and why, is in src/installer/README.md and src/tree/README.md. Comments arrive as they stand; a later step rewrites those that cite xHCI98's own work.",
+  "source_snapshot": "xHCI98 3.6.0.0",
+  "design_record": "src/installer/README.md and src/tree/README.md; roadmap Phases 11 and 12",
+  "not_applied": [
+    {
+      "kind": "file-name",
+      "old": "xhci98",
+      "reason": "scripts/arrival-wdm/renames-additions.json's row for the driver image's TARGETNAME in sources. In the text files of this arrival the bare word also names this package's own registry key (Software\\xhci98), its uninstall entry, its download archives and its install folder, none of which has a decided name; the service name is renamed in C strings by the exact row of renames-additions.json beside this file, and the driver's files by their own rows"
+    }
+  ],
+  "path_rules": [
+    {
+      "context": "c-include",
+      "old": "../src/xhci_silent.h",
+      "new": "../wdm/xhci_silent.h",
+      "note": "The silent install's pure half is src/wdm's (rdcu_silent.c), where the bus driver's arrival put it"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/xhci_msi.h",
+      "new": "../wdm/xhci_msi.h",
+      "note": "The operating system's own message-signalled interrupts and the x86 helper's channel are src/wdm's, which took them from rdc-usb-core's candidate (design record 0018, section 4)"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/xhci_hlpr.h",
+      "new": "../wdm/xhci_hlpr.h",
+      "note": "The operating system's own message-signalled interrupts and the x86 helper's channel are src/wdm's, which took them from rdc-usb-core's candidate (design record 0018, section 4)"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/xhci_msg4.h",
+      "new": "../wdm/xhci_msg4.h",
+      "note": "Interrupt mode 4's pure half is src/wdm's (rdcu_msg4.c), where the bus driver's arrival put it (design record 0009)"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_oscp.h",
+      "new": "../include/cm/cm_oscp.h",
+      "note": "The connection manager's match, tier B, src/wdm/cm's since rdc-usb-core's design record 0051, step 4 (in its candidate/xhci98/cm until then); the build stages it as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_ports.h",
+      "new": "../include/cm/cm_ports.h",
+      "note": "As cm_oscp.h: the connection manager's port names, src/wdm/cm's, which test_inst links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_nvlink.h",
+      "new": "../include/cm/rdcu_cm_nvlink.h",
+      "note": "The link-state channel's pure half, src/wdm/cm's since design record 0028; the runner stages it, with tier A's tbt_topo.h, as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/tbt_topo.h",
+      "new": "../include/cm/tbt_topo.h",
+      "note": "Tier A's topology header, rdc-usb-core's src/usb4; the runner stages it beside the link-state channel's pure half (design record 0028)"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_qryb.h",
+      "new": "../include/cm/cm_qryb.h",
+      "note": "The connection manager's query answer builders, src/wdm/cm's, which test_trrst, test_trlog, test_trpci and test_tracpi link; tests/run-host-tests.ps1 stages src/wdm/cm and the core's src/usb4 as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_qnetb.h",
+      "new": "../include/cm/cm_qnetb.h",
+      "note": "As cm_qryb.h: the networking answer's builder, which test_trnet links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_breq.h",
+      "new": "../include/cm/rdcu_cm_breq.h",
+      "note": "The pure halves of the connection manager that tier B's state-machine suites link (design record 0017, section 11.2; task 9.14), src/wdm/cm's; tests/run-host-tests.ps1 stages src/wdm/cm as include/cm: a hot-added bridge's requirement lists, which test_cm_breq links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_irq.h",
+      "new": "../include/cm/rdcu_cm_irq.h",
+      "note": "As cm_breq.h: the interrupt a child filter gives a hot-added function, which test_cm_irq and test_cm_breq link"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_call.h",
+      "new": "../include/cm/rdcu_cm_call.h",
+      "note": "As cm_breq.h: the 9x call workers' handoff word, which test_cm_call links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_eject.h",
+      "new": "../include/cm/rdcu_cm_eject.h",
+      "note": "As cm_breq.h: the 9x eject transaction's pure half, which test_cm_eject links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_iso.h",
+      "new": "../include/cm/rdcu_cm_iso.h",
+      "note": "As cm_breq.h: the isolation statement's decision, which test_cm_iso links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_marks.h",
+      "new": "../include/cm/rdcu_cm_marks.h",
+      "note": "As cm_breq.h: the marks answer's table, which test_cm_marks links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_noirq.h",
+      "new": "../include/cm/rdcu_cm_noirq.h",
+      "note": "As cm_breq.h: the start of a 98 SE or ME function with no interrupt, which test_cm_noirq links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_pwrr.h",
+      "new": "../include/cm/rdcu_cm_pwrr.h",
+      "note": "As cm_breq.h: the system SET_POWER's route, which test_cm_pwrr links"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/xhci_acpib.h",
+      "new": "../wdm/xhci_acpib.h",
+      "note": "The bus driver's firmware tables builder is src/wdm's (rdcu_acpi.c), which test_tracpi links; the host runner stages it in wdm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/pfw/",
+      "new": "../pfw/",
+      "note": "XHCIPFW's pure halves are src/vxd/pfw's (pfw_scan.*) and src/wdm/pfw's (pfw_ntdec.*) (design record 0017, section 3.5 and Q6); the runner stages them in one folder, as xHCI98's src/pfw held them"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/net/",
+      "new": "../wdm/net/",
+      "note": "USB4 networking's upcall queues of 98 SE and ME are src/wdm/net's (rdcu_net_upq.*, design record 0032, section 3.3); tests/run-host-tests.ps1 stages src/wdm/net as wdm/net"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_status.h",
+      "new": "../include/cm_status.h",
+      "note": "The status record's layout is rdc-usb-core's src/usb4/cm_status.h, under xHCI98's name, since that repository's design record 0064, section 7 (this repository's copy, src/include/rdcu_cm_status.h, left with that pair change); the builds stage it in include"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_snapb.h",
+      "new": "../include/cm/cm_snapb.h",
+      "note": "The snapshot image builder's header, src/wdm/cm's; the suites stage src/wdm/cm as include/cm (tests/run-host-tests.ps1)"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_tagid.h",
+      "new": "../include/cm/cm_tagid.h",
+      "note": "The 9x tunnel id's pure half, src/wdm/cm's, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_statb.h",
+      "new": "../include/cm/cm_statb.h",
+      "note": "The status record's builder header, rdc-usb-core's src/usb4 (record 0064, section 7), staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/cm_live.h",
+      "new": "../include/cm/cm_live.h",
+      "note": "The live-state header, rdc-usb-core's src/usb4, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/tbt_u4cm.h",
+      "new": "../include/cm/tbt_u4cm.h",
+      "note": "Tier A header, rdc-usb-core's src/usb4, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/tbt_icm.h",
+      "new": "../include/cm/tbt_icm.h",
+      "note": "Tier A header, rdc-usb-core's src/usb4, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/tbt_ring.h",
+      "new": "../include/cm/tbt_ring.h",
+      "note": "Tier A header, rdc-usb-core's src/usb4, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/tbt_chain.h",
+      "new": "../include/cm/tbt_chain.h",
+      "note": "Tier A header, rdc-usb-core's src/usb4, staged as include/cm"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/cm/",
+      "new": "../include/",
+      "note": "The connection manager's other four wire-format headers are in src/include here, as rdcu_cm_*.h (adopted for the work, open to the maintainers)"
+    },
+    {
+      "context": "c-include",
+      "old": "../xhcimark/",
+      "new": "../wdm/",
+      "note": "The mark service's pure half is in src/wdm here, with the drivers it serves (docs/arrival-plan.md, \"What is planned to come from xHCI98\")"
+    },
+    {
+      "context": "c-include",
+      "old": "../../src/",
+      "new": "../../include/",
+      "note": "xHCI98's src/ headers the programs share with the driver are in src/include here; the core's (xhci_psw.h, xhci_pirq.h) are staged beside them by the build"
+    },
+    {
+      "context": "c-include",
+      "old": "../src/",
+      "new": "../include/",
+      "note": "As above"
+    },
+    {
+      "context": "c-include",
+      "old": "../xhciinst/",
+      "new": "../installer/",
+      "note": "xHCI98's xhciinst is src/installer here"
+    },
+    {
+      "context": "c-include",
+      "old": "../xhcitr/",
+      "new": "../tree/",
+      "note": "xHCI98's xhcitr is src/tree here"
+    },
+    {
+      "context": "text",
+      "old": "../../src/",
+      "new": "../../include/",
+      "note": "The helper's makefile names the version header by xHCI98's path"
+    },
+    {
+      "context": "text",
+      "old": "\"../src/silent.reg\"",
+      "new": "\"../installer/silent.reg\"",
+      "note": "The Tree's resource of the silent install's list, which is src/installer's here (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "context": "text",
+      "old": "\"../xhcitr/",
+      "new": "\"../tree/",
+      "note": "The .rc files' path to the Tree's icon"
+    }
+  ],
+  "folders": [
+    {
+      "dest": "src/installer",
+      "manifest": "src/installer/ARRIVAL.tsv",
+      "record": "src/installer/README.md; roadmap Phase 11",
+      "files": [
+        {
+          "source": "xhciinst/INSTALL.BAT",
+          "dest": "INSTALL.BAT"
+        },
+        {
+          "source": "xhciinst/README.TXT",
+          "dest": "README.TXT"
+        },
+        {
+          "source": "xhciinst/inst_board.c",
+          "dest": "rdcu_inst_board.c"
+        },
+        {
+          "source": "xhciinst/inst_board.h",
+          "dest": "rdcu_inst_board.h"
+        },
+        {
+          "source": "xhciinst/inst_bootp.c",
+          "dest": "rdcu_inst_bootp.c"
+        },
+        {
+          "source": "xhciinst/inst_bootp.h",
+          "dest": "rdcu_inst_bootp.h"
+        },
+        {
+          "source": "xhciinst/inst_core.c",
+          "dest": "rdcu_inst_core.c"
+        },
+        {
+          "source": "xhciinst/inst_core.h",
+          "dest": "rdcu_inst_core.h"
+        },
+        {
+          "source": "xhciinst/inst_ej9x.c",
+          "dest": "rdcu_inst_ej9x.c"
+        },
+        {
+          "source": "xhciinst/inst_ej9x.h",
+          "dest": "rdcu_inst_ej9x.h"
+        },
+        {
+          "source": "xhciinst/inst_eng.c",
+          "dest": "rdcu_inst_eng.c"
+        },
+        {
+          "source": "xhciinst/inst_eng.h",
+          "dest": "rdcu_inst_eng.h"
+        },
+        {
+          "source": "xhciinst/inst_help.c",
+          "dest": "rdcu_inst_help.c"
+        },
+        {
+          "source": "xhciinst/inst_silent.c",
+          "dest": "rdcu_inst_silent.c"
+        },
+        {
+          "source": "xhciinst/inst_silent.h",
+          "dest": "rdcu_inst_silent.h"
+        },
+        {
+          "source": "xhciinst/setup.c",
+          "dest": "rdcu_setup.c"
+        },
+        {
+          "source": "xhciinst/setup.manifest",
+          "dest": "rdcu_setup.manifest"
+        },
+        {
+          "source": "xhciinst/setup.rc",
+          "dest": "rdcu_setup.rc"
+        },
+        {
+          "source": "xhciinst/wiz_lay.c",
+          "dest": "rdcu_wiz_lay.c"
+        },
+        {
+          "source": "xhciinst/wiz_lay.h",
+          "dest": "rdcu_wiz_lay.h"
+        },
+        {
+          "source": "xhciinst/xhciinst.c",
+          "dest": "rdcuinst.c"
+        },
+        {
+          "source": "xhciinst/xhciinst.manifest",
+          "dest": "rdcuinst.manifest"
+        },
+        {
+          "source": "xhciinst/xhciinst.rc",
+          "dest": "rdcuinst.rc"
+        },
+        {
+          "source": "xhciinst/xhciwiz.c",
+          "dest": "rdcuwiz.c"
+        },
+        {
+          "source": "xhciinst/xhciwiz.manifest",
+          "dest": "rdcuwiz.manifest"
+        },
+        {
+          "source": "xhciinst/xhciwiz.rc",
+          "dest": "rdcuwiz.rc"
+        },
+        {
+          "source": "xhciinst/xhciwiz_res.h",
+          "dest": "rdcuwiz_res.h"
+        },
+        {
+          "source": "xhciinst/di/di_core.c",
+          "dest": "di/rdcu_di_core.c"
+        },
+        {
+          "source": "xhciinst/di/di_core.h",
+          "dest": "di/rdcu_di_core.h"
+        },
+        {
+          "source": "xhciinst/di/di_sys.c",
+          "dest": "di/rdcu_di_sys.c"
+        },
+        {
+          "source": "xhciinst/di/di_sys.h",
+          "dest": "di/rdcu_di_sys.h"
+        },
+        {
+          "source": "xhciinst/di/xhcidi.c",
+          "dest": "di/rdcudi.c"
+        },
+        {
+          "source": "xhciinst/di/makefile",
+          "dest": "di/makefile"
+        },
+        {
+          "source": "src/silent.reg",
+          "dest": "rdcusil.reg"
+        },
+        {
+          "source": "src/silent-on.bat",
+          "dest": "rdcuson.bat"
+        },
+        {
+          "source": "src/silent-off.bat",
+          "dest": "rdcusoff.bat"
+        },
+        {
+          "source": "src/silent.vbs",
+          "dest": "rdcusil.vbs"
+        }
+      ]
+    },
+    {
+      "dest": "src/tree",
+      "manifest": "src/tree/ARRIVAL.tsv",
+      "record": "src/tree/README.md; roadmap Phase 12",
+      "files": [
+        {
+          "source": "xhcitr/README.TXT",
+          "dest": "README.TXT"
+        },
+        {
+          "source": "xhcitr/tr_acpi.c",
+          "dest": "rdcu_tr_acpi.c"
+        },
+        {
+          "source": "xhcitr/tr_acpi.h",
+          "dest": "rdcu_tr_acpi.h"
+        },
+        {
+          "source": "xhcitr/tr_cms.c",
+          "dest": "rdcu_tr_cms.c"
+        },
+        {
+          "source": "xhcitr/tr_cms.h",
+          "dest": "rdcu_tr_cms.h"
+        },
+        {
+          "source": "xhcitr/tr_cmsw.c",
+          "dest": "rdcu_tr_cmsw.c"
+        },
+        {
+          "source": "xhcitr/tr_cmsw.h",
+          "dest": "rdcu_tr_cmsw.h"
+        },
+        {
+          "source": "xhcitr/tr_core.c",
+          "dest": "rdcu_tr_core.c"
+        },
+        {
+          "source": "xhcitr/tr_core.h",
+          "dest": "rdcu_tr_core.h"
+        },
+        {
+          "source": "xhcitr/tr_ctx.c",
+          "dest": "rdcu_tr_ctx.c"
+        },
+        {
+          "source": "xhcitr/tr_ctx.h",
+          "dest": "rdcu_tr_ctx.h"
+        },
+        {
+          "source": "xhcitr/tr_diag.c",
+          "dest": "rdcu_tr_diag.c"
+        },
+        {
+          "source": "xhcitr/tr_diag.h",
+          "dest": "rdcu_tr_diag.h"
+        },
+        {
+          "source": "xhcitr/tr_hcctr.h",
+          "dest": "rdcu_tr_hcctr.h"
+        },
+        {
+          "source": "xhcitr/tr_log.c",
+          "dest": "rdcu_tr_log.c"
+        },
+        {
+          "source": "xhcitr/tr_log.h",
+          "dest": "rdcu_tr_log.h"
+        },
+        {
+          "source": "xhcitr/tr_net.c",
+          "dest": "rdcu_tr_net.c"
+        },
+        {
+          "source": "xhcitr/tr_net.h",
+          "dest": "rdcu_tr_net.h"
+        },
+        {
+          "source": "xhcitr/tr_netw.c",
+          "dest": "rdcu_tr_netw.c"
+        },
+        {
+          "source": "xhcitr/tr_pci.c",
+          "dest": "rdcu_tr_pci.c"
+        },
+        {
+          "source": "xhcitr/tr_pci.h",
+          "dest": "rdcu_tr_pci.h"
+        },
+        {
+          "source": "xhcitr/tr_pop.c",
+          "dest": "rdcu_tr_pop.c"
+        },
+        {
+          "source": "xhcitr/tr_pop.h",
+          "dest": "rdcu_tr_pop.h"
+        },
+        {
+          "source": "xhcitr/tr_popw.c",
+          "dest": "rdcu_tr_popw.c"
+        },
+        {
+          "source": "xhcitr/tr_popw.h",
+          "dest": "rdcu_tr_popw.h"
+        },
+        {
+          "source": "xhcitr/tr_pswt.c",
+          "dest": "rdcu_tr_pswt.c"
+        },
+        {
+          "source": "xhcitr/tr_pswt.h",
+          "dest": "rdcu_tr_pswt.h"
+        },
+        {
+          "source": "xhcitr/tr_red.c",
+          "dest": "rdcu_tr_red.c"
+        },
+        {
+          "source": "xhcitr/tr_red.h",
+          "dest": "rdcu_tr_red.h"
+        },
+        {
+          "source": "xhcitr/tr_reg.c",
+          "dest": "rdcu_tr_reg.c"
+        },
+        {
+          "source": "xhcitr/tr_reg.h",
+          "dest": "rdcu_tr_reg.h"
+        },
+        {
+          "source": "xhcitr/tr_regw.c",
+          "dest": "rdcu_tr_regw.c"
+        },
+        {
+          "source": "xhcitr/tr_res.h",
+          "dest": "rdcu_tr_res.h"
+        },
+        {
+          "source": "xhcitr/tr_rst.c",
+          "dest": "rdcu_tr_rst.c"
+        },
+        {
+          "source": "xhcitr/tr_rst.h",
+          "dest": "rdcu_tr_rst.h"
+        },
+        {
+          "source": "xhcitr/tr_set.c",
+          "dest": "rdcu_tr_set.c"
+        },
+        {
+          "source": "xhcitr/tr_set.h",
+          "dest": "rdcu_tr_set.h"
+        },
+        {
+          "source": "xhcitr/tr_snap.c",
+          "dest": "rdcu_tr_snap.c"
+        },
+        {
+          "source": "xhcitr/xhcitr.c",
+          "dest": "rdcutree.c"
+        },
+        {
+          "source": "xhcitr/xhcitr.manifest",
+          "dest": "rdcutree.manifest"
+        },
+        {
+          "source": "xhcitr/xhcitr.rc",
+          "dest": "rdcutree.rc"
+        }
+      ]
+    },
+    {
+      "dest": "src/include",
+      "manifest": "src/include/ARRIVAL.tsv",
+      "record": "src/include/README.md; adopted for the work, open to the maintainers",
+      "files": [
+        {
+          "source": "src/cm/cm_query.h",
+          "dest": "rdcu_cm_query.h"
+        },
+        {
+          "source": "src/cm/cm_ejask.h",
+          "dest": "rdcu_cm_ejask.h"
+        },
+        {
+          "source": "src/cm/cm_snap.h",
+          "dest": "rdcu_cm_snap.h"
+        },
+        {
+          "source": "src/cm/cm_qnet.h",
+          "dest": "rdcu_cm_qnet.h"
+        }
+      ]
+    },
+    {
+      "dest": "src/wdm",
+      "manifest": "src/wdm/ARRIVAL-mark.tsv",
+      "record": "src/tree/README.md; docs/arrival-plan.md, \"What is planned to come from xHCI98\" (xhcimark to src/wdm)",
+      "files": [
+        {
+          "source": "xhcimark/mark_core.c",
+          "dest": "rdcu_mark_core.c"
+        },
+        {
+          "source": "xhcimark/mark_core.h",
+          "dest": "rdcu_mark_core.h"
+        }
+      ]
+    },
+    {
+      "dest": "src/wdm/mark",
+      "manifest": "src/wdm/mark/ARRIVAL.tsv",
+      "record": "design record 0017, sections 3.6 and 3.9; task 9.7",
+      "files": [
+        {
+          "source": "xhcimark/xhcimark.c",
+          "dest": "rdcumark.c"
+        },
+        {
+          "source": "xhcimark/xhcimark.rc",
+          "dest": "rdcumark.rc"
+        },
+        {
+          "source": "xhcimark/xhcimark.manifest",
+          "dest": "rdcumark.manifest"
+        }
+      ]
+    },
+    {
+      "dest": "tests/host",
+      "manifest": "tests/host/ARRIVAL.tsv",
+      "record": "src/installer/README.md and src/tree/README.md, \"Host tests\"",
+      "files": [
+        {
+          "source": "test/test_harness.h",
+          "dest": "test_harness.h"
+        },
+        {
+          "source": "test/test_wizlay.c",
+          "dest": "test_wizlay.c"
+        },
+        {
+          "source": "test/test_di.c",
+          "dest": "test_di.c"
+        },
+        {
+          "source": "test/test_dijob.c",
+          "dest": "test_dijob.c"
+        },
+        {
+          "source": "test/test_trpop.c",
+          "dest": "test_trpop.c"
+        },
+        {
+          "source": "test/test_trctx.c",
+          "dest": "test_trctx.c"
+        },
+        {
+          "source": "test/test_trpsw.c",
+          "dest": "test_trpsw.c"
+        },
+        {
+          "source": "test/test_tr.c",
+          "dest": "test_tr.c"
+        },
+        {
+          "source": "test/test_trreg.c",
+          "dest": "test_trreg.c"
+        },
+        {
+          "source": "test/test_trred.c",
+          "dest": "test_trred.c"
+        },
+        {
+          "source": "test/test_trdiag.c",
+          "dest": "test_trdiag.c"
+        },
+        {
+          "source": "test/test_trrst.c",
+          "dest": "test_trrst.c"
+        },
+        {
+          "source": "test/test_trlog.c",
+          "dest": "test_trlog.c"
+        },
+        {
+          "source": "test/test_trpci.c",
+          "dest": "test_trpci.c"
+        },
+        {
+          "source": "test/test_tracpi.c",
+          "dest": "test_tracpi.c"
+        },
+        {
+          "source": "test/test_trnet.c",
+          "dest": "test_trnet.c"
+        },
+        {
+          "source": "test/test_ej9x.c",
+          "dest": "test_ej9x.c"
+        },
+        {
+          "source": "test/test_mark.c",
+          "dest": "test_mark.c"
+        },
+        {
+          "source": "test/test_silent.c",
+          "dest": "test_silent.c"
+        },
+        {
+          "source": "test/test_msg4.c",
+          "dest": "test_msg4.c",
+          "record": "design record 0009, section 9 and Q7"
+        },
+        {
+          "source": "test/test_msi.c",
+          "dest": "test_msi.c",
+          "record": "design record 0018, section 4; rdc-usb-core design record 0048, step 1"
+        },
+        {
+          "source": "test/test_cm_oscp.c",
+          "dest": "test_cm_oscp.c",
+          "record": "rdc-usb-core design record 0051, sections 2 and 6, step 4; design record 0017, Q3 and F3; task 9.1"
+        },
+        {
+          "source": "test/test_pfw.c",
+          "dest": "test_pfw.c",
+          "record": "design record 0017, section 11.2; task 9.9"
+        },
+        {
+          "source": "test/test_cm_nvlink.c",
+          "dest": "test_cm_nvlink.c",
+          "record": "design record 0028, section 9; task 9.16"
+        },
+        {
+          "source": "test/test_cm_ports.c",
+          "dest": "test_cm_ports.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_breq.c",
+          "dest": "test_cm_breq.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_call.c",
+          "dest": "test_cm_call.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_eject.c",
+          "dest": "test_cm_eject.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_irq.c",
+          "dest": "test_cm_irq.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_iso.c",
+          "dest": "test_cm_iso.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_marks.c",
+          "dest": "test_cm_marks.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_noirq.c",
+          "dest": "test_cm_noirq.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_pwrr.c",
+          "dest": "test_cm_pwrr.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_snap.c",
+          "dest": "test_cm_snap.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_tagid.c",
+          "dest": "test_cm_tagid.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_query.c",
+          "dest": "test_cm_query.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_cm_qnet.c",
+          "dest": "test_cm_qnet.c",
+          "record": "design record 0017, section 11.2; task 9.14"
+        },
+        {
+          "source": "test/test_net_upq.c",
+          "dest": "test_net_upq.c",
+          "record": "design record 0032, section 11.2; task 10.1"
+        }
+      ]
+    }
+  ]
+}

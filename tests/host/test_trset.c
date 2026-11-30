@@ -1,0 +1,1202 @@
+/*
+ * test_trset.c - the pure half of the USB Tree's Settings window and its
+ * /set (src/tree/rdcu_tr_set.c; xHCI98's design record 0025, section 22;
+ * xHCI98's roadmap task 47.35). This project's suite, not one of xHCI98's: the table, the
+ * values, the texts and the elevated run's request are held here without
+ * any INF of xHCI98's or Stor98's, which the arrived suite needs.
+ *
+ * What the table promises and this suite holds: every value Setup asks
+ * about has a row, listed or out with its reason; a listed row is a value
+ * the installer's table holds; a row's tab, view and effect are ones the
+ * window knows; within a tab the common rows come before the advanced
+ * ones; a name is unique and fits the heading; a row's answers to the
+ * system, its choices, a typed value and the driver's reading are the
+ * ones the row's definition gives; the elevated run's request is whole or
+ * nothing; the quick save, its hotkey, the STOP 0xA5 question and the
+ * tray's menu answer as designed.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "test_harness.h"
+#include "../tree/rdcu_tr_set.h"
+
+/* ---- helpers -------------------------------------------------------------- */
+
+static const TRS_ROW *by_effect(int effect)
+{
+    int i;
+
+    for (i = 0; i < trs_row_count(); i++) {
+        const TRS_ROW *r = trs_row_at(i);
+
+        if (r->Effect == effect && r->View != TRS_VIEW_OUT) {
+            return r;
+        }
+    }
+    return NULL;
+}
+
+static int in_range(const INST_VALUE *x, INST_U32 v)
+{
+    if (v < x->Lo || v > x->Hi) {
+        return 0;
+    }
+    if (x->Step > 1UL && v % x->Step != 0) {
+        return 0;
+    }
+    if (x->Accept != 0 && v < 32UL && (x->Accept & (1UL << v)) == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+/* The Tree's system and hardware: Windows 7, an xHCI controller, the
+ * connection manager and one controller the switchover can take. */
+static void env_nt(TRS_ENV *e)
+{
+    memset(e, 0, sizeof(*e));
+    e->Inst.Nt = 1;
+    e->Inst.Major = 6UL;
+    e->Inst.Minor = 1UL;
+    e->Inst.Arch = INST_ARCH_X86;
+    e->Inst.AnyXhci = 1;
+    e->Inst.CmNhi = 1;
+    e->Inst.PswController = 1;
+    e->PswXhci = 1;
+}
+
+/* ---- the table ------------------------------------------------------------ */
+
+static void test_table(void)
+{
+    TRS_ENV e;
+    char name[64];
+    int i;
+    int k;
+    int advanced[TRS_TABS];
+
+    env_nt(&e);
+    memset(advanced, 0, sizeof(advanced));
+
+    CHECK(trs_row_count() > 0, "a table");
+    CHECK(trs_row_count() >= instValueCount,
+          "every value the installer's table holds has room");
+
+    for (i = 0; i < trs_row_count(); i++) {
+        const TRS_ROW *r = trs_row_at(i);
+        const INST_VALUE *v;
+
+        CHECK(r != NULL, "a row");
+        CHECK(r->Name != NULL && r->Name[0] != '\0', "a row's name");
+        CHECK(r->Name != NULL && strlen(r->Name) <= (size_t)TRS_NAME_MAX,
+              "a name the heading holds");
+        CHECK(r->Tab >= 0 && r->Tab < TRS_TABS, "a tab the window has");
+        CHECK(r->View >= TRS_VIEW_OUT && r->View <= TRS_VIEW_ADV,
+              "a view the window has");
+        CHECK(r->Apply >= 0 && r->Apply <= TRS_AP_NHI,
+              "a way a change applies");
+        CHECK(r->Cycle == 0 || r->Cycle == 1, "a cycle flag");
+        CHECK(r->Effect >= 0 && r->Effect <= TRS_EFF_RING,
+              "an effect the driver has");
+
+        v = trs_value(r);
+        if (r->View == TRS_VIEW_OUT) {
+            CHECK(r->Note != NULL && r->Note[0] != '\0',
+                  "a row that is out says why");
+        } else {
+            CHECK(v != NULL, "a listed row is a value Setup holds");
+        }
+
+        /* A repeated name would answer twice, the second never reached. */
+        for (k = 0; k < i; k++) {
+            CHECK(strcmp(trs_row_at(k)->Name, r->Name) != 0, "a unique name");
+        }
+
+        /* Within a tab the common rows come first. */
+        if (r->View != TRS_VIEW_OUT) {
+            if (r->View == TRS_VIEW_ADV) {
+                advanced[r->Tab] = 1;
+            } else {
+                CHECK(advanced[r->Tab] == 0, "common rows before advanced");
+            }
+        }
+
+        /* trs_loc and trs_scoped are the row's place, read from Setup's
+         * value: the mapping every Tree change depends on. */
+        if (v != NULL) {
+            int want = TRS_LOC_DRIVER;
+
+            if (v->Loc == INST_LOC_PFW) {
+                want = TRS_LOC_PFW;
+            } else if (v->Loc == INST_LOC_MARK) {
+                want = TRS_LOC_MARK;
+            } else if (v->Loc == INST_LOC_DRIVE) {
+                want = TRS_LOC_DEVICE;
+            } else if (v->Loc == INST_LOC_CTRL) {
+                want = TRS_LOC_CTRL;
+            }
+            CHECK_EQ(trs_loc(r), want, "the row's place");
+            CHECK_EQ(trs_scoped(r),
+                     want == TRS_LOC_DRIVER || want == TRS_LOC_CTRL,
+                     "which rows are scoped");
+        }
+    }
+
+    /* Every value Setup asks has its row, by name without case. */
+    for (i = 0; i < instValueCount; i++) {
+        const TRS_ROW *r;
+
+        CHECK(instValues[i].Name != NULL, "a value's name");
+        r = trs_row_find(instValues[i].Name);
+        CHECK(r != NULL, "every value has a row");
+        if (r != NULL) {
+            CHECK(inst_eq(r->Name, instValues[i].Name),
+                  "the row it finds is the value's");
+            CHECK(trs_value(r) != NULL, "the row reaches its value");
+        }
+    }
+
+    CHECK(trs_row_at(-1) == NULL, "no row before the first");
+    CHECK(trs_row_at(trs_row_count()) == NULL, "no row past the last");
+    CHECK(trs_row_find(NULL) == NULL, "no name, no row");
+    CHECK(trs_row_find("RdcUsbNoSuchSetting") == NULL, "a name no row has");
+    CHECK(trs_value(NULL) == NULL, "no row, no value");
+    CHECK(trs_loc(NULL) == TRS_LOC_DRIVER, "no row, the driver's place");
+    CHECK(trs_scoped(NULL) == 0, "no row, no scope");
+
+    /* A name without case finds the same row. */
+    {
+        const TRS_ROW *r = trs_row_at(0);
+
+        strcpy(name, r->Name);
+        for (k = 0; name[k] != '\0'; k++) {
+            if (name[k] >= 'A' && name[k] <= 'Z') {
+                name[k] = (char)(name[k] - 'A' + 'a');
+            }
+        }
+        CHECK(trs_row_find(name) == r, "a name without case");
+    }
+
+    /* trs_ready_applies: an Intel controller, its subsystem read and not
+     * refused, listed or with the switchover's 2 in force. */
+    for (i = 0; i < 32; i++) {
+        int intel = i & 1;
+        int listed = (i >> 1) & 1;
+        int known = (i >> 2) & 1;
+        int refused = (i >> 3) & 1;
+        int override2 = (i >> 4) & 1;
+
+        CHECK_EQ(trs_ready_applies(intel, listed, known, refused, override2),
+                 intel && known && !refused && (listed || override2),
+                 "the first-session check applies");
+    }
+
+    /* trs_matches and trs_listed. */
+    CHECK_EQ(trs_matches(NULL, ""), 1, "an empty search matches");
+    CHECK_EQ(trs_matches(NULL, "usb"), 0, "no row, no match");
+    CHECK_EQ(trs_matches(trs_row_at(0), ""), 1, "every row matches nothing");
+    CHECK_EQ(trs_matches(trs_row_at(0), trs_row_at(0)->Name), 1,
+             "a row matches its own name");
+    {
+        const TRS_ROW *r = trs_row_at(0);
+        char low[64];
+        int n = (int)strlen(r->Name);
+
+        if (n > (int)sizeof(low) - 1) {
+            n = (int)sizeof(low) - 1;
+        }
+        memcpy(low, r->Name, (size_t)n);
+        low[n] = '\0';
+        for (k = 0; low[k] != '\0'; k++) {
+            if (low[k] >= 'A' && low[k] <= 'Z') {
+                low[k] = (char)(low[k] - 'A' + 'a');
+            }
+        }
+        CHECK_EQ(trs_matches(r, low), 1, "a search without case");
+    }
+    CHECK_EQ(trs_listed(NULL, &e, 1, ""), 0, "no row is not listed");
+    {
+        const TRS_ROW *out = NULL;
+        const TRS_ROW *adv = NULL;
+        const TRS_ROW *common = NULL;
+
+        for (i = 0; i < trs_row_count(); i++) {
+            const TRS_ROW *r = trs_row_at(i);
+
+            if (r->View == TRS_VIEW_OUT && out == NULL) {
+                out = r;
+            }
+            if (r->View == TRS_VIEW_ADV && adv == NULL) {
+                adv = r;
+            }
+            if (r->View == TRS_VIEW_COMMON && common == NULL) {
+                common = r;
+            }
+        }
+        CHECK(out != NULL && common != NULL,
+              "the table holds both kinds");
+        if (out != NULL) {
+            CHECK_EQ(trs_listed(out, &e, 1, ""), 0, "an out row is not listed");
+        }
+        if (common != NULL) {
+            CHECK_EQ(trs_listed(common, &e, 0, ""),
+                     trs_state(common, &e) != TRS_HIDE,
+                     "a common row is listed where its system is");
+        }
+        if (adv != NULL) {
+            CHECK_EQ(trs_listed(adv, &e, 0, ""), 0,
+                     "an advanced row is hidden without its box");
+        }
+    }
+}
+
+/* ---- the system rules and the rows' answers ------------------------------- */
+
+static void test_state(void)
+{
+    TRS_ENV e;
+    TRS_ENV nine;
+    const TRS_ROW *r;
+
+    env_nt(&e);
+    nine = e;
+    nine.Inst.Nt = 0;
+    nine.Inst.Minor = 90UL;
+
+    CHECK_EQ(trs_state(NULL, &e), TRS_HIDE, "no row is not shown");
+
+    /* The connection manager's rows need its controller. */
+    {
+        TRS_ENV noCm = e;
+
+        noCm.Inst.CmNhi = 0;
+        {
+            int i;
+            int found = 0;
+
+            for (i = 0; i < trs_row_count(); i++) {
+                const TRS_ROW *x = trs_row_at(i);
+
+                if (x->Tab == TRS_TAB_CM && x->View != TRS_VIEW_OUT) {
+                    CHECK_EQ(trs_state(x, &noCm), TRS_HIDE,
+                             "a Thunderbolt row with no controller");
+                    found = 1;
+                }
+            }
+            CHECK(found, "the table has Thunderbolt rows");
+        }
+    }
+
+    /* The USB rows need an xHCI controller. */
+    {
+        TRS_ENV noX = e;
+
+        noX.Inst.AnyXhci = 0;
+        {
+            int i;
+            int found = 0;
+
+            for (i = 0; i < trs_row_count(); i++) {
+                const TRS_ROW *x = trs_row_at(i);
+
+                if (x->Tab == TRS_TAB_USB && x->View != TRS_VIEW_OUT &&
+                    trs_value(x) != NULL &&
+                    trs_value(x)->Loc == INST_LOC_MW) {
+                    CHECK_EQ(trs_state(x, &noX), TRS_HIDE,
+                             "a USB row with no controller");
+                    found = 1;
+                }
+            }
+            CHECK(found, "the table has machine-wide USB rows");
+        }
+    }
+
+    /* 98 SE and ME: a value Setup offers there is shown there and greyed
+     * on NT; one for 2000 and later is the other way round. trs_only says
+     * which system a greyed row is for. */
+    r = trs_row_find("RdcUsbSilentInstall");
+    CHECK(r != NULL, "the silent install's row");
+    if (r != NULL) {
+        int s = trs_state(r, &e);
+        int n = trs_state(r, &nine);
+
+        CHECK(s == TRS_GREY || s == TRS_HIDE, "not shown as NT's own");
+        CHECK(n == TRS_SHOW || n == TRS_GREY, "offered on 98 SE and ME");
+        if (s == TRS_GREY) {
+            CHECK(trs_only(r, &e) != NULL, "a greyed row says for whom");
+        }
+        if (n == TRS_GREY) {
+            CHECK(trs_only(r, &nine) != NULL, "the same, the other way");
+        }
+    }
+}
+
+/* ---- choices, parsing and the driver's reading ---------------------------- */
+
+static void test_values(void)
+{
+    TRS_ENV e;
+    INST_U32 vals[64];
+    char in[64];
+    char out[128];
+    const char *why;
+    int n;
+    int i;
+
+    env_nt(&e);
+
+    CHECK_EQ(trs_choices(NULL, &e, 1, vals, 64), 0, "no row, no choices");
+
+    for (i = 0; i < trs_row_count(); i++) {
+        const TRS_ROW *r = trs_row_at(i);
+        const INST_VALUE *v = trs_value(r);
+
+        if (v == NULL) {
+            continue;
+        }
+        n = trs_choices(r, &e, 1, vals, 64);
+        CHECK(n >= 0 && n <= 32, "no more than 32 choices");
+        if (trs_is_range(r)) {
+            CHECK_EQ(n, 0, "a range offers no list");
+        }
+        if (v->PickCount > 0) {
+            CHECK_EQ(n, v->PickCount, "the row's picks");
+        }
+    }
+
+    /* A list row: a value it offers parses, one it does not is refused. */
+    {
+        const TRS_ROW *r = NULL;
+
+        for (i = 0; i < trs_row_count() && r == NULL; i++) {
+            const TRS_ROW *x = trs_row_at(i);
+            const INST_VALUE *v = trs_value(x);
+
+            if (x->Effect == TRS_EFF_LIST && x->View != TRS_VIEW_OUT &&
+                v != NULL && v->PickCount == 0 && v->Hi == 0 &&
+                trs_state(x, &e) == TRS_SHOW) {
+                r = x;
+            }
+        }
+        CHECK(r != NULL, "a list row to type at");
+        if (r != NULL) {
+            n = trs_choices(r, &e, 1, vals, 64);
+            CHECK(n > 0, "a list row offers something");
+            if (n > 0) {
+                sprintf(in, "%lu", (unsigned long)vals[0]);
+                why = "";
+                CHECK_EQ(trs_parse(r, &e, in, out, sizeof(out), &why), 1,
+                         "a value it offers");
+                CHECK(why[0] == '\0', "no refusal's reason");
+            }
+            {
+                unsigned long bad = 31UL;
+                int found = 0;
+
+                for (i = 0; i < 32; i++) {
+                    int k;
+
+                    for (k = 0; k < n; k++) {
+                        if (vals[k] == (INST_U32)i) {
+                            break;
+                        }
+                    }
+                    if (k == n) {
+                        bad = (unsigned long)i;
+                        found = 1;
+                        break;
+                    }
+                }
+                if (found) {
+                    sprintf(in, "%lu", bad);
+                    why = "";
+                    CHECK_EQ(trs_parse(r, &e, in, out, sizeof(out), &why), 0,
+                             "a value it does not offer");
+                    CHECK(why[0] != '\0', "a refusal's reason");
+                }
+            }
+            why = "";
+            CHECK_EQ(trs_parse(r, &e, "12x", out, sizeof(out), &why), 0,
+                     "not a number");
+        }
+    }
+
+    /* A range row: its bounds hold, its step and its refusals below 32. */
+    {
+        const TRS_ROW *r = NULL;
+
+        for (i = 0; i < trs_row_count() && r == NULL; i++) {
+            const TRS_ROW *x = trs_row_at(i);
+            const INST_VALUE *v = trs_value(x);
+
+            if (x->Effect == TRS_EFF_RANGE && x->View != TRS_VIEW_OUT &&
+                v != NULL && v->Hi > v->Lo && v->PickCount == 0 &&
+                trs_state(x, &e) == TRS_SHOW) {
+                r = x;
+            }
+        }
+        CHECK(r != NULL, "a range row to type at");
+        if (r != NULL) {
+            const INST_VALUE *v = trs_value(r);
+            INST_U32 good = v->Lo;
+
+            if (!in_range(v, good)) {
+                good = v->Hi;
+            }
+            why = "";
+            sprintf(in, "%lu", (unsigned long)good);
+            CHECK_EQ(trs_parse(r, &e, in, out, sizeof(out), &why),
+                     in_range(v, good), "a value in the range");
+            why = "";
+            sprintf(in, "%lu", (unsigned long)(v->Hi + 1UL));
+            CHECK_EQ(trs_parse(r, &e, in, out, sizeof(out), &why), 0,
+                     "a value above the range");
+            CHECK(why[0] != '\0', "the range's refusal");
+            CHECK_EQ(trs_parse(r, &e, "default", out, sizeof(out), &why), 1,
+                     "the range's default");
+        }
+    }
+
+    /* An out row cannot be set, whatever is typed. */
+    {
+        const TRS_ROW *out_row = NULL;
+
+        for (i = 0; i < trs_row_count() && out_row == NULL; i++) {
+            if (trs_row_at(i)->View == TRS_VIEW_OUT) {
+                out_row = trs_row_at(i);
+            }
+        }
+        if (out_row != NULL) {
+            why = "";
+            CHECK_EQ(trs_parse(out_row, &e, "1", out, sizeof(out), &why), 0,
+                     "an out row is not a setting");
+        }
+    }
+
+    /* A text row: auto or a list of bb:dd.f, nothing else. */
+    {
+        const TRS_ROW *r = NULL;
+
+        for (i = 0; i < trs_row_count() && r == NULL; i++) {
+            const INST_VALUE *v = trs_value(trs_row_at(i));
+
+            if (v != NULL && v->Kind == INST_VK_TEXT &&
+                trs_row_at(i)->View != TRS_VIEW_OUT) {
+                r = trs_row_at(i);
+            }
+        }
+        if (r != NULL) {
+            why = "";
+            CHECK_EQ(trs_parse(r, &e, "default", out, sizeof(out), &why), 1,
+                     "text: default is auto");
+            CHECK(strcmp(out, "auto") == 0, "text: the word auto");
+            why = "";
+            CHECK_EQ(trs_parse(r, &e, "00:1C.0", out, sizeof(out), &why), 1,
+                     "text: one address");
+            why = "";
+            CHECK_EQ(trs_parse(r, &e, "zz:1C.0", out, sizeof(out), &why), 0,
+                     "text: not an address");
+        }
+    }
+}
+
+/* ---- the driver's reading of a value -------------------------------------- */
+
+/* Record 0079, section 8, question 1920: the installed default of RdcUsbForceBulkOnly
+ * is 0 on Windows 95 and NT 3.1 to 4.0, as on every other system. */
+static void test_force_older(void)
+{
+    const TRS_ROW *r = trs_row_find("RdcUsbForceBulkOnly");
+    INST_ENV e;
+
+    CHECK(r != NULL, "the force row");
+    if (r == NULL) {
+        return;
+    }
+    memset(&e, 0, sizeof(e));
+    e.Nt = 0; e.Major = 4; e.Minor = 0;
+    trs_set_system(&e);
+    CHECK_EQ(trs_install_def(r), 0, "Windows 95: installed default 0");
+    e.Nt = 1; e.Major = 4; e.Minor = 0;
+    trs_set_system(&e);
+    CHECK_EQ(trs_install_def(r), 0, "NT 4.0: installed default 0");
+    e.Nt = 1; e.Major = 3; e.Minor = 51;
+    trs_set_system(&e);
+    CHECK_EQ(trs_install_def(r), 0, "NT 3.51: installed default 0");
+    e.Nt = 0; e.Major = 4; e.Minor = 10;
+    trs_set_system(&e);
+    CHECK_EQ(trs_install_def(r), 0, "98 SE: installed default 0");
+    e.Nt = 1; e.Major = 5; e.Minor = 1;
+    trs_set_system(&e);
+    CHECK_EQ(trs_install_def(r), 0, "XP: installed default 0");
+    r = trs_row_find("RdcUsbBulkOnlyOwnId");
+    e.Nt = 1; e.Major = 4; e.Minor = 0;
+    trs_set_system(&e);
+    CHECK(r != NULL && trs_install_def(r) == 1, "NT 4.0: own id's installed default 1, unchanged");
+}
+
+static void test_effective(void)
+{
+    TRS_ENV e;
+    INST_U32 got;
+    INST_U32 def;
+    int how;
+
+    env_nt(&e);
+    trs_set_system(&e.Inst);
+
+    /* Not found: the installed default, held where a bound is given. */
+    {
+        const TRS_ROW *r = by_effect(TRS_EFF_NONZERO);
+
+        CHECK(r != NULL, "a nonzero row");
+        if (r != NULL) {
+            got = trs_effective(r, 0, 7UL, 0UL, &how);
+            CHECK_EQ(got, 0, "held to zero");
+            CHECK_EQ(how, TRS_HOW_DEFAULT,
+                     "a default held to a bound is still the default");
+            got = trs_effective(r, 0, 7UL, TRS_NO_HOLD, &how);
+            CHECK_EQ(got, trs_absent_def(r), "the default");
+            CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
+        }
+    }
+
+    /* Each effect kind on a row that has it. */
+    {
+        static const int kinds[] = { TRS_EFF_LIST, TRS_EFF_NONZERO, TRS_EFF_ONE,
+                                     TRS_EFF_RANGE, TRS_EFF_CLAMP,
+                                     TRS_EFF_ZERODEF, TRS_EFF_HIGH,
+                                     TRS_EFF_ASIS, TRS_EFF_LOW, TRS_EFF_SHARE,
+                                     TRS_EFF_RING, TRS_EFF_LOW2 };
+        int k;
+
+        for (k = 0; k < 12; k++) {
+            const TRS_ROW *r = by_effect(kinds[k]);
+            const INST_VALUE *v;
+
+            CHECK(r != NULL, "a row for every effect");
+            if (r == NULL) {
+                continue;
+            }
+            v = trs_value(r);
+            CHECK(v != NULL, "an effect row has its value");
+            def = trs_absent_def(r);
+
+            switch (kinds[k]) {
+            case TRS_EFF_LIST:
+                got = trs_effective(r, 1, 1UL, TRS_NO_HOLD, &how);
+                if ((r->Accept & 2UL) != 0) {
+                    CHECK_EQ(got, 1, "a value the list holds");
+                    CHECK_EQ(how, TRS_HOW_AS_SET, "as set");
+                }
+                {
+                    INST_U32 bad = 31UL;
+                    INST_U32 b;
+
+                    for (b = 0; b < 32UL; b++) {
+                        if ((r->Accept & (1UL << b)) == 0) {
+                            bad = b;
+                            break;
+                        }
+                    }
+                    got = trs_effective(r, 1, bad, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, def, "a value the list does not hold");
+                    CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
+                }
+                break;
+            case TRS_EFF_NONZERO:
+                got = trs_effective(r, 1, 9UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 1, "nonzero reads as on");
+                CHECK_EQ(how, TRS_HOW_AS_ON, "as on");
+                got = trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 0, "zero stays zero");
+                break;
+            case TRS_EFF_ONE:
+                got = trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 0, "only 1 is on");
+                CHECK_EQ(how, TRS_HOW_DEFAULT, "anything else is the default");
+                got = trs_effective(r, 1, 1UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 1, "1 is on");
+                break;
+            case TRS_EFF_RANGE:
+                if (v != NULL && in_range(v, v->Lo)) {
+                    got = trs_effective(r, 1, v->Lo, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Lo, "a value in the range");
+                    CHECK_EQ(how, TRS_HOW_AS_SET, "as set");
+                }
+                if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
+                    got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, def, "above the range is the default");
+                    CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
+                }
+                break;
+            case TRS_EFF_CLAMP:
+                if (v != NULL && v->Lo > 0UL) {
+                    got = trs_effective(r, 1, v->Lo - 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Lo, "below the range is held up");
+                    CHECK_EQ(how, TRS_HOW_HELD, "held");
+                }
+                if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
+                    got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Hi, "above the range is held down");
+                    CHECK_EQ(how, TRS_HOW_HELD, "held");
+                }
+                break;
+            case TRS_EFF_ZERODEF:
+                got = trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, def, "zero is the default");
+                if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
+                    got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Hi, "above the top is the top");
+                    CHECK_EQ(how, TRS_HOW_HELD, "held");
+                }
+                break;
+            case TRS_EFF_HIGH:
+                if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
+                    got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Hi, "above the top is the top");
+                    CHECK_EQ(how, TRS_HOW_HELD, "held");
+                }
+                break;
+            case TRS_EFF_ASIS:
+                got = trs_effective(r, 1, 0xFFFFFFFFUL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, def, "the reads' not-found is the default");
+                CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
+                got = trs_effective(r, 1, 3UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 3, "another value is as set");
+                break;
+            case TRS_EFF_LOW:
+                if (v != NULL && v->Lo > 0UL) {
+                    got = trs_effective(r, 1, v->Lo - 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Lo, "below the bottom is the bottom");
+                    CHECK_EQ(how, TRS_HOW_HELD, "held");
+                }
+                break;
+            case TRS_EFF_SHARE:
+                got = trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 1, "zero is no sharing");
+                CHECK_EQ(how, TRS_HOW_HELD, "held");
+                got = trs_effective(r, 1, 0xFFFFFFFFUL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, def, "not found is the default");
+                if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
+                    got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
+                    CHECK_EQ(got, v->Hi, "above the top is the top");
+                }
+                break;
+            case TRS_EFF_RING:
+                got = trs_effective(r, 1, 256UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 256, "the small ring");
+                got = trs_effective(r, 1, 1024UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 1024, "the large ring");
+                got = trs_effective(r, 1, 300UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 1024, "another size is the large ring");
+                CHECK_EQ(how, TRS_HOW_HELD, "held");
+                break;
+            case TRS_EFF_LOW2:
+                got = trs_effective(r, 1, 7UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 3, "the low two bits");
+                CHECK_EQ(how, TRS_HOW_HELD, "held");
+                got = trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how);
+                CHECK_EQ(got, 2, "as set in the two bits");
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    /* A held value bounds even one that would be as set. */
+    {
+        const TRS_ROW *r = by_effect(TRS_EFF_ASIS);
+
+        CHECK(r != NULL, "a row whose value is as set");
+        if (r != NULL) {
+            got = trs_effective(r, 1, 9UL, 4UL, &how);
+            CHECK_EQ(got, 4, "held to the bound");
+            CHECK_EQ(how, TRS_HOW_HELD, "held");
+        }
+    }
+
+    /* A value set to 98 SE and ME's reading is the default there. */
+    {
+        const TRS_ROW *r = trs_row_find("RdcUsbCmRingInterrupt");
+
+        trs_set_nine(0);
+        if (r != NULL) {
+            got = trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how);
+            CHECK_EQ(got, 2, "the ring's 2 on NT");
+            trs_set_nine(1);
+            got = trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how);
+            CHECK_EQ(got, trs_absent_def(r), "the ring's 2 polls there");
+            CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
+        }
+        trs_set_nine(0);
+    }
+
+    /* The two rows a value is held to. */
+    CHECK(trs_held_by(NULL) == NULL, "no row, no bound");
+    {
+        const TRS_ROW *one = by_effect(TRS_EFF_ONE);
+
+        if (one != NULL) {
+            CHECK(trs_held_by(one) == NULL, "a row without a bound says so");
+        }
+    }
+    {
+        const TRS_ROW *a = trs_row_find("RdcUsbPollActiveMs");
+        const TRS_ROW *b = trs_row_find("RdcUsbPollIdleMs");
+
+        if (a != NULL && b != NULL) {
+            CHECK(trs_held_by(a) == b, "the poll's active is held to idle");
+        }
+    }
+}
+
+/* ---- what a change takes -------------------------------------------------- */
+
+static int count_of(const char *hay, const char *word)
+{
+    int n = 0;
+    const char *p = hay;
+
+    while ((p = strstr(p, word)) != NULL) {
+        n++;
+        p += strlen(word);
+    }
+    return n;
+}
+
+static void test_apply(void)
+{
+    TRS_SUM s;
+    char out[1024];
+    int i;
+
+    for (i = 0; i < trs_row_count(); i++) {
+        const TRS_ROW *r = trs_row_at(i);
+
+        if (r->Apply == TRS_AP_REPLUG) {
+            CHECK_EQ(trs_apply(r, 1), TRS_AP_REPLUG, "a replug row on NT");
+            CHECK_EQ(trs_apply(r, 0), TRS_AP_REPLUG, "a replug row on 9x");
+        } else {
+            CHECK_EQ(trs_apply(r, 1), r->Apply, "a row on NT");
+            CHECK_EQ(trs_apply(r, 0), TRS_AP_BOOT, "every row but replug on 9x");
+        }
+    }
+    CHECK_EQ(trs_apply(NULL, 1), TRS_AP_BOOT, "no row is a restart");
+
+    trs_sum_init(&s);
+    CHECK_EQ(s.Restart, 0, "nothing to restart");
+    CHECK_EQ(s.Replug, 0, "nothing to replug");
+    CHECK_EQ(s.CycleAll, 1, "cycling can stand for a restart");
+
+    {
+        const TRS_ROW *force = trs_row_find("RdcUsbForceBulkOnly");
+        const TRS_ROW *own = trs_row_find("RdcUsbBulkOnlyOwnId");
+        const TRS_ROW *silent = trs_row_find("RdcUsbSilentInstall");
+
+        CHECK(force != NULL && own != NULL && silent != NULL,
+              "the rows a change is summed from");
+        if (force != NULL && own != NULL && silent != NULL) {
+            trs_sum_add(&s, force, 1);
+            CHECK_EQ(s.Restart, 0, "a replug row does not restart");
+            CHECK_EQ(s.Replug, TRS_REPLUG_FORCE, "the force's replug");
+            trs_sum_add(&s, own, 1);
+            CHECK_EQ(s.Replug, TRS_REPLUG_FORCE | TRS_REPLUG_OWN_ID,
+                     "both replug values");
+            trs_sum_add(&s, silent, 1);
+            CHECK_EQ(s.Restart, 1, "a restart row restarts");
+            CHECK(strstr(s.Names, "RdcUsbSilentInstall") != NULL,
+                  "the row is named");
+            trs_sum_add(&s, silent, 1);
+            CHECK_EQ(count_of(s.Names, "RdcUsbSilentInstall"), 1,
+                     "a row is named once");
+        }
+    }
+
+    trs_sum_text(&s, 1, out, sizeof(out));
+    CHECK(strstr(out, "Restart Windows") != NULL, "the restart's line");
+    CHECK(strstr(out, "plugged in again") != NULL, "the replug's line");
+    CHECK(strstr(out, "Disabling and enabling") == NULL,
+          "a row that is not cycled hides the alternative");
+    trs_sum_text(&s, 0, out, sizeof(out));
+    CHECK(strstr(out, "Disabling and enabling") == NULL,
+          "the alternative is NT's alone");
+
+    /* A row a Device Manager cycle applies keeps the alternative. */
+    {
+        const TRS_ROW *cyc = trs_row_find("RdcUsbIntelNoRouteIrq");
+
+        CHECK(cyc != NULL, "the interrupt routing's row");
+        if (cyc != NULL) {
+            TRS_SUM c;
+
+            trs_sum_init(&c);
+            trs_sum_add(&c, cyc, 1);
+            CHECK_EQ(c.CycleAll, 1, "every restart change may be cycled");
+            trs_sum_text(&c, 1, out, sizeof(out));
+            CHECK(strstr(out, "Disabling and enabling") != NULL,
+                  "the Device Manager alternative");
+            trs_sum_text(&c, 0, out, sizeof(out));
+            CHECK(strstr(out, "Disabling and enabling") == NULL,
+                  "the alternative is NT's alone, again");
+        }
+    }
+
+    CHECK_EQ(trs_sum_exit(&s, 1, 1), INST_EXIT_REFUSED, "refused first");
+    CHECK_EQ(trs_sum_exit(&s, 0, 1), INST_EXIT_FAILED, "then failed");
+    CHECK_EQ(trs_sum_exit(&s, 0, 0), INST_EXIT_STEPS,
+             "a replug still to come is steps");
+    trs_sum_init(&s);
+    CHECK_EQ(trs_sum_exit(&s, 0, 0), INST_EXIT_DONE, "nothing to do");
+    trs_sum_add(&s, trs_row_find("RdcUsbSilentInstall"), 1);
+    CHECK_EQ(trs_sum_exit(&s, 0, 0), INST_EXIT_RESTART, "a restart");
+    trs_sum_add(&s, trs_row_find("RdcUsbForceBulkOnly"), 1);
+    CHECK_EQ(trs_sum_exit(&s, 0, 0), INST_EXIT_STEPS,
+             "a restart and a replug is the replug's");
+}
+
+/* ---- the elevated run's request ------------------------------------------- */
+
+static void test_req(void)
+{
+    TRS_CHANGE c[TRS_MAX_CHANGES];
+    TRS_CHANGE back[TRS_MAX_CHANGES];
+    char out[2048];
+    const char *why;
+    int n;
+
+    memset(c, 0, sizeof(c));
+    strcpy(c[0].Name, "RdcUsbSilentInstall");
+    strcpy(c[0].Value, "1");
+    strcpy(c[1].Name, "RdcUsbForceBulkOnly");
+    strcpy(c[1].Value, "0");
+    strcpy(c[1].On, "USB\\VID_1234&PID_5678\\A");
+    strcpy(c[1].Drv, "SYSTEM\\CurrentControlSet\\Enum\\USB");
+
+    CHECK_EQ(trs_req_make(c, 2, out, sizeof(out)), 1, "a request");
+    CHECK(strncmp(out, "RDCUTR32-SET 1\n", 15) == 0, "its header");
+    CHECK(strstr(out, "RdcUsbSilentInstall=1\t*\n") != NULL, "* for every");
+    CHECK(strstr(out, "END\n") != NULL, "its end");
+    n = -1;
+    CHECK_EQ(trs_req_parse(out, sizeof(out), back, TRS_MAX_CHANGES, &n), 1,
+             "the request reads back");
+    CHECK_EQ(n, 2, "two changes");
+    CHECK(strcmp(back[0].Name, c[0].Name) == 0, "the first name");
+    CHECK(strcmp(back[0].Value, c[0].Value) == 0, "the first value");
+    CHECK(back[0].On[0] == '\0', "every device reads back as none");
+    CHECK(strcmp(back[1].Name, c[1].Name) == 0, "the second name");
+    CHECK(strcmp(back[1].On, c[1].On) == 0, "the second's device");
+    CHECK(strcmp(back[1].Drv, c[1].Drv) == 0, "the second's driver key");
+
+    /* An empty request is the header and the end, and reads back. */
+    CHECK_EQ(trs_req_make(c, 0, out, sizeof(out)), 1, "a request with nothing");
+    n = -1;
+    CHECK_EQ(trs_req_parse(out, sizeof(out), back, TRS_MAX_CHANGES, &n), 1,
+             "nothing reads back");
+    CHECK_EQ(n, 0, "no changes");
+
+    /* Nothing in a field the reader would take as a rule of the form. */
+    memset(c, 0, sizeof(c));
+    strcpy(c[0].Name, "RdcUsbSilentInstall");
+    strcpy(c[0].Value, "1");
+    c[0].Name[3] = '\t';
+    CHECK_EQ(trs_req_make(c, 1, out, sizeof(out)), 0, "a tab in a name");
+    c[0].Name[3] = '=';
+    CHECK_EQ(trs_req_make(c, 1, out, sizeof(out)), 0, "an = in a name");
+    strcpy(c[0].Name, "RdcUsbSilentInstall");
+    strcpy(c[0].Value, "");
+    CHECK_EQ(trs_req_make(c, 1, out, sizeof(out)), 0, "no value");
+    strcpy(c[0].Value, "1");
+    strcpy(c[0].Drv, "a key");
+    CHECK_EQ(trs_req_make(c, 1, out, sizeof(out)), 0,
+             "a driver key for every device");
+    c[0].Drv[0] = '\0';
+    CHECK_EQ(trs_req_make(c, TRS_MAX_CHANGES + 1, out, sizeof(out)), 0,
+             "more changes than the request holds");
+    CHECK_EQ(trs_req_make(c, 1, out, 8), 0, "a buffer too small");
+
+    /* Malformed requests are refused whole. */
+    n = -1;
+    CHECK_EQ(trs_req_parse("nope\nEND\n", strlen("nope\nEND\n") + 1, back,
+                           TRS_MAX_CHANGES, &n), 0, "no header");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nEND\n",
+                           strlen("RDCUTR32-SET 1\nEND\n") + 1, back,
+                           TRS_MAX_CHANGES, &n), 1,
+             "an empty request reads back");
+    CHECK_EQ(n, 0, "with no changes");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nEND\n",
+                           strlen("RDCUTR32-SET 1\nEND\n"),
+                           back, TRS_MAX_CHANGES, &n), 0,
+             "without its NUL in the count");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nA=1\t*\n",
+                           strlen("RDCUTR32-SET 1\nA=1\t*\n") + 1, back,
+                           TRS_MAX_CHANGES, &n), 0, "no end");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nA=1\t*\nEND\nX",
+                           strlen("RDCUTR32-SET 1\nA=1\t*\nEND\nX") + 1, back,
+                           TRS_MAX_CHANGES, &n), 0, "past the end");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nA=1\nEND\n",
+                           strlen("RDCUTR32-SET 1\nA=1\nEND\n") + 1, back,
+                           TRS_MAX_CHANGES, &n), 0, "a line with no tab");
+    CHECK_EQ(trs_req_parse("RDCUTR32-SET 1\nA=1\t*\tkey\nEND\n",
+                           strlen("RDCUTR32-SET 1\nA=1\t*\tkey\nEND\n") + 1,
+                           back, TRS_MAX_CHANGES, &n), 0,
+             "a driver key for every device, read");
+    /* One change more than the caller's room. */
+    {
+        TRS_CHANGE two[2];
+
+        memset(two, 0, sizeof(two));
+        strcpy(two[0].Name, "A");
+        strcpy(two[0].Value, "1");
+        strcpy(two[1].Name, "B");
+        strcpy(two[1].Value, "2");
+        CHECK_EQ(trs_req_make(two, 2, out, sizeof(out)), 1, "two changes");
+        CHECK_EQ(trs_req_parse(out, sizeof(out), back, 1, &n), 0,
+                 "more changes than the reader holds");
+    }
+
+    /* /set's argument. */
+    why = "";
+    CHECK_EQ(trs_arg("RdcUsbSilentInstall=1", &c[0], &why), 1, "Name=Value");
+    CHECK(strcmp(c[0].Name, "RdcUsbSilentInstall") == 0, "its name");
+    CHECK(strcmp(c[0].Value, "1") == 0, "its value");
+    why = "";
+    CHECK_EQ(trs_arg("no equals", &c[0], &why), 0, "no =");
+    CHECK(why[0] != '\0', "the reason");
+    why = "";
+    CHECK_EQ(trs_arg("=1", &c[0], &why), 0, "no name");
+    CHECK_EQ(trs_arg("Name=", &c[0], &why), 0, "no value");
+    why = "";
+    CHECK_EQ(trs_arg("Name=12\t3", &c[0], &why), 0, "a tab in the value");
+}
+
+/* ---- the texts and the window's small answers ---------------------------- */
+
+static void test_texts(void)
+{
+    TRS_ENV e;
+    TRS_ENV a5;
+    TRS_RAW raw;
+    TRS_RAW own[2];
+    char out[512];
+    unsigned char d[8];
+    const TRS_ROW *r;
+    int i;
+    int k;
+    TR_U32 v;
+
+    env_nt(&e);
+    a5 = e;
+    a5.Inst.Major = 5UL;
+    a5.Inst.Minor = 0UL;
+    a5.Inst.PirqController = 1;
+    a5.NoRouteW2kListed = 1;
+
+    /* Quick save: the install folder when both are known and made, else
+     * the documents, else nowhere. */
+    for (i = 0; i < 8; i++) {
+        int known = i & 1;
+        int made = (i >> 1) & 1;
+        int docs = (i >> 2) & 1;
+        int want = known && made ? TRS_QS_INSTALL
+                                 : (docs ? TRS_QS_DOCS : TRS_QS_NONE);
+
+        CHECK_EQ(trs_qs_where(known, made, docs), want, "where a save goes");
+    }
+    trs_qs_name(2026, 11, 26, 13, 5, 7, 0, out, sizeof(out));
+    CHECK(strcmp(out, "2026-11-26_130507") == 0, "the save's name");
+    trs_qs_name(2026, 11, 26, 13, 5, 7, 2, out, sizeof(out));
+    CHECK(strcmp(out, "2026-11-26_130507-2") == 0, "the second of a second");
+    trs_qs_name(999, 1, 2, 0, 0, 0, 0, out, sizeof(out));
+    CHECK(strcmp(out, "0999-01-02_000000") == 0, "the numbers are padded");
+
+    /* The hotkey: its choices, text and what the tool accepts. */
+    CHECK(trs_hk_choice(0) == TRS_HK_DEFAULT, "the default hotkey");
+    CHECK_EQ(trs_hk_choice(-1), 0, "no choice before the first");
+    CHECK_EQ(trs_hk_choice(TRS_HK_CHOICES), 0, "no choice past the last");
+    for (i = 0; i < TRS_HK_CHOICES; i++) {
+        v = trs_hk_choice(i);
+        CHECK(v != 0, "a choice");
+        CHECK_EQ(trs_hk_index(v), i, "a choice finds itself");
+        CHECK(trs_hk_ok(v) != 0, "a choice the tool accepts");
+        for (k = i + 1; k < TRS_HK_CHOICES; k++) {
+            CHECK(trs_hk_choice(k) != v, "choices differ");
+        }
+    }
+    CHECK_EQ(trs_hk_index(0), -1, "no key, no choice");
+    trs_hk_text(TRS_HK_DEFAULT, out, sizeof(out));
+    CHECK(strcmp(out, "Ctrl+Alt+F11") == 0, "the default's text");
+    trs_hk_text(0x2UL << 16 | 0x7AUL, out, sizeof(out));
+    CHECK(strcmp(out, "Ctrl+F11") == 0, "two keys");
+    trs_hk_text(0x3UL << 16 | 0x87UL, out, sizeof(out));
+    CHECK(strcmp(out, "Ctrl+Alt+F24") == 0, "the last function key");
+    CHECK_EQ(trs_hk_keys(TRS_HK_DEFAULT), 3, "three keys together");
+    CHECK_EQ(trs_hk_keys(0x2UL << 16 | 0x7AUL), 2, "two keys together");
+    CHECK_EQ(trs_hk_keys(0xFUL << 16 | 0x7AUL), 5, "all four together");
+    CHECK_EQ(trs_hk_ok(0x3UL << 16 | 0x7AUL), 1, "Ctrl+Alt+F11 is one");
+    CHECK_EQ(trs_hk_ok(0x3UL << 16 | 0x7BUL), 0, "F12 is NT's debugger");
+    CHECK_EQ(trs_hk_ok(0x1UL << 16 | 0x7AUL), 1, "Alt+F11 is one");
+    CHECK_EQ(trs_hk_ok(0x8UL << 16 | 0x7AUL), 0, "the Windows key is not");
+    CHECK_EQ(trs_hk_ok(0x0UL << 16 | 0x7AUL), 0, "no modifier is not");
+    CHECK_EQ(trs_hk_ok(0x3UL << 16 | 0x6FUL), 0, "F0 is not a function key");
+    CHECK_EQ(trs_hk_ok(0x3UL << 16 | 0x88UL), 0, "past F24 is not");
+
+    /* A PCI id's subsystem. */
+    CHECK_EQ(trs_subsys("PCI\\VEN_1B21&DEV_2425&SUBSYS_24251B21", &v), 1,
+             "the subsystem");
+    CHECK_EQ(v, 0x24251B21UL, "subsystem id and vendor");
+    CHECK_EQ(trs_subsys("PCI\\VEN_1B21&DEV_2425&SUBSYS_24251b21&REV_01", &v),
+             1, "without case, before the revision");
+    CHECK_EQ(trs_subsys("PCI\\VEN_1B21&DEV_2425", &v), 0, "no subsystem");
+    CHECK_EQ(trs_subsys("PCI\\VEN_1B21&DEV_2425&SUBSYS_24251B2", &v), 0,
+             "a subsystem short of eight digits");
+    CHECK_EQ(trs_subsys(NULL, &v), 0, "no id");
+
+    /* The tray's menu. */
+    CHECK(trs_tray_item(0) != NULL && strcmp(trs_tray_item(0), "&Open") == 0,
+          "the menu's first item");
+    CHECK(strcmp(trs_tray_item(3), "-") == 0, "a separator");
+    CHECK(strcmp(trs_tray_item(6), "E&xit") == 0, "the menu's last item");
+    CHECK(trs_tray_item(7) == NULL, "past the menu");
+    CHECK(trs_tray_item(-1) == NULL, "before the menu");
+
+    /* The STOP 0xA5 question. */
+    r = trs_row_find("RdcUsbIntelNoRouteIrq");
+    CHECK(r != NULL, "the no-route row");
+    if (r != NULL) {
+        CHECK_EQ(trs_a5_confirm(r, &a5, "0"), 1, "0 on 2000 asks");
+        CHECK_EQ(trs_a5_confirm(r, &a5, "1"), 0, "1 does not ask");
+        {
+            TRS_ENV xp = a5;
+            xp.Inst.Minor = 1UL;
+            CHECK_EQ(trs_a5_confirm(r, &xp, "0"), 0, "not on XP");
+        }
+        CHECK_EQ(trs_a5_confirm(r, &e, "0"), 0, "not on 7");
+        CHECK_EQ(trs_a5_confirm(r, &a5, "00"), 1, "00 is 0 too");
+        CHECK_EQ(trs_a5_confirm(r, &a5, "0x0"), 0, "not a decimal 0");
+        CHECK_EQ(trs_a5_confirm(NULL, &a5, "0"), 0, "no row");
+        trs_a5_text(out, sizeof(out));
+        CHECK(strstr(out, "STOP 0x000000A5") != NULL, "the question's text");
+        CHECK_EQ(trs_set_note(r, &a5, "0"), TRS_NOTE_A5, "the note is 0xA5's");
+    }
+    {
+        const TRS_ROW *psw = trs_row_find("RdcUsbIntelPortSwitch");
+
+        if (psw != NULL) {
+            CHECK_EQ(trs_set_note(psw, &e, "1"), TRS_NOTE_PSW,
+                     "the switch's warning");
+            CHECK_EQ(trs_set_note(psw, &e, "zz"), TRS_NOTE_NONE,
+                     "a refused value has no note");
+            trs_psw_text(1, 0, out, sizeof(out));
+            CHECK(strstr(out, "shared connectors") != NULL, "the switch on");
+            trs_psw_text(0, 1, out, sizeof(out));
+            CHECK(strstr(out, "no working driver") != NULL,
+                  "the switch off, no driver");
+        }
+    }
+
+    /* A raw reading and its text. */
+    d[0] = 2;
+    d[1] = 0;
+    d[2] = 0;
+    d[3] = 0;
+    trs_raw_from_query(TRS_Q_OK, TRS_REG_DWORD, 4, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_DWORD, "a DWORD");
+    CHECK_EQ(raw.Value, 2UL, "its value, little endian");
+    trs_raw_from_query(TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
+    trs_raw_from_query(TRS_Q_OK, TRS_REG_NONE, 0, NULL, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_ABSENT, "none with no data");
+    trs_raw_from_query(TRS_Q_MORE_DATA, TRS_REG_DWORD, 4, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "more data");
+    trs_raw_from_query(TRS_Q_ERROR, 0, 0, NULL, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_UNREAD, "an error");
+    d[0] = 'a';
+    d[1] = 'u';
+    d[2] = 't';
+    d[3] = 'o';
+    d[4] = 0;
+    trs_raw_from_query(TRS_Q_OK, TRS_REG_SZ, 5, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "a string");
+    CHECK(raw.IsText != 0, "a string is text");
+    CHECK(strcmp(raw.Text, "auto") == 0, "the string's text");
+
+    r = by_effect(TRS_EFF_NONZERO);
+    if (r != NULL) {
+        raw.State = TRS_RAW_DWORD;
+        raw.Value = 5;
+        trs_raw_text(r, &raw, out, sizeof(out));
+        CHECK(strstr(out, "reads it as") != NULL, "a value read otherwise");
+        raw.State = TRS_RAW_ABSENT;
+        trs_raw_text(r, &raw, out, sizeof(out));
+        CHECK(strncmp(out, "not set", 7) == 0, "not set");
+        raw.State = TRS_RAW_UNREAD;
+        trs_raw_text(r, &raw, out, sizeof(out));
+        CHECK(strcmp(out, "could not be read") == 0, "unread");
+        raw.State = TRS_RAW_DWORD;
+        raw.Value = 1;
+        trs_now_text(r, &raw, NULL, 0, out, sizeof(out));
+        CHECK(strstr(out, "(machine-wide)") != NULL, "the machine-wide value");
+        own[0] = raw;
+        own[1] = raw;
+        own[1].Value = 0;
+        trs_now_text(r, NULL, own, 2, out, sizeof(out));
+        CHECK(strstr(out, "not the same on every controller") != NULL,
+              "two controllers that differ");
+        own[1] = raw;
+        trs_now_text(r, NULL, own, 2, out, sizeof(out));
+        CHECK(strstr(out, "not the same") == NULL, "two that agree");
+        {
+            INST_U32 held[2];
+
+            held[0] = 1;
+            held[1] = 0;
+            own[0] = raw;
+            own[1] = raw;
+            own[0].Value = 5;
+            own[1].Value = 5;
+            trs_now_text_each(r, NULL, own, 2, held, out, sizeof(out));
+            CHECK(strstr(out, "not the same") != NULL,
+                  "held to different bounds");
+        }
+    }
+
+    /* A caution's text is complete: no format left in it. */
+    for (i = 0; i < trs_row_count(); i++) {
+        const TRS_ROW *x = trs_row_at(i);
+        const char *c = trs_caution(x);
+
+        if (c == NULL) {
+            continue;
+        }
+        trs_caution_text(x, 1UL, out, sizeof(out));
+        CHECK(out[0] != '\0', "a caution has its text");
+        CHECK(strstr(out, "%s") == NULL, "no format left in a caution");
+        CHECK(strstr(out, "%d") == NULL, "no number format left either");
+    }
+    CHECK(trs_caution(NULL) == NULL, "no row, no caution");
+    trs_caution_text(NULL, 0, out, sizeof(out));
+    CHECK(out[0] == '\0', "no row, no caution's text");
+}
+
+int main(void)
+{
+    RdcuHostNoDialogs();
+    {
+    test_table();
+    test_state();
+    test_values();
+    test_force_older();
+    test_effective();
+    test_apply();
+    test_req();
+    test_texts();
+
+    printf("test_trset: %d checks, %d failures\n", checks, failures);
+    return failures;
+    }
+}

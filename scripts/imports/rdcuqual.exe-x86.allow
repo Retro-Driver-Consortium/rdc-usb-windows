@@ -1,0 +1,20 @@
+# The import list of RDCUQUAL.EXE, rdc-usb-core's check of a machine for
+# its USB host controllers, x86, as the package carries it in tools\rdcuqual
+# (roadmap task 13.6; AGENTS.md, "The rules that define this repository"),
+# read by scripts/check-imports.ps1 for the image of that architecture.
+#
+# The program is built by rdc-usb-core's scripts\build-rdcuqual.ps1 and is
+# not a Windows program: it has no import table. It is an LE image with a DOS
+# extender's stub, which this check reads
+# as it reads a VxD, by a byte scan for int 20h and the dword after it
+# (the section "What a list covers" of scripts/imports/README.md). The scan
+# finds one match, at file offset 0x1D3BB of the image the core's commit
+# d3a3a823a49d builds: a table of the program's own software-interrupt
+# stubs, each int N followed by ret (CD NN C3), where the stub for int 20h
+# is followed by C3 CD 21 C3, the bytes after CD 20 read as the service
+# 0xCDC3 (4DC3 below 8000) of device C321h. It is not a call: the bytes are
+# the stub's own ret and the next stub's int 21h, and the program runs under
+# DOS, with no VMM to call. A false match fails the check like a real call
+# (the README), so it is listed here, with this note.
+#
+VXD!C321.4DC3   all   not a call: the stub for int 20h in the program's table of software-interrupt stubs, followed by the bytes C3 CD 21 C3 (file offset 0x1D3BB of the image built from rdc-usb-core d3a3a823a49d)

@@ -1,0 +1,69 @@
+RDDET 1 platform 9x version 4.10 build 2222 csd " A " wow64 0
+os.Version = [t1 n11] Windows 98
+os.VersionNumber = [t1 n10] 4.10.2222
+os.SubVersionNumber = [t1 n4]  A 
+os.ProductName = [t1 n21] Microsoft Windows 98
+os.CurrentConfig = 0001
+runtime cfgmgr32 loaded cm yes cm_prop yes version.dll yes scm yes
+
+[controller PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10\BUS_00&DEV_08&FUNC_00]
+reg.Capabilities = [t3 n4] 14,00,00,00
+reg.HardwareID = [t1 n182] PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10,PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4,PCI\VEN_8086&DEV_24CD&REV_10&CC_0C03,PCI\VEN_8086&DEV_24CD&CC_0C0320,PCI\VEN_8086&DEV_24CD&CC_0C03
+reg.CompatibleIDs = [t1 n134] PCI\VEN_8086&DEV_24CD&REV_10,PCI\VEN_8086&DEV_24CD,PCI\VEN_8086&CC_0C0320,PCI\VEN_8086&CC_0C03,PCI\VEN_8086,PCI\CC_0C0320,PCI\CC_0C03
+reg.DeviceDesc = [t1 n72] (text)
+reg.HWRevision = [t1 n4] 016
+reg.ClassGUID = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+reg.Class = [t1 n4] USB
+reg.Driver = [t1 n9] USB\0005
+reg.Mfg = [t1 n6] (text)
+reg.ConfigFlags = [t3 n4] 00,00,00,00
+reg.DetectedLegacyBIOS = [t4 n4] 0x00000000
+reg.Serial = [t3 n8] 03,00,00,00,00,00,00,00
+reg.SymbolicName = [t1 n68] \DosDevices\0000000000000003#{3abf6f2d-71c4-462a-8a92-1e6861e6af27}
+type.reg hardware none compatible EHCI
+profile. (no key)
+driverkey System\CurrentControlSet\Services\Class\USB\0005
+  DevLoader = [t1 n8] *NTKERN
+  NTMPDriver = [t1 n12] usbehci.sys
+  EnumPropPages = [t1 n35] sysclass.dll,USBControllerPropPage
+  InfPath = [t1 n9] USB2.INF
+  InfSection = [t1 n5] EHCI
+  ProviderName = [t1 n10] Microsoft
+  DriverDate = [t1 n11]  5-29-2007
+  DriverDesc = [t1 n72] (text)
+  MatchingDeviceId = [t1 n22] PCI\VEN_8086&DEV_24CD
+file C:\WINDOWS\INF\USB2.INF present size 7738 no version resource
+file C:\WINDOWS\INF\OTHER\USB2.INF absent (error 3)
+file C:\WINDOWS\SYSTEM32\DRIVERS\usbehci.sys present size 19792 version 5.0.2195.6882
+cm.locate normal ok
+cm.node PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10\BUS_00&DEV_08&FUNC_00 status 0x19886ACE problem 0 (cr 0)
+cm.DeviceDesc need 72 (cr 0) = [t1 n72] (text)
+cm.HardwareID need 183 (cr 0) = [t1 n16382] PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10
+cm.CompatibleIDs need 135 (cr 0) = [t1 n16382] PCI\VEN_8086&DEV_24CD&REV_10
+cm.Service need 0 (cr 37) = ! cr 37
+cm.Class need 4 (cr 0) = [t1 n4] USB
+cm.ClassGUID need 39 (cr 0) = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+cm.Driver need 9 (cr 0) = [t1 n9] USB\0005
+cm.ConfigFlags need 4 (cr 0) = [t3 n4] 00,00,00,00
+cm.Mfg need 6 (cr 0) = [t1 n6] (text)
+cm.FriendlyName need 0 (cr 37) = ! cr 37
+cm.LocationInformation need 0 (cr 37) = ! cr 37
+cm.UpperFilters need 0 (cr 37) = ! cr 37
+cm.LowerFilters need 0 (cr 37) = ! cr 37
+type.cm hardware none compatible EHCI
+child.node USB\ROOT_HUB20\PCI&VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10&BUS_00&DEV_08&FUNC_00 status 0x19886ACE problem 0 (cr 0)
+child.DeviceDesc need 17 (cr 0) = [t1 n17] (text)
+child.HardwareID need 86 (cr 0) = [t1 n16382] USB\ROOT_HUB20&VID8086&PID24CD&REV0010
+child.CompatibleIDs need 0 (cr 37) = ! cr 37
+child.Service need 0 (cr 37) = ! cr 37
+child.Class need 4 (cr 0) = [t1 n4] USB
+child.ClassGUID need 39 (cr 0) = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+child.Driver need 9 (cr 0) = [t1 n9] USB\0013
+child.ConfigFlags need 4 (cr 0) = [t3 n4] 00,00,00,00
+child.Mfg need 37 (cr 0) = [t1 n37] (text)
+child.FriendlyName need 0 (cr 37) = ! cr 37
+child.LocationInformation need 0 (cr 37) = ! cr 37
+child.UpperFilters need 0 (cr 37) = ! cr 37
+child.LowerFilters need 0 (cr 37) = ! cr 37
+
+RDDET END

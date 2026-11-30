@@ -1,0 +1,16 @@
+# The commit of rdc-usb-function-drivers whose INF-only packages
+# (src/class/inf), and later its WDM class binaries with their INFs, the
+# packages carry (roadmap task 8.8; design record 0012, section 11.2; roadmap
+# question 183): for now a sibling checkout, rdc-usb-function-drivers beside this
+# repository, as core.commit has it for rdc-usb-core; a submodule once
+# rdc-usb-function-drivers is pushed.
+#
+# scripts\make-packages.ps1 finds that checkout through -ClassDir, else the
+# environment variable RDCU_FUNCTION_DIR, else ..\rdc-usb-function-drivers beside
+# this repository, reads `git -C <class> rev-parse HEAD` and stops when it is
+# not the commit below, unless the files it takes are that commit's there.
+# The release payload is read from that pin's flat releases/ tree and
+# checked against scripts/class-release-files.sha256.
+#
+# One line that is not a comment: the full commit.
+ed39bc441930a9c79db48326c42ab758d42fb8ec

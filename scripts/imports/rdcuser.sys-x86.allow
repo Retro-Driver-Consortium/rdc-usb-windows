@@ -1,0 +1,61 @@
+# The import list of rdcuser.sys, x86, rdc-usb-function-drivers' serial front
+# end (its design record 0038, scripts\imports\rdcuser.imports), read by
+# scripts\check-imports.ps1 for the image of that architecture and, in
+# scripts\imports\systems-winwdm.list, held row by row to what rdc-winwdm
+# answers on Windows 95 and NT 3.1 to 4.0 (design record 0053, section 5).
+# The rows are that repository's list, which the image imports exactly; every
+# row is a kernel or HAL name both of rdc-winwdm's loaders give, held here to
+# docs\gap-analysis\winwdm-names.csv.
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+hal.dll!KeStallExecutionProcessor           all
+hal.dll!KfAcquireSpinLock                   all
+hal.dll!KfReleaseSpinLock                   all
+ntoskrnl.exe!DbgPrint                       all
+ntoskrnl.exe!ExAllocatePoolWithTag          all
+ntoskrnl.exe!ExFreePool                     all
+ntoskrnl.exe!InterlockedDecrement           all
+ntoskrnl.exe!InterlockedExchange            all
+ntoskrnl.exe!InterlockedIncrement           all
+ntoskrnl.exe!IoAttachDeviceToDeviceStack    all
+ntoskrnl.exe!IoCancelIrp                    all
+ntoskrnl.exe!IoCreateDevice                 all
+ntoskrnl.exe!IoCreateSymbolicLink           all
+ntoskrnl.exe!IoDeleteDevice                 all
+ntoskrnl.exe!IoDeleteSymbolicLink           all
+ntoskrnl.exe!IoDetachDevice                 all
+ntoskrnl.exe!IofCallDriver                  all
+ntoskrnl.exe!IofCompleteRequest             all
+ntoskrnl.exe!IoInitializeIrp                all
+ntoskrnl.exe!IoIsWdmVersionAvailable        all
+ntoskrnl.exe!IoOpenDeviceRegistryKey        all
+ntoskrnl.exe!IoReleaseCancelSpinLock        all
+ntoskrnl.exe!KeCancelTimer                  all
+ntoskrnl.exe!KeClearEvent                   all
+ntoskrnl.exe!KeDelayExecutionThread         all
+ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel   all
+ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel all
+ntoskrnl.exe!KeInitializeDpc                all
+ntoskrnl.exe!KeInitializeEvent              all
+ntoskrnl.exe!KeInitializeSpinLock           all
+ntoskrnl.exe!KeInitializeTimer              all
+ntoskrnl.exe!KeInitializeTimerEx            all
+ntoskrnl.exe!KeInsertQueueDpc               all
+ntoskrnl.exe!KeQueryInterruptTime           all
+ntoskrnl.exe!KeSetEvent                     all
+ntoskrnl.exe!KeSetTimer                     all
+ntoskrnl.exe!KeWaitForMultipleObjects       all
+ntoskrnl.exe!KeWaitForSingleObject          all
+ntoskrnl.exe!ObfDereferenceObject           all
+ntoskrnl.exe!ObReferenceObjectByHandle      all
+ntoskrnl.exe!PoCallDriver                   all
+ntoskrnl.exe!PoStartNextPowerIrp            all
+ntoskrnl.exe!PsCreateSystemThread           all
+ntoskrnl.exe!PsTerminateSystemThread        all
+ntoskrnl.exe!RtlDeleteRegistryValue         all
+ntoskrnl.exe!RtlInitUnicodeString           all
+ntoskrnl.exe!RtlWriteRegistryValue          all
+ntoskrnl.exe!ZwClose                        all
+ntoskrnl.exe!ZwQueryValueKey                all
+ntoskrnl.exe!ZwWaitForSingleObject          all

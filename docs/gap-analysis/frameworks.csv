@@ -1,0 +1,211 @@
+file,system,present,version,size,sha256
+ntkern.vxd,95 RTM,absent,,,
+usbd.sys,95 RTM,absent,,,
+usbhub.sys,95 RTM,absent,,,
+uhcd.sys,95 RTM,absent,,,
+openhci.sys,95 RTM,absent,,,
+usbccgp.sys,95 RTM,absent,,,
+usbstor.sys,95 RTM,absent,,,
+usbstor.inf,95 RTM,absent,,,
+usbntmap.sys,95 RTM,absent,,,
+usbmphlp.pdr,95 RTM,absent,,,
+hidclass.sys,95 RTM,absent,,,
+hidparse.sys,95 RTM,absent,,,
+hidusb.sys,95 RTM,absent,,,
+ks.sys,95 RTM,absent,,,
+portcls.sys,95 RTM,absent,,,
+stream.sys,95 RTM,absent,,,
+usbcamd.sys,95 RTM,absent,,,
+usbaudio.sys,95 RTM,absent,,,
+wdmaud.sys,95 RTM,absent,,,
+sysaudio.sys,95 RTM,absent,,,
+ccport.sys,95 RTM,absent,,,
+usbprint.sys,95 RTM,absent,,,
+usbscan.sys,95 RTM,absent,,,
+usbser.sys,95 RTM,absent,,,
+usb.inf,95 RTM,absent,,,
+ndis.vxd,95 RTM,present,4.0.0.950,99084,f532d3c2869af149e21e842d19cc29f08918bc682959a938f1f74f5b9f66b874
+ndis.sys,95 RTM,absent,,,
+ntmap.sys,95 RTM,absent,,,
+scsiport.pdr,95 RTM,present,4.0.0.950,23133,d499e393d01c09ce28445f8b2c1dd15c1f158a62ad9828fdc050e5b3d37ef2f6
+pci.vxd,95 RTM,present,4.0.0.950,24535,3807bdb925757da70c15037ee9075a9a4262faefc0acff4650e494bc655e3af8
+ntkern.vxd,95 OSR2,absent,,,
+usbd.sys,95 OSR2,absent,,,
+usbhub.sys,95 OSR2,absent,,,
+uhcd.sys,95 OSR2,absent,,,
+openhci.sys,95 OSR2,absent,,,
+usbccgp.sys,95 OSR2,absent,,,
+usbstor.sys,95 OSR2,absent,,,
+usbstor.inf,95 OSR2,absent,,,
+usbntmap.sys,95 OSR2,absent,,,
+usbmphlp.pdr,95 OSR2,absent,,,
+hidclass.sys,95 OSR2,absent,,,
+hidparse.sys,95 OSR2,absent,,,
+hidusb.sys,95 OSR2,absent,,,
+ks.sys,95 OSR2,absent,,,
+portcls.sys,95 OSR2,absent,,,
+stream.sys,95 OSR2,absent,,,
+usbcamd.sys,95 OSR2,absent,,,
+usbaudio.sys,95 OSR2,absent,,,
+wdmaud.sys,95 OSR2,absent,,,
+sysaudio.sys,95 OSR2,absent,,,
+ccport.sys,95 OSR2,absent,,,
+usbprint.sys,95 OSR2,absent,,,
+usbscan.sys,95 OSR2,absent,,,
+usbser.sys,95 OSR2,absent,,,
+usb.inf,95 OSR2,absent,,,
+ndis.vxd,95 OSR2,present,4.0.0.1111,116301,fee533e48213d50adbec074c8ee75bb9784ac964cd1f5de0372b4d468dd347b2
+ndis.sys,95 OSR2,absent,,,
+ntmap.sys,95 OSR2,absent,,,
+scsiport.pdr,95 OSR2,present,4.0.0.1111,23134,b05af91cbebcc2d5e239768a24fd8dbef3081c46b3f02aa99115b963cb90837a
+pci.vxd,95 OSR2,present,4.0.0.1111,42247,72569b5db6428051b03603889a098a62ef8c9025c02f461f2c152c684c2a3018
+ntkern.vxd,95 + USB supplement,present,4.3.0.1212,111662,4e9dcbaf7c9d9ad1b46998a5ad2a6755ae0a6302260b65abc9ee932c4f3fe954
+usbd.sys,95 + USB supplement,present,4.3.0.1214,18240,6f44369a84e20b0db14b5433e29b50e068ee31fe0279a100e89b6d50f0601cdb
+usbhub.sys,95 + USB supplement,present,4.3.0.1214,28256,a7e2d5d5cf43057d11ea08c8b4947e2f3b8b34797cad8f9865b5ed0382af2e0d
+uhcd.sys,95 + USB supplement,present,4.3.0.1214,38496,e24392270deb1a912cf98d8410aec3ae481c66a834fcf35a3143d4e436dfb79d
+openhci.sys,95 + USB supplement,present,4.3.0.1214,30720,ddd396c1709f6dca5b9d184a6fc1dd5b609a55697eaf4fff56c40547d39b6160
+usbccgp.sys,95 + USB supplement,absent,,,
+usbstor.sys,95 + USB supplement,absent,,,
+usbstor.inf,95 + USB supplement,absent,,,
+usbntmap.sys,95 + USB supplement,absent,,,
+usbmphlp.pdr,95 + USB supplement,absent,,,
+hidclass.sys,95 + USB supplement,absent,,,
+hidparse.sys,95 + USB supplement,absent,,,
+hidusb.sys,95 + USB supplement,absent,,,
+ks.sys,95 + USB supplement,absent,,,
+portcls.sys,95 + USB supplement,absent,,,
+stream.sys,95 + USB supplement,absent,,,
+usbcamd.sys,95 + USB supplement,present,4.3.0.1212,20560,6e82b82129282124f0063b9006815de52b2aadfdac4159551458e013949abc7f
+usbaudio.sys,95 + USB supplement,absent,,,
+wdmaud.sys,95 + USB supplement,absent,,,
+sysaudio.sys,95 + USB supplement,absent,,,
+ccport.sys,95 + USB supplement,absent,,,
+usbprint.sys,95 + USB supplement,absent,,,
+usbscan.sys,95 + USB supplement,absent,,,
+usbser.sys,95 + USB supplement,absent,,,
+usb.inf,95 + USB supplement,present,,,
+ndis.vxd,95 + USB supplement,present,4.0.0.1111,116301,fee533e48213d50adbec074c8ee75bb9784ac964cd1f5de0372b4d468dd347b2
+ndis.sys,95 + USB supplement,absent,,,
+ntmap.sys,95 + USB supplement,absent,,,
+scsiport.pdr,95 + USB supplement,present,4.0.0.1111,23134,b05af91cbebcc2d5e239768a24fd8dbef3081c46b3f02aa99115b963cb90837a
+pci.vxd,95 + USB supplement,present,4.0.0.1111,42247,72569b5db6428051b03603889a098a62ef8c9025c02f461f2c152c684c2a3018
+ntkern.vxd,95 OSR2.5,absent,,,
+usbd.sys,95 OSR2.5,absent,,,
+usbhub.sys,95 OSR2.5,absent,,,
+uhcd.sys,95 OSR2.5,absent,,,
+openhci.sys,95 OSR2.5,absent,,,
+usbccgp.sys,95 OSR2.5,absent,,,
+usbstor.sys,95 OSR2.5,absent,,,
+usbstor.inf,95 OSR2.5,absent,,,
+usbntmap.sys,95 OSR2.5,absent,,,
+usbmphlp.pdr,95 OSR2.5,absent,,,
+hidclass.sys,95 OSR2.5,absent,,,
+hidparse.sys,95 OSR2.5,absent,,,
+hidusb.sys,95 OSR2.5,absent,,,
+ks.sys,95 OSR2.5,absent,,,
+portcls.sys,95 OSR2.5,absent,,,
+stream.sys,95 OSR2.5,absent,,,
+usbcamd.sys,95 OSR2.5,absent,,,
+usbaudio.sys,95 OSR2.5,absent,,,
+wdmaud.sys,95 OSR2.5,absent,,,
+sysaudio.sys,95 OSR2.5,absent,,,
+ccport.sys,95 OSR2.5,absent,,,
+usbprint.sys,95 OSR2.5,absent,,,
+usbscan.sys,95 OSR2.5,absent,,,
+usbser.sys,95 OSR2.5,absent,,,
+usb.inf,95 OSR2.5,absent,,,
+ndis.vxd,95 OSR2.5,present,4.0.0.1111,116301,fee533e48213d50adbec074c8ee75bb9784ac964cd1f5de0372b4d468dd347b2
+ndis.sys,95 OSR2.5,absent,,,
+ntmap.sys,95 OSR2.5,absent,,,
+scsiport.pdr,95 OSR2.5,present,4.0.0.1111,23134,b05af91cbebcc2d5e239768a24fd8dbef3081c46b3f02aa99115b963cb90837a
+pci.vxd,95 OSR2.5,present,4.0.0.1111,42247,72569b5db6428051b03603889a098a62ef8c9025c02f461f2c152c684c2a3018
+ntkern.vxd,98 FE,present,4.10.0.1998,194494,2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60
+usbd.sys,98 FE,present,4.10.0.1998,16960,25e843c95221cf5a6a464f2373e7f99f7164a1a451e2e1ee670ff81e1a4a9c59
+usbhub.sys,98 FE,present,4.10.0.1998,26768,20f095f3e9dcd79bc8e42e2ce9bdae8e1c8e0ba0f21f6df860b8d134356d585f
+uhcd.sys,98 FE,present,4.10.0.1998,25712,2199cb6c2930bbe64e5260b16c3b78afc78759f1064a32a43fed225a96c67ffb
+openhci.sys,98 FE,present,4.10.0.1998,20496,2e672222c6baee0e81194795b244baf6b90d74bb8f144f348157b2acd31a1b27
+usbccgp.sys,98 FE,absent,,,
+usbstor.sys,98 FE,absent,,,
+usbstor.inf,98 FE,absent,,,
+usbntmap.sys,98 FE,absent,,,
+usbmphlp.pdr,98 FE,absent,,,
+hidclass.sys,98 FE,present,4.10.0.1998,19616,c561d157a8dd4970bbcd8f6a0414eca7fa98db72893ef42dbe1e8afb4c00878c
+hidparse.sys,98 FE,present,4.10.0.1998,40352,eeda4a74b73c47324e7e00246b477bb4e12b6354c4f84e6992c3df130fa020f2
+hidusb.sys,98 FE,present,4.10.0.1998,9168,916cdaf6e0665b1e5a5f4ea154c5422e2f084fa4ee5c7d149999093f79cc67bd
+ks.sys,98 FE,present,4.10.0.1998,41728,ee3656eed9045f0aa7b6de402e0c180922265f12be2342e7379e042e976fdb3b
+portcls.sys,98 FE,present,4.10.0.1998,106928,255e3ffba8704391078572cc099b56639e3e30e88b396b7dcedaea28154c0809
+stream.sys,98 FE,present,4.10.0.1998,34480,649459e405a6f5ff76198fa4d1934ea31468f26be52d85b99288e07b1a9c4f3a
+usbcamd.sys,98 FE,present,4.10.0.1998,12944,7ff5820070b048d9ed7f04e47fbf1f2d2d9bb1abfa56215477adc997a320dd32
+usbaudio.sys,98 FE,present,4.10.0.1998,34032,8ba7e18b48c7d053b03a02258badc7de282fcb8fc0d305b507b20e0337aaeb05
+wdmaud.sys,98 FE,present,4.10.0.1998,63104,948f2cab00764a5a70c29492e7ed6368ab6a13e0e7f92253384596958bddfe1a
+sysaudio.sys,98 FE,present,4.10.0.1998,38928,997f8b347cf19e6dc6a5f4873f5ffc23b9fffcc3483e6fe34bdfbc413c6a5b3e
+ccport.sys,98 FE,absent,,,
+usbprint.sys,98 FE,absent,,,
+usbscan.sys,98 FE,present,4.10.0.1998,8944,1593856c798d3714bdbb7f6e05107896ed008778d47c56f9be63a9b179fe23f3
+usbser.sys,98 FE,absent,,,
+usb.inf,98 FE,present,,,
+ndis.vxd,98 FE,present,4.10.0.1998,157869,01167350e00b94834137b9f3ca9782603516aa8b912b6f637f5dc9d23a5f9bd6
+ndis.sys,98 FE,absent,,,
+ntmap.sys,98 FE,absent,,,
+scsiport.pdr,98 FE,present,4.10.0.1998,23650,c3c5a65307428c9f2db903cf03ee7df4ea63fc9ec2a7d2f38c3bb4642c54c562
+pci.vxd,98 FE,present,4.10.0.1998,65895,46082fcad1d3ce49c3cc24edb1790ea02a9a3bde8226376605595655faa9c697
+ntkern.vxd,98 SE,present,4.10.0.2222,195238,fc635ee394f3bde5823c6b900e5ca4739a3f326b8fa611beb9122a0fc54e672e
+usbd.sys,98 SE,present,4.10.0.2222,18912,0118db141d3fd7a51c72ab71d575939794fe5985caf76d7570a352c00af6f56a
+usbhub.sys,98 SE,present,4.10.0.2222,35680,e898b75f2449eb9e5bbcb3fadf7387c9819f1c7d2c6d49bad83d8236f46afc31
+uhcd.sys,98 SE,present,4.10.0.2222,30448,7457d69ebc5d7ed456c8401b19c218a21fe16adc8bc8e3d0d2c744785654554b
+openhci.sys,98 SE,present,4.10.0.2222,23632,6e3d33a8868ce146f37ee24556692e477928e57e2b4fe5d4a865db6200ce401d
+usbccgp.sys,98 SE,absent,,,
+usbstor.sys,98 SE,absent,,,
+usbstor.inf,98 SE,absent,,,
+usbntmap.sys,98 SE,absent,,,
+usbmphlp.pdr,98 SE,absent,,,
+hidclass.sys,98 SE,present,4.10.0.2222,23520,2432b4d46c3d9291b49f47fc035da182150d41cab46d938df5924f4603bbd9df
+hidparse.sys,98 SE,present,4.10.0.2222,44368,8eb2b9e967d3576a8aa44e946e36a3ae7ccbeb514f7805ceb77199b4cfa8f8df
+hidusb.sys,98 SE,present,4.10.0.2222,9296,307cd8d8c1e90ca89df1c4e23a2cb459e9e700e8c5561b7d9fd3b20711cd0196
+ks.sys,98 SE,present,4.10.0.2222,98432,3548733a21060b88d6cab8df822d0f68c0b98f6b9c207a8ec63bdca76f67a35c
+portcls.sys,98 SE,present,4.10.0.2222,165424,c219603d7ba78ded4bbcd1d9636e68f9bc435d3914ac50f7a95d6c44e2c61b1e
+stream.sys,98 SE,present,4.10.0.2222,39776,0e882aefb3eb6b4987fe5846bd458e9943fd5d093c2ca556108e9f0d37b65983
+usbcamd.sys,98 SE,present,4.10.0.1998,12944,7ff5820070b048d9ed7f04e47fbf1f2d2d9bb1abfa56215477adc997a320dd32
+usbaudio.sys,98 SE,present,4.10.0.2222,40272,7af79d9bbfd6bce0c19ade3415cdd58f6bc1c278e4f40e41bf7e82b67122eb31
+wdmaud.sys,98 SE,present,4.10.0.2222,68096,014ca5df60b6840fcfefb8b83fcd611b5c8c6f93be77615e759ad2aae6b424f4
+sysaudio.sys,98 SE,present,4.10.0.2222,45456,db41e1479dc63353befbe8541ef22c07a1a0d81e82af5d48055adf2a35200a0e
+ccport.sys,98 SE,present,4.10.0.2222,31680,0d09ce27ea50767fe9213d3ec17d70d92a1f2b0fb98cdcbf29f488b216f3667b
+usbprint.sys,98 SE,absent,,,
+usbscan.sys,98 SE,present,4.10.0.1998,8944,1593856c798d3714bdbb7f6e05107896ed008778d47c56f9be63a9b179fe23f3
+usbser.sys,98 SE,present,4.10.0.2222,21296,171dec3223cac3acdd6b9c104f4ab258f715e0fb2ce6bf3e336a6b26dc1f4237
+usb.inf,98 SE,present,,,
+ndis.vxd,98 SE,present,4.10.0.2222,166029,71c52bc6aedd76aed7b6e3d87b413689c3c711a1d896da9fa36435ba1363ff94
+ndis.sys,98 SE,absent,,,
+ntmap.sys,98 SE,present,4.10.0.2222,9360,6e453d9645a3b674c112a7c7770e5788f3d336e154f20b4f1808991186c53c04
+scsiport.pdr,98 SE,present,4.10.0.2222,23650,8a0712513067edb75e2146beef889845bf5d77bc293558b9c359af8ced0f4be7
+pci.vxd,98 SE,present,4.10.0.2222,65895,a9268f51f5a486817f5484686398215b3600c8eb3608773195ea05ecfacb303d
+ntkern.vxd,ME,present,4.90.0.3000,203994,ab2d01dd05f9dbd3c09970c4b69702826701c166684a53b72f221ee19a66b950
+usbd.sys,ME,present,4.90.3000.0,22928,9b3bffae3c2109b8629622a3e2080a728921cc311d2d74d443b5ee4140dbbea7
+usbhub.sys,ME,present,4.90.3000.0,41904,8b85b5c0aca452c0f5a92dabe2220a57ac392977434c070ce878b8713fc9d116
+uhcd.sys,ME,present,4.90.3000.0,34608,f11594efb7215699dd030d02589a97cbf063badfa11bc0d69dad91cf5bc262e2
+openhci.sys,ME,present,4.90.3000.0,25744,3649946306c554813ab1f1f1db997d0929b414ac43bfb566554ae07b1ed6a5d1
+usbccgp.sys,ME,present,4.90.3000.0,18288,731061fc288dc9358fc38dea1a463b5f4407b09b69bb3842c2a7a6941e4626ca
+usbstor.sys,ME,present,4.90.3000.0,21040,b92a6a1582287867d4950495c0a746f0f5d8831bc311061423f8645073e42d8c
+usbstor.inf,ME,present,,,
+usbntmap.sys,ME,present,4.90.0.3000,7136,d1595cdbfdc22925c4e47d1720f117fe6c9beda36417ba41a1fd7398878cc6e4
+usbmphlp.pdr,ME,present,4.90.0.3000,4861,0cf971891bae64ee35e90181b3659da0a6a4dc0556ba09beaafb5790ebbca836
+hidclass.sys,ME,present,4.90.3000.0,25584,07b5d374224b17ac148cf328cccc2a8425fcbd8027a2ffaa9fc0de3f95d159cb
+hidparse.sys,ME,present,4.90.3000.0,23536,5a6106e194bb4e4f9ea5fd87624d3ce055384a0c5648cc74645dd642f9ec1dd9
+hidusb.sys,ME,present,4.90.3000.0,14256,6648b28ccfebd58ce4fa328a3f39a86e18ca529b848f25e24891bdedcd842b91
+ks.sys,ME,present,4.90.3000.0,113808,22cd9ed3044f276f2277904d7198233e62cc7eb3468939eda2be191571d1e49b
+portcls.sys,ME,present,4.90.3000.0,146128,1038db09f223428de255f703d5e4522c97a4ba58bac5f5a67adffa3bfbd63592
+stream.sys,ME,present,4.90.3000.0,42448,44846aa7caf3da6073f290799bd15b6edd16d9fb987ab6a8ee36bfcbf8b3bd39
+usbcamd.sys,ME,present,4.10.0.1998,12944,7ff5820070b048d9ed7f04e47fbf1f2d2d9bb1abfa56215477adc997a320dd32
+usbaudio.sys,ME,present,4.90.3000.0,49872,6b5ea52051ce1538f20e1f6394f5d13a9cf0aaa56a7390d0d7fcfe600367fb27
+wdmaud.sys,ME,present,4.90.0.3000,100112,a0c18a359a3ea725d493de815b9776e9a92fd9693a182ea2bd26b498ba945439
+sysaudio.sys,ME,present,4.90.3000.0,48912,27b783fa7fc9e77e5007b68637a70105187dccec6b9dd697341d25bf4e4ef461
+ccport.sys,ME,present,4.90.0.3000,41520,a1c98d4fd33b24d2621494ab4c4b7735a5ae441261b538379a07f2953f73cb2a
+usbprint.sys,ME,present,4.90.3000.0,22640,bcda36400ec5fe6b95cd33d73d63ad1712c24598506fbd410f469e48c0944975
+usbscan.sys,ME,present,4.90.3000.0,14000,42fd9337997cc8b21e04256cd90830d9782ede54bd8415ead29ae5cfa23e3e6b
+usbser.sys,ME,present,4.90.0.3000,22208,54543094b503efdf297d26676b706296a0a7f86792cdda11613ddb05d8036acc
+usb.inf,ME,present,,,
+ndis.vxd,ME,present,4.90.0.3000,157397,9e0f9ada90bdc93985858d14a451ab706584ffc4e6f49ba69f48c00c7a332db2
+ndis.sys,ME,absent,,,
+ntmap.sys,ME,present,4.90.0.3000,8704,1cd2624d70034c5968cd41969ee2ab0c9e74596a5ce0bead782772ea536a43cb
+scsiport.pdr,ME,present,4.90.0.3000,26957,bfac66edd87be878be4f1965b53d712ad924b56c7ee1256d809e84980d6df74b
+pci.vxd,ME,present,4.90.0.3000,70539,5fcb833b90693617fc8003e3d84e48e7b24058cd579096a43e28effeae61cb58

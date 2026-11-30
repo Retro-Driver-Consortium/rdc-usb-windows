@@ -1,0 +1,6 @@
+# Test scaffolding (../README.md): built with WDK 7.1's build environment.
+TARGETNAME=urb32t
+TARGETTYPE=DRIVER
+TARGETLIBS=$(DDK_LIB_PATH)\usbd.lib
+MSC_WARNING_LEVEL=/W4 /WX
+SOURCES=urb32t.c

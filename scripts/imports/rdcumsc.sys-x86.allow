@@ -1,0 +1,72 @@
+# The import list of rdcumsc.sys, x86, rdc-usb-function-drivers' storage front
+# end (its design record 0029, scripts\imports\rdcumsc.imports), read by
+# scripts\check-imports.ps1 for the image of that architecture and, in
+# scripts\imports\systems-winwdm.list, held row by row to what rdc-winwdm
+# answers on Windows 95 and NT 3.1 to 4.0 (design record 0053, section 5).
+# The rows cover the FD pin and the storage imports added on FD dev.
+# systems-9x.list checks the Windows 98 FE and 98 SE registrations in
+# docs\gap-analysis\wdm9x.csv. The hosted loader evidence stays in
+# docs\gap-analysis\winwdm-names.csv.
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+hal.dll!KeGetCurrentIrql                    all
+hal.dll!KeStallExecutionProcessor           all
+hal.dll!KfAcquireSpinLock                   all
+hal.dll!KfReleaseSpinLock                   all
+ntoskrnl.exe!DbgPrint                       all
+ntoskrnl.exe!ExAllocatePoolWithTag          all
+ntoskrnl.exe!ExFreePool                     all
+ntoskrnl.exe!ExQueueWorkItem                all  Queues the 9x boot shutdown drain and rollback worker (FD record 0049 section 14.3, f2b4780d and d04153e8)
+ntoskrnl.exe!ExfInterlockedInsertTailList   all
+ntoskrnl.exe!ExfInterlockedRemoveHeadList   all
+ntoskrnl.exe!InterlockedDecrement           all
+ntoskrnl.exe!InterlockedIncrement           all
+ntoskrnl.exe!IoAttachDeviceToDeviceStack    all
+ntoskrnl.exe!IoBuildDeviceIoControlRequest  all
+ntoskrnl.exe!IoCancelIrp                    all
+ntoskrnl.exe!IoCreateDevice                 all
+ntoskrnl.exe!IoCreateSymbolicLink           all
+ntoskrnl.exe!IoDeleteDevice                 all
+ntoskrnl.exe!IoDeleteSymbolicLink           all
+ntoskrnl.exe!IoDetachDevice                 all
+ntoskrnl.exe!IoGetDeviceObjectPointer       all
+ntoskrnl.exe!IoGetDeviceProperty            all
+ntoskrnl.exe!IoInitializeIrp                all
+ntoskrnl.exe!IoInvalidateDeviceRelations    all
+ntoskrnl.exe!IoIsWdmVersionAvailable        all
+ntoskrnl.exe!IoOpenDeviceRegistryKey        all
+ntoskrnl.exe!IofCallDriver                  all
+ntoskrnl.exe!IofCompleteRequest             all
+ntoskrnl.exe!KeCancelTimer                  all
+ntoskrnl.exe!KeClearEvent                   all
+ntoskrnl.exe!KeDelayExecutionThread         all
+ntoskrnl.exe!KeInitializeDpc                all
+ntoskrnl.exe!KeInitializeEvent              all
+ntoskrnl.exe!KeInitializeSpinLock           all
+ntoskrnl.exe!KeInitializeTimerEx            all
+ntoskrnl.exe!KeInsertQueueDpc               all
+ntoskrnl.exe!KeQueryInterruptTime           all
+ntoskrnl.exe!KeSetEvent                     all
+ntoskrnl.exe!KeSetTimer                     all
+ntoskrnl.exe!KeWaitForMultipleObjects       all
+ntoskrnl.exe!KeWaitForSingleObject          all
+ntoskrnl.exe!MmMapLockedPages               all
+ntoskrnl.exe!ObReferenceObjectByHandle      all
+ntoskrnl.exe!ObfDereferenceObject           all
+ntoskrnl.exe!ObfReferenceObject             all
+ntoskrnl.exe!PoCallDriver                   all
+ntoskrnl.exe!PoStartNextPowerIrp            all
+ntoskrnl.exe!PsCreateSystemThread           all
+ntoskrnl.exe!PsTerminateSystemThread        all
+ntoskrnl.exe!RtlEqualUnicodeString          all
+ntoskrnl.exe!RtlInitUnicodeString           all
+ntoskrnl.exe!RtlQueryRegistryValues         all
+ntoskrnl.exe!ZwClose                        all
+ntoskrnl.exe!ZwCreateKey                    all  Creates the volatile NT disk-class alias service key (FD record 0029 section 11.3, 2053802a)
+ntoskrnl.exe!ZwDeleteKey                    all  Cleans up the alias service key after a failed or deferred load (FD record 0029 section 11.3, 2053802a)
+ntoskrnl.exe!ZwLoadDriver                   all
+ntoskrnl.exe!ZwOpenKey                      all
+ntoskrnl.exe!ZwQueryValueKey                all
+ntoskrnl.exe!ZwSetValueKey                  all
+ntoskrnl.exe!ZwWaitForSingleObject          all

@@ -1,0 +1,217 @@
+# Release notes
+
+These are the notes for the first release (`roadmap.md`, tasks 13.2 and 13.4). The maintainers approved the wording inventoried at the revision named in roadmap question 30. These notes describe the package and its known limitations. `docs/testing/` holds the test records. The maintainers require these notes to name the Windows 2000 SP4 standby coverage limit and link to its test record.
+
+Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
+
+## This release
+
+Release date: 2026-11-30
+
+Release 1 brings together rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers.
+
+Package version: 0.1.1.0. The included function-driver files are from rdc-usb-function-drivers 0.1.1.0 (pin ed39bc44) and retain their release DriverVer.
+
+The function drivers include USB Audio (experimental), USB MIDI, USB
+printing, USB serial ports, USB gamepads, USB floppy drives, Bulk-Only
+storage, USB Attached SCSI (UAS), CDC ACM serial, RNDIS networking, PTP
+cameras and Realtek card readers. The webcam driver and viewer are available on supported
+x86 systems, and the USB Audio 1.0 test driver is available on Windows
+98 SE. Setup shows the options that apply to the system.
+
+When upgrading from 0.1.0.0 to 0.1.1.0, Setup automatically replaces older drivers on Windows 2000 and XP. On Windows 98 SE and ME, automatic replacement covers Bulk-Only storage, UAS and the controller drivers. After upgrading to 0.1.1.0, manually update devices already using the affected function drivers. See [issue 0063](../issues/0063-w98me-function-driver-image-update.md). On Vista through 10, run `INSTALL.BAT /restage` after installing over 0.1.0.0, or uninstall 0.1.0.0 first. Automatic upgrades on Vista through 10 are planned for the next release.
+
+Source commit: `bcf186819e0f0d60af30f43652afe29c819ab432`. See [the release directory index](../../releases/README.md).
+
+## What this is
+
+The USB host controller drivers of the Retro Driver Consortium for Windows, with their installer and tools: what each file is and on which systems it runs (`README.md`; `architecture.md`).
+
+**Draft wording.** The download includes the [RDC USB Tree](usb-tree.md) in `tools\rdcutree\`, with 32-bit and 64-bit programs and a readme. Setup installs the program for your version of Windows and offers to start it at login.
+
+## The systems
+
+Windows 98 SE, ME, 2000 SP4, XP SP3, XP x64 SP2 and Server 2003 (x86/x64), and Vista SP2, 7 SP1, 8, 8.1 and 10 below build 22000 (32-bit and 64-bit). On Windows 8, 8.1 and 10, the RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them. With the RDC USB drivers selected, the Thunderbolt and USB4 box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router. With the RDC USB drivers left out, the box starts ticked on Windows 98 SE through 7 even if no host is found. For a new install on Windows 8, 8.1 and 10, it starts ticked when Setup finds a Thunderbolt or USB4 host and otherwise starts unticked. Where Intel's Thunderbolt driver runs the controller, the box starts unticked. On an update with Intel's driver out of use, installed RDC Thunderbolt and USB4 support also makes the box start ticked, even if Setup finds no host. If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10. Windows 95 (retail and OSR2), Windows NT 3.1, 3.50, 3.51 and 4.0, and rdc-winwdm-based support, including NDIS 5 on Windows 98 first edition, are planned for a later release.
+
+Windows 98 first edition is planned for release 2, including ordinary USB through its own NTKERN.
+
+**Draft wording.** USB boot is planned for release 2 on all targets, including Windows Setup driver media and conversion of an installed Windows system.
+
+## What this does not carry, beside xHCI98
+
+The maintainers chose three deliberate narrowings of what xHCI98 does (`roadmap.md`, "What parity means"); each is what this package does, not a defect to work around:
+
+- **No NVMe driver of its own.** The package carries no NVMe driver for a drive behind a Thunderbolt or USB4 connection, and the installer neither bundles nor installs one; xHCI98 bundles Stor98. The driver this project points to is NVMENT, by the author of WINUSB and WINUSB 1.4, at https://github.com/ages2001/NVMENT; nothing of it is bundled, installed or tracked here ([Thunderbolt and USB4 devices](thunderbolt-usb4.md), "NVMe drives behind a tunnel").
+- **New setting names, and no import of xHCI98's.** Every setting here has a name of this project's, `RdcUsb` and xHCI98's wording under it, and a value set for xHCI98's drivers is neither read nor carried into this project's. The upgrade from xHCI98 lists every setting whose value differs in its log and on its result page, and keeps all of them for the rollback ([Settings](settings.md); [The upgrade from xHCI98](upgrade.md)).
+- **No separate msi4nt.** No msi4nt driver, INF or package is carried in the release or installed. The one thing xHCI98 uses it for, a message-signalled interrupt on Windows 2000 and XP, is this project's own code, inside `rdcuxhci.sys` and the connection manager, as an unsupported test feature (`RdcUsbInterruptMode` `4`; `RdcUsbCmRingInterrupt` `2`); on Vista and later Windows' own message-signalled interrupts are used as xHCI98 uses them ([Settings](settings.md), "Polling and message-signalled interrupts").
+
+## What's new
+
+The list below describes user-visible changes for the first release. The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+
+- **The controller's Advanced tab lists each device's bandwidth on Vista and later.** Each device, and each composite device's parent, answers the USB performance block that Vista's and 7's page reads, so the page lists each device with periodic bandwidth in use (interrupt or isochronous pipes open; a bulk-only stick or an idle audio device is not listed), not only "System reserved". The block is read-only: a program that tries to change it is refused. Its security is Windows 7's own (users read, administrators full control), set by both INFs on the Vista and later root hub only. The page on Windows 2000 and XP is unchanged.
+- **A device's removal no longer resets the controller when the controller already confirmed the removal.** When the Disable Slot command that ends a device was the one the controller confirmed, the driver gives the device's record back instead of sending Disable Slot a second time; before, the second command could make the driver reset the controller (seen when Windows XP Setup reinstalled the root hub).
+- **A setting for the command time-out, `RdcUsbXhciCommandTimeoutMs`.** How long the driver lets the controller take over one command before it aborts it, `5000` ms by default, `1000` to `60000`. Both INFs write it, and it is read at each start of the controller ([Settings](settings.md)).
+- **A USB 2.0 (EHCI) controller driver, `rdcuehci.sys`.** On Windows 98 SE, ME, Windows 2000 before Service Pack 4 and 32-bit Windows XP before Service Pack 1, where the system has no USB 2.0 driver of its own or another's, it drives a USB 2.0 controller and everything behind it: high-speed devices, hubs, the devices behind them through a hub's translator, and composite devices. `RdcUsbHubMultiTt` `1` gives a hub that has a translator for each port one ([The USB 2.0 controller driver](ehci.md); [Settings](settings.md), "The USB 2.0 controller driver's settings").
+- **Thunderbolt and USB4 support.** The connection manager, `rdcucm.sys`, serves the Thunderbolt 1, 2 and 3 and USB4 host interfaces and the docks, enclosures and devices behind them, with the PCI port filter (`RDCUPFW.VXD` on Windows 98 SE and ME, `RDCUPFW.SYS` on Windows 2000 to the 32-bit 10) and the safe-removal mark service, `rdcumark`, on Windows 2000 to 10 ([Thunderbolt and USB4 devices](thunderbolt-usb4.md); [Settings](settings.md), "The Thunderbolt and USB4 driver's settings").
+- **USB4 networking.** Two computers joined by one Thunderbolt or USB4 cable can share a network connection, in Linux's Thunderbolt networking frame format. It is off until the installer's networking choice turns it on; the adapter is `rdcunet.sys`, or `rdcunet6.sys` on Windows 8, 8.1 and 10 ([Thunderbolt and USB4 devices](thunderbolt-usb4.md), "USB4 networking").
+- **The installer upgrades an installed xHCI98 in place.** Where xHCI98 is installed, the installer offers to replace it, in two stages with one restart: the window and the console show the upgrade and ask before anything is changed, and the unattended mode and the script installer need `/upgrade` on the command line (without it they stop, as before, and change nothing). The installer stages this package, keeps every value of the settings xHCI98's drivers had, moves each controller to this project's driver by an install on that device, takes out xHCI98's Tree entry at login, installs `RDC USB Tree` and asks for a restart. At the first start after it, before anyone logs on, the installer checks the moved devices and then removes xHCI98's remains; if the check fails it puts xHCI98 back from what it kept, and the outcome is shown at the next logon. Where the package holds the connection manager, xHCI98's connection manager, PCI port filter and mark service are replaced by this project's. xHCI98's own uninstall stays the way back on a system the upgrade has not touched.
+- **USB Audio (EXPERIMENTAL).** Windows 0.1.1.0 offers `rdcuaud.sys` in the Class group when the function-drivers pin supplies it. It starts unticked. Select all and `/allclass` include it when eligible. The function drivers' XP SP3 readings and single Windows 98 SE EHCI probe used a physical Creative Sound Blaster X4 in an emulator. The function drivers' roadmap task 7.2-R is open, as are the X4 capture findings F6 and F9 in its design record 0063.
+- **Offered USB drivers in `USBDRV\`.** The INF-only class packages bind Windows' own drivers to USB floppy drives, USB printers and PTP cameras on ME, CDC-ACM serial devices and RNDIS network devices on XP to 7. For the individual folders, see [The class INFs](integration.md#the-class-infs).
+- **USB storage on Windows 98 SE and ME.** The installer stages the storage front end `rdcumsc.sys` where NUSB is cleanly absent or its only storage binding is this project's own. The package carries the UAS files only when the installer build carries the UAS part (`INST_CARRIES_UAS`, task 11.30).
+- **UAS or Bulk-Only, chosen for each drive.** This project's USB 3 controller driver, `rdcuxhci.sys`, chooses the transport for each drive; `RdcUsbForceBulkOnly` forces Bulk-Only on a drive that offers both ([USB storage](storage.md), "UAS drives").
+- **NVMENT on Windows 98 SE and ME.** On Windows 98 SE and ME, NVMENT ships its speed layer as NVMENTVS.VXD and installs it through its own nvment9x.inf.
+- **The driver's log as one export, for a diagnostic program.** Both controller drivers, `rdcuxhci.sys` and `rdcuehci.sys`, answer one request on each controller's device, `IOCTL_RDCU_LOGX`, with the log of that controller in one self-describing image: for `rdcuxhci.sys` the controller's identity, its log's state, its counters and its log ring; for `rdcuehci.sys` the driver's log lines and the controller's identity. A program may ask for the newest lines, for all that are held, or for those after an earlier answer. The USB Tree reads it: a "Driver log" item under each controller either driver runs, the USB 2.0 driver's whatever the controller's type, in the window and in the report.
+- **One logging level for every driver.** `rdcuxhci.sys`, `rdcuehci.sys` and `rdcucm.sys` read their level on one scale: `0` off, `1` normal, the default (the log, the counters and, for `rdcuxhci.sys`, the port status changes and the snapshot's port registers), `2` diagnostic (adds memory addresses, for a maintainer's report); a value above `2` is read as `2`. `rdcuehci.sys` reads `RdcUsbLogVerbosity`, as `rdcuxhci.sys` does, the machine-wide key first, in place of `RdcUsbDebugLevel`. The USB Tree's Logging level window has a row for each of the three. A physical hardware address, a BAR or a chipset base, is logged at level `1`; level `2` adds the kernel memory addresses.
+- **The Publisher shown in Add/Remove Programs is Retro Driver Consortium.**
+- **The copyright line of this project's files.** The version information of the drivers and programs, and the notices in the files, read "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng."; a line that credits the author of xHCI98 or of msi4nt stays as it came.
+
+## The downloads
+
+The maintainers approved the wording and download names inventoried at the revision named in roadmap question 30. For release 1, the maintainers renamed the downloads to use `<name>-<version>.zip`.
+
+- `rdc-usb-windows-0.1.1.0.zip` contains the controller drivers and tools, with the basic, class and manufacturers' drivers from rdc-usb-function-drivers.
+- `rdc-usb-windows-0.1.1.0-external.zip` is optional and includes the base download's files plus `EXTDRV\` with drivers from other makers. When `EXTDRV\` is present, Setup shows the External drivers page with the choices unticked.
+
+Extract either download into its own folder. Both have `readme.txt`, `LICENSE`, `LICENSE-docs.md` and `SHA256.TXT` at the root.
+
+The controller and basic drivers are in `98-me\`, `nt-x86\` or `nt-x64\`, with the basic drivers beside `rdcuxhci.inf` and the connection manager under `cm\`. Setup installs a basic driver by default when Windows has no driver for that function.
+
+Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kind>\<family>\`. Each folder is a complete Have Disk set. UAS is an offered class driver in `USBDRV\uas\<family>\` when carried. Its box starts ticked on applicable systems when you choose the USB 3 (xHCI) driver on the earlier page. Otherwise it starts unticked, and Setup greys it out when the build omits UAS. The other offered drivers start unticked. The webcam driver and its viewer, when included, are under `USBDRV\video\`. The manual USB audio test set is under `USBDRV\test\uac1\98-me\`.
+
+## Before you install
+
+- The requirements: the controller (an xHCI controller, PCI class `0C0330`, its register window below 4 GB), the systems above, and the service packs.
+- The release 1 x64 drivers and catalogs are test-signed. On 64-bit Windows Vista to 10, enable Test Mode and trust `nt-x64/rdcutest.cer` (thumbprint `72631CD4C2BBFE8D2B9DC2128ED4F7147C363C55`). The rdc-usb-function-drivers project signs the pinned x64 UAS, gamepad, MIDI and audio drivers. Trust `USBDRV\rdc-usb-function-drivers.cer` (thumbprint `C5F1C722B3E28529F6AD3494106112E72E316CF9`). Setup verifies and adds it to the machine Root and TrustedPublisher stores when an applicable offer is selected. See [the test-signature instructions](integration.md#64-bit-windows-vista-to-10-the-test-signature).
+- An installed xHCI98 is upgraded in place, in two stages with one restart: the window and the console show the upgrade and ask before anything is changed, and the unattended mode and the script installer need `/upgrade` to go on. The upgrade proceeds without checking which controller serves the Windows disk ([The upgrade from xHCI98](upgrade.md)).
+
+## Installing
+
+- With the installer, and its unattended mode; with the script installer. **Draft wording.** On Windows 98 SE and ME, Setup supplies the install folder to the hardware wizard for staged RDC files. Windows still uses its own setup source for system files.
+- In Device Manager, choose **Have Disk** and browse to the INF in the matching family folder for a controller or basic driver. For an offered driver, browse to its INF under `USBDRV\<kind>\<family>\`. See [Installing by hand](install.md#installing-by-hand).
+- **Draft wording.** Use slipstreaming to add the applicable controller, EHCI, class and UAS drivers to release 1 install media. The F6 floppy for Windows Setup and the Recovery Console is planned for release 2.
+- Integration into install media. [Integration guide](integration.md). <!-- Draft link wording for the maintainers (roadmap question 30). -->
+- Updating, upgrading from xHCI98, and uninstalling.
+- The install log, and where it is written: [The install log](install-log.md).
+
+## Using it
+
+- What Device Manager shows: the names on [Controller names](controller-names.md).
+- The controller's Advanced tab and the hubs' Power tab.
+- The USB Tree. The only command-line eject form is `/eject "id=<instance id>"`. <!-- Draft command-line wording for the maintainers (roadmap question 30). -->
+- USB storage: UAS and Bulk-Only.
+- The Intel 7-, 8- and 9-series port switchover ([Settings](settings.md), "The Intel 7/8/9-series port switchover").
+- When a device or the controller keeps failing.
+
+## Thunderbolt 3 and USB4
+
+The connection manager, `rdcucm.sys`, with the PCI port filter (`RDCUPFW.VXD` on 98 SE and ME, `RDCUPFW.SYS` on 2000 to the 32-bit 10), is in each system folder's `cm\`; USB4 networking, `rdcunet.sys`, and `rdcunet6.sys` on 8, 8.1 and 10, is in each system folder's `cm\tbnet\`. Their settings: [Settings](settings.md), "The Thunderbolt and USB4 driver's settings", the two sections on the PCI port filter, and "USB4 networking".
+
+## Settings
+
+Every setting, where it is, its range and default: [Settings](settings.md).
+
+## Reporting a problem
+
+The USB Tree's report and snapshot, the driver's log and its levels (`RdcUsbLogVerbosity`), and what the report holds before it is shared. Filled in when the USB Tree's texts are approved.
+
+## Known limitations
+
+The maintainers approved the wording inventoried at the revision named in roadmap question 30. Each item is carried from xHCI98 3.6.0.0's list where the same code or the same behaviour of Windows or of the hardware lies behind it (`roadmap.md`, "What parity means": parity is met within those limitations and no further); each is kept, changed or dropped as this project's drivers are read on the systems it names. Items that rest on what this project does not carry (NUSB's storage files, Stor98, xHCI98's driver packs) are left out. xHCI98's issues and their bearing here are in `docs/issues/` (0003 to 0011); the issues found here are in the same folder, and its index lists them.
+
+### Windows 98 SE and ME
+
+- A USB disk left plugged in when the computer starts can hold Windows at startup for minutes, or stop it: plug USB disks in after Windows has started.
+- Rarely, a start stops with a fatal exception 0E at a `KERNEL32` address in a ring 3 segment before the desktop, and the next start works. It was seen on Windows ME and once on Windows 98 SE with the USB 2.0 driver `rdcuehci.sys` loaded; whether the driver causes it is not established (issue 0021).
+- The USB Tree does not restart a controller while a USB storage device is on it, while Windows has a drive the tool cannot place (a drive in MS-DOS compatibility mode), while a network adapter on it may carry a network drive in use, or after the controller has stopped after repeated failures.
+- Do not run DebugView on Windows 98 on a real machine (`RdcUsbLogDebugView`; issue 0003).
+- When Setup offers many kinds of function drivers on Windows 98 SE and ME, some staged folders may not fit in `DevicePath`. Setup leaves those folders out and reports that it could not install some devices because of the DevicePath limit. The hardware wizard finds the staged folders listed in `DevicePath`. When it asks for a driver, point it at the folder Setup names, such as `C:\RDCUSB\USBDRV\video\98-me`. A fix is planned for the next release (issue 0062).
+- On Windows 98 SE and ME, selecting an affected function driver can make Setup report "installed image update failed" and exit with code 2. Setup still copies the driver files. You can ignore exit code 2 for this error. After an upgrade, use Device Manager > Update Driver and point it at `C:\RDCUSB\USBDRV\<kind>\98-me` (use `C:\RDCUSB\USBDRV\test\uac1\98-me` for experimental UAC1). For a device with no driver, plug it in and point the hardware wizard at the same folder when prompted. Then restart Windows. Use the same subfolder under the install folder chosen in Setup if it differs. You can also leave the affected rows unticked. A fix is planned for the next release (issue 0063).
+
+### Windows 98 SE
+
+- On Windows 98 SE, Setup may leave a UAS disk without a driver or drive letter. In Device Manager, use Update Driver for the UAS device and point it at `C:\RDCUSB\USBDRV\uas\98-me` and restart. When Windows finds the disk child, point the hardware wizard or Update Driver at the same folder and restart again. If the folder is missing, use `USBDRV\uas\98-me` from the extracted download. A fix is planned for the next release (issue 0064).
+- On Windows 98 SE with a USB 2.0 (EHCI) controller, the first write to a USB stick right after it mounts can fail. After the copy appears to succeed, Windows can report a "Disk Write Error" saying data or files may be lost. The written file can be corrupt. This happened in about one in seven test runs in emulation. On USB 3.0 (xHCI), it was seen once as a "Permission denied" error reported to the program, with no data loss. This issue also affects 0.1.0.0. After plugging in a stick on Windows 98 SE, wait a few seconds before writing and check important copies. The suspected cause is a timing problem between mounting and the first write in the Windows 98/Me storage drivers. The cause is under investigation and a fix is planned for the next release.
+- The first USB audio device plugged in after a start can freeze Windows, whatever its driver, as under Windows' own USB stack: plug it in before switching on and leave it plugged in.
+- With Windows' own `usbaudio.sys`, a USB audio device whose streaming endpoint is synchronous can stop Windows with a fatal exception 00 in `USBAUDIO(01) + 00002ED4` as its first sound plays; attaching the device before the start does not avoid this, and Windows' own USB stack stops sooner, so the fault is not this driver's. No workaround is carried by this project; the issue records that usb-wdm-free's `uac1wdm.sys`, installed for the device in place of `usbaudio.sys`, played through this driver (issue 0019). The same fault was seen as a USB keyboard that stops answering after the controller's disable and enable with an audio device attached (issue 0032).
+- Stop playback and recording before unplugging a USB audio device; with two USB audio devices connected, close the recording program before unplugging or disabling the one it records from.
+- A device that holds a shared IRQ with no working driver makes Windows crawl or freeze once this driver uses that IRQ: give the device a driver or remove it, or set `RdcUsbInterruptMode` `2` (polling).
+- Finish the Add New Hardware wizard before unplugging the device it is for.
+- Unplugging a USB disk while Windows is writing to it can, after its "Disk Write Error" message, leave Windows 98 SE not responding or restarting, and a disk plugged in again may not be asked for: finish copies before unplugging a disk. The cause is not established (issue 0002).
+- Remove USB disks that were attached at start before Stand by.
+- A keyboard's media keys other than volume and mute need the keyboard maker's software.
+- With `RdcUsbDmaStaging` `1`, the computer can stop responding for minutes at the end of long copies.
+- `rdcuehci.sys` can stay unstarted on an EHCI controller; the cause is not established (issue 0036).
+- The upgrade from xHCI98 can finish with its journal left "rolling back" and a failed rollback, while the controller is using `rdcuxhci.sys` and USB devices work (issue 0037).
+
+### Windows ME
+
+- Plugging and unplugging a USB mouse or other HID device rapidly, over and over, can stop the machine, as under ME's own USB stack.
+- Do not unplug a device while Windows is installing it.
+- Finish copies to a USB disk before standby or hibernation.
+- Shut Down can hang with a USB disk not opened since the start, or after the controller was disabled and enabled in the same session.
+- Shut Down can stop at a black text screen, with or without the USB Tree having changed a logging level before it; switch the computer off at its button (issue 0031; the cause is not established).
+- **Draft wording.** Windows ME can veto standby while this package's EHCI driver is loaded. The veto's cause is unknown, and the available evidence does not attribute it to the EHCI driver. See the [standby test record](../testing/power-standby-me.md) for the evidence and [issue 0025](../issues/0025-me-fault-at-shut-down-after-refused-standby.md) for the related shutdown fault.
+- A standby that Windows ME refuses can end, at the shut down after it, with a fatal exception 0E in VMM; it was seen with either image of `rdcuehci.sys` and with none of this project's drivers loaded (issue 0025).
+- With the USB 2.0 driver `rdcuehci.sys`, a read from a USB disk can wait and not end, and disabling the controller in Device Manager with a USB disk mounted can stop Windows. The cause is narrowed: the disk's last request completed at the controller, and Windows ME did not run the driver's worker thread again to collect it; why ME does not is not established (issues 0016 and 0020).
+- A UAS drive plugged in before any ordinary USB stick shows Code 2: plug in an ordinary stick once, then plug the UAS drive in again.
+- With `RdcUsbDmaStaging` `1`, a device that was starting on a controller that stops answering at start stays at Code 10 until Windows is restarted.
+- When a device keeps failing and the controller is reset several times in a row, Windows can stop responding at its "Unsafe Removal of Device" message.
+
+### Windows 2000, XP and later
+
+- 2000, XP and XP x64: a USB 3 controller the BIOS gives no interrupt (some HP laptops with the Intel 7 Series controller) is offered the chipset's line or polled (`RdcUsbIntelNoRouteIrq`); Windows 2000 with an ACPI computer type can still stop at start there (STOP 0x000000A5).
+- When the F6 floppy is available in release 2, Windows 2000 from the F6 floppy needs four files from its own CD; XP from the F6 floppy may need a PS/2 keyboard; on some ACPI computers the graphical part of Windows 2000 Setup from the F6 floppy may restart repeatedly.
+- On an Intel 7 Series controller, a UAS drive under Windows' own UAS driver can disconnect and reconnect when a monitoring program queries it (`RdcUsbForceBulkOnly`).
+- 32-bit Vista and 7: the install asks for a restart; 32-bit 2000 and XP: the finer timer (`RdcUsbPollFineTimer`) starts at the next boot after the install.
+- 64-bit Windows Vista to 10 require the bundled certificate to be trusted and Test Mode enabled for the release 1 drivers. Secure Boot must be off on Windows 8, 8.1 and 10. XP x64 and Server 2003 x64 can load them without Test Mode, though Windows may prompt during installation. See [the test-signature instructions](integration.md#64-bit-windows-vista-to-10-the-test-signature).
+- Windows 2000 and XP: the controller's Advanced tab is unchanged and does not list each device's bandwidth; that list is for Vista and later.
+- Windows 7: after the controller is restarted without restarting Windows, a USB disk already plugged in may not get its drive letter back; unplug it and plug it in again.
+- 10 (8 and 8.1 carry the same Windows driver and are expected to behave alike): after the controller is removed in Device Manager, Windows' own USB 3 driver takes the controller again at the next rescan or start; run the installer again with the USB drivers ticked (`/xhci` on its command line) to put this project's driver back (issue 0030).
+- 2000 to 8.1: a USB Audio 2.0 device that Windows already installed with its own USB Audio 1.0 driver keeps that driver.
+- Unplugging a USB Audio 2.0 device while it plays or records can leave the program using it waiting and the device's removal unfinished on Windows 2000, also with Windows' own USB 2.0 stack; one stop 0x8E on Windows XP was seen once and not again. The audio device's driver in those readings is usb-wdm-free's `uac2wdm.sys`, which this package does not carry (issue 0026).
+
+### Every system
+
+- A device the controller faults on is unplugged and plugged in again by the driver: a file copy to a drive fails part way, and a drive should be checked as after any surprise removal; after three on one port the device stays gone until it is unplugged.
+- If every device on one USB controller disappears, open the USB Tree: it shows the controller as stopped after repeated failures and, where the driver recorded it, the port and device involved. Unplug that device and leave it unplugged for a few seconds. The driver may try the controller again by itself; it does not when automatic retries are off (`RdcUsbFailedRetrySec` `0`), and unplugging a device behind a hub does not bring an attempt sooner. Otherwise restart the controller from the USB Tree (on 98 SE and ME it does not restart a controller that has stopped after repeated failures) or in Device Manager (disable and enable it), or restart Windows. A controller shown as closed off is never tried again and should not be restarted: save your work and restart Windows. Programs that were using a device may need to open it again. On Windows ME, a device that does not come back may need to be unplugged and plugged in again.
+- After the driver closes off a controller it could not prove stopped, do not disable the controller (that hangs), and save your work: Windows may not be able to shut down or restart afterwards, so if it does not finish, switch the computer off at the power button. This is only where the controller stopped answering altogether, or a recovery could not stop it, and the driver could not prove it had stopped writing to memory: a later stop of the controller (disabling it, or updating or removing its driver) waits for ever on what the driver kept. `RdcUsbDmaStaging` `1` lets such a stop finish, and is `0` by default ([Settings](settings.md)).
+- After a resume that starts the controller afresh, some devices are still found again: a hub and everything behind it, a Bulk-Only drive (but for the one `RdcUsbResumeKeepBot` keeps), a drive with no serial number or one that could not finish its requests before the sleep, a drive whose medium cannot be checked after the wake, a device with an audio or video stream open, and a device selective suspend held. A file open on such a drive across the sleep is lost, and cached writes with it.
+- Intel 7-, 8- and 9-series with the port switchover on: a device on a shared connector is disconnected and found again when the controller starts or stops. Do not have a drive busy there at that moment.
+- Intel 7 Series (`8086:1E31`): too many periodic devices at once (audio, mice, keyboards, hubs) may lose data instead of being refused: the controller accepts schedules it cannot serve, and this driver relies on the controller's own admission.
+- A device with more than one configuration is split by its first one where the split rules allow it, so a manufacturer's driver that takes the whole device no longer binds.
+- Selective suspend is off unless turned on (`RdcUsbSelectiveSuspend`), and hubs, the root hub and the controller are never suspended.
+- A SuperSpeed device declaring more than 510 mA reads 510 mA on the Power tab.
+
+### Thunderbolt and USB4
+
+- Standby and hibernation with a Thunderbolt or USB4 drive attached are supported on Windows 2000 and later where the drive was connected when Windows started or the computer's firmware sets up its USB4 ports again at the wake. On Windows 98 SE and ME, stop and unplug the drive first; a drive that was connected when Windows started cannot be stopped, so shut down instead. On Windows 98 SE, a drive on a dock, or in an enclosure with its own PCIe switch, that stays plugged in during standby is kept; otherwise (a daisy chain, for example) it disconnects when the computer wakes and comes back a few seconds later. Before standby, close all files on the drive: data written to a file left open is lost, and a drive that disconnects with a file open may not come back until Windows is restarted. On a computer whose firmware does not restore the Thunderbolt or USB4 connection at resume, stop the drive before standby or hibernation.
+- On Windows 7 to 10, standby or hibernation disconnects a Thunderbolt or USB4 drive that was plugged in after Windows started, as if it had been unplugged, on a computer whose firmware does not set up its USB4 ports again at the wake; any file being written to it is lost. Stop the drive before sleeping, and after the wake unplug it and plug it in again.
+- Windows ME (and rarely 98 SE): with a Thunderbolt dock or chain attached at power-on, the first start after the install can stop with a fatal exception 0E.
+- Approval is automatic by default (`RdcUsbCmApprove`), and a tunnelled device can reach all of memory: set it to `0` where the port is within reach of people you do not trust.
+- Stop a dock before unplugging it when a keyboard, mouse, tablet, network adapter or similar device is on the dock's own USB controller (on 98 SE and ME, and on 2000 to 7 under a firmware connection manager), in the USB Tree: Windows' own Safely Remove Hardware may not list such a dock. Otherwise Windows may never finish removing the dock: it is not found again when plugged back, and Windows does not shut down; on Vista and 7, plugging it in again can stop the computer responding.
+- 2000 to 7: ejecting a dock, or an enclosure with its own PCIe switch, stops it safely, but its connection stays up until you physically disconnect it, where the host does not say which port leads to it, or where ACPI's bus filter stays on the ejected bridge. Unplug it.
+- 98 SE and ME: close every file on a Thunderbolt or USB4 drive, and every window showing it, before you unplug it, or use Safely Remove first, which refuses while a file is open. Closing a program that still had a file open on an unplugged drive can, rarely, make Windows 98 SE's own mouse driver (`VMOUSE.VXD`) stop every timed wait in Windows: the drive does not come back, no further plug is seen, and on 98 SE the desktop can freeze. Only a restart recovers.
+- 98 SE and ME: a device plugged in after the start needs an interrupt from the BIOS. If it stays at Code 29, attach it at power-on with pre-boot support on. A USB controller run by `rdcuxhci.sys` and a dock's second and further USB controllers start without one, polled (`RdcUsbCmNoIrqStart`, on by default). While a hardware wizard is left open, the Thunderbolt driver's other work on the tunnel ports (plug, removal) waits too.
+- 98 SE and ME: a Thunderbolt or USB4 drive that was already connected when Windows started cannot be stopped from the USB Tree: the stop is refused. Shut down Windows before you unplug it. A drive plugged in after Windows started is stopped as usual.
+- 98 SE and ME: after Safely Remove of a device with its own PCIe switch, unplug it before using it again. Scan for hardware changes without an unplug leaves the drive at Code 29 until it is unplugged and plugged in again, or Windows restarts. With the USB4 connection manager a removal leaves the tunnel up until the unplug, so a Refresh can find the device again.
+- 98 SE and ME: once the controller has started, `rdcucm.sys` stays loaded until Windows restarts: a disable, update or removal takes full effect at the next start.
+- Windows 98 SE: answer No to the restart when an enclosure is first plugged in. Windows asks to restart after it installs each of the enclosure's PCI bridges; if you answered Yes, Windows may skip the enclosure's bridge from then on and the drive does not appear. To undo it, run `asd` from Start, Run, tick "Enumerating a device => PCI standard PCI-to-PCI bridge", click OK and restart Windows.
+- Windows 2000: the first time a Thunderbolt dock is plugged in, Windows asks to restart for each of its PCI bridges; until the restart some of the dock's devices do not start. The first install of the PCI port filter also takes the Thunderbolt switch's other devices away until the restart (its upstream port shows Code 12 meanwhile): do the restart the installer asks for before using the controller.
+- 2000, XP and XP x64: the first plug of a dock or an enclosure with a switch can stop and start its devices once, a few seconds after the plug, when the safe-removal mark service restarts it after its Found New Hardware windows are answered. If a drive behind it is already in use, the restart is refused: unplug it safely and plug it in again. A device added later behind a port that has no I/O range (a network adapter behind a chained dock) is placed after the dock is unplugged and plugged in again.
+- 2000 to 7: a device tunnelled before the driver started (by the BIOS's pre-boot support), or connected while the package was installed, is offered for safe removal only after a restart or a re-plug; the USB Tree stops it before that, as an administrator.
+- A USB4 host that stops answering stays stopped until the controller is disabled and enabled, or Windows restarts: if the platform powers it off or resets it without telling Windows, the driver reports every device behind it gone and leaves it alone. Under a firmware connection manager it resumes when the controller answers again.
+- A tunnel dropped under a transfer to a USB controller behind it, run by `rdcuxhci.sys` with `RdcUsbDmaStaging` at its default `0`, leaves the programs' requests to that controller's devices waiting and Windows not finishing its shutdown: switch the computer off at its power button. `RdcUsbDmaStaging` `1` fails those transfers back instead ([Settings](settings.md)).
+- A dual-mode NVMe enclosure (Thunderbolt or USB4, and USB) may come up as a USB (UAS) disk instead. Unplug it and plug it in again to get the Thunderbolt or USB4 connection.
+- 32-bit Windows 10 before version 2004, on a board that leaves the USB4 ports' memory windows above 4 GB (some do even with "Above 4G Decoding" off): the PCI port filter is not offered there, and the devices behind such ports cannot be used.
+- 32-bit Windows 8 and 8.1: a PCI root bus that names the PCI port filter with its file gone stops Windows at the start. The installer takes the filter off every root bus before it removes the file; if the file was deleted or damaged by other means, System Restore may recover such a start on 8.
+
+## Untested parts
+
+**Draft wording.** The [untested parts list](../testing/untested-release-1.md) records what was left unread for release 1.
+
+- **Draft wording.** Windows 2000 SP4 standby (S3 suspend and resume) with this package's drivers was left unread for release 1. A reading on a real machine follows after release 1. See the [standby test record](../testing/power-standby-2000.md).
+
+## Licensing
+
+The licences of the files the release carries (`README.md`, "Licence"; `LICENSE`; `LICENSE-docs.md`).

@@ -1,0 +1,14 @@
+{
+  "source": "rdc-winwdm",
+  "commit": "6a880663a7f014c35c46e81c69d157d827de7608",
+  "replug_fix": "229464469b8984a73d49ba1abd52238321bd4bc8",
+  "sha256": {
+    "WINWDM.386": "0238f4f33d34502144b0665bb0900c7a4fa1538bb8fc01e0bd7c8ade21eb949c",
+    "rdcumsc.sys": "bcb3e54c1ca61a317b5f75e59371fc9fe0b6ffa4055d81eae849d8f901eb4d1d",
+    "rdcumsio.pdr": "468645d37185390eb81aeb839a8be1b753e1d56b510a91a9d166131c29223e03",
+    "rdcuxhci.sys": "a99fb1297509dc05b98263f7fd34d28d98b350a59a14317a2ed3e9e531d5815c",
+    "RDCU95F.EXE": "f88c27b0ebcbd54229441c38ddca1e8f686e279ab032cdba02031c13928ba867",
+    "BOOT98SE.IMG": "a003128d5d926cd06263a0459ceb6eb6b63bd2d33b9249a740f26651b6df75b9",
+    "95-osr2.img": "61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50"
+  }
+}

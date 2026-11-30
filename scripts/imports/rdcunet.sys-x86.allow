@@ -1,0 +1,65 @@
+# Hosted targets also use this list (record 0032, section 15): kernel
+# names from winwdm-names.csv, ndis.sys names from wkndis.exports.
+# The import list of rdcunet.sys, x86, the NDIS 5.0 miniport of USB4 networking, one image for 98 SE, ME, 2000, XP, Vista and 7 (AGENTS.md, "The
+# rules that define this repository"; design record 0032, sections 3.6 and 9),
+# read by scripts/check-imports.ps1 for the image of that architecture, release
+# and qemu flavours: the release image imports exactly the rows marked `all`.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcinet-imports.allow
+# (git blob 03c30aa8da2e43d729e16a7d39edc044785487fe; SHA-256 of `git show` of it
+# d58e053a8b01162e34c2d6b37fea0e40dc6b01ae366cefa3b36ff4726848af4b).
+# Every row of its [imports] section is carried: the pair, and its FLAVORS
+# column as FLAVOURS. Its notes are kept as evidence, as written.
+# Not carried: xHCI98's REQUIREMENT column (every row `required`) and its
+# gate's profiles, whose evidence this repository holds otherwise (design
+# record 0032, section 3.6).
+# It has no [deny] section.
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!KeDelayExecutionThread     all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeDelayExecutionThread, hint 6F) (+12 other 98 SE); ntkern-name
+ntoskrnl.exe!IoIsWdmVersionAvailable    all      w2k-export; win98-precedent ohci1394.sys 4.10.2222 (NTOSKRNL.EXE!IoIsWdmVersionAvailable, hint 51) (Appendix A row 40); NUSB USBPORT.SYS 5.00.2195.5652 (hint 55). Chooses the thread-stop wait: (1, 0x10) is TRUE from Windows 2000 (WDM 1.10) on and FALSE on 98 (1.00) and ME (1.05)
+ntoskrnl.exe!KeInitializeSpinLock       all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeSpinLock, hint 77) (+32 other 98 SE); ntkern-name
+ntoskrnl.exe!ObfDereferenceObject       all      w2k-export; win98-precedent hidclass.sys 4.10.2222 (NTOSKRNL.EXE!ObfDereferenceObject, hint AC) (+16 other 98 SE) (Appendix A row 34). The ObDereferenceObject macro, called on every target, not on NT alone: a relations list's references given back when this driver fails the IRP (HcdRelationsGiveBack), the hub PDO referenced for an invalidation (hcd_pdo.c) and the door's connection PDO (hcd_door.c); on NT also the thread objects the stop joins and the file objects of the MSI helper and the device-name check
+ntoskrnl.exe!KeClearEvent               all      w2k-export; win98-precedent ks.sys 4.10.2222 (NTOSKRNL.EXE!KeClearEvent, hint 6E) (+5 other 98 SE); ntkern-name
+ntoskrnl.exe!PsTerminateSystemThread    all      w2k-export; win98-precedent bt829.sys 4.10.2222 (NTOSKRNL.EXE!PsTerminateSystemThread, hint BB); NUSB USBPORT.SYS 5.00.2195.5652 (hint C2) (Appendix A row 113)
+ntoskrnl.exe!PsCreateSystemThread       all      w2k-export; win98-precedent bt829.sys 4.10.2222 (NTOSKRNL.EXE!PsCreateSystemThread, hint BA); NUSB USBPORT.SYS 5.00.2195.5652 (hint C1) (design record 13 Appendix A row 112). The controller thread (section 5.4)
+ntoskrnl.exe!ObReferenceObjectByHandle  all      w2k-export; win98-precedent ks.sys 4.10.2222 (NTOSKRNL.EXE!ObReferenceObjectByHandle, hint AA) (+11 other 98 SE) (Appendix A row 116). Called on NT only (IoIsWdmVersionAvailable(1, 0x10): Windows 2000 is WDM 1.10, Windows 98 1.00, ME 1.05): the stop waits on the thread object there and on an event on Windows 98, where that wait faulted (runs/run-26.md). A NULL object type: PsThreadType is a data import
+ntoskrnl.exe!ZwClose                    all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!ZwClose, hint EF) (+29 other 98 SE); ntkern-name
+ntoskrnl.exe!KeSetEvent                 all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeSetEvent, hint 8E) (+42 other 98 SE); ntkern-name
+ntoskrnl.exe!IoAllocateIrp              all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoAllocateIrp, hint 2D) (+30 other 98 SE); ntkern-name
+ntoskrnl.exe!KeInitializeEvent          all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeEvent, hint 74) (+48 other 98 SE); ntkern-name
+ntoskrnl.exe!IofCallDriver              all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IofCallDriver, hint 68) (+49 other 98 SE); ntkern-name
+ntoskrnl.exe!KeWaitForSingleObject      all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeWaitForSingleObject, hint 95) (+51 other 98 SE); ntkern-name
+ntoskrnl.exe!IoFreeIrp                  all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoFreeIrp, hint 42) (+31 other 98 SE); ntkern-name
+HAL.dll!KfLowerIrql                     all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfLowerIrql, hint 7) (+9 other 98 SE)
+HAL.dll!KfRaiseIrql                     all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfRaiseIrql, hint 8) (+8 other 98 SE)
+HAL.dll!KfAcquireSpinLock               all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfAcquireSpinLock, hint 6) (+31 other 98 SE); ntkern-name
+HAL.dll!KfReleaseSpinLock               all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfReleaseSpinLock, hint 9) (+31 other 98 SE); ntkern-name
+NDIS.SYS!NdisReadConfiguration          all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisCloseConfiguration         all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisMSetAttributesEx           all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisMGetDeviceProperty         all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisOpenConfiguration          all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisInitializeWrapper          all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisMRegisterMiniport          all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisTerminateWrapper           all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAdjustBufferLength         all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisUnchainBufferAtFront       all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisFreePacket                 all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisMSleep                     all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisQueryBuffer                all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NDIS_BUFFER_TO_SPAN_PAGES      all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisQueryBufferOffset          all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAllocateBuffer             all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAllocatePacket             all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAllocateBufferPool         all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAllocatePacketPool         all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisAllocateMemory             all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisFreePacketPool             all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisFreeBufferPool             all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisFreeMemory                 all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisFreeBuffer                 all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-9x (net98-runtime.list); this image's own 98 SE and ME load is a leg owed
+NDIS.SYS!NdisMInitializeTimer           all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-tcp98 (net98-runtime.list). The deferred upcalls of 98 SE and ME (record 35 section 7.8); NdisMSetTimer is the header's macro for NdisSetTimer
+NDIS.SYS!NdisSetTimer                   all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-tcp98 (net98-runtime.list). The deferred upcalls of 98 SE and ME (record 35 section 7.8); NdisMSetTimer is the header's macro for NdisSetTimer
+NDIS.SYS!NdisMCancelTimer               all      bc-header; ndisvxd-name 98SE ME; w98-runtime cdcnet-tcp98 (net98-runtime.list). The deferred upcalls of 98 SE and ME (record 35 section 7.8); NdisMSetTimer is the header's macro for NdisSetTimer

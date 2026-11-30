@@ -1,0 +1,44 @@
+# The import list of RDCUDI.EXE, the 98 SE and ME device install helper, a 16-bit
+# Windows image (AGENTS.md, "The rules that define this repository"), read by
+# scripts/check-imports.ps1's NE reader. The program is named as decided
+# (maintainers: "Accept as proposed"; src/installer/README.md, "Names").
+#
+# Derived from xHCI98 3.6.0.0, xhciinst/di/xhcidi-imports.allow
+# (git blob 3536b5f88253215556e5802ac08c36f027036ad9; SHA-256 of `git show` of it
+# 2deeaedfbe47bd1200457328cd32a9db4cf25c987a4b85a45f139b936d6da4e7).
+# Each of its rows (a module, an ordinal, and the name the import library that
+# bound it gives that ordinal: the Windows 98 SE DDK's setupx.lib for SETUPX, Open
+# Watcom's windows.lib for KERNEL and USER) is carried as MODULE!#ordinal, its
+# name in the notes: a 16-bit image binds by ordinal, and a system whose module
+# lacks one refuses to load it before any call.
+#
+# Checked with `check-imports.ps1 -Report` against the image scripts/build-installer.ps1
+# builds: it imports exactly these 26 rows. Not carried, since the image does not
+# import it: KERNEL!#113 (__AHSHIFT).
+
+SETUPX!#406   all   DIGETCLASSDEVSEX
+SETUPX!#351   all   DiGetINFClass
+SETUPX!#303   all   DICREATEDEVICEINFO
+SETUPX!#300   all   DIBUILDCOMPATDRVLIST
+SETUPX!#308   all   DICALLCLASSINSTALLER
+SETUPX!#305   all   DIDESTROYDEVICEINFOLIST
+SETUPX!#38   all   CTLGETLDDPATH
+SETUPX!#508   all   CTLSETLDDPATH
+SETUPX!#47   all   SUREGOPENKEY
+SETUPX!#50   all   SUREGQUERYVALUEEX
+SETUPX!#39   all   SUREGCLOSEKEY
+SETUPX!#43   all   SUREGENUMKEY
+KERNEL!#3   all   GETVERSION
+KERNEL!#74   all   OPENFILE
+KERNEL!#81   all   _LCLOSE
+KERNEL!#82   all   _LREAD
+KERNEL!#86   all   _LWRITE
+KERNEL!#90   all   LSTRLEN
+KERNEL!#30   all   WAITEVENT
+KERNEL!#49   all   GETMODULEFILENAME
+KERNEL!#91   all   INITTASK
+USER!#268   all   GLOBALADDATOM
+USER!#269   all   GLOBALDELETEATOM
+USER!#271   all   GLOBALGETATOMNAME
+USER!#47   all   ISWINDOW
+USER!#5   all   INITAPP

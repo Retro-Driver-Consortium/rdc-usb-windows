@@ -1,0 +1,49 @@
+# The import lists held, row by row, to what rdc-winwdm answers on Windows 95
+# and NT 3.1 to 4.0 (design record 0053, section 5; roadmap task 25.3), read
+# by scripts/check-imports.ps1 on every run that is not -Report, as
+# systems-9x.list is. One line per list: the list's file name, then the
+# systems its binary is to load on under rdc-winwdm, comma-separated, each a
+# column of docs/gap-analysis/winwdm-names.csv as written in its header
+# (not "needed by", and not "98 FE", where the system's own NTKERN loads the
+# drivers). Every row of the list, whatever its flavours, must be answered on
+# each system named, by rdc-winwdm (WDMHOST.SYS, WINWDM.386) or by the
+# system's own kernel; a row the table does not hold fails, and the table is
+# made again by scripts/gap/winwdm.py (docs/gap-analysis/winwdm-study.md,
+# section 4). The table counts no dependency file supplied (its section 1).
+#
+# rdcuxhci.sys, rdcuehci.sys and rdcucm.sys, x86: every Windows 95 column and
+# NT 3.1 to 4.0, the systems Phase 25 loads them on through rdc-winwdm
+# (roadmap question 493; on Windows 95 with the USB supplement too, by
+# WINWDM.386's own loader, maintainers: "Bypass: own loader (Recommended)").
+#
+# rdcuusbd.sys, x86: Windows 95 without the supplement and NT 3.1 to 4.0, the
+# systems question 498 gives it; with the supplement the supplement's own
+# usbd.sys is used (design record 0024, question 686).
+#
+# rdcumsc.sys and rdcuser.sys, x86, rdc-usb-function-drivers' storage and serial
+# front ends (its design records 0029 and 0038): every Windows 95 column and
+# NT 3.1 to 4.0, the systems Phase 25 loads them on through rdc-winwdm, as
+# the host controller drivers (design record 0053, section 5; roadmap tasks
+# 25.5 and 17.1). The HID minidriver and its stand-in are not listed: the
+# minidriver imports from hidclass.sys, a dependency module no column of
+# docs\gap-analysis\winwdm-names.csv reads, and its rows are held by
+# rdc-usb-function-drivers' own winwdm-surface check (record 0036, section 2.6).
+#
+# The x86 rdcuaud.sys and rdcumidi.sys rows check the oldest NT import
+# surface (design record 0097). The same images ship for Windows 95,
+# where the rdc-winwdm kit's portcls95.def supplies the PortCls surface
+# and WINWDM.386 supplies the remaining names. The Windows 95 test
+# record describes that source and image check.
+#
+# LIST                       SYSTEMS
+
+rdcuxhci.sys-x86.allow       95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcuehci.sys-x86.allow       95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcunet.sys-x86.allow        95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcucm.sys-x86.allow         95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcuusbd.sys-x86.allow       95 RTM, 95 OSR2, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcumsc.sys-x86.allow        95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcuprn.sys-x86.allow        95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcuser.sys-x86.allow        95 RTM, 95 OSR2, 95 + USB supplement, NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcuaud.sys-x86.allow        NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1
+rdcumidi.sys-x86.allow       NT 3.1, NT 3.5, NT 3.51, NT 4.0 SP1

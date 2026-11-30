@@ -1,0 +1,93 @@
+# The import list of rdcucm.sys, amd64, the connection manager (AGENTS.md, "The
+# rules that define this repository"; design record 0017, sections 3.7 and 9),
+# read by scripts/check-imports.ps1 for the image of that architecture, release
+# and qemu flavours.
+#
+# Checked against the images src/wdm/cm builds (scripts/build-wdm.ps1), with
+# `check-imports.ps1 -Report`: the release image imports exactly the rows
+# marked `all`, the qemu image those and the row marked `qemu`.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcicm-imports-amd64.allow
+# (git blob 252d9e550a67b5d0c16ecce9fe2646cac8c81b1e; SHA-256 of `git show` of it
+# f635bc852153c5595eca76d5d369427cf4730e2d6c5adc387dfed4a6e28eedf5).
+# Every row of its [imports] section that the image imports is carried: the
+# pair, and its FLAVORS column as FLAVOURS (`all`, or `qemu` for the test
+# build). Its notes are kept as evidence, less their citations of xHCI98's own
+# tasks and records.
+#
+# ntoskrnl.exe!ExRegisterCallback and ntoskrnl.exe!ExUnregisterCallback, which
+# only the link-state channel imports, were left out while it was not carried
+# (design record 0017, section 3.8; roadmap question 332) and are rows again
+# since it arrived behind RdcUsbCmLinkState (design record 0028); the image
+# imports them at every value of the setting and calls them only at 1.
+# Not carried: xHCI98's REQUIREMENT column, its SITES=
+# limits (named in its notes; this check reads no object files) and its
+# [deny] section, since a name not listed here fails already. The denied
+# names, for the record:
+#   ExAllocatePool ExFreePoolWithTag IoCsqInitialize IoCsqInsertIrp
+#   IoCsqRemoveNextIrp IoForwardIrpSynchronously IoSetCompletionRoutineEx
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!KeBugCheckEx                 all      nt52-amd64-export; /GS __report_gsfailure only, bugcheck 0xF7 (as xhci98-imports-amd64.allow)
+ntoskrnl.exe!RtlAssert                    qemu     nt52-amd64-export; WDK 7.1 checked-header ASSERTs only
+ntoskrnl.exe!IoCreateDevice               all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDeleteDevice               all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoAttachDeviceToDeviceStack  all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDetachDevice               all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IofCallDriver                all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IofCompleteRequest           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoStartNextPowerIrp          all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoCallDriver                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoIsWdmVersionAvailable      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoGetDeviceProperty          all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeEvent            all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeSetEvent                   all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeWaitForSingleObject        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoInvalidateDeviceRelations  all      nt52-amd64-export; twin of the x86 row
+HAL.dll!HalGetBusData                     all      nt52-amd64-export; twin of the x86 row; also in WDK 7.1's wlh and win7 amd64 hal.lib
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc  all      nt52-amd64-export; KeAcquireSpinLock/KeReleaseSpinLock on amd64 (the x86 HAL.dll Kf* rows)
+ntoskrnl.exe!KeReleaseSpinLock            all      nt52-amd64-export; KeAcquireSpinLock/KeReleaseSpinLock on amd64 (the x86 HAL.dll Kf* rows)
+ntoskrnl.exe!IoOpenDeviceRegistryKey      all      SITES=cm_reg.obj,cm_statos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!RtlQueryRegistryValues       all      SITES=cm_reg.obj,cm_statos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwClose                      all      SITES=cm_reg.obj,cm_thr.obj,cm_statos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!DbgPrint                     all      SITES=cm_log.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExAllocatePoolWithTag        all      SITES=cm_pool.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExFreePool                   all      SITES=cm_pool.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoSetPowerState              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoAllocateIrp                all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoFreeIrp                    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeClearEvent                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeDelayExecutionThread       all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmMapIoSpace                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmUnmapIoSpace               all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoRequestPowerIrp            all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PsCreateSystemThread         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PsTerminateSystemThread      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObReferenceObjectByHandle    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObfDereferenceObject         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoGetDeviceObjectPointer     all      nt52-amd64-export; the check beside WINUSB's NT driver (rdcu_coexk.c, design record 0066, section 5.8), linked into every build of the image and called on the NT kernel below version 5 alone, so never on an amd64 system; its open by name, as rdcuxhci.sys and rdcuehci.sys import it
+ntoskrnl.exe!IoGetDmaAdapter              all      SITES=cm_pool.obj nt52-amd64-export; twin of the x86 row
+HAL.dll!KeStallExecutionProcessor         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeQueryTimeIncrement         all      nt52-amd64-export; the clock's tick period (cm_thr.c); KeQueryTickCount is inline on amd64
+ntoskrnl.exe!ExCreateCallback             all      SITES=cm_nvlinkos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExRegisterCallback           all      SITES=cm_nvlinkos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExUnregisterCallback         all      SITES=cm_nvlinkos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwSetValueKey                all      SITES=cm_statos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!RtlInitUnicodeString         all      SITES=cm_statos.obj nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwFlushKey                   all      SITES=cm_statos.obj nt52-amd64-export, the boot guard's marker persisted
+ntoskrnl.exe!ZwDeleteValueKey             all      SITES=cm_statos.obj nt52-amd64-export, the boot guard's marker cleared
+ntoskrnl.exe!MmGetSystemRoutineAddress    all      SITES=cm_oscnt.obj nt52-amd64-export, the NT handover's routines looked up (CmRoutine), the NHI's ACPI name through CmRoutine
+ntoskrnl.exe!IoCreateSymbolicLink         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDeleteSymbolicLink         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoRegisterDeviceInterface    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoConnectInterrupt           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDisconnectInterrupt        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeDpc              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInsertQueueDpc             all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeSynchronizeExecution       all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeTimer            all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeSetTimer                   all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeCancelTimer                all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObfReferenceObject           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExQueueWorkItem              all      SITES=cm_filt.obj,cm_reenum.obj nt52-amd64-export; twin of the x86 row, cm_reenum.obj: named only in the wake power-up's route R2, which is not compiled (CM_WPU_R2_BUILT 0,); the site is here because these objects are LTCG and the rule is checked on the source text, while the x86 row, checked on the objects, keeps cm_filt.obj alone

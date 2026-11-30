@@ -1,0 +1,3561 @@
+{
+  "about": "Rows the installer's and the USB Tree's arrival needs that neither rdc-usb-core's scripts/arrival/renames.json nor scripts/arrival-wdm/renames-additions.json carries, in the same format, each for a name already decided. A row marked extends carries a row of those maps into further contexts (here C strings) and may share its kind and old name; its contexts must not overlap those of the row it extends. Read together with both maps by arrival.py beside this file.",
+  "source": {
+    "project": "xHCI98",
+    "version": "3.6.0.0",
+    "snapshot": "xHCI98 3.6.0.0"
+  },
+  "rows": [
+    {
+      "kind": "service",
+      "old": "xhci98",
+      "new": "rdcuxhci",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the service. A literal that is the service name and nothing else: the installer and the Tree compare, open and start the service by it. The word inside a sentence is left, and the sentence is listed in docs/design/notes-installer-tree-strings.md",
+      "extends": true
+    },
+    {
+      "kind": "service",
+      "old": "xhcihlpr",
+      "new": "rdcuhlpr",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the helper's service; a word rule, since the name is the helper's alone and stands for it inside a sentence too",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98.sys",
+      "new": "rdcuxhci.sys",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98.cat",
+      "new": "rdcuxhci.cat",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98.tmp",
+      "new": "rdcuxhci.tmp",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcihlpr.tmp",
+      "new": "rdcuhlpr.tmp",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcihlpr.sys",
+      "new": "rdcuhlpr.sys",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicm.sys",
+      "new": "rdcucm.sys",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); rdc-usb-core's renames.json carries the row for text and INFs, this one carries it into C strings, where the installer and the Tree name the file",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98.inf",
+      "new": "rdcuxhci.inf",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); as above, by a word rule, since a C string names it inside a path",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98-amd64.inf",
+      "new": "rdcuxhci-amd64.inf",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"); as above, by a word rule, since a C string names it inside a path",
+      "extends": true
+    },
+    {
+      "kind": "registry-key",
+      "old": "System\\CurrentControlSet\\Services\\USB",
+      "new": "System\\CurrentControlSet\\Services\\RdcUsb",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1, the key for every controller at once (Q8, maintainers: \"Accept as proposed\"): INST_MW_KEY in inst_core.h and TR_LV_MACHINE_KEY in tr_core.h are that key. The whole literal only: Services\\USB\\SilentClasses, Windows' and NUSB's, is another literal and stays"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB 3 Controller",
+      "new": "USB 3 Controller (RDC)",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.3: the names Device Manager shows, xHCI98's text without its prefix, with the suffix (approved; task 11.5): XhciDesc"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB 3 Controller (Intel 8 Series)",
+      "new": "USB 3 Controller (Intel 8 Series) (RDC)",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.3: the names Device Manager shows, xHCI98's text without its prefix, with the suffix (approved; task 11.5): XIntel8SeriesDesc, a sample name in the engine's screen self-test"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB 3 Controller (Intel Alpine Ridge)",
+      "new": "USB 3 Controller (Intel Alpine Ridge) (RDC)",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.3: the names Device Manager shows, xHCI98's text without its prefix, with the suffix (approved; task 11.5): XIntelAlpineRidgeDesc, a sample name in the window's layout self-test"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 Project",
+      "new": "Retro Driver Consortium",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.3, the INF's Mfg (maintainers: \"Mfg 'Retro Driver Consortium'; disk 'RDC USB Driver Disk'\"): INST_MFG_9X, the Mfg string 98 SE and ME copy into a device's Enum entry from the INF"
+    },
+    {
+      "kind": "user-string",
+      "old": "xhci98 xHCI Host Controller Disk",
+      "new": "RDC USB Driver Disk",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "design record 0001, 6.3, the INF's DiskName (maintainers: \"Mfg 'Retro Driver Consortium'; disk 'RDC USB Driver Disk'\"): the name Windows asks for, inside the installer's instructions"
+    },
+    {
+      "kind": "hardware-id",
+      "old": "USB\\XHCI98_",
+      "new": "USB\\RDCUXHCI_",
+      "match": "start",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the enumerator ids USB\\RDCUXHCI_ROOT_HUB, _HUB, _HUB30 and _COMPOSITE, by the prefix they share: a literal that begins with it, as the installer and the 98 SE and ME helper match this project's own devices by it (di_stale_id, inst_core.c), and a test's id of no such kind. The whole ids are renamed by their own rows, which are longer and taken first"
+    },
+    {
+      "kind": "hardware-id",
+      "old": "usb\\xhci98_",
+      "new": "usb\\rdcuxhci_",
+      "match": "start",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the enumerator ids USB\\RDCUXHCI_ROOT_HUB, _HUB, _HUB30 and _COMPOSITE: the same prefix in lower case, in the helper's suite, which holds the match to be without case"
+    },
+    {
+      "kind": "hardware-id",
+      "old": "XHCI98_",
+      "new": "RDCUXHCI_",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the enumerator ids USB\\RDCUXHCI_ROOT_HUB, _HUB, _HUB30 and _COMPOSITE: the same prefix without its enumerator, as the key names under Enum\\USB on 98 SE and ME begin (inst_eng.c)"
+    },
+    {
+      "kind": "flavour-marker",
+      "old": "XHCI98_FLAVOUR_",
+      "new": "RDCUXHCI_FLAVOUR_",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1: the flavour markers RDCUXHCI_FLAVOUR_RELEASE and RDCUXHCI_FLAVOUR_QEMU, by the stem the installer searches an image for (inst_flavour_marker)"
+    },
+    {
+      "kind": "file-name",
+      "old": "XHCI98.INF",
+      "new": "RDCUXHCI.INF",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): rdcuxhci.inf, as 98 SE and ME spell a file name, in upper case; the helper's suites hold its match to be without case"
+    },
+    {
+      "kind": "file-name",
+      "old": "XHCI98.SYS",
+      "new": "RDCUXHCI.SYS",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): rdcuxhci.sys in upper case, as a pending file rename spells it; the Tree's suite holds its match to be without case"
+    },
+    {
+      "kind": "service",
+      "old": "xhci98=",
+      "new": "rdcuxhci=",
+      "match": "prefix",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "design record 0001, 6.1 (maintainers: \"Accept as proposed\"): the service's name as the Tree's /setlevel takes it (xhci98=<level>), which the Tree compares with the service's name"
+    },
+    {
+      "kind": "file-name",
+      "old": "silent.reg",
+      "new": "rdcusil.reg",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "file-name",
+      "old": "SILENT.REG",
+      "new": "RDCUSIL.REG",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "file-name",
+      "old": "silent.vbs",
+      "new": "rdcusil.vbs",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "file-name",
+      "old": "SILENT.VBS",
+      "new": "RDCUSIL.VBS",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "file-name",
+      "old": "silent-on.bat",
+      "new": "rdcuson.bat",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "file-name",
+      "old": "silent-off.bat",
+      "new": "rdcusoff.bat",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The silent install's files, named as design record 0001 proposes (Q12), in src/installer (adopted for the work, open to the maintainers; design record 0002, Q15 (a))"
+    },
+    {
+      "kind": "device-name-shown",
+      "old": "\"xHCI98 USB 3 Controller\"",
+      "new": "\"USB 3 Controller (RDC)\"",
+      "match": "word",
+      "contexts": [
+        "text"
+      ],
+      "source_of_name": "design record 0001, 6.3: the names Device Manager shows, xHCI98's text without its prefix, with the suffix (approved; task 11.5): XhciDesc, as the silent install's script compares a controller's description with it"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmAsmediaPcie7Credits",
+      "new": "RdcUsbCmAsmediaPcie7Credits",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmAsm4242Structural",
+      "new": "RdcUsbCmAsm4242Structural",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmApproveTimeoutMs",
+      "new": "RdcUsbCmApproveTimeoutMs",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmGen4LinkRecovery",
+      "new": "RdcUsbCmGen4LinkRecovery",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmAsm4242Handover",
+      "new": "RdcUsbCmAsm4242Handover",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmBridgeNumbering",
+      "new": "RdcUsbCmBridgeNumbering",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI_NO_SELECTION",
+      "new": "RDCUDI_NO_SELECTION",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmRingInterrupt",
+      "new": "RdcUsbCmRingInterrupt",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmAsm4242Reads",
+      "new": "RdcUsbCmAsm4242Reads",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmCmdTimeoutMs",
+      "new": "RdcUsbCmCmdTimeoutMs",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmEjectConfirm",
+      "new": "RdcUsbCmEjectConfirm",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmInferAtStart",
+      "new": "RdcUsbCmInferAtStart",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmLogDebugView",
+      "new": "RdcUsbCmLogDebugView",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmLogVerbosity",
+      "new": "RdcUsbCmLogVerbosity",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNetInterrupt",
+      "new": "RdcUsbCmNetInterrupt",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmPreOsCleanup",
+      "new": "RdcUsbCmPreOsCleanup",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmTunnelBridge",
+      "new": "RdcUsbCmTunnelBridge",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmEjectResult",
+      "new": "RdcUsbCmEjectResult",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmLaneBonding",
+      "new": "RdcUsbCmLaneBonding",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNetRxFrames",
+      "new": "RdcUsbCmNetRxFrames",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNetTxFrames",
+      "new": "RdcUsbCmNetTxFrames",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmWakePowerUp",
+      "new": "RdcUsbCmWakePowerUp",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwBarsInside",
+      "new": "RdcUsbPfwBarsInside",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcitr-report.txt",
+      "new": "rdcutr32-report.txt",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98-STEPS.TXT",
+      "new": "RDCUSB-STEPS.TXT",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI_OTHER_INF",
+      "new": "RDCUDI_OTHER_INF",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST_SCREENS",
+      "new": "RDCUINST_SCREENS",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmBridgeDiag",
+      "new": "RdcUsbCmBridgeDiag",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmEjectReply",
+      "new": "RdcUsbCmEjectReply",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNoIrqStart",
+      "new": "RdcUsbCmNoIrqStart",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmPollIdleMs",
+      "new": "RdcUsbCmPollIdleMs",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmSleepEntry",
+      "new": "RdcUsbCmSleepEntry",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmUsb3Tunnel",
+      "new": "RdcUsbCmUsb3Tunnel",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwFunctions",
+      "new": "RdcUsbPfwFunctions",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwHoldTicks",
+      "new": "RdcUsbPfwHoldTicks",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciinstPlaced9x",
+      "new": "RdcuInstPlaced9x",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98_ROOT_HUB",
+      "new": "RDCU_ROOT_HUB",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98MarkWrite",
+      "new": "RdcuMarkWrite",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98S98Switch",
+      "new": "RdcuS98Switch",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmBridgeReq",
+      "new": "RdcUsbCmBridgeReq",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNetPollMs",
+      "new": "RdcUsbCmNetPollMs",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNoIrqDiag",
+      "new": "RdcUsbCmNoIrqDiag",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmQueryName",
+      "new": "RdcUsbCmQueryName",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmSafeEject",
+      "new": "RdcUsbCmSafeEject",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmStatusAsk",
+      "new": "RdcUsbCmStatusAsk",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmWakeOrder",
+      "new": "RdcUsbCmWakeOrder",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwXhciHigh",
+      "new": "RdcUsbPfwXhciHigh",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhci98-test.cer",
+      "new": "RdcUsb-test.cer",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI_NO_ATOM",
+      "new": "RDCUDI_NO_ATOM",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCISNAP_FAULT",
+      "new": "RDCUSNAP_FAULT",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98MarkHold",
+      "new": "RdcuMarkHold",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98MarkIdle",
+      "new": "RdcuMarkIdle",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98S98Pause",
+      "new": "RdcuS98Pause",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98SetupRun",
+      "new": "RdcuSetupRun",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrAnswer",
+      "new": "RdcuTrAnswer",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmEjectAsk",
+      "new": "RdcUsbCmEjectAsk",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwBridges",
+      "new": "RdcUsbPfwBridges",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwNhiLine",
+      "new": "RdcUsbPfwNhiLine",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwRefused",
+      "new": "RdcUsbPfwRefused",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwSkipped",
+      "new": "RdcUsbPfwSkipped",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwVersion",
+      "new": "RdcUsbPfwVersion",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhci98.xhciwiz",
+      "new": "RdcUsb.rdcuwiz",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrWatch",
+      "new": "RdcuTrWatch",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmApprove",
+      "new": "RdcUsbCmApprove",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciEventRing",
+      "new": "RdcUsbEventRing",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwAcross",
+      "new": "RdcUsbPfwAcross",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwClosed",
+      "new": "RdcUsbPfwClosed",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwFilter",
+      "new": "RdcUsbPfwFilter",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwParked",
+      "new": "RdcUsbPfwParked",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwResult",
+      "new": "RdcUsbPfwResult",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwTickHz",
+      "new": "RdcUsbPfwTickHz",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciinstMaint",
+      "new": "RdcuInstMaint",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciinstTbAsk",
+      "new": "RdcuInstTbAsk",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhci98.xhcitr",
+      "new": "RdcUsb.rdcutree",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIIN64.EXE",
+      "new": "RDCUIN64.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST.EXE",
+      "new": "RDCUINST.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST.LOG",
+      "new": "RDCUINST.LOG",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST.LST",
+      "new": "RDCUINST.LST",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST.NEW",
+      "new": "RDCUINST.NEW",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST.OLD",
+      "new": "RDCUINST.OLD",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIMARK.EXE",
+      "new": "RDCUMARK.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIMARK.LOG",
+      "new": "RDCUMARK.LOG",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIMK64.EXE",
+      "new": "RDCUMK64.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIPF64.EXE",
+      "new": "RDCUPF64.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR64.EXE",
+      "new": "RDCUTR64.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIWZ64.EXE",
+      "new": "RDCUWZ64.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrFast",
+      "new": "RdcuTrFast",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrMain",
+      "new": "RdcuTrMain",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrQuit",
+      "new": "RdcuTrQuit",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrShow",
+      "new": "RdcuTrShow",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrTray",
+      "new": "RdcuTrTray",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNetE2E",
+      "new": "RdcUsbCmNetE2E",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmReenum",
+      "new": "RdcUsbCmReenum",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmStatus",
+      "new": "RdcUsbCmStatus",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmUsb4V2",
+      "new": "RdcUsbCmUsb4V2",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhci98.setup",
+      "new": "RdcUsb.setup",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcinet6.sys",
+      "new": "rdcunet6.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipff2.sys",
+      "new": "rdcupff2.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98-NONE",
+      "new": "RDCUSB-NONE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIPFW.SYS",
+      "new": "RDCUPFW.SYS",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIPFW.TMP",
+      "new": "RDCUPFW.TMP",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIPFW.VXD",
+      "new": "RDCUPFW.VXD",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCISET.TXT",
+      "new": "RDCUSET.TXT",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIWIZ.EXE",
+      "new": "RDCUWIZ.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Xhci98TrPop",
+      "new": "RdcuTrPop",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwBars",
+      "new": "RdcUsbPfwBars",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwMode",
+      "new": "RdcUsbPfwMode",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfwXhci",
+      "new": "RdcUsbPfwXhci",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciinstPfw",
+      "new": "RdcuInstPfw",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicmf.PNF",
+      "new": "rdcucmf.PNF",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicmf.cat",
+      "new": "rdcucmf.cat",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicmf.inf",
+      "new": "rdcucmf.inf",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicmf.inx",
+      "new": "rdcucmf.inx",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcinet.cat",
+      "new": "rdcunet.cat",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcinet.inf",
+      "new": "rdcunet.inf",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcinet.sys",
+      "new": "rdcunet.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipf2.sys",
+      "new": "rdcupf2.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipff.sys",
+      "new": "rdcupff.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipfw.sys",
+      "new": "rdcupfw.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhciuas.cat",
+      "new": "rdcuas.cat",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): the packaged UAS file and service names"
+    },
+    {
+      "kind": "name",
+      "old": "xhciuas.inf",
+      "new": "rdcuas.inf",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): the packaged UAS file and service names"
+    },
+    {
+      "kind": "name",
+      "old": "xhciuas.sys",
+      "new": "rdcuas.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): the packaged UAS file and service names"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98_HUB",
+      "new": "RDCU_HUB",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI-JOB",
+      "new": "RDCUDI-JOB",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI.EXE",
+      "new": "RDCUDI.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI.RES",
+      "new": "RDCUDI.RES",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR-SET",
+      "new": "RDCUTR32-SET",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR.DEV",
+      "new": "RDCUTR32.DEV",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR.EXE",
+      "new": "RDCUTR32.EXE",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR.TXT",
+      "new": "RDCUTR32.TXT",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmMode",
+      "new": "RdcUsbCmMode",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicm.cat",
+      "new": "rdcucm.cat",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcicm.inf",
+      "new": "rdcucm.inf",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcidi.exe",
+      "new": "rdcudi.exe",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcidi.map",
+      "new": "rdcudi.map",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcidi.obj",
+      "new": "rdcudi.obj",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98PKG",
+      "new": "RDCUPKG",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciCmNet",
+      "new": "RdcUsbCmNet",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98UN",
+      "new": "RDCUUN",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIINST",
+      "new": "RDCUINST",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCISNAP",
+      "new": "RDCUSNAP",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhciinst",
+      "new": "rdcuinst",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcimark",
+      "new": "rdcumark",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCI98S",
+      "new": "RDCUS",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIPFW",
+      "new": "RDCUPFW",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIUAS",
+      "new": "RDCUUAS",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIWIZ",
+      "new": "RDCUWIZ",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XhciPfw",
+      "new": "RdcUsbPfw",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcinet",
+      "new": "rdcunet",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipff",
+      "new": "rdcupff",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcipfw",
+      "new": "rdcupfw",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhciuas",
+      "new": "rdcuas",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): the packaged UAS file and service names"
+    },
+    {
+      "kind": "name",
+      "old": "xhciwiz",
+      "new": "rdcuwiz",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCICM",
+      "new": "RDCUCM",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCIDI",
+      "new": "RDCUDI",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "XHCITR",
+      "new": "RDCUTR32",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "tool-name",
+      "old": "XHCITR",
+      "new": "RDCUTR32",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "source_of_name": "maintainers: the 32-bit Tree's file name is RDCUTR32.EXE (design record 0002, section 2), decided after rdc-usb-core's map named the tool RDCUTREE; the row takes that row's place here",
+      "replaces": true
+    },
+    {
+      "kind": "name",
+      "old": "xhcicm",
+      "new": "rdcucm",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "xhcitr",
+      "new": "rdcutree",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern"
+    },
+    {
+      "kind": "name",
+      "old": "Software\\xhci98",
+      "new": "Software\\RdcUsb",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the package's own key"
+    },
+    {
+      "kind": "name",
+      "old": "Uninstall\\xhci98",
+      "new": "Uninstall\\RdcUsb",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the package's uninstall entry, as its key"
+    },
+    {
+      "kind": "name",
+      "old": "LogFiles\\xhci98",
+      "new": "LogFiles\\RdcUsb",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the package's log folder, as its key"
+    },
+    {
+      "kind": "name",
+      "old": "C:\\XHCI98",
+      "new": "C:\\RDCUSB",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the install folder"
+    },
+    {
+      "kind": "name",
+      "old": "c:\\xhci98",
+      "new": "c:\\rdcusb",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the install folder in lower case, in the helper's suite, which holds its match to be without case"
+    },
+    {
+      "kind": "name",
+      "old": "\\XHCI98",
+      "new": "\\RDCUSB",
+      "match": "exact",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the install folder's name, joined to a drive by the installer"
+    },
+    {
+      "kind": "name",
+      "old": "noxhcipfw",
+      "new": "nordcupfw",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "maintainers: \"Accept as proposed\", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\\xhci98 -> Software\\RdcUsb; C:\\XHCI98 -> C:\\RDCUSB; with the statement that the full list of names in docs/design/notes-installer-tree-strings.md follows the same pattern: the switch that leaves XHCIPFW out, named for it"
+    },
+    {
+      "kind": "file-name",
+      "old": "di_core.obj",
+      "new": "rdcu_di_core.obj",
+      "match": "word",
+      "contexts": [
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name: the object file the helper's makefile names"
+    },
+    {
+      "kind": "file-name",
+      "old": "di_sys.obj",
+      "new": "rdcu_di_sys.obj",
+      "match": "word",
+      "contexts": [
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name: the object file the helper's makefile names"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciinst.manifest",
+      "new": "rdcuinst.manifest",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciwiz.manifest",
+      "new": "rdcuwiz.manifest",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcitr.manifest",
+      "new": "rdcutree.manifest",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "setup.manifest",
+      "new": "rdcu_setup.manifest",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_silent.c",
+      "new": "rdcu_inst_silent.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_silent.h",
+      "new": "rdcu_inst_silent.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_SILENT_H",
+      "new": "RDCU_INST_SILENT_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_silent.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciwiz_res.h",
+      "new": "rdcuwiz_res.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCIWIZ_RES_H",
+      "new": "RDCUWIZ_RES_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcuwiz_res.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_board.c",
+      "new": "rdcu_inst_board.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_board.h",
+      "new": "rdcu_inst_board.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_BOARD_H",
+      "new": "RDCU_INST_BOARD_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_board.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_bootp.c",
+      "new": "rdcu_inst_bootp.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_bootp.h",
+      "new": "rdcu_inst_bootp.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_BOOTP_H",
+      "new": "RDCU_INST_BOOTP_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_bootp.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcitr-f.ico",
+      "new": "rdcutree-f.ico",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name: the icons the build makes, named after the program"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_core.c",
+      "new": "rdcu_inst_core.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_core.h",
+      "new": "rdcu_inst_core.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_CORE_H",
+      "new": "RDCU_INST_CORE_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_core.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_ej9x.c",
+      "new": "rdcu_inst_ej9x.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_ej9x.h",
+      "new": "rdcu_inst_ej9x.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_EJ9X_H",
+      "new": "RDCU_INST_EJ9X_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_ej9x.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_help.c",
+      "new": "rdcu_inst_help.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "mark_core.c",
+      "new": "rdcu_mark_core.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "mark_core.h",
+      "new": "rdcu_mark_core.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "MARK_CORE_H",
+      "new": "RDCU_MARK_CORE_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_mark_core.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciinst.rc",
+      "new": "rdcuinst.rc",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_ejask.h",
+      "new": "rdcu_cm_ejask.h",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name; the file name and its include and text contexts are the row of scripts/arrival-wdm/renames-additions.json (the connection manager's arrival, design record 0017), which this row extends to C strings",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_query.h",
+      "new": "rdcu_cm_query.h",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name; the file name and its include and text contexts are the row of scripts/arrival-wdm/renames-additions.json (the connection manager's arrival, design record 0017), which this row extends to C strings",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_eng.c",
+      "new": "rdcu_inst_eng.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "inst_eng.h",
+      "new": "rdcu_inst_eng.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "INST_ENG_H",
+      "new": "RDCU_INST_ENG_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_inst_eng.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_hcctr.h",
+      "new": "rdcu_tr_hcctr.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciinst.c",
+      "new": "rdcuinst.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcitr.ico",
+      "new": "rdcutree.ico",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name: the icons the build makes, named after the program"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciwiz.rc",
+      "new": "rdcuwiz.rc",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qnet.h",
+      "new": "rdcu_cm_qnet.h",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name; the file name and its include and text contexts are the row of scripts/arrival-wdm/renames-additions.json (the connection manager's arrival, design record 0017), which this row extends to C strings",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snap.h",
+      "new": "rdcu_cm_snap.h",
+      "match": "word",
+      "contexts": [
+        "c-string"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name; the file name and its include and text contexts are the row of scripts/arrival-wdm/renames-additions.json (the connection manager's arrival, design record 0017), which this row extends to C strings",
+      "extends": true
+    },
+    {
+      "kind": "file-name",
+      "old": "di_core.c",
+      "new": "rdcu_di_core.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "di_core.h",
+      "new": "rdcu_di_core.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_DI_CORE_H",
+      "new": "RDCU_DI_CORE_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_di_core.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_acpi.c",
+      "new": "rdcu_tr_acpi.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_acpi.h",
+      "new": "rdcu_tr_acpi.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_ACPI_H",
+      "new": "RDCU_TR_ACPI_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_acpi.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_cmsw.c",
+      "new": "rdcu_tr_cmsw.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_cmsw.h",
+      "new": "rdcu_tr_cmsw.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_CMSW_H",
+      "new": "RDCU_TR_CMSW_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_cmsw.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_core.c",
+      "new": "rdcu_tr_core.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_core.h",
+      "new": "rdcu_tr_core.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_CORE_H",
+      "new": "RDCU_TR_CORE_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_core.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_diag.c",
+      "new": "rdcu_tr_diag.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_diag.h",
+      "new": "rdcu_tr_diag.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_DIAG_H",
+      "new": "RDCU_TR_DIAG_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_diag.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_netw.c",
+      "new": "rdcu_tr_netw.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_popw.c",
+      "new": "rdcu_tr_popw.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_popw.h",
+      "new": "rdcu_tr_popw.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_POPW_H",
+      "new": "RDCU_TR_POPW_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_popw.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pswt.c",
+      "new": "rdcu_tr_pswt.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pswt.h",
+      "new": "rdcu_tr_pswt.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_PSWT_H",
+      "new": "RDCU_TR_PSWT_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_pswt.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_regw.c",
+      "new": "rdcu_tr_regw.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_snap.c",
+      "new": "rdcu_tr_snap.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "wiz_lay.c",
+      "new": "rdcu_wiz_lay.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "wiz_lay.h",
+      "new": "rdcu_wiz_lay.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "WIZ_LAY_H",
+      "new": "RDCU_WIZ_LAY_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_wiz_lay.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcitr.rc",
+      "new": "rdcutree.rc",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhciwiz.c",
+      "new": "rdcuwiz.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "di_sys.c",
+      "new": "rdcu_di_sys.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "di_sys.h",
+      "new": "rdcu_di_sys.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_DI_SYS_H",
+      "new": "RDCU_DI_SYS_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_di_sys.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "setup.rc",
+      "new": "rdcu_setup.rc",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_cms.c",
+      "new": "rdcu_tr_cms.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_cms.h",
+      "new": "rdcu_tr_cms.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_CMS_H",
+      "new": "RDCU_TR_CMS_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_cms.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_ctx.c",
+      "new": "rdcu_tr_ctx.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_ctx.h",
+      "new": "rdcu_tr_ctx.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_CTX_H",
+      "new": "RDCU_TR_CTX_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_ctx.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_log.c",
+      "new": "rdcu_tr_log.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_log.h",
+      "new": "rdcu_tr_log.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_LOG_H",
+      "new": "RDCU_TR_LOG_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_log.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_net.c",
+      "new": "rdcu_tr_net.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_net.h",
+      "new": "rdcu_tr_net.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_NET_H",
+      "new": "RDCU_TR_NET_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_net.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pci.c",
+      "new": "rdcu_tr_pci.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pci.h",
+      "new": "rdcu_tr_pci.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_PCI_H",
+      "new": "RDCU_TR_PCI_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_pci.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pop.c",
+      "new": "rdcu_tr_pop.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_pop.h",
+      "new": "rdcu_tr_pop.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_POP_H",
+      "new": "RDCU_TR_POP_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_pop.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_red.c",
+      "new": "rdcu_tr_red.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_red.h",
+      "new": "rdcu_tr_red.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_RED_H",
+      "new": "RDCU_TR_RED_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_red.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_reg.c",
+      "new": "rdcu_tr_reg.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_reg.h",
+      "new": "rdcu_tr_reg.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_REG_H",
+      "new": "RDCU_TR_REG_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_reg.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_res.h",
+      "new": "rdcu_tr_res.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_RES_H",
+      "new": "RDCU_TR_RES_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_res.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_rst.c",
+      "new": "rdcu_tr_rst.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_rst.h",
+      "new": "rdcu_tr_rst.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_RST_H",
+      "new": "RDCU_TR_RST_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_rst.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_set.c",
+      "new": "rdcu_tr_set.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "tr_set.h",
+      "new": "rdcu_tr_set.h",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "TR_SET_H",
+      "new": "RDCU_TR_SET_H",
+      "match": "exact",
+      "contexts": [
+        "c-identifier"
+      ],
+      "source_of_name": "The include guard follows the file name rdcu_tr_set.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcidi.c",
+      "new": "rdcudi.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcitr.c",
+      "new": "rdcutree.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "setup.c",
+      "new": "rdcu_setup.c",
+      "match": "word",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c; a file named after one of xHCI98's programs takes that program's decided name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcimark.c",
+      "new": "rdcumark.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 3.6"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcimark.rc",
+      "new": "rdcumark.rc",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 3.6"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcimark.manifest",
+      "new": "rdcumark.manifest",
+      "contexts": [
+        "file",
+        "c-include",
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 3.6"
+    },
+    {
+      "kind": "name",
+      "old": "\\xhci98",
+      "new": "\\RdcUsb",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "The log's folder is LogFiles\\RdcUsb, as the installer's and the service's MK_LOG_DIR have it (design record 0017, section 5.1)"
+    },
+    {
+      "kind": "name",
+      "old": "rdcuuas.sys",
+      "new": "rdcuas.sys",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): names in the earlier arrived regions follow the packaged UAS files and service"
+    },
+    {
+      "kind": "name",
+      "old": "rdcuuas.inf",
+      "new": "rdcuas.inf",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): names in the earlier arrived regions follow the packaged UAS files and service"
+    },
+    {
+      "kind": "name",
+      "old": "rdcuuas.cat",
+      "new": "rdcuas.cat",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): names in the earlier arrived regions follow the packaged UAS files and service"
+    },
+    {
+      "kind": "name",
+      "old": "rdcuuas",
+      "new": "rdcuas",
+      "match": "word",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "source_of_name": "Design record 0072 Q6, task 11.30(a): names in the earlier arrived regions follow the packaged UAS files and service"
+    }
+  ]
+}

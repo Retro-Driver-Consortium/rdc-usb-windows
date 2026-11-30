@@ -1,0 +1,11 @@
+# The NT driver disk boot piece
+
+The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+
+This folder holds `rdcuboot.sys`, the NT 3.1 to 4.0 boot piece under rdc-winwdm (design record 0068): `rdcuboot.c`, the kernel half; `rdcubtp.c` and `rdcubtp.h`, the pure part; `rdcukeys.c` and `rdcukeys.h`, the build-host key list generator using the installer's INF reader; and the DDK build files. `txtsetup.oem` and `rdcuboot.tag` describe its driver disk; `rdcuboot.reg` is the installation file for the piece's settings.
+
+At a boot start, after its initial host step, the piece waits for the system's driver directory and the host to open, then asks the host once more to load drivers whose keys are present. The wait does not hold up the piece's start; `RdcUsbBootLateWaitS` controls its bound (`docs/using/settings-ntboot.md`). A late start needs no additional request. The default build carries xHCI, EHCI (including UHCI/OHCI), HID, storage and FTDI images where present; it lists storage and FTDI keys where their images and INFs are both present. The key generator accepts uhci and ohci kinds as well as xhci, ehci, host and child.
+
+`scripts\build-ntboot.ps1 -Winwdm <package-winwdm-folder> -Out <folder>` builds the piece with MSVC 6.0 and the NT 4.0 DDK, generating its resources from that package's hosted images and key list. The optional `-ProviderSet Full|Ehci|Xhci` selects the resources and hosted keys. `Full` is the default and serves standalone builds and installed-system conversion. `Ehci` and `Xhci` serve Setup media and each carry the named controller, HIDCLASS, RDCUHDU and RDCUMSC with the matching hosted keys. Packaging checks the filtered providers when it assembles BOOT.
+
+For a Full build, `scripts\check-ntboot.py --built <built-folder> --winwdm <package-winwdm-folder>` checks its imports, resources, key list and installation files. `--disk <disk-folder>` checks the disk. Both check that the provider's resource section is non-discardable and nonpaged. `--self-test` checks altered copies. `tests/host/test_ntboot.c` and `test_ntkeys.c` are its host suites. `scripts\make-nt-setup-disk.ps1` makes the disk from the package and the user's own rdc-winwdm release; the host is not included here.

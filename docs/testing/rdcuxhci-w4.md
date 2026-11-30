@@ -1,0 +1,44 @@
+# rdcuxhci.sys's step W4: the transfer object (design record 0060)
+
+Host-only so far: nothing of it has been read in a guest. The cutover's three parts (steps W3, W4 and W5) change the image together (record 0060, section 2); its one guest reading comes after all three (question 1414).
+
+## What step W4 changes
+
+- The transfer (section 6.2, question 1409): `HCD_URB_XFER` in `rdcu_hcd.h`, its first member the xHCI part's `RDCU_XHCI_XFER`, allocated from this driver's pool at the URB's dispatch (`HcdIoSubmit`, its signature kept for `rdcu_hcd_urb.c`), with room for its page list and its isochronous packets and their exact USBD words; a refused allocation completes the URB `USBD_STATUS_NO_MEMORY`. It is kept by its references (the URB's own, one per call of the core outside the URB's path, one per piece in the core) and a submission number that a cancel routine checks.
+- The fill (`hcdUxOfRequest`) reads the URB once, at its dispatch, each isochronous packet's length from the core's `XhciPipeIsoLength` as before (`tests/host/test_isofill.c`, its sites renamed).
+- The split (section 6.2): a URB above `RdcuDevInfo`'s limits, or above what the map registers this driver's DMA adapter grants cover, is made pieces by `rdcu_wsvc_pure.c` (`RdcuWsvcPieceRoom`, `RdcuWsvcSplitNext`, `RdcuWsvcSplitAfter`), each submitted from the callback of the one before it; a short or failing piece ends the URB.
+- The buffer: each piece mapped by the map pump (`rdcu_hcd_dma.c`, `hcdMapExecute`) into the contract's page list (`RdcuWsvcPagesBegin` and `RdcuWsvcPagesAdd`), or, where its runs do not fit the page form, copied through a bounce block that a system worker allocates at PASSIVE_LEVEL (`RdcuSvcDmaAlloc`) and that is kept with its transfer until the transfer goes. The record's map and the wide promotion are gone.
+- The callback (`hcdUxDone`): the URB written back (`RdcuWsvcUrbUsbd`; each isochronous packet's bytes and exact status from the xHCI part's words), then the URB's three ends (`hcdUxEnd`): parked on its PDO as DEVICE_GONE by this driver's own handle and parent, refused later where the end is a refusal met inside this driver's own submit, else completed in the callback (question 1551).
+- The cancel (section 6.3): an IRP's cancel routine and a function's cancel (`HcdIoCancelPdo`) mark the one transfer through `RdcuXferCancelOne` from the request path, guarded by the device's call gate (`RDCU_WSVC_CALL_GATE` in `HCD_SLOT_HOST`), a transfer reference, the device's `Refs` and the PDO's `UrbsPending`; the gate is closed by the thread around its service of a device's slow IRPs, which may free the device's pipes. ABORT_PIPE latches the pipe's URBs between pieces (`HcdIoPipeLatch`) and is the pipe's `RdcuXferCancel`, its answer the cancel's (question 1552).
+- Deleted: the three host parts (`HCD_DEVICE_HOST`, `HCD_PIPE_HOST`, `HCD_XFER_HOST`) and their size words; `rdcu_hcd_io.c`'s transfer model; `HcdCfgFailDevice`, `HcdIoDeviceGone`, `HcdIoParkCloseAll`, `HcdPipeHostBytes`, `HcdPipeHostInit`, `HcdPipeWaiting` and the other interim names of the transfer model the adapter defines; the kept notices' gate words and their lock. Their consumers read the transfer object, the device's slot part (the selective-suspend deferrals, question 1553) or step W5's `HcdDevicePdoOf`.
+- Taken over from step W3: the unproven stop with staging releases the PDOs' parked requests through `HcdIoParkReleaseAll` (`rdcu_hcd_ctl.c`), the core's own name answering 0 for a host of the contract. The unproven stop without staging, whose kept devices reach the adapter's `HcdCfgFailDevice`, which has no word of this driver's slow IRPs, completes them `DEVICE_NOT_RESPONDING` through `HcdCfgShutFlush` after the contract's stop (noted `cfg.held.failed`), as this driver's own `HcdCfgFailDevice` completed them before.
+- The pipe's words the fill and the split read (its type, direction, parent and packet size) are taken at the dispatch under the controller lock; after it the record is only compared, a selection or a stream's close on the thread being free to release it, and each piece's submit finds the handle again under that lock.
+- An isochronous IN that went by a bounce block is copied out packet by packet, each packet's received bytes at its own offset (`RdcuWsvcIsoSpan`), the transfer's Actual being the sum of the packets'.
+- A streams request is completed once the device's gate is open again (`hcdCfgStreamsEnd`).
+- `rdcu_wsvc_pure.c` gains the page list, a piece's room, the URB's status, the call gate and an isochronous packet's span, with their cases in `tests/host/test_wsvc.c`.
+
+## The build check, and its limit
+
+The image links only with step W5's presentation (record 0060, section 2): this branch alone does not compile `rdcu_hcd_susp.c`, `rdcu_hcd_inj.c` and `rdcu_hcd_urb.c`, which read a device's PDO through W5's `HcdDevicePdoOf` and a presentation's generation, nor `rdcu_hcd_pdo.c` and `rdcu_hcd_enum.c`, W5's files, which still name the device's host part. So step W4's build check was made on this branch merged with step W5's, with rdc-usb-core at the pinned commit:
+
+- Every object of `src/wdm` compiled alone in the four flavours (MSVC 6.0 and the Windows 2000 DDK for x86, the Windows Driver Kit 7.1 for amd64; release and qemu): no error.
+- The image's C files (`src/wdm/sources`) compiled x86 release and linked as a driver with the Windows 2000 DDK's libraries: no unresolved and no duplicate name. Its imports (77) are each on `scripts/imports/rdcuxhci.sys-x86.allow`.
+- The x86 image this made is not a build of the cutover and is for nothing.
+
+## What else was run
+
+- `tests/run-host-tests.ps1` (MSVC 6.0, and the Windows Driver Kit 7.1 for the amd64 suites, with rdc-usb-core at the pinned commit): 79 suites OK, 0 failures; `test_wsvc` 438 checks on x86 and amd64. That run came before the review fixes; after them `test_wsvc` was built with gcc and run alone: 449 checks, 0 failures; and the two changed C files of the driver (`rdcu_hcd_io.c`, `rdcu_wsvc_pure.c`) compiled again in the four flavours with step W5 (`rdcu_hcd_cfg.c` and `rdcu_hcd_ctl.c` too, after the second fixes). The whole run is the batch's.
+- Altered copies of `rdcu_wsvc_pure.c`, each built with gcc with `test_wsvc.c` and each failing it while the unaltered file passes (19 of 19, each copy's run failing at least one check): the page list taking a range that wraps, keeping a middle run that starts inside a page, keeping a short run with bytes left after it, not holding its room, dropping the first run's offset, or keeping a page's own offset in its entry; a piece's room not held to `SgMax`, nor to `MaxTransfer`, nor clamped to 32 bits; the URB's status mapped over the engine's own USBD code, or not mapped where there is none; the call gate entered while closed, counting a refused call, a close that does not close, and an open that does not open; an isochronous packet's span taken when it lies before the piece, or runs past its end, or left at the buffer's offset rather than the piece's, or given for a packet that received nothing.
+- `scripts/arrival-wdm/arrival.py check`: 160 files, 0 differences, the step's changes recorded as regions, the field rule of the transfer record's host part and the two record rules retired, the device's PDO rule kept for the other steps' files, the pinned counts of this step's files lowered where the deletions took sites; `scripts/refresh-arrival-sha.ps1`: the rows of the files changed.
+- `scripts/check-text.ps1`, `scripts/check-lists.ps1`, `scripts/check-arrival-sha.ps1`: each OK.
+- The W1 checks' counts, which steps W6 and W9 bring to 0: `check-irql.py` on this branch 1151 functions, 260 without an IRQL tag, 476 without a lock statement, 539 gaps (`rdcu_hcd_io.c` 13, `rdcu_hcd_dma.c` 9, none of them a function this step wrote); `check-surface.py` on the linked objects (46 of this driver's, 66 of the core's), with no allowed list yet: 396 names taken from the core, 20 of them the contract's; `check-state.py`: 31 files, 1127 distinct fields read or written with step W5, none of them a transfer record's or a host part's (on this branch alone the device's host part's `Pdo` is still read by W5's two files).
+
+## Open
+
+- The slow IRPs of a device kept by an unproven halt with staging off are completed at the stop's end rather than at the device's drain, as xHCI98's `HcdCfgFailDevice` did: the adapter's name has no upcall for them. One in the adapter is rdc-usb-core's to give.
+- With staging on, the adapter still asks a mapped page list for a transfer with data (`xhci_adapt.c`, the submit's check), so this driver maps each piece as without staging; the staged copy's own path on the contract is rdc-usb-core's.
+- The unproven stop with staging notes `stage.parked.released` twice, the core's 0 and then this driver's count.
+
+## Not run
+
+`scripts/check-imports.ps1` on the batch's image; any guest.

@@ -1,0 +1,56 @@
+# Boot converter imports, design record 0002 section 9.8.
+ADVAPI32.DLL!RegCloseKey   all   Converter Win32 surface
+ADVAPI32.DLL!RegOpenKeyExA   all   Converter Win32 surface
+ADVAPI32.DLL!RegQueryValueExA   all   Converter Win32 surface
+KERNEL32.DLL!CloseHandle   all   Converter Win32 surface
+KERNEL32.DLL!CreateFileA   all   Converter Win32 surface
+KERNEL32.DLL!ExitProcess   all   Converter Win32 surface
+KERNEL32.DLL!FindClose   all   Converter Win32 surface
+KERNEL32.DLL!FindFirstFileA   all   Converter Win32 surface
+KERNEL32.DLL!GetCommandLineA   all   Converter Win32 surface
+KERNEL32.DLL!GetCurrentProcess   all   Converter Win32 surface
+KERNEL32.DLL!GetFileAttributesA   all   Converter Win32 surface
+KERNEL32.DLL!GetFileInformationByHandle   all   Converter Win32 surface
+KERNEL32.DLL!GetLastError   all   Converter Win32 surface
+KERNEL32.DLL!GetModuleFileNameA   all   Converter Win32 surface
+KERNEL32.DLL!GetModuleHandleA   all   Converter Win32 surface
+KERNEL32.DLL!GetProcAddress   all   Converter Win32 surface
+KERNEL32.DLL!GetProcessHeap   all   Converter Win32 surface
+KERNEL32.DLL!GetStdHandle   all   Converter Win32 surface
+KERNEL32.DLL!GetSystemDirectoryA   all   Converter Win32 surface
+KERNEL32.DLL!GetSystemInfo   all   Converter Win32 surface
+KERNEL32.DLL!GetVersion   all   Converter Win32 surface
+KERNEL32.DLL!GetVolumeInformationA   all   Converter Win32 surface
+KERNEL32.DLL!GetWindowsDirectoryA   all   Converter Win32 surface
+KERNEL32.DLL!HeapAlloc   all   Converter Win32 surface
+KERNEL32.DLL!HeapFree   all   Converter Win32 surface
+KERNEL32.DLL!ReadFile   all   Converter Win32 surface
+KERNEL32.DLL!WriteFile   all   Converter Win32 surface
+KERNEL32.DLL!lstrcmpiA   all   Converter Win32 surface
+ADVAPI32.DLL!AllocateAndInitializeSid   all   Converter observation and transaction I/O
+ADVAPI32.DLL!EqualSid   all   Converter observation and transaction I/O
+ADVAPI32.DLL!FreeSid   all   Converter observation and transaction I/O
+ADVAPI32.DLL!GetTokenInformation   all   Converter observation and transaction I/O
+ADVAPI32.DLL!OpenProcessToken   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegCreateKeyExA   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegDeleteKeyA   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegDeleteValueA   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegFlushKey   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegQueryInfoKeyA   all   Converter observation and transaction I/O
+ADVAPI32.DLL!RegSetValueExA   all   Converter observation and transaction I/O
+KERNEL32.DLL!CreateDirectoryA   all   Converter observation and transaction I/O
+KERNEL32.DLL!CreateEventA   all   Converter observation and transaction I/O
+KERNEL32.DLL!DeleteFileA   all   Converter observation and transaction I/O
+KERNEL32.DLL!DeviceIoControl   all   Converter I/O, including older NT WDMHOST and SCSI address queries
+KERNEL32.DLL!FlushFileBuffers   all   Converter observation and transaction I/O
+KERNEL32.DLL!FreeLibrary   all   Converter observation and transaction I/O
+KERNEL32.DLL!GetConsoleMode   all   Converter observation and transaction I/O
+KERNEL32.DLL!GetCurrentProcessId   all   Converter observation and transaction I/O
+KERNEL32.DLL!GetDiskFreeSpaceA   all   Converter observation and transaction I/O
+KERNEL32.DLL!GetTickCount   all   Converter observation and transaction I/O
+KERNEL32.DLL!LoadLibraryA   all   Converter observation and transaction I/O
+KERNEL32.DLL!MoveFileExA   all   Converter observation and transaction I/O
+KERNEL32.DLL!RemoveDirectoryA   all   Converter observation and transaction I/O
+KERNEL32.DLL!SetFileAttributesA   all   Converter observation and transaction I/O
+KERNEL32.DLL!SetLastError   all   Converter observation and transaction I/O
+KERNEL32.DLL!SetFilePointer   all   Rewind a pinned catalog member after SIP hashing

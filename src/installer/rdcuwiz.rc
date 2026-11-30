@@ -1,0 +1,362 @@
+/*
+ * xhciwiz.rc - the resources of XHCIWIZ.EXE and XHCIWZ64.EXE, the
+ * installer's window (design record 26 sections 4 and 5): the icon, the
+ * version from src\xhci_version.h, the manifest (xhciwiz.manifest,
+ * resource 1 of type 24), the wizard's page templates and the Advanced
+ * dialog. Every text a page shows is set at run time from the pure half
+ * (inst_core.c), so the templates hold the controls alone.
+ */
+
+#include <windows.h>
+#include "../include/rdcu_version.h"
+#include "rdcuwiz_res.h"
+
+/* XHCITR's icon: the project's windows show one (owner). */
+IDI_WIZ ICON "../tree/rdcutree.ico"
+
+1 24 "rdcuwiz.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "RDC USB Setup\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcuwiz\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "RDCUWIZ.EXE\0"
+            VALUE "ProductName",      "RDC USB - host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+IDD_WELCOME DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Welcome"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TITLE, 8, 4, 284, 10
+    LTEXT           "", IDC_TEXT, 8, 18, 284, 42
+    LTEXT           "", IDC_SYSTEM, 8, 62, 284, 18
+    LTEXT           "", IDC_LOG, 8, 81, 284, 10, SS_NOPREFIX
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
+                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
+                    WS_TABSTOP, 8, 93, 284, 70
+    EDITTEXT        IDC_STATUS, 8, 166, 284, 40, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_UWELCOME DIALOG 0, 0, 300, 172
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Uninstall"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TITLE, 8, 4, 284, 10
+    LTEXT           "", IDC_TEXT, 8, 18, 284, 50
+    AUTOCHECKBOX    "", IDC_U_AGREE, 8, 70, 284, 20, BS_MULTILINE | BS_TOP |
+                    WS_TABSTOP
+    LTEXT           "", IDC_SYSTEM, 8, 94, 284, 18
+    LTEXT           "", IDC_LOG, 8, 114, 284, 10, SS_NOPREFIX
+    EDITTEXT        IDC_STATUS, 8, 126, 284, 42, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_FOUND DIALOG 0, 0, 300, 172
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "What was found"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TEXT, 8, 4, 284, 10
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
+                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
+                    WS_TABSTOP, 8, 16, 284, 74
+    EDITTEXT        IDC_DETAIL, 8, 94, 284, 74, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_COMPONENTS DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Components"
+FONT 8, "MS Sans Serif"
+BEGIN
+    AUTOCHECKBOX    "", IDC_C_DRIVERS, 8, 4, 284, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_DRIVERS_T, 20, 15, 272, 16
+    AUTOCHECKBOX    "", IDC_C_UAS, 20, 33, 272, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_UAS_T, 32, 44, 260, 18
+    AUTOCHECKBOX    "", IDC_C_TAKE, 20, 44, 272, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_TAKE_T, 32, 55, 260, 18, SS_NOPREFIX
+    AUTOCHECKBOX    "", IDC_C_EHCI, 8, 44, 284, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_EHCI_T, 20, 55, 272, 10, SS_NOPREFIX
+    AUTOCHECKBOX    "", IDC_C_STOR, 8, 44, 284, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_STOR_T, 20, 55, 272, 31, SS_NOPREFIX
+    AUTOCHECKBOX    "", IDC_C_TB, 8, 65, 284, 10, WS_TABSTOP
+    LTEXT           "", IDC_C_TB_T, 20, 76, 272, 24
+    AUTOCHECKBOX    "", IDC_C_TRAY, 8, 154, 284, 10, WS_TABSTOP
+    AUTOCHECKBOX    "", IDC_C_FAST, 20, 165, 272, 10, WS_TABSTOP
+    AUTOCHECKBOX    "Replace the driver files Windows has stored for this package",
+                    IDC_C_RESTAGE, 8, 177, 284, 10, WS_TABSTOP
+    AUTOCHECKBOX    "Remove what an earlier xHCI98 left on this computer",
+                    IDC_C_LEFT, 8, 177, 284, 10, WS_TABSTOP
+    CONTROL         "Make this system bootable from a USB disk", IDC_BOOT_CONVERT,
+                    "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP | NOT WS_VISIBLE, 8, 16, 284, 10
+    CONTROL         "Create a Setup driver disk", IDC_BOOT_DISK,
+                    "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP | NOT WS_VISIBLE, 8, 30, 284, 10
+    PUSHBUTTON      "&Settings...", IDC_C_SETTINGS, 8, 189, 70, 14
+    PUSHBUTTON      "&Change folder...", IDC_C_FOLDER, 84, 189, 70, 14
+    LTEXT           "", IDC_C_DIRLINE, 160, 191, 132, 10,
+                    SS_NOPREFIX | SS_PATHELLIPSIS
+END
+
+/* Record 26 section 5.3.5 (task 45.60): what is Thunderbolt's alone,
+ * shown only while the Thunderbolt 3 / USB4 box is ticked. The rows are
+ * stacked by the Components page's routine; the networking box and its
+ * sentence are shown while INST_TBNET_WIRED is 1 (task 45.59). */
+IDD_BOOT DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Boot from USB"
+FONT 8, "MS Sans Serif"
+BEGIN
+    AUTOCHECKBOX    "Show advanced settings", IDC_BOOT_GATE, 8, 2, 284, 10, WS_TABSTOP
+    CONTROL         "Make this system bootable from a USB disk", IDC_BOOT_CONVERT,
+                    "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP | NOT WS_VISIBLE, 8, 16, 284, 10
+    CONTROL         "Create a Setup driver disk", IDC_BOOT_DISK,
+                    "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP | NOT WS_VISIBLE, 8, 30, 284, 10
+    LTEXT           "", IDC_BOOT_NOTE, 8, 48, 284, 40, NOT WS_VISIBLE
+END
+
+IDD_BOOT_DETAILS DIALOG 0, 0, 300, 130
+STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Boot from USB"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "&Controller (optional PCI bus:device.function)", IDC_BOOT_CTL_LABEL, 8, 8, 278, 10
+    EDITTEXT        IDC_BOOT_CONTROLLER, 8, 21, 100, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "Target &Windows", IDC_BOOT_SYSTEM_LABEL, 8, 8, 94, 10
+    COMBOBOX        IDC_BOOT_SYSTEM, 106, 6, 186, 125, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Medium", IDC_BOOT_MEDIUM_LABEL, 8, 29, 94, 10
+    COMBOBOX        IDC_BOOT_MEDIUM, 106, 27, 186, 44, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT           "&Destination path", IDC_BOOT_DEST_LABEL, 8, 50, 94, 10
+    EDITTEXT        IDC_BOOT_DEST, 106, 48, 186, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "Windows CD's &I386 folder", IDC_BOOT_CD_LABEL, 8, 73, 94, 20
+    EDITTEXT        IDC_BOOT_CD, 106, 69, 186, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "Optional for full Windows 2000, XP or Server 2003 x86 media.", IDC_BOOT_CD_NOTE, 106, 86, 186, 18
+    DEFPUSHBUTTON   "OK", IDOK, 190, 110, 48, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 244, 110, 48, 14
+END
+
+IDD_TBT DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Thunderbolt and USB4"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_T_HEAD, 8, 2, 284, 18
+    AUTOCHECKBOX    "", IDC_C_PFW, 8, 24, 284, 10, WS_TABSTOP
+    LTEXT           "", IDC_T_APPR_H, 8, 82, 284, 10
+    /* The two buttons next to each other: an LTEXT starts a group of its
+     * own, so a sentence between them would end the buttons' group and
+     * leave the second out of reach of the arrow keys. */
+    AUTORADIOBUTTON "", IDC_T_APPR1, 8, 94, 284, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "", IDC_T_APPR0, 8, 131, 284, 10
+    LTEXT           "", IDC_T_APPR1_T, 20, 105, 272, 24
+    LTEXT           "", IDC_T_APPR0_T, 20, 142, 272, 24
+    LTEXT           "", IDC_T_APPR_NOTE, 8, 168, 284, 34
+    AUTOCHECKBOX    "", IDC_T_NET, 8, 180, 284, 10, WS_GROUP | WS_TABSTOP |
+                    NOT WS_VISIBLE
+    LTEXT           "", IDC_T_NET_T, 20, 191, 272, 16, NOT WS_VISIBLE
+    /* Record 26 section 5.4.2 (task 46.7): the page's own settings, at
+     * its foot as the Components page's are; tbt_layout places it. */
+    PUSHBUTTON      "&Settings...", IDC_T_SETTINGS, 8, 194, 70, 14,
+                    WS_GROUP | WS_TABSTOP
+END
+
+/* Record 32 section 12.8.15.12: on 2000 and 32-bit XP the ASM4242
+ * board's identity read at the Thunderbolt and USB4 page's Next, a
+ * countdown with Skip. */
+IDD_BOARD DIALOG 0, 0, 200, 52
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION "RDC USB Setup"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_B_TEXT, 8, 10, 184, 10
+    PUSHBUTTON      "&Skip", IDCANCEL, 142, 30, 50, 14, WS_TABSTOP
+END
+
+/* Record 26 section 5.10 (task 45.66): Help on every page, a modal
+ * window owned by the window Help was pressed in. */
+IDD_HELP DIALOG 0, 0, 300, 200
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+      WS_SYSMENU
+CAPTION "Help"
+FONT 8, "MS Sans Serif"
+BEGIN
+    EDITTEXT        IDC_H_TEXT, 8, 6, 284, 166, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Open the &readme", IDC_H_README, 8, 180, 90, 14,
+                    WS_TABSTOP
+    DEFPUSHBUTTON   "Close", IDCANCEL, 242, 180, 50, 14, WS_TABSTOP
+END
+
+IDD_FOLDER DIALOG 0, 0, 300, 92
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+      WS_SYSMENU
+CAPTION "Install folder"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_C_DIR_L, 8, 6, 284, 10
+    EDITTEXT        IDC_C_DIR, 8, 18, 226, 13, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON      "B&rowse...", IDC_C_BROWSE, 240, 17, 52, 14
+    LTEXT           "", IDC_C_DIR_T, 8, 36, 284, 24
+    LTEXT           "", IDC_C_DIR_WHY, 8, 36, 284, 24
+    DEFPUSHBUTTON   "OK", IDOK, 186, 70, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 242, 70, 50, 14
+END
+
+IDD_OTHER DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Other USB drivers"
+FONT 8, "MS Sans Serif"
+BEGIN
+    AUTOCHECKBOX    "", 1090, 8, 2, 284, 10, WS_TABSTOP
+    LTEXT           "", 1091, 20, 12, 272, 34
+    LTEXT           "", 1094, 8, 46, 284, 16
+    AUTOCHECKBOX    "", 1095, 8, 63, 284, 10, WS_TABSTOP
+    LTEXT           "", 1096, 20, 73, 272, 34
+    LTEXT           "", 1099, 8, 107, 284, 16
+    LTEXT           "Stage these drivers so Windows installs them automatically:",
+                    IDC_O_HEAD, 8, 124, 284, 10
+    LTEXT           "", IDC_O_AREA, 8, 134, 284, 42, NOT WS_VISIBLE
+    EDITTEXT        IDC_O_DETAIL, 8, 178, 284, 29, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+IDD_CHOICES DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Function drivers"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_O_HEAD, 8, 4, 284, 24
+    LTEXT           "", IDC_O_AREA, 8, 30, 284, 136, NOT WS_VISIBLE
+    EDITTEXT        IDC_O_DETAIL, 8, 170, 284, 37, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+IDD_OTHERLIST DIALOG 0, 0, 284, 52
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE | WS_VSCROLL
+EXSTYLE WS_EX_CLIENTEDGE
+FONT 8, "MS Sans Serif"
+BEGIN
+END
+
+IDD_SETTINGS DIALOG 0, 0, 300, 200
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Settings"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_S_HEAD, 8, 2, 284, 26
+    EDITTEXT        IDC_S_NOTE, 8, 168, 218, 28, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON      "&Advanced...", IDC_S_ADVANCED, 232, 179, 60, 14
+    PUSHBUTTON      "&More >", IDC_S_PART, 166, 179, 60, 14, NOT WS_VISIBLE
+END
+
+IDD_SUMMARY DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Summary"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TEXT, 8, 4, 284, 18
+    EDITTEXT        IDC_DETAIL, 8, 24, 284, 182, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+/* The upgrade from xHCI98's confirmation page (design record 0002, section
+ * 6.8; roadmap task 11.33): the plan, shown once when the run upgrades,
+ * its Next taking the run on to the install's pages. */
+IDD_UPGRADE DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Upgrade from xHCI98"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TEXT, 8, 4, 284, 18
+    EDITTEXT        IDC_DETAIL, 8, 24, 284, 182, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_PROGRESS DIALOG 0, 0, 300, 172
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Progress"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TEXT, 8, 4, 284, 10
+    CONTROL         "", IDC_PROGRESSBAR, "msctls_progress32", WS_BORDER,
+                    8, 16, 284, 10
+    LISTBOX         IDC_STEPLIST, 8, 30, 284, 66, LBS_NOINTEGRALHEIGHT |
+                    WS_VSCROLL | WS_BORDER
+    LTEXT           "", IDC_STATUS, 8, 100, 284, 20
+    EDITTEXT        IDC_DETAIL, 8, 122, 284, 46, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_STEPS DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Steps left for you"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_TEXT, 8, 4, 284, 20
+    EDITTEXT        IDC_DETAIL, 8, 26, 284, 160, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+    PUSHBUTTON      "&Save as text file...", IDC_SAVE, 8, 192, 100, 14
+    PUSHBUTTON      "Open &Device Manager", IDC_DEVMGR, 114, 192, 100, 14
+END
+
+IDD_FINISH DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Finish"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_F_LAST, 8, 4, 284, 20
+    EDITTEXT        IDC_DETAIL, 8, 26, 284, 148, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+    AUTORADIOBUTTON "", IDC_F_NOW, 8, 180, 284, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "", IDC_F_LATER, 8, 192, 284, 10
+END
+
+IDD_ADVANCED DIALOG 0, 0, 320, 250
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+      WS_SYSMENU
+CAPTION "Advanced settings"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_A_HEAD, 8, 6, 304, 18
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
+                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
+                    WS_TABSTOP, 8, 26, 304, 96
+    EDITTEXT        IDC_A_TEXT, 8, 126, 304, 70, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL
+    LTEXT           "Setting:", IDC_A_LABEL, 8, 204, 40, 10
+    COMBOBOX        IDC_A_CHOICE, 50, 202, 262, 90, CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    EDITTEXT        IDC_A_EDIT, 50, 202, 80, 13, ES_AUTOHSCROLL | ES_NUMBER |
+                    WS_TABSTOP
+    PUSHBUTTON      "&Help", IDHELP, 8, 228, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 206, 228, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 262, 228, 50, 14
+END
+
+#include "rdcu_inst_btm.h"
+IDR_BOOT_OEM RCDATA "..\\wdm\\txtsetup.oem"

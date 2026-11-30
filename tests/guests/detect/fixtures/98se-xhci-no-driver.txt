@@ -1,0 +1,38 @@
+RDDET 1 platform 9x version 4.10 build 2222 csd " A " wow64 0
+os.Version = [t1 n11] Windows 98
+os.VersionNumber = [t1 n10] 4.10.2222
+os.SubVersionNumber = [t1 n4]  A 
+os.ProductName = [t1 n21] Microsoft Windows 98
+os.CurrentConfig = 0001
+runtime cfgmgr32 loaded cm yes cm_prop yes version.dll yes scm yes
+
+[controller PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\BUS_00&DEV_0A&FUNC_00]
+reg.Capabilities = [t3 n4] 14,00,00,00
+reg.HardwareID = [t1 n182] PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01,PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4,PCI\VEN_1B36&DEV_000D&REV_01&CC_0C03,PCI\VEN_1B36&DEV_000D&CC_0C0330,PCI\VEN_1B36&DEV_000D&CC_0C03
+reg.CompatibleIDs = [t1 n134] PCI\VEN_1B36&DEV_000D&REV_01,PCI\VEN_1B36&DEV_000D,PCI\VEN_1B36&CC_0C0330,PCI\VEN_1B36&CC_0C03,PCI\VEN_1B36,PCI\CC_0C0330,PCI\CC_0C03
+reg.DeviceDesc = [t1 n25] (text)
+reg.HWRevision = [t1 n4] 001
+reg.Class = [t1 n8] Unknown
+reg.ConfigFlags = [t3 n4] 40,00,00,00
+type.reg hardware none compatible XHCI
+profile. (no key)
+driverkey (no Driver value)
+cm.locate normal ok
+cm.node PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\BUS_00&DEV_0A&FUNC_00 status 0x08000620 problem 28 (cr 0)
+cm.DeviceDesc need 25 (cr 0) = [t1 n25] (text)
+cm.HardwareID need 183 (cr 0) = [t1 n16382] PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01
+cm.CompatibleIDs need 135 (cr 0) = [t1 n16382] PCI\VEN_1B36&DEV_000D&REV_01
+cm.Service need 0 (cr 37) = ! cr 37
+cm.Class need 8 (cr 0) = [t1 n8] Unknown
+cm.ClassGUID need 0 (cr 37) = ! cr 37
+cm.Driver need 0 (cr 37) = ! cr 37
+cm.ConfigFlags need 4 (cr 0) = [t3 n4] 40,00,00,00
+cm.Mfg need 0 (cr 37) = ! cr 37
+cm.FriendlyName need 0 (cr 37) = ! cr 37
+cm.LocationInformation need 0 (cr 37) = ! cr 37
+cm.UpperFilters need 0 (cr 37) = ! cr 37
+cm.LowerFilters need 0 (cr 37) = ! cr 37
+type.cm hardware none compatible XHCI
+child (none)
+
+RDDET END

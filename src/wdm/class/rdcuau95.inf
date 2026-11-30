@@ -1,0 +1,47 @@
+; rdcuau95.inf - Windows 95 hosted USB hardware (record 0097).
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Audio1%=Hosted,USB\Class_01&SubClass_01&Prot_00
+%Audio2%=Hosted,USB\Class_01&SubClass_00&Prot_20
+%Audio2%=Hosted,USB\Class_01&SubClass_01&Prot_20
+
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+rdcuaud.sys=1
+
+[DestinationDirs]
+Hosted.Copy=10,System32\Drivers
+
+[Hosted]
+CopyFiles=Hosted.Copy
+AddReg=Defaults
+
+[Hosted.Copy]
+rdcuaud.sys
+
+[Defaults]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuaud.sys
+HKR,,RdcUsbAudioQueueMs,0x00000003,20,00,00,00
+HKR,,RdcUsbAudioFeedbackLoss,0x00000003,00,00,00,00
+HKR,,RdcUsbAudioQueueGrow,0x00000003,00,00,00,00
+HKR,,RdcUsbAudioAltHoldMs,0x00000003,C8,00,00,00
+HKR,,RdcUsbAudioAltReleaseMs,0x00000003,D0,07,00,00
+HKR,,RdcUsbAudioUac3,0x00000003,00,00,00,00
+HKR,,RdcUsbMidiUmp,0x00000003,00,00,00,00
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium drivers"
+Audio1="USB Audio 1.0 device (RDC)"
+Audio2="USB Audio 2.0 device (RDC)"

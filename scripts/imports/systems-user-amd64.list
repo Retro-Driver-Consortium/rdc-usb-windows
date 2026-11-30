@@ -1,0 +1,2 @@
+# Native user-mode converter held to matching AMD64 exports.
+rdcuboot.exe-amd64.allow     XP x64, Server 2003 x64

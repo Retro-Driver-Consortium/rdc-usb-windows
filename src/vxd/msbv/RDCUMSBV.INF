@@ -1,0 +1,24 @@
+; Registry and file settings for W9X\SETUP.EXE (record 0002, question 1998).
+; For documentation and settings checks. Setup does not publish this INF.
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+Provider=%Mfg%
+
+[Msbv.Settings]
+CopyFiles=Msbv.Files
+AddReg=Msbv.Reg
+
+[DestinationDirs]
+Msbv.Files=11
+
+[Msbv.Files]
+RDCUMSBV.VXD
+
+[Msbv.Reg]
+HKLM,"System\CurrentControlSet\Services\VxD\RDCUMSBV",StaticVxD,0,"RDCUMSBV.VXD"
+HKLM,"System\CurrentControlSet\Services\VxD\RDCUMSBV",Start,0x00000001,00
+
+[Strings]
+Mfg="Retro Driver Consortium"

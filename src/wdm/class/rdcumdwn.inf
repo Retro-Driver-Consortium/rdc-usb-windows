@@ -1,0 +1,35 @@
+; rdcumdwn.inf - WDMHOST input on older NT (record 0097).
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Midi%=Hosted,USB\Class_01&SubClass_03&Prot_00
+
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+rdcumidi.sys=1
+
+[Hosted.NT]
+AddReg=Defaults
+
+[Hosted.NT.Services]
+AddService=rdcumidi,0x00000002,Service
+
+[Service]
+ServiceBinary=%12%\rdcumidi.sys
+
+[Defaults]
+HKR,,RdcUsbMidiUmp,0x00010003,0
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium drivers"
+Midi="USB MIDI device (RDC)"

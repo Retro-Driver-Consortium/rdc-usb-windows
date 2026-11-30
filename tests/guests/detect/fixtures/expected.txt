@@ -1,0 +1,17 @@
+# fixture type answer (docs/testing/usb-stack-detection-facts.md, "The rule, per family")
+2000-ohci-served.txt OHCI served
+7-xhci-no-driver-failed-install.txt XHCI not served (problem 28)
+98se-ehci-after-nusb-uninstall.txt EHCI bound but failed (problem 2)
+98se-ehci-left-behind.txt EHCI not present
+98se-ehci-started-file-deleted.txt EHCI bound, driver file missing
+98se-nusb33-ehci-served.txt EHCI served
+98se-ohci-file-missing.txt OHCI bound but failed (problem 2)
+98se-uhci-profile-disabled.txt UHCI bound, disabled (problem 22)
+98se-xhci-no-driver.txt XHCI not served (problem 28)
+me-ohci-disabled.txt OHCI bound, disabled (problem 22)
+nt40-usbnt.txt - cannot be read
+xp-ehci-disabled.txt EHCI bound, disabled (problem 22)
+xp-ehci-left-behind.txt EHCI not present
+xp-ohci-service-disabled.txt OHCI bound but failed (problem 32)
+xp-uhci-served.txt UHCI served
+xp-xhci-no-driver.txt XHCI not served (problem 1)

@@ -1,0 +1,135 @@
+# txtsetup.oem - the text-mode Setup driver description for rdcuxhci.sys,
+# the 32-bit package: Windows 2000 and 32-bit Windows XP (roadmap task 8.3;
+# design record 0001, sections 4.5 and 6.1). The base download uses this
+# template in BOOT\SETUP-NT\X86 and at the root of its X86 F6 image under
+# BOOT\IMAGES (design record 0002, section 9.8).
+#
+# At the start of text-mode Setup, press F6, then S at the "Setup could not
+# determine the type of one or more mass storage devices" screen, and give
+# Setup this disk in drive A:. Setup loads rdcuxhci.sys as a "scsi"
+# component, the one class F6 offers, and binds it by the ids below: the
+# xHCI controller's PCI class code, the root hub the driver creates under
+# an id of this project's own (USB\RDCUXHCI_ROOT_HUB), the external hubs it
+# presents under two more (USB\RDCUXHCI_HUB, USB\RDCUXHCI_HUB30), and the
+# composite devices' parents under one more (USB\RDCUXHCI_COMPOSITE):
+# without that one a composite keyboard's functions would never appear in
+# text mode. These four are the only USB\ ids this file names. The
+# component ids RDCUXHCI and RDCUXW2K name F6 options, not devices. The
+# devices behind the root hub are bound by Setup's own HID and storage
+# drivers (hidusb, kbdhid, mouhid, usbstor) through txtsetup.sif's own
+# hardware-id table, with usbd.sys, hidclass.sys and hidparse.sys loaded
+# from Setup's own source; none of them is on this disk.
+#
+# A second option, RDCUXW2K, takes four files from the Windows CD.
+# Windows 2000's text mode lays down hidusb.sys and usbstor.sys for a USB
+# keyboard, mouse or stick but not usbd.sys, hidclass.sys or hidparse.sys,
+# which they import, and the first GUI-mode start then stops with STOP
+# c000026c. XP's lays down hidusb.sys and kbdhid.sys without them too; its
+# first GUI-mode start does not stop, but a USB keyboard has no driver
+# until Installing Devices ends, and that waits at the unsigned-driver
+# question for a key. The option is RDCUXHCI's lines and ids plus those
+# three files and USBSTOR.SY_ (below), which the package never carries:
+# the user copies USBD.SY_, HIDCLASS.SY_, HIDPARSE.SY_ and USBSTOR.SY_
+# from the I386 folder of the Windows 2000 or XP CD being installed to
+# this disk's root (disk d2, tagged by usbd.sy_; Setup expands them;
+# scripts\make-f6-floppy.ps1 -CdI386 copies them from the user's own
+# CD). Text mode reads every disk of an option
+# from drive A: and asks for a missing one there with no way past it but
+# F3, so the files cannot come from the CD drive.
+#
+# RDCUXW2K is the default (roadmap question 128; xHCI98's default is its
+# first option): with it a USB keyboard keeps working through graphical
+# Setup's Installing Devices on 2000 and XP, so this floppy is made with
+# the four files on it (scripts\make-f6-floppy.ps1 refuses this file
+# without -CdI386). RDCUXHCI, which never asks for disk d2, stays in the
+# list.
+#
+# setupldr refuses a driver line without a service key, and setupdd makes
+# a service for each (group SCSI miniport, Start 0); the [Config.*]
+# sections set those three to Start 3, so nothing loads them as services:
+# the kernel loads each as hidusb's or usbstor's import. setupldr loads
+# only the option's first driver line, rdcuxhci.sys.
+#
+# usbstor.sys is on a driver line of RDCUXW2K with no [Config.*] section,
+# so setupdd makes its service Start 0 and the system Setup puts on a USB
+# disk can start from that disk (roadmap question 1196). Without the line
+# the installed system's usbstor service stays Start 3, ntldr loads
+# rdcuxhci.sys and no usbstor.sys, the disk's device under the root hub is
+# never started, and the first start from the disk stops with STOP 0x7B,
+# c0000034 (docs/testing/phase8-f6-install-usb-disk.md). In text mode
+# Setup goes on loading usbstor.sys by txtsetup.sif's hardware-id table.
+# Graphical Setup's Installing Devices sets the service back to Start 3
+# (XP's usbstor.inf); what keeps it at 0 after that is question 1197.
+#
+# RDCUXW2K carries rdcuhlpr.sys, the x86 helper (src\wdm\hlpr), on a
+# driver line with no [Config.*] section (design record 0058, question
+# 1256): setupdd makes its service Start 0, so the first start from a USB
+# disk, the graphical Setup session in which usbstor is set back to
+# Start 3, loads it, and rdcuxhci.sys finds through it the routines that
+# put usbstor back to 0. It is not loaded in text mode: setupldr loads the
+# option's first driver line alone. RDCUXHCI keeps the dll line below.
+#
+# The dll line carries rdcuhlpr.sys for GUI-mode Setup only. Text mode copies every file of an option but the
+# catalog to %windir%\OemDir as well as to its own directory (a dll's:
+# system32), and GUI-mode Setup installs the controller from rdcuxhci.inf
+# with OemDir as its source, so a file the INF's 2000 and XP controller
+# sections copy and this list does not carry fails that install, leaving
+# the controller with no driver. A dll line is not loaded in text mode and
+# adds no service there: setupldr loads the first driver, port, class or
+# hal file of the option, and only a driver line names a service.
+#
+# The 64-bit package's file is src\wdm\txtsetup-amd64.oem, packaged under
+# this name. The two are equal outside their two description strings, the
+# helper's dll line, which the 64-bit package has no file for, and the
+# Windows 2000 option with its disk d2 and its place as the default, which
+# XP x64 does not need.
+#
+# ASCII only, CRLF line endings.
+
+[Disks]
+d1 = "RDC USB 3 Driver Disk (32-bit)", \rdcuxhci.sys, \
+d2 = "USBD.SY_ HIDCLASS.SY_ HIDPARSE.SY_ USBSTOR.SY_ from the 32-bit Windows 2000/XP CD", \usbd.sy_, \
+
+[Defaults]
+scsi = RDCUXW2K
+
+[scsi]
+RDCUXHCI = "RDC USB 3 Controller (32-bit Windows 2000/XP)"
+RDCUXW2K = "RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD)"
+
+[Files.scsi.RDCUXHCI]
+driver = d1, rdcuxhci.sys, rdcuxhci
+dll    = d1, rdcuhlpr.sys
+inf    = d1, rdcuxhci.inf
+
+[HardwareIds.scsi.RDCUXHCI]
+id = "PCI\CC_0C0330", "rdcuxhci"
+id = "USB\RDCUXHCI_ROOT_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB30", "rdcuxhci"
+id = "USB\RDCUXHCI_COMPOSITE", "rdcuxhci"
+
+[Files.scsi.RDCUXW2K]
+driver = d1, rdcuxhci.sys, rdcuxhci
+driver = d1, rdcuhlpr.sys, rdcuhlpr
+inf    = d1, rdcuxhci.inf
+driver = d2, usbd.sys, usbd
+driver = d2, hidclass.sys, hidclass
+driver = d2, hidparse.sys, hidparse
+driver = d2, usbstor.sys, usbstor
+
+[HardwareIds.scsi.RDCUXW2K]
+id = "PCI\CC_0C0330", "rdcuxhci"
+id = "USB\RDCUXHCI_ROOT_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB30", "rdcuxhci"
+id = "USB\RDCUXHCI_COMPOSITE", "rdcuxhci"
+
+[Config.usbd]
+value = "", Start, REG_DWORD, 3
+
+[Config.hidclass]
+value = "", Start, REG_DWORD, 3
+
+[Config.hidparse]
+value = "", Start, REG_DWORD, 3

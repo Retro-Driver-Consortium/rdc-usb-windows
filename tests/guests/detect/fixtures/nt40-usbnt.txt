@@ -1,0 +1,53 @@
+RDDET 1 platform nt version 4.0 build 1381 csd "Service Pack 1" wow64 0
+os.ProductName = 
+os.CurrentVersion = [t1 n4] 4.0
+os.CurrentBuildNumber = [t1 n5] 1381
+os.CSDVersion = [t1 n15] Service Pack 1
+os.CurrentType = [t1 n18] Uniprocessor Free
+os.ReleaseId = 
+os.UBR = 
+os.PROCESSOR_ARCHITECTURE = x86
+runtime cfgmgr32 loaded cm yes cm_prop yes version.dll yes scm yes
+
+[services]
+service usbnt
+  Type = [t4 n4] 0x00000001
+  Start = [t4 n4] 0x00000000
+  ErrorControl = [t4 n4] 0x00000001
+  ImagePath = [t2 n27] System32\drivers\usbnt.sys
+  DisplayName = [t1 n27] (text)
+  Group = [t1 n14] SCSI miniport
+file C:\WINNT\System32\drivers\usbnt.sys present size 430080 version 1.3.0.0
+service state 4 exit 0
+
+[tree]
+node HTREE\ROOT\0 status 0x00000000 problem 0 (cr 0)
+  node ROOT\LEGACY_ATAPI\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_DISK\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_FASTFAT\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_FLOPPY\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_CDROM\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_FS_REC\0000 status 0x00000001 problem 0 (cr 0)
+  node ROOT\LEGACY_NULL\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_KSECDD\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_BEEP\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_MOUCLASS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_KBDCLASS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_VGASAVE\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_MSFS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_NPFS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_NDIS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_CDFS\0000 status 0x00000001 problem 0 (cr 0)
+  node ROOT\LEGACY_PARALLEL\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_PARPORT\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_PARVDM\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_RPCSS\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_SERIAL\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\*PNP030B\1_1_22_0_32_0 status 0x00000001 problem 0 (cr 0)
+  node ROOT\*PNP0F03\1_1_21_0_31_0 status 0x00000001 problem 0 (cr 0)
+  node ROOT\LEGACY_NETDETECT\0000 status 0x00000001 problem 0 (cr 0)
+  node ROOT\LEGACY_SPOOLER\0000 status 0x00000009 problem 0 (cr 0)
+  node ROOT\LEGACY_USBNT\0000 status 0x00000009 problem 0 (cr 0)
+RDDET END
+
+RDDET END

@@ -1,0 +1,67 @@
+# data-names.allow - the sites of the user-mode programs whose registry value
+# names are data, not settings (maintainers: "A stated rule for data names").
+# The rule is in scripts/README.md, "The settings check": one row for each
+# site the check cannot read, keyed by file and function, in a program's
+# source alone (programs.list); a driver's value names are never listed.
+#
+# file | function | kind | why the name is not a setting
+src/installer/rdcu_inst_eng.c | enum_ids | Windows value name | the device's Enum key value, HardwareID or CompatibleIDs, Windows' own, held in a local chosen between the two
+src/installer/rdcu_inst_eng.c | enum_ids | Windows value name | the same name again, read whole when the list is longer than the record's array
+src/installer/rdcu_inst_eng.c | take_rec_tidy | take record | a device id the install recorded under its take key, enumerated from that key
+src/installer/rdcu_inst_eng.c | take_back_read | take record | a device id the install recorded under its take key, enumerated from that key
+src/installer/rdcu_inst_eng.c | take_rec_room | take record | the device id a value is to be written for, looked up under the take key to tell a value rewritten from one added (the record's limit)
+src/installer/rdcu_inst_eng.c | names_reconcile | device id | the record of a device's name, kept under the device's instance id
+src/installer/rdcu_inst_eng.c | names_reconcile | device id | the same device's instance id, handed on to rename it
+src/installer/rdcu_inst_eng.c | names_reconcile | device id | an instance id left in the names record with no device now, enumerated from that record
+src/installer/rdcu_inst_eng.c | files_9x | INF or file name | a file the install placed on 98 or Me, recorded under its file name
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the Staged record looked up under the source INF's name
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the source INF's name passed to resolve its pending Staged record
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the same Staged record read again after pending recovery
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the same source INF's name used to write and read back the intent before staging
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the same source INF's name used to write and read back the returned driver-store identity
+src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the same source INF's name used to write and read back the completed Staged record
+src/installer/rdcu_inst_eng.c | print_plan | device id | the record of a device's name, kept under the device's instance id
+src/installer/rdcu_inst_eng.c | other_trust_remove | install record | the record of a certificate the install added, one value for each store, Trust and the store's name
+src/installer/rdcu_inst_silent.c | inst_silent_merge | SilentClasses entry | an entry of SILENT.REG, compared with the value already there before it is written
+src/installer/rdcu_inst_silent.c | inst_silent_merge | SilentClasses entry | the same entry read back after the write
+src/tree/rdcu_tr_snap.c | sys_values | BIOS value name | the BIOS and system identity values Windows keeps (SystemBiosVersion and the others), from the caller's table for each Windows
+src/tree/rdcu_tr_snap.c | sys_count | BIOS value name | the same tables, counted to choose the key that holds them
+src/tree/rdcu_tr_snap.c | res_map | device object name | the device's physical device object name with .Raw, the value Windows keeps its resources under in HARDWARE\RESOURCEMAP
+src/tree/rdcutree.c | acpi_reg | BIOS value name | the copies of the firmware's ACPI tables Windows keeps under HARDWARE\ACPI, named by the firmware's table ids and revisions; acpi_reg_value is handed to the walk as its reader
+src/tree/rdcutree.c | acpi_reg_fill | BIOS value name | the same copies, read to fill what the interface did not give; acpi_reg_value is handed to the walk as its reader
+src/wdm/mark/rdcumark.c | mk_inventory | device id | the mark service's record of a mark, a value under its own Services\rdcumark\Marks key named by the device's instance id, read here for a device that carries the mark (design record 0017, section 3.6)
+src/installer/rdcu_inst_eng.c | upg_copy_find | install record | the upgrade journal's copies (K0001 on) read by their numbered names from its store key, as rdcu_inst_jrnw.c writes them (design record 0056, section 2.4)
+src/installer/rdcu_inst_eng.c | upg_each_device | install record | the upgrade journal's entries (E0001 on) read by their numbered names from its store key, as rdcu_inst_jrnw.c writes them (design record 0056, section 2.5)
+src/installer/rdcu_inst_eng.c | upg_settings_one | Windows value name | xHCI98's settings in a moved controller's driver key, enumerated from that key and kept only where design record 0051's list of xHCI98's settings names them (inst_left_is_setting), then deleted and read back gone; never a setting of this project's (design record 0056, section 7.2)
+src/installer/rdcu_inst_eng.c | nusb_read_devs | Windows value name | nusb_reg_text, handed to rdcu_inst_nusb.c's reading of the devices on 98 SE as its reader of a device's driver key: DevLoader, NTMPDriver, PortDriver and InfPath, Windows' own names, read and never written (design record 0002, section 7.7)
+src/installer/rdcu_inst_eng.c | nusb_read_devs | Windows value name | nusb_reg_filter, handed to rdcu_inst_nusb.c's reading of the devices on 98 SE as its reader of a device's Enum key: UpperFilters and LowerFilters, Windows' own names, read and never written (design record 0002, section 7.7)
+src/installer/rdcu_inst_jrnw.c | value_read | Windows value name | a value the upgrade journal changes and puts back (a service's Start, a filter list, DevicePath, a Run value, xHCI98's settings kept for the rollback), named by the entry's target, read before and after each change and undo
+src/installer/rdcu_inst_jrnw.c | inst_jrnw_init | install record | the upgrade journal's own values (Head, Why, the entries E0001 on and the copies K0001 on) under its store key, w_get handed to the journal as its reader
+src/installer/rdcu_inst_leftw.c | inst_leftw_io | Windows value name | lw_value, the reader of LEFT_IO handed to rdcu_inst_left.c: the values the known list of what an uninstalled xHCI98 left names (xHCI98's settings in Services\USB, its records, a service's DeleteFlag, a filter list, DevicePath, its Run value, an InfPath), named by that list, never a setting of this project's (design record 0051)
+src/installer/rdcu_inst_leftw.c | inst_leftw_io | Windows value name | lw_set_value, the writer of LEFT_IO: DevicePath on 98 SE and ME with xHCI98's folder taken out, the one string value the removal rewrites (design record 0051)
+src/installer/rdcu_inst_leftw.c | inst_leftw_io | Windows value name | lw_set_list, the list writer of LEFT_IO: a filter list (UpperFilters, LowerFilters) of a critical device entry with xHCI98's xhcicm taken out (design record 0051)
+src/installer/rdcu_inst_trkeyw.c | w_io | install record | the USB Tree's own per-user values (the view, the window's place, the quick save's key and the others) under the key an earlier build kept them in, enumerated there and written under the same names into its new key, w_have_new handed to the move as its reader (design record 0002, section 2)
+src/installer/rdcu_inst_eng.c | trust_add | install record | the Trust record's value name identifies the certificate store, read back after recording the certificate thumbprint
+src/installer/rdcu_inst_eng.c | other_run_set | INF or file name | the 9x package folder path used as the Staged value name when adding the folder to DevicePath
+src/installer/rdcu_inst_eng.c | other_run_set | install record | the external package ID used as the Selections value name for completion and its readback
+src/installer/rdcu_inst_eng.c | other_9x_restore | INF or file name | the 9x package folder path enumerated from Staged and reused as the value name when restoring DevicePath
+src/installer/rdcu_inst_eng.c | other_unstage | INF or file name | the INF name enumerated from Staged and passed to resolve its pending record
+src/installer/rdcu_inst_eng.c | other_ext_withdraw | install record | the external package ID used to read its Selections entry
+src/installer/rdcu_inst_eng.c | other_ext_withdraw | install record | the same package ID used to record withdrawal under Selections and read it back
+src/installer/rdcu_inst_eng.c | fn_read | install record | the external package ID used to read its Selections entry when loading the per-driver plan
+src/installer/rdcu_inst_eng.c | fn_stage_uas | INF or file name | the source INF's name used to read the UAS Staged record
+src/installer/rdcu_inst_eng.c | fn_gamepad_stage_path | INF or file name | the selected gamepad INF's name used to find the staged driver-store package
+src/installer/rdcu_inst_eng.c | fn_gamepad_nt | device id | the instance ID used to read the gamepad's applied package digest
+src/installer/rdcu_inst_eng.c | fn_gamepad_nt | device id | the instance ID used to record the gamepad's applied package digest
+src/installer/rdcu_inst_eng.c | fn_remove_io | INF or file name | the source INF's name used to read the recorded driver-store copy before removal
+src/bootconv/rdcubio.c | RdcubReadTarget | Windows value name | on 98 SE and ME the conversion journal reads Windows' Start, StaticVxD, Driver and ConfigFlags values selected by the target (design record 0002, section 9.8)
+src/installer/rdcu_inst_eng.c | fn_stage_io | INF or file name | the 9x Realtek staging folder is the Staged record value name when published on DevicePath
+src/bootconv/rdcubio.c | serviceEnumOwned | Windows value name | Windows numbers the device instances in a service Enum key from 0 through Count minus one (up to 63). The rollback reads those instances to verify ownership before removing the key.
+src/installer/rdcu_inst_eng.c | fn_unstage_row | INF or file name | the selected INF's name used to look up its staged copy for retirement
+src/installer/rdcu_inst_eng.c | inf_only_recorded | INF or file name | the selected INF's name used to check whether a transaction owns the OEM copy
+src/installer/rdcu_inst_eng.c | inf_only_stage_record | INF or file name | the source INF's name used to verify the staged copy after publishing it
+src/installer/rdcu_inst_eng.c | inf_only_pending_values | device id | an InfRefresh value named for a device instance, enumerated from the journal and checked before pruning
+src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value written before the helper changes a shared INF
+src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the same pending value cleared after the binding and INF are verified
+src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value read to decide whether to retry the binding
+src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the pending value read again before the helper updates the device

@@ -1,0 +1,11 @@
+# not-arrived.allow - the setting names of parts not yet arrived that the
+# user-mode programs name (maintainers: "Merge with a listed, counted
+# allowance"). The rule is in scripts/README.md, "The settings check": a
+# row lets a name through in a program's source (programs.list) and in
+# src/include outside every driver, never in a driver folder; it is stale,
+# and stops the check, once no such source names it or once a driver's
+# installation file in the tree writes it.
+#
+# name | part | reason
+# RdcUsbUasFastReset and RdcUsbUasNoAtaPassThrough have writers in
+# rdcumscw.inf and the pinned rdcuas.inf.

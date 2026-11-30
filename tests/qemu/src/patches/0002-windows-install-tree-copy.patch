@@ -1,0 +1,18 @@
+diff --git a/scripts/symlink-install-tree.py b/scripts/symlink-install-tree.py
+--- a/scripts/symlink-install-tree.py
++++ b/scripts/symlink-install-tree.py
+@@ -28,3 +28,13 @@
+     try:
+-        os.symlink(source, bundle_dest)
++        try:
++            os.symlink(source, bundle_dest)
++        except OSError as e0:
++            # local build without symlink privilege: copy instead
++            if os.name != 'nt' or getattr(e0, 'winerror', 0) != 1314:
++                raise
++            import shutil
++            if os.path.isdir(source):
++                shutil.copytree(source, bundle_dest, dirs_exist_ok=True)
++            elif os.path.exists(source):
++                shutil.copy2(source, bundle_dest)
+     except BaseException as e:

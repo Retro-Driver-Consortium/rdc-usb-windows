@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include "../installer/rdcuwiz_res.h"
+#include "host-test.rc"
+#include "wizcomponents_dialog.rc"

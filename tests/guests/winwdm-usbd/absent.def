@@ -1,0 +1,6 @@
+; absent.sys: a module no system has. rdcuabst.sys imports RdcuAbsent from
+; it through the import library build-rdcuusbt.cmd makes from this file, so
+; that the driver host's log of a dependency not found can be read.
+LIBRARY absent.sys
+EXPORTS
+    RdcuAbsent

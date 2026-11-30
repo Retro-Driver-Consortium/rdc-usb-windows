@@ -1,0 +1,70 @@
+# The import list of SETUP.EXE, the starter of the installer's window, x86 (AGENTS.md, "The rules that define this
+# repository"), read by scripts/check-imports.ps1 for the image of that architecture.
+# The program is named as decided (maintainers: "Accept as proposed"; src/installer/README.md,
+# "Names").
+#
+# Derived from xHCI98 3.6.0.0, xhciinst/xhciinst-imports.allow
+# (git blob a56055d0770b35a87ea4c92656a305c73a9e9bef; SHA-256 of `git show` of it
+# 971f91479396687d11b5da804f2e5bdc8571276d72f571d631166bbc386a001e).
+# Every row of it for this image is carried, as MODULE!SYMBOL with the
+# flavour column `all` (the program has one build); an import by ordinal as
+# MODULE!#n. xHCI98's notes on where the rows come from: the import tables of its
+# earlier release's images, read with its own import check, and the functions its
+# tree imported beyond them; an x86 row is a function Windows 98 SE's module exports,
+# an amd64 row one XP x64's does. COMCTL32's import library binds
+# InitCommonControls by ordinal, 17.
+#
+# Checked with `check-imports.ps1 -Report` against the image this repository's
+# build makes: it imports exactly these 46 rows: the earlier 50 less the six
+# names the runtime unit for NT 3.1 supplies, and its SetLastError (design
+# record 0057, section 13), and its ShellExecuteExA, looked up at run time
+# (rdcu_setup.c, which loads and frees SHELL32.DLL for it), replaced by
+# CreateProcessA, the fallback that starts the console or the script
+# installer.
+
+KERNEL32.DLL!CloseHandle   all   xHCI98's row
+KERNEL32.DLL!CreateProcessA   all   ShellExecuteExA's fallback where SHELL32.DLL lacks it (rdcu_setup.c; design record 0057, section 15)
+KERNEL32.DLL!ExitProcess   all   xHCI98's row
+KERNEL32.DLL!FlushFileBuffers   all   xHCI98's row
+KERNEL32.DLL!FreeLibrary   all   the SHELL32.DLL ShellExecuteExA is looked up in, freed after the call (rdcu_setup.c; design record 0057, section 15)
+KERNEL32.DLL!GetACP   all   xHCI98's row
+KERNEL32.DLL!GetCommandLineA   all   xHCI98's row
+KERNEL32.DLL!GetCPInfo   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcess   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentStrings   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!GetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!GetFileType   all   xHCI98's row
+KERNEL32.DLL!GetLastError   all   xHCI98's row
+KERNEL32.DLL!GetModuleFileNameA   all   xHCI98's row
+KERNEL32.DLL!GetModuleHandleA   all   xHCI98's row
+KERNEL32.DLL!GetOEMCP   all   xHCI98's row
+KERNEL32.DLL!GetProcAddress   all   xHCI98's row
+KERNEL32.DLL!GetStartupInfoA   all   xHCI98's row
+KERNEL32.DLL!GetStdHandle   all   xHCI98's row
+KERNEL32.DLL!GetStringTypeW   all   xHCI98's row
+KERNEL32.DLL!GetVersion   all   xHCI98's row
+KERNEL32.DLL!HeapAlloc   all   xHCI98's row
+KERNEL32.DLL!HeapCreate   all   xHCI98's row
+KERNEL32.DLL!HeapDestroy   all   xHCI98's row
+KERNEL32.DLL!HeapFree   all   xHCI98's row
+KERNEL32.DLL!HeapReAlloc   all   xHCI98's row
+KERNEL32.DLL!LCMapStringW   all   xHCI98's row
+KERNEL32.DLL!LoadLibraryA   all   xHCI98's row
+KERNEL32.DLL!MultiByteToWideChar   all   xHCI98's row
+KERNEL32.DLL!RtlUnwind   all   xHCI98's row
+KERNEL32.DLL!SetFilePointer   all   xHCI98's row
+KERNEL32.DLL!SetLastError   all   the runtime unit for NT 3.1 sets the error of a routine it answers for (design record 0057, section 13); every system of systems-user.list exports it
+KERNEL32.DLL!SetHandleCount   all   xHCI98's row
+KERNEL32.DLL!SetStdHandle   all   xHCI98's row
+KERNEL32.DLL!TerminateProcess   all   xHCI98's row
+KERNEL32.DLL!UnhandledExceptionFilter   all   xHCI98's row
+KERNEL32.DLL!VirtualAlloc   all   xHCI98's row
+KERNEL32.DLL!VirtualFree   all   xHCI98's row
+KERNEL32.DLL!WideCharToMultiByte   all   xHCI98's row
+KERNEL32.DLL!WriteFile   all   xHCI98's row
+USER32.DLL!CreateWindowExA   all   xHCI98's row
+USER32.DLL!GetSystemMetrics   all   xHCI98's row
+USER32.DLL!MessageBoxA   all   xHCI98's row
+USER32.DLL!SetForegroundWindow   all   xHCI98's row
+USER32.DLL!ShowWindow   all   xHCI98's row

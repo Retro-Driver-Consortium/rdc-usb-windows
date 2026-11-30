@@ -1,0 +1,13 @@
+REGEDIT4
+
+[HKEY_CURRENT_USER\Software\RDC]
+"RigMark"="1"
+
+[HKEY_CURRENT_USER\Software\RDC\RDCUTREE]
+"View"=dword:00000002
+"Splitter"=dword:000000c8
+"Window"=hex:0a,00,00,00,14,00,00,00,80,02,00,00,e0,01,00,00
+"QuickSaveKey"=dword:0003007a
+
+[HKEY_CURRENT_USER\Software\RDC\ZZRIG]
+"RigMark"="1"

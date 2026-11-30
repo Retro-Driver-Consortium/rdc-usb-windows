@@ -1,0 +1,890 @@
+{
+  "about": "The arrival of xHCI98's bus driver, the operating-system side, in src/wdm (rdc-usb-windows design record 0001, sections 4 and 7; roadmap task 2.2): the hcd_*.c files, hcd.h, the xhci_* files of section 4.2 placed here that rdc-usb-core's candidate does not hold, xhci_regsrc.c (in neither place otherwise), the headers of section 4.4 (those for src/include there), the two INFs, the version resource, sources and makefile; and the x86 helper, xHCI98's src/hlpr, in src/wdm/hlpr (F5). Not carried at first (section 7.1), and carried since design record 0009 (interrupt mode 4 returns as xHCI98 has it; roadmap questions 78 and 79): hcd_msg4.c, hcd_msgnt.c (with HcdMsgNtFindRoutine and its lock, which had moved into hcd_msi86.c, back in it), xhci_msg4.c and xhci_msg4.h, and msi4nt.h, another project's header, which arrives verbatim: its bytes with CRLF line endings and nothing else. The core files are rdc-usb-core's, in its candidate/xhci98 first and its src/xhci since its design record 0048. Arrived since from the core's candidate, where they had arrived first (design record 0018, section 4; rdc-usb-core record 0048, step 1): xhci_msi.c and xhci_msi.h (the operating system's own message-signalled interrupts on Vista and later) and xhci_hlpr.c and xhci_hlpr.h (the x86 helper's channel, which rdcuhlpr.sys builds too), under their names, their text the core's. Since design record 0017 (roadmap task 9.1): the connection manager's Windows side, the driver half and tier B of xHCI98's src/cm, in src/wdm/cm with a manifest of its own (src/wdm/cm/ARRIVAL.tsv, which each such row names), and xHCI98's src/xhci_cmnet.h at the top of src/wdm as rdcu_cmnet.h. Not carried: the Stor98 link-state channel (cm_nvlink.c, cm_nvlink.h, cm_nvlinkos.c, stor98cm.h), its calls in the files that arrive removed by regions of permitted-differences.json (section 3.8). Tiers A and P are rdc-usb-core's (its src/usb4); the five wire-format headers are src/include's, rdcu_cm_query.h the one copy of xHCI98's cm_query.h. Arrived since from the core's candidate, where they had arrived first (rdc-usb-core design record 0051, step 4; design record 0017, Q3 and F3): tier B's cm_oscp.c, cm_oscp.h, cm_ports.c and cm_ports.h in src/wdm/cm, under their names, their text the core's. And xhci_compat.h, which src/wdm/cm's files include, in src/wdm (rdc-usb-core design record 0051, step 5), its code the core's, as that repository had adapted it. Since design record 0017, step 6 (roadmap task 9.9): RDCUPFW.VXD, xHCI98's XHCIPFW.VXD, the static VxD of 98 SE and ME, with pfw_scan.*, the step RDCUPFW.SYS is to run too, in src/vxd/pfw with a manifest of its own (src/vxd/pfw/ARRIVAL.tsv). Its build and link checks are scripts (build-pfw.ps1, scripts/pfw), not rows of this plan. And its step 7: RDCUPFW.SYS, xHCI98's XHCIPFW.SYS, the same step on 2000 to 10, in src/wdm/pfw with a manifest of its own (src/wdm/pfw/ARRIVAL.tsv), its pfw_scan.* the VxD's; built by build-pfwsys.ps1, not a row.",
+  "source_snapshot": "xHCI98 3.6.0.0",
+  "dest": "src",
+  "manifest": "src/wdm/ARRIVAL.tsv",
+  "design_record": "design record 0001; task 2.2",
+  "moved_whole": [
+    "src/hcd_hub.c",
+    "src/hcd_sshub.c",
+    "src/hcd_strict.c",
+    "src/xhci_stream.c",
+    "src/xhci_stream.h"
+  ],
+  "files": [
+    {
+      "source": "src/hcd_acpi.c",
+      "dest": "wdm/rdcu_hcd_acpi.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_bot.c",
+      "dest": "wdm/rdcu_hcd_bot.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_cfg.c",
+      "dest": "wdm/rdcu_hcd_cfg.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_ctl.c",
+      "dest": "wdm/rdcu_hcd_ctl.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_dev.c",
+      "dest": "wdm/rdcu_hcd_dev.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_dma.c",
+      "dest": "wdm/rdcu_hcd_dma.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_door.c",
+      "dest": "wdm/rdcu_hcd_door.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_entry.c",
+      "dest": "wdm/rdcu_hcd_entry.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_enum.c",
+      "dest": "wdm/rdcu_hcd_enum.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_hubfdo.c",
+      "dest": "wdm/rdcu_hcd_hubfdo.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_inj.c",
+      "dest": "wdm/rdcu_hcd_inj.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_io.c",
+      "dest": "wdm/rdcu_hcd_io.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_log.c",
+      "dest": "wdm/rdcu_hcd_log.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_msi86.c",
+      "dest": "wdm/rdcu_hcd_msi86.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_pdo.c",
+      "dest": "wdm/rdcu_hcd_pdo.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_pnp.c",
+      "dest": "wdm/rdcu_hcd_pnp.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_poll.c",
+      "dest": "wdm/rdcu_hcd_poll.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_pool.c",
+      "dest": "wdm/rdcu_hcd_pool.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_power.c",
+      "dest": "wdm/rdcu_hcd_power.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_quirk.c",
+      "dest": "wdm/rdcu_hcd_quirk.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_retry.c",
+      "dest": "wdm/rdcu_hcd_retry.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_rh.c",
+      "dest": "wdm/rdcu_hcd_rh.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_stage.c",
+      "dest": "wdm/rdcu_hcd_stage.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_susp.c",
+      "dest": "wdm/rdcu_hcd_susp.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_svc.c",
+      "dest": "wdm/rdcu_hcd_svc.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_tmr.c",
+      "dest": "wdm/rdcu_hcd_tmr.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_urb.c",
+      "dest": "wdm/rdcu_hcd_urb.c",
+      "record": "design record 0001, section 4.3; task 2.2"
+    },
+    {
+      "source": "src/hcd_msg4.c",
+      "dest": "wdm/rdcu_hcd_msg4.c",
+      "record": "design record 0009; roadmap question 78; task 6.1"
+    },
+    {
+      "source": "src/hcd_msgnt.c",
+      "dest": "wdm/rdcu_hcd_msgnt.c",
+      "record": "design record 0009; roadmap question 78; task 6.1"
+    },
+    {
+      "source": "src/xhci_msg4.c",
+      "dest": "wdm/rdcu_msg4.c",
+      "record": "design record 0009; roadmap question 78; task 6.1"
+    },
+    {
+      "source": "src/xhci_msg4.h",
+      "dest": "wdm/rdcu_msg4.h",
+      "record": "design record 0009; roadmap question 78; task 6.1"
+    },
+    {
+      "source": "src/include/msi4nt.h",
+      "dest": "wdm/msi4nt.h",
+      "record": "design record 0009, sections 13.4 to 13.7; roadmap questions 78, 79, 94, 270 and 1890; tasks 6.1 and 25.3",
+      "verbatim": true,
+      "origin": {
+        "repository": "https://github.com/Retro-Driver-Consortium/rdc-lib-msi4nt",
+        "path": "src/include/msi4nt.h",
+        "commit": "9cf07c86a61efe3e4380369954021089bed6934b",
+        "blob": "a74f601cf5b8be8814275f144b5cd401250cd96a",
+        "sha256_crlf": "4a81e085b92340781a28fb13566fa4b9169738775b26d5fce6bb4c988abc9114"
+      }
+    },
+    {
+      "source": "src/hcd.h",
+      "dest": "wdm/rdcu_hcd.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci_msi.c",
+      "dest": "wdm/xhci_msi.c",
+      "record": "design record 0018, section 4; rdc-usb-core design record 0048, step 1"
+    },
+    {
+      "source": "src/xhci_msi.h",
+      "dest": "wdm/xhci_msi.h",
+      "record": "design record 0018, section 4; rdc-usb-core design record 0048, step 1"
+    },
+    {
+      "source": "src/xhci_hlpr.c",
+      "dest": "wdm/xhci_hlpr.c",
+      "record": "design record 0018, section 4; rdc-usb-core design record 0048, step 1"
+    },
+    {
+      "source": "src/xhci_hlpr.h",
+      "dest": "wdm/xhci_hlpr.h",
+      "record": "design record 0018, section 4; rdc-usb-core design record 0048, step 1"
+    },
+    {
+      "source": "src/xhci_usbdx.c",
+      "dest": "wdm/rdcu_usbdx.c",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_usbdx.h",
+      "dest": "wdm/rdcu_usbdx.h",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_silent.c",
+      "dest": "wdm/rdcu_silent.c",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_silent.h",
+      "dest": "wdm/rdcu_silent.h",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_dname.c",
+      "dest": "wdm/rdcu_dname.c",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_dname.h",
+      "dest": "wdm/rdcu_dname.h",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_qry.c",
+      "dest": "wdm/rdcu_qry.c",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_qryb.h",
+      "dest": "wdm/rdcu_qryb.h",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_acpi.c",
+      "dest": "wdm/rdcu_acpi.c",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_acpib.h",
+      "dest": "wdm/rdcu_acpib.h",
+      "record": "design record 0001, section 4.2; task 2.2"
+    },
+    {
+      "source": "src/xhci_regsrc.c",
+      "dest": "wdm/rdcu_regsrc.c",
+      "record": "design record 0001, section 4.2 places it in rdc-usb-core; not in rdc-usb-core's candidate (its question 6), so here; task 2.2"
+    },
+    {
+      "source": "src/xhci_cmiso.h",
+      "dest": "wdm/rdcu_cmiso.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci_version.h",
+      "dest": "include/rdcu_version.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci_verpk.h",
+      "dest": "include/rdcu_verpk.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci_qry.h",
+      "dest": "include/rdcu_qry.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci_acpi.h",
+      "dest": "include/rdcu_acpi.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci98_xfer.h",
+      "dest": "include/rdcu_xfer.h",
+      "record": "design record 0001, section 4.4; task 2.2"
+    },
+    {
+      "source": "src/xhci98.inf",
+      "dest": "wdm/rdcuxhci.inf",
+      "record": "design record 0001, section 4.5; task 2.2",
+      "drop_lines": [
+        "^XhciMsi\\.DelFiles=",
+        "^DelFiles=XhciMsi\\.DelFiles$",
+        "^DelService=xhcimsi$",
+        "^\\[XhciMsi\\.DelFiles\\]$",
+        "^xhcimsi\\.sys,"
+      ]
+    },
+    {
+      "source": "src/xhci98-amd64.inf",
+      "dest": "wdm/rdcuxhci-amd64.inf",
+      "record": "design record 0001, section 4.5; task 2.2"
+    },
+    {
+      "source": "src/xhci98.rc",
+      "dest": "wdm/rdcuxhci.rc",
+      "record": "design record 0001, section 4.5; task 2.2",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"; a comment quoting that line and the LICENSE it follows; a comment listing the version fields of Microsoft's USBEHCI.SYS",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line (design record 0001, 6.3 and Q10); the comments as they stand, to be rewritten with the other comments"
+    },
+    {
+      "source": "src/sources",
+      "dest": "wdm/sources",
+      "record": "design record 0001, section 4.5; task 2.2"
+    },
+    {
+      "source": "src/makefile",
+      "dest": "wdm/makefile",
+      "record": "design record 0001, section 4.5; task 2.2"
+    },
+    {
+      "source": "src/hlpr/hlpr_entry.c",
+      "dest": "wdm/hlpr/rdcu_hlpr_entry.c",
+      "record": "design record 0001, section 7.1 and F5; roadmap task 6.2"
+    },
+    {
+      "source": "src/hlpr/xhcihlpr.rc",
+      "dest": "wdm/hlpr/rdcuhlpr.rc",
+      "record": "design record 0001, section 7.1 and F5; roadmap task 6.2",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line, as in rdcuxhci.rc (design record 0001, 6.3 and Q10); xHCI98's line quoted in a comment beside it"
+    },
+    {
+      "source": "src/hlpr/sources",
+      "dest": "wdm/hlpr/sources",
+      "record": "design record 0001, section 7.1 and F5; roadmap task 6.2"
+    },
+    {
+      "source": "src/hlpr/makefile",
+      "dest": "wdm/hlpr/makefile",
+      "record": "design record 0001, section 7.1 and F5; roadmap task 6.2"
+    },
+    {
+      "source": "src/txtsetup.oem",
+      "dest": "wdm/txtsetup.oem",
+      "record": "design record 0001, sections 4.5 and 6.1; roadmap task 8.3"
+    },
+    {
+      "source": "src/txtsetup-amd64.oem",
+      "dest": "wdm/txtsetup-amd64.oem",
+      "record": "design record 0001, sections 4.5 and 6.1; roadmap task 8.3"
+    },
+    {
+      "source": "src/xhci_cmnet.h",
+      "dest": "wdm/rdcu_cmnet.h",
+      "record": "design record 0017, section 3.2; task 9.1"
+    },
+    {
+      "source": "src/cm/cm.h",
+      "dest": "wdm/cm/rdcu_cm.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_callwk.c",
+      "dest": "wdm/cm/rdcu_cm_callwk.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_cfgmg.c",
+      "dest": "wdm/cm/rdcu_cm_cfgmg.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_cfgmg.h",
+      "dest": "wdm/cm/rdcu_cm_cfgmg.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_cfgwk.c",
+      "dest": "wdm/cm/rdcu_cm_cfgwk.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_dsdos.c",
+      "dest": "wdm/cm/rdcu_cm_dsdos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_ejectos.c",
+      "dest": "wdm/cm/rdcu_cm_ejectos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_entry.c",
+      "dest": "wdm/cm/rdcu_cm_entry.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_filt.c",
+      "dest": "wdm/cm/rdcu_cm_filt.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_log.c",
+      "dest": "wdm/cm/rdcu_cm_log.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_net.c",
+      "dest": "wdm/cm/rdcu_cm_net.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_net.h",
+      "dest": "wdm/cm/rdcu_cm_net.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_nhi.c",
+      "dest": "wdm/cm/rdcu_cm_nhi.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_oscnt.c",
+      "dest": "wdm/cm/rdcu_cm_oscnt.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_oscos.c",
+      "dest": "wdm/cm/rdcu_cm_oscos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_pool.c",
+      "dest": "wdm/cm/rdcu_cm_pool.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_power.c",
+      "dest": "wdm/cm/rdcu_cm_power.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qryos.c",
+      "dest": "wdm/cm/rdcu_cm_qryos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_reenum.c",
+      "dest": "wdm/cm/rdcu_cm_reenum.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_reenum.h",
+      "dest": "wdm/cm/rdcu_cm_reenum.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_reg.c",
+      "dest": "wdm/cm/rdcu_cm_reg.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_rirqnt.c",
+      "dest": "wdm/cm/rdcu_cm_rirqnt.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_rirqos.c",
+      "dest": "wdm/cm/rdcu_cm_rirqos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_rirqos.h",
+      "dest": "wdm/cm/rdcu_cm_rirqos.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_snapn.h",
+      "dest": "wdm/cm/rdcu_cm_snapn.h",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_snapos.c",
+      "dest": "wdm/cm/rdcu_cm_snapos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_statos.c",
+      "dest": "wdm/cm/rdcu_cm_statos.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_thr.c",
+      "dest": "wdm/cm/rdcu_cm_thr.c",
+      "record": "design record 0017, section 3.2; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_breq.c",
+      "dest": "wdm/cm/rdcu_cm_breq.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_breq.h",
+      "dest": "wdm/cm/rdcu_cm_breq.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_call.c",
+      "dest": "wdm/cm/rdcu_cm_call.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_call.h",
+      "dest": "wdm/cm/rdcu_cm_call.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_eject.c",
+      "dest": "wdm/cm/rdcu_cm_eject.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_eject.h",
+      "dest": "wdm/cm/rdcu_cm_eject.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_irq.c",
+      "dest": "wdm/cm/rdcu_cm_irq.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_irq.h",
+      "dest": "wdm/cm/rdcu_cm_irq.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_iso.c",
+      "dest": "wdm/cm/rdcu_cm_iso.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_iso.h",
+      "dest": "wdm/cm/rdcu_cm_iso.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_marks.c",
+      "dest": "wdm/cm/rdcu_cm_marks.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_marks.h",
+      "dest": "wdm/cm/rdcu_cm_marks.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_noirq.c",
+      "dest": "wdm/cm/rdcu_cm_noirq.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_noirq.h",
+      "dest": "wdm/cm/rdcu_cm_noirq.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_pwrr.c",
+      "dest": "wdm/cm/rdcu_cm_pwrr.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_pwrr.h",
+      "dest": "wdm/cm/rdcu_cm_pwrr.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qacpi.c",
+      "dest": "wdm/cm/rdcu_cm_qacpi.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qnet.c",
+      "dest": "wdm/cm/rdcu_cm_qnet.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qnetb.h",
+      "dest": "wdm/cm/rdcu_cm_qnetb.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qpci.c",
+      "dest": "wdm/cm/rdcu_cm_qpci.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_qryb.h",
+      "dest": "wdm/cm/rdcu_cm_qryb.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_query.c",
+      "dest": "wdm/cm/rdcu_cm_query.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_snap.c",
+      "dest": "wdm/cm/rdcu_cm_snap.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_snapb.h",
+      "dest": "wdm/cm/rdcu_cm_snapb.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_snapf.c",
+      "dest": "wdm/cm/rdcu_cm_snapf.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_tagid.c",
+      "dest": "wdm/cm/rdcu_cm_tagid.c",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_tagid.h",
+      "dest": "wdm/cm/rdcu_cm_tagid.h",
+      "record": "design record 0017, section 3.3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/sources",
+      "dest": "wdm/cm/sources",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/makefile",
+      "dest": "wdm/cm/makefile",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/xhcicm.rc",
+      "dest": "wdm/cm/rdcucm.rc",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line, as in rdcuxhci.rc (design record 0017, section 5.3)"
+    },
+    {
+      "source": "src/cm/xhcicm.inf",
+      "dest": "wdm/cm/rdcucm.inf",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/xhcicm-amd64.inf",
+      "dest": "wdm/cm/rdcucm-amd64.inf",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/xhcicmf.inf",
+      "dest": "wdm/cm/rdcucmf.inf",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/xhcicmf-amd64.inf",
+      "dest": "wdm/cm/rdcucmf-amd64.inf",
+      "record": "design record 0017, sections 3.7 and 7; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_oscp.h",
+      "dest": "wdm/cm/cm_oscp.h",
+      "record": "rdc-usb-core design record 0051, sections 2 and 6, step 4; design record 0017, Q3 and F3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_oscp.c",
+      "dest": "wdm/cm/cm_oscp.c",
+      "record": "rdc-usb-core design record 0051, sections 2 and 6, step 4; design record 0017, Q3 and F3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_ports.h",
+      "dest": "wdm/cm/cm_ports.h",
+      "record": "rdc-usb-core design record 0051, sections 2 and 6, step 4; design record 0017, Q3 and F3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_ports.c",
+      "dest": "wdm/cm/cm_ports.c",
+      "record": "rdc-usb-core design record 0051, sections 2 and 6, step 4; design record 0017, Q3 and F3; task 9.1",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_nvlink.c",
+      "dest": "wdm/cm/rdcu_cm_nvlink.c",
+      "record": "design record 0028, section 3; task 9.16",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_nvlink.h",
+      "dest": "wdm/cm/rdcu_cm_nvlink.h",
+      "record": "design record 0028, section 3; task 9.16",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/cm_nvlinkos.c",
+      "dest": "wdm/cm/rdcu_cm_nvlinkos.c",
+      "record": "design record 0028, section 3; task 9.16",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/cm/stor98cm.h",
+      "dest": "wdm/cm/rdcu_linkstate.h",
+      "record": "design record 0028, section 3; task 9.16",
+      "manifest": "src/wdm/cm/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/xhci_compat.h",
+      "dest": "wdm/xhci_compat.h",
+      "record": "rdc-usb-core design record 0051, sections 4.3 and 6, step 5 (its question 393); question 721; task 9.1"
+    },
+    {
+      "source": "src/pfw/pfw.h",
+      "dest": "vxd/pfw/rdcu_pfw.h",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw.c",
+      "dest": "vxd/pfw/rdcu_pfw.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_data.c",
+      "dest": "vxd/pfw/rdcu_pfw_data.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_ids.c",
+      "dest": "vxd/pfw/rdcu_pfw_ids.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_io.c",
+      "dest": "vxd/pfw/rdcu_pfw_io.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_line.c",
+      "dest": "vxd/pfw/rdcu_pfw_line.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_scan.c",
+      "dest": "vxd/pfw/rdcu_pfw_scan.c",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_scan.h",
+      "dest": "vxd/pfw/rdcu_pfw_scan.h",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_vmm.h",
+      "dest": "vxd/pfw/rdcu_pfw_vmm.h",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw.def",
+      "dest": "vxd/pfw/rdcupfw.def",
+      "record": "design record 0017, section 3.5; task 9.9",
+      "manifest": "src/vxd/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_ntdec.h",
+      "dest": "wdm/pfw/rdcu_pfw_ntdec.h",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/pfw_ntdec.c",
+      "dest": "wdm/pfw/rdcu_pfw_ntdec.c",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/nt/pfw_nt.c",
+      "dest": "wdm/pfw/rdcu_pfw_nt.c",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/nt/sources",
+      "dest": "wdm/pfw/sources",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/nt/makefile",
+      "dest": "wdm/pfw/makefile",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/pfw/nt/xhcipfw.rc",
+      "dest": "wdm/pfw/rdcupfw.rc",
+      "record": "design record 0017, sections 3.5 and 4; task 9.9",
+      "manifest": "src/wdm/pfw/ARRIVAL.tsv",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line, as in rdcuxhci.rc (design record 0017, section 5.3)"
+    }
+  ]
+}

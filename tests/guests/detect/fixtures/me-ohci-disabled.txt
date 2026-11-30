@@ -1,0 +1,67 @@
+RDDET 1 platform 9x version 4.90 build 3000 csd " " wow64 0
+os.Version = [t1 n27] Windows Millennium Edition
+os.VersionNumber = [t1 n10] 4.90.3000
+os.SubVersionNumber = [t1 n2]  
+os.ProductName = [t1 n21] Microsoft Windows ME
+os.CurrentConfig = 0001
+runtime cfgmgr32 loaded cm yes cm_prop yes version.dll yes scm yes
+
+[controller PCI\VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00\BUS_00&DEV_07&FUNC_00]
+reg.Capabilities = [t3 n4] 14,00,00,00
+reg.HardwareID = [t1 n182] PCI\VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00,PCI\VEN_106B&DEV_003F&SUBSYS_11001AF4,PCI\VEN_106B&DEV_003F&REV_00&CC_0C03,PCI\VEN_106B&DEV_003F&CC_0C0310,PCI\VEN_106B&DEV_003F&CC_0C03
+reg.CompatibleIDs = [t1 n134] PCI\VEN_106B&DEV_003F&REV_00,PCI\VEN_106B&DEV_003F,PCI\VEN_106B&CC_0C0310,PCI\VEN_106B&CC_0C03,PCI\VEN_106B,PCI\CC_0C0310,PCI\CC_0C03
+reg.DeviceDesc = [t1 n37] (text)
+reg.HWRevision = [t1 n4] 000
+reg.ClassGUID = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+reg.Class = [t1 n4] USB
+reg.Driver = [t1 n9] USB\0002
+reg.Mfg = [t1 n31] (text)
+reg.ConfigFlags = [t3 n4] 00,00,02,00
+reg.SymbolicName = [t1 n17] \DosDevices\HCD2
+type.reg hardware none compatible OHCI
+profile. (no key)
+driverkey System\CurrentControlSet\Services\Class\USB\0002
+  NTMPDriver = [t1 n12] openhci.sys
+  EnumPropPages = [t1 n35] sysclass.dll,USBControllerPropPage
+  DevLoader = [t1 n8] *NTKERN
+  InfPath = [t1 n8] USB.INF
+  InfSection = [t1 n12] OpenHCD.Dev
+  ProviderName = [t1 n10] Microsoft
+  DriverDate = [t1 n11] 06/08/2000
+  DriverDesc = [t1 n37] (text)
+  MatchingDeviceId = [t1 n14] PCI\CC_0C0310
+file C:\WINDOWS\INF\USB.INF present size 26669 no version resource
+file C:\WINDOWS\INF\OTHER\USB.INF absent (error 3)
+file C:\WINDOWS\SYSTEM32\DRIVERS\openhci.sys present size 25744 version 4.90.3000.0
+cm.locate normal ok
+cm.node PCI\VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00\BUS_00&DEV_07&FUNC_00 status 0x199866C6 problem 22 (cr 0)
+cm.DeviceDesc need 37 (cr 0) = [t1 n37] (text)
+cm.HardwareID need 183 (cr 0) = [t1 n16382] PCI\VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00
+cm.CompatibleIDs need 135 (cr 0) = [t1 n16382] PCI\VEN_106B&DEV_003F&REV_00
+cm.Service need 0 (cr 37) = ! cr 37
+cm.Class need 4 (cr 0) = [t1 n4] USB
+cm.ClassGUID need 39 (cr 0) = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+cm.Driver need 9 (cr 0) = [t1 n9] USB\0002
+cm.ConfigFlags need 4 (cr 0) = [t3 n4] 00,00,02,00
+cm.Mfg need 31 (cr 0) = [t1 n31] (text)
+cm.FriendlyName need 0 (cr 37) = ! cr 37
+cm.LocationInformation need 0 (cr 37) = ! cr 37
+cm.UpperFilters need 0 (cr 37) = ! cr 37
+cm.LowerFilters need 0 (cr 37) = ! cr 37
+type.cm hardware none compatible OHCI
+child.node USB\ROOT_HUB\PCI&VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00&BUS_00&DEV_07&FUNC_00 status 0x19886AC6 problem 0 (cr 0)
+child.DeviceDesc need 13 (cr 0) = [t1 n13] (text)
+child.HardwareID need 27 (cr 0) = [t1 n16382] USB\ROOT_HUB
+child.CompatibleIDs need 0 (cr 37) = ! cr 37
+child.Service need 0 (cr 37) = ! cr 37
+child.Class need 4 (cr 0) = [t1 n4] USB
+child.ClassGUID need 39 (cr 0) = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+child.Driver need 9 (cr 0) = [t1 n9] USB\0006
+child.ConfigFlags need 4 (cr 0) = [t3 n4] 00,00,00,00
+child.Mfg need 31 (cr 0) = [t1 n31] (text)
+child.FriendlyName need 0 (cr 37) = ! cr 37
+child.LocationInformation need 0 (cr 37) = ! cr 37
+child.UpperFilters need 0 (cr 37) = ! cr 37
+child.LowerFilters need 0 (cr 37) = ! cr 37
+
+RDDET END

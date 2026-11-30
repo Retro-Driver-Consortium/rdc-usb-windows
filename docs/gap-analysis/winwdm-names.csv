@@ -1,0 +1,450 @@
+module,name,needed by,95 RTM,95 OSR2,95 + USB supplement,NT 3.1,NT 3.5,NT 3.51,NT 4.0 SP1,98 FE
+hal.dll,ExAcquireFastMutex,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,ExReleaseFastMutex,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalAllocateAdapterChannel,98 SE,missing,missing,missing,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalAllocateCommonBuffer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalAssignSlotResources,98 SE,missing,missing,missing,missing,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalFlushCommonBuffer,98 SE,missing,missing,missing,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalFreeCommonBuffer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalGetAdapter,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalGetBusData,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+hal.dll,HalGetInterruptVector,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalReadDmaCounter,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,HalSetBusDataByOffset,rdcuehci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+hal.dll,HalTranslateBusAddress,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,IoFlushAdapterBuffers,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,IoFreeAdapterChannel,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,IoFreeMapRegisters,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,IoMapTransfer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,KdComPortInUse,98 SE,missing,missing,missing,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,KeAcquireSpinLockRaiseToSynch,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,missing,hal.dll,missing
+hal.dll,KeGetCurrentIrql,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,vmm32.vxd(VMM)
+hal.dll,KeQueryPerformanceCounter,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,vtd.vxd
+hal.dll,KeStallExecutionProcessor,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,KfAcquireSpinLock,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,KfLowerIrql,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,vmm32.vxd(VMM)
+hal.dll,KfRaiseIrql,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,vmm32.vxd(VMM)
+hal.dll,KfRaiseIrqlToDpcLevel,98 SE,missing,missing,missing,missing,missing,missing,missing,vmm32.vxd(VMM)
+hal.dll,KfReleaseSpinLock,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_BUFFER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_BUFFER_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_BUFFER_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,READ_PORT_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_BUFFER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_BUFFER_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_BUFFER_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_UCHAR,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hal.dll,WRITE_PORT_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+hidclass.sys,HidRegisterMinidriver,rdcupad.sys,missing,missing,missing,missing,missing,missing,missing,hidclass.sys
+ntoskrnl.exe,DbgBreakPoint,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,DbgPrint,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,ExAcquireFastMutexUnsafe,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAcquireResourceExclusiveLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAcquireResourceSharedLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAllocateFromPagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAllocatePool,rdcuusbd.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAllocatePoolWithQuota,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAllocatePoolWithQuotaTag,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExAllocatePoolWithTag,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExCreateCallback,rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExDeleteNPagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExDeletePagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExDeleteResourceLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExEventObjectType,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExFreePool,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuusbd.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExFreeToPagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExGetExclusiveWaiterCount,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExGetPreviousMode,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExGetSharedWaiterCount,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInitializeNPagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInitializePagedLookasideList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInitializeResourceLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInterlockedAddLargeStatistic,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInterlockedCompareExchange64,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInterlockedFlushSList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,ExInterlockedPopEntrySList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExInterlockedPushEntrySList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExIsResourceAcquiredExclusiveLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExIsResourceAcquiredSharedLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExNotifyCallback,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExQueueWorkItem,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExRaiseAccessViolation,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExRaiseDatatypeMisalignment,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExRaiseStatus,rdcuwtst.sys; shim; 98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,ExRegisterCallback,rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExReinitializeResourceLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExReleaseFastMutexUnsafe,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExReleaseResourceLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExSemaphoreObjectType,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,ExSetTimerResolution,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,vtd.vxd
+ntoskrnl.exe,ExTryToAcquireResourceExclusiveLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,ExUnregisterCallback,rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedAddUlong,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedInsertHeadList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedInsertTailList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedPopEntryList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedPushEntryList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ExfInterlockedRemoveHeadList,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,Exfi386InterlockedExchangeUlong,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,InterlockedCompareExchange,rdcuehci.sys; rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,InterlockedDecrement,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,InterlockedExchange,rdcuxhci.sys; rdcuehci.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,InterlockedIncrement,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAcquireCancelSpinLock,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAcquireRemoveLockEx,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,IoAllocateAdapterChannel,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAllocateDriverObjectExtension,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoAllocateErrorLogEntry,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAllocateIrp,rdcuxhci.sys; rdcucm.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAllocateMdl,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAttachDevice,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAttachDeviceByPointer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoAttachDeviceToDeviceStack,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoBuildAsynchronousFsdRequest,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoBuildDeviceIoControlRequest,rdcuuac1.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoBuildPartialMdl,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoBuildSynchronousFsdRequest,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCallDriver,shim,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,missing
+ntoskrnl.exe,IoCancelIrp,rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCheckShareAccess,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCompleteRequest,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoConnectInterrupt,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCreateDevice,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoCreateDriver,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoCreateDriverObject,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoCreateFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCreateSymbolicLink,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCreateUnprotectedSymbolicLink,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoDeleteDevice,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoDeleteSymbolicLink,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoDetachDevice,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoDisconnectInterrupt,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoDriverObjectType,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoFileObjectType,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoFreeIrp,rdcuxhci.sys; rdcucm.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoFreeMdl,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoGetAttachedDeviceReference,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetConfigurationInformation,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoGetCurrentIrpStackLocation,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoGetCurrentProcess,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoGetDeviceInterfaceAlias,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetDeviceInterfaces,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetDeviceObjectPointer,rdcuxhci.sys; rdcucm.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoGetDeviceProperty,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetDmaAdapter,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetDriverObjectExtension,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoGetRelatedDeviceObject,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoInitializeIrp,rdcupad.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoInitializeRemoveLockEx,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,IoInitializeTimer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoInvalidateDeviceRelations,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoInvalidateDeviceState,rdcuehci.sys; rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoIsWdmVersionAvailable,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoOpenDeviceInterfaceRegistryKey,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoOpenDeviceRegistryKey,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoRegisterDeviceInterface,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoRegisterDeviceInterfaceByDevnode,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoRegisterPlugPlayNotification,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoRegisterShutdownNotification,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoReleaseCancelSpinLock,rdcuxhci.sys; rdcuehci.sys; rdcupad.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoReleaseRemoveLockEx,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,IoReportDeviceStatus,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoReportResourceUsage,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoReportTargetDeviceChange,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoRequestDeviceEject,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,IoSetDeviceInterfaceState,rdcuxhci.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoSetDeviceProperty,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoSetShareAccess,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoStartNextPacket,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoStartNextPacketByKey,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoStartPacket,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoStartTimer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoStopTimer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoUnregisterDeviceInterface,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,IoUnregisterPlugPlayNotification,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoUnregisterShutdownNotification,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoWMIAllocateInstanceIds,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoWMIRegistrationControl,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoWMISuggestInstanceName,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoWMIWriteEvent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,IoWriteErrorLogEntry,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IofCallDriver,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IofCompleteRequest,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KdDebuggerNotPresent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeBugCheckEx,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeCancelTimer,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,vwin32.vxd
+ntoskrnl.exe,KeClearEvent,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeDelayExecutionThread,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeEnterCriticalRegion,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,missing
+ntoskrnl.exe,KeFlushWriteBuffer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,hal.dll,hal.dll,hal.dll,hal.dll,ntkern.vxd
+ntoskrnl.exe,KeGetCurrentThread,rdcuehci.sys; rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeApc,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeDpc,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,KeInitializeEvent,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeMutex,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeSemaphore,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeSpinLock,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInitializeTimer,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vwin32.vxd
+ntoskrnl.exe,KeInitializeTimerEx,rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vwin32.vxd
+ntoskrnl.exe,KeInsertByKeyDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInsertDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInsertQueueApc,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeInsertQueueDpc,rdcuxhci.sys; rdcucm.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,KeLeaveCriticalRegion,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,missing
+ntoskrnl.exe,KeQueryInterruptTime,rdcuxhci.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,vtd.vxd
+ntoskrnl.exe,KeQuerySystemTime,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vtd.vxd
+ntoskrnl.exe,KeQueryTimeIncrement,rdcuehci.sys; rdcucm.sys; hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeReadStateSemaphore,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeReadStateTimer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vwin32.vxd
+ntoskrnl.exe,KeReleaseMutex,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeReleaseSemaphore,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeRemoveByKeyDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeRemoveDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeRemoveEntryDeviceQueue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeRemoveQueueApc,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,KeRemoveQueueDpc,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,KeResetEvent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeRestoreFloatingPointState,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmcpd.vxd
+ntoskrnl.exe,KeSaveFloatingPointState,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmcpd.vxd
+ntoskrnl.exe,KeSetEvent,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeSetImportanceDpc,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeSetPriorityThread,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeSetTimer,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vwin32.vxd
+ntoskrnl.exe,KeSetTimerEx,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vwin32.vxd
+ntoskrnl.exe,KeSynchronizeExecution,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeTickCount,rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vtd.vxd
+ntoskrnl.exe,KeWaitForMultipleObjects,rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KeWaitForSingleObject,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,Mm64BitPhysicalAddress,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,MmAllocateContiguousMemory,rdcuehci.sys; rdcuclwk.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmBuildMdlForNonPagedPool,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmCreateMdl,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmFreeContiguousMemory,rdcuehci.sys; rdcuclwk.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmGetPhysicalAddress,rdcuehci.sys; rdcuclwk.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmLockPagableDataSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,vxdldr.vxd
+ntoskrnl.exe,MmMapIoSpace,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmMapLockedPages,rdcuxhci.sys; rdcuehci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmPageEntireDriver,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,vxdldr.vxd
+ntoskrnl.exe,MmProbeAndLockPages,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmProbeAndLockProcessPages,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,MmQuerySystemSize,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmResetDriverPaging,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,vxdldr.vxd
+ntoskrnl.exe,MmSizeOfMdl,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmUnlockPagableImageSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vxdldr.vxd
+ntoskrnl.exe,MmUnlockPages,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmUnmapIoSpace,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,MmUnmapLockedPages,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,NlsMbCodePageTag,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,NtClose,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,NtCreateFile,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,NtGetDevnodeFromFileHandle,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtInitiatePowerAction,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtLoadDriver,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtPowerInformation,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtRequestWakeupLatency,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtSetSystemPowerState,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,NtSetThreadExecutionState,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,ObDereferenceObject,shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ObReferenceObjectByHandle,rdcuxhci.sys; rdcucm.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ObReferenceObjectByName,98 SE,missing,missing,missing,missing,missing,missing,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ObReferenceObjectByPointer,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ObfDereferenceObject,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ObfReferenceObject,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,PoCallDriver,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PoQueryPowerSequence,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,PoRegisterDeviceForIdleDetection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PoRegisterSystemState,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,PoRequestPowerIrp,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PoSetPowerState,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PoStartNextPowerIrp,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PoUnregisterSystemState,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,ProbeForRead,98 SE,missing,missing,missing,ntoskrnl.exe,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,ProbeForWrite,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,PsCreateSystemThread,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,PsGetCurrentProcess,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,PsGetCurrentThread,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,PsTerminateSystemThread,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_BUFFER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_BUFFER_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_BUFFER_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_ULONG,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,READ_REGISTER_USHORT,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlAnsiStringToUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlAppendUnicodeStringToString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlAppendUnicodeToString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlAssert,rdcuehci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlCompareMemory,rdcuehci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlCompareUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlConvertLongToLargeInteger,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlConvertUlongToLargeInteger,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlCopyMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,RtlCopyUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlDeleteRegistryValue,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlEqualUnicodeString,rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlExtendedIntegerMultiply,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlExtendedLargeIntegerDivide,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlExtendedMagicDivide,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlFreeAnsiString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlFreeUnicodeString,rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlGUIDFromString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,RtlInitAnsiString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlInitString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlInitUnicodeString,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlInitializeBitMap,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlInt64ToUnicodeString,98 SE,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,RtlIntegerToUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlMoveMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlQueryRegistryValues,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlRaiseException,98 SE,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,RtlRaiseStatus,98 SE,missing,missing,missing,missing,missing,missing,missing,vmm32.vxd(VMM)
+ntoskrnl.exe,RtlSetAllBits,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlSetBits,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlStringFromGUID,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,RtlTimeFieldsToTime,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlTimeToTimeFields,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlUlongByteSwap,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,RtlUlonglongByteSwap,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,RtlUnicodeStringToAnsiSize,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlUnicodeStringToAnsiString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlUnicodeStringToInteger,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlUnicodeToMultiByteN,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlUnwind,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,RtlUshortByteSwap,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
+ntoskrnl.exe,RtlWriteRegistryValue,hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlZeroMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlxAnsiStringToUnicodeSize,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlxUnicodeStringToAnsiSize,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,SeAssignSecurity,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,SeDeassignSecurity,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_BUFFER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_BUFFER_ULONG,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_BUFFER_USHORT,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_UCHAR,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_ULONG,rdcuxhci.sys; rdcucm.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,WRITE_REGISTER_USHORT,rdcuxhci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwAllocateVirtualMemory,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,ZwClearEvent,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwClose,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcuclwk.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwCreateDirectoryObject,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwCreateEvent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwCreateFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwCreateKey,rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwDeleteKey,rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwDeviceIoControlFile,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwEnumerateKey,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwEnumerateValueKey,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwFreeVirtualMemory,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,ZwLoadDriver,rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwMakeTemporaryObject,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwMapViewOfSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwOpenEvent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwOpenKey,rdcuuac1.sys; hidclass.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwOpenSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwPowerInformation,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,ZwPulseEvent,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwQueryEvent,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,ZwQueryInformationFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwQueryKey,rdcuuac1.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwQueryValueKey,rdcupad.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwReadFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwResetEvent,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwSetEvent,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwSetValueKey,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwUnmapViewOfSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwWaitForSingleObject,rdcuehci.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ZwWriteFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_abnormal_termination,98 SE,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_alldiv,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_allmul,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_allrem,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_allshl,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_allshr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_aulldiv,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_aullrem,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_aullshr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_except_handler2,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_except_handler3,rdcuwtst.sys; shim; 98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,_global_unwind2,98 SE,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_itoa,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_local_unwind2,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_purecall,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,missing
+ntoskrnl.exe,_snprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_snwprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_stricmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strlwr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strnicmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strnset,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strrev,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strset,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_strupr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_vsnprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcsicmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcslwr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcsnicmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcsnset,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcsrev,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_wcsupr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,atoi,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,atol,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,isdigit,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,islower,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,isprint,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,isspace,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,isupper,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,isxdigit,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,mbstowcs,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,mbtowc,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,memchr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,memcpy,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,memmove,rdcuehci.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,memset,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,qsort,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,rand,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,sprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,srand,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strcat,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strchr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strcmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strcpy,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strlen,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strncat,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strncmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strncpy,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strrchr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strspn,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,strstr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,swprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,tolower,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,toupper,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,towlower,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,towupper,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,vsprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcscat,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcschr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcscmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcscpy,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcscspn,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcslen,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsncat,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsncmp,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsncpy,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsrchr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsspn,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcsstr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wcstombs,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,wctomb,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
+portcls.sys,PcAddAdapterDevice,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcInitializeAdapterDriver,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcNewPort,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcNewServiceGroup,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcRegisterAdapterPowerManagement,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcRegisterPhysicalConnection,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcRegisterSubdevice,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys
+portcls.sys,PcRequestNewPowerState,rdcuuac1.sys,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,portcls.sys

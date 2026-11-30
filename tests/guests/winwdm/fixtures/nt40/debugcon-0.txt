@@ -1,0 +1,33 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe4d1000
+host: system modules: the loader's list
+host: kernel 4.00 at 80100000, HAL at 80001000
+host: kernel image 3255a915 000d90d0, a thread's priority is its byte 33
+host: loading rdcuxhci from \SystemRoot\System32\drivers\rdcuxhci.sys
+host: mapped rdcuxhci.sys at 80504000 (524288 bytes, alignment 20/20)
+host: loaded rdcuxhci.sys from \SystemRoot\System32\drivers\rdcuxhci.sys (581245 file bytes)
+host: rdcuxhci DriverEntry -> 0
+host: rdcuxhci matches PCI 0:5.0 PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01
+host:   64-bit BAR 0: ffffffff ffafc004 as the HAL left it
+host:   interrupt line 20 -> vector b2 irql 10
+host:   memory ffafc000 length 4000
+host: node 0 function rdcuxhci AddDevice -> 0
+host: DMA adapter master=1 sg=1 max=ffffffff map registers=524289
+host: common buffer 409600 bytes at 8043c000 (43c000)
+host: common buffer 4608 bytes at 8043a000 (43a000)
+host: interface 3abf6f2d-71c4-462a-8a92-1e6861e6af27 \DosDevices\WDMIF0 -> \Device\WdmPdo0
+host: interface \DosDevices\WDMIF0 enabled (0)
+host: node 0 rdcuxhci start device -> 0
+host: node 0 bus relations: 1 reported, 1 new
+host: node 1 child of 0: USB\RDCUXHCI_ROOT_HUB (USB 3 Root Hub (RDC)) instance 0 -> rdcuxhci
+host: node 1 function rdcuxhci AddDevice -> 0
+host: interface f18a0e88-c30c-11d0-8815-00a0c906bed8 \DosDevices\WDMIF1 -> \Device\RDCURH1
+host: interface \DosDevices\WDMIF1 enabled (0)
+host: node 1 rdcuxhci start device -> 0
+host: node 1 bus relations: 0 reported, 0 new
+host: PCI walk: 1 bus(es), 6 function(s), 0 bridge(s), 1 stack(s) started
+host: rdcuxhci in 2 stack(s) (0)
+host: WINUSB not present (c0000034)
+host: node 1 shutdown power -> 0
+host: node 0 shutdown power -> 0
+host: shutdown: 2 stack(s) given shutdown power

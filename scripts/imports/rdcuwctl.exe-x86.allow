@@ -1,0 +1,31 @@
+# The import list of rdcuwctl.exe, x86, the test program of the shim below
+# on Windows NT 3.1 to 4.0 (docs/design/0013-nt-wdm-shim-below.md, section
+# 13; tests/ntwdm). Test code only. Drafted with `check-imports.ps1 -Report`
+# from the program scripts/build-ntwdm.ps1 builds (MSVC 6.0, the NT 4.0 DDK's
+# kernel32.lib and advapi32.lib, no C run time), which imports exactly these
+# 13 rows.
+#
+# Every row is exported by Windows NT 3.1, 3.5, 3.51 and 4.0 SP1: read with
+# tests/guests/nt/checkexports.py against each system's own KERNEL32.DLL and
+# ADVAPI32.DLL,
+# expanded with 7-Zip from I386\ of its install image. Windows 98 SE's
+# KERNEL32.DLL and ADVAPI32.DLL export them as well (the reference reading
+# runs it there). The registry calls write the test driver's installation
+# on NT 3.x, whose registry editor imports no .reg file.
+# The configuration manager's calls are found at run time with
+# GetProcAddress, so the program needs no cfgmgr32.dll to load.
+#
+# One flavour is built, so every row is `all`.
+advapi32.dll!RegCloseKey               all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+advapi32.dll!RegCreateKeyExA           all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+advapi32.dll!RegSetValueExA            all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!CloseHandle               all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!CreateFileA               all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!DeviceIoControl           all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!ExitProcess               all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!GetCommandLineA           all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!GetLastError              all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!GetProcAddress            all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!GetStdHandle              all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!LoadLibraryA              all      nt31 nt35 nt351 nt40 exports (checkexports.py)
+kernel32.dll!WriteFile                 all      nt31 nt35 nt351 nt40 exports (checkexports.py)

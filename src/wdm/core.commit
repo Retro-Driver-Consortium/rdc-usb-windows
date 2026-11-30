@@ -1,0 +1,13 @@
+# The commit of rdc-usb-core whose xHCI files src/wdm builds against, from
+# its src/xhci and src/include (design record 0001,
+# sections 5.2 and 5.3; task 0.6; design record 0018, section 3): for now a
+# sibling checkout, ..\rdc-usb-core beside this repository, a submodule
+# once rdc-usb-core is pushed.
+#
+# scripts\build-wdm.ps1 reads `git -C <core> rev-parse HEAD` and stops when
+# it is not the commit below, unless those folders are the same at
+# both. While the core's working tree has changes of its own under them, it
+# warns and builds what is there: such a build is not one of that commit.
+#
+# One line that is not a comment: the full commit.
+b8bbfc854c0ca4846b89f2031653e28890db01fa

@@ -1,0 +1,21 @@
+# The commit of rdc-usb-external-drivers whose drivers the external download
+# carries in EXTDRV\ (roadmap task 13.5; design record 0012, section 11.13;
+# roadmap question 1420): for now a sibling checkout, rdc-usb-external-drivers
+# beside this repository, as class.commit has it for rdc-usb-function-drivers; a
+# submodule once rdc-usb-external-drivers is pushed.
+#
+# scripts\make-packages.ps1 finds that checkout through -ExternalDir, else the
+# environment variable RDCU_EXTERNAL_DIR, else ..\rdc-usb-external-drivers
+# beside this repository, reads `git -C <external> rev-parse HEAD` and stops
+# when it is not the commit below. It warns about working tree changes and
+# refuses any listed payload file whose bytes differ from the pinned hash.
+#
+# The payload comes from the six category folders. SHA256.TXT and NOTICE.md
+# come from the pinned commit. STAGE.TXT and CONTROL.TXT are generated from
+# the pinned inputs. Checking the download verifies all four control files.
+# SHA-256 of each file as stored at the commit below (git show <commit>:<file>).
+# SHA256 376bbaf82c0097046f9262f0e86f9223f743630ec488bfa5b9b4933f1ad89b94  SHA256.TXT
+# SHA256 76d7e23d1f6342568cb78fe190866040b67fa4c39ee563e61084699b8af63600  NOTICE.md
+#
+# One line that is not a comment: the full commit.
+18838de2e83b8f166c2e2b81d14a9bb0a074dd47

@@ -1,0 +1,56 @@
+; txtsetup.oem - the driver disk of Windows NT
+; 3.1 to 4.0's text-mode Setup under rdc-winwdm (design record 0068,
+; section 3.2; roadmap task 19.5), in the form the NT 4.0 DDK's
+; ddk\src\setup\TXTSETUP.OEM describes. The names rdcuboot.sys, rdcuboot,
+; rdcuboot.tag and rdcuwdm and the two descriptions are approved
+; (roadmap questions 30 and 1697).
+;
+; The disk holds, in its root: this file, rdcuboot.tag (any content; Setup
+; looks for it to know the disk), rdcuboot.sys and WDMHOST.SYS, the last
+; from the user's own copy of rdc-winwdm's release (question 1689;
+; scripts\make-nt-setup-disk.ps1 makes the disk).
+;
+; Windows NT 3.1, 3.5, 3.51: start Setup from its boot floppies, choose
+;   Custom Setup; at the list of SCSI adapters press S, choose "Other",
+;   insert this disk and choose the entry below.
+; Windows NT 4.0: at "Setup will detect mass storage devices" press ENTER,
+;   then S at the list (or S at once), then as above.
+;
+; NT 4.0 Setup loaded only the option's last driver line, rdcuboot.sys,
+; with the host first (question 1931); NT 3.1 to 3.51 are not yet read.
+; Setup loads it from the disk at once and makes its service boot start
+; in the group "SCSI miniport"
+; (record 0068, section 1). The piece carries the hosted images and their
+; keys, offers the images to WDMHOST.SYS, writes the keys in Setup's
+; registry, loads the host where Setup has not, and lends the PS/2
+; keyboard's class connection to the USB keyboard. Whether Setup copies
+; the first line, wdmhost.sys, and makes it a boot start service of the
+; installed system is not read (record 0068, section 7).
+;
+; [Config.wdmhost] writes the host's two wait values alone (question 1761):
+; the hosted drivers' keys are written by rdcuboot.sys, in Setup and at the
+; installed system's first start, from the list it carries.
+; scripts\check-ntboot.py holds the section to that list's wait values. A
+; REG_DWORD is written in hexadecimal. [Config.rdcuboot] writes the piece's
+; settings, RdcUsbLendKeyboard and RdcUsbBootLateWaitS (docs\using\settings-ntboot.md).
+
+[Disks]
+d1 = "RDC USB driver disk - Windows NT 3.1 to 4.0", \rdcuboot.tag, \
+
+[Defaults]
+scsi = rdcuwdm
+
+[scsi]
+rdcuwdm = "RDC USB drivers under WINWDM - Windows NT 3.1 to 4.0", rdcuboot
+
+[Files.scsi.rdcuwdm]
+driver = d1, wdmhost.sys, wdmhost
+driver = d1, rdcuboot.sys, rdcuboot
+
+[Config.rdcuboot]
+value = Parameters, RdcUsbLendKeyboard, REG_DWORD, 1
+value = Parameters, RdcUsbBootLateWaitS, REG_DWORD, 12c
+
+[Config.wdmhost]
+value = "", BootQuietMs, REG_DWORD, fa0
+value = "", BootWaitMs, REG_DWORD, 2710

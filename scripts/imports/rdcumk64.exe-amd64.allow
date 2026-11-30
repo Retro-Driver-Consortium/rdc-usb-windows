@@ -1,0 +1,143 @@
+# The import list of RDCUMK64.EXE, the safe-removal mark service, amd64 (AGENTS.md,
+# "The rules that define this repository"), read by scripts/check-imports.ps1
+# for the image of that architecture (design record 0017, sections 3.6, 3.7
+# and 3.9; roadmap task 9.7). The program is named as decided (maintainers:
+# "Accept as proposed"; design record 0017, section 5.1).
+#
+# xHCI98 3.6.0.0, holds its mark service to the
+# modules alone, not to a list of names: xhcimark/check-imports.ps1 (git blob
+# 7bc29614dd26e85bba17b6c750933504f4f7b60d; SHA-256 of `git show` of it
+# 69fe384d31c69e6dc1921768a23b95a76db9b6dac8118ae0974c4f9e64500f18) requires
+# KERNEL32.dll and ADVAPI32.dll and nothing else, no delay-load import. Every
+# SetupAPI and configuration manager routine the service uses is looked up at
+# run time. This list keeps that rule, every row of KERNEL32 or ADVAPI32,
+# and names each import as this repository's check does.
+#
+# Drafted with `check-imports.ps1 -Report` from the image that
+# scripts/build-mark.ps1 makes (WDK 7.1's amd64 compiler, /MT: the C runtime linked
+# statically, whose own imports are among these); it imports exactly these
+# 120 rows. Not read against the export tables of the systems it runs on
+# (XP x64 and 64-bit Vista to 10): this repository holds no such table for them.
+#
+# One flavour is built, so every row is `all`.
+#
+advapi32.dll!AddAccessAllowedAce             all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!AllocateAndInitializeSid        all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!ChangeServiceConfigA            all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!CloseServiceHandle              all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!ControlService                  all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!CreateServiceA                  all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!DeleteService                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!EqualSid                        all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!FreeSid                         all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!GetKernelObjectSecurity         all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!GetSecurityDescriptorOwner      all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!InitializeAcl                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!InitializeSecurityDescriptor    all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!OpenSCManagerA                  all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!OpenServiceA                    all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!QueryServiceStatus              all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegCloseKey                     all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegCreateKeyExA                 all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegDeleteValueA                 all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegEnumKeyExA                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegEnumValueA                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegisterServiceCtrlHandlerA     all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegOpenKeyExA                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegQueryInfoKeyA                all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegQueryValueExA                all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!RegSetValueExA                  all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!SetKernelObjectSecurity         all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!SetSecurityDescriptorDacl       all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!SetSecurityDescriptorOwner      all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!SetServiceStatus                all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!StartServiceA                   all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+advapi32.dll!StartServiceCtrlDispatcherA     all      the C runtime or the service; ADVAPI32, a module xHCI98's gate allows
+kernel32.dll!CloseHandle                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateDirectoryA                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateEventA                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateFileA                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateFileW                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateMutexA                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!CreateThread                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!DecodePointer                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!DeleteCriticalSection           all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!DeviceIoControl                 all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!EncodePointer                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!EnterCriticalSection            all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!ExitProcess                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FlsAlloc                        all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FlsFree                         all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FlsGetValue                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FlsSetValue                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FlushFileBuffers                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FreeEnvironmentStringsW         all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!FreeLibrary                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetACP                          all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetCommandLineA                 all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetConsoleCP                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetConsoleMode                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetCPInfo                       all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetCurrentProcess               all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetCurrentProcessId             all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetCurrentThreadId              all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetDriveTypeA                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetEnvironmentStringsW          all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetFileSize                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetFileType                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetLastError                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetLocalTime                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetModuleFileNameA              all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetModuleHandleA                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetModuleHandleW                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetOEMCP                        all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetProcAddress                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetStartupInfoW                 all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetStdHandle                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetStringTypeW                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetSystemDirectoryA             all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetSystemInfo                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetSystemTimeAsFileTime         all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetTickCount                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetVersionExA                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!GetVersionExW                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!HeapAlloc                       all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!HeapCreate                      all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!HeapFree                        all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!HeapReAlloc                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!HeapSetInformation              all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!InitializeCriticalSectionAndSpinCount all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!LCMapStringW                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!LeaveCriticalSection            all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!LoadLibraryA                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!LoadLibraryExW                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!MultiByteToWideChar             all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!OpenEventA                      all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!OpenMutexA                      all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!OutputDebugStringA              all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!QueryPerformanceCounter         all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!ReleaseMutex                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!ResetEvent                      all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!RtlCaptureContext               all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!RtlLookupFunctionEntry          all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!RtlUnwindEx                     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!RtlVirtualUnwind                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetEndOfFile                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetEvent                        all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetFilePointer                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetHandleCount                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetLastError                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetStdHandle                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetThreadStackGuarantee         all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!SetUnhandledExceptionFilter     all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!Sleep                           all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!TerminateProcess                all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!UnhandledExceptionFilter        all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!VirtualAlloc                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!VirtualProtect                  all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!VirtualQuery                    all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!WaitForMultipleObjects          all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!WaitForSingleObject             all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!WideCharToMultiByte             all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!WriteConsoleW                   all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows
+kernel32.dll!WriteFile                       all      the C runtime or the service; KERNEL32, a module xHCI98's gate allows

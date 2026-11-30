@@ -1,0 +1,42 @@
+/*
+ * rdcunet.rc - the file version resource of rdcunet.sys, the NDIS 5
+ * miniport of Thunderbolt networking (roadmap-usb4.md task 45.59, design
+ * record 35). The version is the package's, from src\xhci_version.h, as
+ * every binary of the package takes it.
+ */
+
+#include <windows.h>
+#include "../../rdcu_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#if DBG
+FILEFLAGS       VS_FF_DEBUG
+#else
+FILEFLAGS       0
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DRV
+FILESUBTYPE     VFT2_DRV_NETWORK
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "Thunderbolt networking (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcunet.sys\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "rdcunet.sys\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

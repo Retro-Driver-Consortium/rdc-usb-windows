@@ -1,0 +1,23 @@
+# The import lists of the 16-bit Windows programs held, row by row, to the
+# 16-bit exports of Windows 95 (design record 0057, step 5; roadmap tasks
+# 19.2 and 25.7), read by scripts/check-imports.ps1 on every run that is
+# not -Report, as systems-user.list is. One line per list: the list's file
+# name, then the systems its program loads on, comma-separated, each a
+# column of docs/gap-analysis/win16-exports.csv as written in its header.
+# Every row of the list, whatever its flavours, must be defined by its
+# module on each system named (a row is an ordinal, #n), and the first
+# word of the row's notes, the name the import library that bound it gives
+# the ordinal, must be the name that system's file gives it, compared
+# without case: a module that defines the ordinal for another routine
+# loads the program and runs the wrong one. A row the table does not hold
+# fails, and the table is made again by scripts/gap/win16exports.py.
+#
+# RDCUDI.EXE, the device install helper: Windows 95's first release and
+# OSR2, where design record 0057, step 5, has it install the controllers
+# under rdc-winwdm. 98 SE and ME are not named: their table is not made
+# here.
+#
+# LIST                       SYSTEMS
+
+rdcudi.exe-win16.allow       95 RTM, 95 OSR2
+rdcupg.dll-win16.allow       95 RTM, 95 OSR2

@@ -1,0 +1,95 @@
+#
+# sources - Windows 2000 DDK build description for rdcuehci.sys, the EHCI
+# driver for Windows 98 SE, ME and 32-bit 2000 and XP (design record 0015;
+# roadmap Phase 24): the host controllers (task 24.4) and the device layer
+# (task 24.5; design record 0016): usbdi.c, the URB layer from WINUSB 1.4's NT line,
+# and rdcuxhci.sys's composite split, xhci_func.c, from rdc-usb-core's
+# src/xhci at the pin in core.commit.
+#
+# Built by scripts\build-ehci.ps1, x86 only, with the Windows 2000 DDK and
+# MSVC 6.0 as rdcuxhci.sys's x86 image is (src\wdm\sources), in the kit's
+# free environment for the release flavour and its checked environment for
+# the qemu flavour. The script stages this folder's files beside
+# C files and headers from rdc-usb-core's src\include, src\common,
+# src\uhci, src\ohci and src\ehci, plus the composite and storage
+# transport files selected from src\xhci. The stage is flat and
+# core.commit pins its core inputs.
+#
+# The image imports from ntoskrnl.exe and hal.dll alone, each call one that
+# Windows 98 first edition registers (record 0015, section 7.3); the list is
+# scripts\imports\rdcuehci.sys-x86.allow, held by scripts\check-imports.ps1.
+#
+
+TARGETNAME=rdcuehci
+TARGETTYPE=DRIVER
+TARGETPATH=obj
+
+INCLUDES=$(BASEDIR)\inc;$(BASEDIR)\inc\ddk
+
+SOURCES=rdcu_ehci_pnp.c  \
+        rdcu_ehci_door.c \
+        rdcu_dname.c     \
+        rdcuplat.c       \
+        rdcu_coex.c      \
+        rdcu_coexk.c     \
+        rdcu_ehci_os.c   \
+        rdcu_ehci_pure.c \
+        rdcu_ehci_tree.c \
+        usbdi.c          \
+        xhci_func.c      \
+        xhci_xport.c     \
+        rdcufront.c      \
+        rdcuctl.c        \
+        rdcudev.c        \
+        usbiso.c         \
+        rdcuiso.c        \
+        rdcuclock.c      \
+        rdcuhcwin.c      \
+        rdcukept.c       \
+        usblogw.c        \
+        usblogx.c        \
+        rdcu_lgx.c       \
+        usbutil.c        \
+        dmapool.c        \
+        usbxfer.c        \
+        usbclass.c       \
+        usbenum.c        \
+        usbhub.c         \
+        usbsched.c       \
+        hcehci.c         \
+        hcuhci.c         \
+        hcohci.c         \
+        rdcuehci.rc
+
+#
+# The core on its host contract (rdc-usb-core design record 0056, step 9):
+# src\common's contract build, its front (rdcufront.c) and its device
+# layer (rdcudev.c, rdcukept.c) in place of the interim seam's discovery
+# (usbdisc.c), and the register accessors inline, as the seam's were.
+# With the isochronous slice (rdc-usb-core design record 0063, steps 2 and
+# 3u, 3o and 3e): src\common's usbiso.c and rdcuiso.c, the frame axis and
+# the placement of a transfer's packets, which the device layer and the
+# three cores call.
+#
+C_DEFINES=$(C_DEFINES) -DRDCU_ON_CONTRACT -DRDCU_REG_INLINE
+
+#
+# The flavours, as src\wdm\sources names them: release (BUILD_ALT_DIR=fre)
+# and qemu (BUILD_ALT_DIR=chk_qemu), the test build, whose log is written to
+# QEMU's debug console (port E9h) as well as to the kernel debugger.
+#
+!IF "$(BUILD_ALT_DIR)" == "chk_qemu"
+C_DEFINES=$(C_DEFINES) -DRDCU_EHCI_FLAVOUR_QEMU
+!ELSEIF "$(BUILD_ALT_DIR)" == "fre"
+C_DEFINES=$(C_DEFINES) -DRDCU_EHCI_FLAVOUR_RELEASE
+NTNOFPO=1
+!ELSE
+!ERROR BUILD_ALT_DIR is "$(BUILD_ALT_DIR)": this tree knows two flavours, fre (release) and chk_qemu (qemu). Build through scripts\build-ehci.ps1.
+!ENDIF
+
+!IF "$(_BUILDARCH)" == "AMD64" || "$(_BUILDARCH)" == "IA64"
+!ERROR rdcuehci.sys is x86 only (design record 0015, section 7.1): 64-bit Windows has its own EHCI driver.
+!ENDIF
+
+# No separate .rdata section, as rdcuxhci.sys's x86 image.
+LINKER_FLAGS=-merge:.rdata=.text

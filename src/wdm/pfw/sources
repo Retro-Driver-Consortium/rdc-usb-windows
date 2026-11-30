@@ -1,0 +1,34 @@
+#
+# sources - Windows 2000 DDK (x86) build description for RDCUPFW.SYS, the
+# driver that closes PCI bridges' prefetchable windows lying wholly above
+# 4 GB before the PCI driver of Windows 2000, XP (both with one processor
+# only) or the 32-bit Vista to 10 reads them (design record 0017, section
+# 3.5). Built by scripts\build-pfwsys.ps1, in a stage whose ..\ holds
+# src\vxd\pfw's rdcu_pfw_scan.c and the decision, rdcu_pfw_ntdec.c, the pure
+# halves tests\host\test_pfw.c checks on the host.
+# From xHCI98 3.6.0.0, src/pfw/nt/sources.
+#
+TARGETNAME=rdcupfw
+TARGETTYPE=DRIVER
+TARGETPATH=obj
+
+SUBSYSTEM_VERSION=5.00
+
+INCLUDES=$(DDK_INC_PATH)
+
+SOURCES=rdcu_pfw_nt.c          \
+        ..\rdcu_pfw_scan.c     \
+        ..\rdcu_pfw_ntdec.c    \
+        rdcupfw.rc
+
+!IF "$(BUILD_ALT_DIR)" == "fre_qemu"
+C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_QEMU
+!ELSEIF "$(BUILD_ALT_DIR)" == "fre"
+C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_RELEASE
+!ELSE
+!ERROR BUILD_ALT_DIR is "$(BUILD_ALT_DIR)": RDCUPFW.SYS builds as fre (release) or fre_qemu (qemu). Build through scripts\build-pfwsys.ps1.
+!ENDIF
+
+!IF "$(386)" != "1"
+!ERROR RDCUPFW.SYS is x86 only (xHCI98's record 32, section 11.3).
+!ENDIF

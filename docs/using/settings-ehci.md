@@ -1,0 +1,71 @@
+# Settings of the USB 2.0 controller driver for Windows 98 SE, ME, 2000 and XP
+
+The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+
+The maintainers approved the wording inventoried at the revision named in roadmap question 30. Every name on it but `RdcUsbHubMultiTt`, `RdcUsbLogVerbosity`, `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` is one decided earlier for the Windows NT 3.1 to 4.0 driver `rdcuusb.sys` (since retired; roadmap question 493), with the same meaning; `RdcUsbHubMultiTt`, and its default `0`, were decided by the maintainers for the hub logic this driver shares with the project's other drivers; `RdcUsbLogVerbosity` is the logging level every driver of this project reads on one scale (maintainers), in place of the `RdcUsbDebugLevel` this driver read before, which it no longer reads; `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` have the names and meanings decided for `rdcuxhci.sys`.
+
+Every registry setting the USB 2.0 (EHCI) controller driver, `rdcuehci.sys`, reads: where it is, its default, and what it does.
+
+## Where the values are
+
+Each value is a `DWORD`. Windows 95's setup has no `DWORD` type, so on Windows 95 under rdc-winwdm the INF writes each value as four bytes of binary, the lowest byte first (`01 00 00 00` for 1); the driver reads four bytes of binary as the `DWORD` they hold, on every system. The driver reads `RdcUsbLogVerbosity` from key 2 below first, then key 1, as the USB 3 controller driver reads it, so that a value set for every controller wins. It reads each other value from the first of these keys that holds it:
+
+| Order | Key |
+|---|---|
+| 1 | The controller's driver key (on Windows 98 SE and ME under `HKLM\System\CurrentControlSet\Services\Class\USB`, on Windows 2000 and XP under `HKLM\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}`), the key Device Manager's driver belongs to |
+| 2 | `HKLM\System\CurrentControlSet\Services\RdcUsb`, the key whose values apply to every controller, which the USB 3 controller driver also reads (`settings.md`) |
+
+A value that is missing, or not a `DWORD`, keeps its default. The driver reads the values each time a controller starts: disable and enable the controller in Device Manager, or restart Windows, after changing one. The values apply to every controller the driver serves; where two controllers' driver keys differ, the one started last stands for the values read after the start, while the values the controller's core takes at its start, and `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId`, are kept per controller from its own start.
+
+The installation (`rdcuehci.inf`) writes every driver setting below but `RdcUsbEhciSystemOwn` at the installation value shown in the controller's driver key, so each one is already there, ready to change. Because the driver key comes first, a value set in the `RdcUsb` key takes effect only once it is deleted from the driver key; `RdcUsbLogVerbosity` alone takes effect from the `RdcUsb` key at once. `RdcUsbEhciSystemOwn` is written by the installer, not by the installation, into the service key `HKLM\System\CurrentControlSet\Services\rdcuehci`, and the driver reads it from there.
+
+## The driver's settings
+
+| Value | What it does | Installation value |
+|---|---|---|
+| `RdcUsbLogVerbosity` | How much the driver logs: `0` off; `1` the log; `2` adds the most detailed lines, for a maintainer's report. A value above `2` is read as `2`. The USB Tree shows the log (its Driver log item) and sets the level (View > Logging level...) | `1` |
+| `RdcUsbVendorConfig` | `1` chooses a device's vendor-specific configuration where its first is a CDC network one (ECM or NCM) and it has another; `0` keeps the first configuration | `1` |
+| `RdcUsbDisableControllers` | Controller types left alone, added together: `1` UHCI, `2` OHCI, `4` EHCI, `8` xHCI. This driver drives EHCI controllers alone, so only `4` has an effect: with it, the driver leaves its controllers alone | `0` |
+| `RdcUsbUsb3Hubs` | `1` uses a USB 3 hub's SuperSpeed part; `0` its USB 2 part only. Behind a USB 2.0 controller a USB 3 hub works as a USB 2 hub either way | `1` |
+| `RdcUsbHubMultiTt` | How a high-speed (USB 2.0) hub that has a transaction translator for each of its ports is run: `0` with one translator for all its ports, so that full- and low-speed devices behind the hub share one; `1` with a translator for each port, so that full- and low-speed devices on different ports of the hub share none. A hub with one translator works the same either way. Any value but `1` is read as `0` | `0` |
+| `RdcUsbOhciOutPackets` | A test setting: the installation writes its default, and only tests set another value. On an OHCI controller, the most packets an OUT transfer is queued in at once; a longer transfer is sent in parts of that many. `0` sets no limit. On Windows 98 SE, ME, 2000 and XP this driver serves no OHCI controller, so the value has no effect there | `0` |
+| `RdcUsbForceBulkOnly` | Which transport a drive that offers both uses: `0` UAS wherever the drive offers it; `1` Bulk-Only (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0; Windows' own `usbstor.sys` where available). A UAS-only drive stays on UAS either way. Absent is `1`, which is what Windows' text-mode Setup sees. Read at the controller's start: disable and enable the controller, or restart Windows, after a change | The installation writes `0` on Windows 98 SE, ME, 2000 and XP, and on Windows 95 and NT 3.1 to 4.0, where a UAS drive is served by `rdcumsc.sys` |
+| `RdcUsbBulkOnlyOwnId` | A drive that offers both UAS and Bulk-Only and is used as Bulk-Only (with `RdcUsbForceBulkOnly` set) gets a Device Manager entry of its own for Bulk-Only, apart from its UAS entry, so Windows installs the Bulk-Only driver there (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0); `0` gives the drive one entry. Absent is `1`. Read at the controller's start: disable and enable the controller, or restart Windows, after a change | The installation writes `1` on Windows 98 SE, ME, 2000 and XP, and on Windows 95 and NT 3.1 to 4.0 |
+| `RdcUsbEhciSystemOwn` | A record the installer writes, not the installation, at each of its runs: `1` where its reading found the system's own EHCI driver (the system INF names `PCI\CC_0C0320` with the service `usbehci`); `0` otherwise. The driver reads it at each start and, at `1`, logs once that Windows' own EHCI driver is now installed. A value that is missing or not a `DWORD` reads as `0` | absent |
+
+The driver polls its controllers and uses no interrupt; it reads no `RdcUsbUseInterrupts`.
+
+## Not a setting: `RdcUsbDebugLevel`
+
+`RdcUsbDebugLevel` is the name under which the controller logic asks the driver how much to log. The driver answers it from `RdcUsbLogVerbosity`, above: it reads no value of that name, the installation writes none, and a value of that name set in any key has no effect.
+
+## Not a setting: `RdcUsbAmdSmbusRev`
+
+On an AMD SB600 or SB700 chipset's USB 2.0 controller (PCI 1002:4396) the driver sets a fix in the controller's configuration when the chipset's SMBus function (1002:4385) has one of the revisions known to need it. `RdcUsbAmdSmbusRev` is the name under which the driver hands the controller logic that SMBus revision, which the driver reads from the machine's PCI configuration once per Windows session. It is not a registry value: the driver reads no value of that name, the installation writes none, and a value of that name set in any key has no effect.
+
+## The log
+
+The driver writes its log to the kernel debugger.
+
+## What the driver leaves to Windows
+
+The companion USB 1.1 controllers (UHCI or OHCI) of each USB 2.0 controller keep Windows' own drivers. A full- or low-speed device, a keyboard or a mouse, plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there. A controller with no companions serves only high-speed devices: a full- or low-speed device on one of its ports is logged and not served.
+
+## The test build's value
+
+Only the `qemu` flavour (`RDCU_EHCI_FLAVOUR_QEMU`) reads
+`RdcUsbQemuTakeOverHold`. It is a `DWORD`, default `0`, read at each start
+from the controller's driver key first, then the machine-wide
+`HKLM\System\CurrentControlSet\Services\RdcUsb` key, as listed above.
+The same four-byte binary representation described above is also accepted.
+Rigs write this test value through the registry; the INFs write none of the
+QEMU test values. The release flavour contains no read of it.
+
+Any nonzero value keeps the VMM controller's take-over pending indefinitely,
+as if VMM initialisation had not completed. The value is kept per controller
+from its start. PnP START completes, but no controller core or root hub is
+created. NT ignores it. Stop, remove, surprise removal or a power change
+away from S0 or D0 cancels the pending take-over; shutdown can complete
+with the value still set. Set `RdcUsbLogVerbosity` to at least `1` for the
+hold and cancellation lines on the QEMU debug port. Clear the value and
+start the controller again to allow normal take-over.

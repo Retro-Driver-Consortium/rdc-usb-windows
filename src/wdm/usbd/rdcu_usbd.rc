@@ -1,0 +1,44 @@
+/*
+ * rdcu_usbd.rc - the file version resource of this project's usbd.sys. Its
+ * strings are approved by the maintainers (roadmap question 30;
+ * design record 0024, section 9).
+ *
+ * The shim's major version is zero, so Windows' own usbd.sys sorts above
+ * this shim (question 685). Setup identifies the shim by CompanyName,
+ * InternalName and OriginalFilename.
+ */
+
+#include <windows.h>
+#include "rdcu_version.h"
+
+#define RDCU_USBD_VER_CSV 0,RDCU_VERSION_MINOR,RDCU_VERSION_PATCH,RDCU_VERSION_BUILD
+#define RDCU_USBD_VER_STR "0." RDCU_VERSION_STRINGIZE(RDCU_VERSION_MINOR) "." RDCU_VERSION_STRINGIZE(RDCU_VERSION_PATCH) "." RDCU_VERSION_STRINGIZE(RDCU_VERSION_BUILD)
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     RDCU_USBD_VER_CSV
+PRODUCTVERSION  RDCU_USBD_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DRV
+FILESUBTYPE     VFT2_DRV_SYSTEM
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "USB Driver Interface Routines (RDC)\0"
+            VALUE "FileVersion",      RDCU_USBD_VER_STR "\0"
+            VALUE "InternalName",     "rdcuusbd\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium\0"
+            VALUE "OriginalFilename", "usbd.sys\0"
+            VALUE "ProductName",      "RDC USB driver interface routines\0"
+            VALUE "ProductVersion",   RDCU_USBD_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

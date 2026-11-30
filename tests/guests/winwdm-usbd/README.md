@@ -1,0 +1,171 @@
+# tests/guests/winwdm-usbd
+
+Readings of where rdc-winwdm finds `usbd.sys` for a hosted WDM driver, on Windows NT 3.1 to 4.0 (its driver host, `WDMHOST.SYS`) and Windows 95 (its VxD, `WINWDM.386`), with this project's `rdcuxhci.sys` started beside it on the same guest. What each reading shows is rdc-winwdm's design record 0024 (on its branch `wt/wwgap25`): on NT, `usbd.sys` from a module already known, else the file in `System32\Drivers`, then beside the importing image, the host's own table only where neither holds a file; on Windows 95, `usbd.sys` from `SYSTEM32\DRIVERS`, `SYSTEM`, then WINWDM's own folder; and a dependency not found logged with each of its names. This project's side is design record 0024 here, this project's `usbd.sys` (`src/wdm/usbd`, built as `rdcuusbd.sys`; roadmap task 25.3), and roadmap task 25.2, under which rdc-winwdm's record was written. Every run is an emulator reading and is recorded as one (`AGENTS.md`, "How work is done"). Nothing of rdc-winwdm is tracked here: its images are given to the rig as files, as are the guests' disks, the boot floppy and the builds.
+
+No driver of this repository imports `usbd.sys` (design record 0024, section 1: `rdcuxhci.sys`, `rdcuehci.sys` and `rdcucm.sys` do not). So the rig carries a test driver that does, `rdcuusbt.sys`, and `rdcuxhci.sys` is installed beside it to read the controller started on the same boot.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `rdcuusbt.c` | The test driver. A WDM function driver with nothing to drive, for QEMU's `pci-testdev` (`PCI\VEN_1B36&DEV_0005`): in `DriverEntry` it calls `USBD_ParseConfigurationDescriptorEx` on a configuration descriptor of its own and `USBD_CalculateUsbBandwidth` for an 8-byte full-speed interrupt endpoint, the second a routine the NT host's own table does not give (rdc-winwdm `src/host/hksusb.c`, `WhUsbdExports`), and writes each answer to I/O port 0xE9; its Plug and Play requests are passed down, `START_DEVICE` logged. Built with `RDCU_UT_ABSENT` it is `rdcuabst.sys`, which also imports `RdcuAbsent` of `absent.sys`, a module no system has |
+| `absent.def` | The exports of `absent.sys`, from which the build makes the import library `rdcuabst.sys` links with |
+| `build-rdcuusbt.cmd` | Builds both images with Visual C++ 6.0 and the Windows 2000 DDK (`wdm.h`, `usbdlib.h`, `ntoskrnl.lib`, `hal.lib`, `usbd.lib`) |
+| `run_wwusbd.py` | One reading on one guest (below); `check` evaluates a run folder again; `selftest` checks the rig on the host with no guest |
+| `oldinf.py` | The older systems' INF reading and the checks of what a guest showed (the section after the legs). It repeats in Python what rdc-winwdm's `HOSTCTL` makes of an INF on NT (`src/qa/hostctl.c`: `infIds`, `infModels`, `infInstall`, `infValue`, `infAddReg`, `infFunction`, `importId`), and parses the registry exports the two systems write |
+| `run_oldinf.py` | One reading of a package's INF on NT or Windows 95 (the section after the legs); `check` evaluates a run folder again; `selftest` runs the host test |
+| `test_oldinf.py` | The host test: the INF reading against the repository's own INFs, the checks over made-up readings, each altered copy to fail them, and the media. `python test_oldinf.py`, no guest |
+
+`run_wwusbd.py` takes `tests/guests/nt/ntvm.py` (the NT machines, QMP, keys) and `tests/guests/nt/floppy.py` (a FAT12 floppy) from the folder beside it, and starts QEMU itself, as its own child, with QMP on the port it is given (`--port`, else the environment's `GUESTQ_PORTBASE`).
+
+## The package
+
+`--pkg` names a folder holding `WDMHOST.SYS`, `HOSTCTL.EXE` and `WINWDM.386` (an rdc-winwdm build), `rdcuxhci.sys` and `rdcuxhci.inf` (this project's qemu flavour, `out\wdm\x86\qemu`), `rdcuusbd.sys` (`out\usbd\x86`) and `rdcuusbt.sys` and `rdcuabst.sys` (`build-rdcuusbt.cmd`). `result.json` records the SHA-256 of each.
+
+## The legs
+
+**NT** (`run_wwusbd.py nt --system nt40|nt351|nt35|nt31 --leg file|none|absent`). The machine is `ntvm.py`'s for the system, with `qemu-xhci` at 00:05.0 and `pci-testdev` at 00:07.0, the debug console on port 0xE9 written to `debugcon.log`. A copy-on-write overlay is made over the installed disk (`--base`, only read). The floppy holds the host, `HOSTCTL.EXE`, the drivers and `RUN.CMD`. The rig logs on as Administrator, opens a command prompt and types `A:\RUN`, the steps of rdc-winwdm's own readings of the host (its `docs/testing/wdmhost-bus-drivers.md`): `HOSTCTL install rdcuxhci` with its INF, `HOSTCTL install` of the test driver for `PCI\VEN_1B36&DEV_0005`, `usbd.sys` copied into `System32\Drivers` (legs `file` and `absent`: `rdcuusbd.sys` under that name), `HOSTCTL start`, 20 seconds, `HOSTCTL tree` and `HOSTCTL log` to the floppy. When `DONE.TXT` is on the floppy the guest is shut down from the logon box. The checks, on the debug console:
+
+- every leg: `host: node N rdcuxhci start device -> 0`; `host: loading` of the test driver;
+- `file`: `host: mapped usbd.sys at`, no name of `usbd.sys` unresolved, no table answer, both routines answered (the bandwidth 0xC4, as `rdcuusbd.sys` computes it), `host: node N rdcuusbt start device -> 0`;
+- `none`: `host: rdcuusbt.sys: no usbd.sys file; the host's own routines answer`, then `unresolved usbd.sys!USBD_CalculateUsbBandwidth`; no `usbd.sys` mapped; the test driver's code not run and its device not started;
+- `absent`: `host: rdcuabst.sys: dependency absent.sys not found`, then `host: rdcuabst.sys: unresolved absent.sys!RdcuAbsent`; `usbd.sys` mapped from its file; the driver's code not run.
+
+**Windows 95** (`run_wwusbd.py w95 --leg drivers|none|system --boot <floppy>`). Two starts on one overlay of the installed disk, both under `-icount shift=2` (`-machine pc,usb=off -cpu pentium -m 64`), as rdc-winwdm's readings of Windows 95 run. The set-up start boots an MS-DOS 7.1 boot floppy (`--boot`, only read; the copy has this rig's `AUTOEXEC.BAT` and `CONFIG.SYS` and no `JO.SYS`) with a second floppy as `B:`: `WINWDM.386` to `C:\WINDOWS\WINWDM` and registered as rdc-winwdm's installer registers it (`StaticVxD` of `HKLM\System\CurrentControlSet\Services\VxD\WDMKIT`; its `src/installer/desktop.nsi`), `rdcuxhci.sys` and `rdcuusbt.sys` to `C:\WINDOWS\SYSTEM32\DRIVERS`, on leg `drivers` `rdcuusbd.sys` there as `USBD.SYS`, and a registry file imported by the real-mode `REGEDIT` that gives the `qemu-xhci` devnode `rdcuxhci.sys` and the `pci-testdev` devnode `rdcuusbt.sys` (`DevLoader` `*WDMKIT`, `NTMPDriver`). Which of the three folders then hold a `USBD.SYS` is said on COM1. The second start runs Windows with `qemu-xhci` at 00:05.0 and `pci-testdev` at 00:07.0 until both devnodes' outcome is in the debug console (`START_DEVICE` or `not started`) and 30 seconds more, at most `--seconds` (900). The checks:
+
+- every leg: `WINWDM: stage 2 started`; `Init_Complete`; the controller's `START_DEVICE 00000000`;
+- `drivers`: `WINWDM loader: library usbd.sys read from C:\WINDOWS\SYSTEM32\DRIVERS\usbd.sys`; both routines answered (0xC4); the test device's `START_DEVICE 00000000`;
+- `none`: `library usbd.sys not found in any of its folders: refused`; `missing import usbd.sys!...`; the test device not started;
+- `system` (a guest with the OSR 2.1 USB supplement, whose `USBD.SYS` is in `SYSTEM`): `library usbd.sys read from C:\WINDOWS\SYSTEM\usbd.sys`, and an outcome: the test device started with both routines answered (any bandwidth), or, after that line, `usbd.sys` refused with its reason and the test device not started.
+
+Names are matched without regard to case: the import names the module as the Windows 2000 DDK's `usbd.lib` does, `USBD.SYS`.
+
+## The older systems' INFs
+
+Readings of design record 0053, section 11 (roadmap tasks 21.1, 25.3 and 19.2; design record 0052, section 9.2; design record 0057, step 3): the package's INF for Windows 95 and NT 3.1 to 4.0 (the folder `out\pkg\<flavour>\winwdm\`; `rdcuxhcw.inf` and `rdcuxhci.sys`, or `rdcuehcw.inf` and `rdcuehci.sys`) installed on NT by rdc-winwdm's `HOSTCTL /inf` and on Windows 95 by its Add New Hardware wizard, the controllers started under rdc-winwdm, and every reading held to what the INF says (`oldinf.py`). Before this rig no script drove `HOSTCTL /inf` or the Windows 95 wizard and judged what came back.
+
+`--pkg` is the folder of the Windows 95 and NT INFs and the images they install, together with `WDMHOST.SYS`, `HOSTCTL.EXE` and `WINWDM.386` (an rdc-winwdm build). For Windows 95 it also holds every source file its Windows 95 install sections copy, including `rdcupg.dll` for the xHCI and EHCI INFs. It is read only: the INF's text is parsed for the reading, nothing is written to it. `result.json` records SHA-256 hashes for the selected INF, its image, the host files and, on Windows 95, the INF's Windows 95 copy sources.
+
+**NT** (`run_oldinf.py nt --system nt40|nt351|nt31 --leg xhci|ich9|ohci|uhci --inf NAME`). The machine is `tests/guests/nt/ntvm.py`'s for the system with the leg's controllers and devices (QEMU's `qemu-xhci` with a keyboard on its port 1 and a Bulk-Only stick on its port 2; the ICH9 set, `ich9-usb-ehci1` with its three UHCI companions, a high-speed Bulk-Only stick and a full-speed keyboard on the EHCI bus's ports 1 and 2; `pci-ohci` with a keyboard; `piix3-usb-uhci` with a keyboard), the debug console on port 0xE9 written to `debugcon.log`. A copy-on-write overlay is made over the installed disk (`--base`, only read). The floppy holds the host, `HOSTCTL.EXE`, the INF, its image and `RUN.CMD`: `HOSTCTL install <service> <image> /inf <INF>`; on NT 4.0 `REGEDIT /E` of the host's key of each distinct controller class id the leg uses (and, on the `ohci` leg, a registry file that sets `RdcUsbOhciOutPackets` to 32, then a second export); `HOSTCTL start`, 20 seconds, `HOSTCTL tree` and `HOSTCTL log` to the floppy; then `HOSTCTL restart 0` and `HOSTCTL eject 0`, a stop and a remove of the first controller the host matched, and a second tree; `DONE.TXT`. The guest is shut down from the logon box as `NtRun` does. The checks, over the floppy's texts and the debug console:
+
+- the INF names a service and an image; the service is the leg's (`rdcuxhci`, `rdcuehci`) and the image is the one it installs;
+- the INF's models list every id the leg needs, taken from the rig's own table of controllers (`required_ids` in `oldinf.py`) and not from the INF: each controller's class id (`PCI\CC_0C0330`, `PCI\CC_0C0320`, `PCI\CC_0C0300`, `PCI\CC_0C0310`) and each root hub id, and the install section of each names the leg's service in an `AddService` line with flag 0x2 (`model_checks`); an INF that lost a controller's or a root hub's models line fails here, though the counts below come from the INF;
+- `HOSTCTL` printed one `INF settings:` line whose counts the INF's models and `AddReg` lines give, with Function 1 for every id (its `.NT.Services` `AddService` has flag 0x2), and `installed <service>: \SystemRoot\System32\drivers\<image>`;
+- the `hardware ID` lines are the raw scan's ids (comments included) then the models' among them (`hostctl_id_list`), and no id is listed that no models line has;
+- NT 4.0: the host's key `Services\WDMHOST\Drivers\<service>\AddReg\<id#>\Driver` of each distinct controller class id the leg uses holds exactly the `.NT` install section's values (for `rdcuxhci`, `RdcUsbLogVerbosity` 1 and `RdcUsbResumeKeepBot` 1; for `rdcuehci`, `RdcUsbOhciOutPackets` 0, and 32 after the registry file on the `ohci` leg; these named values are held whether or not the INF has them); NT 3.51 and NT 3.1 have no `REGEDIT /E` and the check is NOT READ with that reason;
+- the stop and the remove: the host's log says `host: node 0 stop -> 0` and `host: node 0 remove -> 0`, each once, with the remove after the stop;
+- the tree: each of the leg's controllers started under the INF's service, its root hub (`USB\RDCUXHCI_ROOT_HUB`, `USB\RDCUEHCI_ROOT_HUB`, `USB\RDCUUHCI_ROOT_HUB` or `USB\RDCUOHCI_ROOT_HUB`) started by the same image, and each of the leg's devices behind it given a node of its own (on the `xhci` leg the keyboard and the stick: two nodes);
+- the debug console: the service's `DriverEntry -> 0`, a `matches PCI` line for each controller, and no node's `AddDevice` or `start device` other than 0.
+
+**Windows 95** (`run_oldinf.py w95 --system osr2|rtm --leg xhci|ich9|uhci|ohci --inf NAME --boot <MS-DOS 7.1 boot floppy> --keys SECONDS:KEY,...`). Under `-icount shift=2` as rdc-winwdm's Windows 95 readings run. The set-up start (the boot floppy's MS-DOS 7.1) copies `WINWDM.386` to `C:\WINDOWS\WINWDM`, and `SETUP.REG` and a `C:\AUTOEXEC.BAT` to `C:`: the release's real-mode `REGEDIT` refuses the floppy's MS-DOS ("Incorrect MS-DOS version"), so the import is made by the disk's own DOS at the first start from the disk, before Windows loads, as `tests/guests/installer/inst_w95.py` makes it. That `AUTOEXEC.BAT` imports `SETUP.REG` (`StaticVxD` of `Services\VxD\WDMKIT` as the installer registers it, and the Run value `RdcuCollect` for `A:\COLLECT.BAT`) and sends the read-back of WDMKIT's key on COM1; a reading whose COM1 text has no such read-back (or has the version refusal) ends as not finished, and the Windows 95 checks hold it (`import_evidence`). Every machine has the standard VGA with the id `rdvga` and each USB keyboard is bound to it (`display=rdvga`), so the harness's keys reach the PS/2 keyboard and not a USB keyboard that has no driver before the install. The next start boots into the Add New Hardware wizard, which `--keys` drives: the INF on the floppy (`A:` is the INF's disk: the INF, the source files its Windows 95 install sections copy, and `COLLECT.BAT`), the device installed, and Windows restarted; that start ends once every key is sent and the debug console shows `START_DEVICE` for every controller of the leg and for each of its root hub ids (a controller found before the wizard copied its image says `not started (no image)` and does not end it; a root hub starts while its own wizard is still on the screen, and a start ended then leaves that root hub's devnode with no class key, so the keys run to their end). On OSR2 the wizard is the Update Device Driver Wizard, once per controller; it finds the INF on `A:`, and its copy then asks for the source (it offers `C:\WIN95`): the keys that drive it are `a:\` typed and Enter, every 40 seconds from 200 seconds into the start. `COLLECT.BAT` runs at every logon; once the image is in `SYSTEM32\DRIVERS` it exports (with `REGEDIT /E`, each branch named, none that holds a product key) `Services\Class\USB`, `Enum\USB` and `Enum\PCI`, writes the listing of `SYSTEM32\DRIVERS` and `DONE.TXT`, and the rig reads them back from the floppy. One more start always runs it again after the wizard start (every file the collector writes is taken off the floppy first, `DONE.TXT` included, so a recollection whose later export fails is read as not read, not as the wizard start's export), so that the exports come from a start in which every wizard, the root hubs' included, has ended; that start answers the real-mode ScanDisk offer the wizard start's end leaves (QEMU quit, not a shutdown) with Enter. The checks:
+
+- the INF's service is the leg's, and its models list every id the leg needs, each installed with that service as its function (`model_checks`, as on NT);
+- the INF copies the image as Windows 95 runs it (`w95_copy_checks`): each controller class id's undecorated install section has a `CopyFiles` section with a line whose destination file is the image, whose `[DestinationDirs]` line (else `DefaultDestDir`) is 10 with `System32\Drivers`, and whose source file (its second field, else the destination's name) is the image as the INF disk holds it: in `[SourceDisksFiles]`, on a disk `[SourceDisksNames]` lists, with no subfolder on either;
+- `WINWDM.386` loaded (`WINWDM: stage 2 started`) and each of the leg's controllers started (`START_DEVICE 00000000`);
+- the INF's image was read from `C:\WINDOWS\SYSTEM32\DRIVERS` (`WINWDM loader: library <image> read from ...`) and is in the folder's listing;
+- the USB class key `Services\Class\USB` is there, and on Windows 95's first release (RTM), whose system has none, it is the INF's `%ClassName%` (`[ClassInstall]`);
+- each controller's devnode (`Enum\PCI\<id>\<instance>`) names a software key in the class whose `DevLoader` is `*WDMKIT` and whose `NTMPDriver` is the image, and each one also holds the INF's undecorated `AddReg` values of its class id (the ones Windows 95 reads); for `rdcuxhci`, `RdcUsbLogVerbosity` 1 is held whether or not the INF has it;
+- each controller's root hub is a devnode (`Enum\USB\<root hub id>\<instance>`) with the same `*WDMKIT` software key and image: the children's sections copy nothing, so no media is asked for.
+
+These readings end where rdc-winwdm's host or VxD takes them over: nothing here reads the driver's own behaviour, only what the INF, `HOSTCTL` and the wizard made of the driver.
+
+## The Tree on the older systems
+
+`run_oldtree.py` adds design record 0065's Tree legs to the INF rig. It
+uses `run_oldinf.py` by import, installs `rdcuehcw.inf` and `rdcuehci.sys`
+with the same host or wizard, and leaves the controllers running for the
+Tree. `--leg ich9` is EHCI with its three UHCI companions; `--leg ohci`
+is OHCI. Both carry a QEMU Bulk-Only stick on that controller. The OHCI
+stick is on port 2, beside the keyboard on port 1.
+
+`--pkg` holds the older-system INF, its driver, `WDMHOST.SYS`,
+`HOSTCTL.EXE`, `WINWDM.386` and `RDCUTR32.EXE`. For Windows 95 it also
+holds the INF's Windows 95 copy sources, including `rdcupg.dll`.
+`--tree FILE` takes the Tree from another file. `--runner FILE` is `RDCUTRUN.EXE`, built from this
+folder's `oldtree.c`; it has no C runtime imports. Nothing is written to
+the package. The existing 1.44 MB floppy must hold the payload; a payload
+that does not fit ends as not finished. The guest copies the Tree to the
+disposable system overlay and deletes its floppy copy before writing the
+reports, leaving more room for the answers.
+
+```
+tests\guests\winwdm-usbd\build-oldtree.cmd <MSVC 6.0 folder> <output folder>
+python tests\guests\winwdm-usbd\run_oldtree.py selftest
+python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt40 --leg ich9 --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt351 --leg ohci --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt35-report --leg ich9 --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt31-report --leg ohci --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+python tests\guests\winwdm-usbd\run_oldtree.py w95 --system osr2 --leg ich9 --base <disk> --boot <boot floppy> --keys <seconds:key,...> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+```
+
+The NT 4.0, NT 3.51 and OSR2 legs run `/report A:\REPORT.TXT`,
+`/devices` and `/set /show`, saving their text and exit codes. On OSR2,
+the runner selects only the stick's entry, identified by QEMU's
+`VID_46F4&PID_0001`, and only if that entry says it can be stopped now;
+it then runs `/eject "id=<that entry's id>"` and `/devices` again. Otherwise
+the list's removal reason is retained. The host independently parses the
+list with `cmdline/cl_check.py` and checks the selected id. It retains the
+eject confirmation screen after 40 seconds and sends Enter (the USB
+confirmation's default is OK). NT installs
+no disk class driver here, so the expected stick reason is "no disk on
+it". `/setlevel` is never run. The report must identify each controller
+as `rdcuehci` with its root hub. NT's "Driver key: not read on this
+version of Windows." is expected (record 0065, section 4); a controller
+whose service is "driver not read" fails that controller's check.
+
+The plain window is started on NT 4.0, NT 3.51 and OSR2, and a second
+start on NT 3.51 uses `/tray`. The host keeps a screen at least 40 seconds
+after observing each window's phase, then sends Alt+F4. If the taskbar
+icon keeps the process alive after the visible window closes, the runner
+closes the process's hidden windows. On NT 3.5 and NT 3.1 the report leg
+attempts `/report` and a plain start; it captures the refusal's text from
+the process's windows, keeps the screen for 40 seconds, and answers with
+Enter. `nt35` and `nt31` are aliases of those report legs. The user guide's
+NT 3.1 start limitation remains applicable: a load failure is evidence of
+that failure, never a successful report or refusal reading.
+
+On Windows 95 the wizard's collector exports only the original INF
+evidence. After that start ends, recollection clears every earlier Tree
+answer and adds `TREEGO.TXT`; only that later start runs the Tree. The
+ScanDisk Enter keys stop once a Tree phase is seen, so they cannot dismiss
+its window. The medium is edited on the host only while QEMU is stopped.
+
+`result.json` contains the package and runner hashes, each verdict, and
+the exit: 0 no check failed, 1 a check failed, 2 not finished, 3 guest
+stopped. `floppy/` retains the reports, command text, exit codes, captured
+window text and selected eject id. Screens are `tree-<phase>-start.png`
+and `tree-gui<N>-40s.png`. Missing evidence is NOT READ. The window's
+contents require a visual reading of those screens, and remain NOT READ
+in the automatic verdict. These legs do not close the other readings of
+record 0065 section 8: identical devices, the driver's log, icon removal
+and a driver refusing removal. Roadmap task 19.3-R remains a reading task.
+
+Only `run_oldinf.py` needs extension hooks: media creation, extra QEMU
+devices, recollection, and a poll during the collection start (whose
+answer suppresses the ScanDisk keys while the Tree runs). Without these
+optional attributes its original paths are unchanged. `run_wwusbd.py`
+and the other engines need no changes.
+
+The host-only self-test uses synthetic readings and media, with each
+controller omitted, wrong services and root hubs, wrong exits, broken
+device lists, different eject ids, missing refusal text, stale collection
+answers and the window timer held against their expected verdicts. It
+starts no guest and does not claim a guest reading.
+
+## Running it
+
+```
+tests\guests\winwdm-usbd\build-rdcuusbt.cmd <MSVC 6.0 folder> <Windows 2000 DDK folder> <output folder>
+python tests\guests\winwdm-usbd\run_wwusbd.py selftest --pkg <package> --boot <boot floppy> --work <folder>
+python tests\guests\winwdm-usbd\run_wwusbd.py nt --system nt40 --leg file --base <disk> --pkg <package> --run <folder> --qemu <qemu-system-i386>
+python tests\guests\winwdm-usbd\run_wwusbd.py w95 --leg drivers --base <disk> --boot <boot floppy> --pkg <package> --run <folder> --qemu <qemu-system-i386>
+python tests\guests\winwdm-usbd\run_oldinf.py nt --system nt40 --leg xhci --inf rdcuxhcw.inf --base <disk> --pkg <package> --run <folder> --qemu <qemu-system-i386>
+python tests\guests\winwdm-usbd\run_oldinf.py w95 --system osr2 --leg xhci --inf rdcuxhcw.inf --keys <seconds:key,...> --base <disk> --boot <boot floppy> --pkg <package> --run <folder> --qemu <qemu-system-i386>
+python tests\guests\winwdm-usbd\run_oldinf.py selftest --pkg <package>
+```
+
+A run writes into `--run` (which must be empty): `host.log`, `cmdline-*.txt`, `pids.txt`, `qemu-*.log`, the debug console and serial logs, the screens, on NT the `.TXT` files `RUN.CMD` wrote to the floppy (`floppy\`), and `result.json` with each check, the lines of the debug console the checks read, the package's hashes and the exit code: 0 every check passed, 1 a check failed, 2 the run did not finish, 3 the guest stopped. The overlay is deleted at the end. Nothing of it is tracked. `run_oldinf.py` writes the same, and in `floppy\` the texts its checks read: on NT what `RUN.CMD` wrote, on Windows 95 what the collector left (`CLS.REG`, `ENUMPCI.REG`, `ENUMUSB.REG`, `DRIVERS.TXT`, `DONE.TXT`, `COLLECT.BAT`); its `result.json` says which checks were NOT READ and why.
+
+`selftest` starts no guest: it reads the test drivers' import tables and holds each to its whole list (eleven kernel names, `WRITE_PORT_UCHAR` of the HAL and the two routines of `usbd.sys`; `rdcuabst.sys` also `absent.sys!RdcuAbsent`; `UT_KERNEL` in the script), and checks that neither `rdcuxhci.sys` nor `rdcuusbd.sys` imports `usbd.sys`, makes each leg's floppies and reads them back, checks each NT system's QEMU arguments, and runs the checks over logs made up for each leg's expected outcome, each line taken away in turn and a contrary line added, each of which must fail.
+
+`run_oldinf.py selftest` starts no guest either: it checks that the package holds each INF, its image, the host files and every Windows 95 copy source (and that a copy missing the INF, the image or any host file is refused), runs each leg's NT and Windows 95 checks over the package's own INF against a made-up good reading (so the INF's service, its required models lines and their `AddService` flags are held: a package INF without a root hub's models line fails; the made-up Windows 95 reading's software keys hold only what the INF's undecorated install sections write, `DevLoader` and `NTMPDriver` included, so an INF that does not register the loader for a controller or a root hub fails too, as does one that does not copy the image to `SYSTEM32\DRIVERS`; the other values are each INF's own, which `scripts/check-wwinf.ps1` holds to the Windows 98 INF beside it in the tree), makes each leg's NT floppies and, with `--boot`, its Windows 95 INF disk from the package's files and reads them back, and runs `test_oldinf.py`, whose cases take away, rename or re-point each required id's models line in turn, take away each loader line and the root hub's `AddReg` reference, take away or re-point what copies the image, and take away each named value.

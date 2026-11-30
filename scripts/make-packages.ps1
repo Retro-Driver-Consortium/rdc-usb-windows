@@ -1,0 +1,2620 @@
+# make-packages.ps1 - the packages, one folder per Windows family (roadmap
+# task 8.1; design record 0012, section 3), made from src\wdm's build:
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-packages.ps1
+#       [-Root <tree>] [-Flavour release,qemu] [-NoFloppy] [-CdI386 <folder>] [-Release] [-ReleaseScope full|98-up]
+#
+# -Release requires RDCU_DRIVERVER_DATE (MM/dd/yyyy). The package's
+# INFs carry the cut date, and each ZIP entry uses it at midnight.
+#
+# For each flavour, out\pkg\<flavour>\ gets, from out\wdm\<arch>\<flavour>\,
+# out\ehci\x86\<flavour>\ (scripts\build-ehci.ps1) and src\wdm:
+#
+#   98-me\    rdcuxhci.inf, rdcuxhci.sys, rdcuehci.inf, rdcuehci.sys (x86):
+#             Windows 98 SE and ME
+#   nt-x86\   rdcuxhci.inf, rdcuxhci.sys, rdcuhlpr.sys, rdcuehci.inf,
+#             rdcuehci.sys (x86):
+#             32-bit Windows 2000 to 10; the EHCI driver is for the systems
+#             of design record 0015, section 2.1, and its INF matches
+#             nothing on 32-bit Vista and later (section 6.2)
+#   nt-x64\   rdcuxhci.inf, rdcuxhci.sys (amd64): XP x64, Server 2003 x64 and
+#             64-bit Vista to 10
+#   winwdm\   Windows 95 and NT 3.1 to 4.0 under rdc-winwdm (design record
+#             0053, section 11; roadmap questions 1258 to 1263): the older
+#             systems' INFs, rdcuxhcw.inf (src\wdm), rdcuehcw.inf
+#             (src\wdm\ehci) and, with the connection manager's source in
+#             the tree, rdcucmw.inf (src\wdm\cm), each with the DriverVer
+#             date of this flavour's out\wdm\x86\<flavour>\rdcuxhci.inf
+#             written in, beside the x86 images they install, the same
+#             bytes as 98-me\'s and 98-me\cm\'s (rdcuxhci.sys, rdcuehci.sys,
+#             rdcucm.sys); rdcuusbd.sys (out\usbd\x86\, scripts\build-usbd.ps1),
+#             which the installer copies as usbd.sys where the system has
+#             none (design record 0024; design record 0057, sections 6 and
+#             7); and rdc-usb-function-drivers' HID minidriver, rdcuhdu.inf and
+#             its image from out\class\hidmini, together with its HID class
+#             stand-in hidclass.sys from out\class\hidclass, which no INF
+#             copies and the installer places (scripts\build-class.ps1): the
+#             minidriver imports HidRegisterMinidriver from the stand-in, so
+#             it is carried only when the class build has made them both, the
+#             stand-in alone being a complete class driver. One flat folder:
+#             HOSTCTL and
+#             Windows 95's setup read the same INF, and no system newer than
+#             these reads any of them, so none goes in another family's
+#             folder. Each image of this repository there must have its
+#             import list named in scripts\imports\systems-winwdm.list, which
+#             holds the list to what rdc-winwdm answers; no helper
+#             (rdcuhlpr.sys) or catalog. The installer's table
+#             of package files, instPkgFiles, names this repository's files
+#             there by its fourth path, the ones NT 3.1 to 4.0's install
+#             copies (design record 0057, section 6; question 1263), and the
+#             folder is held to it: each such file a row, each row there
+#             where its part is carried; rdc-usb-function-drivers' files are
+#             not rows.
+#
+#   SETUP.EXE and INSTALL.BAT at the root start the installer in
+#   tools\rdcuinst\: RDCUINST.EXE, RDCUWIZ.EXE, RDCUSCR.EXE and RDCUFIN.EXE
+#             (x86), RDCUIN64.EXE, RDCUWZ64.EXE, RDCUSC64.EXE and RDCUFN64.EXE
+#             (amd64), and RDCUDI.EXE (the 98 SE and ME device install helper).
+#             The source is out\installer for full or out\installer-98-up for
+#             98-up, under x86, amd64 and win16 respectively. SETUP.EXE comes
+#             from the x86 output. INSTALL.BAT and tools\rdcuinst\README.TXT
+#             are rendered from src\installer. 98-up requires the complete
+#             set. Full carries the set when the installer was built. A
+#             partial set is a fault. The script installer and
+#             upgrade's finishing programs keep their places (design record
+#             0002, section 9.3; design record 0056, section 2.5).
+#
+# The connection manager's parts (design record 0017, section 7.2 and step
+# 10), each carried when its source is in the tree:
+#
+#   <family>\cm\  rdcucm.inf and rdcucm.sys in each family folder, from
+#             out\wdm\<arch>\<flavour>\cm\ (scripts\build-wdm.ps1); in the
+#             two NT folders the filter INF rdcucmf.inf as rdcucmf.inx, so
+#             that a search of the folder never offers it for a bridge; in
+#             nt-x86\cm\ also rdcuhlpr.sys, the same bytes as nt-x86\'s,
+#             since the x86 rdcucm.inf installs it from its own folder, as
+#             xHCI98's nt-x86\cm\ carries its helper (roadmap question 1181);
+#             RDCUPFW.VXD in 98-me\cm\ (out\vxd\x86\, its test build
+#             out\vxd\x86\qemu\; scripts\build-pfw.ps1) and RDCUPFW.SYS in
+#             nt-x86\cm\ (out\wdm\x86\<flavour>\pfw\; scripts\build-pfwsys.ps1).
+#             The 64-bit catalogs rdcucm.cat and rdcucmf.cat are made in
+#             nt-x64\cm\ by scripts\sign-test.ps1, as rdcuxhci.cat is.
+#   <family>\cm\tbnet\  Thunderbolt networking (design record 0032, section
+#             7.2), when src\wdm\net\ndis5\sources is in the tree: from
+#             out\wdm\<arch>\<flavour>\net\ (scripts\build-wdm.ps1), the INF
+#             of the family's architecture as rdcunet.inf and rdcunet.sys in
+#             each family folder, and rdcunet6.sys, the NDIS 6.20 image, in
+#             nt-x86\ and nt-x64\ alone: 98 SE and ME read only the INF's
+#             undecorated section, which names rdcunet.sys, so 98-me\ holds
+#             no rdcunet6.sys, as xHCI98's 98-me\cm\tbnet\ holds no
+#             xhcinet6.sys. The 64-bit catalog rdcunet.cat is made in
+#             nt-x64\cm\tbnet\ by scripts\sign-test.ps1.
+#   USBDRV\audio\<family>\  the pinned function drivers' released Have Disk set:
+#             rdcuaud.inf and rdcuaud.sys, with rdcuaud.cat on nt-x64.
+#             Copy its signed release bytes unchanged.
+#   USBDRV\video\98-me\, USBDRV\video\nt-x86\  rdcuvdu.inf and rdcuvdu.sys, the webcam
+#             driver of rdc-usb-function-drivers' design record 0044 (this
+#             repository's design record 0062, section 9.1), from
+#             out\class\video (scripts\build-class.ps1), both or neither,
+#             where the class pin holds that repository's build-video.ps1.
+#             The installer stages the driver only where the system has no
+#             usbvideo.inf. When built, rdcucam.exe is carried beside the
+#             pair as a standalone program that the installer does not install.
+#   tools\rdcutree\  RDCUTR32.EXE, RDCUTR64.EXE and README.TXT, when the
+#             Tree source is present (design record 0002). Setup finds the
+#             image for its architecture here, outside instPkgFiles.
+#   tools\rdcumark\  RDCUMARK.EXE and RDCUMK64.EXE, the safe-removal mark
+#             service (out\wdm\mark\<arch>\; scripts\build-mark.ps1), both or
+#             neither, with src\wdm\mark\README.TXT, the same in each flavour.
+#
+# Each cm\ folder is held to its INFs as the family folder is, and to the
+# installer's table of package files, instPkgFiles in
+# src\installer\rdcu_inst_core.c, read from the source (design record 0017,
+# section 7.3): every file of a cm\ folder is a row of the table for that
+# family, but nt-x86\cm\rdcuhlpr.sys, which the installer's local copy keeps
+# once, from nt-x86\ (question 1181); every row of the family under cm\ is in
+# the folder, but the catalogs, which must be the ones the INFs of the folder
+# (cm\ or cm\tbnet\) name, and the rows of a part not in the tree.
+#
+#   tools\rdcuqual\  RDCUQUAL.EXE, rdc-usb-core's DOS check of a machine's
+#             controller (roadmap task 13.6), from that checkout's own build
+#             (its scripts\build-rdcuqual.ps1, out\rdcuqual-build\rdcuqual\
+#             rdcuqual.exe), with its field guide, rdcuqual\hardware-testing.md,
+#             as RDCUQUAL.TXT, from the commit src\wdm\core.commit names
+#             (-CoreDir, else RDCU_CORE_ROOT, else ..\rdc-usb-core; rdcuqual\,
+#             the four files of src\ its build copies and that build script
+#             held to the commit, unchanged in the working tree). Only once
+#             the core carries the field guide: rdc-usb-core's question 54
+#             carries it, rewritten, before a download carries RDCUQUAL; until
+#             then the folder is left out and said so (question 1183).
+#
+# Base downloads include the separate BOOT tree (record 0002, section 9.8).
+# -BootInputs names README.TXT, CONVERT launcher and workers, W9X SETUP.EXE
+# and RDCUMSBV.VXD, OWN.JSON, and the pinned WDMHOST.SYS and release notice.
+# Packaging takes RDCUMSBV.INF from src/vxd/msbv and builds the tree afresh
+# for each base download. -NoFloppy makes developer partial downloads
+# with a distinct zip name. -CdI386 makes local X86 media under out\local.
+#
+# A family holds what its systems install and nothing for another, as
+# xHCI98's 98-me\, nt-x86\ and nt-x64\ do: 98 SE and ME read no helper and
+# no text-mode Setup file; the helper is x86 alone. The 64-bit folder is
+# unsigned here: its INF names rdcuxhci.cat, which scripts\sign-test.ps1
+# makes and signs in place (task 8.6), so a package from this script alone
+# installs on XP x64 and Server 2003 x64 but loads on 64-bit Vista and later
+# only once signed. The images are the build's own bytes, compared after the
+# copy.
+#
+# The class drivers (roadmap tasks 8.8 and 8.9; design record 0012,
+# sections 11.2 to 11.4): each family folder also gets, beside
+# rdcuxhci.inf, the files of rdc-usb-function-drivers for its systems, from
+# that repository's checkout at the commit src\wdm\class.commit names
+# (-ClassDir, else the environment variable RDCU_FUNCTION_DIR, else
+# ..\rdc-usb-function-drivers beside this repository). The table $classFiles
+# below is the one place that names a path of that repository: each file's
+# source there, its name in the package, the family folders it goes to and
+# its set of that repository's record 0011 (basic, class or manufacturer;
+# roadmap question 176). Every set is carried; which the installer copies
+# to the system by default is the installer's (task 11.30; question 184). It
+# holds today the seven INF-only packages of its src\class\inf, all of the class
+# set, and the manufacturer set's rdcucdcm.inf of its src\manufacturer\inf;
+# its WDM class binaries are added, each with its INF, by the commit
+# that pins the front end that makes it. The test set (section 11.10) is a
+# table of its own, $testFiles: USBDRV\test\<driver>\<family>\ in the package,
+# from scripts\build-class.ps1's output. The checkout's head must be that
+# commit, or a later one whose files the table names are that commit's;
+# changes in its working tree to those files are warned about and packaged
+# as they are. The checkout is only read.
+#
+# Every file name is held to 8.3 (a package may be a floppy or a CD).
+# USBDRV\rdc-usb-function-drivers.cer is exempt and keeps its pinned name.
+# No name is in a folder twice, whichever repository each file comes from.
+# Every file each folder's INFs name under [SourceDisksFiles] (and the
+# section decorated for the folder's architecture) and every file its
+# txtsetup.oem names on its disk d1 must be in that folder, each class INF
+# keeps the licence and copyright lines that rdc-usb-function-drivers'
+# docs/legal-provenance.md records it as keeping, and a file a family does
+# not hold is never left in it: each flavour's folder is made anew, and each
+# folder is held to the signature's folder rule (design record 0049): an INF
+# or INX of 98-me\ or nt-x86\ (or a folder below them) that names a catalog
+# for x86 stops the packaging, naming the file (question 44), as does one of
+# nt-x64\ (or a folder below) that names a .sys in [SourceDisksFiles] or
+# [SourceDisksFiles.amd64] and names no catalog for amd64; an INF that
+# copies no .sys may name none (question 182). winwdm\ is not held: NT 3.1
+# to 4.0 and 95 under rdc-winwdm read no catalog. The build's output is
+# only read.
+#
+# The downloads (roadmap task 13.5; questions 1419 to 1421). Beside
+# out\pkg\<flavour>\ this script makes the release downloads under out\dl\,
+# each a tree of its own, made anew:
+#
+#   base\<flavour>\     out\pkg\<flavour>\ as it is: the family folders with
+#             their drivers and the class files of rdc-usb-function-drivers
+#             that task 8.9's table puts in them, winwdm\, tools\ and the
+#             independent BOOT tree. xHCI98's first download is the drivers and tools;
+#             the maintainers decided the class drivers are always carried
+#             with them (roadmap, "The class drivers always installed with
+#             the USB drivers"). They stay in base; no separate
+#             drivers-only zip is made (section 11.14).
+#   external\<flavour>\ EXTDRV\ alone, the files of
+#             rdc-usb-external-drivers at the commit src\wdm\external.commit
+#             names in SHA256.TXT, each held to the pinned hash. EXTDRV
+#             carries the pin's SHA256.TXT and NOTICE.md with generated
+#             STAGE.TXT and CONTROL.TXT (design record 0002, section 9.7). While
+#             the repository or its pin is absent, -Download external fails,
+#             naming what is missing, and writes no external tree; a run
+#             that does not ask for it makes the base set and says the
+#             external one is not made.
+#
+# Each tree is made anew, every copy compared, every file name held to 8.3
+# and to one file of a name in a folder. The base set exempts the shared
+# USBDRV\rdc-usb-function-drivers.cer from 8.3. In the external set, EXTDRV\
+# keeps the makers' own names, held by the checkout's SHA256.TXT (question
+# 1779). Each tree carries SHA256.TXT: one
+# line "<sha256, lower case>  <path>" per other file of the tree, '/'
+# separated, in ordinal order of the path, CRLF, as xHCI98's USBDRV\FREE\
+# and USBDRV\NONFREE\ carry theirs (its scripts\package\package-common.ps1,
+# $script:OtherSums, at 3.6.0.0); WINUSB 1.4, its NT line as
+# it stood at 1.3, carries a MANIFEST.json of every file's bytes and
+# SHA-256 instead (the release archive USBNT-1.3.zip). -CheckDownloads
+# re-reads a tree's SHA256.TXT, holds base to the package, and holds the
+# external tree's EXTDRV\ to the pinned payload hashes and all four
+# control files. Each summed tree is zipped, including SHA256.TXT, with paths
+# in ordinal order and forward slashes. Names (section 11.14):
+# zip 1 (base) is out\dl\rdcu-<flavour>.zip; zip 2 (external) is
+# out\dl\rdcu-<flavour>-external.zip. -CheckDownloads -Download base,external
+# compares each archive's entry names and hashes to its own tree.
+# The build
+# does not sign: to publish, sign out\pkg\<flavour> first
+# (scripts\sign-test.ps1), then run this script with -DownloadsOnly, so the
+# trees carry the signed bytes and a SHA256.TXT that matches them. The qemu
+# trees are for the guest readings and are not published.
+#
+# Exit 0 when every package and download asked for is made; 1 otherwise.
+
+# -ClassCommit selects an explicit development source commit with -ClassDir;
+# it leaves src/wdm/class.commit unchanged. Release packaging refuses it.
+# Older printer output requires that source's design record 0058.
+#
+[CmdletBinding()]
+param(
+    [string]$Root = "",
+    [ValidateSet("release", "qemu")]
+    [string[]]$Flavour = @("release", "qemu"),
+    [switch]$NoFloppy,
+    [string]$CdI386 = "",
+    [string]$ClassDir = "",
+    [string]$ClassCommit = "",
+    [string]$CoreDir = "",
+    [ValidateSet("base", "external")]
+    [string[]]$Download = @("base"),
+    [string]$ExternalDir = "",
+    [switch]$DownloadsOnly,
+    [switch]$CheckDownloads,
+    [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
+    [string]$BootSignedX64 = "",
+    [string]$Wdk = "",
+    [switch]$Release,
+    [string]$CutDate = "",
+    [ValidateSet("full", "98-up")]
+    [string]$ReleaseScope = "full",
+    # Scoped installer build output. Relative paths are based at -Root.
+    [string]$ScopedInstallerOut = "",
+    # Accepted for shared 98-up invocations. Packaging ignores this output.
+    [string]$ScopedBootconvOut = ""
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version 2.0
+Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
+. (Join-Path $PSScriptRoot "driverver.ps1")
+if ($CutDate -ne "" -and ($Release -or -not (Test-DriverVerDate $CutDate))) {
+    Write-Err "-CutDate is a partial candidate date in MM/dd/yyyy and cannot accompany -Release"
+    exit 1
+}
+$releaseDay = Get-PinnedReleaseDay
+if ($Release -and $null -eq $releaseDay) {
+    Write-Err "-Release requires RDCU_DRIVERVER_DATE (MM/dd/yyyy)"
+    exit 1
+}
+if ($null -ne $releaseDay -and ($releaseDay.Year -lt 1980 -or $releaseDay.Year -gt 2107)) {
+    Write-Err "RDCU_DRIVERVER_DATE is outside the ZIP date range (1980 through 2107)"
+    exit 1
+}
+if ($Root -eq "") { $Root = Get-RepoRoot }
+$Root = (Resolve-Path -LiteralPath $Root).Path
+if (-not $CheckDownloads -and $Download -contains "base") {
+    foreach ($fl in $Flavour) {
+        foreach ($name in @("rdcu-$fl.zip", "rdcu-$fl-partial.zip")) {
+            $stale = Join-Path $Root "out\dl\$name"
+            if (Test-Path -LiteralPath $stale -PathType Leaf) { Remove-Item -LiteralPath $stale -Force }
+        }
+    }
+}
+
+# Each family: the architecture its images come from, and each file as
+# <name in the package> = <source>, the source "out:<file>" (the build's
+# folder of that architecture and flavour), "ehci:<file>" (out\ehci\x86\
+# <flavour>, scripts\build-ehci.ps1's output: the EHCI driver is x86 alone
+# and goes to the 98-me and nt-x86 folders only, design record 0015,
+# section 7.1; nothing of it is on the F6 floppy, roadmap question 172) or
+# "src:<file>" (src\wdm).
+$families = [ordered]@{
+    "98-me"  = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
+    "nt-x86" = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuhlpr.sys" = "out:rdcuhlpr.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
+    "nt-x64" = @{ Arch = "amd64"; Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys" } }
+}
+
+# The files of rdc-usb-function-drivers, by its path at the pinned commit (the
+# only place a path of that repository is named): Name is the file's name in
+# the package, Families the folders of design record 0012, section 11.3,
+# that take it, Set its set by that repository's record 0011. The INF-only
+# packages bind drivers Windows has (or a storage pack has put on Windows
+# 98) and carry no binary; record 0011 places the seven of src/class/inf in
+# the class set. rdcucdcm.inf, the Windows 2000 whole-device ids of
+# rdcucdc.inf's composite boards that that repository's task 0.11 split out
+# (roadmap question 195), is of the manufacturer set: carried in nt-x86\
+# alone, since its boards are offered on Windows 2000 x86 alone, and not
+# copied by the installer (question 1827).
+$classFiles = @(
+    @{ Kind = "floppy"; Source = "src/class/inf/rdcuflp9.inf"; Name = "rdcuflp9.inf"; Families = @("98-me");            Set = "class" }
+    @{ Kind = "floppy"; Source = "src/class/inf/rdcuflpm.inf"; Name = "rdcuflpm.inf"; Families = @("98-me");            Set = "class" }
+    @{ Kind = "printer"; Source = "src/class/inf/rdcuprnm.inf"; Name = "rdcuprnm.inf"; Families = @("98-me");            Set = "class" }
+    @{ Kind = "ptp"; Source = "src/class/inf/rdcuptpm.inf"; Name = "rdcuptpm.inf"; Families = @("98-me");            Set = "class" }
+    @{ Source = "src/class/inf/rdcuflpn.inf"; Name = "rdcuflpn.inf"; Families = @("nt-x86", "nt-x64"); Set = "basic" }
+    @{ Kind = "cdc"; Source = "src/class/inf/rdcucdc.inf";  Name = "rdcucdc.inf";  Families = @("nt-x86", "nt-x64"); Set = "class" }
+    @{ Kind = "network"; Source = "src/class/inf/rdcurnds.inf"; Name = "rdcurnds.inf"; Families = @("nt-x86", "nt-x64"); Set = "class" }
+    @{ Kind = "cdc"; Source = "src/manufacturer/inf/rdcucdcm.inf"; Name = "rdcucdcm.inf"; Families = @("nt-x86"); Set = "manufacturer" }
+    @{ Kind = "storage"; Source = "src/manufacturer/inf/rdcurtsm.inf"; Name = "rdcurtsm.inf"; Families = @("98-me"); Set = "manufacturer" }
+)
+
+# UAS files follow the installer's build declaration (record 0002,
+# section 9.1). The 98/ME bridge serves the UAS driver (record 0063,
+# section 7), so it follows the same declaration.
+$uasFiles = @(
+    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.sys";   Families = @("98-me", "nt-x86"); Sub = "" }
+    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.sys";   Families = @("nt-x64"); Sub = "amd64" }
+    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.inf";   Families = @("98-me", "nt-x86", "nt-x64"); Sub = "" }
+    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuasio.pdr"; Families = @("98-me"); Sub = "" }
+    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuasio.inf"; Families = @("98-me"); Sub = "" }
+)
+
+# The test set's files (design record 0012, section 11.10), of set "test" of
+# that repository's record 0015, from scripts\build-class.ps1's output,
+# out\class\<driver>: each goes to USBDRV\test\<driver>\<family>\ of the package
+# and to no family folder, and is held to the checks of section 11.4.
+$testFiles = @(
+    @{ Kind = "test\uac1"; Driver = "uac1"; Name = "rdcuuac1.inf"; Family = "98-me" }
+    @{ Kind = "test\uac1"; Driver = "uac1"; Name = "rdcuuac1.sys"; Family = "98-me" }
+    @{ Kind = "test\uac1"; Driver = "uac1"; Name = "README.TXT";   Family = "98-me" }
+)
+
+$videoFiles = @(
+    @{ Kind = "video"; Name = "rdcuvdu.inf"; Families = @("98-me", "nt-x86") }
+    @{ Kind = "video"; Name = "rdcuvdu.sys"; Families = @("98-me", "nt-x86") }
+    @{ Kind = "video"; Name = "rdcucam.exe"; Families = @("98-me", "nt-x86"); Viewer = $true }
+)
+$storageExtra = @{ Kind = "storage"; Name = "rdcumsc.sys"; Families = @("98-me"); Driver = "msc"; Sub = "" }
+
+function Get-OfferDir([string]$Kind, [string]$Family) {
+    return "USBDRV\$Kind\$Family"
+}
+
+# The connection manager's parts (design record 0017, section 7.2): each part
+# is carried when the file of src\ named by $cmParts is in the tree, as the
+# build builds it then. Each row of $cmFiles: its name in the family's cm\
+# folder, its source ("cm:" out\wdm\<arch>\<flavour>\cm\, "out:"
+# out\wdm\<arch>\<flavour>\, "pfw:" out\wdm\x86\<flavour>\pfw\, "vxd:"
+# out\vxd\x86\ for release and out\vxd\x86\qemu\ for qemu) and its part.
+$cmParts = [ordered]@{
+    "cm"     = "src\wdm\cm\sources"
+    "pfwvxd" = "src\vxd\pfw\rdcu_pfw.c"
+    "pfwsys" = "src\wdm\pfw\sources"
+}
+$cmFiles = [ordered]@{
+    "98-me"  = @(
+        @{ Name = "rdcucm.inf";   From = "cm:rdcucm.inf";   Part = "cm" }
+        @{ Name = "rdcucm.sys";   From = "cm:rdcucm.sys";   Part = "cm" }
+        @{ Name = "RDCUPFW.VXD";  From = "vxd:RDCUPFW.VXD"; Part = "pfwvxd" }
+    )
+    "nt-x86" = @(
+        @{ Name = "rdcucm.inf";   From = "cm:rdcucm.inf";   Part = "cm" }
+        @{ Name = "rdcucm.sys";   From = "cm:rdcucm.sys";   Part = "cm" }
+        @{ Name = "rdcucmf.inx";  From = "cm:rdcucmf.inf";  Part = "cm" }
+        @{ Name = "rdcuhlpr.sys"; From = "out:rdcuhlpr.sys"; Part = "cm" }
+        @{ Name = "RDCUPFW.SYS";  From = "pfw:rdcupfw.sys"; Part = "pfwsys" }
+    )
+    "nt-x64" = @(
+        @{ Name = "rdcucm.inf";   From = "cm:rdcucm.inf";   Part = "cm" }
+        @{ Name = "rdcucm.sys";   From = "cm:rdcucm.sys";   Part = "cm" }
+        @{ Name = "rdcucmf.inx";  From = "cm:rdcucmf.inf";  Part = "cm" }
+    )
+}
+$cmCarried = @{}
+foreach ($p in $cmParts.Keys) { $cmCarried[$p] = (Test-Path -LiteralPath (Join-Path $Root $cmParts[$p]) -PathType Leaf) }
+# Thunderbolt networking's cm\tbnet\ (design record 0032, section 7.2): each
+# family's files, from out\wdm\<arch>\<flavour>\net\, carried when
+# src\wdm\net\ndis5\sources is in the tree. $netNotRead: a file the folder's
+# INF names in a section the family's systems never read (98 SE and ME read
+# the undecorated models alone, and the NTx86.6.2 section names rdcunet6.sys).
+$netCarried = Test-Path -LiteralPath (Join-Path $Root "src\wdm\net\ndis5\sources") -PathType Leaf
+$netFiles = [ordered]@{
+    "98-me"  = @("rdcunet.inf", "rdcunet.sys")
+    "nt-x86" = @("rdcunet.inf", "rdcunet.sys", "rdcunet6.sys")
+    "nt-x64" = @("rdcunet.inf", "rdcunet.sys", "rdcunet6.sys")
+}
+$netNotRead = @{ "98-me" = @("rdcunet6.sys") }
+# The older systems' folder, winwdm\ (design record 0053, section 11). Each
+# row: its name there and its source, "inf:" an INF of src\ with this
+# flavour's DriverVer date written in, "out:" out\wdm\x86\<flavour>\,
+# "ehci:" out\ehci\x86\<flavour>\, "cm:" out\wdm\x86\<flavour>\cm\, "usbd:"
+# out\usbd\x86\, and "pages:" out\pages\win16\. A row with a Part is
+# carried when that part's source is in the tree, as the build builds it then.
+$wwFiles = @(
+    @{ Name = "rdcuxhcw.inf"; From = "inf:src\wdm\rdcuxhcw.inf" }
+    @{ Name = "rdcuxhci.sys"; From = "out:rdcuxhci.sys" }
+    @{ Name = "rdcuehcw.inf"; From = "inf:src\wdm\ehci\rdcuehcw.inf" }
+    @{ Name = "rdcuehci.sys"; From = "ehci:rdcuehci.sys" }
+    @{ Name = "rdcupg.dll"; From = "pages:rdcupg.dll" }
+    @{ Name = "RDCUPFW.VXD"; From = "vxd:RDCUPFW.VXD"; Part = "pfwvxd" }
+    @{ Name = "rdcunetw.inf"; From = "inf:src\wdm\net\rdcunetw.inf"; Part = "net" }
+    @{ Name = "rdcunet.sys"; From = "net:rdcunet.sys"; Part = "net" }
+    @{ Name = "rdcucmw.inf";  From = "inf:src\wdm\cm\rdcucmw.inf"; Part = "cm" }
+    @{ Name = "rdcucm.sys";   From = "cm:rdcucm.sys"; Part = "cm" }
+    # The tunnel ports' filter for HOSTCTL on NT 3.1 to 4.0, under a name
+    # Windows 95's setup never reads (design record 0066, section 5.7).
+    @{ Name = "rdcucmf.inx";  From = "cm:rdcucmf.inf"; Part = "cm" }
+    @{ Name = "rdcuusbd.sys"; From = "usbd:rdcuusbd.sys"; Part = "usbd" }
+)
+$wwCarried = @{ "pfwvxd" = $cmCarried["pfwvxd"]; "net" = $netCarried; "cm" = $cmCarried["cm"]; "usbd" = (Test-Path -LiteralPath (Join-Path $Root "src\wdm\usbd\rdcu_usbd.c") -PathType Leaf) }
+# The import lists held to rdc-winwdm's answers (scripts\imports\
+# systems-winwdm.list, design record 0053, section 5): each image of this
+# repository in winwdm\ must have its list there.
+$wwListed = @()
+$wwList = Join-Path $Root "scripts\imports\systems-winwdm.list"
+if (Test-Path -LiteralPath $wwList -PathType Leaf) {
+    foreach ($l in [System.IO.File]::ReadAllLines($wwList)) {
+        $t = $l.Trim()
+        if ($t -eq "" -or $t.StartsWith("#")) { continue }
+        $wwListed += (($t -split '\s+')[0]).ToLowerInvariant()
+    }
+}
+# A file of nt-x86\cm\ that has no row of its own in instPkgFiles: the
+# helper, whose row is nt-x86\'s (question 1181), held to its bytes there.
+$cmSecondPlace = @{ "nt-x86" = @{ "rdcuhlpr.sys" = "rdcuhlpr.sys" } }
+# Setup finds the Tree under the package root in both scopes.
+$treeCarried = Test-Path -LiteralPath (Join-Path $Root "src\tree\rdcutree.c") -PathType Leaf
+$treeFiles = [ordered]@{
+    "tools/rdcutree/RDCUTR32.EXE" = "out\tree\x86\RDCUTR32.EXE"
+    "tools/rdcutree/RDCUTR64.EXE" = "out\tree\amd64\RDCUTR64.EXE"
+    "tools/rdcutree/README.TXT"   = "src\tree\README.TXT"
+}
+# The mark service (design record 0017, section 3.6): carried when its
+# source is in the tree; the images are the same in each flavour.
+$markCarried = Test-Path -LiteralPath (Join-Path $Root "src\wdm\mark\rdcumark.c") -PathType Leaf
+$markFiles = [ordered]@{
+    "RDCUMARK.EXE" = (Join-Path $Root "out\wdm\mark\x86\RDCUMARK.EXE")
+    "RDCUMK64.EXE" = (Join-Path $Root "out\wdm\mark\amd64\RDCUMK64.EXE")
+    "README.TXT"   = (Join-Path $Root "src\wdm\mark\README.TXT")
+}
+# RDCUQUAL (roadmap task 13.6), from the core's checkout, and its field
+# guide, which must be there first (rdc-usb-core's question 54).
+$CoreDir = Resolve-CoreRoot $Root $CoreDir
+$qualGuideRel = "rdcuqual\hardware-testing.md"
+$qualExeRel = "out\rdcuqual-build\rdcuqual\rdcuqual.exe"
+
+$failed = 0
+function Fail([string]$Message) { Write-Err $Message; $script:failed++ }
+
+function Copy-PackageFile {
+    # One file into the package, compared after the copy; $false (and a
+    # fault) when its source is not there or the copy differs.
+    param([string]$Source, [string]$To, [string]$Label, [string]$Hint)
+    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) { Fail "${Label}: its source $Source is not there ($Hint)"; return $false }
+    Copy-Item -LiteralPath $Source -Destination $To
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Source).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $To).Hash) {
+        Fail "${Label}: the copy differs from $Source"
+        return $false
+    }
+    return $true
+}
+
+function Get-PkgTable {
+    # instPkgFiles of src\installer\rdcu_inst_core.c, read from the source:
+    # each row as @{ Local; Fam = @(<98-me>, <nt-x86>, <nt-x64>, <winwdm>) },
+    # a family's path $null where the row says NULL or, for winwdm\ (design
+    # record 0057, section 6; question 1263), gives no fourth path. $null
+    # when the tree has no installer source; a table it cannot read whole is
+    # a fault (throws).
+    $src = Join-Path $Root "src\installer\rdcu_inst_core.c"
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { return $null }
+    $text = [System.IO.File]::ReadAllText($src)
+    $m = [regex]::Match($text, 'const\s+INST_PKG_FILE\s+instPkgFiles\s*\[\s*\]\s*=\s*\{(.*?)\n\};', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    if (-not $m.Success) { throw "src\installer\rdcu_inst_core.c: no table instPkgFiles found" }
+    $body = [regex]::Replace($m.Groups[1].Value, '/\*.*?\*/', ' ', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $str = '(NULL|"(?:[^"\\]|\\.)*")'
+    $rowRe = '\{\s*"((?:[^"\\]|\\.)*)"\s*,\s*\{\s*' + $str + '\s*,\s*' + $str + '\s*,\s*' + $str + '(?:\s*,\s*' + $str + ')?\s*\}\s*\}'
+    $rows = @()
+    foreach ($r in [regex]::Matches($body, $rowRe)) {
+        $fam = @()
+        foreach ($g in 2..5) {
+            $v = $r.Groups[$g].Value
+            $fam += $(if ($v -eq "NULL" -or $v -eq "") { $null } else { $v.Substring(1, $v.Length - 2).Replace('\\', '\') })
+        }
+        foreach ($p in (@($r.Groups[1].Value) + $fam)) {
+            if ($p -and (Test-BootOnlyName $p)) { throw "instPkgFiles holds boot-only path $p" }
+        }
+        $rows += @{ Local = $r.Groups[1].Value.Replace('\\', '\'); Fam = $fam }
+    }
+    $rest = [regex]::Replace($body, $rowRe, '')
+    if ($rest -notmatch '^[\s,]*$') { throw "src\installer\rdcu_inst_core.c: instPkgFiles holds text that is not a row of three family paths and an optional fourth (winwdm): $($rest.Trim())" }
+    if ($rows.Count -eq 0) { throw "src\installer\rdcu_inst_core.c: instPkgFiles holds no row" }
+    return $rows
+}
+
+function Get-InfCatalogFile {
+    # The catalog one INF or .inx names for the architecture, by the
+    # precedence Get-InfCatalogs reads; $null where it names none (a key
+    # decorated for another architecture names nothing here).
+    param([string]$File, [string]$Arch)
+    $keys = if ($Arch -eq "amd64") { @("CatalogFile.NTamd64", "CatalogFile.NT", "CatalogFile") } else { @("CatalogFile.NTx86", "CatalogFile.NT", "CatalogFile") }
+    $found = @{}
+    foreach ($l in (Get-IniSection ([System.IO.File]::ReadAllLines($File)) "Version")) {
+        if ($l -match '^(CatalogFile(\.[A-Za-z0-9]+)?)\s*=\s*(.+)$') { $found[$Matches[1].ToLowerInvariant()] = (Get-IniValue $Matches[3]) }
+    }
+    foreach ($k in $keys) {
+        if ($found.ContainsKey($k.ToLowerInvariant()) -and $found[$k.ToLowerInvariant()] -ne "") { return $found[$k.ToLowerInvariant()] }
+    }
+    return $null
+}
+
+function Get-InfCatalogs {
+    # The catalog each INF and .inx file of a folder names for the folder's
+    # architecture, by the precedence scripts\sign-test.ps1 reads for amd64
+    # (CatalogFile.NTamd64, else CatalogFile.NT, else CatalogFile) and Windows'
+    # own for x86 (CatalogFile.NTx86, else .NT, else the bare key): a key
+    # decorated for another architecture names nothing here.
+    param([string]$Dir, [string]$Arch)
+    $cats = @()
+    foreach ($inf in @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -in @(".inf", ".inx") })) {
+        $c = Get-InfCatalogFile $inf.FullName $Arch
+        if ($null -ne $c) { $cats += $c }
+    }
+    return @($cats | Sort-Object -Unique)
+}
+
+if ($Release -and $ClassCommit -ne "") { Write-Err "A release cannot override the class pin"; exit 1 }
+try {
+    $classPin = Get-ClassCommit $Root
+    if ($Release) { Assert-ClassReleasePin $classPin }
+    $classReleaseFiles = Get-ClassReleaseFiles $classPin
+} catch {
+    Write-Err $_.Exception.Message
+    exit 1
+}
+
+# These Have Disk sets are supplied only by the flat function-driver release.
+function Get-ClassReleaseOffers([hashtable]$Files) {
+    foreach ($rel in ($Files.Keys | Sort-Object)) {
+        if ($rel -cmatch '^USBDRV/(audio|gamepad|midi|printer|serial)/(98-me|nt-x86|nt-x64)/([^/]+)$') {
+            if ($Matches[3] -eq "rdcuprnm.inf") { continue }
+            @{ Kind = $Matches[1]; Families = @($Matches[2]); Name = $Matches[3]
+               Source = "releases/$($Files[$rel].Source)"; Set = "release" }
+        }
+    }
+}
+
+# ---- the class drivers' commit (task 8.8) ---------------------------------------
+# Read only where a package is made: a downloads-only run copies a package
+# already made.
+if ($DownloadsOnly -and $CheckDownloads) { Write-Err "-DownloadsOnly and -CheckDownloads are one or the other"; exit 1 }
+if (-not ($DownloadsOnly -or $CheckDownloads)) {
+    if ($ClassDir -eq "") { $ClassDir = if (($fdEnv = Get-FunctionDriversEnvDir)) { $fdEnv } else { Join-Path $Root "..\rdc-usb-function-drivers" } }
+    if (-not (Test-Path -LiteralPath $ClassDir -PathType Container)) {
+        Write-Err "no class drivers at $ClassDir (the sibling checkout of rdc-usb-function-drivers; -ClassDir or RDCU_FUNCTION_DIR)"
+        exit 1
+    }
+    $ClassDir = (Resolve-Path -LiteralPath $ClassDir).Path
+    if (-not $classPin) { Write-Err "src/wdm/class.commit must name one 40-digit commit"; exit 1 }
+    $expectedClass = $classPin
+if ($ClassCommit -ne "") {
+    if (-not $PSBoundParameters.ContainsKey("ClassDir") -or $ClassCommit -notmatch '^[0-9a-f]{40}$') {
+        Write-Err "ClassCommit requires an explicit ClassDir and a full commit"; exit 1
+    }
+    $expectedClass = $ClassCommit
+    Write-Host "Using explicit development class commit $expectedClass; the repository pin is unchanged"
+}
+
+    $classReleaseFiles = Get-ClassReleaseFiles $expectedClass
+    $classPaths = @($classFiles | ForEach-Object { $_.Source })
+    # A newer checkout or stale build output may have a receipt that the
+    # pin does not provide. Only the pin's tree selects the receipt files.
+    $msReceiptScript = "scripts/msboot-receipt.ps1"
+    $msBootReceipt = [bool](& git -C $ClassDir ls-tree --name-only $expectedClass -- $msReceiptScript)
+    if ($LASTEXITCODE -ne 0) { Write-Err "Cannot read the class pin $expectedClass"; exit 1 }
+    if ($msBootReceipt) {
+        # The validator must be the one at the pin.
+        & git -C $ClassDir diff --quiet $expectedClass -- $msReceiptScript
+        if ($LASTEXITCODE -ne 0) { Write-Err "$msReceiptScript differs from the class pin"; exit 1 }
+        . (Join-Path $ClassDir $msReceiptScript)
+    }
+    foreach ($e in $classFiles) {
+        if ($e.Set -notin @("basic", "class", "manufacturer")) { Write-Err "$($e.Source): the set '$($e.Set)' is none of basic, class and manufacturer"; exit 1 }
+        foreach ($fam in $e.Families) { if (-not $families.Contains($fam)) { Write-Err "$($e.Source): no family folder $fam"; exit 1 } }
+    }
+    $headClass = (& git -C $ClassDir rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $headClass) { Write-Err "$ClassDir is not in a git work tree"; exit 1 }
+    $headClass = "$headClass".Trim()
+    if ($headClass -ne $expectedClass) {
+        & git -C $ClassDir diff --quiet $expectedClass HEAD -- @classPaths 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "rdc-usb-function-drivers is at $headClass, whose files the packages take ($($classPaths -join ', ')) differ from those of $expectedClass, the commit src\wdm\class.commit expects"
+            exit 1
+        }
+        Write-Host "rdc-usb-function-drivers is at $headClass; the files the packages take are those of $expectedClass, the commit src\wdm\class.commit expects"
+    }
+    $dirtyClass = @(& git -C $ClassDir status --porcelain -- @classPaths 2>$null)
+    if ($dirtyClass.Count -gt 0) {
+        Write-Host "WARNING: rdc-usb-function-drivers has $($dirtyClass.Count) changed file(s) among those the packages take; packaging them as they are, which is not commit $expectedClass" -ForegroundColor Yellow
+    }
+}
+
+function Get-ClassPackageSource([string]$Rel, [string]$Fallback) {
+    $releaseFile = $classReleaseFiles[$Rel.Replace('\', '/')]
+    if ($null -eq $releaseFile) { return $Fallback }
+    return (Join-Path (Join-Path $ClassDir "releases") $releaseFile.Source)
+}
+
+function Test-ShortName([string]$Name) {
+    return $Name -cmatch '^[A-Za-z0-9_\-]{1,8}(\.[A-Za-z0-9_\-]{1,3})?$'
+}
+
+function Remove-IniComment {
+    # A line of an INF or txtsetup.oem without its comment, trimmed: a
+    # semicolon outside a double-quoted string starts a comment that runs to
+    # the end of the line, on a section header as on an entry (the INF
+    # syntax rules). -Hash: a line whose first character is # is a comment
+    # as well, a rule of txtsetup.oem alone; in an INF such a line is an
+    # entry, as a file named #name.sys.
+    param([string]$Line, [switch]$Hash)
+    $q = $false
+    for ($i = 0; $i -lt $Line.Length; $i++) {
+        $c = $Line[$i]
+        if ($c -eq '"') { $q = -not $q }
+        elseif ($c -eq ';' -and -not $q) { $Line = $Line.Substring(0, $i); break }
+    }
+    $t = $Line.Trim()
+    if ($Hash -and $t.StartsWith("#")) { return "" }
+    return $t
+}
+
+function Get-IniSection {
+    # The lines of one [section] of an INF or txtsetup.oem, each without its
+    # comment, blank lines left out.
+    param([string[]]$Lines, [string]$Section, [switch]$Hash)
+    $out = @()
+    $in = $false
+    foreach ($l in $Lines) {
+        $t = Remove-IniComment $l -Hash:$Hash
+        if ($t -match '^\[([^\]]+)\]$') { $in = ($Matches[1].Trim() -ieq $Section); continue }
+        if (-not $in -or $t -eq "") { continue }
+        $out += $t
+    }
+    return $out
+}
+
+function Get-IniValue {
+    # One field of an entry, its surrounding quotes taken off.
+    param([string]$Field)
+    $f = $Field.Trim()
+    if ($f.Length -ge 2 -and $f.StartsWith('"') -and $f.EndsWith('"')) { $f = $f.Substring(1, $f.Length - 2) }
+    return $f.Trim()
+}
+
+function Get-NamedFiles {
+    # What a folder's INFs and txtsetup.oem say must be beside them: each
+    # INF's [SourceDisksFiles] and the section decorated for the folder's
+    # architecture. A file an INF takes from Windows' own layout (its
+    # LayoutFile, or an in-box INF's sections by Include and Needs) is
+    # named in no such section of its own and is not looked for here.
+    # -Inx: the .inx files too (a cm\ folder's filter INF, packaged so).
+    param([string]$Dir, [string]$Arch, [switch]$Inx, [switch]$AllSections)
+    $names = @()
+    foreach ($inf in @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -ieq ".inf" -or ($Inx -and $_.Extension -ieq ".inx") })) {
+        $lines = [System.IO.File]::ReadAllLines($inf.FullName)
+        $sections = if ($AllSections) {
+            $lines | ForEach-Object { Remove-IniComment $_ } |
+                Where-Object { $_ -match '^\s*\[SourceDisksFiles(?:\.[^\]]+)?\]\s*$' } |
+                ForEach-Object { $_.Trim().Trim("[", "]") }
+        } else { @("SourceDisksFiles", "SourceDisksFiles.$Arch") }
+        foreach ($s in $sections) {
+            foreach ($l in (Get-IniSection $lines $s)) {
+                $names += Get-IniValue (($l -split "=")[0])
+            }
+        }
+    }
+    $oem = Join-Path $Dir "txtsetup.oem"
+    if (Test-Path -LiteralPath $oem) {
+        $lines = [System.IO.File]::ReadAllLines($oem)
+        $sections = @($lines | ForEach-Object { Remove-IniComment $_ -Hash } | Where-Object { $_ -match '^\[Files\.[^\]]+\]$' } | ForEach-Object { $_.Trim("[", "]").Trim() })
+        foreach ($s in $sections) {
+            foreach ($l in (Get-IniSection $lines $s -Hash)) {
+                if ($l -notmatch "=") { continue }
+                $parts = @((($l -split "=", 2)[1]) -split "," | ForEach-Object { Get-IniValue $_ })
+                if ($parts.Count -ge 2 -and $parts[0] -eq "d1") { $names += $parts[1] }
+            }
+        }
+    }
+    return @($names | Sort-Object -Unique)
+}
+
+function Test-InfNamesSys {
+    # Whether one INF or .inx's [SourceDisksFiles] and the section decorated
+    # for the architecture name a .sys file, the images 64-bit Vista and
+    # later refuse to load unsigned.
+    param([string]$File, [string]$Arch)
+    $lines = [System.IO.File]::ReadAllLines($File)
+    foreach ($s in @("SourceDisksFiles", "SourceDisksFiles.$Arch")) {
+        foreach ($l in (Get-IniSection $lines $s)) {
+            if ((Get-IniValue (($l -split "=")[0])) -match '\.sys$') { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-PkgCatalogRules {
+    # The family folders' catalog rule (design record 0049): a 32-bit INF or
+    # INX names no catalog (question 44), and a 64-bit one that copies a
+    # .sys names one (question 182 lets an INF that copies no .sys name
+    # none). winwdm\ is not held: NT 3.1 to 4.0 and 95 under rdc-winwdm read
+    # no catalog.
+    param([string]$Pkg, [switch]$OffersOnly)
+    foreach ($fam in @("98-me", "nt-x86", "nt-x64")) {
+        $arch = $families[$fam].Arch
+        $infs = @()
+        if (-not $OffersOnly) {
+            $infs += @(Get-ChildItem -LiteralPath (Join-Path $Pkg $fam) -Recurse -File)
+        }
+        foreach ($dir in @(Get-OfferFolders $Pkg | Where-Object { $_.Name -eq $fam })) {
+            $infs += @(Get-ChildItem -LiteralPath $dir.FullName -File)
+        }
+        foreach ($inf in @($infs | Where-Object { $_.Extension -in @(".inf", ".inx") })) {
+            $rel = $inf.FullName.Substring($Pkg.Length + 1)
+            $cat = Get-InfCatalogFile $inf.FullName $arch
+            if ($arch -eq "x86") {
+                if ($null -ne $cat) { Fail "${rel}: names catalog $cat for x86, but no 32-bit catalog is made (question 44)" }
+            } elseif ($null -eq $cat -and (Test-InfNamesSys $inf.FullName $arch)) {
+                Fail "${rel}: copies a .sys but names no catalog for amd64, which scripts\sign-test.ps1 would leave unsigned on 64-bit Vista and later"
+            }
+        }
+    }
+}
+
+# ---- the release downloads (task 13.5; questions 1419 to 1421) ------------------
+# Each set's tree under out\dl\, the folder it adds at the tree's root, and
+# the repository and pin the external set's files come from.
+$downloadSets = [ordered]@{
+    "base"     = @{ Dir = "base";     Adds = ""; Zip = "rdcu-{0}.zip" }
+    "external" = @{ Dir = "external"; Adds = "EXTDRV"; Zip = "rdcu-{0}-external.zip" }
+}
+$externalRepoRel = "..\rdc-usb-external-drivers"
+$externalPinRel  = "src\wdm\external.commit"
+$externalSumsRel = "SHA256.TXT"
+$externalNoticeRel = "NOTICE.md"
+$externalPython = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+if ($ExternalDir -eq "") {
+    $ExternalDir = if ($env:RDCU_EXTERNAL_DIR) { $env:RDCU_EXTERNAL_DIR } else { Join-Path $Root $externalRepoRel }
+}
+if (-not [System.IO.Path]::IsPathRooted($ExternalDir)) { $ExternalDir = Join-Path $Root $ExternalDir }
+$script:externalRoot = ""
+$script:externalFiles = @()
+$script:externalCommit = ""
+$script:externalOk = $false
+if (@($Download).Count -eq 0) { Write-Err "no download set was asked for (-Download base or external)"; exit 1 }
+
+function Get-TreeFiles {
+    # Every file under $Dir as a path relative to it with '/', in ordinal
+    # order. A reparse point is not followed: Get-TreeLinks names it, and
+    # the callers refuse a tree that holds one.
+    param([string]$Dir)
+    $full = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
+    $out = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($full)
+    while ($stack.Count -gt 0) {
+        $here = [string]$stack.Pop()
+        foreach ($d in @(Get-ChildItem -LiteralPath $here -Directory -Force)) {
+            if ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            $stack.Push($d.FullName)
+        }
+        foreach ($f in @(Get-ChildItem -LiteralPath $here -File -Force)) {
+            if ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            $out.Add($f.FullName.Substring($full.Length + 1).Replace('\', '/'))
+        }
+    }
+    $arr = [string[]]$out.ToArray()
+    [System.Array]::Sort($arr, [System.StringComparer]::Ordinal)
+    return $arr
+}
+
+function Get-TreeLinks {
+    # The reparse points under $Dir, as relative paths with '/', so that a
+    # link is refused rather than followed into a file outside the tree.
+    param([string]$Dir)
+    $full = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
+    $out = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($full)
+    while ($stack.Count -gt 0) {
+        $here = [string]$stack.Pop()
+        foreach ($d in @(Get-ChildItem -LiteralPath $here -Directory -Force)) {
+            $rel = $d.FullName.Substring($full.Length + 1).Replace('\', '/')
+            if ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add($rel); continue }
+            $stack.Push($d.FullName)
+        }
+        foreach ($f in @(Get-ChildItem -LiteralPath $here -File -Force)) {
+            if ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                $out.Add($f.FullName.Substring($full.Length + 1).Replace('\', '/'))
+            }
+        }
+    }
+    return $out.ToArray()
+}
+
+function Copy-TreeVerified {
+    # $From into $To, made anew, every file compared after the copy; $false
+    # (and a fault) when the source is not there, holds a reparse point, or
+    # a copy differs.
+    param([string]$From, [string]$To, [string]$Label)
+    if (-not (Test-Path -LiteralPath $From -PathType Container)) { Fail "${Label}: its source $From is not there"; return $false }
+    $links = @(Get-TreeLinks $From)
+    if ($links.Count -gt 0) { Fail "${Label}: its source $From holds a reparse point ($($links[0]))"; return $false }
+    if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Recurse -Force }
+    New-Item -ItemType Directory -Path $To -Force | Out-Null
+    $fromFull = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\')
+    $ok = $true
+    foreach ($rel in (Get-TreeFiles $From)) {
+        $src = Join-Path $fromFull ($rel.Replace('/', '\'))
+        $dst = Join-Path $To ($rel.Replace('/', '\'))
+        $dir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        Copy-Item -LiteralPath $src -Destination $dst
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $dst).Hash) {
+            Fail "${Label}\$($rel.Replace('/', '\')): the copy differs from $src"
+            $ok = $false
+        }
+    }
+    return $ok
+}
+
+function Write-DownloadSums {
+    # The tree's SHA256.TXT: one line per other file, "<sha256, lower case>
+    # two spaces <path with '/'>", in ordinal order, CRLF, as xHCI98's
+    # USBDRV\FREE\ and USBDRV\NONFREE\ carry theirs ($script:OtherSums).
+    param([string]$Dir, [string]$Label)
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in (Get-TreeFiles $Dir)) {
+        if ($rel -ieq "SHA256.TXT") { continue }
+        $p = Join-Path $Dir ($rel.Replace('/', '\'))
+        $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant()
+        $lines.Add(("{0}  {1}" -f $h, $rel))
+    }
+    if ($lines.Count -eq 0) { Fail "${Label}: no file to sum"; return $false }
+    $sum = Join-Path $Dir "SHA256.TXT"
+    [System.IO.File]::WriteAllText($sum, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+    return $true
+}
+
+function Test-DownloadSums {
+    # The tree's SHA256.TXT read back: every line a hash and a path it can
+    # hold, no path twice, every path in the tree with that hash, and no
+    # file of the tree left out.
+    param([string]$Dir, [string]$Label)
+    $sum = Join-Path $Dir "SHA256.TXT"
+    if (-not (Test-Path -LiteralPath $sum -PathType Leaf)) { Fail "${Label}: no SHA256.TXT"; return $false }
+    $ok = $true
+    $listed = @{}
+    foreach ($l in [System.IO.File]::ReadAllLines($sum)) {
+        if ($l -eq "") { Fail "${Label}: SHA256.TXT has an empty line"; $ok = $false; continue }
+        $m = [regex]::Match($l, '^([0-9a-f]{64})  (.+)$')
+        if (-not $m.Success) { Fail "${Label}: SHA256.TXT has a line that is not a SHA-256 and a path: $l"; $ok = $false; continue }
+        $h = $m.Groups[1].Value
+        $rel = $m.Groups[2].Value
+        if ($rel -match '\\' -or $rel.StartsWith('/') -or $rel -match ':' -or $rel -match '(^|/)\.\.?(/|$)') {
+            Fail "${Label}: SHA256.TXT names a path it cannot hold: $rel"
+            $ok = $false
+            continue
+        }
+        $k = $rel.ToLowerInvariant()
+        if ($listed.ContainsKey($k)) { Fail "${Label}: SHA256.TXT lists $rel twice"; $ok = $false; continue }
+        $listed[$k] = $true
+        $p = Join-Path $Dir ($rel.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Fail "${Label}: SHA256.TXT lists $($rel.Replace('/', '\')), which is not in the folder"; $ok = $false; continue }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash -ne $h.ToUpperInvariant()) {
+            Fail "${Label}: $($rel.Replace('/', '\')) does not match the SHA-256 SHA256.TXT gives"
+            $ok = $false
+        }
+    }
+    foreach ($rel in (Get-TreeFiles $Dir)) {
+        if ($rel -ieq "SHA256.TXT") { continue }
+        if (-not $listed.ContainsKey($rel.ToLowerInvariant())) { Fail "${Label}: $($rel.Replace('/', '\')) is in the folder but SHA256.TXT does not list it"; $ok = $false }
+    }
+    return $ok
+}
+
+function Test-DownloadTree {
+    # Base is held to the package. External allows only its own folder
+    # and sums here; Test-ExternalPayload holds that folder to the checkout.
+    param([string]$Dir, [string]$Pkg, [string]$Label, [string[]]$AllowedTop = @(), [string]$Flavour = "release")
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { Fail "${Label}: $Dir is not there"; return $false }
+    $ok = Test-DownloadSums $Dir $Label
+    $links = @(Get-TreeLinks $Dir)
+    if ($links.Count -gt 0) { Fail "${Label}: $Dir holds a reparse point ($($links[0]))"; $ok = $false }
+    if (-not ($AllowedTop -contains "EXTDRV") -and -not (Test-Path -LiteralPath $Pkg -PathType Container)) { Fail "${Label}: the package $Pkg is not there to compare with"; return $false }
+    $pkgSet = @{}
+    $pkgFiles = if (-not ($AllowedTop -contains "EXTDRV")) { @(Get-TreeFiles $Pkg) } else { @() }
+    $boot = Join-Path $Dir "BOOT"
+    try {
+        if ($ReleaseScope -eq "98-up") {
+            if (Test-Path -LiteralPath $boot) { throw "legacy payload under 98-up: BOOT" }
+        }
+        if ($AllowedTop -contains "EXTDRV") {
+            if (Test-Path -LiteralPath $boot) { throw "BOOT is absent from the external download" }
+        } else {
+            Test-NormalTree $Pkg
+            if ($downloadClassPin) {
+                $faults = @(Test-ClassDownloadInventory $Dir $ClassDir $downloadClassPin $classReleaseFiles -CarriesUas $carriesUas)
+                if ($faults.Count -gt 0) { throw ($faults -join [Environment]::NewLine) }
+            }
+            Test-PkgCatalogRules $Pkg -OffersOnly
+            foreach ($e in @(Test-DriverVerDates -Dir @($Pkg) -Release:$Release -Date $CutDate -ClassInfHashes $classInfHashes)) { throw "DriverVer: $e" }
+            if ($ReleaseScope -eq "full" -and $NoFloppy) {
+                if (Test-Path -LiteralPath $boot) { throw "BOOT is present in the developer partial download" }
+            } else {
+                if ($ReleaseScope -eq "full") { Test-BootTree $boot $Pkg $Flavour }
+                & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-keys.ps1") -Root $Root -Path $Dir |
+                    ForEach-Object { Write-Host $_ }
+                if ($LASTEXITCODE -ne 0) { throw "private-key check failed" }
+            }
+        }
+    } catch {
+        Fail "${Label}: $_"
+        $ok = $false
+    }
+    foreach ($rel in $pkgFiles) {
+        $pkgSet[$rel.ToLowerInvariant()] = $true
+        $a = Join-Path $Pkg ($rel.Replace('/', '\'))
+        $b = Join-Path $Dir ($rel.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Fail "${Label}: $($rel.Replace('/', '\')) is in the package but not in the download"; $ok = $false; continue }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $a).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $b).Hash) {
+            Fail "${Label}: $($rel.Replace('/', '\')) differs from the package's"
+            $ok = $false
+        }
+    }
+    foreach ($rel in (Get-TreeFiles $Dir)) {
+        if (Test-ScopedSetup $Dir $rel) {
+            Fail "${Label}: legacy payload under 98-up: $rel (9x USB boot front end)"
+            $ok = $false
+        }
+        if (Test-LegacyPayload $rel) { Fail "$($Label): legacy payload under 98-up: $rel"; $ok = $false }
+        if ($rel -ieq "SHA256.TXT") { continue }
+        if ($pkgSet.ContainsKey($rel.ToLowerInvariant())) { continue }
+        $top = ($rel -split '/')[0]
+        if ($ReleaseScope -eq "full" -and $top -ceq "BOOT" -and -not $NoFloppy -and $AllowedTop -notcontains "EXTDRV") { continue }
+        if ($AllowedTop -contains $top) { continue }
+        Fail "${Label}: $($rel.Replace('/', '\')) is in the download but not in the package"
+        $ok = $false
+    }
+    return $ok
+}
+
+function Test-ExternalPayload {
+    # The external download's EXTDRV\ held to rdc-usb-external-drivers'
+    # pinned SHA256.TXT: the listed payload hashes and all four control
+    # files must match the pinned inputs.
+    param([string]$Dir, [string]$Label)
+    # Paths intentionally omitted from EXTDRV, with the reason for each.
+    $externalOmissions = @{}
+    if ($script:externalRoot -eq "" -or $script:externalFiles.Count -eq 0) { Fail "${Label}: EXTDRV\ cannot be checked: no rdc-usb-external-drivers checkout was read"; return $false }
+    $ext = Join-Path $Dir "EXTDRV"
+    if (-not (Test-Path -LiteralPath $ext -PathType Container)) { Fail "${Label}: EXTDRV is not in the tree"; return $false }
+    $ok = $true
+    $names = @{}
+    foreach ($f in $script:externalFiles) {
+        if ($externalOmissions.ContainsKey($f.Rel)) { continue }
+        $names[$f.Rel.ToLowerInvariant()] = $true
+        $b = Join-Path $ext ($f.Rel.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Fail "${Label}: EXTDRV\$($f.Rel.Replace('/', '\')) is in the checkout's SHA256.TXT but not in the download"; $ok = $false; continue }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $b).Hash.ToLowerInvariant() -ne $f.Hash) {
+            Fail "${Label}: EXTDRV\$($f.Rel.Replace('/', '\')) does not match the hash the checkout's SHA256.TXT gives"
+            $ok = $false
+        }
+    }
+    & $externalPython (Join-Path $PSScriptRoot "check-external-stage.py") --external-dir $script:externalRoot --check-control $ext | Out-Host
+    if ($LASTEXITCODE -ne 0) { Fail "${Label}: the external control inventory failed verification"; $ok = $false }
+    $stage = Join-Path $ext "STAGE.TXT"
+    if (Test-Path -LiteralPath $stage -PathType Leaf) {
+        foreach ($line in [IO.File]::ReadLines($stage)) {
+            foreach ($field in ($line -split '\|')) {
+                if (-not $field.StartsWith("external/", [StringComparison]::Ordinal)) { continue }
+                $rel = $field.Substring(9)
+                if ($externalOmissions.ContainsKey($rel)) { continue }
+                if (-not $names.ContainsKey($rel) -or
+                    -not (Test-Path -LiteralPath (Join-Path $ext $rel) -PathType Leaf)) {
+                    Fail "${Label}: STAGE.TXT names missing or unlisted path $field"
+                    $ok = $false
+                }
+            }
+        }
+    }
+    $extFiles = @(Get-TreeFiles $ext)
+    if ($extFiles.Count -eq 0) { Fail "${Label}: EXTDRV holds no file"; $ok = $false }
+    foreach ($rel in $extFiles) {
+        if ($rel -in @($externalNoticeRel, $externalSumsRel, "STAGE.TXT", "CONTROL.TXT") -or $names.ContainsKey($rel.ToLowerInvariant())) { continue }
+        Fail "${Label}: EXTDRV\$($rel.Replace('/', '\')) is in the download but the checkout's SHA256.TXT does not list it"
+        $ok = $false
+    }
+    return $ok
+}
+
+function Copy-ExternalSet {
+    # The external set into $To (EXTDRV\): the files the checkout's
+    # SHA256.TXT lists, each copied byte for byte at its own path and held
+    # to the pinned hash. The checker writes the four control files.
+    # $false (and a fault) when a listed file is missing, a copy does not
+    # match its hash, a control file cannot be generated, or an extra file
+    # is in $To.
+    param([string]$To, [string]$Label)
+    if ($script:externalRoot -eq "") { Fail "${Label}: no rdc-usb-external-drivers checkout was read"; return $false }
+    if (-not (Test-Path -LiteralPath $To -PathType Container)) { New-Item -ItemType Directory -Path $To -Force | Out-Null }
+    $extRoot = $script:externalRoot
+    $ok = $true
+    $names = @{}
+    foreach ($f in $script:externalFiles) {
+        $rel = $f.Rel
+        $src = Join-Path $extRoot ($rel.Replace('/', '\'))
+        $dst = Join-Path $To ($rel.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "${Label}\$($rel.Replace('/', '\')): its source is not in the checkout"; $ok = $false; continue }
+        $dir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        Copy-Item -LiteralPath $src -Destination $dst
+        $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $dst).Hash.ToLowerInvariant()
+        if ($h -ne $f.Hash) { Fail "${Label}\$($rel.Replace('/', '\')): not the bytes its SHA256.TXT gives"; $ok = $false }
+        $names[$rel.ToLowerInvariant()] = $true
+    }
+    & $externalPython (Join-Path $PSScriptRoot "check-external-stage.py") --external-dir $extRoot --emit-control $To | Out-Host
+    if ($LASTEXITCODE -ne 0) { Fail "${Label}: the external control inventory could not be generated"; $ok = $false }
+    foreach ($rel in (Get-TreeFiles $To)) {
+        if ($rel -in @($externalNoticeRel, $externalSumsRel, "STAGE.TXT", "CONTROL.TXT") -or $names.ContainsKey($rel.ToLowerInvariant())) { continue }
+        Fail "${Label}\$($rel.Replace('/', '\')): in EXTDRV, but the checkout's SHA256.TXT does not list it"
+        $ok = $false
+    }
+    return $ok
+}
+
+function Resolve-ExternalSet {
+    # The external download's checkout, pin and set, read before any tree is
+    # written. The pin's SHA256.TXT lists the payload from the six category
+    # folders (task 13.5, questions 1775 and 1776). Answers "" when its files can be
+    # taken, else the reason.
+    if (-not (Test-Path -LiteralPath $ExternalDir -PathType Container)) {
+        return "no rdc-usb-external-drivers at $ExternalDir (-ExternalDir or RDCU_EXTERNAL_DIR); the download with the external drivers is not made until that repository exists and $externalPinRel pins it"
+    }
+    $repo = (Resolve-Path -LiteralPath $ExternalDir).Path
+    $pinFile = Join-Path $Root $externalPinRel
+    if (-not (Test-Path -LiteralPath $pinFile -PathType Leaf)) {
+        return "the checkout at $repo has no pin: $externalPinRel is not in the tree, so the packaging knows no commit of it to carry"
+    }
+    $pin = @(Get-Content -LiteralPath $pinFile | Where-Object { $_ -notmatch "^\s*(#|$)" })
+    if ($pin.Count -ne 1 -or $pin[0].Trim() -notmatch "^[0-9a-f]{40}$") {
+        return "$externalPinRel holds no single 40-digit commit"
+    }
+    $pin = $pin[0].Trim()
+    $head = (& git -C $repo rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $head) { return "$repo is not in a git work tree" }
+    $head = "$head".Trim()
+    if ($head -ne $pin) {
+        return "the checkout at $repo is at $head, not $pin, the commit $externalPinRel names"
+    }
+    # Windows PowerShell can turn Git stderr into a terminating error.
+    $gitCode = 1
+    try {
+        $lines = @(& git -C $repo show "${pin}:$externalSumsRel" 2>$null)
+        $gitCode = $LASTEXITCODE
+    } catch [System.Management.Automation.RemoteException] {
+        $lines = @()
+    }
+    if ($gitCode -ne 0) {
+        return "$pin in $repo has no $externalSumsRel"
+    }
+    $files = @()
+    foreach ($l in $lines) {
+        if ($l.Trim() -eq "") { continue }
+        $m = [regex]::Match($l, '^([0-9a-f]{64})  (.+)$')
+        if (-not $m.Success) {
+            return "$externalSumsRel of $repo has a line that is not a SHA-256 and a path: $l"
+        }
+        $rel = $m.Groups[2].Value
+        if ($rel -match '\\' -or $rel.StartsWith('/') -or $rel -match ':' -or $rel -match '(^|/)\.\.?(/|$)') {
+            return "$externalSumsRel of $repo names a path it cannot hold: $rel"
+        }
+        $files += @{ Rel = $rel; Hash = $m.Groups[1].Value }
+    }
+    if ($files.Count -eq 0) { return "$externalSumsRel of $repo lists no file" }
+    $dirty = @(& git -C $repo status --porcelain 2>$null)
+    if ($dirty.Count -gt 0) {
+        Write-Host "WARNING: rdc-usb-external-drivers has $($dirty.Count) changed file(s); listed payload files must still match $pin" -ForegroundColor Yellow
+    }
+    $script:externalRoot = $repo
+    $script:externalFiles = $files
+    $script:externalCommit = $pin
+    return ""
+}
+
+function Get-DownloadZip {
+    param([string]$Set, [string]$Flavour)
+    if ($Set -eq "base" -and $ReleaseScope -eq "full" -and $NoFloppy) { return Join-Path $Root "out\dl\rdcu-$Flavour-partial.zip" }
+    return Join-Path $Root ("out\dl\" + ($downloadSets[$Set].Zip -f $Flavour))
+}
+
+function Test-BootOnlyName([string]$Path) {
+    return $Path -match '(?i)(^|[/\\])(BOOT|SETUP-NT|IMAGES|CONVERT|W9X)([/\\]|$)' -or
+        $Path -match '(?i)(^|[/\\])(rdcu(2k|xp|2003|x64|nt4|nt35|nt31|-f6-x86|-f6-x64)\.img|txtsetup\.oem|sources\.txt|rdcuboot\.(sys|exe|tag|cat)|wdmhost\.sys|rdcudisk\.sys|rdcumsbv\.(vxd|inf)|(usbd|hidclass|hidparse|usbstor)\.sy_)$' -or
+        $Path -match '(?i)^nt-x86[/\\]rdcuxhci\.cat$'
+}
+
+# Also consumed by the cut extraction verifier.
+$installerOut = Join-Path $Root "out\installer"
+if ($ReleaseScope -eq "98-up") {
+    if ($ScopedInstallerOut -eq "") { $ScopedInstallerOut = "out\installer-98-up" }
+    if (![IO.Path]::IsPathRooted($ScopedInstallerOut)) { $ScopedInstallerOut = Join-Path $Root $ScopedInstallerOut }
+    $installerOut = [IO.Path]::GetFullPath($ScopedInstallerOut)
+    if ($BootInputs -ne "") { Write-Host "NOTE: -BootInputs is ignored with -ReleaseScope 98-up." }
+    if ($ScopedBootconvOut -ne "") { Write-Host "NOTE: -ScopedBootconvOut is ignored with -ReleaseScope 98-up." }
+    if ($NoFloppy) {
+        Write-Host "NOTE: -NoFloppy is ignored with -ReleaseScope 98-up. The base ZIP uses the complete name rdcu-<flavour>.zip."
+    }
+    if ($CdI386 -ne "") { Write-Host "NOTE: -CdI386 is ignored with -ReleaseScope 98-up." }
+    if ($BootSignedX64 -ne "") { Write-Host "NOTE: -BootSignedX64 is ignored with -ReleaseScope 98-up." }
+} elseif ($ScopedInstallerOut -ne "" -or $ScopedBootconvOut -ne "") {
+    throw "-ScopedInstallerOut and -ScopedBootconvOut require -ReleaseScope 98-up"
+}
+
+$installerText = @{
+    "tools\rdcuinst\README.TXT" = @{ Source = "src\installer\README.TXT"; Sections = @("legacy", "helper") }
+    "INSTALL.BAT" = @{ Source = "src\installer\INSTALL.BAT"; Sections = @("console", "boot-systems") }
+}
+function Get-InstallerText([string]$Rel) {
+    $template = $installerText[$Rel]
+    $path = Join-Path $Root $template.Source
+    $text = [IO.File]::ReadAllText($path)
+    $prefix = if ($Rel -eq "INSTALL.BAT") { "rem " } else { "" }
+    foreach ($section in $template.Sections) {
+        $mark = "^$($prefix)@SCOPE:$($section):"
+        $pattern = "(?ms)$($mark)full@\r\n(?<full>.*?)$($mark)98-up@\r\n(?<scoped>.*?)$($mark)end@\r\n"
+        $regions = [regex]::Matches($text, $pattern)
+        if ($regions.Count -ne 1 -or [regex]::Matches($text, "(?m)$mark").Count -ne 3) {
+            throw "$($template.Source): expected one complete scope section '$section'"
+        }
+        $match = $regions[0]
+        if ([string]::IsNullOrWhiteSpace($match.Groups["full"].Value) -or
+            [string]::IsNullOrWhiteSpace($match.Groups["scoped"].Value)) {
+            throw "$($template.Source): empty variant in scope section '$section'"
+        }
+        $variant = if ($ReleaseScope -eq "98-up") { "scoped" } else { "full" }
+        $text = $text.Remove($match.Index, $match.Length).Insert($match.Index, $match.Groups[$variant].Value)
+    }
+    if ($text.Contains("@SCOPE:")) { throw "$($template.Source): unexpected scope marker" }
+    return $text
+}
+
+function Update-ScopedInfComments([string]$Path) {
+    if ($ReleaseScope -ne "98-up") { return }
+    # Match the pinned comments as a unit before changing any of their bytes.
+    # Only the listed lines change. Latin-1 round-trips all other bytes.
+    switch (Split-Path -Leaf $Path) {
+        "rdcuasio.inf" {
+            $old = @('; Windows 98 first edition, Second Edition and ME:')
+            $new = @('; Windows 98 SE and ME:')
+        }
+        "rdcuflp9.inf" {
+            $old = @('; Windows 98 first edition and Second Edition (ME has rdcuflpm.inf): binds',
+                     '; the USB mass storage driver of a storage pack on the system to USB floppy',
+                     '; drives that speak UFI (class 08, subclass 04, protocol 00 or 01). The INF',
+                     '; carries no file. It needs USBSTOR.SYS, USBNTMAP.SYS and USBMPHLP.PDR and',
+                     '; the floppy child binding on the system; neither edition of Windows 98',
+                     '; has them of its own, so a storage pack must have put them there. Where',
+                     '; they are absent the device finds no driver file.')
+            $new = @('; On Windows 98 SE this INF binds a storage pack''s USB mass storage driver',
+                     '; to UFI USB floppy drives (class 08, subclass 04, protocol 00 or 01). ME',
+                     '; uses rdcuflpm.inf. The INF carries no files. The storage pack must supply',
+                     '; USBSTOR.SYS, USBNTMAP.SYS, USBMPHLP.PDR and the floppy child binding.')
+        }
+        "rdcumsc.inf" {
+            $old = @('; The systems are Windows 98 first edition and Second Edition, which have no',
+                     '; mass storage driver of their own. ME carries one, and 2000 and later carry',
+                     '; usbstor.sys, so the installer offers this file only where rdc-usb-windows''s',
+                     '; task 11.21 finds no storage driver (record 0029, section 2). Windows 95 and',
+                     '; NT 3.1 to 4.0 are installed by rdc-winwdm''s installer, with no INF of this',
+                     '; repository; no NT and no 64-bit section here, the image being installed on',
+                     '; x86 alone (scripts/build-msfe.ps1).')
+            $new = @('; Windows 98 SE lacks a built-in USB mass storage driver. The installer',
+                     '; offers this INF there only when no storage driver is present (task 11.21',
+                     '; and design record 0029, section 2). This INF installs the x86 driver',
+                     '; (scripts/build-msfe.ps1).')
+        }
+        "rdcumsio.inf" {
+            $old = @('; Windows 98 first edition, Second Edition and ME, and Windows 95 under',
+                     '; rdc-winwdm''s WINWDM.386')
+            $new = @('; Windows 98 SE and ME')
+        }
+        "rdcuprnm.inf" {
+            $old = @('; listed: 1284.4-only printers are out of scope. Windows 98 first edition',
+                     '; and Second Edition have no usbprint.sys.')
+            $new = @('; listed: 1284.4-only printers are out of scope. Windows 98 SE has no',
+                     '; usbprint.sys.')
+        }
+        "rdcuptpm.inf" {
+            $old = @('; writes. Windows 98 first edition, 98 SE and 2000 have no PTP section in')
+            $new = @('; writes. Windows 98 SE and 2000 have no PTP section in')
+        }
+        "rdcurtsm.inf" {
+            $old = @('; [Models]; the installer offers this file on Windows 98 first edition, 98',
+                     '; SE and ME only,')
+            $new = @('; [Models]; the installer offers this file on Windows 98 SE and ME only,')
+        }
+        "rdcuvdu.inf" {
+            $old = @('; by this repository''s installer on Windows 98 first edition, 98 SE, ME,')
+            $new = @('; by this repository''s installer on Windows 98 SE, ME,')
+        }
+        default { return }
+    }
+    $encoding = [Text.Encoding]::GetEncoding(28591)
+    $before = $encoding.GetString([IO.File]::ReadAllBytes($Path))
+    $pattern = '(?m)^' + (($old | ForEach-Object { [regex]::Escape($_) }) -join '\r?\n')
+    $hits = [regex]::Matches($before, $pattern)
+    if ($hits.Count -ne 1) {
+        Write-Err "$($Path): expected one pinned header match, found $($hits.Count)"
+        exit 1
+    }
+    $hit = $hits[0]
+    $newline = if ($before.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $text = $before.Substring(0, $hit.Index) + ($new -join $newline) +
+        $before.Substring($hit.Index + $hit.Length)
+    [IO.File]::WriteAllBytes($Path, $encoding.GetBytes($text))
+}
+
+$scopeDeny = if ($ReleaseScope -eq "98-up") {
+    [IO.File]::ReadAllText((Join-Path $PSScriptRoot "release-scope-deny.txt")).Trim()
+} else { "" }
+
+function Test-LegacyPayload([string]$Path) {
+    return $scopeDeny -ne "" -and $Path.Replace("\", "/") -match $scopeDeny
+}
+
+function Test-ScopedSetup([string]$Dir, [string]$Rel) {
+    # The ordinary Setup launcher and pinned vendor installers share this name.
+    if ($ReleaseScope -ne "98-up" -or $Rel -notmatch '(^|/)setup\.exe$') { return $false }
+    $path = Join-Path $Dir $Rel
+    $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+    return $bytes.Contains('\BOOT\W9X\SETUP.EXE')
+}
+
+function Test-ScopedInstallerContent([string]$Pkg, [string]$Rel) {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $Pkg $Rel)))
+    if (!$text.Contains("This system is supported from release 2")) {
+        throw "missing release 2 refusal in 98-up installer: $Rel"
+    }
+    if ($text -match '/audio[ \t]+select USB audio and MIDI|WPA supplicant \(rdc-winwdm\):|/boot:convert \[/bootctl:') {
+        throw "legacy installer help or plan under 98-up: $Rel"
+    }
+}
+
+function Get-OfferFolders([string]$Pkg) {
+    $offers = Join-Path $Pkg "USBDRV"
+    if (Test-Path -LiteralPath $offers -PathType Container) {
+        Get-ChildItem -LiteralPath $offers -Directory -Recurse |
+            Where-Object { $families.Contains($_.Name) }
+    }
+}
+
+function Test-OfferTree([string]$Pkg) {
+    $fdCert = Get-ClassReleaseCertificatePath $classReleaseFiles
+    $allowed = @{}
+    $offered = @{}
+    foreach ($row in ($classFiles + $uasFiles + $videoFiles + $testFiles + @($storageExtra) +
+        @(Get-ClassReleaseOffers $classReleaseFiles))) {
+        if (-not $row.ContainsKey("Kind")) { continue }
+        $rowFamilies = if ($row.ContainsKey("Family")) { @($row.Family) } else { $row.Families }
+        foreach ($family in $rowFamilies) {
+            $rel = (Get-OfferDir $row.Kind $family).Replace('\', '/')
+            $allowed["$rel/$($row.Name)"] = $true
+        }
+        if ($row.Name -notin @("README.TXT", "rdcumsc.sys")) { $offered[$row.Name] = $true }
+    }
+    $allowed["USBDRV/uas/nt-x64/rdcuas.cat"] = $true
+    $offered["rdcuas.cat"] = $true
+
+    # A development source pin can lack the released sets that this
+    # installer's table knows how to use when supplied by the release.
+    $declared = $allowed.Clone()
+    if ($classReleaseFiles.Count -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot "class-release-files.sha256") -PathType Leaf)) {
+        foreach ($row in @(Get-ClassReleaseOffers (Get-ClassReleaseFiles $script:ClassReleasePin))) {
+            $declared["USBDRV/$($row.Kind)/$($row.Families[0])/$($row.Name)"] = $true
+        }
+    }
+
+    # Compare the declared paths in both directions. The catalog and viewer
+    # can be absent from the staged tree, but their paths are still declared.
+    $table = Get-PkgTable
+    if ($null -ne $table) {
+        $installer = @{}
+        $offerFamilies = @('98-me', 'nt-x86', 'nt-x64')
+        foreach ($row in $table) {
+            for ($i = 0; $i -lt $offerFamilies.Count; $i++) {
+                $path = $row.Fam[$i]
+                if ($path -notlike 'USBDRV\*') { continue }
+                $rel = $path.Replace('\', '/')
+                if ((Split-Path -Leaf (Split-Path -Parent $path)) -ne $offerFamilies[$i] -or
+                    -not $declared.ContainsKey($rel)) {
+                    Fail "instPkgFiles names $rel for $($offerFamilies[$i]), but the package declares no such offer for that family"
+                }
+                $installer[$rel] = $true
+            }
+        }
+        foreach ($rel in $allowed.Keys) {
+            if (-not $installer.ContainsKey($rel)) {
+                Fail "$rel is declared by the package, but no row of instPkgFiles names it"
+            }
+        }
+    }
+    foreach ($rel in (Get-TreeFiles $Pkg)) {
+        if ($rel -like "USBDRV/*") {
+            if ($rel -cne "USBDRV/rdc-usb-function-drivers.cer" -and -not (Test-ShortName (Split-Path -Leaf $rel))) {
+                Fail "${rel}: not an 8.3 name"
+            }
+            if ($rel -ne $fdCert -and -not $allowed.ContainsKey($rel)) {
+                Fail "unexpected offered driver path: $rel"
+            }
+        }
+        if (($rel -match '^(98-me|nt-x86|nt-x64)/' -and $offered.ContainsKey((Split-Path -Leaf $rel))) -or
+            $rel -like "test/98-me/uac1/*") {
+            Fail "offered driver outside USBDRV: $rel"
+        }
+    }
+    foreach ($folder in (Get-OfferFolders $Pkg)) {
+        $rel = $folder.FullName.Substring($Pkg.Length + 1)
+        $names = @{}
+        foreach ($file in (Get-ChildItem -LiteralPath $folder.FullName -File)) {
+            if ($names.ContainsKey($file.Name)) { Fail "$rel/$($file.Name): the name is in the folder twice" }
+            $names[$file.Name] = $true
+            if ($file.Extension -ieq ".inf") {
+                $text = [IO.File]::ReadAllText($file.FullName)
+                if ($file.Name -ine 'rdcuvdu.inf' -and ($text -notmatch '(?im)^\s*;\s*SPDX-License-Identifier:\s*\S' -or
+                    $text -notmatch '(?im)^\s*;\s*Copyright\b')) {
+                    Fail "$rel/$($file.Name): no SPDX-License-Identifier line or no Copyright line"
+                }
+            }
+        }
+        foreach ($name in (Get-NamedFiles $folder.FullName $families[$folder.Name].Arch -AllSections)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName $name) -PathType Leaf)) {
+                Fail "${rel}: its INF names $name, which is not in the folder"
+            }
+        }
+    }
+}
+
+function Test-NormalTree([string]$Pkg) {
+    if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { return }
+    if ($treeCarried) {
+        foreach ($rel in $treeFiles.Keys) {
+            $source = Join-Path $Root $treeFiles[$rel]
+            $target = Join-Path $Pkg $rel
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+                (Get-Item -LiteralPath $target).Length -eq 0) {
+                throw "missing or empty USB Tree file in the package: $($rel.Replace('/', '\'))"
+            }
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+                throw "$($rel.Replace('/', '\')) does not match $($treeFiles[$rel])"
+            }
+        }
+    }
+    $uasPaths = @{}
+    foreach ($e in $uasFiles) {
+        foreach ($fam in $e.Families) {
+            $rel = "USBDRV/$($e.Kind)/$fam/$($e.Name)"
+            $uasPaths[$rel] = $true
+            if ($carriesUas -and -not (Test-Path -LiteralPath (Join-Path $Pkg $rel) -PathType Leaf)) {
+                throw "missing UAS part file for this installer build: $rel"
+            }
+        }
+    }
+    $uasPaths["USBDRV/uas/nt-x64/rdcuas.cat"] = $true
+    $uasNames = @($uasFiles | ForEach-Object { $_.Name }) + @("rdcuas.cat")
+    $releaseFaults = @(Test-ClassReleaseFiles $Pkg $classReleaseFiles)
+    if ($releaseFaults.Count -gt 0) { throw ($releaseFaults -join "`r`n") }
+    foreach ($rel in (Get-TreeFiles $Pkg)) {
+        if ((Split-Path -Leaf $rel) -ieq "rdcumidm.inf") {
+            throw "unexpected manufacturer MIDI INF: $rel"
+        }
+        if ($rel -like "tools/rdcutree/*" -and -not $treeFiles.Contains($rel)) {
+            throw "unexpected USB Tree file in the package: $rel"
+        }
+        if ($uasNames -contains (Split-Path -Leaf $rel) -and
+            (-not $carriesUas -or -not $uasPaths.ContainsKey($rel))) {
+            throw "unexpected UAS part file for this installer build: $rel"
+        }
+        if (Test-ScopedSetup $Pkg $rel) { throw "legacy payload under 98-up: $rel (9x USB boot front end)" }
+        if (Test-LegacyPayload $rel) { throw "legacy payload under 98-up: $rel" }
+        if ($ReleaseScope -eq "98-up" -and $rel -like "*.inf") {
+            $inf = [IO.File]::ReadAllText((Join-Path $Pkg $rel))
+            if ($classInfHashes.ContainsKey($rel)) {
+                # Scope limits installation. Preserve the released INF comments.
+                $inf = $inf -replace '(?m);[^\r\n]*', ''
+            }
+            if ($inf -match '\b(first edition|Windows 95|rdc-winwdm)\b') {
+                throw "legacy installation text in 98-up INF: $rel ($($Matches[0]))"
+            }
+        }
+        if (Test-BootOnlyName $rel) { throw "boot-only path in ordinary staging: $rel" }
+        if ($rel -ieq "nt-x64/rdcuxhci.cat") {
+            # The BOOT catalog's DER attribute binds each member's whole
+            # file, in addition to the SIP digest used by Setup.
+            $encoding = [Text.Encoding]::GetEncoding(28591)
+            $tag = $encoding.GetString([Text.Encoding]::BigEndianUnicode.GetBytes("RdcSha256"))
+            $data = $encoding.GetString([IO.File]::ReadAllBytes((Join-Path $Pkg $rel)))
+            if ($data.Contains($tag)) { throw "BOOT catalog in ordinary staging: $rel" }
+        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $Pkg "BOOT")) { throw "BOOT in ordinary staging" }
+    Test-OfferTree $Pkg
+    if ($ReleaseScope -eq "98-up") {
+        foreach ($family in $families.Keys) {
+            foreach ($name in $families[$family].Files.Keys) {
+                if (-not (Test-Path -LiteralPath (Join-Path $Pkg "$family/$name") -PathType Leaf)) {
+                    throw "98-up requires $family/$name"
+                }
+            }
+        }
+        $images = @{
+            "SETUP.EXE" = "x86\SETUP.EXE"
+            "tools/rdcuinst/RDCUDI.EXE" = "win16\RDCUDI.EXE"
+        }
+        foreach ($name in @("RDCUINST", "RDCUWIZ", "RDCUSCR", "RDCUFIN")) {
+            $images["tools/rdcuinst/$name.EXE"] = "x86\$name.EXE"
+        }
+        foreach ($name in @("RDCUIN64", "RDCUWZ64", "RDCUSC64", "RDCUFN64")) {
+            $images["tools/rdcuinst/$name.EXE"] = "amd64\$name.EXE"
+        }
+        foreach ($rel in $images.Keys) {
+            $source = Join-Path $installerOut $images[$rel]
+            $target = Join-Path $Pkg $rel
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+                -not (Test-Path -LiteralPath $source -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+                throw "$rel does not match the 98-up installer build at $installerOut"
+            }
+            if ($rel -match '(^|/)(setup|rdcuinst|rdcuin64|rdcuwiz|rdcuwz64|rdcuscr|rdcusc64)\.exe$') {
+                Test-ScopedInstallerContent $Pkg $rel
+            }
+        }
+        foreach ($rel in $installerText.Keys) {
+            $target = Join-Path $Pkg $rel
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+                [IO.File]::ReadAllText($target) -cne (Get-InstallerText $rel)) {
+                throw "$rel does not match the 98-up installer template"
+            }
+        }
+    }
+}
+
+function Invoke-BootPackage([string[]]$Arguments) {
+    $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $lines = @(& $python -I (Join-Path $PSScriptRoot "boot-package.py") @Arguments --release-scope $ReleaseScope 2>&1 |
+            ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { throw ($lines -join "`n") }
+        return $lines
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+function Get-BootImages([string]$Boot) {
+    foreach ($line in (Invoke-BootPackage @("images", "--boot", $Boot))) {
+        $family, $name = $line -split " ", 2
+        @{ Family = $family; Image = $name }
+    }
+}
+
+function Test-BootTree([string]$Boot, [string]$Pkg, [string]$Flavour) {
+    $argsBoot = @("check", "--root", $Root, "--boot", $Boot, "--package", $Pkg, "--flavour", $Flavour)
+    if ($BootSignedX64 -ne "") { $argsBoot += "--signed" }
+    Invoke-BootPackage $argsBoot | ForEach-Object { Write-Host $_ }
+}
+
+function New-BootTree([string]$Pkg, [string]$Boot, [string]$Flavour) {
+    if ($BootInputs -eq "") {
+        throw "BOOT requires -BootInputs (README, converter front ends and Windows Own manifest; full also needs the WDMHOST release)"
+    }
+    $inputs = (Resolve-Path -LiteralPath $BootInputs).Path
+    $preflight = @("preflight", "--inputs", $inputs, "--root", $Root)
+    Invoke-BootPackage $preflight | ForEach-Object { Write-Host $_ }
+    $makecat = Get-Wdk71MakeCat -Root $Root -Wdk $Wdk
+    if (-not (Test-Path -LiteralPath $makecat -PathType Leaf)) { throw "BOOT needs the WDK catalog builder at $makecat" }
+    $private = Join-Path $Root ("out\ntboot\private-" + [Guid]::NewGuid().ToString("N"))
+    $hosted = Join-Path $private "hosted"
+    $providers = @{}
+    $buildStages = @()
+    foreach ($set in @("Full", "Ehci", "Xhci")) {
+        $leaf = (Split-Path -Leaf $private) + "-" + $set
+        $providers[$set] = Join-Path $private $leaf
+        $buildStages += Join-Path $Root ("out\ntboot\stage\" + $leaf)
+    }
+    $powershell = (Get-Process -Id $PID).Path
+    try {
+        if (-not (Copy-TreeVerified (Join-Path $Pkg "winwdm") $hosted "BOOT provider inputs")) { throw "cannot stage provider inputs" }
+        foreach ($set in @("Full", "Ehci", "Xhci")) {
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build-ntboot.ps1") `
+                -Winwdm $hosted -Out $providers[$set] -Root $Root -ProviderSet $set
+            if ($LASTEXITCODE -ne 0) { throw "BOOT $set provider build failed ($LASTEXITCODE)" }
+        }
+
+        $argsBoot = @("assemble", "--root", $Root, "--boot", $Boot, "--inputs", $inputs, "--package", $Pkg,
+            "--flavour", $Flavour, "--makecat", (Resolve-Path -LiteralPath $makecat).Path,
+            "--provider", $providers.Full, "--ehci-provider", $providers.Ehci,
+            "--xhci-provider", $providers.Xhci, "--hosted", $hosted)
+        if ($BootSignedX64 -ne "") { $argsBoot += @("--signed-x64", (Resolve-Path -LiteralPath $BootSignedX64).Path) }
+        Invoke-BootPackage $argsBoot | ForEach-Object { Write-Host $_ }
+        $images = Join-Path $Boot "IMAGES"
+        Get-Content -LiteralPath (Join-Path $images "NTSETUP.TXT") | ForEach-Object { Write-Host $_ }
+        $firstX86 = $null
+        foreach ($entry in (Get-BootImages $Boot)) {
+            $family = $entry.Family
+            $image = Join-Path $images $entry.Image
+            if ($family -eq "X86" -and $firstX86) {
+                Copy-Item -LiteralPath $firstX86 -Destination $image
+                continue
+            }
+            $mode = @()
+            if ($family -eq "X64" -and $BootSignedX64 -ne "") { $mode += "-BootSigned" }
+            $mediaOutput = @(& $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "make-f6-floppy.ps1") `
+                -Package (Join-Path $Boot "SETUP-NT\$family") -Out $image -BootFamily $family -Root $Root @mode)
+            if ($LASTEXITCODE -ne 0) { throw "BOOT $family image failed ($LASTEXITCODE): $($mediaOutput -join "`n")" }
+            $mediaOutput | ForEach-Object { Write-Host $_ }
+            if ($family -eq "X86") { $firstX86 = $image }
+        }
+        if ($CdI386 -ne "") {
+            $local = Join-Path $Root "out\local\f6\$Flavour"
+            New-Item -ItemType Directory -Path $local -Force | Out-Null
+            $bootWdk = $makecat | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "make-f6-floppy.ps1") `
+                -Package (Join-Path $Boot "SETUP-NT\X86") -Out (Join-Path $local "RDCUX86.IMG") `
+                -BootFamily X86 -Root $Root -CdI386 $CdI386 -Wdk $bootWdk
+            if ($LASTEXITCODE -ne 0) { throw "local X86 media assembly failed ($LASTEXITCODE)" }
+        }
+    } finally {
+        foreach ($path in @($private) + $buildStages) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+        }
+    }
+}
+
+function Write-DownloadZip {
+    # Explicit entries keep '/' paths and ordinal order on PowerShell 5.1.
+    param([string]$Dir, [string]$Zip, $Day)
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
+    $archive = [System.IO.Compression.ZipFile]::Open($Zip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($rel in (Get-TreeFiles $Dir)) {
+            if ($null -eq $Day) {
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,
+                    (Join-Path $Dir $rel.Replace('/', '\')), $rel, [System.IO.Compression.CompressionLevel]::Optimal)
+                continue
+            }
+            $entry = $archive.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+            # ZIP stores an offset-free calendar time. Set it before the
+            # entry's local header is written by the Create-mode stream.
+            $entry.LastWriteTime = [DateTimeOffset]::new($Day, [TimeSpan]::Zero)
+            $inputFile = [IO.File]::OpenRead((Join-Path $Dir $rel.Replace('/', '\')))
+            try {
+                $outputEntry = $entry.Open()
+                try { $inputFile.CopyTo($outputEntry) }
+                finally { $outputEntry.Dispose() }
+            } finally { $inputFile.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+}
+
+function Test-DownloadZip {
+    # Names are case-sensitive, unique and in tree order; bytes include sums.
+    param([string]$Dir, [string]$Zip, [string]$Label, $Day)
+    if (-not (Test-Path -LiteralPath $Zip -PathType Leaf)) { Fail "${Label}: zip is missing: $Zip"; return $false }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = $null
+    $ok = $true
+    try {
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+        $files = @(Get-TreeFiles $Dir)
+        if ($archive.Entries.Count -ne $files.Count) { Fail "${Label}: zip entry count differs from the tree"; $ok = $false }
+        $i = 0
+        foreach ($entry in $archive.Entries) {
+            if ($null -ne $Day -and $entry.LastWriteTime.DateTime -ne $Day) {
+                Fail "${Label}: zip entry timestamp differs from the cut date at midnight: $($entry.FullName)"
+                $ok = $false
+            }
+            if (Test-LegacyPayload $entry.FullName) { Fail "$($Label): legacy zip payload under 98-up: $($entry.FullName)"; $ok = $false }
+
+            if ($i -ge $files.Count -or $entry.FullName -cne $files[$i]) {
+                Fail "${Label}: zip entry name or order differs from the tree: $($entry.FullName)"
+                $ok = $false
+            } else {
+                $stream = $entry.Open()
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $hash = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+                finally { $sha.Dispose(); $stream.Dispose() }
+                $path = Join-Path $Dir $files[$i].Replace('/', '\')
+                if ($hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash) {
+                    Fail "${Label}: zip entry hash differs from the tree: $($entry.FullName)"
+                    $ok = $false
+                }
+            }
+            $i++
+        }
+    } catch { Fail "${Label}: zip cannot be read: $_"; $ok = $false }
+    finally { if ($null -ne $archive) { $archive.Dispose() } }
+    return $ok
+}
+
+function New-Download {
+    # Each set is rebuilt independently; only base copies the package.
+    param([string]$Set, [string]$Flavour)
+    $row = $downloadSets[$Set]
+    $pkg = Join-Path $Root ("out\pkg\" + $Flavour)
+    $dst = Join-Path $Root ("out\dl\{0}\{1}" -f $row.Dir, $Flavour)
+    $zip = Get-DownloadZip $Set $Flavour
+    $label = "download ${Set} ${Flavour}"
+    Write-Step ("download {0}, flavour {1}: out\dl\{0}\{1}" -f $Set, $Flavour)
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    if ($Set -eq "external") {
+        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        $ok = Copy-ExternalSet (Join-Path $dst $row.Adds) "${label}\EXTDRV"
+    } else {
+        $ok = Copy-TreeVerified $pkg $dst $label
+        if ($ok) {
+            try {
+                Test-NormalTree $pkg
+                if ($ReleaseScope -eq "full" -and $NoFloppy) {
+                    if ($Release -or $CdI386 -ne "" -or $BootSignedX64 -ne "") {
+                        throw "-NoFloppy stages a developer partial package and cannot make a complete release base zip"
+                    }
+                } elseif ($ReleaseScope -eq "full") {
+                    New-BootTree $pkg (Join-Path $dst "BOOT") $Flavour
+                }
+            } catch {
+                Fail "${label}: $_"
+                $ok = $false
+            }
+        }
+    }
+    if (-not $ok) {
+        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+        return
+    }
+    if (-not (Write-DownloadSums $dst $label)) { return }
+    $allowed = if ($row.Adds -ne "") { @($row.Adds) } else { @() }
+    if (-not (Test-DownloadTree $dst $pkg $label $allowed $Flavour)) { return }
+    if ($Set -eq "external" -and -not (Test-ExternalPayload $dst $label)) { return }
+    $tmp = "$zip.tmp"
+    try {
+        Write-DownloadZip $dst $tmp $releaseDay
+        if (-not (Test-DownloadZip $dst $tmp $label $releaseDay)) { return }
+        Move-Item -LiteralPath $tmp -Destination $zip
+    } catch {
+        Fail "${label}: zip could not be made: $_"
+        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+        return
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+    if (Test-Path -LiteralPath $zip) {
+        $n = @(Get-TreeFiles $dst).Count
+        $extra = if ($row.Adds -ne "") { ", with $($row.Adds)\ from rdc-usb-external-drivers at $script:externalCommit" } else { ", the package's bytes" }
+        Write-Ok ("out\dl\{0}\{1}: {2} file(s), SHA256.TXT and zip checked{3}" -f $row.Dir, $Flavour, $n, $extra)
+    }
+}
+
+function Test-Downloads {
+    # Each tree and zip checked again, base against the package and
+    # external against the pinned checkout alone.
+    $extChecked = $false
+    foreach ($fl in $Flavour) {
+        $pkg = Join-Path $Root ("out\pkg\" + $fl)
+        foreach ($set in @("base", "external")) {
+            if (-not ($Download -contains $set)) { continue }
+            $row = $downloadSets[$set]
+            $dst = Join-Path $Root ("out\dl\{0}\{1}" -f $row.Dir, $fl)
+            $label = "download ${set} ${fl}"
+            if (-not (Test-Path -LiteralPath $dst -PathType Container)) { Fail "${label}: $dst is not there"; continue }
+            $allowed = if ($row.Adds -ne "") { @($row.Adds) } else { @() }
+            $ok = Test-DownloadTree $dst $pkg $label $allowed $fl
+            if ($row.Adds -ne "") {
+                if (-not $extChecked) {
+                    $why = Resolve-ExternalSet
+                    if ($why -ne "") { Fail "download external ${fl}: $why" }
+                    $extChecked = $true
+                }
+                if ($script:externalRoot -eq "") { $ok = $false }
+                elseif (-not (Test-ExternalPayload $dst $label)) { $ok = $false }
+            }
+            if (-not (Test-DownloadZip $dst (Get-DownloadZip $set $fl) $label $releaseDay)) { $ok = $false }
+            if ($ok) {
+                $extra = if ($row.Adds -ne "") { ", with $($row.Adds)\" } else { ", the package's bytes" }
+                Write-Ok ("out\dl\{0}\{1}: SHA256.TXT and zip checked{2}" -f $row.Dir, $fl, $extra)
+            }
+        }
+    }
+}
+
+# A downloads-only run reads an existing build and the release pin; a check
+# run makes nothing. The default is the base download alone; the external set
+# is asked for by name and refuses, loudly, until its repository exists.
+$downloadClassPin = if ($Download -contains "base" -and $classReleaseFiles.Count -gt 0) {
+    if ($ClassDir -eq "") { $ClassDir = if (($fdEnv = Get-FunctionDriversEnvDir)) { $fdEnv } else { Join-Path $Root "..\rdc-usb-function-drivers" } }
+    if (-not (Test-Path -LiteralPath $ClassDir -PathType Container)) {
+        Write-Err "No function-drivers checkout at $ClassDir (use -ClassDir to check the release inventory)"
+        exit 1
+    }
+    $ClassDir = (Resolve-Path -LiteralPath $ClassDir).Path
+    if ($DownloadsOnly -or $CheckDownloads) { $classPin } else { $expectedClass }
+}
+# A tree with a release inventory must use it for base packaging.
+if ($Download -contains "base" -and $classReleaseFiles.Count -eq 0 -and
+    (Test-Path -LiteralPath (Join-Path $Root "scripts/class-release-files.sha256") -PathType Leaf)) {
+    Write-Err "No released function-driver inventory matches the selected pin"
+    exit 1
+}
+$carriesUas = $false
+if ($Download -contains "base" -or (-not $CheckDownloads -and -not $DownloadsOnly)) {
+    # Build the installer for the selected scope before packaging. A stale
+    # installer built with a different declaration can disagree with the
+    # package inventory. Refuse an unreadable or ambiguous declaration.
+    try {
+        $carriesUas = Get-PackageUasPart $Root
+    } catch {
+        Write-Err "$_"
+        exit 1
+    }
+}
+# UAS follows the installer declaration for both source and release files.
+if (-not $carriesUas) { Remove-ClassReleaseUas $classReleaseFiles }
+# Check the pin itself before copying, including when checking a ready folder.
+$inventoryPin = if ($DownloadsOnly -or $CheckDownloads) { $downloadClassPin } else { $expectedClass }
+if ($classReleaseFiles.Count -gt 0 -and $inventoryPin) {
+    $sources = @($classReleaseFiles.Values | ForEach-Object { "releases/$($_.Source)" } | Sort-Object -Unique)
+    $entries = @(& git -C $ClassDir ls-tree -r --name-only $inventoryPin -- releases)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "Cannot read releases/ at function-driver pin $inventoryPin"
+        exit 1
+    }
+    foreach ($source in $sources) {
+        if ($source -cnotin $entries) {
+            Write-Err "Function-driver pin $inventoryPin lacks $source"
+            exit 1
+        }
+    }
+}
+$classInfHashes = Get-ClassReleaseInfHashes $classReleaseFiles
+
+if ($CheckDownloads) {
+    if ($ReleaseScope -eq "full" -and $NoFloppy -and $Release -and $Download -contains "base") {
+        Write-Err "-NoFloppy cannot check a complete release base zip"
+        exit 1
+    }
+    Test-Downloads
+    if ($failed -ne 0) { Write-Err "$failed download fault(s)"; exit 1 }
+    exit 0
+}
+$externalMissing = $false
+if ($Download -contains "external") {
+    $externalWhy = Resolve-ExternalSet
+    if ($externalWhy -ne "") {
+        Write-Err "download external: $externalWhy"
+        $externalMissing = $true
+    } else {
+        $script:externalOk = $true
+    }
+} else {
+    Write-Host "out\dl\external\<flavour> is not made: the download with rdc-usb-external-drivers waits on that repository and src\wdm\external.commit (task 13.5; -Download external)"
+}
+if ($DownloadsOnly) {
+    foreach ($fl in $Flavour) {
+        foreach ($set in @("base", "external")) {
+            if (-not ($Download -contains $set)) { continue }
+            if ($set -eq "external" -and -not $script:externalOk) { continue }
+            New-Download $set $fl
+        }
+    }
+    if ($externalMissing) { $failed++ }
+    if ($failed -ne 0) { Write-Err "$failed download fault(s)"; exit 1 }
+    exit 0
+}
+
+# The webcam driver (design record 0062, section 9.1): rdcuvdu.inf and the
+# one image it names, rdcuvdu.sys, from scripts\build-class.ps1's
+# out\class\video where the class pin has made them, both or neither, in
+# USBDRV\video\98-me and USBDRV\video\nt-x86, for x86 alone, so
+# in no other folder. The optional standalone viewer requires both files
+# and is carried for users to run directly from the package.
+$vdFamilies = @("98-me", "nt-x86")
+$vdSrc = Join-Path $Root "out\class\video"
+$vdViewer = Test-Path -LiteralPath (Join-Path $vdSrc "rdcucam.exe") -PathType Leaf
+$vdInfPresent = Test-Path -LiteralPath (Join-Path $vdSrc "rdcuvdu.inf") -PathType Leaf
+$vdMade = $vdInfPresent
+$vdImage = @()
+if ($vdMade) {
+    $vdImage = @(Get-NamedFiles $vdSrc "x86")
+    if ($vdImage.Count -ne 1 -or $vdImage[0] -ine "rdcuvdu.sys") {
+        Fail "out\class\video\rdcuvdu.inf names $($vdImage -join ', ') in [SourceDisksFiles], not the one image rdcuvdu.sys the installer's table names"
+        $vdMade = $false
+    }
+} elseif (-not $vdViewer) {
+    Write-Host "USBDRV\video\98-me\, USBDRV\video\nt-x86\: the webcam driver is not carried: out\class\video holds no rdcuvdu.inf (the class pin has not made it)"
+}
+if ($vdViewer -and (-not $vdInfPresent -or ($vdMade -and -not (Test-Path -LiteralPath (Join-Path $vdSrc "rdcuvdu.sys") -PathType Leaf)))) {
+    Fail "out\class\video\rdcucam.exe requires rdcuvdu.inf and rdcuvdu.sys"
+    $vdMade = $false
+}
+
+# The storage and UAS WDM class binaries (design record 0072; roadmap tasks
+# 8.9 and 11.26): from scripts\build-class.ps1's output, out\class\<driver>,
+# into the family folders design record 0072, section 2.2 names. Each row:
+# Driver (out\class\<driver>), Name (its file in the folder), Families, and
+# Sub, the fallback under out\class\<driver> ("" the folder itself,
+# "amd64" the amd64 image). The release pin uses the published files and
+# generates a receipt over their bytes. Other receipt-capable pins carry
+# the receipt made by their build.
+$binFiles = @(
+    @{ Driver = "msc"; Name = "rdcumsc.sys";  Families = @("98-me"); Sub = "" }
+    @{ Driver = "msc"; Name = "rdcumsc.inf";  Families = @("98-me"); Sub = "" }
+    @{ Driver = "msc"; Name = "rdcumsio.pdr"; Families = @("98-me"); Sub = "" }
+    @{ Driver = "msc"; Name = "rdcumsio.inf"; Families = @("98-me"); Sub = "" }
+)
+if ($msBootReceipt -and $classReleaseFiles.Count -eq 0) {
+    $binFiles += @{ Driver = "msc"; Name = "RDCUMSBT.TXT"; Families = @("98-me"); Sub = "" }
+}
+if ($carriesUas) { $binFiles += $uasFiles }
+
+foreach ($fl in $Flavour) {
+    $pkg = Join-Path $Root "out\pkg\$fl"
+    Write-Step "packages, flavour ${fl}: out\pkg\$fl"
+    if (Test-Path -LiteralPath $pkg) { Remove-Item -LiteralPath $pkg -Recurse -Force }
+    $blocked = $false
+    foreach ($arch in @("x86", "amd64")) {
+        $pending = Join-Path $Root "out\wdm\$arch\$fl\rdcuxhci.pending"
+        if (Test-Path -LiteralPath $pending) {
+            Fail "${arch} ${fl}: xHCI output has a pending rebuild ($pending); rebuild before packaging"
+            $blocked = $true
+        }
+    }
+    $componentMarkers = @("out\ehci\x86\$fl\rdcuehci.pending")
+    if ($markCarried) { $componentMarkers += @("out\wdm\mark\x86\rdcumark.pending", "out\wdm\mark\amd64\rdcumark.pending") }
+    if ($ReleaseScope -eq "full") { $componentMarkers += "out\usbd\x86\rdcuusbd.pending" }
+    foreach ($path in $componentMarkers) {
+        $pending = Join-Path $Root $path
+        if (Test-Path -LiteralPath $pending) {
+            Fail "${fl}: output has a pending rebuild ($pending); rebuild before packaging"
+            $blocked = $true
+        }
+    }
+    if ($blocked) { continue }
+    New-Item -ItemType Directory -Path $pkg | Out-Null
+    # Windows INFs use the date from the staged x86 host INF. The released
+    # function-driver pin supplies its own DriverVer date and INF bytes.
+    $pkgDate = $null
+    $xinf = Join-Path $Root "out\wdm\x86\$fl\rdcuxhci.inf"
+    if (Test-Path -LiteralPath $xinf -PathType Leaf) {
+        foreach ($l in [System.IO.File]::ReadAllLines($xinf)) {
+            if ($l -match '^\s*DriverVer\s*=\s*([0-9]{2}/[0-9]{2}/[0-9]{4})\s*,') { $pkgDate = $Matches[1]; break }
+        }
+    }
+    foreach ($fam in $families.Keys) {
+        $spec = $families[$fam]
+        $dst = Join-Path $pkg $fam
+        New-Item -ItemType Directory -Path $dst | Out-Null
+        $build = Join-Path $Root ("out\wdm\{0}\{1}" -f $spec.Arch, $fl)
+        foreach ($name in $spec.Files.Keys) {
+            if (-not (Test-ShortName $name)) { Fail "${fam}\${name}: not an 8.3 name"; continue }
+            $from = $spec.Files[$name]
+            $src = if ($from.StartsWith("out:")) { Join-Path $build $from.Substring(4) }
+                   elseif ($from.StartsWith("ehci:")) { Join-Path (Join-Path $Root ("out\ehci\{0}\{1}" -f $spec.Arch, $fl)) $from.Substring(5) }
+                   else { Join-Path $Root ("src\wdm\" + $from.Substring(4)) }
+            if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "${fam}\${name}: its source $src is not there (build src\wdm and src\wdm\ehci first)"; continue }
+            $to = Join-Path $dst $name
+            Copy-Item -LiteralPath $src -Destination $to
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $to).Hash) {
+                Fail "${fam}\${name}: the copy differs from $src"
+            }
+        }
+        $rows = @($classFiles) + @($binFiles) + @(Get-ClassReleaseOffers $classReleaseFiles)
+        if ($classReleaseFiles.Count -gt 0 -or
+            (Test-Path -LiteralPath (Join-Path $Root "out\class\msc\rdcumsc.sys") -PathType Leaf)) {
+            $rows += $storageExtra
+        }
+        if ($vdMade) {
+            $rows += @($videoFiles | Where-Object { -not $_.ContainsKey("Viewer") -or $vdViewer })
+        }
+        foreach ($e in @($rows | Where-Object { $_.Families -contains $fam })) {
+            $name = $e.Name
+            $folder = if ($e.ContainsKey("Kind")) { Get-OfferDir $e.Kind $fam } else { $fam }
+            $rel = "$folder\$name"
+            $to = Join-Path $pkg $rel
+            if (-not (Test-ShortName $name)) { Fail "${rel}: not an 8.3 name"; continue }
+            if (Test-Path -LiteralPath $to) { Fail "${rel}: the name is in the folder twice"; continue }
+            $from = if ($e.ContainsKey("Source")) { $e.Source }
+                    elseif ($e["Kind"] -eq "video") { "out\class\video\$name" }
+                    else { Join-Path (Join-Path "out\class\$($e.Driver)" $e.Sub) $name }
+            $src = if ($e.ContainsKey("Source")) { Join-Path $ClassDir $from } else { Join-Path $Root $from }
+            $src = Get-ClassPackageSource $rel $src
+            New-Item -ItemType Directory -Path (Split-Path -Parent $to) -Force | Out-Null
+            if (-not (Copy-PackageFile $src $to $rel "the pinned function-drivers checkout or scripts\build-class.ps1 supplies it")) { continue }
+            if ($name -like "*.inf") {
+                $inf = [IO.File]::ReadAllText($to)
+                if ($e.Name -ine 'rdcuvdu.inf' -and ($inf -notmatch '(?im)^\s*;\s*SPDX-License-Identifier:\s*\S' -or
+                    $inf -notmatch '(?im)^\s*;\s*Copyright\b')) {
+                    Fail "${rel}: $from carries no SPDX-License-Identifier line or no Copyright line"
+                }
+                $releasedInf = $classInfHashes.ContainsKey($rel.Replace('\', '/'))
+                if (-not $releasedInf) {
+                    if ($null -ne $pkgDate) {
+                        [IO.File]::WriteAllText($to, (Set-DriverVerDate $inf $pkgDate $Root), [Text.Encoding]::ASCII)
+                    }
+                    if (($fam -eq "98-me" -and $name -notin @("rdcumsc.inf", "rdcumsio.inf")) -or
+                        $e["Kind"] -eq "video") { Update-ScopedInfComments $to }
+                }
+            }
+            $note = if ($e.ContainsKey("Set")) { "  rdc-usb-function-drivers $from, $($e.Set) set" } else { "" }
+            Write-Host ("  {0}  {1} bytes  {2}{3}" -f $rel, (Get-Item -LiteralPath $to).Length, (Get-FileHash -LiteralPath $to).Hash.ToLowerInvariant(), $note)
+        }
+        if ($fam -eq "98-me") {
+            try {
+                if ($msBootReceipt -and $classReleaseFiles.Count -gt 0) {
+                    $receipt = Get-MsBootReceipt $dst $expectedClass
+                    [IO.File]::WriteAllText((Join-Path $dst "RDCUMSBT.TXT"), $receipt, [Text.Encoding]::ASCII)
+                }
+                if ($msBootReceipt) { Confirm-MsBootReceipt $dst $expectedClass }
+                if ($ReleaseScope -eq "98-up" -and $classInfHashes.Count -eq 0) {
+                    foreach ($name in @("rdcumsc.inf", "rdcumsio.inf")) {
+                        $path = Join-Path $dst $name
+                        if (Test-Path -LiteralPath $path -PathType Leaf) { Update-ScopedInfComments $path }
+                    }
+                }
+                if ($msBootReceipt -and $ReleaseScope -eq "98-up" -and $classInfHashes.Count -eq 0) {
+                    $receipt = Get-MsBootReceipt $dst $expectedClass
+                    [IO.File]::WriteAllText((Join-Path $dst "RDCUMSBT.TXT"), $receipt, [Text.Encoding]::ASCII)
+                }
+            } catch { Fail "98-me storage boot receipt: $_" }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $dst "rdcuxhci.inf"))) { continue }
+        foreach ($n in (Get-NamedFiles $dst $spec.Arch)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $dst $n) -PathType Leaf)) {
+                # The 98 SE and ME folder holds no helper: the INF names it for
+                # its NT sections alone, which 98 SE and ME never read.
+                if ($fam -eq "98-me" -and $n -ieq "rdcuhlpr.sys") { continue }
+                Fail "${fam}: its INF or txtsetup.oem names $n, which is not in the folder"
+            }
+        }
+        foreach ($f in (Get-ChildItem -LiteralPath $dst -File)) {
+            $from = @($classFiles | Where-Object { $_.Name -ieq $f.Name -and $_.Families -contains $fam })
+            $note = if ($from.Count -gt 0) { "  rdc-usb-function-drivers $($from[0].Source), $($from[0].Set) set" } else { "" }
+            Write-Host ("  {0}\{1}  {2} bytes  {3}{4}" -f $fam, $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $note)
+        }
+    }
+    # UAS, gamepad, MIDI and audio retain their pinned x64 signatures.
+    # Their shared certificate belongs to USBDRV, outside the family folders.
+    $releaseExtras = @(Get-ClassReleaseCertificatePath $classReleaseFiles)
+    $uasCatalog = "USBDRV/uas/nt-x64/rdcuas.cat"
+    if ($classReleaseFiles.ContainsKey($uasCatalog)) { $releaseExtras += $uasCatalog }
+    foreach ($rel in $releaseExtras) {
+        $to = Join-Path $pkg $rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $to) -Force | Out-Null
+        [void](Copy-PackageFile (Get-ClassPackageSource $rel "") $to $rel "the pinned function-driver release supplies it")
+    }
+
+    # The older systems' folder (design record 0053, section 11).
+    if ($ReleaseScope -eq "full") {
+        $wwDst = Join-Path $pkg "winwdm"
+        New-Item -ItemType Directory -Path $wwDst | Out-Null
+        $wwDate = $pkgDate
+        if ($null -eq $wwDate) {
+            Fail "winwdm: no DriverVer date in $xinf, this flavour's rdcuxhci.inf, to write into the older systems' INFs (build src\wdm first)"
+        } else {
+            $wwClass = @{}
+            $wwStgSer = @{}
+            # The class files the installer's table names for winwdm\ (design
+            # record 0071): a row for one the pin did not make is skipped, as a
+            # part not carried is, not a fault.
+            $wwClassNames = @("rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys",
+                              "rdcuauwn.inf", "rdcuaud.sys", "rdcumdwn.inf", "rdcumidi.sys",
+                              "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll",
+                              "rdcumscw.inf", "rdcumsc.sys", "rdcuserw.inf",
+                              "rdcuser.sys", "rdcumsio.inf", "rdcumsio.pdr")
+            foreach ($e in $wwFiles) {
+                if ($e.Contains("Part") -and -not $wwCarried[$e.Part]) { continue }
+                $name = $e.Name
+                if (-not (Test-ShortName $name)) { Fail "winwdm\${name}: not an 8.3 name"; continue }
+                $to = Join-Path $wwDst $name
+                if (Test-Path -LiteralPath $to) { Fail "winwdm\${name}: the name is in the folder twice"; continue }
+                $kind, $file = $e.From -split ":", 2
+                if ($kind -eq "inf") {
+                    $src = Join-Path $Root $file
+                    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "winwdm\${name}: its source $src is not there"; continue }
+                    $text = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::ASCII)
+                    if (-not $text.Contains("@DRIVERVER_DATE@")) { Fail "winwdm\${name}: $file holds no @DRIVERVER_DATE@"; continue }
+                    [System.IO.File]::WriteAllText($to, (Set-DriverVerDate $text $wwDate $Root), [System.Text.Encoding]::ASCII)
+                    continue
+                }
+                $src = switch ($kind) {
+                    "out"  { Join-Path $Root ("out\wdm\x86\{0}\{1}" -f $fl, $file) }
+                    "ehci" { Join-Path $Root ("out\ehci\x86\{0}\{1}" -f $fl, $file) }
+                    "net"  { Join-Path $Root ("out\wdm\x86\{0}\net\{1}" -f $fl, $file) }
+                    "cm"   { Join-Path $Root ("out\wdm\x86\{0}\cm\{1}" -f $fl, $file) }
+                    "usbd" { Join-Path $Root "out\usbd\x86\$file" }
+                    "pages" { Join-Path $Root "out\pages\win16\$file" }
+                    "vxd" {
+                        if ($fl -eq "qemu") { Join-Path $Root "out\vxd\x86\qemu\$file" }
+                        else { Join-Path $Root "out\vxd\x86\$file" }
+                    }
+                }
+                [void](Copy-PackageFile $src $to "winwdm\$name" "build the bus drivers, USB stand-in and property-page provider first")
+            }
+            # rdc-usb-function-drivers' HID minidriver and its HID class stand-in,
+            # when the class pin has made them (scripts\build-class.ps1): the
+            # minidriver's INF, already dated there, and the one image the INF
+            # names, both or neither, and hidclass.sys, the stand-in the
+            # minidriver imports HidRegisterMinidriver from (design record 0023,
+            # section 2.5; question 1209), which no INF copies and the installer
+            # places. The minidriver cannot load without the stand-in, so it is
+            # carried only together with it; the stand-in alone is a complete
+            # class driver and is carried on its own.
+            $hc = Join-Path $Root "out\class\hidclass\hidclass.sys"
+            $hcMade = Test-Path -LiteralPath $hc -PathType Leaf
+            $hm = Join-Path $Root "out\class\hidmini"
+            $hmInf = Join-Path $hm "rdcuhdu.inf"
+            $hmMade = Test-Path -LiteralPath $hmInf -PathType Leaf
+            if ($hmMade) {
+                if (-not $hcMade) {
+                    Write-Host "winwdm: rdc-usb-function-drivers' HID minidriver is not carried: out\class\hidmini holds rdcuhdu.inf but its HID class stand-in, out\class\hidclass\hidclass.sys, is not built (scripts\build-class.ps1 must make both)"
+                } else {
+                    $hmImage = @(Get-NamedFiles $hm "x86")
+                    if ($hmImage.Count -ne 1) {
+                        Fail "winwdm: out\class\hidmini\rdcuhdu.inf names $($hmImage.Count) file(s) in [SourceDisksFiles], not one image"
+                    } else {
+                        foreach ($name in @("rdcuhdu.inf", $hmImage[0])) {
+                            if (-not (Test-ShortName $name)) { Fail "winwdm\${name}: not an 8.3 name"; continue }
+                            $to = Join-Path $wwDst $name
+                            if (Test-Path -LiteralPath $to) { Fail "winwdm\${name}: the name is in the folder twice"; continue }
+                            if (Copy-PackageFile (Join-Path $hm $name) $to "winwdm\$name" "scripts\build-class.ps1 makes it where the class pin holds the minidriver") { $wwClass[$name.ToLowerInvariant()] = "out\class\hidmini" }
+                        }
+                    }
+                }
+            } else {
+                Write-Host "winwdm: rdc-usb-function-drivers' HID minidriver is not carried: out\class\hidmini holds no rdcuhdu.inf (the class pin has not made it)"
+            }
+            if ($hcMade) {
+                $to = Join-Path $wwDst "hidclass.sys"
+                if (Test-Path -LiteralPath $to) { Fail "winwdm\hidclass.sys: the name is in the folder twice" }
+                elseif (Copy-PackageFile $hc $to "winwdm\hidclass.sys" "scripts\build-class.ps1 makes it") { $wwClass["hidclass.sys"] = "out\class\hidclass" }
+            } else {
+                Write-Host "winwdm: rdc-usb-function-drivers' HID class stand-in is not carried: out\class\hidclass holds no hidclass.sys"
+            }
+            # rdc-usb-function-drivers' storage and serial front ends and their INFs
+            # of this repository, when the class pin has made them (design record
+            # 0071; roadmap tasks 25.5 and 17.1): each INF, dated by
+            # scripts\build-class.ps1, and the one image it names, both or
+            # neither. Their images import kernel and HAL names alone, so they are
+            # held to scripts\imports\systems-winwdm.list below, not skipped as
+            # the minidriver is (which imports hidclass.sys).
+            foreach ($e in @(
+                @{ Inf = "rdcumscw.inf"; Dir = "out\class\msc" },
+                @{ Inf = "rdcuserw.inf"; Dir = "out\class\serial" }
+            )) {
+                $infPath = Join-Path $Root ($e.Dir + "\" + $e.Inf)
+                if (-not (Test-Path -LiteralPath $infPath -PathType Leaf)) {
+                    Write-Host "winwdm: rdc-usb-function-drivers' $($e.Inf) is not carried: $($e.Dir) holds no $($e.Inf) (the class pin has not made it)"
+                    continue
+                }
+                # The one image this INF names (its own [SourceDisksFiles]
+                # alone: the storage folder also holds the port driver pair's
+                # rdcumsio.inf, which names rdcumsio.pdr).
+                $imLines = [System.IO.File]::ReadAllLines($infPath)
+                $im = @()
+                foreach ($sf in @("SourceDisksFiles", "SourceDisksFiles.x86")) {
+                    foreach ($l in (Get-IniSection $imLines $sf)) {
+                        $im += Get-IniValue (($l -split "=")[0])
+                    }
+                }
+                $im = @($im | Sort-Object -Unique)
+                if ($im.Count -ne 1) {
+                    Fail "winwdm: $($e.Dir)\$($e.Inf) names $($im.Count) file(s) in [SourceDisksFiles], not one image"
+                } else {
+                    foreach ($name in @($e.Inf, $im[0])) {
+                        if (-not (Test-ShortName $name)) { Fail "winwdm\${name}: not an 8.3 name"; continue }
+                        $to = Join-Path $wwDst $name
+                        if (Test-Path -LiteralPath $to) { Fail "winwdm\${name}: the name is in the folder twice"; continue }
+                        if (Copy-PackageFile (Join-Path $Root ($e.Dir + "\" + $name)) $to "winwdm\$name" "scripts\build-class.ps1 makes it where the class pin holds the front end") { $wwStgSer[$name.ToLowerInvariant()] = $e.Dir }
+                    }
+                }
+            }
+
+            # Record 0097: shared checked images with separate NT and 95 input INFs.
+            $avDir = Join-Path $Root "out\class\ntav"
+            $avSet = @("rdcuauwn.inf", "rdcuaud.sys", "rdcumdwn.inf", "rdcumidi.sys")
+            $avCount = @($avSet | Where-Object { Test-Path -LiteralPath (Join-Path $avDir $_) -PathType Leaf }).Count
+            $avStamp = Join-Path $avDir "class.commit"
+            if ($avCount -ne 0 -or (Test-Path -LiteralPath $avStamp)) {
+                if ($avCount -ne $avSet.Count -or
+                    -not (Test-Path -LiteralPath $avStamp -PathType Leaf) -or
+                    (Get-Content -LiteralPath $avStamp -Raw).Trim() -cne $expectedClass) {
+                    Fail "winwdm: incomplete audio and MIDI set or wrong class commit; run build-class.ps1"
+                } else {
+                    $avImages = @((Join-Path $avDir "rdcuaud.sys"), (Join-Path $avDir "rdcumidi.sys"))
+                    & (Join-Path $PSScriptRoot "check-imports.ps1") -Root $Root -Path $avImages
+                    if ($LASTEXITCODE -ne 0) {
+                        Fail "winwdm: hosted audio and MIDI import check failed"
+                    } else {
+                        foreach ($name in $avSet) {
+                            $to = Join-Path $wwDst $name
+                            if (Test-Path -LiteralPath $to) { Fail "winwdm: duplicate $name"; continue }
+                            if (Copy-PackageFile (Join-Path $avDir $name) $to "winwdm\$name" "build the hosted audio and MIDI set first") {
+                                $wwStgSer[$name] = "out\class\ntav"
+                            }
+                        }
+                        $av95Dst = Join-Path $wwDst "audio95"
+                        New-Item -ItemType Directory -Path $av95Dst | Out-Null
+                        foreach ($name in @("rdcuau95.inf", "rdcumd95.inf")) {
+                            $source = Join-Path $Root "src\wdm\class\$name"
+                            $text = [IO.File]::ReadAllText($source, [Text.Encoding]::ASCII)
+                            [IO.File]::WriteAllText((Join-Path $av95Dst $name),
+                                (Set-DriverVerDate $text $wwDate $Root), [Text.Encoding]::ASCII)
+                        }
+                        foreach ($image in $avImages) {
+                            $name = [IO.Path]::GetFileName($image)
+                            [void](Copy-PackageFile $image (Join-Path $av95Dst $name) "winwdm\audio95\$name" "build the hosted audio and MIDI set first")
+                        }
+                        foreach ($name in (Get-NamedFiles $av95Dst "x86")) {
+                            if (-not (Test-Path -LiteralPath (Join-Path $av95Dst $name) -PathType Leaf)) {
+                                Fail "winwdm\audio95: its INF names $name, which is not in the folder"
+                            }
+                        }
+                    }
+                }
+            }
+            # Record 0082: the monitor belongs to the older printer set only.
+            $prnDir = Join-Path $Root "out\class\printer"
+            $prnSet = @("rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll")
+            $prnCount = @($prnSet | Where-Object { Test-Path -LiteralPath (Join-Path $prnDir $_) -PathType Leaf }).Count
+            $prnCapability = @(& git -C $ClassDir ls-tree --name-only $expectedClass -- "docs/design/0058-printer-older-systems.md")
+            if ($prnCount -ne 0 -and $prnCapability.Count -eq 0) {
+                Fail "winwdm: the selected class commit has no older printer route; rebuild against the selected commit"
+            } elseif ($prnCount -ne 0 -and $prnCount -ne 3) {
+                Fail "winwdm: rdcuprnw.inf, rdcuprn.sys and rdcuprmn.dll must be all three or none"
+            } elseif ($prnCount -eq 3) {
+                foreach ($name in $prnSet) {
+                    $to = Join-Path $wwDst $name
+                    if (Test-Path -LiteralPath $to) { Fail "winwdm: duplicate $name"; continue }
+                    if (Copy-PackageFile (Join-Path $prnDir $name) $to "winwdm\$name" "build the printer set first") {
+                        $wwStgSer[$name] = "out\class\printer"
+                    }
+                }
+            }
+            # rdc-usb-function-drivers' storage port driver pair for Windows 95
+            # (design record 0071; that repository's record 0034, section 2.16):
+            # rdcumsio.inf, dated by scripts\build-class.ps1, and rdcumsio.pdr
+            # beside it, both or neither, carried with the storage front end so
+            # that a disk's child devnode is bound to the I/O Supervisor there.
+            $msioDir = Join-Path $Root "out\class\msc"
+            $msioInf = Join-Path $msioDir "rdcumsio.inf"
+            $msioPdr = Join-Path $msioDir "rdcumsio.pdr"
+            $msioInfMade = Test-Path -LiteralPath $msioInf -PathType Leaf
+            $msioPdrMade = Test-Path -LiteralPath $msioPdr -PathType Leaf
+            if (-not $msioInfMade -and -not $msioPdrMade) {
+                Write-Host "winwdm: rdc-usb-function-drivers' storage port driver pair is not carried: out\class\msc holds no rdcumsio.inf and no rdcumsio.pdr"
+            } elseif ($msioInfMade -and $msioPdrMade) {
+                foreach ($name in @("rdcumsio.inf", "rdcumsio.pdr")) {
+                    if (-not (Test-ShortName $name)) { Fail "winwdm\${name}: not an 8.3 name"; continue }
+                    $to = Join-Path $wwDst $name
+                    if (Test-Path -LiteralPath $to) { Fail "winwdm\${name}: the name is in the folder twice"; continue }
+                    if ($name.EndsWith(".inf", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        # rdc-usb-function-drivers' INF keeps its SPDX line and its
+                        # copyright line, as its own packages' INFs do.
+                        $msioText = [System.IO.File]::ReadAllLines((Get-ClassPackageSource "98-me/$name" (Join-Path $msioDir $name)))
+                        if (@($msioText | Where-Object { $_ -match '^\s*;\s*SPDX-License-Identifier:\s*\S' }).Count -eq 0 -or
+                            @($msioText | Where-Object { $_ -match '^\s*;\s*Copyright\b' }).Count -eq 0) {
+                            Fail "winwdm\${name}: out\class\msc\rdcumsio.inf carries no SPDX-License-Identifier line or no Copyright line"
+                            continue
+                        }
+                    }
+                    $source = Get-ClassPackageSource "98-me/$name" (Join-Path $msioDir $name)
+                    if (Copy-PackageFile $source $to "winwdm\$name" "scripts\build-class.ps1 makes it where the class pin holds the port driver") { $wwStgSer[$name.ToLowerInvariant()] = $msioDir }
+                }
+            } else {
+                Fail "winwdm: out\class\msc holds one of rdcumsio.inf and rdcumsio.pdr but not the other"
+            }
+            # The storage set on Windows 95 is its four files - rdcumscw.inf and
+            # rdcumsc.sys, the front end, and rdcumsio.inf and rdcumsio.pdr, the
+            # port driver pair - all four or none (design record 0071; question
+            # 1807): the Windows 95 route refuses a partial set, so the packaging
+            # refuses it too, and never makes a package Setup then turns away.
+            $mscSet = @("rdcumscw.inf", "rdcumsc.sys", "rdcumsio.inf", "rdcumsio.pdr")
+            $mscCarried = 0
+            foreach ($mscName in $mscSet) {
+                if (Test-Path -LiteralPath (Join-Path $wwDst $mscName) -PathType Leaf) { $mscCarried++ }
+            }
+            if ($mscCarried -ne 0 -and $mscCarried -ne $mscSet.Count) {
+                Fail "winwdm: the storage set is a partial one: rdcumscw.inf, rdcumsc.sys, rdcumsio.inf and rdcumsio.pdr must be all four or none"
+            }
+            foreach ($n in (Get-NamedFiles $wwDst "x86")) {
+                if (-not (Test-Path -LiteralPath (Join-Path $wwDst $n) -PathType Leaf)) { Fail "winwdm: its INF names $n, which is not in the folder" }
+            }
+            foreach ($f in (Get-ChildItem -LiteralPath $wwDst -File)) {
+                if ($f.Extension -ine ".sys" -or $wwClass.ContainsKey($f.Name.ToLowerInvariant())) { continue }
+                if ($wwListed -notcontains "$($f.Name.ToLowerInvariant())-x86.allow") {
+                    Fail "winwdm\$($f.Name): scripts\imports\systems-winwdm.list names no $($f.Name)-x86.allow, so nothing holds its imports to what rdc-winwdm answers"
+                }
+            }
+            foreach ($f in (Get-ChildItem -LiteralPath $wwDst -File)) {
+                $note = if ($wwClass.ContainsKey($f.Name.ToLowerInvariant())) { "  rdc-usb-function-drivers, $($wwClass[$f.Name.ToLowerInvariant()])" } else { "" }
+                Write-Host ("  winwdm\{0}  {1} bytes  {2}{3}" -f $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $note)
+            }
+            # The folder held to the installer's table (design record 0057,
+            # section 6; question 1263): each installer row with a winwdm\ path has its packaged file. The
+            # table covers the files the installer stages. Windows 95 Setup
+            # copies rdcupg.dll directly from the INF (design record 0095).
+            $wwTable = $null
+            try { $wwTable = Get-PkgTable } catch { Fail "$_" }
+            if ($null -ne $wwTable) {
+                $wwRows = @{}
+                foreach ($t in $wwTable) { if ($null -ne $t.Fam[3]) { $wwRows[$t.Fam[3].ToLowerInvariant()] = $t.Local } }
+                $wwBad = 0
+                foreach ($f in (Get-ChildItem -LiteralPath $wwDst -File)) {
+                    $n = $f.Name.ToLowerInvariant()
+                    if ($wwClass.ContainsKey($n) -or $n -eq "rdcupg.dll" -or $wwRows.ContainsKey($n)) { continue }
+                    Fail "winwdm\$($f.Name): in the package, but no row of instPkgFiles (src\installer\rdcu_inst_core.c) names it for winwdm"
+                    $wwBad++
+                }
+                foreach ($p in $wwRows.Keys) {
+                    $e = @($wwFiles | Where-Object { $_.Name -ieq $p })
+                    if ($e.Count -ne 0) {
+                        if ($e[0].Contains("Part") -and -not $wwCarried[$e[0].Part]) { continue }
+                    } elseif ($wwClass.ContainsKey($p) -or $wwStgSer.ContainsKey($p)) {
+                        # a class file made by the carries above
+                    } elseif ($wwClassNames -contains $p) {
+                        continue    # a class file the pin did not make
+                    } else {
+                        Fail "winwdm\${p}: a row of instPkgFiles ($($wwRows[$p])), but the packaging makes no such file"; $wwBad++; continue
+                    }
+                    if (-not (Test-Path -LiteralPath (Join-Path $wwDst $p) -PathType Leaf)) { Fail "winwdm\${p}: a row of instPkgFiles ($($wwRows[$p])), but not in the package"; $wwBad++ }
+                }
+                if ($wwBad -eq 0) { Write-Ok "winwdm\ held to instPkgFiles: $($wwRows.Count) row(s) with a winwdm path" }
+            }
+        }
+    }
+
+    # The connection manager's cm\ folders (design record 0017, section 7.2).
+    $cmMade = @()
+    foreach ($fam in $cmFiles.Keys) {
+        $rows = @($cmFiles[$fam] | Where-Object { $cmCarried[$_.Part] })
+        if ($rows.Count -eq 0) { continue }
+        $arch = $families[$fam].Arch
+        $dst = Join-Path $pkg "$fam\cm"
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        $cmMade += $fam
+        foreach ($e in $rows) {
+            if (-not (Test-ShortName $e.Name)) { Fail "${fam}\cm\$($e.Name): not an 8.3 name"; continue }
+            $kind, $file = $e.From -split ":", 2
+            $src = switch ($kind) {
+                "cm"  { Join-Path $Root ("out\wdm\{0}\{1}\cm\{2}" -f $arch, $fl, $file) }
+                "out" { Join-Path $Root ("out\wdm\{0}\{1}\{2}" -f $arch, $fl, $file) }
+                "pfw" { Join-Path $Root ("out\wdm\x86\{0}\pfw\{1}" -f $fl, $file) }
+                "vxd" { if ($fl -eq "qemu") { Join-Path $Root "out\vxd\x86\qemu\$file" } else { Join-Path $Root "out\vxd\x86\$file" } }
+            }
+            $to = Join-Path $dst $e.Name
+            if (Test-Path -LiteralPath $to) { Fail "${fam}\cm\$($e.Name): the name is in the folder twice"; continue }
+            [void](Copy-PackageFile $src $to "${fam}\cm\$($e.Name)" "its part's build makes it: $($cmParts[$e.Part]) is in the tree")
+        }
+        if ($cmSecondPlace.Contains($fam)) {
+            foreach ($n in $cmSecondPlace[$fam].Keys) {
+                $here = Join-Path $dst $n
+                $there = Join-Path $pkg "$fam\$($cmSecondPlace[$fam][$n])"
+                if ((Test-Path -LiteralPath $here) -and (-not (Test-Path -LiteralPath $there) -or
+                        (Get-FileHash -Algorithm SHA256 -LiteralPath $here).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $there).Hash)) {
+                    Fail "${fam}\cm\${n}: not the same bytes as ${fam}\$($cmSecondPlace[$fam][$n])"
+                }
+            }
+        }
+        foreach ($n in (Get-NamedFiles $dst $arch -Inx)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $dst $n) -PathType Leaf)) {
+                # As in the family folder: 98 SE and ME read no helper.
+                if ($fam -eq "98-me" -and $n -ieq "rdcuhlpr.sys") { continue }
+                Fail "${fam}\cm: its INF names $n, which is not in the folder"
+            }
+        }
+        foreach ($f in (Get-ChildItem -LiteralPath $dst -File)) {
+            Write-Host ("  {0}\cm\{1}  {2} bytes  {3}" -f $fam, $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant())
+        }
+        # Thunderbolt networking's cm\tbnet\ (design record 0032, section 7.2).
+        if ($netCarried) {
+            $tb = Join-Path $dst "tbnet"
+            New-Item -ItemType Directory -Path $tb -Force | Out-Null
+            foreach ($name in $netFiles[$fam]) {
+                if (-not (Test-ShortName $name)) { Fail "${fam}\cm\tbnet\${name}: not an 8.3 name"; continue }
+                $src = Join-Path $Root ("out\wdm\{0}\{1}\net\{2}" -f $arch, $fl, $name)
+                [void](Copy-PackageFile $src (Join-Path $tb $name) "${fam}\cm\tbnet\$name" "scripts\build-wdm.ps1 makes it: src\wdm\net\ndis5\sources is in the tree")
+            }
+            foreach ($n in (Get-NamedFiles $tb $arch)) {
+                if (Test-Path -LiteralPath (Join-Path $tb $n) -PathType Leaf) { continue }
+                if ($netNotRead.Contains($fam) -and ($netNotRead[$fam] -contains $n.ToLowerInvariant())) { continue }
+                Fail "${fam}\cm\tbnet: its INF names $n, which is not in the folder"
+            }
+            if ($netNotRead.Contains($fam)) {
+                foreach ($n in $netNotRead[$fam]) {
+                    if (Test-Path -LiteralPath (Join-Path $tb $n)) { Fail "${fam}\cm\tbnet\${n}: in the folder, but no system of $fam reads it" }
+                }
+            }
+            foreach ($f in (Get-ChildItem -LiteralPath $tb -File)) {
+                Write-Host ("  {0}\cm\tbnet\{1}  {2} bytes  {3}" -f $fam, $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant())
+            }
+        }
+    }
+    if ($netCarried -and -not $cmCarried["cm"]) { Fail "cm\tbnet\: src\wdm\net is in the tree but the connection manager (src\wdm\cm\sources), whose cm\ folder holds it, is not" }
+    # The cm\ folders held to the installer's table (design record 0017,
+    # section 7.3).
+    if ($cmMade.Count -gt 0) {
+        $table = $null
+        try { $table = Get-PkgTable } catch { Fail "$_" }
+        if ($null -eq $table -and $failed -eq 0) {
+            Write-Host "the cm\ folders are not held to the installer's table: the tree has no src\installer\rdcu_inst_core.c"
+        } elseif ($null -ne $table) {
+            $famIndex = @{ "98-me" = 0; "nt-x86" = 1; "nt-x64" = 2 }
+            $checked = 0
+            foreach ($fam in $cmMade) {
+                $i = $famIndex[$fam]
+                $dir = Join-Path $pkg $fam
+                $cmDir = Join-Path $dir "cm"
+                $rowPaths = @{}
+                foreach ($t in $table) {
+                    $p = $t.Fam[$i]
+                    if ($null -ne $p) { $rowPaths[$p.ToLowerInvariant()] = $t.Local }
+                }
+                # Every file of the folder is a row of the table.
+                foreach ($f in @(Get-ChildItem -LiteralPath $cmDir -File -Recurse)) {
+                    $rel = $f.FullName.Substring($dir.Length + 1)
+                    if ($rowPaths.ContainsKey($rel.ToLowerInvariant())) { continue }
+                    if ($cmSecondPlace.Contains($fam) -and $f.DirectoryName -eq $cmDir -and $cmSecondPlace[$fam].Contains($f.Name.ToLowerInvariant())) { continue }
+                    Fail "${fam}\${rel}: in the package, but no row of instPkgFiles (src\installer\rdcu_inst_core.c) names it for $fam"
+                }
+                # Every row under cm\ is in the folder, but the catalogs, which
+                # must be those the INFs of their folder name, and the rows of
+                # a part not in the tree (cm\tbnet\ without src\wdm\net).
+                $cats = @(Get-InfCatalogs $cmDir $families[$fam].Arch | ForEach-Object { "cm\$_".ToLowerInvariant() })
+                $tbDir = Join-Path $cmDir "tbnet"
+                if (Test-Path -LiteralPath $tbDir -PathType Container) {
+                    $cats += @(Get-InfCatalogs $tbDir $families[$fam].Arch | ForEach-Object { "cm\tbnet\$_".ToLowerInvariant() })
+                }
+                foreach ($p in $rowPaths.Keys) {
+                    if (-not $p.StartsWith("cm\")) { continue }
+                    if ($p.StartsWith("cm\tbnet\") -and -not $netCarried) { continue }
+                    $checked++
+                    $name = Split-Path -Leaf $p
+                    if ($p.EndsWith(".cat")) {
+                        $where = Split-Path -Parent $p
+                        if ($cats -notcontains $p) { Fail "${fam}\${p}: a row of instPkgFiles, but no INF of ${fam}\${where} names that catalog" }
+                        continue
+                    }
+                    $part = if ($p.StartsWith("cm\tbnet\")) { "net" } elseif ($name -ieq "RDCUPFW.VXD") { "pfwvxd" } elseif ($name -ieq "RDCUPFW.SYS") { "pfwsys" } else { "cm" }
+                    if ($part -ne "net" -and -not $cmCarried[$part]) { continue }
+                    if (-not (Test-Path -LiteralPath (Join-Path $dir $p) -PathType Leaf)) {
+                        Fail "${fam}\${p}: a row of instPkgFiles ($($rowPaths[$p])), but not in the package"
+                    }
+                }
+                foreach ($c in $cats) {
+                    if (-not $rowPaths.ContainsKey($c)) { Fail "${fam}\${c}: an INF of ${fam}\cm names it, but no row of instPkgFiles does" }
+                }
+            }
+            if ($failed -eq 0) { Write-Ok "the cm\ folders of $($cmMade -join ', ') held to instPkgFiles: $checked distinct path(s) of the families' rows under cm\, every file of each folder a row" }
+        }
+    }
+    # The USB Tree uses the same images in both flavours and scopes.
+    if ($treeCarried) {
+        New-Item -ItemType Directory -Path (Join-Path $pkg "tools\rdcutree") -Force | Out-Null
+        foreach ($rel in $treeFiles.Keys) {
+            $from = Join-Path $Root $treeFiles[$rel]
+            $to = Join-Path $pkg $rel
+            $label = $rel.Replace('/', '\')
+            if (-not (Copy-PackageFile $from $to $label "scripts\build-tree.ps1 makes the images; the README is src\tree's")) { continue }
+            $f = Get-Item -LiteralPath $to
+            Write-Host ("  {0}  {1} bytes  {2}" -f $label, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant())
+        }
+    }
+    # The mark service, the same images in each flavour's package.
+    if ($markCarried) {
+        $dst = Join-Path $pkg "tools\rdcumark"
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        foreach ($name in $markFiles.Keys) {
+            if (-not (Test-ShortName $name)) { Fail "tools\rdcumark\${name}: not an 8.3 name"; continue }
+            $to = Join-Path $dst $name
+            if (-not (Copy-PackageFile $markFiles[$name] $to "tools\rdcumark\$name" "scripts\build-mark.ps1 makes the images; the README is src\wdm\mark's")) { continue }
+            $f = Get-Item -LiteralPath $to
+            Write-Host ("  tools\rdcumark\{0}  {1} bytes  {2}" -f $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant())
+        }
+    }
+    # RDCUQUAL (roadmap task 13.6), once the core carries its field guide.
+    $qualGuide = Join-Path $CoreDir $qualGuideRel
+    if (-not (Test-Path -LiteralPath $qualGuide -PathType Leaf)) {
+        Write-Host "tools\rdcuqual is not made: rdc-usb-core at $CoreDir has no $qualGuideRel, the field guide its question 54 carries before a download carries RDCUQUAL"
+    } else {
+        $pinFile = Join-Path $Root "src\wdm\core.commit"
+        $pin = @()
+        if (Test-Path -LiteralPath $pinFile -PathType Leaf) { $pin = @(Get-Content -LiteralPath $pinFile | Where-Object { $_ -notmatch "^\s*(#|$)" }) }
+        if ($pin.Count -ne 1 -or $pin[0].Trim() -notmatch "^[0-9a-f]{40}$") {
+            Fail "tools\rdcuqual: src\wdm\core.commit holds no single 40-digit commit"
+        } else {
+            $pin = $pin[0].Trim()
+            # Every input of the core's RDCUQUAL build (its build-rdcuqual.ps1
+            # copies rdcuqual\, the routing quirk's three files and
+            # rdcutypes.h), held to the pin.
+            $qualInputs = @("rdcuqual", "src/xhci/xhci_pirq.c", "src/xhci/xhci_pirq.h", "src/xhci/xhci_types.h", "src/include/rdcutypes.h", "scripts/build-rdcuqual.ps1")
+            & git -C $CoreDir diff --quiet $pin HEAD -- @qualInputs 2>$null
+            $diffRc = $LASTEXITCODE
+            $dirty = @(& git -C $CoreDir status --porcelain -- @qualInputs 2>$null)
+            $statusRc = $LASTEXITCODE
+            if ($diffRc -gt 1 -or $statusRc -ne 0) {
+                Fail "tools\rdcuqual: git could not compare rdc-usb-core at $CoreDir with $pin (exit $diffRc, $statusRc)"
+            } elseif ($diffRc -ne 0) {
+                Fail "tools\rdcuqual: rdc-usb-core's inputs of RDCUQUAL ($($qualInputs -join ', ')) at $CoreDir are not those of $pin, the commit src\wdm\core.commit names"
+            } elseif ($dirty.Count -gt 0) {
+                Fail "tools\rdcuqual: rdc-usb-core has $($dirty.Count) changed file(s) among the inputs of RDCUQUAL at $CoreDir"
+            } else {
+                $dst = Join-Path $pkg "tools\rdcuqual"
+                New-Item -ItemType Directory -Path $dst -Force | Out-Null
+                $qual = [ordered]@{ "RDCUQUAL.EXE" = (Join-Path $CoreDir $qualExeRel); "RDCUQUAL.TXT" = $qualGuide }
+                foreach ($name in $qual.Keys) {
+                    $to = Join-Path $dst $name
+                    if (-not (Copy-PackageFile $qual[$name] $to "tools\rdcuqual\$name" "rdc-usb-core's scripts\build-rdcuqual.ps1 makes the program")) { continue }
+                    $f = Get-Item -LiteralPath $to
+                    Write-Host ("  tools\rdcuqual\{0}  {1} bytes  {2}  rdc-usb-core at {3}" -f $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $pin)
+                }
+            }
+        }
+    }
+    # A core at the pin that holds the field guide always gives a package its
+    # RDCUQUAL.EXE and RDCUQUAL.TXT (roadmap task 13.6): the files are held
+    # to the package itself, so a copy that was skipped or left empty is a
+    # fault and not the "is not made" line above. Which core holds the guide
+    # is read from the pinned commit, not from the working tree.
+    $qualRequired = ""
+    $qualPinLines = @()
+    $qualPinFile = Join-Path $Root "src\wdm\core.commit"
+    if (Test-Path -LiteralPath $qualPinFile -PathType Leaf) { $qualPinLines = @(Get-Content -LiteralPath $qualPinFile | Where-Object { $_ -notmatch "^\s*(#|$)" }) }
+    if ($qualPinLines.Count -eq 1 -and $qualPinLines[0].Trim() -match "^[0-9a-f]{40}$") {
+        $qualPin = $qualPinLines[0].Trim()
+        if (-not (Test-Path -LiteralPath $CoreDir -PathType Container)) {
+            Fail "tools\rdcuqual: rdc-usb-core at $CoreDir is not there, so whether $qualPin holds $qualGuideRel cannot be read"
+        } else {
+            # ls-tree answers with the entry when the commit holds the guide, with
+            # nothing when it does not, and fails when the commit cannot be read:
+            # only the empty answer lets the folder be left out.
+            $qualTree = @()
+            $qualRc = 0
+            try {
+                $qualTree = @(& git -C $CoreDir ls-tree $qualPin -- "rdcuqual/hardware-testing.md" 2>$null)
+                $qualRc = $LASTEXITCODE
+            } catch { $qualRc = 128 }
+            if ($qualRc -ne 0) { Fail "tools\rdcuqual: git could not read $qualPin in rdc-usb-core at $CoreDir (exit $qualRc), so whether it holds $qualGuideRel is not known" }
+            elseif ($qualTree.Count -gt 0) { $qualRequired = $qualPin }
+        }
+    }
+    if ($qualRequired -ne "") {
+        foreach ($qualName in @("RDCUQUAL.EXE", "RDCUQUAL.TXT")) {
+            $qualPlace = Join-Path $pkg "tools\rdcuqual\$qualName"
+            if (-not (Test-Path -LiteralPath $qualPlace -PathType Leaf) -or (Get-Item -LiteralPath $qualPlace).Length -eq 0) {
+                Fail "tools\rdcuqual\${qualName}: the package does not hold it (or it is empty), though rdc-usb-core at $qualRequired holds $qualGuideRel"
+            }
+        }
+    }
+    # The test set, apart from the family folders.
+    $testDirs = @{}
+    foreach ($e in $testFiles) {
+        $rel = Get-OfferDir $e.Kind $e.Family
+        if (-not (Test-ShortName $e.Name) -or -not (Test-ShortName $e.Driver)) { Fail "${rel}\$($e.Name): not an 8.3 name"; continue }
+        $dst = Join-Path $pkg $rel
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        $testDirs[$rel] = $families[$e.Family].Arch
+        $src = Get-ClassPackageSource "$rel/$($e.Name)" (Join-Path $Root "out\class\$($e.Driver)\$($e.Name)")
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "${rel}\$($e.Name): its source $src is not there (scripts\build-class.ps1 makes it)"; continue }
+        if ($e.Name -like "*.inf") {
+            $text = [System.IO.File]::ReadAllLines($src)
+            if ($e.Name -ine 'rdcuvdu.inf' -and (@($text | Where-Object { $_ -match '^\s*;\s*SPDX-License-Identifier:\s*\S' }).Count -eq 0 -or
+                @($text | Where-Object { $_ -match '^\s*;\s*Copyright\b' }).Count -eq 0)) {
+                Fail "${rel}\$($e.Name): no SPDX-License-Identifier line or no Copyright line"
+                continue
+            }
+        }
+        $to = Join-Path $dst $e.Name
+        if (Test-Path -LiteralPath $to) { Fail "${rel}\$($e.Name): the name is in the folder twice"; continue }
+        if ($e.Name -like "*.inf" -and $null -ne $pkgDate -and
+            -not $classInfHashes.ContainsKey(("$rel/$($e.Name)").Replace('\', '/'))) {
+            [System.IO.File]::WriteAllText($to, (Set-DriverVerDate ([System.IO.File]::ReadAllText($src, [System.Text.Encoding]::ASCII)) $pkgDate $Root), [System.Text.Encoding]::ASCII)
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $to).Hash
+        } else {
+            Copy-Item -LiteralPath $src -Destination $to
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $to).Hash
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash -ne $h) { Fail "${rel}\$($e.Name): the copy differs from $src" }
+        }
+        Write-Host ("  {0}\{1}  {2} bytes  {3}  rdc-usb-function-drivers, test set" -f $rel, $e.Name, (Get-Item -LiteralPath $to).Length, $h.ToLowerInvariant())
+    }
+    foreach ($rel in $testDirs.Keys) {
+        foreach ($n in (Get-NamedFiles (Join-Path $pkg $rel) $testDirs[$rel])) {
+            if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $pkg $rel) $n) -PathType Leaf)) { Fail "${rel}: its INF names $n, which is not in the folder" }
+        }
+    }
+    # The entry points and installer programs are one set in every flavour.
+    # Source text alone does not mean the installer build has run.
+    $tools = [ordered]@{
+        "RDCUINST.EXE" = (Join-Path $installerOut "x86\RDCUINST.EXE")
+        "RDCUWIZ.EXE" = (Join-Path $installerOut "x86\RDCUWIZ.EXE")
+        "RDCUSCR.EXE" = (Join-Path $installerOut "x86\RDCUSCR.EXE")
+        "RDCUFIN.EXE" = (Join-Path $installerOut "x86\RDCUFIN.EXE")
+        "RDCUIN64.EXE" = (Join-Path $installerOut "amd64\RDCUIN64.EXE")
+        "RDCUWZ64.EXE" = (Join-Path $installerOut "amd64\RDCUWZ64.EXE")
+        "RDCUSC64.EXE" = (Join-Path $installerOut "amd64\RDCUSC64.EXE")
+        "RDCUFN64.EXE" = (Join-Path $installerOut "amd64\RDCUFN64.EXE")
+        "RDCUDI.EXE" = (Join-Path $installerOut "win16\RDCUDI.EXE")
+        "README.TXT" = (Join-Path $Root "src\installer\README.TXT")
+    }
+    $entries = [ordered]@{
+        "SETUP.EXE" = (Join-Path $installerOut "x86\SETUP.EXE")
+        "INSTALL.BAT" = (Join-Path $Root "src\installer\INSTALL.BAT")
+    }
+    $files = [ordered]@{}
+    foreach ($name in $tools.Keys) { $files["tools\rdcuinst\$name"] = $tools[$name] }
+    foreach ($name in $entries.Keys) { $files[$name] = $entries[$name] }
+    $have = @($files.Keys | Where-Object { Test-Path -LiteralPath $files[$_] -PathType Leaf })
+    $built = @($have | Where-Object { $_ -like "*.EXE" })
+    if ($built.Count -eq 0 -and $ReleaseScope -eq "98-up") {
+        Fail "98-up requires the scoped installer set at $installerOut; run build-installer.ps1 -ReleaseScope 98-up"
+    } elseif ($built.Count -eq 0) {
+        Write-Host "tools\rdcuinst and root entry points are not made: no installer executable was built ($installerOut)"
+    } elseif ($have.Count -ne $files.Count) {
+        $missing = @($files.Keys | Where-Object { $_ -notin $have })
+        Fail "tools\rdcuinst and root entry points: incomplete installer set; missing $($missing -join ', '); all files are carried, or none"
+    } else {
+        $renderedInstallerText = @{}
+        try {
+            foreach ($rel in $installerText.Keys) { $renderedInstallerText[$rel] = Get-InstallerText $rel }
+        } catch {
+            Fail "$_"
+            continue
+        }
+        foreach ($rel in $files.Keys) {
+            $name = Split-Path -Leaf $rel
+            if (-not (Test-ShortName $name)) { Fail "${rel}: not an 8.3 name"; continue }
+            $to = Join-Path $pkg $rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $to) -Force | Out-Null
+            if ($installerText.ContainsKey($rel)) {
+                $content = $renderedInstallerText[$rel]
+                [IO.File]::WriteAllText($to, $content, [Text.Encoding]::ASCII)
+                $matchesSource = [IO.File]::ReadAllText($to) -ceq $content
+            } else {
+                Copy-Item -LiteralPath $files[$rel] -Destination $to
+                $matchesSource = (Get-FileHash -LiteralPath $files[$rel]).Hash -eq
+                    (Get-FileHash -LiteralPath $to).Hash
+            }
+            if (-not $matchesSource) { Fail "$($rel): the copy differs from $($files[$rel])" }
+            $hash = (Get-FileHash -LiteralPath $to).Hash
+            $f = Get-Item -LiteralPath $to
+            Write-Host ("  {0}  {1} bytes  {2}" -f $rel, $f.Length, $hash.ToLowerInvariant())
+        }
+    }
+    if ($failed -eq 0) { Test-PkgCatalogRules $pkg }
+    try { Test-NormalTree $pkg } catch { Fail "$_" }
+    if ($failed -eq 0) {
+        foreach ($fam in @("98-me", "nt-x86")) {
+            $dir = Join-Path $pkg $fam
+            & (Join-Path $PSScriptRoot "check-ehci-inf.ps1") -Path (Join-Path $dir "rdcuehci.inf")
+            if ($LASTEXITCODE -ne 0) { Fail "$fam\rdcuehci.inf failed its copy or model checks" }
+            if (Test-Path -LiteralPath (Join-Path $dir "usbd.sys")) {
+                Fail "$fam\usbd.sys belongs to Windows' source, not the package"
+            }
+            if ($vdMade -and $vdFamilies -contains $fam) {
+                & (Join-Path $PSScriptRoot "check-video-inf.ps1") -Path (Join-Path $pkg "USBDRV\video\$fam\rdcuvdu.inf")
+                if ($LASTEXITCODE -ne 0) { Fail "USBDRV\video\$fam\rdcuvdu.inf failed its copy checks" }
+            }
+        }
+    }
+    # Check Windows dates and the pinned function-driver release INF bytes.
+    if ($failed -eq 0) {
+        foreach ($e in @(Test-DriverVerDates -Dir @($pkg) -Release:$Release -Date $CutDate -ClassInfHashes $classInfHashes)) { Fail "DriverVer: $e" }
+    }
+    if ($failed -eq 0) { Write-Ok "out\pkg\${fl}: 98-me, nt-x86, nt-x64$(if ($ReleaseScope -eq "full") { ", winwdm" }), with $($classFiles.Count) file(s) of rdc-usb-function-drivers and $($testFiles.Count) of its test set at $expectedClass$(if ($cmMade.Count -gt 0) { ', cm\ in ' + ($cmMade -join ', ') })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcuinst')) { ', tools\rdcuinst' })$(if ($treeCarried) { ', tools\rdcutree' })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcumark')) { ', tools\rdcumark' })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcuqual')) { ', tools\rdcuqual' })" }
+    # The downloads, from the package as it now stands (task 13.5).
+    if ($failed -eq 0) {
+        foreach ($set in @("base", "external")) {
+            if (-not ($Download -contains $set)) { continue }
+            if ($set -eq "external" -and -not $script:externalOk) { continue }
+            New-Download $set $fl
+        }
+    }
+}
+
+if ($externalMissing) { $failed++ }
+if ($failed -ne 0) { Write-Err "$failed package fault(s)"; exit 1 }
+exit 0

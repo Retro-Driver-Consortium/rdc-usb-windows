@@ -1,0 +1,3787 @@
+{
+  "about": "The sentences design record 0002's change sets wrote in place of what they removed, and those of this project's own guard and boot converter. Hard marks entries originally put to the maintainers first. Read by arrival.py strings into docs/design/notes-installer-tree-strings.md.",
+  "drafts": [
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_x98.c inst_x98_message",
+      "text": "xHCI98 is installed on this computer (found: %s). Uninstall xHCI98 first from Add/Remove Programs, restart Windows, then run this Setup again. Nothing has been changed."
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_x98.c inst_x98_message",
+      "text": "Setup could not check whether xHCI98 is installed: %s could not be read. Nothing has been changed."
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_x98.c inst_x98_log_line",
+      "text": "xhci98: installed (%s); stopped before any change / xhci98: not read (%s); stopped before any change / xhci98: not installed; its leftovers above are left as they are"
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_x98.c leftover",
+      "text": "Left by an earlier xHCI98 (not changed): %s"
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "4 done, steps left for you; 5 xHCI98 is installed, nothing changed."
+    },
+    {
+      "set": "3",
+      "where": "src/installer/README.TXT Exit codes",
+      "text": "5  xHCI98 is installed, or Setup could not read whether it is: uninstall xHCI98 first; nothing was changed"
+    },
+    {
+      "set": "3",
+      "where": "src/installer/rdcu_inst_eng.c input_warning",
+      "text": "BEFORE YOU CONTINUE: USB keyboards and mice on this controller stop working for a moment while it restarts. Have a keyboard/mouse that uses alternative connections like PS/2."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR",
+      "hard": true,
+      "text": "USB storage on Win 98 SE (found, not changed)"
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR_T",
+      "hard": true,
+      "text": "Reported only: this package has no storage driver yet."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_stor_found_text",
+      "hard": true,
+      "text": "NUSB's USB storage files were not found. This package has no USB storage driver yet, so USB disks need one from elsewhere on Windows 98 SE."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_stor_found_text",
+      "hard": true,
+      "text": "NUSB's USB storage files are installed: %s. Left as they are."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_stor_found_text",
+      "hard": true,
+      "text": "Found: %s. Only some of NUSB 3.3's seven storage files; left as they are (see the log)."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_core.c inst_stor_short_text",
+      "hard": true,
+      "text": "USBSTOR.INF found without USBNTMAP.INF: see the Summary. / NUSB's storage files found: left as they are. / Some of NUSB's storage files found: left as they are. / NUSB's entry found, its storage files not: see the log. / No USB storage driver found; this package has none yet."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c stor_print_plan",
+      "hard": true,
+      "text": "USB storage on Windows 98 SE (found, not changed):"
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_stor_summary",
+      "hard": true,
+      "text": "USB storage on Windows 98 SE: %s"
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c stor_question",
+      "text": "/nostorage: nothing of storage is changed in any case."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c eng_read_body",
+      "text": "Cannot continue: /storage: this package has no USB storage driver yet. NUSB's storage, where it is installed, is left as it is."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c stor_advice_out",
+      "text": "On Windows 98 SE every USB disk, UAS included, needs a USB storage driver. This package has none yet; NUSB's mass-storage part, where installed, serves them."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c print_uas_fix",
+      "text": "Code 2: USBNTMAP.SYS, one of the USB storage drivers, is missing. Install NUSB's mass-storage part; the disk starts after Windows restarts."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/storage      refused: this package has no USB storage driver yet / /nostorage    accepted; nothing of storage is changed in any case"
+    },
+    {
+      "set": "5",
+      "where": "src/installer/rdcu_inst_help.c Components",
+      "text": "USB storage on Win 98 SE: what was found of NUSB's storage files, reported and left as it is; this package has no storage driver yet."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/README.TXT the storage row",
+      "hard": true,
+      "text": "USB storage on Win 98 SE (found, not changed). Windows 98 SE has no USB mass-storage driver of its own: every USB disk, Bulk-Only or UAS under rdcuas.sys, needs one, such as NUSB's mass-storage part. This package has no USB storage driver yet and carries none of NUSB's files. The row only reports what it finds ... nothing of them is installed, changed or removed, by an install or by the uninstall."
+    },
+    {
+      "set": "5",
+      "where": "src/installer/README.TXT INSTALL /console /storage",
+      "text": "refused: this package has no USB storage driver yet; /nostorage is accepted and changes nothing"
+    },
+    {
+      "set": "6",
+      "where": "src/installer/rdcu_inst_help.c Thunderbolt and USB4",
+      "hard": true,
+      "text": "NVMe drives behind Thunderbolt or USB4 need an NVMe driver; this package carries none."
+    },
+    {
+      "set": "6",
+      "where": "src/installer/README.TXT the Thunderbolt and USB4 page",
+      "hard": true,
+      "text": "NVMe drives behind Thunderbolt or USB4 need an NVMe driver; this package carries none."
+    },
+    {
+      "set": "6",
+      "where": "src/installer/rdcu_inst_ej9x.c inst_ej_rejected",
+      "text": "The drive cannot be asked to stop cleanly (its driver cannot be asked, or it was connected before Windows started), so it is not ejected from here. Shut down Windows before you unplug it."
+    },
+    {
+      "set": "6",
+      "where": "src/installer/rdcu_inst_core.c instValues RdcUsbCmNoIrqStart",
+      "text": "start a tunnelled NVMe drive that has no usable interrupt, for its driver to poll"
+    },
+    {
+      "set": "6",
+      "where": "src/tree/rdcu_tr_diag.c tr_ni_why, tr_ni_kind",
+      "text": "not its driver / an NVMe controller"
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_x98.c check_records",
+      "text": "xhci98: not evidence: USB Tree at login, this project's Tree under xHCI98's name"
+    },
+    {
+      "set": "2",
+      "where": "src/installer/rdcu_inst_eng.c tray_old_run_clear",
+      "text": "The start at login under the earlier name \"xHCI98 USB Tree\" was removed. / (/list) The start at login under the earlier name \"xHCI98 USB Tree\" would be removed. / The start at login under the earlier name \"xHCI98 USB Tree\" could not be read or removed. / The start at login under the earlier name \"xHCI98 USB Tree\" starts %s, not this install's USB Tree: left as it is."
+    },
+    {
+      "set": "0017",
+      "where": "src/installer/rdcu_inst_core.c instValues RdcUsbCmRingInterrupt (the Tree's Settings window shows the same)",
+      "text": "2 (2000 and later) does the same by a message. / yes, by message"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_cls.c inst_cls_line",
+      "text": "%s: copied, not installed"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_cls.c inst_cls_line",
+      "text": "%s: copied, not installed (%.64s has a driver)"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_cls.c inst_cls_line",
+      "text": "%s: left out, no USB storage driver for it here"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_print_plan",
+      "text": "Class drivers (the install folder's CLASS folder):"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_put",
+      "text": "%s cannot be used as a folder: %s is not copied."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_put",
+      "text": "%s is a link: %s is not copied."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_move",
+      "text": "%s is kept: it was not moved."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_remove_in",
+      "text": "%s is not the folder Setup made: it is left as it is."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_remove_in",
+      "text": "Setup cannot tell whether %s is there: it is kept for the next run."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_cls.c inst_cls_line",
+      "text": "%s: copied, staged and installed (no driver here serves it)"
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_stage",
+      "text": "Staged %s as %s. / Installed %s on the devices of %s%s. / %s was not installed on the devices of %s (error 0x%08lX). / %s could not be staged (error 0x%08lX). / %s is not staged: its copy is not in place. / %s is not staged: %s. (this run's copy is not in place / a routine of setupapi.dll or newdev.dll is missing) / The new staged %s (%s) is left: Windows did not uninstall it (error 0x%08lX). / %s is not installed on its devices: the earlier staged %s is kept. / %s was staged as %s, a name Setup does not record: it is not uninstalled by Setup, and nothing is installed from it. / The new staged %s (%s) is left: Setup has no record of it. / HKLM\\%s\\%s could not be read: %s is not staged."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_unstage",
+      "text": "Uninstalled the staged %s (%s). / The staged %s (%s) is left: Windows did not uninstall it (error 0x%08lX); a device may be installed from it. / The staged %s (%s) is left: this Windows has no SetupUninstallOEMInf. / The staged %s (%s) would be uninstalled."
+    },
+    {
+      "set": "23",
+      "where": "src/installer/rdcu_inst_eng.c cls_staged_set, cls_unstage_all",
+      "text": "HKLM\\%s\\%s could not be written (error %ld). / HKLM\\%s\\%s could not be deleted (error %ld). / HKLM\\%s\\%s is not a staged copy's name: it is deleted. / HKLM\\%s could not be opened (error %ld): its staged copies are left for the next uninstall. / HKLM\\%s holds more than %d records: the rest are left for the next uninstall. / A value of HKLM\\%s could not be read (error %ld): it is left."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcuwiz.rc IDD_COMPONENTS",
+      "text": "Remove what an earlier xHCI98 left on this computer"
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "An earlier xHCI98 left %lu item(s) on this computer (listed in the log)."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "(/list) The removal is listed at the end."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "Setup removes them first, never what Windows or NUSB uses."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "They are left as they are (/leftovers removes them)."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "They are left as they are."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_ask",
+      "text": "Remove what the earlier xHCI98 left (listed in the log)? Y: remove them; nothing Windows or NUSB uses is touched. N: leave them as they are."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_remove",
+      "text": "Removing what the earlier xHCI98 left..."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_remove",
+      "text": "%lu removed, %lu at the next start, %lu kept, %lu not removed (see the log)."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/leftovers    remove what an uninstalled xHCI98 left, without asking (never what Windows or NUSB uses)"
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args",
+      "text": "/leftovers belongs to an install"
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/README.TXT The window",
+      "text": "/leftovers (the box that removes what an uninstalled xHCI98 left, ticked; never what Windows or NUSB uses; unattended, the one way they are removed)"
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_remove",
+      "text": "What the earlier xHCI98 left is too long a list to be read whole: nothing of it was removed (see the log)."
+    },
+    {
+      "set": "0051",
+      "where": "src/installer/rdcu_inst_eng.c left_plan_out",
+      "text": "What an earlier xHCI98 may have left on this computer could not be read (see the log)."
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_text",
+      "text": "This Windows needs rdc-winwdm, installed first, and it was not found: %s. Install rdc-winwdm from its release archive (SETUP.EXE in its %s folder), restart Windows, then run this Setup again. Nothing has been changed."
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_text",
+      "text": "%s is not in the registry / its service WDMHOST is disabled / %s names no file / %s is not there"
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_text",
+      "text": "Setup could not check whether rdc-winwdm is installed: %s could not be read. Nothing has been changed."
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_text",
+      "text": "Setup could not check whether rdc-winwdm is installed: %s names its file in a form Setup does not read. Nothing has been changed."
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_text",
+      "text": "rdc-winwdm is installed (found: %s), but this package does not install its drivers on this Windows yet. Nothing has been changed."
+    },
+    {
+      "set": "0054",
+      "where": "src/installer/rdcu_inst_wwdm.c inst_wwdm_log_line",
+      "text": "winwdm: %s (%s; %s); stopped before any change"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_parts.c inst_part_refusal",
+      "text": "The Thunderbolt / USB4 driver's PCI-port filter is missing; unzip this release's package again: %s"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_parts.c inst_part_refusal",
+      "text": "The Thunderbolt / USB4 driver's safe-removal mark service is missing; unzip this release's package again: %s"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_parts.c inst_part_refusal",
+      "text": "This package has no Thunderbolt / USB4 driver (rdcucm.sys), but holds a file of its support; unzip this release's package again: %s"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "Setup could not read whether xHCI98 is installed, or whether a restart is owed for it (see the log). Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "The xHCI98 installed is a release this Setup does not know (it knows 3.6.0.0 and earlier), or the version of one of its files could not be read. Uninstall xHCI98 with its own uninstall, then run Setup again. Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "Windows has a restart owed for xHCI98. Restart Windows, then run Setup again. Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "This package does not replace every part of the xHCI98 installed yet: %s. Uninstall xHCI98 with its own uninstall first, then run Setup again. Nothing was changed. (the parts: its UAS disk driver, its Thunderbolt / USB4 connection manager, its PCI-port filter, its mark service, its USB4 networking, its USB driver, its USB helper, its tools; or a part of it)"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "xHCI98 is installed. The unattended mode and the script installer upgrade it only with /upgrade. Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "xHCI98 cannot be upgraded here: what Setup needs to put it back, if the upgrade fails, is missing or could not be read (see the log). Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_stop_text",
+      "text": "An earlier upgrade from xHCI98 was put back. The unattended mode and the script installer try again only with /force. Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upg.c inst_upg_plan_text",
+      "text": "xHCI98 %s is installed (%s). Setup upgrades it in place: this package's drivers are put on the USB controllers xHCI98 serves, and xHCI98 is kept from starting; its files are kept until the restart. After the restart Setup checks the controllers and removes xHCI98; if the check fails, it puts xHCI98 back and removes this package. USB keyboards and mice on those controllers stop for a moment while each controller changes driver. Stor98 and NUSB's files are kept. Windows must be restarted to finish."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "An upgrade from xHCI98 is under way (%s): /list changes nothing."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "The journal of an upgrade from xHCI98 could not be read."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "The last upgrade from xHCI98: %s"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "An earlier upgrade from xHCI98 was taken up first (%s)."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "An upgrade from xHCI98 stopped after three attempts (%s); see the log."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "Try it once more at the next start? Y yes, N no (anything else also answers no). Enter for [N]:"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "It will be tried again at the next start of Windows."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "Restart Windows to go on with the upgrade from xHCI98; nothing else was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "The upgrade from xHCI98 has steps left (%s); see the log. Nothing else was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_decide",
+      "text": "Setup could not read the devices xHCI98 serves. Nothing was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "Upgrading from xHCI98"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "The devices beneath a controller xHCI98 serves could not be read: the upgrade is not begun."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "The upgrade's journal could not be begun: nothing of xHCI98's was changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "A controller's settings could not be kept."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "xHCI98's settings could not be kept (see the log)."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "The upgrade stopped: %s"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "The upgrade stopped: xHCI98's mark service did not stop."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "The upgrade stopped: the devices' filter lists could not be read whole (see the log)."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c tb_question",
+      "text": "The upgrade from xHCI98 puts it in place of xHCI98's: installed without asking."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_stage1",
+      "text": "xHCI98 kept from starting; its controllers moved"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_end",
+      "text": "RESTART Windows to finish the upgrade from xHCI98."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_end",
+      "text": "The upgrade from xHCI98 did not complete: xHCI98 is put back."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_dev_apply",
+      "text": "Moving %s to %s ... "
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c stk_read",
+      "text": "The USB drivers are in this run: the upgrade from xHCI98 puts them on its controllers."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c usage",
+      "text": "/upgrade      upgrade an installed xHCI98 in place (the unattended mode and the script installer need it)"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_upgw.c inst_upgw_restore_point",
+      "text": "RDC USB upgrade from xHCI98"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_end",
+      "text": "Restart Windows: this package is removed at the next start, after xHCI98 is read back again."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_eng.c upg_take_up",
+      "text": "An earlier upgrade from xHCI98 was put back; this package is removed at the next start of Windows. Restart Windows; nothing else was changed."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c tray_old_exe_remove",
+      "text": "%s is in use: it will be deleted at the restart."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c tray_old_exe_remove",
+      "text": "%s could not be deleted (error %lu); delete it after a restart."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c tray_keys_remove",
+      "text": "RDC USB Tree's settings for this user (HKCU\\%s) removed."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c tray_keys_remove",
+      "text": "RDC USB Tree's settings for this user (HKCU\\%s) could not be removed (error %lu); delete the key with regedit."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c tray_remove",
+      "text": "RDC USB Tree may still be running, so its settings for this user are kept. Run INSTALL /uninstall again after a restart to remove them."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_nt.c inst_nt_winusb_text",
+      "text": "WINUSB's NT driver is installed here (its service %s). Uninstall it with its own uninstaller and restart Windows first: this package's drivers and WINUSB cannot drive the controllers together. Nothing has been changed."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_nt.c inst_nt_winusb_text",
+      "text": "Setup could not read whether WINUSB's NT driver is installed (its service %s). Nothing has been changed."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c window_note",
+      "text": "On this Windows Setup installs from the command line: run tools\\rdcuinst\\RDCUINST.EXE from the package in a command prompt. Nothing has been changed."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c plan_make",
+      "text": "HKLM\\%s has a Start value other than 4, so Windows' own loader could start %s beside rdc-winwdm's host. Remove that service (or set its Start to 4) first. Nothing has been changed."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "The boxes (no controller can be listed on this Windows; WINUSB's NT driver is not installed): / ticked: installed / unticked: left out / not installed (no box of its controller types is ticked)"
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "%s: copied to %s; hosted by rdc-winwdm as %s, %d hardware id(s) (%s)"
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "usbd.sys: copied to %s (this Windows has none) / this package's earlier copy replaced / this package's copy is in place; left as it is / the system has one (%s); left as it is"
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c end_code",
+      "text": "rdc-winwdm's host is stopped and starts on demand: it loads the drivers when it next starts (HOSTCTL start, or the first program that uses WDMWAVE.DLL)."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c run_uninstall",
+      "text": "No install record in %s: the drivers' keys are taken by name, their files where their version resource is this project's."
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c run_uninstall",
+      "text": "%s: not removed, it is not this project's or has changed since the install"
+    },
+    {
+      "set": "0057",
+      "where": "src/installer/rdcu_inst_ntw.c inst_ntw_run",
+      "text": "Cannot continue: %s is not taken on this Windows. Nothing has been changed."
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcu_inst_core.c inst_upg_setting_head",
+      "text": "xHCI98 settings you had changed (not carried over; set them again in RDC USB Tree if you need them):"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcuwiz.c run_wizard",
+      "text": "Upgrade from xHCI98"
+    },
+    {
+      "set": "0056",
+      "where": "src/installer/rdcuwiz.c upg_fill",
+      "text": "xHCI98 is installed"
+    },
+    {
+      "set": "0063",
+      "where": "src/installer/rdcu_inst_eng.c pdr_print_plan (the plan's heading over each bridge's line, design record 0063, section 7)",
+      "text": "Storage bridges:"
+    },
+    {
+      "set": "0063",
+      "where": "src/installer/rdcu_inst_cls.c instPdr (the bridges' names in the install's and the uninstall's messages, %s there)",
+      "text": "storage bridge / UAS bridge"
+    },
+    {
+      "set": "0063",
+      "where": "src/installer/rdcu_inst_eng.c pdr_install_row, pdr_remove_row",
+      "text": "The %s's files an earlier run left part way could not be put back: run Setup again, which puts them back first. / The %s's files an earlier run left part way were put back as it found them. / The %s's %s could not be installed, so %s was not copied. / The %s's %s could not be copied, so %s was not kept. / The %s's files could not be staged: %s or the marker beside it could not be read, made, sealed or taken away. / The %s's earlier files were put back. / The %s's earlier files could not all be put back: run Setup again, which puts them back first. / The %s's files could not be removed: no Windows folder. / The %s's %s could not be removed, so nothing after it was: restart Windows, then run the uninstall again."
+    },
+    {
+      "set": "0065",
+      "where": "src/tree/rdcutree.c WinMain",
+      "text": "The RDC USB Tree's window needs Windows NT 3.51 or later. /report <file> writes the report on this computer."
+    },
+    {
+      "set": "0065",
+      "where": "src/tree/rdcutree.c report_key_block",
+      "text": "Driver key: not read on this version of Windows."
+    },
+    {
+      "set": "0062",
+      "where": "src/installer/rdcu_inst_eng.c vid_print_plan (the plan's heading)",
+      "text": "Webcam driver:"
+    },
+    {
+      "set": "0062",
+      "where": "src/installer/rdcu_inst_vid.c inst_vid_line and inst_vid_plan_line (the plan's and the Summary's line)",
+      "text": "rdcuvdu.inf: installed (no usbvideo.inf) / rdcuvdu.inf: not installed (usbvideo.inf has a driver) / rdcuvdu.inf: removed (usbvideo.inf now has a driver) / rdcuvdu.inf: not installed (usbvideo.inf could not be read) / rdcuvdu.inf: not installed (the package has one of its two files)"
+    },
+    {
+      "set": "0062",
+      "where": "src/installer/rdcu_inst_eng.c vid_nodes_remove, vid_stage, vid_uninstall_nodes",
+      "text": "Removing %s ... (/list) / not removed (error 0x%08lX). / removed at the restart. / removed. / The cameras installed from %s cannot be listed: a routine of setupapi.dll is missing. / The device list could not be opened (error 0x%08lX): the cameras installed from %s are kept. / The device list could not be read to its end (error 0x%08lX). / Not every device's driver could be read: the cameras installed from %s may not all be found. / HKLM\\%s\\%s could not be read: %s is left as it is. / The staged %s (%s) is kept, with the cameras installed from it: this Windows has no SetupUninstallOEMInf. / The staged %s (%s) is kept for the next run: a camera installed from it was not removed. / The staged %s (%s) is kept for the next uninstall: a camera installed from it was not removed. / Windows was not asked to look at the devices again: unplug each camera and plug it in again, or restart Windows."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_eng.c stk_read",
+      "text": "stack: EHCI box acts beside Windows' own companions (%s, %s)."
+    },
+    {
+      "set": "0069",
+      "where": "src/installer/rdcu_inst_wpa.c inst_wpa_line (the plan's and the Summary's line)",
+      "text": "WPA supplicant (rdc-winwdm): installed / WPA supplicant (rdc-winwdm): not installed; offered by rdc-winwdm's setup"
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR",
+      "text": "USB storage on Win 98 SE"
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR_T",
+      "text": "Ticked: the RDC storage driver is installed where none serves the disks; unticked, NUSB's storage keeps serving them."
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_eng.c stor_print_plan",
+      "text": "USB storage on Windows 98 SE:"
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_eng.c stor_advice_out",
+      "text": "The RDC storage driver was not installed, so USB disks need one from elsewhere."
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_nusb.c inst_nusb_short",
+      "text": "No USB storage driver found; the RDC one is not installed."
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_nusb.c inst_nusb_note",
+      "text": "No USB storage driver was found. The RDC storage driver is not installed."
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c package_read",
+      "text": "Cannot continue: the package has some but not all of %s\\%s, %s\\%s, %s\\%s and %s\\%s, or one could not be read. Unzip the whole package."
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "The storage set %s and %s: put in %s\\INF\\OTHER; %s in %s\\SYSTEM32\\DRIVERS; %s in %s\\SYSTEM\\IOSUBSYS"
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_run",
+      "text": "%s: put in %s\\SYSTEM\\IOSUBSYS"
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_run",
+      "text": "%s could not be put in %s\\SYSTEM\\IOSUBSYS (error %lu)."
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "the drivers' images (rdcuxhci.sys, rdcuehci.sys, rdcuhdu.sys, hidclass.sys, rdcuser.sys and rdcumsc.sys) in %s\\SYSTEM32\\DRIVERS, and the storage port driver file (rdcumsio.pdr) in %s\\SYSTEM\\IOSUBSYS%s"
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c record_full",
+      "text": "Cannot continue: the install's record cannot hold every file of this update beside the older copies still installed. Nothing has been changed; uninstall this package first, then run Setup again."
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c remove_older_infs",
+      "text": "%s: removed (an older copy of this package's INF)"
+    },
+    {
+      "set": "0071",
+      "where": "src/installer/rdcu_inst_w95w.c remove_older_infs",
+      "text": "%s: an older copy of this package's INF could not be removed (error %lu): delete it after the restart."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_cls.c inst_mfr_line (question 1827)",
+      "text": "%s: in the package, not copied"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcuwiz.c class_fill (question 1827)",
+      "text": "Manufacturers' drivers (not copied):"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcuwiz.c class_fill (question 1827)",
+      "text": "Manufacturers' drivers: this package carries none for this system."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_help.c Class drivers (question 1827)",
+      "text": "Drivers made for one manufacturer's devices that the package carries for this Windows are named on this page; none of them is copied or installed."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c 98 SE and ME resident image",
+      "text": "The package copy or %s could not be read: %s is kept."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c owned NT UAS uninstall",
+      "text": "rdcuas is kept; recovery remains."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c owned NT UAS uninstall",
+      "text": "rdcuas: %s. (removal waits for restart / removed)"
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c function driver uninstall preview",
+      "text": "%s: %s. (would be removed / kept; recovery remains)"
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c function driver uninstall outcome",
+      "text": "%s: %s. (removed / kept; recovery remains)"
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c owned NT UAS uninstall",
+      "text": "The service rdcuas is marked for deletion at restart."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c owned NT UAS uninstall",
+      "text": "%s is scheduled for deletion at restart."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c NT UAS untick",
+      "text": "rdcuas: a present device still uses the driver."
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c NT UAS preview",
+      "text": "rdcuas: reuse current selection"
+    },
+    {
+      "set": "wi1130-fix2",
+      "where": "src/installer/rdcu_inst_eng.c NT UAS preview",
+      "text": "rdcuas: remove if no device still needs it"
+    },
+    {
+      "set": "2032,2035",
+      "where": "src/bootconv/README.TXT release scope",
+      "text": "USB Setup media and installed-system conversion for Windows NT 3.1 to"
+    },
+    {
+      "set": "2032,2035",
+      "where": "src/bootconv/README.TXT release scope",
+      "text": "4.0 are planned for a later release. USB boot conversion for Windows"
+    },
+    {
+      "set": "2032,2035",
+      "where": "src/bootconv/README.TXT release scope",
+      "text": "98 SE and ME is planned for release 2."
+    },
+    {
+      "set": "2032",
+      "where": "src/installer/README.TXT Windows 95 release scope",
+      "text": "Windows 95 installation, including use of RDCUDI.EXE on Windows 95, is"
+    },
+    {
+      "set": "2032",
+      "where": "src/installer/README.TXT Windows 95 release scope",
+      "text": "planned for a later release."
+    },
+    {
+      "set": "0109",
+      "where": "src/installer/rdcu_inst_trkey.h INST_TREE_KEY_PREVIEW",
+      "text": "(/list) (HKCU\\%s) would be removed."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c serviceTemplate",
+      "text": "Windows has not installed its USB mass-storage service. Connect a USB mass-storage device to a controller Windows already supports. Let Windows install its USB storage driver and use matching Windows media if prompted"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c retentionMarkers",
+      "text": "missing kernel resolver import"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeOem",
+      "text": "expected RDCUXHCI"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeOem",
+      "text": "duplicate OEM section"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeOem",
+      "text": "unexpected OEM row"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c sameInstalledDriver",
+      "text": "no native amd64 helper"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c registryDwordProof",
+      "text": "expected DWORD 1"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "expected a native amd64 driver; PE machine, magic and subsystem in hex bytes"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "invalid amd64 recipe"
+    },
+    {
+      "set": "0062",
+      "where": "docs/using/install.md Windows 98 SE and ME, step 4",
+      "text": "If Windows shows **Insert Disk** while installing a USB controller or the RDC webcam driver, follow [When Windows asks for its installation files](#windows-installation-files)."
+    },
+    {
+      "set": "0062",
+      "where": "docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME",
+      "text": "When Windows installs the RDC webcam driver from `rdcuvdu.inf`, it uses `layout.inf` to find `stream.sys` if it is missing and keeps any installed copy."
+    },
+    {
+      "set": "0062",
+      "where": "docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME",
+      "text": "If the webcam install skips a needed file, run the camera's hardware wizard again with the Windows source available."
+    },
+    {
+      "set": "0109",
+      "where": "src/installer/rdcu_inst_eng.c tray_keys_remove",
+      "text": "(/list) RDC USB Tree's settings for this user:"
+    },
+    {
+      "set": "0109",
+      "where": "src/installer/rdcu_inst_eng.c tray_keys_remove",
+      "text": "(/list) (HKCU\\%s) would be kept. Setup could not verify that this key can be removed."
+    },
+    {
+      "set": "0109",
+      "where": "src/installer/rdcu_inst_eng.c dir_remove",
+      "text": "%s can be deleted after the restart if it is empty."
+    },
+    {
+      "set": "0109",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args",
+      "text": "/uninstall does not take /defaults, /set, /restage or /force"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Include /w9x with this operation."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "/w9x is accepted by BOOT\\W9X\\SETUP.EXE."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Run BOOT\\CONVERT\\X64\\RDCUBOOT.EXE /restore on this system."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Recovery directory: %s\\RDCUBAK"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Cannot take Setup's shared run lock. No changes."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Using BOOT.RST."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Using the registry mirror."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Restore requires a safe system directory and administrator rights."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "The recovery copies differ. Use /restore."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Cannot verify an alternate boot path for recovery."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Boot operation refused. Reason %u, item %u."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c confirm",
+      "text": "Keep the whole RDCUBAK directory on separate recovery media before moving the disk."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c confirm",
+      "text": "Apply this restore plan? [y/N] "
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c planText",
+      "text": "Restart required after conversion."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Conversion applied. Restart required."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Changes were rolled back. No restart required."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Recovery incomplete. Keep the recovery directory."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Restore complete."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "No changes."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c confirm",
+      "text": "Windows may stop before logon if the USB boot path fails. Keep a separate way to start Windows and the restore files."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c confirm",
+      "text": "Apply this boot-from-USB plan? [y/N] "
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Boot plan changed or could not be reserved. Use /list."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Check the recovery record with /restore /list, then use /restore from an alternate boot path."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Use /list to inspect the conversion and /restore to undo the saved plan."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Start Windows from the saved non-USB path before using /restore."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Cannot verify the installed boot dependencies and USBSTOR retention."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c launch",
+      "text": "Cannot verify the worker against the BOOT source inventory."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Invalid boot conversion switches. Use /help."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "USB boot conversion"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "  /convert [/yes] [/controller:<BDF>] [/source:<absolute path>]"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "  /restore [/yes]"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "  /list [/convert or /restore]"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "  Include /w9x with an operation."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Cannot resolve the BOOT package. Supply /source."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Cannot identify a supported Windows family and native width."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "If RDCUBAK contains only empty folders, move it aside before retrying. Keep any recovery files."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Keep the closed recovery directory for its original Windows volume. Move it aside before retrying."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "Check available space for the recovery directory. Keep existing recovery files."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c run",
+      "text": "Previous recovery directory: %s"
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c launch",
+      "text": "If this system was already converted, use /restore to undo the saved plan."
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.1 (EHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.5 (EHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.51 (EHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 4.0 (EHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.1 (xHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.5 (xHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 3.51 (xHCI)"
+    },
+    {
+      "set": "9.8",
+      "where": "src/installer/rdcuwiz.c boot_details",
+      "text": "Windows NT 4.0 (xHCI)"
+    },
+    {
+      "set": "11.39",
+      "where": "src/bootconv/README.TXT",
+      "text": "In the installer, choose Create a Setup driver disk on Components, or on the Boot from USB page after ticking Show advanced settings. Select the target system. For older NT, the system name includes the controller (EHCI or xHCI). In unattended mode, use /boot:disk with the options shown in INSTALL.BAT. You can also use the ready images above or assemble local media with the repository scripts below."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Boot from USB"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Show advanced settings"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Make this system bootable from a USB disk"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Create a Setup driver disk"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Controller (optional PCI bus:device.function)"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Target Windows"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Medium"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Destination path"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Windows CD's I386 folder"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.rc",
+      "text": "Optional for full Windows 2000, XP or Server 2003 x86 media."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "The boot choice and its target were cleared when the choices were hidden."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Choose one operation, or continue with ordinary Setup."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "1.44 MB floppy"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Empty folder on a stick"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Full x86 media require Windows 2000, XP or Server 2003 x86."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Enter the PCI controller as bb:dd.f or dddd:bb:dd.f, or leave it blank."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Ordinary Setup cannot continue. See the Welcome page for details."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "The converter opens the full plan and asks for your consent."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "The boot operation completed."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "The boot operation ended."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_core.c",
+      "text": "Invalid or repeated boot switch: "
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_core.c",
+      "text": "Conflicting boot operation or inputs."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_core.c",
+      "text": "A Setup driver disk requires /bootsys, /bootmedia and /bootdst."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "An unattended boot operation requires /yes."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "Windows may stop before logon if the USB boot path fails. Keep a separate way to start Windows and the restore files."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "Keep the whole RDCUBAK directory on separate recovery media before restarting."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "Keep the whole RDCUBAK directory. Use /restore from an alternate boot path."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "A USB boot conversion owns files or settings used by this Windows. Use /restore from an alternate boot path before changing this installation."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "/boot:convert [/bootctl:<BDF>] [/list or /yes]"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "/boot:disk /bootsys:<system> /bootmedia:floppy|folder /bootdst:<path> [/bootcd:<matching I386 path>] [/list or /yes]"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "/boot:none selects ordinary Setup. Boot jobs run separately."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Cannot start the boot converter."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Cannot verify a boot converter for this Windows."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Choose an existing, empty folder on a removable stick with enough space."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "TXTSETUP.OEM must be at the root of the medium Setup reads. This copy may require a physical or virtual floppy for Setup."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Copy these Setup files? [y/N]"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "The destination changed before copying."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Setup files copied and read back successfully."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Copy failed. Some output may remain on the stick."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Copy failed. Verified output from this run was removed."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Writing the image overwrites the entire floppy."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Overwrite this floppy? [y/N]"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "The floppy was written and read back successfully."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Cannot verify or lock an unchanged 1.44 MB floppy."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Floppy write failed. The disk may be incomplete."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Cannot verify the selected Setup files, catalog or image."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Cannot assemble full x86 media. Check the OEM resource, matching CD files, catalog routines and floppy capacity."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "This ready disk supplies the controller only."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "For Setup onto USB, add the matching NT CD's DISK.SYS as RDCUDISK.SYS to a local copy."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Catalog membership checked. Signature trust and Setup acceptance are separate."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_help.c",
+      "text": "Boot from USB: both choices start clear. When there is no room, the next page shows them under Show advanced settings."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_help.c",
+      "text": "On this page, unticking Show advanced settings clears the operation and its target. Back and Next keep a visible choice."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_help.c",
+      "text": "For recovery, start from that alternate path and use /restore."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_help.c",
+      "text": "For a Setup driver disk, choose a target Windows, medium and destination."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Restart required."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Create a Setup driver disk for %s at %s. Setup will verify the files and destination before asking you to continue."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Continue with ordinary Setup for Windows NT 4.0."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "Wait for the boot operation to finish."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcuwiz.c",
+      "text": "The converter opens the full plan and asks for your consent. Windows may stop before logon if the USB boot path fails. Keep a separate way to start Windows and the restore files."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_core.c",
+      "text": "Enter a drive-absolute Destination and CD folder."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "    Systems: nt31, nt35, nt351, nt4 (EHCI)\\n             nt31-xhci, nt35-xhci, nt351-xhci, nt4-xhci (xHCI)\\n             w2k, xp, w2003, xpx64, w2003x64\\n"
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_una.c",
+      "text": "/dir is for the console installer."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Copy Setup files to %s (volume %08lX, %s)."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "%s is a 1.44 MB floppy (media change count %lu)."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Floppy writing requires Windows NT. Choose a folder on a stick."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Full x86 media require the Windows catalog, Setup and version APIs."
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_btm.c",
+      "text": "Create a Setup driver disk for "
+    },
+    {
+      "set": "11.38",
+      "where": "src/installer/rdcu_inst_help.c",
+      "text": "/boot:convert [/bootctl:<BDF>], or /boot:disk with /bootsys, /bootmedia and /bootdst. The BDF is bb:dd.f or dddd:bb:dd.f. Choose folder media on Windows 98 SE or ME. /bootcd names the matching I386 folder on a host with the catalog, Setup and version APIs."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "The package has no verified Windows Own RDCUMSBV.VXD build."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "The installed RDCUMSBV.VXD is unreadable, missing or differs from the package."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "SYSTEM.INI or the RDCUMSBV static registry load is unreadable, foreign or duplicated."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not establish a coherent NUSB state."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify the selected PCI USB controller and its installed RDC binding."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup needs an explicit, complete RDC-owned companion group."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify the current RDC binding and recovery INF for every selected function."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify the installed RDC USB storage drivers and their device bindings."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "The installed USB storage drivers do not support starting Windows from USB."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "The installed USB storage drivers do not support handing the USB boot disk back to the firmware."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "SYSTEM.INI exceeds the 4096-byte restore record limit."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not finish reading the installed INFs for the NUSB check."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not read a device binding needed for USB boot."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify the package record for the installed USB storage drivers."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify that Windows can take over the selected USB controller and return it to the firmware."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup found more than one RDC USB storage unit and could not identify the boot disk."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute (Windows 9x refusal table)",
+      "text": "Setup could not verify that the USB boot disk is connected to the selected controller and has no extra storage drivers."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "The Windows volume could not be matched to a single identified disk."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute",
+      "text": "The USB controller could not be identified."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The WDMHOST controller inventory could not be opened."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "WDMHOST did not return a complete supported controller inventory."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The WDMHOST inventory did not identify a single matching PCI USB controller."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The selected PCI USB controller could not be verified as running an RDC driver."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The Windows disk did not provide a usable USB SCSI address."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The Windows disk could not be linked to a dedicated RDC storage port on the selected controller."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The WDMHOST controller inventory was not requested because the Windows disk was not identified as USB."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The installed WDMHOST does not provide the controller inventory."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "WDMHOST did not return a complete controller tree."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcuboot.c execute on NT 3.1 through NT 4.0",
+      "text": "The Windows disk was linked to a dedicated RDC storage port, but the USB-system upgrade guard prevents conversion."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "A CriticalDeviceDatabase entry conflicts with the boot recipe."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "An installed xHCI or helper service, driver file, or USB class filter conflicts with the package."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c observeNative",
+      "text": "Cannot read an installed boot service, binding, filter, or driver file."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "Cannot read the installed USBSTOR.INF."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "Cannot read the installed boot dependency."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "Cannot verify USBSTOR retention support in the packaged drivers."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "Cannot verify the packaged TXTSETUP.OEM boot recipe."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "Cannot verify the packaged xHCI INF or controller IDs."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "Current and Default USBSTOR service templates differ."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "The Services or CriticalDeviceDatabase key is missing in a selected control set."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "The installed USBSTOR.INF does not match the boot recipe for this architecture."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "The installed boot dependency has an invalid image or the wrong architecture."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "The installed xHCI binding conflicts with the package."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "USBSTOR DependOnGroup must be absent."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "USBSTOR service settings in the Current control set are invalid."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c nativeDependencies",
+      "text": "USBSTOR service settings in the Default control set are invalid."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/rdcubio.c readNative",
+      "text": "USBSTOR service settings in the selected control sets are invalid or differ."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/README.TXT Preparing an installed Windows",
+      "text": "Installed-system conversion is available for Windows 2000, XP and Server 2003 x86, and for XP x64 and Server 2003 x64, with an eligible xHCI controller. On x64 the launcher hands off to the native worker. It checks the installed amd64 boot drivers, the USBSTOR INF and service settings in Current and Default, and the package's xHCI boot recipe and USBSTOR retention support. NT 3.1, 3.5, 3.51 and 4.0, and 98 SE and ME are refused before a conversion plan or changes."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/README.TXT Preparing an installed Windows",
+      "text": "The converter sets rdcuxhci and USBSTOR to boot start on both architectures. On x86 it also sets rdcuhlpr to boot start. It uses the installed Windows hub and storage files and leaves the start settings of external Windows hub services alone."
+    },
+    {
+      "set": "11.37",
+      "where": "src/bootconv/README.TXT Recovery",
+      "text": "These steps apply to conversions that created a restore record on Windows 2000, XP or Server 2003 x86, or XP x64 or Server 2003 x64. Start the same Windows by a path that does not need the USB drivers. Use BOOT\\CONVERT\\RDCUBOOT.EXE on x86 or BOOT\\CONVERT\\X64\\RDCUBOOT.EXE on x64. Run /restore /list to see the reverse plan, then /restore to confirm it. Restore uses the saved BOOT.RST and file backups, with a registry copy of the undo record. Keep the executable and the whole RDCUBAK directory. The conversion source files are unnecessary for restore."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Prepare the installed system",
+      "text": "The converter can prepare an installed Windows 2000, XP or Server 2003 x86 system, or an XP x64 or Server 2003 x64 system, with an eligible xHCI controller."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Prepare the installed system",
+      "text": "| Installed Windows | Conversion availability | |---|---| | 2000, XP and Server 2003 x86 | Direct converter, subject to its preflight checks | | XP x64 and Server 2003 x64 | Native amd64 worker, started directly or through the launcher | | NT 3.1, 3.5, 3.51 and 4.0 | Conversion and preview are refused | | 98 SE and ME | Conversion and preview are refused |"
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Prepare the installed system",
+      "text": "On x64 the worker checks the installed amd64 boot dependencies, the USBSTOR INF and the effective USBSTOR settings in both selected control sets. It also checks the xHCI package's boot recipe and USBSTOR retention support. Windows 95, Windows 98 first edition, Windows 3.x, Itanium, other NT architectures and Vista through Windows 10 have no conversion route in this package."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Prepare the installed system",
+      "text": "Native conversion requires xHCI and the installed Windows hub and storage files. It sets the xHCI and USBSTOR services to boot start on both architectures. On x86 it also sets the helper to boot start. It leaves external Windows hub service startup settings alone. See [boot registry settings](settings-ntboot.md#native-2000-xp-and-server-2003)."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Recover or undo",
+      "text": "These steps apply to conversions that created a restore record on Windows 2000, XP or Server 2003 x86, or XP x64 or Server 2003 x64."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/boot-usb.md Recover or undo",
+      "text": "2. Use `BOOT\\CONVERT\\RDCUBOOT.EXE` on x86 or `BOOT\\CONVERT\\X64\\RDCUBOOT.EXE` on x64. Run `/restore /list` to see the reverse plan and `/restore` to confirm it. Keep the executable with the restore record and backups. Restore reads these records without the conversion source files, family manifest or download sums. Resume an interrupted conversion or restore with `/restore`."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/settings-ntboot.md Native 2000, XP and Server 2003",
+      "text": "On XP x64 and Server 2003 x64, the native worker uses the xHCI and USBSTOR services. It checks the installed amd64 boot dependencies and USBSTOR INF. The effective USBSTOR template must agree in the Current and Default control sets. When USBSTOR is installed, the converter preserves its load-order group. A missing service uses the checked INF template. An RDC helper service or driver file causes refusal."
+    },
+    {
+      "set": "11.37",
+      "where": "docs/using/install-unattended.md Direct converter",
+      "text": "Use the [installed-system conversion steps](boot-usb.md#prepare-the-installed-system) on Windows 2000, XP or Server 2003 x86, or on XP x64 or Server 2003 x64. Use these command forms with `BOOT\\CONVERT\\RDCUBOOT.EXE` on x86. On x64, the launcher starts the native worker for preview and conversion. Use `BOOT\\CONVERT\\X64\\RDCUBOOT.EXE` directly with the same switches for any operation, including restore. Preview and conversion are refused on NT 3.1 to 4.0, 98 SE and ME."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_core.c INST_CW_CMALONE",
+      "text": "Windows 98 SE and ME have no USB 3 driver of their own. USB devices on xHCI controllers (including a dock's) need a USB 3 driver. Setup will install the Thunderbolt / USB4 connection manager. Other component choices still apply. RDC USB drivers already installed are kept."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_core.c INST_CW_TOOLS9X",
+      "text": "Windows 98 SE and ME have no USB 3 driver of their own. USB devices on xHCI controllers (including a dock's) need a USB 3 driver. Setup will install the RDC USB tools. Other component choices still apply. RDC USB drivers already installed are kept."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_core.c INST_PT_DRIVERS_OFF",
+      "text": "Setup adds the Thunderbolt / USB4 connection manager. Installed RDC USB drivers stay."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_core.c INST_PT_DRIVERS_TOOLS",
+      "text": "Setup adds the RDC USB tools. Installed RDC USB drivers stay."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_help.c INST_HELP_COMP",
+      "text": "RDC USB 3 driver: runs the USB 3 controllers listed on the Welcome page. Untick it to skip the USB 3 driver. Other component choices still apply."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/rdcu_inst_help.c INST_HELP_COMP",
+      "text": "RDC USB 2.0 driver: runs eligible USB 2.0 (EHCI) controllers on Windows 98 SE, ME, 2000 before SP4 and 32-bit XP before SP1. It starts ticked where offered. It stays ticked if the RDC driver already runs a controller. The UHCI and OHCI companions stay on their drivers."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/README.TXT",
+      "text": "/ehci (selects the USB 2.0 driver where Setup offers it; refused elsewhere except to keep the RDC driver during a handback to Windows' own driver),"
+    },
+    {
+      "set": "28",
+      "where": "src/installer/README.TXT",
+      "text": "To skip the USB 3 driver and UAS, untick the USB 3 driver on the Components page. The USB 2.0 and Thunderbolt / USB4 choices still apply. To install the connection manager alone, leave USB 2.0 unticked where the box can be changed, or run INSTALL /console /cmonly. To install just the tools, leave USB 2.0 and Thunderbolt / USB4 unticked too. On Windows 98 SE and ME Setup warns when USB 3 is unticked: those systems have no USB 3 driver of their own."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/README.TXT",
+      "text": "If the files are on the hard disk, use the folder Windows was installed from. Common locations are C:\\WINDOWS\\OPTIONS\\CABS on Windows 98 SE and C:\\WINDOWS\\OPTIONS\\INSTALL on ME."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/README.TXT",
+      "text": "On Windows 98 SE, ME, 2000 before SP4 and 32-bit XP before SP1, Setup offers the RDC USB 2.0 driver on eligible controllers and starts with its box ticked. An existing Windows or third-party EHCI stack stays in place."
+    },
+    {
+      "set": "28",
+      "where": "src/installer/README.TXT",
+      "text": "A connection-manager-only run keeps installed RDC USB controller drivers. To go from the whole package to the connection manager alone, uninstall (Add/Remove Programs, or INSTALL /console /uninstall) and install again with the USB 3 and USB 2.0 driver boxes unticked where offered, or run INSTALL /console /cmonly. To add the controller drivers, run Setup again with their boxes ticked where offered. Add/Remove Programs lists one entry either way, named for what is installed."
+    },
+    {
+      "set": "31",
+      "where": "src/installer/rdcu_inst_eng.c run_install_9x",
+      "text": "%s could not be recorded"
+    },
+    {
+      "set": "31",
+      "where": "src/installer/rdcu_inst_eng.c EHCI without DevicePath work on 98 SE and ME",
+      "text": "Install the drivers now"
+    },
+    {
+      "set": "0015",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "Windows did not copy usbd.sys for %s. Have the Windows installation source available."
+    },
+    {
+      "set": "0015",
+      "where": "src/installer/README.TXT",
+      "text": "On Windows 2000 and XP, have the Windows installation source available if usbd.sys is missing. During EHCI installation, Windows can prompt for its installation media and wait for a response, even in an unattended run."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/audio        select USB audio and MIDI on Windows 95 or NT 3.1 to 4.0"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_begin",
+      "text": "/audio and /noaudio require Windows 95 or NT 3.1 to 4.0."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "USB audio and MIDI use rdc-winwdm's Windows 95 WinMM driver. See the kit's hosted WinMM instructions for availability."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "[%c] Class: USB audio and MIDI (/audio or /noaudio)"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_read",
+      "text": "The USB audio and MIDI set is incomplete or unreadable. /audio: this package has no hosted USB audio and MIDI set."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c audio_ask",
+      "text": "Install USB audio and MIDI? / install it / leave it out"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c audio_record",
+      "text": "%s: the USB audio and MIDI source or destination is unreadable, changed, or unowned."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_run",
+      "text": "The USB audio and MIDI files could not be recorded. Nothing has been changed."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c audio_install",
+      "text": "%s could not be installed. Run Setup again."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "the recorded USB audio and MIDI files, where their bytes match"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95.c inst_w95_switches",
+      "text": "Cannot continue: on Windows 95 Setup takes only /uninstall, /list, /yes, /thunderbolt, /defaults, /force, /nopause, /log, /set, /rdcupfw, /nordcupfw and the controller switches /uhci, /ohci, /ehci and /xhci (and their /no forms), and /audio and /noaudio."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args",
+      "text": "/audio and /noaudio belong to an install"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args",
+      "text": "/audio and /noaudio contradict each other"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/noaudio      leave USB audio and MIDI out of this install"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c audio_plan",
+      "text": "The USB audio and MIDI set is incomplete or unreadable."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c audio_plan",
+      "text": "/audio: this package has no hosted USB audio and MIDI set."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c plan_make",
+      "text": "Install USB audio and MIDI? / install both drivers / leave them out"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c audio_owned",
+      "text": "%s: existing hosted key, image or INF is unowned, changed or unreadable. Nothing has been changed."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "[%c] Class: USB audio and MIDI (/audio or /noaudio)"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "In the rdc-winwdm kit's HOST folder, run HOSTCTL wave install and HOSTCTL midi install for WinMM programs."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c run_uninstall",
+      "text": "No readable install record in %s. Setup looks for other hosted drivers' keys by name and checks their files. Hosted USB audio and MIDI keys and files are left in place."
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c run_uninstall",
+      "text": "no entries found for removal"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_ntw.c run_uninstall",
+      "text": "%s: kept with the hosted audio and MIDI keys"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "%s and %s: put in %s\\SYSTEM32\\DRIVERS / %s and %s: put in %s\\INF\\OTHER"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c audio_install",
+      "text": "%s: installed"
+    },
+    {
+      "set": "32",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "%s\\%s, the record of this package's install on Windows 95, %s; Setup looks for other installed drivers by name. USB audio and MIDI files are left in place."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c driver_choice refusal",
+      "text": "invalid driver choice: "
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_cls.c inst_fn_validate",
+      "text": "%s: unknown, test-only or not for this system"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_ext.c inst_ext_validate",
+      "text": "external set is absent or invalid"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_ext.c inst_ext_validate",
+      "text": "%s: unknown or ineligible external package"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_ext.c inst_ext_validate",
+      "text": "ambiguous external package id"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c inst_other_label",
+      "text": "External drivers"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c inst_other_sentence",
+      "text": "Selected packages copied to <install folder>\\EXTDRV."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_read",
+      "text": "driver choice requires the USB drivers in this run"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_cls_line",
+      "text": "%s: not selected"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "not selected"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied only: Windows' own driver serves this"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied only: service could not be read"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "selected for installation"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied only: NUSB's storage serves this"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "%s: completed."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "%s: removed."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "%s: failed."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "%s: failed; recovery remains."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c ext_policy",
+      "text": "unsigned: not for this system"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "Basic"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "Class"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "Manufacturer"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "external"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "Select or clear every eligible package."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "BUTTON"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "%s: %s%s%s"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "No eligible drivers in this group."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "Function drivers"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: the page is created"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: Class has a tri-state group control"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: UAS seeds a partial Class group"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: a partial group selects eligible children"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: a full group clears its children"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "rdcuas"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: UAS row updates the Components choice"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: an individual UAS override survives xHCI changes"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: Components UAS change updates its row"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: focus details use the final driver outcome"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: rebuilding after Back retains state and scrolling"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: arrows can reach the group's children"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: End scrolls the list"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: Home scrolls to the first row"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: external group selects its eligible packages"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: incompatible package cannot be selected"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: external group shows partial selection"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "choices: external selection survives Back and Next"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "the class drivers"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.c section 9.7 choices",
+      "text": "the external drivers"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcuwiz.rc section 9.7 choices",
+      "text": "MS Sans Serif"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "select it"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "clear it"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "  Type Y or N, or Enter: "
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "External drivers:\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "Select eligible packages; Windows ranks their drivers."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "The external set is absent or invalid; no packages can be selected."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "%s: %s; %s%s%s"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "  /basic, /nobasic  select or clear eligible Basic function drivers\n  /class, /noclass  select or clear eligible Class drivers, including UAS\n  /mfr, /nomfr  select or clear function Manufacturer drivers\n  /ext, /noext  select or clear eligible optional external packages\n  /drv:<id>, /nodrv:<id>  select or clear one driver or package\n  /uas, /nouas  select or clear the shared UAS choice\n  /storage, /nostorage  select or clear the storage choice\n                Choices apply in order; the last applicable choice wins.\n                /defaults keeps explicit driver choices.\n  /wdmfree and /wdmnonfree are retired; use the choices above.\n  /takeover     replace another manufacturer's USB 3 controller driver\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "%s: omitted, not carried for this system\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "USB floppy (rdcuflp9)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "USB floppy (rdcuflpm)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "USB printer (rdcuprnm)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "PTP camera (rdcuptpm)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "USB floppy (rdcuflpn)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "CDC serial (rdcucdc)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "RNDIS networking (rdcurnds)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "USB storage (rdcumsc)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "UAS disk driver (rdcuas)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "CDC modem (rdcucdcm)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "HIDCLASS stand-in (hidclass)"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "not carried in this package"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "serial/fixture%d"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "Synthetic serial package"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "not for this system"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c section 9.7 choices",
+      "text": "  No eligible drivers in this group.\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "wdmfree"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "wdmnonfree"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "nonfree"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "freestage"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "nonfreestage"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "Old driver-set switches are retired; use /basic, /class, /mfr, /ext or /drv:<id>."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "Function drivers: select Basic, Class, Manufacturer and Test drivers. Focus a box for its details."
+    },
+    {
+      "set": "fdcode",
+      "where": "README.md, Function drivers",
+      "text": "Setup offers individual drivers in the Basic, Class, Manufacturer and applicable Test groups and shows what it will do with each before installation."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_core.c section 9.7 choices",
+      "text": "External drivers: select eligible packages from this download. Focus a box for its details."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_help.c section 9.7 choices",
+      "text": "Its box and the Function drivers UAS row share one retained choice. Initially it follows the USB 3 / xHCI box.\n\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_help.c section 9.7 choices",
+      "text": "Basic, Class and Manufacturer: each box is one carried driver for this Windows. A group box selects or clears its eligible children; a mixed mark means only some are selected. Drivers for other systems are omitted.\n\nDrivers selected by this installer on an earlier install start selected on an update. On a first install, Basic starts selected where Setup can tell that Windows or NUSB does not serve the function. Other Class and Manufacturer drivers start clear. UAS follows the Components USB 3 / xHCI choice until explicitly changed. Its row and the Components UAS box are one choice; an individual change is kept when you go Back and Next. UAS is excluded on Windows 8 to 10.\n\nFocus a driver for its outcome and reason. A selected driver may be copied only where Windows or NUSB already serves it, service could not be read, or its required reading is missing.\n\nTab enters the list; arrows move between open boxes, Space changes a box, and Page Up, Page Down, Home and End scroll. Back and Next keep your choices. Nothing changes before Install."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_help.c section 9.7 choices",
+      "text": "Select packages from this download's EXTDRV folder. The group box selects or clears eligible packages; a mixed mark means only some are selected. Packages start clear on a first install. On an update, packages selected by this installer earlier start selected. The notice in EXTDRV names each driver's owner.\n\nFocus a package for its INFs, destination and any reason it cannot be selected. Packages for other systems are omitted. A missing or invalid inventory permits no offers. Catalog trust is checked on 64-bit Vista and later; no certificate or boot setting is changed.\n\nA package selects its applicable dependency chain. Windows ranks drivers; selecting a package does not promise to replace a device's current driver.\n\nTab, arrows, Space and the scrolling keys work as on Function drivers. Back and Next retain choices. The console and unattended paths accept /basic, /class, /mfr, /ext and their clearing forms, plus /drv:<id> and /nodrv:<id>. For an external package, use <kind>/<chip> as its id. /uas and /nouas share the Components UAS choice. Choices apply in order; the last applicable choice wins. The old /wdmfree and /wdmnonfree switches are refused."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/INSTALL.BAT command help",
+      "text": "Driver choices: /basic /nobasic /class /noclass /mfr /nomfr /ext /noext. /drv:<id> selects one driver or package; /nodrv:<id> clears it. /uas /nouas share the Components UAS box; /storage /nostorage select storage. Choices apply in order, last applicable wins; /defaults keeps them. /wdmfree and /wdmnonfree are retired and refused; use these choices. COMMAND.COM: use at most eight words, /console included; colon ids stay in one word. A ninth word is refused with exit 1 to prevent truncation."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer section 9.7 choices",
+      "text": "  (none)        install or update the drivers, after the choices\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer section 9.7 choices",
+      "text": "  /defaults     ask no choice or setting questions; keep settings\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer section 9.7 choices",
+      "text": "choices: the list scrolls beyond the first screen"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "  %s belongs to another installer; %s's folder is kept.\n"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fn_keep_legacy_storage",
+      "text": "%s: legacy storage file kept; its ownership could not be proved.\n"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES audio/us122",
+      "text": "TASCAM US-122 USB audio and MIDI interface"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88172",
+      "text": "ASIX AX88172 USB Ethernet adapter"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88172a",
+      "text": "ASIX AX88172A USB Ethernet adapter"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88178",
+      "text": "ASIX AX88178 USB Gigabit Ethernet adapter"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88179",
+      "text": "ASIX AX88179 and AX88178A USB Gigabit Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88772",
+      "text": "ASIX AX88772 and AX88772A USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/ax88772b",
+      "text": "ASIX AX88772B and AX88772C USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/dm96xx",
+      "text": "Davicom DM96xx USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/mcs7830",
+      "text": "MosChip MCS7830, MCS7832 and MCS7730 USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/rtl8150",
+      "text": "Realtek RTL8150 USB Ethernet adapter"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/rtl8157",
+      "text": "Realtek RTL8157 and RTL8159 USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES ethernet/rtl815x",
+      "text": "Realtek RTL8152, RTL8153, RTL8155 and RTL8156 USB Ethernet adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES hid/x360c",
+      "text": "Xbox 360 wired controllers"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES hid/x360wc",
+      "text": "Xbox 360 Wireless Gaming Receiver"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES serial/ch341",
+      "text": "WCH CH340 and CH341 USB serial adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES serial/ft2232d",
+      "text": "FTDI FT2232D dual-port USB serial adapter"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES serial/ftdi",
+      "text": "FTDI USB serial adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES smartcard/usbccid",
+      "text": "USB CCID smart card readers"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/ae2500",
+      "text": "Linksys AE1200 and AE2500 USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/ar9170",
+      "text": "Atheros AR9170 USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/ar9271",
+      "text": "Atheros AR9271 USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtl8187",
+      "text": "Realtek RTL8187L USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtl8187b",
+      "text": "Realtek RTL8187B USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtl8192cu",
+      "text": "Realtek RTL8192CU family USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtl8192su",
+      "text": "Realtek RTL8192SU family USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtwlanu",
+      "text": "Realtek RTWLANU USB Wi-Fi adapters"
+    },
+    {
+      "set": "30",
+      "where": "scripts/check-external-stage.py PACKAGES wifi/rtwlanu17",
+      "text": "Realtek RTWLANU USB Wi-Fi adapters with Windows 7 drivers"
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c fnStorageWithdraw",
+      "text": "The earlier storage driver is selected for removal because this package carries no replacement."
+    },
+    {
+      "set": "fdcode",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_ext_line",
+      "text": "selection retained"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Function drivers"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Basic"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Class"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Manufacturer"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Windows' own driver serves this"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "NUSB's storage serves this"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "not carried"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "unsigned: not for this system"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/basic, /nobasic: select or clear the Basic drivers; a driver Windows already serves is copied only when selected."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/class, /noclass: select or clear the Class drivers, including UAS where supported."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/mfr, /nomfr: select or clear the Manufacturer drivers."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/ext, /noext: select or clear the eligible external packages."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/drv:<id>, /nodrv:<id>: select or clear one driver; use its INF base name without .inf, or kind/chip for an external package."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "/uas, /nouas: select or clear the UAS driver and its Components box."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: left out; the system already serves this function."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: copied to the install folder only; the system already serves this function."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: not selected; nothing copied."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: could not determine whether the system serves this function; selection permits an install-folder copy only."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: not for this system; nothing changed."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: this driver is for testing only and has no selection switch; nothing changed."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "The external set is absent or invalid; nothing changed."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: failed; its incomplete changes were undone. Continuing with the other drivers."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "%s: could not be fully removed; the retained files and staging are named in the log."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "Test-signing mode is confirmed. Windows may still refuse this unsigned package."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (proposed page, plan and help)",
+      "text": "The old driver-set switches are not used for this package. Use /basic, /class, /mfr, /ext or /drv:<id>."
+    },
+    {
+      "set": "2020",
+      "where": "README.md, src/installer/README.TXT and docs/using/{install,older-systems,release-notes,thunderbolt-usb4}.md",
+      "text": "On Windows 98 SE and ME, NVMENT ships its speed layer as NVMENTVS.VXD and installs it through its own nvment9x.inf."
+    },
+    {
+      "set": "2020",
+      "where": "docs/using/uninstall.md",
+      "text": "NVMENT manages its own speed layer."
+    },
+    {
+      "set": "2020",
+      "where": "docs/using/thunderbolt-usb4.md",
+      "text": "Use the NVMENT package from rdc-nvmewin (branch rdc/changes) that includes the layer."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "Realtek USB card reader (rdcurtsm)"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "USB webcam (rdcuvdu)"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: copied only: service could not be read"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: copied only: no passing reading for this system"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "CD/DVD: left out, not carried in this family"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "HID: left out, not carried in this family"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "left out: not for this system"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "left out: not carried in this package"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "left out: USB drivers are not selected"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "left out: a driver already serves this"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "left out: service could not be read"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "staged for Windows to bind"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "copied, staged and bound"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: left out: USB drivers are not selected"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: left out: not carried in this package"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: an interrupted update could not be recovered."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: kept: recovery remains"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: kept"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (function driver choices and plan)",
+      "text": "%s: removed"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (recovery before planning)",
+      "text": "Cannot continue: the safe-removal mark service could not be paused or stopped. Restart Windows and run Setup again."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (recovery before planning)",
+      "text": "Cancelled."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (recovery before planning)",
+      "text": "The devices could not be read again."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (recovery before planning)",
+      "text": "Windows changed the devices while Setup waited, so the plan shown is out of date. Run Setup again to see the new plan."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0002-installer-and-tree-adaptation.md section 9.7 (recovery before planning)",
+      "text": "Delete that file (or restart Windows), then run Setup again."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "More than %d devices: the list is incomplete."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%d device entries could not be read."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%s cannot be read."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%s\\%s cannot be read."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "No answer: cancelled."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "Windows changed the devices while Setup waited, so the plan shown is out of date. Run INSTALL.BAT again to see the new plan."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%s: outdated image: replaced, loaded at next start."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "rdcuas.sys: refused: its version could not be read and its ownership could not be verified, even with /force."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "rdcuas: kept: its image could not be replaced."
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%s: kept: its image could not be replaced"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "retire: %s and its image kept for retry; a file could not be read"
+    },
+    {
+      "set": "30",
+      "where": "docs/design/0072-storage-and-uas-carried.md (UAS and recovery)",
+      "text": "%s: copy, stage and bind if its image can be replaced or queued"
+    },
+    {
+      "set": "wi1130-fix",
+      "where": "src/installer/rdcu_inst_eng.c NT UAS stage failure (design record 0104)",
+      "text": "%s could not be staged."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_ntw.c external choice",
+      "text": "External driver skipped: invalid choice; continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_ntw.c external choice",
+      "text": "External driver skipped: selected image unavailable; continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_ntw.c external choice",
+      "text": "External driver skipped: invalid or unsupported hardware id; continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_ntw.c external choice",
+      "text": "External driver skipped: key or destination unavailable; left alone. Continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_w95w.c external choice",
+      "text": "External driver skipped: invalid or unavailable choice; continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_w95w.c external choice",
+      "text": "External driver skipped: invalid USB instance; continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_w95w.c external choice",
+      "text": "External driver skipped: instance absent, unreadable or already bound; left alone. Continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_w95w.c external choice",
+      "text": "External driver skipped: destination image unavailable; left alone. Continuing the install."
+    },
+    {
+      "set": "83",
+      "where": "src/installer/rdcu_inst_w95w.c external choice",
+      "text": "External driver skipped: destination INF unavailable; left alone. Continuing the install."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Advanced"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Driver logging"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Off"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Standard"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Detailed (includes kernel addresses)"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Restart the controller or Windows to apply a new level."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Bandwidth information is unavailable."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Power"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Hub power information is unavailable."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.rc",
+      "text": "Devices and their requested current"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "The driver's logging level is unavailable."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Could not save the logging level."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Restart the controller or Windows to apply the new level."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %s  %04X:%04X  %u%%"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Bandwidth information is incomplete."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "No open periodic pipes."
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Periodic USB bandwidth (estimated)"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %u: status unavailable"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %u: empty"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %u: connection failed"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %u: connected, current unavailable"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "Port %u: connected, %u mA requested"
+    },
+    {
+      "set": "Windows 95 USB property pages",
+      "where": "src/wdm/pages/rdcupg.c",
+      "text": "%s-powered hub, %u port(s)"
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_w95w.c",
+      "text": "The printer set is incomplete or unreadable."
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_ntw.c",
+      "text": "The printer set is incomplete or unreadable. Nothing has been changed."
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_w95w.c",
+      "text": "The printer monitor is unowned or unreadable: nothing is changed."
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_w95w.c",
+      "text": "rdcuprmn.dll: put in %s\\SYSTEM and register USB Printer Port (RDC)"
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_w95w.c",
+      "text": "The printer monitor could not be installed whole."
+    },
+    {
+      "set": "0082",
+      "where": "src/installer/rdcu_inst_w95w.c",
+      "text": "The printer monitor registration is unowned or unreadable: left."
+    },
+    {
+      "set": "0110",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args (98-up boot and converter-only switches)",
+      "text": "USB boot will be available in release 2. Unsupported switch:"
+    },
+    {
+      "set": "0110",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage; src/installer/rdcu_inst_help.c; src/installer/INSTALL.BAT",
+      "text": "USB boot will be available in release 2."
+    },
+    {
+      "set": "release-1-scope",
+      "where": "src/installer/rdcu_release.h rdcu_release_refusal",
+      "text": "Windows 98 First Edition (4.10.1998) is planned for release 2."
+    },
+    {
+      "set": "release-1-scope",
+      "where": "src/installer/rdcu_inst_eng.c",
+      "text": "/audio and /noaudio are unavailable in release 1."
+    },
+    {
+      "set": "2037",
+      "where": "src/installer/rdcu_inst_nusb.c nusbKept",
+      "text": "NUSB's USB storage found and kept"
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "rdcuas: selected"
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_uas_remove_9x_locked",
+      "text": "rdcuas: kept: the installed image could not be verified."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_uas_remove_9x_locked",
+      "text": "The queued replacement of %s could not be withdrawn."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "Run Setup again to finish removing rdcuas."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c file_remove_9x, pdr_remove_path",
+      "text": "%s is still in use: restart Windows, then run Setup again to delete it."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c pdr_remove_row",
+      "text": "The %s's %s could not be removed, so nothing after it was: restart Windows, then run Setup again."
+    },
+    {
+      "set": "0115",
+      "where": "src/installer/rdcu_release.h",
+      "text": "This system is supported from release 2"
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "A copy of the other USB drivers, or a staged INF of them, could not be removed."
+    },
+    {
+      "set": "0002",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "The staged %s (%s) is left: Windows did not uninstall it (error %lu); a device may be installed from it."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c placed9x_forget",
+      "text": "The placement record for %s could not be deleted (error %ld)."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c file_remove_9x",
+      "text": "%s could not be verified during withdrawal. Run Setup again."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c file_remove_9x",
+      "text": "%s will be deleted at the next start. Restart Windows."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c file_remove_9x",
+      "text": "%s could not be deleted or queued for deletion. Restart Windows, then run Setup again."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_9x_locked",
+      "text": "a driver file or placement record could not be removed."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_initial",
+      "text": "rdcuas: the selection record could not be verified."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c infs_9x",
+      "text": "Retained published INF %s (SHA-256 %s)."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "rdcuas: owned selection withdrawn."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c sys_9x_conflict",
+      "text": "WININIT.INI could not be read in full to check %s. Restart Windows first."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c sys_9x_uas_wait",
+      "text": "Setup queued %s for deletion. UAS is in this run's plan. Leave UAS out or restart Windows first."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c fn_initial",
+      "text": "rdcuas: an interrupted update is pending."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c sys_9x_conflict",
+      "text": "More than one WININIT.INI line names %s or its staging file. Restart Windows first."
+    },
+    {
+      "set": "0107",
+      "where": "src/installer/rdcu_inst_eng.c sys_9x_conflict (untick and placement)",
+      "text": "A WININIT.INI deletion is already queued for %s by another entry. Restart Windows first."
+    },
+    {
+      "set": "0115",
+      "where": "src/installer/rdcu_inst_os.h rdcu_inst_os_refusal",
+      "text": "Turn off compatibility mode for Setup and run it again."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcuwiz.c othlist_choice_rows",
+      "text": "Select all"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args",
+      "text": "/allclass belongs to an install"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/allclass     select all eligible USBDRV driver offers"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/allclass takes precedence for the offers it covers. Other choices apply in order; the last applicable wins."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "Select all marks eligible Class and Manufacturer offers from USBDRV. Clear it to restore your individual choices."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "Offered drivers start clear, except that UAS follows the Components USB 3 / xHCI choice until explicitly changed."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_help.c External drivers",
+      "text": "/allclass takes precedence for the USBDRV offers it covers. Other choices apply in order; the last applicable choice wins."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/INSTALL.BAT",
+      "text": "/allclass selects all eligible USBDRV driver offers."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/INSTALL.BAT",
+      "text": "/allclass takes precedence for the offers it covers."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/README.TXT",
+      "text": "/allclass (select all eligible offered function drivers from USBDRV)"
+    },
+    {
+      "set": "11.45",
+      "where": "docs/using/install.md",
+      "text": "Tick it to select every eligible Class and Manufacturer offer, including UAS where available. Clear it to restore your previous choices."
+    },
+    {
+      "set": "11.45",
+      "where": "docs/using/install-unattended.md",
+      "text": "Pass /allclass to select the eligible Class and Manufacturer offers from USBDRV\\<kind>\\<family>\\."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcuwiz.c othlist_choice_rows",
+      "text": "Test"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_label",
+      "text": "USB Audio 1.0 test (rdcuuac1)"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c Function drivers",
+      "text": "USB gamepads (rdcupad) / USB MIDI (rdcumidi) / USB printer (rdcuprn) / USB serial ports (rdcuser)"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/README.TXT Function drivers",
+      "text": "Class offers USB MIDI (rdcumidi), USB printing on 98 SE (rdcuprn), and USB serial ports (rdcuser). On ME, rdcuprnm uses Windows' printer driver. Manufacturer offers USB gamepads (rdcupad) on 98 SE, ME, 2000, XP and Vista. These choices start clear on a first install."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/README.TXT Function drivers",
+      "text": "On 98 SE and ME, Setup copies selected function offers into the matching USBDRV folders under the install folder. The hardware wizard searches those added to DevicePath. Setup gives the install folder priority within the 280-character limit on 98 SE and the 259-character limit on ME. If an offer folder is left off, Setup gives the folder to browse. On 2000 and later, Setup stages the gamepad INF from a complete local copy. For MIDI and USB serial, use Have Disk and browse to the folder Setup reports."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "                Gamepad, MIDI, printer, serial: rdcupad, rdcumidi,\n                rdcuprn, rdcuser."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_read_files",
+      "text": "%s: incomplete Have Disk set (%s)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "Remove the USB gamepad in Device Manager and run uninstall again."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "Remove the device using the Manufacturer driver in Device Manager and run uninstall again."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c cls_install",
+      "text": "%s: for Have Disk, browse to %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/README.TXT Function drivers",
+      "text": "On Windows 98 SE, the USB printer port appears after you restart Windows once the printer driver is installed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "On Windows 98 SE, the USB printer port appears after you restart Windows once the printer driver is installed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_media_hash",
+      "text": "%s cannot be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "MIDI, USB printing and USB serial are Class choices. USB gamepads are a Manufacturer choice. On NT, MIDI and serial are copied for Have Disk. Selecting a gamepad makes it available for Windows to bind."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied for testing; the hardware wizard can find it"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied for the hardware wizard"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c offer_devicepath_one",
+      "text": "DevicePath limit: point the wizard at %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c offer_devicepath_one",
+      "text": "DevicePath limit: find %s under %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "Basic, Class, Manufacturer and Test: each box is one carried driver for this Windows."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_help.c Function drivers",
+      "text": "Select all marks eligible Class and Manufacturer offers from USBDRV."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/README.TXT",
+      "text": "Function drivers and External drivers (draft wording)."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied; browse to its folder in the hardware wizard"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copied for testing; browse to its folder in the hardware wizard"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "selected; browse to its folder if the hardware wizard asks"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c wwdm_gate",
+      "text": "/allclass requires Windows 98 SE through Windows 10."
+    },
+    {
+      "set": "11.45",
+      "where": "docs/using/install-unattended.md",
+      "text": "A new unattended or script install selects UAS where offered when the USB 3 (xHCI) drivers are selected. Use /nouas to leave it out or /uas to select it explicitly. Other offers require an individual or group switch."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_label",
+      "text": "USB Audio (rdcuaud)"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_usage",
+      "text": "/drv:rdcuaud  select USB audio when offered"
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/rdcu_inst_help.c INST_HELP_CLASS",
+      "text": "USB Audio starts clear on a first install. Select it individually, with the Class box, or with Select all when offered. For a script, use /drv:rdcuaud or /allclass."
+    },
+    {
+      "set": "11.45",
+      "where": "src/installer/README.TXT",
+      "text": "USB Audio in 0.1.1.0 starts clear on a first install. Select Audio in Class or use Select all when offered. Scripts can use /drv:rdcuaud or /allclass. For Have Disk, browse to rdcuaud.inf in the matching USBDRV\\audio\\98-me, USBDRV\\audio\\nt-x86 or USBDRV\\audio\\nt-x64 folder. Keep rdcuaud.cat with the x64 set."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_result",
+      "text": "rdcupad: installed image update failed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_result",
+      "text": "rdcupad: installed image update pending restart."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c local_remove",
+      "text": "%s: some files could not be removed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate could not be added: %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "The %s store could not be opened (error %lu): %s's certificate is not added there."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate is already in the %s store; left unchanged."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate could not be added to the %s store (error 0x%08lX)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate's thumbprint could not be read: it is removed from the %s store."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate was added to the %s store and could not be read or removed again: remove it manually (mmc, the Certificates snap-in for the Computer account)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate could not be recorded: it is removed from the %s store."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate (%s) was added to the %s store and could not be recorded or removed again: remove it manually (mmc, the Certificates snap-in for the Computer account)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c trust_add",
+      "text": "%s's certificate (%s) added to the %s store."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c other_trust_remove",
+      "text": "The record of %s's certificate in the %s store could not be read: kept for the next uninstall."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c other_trust_remove",
+      "text": "Removed %s's certificate (%s) from the %s store."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_apply_9x",
+      "text": "rdcupad: %s uses an older INF (%s); use Device Manager to install the current INF."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_apply_9x",
+      "text": "rdcupad: the earlier replacement could not be cleared."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_nt and fn_apply_visit_9x",
+      "text": "rdcupad: %s has an unverified binding; left in place."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_nt",
+      "text": "rdcupad: the staged package did not verify against %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_gamepad_nt",
+      "text": "rdcupad: %s: package %s."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "rdcupad has an update pending. Restart Windows first."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_result",
+      "text": "%s: installed image update failed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_result",
+      "text": "%s: installed image update pending restart."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_bound_nt",
+      "text": "%s: %s has an unverified binding; left in place."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_queue_9x",
+      "text": "%s: the earlier replacement could not be cleared."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "the function driver restart queue could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "a function driver update is pending. Restart Windows first."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_storage_restart",
+      "text": "rdcumsc.sys: restart Windows, then run Setup again."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_retire_media",
+      "text": "%s: media retirement could not be recorded."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "the rdcupad restart record could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "rdcuas removal waits for a restart."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_release",
+      "text": "%s: the installed package is kept. Check Device Manager and run uninstall again."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_release",
+      "text": "%s: kept; function-driver withdrawal is incomplete."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_trust_state",
+      "text": "HKLM\\%s could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_release",
+      "text": "Function-driver trust: the device list could not be read completely."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_release_trust_left",
+      "text": "%s: the bound INF for %s could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_release_trust_left",
+      "text": "%s: the driver store package for %s could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_trust_unread",
+      "text": "%s: %s could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_release_trust_left",
+      "text": "the Windows directory"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_release_trust_left",
+      "text": "the release media directory"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_receipts",
+      "text": "HKLM\\%s could not be removed (error %lu)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_receipts",
+      "text": "HKLM\\%s could not be read or removed."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c restage_movable",
+      "text": "Setup: %s's driver key cannot be read: %s is not replaced."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c restage_movable",
+      "text": "Setup: %s uses %s and is not plugged in: plug it in first, or it would\nbe left on a removed package. %s is not replaced."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c restage_movable",
+      "text": "Setup keeps %s in the driver store: it cannot verify the binding of %s."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c restage_trap_plan",
+      "text": "%s will replace the stored copy of %s and reinstall its devices."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c restage_trap_plan",
+      "text": "Setup keeps %s in the driver store: its devices cannot all be reinstalled."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "Setup could not verify the staged %s. Its devices are skipped."
+    },
+    {
+      "set": "5.7",
+      "where": "src/installer/rdcu_inst_eng.c print_plan",
+      "text": "Setup will reinstall it from this package."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_stk_ehci_line",
+      "text": "Setup installs the RDC EHCI driver and replaces rdcuehci.sys (/noehci leaves it out)."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inf_only_refresh_9x",
+      "text": "%s: %s: the new INF binding could not be verified."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_advise_image_nt",
+      "text": "%s: use Device Manager Update Driver from the package folder."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_advise_image_nt",
+      "text": "%s: Setup could not check whether the installed driver needs an update."
+    },
+    {
+      "set": "8.13",
+      "where": "docs/using/release-notes.md",
+      "text": "On Windows Vista through 10, when upgrading from 0.1.0.0, run `INSTALL.BAT /restage` if Setup advises it, with all bound devices plugged in. Use Device Manager Update Driver from the package folder for the drivers Setup names. On Vista, Setup still updates gamepad and INF-only selections automatically."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_nt",
+      "text": "(/list) Uninstall would stop: %s"
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_retire_media",
+      "text": "%s: media would be removed."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_remove_release",
+      "text": "%s: uninstall would keep the installed package."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inf_only_nt_ready",
+      "text": "%s: %s: the INF binding could not be read."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_storage_pending",
+      "text": "(/list) Uninstall would keep %s while its WININIT entry remains."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_finish",
+      "text": "Storage commit: the old replacement record could not be cleared."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "Storage reuse: the old replacement record could not be cleared."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_apply_queue_9x",
+      "text": "Storage queue: the replacement record could not be restored."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_row",
+      "text": "rdcuas: run INSTALL.BAT /restage to update the driver."
+    },
+    {
+      "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
+      "text": "copy, stage and bind only if its image is replaced or queued; otherwise run INSTALL.BAT /restage"
+    }
+  ],
+  "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037."
+}

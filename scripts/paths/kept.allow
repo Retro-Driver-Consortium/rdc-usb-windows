@@ -1,0 +1,5 @@
+# kept.allow - the build paths scripts/check-paths.ps1 lets through, one a line:
+#   image | flavour | end of the path | reason
+# The flavour is release, qemu or none, the nearest folder of that name in the
+# image's path. In a full scan a row that lets nothing through is stale and
+# fails. No row is for a release image. There is none.

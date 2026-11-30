@@ -1,0 +1,27 @@
+REGEDIT4
+
+; What installs rdcuboot.sys, the boot piece of
+; NT 3.1 to 4.0's driver disk under rdc-winwdm (design record 0068; its
+; names are approved, roadmap questions 30 and 1697), stated as a registry file. NT 3.x
+; has no INF for a kernel driver and its registry editor imports no .reg
+; file, so this file states what text-mode Setup writes from the disk's
+; txtsetup.oem beside it: the service rdcuboot, boot start in the load
+; order group "SCSI miniport" (Setup's own, record 0068, section 1), and,
+; from [Config.rdcuboot], the piece's settings in its Parameters key,
+; RdcUsbLendKeyboard and RdcUsbBootLateWaitS, at their defaults when absent.
+; scripts/check-settings.ps1 reads this file as src/ntboot's installation
+; file; scripts/check-ntboot.py holds txtsetup.oem's [Config.rdcuboot] to
+; it. The settings are documented in docs/using/settings-ntboot.md.
+;
+; RdcUsbBootKeysPending, which the piece writes and reads itself (question
+; 1761), is no setting and is not written here.
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\rdcuboot]
+"Type"=dword:00000001
+"Start"=dword:00000000
+"ErrorControl"=dword:00000001
+"Group"="SCSI miniport"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\rdcuboot\Parameters]
+"RdcUsbLendKeyboard"=dword:00000001
+"RdcUsbBootLateWaitS"=dword:0000012c

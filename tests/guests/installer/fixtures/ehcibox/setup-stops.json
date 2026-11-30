@@ -1,0 +1,62 @@
+[
+ {
+  "source": "results/wininst-ehcibox-2k3-ich9",
+  "guest": "2000",
+  "base": "w2k-sp3.qcow2",
+  "hw": [
+   "-machine",
+   "pc,acpi=off",
+   "-cpu",
+   "pentium3,-apic",
+   "-m",
+   "512",
+   "-rtc",
+   "base=localtime"
+  ],
+  "lines": [
+   "129 s  setup: no wizard open (0 cancelled)",
+   "143 s  stopped: [WinError 10061] No connection could be made because the target machine actively refused it"
+  ],
+  "serial": []
+ },
+ {
+  "source": "results/wininst-ehcibox-xprtm-ich9",
+  "guest": "xp",
+  "base": "winxp-rtm-x86.qcow2",
+  "hw": [
+   "-machine",
+   "pc",
+   "-cpu",
+   "pentium3",
+   "-smp",
+   "2",
+   "-m",
+   "1024",
+   "-rtc",
+   "base=localtime"
+  ],
+  "lines": [
+   "135 s  setup: no wizard open (1 cancelled)",
+   "538 s  stopped: RSETUP did not say OK on COM1"
+  ],
+  "serial": []
+ },
+ {
+  "source": "results/wininst-ehcibox-me-ich9",
+  "guest": "me",
+  "base": "winme-stock-base.qcow2",
+  "hw": [
+   "-machine",
+   "pc",
+   "-cpu",
+   "pentium3",
+   "-m",
+   "256"
+  ],
+  "lines": [
+   "98 s  9x box: ret (setup-w001-box.png)",
+   "166 s  stopped: [WinError 10061] No connection could be made because the target machine actively refused it"
+  ],
+  "serial": []
+ }
+]

@@ -1,0 +1,42 @@
+/*
+ * rdcuehci.rc - the file version resource of rdcuehci.sys, in the form of
+ * rdcuxhci.sys's (src\wdm\rdcuxhci.rc), the version from
+ * src\include\rdcu_version.h. Its strings are approved by the maintainers
+ * (roadmap questions 30 and 174).
+ */
+
+#include <windows.h>
+#include "rdcu_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#if DBG
+FILEFLAGS       VS_FF_DEBUG
+#else
+FILEFLAGS       0
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DRV
+FILESUBTYPE     VFT2_DRV_SYSTEM
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "USB 2.0 Enhanced Host Controller Driver (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcuehci.sys\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium\0"
+            VALUE "OriginalFilename", "rdcuehci.sys\0"
+            VALUE "ProductName",      "RDC USB host controller driver for EHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

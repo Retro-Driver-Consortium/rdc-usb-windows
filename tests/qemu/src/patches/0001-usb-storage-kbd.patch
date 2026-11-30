@@ -1,0 +1,699 @@
+diff --git a/docs/qmodels-storage-kbd.md b/docs/qmodels-storage-kbd.md
+new file mode 100644
+--- /dev/null
++++ b/docs/qmodels-storage-kbd.md
+@@ -0,0 +1,47 @@
++# usb-storage-kbd
++
++A USB 2.0 fixture for the RDC Windows NUSB composite-storage case. It uses
++the classic usb-storage SCSI disk backend and QEMU keyboard input. There
++is one USB address, one serial string and one configuration at Full or
++High Speed. The device class is specified per interface.
++
++| Interface | Class/subclass/protocol | Endpoints |
++|---|---|---|
++| 0 | 08/06/50 SCSI transparent Bulk-Only | 81 bulk IN, 02 bulk OUT |
++| 1 | 03/01/01 HID boot keyboard | 83 interrupt IN |
++
++Bulk-Only Transport 1.0 sections 3 and 6 define the transport. HID 1.11
++sections 6.2 and 7.2 define HID descriptors and class requests.
++Appendices B.1 and E.6 give the keyboard report layout and descriptor
++bytes. Boot and report protocols both use eight input bytes. Under
++Appendix F.3, boot protocol returns a report on every interrupt IN poll
++until Set_Idle overrides that behaviour as described in section 7.2.4.
++With display=ID, the keyboard takes input sent to that display device
++using input-send-event. This leaves the unbound PS/2 keyboard available
++for guest setup with send-key. Without display=ID, the fixture competes
++with other unbound keyboards by registration and activation order.
++The fixture does not support live migration.
++
++Example for xHCI port 3, with an existing writable test disk:
++
++    -device qemu-xhci,id=xh,p2=4,p3=0
++    -drive if=none,id=e0stk,format=raw,file=stick.raw
++    -device usb-storage-kbd,id=e0stick,bus=xh.0,port=3,drive=e0stk,removable=on,serial=E0STICK0001
++
++Add pcap=FILE to capture USB traffic. For QMP hotplug, first create the
++block node, then pass the same properties to device_add with driver set
++to usb-storage-kbd and removable set to true.
++
++Build the x86_64-softmmu target with the classic USB storage model enabled.
++Run the direct host-side OHCI qtest using the same Python harness as
++tests/rdc/storejet.py:
++
++    python -B tests/rdc/storage_kbd.py QEMU-SYSTEM-BINARY WORK-DIR -L BIOS-DIR
++
++It checks the device and both interface descriptors and the serial
++string. It checks boot polling, key reports in both protocols, Get_Report
++and acceptance of a Set_Report LED output report. It writes and reads
++a sector using BOT and checks the backing file after shutdown. The test
++creates a fresh directory for its disk and logs under WORK-DIR. It exercises
++Full Speed descriptors and transfers. High Speed attachment is a separate
++smoke case; High Speed descriptors and transfers need a separate reading.
+diff --git a/hw/usb/dev-storage-kbd.c b/hw/usb/dev-storage-kbd.c
+new file mode 100644
+--- /dev/null
++++ b/hw/usb/dev-storage-kbd.c
+@@ -0,0 +1,362 @@
++/*
++ * Composite USB storage and boot keyboard test device
++ *
++ * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "ui/console.h"
++#include "hw/usb/usb.h"
++#include "hw/usb/desc.h"
++#include "hw/usb/msd.h"
++#include "hw/usb/hid.h"
++#include "hw/input/hid.h"
++#include "migration/vmstate.h"
++
++enum {
++    COMPOSITE_STORAGE_IF = 0,
++    COMPOSITE_KEYBOARD_IF = 1,
++    COMPOSITE_KEYBOARD_EP = 3,
++    COMPOSITE_REPORT_SIZE = 8,
++    COMPOSITE_STR_VENDOR = 1,
++    COMPOSITE_STR_PRODUCT = 2,
++    COMPOSITE_STR_SERIAL = 3,
++};
++
++#define TYPE_USB_STORAGE_KBD "usb-storage-kbd"
++
++struct USBStorageKeyboard {
++    MSDState storage;
++    HIDState keyboard;
++    char *display;
++    bool idle_set;
++};
++
++OBJECT_DECLARE_SIMPLE_TYPE(USBStorageKeyboard, USB_STORAGE_KBD)
++
++static USBDeviceClass *storage_parent;
++
++/* HID 1.11 Appendices B.1 and E.6: keyboard report layout and bytes. */
++static const uint8_t composite_report_desc[] = {
++    0x05, 0x01,       /* Generic Desktop */
++    0x09, 0x06,       /* Keyboard */
++    0xa1, 0x01,       /* Application collection */
++    0x05, 0x07,       /* Keyboard usages */
++    0x19, 0xe0, 0x29, 0xe7,
++    0x15, 0x00, 0x25, 0x01,
++    0x75, 0x01, 0x95, 0x08,
++    0x81, 0x02,       /* Modifier bits */
++    0x75, 0x08, 0x95, 0x01,
++    0x81, 0x01,       /* Reserved input byte */
++    0x05, 0x08,       /* LED usages */
++    0x19, 0x01, 0x29, 0x05,
++    0x75, 0x01, 0x95, 0x05,
++    0x91, 0x02,       /* Five LEDs */
++    0x75, 0x03, 0x95, 0x01,
++    0x91, 0x01,       /* Output padding */
++    0x05, 0x07,
++    0x19, 0x00, 0x29, 0x65,
++    0x15, 0x00, 0x25, 0x65,
++    0x75, 0x08, 0x95, 0x06,
++    0x81, 0x00,       /* Six key usages */
++    0xc0,
++};
++
++static const uint8_t composite_hid_desc[] = {
++    9, USB_DT_HID, 0x11, 0x01, 0, 1, USB_DT_REPORT,
++    sizeof(composite_report_desc), 0,
++};
++
++/*
++ * BOT 1.0 section 3 and HID 1.11 section 6.2. The bulk endpoint numbers
++ * match the inherited storage transport. USB 2.0 section 9.6.6 encodes
++ * the 8 ms interrupt interval as 8 frames at Full Speed and 2^(7-1)
++ * microframes at High Speed.
++ */
++#define COMPOSITE_SPEED(name, bulk_mps, interval)                              \
++    static const USBDescDevice name = {                                        \
++        .bcdUSB = 0x0200,                                                      \
++        .bMaxPacketSize0 = 64,                                                 \
++        .bNumConfigurations = 1,                                               \
++        .confs = (USBDescConfig[]) {{                                          \
++            .bNumInterfaces = 2,                                               \
++            .bConfigurationValue = 1,                                          \
++            .bmAttributes = USB_CFG_ATT_ONE,                                   \
++            .bMaxPower = 50,                                                   \
++            .nif = 2,                                                          \
++            .ifs = (USBDescIface[]) {{                                         \
++                .bInterfaceNumber = COMPOSITE_STORAGE_IF,                      \
++                .bNumEndpoints = 2,                                            \
++                .bInterfaceClass = USB_CLASS_MASS_STORAGE,                     \
++                .bInterfaceSubClass = 0x06,                                    \
++                .bInterfaceProtocol = 0x50,                                    \
++                .eps = (USBDescEndpoint[]) {{                                  \
++                    .bEndpointAddress = USB_DIR_IN | 1,                        \
++                    .bmAttributes = USB_ENDPOINT_XFER_BULK,                    \
++                    .wMaxPacketSize = bulk_mps,                                \
++                }, {                                                           \
++                    .bEndpointAddress = USB_DIR_OUT | 2,                       \
++                    .bmAttributes = USB_ENDPOINT_XFER_BULK,                    \
++                    .wMaxPacketSize = bulk_mps,                                \
++                }},                                                            \
++            }, {                                                               \
++                .bInterfaceNumber = COMPOSITE_KEYBOARD_IF,                     \
++                .bNumEndpoints = 1,                                            \
++                .bInterfaceClass = USB_CLASS_HID,                              \
++                .bInterfaceSubClass = 1,                                       \
++                .bInterfaceProtocol = 1,                                       \
++                .ndesc = 1,                                                    \
++                .descs = (USBDescOther[]) {{ .data = composite_hid_desc }},    \
++                .eps = (USBDescEndpoint[]) {{                                  \
++                    .bEndpointAddress = USB_DIR_IN | COMPOSITE_KEYBOARD_EP,    \
++                    .bmAttributes = USB_ENDPOINT_XFER_INT,                     \
++                    .wMaxPacketSize = COMPOSITE_REPORT_SIZE,                   \
++                    .bInterval = interval,                                     \
++                }},                                                            \
++            }},                                                                \
++        }},                                                                    \
++    }
++
++COMPOSITE_SPEED(composite_full, 64, 8);
++COMPOSITE_SPEED(composite_high, 512, 7);
++
++static const USBDescStrings composite_strings = {
++    [COMPOSITE_STR_VENDOR] = "QEMU",
++    [COMPOSITE_STR_PRODUCT] = TYPE_USB_STORAGE_KBD,
++    [COMPOSITE_STR_SERIAL] = "1",
++};
++
++static const USBDesc composite_desc = {
++    .id = {
++        .idVendor = 0x46f4,
++        .idProduct = 0xff01,
++        .bcdDevice = 0x0100,
++        .iManufacturer = COMPOSITE_STR_VENDOR,
++        .iProduct = COMPOSITE_STR_PRODUCT,
++        .iSerialNumber = COMPOSITE_STR_SERIAL,
++    },
++    .full = &composite_full,
++    .high = &composite_high,
++    .str = composite_strings,
++};
++
++static void composite_keyboard_changed(HIDState *hid)
++{
++    USBStorageKeyboard *s = container_of(hid, USBStorageKeyboard, keyboard);
++    USBDevice *dev = &s->storage.dev;
++
++    if (dev->config) {
++        usb_wakeup(usb_ep_get(dev, USB_TOKEN_IN, COMPOSITE_KEYBOARD_EP), 0);
++    }
++}
++
++static void composite_realize(USBDevice *dev, Error **errp)
++{
++    USBStorageKeyboard *s = USB_STORAGE_KBD(dev);
++    Error *local_err = NULL;
++
++    hid_init(&s->keyboard, HID_KEYBOARD, composite_keyboard_changed);
++    if (s->display) {
++        qemu_input_handler_bind(s->keyboard.s, s->display, 0, &local_err);
++        if (local_err) {
++            hid_free(&s->keyboard);
++            error_propagate(errp, local_err);
++            return;
++        }
++    }
++    storage_parent->realize(dev, &local_err);
++    if (local_err) {
++        hid_free(&s->keyboard);
++        error_propagate(errp, local_err);
++        return;
++    }
++    hid_reset(&s->keyboard);
++}
++
++static void composite_unrealize(USBDevice *dev)
++{
++    USBStorageKeyboard *s = USB_STORAGE_KBD(dev);
++
++    hid_free(&s->keyboard);
++    if (storage_parent->unrealize) {
++        storage_parent->unrealize(dev);
++    }
++}
++
++static void composite_reset(USBDevice *dev)
++{
++    USBStorageKeyboard *s = USB_STORAGE_KBD(dev);
++
++    storage_parent->handle_reset(dev);
++    hid_reset(&s->keyboard);
++    s->idle_set = false;
++}
++
++static void composite_keyboard_control(USBStorageKeyboard *s, USBPacket *p,
++                                       int request, int value, int length,
++                                       uint8_t *data)
++{
++    HIDState *hid = &s->keyboard;
++    const uint8_t *desc;
++    size_t size;
++
++    /* HID 1.11 section 7.2, with a single report and no Report ID. */
++    switch (request) {
++    case InterfaceRequest | USB_REQ_GET_DESCRIPTOR:
++        if (value == (USB_DT_HID << 8)) {
++            desc = composite_hid_desc;
++            size = sizeof(composite_hid_desc);
++        } else if (value == (USB_DT_REPORT << 8)) {
++            desc = composite_report_desc;
++            size = sizeof(composite_report_desc);
++        } else {
++            break;
++        }
++        p->actual_length = MIN(size, length);
++        memcpy(data, desc, p->actual_length);
++        return;
++    case HID_GET_REPORT:
++        if (value != 0x0100) {
++            break;
++        }
++        p->actual_length = hid_keyboard_poll(hid, data, length);
++        return;
++    case HID_SET_REPORT:
++        if (value != 0x0200 || length != 1) {
++            break;
++        }
++        p->actual_length = hid_keyboard_write(hid, data, length);
++        return;
++    case HID_GET_IDLE:
++        if (value != 0 || length != 1) {
++            break;
++        }
++        data[0] = hid->idle;
++        p->actual_length = 1;
++        return;
++    case HID_SET_IDLE:
++        if ((value & 0xff) != 0 || length != 0) {
++            break;
++        }
++        hid->idle = value >> 8;
++        s->idle_set = true;
++        hid_set_next_idle(hid);
++        return;
++    case HID_GET_PROTOCOL:
++        if (value != 0 || length != 1) {
++            break;
++        }
++        data[0] = hid->protocol;
++        p->actual_length = 1;
++        return;
++    case HID_SET_PROTOCOL:
++        if (value > 1 || length != 0) {
++            break;
++        }
++        hid->protocol = value;
++        return;
++    }
++    p->status = USB_RET_STALL;
++}
++
++static void composite_control(USBDevice *dev, USBPacket *p, int request,
++                              int value, int index, int length, uint8_t *data)
++{
++    int type = request & 0xff00;
++
++    if (type == ClassInterfaceRequest || type == ClassInterfaceOutRequest ||
++        request == (InterfaceRequest | USB_REQ_GET_DESCRIPTOR)) {
++        if (index == COMPOSITE_KEYBOARD_IF) {
++            composite_keyboard_control(USB_STORAGE_KBD(dev), p, request,
++                                       value, length, data);
++            return;
++        }
++
++        /* BOT 1.0 section 3. Limit class requests to the storage interface. */
++        if (index == COMPOSITE_STORAGE_IF && value == 0) {
++            if (request == (ClassInterfaceOutRequest | 0xff) && length == 0) {
++                usb_msd_handle_reset(dev);
++                return;
++            }
++            if (request == (ClassInterfaceRequest | 0xfe) && length == 1) {
++                storage_parent->handle_control(dev, p, request, value, index,
++                                               length, data);
++                return;
++            }
++        }
++        p->status = USB_RET_STALL;
++        return;
++    }
++    storage_parent->handle_control(dev, p, request, value, index, length, data);
++}
++
++static void composite_data(USBDevice *dev, USBPacket *p)
++{
++    USBStorageKeyboard *s = USB_STORAGE_KBD(dev);
++    HIDState *hid = &s->keyboard;
++    uint8_t report[COMPOSITE_REPORT_SIZE];
++    int len;
++
++    if (p->ep->nr != COMPOSITE_KEYBOARD_EP) {
++        storage_parent->handle_data(dev, p);
++        return;
++    }
++    if (p->pid != USB_TOKEN_IN) {
++        p->status = USB_RET_STALL;
++        return;
++    }
++    /*
++     * HID 1.11 Appendix F.3 requires a report on every boot interrupt IN
++     * poll until Set_Idle overrides the default (section 7.2.4).
++     */
++    if (!hid_has_events(hid) && (hid->protocol || s->idle_set)) {
++        p->status = USB_RET_NAK;
++        return;
++    }
++    hid_set_next_idle(hid);
++    len = hid_keyboard_poll(hid, report, MIN(sizeof(report), p->iov.size));
++    usb_packet_copy(p, report, len);
++}
++
++static const VMStateDescription vmstate_composite = {
++    .name = TYPE_USB_STORAGE_KBD,
++    .unmigratable = 1,
++};
++
++static const Property composite_properties[] = {
++    DEFINE_PROP_STRING("display", USBStorageKeyboard, display),
++};
++
++static void composite_class_init(ObjectClass *klass, const void *data)
++{
++    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    storage_parent = USB_DEVICE_CLASS(object_class_get_parent(klass));
++    uc->product_desc = TYPE_USB_STORAGE_KBD;
++    uc->usb_desc = &composite_desc;
++    uc->realize = composite_realize;
++    uc->unrealize = composite_unrealize;
++    uc->handle_reset = composite_reset;
++    uc->handle_control = composite_control;
++    uc->handle_data = composite_data;
++    device_class_set_props(dc, composite_properties);
++    dc->vmsd = &vmstate_composite;
++}
++
++static const TypeInfo composite_info = {
++    .name = TYPE_USB_STORAGE_KBD,
++    .parent = "usb-storage",
++    .instance_size = sizeof(USBStorageKeyboard),
++    .class_init = composite_class_init,
++};
++
++static void register_types(void)
++{
++    type_register_static(&composite_info);
++}
++
++type_init(register_types)
+diff --git a/hw/usb/meson.build b/hw/usb/meson.build
+--- a/hw/usb/meson.build
++++ b/hw/usb/meson.build
+@@ -44,6 +44,7 @@
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CORE', if_true: files('dev-storage.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_BOT', if_true: files('dev-storage-bot.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CLASSIC', if_true: files('dev-storage-classic.c'))
++system_ss.add(when: 'CONFIG_USB_STORAGE_CLASSIC', if_true: files('dev-storage-kbd.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_UAS', if_true: files('dev-uas.c', 'dev-uas-storejet.c'))
+ system_ss.add(when: 'CONFIG_USB_UFI', if_true: files('dev-ufi.c'))
+ system_ss.add(when: 'CONFIG_USB_AUDIO', if_true: files('dev-audio.c', 'dev-uac.c', 'dev-uacx.c', 'dev-uavnd.c'))
+diff --git a/tests/rdc/storage_kbd.py b/tests/rdc/storage_kbd.py
+new file mode 100644
+--- /dev/null
++++ b/tests/rdc/storage_kbd.py
+@@ -0,0 +1,215 @@
++#!/usr/bin/env python3
++"""Read the composite device end to end over OHCI and the qtest protocol."""
++import argparse
++from pathlib import Path
++import struct
++import tempfile
++
++from storejet import (DATA, ED_CMD, ED_CTRL, ED_IN, ED_OUT, ED_STATUS, HCCA,
++                      R_CMDSTAT, R_CONTROL, SETUP_BUF, Ohci, QTest, rw10, scsi)
++
++ADDRESS = 5
++HID_ED = 0x00101140
++SERIAL = 'E0STICK0001'
++SECTOR = 8
++SECTOR_SIZE = 512
++KEY_A = bytes.fromhex('00 00 04 00 00 00 00 00')
++DEVICE = 'usb-storage-kbd,bus=host.0,port=1,drive=stick,serial=' + SERIAL
++
++
++def expect(actual, expected, what):
++    if actual != expected:
++        raise RuntimeError(f'{what}: got {actual!r}, expected {expected!r}')
++
++
++def setup(bm, request, value=0, index=0, size=0):
++    return struct.pack('<BBHHH', bm, request, value, index, size)
++
++
++def control_in(ohci, bm, request, value, index, size):
++    return ohci.control_in(setup(bm, request, value, index, size), size, DATA)
++
++
++def enumerate_device(ohci):
++    def read(bm, request, value, index, size):
++        return control_in(ohci, bm, request, value, index, size)
++
++    initial = read(0x80, 6, 0x0100, 0, 8)
++    expect(initial, bytes.fromhex('12 01 00 02 00 00 00 40'), 'device header')
++    ohci.control_write(setup(0, 5, ADDRESS))
++    for ed in (ED_CTRL, ED_OUT, ED_IN, ED_CMD, ED_STATUS):
++        ohci.q.wl(ed, ohci.q.rl(ed) | ADDRESS)
++
++    device = read(0x80, 6, 0x0100, 0, 18)
++    expect(device, initial + bytes.fromhex('f4 46 01 ff 00 01 01 02 03 01'),
++           'full device descriptor')
++    serial = SERIAL.encode('utf-16le')
++    serial_desc = read(0x80, 6, 0x0300 | device[16], 0x0409, 2 + len(serial))
++    expect(serial_desc, bytes([2 + len(serial), 3]) + serial, 'shared serial')
++    header = read(0x80, 6, 0x0200, 0, 9)
++    expect(header, bytes.fromhex('09 02 39 00 02 01 00 80 32'),
++           'configuration header')
++    config = read(0x80, 6, 0x0200, 0, int.from_bytes(header[2:4], 'little'))
++    expect(config[9:41], bytes.fromhex(
++        '09 04 00 00 02 08 06 50 00'
++        ' 07 05 81 02 40 00 00'
++        ' 07 05 02 02 40 00 00'
++        ' 09 04 01 00 01 03 01 01 00'), 'two interfaces')
++    expect(config[50:], bytes.fromhex('07 05 83 03 08 00 08'),
++           'keyboard interrupt endpoint')
++
++    ohci.control_write(setup(0, 9, 1))
++    expect(read(0x80, 8, 0, 0, 1), b'\x01', 'selected configuration')
++    expect(read(0x81, 10, 0, 0, 1), b'\x00', 'storage alternate')
++    expect(read(0x81, 10, 0, 1, 1), b'\x00', 'keyboard alternate')
++    expect(read(0xa1, 0xfe, 0, 0, 1), b'\x00', 'storage maximum LUN')
++    hid = read(0x81, 6, 0x2100, 1, 9)
++    expect(hid, config[41:50], 'HID descriptor')
++    expect(hid[:7], bytes.fromhex('09 21 11 01 00 01 22'), 'HID header')
++    # HID 1.11 Appendix B.1 layout and Appendix E.6 padding flags.
++    report = bytes.fromhex(
++        '05 01 09 06 a1 01 05 07 19 e0 29 e7 15 00 25 01'
++        ' 75 01 95 08 81 02 75 08 95 01 81 01 05 08 19 01'
++        ' 29 05 75 01 95 05 91 02 75 03 95 01 91 01 05 07'
++        ' 19 00 29 65 15 00 25 65 75 08 95 06 81 00 c0')
++    expect(int.from_bytes(hid[7:9], 'little'), len(report), 'report length')
++    expect(read(0x81, 6, 0x2200, 1, len(report)), report, 'report descriptor')
++    print(f'PASS one serialled device {SERIAL}, BOT 08/06/50 and boot keyboard 03/01/01')
++
++
++def ready(ohci):
++    # scsi-hd can report unit attention after enumeration.
++    for tag in range(1, 9, 2):
++        if scsi(ohci, tag, bytes(6), 0, False, None) == (0, 0):
++            return
++        sense = scsi(ohci, tag + 1, bytes([3, 0, 0, 0, 18, 0]), 18, True,
++                     lambda ed, direction: [ohci.queue(ed, direction, DATA, 18)])
++        expect(sense, (0, 0), 'SCSI REQUEST SENSE status and residue')
++    raise RuntimeError('SCSI TEST UNIT READY failed after clearing unit attention')
++
++
++def io(ohci, tag, opcode, incoming, payload):
++    def queue_sector(ed, direction):
++        return [ohci.queue(ed, direction, DATA, SECTOR_SIZE)]
++
++    ohci.q.wmem(DATA, bytes(SECTOR_SIZE) if incoming else payload)
++    result = scsi(ohci, tag, rw10(opcode, SECTOR, 1), SECTOR_SIZE, incoming,
++                  queue_sector)
++    expect(result, (0, 0), f'SCSI command {opcode:02x} status and residue')
++    if incoming:
++        expect(ohci.q.rmem(DATA, SECTOR_SIZE), payload, 'SCSI READ(10) bytes')
++
++
++def queue_report(ohci):
++    ohci.q.wmem(DATA, b'\xff' * 8)
++    return ohci.queue(HID_ED, 2, DATA, 8)
++
++
++def read_report(ohci, td, report):
++    ohci.wait_empty([HID_ED], 'keyboard interrupt', ms=100)
++    ohci.check_td(td, 'keyboard interrupt')
++    expect(ohci.q.rmem(DATA, len(report)), report, 'keyboard report')
++
++
++def key_report(ohci, down, report, display):
++    td = queue_report(ohci)
++    ohci.q.step_ms(8)
++    if ohci.q.rl(HID_ED + 8) & ~0xf == ohci.tail[HID_ED]:
++        raise RuntimeError('keyboard report completed before input')
++    event = {'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': 'a'}}}
++    ohci.q.qmp_cmd('input-send-event', {'events': [event]})
++    if display:
++        ohci.q.step_ms(8)
++        if ohci.q.rl(HID_ED + 8) & ~0xf == ohci.tail[HID_ED]:
++            raise RuntimeError('unbound input leaked onto composite endpoint')
++        ps2 = []
++        while int(ohci.q.cmd('inb 0x64'), 16) & 1:
++            ps2.append(int(ohci.q.cmd('inb 0x60'), 16))
++        expect(ps2, [0x1c] if down else [0xf0, 0x1c], 'PS/2 set 2 key')
++        ohci.q.qmp_cmd('input-send-event', {'device': display, 'events': [event]})
++    read_report(ohci, td, report)
++
++
++def set_led_report(ohci):
++    # HID 1.11 section 7.2.2 and Appendix B.1: one output byte, no Report ID.
++    ohci.q.wmem(SETUP_BUF, setup(0x21, 0x09, 0x0200, 1, 1))
++    ohci.q.wmem(DATA, b'\x02')
++    stages = (
++        (ohci.queue(ED_CTRL, 0, SETUP_BUF, 8, toggle=0), 'setup'),
++        (ohci.queue(ED_CTRL, 1, DATA, 1, toggle=1), 'data out'),
++        (ohci.queue(ED_CTRL, 2, 0, 0, toggle=1), 'status in'),
++    )
++    ohci.w(R_CMDSTAT, 2)  # CLF
++    ohci.wait_empty([ED_CTRL], 'SET_REPORT')
++    for td, stage in stages:
++        ohci.check_td(td, f'SET_REPORT {stage}')
++
++
++def keyboard(ohci, display):
++    released = bytes(8)
++    expect(control_in(ohci, 0xa1, 3, 0, 1, 1), b'\x01', 'default protocol')
++    ohci.control_write(setup(0x21, 0x0b, 0, 1))
++    expect(control_in(ohci, 0xa1, 3, 0, 1, 1), b'\x00', 'boot protocol')
++
++    # OHCI section 4.2.1: interrupt ED in the HCCA periodic schedule.
++    ohci.ed_init(HID_ED, (8 << 16) | (2 << 11) | (3 << 7) | ADDRESS)
++    ohci.q.wmem(HCCA, struct.pack('<32I', *([HID_ED] * 32)))
++    ohci.w(R_CONTROL, ohci.r(R_CONTROL) | (1 << 2))
++
++    # HID 1.11 Appendix F.3: boot polling returns reports before SET_IDLE.
++    for _ in range(2):
++        read_report(ohci, queue_report(ohci), released)
++
++    # Section 7.2.4: SET_IDLE zero requires a changed report.
++    ohci.control_write(setup(0x21, 0x0a, 0, 1))
++    expect(control_in(ohci, 0xa1, 2, 0, 1, 1), b'\x00', 'idle duration')
++    key_report(ohci, True, KEY_A, display)
++    key_report(ohci, False, released, display)
++
++    ohci.control_write(setup(0x21, 0x0b, 1, 1))
++    expect(control_in(ohci, 0xa1, 3, 0, 1, 1), b'\x01', 'report protocol')
++    key_report(ohci, True, KEY_A, display)
++    expect(control_in(ohci, 0xa1, 1, 0x0100, 1, 8), KEY_A, 'GET_REPORT pressed')
++    set_led_report(ohci)
++    key_report(ohci, False, released, display)
++    expect(control_in(ohci, 0xa1, 1, 0x0100, 1, 8), released, 'GET_REPORT released')
++    print('PASS boot and report keyboard interrupts, GET_REPORT and SET_REPORT')
++    if display:
++        print('PASS unbound PS/2 and display-targeted USB keyboard routing')
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('qemu')
++    parser.add_argument('work', type=Path)
++    parser.add_argument('-L', dest='bios')
++    parser.add_argument('--display-bound', action='store_true')
++    args = parser.parse_args()
++    args.work.mkdir(parents=True, exist_ok=True)
++    work = tempfile.mkdtemp(prefix='storage-kbd-', dir=args.work)
++    print(f'Artifacts: {work}', flush=True)
++
++    display = 'e0vga' if args.display_bound else None
++    device = DEVICE + ',display=' + display if display else DEVICE
++    qtest = QTest(args.qemu, work, args.bios, device=device,
++                  disk_name='storage-kbd.raw', vga_id=display)
++    payload = bytes((i * 37 + 11) & 0xff for i in range(SECTOR_SIZE))
++    try:
++        ohci = Ohci(qtest)
++        ohci.init()
++        enumerate_device(ohci)
++        ready(ohci)
++        io(ohci, 9, 0x2a, False, payload)
++        keyboard(ohci, display)
++        io(ohci, 10, 0x28, True, payload)
++    finally:
++        qtest.close()
++
++    with Path(qtest.disk).open('rb') as disk:
++        disk.seek(SECTOR * SECTOR_SIZE)
++        expect(disk.read(SECTOR_SIZE), payload, 'backing file sector')
++    print('PASS BOT WRITE(10), READ(10), zero residue and backing file readback')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/tests/rdc/storejet.py b/tests/rdc/storejet.py
+--- a/tests/rdc/storejet.py
++++ b/tests/rdc/storejet.py
+@@ -42,7 +42,9 @@
+
+
+ class QTest:
+-    def __init__(self, qemu, work, bios, xhci=False):
++    def __init__(self, qemu, work, bios, xhci=False, *,
++                 device='usb-uas-storejet,bus=host.0,drive=stick',
++                 disk_name='storejet.raw', vga_id=None):
+         srv = socket.socket()
+         srv.bind(('127.0.0.1', 0))
+         srv.listen(1)
+@@ -51,7 +53,7 @@
+         qmp_srv.bind(('127.0.0.1', 0))
+         qmp_srv.listen(1)
+         qmp_port = qmp_srv.getsockname()[1]
+-        self.disk = os.path.join(work, 'storejet.raw')
++        self.disk = os.path.join(work, disk_name)
+         with open(self.disk, 'wb') as f:
+             f.truncate(1 * MB)
+         args = [qemu, '-machine', 'pc,accel=qtest', '-m', '64', '-display', 'none',
+@@ -59,8 +61,10 @@
+                 '-qmp', 'tcp:127.0.0.1:%d' % qmp_port,
+                 '-device', ('qemu-xhci,id=host' if xhci else 'pci-ohci,id=host'),
+                 '-drive', 'if=none,id=stick,format=raw,file=' + self.disk,
+-                '-device', 'usb-uas-storejet,bus=host.0,drive=stick',
+                 '-D', os.path.join(work, 'qemu.log'), '-d', 'guest_errors']
++        if vga_id is not None:
++            args += ['-device', 'VGA,id=' + vga_id]
++        args += ['-device', device]
+         if bios:
+             args += ['-L', bios]
+         self.log = open(os.path.join(work, 'qemu.err'), 'w')
+@@ -87,8 +91,11 @@
+             qmp_srv.close()
+         self.rx = b''
+
+-    def qmp_cmd(self, command):
+-        self.qmp.sendall(json.dumps({'execute': command}).encode() + b'\n')
++    def qmp_cmd(self, command, arguments=None):
++        request = {'execute': command}
++        if arguments is not None:
++            request['arguments'] = arguments
++        self.qmp.sendall(json.dumps(request).encode() + b'\n')
+         while True:
+             line = self.qmp_file.readline()
+             if not line:

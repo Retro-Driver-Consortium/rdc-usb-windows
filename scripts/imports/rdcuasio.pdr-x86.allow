@@ -1,0 +1,21 @@
+# The service list of rdcuasio.pdr, x86 (AGENTS.md, "The rules that define
+# this repository"), the port driver file of the UAS upper side on Windows
+# 98 and ME (rdc-usb-function-drivers' design record 0047, section 7). It is
+# that repository's src/basic/storage/rdcumsio.c and rdcumsib.c compiled
+# with RDCUMS_IB_UAS, so its services are the storage bridge's, the five
+# int 20h calls rdcumsio.c's header names by value (the emits are the
+# service word then the device word): IOS_Register 0007h/0010h, Get_DDB
+# 0146h/0001h, _NtKernCreateFile 0001h/004Bh, _NtKernClose 0002h/004Bh and
+# _NtKernDeviceIoControl 0005h/004Bh.
+# Since rdc-usb-class-drivers 4c75cb4a (its record 0034, section 2.16, the
+# side under WINWDM.386 on Windows 95), three more, which rdcumsio.c's
+# header names by value: _CONFIGMG_Get_Parent 0003h/0033h,
+# _CONFIGMG_Read_Registry_Value 003Eh/0033h and _CopyPageTable 0061h/0001h.
+VXD!0010.0007   all   IOS IOS_Register (IOS.H, BLOCKDEV_DEVICE_ID 0x10)
+VXD!0001.0146   all   VMM Get_DDB (VMM.H, VMM device 1)
+VXD!004B.0001   all   NTKERN _NtKernCreateFile (NTKERN.H, NTKERN device 4Bh)
+VXD!004B.0002   all   NTKERN _NtKernClose (NTKERN.H)
+VXD!004B.0005   all   NTKERN _NtKernDeviceIoControl (NTKERN.H)
+VXD!0033.0003   all   CONFIGMG _CONFIGMG_Get_Parent (CONFIGMG.H, CONFIGMG device 33h; record 0034, section 2.16)
+VXD!0033.003E   all   CONFIGMG _CONFIGMG_Read_Registry_Value (CONFIGMG.H; record 0034, section 2.16)
+VXD!0001.0061   all   VMM _CopyPageTable (VMM.H; record 0034, section 2.16)

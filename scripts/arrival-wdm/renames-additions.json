@@ -1,0 +1,3204 @@
+{
+  "about": "Rows the operating-system side of the bus driver and of the connection manager and XHCIPFW (design record 0017) need that rdc-usb-core's scripts/arrival/renames.json does not carry, in the same format. Read together with that map by arrival.py beside this file; to be merged into rdc-usb-core's map.",
+  "source": {
+    "project": "xHCI98",
+    "version": "3.6.0.0",
+    "snapshot": "xHCI98 3.6.0.0"
+  },
+  "rows": [
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB 3 Root Hub",
+      "new": "USB 3 Root Hub (RDC)",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0001, 6.3: RootHubDesc, hcd_rh.c (approved)"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB 3 Hub",
+      "new": "USB 3 Hub (RDC)",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0001, 6.3: Hub30Desc, hcd_pdo.c (approved)"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 USB Hub",
+      "new": "USB Hub (RDC)",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0001, 6.3: HubDesc, hcd_pdo.c (approved)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci98",
+      "new": "rdcuxhci",
+      "contexts": [
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0001, 6.1: the driver image's TARGETNAME in sources (xhci98.sys becomes rdcuxhci.sys)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_version.h",
+      "new": "rdcu_version.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The version header is the whole package's, not the xHCI controller's (maintainers: \"instead of xhci_version, maybe should be rdcu_version\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_verpk.h",
+      "new": "rdcu_verpk.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Follows from rdcu_version.h, for consistency: its packed companion (to be confirmed by the maintainers)"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_VERSION_H",
+      "new": "RDCU_VERSION_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_version.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_VERPK_H",
+      "new": "RDCU_VERPK_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_verpk.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd.h",
+      "new": "rdcu_hcd.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_acpi.c",
+      "new": "rdcu_hcd_acpi.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_bot.c",
+      "new": "rdcu_hcd_bot.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_cfg.c",
+      "new": "rdcu_hcd_cfg.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_ctl.c",
+      "new": "rdcu_hcd_ctl.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_dev.c",
+      "new": "rdcu_hcd_dev.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_dma.c",
+      "new": "rdcu_hcd_dma.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_door.c",
+      "new": "rdcu_hcd_door.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_entry.c",
+      "new": "rdcu_hcd_entry.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_enum.c",
+      "new": "rdcu_hcd_enum.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_hub.c",
+      "new": "rdcu_hcd_hub.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_hubfdo.c",
+      "new": "rdcu_hcd_hubfdo.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_inj.c",
+      "new": "rdcu_hcd_inj.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_io.c",
+      "new": "rdcu_hcd_io.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_log.c",
+      "new": "rdcu_hcd_log.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_msi86.c",
+      "new": "rdcu_hcd_msi86.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_pdo.c",
+      "new": "rdcu_hcd_pdo.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_pnp.c",
+      "new": "rdcu_hcd_pnp.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_poll.c",
+      "new": "rdcu_hcd_poll.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_pool.c",
+      "new": "rdcu_hcd_pool.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_power.c",
+      "new": "rdcu_hcd_power.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_quirk.c",
+      "new": "rdcu_hcd_quirk.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_retry.c",
+      "new": "rdcu_hcd_retry.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_rh.c",
+      "new": "rdcu_hcd_rh.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_sshub.c",
+      "new": "rdcu_hcd_sshub.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_stage.c",
+      "new": "rdcu_hcd_stage.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_strict.c",
+      "new": "rdcu_hcd_strict.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_susp.c",
+      "new": "rdcu_hcd_susp.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_svc.c",
+      "new": "rdcu_hcd_svc.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_tmr.c",
+      "new": "rdcu_hcd_tmr.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_urb.c",
+      "new": "rdcu_hcd_urb.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_acpi.c",
+      "new": "rdcu_acpi.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_acpi.h",
+      "new": "rdcu_acpi.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_acpib.h",
+      "new": "rdcu_acpib.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_cmiso.h",
+      "new": "rdcu_cmiso.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_dname.c",
+      "new": "rdcu_dname.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_dname.h",
+      "new": "rdcu_dname.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_qry.c",
+      "new": "rdcu_qry.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_qry.h",
+      "new": "rdcu_qry.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_qryb.h",
+      "new": "rdcu_qryb.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_regsrc.c",
+      "new": "rdcu_regsrc.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_silent.c",
+      "new": "rdcu_silent.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_silent.h",
+      "new": "rdcu_silent.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_usbdx.c",
+      "new": "rdcu_usbdx.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_usbdx.h",
+      "new": "rdcu_usbdx.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "include-guard",
+      "old": "HCD_H",
+      "new": "RDCU_HCD_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_ACPIB_H",
+      "new": "RDCU_ACPIB_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_CMISO_H",
+      "new": "RDCU_CMISO_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_DNAME_H",
+      "new": "RDCU_DNAME_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_QRYB_H",
+      "new": "RDCU_QRYB_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_SILENT_H",
+      "new": "RDCU_SILENT_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_USBDX_H",
+      "new": "RDCU_USBDX_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI98_XFER_H",
+      "new": "RDCU_XFER_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_ACPI_H",
+      "new": "RDCU_ACPI_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_QRY_H",
+      "new": "RDCU_QRY_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "file-name",
+      "old": "hlpr_entry.c",
+      "new": "rdcu_hlpr_entry.c",
+      "contexts": [
+        "file",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "The helper's source file, by the rule of the bus driver's files (hcd_entry.c becomes rdcu_hcd_entry.c): the prefix rdcu_ before xHCI98's name"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcihlpr.rc",
+      "new": "rdcuhlpr.rc",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The helper's version resource follows its image, rdcuhlpr.sys (design record 0001, 6.1), as xhci98.rc became rdcuxhci.rc"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcihlpr",
+      "new": "rdcuhlpr",
+      "contexts": [
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0001, 6.1: the helper image's TARGETNAME in its sources (xhcihlpr.sys becomes rdcuhlpr.sys)"
+    },
+    {
+      "kind": "version-string",
+      "old": "xhcihlpr ",
+      "new": "rdcuhlpr ",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "The literal before XHCI_VER_STR in the helper's version string, after its image's name, as \"xhci98 \" became \"rdcuxhci \" (design record 0001, 6.1)"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciHlprInject",
+      "new": "RdcUsbQemuHlprInject",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0001, 6.2: a test-build value without Qemu in its name takes RdcUsbQemu before the rest, as XhciMsi86NoStrip became RdcUsbQemuMsi86NoStrip"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_msg4.c",
+      "new": "rdcu_hcd_msg4.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "hcd_msgnt.c",
+      "new": "rdcu_hcd_msgnt.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The hcd_ files take rdcu added in front, keeping hcd, which names the layer (maintainers: \"How about add rdcu as prefix to all?\"; the reading that the prefix is added, not put in place of hcd, to be confirmed)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_msg4.c",
+      "new": "rdcu_msg4.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_msg4.h",
+      "new": "rdcu_msg4.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Windows-side files take the prefix rdcu (maintainers: \"rdcu should be standardised\"; \"Windows-side files only\")"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_MSG4_H",
+      "new": "RDCU_MSG4_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm.h",
+      "new": "rdcu_cm.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_breq.c",
+      "new": "rdcu_cm_breq.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_breq.h",
+      "new": "rdcu_cm_breq.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_call.c",
+      "new": "rdcu_cm_call.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_call.h",
+      "new": "rdcu_cm_call.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_callwk.c",
+      "new": "rdcu_cm_callwk.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_cfgmg.c",
+      "new": "rdcu_cm_cfgmg.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_cfgmg.h",
+      "new": "rdcu_cm_cfgmg.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_cfgwk.c",
+      "new": "rdcu_cm_cfgwk.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_dsdos.c",
+      "new": "rdcu_cm_dsdos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_ejask.h",
+      "new": "rdcu_cm_ejask.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1); the header is already in src/include under this name (src/include/README.md)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_eject.c",
+      "new": "rdcu_cm_eject.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_eject.h",
+      "new": "rdcu_cm_eject.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_ejectos.c",
+      "new": "rdcu_cm_ejectos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_entry.c",
+      "new": "rdcu_cm_entry.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_filt.c",
+      "new": "rdcu_cm_filt.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_irq.c",
+      "new": "rdcu_cm_irq.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_irq.h",
+      "new": "rdcu_cm_irq.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_iso.c",
+      "new": "rdcu_cm_iso.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_iso.h",
+      "new": "rdcu_cm_iso.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_log.c",
+      "new": "rdcu_cm_log.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_marks.c",
+      "new": "rdcu_cm_marks.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_marks.h",
+      "new": "rdcu_cm_marks.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_net.c",
+      "new": "rdcu_cm_net.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_net.h",
+      "new": "rdcu_cm_net.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_nhi.c",
+      "new": "rdcu_cm_nhi.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_noirq.c",
+      "new": "rdcu_cm_noirq.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_noirq.h",
+      "new": "rdcu_cm_noirq.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_oscnt.c",
+      "new": "rdcu_cm_oscnt.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_oscos.c",
+      "new": "rdcu_cm_oscos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_pool.c",
+      "new": "rdcu_cm_pool.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_power.c",
+      "new": "rdcu_cm_power.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_pwrr.c",
+      "new": "rdcu_cm_pwrr.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_pwrr.h",
+      "new": "rdcu_cm_pwrr.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qacpi.c",
+      "new": "rdcu_cm_qacpi.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qnet.c",
+      "new": "rdcu_cm_qnet.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qnet.h",
+      "new": "rdcu_cm_qnet.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1); the header is already in src/include under this name (src/include/README.md)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qnetb.h",
+      "new": "rdcu_cm_qnetb.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qpci.c",
+      "new": "rdcu_cm_qpci.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qryb.h",
+      "new": "rdcu_cm_qryb.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_qryos.c",
+      "new": "rdcu_cm_qryos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_query.c",
+      "new": "rdcu_cm_query.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_query.h",
+      "new": "rdcu_cm_query.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1); the header is already in src/include under this name (src/include/README.md)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_reenum.c",
+      "new": "rdcu_cm_reenum.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_reenum.h",
+      "new": "rdcu_cm_reenum.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_reg.c",
+      "new": "rdcu_cm_reg.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_rirqnt.c",
+      "new": "rdcu_cm_rirqnt.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_rirqos.c",
+      "new": "rdcu_cm_rirqos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_rirqos.h",
+      "new": "rdcu_cm_rirqos.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snap.c",
+      "new": "rdcu_cm_snap.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snap.h",
+      "new": "rdcu_cm_snap.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1); the header is already in src/include under this name (src/include/README.md)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snapb.h",
+      "new": "rdcu_cm_snapb.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snapf.c",
+      "new": "rdcu_cm_snapf.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snapn.h",
+      "new": "rdcu_cm_snapn.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_snapos.c",
+      "new": "rdcu_cm_snapos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_statos.c",
+      "new": "rdcu_cm_statos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_tagid.c",
+      "new": "rdcu_cm_tagid.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_tagid.h",
+      "new": "rdcu_cm_tagid.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_thr.c",
+      "new": "rdcu_cm_thr.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhci_cmnet.h",
+      "new": "rdcu_cmnet.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 3.2: the networking service's interface arrives beside rdcu_cmiso.h, with the prefix of section 3.1"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicm.rc",
+      "new": "rdcucm.rc",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, sections 3.7 and 5.1: the INFs rdcucm.inf and rdcucmf.inf (maintainers: \"Accept as proposed\"), their -amd64 twins and the version resource named after rdcucm.sys (maintainers: \"rdcucm.sys\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicm-amd64.inf",
+      "new": "rdcucm-amd64.inf",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, sections 3.7 and 5.1: the INFs rdcucm.inf and rdcucmf.inf (maintainers: \"Accept as proposed\"), their -amd64 twins and the version resource named after rdcucm.sys (maintainers: \"rdcucm.sys\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicmf.inf",
+      "new": "rdcucmf.inf",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, sections 3.7 and 5.1: the INFs rdcucm.inf and rdcucmf.inf (maintainers: \"Accept as proposed\"), their -amd64 twins and the version resource named after rdcucm.sys (maintainers: \"rdcucm.sys\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicmf-amd64.inf",
+      "new": "rdcucmf-amd64.inf",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, sections 3.7 and 5.1: the INFs rdcucm.inf and rdcucmf.inf (maintainers: \"Accept as proposed\"), their -amd64 twins and the version resource named after rdcucm.sys (maintainers: \"rdcucm.sys\")"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcicmf.cat",
+      "new": "rdcucmf.cat",
+      "contexts": [
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: the catalog rdcucmf.cat (maintainers: \"Accept as proposed\")"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_H",
+      "new": "RDCU_CM_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_BREQ_H",
+      "new": "RDCU_CM_BREQ_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_breq.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_CALL_H",
+      "new": "RDCU_CM_CALL_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_call.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_CFGMG_H",
+      "new": "RDCU_CM_CFGMG_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_cfgmg.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_EJASK_H",
+      "new": "RDCU_CM_EJASK_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_ejask.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_EJECT_H",
+      "new": "RDCU_CM_EJECT_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_eject.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_IRQ_H",
+      "new": "RDCU_CM_IRQ_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_irq.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_ISO_H",
+      "new": "RDCU_CM_ISO_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_iso.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_MARKS_H",
+      "new": "RDCU_CM_MARKS_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_marks.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_NET_H",
+      "new": "RDCU_CM_NET_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_net.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_NOIRQ_H",
+      "new": "RDCU_CM_NOIRQ_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_noirq.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_PWRR_H",
+      "new": "RDCU_CM_PWRR_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_pwrr.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_QNET_H",
+      "new": "RDCU_CM_QNET_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_qnet.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_QNETB_H",
+      "new": "RDCU_CM_QNETB_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_qnetb.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_QRYB_H",
+      "new": "RDCU_CM_QRYB_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_qryb.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_QUERY_H",
+      "new": "RDCU_CM_QUERY_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_query.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_REENUM_H",
+      "new": "RDCU_CM_REENUM_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_reenum.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_RIRQOS_H",
+      "new": "RDCU_CM_RIRQOS_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_rirqos.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_SNAP_H",
+      "new": "RDCU_CM_SNAP_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_snap.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_SNAPB_H",
+      "new": "RDCU_CM_SNAPB_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_snapb.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_TAGID_H",
+      "new": "RDCU_CM_TAGID_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_tagid.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "XHCI_CMNET_H",
+      "new": "RDCU_CMNET_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cmnet.h"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmStatus",
+      "new": "RdcUsbCmStatus",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmStatusAsk",
+      "new": "RdcUsbCmStatusAsk",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmEjectAsk",
+      "new": "RdcUsbCmEjectAsk",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmEjectReply",
+      "new": "RdcUsbCmEjectReply",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmEjectResult",
+      "new": "RdcUsbCmEjectResult",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmBridgeDiag",
+      "new": "RdcUsbCmBridgeDiag",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmNoIrqDiag",
+      "new": "RdcUsbCmNoIrqDiag",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmNoIrqStart",
+      "new": "RdcUsbCmNoIrqStart",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmTunnelBridge",
+      "new": "RdcUsbCmTunnelBridge",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: decided by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json), RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmBridgeReqDiag",
+      "new": "RdcUsbCmBridgeReqDiag",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciCmOscPending",
+      "new": "RdcUsbCmOscPending",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwBuses",
+      "new": "RdcUsbPfwBuses",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwClosedAll",
+      "new": "RdcUsbPfwClosedAll",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwLineSwitch",
+      "new": "RdcUsbPfwLineSwitch",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwLines",
+      "new": "RdcUsbPfwLines",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwResultAny",
+      "new": "RdcUsbPfwResultAny",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwRole",
+      "new": "RdcUsbPfwRole",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwRootBuses",
+      "new": "RdcUsbPfwRootBuses",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwSkippedAny",
+      "new": "RdcUsbPfwSkippedAny",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting",
+      "old": "Xhci98BootProbe",
+      "new": "RdcUsbBootProbe",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md)"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuEcamFault",
+      "new": "RdcUsbCmQemuEcamFault",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuFailD0",
+      "new": "RdcUsbCmQemuFailD0",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuFailReenum",
+      "new": "RdcUsbCmQemuFailReenum",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuIrqDead",
+      "new": "RdcUsbCmQemuIrqDead",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuOscNoClear",
+      "new": "RdcUsbCmQemuOscNoClear",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuUnitStop",
+      "new": "RdcUsbCmQemuUnitStop",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciCmQemuWakePowerUpForce",
+      "new": "RdcUsbCmQemuWakePowerUpForce",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciQemuThreadRefCm",
+      "new": "RdcUsbQemuThreadRefCm",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); a test-build value"
+    },
+    {
+      "kind": "device-name",
+      "old": "\\Device\\XhciCm",
+      "new": "\\Device\\RdcuCm",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): the query device object"
+    },
+    {
+      "kind": "device-name",
+      "old": "\\Device\\XhciCmNet",
+      "new": "\\Device\\RdcuCmNet",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): the network PDO's name"
+    },
+    {
+      "kind": "device-name",
+      "old": "\\Callback\\Xhci98CmOsc",
+      "new": "\\Callback\\RdcuCmOsc",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "word",
+      "source_of_name": "Roadmap question 331 (decided under the maintainers' standing instruction): the NT handover's once-per-boot callback objects, named as the query device is by design record 0017, section 5.2"
+    },
+    {
+      "kind": "device-name",
+      "old": "XHCICM",
+      "new": "RDCUCM",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: the query device's link RDCUCM<n> (maintainers: \"Accept as proposed\"), and with it the network PDO's hardware id RDCUCM\\TBNET (section 3.2)"
+    },
+    {
+      "kind": "service",
+      "old": "xhcicm",
+      "new": "rdcucm",
+      "contexts": [
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1: the service rdcucm (maintainers: \"Accept as proposed\")"
+    },
+    {
+      "kind": "version-string",
+      "old": "xhcicm ",
+      "new": "rdcucm ",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0017, section 5.1: the version string follows the xhcicm row"
+    },
+    {
+      "kind": "pool-tag",
+      "old": "mChX",
+      "new": "mCdR",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): shown as RdCm in a pool dump, as the EHCI driver's 'hEdR' shows as RdEh"
+    },
+    {
+      "kind": "pool-tag",
+      "old": "fPhX",
+      "new": "fPdR",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0017, section 5.2 and its Q9 (roadmap question 288, decided under the maintainers' standing instruction): XHCIPFW's lock tag"
+    },
+    {
+      "kind": "registry-key",
+      "old": "Software\\xhci98",
+      "new": "Software\\RdcUsb",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, section 5.1, by the installer's and the Tree's arrival (maintainers: \"Accept as proposed\", Software\\xhci98 -> Software\\RdcUsb); roadmap question 333"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw.h",
+      "new": "rdcu_pfw.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "include-guard",
+      "old": "PFW_H",
+      "new": "RDCU_PFW_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_pfw.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw.c",
+      "new": "rdcu_pfw.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_data.c",
+      "new": "rdcu_pfw_data.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_ids.c",
+      "new": "rdcu_pfw_ids.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_io.c",
+      "new": "rdcu_pfw_io.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_line.c",
+      "new": "rdcu_pfw_line.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_scan.c",
+      "new": "rdcu_pfw_scan.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_scan.h",
+      "new": "rdcu_pfw_scan.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "include-guard",
+      "old": "PFW_SCAN_H",
+      "new": "RDCU_PFW_SCAN_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_pfw_scan.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_vmm.h",
+      "new": "rdcu_pfw_vmm.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "include-guard",
+      "old": "PFW_VMM_H",
+      "new": "RDCU_PFW_VMM_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_pfw_vmm.h"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwResult",
+      "new": "RdcUsbPfwResult",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwClosed",
+      "new": "RdcUsbPfwClosed",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwRefused",
+      "new": "RdcUsbPfwRefused",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwParked",
+      "new": "RdcUsbPfwParked",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwAcross",
+      "new": "RdcUsbPfwAcross",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwBarsInside",
+      "new": "RdcUsbPfwBarsInside",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwFunctions",
+      "new": "RdcUsbPfwFunctions",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwXhciHigh",
+      "new": "RdcUsbPfwXhciHigh",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwBridges",
+      "new": "RdcUsbPfwBridges",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwBars",
+      "new": "RdcUsbPfwBars",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwXhci",
+      "new": "RdcUsbPfwXhci",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwVersion",
+      "new": "RdcUsbPfwVersion",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwNhiLine",
+      "new": "RdcUsbPfwNhiLine",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "XHCIPFW.VXD",
+      "new": "RDCUPFW.VXD",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "vxd-name",
+      "old": "XHCIPFW",
+      "new": "RDCUPFW",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "vxd-name",
+      "old": "xhcipfw",
+      "new": "rdcupfw",
+      "contexts": [
+        "c-string",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "identifier",
+      "old": "XHCIPFW_DDB",
+      "new": "RDCUPFW_DDB",
+      "contexts": [
+        "c-identifier",
+        "text"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0017, sections 3.5 and 11.1 (B2): the device block's exported name, which the image holds, follows the DDB name RDCUPFW"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_ntdec.c",
+      "new": "rdcu_pfw_ntdec.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_ntdec.h",
+      "new": "rdcu_pfw_ntdec.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "file-name",
+      "old": "pfw_nt.c",
+      "new": "rdcu_pfw_nt.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as design record 0017, section 3.5, names these files"
+    },
+    {
+      "kind": "include-guard",
+      "old": "PFW_NTDEC_H",
+      "new": "RDCU_PFW_NTDEC_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_pfw_ntdec.h"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwSkipped",
+      "new": "RdcUsbPfwSkipped",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwMode",
+      "new": "RdcUsbPfwMode",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwHoldTicks",
+      "new": "RdcUsbPfwHoldTicks",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciPfwTickHz",
+      "new": "RdcUsbPfwTickHz",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcipfw.sys",
+      "new": "rdcupfw.sys",
+      "contexts": [
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "By the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1)"
+    },
+    {
+      "kind": "vxd-name",
+      "old": "nxhcipfw",
+      "new": "nrdcupfw",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "word",
+      "source_of_name": "The test build's line prefix follows the image's name (design record 0017, section 5.1), after the newline escape whose letter keeps the word row from it"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_nvlink.c",
+      "new": "rdcu_cm_nvlink.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_nvlink.h",
+      "new": "rdcu_cm_nvlink.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "cm_nvlinkos.c",
+      "new": "rdcu_cm_nvlinkos.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "The rule the maintainers set for src/wdm, followed here: rdcu_ in front (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as hcd_pnp.c became rdcu_hcd_pnp.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "stor98cm.h",
+      "new": "rdcu_linkstate.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "Design record 0028, Q780: the link-state interface header under a name of this project that names no driver, its definitions unchanged so that a receiver built against stor98cm.h reads the same table"
+    },
+    {
+      "kind": "include-guard",
+      "old": "CM_NVLINK_H",
+      "new": "RDCU_CM_NVLINK_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_cm_nvlink.h"
+    },
+    {
+      "kind": "include-guard",
+      "old": "_STOR98CM_H_",
+      "new": "RDCU_LINKSTATE_H",
+      "contexts": [
+        "c-identifier"
+      ],
+      "match": "exact",
+      "source_of_name": "The include guard follows the file name rdcu_linkstate.h"
+    },
+    {
+      "kind": "file-name",
+      "old": "n5_cm.c",
+      "new": "rdcu_n5_cm.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n5_data.c",
+      "new": "rdcu_n5_data.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n5_main.c",
+      "new": "rdcu_n5_main.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n6_cm.c",
+      "new": "rdcu_n6_cm.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n6_data.c",
+      "new": "rdcu_n6_data.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n6_main.c",
+      "new": "rdcu_n6_main.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "n6_oid.c",
+      "new": "rdcu_n6_oid.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "net_cmif.c",
+      "new": "rdcu_net_cmif.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "net_cmif.h",
+      "new": "rdcu_net_cmif.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "net_upq.c",
+      "new": "rdcu_net_upq.c",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "net_upq.h",
+      "new": "rdcu_net_upq.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): rdcu_ in front, the rule the maintainers set for src/wdm (\"How about add rdcu as prefix to all?\"; \"Both stand\"), as cm_net.c became rdcu_cm_net.c (design record 0017, section 3.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet.h",
+      "new": "rdcunet.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the program's name, rdcunet.sys or rdcunet6.sys (design record 0032, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet6.h",
+      "new": "rdcunet6.h",
+      "contexts": [
+        "file",
+        "c-include",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the program's name, rdcunet.sys or rdcunet6.sys (design record 0032, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet.rc",
+      "new": "rdcunet.rc",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the program's name, rdcunet.sys or rdcunet6.sys (design record 0032, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet6.rc",
+      "new": "rdcunet6.rc",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the program's name, rdcunet.sys or rdcunet6.sys (design record 0032, section 5.1)"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet-amd64.inf",
+      "new": "rdcunet-amd64.inf",
+      "contexts": [
+        "file",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the 64-bit INF, packaged as rdcunet.inf (design record 0032, section 7.1)"
+    },
+    {
+      "kind": "service",
+      "old": "xhcinet",
+      "new": "rdcunet",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.1: rdcunet.sys, rdcunet6.sys, rdcunet.inf, rdcunet.cat and the service rdcunet, decided with the installer's and the Tree's arrival (maintainers: \"Accept as proposed\"; scripts/arrival-installer/renames-additions.json; design record 0017, section 5.1); matched as a whole word, so xhcinet.sys, xhcinet.inf, xhcinet.cat and the version string \"xhcinet \" follow it"
+    },
+    {
+      "kind": "file-name",
+      "old": "xhcinet6",
+      "new": "rdcunet6",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the NDIS 6 image's bare name, a word row as the xhcinet row is, so xhcinet6.sys and the version string \"xhcinet6 \" follow it"
+    },
+    {
+      "kind": "setting",
+      "old": "XhciNetMtu",
+      "new": "RdcUsbNetMtu",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, sections 5.1 and 6: RdcUsb plus xHCI98's wording, the area part kept (AGENTS.md); documented under that name in docs/using/settings.md"
+    },
+    {
+      "kind": "setting-test-build",
+      "old": "XhciQemuThreadRefNet",
+      "new": "RdcUsbQemuThreadRefNet",
+      "contexts": [
+        "c-string",
+        "text",
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): RdcUsb plus xHCI98's wording, as RdcUsbQemuThreadRefCm (design record 0017, section 5.2); a test-build value"
+    },
+    {
+      "kind": "pool-tag",
+      "old": "tNhX",
+      "new": "tNdR",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): shown as RdNt in a pool dump, as the connection manager's 'mCdR' shows as RdCm"
+    },
+    {
+      "kind": "service",
+      "old": "XHCINET",
+      "new": "RDCUNET",
+      "contexts": [
+        "inf"
+      ],
+      "match": "word",
+      "source_of_name": "design record 0032, section 5.2 and its Q3 (roadmap question 897, decided under the maintainers' standing instruction): the 98 SE and ME log name, HKR,NDIS,LogDriverName"
+    },
+    {
+      "kind": "user-string",
+      "old": "xHCI98 Thunderbolt networking",
+      "new": "Thunderbolt networking (RDC)",
+      "contexts": [
+        "c-string"
+      ],
+      "match": "exact",
+      "source_of_name": "design record 0032, section 5.3: OID_GEN_VENDOR_DESCRIPTION (NET_VENDOR_DESC, NET6_VENDOR_DESC), approved by the maintainers as inventoried (roadmap question 30)"
+    }
+  ]
+}

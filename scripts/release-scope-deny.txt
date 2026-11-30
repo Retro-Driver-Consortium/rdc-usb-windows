@@ -1,0 +1,35 @@
+(?x)
+# Legacy package families and their OS-only directories or filenames.
+(^|/)(
+    winwdm | wdmhost | win95[a-z0-9_-]* | w95[a-z0-9_-]* |
+    windows[ _-]?95 | 95(rtm|osr[0-9])? | audio95 |
+    (windows|win|w)?98[ _-]?(fe|first[ _-]?edition)([ _-]?only)? |
+    4[._-]10[._-]1998 |
+    nt[ _-]?3([._-]?(1|10|5|50|51))x? | nt[ _-]?4([._-]?0)?x? |
+    wkndis | wdm[._-]?120 | wpa
+)([./]|$)
+# USB boot folders and media. The ordinary Setup launcher is at the root.
+| (^|/)(boot|setup-nt|images|convert|w9x)(/|$)
+# The pinned external payload also has vendor installers with this basename.
+| ^(?!extdrv/).+/setup\.exe$
+| (^|/)(rdcuboot[^/]*\.[^/]+|txtsetup\.oem|ntsetup\.txt|sources\.txt|own\.json|rdcumsbv\.[^/]+|
+    rdcu(2k|xp|2003|x64|-f6-x86|-f6-x64)\.img|(usbd|hidclass|hidparse|usbstor)\.sy_)$
+| ^nt-x86/rdcuxhci\.cat$
+# Hosted-only provider, boot images, stand-ins and front ends.
+| ^(?!USBDRV/(?:
+    audio/(98-me|nt-x86|nt-x64)/rdcuaud\.sys |
+    midi/(98-me|nt-x86|nt-x64)/rdcumidi\.sys |
+    printer/98-me/rdcupr(n\.sys|mn\.dll) |
+    serial/(98-me|nt-x86)/rdcuser\.sys
+)$)
+(?:.*/)?(
+    rdcun(t(31|35|4)|31x|35x|t4x)\.img |
+    rdcudisk\.sys | winwdm\.386 | wkndis\.sys | hidclass\.sys | stream\.sys |
+    rdcu(usbd\.sys|pg\.dll|prmn\.dll|(hdu|aud|midi|prn|ser)\.sys|
+         (xhcw|ehcw|cmw|netw|hdu|mscw|serw|prnw|auwn|mdwn|au95|md95)\.inf)
+)$
+# Release 1 offers are carried under USBDRV, by kind and family.
+| ^98-me/rdcuflpn\.inf$
+| (^|/)rdcumidm\.inf$
+| ^test/98-me/uac1/
+| ^(98-me|nt-x86|nt-x64)/(video/|rdcu(as(io)?|flp[9m]|prnm|ptpm|cdcm?|rnds|rtsm|vdu|view|cam|uac1)\.)

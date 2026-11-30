@@ -1,0 +1,4 @@
+* text=auto eol=crlf
+
+# Keep the published release files byte for byte.
+/releases/*/** -text whitespace=cr-at-eol

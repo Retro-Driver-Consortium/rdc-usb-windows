@@ -1,0 +1,34 @@
+# 0021 - Windows ME: a fault at `KERNEL32`'s addresses at a start with `rdcuehci.sys` loaded
+
+**State:** open. Seen at two of six starts of Windows ME with the driver installed, and again in later readings (below), each at a start before the desktop (emulator); not seen at the four starts of the same images before it was installed, and not at the two starts of the release flavour read from the package. Not seen in the 28 starts counted below, 20 with the driver loaded and 8 with no USB controller ("Counted with and without the controller"). Seen again at BFF77328 in the second boot of `memedata.r.k-me-stop`, one occurrence in that leg; not repeated in its two reruns (below, "Seen again"). Whether the driver causes it is not established: the fault is in a ring 3 segment, and in the earlier readings the driver went on working after it.
+
+## What was observed
+
+`docs/testing/rdcuehci-dev-readings.md`: `rdcuehci.sys` built from `dev` at `1fe6fbf` (rdc-usb-core `9d85f66`, the qemu flavour), installed from the package's `98-me\` folder on Windows ME 4.90.3000 (xHCI98's `t37me/winme-stock-base.qcow2`, through new overlays) in QEMU 11.1.0 under TCG, `-machine pc -cpu pentium3 -m 256`.
+
+| Start | Controller | What was on the screen about two and a half minutes after QEMU started |
+|---|---|---|
+| The fifth start of the ICH9 overlay, the third with the driver, the first with `RdcUsbDebugLevel` 4 (written with `regedit` at the start before, which shut down cleanly) | `ich9-usb-ehci1` with its three UHCI companions; a full-speed keyboard and mouse on ports 1 and 2 | The system's blue text screen: "An error has occurred. To continue: Press Enter to return to Windows, or Press CTRL+ALT+DEL to restart your computer ... Error: 0E : 0177 : BFF77328". Enter gave a black screen, then a text-mode cursor; QEMU was stopped after a minute. The next start went to Safe mode by itself (ScanDisk first); the start after that, with the log still at level 4, reached the desktop and worked |
+| The third start of the `usb-ehci` overlay, the first with the driver | `usb-ehci` alone, no USB device at the start | The same screen, "Error: 0E : 0177 : BFF6E365". Keys sent for Start, Run then dismissed it to a black screen with a text-mode cursor; the driver's log showed the stick plugged in later enumerated and handed to Windows ("PnP: device 0 (46f4:0001) to Windows' USB drivers"), so the kernel and the driver were running. QEMU was stopped by hand; the next start went to Safe mode, the one after reached the desktop |
+
+Both times the driver's log up to that point was the same as at a start that worked: loaded, the controller found and started, and at level 4 the full-speed devices handed to the companions. Exception 0Eh is a page fault; selector 0177h is a ring 3 selector, and `BFF6xxxx` to `BFF7xxxx` is where Windows ME's `KERNEL32.DLL` lies, so a program running at the start faulted in `KERNEL32`. The other four starts with the driver in normal mode (the ICH9 overlay's first, second and fourth with it, and the `usb-ehci` overlay's second with it) reached the desktop; the Safe mode starts do not load it.
+
+## Seen again
+
+Each is an emulator reading; the earlier sightings below are single starts on new overlays. The take-over record describes the restored overlay and the two reruns for the later STOP leg.
+
+- `docs/testing/issue-0016-0020-after-0022.md`: the ICH9 layer's first start with the driver, no USB device plugged in, "Error: 0E : 0177 : BFF7B018", the next start in Safe mode, the start after normal.
+- `docs/testing/issue-0016-0020-dpc-watch.md`: the tenth start on the ICH9 set (trial i3), "Error: 0E : 0177 : BFF775DD", no desktop.
+- `docs/testing/issue-0018-readings.md`: two blue screens in a guest's first start after the driver was put in place, before any USB device was plugged in, each not seen at the next start: ME, "Error: 0E : 0177 : BFF77328", on an image given the changed driver by a copy, and 98 SE, "A fatal exception 0E has occurred at 016F:BFF86EBD", at the cold start after the install. That record notes that `dev`'s build, with none of its change, gave the same screens and the same ME address, so the fault is not that change's.
+- `docs/testing/rdcuehci-release-readings.md` and `rdcuehci-release-package.md`: the release flavour, 0 faults in the 2 starts with the driver loaded, in each record. The other readings were made with the qemu flavour; nothing here says the flavours differ.
+- [The take-over record](../testing/rdcuehci-vmm-take-over.md): `memedata.r.k-me-stop`, Windows ME, the ICH9 set, the qemu driver image at `66187e2f`, second boot after restoring the pre-disable disk: "Error: 0E : 0177 : BFF77328", before the held desktop and before CM disable. The driver logged controller start, held take-over and defer, with no fault line. One occurrence in this leg; not repeated in its two reruns, `memedata.r.k-me-stop-rr1` and `memedata.r.k-me-stop-rr2`, which passed every check on both boots. The evidence neither attributes the fault to the driver nor clears it. [Issue 0035](0035-me-ehci-stale-fat-sector-at-shutdown.md) records the STOP reading's limits separately from its fixed storage failure.
+
+So the fault is not confined to ME: a 98 SE start has shown a page fault at a ring 3 address in the same region, with the driver put in place. The run of starts with the driver installed but disabled in the hardware profile, which the next reading asks for, has not been made.
+
+## What to read next time
+
+The same first start with the driver on new overlays, repeated, to find how often it comes; and, when it comes, the faulting program named, from QEMU's monitor (the processor's registers and the current task) before a key is pressed, since this text screen does not name it. A run of starts of the same images with the driver installed but disabled in the hardware profile would tell whether the driver's being loaded is needed for it.
+
+## Counted with and without the controller
+
+`docs/testing/issue-0016-0020-gate-and-timer-poll.md` (emulator readings): Windows ME on new overlays of a layer on which the driver had just been installed by the Add New Hardware wizard (`rdcuehci.sys` from `wt/ehcime` at `a6ea620b`, the qemu flavour), each start the first of its overlay, the screen read every 5 s for 300 s: 8 starts on `usb-ehci` with the driver loaded and 8 with no USB controller, the driver installed and not loaded, 0 blue text screens in either; each screen at 300 s in graphics mode. The 12 trials of the same record, 4 with `dev`'s image at `e683401a` and 8 with the branch's, each the first start of a new overlay with the driver loaded, all reached the desktop. With no fault in either set, the count does not say whether the driver's being loaded is needed for it; the earlier sightings were with other images (above), and whether that matters is not read.

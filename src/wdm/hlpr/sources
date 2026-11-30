@@ -1,0 +1,72 @@
+#
+# sources - WDK 7.1 build description for rdcuhlpr.sys, the x86 helper
+# (src/wdm/hlpr/README.md), a second binary beside rdcuxhci.sys, installed
+# only by the 32-bit Windows 2000 to 10 install paths of rdcuxhci.inf.
+# Arrived from xHCI98 3.6.0.0 (https://github.com/yeokm1/xhci98), src/hlpr/sources, with the
+# names of design record 0001, section 6, and the path of xhci_hlpr.c.
+#
+# WDK 7.1, x86, Windows XP target - `setenv <WDK> fre|chk x86 WXP no_oacr` -
+# and nothing else: rdcuxhci.sys for x86 stays on MSVC 6 and the Windows
+# 2000 DDK, which it needs because it also loads on Windows 98. The helper
+# loads on no Windows 98, so none of those reasons bind it, and the kit's
+# own headers and libraries (wdmsec.lib for IoCreateDeviceSecure) stand
+# where a hand-made import library would. WDK 7.1 has no Windows 2000
+# environment: WXP is the oldest it has, and an unknown target value would
+# build for Windows 7 without a word. Its libraries are lib\wxp\i386, and
+# the image is stamped subsystem 5.00 below so no loader is asked about a
+# later one.
+# Built by scripts\build-wdm.ps1 for every x86 flavour, which checks the
+# build log's target line and the image's header, and
+# scripts\check-imports.ps1 against scripts\imports\rdcuhlpr.sys-x86.allow.
+#
+# The /GS cookie stays on, the kit's default: the wdmsec.lib members that
+# IoCreateDeviceSecure brings may be compiled with cookie checks, so the
+# image initialises the cookie through GsDriverEntry.
+#
+# xhci_hlpr.c is the channel's pure half, shared with rdcuxhci.sys and
+# rdc-usb-core's host suite (test/test_msi.c there), and taken from
+# src/wdm beside this folder's files when the build
+# stages them; XHCI_HLPR_HELPER makes its header take its types from
+# ntddk.h rather than xhci_compat.h.
+#
+
+TARGETNAME=rdcuhlpr
+TARGETTYPE=DRIVER
+TARGETPATH=obj
+
+# The WXP environment stamps native,5.01; 5.00 removes the question of
+# whether Windows 2000's loader takes a later one.
+SUBSYSTEM_VERSION=5.00
+
+INCLUDES=$(DDK_INC_PATH)
+
+C_DEFINES=$(C_DEFINES) -DXHCI_HLPR_HELPER
+
+TARGETLIBS=$(DDK_LIB_PATH)\wdmsec.lib
+
+SOURCES=rdcu_hlpr_entry.c      \
+        xhci_hlpr.c       \
+        rdcuplat.c        \
+        rdcuhlpr.rc
+
+!IF "$(XHCI_EXTRA_DEFINES)" != ""
+!ERROR XHCI_EXTRA_DEFINES is set, and rdcuhlpr.sys has no diagnostic builds. Clear it before building.
+!ENDIF
+
+#
+# The flavours, derived from BUILD_ALT_DIR exactly as src\wdm\sources
+# derives them for rdcuxhci.sys, so the image carries the same flavour
+# marker: release and qemu, the test build. The qemu flavour adds the
+# RdcUsbQemuHlprInject switch and nothing else.
+#
+!IF "$(BUILD_ALT_DIR)" == "chk_qemu"
+C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_QEMU
+!ELSEIF "$(BUILD_ALT_DIR)" == "fre"
+C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_RELEASE
+!ELSE
+!ERROR BUILD_ALT_DIR is "$(BUILD_ALT_DIR)" and this tree knows exactly two flavours - fre (release) and chk_qemu (qemu). The debug flavour (chk) was retired with roadmap-usb4 task 45.45 (design record 08 section 14). Build through scripts\build-driver.cmd.
+!ENDIF
+
+!IF "$(_BUILDARCH)" != "x86"
+!ERROR rdcuhlpr.sys is the x86 helper alone (design record 18): the amd64 HCD reaches IoConnectInterruptEx and ExSetTimerResolution through MmGetSystemRoutineAddress and has no helper.
+!ENDIF

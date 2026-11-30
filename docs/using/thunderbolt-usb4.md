@@ -1,0 +1,78 @@
+# Thunderbolt and USB4 devices
+
+The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+
+`rdcucm.sys` is the Thunderbolt and USB4 connection manager. It brings the devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 98 SE, ME and Windows 2000 to 10 (x86 and x64). It is the function driver of each Thunderbolt or USB4 host interface, the upper filter of each tunnel bridge on 2000 to 10, and the child filter of a device behind an active tunnel. A fifth INF, `rdcucmw.inf`, packaged in `winwdm\`, installs it on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form. Every `RdcUsb` value named below is on the settings page.
+
+## Which computers and controllers are served
+
+- Thunderbolt 2 and 3 controllers, and USB4 controllers while the computer's firmware runs its own connection manager. The firmware announces each device, and the driver approves it.
+- A USB4 host whose firmware has no connection manager. The driver is the connection manager: it builds the PCI Express tunnel and, where the device has one, a USB3 tunnel beside it (`RdcUsbCmUsb3Tunnel`), and it bonds the link's two lanes (`RdcUsbCmLaneBonding`). Both are `1` by default.
+- `RdcUsbCmMode` decides how the driver meets the controller: `0` off (the controller is bound and left alone); `1` automatic, the default; `2` an unlisted Intel controller driven as an Alpine Ridge, **at your own risk**; `3` the driver's own USB4 connection manager forced, **at your own risk**.
+
+## The firmware
+
+For firmware requirements, see [Installing with the Setup window](install.md#thunderbolt-and-usb4). The firmware decides which kind of host the driver meets: a Thunderbolt 2 or 3 controller, or a USB4 controller whose firmware runs its own connection manager, is served as that firmware presents its devices, and a USB4 host whose firmware has no connection manager is run by the driver's own.
+
+`RdcUsbCmPreOsCleanup` says what the driver does with tunnels found at the start of Windows: `0` keeps every tunnel the driver can verify, `1` removes what it cannot verify, `2` removes them all. The INF writes `0`.
+
+## Changing a value
+
+The connection manager's values are `DWORD`s in the Thunderbolt or USB4 controller's driver key, unless their rows say otherwise; `RdcUsbCmTunnelBridge` is a string. They may also be set for every controller at once in `HKLM\System\CurrentControlSet\Services\RdcUsb`; a value there wins. The INF writes each value at its default only where it is missing, so a value you changed stays as you set it.
+
+1. Open the controller's driver key, or `HKLM\System\CurrentControlSet\Services\RdcUsb`, and set the value.
+2. Restart Windows, or disable and enable the controller in Device Manager. The values are read at each start of that controller.
+
+The PCI-port filter's value and the mark service's two values are in their own keys, given on the settings page.
+
+## Approving a device
+
+`RdcUsbCmApprove` `1` approves every Thunderbolt or USB4 device, and `0` approves none. The INF writes `1`. Approval and the device's tunnel go together: the driver's status record reads an approved device as one whose tunnel exists, and the devices behind an approved dock or enclosure are then for Windows to find. A device that is not approved has no tunnel. With `RdcUsbCmMode` `0` the controller is left alone: the driver does no approval work, but it revokes no approval already given and closes no tunnel that the firmware or an earlier start built, so devices behind such a tunnel stay for Windows to find. Mode `0` is not a way to isolate the computer from them: an inert start or stop changes no tunnel or approval, and tunnels and approvals survive every stop (`src/wdm/cm/rdcu_cm_nhi.c`).
+
+Under a firmware connection manager, `RdcUsbCmApproveTimeoutMs` is the wait for an approval's answer: `1000` to `60000` ms, `10000` by default.
+
+## Safe removal
+
+`RdcUsbCmSafeEject` `1` offers the devices behind a tunnel for safe removal, and `0` does not. The INF writes `1`. Where the offer is made depends on the system:
+
+| System | Where a tunnelled device is offered for safe removal |
+|---|---|
+| 98 SE, ME | In the USB Tree and the script installer only |
+| 2000 to 10 | By the connection manager itself; the mark service (below) keeps the child filter on a device across the device's driver rebuilds |
+
+On 2000 to 10 the connection manager is also the child filter of a device newly reported behind an active tunnel bridge, and of a device named in the device's `LowerFilters` by the mark service.
+
+On USB4, `RdcUsbCmInferAtStart` `1` lets the driver work out the port of a device already attached at the start, on a controller that does not say which port leads where, when one such device is attached and two readings agree, so that its safe removal closes its connection. `0`, the default, leaves the connection open until the device is unplugged.
+
+## Standby and hibernation
+
+1. Leave `RdcUsbCmSleepEntry` at its installed `1`. At standby and hibernation the Thunderbolt and USB4 devices are put to sleep in order, and their connections are built again afterwards.
+2. On 2000 to 10, leave `RdcUsbCmWakePowerUp` at `1`, its default. A drive behind a tunnel, run by Stor98, that did not power up at a wake is powered up again once its tunnel is back; a drive another driver runs is left as it is.
+3. On 7 to 10, leave `RdcUsbCmWakeOrder` at `0`, its default. At `1` a device behind a tunnel is powered up only after its controller at a wake.
+4. A change is read at the controller's next start: restart Windows, or disable and enable the controller.
+
+## The parts that work beside the driver
+
+### The tunnel bridge filter
+
+On 2000 to 10, `rdcucm.sys` is the upper filter of each tunnel bridge. `rdcucmf.inf` sets it as a device-specific `UpperFilters` entry on each tunnel bridge model; it is never used on 98 SE or ME, where a WDM driver on a bridge devnode breaks the bridge. `RdcUsbCmTunnelBridge` is `auto`, the driver finding the tunnel ports itself, or a comma-separated list of PCI bridges as `bb:dd.f` that replaces what it finds; an empty value is `auto`.
+
+### XHCIPFW
+
+`RDCUPFW.SYS`, x86 only, closes every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges. On 2000 to 7 it does so at its own start, as a boot-start driver (service `rdcupfw`); on 8, 8.1 and 10 it is an upper filter of each PCI root bus (service `rdcupff`). On 98 SE and ME the same step is `RDCUPFW.VXD`, a static VxD that runs at `Sys_Critical_Init` and also frees the controller's IRQ where `RdcUsbPfwNhiLine` asks. That value, `1` by default, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port at each start, so that Windows starts them where the BIOS gave them an IRQ already in use; `0` leaves the BIOS's IRQ. The installer writes `1`. No INF installs either image; the installer does.
+
+### The safe-removal mark service
+
+`rdcumark`, a Win32 service on 2000 to 10, keeps the child filter on a device across the device's driver rebuilds; the child filter is what safe removal uses. Its images are `RDCUMARK.EXE` and `RDCUMK64.EXE`, and its log is `RDCUMARK.LOG`. `RdcUsbMarkRestart` `1` restarts the stack of a device first plugged in while the service rebuilt its marks, so that the mark applies at once; `0` never does, and the device is listed after its next start. The installer writes `1`. `RdcUsbMarkLogBytes` is the largest size of the log in bytes; below `4096` is `4096`, and the default is `262144`.
+
+## USB4 networking
+
+Two computers joined by one Thunderbolt or USB4 cable share a network connection, in the frame format of Linux's Thunderbolt networking. It is off unless turned on: `RdcUsbCmNet` `1` lets the controller answer another computer and carry the network adapter's traffic, and the INF writes `0` until the installer's networking choice sets it. The adapter's driver is `rdcunet.sys` (NDIS 5, for 98 SE to 7) or `rdcunet6.sys` (NDIS 6.20, for 8, 8.1 and 10). The controller's side is set by `RdcUsbCmNetPollMs` (`1` to `100` ms, `1` by default), `RdcUsbCmNetRxFrames` and `RdcUsbCmNetTxFrames` (`32` to `1024` buffers of 4 KB each, `128` each by default), `RdcUsbCmNetE2E` (`1` by default) and `RdcUsbCmNetInterrupt` (`1` by default). `RdcUsbNetMtu`, in the adapter's own driver key, is the largest IP packet (`1500` to `65522` bytes, `1500` by default); raise it on both computers together.
+
+## NVMe drives behind a tunnel
+
+This project ships no NVMe driver of its own, and its installer neither bundles nor installs one. That is a deliberate narrowing of what xHCI98 does, which bundles Stor98. The driver the project points users to for a drive behind a tunnel is NVMENT, by the author of WINUSB and WINUSB 1.4, at https://github.com/ages2001/NVMENT; nothing of it is bundled or installed by this project. On Windows 95, 98 SE and ME, set `HOTPLUG=1` in NVMENT's `AdapterSettings`: at NVMENT's default on those systems, its once-a-second check for a disconnected drive is off, so a write in flight when the connection to the drive drops is not failed at once: NVMENT's own recovery can keep the processor busy for tens of seconds before the write fails. The recorded 98 SE reading is in `docs/testing/nvment-connection-manager.md` ("98 SE"). `HOTPLUG=1` bounds no more than that once-a-second check: a request in NVMENT's polling mode, the fallback for a tunnelled drive with no interrupt line, can keep the processor for up to 60 seconds with the check shut out, and NVMENT's reset of the controller, reached after a timed-out request or at a wake whose tunnel is not back, can take 30 seconds (`docs/testing/nvment-connection-manager.md`, "No notification"). The connection manager's wake power-up and its start of a drive with no interrupt act for a drive run by Stor98, so with NVMENT both do nothing. A driver written to read the state of the connection to a drive behind a tunnel can use the link-state channel (`link-state-channel.md`); it is off by default (`RdcUsbCmLinkState` `0`).
+
+### Large requests to NVMENT on Windows 98 SE and ME
+
+On Windows 98 SE and ME, NVMENT ships its speed layer as NVMENTVS.VXD and installs it through its own nvment9x.inf. Use the NVMENT package from rdc-nvmewin (branch rdc/changes) that includes the layer.

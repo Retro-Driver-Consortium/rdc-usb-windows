@@ -1,0 +1,56 @@
+# The import list of rdcunet6.sys, x86, the NDIS 6.20 miniport of USB4 networking, for 32-bit 8, 8.1 and 10 (AGENTS.md, "The
+# rules that define this repository"; design record 0032, sections 3.6 and 9),
+# read by scripts/check-imports.ps1 for the image of that architecture, release
+# and qemu flavours: the release image imports exactly the rows marked `all`, the qemu image those and the rows marked `qemu`.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcinet6-imports.allow
+# (git blob 2ef29bae431d7c4c96ec438cfbd6d1125eae185a; SHA-256 of `git show` of it
+# f2d0345859326b9a7eb2cc8b93016c20176db71b8fef6807a92bb2c20c1cadac).
+# Every row of its [imports] section is carried: the pair, and its FLAVORS
+# column as FLAVOURS. Its notes are kept as evidence, as written.
+# Not carried: xHCI98's REQUIREMENT column (every row `required`) and its
+# gate's profiles, whose evidence this repository holds otherwise (design
+# record 0032, section 3.6).
+# Its [deny] section is not carried, since a name not listed here fails
+# already. The denied names, for the record:
+#   memset memcpy NdisMRegisterMiniport
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!KeTickCount                        all      nt6-x86-export; the /GS cookie's seed (a data import)
+ntoskrnl.exe!KeBugCheckEx                       all      nt6-x86-export; __report_gsfailure only, bugcheck 0xF7
+ntoskrnl.exe!RtlAssert                          qemu     nt6-x86-export; WDK 7.1 checked-header ASSERTs only
+ntoskrnl.exe!IoAllocateIrp                      all      nt6-x86-export
+ntoskrnl.exe!IoFreeIrp                          all      nt6-x86-export
+ntoskrnl.exe!IofCallDriver                      all      nt6-x86-export
+ntoskrnl.exe!KeInitializeEvent                  all      nt6-x86-export
+ntoskrnl.exe!KeSetEvent                         all      nt6-x86-export
+ntoskrnl.exe!KeWaitForSingleObject              all      nt6-x86-export
+ntoskrnl.exe!KeDelayExecutionThread             all      nt6-x86-export
+ntoskrnl.exe!MmMapLockedPagesSpecifyCache       all      nt6-x86-export; MmGetSystemAddressForMdlSafe
+HAL.dll!KfAcquireSpinLock                       all      nt6-x86-export; NdisAcquireSpinLock on x86; a forwarder to the kernel on 8.1 and 10
+HAL.dll!KfReleaseSpinLock                       all      nt6-x86-export; NdisReleaseSpinLock on x86; a forwarder to the kernel on 8.1 and 10
+NDIS.SYS!NdisMRegisterMiniportDriver            all      ndis620-header
+NDIS.SYS!NdisMDeregisterMiniportDriver          all      ndis620-header
+NDIS.SYS!NdisMSetMiniportAttributes             all      ndis620-header
+NDIS.SYS!NdisMGetDeviceProperty                 all      ndis620-header
+NDIS.SYS!NdisOpenConfigurationEx                all      ndis620-header
+NDIS.SYS!NdisReadConfiguration                  all      ndis620-header
+NDIS.SYS!NdisCloseConfiguration                 all      ndis620-header
+NDIS.SYS!NdisAllocateMemoryWithTagPriority      all      ndis620-header
+NDIS.SYS!NdisFreeMemory                         all      ndis620-header
+NDIS.SYS!NdisAllocateNetBufferListPool          all      ndis620-header
+NDIS.SYS!NdisFreeNetBufferListPool              all      ndis620-header
+NDIS.SYS!NdisAllocateNetBufferAndNetBufferList  all      ndis620-header
+NDIS.SYS!NdisFreeNetBufferList                  all      ndis620-header
+NDIS.SYS!NdisAllocateMdl                        all      ndis620-header
+NDIS.SYS!NdisFreeMdl                            all      ndis620-header
+NDIS.SYS!NdisMIndicateReceiveNetBufferLists     all      ndis620-header
+NDIS.SYS!NdisMSendNetBufferListsComplete        all      ndis620-header
+NDIS.SYS!NdisMIndicateStatusEx                  all      ndis620-header
+NDIS.SYS!NdisMPauseComplete                     all      ndis620-header
+NDIS.SYS!NdisMOidRequestComplete                all      ndis620-header
+NDIS.SYS!NdisAllocateIoWorkItem                 all      ndis620-header
+NDIS.SYS!NdisFreeIoWorkItem                     all      ndis620-header
+NDIS.SYS!NdisQueueIoWorkItem                    all      ndis620-header
+NDIS.SYS!NdisMSleep                             all      ndis620-header

@@ -1,0 +1,60 @@
+; ctllen.inf - the test-only function driver ctllen.sys for the local
+; emulator's usb-ctllen device (tests/guests/ctllen/README.md), Windows 98
+; SE to XP, and for QEMU's usb-ccid (the cancel program of
+; tests/guests/matrix, Windows 2000 to 7 x86). Test scaffolding: no part of
+; any package this repository ships.
+; It carries no DriverVer line: 98 SE to XP need none; whether Vista and 7
+; install it without one is read by the cancel leg.
+
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGuid={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Prov%
+
+[SourceDisksNames]
+1=%Disk%,,0
+
+[SourceDisksFiles]
+ctllen.sys=1
+
+[DestinationDirs]
+Ctllen.Copy=10,system32\drivers
+
+[Manufacturer]
+%Prov%=Models
+
+[Models]
+%Dev%=Ctllen,USB\VID_46F4&PID_C71E
+%DevCc%=Ctllen,USB\VID_08E6&PID_4433
+%DevZlp%=Ctllen,USB\VID_46F4&PID_5A50
+
+[Ctllen]
+CopyFiles=Ctllen.Copy
+AddReg=Ctllen.Reg
+
+[Ctllen.Copy]
+ctllen.sys
+
+[Ctllen.Reg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,ctllen.sys
+
+[Ctllen.NT]
+CopyFiles=Ctllen.Copy
+
+[Ctllen.NT.Services]
+AddService=ctllen,0x00000002,Ctllen.Svc
+
+[Ctllen.Svc]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%10%\system32\drivers\ctllen.sys
+
+[Strings]
+Prov="ctllen test scaffolding"
+Dev="ctllen test function driver"
+DevCc="ctllen test function driver (cancel program)"
+DevZlp="ctllen test function driver (ZLP program)"
+Disk="ctllen test medium"

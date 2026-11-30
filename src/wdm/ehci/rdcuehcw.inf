@@ -1,0 +1,207 @@
+; rdcuehcw.inf - rdcuehci.sys, the driver of the UHCI, OHCI and EHCI
+; controllers, on Windows 95 and Windows NT 3.1 to 4.0 under rdc-winwdm
+; (design record 0052, section 8; design record 0053, section 11; roadmap
+; questions 1108 and 1258 to 1262). Windows 98 SE, ME, 2000 and XP read
+; rdcuehci.inf, which binds the EHCI alone.
+;
+; The older systems' form (design record 0053, question 1108, (a)), as
+; src\wdm\class\rdcuhdu.inf has it: its undecorated models section alone,
+; read by HOSTCTL on NT (the ids of that section, the .NT install sections
+; and their .Services, as rdc-winwdm's hostctl.c reads them: infModels,
+; infInstall, infFunction) and by Windows 95's setup, which gives each
+; devnode to WINWDM.386 through DevLoader *WDMKIT and NTMPDriver (rdc-winwdm
+; design record 0004, section 3.9).
+;
+; Design record 0052, section 8: the three controller types by class code
+; to the controller section, each with its own description. Windows 95's
+; PCI enumerator gives a controller no class code with its programming
+; interface, only its vendor and device ids (design record 0057, question
+; 1333), so the EHCI controllers the Windows 95 install takes are named by
+; those ids as well, EHCI controllers alone for now (question 1380). The
+; root hubs
+; by type (question 1055), the hub and the composite device to the
+; children's sections, which copy nothing, since their devnodes exist only
+; under a running rdcuehci.sys; RdcUsbOhciOutPackets at its default with
+; the other settings. Every id and value of rdcuehci.inf's undecorated
+; models is here too (question 1260), with the values rdcuehci.inf writes
+; on Windows 98 SE and ME (the undecorated sections, read on Windows 95)
+; and on Windows 2000 (the .NT sections, read by HOSTCTL; question 1261).
+; scripts\check-wwinf.ps1 holds the form, and the ids and values to
+; rdcuehci.inf's. Windows 95 has the provider of record 0095. The helper
+; rdcuhlpr.sys stays out (question 1262).
+;
+; HOSTCTL takes every PCI vendor id, USB vendor id and USB class id spelled
+; anywhere in the file, comments included, as a hardware id: no id is
+; spelled outside the models section.
+;
+; ASCII only, CRLF line endings. scripts\make-packages.ps1 writes the
+; DriverVer date in place of the placeholder (an INF needs a date; none is
+; tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+; The USB class's key, for a Windows 95 that has none (inferred for the
+; first release and OSR2 without the USB supplement; not read).
+[ClassInstall]
+AddReg=UsbClass.AddReg
+
+[UsbClass.AddReg]
+HKR,,,,%ClassName%
+
+[Manufacturer]
+%Mfg%=EhciModels
+
+[EhciModels]
+%UhciDesc%=Ehci.Dev,PCI\CC_0C0300
+%OhciDesc%=Ehci.Dev,PCI\CC_0C0310
+%EhciDesc%=Ehci.Dev,PCI\CC_0C0320
+%EhciDesc%=Ehci.Dev,PCI\VEN_1033&DEV_00E0
+%EhciDesc%=Ehci.Dev,PCI\VEN_1106&DEV_3104
+%EhciDesc%=Ehci.Dev,PCI\VEN_8086&DEV_24CD
+%EhciDesc%=Ehci.Dev,PCI\VEN_8086&DEV_293A
+%EhciDesc%=Ehci.Dev,PCI\VEN_8086&DEV_293C
+%RootHub11Desc%=RootHub.Dev,USB\RDCUUHCI_ROOT_HUB
+%RootHub11Desc%=RootHub.Dev,USB\RDCUOHCI_ROOT_HUB
+%RootHubDesc%=RootHub.Dev,USB\RDCUEHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUEHCI_HUB
+%CompositeDesc%=Comp.Dev,USB\RDCUEHCI_COMPOSITE
+
+[SourceDisksNames]
+1=%DiskName%,rdcuehci.sys,,
+
+[SourceDisksFiles]
+rdcuehci.sys=1
+rdcupg.dll=1
+
+[DestinationDirs]
+DefaultDestDir=10
+Ehci.CopyFiles=10,System32\Drivers
+Pages.CopyFiles=11
+
+; --- Windows 95 -------------------------------------------------------------
+
+; WINWDM.386 loads the image NTMPDriver names, from SYSTEM32\DRIVERS, then
+; SYSTEM (rdc-winwdm's vxd_pnp.c).
+[Ehci.Dev]
+AddReg=Ehci.Load,Ehci.Settings95.AddReg,Controller.Page
+CopyFiles=Ehci.CopyFiles,Pages.CopyFiles
+
+[Ehci.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuehci.sys
+
+; rdcuehci.inf's [Ehci.Settings.AddReg], on every path there; read on NT by
+; [Ehci.Dev.NT].
+[Ehci.Settings.AddReg]
+HKR,,RdcUsbLogVerbosity,0x00010003,1
+HKR,,RdcUsbVendorConfig,0x00010003,1
+HKR,,RdcUsbDisableControllers,0x00010003,0
+HKR,,RdcUsbUsb3Hubs,0x00010003,1
+HKR,,RdcUsbHubMultiTt,0x00010003,0
+HKR,,RdcUsbOhciOutPackets,0x00010003,0
+; RdcUsbForceBulkOnly 0, as rdcuehci.inf writes it: UAS allowed, a drive
+; the bus presents as UAS served on these systems by rdcumsc.sys
+; (function-drivers record 0057; design record 0079, section 8).
+HKR,,RdcUsbForceBulkOnly,0x00010003,0
+HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+
+; [Ehci.Settings.AddReg] as Windows 95 reads it, for the [Ehci.Dev] above;
+; Windows 95's setup has no DWORD type: it would write 0x00010003,1 as
+; one byte of binary. Each value is written there as four bytes of binary,
+; little-endian, flags 3 (binary and FLG_ADDREG_NOCLOBBER), which the
+; driver reads as the DWORD; scripts\check-wwinf.ps1 holds every value
+; of a Windows 95 section to that form.
+[Ehci.Settings95.AddReg]
+HKR,,RdcUsbLogVerbosity,3,01,00,00,00
+HKR,,RdcUsbVendorConfig,3,01,00,00,00
+HKR,,RdcUsbDisableControllers,3,00,00,00,00
+HKR,,RdcUsbUsb3Hubs,3,01,00,00,00
+HKR,,RdcUsbHubMultiTt,3,00,00,00,00
+HKR,,RdcUsbOhciOutPackets,3,00,00,00,00
+HKR,,RdcUsbForceBulkOnly,3,00,00,00,00
+HKR,,RdcUsbBulkOnlyOwnId,3,01,00,00,00
+
+[RootHub.Dev]
+AddReg=Child.Load,Hub.Page
+
+[Hub.Dev]
+AddReg=Child.Load,Hub.Page
+
+[Comp.Dev]
+AddReg=Child.Load
+DelReg=Composite.Page.DelReg
+
+[Child.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuehci.sys
+
+[Controller.Page]
+HKR,,EnumPropPages,,"rdcupg.dll,ControllerPage"
+
+[Hub.Page]
+HKR,,EnumPropPages,,"rdcupg.dll,HubPage"
+
+[Composite.Page.DelReg]
+HKR,,EnumPropPages
+
+[Pages.CopyFiles]
+rdcupg.dll
+
+; --- Windows NT 3.1 to 4.0 --------------------------------------------------
+
+; HOSTCTL takes these before the undecorated sections and records their
+; values for each id; it runs neither CopyFiles nor the service section,
+; which name the image as Windows 2000's do.
+[Ehci.Dev.NT]
+AddReg=Ehci.Settings.AddReg
+CopyFiles=Ehci.CopyFiles
+
+[Ehci.Dev.NT.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[RootHub.Dev.NT]
+
+[RootHub.Dev.NT.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[Hub.Dev.NT]
+
+[Hub.Dev.NT.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[Comp.Dev.NT]
+
+[Comp.Dev.NT.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[Ehci.AddService]
+DisplayName=%EhciSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcuehci.sys
+
+[Ehci.CopyFiles]
+rdcuehci.sys,,rdcuehci.tmp
+
+; rdcuehci.inf's names and design record 0052, section 5.6's, approved by
+; the maintainers (roadmap questions 30 and 174), and the class's name for a
+; Windows 95 that has none.
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+UhciDesc="USB Universal Host Controller (RDC)"
+OhciDesc="USB Open Host Controller (RDC)"
+EhciDesc="USB 2.0 Enhanced Host Controller (RDC)"
+RootHub11Desc="USB Root Hub (RDC)"
+RootHubDesc="USB 2.0 Root Hub (RDC)"
+HubDesc="USB 2.0 Hub (RDC)"
+CompositeDesc="USB Composite Device (RDC)"
+EhciSvcDesc="RDC USB 2.0 Enhanced Host Controller Driver"
+ClassName="Universal Serial Bus controllers"

@@ -1,0 +1,54 @@
+; urb32t.inf - the test-only function driver urb32t.sys for QEMU's
+; usb-storage device (tests/guests/urb32/README.md). Test scaffolding: no
+; part of any package this repository ships. make-urb32.ps1 writes the
+; DriverVer date in place of the placeholder (an INF needs one).
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=USB
+ClassGuid={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Prov%
+CatalogFile=urb32t.cat
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+urb32t.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%Prov%=Models,NTx86,NTamd64
+
+; Windows 2000 reads the undecorated section; XP and later the decorated.
+[Models]
+%Dev%=Urb32t,USB\VID_46F4&PID_0001
+
+[Models.NTx86]
+%Dev%=Urb32t,USB\VID_46F4&PID_0001
+
+[Models.NTamd64]
+%Dev%=Urb32t,USB\VID_46F4&PID_0001
+
+[Urb32t]
+CopyFiles=Urb32t.Copy
+
+[Urb32t.Copy]
+urb32t.sys
+
+[Urb32t.Services]
+AddService=urb32t,0x00000002,Urb32t.Svc
+
+[Urb32t.Svc]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\urb32t.sys
+
+[Strings]
+Prov="urb32 test scaffolding"
+Dev="urb32 test function driver"
+Disk="urb32 test medium"

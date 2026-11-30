@@ -1,0 +1,144 @@
+# The import list of rdcuehci.sys, x86 (AGENTS.md, "The rules that define
+# this repository"), the EHCI driver for Windows 98 SE, ME and 32-bit 2000
+# and XP (design record 0015, section 7.3), read by scripts/check-imports.ps1
+# for the images scripts/build-ehci.ps1 builds, release and qemu flavours.
+# A DRAFT for the maintainers. Drafted with `check-imports.ps1 -Report` from
+# the first image (roadmap task 24.4, host controllers only): the release
+# image imports exactly the rows marked `all`, the qemu image those and the
+# rows marked `qemu`.
+# The worker thread is joined on its handle (ZwWaitForSingleObject) since
+# the first image: ObReferenceObjectByHandle and ObfDereferenceObject went.
+# The device layer (roadmap task 24.5; design record 0016) added nine rows
+# (ExQueueWorkItem, InterlockedCompareExchange, InterlockedDecrement,
+# IoIsWdmVersionAvailable, IoReleaseCancelSpinLock, KeGetCurrentThread,
+# memmove, MmMapLockedPages, RtlCompareMemory), each read in the export
+# table of 2000's first release's NTOSKRNL.EXE as below.
+# That row alone was not read again from 2000's first release (its medium
+# could not be read at the time): it is in the Windows 2000 DDK's
+# libfre\i386\ntoskrnl.lib the image links against, and in NT 4.0 SP1's
+# NTOSKRNL.EXE export table.
+# The power path (task 24.6; design record 0015, section 5.4) added two
+# rows (IoInvalidateDeviceState, PoRequestPowerIrp), each registered by
+# ntkern.vxd on Windows 98 first edition and each read in the export table
+# of 2000's first release's NTOSKRNL.EXE as below.
+#
+# ntoskrnl.exe and hal.dll only. Every row is registered by Windows 98 first
+# edition, Second Edition and ME: the note names the module that registers
+# it on the first edition, as docs/gap-analysis/wdm9x.csv's "98 FE" column
+# gives it (the same module on Second Edition and ME). The image loads on
+# both editions of 98 and imports only what both export (architecture.md,
+# "Limits"), whether or not the installer offers it on the first edition
+# (roadmap question 175). Every row is also exported by Windows 2000's first
+# release: read from the export tables of NTOSKRNL.EXE and HAL.DLL of
+# win2k/win2k-pro-5.00.2195.1-retail-en.iso (docs/gap-analysis/facts.md, the
+# media table), each taken with `7z e <iso> I386/NTOSKRNL.EX_ I386/HAL.DL_`
+# and `expand`.
+# The qemu flavour's watch of the worker (roadmap question 580, its first
+# step) added three rows marked `qemu` (KeInitializeDpc,
+# KeInitializeTimer, KeSetTimer), each read in the
+# export table of 2000's first release's NTOSKRNL.EXE as above.
+# The polls in a DPC (design record 0023, sections 5 and 6; questions 660
+# and 662) moved those three to `all` and added KeInsertQueueDpc, which
+# 98 FE registers in vmm32.vxd(VMM) (wdm9x.csv) and rdcucm.sys-x86.allow
+# has as a w2k-export row; not read again here.
+# The user-mode door (task 24.5; design record 0020) added eight rows
+# (IoCreateSymbolicLink, IoDeleteSymbolicLink, IoGetDeviceObjectPointer,
+# IoGetDeviceProperty, IoRegisterDeviceInterface, IoSetDeviceInterfaceState,
+# ObfDereferenceObject, ZwSetValueKey), each registered by ntkern.vxd on
+# Windows 98 first edition (wdm9x.csv) and each a row of
+# rdcuxhci.sys-x86.allow marked w2k-export there; not read again here.
+# Its forwarded descriptors added four (IoAcquireCancelSpinLock, IoAllocateIrp,
+# IoCancelIrp, IoFreeIrp), each registered by ntkern.vxd on 98 first edition
+# (wdm9x.csv); the first, second and fourth w2k-export rows of
+# rdcuxhci.sys-x86.allow, IoCancelIrp present on 2000 in
+# docs/gap-analysis/calls.csv; not read again here.
+# The UHCI and OHCI cores (design record 0052, section 5.2) added five rows
+# (READ_PORT_UCHAR, READ_PORT_ULONG, READ_PORT_USHORT, WRITE_PORT_ULONG,
+# WRITE_PORT_USHORT) and made WRITE_PORT_UCHAR a row of both flavours: the
+# port I/O of a UHCI's registers. Each is registered by WINWDM.386 on
+# Windows 95's three releases, by hal.dll on NT 3.1, 3.5, 3.51 and 4.0 and
+# by ntkern.vxd on Windows 98 first edition (docs/gap-analysis/
+# winwdm-names.csv, their six rows; wdm9x.csv); not read again here. The
+# images built with them import four of the six (release 68 imports, qemu
+# 72, on the host contract): READ_PORT_UCHAR and READ_PORT_ULONG are
+# allowed and not imported, since the cores at the pinned commit call
+# neither RdcuSvcIoIn8 nor RdcuSvcIoIn32 and the linker leaves both out.
+# Design record 0025's stage 4 (section 9.3) took IoIsWdmVersionAvailable's
+# row out: the image asks which kernel of rdcuplat.c, which imports nothing,
+# and asks the WDM version for nothing else (question 744).
+
+hal.dll!HalGetBusData                    all   RdcuSvcPciRead and the host's own reads: a configuration header, read from offset 0 (HalGetBusDataByOffset is registered by no Windows 98); 98 FE: ntkern.vxd
+hal.dll!HalSetBusDataByOffset            all   RdcuSvcPciWrite and RdcuSvcBusMasterOff, to the controller's own function alone; 98 FE: ntkern.vxd
+hal.dll!KeGetCurrentIrql                 all   RdcuSvcSleep and RdcuSvcEventWait: stall above PASSIVE_LEVEL; PciWrite9x: require PASSIVE_LEVEL; 98 FE: vmm32.vxd(VMM)
+hal.dll!KeStallExecutionProcessor        all   RdcuSvcStall; the short spin of RdcuSvcEventWait; 98 FE: ntkern.vxd
+hal.dll!KfAcquireSpinLock                all   KeAcquireSpinLock on x86: RdcuSvcCtlLock and the host's own locks; 98 FE: ntkern.vxd
+hal.dll!KfReleaseSpinLock                all   KeReleaseSpinLock on x86; 98 FE: ntkern.vxd
+hal.dll!READ_PORT_UCHAR                  all   RdcuSvcIoIn8: a UHCI's registers (design record 0052, section 5.2); 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+hal.dll!READ_PORT_ULONG                  all   RdcuSvcIoIn32: a UHCI's registers; 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+hal.dll!READ_PORT_USHORT                 all   RdcuSvcIoIn16: a UHCI's registers; 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+hal.dll!WRITE_PORT_UCHAR                 all   RdcuSvcIoOut8: a UHCI's registers; the qemu flavour's log to QEMU's debug console, port E9h; 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+hal.dll!WRITE_PORT_ULONG                 all   RdcuSvcIoOut32: a UHCI's registers; 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+hal.dll!WRITE_PORT_USHORT                all   RdcuSvcIoOut16: a UHCI's registers; 95: WINWDM.386; NT 3.1 to 4.0: hal.dll; 98 FE: ntkern.vxd
+ntoskrnl.exe!DbgPrint                    all   RdcuSvcLogLine: the log to the kernel debugger; 98 FE: ntkern.vxd
+ntoskrnl.exe!ExAllocatePoolWithTag       all   RdcuSvcMemAlloc, the PnP answers, the list of contiguous blocks; the nonpaged PCI PDO write context and copy; 98 FE: ntkern.vxd
+ntoskrnl.exe!ExFreePool                  all   RdcuSvcMemFree; the relations a filter above gave; the last release of the PCI PDO write context; 98 FE: ntkern.vxd
+ntoskrnl.exe!ExQueueWorkItem             all   usbdi.c's configuration and pipe jobs sent at DISPATCH_LEVEL (IoAllocateWorkItem is registered by no Windows 98; design record 0016, section 4.2); 98 FE: ntkern.vxd
+ntoskrnl.exe!InterlockedCompareExchange  all   usbdi.c: a function's pending count read at its rundown; the PCI bus-master fence checks for a pending PDO write; 98 FE: ntkern.vxd
+ntoskrnl.exe!InterlockedDecrement        all   usbdi.c: requests and jobs pending; the count of queued jobs the unload waits on; release PCI PDO write and unload references; 98 FE: ntkern.vxd
+ntoskrnl.exe!InterlockedExchange         all   the unload's Stopping flag; reserve and release the active PCI PDO write; 98 FE: ntkern.vxd
+ntoskrnl.exe!InterlockedIncrement        all   the root hub's serial; count pending PCI PDO writes for unload; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoAcquireCancelSpinLock     all   the user-mode door: a forwarded or queued request's outer request and its state taken under the cancel spin lock (design record 0020, section 6.3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoAllocateIrp               all   the door's own request carrying a forwarded descriptor URB to usbdi.c (design record 0020, section 6.3); the PCI PDO configuration write request; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoAttachDeviceToDeviceStack all   AddDevice; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoCancelIrp                 all   that request cancelled by the outer request's cancel, the cleanup, a remove or the timeout (design record 0020, section 6.3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoCreateDevice              all   AddDevice; the root hub's PDO; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoCreateSymbolicLink        all   the user-mode door: the controller's, the root hub's and each hub's \DosDevices names (design record 0020, section 3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoDeleteDevice              all   the remove of each device; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoDeleteSymbolicLink        all   the door's names deleted at each remove (design record 0020, section 3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoDetachDevice              all   the remove of each FDO; 98 FE: ntkern.vxd
+ntoskrnl.exe!IofCallDriver               all   IoCallDriver on x86: PnP and other requests passed down; the PCI PDO configuration write request; 98 FE: ntkern.vxd
+ntoskrnl.exe!IofCompleteRequest          all   IoCompleteRequest on x86; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoFreeIrp                   all   that request freed by the forwarded context's last release (design record 0020, section 6.3); the last release of the PCI PDO write request; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoGetDeviceObjectPointer    all   on 2000 and XP the probe of a controller's \DosDevices name before it is created (rdcu_dname.h; design record 0020, section 3.1); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoGetDeviceProperty         all   the driver keys GET_HCD_DRIVERKEY_NAME and GET_NODE_CONNECTION_DRIVERKEY_NAME answer (design record 0020, sections 4.2 and 4.3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoInvalidateDeviceRelations all   the root hub reported at the controller's start; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoInvalidateDeviceState     all   the controller FDO reported failed by its power path (design record 0015, section 5.4.6); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoOpenDeviceRegistryKey     all   the settings from the controller's driver key; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoRegisterDeviceInterface   all   the host controller, hub and device interfaces (design record 0020, section 7.1); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoReleaseCancelSpinLock     all   usbdi.c's cancel routine; 98 FE: ntkern.vxd
+ntoskrnl.exe!IoSetDeviceInterfaceState   all   those interfaces enabled at each start and disabled at a stop or removal (design record 0020, section 7.1); 98 FE: ntkern.vxd
+ntoskrnl.exe!KeClearEvent                all   RdcuSvcEventReset; 98 FE: ntkern.vxd
+ntoskrnl.exe!KeDelayExecutionThread      all   RdcuSvcSleep's slices, the dormant devnode's wait; yield after an early PCI PDO wait return; 98 FE: ntkern.vxd
+ntoskrnl.exe!KeGetCurrentThread          all   the core's mutex: its owner, so the device layer's work runs at once in the thread that holds it (design record 0016, section 7); 98 FE: ntkern.vxd
+ntoskrnl.exe!KeInitializeDpc             all   the poll DPC and the timer's poll DPC (design record 0023), and the qemu flavour's watch of the worker (roadmap question 580); 98 FE: vmm32.vxd(VMM)
+ntoskrnl.exe!KeInitializeEvent           all   RdcuSvcEventInit; the worker's wake; the core's mutex; the forwarded start; the PCI PDO write completion event; 98 FE: ntkern.vxd
+ntoskrnl.exe!KeInitializeSpinLock        all   the host's locks; 98 FE: ntkern.vxd
+ntoskrnl.exe!KeInitializeTimer           all   the timer's poll (design record 0023, section 6) and the qemu flavour's watch of the worker (roadmap question 580); 98 FE: vwin32.vxd
+ntoskrnl.exe!KeInsertQueueDpc            all   the poll DPC, queued by a release of the core's gate that found a DPC's mark and by the unload's last run (design record 0023, sections 3.2 and 5.1); 98 FE: vmm32.vxd(VMM)
+ntoskrnl.exe!KeQueryTimeIncrement        all   RdcuSvcClockMs: the length of a tick (design record 0015, section 3.3); 98 FE: ntkern.vxd
+ntoskrnl.exe!KeSetEvent                  all   RdcuSvcEventSet, RdcuSvcKick and RdcuSvcWakeWork, the core's mutex; signal PCI PDO write completion; 98 FE: ntkern.vxd
+ntoskrnl.exe!KeSetTimer                  all   the timer's poll and the qemu flavour's watch of the worker, each one-shot timer armed again by each run of its DPC (design record 0023, section 6; roadmap question 580); 98 FE: vwin32.vxd
+ntoskrnl.exe!KeTickCount                 all   RdcuSvcClockMs: the tick count, a variable read through its import slot; the function KeQueryTickCount is registered by no Windows 98 (design record 0015, section 3.3); 98 FE: vtd.vxd
+ntoskrnl.exe!KeWaitForSingleObject       all   RdcuSvcEventWait, the worker's wait, the core's mutex, the forwarded start, the unload's wait for the worker; wait within the PCI PDO write deadline; 98 FE: ntkern.vxd
+ntoskrnl.exe!memmove                     all   RtlMoveMemory on x86: usbdi.c's list of functions to plan; 98 FE: ntkern.vxd
+ntoskrnl.exe!MmAllocateContiguousMemory  all   RdcuSvcDmaAlloc: contiguous memory below 4 GB (roadmap question 187); 98 FE: ntkern.vxd
+ntoskrnl.exe!MmFreeContiguousMemory      all   RdcuSvcDmaFree and the unload; 98 FE: ntkern.vxd
+ntoskrnl.exe!MmGetPhysicalAddress        all   RdcuSvcDmaAlloc: the physical address of a contiguous block (roadmap question 187); 98 FE: ntkern.vxd
+ntoskrnl.exe!MmMapIoSpace                all   the controller's register window mapped at its start, from its translated resource; 98 FE: ntkern.vxd
+ntoskrnl.exe!MmMapLockedPages            all   MmGetSystemAddressForMdl on x86: a class driver's transfer buffer by its MDL (MmMapLockedPagesSpecifyCache is registered by no Windows 98; design record 0016, section 4.2); 98 FE: ntkern.vxd
+ntoskrnl.exe!MmUnmapIoSpace              all   the register window unmapped at the controller's removal; 98 FE: ntkern.vxd
+ntoskrnl.exe!ObfDereferenceObject        all   ObDereferenceObject on x86: the file object of the name probe; the connection PDO whose driver key is read (design record 0020); release the PCI PDO and FDO after a PCI write; 98 FE: ntkern.vxd
+ntoskrnl.exe!ObfReferenceObject          all   ObReferenceObject on x86: the root hub in BusRelations and TargetDeviceRelation; retain the PCI PDO and FDO until the write releases them; 98 FE: ntkern.vxd
+ntoskrnl.exe!PoCallDriver                all   power passed down from the FDOs; 98 FE: ntkern.vxd
+ntoskrnl.exe!PoRequestPowerIrp           all   the device state each FDO requests of its own stack for a system state (design record 0015, sections 5.4.2 and 5.4.9); 98 FE: ntkern.vxd
+ntoskrnl.exe!PoSetPowerState             all   the device power state of each FDO and of the root hub's PDO; 98 FE: ntkern.vxd
+ntoskrnl.exe!PoStartNextPowerIrp         all   every power request; 98 FE: ntkern.vxd
+ntoskrnl.exe!PsCreateSystemThread        all   the worker thread; 98 FE: ntkern.vxd
+ntoskrnl.exe!PsTerminateSystemThread     all   the worker thread's end; 98 FE: ntkern.vxd
+ntoskrnl.exe!RtlAssert                   qemu  ASSERT in the kit's headers, compiled into the checked environment of the qemu flavour alone; 98 FE: ntkern.vxd
+ntoskrnl.exe!RtlCompareMemory            all   usbdi.c: the GUID of a QUERY_INTERFACE request; 98 FE: ntkern.vxd
+ntoskrnl.exe!RtlInitUnicodeString        all   the root hub PDO's name; 98 FE: ntkern.vxd
+ntoskrnl.exe!RtlQueryRegistryValues      all   the settings (design record 0015, section 8); 98 FE: ntkern.vxd
+ntoskrnl.exe!ZwClose                     all   the driver key's handle and the worker thread's handle; 98 FE: ntkern.vxd
+ntoskrnl.exe!ZwSetValueKey               all   SymbolicName on the controller's, the root hub's and each hub's devnode (design record 0020, section 3); 98 FE: ntkern.vxd
+ntoskrnl.exe!ZwWaitForSingleObject       all   the unload waits for the worker thread on its handle, kept open from PsCreateSystemThread; 98 FE: ntkern.vxd

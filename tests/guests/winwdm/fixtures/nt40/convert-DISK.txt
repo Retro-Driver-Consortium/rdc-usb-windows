@@ -1,0 +1,15 @@
+registry 2 2 0
+alias C: 31
+\Device\Harddisk0\Partition1
+alias_buffer C: 256
+alias PhysicalDrive0 31
+\Device\Harddisk0\Partition0
+alias_buffer PhysicalDrive0 256
+partition_bytes 32
+volume 1 1 0000000000007e00 000000001f38a200
+layout_bytes 136
+layout 4 0a6b6b32
+entry 1 1 0000000000007e00 000000001f38a200
+entry 0 0 0000000000000000 0000000000000000
+entry 0 0 0000000000000000 0000000000000000
+entry 0 0 0000000000000000 0000000000000000

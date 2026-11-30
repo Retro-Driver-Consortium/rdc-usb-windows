@@ -1,0 +1,7 @@
+REGEDIT4
+
+; The test build's per-request log (docs/using/settings.md, "The test
+; build's values": RdcUsbQemuStageFault bit 3), read from the machine-wide
+; key at the controller's start, on until Windows restarts.
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RdcUsb]
+"RdcUsbQemuStageFault"=dword:00000008

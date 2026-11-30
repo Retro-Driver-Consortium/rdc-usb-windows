@@ -1,0 +1,24 @@
+# The test driver rdcuwtst.sys (docs/design/0013-nt-wdm-shim-below.md,
+# section 3): a WDM 1.0 driver built with the Windows 2000 DDK's w2k x86
+# free environment and MSVC 6.0, as src\wdm's x86 image is built.
+# scripts\build-ntwdm.ps1 stages and builds it. Test code only.
+#
+# Not DRIVERTYPE=WDM: the kit's makefile.def then links wdm.lib first,
+# whose static copy of the compiler's structured exception handler,
+# _except_handler3, wins over the kernel's export. xHCI98's Windows 98
+# images import it from ntoskrnl.exe (docs/gap-analysis/calls.csv), and the
+# shim supplies it (the design record, section 10), so the driver is linked
+# with the kernel's and the HAL's import libraries and given by hand what
+# DRIVERTYPE=WDM gives: wdm.h's include path, subsystem version 1.10 and the
+# linker's -driver:wdm. Its imports are held to Windows 98 first edition's
+# names by scripts\imports\rdcuwtst.sys-x86.allow all the same.
+
+TARGETNAME=rdcuwtst
+TARGETPATH=obj
+TARGETTYPE=DRIVER
+
+INCLUDES=$(WDM_INC_PATH)
+SUBSYSTEM_VERSION=1.10
+LINKER_FLAGS=-driver:wdm
+
+SOURCES=rdcuwtst.c

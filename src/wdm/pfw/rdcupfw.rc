@@ -1,0 +1,39 @@
+/*
+ * rdcupfw.rc - the file version resource of RDCUPFW.SYS, the package's
+ * version from rdcu_version.h. From xHCI98 3.6.0.0, src/pfw/nt/xhcipfw.rc,
+ * with the strings of
+ * design record 0017, section 5.3. xHCI98's LegalCopyright value was
+ * "Copyright (c) 2026 Yeo Kheng Meng. GNU GPL v2 or later."
+ */
+
+#include <windows.h>
+#include "../../rdcu_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DRV
+FILESUBTYPE     VFT2_DRV_SYSTEM
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "PCI windows above 4 GB closed at start (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcupfw.sys\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "rdcupfw.sys\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -1,0 +1,149 @@
+# The import list of RDCUSC64.EXE, the script installer, amd64 (AGENTS.md, "The rules that define this
+# repository"), read by scripts/check-imports.ps1 for the image of that architecture.
+# The program and its name are this project's own (design record 0002, section 9.3; roadmap
+# questions 30 and 162).
+#
+# It is built from the console's units with its own front end, rdcuscr.c, so its rows are
+# the console's (rdcuin64.exe-amd64.allow), each carried with that list's provenance.
+#
+# Checked with `check-imports.ps1 -Report` against the image this repository's
+# build makes: it imports exactly these 130 rows.
+
+ADVAPI32.DLL!CloseServiceHandle   all   the console's row
+ADVAPI32.DLL!DeleteService   all   the console's row
+ADVAPI32.DLL!OpenSCManagerA   all   the console's row
+ADVAPI32.DLL!OpenServiceA   all   the console's row
+ADVAPI32.DLL!QueryServiceStatus   all   the console's row
+ADVAPI32.DLL!RegCloseKey   all   the console's row
+ADVAPI32.DLL!RegCreateKeyExA   all   the console's row
+ADVAPI32.DLL!RegDeleteKeyA   all   the console's row
+ADVAPI32.DLL!RegDeleteValueA   all   the console's row
+ADVAPI32.DLL!RegEnumKeyExA   all   the console's row
+ADVAPI32.DLL!RegEnumValueA   all   the console's row
+ADVAPI32.DLL!RegFlushKey   all   the console's row
+ADVAPI32.DLL!RegOpenKeyExA   all   the console's row
+ADVAPI32.DLL!RegQueryInfoKeyA   all   the console's row
+ADVAPI32.DLL!RegQueryValueExA   all   the console's row
+ADVAPI32.DLL!RegSetValueExA   all   the console's row
+KERNEL32.DLL!CloseHandle   all   the console's row
+KERNEL32.DLL!CompareStringW   all   the console's row
+KERNEL32.DLL!CopyFileA   all   the console's row
+KERNEL32.DLL!CreateDirectoryA   all   the console's row
+KERNEL32.DLL!CreateEventA   all   the console's row
+KERNEL32.DLL!CreateFileA   all   the console's row
+KERNEL32.DLL!CreateFileW   all   the console's row
+KERNEL32.DLL!CreateMutexA   all   the console's row
+KERNEL32.DLL!CreateProcessA   all   the console's row
+KERNEL32.DLL!CreateThread   all   the console's row
+KERNEL32.DLL!DecodePointer   all   the console's row
+KERNEL32.DLL!DeleteCriticalSection   all   the console's row
+KERNEL32.DLL!DeleteFileA   all   the console's row
+KERNEL32.DLL!DeviceIoControl   all   the console's row
+KERNEL32.DLL!EncodePointer   all   the console's row
+KERNEL32.DLL!EnterCriticalSection   all   the console's row
+KERNEL32.DLL!EnumResourceLanguagesA   all   the console's row
+KERNEL32.DLL!ExitProcess   all   the console's row
+KERNEL32.DLL!ExpandEnvironmentStringsA   all   design record 0056: the USB driver's ImagePath expanded as Windows expands it (rdcu_inst_upgw.c)
+KERNEL32.DLL!FindClose   all   the console's row
+KERNEL32.DLL!FindFirstFileA   all   the console's row
+KERNEL32.DLL!FindNextFileA   all   the console's row
+KERNEL32.DLL!FlsAlloc   all   the console's row
+KERNEL32.DLL!FlsFree   all   the console's row
+KERNEL32.DLL!FlsGetValue   all   the console's row
+KERNEL32.DLL!FlsSetValue   all   the console's row
+KERNEL32.DLL!FlushFileBuffers   all   the console's row
+KERNEL32.DLL!FreeEnvironmentStringsW   all   the console's row
+KERNEL32.DLL!FreeLibrary   all   the console's row
+KERNEL32.DLL!GetACP   all   the console's row
+KERNEL32.DLL!GetCommandLineA   all   the console's row
+KERNEL32.DLL!GetConsoleCP   all   the console's row
+KERNEL32.DLL!GetConsoleMode   all   the console's row
+KERNEL32.DLL!GetCPInfo   all   the console's row
+KERNEL32.DLL!GetCurrentProcess   all   the console's row
+KERNEL32.DLL!GetCurrentProcessId   all   the console's row
+KERNEL32.DLL!GetCurrentThreadId   all   the console's row
+KERNEL32.DLL!GetDriveTypeA   all   the console's row
+KERNEL32.DLL!GetEnvironmentStringsW   all   the console's row
+KERNEL32.DLL!GetEnvironmentVariableA   all   the console's row
+KERNEL32.DLL!GetExitCodeProcess   all   the console's row
+KERNEL32.DLL!GetFileAttributesA   all   the console's row
+KERNEL32.DLL!GetFileSize   all   the console's row
+KERNEL32.DLL!GetFileType   all   the console's row
+KERNEL32.DLL!GetFullPathNameA   all   the console's row
+KERNEL32.DLL!GetLastError   all   the console's row
+KERNEL32.DLL!GetLocalTime   all   the console's row
+KERNEL32.DLL!GetModuleFileNameA   all   the console's row
+KERNEL32.DLL!GetModuleHandleA   all   the console's row
+KERNEL32.DLL!GetModuleHandleW   all   the console's row
+KERNEL32.DLL!GetOEMCP   all   the console's row
+KERNEL32.DLL!GetProcAddress   all   the console's row
+KERNEL32.DLL!GetProcessHeap   all   the console's row
+KERNEL32.DLL!GetShortPathNameA   all   the console's row
+KERNEL32.DLL!GetStartupInfoW   all   the console's row
+KERNEL32.DLL!GetStdHandle   all   the console's row
+KERNEL32.DLL!GetStringTypeW   all   the console's row
+KERNEL32.DLL!GetSystemDefaultLangID   all   the console's row
+KERNEL32.DLL!GetSystemDirectoryA   all   the console's row
+KERNEL32.DLL!GetSystemInfo   all   the console's row
+KERNEL32.DLL!GetSystemTimeAsFileTime   all   the console's row
+KERNEL32.DLL!GetTempPathA   all   the console's row
+KERNEL32.DLL!GetTickCount   all   the console's row
+KERNEL32.DLL!GetVersion   all   the console's row
+KERNEL32.DLL!GetVersionExA   all   the console's row
+KERNEL32.DLL!GetVersionExW   all   the console's row
+KERNEL32.DLL!GetWindowsDirectoryA   all   the console's row
+KERNEL32.DLL!HeapAlloc   all   the console's row
+KERNEL32.DLL!HeapCreate   all   the console's row
+KERNEL32.DLL!HeapFree   all   the console's row
+KERNEL32.DLL!HeapReAlloc   all   the console's row
+KERNEL32.DLL!HeapSetInformation   all   the console's row
+KERNEL32.DLL!InitializeCriticalSection   all   the console's row
+KERNEL32.DLL!InitializeCriticalSectionAndSpinCount   all   the console's row
+KERNEL32.DLL!LCMapStringW   all   the console's row
+KERNEL32.DLL!LeaveCriticalSection   all   the console's row
+KERNEL32.DLL!LoadLibraryA   all   the console's row
+KERNEL32.DLL!LoadLibraryExW   all   the console's row
+KERNEL32.DLL!lstrcmpiA   all   design record 0002, section 6.12: the journal's system half compares paths without regard to case (rdcu_inst_jrnw.c)
+KERNEL32.DLL!MoveFileA   all   the console's row
+KERNEL32.DLL!MultiByteToWideChar   all   the console's row
+KERNEL32.DLL!OpenEventA   all   the console's row
+KERNEL32.DLL!OpenMutexA   all   the console's row
+KERNEL32.DLL!OpenProcess   all   the console's row
+KERNEL32.DLL!OutputDebugStringA   all   the console's row
+KERNEL32.DLL!QueryPerformanceCounter   all   the console's row
+KERNEL32.DLL!ReadFile   all   the console's row
+KERNEL32.DLL!ReleaseMutex   all   the console's row
+KERNEL32.DLL!RemoveDirectoryA   all   the console's row
+KERNEL32.DLL!RtlCaptureContext   all   the console's row
+KERNEL32.DLL!RtlLookupFunctionEntry   all   the console's row
+KERNEL32.DLL!RtlUnwindEx   all   the console's row
+KERNEL32.DLL!RtlVirtualUnwind   all   the console's row
+KERNEL32.DLL!SetEndOfFile   all   the console's row
+KERNEL32.DLL!SetEnvironmentVariableA   all   the console's row
+KERNEL32.DLL!SetEvent   all   the console's row
+KERNEL32.DLL!SetFileAttributesA   all   the console's row
+KERNEL32.DLL!SetFilePointer   all   the console's row
+KERNEL32.DLL!SetHandleCount   all   the console's row
+KERNEL32.DLL!SetLastError   all   the console's row
+KERNEL32.DLL!SetStdHandle   all   the console's row
+KERNEL32.DLL!SetThreadStackGuarantee   all   the console's row
+KERNEL32.DLL!SetUnhandledExceptionFilter   all   the console's row
+KERNEL32.DLL!Sleep   all   the console's row
+KERNEL32.DLL!TerminateProcess   all   the console's row
+KERNEL32.DLL!UnhandledExceptionFilter   all   the console's row
+KERNEL32.DLL!VirtualAlloc   all   the console's row
+KERNEL32.DLL!VirtualProtect   all   the console's row
+KERNEL32.DLL!VirtualQuery   all   the console's row
+KERNEL32.DLL!WaitForSingleObject   all   the console's row
+KERNEL32.DLL!WideCharToMultiByte   all   the console's row
+KERNEL32.DLL!WriteConsoleW   all   the console's row
+KERNEL32.DLL!WriteFile   all   the console's row
+KERNEL32.DLL!WritePrivateProfileStringA   all   the console's row
+KERNEL32.DLL!CreatePipe   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetDiskFreeSpaceA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetFileInformationByHandle   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetVolumeInformationA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!FindResourceA   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LoadResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LockResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!SizeofResource   all   Boot media preflight and the full OEM template

@@ -1,0 +1,2 @@
+file_here	source_path	source_snapshot_or_commit	source_blob_sha1	sha256_here	notices_in_source	notices_kept	changed_on_arrival	design_record
+src/wdm/ehci/usbdi.c	src/usbdi.c	WINUSB 1.4 NT-line snapshot	72629fe3cba2eb9b5f904f64dc1ed7c95ddd8a9a	2d181197ad031ccdd6f803fa8a90cde571d51118deac0de0c4c7299f6234392e	none	none to keep	permitted code changes: 181 region(s); line endings LF to CRLF	roadmap task 24.5; docs/design/0016-rdcuehci-device-layer.md (proposed), section 3

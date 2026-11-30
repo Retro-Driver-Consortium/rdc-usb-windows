@@ -1,0 +1,460 @@
+/*
+ * EHCI's PCI configuration write service against a fake WDM PCI PDO.
+ * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
+ */
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "rdcuhost.h"
+#include "../ehci/rdcu_ehci_pure.h"
+#include "test_harness.h"
+
+typedef RDCU_U32 ULONG;
+typedef RDCU_I32 LONG;
+typedef __int64 LONGLONG;
+typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
+typedef unsigned char UCHAR;
+typedef int BOOLEAN;
+typedef RDCU_UPTR ULONG_PTR;
+typedef RDCU_I32 NTSTATUS;
+typedef void *PVOID;
+typedef struct { int StackSize, Refs; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct { int Signalled; } KEVENT, *PKEVENT;
+typedef struct _IRP *PIRP;
+#define NTAPI
+#define FALSE 0
+#define TRUE 1
+#define NonPagedPool 0
+#define RDCU_EHCI_TAG 1234
+#define UsbMemCpy memcpy
+#define PASSIVE_LEVEL 0
+#define DISPATCH_LEVEL 2
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBUL)
+#define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016UL)
+#define STATUS_SUCCESS 0
+#define STATUS_TIMEOUT 0x102
+#define STATUS_PENDING 0x103
+#define NT_SUCCESS(s) ((s) >= 0)
+#define NotificationEvent 0
+#define Executive 0
+#define KernelMode 0
+#define IRP_MJ_PNP 0x1B
+#define IRP_MN_WRITE_CONFIG 0x10
+#define PCI_WHICHSPACE_CONFIG 0
+#define SL_INVOKE_ON_SUCCESS 0x40
+#define SL_INVOKE_ON_ERROR 0x80
+#define SL_INVOKE_ON_CANCEL 0x20
+#define PCIConfiguration 4
+
+typedef struct {
+    union {
+        ULONG AsULONG;
+        struct { unsigned DeviceNumber:5, FunctionNumber:3; } bits;
+    } u;
+} PCI_SLOT_NUMBER;
+
+typedef struct {
+    int MajorFunction, MinorFunction, Control;
+    NTSTATUS (NTAPI *CompletionRoutine)(PDEVICE_OBJECT, PIRP, PVOID);
+    PVOID Context;
+    struct {
+        struct { ULONG WhichSpace; PVOID Buffer; ULONG Offset, Length; } ReadWriteConfig;
+    } Parameters;
+} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+
+struct _IRP {
+    struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus;
+    IO_STACK_LOCATION Next;
+};
+
+typedef struct {
+    ULONG HcType;
+    LONG PciWriteActive;
+    UCHAR PciBus, PciDev, PciFn;
+    PDEVICE_OBJECT Self, Pdo;
+} RDCU_EHCI_EXT, *PRDCU_EHCI_EXT;
+struct RdcuHost {
+    PRDCU_EHCI_EXT Fdo;
+    UCHAR Bus, Dev, Fn;
+};
+
+static struct _IRP Request;
+static PDEVICE_OBJECT PciPdo;
+static int Vmm, Irql, NoMemory, Pending, Calls, Waits, Frees, HalCalls;
+static int EarlyReturns, NeverComplete, Delays, Complete, PoolLive, ApplyWrite;
+static ULONG Clock, DelayMs, WaitLeft;
+static LONG RdcuEhciJobs;
+static struct { void (*DriverUnload)(void); } Driver;
+static void Unload(void) {}
+#define RdcuEhciDriver (&Driver)
+static unsigned char Command;
+static int ReadsUntilGone = -1;
+static NTSTATUS PciStatus;
+static ULONG_PTR PciCount;
+static ULONG ExpectedOffset, ExpectedLength;
+static unsigned char Payload[4] = { 0x25, 0x61, 0xC4, 0x99 };
+static unsigned char Expected[4];
+
+static int RdcuPlatIsVmm(void) { return Vmm; }
+static int KeGetCurrentIrql(void) { return Irql; }
+RDCU_U32 RdcuSvcClockMs(void) { return Clock; }
+static LONG InterlockedExchange(LONG *Value, LONG New)
+{
+    LONG old = *Value;
+    *Value = New;
+    return old;
+}
+static LONG InterlockedCompareExchange(LONG *Value, LONG New, LONG Compare)
+{
+    LONG old = *Value;
+    if (old == Compare) {
+        *Value = New;
+    }
+    return old;
+}
+static LONG InterlockedIncrement(LONG *Value) { return ++*Value; }
+static LONG InterlockedDecrement(LONG *Value) { return --*Value; }
+static void ObReferenceObject(PDEVICE_OBJECT Device) { Device->Refs++; }
+static void ObDereferenceObject(PDEVICE_OBJECT Device) { Device->Refs--; }
+static PVOID ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag)
+{
+    PVOID block;
+
+    CHECK(Pool == NonPagedPool && Tag == RDCU_EHCI_TAG, "completion context is nonpaged");
+    block = NoMemory == 2 ? NULL : malloc(Size);
+    if (block != NULL) {
+        PoolLive++;
+    }
+    return block;
+}
+static void ExFreePool(PVOID Block)
+{
+    PoolLive--;
+    free(Block);
+}
+
+static PIRP IoAllocateIrp(int StackSize, int ChargeQuota)
+{
+    CHECK_EQ(StackSize, PciPdo->StackSize, "allocate for the PDO's stack");
+    CHECK_EQ(ChargeQuota, FALSE, "do not charge quota");
+    memset(&Request, 0, sizeof(Request));
+    Complete = 0;
+    return NoMemory == 1 ? NULL : &Request;
+}
+
+static void IoFreeIrp(PIRP Irp)
+{
+    CHECK(Irp == &Request && Complete && PoolLive > 0 && RdcuEhciJobs > 0, "free after completion");
+    Frees++;
+}
+
+#define IoGetNextIrpStackLocation(i) (&(i)->Next)
+#define KeInitializeEvent(e, t, s) ((e)->Signalled = (s))
+#define KeSetEvent(e, boost, wait) ((e)->Signalled = 1)
+
+static void CompleteWrite(void)
+{
+    CHECK(!Complete && PoolLive == 1 && RdcuEhciJobs == 1, "request survives until completion");
+    CHECK(memcmp(Request.Next.Parameters.ReadWriteConfig.Buffer, Expected, ExpectedLength) == 0,
+          "PDO still has the original payload");
+    if (ApplyWrite) {
+        CHECK(ExpectedOffset == 4 && ExpectedLength == 2, "apply the Command word");
+        Command = *(UCHAR *)Request.Next.Parameters.ReadWriteConfig.Buffer;
+    }
+    Complete = 1;
+    Request.IoStatus.Status = PciStatus;
+    if (PciCount != (ULONG_PTR)-1) {
+        Request.IoStatus.Information = PciCount;
+    }
+    CHECK_EQ(Request.Next.CompletionRoutine(PciPdo, &Request, Request.Next.Context),
+             STATUS_MORE_PROCESSING_REQUIRED, "stop I/O manager disposal");
+}
+
+static NTSTATUS IoCallDriver(PDEVICE_OBJECT Pdo, PIRP Irp)
+{
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(Irp);
+
+    Calls++;
+    CHECK(Pdo == PciPdo, "send to the underlying PCI PDO");
+    CHECK_EQ(next->MajorFunction, IRP_MJ_PNP, "PnP major function");
+    CHECK_EQ(next->MinorFunction, IRP_MN_WRITE_CONFIG, "write-config minor function");
+    CHECK_EQ(next->Control, 0xE0, "completion called on success, error and cancel");
+    CHECK_EQ(next->Parameters.ReadWriteConfig.WhichSpace, PCI_WHICHSPACE_CONFIG, "PCI configuration space");
+    CHECK_EQ(next->Parameters.ReadWriteConfig.Offset, ExpectedOffset, "correct PCI offset");
+    CHECK_EQ(next->Parameters.ReadWriteConfig.Length, ExpectedLength, "exact byte count");
+    CHECK(next->Parameters.ReadWriteConfig.Buffer != Payload &&
+          memcmp(next->Parameters.ReadWriteConfig.Buffer, Expected, ExpectedLength) == 0,
+          "send a private copy of the write buffer");
+    CHECK_EQ(Irp->IoStatus.Status, STATUS_NOT_SUPPORTED, "unhandled IRP starts failed");
+    CHECK_EQ(Irp->IoStatus.Information, (ULONG_PTR)-1, "distinguish unreported counts");
+    if (Pending) {
+        return STATUS_PENDING;
+    }
+    CompleteWrite();
+    return PciStatus;
+}
+
+static NTSTATUS KeWaitForSingleObject(PKEVENT Done, int Reason, int Mode, int Alertable,
+                                      LARGE_INTEGER *Timeout)
+{
+    CHECK(PoolLive == 1 && RdcuEhciJobs == 1 && (Done->Signalled || Pending),
+          "wait uses live completion storage");
+    CHECK(Reason == Executive && Mode == KernelMode && !Alertable && Timeout != NULL,
+          "nonalertable kernel wait with timeout");
+    CHECK_EQ(Timeout->QuadPart, -(LONGLONG)(WaitLeft * 10000UL), "wait for the remaining budget");
+    if (Done->Signalled) {
+        return STATUS_SUCCESS;
+    }
+    Waits++;
+    if (EarlyReturns > 0) {
+        EarlyReturns--;
+        return (NTSTATUS)-1;
+    }
+    if (NeverComplete) {
+        return STATUS_TIMEOUT;
+    }
+    CompleteWrite();
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS KeDelayExecutionThread(int Mode, int Alertable, LARGE_INTEGER *Due)
+{
+    CHECK(Mode == KernelMode && !Alertable && Due->QuadPart == -10000, "yield 1 ms");
+    CHECK(PoolLive == 1 && RdcuEhciJobs == 1 && !Complete, "request stays live between waits");
+    Clock += DelayMs;
+    WaitLeft = DelayMs < WaitLeft ? WaitLeft - DelayMs : 0;
+    Delays++;
+    return STATUS_SUCCESS;
+}
+
+static ULONG RawRead(UCHAR Bus, UCHAR Dev, UCHAR Fn, UCHAR *Header, ULONG Size)
+{
+    CHECK(Bus == 4 && Dev == 9 && Fn == 1 && Size == 8, "read the controller's PCI header");
+    if (ReadsUntilGone == 0) {
+        return 0;
+    }
+    if (ReadsUntilGone > 0) {
+        ReadsUntilGone--;
+    }
+    memset(Header, 0, Size);
+    Header[0] = 0x86;
+    Header[4] = Command;
+    return Size;
+}
+
+static ULONG HalSetBusDataByOffset(int Space, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    HalCalls++;
+    CHECK(Space == PCIConfiguration && Bus == 4 && Slot == 41, "NT HAL PCI address");
+    CHECK(Buffer == Payload && Offset == ExpectedOffset && Length == ExpectedLength, "NT HAL write parameters");
+    return Length;
+}
+
+#include "ehci_pci_write.h"
+
+static void WriteCase(RDCU_HOST *Host, ULONG Offset, ULONG Length, int Async,
+                      NTSTATUS Status, ULONG_PTR Count, RDCU_STATUS Want, RDCU_U32 Bytes)
+{
+    RDCU_U32 moved = 99;
+    int calls = Calls, waits = Waits, frees = Frees;
+
+    ExpectedOffset = Offset;
+    ExpectedLength = Length;
+    memcpy(Expected, Payload, Length);
+    WaitLeft = 100;
+    Pending = Async;
+    PciStatus = Status;
+    PciCount = Count;
+    CHECK_EQ(RdcuSvcPciWrite(Host, Offset, Payload, Length, &moved), Want, "write service status");
+    CHECK_EQ(moved, Bytes, "write service actual byte count");
+    CHECK(Calls == calls + 1 && Waits == waits + Async && Frees == frees + 1, "complete and free exactly once");
+}
+
+static void TimeoutCase(RDCU_HOST *Host, int Early)
+{
+    RDCU_U32 moved = 99;
+    int calls = Calls, waits = Waits, delays = Delays, frees = Frees;
+
+    ExpectedOffset = 0x04;
+    ExpectedLength = 2;
+    memcpy(Expected, Payload, ExpectedLength);
+    PciStatus = STATUS_SUCCESS;
+    PciCount = 2;
+    Driver.DriverUnload = Unload;
+    Pending = NeverComplete = 1;
+    EarlyReturns = Early ? 2 : 0;
+    Clock = (ULONG)-30;
+    DelayMs = 60;
+    WaitLeft = 100;
+    CHECK_EQ(RdcuSvcPciWrite(Host, 0x04, Payload, 2, &moved), RDCU_E_TIMEOUT, "pending write times out");
+    CHECK(moved == 0 && Calls == calls + 1 && Waits == waits + (Early ? 3 : 1) &&
+          Delays == delays + (Early ? 2 : 0), "early returns cannot extend the deadline");
+    CHECK(!Complete && Frees == frees && PoolLive == 1 && Host->Fdo->Pdo->Refs == 1 &&
+          Host->Fdo->Self->Refs == 1 && RdcuEhciJobs == 1, "timeout retains IRP, buffer and device lifetimes");
+    CHECK(Driver.DriverUnload == NULL, "late completion code stays loaded");
+
+    CHECK_EQ(RdcuSvcPciWrite(Host, 0x04, Payload, 2, &moved), RDCU_E_BUSY, "no overlapping write after timeout");
+    CHECK(Calls == calls + 1 && moved == 0, "no second request sent");
+    Command = 0;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO, "pending write prevents a bus-master proof");
+
+    ReadsUntilGone = 1;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO,
+             "a busy fence write refuses proof before reaching the gone second read");
+    ReadsUntilGone = 0;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO,
+             "a gone first read cannot prove a fence while an older write is pending");
+    CHECK_EQ(Calls, calls + 1, "gone handling sends no overlapping request");
+    ReadsUntilGone = -1;
+
+    Payload[0] ^= 0xFF;
+    CompleteWrite();
+    Payload[0] ^= 0xFF;
+    CHECK(Frees == frees + 1 && PoolLive == 0 && !Host->Fdo->Pdo->Refs &&
+          !Host->Fdo->Self->Refs && RdcuEhciJobs == 0 && !Host->Fdo->PciWriteActive,
+          "late completion releases exactly once and admits the next write");
+    NeverComplete = 0;
+    WriteCase(Host, 0x04, 2, 0, STATUS_SUCCESS, 2, RDCU_OK, 2);
+}
+
+static void FenceTimeoutCase(RDCU_HOST *Host)
+{
+    int calls = Calls, waits = Waits, frees = Frees;
+
+    ExpectedOffset = 4;
+    ExpectedLength = 2;
+    Expected[0] = 0;
+    Expected[1] = 0;
+    Command = 0; /* a read alone would prove a clear BME */
+    PciStatus = STATUS_SUCCESS;
+    PciCount = 2;
+    Pending = NeverComplete = 1;
+    Clock = (ULONG)-30;
+    DelayMs = 60;
+    WaitLeft = 100;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO, "the fence's own write times out");
+    CHECK(Calls == calls + 1 && Waits == waits + 1 && Frees == frees &&
+          Host->Fdo->PciWriteActive && Host->Fdo->Pdo->Refs == 1 &&
+          Host->Fdo->Self->Refs == 1 && !Complete && PoolLive == 1 && RdcuEhciJobs == 1,
+          "timed-out fence retains the request and references");
+    CompleteWrite();
+    CHECK(Frees == frees + 1 && PoolLive == 0 && !Host->Fdo->Pdo->Refs &&
+          !Host->Fdo->Self->Refs && RdcuEhciJobs == 0 && !Host->Fdo->PciWriteActive,
+          "late fence completion releases exactly once");
+
+    ReadsUntilGone = 0;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "a gone function with no pending write proves the fence");
+    CHECK_EQ(Calls, calls + 1, "a gone first read sends no request");
+
+    ReadsUntilGone = 1;
+    Pending = NeverComplete = 0;
+    Command = 4;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "a gone read after a completed write proves the fence");
+    CHECK(Calls == calls + 2 && Frees == frees + 2, "the completed request was released");
+    ReadsUntilGone = -1;
+}
+
+int main(void)
+{
+    RDCU_EHCI_EXT fdo;
+    struct RdcuHost host;
+    RDCU_U32 moved;
+    DEVICE_OBJECT pdo = { 3, 0 }, self = { 0, 0 };
+    int calls;
+
+    /* Use the fixture's PCI device object for every 9x write. */
+    memset(&fdo, 0, sizeof(fdo));
+    fdo.Self = &self;
+    PciPdo = &pdo;
+    fdo.HcType = RDCU_EHCI_HC_EHCI;
+    fdo.Pdo = PciPdo;
+    host.Fdo = &fdo;
+    host.Bus = 4;
+    host.Dev = 9;
+    host.Fn = 1;
+    fdo.PciBus = 4;
+    fdo.PciDev = 9;
+    fdo.PciFn = 1;
+    Vmm = 1;
+    WriteCase(&host, 0x6B, 1, 0, 0, 1, RDCU_OK, 1);
+    WriteCase(&host, 0x6A, 1, 1, 0, 1, RDCU_OK, 1);
+    WriteCase(&host, 0x6C, 4, 1, 0, 4, RDCU_OK, 4);
+    WriteCase(&host, 0x6C, 4, 0, 0, 3, RDCU_E_SHORT, 3);
+    WriteCase(&host, 0x6B, 1, 1, 0, 0, RDCU_E_SHORT, 0);
+    WriteCase(&host, 0x6B, 1, 1, STATUS_NOT_SUPPORTED, 1, RDCU_E_IO, 0);
+    WriteCase(&host, 0x6B, 1, 0, 0, 0xC0000002UL, RDCU_E_IO, 0);
+
+    WriteCase(&host, 0x6B, 1, 1, 0, (ULONG_PTR)-1, RDCU_E_PCI_UNCOUNTED, 0);
+    WriteCase(&host, 0x6C, 4, 0, 0, (ULONG_PTR)-1, RDCU_E_PCI_UNCOUNTED, 0);
+
+    {
+        int waits = Waits, delays = Delays, frees = Frees;
+        EarlyReturns = 1;
+        DelayMs = 7;
+        WaitLeft = 100;
+        Pending = 1;
+        CHECK_EQ(RdcuSvcPciWrite(&host, 0x6C, Payload, 4, &moved),
+                 RDCU_E_PCI_UNCOUNTED, "an unsatisfied return retries to actual completion");
+        CHECK(Waits == waits + 2 && Delays == delays + 1 && Frees == frees + 1,
+              "early return neither releases the request nor consumes the full budget");
+    }
+    TimeoutCase(&host, 0);
+    TimeoutCase(&host, 1);
+    FenceTimeoutCase(&host);
+
+    calls = Calls;
+    Irql = DISPATCH_LEVEL;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 1, &moved), RDCU_E_REFUSED, "do not wait above PASSIVE_LEVEL");
+    CHECK_EQ(moved, 0, "no bytes at high IRQL");
+    Irql = PASSIVE_LEVEL;
+    NoMemory = 1;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 1, &moved), RDCU_E_NOMEM, "IRP allocation failure");
+    CHECK_EQ(moved, 0, "no bytes on allocation failure");
+    NoMemory = 2;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 1, &moved), RDCU_E_NOMEM, "context allocation failure");
+    NoMemory = 0;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, NULL, 1, &moved), RDCU_E_PARAM, "null buffer");
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 0, &moved), RDCU_E_PARAM, "zero length");
+    CHECK_EQ(RdcuSvcPciWrite(&host, 256, Payload, 1, &moved), RDCU_E_PARAM, "offset out of range");
+    CHECK_EQ(RdcuSvcPciWrite(&host, 255, Payload, (ULONG)-1, &moved), RDCU_E_PARAM, "offset plus length overflow");
+    CHECK(Calls == calls && PoolLive == 0 && !fdo.PciWriteActive && moved == 0,
+          "early failure leaves no IRP or reservation");
+
+    ExpectedOffset = 0x10;
+    ExpectedLength = 4;
+    Expected[0] = 0x00;
+    Expected[1] = 0x10;
+    Expected[2] = 0xBC;
+    Expected[3] = 0xFA;
+    PciCount = (ULONG_PTR)-1;
+    WaitLeft = 100;
+    RdcuEhciCfgWrite(&fdo, ExpectedOffset, 0xFABC1000UL, ExpectedLength);
+    calls++;
+    CHECK_EQ(Calls, calls, "D0 header repair uses the PCI PDO");
+
+    ApplyWrite = 1;
+    Command = 7;
+    ExpectedOffset = 4;
+    ExpectedLength = 2;
+    Expected[0] = 3;
+    Expected[1] = 0;
+    CHECK_EQ(RdcuSvcBusMasterOff(&host), RDCU_OK, "fence verifies the uncounted Command write");
+    calls++;
+    CHECK(Calls == calls && Command == 3, "fence uses the PDO and clears bus mastering");
+    ApplyWrite = 0;
+    CHECK_EQ(HalCalls, 0, "no HAL write on 9x EHCI");
+
+    ExpectedOffset = 0x6B;
+    ExpectedLength = 1;
+    fdo.HcType = RDCU_EHCI_HC_UHCI;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 1, &moved), RDCU_OK, "VMM companions use HAL");
+    fdo.HcType = RDCU_EHCI_HC_EHCI;
+    Vmm = 0;
+    CHECK_EQ(RdcuSvcPciWrite(&host, 0x6B, Payload, 1, &moved), RDCU_OK, "NT still uses HAL");
+    CHECK_EQ(moved, 1, "NT HAL count preserved");
+    CHECK_EQ(HalCalls, 2, "both HAL routes exercised");
+    CHECK_EQ(Calls, calls, "HAL routes send no IRP");
+    printf("test_ehcipci: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+}

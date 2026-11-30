@@ -1,0 +1,24 @@
+# programs.list - the user-mode programs' folders and files under src\, for
+# scripts\check-settings.ps1 (scripts\settings\README.md, "The programs").
+#
+# A program is not a driver: it has no installation file of its own, and it
+# reads and writes the settings of the drivers it installs and shows. A
+# setting it names passes when a driver's installation file in the tree
+# writes it, or when the program itself writes a value a driver in the tree
+# reads, or when one program here writes it and another, of a different
+# row, reads it (roadmap question 706); and it is documented in docs\using\,
+# as every setting. No setting is
+# named here and no rule of a driver is lifted.
+#
+# One path a line, under src\, with forward slashes: a folder (every file in
+# it and under it) or a file. Then | and why it is a program's.
+
+src/installer | the installer: the window, the console and the 98 SE and ME helper (src/installer/README.md)
+src/bootconv | the installed-system boot-from-USB converter (design record 0002, section 9.8)
+src/tree | the USB Tree (src/tree/README.md)
+src/wdm/pages | the Windows 95 Device Manager property-page provider (design record 0095)
+src/wdm/rdcu_mark_core.c | the mark service's pure half, a user-mode service's, beside the drivers it serves (src/tree/README.md)
+src/wdm/rdcu_mark_core.h | as rdcu_mark_core.c
+src/wdm/mark | the mark service, a user-mode service, beside the drivers it serves (design record 0017, section 3.6)
+src/include/rdcu_cm_ejask.h | the safe-removal ask's wire format on 98 SE and ME, which the installer and the USB Tree write and read; the connection manager (src/wdm/cm) answers it and builds against the same header (design record 0017, section 2.2)
+src/include/rdcu_cm_query.h | the query device's wire format and the eject confirmation's value, which the installer and the USB Tree name; the connection manager (src/wdm/cm) answers them and builds against the same header (design record 0017, section 3.4)

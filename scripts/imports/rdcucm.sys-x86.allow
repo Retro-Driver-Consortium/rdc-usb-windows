@@ -1,0 +1,107 @@
+# The import list of rdcucm.sys, x86, the connection manager (AGENTS.md, "The
+# rules that define this repository"; design record 0017, sections 3.7 and 9),
+# read by scripts/check-imports.ps1 for the image of that architecture, release
+# and qemu flavours.
+#
+# Checked against the images src/wdm/cm builds (scripts/build-wdm.ps1), with
+# `check-imports.ps1 -Report`: the release image imports exactly the rows
+# marked `all`, the qemu image those and the row marked `qemu`.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcicm-imports.allow
+# (git blob 3c528325df189eb3be0f4349a74404eeaf868bc4; SHA-256 of `git show` of it
+# 789f7781cd4b61aafea9a3a434a92d40936731bbf878e56fbd1ac67a7b123800).
+# Every row of its [imports] section that the image imports is carried: the
+# pair, and its FLAVORS column as FLAVOURS (`all`, or `qemu` for the test
+# build). Its notes are kept as evidence, less their citations of xHCI98's own
+# tasks and records.
+#
+# ntoskrnl.exe!ExRegisterCallback and ntoskrnl.exe!ExUnregisterCallback, which
+# only the link-state channel imports, were left out while it was not carried
+# (design record 0017, section 3.8; roadmap question 332) and are rows again
+# since it arrived behind RdcUsbCmLinkState (design record 0028); the image
+# imports them at every value of the setting and calls them only at 1.
+# Not carried: xHCI98's REQUIREMENT column, its SITES=
+# limits (named in its notes; this check reads no object files) and its
+# [deny] section, since a name not listed here fails already. The denied
+# names, for the record:
+#   ExAllocatePool ExFreePoolWithTag HalAllocateCommonBuffer
+#   HalFreeCommonBuffer HalGetAdapter HalTranslateBusAddress
+#   IoAcquireRemoveLock IoAllocateWorkItem IoCsqInitialize IoCsqInsertIrp
+#   IoCsqRemoveNextIrp IoForwardIrpSynchronously IoFreeWorkItem IoQueueWorkItem
+#   IoReleaseRemoveLock IoReleaseRemoveLockAndWait
+#   IoReportTargetDeviceChangeAsynchronous IoSetCompletionRoutineEx
+#   KeAcquireInterruptSpinLock KeNumberProcessors KeReadStateEvent
+#   KeReleaseInterruptSpinLock MmGetPhysicalAddress MmGetSystemRoutineAddress
+#   MmMapLockedPagesSpecifyCache PoCancelDeviceNotify PoRegisterDeviceNotify
+#   PoRegisterSystemState PoSetSystemState PoUnregisterSystemState PsGetVersion
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!IoCreateDevice               all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoCreateDevice, hint 38) (+43 other 98 SE); ntkern-name
+ntoskrnl.exe!IoDeleteDevice               all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoDeleteDevice, hint 3D) (+41 other 98 SE); ntkern-name
+ntoskrnl.exe!IoAttachDeviceToDeviceStack  all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoAttachDeviceToDeviceStack, hint 30) (+36 other 98 SE); ntkern-name
+ntoskrnl.exe!IoDetachDevice               all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoDetachDevice, hint 3F) (+26 other 98 SE); ntkern-name
+ntoskrnl.exe!IofCallDriver                all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IofCallDriver, hint 68) (+49 other 98 SE); ntkern-name
+ntoskrnl.exe!IofCompleteRequest           all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!IofCompleteRequest, hint 69) (+43 other 98 SE); ntkern-name
+ntoskrnl.exe!PoStartNextPowerIrp          all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!PoStartNextPowerIrp, hint B6) (+25 other 98 SE); ntkern-name
+ntoskrnl.exe!PoCallDriver                 all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!PoCallDriver, hint AE) (+21 other 98 SE); ntkern-name
+ntoskrnl.exe!IoIsWdmVersionAvailable      all      w2k-export; win98-precedent ohci1394.sys 4.10.2222 (NTOSKRNL.EXE!IoIsWdmVersionAvailable, hint 51) (Appendix A row 40); NUSB USBPORT.SYS 5.00.2195.5652 (hint 55). Chooses the role: (1, 0x10) is TRUE from Windows 2000 (WDM 1.10) on and FALSE on 98 (1.00) and ME (1.05)
+ntoskrnl.exe!IoGetDeviceProperty          all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!IoGetDeviceProperty, hint 49) (+7 other 98 SE); ntkern-name
+ntoskrnl.exe!InterlockedIncrement         all      w2k-export; win98-precedent openhci.sys 4.10.2222 (NTOSKRNL.EXE!InterlockedIncrement, hint 28) (+35 other 98 SE); ntkern-name
+ntoskrnl.exe!InterlockedDecrement         all      w2k-export; win98-precedent openhci.sys 4.10.2222 (NTOSKRNL.EXE!InterlockedDecrement, hint 26) (+33 other 98 SE); ntkern-name
+ntoskrnl.exe!KeInitializeEvent            all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeEvent, hint 74) (+48 other 98 SE); ntkern-name
+ntoskrnl.exe!KeSetEvent                   all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeSetEvent, hint 8E) (+42 other 98 SE); ntkern-name
+ntoskrnl.exe!KeWaitForSingleObject        all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeWaitForSingleObject, hint 95) (+51 other 98 SE); ntkern-name
+ntoskrnl.exe!IoInvalidateDeviceRelations  all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!IoInvalidateDeviceRelations, hint 4F) (+3 other 98 SE); ntkern-name
+HAL.dll!HalGetBusData                     all      w2k-export; ntkern-name (ntkern.vxd's hal.dll name block, beside KfAcquireSpinLock; legal-provenance.md section 4):14.0 and 00:1F.0 read from offset 0
+ntoskrnl.exe!KeInitializeSpinLock         all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeSpinLock, hint 77) (+32 other 98 SE); ntkern-name
+HAL.dll!KfAcquireSpinLock                 all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfAcquireSpinLock, hint 6) (+31 other 98 SE); ntkern-name
+HAL.dll!KfReleaseSpinLock                 all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfReleaseSpinLock, hint 9) (+31 other 98 SE); ntkern-name
+ntoskrnl.exe!IoOpenDeviceRegistryKey      all      SITES=cm_reg.obj,cm_statos.obj w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!IoOpenDeviceRegistryKey, hint 53) (+18 other 98 SE); ntkern-name
+ntoskrnl.exe!RtlQueryRegistryValues       all      SITES=cm_reg.obj,cm_statos.obj w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!RtlQueryRegistryValues, hint DA) (+8 other 98 SE); ntkern-name
+ntoskrnl.exe!ZwClose                      all      SITES=cm_reg.obj,cm_thr.obj,cm_statos.obj w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!ZwClose, hint EF) (+29 other 98 SE); ntkern-name
+ntoskrnl.exe!DbgPrint                     all      SITES=cm_log.obj the PASSIVE emit (XhciCmLogDebugView, or a checked flavour); w2k-export; win98-precedent ks.sys 4.10.2222 (NTOSKRNL.EXE!DbgPrint, hint 1) (+1 other 98 SE); ntkern-name
+HAL.dll!WRITE_PORT_UCHAR                  qemu     SITES=cm_log.obj w2k-export; ntkern-name; MEASURED NOT LOADING on E460 Win98 SE metal (the miniport's allowlist on branch 1.2.0.0 has the record). The qemu flavour is never published, so this row is what keeps the import out of every binary a user can install.
+ntoskrnl.exe!ExAllocatePoolWithTag        all      SITES=cm_pool.obj w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!ExAllocatePoolWithTag, hint 7) (+61 other 98 SE); ntkern-name
+ntoskrnl.exe!ExFreePool                   all      SITES=cm_pool.obj w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!ExFreePool, hint C) (+60 other 98 SE); ntkern-name
+ntoskrnl.exe!PoSetPowerState              all      w2k-export; win98-precedent usbd.sys 4.10.2222 (NTOSKRNL.EXE!PoSetPowerState, hint B4) (+5 other 98 SE); ntkern-name
+ntoskrnl.exe!PoRequestPowerIrp            all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!PoRequestPowerIrp, hint B3) (+14 other 98 SE); ntkern-name
+ntoskrnl.exe!MmMapIoSpace                 all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!MmMapIoSpace, hint 9C) (+7 other 98 SE); ntkern-name
+ntoskrnl.exe!MmUnmapIoSpace               all      w2k-export; win98-precedent acpi.sys 4.10.2222 (NTOSKRNL.EXE!MmUnmapIoSpace, hint A6) (+5 other 98 SE); ntkern-name
+ntoskrnl.exe!READ_REGISTER_ULONG          all      w2k-export; win98-precedent openhci.sys 4.10.2222 (NTOSKRNL.EXE!READ_REGISTER_ULONG, hint C0) (+3 other 98 SE); ntkern-name
+ntoskrnl.exe!WRITE_REGISTER_ULONG         all      w2k-export; win98-precedent openhci.sys 4.10.2222 (NTOSKRNL.EXE!WRITE_REGISTER_ULONG, hint ED) (+3 other 98 SE); ntkern-name
+ntoskrnl.exe!IoGetDmaAdapter              all      SITES=cm_pool.obj the ring block's one adapter call; w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoGetDmaAdapter, hint 4A) (+6 other 98 SE); ntkern-name
+ntoskrnl.exe!IoAllocateIrp                all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoAllocateIrp, hint 2D) (+30 other 98 SE); ntkern-name
+ntoskrnl.exe!IoFreeIrp                    all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoFreeIrp, hint 42) (+31 other 98 SE); ntkern-name
+ntoskrnl.exe!KeClearEvent                 all      w2k-export; win98-precedent ks.sys 4.10.2222 (NTOSKRNL.EXE!KeClearEvent, hint 6E) (+5 other 98 SE); ntkern-name
+ntoskrnl.exe!KeDelayExecutionThread       all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeDelayExecutionThread, hint 6F) (+12 other 98 SE); ntkern-name
+ntoskrnl.exe!KeTickCount                  all      w2k-export; win98-precedent battc.sys 4.10.2222 (NTOSKRNL.EXE!KeTickCount, hint 93) ( Appendix A); the data export KeQueryTickCount reads
+ntoskrnl.exe!KeQueryTimeIncrement         all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeQueryTimeIncrement, hint 81) (+5 other 98 SE); ntkern-name
+HAL.dll!KfRaiseIrql                       all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfRaiseIrql, hint 8) (+8 other 98 SE). xhci98.sys's row, verbatim; msi4nt's hosted set (cm_rirqnt.c,)
+HAL.dll!KfLowerIrql                       all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KfLowerIrql, hint 7) (+9 other 98 SE). xhci98.sys's row, verbatim; msi4nt's hosted set (cm_rirqnt.c,)
+HAL.dll!KeGetCurrentIrql                  all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (HAL.DLL!KeGetCurrentIrql, hint 3) (+15 other 98 SE)
+HAL.dll!KeStallExecutionProcessor         all      w2k-export; win98-precedent openhci.sys 4.10.2222 (HAL.DLL!KeStallExecutionProcessor, hint 5) (+15 other 98 SE); ntkern-name
+ntoskrnl.exe!PsCreateSystemThread         all      w2k-export; win98-precedent bt829.sys 4.10.2222 (NTOSKRNL.EXE!PsCreateSystemThread, hint BA); NUSB USBPORT.SYS 5.00.2195.5652 (hint C1) ( Appendix A row 112). The controller thread (section 5.4)
+ntoskrnl.exe!PsTerminateSystemThread      all      w2k-export; win98-precedent bt829.sys 4.10.2222 (NTOSKRNL.EXE!PsTerminateSystemThread, hint BB); NUSB USBPORT.SYS 5.00.2195.5652 (hint C2) (Appendix A row 113)
+ntoskrnl.exe!ObReferenceObjectByHandle    all      w2k-export; win98-precedent ks.sys 4.10.2222 (NTOSKRNL.EXE!ObReferenceObjectByHandle, hint AA) (+11 other 98 SE) (Appendix A row 116). Called on NT only (IoIsWdmVersionAvailable(1, 0x10): Windows 2000 is WDM 1.10, Windows 98 1.00, ME 1.05): the stop waits on the thread object there and on an event on Windows 98, where that wait faulted (runs/run-26.md). A NULL object type: PsThreadType is a data import
+ntoskrnl.exe!ObfDereferenceObject         all      w2k-export; win98-precedent hidclass.sys 4.10.2222 (NTOSKRNL.EXE!ObfDereferenceObject, hint AC) (+16 other 98 SE) (Appendix A row 34). The ObDereferenceObject macro; NT only, as above: the thread object the stop joins (cm_thr.c) and the link-state callback object (cm_nvlinkos.c); on every system, the network PDO's own reference across its removal and the NHI's, and a relations list given back (cm_net.c,)
+ntoskrnl.exe!ExCreateCallback             all      SITES=cm_nvlinkos.obj w2k-export; ntkern-name (ntkern.vxd 4.10.2222's export-name strings; no 98 SE precedent). NT only at run time
+ntoskrnl.exe!ExRegisterCallback           all      SITES=cm_nvlinkos.obj w2k-export; ntkern-name (no 98 SE precedent). NT only at run time
+ntoskrnl.exe!ExUnregisterCallback         all      SITES=cm_nvlinkos.obj w2k-export; ntkern-name (no 98 SE precedent). NT only at run time
+ntoskrnl.exe!ZwSetValueKey                all      SITES=cm_statos.obj w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!ZwSetValueKey, hint FF) (+12 other 98 SE); ntkern-name ( Appendix A row 159)
+ntoskrnl.exe!RtlInitUnicodeString         all      SITES=cm_statos.obj w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!RtlInitUnicodeString, hint D7) (+47 other 98 SE); ntkern-name
+ntoskrnl.exe!KeQuerySystemTime            all      SITES=cm_statos.obj,cm_qryos.obj w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeQuerySystemTime, hint 80) (+9 other 98 SE) (; Appendix A row 97). The record's stamp: the two words as returned, no arithmetic; and the query device's epoch (cm_qryos.c), compared word by word
+ntoskrnl.exe!IoGetDeviceObjectPointer     all      SITES=cm_oscnt.obj w2k-export; win98-precedent 1394bus.sys 4.10.2222 (NTOSKRNL.EXE!IoGetDeviceObjectPointer, hint 48) (+compbatt.sys) Appendix A row 43, the x86 helper's channel, on NT the probe of the controller's \DosDevices name before it is created (hcd_door.c)
+ntoskrnl.exe!IoRegisterDeviceInterface    all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!IoRegisterDeviceInterface, hint 54) (+9 other 98 SE); ntkern-name
+ntoskrnl.exe!IoCreateSymbolicLink         all      w2k-export; win98-precedent usbd.sys 4.10.2222 (NTOSKRNL.EXE!IoCreateSymbolicLink, hint 3B) (+13 other 98 SE); ntkern-name ( Appendix A row 15)
+ntoskrnl.exe!IoDeleteSymbolicLink         all      w2k-export; win98-precedent usbd.sys 4.10.2222 (NTOSKRNL.EXE!IoDeleteSymbolicLink, hint 3E) (+13 other 98 SE); ntkern-name ( Appendix A row 16)
+ntoskrnl.exe!IoConnectInterrupt           all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoConnectInterrupt, hint 37) (+6 other 98 SE); ntkern-name
+ntoskrnl.exe!IoDisconnectInterrupt        all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoDisconnectInterrupt, hint 40) (+6 other 98 SE); ntkern-name
+ntoskrnl.exe!KeInitializeDpc              all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeDpc, hint 73) (+24 other 98 SE)
+ntoskrnl.exe!KeInsertQueueDpc             all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInsertQueueDpc, hint 7C) (+10 other 98 SE)
+ntoskrnl.exe!KeSynchronizeExecution       all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeSynchronizeExecution, hint 92) (+openhci.sys), the dead line's retirement under the ISR's lock
+ntoskrnl.exe!KeInitializeTimer            all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInitializeTimer, hint 78) (+20 other 98 SE)
+ntoskrnl.exe!KeSetTimer                   all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeSetTimer, hint 90) (+18 other 98 SE)
+ntoskrnl.exe!KeCancelTimer                all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeCancelTimer, hint 6D) (+20 other 98 SE)
+ntoskrnl.exe!ObfReferenceObject           all      w2k-export; win98-precedent usbhub.sys 4.10.2222 (NTOSKRNL.EXE!ObfReferenceObject, hint AD) (+14 other 98 SE) ( Appendix A row 35). The ObReferenceObject macro: every PDO a relations list returns is referenced
+ntoskrnl.exe!ExQueueWorkItem              all      SITES=cm_filt.obj w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!ExQueueWorkItem, hint 17) (+23 other 98 SE); ntkern-name. xhci98.sys's row; here the kept child's destruction handed over from a release above PASSIVE_LEVEL, on 8.1 alone

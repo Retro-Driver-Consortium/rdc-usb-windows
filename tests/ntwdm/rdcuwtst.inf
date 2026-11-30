@@ -1,0 +1,73 @@
+; rdcuwtst.inf - the test driver of the shim below on Windows NT 3.1 to 4.0,
+; for a root-enumerated test device on Windows 98 and Windows 2000
+; (docs/design/0013-nt-wdm-shim-below.md, sections 3 and 13). Test code
+; only; nothing of it is shipped. Its hardware identifier ROOT\RDCUWTST is
+; the one rdcuwdm.sys's test devices carry on NT 3.1 to 4.0.
+;
+; Windows 98 reads the undecorated sections and loads the driver through
+; *ntkern and NTMPDriver; Windows 2000 the .NT sections, as a kernel
+; service. The class is the test driver's own.
+;
+; ASCII only, CRLF line endings. The build writes the DriverVer date in
+; place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=RdcuTest
+ClassGUID={0E5D41B2-7C9A-4F38-B1E6-3A9C02D7F514}
+Provider=%Provider%
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+[ClassInstall]
+AddReg=WtClassReg
+
+[ClassInstall32]
+AddReg=WtClassReg
+
+[WtClassReg]
+HKR,,,,%ClassName%
+HKR,,Icon,,-5
+
+[DestinationDirs]
+DefaultDestDir=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rdcuwtst.sys=1
+
+[Manufacturer]
+%Provider%=WtModels
+
+[WtModels]
+%DeviceDesc%=WtInstall,ROOT\RDCUWTST
+
+[WtInstall]
+CopyFiles=WtCopy
+AddReg=WtAddReg
+
+[WtCopy]
+rdcuwtst.sys
+
+[WtAddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,rdcuwtst.sys
+
+[WtInstall.NT]
+CopyFiles=WtCopy
+
+[WtInstall.NT.Services]
+AddService=rdcuwtst,0x00000002,WtService
+
+[WtService]
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\rdcuwtst.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+ClassName="RDC test devices"
+DiskName="RDC WDM shim test driver"
+DeviceDesc="RDC WDM shim test device (RDC)"

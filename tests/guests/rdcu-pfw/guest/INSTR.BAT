@@ -1,0 +1,7 @@
+@echo off
+copy D:\RDCUPFW.VXD C:\WINDOWS\SYSTEM\RDCUPFW.VXD
+regedit /s D:\PFW.REG
+dir C:\WINDOWS\SYSTEM\RDCUPFW.VXD>COM1
+regedit /e C:\K.REG "HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\RDCUPFW"
+type C:\K.REG>COM1
+echo INSTALLED>COM1

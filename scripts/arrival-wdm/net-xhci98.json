@@ -1,0 +1,141 @@
+{
+  "about": "The arrival of xHCI98's USB4 networking, its Windows side, in src/wdm/net (rdc-usb-windows design record 0032, sections 3 and 8; roadmap task 10.1): the NDIS 5 and NDIS 6.20 miniports, the glue to the connection manager, the 98 SE and ME upcall queue and the two INFs, each folder with a manifest of its own (src/wdm/net/ARRIVAL.tsv, src/wdm/net/ndis5/ARRIVAL.tsv, src/wdm/net/ndis6/ARRIVAL.tsv). The frame code net_frame.* is rdc-usb-core's (its src/usb4) and is not in this plan. No source of it is touched by the moves into rdc-usb-core (\"moves\": false): no moved range, field move or record move is read for it. The retired check ran as: arrival.py check --plan scripts/arrival-wdm/net-xhci98.json.",
+  "source_snapshot": "xHCI98 3.6.0.0",
+  "dest": "src",
+  "manifest": "src/wdm/net/ARRIVAL.tsv",
+  "design_record": "design record 0032; task 10.1",
+  "moves": false,
+  "moved_whole": [],
+  "files": [
+    {
+      "source": "src/net/ndis5/n5_cm.c",
+      "dest": "wdm/net/ndis5/rdcu_n5_cm.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis5/n5_data.c",
+      "dest": "wdm/net/ndis5/rdcu_n5_data.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis5/n5_main.c",
+      "dest": "wdm/net/ndis5/rdcu_n5_main.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis5/xhcinet.h",
+      "dest": "wdm/net/ndis5/rdcunet.h",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis5/xhcinet.rc",
+      "dest": "wdm/net/ndis5/rdcunet.rc",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line, as in rdcucm.rc (design record 0032, section 5.3)"
+    },
+    {
+      "source": "src/net/ndis5/sources",
+      "dest": "wdm/net/ndis5/sources",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis5/makefile",
+      "dest": "wdm/net/ndis5/makefile",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis5/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/n6_cm.c",
+      "dest": "wdm/net/ndis6/rdcu_n6_cm.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/n6_data.c",
+      "dest": "wdm/net/ndis6/rdcu_n6_data.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/n6_main.c",
+      "dest": "wdm/net/ndis6/rdcu_n6_main.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/n6_oid.c",
+      "dest": "wdm/net/ndis6/rdcu_n6_oid.c",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/xhcinet6.h",
+      "dest": "wdm/net/ndis6/rdcunet6.h",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/xhcinet6.rc",
+      "dest": "wdm/net/ndis6/rdcunet6.rc",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv",
+      "notices_in_source": "The version resource's LegalCopyright value, xHCI98's copyright line with \"GNU GPL v2 or later\"",
+      "notices_kept": "The LegalCopyright value replaced by this repository's copyright-holder line, as in rdcucm.rc (design record 0032, section 5.3)"
+    },
+    {
+      "source": "src/net/ndis6/sources",
+      "dest": "wdm/net/ndis6/sources",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/ndis6/makefile",
+      "dest": "wdm/net/ndis6/makefile",
+      "record": "design record 0032, section 3.2; task 10.1",
+      "manifest": "src/wdm/net/ndis6/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/net_cmif.c",
+      "dest": "wdm/net/rdcu_net_cmif.c",
+      "record": "design record 0032, section 3.3; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/net_cmif.h",
+      "dest": "wdm/net/rdcu_net_cmif.h",
+      "record": "design record 0032, section 3.3; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/net_upq.c",
+      "dest": "wdm/net/rdcu_net_upq.c",
+      "record": "design record 0032, section 3.3; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/net_upq.h",
+      "dest": "wdm/net/rdcu_net_upq.h",
+      "record": "design record 0032, section 3.3; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/xhcinet.inf",
+      "dest": "wdm/net/rdcunet.inf",
+      "record": "design record 0032, sections 3.6 and 7; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    },
+    {
+      "source": "src/net/xhcinet-amd64.inf",
+      "dest": "wdm/net/rdcunet-amd64.inf",
+      "record": "design record 0032, sections 3.6 and 7; task 10.1",
+      "manifest": "src/wdm/net/ARRIVAL.tsv"
+    }
+  ]
+}

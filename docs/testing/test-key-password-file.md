@@ -1,0 +1,32 @@
+# The test key's password file
+
+The readings of roadmap questions 1344 and 1345 (design record 0012, section 5; task 8.6): `scripts/sign-test.ps1 -PasswordFile`, its cases in `tests/test-sign-test.ps1`, the project's test key made with it, and a package signed with that key. Read on the build host, with no guest: host-only; not visible in a guest, since where the password comes from changes nothing that is signed. Each reading here is single.
+
+## What was run
+
+| | |
+|---|---|
+| Commits | `wt/testkey`, from `dev` at `102c007b`: the cases, the altered copies and the signing at `0232d3e0` (and before it at `db322553`, with the same results); the test key made at `cf2b38ef`, the option's first form, which read the file with `ReadAllBytes` (the change since is how and when the file is opened and read, and the `.pfx` and `.cer` compared by identity) |
+| Tools | Windows PowerShell 5.1; WDK 7.1's `bin\x86\makecat.exe` and `SignTool.exe` (`-Wdk`) |
+| The cases | `tests\test-sign-test.ps1 -WorkDir <scratch> -Wdk <WDK 7.1>`, on its own throwaway key |
+| The test key | made once with `sign-test.ps1 -Create -Pfx <folder>\rdcutest.pfx -PasswordFile <folder>\rdcutest.pass`, the folder outside every repository and off any synchronised folder; the password file written first by one PowerShell step: 32 characters, each drawn from `RandomNumberGenerator` over letters and digits, written as 32 bytes with no line end, the step printing only the file's size |
+| Input package | the release flavour's `nt-x64\` and `rdcu-f6-x64.img` as built at `wt/pkg914` `1a193a75`, copied into a scratch folder before signing: `rdcuxhci.sys` SHA-256 `32bb6550ecc94fdf17171de5d4df4527ed6d336c7992ed5fb9d141fe06526e91` and `cm\rdcucm.sys` `2faa4843431a4f1c91a783299c57f8884a0d142f11d38c43d35a3cc8d0b7a5f1`, both unsigned; `rdcuxhci.inf`, `cm\rdcucm.inf`, `cm\rdcucmf.inx`, `txtsetup.oem` and the INF-only packages `rdcuflpn.inf`, `rdcucdc.inf`, `rdcurnds.inf` |
+
+## Results
+
+**The cases** (`tests/test-sign-test.ps1`): "OK: 19 cases passed" at `0232d3e0`, and one "NOT RUN": the `.cer` that is a symbolic link to the password file, since the build host's account may not make symbolic links. A password file inside the stand-in repository, reached through a junction into it, missing, with a second hard link, a folder, the `.cer`, empty, with a byte-order mark, of two lines, or longer than 1,024 bytes: each exit 1 with its message and no `.pfx` made. `-Create` with a password file outside: exit 0, the key opened under the file's password. Signing with a wrong password file, a password file inside the stand-in and a missing one: each exit 1, no catalog made. Signing with the right one: exit 0, the image and its catalog signed by the key. No case's output held either of the run's two passwords, whole or with its white space taken out, and no case left a certificate of the test subject in the current user's `My` or `CA` store.
+
+**Altered copies** of `sign-test.ps1` at `0232d3e0`, each run by a copy of the cases (no `-Wdk`: 16 cases, two not run): the check that the password file is outside the repository removed: "11 of 16 cases failed" (the two inside cases, and the cases after them that found the `.pfx` the first had made); each byte of the password written as it is read, on one line: "3 of 16 cases failed"; each byte written on a line of its own: "3 of 16 cases failed"; in both, the failures were "a password is in the output" for the two-line file, `-Create` and the wrong password, and the output was not shown (the byte-order-mark and the long files stop before a byte is taken); the missing-file check removed: "2 of 16 cases failed", the two missing cases, their message not given.
+
+**The test key**: `-Create` exit 0, "test key made", the certificate's thumbprint `D315EC6B5B17E591C2BAA0D14372068D978ABABD`, subject `CN=rdc-usb drivers - test signing (not trusted)`; its `.cer` SHA-256 `29cd9ca67d64161ef3e5d8030d9a511f3a3e59da404509626df148d40c7d083c`. No console prompt; the password was not shown.
+
+**The package signed with it** at `0232d3e0` (`-Package <copy> -Pfx <key> -PasswordFile <file> -Wdk <WDK 7.1>`): exit 0, "test-signed by the certificate D315EC6B5B17E591C2BAA0D14372068D978ABABD ... 2 image(s), 3 catalog(s)"; the three INF-only packages "names no catalog"; the catalogs `rdcuxhci.cat` over `rdcuxhci.inf, rdcuxhci.sys`, `cm\rdcucm.cat` over `rdcucm.inf, rdcucm.sys`, `cm\rdcucmf.cat` over `rdcucmf.inx, rdcucm.sys`; the F6 floppy made again; the key check over the package, "14 file(s) read, no private key and no key file". After it: `rdcuxhci.sys` SHA-256 `33c5921af22f4ac2f4f7da3409c04f3272d95da314c7593d01ac8f8ab6ec6e57`, `cm\rdcucm.sys` `92b0507f8e03dd7eb5aaf83e5e20eda3506a91020226792940ccb8e55a7acf70`; `nt-x64\rdcutest.cer` the same bytes as the key's `.cer`. The same signing at `cf2b38ef`, on another copy, gave the same two images byte for byte.
+
+**Verified against the certificate**: `Get-AuthenticodeSignature` on `rdcuxhci.sys`, `rdcuxhci.cat`, `cm\rdcucm.sys`, `cm\rdcucm.cat` and `cm\rdcucmf.cat`: each signer's thumbprint the `.cer`'s. The three catalogs' PKCS #7 signatures checked by `SignedCms.CheckSignature($true)` (the signature alone, not the chain): valid. WDK 7.1's `SignTool verify /pa /v /c <catalog> <file>` for `rdcuxhci.inf`, `rdcuxhci.sys`, `cm\rdcucm.sys` and `cm\rdcucmf.inx`: each "File is signed in catalog", the signing certificate's SHA1 hash `D315EC6B5B17E591C2BAA0D14372068D978ABABD`, and each exit 1, "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider": the build host does not trust the test certificate, so SignTool's Authenticode policy does not pass here.
+
+## Not read
+
+- **SignTool's verification passing**: it needs the certificate in a trusted Root store. The build host's account is not an administrator, so the machine's Root store was not open to it, and the current user's Root store was not tried (Windows asks for a confirmation in a window there; inferred, not read). That no file's hash was refused, only the root, is inferred from the error SignTool gave, not read on its own.
+- **A `.cer` that is a symbolic link to the password file**: not run, as above.
+- **In a guest**: the package signed with this key, on a 64-bit Vista or later in test-signing mode with the certificate in Root and TrustedPublisher; left to the final guest round on the release candidates; packages signed with an earlier key were read so (`phase8-f6-and-test-signing.md`).
+- **Real machines:** none.

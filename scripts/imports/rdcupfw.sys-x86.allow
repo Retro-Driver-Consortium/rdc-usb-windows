@@ -1,0 +1,45 @@
+# The import list of RDCUPFW.SYS, x86 (AGENTS.md, "The rules that define this
+# repository"; design record 0017, sections 3.5 and 3.7), the driver that
+# closes PCI bridges' prefetchable windows above 4 GB on Windows 2000 to the
+# 32-bit 10; one image for all of them, so nothing 2000 SP4 does not export.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcipfw-imports.allow
+# (git blob 6e9cfe6d3203aacf09e9991b1edc41e89374a3f2; SHA-256 of `git show` of it
+# daf545a96634ab3194f594f8e5ccd83ca63b4f84d1fabdf3789c184c2b214fef): every
+# row, its FLAVORS column as FLAVOURS, its notes as evidence (w2k, xp-x86 and
+# nt6-x86: read in the export tables of 2000 SP4, XP SP3 x86, Vista SP2 x86
+# and 7 SP1 x86). Not carried: its REQUIREMENT column and its [deny] row
+# KeIpiGenericCall, absent from 2000's kernel and looked up at run time; a name
+# not listed fails already, and scripts/pfw/check-pfwsys.ps1 refuses that one
+# by name.
+ntoskrnl.exe!InitSafeBootMode              all   w2k-export; xp-x86-export; nt6-x86-export; Safe Mode read before any access (a data import)
+ntoskrnl.exe!KeNumberProcessors            all   w2k-export; xp-x86-export; nt6-x86-export; one processor or several (a data import)
+ntoskrnl.exe!PsGetVersion                  all   w2k-export; xp-x86-export; nt6-x86-export; 2000, XP or Vista and later
+ntoskrnl.exe!MmGetSystemRoutineAddress     all   w2k-export; xp-x86-export; nt6-x86-export; KeIpiGenericCall found at run time
+ntoskrnl.exe!RtlInitUnicodeString          all   w2k-export; xp-x86-export; nt6-x86-export; the names
+ntoskrnl.exe!InterlockedExchange           all   w2k-export; xp-x86-export; nt6-x86-export; the hold's flags
+ntoskrnl.exe!ZwOpenKey                     all   w2k-export; xp-x86-export; nt6-x86-export; the late check, the SOFTWARE hive looked up
+ntoskrnl.exe!ZwCreateKey                   all   w2k-export; xp-x86-export; nt6-x86-export; the log
+ntoskrnl.exe!ZwSetValueKey                 all   w2k-export; xp-x86-export; nt6-x86-export; the log
+ntoskrnl.exe!ZwClose                       all   w2k-export; xp-x86-export; nt6-x86-export; the log
+ntoskrnl.exe!IoCreateDevice                all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's device object
+ntoskrnl.exe!IoDeleteDevice                all   w2k-export; xp-x86-export; nt6-x86-export; the same, at removal or a failed attach
+ntoskrnl.exe!IoAttachDeviceToDeviceStack   all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's attach above the PCI driver
+ntoskrnl.exe!IoDetachDevice                all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's removal
+ntoskrnl.exe!IofCallDriver                 all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's pass-through
+ntoskrnl.exe!IofCompleteRequest            all   w2k-export; xp-x86-export; nt6-x86-export; the filter role: a refused request, the usage notification
+ntoskrnl.exe!PoStartNextPowerIrp           all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's power pass-through
+ntoskrnl.exe!PoCallDriver                  all   w2k-export; xp-x86-export; nt6-x86-export; the same
+ntoskrnl.exe!IoInitializeRemoveLockEx      all   w2k-export; xp-x86-export; nt6-x86-export; the filter role's remove lock
+ntoskrnl.exe!IoAcquireRemoveLockEx         all   w2k-export; xp-x86-export; nt6-x86-export; the same
+ntoskrnl.exe!IoReleaseRemoveLockEx         all   w2k-export; xp-x86-export; nt6-x86-export; the same
+ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx  all   w2k-export; xp-x86-export; nt6-x86-export; the same, at removal
+ntoskrnl.exe!KeInitializeEvent             all   w2k-export; xp-x86-export; nt6-x86-export; the filter role: the step's done event, the usage notification's wait
+ntoskrnl.exe!KeSetEvent                    all   w2k-export; xp-x86-export; nt6-x86-export; the same
+ntoskrnl.exe!KeWaitForSingleObject         all   w2k-export; xp-x86-export; nt6-x86-export; the same
+HAL.dll!KfRaiseIrql                        all   w2k-export; xp-x86-export; nt6-x86-export; HIGH_LEVEL around the step on one processor
+HAL.dll!KfLowerIrql                        all   w2k-export; xp-x86-export; nt6-x86-export; the same
+HAL.dll!KeQueryPerformanceCounter          all   w2k-export; xp-x86-export; nt6-x86-export; the hold's length
+HAL.dll!READ_PORT_ULONG                    all   w2k-export; xp-x86-export; nt6-x86-export; configuration mechanism #1, CFCh
+HAL.dll!WRITE_PORT_ULONG                   all   w2k-export; xp-x86-export; nt6-x86-export; configuration mechanism #1, CF8h and CFCh
+HAL.dll!WRITE_PORT_UCHAR                   qemu  w2k-export; xp-x86-export; nt6-x86-export; the qemu flavour's debug-console lines

@@ -1,0 +1,10 @@
+# Native KERNEL32 exports used directly when the NT 3.1 runtime is absent.
+KERNEL32.DLL!CompareStringA           all
+KERNEL32.DLL!FreeEnvironmentStringsA  all
+KERNEL32.DLL!FreeEnvironmentStringsW  all
+KERNEL32.DLL!GetEnvironmentStringsW   all
+KERNEL32.DLL!GetShortPathNameA        all
+KERNEL32.DLL!GetStringTypeA           all
+KERNEL32.DLL!GetSystemTimeAsFileTime  all
+KERNEL32.DLL!GetVersionExA            all
+KERNEL32.DLL!LCMapStringA             all

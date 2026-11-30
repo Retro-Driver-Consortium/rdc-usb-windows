@@ -1,0 +1,2396 @@
+/* test_upg.c - the upgrade from xHCI98, its first stage, as the engine runs
+ * it: the pure half src/installer/rdcu_inst_upg.c (design record 0056).
+ * What a Setup run does after a take-up, the facts that are rules, the
+ * data texts, a key given its copy (stopped part-way and run again), the
+ * rollback material's files of an INF, the devices beneath a controller,
+ * and stage 1's steps over the journal on a fixture JRN_IO; and, read from
+ * the engine's source as it stands (src/installer/rdcu_inst_eng.c), that
+ * every use of upg_drv_key takes only its answer 1 for a path, and that an
+ * upgrade's line for the USB drivers' box names no switch the upgrade
+ * refuses, and that the decision names neither direct boot-path probe.
+ * This project's own suite. */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "../installer/rdcu_inst_core.h"
+#include "../installer/rdcu_inst_upg.h"
+
+/* ---- a fixture journal store and targets ------------------------------------ */
+
+#define FS_MAX 48
+#define FT_MAX 16
+
+typedef struct FSV {
+    int Used;
+    char Name[16];
+    char Text[JRN_TEXT_CHARS];
+} FSV;
+
+typedef struct FTV {
+    int Used;
+    int Kind;
+    char Target[JRN_TARGET_CHARS];
+    char Data[JRN_DATA_CHARS];
+} FTV;
+
+static FSV fs[FS_MAX];
+static FTV ft[FT_MAX];
+static int fsExists;
+static int applyMode;       /* 0 apply, 1 fail, 2 no effect, 3 restart flag */
+static int applyCalls;
+static int puts_;
+
+static void fx_reset(void)
+{
+    memset(fs, 0, sizeof(fs));
+    memset(ft, 0, sizeof(ft));
+    fsExists = 0;
+    applyMode = 0;
+    applyCalls = 0;
+    puts_ = 0;
+}
+
+static FTV *ft_find(int kind, const char *target)
+{
+    int i;
+
+    for (i = 0; i < FT_MAX; i++) {
+        if (ft[i].Used && ft[i].Kind == kind &&
+            strcmp(ft[i].Target, target) == 0) {
+            return &ft[i];
+        }
+    }
+    return NULL;
+}
+
+static void ft_set(int kind, const char *target, const char *data)
+{
+    FTV *t = ft_find(kind, target);
+    int i;
+
+    for (i = 0; t == NULL && i < FT_MAX; i++) {
+        if (!ft[i].Used) {
+            t = &ft[i];
+            t->Used = 1;
+            t->Kind = kind;
+            strcpy(t->Target, target);
+        }
+    }
+    strcpy(t->Data, data);
+}
+
+static int f_exists(void *c)
+{
+    (void)c;
+    return fsExists ? JRN_PRESENT : JRN_ABSENT;
+}
+
+static int f_get(void *c, const char *name, char *buf, size_t cap)
+{
+    int i;
+
+    (void)c;
+    for (i = 0; i < FS_MAX; i++) {
+        if (fs[i].Used && strcmp(fs[i].Name, name) == 0) {
+            if (strlen(fs[i].Text) + 1 > cap) {
+                return JRN_UNREADABLE;
+            }
+            strcpy(buf, fs[i].Text);
+            return JRN_PRESENT;
+        }
+    }
+    return JRN_ABSENT;
+}
+
+static int f_put(void *c, const char *name, const char *text)
+{
+    int i;
+    int free_ = -1;
+
+    (void)c;
+    puts_++;
+    fsExists = 1;
+    for (i = 0; i < FS_MAX; i++) {
+        if (fs[i].Used && strcmp(fs[i].Name, name) == 0) {
+            strcpy(fs[i].Text, text);
+            return 1;
+        }
+        if (!fs[i].Used && free_ < 0) {
+            free_ = i;
+        }
+    }
+    if (free_ < 0) {
+        return 0;
+    }
+    fs[free_].Used = 1;
+    strcpy(fs[free_].Name, name);
+    strcpy(fs[free_].Text, text);
+    return 1;
+}
+
+static int f_ok(void *c)
+{
+    (void)c;
+    return 1;
+}
+
+static int f_read(void *c, int kind, const char *target, char *buf,
+                  size_t cap)
+{
+    FTV *t = ft_find(kind, target);
+
+    (void)c;
+    if (t == NULL) {
+        if (cap < 2) {
+            return JRN_UNREADABLE;
+        }
+        strcpy(buf, "-");
+        return JRN_PRESENT;
+    }
+    if (strlen(t->Data) + 1 > cap) {
+        return JRN_UNREADABLE;
+    }
+    strcpy(buf, t->Data);
+    return JRN_PRESENT;
+}
+
+static int f_apply(void *c, int kind, const char *target, const char *data)
+{
+    (void)c;
+    applyCalls++;
+    if (applyMode == 1) {
+        return 0;
+    }
+    if (applyMode == 2) {
+        return 1;
+    }
+    ft_set(kind, target, data);
+    return applyMode == 3 ? 2 : 1;
+}
+
+static int f_durable(void *c, int kind, const char *target)
+{
+    (void)c;
+    (void)kind;
+    (void)target;
+    return 1;
+}
+
+static int f_result_get(void *c, char *buf, size_t cap)
+{
+    (void)c;
+    (void)buf;
+    (void)cap;
+    return JRN_ABSENT;
+}
+
+static int f_result_put(void *c, const char *text)
+{
+    (void)c;
+    (void)text;
+    return 1;
+}
+
+static void f_log(void *c, const char *line)
+{
+    (void)c;
+    (void)line;
+}
+
+static JRN_IO fio;
+static JRN_OPS fops;
+static JRN jr;
+
+static void fx_io(void)
+{
+    memset(&fio, 0, sizeof(fio));
+    fio.Exists = f_exists;
+    fio.Get = f_get;
+    fio.Put = f_put;
+    fio.Flush = f_ok;
+    fio.Drop = f_ok;
+    fio.Read = f_read;
+    fio.Apply = f_apply;
+    fio.Durable = f_durable;
+    fio.Marker = f_ok;
+    fio.MarkerMake = f_ok;
+    fio.MarkerDrop = f_ok;
+    fio.Trigger = f_ok;
+    fio.TriggerSet = f_ok;
+    fio.TriggerDel = f_ok;
+    fio.ResultGet = f_result_get;
+    fio.ResultPut = f_result_put;
+    fio.ResultDel = f_ok;
+    fio.Log = f_log;
+    memset(&fops, 0, sizeof(fops));
+}
+
+static int entry(unsigned long n, JRN_ENTRY *e)
+{
+    static char t[JRN_TEXT_CHARS];
+    char name[16];
+
+    sprintf(name, "E%04lu", n);
+    return f_get(NULL, name, t, sizeof(t)) == JRN_PRESENT &&
+           inst_jrn_decode(t, e);
+}
+
+/* ---- the take-up, the facts --------------------------------------------------- */
+
+static void test_take(void)
+{
+    CHECK_EQ(inst_upg_after_take(JRN_T_NONE), UPG_GO_ON, "no journal: go on");
+    CHECK_EQ(inst_upg_after_take(JRN_T_DONE), UPG_GO_ON, "done: go on");
+    CHECK_EQ(inst_upg_after_take(JRN_T_ROLLED), UPG_GO_ON, "rolled: go on");
+    CHECK_EQ(inst_upg_after_take(JRN_T_CLOSED), UPG_GO_ON, "closed: go on");
+    CHECK_EQ(inst_upg_after_take(JRN_T_RESTART), UPG_STOP, "restart: stop");
+    CHECK_EQ(inst_upg_after_take(JRN_T_REBOOT), UPG_STOP, "reboot: stop");
+    CHECK_EQ(inst_upg_after_take(JRN_T_LEFT), UPG_STOP, "left: stop");
+    CHECK_EQ(inst_upg_after_take(JRN_T_RBFAILED), UPG_STOP, "rb failed: stop");
+    CHECK_EQ(inst_upg_after_take(JRN_T_UNREAD), UPG_STOP, "unread: stop");
+    CHECK_EQ(inst_upg_after_take(JRN_T_SPENT), UPG_OFFER, "spent: offer");
+    CHECK_EQ(inst_upg_after_take(JRN_T_DEFER), UPG_STOP,
+             "this package's removal left to the next start: stop");
+    CHECK_EQ(inst_upg_after_take(99), UPG_STOP, "unknown: stop");
+
+    CHECK(inst_upg_offer_here(0, 0, 0), "console asks");
+    CHECK(!inst_upg_offer_here(0, 1, 0), "not under /yes");
+    CHECK(!inst_upg_offer_here(0, 0, 1), "not unattended");
+    CHECK(!inst_upg_offer_here(1, 0, 0), "not the window");
+}
+
+static void test_facts(void)
+{
+    char id[JRN_ID_CHARS];
+
+    CHECK(inst_upg_rolled("ab;put back: the check failed"), "rolled");
+    CHECK(!inst_upg_rolled("ab;done"), "done is not rolled");
+    CHECK(!inst_upg_rolled("put back: no id"), "no id");
+    CHECK(!inst_upg_rolled(NULL), "no result");
+
+    CHECK(inst_upg_id(0x01D9ABCDUL, 0x12345678UL, 0x1A4UL, id, sizeof(id)),
+          "id fits");
+    CHECK(strcmp(id, "01d9abcd12345678-1a4") == 0, "id text");
+    CHECK(!inst_upg_id(1, 2, 3, id, 8), "id too long for cap");
+}
+
+/* ---- the data texts --------------------------------------------------------------- */
+
+static void test_texts(void)
+{
+    char b[64];
+    char c[512];
+    char nm[64];
+    char hex[128];
+    unsigned long t = 0;
+    static const unsigned char one[4] = { 1, 0, 0, 0 };
+    static const unsigned char sz[3] = { 'a', 'b', 0 };
+
+    CHECK(inst_upg_dword(4, b, sizeof(b)) && strcmp(b, "4:04000000") == 0,
+          "dword 4");
+    CHECK(inst_upg_dword(0x12345678UL, b, sizeof(b)) &&
+          strcmp(b, "4:78563412") == 0, "dword low byte first");
+    CHECK(!inst_upg_dword(4, b, 10), "dword too small");
+
+    c[0] = '\0';
+    CHECK(inst_upg_copy_add(c, sizeof(c), "Zed", 4, one, 4), "add Zed");
+    CHECK(inst_upg_copy_add(c, sizeof(c), "a=b;c", 1, sz, 3), "add a=b;c");
+    CHECK(inst_upg_copy_add(c, sizeof(c), "", 1, sz, 3), "add default");
+    CHECK(strcmp(c, "3:Zed=4:01000000;5:a=b;c=1:616200;0:=1:616200;") == 0,
+          "copy text");
+    CHECK(inst_upg_copy_sort(c), "sort");
+    CHECK(strcmp(c, "0:=1:616200;5:a=b;c=1:616200;3:Zed=4:01000000;") == 0,
+          "sorted by name, any case");
+    CHECK_EQ(inst_upg_copy_item(c, 1, nm, sizeof(nm), &t, hex, sizeof(hex)),
+             1, "item 1");
+    CHECK(strcmp(nm, "a=b;c") == 0 && t == 1 && strcmp(hex, "616200") == 0,
+          "item 1 parts");
+    CHECK_EQ(inst_upg_copy_item(c, 3, nm, sizeof(nm), &t, hex, sizeof(hex)),
+             0, "after the last");
+    CHECK_EQ(inst_upg_copy_item("3:abc4:0;", 0, nm, sizeof(nm), &t, hex,
+                                sizeof(hex)), -1, "no '=' after the name");
+    CHECK(!inst_upg_copy_add(c, 20, "x", 1, sz, 3), "add does not fit");
+    strcpy(c, "x:bad");
+    CHECK(!inst_upg_copy_sort(c), "sort refuses a bad text");
+    c[0] = '\0';
+    CHECK(inst_upg_copy_sort(c) && c[0] == '\0', "empty copy sorts");
+}
+
+/* A fixture key for inst_upg_key_put: values by name, writes counted and
+ * stopped after a number of them. */
+#define FK_MAX 8
+static struct { int Used; char Name[32]; unsigned long Type; char Hex[64]; }
+    fkv[FK_MAX];
+static int fkWrites;
+static int fkStopAt;        /* 0 never; n: the n-th write fails          */
+static int fkUnread;
+static int fkLie;           /* Read gives a value the key does not have */
+
+static int fk_read(void *c, char *buf, size_t cap)
+{
+    int i;
+    unsigned char bytes[32];
+
+    (void)c;
+    if (fkUnread) {
+        return JRN_UNREADABLE;
+    }
+    buf[0] = '\0';
+    for (i = 0; i < FK_MAX; i++) {
+        size_t n = strlen(fkv[i].Hex) / 2;
+        size_t k;
+
+        if (!fkv[i].Used) {
+            continue;
+        }
+        for (k = 0; k < n; k++) {
+            unsigned v;
+
+            sscanf(fkv[i].Hex + 2 * k, "%2x", &v);
+            bytes[k] = (unsigned char)v;
+        }
+        if (!inst_upg_copy_add(buf, cap, fkv[i].Name, fkv[i].Type, bytes,
+                               n)) {
+            return JRN_UNREADABLE;
+        }
+    }
+    if (fkLie) {
+        inst_upg_copy_add(buf, cap, "Ghost", 4, bytes, 0);
+    }
+    return JRN_PRESENT;
+}
+
+static int fk_write_ok(void)
+{
+    fkWrites++;
+    return fkStopAt == 0 || fkWrites != fkStopAt;
+}
+
+static int fk_set(void *c, const char *name, unsigned long type,
+                  const char *hex)
+{
+    int i;
+
+    (void)c;
+    if (!fk_write_ok()) {
+        return 0;
+    }
+    for (i = 0; i < FK_MAX; i++) {
+        if (fkv[i].Used && strcmp(fkv[i].Name, name) == 0) {
+            fkv[i].Type = type;
+            strcpy(fkv[i].Hex, hex);
+            return 1;
+        }
+    }
+    for (i = 0; i < FK_MAX; i++) {
+        if (!fkv[i].Used) {
+            fkv[i].Used = 1;
+            strcpy(fkv[i].Name, name);
+            fkv[i].Type = type;
+            strcpy(fkv[i].Hex, hex);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fk_del(void *c, const char *name)
+{
+    int i;
+
+    (void)c;
+    if (!fk_write_ok()) {
+        return 0;
+    }
+    for (i = 0; i < FK_MAX; i++) {
+        if (fkv[i].Used && strcmp(fkv[i].Name, name) == 0) {
+            fkv[i].Used = 0;
+        }
+    }
+    return 1;
+}
+
+static void fk_start(void)
+{
+    memset(fkv, 0, sizeof(fkv));
+    /* The key as this package's install left it: one of xHCI98's values
+     * changed, one gone, one of this package's added. */
+    fkv[0].Used = 1;
+    strcpy(fkv[0].Name, "DriverDesc");
+    fkv[0].Type = 1;
+    strcpy(fkv[0].Hex, "5200");
+    fkv[1].Used = 1;
+    strcpy(fkv[1].Name, "RdcUsbLogVerbosity");
+    fkv[1].Type = 4;
+    strcpy(fkv[1].Hex, "02000000");
+    fkv[2].Used = 1;
+    strcpy(fkv[2].Name, "InfPath");
+    fkv[2].Type = 1;
+    strcpy(fkv[2].Hex, "6f656d3100");
+    fkWrites = 0;
+    fkStopAt = 0;
+    fkUnread = 0;
+    fkLie = 0;
+}
+
+static void test_key_put(void)
+{
+    static const char copy[] =
+        "10:DriverDesc=1:5800;7:InfPath=1:6f656d3700;"
+        "16:XhciLogVerbosity=4:03000000;";
+    UPG_KEYIO io;
+    char now[1024];
+    char want[1024];
+    int stop;
+    int full = 0;
+
+    io.Ctx = NULL;
+    io.Read = fk_read;
+    io.Set = fk_set;
+    io.Del = fk_del;
+
+    strcpy(want, copy);
+    inst_upg_copy_sort(want);
+    fk_start();
+    CHECK(inst_upg_key_put(&io, copy), "the key given its copy");
+    fk_read(NULL, now, sizeof(now));
+    inst_upg_copy_sort(now);
+    CHECK(strcmp(now, want) == 0, "the key reads as its copy");
+    full = fkWrites;
+    CHECK_EQ(full, 4, "three values set, one deleted");
+    CHECK(inst_upg_key_put(&io, copy), "again: the same");
+
+    /* Stopped at each write, then run again: it ends as the copy. */
+    for (stop = 1; stop <= full; stop++) {
+        fk_start();
+        fkStopAt = stop;
+        CHECK(!inst_upg_key_put(&io, copy), "stopped part-way: not done");
+        fkStopAt = 0;
+        CHECK(inst_upg_key_put(&io, copy), "run again: done");
+        fk_read(NULL, now, sizeof(now));
+        inst_upg_copy_sort(now);
+        CHECK(strcmp(now, want) == 0, "run again: the key is its copy");
+    }
+    fk_start();
+    fkUnread = 1;
+    CHECK(!inst_upg_key_put(&io, copy), "a key not read: not done");
+    fk_start();
+    fkLie = 1;
+    CHECK(!inst_upg_key_put(&io, copy), "a key not reading back: not done");
+    fk_start();
+    CHECK(!inst_upg_key_put(&io, "x:bad"), "a copy that does not parse");
+}
+
+/* A value text of a REG_SZ (or EXPAND_SZ) string, NUL ended. */
+static void sz_text(unsigned long type, const char *s, char *out)
+{
+    size_t i;
+
+    sprintf(out, "%lx:", type);
+    for (i = 0; s[i] != '\0'; i++) {
+        sprintf(out + strlen(out), "%02x", (unsigned)(unsigned char)s[i]);
+    }
+    strcat(out, "00");
+}
+
+static void test_devicepath(void)
+{
+    char in[1024];
+    char out[1024];
+    char want[1024];
+
+    sz_text(2, "C:\\WINDOWS\\INF;c:\\xhci98\\pkg;C:\\WINDOWS\\XHCI98\\ab12\\;"
+               "D:\\DRIVERS;C:\\XHCI98X;C:\\Tools\\X98", in);
+    sz_text(2, "C:\\WINDOWS\\INF;D:\\DRIVERS;C:\\XHCI98X", want);
+    CHECK(inst_upg_devicepath(in, "C:\\WINDOWS", "C:\\Tools\\X98\\", out,
+                              sizeof(out)), "devicepath");
+    CHECK(strcmp(out, want) == 0,
+          "xHCI98's folders out, any case, a folder of a like name kept");
+    sz_text(1, "C:\\WINDOWS\\INF;C:\\RDCUSB", in);
+    CHECK(inst_upg_devicepath(in, "C:\\WINDOWS", NULL, out, sizeof(out)) &&
+          strcmp(out, in) == 0, "none of them: unchanged");
+    sz_text(1, "C:\\XHCI98", in);
+    sz_text(1, "", want);
+    CHECK(inst_upg_devicepath(in, "C:\\WINDOWS", "", out, sizeof(out)) &&
+          strcmp(out, want) == 0, "the only entry out: empty, type kept");
+    strcpy(in, "4:01000000");
+    CHECK(!inst_upg_devicepath(in, "C:\\WINDOWS", NULL, out, sizeof(out)),
+          "a DWORD is not a path list");
+    CHECK(!inst_upg_devicepath("1:4x", "C:\\WINDOWS", NULL, out,
+                               sizeof(out)), "bad hex");
+    sz_text(1, "C:\\XHCI98;C:\\A", in);
+    CHECK(!inst_upg_devicepath(in, "C:\\WINDOWS", NULL, out, 8),
+          "out does not fit");
+}
+
+/* ---- an INF's files -------------------------------------------------------------- */
+
+static char gotFiles[2048];
+
+static void got(void *arg, int dirid, const char *path)
+{
+    (void)arg;
+    sprintf(gotFiles + strlen(gotFiles), "%d:%s|", dirid, path);
+}
+
+static void test_inf(void)
+{
+    /* The INF's lines, joined with CR LF (a C90 string literal is held to
+     * 509 characters). */
+    static const char *const lines[] = {
+        "[Version]", "Signature=\"$Windows NT$\"", "",
+        "[DestinationDirs]",
+        "DefaultDestDir=10",
+        "Xhci.CopyFiles=10,System32\\Drivers ; the driver",
+        "Xhci.CopyUI = 11",
+        "Inf.CopyFiles=17",
+        "Odd.CopyFiles=13",
+        "Drv.CopyFiles=12", "",
+        "[Xhci.Dev.NTx86]",
+        "AddReg=Xhci.AddReg.NT",
+        "CopyFiles=Xhci.CopyFiles, Xhci.CopyUI",
+        "CopyFiles=@readme.txt", "",
+        "[Xhci.Dev]", "CopyFiles=Inf.CopyFiles,Drv.CopyFiles", "",
+        "[Odd.Dev]", "CopyFiles=Odd.CopyFiles", "",
+        "[Gone.Dev]", "CopyFiles=Nowhere.CopyFiles", "",
+        "[Xhci.CopyFiles]", "xhci98.sys,,xhci98.tmp", "",
+        "[Xhci.CopyUI]", "; comment line", "usbui.dll", "",
+        "[Inf.CopyFiles]", "xhci98.inf",
+        "[Drv.CopyFiles]", "xhcihlpr.sys,,xhcihlpr.tmp,0x00000020",
+        "[Odd.CopyFiles]", "odd.sys"
+    };
+    static char inf[2048];
+    unsigned i;
+
+    inf[0] = '\0';
+    for (i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        strcat(inf, lines[i]);
+        strcat(inf, "\r\n");
+    }
+    gotFiles[0] = '\0';
+    CHECK_EQ(inst_upg_inf_files(inf, "xhci.dev.ntx86", got, NULL), 1,
+             "the NT section");
+    CHECK(strcmp(gotFiles, "10:System32\\Drivers\\xhci98.sys|11:usbui.dll|"
+                           "10:readme.txt|") == 0,
+          "files, their folders and subfolder, @ by the default");
+    gotFiles[0] = '\0';
+    CHECK_EQ(inst_upg_inf_files(inf, "Xhci.Dev", got, NULL), 1,
+             "the 9x section");
+    CHECK(strcmp(gotFiles, "17:xhci98.inf|12:xhcihlpr.sys|") == 0,
+          "directory ids 17 and 12");
+    gotFiles[0] = '\0';
+    CHECK_EQ(inst_upg_inf_files(inf, "Odd.Dev", got, NULL), -1,
+             "directory id 13 is not read");
+    CHECK_EQ(inst_upg_inf_files(inf, "Gone.Dev", got, NULL), -1,
+             "a list's section missing");
+    CHECK_EQ(inst_upg_inf_files(inf, "None.Dev", got, NULL), 0,
+             "the section missing");
+    CHECK_EQ(inst_upg_inf_files("[A]\r\nCopyFiles=@x.sys\r\n", "A", got,
+                                NULL), -1, "@ with no DefaultDestDir");
+    /* A CopyFiles line longer than the reader's line, a file named past
+     * where it would be cut: not read, never complete. */
+    strcpy(inf, "[DestinationDirs]\r\nDefaultDestDir=12\r\n[L]\r\n"
+                "CopyFiles=@a.sys,");
+    for (i = 0; i < 640; i++) {
+        strcat(inf, " ");
+    }
+    strcat(inf, "@missing.sys\r\n");
+    gotFiles[0] = '\0';
+    CHECK_EQ(inst_upg_inf_files(inf, "L", got, NULL), -1,
+             "an overlong line: not read");
+    CHECK(gotFiles[0] == '\0', "and no file given from it");
+}
+
+/* ---- the devices beneath -------------------------------------------------------------- */
+
+static void test_devices(void)
+{
+    char b[128];
+    char kept[512];
+    char now[512];
+    const char *miss = NULL;
+
+    CHECK(inst_upg_binding("xhci98.sys", b, sizeof(b)) &&
+          strcmp(b, "xhci98") == 0, "binding of xhci98.sys");
+    CHECK(inst_upg_binding("RDCUXHCI.SYS", b, sizeof(b)) &&
+          strcmp(b, "rdcuxhci") == 0, "binding in lower case");
+    CHECK(!inst_upg_binding(".sys", b, sizeof(b)), "no name");
+    CHECK(!inst_upg_binding("rdcuxhci.sys", b, 4), "too long");
+
+    CHECK(inst_upg_x98_root("USB\\XHCI98_ROOT_HUB\\4&1a2b&0"), "3.x root");
+    CHECK(inst_upg_x98_root("usb\\xhci98_root_hub30\\4&1a2b&1"), "root 30");
+    CHECK(inst_upg_x98_root("XHCI98\\ROOT_HUB\\1&2"), "2.x root");
+    CHECK(!inst_upg_x98_root("USB\\RDCUXHCI_ROOT_HUB\\4&1a2b&0"),
+          "this project's root is not xHCI98's");
+    CHECK(!inst_upg_x98_root("USB\\XHCI98_ROOT_HUB"), "no instance part");
+    CHECK(!inst_upg_x98_root("USB\\ROOT_HUB30\\4&1"), "Windows' root");
+
+    CHECK(inst_upg_dev_part("USB\\VID_046D&PID_C31C\\5&2a&0&1", b,
+                            sizeof(b)) &&
+          strcmp(b, "USB\\VID_046D&PID_C31C") == 0, "device id");
+    CHECK(!inst_upg_dev_part("ROOT", b, sizeof(b)), "no part");
+    CHECK(!inst_upg_dev_part("USB\\VID_046D&PID_C31C\\5", b, 8), "too long");
+
+    kept[0] = '\0';
+    now[0] = '\0';
+    CHECK(inst_upg_list_add(kept, sizeof(kept), "USB\\VID_0409&PID_005A"),
+          "kept a hub");
+    CHECK(inst_upg_list_add(kept, sizeof(kept), "HID\\VID_046D&PID_C31C"),
+          "kept a keyboard");
+    CHECK(inst_upg_list_add(kept, sizeof(kept), "HID\\VID_046D&PID_C31C"),
+          "kept a second keyboard of the model");
+    CHECK(!inst_upg_list_add(kept, sizeof(kept), ""), "no empty id");
+    CHECK(!inst_upg_list_add(kept, 8, "USB\\VID_1"), "list full");
+    inst_upg_list_add(now, sizeof(now), "hid\\vid_046d&pid_c31c");
+    inst_upg_list_add(now, sizeof(now), "USB\\VID_0409&PID_005A");
+    CHECK(!inst_upg_below_met(kept, now, &miss), "one keyboard of two");
+    CHECK(miss != NULL && strncmp(miss, "HID\\VID_046D", 12) == 0,
+          "the missing one named");
+    inst_upg_list_add(now, sizeof(now), "HID\\VID_046D&PID_C31C");
+    inst_upg_list_add(now, sizeof(now), "USB\\VID_1234&PID_0001");
+    CHECK(inst_upg_below_met(kept, now, &miss) && miss == NULL,
+          "all found again, any case, more beside them");
+    CHECK(inst_upg_below_met("", now, NULL), "nothing kept: met");
+}
+
+/* ---- the steps by xHCI98's names ---------------------------------------------------- */
+
+static void test_names(void)
+{
+    UPG_STEP s[UPG_TAIL_MAX];
+    const char *keys[UPG_COPY_KEYS_MAX];
+    const char *p = NULL;
+    unsigned n;
+
+    n = inst_upg_tail_steps(1, s, UPG_TAIL_MAX);
+    CHECK_EQ(n, 6, "NT: six steps");
+    CHECK(strcmp(s[0].Target,
+                 "SYSTEM\\CurrentControlSet\\Services\\xhcihlpr|Start") == 0 &&
+          strcmp(s[0].New, "4:04000000") == 0, "the helper's start first");
+    CHECK(strcmp(s[1].Target,
+                 "SYSTEM\\CurrentControlSet\\Services\\xhcimsi|Start") == 0,
+          "then 2.3.x's helper");
+    CHECK(strcmp(s[2].Target,
+                 "SYSTEM\\CurrentControlSet\\Services\\xhcipfw|Start") == 0 &&
+          strcmp(s[2].New, "4:04000000") == 0 &&
+          strcmp(s[3].Target,
+                 "SYSTEM\\CurrentControlSet\\Services\\xhcipff|Start") == 0 &&
+          strcmp(s[3].New, "4:04000000") == 0,
+          "then the PCI-port filters' starts (record 0056, section 8)");
+    CHECK(strcmp(s[4].Target, "Software\\Microsoft\\Windows\\CurrentVersion"
+                              "\\Run|xHCI98 USB Tree") == 0 &&
+          strcmp(s[4].New, "-") == 0 && s[4].Kind == JRN_K_VALUE,
+          "the Tree's value deleted");
+    CHECK(s[5].Kind == JRN_K_OTHER && strcmp(s[5].New, "-") == 0 &&
+          inst_upg_key_target(s[5].Target, &p) &&
+          strcmp(p, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+                    "\\xhci98") == 0, "the uninstall entry deleted whole");
+    n = inst_upg_tail_steps(0, s, UPG_TAIL_MAX);
+    CHECK_EQ(n, 4, "98 SE and ME: four steps");
+    CHECK(s[0].Rule == UPG_R_DEVICEPATH && strcmp(s[0].Target,
+          "Software\\Microsoft\\Windows\\CurrentVersion|DevicePath") == 0,
+          "DevicePath first");
+    CHECK(s[1].Rule == UPG_R_SET && s[1].Kind == JRN_K_VALUE &&
+          strcmp(s[1].Target, "System\\CurrentControlSet\\Services\\VxD\\"
+                              "XHCIPFW|StaticVxD") == 0 &&
+          strcmp(s[1].New, "-") == 0,
+          "then XHCIPFW.VXD's StaticVxD value taken out");
+    CHECK_EQ(inst_upg_tail_steps(1, s, 2), 2, "cap kept");
+    CHECK(!inst_upg_key_target("Software\\x|y", &p), "a value's target");
+    CHECK(!inst_upg_key_target("key|", &p), "an empty key");
+    n = inst_upg_copy_keys(keys, UPG_COPY_KEYS_MAX);
+    CHECK_EQ(n, 7, "seven keys kept");
+    CHECK(strcmp(keys[0], "SYSTEM\\CurrentControlSet\\Services\\USB") == 0 &&
+          strcmp(keys[1], "Software\\xhci98") == 0, "Services\\USB, then "
+          "xHCI98's record");
+    CHECK(strcmp(keys[4], "SYSTEM\\CurrentControlSet\\Services\\xhcimark\\"
+                          "Parameters") == 0 &&
+          strcmp(keys[5], "SYSTEM\\CurrentControlSet\\Services\\xhcipfw\\"
+                          "Parameters") == 0 &&
+          strcmp(keys[6], "System\\CurrentControlSet\\Services\\VxD\\XHCIPFW")
+              == 0, "the mark service's and the filter's keys kept too");
+    CHECK_EQ(inst_upg_copy_keys(keys, 3), 3, "copy keys: cap kept");
+}
+
+/* ---- steps 4 to 6 (record 0056, section 8) ---------------------------------------- */
+
+/* "a\0b\0\0" as the journal's value text of a REG_MULTI_SZ. */
+static void msz_text(const char *names, char *out)
+{
+    const char *p;
+
+    strcpy(out, "7:");
+    for (p = names; *p != '\0'; p++) {
+        sprintf(out + strlen(out), "%02x",
+                (unsigned)(*p == '|' ? 0 : (unsigned char)*p));
+    }
+    strcat(out, "0000");
+}
+
+static void test_tb_steps(void)
+{
+    UPG_STEP s[4];
+    unsigned char b[16];
+    unsigned long t;
+    size_t n;
+    char in[256];
+    char want[256];
+    char out[256];
+    char id[64];
+    int upper = -1;
+
+    CHECK_EQ(inst_upg_mark_steps(1, s, 4), 1, "NT: one step 4 entry");
+    CHECK(s[0].Rule == UPG_R_SET && s[0].Kind == JRN_K_VALUE &&
+          strcmp(s[0].Target,
+                 "SYSTEM\\CurrentControlSet\\Services\\xhcimark|Start") == 0 &&
+          strcmp(s[0].New, "4:04000000") == 0,
+          "the mark service's start set to 4");
+    CHECK_EQ(inst_upg_mark_steps(0, s, 4), 0, "98 SE and ME: no mark service");
+    CHECK_EQ(inst_upg_mark_steps(1, s, 0), 0, "mark steps: cap kept");
+    CHECK(strcmp(UPG_MARK_SVC, "xhcimark") == 0, "the service stopped");
+
+    CHECK(inst_upg_filter_name("xhcicm") && inst_upg_filter_name("XHCIPFW") &&
+          inst_upg_filter_name("xhcipff") && !inst_upg_filter_name("rdcucm") &&
+          !inst_upg_filter_name("rdcupff") && !inst_upg_filter_name("xhci98") &&
+          !inst_upg_filter_name("xhcicmf") && !inst_upg_filter_name(NULL),
+          "the three filters, any case, and no other name");
+
+    /* A mark: xhcicm alone in a LowerFilters list: the value deleted. */
+    msz_text("xhcicm", in);
+    CHECK(inst_upg_filters_out(in, out, sizeof(out)) &&
+          strcmp(out, "-") == 0, "xhcicm alone: the list deleted");
+    /* A root bus: another filter kept in its order. */
+    msz_text("acpiex|XhciPff|partmgr", in);
+    msz_text("acpiex|partmgr", want);
+    CHECK(inst_upg_filters_out(in, out, sizeof(out)) &&
+          strcmp(out, want) == 0, "the others kept, in order");
+    msz_text("xhcipfw|xhcicm|rdcucm", in);
+    msz_text("rdcucm", want);
+    CHECK(inst_upg_filters_out(in, out, sizeof(out)) &&
+          strcmp(out, want) == 0, "two of them out, this project's kept");
+    /* None named: the text as it was, its own form kept. */
+    strcpy(in, "7:6100620000");
+    CHECK(inst_upg_filters_out(in, out, sizeof(out)) &&
+          strcmp(out, in) == 0, "none of them: the same text");
+    CHECK(inst_upg_filters_out("-", out, sizeof(out)) &&
+          strcmp(out, "-") == 0, "no list: none");
+    /* A list without its last NULs is read to its end. */
+    CHECK(inst_upg_filters_out("7:78686369636d", out, sizeof(out)) &&
+          strcmp(out, "-") == 0, "a list not ended by its NULs");
+    CHECK(inst_upg_filters_out("7:6100000078686369636d0000", out,
+                               sizeof(out)) &&
+          strcmp(out, "7:610000") == 0, "an empty entry left out");
+    CHECK(!inst_upg_filters_out("1:78686369636d00", out, sizeof(out)),
+          "a REG_SZ: not read");
+    CHECK(!inst_upg_filters_out("7:7", out, sizeof(out)), "an odd digit");
+    CHECK(!inst_upg_filters_out("7:zz00", out, sizeof(out)), "not hex");
+    CHECK(!inst_upg_filters_out("7:6100620000", out, 4),
+          "none taken, too long for out");
+    msz_text("acpiex|xhcicm", in);
+    CHECK(!inst_upg_filters_out(in, out, 8), "too long for out");
+
+    CHECK(inst_upg_prop_target("prop|PCI\\VEN_8086&DEV_15EB\\3&1|U", id,
+                               sizeof(id), &upper) &&
+          strcmp(id, "PCI\\VEN_8086&DEV_15EB\\3&1") == 0 && upper == 1,
+          "a device's UpperFilters");
+    CHECK(inst_upg_prop_target("prop|ACPI\\PNP0A08\\0|L", id, sizeof(id),
+                               &upper) && upper == 0, "its LowerFilters");
+    CHECK(!inst_upg_prop_target("prop||U", id, sizeof(id), &upper) &&
+          !inst_upg_prop_target("prop|X\\1|Q", id, sizeof(id), &upper) &&
+          !inst_upg_prop_target("key|X|U", id, sizeof(id), &upper) &&
+          !inst_upg_prop_target("prop|X\\1|U", id, 3, &upper),
+          "no id, another list, another target, an id too long");
+
+    CHECK(inst_upg_value_bytes("7:610000", &t, b, sizeof(b), &n) && t == 7 &&
+          n == 3 && b[0] == 'a' && b[1] == 0, "a value's bytes");
+    CHECK(inst_upg_value_bytes("4:", &t, b, sizeof(b), &n) && t == 4 && n == 0,
+          "no bytes");
+    CHECK(!inst_upg_value_bytes("-", &t, b, sizeof(b), &n) &&
+          !inst_upg_value_bytes(":00", &t, b, sizeof(b), &n) &&
+          !inst_upg_value_bytes("7:0", &t, b, sizeof(b), &n) &&
+          !inst_upg_value_bytes("7:00000000", &t, b, 2, &n),
+          "none, no type, an odd digit, too many bytes");
+
+    CHECK(inst_upg_theirs("XHCI98") && inst_upg_theirs("xhcicm") &&
+          !inst_upg_theirs("rdcucm") && inst_upg_ours("rdcuxhci") &&
+          inst_upg_ours("RDCUCM") && !inst_upg_ours("xhcicm") &&
+          !inst_upg_ours(NULL), "theirs and ours");
+}
+
+/* ---- stage 1's steps ------------------------------------------------------------------ */
+
+#define DEV_A "PCI\\VEN_1B36&DEV_000D\\3&1|oem3.inf"
+#define DEV_B "PCI\\VEN_1B36&DEV_000D\\3&2|oem3.inf"
+#define HLPR  "SYSTEM\\CurrentControlSet\\Services\\xhcihlpr|Start"
+#define MSI   "SYSTEM\\CurrentControlSet\\Services\\xhcimsi|Start"
+#define RUNV  "Software\\Microsoft\\Windows\\CurrentVersion\\Run|xHCI98 USB Tree"
+#define ARP   "key|Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xhci98"
+#define DPATH "Software\\Microsoft\\Windows\\CurrentVersion|DevicePath"
+#define MARKS "SYSTEM\\CurrentControlSet\\Services\\xhcimark|Start"
+#define PROP_L "prop|PCI\\VEN_10EC&DEV_8168\\5&9|L"
+#define HIF   "PCI\\VEN_8086&DEV_15EB\\3&1|oem7.inf"
+
+static void stage_fixture(void)
+{
+    fx_reset();
+    fx_io();
+    ft_set(JRN_K_DEVICE, DEV_A, "xhci98");
+    ft_set(JRN_K_DEVICE, DEV_B, "rdcuxhci");
+    ft_set(JRN_K_VALUE, HLPR, "4:00000000");
+    /* MSI absent: 3.6.0.0 has no xhcimsi. */
+    ft_set(JRN_K_VALUE, RUNV, "1:4300");
+    ft_set(JRN_K_OTHER, ARP, "11:DisplayName=1:7800;");
+}
+
+static void test_stage1(void)
+{
+    UPG_STEP s[8];
+    UPG_CTX ctx;
+    JRN_ENTRY e;
+    char why[200];
+    char dp[256];
+    unsigned changed = 99;
+    unsigned n = 0;
+    int r;
+
+    ctx.Windir = "C:\\WINDOWS";
+    ctx.X98Dir = NULL;
+    s[n].Rule = UPG_R_DEVICE;
+    s[n].Kind = JRN_K_DEVICE;
+    s[n].Target = DEV_A;
+    s[n++].New = NULL;
+    s[n].Rule = UPG_R_DEVICE;
+    s[n].Kind = JRN_K_DEVICE;
+    s[n].Target = DEV_B;
+    s[n++].New = NULL;
+    n += inst_upg_tail_steps(1, s + n, 8 - n);
+    CHECK_EQ(n, 8, "eight steps");
+
+    /* Nothing is written before the journal is open. */
+    stage_fixture();
+    memset(&jr, 0, sizeof(jr));
+    jr.Io = &fio;
+    jr.Ops = &fops;
+    CHECK(!inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+          "a journal not open: stopped");
+    CHECK_EQ(changed, 0, "no entry");
+    CHECK_EQ(applyCalls + puts_, 0, "nothing applied or written");
+    CHECK(strstr(why, "not open") != NULL,
+          "stopped before any step is read, saying the journal is not open");
+
+    stage_fixture();
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id1"), "journal opened");
+    r = inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why));
+    CHECK(r, "stage 1's steps done");
+    CHECK_EQ(changed, 4, "four entries: A, the helper, the Run value, ARP");
+    CHECK(entry(1, &e) && strcmp(e.Target, DEV_A) == 0 &&
+          strcmp(e.Former, "xhci98") == 0 &&
+          strcmp(e.New, "rdcuxhci") == 0 && e.Mark == JRN_M_DONE,
+          "E1: controller A moved, done");
+    CHECK(entry(2, &e) && strcmp(e.Target, HLPR) == 0 &&
+          strcmp(e.Former, "4:00000000") == 0 &&
+          strcmp(e.New, "4:04000000") == 0, "E2: the helper's start");
+    CHECK(entry(3, &e) && strcmp(e.Target, RUNV) == 0 &&
+          strcmp(e.New, "-") == 0, "E3: the Run value");
+    CHECK(entry(4, &e) && e.Kind == JRN_K_OTHER &&
+          strcmp(e.Former, "11:DisplayName=1:7800;") == 0 &&
+          strcmp(e.New, "-") == 0, "E4: the uninstall entry, kept whole");
+    CHECK(!entry(5, &e), "no fifth entry: B moved already, MSI absent");
+    CHECK(strcmp(ft_find(JRN_K_VALUE, HLPR)->Data, "4:04000000") == 0,
+          "the helper's start now 4");
+
+    /* Run again over the same targets: everything is done. */
+    memset(&jr, 0, sizeof(jr));
+    fsExists = 0;
+    memset(fs, 0, sizeof(fs));
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id2"), "journal opened again");
+    CHECK(inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)) &&
+          changed == 0, "a second pass changes nothing");
+
+    /* A controller on a third driver stops the stage. */
+    stage_fixture();
+    ft_set(JRN_K_DEVICE, DEV_A, "usbxhci");
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id3"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+          "a third driver: stopped");
+    CHECK(strstr(why, "another driver") != NULL && strstr(why, DEV_A) != NULL,
+          "why names it");
+    CHECK_EQ(changed, 0, "no entry made");
+
+    /* A change that fails, and one that does not read back. */
+    stage_fixture();
+    applyMode = 1;
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id4"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+          "a change failed: stopped");
+    CHECK(entry(1, &e) && e.Mark == JRN_M_INTENDED,
+          "its entry written intended before the change");
+    stage_fixture();
+    applyMode = 2;
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id5"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+          "a change not reading back: stopped");
+    CHECK(strstr(why, "a change failed") != NULL, "why says so");
+
+    /* A restart flag: done-pending. */
+    stage_fixture();
+    applyMode = 3;
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id6"), "opened");
+    CHECK(inst_upg_stage1(&jr, s, 1, &ctx, &changed, why, sizeof(why)),
+          "the move with a restart flag");
+    CHECK(entry(1, &e) && e.Mark == JRN_M_PENDING && jr.Restart,
+          "done-pending, a restart owed");
+
+    /* DevicePath on 98 SE and ME. */
+    stage_fixture();
+    sz_text(2, "C:\\WINDOWS\\INF;C:\\XHCI98", dp);
+    ft_set(JRN_K_VALUE, DPATH, dp);
+    n = inst_upg_tail_steps(0, s, 8);
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id7"), "opened");
+    CHECK(inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)) &&
+          changed == 3, "DevicePath, the Run value, ARP");
+    sz_text(2, "C:\\WINDOWS\\INF", dp);
+    CHECK(entry(1, &e) && strcmp(e.New, dp) == 0,
+          "DevicePath with xHCI98's folder out");
+    stage_fixture();
+    sz_text(2, "C:\\WINDOWS\\INF", dp);
+    ft_set(JRN_K_VALUE, DPATH, dp);
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id8"), "opened");
+    CHECK(inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)) &&
+          changed == 2, "DevicePath with none of them: no entry");
+    ctx.Windir = NULL;
+    stage_fixture();
+    sz_text(2, "C:\\XHCI98", dp);
+    ft_set(JRN_K_VALUE, DPATH, dp);
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id9"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+          "DevicePath without the Windows folder: stopped");
+
+    /* Steps 4 to 6 (record 0056, section 8): the mark service's start, a
+     * filter list without xHCI98's filter, a host interface moved. */
+    stage_fixture();
+    ft_set(JRN_K_VALUE, MARKS, "4:02000000");
+    msz_text("xhcicm", dp);
+    ft_set(JRN_K_OTHER, PROP_L, dp);
+    ft_set(JRN_K_DEVICE, HIF, "xhcicm");
+    n = inst_upg_mark_steps(1, s, 8);
+    s[n].Rule = UPG_R_FILTERS;
+    s[n].Kind = JRN_K_OTHER;
+    s[n].Target = PROP_L;
+    s[n++].New = NULL;
+    s[n].Rule = UPG_R_HOSTIF;
+    s[n].Kind = JRN_K_DEVICE;
+    s[n].Target = HIF;
+    s[n++].New = NULL;
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id10"), "opened");
+    CHECK(inst_upg_stage1(&jr, s, n, NULL, &changed, why, sizeof(why)) &&
+          changed == 3, "the mark service, a mark, a host interface");
+    CHECK(entry(1, &e) && strcmp(e.Target, MARKS) == 0 &&
+          strcmp(e.Former, "4:02000000") == 0 &&
+          strcmp(e.New, "4:04000000") == 0, "E1: the mark service's start");
+    CHECK(entry(2, &e) && e.Kind == JRN_K_OTHER && strcmp(e.Former, dp) == 0 &&
+          strcmp(e.New, "-") == 0, "E2: the mark taken out, its list kept");
+    CHECK(entry(3, &e) && strcmp(e.Former, "xhcicm") == 0 &&
+          strcmp(e.New, "rdcucm") == 0, "E3: the host interface to rdcucm");
+    memset(&jr, 0, sizeof(jr));
+    fsExists = 0;
+    memset(fs, 0, sizeof(fs));
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id11") &&
+          inst_upg_stage1(&jr, s, n, NULL, &changed, why, sizeof(why)) &&
+          changed == 0, "again: every step done already");
+    /* A name another program added to the list after the sweep read it
+     * is kept: the list is taken as read at the step. */
+    stage_fixture();
+    msz_text("xhcicm|lower2", dp);
+    ft_set(JRN_K_OTHER, PROP_L, dp);
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id14"), "opened");
+    CHECK(inst_upg_stage1(&jr, s + 1, 1, NULL, &changed, why, sizeof(why)) &&
+          changed == 1, "the list as read at the step");
+    msz_text("lower2", why);
+    CHECK(entry(1, &e) && strcmp(e.Former, dp) == 0 &&
+          strcmp(e.New, why) == 0, "the other name kept, its former whole");
+    stage_fixture();
+    ft_set(JRN_K_OTHER, PROP_L, "1:7800");
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id15"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s + 1, 1, NULL, &changed, why, sizeof(why)) &&
+          strstr(why, "a filter list not read") != NULL && changed == 0,
+          "a list not a REG_MULTI_SZ: stopped, nothing changed");
+    stage_fixture();
+    ft_set(JRN_K_DEVICE, HIF, "xhci98");
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id12"), "opened");
+    CHECK(!inst_upg_stage1(&jr, s + n - 1, 1, NULL, &changed, why,
+                           sizeof(why)) &&
+          strstr(why, "host interface is on another driver") != NULL &&
+          strstr(why, HIF) != NULL,
+          "a host interface on another driver, xHCI98's USB one too: stopped");
+    stage_fixture();
+    ft_set(JRN_K_DEVICE, DEV_A, "xhcicm");
+    CHECK(inst_jrn_begin(&jr, &fio, &fops, "id13"), "opened");
+    s[0].Rule = UPG_R_DEVICE;
+    s[0].Kind = JRN_K_DEVICE;
+    s[0].Target = DEV_A;
+    s[0].New = NULL;
+    CHECK(!inst_upg_stage1(&jr, s, 1, NULL, &changed, why, sizeof(why)) &&
+          strstr(why, "a controller is on another driver") != NULL,
+          "a controller on xhcicm is not one the controllers' rule moves");
+}
+
+static void test_stop_texts(void)
+{
+    static const int rows[] = {
+        X98_D_UNREAD, X98_D_NEWER, X98_D_RESTART, X98_D_PART,
+        X98_D_SWITCH, X98_D_MATERIAL, X98_D_ROLLED
+    };
+    char t[1024];
+    X98_REL rel;
+    unsigned i;
+    const char *p;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        CHECK(inst_upg_stop_text(rows[i], 0xFFFFUL, t, sizeof(t)),
+              "a stop row has a text");
+        p = strstr(t, "Nothing was changed.");
+        CHECK(p != NULL && p[strlen("Nothing was changed.")] == '\0',
+              "each ends saying nothing was changed");
+        for (p = t; *p != '\0';) {
+            const char *e = strchr(p, '\n');
+            size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+
+            CHECK(n <= 79, "each line within 79 columns");
+            if (e == NULL) {
+                break;
+            }
+            p = e + 1;
+        }
+    }
+    CHECK(!inst_upg_stop_text(X98_D_UPGRADE, 0, t, sizeof(t)) && t[0] == '\0',
+          "the upgrade row stops nothing");
+    CHECK(!inst_upg_stop_text(X98_D_INSTALL, 0, t, sizeof(t)),
+          "the install row stops nothing");
+    CHECK(inst_upg_stop_text(X98_D_PART, X98_P_UAS | X98_P_MARK, t,
+                             sizeof(t)) &&
+          strstr(t, "its UAS disk driver, its mark service.") != NULL,
+          "the parts named in order");
+    CHECK(inst_upg_stop_text(X98_D_PART, 0, t, sizeof(t)) &&
+          strstr(t, "a part of it") != NULL, "no part bit: still a text");
+    CHECK(!inst_upg_stop_text(X98_D_NEWER, 0, t, 20), "does not fit");
+
+    memset(&rel, 0, sizeof(rel));
+    rel.Read = 2;
+    rel.Top[0] = 3;
+    rel.Top[1] = 6;
+    CHECK(inst_upg_plan_text(&rel, "service xhci98", t, sizeof(t)) &&
+          strncmp(t, "xHCI98 3.6.0.0 is installed (service xhci98).\n",
+                  46) == 0, "the release and the parts");
+    CHECK(strstr(t, "restarted") != NULL && strstr(t, "keyboards") != NULL,
+          "the restart and the keyboard's pause");
+    CHECK(strstr(t, "files are\nkept until the restart") != NULL &&
+          strstr(t, "and\nremoves xHCI98;") != NULL &&
+          strstr(t, "puts xHCI98 back and removes this\npackage.") != NULL,
+          "xHCI98's files kept until the restart, then removed; the rollback "
+          "removes this package (record 0056, section 7)");
+    rel.Read = 0;
+    CHECK(inst_upg_plan_text(&rel, "", t, sizeof(t)) &&
+          strstr(t, "(its version was not read)") != NULL,
+          "no version read");
+    CHECK(!inst_upg_plan_text(&rel, "", t, 40), "does not fit");
+}
+
+/* ---- the finish and the rollback (record 0056, section 7) ------------------ */
+
+static void test_finish(void)
+{
+    static const char inf1[] =
+        "; xhci98.inf\r\n[Version]\r\nSignature=\"$Windows NT$\"\r\n"
+        "Class=USB\r\nDriverVer = 10/01/2025, 3.6.0.0 ; the release\r\n"
+        "[Manufacturer]\r\n%M%=Models\r\n[Strings]\r\nDriverVer=1.0\r\n";
+    static const char inf2[] = "[Version]\r\nSignature=x\r\n[Other]\r\n"
+                               "DriverVer=10/01/2025,3.6.0.0\r\n";
+    static const char inf3[] = "[Version]\r\nDriverVer=10/01/2025\r\n";
+    static const char inf4[] = "[Version]\r\nDriverVer=10/01/2025,3.6.0.0\r\n"
+                               "DriverVer=10/01/2025,3.5.0.0\r\n";
+    static const char inf5[] = "[Version]\r\nDriverVer=10/01/2025,3.x.0.0\r\n";
+    static const char inf6[] = "[version]\nDRIVERVER=1/1/2020,2.3.1.0\n";
+    static const unsigned char ver[8] = { '3', '.', '6', '.', '0', '.', '0', 0 };
+    static const unsigned char one[4] = { 1, 0, 0, 0 };
+    static const unsigned char two[8] = { 'a', 'b', 0, 'c', 'd', 'e', 'f', 0 };
+    UPG_REMOVED r;
+    char c[600];
+    char v[64];
+
+    memset(&r, 0, sizeof(r));
+    CHECK_EQ(inst_upg_removed(&r), 1, "nothing left: ended");
+    r.Pending = 2;
+    CHECK_EQ(inst_upg_removed(&r), 2, "a file for the next start: 2");
+    r.DevLeft = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "a device entry left: left");
+    memset(&r, 0, sizeof(r));
+    r.SetLeft = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "a setting left: left");
+    memset(&r, 0, sizeof(r));
+    r.OtherLeft = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "an other drivers' set left: left");
+    memset(&r, 0, sizeof(r));
+    r.PlanUnread = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "the plan not read whole: left");
+    memset(&r, 0, sizeof(r));
+    r.PlanFull = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "the plan too long: left");
+    memset(&r, 0, sizeof(r));
+    r.Failed = 1;
+    r.Pending = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "an item failed beside a pending one: left");
+    memset(&r, 0, sizeof(r));
+    r.Unread = 1;
+    CHECK_EQ(inst_upg_removed(&r), 0, "an item kept unread: left");
+
+    CHECK_EQ(inst_upg_remove_rank("USB\\XHCI98_COMPOSITE\\5&1&0&1"), 0,
+             "a composite device first");
+    CHECK_EQ(inst_upg_remove_rank("XHCICM\\TBNET\\1"), 0, "the adapter first");
+    CHECK_EQ(inst_upg_remove_rank("USB\\VID_0951&PID_1666\\0001"), 0,
+             "a device by its service first");
+    CHECK_EQ(inst_upg_remove_rank("USB\\XHCI98_HUB30\\5&2&0&1"), 1, "a hub");
+    CHECK_EQ(inst_upg_remove_rank("xhci98\\hub\\1"), 1, "a 2.x hub, any case");
+    CHECK_EQ(inst_upg_remove_rank("USB\\XHCI98_ROOT_HUB30\\4&1"), 2,
+             "a root hub after the hubs");
+    CHECK_EQ(inst_upg_remove_rank("XHCI98\\ROOT_HUB\\0"), 2, "a 2.x root hub");
+    CHECK_EQ(inst_upg_remove_rank("PCI\\XHCI98_TUNNEL\\3&1"), 3,
+             "the tunnel bridge last");
+
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPR\\0000", "xhcihlpr"),
+             1, "the helper's legacy node, any case");
+    CHECK_EQ(inst_upg_legacy_node("root\\legacy_xhcipfw\\0001", "XHCIPFW"),
+             1, "the filter's legacy node, any case");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPR\\0000", "xhcipfw"),
+             0, "another service's node");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPRX\\0000", "xhcihlpr"),
+             0, "a longer service name is another service's");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPRX0000", "xhcihlpr"),
+             0, "the service's name not followed by its backslash");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACZ_XHCIHLPR\\0000", "xhcihlpr"),
+             0, "another prefix of the same length");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCI\\0000", "xhcihlpr"), 0,
+             "a shorter name is not the service's");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPR\\", "xhcihlpr"), 0,
+             "no instance part");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPR", "xhcihlpr"), 0,
+             "no instance at all");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_XHCIHLPR\\0000\\1",
+                                  "xhcihlpr"), 0, "two instance parts");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\XHCIHLPR\\0000", "xhcihlpr"), 0,
+             "a root device that is not a legacy node");
+    CHECK_EQ(inst_upg_legacy_node("USB\\XHCI98_ROOT_HUB\\4&1&0&0", "xhci98"),
+             0, "a device entry of the bus");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_\\0000", ""), 0,
+             "no service name");
+    CHECK_EQ(inst_upg_legacy_node("ROOT\\LEGACY_A\\B\\0", "a\\b"), 0,
+             "a service name holding a backslash");
+    CHECK_EQ(inst_upg_legacy_node(NULL, "xhcihlpr"), 0, "no id");
+
+    c[0] = '\0';
+    CHECK(inst_upg_copy_add(c, sizeof(c), "Zed", 4, one, 4) &&
+          inst_upg_copy_add(c, sizeof(c), "DriverVersion", 1, ver, 8) &&
+          inst_upg_copy_add(c, sizeof(c), "InfPath", 1, ver, 0) &&
+          inst_upg_copy_add(c, sizeof(c), "Desc", 1, two, 8), "a copy");
+    CHECK(inst_upg_copy_text(c, "Desc", v, 3) == 1 && strcmp(v, "ab") == 0,
+          "a text up to its first NUL, what follows not read");
+    CHECK(inst_upg_copy_text(c, "driverversion", v, sizeof(v)) == 1 &&
+          strcmp(v, "3.6.0.0") == 0, "the DriverVersion recorded, any case");
+    CHECK_EQ(inst_upg_copy_text(c, "InfPath", v, sizeof(v)), 1,
+             "an empty text found");
+    CHECK(v[0] == '\0', "and empty");
+    CHECK_EQ(inst_upg_copy_text(c, "DriverDate", v, sizeof(v)), 0,
+             "a value not in the copy: absent");
+    CHECK_EQ(inst_upg_copy_text(c, "Zed", v, sizeof(v)), -1,
+             "a DWORD is not a text");
+    CHECK_EQ(inst_upg_copy_text(c, "DriverVersion", v, 4), -1,
+             "a text that does not fit");
+    CHECK_EQ(inst_upg_copy_text("3:Zed=4", "Zed", v, sizeof(v)), -1,
+             "a copy that does not parse");
+
+    CHECK_EQ(inst_upg_version_same("3.6.0.0", "3.6.0.0"), 1, "the same");
+    CHECK_EQ(inst_upg_version_same("3.06.00.0", " 3.6.0.0"), 1,
+             "leading zeros and spaces");
+    CHECK_EQ(inst_upg_version_same("3.6", "3.6.0.0"), 1, "parts missing are 0");
+    CHECK_EQ(inst_upg_version_same("3.6.0.0", "3.5.0.0"), 0, "another");
+    CHECK_EQ(inst_upg_version_same("3.6.0.1", "3.6.0.0"), 0, "the last part");
+    CHECK_EQ(inst_upg_version_same("3.65536.0.0", "3.6.0.0"), -1,
+             "a part above 65535");
+    CHECK_EQ(inst_upg_version_same("3.6.0.0.1", "3.6.0.0"), -1, "five parts");
+    CHECK_EQ(inst_upg_version_same("", "3.6.0.0"), -1, "empty");
+    CHECK_EQ(inst_upg_version_same("3..0.0", "3.0.0.0"), -1, "a part empty");
+    CHECK_EQ(inst_upg_version_same("3.6.0.0.", "3.6.0.0"), -1,
+             "a separator after the fourth part");
+    CHECK_EQ(inst_upg_version_same("3.6.", "3.6.0.0"), -1,
+             "a separator with no part after it");
+
+    CHECK(inst_upg_inf_version(inf1, v, sizeof(v)) == 1 &&
+          strcmp(v, "3.6.0.0") == 0, "DriverVer read, its comment off");
+    CHECK_EQ(inst_upg_inf_version(inf2, v, sizeof(v)), 0,
+             "a DriverVer in another section: none");
+    CHECK_EQ(inst_upg_inf_version("[Strings]\r\nA=b\r\n", v, sizeof(v)), 0,
+             "no [Version]: none");
+    CHECK_EQ(inst_upg_inf_version(inf3, v, sizeof(v)), -1, "no version: not read");
+    CHECK_EQ(inst_upg_inf_version(inf4, v, sizeof(v)), -1, "two: not read");
+    CHECK_EQ(inst_upg_inf_version(inf5, v, sizeof(v)), -1,
+             "a version that does not parse");
+    CHECK(inst_upg_inf_version(inf6, v, sizeof(v)) == 1 &&
+          strcmp(v, "2.3.1.0") == 0, "any case, LF lines");
+    CHECK_EQ(inst_upg_inf_version("[Version]\r\nDriverVer=1/1/2020,3.6.0.0.\r\n",
+                                  v, sizeof(v)), -1,
+             "a version ending in a separator does not parse");
+}
+
+/* ---- the engine's source, read as it stands --------------------------------- */
+
+/* A file's bytes with every space, tab, CR and LF taken out, NUL-ended, so
+ * that the patterns below do not depend on how a line is broken; NULL when
+ * it cannot be read. */
+static char *slurp_squeezed(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    int c;
+    size_t n = 0;
+    size_t cap = 1u << 16;
+
+    if (f == NULL) {
+        return NULL;
+    }
+    b = (char *)malloc(cap);
+    while (b != NULL && (c = fgetc(f)) != EOF) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            continue;
+        }
+        if (n + 1 >= cap) {
+            char *nb = (char *)realloc(b, cap * 2);
+
+            if (nb == NULL) {
+                free(b);
+                b = NULL;
+                break;
+            }
+            b = nb;
+            cap *= 2;
+        }
+        b[n++] = (char)c;
+    }
+    if (b != NULL) {
+        b[n] = '\0';
+    }
+    fclose(f);
+    return b;
+}
+
+/* upg_drv_key answers 1 and the path, 0 none (the path not filled), -1 not
+ * read: a use that takes 0 for a path reads a key never written (the
+ * controllers' walk read InfPath from it). Each use is followed by "!= 1"
+ * or "== 1", or is the one assignment whose next test is "r > 0". */
+static void test_engine_drv_key(const char *eng)
+{
+    const char *def = strstr(eng, "staticintupg_drv_key(constchar*id");
+    const char *p;
+    int uses = 0;
+    int bad = 0;
+
+    CHECK(strstr(eng, "/*Thedevice'sdriverkey:1anditspath,0none,-1notread.*/"
+                      "staticintupg_drv_key(") != NULL,
+          "upg_drv_key's answers as this suite reads them");
+    CHECK(def != NULL, "upg_drv_key found in the engine");
+    if (def == NULL) {
+        return;
+    }
+    for (p = strstr(def + strlen("staticintupg_drv_key("), "upg_drv_key(");
+         p != NULL;
+         p = strstr(p + 1, "upg_drv_key(")) {
+        const char *q = p + strlen("upg_drv_key(");
+        int depth = 1;
+
+        while (*q != '\0' && depth > 0) {
+            depth += *q == '(' ? 1 : *q == ')' ? -1 : 0;
+            q++;
+        }
+        uses++;
+        if (strncmp(q, "!=1", 3) == 0 || strncmp(q, "==1", 3) == 0) {
+            continue;
+        }
+        if (p - eng >= 2 && strncmp(p - 2, "r=", 2) == 0 &&
+            strncmp(q, ";if(r>0){", 9) == 0) {
+            continue;
+        }
+        bad++;
+    }
+    CHECK(uses >= 8, "every use of upg_drv_key read");
+    CHECK(bad == 0, "every use of upg_drv_key takes only 1 for a path");
+    p = strstr(eng, "staticintupg_ctl_walk(DWORDdn,intdepth)");
+    CHECK(p != NULL &&
+          strstr(p, "upg_drv_key(id,key,sizeof(key))!=1||"
+                    "reg_text3(HKEY_LOCAL_MACHINE,key,\"InfPath\"") != NULL,
+          "the controllers' walk stops at a driver key missing or not read");
+}
+
+/* The box's line in an upgrade, which refuses /noxhci and /cmonly. */
+static void test_engine_box_line(const char *eng)
+{
+    const char *p = strstr(eng, "staticintstk_read(void)");
+    const char *u;
+    const char *n;
+
+    CHECK(p != NULL, "stk_read found in the engine");
+    if (p == NULL) {
+        return;
+    }
+    u = strstr(p, "out(upgOn?\"TheUSBdriversareinthisrun:theupgradefrom\""
+                  "\"xHCI98putsthemon\\nitscontrollers.\\n\\n\""
+                  ":first?\"TheUSBdriversareinthisrun(/noxhcileavesthem\"");
+    n = strstr(eng, "(/noxhcileavesthem");
+    CHECK(u != NULL, "an upgrade has a line of its own for the box");
+    CHECK(n != NULL && u != NULL && n > u &&
+          strstr(n + 1, "(/noxhcileavesthem") == NULL,
+          "the line naming /noxhci is never an upgrade's");
+}
+
+/* A function's body in the squeezed source, from its signature's first
+ * brace to the brace that closes it, as a copy; NULL when not found. */
+static char *body_of(const char *eng, const char *sig)
+{
+    const char *p = strstr(eng, sig);
+    const char *q;
+    char *b;
+    int depth = 0;
+
+    if (p == NULL || (p = strchr(p, '{')) == NULL) {
+        return NULL;
+    }
+    for (q = p; *q != '\0'; q++) {
+        depth += *q == '{' ? 1 : *q == '}' ? -1 : 0;
+        if (depth == 0) {
+            break;
+        }
+    }
+    if (*q == '\0') {
+        return NULL;
+    }
+    b = (char *)malloc((size_t)(q - p) + 2);
+    if (b != NULL) {
+        memcpy(b, p, (size_t)(q - p) + 1);
+        b[q - p + 1] = '\0';
+    }
+    return b;
+}
+
+/* 1 when a comes before b in text, both found. */
+static int before(const char *text, const char *a, const char *b)
+{
+    const char *x = text != NULL ? strstr(text, a) : NULL;
+    const char *y = x != NULL ? strstr(x, b) : NULL;
+
+    return x != NULL && y != NULL;
+}
+
+/* Stage 2's removals as the engine wires them (record 0056, section 7.2;
+ * Q1346, Q1347): the legacy device nodes of xHCI98's services kept apart
+ * from step 1's list and removed after step 4, none counted as left; the
+ * removals' counts kept in the journal's store and read back where no
+ * removal ran; the removals' lines in the finishing program's log, once. */
+static void test_engine_removals(const char *eng)
+{
+    char *x = body_of(eng, "staticintupg_x98_entry(constchar*id,char*svc,"
+                           "size_tcap)");
+    char *a = body_of(eng, "staticvoidupg_entry_add(constchar*id)");
+    char *s = body_of(eng, "staticintupg_remove_steps(void)");
+    char *l = body_of(eng, "staticvoidupg_legacy_remove(void)");
+    char *o = body_of(eng, "staticintupg_op_remove(void*ctx)");
+    char *f = body_of(eng, "staticvoidupg_op_left(void*ctx,char*buf,"
+                           "size_tcap)");
+    char *g = body_of(eng, "staticvoidupg_log(constchar*line)");
+    char *r = body_of(eng, "staticintupg_entries_read(void)");
+
+    CHECK(x != NULL && strstr(x, "if(envNow.Nt&&inst_upg_legacy_node(id,b))"
+                                 "{inst_copy(svc,b,cap);return2;}") != NULL,
+          "a legacy node of xHCI98's service answered apart, on NT alone");
+    CHECK(x != NULL && before(x, "inst_x98_is_service(b)",
+                              "inst_upg_legacy_node(id,b)"),
+          "only a node whose binding is xHCI98's service");
+    CHECK(a != NULL && before(a, "if(x==2){", "upgLegacy[upgLegacies++]") &&
+          before(a, "upgLegacy[upgLegacies++],id,INST_ID_CHARS);return;}",
+                 "upgEntry[upgEntries++]"),
+          "a legacy node goes to its own list, not step 1's");
+    CHECK(a != NULL && before(a, "if(x==2){if(upgLegacies>=UPG_X98_LEGACY){",
+                              "return;}inst_copy(upgLegacySvc") &&
+          !before(a, "if(x==2){", "upgEntriesFull=1;return;}inst_copy("
+                                  "upgLegacySvc"),
+          "a legacy node past its list said and left, never making step 1's "
+          "reading not whole");
+    CHECK(r != NULL && strstr(r, "upgEntries=0;upgEntriesFull=0;"
+                                 "upgLegacies=0;") != NULL,
+          "each reading starts both lists empty");
+    CHECK(s != NULL && before(s, "inst_left_run(&upgLeftIo,&upgPlan,0,&lr);",
+                              "upg_legacy_remove();") &&
+          before(s, "upg_legacy_remove();", "r=inst_upg_removed(&upgRm);"),
+          "the legacy nodes removed after step 4, before the answer");
+    CHECK(s != NULL && before(s, "upg_entry_remove(upgEntry[i]);",
+                              "if(!upg_entries_read()||upgEntries>0||"
+                              "upgRm.DevLeft>0){"),
+          "step 1 read again after its removals");
+    CHECK(l != NULL && strstr(l, "upgRm") == NULL &&
+          strstr(l, "upg_svc_gone(upgLegacySvc[i]);if(g!=1){") != NULL,
+          "a legacy node removed only once its service is gone, never "
+          "counted as left");
+    CHECK(o != NULL && before(o, "front.Log=upg_fin_line;",
+                              "r=upg_remove_steps();") &&
+          before(o, "r=upg_remove_steps();", "front.Log=saved;"),
+          "the removals' lines reach the finishing program's log");
+    CHECK(o != NULL && before(o, "r=upg_remove_steps();upgRmCounted=1;",
+                              "upg_ours_put(UPG_RM_LEFT,t)"),
+          "the removals' counts kept after every attempt");
+    CHECK(f != NULL && before(f, "if(upgRmCounted){upg_rm_text(buf,cap);"
+                                 "return;}",
+                              "if(upg_ours_get(UPG_RM_LEFT,t,sizeof(t))==1){"
+                              "inst_copy(buf,t,cap);return;}"),
+          "Left says the kept counts where no removal ran in this run");
+    CHECK(f != NULL && strstr(f, "upgRm.") == NULL,
+          "Left never reads counts no removal of this run made");
+    CHECK(g != NULL && strstr(g, "if(upgFinLog!=NULL&&front.Log!="
+                                 "upg_fin_line){upgFinLog(line);}") != NULL,
+          "a line said once in the finishing program's log");
+    free(x);
+    free(a);
+    free(s);
+    free(l);
+    free(o);
+    free(f);
+    free(g);
+    free(r);
+}
+
+/* Steps 4 to 6 as the engine wires them (record 0056, section 8): the
+ * parts replaced only with the connection manager, the order in stage 1,
+ * the check, the Thunderbolt question in an upgrade. */
+static void test_engine_tb(const char *eng)
+{
+    const char *st = strstr(eng, "staticintupg_stage1(void){");
+    const char *a = NULL;
+    const char *b = NULL;
+    const char *c = NULL;
+    const char *d = NULL;
+    const char *e = NULL;
+    const char *rep = NULL;
+    const char *rret = NULL;
+    const char *chk = strstr(eng, "staticintupg_op_check(void*ctx){");
+
+    CHECK(strstr(eng, "f.Replaces=(X98_P_REPLACED&(haveCm?~0UL:~X98_P_TB))|")
+              != NULL,
+          "the Thunderbolt parts replaced only where the package holds rdcucm");
+    CHECK(strstr(eng, "upgTb=(upgFound.Parts&X98_P_TB)!=0;") != NULL,
+          "the upgrade marked as replacing them where xHCI98 has them");
+    CHECK(st != NULL, "upg_stage1 found");
+    if (st != NULL) {
+        a = strstr(st, "n=inst_upg_mark_steps(envNow.Nt,steps,");
+        b = strstr(st, "!inst_upgw_service_stop(UPG_MARK_SVC,upg_log)");
+        c = strstr(st, "if(!upg_filter_sweep()){");
+        d = strstr(st, "steps[n].Rule=upgCtlCm[i]?UPG_R_HOSTIF:UPG_R_DEVICE;");
+        e = strstr(st, "n=inst_upg_tail_steps(envNow.Nt,steps,UPG_TAIL_MAX);");
+        rep = strstr(st, "if(!upg_settings_report()){");
+        rret = rep != NULL ? strstr(rep, "return0;}") : NULL;
+    }
+    CHECK(a != NULL && b != NULL && c != NULL && d != NULL && e != NULL &&
+          a < b && b < c && c < d && d < e,
+          "stage 1: the mark service's start, its stop, the filter lists, "
+          "the devices, then the starts of step 8");
+    /* The changed-settings list (record 0002, section 6.5): asked for in
+     * stage 1 before step 4's first change, its failure ending the upgrade
+     * there, and its answer the log's: the pure gate over the list's
+     * completeness and the log's health, the log open and every line
+     * written so far in. */
+    CHECK(a != NULL && rep != NULL && rret != NULL && rep < a && rret < a &&
+          strstr(eng, "returninst_upg_report_kept(shown,complete,"
+                      "log_report_ok());") != NULL &&
+          strstr(eng, "staticintlog_report_ok(void){if(logFile==NULL){"
+                      "return0;}fflush(logFile);returnferror(logFile)==0;}")
+              != NULL,
+          "the changed-settings list asked before step 4's first change, its "
+          "failure returning there, its answer the log's");
+    CHECK(chk != NULL &&
+          strstr(chk, "if(!upg_filter_sweep()||upgFilts!=0){") != NULL &&
+          strstr(chk, "upg_log(\"upgrade:checkpassed\");") >
+              strstr(chk, "if(!upg_filter_sweep()||upgFilts!=0){"),
+          "the check: no filter list names xHCI98's, before it passes");
+    CHECK(strstr(eng, "if(upgTb&&haveCm){/*") != NULL &&
+          strstr(eng, "*asked=0;*def=1;return1;}returnhaveCm?include:0;}")
+              != NULL,
+          "the Thunderbolt question not asked in such an upgrade");
+    CHECK(strstr(eng, "if(inst_eng_tb_forced()&&!include){") != NULL &&
+          strstr(eng, "intinst_eng_tb_forced(void){returnupgTb&&haveCm;}")
+              != NULL,
+          "the window's choice cannot take the support out of such an upgrade");
+    CHECK(st != NULL &&
+          strstr(st, "filt[k].Rule=UPG_R_FILTERS;") != NULL &&
+          strstr(st, "filt[k].New=NULL;") != NULL,
+          "each filter list taken as it reads at its step");
+}
+
+static void test_wizard_tb(void)
+{
+    char *wiz = slurp_squeezed("../installer/rdcuwiz.c");
+
+    CHECK(wiz != NULL, "rdcuwiz.c read");
+    if (wiz == NULL) {
+        return;
+    }
+    CHECK(strstr(wiz, "if(inst_eng_tb_forced()){/*") != NULL &&
+          strstr(wiz, "tbChoice=1;}inst_eng_tb_choose(tbChoice);") != NULL,
+          "the wizard's box ticked in such an upgrade");
+    CHECK(strstr(wiz, "EnableWindow(GetDlgItem(dlg,IDC_C_TB),tbHave&&"
+                      "!inst_eng_tb_forced());") != NULL,
+          "and greyed");
+    free(wiz);
+}
+
+/* ---- the changed-settings list (record 0002, section 6.5; Q1481) ---------- */
+
+/* A key's copy as step 3 keeps it, its INFs' defaults, and the list's
+ * entries: a value at its default is skipped, one the INF does not write is
+ * listed, and the values worded as their data; then the same copy read
+ * against no INF (every setting listed) and the lines, with one entry's
+ * text still there after the copy the settings came from is gone, as the
+ * upgrade's cleanup leaves them. */
+/* The install section a driver key names, put in its copy as Windows
+ * keeps it (InfSection, and InfSectionExt where ext is not NULL). */
+static int set_section(char *copy, size_t cap, const char *section,
+                       const char *ext)
+{
+    if (inst_upg_copy_add(copy, cap, "InfSection", 1,
+                          (const unsigned char *)section,
+                          strlen(section) + 1) != 1) {
+        return 0;
+    }
+    return ext == NULL ||
+           inst_upg_copy_add(copy, cap, "InfSectionExt", 1,
+                             (const unsigned char *)ext, strlen(ext) + 1) == 1;
+}
+
+/* An entry's value whole, read back from the copy it was scanned from; ""
+ * when it is not there. */
+static const char *set_val(const char *copy, const UPG_SET *e)
+{
+    static char v[UPG_SET_TEXT];
+
+    if (!inst_upg_settings_value(copy, e, v, sizeof(v))) {
+        v[0] = '\0';
+    }
+    return v;
+}
+
+/* An entry's lines joined as the log holds them, one a line. 1 when every
+ * line was made. */
+static int set_lines(const char *copy, const UPG_SET *e, char *out,
+                     size_t cap)
+{
+    static char line[UPG_SET_SCOPE + UPG_SET_NAME + INST_UPG_SET_CHUNK + 300];
+    unsigned part;
+    int r;
+
+    out[0] = '\0';
+    for (part = 0; (r = inst_upg_settings_line(e, set_val(copy, e), part,
+                                               line, sizeof(line))) == 1;
+         part++) {
+        if (strlen(out) + strlen(line) + 2 > cap) {
+            return 0;
+        }
+        strcat(out, line);
+        strcat(out, "\n");
+    }
+    return r == 0;
+}
+
+/* The value characters of an entry's lines, joined: the text after
+ * "name = " on the first and after "  (continued) " on the others, less
+ * the project name after the last. */
+static const char *set_joined(const char *lines)
+{
+    static char v[UPG_SET_TEXT];
+    const char *p = lines;
+    const char *e;
+    const char *rd;
+    size_t n;
+
+    v[0] = '\0';
+    while (*p != '\0') {
+        e = strchr(p, '\n');
+        if (e == NULL) {
+            break;
+        }
+        if (strncmp(p, "  (continued) ", 14) == 0) {
+            p += 14;
+        } else {
+            p = strstr(p, " = ");
+            if (p == NULL || p > e) {
+                v[0] = '\0';
+                return v;
+            }
+            p += 3;
+        }
+        rd = strstr(p, " (RDC name: ");
+        n = (size_t)((rd != NULL && rd < e ? rd : e) - p);
+        strncat(v, p, n);
+        p = e + 1;
+    }
+    return v;
+}
+
+/* Settings whose value or name is long, beside values that are not
+ * settings and are long too: the scan skips what is not a setting whatever
+ * its length, and a setting's value is listed whole, over continuation
+ * lines, so the log keeps every byte (design record 0002, section 6.5). */
+static void test_upgset_whole(void)
+{
+    static unsigned char bin[3000];
+    static unsigned char text[1001];
+    static char copy[JRN_DATA_CHARS];
+    static char lines[UPG_SET_TEXT * 2];
+    static char want[UPG_SET_TEXT];
+    static char name[256];
+    static char scope[300];
+    static const unsigned char v9[] = { 9, 0, 0, 0 };
+    static const unsigned char spaced[] = { 'a', 'b', ' ', 0 };
+    static const unsigned char tail[] = { 'a', 'b', 0, 'c', 0 };
+    static const unsigned char bare[] = { 'a', 'b' };
+    static const unsigned char nine[] = { '9', 0 };
+    static const unsigned char typed[] = { '3', ':', 'f', 'f', 0 };
+    static const unsigned char ff[] = { 0xff };
+    static const unsigned char expand[] = { 'a', 'b', 0 };
+    static const unsigned char quoted[] = "a\" = \"b";
+    static const unsigned char bText[] = "b";
+    static char alike[512];
+    UPG_SET set[8];
+    UPG_SETSCAN scan;
+    unsigned n = 0;
+    unsigned i;
+    size_t k;
+    int bounded = 1;
+    const char *p;
+
+    for (i = 0; i < sizeof(bin); i++) {
+        bin[i] = (unsigned char)(i * 13 + 5);
+    }
+    for (i = 0; i < 1000; i++) {
+        text[i] = (unsigned char)('A' + i % 26);
+    }
+    text[1000] = 0;
+    memset(name, 'n', 255);
+    name[255] = '\0';
+
+    /* A long name and a long value that are no settings, beside one. */
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), name, 4, v9,
+                            sizeof(v9)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "Other", 3, bin,
+                            sizeof(bin)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciInterruptMode", 4, v9,
+                            sizeof(v9)) == 1,
+          "the fixture of long values that are no settings");
+    scan.Scope = "machine-wide";
+    scan.Copy = copy;
+    scan.InfTexts = NULL;
+    scan.InfCount = 0;
+    scan.Notice = 0;
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1 &&
+          strcmp(set[0].Name, "XhciInterruptMode") == 0 &&
+          strcmp(set_val(copy, &set[0]), "9") == 0,
+          "a 255-character name and a 3000-byte value that are no settings "
+          "are passed over, and the setting beside them listed");
+
+    /* A setting's long binary value, listed whole over lines. */
+    memcpy(name, "Xhci", 4);
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), name, 3, bin,
+                            sizeof(bin)) == 1,
+          "the fixture of a long binary setting with a long name");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1 &&
+          strcmp(set[0].Name, name) == 0,
+          "a setting's 255-character name kept whole");
+    strcpy(want, "3:");
+    for (i = 0; i < sizeof(bin); i++) {
+        sprintf(want + 2 + 2 * i, "%02x", (unsigned)bin[i]);
+    }
+    CHECK(strcmp(set_val(copy, &set[0]), want) == 0,
+          "a 3000-byte value whole: its type and every byte");
+    CHECK(set_lines(copy, &set[0], lines, sizeof(lines)) == 1,
+          "a long value's lines are made");
+    for (p = lines; *p != '\0'; p += k + 1) {
+        k = strcspn(p, "\n");
+        if (k > UPG_SET_SCOPE + UPG_SET_NAME + INST_UPG_SET_CHUNK + 40) {
+            bounded = 0;
+        }
+    }
+    CHECK(bounded, "each line is bounded");
+    CHECK(strcmp(set_joined(lines), want) == 0,
+          "the lines' value characters joined are the value whole");
+    memset(copy, 0, sizeof(copy));
+    CHECK(strcmp(set_joined(lines), want) == 0,
+          "after the cleanup the log's lines still give every byte");
+
+    /* Strings: a long one as its text, and four that the text alone would
+     * not give back, as their bytes. */
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciLongText", 1, text,
+                            sizeof(text)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciSpaced", 1, spaced,
+                            sizeof(spaced)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciTail", 1, tail,
+                            sizeof(tail)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciBare", 1, bare,
+                            sizeof(bare)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciBareExp", 2, bare,
+                            sizeof(bare)) == 1,
+          "the fixture of strings");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 5,
+          "five string settings");
+    want[0] = '"';
+    memcpy(want + 1, text, 1000);
+    want[1001] = '"';
+    want[1002] = '\0';
+    CHECK(n == 5 && strcmp(set_val(copy, &set[0]), want) == 0,
+          "a 1000-character string as its text whole, between quotes");
+    CHECK(n == 5 && set_lines(copy, &set[0], lines, sizeof(lines)) == 1 &&
+          strcmp(set_joined(lines), want) == 0,
+          "its lines give the text whole");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[1]), "1:61622000") == 0,
+          "a string with a space at its end as its bytes");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[2]), "1:6162006300") == 0,
+          "a string with data after its NUL as its bytes");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[3]), "1:6162") == 0,
+          "a string without its NUL as its bytes");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[4]), "2:6162") == 0,
+          "an expandable string without its NUL as its bytes");
+
+    /* Values whose text would read alike are written apart: a DWORD and a
+     * string of its digits, a string that reads as typed bytes and those
+     * bytes, an expandable string and a string of its text. */
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciNine", 4, v9,
+                            sizeof(v9)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciNineText", 1, nine,
+                            sizeof(nine)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciTyped", 1, typed,
+                            sizeof(typed)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciByte", 3, ff,
+                            sizeof(ff)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciExp", 2, expand,
+                            sizeof(expand)) == 1,
+          "the fixture of values that would read alike");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 5,
+          "five such settings");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[0]), "9") == 0,
+          "a DWORD as its digits alone");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[1]), "\"9\"") == 0,
+          "a string of digits between quotes, apart from the DWORD");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[2]), "\"3:ff\"") == 0,
+          "a string that reads as typed bytes between quotes");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[3]), "3:ff") == 0,
+          "those bytes as their type and bytes, apart from the string");
+    CHECK(n == 5 && strcmp(set_val(copy, &set[4]), "2:616200") == 0,
+          "an expandable string as its type and bytes, apart from a string");
+
+    /* A name or a string that would read as part of the line around it: a
+     * string with a quote in it as its bytes, a name of other characters
+     * as '#' and its bytes, so the two lines differ. */
+    alike[0] = '\0';
+    scan.Copy = alike;
+    CHECK(inst_upg_copy_add(alike, sizeof(alike), "XhciFoo", 1, quoted,
+                            sizeof(quoted)) == 1 &&
+          inst_upg_copy_add(alike, sizeof(alike), "XhciFoo = \"a\"", 1, bText,
+                            sizeof(bText)) == 1,
+          "the fixture of a name and a string that read as the line");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 2,
+          "both listed");
+    CHECK(n == 2 && set_lines(alike, &set[0], lines, sizeof(lines)) == 1 &&
+          strcmp(lines, "machine-wide: XhciFoo = 1:6122203d20226200\n") == 0,
+          "a string with a quote in it as its bytes");
+    CHECK(n == 2 && set_lines(alike, &set[1], lines, sizeof(lines)) == 1 &&
+          strcmp(lines, "machine-wide: #58686369466f6f203d20226122 = "
+                        "\"b\"\n") == 0,
+          "a name of other characters as '#' and its bytes");
+    scan.Copy = copy;
+
+    /* A scope too long for an entry, and a copy that no longer holds the
+     * entry, are refused, not cut. */
+    memset(scope, 's', 299);
+    scope[299] = '\0';
+    scan.Scope = scope;
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 0,
+          "a scope that does not fit answers 0");
+    scan.Scope = "machine-wide";
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 5,
+          "the scan once more");
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciOther", 4, v9,
+                            sizeof(v9)) == 1,
+          "a copy of another value");
+    CHECK(inst_upg_settings_value(copy, &set[0], want, sizeof(want)) == 0,
+          "an entry the copy no longer holds is not read back");
+
+    /* At its default only where the INF writes the same type and the same
+     * data whole: a string with more after its first NUL, a string where
+     * the INF writes a DWORD, and a DWORD where it writes a string are
+     * listed; the same string and the same DWORD are not. */
+    {
+        static const char inf[] =
+            "[Xhci.Dev.NTx86]\r\n"
+            "AddReg=Xhci.AddReg\r\n"
+            "[Xhci.AddReg]\r\n"
+            "HKR,,XhciInterruptMode,0x00010003,0\r\n"
+            "HKR,,XhciCmTunnelBridge,0x00000002,\"auto\"\r\n"
+            "HKR,,XhciCmName,,\"auto\"\r\n";
+        static const unsigned char hidden[] = { 'a', 'u', 't', 'o', 0,
+                                                'h', 'i', 'd', 0, 0 };
+        static const unsigned char same[] = { 'a', 'u', 't', 'o', 0 };
+        static const unsigned char zeroText[] = { '0', 0 };
+        static const unsigned char zero[] = { 0, 0, 0, 0 };
+        const char *infs[1];
+
+        infs[0] = inf;
+        copy[0] = '\0';
+        CHECK(set_section(copy, sizeof(copy), "Xhci.Dev", ".NTx86") &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciCmTunnelBridge", 1,
+                                hidden, sizeof(hidden)) == 1 &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciInterruptMode", 1,
+                                zeroText, sizeof(zeroText)) == 1 &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciCmName", 4, zero,
+                                sizeof(zero)) == 1,
+              "the fixture of values at another type or with more data");
+        scan.InfTexts = infs;
+        scan.InfCount = 1;
+        CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 3,
+              "a string with data after its NUL, a string over a DWORD "
+              "default and a DWORD over a string default are each listed");
+        copy[0] = '\0';
+        CHECK(set_section(copy, sizeof(copy), "Xhci.Dev", ".NTx86") &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciCmTunnelBridge", 1,
+                                same, sizeof(same)) == 1 &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciInterruptMode", 4,
+                                zero, sizeof(zero)) == 1 &&
+              inst_upg_copy_add(copy, sizeof(copy), "XhciCmName", 1, same,
+                                sizeof(same)) == 1,
+              "the fixture of values at their defaults");
+        CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 0,
+              "the same type and the same data whole are at their default");
+    }
+}
+
+/* A default is the INF's only where the key's install section names the
+ * AddReg section that writes it, by an HKR line with no subkey; one line,
+ * or lines that agree. Anything else is listed. */
+static void test_upgset_sections(void)
+{
+    static const char inf[] =
+        "[Cm.Dev.NTx86]\r\n"
+        "AddReg=Cm.Values, Cm.ValuesNt5 ; the Windows 2000 and XP values\r\n"
+        "[Cm.Dev6.NTx86]\r\n"
+        "AddReg=Cm.Values\r\n"
+        "[Cm.Dev.Other]\r\n"
+        "AddReg=Cm.Values,Cm.Other\r\n"
+        "[Cm.Values]\r\n"
+        "HKR,,XhciCmMode,0x00010003,1 ; the default\r\n"
+        "HKR,Parameters,XhciCmSub,0x00010003,1\r\n"
+        "HKR,,XhciCmTwice,0x00010003,1\r\n"
+        "[Cm.ValuesNt5]\r\n"
+        "HKR,,XhciCmBridgeReq,0x00010003,1\r\n"
+        "[Cm.Other]\r\n"
+        "HKR,,XhciCmTwice,0x00010003,2\r\n"
+        "[Cm.Dev.Long]\r\n"
+        "AddReg=Cm.Values,\\\r\n"
+        "  Cm.Other\r\n"
+        "[Cm.Dev.Quoted]\r\n"
+        "AddReg=Cm.Quoted\r\n"
+        "[Cm.Quoted]\r\n"
+        "HKR,,XhciCmText,,\"an \"\"example\"\"\"\r\n";
+    static const unsigned char doubled[] = "an \"\"example\"\"";
+    static const unsigned char v1[] = { 1, 0, 0, 0 };
+    static char copy[2048];
+    const char *infs[1];
+    UPG_SET set[8];
+    UPG_SETSCAN scan;
+    unsigned n = 0;
+
+    infs[0] = inf;
+    scan.Scope = "the device";
+    scan.Copy = copy;
+    scan.InfTexts = infs;
+    scan.InfCount = 1;
+    scan.Notice = 0;
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev", ".NTx86") &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmMode", 4, v1,
+                            sizeof(v1)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmBridgeReq", 4, v1,
+                            sizeof(v1)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmSub", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of the 2000 and XP section");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1 &&
+          strcmp(set[0].Name, "XhciCmSub") == 0,
+          "the install section's AddReg sections give the defaults, a comment "
+          "and spaces apart; a subkey's value is no default of the key");
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev6", ".NTx86") &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmMode", 4, v1,
+                            sizeof(v1)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmBridgeReq", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of the Vista and 7 section");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1 &&
+          strcmp(set[0].Name, "XhciCmBridgeReq") == 0,
+          "a value of a section the install section does not name is listed");
+
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciCmMode", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of a key that names no install section");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1,
+          "with no install section no default is known: listed");
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev.Other", NULL) &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmTwice", 4, v1,
+                            sizeof(v1)) == 1 &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmMode", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of sections that disagree");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1 &&
+          strcmp(set[0].Name, "XhciCmTwice") == 0,
+          "AddReg sections that write a value differently give no default");
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev.Missing", NULL) &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmMode", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of an install section the INF does not hold");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1,
+          "an install section the INF does not hold gives no default");
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev.Long", NULL) &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmTwice", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture of an AddReg line that goes on in the next line");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1,
+          "an install section with a continued line gives no default");
+
+    copy[0] = '\0';
+    CHECK(set_section(copy, sizeof(copy), "Cm.Dev.Quoted", NULL) &&
+          inst_upg_copy_add(copy, sizeof(copy), "XhciCmText", 1, doubled,
+                            sizeof(doubled)) == 1,
+          "the fixture of a string with the INF's doubled quotes");
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 1,
+          "a default with quotes in it is not compared: listed");
+}
+
+static void test_upgset_scan(void)
+{
+    static const char inf[] =
+        "[Xhci.Dev]\r\n"
+        "AddReg=Xhci.AddReg\r\n"
+        "[Xhci.AddReg]\r\n"
+        "HKR,,XhciInterruptMode,0x00010003,0\r\n"
+        "HKR,,XhciLogVerbosity,0x00010003,2\r\n"
+        "HKR,,XhciCmTunnelBridge,0x00000002,\"auto\"\r\n"
+        "HKR,,XhciIntelPortSwitchReady,0x00010003,0\r\n";
+    static const char desc[] = "xHCI98 USB 3.x eXtensible Host Controller";
+    static const unsigned char v4[] = { 4, 0, 0, 0 };
+    static const unsigned char v2[] = { 2, 0, 0, 0 };
+    static const unsigned char v1[] = { 1, 0, 0, 0 };
+    static const unsigned char v7[] = { 7, 0, 0, 0 };
+    static const unsigned char autoText[] = { 'a', 'u', 't', 'o', 0 };
+    static const unsigned char multi[] = { 'A', 0, 'B', 0, 0, 0 };
+    static const unsigned char classes[] = { 'C', 0, 0, 0 };
+    static const char dev[] = "the device xHCI98 USB 3.x eXtensible Host "
+                               "Controller (PCI\\VEN_8086&DEV_1E31)";
+    static char big[4096];
+    char copy[2048];
+    char line[640];
+    char report[2048];
+    const char *infTexts[1];
+    const char *scope;
+    UPG_SET set[8];
+    UPG_SETSCAN scan;
+    unsigned i;
+    unsigned n = 0;
+    int notice = 0;
+
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "DriverDesc", 1,
+                            (const unsigned char *)desc, sizeof(desc)) == 1 &&
+          set_section(copy, sizeof(copy), "Xhci.Dev", NULL),
+          "the fixture's DriverDesc and install section");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciInterruptMode", 4, v4,
+                            sizeof(v4)) == 1,
+          "the fixture's changed DWORD");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciLogVerbosity", 4, v2,
+                            sizeof(v2)) == 1,
+          "the fixture's DWORD at its default");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciCmTunnelBridge", 1,
+                            autoText, sizeof(autoText)) == 1,
+          "the fixture's string at its default");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciIntelPortSwitchReady", 4,
+                            v1, sizeof(v1)) == 1,
+          "the fixture's DWORD the Tree writes");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciTreeOnly", 4, v7,
+                            sizeof(v7)) == 1,
+          "the fixture's value no INF writes");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "XhciMulti", 7, multi,
+                            sizeof(multi)) == 1,
+          "the fixture's other data");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "SilentClasses", 7, classes,
+                            sizeof(classes)) == 1,
+          "the fixture's value that is not a setting");
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "TrayFasterNotice", 4, v1,
+                            sizeof(v1)) == 1,
+          "the fixture's Tree notice");
+
+    CHECK(inst_upg_setting_name("XhciInterruptMode", 0) == 1 &&
+          inst_upg_setting_name("xhciinterruptmode", 0) == 1 &&
+          inst_upg_setting_name("Xhci", 0) == 0 &&
+          inst_upg_setting_name("XhciX", 0) == 1 &&
+          inst_upg_setting_name("SilentClasses", 0) == 0 &&
+          inst_upg_setting_name("TrayFasterNotice", 0) == 0 &&
+          inst_upg_setting_name("TrayFasterNotice", 1) == 1,
+          "a setting's name");
+
+    infTexts[0] = inf;
+    scan.Scope = dev;
+    scan.Copy = copy;
+    scan.InfTexts = infTexts;
+    scan.InfCount = 1;
+    scan.Notice = 0;
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 4,
+          "three changed settings and one no INF writes");
+    CHECK(n == 4 && strcmp(set[0].Scope, dev) == 0 &&
+          strcmp(set[0].Name, "XhciInterruptMode") == 0 &&
+          strcmp(set_val(copy, &set[0]), "4") == 0,
+          "a DWORD differs from its INF's default: its value in decimal");
+    CHECK(n == 4 && strcmp(set[1].Name, "XhciIntelPortSwitchReady") == 0 &&
+          strcmp(set_val(copy, &set[1]), "1") == 0,
+          "the Tree's DWORD differs from the INF's default");
+    CHECK(n == 4 && strcmp(set[2].Name, "XhciTreeOnly") == 0 &&
+          strcmp(set_val(copy, &set[2]), "7") == 0,
+          "a value no INF writes is listed");
+    CHECK(n == 4 && strcmp(set[3].Name, "XhciMulti") == 0 &&
+          strcmp(set_val(copy, &set[3]), "7:410042000000") == 0,
+          "other data as its type and bytes");
+    CHECK(n == 4 && strstr(copy, "XhciLogVerbosity") != NULL &&
+          strstr(copy, "XhciCmTunnelBridge") != NULL,
+          "a value at its default is skipped, not missing from the copy");
+
+    CHECK(set_lines(copy, &set[0], report, sizeof(report)) == 1 &&
+          strcmp(report, "the device xHCI98 USB 3.x eXtensible Host Controller "
+                         "(PCI\\VEN_8086&DEV_1E31): XhciInterruptMode = 4 "
+                         "(RDC name: RdcUsbInterruptMode)\n") == 0,
+          "the entry's line");
+    CHECK(inst_upg_settings_line(&set[0], "4", 0, line, 20) == -1,
+          "a line that does not fit answers -1");
+    CHECK(inst_upg_settings_line(&set[0], "4", 1, line, sizeof(line)) == 0,
+          "a short value has one line");
+
+    /* No INF read: every setting the copy holds, its default not known. */
+    scan.InfTexts = NULL;
+    scan.InfCount = 0;
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 6,
+          "with no INF, every setting of the copy");
+    scan.Notice = 1;
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1 && n == 7,
+          "and the Tree's notice when its key is the one read");
+    CHECK(n == 7 && strcmp(set[6].Name, "TrayFasterNotice") == 0 &&
+          strcmp(set_val(copy, &set[6]), "1") == 0,
+          "the notice at the end, its value in decimal");
+    scan.InfCount = 1;
+    scan.Notice = 0;
+    CHECK(inst_upg_settings_scan(&scan, set, 2, &n) == 0,
+          "a list too small for the entries answers 0");
+
+    /* The report as the log holds it, after the cleanup deleted the values:
+     * the changed value's text is still there (design record 0002, section
+     * 6.5: the record the user needs to set the value again). */
+    scan.InfTexts = infTexts;
+    big[0] = '\0';
+    CHECK(inst_upg_settings_scan(&scan, set, 8, &n) == 1, "the scan again");
+    for (i = 0; i < n; i++) {
+        CHECK(set_lines(copy, &set[i], report, sizeof(report)) == 1,
+              "an entry's lines are made");
+        strcat(big, report);
+    }
+    memset(copy, 0, sizeof(copy));
+    CHECK(strstr(big, "XhciInterruptMode = 4 (") != NULL &&
+          strstr(big, "RdcUsbInterruptMode") != NULL,
+          "after the cleanup, the log's text keeps the value and its name");
+
+    test_upgset_whole();
+    test_upgset_sections();
+
+    /* The report's gate (design record 0002, section 6.5): the list is kept
+     * in the log alone once the journal's copies of the values are dropped,
+     * so a list not made whole, or entries the log did not take, must stop
+     * the upgrade before step 4. */
+    CHECK(inst_upg_report_kept(0, 1, 0) == 1,
+          "nothing listed and every key read: go on however the log stands");
+    CHECK(inst_upg_report_kept(3, 1, 1) == 1,
+          "entries listed whole and the log took them: go on");
+    CHECK(inst_upg_report_kept(3, 1, 0) == 0,
+          "entries listed and the log did not take them: stop");
+    CHECK(inst_upg_report_kept(0, 0, 1) == 0,
+          "a key not read whole, nothing listed: stop");
+    CHECK(inst_upg_report_kept(3, 0, 1) == 0,
+          "entries listed but not every one whole: stop");
+
+    /* The scope of each key of step 3 (Q1481's wordings). */
+    CHECK(inst_upg_setting_scope("SYSTEM\\CurrentControlSet\\Services\\USB",
+                                 &scope, &notice) == 1 &&
+          strcmp(scope, "machine-wide") == 0 && notice == 0,
+          "the machine-wide key");
+    CHECK(inst_upg_setting_scope("Software\\xhci98", &scope,
+                                 &notice) == 1 &&
+          strcmp(scope, "the Tree's notice") == 0 && notice == 1,
+          "Software\\xhci98 is the Tree's notice alone");
+    CHECK(inst_upg_setting_scope(
+              "SYSTEM\\CurrentControlSet\\Services\\xhcimark\\Parameters",
+              &scope, &notice) == 1 &&
+          strcmp(scope, "the mark service") == 0,
+          "the mark service's key");
+    CHECK(inst_upg_setting_scope(
+              "SYSTEM\\CurrentControlSet\\Services\\xhcipfw\\Parameters",
+              &scope, &notice) == 1 &&
+          strcmp(scope, "the filter") == 0,
+          "the filter's service key");
+    CHECK(inst_upg_setting_scope(
+              "System\\CurrentControlSet\\Services\\VxD\\XHCIPFW",
+              &scope, &notice) == 1 &&
+          strcmp(scope, "the filter") == 0,
+          "the filter's static VxD key");
+    CHECK(inst_upg_setting_scope(
+              "SYSTEM\\CurrentControlSet\\Services\\xhci98\\Parameters",
+              &scope, &notice) == 0,
+          "a key kept for the rollback alone is not listed");
+
+    /* A value's text out of a copy (a device's name). */
+    copy[0] = '\0';
+    CHECK(inst_upg_copy_add(copy, sizeof(copy), "DriverDesc", 1,
+                            (const unsigned char *)desc, sizeof(desc)) == 1 &&
+          inst_upg_copy_value(copy, "DriverDesc", line, sizeof(line)) == 1 &&
+          strcmp(line, desc) == 0,
+          "a string value as its text");
+    CHECK(inst_upg_copy_value(copy, "XhciInterruptMode", line,
+                              sizeof(line)) == 0,
+          "a name that is not there answers 0");
+}
+
+/* The same bounded wait and predicates the finish uses. */
+typedef struct READY_FIX {
+    int Poll;
+    int ControllerAt;
+    int RootAt;
+    int RootStartAt;
+    int BelowAt;
+    int Wrong;
+    int Logs;
+    char Line[600];
+} READY_FIX;
+
+static void ready_sample(void *ctx, UPG_READY_STATE *s)
+{
+    READY_FIX *f = (READY_FIX *)ctx;
+
+    strcpy(s->Binding, f->Wrong ? "xhci98" : "rdcuxhci");
+    s->BindingRead = 1;
+    s->Controller = f->Poll >= f->ControllerAt;
+    s->Status = s->Controller ? 0x19886ACEUL : 0x088006A4UL;
+    s->Problem = s->Controller ? 0 : 2;
+    s->Root = f->Poll >= f->RootAt;
+    s->RootStarted = f->Poll >= f->RootStartAt;
+    s->Below = f->Poll >= f->BelowAt;
+}
+
+static void ready_pause(void *ctx)
+{
+    ((READY_FIX *)ctx)->Poll++;
+}
+
+static void ready_log(void *ctx, const char *line)
+{
+    READY_FIX *f = (READY_FIX *)ctx;
+
+    f->Logs++;
+    strcpy(f->Line, line);
+}
+
+static char fileLine[600];
+static void file_log(const char *line)
+{
+    strcpy(fileLine, line);
+}
+
+static void test_readiness(void)
+{
+    READY_FIX f;
+    UPG_READY_IO io;
+
+    memset(&f, 0, sizeof(f));
+    io.Ctx = &f;
+    io.Expected = "rdcuxhci";
+    io.Sample = ready_sample;
+    io.Pause = ready_pause;
+    io.Log = ready_log;
+    f.ControllerAt = 3;
+    f.RootAt = 5;
+    f.RootStartAt = 7;
+    f.BelowAt = 9;
+    CHECK(inst_upg_ready(&io, 60) && f.Poll == 9 && f.Logs == 0,
+          "binding already ours; controller, root, root start, descendants later");
+    f.Poll = 0;
+    f.ControllerAt = 61;
+    CHECK(!inst_upg_ready(&io, 60) && f.Poll == 60 && f.Logs == 1,
+          "a controller never started fails at the shared bound");
+    CHECK(strstr(f.Line, "binding=rdcuxhci expected=rdcuxhci match=1") &&
+          strstr(f.Line, "controller=0 status=088006A4 problem=2") &&
+          strstr(f.Line, "root hub=1 started=1 descendants=1"),
+          "the final line identifies every component, including status and problem");
+    f.Poll = 0;
+    f.ControllerAt = 0;
+    f.Wrong = 1;
+    CHECK(!inst_upg_ready(&io, 60) && f.Poll == 60 && f.Logs == 2 &&
+          strstr(f.Line, "binding=xhci98 expected=rdcuxhci match=0"),
+          "wrong binding waits to the bound and names both bindings");
+    f.Poll = 0;
+    f.Wrong = 0;
+    f.RootStartAt = 60;
+    CHECK(inst_upg_ready(&io, 60) && f.Poll == 60,
+          "readiness exactly at the bound succeeds");
+    fileLine[0] = '\0';
+    CHECK(inst_upg_file_same("C:\\WINDOWS\\SYSTEM32\\xhci98.sys", 1,
+                              "abc", "abc", file_log) && !fileLine[0],
+          "the installed destination still has the saved bytes");
+    CHECK(!inst_upg_file_same("C:\\WINDOWS\\SYSTEM32\\xhci98.sys", 0,
+                               "", "abc", file_log) &&
+          strstr(fileLine, "material missing: C:\\WINDOWS\\SYSTEM32\\xhci98.sys"),
+          "a missing destination stops the no-copy put-back and names the file");
+    CHECK(!inst_upg_file_same("C:\\WINDOWS\\SYSTEM32\\xhci98.sys", 1,
+                               "def", "abc", file_log) &&
+          strstr(fileLine, "material changed: C:\\WINDOWS\\SYSTEM32\\xhci98.sys"),
+          "a changed destination stops the no-copy put-back and names the file");
+    CHECK(!inst_upg_file_same("old.sys", 1, "abc", NULL, file_log) &&
+          strstr(fileLine, "material not kept: old.sys"),
+          "an older journal cannot authorize a no-copy reinstall");
+}
+
+static int undo_wiring(const char *body)
+{
+    const char *undo = strstr(body, "if(!inst_upg_theirs(data))");
+
+    return undo != NULL &&
+           before(undo, "if(!upg_material_files(id,inf,0)){return0;}",
+                         "helperNoCopy=1;") &&
+           before(undo, "intsaved=helperNoCopy;helperNoCopy=1;",
+                         "v=helper_job(INST_DI_INSTALL,d,path,1,&r);") &&
+           strstr(undo, "helperNoCopy=saved;") != NULL;
+}
+
+static void test_finish_wiring(const char *eng)
+{
+    char *a = body_of(eng, "staticintupg_dev_apply(");
+    char *r = body_of(eng, "staticvoidupg_ready_sample(");
+    char *f = body_of(eng, "intinst_upg_ops(");
+    char *m = body_of(eng, "staticintupg_material_files(");
+    char *w = body_of(eng, "staticintupg_material_file(");
+    char *l = body_of(eng, "staticvoidupg_fin_line(void*ctx,constchar*text){");
+    char *p;
+
+    CHECK(a != NULL && undo_wiring(a), "undo validates bytes before its no-copy job");
+    if (a != NULL && (p = strstr(a, "helperNoCopy=1;")) != NULL) {
+        p[strlen("helperNoCopy=")] = '0';
+        CHECK(!undo_wiring(a), "an altered copy that copies at undo is caught");
+    }
+    CHECK(r != NULL && strstr(r, "s->Controller=upg_status(") &&
+          strstr(r, "s->BindingRead=upg_binding(") &&
+          strstr(r, "s->Root=c->Cm||upg_root_state(c->Id,1,0);") &&
+          strstr(r, "s->RootStarted=c->Cm||upg_root_below(c->Id,1);") &&
+          strstr(r, "inst_upg_below_met(c->Below,upgText2,&miss)"),
+          "all readiness components are sampled inside the shared wait");
+    CHECK(f != NULL && strstr(f, "front.Line=upg_fin_line;front.Log=upg_fin_line;"),
+          "the finish connects both line and helper log output");
+    CHECK(m != NULL && strstr(m, "inst_upg_copy_text(copy,\"InfSection\"") &&
+          strstr(m, "inst_upgw_material_ex(inf,sec,ext,envNow.Nt,upg_log,upg_material_file,&keep)"),
+          "undo uses the saved section and the existing destination reader");
+    CHECK(w != NULL && strstr(w, "stor_hash(path,hex)") &&
+          strstr(w, "inst_jrn_keep(&upgJ,line)") &&
+          strstr(w, "inst_upg_file_same(path,ok,hex,saved,upg_log)"),
+          "stage 1 keeps hashes and undo compares them before applying");
+    CHECK(l != NULL && strstr(l, "while(*text!=") &&
+          strstr(l, "upgFinLog(line);") && strstr(l, "text++"),
+          "every helper line is forwarded, including multiline jobs");
+    free(a);
+    free(r);
+    free(f);
+    free(m);
+    free(w);
+    free(l);
+}
+
+static void test_engine(void)
+{
+    char *eng = slurp_squeezed("../installer/rdcu_inst_eng.c");
+    const char *decide;
+    const char *end;
+    const char *probe;
+
+    CHECK(eng != NULL, "rdcu_inst_eng.c read");
+    if (eng == NULL) {
+        return;
+    }
+    test_finish_wiring(eng);
+    test_engine_drv_key(eng);
+    decide = strstr(eng, "staticintupg_decide(");
+    end = decide == NULL ? NULL : strstr(decide, "staticconstchar*upg_plan_text(");
+    CHECK(end != NULL, "the upgrade decision found in the engine");
+    /* This source check sees direct names, including comments. It cannot
+     * exercise a USB-boot system or detect a probe hidden in a helper. */
+    if (end != NULL) {
+        probe = strstr(decide, "inst_boot_path_has(");
+        CHECK(probe == NULL || probe >= end, "NT upgrade skips the boot-path probe");
+        probe = strstr(decide, "inst_bdk_has_9x(");
+        CHECK(probe == NULL || probe >= end, "98 SE and ME upgrade skips the boot-path probe");
+    }
+    test_engine_box_line(eng);
+    test_engine_removals(eng);
+    test_engine_tb(eng);
+    test_wizard_tb();
+    free(eng);
+}
+
+int main(void)
+{
+    RdcuHostNoDialogs();
+    {
+    test_readiness();
+    test_stop_texts();
+    test_finish();
+    test_take();
+    test_facts();
+    test_texts();
+    test_key_put();
+    test_upgset_scan();
+    test_devicepath();
+    test_inf();
+    test_devices();
+    test_names();
+    test_tb_steps();
+    test_stage1();
+    test_engine();
+    printf("test_upg: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+    }
+}

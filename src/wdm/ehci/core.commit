@@ -1,0 +1,11 @@
+# The commit of rdc-usb-core used to build rdcuehci.sys. The build stages
+# src/include, src/common, src/uhci, src/ohci and src/ehci, plus selected
+# composite and storage transport files from src/xhci (design records
+# 0015, section 3.4, and 0052, section 3).
+#
+# scripts\build-ehci.ps1 accepts a different HEAD if those folders and
+# selected files match the pinned commit. It warns about working-tree
+# changes to those paths and builds them as they are.
+#
+# One line that is not a comment: the full commit.
+b8bbfc854c0ca4846b89f2031653e28890db01fa

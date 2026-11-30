@@ -1,0 +1,154 @@
+# The import list of RDCUFN64.EXE, the upgrade's finishing program, amd64 (AGENTS.md, "The rules
+# that define this repository"), read by scripts/check-imports.ps1 for the image of that
+# architecture. For the name see design record 0002, section 6.12, Q44, and roadmap questions 30 and 880.
+#
+# The program links the installer's engine (scripts/build-installer.ps1), so most rows are
+# those of rdcuin64.exe-amd64.allow's list; the others are the finishing program's own (rdcufin.c):
+# the service controller's dispatcher and status calls, and the restart a rollback owes
+# (the shutdown privilege and ExitWindowsEx); design record 0056, section 2.5. This package's
+# own removal after a rollback runs this project's uninstall in the finishing program's process
+# (design record 0056, section 7.2), whose rows are rdcuin64.exe-amd64.allow's as well.
+#
+# Checked with `check-imports.ps1 -Report` against the image this repository's build makes:
+# it imports exactly these 131 rows.
+
+ADVAPI32.DLL!AdjustTokenPrivileges   all   rdcufin.c's own
+ADVAPI32.DLL!CloseServiceHandle   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!DeleteService   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!LookupPrivilegeValueA   all   rdcufin.c's own
+ADVAPI32.DLL!OpenProcessToken   all   rdcufin.c's own
+ADVAPI32.DLL!OpenSCManagerA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!OpenServiceA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!QueryServiceStatus   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegCloseKey   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegCreateKeyExA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegDeleteKeyA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegDeleteValueA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegEnumKeyExA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegEnumValueA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegFlushKey   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegisterServiceCtrlHandlerA   all   rdcufin.c's own
+ADVAPI32.DLL!RegOpenKeyExA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegQueryInfoKeyA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegQueryValueExA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!RegSetValueExA   all   as in rdcuin64.exe-amd64.allow
+ADVAPI32.DLL!SetServiceStatus   all   rdcufin.c's own
+ADVAPI32.DLL!StartServiceCtrlDispatcherA   all   rdcufin.c's own
+KERNEL32.DLL!CloseHandle   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CopyFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateDirectoryA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateEventA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateFileW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateMutexA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!CreateProcessA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!DecodePointer   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!DeleteCriticalSection   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!DeleteFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!DeviceIoControl   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!EncodePointer   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!EnterCriticalSection   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!EnumResourceLanguagesA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!ExitProcess   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FindClose   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FindFirstFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FindNextFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FlsAlloc   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FlsFree   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FlsGetValue   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FlsSetValue   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FlushFileBuffers   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FreeEnvironmentStringsW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!FreeLibrary   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetACP   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetCommandLineA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetConsoleCP   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetConsoleMode   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetCPInfo   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetCurrentProcess   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetCurrentProcessId   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetCurrentThreadId   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetEnvironmentStringsW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetExitCodeProcess   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetFileAttributesA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetFileSize   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetFileType   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetFullPathNameA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetLastError   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetLocalTime   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetModuleFileNameA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetModuleHandleA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetModuleHandleW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetOEMCP   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetProcAddress   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetProcessHeap   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetShortPathNameA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetStartupInfoW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetStdHandle   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetStringTypeW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetSystemDefaultLangID   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetSystemDirectoryA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetSystemInfo   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetSystemTimeAsFileTime   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetTempPathA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetTickCount   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetVersion   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetVersionExA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetVersionExW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetWindowsDirectoryA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!HeapAlloc   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!HeapCreate   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!HeapFree   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!HeapReAlloc   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!HeapSetInformation   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!InitializeCriticalSection   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!InitializeCriticalSectionAndSpinCount   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!LCMapStringW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!LeaveCriticalSection   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!LoadLibraryA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!LoadLibraryExW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!lstrcmpiA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!MoveFileA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!MultiByteToWideChar   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!OpenEventA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!OpenMutexA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!OpenProcess   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!OutputDebugStringA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!QueryPerformanceCounter   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!ReadFile   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!ReleaseMutex   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!RemoveDirectoryA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!RtlCaptureContext   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!RtlLookupFunctionEntry   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!RtlUnwindEx   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!RtlVirtualUnwind   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetEndOfFile   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetEvent   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetFileAttributesA   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetFilePointer   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetHandleCount   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetLastError   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetStdHandle   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetThreadStackGuarantee   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!SetUnhandledExceptionFilter   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!Sleep   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!TerminateProcess   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!UnhandledExceptionFilter   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!VirtualAlloc   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!VirtualProtect   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!VirtualQuery   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!WaitForSingleObject   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!WideCharToMultiByte   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!WriteConsoleW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!WriteFile   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!WritePrivateProfileStringA   all   as in rdcuin64.exe-amd64.allow
+USER32.DLL!ExitWindowsEx   all   rdcufin.c's own
+KERNEL32.DLL!CreatePipe   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetDiskFreeSpaceA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetFileInformationByHandle   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetVolumeInformationA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetDriveTypeA   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!FindResourceA   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LoadResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LockResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!SizeofResource   all   Boot media preflight and the full OEM template

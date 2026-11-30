@@ -1,0 +1,173 @@
+/*
+ * test_platctl.c - rdcu_hcd_ctl.c's uses of the kernel, as design record
+ * 0025, section 9.3, converts them: each site read from the source as it
+ * stands (the suite's stage, ..\wdm\rdcu_hcd_ctl.c; tests\run-host-tests.ps1)
+ * and held to the question it now asks, RdcuPlatIsNt or RdcuPlatIsVmm, so
+ * that the side an unsure answer takes is the one the record names; the
+ * one use of WDM 1.10 left, the log's note of the levels (section 6); and
+ * the controller thread's end and join paired (question 1334): the chained
+ * end wherever the start took no reference of the thread's object, so the
+ * stop's wait on the event alone always has it behind it.
+ *
+ * The text is read with comments, spaces, tabs, CRs and LFs taken out, so
+ * a check does not depend on how a line is broken or commented. C89, the
+ * host build's dialect.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "test_harness.h"
+
+/* The file's bytes with block and line comments, spaces, tabs, CRs and LFs
+   taken out, NUL-ended, a string literal's bytes kept as they are; NULL
+   when it cannot be read. */
+static char *slurp_code(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *raw;
+    char *b;
+    long n;
+    size_t got;
+    size_t i;
+    size_t o = 0;
+    int in_str = 0;
+
+    if (f == NULL) {
+        return NULL;
+    }
+    fseek(f, 0L, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0L, SEEK_SET);
+    raw = (char *)malloc((size_t)n + 1);
+    b = (char *)malloc((size_t)n + 1);
+    if (raw == NULL || b == NULL) {
+        free(raw);
+        free(b);
+        fclose(f);
+        return NULL;
+    }
+    got = fread(raw, 1, (size_t)n, f);
+    raw[got] = '\0';
+    fclose(f);
+    for (i = 0; i < got; i++) {
+        char c = raw[i];
+
+        if (in_str) {
+            b[o++] = c;
+            if (c == '\\' && i + 1 < got) {
+                b[o++] = raw[++i];
+            } else if (c == '"') {
+                in_str = 0;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_str = 1;
+            b[o++] = c;
+            continue;
+        }
+        if (c == '/' && i + 1 < got && raw[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < got && !(raw[i] == '*' && raw[i + 1] == '/')) {
+                i++;
+            }
+            i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < got && raw[i + 1] == '/') {
+            while (i < got && raw[i] != '\n') {
+                i++;
+            }
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            continue;
+        }
+        b[o++] = c;
+    }
+    b[o] = '\0';
+    free(raw);
+    return b;
+}
+
+static int count_of(const char *text, const char *what)
+{
+    int n = 0;
+    const char *p = text;
+    size_t l = strlen(what);
+
+    while ((p = strstr(p, what)) != NULL) {
+        n++;
+        p += l;
+    }
+    return n;
+}
+
+/* One site: its text found exactly once. */
+static void site(const char *code, const char *text, const char *what)
+{
+    check_eq_impl((check_eq_t)count_of(code, text), (check_eq_t)1, what, __FILE__, __LINE__);
+}
+
+int main(void)
+{
+    RdcuHostNoDialogs();
+    {
+    char *code = slurp_code("../wdm/rdcu_hcd_ctl.c");
+
+    CHECK(code != NULL, "rdcu_hcd_ctl.c read");
+    if (code == NULL) {
+        printf("test_platctl: %d checks, %d failures\n", checks, failures);
+        return 1;
+    }
+
+    /* WDM 1.10 asked once, for the log's note of the levels alone. */
+    CHECK_EQ(count_of(code, "IoIsWdmVersionAvailable(1,0x10)"), 1, "one use of (1, 0x10) left");
+    site(code, "XhciLogNote(ext,\"plat.wdm\",(IoIsWdmVersionAvailable(1,0x10)?1UL:0UL)|",
+         "it is the log's note of the levels");
+
+    /* The defaults told NT from 98 SE and ME: NT only when sure. */
+    site(code, "NT_SUCCESS(status)?1UL:0UL,value,RdcuPlatIsNt()?1UL:0UL);XhciLogNote(ext,\"urb.cancel.value\",",
+         "the cancelled status: RdcuPlatIsNt");
+    site(code, "NT_SUCCESS(status)?1UL:0UL,value,RdcuPlatIsNt()?1UL:0UL);XhciLogNote(ext,\"urb.gone.value\",",
+         "the unplug policy: RdcuPlatIsNt");
+
+    /* The 9x-only paths: taken only where VMM is sure. */
+    site(code, "hc->SilentStatus=STATUS_SUCCESS;if(!RdcuPlatIsVmm()){return;}",
+         "the silent install's gate read under VMM alone");
+    site(code, "io->Steerable=RdcuPlatIsVmm()?1UL:0UL;",
+         "an IRQ below 16 steered under VMM alone");
+    site(code, "if(!RdcuPlatIsVmm()||!hc->HaveInterrupt){return;}",
+         "the held line looked for under VMM alone");
+    site(code, "io->System=RdcuPlatIsVmm()?XHCI_PSW_SYS_9X:IoIsWdmVersionAvailable(6,0)?XHCI_PSW_SYS_NT6:XHCI_PSW_SYS_NT5;",
+         "the port switchover's 9x route under VMM alone, then (6, 0)");
+
+    /* The NT-only paths: taken only where NT is sure. */
+    site(code, ":0UL;if(RdcuPlatIsNt()){address=0;",
+         "DevicePropertyAddress asked on NT alone");
+    site(code, "if(!RdcuPlatIsNt()||hc->LowerDevice==NULL){return;}",
+         "the filter's isochronous interface asked on NT alone");
+
+    /* A line that cannot be connected: polled wherever VMM is not sure,
+       below Vista, as on 2000 and XP. */
+    site(code, "if(!NT_SUCCESS(status)&&!RdcuPlatIsVmm()&&!IoIsWdmVersionAvailable(6,0)&&",
+         "a failed connect polled where the answer is not VMM, below Vista");
+
+    /* The thread's end and join, paired (question 1334). */
+    site(code, "if(RdcuPlatIsNt()){failed=HcdThreadReference(hc,handle,&hc->ThreadObject,",
+         "the thread's object referenced on NT alone");
+    site(code, "if(!RdcuPlatIsNt()){#ifdefined(XHCI_FLAVOUR_QEMU)if(hcdEndOld){hcdThreadEndOld(hc);}#endif"
+               "HcdThreadEnd9x(HCD_END9X_CONTROLLER,&hc->ThreadExited,NULL);}",
+         "the chained end wherever no reference was taken");
+    site(code, "if(hc->ThreadObject!=NULL){(VOID)KeWaitForSingleObject(hc->ThreadObject,",
+         "the stop waits on the object only when it was referenced");
+
+    free(code);
+    printf("test_platctl: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+    }
+}

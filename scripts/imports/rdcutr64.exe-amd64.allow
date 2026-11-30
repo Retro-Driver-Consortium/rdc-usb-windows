@@ -1,0 +1,252 @@
+# The import list of RDCUTR64.EXE, the USB Tree, amd64 (AGENTS.md, "The rules that define this
+# repository"), read by scripts/check-imports.ps1 for the image of that architecture.
+# The program is named as decided (maintainers: "Accept as proposed"; src/tree/README.md,
+# "Names").
+#
+# Derived from xHCI98 3.6.0.0, xhcitr/xhcitr-imports.allow
+# (git blob c393269e89b2d653c962993a83e00c2b72ca2b88; SHA-256 of `git show` of it
+# a6e50a6fc540e921b6dced31d146a2a5e61dc3dde1e8a19246a605e6144f6463).
+# Every row of it for this image is carried, as MODULE!SYMBOL with the
+# flavour column `all` (the program has one build); an import by ordinal as
+# MODULE!#n. xHCI98's notes on where the rows come from: the import tables of its
+# earlier release's images, read with its own import check, and the functions its
+# tree imported beyond them; an x86 row is a function Windows 98 SE's module exports,
+# an amd64 row one XP x64's does. COMCTL32's import library binds
+# InitCommonControls by ordinal, 17.
+#
+# Checked with `check-imports.ps1 -Report` against the image this repository's
+# build makes: it imports exactly these 233 rows.
+
+ADVAPI32.DLL!GetUserNameA   all   xHCI98's row
+ADVAPI32.DLL!RegCloseKey   all   xHCI98's row
+ADVAPI32.DLL!RegCreateKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegDeleteKeyA   all   the settings key an earlier build used, deleted once its values are moved (src/installer/rdcu_inst_trkeyw.c; design record 0002, section 2); exported by the ADVAPI32 of every system the Tree runs on, as the installer's own row of it
+ADVAPI32.DLL!RegDeleteValueA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumValueA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegOpenKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegQueryValueExA   all   xHCI98's row
+ADVAPI32.DLL!RegSetValueExA   all   xHCI98's row
+COMCTL32.DLL!#17   all   xHCI98's row: InitCommonControls, by ordinal
+COMDLG32.DLL!GetSaveFileNameA   all   xHCI98's row
+GDI32.DLL!CombineRgn   all   xHCI98's row
+GDI32.DLL!CreateFontA   all   xHCI98's row
+GDI32.DLL!CreateFontIndirectA   all   xHCI98's row
+GDI32.DLL!CreatePolygonRgn   all   xHCI98's row
+GDI32.DLL!CreateRoundRectRgn   all   xHCI98's row
+GDI32.DLL!CreateSolidBrush   all   xHCI98's row
+GDI32.DLL!DeleteObject   all   xHCI98's row
+GDI32.DLL!FillRgn   all   xHCI98's row
+GDI32.DLL!FrameRgn   all   xHCI98's row
+GDI32.DLL!GetObjectA   all   xHCI98's row
+GDI32.DLL!GetStockObject   all   xHCI98's row
+GDI32.DLL!GetTextMetricsA   all   xHCI98's row
+GDI32.DLL!PtInRegion   all   xHCI98's row
+GDI32.DLL!SelectObject   all   xHCI98's row
+GDI32.DLL!SetBkMode   all   xHCI98's row
+GDI32.DLL!SetTextColor   all   xHCI98's row
+KERNEL32.DLL!CloseHandle   all   xHCI98's row
+KERNEL32.DLL!CompareStringW   all   xHCI98's row
+KERNEL32.DLL!CreateDirectoryA   all   xHCI98's row
+KERNEL32.DLL!CreateEventA   all   xHCI98's row
+KERNEL32.DLL!CreateFileA   all   xHCI98's row
+KERNEL32.DLL!CreateFileMappingA   all   xHCI98's row
+KERNEL32.DLL!CreateFileW   all   xHCI98's row
+KERNEL32.DLL!CreateMutexA   all   xHCI98's row
+KERNEL32.DLL!CreateProcessA   all   xHCI98's row
+KERNEL32.DLL!CreateThread   all   xHCI98's row
+KERNEL32.DLL!DecodePointer   all   xHCI98's row
+KERNEL32.DLL!DeleteCriticalSection   all   xHCI98's row
+KERNEL32.DLL!DeleteFileA   all   xHCI98's row
+KERNEL32.DLL!DeviceIoControl   all   xHCI98's row
+KERNEL32.DLL!EncodePointer   all   xHCI98's row
+KERNEL32.DLL!EnterCriticalSection   all   xHCI98's row
+KERNEL32.DLL!ExitProcess   all   xHCI98's row
+KERNEL32.DLL!FlsAlloc   all   xHCI98's row
+KERNEL32.DLL!FlsFree   all   xHCI98's row
+KERNEL32.DLL!FlsGetValue   all   xHCI98's row
+KERNEL32.DLL!FlsSetValue   all   xHCI98's row
+KERNEL32.DLL!FlushFileBuffers   all   xHCI98's row
+KERNEL32.DLL!FreeEnvironmentStringsW   all   xHCI98's row
+KERNEL32.DLL!FreeLibrary   all   xHCI98's row
+KERNEL32.DLL!GetACP   all   xHCI98's row
+KERNEL32.DLL!GetCommandLineA   all   xHCI98's row
+KERNEL32.DLL!GetComputerNameA   all   xHCI98's row
+KERNEL32.DLL!GetConsoleCP   all   xHCI98's row
+KERNEL32.DLL!GetConsoleMode   all   xHCI98's row
+KERNEL32.DLL!GetCPInfo   all   xHCI98's row
+KERNEL32.DLL!GetCurrentDirectoryA   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcess   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcessId   all   xHCI98's row
+KERNEL32.DLL!GetCurrentThreadId   all   xHCI98's row
+KERNEL32.DLL!GetDriveTypeA   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentStringsW   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!GetExitCodeProcess   all   xHCI98's row
+KERNEL32.DLL!GetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!GetFileSize   all   xHCI98's row
+KERNEL32.DLL!GetFileType   all   xHCI98's row
+KERNEL32.DLL!GetFullPathNameA   all   xHCI98's row
+KERNEL32.DLL!GetLastError   all   xHCI98's row
+KERNEL32.DLL!GetLocalTime   all   xHCI98's row
+KERNEL32.DLL!GetLogicalDrives   all   xHCI98's row
+KERNEL32.DLL!GetModuleFileNameA   all   xHCI98's row
+KERNEL32.DLL!GetModuleHandleA   all   xHCI98's row
+KERNEL32.DLL!GetModuleHandleW   all   xHCI98's row
+KERNEL32.DLL!GetOEMCP   all   xHCI98's row
+KERNEL32.DLL!GetProcAddress   all   xHCI98's row
+KERNEL32.DLL!GetProcessHeap   all   xHCI98's row
+KERNEL32.DLL!GetStartupInfoW   all   xHCI98's row
+KERNEL32.DLL!GetStdHandle   all   xHCI98's row
+KERNEL32.DLL!GetStringTypeW   all   xHCI98's row
+KERNEL32.DLL!GetSystemDirectoryA   all   xHCI98's row
+KERNEL32.DLL!GetSystemInfo   all   xHCI98's row
+KERNEL32.DLL!GetSystemTimeAsFileTime   all   xHCI98's row
+KERNEL32.DLL!GetTempFileNameA   all   xHCI98's row
+KERNEL32.DLL!GetTempPathA   all   xHCI98's row
+KERNEL32.DLL!GetTickCount   all   xHCI98's row
+KERNEL32.DLL!GetVersion   all   xHCI98's row
+KERNEL32.DLL!GetVersionExW   all   xHCI98's row
+KERNEL32.DLL!GetWindowsDirectoryA   all   xHCI98's row
+KERNEL32.DLL!GlobalAlloc   all   xHCI98's row
+KERNEL32.DLL!GlobalFree   all   xHCI98's row
+KERNEL32.DLL!GlobalLock   all   xHCI98's row
+KERNEL32.DLL!GlobalMemoryStatus   all   xHCI98's row
+KERNEL32.DLL!GlobalUnlock   all   xHCI98's row
+KERNEL32.DLL!HeapAlloc   all   xHCI98's row
+KERNEL32.DLL!HeapCreate   all   xHCI98's row
+KERNEL32.DLL!HeapFree   all   xHCI98's row
+KERNEL32.DLL!HeapReAlloc   all   xHCI98's row
+KERNEL32.DLL!HeapSetInformation   all   xHCI98's row
+KERNEL32.DLL!InitializeCriticalSection   all   the lock of the walk over rdc-winwdm's list of hosted devices (src/tree/rdcu_tr_wcmw.c; design record 0065, section 4)
+KERNEL32.DLL!InitializeCriticalSectionAndSpinCount   all   xHCI98's row
+KERNEL32.DLL!IsDBCSLeadByte   all   xHCI98's row
+KERNEL32.DLL!LCMapStringW   all   xHCI98's row
+KERNEL32.DLL!LeaveCriticalSection   all   xHCI98's row
+KERNEL32.DLL!LoadLibraryA   all   xHCI98's row
+KERNEL32.DLL!LoadLibraryExW   all   xHCI98's row
+KERNEL32.DLL!lstrcatA   all   xHCI98's row
+KERNEL32.DLL!lstrcmpiA   all   xHCI98's row
+KERNEL32.DLL!lstrcpyA   all   xHCI98's row
+KERNEL32.DLL!MapViewOfFile   all   xHCI98's row
+KERNEL32.DLL!MoveFileA   all   xHCI98's row
+KERNEL32.DLL!MultiByteToWideChar   all   xHCI98's row
+KERNEL32.DLL!OpenEventA   all   xHCI98's row
+KERNEL32.DLL!OpenFileMappingA   all   xHCI98's row
+KERNEL32.DLL!OpenMutexA   all   xHCI98's row
+KERNEL32.DLL!OutputDebugStringA   all   xHCI98's row
+KERNEL32.DLL!QueryPerformanceCounter   all   xHCI98's row
+KERNEL32.DLL!ReadFile   all   xHCI98's row
+KERNEL32.DLL!ReleaseMutex   all   xHCI98's row
+KERNEL32.DLL!RemoveDirectoryA   all   xHCI98's row
+KERNEL32.DLL!RtlCaptureContext   all   xHCI98's row
+KERNEL32.DLL!RtlLookupFunctionEntry   all   xHCI98's row
+KERNEL32.DLL!RtlUnwindEx   all   xHCI98's row
+KERNEL32.DLL!RtlVirtualUnwind   all   xHCI98's row
+KERNEL32.DLL!SetEndOfFile   all   xHCI98's row
+KERNEL32.DLL!SetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!SetErrorMode   all   xHCI98's row
+KERNEL32.DLL!SetEvent   all   xHCI98's row
+KERNEL32.DLL!SetFilePointer   all   xHCI98's row
+KERNEL32.DLL!SetHandleCount   all   xHCI98's row
+KERNEL32.DLL!SetLastError   all   xHCI98's row
+KERNEL32.DLL!SetStdHandle   all   xHCI98's row
+KERNEL32.DLL!SetThreadStackGuarantee   all   xHCI98's row
+KERNEL32.DLL!SetUnhandledExceptionFilter   all   xHCI98's row
+KERNEL32.DLL!Sleep   all   xHCI98's row
+KERNEL32.DLL!TerminateProcess   all   xHCI98's row
+KERNEL32.DLL!UnhandledExceptionFilter   all   xHCI98's row
+KERNEL32.DLL!UnmapViewOfFile   all   xHCI98's row
+KERNEL32.DLL!VirtualAlloc   all   xHCI98's row
+KERNEL32.DLL!VirtualProtect   all   xHCI98's row
+KERNEL32.DLL!VirtualQuery   all   xHCI98's row
+KERNEL32.DLL!WaitForSingleObject   all   xHCI98's row
+KERNEL32.DLL!WideCharToMultiByte   all   xHCI98's row
+KERNEL32.DLL!WriteConsoleW   all   xHCI98's row
+SHELL32.DLL!ShellExecuteA   all   ShellExecuteExA's stand-in where it is missing (src/tree/rdcu_tr_wcmw.c; design record 0065, section 7)
+KERNEL32.DLL!WriteFile   all   xHCI98's row
+USER32.DLL!AppendMenuA   all   xHCI98's row
+USER32.DLL!BeginPaint   all   xHCI98's row
+USER32.DLL!CheckDlgButton   all   xHCI98's row
+USER32.DLL!CheckMenuItem   all   xHCI98's row
+USER32.DLL!CloseClipboard   all   xHCI98's row
+USER32.DLL!CreatePopupMenu   all   xHCI98's row
+USER32.DLL!CreateWindowExA   all   xHCI98's row
+USER32.DLL!DefWindowProcA   all   xHCI98's row
+USER32.DLL!DeleteMenu   all   xHCI98's row
+USER32.DLL!DestroyMenu   all   xHCI98's row
+USER32.DLL!DestroyWindow   all   xHCI98's row
+USER32.DLL!DialogBoxParamA   all   xHCI98's row
+USER32.DLL!DispatchMessageA   all   xHCI98's row
+USER32.DLL!DrawIcon   all   DrawIconEx's stand-in where it is missing (src/tree/rdcu_tr_wcmw.c; design record 0065, section 7)
+USER32.DLL!DrawTextA   all   xHCI98's row
+USER32.DLL!EmptyClipboard   all   xHCI98's row
+USER32.DLL!EnableMenuItem   all   xHCI98's row
+USER32.DLL!EnableWindow   all   xHCI98's row
+USER32.DLL!EndDialog   all   xHCI98's row
+USER32.DLL!EndPaint   all   xHCI98's row
+USER32.DLL!ExitWindowsEx   all   xHCI98's row
+USER32.DLL!FindWindowA   all   xHCI98's row
+USER32.DLL!GetCapture   all   xHCI98's row
+USER32.DLL!GetClassInfoA   all   whether the tree view can be made (src/tree/rdcutree.c, tree_view_class; design record 0065, section 6)
+USER32.DLL!GetClientRect   all   xHCI98's row
+USER32.DLL!GetCursorPos   all   xHCI98's row
+USER32.DLL!GetDC   all   xHCI98's row
+USER32.DLL!GetDlgItem   all   xHCI98's row
+USER32.DLL!GetDoubleClickTime   all   xHCI98's row
+USER32.DLL!GetMenu   all   xHCI98's row
+USER32.DLL!GetMenuItemCount   all   xHCI98's row
+USER32.DLL!GetMenuState   all   xHCI98's row
+USER32.DLL!GetMessageA   all   xHCI98's row
+USER32.DLL!GetSubMenu   all   xHCI98's row
+USER32.DLL!GetSysColor   all   xHCI98's row
+USER32.DLL!GetSystemMetrics   all   xHCI98's row
+USER32.DLL!GetWindowLongA   all   xHCI98's row
+USER32.DLL!GetWindowPlacement   all   xHCI98's row
+USER32.DLL!GetWindowRect   all   xHCI98's row
+USER32.DLL!IntersectRect   all   xHCI98's row
+USER32.DLL!InvalidateRect   all   xHCI98's row
+USER32.DLL!IsChild   all   xHCI98's row
+USER32.DLL!IsDialogMessageA   all   xHCI98's row
+USER32.DLL!IsDlgButtonChecked   all   xHCI98's row
+USER32.DLL!IsIconic   all   xHCI98's row
+USER32.DLL!IsWindow   all   xHCI98's row
+USER32.DLL!KillTimer   all   xHCI98's row
+USER32.DLL!LoadAcceleratorsA   all   xHCI98's row
+USER32.DLL!LoadCursorA   all   xHCI98's row
+USER32.DLL!LoadIconA   all   xHCI98's row
+USER32.DLL!LoadMenuA   all   xHCI98's row
+USER32.DLL!MessageBoxA   all   xHCI98's row
+USER32.DLL!ModifyMenuA   all   xHCI98's row
+USER32.DLL!MoveWindow   all   xHCI98's row
+USER32.DLL!MsgWaitForMultipleObjects   all   xHCI98's row
+USER32.DLL!OpenClipboard   all   xHCI98's row
+USER32.DLL!PeekMessageA   all   xHCI98's row
+USER32.DLL!PostMessageA   all   xHCI98's row
+USER32.DLL!PostQuitMessage   all   xHCI98's row
+USER32.DLL!PtInRect   all   xHCI98's row
+USER32.DLL!RegisterClassA   all   xHCI98's row
+USER32.DLL!RegisterWindowMessageA   all   xHCI98's row
+USER32.DLL!ReleaseCapture   all   xHCI98's row
+USER32.DLL!ReleaseDC   all   xHCI98's row
+USER32.DLL!ScreenToClient   all   xHCI98's row
+USER32.DLL!SendDlgItemMessageA   all   xHCI98's row
+USER32.DLL!SendMessageA   all   xHCI98's row
+USER32.DLL!SetCapture   all   xHCI98's row
+USER32.DLL!SetClipboardData   all   xHCI98's row
+USER32.DLL!SetCursor   all   xHCI98's row
+USER32.DLL!SetDlgItemTextA   all   xHCI98's row
+USER32.DLL!SetFocus   all   xHCI98's row
+USER32.DLL!SetForegroundWindow   all   xHCI98's row
+USER32.DLL!SetRect   all   xHCI98's row
+USER32.DLL!SetTimer   all   xHCI98's row
+USER32.DLL!SetWindowLongA   all   xHCI98's row
+USER32.DLL!SetWindowPos   all   xHCI98's row
+USER32.DLL!SetWindowTextA   all   xHCI98's row
+USER32.DLL!ShowWindow   all   xHCI98's row
+USER32.DLL!SystemParametersInfoA   all   xHCI98's row
+USER32.DLL!TrackPopupMenu   all   xHCI98's row
+USER32.DLL!TranslateAcceleratorA   all   xHCI98's row
+USER32.DLL!TranslateMessage   all   xHCI98's row
+USER32.DLL!UpdateWindow   all   xHCI98's row
+USER32.DLL!WaitMessage   all   xHCI98's row

@@ -1,0 +1,26 @@
+#include <windows.h>
+#include "rdcupg.h"
+
+ID_ADVANCED DIALOG 0, 0, 218, 137
+STYLE WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Advanced"
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX "Driver logging", -1, 7, 7, 204, 34
+    CONTROL "Off", ID_LOG_OFF, "BUTTON", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 15, 15, 35, 10
+    CONTROL "Standard", ID_LOG_ON, "BUTTON", BS_AUTORADIOBUTTON, 58, 15, 60, 10
+    CONTROL "Detailed (includes kernel addresses)", ID_LOG_FULL, "BUTTON", BS_AUTORADIOBUTTON, 15, 27, 180, 10
+    LTEXT "Restart the controller or Windows to apply a new level.", ID_STATUS, 7, 44, 204, 20, WS_GROUP
+    LTEXT "Bandwidth information is unavailable.", ID_BW_STATUS, 7, 68, 204, 10
+    LISTBOX ID_BANDWIDTH, 7, 81, 204, 48, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+END
+
+ID_POWER DIALOG 0, 0, 218, 137
+STYLE WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Power"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "Hub power information is unavailable.", ID_STATUS, 7, 8, 204, 16
+    LTEXT "Devices and their requested current", -1, 7, 27, 204, 10
+    LISTBOX ID_PORTS, 7, 40, 204, 89, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+END

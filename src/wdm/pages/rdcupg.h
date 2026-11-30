@@ -1,0 +1,9 @@
+#define ID_ADVANCED 100
+#define ID_POWER    101
+#define ID_LOG_OFF  110
+#define ID_LOG_ON   111
+#define ID_LOG_FULL 112
+#define ID_STATUS   113
+#define ID_PORTS    114
+#define ID_BANDWIDTH 115
+#define ID_BW_STATUS 116

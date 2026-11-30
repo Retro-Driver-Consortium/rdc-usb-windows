@@ -1,0 +1,27 @@
+# Windows 95 Device Manager pages (design record 0095).
+commctrl!#160 all CREATEPROPERTYSHEETPAGE
+commctrl!#161 all DESTROYPROPERTYSHEETPAGE
+kernel!#3 all GETVERSION
+kernel!#4 all LOCALINIT
+kernel!#15 all GLOBALALLOC
+kernel!#17 all GLOBALFREE
+kernel!#18 all GLOBALLOCK
+kernel!#19 all GLOBALUNLOCK
+kernel!#24 all UNLOCKSEGMENT
+kernel!#47 all GETMODULEHANDLE
+kernel!#50 all GETPROCADDRESS
+setupx!#39 all SUREGCLOSEKEY
+setupx!#50 all SUREGQUERYVALUEEX
+setupx!#53 all SUREGSETVALUEEX
+setupx!#319 all DIOPENDEVREGKEY
+user!#34 all ENABLEWINDOW
+user!#46 all GETPARENT
+user!#91 all GETDLGITEM
+user!#92 all SETDLGITEMTEXT
+user!#96 all CHECKRADIOBUTTON
+user!#98 all ISDLGBUTTONCHECKED
+user!#101 all SENDDLGITEMMESSAGE
+user!#111 all SENDMESSAGE
+user!#135 all GETWINDOWLONG
+user!#136 all SETWINDOWLONG
+user!#420 all _WSPRINTF

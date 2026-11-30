@@ -1,0 +1,138 @@
+# The import list of RDCUINST.EXE, the installer's console, x86 (AGENTS.md, "The rules that define this
+# repository"), read by scripts/check-imports.ps1 for the image of that architecture.
+# The program is named as decided (maintainers: "Accept as proposed"; src/installer/README.md,
+# "Names").
+#
+# Derived from xHCI98 3.6.0.0, xhciinst/xhciinst-imports.allow
+# (git blob a56055d0770b35a87ea4c92656a305c73a9e9bef; SHA-256 of `git show` of it
+# 971f91479396687d11b5da804f2e5bdc8571276d72f571d631166bbc386a001e).
+# Every row of it for this image is carried, as MODULE!SYMBOL with the
+# flavour column `all` (the program has one build); an import by ordinal as
+# MODULE!#n. xHCI98's notes on where the rows come from: the import tables of its
+# earlier release's images, read with its own import check, and the functions its
+# tree imported beyond them; an x86 row is a function Windows 98 SE's module exports,
+# an amd64 row one XP x64's does. COMCTL32's import library binds
+# InitCommonControls by ordinal, 17.
+#
+# Checked with `check-imports.ps1 -Report` against the image this repository's
+# build makes: it imports exactly these 107 rows, the earlier 114 less the
+# seven names the runtime unit for NT 3.1 supplies, and its GetShortPathNameA
+# and GetSystemTimeAsFileTime, which the installer's own unit supplies, the
+# two replaced by GetSystemTime and SystemTimeToFileTime, the unit's fallback
+# (design record 0057, section 13).
+
+ADVAPI32.DLL!CloseServiceHandle   all   xHCI98's row
+ADVAPI32.DLL!DeleteService   all   xHCI98's row
+ADVAPI32.DLL!OpenSCManagerA   all   xHCI98's row
+ADVAPI32.DLL!OpenServiceA   all   xHCI98's row
+ADVAPI32.DLL!QueryServiceStatus   all   xHCI98's row
+ADVAPI32.DLL!RegCloseKey   all   xHCI98's row
+ADVAPI32.DLL!RegCreateKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegDeleteKeyA   all   xHCI98's row
+ADVAPI32.DLL!RegDeleteValueA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumValueA   all   xHCI98's row
+ADVAPI32.DLL!RegFlushKey   all   xHCI98's row
+ADVAPI32.DLL!RegOpenKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegQueryInfoKeyA   all   xHCI98's row
+ADVAPI32.DLL!RegQueryValueExA   all   xHCI98's row
+ADVAPI32.DLL!RegSetValueExA   all   xHCI98's row
+KERNEL32.DLL!CloseHandle   all   xHCI98's row
+KERNEL32.DLL!CompareStringW   all   xHCI98's row
+KERNEL32.DLL!CopyFileA   all   xHCI98's row
+KERNEL32.DLL!CreateDirectoryA   all   xHCI98's row
+KERNEL32.DLL!CreateEventA   all   xHCI98's row
+KERNEL32.DLL!CreateFileA   all   xHCI98's row
+KERNEL32.DLL!CreateMutexA   all   xHCI98's row
+KERNEL32.DLL!CreateProcessA   all   xHCI98's row
+KERNEL32.DLL!CreateThread   all   xHCI98's row
+KERNEL32.DLL!DeleteFileA   all   xHCI98's row
+KERNEL32.DLL!DeviceIoControl   all   xHCI98's row
+KERNEL32.DLL!EnterCriticalSection   all   xHCI98's row
+KERNEL32.DLL!EnumResourceLanguagesA   all   xHCI98's row
+KERNEL32.DLL!ExitProcess   all   xHCI98's row
+KERNEL32.DLL!ExpandEnvironmentStringsA   all   design record 0056: the USB driver's ImagePath expanded as Windows expands it (rdcu_inst_upgw.c)
+KERNEL32.DLL!FindClose   all   xHCI98's row
+KERNEL32.DLL!FindFirstFileA   all   xHCI98's row
+KERNEL32.DLL!FindNextFileA   all   xHCI98's row
+KERNEL32.DLL!FlushFileBuffers   all   xHCI98's row
+KERNEL32.DLL!FreeLibrary   all   xHCI98's row
+KERNEL32.DLL!GetACP   all   xHCI98's row
+KERNEL32.DLL!GetCommandLineA   all   xHCI98's row
+KERNEL32.DLL!GetConsoleMode   all   xHCI98's row
+KERNEL32.DLL!GetCPInfo   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcess   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcessId   all   xHCI98's row
+KERNEL32.DLL!GetDriveTypeA   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentStrings   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!GetExitCodeProcess   all   xHCI98's row
+KERNEL32.DLL!GetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!GetFileSize   all   xHCI98's row
+KERNEL32.DLL!GetFileType   all   xHCI98's row
+KERNEL32.DLL!GetFullPathNameA   all   xHCI98's row
+KERNEL32.DLL!GetLastError   all   xHCI98's row
+KERNEL32.DLL!GetLocalTime   all   xHCI98's row
+KERNEL32.DLL!GetModuleFileNameA   all   xHCI98's row
+KERNEL32.DLL!GetModuleHandleA   all   xHCI98's row
+KERNEL32.DLL!GetOEMCP   all   xHCI98's row
+KERNEL32.DLL!GetProcAddress   all   xHCI98's row
+KERNEL32.DLL!GetProcessHeap   all   xHCI98's row
+KERNEL32.DLL!GetStartupInfoA   all   xHCI98's row
+KERNEL32.DLL!GetStdHandle   all   xHCI98's row
+KERNEL32.DLL!GetStringTypeW   all   xHCI98's row
+KERNEL32.DLL!GetSystemDefaultLangID   all   xHCI98's row
+KERNEL32.DLL!GetSystemDirectoryA   all   xHCI98's row
+KERNEL32.DLL!GetSystemInfo   all   xHCI98's row
+KERNEL32.DLL!GetSystemTime   all   the installer's own runtime unit's fallback where GetSystemTimeAsFileTime is missing (design record 0057, section 13)
+KERNEL32.DLL!GetTempPathA   all   xHCI98's row
+KERNEL32.DLL!GetTickCount   all   xHCI98's row
+KERNEL32.DLL!GetVersion   all   xHCI98's row
+KERNEL32.DLL!GetWindowsDirectoryA   all   xHCI98's row
+KERNEL32.DLL!HeapAlloc   all   xHCI98's row
+KERNEL32.DLL!HeapCreate   all   xHCI98's row
+KERNEL32.DLL!HeapDestroy   all   xHCI98's row
+KERNEL32.DLL!HeapFree   all   xHCI98's row
+KERNEL32.DLL!HeapReAlloc   all   xHCI98's row
+KERNEL32.DLL!InitializeCriticalSection   all   xHCI98's row
+KERNEL32.DLL!InterlockedDecrement   all   xHCI98's row
+KERNEL32.DLL!InterlockedExchange   all   xHCI98's row
+KERNEL32.DLL!LCMapStringW   all   xHCI98's row
+KERNEL32.DLL!LeaveCriticalSection   all   xHCI98's row
+KERNEL32.DLL!LoadLibraryA   all   xHCI98's row
+KERNEL32.DLL!lstrcmpiA   all   design record 0002, section 6.12: the journal's system half compares paths without regard to case (rdcu_inst_jrnw.c)
+KERNEL32.DLL!MoveFileA   all   xHCI98's row
+KERNEL32.DLL!MultiByteToWideChar   all   xHCI98's row
+KERNEL32.DLL!OpenEventA   all   xHCI98's row
+KERNEL32.DLL!OpenMutexA   all   xHCI98's row
+KERNEL32.DLL!OpenProcess   all   xHCI98's row
+KERNEL32.DLL!ReadFile   all   xHCI98's row
+KERNEL32.DLL!ReleaseMutex   all   xHCI98's row
+KERNEL32.DLL!RemoveDirectoryA   all   xHCI98's row
+KERNEL32.DLL!RtlUnwind   all   xHCI98's row
+KERNEL32.DLL!SetEndOfFile   all   xHCI98's row
+KERNEL32.DLL!SetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!SetEvent   all   xHCI98's row
+KERNEL32.DLL!SetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!SetFilePointer   all   xHCI98's row
+KERNEL32.DLL!SetHandleCount   all   xHCI98's row
+KERNEL32.DLL!SetLastError   all   xHCI98's row
+KERNEL32.DLL!SetStdHandle   all   xHCI98's row
+KERNEL32.DLL!Sleep   all   xHCI98's row
+KERNEL32.DLL!SystemTimeToFileTime   all   the installer's own runtime unit's fallback where GetSystemTimeAsFileTime is missing (design record 0057, section 13)
+KERNEL32.DLL!TerminateProcess   all   xHCI98's row
+KERNEL32.DLL!UnhandledExceptionFilter   all   xHCI98's row
+KERNEL32.DLL!VirtualAlloc   all   xHCI98's row
+KERNEL32.DLL!VirtualFree   all   xHCI98's row
+KERNEL32.DLL!WaitForSingleObject   all   xHCI98's row
+KERNEL32.DLL!WideCharToMultiByte   all   xHCI98's row
+KERNEL32.DLL!WriteFile   all   xHCI98's row
+KERNEL32.DLL!WritePrivateProfileStringA   all   xHCI98's row
+KERNEL32.DLL!CreatePipe   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetDiskFreeSpaceA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetFileInformationByHandle   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetVolumeInformationA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!FindResourceA   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LoadResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LockResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!SizeofResource   all   Boot media preflight and the full OEM template

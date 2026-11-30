@@ -1,0 +1,51 @@
+# txtsetup-amd64.oem - the text-mode Setup driver description for
+# rdcuxhci.sys, the 64-bit package: Windows XP x64 and Server 2003 x64
+# (roadmap task 8.3; design record 0001, sections 4.5 and 6.1). The base
+# download uses this template as txtsetup.oem in BOOT\SETUP-NT\X64 and at
+# the root of its X64 F6 image under BOOT\IMAGES (record 0002, section 9.8).
+#
+# At the start of text-mode Setup, press F6, then S at the "Setup could not
+# determine the type of one or more mass storage devices" screen, and give
+# Setup this disk in drive A:. Setup loads rdcuxhci.sys as a "scsi"
+# component, the one class F6 offers, and binds it by the ids below: the
+# xHCI controller's PCI class code, the root hub the driver creates under
+# an id of this project's own (USB\RDCUXHCI_ROOT_HUB), the external hubs it
+# presents under two more (USB\RDCUXHCI_HUB, USB\RDCUXHCI_HUB30), and the
+# composite devices' parents under one more (USB\RDCUXHCI_COMPOSITE):
+# without that one a composite keyboard's functions would never appear in
+# text mode. These four are the only USB\ ids this file names. The
+# component id RDCUXHCI names the F6 option, not a device. The devices
+# behind the root hub are bound by Setup's own HID and storage drivers
+# (hidusb, kbdhid, mouhid, usbstor) through txtsetup.sif's own hardware-id
+# table, with usbd.sys, hidclass.sys and hidparse.sys loaded from Setup's
+# own source; none of them is on this disk.
+#
+# The 32-bit package's file is src\wdm\txtsetup.oem. The two are equal
+# outside their two description strings and what only the 32-bit file
+# carries: the helper's dll line (dll = d1, rdcuhlpr.sys), for which this
+# package has no file, and the "files from CD" option RDCUXW2K (Windows
+# 2000 and 32-bit XP) with its files, its hardware ids, its disk d2 and
+# the three [Config.*] sections, and that option's place as the 32-bit
+# default, which XP x64 and Server 2003 x64 do not need.
+#
+# ASCII only, CRLF line endings.
+
+[Disks]
+d1 = "RDC USB 3 Driver Disk (x64)", \rdcuxhci.sys, \
+
+[Defaults]
+scsi = RDCUXHCI
+
+[scsi]
+RDCUXHCI = "RDC USB 3 Controller (Windows XP x64)"
+
+[Files.scsi.RDCUXHCI]
+driver = d1, rdcuxhci.sys, rdcuxhci
+inf    = d1, rdcuxhci.inf
+
+[HardwareIds.scsi.RDCUXHCI]
+id = "PCI\CC_0C0330", "rdcuxhci"
+id = "USB\RDCUXHCI_ROOT_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB", "rdcuxhci"
+id = "USB\RDCUXHCI_HUB30", "rdcuxhci"
+id = "USB\RDCUXHCI_COMPOSITE", "rdcuxhci"

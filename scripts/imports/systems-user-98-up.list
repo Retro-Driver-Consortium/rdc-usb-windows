@@ -1,0 +1,8 @@
+# The scoped x86 installer's imports, held to the native release 1 systems
+# and to the WOW64 launcher environments.
+setup.exe-x86.allow          98 SE, ME, 2000, XP x86, Server 2003 x86, XP x64 WOW64, Server 2003 x64 WOW64
+rdcuwiz.exe-x86.allow        98 SE, ME, 2000, XP x86, Server 2003 x86
+rdcuinst.exe-x86.allow       98 SE, ME, 2000, XP x86, Server 2003 x86
+rdcuscr.exe-x86.allow        98 SE, ME, 2000, XP x86, Server 2003 x86
+rdcufin.exe-x86.allow        98 SE, ME, 2000, XP x86, Server 2003 x86
+installer-98-up-x86.allow    98 SE, ME, 2000, XP x86, Server 2003 x86, XP x64 WOW64, Server 2003 x64 WOW64

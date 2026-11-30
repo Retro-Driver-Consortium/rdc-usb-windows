@@ -1,0 +1,100 @@
+# The import list of rdcuxhci.sys, amd64 (AGENTS.md, "The rules that define
+# this repository"; design record 0001, section 7, "The import gate's lists
+# come along"), read by scripts/check-imports.ps1 for the image of that
+# architecture, release and qemu flavours.
+#
+# Checked against the images src/wdm builds (scripts/build-wdm.ps1), with
+# `check-imports.ps1 -Report`: the release image imports exactly the rows
+# marked `all`, the qemu image those and the one row marked `qemu`.
+# The removal of interrupt mode 4 (design record 0001, section 7.1),
+# regions of carried files included, left every row in use: no row is
+# imported only by what was not carried.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhci98-imports-amd64.allow
+# (git blob dd442c98054a108ea45a98ffccf3b1b18f2540aa; SHA-256 of `git show` of it
+# acd78015f931a7d6052c427932f173ac72e3750e9f321b350026d9bbeab0d6ca).
+# Every row of its [imports] section is carried: the pair, and its FLAVORS
+# column as FLAVOURS (`all`, or `qemu` for the test build). Its notes are
+# kept as evidence, less their citations of xHCI98's own tasks and records.
+#
+# Not carried as rows: xHCI98's REQUIREMENT column (every row is
+# `required` there, so an import the image stops using fails its gate; this
+# check does not fail on a row the image does not use), its SITES= limits
+# (named in the notes; this check reads no object files), and its [deny]
+# section, since a name not listed here fails already. The denied names,
+# for the record:
+#   ExAllocatePool ExFreePoolWithTag IoForwardIrpSynchronously
+#   IoSetCompletionRoutineEx IoCsqInitialize IoCsqInsertIrp
+#   IoCsqRemoveNextIrp
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!KeBugCheckEx                   all      nt52-amd64-export (hint 213, ntoskrnl RVA 0x41690 / ntkrnlmp 0x2E950); /GS __report_gsfailure only, bugcheck 0xF7
+ntoskrnl.exe!IoCreateDevice                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDeleteDevice                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoAttachDeviceToDeviceStack    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDetachDevice                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IofCallDriver                  all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IofCompleteRequest             all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeEvent              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeSetEvent                     all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeWaitForSingleObject          all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoStartNextPowerIrp            all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoCallDriver                   all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoSetPowerState                all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!RtlAssert                      qemu     nt52-amd64-export; WDK 7.1 checked-header ASSERTs only
+ntoskrnl.exe!IoAllocateIrp                  all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoFreeIrp                      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoConnectInterrupt             all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDisconnectInterrupt          all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoOpenDeviceRegistryKey        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeReleaseSpinLock              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeCancelTimer                  all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeClearEvent                   all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeDelayExecutionThread         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeDpc                all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInitializeTimer              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeInsertQueueDpc               all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!KeSetTimer                     all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmMapIoSpace                   all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmUnmapIoSpace                 all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PoRequestPowerIrp              all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PsCreateSystemThread           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!PsTerminateSystemThread        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObReferenceObjectByHandle      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObfDereferenceObject           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoIsWdmVersionAvailable        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoAllocateWorkItem             all      nt52-amd64-export; design record 0116
+ntoskrnl.exe!IoQueueWorkItem                all      nt52-amd64-export; design record 0116
+ntoskrnl.exe!IoFreeWorkItem                 all      nt52-amd64-export; design record 0116
+ntoskrnl.exe!RtlQueryRegistryValues         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwClose                        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwCreateKey                    all      nt52-amd64-export; the port switchover's first-session guard's volatile session key; amd64 only - the x86 image, which loads on 98 SE and ME, looks it up through the helper at run time
+ntoskrnl.exe!IoGetDmaAdapter                all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_dma.obj, which this check does not read
+HAL.dll!KeStallExecutionProcessor           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!DbgPrint                       all      nt52-amd64-export; the log ring's DebugView sink and the qemu trace (xhci_dbg.c), as on x86; xHCI98 restricts it to hcd_log.obj, xhci_dbg.obj, which this check does not read
+ntoskrnl.exe!IoInvalidateDeviceRelations    all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!RtlInitUnicodeString           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ObfReferenceObject             all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ExAllocatePoolWithTag          all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_pool.obj, which this check does not read
+ntoskrnl.exe!ExFreePool                     all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_pool.obj, which this check does not read
+ntoskrnl.exe!IoAllocateMdl                  all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_pool.obj, which this check does not read
+ntoskrnl.exe!IoFreeMdl                      all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_pool.obj, which this check does not read
+ntoskrnl.exe!MmBuildMdlForNonPagedPool      all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_pool.obj, which this check does not read
+ntoskrnl.exe!IoBuildPartialMdl              all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_stage.obj, which this check does not read
+ntoskrnl.exe!MmMapLockedPagesSpecifyCache   all      nt52-amd64-export; the window's mapping, NULL on failure; xHCI98 restricts it to hcd_stage.obj, which this check does not read
+ntoskrnl.exe!MmUnmapLockedPages             all      nt52-amd64-export; twin of the x86 row; xHCI98 restricts it to hcd_stage.obj, which this check does not read
+ntoskrnl.exe!IoAcquireCancelSpinLock        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoReleaseCancelSpinLock        all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoCreateSymbolicLink           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoGetDeviceObjectPointer       all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoDeleteSymbolicLink           all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoRegisterDeviceInterface      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoSetDeviceInterfaceState      all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoWMIRegistrationControl       all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!IoGetDeviceProperty            all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!ZwSetValueKey                  all      nt52-amd64-export; twin of the x86 row
+HAL.dll!HalGetBusData                       all      nt52-amd64-export; twin of the x86 row; also in WDK 7.1's wlh and win7 amd64 hal.lib
+ntoskrnl.exe!KeSynchronizeExecution         all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmGetSystemRoutineAddress      all      nt52-amd64-export; the amd64 caller of the MSI seam; xHCI98 restricts it to hcd_msi86.obj, which this check does not read

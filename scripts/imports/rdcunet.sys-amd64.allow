@@ -1,0 +1,58 @@
+# The import list of rdcunet.sys, amd64, the NDIS 5.1 miniport of USB4 networking, for XP x64 to 7 x64 (AGENTS.md, "The
+# rules that define this repository"; design record 0032, sections 3.6 and 9),
+# read by scripts/check-imports.ps1 for the image of that architecture, release
+# and qemu flavours: the release image imports exactly the rows marked `all`.
+#
+# Derived from xHCI98 3.6.0.0, scripts/import-gate/xhcinet-imports-amd64.allow
+# (git blob 3b1770943be9e4306d46938b08df91636e471af1; SHA-256 of `git show` of it
+# 6eb34aa1f9678606b49b1967de35c373ccd4e67a0937a9c8dcc837028c29c577).
+# Every row of its [imports] section is carried: the pair, and its FLAVORS
+# column as FLAVOURS. Its notes are kept as evidence, as written.
+# Not carried: xHCI98's REQUIREMENT column (every row `required`) and its
+# gate's profiles, whose evidence this repository holds otherwise (design
+# record 0032, section 3.6).
+# It has no [deny] section.
+#
+# MODULE!SYMBOL   FLAVOURS   notes
+
+ntoskrnl.exe!KeDelayExecutionThread        all      nt52-amd64-export
+ntoskrnl.exe!IoIsWdmVersionAvailable       all      nt52-amd64-export
+ntoskrnl.exe!KeBugCheckEx                  all      nt52-amd64-export; /GS __report_gsfailure only, bugcheck 0xF7 (as xhci98-imports-amd64.allow)
+ntoskrnl.exe!ObfDereferenceObject          all      nt52-amd64-export
+ntoskrnl.exe!ObReferenceObjectByHandle     all      nt52-amd64-export
+ntoskrnl.exe!ZwClose                       all      nt52-amd64-export
+ntoskrnl.exe!PsTerminateSystemThread       all      nt52-amd64-export
+ntoskrnl.exe!PsCreateSystemThread          all      nt52-amd64-export
+ntoskrnl.exe!KeClearEvent                  all      nt52-amd64-export
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc   all      nt52-amd64-export; NdisAcquireSpinLock and NdisReleaseSpinLock are these on amd64
+ntoskrnl.exe!IoFreeMdl                     all      nt52-amd64-export; NdisFreeBuffer expands to this on amd64
+ntoskrnl.exe!KeReleaseSpinLock             all      nt52-amd64-export; NdisAcquireSpinLock and NdisReleaseSpinLock are these on amd64
+ntoskrnl.exe!MmMapLockedPagesSpecifyCache  all      nt52-amd64-export; NdisQueryBufferSafe is this on amd64 (the send path, MmGetSystemAddressForMdlSafe)
+ntoskrnl.exe!IofCallDriver                 all      nt52-amd64-export
+ntoskrnl.exe!IoAllocateIrp                 all      nt52-amd64-export
+ntoskrnl.exe!IoFreeIrp                     all      nt52-amd64-export
+ntoskrnl.exe!KeWaitForSingleObject         all      nt52-amd64-export
+ntoskrnl.exe!KeInitializeEvent             all      nt52-amd64-export
+ntoskrnl.exe!KeSetEvent                    all      nt52-amd64-export
+ntoskrnl.exe!RtlAssert                     qemu     nt52-amd64-export; WDK 7.1 checked-header ASSERTs only
+NDIS.SYS!NdisAllocatePacket                all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMGetDeviceProperty            all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisReadConfiguration             all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisTerminateWrapper              all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMSetAttributesEx              all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisInitializeWrapper             all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMRegisterMiniport             all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisCloseConfiguration            all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisOpenConfiguration             all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisAllocateBuffer                all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisFreeBufferPool                all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisAllocateMemoryWithTag         all      NDIS 5.1 export on NT 5.2 and 6.x amd64; WDK 7.1 WNET amd64 ndis.lib; design record 0121
+NDIS.SYS!NdisAllocateBufferPool            all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisUnchainBufferAtFront          all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisAllocatePacketPool            all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisFreeMemory                    all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMIndicateStatus               all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMIndicateStatusComplete       all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisMSleep                        all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisFreePacket                    all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it
+NDIS.SYS!NdisFreePacketPool                all      NDIS 5.1 export on NT 5.2 and 6.x amd64; the legs read it

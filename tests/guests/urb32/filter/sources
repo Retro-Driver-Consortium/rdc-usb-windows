@@ -1,0 +1,5 @@
+# Test scaffolding (../README.md): built with WDK 7.1's build environment.
+TARGETNAME=urb32f
+TARGETTYPE=DRIVER
+MSC_WARNING_LEVEL=/W4 /WX
+SOURCES=urb32f.c

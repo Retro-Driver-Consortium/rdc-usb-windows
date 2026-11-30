@@ -1,0 +1,73 @@
+RDDET 1 platform nt version 5.1 build 2600 csd "Service Pack 3" wow64 0
+os.ProductName = [t1 n21] Microsoft Windows XP
+os.CurrentVersion = [t1 n4] 5.1
+os.CurrentBuildNumber = [t1 n5] 2600
+os.CSDVersion = [t1 n15] Service Pack 3
+os.CurrentType = [t1 n20] Multiprocessor Free
+os.ReleaseId = 
+os.UBR = 
+os.PROCESSOR_ARCHITECTURE = x86
+runtime cfgmgr32 loaded cm yes cm_prop yes version.dll yes scm yes
+
+[controller PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10\3&267a616a&0&40]
+reg.DeviceDesc = [t1 n61] (text)
+reg.LocationInformation = [t1 n32] PCI bus 0, device 8, function 0
+reg.Capabilities = [t4 n4] 0x00000006
+reg.UINumber = [t4 n4] 0x00000008
+reg.HardwareID = [t7 n146] PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10 | PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4 | PCI\VEN_8086&DEV_24CD&CC_0C0320 | PCI\VEN_8086&DEV_24CD&CC_0C03 {4 items}
+reg.CompatibleIDs = [t7 n135] PCI\VEN_8086&DEV_24CD&REV_10 | PCI\VEN_8086&DEV_24CD | PCI\VEN_8086&CC_0C0320 | PCI\VEN_8086&CC_0C03 | PCI\VEN_8086 | PCI\CC_0C0320 | PCI\CC_0C03 {7 items}
+reg.ClassGUID = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+reg.Class = [t1 n4] USB
+reg.Driver = [t1 n44] {36FC9E60-C465-11CF-8056-444553540000}\0002
+reg.Mfg = [t1 n6] (text)
+reg.Service = [t1 n8] usbehci
+reg.ConfigFlags = [t4 n4] 0x00000000
+reg.ParentIdPrefix = [t1 n13] 4&19674233&0
+type.reg hardware none compatible EHCI
+profile. (no key)
+driverkey SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}\0002
+  CoInstallers32 = [t7 n25] hccoin.dll,HCCOIN_Entry {1 items}
+  EnumPropPages32 = [t1 n40] usbui.dll,USBControllerPropPageProvider
+  Controller = [t3 n1] 01
+  InfPath = [t1 n12] usbport.inf
+  InfSection = [t1 n9] EHCI.Dev
+  InfSectionExt = [t1 n4] .NT
+  ProviderName = [t1 n10] Microsoft
+  DriverDateData = [t3 n8] 00,C0,C4,45,FF,08,C2,01
+  DriverDate = [t1 n9] 6-1-2002
+  DriverVersion = [t1 n11] 5.1.2600.0
+  MatchingDeviceId = [t1 n32] pci\ven_8086&dev_24cd&cc_0c0320
+  DriverDesc = [t1 n61] (text)
+  EnIdleEndpointSupport = [t4 n4] 0x00000000
+  EnIdleEndpointSupportEx = [t4 n4] 0x00000000
+  EnSoftRetry = [t4 n4] 0x00000000
+file C:\WINDOWS\INF\usbport.inf present size 23708 no version resource
+service usbehci
+  Type = [t4 n4] 0x00000001
+  Start = [t4 n4] 0x00000003
+  ErrorControl = [t4 n4] 0x00000001
+  Tag = [t4 n4] 0x00000010
+  ImagePath = [t2 n29] system32\DRIVERS\usbehci.sys
+  DisplayName = [t1 n59] (text)
+  Group = [t1 n5] Base
+file C:\WINDOWS\system32\DRIVERS\usbehci.sys present size 30208 version 5.1.2600.5512
+service state 4 exit 0
+cm.locate normal cr 13
+cm.locate phantom ok
+cm.node PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10\3&267A616A&0&40 status 0x00000000 problem 0 (cr 13)
+cm.DeviceDesc need 61 (cr 26) = [t1 n61] (text)
+cm.HardwareID need 146 (cr 26) = [t7 n146] PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4&REV_10 | PCI\VEN_8086&DEV_24CD&SUBSYS_11001AF4 | PCI\VEN_8086&DEV_24CD&CC_0C0320 | PCI\VEN_8086&DEV_24CD&CC_0C03 {4 items}
+cm.CompatibleIDs need 135 (cr 26) = [t7 n135] PCI\VEN_8086&DEV_24CD&REV_10 | PCI\VEN_8086&DEV_24CD | PCI\VEN_8086&CC_0C0320 | PCI\VEN_8086&CC_0C03 | PCI\VEN_8086 | PCI\CC_0C0320 | PCI\CC_0C03 {7 items}
+cm.Service need 8 (cr 26) = [t1 n8] usbehci
+cm.Class need 4 (cr 26) = [t1 n4] USB
+cm.ClassGUID need 39 (cr 26) = [t1 n39] {36FC9E60-C465-11CF-8056-444553540000}
+cm.Driver need 44 (cr 26) = [t1 n44] {36FC9E60-C465-11CF-8056-444553540000}\0002
+cm.ConfigFlags need 4 (cr 26) = [t4 n4] 0x00000000
+cm.Mfg need 6 (cr 26) = [t1 n6] (text)
+cm.FriendlyName need 0 (cr 37) = ! cr 37
+cm.LocationInformation need 32 (cr 26) = [t1 n32] PCI bus 0, device 8, function 0
+cm.UpperFilters need 0 (cr 37) = ! cr 37
+cm.LowerFilters need 0 (cr 37) = ! cr 37
+type.cm hardware none compatible EHCI
+
+RDDET END

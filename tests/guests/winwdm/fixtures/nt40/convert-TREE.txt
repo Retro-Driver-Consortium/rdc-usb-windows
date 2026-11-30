@@ -1,0 +1,2 @@
+0 started rdcuxhci PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01 [0] \Device\WdmPdo0 caps:00000020
+  1 started rdcuxhci USB\RDCUXHCI_ROOT_HUB [0] \Device\RDCURH1 caps:00000000

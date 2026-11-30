@@ -1,0 +1,36 @@
+; OTHERHC.INF - a guest test's stand-in for another manufacturer's driver on
+; QEMU's xHCI controller (tests/guests/installer/README.md): it binds the
+; controller to a service of its own whose image is Windows' own null.sys,
+; a driver that takes no device, so the controller is bound and does not
+; work, and no code but Windows' own is named. It copies no file. (A
+; service whose image does not exist was refused by Windows XP's setup:
+; error 0xE0000217.) Guest-only on Windows 2000 and XP, and used as the
+; removable prior package in the Windows 10 x86 missing-source fixture.
+; The Windows 10 base must allow the unsigned fixture package.
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%P%
+
+[Manufacturer]
+%P%=M
+
+[M]
+%D%=I,PCI\VEN_1B36&DEV_000D
+
+[I]
+
+[I.Services]
+AddService=rdtother,2,S
+
+[S]
+DisplayName=%D%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\null.sys
+
+[Strings]
+P="rdc-usb-windows guest test"
+D="Guest test: another driver on the xHCI controller, which takes no device"

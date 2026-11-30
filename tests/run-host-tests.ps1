@@ -1,0 +1,880 @@
+# run-host-tests.ps1 - the host suites of xHCI98's installer and USB Tree that
+# run on the files arrived here alone (tests\host, src\installer\README.md and
+# src\tree\README.md, "Host tests"), built as xHCI98's test\run-host-tests.cmd
+# builds them: MSVC 6.0,
+# cl /nologo /W3 /WX /Za /DXHCI_HOST_TEST, each suite with the files that
+# script links it with, and each run and read for its "N checks, 0 failures"
+# line.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-host-tests.ps1
+#       [-Root <tree>] [-CoreDir <dir>] [-ClassDir <dir>] [-Msvc6 <dir>] [-Rebuild]
+#       [-CheckStage [-StageDir <dir>] | -CheckIcons]
+#
+# The suites, in a stage under out\tests\host (scripts\build-programs.psm1,
+# New-ProgramStage, with tests\host beside src\installer, src\tree and
+# src\include and the core's files): test_wizlay, test_di, test_dijob,
+# test_trpop, test_trctx and test_trpsw; and this repository's own suite of
+# the bus driver's 0x32 rules, test_urbx (src\wdm\rdcu_urbx.h with the core's
+# xhci_pipe.c; design record 0005), and of its fill of an isochronous
+# transfer's packet lengths, test_isofill (src\wdm\rdcu_hcd_io.c, staged in
+# wdm and read, with the core's xhci_pipe.c; rdc-usb-core's design record
+# 0063, question 1374), and of the bandwidth figures of the
+# WMI block GUID_USB_WMI_DEVICE_PERF_INFO, test_perf (src\wdm\rdcu_perf.h;
+# design record 0014), and of the DMA memory's boot ledger across driver
+# images, test_ledger (src\wdm\rdcu_ledger.h with the core's xhci_stage.c;
+# design record 0001, section 6.6); and xHCI98's suite of RDCUPFW's pure halves, test_pfw
+# (src\vxd\pfw's rdcu_pfw_scan.c, rdcu_pfw_line.c and rdcu_pfw_ids.c and
+# src\wdm\pfw's rdcu_pfw_ntdec.c, with src\wdm\cm's rdcucm.inf; design
+# record 0017, section 11.2); and xHCI98's suite of interrupt mode 4's
+# pure half, test_msg4 (src\wdm\rdcu_msg4.c with the core's xhci_poll.c, as
+# xHCI98's runner links it; design record 0009); and this repository's
+# suite of where mode 4 may run, test_m4gate (src\wdm\rdcu_m4gate.c; design
+# record 0009, section 13); and this repository's suite of whether the
+# shutdown gives the xHCI controller back to its firmware, test_s5hb
+# (src\wdm\rdcu_s5hb.c; design record 0060, section 18); and this
+# repository's suite of the start's check
+# beside WINUSB's NT driver, test_coex (src\wdm\rdcu_coex.c; design record
+# 0061, section 7); and this repository's suite of the pure part of NT 3.1
+# to 4.0's boot piece under rdc-winwdm, test_ntboot (src\ntboot\rdcubtp.c;
+# design record 0068, section 7), and of its key list's generator, test_ntkeys
+# (src\ntboot\rdcukeys.c with src\installer\rdcu_inst_nt.c, held to the
+# installer's NT route's writes); and this repository's suite of usbstor kept a
+# boot driver when the system disk is behind this driver, test_ustor
+# (src\wdm\rdcu_ustor.c; design record 0058); and xHCI98's suite of the
+# operating system's message-signalled interrupts and the x86 helper's
+# channel, test_msi (src\wdm\xhci_msi.c and xhci_hlpr.c, as xHCI98's runner
+# and rdc-usb-core's linked it; design record 0018, section 4); and xHCI98's
+# suite of the connection manager's known-board route, test_cm_oscp
+# (src\wdm\cm\cm_oscp.c, staged as include\cm, with rdc-usb-core's
+# src\usb4\cm_oscs.c beside it, the SMBIOS half, whose own cases are that
+# repository's test_cm_oscs since its design record 0064), built twice as xHCI98's
+# runner and rdc-usb-core's built it: as the driver's host build, and as
+# test_cm_oscp_rel with CM_OSCP_RELEASE, as the installer compiles it
+# (rdc-usb-core design record 0051, step 4); and this
+# repository's suite
+# of the streams header, test_streams_map (src\include\rdcu_streams.h with
+# rdc-usb-core's src\include\rdcustream.h and rdcuhost.h, staged from the
+# core's checkout given as -CoreDir, as coreinc; design record
+# 0011, section 5.6), also built and run on amd64, with WDK
+# 7.1's amd64 compiler and without /Za, which that kit's headers do not
+# take, because its layouts are asserted per target. And the suite of this
+# project's usbd.sys, test_usbd (src\wdm\usbd\rdcu_usbd.c with the core's
+# xhci_pipe.c; design record 0024, section 11), run on amd64 too.
+# And this repository's suite of the shared host unit and the transfer
+# model's pure parts, test_wsvc (src\wdm\rdcu_wsvc_pure.c, staged in wdm;
+# design record 0060, sections 6 and 8), run on amd64 too.
+# And this repository's suite of the walk and answers of a select's
+# interface entries, test_cfgpure (src\wdm\rdcu_hcd_cfgpure.c, staged in
+# wdm, with the core's xhci_pipe.c; design record 0060, section 17.2), run
+# on amd64 too.
+# And this repository's suite of the value 2 of RdcUsbCmRingInterrupt in
+# Setup's and the Tree's rows, test_cmring (src\installer\rdcu_inst_core.c
+# with src\tree\rdcu_tr_set.c, linked as xHCI98's runner links test_trset;
+# design record 0017, section 12, step 9).
+# And this repository's suite of the contract's services rdc-usb-core's
+# record 0050, pair 6 asks of the bus driver, test_csvc
+# (src\wdm\rdcu_hcd_csvc.c with RDCU_CSVC_HOST, staged in wdm, against the
+# model test_csvc.h and the core's rdcuhost.h as coreinc), run on amd64 too,
+# where a size past 32 bits is held; with record 0058, step 5 the
+# controller's DMA blocks and their register too.
+# And test_hcd_clientstate, running the actual provider in
+# src\wdm\rdcu_hcd_enum.c with the client-state shim and the extracted
+# hcdResumeKeepWait body, on x86 and amd64.
+# Record 0083's test_xhci_suspbridge builds the Windows adapter, settlement
+# and worker bodies with kernel fakes. It runs at both host widths.
+# And xHCI98's suites of the Tree's files that link the connection manager's
+# answer builders, test_trrst, test_trlog, test_trpci, test_tracpi and
+# test_trnet plus this project's test_trnet_device (src\wdm\cm and the
+# core's src\usb4, staged as include\cm).
+# And xHCI98's suite of the link-state channel's pure half, test_cm_nvlink
+# (src\wdm\cm\rdcu_cm_nvlink.c with tier A's tbt_topo.h, staged as
+# include\cm; design record 0028, section 9).
+# And xHCI98's suite of the connection manager's port lists and tunnel id,
+# test_cm_ports (src\wdm\cm\cm_ports.c, tier B, staged as include\cm, with
+# rdcucm.inf and rdcucmf.inf, which it reads; design record 0017, section 11.2).
+# And xHCI98's suites of the connection manager's state machines, each on its
+# pure half in src\wdm\cm, staged as include\cm, linked as xHCI98's runner
+# links them: test_cm_breq, test_cm_call, test_cm_eject (with
+# rdcu_cm_nvlink.c), test_cm_irq, test_cm_iso, test_cm_marks (with
+# cm_ports.c), test_cm_noirq and test_cm_pwrr; test_cm_breq and test_cm_irq
+# run on amd64 too, whose resource descriptors are larger; and this
+# repository's test_cm_smgap, rules of rdcu_cm_eject.c and rdcu_cm_marks.c
+# those suites leave unread (design record 0017, section 11.2; task 9.14;
+# docs\testing\cm-tier-b-suites.md).
+# And this repository's suites of the upgrade's journal, test_jrn
+# (src\installer\rdcu_inst_jrn.c; design record 0002, sections 6.6, 6.7 and 6.9),
+# and of the Windows disk's place on 98 SE and ME, test_bdk
+# (src\installer\rdcu_inst_bdk.c; design record 0002, sections 6.3, 6.9 and 6.11),
+# and of the upgrade's first stage as the engine runs it, test_upg
+# (src\installer\rdcu_inst_upg.c with rdcu_inst_jrn.c and rdcu_inst_x98.c; design record 0056).
+# And of the leftovers of an uninstalled xHCI98, test_left
+# (src\installer\rdcu_inst_left.c with rdcu_inst_x98.c; design record 0002, section 6.4).
+# And of the detection of rdc-winwdm, test_wwdm (src\installer\rdcu_inst_wwdm.c;
+# design record 0054). And of the install on Windows 95, test_w95
+# (src\installer\rdcu_inst_w95.c with rdcu_inst_stk.c and rdcu_inst_core.c;
+# design record 0057, section 7), and its helper's pciread job, test_w95pci
+# (src\installer\rdcu_inst_w95.c with di\rdcu_di_core.c; question 1333).
+# And of the staged INFs, confirmed plan steps and results on the four
+# installer routes when the EHCI box acts, test_ehcistage (design record
+# 0002, sections 8.13 and 8.15), with fixtures for Windows I/O.
+# test_ehcipci runs the EHCI PCI PDO write and completion against a fake bus.
+# test_ehciiso runs the WDM isochronous request and bounce cache against
+# the core contract with a fake pipe (design record 0016, section 16).
+# And of the install on NT 3.1 to 4.0 under rdc-winwdm, test_ntinst
+# (src\installer\rdcu_inst_nt.c; design record 0057, section 6), which reads
+# the older systems' INFs rdcuxhcw.inf, rdcuehcw.inf and rdcucmw.inf, staged
+# as winwdm. And of the runtime unit of the x86 programs for NT 3.1, its pure
+# half, test_rt31 (src\installer\rdcu_rt31.c; design record 0057, section 13).
+# And of the 98/ME storage bridge's two copies, their order and their
+# rollback on a file set that fails them on purpose, with the UAS bridge's
+# transaction beside it, test_pdr (src\installer\rdcu_inst_pdr.c; design
+# record 0063).
+# And the WPA supplicant's one plan-and-summary line, test_wpa
+# (src\installer\rdcu_inst_wpa.c; design record 0069): the system's marker
+# and the two wordings.
+# And xHCI98's suite of USB4 networking's upcall queues of 98 SE and ME,
+# test_net_upq (src\wdm\net\rdcu_net_upq.c, staged as wdm\net with
+# src\wdm\xhci_compat.h as wdm; design record 0032, section 11.2).
+# And this repository's suite of the controller names (roadmap task 11.5),
+# test_names (src\installer\rdcu_inst_core.c's table of names, the names it
+# builds and its FriendlyName decision), which reads rdcuxhci.inf and
+# rdcuxhci-amd64.inf (as wdm), rdcucm.inf and rdcucm-amd64.inf (as
+# include\cm) and docs\using\controller-names.md (as docs) and holds each
+# name to the table.
+# And this project's suites of the three units that had none of their own:
+# test_board (src\installer\rdcu_inst_board.c, the ASM4242 board's identity,
+# linked with cm_oscp.c and the core's cm_oscs.c as the installer compiles it,
+# /DCM_OSCP_RELEASE), test_help and test_help_98up (src\installer\rdcu_inst_help.c, the Help
+# texts and their routes) and test_trset (src\tree\rdcu_tr_set.c, the Tree's
+# settings table, its values, its texts and the elevated run's request).
+# And this repository's suites of two more units that had none: test_qry
+# (src\wdm\rdcu_qry.c, rdcu_qryb.h, the query answer builder: every framing
+# branch of XhciQryAnswer over each buffer tier, the read-backs and *info)
+# and test_dname (src\wdm\rdcu_dname.c, the controller's \DosDevices name
+# bitmap: claim, claim-down, release, held, a full bitmap, its wraparound,
+# and the probe's and the delete's statuses).
+# And this repository's suite of Windows 8's client contract, test_usbdx
+# (src\wdm\rdcu_usbdx.c; design record 0011, sections 2 and 3.3): the V1
+# interface query answered at 0x602, the STATIC_STREAMS capability, the URB
+# 0x35 open of 15 streams, and the short-read rule (XhciUsbdxShortOk),
+# replaying xHCI98's field case of Windows 8's uaspstor carried back to
+# Windows 7 x64 (xHCI98 design record 13 sections 6.13.11-6.13.12; run-50,
+# "50.25", legs G1, G2, L1 and L2).
+# And this repository's suite of the log export's door of both WDM
+# drivers, test_lgx (src\wdm\rdcu_lgx.c with src\include\rdculogx.h, around
+# rdc-usb-core's src\common\usblogx.c and usblogw.c, the contract build,
+# staged from the core's checkout as corecom with rdcucore.h in coreinc;
+# design record 0064, section 6).
+# And this repository's suite of the streams extension's pure half,
+# test_sext (src\wdm\rdcu_sext.c, IOCTL_RDCU_STREAMS_EXT's checks and
+# answers, against rdc-usb-core's rdcutypes.h; design record 0011, section
+# 9), on x86 and amd64.
+# And this project's suites of the two installer units that had none of
+# their own: test_bootp (src\installer\rdcu_inst_bootp.c, whether the disk
+# Windows starts from sits below a devnode that names a filter, against a
+# fake configuration manager and SetupAPI) and test_silentinst
+# (src\installer\rdcu_inst_silent.c, the silent install's SilentClasses
+# merge, against an in-memory registry); both compile with
+# tests\host\fakewin's headers in place of Windows'.
+# test_btm runs the installer boot-media self-test with the TXTSETUP.OEM
+# resource, checking Setup target mappings and the folder and floppy
+# offer masks.
+# xHCI98's test_inst and its test_trset, which read xHCI98's INFs and more
+# that is not here, are still not carried (the READMEs). Suites run on x86
+# with MSVC 6.0 unless marked Amd64Only. WDK 7.1 runs the amd64 legs for
+# suites marked Amd64 or Amd64Only.
+#
+# Kits: -Msvc6, else RDCU_MSVC6, else tools\MSVC600; WDK 7.1 (for the amd64
+# leg): RDCU_WDK71, else tools\WinDDK71. -CoreDir, the root of
+# rdc-usb-core's checkout, else as scripts\build-wdm.ps1 finds it
+# (scripts\common.psm1, Resolve-CoreRoot).
+#
+# A suite whose inputs are unchanged is not built again (tests\testcache.ps1):
+# its image is kept in obj\testcache with a stamp of its sources, the headers
+# they include, the toolchain's files and libraries, the toolchain's own
+# environment and the command line, and run from there; -Rebuild, or
+# RDCU_REBUILD=1, builds every suite. The reuse is for iteration only: a result
+# that is recorded comes from a run with -Rebuild or RDCU_REBUILD=1
+# (docs\build-and-test.md, "Reuse of test programs").
+#
+# -CheckStage builds and runs nothing and needs no kit: it stages as a run does,
+# into the folder -StageDir names (required with it, and new or empty: the stage
+# makes it again, so it is a scratch folder and never out\tests\host), prints "row: <name>
+# <sources>" for each row of the $suites table as it stands, and "missing: <name>
+# <file>" for each file or folder a row names that the stage does not hold, and
+# exits 1 when any is missing (scripts\check-suites.py reads this).
+#
+# -CheckIcons runs only the generated icon check and needs no kit or core.
+#
+# Exit 0 when every selected check reported no failure; 1 otherwise.
+
+[CmdletBinding()]
+param(
+    [string]$Root = "",
+    [string]$CoreDir = "",
+    [string]$ClassDir = "",
+    [string]$Msvc6 = "",
+    [switch]$Rebuild,
+    [switch]$CheckStage,
+    [switch]$CheckIcons,
+    [string]$StageDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version 2.0
+$scripts = Join-Path $PSScriptRoot "..\scripts"
+Import-Module (Join-Path $scripts "common.psm1") -Force
+Import-Module (Join-Path $scripts "build-programs.psm1") -Force
+. (Join-Path $PSScriptRoot "testcache.ps1")
+if ($Root -eq "") { $Root = Get-RepoRoot }
+$Root = (Resolve-Path -LiteralPath $Root).Path
+$python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+$iconCheck = Join-Path $Root "tests\host\check_icons.py"
+if ($CheckIcons) {
+    & $python -B $iconCheck $Root
+    exit $LASTEXITCODE
+}
+$CoreDir = Resolve-CoreRoot $Root $CoreDir
+if (-not (Test-Path -LiteralPath $CoreDir -PathType Container)) { Write-Err "no core checkout at $CoreDir (-CoreDir, the root of rdc-usb-core's checkout)"; exit 1 }
+$CoreDir = (Resolve-Path -LiteralPath $CoreDir).Path
+if ($ClassDir -eq "") {
+    $ClassDir = if (($fdEnv = Get-FunctionDriversEnvDir)) { $fdEnv } else { Join-Path $Root "..\rdc-usb-function-drivers" }
+}
+if (Test-Path -LiteralPath $ClassDir -PathType Container) {
+    $ClassDir = (Resolve-Path -LiteralPath $ClassDir).Path
+} elseif ($PSBoundParameters.ContainsKey("ClassDir")) {
+    throw "no function-driver checkout at $ClassDir"
+}
+$kits = Get-Kits $Root $Msvc6
+if (-not $CheckStage) {
+    $why = Test-ToolKit $kits "msvc6"
+    if ($null -ne $why) { Write-Err $why; exit 1 }
+}
+
+$suites = @(
+    @{ Name = "test_wizlay"; Src = "test_wizlay.c ..\installer\rdcu_wiz_lay.c" },
+    @{ Name = "test_di"; Src = "test_di.c ..\installer\di\rdcu_di_core.c" },
+    @{ Name = "test_dijob"; Src = "test_dijob.c ..\installer\rdcu_inst_core.c ..\installer\di\rdcu_di_core.c" },
+    @{ Name = "test_trpop"; Src = "test_trpop.c ..\tree\rdcu_tr_pop.c" },
+    @{ Name = "test_trctx"; Src = "test_trctx.c ..\tree\rdcu_tr_ctx.c" },
+    @{ Name = "test_trwcm"; Src = "test_trwcm.c ..\tree\rdcu_tr_wcm.c" },
+    @{ Name = "test_trpsw"; Src = "test_trpsw.c ..\tree\rdcu_tr_pswt.c ..\include\xhci_psw.c" },
+    @{ Name = "test_tr"; Src = "test_tr.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_cmring"; Src = "test_cmring.c ..\tree\rdcu_tr_set.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c ..\include\xhci_psw.c" },
+    @{ Name = "test_trreg"; Src = "test_trreg.c ..\tree\rdcu_tr_reg.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_trred"; Src = "test_trred.c ..\tree\rdcu_tr_red.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_trdiag"; Src = "test_trdiag.c ..\tree\rdcu_tr_diag.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trrst"; Src = "test_trrst.c ..\tree\rdcu_tr_rst.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_pci.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_query.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trlog"; Src = "test_trlog.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_query.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trlgx"; Src = "test_trlgx.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trpci"; Src = "test_trpci.c ..\tree\rdcu_tr_pci.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qpci.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_tracpi"; Src = "/I..\include test_tracpi.c ..\tree\rdcu_tr_acpi.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qacpi.c ..\wdm\rdcu_acpi.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trnet"; Src = "test_trnet.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qnet.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_trnet_device"; Src = "test_trnet_device.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qnet.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_ej9x"; Src = "test_ej9x.c ..\installer\rdcu_inst_ej9x.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_mark"; Src = "test_mark.c ..\wdm\rdcu_mark_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_silent"; Src = "/I..\include test_silent.c ..\wdm\rdcu_silent.c" },
+    @{ Name = "test_silreg"; Src = "/I..\include test_silreg.c ..\wdm\rdcu_silent.c" },
+    @{ Name = "test_mwkey"; Src = "test_mwkey.c" },
+    @{ Name = "test_silname"; Src = "test_silname.c" },
+    @{ Name = "test_x98"; Src = "test_x98.c ..\installer\rdcu_inst_x98.c" },
+    @{ Name = "test_x98_inst"; Src = "test_x98_inst.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_jrn"; Src = "test_jrn.c ..\installer\rdcu_inst_jrn.c" },
+    @{ Name = "test_bdk"; Src = "test_bdk.c ..\installer\rdcu_inst_bdk.c" },
+    @{ Name = "test_upg"; Src = "test_upg.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_upgset"; Src = "test_upgset.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_left"; Src = "test_left.c ..\installer\rdcu_inst_left.c ..\installer\rdcu_inst_x98.c" },
+    @{ Name = "test_wwdm"; Src = "test_wwdm.c ..\installer\rdcu_inst_wwdm.c" },
+    @{ Name = "test_w95"; Src = "test_w95.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_w95pci"; Src = "test_w95pci.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c ..\installer\di\rdcu_di_core.c" },
+    @{ Name = "test_ntinst"; Src = "test_ntinst.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_rt31"; Src = "test_rt31.c ..\installer\rdcu_rt31.c" },
+    @{ Name = "test_infours"; Src = "test_infours.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_board"; Src = "/DCM_OSCP_RELEASE test_board.c ..\installer\rdcu_inst_board.c ..\installer\rdcu_inst_core.c ..\include\cm\cm_oscp.c ..\include\cm\cm_oscs.c" },
+    @{ Name = "test_help"; Src = "test_help.c ..\installer\rdcu_inst_help.c" },
+    @{ Name = "test_help_98up"; Src = "/DRDCU_SCOPE_98UP test_help.c ..\installer\rdcu_inst_help.c" },
+    @{ Name = "test_trset"; Src = "test_trset.c ..\tree\rdcu_tr_set.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c ..\include\xhci_psw.c ..\include\cm\rdcu_cm_query.c" },
+    @{ Name = "test_names"; Src = "test_names.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_nusb"; Src = "test_nusb.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ehcistage"; Src = "test_ehcistage.c" },
+    @{ Name = "test_ehciiso"; Src = "/I..\coreinc test_ehciiso.c" },
+    @{ Name = "test_ehcipci"; Src = "/I..\ehciinc test_ehcipci.c" },
+    @{ Name = "test_stk"; Src = "test_stk.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_wizcomponents"; Src = "test_wizcomponents.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_wiz_lay.c"; WindowsHeaders = $true
+       Resource = @("test_wizcomponents.rc", "wizcomponents_dialog.rc", "..\installer\rdcuwiz_res.h") },
+    @{ Name = "test_wizchoices"; Src = "test_wizchoices.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_fnj"; Src = "/Ifakewin test_fnj.c" },
+    @{ Name = "test_fnplan"; Src = "test_fnplan.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_cls"; Src = "test_cls.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ext"; Src = "test_ext.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c" },
+    @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ext_table"; Src = "test_ext_table.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_vid"; Src = "test_vid.c ..\installer\rdcu_inst_vid.c" },
+    @{ Name = "test_pdr"; Src = "/I..\installer test_pdr.c ..\installer\rdcu_inst_pdr.c" },
+    @{ Name = "test_wpa"; Src = "test_wpa.c ..\installer\rdcu_inst_wpa.c" },
+    @{ Name = "test_parts"; Src = "test_parts.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_safe"; Src = "test_safe.c ..\installer\rdcu_inst_safe.c" },
+    @{ Name = "test_una"; Src = "test_una.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trkey"; Src = "test_trkey.c ..\installer\rdcu_inst_trkey.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_urbx"; Src = "test_urbx.c ..\include\xhci_pipe.c" },
+    @{ Name = "test_isofill"; Src = "test_isofill.c ..\include\xhci_pipe.c" },
+    @{ Name = "test_perf"; Src = "test_perf.c" },
+    @{ Name = "test_ledger"; Src = "/I..\include test_ledger.c ..\include\xhci_stage.c" },
+    @{ Name = "test_plat"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_plat.c ..\wdm\rdcuplat.c"; Amd64 = $true },
+    @{ Name = "test_platp"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_platp.c ..\wdm\rdcuplat.c"; Amd64 = $true },
+    @{ Name = "test_platctl"; Src = "test_platctl.c" },
+    @{ Name = "test_platxhci"; Src = "test_platxhci.c" },
+    @{ Name = "test_hlpr"; Src = "test_hlpr.c" },
+    @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
+    @{ Name = "test_xhci_work"; Src = "/I. /I..\wdm /I..\coreinc test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
+    @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /I. /I..\wdm /I..\coreinc test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
+    @{ Name = "test_xhci_fdo_work"; Src = "/I. /I..\coreinc test_xhci_fdo_work.c"; Amd64 = $true },
+    @{ Name = "test_csvc"; Src = "/DRDCU_CSVC_HOST /I. /I..\coreinc test_csvc.c ..\wdm\rdcu_hcd_csvc.c"; Amd64 = $true },
+    @{ Name = "test_hcd_clientstate"; Src = "/DRDCU_CLIENTSTATE_HOST /I. /I..\coreinc test_hcd_clientstate.c ..\wdm\rdcu_hcd_enum.c"; Amd64 = $true },
+    @{ Name = "test_pfw"; Src = "test_pfw.c ..\pfw\rdcu_pfw_scan.c ..\pfw\rdcu_pfw_line.c ..\pfw\rdcu_pfw_ids.c ..\pfw\rdcu_pfw_ntdec.c" },
+    @{ Name = "test_net_upq"; Src = "/I..\include test_net_upq.c ..\wdm\net\rdcu_net_upq.c" },
+    @{ Name = "test_door_desc"; Src = "/I..\include /I..\coreinc /I..\corecom test_door_desc.c"; Amd64 = $true },
+    @{ Name = "test_ehci"; Src = "/I..\include /I..\coreinc /I..\corecom ..\corecom\rdcuclock.c ..\corecom\rdcuhcwin.c test_ehci.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c"; Amd64 = $true },
+    @{ Name = "test_msg4"; Src = "/I..\include test_msg4.c ..\wdm\rdcu_msg4.c ..\include\xhci_msg4.c ..\include\xhci_poll.c" },
+    @{ Name = "test_injgate"; Src = "test_injgate.c"; Amd64 = $true },
+    @{ Name = "test_m4gate"; Src = "/I..\include test_m4gate.c ..\wdm\rdcu_m4gate.c" },
+    @{ Name = "test_s5hb"; Src = "/I..\include test_s5hb.c ..\wdm\rdcu_s5hb.c" },
+    @{ Name = "test_coex"; Src = "test_coex.c ..\wdm\rdcu_coex.c" },
+    @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c" },
+    @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c"; WindowsHeaders = $true },
+    @{ Name = "test_inst_scope"; Src = "/DRDCU_SCOPE_98UP test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
+    @{ Name = "test_btm"; Src = "test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
+       Resource = @("test_btm.rc", "..\installer\rdcu_inst_btm.h", "..\wdm\txtsetup.oem") },
+    @{ Name = "test_btm_98up"; Src = "/DRDCU_SCOPE_98UP test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
+       Resource = @("test_btm.rc", "..\installer\rdcu_inst_btm.h", "..\wdm\txtsetup.oem") },
+    @{ Name = "test_bootconv"; Src = "test_bootconv.c ..\bootconv\rdcubcp.c"; Amd64 = $true },
+    @{ Name = "test_bootsource"; Src = "test_bootsource.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c ..\bootconv\rdcubio.c"; Amd64 = $true },
+    @{ Name = "test_bootsource_98up"; Src = "/DRDCU_SCOPE_98UP test_bootsource.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c ..\bootconv\rdcubio.c"; Amd64 = $true },
+    @{ Name = "test_bootflow"; Src = "test_bootflow.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true; Amd64 = $true },
+    @{ Name = "test_bootlaunch"; Src = "/DRDCUB_FRONT_NT test_bootflow.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true },
+    @{ Name = "test_boot9x"; Src = "/DRDCUB_FRONT_W9X /DRDCUB_BDK_READER test_bootflow.c ..\installer\rdcu_inst_bdk.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_nusb.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true },
+    @{ Name = "test_bootwin"; Src = "test_bootwin.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true; Amd64 = $true },
+    @{ Name = "test_bootrst"; Src = "test_bootrst.c ..\bootconv\rdcubcp.c ..\ntboot\rdcubtp.c ..\bootconv\rdcubio.c"; Amd64 = $true },
+    @{ Name = "test_ntboot"; Src = "test_ntboot.c ..\ntboot\rdcubtp.c" },
+    @{ Name = "test_ntkeys"; Src = "test_ntkeys.c ..\ntboot\rdcukeys.c ..\ntboot\rdcubtp.c ..\installer\rdcu_inst_nt.c ..\bootconv\rdcubio.c ..\bootconv\rdcubcp.c" },
+    @{ Name = "test_ustor"; Src = "/I..\include test_ustor.c ..\wdm\rdcu_ustor.c" },
+    @{ Name = "test_msi"; Src = "/I..\include test_msi.c ..\wdm\xhci_msi.c ..\wdm\xhci_hlpr.c" },
+    @{ Name = "test_cm_oscp"; Src = "test_cm_oscp.c ..\include\cm\cm_oscp.c ..\include\cm\cm_oscs.c" },
+    @{ Name = "test_cm_oscp_rel"; Src = "/DCM_OSCP_RELEASE test_cm_oscp.c ..\include\cm\cm_oscp.c ..\include\cm\cm_oscs.c" },
+    @{ Name = "test_cm_nvlink"; Src = "/I..\coreinc test_cm_nvlink.c ..\include\cm\rdcu_cm_nvlink.c" },
+    @{ Name = "test_cm_ports"; Src = "test_cm_ports.c ..\include\cm\cm_ports.c" },
+    @{ Name = "test_cm_breq"; Src = "test_cm_breq.c ..\include\cm\rdcu_cm_breq.c"; Amd64 = $true },
+    @{ Name = "test_cm_call"; Src = "test_cm_call.c ..\include\cm\rdcu_cm_call.c" },
+    @{ Name = "test_cm_eject"; Src = "/I..\coreinc test_cm_eject.c ..\include\cm\rdcu_cm_eject.c ..\include\cm\rdcu_cm_nvlink.c" },
+    @{ Name = "test_cm_irq"; Src = "test_cm_irq.c ..\include\cm\rdcu_cm_irq.c"; Amd64 = $true },
+    @{ Name = "test_cm_iso"; Src = "test_cm_iso.c ..\include\cm\rdcu_cm_iso.c" },
+    @{ Name = "test_cm_marks"; Src = "test_cm_marks.c ..\include\cm\rdcu_cm_marks.c ..\include\cm\cm_ports.c" },
+    @{ Name = "test_cm_noirq"; Src = "test_cm_noirq.c ..\include\cm\rdcu_cm_noirq.c" },
+    @{ Name = "test_cm_pwrr"; Src = "test_cm_pwrr.c ..\include\cm\rdcu_cm_pwrr.c" },
+    @{ Name = "test_cm_smgap"; Src = "/I..\coreinc test_cm_smgap.c ..\include\cm\rdcu_cm_eject.c ..\include\cm\rdcu_cm_marks.c" },
+    # xHCI98's suites of the connection manager's readers and formats (design record 0017,
+    # section 11.2; task 9.14): the 9x tunnel id, the query device's answer and its
+    # networking answer, and the state snapshot with the Tree's reader of it.
+    @{ Name = "test_cm_tagid"; Src = "test_cm_tagid.c ..\include\cm\rdcu_cm_tagid.c" },
+    @{ Name = "test_cm_query"; Src = "test_cm_query.c ..\include\cm\rdcu_cm_query.c ..\include\cm\cm_status.c" },
+    @{ Name = "test_cm_qnet"; Src = "test_cm_qnet.c ..\include\cm\rdcu_cm_qnet.c" },
+    @{ Name = "test_cm_snap"; Src = "test_cm_snap.c ..\include\cm\rdcu_cm_snap.c ..\include\cm\rdcu_cm_snapf.c ..\tree\rdcu_tr_cms.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
+    @{ Name = "test_streams_map"; Src = "/I..\coreinc test_streams_map.c"; Amd64 = $true },
+    @{ Name = "test_usbd"; Src = "/DRDCU_USBD_WITH_CORE test_usbd.c ..\usbd\rdcu_usbd.c ..\include\xhci_pipe.c"; Amd64 = $true },
+    @{ Name = "test_wsvc"; Src = "/I..\wdm test_wsvc.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
+    @{ Name = "test_cfgpure"; Src = "/I..\wdm /I..\include test_cfgpure.c ..\wdm\rdcu_hcd_cfgpure.c ..\include\xhci_pipe.c"; Amd64 = $true },
+    @{ Name = "test_qry"; Src = "/I..\include test_qry.c ..\wdm\rdcu_qry.c" },
+    @{ Name = "test_dname"; Src = "/I..\include test_dname.c ..\wdm\rdcu_dname.c" },
+    @{ Name = "test_usbdx"; Src = "/I..\include test_usbdx.c ..\wdm\rdcu_usbdx.c" },
+    @{ Name = "test_lgx"; Src = "/DRDCU_ON_CONTRACT /I..\wdm /I..\include /I..\coreinc /I..\corecom test_lgx.c ..\wdm\rdcu_lgx.c ..\corecom\usblogx.c ..\corecom\usblogw.c" },
+    @{ Name = "test_sext"; Src = "/I..\wdm /I..\include /I..\coreinc test_sext.c ..\wdm\rdcu_sext.c"; Amd64 = $true },
+    @{ Name = "test_bootp"; Src = "/Ifakewin test_bootp.c ..\installer\rdcu_inst_bootp.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_silentinst"; Src = "/Ifakewin test_silentinst.c ..\installer\rdcu_inst_silent.c ..\installer\rdcu_inst_core.c" }
+)
+
+$stage = Join-Path $Root "out\tests\host"
+if ($CheckStage) {
+    if ($StageDir -eq "") { Write-Err "-CheckStage needs -StageDir, a scratch folder: it is emptied"; exit 2 }
+    if ((Test-Path -LiteralPath $StageDir) -and @(Get-ChildItem -LiteralPath $StageDir -Force).Count -gt 0) { Write-Err "-StageDir $StageDir is not empty: it is emptied, so it must be new or empty"; exit 2 }
+    $stage = $StageDir
+}
+try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
+$testDir = Join-Path $stage "test"
+[void](New-Item -ItemType Directory -Path $testDir -Force)
+# Compile the route bodies as they stand, with synthetic Windows inputs. The
+# optional original vendor INF is read from RDCU_EXT_FTDI_INF, never tracked.
+& $python (Join-Path $Root "tests\host\stage_ext_routes.py") $Root $testDir $ClassDir
+if ($LASTEXITCODE -ne 0) { throw "external route staging failed" }
+& python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
+if ($LASTEXITCODE -ne 0) { throw "EHCI route staging failed" }
+
+# The EHCI PDO fixture uses the same contract as the EHCI driver.
+$ehciPin = @(Get-Content -LiteralPath (Join-Path $Root "src\wdm\ehci\core.commit") |
+    Where-Object { $_ -match '^[0-9a-f]{40}$' })
+if ($ehciPin.Count -ne 1) { throw "Invalid EHCI core pin" }
+$ehciInc = Join-Path $stage "ehciinc"
+[void](New-Item -ItemType Directory -Path $ehciInc -Force)
+foreach ($path in @("src/include/rdcuhost.h", "src/common/rdcuhcwin.h")) {
+    $ehciHeader = & git -C $CoreDir show "$($ehciPin[0]):$path"
+    if ($LASTEXITCODE -ne 0) { throw "Missing local EHCI header $path at $($ehciPin[0])" }
+    $ehciHeader | Set-Content -LiteralPath (Join-Path $ehciInc (Split-Path $path -Leaf)) -Encoding ASCII
+}
+
+# rdc-usb-core's streams meanings and the contract header they include, from
+# the core's checkout; a header missing there fails the suite that includes
+# it, by name.
+$coreInc = Join-Path $stage "coreinc"
+[void](New-Item -ItemType Directory -Path $coreInc -Force)
+foreach ($h in @("rdcuhost.h", "rdcuxhc.h", "rdcustream.h", "rdcutypes.h", "rdcucore.h")) {
+    $p = Join-Path $CoreDir "src\include\$h"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination $coreInc }
+}
+# rdc-usb-core's log export and its pure helpers, which test_lgx links
+# around the door's pure half (design record 0064, section 6), as corecom,
+# and that half beside the bus driver's in wdm; a file missing fails the
+# suite by name.
+$coreCom = Join-Path $stage "corecom"
+[void](New-Item -ItemType Directory -Path $coreCom -Force)
+foreach ($c in @("usblogx.c", "usblogx.h", "usblogw.c", "usblogw.h", "rdcuclock.c", "rdcuclock.h", "rdcuhcwin.c", "rdcuhcwin.h")) {
+    $p = Join-Path $CoreDir "src\common\$c"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination $coreCom }
+}
+foreach ($m in @("rdcu_lgx.c", "rdcu_lgx.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
+# The streams extension's pure half, which test_sext links (design record
+# 0011, section 9), staged in wdm.
+foreach ($m in @("rdcu_sext.c", "rdcu_sext.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
+# The connection manager's answer builders, which test_trrst, test_trlog,
+# test_trpci, test_tracpi, test_trnet and test_trnet_device link
+# (src\tree\README.md, "Host tests"): src\wdm\cm and the core's src\usb4,
+# whose headers they include, staged as include\cm beside the tier B files
+# New-ProgramStage put there, the layout scripts\build-wdm.ps1 gives
+# rdcucm.sys (their "..\" is include, the core's and src\include's files),
+# with the core's rdcutypes.h, which tiers A and P include by bare name; a
+# name found twice a stop, but for the core's cm_oscs.c and cm_oscs.h,
+# which New-ProgramStage stages there itself. And the bus driver's firmware tables builder,
+# src\wdm\rdcu_acpi.c, which test_tracpi links, staged in wdm, and its
+# contract services, src\wdm\rdcu_hcd_csvc.c, which test_csvc links, and
+# DriverEntry's call of the platform answer, src\wdm\rdcuplatp.h, which
+# test_platp includes (design record 0025, section 9.2).
+$cmTo = Join-Path $stage "include\cm"
+$cmSeen = @{}
+foreach ($f in @(Get-ChildItem -LiteralPath $cmTo -File)) { $cmSeen[$f.Name.ToLowerInvariant()] = "src\wdm\cm" }
+$cmFrom = @(
+    @{ Dir = Join-Path $CoreDir "src\usb4"; Skip = @("cm_oscs.c", "cm_oscs.h") },
+    @{ Dir = Join-Path $Root "src\wdm\cm"; Skip = @("cm_oscp.c", "cm_oscp.h", "cm_ports.c", "cm_ports.h") }
+)
+foreach ($d in $cmFrom) {
+    if (-not (Test-Path -LiteralPath $d.Dir -PathType Container)) { Write-Err "no $($d.Dir) to stage as include\cm"; exit 1 }
+    foreach ($f in @(Get-ChildItem -LiteralPath $d.Dir -File | Where-Object { $_.Extension -in @(".c", ".h") })) {
+        $k = $f.Name.ToLowerInvariant()
+        if ($d.Skip -contains $k) { continue }
+        if ($cmSeen.ContainsKey($k)) { Write-Err "$($f.Name) is in both $($cmSeen[$k]) and $($d.Dir)"; exit 1 }
+        Copy-Item -LiteralPath $f.FullName -Destination $cmTo
+        $cmSeen[$k] = $d.Dir
+    }
+}
+Copy-Item -LiteralPath (Join-Path $stage "include\rdcutypes.h") -Destination $cmTo
+foreach ($m in @("rdcu_acpi.c", "rdcu_acpib.h", "rdcu_hcd_csvc.c", "rdcu_hcd_enum.c", "rdcu_hcd_injgate.h", "rdcuplatp.h", "rdcu_wsvc_pure.c", "rdcu_wsvc_pure.h", "rdcu_hcd_cfgpure.c", "rdcu_hcd_cfgpure.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
+# The query answer builder's, the controller name bitmap's and Windows 8's
+# client contract's pure halves, which test_qry, test_dname and test_usbdx
+# link (src\wdm\rdcu_qry.c, rdcu_dname.c and rdcu_usbdx.c): their rdcu_qry.h
+# and the core's xhci_types.h are on the suites' /I..\include.
+foreach ($m in @("rdcu_qry.c", "rdcu_qryb.h", "rdcu_dname.c", "rdcu_dname.h", "rdcu_usbdx.c", "rdcu_usbdx.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
+# The sources test_mwkey reads for the name of the machine-wide key, as they stand:
+# the bus driver's and the EHCI driver's (the connection manager's is staged above);
+# the bus driver's is also what test_platctl reads for its uses of the kernel
+# (design record 0025, section 9.3).
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_ctl.c") -Destination (Join-Path $stage "wdm")
+# The bus driver's transfer fill, whose isochronous packet lengths
+# test_isofill reads (rdc-usb-core's design record 0063, question 1374).
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_io.c") -Destination (Join-Path $stage "wdm")
+# The bus driver's other files that test_platxhci reads for their uses of
+# the kernel, and its DriverEntry for the refusal (design record 0025,
+# section 9.4); rdcu_hcd_io.c is staged above.
+foreach ($m in @("rdcu_hcd_door.c", "rdcu_hcd_entry.c", "rdcu_hcd_hubfdo.c", "rdcu_hcd_inj.c", "rdcu_hcd_msi86.c", "rdcu_hcd_pdo.c", "rdcu_hcd_stage.c", "rdcu_hcd_susp.c", "rdcu_hcd_tmr.c")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c") -Destination (Join-Path $stage "wdm")
+# The EHCI driver's door, DriverEntry and device layer, which test_ehci
+# reads for the system the door is given (design record 0020) and for the
+# kernel taken from the platform answer (design record 0025, section 9.3);
+# a file missing fails that suite by name.
+foreach ($m in @("rdcu_ehci_door.c", "rdcu_ehci_pnp.c", "usbdi.c")) {
+    $p = Join-Path $Root "src\wdm\ehci\$m"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination (Join-Path $stage "ehci") }
+}
+# The x86 helper's entry, which test_hlpr reads for its kernel, by fact
+# (design record 0025, section 9, stage 6); a file missing fails that suite
+# by name.
+$hlprStage = Join-Path $stage "hlpr"
+[void](New-Item -ItemType Directory -Path $hlprStage -Force)
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\hlpr\rdcu_hlpr_entry.c") -Destination $hlprStage
+# Stage the older systems' INFs for test_ntinst and the three networking
+# INFs for test_trnet_device. A missing file fails the suite by name.
+$wwStage = Join-Path $stage "winwdm"
+[void](New-Item -ItemType Directory -Path $wwStage -Force)
+foreach ($p in @("rdcuxhcw.inf", "ehci\rdcuehcw.inf", "cm\rdcucmw.inf",
+                 "net\rdcunetw.inf", "net\rdcunet.inf", "net\rdcunet-amd64.inf", "class\rdcuhdu.inf", "class\rdcumscw.inf", "class\rdcuprnw.inf", "class\rdcuserw.inf",
+                 "class\rdcuauwn.inf", "class\rdcumdwn.inf")) {
+    $from = Join-Path $Root "src\wdm\$p"
+    if (Test-Path -LiteralPath $from -PathType Leaf) { Copy-Item -LiteralPath $from -Destination $wwStage }
+}
+$from = Join-Path $Root "src\wdm\cm\rdcucmf.inf"
+if (Test-Path -LiteralPath $from -PathType Leaf) {
+    Copy-Item -LiteralPath $from -Destination (Join-Path $wwStage "rdcucmf.inx")
+}
+# The INFs test_silname holds the silent-install script name test to.
+foreach ($inf in @("rdcuxhci.inf", "rdcuxhci-amd64.inf")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$inf") -Destination (Join-Path $stage "wdm")
+}
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\txtsetup.oem") -Destination (Join-Path $stage "wdm")
+# Use the same INF and OEM transformations as BOOT packaging.
+$makeBootRecipes = @'
+import runpy
+import sys
+from pathlib import Path
+root, dest = map(Path, sys.argv[1:])
+boot = runpy.run_path(str(root / 'scripts/boot-package.py'))
+wdm = root / 'src/wdm'
+inf = (wdm / 'rdcuxhci-amd64.inf').read_text(encoding='ascii')
+boot['write_text'](dest / 'rdcuxhci-amd64.inf', boot['inf_catalog'](inf, add=True))
+boot['write_text'](dest / 'txtsetup-amd64.oem', boot['make_oem'](wdm / 'txtsetup-amd64.oem', 'X64'))
+'@
+& $python -B -c $makeBootRecipes $Root $testDir
+if ($LASTEXITCODE -ne 0) { throw "amd64 boot recipe staging failed" }
+# RDCUPFW's pure halves, side by side as xHCI98's src\pfw held them, and the
+# connection manager's INF, which test_pfw holds the VxD's id list to; a file
+# missing fails the suite by name.
+$pfwStage = Join-Path $stage "pfw"
+$cmStage = Join-Path $stage "include\cm"
+[void](New-Item -ItemType Directory -Path $pfwStage -Force)
+[void](New-Item -ItemType Directory -Path $cmStage -Force)
+foreach ($p in @("vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_scan.h", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_ids.c",
+        "wdm\pfw\rdcu_pfw_ntdec.c", "wdm\pfw\rdcu_pfw_ntdec.h")) {
+    $p = Join-Path $Root "src\$p"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination $pfwStage }
+}
+# USB4 networking's upcall queues of 98 SE and ME, which test_net_upq links
+# (design record 0032, section 11.2): src\wdm\net's rdcu_net_upq.c and .h as
+# wdm\net, and src\wdm's xhci_compat.h beside them as wdm, whose
+# xhci_types.h the suite finds on its /I..\include; a file missing fails the
+# suite by name.
+$netStage = Join-Path $stage "wdm\net"
+[void](New-Item -ItemType Directory -Path $netStage -Force)
+foreach ($p in @("net\rdcu_net_upq.c", "net\rdcu_net_upq.h", "xhci_compat.h")) {
+    $from = Join-Path $Root "src\wdm\$p"
+    if (Test-Path -LiteralPath $from -PathType Leaf) { Copy-Item -LiteralPath $from -Destination (Join-Path $stage "wdm\$p") }
+}
+foreach ($i in @("rdcucm.inf", "rdcucmf.inf", "rdcucm-amd64.inf")) {
+    $cmInf = Join-Path $Root "src\wdm\cm\$i"
+    if (Test-Path -LiteralPath $cmInf -PathType Leaf) { Copy-Item -LiteralPath $cmInf -Destination $cmStage }
+}
+# The user document test_names holds the controller names to, as docs; a
+# file missing fails the suite by name.
+$docStage = Join-Path $stage "docs"
+[void](New-Item -ItemType Directory -Path $docStage -Force)
+$namesDoc = Join-Path $Root "docs\using\controller-names.md"
+if (Test-Path -LiteralPath $namesDoc -PathType Leaf) { Copy-Item -LiteralPath $namesDoc -Destination $docStage }
+# The installed-system boot converter's plans and recovery (record 0002).
+$bootconvStage = Join-Path $stage "bootconv"
+[void](New-Item -ItemType Directory -Path $bootconvStage -Force)
+foreach ($p in @("rdcubcp.c", "rdcubcp.h", "rdcubio.c", "rdcubio.h", "rdcubwin.h", "rdcuboot.c")) {
+    $from = Join-Path $Root "src\bootconv\$p"
+    if (Test-Path -LiteralPath $from -PathType Leaf) { Copy-Item -LiteralPath $from -Destination $bootconvStage }
+}
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root "tests\host") -File) {
+    if ($f.Extension -in @(".c", ".h", ".rc", ".manifest")) { Copy-Item -LiteralPath $f.FullName -Destination $testDir }
+}
+# Compile the real suspend transaction and worker bodies with scheduled
+# kernel fakes. The driver source stays intact and each selected definition
+# must occur exactly once.
+$suspSource = Get-Content -LiteralPath (Join-Path $stage "wdm\rdcu_hcd_susp.c") -Raw
+$suspHeader = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd.h") -Raw
+$workMacros = [regex]::Matches($suspHeader, '(?ms)^#if defined\(_M_AMD64\)\r?\ntypedef PIO_WORKITEM HCD_WORK_ITEM;.*?^#endif\b')
+if ($workMacros.Count -ne 1) { throw "xHCI work-item definitions" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_work_macros.h") -Value $workMacros[0].Value -Encoding Ascii
+$suspTypes = @()
+foreach ($name in @("HCD_SUSP_TAKEN", "HCD_SUSP_ITAKEN", "HCD_SUSP_BATCH",
+                    "HCD_SUSP_SETTLE", "HCD_SUSP_DONE", "HCD_SUSP_CB")) {
+    $source = if ($name -in @("HCD_SUSP_DONE", "HCD_SUSP_CB")) { $suspSource } else { $suspHeader }
+    $found = [regex]::Matches($source, "(?ms)^typedef struct _${name} \{.*?^\} ${name}[^;]*;")
+    if ($found.Count -ne 1) { throw "suspend bridge test type: $name" }
+    $suspTypes += $found[0].Value
+}
+$suspTypes = @(
+    [regex]::Matches($suspSource, '(?m)^#define HCD_SUSP_(?:MAX_FUNCS|TAKE_\w+|DONE_(?:POWER|WAKE|IDLE)) [^\r\n]*') | ForEach-Object { $_.Value }
+    [regex]::Match($suspHeader, '(?m)^#define HCD_SUSP_ITAKE_MAX [^\r\n]*').Value
+    'typedef VOID (NTAPI *HCD_SUSP_IDLE_CALLBACK)(PVOID context);'
+) + $suspTypes
+Set-Content -LiteralPath (Join-Path $testDir "suspbridge_types.h") -Value $suspTypes -Encoding Ascii
+
+$suspBodies = @()
+foreach ($name in @("hcdSuspPdo", "hcdSuspOwn", "hcdSuspCompletePower",
+    "hcdSuspCompleteWake", "hcdSuspReportEnter", "hcdSuspReportLeave",
+    "hcdSuspReportD0", "hcdSuspTake", "hcdSuspDoneComplete",
+    "hcdSuspDoneKickLocked", "hcdSuspDoneThread", "hcdSuspDefer", "hcdSuspFinishT",
+    "hcdSuspClaimWakes", "hcdSuspITake", "hcdSuspIFinishT", "hcdSuspIdleStatus",
+    "hcdSuspIdleTriggerLocked", "hcdSuspIdleEndLocked", "hcdSuspIdleOwnD0Locked",
+    "hcdSuspIdleDetachLocked", "hcdSuspIdleBatchLocked", "hcdSuspCbKick",
+    "RdcuSvcXhciSuspRead", "hcdSuspApply", "hcdSuspCapabilityChanged",
+    "hcdSuspCommitFunctions", "RdcuSvcXhciSuspCommit", "RdcuSvcXhciSuspPublish",
+    "hcdSuspSlotCloseLocked", "HcdSuspUnlinkLocked", "HcdSuspUnlinkFinish",
+    "HcdSuspPdoRundown", "HcdSuspDoneDrain", "HcdSuspSettleStale",
+    "HcdSuspSettleLatched", "hcdSuspWakeCancelWork", "hcdSuspWakeCancel",
+    "HcdSuspPdoWaitWake")) {
+    $found = [regex]::Matches($suspSource, "(?ms)^(?:[\w ]+ ${name}\([^;{}]*\)|static HCD_WORK_ROUTINE\(${name}\))\s*\{.*?^\}")
+    if ($found.Count -ne 1) { throw "suspend bridge test function: $name" }
+    $suspBodies += $found[0].Value
+}
+Set-Content -LiteralPath (Join-Path $testDir "suspbridge_bodies.h") -Value $suspBodies -Encoding Ascii
+
+$uxSource = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_io.c") -Raw
+$uxBodies = @()
+foreach ($end in @("DONE", "REFUSED")) {
+    $found = [regex]::Matches($uxSource, "(?m)^#define HCD_UX_END_${end} [^\r\n]*")
+    if ($found.Count -ne 1) { throw "xHCI transfer end test constant: $end" }
+    $uxBodies += $found[0].Value
+}
+foreach ($name in @("hcdUxFree", "HcdIoUxReleaseKeptWork", "hcdUxDrop",
+    "hcdUxBounceFreeWork", "hcdUxEnd", "hcdUxBounceQueue")) {
+    $found = [regex]::Matches($uxSource, "(?ms)^(?:[\w ]+ ${name}\([^;{}]*\)|static HCD_WORK_ROUTINE\(${name}\))\s*\{.*?^\}")
+    if ($found.Count -ne 1) { throw "xHCI transfer work test function: $name" }
+    $body = $found[0].Value
+    if ($name -eq "HcdIoUxReleaseKeptWork") {
+        $body = "#if defined(_M_AMD64)", $body, "#endif" -join [Environment]::NewLine
+    }
+    $uxBodies += $body
+}
+Set-Content -LiteralPath (Join-Path $testDir "xhci_work_bodies.h") -Value $uxBodies -Encoding Ascii
+
+$dmaSource = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_dma.c") -Raw
+$found = [regex]::Matches($dmaSource, '(?ms)^VOID HcdDmaAdapterClose\([^;{}]*\)\s*\{.*?^\}')
+if ($found.Count -ne 1) { throw "xHCI DMA adapter close test function" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_dma_close.h") -Value $found[0].Value -Encoding Ascii
+
+# Compile the allocation/attach tails and the REMOVE rundown blocks with
+# fake devices. The surrounding initialization and teardown belong to PnP.
+$fdoBodies = @()
+foreach ($part in @(
+    @{ File = "entry"; Name = "AddController"; Params = "PHCD_CONTROLLER hc, PDEVICE_OBJECT fdo, PDEVICE_OBJECT Pdo";
+       Local = "NTSTATUS status;"; First = '    HcdMsiAddDevice\(hc\);'; End = '^\}' },
+    @{ File = "hubfdo"; Name = "AddHub"; Params = "PHCD_HUB_FDO ext, PDEVICE_OBJECT fdo, PDEVICE_OBJECT pdo";
+       Local = ""; First = '    KeInitializeEvent\(&ext->RemoveEvent, NotificationEvent, FALSE\);'; End = '^\}' },
+    @{ File = "pnp"; Name = "RemoveController"; Params = "PHCD_CONTROLLER hc";
+       Local = ""; First = '    HcdIoLeave\(hc\);\r?\n    \(VOID\)HcdWaitEvent\(&hc->RemoveEvent, 0\);';
+       End = '^    if \(hc->ControllerStarted\)' },
+    @{ File = "hubfdo"; Name = "RemoveHub"; Params = "PHCD_HUB_FDO fdo";
+       Local = ""; First = '        fdo->Common.PnpState = HCD_PNP_REMOVED;\r?\n        hcdHubIoLeave\(fdo\);';
+       End = '^        hc = hcdHubControllerEnter\(fdo\);' }
+)) {
+    $source = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_$($part.File).c") -Raw
+    $block = [regex]::Matches($source, ('(?ms)^' + $part.First + '.*?(?=' + $part.End + ')'))
+    if ($block.Count -ne 1) { throw "xHCI FDO work test block: $($part.Name)" }
+    $returnType = if ($part.Name.StartsWith('Add')) { 'NTSTATUS' } else { 'VOID' }
+    $fdoBodies += @("static $returnType $($part.Name)($($part.Params))", "{", $part.Local, $block[0].Value, "}")
+}
+Set-Content -LiteralPath (Join-Path $testDir "xhci_fdo_work_bodies.h") -Value $fdoBodies -Encoding Ascii
+
+# The fake Windows the two installer suites compile their units against
+# (test_bootp, test_silentinst): the host has no Windows header, and the
+# suites supply every routine the units call. A file missing fails those
+# suites by name.
+$fakeStage = Join-Path $testDir "fakewin"
+[void](New-Item -ItemType Directory -Path $fakeStage -Force)
+foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fakewin") -File)) {
+    Copy-Item -LiteralPath $f.FullName -Destination $fakeStage
+}
+# The Windows 95 marks of an installed WINUSB, which test_w95 reads from
+# fixtures\winusb95 of its own folder; a file missing fails it by name.
+$fixStage = Join-Path $testDir "fixtures\winusb95"
+[void](New-Item -ItemType Directory -Path $fixStage -Force)
+foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fixtures\winusb95") -File)) {
+    Copy-Item -LiteralPath $f.FullName -Destination $fixStage
+}
+
+# Compile the actual D0 wait with a host model and check both completion
+# paths enter it after the last power-gate operation, which must be Leave.
+$powerSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_power.c")).Replace("`r`n", "`n")
+$wait = [regex]::Match($powerSource, '(?ms)^static VOID hcdResumeKeepWait\(PHCD_CONTROLLER hc\)\n\{.*?^\}')
+$bound = [regex]::Match($powerSource, '(?m)^#define HCD_RKEEP_D0_WAIT_MS[^\n]+')
+$waitCallers = @("hcdD0Finish", "hcdDirectTransition")
+if (!$wait.Success -or !$bound.Success -or
+    [regex]::Matches($powerSource, '(?m)^[ \t]+hcdResumeKeepWait\(hc\);').Count -ne $waitCallers.Count) {
+    throw "resume keep wait: expected the wait, bound and two gated call sites"
+}
+foreach ($caller in $waitCallers) {
+    $body = [regex]::Match($powerSource, ('(?ms)^static \w+ ' + $caller + '\([^;{]+?\)\n\{.*?^\}'))
+    $operations = [regex]::Matches($body.Value, '(?m)^[ \t]+(HcdPowerGateEnter|HcdPowerGateLeave|hcdResumeKeepWait)\(hc\);')
+    $count = $operations.Count
+    if ($count -lt 2 -or $operations[$count - 1].Groups[1].Value -ne "hcdResumeKeepWait" -or
+        $operations[$count - 2].Groups[1].Value -ne "HcdPowerGateLeave") {
+        throw "resume keep wait: $caller does not wait after leaving the gate"
+    }
+}
+$waitSource = $bound.Value + "`n" + $wait.Value + "`n"
+[IO.File]::WriteAllText((Join-Path $testDir "test_hcd_keepwait.inc"),
+    $waitSource.Replace("`n", "`r`n"), [Text.Encoding]::ASCII)
+
+if ($CheckStage) {
+    $absent = 0
+    foreach ($s in $suites) {
+        Write-Host ("row: {0} {1}" -f $s.Name, $s.Src)
+        foreach ($tok in @($s.Src -split "\s+" | Where-Object { $_ -ne "" }) + @($s["Resource"] | Where-Object { $_ })) {
+            $rel = $tok
+            if ($tok -like "/I*") { $rel = $tok.Substring(2) } elseif ($tok -like "/*") { continue }
+            if (-not (Test-Path -LiteralPath (Join-Path $testDir $rel))) { Write-Host ("missing: {0} {1}" -f $s.Name, $tok); $absent++ }
+        }
+    }
+    Write-Host ("staged: {0} suites, {1} missing" -f @($suites).Count, $absent)
+    if ($absent -ne 0) { exit 1 }
+    exit 0
+}
+
+$failed = 0
+$skipped = 0
+& $python -B $iconCheck $Root
+if ($LASTEXITCODE -ne 0) { $failed = 1 }
+. (Join-Path $Root "scripts\driverver.ps1")
+$trustSource = [IO.File]::ReadAllText((Join-Path $Root "src\installer\rdcu_inst_eng.c"))
+$trustFaults = @(Test-InstallerClassTrustPins $trustSource (Get-ClassReleaseFiles $script:ClassReleasePin))
+if ($trustFaults.Count) {
+    foreach ($fault in $trustFaults) { Write-Err $fault }
+    $failed = 1
+} else {
+    Write-Host "Installer trust digests match the function-driver release inventory."
+}
+& $python (Join-Path $Root "scripts\check-external-stage.py") --self-test
+if ($LASTEXITCODE -ne 0) { $failed = 1 }
+try {
+    & (Join-Path $Root "tests\host\check_installer_packaging.ps1") $Root $testDir
+} catch {
+    Write-Err "installer packaging fixture: $_"
+    $failed = 1
+}
+
+try {
+    & (Join-Path $Root "tests\host\check_release_metadata.ps1") -WorkDir $testDir -CoreDir $CoreDir -Msvc6 $kits.Msvc6 -Wdk $kits.Wdk
+} catch {
+    Write-Err "release metadata fixture: $_"
+    $failed = 1
+}
+
+try {
+    & (Join-Path $Root "tests\host\check_release_files.ps1") -WorkDir $testDir
+} catch {
+    Write-Err "release files fixture: $_"
+    $failed = 1
+}
+
+$legs = @()
+foreach ($s in $suites) {
+    $flags = if ($s.ContainsKey("WindowsHeaders") -and $s.WindowsHeaders) { "" } else { "/Za" }
+    if (!$s["Amd64Only"]) { $legs += @{ Suite = $s; Name = $s.Name; Tool = "msvc6"; Flags = $flags } }
+    if ($s["Amd64"] -or $s["Amd64Only"]) { $legs += @{ Suite = $s; Name = "$($s.Name)-amd64"; Tool = "wdk71"; Flags = "" } }
+}
+foreach ($l in $legs) {
+    $s = $l.Suite
+    Write-Step "host suite $($l.Name)"
+    if ($l.Tool -ne "msvc6") {
+        $why = Test-ToolKit $kits $l.Tool
+        if ($null -ne $why) { Write-Err "$($l.Name): $why"; $failed = 1; continue }
+    }
+    $obj = Join-Path $testDir "obj-$($l.Name)"
+    [void](New-Item -ItemType Directory -Path $obj -Force)
+    $cmd = "cl /nologo /W3 /WX $($l.Flags) /DXHCI_HOST_TEST /Fe$($l.Name).exe /Fo""$obj\\"" $($s.Src)"
+    $cexe = Join-Path $Root "obj\testcache\$($l.Name).exe"
+    $toks = @($s.Src -split "\s+" | Where-Object { $_ -ne "" })
+    $resource = $s["Resource"]
+    # A suite with extra resources includes host-test.rc in its own script
+    # so the MSVC 6 link receives both resources in a single .res file.
+    $rc = if ($resource) { $resource[0] } else { "host-test.rc" }
+    $res = Join-Path $obj "$($l.Name).res"
+    $resourceCmd = "rc /fo""$res"" $rc"
+    $cmd += " ""$res"""
+    if ($l.Tool -eq "wdk71") { $cmd += " /link /MANIFEST:NO" }
+    $cc = if ($l.Tool -eq "msvc6") { "$($kits.Msvc6)\VC98\Bin\cl.exe" } else { "$($kits.Wdk)\bin\x86\amd64\cl.exe" }
+    # The compiler runs in a child cmd with the toolchain's own PATH, INCLUDE
+    # and LIB (Invoke-ToolCmd), so its stamp is of that environment.
+    $te = Get-ToolEnvTable $kits $l.Tool
+    $inputs = @($toks | Where-Object { $_ -notlike "/*" }) + @("host-test.rc", "host-test.manifest")
+    if ($resource) { $inputs += $resource }
+    $stamp = Get-TestStamp $cc @($inputs | ForEach-Object { Join-Path $testDir $_ }) `
+        @($toks | Where-Object { $_ -like "/I*" } | ForEach-Object { Join-Path $testDir $_.Substring(2) }) `
+        "$($kits.Msvc6)|$($kits.Wdk)|$resourceCmd|$cmd" -ToolDirs $te.ToolDirs -Environment $te.Vars -WorkDir $testDir
+    # The cached image's lock, taken by the reuse check, is held through the
+    # build, the run, the move into the cache and the stamp, so the image built
+    # or checked is the one run, and let go on every path, a throw included.
+    try {
+        $reuse = Test-TestReuse $cexe $stamp -Rebuild:$Rebuild -Hold
+        $r = @{ Code = 0; Output = @() }
+        $since = [DateTime]::UtcNow
+        if (-not $reuse) {
+            $r = Invoke-ToolCmd $kits $l.Tool $testDir $resourceCmd
+            if ($r.Code -eq 0) { $r = Invoke-ToolCmd $kits $l.Tool $testDir $cmd }
+        }
+        $exe = if ($reuse) { $cexe } else { Join-Path $testDir "$($l.Name).exe" }
+        # An image this build did not make (a failed build that could not
+        # replace an older one) is a failed build.
+        if (-not $reuse -and -not (Test-TestBuilt $exe $since $r.Code)) {
+            Write-Err "$($l.Name): does not build: $(Get-FirstError $r.Output)"
+            $failed = 1
+            continue
+        }
+        # Check fresh and cached images before either can reach Windows' loader.
+        $manifestCheck = & $python -I -B (Join-Path $PSScriptRoot "host\check_test_manifest.py") $exe 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "$($l.Name): refusing to run: $manifestCheck"
+            $failed = 1
+            continue
+        }
+        # Run from the suite's own folder: a suite that reads a file of the
+        # tree (test_silreg, the package's list) names it relative to the stage.
+        Push-Location -LiteralPath $testDir
+        try {
+            $out = & $exe 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        # No image is left under out\: the import check reads every binary
+        # there, and a suite has no list. A built image is moved to
+        # obj\testcache with its stamp, to be run from there when its inputs
+        # are unchanged.
+        if (-not $reuse) {
+            [void](New-Item -ItemType Directory -Path (Split-Path -Parent $cexe) -Force)
+            Move-Item -LiteralPath $exe -Destination $cexe -Force
+            Set-TestStamp $cexe $stamp $since $r.Code -Hold
+        }
+    } finally {
+        Exit-TestLock $cexe
+    }
+    $verdict = @($out | Where-Object { $_ -match "\d+ checks, \d+ failures" })
+    $fails = @($out | Where-Object { $_ -match "^\s*FAIL" })
+    foreach ($f in $fails) { Write-Host $f }
+    foreach ($note in @($out | Where-Object { $_ -match "^SKIP |^Pinned UAS INF:" })) {
+        if ($note -match "^SKIP ") { $skipped++ }
+        Write-Host $note
+    }
+    if ($verdict.Count -eq 0) {
+        Write-Err "$($l.Name): ran (exit $code) and printed no result line"
+        $failed = 1
+    } elseif ($code -ne 0 -or $verdict[-1] -notmatch " 0 failures") {
+        Write-Err "$($l.Name): $($verdict[-1].Trim()) (exit $code)"
+        $failed = 1
+    } else {
+        Write-Ok "$($l.Name): $($verdict[-1].Trim())"
+    }
+}
+Write-Host "$skipped host cases skipped."
+if ($failed) { exit 1 }
+exit 0

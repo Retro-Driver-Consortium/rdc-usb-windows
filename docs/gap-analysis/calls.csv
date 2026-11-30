@@ -1,0 +1,169 @@
+module,name,imported_by,loads_on_98,NT 3.1,NT 3.5,NT 3.51,NT 4.0 SP1,95 RTM,95 OSR2,95 + USB supplement,95 OSR2.5,98 FE,98 SE,ME,2000,2000 SP4,XP SP3
+hal.dll,HalGetBusData,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KeGetCurrentIrql,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KeQueryPerformanceCounter,xhcipfw,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KeStallExecutionProcessor,xhci98 xhcicm,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+hal.dll,KfAcquireSpinLock,xhci98 xhcicm xhcinet xhcinet6 xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KfLowerIrql,xhci98 xhcicm xhcinet xhcipfw,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KfRaiseIrql,xhci98 xhcicm xhcinet xhcipfw,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,KfReleaseSpinLock,xhci98 xhcicm xhcinet xhcinet6 xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+hal.dll,READ_PORT_ULONG,xhcipfw,no,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+hal.dll,WRITE_PORT_ULONG,xhcipfw,no,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NDIS_BUFFER_TO_SPAN_PAGES,xhcinet,yes,missing,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAdjustBufferLength,xhcinet,yes,missing,missing,missing,present,missing,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAllocateBuffer,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAllocateBufferPool,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAllocateIoWorkItem,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisAllocateMdl,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisAllocateMemory,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAllocateMemoryWithTagPriority,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisAllocateNetBufferAndNetBufferList,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisAllocateNetBufferListPool,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisAllocatePacket,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisAllocatePacketPool,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisCloseConfiguration,xhcinet xhcinet6,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisFreeBuffer,xhcinet,yes,missing,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisFreeBufferPool,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisFreeIoWorkItem,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisFreeMdl,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisFreeMemory,xhcinet xhcinet6,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisFreeNetBufferList,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisFreeNetBufferListPool,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisFreePacket,xhcinet,yes,missing,missing,missing,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisFreePacketPool,xhcinet,yes,missing,missing,missing,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisInitializeWrapper,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisMCancelTimer,xhcinet,yes,missing,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisMDeregisterMiniportDriver,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMGetDeviceProperty,xhcinet xhcinet6,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ndis.sys,NdisMIndicateReceiveNetBufferLists,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMIndicateStatusEx,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMInitializeTimer,xhcinet,yes,missing,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisMOidRequestComplete,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMPauseComplete,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMRegisterMiniport,xhcinet,yes,missing,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisMRegisterMiniportDriver,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMSendNetBufferListsComplete,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMSetAttributesEx,xhcinet,yes,missing,missing,missing,present,missing,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisMSetMiniportAttributes,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisMSleep,xhcinet xhcinet6,yes,missing,missing,missing,present,missing,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisOpenConfiguration,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisOpenConfigurationEx,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisQueryBuffer,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisQueryBufferOffset,xhcinet,yes,missing,missing,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisQueueIoWorkItem,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing
+ndis.sys,NdisReadConfiguration,xhcinet xhcinet6,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisSetTimer,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisTerminateWrapper,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ndis.sys,NdisUnchainBufferAtFront,xhcinet,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,_except_handler3,xhciuas,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,_snwprintf,xhcihlpr,no,missing,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,_wcsnicmp,xhcihlpr,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,DbgPrint,xhci98 xhcicm,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,ExAllocatePoolWithTag,xhci98 xhcicm xhcihlpr xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExCreateCallback,xhcicm,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExFreePool,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExFreePoolWithTag,xhcihlpr,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,ExQueueWorkItem,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExRegisterCallback,xhcicm,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExSetTimerResolution,xhcihlpr,no,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,ExUnregisterCallback,xhcicm,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,InitSafeBootMode,xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,InterlockedDecrement,xhci98 xhcicm xhciuas,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,InterlockedExchange,xhci98 xhcipfw xhciuas,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,InterlockedIncrement,xhci98 xhcicm xhciuas,yes,missing,missing,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoAcquireCancelSpinLock,xhci98,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoAcquireRemoveLockEx,xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present
+ntoskrnl.exe,IoAllocateIrp,xhci98 xhcicm xhcinet xhcinet6 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoAllocateMdl,xhci98 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoAttachDeviceToDeviceStack,xhci98 xhcicm xhcipfw xhciuas,yes,missing,missing,missing,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoBuildPartialMdl,xhci98 xhciuas,yes,present,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoCancelIrp,xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoConnectInterrupt,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoCreateDevice,xhci98 xhcicm xhcihlpr xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoCreateSymbolicLink,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoDeleteDevice,xhci98 xhcicm xhcihlpr xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoDeleteSymbolicLink,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoDetachDevice,xhci98 xhcicm xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoDeviceObjectType,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,IoDisconnectInterrupt,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IofCallDriver,xhci98 xhcicm xhcinet xhcinet6 xhcipfw xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IofCompleteRequest,xhci98 xhcicm xhcihlpr xhcipfw xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoFreeIrp,xhci98 xhcicm xhcinet xhcinet6 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoFreeMdl,xhci98 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoGetDeviceObjectPointer,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoGetDeviceProperty,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoGetDmaAdapter,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoInitializeIrp,xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoInitializeRemoveLockEx,xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present
+ntoskrnl.exe,IoInvalidateDeviceRelations,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoIsWdmVersionAvailable,xhci98 xhcicm xhcihlpr xhcinet xhciuas,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoOpenDeviceRegistryKey,xhci98 xhcicm xhciuas,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoRegisterDeviceInterface,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoReleaseCancelSpinLock,xhci98 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,IoReleaseRemoveLockAndWaitEx,xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,IoReleaseRemoveLockEx,xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present
+ntoskrnl.exe,IoSetDeviceInterfaceState,xhci98,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeBugCheckEx,xhcihlpr xhcinet6,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeCancelTimer,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeClearEvent,xhci98 xhcicm xhcinet xhciuas,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeDelayExecutionThread,xhci98 xhcicm xhcinet xhcinet6 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeGetCurrentThread,xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeInitializeDpc,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeInitializeEvent,xhci98 xhcicm xhcinet xhcinet6 xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeInitializeSpinLock,xhci98 xhcicm xhcinet xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeInitializeTimer,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeInsertQueueDpc,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeNumberProcessors,xhcipfw,no,present,present,present,present,present,present,present,present,missing,missing,missing,present,present,present
+ntoskrnl.exe,KeQuerySystemTime,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeQueryTimeIncrement,xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeSetEvent,xhci98 xhcicm xhcinet xhcinet6 xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeSetTimer,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeSynchronizeExecution,xhci98 xhcicm,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,KeTickCount,xhcicm xhcihlpr xhcinet6,yes,missing,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,KeWaitForSingleObject,xhci98 xhcicm xhcinet xhcinet6 xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmBuildMdlForNonPagedPool,xhci98 xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmGetSystemRoutineAddress,xhcihlpr xhcipfw,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,MmMapIoSpace,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmMapLockedPages,xhci98,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmMapLockedPagesSpecifyCache,xhcinet6,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,MmProbeAndLockPages,xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmUnlockPages,xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmUnmapIoSpace,xhci98 xhcicm,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,MmUnmapLockedPages,xhci98,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ObfDereferenceObject,xhci98 xhcicm xhcinet,yes,missing,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ObfReferenceObject,xhci98 xhcicm xhciuas,yes,missing,missing,missing,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ObOpenObjectByPointer,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,ObReferenceObjectByHandle,xhci98 xhcicm xhcinet,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,PoCallDriver,xhci98 xhcicm xhcipfw xhciuas,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,PoRequestPowerIrp,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,PoSetPowerState,xhci98 xhcicm,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,PoStartNextPowerIrp,xhci98 xhcicm xhcipfw xhciuas,yes,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,PsCreateSystemThread,xhci98 xhcicm xhcinet,yes,present,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,PsGetVersion,xhcipfw,no,missing,missing,missing,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,PsTerminateSystemThread,xhci98 xhcicm xhcinet,yes,present,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,READ_REGISTER_ULONG,xhci98 xhcicm,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,READ_REGISTER_USHORT,xhci98,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,RtlAbsoluteToSelfRelativeSD,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlAddAccessAllowedAce,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlCreateSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlFreeUnicodeString,xhcihlpr,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,RtlGetDaclSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlGetGroupSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlGetOwnerSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlGetSaclSecurityDescriptor,xhcihlpr,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlInitUnicodeString,xhci98 xhcicm xhcihlpr xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,RtlLengthSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlLengthSid,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,RtlQueryRegistryValues,xhci98 xhcicm xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,RtlSetDaclSecurityDescriptor,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,SeCaptureSecurityDescriptor,xhcihlpr,no,missing,missing,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,SeExports,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,wcschr,xhcihlpr,no,present,present,present,present,missing,missing,missing,missing,present,present,present,present,present,present
+ntoskrnl.exe,WRITE_REGISTER_ULONG,xhci98 xhcicm,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,WRITE_REGISTER_USHORT,xhci98,yes,present,present,present,present,present,present,present,present,present,present,present,present,present,present
+ntoskrnl.exe,ZwClose,xhci98 xhcicm xhcihlpr xhcinet xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ZwCreateKey,xhcihlpr xhcipfw,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ZwOpenKey,xhcihlpr xhcipfw,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ZwQueryValueKey,xhcihlpr,no,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present
+ntoskrnl.exe,ZwSetSecurityObject,xhcihlpr,no,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,missing,present,present,present
+ntoskrnl.exe,ZwSetValueKey,xhci98 xhcicm xhcihlpr xhcipfw xhciuas,yes,present,present,present,present,missing,missing,present,missing,present,present,present,present,present,present

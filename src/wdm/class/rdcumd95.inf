@@ -1,0 +1,38 @@
+; rdcumd95.inf - Windows 95 hosted USB hardware (record 0097).
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Midi%=Hosted,USB\Class_01&SubClass_03&Prot_00
+
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+rdcumidi.sys=1
+
+[DestinationDirs]
+Hosted.Copy=10,System32\Drivers
+
+[Hosted]
+CopyFiles=Hosted.Copy
+AddReg=Defaults
+
+[Hosted.Copy]
+rdcumidi.sys
+
+[Defaults]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcumidi.sys
+HKR,,RdcUsbMidiUmp,0x00000003,00,00,00,00
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium drivers"
+Midi="USB MIDI device (RDC)"

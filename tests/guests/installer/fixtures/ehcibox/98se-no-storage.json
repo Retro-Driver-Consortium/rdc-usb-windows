@@ -1,0 +1,18 @@
+{
+ "source": "results/wininst-ehcibox-98se-ich9",
+ "tag": "devices",
+ "logs": {
+  "tree-devices": "2 | status=19886ACE | problem=0 | PCI\\VEN_8086&DEV_2934&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_00 | Standard Universal PCI to USB Host Controller\n3 | status=19886ACE | problem=0 | USB\\ROOT_HUB\\PCI&VEN_8086&DEV_2934&SUBSYS_11001AF4&REV_03&BUS_00&DEV_1D&FUNC_00 | USB Root Hub\n4 | status=19886ACE | problem=0 | USB\\VID_0627&PID_0001\\68284-0000:00:1D.7-1 | USB Human Interface Device\n5 | status=39886ACE | problem=0 | HID\\VID_0627&PID_0001\\0000USB&VID_0627&PID_0001&68284-0000:00:1D.7-1 | HID-compliant keyboard\n4 | status=19886ACE | problem=0 | USB\\VID_0627&PID_0001\\89126-0000:00:1D.7-2 | USB Human Interface Device\n5 | status=39886ACE | problem=0 | HID\\VID_0627&PID_0001\\0000USB&VID_0627&PID_0001&89126-0000:00:1D.7-2 | HID-compliant mouse\n2 | status=19886ACE | problem=0 | PCI\\VEN_8086&DEV_2935&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_01 | Standard Universal PCI to USB Host Controller\n3 | status=19886ACE | problem=0 | USB\\ROOT_HUB\\PCI&VEN_8086&DEV_2935&SUBSYS_11001AF4&REV_03&BUS_00&DEV_1D&FUNC_01 | USB Root Hub\n2 | status=19886ACE | problem=0 | PCI\\VEN_8086&DEV_2936&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_02 | Standard Universal PCI to USB Host Controller\n3 | status=19886ACE | problem=0 | USB\\ROOT_HUB\\PCI&VEN_8086&DEV_2936&SUBSYS_11001AF4&REV_03&BUS_00&DEV_1D&FUNC_02 | USB Root Hub\n2 | status=19886ACE | problem=0 | PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_07 | USB 2.0 Enhanced Host Controller (RDC)\n3 | status=19886ACE | problem=0 | USB\\RDCUEHCI_ROOT_HUB\\0PCI&VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03&BUS_00&DEV_1D&FUNC_07 | USB 2.0 Root Hub (RDC)\n4 | status=08000620 | problem=28 | USB\\VID_46F4&PID_0001\\RDCUEHCISTICK | QEMU USB HARDDRIVE",
+  "enum-devices": "REGEDIT4\n[HKEY_LOCAL_MACHINE\\ENUM\\PCI\\VEN_8086&DEV_2934&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_00]\n\"driver\"=\"USB\\\\0000\"\n[HKEY_LOCAL_MACHINE\\ENUM\\PCI\\VEN_8086&DEV_2935&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_01]\n\"driver\"=\"USB\\\\0001\"\n[HKEY_LOCAL_MACHINE\\ENUM\\PCI\\VEN_8086&DEV_2936&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_02]\n\"driver\"=\"USB\\\\0002\"\n[HKEY_LOCAL_MACHINE\\ENUM\\PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_07]\n\"driver\"=\"USB\\\\0006\"",
+  "class-devices": "REGEDIT4\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0000]\n\"ntmpdriver\"=\"uhcd.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0001]\n\"ntmpdriver\"=\"uhcd.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0002]\n\"ntmpdriver\"=\"uhcd.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0003]\n\"ntmpdriver\"=\"usbhub.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0004]\n\"ntmpdriver\"=\"usbhub.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0005]\n\"ntmpdriver\"=\"usbhub.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0006]\n\"ntmpdriver\"=\"rdcuehci.sys\"\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\CLASS\\USB\\0007]\n\"ntmpdriver\"=\"rdcuehci.sys\"",
+  "files-devices": "--- inf\n--- drivers\nUSBHUB.SYS\nUHCD.SYS\nRDCUEHCI.SYS\n--- install folder\nC:\\WINDOWS\\INF\\AMOVIE.INF"
+ },
+ "lines": [
+  "E0 CHECK stick-hs-write FAIL no drive with TESTDATA.BIN",
+  "E0 CHECK stick-hs-read FAIL no drive",
+  "E0 CHECK stick-replug-write FAIL no drive with TESTDATA.BIN",
+  "E0 CHECK stick-replug-read FAIL no drive",
+  "E0 CHECK stick-enabled-write FAIL no drive with TESTDATA.BIN",
+  "E0 CHECK stick-enabled-read FAIL no drive"
+ ]
+}
