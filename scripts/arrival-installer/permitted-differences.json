@@ -32555,6 +32555,30 @@
       "arrived": "    RdcuHostNoDialogs();\n    {\n    test_copy_source();\n    test_shipped_media();\n    test_undo_nocopy();",
       "set": "upg98fin,fdcode-sq,0002-9.9",
       "reason": "Design record 0002 section 9.9 - use the retained 9x package as the wizard copy source. Joined with the earlier region(s) it touched: Suppress Windows crash dialogs in the host suite and its altered copies. Joined with the earlier region(s) it touched: Upgrade readiness window, verified no-copy put-back and finish diagnostics (design record 0056, section 7.7)"
+    },
+    {
+      "file": "test/test_dijob.c",
+      "lines": [
+        265,
+        264
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "static void test_driver_index_job(void)\n{\n    char text[INST_DI_JOB_BYTES];\n    DI_CMD command;\n    INST_DI_RESULT result;\n    static const char ok[] = \"RDCUDI \" V \"\\r\\n\"\n                             \"JOB index\\r\\nRESULT indexed\\r\\nEND 3\\r\\n\";\n    static const char failed[] = \"RDCUDI \" V \"\\r\\n\"\n                                 \"JOB index\\r\\nRESULT failed\\r\\nEND 3\\r\\n\";\n\n    CHECK(inst_di_jobfile(text, sizeof(text), INST_DI_INDEX, \"C:\\\\RDC\\\\RDCUDI.RES\",\n                          0, NULL, NULL, 0, 1) &&\n          di_parse(V \" C:\\\\RDC\\\\DIJOB.TXT\", text, V,\n                   &command) == DI_PARSE_OK && command.job == DI_JOB_INDEX,\n          \"the 32-bit setup and Win16 helper agree on an index job with no device\");\n    CHECK(inst_di_parse(ok, V, INST_DI_INDEX, NULL, NULL, &result) ==\n          INST_DI_V_PROBED &&\n          inst_di_parse(failed, V, INST_DI_INDEX, NULL, NULL, &result) ==\n          INST_DI_V_NONE,\n          \"only completed successful indexing admits late UAS repair\");\n}\n",
+      "set": "0146",
+      "reason": "Design record 0146: check the index job without a device and require a successful completed index before late UAS repair."
+    },
+    {
+      "file": "test/test_dijob.c",
+      "lines": [
+        268,
+        267
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    test_driver_index_job();",
+      "set": "0146",
+      "reason": "Design record 0146: check the index job without a device and require a successful completed index before late UAS repair."
     }
   ],
   "line_rules": [

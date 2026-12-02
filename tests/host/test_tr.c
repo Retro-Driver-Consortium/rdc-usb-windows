@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include "../tree/rdcu_tr_core.h"
 #include "../include/cm_status.h"
 #include "../include/rdcu_cm_query.h"
@@ -2033,6 +2034,43 @@ static void usbf_base(TR_USBF *f, int nt)
     f->SetCount = 3;
     f->ReadWhole = 1;
     f->CallAvailable = 1;
+}
+
+static void test_eject_target(void)
+{
+    CHECK(tr_eject_target(7, 1, 1, 7, -1) == 7,
+          "eject target: listed USB device stops by itself");
+    CHECK(tr_eject_target(8, 0, 0, 7, -1) == 7,
+          "eject target: child of listed USB device stops with its owner");
+    CHECK(tr_eject_target(8, 0, 0, -1, -1) == -1,
+          "eject target: child of unlisted device without a port or unit has no target");
+    CHECK(tr_eject_target(8, 0, 0, -1, 3) == 3,
+          "eject target: non-port member stops with its Thunderbolt unit");
+    CHECK(tr_eject_target(8, 1, 0, -1, 3) == 3,
+          "eject target: DETAILS port device stops with its Thunderbolt unit");
+    CHECK(tr_eject_target(8, 1, 0, -1, -1) == 8,
+          "eject target: standalone DETAILS port device gives its USB refusal");
+    CHECK(tr_eject_target(7, 1, 1, 7, 3) == 7,
+          "eject target: listed USB device behind a dock stops by itself");
+    CHECK(tr_eject_target(7, 1, 1, 5, -1) == 7,
+          "eject target: listed USB device inside another set stops by itself");
+    CHECK(tr_eject_target(8, 1, 0, 7, 3) == 7,
+          "eject target: listed USB owner takes precedence over the unit and port");
+}
+
+static void test_usb_ios_disk(void)
+{
+    static const char bot[] = "rdcums\\gendisk\0";
+    static const char uas[] = "other\0RDCUUAS\\IOSDISK\0";
+    static const char cds[] = "RDCUMS\\GenCdRom\0RDCUUAS\\IosCdRom\0";
+    static const char other[] = "RDCUUAS\\IosDiskOther\0";
+
+    CHECK(tr_usb_ios_disk(bot, sizeof(bot)), "9x: BOT IOS disk ID");
+    CHECK(tr_usb_ios_disk(uas, sizeof(uas)), "9x: UAS IOS disk ID after another ID");
+    CHECK(!tr_usb_ios_disk(cds, sizeof(cds)), "9x: both IOS CD IDs excluded");
+    CHECK(!tr_usb_ios_disk(other, sizeof(other)), "9x: an IOS disk ID prefix is insufficient");
+    CHECK(!tr_usb_ios_disk(uas, sizeof(uas) - 3), "9x: truncated IOS disk ID");
+    CHECK(!tr_usb_ios_disk(NULL, 0), "9x: no hardware IDs");
 }
 
 static void test_usb_eject(void)
@@ -4159,6 +4197,80 @@ static void test_bsend(void)
     CHECK_EQ(tr_bsend_step(NULL, TR_BE_TICK, 0UL, 1), 0, "bsend: NULL");
 }
 
+#define FASTBOOT_SPEED_ADVICE \
+    "Some devices declare speeds they do not have; phones in bootloader (fastboot) mode often do."
+
+static void test_fastboot_speed(void)
+{
+    /* Xperia XZ1 Compact in fastboot mode, on a High Speed root link. */
+    static const unsigned char bos[42] = {
+        0x05, 0x0F, 0x2A, 0x00, 0x03,
+        0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00,
+        0x0A, 0x10, 0x03, 0x00, 0x0E, 0x00, 0x01, 0x07, 0x65, 0x00,
+        0x14, 0x10, 0x0A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x11,
+        0x00, 0x00, 0x30, 0x40, 0x0A, 0x00, 0xB0, 0x40, 0x0A, 0x00
+    };
+    static const unsigned char config[] = {
+        0x09, 0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 0x50,
+        0x09, 0x04, 0x00, 0x00, 0x02, 0xFF, 0x42, 0x03, 0x04,
+        0x07, 0x05, 0x81, 0x02, 0x00, 0x02, 0x00,
+        0x07, 0x05, 0x01, 0x02, 0x00, 0x02, 0x01
+    };
+    static const int where[] = {
+        TR_FW_PORT2, TR_FW_HUB2, TR_FW_HUB1, TR_FW_HUB3, TR_FW_LINK
+    };
+    TR_FAST_IN in = fast_in(TR_V2_F_SS_CAPABLE | TR_V2_F_SSP_CAPABLE, TR_SPEED_HIGH);
+    TR_FAST f;
+    TR_TEXT t;
+    char box[1024];
+    char ssp[96];
+    int speed;
+    size_t i;
+
+    in.Top = TR_SPEED_SUPER;
+    tr_text_init(&t, box, sizeof(box));
+    tr_dec_config(&t, config, sizeof(config));
+    CHECK(strstr(box, "bInterfaceClass      0xFF") != NULL &&
+          strstr(box, "bInterfaceSubClass   0x42") != NULL &&
+          strstr(box, "bInterfaceProtocol   0x03") != NULL,
+          "fastboot: the phone interface is FF/42/03");
+    CHECK(tr_bos_ssp_text(bos, sizeof(bos), ssp, sizeof(ssp)) &&
+          strcmp(ssp, "10 Gbit/s per lane") == 0, "fastboot: the BOS declares 10 Gbit/s per lane");
+
+    tr_text_init(&t, box, sizeof(box));
+    tr_speed_declare_text(&t, TR_SPEED_HIGH, in.HaveV2, 3, in.V2Flags, bos, sizeof(bos));
+    CHECK(strcmp(box, "  Port supports: USB 1.1, USB 2.0; device declares SuperSpeedPlus\r\n"
+                      "  Declares:      10 Gbit/s per lane\r\n") == 0,
+          "fastboot: the High Speed details show declarations and no negotiated lane tail");
+    for (speed = TR_SPEED_LOW; speed <= TR_SPEED_SUPERPLUS; speed++) {
+        tr_text_init(&t, box, sizeof(box));
+        tr_speed_declare_text(&t, speed, in.HaveV2, 3, in.V2Flags, bos, sizeof(bos));
+        CHECK((strstr(box, " (the negotiated lane rate and count are not reported)") != NULL)
+                  == (speed >= TR_SPEED_SUPER),
+              "fastboot: the negotiated lane tail is only for SuperSpeed and faster");
+    }
+
+    tr_text_init(&t, box, sizeof(box));
+    tr_speed_declare_text(&t, TR_SPEED_HIGH, 1, 3, TR_V2_F_SS_CAPABLE, NULL, 0);
+    CHECK(strcmp(box, "  Port supports: USB 1.1, USB 2.0; device declares SuperSpeed\r\n") == 0,
+          "speed details: the SuperSpeed declaration without a BOS line");
+    tr_text_init(&t, box, sizeof(box));
+    tr_speed_declare_text(&t, TR_SPEED_HIGH, 1, 3, 0, NULL, 0);
+    CHECK(strcmp(box, "  Port supports: USB 1.1, USB 2.0; device does not declare SuperSpeed\r\n") == 0,
+          "speed details: neither SuperSpeed capability flag is set");
+
+    CHECK(tr_fast_check(&in, &f) == 1 && f.Where == TR_FW_PORT2 &&
+          f.Now == TR_SPEED_HIGH && f.Can == TR_SPEED_SUPER,
+          "fastboot: the High Speed phone still qualifies for the USB 2.0 port balloon");
+    for (i = 0; i < sizeof(where) / sizeof(where[0]); i++) {
+        const char *advice = strstr(tr_fast_try(where[i]), FASTBOOT_SPEED_ADVICE);
+        CHECK(advice != NULL && advice[strlen(FASTBOOT_SPEED_ADVICE)] == '\0',
+              "faster entry: Try ends with the fastboot advice");
+    }
+    CHECK(strstr(tr_fast_try(TR_FW_HUBFS), FASTBOOT_SPEED_ADVICE) == NULL,
+          "faster entry: the Full Speed hub qualifier has its own advice");
+}
+
 static void test_fast(void)
 {
     TR_FAST_IN in;
@@ -4470,7 +4582,10 @@ static void test_fast(void)
     CHECK(strstr(box, "  Can run at: SuperSpeed (5 Gbit/s)\r\n") != NULL,
           "entry: can run at");
     CHECK(strstr(box, "  Try: Connect it to a USB 3 port of this computer, or through a "
-                      "USB 3 hub.\r\n") != NULL, "entry: try, on one line");
+                      "USB 3 hub.") != NULL, "entry: the hub's Try advice");
+    CHECK(strstr(box, "       Some devices declare speeds they do not have; phones in bootloader\r\n"
+                      "       (fastboot) mode often do.\r\n") != NULL,
+          "entry: the wrapped Try includes the fastboot advice");
     CHECK(fast_lines_fit(box), "entry: 79 columns");
     CHECK(!t.Overflow, "entry: no overflow");
     /* No hub line on a root port; a long port line wrapped. */
@@ -6502,6 +6617,689 @@ static void test_devices(void)
     }
 }
 
+/* Design record 0140: production Tree routes with simulated Win32,
+ * CONFIGMG and a scheduler that delivers thread completion on demand. */
+typedef void *HWND;
+typedef void *HANDLE;
+typedef void *HCURSOR;
+typedef unsigned long DWORD, ULONG, UINT, WPARAM;
+typedef long LONG;
+typedef int BOOL;
+typedef void *LPVOID;
+#define WINAPI
+#define WM_APP 0x8000
+#define WM_CLOSE 0x0010
+#define WM_QUERYENDSESSION 0x0011
+#define WM_ENDSESSION 0x0016
+#define WM_TIMER 0x0113
+#define WM_DEVICECHANGE 0x0219
+#define WM_POWERBROADCAST 0x0218
+#define WM_HOTKEY 0x0312
+#define MB_OK 0
+#define MB_YESNO 4
+#define MB_ICONWARNING 0x30
+#define MB_ICONINFORMATION 0x40
+#define IDYES 6
+#define IDC_WAIT 32514
+#define WAIT_OBJECT_0 0
+#define INVALID_HANDLE_VALUE ((HANDLE)-1)
+#define MAX_PATH 260
+#define ERROR_SUCCESS 0
+#define ERROR_GEN_FAILURE 31
+#define ERROR_BUSY 170
+#define HKEY_LOCAL_MACHINE 1
+#define TR_RST_R7 "Another program is removing a device"
+
+#include "tree_eject_types.h"
+
+typedef DWORD (WINAPI *EJECT_ENTRY)(LPVOID);
+static EJECT_ENTRY ejEntry;
+static LPVOID ejArg;
+static USBJOB *usbJob;
+static int ejSignalled, ejRan, ejPosted, ejRefused, ejShown, ejMarked;
+static int ejPostFails, ejTimer, ejQuit, ejRemoved, ejStatus;
+static int ejThreadFails, ejStartFailed, ejWcm, ejConfirmed, ejElevated;
+static int ejRelations, ejWalks, ejWorkerHeap, ejHeapLive, ejInWorker;
+static int ejChanges, ejTargetGone, ejMemberGone, ejQueries;
+static HWND hMain, hTray, hStatus, ejAnswerOwner;
+static int quitting, trActionBusy, shellV5, envNt, envMajor, envMinor;
+static int watchOk = 1;
+static LONG chgCount;
+static DWORD ejResult;
+static UINT msgShow = 0xC001, msgTaskbarCreated = 0xC002;
+static WALK gw;
+static DNODE ejSelection;
+static DWORD descTick, descMs, descError, descBytes;
+static int ejClickKilled, ejChangeKilled, ejChangeArmed;
+static int descCalls;
+typedef struct {
+    char Hub[16];
+    struct { DWORD Port; } Conn;
+    int DescBusy;
+} UPORT;
+
+static void usb_eject_window_closed(void);
+static void usb_eject_ui(HWND owner, int d, int fromTray);
+static void quit_all(void);
+
+static void *ej_malloc(size_t bytes)
+{
+    void *p = malloc(bytes);
+
+    ejWorkerHeap += ejInWorker;
+    ejHeapLive += p != NULL;
+    return p;
+}
+
+static void *ej_calloc(size_t count, size_t bytes)
+{
+    void *p = calloc(count, bytes);
+
+    ejWorkerHeap += ejInWorker;
+    ejHeapLive += p != NULL;
+    return p;
+}
+
+static void ej_free(void *p)
+{
+    ejWorkerHeap += ejInWorker;
+    ejHeapLive -= p != NULL;
+    free(p);
+}
+
+static void update_status(void)
+{
+    ejStatus++;
+}
+
+static void tray_remove(void)
+{
+    ejRemoved++;
+}
+
+static int tr_pop_ready(HWND w)
+{
+    (void)w;
+    return 0;
+}
+
+static void tray_balloon(const char *title, const char *text, int warn)
+{
+    CHECK(strcmp(title, "Device not stopped") == 0 && warn, "tray stop refusal");
+    CHECK(strcmp(text, TR_RST_R7) == 0, "existing stop refusal text");
+    ejRefused++;
+}
+
+static int MessageBoxA(HWND owner, const char *text, const char *title, int style)
+{
+    CHECK(strcmp(title, "RDC USB Tree") == 0, "Tree owns the answer text");
+    if (strcmp(text, TR_RST_R7) == 0) {
+        ejRefused++;
+    } else if (strcmp(text, "The stop could not be started.") == 0) {
+        CHECK_EQ(style, MB_OK | MB_ICONWARNING, "start failure is a warning");
+        ejStartFailed++;
+    } else {
+        ejAnswerOwner = owner;
+        ejShown++;
+        CHECK(trActionBusy, "stop guard holds through the answer");
+        if (ejResult == INST_CR_ACCESS_DENIED) {
+            CHECK(has(text, "Try again as an administrator?") &&
+                  style == (MB_YESNO | MB_ICONWARNING), "rights answer offers elevation");
+            return IDYES;
+        }
+        CHECK(has(text, "Windows has stopped device.") &&
+              style == (MB_OK | MB_ICONINFORMATION), "UI sees the successful result");
+    }
+    return 0;
+}
+
+static void ej_elevated(HWND owner, const char *id)
+{
+    CHECK(owner == ejAnswerOwner && strcmp(id, "device") == 0,
+          "elevation keeps the result's owner and selected ID");
+    ejElevated++;
+}
+
+static void PostQuitMessage(int code)
+{
+    CHECK(code == 0, "ordinary quit status");
+    ejQuit++;
+}
+
+static void SendMessageA(HWND w, unsigned msg, int wp, int lp)
+{
+    (void)wp;
+    (void)lp;
+    CHECK(w == hMain && msg == WM_CLOSE, "quit closes the visible window");
+    usb_eject_window_closed();
+    hMain = hStatus = 0;
+}
+
+static void DestroyWindow(HWND w)
+{
+    CHECK(w == hTray, "quit destroys the receiver");
+    CHECK(ejSignalled, "receiver lives through the worker's last use");
+    hTray = 0;
+}
+
+static int SetTimer(HWND receiver, unsigned timer, unsigned delay, void *callback)
+{
+    CHECK(receiver == hTray && receiver != 0 && callback == NULL, "timer on receiver");
+    if (timer == TIMER_EJECT) {
+        CHECK_EQ(delay, 100, "completion timer polls at 100 ms");
+        ejTimer = timer;
+    } else if (timer == TIMER_CHANGE) {
+        CHECK_EQ(delay, 1, "completion schedules an immediate refresh");
+        ejChangeArmed++;
+    }
+    return 1;
+}
+
+static void KillTimer(HWND receiver, unsigned timer)
+{
+    CHECK(receiver == hTray, "cancel timer on the receiver");
+    if (timer == TIMER_CLICK) {
+        ejClickKilled++;
+    } else if (timer == TIMER_CHANGE) {
+        ejChangeKilled++;
+    } else {
+        CHECK_EQ(timer, ejTimer, "kill completion timer");
+        ejTimer = 0;
+    }
+}
+
+static HANDLE CreateThread(void *attrs, unsigned stack, EJECT_ENTRY entry,
+                           LPVOID arg, unsigned flags, DWORD *tid)
+{
+    (void)attrs;
+    (void)stack;
+    (void)flags;
+    (void)tid;
+    CHECK(ejEntry == NULL, "one worker at a time");
+    if (ejThreadFails) {
+        return NULL;
+    }
+    ejEntry = entry;
+    ejArg = arg;
+    return (HANDLE)1;
+}
+
+static int PostMessageA(HWND receiver, unsigned msg, int wp, int lp)
+{
+    (void)wp;
+    (void)lp;
+    CHECK(receiver && receiver == hTray, "worker posts to the live tray");
+    CHECK_EQ(msg, WM_TREJECT, "worker posts the eject completion");
+    ejPosted++;
+    return !ejPostFails;
+}
+
+static int WaitForSingleObject(HANDLE thread, unsigned ms)
+{
+    CHECK(thread == (HANDLE)1 && ms == 0, "UI never waits for worker exit");
+    return ejSignalled ? WAIT_OBJECT_0 : 258;
+}
+
+static void CloseHandle(HANDLE h)
+{
+    if (h != (HANDLE)2) {
+        CHECK(h == (HANDLE)1 && ejSignalled, "close only the completed worker handle");
+        ejEntry = NULL;
+        ejArg = NULL;
+    }
+}
+
+static HANDLE open_device(const char *hub)
+{
+    CHECK(strcmp(hub, "hub") == 0, "read goes to the hub");
+    return (HANDLE)2;
+}
+
+static DWORD GetTickCount(void)
+{
+    return descTick;
+}
+
+static DWORD GetLastError(void)
+{
+    return descError;
+}
+
+static BOOL DeviceIoControl(HANDLE h, DWORD code, void *in, DWORD inBytes,
+                            void *out, DWORD outBytes, DWORD *got, void *ov)
+{
+    CHECK(h == (HANDLE)2 && code == TR_IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION &&
+          in == out && inBytes == outBytes && ov == NULL, "descriptor IOCTL");
+    descCalls++;
+    descTick += descMs;
+    *got = descBytes;
+    ((unsigned char *)out)[TR_DR_BYTES] = 17;
+    return descError == ERROR_SUCCESS;
+}
+
+static int tr_wcm_on(void)
+{
+    return ejWcm;
+}
+
+static int tr_wcm_whole(void)
+{
+    return 1;
+}
+
+static HCURSOR LoadCursor(void *instance, int name)
+{
+    (void)instance;
+    CHECK_EQ(name, IDC_WAIT, "synchronous stop uses a wait cursor");
+    return (HCURSOR)1;
+}
+
+static HCURSOR SetCursor(HCURSOR cursor)
+{
+    return cursor ? NULL : (HCURSOR)1;
+}
+
+static HANDLE ej_lock(void)
+{
+    return (HANDLE)3;
+}
+
+static void ej_unlock(HANDLE m)
+{
+    CHECK(m == (HANDLE)3, "stop releases its mutex");
+}
+
+static int reg_text(int root, const char *path, const char *name, char *out, DWORD cap)
+{
+    (void)path;
+    (void)name;
+    (void)cap;
+    CHECK(root == HKEY_LOCAL_MACHINE, "device registry root");
+    out[0] = '\0';
+    return 0;
+}
+
+static DWORD ej_locate(DWORD *root, char *id, ULONG flags)
+{
+    (void)id;
+    (void)flags;
+    ejWalks++;
+    if (!ejRan && ejChanges > 0) {
+        chgCount++;
+        ejChanges--;
+    }
+    *root = 1;
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_child(DWORD *child, DWORD dn, ULONG flags)
+{
+    (void)flags;
+    *child = ejTargetGone ? 3 : 2;
+    return dn == 1 ? TR_CR_SUCCESS : TR_CR_NO_SUCH_DEVINST;
+}
+
+static DWORD ej_sibling(DWORD *peer, DWORD dn, ULONG flags)
+{
+    (void)flags;
+    *peer = 3;
+    return dn == 2 ? TR_CR_SUCCESS : TR_CR_NO_SUCH_DEVINST;
+}
+
+static DWORD ej_id(DWORD dn, char *out, ULONG cap, ULONG flags)
+{
+    (void)flags;
+    tr_copy(out, dn == 1 ? "root" : dn == 2 ? "device" : "related", cap);
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_prop(DWORD dn, ULONG prop, ULONG *type, void *buf, ULONG *n,
+                     ULONG flags)
+{
+    (void)type;
+    (void)flags;
+    if (dn == 2 && prop == TR_CM_DRP_CLASS) {
+        const char disk[] = "DiskDrive";
+        CHECK(*n >= sizeof(disk), "disk class fits");
+        memcpy(buf, disk, sizeof(disk));
+        *n = sizeof(disk);
+        return TR_CR_SUCCESS;
+    }
+    return TR_CR_NO_SUCH_VALUE;
+}
+
+static DWORD ej_cm_status(ULONG *status, ULONG *problem, DWORD dn, ULONG flags)
+{
+    (void)flags;
+    *problem = ejRan && ejResult == 0 && dn == 2 ? (envNt ? 24 : 47) : 0;
+    *status = *problem ? INST_DN_HAS_PROBLEM : INST_DN_STARTED;
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_list_size(ULONG *len, const char *id, ULONG flags)
+{
+    *len = !ejMemberGone && strcmp(id, "device") == 0 &&
+           flags == TR_GETIDLIST_REMOVALRELATIONS ? 9 : 0;
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_list(const char *id, char *buf, ULONG len, ULONG flags)
+{
+    CHECK(strcmp(id, "device") == 0 && flags == TR_GETIDLIST_REMOVALRELATIONS && len == 9,
+          "NT worker reads the device's removal relations");
+    ejRelations++;
+    memcpy(buf, "related\0", 9);
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_cm_eject(DWORD dn, ULONG *veto, char *name, ULONG cap, ULONG flags)
+{
+    (void)veto;
+    (void)name;
+    (void)cap;
+    (void)flags;
+    CHECK(dn == 2, "NT stops the confirmed devnode");
+    ejRan++;
+    return ejResult;
+}
+
+static DWORD ej_cm_query(DWORD dn, ULONG flags)
+{
+    CHECK(dn == 2 && flags == TR_UI_NOT_OK, "9x queries the confirmed devnode");
+    ejQueries++;
+    return TR_CR_SUCCESS;
+}
+
+static DWORD ej_cm_remove(DWORD dn, ULONG flags)
+{
+    CHECK(dn == 2 && flags == TR_UI_NOT_OK, "9x stops the confirmed devnode");
+    ejRan++;
+    return ejResult;
+}
+
+static struct {
+    DWORD (*Locate)(DWORD *, char *, ULONG);
+    DWORD (*Child)(DWORD *, DWORD, ULONG);
+    DWORD (*Sibling)(DWORD *, DWORD, ULONG);
+    DWORD (*DeviceId)(DWORD, char *, ULONG, ULONG);
+    DWORD (*Property)(DWORD, ULONG, ULONG *, void *, ULONG *, ULONG);
+    DWORD (*Status)(ULONG *, ULONG *, DWORD, ULONG);
+    DWORD (*ListSize)(ULONG *, const char *, ULONG);
+    DWORD (*List)(const char *, char *, ULONG, ULONG);
+    DWORD (*Eject)(DWORD, ULONG *, char *, ULONG, ULONG);
+    DWORD (*QueryRemove)(DWORD, ULONG);
+    DWORD (*Remove)(DWORD, ULONG);
+} api = {
+    ej_locate, ej_child, ej_sibling, ej_id, ej_prop, ej_cm_status,
+    ej_list_size, ej_list, ej_cm_eject, ej_cm_query, ej_cm_remove
+};
+
+static const char *usb_why(int d)
+{
+    CHECK(d == 0, "fixture selects the first displayed device");
+    return NULL;
+}
+
+static int usb_prepare(int d, USBREQ *q)
+{
+    CHECK_EQ(d, 0, "prepare the selected device");
+    tr_copy(q->Id, "device", sizeof(q->Id));
+    tr_copy(q->ParentId, "root", sizeof(q->ParentId));
+    tr_copy(q->Label, q->Id, sizeof(q->Label));
+    tr_copy(q->Ids[0], q->Id, sizeof(q->Ids[0]));
+    tr_copy(q->Ids[1], "related", sizeof(q->Ids[1]));
+    q->Count = envNt ? 2 : 1;
+    return 1;
+}
+
+static int usb_confirm(HWND owner, const USBREQ *q)
+{
+    CHECK(owner == hMain && strcmp(q->Id, "device") == 0, "show the selected device");
+    ejConfirmed++;
+    return 1;
+}
+
+static void w2k_stopped_add(const char *id)
+{
+    CHECK(strcmp(id, "device") == 0, "UI gets the worker's Windows 2000 mark");
+    ejMarked++;
+}
+
+static void ej_unit_run(HWND owner, int u, int fromTray)
+{
+    usb_eject_ui(owner, u, fromTray);
+}
+
+#define malloc ej_malloc
+#define calloc ej_calloc
+#define free ej_free
+#include "tree_eject_routes.h"
+#undef free
+#undef calloc
+#undef malloc
+
+static void ej_reset(int nt)
+{
+    CHECK(!ejHeapLive, "previous stop released its heap");
+    envNt = nt;
+    envMajor = nt ? 5 : 4;
+    envMinor = 0;
+    gw.N = &ejSelection;
+    ejSignalled = ejRan = ejPosted = ejRefused = ejShown = ejMarked = 0;
+    ejQuit = ejRemoved = ejStatus = quitting = 0;
+    ejClickKilled = ejChangeKilled = ejChangeArmed = 0;
+    ejPostFails = ejThreadFails = ejStartFailed = ejWcm = ejConfirmed = 0;
+    ejElevated = ejRelations = ejWalks = ejWorkerHeap = 0;
+    ejResult = 0;
+    chgCount = 0;
+    ejChanges = ejTargetGone = ejMemberGone = ejQueries = 0;
+    ejAnswerOwner = NULL;
+    hMain = hStatus = (HWND)1;
+    hTray = (HWND)2;
+    shellV5 = 1;
+}
+
+static void test_eject_job(int close, int postFails, int nt, int rights)
+{
+    ej_reset(nt);
+    ejPostFails = postFails;
+    if (rights) {
+        envMajor = 6;
+        ejResult = INST_CR_ACCESS_DENIED;
+    }
+    ej_unit(hMain, 0, 0);
+    CHECK(ejEntry != NULL && !ejRan, "confirmed USB eject leaves the message pump free");
+    ej_unit(hTray, 0, 1);
+    CHECK_EQ(ejRefused, 1, "second eject refused while worker is active");
+    if (close == 1) {
+        SendMessageA(hMain, WM_CLOSE, 0, 0);
+        CHECK(!hMain && hTray, "closing the main window keeps the receiver");
+    } else if (close == 2) {
+        quit_all();
+        CHECK(!hMain && hTray && !ejQuit, "exit defers receiver destruction and quit");
+        CHECK(tray_eject_exit_blocks(hTray, WM_TRAYICON, 0) &&
+              tray_eject_exit_blocks(hTray, WM_HOTKEY, 0) &&
+              tray_eject_exit_blocks(hTray, msgShow, 0) &&
+              tray_eject_exit_blocks(hTray, msgTaskbarCreated, 0) &&
+              tray_eject_exit_blocks(hTray, WM_TIMER, TIMER_POLL), "exit blocks tray activity");
+        CHECK(tray_eject_exit_blocks(hTray, WM_TIMER, TIMER_CLICK),
+              "exit blocks the click timer");
+        CHECK(tray_eject_exit_blocks(hTray, WM_TIMER, TIMER_CHANGE),
+              "exit blocks the change timer");
+        CHECK_EQ(ejClickKilled, 1, "exit cancels the blocked click timer");
+        CHECK_EQ(ejChangeKilled, 1, "exit cancels the blocked change timer");
+        CHECK(!tray_eject_exit_blocks(hTray, WM_QUERYENDSESSION, 0) &&
+              !tray_eject_exit_blocks(hTray, WM_ENDSESSION, 0) &&
+              !tray_eject_exit_blocks(hTray, WM_POWERBROADCAST, 0) &&
+              !tray_eject_exit_blocks(hTray, WM_DEVICECHANGE, 0) &&
+              !tray_eject_exit_blocks(hTray, WM_TIMER, TIMER_EJECT) &&
+              !tray_eject_exit_blocks(hTray, WM_TREJECT, 0), "exit lets system messages and stop completion through");
+    }
+    if (ejEntry != NULL) {
+        ejInWorker = 1;
+        ejEntry(ejArg);
+        ejInWorker = 0;
+    }
+    CHECK_EQ(ejRan, 1, "worker runs a real stop transaction");
+    CHECK_EQ(ejWalks, rights ? 1 : 2, "worker rewalks around a successful stop");
+    CHECK_EQ(ejRelations, nt, "worker covers the NT relations buffer");
+    CHECK_EQ(ejWorkerHeap, 0, "worker makes no CRT heap calls");
+    CHECK_EQ(ejPosted, 1, "worker posts the result to the UI");
+    CHECK(!ejShown && !ejMarked, "worker leaves UI display and the mark to the receiver");
+    usb_eject_collect(hTray);
+    CHECK(ejTimer && trActionBusy, "an early message does not collect the worker");
+    ejSignalled = 1;
+    usb_eject_collect(hTray);
+    CHECK(!usbJob && !trActionBusy && !ejTimer && !ejHeapLive,
+          "completion releases the job, scratch, timer and guard");
+    CHECK_EQ(ejShown, close == 0 || rights, "main close suppresses success and shows failure");
+    if (ejShown) {
+        CHECK(ejAnswerOwner == hMain, "answer is unowned after main close");
+    }
+    CHECK_EQ(ejElevated, rights, "main close preserves the elevation offer");
+    CHECK_EQ(ejMarked, nt && !rights, "UI applies the worker's Windows 2000 mark once");
+    CHECK_EQ(ejQuit, close == 2, "deferred process exit runs at completion");
+    CHECK_EQ(ejChangeArmed, close != 2, "refresh resumes only if the tray stays open");
+}
+
+static void test_eject_ui_routes(void)
+{
+    ej_reset(1);
+    ejWcm = 1;
+    envMajor = 4;
+    ej_unit(hMain, 0, 0);
+    CHECK(ejRan == 1 && ejShown == 1 && !ejEntry && !ejHeapLive,
+          "WINWDM stop runs synchronously and releases its job");
+
+    ej_reset(1);
+    quitting = 1;
+    ej_unit(hMain, 0, 0);
+    CHECK(ejConfirmed && !ejRan && !ejEntry && !ejStartFailed && !ejHeapLive,
+          "exit drops the confirmed stop without starting it");
+    ejWcm = 1;
+    ej_unit(hMain, 0, 0);
+    CHECK(!ejRan && !ejEntry && !ejHeapLive, "exit also drops a WINWDM stop");
+
+    ej_reset(1);
+    hTray = NULL;
+    ej_unit(hMain, 0, 0);
+    CHECK(ejConfirmed && !ejRan && !ejEntry && !ejStartFailed && !ejHeapLive,
+          "missing receiver drops the stop");
+
+    ej_reset(1);
+    ejThreadFails = 1;
+    ej_unit(hMain, 0, 0);
+    CHECK(ejStartFailed == 1 && !ejRan && !ejEntry && !ejTimer && !ejHeapLive,
+          "could not be started is shown and the job and timer are released");
+    CHECK(!tray_eject_exit_blocks(hTray, WM_TRAYICON, 0), "running tray accepts input");
+}
+
+static void test_eject_walk(void)
+{
+    WALK w;
+    int set[3], n, over;
+
+    ej_reset(1);
+    memset(&w, 0, sizeof(w));
+    CHECK(walk(&w) && w.Count == 3, "UI walk allocates its own scratch");
+    CHECK(usb_set(&w, 1, set, 3, &n, &over, NULL) && n == 2 && !over,
+          "UI reads relations with its own buffer");
+    ej_free(w.N);
+    CHECK(!ejHeapLive, "UI walk scratch released");
+}
+
+static void test_eject_generation(void)
+{
+    static const struct {
+        int Nt;
+        int Before;
+        int During;
+        int TargetGone;
+        int MemberGone;
+        int Walks;
+        const char *Answer;
+    } cases[] = {
+        {1, 1, 0, 0, 0, 2, NULL},
+        {0, 1, 0, 0, 0, 2, NULL},
+        {1, 0, 1, 0, 0, 3, NULL},
+        {1, 0, 1, 1, 0, 2, "is no longer connected"},
+        {1, 0, 1, 0, 1, 2, "the devices on it changed"},
+        {1, 0, 3, 0, 0, 2, "The device list changed"}
+    };
+    static USBWORK work;
+    static USBREQ q;
+    char answer[2048];
+    int rights, markStopped;
+    unsigned i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int stop = cases[i].Answer == NULL;
+        ej_reset(cases[i].Nt);
+        memset(&q, 0, sizeof(q));
+        CHECK(usb_prepare(0, &q), "capture the confirmed stop");
+        /* The displayed request predates an unrelated departure. */
+        chgCount += cases[i].Before;
+        ejChanges = cases[i].During;
+        ejTargetGone = cases[i].TargetGone;
+        ejMemberGone = cases[i].MemberGone;
+        CHECK_EQ(usb_run(&q, answer, sizeof(answer), &rights, &markStopped, &work),
+                 stop ? INST_EXIT_DONE : INST_EXIT_REFUSED,
+                 "stop requires an unchanged target in a steady walk");
+        CHECK_EQ(ejRan, stop, "only a verified stop reaches CONFIGMG");
+        CHECK_EQ(ejQueries, stop && !cases[i].Nt, "9x queries only a verified stop");
+        CHECK_EQ(ejWalks, cases[i].Walks, "at most one retry before the stop");
+        if (!stop) {
+            CHECK(has(answer, cases[i].Answer), "the refusal explains what changed");
+        }
+    }
+}
+
+static void test_descriptor_busy(DWORD error, DWORD elapsed, DWORD bytes,
+                                 int wanted)
+{
+    unsigned char *b;
+    int busy = 0;
+    DWORD n;
+
+    descCalls = 0;
+    descTick = 0xFFFFFF00UL;
+    descMs = elapsed;
+    descError = error;
+    descBytes = bytes;
+    n = usb_desc("hub", 1, 3, 1, 0, 1, &b, &busy);
+    CHECK_EQ(busy, wanted, "busy honours the error code and elapsed time without data");
+    CHECK_EQ(n, error == ERROR_SUCCESS && bytes > TR_DR_BYTES,
+             "only a successful read with descriptor bytes returns data");
+    if (b != NULL) {
+        CHECK_EQ(b[0], 17, "descriptor data survives the header");
+        ej_free(b);
+    }
+    usb_desc("hub", 1, 3, 2, 0, 1, &b, &busy);
+    if (b != NULL) {
+        ej_free(b);
+    }
+    CHECK_EQ(descCalls, wanted ? 1 : 2, "busy suppresses later reads on the port");
+    CHECK_EQ(ejHeapLive, 0, "descriptor read releases its scratch");
+}
+
+static void test_fast_bos_busy(void)
+{
+    UPORT port;
+    unsigned char *b;
+
+    memset(&port, 0, sizeof(port));
+    tr_copy(port.Hub, "hub", sizeof(port.Hub));
+    port.Conn.Port = 1;
+    descCalls = 0;
+    descMs = 400;
+    descError = ERROR_GEN_FAILURE;
+    descBytes = 0;
+    CHECK_EQ(fast_win_bos(&port), -1, "slow failed BOS read has no answer");
+    CHECK(port.DescBusy, "BOS records busy in the port model");
+    usb_desc(port.Hub, port.Conn.Port, 3, 1, 0, 1, &b, &port.DescBusy);
+    CHECK(!b && descCalls == 1, "busy BOS suppresses a later string request");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -6526,7 +7324,25 @@ int main(void)
     test_keys_args_report();
     test_sizes();
     test_desc_lengths();
+    test_eject_target();
+    test_usb_ios_disk();
     test_usb_eject();
+    test_eject_walk();
+    test_eject_generation();
+    test_eject_job(0, 0, 1, 0);
+    test_eject_job(0, 1, 0, 0);
+    test_eject_job(1, 0, 1, 0);
+    test_eject_job(1, 0, 1, 1);
+    test_eject_job(2, 0, 1, 0);
+    test_eject_ui_routes();
+    test_descriptor_busy(ERROR_BUSY, 0, 0, 1);
+    test_descriptor_busy(ERROR_GEN_FAILURE, 400, 0, 1);
+    test_descriptor_busy(ERROR_GEN_FAILURE, 399, 0, 0);
+    test_descriptor_busy(ERROR_SUCCESS, 500, TR_DR_BYTES + 1, 0);
+    test_descriptor_busy(ERROR_SUCCESS, 400, TR_DR_BYTES, 1);
+    test_descriptor_busy(ERROR_SUCCESS, 500, 0, 1);
+    test_descriptor_busy(ERROR_SUCCESS, 399, 0, 0);
+    test_fast_bos_busy();
     test_elevated_stop();
     test_login();
     test_qual_cache();
@@ -6536,6 +7352,7 @@ int main(void)
     test_bkind();
     test_hover();
     test_fast();
+    test_fastboot_speed();
     test_fast_path();
     test_levels();
     test_labels();

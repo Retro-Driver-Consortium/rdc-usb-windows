@@ -114,7 +114,7 @@ static void test_table(void)
         const NUSB_FILE *t = &instNusbFile[i];
 
         CHECK(inst_nusb_index(t->Name) == i, t->Name);
-        for (p = 0; p < NUSB_PROFILES; p++) {
+        for (p = 0; p < NUSB_98SE_PROFILES; p++) {
             CHECK(t->Hash[p][0] == '\0' || t->Hash[p][0] == '*' ||
                   hex64(t->Hash[p]), t->Name);
         }
@@ -674,7 +674,7 @@ static void test_texts(void)
                  "is.") == 0, "unknown, short");
 
     /* The page's line holds 62 characters. */
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         for (have = 0; have < 2; have++) {
             installed(&in, p);
             inst_nusb_classify(&in, &r);
@@ -854,7 +854,7 @@ static void test_bindings(void)
     int p;
 
     /* The main case, each profile: what the readings saw. */
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         files(&in, p);
         stick(d);
         bind_run(&in, d, 4, &r);
@@ -1141,7 +1141,7 @@ static void test_bindings(void)
 
     /* What NUSB's own uninstall leaves, read from the devices: the
      * controllers still name USBEHCI.SYS, which is not there. */
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         files(&in, p);
         put(&in, "USBPORT.SYS", NUSB_NO);
         put(&in, "USBEHCI.SYS", NUSB_NO);
@@ -1408,7 +1408,9 @@ static void test_wiring_rules(void)
           "name: unread");
     CHECK(strcmp(inst_nusb_bound_name(NUSB_B_SKIP), "this package's") == 0,
           "name: the package's");
-    CHECK(strcmp(inst_nusb_bound_name(7), "?") == 0 &&
+    CHECK(strcmp(inst_nusb_bound_name(NUSB_B_ME), "Windows ME inbox storage") == 0,
+          "name: ME inbox");
+    CHECK(strcmp(inst_nusb_bound_name(NUSB_B_ME + 1), "?") == 0 &&
           strcmp(inst_nusb_bound_name(-1), "?") == 0, "name: out of range");
 }
 
@@ -1491,7 +1493,7 @@ static void test_wiring_run(void)
     WDEV w[6];
     int p;
 
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         /* The main case: NUSB installed, its USBSTOR.INF in effect as a
          * renamed copy, a stick on it and two EHCI controllers. */
         files_renamed(&in, p);
@@ -1924,7 +1926,7 @@ static void test_wiring_reader(void)
     CHECK_EQ(inst_nusb_rd_filter(0UL, 7UL, 0UL, 2UL), NUSB_RD_UNREAD,
              "filter: no room for the NULs");
 
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         /* The main case, read through the readers. */
         files_renamed(&in, p);
         s_main();
@@ -2220,6 +2222,24 @@ static void test_wiring_engine(void)
     if (b == NULL) {
         return;
     }
+    s = body_of(b, "static void uas_map_print_plan(void)");
+    CHECK(s != NULL && strstr(s, "if (opts.Uninstall ||") != NULL,
+          "uninstall omits the UAS install assessment");
+    free(b);
+    b = slurp_engine();
+    if (b == NULL) {
+        return;
+    }
+    s = body_of(b, "static int helper_install(DEVREC *d)");
+    CHECK(s != NULL && strstr(s, "reg_text3(HKEY_LOCAL_MACHINE, key, \"InfSection\"") &&
+          strstr(s, "inst_di_uas_section(bound, d->Service, current, &section)") &&
+          strstr(s, "helper_job_section(INST_DI_INSTALL, d, inf, section, force, &r)"),
+          "the install helper reads and passes the current UAS section");
+    free(b);
+    b = slurp_engine();
+    if (b == NULL) {
+        return;
+    }
     s = body_of(b, "static int nusb_reg_dev(void *ctx, int i, NUSB_DEVIN *out)");
     CHECK(s != NULL, "nusb_reg_dev found");
     if (s != NULL) {
@@ -2348,10 +2368,246 @@ static void test_wiring_engine(void)
     free(b);
 }
 
+static void test_me_mapper(void)
+{
+    static const char sys[] =
+        "d1595cdbfdc22925c4e47d1720f117fe6c9beda36417ba41a1fd7398878cc6e4";
+    static const char pdr[] =
+        "0cf971891bae64ee35e90181b3659da0a6a4dc0556ba09beaafb5790ebbca836";
+    static const char inf[] =
+        "1f3c8bf9887db9d69a31ccecf3fdfcef5bb8082935ec251c69c5ea27d4956326";
+    int k = inst_nusb_index("USBNTMAP.INF");
+    NUSB_INPUT in;
+    NUSB_RESULT result;
+
+    inst_nusb_input_clear(&in);
+    in.Me = 1;
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME before storage setup");
+    put(&in, "USBNTMAP.SYS", sys);
+    put(&in, "USBMPHLP.PDR", pdr);
+    inst_nusb_inf_copy(&in, "Microsoft USBNTMAP.INF", k, NUSB_PRESENT, inf);
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_COHERENT && result.Profile == NUSB_P_ME &&
+          inst_nusb_inf_named(&in, "Microsoft USBNTMAP.INF") == k,
+          "ME media hashes with an installed renamed mapper INF");
+    in.StorNusb = 1;
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME refuses NUSB storage bindings");
+    in.StorNusb = 0;
+    in.UnitNusb = 1;
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME refuses NUSB disk bindings");
+    in.UnitNusb = 0;
+    in.EhciNusb = 1;
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME refuses NUSB EHCI bindings");
+    in.EhciNusb = 0;
+    in.StorOdd = 1;
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME with an inconsistent live binding");
+    in.StorOdd = 0;
+    s_main();
+    stub.Count = 2;
+    s_find(K_DISK, "InfPath")->Text = "Microsoft USBNTMAP.INF";
+    put(&in, "USBSTOR.SYS", instNusbFile[inst_nusb_index("USBSTOR.SYS")].Hash[NUSB_P_33]);
+    inst_nusb_inf_copy(&in, "OEM3.INF", inst_nusb_index("USBSTOR.INF"),
+                      NUSB_PRESENT,
+                      "9917c2476296cde348554ea5e7d8a4be469cc8eb23162d2cff8493987f51b818");
+    s_run(&in, &result);
+    CHECK(result.Outcome == NUSB_COHERENT && in.StorNusb == 0 &&
+          in.UnitNusb == 0 && in.Split == 0,
+          "normal ME Bulk-Only parent and disk stay inbox");
+    inst_nusb_inf_copy(&in, "OEM3.INF", inst_nusb_index("USBSTOR.INF"),
+                      NUSB_PRESENT, instNusbFile[inst_nusb_index("USBSTOR.INF")]
+                                                .Hash[NUSB_P_33]);
+    s_run(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN && in.StorNusb == 1,
+          "a live NUSB model on ME is foreign even with the shared USBSTOR.SYS");
+    in.StorNusb = 0;
+    inst_nusb_inf_copy(&in, "conflict.inf", k, NUSB_PRESENT, H_OTHER);
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME with conflicting INF copies");
+    put(&in, "USBNTMAP.INF", inf);
+    put(&in, "USBMPHLP.PDR", H_OTHER);
+    inst_nusb_classify(&in, &result);
+    CHECK(result.Outcome == NUSB_UNKNOWN, "ME with a foreign port driver");
+}
+
+static const char *uas_oem_text;
+
+static int s_uas_inf(void *ctx, const char *name, int role)
+{
+    (void)ctx;
+    return role == NUSB_ROLE_UAS && strcmp(name, "OEM24.INF") == 0 &&
+           inst_inf_rdc_driver(uas_oem_text, "NTMPDriver", "rdcuas.sys");
+}
+
+static void test_uas_oem_binding(void)
+{
+    static const char valid[] = "[Version]\r\nProvider=%RDC%\r\n"
+        "[Uas.AddReg]\r\nHKR,,NTMPDriver,,rdcuas.sys\r\n"
+        "[Strings]\r\nRDC=\"Retro Driver Consortium\"\r\n";
+    static const char otherProvider[] = "[Version]\r\nProvider=Other\r\n"
+        "[Uas.AddReg]\r\nHKR,,NTMPDriver,,rdcuas.sys\r\n";
+    static const char otherDriver[] = "[Version]\r\nProvider=\"Retro Driver Consortium\"\r\n"
+        "[Uas.AddReg]\r\nHKR,,NTMPDriver,,other.sys\r\n";
+    NUSB_INPUT in;
+    NUSB_REG reg;
+
+    s_main();
+    stub.Count = 1;
+    stub.Dev[0].Bulk = 0;
+    stub.Dev[0].Uas = 1;
+    s_find(K_STICK, "InfPath")->Text = "OEM24.INF";
+    s_find(K_STICK, "NTMPDriver")->Text = "rdcuas.sys";
+    s_reg(&reg);
+    reg.UasInf = s_uas_inf;
+    installed(&in, NUSB_P_33);
+    uas_oem_text = valid;
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(s_logged("the RDC storage driver"), "OEM-renamed UAS INF with matching content");
+    stub.NLog = 0;
+    uas_oem_text = otherProvider;
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(!s_logged("the RDC storage driver"), "OEM INF with foreign provider");
+    stub.NLog = 0;
+    uas_oem_text = otherDriver;
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(!s_logged("the RDC storage driver"), "OEM INF without the expected driver entry");
+    stub.NLog = 0;
+    uas_oem_text = valid;
+    s_find(K_STICK, "NTMPDriver")->Text = "foreign.sys";
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(!s_logged("the RDC storage driver"), "OEM INF does not override the live driver");
+}
+
+static void test_uas_bindings(void)
+{
+    static const char parentIds[] = "USB\\Class_08&SubClass_06&Prot_62\0";
+    static const char childIds[] = "RDCUUAS\\DiskVENPRODREV\0USBSTOR\\GenDisk\0";
+    static const char filter[] = "USBNTMAP.SYS";
+    NUSB_INPUT in;
+    NUSB_RESULT result;
+    NUSB_READ read;
+    NUSB_DEV dev[2];
+    int k = inst_nusb_index("USBNTMAP.INF");
+    int p;
+
+    CHECK(inst_stor_kind(NULL, 0, parentIds, sizeof(parentIds)) ==
+          INST_STOR_KIND_UAS, "UAS compatible parent ID");
+    CHECK(inst_stor_kind(childIds, sizeof(childIds), NULL, 0) ==
+          INST_STOR_KIND_UAS_UNIT, "RDC disk identity before generic mapper ID");
+
+    memset(&read, 0, sizeof(read));
+    read.Role = NUSB_ROLE_UAS;
+    read.Package = 1;
+    read.Key = read.LoaderRd = read.DriverRd = read.InfRd = NUSB_RD_READ;
+    read.Loader = "*NTKERN";
+    read.Driver = "rdcuas.sys";
+    read.InfPath = "Retro Driver Consortiumrdcuas.inf";
+    read.UpperRd = NUSB_RD_READ;
+    read.Upper = filter;
+    read.UpperBytes = sizeof(filter);
+    inst_nusb_dev_fill(&dev[0], &read);
+    CHECK(dev[0].Rdc, "RDC UAS parent on the installed OEM INF");
+    read.Role = NUSB_ROLE_UAS_UNIT;
+    read.Package = 0;
+    read.ParentRd = NUSB_RD_READ;
+    read.UpperRd = NUSB_RD_NOT;
+    read.Loader = "*IOS";
+    read.Driver = "rdcuasio.pdr";
+    read.InfPath = "rdcuasio.inf";
+    inst_nusb_dev_fill(&dev[1], &read);
+    CHECK(dev[1].Rdc, "own-IOS UAS child on the RDC port driver");
+
+    read.Driver = "USBMPHLP.PDR";
+    read.InfPath = "effective.inf";
+    inst_nusb_dev_fill(&dev[1], &read);
+    dev[1].Parent = 0;
+    for (p = NUSB_P_33; p <= NUSB_P_36; p++) {
+        installed(&in, p);
+        inst_nusb_inf_copy(&in, "effective.inf", k, NUSB_PRESENT,
+                            instNusbFile[k].Hash[p]);
+        CHECK(inst_nusb_dev_bound(&in, dev, 2, 1) == NUSB_B_RDC,
+              "mapped RDC unit stays RDC-owned");
+        inst_nusb_bindings(&in, dev, 2);
+        inst_nusb_classify(&in, &result);
+        CHECK(result.Outcome == NUSB_COHERENT && result.Profile == p &&
+              in.UnitNusb == 1 && in.Split == 0, "coherent NUSB with RDC UAS");
+    }
+    dev[0].Upper = NULL;
+    CHECK(inst_nusb_dev_bound(&in, dev, 2, 1) == NUSB_B_ODD,
+          "mapped unit with no parent mapper filter");
+    dev[0].Upper = filter;
+    dev[1].InfPath = "other.inf";
+    CHECK(inst_nusb_dev_bound(&in, dev, 2, 1) == NUSB_B_ODD,
+          "mapped unit on an unexpected INF");
+}
+
+static void test_uas_group_plan(void)
+{
+    NUSB_RESULT result;
+    int fixed;
+    int optical;
+    int removable;
+
+    memset(&result, 0, sizeof(result));
+    result.Outcome = NUSB_COHERENT;
+    result.Profile = NUSB_P_33;
+    CHECK(inst_nusb_uas_profile(&result, 0), "NUSB 3.3 qualifies on 98 SE");
+    result.Profile = NUSB_P_36;
+    CHECK(inst_nusb_uas_profile(&result, 0), "NUSB 3.6 qualifies on 98 SE");
+    CHECK(!inst_nusb_uas_profile(&result, 1), "NUSB cannot stand in for ME");
+    result.Profile = NUSB_P_ME;
+    CHECK(inst_nusb_uas_profile(&result, 1), "ME inbox profile qualifies");
+    CHECK(!inst_nusb_uas_profile(&result, 0), "ME profile cannot qualify 98");
+    result.Outcome = NUSB_UNKNOWN;
+    CHECK(!inst_nusb_uas_profile(&result, 1), "mixed or unread profile refused");
+    result.Profile = NUSB_P_36;
+    result.Outcome = NUSB_LEFT;
+    CHECK(!inst_nusb_uas_profile(&result, 0), "NUSB remnants refused");
+
+    fixed = inst_nusb_uas_unit("RDCUUAS\\IosDisk\\ABC", 0);
+    CHECK(fixed == NUSB_UAS_FIXED, "readable fixed IOS disk");
+    CHECK(inst_nusb_uas_unit("RDCUUAS\\Disk&Ven_RDC\\ABC", 0) == fixed,
+          "readable fixed mapper disk");
+    CHECK(inst_nusb_uas_unit("ESDI\\Disk\\ABC", 0) == NUSB_UAS_UNKNOWN,
+          "generic disk does not identify a UAS LUN");
+    CHECK(inst_nusb_uas_unit("RDCUUAS\\Disk&Ven_RDC\\ABC", -1) ==
+          NUSB_UAS_UNKNOWN, "absent or unread removable flag");
+    optical = inst_nusb_uas_unit("RDCUUAS\\IosCdRom\\ABC", -1);
+    CHECK(optical == NUSB_UAS_OPTICAL &&
+          inst_nusb_uas_unit("RDCUUAS\\CdRom&Ven_RDC\\ABC", -1) == optical,
+          "both optical child families");
+    removable = inst_nusb_uas_unit("RDCUUAS\\IosDisk\\ABC", 1);
+    CHECK(removable == NUSB_UAS_REMOVABLE, "removable disk flag");
+    CHECK(strstr(inst_nusb_uas_plan(0, fixed | optical, 1, 0, 1),
+                 "optical drive") != NULL, "optical sibling governs the parent");
+    CHECK(strstr(inst_nusb_uas_plan(0, fixed | removable, 1, 0, 1),
+                 "removable storage") != NULL, "removable sibling governs the parent");
+    CHECK(strstr(inst_nusb_uas_plan(0, fixed, 1, 1, 1), "could not verify") &&
+          strstr(inst_nusb_uas_plan(0, 0, 0, 0, 1), "could not verify"),
+          "unread sibling or empty group cannot qualify");
+    CHECK(strstr(inst_nusb_uas_plan(0, fixed, 1, 0, 0), "verified Windows mapper"),
+          "fixed disks alone cannot qualify the stack");
+    CHECK(strstr(inst_nusb_uas_plan(1, fixed | optical, 1, 1, 0), "is configured"),
+          "an existing mapper reports its fixed-only publication");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    test_me_mapper();
+    test_uas_bindings();
+    test_uas_oem_binding();
+    test_uas_group_plan();
+    CHECK(inst_uas_fix_9x(0, 90, 0, 2, 0) == INST_UASFIX_NONE &&
+          inst_uas_fix_9x(0, 90, 1, 2, 0) == INST_UASFIX_ME_STICK &&
+          inst_uas_fix_9x(0, 10, 1, 2, 0) == INST_UASFIX_NUSB &&
+          inst_uas_fix_9x(0, 90, 1, 2, 1) == INST_UASFIX_NONE,
+          "Code 2 advice needs the mapper binding and a missing mapper binary");
     test_table();
     test_outcomes();
     test_owner();

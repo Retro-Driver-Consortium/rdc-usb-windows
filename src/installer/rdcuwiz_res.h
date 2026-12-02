@@ -21,7 +21,6 @@
 #define IDD_FINISH              108
 #define IDD_UWELCOME            109
 #define IDD_ADVANCED            110
-#define IDD_OTHER               111     /* the other USB drivers (section 6.7) */
 /* Record 26 section 5.0 (draft 35): the Change folder dialog. */
 #define IDD_FOLDER              112
 /* Record 26 section 5.3.5 (task 45.60): the Thunderbolt and USB4 page. */
@@ -38,6 +37,8 @@
 #define IDD_CHOICES             118
 #define IDD_BOOT                119
 #define IDD_BOOT_DETAILS        120
+#define IDD_BASIC               121
+#define IDD_MFR                 122
 #define IDC_BOOT_GATE           1700
 #define IDC_BOOT_CONVERT        1701
 #define IDC_BOOT_DISK           1702
@@ -74,9 +75,8 @@
 #define IDC_C_DIR_WHY           1019
 #define IDC_C_DIR_L             1020
 /* 1021 and 1022 were Stor98's box and its sentence, 1027 S98VSD.VXD's
- * (design record 0002, section 4.1). */
-#define IDC_C_UAS               1023
-#define IDC_C_UAS_T             1024
+ * (design record 0002, section 4.1). IDs 1023 and 1024 were the UAS box
+ * and its sentence. Those two IDs are retired and must not be reused. */
 #define IDC_C_STOR              1025    /* 98 SE: the USB storage drivers */
 #define IDC_C_STOR_T            1026
 #define IDC_C_RESTAGE           1028    /* Replace the stored build       */
@@ -118,21 +118,13 @@
 #define IDC_A_LABEL             1082
 #define IDC_A_CHOICE            1083
 #define IDC_A_EDIT              1084
-/* The other USB drivers' page (record 26 sections 6.7.4 and 6.7.11): per
- * set (free first, then non-free, IDC_O_STRIDE apart) the copy box, its
- * sentence and the line under the row; then the packages' heading, the
- * place of their scrolling list and the details of the focused one. */
-#define IDC_O_BASE              1090
-#define IDC_O_STRIDE            5
-#define IDC_O_BOX               0
-#define IDC_O_TEXT              1
-#define IDC_O_LINE              4
+/* Function drivers page controls. */
 #define IDC_O_HEAD              1100
 #define IDC_O_AREA              1101
 #define IDC_O_DETAIL            1102
-/* The packages' list (a child dialog): a box per package of a set, made at
- * run time, IDC_OL_BASE + 100 * set + its index. */
+/* The scrollable function driver list creates its checkboxes at run time. */
 #define IDD_OTHERLIST           113
+#define FN_REST_BOX             98
 #define FN_ALL_BOX              99  /* Function drivers list slot */
 #define IDC_OL_BASE             1500
 

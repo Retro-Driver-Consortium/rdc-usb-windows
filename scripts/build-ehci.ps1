@@ -58,6 +58,9 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 . (Join-Path $PSScriptRoot "driverver.ps1")
+if ($env:RDCU_RELEASE_BUILD -eq "1") {
+    . (Join-Path $PSScriptRoot "release-command.ps1")
+}
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
@@ -195,10 +198,17 @@ foreach ($fl in $Flavour) {
         "call ""$Ddk\bin\setenv.bat"" $Ddk $env1 w2k x86",
         "set ""BUILD_ALT_DIR=$alt""",
         "cd /d ""$stage""",
-        "build -cZ"
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") {
+            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}\invoke-kit-build.ps1"' -f $PSScriptRoot
+        } else { "build -cZ" })
     )
     [System.IO.File]::WriteAllText($cmdFile, (($cmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$cmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        Assert-ReleaseBatch $cmdFile
+        & cmd /c "`"$cmdFile`"" | Out-Host
+    }
+    else { & cmd /c "`"$cmdFile`"" | Out-Null }
+    if ($env:RDCU_RELEASE_BUILD -eq "1" -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $image = Join-Path $stage "obj$alt\i386\rdcuehci.sys"
     $err = Join-Path $stage "build$alt.err"
     $log = Join-Path $stage "build$alt.log"

@@ -1,0 +1,4 @@
+UPG begin 07249f9e49b4bf6d-bind
+UPG previous bind usb\vid_1209&pid_0001 0
+UPG previous bind usb\vid_2341&pid_0043 1
+UPG done 07249f9e49b4bf6d-bind

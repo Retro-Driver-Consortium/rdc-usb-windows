@@ -51,6 +51,16 @@ class Restart(unittest.TestCase):
             self.assertEqual([call.args for call in chord.call_args_list],
                              [(48720, 'ret', 'dvorak'), (48720, 'ret', 'dvorak')])
 
+    def test_signing_stops_when_the_inherited_run_check_refuses_input(self):
+        obj = object.__new__(r.Tree)
+        obj.ctl = {'default': True}
+        with patch.object(r.rm.Matrix, 'run_box', return_value=False) as run_box, \
+                patch.object(obj, 'signing_key') as signing:
+            with self.assertRaisesRegex(RuntimeError, 'could not open System Properties'):
+                obj.signing_ignore()
+            run_box.assert_called_once_with('sysdm.cpl')
+            signing.assert_not_called()
+
     def test_consent(self):
         obj = object.__new__(r.Tree)
         for accept in ('alt-c', 'alt-y'):

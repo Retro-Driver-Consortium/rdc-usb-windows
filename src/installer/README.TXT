@@ -157,16 +157,17 @@ offers the RDC USB 2.0 driver on eligible controllers and starts with
 its box ticked. An existing Windows or third-party EHCI stack stays in
 place.
 
-To skip the USB 3 driver and UAS, untick the USB 3 driver on the
-Components page. The USB 2.0 and Thunderbolt / USB4 choices still
-apply. To install the connection manager alone, leave USB 2.0 unticked
-where the box can be changed, or run INSTALL /console /cmonly. To install
-just the tools, leave USB 2.0 and Thunderbolt / USB4 unticked too. On
-Windows 98 SE and ME Setup warns when USB 3 is unticked: those systems
-have no USB 3 driver of their own. On Windows 8, 8.1 and 10 the USB
-drivers are unticked by default, Windows' own driver running the
-controllers; ticking them (or /usb) replaces Windows' own on every xHCI
-controller, with a warning that says so.
+To skip the USB 3 driver, untick it on the Components page. The UAS row
+on Basic drivers starts selected where Windows needs the driver. The USB 2.0 and
+Thunderbolt / USB4 choices still apply. To install the connection manager
+alone, leave USB 2.0 unticked where the box can be changed, or run
+INSTALL /console /cmonly. To install just the tools, leave USB 2.0 and
+Thunderbolt / USB4 unticked too. On Windows 98 SE and ME Setup warns
+when USB 3 is unticked: those systems have no USB 3 driver of their own.
+On Windows 8, 8.1 and 10 the USB drivers are unticked by default,
+Windows' own driver running the controllers; ticking them (or /usb)
+replaces Windows' own on every xHCI controller, with a warning that
+says so.
 Windows 11 (build 22000 and later) is not supported: it has a USB4
 connection manager of its own. Every box of the Components page is shown
 on every system; one that does not apply there gets a warning when you
@@ -190,10 +191,10 @@ Which file
 
 SETUP.EXE, at the top of the package, starts the right window and ends at
 once; offered drivers are under USBDRV by kind and Windows family. On 98 SE
-and ME, Setup copies selected offers under USBDRV in the install folder
-and adds their folders to DevicePath for the hardware wizard. Uninstall
-removes those entries and copies. For Have Disk with an offered driver,
-browse to that driver's USBDRV folder.
+and ME, Setup copies selected offers to USBDRV\98-ME in the install
+folder and adds that folder to DevicePath if it fits. Uninstall removes
+the entry and the copies. For Have Disk from the extracted download,
+browse to the driver's own USBDRV folder.
 INSTALL.BAT picks the right one and the right folder (98-me on 98 SE
 and ME, nt-x86 on 32-bit 2000 to 10, nt-x64 on 64-bit Windows) and waits
 for it. Either passes its arguments on (SETUP /uninstall, INSTALL /console
@@ -223,7 +224,7 @@ The window walks you through:
   Welcome          the system found, the log file, and what was
                    found: each supported device, its current driver
                    and what Setup will do, and any warning
-  Components       the USB drivers with the UAS disk driver under them,
+  Components       the USB controller drivers,
                    Thunderbolt / USB4 support, the storage
                    drivers (98 SE only, where the download has them),
                    whether RDC USB Tree starts at
@@ -285,50 +286,40 @@ carries none.
 On Windows 98 SE and ME, NVMENT ships its speed layer as NVMENTVS.VXD and
 installs it through its own nvment9x.inf.
 
-USB storage on Win 98 SE. When complete NUSB storage is found, Setup
-shows "NUSB's USB storage found and kept" in place of the storage box.
-Where none is found, the box starts ticked and Setup installs the RDC
-storage driver (rdcumsc.sys) with the USB drivers. Incomplete or mixed
-storage is reported and left as it is. This package carries none of
-NUSB's files. When Windows' INF folders hold USBSTOR.INF without
-USBNTMAP.INF, the storage report can warn that Windows' own NTMAP.INF
-may take a new USB disk and stop Windows. Setup leaves a step if
-USBSTOR.INF is still alone at the end of the run.
+USB Mass Storage drivers (Windows 98 SE). The box starts ticked when
+Setup can install the RDC storage driver (rdcumsc.sys). Signs of NUSB
+storage leave the box unticked. Tick it to also install RDC's driver.
+Windows may keep NUSB's binding for drives it already knows. When Windows'
+INF folders hold USBSTOR.INF without USBNTMAP.INF, the storage report
+can warn that Windows' own NTMAP.INF may take a new USB disk and stop
+Windows. Setup leaves a step if USBSTOR.INF is still alone at the end
+of the run.
 
-Function drivers and External drivers (draft wording). With the USB drivers
-selected, the Function drivers page lists the Basic drivers and the
-applicable Class, Manufacturer and Test choices. Basic drivers are in the
-family folder, including the NT floppy INF. The other choices are under
-USBDRV by kind and Windows family. Select all starts clear and covers
-eligible Class and Manufacturer drivers, including UAS where offered.
-Clear it to restore your individual choices. The UAC1 test choice on
-98 SE is selected separately and starts clear.
+Basic, Class and Manufacturer drivers. Setup copies all
+drivers for this Windows to the install folder. Only the ticked drivers
+are staged so Windows can install them automatically. For Have Disk or
+Update Driver, browse to the driver's folder under USBDRV in the install
+folder. Clear a choice later to keep the copy and withdraw staging.
 
-Class offers USB MIDI (rdcumidi), USB printing on 98 SE (rdcuprn),
-and USB serial ports (rdcuser). On ME, rdcuprnm uses Windows' printer
-driver. Manufacturer offers USB gamepads (rdcupad) on 98 SE, ME, 2000,
-XP and Vista. These choices start clear on a first install.
+Basic drivers start selected where Windows needs them. Setup offers UAS
+on 98 SE, ME, 2000, XP, Vista and 7. Windows 8 and later use their own
+UAS driver. Class drivers start ticked on a first install. Manufacturer
+drivers start unticked. Setup lists matches for connected devices by name
+and shows one box for the remaining Manufacturer drivers.
 
-USB Audio in 0.1.1.0 starts clear on a first install. Select Audio in
-Class or use Select all when offered. Scripts can use /drv:rdcuaud or
-/allclass. For Have Disk, browse to rdcuaud.inf in the matching
-USBDRV\audio\98-me, USBDRV\audio\nt-x86 or USBDRV\audio\nt-x64 folder.
-Keep rdcuaud.cat with the x64 set.
-
-On 98 SE and ME, Setup copies selected function offers into the matching
-USBDRV folders under the install folder. The hardware wizard searches
-those added to DevicePath. Setup gives the install folder priority within
-the 280-character limit on 98 SE and the 259-character limit on ME. If an
-offer folder is left off, Setup gives the folder to browse. On 2000 and
-later, Setup stages the gamepad INF from a complete local copy. For
-MIDI and USB serial, use Have Disk and browse to the folder Setup reports.
+On 98 SE and ME, Setup puts the selected ordinary drivers in the shared
+USBDRV\98-ME folder under the install folder and adds it to DevicePath
+if it fits. If DevicePath has room only for the install root, Setup
+keeps that entry and gives the shared folder for a manual search.
+The storage front end and Realtek card reader stage separately.
+On 2000 and later, Setup stages or pre-installs the ticked
+drivers using Windows. Uninstall removes Setup's copies.
 
 On Windows 98 SE, the USB printer port appears after you restart Windows
 once the printer driver is installed.
 
-The External drivers page appears with the USB drivers selected when the
-optional external download was extracted alongside the base download.
-It lists the applicable packages in EXTDRV.
+Setup refuses /ext, /noext and the /wdmfree and /wdmnonfree forms.
+The /drv:<id> and /nodrv:<id> switches take function-driver IDs.
 
 Switches the window takes: /uninstall (the uninstall, below), /to path (the
 install folder, preselected), /thunderbolt, /rdcupfw and /nordcupfw (98 SE, ME, 2000,
@@ -347,9 +338,7 @@ refused elsewhere except to keep the RDC driver during a handback to
 Windows' own driver),
 /noehci (leaves the USB 2.0 driver out; if the RDC EHCI driver already runs
 a controller, Setup stops and asks you to run INSTALL.BAT /uninstall),
-/storage, /nostorage, /cmonly, /usb, /wdmfree:copy, /wdmfree:stage=<ids>,
-/wdmfree:trust (above), /wdmnonfree:copy and /wdmnonfree:stage=<ids> (the
-components, preselected; /free and /nonfree are the copies), /set Name=Value
+/storage, /nostorage, /cmonly, /usb, /set Name=Value
 (a setting, preselected), /defaults (every setting kept as it is; not with
 /set), /force (reinstall this release, or go back to it from a newer one),
 /allowunsteady (continue unattended if the first device tree does not
@@ -372,6 +361,12 @@ Setup then starts no other run until that installer has ended. Where
 xHCI98 is installed it upgrades it only with /upgrade; without the switch
 it stops, exit 5, before any change. The xHCI98 upgrade proceeds without
 checking which controller serves the Windows disk.
+
+On Windows XP, the default unsigned-driver policy (Warn) can pause the
+run at Windows' "Software Installation" Logo prompt, including with
+/unattended /upgrade. Click Continue Anyway for each unsigned driver
+Windows asks about, or set the driver signing policy to Ignore before
+starting Setup. Setup never changes that policy.
 
 On Windows 2000 and XP, have the Windows installation source available if
 usbd.sys is missing. During EHCI installation, Windows can prompt for its
@@ -444,24 +439,6 @@ The console tool
                                 offered; /nostorage clears the choice.
                                 With complete NUSB storage, both switches
                                 are ignored and recorded in the log.
-  INSTALL /console /wdmfree:copy
-                                copies the experimental free USB drivers in
-                                this download without asking;
-                                /wdmfree:stage=audio/uac2,video/uvc98 also
-                                stages those packages so Windows installs
-                                them automatically (INSTALL /console /list
-                                lists the packages for this Windows);
-                                /wdmnonfree: does the same for the non-free
-                                USB drivers. /freestage and /nonfreestage are
-                                not accepted: name the packages. Without them
-                                the console asks, Enter for N, and /yes takes
-                                N. On 98 SE and ME a package can be staged
-                                when its set stages it on that Windows and
-                                its folders, after those of the packages
-                                named before it, keep DevicePath within 280
-                                characters (259 on ME); any other in
-                                /wdmfree:stage= or /wdmnonfree:stage= is not
-                                accepted, with the reason and nothing changed
   INSTALL /console /notray      installs without starting RDC USB Tree
                                 at login
   INSTALL /console /faster      turns the "can run faster" notification
@@ -620,14 +597,32 @@ USBDRV\rdc-usb-function-drivers.cer to the machine Root and
 TrustedPublisher stores when it installs UAS or you select one of
 the other signed offers.
 
-Installing 0.1.1.0 over 0.1.0.0 on Windows 98 SE, Me, 2000 or XP
-automatically replaces older drivers. On Vista through 10, run
-INSTALL.BAT /restage after installing 0.1.1.0 over 0.1.0.0, or uninstall
-0.1.0.0 first. Fresh installs are unaffected. Automatic upgrades on
-Vista through 10 are planned for the next release.
-
 Known issue on Windows 98 SE
 --------------------------
+
+On Windows 98 SE, connect your USB drives and docks before running
+Setup so Setup can bind them. If a drive was used with xHCI98 before,
+Windows may keep its old driver entry. In Device Manager, remove that
+drive or use Update Driver and point it at C:\RDCUSB\USBDRV\98-ME,
+then restart. Do not remove the device that holds the Windows drive.
+
+On Windows 98 SE and ME, a UAS disk can bind without a drive letter
+(issue 0064). Setup 0.1.2.0 reports disconnected USB bindings and offers
+to clear verified stale bindings.
+
+1. Keep the dock and drive connected. Check CompatibleIDs under
+   HKLM\Enum\USB and check the current driver in Device Manager.
+   Prot_62 identifies UAS. For Prot_50, use a Bulk-Only driver.
+2. For a UAS device, choose Update Driver in Device Manager and browse
+   for rdcuas.inf in USBDRV\98-ME under the install folder. Restart.
+3. For the RDCUUAS\IosDisk child, use the hardware wizard or Update
+   Driver with rdcuasio.inf from the same folder, then restart again.
+   The child may appear under Other devices with a yellow mark.
+4. If the disk still has no letter, check that it has an MBR and a
+   FAT16 or FAT32 partition.
+
+If the local INFs are missing, use USBDRV\UAS\98-ME in the extracted
+download. Keep the device that holds the Windows drive.
 
 On Windows 98 SE with a USB 2.0 (EHCI) controller, the first write to a
 USB stick right after it mounts can fail. After the copy appears to

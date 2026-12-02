@@ -911,6 +911,26 @@ int tr_bos_ssp_text(const unsigned char *d, size_t n, char *out, size_t cap)
     return found;
 }
 
+void tr_speed_declare_text(TR_TEXT *t, int speed, int haveV2, TR_U32 proto,
+                           TR_U32 flags, const unsigned char *bos, size_t bosN)
+{
+    char ssp[96];
+
+    if (haveV2) {
+        char protos[48];
+        tr_protocols_text(proto, protos, sizeof(protos));
+        tr_printf(t, "  Port supports: %s; device %s\n", protos,
+                  (flags & TR_V2_F_SSP_CAPABLE) ? "declares SuperSpeedPlus"
+                  : (flags & TR_V2_F_SS_CAPABLE) ? "declares SuperSpeed"
+                                                : "does not declare SuperSpeed");
+    }
+    if (bos != NULL && tr_bos_ssp_text(bos, bosN, ssp, sizeof(ssp))) {
+        tr_printf(t, "  Declares:      %s%s\n", ssp,
+                  speed >= TR_SPEED_SUPER
+                      ? " (the negotiated lane rate and count are not reported)" : "");
+    }
+}
+
 int tr_config_power(const unsigned char *d, size_t n, int speed,
                     unsigned int *ma, int *selfPowered)
 {
@@ -2919,6 +2939,12 @@ int tr_node_is_hub(const char *hw, size_t hwBytes, const char *compat,
            tr_msz_has_prefix(compat, compatBytes, "USB\\Class_09");
 }
 
+int tr_usb_ios_disk(const char *hardwareIds, size_t bytes)
+{
+    return tr_msz_has(hardwareIds, bytes, "RDCUMS\\GenDisk") ||
+           tr_msz_has(hardwareIds, bytes, "RDCUUAS\\IosDisk");
+}
+
 int tr_usb_rule(const TR_USBF *f, const char **why)
 {
     *why = NULL;
@@ -3550,6 +3576,23 @@ int tr_eject_first(int behindPort, int biosRefuses, int whyNone)
     return whyNone ? TR_EF_GO : TR_EF_WHY;
 }
 
+int tr_eject_target(int node, int portDevice, int usbListed, int usbOf, int unitOf)
+{
+    /* A listed device stops on its own, even in another set or a dock.
+     * Other members stop with their USB set or unit. A port device with
+     * neither still needs its USB refusal. */
+    if (usbListed) {
+        return node;
+    }
+    if (usbOf >= 0) {
+        return usbOf;
+    }
+    if (unitOf >= 0) {
+        return unitOf;
+    }
+    return portDevice ? node : -1;
+}
+
 int tr_usb_after_kind(int walked, int found, int walkBad, int started,
                       TR_U32 problem, int w2k)
 {
@@ -4127,25 +4170,28 @@ const char *tr_fast_where(int where)
     }
 }
 
+#define TR_FASTBOOT_SPEED_ADVICE \
+    " Some devices declare speeds they do not have; phones in bootloader (fastboot) mode often do."
+
 const char *tr_fast_try(int where)
 {
     switch (where) {
     case TR_FW_PORT2:
         return "Connect it to a USB 3 port of this computer (often blue, or "
                "marked SS). If it is already in one, it fell back to USB 2.0 "
-               "there: try another cable or another port.";
+               "there: try another cable or another port." TR_FASTBOOT_SPEED_ADVICE;
     case TR_FW_HUB2:
     case TR_FW_HUB1:
         return "Connect it to a USB 3 port of this computer, or through a "
-               "USB 3 hub.";
+               "USB 3 hub." TR_FASTBOOT_SPEED_ADVICE;
     case TR_FW_HUB3:
         return "Connect the hub to a USB 3 port of this computer with a USB 3 "
                "cable. If it already is, try another cable for the hub, then "
-               "for the device.";
+               "for the device." TR_FASTBOOT_SPEED_ADVICE;
     case TR_FW_LINK:
         return "Connect it to a port rated 10 Gbit/s or more (USB 3.1 Gen 2 "
                "or USB 3.2), with a cable rated for that speed. A 5 Gbit/s "
-               "port is the most it gets there.";
+               "port is the most it gets there." TR_FASTBOOT_SPEED_ADVICE;
     case TR_FW_HUBFS:
         return "Connect it to a port of this computer, or through a USB 2.0 "
                "or USB 3 hub, rather than through this Full Speed hub.";

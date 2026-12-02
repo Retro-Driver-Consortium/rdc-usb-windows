@@ -34,6 +34,7 @@
  */
 
 #include "rdcuclock.h"
+#include "rdcuhost.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -530,37 +531,36 @@ static void test_root_hub_drop(void)
     CHECK_EQ(RdcuEhciRootHubDropDeletes(1, 0, 0, 1, 0), 0, "98 SE and ME, surprise-removed, no remove: kept as before");
 }
 
-/* A devnode's deletion while its PnP dispatch runs (rdcu_ehci_tree.c,
-   DevPnp): the pass and a parent's removal never delete a busy devnode,
-   and the dispatch, ending, deletes what is then deletable. */
+/* The callers share this removal decision. */
 static void test_node_deletable(void)
 {
-    CHECK_EQ(RdcuEhciNodeDeletable(1, 0, 0, 0), 0, "present: kept");
-    CHECK_EQ(RdcuEhciNodeDeletable(1, 1, 1, 0), 0, "present though removed: kept");
-    CHECK_EQ(RdcuEhciNodeDeletable(0, 0, 0, 0), 1, "gone, never reported: deleted");
-    CHECK_EQ(RdcuEhciNodeDeletable(0, 1, 0, 0), 0, "gone, reported, not yet removed: kept for its remove");
-    CHECK_EQ(RdcuEhciNodeDeletable(0, 1, 1, 0), 1, "gone and removed: deleted");
-    CHECK_EQ(RdcuEhciNodeDeletable(0, 1, 1, 1), 0, "gone and removed, its remove still running: kept");
-    CHECK_EQ(RdcuEhciNodeDeletable(0, 0, 0, 1), 0, "gone, never reported, a request running: kept");
+    enum { PASS = RDCU_EHCI_DELETE_PASS, REMOVE = RDCU_EHCI_DELETE_REMOVE,
+           PARENT = RDCU_EHCI_DELETE_PARENT };
+    static const struct {
+        int present, reported, missing, removed, busy, finalRemove, caller, deletes;
+        const char *label;
+    } cases[] = {
+        {1, 1, 0, 1, 0, 1, REMOVE, 0, "present on REMOVE"},
+        {0, 1, 0, 1, 0, 1, REMOVE, 0, "gone before omission on REMOVE"},
+        {0, 1, 1, 1, 0, 1, REMOVE, 1, "omitted on NT REMOVE"},
+        {0, 1, 1, 1, 0, 0, REMOVE, 0, "omitted on 98/ME REMOVE"},
+        {0, 0, 0, 0, 0, 1, PASS, 1, "never reported on worker pass"},
+        {0, 1, 0, 1, 0, 0, PASS, 0, "gone before omission on 98/ME pass"},
+        {0, 1, 1, 1, 0, 0, PASS, 1, "omitted and removed on 98/ME pass"},
+        {0, 1, 1, 1, 0, 1, PASS, 0, "worker does not replace REMOVE on NT"},
+        {0, 1, 1, 0, 0, 1, PARENT, 0, "parent keeps reported orphan"},
+        {0, 1, 1, 1, 0, 1, PARENT, 1, "parent drops previously removed child"},
+        {0, 0, 0, 0, 1, 1, PASS, 0, "busy never reported PDO"},
+        {0, 1, 1, 1, 1, 0, PASS, 0, "busy missing PDO on 98/ME pass"},
+        {0, 1, 1, 1, 1, 1, REMOVE, 0, "busy missing PDO on NT REMOVE"},
+        {0, 1, 1, 1, 1, 1, PARENT, 0, "busy child on parent removal"},
+    };
+    unsigned int i;
 
-    /* the reviewed order: the remove marks the devnode removed and busy,
-       lets the mutex go and uses its function; the pass meanwhile finds
-       the device gone; the remove, ending, deletes it */
-    {
-        int present = 1, reported = 1, removed = 0, busy = 0, deleted = 0;
-
-        removed = 1;
-        busy = 1;                                       /* DevPnp, before UsbdiPnp */
-        present = 0;                                    /* the pass: the device gone */
-        if (RdcuEhciNodeDeletable(present, reported, removed, busy)) {
-            deleted = 1;                                /* the pass's delete */
-        }
-        CHECK_EQ(deleted, 0, "the pass leaves a devnode whose remove is using its function");
-        busy = 0;                                       /* DevPnp, after UsbdiPnp */
-        if (RdcuEhciNodeDeletable(present, reported, removed, busy)) {
-            deleted = 1;                                /* the remove's own delete */
-        }
-        CHECK_EQ(deleted, 1, "the remove deletes it once done with it");
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CHECK_EQ(RdcuEhciNodeDeletable(cases[i].present, cases[i].reported, cases[i].missing,
+                                      cases[i].removed, cases[i].busy, cases[i].finalRemove, cases[i].caller),
+                 cases[i].deletes, cases[i].label);
     }
 }
 
@@ -4061,6 +4061,311 @@ static void RdWalk(const RUNDOWN_MODEL *s)
     }
 }
 
+/* Keep the real gate held for a scripted sequence of kernel wait answers. */
+typedef unsigned char KIRQL;
+typedef struct {
+    __int64 QuadPart;
+} LARGE_INTEGER;
+
+#define Executive 0
+#define KernelMode 0
+typedef unsigned char BOOLEAN;
+
+#define FALSE 0
+#define TRUE 1
+#define STATUS_SUCCESS 0
+
+static int CoreGate, CoreWake;
+static RDCU_EHCI_CGATE CoreState;
+static BOOLEAN CoreHoldLogged;
+static int *CoreOwner;
+static int GateThread, GateLocked;
+static unsigned int GateWaits, GateDelays, GateWaitCount;
+static unsigned int GateDelaysBeforeSuccess, GateLimit;
+static unsigned int GateSuccessAt, GateSuccesses;
+static unsigned int GateReleaseDelay, GateLogs;
+static int GateOtherThread;
+#define LOG_ERR 1
+
+static void UsbLog(int level, const char *format, unsigned int count)
+{
+    CHECK(level == LOG_ERR && format != NULL && !GateLocked,
+          "the exhausted wait logged with the gate unlocked");
+    CHECK_EQ(count, GateLimit, "the log reports the unsatisfied wait count");
+    GateLogs++;
+}
+static const unsigned long *GateWaitAnswers;
+
+static void KeAcquireSpinLock(int *lock, KIRQL *irql)
+{
+    CHECK(lock == &CoreGate && !GateLocked, "core gate lock acquired");
+    GateLocked = 1;
+    *irql = 0;
+}
+
+static void KeReleaseSpinLock(int *lock, KIRQL irql)
+{
+    CHECK(lock == &CoreGate && GateLocked && irql == 0, "core gate lock released");
+    GateLocked = 0;
+}
+
+static unsigned long KeWaitForSingleObject(int *event, int reason, int mode,
+                                          int alertable, const void *timeout)
+{
+    unsigned long answer;
+
+    CHECK(event == &CoreWake && !GateLocked && reason == Executive &&
+          mode == KernelMode && !alertable && timeout == NULL,
+          "unlocked nonalertable kernel wait on CoreWake");
+    if (GateWaits != 0) {
+        CHECK_EQ(GateDelays, GateWaits - GateSuccesses,
+                 "one 1 ms delay before each retry of an unsatisfied wait");
+    }
+    answer = GateWaits + 1 == GateSuccessAt ? STATUS_SUCCESS :
+             GateWaitAnswers != NULL ? GateWaitAnswers[GateWaits] : 0xFFFFFFFFUL;
+    GateWaits++;
+    if (answer == STATUS_SUCCESS) {
+        GateDelaysBeforeSuccess = GateDelays;
+        GateSuccesses++;
+    }
+    if (GateWaits == GateWaitCount) {
+        (void)RdcuEhciCoreGateLeave(&CoreState);
+    }
+    return answer;
+}
+
+void KeDelayExecutionThread(int mode, int alertable, const LARGE_INTEGER *due)
+{
+    CHECK(!GateLocked && mode == KernelMode && !alertable,
+          "the retry delay is an unlocked nonalertable kernel delay");
+    GateDelays++;
+    CHECK(due->QuadPart == -10000L, "a relative 1 ms delay");
+    if (GateDelays == GateReleaseDelay) {
+        (void)RdcuEhciCoreGateLeave(&CoreState);
+    }
+}
+
+static int *KeGetCurrentThread(void)
+{
+    return &GateThread;
+}
+
+#include "test_ehci_coreenter.inc"
+
+static void test_gate_wait(void)
+{
+    static const unsigned long answers[] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0 };
+
+    memset(&CoreState, 0, sizeof(CoreState));
+    CHECK_EQ(RdcuEhciCoreGateEnter(&CoreState), RDCU_EHCI_CGATE_TAKEN,
+             "the gate is taken for the other thread");
+    CoreOwner = NULL;
+    GateWaitAnswers = answers;
+    GateWaitCount = sizeof(answers) / sizeof(answers[0]);
+    GateWaits = GateDelays = GateDelaysBeforeSuccess = 0;
+    GateReleaseDelay = GateLogs = 0;
+    CHECK(CoreEnter(CorePass), "the gate is taken after successful wait");
+    CHECK_EQ(GateWaits, GateWaitCount, "retried until the owner left");
+    CHECK_EQ(GateDelays, GateDelaysBeforeSuccess, "no delay after a successful gate wait");
+    CHECK(CoreOwner == &GateThread, "the retry acquired ownership");
+}
+
+static void test_gate_wait_bound(void)
+{
+    static const unsigned int limits[] = { 100, 600000 };
+    unsigned int caller;
+
+    GateWaitAnswers = NULL;
+    for (caller = 0; caller < sizeof(limits) / sizeof(limits[0]); caller++) {
+        unsigned int bound = limits[caller];
+        unsigned int kind = caller == 0 ? CorePass : CoreRequest;
+
+        memset(&CoreState, 0, sizeof(CoreState));
+        CHECK(CoreEnter(CorePass), "the free gate can be acquired for a fresh hold");
+        CoreOwner = &GateOtherThread;
+        GateLimit = bound;
+        GateWaitCount = bound + 1;   /* Let an old unbounded body finish. */
+        GateReleaseDelay = bound + 2;
+        GateWaits = GateDelays = GateLogs = GateSuccessAt = GateSuccesses = 0;
+        CHECK(!CoreEnter(kind), "the entry reports failure at its limit");
+        CHECK_EQ(GateWaits, bound, "no event wait past the limit");
+        CHECK_EQ(GateDelays, bound, "no polling after the final yield");
+        CHECK(CoreOwner == &GateOtherThread && CoreState.Held,
+              "failure leaves ownership with the other thread");
+        CHECK_EQ(GateLogs, 1, "the first exhaustion is logged for this hold");
+        if (kind == CorePass) {
+            GateWaits = GateDelays = 0;
+            CHECK(!CoreEnter(kind), "the worker can skip another pass in the same hold");
+            CHECK_EQ(GateLogs, 1, "another pass in the same hold does not log again");
+        }
+
+        (void)RdcuEhciCoreGateLeave(&CoreState);
+        (void)RdcuEhciCoreGateEnter(&CoreState);
+        CoreOwner = &GateOtherThread;
+        GateWaitCount = GateReleaseDelay = bound - 1;
+        GateWaits = GateDelays = GateLogs = 0;
+        CHECK(CoreEnter(kind), "an owner that releases below the limit is followed");
+        CHECK_EQ(GateWaits, bound - 1, "all waits below the limit are allowed");
+        CHECK_EQ(GateDelays, GateWaits, "each unsatisfied wait yields");
+        CHECK_EQ(GateLogs, 0, "no failure below the limit");
+        CHECK(CoreOwner == &GateThread && CoreState.Held,
+              "success returns the gate to the caller");
+    }
+
+    CoreOwner = &GateOtherThread;
+    GateWaits = GateDelays = GateLogs = GateSuccesses = 0;
+    GateLimit = 100;
+    GateSuccessAt = 100;
+    GateWaitCount = 199;
+    GateReleaseDelay = 0;
+    CHECK(CoreEnter(CorePass), "a successful wait resets the consecutive limit");
+    CHECK_EQ(GateWaits, 199, "both runs below the limit are allowed");
+    CHECK_EQ(GateDelays, 198, "only the successful wait skips the yield");
+    CHECK_EQ(GateLogs, 0, "a reset of the count prevents exhaustion");
+}
+
+/* The transfer event wait uses its own virtual clock and kernel answers. */
+typedef __int64 LONGLONG;
+typedef long NTSTATUS;
+typedef struct {
+    int Event;
+    int Signaled;
+} EHCI_EVENT;
+
+#define PASSIVE_LEVEL 0
+#define STATUS_TIMEOUT 0x102L
+#define ASSERT(cond) ((void)((cond) || ++EventAssertions))
+
+static RDCU_CLOCK Clock;
+static EHCI_EVENT *WaitEvent;
+static NTSTATUS EventAnswer;
+static KIRQL EventIrql;
+static RDCU_U32 EventCancel;
+static unsigned int EventWaits, EventDelays, EventMs, EventAssertions;
+static unsigned int EventDelaysAtPoll;
+static int CancelOnEventWait;
+
+void RdcuEhciPollAll(void)
+{
+    if (EventWaits != 0) {
+        EventDelaysAtPoll = EventDelays;
+    }
+}
+
+RDCU_U32 RdcuSvcClockMs(void)
+{
+    return EventMs;
+}
+
+RDCU_U32 RdcuSvcWaitCancelled(RDCU_HOST *host)
+{
+    (void)host;
+    return EventCancel;
+}
+
+static BOOLEAN EventTake(EHCI_EVENT *event)
+{
+    if (event->Signaled) {
+        event->Signaled = 0;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void KeStallExecutionProcessor(ULONG us)
+{
+    (void)us;
+}
+
+void RdcuSvcStall(RDCU_U32 us)
+{
+    CHECK_EQ(us, 100, "the raised IRQL fallback is a short stall");
+    WaitEvent->Signaled = 1;
+}
+
+static KIRQL KeGetCurrentIrql(void)
+{
+    return EventIrql;
+}
+
+static NTSTATUS EhciEventWait(int *event, int reason, int mode, int alertable,
+                              const LARGE_INTEGER *due)
+{
+    CHECK(event == &WaitEvent->Event && reason == Executive &&
+          mode == KernelMode && !alertable && EventIrql == PASSIVE_LEVEL,
+          "the kernel waits on the event at PASSIVE_LEVEL");
+    CHECK(due->QuadPart == -100000L, "the wait uses a relative 10 ms slice");
+    EventWaits++;
+    if (EventAnswer == STATUS_TIMEOUT) {
+        EventMs += 10;
+    }
+    if (EventWaits == 2 || EventAnswer == STATUS_SUCCESS) {
+        WaitEvent->Signaled = 1;
+    }
+    if (CancelOnEventWait) {
+        EventCancel = RDCU_CANCEL_STOPPING;
+    }
+    return EventAnswer;
+}
+
+static void EhciEventDelay(int mode, int alertable, const LARGE_INTEGER *due)
+{
+    CHECK(mode == KernelMode && !alertable && EventIrql == PASSIVE_LEVEL &&
+          due->QuadPart == -10000L, "the event retry yields for one relative millisecond");
+    EventDelays++;
+    EventMs++;
+}
+
+#define KeWaitForSingleObject EhciEventWait
+#define KeDelayExecutionThread EhciEventDelay
+#include "test_ehci_eventwait.inc"
+#undef KeDelayExecutionThread
+#undef KeWaitForSingleObject
+#undef ASSERT
+
+static void reset_event_wait(RDCU_EVENT *storage, NTSTATUS answer)
+{
+    memset(storage, 0, sizeof(*storage));
+    WaitEvent = (EHCI_EVENT *)storage;
+    EventAnswer = answer;
+    EventIrql = PASSIVE_LEVEL;
+    EventCancel = RDCU_CANCEL_NONE;
+    EventWaits = EventDelays = EventMs = EventAssertions = EventDelaysAtPoll = 0;
+    CancelOnEventWait = 0;
+}
+
+static void test_event_wait(void)
+{
+    RDCU_EVENT storage;
+    RDCU_HOST *host = NULL;
+
+    (void)RdcuClockInit(&Clock, 0, 10000UL);
+    reset_event_wait(&storage, -1);
+    CHECK_EQ(RdcuSvcEventWait(host, &storage, 30), RDCU_WAIT_SIGNALLED,
+             "the transfer wait retries an unexpected answer");
+    CHECK(EventWaits == 2 && EventDelays == 2 && EventDelaysAtPoll == 2,
+          "each unexpected answer yields before the next poll");
+
+    reset_event_wait(&storage, STATUS_TIMEOUT);
+    CHECK_EQ(RdcuSvcEventWait(host, &storage, 30), RDCU_WAIT_SIGNALLED,
+             "an ordinary slice timeout also rechecks completion");
+    CHECK(EventWaits == 2 && EventDelays == 0, "ordinary timeouts already waited");
+
+    reset_event_wait(&storage, STATUS_SUCCESS);
+    CancelOnEventWait = 1;
+    CHECK_EQ(RdcuSvcEventWait(host, &storage, 30), RDCU_WAIT_CANCELLED,
+             "cancellation retains precedence over a simultaneous signal");
+    CHECK(EventWaits == 1 && EventDelays == 0 && WaitEvent->Signaled,
+          "a successful wake does not yield or consume the cancelled signal");
+
+    reset_event_wait(&storage, -1);
+    EventIrql = 2;
+    CHECK_EQ(RdcuSvcEventWait(host, &storage, 30), RDCU_WAIT_SIGNALLED,
+             "a raised IRQL caller retains the existing stall fallback");
+    CHECK(EventWaits == 0 && EventDelays == 0 && EventAssertions == 1,
+          "the raised IRQL block boundary asserts without a kernel wait");
+}
+
 static void test_gate(void)
 {
     RDCU_EHCI_CGATE g;
@@ -4616,6 +4921,9 @@ static void test_usbdi_config_descriptor(void)
                      0, "whole device forwards after unconfigure without CfgChosen");
 }
 
+#include "test_ehci_hubread.h"
+#include "test_ehci_callers.h"
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -4689,6 +4997,12 @@ int main(void)
     test_plat_side();
     test_contract_host();
     test_gate();
+    test_gate_wait();
+    test_event_wait();
+    test_gate_wait_bound();
+    test_hub_read();
+    test_gate_callers();
+    test_tree_pdo_callers();
     printf("test_ehci: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

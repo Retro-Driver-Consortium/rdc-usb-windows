@@ -122,11 +122,9 @@ int trs_listed(const TRS_ROW *r, const TRS_ENV *e, int adv, const char *text);
  * window holds them, idb/drvb m as read now. */
 int trs_same_devices(const char *const *ida, const char *const *drva, int n,
                      const char *const *idb, const char *const *drvb, int m);
-/* A row whose default is not one number but this Windows's (AbsentDef and
- * InstallDef): XhciResumeKeepBot, which no INF writes (design record 20
- * section 4.3.4, M18). trs_absent_def and trs_install_def give it from the
- * system trs_set_system was last given (inst_keepbot_default); before any,
- * 0. */
+/* RdcUsbResumeKeepBot has a per-system AbsentDef and InstallDef (record
+ * 0128). Both use the system trs_set_system last received and return 0
+ * before a system is supplied. */
 #define TRS_DEF_SYSTEM      0xFFFFFFFEUL
 void trs_set_system(const INST_ENV *e);
 INST_U32 trs_absent_def(const TRS_ROW *r);

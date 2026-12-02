@@ -605,15 +605,14 @@ class SavedReadings(unittest.TestCase):
             stop.assert_called_once()
 
     def test_me_setup_declines_recorded_restart(self):
+        import inst_run as I
         import ehcibox_9x as N
         M = N.run_matrix
-        # The two standalone rigs each have a module named screens.
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('ehci_test_screens', Path(__file__).parents[1] / 'screens.py')
-        scr = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(scr)
+        scr = M.run_e0.screens
+        self.assertIsNot(scr, I.run_rdcu.screens)
+        self.assertTrue(issubclass(M.Watch, scr.ModalWatcher))
         f = self.saved('me-restart.json')
-        screen = SimpleNamespace(w=f['size'][0], h=f['size'][1])
+        screen = SimpleNamespace(w=f['size'][0], h=f['size'][1], rgb=b'', px=Mock())
         # These are the measured classifier inputs from the kept screen.
         with patch.object(scr, 'titlebar', return_value=f['titlebar']), \
              patch.object(scr, 'face_share', return_value=f['face_share']), \
@@ -629,7 +628,7 @@ class SavedReadings(unittest.TestCase):
         proc = Mock()
         proc.poll.return_value = None
         screen.digest = lambda: 'restart box'
-        desktop = SimpleNamespace(w=screen.w, h=screen.h, px=lambda x, y: (255, 255, 255))
+        desktop = SimpleNamespace(w=screen.w, h=screen.h)
 
         def sleep(seconds):
             nonlocal elapsed
@@ -646,13 +645,14 @@ class SavedReadings(unittest.TestCase):
 
         # Exercise the watcher with the recorded dialog, then show a
         # desktop and acknowledge the poller only after it is started.
-        with patch.object(M.run_e0, 'screens', scr), patch.object(r, 'start', return_value=proc), \
+        with patch.object(r, 'start', return_value=proc), \
                 patch.object(r, 'copy_dirs', return_value=[]), patch.object(r, 'shot'), \
                 patch.object(r, 'run_box', side_effect=run_box) as run, \
                 patch.object(r, 'wait_off', side_effect=wait_off), \
-                patch.object(scr, 'blue_message', return_value=False), \
-                patch.object(scr, 'dialog98', side_effect=lambda image, **opts: f['dialog'] if image is screen else 'other'), \
-                patch.object(M, 'desktop_up', return_value=True), \
+                patch.object(scr, 'titlebar', return_value=f['titlebar']), \
+                patch.object(scr.rig98_plan, 'region_hash', return_value=scr.rig98_plan.RESTART_BOX_TITLE), \
+                patch.object(scr, 'fixed_match', side_effect=lambda frame, kind: \
+                             frame is desktop and kind == 'desktop-me'), \
                 patch.object(scr.q, 'write_png'), patch.object(scr.q, 'send_chord') as key, \
                 patch.object(M.q, 'grab', side_effect=lambda *args: desktop if key.called else screen), \
                 patch.object(M.q, 'serial_lines', side_effect=lambda *args, **opts: list(lines)), \
@@ -1367,8 +1367,8 @@ class RigChecks(unittest.TestCase):
                 p = proof / arch / name
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(b'proof')
-            uas = out / 'class/uas'
-            uas.mkdir()
+            uas = out / 'basic/uas'
+            uas.mkdir(parents=True)
             uas_files = {
                 'rdcuas.sys': b'x86 UAS driver',
                 'rdcuas.inf': b'[Version]\r\nDriverVer=02/29/2028,4.0\r\n',

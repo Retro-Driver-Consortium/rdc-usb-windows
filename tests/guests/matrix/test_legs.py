@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 import wave
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +45,7 @@ class Table(unittest.TestCase):
             self.assertRegex(n, L.NAME)
 
     def test_kinds_have_guest_helpers(self):
-        text = open(os.path.join(GUEST, 'MLEG.CMD'), 'rb').read().decode('ascii')
+        text = Path(os.path.join(GUEST, 'MLEG.CMD')).read_bytes().decode('ascii')
         for leg in L.LEGS.values():
             self.assertIn('\r\n:lk-%s\r\n' % leg['kind'], text)
 
@@ -126,11 +127,11 @@ class Medium(unittest.TestCase):
             bins = os.path.join(t, 'bin')
             for arch in ('x86', 'amd64'):
                 os.makedirs(os.path.join(bins, arch))
-                open(os.path.join(bins, arch, 'RDCUDEV.EXE'), 'w').write(arch)
+                Path(os.path.join(bins, arch, 'RDCUDEV.EXE')).write_text(arch)
             ctl = os.path.join(t, 'ctl')
             os.makedirs(ctl)
             for f in ('ctllen.sys', 'ctllen.inf'):
-                open(os.path.join(ctl, f), 'w').write(f)
+                Path(os.path.join(ctl, f)).write_text(f)
             a = argparse.Namespace(guest='xp', base='b', package=pkg, e0cm='e', work=os.path.join(t, 'w'),
                                    port=48990, cdrom=None, qemu=os.path.join(t, 'qemu.exe'), layout=None,
                                    legs='im2,cancel,inj08,audio', legs_only=True, flavour='qemu',
@@ -141,14 +142,14 @@ class Medium(unittest.TestCase):
             r.note = lambda text: None
             r.prepare_legs(m)
             d = os.path.join(m, 'E0DATA')
-            self.assertEqual(open(os.path.join(d, 'LEGS.TXT'), 'rb').read(),
+            self.assertEqual(Path(os.path.join(d, 'LEGS.TXT')).read_bytes(),
                              b'im2 dev 01 -\r\ncancel cancel 02 -\r\ninj08 inject 03 -\r\naudio audio 04 -\r\n')
             for f in ('LRESET.REG', 'L-im2.REG', 'F-inj08.REG', 'TONE.WAV', 'LEGSONLY.ON'):
                 self.assertTrue(os.path.exists(os.path.join(d, f)), f)
             self.assertFalse(os.path.exists(os.path.join(d, 'L-audio.REG')))
-            self.assertEqual(open(os.path.join(m, 'RDCUDEV.EXE')).read(), 'x86')
+            self.assertEqual(Path(m, 'RDCUDEV.EXE').read_text(), 'x86')
             self.assertTrue(os.path.exists(os.path.join(m, 'CTL', 'ctllen.sys')))
-            j = json.load(open(os.path.join(r.dir, 'legs.json')))
+            j = json.loads(Path(r.dir, 'legs.json').read_text())
             self.assertEqual([l['name'] for l in j['plan']], ['im2', 'cancel', 'inj08', 'audio'])
             r.load_legs()
             r.disk = os.path.join(r.dir, 'disk.qcow2')
@@ -231,14 +232,14 @@ class Tone(unittest.TestCase):
         # closes the file.
         p = os.path.join(self.t, 'open.wav')
         L.tone_wav(p, seconds=3)
-        b = bytearray(open(p, 'rb').read())
+        b = bytearray(Path(p).read_bytes())
         self.assertEqual(bytes(b[36:40]), b'data')
         b[4:8] = b[40:44] = b'\0\0\0\0'
-        open(p, 'wb').write(bytes(b))
+        Path(p).write_bytes(bytes(b))
         a = L.analyse_wav(p)
         self.assertEqual(a['seconds'], 3.0)
         self.assertTrue(a['heard'])
-        open(p, 'wb').write(b'<html>')
+        Path(p).write_bytes(b'<html>')
         with self.assertRaises(ValueError):
             L.analyse_wav(p)
 
@@ -304,20 +305,23 @@ class Records(unittest.TestCase):
             os.makedirs(r.dir)
             r.boots = ['b9']
             log = os.path.join(r.dir, 'debugcon-b9.log')
-            open(log, 'w').write('CT CANCEL unplug-bulk pipe=00000082 waiting\r\n')
+            Path(log).write_text('CT CANCEL unplug-bulk pipe=00000082 waiting\r\n')
             n = r.debugcon_size()
             self.assertEqual(r.ct_ready(0, 1), 'while unplug-bulk waited')
-            open(log, 'a').write('CT BEGIN\r\nCT STUCK\r\n')
+            with open(log, 'a') as f:
+                f.write('CT BEGIN\r\nCT STUCK\r\n')
             self.assertEqual(r.ct_ready(n, 1), 'after CT STUCK, before unplug-bulk waited')
             self.assertEqual(r.ct_ready(r.debugcon_size(), 1), 'after 1 s with unplug-bulk not waiting')
             # An IN that waited and then ended, before the unplug, is not
             # taken as still waiting.
             n = r.debugcon_size()
-            open(log, 'a').write('CT BEGIN\r\nCT CANCEL unplug-bulk pipe=00000082 waiting\r\n'
+            with open(log, 'a') as f:
+                f.write('CT BEGIN\r\nCT CANCEL unplug-bulk pipe=00000082 waiting\r\n'
                                  'CT CANCEL unplug-bulk pipe=00000082 ended-after=3 irp=C0000001\r\n')
             self.assertEqual(r.ct_ready(n, 1), 'after 1 s with unplug-bulk not waiting')
             self.assertEqual(r.ct_done(n, 1), 'no CT END in 1 s')
-            open(log, 'a').write('CT END\r\n')
+            with open(log, 'a') as f:
+                f.write('CT END\r\n')
             self.assertEqual(r.ct_ready(n, 1), 'after CT END, before unplug-bulk waited')
             self.assertEqual(r.ct_done(n, 1), 'CT END')
             self.assertEqual(M.Matrix.ct_state('rdcuxhci: CT CANCEL unplug-bulk pipe=00000082 waiting\r\n'),
@@ -334,15 +338,15 @@ class Summary(unittest.TestCase):
             lines = ['E0 LEG im2 begin dev 01 -', 'E0 CHECK im2-kbd PASS token K1 after 5 s',
                      'E0 CHECK im2-stick-write PASS D:\\L01.BIN', 'E0 CHECK im2-stick-read PASS',
                      'E0 LEG im2 end', 'E0 LEG audio armed']
-            open(os.path.join(t, 'serial-b6.log'), 'w').write('\r\n'.join(lines) + '\r\n')
-            open(os.path.join(t, 'debugcon-b6.log'), 'w').write(
+            Path(os.path.join(t, 'serial-b6.log')).write_text('\r\n'.join(lines) + '\r\n')
+            Path(os.path.join(t, 'debugcon-b6.log')).write_text(
                 trace_line('S', 1, 0, 3, [2, 1, 0, 0, 0, 2, 8, 0]) + '\r\n')
             l7 = ['E0 LEG audio begin audio 02 -', 'E0 EXIT audio-play 0', 'E0 LEG audio end']
-            open(os.path.join(t, 'serial-b7.log'), 'w').write('\r\n'.join(l7) + '\r\n')
+            Path(os.path.join(t, 'serial-b7.log')).write_text('\r\n'.join(l7) + '\r\n')
             L.tone_wav(os.path.join(t, 'audio-b7.wav'), seconds=3)
             l8 = ['E0 LEG ftdi begin ftdi 03 -', 'E0 NOTE ftdi token S123 to COM3', 'E0 LEG ftdi end']
-            open(os.path.join(t, 'serial-b8.log'), 'w').write('\r\n'.join(l8) + '\r\n')
-            open(os.path.join(t, 'usbser-b8.log'), 'w').write('E0SER S123\r\n')
+            Path(os.path.join(t, 'serial-b8.log')).write_text('\r\n'.join(l8) + '\r\n')
+            Path(os.path.join(t, 'usbser-b8.log')).write_text('E0SER S123\r\n')
             rec = {'legs': plan, 'leg_boots': M.leg_boots(t, ['b6', 'b7', 'b8']), 'lines': lines + l7 + l8}
             checks = {'im2-kbd': ('PASS', 'token K1'), 'im2-stick-write': ('PASS', ''),
                       'im2-stick-read': ('PASS', '')}
@@ -400,7 +404,7 @@ class Windows81(unittest.TestCase):
     def test_guest_replaces_inbox_xhci_on_8_1(self):
         """Windows 8.1 (ver 6.3) binds its own USBXHCI as 10 does: the
         install and the reinstall after a removal pass /xhci on both."""
-        text = open(os.path.join(GUEST, 'MLEG.CMD'), 'rb').read().decode('ascii').replace('\r\n', '\n')
+        text = Path(os.path.join(GUEST, 'MLEG.CMD')).read_bytes().decode('ascii').replace('\r\n', '\n')
         m = re.search(r'set "XI="\n(.*?)"%XP%" /yes %XI% ', text, re.S)
         self.assertIsNotNone(m)
         self.assertIn('ver | find " 10." >NUL\nif not errorlevel 1 set "XI=/xhci"\n', m.group(1))
@@ -414,7 +418,7 @@ class Windows81(unittest.TestCase):
     def test_guest_runs_the_64_bit_installer_on_64_bit_windows(self):
         """The installer refuses its 32-bit program on 64-bit Windows, so the
         program every phase runs is RDCUIN64.EXE there, chosen before phase 1."""
-        text = open(os.path.join(GUEST, 'MLEG.CMD'), 'rb').read().decode('ascii').replace('\r\n', '\n')
+        text = Path(os.path.join(GUEST, 'MLEG.CMD')).read_bytes().decode('ascii').replace('\r\n', '\n')
         line = ('if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist %XC%:\\PKG\\tools\\rdcuinst\\RDCUIN64.EXE '
                 'set "XP=%XC%:\\PKG\\tools\\rdcuinst\\RDCUIN64.EXE"\n')
         self.assertIn(line, text)
@@ -929,22 +933,30 @@ class AudioOn98(unittest.TestCase):
 
 
 class Scripts(unittest.TestCase):
-    def test_boot_menu_imported(self):
-        f = M._boot_menu()
-        self.assertEqual((f.__name__, f.__module__), ('boot_menu', 'matrix_run_rdcu'))
-        self.assertNotIn(os.path.normpath(os.path.join(HERE, '..', 'rdcu-nt')),
-                         [os.path.normpath(x) for x in sys.path])
+    def test_boot_menu_requires_a_fresh_template_before_each_key(self):
+        rig = object.__new__(M.Matrix)
+        rig.qmp, rig.dir, rig.shot = 1234, 'WORK', Mock()
+        with patch.object(M.q, 'grab', side_effect=['first', 'decoy', 'chosen']), \
+                patch.object(M.q, 'send_chord') as key, \
+                patch.object(M.time, 'sleep'), \
+                patch.object(M.run_e0.screens, 'fixed_match', side_effect=lambda frame, kind:
+                             (frame in ('first', 'chosen') if kind == 'advanced-boot-options'
+                              else frame == 'chosen')):
+            self.assertTrue(rig.boot_menu())
+            key.assert_called_once_with(1234, 'down')
+            self.assertTrue(rig.boot_menu())
+            self.assertEqual([c.args[1] for c in key.call_args_list], ['down', 'ret'])
 
     def test_ascii_crlf(self):
         files = [os.path.join(GUEST, f) for f in os.listdir(GUEST)]
         files += [os.path.join(HERE, f) for f in ('legs.py', 'run_matrix.py', 'test_legs.py', 'README.md')]
         for p in files:
-            b = open(p, 'rb').read()
+            b = Path(p).read_bytes()
             self.assertFalse(any(c >= 0x80 or (c < 0x20 and c not in (9, 10, 13)) for c in b), p)
             self.assertEqual(b.count(b'\n'), b.count(b'\r\n'), p)
 
     def test_mleg_labels(self):
-        text = open(os.path.join(GUEST, 'MLEG.CMD'), 'rb').read().decode('ascii')
+        text = Path(os.path.join(GUEST, 'MLEG.CMD')).read_bytes().decode('ascii')
         labels = set(re.findall(r'^:([A-Za-z0-9_-]+)\r?$', text, re.M))
         for m in re.finditer(r'\b(?:goto|call) :?([A-Za-z0-9_-]+)', text, re.I):
             name = m.group(1)

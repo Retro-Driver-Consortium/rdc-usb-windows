@@ -94,13 +94,14 @@ int di_driver_text(unsigned long type, char *buf, unsigned long cb,
 {
     unsigned long n = 0;
 
-    if (type != DI_REG_SZ || cb == 0UL || cb >= (unsigned long)size) {
+    if (type != DI_REG_SZ || cb == 0UL || cb > (unsigned long)size) {
         return 0;
     }
     while (n < cb && buf[n] != '\0') {
         n++;
     }
-    if (n == 0UL || (n != cb && n + 1UL != cb)) {
+    if (n == 0UL || n == (unsigned long)size ||
+        (n != cb && n + 1UL != cb)) {
         return 0;
     }
     buf[n] = '\0';
@@ -468,6 +469,7 @@ static void di_cmd_clear(DI_CMD *cmd)
     cmd->hwnd = 0;
     cmd->devid[0] = '\0';
     cmd->inf[0] = '\0';
+    cmd->section[0] = '\0';
     cmd->flags = 0;
     cmd->why = "";
 }
@@ -554,7 +556,7 @@ static int di_line_is(const DI_TOK *t, int n, const char *key, int words)
 /*
  * The job file (record 27 section 4.1), one record a line, in this order:
  *
- *   XHCIDI-JOB 1
+ *   RDCUDI-JOB 1
  *   JOB install | remove | removestale | probe | pciread
  *   RESULT <result file>
  *   HWND <decimal>
@@ -562,6 +564,7 @@ static int di_line_is(const DI_TOK *t, int n, const char *key, int words)
  *                                 the package's own bus ids) and pciread
  *                                 (design record 0057, question 1333)
  *   INF <inf path>                install
+ *   SECTION <install section>    install, optional
  *   FLAGS <flag> [<flag> [<flag>]]  install, optional: force, quiet,
  *                                 nocopy (each at most once)
  *   END
@@ -624,6 +627,8 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
         cmd->job = DI_JOB_REMOVESTALE;
     } else if (di_tok_is(&t[1], "probe")) {
         cmd->job = DI_JOB_PROBE;
+    } else if (di_tok_is(&t[1], "index")) {
+        cmd->job = DI_JOB_INDEX;
     } else if (di_tok_is(&t[1], "pciread")) {
         cmd->job = DI_JOB_PCIREAD;
     } else {
@@ -645,7 +650,7 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
         cmd->why = "hwnd";
         return DI_PARSE_COMMAND;
     }
-    if (cmd->job != DI_JOB_PROBE) {
+    if (cmd->job != DI_JOB_PROBE && cmd->job != DI_JOB_INDEX) {
         p = di_line(p, t, DI_MAX_TOKENS, &n);
         if (!di_line_is(t, n, "DEVICE", 2)) {
             cmd->job = DI_JOB_NONE;
@@ -675,6 +680,14 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
         }
     }
     p = di_line(p, t, DI_MAX_TOKENS, &n);
+    if (cmd->job == DI_JOB_INSTALL && n >= 1 && di_tok_is(&t[0], "SECTION")) {
+        if (n != 2 || !di_copy(cmd->section, sizeof cmd->section, t[1].p, t[1].n)) {
+            cmd->job = DI_JOB_NONE;
+            cmd->why = "section";
+            return DI_PARSE_COMMAND;
+        }
+        p = di_line(p, t, DI_MAX_TOKENS, &n);
+    }
     if (cmd->job == DI_JOB_INSTALL && n >= 1 && di_tok_is(&t[0], "FLAGS")) {
         if (n < 2 || n > 4) {
             cmd->job = DI_JOB_NONE;
@@ -786,6 +799,11 @@ int di_inf_dir(const char *inf, char *out, unsigned size)
         cut--;
     }
     return di_copy(out, size, inf, cut);
+}
+
+int di_section_match(const char *requested, const char *actual)
+{
+    return requested[0] != '\0' && actual != 0 && di_ieq(requested, actual);
 }
 
 /*
@@ -1114,6 +1132,9 @@ const char *di_out_job(DI_OUT *out, const DI_CMD *cmd)
     case DI_JOB_REMOVESTALE:
         di_field(out, "removestale", 0);
         di_field(out, cmd->devid, 0);
+        break;
+    case DI_JOB_INDEX:
+        di_field(out, "index", 0);
         break;
     case DI_JOB_PROBE:
         di_field(out, "probe", 0);

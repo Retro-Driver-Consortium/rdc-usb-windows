@@ -13,12 +13,25 @@ typedef ULONG *PULONG;
 typedef ULONG_PTR *PULONG_PTR;
 typedef UCHAR BOOLEAN;
 typedef UCHAR KIRQL;
-typedef PVOID PFILE_OBJECT;
+#define DISPATCH_LEVEL 2
+typedef struct { PVOID FsContext2; } FILE_OBJECT, *PFILE_OBJECT;
+typedef PVOID PDEVICE_OBJECT;
+typedef int KEVENT, *PKEVENT;
+typedef LONG *PLONG;
+typedef struct { LONG Milliseconds; } LARGE_INTEGER;
+typedef struct _KDPC KDPC, *PKDPC;
+typedef void (NTAPI *TEST_DPC)(PKDPC, PVOID, PVOID, PVOID);
+struct _KDPC { TEST_DPC Run; PVOID Context; };
+typedef struct { ULONG When; PKDPC Dpc; } KTIMER;
+typedef struct _IRP IRP, *PIRP;
+typedef void (NTAPI *TEST_CANCEL)(PDEVICE_OBJECT, PIRP);
 typedef struct _LIST_ENTRY {
     struct _LIST_ENTRY *Flink, *Blink;
 } LIST_ENTRY, *PLIST_ENTRY;
 #define CONTAINING_RECORD(p, type, member) ((type *)((char *)(p) - offsetof(type, member)))
 #define TRUE 1
+#define FALSE 0
+#define IO_NO_INCREMENT 0
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_SUCCESS ((NTSTATUS)0)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023UL)
@@ -27,6 +40,7 @@ typedef struct _LIST_ENTRY {
 #define STATUS_DEVICE_NOT_READY ((NTSTATUS)0xC00000A3UL)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AUL)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001UL)
+#define STATUS_DEVICE_BUSY ((NTSTATUS)0x80000011UL)
 #define STATUS_PENDING ((NTSTATUS)0x103L)
 #define STATUS_CANCELLED ((NTSTATUS)0xC0000120UL)
 #define USB_REQ_GET_DESCRIPTOR 6
@@ -45,35 +59,50 @@ typedef struct {
 struct RdcuHost {
     PRDCU_EHCI_EXT Fdo;
     ULONG DoorHubRetiredCount;
-    struct _DOOR_HUB_READ *DoorHubRetired;
+    struct _DOOR_HUB_READ *DoorHubRetired, *DoorHubActive;
     int DmaKept;
 };
 typedef struct {
     struct RdcuHost *Host;
     RDCU_DEV *Handle;
-    ULONG MaxControl;
+    ULONG MaxControl, Gen;
+    BOOLEAN Live;
 } RDCU_EHCI_DEV;
+
+#define RDCU_EHCI_DEV_MAX 1
+static RDCU_EHCI_DEV RdcuEhciDevs[RDCU_EHCI_DEV_MAX];
 
 typedef struct {
     struct { struct { ULONG InputBufferLength, OutputBufferLength; } DeviceIoControl; } Parameters;
     PFILE_OBJECT FileObject;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
-typedef struct {
+struct _IRP {
     struct { PVOID SystemBuffer; } AssociatedIrp;
     struct { struct { PVOID DriverContext[4]; LIST_ENTRY ListEntry; } Overlay; } Tail;
     IO_STACK_LOCATION Stack;
-    PVOID CancelRoutine;
+    TEST_CANCEL CancelRoutine;
     NTSTATUS Status;
     ULONG_PTR Information;
-} IRP, *PIRP;
+    ULONG Completions;
+    int Cancel;
+    KIRQL CancelIrql;
+    struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus;
+};
 
 typedef struct {
     PIRP Outer;
     PUCHAR Bounce;
     RDCU_EHCI_DPLAN Plan;
+    RDCU_EHCI_FWD Fwd;
+    PRDCU_EHCI_EXT Ctrl;
+    ULONG DevGen;
+    UCHAR DevIndex;
 } DOOR_FWD;
 
+typedef struct _HCD_CONTROLLER HCD_CONTROLLER, *PHCD_CONTROLLER;
 typedef struct {
+    PHCD_CONTROLLER Controller;
+    LONG Refs;
     int Gone, Frozen;
     ULONG Ep0Halted;
     struct { ULONG CancelPending, DrainPending; } Ep0Pipe;
@@ -84,17 +113,24 @@ typedef struct {
 } TEST_HC;
 typedef struct { TEST_HC Hc; ULONG ThreadStop; } TEST_XHCI_CORE;
 static TEST_XHCI_CORE XhciCore;
-typedef struct {
+struct _HCD_CONTROLLER {
     TEST_XHCI_CORE *Core;
     LIST_ENTRY DoorIrps;
+    ULONG DoorQueueOpen, DoorTimerActive;
+    LONG CancelsRunning;
+    KTIMER DoorTimer;
+    KDPC DoorDpc;
     ULONG DoorReadRetiredCount;
     struct _HCD_DOOR_READ *DoorReadRetired;
     int DmaKept;
     ULONG DoorForwarded, DoorForwardFailed;
-} HCD_CONTROLLER, *PHCD_CONTROLLER;
+    int PowerGateHeld;
+};
 
 typedef struct {
     ULONG Parent;
+    PLONG Io;
+    PKEVENT IoDone;
 } HCD_DOOR_NODE;
 typedef struct {
     ULONG Status, ConfigTotal, ConfigBytes, SpeedClass;
@@ -102,6 +138,7 @@ typedef struct {
 } HCD_DOOR_CONN;
 
 #define HCD_CONN_CONNECTED 1
+#define KernelMode 0
 #define XhciDescPowerTabByte(b, speed) (b)
 #define hcdCopy(d, s, n) memcpy(d, s, n)
 #define HCD_DEV_FROZEN(dev) ((dev)->Frozen)
@@ -123,10 +160,72 @@ static RDCU_U32 WaitResult = RDCU_WAIT_SIGNALLED, CancelReason;
 static RDCU_XFER *Pending, *Cancelled[8];
 static ULONG CancelledCount;
 static RDCU_EVENT *SignalledEvent;
-static int CompleteCancelledInWait;
+static int CompleteCancelledWithLiveRead;
 static HCD_CONTROLLER Xhci;
-static RDCU_U32 SharedSignalReason, XhciWaitReason;
+static RDCU_U32 SharedCancelReason, XhciWaitReason;
 static RDCU_STATUS LateStatus = RDCU_E_CANCELLED;
+static KIRQL CurrentIrql;
+static RDCU_U32 ClockMs;
+static PKDPC QueuedDoorDpc;
+static int RdcuEhciWorkerEvent;
+static PHCD_USB_DEVICE DoorDevice;
+static LONG DoorIo;
+static KEVENT DoorIoDone;
+static ULONG WaitMs;
+static ULONG LastWaitMs;
+
+static void KeRaiseIrql(KIRQL irql, KIRQL *oldIrql)
+{
+    CHECK(CurrentIrql == 0 && irql == DISPATCH_LEVEL, "raise from PASSIVE to DISPATCH");
+    *oldIrql = CurrentIrql;
+    CurrentIrql = irql;
+}
+
+static void KeLowerIrql(KIRQL oldIrql)
+{
+    CHECK(CurrentIrql == DISPATCH_LEVEL && oldIrql == 0, "restore the caller's IRQL");
+    CurrentIrql = oldIrql;
+}
+
+RDCU_U32 RdcuSvcClockMs(void)
+{
+    return ClockMs;
+}
+
+static LONG KeSetEvent(int *event, LONG increment, BOOLEAN wait)
+{
+    CHECK(event == &RdcuEhciWorkerEvent && increment == IO_NO_INCREMENT && !wait,
+          "shared callback wakes the worker without waiting");
+    *event = 1;
+    return 0;
+}
+
+static void IoAcquireCancelSpinLock(KIRQL *oldIrql)
+{
+    KeRaiseIrql(DISPATCH_LEVEL, oldIrql);
+}
+
+static void IoReleaseCancelSpinLock(KIRQL oldIrql)
+{
+    KeLowerIrql(oldIrql);
+}
+
+static BOOLEAN DoorTakeOuter(DOOR_FWD *job)
+{
+    CHECK_EQ(CurrentIrql, DISPATCH_LEVEL, "take the outer request under the cancel lock");
+    if (!job->Fwd.Routine) {
+        return FALSE;
+    }
+    job->Fwd.Routine = 0;
+    return TRUE;
+}
+
+static void DoorDrop(DOOR_FWD *job)
+{
+    CHECK_EQ(CurrentIrql, 0, "drop the job outside the cancel lock");
+    CHECK(job->Fwd.Refs != 0, "drop only a held reference");
+    job->Fwd.Refs--;
+}
 
 static void InitializeListHead(PLIST_ENTRY head)
 {
@@ -160,9 +259,9 @@ static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY head)
     return entry;
 }
 
-static PVOID IoSetCancelRoutine(PIRP irp, PVOID routine)
+static TEST_CANCEL IoSetCancelRoutine(PIRP irp, TEST_CANCEL routine)
 {
-    PVOID old = irp->CancelRoutine;
+    TEST_CANCEL old = irp->CancelRoutine;
 
     CHECK_EQ(XhciCore.Hc.Locked, 1, "claim cancel routine under the controller lock");
     irp->CancelRoutine = routine;
@@ -224,14 +323,97 @@ static ULONG hcdDoorLocation(const HCD_DOOR_NODE *node, ULONG port)
     return node->Parent + port;
 }
 
-static NTSTATUS hcdDoorPend(PHCD_CONTROLLER hc, const HCD_DOOR_NODE *node, ULONG location, PIRP irp)
+static PHCD_USB_DEVICE hcdDoorDeviceRef(PHCD_CONTROLLER hc, ULONG parent,
+                                       ULONG location)
 {
-    (void)hc;
-    (void)node;
+    (void)parent;
     (void)location;
-    (void)irp;
+    DoorDevice->Controller = hc;
+    DoorDevice->Refs++;
+    return DoorDevice;
+}
+
+static void IoMarkIrpPending(PIRP irp)
+{
+    irp->Status = irp->IoStatus.Status;
     Pended++;
-    return STATUS_PENDING;
+}
+
+static LONG InterlockedIncrement(PLONG n)
+{
+    return ++*n;
+}
+
+static LONG InterlockedDecrement(PLONG n)
+{
+    return --*n;
+}
+
+static void HcdRelativeMs(LARGE_INTEGER *due, ULONG ms)
+{
+    due->Milliseconds = (LONG)ms;
+}
+
+static VOID KeInitializeTimer(KTIMER *timer)
+{
+    timer->Dpc = NULL;
+}
+
+static VOID KeInitializeDpc(KDPC *dpc, TEST_DPC run, PVOID context)
+{
+    dpc->Run = run;
+    dpc->Context = context;
+}
+
+static BOOLEAN KeSetTimer(KTIMER *timer, LARGE_INTEGER due, KDPC *dpc)
+{
+    CHECK(timer->Dpc == NULL && due.Milliseconds > 0, "arm a fresh one-shot");
+    timer->When = ClockMs + due.Milliseconds;
+    timer->Dpc = dpc;
+    return FALSE;
+}
+
+static BOOLEAN KeCancelTimer(KTIMER *timer)
+{
+    BOOLEAN armed = timer->Dpc != NULL;
+
+    timer->Dpc = NULL;
+    return armed;
+}
+
+static void QueueDueDoorTimer(void)
+{
+    KTIMER *timer = &Xhci.DoorTimer;
+
+    if (timer->Dpc != NULL && (LONG)(ClockMs - timer->When) >= 0) {
+        CHECK(QueuedDoorDpc == NULL, "only one door DPC queued");
+        QueuedDoorDpc = timer->Dpc;
+        timer->Dpc = NULL;
+    }
+}
+
+static void RunDoorTimer(void)
+{
+    QueueDueDoorTimer();
+    if (QueuedDoorDpc != NULL) {
+        PKDPC dpc = QueuedDoorDpc;
+        KIRQL irql;
+
+        QueuedDoorDpc = NULL;
+        KeRaiseIrql(DISPATCH_LEVEL, &irql);
+        dpc->Run(dpc, dpc->Context, NULL, NULL);
+        KeLowerIrql(irql);
+    }
+}
+
+static NTSTATUS KeDelayExecutionThread(int mode, BOOLEAN alertable,
+                                        LARGE_INTEGER *due)
+{
+    (void)mode;
+    (void)alertable;
+    ClockMs += due->Milliseconds;
+    RunDoorTimer();
+    return STATUS_SUCCESS;
 }
 
 static void hcdDoorConnection(PHCD_CONTROLLER hc, ULONG parent, ULONG location,
@@ -260,7 +442,18 @@ static NTSTATUS DoorComplete(PIRP Irp, NTSTATUS Status, ULONG_PTR Info)
 
 static void hcdDoorFinish(PIRP Irp, NTSTATUS Status, ULONG_PTR Info)
 {
+    PHCD_USB_DEVICE dev = (PHCD_USB_DEVICE)Irp->Tail.Overlay.DriverContext[0];
+
+    CHECK_EQ(XhciCore.Hc.Locked, 0, "complete outside the controller lock");
+    Irp->Completions++;
     (void)DoorComplete(Irp, Status, Info);
+    if (Irp->Tail.Overlay.DriverContext[1] != NULL) {
+        CHECK(dev->Refs > 0 && DoorIo > 0, "completion owns both references");
+        dev->Refs--;
+        if (--DoorIo == 0) {
+            DoorIoDone = 1;
+        }
+    }
 }
 
 static void CheckSetup(const RDCU_U8 *setup, ULONG len)
@@ -362,11 +555,13 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *host, RDCU_EVENT *event, RDCU_U32 ms)
 {
     RDCU_XFER *x = Pending;
 
-    CHECK_EQ(ms, 5000, "hub door deadline");
+    LastWaitMs = ms;
+    CHECK_EQ(ms, WaitMs, "hub door deadline");
+    CHECK(CurrentIrql == 0, "the door waits at PASSIVE");
     Waits++;
     CHECK(x != NULL, "wait only after submit accepts");
     SignalledEvent = NULL;
-    if (CompleteCancelledInWait && CancelledCount != 0) {
+    if (CompleteCancelledWithLiveRead && CancelledCount != 0) {
         CompleteCancelled(0, LateStatus);
         CHECK(SignalledEvent != NULL && SignalledEvent != event,
               "late callback signals only its own event");
@@ -386,11 +581,8 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *host, RDCU_EVENT *event, RDCU_U32 ms)
         CompleteHub(x, ReplyStatus, Reply);
         CHECK(SignalledEvent == event, "live callback signals its waiter");
     }
-    if (host == (RDCU_HOST *)&Xhci) {
-        CancelReason = XhciWaitReason;
-    } else if (WaitResult == RDCU_WAIT_SIGNALLED) {
-        CancelReason = SharedSignalReason;
-    }
+    CHECK(host == (RDCU_HOST *)&Xhci, "only xHCI waits for a door callback");
+    CancelReason = XhciWaitReason;
     return WaitResult;
 }
 
@@ -422,9 +614,8 @@ RDCU_STATUS RdcuXferSubmit(RDCU_PIPE *pipe, RDCU_XFER *x)
     return SubmitStatus;
 }
 
-RDCU_BOOL RdcuXferCancelOne(RDCU_PIPE *pipe, RDCU_XFER *x)
+static RDCU_BOOL DeferPendingCompletion(void)
 {
-    CHECK(x == Pending && pipe == x->Pipe, "cancel the timed-out transfer alone");
     CHECK(CancelledCount < sizeof(Cancelled) / sizeof(Cancelled[0]),
           "fixture has room for the cancellation");
     if (CancelledCount >= sizeof(Cancelled) / sizeof(Cancelled[0])) {
@@ -432,8 +623,14 @@ RDCU_BOOL RdcuXferCancelOne(RDCU_PIPE *pipe, RDCU_XFER *x)
     }
     Cancelled[CancelledCount++] = Pending;
     Pending = NULL;
-    Cancels++;
     return RDCU_TRUE;
+}
+
+RDCU_BOOL RdcuXferCancelOne(RDCU_PIPE *pipe, RDCU_XFER *x)
+{
+    CHECK(x == Pending && pipe == x->Pipe, "cancel the timed-out transfer alone");
+    Cancels++;
+    return DeferPendingCompletion();
 }
 
 #include "door_desc_routes.h"
@@ -448,40 +645,116 @@ static void CheckReply(ULONG_PTR info, ULONG actual)
     CHECK_EQ(Buffer[XHCI_HUB_DR_REQUEST_BYTES + actual], 0xC7, "following byte preserved");
 }
 
+/* Drive the worker separately from the core callback. */
+static NTSTATUS RunSharedRead(RDCU_EHCI_DEV *dev, const RDCU_EHCI_DPLAN *plan, ULONG *actual)
+{
+    struct RdcuHost *host = dev->Host;
+    IRP irp;
+    DOOR_FWD job;
+    NTSTATUS status;
+    ULONG waits = Waits;
+
+    *actual = 0;
+    memset(&irp, 0, sizeof(irp));
+    memset(&job, 0, sizeof(job));
+    memset(Buffer, 0xC7, sizeof(Buffer));
+    irp.AssociatedIrp.SystemBuffer = Buffer;
+    irp.Status = STATUS_PENDING;
+    job.Outer = &irp;
+    job.Bounce = Bounce;
+    job.Plan = *plan;
+    job.Ctrl = host->Fdo;
+    job.Fwd.Routine = 1;
+    job.Fwd.Refs = 2;
+    RdcuEhciDevs[0].Host = host;
+    RdcuEhciDevs[0].Handle = dev->Handle;
+    RdcuEhciDevs[0].Live = TRUE;
+    RdcuEhciWorkerEvent = 0;
+
+    status = DoorReadHubRequest(dev, &job);
+    CHECK_EQ(Waits, waits, "shared submission never waits");
+    if (status != STATUS_PENDING) {
+        CHECK(host->DoorHubActive == NULL, "refusal leaves no active read");
+        DoorHubAnswer(&job, status, 0);
+        DoorDrop(&job);
+    } else {
+        CHECK(host->DoorHubActive != NULL && Pending != NULL, "accepted read awaits completion");
+        ServiceHubRead(job.Ctrl);
+        CHECK(irp.Status == STATUS_PENDING, "worker leaves an incomplete read pending");
+        if (Pending != NULL && WaitResult == RDCU_WAIT_SIGNALLED) {
+            RDCU_XFER *x = Pending;
+
+            if (CompleteCancelledWithLiveRead && CancelledCount != 0) {
+                CompleteCancelled(0, LateStatus);
+                CHECK(Pending == x && x->Status == RDCU_OK && x->Actual == 0,
+                      "late callback leaves the active transfer alone");
+                CHECK_EQ(DmaLive, 2, "late callback leaves DMA freeing to the worker");
+                CHECK_EQ(PoolLive, 2, "late callback leaves pool freeing to the worker");
+                CHECK(irp.Status == STATUS_PENDING, "late callback does not answer the live door");
+                CHECK(RdcuEhciWorkerEvent, "retired completion wakes the worker");
+                RdcuEhciWorkerEvent = 0;
+            }
+            Pending = NULL;
+            CompleteHub(x, ReplyStatus, Reply);
+            CHECK(RdcuEhciWorkerEvent, "shared completion wakes the worker");
+            CHECK(irp.Status == STATUS_PENDING, "callback leaves the answer to the worker");
+        } else if (WaitResult == RDCU_WAIT_TIMED_OUT) {
+            ClockMs += DOOR_FWD_TIMEOUT_MS;
+        }
+        CancelReason = SharedCancelReason;
+        ServiceHubRead(job.Ctrl);
+        if (Pending != NULL && CancelReason != RDCU_CANCEL_NONE) {
+            /* The controller transition owns retirement after cancellation. */
+            CHECK(DeferPendingCompletion(), "controller transition retains the pending transfer");
+        }
+    }
+    CHECK(host->DoorHubActive == NULL, "worker releases the active slot");
+    CHECK_EQ(job.Fwd.Refs, 0, "worker and outer request drop both references");
+    CHECK(irp.Status != STATUS_PENDING, "worker answers the read");
+    if (irp.Status == STATUS_SUCCESS) {
+        *actual = (ULONG)irp.Information - RDCU_EHCI_DESC_REQ_BYTES;
+        if (Reply != 0) {
+            CheckReply(irp.Information, Reply);
+        } else {
+            CHECK_EQ(irp.Information, RDCU_EHCI_DESC_REQ_BYTES, "empty reply has only its header");
+        }
+    } else {
+        CHECK_EQ(irp.Information, 0, "failed worker answer has zero information");
+    }
+    return irp.Status;
+}
+
 static void TestShared(ULONG max, ULONG len, ULONG reply, NTSTATUS expected)
 {
     RDCU_EHCI_DEV dev;
     struct RdcuHost host;
-    DOOR_FWD ctx;
-    IRP irp;
+    RDCU_EHCI_EXT ctrl;
+    RDCU_EHCI_DPLAN plan;
     ULONG actual = 123;
     NTSTATUS status;
 
     memset(&host, 0, sizeof(host));
-    memset(Buffer, 0xC7, sizeof(Buffer));
-    irp.AssociatedIrp.SystemBuffer = Buffer;
+    host.Fdo = &ctrl;
+    ctrl.Host = &host;
+    ctrl.HcType = RDCU_EHCI_HC_EHCI;
     dev.Host = &host;
     dev.Handle = (RDCU_DEV *)&host;
     dev.MaxControl = max;
-    ctx.Outer = &irp;
-    ctx.Bounce = Bounce;
-    ctx.Plan.Port = 1;
-    ctx.Plan.Value = 0x0201;
-    ctx.Plan.Index = 0x0409;
-    ctx.Plan.Length = len;
+    plan.Port = 1;
+    plan.Value = 0x0201;
+    plan.Index = 0x0409;
+    plan.Length = len;
     Requested = len;
     Reply = reply;
     Submitted = 0;
-    status = DoorReadHubRequest(&dev, &ctx.Plan, ctx.Bounce, &actual);
-    DoorAnswer(&ctx, status, actual);
-    CHECK_EQ(irp.Status, expected, "shared-controller status");
+    status = RunSharedRead(&dev, &plan, &actual);
+    CHECK_EQ(status, expected, "shared-controller status");
     if (NT_SUCCESS(expected)) {
         CHECK_EQ(Submitted, 1, "one full shared-controller request");
         CHECK_EQ(actual, reply, "shared-controller actual");
-        CheckReply(irp.Information, reply);
     } else {
         CHECK_EQ(Submitted, 0, "oversize shared request never submitted");
-        CHECK_EQ(irp.Information, 0, "shared refusal has zero information");
+        CHECK_EQ(actual, 0, "shared refusal returns no data");
     }
     CHECK_EQ(DmaLive, 0, "shared DMA retired");
     CHECK_EQ(PoolLive, 0, "shared transfer record retired");
@@ -501,6 +774,7 @@ static void TestAbandoned(ULONG hcType, RDCU_U32 wait, RDCU_U32 reason, NTSTATUS
     dev.Host = &host;
     dev.Handle = (RDCU_DEV *)&host;
     dev.MaxControl = 65535;
+    plan.Port = 1;
     plan.Value = 0x0201;
     plan.Index = 0x0409;
     ctrl.Host = &host;
@@ -508,17 +782,16 @@ static void TestAbandoned(ULONG hcType, RDCU_U32 wait, RDCU_U32 reason, NTSTATUS
     host.Fdo = &ctrl;
     plan.Length = Requested = 8192;
     WaitResult = wait;
-    CancelReason = reason;
+    CancelReason = RDCU_CANCEL_NONE;
+    SharedCancelReason = reason;
     Cancels = 0;
     if (wait == RDCU_WAIT_SIGNALLED) {
         int held = hcType == RDCU_EHCI_HC_EHCI;
 
         /* The word may change after the wait decides to return signalled. */
-        CancelReason = RDCU_CANCEL_NONE;
-        SharedSignalReason = reason;
         ReplyStatus = RDCU_E_CANCELLED;
         Reply = 0;
-        CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), expected,
+        CHECK_EQ(RunSharedRead(&dev, &plan, &actual), expected,
                  "signalled cancellation status");
         CHECK_EQ(actual, 0, "no data from signalled cancellation");
         CHECK_EQ(Cancels, 0, "signalled completion needs no cancel request");
@@ -534,12 +807,13 @@ static void TestAbandoned(ULONG hcType, RDCU_U32 wait, RDCU_U32 reason, NTSTATUS
         CHECK_EQ(DmaLive, 0, "release frees signalled cancelled DMA");
         CHECK_EQ(PoolLive, 0, "release frees signalled cancelled record");
         ReplyStatus = RDCU_OK;
-        CancelReason = SharedSignalReason = RDCU_CANCEL_NONE;
+        CancelReason = SharedCancelReason = RDCU_CANCEL_NONE;
         return;
     }
-    CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), expected, "abandoned wait");
+    CHECK_EQ(RunSharedRead(&dev, &plan, &actual), expected, "abandoned wait");
     CHECK_EQ(actual, 0, "no abandoned data");
-    CHECK_EQ(Cancels, 1, "abandoned wait requests cancellation once");
+    CHECK_EQ(Cancels, reason == RDCU_CANCEL_NONE ? 1 : 0,
+             "only the timeout requests cancellation through EP0");
     CHECK(CancelledCount != 0, "abandoned wait leaves an accepted transfer");
     old = CancelledCount != 0 ? (DOOR_HUB_READ *)Cancelled[0]->Context : NULL;
     CHECK(old != NULL && host.DoorHubRetired == old, "cancelled read is retired immediately");
@@ -548,10 +822,10 @@ static void TestAbandoned(ULONG hcType, RDCU_U32 wait, RDCU_U32 reason, NTSTATUS
     CHECK_EQ(PoolLive, 1, "worker preserves transfer record before callback");
 
     WaitResult = RDCU_WAIT_SIGNALLED;
-    CancelReason = RDCU_CANCEL_NONE;
+    CancelReason = SharedCancelReason = RDCU_CANCEL_NONE;
     if (complete) {
         Reply = 19;
-        CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), STATUS_SUCCESS,
+        CHECK_EQ(RunSharedRead(&dev, &plan, &actual), STATUS_SUCCESS,
                  "new door read completes while the cancelled transfer is pending");
         CHECK_EQ(actual, 19, "new door read returns its own data length");
         CHECK(CancelledCount != 0 && Cancelled[0]->Context == old && !old->Done,
@@ -559,11 +833,11 @@ static void TestAbandoned(ULONG hcType, RDCU_U32 wait, RDCU_U32 reason, NTSTATUS
         CHECK_EQ(DmaLive, 1, "new completion leaves the old DMA allocated");
         CHECK_EQ(PoolLive, 1, "new completion leaves the old transfer allocated");
 
-        CompleteCancelledInWait = 1;
+        CompleteCancelledWithLiveRead = 1;
         Reply = 31;
-        CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), STATUS_SUCCESS,
+        CHECK_EQ(RunSharedRead(&dev, &plan, &actual), STATUS_SUCCESS,
                  "live read completes after an unrelated late callback");
-        CompleteCancelledInWait = 0;
+        CompleteCancelledWithLiveRead = 0;
         CHECK_EQ(actual, 31, "late callback does not replace the new reply");
         CHECK(CancelledCount == 0, "late callback ran during the live wait");
         ServiceHubRead(&ctrl);
@@ -591,12 +865,17 @@ static void TestSubmitError(int failDma, RDCU_STATUS submit, RDCU_U32 reason, NT
     struct RdcuHost host;
     RDCU_EHCI_DEV dev;
     RDCU_EHCI_DPLAN plan;
+    RDCU_EHCI_EXT ctrl;
     ULONG actual = 123;
 
     memset(&host, 0, sizeof(host));
     dev.Host = &host;
     dev.Handle = (RDCU_DEV *)&host;
     dev.MaxControl = 65535;
+    host.Fdo = &ctrl;
+    ctrl.Host = &host;
+    ctrl.HcType = RDCU_EHCI_HC_EHCI;
+    plan.Port = 1;
     plan.Value = 0x0201;
     plan.Index = 0x0409;
     plan.Length = Requested = 8192;
@@ -604,7 +883,7 @@ static void TestSubmitError(int failDma, RDCU_STATUS submit, RDCU_U32 reason, NT
     SubmitStatus = submit;
     CancelReason = reason;
     Submitted = Waits = DmaAttempts = 0;
-    CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), expected, "error status");
+    CHECK_EQ(RunSharedRead(&dev, &plan, &actual), expected, "error status");
     CHECK_EQ(actual, 0, "error returns no data");
     CHECK_EQ(Submitted, failDma ? 0 : 1, "submission only after DMA allocation");
     CHECK_EQ(Waits, 0, "no wait on allocation or submit failure");
@@ -631,8 +910,10 @@ static void XhciIrp(PIRP irp, PHCD_USB_DEVICE dev, ULONG len, ULONG outLen)
     Buffer[11] = (UCHAR)(len >> 8);
     Requested = len;
     Submitted = Pended = DmaAttempts = 0;
+    DoorDevice = dev;
     irp->AssociatedIrp.SystemBuffer = Buffer;
     irp->Tail.Overlay.DriverContext[0] = dev;
+    irp->Tail.Overlay.DriverContext[3] = (PVOID)(ULONG_PTR)ClockMs;
     irp->Stack.Parameters.DeviceIoControl.InputBufferLength = XHCI_HUB_DR_REQUEST_BYTES;
     irp->Stack.Parameters.DeviceIoControl.OutputBufferLength = outLen;
 }
@@ -647,13 +928,15 @@ static void TestXhci(ULONG len, ULONG reply)
 
     memset(&dev, 0, sizeof(dev));
     node.Parent = 0;
+    node.Io = &DoorIo;
+    node.IoDone = &DoorIoDone;
     XhciIrp(&irp, &dev, len, sizeof(Buffer));
     Reply = reply;
     CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &irp, Buffer, XHCI_HUB_DR_REQUEST_BYTES,
                                sizeof(Buffer), &info), STATUS_PENDING, "xHCI dispatch status");
     CHECK_EQ(Pended, 1, "valid live request pends");
     CHECK_EQ(info, 0, "dispatch returns no live descriptor bytes");
-    hcdDoorServeOne(&Xhci, &irp);
+    HcdDoorService(&Xhci, 1);
     CHECK_EQ(irp.Status, STATUS_SUCCESS, "xHCI worker status");
     CHECK_EQ(Submitted, 1, "one full xHCI request");
     CHECK_EQ(irp.Information, XHCI_HUB_DR_REQUEST_BYTES + reply, "xHCI information");
@@ -676,6 +959,8 @@ static void TestXhciAdmission(void)
 
     memset(&dev, 0, sizeof(dev));
     node.Parent = 0;
+    node.Io = &DoorIo;
+    node.IoDone = &DoorIoDone;
     XhciIrp(&irp, &dev, len, tooSmall);
     CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &irp, Buffer, XHCI_HUB_DR_REQUEST_BYTES,
                                tooSmall, &info), STATUS_BUFFER_TOO_SMALL, "short output rejected");
@@ -790,7 +1075,7 @@ static void TestXhciSignalledCancel(RDCU_U32 reason, NTSTATUS expected)
 static void QueueXhciIrp(PIRP irp)
 {
     irp->Status = STATUS_PENDING;
-    irp->CancelRoutine = irp;
+    irp->CancelRoutine = hcdDoorCancel;
     InsertTailList(&Xhci.DoorIrps, &irp->Tail.Overlay.ListEntry);
 }
 
@@ -836,7 +1121,7 @@ static void TestXhciService(int sameDevice)
     CHECK_EQ(Waits, waits + 1, "EP0 recovery never waits inside the door");
     CHECK_EQ(DmaAttempts, 1, "EP0 recovery never allocates a door buffer");
     CHECK_EQ(Wakes, wakes + 1, "blocked request waits for the worker poll");
-    CHECK(second.CancelRoutine == &second && second.Status == STATUS_PENDING,
+    CHECK(second.CancelRoutine == hcdDoorCancel && second.Status == STATUS_PENDING,
           "deferred read stays cancellable");
 
     target->Ep0Pipe.DrainPending = 0;
@@ -867,9 +1152,9 @@ static void TestXhciServiceBypass(void)
     HcdDoorService(&Xhci, 1);
     CHECK_EQ(other.Status, STATUS_SUCCESS, "healthy device bypasses deferred reads");
     CHECK_EQ(Submitted, 1, "only the healthy device submits");
-    CHECK(first.CancelRoutine == &first && first.Status == STATUS_PENDING,
+    CHECK(first.CancelRoutine == hcdDoorCancel && first.Status == STATUS_PENDING,
           "deferred head stays cancellable");
-    CHECK(second.CancelRoutine == &second && second.Status == STATUS_PENDING,
+    CHECK(second.CancelRoutine == hcdDoorCancel && second.Status == STATUS_PENDING,
           "later read for the same device stays cancellable");
 
     recovering.Ep0Halted = 0;
@@ -886,6 +1171,7 @@ static void TestXhciServiceRefuse(void)
 {
     HCD_USB_DEVICE dev;
     IRP disabled, cleanup, frozen, suspended, gone;
+    FILE_OBJECT file;
 
     memset(&dev, 0, sizeof(dev));
     dev.Ep0Halted = 1;
@@ -895,7 +1181,7 @@ static void TestXhciServiceRefuse(void)
     CHECK_EQ(disabled.Status, STATUS_DEVICE_NOT_READY, "disabled service refuses a deferred read");
 
     XhciIrp(&cleanup, &dev, 32, sizeof(Buffer));
-    cleanup.Stack.FileObject = (PFILE_OBJECT)&cleanup;
+    cleanup.Stack.FileObject = &file;
     QueueXhciIrp(&cleanup);
     hcdDoorRefuseOf(&Xhci, NULL, cleanup.Stack.FileObject, STATUS_CANCELLED);
     CHECK_EQ(cleanup.Status, STATUS_CANCELLED, "file cleanup refuses a deferred read");
@@ -1001,10 +1287,10 @@ static void TestXhciAbandoned(RDCU_U32 wait, RDCU_U32 reason, NTSTATUS expected,
     if (complete) {
         TestXhci(8192, 19);
         CHECK(CancelledCount != 0 && Cancelled[0]->Context == old, "new read leaves pending cancel alone");
-        CompleteCancelledInWait = 1;
+        CompleteCancelledWithLiveRead = 1;
         LateStatus = late;
         TestXhci(8192, 31);
-        CompleteCancelledInWait = 0;
+        CompleteCancelledWithLiveRead = 0;
         LateStatus = RDCU_E_CANCELLED;
         CHECK(CancelledCount == 0, "late xHCI callback ran");
         hcdDoorReadReap(&Xhci);
@@ -1041,11 +1327,12 @@ static void TestEhciCancelledRelease(int proven)
     dev.Host = &host;
     dev.Handle = (RDCU_DEV *)&host;
     dev.MaxControl = 65535;
+    plan.Port = 1;
     plan.Value = 0x0201;
     plan.Index = 0x0409;
     plan.Length = Requested = 8192;
     WaitResult = RDCU_WAIT_TIMED_OUT;
-    CHECK_EQ(DoorReadHubRequest(&dev, &plan, Bounce, &actual), STATUS_UNSUCCESSFUL,
+    CHECK_EQ(RunSharedRead(&dev, &plan, &actual), STATUS_UNSUCCESSFUL,
              "EHCI timed-out read is cancelled");
     CHECK_EQ(CancelledCount, 1, "EHCI cancel awaits its callback");
     if (CancelledCount == 0) {
@@ -1096,6 +1383,7 @@ static void TestRetiredLimit(int xhci)
     dev.Host = &host;
     dev.Handle = (RDCU_DEV *)&host;
     dev.MaxControl = 65535;
+    plan.Port = 1;
     plan.Value = 0x0201;
     plan.Index = 0x0409;
     plan.Length = Requested = 8192;
@@ -1156,7 +1444,7 @@ static void TestRetiredLimit(int xhci)
             status = irp.Status;
             actual = (ULONG)irp.Information;
         } else {
-            status = DoorReadHubRequest(&dev, &plan, Bounce, &actual);
+            status = RunSharedRead(&dev, &plan, &actual);
         }
         if (xhci && i == 5) {
             CHECK_EQ(status, STATUS_SUCCESS, "xHCI fifth read admitted without release");
@@ -1196,6 +1484,178 @@ static void TestRetiredLimit(int xhci)
     WaitResult = RDCU_WAIT_SIGNALLED;
 }
 
+/* A service pass must own the power gate. A long pass can keep the
+ * gate held without reaching the descriptor service. */
+static void TryXhciDoorPass(void)
+{
+    if (!Xhci.PowerGateHeld) {
+        Xhci.PowerGateHeld = 1;
+        HcdDoorService(&Xhci, 1);
+        Xhci.PowerGateHeld = 0;
+    }
+}
+
+static void TestXhciDeadline(int winner, ULONG start)
+{
+    HCD_USB_DEVICE dev;
+    HCD_DOOR_NODE node;
+    IRP irp;
+    TEST_CANCEL cancel = NULL;
+    NTSTATUS answer = STATUS_DEVICE_BUSY;
+    ULONG_PTR info = 0;
+
+    HcdDoorQueueClose(&Xhci);
+    HcdDoorQueueOpen(&Xhci);
+    ClockMs = start;
+    Xhci.PowerGateHeld = 1;
+    memset(&dev, 0, sizeof(dev));
+    node.Parent = 0;
+    node.Io = &DoorIo;
+    node.IoDone = &DoorIoDone;
+    DoorIoDone = 0;
+    XhciIrp(&irp, &dev, 32, sizeof(Buffer));
+    Reply = 19;
+    CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &irp, Buffer,
+                              XHCI_HUB_DR_REQUEST_BYTES, sizeof(Buffer), &info),
+             STATUS_PENDING, "live descriptor queued");
+    ClockMs += winner == 3 ? 400 : 499;
+    TryXhciDoorPass();
+    RunDoorTimer();
+    CHECK_EQ(irp.Completions, 0, "queued descriptor keeps its grace");
+    CHECK_EQ(Submitted, 0, "busy power gate prevents service");
+    if (winner == 1) {
+        /* Cancel owns the routine while waiting to acquire the queue lock. */
+        cancel = irp.CancelRoutine;
+        irp.CancelRoutine = NULL;
+        irp.Cancel = TRUE;
+        answer = STATUS_CANCELLED;
+    } else if (winner == 2) {
+        hcdDoorRefuse(&Xhci, &dev, STATUS_DEVICE_NOT_CONNECTED);
+        answer = STATUS_DEVICE_NOT_CONNECTED;
+    } else if (winner == 3) {
+        Xhci.PowerGateHeld = 0;
+        TryXhciDoorPass();
+        CHECK_EQ(LastWaitMs, 5000, "service at 400 ms gets the full transfer wait");
+        answer = STATUS_SUCCESS;
+    }
+    ClockMs = start + 500;
+    if (winner == 4) {
+        /* The timer is due but its DPC has not run yet. */
+        Xhci.PowerGateHeld = 0;
+        TryXhciDoorPass();
+        CHECK_EQ(irp.Completions, 1, "a late take expires the request before submit");
+    }
+    if (winner == 0) {
+        CHECK(Xhci.PowerGateHeld, "power gate remains held when the timer expires");
+    }
+    RunDoorTimer();
+    Xhci.PowerGateHeld = 0;
+    if (cancel != NULL) {
+        CHECK_EQ(irp.Completions, 0, "timer cannot take the IRP owned by cancel");
+        IoAcquireCancelSpinLock(&irp.CancelIrql);
+        cancel(NULL, &irp);
+    }
+    CHECK_EQ(irp.Status, answer, "door deadline gives the winning status at 500 ms");
+    CHECK_EQ(irp.Completions, 1, "door deadline completes exactly once");
+    CHECK_EQ(Submitted, winner == 3, "only the free controller submits");
+    CHECK_EQ(irp.Information, winner == 3 ? XHCI_HUB_DR_REQUEST_BYTES + Reply : 0,
+             "only a served descriptor returns data");
+    hcdDoorRefuse(&Xhci, NULL, STATUS_DEVICE_NOT_READY);
+    TryXhciDoorPass();
+    CHECK_EQ(irp.Completions, 1, "flush and serve cannot retake a completed IRP");
+    CHECK_EQ(dev.Refs, 0, "winner releases the device reference");
+    CHECK_EQ(DoorIo, 0, "winner releases the I/O count");
+    CHECK(DoorIoDone, "winner signals the I/O drain");
+    CHECK(IsListEmpty(&Xhci.DoorIrps), "winning request unlinked");
+    HcdDoorQueueClose(&Xhci);
+    CHECK(!Xhci.DoorTimerActive && !Xhci.DoorTimer.Dpc, "close drains the deadline");
+}
+
+/* Both pending IRPs have their own descriptor buffer and enqueue time. */
+static void TestXhciDeadlineRearm(void)
+{
+    HCD_USB_DEVICE dev;
+    HCD_DOOR_NODE node;
+    IRP first, second;
+    UCHAR firstBuffer[sizeof(Buffer)];
+    ULONG_PTR info = 0;
+
+    HcdDoorQueueOpen(&Xhci);
+    ClockMs = 1000;
+    memset(&dev, 0, sizeof(dev));
+    node.Parent = 0;
+    node.Io = &DoorIo;
+    node.IoDone = &DoorIoDone;
+    DoorIoDone = 0;
+    XhciIrp(&first, &dev, 32, sizeof(firstBuffer));
+    memcpy(firstBuffer, Buffer, sizeof(firstBuffer));
+    first.AssociatedIrp.SystemBuffer = firstBuffer;
+    CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &first, firstBuffer,
+                              XHCI_HUB_DR_REQUEST_BYTES, sizeof(firstBuffer), &info),
+             STATUS_PENDING, "first descriptor queued");
+    ClockMs = 1200;
+    XhciIrp(&second, &dev, 32, sizeof(Buffer));
+    CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &second, Buffer,
+                              XHCI_HUB_DR_REQUEST_BYTES, sizeof(Buffer), &info),
+             STATUS_PENDING, "later descriptor queued");
+
+    ClockMs = 1500;
+    RunDoorTimer();
+    CHECK_EQ(first.Completions, 1, "first request expires at its deadline");
+    CHECK_EQ(first.Status, STATUS_DEVICE_BUSY, "first deadline returns busy");
+    CHECK_EQ(second.Completions, 0, "later request stays pending");
+    CHECK(Xhci.DoorTimerActive && Xhci.DoorTimer.Dpc != NULL,
+          "DPC re-arms the timer for the later request");
+    CHECK_EQ(Xhci.DoorTimer.When, 1700, "timer uses the later request's deadline");
+    ClockMs = 1699;
+    RunDoorTimer();
+    CHECK_EQ(second.Completions, 0, "later request keeps its full grace");
+    ClockMs = 1700;
+    RunDoorTimer();
+    CHECK_EQ(second.Completions, 1, "later request expires at its deadline");
+    CHECK_EQ(second.Status, STATUS_DEVICE_BUSY, "later deadline returns busy");
+    CHECK_EQ(first.Completions, 1, "re-armed DPC never completes the first request again");
+    CHECK(!Xhci.DoorTimerActive && !Xhci.DoorTimer.Dpc, "empty queue leaves timer idle");
+    CHECK_EQ(dev.Refs, 0, "both deadlines release their device references");
+    CHECK_EQ(DoorIo, 0, "both deadlines release their I/O counts");
+    CHECK(DoorIoDone, "both deadlines drain I/O");
+    HcdDoorQueueClose(&Xhci);
+}
+
+static void TestXhciCloseQueuedDpc(void)
+{
+    HCD_USB_DEVICE dev;
+    HCD_DOOR_NODE node;
+    IRP irp;
+    ULONG_PTR info = 0;
+
+    HcdDoorQueueOpen(&Xhci);
+    ClockMs = 1000;
+    memset(&dev, 0, sizeof(dev));
+    node.Parent = 0;
+    node.Io = &DoorIo;
+    node.IoDone = &DoorIoDone;
+    DoorIoDone = 0;
+    XhciIrp(&irp, &dev, 32, sizeof(Buffer));
+    CHECK_EQ(hcdDoorDescriptor(&Xhci, &node, &irp, Buffer,
+                              XHCI_HUB_DR_REQUEST_BYTES, sizeof(Buffer), &info),
+             STATUS_PENDING, "descriptor queued before close");
+    ClockMs = 1500;
+    QueueDueDoorTimer();
+    CHECK(Xhci.DoorTimerActive && !Xhci.DoorTimer.Dpc && QueuedDoorDpc,
+          "timer has expired and its DPC is already queued");
+
+    HcdDoorQueueClose(&Xhci);
+    CHECK_EQ(ClockMs, 1501, "close waits for the queued DPC");
+    CHECK(!QueuedDoorDpc && !Xhci.DoorTimerActive && !Xhci.DoorTimer.Dpc,
+          "close drains the queued DPC and leaves the timer idle");
+    CHECK_EQ(irp.Completions, 1, "close and queued DPC complete the request once");
+    CHECK_EQ(irp.Status, STATUS_DEVICE_NOT_READY, "close supplies the refusal status");
+    CHECK_EQ(dev.Refs, 0, "close releases the device reference");
+    CHECK_EQ(DoorIo, 0, "close releases the I/O count");
+    CHECK(DoorIoDone && IsListEmpty(&Xhci.DoorIrps), "close drains the queue and I/O");
+}
+
 int main(void)
 {
     /* OHCI and EHCI report a 65,535-byte client EP0 limit. */
@@ -1220,7 +1680,7 @@ int main(void)
     TestAbandoned(RDCU_EHCI_HC_EHCI, RDCU_WAIT_CANCELLED, RDCU_CANCEL_GONE,
                   STATUS_DEVICE_NOT_CONNECTED, 0, 0);
     TestAbandoned(RDCU_EHCI_HC_EHCI, RDCU_WAIT_CANCELLED, RDCU_CANCEL_STOPPING,
-                  STATUS_UNSUCCESSFUL, 0, 1);
+                  STATUS_DEVICE_NOT_READY, 0, 1);
     TestAbandoned(RDCU_EHCI_HC_EHCI, RDCU_WAIT_SIGNALLED, RDCU_CANCEL_NONE,
                   STATUS_UNSUCCESSFUL, 0, 0);
     TestAbandoned(RDCU_EHCI_HC_EHCI, RDCU_WAIT_SIGNALLED, RDCU_CANCEL_GONE,
@@ -1233,7 +1693,9 @@ int main(void)
     TestEhciCancelledRelease(0);
     TestRetiredLimit(0);
     Xhci.Core = &XhciCore;
-    InitializeListHead(&Xhci.DoorIrps);
+    HcdDoorQueueInit(&Xhci);
+    HcdDoorQueueOpen(&Xhci);
+    WaitMs = 5000;
     TestXhci(4096, 4096);
     TestXhci(4097, 4097);
     TestXhci(8192, 8192);
@@ -1267,6 +1729,14 @@ int main(void)
     TestRetiredLimit(1);
     CHECK_EQ(DmaLive, 0, "all releasable DMA freed");
     CHECK_EQ(PoolLive, 0, "all releasable records freed");
+    TestXhciDeadline(0, 1000);
+    TestXhciDeadline(0, 0xFFFFFF00UL);
+    TestXhciDeadline(1, 1000);
+    TestXhciDeadline(2, 1000);
+    TestXhciDeadline(3, 1000);
+    TestXhciDeadline(4, 1000);
+    TestXhciDeadlineRearm();
+    TestXhciCloseQueuedDpc();
     printf("test_door_desc: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

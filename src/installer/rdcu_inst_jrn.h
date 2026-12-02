@@ -110,13 +110,16 @@ typedef struct JRN_IO {
     void (*Log)(void *ctx, const char *line);
 } JRN_IO;
 
+#define JRN_REMOVE_RESTART 3   /* removals resume after restarting Windows */
+
 /* The engine's steps the journal orders (sections 6.6 and 6.7). */
 typedef struct JRN_OPS {
     void *Ctx;
     /* Stage 2's check: 1 passed; 0 failed or not read. */
     int (*Check)(void *ctx);
     /* Stage 2's removals, in xHCI98's uninstall order: 1 every removal
-     * ended, 2 ended with a file left for the next start, 0 some left. */
+     * ended, 2 ended with a file left for the next start, 0 some left,
+     * or JRN_REMOVE_RESTART to keep the journal open for a restart. */
     int (*Remove)(void *ctx);
     /* The rollback's read-back of every device given back: 1 each present
      * device on xHCI98 at its recorded version, started, no problem code,

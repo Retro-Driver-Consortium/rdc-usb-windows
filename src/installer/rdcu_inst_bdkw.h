@@ -5,6 +5,7 @@
 #define RDCU_INST_BDKW_H
 #include <windows.h>
 #include "rdcu_inst_bdk.h"
+int inst_bdk_letters(const char *id, char *buf, size_t cap);
 typedef int (*BDKW_VISIT)(void *, const char *, const char *,
                           unsigned long, unsigned long);
 int inst_bdk_walk_ancestor(const char *, const char *);

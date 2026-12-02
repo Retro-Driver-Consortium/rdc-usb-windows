@@ -1,0 +1,23 @@
+[Version]
+Signature="$CHICAGO$"
+Class=Storage
+Provider=%Provider%
+DriverVer=VERSION
+
+[SourceDisksNames]
+; The shipped 9x media leaves the fourth field empty.
+1=%Disk1%,,,
+
+[SourceDisksFiles]
+RDCUASIO.PDR=1
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Disk%=Install,RDCUUAS\IosDisk
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk1="USB function driver media"
+Disk="UAS disk"

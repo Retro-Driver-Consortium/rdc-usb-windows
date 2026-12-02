@@ -149,6 +149,192 @@ The new readings cover stage 1, the successful finish and the XP refusal
 without the switch. They do not compare the end state with xHCI98's own
 uninstall followed by a fresh install on the same image. The other systems,
 front ends, older releases, damaged installs, Thunderbolt and USB4 cases,
-rollback, interruptions and bounded-failure cases in task 11.34 remain
-unread here. These emulator readings are each single; no hardware reading
-is claimed.
+rollback, interruptions and bounded-failure cases in task 11.34, and a
+Windows 98 SE upgrade with a UAS disk attached (planned as a leg of the
+upgrade suite, roadmap task 13.17), remain unread here. These emulator readings are each single; no
+hardware reading is claimed.
+
+## Windows XP SP3 and the Windows Logo prompts
+
+The shipped RDC 0.1.1.0 Setup on QEMU, started as
+`RDCUWIZ.EXE /unattended /upgrade` with XP signing policy set to Warn,
+stopped at Windows' Software Installation dialog. This was read with
+the storage attached and with it detached during Setup. The later
+emulator readings needed five Continue Anyway answers per Setup run.
+The rig's signing companion records and answers the identified
+prompts. Setup's unattended switch leaves Windows' signing policy
+and consent in force. See design record 0145 for the companion's
+checks.
+
+## RC2 release-gate readings
+
+RC5 and RC7 each contain single emulator readings of the RC2 candidate.
+The Windows source commit is
+`4714364f0f288877b78ac69558c8e24afdd5df3b`, the core source commit is
+`161014672a53d7e5a1060688947615bf8a2f2db3`, and the function-driver
+source commit is `77914edfee8af17e9bb91f8502647b145bd1f4f6`.
+The RC5 rig used `de87bd374bafd2323b2f329b9ea8e97c6209c180`.
+The judging commit for the RC5 and RC7 replay was Windows 0.1.2.0
+`bf36e40a785b57e65d22c97ac387d1c24bbabd9d`, also the RC7 rig commit.
+The replay matched the archived gate verdicts. Both rig commits contain
+installer evaluator Git blob `3cb7fc80d07c056108e478c8f2b63d8d980c4ebe`.
+
+The gate returns INCOMPLETE when it records no failed check but cannot
+establish a pass. These readings were blocked before a guest boot,
+stopped by a rig error, or left a required check unread. Five legs
+failed and 17 were incomplete. No leg passed. The gate is not met.
+
+| Package | Candidate ZIP SHA-256 |
+| --- | --- |
+| Unsigned | `221dcb4a44d2b74906d8dd449831bc2fecc2372fc9f557f47a493efa9134fcd7` |
+| Test-signed x64 | `a224a15e387b7f2b14523a2214487391e43dc1fda61792e394804301c5814b1c` |
+
+In the archived per-leg directories `rc/<round>/<lane>/evidence/<leg>/`,
+the wrapper receipt `result.json` records `candidate_sha256`. The
+standalone receipt `x98-result.json` records the staged file digests
+under `hashes.package` and `hashes.xHCI98`. The file sets below identify
+staged files. The archive has no digests for the binaries loaded by
+the guest. The four Windows 10 x64 entries stopped at preflight and
+have only the wrapper receipt.
+
+### Leg results
+
+RC5 includes every leg selected for RC7. RC7 did not run `x98-7x64-late`,
+`x98-7x64-present`, `x98-98se-late`, or `x98-98se-x98gone-late`.
+
+| Round | Leg | Verdict | Package | Staged file set | Failed checks | Incomplete reading and attribution |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC5 | `x98-10x64-late` | INCOMPLETE | Test-signed x64 | Unavailable | - | StoreJet emulator unavailable at preflight (Rig) |
+| RC5 | `x98-10x64-present` | INCOMPLETE | Test-signed x64 | Unavailable | - | StoreJet emulator unavailable at preflight (Rig) |
+| RC5 | `x98-2000-late` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP signing helper reported exit 999 (Rig) |
+| RC5 | `x98-2000-present` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP signing helper reported exit 999 (Rig) |
+| RC5 | `x98-7x64-late` | FAIL | Test-signed x64 | NT x64 | x98-leftovers, rebound, uas-bound, letters-rw, uninstall, standalone-exit | - |
+| RC5 | `x98-7x64-present` | FAIL | Test-signed x64 | NT x64 | x98-leftovers, uas-bound, uninstall, standalone-exit | - |
+| RC5 | `x98-98se-late` | FAIL | Unsigned | 9x | rebound, uas-bound, letters-rw | - |
+| RC5 | `x98-98se-present` | INCOMPLETE | Unsigned | 9x | - | initial PnP shutdown did not complete (Rig) |
+| RC5 | `x98-98se-x98gone-late` | INCOMPLETE | Unsigned | 9x | - | Tree safe-removal menu remained unread (Rig) |
+| RC5 | `x98-me-late` | INCOMPLETE | Unsigned | 9x | - | prime shutdown did not complete (Known ME shutdown-stall family) |
+| RC5 | `x98-me-present` | INCOMPLETE | Unsigned | 9x | - | BOT control shutdown did not complete (Rig) |
+| RC5 | `x98-xp-late` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP recorded one heartbeat at done, short of the required two (Rig) |
+| RC5 | `x98-xp-present` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP recorded one heartbeat at done, short of the required two (Rig) |
+| RC7 | `x98-10x64-late` | INCOMPLETE | Test-signed x64 | Unavailable | - | StoreJet emulator unavailable at preflight (Rig) |
+| RC7 | `x98-10x64-present` | INCOMPLETE | Test-signed x64 | Unavailable | - | StoreJet emulator unavailable at preflight (Rig) |
+| RC7 | `x98-2000-late` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP signing helper reported exit 999 (Rig) |
+| RC7 | `x98-2000-present` | INCOMPLETE | Unsigned | NT x86 | - | initial PnP signing helper reported exit 999 (Rig) |
+| RC7 | `x98-98se-present` | INCOMPLETE | Unsigned | 9x | - | post-uninstall recipe timed out before begin (Rig) |
+| RC7 | `x98-me-late` | INCOMPLETE | Unsigned | 9x | - | source shutdown did not complete (Known ME shutdown-stall family) |
+| RC7 | `x98-me-present` | INCOMPLETE | Unsigned | 9x | - | post-uninstall recipe timed out before begin (Rig) |
+| RC7 | `x98-xp-late` | FAIL | Unsigned | NT x86 | rebound, uas-bound, letters-rw, standalone-exit | - |
+| RC7 | `x98-xp-present` | FAIL | Unsigned | NT x86 | rebound, uas-bound, uninstall, standalone-exit | - |
+
+### Staged files
+
+The same `rdcuxhci.sys` and `rdcuas.sys` binaries were staged for 9x and
+NT x86. Those sets share the unsigned package's `SHA256.TXT`. All three
+sets staged the same `SETUP.EXE` binary.
+
+| Staged file set | File in the recorded inventory | SHA-256 |
+| --- | --- | --- |
+| 9x | RC2 `SHA256.TXT` | `f57c99e1f46bea55bb6d353c551ce1eb8b01b4d486285b19f541bcfa228bf942` |
+| 9x | RC2 `SETUP.EXE` | `e9aab4a667c510f414b4c6dac9c347ee372821c593487f3b317f74eaa05dd2ef` |
+| 9x | RC2 `98-me/rdcuxhci.sys` | `e48576afb0af59a5943c9b831cab0488c3204256ca1395733408eea68e28473e` |
+| 9x | RC2 `USBDRV/uas/98-me/rdcuas.sys` | `7de3f822f7757f73aa6cded53aaa47e6501d7e6082033b947c7b4d12502bd71f` |
+| 9x | xHCI98 `98-me/xhci98.sys` | `0e53a938f7777c81d7145c6666f0ac2b554f7ec96ae3b657fc96fe088a642b8f` |
+| 9x | xHCI98 `98-me/xhciuas.sys` | `ee54ef7a69f49e55be966f46ead12a7dafccdb1ab596565dabd3fa9a9d9af165` |
+| 9x | RC2 `USBDRV/uas/98-me/rdcuasio.pdr` | `5e6c01b3815f3c64ed3d0253994d70992cd0b8a2287ad91eedc54ca1c605d3c7` |
+| NT x86 | RC2 `SHA256.TXT` | `f57c99e1f46bea55bb6d353c551ce1eb8b01b4d486285b19f541bcfa228bf942` |
+| NT x86 | RC2 `SETUP.EXE` | `e9aab4a667c510f414b4c6dac9c347ee372821c593487f3b317f74eaa05dd2ef` |
+| NT x86 | RC2 `nt-x86/rdcuxhci.sys` | `e48576afb0af59a5943c9b831cab0488c3204256ca1395733408eea68e28473e` |
+| NT x86 | RC2 `USBDRV/uas/nt-x86/rdcuas.sys` | `7de3f822f7757f73aa6cded53aaa47e6501d7e6082033b947c7b4d12502bd71f` |
+| NT x86 | xHCI98 `nt-x86/xhci98.sys` | `0e53a938f7777c81d7145c6666f0ac2b554f7ec96ae3b657fc96fe088a642b8f` |
+| NT x86 | xHCI98 `nt-x86/xhciuas.sys` | `ee54ef7a69f49e55be966f46ead12a7dafccdb1ab596565dabd3fa9a9d9af165` |
+| NT x64 | RC2 `SHA256.TXT` | `85f6bf79146207717a9bcddf6da22a2161d36454dc97e6ccefd455936354d07d` |
+| NT x64 | RC2 `SETUP.EXE` | `e9aab4a667c510f414b4c6dac9c347ee372821c593487f3b317f74eaa05dd2ef` |
+| NT x64 | RC2 `nt-x64/rdcuxhci.sys` | `702264bd67fd80716c2e2ed0650890952f4369c6763bc8aaf26e4a26c047ca3f` |
+| NT x64 | RC2 `USBDRV/uas/nt-x64/rdcuas.sys` | `a8b2f6764089846ddfd5279014514f01f797fa14d77a2f06aa75404c87372d98` |
+| NT x64 | xHCI98 `nt-x64/xhci98.sys` | `df1bc165a3633180324fcc925dc671635151e5d29ba3e4672ca786d626d2c9a8` |
+| NT x64 | xHCI98 `nt-x64/xhciuas.sys` | `fc28ca1cbf3ffc1640611d765b12039938df23018da45bdffd83be778d84256e` |
+
+### D1. Windows 7 x64 finish retries block uninstall
+
+Both RC5 Windows 7 x64 legs preserved a nonempty
+`HKLM\Software\xhci98` record.
+The finish journal exhausted three attempts in state `checked`.
+Uninstall returned 4 with "No changes were made." The cause hypothesis
+is that counting a deliberately preserved record as unfinished cleanup
+strands the journal. The retained value or subkey and its ownership
+are unknown.
+
+### D2. Windows 98 SE late-arriving UAS device remains driverless
+
+In RC5 `x98-98se-late` the StoreJet enumerated at SuperSpeed. Its
+retained instance had no binding or INF path and no UAS drive letter.
+BOT I/O worked. The RC5 `x98-98se-x98gone-late` control removed xHCI98
+before RDC Setup. With the same candidate, that control passed
+`uas-bound` and `letters-rw` and remained INCOMPLETE because the Tree
+safe-removal menu check was unread. The cause hypothesis is that Setup
+clears the absent legacy UAS node's binding and later discovery leaves
+that retained node driverless even though the replacement INF is staged.
+
+D2 reading of the fix (design record 0173, commit `cdf47303c`, candidate
+`rdcu-release.zip` SHA-256
+`3fde9c37f275c41ae02b36de1cadda442cf4c1dac9af8d8c6aeb029884990c1b`, payload
+`6300f6100742b4d789ebebdab2bbe4a2c6925ddc2b222e8a78e86a5f152b6b25`; both
+rounds ran this candidate, `result.json` records the hash). Setup now sets
+`CONFIGFLAG_REINSTALL` (0x20) on the retained Enum instance, journalled.
+Rounds `fixd2-upg` (`x98-98se-late` and the control
+`x98-98se-x98gone-late`) and `fixd2-upg2` (`x98-98se-late` again), all on
+box 3. In every run `rebound`, `uas-bound` and `letters-rw` passed, with
+`no-stale-inf`, `x98-tree-gone`, `setup-exit` and `x98-leftovers`. Before the
+late attach the parent `USB\VID_174C&PID_5106\X98UAS01` had no driver
+(`F1REG.TXT`); after it, it was bound to `rdcuas.sys` with the IOS child
+`RDCUASIO.PDR` (`A0REG.TXT`, `A1REG.TXT`), a UAS command was traced
+(`usb_uas_command`, tag 0x1) and the UAS and BOT drives read the same
+SHA-256. Caveat: the late-attach step shows no numbered Add New Hardware
+wizard pages (only `late-pnp-wizard-end.png`), so what made the bind happen at
+hot attach (the flag or a wizard too quick to capture) is not shown. The binding
+is verified in these runs; the legs stay INCOMPLETE: in both `x98-98se-late` runs the final uninstall phase
+stalled (recipe timeout, begin missing) and the control's `tree-eject` was
+unread; the uninstall stall of an attached UAS IOS disk is taken as the
+separate uninstall case, not D2 (scoping by the maintainers' lanes). `upg_uas_reinstall` was re-read at the head
+that followed: no defect; `inst_jrn_change` copies the entry into its own
+journal buffer, so reusing the static entry is safe. xHCI98: same gap; its run-44 reading found the flag
+the working retry.
+
+### D3. Windows XP present uninstall stops pending restart
+
+On RC7 `x98-xp-present`, uninstall removed devices and the UAS INF,
+scheduled the `rdcuas` service and driver file for removal at restart,
+and exited 4. It requested a second uninstall invocation after restart.
+`logs/REMOVE.LOG` records the first invocation. The requested second
+invocation and final cleanup are unread. The hypothesis is that
+pending `rdcuas` removal was the only barrier to finishing uninstall.
+
+### RC7 Windows XP UAS evidence
+
+Both RC7 XP legs completed the finish and passed the leftovers check.
+The present leg recorded live UAS traffic and passed the UAS disk
+write/read challenge (`letters-rw`). The evaluator's `uas-bound` check
+failed on that leg because it did not recognize the `RDCUUAS\DISK`
+child visible in `logs/A1TREE.TXT`. The evaluator's separate `rebound` check
+failed on both RC7 XP legs because it rejected the native
+`STORAGE\REMOVABLEMEDIA` volume.
+
+The late leg's uninstall returned 3 and passed its check. Its retained
+UAS instance had the replacement INF. The live tree, UAS trace and
+disk readback showed no live UAS device or I/O. One hypothesis is that
+the late hotplug left the plain UAS fixture detached. The leg has no
+direct attachment-state or USB link reading to confirm this.
+
+### Incomplete boots
+
+The RC7 98 SE and ME present legs reached uninstall exit 3 and their
+final boots completed. The next boot timed out before the recipe began. The 98 SE screen showed the hardware
+wizard and the ME screen was black with a cursor. The ME late source
+recipe finished and requested poweroff, then stopped on a Windows
+exception screen before RDC Setup. At all three stops, the emulator had
+no process exit code and the monitor recorded neither a shutdown nor a
+reset event. The RC5 98 SE present shutdown splash occurred earlier,
+at initial PnP, and has no lifecycle event receipt. Both Windows 2000
+modes reached the signing helper and returned 999 in both rounds
+before xHCI98 installation or RDC Setup.

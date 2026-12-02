@@ -61,6 +61,86 @@ static void round_trip(int job, int dijob, const char *devId,
     }
 }
 
+#define UAS_JOB_HEAD \
+    "RDCUDI-JOB 1\r\nJOB install\r\nRESULT C:\\RDCUSB\\RDCUDI.RES\r\n" \
+    "HWND 0\r\nDEVICE USB\\VID_1234&PID_5678\\0\r\nINF C:\\RDCUSB\\RDCUAS.INF\r\n"
+#define SECTION_63 "012345678901234567890123456789012345678901234567890123456789012"
+
+static void test_sections(void)
+{
+    static const char legacy[] = UAS_JOB_HEAD "FLAGS force quiet nocopy\r\nEND\r\n";
+    static const char tail[] = V " C:\\RDCUSB\\RDCUDI.JOB";
+    static const char *const bad[] = {
+        "", " ", "Uas. Dev", "Uas.\tDev", "Uas.\rDev", "Uas.\nDev",
+        "Uas.Dev\r\nEND", SECTION_63 "X"
+    };
+    static const char *const badJobs[] = {
+        UAS_JOB_HEAD "SECTION\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION \t\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION Uas. Dev\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION Uas.\rDev\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION Uas.\nDev\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION " SECTION_63 "X\r\nEND\r\n",
+        UAS_JOB_HEAD "SECTION Uas.Dev\r\nSECTION Uas.MapDev\r\nEND\r\n",
+        UAS_JOB_HEAD "FLAGS quiet\r\nSECTION Uas.Dev\r\nEND\r\n"
+    };
+    static const struct {
+        int bound;
+        const char *service;
+        const char *current;
+        const char *want;
+    } choices[] = {
+        { 0, "", "", "Uas.Dev" },
+        { 1, "rdcuas", "Uas.Dev", "Uas.Dev" },
+        { 1, "RDCUAS", "uas.mapdev", "Uas.MapDev" },
+        { 1, "", "Uas.MapDev", "Uas.MapDev" }
+    };
+    const char *dev = "USB\\VID_1234&PID_5678\\0";
+    const char *res = "C:\\RDCUSB\\RDCUDI.RES";
+    const char *inf = "C:\\RDCUSB\\RDCUAS.INF";
+    const char *section;
+    char text[INST_DI_JOB_BYTES + 1];
+    DI_CMD c;
+    unsigned i;
+
+    CHECK(inst_di_jobfile_section(text, sizeof(text), INST_DI_INSTALL, res,
+                                  0UL, dev, inf, NULL, 1, 1, 1) &&
+          memcmp(text, legacy, sizeof(legacy)) == 0,
+          "NULL section preserves every byte of the legacy job");
+    CHECK(di_parse(tail, text, V, &c) == DI_PARSE_OK && c.section[0] == '\0',
+          "legacy job has no explicit section");
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(!inst_di_jobfile_section(text, sizeof(text), INST_DI_INSTALL,
+                                       res, 0UL, dev, inf, bad[i], 0, 0, 0),
+              "writer rejects invalid section");
+    }
+    for (i = 0; i < sizeof(badJobs) / sizeof(badJobs[0]); i++) {
+        CHECK(di_parse(tail, badJobs[i], V, &c) == DI_PARSE_COMMAND,
+              "helper rejects malformed, duplicate or misordered section");
+    }
+    CHECK(inst_di_jobfile_section(text, sizeof(text), INST_DI_INSTALL, res,
+                                  0UL, dev, inf, SECTION_63, 0, 0, 0) &&
+          di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+          strcmp(c.section, SECTION_63) == 0, "63-byte section round trip");
+
+    for (i = 0; i < sizeof(choices) / sizeof(choices[0]); i++) {
+        CHECK(inst_di_uas_section(choices[i].bound, choices[i].service,
+                                   choices[i].current, &section) &&
+              inst_di_jobfile_section(text, sizeof(text), INST_DI_INSTALL,
+                                       res, 0UL, dev, inf, section, 1, 1, 1) &&
+              di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+              strcmp(c.section, choices[i].want) == 0,
+              choices[i].bound ? "repair names the current UAS section" :
+                                 "first bind names Uas.Dev");
+    }
+    CHECK(!inst_di_uas_section(1, "rdcuas", "", &section) &&
+          !inst_di_uas_section(1, "rdcuas", "Uas.Unknown", &section),
+          "unreadable or unknown RDC mode withholds the binding job");
+    CHECK(inst_di_uas_section(1, "other", "", &section) && section == NULL,
+          "a different service retains the unqualified install route");
+}
+
 static void test_jobs(void)
 {
     char longId[201];
@@ -88,6 +168,73 @@ static void test_jobs(void)
                                "C:\\RDCUSB\\RDCUDI.RES", 0UL, pci, NULL, 0, 0),
               "the installer writes no removestale for a controller");
     }
+    {
+        char text[INST_DI_JOB_BYTES + 1];
+        DI_CMD c;
+        static const char tail[] = V " C:\\RDCUSB\\RDCUDI.JOB";
+
+        CHECK(inst_di_jobfile_section(text, sizeof(text), INST_DI_INSTALL,
+                                       "C:\\RDCUSB\\RDCUDI.RES", 0UL, rootHub,
+                                       "C:\\RDCUSB\\RDCUAS.INF", "Uas.MapDev", 1, 1, 1),
+              "write a section-qualified install");
+        CHECK(di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+              strcmp(c.section, "Uas.MapDev") == 0 &&
+              (c.flags & DI_FLAG_NOCOPY) != 0, "read section before flags");
+        CHECK(!inst_di_jobfile_section(text, sizeof(text), INST_DI_REMOVE,
+                                        "C:\\RDCUSB\\RDCUDI.RES", 0UL, rootHub,
+                                        NULL, "Uas.MapDev", 0, 0, 0),
+              "section is install-only");
+    }
+    {
+        char fixture[2048];
+        FILE *f = fopen("fixtures\\uasmap\\rdcuas.inf", "rb");
+        size_t n;
+        const char *p;
+        char row[100], key[30], value[100], section[64], id[64];
+        const char *uas = "USB\\Class_08&SubClass_06&Prot_62";
+
+        CHECK(f != NULL, "open the two-model INF fixture");
+        if (f == NULL) {
+            return;
+        }
+        n = fread(fixture, 1, sizeof(fixture) - 1, f);
+        CHECK(feof(f) && !ferror(f), "read the complete INF fixture");
+        fclose(f);
+        fixture[n] = '\0';
+        CHECK(inst_inf_section(fixture, "Uas.Dev") != NULL &&
+              inst_inf_section(fixture, "Uas.MapDev") != NULL,
+              "both install sections exist");
+        p = inst_inf_section(fixture, "UasModels");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL && inst_inf_kv(row, key, sizeof(key), value, sizeof(value)) &&
+              inst_inf_field(value, 0, section, sizeof(section)) &&
+              di_section_match("Uas.Dev", section) &&
+              inst_inf_field(value, 1, id, sizeof(id)) && inst_eq(id, uas),
+              "own-IOS is the first model for the UAS compatible ID");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL && inst_inf_kv(row, key, sizeof(key), value, sizeof(value)) &&
+              inst_inf_field(value, 0, section, sizeof(section)) &&
+              di_section_match("Uas.MapDev", section) &&
+              inst_inf_field(value, 1, id, sizeof(id)) && inst_eq(id, uas),
+              "Windows Map is the second model for the same compatible ID");
+        p = inst_inf_section(fixture, "Uas.Dev.HW");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL && strcmp(row, "AddReg=Uas.Param98.AddReg") == 0,
+              "own-IOS hardware section has only the original settings");
+        p = inst_inf_section(fixture, "Uas.MapDev.HW");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL &&
+              strcmp(row, "AddReg=Uas.Map.HW.AddReg,Uas.Param98.AddReg") == 0,
+              "Windows Map hardware section links the mapper writes");
+        p = inst_inf_section(fixture, "Uas.Map.HW.AddReg");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL && strcmp(row, "HKR,,upperfilters,0,\"USBNTMAP.SYS\"") == 0,
+              "map fixture uses the single REG_SZ mapper filter");
+        p = inst_inf_line(p, row, sizeof(row));
+        CHECK(p != NULL &&
+              strcmp(row, "HKR,,RdcUsbUasMapper,0x00000001,01,00,00,00") == 0,
+              "map fixture uses a four-byte REG_BINARY mode");
+    }
     memset(longId, 'I', 200);
     memcpy(longId, "PCI\\", 4);
     longId[200] = '\0';
@@ -109,6 +256,37 @@ static const char *res_text(char *buf, size_t cap, const char *const *lines,
         }
     }
     return buf;
+}
+
+static void test_driver_section(void)
+{
+    static const char *const bad[] = {
+        "",
+        "DRIVER rdcuas.inf\r\n",
+        "DRIVER rdcuas.inf - \"desc\" rank 0 date -\r\n",
+        "DRIVER rdcuas.inf Uas.MapDev\r\n",
+        "DRIVER rdcuas.inf Uas.\rMapDev \"desc\" rank 0 date -\r\n",
+        "DRIVER rdcuas.inf Uas.MapDev broken\r\n",
+        "DRIVER rdcuas.inf " SECTION_63 "X \"desc\" rank 0 date -\r\n",
+        "DRIVER rdcuas.inf Uas.MapDev \"desc\" rank 0 date -\r\n"
+        "DRIVER rdcuas.inf Uas.MapDev \"desc\" rank 0 date -\r\n"
+    };
+    static const char *const counts[] = { "3", "4", "5" };
+    const char *id = "USB\\VID_1234&PID_5678\\0";
+    const char *inf = "C:\\RDCUSB\\RDCUAS.INF";
+    char text[1024];
+    INST_DI_RESULT r;
+    unsigned i;
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        sprintf(text, "RDCUDI " V "\r\nJOB install %s %s\r\n%s"
+                "RESULT installed\r\nEND %s\r\n",
+                id, inf, bad[i], counts[i == 0 ? 0 : i == 7 ? 2 : 1]);
+        strcpy(r.Section, "Uas.MapDev");
+        CHECK(inst_di_parse(text, V, INST_DI_INSTALL, id, inf, &r) ==
+              INST_DI_V_INSTALLED && r.Section[0] == '\0',
+              "missing or malformed DRIVER cannot confirm an explicit section");
+    }
 }
 
 static void test_results(void)
@@ -152,6 +330,7 @@ static void test_results(void)
                         INST_DI_INSTALL, rootHub, "C:\\RDCUSB\\RDCUXHCI.INF",
                         &r) == INST_DI_V_INSTALLED_RESTART && r.Ended,
           "the helper's installed-restart, with NODE, DEFAULT and IDS lines");
+    CHECK(strcmp(r.Section, "Xhci98.Hub") == 0, "read the selected section from DRIVER");
 
     n = 0;
     di_out_init(&o);
@@ -409,6 +588,46 @@ static void test_shipped_media(void)
     CHECK(changed + unchanged == listed, "check every listed INF");
 }
 
+static void test_driver_index_job(void)
+{
+    char text[INST_DI_JOB_BYTES];
+    DI_CMD command;
+    INST_DI_RESULT result;
+    static const char ok[] = "RDCUDI " V "\r\n"
+                             "JOB index\r\nRESULT indexed\r\nEND 3\r\n";
+    static const char failed[] = "RDCUDI " V "\r\n"
+                                 "JOB index\r\nRESULT failed\r\nEND 3\r\n";
+
+    CHECK(inst_di_jobfile(text, sizeof(text), INST_DI_INDEX, "C:\\RDC\\RDCUDI.RES",
+                          0, NULL, NULL, 0, 1) &&
+          di_parse(V " C:\\RDC\\DIJOB.TXT", text, V,
+                   &command) == DI_PARSE_OK && command.job == DI_JOB_INDEX,
+          "the 32-bit setup and Win16 helper agree on an index job with no device");
+    CHECK(inst_di_parse(ok, V, INST_DI_INDEX, NULL, NULL, &result) ==
+          INST_DI_V_PROBED &&
+          inst_di_parse(failed, V, INST_DI_INDEX, NULL, NULL, &result) ==
+          INST_DI_V_NONE,
+          "only completed successful indexing admits late UAS repair");
+}
+
+static void test_stale_enum(void)
+{
+    int absent = inst_di_outcome(INST_DI_REMOVE, INST_DI_V_NOT_FOUND);
+
+    CHECK(inst_enum9x_stale(absent, 1, INST_CR_NO_SUCH_DEVNODE),
+          "drop an absent SCSI instance that exists only in Enum");
+    CHECK(!inst_enum9x_stale(absent, 1, INST_CR_SUCCESS),
+          "keep an instance with a devnode");
+    CHECK(!inst_enum9x_stale(absent, 1, INST_CR_INVALID_DEVNODE),
+          "keep an instance when Locate did not confirm absence");
+    CHECK(!inst_enum9x_stale(INST_DI_OUT_OK, 1, INST_CR_NO_SUCH_DEVNODE),
+          "normal helper removal still requires Enum verification");
+    CHECK(!inst_enum9x_stale(absent, 0, INST_CR_NO_SUCH_DEVNODE),
+          "skip an Enum instance that is already gone");
+    CHECK(!inst_enum9x_stale(absent, -1, INST_CR_NO_SUCH_DEVNODE),
+          "keep an unreadable Enum instance");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -416,9 +635,13 @@ int main(void)
     test_copy_source();
     test_shipped_media();
     test_undo_nocopy();
+    test_sections();
     test_jobs();
+    test_driver_section();
+    test_driver_index_job();
     test_results();
     test_kept();
+    test_stale_enum();
     printf("test_dijob: %d checks, %d failures\n", checks, failures);
     return failures;
     }

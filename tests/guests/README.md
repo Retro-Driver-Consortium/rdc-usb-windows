@@ -2,6 +2,11 @@
 
 Readings in QEMU guests. Each run is an emulator reading and is recorded as one (`AGENTS.md`, "How work is done"). The scripts at this folder's top take reading E0 of design record 0001 (section 10.3): xHCI98 3.6.0.0's own release on the Phase 2 guests, the baseline this project's driver is later compared with. Its record is `docs/testing/e0-xhci98-3.6.0.0-baseline.md`.
 
+The [release gate engine](gate/) stages jobs through the shared guest queue
+and reads their evidence. The [stress](stress/) and [upgrade](upgrade/)
+suites use it for the release checklist.
+The [xHCI98 to RDC upgrade legs](upgrade/x98/README.md) cover present and late UAS and Bulk-Only disks, with an uninstall reading.
+
 ## What a run does
 
 `run_e0.py` takes one installed system image and reads it:
@@ -50,6 +55,11 @@ python tests\guests\evaluate_e0.py <work folder>\<profile>
 
 `--guest` is one of `98se`, `me`, `2000`, `xp`, `vista`, `7`: the machine, processor, memory, display and keyboard layout of the guest, as xHCI98's launchers set them for its images (`PROFILES` in `run_e0.py`). `--layout` overrides the layout (the host also tries the other one when the set-up line does not arrive). `--port` moves the QMP port (VNC on the next one, for looking at a guest by hand). Several runs can go at once, each on its own ports; `<work>/<profile>` must not exist.
 
+Pass the pinned reference E0HELP.EXE with `--e0help` to use the Win32
+logon helper in E0 or in a new matrix reading. See design record 0127
+for the SHA-256. Without the option, these runners use the batch poller.
+The power rig requires the Win32 helper.
+
 A run writes `<work>/<profile>/`: the overlay, the medium, the stick image, `serial-<start>.log` (COM1 of each start), `host.log`, `screens/`, `logs/` (each log the guest sent, by name), `result.json`, and `summary.txt` once evaluated. Nothing of it is tracked.
 
 A run takes about 25 minutes (ME) to about an hour (Vista, 7) under TCG.
@@ -68,6 +78,9 @@ Guest scripts read only named registry values (WScript's `RegRead`, as `matrix/g
 | `screens.py` | The dialogs the host recognises on the screen and the keys that answer them. On 98 SE and ME a dialog is an active title bar with a window frame above it and a grey face (at least 35 per cent of a grid under it) below it, so a desktop painted navy and a console window, whose sampled grey share is below that threshold, are none and get no key; the text-mode messages ("Disk Write Error ... Press any key", 720 by 400) are answered with Escape at the second look in a row that shows the same message, the cursor cell masked |
 | `screens_selftest.py` | Host checks of `screens.py` on made-up screens (`--altered`: altered copies of `screens.py`, each of which must fail them); no guest |
 | `build-e0cm.cmd` | Builds `E0CM.EXE` with Visual C++ 6.0 |
+| `build-w32hb.ps1` | Builds `E0HELP.EXE` with Visual C++ 6.0 and can run `test-helper-pump.c` against a throttled sink |
+| `guest/rig2/` | Win32 helper source and guest setup files for the `--e0help` medium |
+| `helper_stream.py` | Reference parser for the stress helper relay. Finite legs continue to use direct COM1 lines. |
 | `nt/` | The Windows NT 3.x and 4.0 guests and their load test, with their own `README.md` |
 | `startprog/` | Named programs started on Windows NT 3.1 to 4.0 and Windows 95, what the loader or the program said kept (roadmap tasks 11.15 and 19.2, question 1190), with its own `README.md` |
 | `cmrig/` | The connection manager `rdcucm.sys` on usb4-emu's Thunderbolt host: one leg to a run, the driver's log and the guest's device tree judged (task 2.12's legs), with its own `README.md` |

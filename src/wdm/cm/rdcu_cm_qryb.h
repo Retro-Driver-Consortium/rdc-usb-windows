@@ -101,6 +101,10 @@ ULONG CmQueryIdFromLink(const USHORT *link, ULONG chars, char *id,
  * difference's top bit set). */
 ULONG CmQueryAgeMs(ULONG ticksNow, ULONG ticksThen, ULONG incr);
 
+/* Boot milliseconds modulo 2^32 from the low tick word and its
+ * period in 100 ns units. The low tick word itself also wraps. */
+ULONG CmQueryBootMs(ULONG ticks, ULONG incr);
+
 /* The age written into an answer CmQueryAnswer returned (`info` bytes),
  * after the lock, from a clock read after the copy: CM_Q_UNKNOWN where
  * `pass` is 0. */

@@ -1,0 +1,36 @@
+98 SE: 9x-wizard, 9x-insert-copy, 9x-insert, 9x-copy, desktop-98se
+ME: 9x-wizard, desktop-me
+XP: run, xp-logo, xp-fnh, xp-fnh-internet, xp-fnh-next, xp-fnh-finish,
+    xp-fnh-no-driver (screens.py WINDOW_TEMPLATES); desktop Luna taskbar +
+    clock exclusion (judge.py, from stall120 D/src/run_stress.py:155-228)
+XP: xp-new-connection (relrig-e0 shake2 XP relay, stress-w006, w008 and
+    w010-unconfirmed-fnh.png). Title: New Connection Wizard. Page:
+    Welcome to the New Connection Wizard. Buttons include Cancel.
+Vista: consent-vista, unsigned, desktop-vista
+8.1: consent-winx, desktop-81
+See WINDOW_TEMPLATES and FIXED_TEMPLATES in screens.py for the
+dialog and desktop fingerprints.
+98 SE and ME wizard page decisions use foreground OCR. The caption can
+use a pixel fingerprint. Unknown, foreign and stuck observations are rig
+evidence for the caller, and carry no product verdict.
+desktop-98se uses the clock-excluded sleepkeep 98 SE setup fingerprint.
+Archived SweetLow setup evidence: the win-matrix r2/98se-sl, win-matrix
+r1/98se-sl-damaged and win-next3 r2/98se-sl screens/setup-desktop.png
+frames are 640 x 480. Over the desktop-98se pixel boxes, all yield SHA-256
+712b9a0cd66d1f91ee20ce020833c385fe07286d376946a0b593bded89bcca73.
+The sleepkeep sk-fix98r3-98se-matrix setup frame yields
+9cc768dfc59c49b85abb2fe1e18b72fb0212fbe6225afb1e12dc00680079a88e.
+MISSING archived Start menu and Run accelerator for the fallback.
+Captured winx-menu-8164.png SHA-256 c6c129ff615fbdb99a9e91460e924c163b6ee06f8d81fa476b74d0fd4afb68a8
+Captured start-search-vista.png SHA-256 d720699020c23dd7cc1041df15b2283ce9e9cc89f00ee80d47a38766e05503e2
+Captured start-search-vista64.png SHA-256 84c9b8c9307ebee7d8d3d80951d64f6e703a227350c234c32895acc3c0c3dde3
+Captured desktop-vista64.png SHA-256 a5e63b623f3e39894a5b67330f37edcbfe269e7f948aa912556fcec991368e81
+desktop-vista64.png status: unverified-candidate.
+Compared the native 1024x768 candidate with the archived
+nt-followup/b2/q-vista64/screens/mouse-a.png and the fresh verification
+desktop. The Recycle Bin, two desktop.ini icons, Start orb and taskbar
+layout agree with the archive. The candidate shows the early colored
+wallpaper and has no build watermark. The archive shows black wallpaper
+and the Vista build watermark. The candidate and verification frame have
+no visible windows or notification balloons and agree above the taskbar.
+Captured desktop-98se-sl.png SHA-256 996096902a3f44a41bc977826aaed0e5255fdbb68e517e45fa745f1c48e5cc50

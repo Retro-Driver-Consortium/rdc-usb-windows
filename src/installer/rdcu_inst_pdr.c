@@ -94,7 +94,8 @@ static int pdr_back(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
                     unsigned int none, const char *mark, unsigned int *done,
                     INST_PDR_RUN *run)
 {
-    int si = io->State(io->Ctx, pp->Old[INST_PDR_INF]);
+    int si = pp->To[INST_PDR_INF] == NULL ? 0 :
+             io->State(io->Ctx, pp->Old[INST_PDR_INF]);
     int sp = io->State(io->Ctx, pp->Old[INST_PDR_PDR]);
 
     run->Put = 0;
@@ -102,7 +103,8 @@ static int pdr_back(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
         run->Stuck |= si < 0 ? pdr_bit(INST_PDR_INF) : pdr_bit(INST_PDR_PDR);
         return 0;
     }
-    if ((si == 1 || (none & pdr_bit(INST_PDR_INF)) != 0) &&
+    if (pp->To[INST_PDR_INF] != NULL &&
+        (si == 1 || (none & pdr_bit(INST_PDR_INF)) != 0) &&
         !pdr_withdraw(io, pp, INST_PDR_INF)) {
         run->Stuck |= pdr_bit(INST_PDR_INF);
         return 0;
@@ -129,7 +131,8 @@ static int pdr_back(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
             return 0;
         }
         *done |= pdr_bit(INST_PDR_INF);
-    } else if (io->State(io->Ctx, pp->To[INST_PDR_INF]) == 1 &&
+    } else if (pp->To[INST_PDR_INF] != NULL &&
+               io->State(io->Ctx, pp->To[INST_PDR_INF]) == 1 &&
                io->Flush(io->Ctx, pp->To[INST_PDR_INF]) != 1) {
         run->Stuck |= pdr_bit(INST_PDR_INF);
         return 0;
@@ -149,7 +152,7 @@ static int pdr_finish(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
                       const char *mark)
 {
     return pdr_retire(io, pp, INST_PDR_PDR) &&
-           pdr_retire(io, pp, INST_PDR_INF) &&
+           (pp->To[INST_PDR_INF] == NULL || pdr_retire(io, pp, INST_PDR_INF)) &&
            pdr_dispose(io, pp, mark);
 }
 
@@ -168,6 +171,9 @@ int inst_pdr_recover(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
      * through before it goes, so that the withdrawal it ended cannot be
      * undone by a later power loss. */
     for (w = 0; w < 2; w++) {
+        if (pp->To[w] == NULL) {
+            continue;
+        }
         s = io->State(io->Ctx, pp->Out[w]);
         if (s < 0 || (s == 1 && io->Flush(io->Ctx, pp->Out[w]) != 1) ||
             io->Drop(io->Ctx, pp->Out[w]) != 1) {
@@ -224,6 +230,9 @@ int inst_pdr_recover(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
      * transaction had still to take away. */
     for (k = 0; k < 2; k++) {
         w = order[k];
+        if (pp->To[w] == NULL) {
+            continue;
+        }
         s = io->State(io->Ctx, pp->Old[w]);
         if (s == 0) {
             /* in place already, perhaps put back by a run whose write
@@ -293,7 +302,7 @@ static void pdr_clear(INST_PDR_RUN *run)
     run->Steps = 0;
 }
 
-void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
+int inst_pdr_prepare(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
                     INST_PDR_RUN *run)
 {
     static const int aside[2] = { INST_PDR_INF, INST_PDR_PDR };
@@ -309,16 +318,19 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
 
     pdr_clear(run);
     if (inst_pdr_recover(io, pp, run) != 1) {
-        return;
+        return INST_PDR_NONE;
     }
 
     /* Which files take part: one already the package's is left. A file
      * whose comparison cannot be read takes part, so it is replaced. */
     for (w = 0; w < 2; w++) {
+        if (pp->To[w] == NULL) {
+            continue;
+        }
         s = io->State(io->Ctx, pp->To[w]);
         if (s < 0) {
             run->Failed = w;
-            return;
+            return INST_PDR_NONE;
         }
         if (s == 1) {
             prior |= pdr_bit(w);
@@ -336,7 +348,7 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
     }
     if (part == 0) {
         run->Ok = INST_PDR_OK;
-        return;
+        return INST_PDR_NONE;
     }
 
     /* Every previous file that takes part aside and written through there,
@@ -350,13 +362,13 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
         if (io->Move(io->Ctx, pp->To[w], pp->Old[w]) != 1) {
             pdr_unmove(io, pp, moved, run);
             run->Failed = w;
-            return;
+            return INST_PDR_NONE;
         }
         moved |= pdr_bit(w);
         if (io->Flush(io->Ctx, pp->Old[w]) != 1) {
             pdr_unmove(io, pp, moved, run);
             run->Failed = w;
-            return;
+            return INST_PDR_NONE;
         }
     }
     none = part & ~prior;
@@ -369,7 +381,7 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
             run->Stuck |= pdr_bit(INST_PDR_MARK);
         }
         run->Failed = INST_PDR_MARK;
-        return;
+        return INST_PDR_NONE;
     }
 
     /* The port driver, then the INF, each written through and compared. */
@@ -385,10 +397,19 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
             io->Same(io->Ctx, pp->Pkg[w], pp->To[w]) != 1) {
             (void)pdr_back(io, pp, none, mark, &run->Restored, run);
             run->Failed = w;
-            return;
+            return INST_PDR_NONE;
         }
         run->Put |= pdr_bit(w);
     }
+
+    run->Ok = INST_PDR_OK;
+    return (int)none;
+}
+
+int inst_pdr_commit(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
+                   unsigned int marker, INST_PDR_RUN *run)
+{
+    const char *mark = pp->Mark[marker];
 
     /* Both in place and written through: the transaction completes when
      * the marker is sealed. A seal that failed may have written its byte
@@ -400,13 +421,25 @@ void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
         run->Put = 0;
         run->Stuck |= pdr_bit(INST_PDR_MARK);
         run->Failed = INST_PDR_MARK;
-        return;
+        run->Ok = INST_PDR_STOP;
+        return 0;
     }
     /* Only now are the Old copies stale; what will not go is taken away by
      * the next run, which finds the marker sealed. */
     (void)pdr_finish(io, pp, mark);
-    run->Ok = INST_PDR_OK;
+    return 1;
 }
+
+void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
+                    INST_PDR_RUN *run)
+{
+    int marker = inst_pdr_prepare(io, pp, run);
+
+    if (marker != INST_PDR_NONE) {
+        (void)inst_pdr_commit(io, pp, (unsigned int)marker, run);
+    }
+}
+
 
 int inst_pdr_remove(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
                     INST_PDR_RUN *run)
@@ -422,7 +455,7 @@ int inst_pdr_remove(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
     /* The INF first, its going written through, and only then the port
      * driver: what is left at any step, or after a power loss at any one,
      * is never an INF without the port driver it came with. */
-    if (!pdr_withdraw(io, pp, INST_PDR_INF)) {
+    if (pp->To[INST_PDR_INF] != NULL && !pdr_withdraw(io, pp, INST_PDR_INF)) {
         run->Failed = INST_PDR_INF;
         run->Stuck |= pdr_bit(INST_PDR_INF);
         return 0;

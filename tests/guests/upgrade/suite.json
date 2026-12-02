@@ -1,0 +1,189 @@
+{
+  "suite": "upgrade",
+  "schema": 1,
+  "flakes": {
+    "FLAKE-0031": "Windows 98 SE shutdown stall: evidence captured, then QMP quit; counted as flake"
+  },
+  "legs": [
+    {
+      "id": "98se-upg",
+      "required": false,
+      "explicit_only": true,
+      "os": "98se",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-upg"
+      ],
+      "bases": [
+        "win98-clean.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Mounted BOT and function drivers"
+    },
+    {
+      "id": "98se-uas",
+      "required": false,
+      "explicit_only": true,
+      "os": "98se",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-uas"
+      ],
+      "bases": [
+        "win98-clean.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings",
+        "uas-driver-replaced",
+        "uas-bridge-replaced",
+        "drive-letter-returns"
+      ],
+      "note": "UAS and IOS bridge replacement and persistent drive letter"
+    },
+    {
+      "id": "xp-upg",
+      "required": false,
+      "explicit_only": true,
+      "os": "xp",
+      "machine": "local",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 160,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-upg"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Controller, BOT, MIDI, CDC, UAS and gamepad"
+    },
+    {
+      "id": "7x64-uas",
+      "required": false,
+      "explicit_only": true,
+      "os": "764",
+      "machine": "local",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 160,
+      "wrapper": "leg.ps1",
+      "args": [
+        "7x64-uas"
+      ],
+      "bases": [
+        "win7-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings",
+        "fd-trusted",
+        "uas-driver-replaced"
+      ],
+      "note": "Test signing, FD trust and UAS"
+    },
+    {
+      "id": "10x64-restage",
+      "required": false,
+      "explicit_only": true,
+      "os": "1064",
+      "machine": "local",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 160,
+      "wrapper": "leg.ps1",
+      "args": [
+        "10x64-restage"
+      ],
+      "bases": [
+        "win10-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings",
+        "inbox-uas-retained"
+      ],
+      "note": "Automatic controller restage and in-box UASPStor"
+    }
+  ],
+  "include": [
+    {
+      "path": "x98/legs.json",
+      "required": true,
+      "adapter": "x98"
+    }
+  ],
+  "shared": [
+    "qemuguest.py",
+    "placement.json",
+    "helper_stream.py",
+    "run_e0.py",
+    "screens.py",
+    "rdcu-nt",
+    "bases",
+    "nt",
+    "rdcu-9x",
+    "installer",
+    "rig98"
+  ]
+}

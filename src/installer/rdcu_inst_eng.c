@@ -117,6 +117,7 @@ typedef struct {
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_silent.h"
 #include "rdcu_inst_bootp.h"
+#include "rdcu_inst_bdkw.h"
 #include "rdcu_inst_safe.h"
 #include "rdcu_inst_safew.h"
 #include "rdcu_inst_eng.h"
@@ -495,7 +496,6 @@ static NUSB_INPUT nusbIn;
 static NUSB_RESULT nusbRes;
 /* Each row of instPkgFiles present when the package check passed: every
  * later walk requires it still (record 36 section 6.2). */
-#define INST_PKG_MAX 48
 static unsigned char pkgHave[INST_PKG_FILE_MAX];
 static int restagePending[INST_INF_COUNT];
 static int restageOk[INST_INF_COUNT];
@@ -673,7 +673,6 @@ static int storFrontDone;   /* rdcumsc.sys and rdcumsc.inf both put in
 static int stor_98se(void);
 static int stor_pair_left(void);
 static int stor_inf_found(int i);
-static void other_read(void);
 static void cls_print_plan(void);
 static int fn_read(void);
 static int fn_audio_keeps(const char *dir);
@@ -695,7 +694,8 @@ static int wininit_pending(const char *bin, const INST_U32 *want,
 static int mk_hold_acquire(void);
 static void mk_hold_release(void);
 #define FN_REALTEK_OLD INST_CLS_DIR "\\rdcurtsm"
-#define FN_REALTEK_DIR "USBDRV\\storage\\98-me"
+#define FN_REALTEK_MEDIA "USBDRV\\storage\\98-me"
+#define FN_REALTEK_DIR "USBDRV\\storage\\RDC-STG"
 static void fn_install_row(int row);
 static void fn_gamepad_9x(void);
 static int fn_apply_image(int row, const char *inf, const char *oem);
@@ -707,6 +707,7 @@ static int inf_only_clear_9x(int row);
 static void inf_only_sweep_9x(int row);
 static void inf_only_refresh_nt(int row, const char *inf, const char *oem);
 static void inf_only_refresh_9x(int row, const char *inf);
+static int fn_apply_flat_file(const char *rel, char *source);
 static int fn_gamepad_media_hash(const char *media, char *hash);
 static int fn_remove_all(int skipUas);
 static int fn_remove_release(int plan);
@@ -726,18 +727,32 @@ static int cls_remove_in(const char *dir);
 static void vid_read(void);
 static void pdr_print_plan(void);
 static void pdr_install(void);
+static int recover_controller_inf_9x(void);
+static void refresh_controller_inf_9x(void);
+static int finish_controller_inf_9x(int commit);
+static int stage_uas_inf_9x(void);
+static const char uasInf9x[] = "INF\\OTHER\\Retro Driver Consortiumrdcuas.inf";
+static int recover_uas_inf_9x(void);
+static int finish_uas_inf_9x(int commit);
+static int uasLateReady;
+/* Design record 0126 defers the disk check at logon. */
+#define INST_UAS_LOGON_CHECK 0
+#define INST_UAS_LOGON_VALUE "RDC USB disk check"
+static int uas_boot_logon_enabled(void)
+{
+    return INST_UAS_LOGON_CHECK;
+}
+
+static int uas_boot_trigger(const char *command);
+static void stale_usb_9x(int apply);
 static int pdr_install_row(const INST_PDR *);
 static void pdr_remove(int list);
 static int pdr_remove_row(const INST_PDR *r, int list);
 static void stor_front_install(void);
 static int stor_front_inf(int list);
 static void stor_front_sys(int list);
-static void other_question(void);
-static void other_print_plan(void);
-static void other_run(void);
 static void wpa_plan_out(void);
 static int other_uninstall(void);
-static void other_finish(char *text, size_t cap, const char *nl);
 static void pkg_src(const char *rel, char *path, size_t cap);
 static int pkg_path(const char *local, char *path, size_t cap);
 static int fn_remove_row(int row);
@@ -754,12 +769,14 @@ static int stk_read(void);
 static void stk_print_plan(void);
 static void stor_question(void);
 static void stor_print_plan(void);
+static void uas_map_print_plan(void);
 static int stor_advice(void);
 static void stor_advice_out(void);
 static int controller_listed(void);
 static void usb_apply(int include);
 static int usb_decide(void);
 static void left_remove(void);
+static int left_devicepath_project(char *list, size_t cap);
 static int pkgCmSigned = -1;    /* xhcicm.sys signed: as pkgSigned */
 static int tbInclude = 1;   /* the Thunderbolt question's answer (section 8.5) */
 static int tbAlone;         /* inst_tb_alone's answer for this run (46.22) */
@@ -841,6 +858,7 @@ static const char *takeSay = "Giving %s back to %s ... ";
 static int takeRestartNow;      /* take_restore's own install asked for a
                                    restart (flagRestart is the run's)     */
 static int upgOn;
+static int upgUas;             /* the upgrade has an xHCI98 UAS part to replace */
 static int upg_stage1(void);
 static int upg_end(int code);
 static int upgBegun;            /* stage 1's journal opened in this run   */
@@ -1643,6 +1661,13 @@ static void join(char *outPath, size_t cap, const char *a, const char *b)
     }
 }
 
+static void flat_join(char *path, size_t cap, const char *dir, const char *rel)
+{
+    char staged[INST_PATH_CHARS];
+
+    join(path, cap, dir, inst_pkg_stage_rel(rel, staged, sizeof(staged)));
+}
+
 /* 1 the two files hold the same bytes, 0 they differ, -1 one of them
  * cannot be read (which is never "different"). */
 static int same_file3(const char *a, const char *b)
@@ -1695,7 +1720,7 @@ static int reg_text(HKEY rootKey, const char *path, const char *name,
 {
     HKEY k;
     DWORD t;
-    DWORD n = cap - 1;
+    DWORD n = cap;
     LONG r;
 
     if (RegOpenKeyExA(rootKey, path, 0, KEY_READ, &k) != ERROR_SUCCESS) {
@@ -1703,10 +1728,10 @@ static int reg_text(HKEY rootKey, const char *path, const char *name,
     }
     r = RegQueryValueExA(k, name, NULL, &t, (LPBYTE)outText, &n);
     RegCloseKey(k);
-    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ)) {
+    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ) ||
+        !inst_reg_terminate(outText, n, cap)) {
         return 0;
     }
-    outText[n < cap ? n : cap - 1] = '\0';
     if (type != NULL) {
         *type = t;
     }
@@ -1759,7 +1784,7 @@ static int reg_text3(HKEY rootKey, const char *path, const char *name,
 {
     HKEY k;
     DWORD t;
-    DWORD n = cap - 1;
+    DWORD n = cap;
     LONG r;
 
     if (RegOpenKeyExA(rootKey, path, 0, KEY_READ, &k) != ERROR_SUCCESS) {
@@ -1770,10 +1795,10 @@ static int reg_text3(HKEY rootKey, const char *path, const char *name,
     if (r == ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ)) {
+    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ) ||
+        !inst_reg_terminate(outText, n, cap)) {
         return -1;
     }
-    outText[n < cap ? n : cap - 1] = '\0';
     return 1;
 }
 
@@ -1824,9 +1849,24 @@ static int legacy_tree_version(const void *buf, PFN_VQV query)
              inst_eq(name, INST_TREE_EXE_OLD)));
 }
 
+/* The same version block is used by the x86 and amd64 wizards. */
+static int x98_wizard_version(void *buf, PFN_VQV query)
+{
+    char *product;
+    char *name;
+    UINT len;
+
+    return query(buf, "\\StringFileInfo\\040904B0\\ProductName",
+                 (LPVOID *)&product, &len) &&
+           inst_eq(product, "xhci98 - USB host controller driver for xHCI") &&
+           query(buf, "\\StringFileInfo\\040904B0\\InternalName",
+                 (LPVOID *)&name, &len) &&
+           inst_eq(name, "xhciwiz");
+}
+
 /* A file's version resource: 1 read, 0 absent, -1 unreadable. With no
- * version output, 1 identifies the Tree and 0 means a different image. */
-static int file_version(const char *path, INST_U32 v[4])
+ * version output, 1 identifies the requested tool and 0 a different file. */
+static int read_file_version(const char *path, INST_U32 v[4], int wizard)
 {
     static HMODULE ver;
     PFN_GFVIS gfvis;
@@ -1859,14 +1899,19 @@ static int file_version(const char *path, INST_U32 v[4])
     }
     n = gfvis(path, &dummy);
     if (n == 0) {
-        return -1;
+        return wizard ? 0 : -1;
     }
     buf = malloc(n);
     if (buf == NULL) {
         return -1;
     }
     if (v == NULL) {
-        ok = gfvi(path, 0, n, buf) && legacy_tree_version(buf, vqv);
+        if (gfvi(path, 0, n, buf)) {
+            ok = wizard ? x98_wizard_version(buf, vqv)
+                        : legacy_tree_version(buf, vqv);
+        } else if (!wizard) {
+            ok = 0;
+        }
     } else if (gfvi(path, 0, n, buf) && vqv(buf, "\\", (LPVOID *)&fi, &len) &&
         len >= sizeof(VS_FIXEDFILEINFO)) {
         v[0] = (INST_U32)(fi->dwFileVersionMS >> 16);
@@ -1877,6 +1922,17 @@ static int file_version(const char *path, INST_U32 v[4])
     }
     free(buf);
     return ok;
+}
+
+static int file_version(const char *path, INST_U32 v[4])
+{
+    return read_file_version(path, v, 0);
+}
+
+static int left_x98_wizard(void *ctx, const char *path)
+{
+    (void)ctx;
+    return read_file_version(path, NULL, 1);
 }
 
 /* The driver (software) key of a devnode, relative to HKLM. 0 when it
@@ -2122,7 +2178,7 @@ static int reg9x_value(const char *id, const char *name, char *buf, DWORD cap)
         return -1;
     }
     strcat(path, id);
-    if (cap - 2 > sizeof(tmp)) {
+    if (cap > sizeof(tmp)) {
         return -1;
     }
     e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k);
@@ -2130,10 +2186,10 @@ static int reg9x_value(const char *id, const char *name, char *buf, DWORD cap)
         return e == ERROR_FILE_NOT_FOUND ? 0 : -1;
     }
     RegCloseKey(k);
-    r = reg_text3(HKEY_LOCAL_MACHINE, path, name, tmp, cap - 2);
+    r = reg_text3(HKEY_LOCAL_MACHINE, path, name, tmp, cap);
     if (r > 0) {
         memset(buf, 0, cap);
-        inst_copy(buf, tmp, cap - 2);
+        inst_copy(buf, tmp, cap);
     }
     return r;
 }
@@ -2551,7 +2607,7 @@ static int enum_value(const char *id, const char *name, DWORD wantType,
     char path[INST_ID_CHARS + 64];
     HKEY k;
     DWORD type;
-    DWORD n = cap - 2;
+    DWORD n = wantType == REG_SZ ? cap : cap - 2;
     LONG r;
 
     memset(buf, 0, cap);
@@ -2581,9 +2637,11 @@ static int enum_value(const char *id, const char *name, DWORD wantType,
         memset(buf, 0, cap);
         return -1;
     }
-    /* Terminated whatever was stored: two NULs follow the data. */
-    buf[n < cap - 2 ? n : cap - 2] = '\0';
-    buf[(n < cap - 2 ? n : cap - 2) + 1] = '\0';
+    if (wantType == REG_SZ && !inst_reg_terminate(buf, n, cap)) {
+        memset(buf, 0, cap);
+        return -2;
+    }
+    /* The pre-zeroed multi-string buffer leaves two NULs after the data. */
     if (bytes != NULL) {
         *bytes = n;
     }
@@ -4503,7 +4561,8 @@ static void plan(void)
                     "to: left\n", d->Id);
         }
         if (d->Inf == INST_INF_UAS) {
-            d->Action = inst_uas_nt6_action(osKind, d->Action);
+            d->Action = upgUas && inst_eq(d->Service, UPG_UAS_THEIRS)
+                      ? INST_ACT_UPDATE : inst_uas_nt6_action(osKind, d->Action);
         }
         /* Record 23 section 6.3, revision 65: on 98 and ME a driver key
          * deleted by hand took the owner's NTMPDriver with it, so nothing
@@ -4527,8 +4586,8 @@ static void plan(void)
          * whatever their DriverVersion says (record 23 section 5.7). */
         if (((trapOem[d->Inf][0] != '\0' && restageOk[d->Inf] &&
               restage_requested(d->Inf)) ||
-             (autoRestage[d->Inf] && restage_requested(d->Inf) &&
-              trapOem[d->Inf][0] == '\0' && auto_restage_bound(d->Inf, d)) ||
+             (autoRestage[d->Inf] && trapOem[d->Inf][0] == '\0' &&
+              auto_restage_bound(d->Inf, d)) ||
              restage_listed(d->Id)) &&
             (d->Action == INST_ACT_CURRENT || d->Action == INST_ACT_UPDATE)) {
             d->Runs = 1;
@@ -4548,8 +4607,8 @@ static void plan(void)
     prog_replan();
 }
 
-/* The arrived UAS Code 2 diagnostic checks for USBNTMAP.SYS on 9x.
- * NUSB places it on 98 SE; ME's own usbstor.inf places it on first use. */
+/* Uas.MapDev uses the installed mapper. ME's usbstor.inf places
+ * USBNTMAP.SYS on first use; on 98 SE it comes from NUSB. */
 static int ntmap_present(void)
 {
     char win[INST_PATH_CHARS];
@@ -4566,8 +4625,13 @@ static int ntmap_present(void)
 /* 98 SE and ME: what a present UAS entry at Code 2 needs (INST_UASFIX_*). */
 static int uas_fix(const DEVREC *d)
 {
+    char key[INST_DRIVER_PATH_CHARS];
+    char section[64];
+
     if (envNow.Nt || !d->Present || d->Inf != INST_INF_UAS ||
-        d->Problem != 2UL) {
+        d->Problem != 2UL || !driver_key_path(d, key, sizeof(key)) ||
+        reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", section,
+                  sizeof(section)) != 1 || !inst_eq(section, "Uas.MapDev")) {
         return INST_UASFIX_NONE;
     }
     return inst_uas_fix_9x(envNow.Nt, envNow.Minor, 1, d->Problem,
@@ -4657,9 +4721,10 @@ static void print_plan(void)
                 "a version of this driver could not be read" :
                 "a newer version of this driver is installed (/force "
                 "downgrades)");
-        } else if (d->Runs && trapOem[d->Inf][0] != '\0' &&
-                   restage_requested(d->Inf) && restage_trap_ready(d->Inf)) {
-            out("%s", opts.Restage || restage_listed(d->Id) ?
+        } else if (d->Runs &&
+                   ((trapOem[d->Inf][0] != '\0' && restage_requested(d->Inf) &&
+                     restage_trap_ready(d->Inf)) || restage_listed(d->Id))) {
+            out("%s", opts.Restage ?
                 "    /restage: reinstalled from this package\n" :
                 "    Setup will reinstall it from this package.\n");
         }
@@ -4683,6 +4748,9 @@ static void print_plan(void)
         if (stale9xMore) {
             out("  %s\n", INST_STALE_MORE_TEXT);
         }
+    }
+    if (!envNow.Nt && !opts.Uninstall) {
+        stale_usb_9x(0);
     }
     if (take_hint_due()) {
         /* Record 23 section 5.4.2: the one line of a run with the takeover
@@ -4758,7 +4826,6 @@ static void print_plan(void)
     (void)stale_plan(1);
     out("\n");
     pdr_print_plan();
-    other_print_plan();
 }
 
 /* The input warning (record 23 section 5.8), before the confirmation. */
@@ -4820,7 +4887,7 @@ static int inf_source(int k, int i, const char *base, char *path, size_t cap,
             base = root;
         }
     } else {
-        join(dir, sizeof(dir), base, inst_pkg_local_rel(pkgFam, infRel[k]));
+        flat_join(dir, sizeof(dir), base, inst_pkg_local_rel(pkgFam, infRel[k]));
     }
     slash = strrchr(dir, '\\');
     if (slash != NULL) {
@@ -5622,13 +5689,15 @@ static int mw_text(int v, char *out, size_t cap)
         return -1;
     }
     memset(data, 0, sizeof(data));
-    n = sizeof(data) - 1;
+    n = sizeof(data);
     r = RegQueryValueExA(k, instValues[v].Name, NULL, &t, (LPBYTE)data, &n);
     RegCloseKey(k);
     if (r == ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    if (r != ERROR_SUCCESS || t != REG_SZ) {   /* cm_reg.c: REG_SZ alone */
+    /* cm_reg.c accepts REG_SZ alone. */
+    if (r != ERROR_SUCCESS || t != REG_SZ ||
+        !inst_reg_terminate(data, n, sizeof(data))) {
         return -1;
     }
     inst_copy(out, data, cap);
@@ -5807,11 +5876,10 @@ static void psw_write_proposed(void)
             INST_MW_KEY, instValues[v].Name);
 }
 
-/* M19 (owner): every value present after an install. No INF
- * writes XhciResumeKeepBot (its default differs by Windows), so Setup
- * answers it itself, at this Windows's default, where nothing is set
- * (inst_keepbot_seed); write_values then writes it machine-wide with the
- * answers. A /list run is told what the install would write. */
+/* Seed the same per-system default as the INF (record 0128) for an
+ * install or update with no stored value. write_values writes the seed
+ * machine-wide. An existing value, including 0 from 0.1.1.0, takes
+ * precedence over the seed. /list previews the write. */
 static void keepbot_seed(void)
 {
     int v = inst_value_find("RdcUsbResumeKeepBot");
@@ -5851,8 +5919,8 @@ static void keepbot_seed(void)
     /* A user's number other than the default is written as every answer
      * is; one equal to it would be "already in force" there, so it is
      * written here too, the value being absent everywhere. */
-    def = inst_keepbot_default(&envNow);
-    if (!inst_keepbot_seed(envNow.Nt, targets, 0, mw, vnow, nNow) ||
+    if (!inst_value_default_env(v, value_inf(v), &envNow, &def) ||
+        !inst_keepbot_seed(envNow.Nt, targets, 0, mw, vnow, nNow) ||
         (answerSet[v] && answerValue[v] != def)) {
         return;
     }
@@ -7040,6 +7108,8 @@ static void local_copy_name(INST_U32 tag, char *name, size_t cap);
 #define FN_RETIRED_LIST "RDCURET.LST"
 static void local_remove(const char *dir);
 static int flat_remove(const char *dir);
+static int have_disk_remove(const char *dir);
+static int have_disk_copy(void);
 static void movefrom_get(char *out, size_t cap);
 
 /* Every missing directory of path made, from the top down. 1 when path is a
@@ -7755,12 +7825,12 @@ static int begin_move(void)
  * directory itself if it is empty. NT's %windir%\XHCI98 keeps its copies,
  * and so stays. What is left of the tool there is recorded (MoveFrom) for
  * the next run; a move finished deletes the record. */
-static void old_dir_cleanup(void)
+static void old_dir_cleanup(int manualCopied)
 {
     char legacy[INST_PATH_CHARS];
     TRAY_PATHS o;
     int toolLeft;
-    int flatLeft = 0;
+    int flatLeft;
     int ownLeft;
 
     if (opts.List || !moving()) {
@@ -7769,8 +7839,9 @@ static void old_dir_cleanup(void)
     if (!legacy_dir(legacy, sizeof(legacy))) {
         legacy[0] = '\0';
     }
+    flatLeft = !manualCopied || !have_disk_remove(oldToolDir);
     if (!envNow.Nt) {
-        flatLeft = !flat_remove(oldToolDir);
+        flatLeft |= !flat_remove(oldToolDir);
         copies_remove(oldToolDir, inst_eq(oldToolDir, legacy));
     }
     /* The installer's own files move with it (record 26 section 6.2):
@@ -8374,6 +8445,9 @@ static int copies_remove_all(void)
      * its list. A chosen directory gives up only what its lists name and
      * the <hash> directories that hold this tool's list. */
     copies_remove(legacy, 1);
+    if (!have_disk_remove(legacy)) {
+        flatLeft = 1;
+    }
     if (!envNow.Nt && !flat_remove(legacy)) {
         flatLeft = 1;
     }
@@ -8386,6 +8460,9 @@ static int copies_remove_all(void)
         if (d[0] == '\0' || same_dir(d, legacy) ||
             (i == 1 && toolDir[0] != '\0' && same_dir(d, toolDir))) {
             continue;
+        }
+        if (!have_disk_remove(d)) {
+            flatLeft = 1;
         }
         if (!envNow.Nt) {
             if (!flat_remove(d)) {
@@ -8519,7 +8596,35 @@ static int flat_inf_in_plan(const char *base)
 }
 
 static int offer_9x_selected(const char *rel);
-static int fnReleaseRow = -1;   /* isolated NT Have Disk media copy */
+static int fnReleaseRow = -1;   /* immutable NT staging media */
+
+/* Have Disk owns an independent journal. It can run even when the
+ * controller copy is unchanged or no driver is selected for staging. */
+#define INST_FLAT_LIST  "RDCUINST.LST"
+#define INST_FLAT_OLD   "RDCUINST.OLD"
+#define INST_FLAT_WORK  "RDCUINST.NEW"
+
+static const char *flatList = INST_FLAT_LIST;
+static const char *flatOld = INST_FLAT_OLD;
+static const char *flatWork = INST_FLAT_WORK;
+static int haveDiskCopy;
+static int have_disk_offer(const char *local, const char *rel);
+static int have_disk_hash(const char *path, char hex[65]);
+
+static const char *have_disk_rel(const char *local, const char *rel)
+{
+    if (inst_starts(rel, "USBDRV\\")) return rel;
+    if (inst_eq(local, "rdcuflpn.inf")) {
+        return pkgFam == INST_FAM_NT64 ?
+               "USBDRV\\floppy\\nt-x64\\rdcuflpn.inf" :
+               "USBDRV\\floppy\\nt-x86\\rdcuflpn.inf";
+    }
+    if (inst_eq(local, "rdcumsc.inf")) return "USBDRV\\bot\\98-me\\rdcumsc.inf";
+    if (inst_eq(local, "rdcumsc.sys")) return "USBDRV\\bot\\98-me\\rdcumsc.sys";
+    if (inst_eq(local, "rdcumsio.inf")) return "USBDRV\\bot\\98-me\\rdcumsio.inf";
+    if (inst_eq(local, "rdcumsio.pdr")) return "USBDRV\\bot\\98-me\\rdcumsio.pdr";
+    return NULL;
+}
 
 static int package_files(PKG_EACH each, void *ctx)
 {
@@ -8550,23 +8655,33 @@ static int package_files(PKG_EACH each, void *ctx)
         }
         return i != 0;
     }
+    if (!haveDiskCopy && !envNow.Nt &&
+        !inst_pkg_9x_offer_unique(instPkgFiles, instPkgFileCount)) {
+        out("Two Windows 98 SE or ME offer files have the same name.\n");
+        return 0;
+    }
     for (i = 0; i < instPkgFileCount; i++) {
         rel = instPkgFiles[i].Local;
         pr = instPkgFiles[i].Fam[pkgFam];
         if (pr == NULL) {
             continue;
         }
-        if (inst_starts(pr, "USBDRV\\")) {
-            if (envNow.Nt) {
-                if (!inst_eq(rel, "rdcuas.inf") && !inst_eq(rel, "rdcuas.sys") &&
-                    !inst_eq(rel, "rdcuas.cat")) {
+        if (haveDiskCopy && !have_disk_offer(rel, pr)) {
+            continue;
+        }
+        if (!haveDiskCopy) {
+            if (inst_starts(pr, "USBDRV\\")) {
+                if (envNow.Nt) {
+                    if (!inst_eq(rel, "rdcuas.inf") && !inst_eq(rel, "rdcuas.sys") &&
+                        !inst_eq(rel, "rdcuas.cat")) {
+                        continue;
+                    }
+                } else if (inst_pkg_9x_offer_leaf(pr) == NULL || !offer_9x_selected(pr)) {
                     continue;
                 }
-            } else if (!inst_pkg_offer_file(pr) || !offer_9x_selected(pr)) {
+            } else if (inst_eq(rel, "rdcumsio.inf") || inst_eq(rel, "rdcumsio.pdr")) {
                 continue;
             }
-        } else if (inst_eq(rel, "rdcumsio.inf") || inst_eq(rel, "rdcumsio.pdr")) {
-            continue;
         }
         join(path, sizeof(path), inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
         if (GetFileAttributesA(path) == 0xFFFFFFFFUL) {
@@ -8589,6 +8704,13 @@ static int package_files(PKG_EACH each, void *ctx)
             out("%s could not be read (error %lu).\n", path,
                 (unsigned long)e);
             return 0;
+        }
+        if (haveDiskCopy) {
+            const char *manual = have_disk_rel(rel, pr);
+            if (manual == NULL || !each(manual, ctx)) {
+                return 0;
+            }
+            continue;
         }
         base = strrchr(rel, '\\');
         base = base != NULL ? base + 1 : rel;
@@ -8643,7 +8765,8 @@ static int package_files(PKG_EACH each, void *ctx)
         if (!envNow.Nt && !flat_inf_in_plan(base)) {
             continue;
         }
-        if (!each(inst_pkg_local_rel(pkgFam, rel), ctx)) {
+        if (!each(!envNow.Nt && inst_pkg_9x_offer_leaf(pr) != NULL ? pr : rel,
+                  ctx)) {
             return 0;
         }
     }
@@ -8676,9 +8799,11 @@ static int tag_file(const char *rel, const char *path, INST_U32 *tag)
 static int tag_one(const char *rel, void *ctx)
 {
     char path[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
 
     pkg_src(rel, path, sizeof(path));
-    return tag_file(rel, path, (INST_U32 *)ctx);
+    return tag_file(haveDiskCopy ? rel : inst_pkg_stage_rel(rel, staged, sizeof(staged)), path,
+                    (INST_U32 *)ctx);
 }
 
 /* The content tag: FNV-1a of each file's upper-cased relative name and
@@ -8851,10 +8976,14 @@ static int flat_inf_copy(const char *from, const char *rel, const char *to)
 static int copy_one(const char *rel, void *ctx)
 {
     COPY_CTX *c = (COPY_CTX *)ctx;
+    char staged[INST_PATH_CHARS];
     char from[INST_PATH_CHARS];
     char to[INST_PATH_CHARS];
+    char hash[65];
+    int saved;
 
     pkg_src(rel, from, sizeof(from));
+    if (!haveDiskCopy) rel = inst_pkg_stage_rel(rel, staged, sizeof(staged));
     join(to, sizeof(to), c->Dir, rel);
     if (inst_starts(rel, "nt\\")) {
         char sub[INST_PATH_CHARS];
@@ -8862,19 +8991,25 @@ static int copy_one(const char *rel, void *ctx)
         CreateDirectoryA(sub, NULL);
     }
     /* Listed before it is copied, so a cleanup finds every file. */
-    if (fprintf(c->List, "%s\n", rel) < 0 || fflush(c->List) != 0) {
+    if (haveDiskCopy) {
+        if (have_disk_hash(from, hash) != 1) return 0;
+        saved = fprintf(c->List, "%s|%s\n", rel, hash);
+    } else {
+        saved = fprintf(c->List, "%s\n", rel);
+    }
+    if (saved < 0 || fflush(c->List) != 0) {
         out("The copy's file list could not be saved.\n");
         return 0;
     }
     if (inst_pkg_offer_file(rel) && !offer_parent(to)) {
         return 0;
     }
-    if (!envNow.Nt && flat_media_inf(rel)) {
+    if (!haveDiskCopy && !envNow.Nt && flat_media_inf(rel)) {
         if (!flat_inf_copy(from, rel, to)) {
             out("%s could not be prepared.\n", rel);
             return 0;
         }
-    } else if (!CopyFileA(from, to, FALSE)) {
+    } else if (!CopyFileA(from, to, haveDiskCopy)) {
         out("%s could not be copied (error %lu).\n", rel,
             (unsigned long)GetLastError());
         return 0;
@@ -8896,7 +9031,7 @@ static int local_committed(const char *dir)
     int r;
     DWORD e;
 
-    join(lst, sizeof(lst), dir, "RDCUINST.LST");
+    join(lst, sizeof(lst), dir, flatList);
     if (GetFileAttributesA(lst) == 0xFFFFFFFFUL) {
         e = GetLastError();
         return (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? 0 : -1;
@@ -9028,12 +9163,33 @@ static int make_local_copy(void)
  * list names refuses the copy: nothing the user put there is overwritten
  * or deleted. */
 
-#define INST_FLAT_LIST  "RDCUINST.LST"
-#define INST_FLAT_OLD   "RDCUINST.OLD"
-#define INST_FLAT_WORK  "RDCUINST.NEW"
+/* A manual journal entry owns exactly the bytes it records. */
+static char *have_disk_entry(char *line)
+{
+    char *hash = strchr(line, '|');
 
-/* 1 when name is a line of dir\lst (without case), 0 not or no list. */
-static int flat_listed(const char *dir, const char *lst, const char *name)
+    if (hash == NULL) return NULL;
+    *hash++ = '\0';
+    if (strlen(hash) != 64 || strspn(hash, "0123456789abcdefABCDEF") != 64) {
+        return NULL;
+    }
+    return hash;
+}
+
+static int have_disk_hash(const char *path, char hex[65])
+{
+    DWORD attr = GetFileAttributesA(path);
+
+    if (attr != 0xFFFFFFFFUL &&
+        (attr & (FILE_ATTRIBUTE_DIRECTORY | 0x400UL))) {
+        return -1;
+    }
+    return other_hash(path, hex);
+}
+
+/* 1 listed, 0 absent from the journal, -1 unreadable journal. */
+static int flat_find(const char *dir, const char *lst, const char *name,
+                     const char *hash)
 {
     char path[INST_PATH_CHARS];
     char *text;
@@ -9044,7 +9200,7 @@ static int flat_listed(const char *dir, const char *lst, const char *name)
     join(path, sizeof(path), dir, lst);
     text = read_file(path, NULL);
     if (text == NULL) {
-        return 0;
+        return -1;
     }
     for (p = text; *p != '\0' && !found; p = nl) {
         nl = strchr(p, '\n');
@@ -9056,10 +9212,27 @@ static int flat_listed(const char *dir, const char *lst, const char *name)
         if (strlen(p) > 0 && p[strlen(p) - 1] == '\r') {
             p[strlen(p) - 1] = '\0';
         }
-        found = inst_eq(p, name);
+        if (inst_starts(lst, "RDCUHD.")) {
+            const char *recorded = have_disk_entry(p);
+            found = recorded != NULL && inst_eq(p, name) &&
+                    (hash == NULL || inst_eq(hash, recorded));
+        } else {
+            found = inst_eq(p, name);
+        }
     }
     free(text);
     return found;
+}
+
+static int flat_listed3(const char *dir, const char *lst, const char *name)
+{
+    return flat_find(dir, lst, name, NULL);
+}
+
+/* 1 when name is a line of dir\lst (without case), 0 not or no list. */
+static int flat_listed(const char *dir, const char *lst, const char *name)
+{
+    return flat_listed3(dir, lst, name) == 1;
 }
 
 /* One file of a list deleted, an .inf with its .PNF. 1 gone; 0 it stayed
@@ -9089,9 +9262,41 @@ static int flat_delete(char *file)
     return gone;
 }
 
+static int cls_path(const char *path);
+static int cls_folder(const char *base, const char *rel, char *at, size_t cap);
+
+/* The NT install tree can contain reparse points. Follow only plain
+ * directories when reading or removing the manual media. */
+static int have_disk_parent(const char *dir, const char *rel)
+{
+    char parent[INST_PATH_CHARS], at[INST_PATH_CHARS];
+    char *leaf;
+    int state;
+
+    if (!haveDiskCopy) return 1;
+    if (strlen(dir) + 1 + strlen(rel) >= sizeof(parent)) return 0;
+    if (!envNow.Nt) return 1;
+    state = cls_path(dir);
+    if (state != INST_CLS_D_FOLDER) return state == INST_CLS_D_ABSENT;
+    inst_copy(parent, rel, sizeof(parent));
+    leaf = strrchr(parent, '\\');
+    if (leaf == NULL) return 0;
+    *leaf = '\0';
+    state = cls_folder(dir, parent, at, sizeof(at));
+    if (state == INST_CLS_D_FOLDER || state == INST_CLS_D_ABSENT) return 1;
+    out("%s could not be used for Have Disk.\n", at);
+    return 0;
+}
+
 static int flat_journal_file(const char *name)
 {
-    if (inst_pkg_offer_file(name)) {
+    if (haveDiskCopy) {
+        return inst_pkg_offer_file(name) &&
+               !inst_starts(name, INST_9X_OFFER_DIR "\\");
+    }
+    if (inst_pkg_offer_file(name) &&
+        (inst_starts(name, INST_9X_OFFER_DIR "\\") ||
+         inst_pkg_9x_offer_leaf(name) != NULL)) {
         return 1;
     }
     return name[0] != '\0' && name[0] != '#' && strcmp(name, "END") != 0 &&
@@ -9120,11 +9325,46 @@ static void offer_prune(const char *rootDir, const char *rel)
     }
 }
 
+/* Only the staging journal is evidence of an earlier selection. */
+static int flat_offer_listed(const char *dir, const char *rel)
+{
+    char staged[INST_PATH_CHARS];
+
+    return rel != NULL &&
+           flat_listed(dir, INST_FLAT_LIST,
+                       inst_pkg_stage_rel(rel, staged, sizeof(staged)));
+}
+
 /* The files dir\lst names (each .inf with its .PNF) deleted, then lst -
  * only when every one of them is gone, so a file that would not go stays
  * named for the next run. Only plain names: a list never reaches outside
  * dir. 1 when nothing listed is left (or there was no list), 0 when a
  * file stayed (said). */
+static int flat_missing(const char *path)
+{
+    DWORD error;
+
+    if (GetFileAttributesA(path) != 0xFFFFFFFFUL) return 0;
+    if (!haveDiskCopy) return 1;
+    error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+
+/* A changed file or an incidental PNF belongs to whoever put it there. */
+static int have_disk_delete(const char *file, const char *recorded)
+{
+    char actual[65];
+    int state;
+
+    if (flat_missing(file)) return 1;
+    state = have_disk_hash(file, actual);
+    if (state != 1) return 0;
+    if (!inst_eq(actual, recorded)) return 1;
+    SetFileAttributesA(file, FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFileA(file)) flagChanged = 1;
+    return flat_missing(file);
+}
+
 static int flat_remove_list(const char *dir, const char *lst)
 {
     char path[INST_PATH_CHARS];
@@ -9134,12 +9374,17 @@ static int flat_remove_list(const char *dir, const char *lst)
     char *nl;
     int left = 0;
 
+    if (haveDiskCopy && envNow.Nt) {
+        int state = cls_path(dir);
+        if (state != INST_CLS_D_FOLDER) return state == INST_CLS_D_ABSENT;
+    }
     join(path, sizeof(path), dir, lst);
     text = read_file(path, NULL);
     if (text == NULL) {
-        return GetFileAttributesA(path) == 0xFFFFFFFFUL;
+        return flat_missing(path);
     }
     for (p = text; *p != '\0'; p = nl) {
+        const char *hash = NULL;
         nl = strchr(p, '\n');
         if (nl == NULL) {
             nl = p + strlen(p);
@@ -9149,11 +9394,11 @@ static int flat_remove_list(const char *dir, const char *lst)
         if (strlen(p) > 0 && p[strlen(p) - 1] == '\r') {
             p[strlen(p) - 1] = '\0';
         }
-        if (!flat_journal_file(p)) {
-            continue;
-        }
+        if (haveDiskCopy) hash = have_disk_entry(p);
+        if ((haveDiskCopy && hash == NULL) || !flat_journal_file(p)) continue;
         join(file, sizeof(file), dir, p);
-        if (!flat_delete(file)) {
+        if (!have_disk_parent(dir, p) ||
+            !(haveDiskCopy ? have_disk_delete(file, hash) : flat_delete(file))) {
             left = 1;
         } else {
             offer_prune(dir, p);
@@ -9168,7 +9413,7 @@ static int flat_remove_list(const char *dir, const char *lst)
     if (DeleteFileA(path)) {
         flagChanged = 1;
     }
-    return 1;
+    return !haveDiskCopy || flat_missing(path);
 }
 
 /* A staging directory left by a run cut short: when the swap had begun (no
@@ -9184,15 +9429,20 @@ static int flat_drop_work(const char *dir)
     char file[INST_PATH_CHARS];
     int left = 0;
 
-    join(work, sizeof(work), dir, INST_FLAT_WORK);
+    join(work, sizeof(work), dir, flatWork);
     if (GetFileAttributesA(work) == 0xFFFFFFFFUL) {
-        return 1;
+        return flat_missing(work);
     }
-    join(lst, sizeof(lst), dir, INST_FLAT_LIST);
-    if (GetFileAttributesA(lst) == 0xFFFFFFFFUL) {
-        join(lst, sizeof(lst), work, INST_FLAT_LIST);
+    if (haveDiskCopy && envNow.Nt && cls_path(work) != INST_CLS_D_FOLDER) {
+        return 0;
+    }
+    join(lst, sizeof(lst), dir, flatList);
+    if (GetFileAttributesA(lst) == 0xFFFFFFFFUL &&
+        (!haveDiskCopy || (flat_missing(lst) && local_committed(work) == 1))) {
+        join(lst, sizeof(lst), work, flatList);
         text = read_file(lst, NULL);
         for (p = text; p != NULL && *p != '\0'; p = nl) {
+            const char *hash = NULL;
             nl = strchr(p, '\n');
             if (nl == NULL) {
                 nl = p + strlen(p);
@@ -9202,10 +9452,27 @@ static int flat_drop_work(const char *dir)
             if (strlen(p) > 0 && p[strlen(p) - 1] == '\r') {
                 p[strlen(p) - 1] = '\0';
             }
-            if (!flat_journal_file(p)) {
+            if (haveDiskCopy) hash = have_disk_entry(p);
+            if ((haveDiskCopy && hash == NULL) || !flat_journal_file(p)) continue;
+            if (haveDiskCopy) {
+                if (!have_disk_parent(work, p)) {
+                    left = 1;
+                    continue;
+                }
+                join(file, sizeof(file), work, p);
+                /* A file still in work was never published. */
+                if (!flat_missing(file)) continue;
+            }
+            if (!have_disk_parent(dir, p)) {
+                left = 1;
                 continue;
             }
             join(file, sizeof(file), dir, p);
+            if (haveDiskCopy) {
+                if (!have_disk_delete(file, hash)) left = 1;
+                else offer_prune(dir, p);
+                continue;
+            }
             SetFileAttributesA(file, FILE_ATTRIBUTE_NORMAL);
             if (DeleteFileA(file)) {
                 flagChanged = 1;
@@ -9225,7 +9492,7 @@ static int flat_drop_work(const char *dir)
         flagSteps = 1;
         return 0;
     }
-    if (!flat_remove_list(work, INST_FLAT_LIST)) {
+    if (!flat_remove_list(work, flatList)) {
         return 0;
     }
     if (RemoveDirectoryA(work)) {
@@ -9244,8 +9511,8 @@ static int flat_remove(const char *dir)
     int w;
 
     w = flat_drop_work(dir);
-    a = flat_remove_list(dir, INST_FLAT_OLD);
-    b = flat_remove_list(dir, INST_FLAT_LIST);
+    a = flat_remove_list(dir, flatOld);
+    b = flat_remove_list(dir, flatList);
     return a && b && w;
 }
 
@@ -9257,7 +9524,7 @@ static int flat_tag(const char *dir, INST_U32 *tag)
     char *p;
     int ok = 0;
 
-    join(path, sizeof(path), dir, INST_FLAT_LIST);
+    join(path, sizeof(path), dir, flatList);
     text = read_file(path, NULL);
     if (text == NULL) {
         return 0;
@@ -9271,29 +9538,65 @@ static int flat_tag(const char *dir, INST_U32 *tag)
     return ok;
 }
 
-static int flat_check_one(const char *rel, void *ctx)
+/* Check the same bytes that copy_one writes for the flat package. */
+static int flat_file_matches(const char *rel, const char *to, int logRefusal)
 {
     char from[INST_PATH_CHARS];
-    char to[INST_PATH_CHARS];
     char *expected;
     char *actual;
     size_t size;
     DWORD length;
     int projected, same;
+    char staged[INST_PATH_CHARS];
 
-    (void)ctx;
     pkg_src(rel, from, sizeof(from));
-    join(to, sizeof(to), toolDir, rel);
+    rel = inst_pkg_stage_rel(rel, staged, sizeof(staged));
     if (!flat_media_inf(rel)) return same_file(from, to);
     projected = flat_inf_bytes(from, rel, &expected, &size);
-    if (projected == 0) return same_file(from, to);
-    if (projected < 0) return 0;
-    actual = read_file(to, &length);
-    same = actual != NULL && length == size &&
-           memcmp(expected, actual, size) == 0;
-    free(actual);
-    free(expected);
-    return same;
+    if (projected < 0) {
+        same = -1;
+    } else if (projected == 0) {
+        same = same_file3(from, to);
+    } else {
+        actual = read_file(to, &length);
+        same = actual == NULL ? -1 :
+               (length == size && memcmp(expected, actual, size) == 0);
+        free(actual);
+        free(expected);
+    }
+    if (logRefusal && same != 1) {
+        if (same < 0) {
+            logonly("%s: could not read or prepare INF bytes for verification.\n", to);
+        } else if (!projected) {
+            logonly("%s: staged INF differs from the package bytes.\n", to);
+        } else {
+            int raw = same_file3(from, to);
+
+            logonly("%s: staged INF differs from the projected bytes%s.\n", to,
+                    raw == 1 ? " (matches the unprojected package)" :
+                    raw == 0 ? " and the unprojected package" :
+                               " (could not compare with the unprojected package)");
+        }
+    }
+    return same == 1;
+}
+
+static int flat_check_one(const char *rel, void *ctx)
+{
+    char to[INST_PATH_CHARS];
+
+    (void)ctx;
+    if (haveDiskCopy) {
+        char from[INST_PATH_CHARS];
+        char actual[65];
+
+        pkg_src(rel, from, sizeof(from));
+        join(to, sizeof(to), toolDir, rel);
+        return have_disk_parent(toolDir, rel) && have_disk_hash(to, actual) == 1 &&
+               flat_find(toolDir, flatList, rel, actual) == 1 && same_file(from, to);
+    }
+    flat_join(to, sizeof(to), toolDir, rel);
+    return flat_file_matches(rel, to, 0);
 }
 
 /* A package file's name in the install directory: free, or one of the
@@ -9302,14 +9605,22 @@ static int flat_free_one(const char *rel, void *ctx)
 {
     char path[INST_PATH_CHARS];
     char work[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
 
     (void)ctx;
+    if (!haveDiskCopy) rel = inst_pkg_stage_rel(rel, staged, sizeof(staged));
+    if (!have_disk_parent(toolDir, rel)) return 0;
     join(path, sizeof(path), toolDir, rel);
-    join(work, sizeof(work), toolDir, INST_FLAT_WORK);
-    if (GetFileAttributesA(path) == 0xFFFFFFFFUL ||
-        flat_listed(toolDir, INST_FLAT_LIST, rel) ||
-        flat_listed(toolDir, INST_FLAT_OLD, rel) ||
-        flat_listed(work, INST_FLAT_LIST, rel)) {
+    join(work, sizeof(work), toolDir, flatWork);
+    if (flat_missing(path)) return 1;
+    if (haveDiskCopy) {
+        char actual[65];
+        if (have_disk_hash(path, actual) == 1 &&
+            (flat_find(toolDir, flatList, rel, actual) == 1 ||
+             flat_find(toolDir, flatOld, rel, actual) == 1)) return 1;
+    } else if (flat_listed(toolDir, flatList, rel) ||
+               flat_listed(toolDir, flatOld, rel) ||
+               flat_listed(work, flatList, rel)) {
         return 1;
     }
     out("%s is in the install folder, and Setup did not put it "
@@ -9329,12 +9640,13 @@ static int flat_move_in(const char *work)
     char *nl;
     int ok = 1;
 
-    join(lst, sizeof(lst), work, INST_FLAT_LIST);
+    join(lst, sizeof(lst), work, flatList);
     text = read_file(lst, NULL);
     if (text == NULL) {
         return 0;
     }
     for (p = text; *p != '\0' && ok; p = nl) {
+        const char *hash = NULL;
         nl = strchr(p, '\n');
         if (nl == NULL) {
             nl = p + strlen(p);
@@ -9344,13 +9656,21 @@ static int flat_move_in(const char *work)
         if (strlen(p) > 0 && p[strlen(p) - 1] == '\r') {
             p[strlen(p) - 1] = '\0';
         }
-        if (!flat_journal_file(p)) {
-            continue;
-        }
+        if (haveDiskCopy) hash = have_disk_entry(p);
+        if ((haveDiskCopy && hash == NULL) || !flat_journal_file(p)) continue;
         join(from, sizeof(from), work, p);
         join(to, sizeof(to), toolDir, p);
-        SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
-        DeleteFileA(to);
+        if (haveDiskCopy) {
+            char actual[65];
+            if (!have_disk_parent(work, p) || !have_disk_parent(toolDir, p) ||
+                have_disk_hash(from, actual) != 1 || !inst_eq(hash, actual)) {
+                ok = 0;
+                break;
+            }
+        } else {
+            SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+            DeleteFileA(to);
+        }
         if ((inst_pkg_offer_file(p) && !offer_parent(to)) || !MoveFileA(from, to)) {
             out("%s could not be put in place (error %lu).\n", to,
                 (unsigned long)GetLastError());
@@ -9384,17 +9704,19 @@ static int make_flat_copy(void)
             (unsigned long)GetLastError());
         return 0;
     }
-    inst_copy(srcDir, toolDir, sizeof(srcDir));
+    if (!haveDiskCopy) inst_copy(srcDir, toolDir, sizeof(srcDir));
     committed = local_committed(toolDir);
     if (committed < 0) {
         out("%s\\%s cannot be read.\n", toolDir,
-            INST_FLAT_LIST);
+            flatList);
         return 0;
     }
-    join(work, sizeof(work), toolDir, INST_FLAT_WORK);
+    join(work, sizeof(work), toolDir, flatWork);
+    join(old, sizeof(old), toolDir, flatOld);
+    if (haveDiskCopy && !flat_drop_work(toolDir)) return 0;
     if (committed > 0 && flat_tag(toolDir, &have) && have == tag &&
         GetFileAttributesA(work) == 0xFFFFFFFFUL &&
-        package_files(flat_check_one, NULL)) {
+        (!haveDiskCopy || flat_missing(old)) && package_files(flat_check_one, NULL)) {
         out("The package copy in %s is up to date.\n", toolDir);
         return 1;
     }
@@ -9409,7 +9731,7 @@ static int make_flat_copy(void)
             (unsigned long)GetLastError());
         return 0;
     }
-    join(lst, sizeof(lst), work, INST_FLAT_LIST);
+    join(lst, sizeof(lst), work, flatList);
     c.List = fopen(lst, "w");
     c.Dir = work;
     c.Count = 0;
@@ -9431,32 +9753,41 @@ static int make_flat_copy(void)
         flat_drop_work(toolDir);
         return 0;
     }
-    /* DevicePath stops naming the directory while its files change. */
-    if (!devicepath_update(NULL)) {
+    /* Withdraw the staging folder while its files change. */
+    if (!haveDiskCopy && !devicepath_update(NULL)) {
         flat_drop_work(toolDir);
         return 0;
     }
-    join(lst, sizeof(lst), toolDir, INST_FLAT_LIST);
-    join(old, sizeof(old), toolDir, INST_FLAT_OLD);
+    join(lst, sizeof(lst), toolDir, flatList);
+    join(old, sizeof(old), toolDir, flatOld);
     if (GetFileAttributesA(lst) != 0xFFFFFFFFUL) {
-        if (!flat_remove_list(toolDir, INST_FLAT_OLD) || !MoveFileA(lst, old)) {
+        if (!flat_remove_list(toolDir, flatOld) || !MoveFileA(lst, old)) {
             out("%s could not be renamed (error %lu).\n", lst,
                 (unsigned long)GetLastError());
             return 0;
         }
     }
-    if (!flat_remove_list(toolDir, INST_FLAT_OLD)) {
-        out("Not all of the earlier copy's files could be deleted, so "
-            "the new ones were\nnot put in place; the folder is off "
-            "DevicePath until then. Run INSTALL.BAT\nagain.\n");
+    if (!flat_remove_list(toolDir, flatOld)) {
+        if (haveDiskCopy) {
+            out("Some earlier Have Disk files could not be removed. Run INSTALL.BAT again.\n");
+        } else {
+            out("Not all of the earlier copy's files could be deleted, so "
+                "the new ones were\nnot put in place; the folder is off "
+                "DevicePath until then. Run INSTALL.BAT\nagain.\n");
+        }
         return 0;
     }
     if (!flat_move_in(work)) {
-        out("The package copy in %s is incomplete and not on DevicePath."
-            "\nRun INSTALL.BAT again to finish it.\n", toolDir);
+        if (haveDiskCopy) {
+            out("The Have Disk copy in %s is incomplete. Run INSTALL.BAT again.\n",
+                toolDir);
+        } else {
+            out("The package copy in %s is incomplete and not on DevicePath."
+                "\nRun INSTALL.BAT again to finish it.\n", toolDir);
+        }
         return 0;
     }
-    join(old, sizeof(old), work, INST_FLAT_LIST);
+    join(old, sizeof(old), work, flatList);
     if (!MoveFileA(old, lst)) {
         out("%s could not be put in place (error %lu).\n", lst,
             (unsigned long)GetLastError());
@@ -9464,10 +9795,41 @@ static int make_flat_copy(void)
     }
     RemoveDirectoryA(work);
     flagChanged = 1;
-    copiedNow = 1;
-    out("Copied %d files to %s; Windows' hardware wizard installs "
-        "them from there.\n", c.Count, toolDir);
+    if (haveDiskCopy) {
+        out("Copied %d function-driver files for Have Disk to %s\\USBDRV.\n",
+            c.Count, toolDir);
+    } else {
+        copiedNow = 1;
+        out("Copied %d files to %s; Windows' hardware wizard installs "
+            "them from there.\n", c.Count, toolDir);
+    }
     return 1;
+}
+
+static void flat_select(int manual)
+{
+    haveDiskCopy = manual;
+    flatList = manual ? "RDCUHD.LST" : INST_FLAT_LIST;
+    flatOld = manual ? "RDCUHD.OLD" : INST_FLAT_OLD;
+    flatWork = manual ? "RDCUHD.NEW" : INST_FLAT_WORK;
+}
+
+static int have_disk_remove(const char *dir)
+{
+    int ok;
+    flat_select(1);
+    ok = flat_remove(dir);
+    flat_select(0);
+    return ok;
+}
+
+static int have_disk_copy(void)
+{
+    int ok;
+    flat_select(1);
+    ok = make_flat_copy();
+    flat_select(0);
+    return ok;
 }
 
 /* The /restage work file (record 23 section 5.7), %windir%\XHCI98\
@@ -9602,9 +9964,8 @@ static int restage_read(void)
     }
     for (k = 0; k < INST_INF_COUNT; k++) {
         if (restagePending[k]) {
-            out("Unfinished /restage of %s: %s was removed from the driver "
-                "store, and its\ndevices are now reinstalled from that "
-                "package.\n",
+            out("Unfinished driver-store replacement of %s: %s was removed.\n"
+                "Setup will reinstall its devices from the recorded package.\n",
                 restagePkg, restageOem[k]);
         }
     }
@@ -9785,6 +10146,7 @@ static void restage_settle(void)
 /* /restage's precondition (record 23 section 5.7): every devnode that names
  * the stored INF is present, so each can be moved to the new package now.
  * 0 refuses the replacement of that INF. */
+static void restage_manual_advice(void);
 static int restage_movable(int k)
 {
     int i;
@@ -9807,6 +10169,7 @@ static int restage_movable(int k)
                 !auto_restage_bound(k, &devs[i])) {
                 out("Setup keeps %s in the driver store: it cannot verify "
                     "the binding of %s.\n", trapOem[k], devs[i].Id);
+                restage_manual_advice();
                 return 0;
             }
         }
@@ -9881,10 +10244,15 @@ static int auto_restage_bound(int inf, const DEVREC *d)
     return owned;
 }
 
-/* 0.1.1.0 keeps Vista and later driver-store upgrades explicit. */
-static int manual_store_upgrade(void)
+static int pending_image_nt(const char *src, const char *dst, int sideOnly);
+
+static int restage_image_pending(const char *dst)
 {
-    return envNow.Nt && envNow.Major >= 6;
+    char src[INST_PATH_CHARS];
+    const char *name = strrchr(dst, '\\');
+
+    return name != NULL && pkg_path(name + 1, src, sizeof(src)) &&
+           pending_image_nt(src, dst, 0);
 }
 
 static int auto_restage_needed(int inf)
@@ -9893,8 +10261,7 @@ static int auto_restage_needed(int inf)
     INST_U32 v[4];
     int g, i, r;
 
-    if (manual_store_upgrade() || !envNow.Nt || envNow.Major < 6 ||
-        inf == INST_INF_S98 ||
+    if (!envNow.Nt || envNow.Major < 6 || inf == INST_INF_S98 ||
         infText[inf] == NULL || trapUnknown[inf] || !lastScanOk || devTruncated) {
         return 0;
     }
@@ -9917,7 +10284,7 @@ static int auto_restage_needed(int inf)
             return 0;
         }
         if (pkg_same(path) == 0) {
-            return 1;
+            return !restage_image_pending(path);
         }
     }
     /* Only the x86 controller and NHI INFs install the shared helper. */
@@ -9926,14 +10293,14 @@ static int auto_restage_needed(int inf)
         hlpr_service_state() != 2 && GetWindowsDirectoryA(win, sizeof(win)) != 0) {
         join(path, sizeof(path), win, "System32\\Drivers\\rdcuhlpr.sys");
         return file_version(path, v) > 0 && inst_ver_cmp(v, pkgVersion) <= 0 &&
-               pkg_same(path) == 0;
+               pkg_same(path) == 0 && !restage_image_pending(path);
     }
     return 0;
 }
 
 static int restage_requested(int inf)
 {
-    return opts.Restage || (!manual_store_upgrade() && autoRestage[inf]);
+    return opts.Restage || autoRestage[inf];
 }
 
 /* A no-trap reinstall must have a target in the plan. Keep its coverage
@@ -9962,8 +10329,14 @@ static int auto_restage_store_route(int inf)
     if (restagePending[inf]) {
         return 1;
     }
-    return !manual_store_upgrade() && autoRestage[inf] && (trapOem[inf][0] != '\0' ?
-           restage_trap_ready(inf) : auto_restage_target(inf));
+    if (!autoRestage[inf]) {
+        return 0;
+    }
+    /* After settle, the verified replacement may reuse the removed OEM
+     * name. A completed install is evidence even though Runs is now clear. */
+    return trapOem[inf][0] == '\0' ? auto_restage_target(inf) :
+           restage_trap_ready(inf) ||
+           (restageNew[inf][0] != '\0' && auto_restage_target(inf));
 }
 
 /* The automatic removal can only proceed if each reference can reinstall.
@@ -9989,6 +10362,16 @@ static int restage_trap_ready(int inf)
     return auto_restage_target(inf);
 }
 
+static void restage_manual_advice(void)
+{
+    if (instWindow && !instUnattended) {
+        out("To try the replacement explicitly, select the driver-store option\n"
+            "on the Components page.\n");
+    } else {
+        out("To try the replacement explicitly, run INSTALL.BAT /restage.\n");
+    }
+}
+
 static void restage_trap_plan(void)
 {
     int k;
@@ -10004,6 +10387,9 @@ static void restage_trap_plan(void)
         } else if (restageOk[k]) {
             out("Setup keeps %s in the driver store: its devices cannot all "
                 "be reinstalled.\n", trapOem[k]);
+            if (!opts.Restage) {
+                restage_manual_advice();
+            }
         }
     }
 }
@@ -10054,8 +10440,9 @@ static int ehci_image_compare(const DEVREC *d, const char *inf,
 }
 
 /* Reuse a verified .Xnn from replace_image_nt only when the last operation
- * touching dst replaces it, and no other operation touches that source. */
-static int queued_image_nt(const char *src, const char *dst)
+ * touching dst replaces it, and no other operation touches that source.
+ * On Vista and later the store route can also reuse a verified PnP copy. */
+static int pending_image_nt(const char *src, const char *dst, int sideOnly)
 {
     char *buf, *p, *end;
     const char *queued = NULL;
@@ -10087,12 +10474,15 @@ static int queued_image_nt(const char *src, const char *dst)
             queued = replace && inst_eq(to, dst) ? from : NULL;
         }
     }
-    if (queued == NULL || len < 4 || strlen(queued) != len ||
-        !same_file(src, queued)) {
+    if (queued == NULL) {
         goto done;
     }
-    {
+    if (sideOnly) {
         char expected[INST_PATH_CHARS];
+
+        if (len < 4 || strlen(queued) != len) {
+            goto done;
+        }
 
         inst_copy(expected, dst, sizeof(expected));
         if (queued[len - 2] < '0' || queued[len - 2] > '9' ||
@@ -10104,6 +10494,9 @@ static int queued_image_nt(const char *src, const char *dst)
             goto done;
         }
     }
+    if (!same_file(src, queued)) {
+        goto done;
+    }
     for (p = buf; p < end && *p != '\0'; ) {
         names += inst_eq(pending_path(p), queued);
         p += strlen(p) + 1;
@@ -10114,6 +10507,11 @@ static int queued_image_nt(const char *src, const char *dst)
 done:
     free(buf);
     return ok;
+}
+
+static int queued_image_nt(const char *src, const char *dst)
+{
+    return pending_image_nt(src, dst, 1);
 }
 
 static int auto_restage_ehci(const char *id, const char *inf)
@@ -10159,7 +10557,7 @@ static int auto_restage_ehci(const char *id, const char *inf)
     }
     sys_9x_side(dst, ".IN$", side, sizeof(side));
     entry = sys_9x_entry(dst, side);
-    if (same == 1 && entry == INST_VE_ABSENT) {
+    if (same == 1 && entry != INST_VE_EXACT) {
         sys_9x_unlock(lock);
         return 0;
     }
@@ -10198,7 +10596,7 @@ static int restage_uas_catalog(const char *store)
 {
     char source[INST_PATH_CHARS], target[INST_PATH_CHARS];
 
-    if (INST_MY_ARCH != INST_ARCH_AMD64) {
+    if (envNow.Arch != INST_ARCH_AMD64) {
         return 1;
     }
     if (!pkg_path("rdcuas.cat", source, sizeof(source))) {
@@ -10348,9 +10746,23 @@ static void trap_scan(void)
         out("The driver store has a DIFFERENT build of %s with the same "
             "INF (%s,\nthe same DriverVer): Windows would install the "
             "stored files, not this\npackage's.\n", instInfFile[k], trapOem[k]);
-        if (!opts.Restage && !auto_restage_needed(k)) {
-            out("Its devices are skipped; run INSTALL.BAT /restage to "
-                "replace the stored copy.\n\n");
+        if (!opts.Restage && !auto_restage_needed(k) && !restagePending[k]) {
+            out("Its devices are skipped.\n");
+            restage_manual_advice();
+        }
+    }
+}
+
+static void restage_scan_plan(void)
+{
+    int k;
+
+    trap_scan();
+    memset(restageOk, 0, sizeof(restageOk));
+    for (k = 0; k < INST_INF_COUNT; k++) {
+        autoRestage[k] = auto_restage_needed(k);
+        if (trapOem[k][0] != '\0' && restage_requested(k)) {
+            restageOk[k] = restage_movable(k);
         }
     }
 }
@@ -10436,9 +10848,45 @@ static int identical_oem(int k, char *name, size_t cap)
     return found;
 }
 
+/* SetupCopyOEMInf, tried up to three times: a failure is followed by a wait
+ * for Windows' own installs to finish (the same question as the settle's) and
+ * a second try. A copy made right after another one, while Windows still
+ * works on the driver store, has failed once with a stray error (0xFF on a
+ * Windows 7 x64 upgrade) and passed on the next run. Each failed try is
+ * logged with its raw error; the last error stays for the caller. 1 copied,
+ * 0 every try failed. */
+static int copy_oem_retry(const char *path, const char *media, char *dest,
+                          DWORD cap, char **component)
+{
+    DWORD err = 0;
+    int t;
+
+    for (t = 0; t < 3; t++) {
+        if (t > 0) {
+            if (api.WaitInstall != NULL) {
+                api.WaitInstall(10000UL);
+            }
+            Sleep(1000);
+            dest[0] = '\0';
+            *component = NULL;
+        }
+        if (api.CopyOem(path, media, SPOST_PATH, 0, dest, cap, NULL,
+                        component)) {
+            return 1;
+        }
+        err = GetLastError();
+        logonly("  SetupCopyOEMInf try %d of 3 failed (error 0x%08lX).\n",
+                t + 1, (unsigned long)err);
+    }
+    SetLastError(err);
+    return 0;
+}
+
 static int stage_nt(unsigned mask)
 {
+    const char *prefix = opts.Restage ? "/restage" : "Setup";
     char before[INST_PATH_CHARS];
+    char confirmedOem[INST_INF_COUNT][sizeof(trapOem[0])];
     int had;
     int k;
     char media[INST_PATH_CHARS];
@@ -10450,6 +10898,7 @@ static int stage_nt(unsigned mask)
         out("SetupCopyOEMInfA is missing: no driver can be staged.\n");
         return 0;
     }
+    memcpy(confirmedOem, trapOem, sizeof(confirmedOem));
     for (k = 0; k < INST_INF_COUNT; k++) {
         if (!(mask & (1U << k)) || infText[k] == NULL) {
             continue;
@@ -10459,7 +10908,8 @@ static int stage_nt(unsigned mask)
                 "\n", instInfFile[k]);
             continue;
         }
-        if (trapUnknown[k]) {
+        if (trapUnknown[k] || (!opts.Restage &&
+            !inst_eq(confirmedOem[k], trapOem[k]))) {
             infTrap[k] = 1;
             flagSteps = 1;
             continue;
@@ -10471,14 +10921,28 @@ static int stage_nt(unsigned mask)
                 flagSteps = 1;
                 continue;
             }
+            if (!opts.Restage) {
+                /* Copying media can outlast the confirmed device inventory. */
+                if (!scan() || devTruncated) {
+                    return 0;
+                }
+                restage_scan_plan();
+                plan();
+                if (trapUnknown[k] || !inst_eq(confirmedOem[k], trapOem[k]) ||
+                    !restage_requested(k) || !restage_trap_ready(k)) {
+                    infTrap[k] = 1;
+                    flagSteps = 1;
+                    continue;
+                }
+            }
             if (k == INST_INF_CMF && cmf_port_left()) {
                 /* A port the plan leaves (its filter list is full) shares
                  * the INF's ids: the stored package's devices could not
                  * all be installed again once it is removed. */
-                out("/restage: %s is kept in the driver store: a tunnel port's "
+                out("%s: %s is kept in the driver store: a tunnel port's "
                     "UpperFilters\nlist is too long for rdcucm, so its "
                     "devices could not all be installed again.\n",
-                    trapOem[k]);
+                    prefix, trapOem[k]);
                 infTrap[k] = 1;
                 flagSteps = 1;
                 continue;
@@ -10486,17 +10950,17 @@ static int stage_nt(unsigned mask)
             /* The reinstall owed is recorded before the stored package goes,
              * so an interrupted run resumes it (record 23 section 5.7). */
             if (!restage_record(k)) {
-                out("/restage: the work file could not be saved; nothing was "
-                    "removed.\n");
+                out("%s: the work file could not be saved; nothing was "
+                    "removed.\n", prefix);
                 return 0;
             }
             if (api.UninstallOem == NULL ||
                 !api.UninstallOem(trapOem[k], INST_SUOI_FORCEDELETE, NULL)) {
-                out("/restage: the stored %s could not be removed (error "
-                    "0x%08lX).\n", trapOem[k], (unsigned long)GetLastError());
+                out("%s: the stored %s could not be removed (error "
+                    "0x%08lX).\n", prefix, trapOem[k], (unsigned long)GetLastError());
                 return 0;
             }
-            out("/restage: the stored %s was removed.\n", trapOem[k]);
+            out("%s: the stored %s was removed.\n", prefix, trapOem[k]);
             flagChanged = 1;
         }
         join(path, sizeof(path), srcDir, inst_pkg_local_rel(pkgFam, infRel[k]));
@@ -10516,8 +10980,8 @@ static int stage_nt(unsigned mask)
                 out("%s could not be staged.\n", instInfFile[k]);
                 return 0;
             }
-        } else if (!api.CopyOem(path, media, SPOST_PATH, 0, dest,
-                                sizeof(dest), NULL, &component)) {
+        } else if (!copy_oem_retry(path, media, dest, sizeof(dest),
+                                   &component)) {
             DWORD err = GetLastError();
             const char *why = inst_stage_error_text(err, INST_MY_ARCH,
                                                     osKind);
@@ -10548,15 +11012,15 @@ static int stage_nt(unsigned mask)
                     flagSteps = 1;
                     continue;
                 }
-                out("/restage: the staged %s does not have this package's files, "
-                    "so devices\nare not reinstalled. Run INSTALL.BAT /restage "
-                    "again.\n", component ? component : dest);
+                out("%s: the staged %s does not have this package's files.\n"
+                    "Run INSTALL.BAT%s again to reinstall its devices.\n",
+                    prefix, component ? component : dest, opts.Restage ? " /restage" : "");
                 return 0;
             }
             if (restagePending[k]) {
                 inst_copy(restageNew[k], nm, sizeof(restageNew[k]));
                 if (!restage_write()) {
-                    out("/restage: the work file could not be updated.\n");
+                    out("%s: the work file could not be updated.\n", prefix);
                     return 0;
                 }
             }
@@ -11043,7 +11507,7 @@ static int install_inf(int inf, int controllers)
     int takeBefore = 0;
     int ok = 1;
 
-    join(path, sizeof(path), srcDir, inst_pkg_local_rel(pkgFam, infRel[inf]));
+    flat_join(path, sizeof(path), srcDir, inst_pkg_local_rel(pkgFam, infRel[inf]));
     for (i = 0; i < devCount; i++) {
         DEVREC *d = &devs[i];
         if (!d->Present || d->Inf != inf || !d->Runs || d->Done) {
@@ -12615,26 +13079,6 @@ static int tools_only_run(void)
     return !drivers_in_run();
 }
 
-/* An other USB driver set ticked (record 26 section 6.7): its copy, and
- * where it applies its staging, are this run's too. */
-static int other_in_run(void)
-{
-    int set;
-    int state;
-    int forThis;
-    int include;
-    int stage;
-
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        if (inst_eng_other_state(set, &state, &forThis, &include,
-                                 &stage) &&
-            state == INST_OTHER_CARRIED && include) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* The confirmation's words (record 23 section 7.4), a tools-only run's its
  * own (inst_tools_only_text). /notbnet keeps its write without the
  * Thunderbolt support (record 35 section 9.5), so such a run is not called
@@ -12642,7 +13086,7 @@ static int other_in_run(void)
 static const char *confirm_words(int runs, int writes, int nt, int unsure)
 {
     if (!runs && !writes && !opts.NoTbNet &&
-        tools_only_run() && !other_in_run()) {
+        tools_only_run()) {
         return inst_tools_only_text();
     }
     if (ehci_in()) {
@@ -12653,7 +13097,6 @@ static const char *confirm_words(int runs, int writes, int nt, int unsure)
 
 static int plan_nt(void)
 {
-    int k;
     int m;
     int same;
     INST_U32 tag;
@@ -12661,7 +13104,7 @@ static int plan_nt(void)
     char tried[16];
 
     if (!restage_read()) {
-        out("Cannot continue: the /restage work file cannot be read; "
+        out("Cannot continue: the driver-store work file cannot be read; "
             "nothing is\nchanged.\n");
         return INST_EXIT_REFUSED;
     }
@@ -12692,13 +13135,14 @@ static int plan_nt(void)
             }
         }
         if (!same) {
-            out("Cannot continue: an unfinished /restage of another package "
+            out("Cannot continue: an unfinished driver-store replacement "
+                "of another package "
                 "(%s) is\nrecorded. Run that package's INSTALL.BAT to finish "
                 "it; this one is %s.\n", restagePkg, name);
             return INST_EXIT_REFUSED;
         }
         if (usbInclude && !uasInclude && restagePending[INST_INF_UAS]) {
-            out("Cannot continue: the unfinished /restage includes the UAS disk "
+            out("Cannot continue: the unfinished driver-store replacement includes the UAS disk "
                 "driver.\n%s\n", instWindow ? "Tick it on the Components "
                 "page to finish it." : "Run it again without /nouas to "
                 "finish it.");
@@ -12706,7 +13150,7 @@ static int plan_nt(void)
         }
         if (!usbInclude &&
             (restagePending[INST_INF_XHCI] || restagePending[INST_INF_UAS])) {
-            out("Cannot continue: the unfinished /restage includes the USB "
+            out("Cannot continue: the unfinished driver-store replacement includes the USB "
                 "drivers.\n%s\n", instWindow ? "Tick RDC USB 3 driver on the Components page to finish "
                                                "it." : "Run it "
                 "again without /cmonly to finish it.");
@@ -12714,7 +13158,7 @@ static int plan_nt(void)
         }
         if (haveCm && !tbInclude &&
             (restagePending[INST_INF_CM] || restagePending[INST_INF_CMF])) {
-            out("Cannot continue: the unfinished /restage includes the Thunderbolt "
+            out("Cannot continue: the unfinished driver-store replacement includes the Thunderbolt "
                 "driver. %s\n", instWindow ?
                 "Tick Thunderbolt / USB4\nsupport on the Components page to "
                 "finish it." : "Answer Y to\nthe Thunderbolt question (or "
@@ -12722,7 +13166,7 @@ static int plan_nt(void)
             return INST_EXIT_REFUSED;
         }
         if (!netInclude && restagePending[INST_INF_NET]) {
-            out("Cannot continue: the unfinished /restage includes Thunderbolt "
+            out("Cannot continue: the unfinished driver-store replacement includes Thunderbolt "
                 "networking.\n%s\n", instWindow ? "Tick Thunderbolt "
                 "networking on the Thunderbolt and USB4 page to finish it." :
                 "Answer Y to the Thunderbolt networking question (or use "
@@ -12731,20 +13175,13 @@ static int plan_nt(void)
         }
         if (restagePending[INST_INF_NET] &&
             groupVerdict[INST_GROUP_NET] != INST_GROUP_OK) {
-            out("Cannot continue: the unfinished /restage includes Thunderbolt "
+            out("Cannot continue: the unfinished driver-store replacement includes Thunderbolt "
                 "networking,\nwhose driver this run does not install "
                 "(/force installs it).\n");
             return INST_EXIT_REFUSED;
         }
     }
-    trap_scan();
-    memset(restageOk, 0, sizeof(restageOk));
-    for (k = 0; k < INST_INF_COUNT; k++) {
-        autoRestage[k] = auto_restage_needed(k);
-        if (trapOem[k][0] != '\0' && restage_requested(k)) {
-            restageOk[k] = restage_movable(k);
-        }
-    }
+    restage_scan_plan();
     plan();
     restage_trap_plan();
     ehciRestagePlanned = ehci_restage_plan();
@@ -12793,10 +13230,13 @@ static int uas_absent_count(void)
     return n;
 }
 
+#define INST_ERROR_NO_COMPAT_DRIVERS 0xE0000228UL
+#define INST_DI_FLAGSEX_NO_CLASSLIST_NODE_MERGE 0x08000000UL
 #define INST_SPDIT_COMPATDRIVER     0x00000002UL
 #define INST_DI_DONOTCALLCONFIGMG   0x00020000UL
 #define INST_DIF_SELECTBESTCOMPATDRV 0x00000017UL
 #define INST_FLAGSEX_INSTALLEDDRIVER 0x04000000UL
+#define INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS 0x00000800UL
 #define INST_INF_STYLE_WIN4         0x00000002UL
 typedef BOOL (WINAPI *PFN_UAS_GETSEL)(HDEVINFO, PSP_DEVINFO_DATA,
                                       PSP_DRVINFO_DATA_A);
@@ -12871,9 +13311,11 @@ static void uas_routines(void)
     uasApi.DefCb = (PSP_FILE_CALLBACK_A)proc(api.SetupApi, "setupapi", "SetupDefaultQueueCallbackA");
 }
 
-/* One absent devnode: 1 installed (with *reboot), 0 not (*err the error,
- * 0 for a reason logged). */
-static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
+/* Select from one INF on the named devnode. For a registry-only device,
+ * register the new driver without starting it. The refresh caller only
+ * works on absent devices. The upgrade also moves present devices. */
+static int selected_install(const char *id, const char *inf, int absentOnly,
+                            int installedFiles, BOOL *reboot, DWORD *err)
 {
     HDEVINFO set;
     SP_DEVINFO_DATA data;
@@ -12883,23 +13325,24 @@ static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
     PSP_DRVINFO_DETAIL_DATA_A det = (PSP_DRVINFO_DETAIL_DATA_A)detailBuf;
     ULONG status;
     ULONG problem;
+    int absent;
     int built = 0;
     int ok = 0;
 
     *reboot = FALSE;
     *err = 0;
     uas_routines();
-    if (uasStagedInf[0] == '\0') {
-        logonly("uas absent: %s: rdcuas.inf not staged\n", d->Id);
+    if (inf[0] == '\0') {
+        logonly("selected install: %s: INF not staged\n", id);
         return 0;
     }
     if (api.GetClassDevs == NULL || api.EnumInfo == NULL ||
         api.GetInstanceId == NULL || api.GetDiParams == NULL ||
-        api.CallCi == NULL || api.Destroy == NULL || api.Status == NULL ||
+        api.CallCi == NULL || api.Destroy == NULL || api.Locate == NULL ||
         s98dev.Build == NULL || s98dev.Destroy == NULL ||
         s98dev.Detail == NULL || s98dev.SetDi == NULL ||
         uasApi.GetSel == NULL) {
-        logonly("uas absent: %s: a routine is missing\n", d->Id);
+        logonly("uas install: %s: a routine is missing\n", id);
         return 0;
     }
     set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
@@ -12907,15 +13350,22 @@ static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
         *err = GetLastError();
         return 0;
     }
-    if (!find_in_set(set, d->Id, &data)) {
+    if (!find_in_set(set, id, &data)) {
         api.Destroy(set);
         *err = ERROR_NO_SUCH_DEVINST;
         return 0;
     }
-    if (api.Status(&status, &problem, data.DevInst, 0) == INST_CR_SUCCESS) {
+    status = api.Locate(&problem, (char *)id, 0);
+    absent = status == INST_CR_NO_SUCH_DEVNODE;
+    if (status != INST_CR_SUCCESS && !absent) {
+        logonly("uas install: %s: device status could not be read\n", id);
+        api.Destroy(set);
+        return 0;
+    }
+    if (absentOnly && !absent) {
         /* Plugged in since the scan: the update by hardware id is its. */
-        logonly("uas absent: %s is present now: left for the next run\n",
-                d->Id);
+        logonly("uas install: %s is present now: left for the next run\n",
+                id);
         api.Destroy(set);
         return 0;
     }
@@ -12925,9 +13375,21 @@ static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
         *err = GetLastError();
         goto cleanup;
     }
-    ip.Flags |= INST_DI_ENUMSINGLEINF | INST_DI_DONOTCALLCONFIGMG;
-    ip.FlagsEx &= ~INST_FLAGSEX_INSTALLEDDRIVER;
-    inst_copy(ip.DriverPath, uasStagedInf, sizeof(ip.DriverPath));
+    ip.Flags |= INST_DI_ENUMSINGLEINF;
+    if (installedFiles) {
+        /* Rollback verified the original files at their destinations. */
+        ip.Flags |= DI_NOFILECOPY;
+    }
+    if (absent) {
+        ip.Flags |= INST_DI_DONOTCALLCONFIGMG;
+    }
+    ip.FlagsEx &= ~(INST_FLAGSEX_INSTALLEDDRIVER |
+                    INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS);
+    if (!absentOnly) {
+        /* Select only from the staged replacement or the journalled INF. */
+        ip.FlagsEx |= INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
+    }
+    inst_copy(ip.DriverPath, inf, sizeof(ip.DriverPath));
     if (!s98dev.SetDi(set, &data, &ip) ||
         !s98dev.Build(set, &data, INST_SPDIT_COMPATDRIVER)) {
         *err = GetLastError();
@@ -12936,8 +13398,8 @@ static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
     built = 1;
     if (!api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data)) {
         *err = GetLastError();
-        logonly("uas absent: %s: no driver selected from %s (0x%08lX)\n",
-                d->Id, uasStagedInf, (unsigned long)*err);
+        logonly("uas install: %s: no driver selected from %s (0x%08lX)\n",
+                id, inf, (unsigned long)*err);
         goto cleanup;
     }
     memset(&drv, 0, sizeof(drv));
@@ -12950,15 +13412,15 @@ static int uas_absent_install(const DEVREC *d, BOOL *reboot, DWORD *err)
         *err = GetLastError();
         goto cleanup;
     }
-    if (!s98_same_inf(det->InfFileName, uasStagedInf)) {
-        logonly("uas absent: %s: the driver selected is from %s, not %s\n",
-                d->Id, det->InfFileName, uasStagedInf);
+    if (!s98_same_inf(det->InfFileName, inf)) {
+        logonly("uas install: %s: the driver selected is from %s, not %s\n",
+                id, det->InfFileName, inf);
         goto cleanup;
     }
-    logonly("uas absent: %s model \"%s\" section %s from %s\n", d->Id,
+    logonly("uas install: %s model \"%s\" section %s from %s\n", id,
             drv.Description, det->SectionName, det->InfFileName);
-    logonly("SetupDiCallClassInstaller(DIF_INSTALLDEVICE, %s), "
-            "DI_DONOTCALLCONFIGMG\n", d->Id);
+    logonly("SetupDiCallClassInstaller(DIF_INSTALLDEVICE, %s)%s\n", id,
+            absent ? ", DI_DONOTCALLCONFIGMG" : "");
     if (!api.CallCi(DIF_INSTALLDEVICE, set, &data)) {
         *err = GetLastError();
         goto cleanup;
@@ -13029,7 +13491,7 @@ static int uas_absent_nt(void)
         logonly("\nuas absent: %s at %s, by model selection from %s\n",
                 d->Id, d->VersionText, uasStagedInf);
         prog_begin(PK_DEVICE, d->Desc[0] ? d->Desc : d->Id);
-        if (!uas_absent_install(d, &reboot, &err)) {
+        if (!selected_install(d->Id, uasStagedInf, 1, 0, &reboot, &err)) {
             prog_end(d->Desc[0] ? d->Desc : d->Id);
             if (err != 0) {
                 out("FAILED (error 0x%08lX).\n", (unsigned long)err);
@@ -13774,8 +14236,10 @@ static void stale_fix_nt(const char *dst)
     if (!pkg_path(name, src, sizeof(src))) {
         return;
     }
-    if (inst_eq(name, "rdcuas.sys") && queued_image_nt(src, dst)) {
-        uasQueued = flagRestart = 1;
+    if ((envNow.Major >= 6 && pending_image_nt(src, dst, 0)) ||
+        (inst_eq(name, "rdcuas.sys") && queued_image_nt(src, dst))) {
+        uasQueued |= inst_eq(name, "rdcuas.sys");
+        flagRestart = 1;
     } else {
         replace_image_nt(src, dst);
     }
@@ -14467,7 +14931,7 @@ static unsigned stage_plan(void)
      * networking settings. */
     for (k = INST_INF_UAS; k < INST_INF_COUNT; k++) {
         if (infText[k] != NULL &&
-            (k != INST_INF_UAS || !envNow.Nt || any_runs(k, -1) ||
+            (k != INST_INF_UAS || !envNow.Nt || upgUas || any_runs(k, -1) ||
              restagePending[k] || restageOk[k] || uas_absent_count() ||
              (uasInclude && (groupStale[1] || staleOwed[1])))) {
             mask |= 1U << k;
@@ -14503,7 +14967,7 @@ static int run_install_nt(void)
     left_remove();
     if (tools) {
         prog_copy_retire();
-        logonly("tools only: no local copy, nothing staged, no device "
+        logonly("tools only: nothing staged, no device "
                 "touched\n");
         goto tail;
     }
@@ -14627,16 +15091,19 @@ tail:
     psw_write_proposed();
     restage_settle();
     if (!restage_write()) {
-        out("The /restage work file could not be updated.\n");
+        out("The driver-store work file could not be updated.\n");
         flagFailed = 1;
     }
     move_ready();
     if (begin_move()) {
+        int manualCopied;
+
         tray_install();
         own_install();
         cls_install();
-        other_run();
-        old_dir_cleanup();
+        manualCopied = record_dir_locked() && have_disk_copy();
+        flagFailed |= !manualCopied;
+        old_dir_cleanup(manualCopied);
         arp_write(0);
     }
     /* Whatever this run installed, the controllers' names follow the table
@@ -14672,14 +15139,10 @@ stopped:
 
 #define INST_REG_CV "Software\\Microsoft\\Windows\\CurrentVersion"
 
-/* DevicePath (record 23 sections 6.2 and 9.6): every entry under
- * %windir%\XHCI98\ - an earlier build's copy - and every copy directly in
- * this run's or the earlier install directory taken out, then addDir
- * appended when it is not NULL. No other entry is touched, and the value
- * keeps its type. */
+/* Update DevicePath without changing its registry type (record 0002
+ * section 9.11 for 9x, record 23 sections 6.2 and 9.6 for NT). */
 static int devicepath_write(const char *addDir);
-static int dpLeftOff;       /* the last write left addDir off DevicePath,
-                               past the system's limit with it      */
+static int dpLeftOff;       /* folders omitted from the last DevicePath write */
 
 /* devicepath_write. */
 static int devicepath_update(const char *addDir)
@@ -14687,143 +15150,201 @@ static int devicepath_update(const char *addDir)
     return devicepath_write(addDir);
 }
 
-static int offer_devicepath_one(const char *dir, const char *file, int mode,
-                                char *list, size_t cap)
-{
-    char outList[2048];
-    char folder[INST_PATH_CHARS];
-    size_t len = strlen(file);
+#define DP_COMPOSED 1
+#define DP_ROOT_OFF 2
+#define DP_OFFER_OFF 4
 
-    if (len < 5 || !inst_eq(file + len - 4, ".inf")) {
+/* 1 appended (or already present), 0 too long. */
+static int devicepath_slot(char *list, size_t cap, const char *folder)
+{
+    char next[2048];
+    int appended = inst_path_append(list, folder, next, cap);
+
+    if (appended == 0) {
         return 1;
     }
-    if (mode == 3) {
-        int haveFolder = inst_pkg_offer_devicepath("", dir, file, 1,
-                                                    folder, sizeof(folder));
-        if (haveFolder &&
-            inst_path_remove(list, folder, outList, sizeof(outList)) > 0) {
-            return 1;
-        }
-        flagSteps = 1;
-        if (stepsText[0] == '\0') {
-            out("\nWhat to do now\n");
-        }
-        if (haveFolder) {
-            /* Remember the folder on this report pass so paired INFs
-             * leave a single instruction. */
-            if (inst_path_append(list, folder, outList, cap) >= 0) {
-                inst_copy(list, outList, cap);
-            }
-            out("DevicePath limit: point the wizard at %s.\n", folder);
-        } else {
-            out("DevicePath limit: find %s under %s.\n", file, dir);
-        }
-        return 1;
+    if (appended < 0 ||
+        !inst_9x_devicepath_room(next, dp_9x_max())) {
+        return 0;
     }
-    if (inst_pkg_offer_devicepath(list, dir, file, mode != 0, outList, cap) &&
-        (mode == 0 || inst_9x_devicepath_room(outList, dp_9x_max()))) {
-        inst_copy(list, outList, cap);
-        return 1;
-    }
-    return mode != 0;
+    inst_copy(list, next, cap);
+    return 1;
 }
 
-/* Mode 0 withdraws the old journal, 1 adds from the new journal,
- * 2 projects this run's choices, and 3 reports omitted journal folders
- * against the final DevicePath. */
-static int offer_devicepath(const char *dir, char *list, size_t cap, int mode)
+static void devicepath_steps_folder(const char *folder)
+{
+    flagSteps = 1;
+    if (stepsText[0] == '\0') {
+        out("\nWhat to do now\n");
+    }
+    out("DevicePath limit: point the wizard at %s.\n", folder);
+}
+
+/* The flat journal authorizes withdrawal of both layouts. Publication
+ * requires an INF in the shared layout, or a selected INF in a plan. */
+static int offer_devicepath(const char *dir, const char *journal, char *list,
+                            size_t cap, int mode)
 {
     char path[INST_PATH_CHARS];
+    char next[2048];
     char *text;
     char *file;
     int i;
-    int ok = 1;
+    int found = 0;
 
     if (mode == 2) {
         for (i = 0; i < instPkgFileCount; i++) {
             const char *rel = instPkgFiles[i].Fam[INST_FAM_9X];
-            if (inst_pkg_offer_file(rel) && offer_9x_selected(rel)) {
-                offer_devicepath_one(dir, rel, mode, list, cap);
+            if (inst_pkg_9x_offer_leaf(rel) != NULL &&
+                flat_media_inf(rel) && offer_9x_selected(rel)) {
+                found = 1;
+                break;
             }
         }
-        return 1;
-    }
-    join(path, sizeof(path), dir, INST_FLAT_LIST);
-    text = read_file(path, NULL);
-    if (text == NULL) {
-        return file_state(path) == 0;
-    }
-    for (file = strtok(text, "\r\n"); file != NULL && ok;
-         file = strtok(NULL, "\r\n")) {
-        if (inst_pkg_offer_file(file)) {
-            ok = offer_devicepath_one(dir, file, mode, list, cap);
+    } else {
+        join(path, sizeof(path), dir, journal);
+        text = read_file(path, NULL);
+        if (text == NULL) {
+            return file_state(path) == 0 ? DP_COMPOSED : 0;
         }
+        for (file = strtok(text, "\r\n"); file != NULL;
+             file = strtok(NULL, "\r\n")) {
+            if (!inst_pkg_offer_file(file) || !flat_media_inf(file)) {
+                continue;
+            }
+            if (mode == 0) {
+                if (!inst_pkg_offer_devicepath(list, dir, file, 0, next, cap)) {
+                    free(text);
+                    return 0;
+                }
+                inst_copy(list, next, cap);
+            } else if (inst_starts(file, INST_9X_OFFER_DIR "\\")) {
+                found = 1;
+                break;
+            }
+        }
+        free(text);
     }
-    free(text);
-    return ok;
+    if (!found) {
+        return DP_COMPOSED;
+    }
+    join(path, sizeof(path), dir, INST_9X_OFFER_DIR);
+    if (mode == 3) {
+        if (inst_path_remove(list, path, next, cap) == 0) {
+            devicepath_steps_folder(path);
+        }
+    } else if (!devicepath_slot(list, cap, path)) {
+        return DP_COMPOSED | DP_OFFER_OFF;
+    }
+    return DP_COMPOSED;
 }
 
-/* DevicePath as devicepath_write would leave it, from list: the legacy
- * directory's entries, the local copies under the install directory and
- * the old one, and those directories themselves taken out, and addDir
- * (NULL none) appended. The isolated Realtek entry has its own journal.
- * 1 done; 0 the result too long. Shared with the
- * staging's projection (record 26 section 6.7.12). */
+/* Withdraw journaled 9x paths before publishing new ones. Realtek and
+ * external folders have their own journals. NT keeps its legacy cleanup. */
 static int devicepath_compose(const char *list, const char *rootDir,
                               const char *addDir, char *newList, size_t cap,
                               int mode)
 {
     char mid[2048];
     char prefix[INST_PATH_CHARS];
-    char realtek[INST_PATH_CHARS];
-    char realtekOld[INST_PATH_CHARS];
+    char previous[INST_PATH_CHARS];
+    const char *current = toolDir;
+    const char *retiring = oldToolDir;
+    int result = DP_COMPOSED;
     int i;
 
-    join(prefix, sizeof(prefix), rootDir, "");
-    join(realtek, sizeof(realtek), rootDir, FN_REALTEK_DIR);
-    join(realtekOld, sizeof(realtekOld), rootDir, FN_REALTEK_OLD);
     if (cap > sizeof(mid)) {
         cap = sizeof(mid);
     }
-    if (inst_path_remove_prefix(list, prefix, realtek, realtekOld, mid, sizeof(mid)) < 0) {
-        return 0;
+    if (envNow.Nt) {
+        char realtek[INST_PATH_CHARS];
+        char realtekOld[INST_PATH_CHARS];
+
+        join(prefix, sizeof(prefix), rootDir, "");
+        join(realtek, sizeof(realtek), rootDir, FN_REALTEK_DIR);
+        join(realtekOld, sizeof(realtekOld), rootDir, FN_REALTEK_OLD);
+        if (inst_path_remove_prefix(list, prefix, realtek, realtekOld,
+                                    mid, sizeof(mid)) < 0) {
+            return 0;
+        }
+    } else {
+        if (strlen(list) >= sizeof(mid)) {
+            return 0;
+        }
+        inst_copy(mid, list, sizeof(mid));
+        if (mode == 2 && addDir != NULL) {
+            /* The wizard can project a folder before choose_dir records
+             * it, including a move the earlier run did not finish. */
+            current = addDir;
+            if (retiring[0] == '\0') {
+                earlier_dir(previous, sizeof(previous));
+                retiring = previous;
+            }
+            if (retiring[0] == '\0' || inst_eq(retiring, current)) {
+                movefrom_get(previous, sizeof(previous));
+                retiring = previous;
+            }
+            if (!left_devicepath_project(mid, sizeof(mid))) {
+                return 0;
+            }
+        }
     }
     for (i = 0; i < 2; i++) {
-        const char *d = i == 0 ? toolDir : oldToolDir;
+        const char *d = i == 0 ? current : retiring;
         if (d[0] == '\0') {
             continue;
         }
-        inst_copy(newList, mid, cap);
-        if (!inst_eq(d, rootDir) &&
-            inst_path_remove_copies(newList, d, mid, sizeof(mid)) < 0) {
-            return 0;
+        if (envNow.Nt) {
+            if (!inst_eq(d, rootDir)) {
+                inst_copy(newList, mid, cap);
+                if (inst_path_remove_copies(newList, d, mid, sizeof(mid)) < 0) {
+                    return 0;
+                }
+            }
+        } else {
+            char journal[INST_PATH_CHARS];
+            char old[INST_PATH_CHARS];
+
+            if (!offer_devicepath(d, INST_FLAT_LIST, mid, sizeof(mid), 0) ||
+                !offer_devicepath(d, INST_FLAT_OLD, mid, sizeof(mid), 0)) {
+                return 0;
+            }
+            join(journal, sizeof(journal), d, INST_FLAT_LIST);
+            join(old, sizeof(old), d, INST_FLAT_OLD);
+            if (file_state(journal) == 0 && file_state(old) == 0) {
+                continue;
+            }
         }
-        if (!envNow.Nt && !offer_devicepath(d, mid, sizeof(mid), 0)) {
-            return 0;
-        }
-        /* The install directory itself, where 98 SE and ME keep the copy
-         * since the owner's decision. */
         inst_copy(newList, mid, cap);
         if (inst_path_remove(newList, d, mid, sizeof(mid)) < 0) {
             return 0;
         }
     }
     if (addDir != NULL) {
-        if (inst_path_append(mid, addDir, newList, cap) < 0) {
+        char candidate[2048];
+
+        if (envNow.Nt) {
+            return inst_path_append(mid, addDir, newList, cap) >= 0;
+        }
+        inst_copy(candidate, mid, sizeof(candidate));
+        result = offer_devicepath(addDir, INST_FLAT_LIST, candidate,
+                                  sizeof(candidate), mode);
+        if (!result) {
             return 0;
         }
-        if (envNow.Nt || mode == 0) {
-            return 1;
+        if (devicepath_slot(candidate, sizeof(candidate), addDir)) {
+            inst_copy(mid, candidate, sizeof(mid));
+        } else if (strcmp(candidate, mid) != 0 &&
+                   devicepath_slot(mid, sizeof(mid), addDir)) {
+            /* The controller INFs need the root when only one fits. */
+            result |= DP_OFFER_OFF;
+        } else {
+            inst_copy(mid, candidate, sizeof(mid));
+            result |= DP_ROOT_OFF;
         }
-        if (!inst_9x_devicepath_room(newList, dp_9x_max())) {
-            /* The writer falls back to withdrawals. The external offer
-             * projection needs the oversized base to check its entries. */
-            return 1;
-        }
-        return offer_devicepath(addDir, newList, cap, mode);
     }
     inst_copy(newList, mid, cap);
-    return strlen(mid) < cap;
+    return strlen(mid) < cap ? result : 0;
 }
 
 /* Read-only projection for the Function drivers plan and Summary. */
@@ -14833,12 +15354,12 @@ static int fn_9x_offer_fits(const char *dir, const char *rel)
     char folder[INST_PATH_CHARS];
     DWORD type;
 
+    join(folder, sizeof(folder), dir, INST_9X_OFFER_DIR);
     return legacy_dir(rootDir, sizeof(rootDir)) &&
            reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath",
                     list, sizeof(list), &type) &&
            devicepath_compose(list, rootDir, dir, projected, sizeof(projected), 2) &&
-           inst_9x_devicepath_room(projected, dp_9x_max()) &&
-           inst_pkg_offer_devicepath("", dir, rel, 1, folder, sizeof(folder)) &&
+           inst_pkg_9x_offer_leaf(rel) != NULL &&
            inst_path_remove(projected, folder, list, sizeof(list)) > 0;
 }
 
@@ -14847,12 +15368,15 @@ static void offer_devicepath_steps(const char *dir)
     char list[2048];
     DWORD type;
 
+    stepsCapture = 1;
+    if (dpLeftOff & DP_ROOT_OFF) {
+        devicepath_steps_folder(dir);
+    }
     if (reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath",
                  list, sizeof(list), &type)) {
-        stepsCapture = 1;
-        offer_devicepath(dir, list, sizeof(list), 3);
-        stepsCapture = 0;
+        offer_devicepath(dir, INST_FLAT_LIST, list, sizeof(list), 3);
     }
+    stepsCapture = 0;
 }
 
 static int devicepath_write(const char *addDir)
@@ -14863,6 +15387,7 @@ static int devicepath_write(const char *addDir)
     DWORD type = REG_SZ;
     HKEY k;
     LONG w;
+    int composed;
 
     if (!legacy_dir(rootDir, sizeof(rootDir)) ||
         !reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
@@ -14871,30 +15396,15 @@ static int devicepath_write(const char *addDir)
         return 0;
     }
     logonly("DevicePath was: %s\n", list);
-    dpLeftOff = 0;
-    if (!devicepath_compose(list, rootDir, addDir, newList, sizeof(newList), 1)) {
-        out("DevicePath is too long to change.\n");
+    composed = devicepath_compose(list, rootDir, addDir, newList,
+                                  sizeof(newList), 1);
+    if (!composed) {
+        out("DevicePath could not be composed.\n");
         return 0;
     }
-    /* Record 26 section 6.7.12's limit, as the other USB drivers' staging
-     * keeps it: the entry is left off and the folder named for the
-     * wizard, the withdrawals still written. The step it leaves is the
-     * install's to say (run_install_9x): its later withdrawal of an
-     * earlier run's staging may make room, and the entry is tried again
-     * then. */
-    if (addDir != NULL && !envNow.Nt &&
-        !inst_9x_devicepath_room(newList, dp_9x_max())) {
-        out("DevicePath would be %d characters with %s, more than %d, "
-            "past which %s:\n%s is left off it; point the wizard at it "
-            "instead.\n", (int)strlen(newList), addDir, dp_9x_max(),
-            inst_9x_devicepath_harm(envNow.Minor == 90), addDir);
-        if (!devicepath_compose(list, rootDir, NULL, newList,
-                                sizeof(newList), 0)) {
-            out("DevicePath is too long to change.\n");
-            return 0;
-        }
-        dpLeftOff = 1;
-    }
+    dpLeftOff = composed & (DP_ROOT_OFF | DP_OFFER_OFF);
+    logonly("DevicePath composed (%d characters): %s\n",
+            (int)strlen(newList), newList);
     if (strcmp(newList, list) == 0) {
         out("DevicePath needs no change.\n");
         return 1;
@@ -14972,19 +15482,24 @@ static int steps_9x(const char *dir)
             out("\n");
             stor_advice_out();
         }
-        if (envNow.Minor == 90 && usbInclude && uasInclude &&
-            !ntmap_present()) {
-            out("On Windows ME, plug in any USB stick once before the first "
-                "UAS disk: ME\ncopies its own USB storage files "
-                "(USBNTMAP.SYS) only then.\n");
-        }
         return 0;
     }
     stepsCapture = 1;
     out("\nWhat to do now\n");
-    out("  The folder to use for a manual driver search:  %s\n", dir);
     for (i = 0; i < devCount; i++) {
         const DEVREC *d = &devs[i];
+        if (d->Present && d->Inf == INST_INF_UAS &&
+            d->Action != INST_ACT_ORPHAN &&
+            (!helperRan || steps_why(d->Id) != NULL)) {
+            break;
+        }
+    }
+    out(i < devCount ? "  For a manual driver search other than UAS, use:  %s\n" :
+                       "  For a manual driver search, use:  %s\n", dir);
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+        char media[INST_PATH_CHARS];
+        const char *driverDir = dir;
         int fix;
         if (!d->Present || d->Inf < 0) {
             continue;
@@ -15051,6 +15566,24 @@ static int steps_9x(const char *dir)
                 "rest.\n");
             continue;
         }
+        if (d->Inf == INST_INF_UAS &&
+            (d->Action == INST_ACT_INSTALL || d->Action == INST_ACT_UPDATE ||
+             (d->Action == INST_ACT_CURRENT && opts.Force))) {
+            char *leaf;
+
+            /* Browse to the local INF that helper_install uses. */
+            flat_join(media, sizeof(media), dir,
+                      inst_pkg_local_rel(pkgFam, infRel[d->Inf]));
+            if (file_state(media) == 0) {
+                out("  If the local UAS INF is missing, use USBDRV\\UAS\\98-ME\n"
+                    "  in the extracted download.\n");
+            }
+            leaf = strrchr(media, '\\');
+            if (leaf != NULL) {
+                *leaf = '\0';
+                driverDir = media;
+            }
+        }
         switch (d->Action) {
         case INST_ACT_INSTALL:
             needs = 1;
@@ -15065,7 +15598,7 @@ static int steps_9x(const char *dir)
                 "and type %s (with your CD drive's letter for D:), or the "
                 "folder\n     with Windows' setup files (often "
                 "C:\\WINDOWS\\OPTIONS\\CABS), OK.\n  7. Restart when asked; "
-                "on ME restart anyway.\n", dir, dir,
+                "on ME restart anyway.\n", driverDir, driverDir,
                 cd_folder());
             break;
         case INST_ACT_UPDATE:
@@ -15079,7 +15612,7 @@ static int steps_9x(const char *dir)
                     "Disk\": type %s\n     under \"Copy files from\", "
                     "OK.\n  5. Restart afterwards, even if Windows does not ask."
                     "\n",
-                    dir, dir);
+                    driverDir, driverDir);
                 break;
             }
             out("  1. Device Manager: double-click it, Driver tab, Update "
@@ -15111,7 +15644,7 @@ static int steps_9x(const char *dir)
                     "location\", Next.\n"
                     "  3. Have Disk, type %s, OK.\n"
                     "  4. Restart afterwards, even if Windows does not ask.\n",
-                    dir);
+                    driverDir);
             } else if (fix == INST_UASFIX_NONE) {
                 out("  Nothing to do: this version already runs it.\n");
             }
@@ -15143,11 +15676,19 @@ static int steps_9x(const char *dir)
         out("\nAfter the restart, run Setup again: it checks the devices "
             "Windows sets up\nagain.\n");
     }
-    /* A device the helper reached that is not present now (record 26
-     * section 7): its own line, with what to do. */
-    for (i = 0; helperRan && i < stepsCount; i++) {
+    /* Disconnected binding results and devices the helper reached that
+     * are no longer present each retain their step (record 26 section 7). */
+    for (i = 0; i < stepsCount; i++) {
         int j;
         int seen = 0;
+        if (inst_starts(stepsWhy[i], "Disconnected USB")) {
+            any = 1;
+            out("\n%s\n  %s.\n", stepsId[i], stepsWhy[i]);
+            continue;
+        }
+        if (!helperRan) {
+            continue;
+        }
         for (j = 0; j < devCount; j++) {
             if (devs[j].Present && inst_eq(devs[j].Id, stepsId[i])) {
                 seen = 1;
@@ -15177,9 +15718,8 @@ static int steps_9x(const char *dir)
     out("\nThen run INSTALL.BAT again to check the result; driver "
         "settings can be\nchanged there too.\n");
     if (usbInclude && uasInclude) {
-        out("A UAS disk plugged in later opens Windows' New Hardware "
-            "wizard (again on\nanother port); click Next until Finish to "
-            "install it, no disk needed.\n");
+        out("If a UAS disk plugged in later opens Windows' New Hardware "
+            "wizard,\nclick Next until Finish to install it, no disk needed.\n");
     }
     if (haveCm && tbInclude) {
         out("A Thunderbolt controller found later opens the New Hardware "
@@ -15188,12 +15728,6 @@ static int steps_9x(const char *dir)
     }
     if (stor_advice()) {
         stor_advice_out();
-    }
-    if (envNow.Minor == 90 && usbInclude && uasInclude && !ntmap_present()) {
-        out("On Windows ME, plug in any USB stick once before the first "
-            "UAS disk: ME\ncopies its own USB storage files "
-            "(USBNTMAP.SYS) only then, and a UAS disk\nplugged in first "
-            "shows Code 2 until it is unplugged and plugged back in.\n");
     }
     stepsCapture = 0;
     return needs;
@@ -15600,8 +16134,8 @@ static int helper_pending_check(void)
 static INST_U32 helperPciConfig;
 #endif
 
-static int helper_job(int job, const DEVREC *d, const char *inf, int force,
-                      INST_DI_RESULT *r)
+static int helper_job_section(int job, const DEVREC *d, const char *inf,
+                              const char *section, int force, INST_DI_RESULT *r)
 {
     char tail[INST_LINE_CHARS];
     char cmd[INST_LINE_CHARS + INST_PATH_CHARS];
@@ -15642,8 +16176,8 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
 #else
     if (!(
 #endif
-              inst_di_jobfile_ex(jobText, sizeof(jobText), job, helperResult,
-                                 owner, id, inf, force, 1, helperNoCopy)) ||
+              inst_di_jobfile_section(jobText, sizeof(jobText), job, helperResult,
+                                      owner, id, inf, section, force, 1, helperNoCopy)) ||
         !inst_di_cmdline(tail, sizeof(tail), XHCIINST_VERSION,
                          helperJobFile)) {
         logonly("helper: the job cannot be written (%s %s, result %s, job "
@@ -15726,15 +16260,20 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
             "device is given\nto the helper in this run.\n");
         helperState = -1;
     }
-    _snprintf(what, sizeof(what) - 1, "Windows' device installer is %s %s; a "
-              "Windows dialog may be waiting behind this window",
-              (job == INST_DI_REMOVE || job == INST_DI_REMOVESTALE) ?
-                  "removing" :
-              job == INST_DI_INSTALL ? "installing" :
-              job == W95_DI_PCIREAD ? "reading the PCI class of" :
-                  "starting for",
-              d != NULL ? (d->Desc[0] ? d->Desc : d->Id) : "this system");
-    what[sizeof(what) - 1] = '\0';
+    if (job == INST_DI_INDEX) {
+        inst_copy(what, "Windows' device installer is updating the driver index",
+                  sizeof(what));
+    } else {
+        _snprintf(what, sizeof(what) - 1, "Windows' device installer is %s %s; a "
+                  "Windows dialog may be waiting behind this window",
+                  (job == INST_DI_REMOVE || job == INST_DI_REMOVESTALE) ?
+                      "removing" :
+                  job == INST_DI_INSTALL ? "installing" :
+                  job == W95_DI_PCIREAD ? "reading the PCI class of" :
+                      "starting for",
+                  d != NULL ? (d->Desc[0] ? d->Desc : d->Id) : "this system");
+        what[sizeof(what) - 1] = '\0';
+    }
     t0 = GetTickCount();
     for (;;) {
         /* The engine runs on the window's worker thread, which owns no
@@ -15819,6 +16358,15 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
 #endif
               inst_di_parse(text, XHCIINST_VERSION, job, id, inf, r);
     free(text);
+    if (section != NULL &&
+        (verdict == INST_DI_V_INSTALLED || verdict == INST_DI_V_INSTALLED_RESTART) &&
+        !inst_eq(r->Section, section)) {
+        logonly("helper: requested section %s, result section %s\n", section,
+                r->Section[0] ? r->Section : "missing");
+        verdict = r->Verdict = INST_DI_V_NONE;
+        inst_copy(r->Detail, "the requested INF section was not confirmed",
+                  sizeof(r->Detail));
+    }
     if (!stuck) {
         /* Ended and its result read: its marker goes. */
         pend_drop();
@@ -15845,6 +16393,12 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
         verdict = INST_DI_V_NONE;
     }
     return verdict;
+}
+
+static int helper_job(int job, const DEVREC *d, const char *inf, int force,
+                      INST_DI_RESULT *r)
+{
+    return helper_job_section(job, d, inf, NULL, force, r);
 }
 
 /* The helper found and probed once per run (record 27 section 4.1): 1
@@ -16134,8 +16688,9 @@ static int helper_install(DEVREC *d)
     int v;
     int c;
     char why[96];
+    const char *section = NULL;
 
-    join(inf, sizeof(inf), srcDir, inst_pkg_local_rel(pkgFam, infRel[d->Inf]));
+    flat_join(inf, sizeof(inf), srcDir, inst_pkg_local_rel(pkgFam, infRel[d->Inf]));
     force = d->Action == INST_ACT_CURRENT || d->Action == INST_ACT_NEWER;
     helperLastOut = -1;
     out("Installing %s ...\n", d->Desc[0] ? d->Desc : d->Id);
@@ -16151,6 +16706,29 @@ static int helper_install(DEVREC *d)
         d->Done = 1;
         return 1;
     }
+    if (d->Inf == INST_INF_UAS) {
+        char key[INST_DRIVER_PATH_CHARS];
+        char current[DI_SECTION_MAX + 1];
+        int bound = d->Driver[0] != '\0' && !d->KeyGone;
+
+        current[0] = '\0';
+        if (bound && (!d->Service[0] || inst_eq(d->Service, "rdcuas")) &&
+            (!driver_key_path(d, key, sizeof(key)) ||
+             reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", current,
+                       sizeof(current)) != 1)) {
+            current[0] = '\0';
+        }
+        if (!inst_di_uas_section(bound, d->Service, current, &section)) {
+            logonly("helper: current UAS INF section unreadable or unknown for %s\n",
+                    d->Id);
+            steps_add(d, "the helper was not used for it");
+            flagSteps = 1;
+            step(INST_STEP_LEFT, "%s: steps left for you",
+                 d->Desc[0] ? d->Desc : d->Id);
+            d->Done = 1;
+            return 1;
+        }
+    }
     helperNoCopy = inst_di_nocopy(is_controller(d), helperCtlCopied[d->Inf],
                                   helperPlaced[d->Inf]);
     if (helperNoCopy) {
@@ -16158,7 +16736,7 @@ static int helper_install(DEVREC *d)
                 "this run placed the INF's driver file" :
                 "a controller's job of this run copied the INF's files");
     }
-    v = helper_job(INST_DI_INSTALL, d, inf, force, &r);
+    v = helper_job_section(INST_DI_INSTALL, d, inf, section, force, &r);
     if (helperState >= 0 &&
         inst_absent_retry(inst_di_outcome(INST_DI_INSTALL, v), parentJobs, 0)) {
         /* A parent's job of this run may have restarted it: the tree
@@ -16171,7 +16749,7 @@ static int helper_install(DEVREC *d)
         } else {
             out("Installing %s again ...\n", d->Desc[0] ? d->Desc : d->Id);
             out_flush();
-            v = helper_job(INST_DI_INSTALL, d, inf, force, &r);
+            v = helper_job_section(INST_DI_INSTALL, d, inf, section, force, &r);
         }
     }
     c = note_changed(d, 1);
@@ -16317,7 +16895,7 @@ static int pass_any(int inf, int controllers)
  * read. */
 static int sys_9x_paths(const char *file, char *src, char *dst, size_t cap)
 {
-    join(src, cap, srcDir, inst_pkg_local_rel(INST_FAM_9X, file));
+    flat_join(src, cap, srcDir, inst_pkg_local_rel(INST_FAM_9X, file));
     if (GetWindowsDirectoryA(dst, (UINT)cap) == 0) {
         return 0;
     }
@@ -16935,6 +17513,44 @@ static int stale_bus_run(void)
     return 1;
 }
 
+static int uas_considered_9x(int report)
+{
+    int i;
+    int uas = 0;
+    int found = 0;
+
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+        DEVIDS ids = dev_ids(d);
+        int transport = inst_usb_storage(ids.Compat, ids.CompatBytes);
+        const char *id;
+
+        if (!d->Present || d->RegOnly || !inst_starts(d->Id, "USB\\") ||
+            (transport == INST_USB_STORAGE_NONE && !inst_eq(d->Service, "rdcuas"))) {
+            continue;
+        }
+        uas += transport == INST_USB_STORAGE_UAS;
+        found = 1;
+        if (report) {
+            logonly("%s: %s | %s | driver %s (%s)\n",
+                    report == 1 ? "UAS binding candidate" :
+                    report == 2 ? "USB storage after binding" : "USB storage after restart",
+                    d->Id, transport == INST_USB_STORAGE_UAS ? "UAS" :
+                    transport == INST_USB_STORAGE_BULK ? "Bulk-Only" : "unknown",
+                    d->Service[0] ? d->Service : "none", d->Driver);
+            for (id = ids.Compat; id != NULL &&
+                 id < ids.Compat + ids.CompatBytes && *id; id += strlen(id) + 1) {
+                logonly("  Compatible ID: %s\n", id);
+            }
+        }
+    }
+    if (report && !found) {
+        logonly("%s: none\n", report == 1 ? "UAS binding candidates" :
+                    report == 2 ? "USB storage after binding" : "USB storage after restart");
+    }
+    return uas;
+}
+
 static void helper_installs(unsigned mask)
 {
     int k;
@@ -16943,10 +17559,14 @@ static void helper_installs(unsigned mask)
     int first = 1;
     int controllerFailed = 0;
     int stale = stale_bus_due() && !opts.List;
+    int uasReport = (mask & (1U << INST_INF_UAS)) && uasInclude;
 
     if (!pass_any(INST_INF_XHCI, -1) && !pass_any(INST_INF_UAS, -1) &&
         !pass_any(INST_INF_CM, -1) && !pass_any(INST_INF_S98, -1) &&
         !pass_any(INST_INF_NET, -1) && !stale) {
+        if (uasReport) {
+            uas_considered_9x(1);
+        }
         return;
     }
     if (stale) {
@@ -16961,6 +17581,9 @@ static void helper_installs(unsigned mask)
         }
     }
     if (!helper_ready()) {
+        if (uasReport) {
+            uas_considered_9x(1);
+        }
         /* The stale entries keep their step too (record 23 section 6.4,
          * revision 65): they are not on the device list. */
         for (i = 0; stale && i < stale9xRunCount; i++) {
@@ -17040,6 +17663,9 @@ static void helper_installs(unsigned mask)
                     goto left;
                 }
                 plan();
+            }
+            if (k == INST_INF_UAS && uasReport && pass == 0) {
+                uas_considered_9x(1);
             }
             if (!pass_any(k, k == INST_INF_XHCI ? 0 : -1)) {
                 break;
@@ -17297,8 +17923,9 @@ static int plan_9x(void)
     print_plan();
     stk_print_plan();
     stor_print_plan();
+    uas_map_print_plan();
     wpa_plan_out();
-    if (tools_only_run() && !other_in_run()) {
+    if (tools_only_run()) {
         /* Task 46.22: run_tools_only_9x's. */
         out("On Windows 98 SE and ME Setup will copy only the RDC USB tools "
             "to the install\nfolder; DevicePath and the devices are left "
@@ -17441,6 +18068,8 @@ static int tmp_orphan_9x(int doit)
  * split the two. */
 static int run_tools_only_9x(void)
 {
+    int manualCopied;
+
     if (moving()) {
         out("Cannot continue: Setup installs only the RDC USB tools in this "
             "run, and on\nWindows 98 SE and ME it does not move the install "
@@ -17450,7 +18079,7 @@ static int run_tools_only_9x(void)
     }
     left_remove();
     prog_copy_retire();
-    logonly("tools only: no package copy, DevicePath and devices left as "
+    logonly("tools only: DevicePath and devices left as "
             "they are\n");
     if (!begin_move() || !record_dir_locked()) {
         return inst_exit_code(0, 1, flagRestart, flagSteps);
@@ -17463,7 +18092,9 @@ static int run_tools_only_9x(void)
     }
     tray_install();
     own_install();
-    old_dir_cleanup();
+    manualCopied = have_disk_copy();
+    flagFailed |= !manualCopied;
+    old_dir_cleanup(manualCopied);
     arp_write(0);
     return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
 }
@@ -17478,17 +18109,32 @@ static int copy_plan_9x(unsigned mask)
     return copied;
 }
 
+static void stale_usb_repair_skipped(void)
+{
+    if (usbInclude || storChosen) {
+        out("Skipped the disconnected USB binding repair.\n");
+        step(INST_STEP_LEFT, "Skipped the disconnected USB binding repair");
+        flagSteps = 1;
+    }
+}
+
 static int run_install_9x(void)
 {
     int i;
     int steps;
+    int manualCopied;
     INST_U32 before;
     unsigned mask;
 
-    if (tools_only_run() && !other_in_run()) {
+    /* Withdraw the old trigger before any route can ask for a restart. */
+    if (!uas_boot_logon_enabled() && !stScreens && !uas_boot_trigger(NULL)) {
+        out("The previous UAS disk check could not be withdrawn.\n");
+        return INST_EXIT_FAILED;
+    }
+    if (tools_only_run()) {
         return run_tools_only_9x();
     }
-    /* Before the first change, as on NT (record 23 section 5.1 step 5):
+    /* Before changing drivers, as on NT (record 23 section 5.1 step 5):
      * the tree settled, read again and planned again; a plan that no
      * longer matches the one confirmed is not carried out. */
     before = devs_signature();
@@ -17533,10 +18179,16 @@ static int run_install_9x(void)
             "then run Setup\nagain.\n");
         return inst_exit_code(0, flagFailed, flagRestart, 1);
     }
+    if (!recover_controller_inf_9x() || !recover_uas_inf_9x()) {
+        return INST_EXIT_FAILED;
+    }
     left_remove();
     move_ready();
     if (!begin_move()) {
         return inst_exit_code(0, 1, 0, 1);
+    }
+    if (mask == 0 && usbInclude && inst_eng_fn_changes()) {
+        mask = INST_STAGE_ALL;
     }
     if (mask != 0) {
         progNextKind = PK_COPY;
@@ -17562,17 +18214,22 @@ static int run_install_9x(void)
         return inst_exit_code(0, 1, 0, 1);
     }
     if (mask != 0) {
-        step(INST_STEP_DONE, dpLeftOff ? "Package in %s, not on DevicePath" :
+        step(INST_STEP_DONE, dpLeftOff ? "Package in %s, DevicePath limit reached" :
                                          "Package in %s and on DevicePath",
              srcDir);
     }
     /* The upgrade from xHCI98 (design record 0056, section 2.3). */
     if (!upg_stage1()) {
         flagFailed = 1;
+        stale_usb_repair_skipped();
         return inst_exit_code(0, 1, flagRestart, 1);
+    }
+    if (mask & (1U << INST_INF_XHCI)) {
+        refresh_controller_inf_9x();
     }
     drivers_9x();
     if (infFailedRun[INST_INF_UAS]) {
+        stale_usb_repair_skipped();
         return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
     }
     helper_installs(mask);
@@ -17594,24 +18251,29 @@ static int run_install_9x(void)
     own_install();
     cls_install();
     pdr_install();
-    other_run();
-    /* The install directory left off DevicePath above, tried again now
-     * that other_run has taken out the earlier staging it replaces, which
-     * the page's projection already discounted (record 26 section
-     * 6.7.12); still off, a step for the user. */
     if (mask != 0 && dpLeftOff) {
-        if (devicepath_update(srcDir) && !dpLeftOff) {
-            out("%s is now on DevicePath, with the earlier staging removed.\n", srcDir);
-            step(INST_STEP_DONE, "Package in %s and on DevicePath",
-                 srcDir);
-        } else {
-            flagSteps = 1;
-        }
+        flagSteps = 1;
     }
-    old_dir_cleanup();
+    manualCopied = have_disk_copy();
+    flagFailed |= !manualCopied;
+    old_dir_cleanup(manualCopied);
     arp_write(0);
     check_results_9x();
+    if (lastScanOk && usbInclude) {
+        uas_considered_9x(2);
+    }
     psw_write_proposed();
+    if (runCancelled) {
+        stale_usb_repair_skipped();
+    } else if (usbInclude || storChosen) {
+        /* The ordinary xhciuas clear needs a committed replacement.
+         * An upgrade keeps its undo copy until the upgrade ends. */
+        if (!upgBegun && !finish_uas_inf_9x(uasLateReady && !flagFailed)) {
+            uasLateReady = 0;
+            flagSteps = 1;
+        }
+        stale_usb_9x(1);
+    }
     steps = 0;
     for (i = 0; i < devCount; i++) {
         const DEVREC *d = &devs[i];
@@ -18042,7 +18704,8 @@ static int names_reconcile(int uninstall)
         const DEVREC *d = &devs[i];
         const char *canon;
         char rec[INST_FNAME_CHARS];
-        if (!names_dev(d)) {
+        if (!names_dev(d) ||
+            !inst_name_visit(uninstall, d->Present && !d->RegOnly)) {
             continue;
         }
         if (!envNow.Nt && d->KeyGone && !keygone_ours(d)) {
@@ -18109,7 +18772,7 @@ static int names_reconcile(int uninstall)
             }
         }
         RegCloseKey(k);
-        for (i = 0; i < nLeft; i++) {
+        for (i = 0; i < nLeft && inst_name_visit(uninstall, 0); i++) {
             if (keygone_unproven9x(left[i])) {
                 /* An entry with no devnode whose key is gone and which
                  * does not show it the package's (record 23 section 6.3,
@@ -18189,7 +18852,6 @@ typedef BOOL (WINAPI *PFN_SETSELDRV)(HDEVINFO, PSP_DEVINFO_DATA,
 typedef BOOL (WINAPI *PFN_DESTROYDRV)(HDEVINFO, PSP_DEVINFO_DATA, DWORD);
 typedef BOOL (WINAPI *PFN_SETDIPARAMS)(HDEVINFO, PSP_DEVINFO_DATA,
                                        PSP_DEVINSTALL_PARAMS_A);
-#define INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS 0x00000800UL
 
 /* Give a present port back to the best-ranked driver node that is not this
  * package's (Windows' own machine.inf, or a vendor's), per device. */
@@ -18857,12 +19519,15 @@ static int cddb_service_scrub(void)
             }
             continue;
         }
-        memset(svc, 0, sizeof(svc));
-        n = sizeof(svc) - 1;
+        n = sizeof(svc);
         r = RegQueryValueExA(k, "Service", NULL, &type, (LPBYTE)svc, &n);
         RegCloseKey(k);
         if (r == ERROR_FILE_NOT_FOUND) {
             continue;
+        }
+        if (r == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) &&
+            !inst_reg_terminate(svc, n, sizeof(svc))) {
+            r = ERROR_MORE_DATA;
         }
         if (r != ERROR_SUCCESS) {
             /* ERROR_MORE_DATA: longer than any service name of ours, but
@@ -19359,7 +20024,7 @@ static int cddb_scrub(int fix, int *left)
     DWORD n;
     LONG r;
     char name[256];
-    char f[INST_MK_FILTERS];
+    char f[INST_MK_FILTERS + 2];
     char nf[INST_MK_FILTERS];
     size_t ob;
     int act;
@@ -19656,6 +20321,28 @@ static int mk_delete_copy(void)
     return 0;
 }
 
+/* The service's log, RDCUMARK.LOG, and its folder LogFiles\RdcUsb under the
+ * system directory sys, removed at the uninstall once the service is
+ * stopped. The folder goes only when it is empty, and LogFiles stays: it is
+ * Windows' own. 1 when something was removed. */
+static int mk_delete_log(const char *sys)
+{
+    char dir[INST_PATH_CHARS];
+    char file[INST_PATH_CHARS];
+    int gone = 0;
+
+    join(dir, sizeof(dir), sys, INST_MK_LOG_DIR);
+    join(file, sizeof(file), dir, "RDCUMARK.LOG");
+    SetFileAttributesA(file, FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFileA(file)) {
+        gone = 1;
+    }
+    if (RemoveDirectoryA(dir)) {
+        gone = 1;
+    }
+    return gone;
+}
+
 /* Step 0 of the uninstall (decision M14), and the end of any run that
  * leaves no xhcicm service (decision M13): the mark service stopped, the
  * write mutex taken, every mark removed and read back, then the service's
@@ -19664,6 +20351,7 @@ static int mk_delete_copy(void)
  * registration stay for the next run). */
 static int mk_remove(void)
 {
+    char sys[INST_PATH_CHARS];
     SC_HANDLE scm;
     SC_HANDLE s;
     HANDLE mx;
@@ -19750,6 +20438,12 @@ static int mk_remove(void)
         if (s != NULL) {
             CloseServiceHandle(s);
         }
+    }
+    /* The service is stopped and gone (or marked for deletion): its log and
+     * the log folder go with it. A failed removal above keeps the log. */
+    if (ok && GetSystemDirectoryA(sys, sizeof(sys)) != 0 &&
+        mk_delete_log(sys)) {
+        flagChanged = 1;
     }
     ReleaseMutex(mx);
     CloseHandle(mx);
@@ -20315,10 +21009,14 @@ static int stop_uninstall(const char *why)
 /* Design record 0002, section 8.4 (roadmap question 72): the x86 helper
  * is a legacy driver, so Windows makes a device node of its own for it,
  * ROOT\LEGACY_RDCUHLPR\0000, which stays when the helper's service and
- * file go (read on 2000 and XP). Once the service is gone or marked for
- * deletion the node is removed as the package's devices are, through
- * DIF_REMOVE. A node that cannot be removed is said and does not fail the
- * uninstall: it is a registry entry that loads nothing. */
+ * file go (read on 2000 and XP); the finishing service rdcufin leaves
+ * its node, ROOT\LEGACY_RDCUFIN, instance 0000, the same way (read on
+ * 2000). Once the node's service is gone or marked for deletion the node
+ * is removed as the package's devices are, through DIF_REMOVE. A node that
+ * cannot be removed is said and does not fail the uninstall: it is a
+ * registry entry that loads nothing. */
+static int upg_svc_gone(const char *svc);
+
 static void hlpr_node_remove(void)
 {
     HDEVINFO set;
@@ -20326,12 +21024,10 @@ static void hlpr_node_remove(void)
     SP_REMOVEDEVICE_PARAMS rp;
     SP_DEVINSTALL_PARAMS_A ip;
     char id[INST_ID_CHARS];
+    const char *svc;
     DWORD i;
     int found = 0;
 
-    if (!svc_was_gone("rdcuhlpr")) {
-        return;         /* the helper is kept: its node stays with it */
-    }
     set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
     if (set == INVALID_HANDLE_VALUE) {
         logonly("helper node: the device list could not be opened\n");
@@ -20346,8 +21042,20 @@ static void hlpr_node_remove(void)
             !inst_part_hlpr_node(id)) {
             continue;
         }
+        /* A node goes with its own service: the helper's once the uninstall
+         * has removed it (the helper is kept while xHCI98 or xhcicm still
+         * use it), the finishing service's once its key reads gone. */
+        svc = inst_part_legacy_svc(id);
+        if (svc == NULL ||
+            !(inst_eq(svc, "rdcuhlpr") ? svc_was_gone(svc)
+                                       : upg_svc_gone(svc) == 1)) {
+            logonly("legacy node %s: its service %s is kept or could not "
+                    "be read; the node stays\n", id, svc ? svc : "?");
+            continue;
+        }
         found++;
-        out("Removing the helper's device entry %s ... ", id);
+        out("Removing the %s device entry %s ... ",
+            inst_eq(svc, "rdcuhlpr") ? "helper's" : "finishing service's", id);
         if (opts.List) {
             out("(/list)\n");
             continue;
@@ -20611,7 +21319,9 @@ static int run_uninstall_nt(void)
     /* Keep the immutable NT media until the staged offer is withdrawn. */
     rowFailed = uasFailed;
     if (fn_remove_release(0)) {
-        copies_remove_all();
+        if (!copies_remove_all()) {
+            rowFailed = 1;
+        }
     } else {
         rowFailed = 1;
     }
@@ -20701,7 +21411,63 @@ static int enum9x_exists(const char *id)
         RegCloseKey(k);
         return 1;
     }
-    return e == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    return (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? 0 : -1;
+}
+
+/* The caller has selected a package-owned entry. IOS can keep a SCSI
+ * instance in Enum after its devnode has gone. */
+static int enum9x_drop_stale(const char *id, const char *name, int outcome,
+                           int *exists)
+{
+    char path[INST_ID_CHARS + 16];
+    char *instance;
+    DWORD dn;
+    DWORD subkeys;
+    HKEY k;
+    LONG e;
+    int empty;
+
+    if (envNow.Nt || outcome != INST_DI_OUT_ABSENT || *exists != 1 ||
+        api.Locate == NULL || !inst_starts(id, "SCSI\\") ||
+        strlen(id) >= INST_ID_CHARS) {
+        return 0;
+    }
+    strcpy(path, "Enum\\");
+    strcat(path, id);
+    instance = strchr(path + sizeof("Enum\\SCSI\\") - 1, '\\');
+    if (instance == NULL || instance[-1] == '\\' || instance[1] == '\0' ||
+        strchr(instance + 1, '\\') != NULL ||
+        !inst_enum9x_stale(outcome, *exists, api.Locate(&dn, (char *)id, 0))) {
+        return 0;
+    }
+    /* On 9x RegDeleteKeyA removes the instance's subkeys too. */
+    e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, path);
+    if (e != ERROR_SUCCESS) {
+        logonly("  HKLM\\%s could not be deleted (error %ld).\n", path, e);
+        return 0;
+    }
+    *instance = '\0';
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k) ==
+        ERROR_SUCCESS) {
+        empty = RegQueryInfoKeyA(k, NULL, NULL, NULL, &subkeys, NULL, NULL,
+                                 NULL, NULL, NULL, NULL, NULL) ==
+                ERROR_SUCCESS && subkeys == 0;
+        RegCloseKey(k);
+        if (empty) {
+            e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, path);
+            logonly("  Empty parent HKLM\\%s: RegDeleteKeyA returned %ld.\n",
+                    path, e);
+            /* Cosmetic: the instance itself is already gone. */
+        }
+    }
+    *exists = enum9x_exists(id);
+    if (*exists != 0) {
+        return 0;
+    }
+    out("  %s removed (stale entry).\n", id);
+    step(INST_STEP_DONE, "%s removed (stale entry)", name);
+    flagChanged = 1;
+    return 1;
 }
 
 /* One entry looked at: added when it is the package's. */
@@ -20793,15 +21559,16 @@ static void un9x_consider(const char *id)
 }
 
 /* The walk of HKLM\Enum, three levels. 1 when read whole. */
-static int walk_enum_9x(int (*visit)(const char *, void *), void *context)
+static int walk_enum_bus_9x(const char *bus,
+                            int (*visit)(const char *, void *), void *context)
 {
     HKEY e1;
     HKEY e2;
     HKEY e3;
     char n1[64];
-    char n2[INST_ID_CHARS];
-    char n3[INST_ID_CHARS];
-    char id[INST_ID_CHARS * 2];
+    char n2[256];
+    char n3[256];
+    char id[sizeof(n1) + sizeof(n2) + sizeof(n3)];
     DWORD i;
     DWORD j;
     DWORD l;
@@ -20822,6 +21589,9 @@ static int walk_enum_9x(int (*visit)(const char *, void *), void *context)
                 ok = 0;
             }
             break;
+        }
+        if (bus != NULL && !inst_eq(n1, bus)) {
+            continue;
         }
         if (RegOpenKeyExA(e1, n1, 0, KEY_READ, &e2) != ERROR_SUCCESS) {
             ok = 0;
@@ -20861,6 +21631,376 @@ static int walk_enum_9x(int (*visit)(const char *, void *), void *context)
     }
     RegCloseKey(e1);
     return ok;
+}
+
+static int walk_enum_9x(int (*visit)(const char *, void *), void *context)
+{
+    return walk_enum_bus_9x(NULL, visit, context);
+}
+
+#define STALE_USB_KEY INST_DIR_KEY "\\StaleUsbBindings"
+
+typedef struct _STALE_USB_9X {
+    char Id[INST_ID_CHARS];
+    char Driver[INST_DRIVER_BYTES];
+} STALE_USB_9X;
+
+typedef struct _STALE_USB_SCAN {
+    STALE_USB_9X Nodes[INST_MAX_STALE];
+    unsigned Count;
+    unsigned More;
+    unsigned LongIds;
+    int Report;
+} STALE_USB_SCAN;
+
+/* A path, a driver list, or an unread directory cannot prove absence. */
+static int stale_usb_image(const char *image)
+{
+    static const char *const dirs[] = {
+        "SYSTEM32\\DRIVERS", "SYSTEM\\IOSUBSYS", "SYSTEM32", "SYSTEM", ""
+    };
+    char win[INST_PATH_CHARS], path[INST_PATH_CHARS];
+    UINT n = GetWindowsDirectoryA(win, sizeof(win));
+    unsigned i;
+    size_t len = strlen(image);
+
+    if (n == 0 || n >= sizeof(win) || len <= 4 ||
+        image[strspn(image, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                            "0123456789_-.")] ||
+        !inst_eq(image + len - 4, ".sys")) {
+        return -1;
+    }
+    for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        if (n + strlen(dirs[i]) + strlen(image) + 3 >= sizeof(path)) {
+            return -1;
+        }
+        inst_copy(path, win, sizeof(path));
+        if (*dirs[i]) {
+            join(path, sizeof(path), path, dirs[i]);
+        }
+        join(path, sizeof(path), path, image);
+        if (file_state(path) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int stale_usb_read(const char *id, char *driver, char *image,
+                          size_t imageCap)
+{
+    char path[INST_DRIVER_PATH_CHARS];
+    DEVREC d;
+    DEVIDS ids;
+    int transport;
+    int state;
+    DWORD dn;
+
+    image[0] = '\0';
+    if (api.Locate == NULL ||
+        api.Locate(&dn, (char *)id, 0) != INST_CR_NO_SUCH_DEVNODE ||
+        reg9x_driver(id, driver) != 1 || !inst_driver_value_form(0, driver) ||
+        !inst_driver_key_path(path, sizeof(path), 0, driver)) {
+        return 0;
+    }
+    state = reg_text3(HKEY_LOCAL_MACHINE, path, "NTMPDriver", image, (DWORD)imageCap);
+    if (state < 0) {
+        return 0;
+    }
+    if (state == 0) {
+        /* IOS and third-party loaders can bind without an NTMPDriver. */
+        reg_text3(HKEY_LOCAL_MACHINE, path, "PortDriver", image, (DWORD)imageCap);
+    }
+    memset(&d, 0, sizeof(d));
+    inst_copy(d.Id, id, sizeof(d.Id));
+    ids9x(0, &d, 1);
+    ids = dev_ids(&d);
+    transport = inst_usb_storage(ids.Compat, ids.CompatBytes);
+    dev_release(&d);
+    return inst_usb_binding(transport, image, state > 0 ? stale_usb_image(image) : -1);
+}
+
+static int stale_usb_visit(const char *id, void *context)
+{
+    STALE_USB_SCAN *s = (STALE_USB_SCAN *)context;
+    char driver[INST_DRIVER_BYTES];
+    char image[INST_PATH_CHARS];
+    int verdict;
+
+    if (strlen(id) >= INST_ID_CHARS) {
+        logonly("Disconnected USB device ID too long, skipped: %s\n", id);
+        s->LongIds++;
+        return 1;
+    }
+    verdict = stale_usb_read(id, driver, image, sizeof(image));
+    if (!verdict || (s->Report == 2 && upgBegun && upgUas &&
+                     inst_eq(image, "xhciuas.sys"))) {
+        return 1;
+    }
+    if ((verdict & INST_USB_STALE) && s->Count == INST_MAX_STALE) {
+        s->More++;
+        return 1;
+    }
+    if (s->Report) {
+        out("  Disconnected USB device %s\n    Driver %s (%s): %s.\n",
+            id, driver, *image ? image : "image name unavailable",
+            verdict & INST_USB_STALE ? "stale binding" : "other storage driver");
+    }
+    if (s->Report == 2 && !(verdict & INST_USB_STALE)) {
+        steps_add_id(id, "Disconnected USB device uses another storage driver. Its binding was kept");
+    }
+    if (verdict & INST_USB_STALE) {
+        STALE_USB_9X *r;
+        r = &s->Nodes[s->Count++];
+        inst_copy(r->Id, id, sizeof(r->Id));
+        inst_copy(r->Driver, driver, sizeof(r->Driver));
+    }
+    return 1;
+}
+
+/* The backup is a value named by the full Enum instance ID. Leave any
+ * earlier backup alone, so a later disconnected binding cannot replace it. */
+static int stale_usb_kept(const char *id, const char *reason)
+{
+    logonly("Disconnected USB binding %s: %s.\n", id, reason);
+    return 0;
+}
+
+static int stale_usb_save(HKEY journal, const STALE_USB_9X *r)
+{
+    char old[INST_DRIVER_BYTES];
+    int read = reg_text3(HKEY_LOCAL_MACHINE, STALE_USB_KEY, r->Id, old, sizeof(old));
+
+    if (read < 0) {
+        return stale_usb_kept(r->Id, "could not read the undo record");
+    }
+    if (read == 1 && !inst_eq(old, r->Driver)) {
+        return stale_usb_kept(r->Id, "existing undo record names another driver");
+    }
+    if (read == 0 &&
+        RegSetValueExA(journal, r->Id, 0, REG_SZ, (const BYTE *)r->Driver,
+                       (DWORD)strlen(r->Driver) + 1) != ERROR_SUCCESS) {
+        return stale_usb_kept(r->Id, "could not write the undo record");
+    }
+    if (RegFlushKey(journal) != ERROR_SUCCESS) {
+        return stale_usb_kept(r->Id, "could not flush the undo record");
+    }
+    return 1;
+}
+
+static int stale_usb_absent(const char *id)
+{
+    DWORD dn;
+
+    return api.Locate != NULL &&
+           api.Locate(&dn, (char *)id, 0) == INST_CR_NO_SUCH_DEVNODE;
+}
+
+/* The caller has already saved the original binding in its journal. */
+static const char *usb9x_clear_driver(const char *id, const char *expected)
+{
+    char path[INST_ID_CHARS + sizeof("Enum\\")];
+    char driver[INST_DRIVER_BYTES];
+    const char *why = NULL;
+    HKEY key;
+
+    sprintf(path, "Enum\\%s", id);
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                      &key) != ERROR_SUCCESS) {
+        return "could not open the Enum key for the clear";
+    }
+    if (reg9x_driver(id, driver) != 1 || !inst_eq(expected, driver)) {
+        why = "Driver value changed or could not be read before the clear";
+    } else if (!stale_usb_absent(id)) {
+        why = "device absence could not be confirmed before the clear";
+    } else if (RegDeleteValueA(key, "Driver") != ERROR_SUCCESS) {
+        why = "could not delete the Driver value";
+    } else if (RegFlushKey(key) != ERROR_SUCCESS) {
+        why = "Driver value deleted but the change could not be flushed";
+    }
+    RegCloseKey(key);
+    return why;
+}
+
+static int stale_usb_clear(HKEY journal, const STALE_USB_9X *r, const BDK_PATH *boot)
+{
+    char driver[INST_DRIVER_BYTES];
+    char image[INST_PATH_CHARS];
+    const char *why;
+    int verdict;
+
+    if (!stale_usb_absent(r->Id)) {
+        return stale_usb_kept(r->Id, "device absence could not be confirmed");
+    }
+    verdict = stale_usb_read(r->Id, driver, image, sizeof(image));
+    if (!inst_usb_clear_binding(verdict, verdict != 0, inst_bdk_has(boot, r->Id))) {
+        return stale_usb_kept(r->Id, "binding is no longer verified stale or is on the Windows drive path");
+    }
+    if (!inst_eq(r->Driver, driver)) {
+        return stale_usb_kept(r->Id, "Driver value changed since the scan");
+    }
+    if (inst_eq(image, "xhciuas.sys")) {
+        if (upgBegun && upgUas) {
+            return stale_usb_kept(r->Id, "the xHCI98 upgrade handles this binding");
+        }
+        if (upgBegun || !uasLateReady || flagFailed) {
+            return stale_usb_kept(r->Id, "the RDC UAS INF search is not ready");
+        }
+    }
+    if (!stale_usb_save(journal, r)) {
+        return 0;
+    }
+    why = usb9x_clear_driver(r->Id, r->Driver);
+    return why == NULL || stale_usb_kept(r->Id, why);
+}
+
+/* A missing Enum key or any Driver value ends the need for manual undo. */
+static int stale_usb_undo_needed(const char *id)
+{
+    char path[INST_ID_CHARS + sizeof("Enum\\")];
+    HKEY key;
+    LONG r;
+
+    sprintf(path, "Enum\\%s", id);
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key);
+    if (r != ERROR_SUCCESS) {
+        return (r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND) ? 0 : -1;
+    }
+    r = RegQueryValueExA(key, "Driver", NULL, NULL, NULL, NULL);
+    RegCloseKey(key);
+    return r == ERROR_FILE_NOT_FOUND ? 1 : r == ERROR_SUCCESS ? 0 : -1;
+}
+
+static int stale_usb_prune(void)
+{
+    char id[INST_ID_CHARS];
+    HKEY journal;
+    DWORD i = 0, len, keys = 0;
+    LONG r;
+    int ok = 1, needed;
+
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, STALE_USB_KEY, 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, &journal);
+    if (r != ERROR_SUCCESS) {
+        return r == ERROR_FILE_NOT_FOUND;
+    }
+    for (;;) {
+        len = sizeof(id);
+        r = RegEnumValueA(journal, i, id, &len, NULL, NULL, NULL, NULL);
+        if (r == ERROR_NO_MORE_ITEMS) {
+            break;
+        }
+        if (r != ERROR_SUCCESS) {
+            ok = 0;
+            break;
+        }
+        needed = stale_usb_undo_needed(id);
+        if (needed == 0 && RegDeleteValueA(journal, id) == ERROR_SUCCESS) {
+            logonly("Disconnected USB binding %s: obsolete undo record removed.\n", id);
+            continue;
+        }
+        if (needed != 1) {
+            logonly("Disconnected USB binding %s: could not prune the undo record.\n", id);
+            ok = 0;
+        }
+        i++;
+    }
+    if (RegQueryInfoKeyA(journal, NULL, NULL, NULL, &keys, NULL, NULL, NULL,
+                         NULL, NULL, NULL, NULL) != ERROR_SUCCESS ||
+        RegFlushKey(journal) != ERROR_SUCCESS) {
+        ok = 0;
+    }
+    RegCloseKey(journal);
+    return ok && (i != 0 || keys != 0 ||
+                  RegDeleteKeyA(HKEY_LOCAL_MACHINE, STALE_USB_KEY) == ERROR_SUCCESS);
+}
+
+static void stale_usb_steps(const STALE_USB_SCAN *s, const char *why)
+{
+    unsigned i;
+
+    for (i = 0; i < s->Count; i++) {
+        steps_add_id(s->Nodes[i].Id, why);
+    }
+}
+
+static void stale_usb_9x(int apply)
+{
+    static STALE_USB_SCAN s;
+    static BDK_PATH boot;
+    char win[INST_PATH_CHARS], answer[16];
+    char letter = '\0';
+    unsigned i;
+    UINT len;
+    HKEY journal;
+    int complete;
+
+    memset(&s, 0, sizeof(s));
+    s.Report = apply ? 2 : 1;
+    complete = walk_enum_bus_9x("USB", stale_usb_visit, &s);
+    if (s.More) {
+        out("First %u disconnected stale USB bindings listed, and %u more kept. See issue 0064.\n",
+            s.Count, s.More);
+    }
+    if (s.LongIds) {
+        out("Skipped %u disconnected USB device IDs that were too long. See the Setup log and issue 0064.\n",
+            s.LongIds);
+    }
+    if (apply && (s.More || s.LongIds)) {
+        step(INST_STEP_LEFT, "Some disconnected USB devices were skipped. See the Setup log and issue 0064");
+        flagSteps = 1;
+    }
+    if (!complete) {
+        out("Some disconnected USB bindings could not be read. They are kept.\n");
+        if (apply) {
+            stale_usb_steps(&s, "Disconnected USB binding kept because the scan was incomplete");
+        }
+        flagSteps |= apply;
+        return;
+    }
+    if (!s.Count || !apply || opts.List) {
+        return;
+    }
+    if (dpLeftOff) {
+        stale_usb_steps(&s, "Disconnected USB binding kept because the driver search path is incomplete");
+        flagSteps = 1;
+        return;
+    }
+    if (!opts.Yes &&
+        (!ask(INST_Q_STALE_USB, "Clear the stale driver bindings of disconnected USB devices?\n"
+             "Windows can search for a driver when they are connected again.\n"
+             "Enter for [Y]: ", 0, 0, 1, NULL, answer, sizeof(answer)) ||
+         inst_tb_answer(answer, 1) != 1)) {
+        stale_usb_steps(&s, "Disconnected USB binding kept at your request");
+        return;
+    }
+    len = GetWindowsDirectoryA(win, sizeof(win));
+    if (len >= 2 && len < sizeof(win) && win[1] == ':') {
+        letter = win[0];
+    }
+    inst_bdk_read_module(api.CfgMgr, letter, &boot, NULL);
+    if (boot.State != BDK_PRESENT) {
+        stale_usb_steps(&s, "Disconnected USB binding kept because the Windows drive could not be traced. See the Device Manager workaround in issue 0064");
+        flagSteps = 1;
+        return;
+    }
+    if (!go_on() ||
+        RegCreateKeyExA(HKEY_LOCAL_MACHINE, STALE_USB_KEY, 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &journal, NULL) != ERROR_SUCCESS) {
+        stale_usb_steps(&s, "Disconnected USB binding kept because the backup could not be opened");
+        flagSteps = 1;
+        return;
+    }
+    for (i = 0; i < s.Count && go_on(); i++) {
+        if (stale_usb_clear(journal, &s.Nodes[i], &boot)) {
+            steps_add_id(s.Nodes[i].Id, "Disconnected USB binding cleared. Connect the device and restart");
+            flagChanged = 1;
+        } else {
+            steps_add_id(s.Nodes[i].Id, "Disconnected USB binding could not be cleared. See the Setup log");
+            flagSteps = 1;
+        }
+    }
+    RegCloseKey(journal);
 }
 
 static int un9x_visit(const char *id, void *context)
@@ -20946,6 +22086,9 @@ static int un9x_remove(const char *id)
     }
     flagChanged = 1;
     v = enum9x_exists(id);
+    if (enum9x_drop_stale(id, d.Desc[0] ? d.Desc : d.Id, o, &v)) {
+        return 1;
+    }
     if (v != 0) {
         out("  %s is %s after its removal.\n", id,
             v > 0 ? "still recorded" : "unreadable");
@@ -21180,6 +22323,9 @@ static int remove_9x_devnodes(void)
             }
             flagChanged = 1;
             v = enum9x_exists(u->Id);
+            if (enum9x_drop_stale(u->Id, u->Desc[0] ? u->Desc : u->Id, o, &v)) {
+                continue;
+            }
             if (v != 0) {
                 /* Record 27 section 9: an entry left is an incomplete
                  * uninstall (exit 4); an Enum that cannot be read, a
@@ -21265,8 +22411,9 @@ static void oem_name_forget(const char *path, const char *shortPath)
  * section 9.2 step 4's rule), in INF and INF\OTHER, each with its .PNF:
  * listed (list 1), or deleted once no entry of the package is left. 0
  * when one could not be deleted. A hash limits withdrawal to the
- * published copies of one owned selection. Size is known only when the
- * private INF still matches the Selection. */
+ * published copies of one owned selection, except for the fixed UAS
+ * OEM path whose INF may have no file queue. Size is known only when
+ * the private INF still matches the Selection. */
 static int infs_9x(int list, const char *hash, const DWORD *size)
 {
     char win[INST_PATH_CHARS];
@@ -21308,7 +22455,11 @@ static int infs_9x(int list, const char *hash, const DWORD *size)
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                 continue;
             }
-            if (hash != NULL) {
+            if (i == 1 && inst_eq(fd.cFileName, strrchr(uasInf9x, '\\') + 1)) {
+                text = read_file(path, NULL);
+                match = text == NULL ? -1 : inst_inf_is_ours_for(text, "rdcuas");
+                free(text);
+            } else if (hash != NULL) {
                 match = other_hash(path, hex);
                 if (match == 1) {
                     match = inst_eq(hash, hex);
@@ -21321,15 +22472,15 @@ static int infs_9x(int list, const char *hash, const DWORD *size)
                         free(text);
                     }
                 }
+                if (match < 0 && size != NULL &&
+                    (fd.nFileSizeHigh != 0 || fd.nFileSizeLow != *size)) {
+                    logonly("%s: unreadable INF of a different size kept\n", path);
+                    continue;
+                }
             } else {
                 text = read_file(path, NULL);
                 match = text == NULL ? -1 : inst_inf_is_ours(text);
                 free(text);
-            }
-            if (match < 0 && size != NULL &&
-                (fd.nFileSizeHigh != 0 || fd.nFileSizeLow != *size)) {
-                logonly("%s: unreadable INF of a different size kept\n", path);
-                continue;
             }
             if (match < 0) {
                 /* Whose it is cannot be established: the steps after it
@@ -21602,8 +22753,8 @@ static int rename_pending_9x(char *what, size_t cap)
 static int run_uninstall_9x_locked(void);
 
 /* The 98 SE and ME uninstall under the placement lock (draft 69): no
- * install queues a replacement between the withdrawal, the pending-rename
- * guard and the files' removal. */
+ * install queues a replacement between the pending-rename guard and the
+ * files' removal. */
 static int run_uninstall_9x(void)
 {
     HANDLE m = NULL;
@@ -21700,6 +22851,12 @@ static int run_uninstall_9x_locked(void)
     if (!go_on()) {
         return stop_uninstall("cancelled.");
     }
+    if (!uas_boot_trigger(NULL)) {
+        return stop_uninstall("the scheduled UAS disk check could not be withdrawn.");
+    }
+    if (!recover_controller_inf_9x() || !recover_uas_inf_9x()) {
+        return stop_uninstall("a staged INF journal could not be recovered.");
+    }
     /* The copies go only once DevicePath no longer names them: a search
      * path must never point at a removed source. */
     if (!devicepath_update(NULL)) {
@@ -21764,6 +22921,9 @@ static int run_uninstall_9x_locked(void)
     if (!names_reconcile(1)) {
         return stop_uninstall("a controller's name this package gave it "
                               "could not be removed.");
+    }
+    if (!stale_usb_prune()) {
+        return stop_uninstall("the disconnected USB binding undo record could not be pruned.");
     }
     finish_remove(0);
     out("\nWindows will look for a driver for the controller on next "
@@ -23186,17 +24346,15 @@ static void tb_confirm(int nhiK, int u, INST_U32 member)
     join(path, sizeof(path), "SYSTEM\\CurrentControlSet\\Enum",
          tbn[tbh[nhiK].Node].R.Id);
     join(path, sizeof(path), path, "Device Parameters");
-    /* All zero first: a REG_SZ stored without its NUL ends inside the
-     * buffer at the length read. */
-    memset(name, 0, sizeof(name));
+    name[0] = '\0';
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k) ==
         ERROR_SUCCESS) {
-        n = sizeof(name) - 1;
+        n = sizeof(name);
         if (RegQueryValueExA(k, CM_Q_NAME_VALUE, NULL, &type, (LPBYTE)name,
-                             &n) != ERROR_SUCCESS || type != REG_SZ) {
+                             &n) != ERROR_SUCCESS || type != REG_SZ ||
+            !inst_reg_terminate(name, n, sizeof(name))) {
             name[0] = '\0';
         }
-        name[sizeof(name) - 1] = '\0';
         RegCloseKey(k);
     }
     if (name[0] == '\0' || strlen(name) > 16) {
@@ -23329,15 +24487,14 @@ static int tb_token(int k, INST_EJ_TOKEN *tok)
         ERROR_SUCCESS) {
         return 0;
     }
-    n = sizeof(name) - 1;
+    n = sizeof(name);
     ok = RegQueryValueExA(key, CM_Q_NAME_VALUE, NULL, &type,
                           (LPBYTE)name, &n) == ERROR_SUCCESS &&
-         type == REG_SZ && n > 1;
+         type == REG_SZ && n > 1 && inst_reg_terminate(name, n, sizeof(name));
     RegCloseKey(key);
     if (!ok) {
         return 0;
     }
-    name[n < sizeof(name) ? n : sizeof(name) - 1] = '\0';
     _snprintf(dev, sizeof(dev) - 1, "\\\\.\\%s", name);
     dev[sizeof(dev) - 1] = '\0';
     h = CreateFileA(dev, GENERIC_READ | GENERIC_WRITE,
@@ -24253,7 +25410,7 @@ static void usb_apply(int include)
         if (infKeep[k] == NULL) {
             infKeep[k] = infText[k];
         }
-        infText[k] = (include && (k != INST_INF_UAS || uasInclude)) ?
+        infText[k] = (include && (k != INST_INF_UAS || uasInclude || upgUas)) ?
                      infKeep[k] : NULL;
     }
     usbInclude = include ? 1 : 0;
@@ -25690,7 +26847,7 @@ static int pfwsys_image(char *name, DWORD cap)
     const char *slash;
     HKEY k;
     DWORD type = 0;
-    DWORD n = sizeof(path) - 1;
+    DWORD n = sizeof(path);
     LONG r;
 
     char key[128];
@@ -25704,13 +26861,13 @@ static int pfwsys_image(char *name, DWORD cap)
     if (r != ERROR_SUCCESS) {
         return -1;
     }
-    memset(path, 0, sizeof(path));
     r = RegQueryValueExA(k, "ImagePath", NULL, &type, (BYTE *)path, &n);
     RegCloseKey(k);
     if (r == ERROR_FILE_NOT_FOUND) {
         return -2;          /* a key without ImagePath: a creation cut short */
     }
-    if (r != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
+    if (r != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) ||
+        !inst_reg_terminate(path, n, sizeof(path))) {
         return -1;
     }
     slash = strrchr(path, '\\');
@@ -27074,7 +28231,7 @@ static int stor_oem_value(const char *path, int which, char *vname,
     }
     for (vi = 0;; vi++) {
         n = cap;
-        dn = sizeof(vdata) - 1;
+        dn = sizeof(vdata);
         r = RegEnumValueA(k, vi, vname, &n, NULL, &type, (LPBYTE)vdata, &dn);
         if (r == ERROR_NO_MORE_ITEMS) {
             break;
@@ -27083,8 +28240,11 @@ static int stor_oem_value(const char *path, int which, char *vname,
             RegCloseKey(k);
             return -1;
         }
-        vdata[type == REG_SZ && dn < sizeof(vdata) ? dn : 0] = '\0';
-        if (inst_oem_name_ours(vname, path, alias) &&
+        if (type == REG_SZ && !inst_reg_terminate(vdata, dn, sizeof(vdata))) {
+            RegCloseKey(k);
+            return -1;
+        }
+        if (type == REG_SZ && inst_oem_name_ours(vname, path, alias) &&
             inst_eq(vdata, instStorFile[which].Name)) {
             RegCloseKey(k);
             return 1;
@@ -27183,7 +28343,7 @@ static int stor_filter_names(const char *id, const char *name,
                              const char *file)
 {
     char path[INST_ID_CHARS + 16];
-    char data[1024];
+    char data[1024 + 2];
     HKEY k;
     DWORD type;
     DWORD n = sizeof(data) - 2;
@@ -27208,7 +28368,7 @@ static int stor_filter_names(const char *id, const char *name,
     if (r == ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    if (r != ERROR_SUCCESS || n >= sizeof(data) - 2 ||
+    if (r != ERROR_SUCCESS || n > sizeof(data) - 2 ||
         (type != REG_SZ && type != REG_MULTI_SZ && type != REG_BINARY)) {
         return -1;
     }
@@ -27393,6 +28553,10 @@ static void stor_read_states(int st[INST_STOR_COUNT])
 static void stor_read(void)
 {
     storHere = 0;
+    if (!envNow.Nt && envNow.Minor == 90) {
+        nusb_read();
+        return;
+    }
     if (opts.Uninstall || !stor_98se()) {
         return;
     }
@@ -27416,28 +28580,50 @@ static void stor_read(void)
             storHalf);
 }
 
-/* 1 when this run installs the storage front end, the bridge apart: the
- * USB drivers in the run, the clean outcome, the driver carried, the box
- * ticked and /nostorage not given (design record 0072, section 3.3). The
- * plan says this before the bridge is known; a bridge that then fails is
- * said in the run's steps. */
+static int stor_outcome(void);
+
+/* Plan the front end before the bridge is known. The run publishes the
+ * INF only after the selected storage bridge succeeds. */
+
 static int stor_will_install(void)
 {
     return usbInclude &&
-           inst_cls_stor_pending(nusbHaveDriver, nusbRes.Outcome,
+           inst_cls_stor_pending(nusbHaveDriver, stor_outcome(),
                                  storChosen, opts.NoStorage);
 }
 
-static int stor_kept(void)
+static int stor_nusb_detected(void)
 {
-    return storHere && nusbRes.Outcome == NUSB_COHERENT;
+    int i;
+    if (!storHere) return 0;
+    if (nusbIn.StorNusb || nusbIn.UnitNusb ||
+        nusbRes.StorByNusb || nusbRes.Outcome == NUSB_COHERENT ||
+        nusbRes.Outcome == NUSB_LEFT) return 1;
+    for (i = 0; i < NUSB_FILES; i++) {
+        if (instNusbFile[i].Part == NUSB_PART_STOR &&
+            inst_nusb_file_owner(&nusbIn, instNusbFile[i].Name) == NUSB_FO_NUSB) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Positive NUSB evidence permits an explicit choice. Other unread
+ * storage evidence cannot authorize publication. */
+static int stor_outcome(void)
+{
+    return stor_nusb_detected() ? NUSB_CLEAN : nusbRes.Outcome;
 }
 
 /* The row's lines: what was found, NUSB's entry, the lone USBSTOR.INF. */
 static void stor_note(char *out, size_t cap)
 {
-    inst_nusb_note(&nusbRes, nusbHaveDriver, stor_will_install(), out, cap);
-    if (storHalf && cap > 0 && !stor_kept()) {
+    if (stor_nusb_detected()) {
+        inst_copy(out, inst_page_text(INST_PT_STOR_T), cap);
+    } else {
+        inst_nusb_note(&nusbRes, nusbHaveDriver, stor_will_install(), out, cap);
+    }
+    if (storHalf && cap > 0) {
         strncat(out, " ", cap - strlen(out) - 1);
         strncat(out, inst_stor_half_text(0), cap - strlen(out) - 1);
     }
@@ -27481,10 +28667,6 @@ static void stor_print_plan(void)
         return;
     }
     stor_note(note, sizeof(note));
-    if (stor_kept()) {
-        out("%s\n\n", note);
-        return;
-    }
     out("USB storage on Windows 98 SE:\n");
     stor_out_wrapped("  ", note);
     out("\n");
@@ -27499,6 +28681,22 @@ static void stor_question(void)
 /* A file of the package's copy (package_files): the source path. */
 static void pkg_src(const char *rel, char *path, size_t cap)
 {
+    if (haveDiskCopy) {
+        int i;
+        for (i = 0; i < instPkgFileCount; i++) {
+            const char *pr = instPkgFiles[i].Fam[pkgFam];
+            const char *local = instPkgFiles[i].Local;
+            if (pr != NULL && have_disk_offer(local, pr)) {
+                const char *manual = have_disk_rel(local, pr);
+                if (manual != NULL && inst_eq(manual, rel)) {
+                    join(path, cap, inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+                    return;
+                }
+            }
+        }
+        path[0] = '\0';
+        return;
+    }
     if (inst_pkg_offer_file(rel)) {
         join(path, cap, root, rel);
     } else if (!pkg_path(rel, path, cap)) {
@@ -27772,6 +28970,8 @@ static int nusb_reg_dev(void *ctx, int i, NUSB_DEVIN *out)
     out->Ehci = dev_has_id(d, "PCI\\CC_0C0320");
     out->Bulk = kind == INST_STOR_KIND_BULK;
     out->Unit = kind == INST_STOR_KIND_UNIT;
+    out->Uas = kind == INST_STOR_KIND_UAS;
+    out->UasUnit = kind == INST_STOR_KIND_UAS_UNIT;
     out->PackageInf = d->Inf >= 0;
     out->Problem = (unsigned long)d->Problem;
     out->DriverNamed = d->Driver[0] != '\0';
@@ -27857,6 +29057,42 @@ static void nusb_reg_log(void *ctx, const char *line)
     logonly("%s\n", line);
 }
 
+static int nusb_reg_uas_inf(void *ctx, const char *name, int role)
+{
+    char win[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS];
+    char other[INST_PATH_CHARS];
+    char *text;
+    DWORD size;
+    int owned;
+
+    (void)ctx;
+    if (strchr(name, ':') != NULL || strchr(name, '/') != NULL ||
+        (strlen(name) <= 4 || !inst_eq(name + strlen(name) - 4, ".INF")) ||
+        GetWindowsDirectoryA(win, sizeof(win)) == 0) {
+        return 0;
+    }
+    join(path, sizeof(path), win, "INF");
+    join(path, sizeof(path), path, name);
+    join(other, sizeof(other), win, "INF\\OTHER");
+    join(other, sizeof(other), other, name);
+    if (file_state(path) == 0) {
+        inst_copy(path, other, sizeof(path));
+    } else if (file_state(other) != 0) {
+        return 0;
+    }
+    text = read_file(path, &size);
+    if (text == NULL) {
+        return 0;
+    }
+    owned = strlen(text) == size &&
+            (role == NUSB_ROLE_UAS ?
+             inst_inf_rdc_driver(text, "NTMPDriver", "rdcuas.sys") :
+             inst_inf_rdc_driver(text, "PortDriver", "rdcuasio.pdr"));
+    free(text);
+    return owned;
+}
+
 static void nusb_read_devs(void)
 {
     NUSB_REG reg;
@@ -27868,13 +29104,14 @@ static void nusb_read_devs(void)
     reg.Text = nusb_reg_text;
     reg.Filter = nusb_reg_filter;
     reg.Parent = nusb_reg_parent;
+    reg.UasInf = nusb_reg_uas_inf;
     reg.Alloc = nusb_reg_alloc;
     reg.Free = nusb_reg_free;
     reg.Log = nusb_reg_log;
     inst_nusb_read_devs(&reg, &nusbIn);
 }
 
-/* READ (98 SE alone): the inputs, the outcome, and every item of it in
+/* READ (98 SE and ME): the inputs, the outcome, and every item of it in
  * the log. Nothing is changed. */
 static void nusb_read(void)
 {
@@ -27882,6 +29119,7 @@ static void nusb_read(void)
     int i;
 
     inst_nusb_input_clear(&nusbIn);
+    nusbIn.Me = envNow.Minor == 90;
     nusb_read_files();
     nusb_read_infs();
     nusb_read_devs();
@@ -27906,114 +29144,142 @@ static void nusb_read(void)
     if (nusbRes.ItemsMore > 0) {
         logonly("nusb: and %d item(s) more\n", nusbRes.ItemsMore);
     }
-    /* Task 11.21: NUSB's storage, where it is, is left as it is; where the
-     * package carries no storage driver (nusbHaveDriver 0), nothing of
-     * storage is offered or changed. */
-    logonly("nusb: storage: nothing of it is changed by this run%s\n",
-            nusbHaveDriver ? " (the driver is carried; the cleanly-absent "
-            "install stages it)" : "");
 }
 
-/* ---- the other USB drivers: usb-wdm-free and usb-wdm-nonfree (record 26
- * section 6.7; roadmap-usb4 task 43.48) ---------------------------------
- *
- * A set is copied from the download's USBDRV\FREE\ or USBDRV\NONFREE\ to
- * the install directory and never installed on a device by Setup; its
- * ticked packages' STAGE lines for this system are staged for the first
- * plug (DevicePath on 98 SE and ME, SetupCopyOEMInf on 2000 and later), and
- * the free set's test certificate is trusted only when asked (the box or
- * /wdmfree:trust). The copies are recorded in a record file per set beside
- * the folders (section 6.7.5), the staging under the set's key. */
+/* A missing or malformed flag cannot qualify a disk as fixed. */
+static int uas_map_removable(const char *id)
+{
+    char path[INST_ID_CHARS + 16];
+    BYTE flag[4];
+    DWORD size = sizeof(flag);
+    DWORD type;
+    HKEY key;
+    LONG result;
 
-typedef struct _OTHFILE {
-    char Rel[INST_OTHER_REL_CHARS];     /* '/'-separated, under the folder */
-    char Hash[65];
-} OTHFILE;
+    sprintf(path, "Enum\\%s", id);
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key) !=
+        ERROR_SUCCESS) {
+        return -1;
+    }
+    result = RegQueryValueExA(key, "Removable", NULL, &type, flag, &size);
+    RegCloseKey(key);
+    if (result == ERROR_SUCCESS) {
+        if (type == REG_SZ && size == 2 && flag[1] == 0 &&
+            (flag[0] == '0' || flag[0] == '1')) {
+            return flag[0] - '0';
+        }
+        if ((type == REG_BINARY && size == 1) ||
+            ((type == REG_DWORD || type == REG_BINARY) && size == 4 &&
+             flag[1] == 0 && flag[2] == 0 && flag[3] == 0)) {
+            return flag[0] <= 1 ? flag[0] : -1;
+        }
+    }
+    return -1;
+}
 
-typedef struct _OTHREAD {
-    char Pkg[64];
-    INST_U32 Mask;
-} OTHREAD;
+static void uas_map_print_parent(const DEVREC *d, int profile)
+{
+    char key[INST_DRIVER_PATH_CHARS];
+    char id[INST_ID_CHARS];
+    char section[64];
+    DWORD dn;
+    DWORD child;
+    DWORD cr;
+    ULONG status;
+    ULONG problem;
+    unsigned fixed = 0;
+    unsigned disks = 0;
+    unsigned units = 0;
+    int incomplete = 0;
+    int mapped;
+    int i;
 
-/* A driver package of a set (record 26 section 6.7.11). */
-typedef struct _OTHPKG {
-    char Id[INST_PKG_ID_CHARS];
-    char Desc[INST_PKG_DESC_MAX + 1];
-    int Kind;
-    int Heading;                /* index into instOtherHeadings            */
-    int Eligible;               /* a STAGE line naming this system         */
-    int Infs;                   /* those lines                             */
-    int CopyHere;               /* COPY lines naming this system           */
-    int Tick;                   /* its box ticked                          */
-    int Wanted;                 /* EXT choice before staging restrictions */
-    int Earlier;                /* staged by an earlier run (its record)   */
-    int Owned;                  /* current publication proved by its record */
-    int Blocked;                /* EXCLUDES bars it, or an unknown staging */
-    char Why[200];
-    int Retick;                 /* other_block: ticked, read again          */
-    char Unfit[200];            /* other_block: unticked, its folders past
-                                   the 9x limit after the ones before it  */
-    int Staged;                 /* the run: INFs or folders staged         */
-    int Failed;
-    int CopyFailed;
-} OTHPKG;
+    mapped = inst_eq(d->Service, "rdcuas") &&
+             driver_key_path(d, key, sizeof(key)) &&
+             reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", section,
+                       sizeof(section)) == 1 && inst_eq(section, "Uas.MapDev");
+    if (inst_has_text(d->Desc, "card reader") ||
+        inst_has_text(d->Desc, "card-reader") ||
+        inst_has_text(d->Friendly, "card reader") ||
+        inst_has_text(d->Friendly, "card-reader")) {
+        units |= NUSB_UAS_REMOVABLE;
+    }
+    inst_copy(id, d->Id, sizeof(id));
+    if (api.Locate != NULL && api.Child != NULL && api.Sibling != NULL &&
+        api.DeviceId != NULL && api.Status != NULL &&
+        api.Locate(&dn, id, 0) == INST_CR_SUCCESS) {
+        cr = api.Child(&child, dn, 0);
+        for (i = 0; cr == INST_CR_SUCCESS && i < INST_MAX_DEVS; i++) {
+            int kind;
 
-typedef struct _OTHSET {
-    int State;                  /* INST_OTHER_*                            */
-    char Src[INST_PATH_CHARS];  /* the download's folder                   */
-    char *Sums;                 /* its SHA256.TXT's bytes, as hashed       */
-    DWORD SumsLen;
-    OTHFILE *Files;
-    int Count;
-    INST_STAGE_LINE *Stage;
-    int StageCount;
-    OTHREAD *Read;
-    int ReadCount;
-    int Include;                /* the row ticked                          */
-    int StageOn;                /* a package of it ticked (section 6.7.11) */
-    OTHPKG *Pkg;
-    int PkgCount;
-    INST_STAGE_META *Meta;      /* its STAGE.TXT's metadata lines          */
-    int MetaCount;
-    char Earlier[600];          /* the earlier staging's words             */
-    char EarlierIds[INST_PKG_MAX * 4][INST_PKG_ID_CHARS + 16];
-    int EarlierCount;           /* "set:id" of every package recorded      */
-    int EarlierUnknown;         /* a record no package explains            */
-    int ForThis;                /* STAGE lines naming this system          */
-    /* the run's outcome, for the Finish page */
-    int Ran;
-    int InFolder;
-    int StagedNow;
-    char LeftOut[200];
-    char Why[200];
-} OTHSET;
+            if (api.DeviceId(child, id, sizeof(id), 0) != INST_CR_SUCCESS) {
+                incomplete = 1;
+            } else {
+                id[sizeof(id) - 1] = '\0';
+                kind = inst_nusb_uas_unit(id, uas_map_removable(id));
+                units |= kind;
+                if (kind == NUSB_UAS_UNKNOWN ||
+                    api.Status(&status, &problem, child, 0) != INST_CR_SUCCESS ||
+                    !(status & INST_DN_STARTED) || problem) {
+                    incomplete = 1;
+                } else if (kind == NUSB_UAS_FIXED) {
+                    fixed++;
+                }
+                /* Mapped disk IDs describe only the published subset. */
+                if (inst_starts(id, "RDCUUAS\\Disk")) {
+                    disks++;
+                }
+            }
+            cr = api.Sibling(&child, child, 0);
+        }
+        incomplete |= cr != INST_CR_NO_SUCH_DEVINST;
+    } else {
+        incomplete = 1;
+    }
+    out("  UAS %s\n    %s\n", d->Id,
+        inst_nusb_uas_plan(mapped, units, fixed, incomplete, profile));
+    if (mapped) {
+        if (d->Problem != 0) {
+            out("    problem code %lu\n", (unsigned long)d->Problem);
+        }
+        out("    Published Windows Map disk entries read: %u.\n", disks);
+    }
+}
 
-static OTHSET oth[INST_SET_COUNT];
-static char othSwitchErr[400];  /* a /wdm...:stage= id refused at the read */
-static int other_pkgs_build(OTHSET *o, int set);
-static int ext_policy(OTHSET *o);
-static int ext_copy_file(const OTHSET *o, const char *rel);
-static const char *other_set_tag(int set);
-static int othTrust;            /* the trust box ticked (or /wdmfree:trust) */
-static int other_trust_offered(void);
+static void uas_map_print_plan(void)
+{
+    int i;
+    int profile;
+
+    if (opts.Uninstall || !uasInclude || envNow.Nt ||
+        (!stor_98se() && envNow.Minor != 90)) {
+        return;
+    }
+    profile = inst_nusb_uas_profile(&nusbRes, envNow.Minor == 90);
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+        DEVIDS ids = dev_ids(d);
+
+        if (d->Present && !d->RegOnly &&
+            inst_stor_kind(ids.Hw, ids.HwBytes, ids.Compat, ids.CompatBytes) ==
+            INST_STOR_KIND_UAS) {
+            uas_map_print_parent(d, profile);
+        }
+    }
+}
+
+/* Legacy package uninstall receipts and shared function-driver transactions. */
 static int other_key_str(int set, const char *sub, const char *name,
                          const char *text);
 static int other_key_del_value(int set, const char *sub, const char *name);
-static int other_sig_kind(void);
 static int other_staged_data(const char *data, int *own, char *hex,
                              char *name, size_t cap);
 static int other_store_holds(const char *name, const char *hex);
 static int other_store_remove(const char *name);
 static int other_inf_named(const char *name, int uasPhantoms);
-static int other_pkg_index(const OTHSET *o, const char *id);
-static void other_earlier(int set);
-static int other_ticks(void);
-static void other_block(void);
 static int other_key_text(int set, const char *name, char *buf, DWORD cap);
 static int other_staged_enum(int set, DWORD i, char *name, DWORD nameCap,
                              char *data, DWORD dataCap);
-static int othRead;             /* other_read ran (an install run)          */
-static int othSys = -1;         /* inst_sys_token for this system           */
 static int othKeepFull;         /* a folder to keep did not fit kept        */
 
 /* Record lines, read back. */
@@ -28027,10 +29293,8 @@ typedef struct _OTHREC {
     int Done;                   /* D                                       */
 } OTHREC;
 
-/* The record the sets are read from: this project's; the upgrade's
- * removals read xHCI98's through it (design record 0056, section 7.2). */
+/* The function-driver certificate has its own transaction key. */
 #define INST_TRUST_FD (-1)
-static const char *othRoot = INST_OTHER_KEY;
 static const char *othDriver; /* single-threaded function transaction scope */
 static char othDriverPath[160];
 
@@ -28041,7 +29305,7 @@ static void other_key(int set, char *path, size_t cap)
     } else if (set == INST_TRUST_FD) {
         inst_copy(path, INST_DIR_KEY "\\Class\\FunctionDriverTrust", cap);
     } else {
-        join(path, cap, set == INST_SET_EXT ? INST_DIR_KEY : othRoot,
+        join(path, cap, set == INST_SET_EXT ? INST_DIR_KEY : INST_OTHER_KEY,
              inst_other_subkey(set));
     }
 }
@@ -28049,18 +29313,6 @@ static void other_key(int set, char *path, size_t cap)
 static int other_is64(void)
 {
     return INST_MY_ARCH == INST_ARCH_AMD64;
-}
-
-static void other_sys(void)
-{
-    OSVERSIONINFOA v;
-
-    if (!inst_eng_os_read(&v)) {
-        othSys = -1;
-        return;
-    }
-    othSys = inst_sys_token(envNow.Nt, v.dwMajorVersion, v.dwMinorVersion,
-                            v.dwBuildNumber & 0xFFFFUL, other_is64());
 }
 
 /* rel ('/'-separated) under dir, with '\'. */
@@ -28108,1722 +29360,7 @@ static int other_hash(const char *path, char hex[65])
     return other_hash_size(path, hex, NULL);
 }
 
-static int other_find(const OTHSET *o, const char *rel)
-{
-    int i;
-
-    for (i = 0; i < o->Count; i++) {
-        if (inst_eq(o->Files[i].Rel, rel)) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-static void other_free(OTHSET *o)
-{
-    free(o->Sums);
-    free(o->Files);
-    free(o->Stage);
-    free(o->Read);
-    free(o->Pkg);
-    free(o->Meta);
-    o->Pkg = NULL;
-    o->PkgCount = 0;
-    o->Meta = NULL;
-    o->MetaCount = 0;
-    o->Sums = NULL;
-    o->Files = NULL;
-    o->Stage = NULL;
-    o->Read = NULL;
-    o->Count = o->StageCount = o->ReadCount = 0;
-}
-
-/* The text of a listed small file, checked against its line: NULL when it
- * is not listed, cannot be read or is not the listed bytes. */
-static char *other_listed_text(OTHSET *o, const char *rel, DWORD *n)
-{
-    char path[INST_PATH_CHARS];
-    char hex[65];
-    char *buf;
-    int i = other_find(o, rel);
-
-    if (i < 0) {
-        logonly("other: %s lists no %s\n", o->Src, rel);
-        return NULL;
-    }
-    other_path(path, sizeof(path), o->Src, rel);
-    buf = read_file(path, n);
-    if (buf == NULL) {
-        logonly("other: %s cannot be read\n", path);
-        return NULL;
-    }
-    inst_sha256((const unsigned char *)buf, *n, hex);
-    if (!inst_eq(hex, o->Files[i].Hash)) {
-        logonly("other: %s is %s, not its line's\n", path, hex);
-        free(buf);
-        return NULL;
-    }
-    return buf;
-}
-
-/* Each line of text (CRLF or LF) to fn; 0 when fn refuses one. */
-typedef int (*OTHLINEFN)(OTHSET *o, int set, const char *line);
-
-static int other_lines(OTHSET *o, int set, char *text, OTHLINEFN fn)
-{
-    char *p = text;
-
-    while (*p != '\0') {
-        char *e = strchr(p, '\n');
-        if (e != NULL) {
-            *e = '\0';
-        }
-        if (e != NULL && e > p && e[-1] == '\r') {
-            e[-1] = '\0';
-        }
-        if (!fn(o, set, p)) {
-            return 0;
-        }
-        if (e == NULL) {
-            break;
-        }
-        p = e + 1;
-    }
-    return 1;
-}
-
-static int other_sums_line(OTHSET *o, int set, const char *line)
-{
-    char hex[65];
-    char rel[INST_OTHER_REL_CHARS];
-    int r = inst_sums_parse(line, hex, rel, sizeof(rel));
-
-    (void)set;
-    if (r == 0) {
-        return 1;
-    }
-    if (r < 0 || other_find(o, rel) >= 0) {
-        logonly("other: %s\\SHA256.TXT line not read: %s\n", o->Src, line);
-        return 0;
-    }
-    inst_copy(o->Files[o->Count].Rel, rel, sizeof(o->Files[0].Rel));
-    inst_copy(o->Files[o->Count].Hash, hex, sizeof(o->Files[0].Hash));
-    o->Count++;
-    return 1;
-}
-
-static int other_stage_line(OTHSET *o, int set, const char *line)
-{
-    INST_STAGE_LINE s;
-    INST_STAGE_META m;
-    int r = inst_stage_meta(line, &m);
-    INST_STAGE_LINE *grow;
-
-    if (r < 0) {
-        logonly("other: %s\\STAGE.TXT metadata line not read: %s\n",
-                o->Src, line);
-        return 0;
-    }
-    if (r > 0) {
-        INST_STAGE_META *g = (INST_STAGE_META *)realloc(o->Meta,
-            sizeof(*g) * (size_t)(o->MetaCount + 1));
-        if (g == NULL) {
-            return 0;
-        }
-        o->Meta = g;
-        o->Meta[o->MetaCount++] = m;
-        return 1;
-    }
-    r = inst_stage_parse(line, inst_other_prefix(set), &s);
-    if (r == 0) {
-        return 1;
-    }
-    if (r < 0 || other_find(o, s.Inf) < 0) {
-        logonly("other: %s\\STAGE.TXT line not read or not listed: %s\n",
-                o->Src, line);
-        return 0;
-    }
-    if (!s.Stage) {
-        /* Record 26 section 6.7.15: a COPY line makes a copied-only row
-         * only for a device driver's INF; one that cannot be read counts
-         * as one (the row is a hint). */
-        char path[INST_PATH_CHARS];
-        DWORD len = 0;
-        char *bytes;
-        other_path(path, sizeof(path), o->Src, s.Inf);
-        bytes = read_file(path, &len);
-        if (bytes != NULL) {
-            s.Models = inst_inf_has_models((const unsigned char *)bytes,
-                                           (unsigned long)len);
-            free(bytes);
-        }
-        if (!s.Models) {
-            logonly("other: %s names no models (no copied-only row)\n",
-                    s.Inf);
-        }
-    }
-    grow = (INST_STAGE_LINE *)realloc(o->Stage, sizeof(*grow) *
-                                      (size_t)(o->StageCount + 1));
-    if (grow == NULL) {
-        return 0;
-    }
-    o->Stage = grow;
-    o->Stage[o->StageCount++] = s;
-    return 1;
-}
-
-static int other_read_line(OTHSET *o, int set, const char *line)
-{
-    OTHREAD rd;
-    int r = inst_read_parse(line, rd.Pkg, sizeof(rd.Pkg), &rd.Mask);
-    OTHREAD *grow;
-
-    (void)set;
-    if (r == 0) {
-        return 1;
-    }
-    if (r < 0) {
-        logonly("other: %s\\READ.TXT line not read: %s\n", o->Src, line);
-        return 0;
-    }
-    grow = (OTHREAD *)realloc(o->Read, sizeof(*grow) *
-                              (size_t)(o->ReadCount + 1));
-    if (grow == NULL) {
-        return 0;
-    }
-    o->Read = grow;
-    o->Read[o->ReadCount++] = rd;
-    return 1;
-}
-
-/* The package ("class/package") of a path under the free folder. */
-static void other_pkg_of(const char *rel, char *pkg, size_t cap)
-{
-    const char *s = strchr(rel, '/');
-
-    inst_copy(pkg, rel, cap);
-    if (s != NULL) {
-        s = strchr(s + 1, '/');
-    }
-    if (s != NULL && (size_t)(s - rel) < cap) {
-        pkg[s - rel] = '\0';
-    }
-}
-
-/* Section 6.7.3: one set's state in the download. */
-static char *ext_control_text(const OTHSET *o, const char *file,
-                              const char *want, DWORD *len)
-{
-    char path[INST_PATH_CHARS], hex[65];
-    char *text;
-    join(path, sizeof(path), o->Src, file);
-    text = read_file(path, len);
-    if (text != NULL) {
-        inst_sha256((const unsigned char *)text, *len, hex);
-        if (inst_eq(hex, want) && memchr(text, 0, *len) == NULL) {
-            return text;
-        }
-        free(text);
-    }
-    logonly("external: %s is missing or differs from CONTROL.TXT\n", path);
-    return NULL;
-}
-
-static void other_read_set(int set)
-{
-    OTHSET *o = &oth[set];
-    char path[INST_PATH_CHARS];
-    char hex[65];
-    DWORD n = 0;
-    DWORD m = 0;
-    char *text;
-    int i;
-    int lines = 0;
-    const char *want = inst_other_sums(set);
-    char control[INST_EXT_CONTROL_COUNT][65];
-
-    other_free(o);
-    o->State = INST_OTHER_ABSENT;
-    join(o->Src, sizeof(o->Src), root, inst_other_folder(set));
-    if (file_state(o->Src) != -1 || GetFileAttributesA(o->Src) ==
-        0xFFFFFFFFUL) {
-        logonly("other: %s is not there\n", o->Src);
-        return;
-    }
-    o->State = INST_OTHER_NOTOURS;
-    if (want[0] == '\0') {
-        logonly("other: %s is there, and this release has no such set\n",
-                o->Src);
-        return;
-    }
-    if (set == INST_SET_EXT) {
-        int verified;
-        DWORD len = 0;
-        if (inst_ext_carried(GetFileAttributesA(o->Src), 0) != INST_EXT_FOLDER) {
-            return;
-        }
-        join(path, sizeof(path), o->Src, "CONTROL.TXT");
-        text = read_file(path, &len);
-        verified = text != NULL && inst_ext_control(text, len, want, control);
-        free(text);
-        if (!verified) {
-            logonly("external: CONTROL.TXT is missing or differs from this release\n");
-            return;
-        }
-        text = ext_control_text(o, "NOTICE.md", control[2], &len);
-        if (text == NULL) {
-            return;
-        }
-        free(text);
-        want = control[0];
-    }
-    join(path, sizeof(path), o->Src, "SHA256.TXT");
-    o->Sums = read_file(path, &o->SumsLen);
-    if (o->Sums == NULL) {
-        logonly("other: %s cannot be read\n", path);
-        return;
-    }
-    inst_sha256((const unsigned char *)o->Sums, o->SumsLen, hex);
-    if (!inst_eq(hex, want)) {
-        logonly("other: %s is %s, not this release's %s\n", path, hex, want);
-        return;
-    }
-    for (i = 0; o->Sums[i] != '\0'; i++) {
-        if (o->Sums[i] == '\n') {
-            lines++;
-        }
-    }
-    o->Files = (OTHFILE *)malloc(sizeof(OTHFILE) * (size_t)(lines + 1));
-    text = (char *)malloc(o->SumsLen + 1);
-    if (o->Files == NULL || text == NULL) {
-        free(text);
-        return;
-    }
-    memcpy(text, o->Sums, o->SumsLen + 1);
-    if (!other_lines(o, set, text, other_sums_line) || o->Count == 0) {
-        free(text);
-        return;
-    }
-    free(text);
-    for (i = 0; i < o->Count; i++) {
-        other_path(path, sizeof(path), o->Src, o->Files[i].Rel);
-        if (strlen(path) + 1 > MAX_PATH || file_state(path) != 1) {
-            logonly("other: %s is missing or its path is too long\n", path);
-            return;
-        }
-    }
-    text = set == INST_SET_EXT ? ext_control_text(o, "STAGE.TXT", control[1], &n) :
-           other_listed_text(o, "STAGE.TXT", &n);
-    if (text == NULL || !other_lines(o, set, text, other_stage_line)) {
-        free(text);
-        return;
-    }
-    free(text);
-    if (set == INST_SET_FREE || (set == INST_SET_EXT && control[3][0] != '\0')) {
-        text = set == INST_SET_EXT ? ext_control_text(o, "READ.TXT", control[3], &m) :
-               other_listed_text(o, "READ.TXT", &m);
-        if (text == NULL || !other_lines(o, set, text, other_read_line)) {
-            free(text);
-            return;
-        }
-        free(text);
-    }
-    if (!other_pkgs_build(o, set)) {
-        return;
-    }
-    if (set == INST_SET_EXT && !ext_policy(o)) {
-        return;
-    }
-    o->State = INST_OTHER_CARRIED;
-    logonly("other: %s carried, %d files, %d STAGE.TXT lines, %d packages\n",
-            o->Src, o->Count, o->StageCount, o->PkgCount);
-}
-
-/* The STAGE lines for this system, and each package's COPY lines for it.
- * On 98 SE and ME every package with a STAGE line there is stageable
- * (record 26 section 6.7.13, task 45.7), DevicePath held within
- * the system's limit (dp_9x_max) by the projection (section 6.7.12)
- * rather than by a list of packages. */
-/* The OS architecture controls trust policy, even in an x86 process. */
-static int ext_catalog_required(void)
-{
-    typedef VOID (WINAPI *NATIVE_INFO)(LPSYSTEM_INFO);
-    NATIVE_INFO nativeInfo;
-    SYSTEM_INFO info;
-
-    if (!envNow.Nt || envNow.Major < 6) {
-        return 0;
-    }
-    nativeInfo = (NATIVE_INFO)GetProcAddress(GetModuleHandleA("kernel32.dll"),
-                                            "GetNativeSystemInfo");
-    if (nativeInfo == NULL) {
-        return envNow.Arch == INST_ARCH_AMD64;
-    }
-    nativeInfo(&info);
-    return info.wProcessorArchitecture == 9; /* PROCESSOR_ARCHITECTURE_AMD64 */
-}
-
-/* Catalog trust and the actual INF's membership, read without publication.
- * WinVerifyTrust's WTD_CHOICE_CATALOG validates the member identified by
- * CryptCATAdminCalcHashFromFileHandle, not a catalog filename in the INF.
- * Structures: the platform SDK's wintrust.h; the hash API: Microsoft's
- * win32/api/mscat/nf-mscat-cryptcatadmincalchashfromfilehandle. */
-static int ext_catalog(const char *inf)
-{
-    typedef LONG (WINAPI *VERIFY)(HWND, GUID *, LPVOID);
-    typedef BOOL (WINAPI *CATHASH)(HANDLE, DWORD *, BYTE *, DWORD);
-    static const GUID action = { 0x00AAC56B, 0xCD44, 0x11D0,
-        { 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE } };
-    static const char digits[] = "0123456789ABCDEF";
-    HMODULE lib;
-    VERIFY verify;
-    CATHASH calc;
-    HANDLE h;
-    HANDLE catHold;
-    WINTRUST_DATA data;
-    WINTRUST_FILE_INFO file;
-    WINTRUST_CATALOG_INFO member;
-    GUID policy = action;
-    BYTE hash[64];
-    DWORD hn = sizeof(hash);
-    DWORD n = 0;
-    char cat[INST_PATH_CHARS];
-    char name[INST_PATH_CHARS];
-    char line[1024];
-    char key[128];
-    char value[INST_PATH_CHARS];
-    char fallback[INST_PATH_CHARS];
-    char *text;
-    const char *p;
-    WCHAR winf[INST_PATH_CHARS];
-    WCHAR wcat[INST_PATH_CHARS];
-    WCHAR tag[129];
-    int i;
-    int ok = 0;
-    if (!ext_catalog_required()) {
-        return 1;
-    }
-    cat[0] = fallback[0] = '\0';
-    text = read_file(inf, &n);
-    if (text == NULL) {
-        return 0;
-    }
-    inst_stk_inf_narrow(text, n, (size_t)n + 1);
-    p = inst_inf_section(text, "Version");
-    while (p != NULL && (p = inst_inf_line(p, line, sizeof(line))) != NULL) {
-        if (!inst_inf_kv(line, key, sizeof(key), value, sizeof(value))) {
-            continue;
-        }
-        if (inst_eq(key, "CatalogFile.NTamd64")) {
-            if (!inst_inf_field(value, 0, name, sizeof(name)) ||
-                !inst_inf_expand(text, name, cat, sizeof(cat))) {
-                cat[0] = '\0';
-                break;
-            }
-        } else if (inst_eq(key, "CatalogFile")) {
-            if (inst_inf_field(value, 0, name, sizeof(name))) {
-                inst_inf_expand(text, name, fallback, sizeof(fallback));
-            }
-        }
-    }
-    free(text);
-    if (cat[0] == '\0') {
-        inst_copy(cat, fallback, sizeof(cat));
-    }
-    if (!inst_other_rel_ok(cat) || strchr(cat, '/') != NULL) {
-        return testSigningConfirmed;
-    }
-    inst_copy(name, inf, sizeof(name));
-    p = strrchr(name, '\\');
-    if (p == NULL) {
-        return 0;
-    }
-    name[p - name] = '\0';
-    join(name, sizeof(name), name, cat);
-    if (!MultiByteToWideChar(CP_ACP, 0, name, -1, wcat, INST_PATH_CHARS) ||
-        !MultiByteToWideChar(CP_ACP, 0, inf, -1, winf, INST_PATH_CHARS)) {
-        return 0;
-    }
-    lib = inst_sys_load("wintrust.dll");
-    if (lib == NULL) {
-        return testSigningConfirmed;
-    }
-    verify = (VERIFY)GetProcAddress(lib, "WinVerifyTrust");
-    calc = (CATHASH)GetProcAddress(lib, "CryptCATAdminCalcHashFromFileHandle");
-    h = CreateFileA(inf, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    catHold = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL,
-                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (verify != NULL && calc != NULL && h != INVALID_HANDLE_VALUE &&
-        catHold != INVALID_HANDLE_VALUE && calc(h, &hn, hash, 0) &&
-        hn > 0 && hn <= sizeof(hash)) {
-        memset(&file, 0, sizeof(file));
-        file.cbStruct = sizeof(file);
-        file.pcwszFilePath = wcat;
-        file.hFile = catHold;
-        memset(&data, 0, sizeof(data));
-        data.cbStruct = sizeof(data);
-        data.dwUIChoice = WTD_UI_NONE;
-        data.fdwRevocationChecks = WTD_REVOKE_NONE;
-        data.dwUnionChoice = WTD_CHOICE_FILE;
-        data.pFile = &file;
-        data.dwStateAction = WTD_STATEACTION_VERIFY;
-        ok = verify(NULL, &policy, &data) == 0;
-        data.dwStateAction = WTD_STATEACTION_CLOSE;
-        verify(NULL, &policy, &data);
-        if (ok) {
-            for (i = 0; i < (int)hn; i++) {
-                tag[i * 2] = digits[hash[i] >> 4];
-                tag[i * 2 + 1] = digits[hash[i] & 15];
-            }
-            tag[hn * 2] = 0;
-            memset(&member, 0, sizeof(member));
-            member.cbStruct = sizeof(member);
-            member.pcwszCatalogFilePath = wcat;
-            member.pcwszMemberFilePath = winf;
-            member.pcwszMemberTag = tag;
-            member.hMemberFile = h;
-            member.pbCalculatedFileHash = hash;
-            member.cbCalculatedFileHash = hn;
-            memset(&data, 0, sizeof(data));
-            data.cbStruct = sizeof(data);
-            data.dwUIChoice = WTD_UI_NONE;
-            data.fdwRevocationChecks = WTD_REVOKE_NONE;
-            data.dwUnionChoice = WTD_CHOICE_CATALOG;
-            data.pCatalog = &member;
-            data.dwStateAction = WTD_STATEACTION_VERIFY;
-            ok = verify(NULL, &policy, &data) == 0;
-            data.dwStateAction = WTD_STATEACTION_CLOSE;
-            verify(NULL, &policy, &data);
-        }
-    }
-    if (h != INVALID_HANDLE_VALUE) {
-        CloseHandle(h);
-    }
-    if (catHold != INVALID_HANDLE_VALUE) {
-        CloseHandle(catHold);
-    }
-    FreeLibrary(lib);
-    logonly("external: %s: catalog and membership %s%s\n", inf,
-            ok ? "valid" : "not proved",
-            !ok && testSigningConfirmed ? "; confirmed test signing" : "");
-    return ok || testSigningConfirmed;
-}
-
-/* STAGE masks are authenticated generated policy facts. They already
- * intersect the actual INF systems and dependencies with the label rule. */
-static int ext_label_path(const char *rel)
-{
-    char label[32];
-    const char *p = strchr(rel, '/');
-    const char *e;
-    size_t n;
-    if (p == NULL || (p = strchr(p + 1, '/')) == NULL) {
-        return -1;
-    }
-    p++;
-    e = strchr(p, '/');
-    if (e == NULL || (n = (size_t)(e - p)) >= sizeof(label)) {
-        return -1;
-    }
-    memcpy(label, p, n);
-    label[n] = '\0';
-    return inst_ext_label(label);
-}
-
-static int ext_policy(OTHSET *o)
-{
-    INST_EXT_ROW *rows;
-    char id[INST_PKG_ID_CHARS];
-    char path[INST_PATH_CHARS];
-    int i;
-    int k;
-    int best;
-    int label;
-    rows = (INST_EXT_ROW *)calloc((size_t)o->StageCount, sizeof(*rows));
-    if (rows == NULL || o->StageCount == 0 || othSys < 0) {
-        free(rows);
-        return 0;
-    }
-    for (k = 0; k < o->PkgCount; k++) {
-        int signedAll = 1;
-        for (i = 0; i < o->StageCount; i++) {
-            const INST_STAGE_LINE *s = &o->Stage[i];
-            inst_other_pkg_of(s->Inf, id, sizeof(id));
-            label = ext_label_path(s->Inf);
-            if (label < 0) {
-                free(rows);
-                return 0;
-            }
-            inst_ext_stage_row(&rows[i],
-                inst_eq(id, o->Pkg[k].Id) ? o->Pkg[k].Id : "", label, s);
-        }
-        best = inst_ext_choose(rows, o->StageCount, o->Pkg[k].Id, othSys);
-        for (i = 0; i < o->StageCount; i++) {
-            INST_STAGE_LINE *s = &o->Stage[i];
-            if (!inst_eq(rows[i].Id, o->Pkg[k].Id)) {
-                continue;
-            }
-            if (ext_label_path(s->Inf) != best) {
-                s->Systems &= ~((INST_U32)1 << othSys);
-            }
-            if (s->Stage && (s->Systems & ((INST_U32)1 << othSys))) {
-                other_path(path, sizeof(path), o->Src, s->Inf);
-                if (!ext_catalog(path)) {
-                    signedAll = 0;
-                }
-            }
-        }
-        if (!signedAll) {
-            for (i = 0; i < o->StageCount; i++) {
-                if (inst_eq(rows[i].Id, o->Pkg[k].Id)) {
-                    o->Stage[i].Systems &= ~((INST_U32)1 << othSys);
-                }
-            }
-            inst_copy(o->Pkg[k].Why, "unsigned: not for this system",
-                      sizeof(o->Pkg[k].Why));
-        }
-    }
-    free(rows);
-    return 1;
-}
-
-/* A selected package's companions retain their relative layout, but no
- * non-applicable INF can enter a directory that DevicePath publishes. */
-static int ext_copy_file(const OTHSET *o, const char *rel)
-{
-    char id[INST_PKG_ID_CHARS];
-    int k;
-    int i;
-    size_t n = strlen(rel);
-    inst_other_pkg_of(rel, id, sizeof(id));
-    k = other_pkg_index(o, id);
-    if (k < 0 || (!o->Pkg[k].Tick &&
-                  !(o->Pkg[k].Wanted && o->Pkg[k].Unfit[0]))) {
-        return 0;
-    }
-    if (n >= 4 && inst_eq(rel + n - 4, ".inf")) {
-        for (i = 0; i < o->StageCount; i++) {
-            if (inst_eq(rel, o->Stage[i].Inf)) {
-                return o->Stage[i].Stage && othSys >= 0 &&
-                       (o->Stage[i].Systems & ((INST_U32)1 << othSys)) != 0;
-            }
-        }
-        return 0;
-    }
-    return 1;
-}
-
-static void other_count(int set)
-{
-    OTHSET *o = &oth[set];
-    INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-    char pkg[64];
-    int i;
-    int k;
-
-    o->ForThis = 0;
-    for (i = 0; i < o->StageCount; i++) {
-        if (!(o->Stage[i].Systems & bit)) {
-            continue;
-        }
-        other_pkg_of(o->Stage[i].Inf, pkg, sizeof(pkg));
-        k = other_pkg_index(o, pkg);
-        if (!o->Stage[i].Stage) {
-            if (k >= 0) {
-                o->Pkg[k].CopyHere++;
-            }
-            continue;
-        }
-        if (!envNow.Nt && !inst_other_9x_stageable(set, pkg)) {
-            continue;
-        }
-        o->ForThis++;
-        if (k >= 0) {
-            o->Pkg[k].Eligible = 1;
-            o->Pkg[k].Infs++;
-        }
-    }
-}
-
-static int other_9x_fits(int set, int k, char *why, size_t cap);
-
-/* 98 SE and ME (record 26 section 6.7.13): whether an earlier run's
- * DevicePath entry of set:id stays - its set not carried here, or the
- * package staged on this system by the carried set's lines. */
-static int other_9x_keeps(int set, const char *id)
-{
-    const OTHSET *o = &oth[set];
-    int k;
-
-    if (!inst_other_9x_stageable(set, id)) {
-        return 0;
-    }
-    if (o->State != INST_OTHER_CARRIED) {
-        return inst_other_9x_keeps(0, 0);
-    }
-    k = other_pkg_index(o, id);
-    return inst_other_9x_keeps(1, k >= 0 && o->Pkg[k].Eligible &&
-                             (set != INST_SET_EXT || !fnReady || o->Pkg[k].Wanted));
-}
-
-static void other_read(void)
-{
-    int set;
-
-    other_sys();
-    if (ext_catalog_required()) {
-        char start[512];
-        sb_read();
-        testSigningConfirmed = reg_text(HKEY_LOCAL_MACHINE,
-            "SYSTEM\\CurrentControlSet\\Control", "SystemStartOptions",
-            start, sizeof(start), NULL) &&
-            inst_ts_confirmed(inst_testsigning(start), sbState);
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        other_read_set(set);
-        other_count(set);
-        other_earlier(set);
-        oth[set].Include = 0;
-        oth[set].StageOn = 0;
-        if (oth[set].State == INST_OTHER_CARRIED &&
-            (set == INST_SET_FREE ? opts.Free :
-             set == INST_SET_NONFREE ? opts.NonFree : 0)) {
-            oth[set].Include = 1;
-        }
-    }
-    othRead = 1;
-    other_ticks();
-}
-
-/* inst_eng_read's check (section 6.7.11): an id a switch named refused
- * before any change. 1 go on. */
-static int other_switch_ok(void)
-{
-    if (othSwitchErr[0] == '\0') {
-        return 1;
-    }
-    out("Cannot continue: %s. Nothing was changed.\n", othSwitchErr);
-    return 0;
-}
-
-/* The release's version, for the texts. */
-static const char *other_version(void)
-{
-    return XHCIINST_VERSION;
-}
-
-static int other_9x_replaced(int set, const char *dir);
-/* The install directory the window has chosen (inst_eng_other_dir), for
- * the 98 SE and ME projection of DevicePath; toolDir when none. */
-static char othProjDir[INST_PATH_CHARS];
-
-/* 98 SE and ME (record 26 section 6.7.13): 1 when this run's copy of set
- * replaces an earlier one, which takes out what an earlier run staged of
- * it. */
-static int other_9x_replacing(int set)
-{
-    return !envNow.Nt && other_9x_replaced(set, othProjDir[0] != '\0' ?
-                                           othProjDir : toolDir);
-}
-
-/* The set's earlier staging in words, "" where the run replaces the set's
- * copy and so takes it out (section 6.7.13). */
-static const char *other_earlier_text(int set)
-{
-    return other_9x_replacing(set) ? "" : oth[set].Earlier;
-}
-
-/* 98 SE and ME (record 26 section 6.7.13): the set's copied-only packages
- * and the sentence for the rest, as its page shows them. */
-static void other_9x_rest_out(int set)
-{
-    char line[1200];
-    int any = 0;
-    int i;
-
-    /* Record 26 section 6.7.15: on every system. */
-    for (i = 0; i < oth[set].PkgCount; i++) {
-        if (inst_eng_other_copy_only(set, i, toolDir, line, sizeof(line))) {
-            if (!any) {
-                out("  Copied only on this Windows:\n");
-                any = 1;
-            }
-            stor_out_wrapped("    ", line);
-        }
-    }
-    if (envNow.Nt) {
-        return;
-    }
-    for (i = 0; i < 2; i++) {
-        inst_eng_other_rest(set, toolDir, i, line, sizeof(line));
-        if (line[0] != '\0') {
-            stor_out_wrapped("  ", line);
-        }
-    }
-}
-
-/* The console's packages of a set (section 6.7.11): listed, then "Stage
- * which?", ids separated by commas, a wrong id asked again. */
-static void other_ask_pkgs(int set)
-{
-    OTHSET *o = &oth[set];
-    char line[512];
-    char ids[INST_PKG_MAX * INST_PKG_ID_CHARS];
-    int i;
-    int k;
-
-    out("  Stage these drivers so Windows installs them automatically:\n");
-    for (i = 0; i < o->PkgCount; i++) {
-        const OTHPKG *p = &o->Pkg[i];
-        if (!p->Eligible) {
-            continue;
-        }
-        out("    %-22s %s%s\n", p->Id, p->Desc, p->Blocked ?
-            " (not available)" : "");
-        if (p->Blocked) {
-            out("      %s\n", p->Why);
-        }
-    }
-    if (other_earlier_text(set)[0] != '\0') {
-        stor_out_wrapped("  ", other_earlier_text(set));
-    }
-    other_9x_rest_out(set);
-    for (k = 0;; k++) {
-        int n;
-        int bad = 0;
-        if (!ask(INST_Q_OTHER, k == 0 ? "  Stage which? (ids separated by "
-                 "commas, Enter for none): " : "  Stage which? (Enter for "
-                 "none): ", k > 0, 0, 0, NULL, line, sizeof(line))) {
-            break;
-        }
-        if (line[0] == '\0') {
-            break;
-        }
-        n = inst_other_id_list(line, ids, INST_PKG_MAX);
-        if (n <= 0) {
-            out("  Type ids from the list above.\n");
-            continue;
-        }
-        for (i = 0; i < o->PkgCount; i++) {
-            o->Pkg[i].Tick = 0;
-        }
-        for (i = 0; i < n && !bad; i++) {
-            int j = other_pkg_index(o, ids + (size_t)i * INST_PKG_ID_CHARS);
-            char why[300];
-            if (j < 0 || !o->Pkg[j].Eligible) {
-                out("  %s is not one of the ids above.\n",
-                    ids + (size_t)i * INST_PKG_ID_CHARS);
-                bad = 1;
-            } else if (!envNow.Nt && !o->Pkg[j].Tick &&
-                       !other_9x_fits(set, j, why, sizeof(why))) {
-                /* In the order typed (record 26 section 6.7.13). */
-                out("  %s: %s\n", o->Pkg[j].Id, why);
-                bad = 1;
-            } else {
-                o->Pkg[j].Tick = 1;
-            }
-        }
-        if (!bad) {
-            other_block();
-            for (i = 0; i < o->PkgCount && !bad; i++) {
-                if (o->Pkg[i].Tick && o->Pkg[i].Blocked) {
-                    out("  %s: %s\n", o->Pkg[i].Id, o->Pkg[i].Why);
-                    bad = 1;
-                }
-            }
-        }
-        if (!bad) {
-            break;
-        }
-        for (i = 0; i < o->PkgCount; i++) {
-            o->Pkg[i].Tick = 0;
-        }
-    }
-    other_block();
-}
-
-static int choice_question(const char *name, int first)
-{
-    char text[700];
-    char answer[16];
-    int k;
-    int r;
-    inst_yesno_question(text, sizeof(text), name, "select it", "clear it", first);
-    for (k = 0;; k++) {
-        if (!ask(INST_Q_OTHER, k ? "  Type Y or N, or Enter: " : text,
-                 k != 0, 0, first, NULL, answer, sizeof(answer))) {
-            return first;
-        }
-        r = inst_tb_answer(answer, first);
-        if (r >= 0) {
-            return r;
-        }
-    }
-}
-
-static int choice_explicit(int tier, const char *id)
-{
-    int i;
-    for (i = 0; i < opts.ChoiceCount; i++) {
-        if (opts.Choice[i].Tier == tier || inst_eq(opts.Choice[i].Id, id)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void other_question(void)
-{
-    int i;
-    int tier;
-    int tick;
-    int way;
-    char line[1200];
-    INST_OTHPKG_VIEW v;
-    if (!usbInclude || opts.List || opts.Yes || opts.Defaults || instWindow) {
-        return;
-    }
-    for (i = 0; i < inst_eng_fn_count(); i++) {
-        if (inst_eng_fn_state(i, &tier, &tick, &way) &&
-            inst_eng_fn_can_choose(i) &&
-            !choice_explicit(tier, inst_eng_fn_id(i))) {
-            inst_eng_fn_line(i, NULL, line, sizeof(line));
-            stor_out_wrapped("  ", line);
-            inst_eng_fn_tick(i, choice_question(inst_eng_fn_id(i), tick));
-        }
-    }
-    for (i = 0; inst_eng_other_pkg(INST_SET_EXT, i, &v); i++) {
-        if (v.Eligible && !v.Blocked &&
-            !choice_explicit(INST_TIER_EXT, v.Id)) {
-            inst_eng_ext_line(i, line, sizeof(line));
-            stor_out_wrapped("  ", line);
-            inst_eng_other_pkg_tick(INST_SET_EXT, i,
-                                     choice_question(v.Desc, v.Tick));
-        }
-    }
-}
-
-static void other_print_plan(void)
-{
-    int i;
-    char line[1200];
-    out("External drivers:\n");
-    stor_out_wrapped("  ", inst_eng_ext_note());
-    for (i = 0; inst_eng_ext_line(i, line, sizeof(line)); i++) {
-        stor_out_wrapped("  ", line);
-    }
-}
-
-
-/* ---- driver packages (record 26 section 6.7.11) ---- */
-
-
-static const char *other_set_tag(int set)
-{
-    return set == INST_SET_EXT ? "external" :
-           set == INST_SET_FREE ? "free" : "nonfree";
-}
-
-static int other_pkg_index(const OTHSET *o, const char *id)
-{
-    int i;
-
-    for (i = 0; i < o->PkgCount; i++) {
-        if (inst_eq(o->Pkg[i].Id, id)) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-/* The metadata lines of a set, or of both: 1 when an EXCLUDES line, or the
- * installer's table, bars the pair on this system. */
-static const char *othPairWhy;  /* the last barring relation's why */
-
-static int other_pair_excluded(int setA, const char *a, int setB,
-                               const char *b)
-{
-    char qa[INST_PKG_ID_CHARS + 16];
-    char qb[INST_PKG_ID_CHARS + 16];
-    INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-    int set;
-    int i;
-
-    othPairWhy = NULL;
-    _snprintf(qa, sizeof(qa) - 1, "%s:%s", other_set_tag(setA), a);
-    qa[sizeof(qa) - 1] = '\0';
-    _snprintf(qb, sizeof(qb) - 1, "%s:%s", other_set_tag(setB), b);
-    qb[sizeof(qb) - 1] = '\0';
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        for (i = 0; i < oth[set].MetaCount; i++) {
-            const INST_STAGE_META *m = &oth[set].Meta[i];
-            if (m->Kind != 'E' || !(m->Systems & bit)) {
-                continue;
-            }
-            if ((inst_eq(m->A, qa) && inst_eq(m->B, qb)) ||
-                (inst_eq(m->A, qb) && inst_eq(m->B, qa))) {
-                othPairWhy = m->Desc[0] != '\0' ? m->Desc : NULL;
-                return 1;
-            }
-        }
-    }
-    return inst_other_excludes(setA, a, setB, b, othSys);
-}
-
-/* The packages of a set from its STAGE lines, their words from its
- * PACKAGE lines or the installer's table; and the 98 SE and ME rule that a
- * staged folder shows no other package's INF and no STAGE INF of another
- * system. 0 when the set breaks the rule (it is then not this release's). */
-static int other_pkgs_build(OTHSET *o, int set)
-{
-    int i;
-    int j;
-    int k;
-
-    free(o->Pkg);
-    o->Pkg = (OTHPKG *)calloc(INST_PKG_MAX, sizeof(OTHPKG));
-    o->PkgCount = 0;
-    if (o->Pkg == NULL) {
-        return 0;
-    }
-    for (i = 0; i < o->StageCount; i++) {
-        char id[INST_PKG_ID_CHARS];
-        OTHPKG *p;
-        const INST_OTHER_PKG *row;
-        inst_other_pkg_of(o->Stage[i].Inf, id, sizeof(id));
-        if (other_pkg_index(o, id) >= 0) {
-            continue;
-        }
-        if (o->PkgCount >= INST_PKG_MAX) {
-            logonly("other: %s has more than %d packages\n", o->Src,
-                    INST_PKG_MAX);
-            return 0;
-        }
-        p = &o->Pkg[o->PkgCount++];
-        inst_copy(p->Id, id, sizeof(p->Id));
-        row = inst_other_pkg(set, id);
-        if (row != NULL) {
-            inst_copy(p->Desc, row->Desc, sizeof(p->Desc));
-            p->Kind = row->Kind;
-            p->Heading = inst_other_heading_index(row->Heading);
-        } else {
-            _snprintf(p->Desc, sizeof(p->Desc) - 1, "%s (no description in this release)", id);
-            p->Desc[sizeof(p->Desc) - 1] = '\0';
-            p->Kind = INST_PKG_DEVICE;
-            p->Heading = instOtherHeadingCount - 1;
-        }
-        for (k = 0; k < o->MetaCount; k++) {
-            if (o->Meta[k].Kind == 'P' && inst_eq(o->Meta[k].A, id)) {
-                inst_copy(p->Desc, o->Meta[k].Desc, sizeof(p->Desc));
-                p->Kind = strcmp(o->Meta[k].B, "CLASS") == 0 ?
-                          INST_PKG_CLASS : INST_PKG_DEVICE;
-            }
-        }
-    }
-    /* 98 SE (token 0) and ME (token 1): the folders of their STAGE lines. */
-    for (k = 0; k < 2; k++) {
-        INST_U32 bit = (INST_U32)1 << k;
-        for (i = 0; i < o->StageCount; i++) {
-            char fi[INST_OTHER_REL_CHARS];
-            char pi[INST_PKG_ID_CHARS];
-            if (!o->Stage[i].Stage || !(o->Stage[i].Systems & bit)) {
-                continue;
-            }
-            inst_copy(fi, o->Stage[i].Inf, sizeof(fi));
-            if (strrchr(fi, '/') != NULL) {
-                *strrchr(fi, '/') = '\0';
-            }
-            inst_other_pkg_of(o->Stage[i].Inf, pi, sizeof(pi));
-            for (j = 0; j < o->StageCount; j++) {
-                char fj[INST_OTHER_REL_CHARS];
-                char pj[INST_PKG_ID_CHARS];
-                inst_copy(fj, o->Stage[j].Inf, sizeof(fj));
-                if (strrchr(fj, '/') != NULL) {
-                    *strrchr(fj, '/') = '\0';
-                }
-                if (j == i || !inst_eq(fi, fj)) {
-                    continue;
-                }
-                inst_other_pkg_of(o->Stage[j].Inf, pj, sizeof(pj));
-                if (!inst_eq(pi, pj) ||
-                    (o->Stage[j].Stage && !(o->Stage[j].Systems & bit))) {
-                    logonly("other: %s: %s shares its folder with %s, which "
-                            "the wizard would see\n", o->Src,
-                            o->Stage[i].Inf, o->Stage[j].Inf);
-                    return 0;
-                }
-            }
-        }
-    }
-    return 1;
-}
-
-/* Section 6.7.11's earlier staging: the record's packages, by kind. */
-static void other_earlier(int set)
-{
-    OTHSET *o = &oth[set];
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    char dir[INST_PATH_CHARS];
-    char rec[300];
-    char forn[300];
-    char pend[300];
-    char again[300];
-    char unread[300];
-    DWORD i;
-    int r;
-    int haveDir;
-
-    o->Earlier[0] = '\0';
-    o->EarlierCount = 0;
-    o->EarlierUnknown = 0;
-    rec[0] = forn[0] = pend[0] = again[0] = unread[0] = '\0';
-    haveDir = other_key_text(set, "Dir", dir, sizeof(dir)) > 0;
-    for (i = 0;; i++) {
-        char rel[INST_PATH_CHARS];
-        char id[INST_PKG_ID_CHARS];
-        char q[INST_PKG_ID_CHARS + 16];
-        char *list;
-        int k;
-        r = other_staged_enum(set, i, name, sizeof(name), data, sizeof(data));
-        if (r == 0) {
-            break;
-        }
-        if (r < 0) {
-            o->EarlierUnknown = 1;
-            break;
-        }
-        rel[0] = '\0';
-        if (inst_eq(data, "DevicePath")) {
-            size_t n = haveDir ? strlen(dir) : 0;
-            char dp[2048];
-            char tmp[2048];
-            DWORD t;
-            if (n > 0 && inst_eqn(name, dir, n) && name[n] == '\\') {
-                inst_copy(rel, name + n + 1, sizeof(rel));
-                for (k = 0; rel[k] != '\0'; k++) {
-                    if (rel[k] == '\\') {
-                        rel[k] = '/';
-                    }
-                }
-            }
-            /* Present on DevicePath now, or to be appended again by the
-             * run's staging step (section 6.7.6). */
-            list = reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", dp,
-                            sizeof(dp), &t) &&
-                   inst_path_append(dp, name, tmp, sizeof(tmp)) == 0 ? rec :
-                   again;
-        } else {
-            int own = 0;
-            char hex[65];
-            char sname[INST_PATH_CHARS];
-            inst_copy(rel, name, sizeof(rel));
-            if (strchr(rel, '|') != NULL) {
-                *strchr(rel, '|') = '\0';
-            }
-            if (inst_starts(data, "pending ")) {
-                list = pend;
-            } else if (!other_staged_data(data, &own, hex, sname,
-                                          sizeof(sname))) {
-                list = unread;
-            } else {
-                int h = other_store_holds(sname, hex);
-                if (h == 0) {
-                    /* Gone from the store: tidied by the run's staging
-                     * step, nothing shown and nothing barred. */
-                    continue;
-                }
-                list = h < 0 ? unread : own ? rec : forn;
-            }
-        }
-        inst_other_pkg_of(rel, id, sizeof(id));
-        /* 98 SE and ME: an earlier run's DevicePath entry of a package
-         * this release does not stage on the system is taken out by this
-         * run (other_withdraw_devicepath), not shown as staged; one
-         * other_9x_keeps keeps stays (record 26 section 6.7.13). */
-        if (!envNow.Nt && inst_eq(data, "DevicePath") &&
-            (rel[0] == '\0' || strchr(id, '/') == NULL ||
-             !other_9x_keeps(set, id))) {
-            continue;
-        }
-        if (rel[0] == '\0' || strchr(id, '/') == NULL) {
-            o->EarlierUnknown = 1;
-            logonly("other: an earlier staging not read into a package: "
-                    "%s\n", name);
-            continue;
-        }
-        k = other_pkg_index(o, id);
-        if (k >= 0) {
-            o->Pkg[k].Earlier = 1;
-            o->Pkg[k].Owned |= list == rec;
-        } else if (inst_other_pkg(set, id) == NULL) {
-            o->EarlierUnknown = 1;
-            logonly("other: an earlier staging of a package this release "
-                    "does not know: %s:%s\n", other_set_tag(set), id);
-        }
-        _snprintf(q, sizeof(q) - 1, "%s:%s", other_set_tag(set), id);
-        q[sizeof(q) - 1] = '\0';
-        for (k = 0; k < o->EarlierCount; k++) {
-            if (inst_eq(o->EarlierIds[k], q)) {
-                break;
-            }
-        }
-        if (k == o->EarlierCount &&
-            o->EarlierCount < (int)(sizeof(o->EarlierIds) /
-                                    sizeof(o->EarlierIds[0]))) {
-            inst_copy(o->EarlierIds[o->EarlierCount++], q,
-                      sizeof(o->EarlierIds[0]));
-        }
-        if (strstr(list, q) == NULL && strlen(list) + strlen(q) + 3 < 300) {
-            if (list[0] != '\0') {
-                strcat(list, ", ");
-            }
-            strcat(list, q);
-        }
-    }
-    if (rec[0] == '\0' && forn[0] == '\0' && pend[0] == '\0' &&
-        again[0] == '\0' && unread[0] == '\0' && !o->EarlierUnknown) {
-        return;
-    }
-    inst_copy(o->Earlier, "Staged by an earlier run:", sizeof(o->Earlier));
-    if (rec[0] != '\0') {
-        strncat(o->Earlier, " ", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, rec, sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, " (still offered to Windows);", sizeof(o->Earlier) -
-                strlen(o->Earlier) - 1);
-    }
-    if (again[0] != '\0') {
-        strncat(o->Earlier, " ", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, again, sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, " (recorded, to be offered again at Install);",
-                sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-    }
-    if (unread[0] != '\0') {
-        strncat(o->Earlier, " ", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, unread, sizeof(o->Earlier) - strlen(o->Earlier) -
-                1);
-        strncat(o->Earlier, " (could not be read);", sizeof(o->Earlier) -
-                strlen(o->Earlier) - 1);
-    }
-    if (forn[0] != '\0') {
-        strncat(o->Earlier, " ", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, forn, sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, " (in the driver store from another source);",
-                sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-    }
-    if (pend[0] != '\0') {
-        strncat(o->Earlier, " ", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, pend, sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-        strncat(o->Earlier, " (an interrupted Setup: may be in the driver store);", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-    }
-    if (o->EarlierUnknown) {
-        strncat(o->Earlier, " something this release does not know (see the "
-                "log);", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-    }
-    strncat(o->Earlier, " unticking a box does not undo any of it; the uninstall "
-                        "removes what Setup placed and no device uses.", sizeof(o->Earlier) - strlen(o->Earlier) - 1);
-}
-
-/* A ticked package's outcome of the run (section 6.7.11). */
-static const char *other_pkg_outcome(const OTHPKG *p)
-{
-    if (p->Staged > 0 && p->Failed == 0) {
-        return "staged";
-    }
-    if (p->Staged > 0) {
-        return "partly staged (see above)";
-    }
-    return p->Failed > 0 ? "not staged (see above)" :
-           "not staged (Setup stopped first)";
-}
-
-/* The kind of the signature words (section 6.7.11): 1 64-bit Vista and 7,
- * 2 64-bit 8 to 10, 0 none. */
-static int other_sig_kind(void)
-{
-    if (!other_is64()) {
-        return 0;
-    }
-    if (envNow.Major == 6 && envNow.Minor <= 1) {
-        return 1;
-    }
-    return (envNow.Major == 6 || envNow.Major == 10) ? 2 : 0;
-}
-
-/* othProjDir (above other_9x_replacing): the install directory the window
- * has chosen, for the 98 SE and ME projection of DevicePath (record 26
- * section 6.7.12); the run's toolDir when none was given. */
-
-static int other_9x_entry_id(int set, const char *name, char *id, size_t cap);
-static int other_9x_entry_kept(int set, const char *name);
-static int other_key_exists(int set);
-
-/* The folders of set's package k on 98 SE and ME (its STAGE lines naming
- * this system), each an absolute path under dir's set folder, appended to
- * fold; max + 1 when another folder would pass max (record 26 section
- * 6.7.13: the caller reads that as not fitting, never a partial list). */
-static int other_9x_pkg_folders(int set, int k, const char *dir,
-                                char (*fold)[INST_PATH_CHARS], int n, int max)
-{
-    const OTHSET *o = &oth[set];
-    INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-    char setDir[INST_PATH_CHARS];
-    char pkg[INST_PKG_ID_CHARS];
-    char folder[INST_OTHER_REL_CHARS];
-    char one[INST_PATH_CHARS];
-    int i;
-    int j;
-
-    join(setDir, sizeof(setDir), dir, inst_other_folder(set));
-    for (i = 0; i < o->StageCount; i++) {
-        if (!o->Stage[i].Stage || !(o->Stage[i].Systems & bit)) {
-            continue;
-        }
-        other_pkg_of(o->Stage[i].Inf, pkg, sizeof(pkg));
-        if (!inst_eq(pkg, o->Pkg[k].Id)) {
-            continue;
-        }
-        inst_copy(folder, o->Stage[i].Inf, sizeof(folder));
-        if (strrchr(folder, '/') != NULL) {
-            *strrchr(folder, '/') = '\0';
-        }
-        other_path(one, sizeof(one), setDir, folder);
-        for (j = 0; j < n && !inst_eq(fold[j], one); j++) {
-        }
-        if (j < n) {
-            continue;
-        }
-        if (n >= max) {
-            return max + 1;
-        }
-        inst_copy(fold[n++], one, INST_PATH_CHARS);
-    }
-    return n;
-}
-
-/* Record 26 section 6.7.14: 1 when set's earlier copy and staging came from
- * the release of it this download carries (its recorded Sums this
- * download's); 0 for another, an unknown one, or a set not carried. */
-static int other_same_release(int set)
-{
-    char sums[80];
-
-    return oth[set].State == INST_OTHER_CARRIED &&
-           other_key_text(set, "Sums", sums, sizeof(sums)) > 0 &&
-           inst_eq(sums, inst_other_sums(set));
-}
-
-/* 1 when this run's copy of set replaces an earlier copy of another release
- * or in another folder, whose staging other_begin then withdraws whole
- * (record 26 section 6.7.5): its earlier entries are no kept ones. */
-static int other_9x_replaced(int set, const char *dir)
-{
-    const OTHSET *o = &oth[set];
-    char v[INST_PATH_CHARS];
-    char want[INST_PATH_CHARS];
-    char sums[80];
-
-    if (o->State != INST_OTHER_CARRIED || !o->Include ||
-        other_key_text(set, "Dir", v, sizeof(v)) <= 0) {
-        return 0;
-    }
-    join(want, sizeof(want), dir, inst_other_folder(set));
-    return other_key_text(set, "Sums", sums, sizeof(sums)) <= 0 ||
-           !inst_eq(v, want) || !inst_eq(sums, inst_other_sums(set));
-}
-
-/* The folders other_9x_fits projects at most (record 26 section 6.7.13:
- * the pinned sets stage 20 on 98 SE). */
-#define OTH_9X_FOLDS 48
-#define OTH_9X_CAND 16
-
-/* 98 SE and ME (record 26 section 6.7.12): whether set's package k would
- * fit on DevicePath within the system's limit (dp_9x_max), after this
- * run's own changes (the install directory's entry, the withdrawals of the
- * packages staged elsewhere only and of a set this run's copy replaces), the
- * restorations of the kept entries, and every other package ticked now. 1
- * fits (or cannot be told here: the run reads again before each append); 0
- * with why. */
-static int other_9x_fits(int set, int k, char *why, size_t cap)
-{
-    static char fold[OTH_9X_FOLDS][INST_PATH_CHARS];
-    static char cand[OTH_9X_CAND][INST_PATH_CHARS];
-    const char *ptr[OTH_9X_FOLDS];
-    int fits[OTH_9X_FOLDS];
-    int idx[OTH_9X_CAND];
-    char list[2048];
-    char cut[2048];
-    char base[2048];
-    char rootDir[INST_PATH_CHARS];
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    const char *dir = othProjDir[0] != '\0' ? othProjDir : toolDir;
-    const char *bad = NULL;
-    DWORD type = REG_SZ;
-    DWORD i;
-    int n = 0;
-    int nc;
-    int s2;
-    int j;
-    int c;
-    int e;
-    int r;
-    int full = 0;
-
-    if (dir[0] == '\0' || !legacy_dir(rootDir, sizeof(rootDir)) ||
-        !reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
-                  sizeof(list), &type)) {
-        return 1;
-    }
-    /* The withdrawals first; then the restorations, kept entries the
-     * value lacks. */
-    for (s2 = 0; s2 < INST_SET_COUNT; s2++) {
-        int replaced;
-        if (other_key_exists(s2) <= 0) {
-            continue;
-        }
-        replaced = other_9x_replaced(s2, dir);
-        for (i = 0;; i++) {
-            e = other_staged_enum(s2, i, name, sizeof(name), data,
-                                  sizeof(data));
-            if (e <= 0) {
-                break;
-            }
-            if (!inst_eq(data, "DevicePath")) {
-                continue;
-            }
-            if (!replaced && other_9x_entry_kept(s2, name)) {
-                if (inst_path_append(list, name, cut, sizeof(cut)) > 0) {
-                    if (n < OTH_9X_FOLDS) {
-                        inst_copy(fold[n++], name, INST_PATH_CHARS);
-                    } else {
-                        full = 1;
-                    }
-                }
-                continue;
-            }
-            if (inst_path_remove(list, name, cut, sizeof(cut)) >= 0) {
-                inst_copy(list, cut, sizeof(list));
-            }
-        }
-    }
-    if (!devicepath_compose(list, rootDir, dir, base, sizeof(base), 2)) {
-        return 1;
-    }
-    for (s2 = 0; s2 < INST_SET_COUNT; s2++) {
-        for (j = 0; j < oth[s2].PkgCount; j++) {
-            if (oth[s2].Pkg[j].Tick && !(s2 == set && j == k)) {
-                n = other_9x_pkg_folders(s2, j, dir, fold, n, OTH_9X_FOLDS);
-                if (n >= OTH_9X_FOLDS) {
-                    n = OTH_9X_FOLDS;
-                    full = 1;
-                }
-            }
-        }
-    }
-    /* The candidate's own folders, each by its index in the whole list,
-     * whether a restoration or a ticked box put it there already; more
-     * than cand holds is read as not fitting. */
-    nc = other_9x_pkg_folders(set, k, dir, cand, 0, OTH_9X_CAND);
-    if (nc > OTH_9X_CAND) {
-        nc = OTH_9X_CAND;
-        full = 1;
-    }
-    for (c = 0; c < nc; c++) {
-        for (j = 0; j < n && !inst_eq(fold[j], cand[c]); j++) {
-        }
-        if (j == n && n < OTH_9X_FOLDS) {
-            inst_copy(fold[n++], cand[c], INST_PATH_CHARS);
-        }
-        idx[c] = j < OTH_9X_FOLDS ? j : -1;
-    }
-    for (j = 0; j < n; j++) {
-        ptr[j] = fold[j];
-    }
-    r = inst_9x_devicepath_project(base, ptr, n, fits, dp_9x_max());
-    /* More folders than the projection holds are read as not fitting
-     * (record 26 section 6.7.13). */
-    for (c = 0; c < nc && bad == NULL; c++) {
-        if (idx[c] < 0 || r < 0 || full || !fits[idx[c]]) {
-            bad = cand[c];
-        }
-    }
-    if (bad == NULL) {
-        return 1;
-    }
-    _snprintf(why, cap - 1, "DevicePath would exceed %d characters, past which %s: point "
-                            "the wizard at %s instead.", dp_9x_max(),
-              inst_9x_devicepath_harm(envNow.Minor == 90), bad);
-    why[cap - 1] = '\0';
-    return 0;
-}
-
-void inst_eng_other_dir(const char *dir)
-{
-    inst_copy(othProjDir, dir != NULL ? dir : "", sizeof(othProjDir));
-    if (othRead) {
-        other_block();
-    }
-}
-
-/* Every package's Blocked and Why from the ticks and the earlier staging
- * of both sets (section 6.7.11). */
-static void other_block(void)
-{
-    int unknown = oth[INST_SET_FREE].EarlierUnknown ||
-                  oth[INST_SET_NONFREE].EarlierUnknown ||
-                  oth[INST_SET_EXT].EarlierUnknown;
-    int set;
-    int i;
-    int s2;
-    int j;
-
-    /* 98 SE and ME (record 26 section 6.7.13): the ticks read again in
-     * the page's order, each counted only if its folders fit after the
-     * ones before it; one that no longer fits (the install directory made
-     * longer after it was ticked) is unticked and barred below. */
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        for (i = 0; i < oth[set].PkgCount; i++) {
-            OTHPKG *p = &oth[set].Pkg[i];
-            p->Retick = !envNow.Nt && (p->Tick ||
-                (set == INST_SET_EXT && p->Wanted && p->Unfit[0]));
-            p->Unfit[0] = '\0';
-            if (p->Retick) {
-                p->Tick = 0;
-            }
-        }
-    }
-    for (set = 0; set < INST_SET_COUNT && !envNow.Nt; set++) {
-        /* The page's order: by heading (othlist_build), then as the set
-         * lists its packages. */
-        for (j = 0; j < instOtherHeadingCount * oth[set].PkgCount; j++) {
-            OTHPKG *p = &oth[set].Pkg[j % oth[set].PkgCount];
-            int ph = p->Heading >= 0 && p->Heading < instOtherHeadingCount ?
-                     p->Heading : instOtherHeadingCount - 1;
-            i = j % oth[set].PkgCount;
-            if (ph != j / oth[set].PkgCount || !p->Retick) {
-                continue;
-            }
-            p->Retick = 0;
-            if (other_9x_fits(set, i, p->Unfit, sizeof(p->Unfit))) {
-                p->Unfit[0] = '\0';
-                p->Tick = 1;
-            } else {
-                p->Unfit[sizeof(p->Unfit) - 1] = '\0';
-                logonly("other: %s:%s unticked: %s\n", other_set_tag(set),
-                        p->Id, p->Unfit);
-            }
-        }
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        OTHSET *o = &oth[set];
-        for (i = 0; i < o->PkgCount; i++) {
-            OTHPKG *p = &o->Pkg[i];
-            p->Blocked = 0;
-            if (!p->Eligible) {
-                continue;
-            }
-            p->Why[0] = '\0';
-            if (p->Unfit[0] != '\0') {
-                p->Blocked = 1;
-                inst_copy(p->Why, p->Unfit, sizeof(p->Why));
-                continue;
-            }
-            if (unknown) {
-                p->Blocked = 1;
-                inst_copy(p->Why, "Something staged by an earlier run is unknown to this "
-                                  "release: uninstall the other drivers first to choose new "
-                                  "ones.", sizeof(p->Why));
-                continue;
-            }
-            for (s2 = 0; s2 < INST_SET_COUNT && !p->Blocked; s2++) {
-                const OTHSET *q = &oth[s2];
-                for (j = 0; j < q->PkgCount && !p->Blocked; j++) {
-                    if (s2 == set && j == i) {
-                        continue;
-                    }
-                    if (q->Pkg[j].Tick &&
-                        other_pair_excluded(set, p->Id, s2, q->Pkg[j].Id)) {
-                        p->Blocked = 1;
-                        _snprintf(p->Why, sizeof(p->Why) - 1, "Not with "
-                                  "%s:%s, ticked: the two are not staged "
-                                  "together (%s).", other_set_tag(s2),
-                                  q->Pkg[j].Id, othPairWhy != NULL ?
-                                  othPairWhy : "they would claim one device");
-                    }
-                }
-                for (j = 0; j < q->EarlierCount && !p->Blocked; j++) {
-                    const char *e = strchr(q->EarlierIds[j], ':') + 1;
-                    if (s2 == set && inst_eq(e, p->Id)) {
-                        continue;
-                    }
-                    /* A lifted pair (section 6.7.14) bars an earlier staging
-                     * of another release, whose ids the cut never read. */
-                    if (other_pair_excluded(set, p->Id, s2, e) ||
-                        (inst_other_lifted(set, p->Id, s2, e, othSys) &&
-                         inst_other_rel_bars(INST_REL_LIFTED, 1,
-                                             other_same_release(s2)))) {
-                        p->Blocked = 1;
-                        _snprintf(p->Why, sizeof(p->Why) - 1, "Not with "
-                                  "%s, staged by an earlier run (%s): "
-                                  "uninstall the other drivers first.",
-                                  q->EarlierIds[j], othPairWhy != NULL ?
-                                  othPairWhy : "they would claim one device");
-                    }
-                }
-            }
-            /* 98 SE and ME: an unticked box whose folders would take
-             * DevicePath past the wizard's limit (section 6.7.12); a
-             * ticked one is left to the run's own reading. */
-            if (!p->Blocked && !envNow.Nt && !p->Tick &&
-                !other_9x_fits(set, i, p->Why, sizeof(p->Why))) {
-                p->Blocked = 1;
-            }
-            p->Why[sizeof(p->Why) - 1] = '\0';
-        }
-        o->StageOn = 0;
-        for (i = 0; i < o->PkgCount; i++) {
-            o->StageOn |= o->Pkg[i].Tick;
-        }
-    }
-}
-
-/* 98 SE and ME, the console's ticks once the install directory is chosen
- * (record 26 section 6.7.13): the projection reads that directory only
- * now. The stage switches in their order, each fitting after the ones
- * before it or refused before any change (0, said); the ticks typed at
- * the question in the page's order (other_block), a package that no
- * longer fits unticked and said. 1 go on. */
-static int other_9x_after_dir(void)
-{
-    char why[300];
-    int set;
-    int i;
-    int any = 0;
-
-    if (envNow.Nt || !othRead) {
-        return 1;
-    }
-    /* The window's ticks are its final choice (the user may have changed
-     * what a switch preselected): read again as they stand. */
-    for (set = 0; set < INST_SET_COUNT && !instWindow; set++) {
-        any |= opts.StageCount[set] > 0;
-    }
-    if (any) {
-        /* Only what the switches ticked is taken again, in their order,
-         * after the other set's ticks typed at its question. */
-        for (set = 0; set < INST_SET_COUNT; set++) {
-            OTHSET *o = &oth[set];
-            for (i = 0; i < opts.StageCount[set]; i++) {
-                int k = other_pkg_index(o, opts.StageIds[set] +
-                                        (size_t)i * INST_PKG_ID_CHARS);
-                if (k >= 0) {
-                    o->Pkg[k].Tick = 0;
-                }
-            }
-        }
-        for (set = 0; set < INST_SET_COUNT; set++) {
-            OTHSET *o = &oth[set];
-            for (i = 0; i < opts.StageCount[set]; i++) {
-                const char *id = opts.StageIds[set] +
-                                 (size_t)i * INST_PKG_ID_CHARS;
-                int k = other_pkg_index(o, id);
-                if (k < 0 || o->Pkg[k].Tick) {
-                    continue;
-                }
-                if (!other_9x_fits(set, k, why, sizeof(why))) {
-                    out("Cannot continue: %s:%s: %s Nothing was changed.\n",
-                        other_set_tag(set), id, why);
-                    return 0;
-                }
-                o->Pkg[k].Tick = 1;
-            }
-        }
-    }
-    other_block();
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        for (i = 0; i < oth[set].PkgCount; i++) {
-            if (oth[set].Pkg[i].Unfit[0] != '\0') {
-                out("Not staged: %s:%s: %s\n", other_set_tag(set),
-                    oth[set].Pkg[i].Id, oth[set].Pkg[i].Unfit);
-            }
-        }
-    }
-    return 1;
-}
-
-/* The read's ticks from /wdmfree:stage= and /wdmnonfree:stage=, every id
- * checked before any change; 0 with othSwitchErr said. */
-static int other_ticks(void)
-{
-    int set;
-    int i;
-
-    othSwitchErr[0] = '\0';
-    othTrust = opts.FreeTrust;
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        OTHSET *o = &oth[set];
-        for (i = 0; i < opts.StageCount[set]; i++) {
-            const char *id = opts.StageIds[set] + (size_t)i * INST_PKG_ID_CHARS;
-            int k = o->State == INST_OTHER_CARRIED ? other_pkg_index(o, id)
-                                                   : -1;
-            if (k < 0 || !o->Pkg[k].Eligible) {
-                _snprintf(othSwitchErr, sizeof(othSwitchErr) - 1, "%s:%s: %s",
-                          other_set_tag(set), id, o->State !=
-                          INST_OTHER_CARRIED ? "this download does not have its set" : k < 0 ? "no such package in the set" :
-                          envNow.Nt ? "it has nothing to stage on this "
-                          "Windows" :
-                          /* A package whose set stages nothing for this
-                           * system (usbmidi on ME, record 26 section
-                           * 6.7.12) is told so. */
-                          set == INST_SET_FREE ? "its set stages nothing for it on this Windows, so it is "
-                                                 "only copied (use /wdmfree:copy, then point Windows' "
-                                                 "hardware wizard at the package's folder)" : "its set stages nothing for it on this Windows, so it is "
-                                                                                              "only copied (use /wdmnonfree:copy, then point Windows' "
-                                                                                              "hardware wizard at the package's folder)");
-                othSwitchErr[sizeof(othSwitchErr) - 1] = '\0';
-                return 0;
-            }
-            /* 98 SE and ME (record 26 section 6.7.13): in the order given,
-             * each package's folders fit on DevicePath after the ones
-             * before it, or the switch is refused before any change. */
-            if (!envNow.Nt && !o->Pkg[k].Tick) {
-                char why[300];
-                if (!other_9x_fits(set, k, why, sizeof(why))) {
-                    _snprintf(othSwitchErr, sizeof(othSwitchErr) - 1,
-                              "%s:%s: %s", other_set_tag(set), id, why);
-                    othSwitchErr[sizeof(othSwitchErr) - 1] = '\0';
-                    return 0;
-                }
-            }
-            o->Pkg[k].Tick = 1;
-        }
-    }
-    other_block();
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        for (i = 0; i < oth[set].PkgCount; i++) {
-            if (oth[set].Pkg[i].Tick && oth[set].Pkg[i].Blocked) {
-                _snprintf(othSwitchErr, sizeof(othSwitchErr) - 1, "%s:%s: %s",
-                          other_set_tag(set), oth[set].Pkg[i].Id,
-                          oth[set].Pkg[i].Why);
-                othSwitchErr[sizeof(othSwitchErr) - 1] = '\0';
-                return 0;
-            }
-        }
-    }
-    if (opts.FreeTrust && !other_trust_offered()) {
-        inst_copy(othSwitchErr, "/wdmfree:trust: offered only on 64-bit Vista and later, "
-                                "with a free package staged and the set having its "
-                                "certificate", sizeof(othSwitchErr));
-        return 0;
-    }
-    return 1;
-}
-
-
-/* ---- the free set's certificate on 64-bit Windows (section 6.7.11) ---- */
+/* Function-driver certificate handling and legacy certificate removal. */
 
 /* crypt32, looked up at run time (no image imports it), with its types as
  * opaque pointers. */
@@ -29887,21 +29424,8 @@ static int other_crypt(OTHCRYPT *c)
            c->Delete != NULL;
 }
 
-/* 1 when the offer is made: 64-bit Vista and later, the free set carried
- * with its certificate, a free package ticked. */
-static int other_trust_offered(void)
-{
-    const OTHSET *o = &oth[INST_SET_FREE];
-
-    return othRead && envNow.Nt && envNow.Major >= 6 && other_is64() &&
-           o->State == INST_OTHER_CARRIED && o->Include && o->StageOn &&
-           other_find(o, INST_WDMFREE_CER) >= 0;
-}
-
 static const char *const othStores[2] = { "Root", "TrustedPublisher" };
 
-/* Verify the complete certificate before passing its bytes to CryptoAPI.
- * ADD_NEW leaves pre-existing trust and its ownership record alone. */
 static int trust_add(int set, const char *label, const char *path,
                      const char *hash)
 {
@@ -30002,20 +29526,6 @@ static int trust_add(int set, const char *label, const char *path,
     return ok;
 }
 
-static void other_trust_add(void)
-{
-    OTHSET *o = &oth[INST_SET_FREE];
-    char path[INST_PATH_CHARS];
-    int k = other_find(o, INST_WDMFREE_CER);
-
-    if (othTrust && other_trust_offered() && k >= 0 && go_on()) {
-        other_path(path, sizeof(path), o->Src, INST_WDMFREE_CER);
-        if (!trust_add(INST_SET_FREE, "usb-wdm-free", path, o->Files[k].Hash)) {
-            flagSteps = 1;
-        }
-    }
-}
-
 /* The uninstall's: each recorded certificate removed from its store. 1
  * nothing recorded is left. */
 static int other_trust_remove(int set)
@@ -30110,27 +29620,6 @@ static int other_trust_remove(int set)
         flagSteps = 1;
     }
     return ok;
-}
-
-int inst_eng_other_trust_possible(void)
-{
-    const OTHSET *o = &oth[INST_SET_FREE];
-
-    return othRead && envNow.Nt && envNow.Major >= 6 && other_is64() &&
-           o->State == INST_OTHER_CARRIED &&
-           other_find(o, INST_WDMFREE_CER) >= 0;
-}
-
-int inst_eng_other_trust(int *offered)
-{
-    *offered = other_trust_offered();
-    return othTrust && *offered;
-}
-
-void inst_eng_other_trust_choose(int on)
-{
-    othTrust = on ? 1 : 0;
-    logonly("other: trust chosen %d\n", othTrust);
 }
 
 /* ---- the record file (section 6.7.5) ---- */
@@ -30517,7 +30006,7 @@ static int other_key_delete(int set)
         HKEY k;
         DWORD subKeys = 1;
         DWORD values = 1;
-        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, othRoot, 0, KEY_READ, &k)
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_OTHER_KEY, 0, KEY_READ, &k)
             == ERROR_SUCCESS) {
             if (RegQueryInfoKeyA(k, NULL, NULL, NULL, &subKeys, NULL, NULL,
                                  &values, NULL, NULL, NULL, NULL) !=
@@ -30526,7 +30015,7 @@ static int other_key_delete(int set)
             }
             RegCloseKey(k);
             if (subKeys == 0 && values == 0) {
-                RegDeleteKeyA(HKEY_LOCAL_MACHINE, othRoot);
+                RegDeleteKeyA(HKEY_LOCAL_MACHINE, INST_OTHER_KEY);
             }
         }
     }
@@ -30542,7 +30031,7 @@ static int other_staged_enum(int set, DWORD i, char *name, DWORD nameCap,
     HKEY k;
     DWORD t;
     DWORD nn = nameCap;
-    DWORD dn = dataCap - 1;
+    DWORD dn = dataCap;
     LONG r;
 
     other_key(set, key, sizeof(key));
@@ -30559,10 +30048,10 @@ static int other_staged_enum(int set, DWORD i, char *name, DWORD nameCap,
     if (r == ERROR_NO_MORE_ITEMS) {
         return 0;
     }
-    if (r != ERROR_SUCCESS || t != REG_SZ) {
+    if (r != ERROR_SUCCESS || t != REG_SZ ||
+        !inst_reg_terminate(data, dn, dataCap)) {
         return -1;
     }
-    data[dn < dataCap ? dn : dataCap - 1] = '\0';
     return 1;
 }
 
@@ -30721,194 +30210,13 @@ static int other_pending_resolve(int set, const char *rel, const char *data)
 
 /* ---- the copy (section 6.7.5) ---- */
 
-static void other_mkdirs(const char *file)
-{
-    char d[INST_PATH_CHARS];
-    char *p;
-
-    inst_copy(d, file, sizeof(d));
-    p = strrchr(d, '\\');
-    if (p == NULL) {
-        return;
-    }
-    *p = '\0';
-    for (p = d + 3; *p != '\0'; p++) {
-        if (*p == '\\') {
-            *p = '\0';
-            CreateDirectoryA(d, NULL);
-            *p = '\\';
-        }
-    }
-    CreateDirectoryA(d, NULL);
-}
 
 /* Only a completed record for the bytes currently at dest permits replacement. */
-static int other_owned_copy(const OTHREC *recs, int count, const char *dest,
-                            const char *hash)
-{
-    int i;
-
-    for (i = count - 1; i >= 0; i--) {
-        if (recs[i].Done && inst_eq(recs[i].Path, dest)) {
-            return inst_eq(recs[i].Hash, hash);
-        }
-    }
-    return 0;
-}
-
-/* The store can still need the package's source files. Check before
- * replacing an older owned source, even when its own INF did not change. */
-static int other_replace_sources(int set, const char *rel)
-{
-    char package[INST_PKG_ID_CHARS];
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    DWORD i;
-
-    if (!envNow.Nt) {
-        return 0;
-    }
-    inst_other_pkg_of(rel, package, sizeof(package));
-    for (i = 0;; i++) {
-        char id[INST_PKG_ID_CHARS];
-        char hash[65];
-        char store[INST_PATH_CHARS];
-        int own;
-        int r = other_staged_enum(set, i, name, sizeof(name), data, sizeof(data));
-
-        if (r <= 0) {
-            return r == 0;
-        }
-        inst_other_pkg_of(name, id, sizeof(id));
-        if (!inst_eq(id, package)) {
-            continue;
-        }
-        if (!other_staged_data(data, &own, hash, store, sizeof(store))) {
-            return 0;
-        }
-        r = other_store_holds(store, hash);
-        if (r < 0 || (r > 0 && (!own || api.UninstallOem == NULL ||
-                                other_inf_named(store, 0) != 0))) {
-            return 0;
-        }
-    }
-}
-
-/* One file: 1 in place (copied now or there before), 0 left out. */
-static int other_copy_file(int set, OTHSET *o, const char *dir,
-                           const char *recPath, const char *dest,
-                           const char *rel, const char *hash,
-                           const char *token, const char *bytes, DWORD n,
-                           int *made)
-{
-    char src[INST_PATH_CHARS];
-    char tmp[INST_PATH_CHARS];
-    char hex[65];
-    char *buf = NULL;
-    HANDLE h;
-    DWORD put;
-    int ok;
-    int state;
-    char previous[65];
-
-    *made = 0;
-    state = other_hash(dest, previous);
-    if (state < 0 || (state > 0 && set != INST_SET_EXT)) {
-        return state > 0 && inst_eq(previous, hash);
-    }
-    if (state > 0) {
-        OTHREC *recs;
-        int count;
-
-        if (inst_eq(previous, hash)) {
-            return 1;
-        }
-        if (other_rec_load(set, recPath, dir, &recs, &count) <= 0) {
-            return 0;
-        }
-        ok = other_owned_copy(recs, count, dest, previous);
-        free(recs);
-        if (!ok || !other_replace_sources(set, rel)) {
-            return 0;
-        }
-    }
-    other_path(src, sizeof(src), o->Src, rel);
-    _snprintf(tmp, sizeof(tmp) - 1, "%s.~%s", dest, token);
-    tmp[sizeof(tmp) - 1] = '\0';
-    if (strlen(tmp) + 1 > MAX_PATH || strlen(src) + 1 > MAX_PATH) {
-        logonly("other: %s: the path is too long\n", dest);
-        return 0;
-    }
-    if (bytes == NULL) {
-        buf = read_file(src, &n);
-        if (buf == NULL) {
-            logonly("other: %s cannot be read\n", src);
-            return 0;
-        }
-        bytes = buf;
-    }
-    inst_sha256((const unsigned char *)bytes, n, hex);
-    if (!inst_eq(hex, hash)) {
-        logonly("other: %s is %s, not its line's\n", src, hex);
-        free(buf);
-        return 0;
-    }
-    other_mkdirs(dest);
-    if (!other_rec_line(recPath, 'F', token, hash, dest)) {
-        free(buf);
-        return 0;
-    }
-    h = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        logonly("other: %s could not be made (error %lu)\n", tmp,
-                (unsigned long)GetLastError());
-        other_rec_line(recPath, 'A', token, NULL, dest);
-        free(buf);
-        return 0;
-    }
-    if (!other_rec_line(recPath, 'T', token, NULL, dest)) {
-        CloseHandle(h);
-        free(buf);
-        return 0;
-    }
-    /* Flushed before its D line: a power cut on 98 SE and ME otherwise
-     * leaves a file the record calls whole with bytes never written. */
-    ok = WriteFile(h, bytes, n, &put, NULL) && put == n &&
-         FlushFileBuffers(h);
-    CloseHandle(h);
-    free(buf);
-    if (ok && state > 0) {
-        /* A release change withdraws 9x's projection in other_begin.
-         * For an NT copy still covered by this journal, replace atomically. */
-        PFN_MOVEEX moveEx = move_ex();
-        ok = moveEx != NULL && other_hash(dest, hex) == 1 &&
-             inst_eq(hex, previous) && moveEx(tmp, dest, MOVEFILE_REPLACE_EXISTING);
-    } else if (ok) {
-        ok = MoveFileA(tmp, dest) ? 1 : 0;
-    }
-    if (!ok) {
-        logonly("other: %s not copied (error %lu)\n", dest,
-                (unsigned long)GetLastError());
-        if (delete_file(tmp)) {
-            other_rec_line(recPath, 'A', token, NULL, dest);
-        }
-        return 0;
-    }
-    flagChanged = 1;
-    if (!other_rec_line(recPath, 'D', token, NULL, dest)) {
-        return 0;
-    }
-    *made = 1;
-    return 1;
-}
-
 static int other_remove(int set);
 static int other_unstage(int set, const char *dir, char *kept, size_t cap,
                          int functionRow, const char *keepHash, int finalClass,
-                         const char *package, const char *inf,
+                         const char *inf,
                          const char *keepStage);
-static void other_ext_withdraw(void);
 
 static int other_adopted(int set)
 {
@@ -31013,7 +30321,6 @@ static int other_adopt(int set)
     if (!other_key_put(set, NULL, "Adopted", REG_DWORD, &one, sizeof(one)) ||
         !other_key_str(set, NULL, "Record", recPath) ||
         !other_key_str(set, NULL, "Dir", dir) ||
-        !other_key_str(set, NULL, "Sums", inst_other_sums(set)) ||
         !other_key_made(set, 1)) {
         flagFailed = 1;
         return -1;
@@ -31276,244 +30583,8 @@ static int other_adopted_keep(int set, const char *dir, const OTHREC *recs,
 /* The set's key and record for this run (section 6.7.5): 1 ready, with
  * the record's path in recPath and its recovery done; 0 the set is not
  * copied this run (said). */
-static int other_begin(int set, const char *dir, char *recPath, size_t cap)
-{
-    OTHSET *o = &oth[set];
-    char key[INST_PATH_CHARS];
-    char v[INST_PATH_CHARS];
-    char header[INST_PATH_CHARS + 40];
-    DWORD made = 0;
-    HANDLE h;
-    DWORD put;
-    OTHREC *recs = NULL;
-    int count = 0;
-    int r;
-
-    other_key(set, key, sizeof(key));
-    _snprintf(recPath, cap - 1, "%s\\%s.REC", toolDir, inst_other_folder(set));
-    recPath[cap - 1] = '\0';
-    /* A making of the key cut short (section 6.7.5): RecordMade 0 or
-     * missing, or a value missing. With no record file it is made afresh;
-     * with one, whose it is cannot be told. */
-    {
-        HKEY k;
-        char rp[INST_PATH_CHARS];
-        char sums[80];
-        DWORD md = 0;
-        int whole;
-
-        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k) ==
-            ERROR_SUCCESS) {
-            RegCloseKey(k);
-            whole = other_key_text(set, "Record", rp, sizeof(rp)) > 0 &&
-                    other_key_text(set, "Dir", v, sizeof(v)) > 0 &&
-                    other_key_text(set, "Sums", sums, sizeof(sums)) > 0 &&
-                    reg_dword(HKEY_LOCAL_MACHINE, key, "RecordMade", &md);
-            if ((!whole || md == 0) && other_adoptable(set)) {
-                if (other_adopt(set) < 0) {
-                    othRecBroken = 1;
-                    inst_copy(o->Why, "its record could not be recreated",
-                              sizeof(o->Why));
-                    return 0;
-                }
-            } else if (!whole || md == 0) {
-                if (other_key_text(set, "Record", rp, sizeof(rp)) <= 0) {
-                    inst_copy(rp, recPath, sizeof(rp));
-                }
-                if (file_state(rp) != 0) {
-                    out("%s exists and may not be Setup's: delete it if it is not "
-                        "needed, then run\nSetup again.\n", rp);
-                    flagSteps = 1;
-                    inst_copy(o->Why, "its record file may be damaged",
-                              sizeof(o->Why));
-                    return 0;
-                }
-                if (!other_key_delete(set)) {
-                    othRecBroken = 1;
-                    inst_copy(o->Why, "its record could not be reset",
-                              sizeof(o->Why));
-                    return 0;
-                }
-            }
-        }
-    }
-    r = other_key_text(set, "Dir", v, sizeof(v));
-    if (r < 0) {
-        inst_copy(o->Why, "its record could not be read", sizeof(o->Why));
-        return 0;
-    }
-    if (r > 0) {
-        char sums[80];
-        if (other_key_text(set, "Sums", sums, sizeof(sums)) <= 0 ||
-            !inst_eq(v, dir) || !inst_eq(sums, inst_other_sums(set))) {
-            out("%s: an earlier copy from another release or folder is "
-                "removed first.\n", inst_other_label(set));
-            if (!other_remove(set)) {
-                inst_copy(o->Why, "the earlier copy could not be fully removed", sizeof(o->Why));
-                return 0;
-            }
-        }
-    }
-    r = other_key_text(set, "Dir", v, sizeof(v));
-    if (r > 0) {
-        if (other_key_text(set, "Record", v, sizeof(v)) > 0) {
-            inst_copy(recPath, v, cap);
-        }
-        if (!reg_dword(HKEY_LOCAL_MACHINE, key, "RecordMade", &made)) {
-            made = 0;
-        }
-        if (made == 2) {
-            if (!other_remove(set)) {
-                inst_copy(o->Why, "an earlier removal could not be finished", sizeof(o->Why));
-                return 0;
-            }
-            r = 0;
-        } else if (made == 0 && file_state(recPath) != 0) {
-            out("%s exists and may not be Setup's: delete it if it is not "
-                "needed, then run\nSetup again.\n",
-                recPath);
-            flagSteps = 1;
-            inst_copy(o->Why, "its record file may be damaged", sizeof(o->Why));
-            return 0;
-        }
-    }
-    /* No key and this set's record file: adopted (section 6.7.5). */
-    if (r <= 0 && file_state(recPath) != 0) {
-        int ad = other_adopt(set);
-        if (ad < 0) {
-            inst_copy(o->Why, "a file with its record's name is in the way, or its record "
-                              "could not be recreated", sizeof(o->Why));
-            return 0;
-        }
-        if (ad > 0) {
-            r = 1;
-            made = 1;
-        }
-    }
-    if (r <= 0 || made == 0) {
-        if (r <= 0 && (!other_key_str(set, NULL, "Record", recPath) ||
-                       !other_key_made(set, 0) ||
-                       !other_key_str(set, NULL, "Dir", dir) ||
-                       !other_key_str(set, NULL, "Sums",
-                                      inst_other_sums(set)))) {
-            flagFailed = 1;
-            inst_copy(o->Why, "its record could not be saved", sizeof(o->Why));
-            return 0;
-        }
-        CreateDirectoryA(toolDir, NULL);
-        other_mkdirs(recPath);
-        h = CreateFileA(recPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                        FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) {
-            out("%s could not be created: %s is not copied.\n", recPath,
-                inst_other_label(set));
-            if (r <= 0) {
-                other_key_delete(set);
-            }
-            othRecBroken = 1;
-            inst_copy(o->Why, "its record file could not be created",
-                      sizeof(o->Why));
-            return 0;
-        }
-        inst_rec_header(header, sizeof(header), set, dir);
-        strcat(header, "\r\n");
-        if (!WriteFile(h, header, (DWORD)strlen(header), &put, NULL) ||
-            !FlushFileBuffers(h)) {
-            CloseHandle(h);
-            othRecBroken = 1;
-            inst_copy(o->Why, "its record file could not be saved",
-                      sizeof(o->Why));
-            return 0;
-        }
-        CloseHandle(h);
-        if (!other_key_made(set, 1)) {
-            othRecBroken = 1;
-            inst_copy(o->Why, "its record could not be saved", sizeof(o->Why));
-            return 0;
-        }
-        return 1;
-    }
-    r = other_rec_load(set, recPath, dir, &recs, &count);
-    if (r <= 0) {
-        out("%s cannot be read as Setup's record: %s is not copied.\n"
-            "Delete it if it is not needed, then run Setup again.\n", recPath, inst_other_label(set));
-        flagSteps = 1;
-        inst_copy(o->Why, "its record file cannot be read", sizeof(o->Why));
-        return 0;
-    }
-    other_rec_recover(recPath, recs, count);
-    free(recs);
-    if (othRecBroken) {
-        inst_copy(o->Why, "its record file could not be saved",
-                  sizeof(o->Why));
-        return 0;
-    }
-    return 1;
-}
-
-/* A folder ('/'-separated, under the set's) whole at dir: every listed file
- * under it present with its bytes; on 98 SE and ME, and nothing else in
- * the folder itself. why the first file that stops it. */
-static int other_folder_whole(OTHSET *o, const char *dir, const char *folder,
-                              char *why, size_t cap)
-{
-    char path[INST_PATH_CHARS];
-    char pattern[INST_PATH_CHARS];
-    char rel[INST_OTHER_REL_CHARS + 64];
-    char hex[65];
-    size_t fl = strlen(folder);
-    WIN32_FIND_DATAA fd;
-    HANDLE f;
-    int i;
-
-    for (i = 0; i < o->Count; i++) {
-        if (o == &oth[INST_SET_EXT] && !ext_copy_file(o, o->Files[i].Rel)) {
-            continue;
-        }
-        if (!inst_eqn(o->Files[i].Rel, folder, fl) ||
-            o->Files[i].Rel[fl] != '/') {
-            continue;
-        }
-        other_path(path, sizeof(path), dir, o->Files[i].Rel);
-        if (other_hash(path, hex) != 1 || !inst_eq(hex, o->Files[i].Hash)) {
-            inst_copy(why, path, cap);
-            return 0;
-        }
-    }
-    if (envNow.Nt) {
-        return 1;
-    }
-    other_path(pattern, sizeof(pattern), dir, folder);
-    join(pattern, sizeof(pattern), pattern, "*");
-    f = FindFirstFileA(pattern, &fd);
-    if (f == INVALID_HANDLE_VALUE) {
-        inst_copy(why, pattern, cap);
-        return 0;
-    }
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            continue;
-        }
-        _snprintf(rel, sizeof(rel) - 1, "%s/%s", folder, fd.cFileName);
-        rel[sizeof(rel) - 1] = '\0';
-        if (other_find(o, rel) < 0 ||
-            (o == &oth[INST_SET_EXT] && !ext_copy_file(o, rel))) {
-            FindClose(f);
-            other_path(why, cap, dir, rel);
-            return 0;
-        }
-    } while (FindNextFileA(f, &fd));
-    if (GetLastError() != ERROR_NO_MORE_FILES) {
-        FindClose(f);
-        other_path(why, cap, dir, folder);
-        return 0;
-    }
-    FindClose(f);
-    return 1;
-}
-
-/* 98 SE and ME: the folder on DevicePath (section 6.7.6). */
-static int other_stage_9x(int set, const char *folderPath)
+/* Publish a function driver's folder without exceeding 9x DevicePath. */
+static int fn_stage_9x(int set, const char *folderPath)
 {
     char list[2048];
     char newList[2048];
@@ -31571,7 +30642,7 @@ static int other_retire_inf(int set, const char *dir, const char *inf)
     char kept[INST_PATH_CHARS];
 
     kept[0] = '\0';
-    return other_unstage(set, dir, kept, sizeof(kept), 0, NULL, 0, NULL, inf, NULL) &&
+    return other_unstage(set, dir, kept, sizeof(kept), 0, NULL, 0, inf, NULL) &&
            kept[0] == '\0';
 }
 /* Only a staging record can treat a missing key as a first-stage record. */
@@ -31580,7 +30651,7 @@ static int other_stage_record(const char *key, const char *name, char *data,
 {
     HKEY k;
     DWORD type;
-    DWORD n = cap - 1;
+    DWORD n = cap;
     const char *operation = "RegOpenKeyExA";
     LONG r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k);
 
@@ -31588,12 +30659,13 @@ static int other_stage_record(const char *key, const char *name, char *data,
         operation = "RegQueryValueExA";
         r = RegQueryValueExA(k, name, NULL, &type, (LPBYTE)data, &n);
         RegCloseKey(k);
-        if (r == ERROR_SUCCESS && type != REG_SZ && type != REG_EXPAND_SZ) {
+        if (r == ERROR_SUCCESS &&
+            ((type != REG_SZ && type != REG_EXPAND_SZ) ||
+             !inst_reg_terminate(data, n, cap))) {
             r = ERROR_INVALID_DATA;
         }
     }
     if (r == ERROR_SUCCESS) {
-        data[n] = '\0';
         return 1;
     }
     if (r == ERROR_FILE_NOT_FOUND && !required) {
@@ -31629,8 +30701,7 @@ static int other_stage_nt(int set, const char *dir, const INST_STAGE_LINE *s,
     }
     inst_sha256((const unsigned char *)buf, size, vhex);
     free(buf);
-    if (!inst_eq(vhex, hash) ||
-        (set == INST_SET_EXT && othDriver == NULL && !ext_catalog(path))) {
+    if (!inst_eq(vhex, hash)) {
         return 0;
     }
     {
@@ -31690,8 +30761,7 @@ static int other_stage_nt(int set, const char *dir, const INST_STAGE_LINE *s,
     }
     dest[0] = '\0';
     logonly("SetupCopyOEMInf(\"%s\", \"%s\", SPOST_PATH, 0)\n", path, media);
-    if (!api.CopyOem(path, media, SPOST_PATH, 0, dest, sizeof(dest), NULL,
-                     &component)) {
+    if (!copy_oem_retry(path, media, dest, sizeof(dest), &component)) {
         DWORD err = GetLastError();
         logonly("  %s: SetupCopyOEMInfA failed (error 0x%08lX).\n",
                 s->Inf, (unsigned long)err);
@@ -31728,637 +30798,6 @@ static int other_stage_nt(int set, const char *dir, const INST_STAGE_LINE *s,
 
 /* An earlier run's open lines closed, for a set this run does not copy
  * (section 6.7.5's recovery runs whether or not the row is ticked). */
-static void other_recover_only(int set)
-{
-    char key[INST_PATH_CHARS];
-    char dir[INST_PATH_CHARS];
-    char recPath[INST_PATH_CHARS];
-    DWORD made = 0;
-    OTHREC *recs = NULL;
-    int count = 0;
-
-    if (opts.List) {
-        return;
-    }
-    if (other_key_exists(set) == 0 || other_adoptable(set)) {
-        int ad = other_adopt(set);
-        if (ad < 0) {
-            out("%s: its record could not be reused; it is left unchanged.\n", inst_other_label(set));
-            flagSteps = 1;
-            return;
-        }
-        if (ad == 0 && (other_key_exists(set) != 1 || other_key_bare(set))) {
-            return;
-        }
-    }
-    if (other_key_exists(set) != 1) {
-        return;
-    }
-    other_key(set, key, sizeof(key));
-    if (other_key_text(set, "Dir", dir, sizeof(dir)) <= 0 ||
-        other_key_text(set, "Record", recPath, sizeof(recPath)) <= 0 ||
-        !reg_dword(HKEY_LOCAL_MACHINE, key, "RecordMade", &made) ||
-        made != 1) {
-        return;
-    }
-    if (other_rec_load(set, recPath, dir, &recs, &count) <= 0) {
-        out("%s cannot be read as Setup's record of %s.\n", recPath,
-            inst_other_label(set));
-        flagSteps = 1;
-        return;
-    }
-    othRecBroken = 0;
-    if (!other_rec_recover(recPath, recs, count) && othRecBroken) {
-        out("%s could not be saved.\n", recPath);
-        flagSteps = 1;
-    }
-    free(recs);
-}
-
-/* Map an installed file or DevicePath folder to its package under dir. */
-static int other_installed_pkg(const char *dir, const char *name,
-                               char *id, size_t cap)
-{
-    char rel[INST_PATH_CHARS];
-    size_t n;
-    size_t k;
-
-    id[0] = '\0';
-    n = strlen(dir);
-    if (n == 0 || !inst_eqn(name, dir, n) || name[n] != '\\') {
-        return 0;
-    }
-    inst_copy(rel, name + n + 1, sizeof(rel));
-    for (k = 0; rel[k] != '\0'; k++) {
-        if (rel[k] == '\\') {
-            rel[k] = '/';
-        }
-    }
-    if (!inst_other_rel_ok(rel)) {
-        return 0;
-    }
-    inst_other_pkg_of(rel, id, cap);
-    return strchr(id, '/') != NULL;
-}
-
-/* DevicePath entries must lie under the set's recorded folder. */
-static int other_9x_entry_id(int set, const char *name, char *id, size_t cap)
-{
-    char dir[INST_PATH_CHARS];
-
-    return other_key_text(set, "Dir", dir, sizeof(dir)) > 0 &&
-           other_installed_pkg(dir, name, id, cap);
-}
-
-/* 1 when that entry's package keeps it on DevicePath (record 26 section
- * 6.7.13, other_9x_keeps). */
-static int other_9x_entry_kept(int set, const char *name)
-{
-    char id[INST_PKG_ID_CHARS];
-
-    return other_9x_entry_id(set, name, id, sizeof(id)) &&
-           other_9x_keeps(set, id);
-}
-
-/* The package of a DevicePath entry under set's folder, the recorded Dir
- * or this run's (the entry left by an earlier run whose record was lost,
- * section 6.7.5's adoption): 1 with id, 0 when it lies under neither. */
-static int other_9x_path_id(int set, const char *entry, char *id, size_t cap)
-{
-    char want[INST_PATH_CHARS];
-    char rel[INST_PATH_CHARS];
-    size_t n;
-    size_t k;
-
-    if (other_9x_entry_id(set, entry, id, cap)) {
-        return 1;
-    }
-    if (toolDir[0] == '\0') {
-        return 0;
-    }
-    join(want, sizeof(want), toolDir, inst_other_folder(set));
-    n = strlen(want);
-    if (!inst_eqn(entry, want, n) || entry[n] != '\\') {
-        return 0;
-    }
-    inst_copy(rel, entry + n + 1, sizeof(rel));
-    for (k = 0; rel[k] != '\0'; k++) {
-        if (rel[k] == '\\') {
-            rel[k] = '/';
-        }
-    }
-    inst_other_pkg_of(rel, id, cap);
-    return strchr(id, '/') != NULL;
-}
-
-/* 98 SE and ME, before a package of set is staged (record 26 section
- * 6.7.12): 1 with why when a package that excludes it is still on
- * DevicePath after this run's withdrawals - by an earlier run's Staged
- * value, or by an entry under either set's folder whose record was lost -
- * or DevicePath or a staging record cannot be read; 0 when nothing bars
- * it. An unowned entry is left where it is; it only bars. */
-static int other_9x_bar_left(int set, const char *id, char *why, size_t cap)
-{
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    char id2[INST_PKG_ID_CHARS];
-    char list[2048];
-    char *p;
-    char *semi;
-    DWORD type = REG_SZ;
-    int s2;
-    DWORD i;
-    int e;
-
-    if (!reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
-                  sizeof(list), &type)) {
-        inst_copy(why, "DevicePath could not be read", cap);
-        return 1;
-    }
-    for (p = list; p != NULL && *p != '\0'; p = semi != NULL ? semi + 1
-                                                            : NULL) {
-        semi = strchr(p, ';');
-        if (semi != NULL) {
-            *semi = '\0';
-        }
-        for (s2 = 0; s2 < INST_SET_COUNT; s2++) {
-            if (other_9x_path_id(s2, p, id2, sizeof(id2)) &&
-                other_pair_excluded(set, id, s2, id2)) {
-                _snprintf(why, cap - 1, "%s:%s is still on DevicePath (%s)",
-                          other_set_tag(s2), id2, p);
-                why[cap - 1] = '\0';
-                return 1;
-            }
-        }
-    }
-    for (s2 = 0; s2 < INST_SET_COUNT; s2++) {
-        e = other_key_exists(s2);
-        if (e == 0) {
-            continue;
-        }
-        for (i = 0; e > 0; i++) {
-            e = other_staged_enum(s2, i, name, sizeof(name), data,
-                                  sizeof(data));
-            if (e == 0) {
-                break;
-            }
-            if (e < 0 || !inst_eq(data, "DevicePath")) {
-                continue;
-            }
-            if (other_9x_entry_id(s2, name, id2, sizeof(id2)) &&
-                other_pair_excluded(set, id, s2, id2)) {
-                _snprintf(why, cap - 1, "%s:%s, staged by an earlier run, could not be removed", other_set_tag(s2), id2);
-                why[cap - 1] = '\0';
-                return 1;
-            }
-        }
-        if (e < 0) {
-            _snprintf(why, cap - 1, "the %s staging record could not be read",
-                      inst_other_label(s2));
-            why[cap - 1] = '\0';
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* 98 SE and ME: each folder an earlier run's Staged record names taken
- * out of DevicePath, and its record value with it, but a folder of a
- * package other_9x_keeps keeps there (record 26 section 6.7.13). Every
- * entry of a set whose copy this run replaces goes here too, before
- * either set's restorations and staging take the room, as the projection
- * (other_9x_fits) counts it; the copy step's own withdrawal then finds
- * none. */
-static void other_withdraw_devicepath(int set)
-{
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    char list[2048];
-    char newList[2048];
-    DWORD type = REG_SZ;
-    DWORD i;
-    int e;
-    int replaced;
-
-    if (envNow.Nt || opts.List) {
-        return;
-    }
-    e = other_key_exists(set);
-    if (e < 0) {
-        out("%s: its record cannot be read; its DevicePath entries are not "
-            "checked.\n", inst_other_label(set));
-        flagSteps = 1;
-        return;
-    }
-    if (e == 0) {
-        return;
-    }
-    replaced = other_9x_replaced(set, toolDir);
-    for (i = 0;; i++) {
-        e = other_staged_enum(set, i, name, sizeof(name), data, sizeof(data));
-        if (e < 0) {
-            out("%s: its staging record cannot be read; its DevicePath "
-                "entries are not checked.\n", inst_other_label(set));
-            flagSteps = 1;
-            return;
-        }
-        if (e == 0) {
-            return;
-        }
-        if (!inst_eq(data, "DevicePath") ||
-            (!replaced && other_9x_entry_kept(set, name))) {
-            continue;
-        }
-        if (!reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
-                      sizeof(list), &type) ||
-            inst_path_remove(list, name, newList, sizeof(newList)) < 0) {
-            out("DevicePath could not be changed: %s is kept on it.\n", name);
-            flagSteps = 1;
-            continue;
-        }
-        if (strcmp(list, newList) != 0) {
-            HKEY k;
-            LONG w = ERROR_ACCESS_DENIED;
-            if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_REG_CV, 0, KEY_SET_VALUE,
-                              &k) == ERROR_SUCCESS) {
-                w = RegSetValueExA(k, "DevicePath", 0, type,
-                                   (const BYTE *)newList,
-                                   (DWORD)strlen(newList) + 1);
-                RegCloseKey(k);
-            }
-            if (w != ERROR_SUCCESS) {
-                out("DevicePath could not be saved: %s is kept on it.\n",
-                    name);
-                flagSteps = 1;
-                continue;
-            }
-            out("%s removed from DevicePath.\n", name);
-            flagChanged = 1;
-        }
-        if (!other_key_del_value(set, "Staged", name)) {
-            flagSteps = 1;
-            continue;
-        }
-        /* The value is gone: the next one now has this index. */
-        i--;
-    }
-}
-
-static void other_run_set(int set)
-{
-    OTHSET *o = &oth[set];
-    char dir[INST_PATH_CHARS];
-    char recPath[INST_PATH_CHARS];
-    char dest[INST_PATH_CHARS];
-    char token[9];
-    char why[INST_PATH_CHARS];
-    int i;
-    int made;
-    int left = 0;
-    int files = o->Count + 1;
-    DWORD rnd;
-
-    o->Ran = 0;
-    o->InFolder = 0;
-    o->StagedNow = 0;
-    o->LeftOut[0] = '\0';
-    o->Why[0] = '\0';
-    for (i = 0; i < o->PkgCount; i++) {
-        o->Pkg[i].Staged = 0;
-        o->Pkg[i].Failed = 0;
-        o->Pkg[i].CopyFailed = 0;
-    }
-    if (!go_on()) {
-        return;
-    }
-    if (set != INST_SET_EXT) {
-        other_withdraw_devicepath(set);
-    }
-    if (o->State != INST_OTHER_CARRIED || !o->Include || toolDir[0] == '\0') {
-        other_recover_only(set);
-        return;
-    }
-    join(dir, sizeof(dir), toolDir, inst_other_folder(set));
-    if (opts.List) {
-        out("(/list) %s would be copied to %s%s.\n", inst_other_label(set), dir,
-            o->StageOn ? ", and its INFs for this Windows staged" : "");
-        return;
-    }
-    progNextKind = PK_SET;
-    step(INST_STEP_BEGIN, "Copying %s to %s", inst_other_label(set), dir);
-    othRecBroken = 0;
-    if (!other_begin(set, dir, recPath, sizeof(recPath))) {
-        out("%s is not copied: %s.\n", inst_other_label(set), o->Why);
-        flagSteps = 1;
-        /* A record that could not be made or saved is a failure (exit
-         * 2); a refusal is steps left (exit 4). other_begin says which
-         * through othRecBroken. */
-        if (othRecBroken) {
-            flagFailed = 1;
-        }
-        step(INST_STEP_FAILED, "%s", inst_other_label(set));
-        return;
-    }
-    o->Ran = 1;
-    rnd = (GetTickCount() ^ (DWORD)GetCurrentProcessId() ^
-           ((DWORD)rand() << 16) ^ (DWORD)rand()) & 0xFFFFFFFFUL;
-    _snprintf(token, sizeof(token), "%08lX", (unsigned long)rnd);
-    token[8] = '\0';
-    if (set == INST_SET_EXT) {
-        files = 0;
-        for (i = 0; i < o->Count; i++) {
-            files += ext_copy_file(o, o->Files[i].Rel);
-        }
-    }
-    for (i = 0; i <= o->Count && !othRecBroken; i++) {
-        const char *rel = i < o->Count ? o->Files[i].Rel : "SHA256.TXT";
-        char hex[65];
-        if (set == INST_SET_EXT &&
-            (i == o->Count || !ext_copy_file(o, rel))) {
-            continue;
-        }
-        if (!go_on()) {
-            left++;
-            break;
-        }
-        if (i == o->Count) {
-            inst_sha256((const unsigned char *)o->Sums, o->SumsLen, hex);
-        }
-        other_path(dest, sizeof(dest), dir, rel);
-        if (other_copy_file(set, o, dir, recPath, dest, rel,
-                            i < o->Count ? o->Files[i].Hash : hex, token,
-                            i < o->Count ? NULL : o->Sums, o->SumsLen,
-                            &made)) {
-            o->InFolder++;
-        } else {
-            if (set == INST_SET_EXT) {
-                char id[INST_PKG_ID_CHARS];
-                int pk;
-
-                inst_other_pkg_of(rel, id, sizeof(id));
-                pk = other_pkg_index(o, id);
-                if (pk >= 0) {
-                    o->Pkg[pk].CopyFailed = 1;
-                    o->Pkg[pk].Failed++;
-                }
-            }
-            left++;
-            if (left <= 3) {
-                if (o->LeftOut[0] != '\0') {
-                    strncat(o->LeftOut, ", ", sizeof(o->LeftOut) -
-                            strlen(o->LeftOut) - 1);
-                }
-                strncat(o->LeftOut, rel, sizeof(o->LeftOut) -
-                        strlen(o->LeftOut) - 1);
-            }
-        }
-    }
-    if (othRecBroken) {
-        out("%s: its record file %s could not be saved; copying stops "
-            "here.\n", inst_other_label(set), recPath);
-        flagFailed = 1;
-        left++;
-    }
-    out("%s: %d of its %d files are in %s.\n", inst_other_label(set),
-        o->InFolder, files, dir);
-    if (left > 0) {
-        out("Not copied: %s%s (see the log).\n", o->LeftOut,
-            left > 3 ? " and more" : "");
-        flagSteps = 1;
-    }
-    if (set == INST_SET_FREE && go_on()) {
-        other_trust_add();
-    }
-    if (o->StageOn && othSys >= 0) {
-        char done[INST_PATH_CHARS * 4];
-        done[0] = '\0';
-        for (i = 0; i < o->StageCount; i++) {
-            const INST_STAGE_LINE *s = &o->Stage[i];
-            char folder[INST_OTHER_REL_CHARS];
-            char folderPath[INST_PATH_CHARS];
-            int k = other_find(o, s->Inf);
-            char pid[INST_PKG_ID_CHARS];
-            int pk;
-            int before = o->StagedNow;
-            int failedBefore = left;
-            if (!s->Stage || !(s->Systems & ((INST_U32)1 << othSys)) || k < 0) {
-                continue;
-            }
-            /* Only the ticked packages' INFs (section 6.7.11). */
-            inst_other_pkg_of(s->Inf, pid, sizeof(pid));
-            pk = other_pkg_index(o, pid);
-            if (pk < 0 || !o->Pkg[pk].Tick || o->Pkg[pk].CopyFailed ||
-                othRecBroken) {
-                continue;
-            }
-            if (!go_on()) {
-                left++;
-                o->Pkg[pk].Failed++;
-                break;
-            }
-            inst_copy(folder, s->Inf, sizeof(folder));
-            if (strrchr(folder, '/') != NULL) {
-                *strrchr(folder, '/') = '\0';
-            }
-            if (!other_folder_whole(o, dir, folder, why, sizeof(why))) {
-                out("  %s is not staged: %s is missing, changed or not listed.\n",
-                    s->Inf, why);
-                left++;
-                o->Pkg[pk].Failed++;
-                continue;
-            }
-            if (!envNow.Nt) {
-                other_path(folderPath, sizeof(folderPath), dir, folder);
-                if (other_listed(done, folderPath)) {
-                    o->Pkg[pk].Staged++;    /* its folder staged already */
-                    continue;
-                }
-                /* An excluding package's earlier entry that this run's
-                 * withdrawal did not take out (section 6.7.12). */
-                if (other_9x_bar_left(set, pid, why, sizeof(why))) {
-                    out("  %s:%s is not staged: %s.\n", other_set_tag(set),
-                        pid, why);
-                    left++;
-                    o->Pkg[pk].Failed++;
-                    continue;
-                }
-                if (other_stage_9x(set, folderPath)) {
-                    o->StagedNow++;
-                    if (strlen(done) + strlen(folderPath) + 2 < sizeof(done)) {
-                        strcat(done, folderPath);
-                        strcat(done, ";");
-                    }
-                } else {
-                    left++;
-                }
-            } else if (other_stage_nt(set, dir, s, o->Files[k].Hash)) {
-                o->StagedNow++;
-            } else {
-                left++;
-            }
-            if (o->StagedNow > before) {
-                o->Pkg[pk].Staged++;
-            }
-            if (left > failedBefore) {
-                o->Pkg[pk].Failed++;
-            }
-        }
-        if (left > 0) {
-            flagSteps = 1;
-        }
-        out("%s: %d %s for this Windows staged.\n", inst_other_label(set),
-            o->StagedNow, envNow.Nt ? "INF(s)" : "folder(s)");
-        for (i = 0; i < o->PkgCount; i++) {
-            const OTHPKG *p = &o->Pkg[i];
-            if (!p->Tick) {
-                continue;
-            }
-            if (set == INST_SET_EXT && p->Infs > 0 && p->Staged == p->Infs &&
-                !p->Failed &&
-                !other_key_str(set, "Selections", p->Id, "complete")) {
-                left++;
-                flagSteps = 1;
-            }
-            out("  %s:%s %s.\n", other_set_tag(set), p->Id,
-                other_pkg_outcome(p));
-        }
-    }
-    step(left > 0 ? INST_STEP_LEFT : INST_STEP_DONE, "%s", inst_other_label(set));
-}
-
-/* 98 SE and ME: each folder an earlier run's Staged record names for a
- * package other_9x_keeps keeps, missing from DevicePath now,
- * appended again within the wizard's limit (sections 6.7.11, 6.7.12). */
-static void other_9x_restore(int set)
-{
-    char (*names)[INST_PATH_CHARS * 2] = NULL;
-    int cap = 0;
-    char name[INST_PATH_CHARS * 2];
-    char data[INST_PATH_CHARS + 1100];
-    char list[2048];
-    char tmp[2048];
-    DWORD type = REG_SZ;
-    DWORD i;
-    int n = 0;
-    int k;
-    int e;
-
-    if (envNow.Nt || opts.List || other_key_exists(set) <= 0 ||
-        other_9x_replaced(set, toolDir)) {
-        return;
-    }
-    /* The names first, every one DevicePath lacks (the list grown as
-     * needed): other_stage_9x writes the value again, and a key is not
-     * changed while its values are enumerated. */
-    if (!reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
-                  sizeof(list), &type)) {
-        out("DevicePath could not be read: %s's staged folders are not "
-            "restored.\n", inst_other_label(set));
-        flagSteps = 1;
-        return;
-    }
-    for (i = 0;; i++) {
-        e = other_staged_enum(set, i, name, sizeof(name), data, sizeof(data));
-        if (e < 0) {
-            out("%s: its staging record cannot be read; its DevicePath "
-                "entries are not restored.\n", inst_other_label(set));
-            flagSteps = 1;
-            free(names);
-            return;
-        }
-        if (e == 0) {
-            break;
-        }
-        if (inst_eq(data, "DevicePath") && other_9x_entry_kept(set, name) &&
-            inst_path_append(list, name, tmp, sizeof(tmp)) != 0) {
-            if (n == cap) {
-                int more = cap == 0 ? 8 : cap * 2;
-                char (*grown)[INST_PATH_CHARS * 2];
-                grown = (char (*)[INST_PATH_CHARS * 2])realloc(
-                    names, (size_t)more * sizeof(names[0]));
-                if (grown == NULL) {
-                    out("%s: out of memory: its staged folders are not "
-                        "restored.\n", inst_other_label(set));
-                    flagSteps = 1;
-                    free(names);
-                    return;
-                }
-                names = grown;
-                cap = more;
-            }
-            inst_copy(names[n++], name, sizeof(names[0]));
-        }
-    }
-    for (k = 0; k < n; k++) {
-        inst_copy(name, names[k], sizeof(name));
-        if (!reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", list,
-                      sizeof(list), &type)) {
-            out("DevicePath could not be read: %s, staged by an earlier run, "
-                "is not restored.\n", name);
-            flagSteps = 1;
-            continue;
-        }
-        if (inst_path_append(list, name, tmp, sizeof(tmp)) == 0) {
-            continue;
-        }
-        {
-            /* The exclusions hold for a restoration too (section
-             * 6.7.12): an excluding package left on DevicePath bars it. */
-            char rid[INST_PKG_ID_CHARS];
-            char why[INST_PATH_CHARS];
-            if (other_9x_entry_id(set, name, rid, sizeof(rid)) &&
-                other_9x_bar_left(set, rid, why, sizeof(why))) {
-                out("%s, staged by an earlier run, is not restored: %s.\n",
-                    name, why);
-                flagSteps = 1;
-                continue;
-            }
-        }
-        if (GetFileAttributesA(name) == (DWORD)0xFFFFFFFF) {
-            out("%s, staged by an earlier run, was removed: not restored on "
-                "DevicePath.\n", name);
-            flagSteps = 1;
-            continue;
-        }
-        if (other_stage_9x(set, name)) {
-            out("%s, staged by an earlier run, put back on DevicePath.\n",
-                name);
-        } else {
-            flagSteps = 1;
-        }
-    }
-    free(names);
-}
-
-static void other_run(void)
-{
-    int set;
-
-    if (!othRead) {
-        return;
-    }
-    /* Both sets' withdrawals before either set stages (record 26 section
-     * 6.7.12): an exclusion may cross the sets. Then each kept entry an
-     * earlier run staged and DevicePath lacks appended again, ticked or
-     * not (section 6.7.11), before this run's new ticks take room. */
-    for (set = 0; set < INST_SET_COUNT && go_on(); set++) {
-        if (set == INST_SET_EXT) {
-            other_ext_withdraw();
-        } else {
-            other_withdraw_devicepath(set);
-        }
-    }
-    for (set = 0; set < INST_SET_COUNT && go_on(); set++) {
-        other_9x_restore(set);
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        other_run_set(set);
-    }
-}
-
-/* ---- the uninstall, and the withdrawal (section 6.7.8) ---- */
-
-/* 1 when the folder of path (a full path) is one of kept's (';'-ended). */
 static int other_kept(const char *kept, const char *path)
 {
     const char *p = kept;
@@ -32467,7 +30906,7 @@ static int other_store_remove(const char *name)
  * that copy. Keep an older owner of the current hash if Setup reused it. */
 static int other_unstage(int set, const char *dir, char *kept, size_t cap,
                          int functionRow, const char *keepHash, int finalClass,
-                         const char *package, const char *inf,
+                         const char *inf,
                          const char *keepStage)
 {
     char name[INST_PATH_CHARS * 2];
@@ -32494,22 +30933,6 @@ static int other_unstage(int set, const char *dir, char *kept, size_t cap,
         if (inf != NULL && !inst_eq(name, inf)) {
             i++;
             continue;
-        }
-        if (package != NULL) {
-            char id[INST_PKG_ID_CHARS];
-
-            if (inst_eq(data, "DevicePath")) {
-                if (!other_installed_pkg(dir, name, id, sizeof(id))) {
-                    i++;
-                    continue;
-                }
-            } else {
-                inst_other_pkg_of(name, id, sizeof(id));
-            }
-            if (!inst_eq(id, package)) {
-                i++;
-                continue;
-            }
         }
         if (inst_eq(data, "DevicePath")) {
             if (keepStage != NULL && inst_eq(name, keepStage)) {
@@ -32639,10 +31062,6 @@ static int other_unstage(int set, const char *dir, char *kept, size_t cap,
                 continue;
             }
             if (!own) {
-                if (package != NULL) {
-                    out("  %s belongs to another installer; %s's folder is kept.\n",
-                        store, rel);
-                }
                 other_keep(kept, cap, dir, rel);
                 i++;
                 continue;
@@ -32654,7 +31073,7 @@ static int other_unstage(int set, const char *dir, char *kept, size_t cap,
                                 othDriver != NULL &&
                                 inst_starts(othDriver, "rdcuas\\Transactions\\"));
             if (e != 0) {
-                if (package != NULL || inf != NULL) {
+                if (inf != NULL) {
                     flagSteps = 1;
                 }
                 out("  %s %s: it is kept in the driver store, with %s's folder.\n", store, e > 0 ? "is used by a device" :
@@ -32722,7 +31141,7 @@ static int other_unstage(int set, const char *dir, char *kept, size_t cap,
     return ok;
 }
 
-static int other_remove_copies(const char *dir, const char *package, const char *kept,
+static int other_remove_copies(const char *kept,
                                const OTHREC *recs, int count)
 {
     char hex[65];
@@ -32732,14 +31151,6 @@ static int other_remove_copies(const char *dir, const char *package, const char 
     for (i = count - 1; i >= 0; i--) {
         const OTHREC *x = &recs[i];
         int h;
-        if (package != NULL) {
-            char id[INST_PKG_ID_CHARS];
-
-            if (!other_installed_pkg(dir, x->Path, id, sizeof(id)) ||
-                !inst_eq(id, package)) {
-                continue;
-            }
-        }
         if (!x->Done || other_kept(kept, x->Path)) {
             continue;
         }
@@ -32756,7 +31167,6 @@ static int other_remove_copies(const char *dir, const char *package, const char 
         }
         if (!inst_eq(hex, x->Hash)) {
             out("  %s is kept: it has changed since Setup copied it.\n", x->Path);
-            ok &= package == NULL;
             continue;
         }
         if (opts.List) {
@@ -32786,98 +31196,6 @@ static int other_remove_copies(const char *dir, const char *package, const char 
     return ok;
 }
 
-/* An explicit /noext also withdraws an earlier set from a download that
- * does not carry EXTDRV. Otherwise an absent set supplies no new choices. */
-static int other_ext_off(void)
-{
-    int i;
-
-    for (i = opts.ChoiceCount - 1; i >= 0; i--) {
-        if (opts.Choice[i].Tier == INST_TIER_EXT) {
-            return !opts.Choice[i].Tick;
-        }
-    }
-    return 0;
-}
-
-static int other_selection(int set, const char *id, char *value, DWORD cap)
-{
-    char key[INST_PATH_CHARS];
-    other_key(set, key, sizeof(key));
-    join(key, sizeof(key), key, "Selections");
-    return reg_text3(HKEY_LOCAL_MACHINE, key, id, value, cap);
-}
-
-static void other_ext_withdraw(void)
-{
-    const int set = INST_SET_EXT;
-    OTHSET *o = &oth[set];
-    char dir[INST_PATH_CHARS];
-    char recPath[INST_PATH_CHARS];
-    OTHREC *recs;
-    int count;
-    int i;
-    int state;
-
-    if (!fnReady || opts.List) {
-        return;
-    }
-    if (!o->Include && other_ext_off() && !other_same_release(set)) {
-        if (!other_remove(set)) {
-            flagSteps = 1;
-        }
-        return;
-    }
-    if (o->State != INST_OTHER_CARRIED || other_9x_replaced(set, toolDir)) {
-        return; /* other_begin withdraws the entire old release */
-    }
-    state = other_key_text(set, "Dir", dir, sizeof(dir));
-    if (state == 0) {
-        return;
-    }
-    if (state < 0 ||
-        other_key_text(set, "Record", recPath, sizeof(recPath)) <= 0 ||
-        other_rec_load(set, recPath, dir, &recs, &count) <= 0) {
-        flagSteps = 1;
-        return;
-    }
-    othRecBroken = 0;
-    if (!other_rec_recover(recPath, recs, count)) {
-        flagSteps = 1;
-        free(recs);
-        return;
-    }
-    for (i = 0; i < o->PkgCount && go_on(); i++) {
-        const OTHPKG *p = &o->Pkg[i];
-        char kept[INST_PATH_CHARS * 4];
-        char selection[16];
-        int selected;
-
-        if (p->Wanted) {
-            continue;
-        }
-        selected = other_selection(set, p->Id, selection, sizeof(selection));
-        /* A refused withdrawal keeps its ownership, but no longer seeds
-         * a positive choice on the next run. */
-        if (selected < 0 ||
-            (selected > 0 && inst_eq(selection, "complete") &&
-             !other_key_str(set, "Selections", p->Id, "withdraw"))) {
-            flagSteps = 1;
-            continue;
-        }
-        kept[0] = '\0';
-        othKeepFull = 0;
-        if (!other_unstage(set, dir, kept, sizeof(kept), 0, NULL, 0, p->Id, NULL, NULL) ||
-            kept[0] != '\0' || othKeepFull ||
-            !other_remove_copies(dir, p->Id, kept, recs, count) ||
-            !other_key_del_value(set, "Selections", p->Id)) {
-            flagSteps = 1;
-        }
-    }
-    free(recs);
-}
-
-/* Each folder of the set under dir, children first, removed when empty. */
 static void other_rmdirs(const char *dir)
 {
     char pattern[INST_PATH_CHARS];
@@ -32901,9 +31219,8 @@ static void other_rmdirs(const char *dir)
     RemoveDirectoryA(dir);
 }
 
-/* The set withdrawn (section 6.7.8), by the uninstall or by a
- * ticked run over another release's copy: 1 nothing of it left for a later
- * run, 0 something left (said; the record and key kept). */
+/* Remove a prior Setup's recorded package on explicit uninstall
+ * (design record 0137). */
 static int other_remove(int set)
 {
     char key[INST_PATH_CHARS];
@@ -32917,7 +31234,7 @@ static int other_remove(int set)
     int ok = 1;
 
     other_key(set, key, sizeof(key));
-    if (!other_trust_remove(set)) {
+    if (set == INST_SET_FREE && !other_trust_remove(set)) {
         return 0;       /* the record kept for the next uninstall */
     }
     r = other_key_exists(set);
@@ -32953,13 +31270,11 @@ static int other_remove(int set)
     recPath[0] = '\0';
     dir[0] = '\0';
     {
-        char sums[80];
         if (other_key_text(set, "Record", recPath, sizeof(recPath)) <= 0) {
             recPath[0] = '\0';
         }
         if (recPath[0] == '\0' ||
             other_key_text(set, "Dir", dir, sizeof(dir)) <= 0 ||
-            other_key_text(set, "Sums", sums, sizeof(sums)) <= 0 ||
             !reg_dword(HKEY_LOCAL_MACHINE, key, "RecordMade", &made)) {
             /* A making of the key cut short (section 6.7.5). */
             made = 0;
@@ -32994,7 +31309,7 @@ static int other_remove(int set)
     othKeepFull = 0;
     if (made == 1) {
         if (!other_unstage(set, dir, kept, sizeof(kept), 0, NULL, 0,
-                           NULL, NULL, NULL)) {
+                           NULL, NULL)) {
             return 0;
         }
         if (othKeepFull) {
@@ -33023,7 +31338,7 @@ static int other_remove(int set)
             flagSteps = 1;
             return 0;
         }
-        ok = other_remove_copies(dir, NULL, kept, recs, count);
+        ok = other_remove_copies(kept, recs, count);
         free(recs);
         if (opts.List) {
             out("(/list) %s's copies in %s would be deleted.\n",
@@ -33101,490 +31416,6 @@ static int other_uninstall(void)
     return ok;
 }
 
-/* ---- the window's, and the Finish page's (sections 6.7.4 and 6.7.7) ---- */
-
-int inst_eng_other_state(int set, int *state, int *forThis, int *include,
-                         int *stage)
-{
-    if (set < 0 || set >= INST_SET_COUNT || !othRead) {
-        return 0;
-    }
-    *state = oth[set].State;
-    *forThis = oth[set].ForThis;
-    *include = oth[set].Include;
-    *stage = oth[set].StageOn;
-    return 1;
-}
-
-void inst_eng_other_texts(int set, const char *dir, char *sentence,
-                          size_t sCap, char *line, size_t lCap)
-{
-    if (set < 0 || set >= INST_SET_COUNT) {
-        return;
-    }
-    inst_other_sentence(sentence, sCap, set, dir, envNow.Nt);
-    inst_other_line(line, lCap, set, othRead ? oth[set].State :
-                    INST_OTHER_ABSENT, inst_other_sums(set)[0] != '\0',
-                    other_version());
-}
-
-int inst_eng_other_pkg(int set, int i, INST_OTHPKG_VIEW *v)
-{
-    const OTHPKG *p;
-
-    memset(v, 0, sizeof(*v));
-    if (set < 0 || set >= INST_SET_COUNT || !othRead || i < 0 ||
-        i >= oth[set].PkgCount ||
-        (set == INST_SET_EXT && !inst_eng_ext_carried())) {
-        return 0;
-    }
-    p = &oth[set].Pkg[i];
-    inst_copy(v->Id, p->Id, sizeof(v->Id));
-    inst_copy(v->Desc, p->Desc, sizeof(v->Desc));
-    inst_copy(v->Why, p->Why, sizeof(v->Why));
-    v->Heading = p->Heading;
-    v->Eligible = p->Eligible;
-    v->Infs = p->Infs;
-    v->Tick = p->Tick;
-    v->Blocked = p->Blocked;
-    v->Earlier = p->Earlier;
-    v->Wanted = p->Wanted;
-    return 1;
-}
-
-int inst_eng_other_pkg_tick(int set, int i, int tick)
-{
-    OTHPKG *p;
-
-    if (set < 0 || set >= INST_SET_COUNT || !othRead || i < 0 ||
-        i >= oth[set].PkgCount ||
-        (set == INST_SET_EXT && !inst_eng_ext_carried())) {
-        return 0;
-    }
-    p = &oth[set].Pkg[i];
-    if (tick && (!p->Eligible || p->Blocked ||
-                 (set != INST_SET_EXT && !oth[set].Include))) {
-        return 0;
-    }
-    p->Tick = tick ? 1 : 0;
-    if (set == INST_SET_EXT) {
-        int j;
-        p->Wanted = p->Tick;
-        oth[set].Include = 0;
-        for (j = 0; j < oth[set].PkgCount; j++) {
-            const OTHPKG *q = &oth[set].Pkg[j];
-            oth[set].Include |= q->Tick || (q->Wanted && q->Unfit[0]);
-        }
-        oth[set].StageOn = oth[set].Include;
-    }
-    other_block();
-    logonly("other: %s:%s ticked %d\n", other_set_tag(set), p->Id, p->Tick);
-    return 1;
-}
-
-void inst_eng_other_pkg_scope(int set, int i, const char *dir, char *out,
-                              size_t cap)
-{
-    const OTHSET *o;
-    const OTHPKG *p;
-    INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-    char copyInfs[300];
-    char folders[600];
-    char folder[INST_OTHER_REL_CHARS];
-    const char *base = dir != NULL && dir[0] ? dir : toolDir[0] ? toolDir
-                                                                : "C:\\RDCUSB";
-    int k;
-    int j;
-
-    if (cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    copyInfs[0] = '\0';
-    folders[0] = '\0';
-    folder[0] = '\0';
-    if (set < 0 || set >= INST_SET_COUNT || !othRead || i < 0 ||
-        i >= oth[set].PkgCount) {
-        return;
-    }
-    o = &oth[set];
-    p = &o->Pkg[i];
-    inst_copy(out, "Stages for this Windows:", cap);
-    for (k = 0; k < o->StageCount; k++) {
-        char id[INST_PKG_ID_CHARS];
-        const char *slash;
-        inst_other_pkg_of(o->Stage[k].Inf, id, sizeof(id));
-        if (!inst_eq(id, p->Id) || !o->Stage[k].Stage ||
-            !(o->Stage[k].Systems & bit)) {
-            continue;
-        }
-        slash = strrchr(o->Stage[k].Inf, '/');
-        strncat(out, " ", cap - strlen(out) - 1);
-        strncat(out, slash != NULL ? slash + 1 : o->Stage[k].Inf,
-                cap - strlen(out) - 1);
-        inst_copy(folder, o->Stage[k].Inf, sizeof(folder));
-        if (strrchr(folder, '/') != NULL) {
-            *strrchr(folder, '/') = '\0';
-        }
-        {
-            char one[INST_PATH_CHARS];
-            char d[INST_PATH_CHARS];
-            join(d, sizeof(d), base, inst_other_folder(set));
-            other_path(one, sizeof(one), d, folder);
-            if (strstr(folders, one) == NULL &&
-                strlen(folders) + strlen(one) + 3 < sizeof(folders)) {
-                if (folders[0] != '\0') {
-                    strcat(folders, ", ");
-                }
-                strcat(folders, one);
-            }
-        }
-        /* 98 SE and ME: the copy-only INFs a staged folder shows too. */
-        for (j = 0; !envNow.Nt && j < o->StageCount; j++) {
-            char fj[INST_OTHER_REL_CHARS];
-            inst_copy(fj, o->Stage[j].Inf, sizeof(fj));
-            if (strrchr(fj, '/') != NULL) {
-                *strrchr(fj, '/') = '\0';
-            }
-            if (!o->Stage[j].Stage && inst_eq(fj, folder) &&
-                strstr(copyInfs, strrchr(o->Stage[j].Inf, '/') + 1) == NULL &&
-                strlen(copyInfs) + strlen(o->Stage[j].Inf) + 3 <
-                sizeof(copyInfs)) {
-                strcat(copyInfs, " ");
-                strcat(copyInfs, strrchr(o->Stage[j].Inf, '/') + 1);
-            }
-        }
-    }
-    strncat(out, ".", cap - strlen(out) - 1);
-    if (copyInfs[0] != '\0') {
-        strncat(out, " Staging also lets Windows see the INF(s) this package "
-                "marks copy-only:", cap - strlen(out) - 1);
-        strncat(out, copyInfs, cap - strlen(out) - 1);
-        strncat(out, ".", cap - strlen(out) - 1);
-    }
-    if (!envNow.Nt && folders[0] != '\0') {
-        strncat(out, " Windows may ask for the folder of the files the first "
-                "time: ", cap - strlen(out) - 1);
-        strncat(out, folders, cap - strlen(out) - 1);
-        strncat(out, ".", cap - strlen(out) - 1);
-    }
-    if (other_sig_kind() == 2) {
-        strncat(out, " On 64-bit Windows 8 to 10 Windows stores this driver "
-                "only if its signature is valid; it may be refused.",
-                cap - strlen(out) - 1);
-    }
-    if (set == INST_SET_NONFREE) {
-        strncat(out, " Another manufacturer's driver.",
-                cap - strlen(out) - 1);
-    }
-}
-
-const char *inst_eng_other_none_text(int set)
-{
-    return inst_other_none_text(envNow.Nt, set);
-}
-
-int inst_eng_other_copy_only(int set, int i, const char *dir, char *out,
-                             size_t cap)
-{
-    const OTHSET *o;
-    const OTHPKG *p;
-    INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-    char folders[INST_OTHER_ROW_FOLDERS][INST_OTHER_REL_CHARS];
-    char setDir[INST_PATH_CHARS];
-    const char *base = dir != NULL && dir[0] ? dir : toolDir[0] ? toolDir
-                                                                : "C:\\RDCUSB";
-    int more;
-    int n;
-
-    if (cap > 0) {
-        out[0] = '\0';
-    }
-    if (set < 0 || set >= INST_SET_COUNT || !othRead || othSys < 0 ||
-        i < 0 || i >= oth[set].PkgCount) {
-        return 0;
-    }
-    o = &oth[set];
-    p = &o->Pkg[i];
-    if (p->Eligible || p->CopyHere == 0) {
-        return 0;
-    }
-    /* Record 26 section 6.7.15: the folders of its COPY lines for this
-     * system whose INF is a device driver's, in the install folder. */
-    n = inst_other_copy_folders(o->Stage, o->StageCount, p->Id, bit,
-                                folders, INST_OTHER_ROW_FOLDERS, &more);
-    if (n == 0) {
-        return 0;
-    }
-    join(setDir, sizeof(setDir), base, inst_other_folder(set));
-    inst_other_copy_row(out, cap, p->Desc, setDir,
-                        (const char (*)[INST_OTHER_REL_CHARS])folders, n,
-                        more);
-    return 1;
-}
-
-void inst_eng_other_rest(int set, const char *dir, int part, char *out,
-                         size_t cap)
-{
-    int earlier;
-
-    if (cap > 0) {
-        out[0] = '\0';
-    }
-    if (envNow.Nt || set < 0 || set >= INST_SET_COUNT || !othRead ||
-        oth[set].State != INST_OTHER_CARRIED) {
-        return;
-    }
-    earlier = other_earlier_text(set)[0] != '\0';
-    inst_other_rest_text(out, cap, part, set,
-                         dir != NULL && dir[0] != '\0' ? dir :
-                         toolDir, oth[set].Include,
-                         oth[set].Include && other_9x_replacing(set), earlier);
-}
-
-const char *inst_eng_other_earlier(int set)
-{
-    if (set < 0 || set >= INST_SET_COUNT || !othRead) {
-        return "";
-    }
-    return other_earlier_text(set);
-}
-
-void inst_eng_other_choose(int set, int include)
-{
-    int i;
-
-    if (set < 0 || set >= INST_SET_COUNT || !othRead) {
-        return;
-    }
-    oth[set].Include = include && oth[set].State == INST_OTHER_CARRIED;
-    if (!oth[set].Include) {
-        for (i = 0; i < oth[set].PkgCount; i++) {
-            oth[set].Pkg[i].Tick = 0;
-            oth[set].Pkg[i].Wanted = 0;
-        }
-    }
-    other_block();
-    logonly("other: %s chosen %d, stage %d\n", inst_other_subkey(set),
-            oth[set].Include, oth[set].StageOn);
-}
-
-void inst_eng_other_warnings(char *text, size_t cap)
-{
-    INST_U32 w = inst_other_warnings(
-        oth[INST_SET_FREE].Include, oth[INST_SET_FREE].StageOn,
-        oth[INST_SET_NONFREE].Include, oth[INST_SET_NONFREE].StageOn,
-        other_sig_kind());
-
-    inst_other_warn_text(w, text, cap);
-}
-
-void inst_eng_other_warnings_set(int set, char *text, size_t cap)
-{
-    int f = set == INST_SET_FREE;
-    INST_U32 w = inst_other_warnings(
-        f ? oth[INST_SET_FREE].Include : 0, f ? oth[INST_SET_FREE].StageOn : 0,
-        f ? 0 : oth[INST_SET_NONFREE].Include,
-        f ? 0 : oth[INST_SET_NONFREE].StageOn, other_sig_kind());
-
-    inst_other_warn_text(w, text, cap);
-}
-
-const char *inst_eng_ext_note(void)
-{
-    const OTHSET *o = &oth[INST_SET_EXT];
-    return o->Why[0] ? o->Why : o->State == INST_OTHER_CARRIED ?
-        "Select eligible packages; Windows ranks their drivers." :
-        "The external set is absent or invalid; no packages can be selected.";
-}
-
-int inst_eng_fn_basic_line(int row, char *line, size_t cap)
-{
-    static const char *const basic[] = {
-        "CD/DVD: left out, not carried in this family",
-        "HID: left out, not carried in this family"
-    };
-    if (!fnReady || row < 0 || row >= (int)(sizeof(basic) / sizeof(basic[0]))) {
-        return 0;
-    }
-    inst_copy(line, basic[row], cap);
-    return 1;
-}
-
-int inst_eng_ext_line(int row, char *line, size_t cap)
-{
-    INST_OTHPKG_VIEW v;
-    const OTHSET *o = &oth[INST_SET_EXT];
-    char scope[700];
-    int k;
-    if (!cap) { return 0; }
-    line[0] = '\0';
-    if (!inst_eng_other_pkg(INST_SET_EXT, row, &v)) { return 0; }
-    inst_eng_other_pkg_scope(INST_SET_EXT, row, toolDir, scope, sizeof(scope));
-    _snprintf(line, cap - 1, "%s: %s; %s%s%s", v.Id,
-              v.Tick ? "selected for installation" :
-              v.Wanted ? "selection retained" : "not selected",
-              v.Blocked ? v.Why : !v.Eligible ? "not for this system" : scope,
-              v.Why[0] && !v.Blocked ? "; " : "",
-              v.Blocked ? "" : v.Why);
-    line[cap - 1] = '\0';
-    for (k = 0; k < o->StageCount; k++) {
-        char id[INST_PKG_ID_CHARS];
-        inst_other_pkg_of(o->Stage[k].Inf, id, sizeof(id));
-        if (inst_eq(id, v.Id) && o->Stage[k].Reason[0] &&
-            strstr(line, o->Stage[k].Reason) == NULL) {
-            strncat(line, "; ", cap - strlen(line) - 1);
-            strncat(line, o->Stage[k].Reason, cap - strlen(line) - 1);
-        }
-    }
-    return 1;
-}
-
-int inst_eng_other_summary(int usb, int row, const char *dir,
-                           char *text, size_t cap)
-{
-    const OTHSET *o = &oth[INST_SET_EXT];
-    INST_OTHPKG_VIEW v;
-
-    if (!cap || row < 0) { return 0; }
-    text[0] = '\0';
-    if (!inst_ext_page(usb, inst_eng_ext_carried())) { return 0; }
-    if (row == 0) {
-        const char *label = inst_other_label(INST_SET_EXT);
-        if (o->Include) {
-            _snprintf(text, cap - 1, "%s: copied to %s\\%s.", label,
-                      dir != NULL && dir[0] ? dir : toolDir,
-                      inst_other_folder(INST_SET_EXT));
-        } else {
-            _snprintf(text, cap - 1, "%s: not copied.", label);
-        }
-    } else {
-        if (!inst_eng_other_pkg(INST_SET_EXT, row - 1, &v)) { return 0; }
-        if (o->Include && v.Tick && v.Eligible && !v.Blocked) {
-            _snprintf(text, cap - 1, "%s: %s", v.Id, v.Desc);
-        }
-    }
-    text[cap - 1] = '\0';
-    return 1;
-}
-
-/* Section 6.7.7's paragraph, lines joined by nl. */
-static void other_finish(char *text, size_t cap, const char *nl)
-{
-    int set;
-    char one[1200];
-    char line[400];
-
-    if (cap == 0) {
-        return;
-    }
-    text[0] = '\0';
-    if (!othRead) {
-        return;
-    }
-    inst_copy(text, "Other USB drivers", cap);
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        OTHSET *o = &oth[set];
-        strncat(text, nl, cap - strlen(text) - 1);
-        if (o->State == INST_OTHER_CARRIED && o->Ran) {
-            char dir[INST_PATH_CHARS];
-            char folders[INST_PATH_CHARS * 7];
-            int i;
-            int n = 0;
-            int shown = 0;
-            INST_U32 bit = othSys >= 0 ? ((INST_U32)1 << othSys) : 0;
-            join(dir, sizeof(dir), toolDir, inst_other_folder(set));
-            folders[0] = '\0';
-            for (i = 0; i < o->StageCount; i++) {
-                char f[INST_PATH_CHARS];
-                if (!(o->Stage[i].Systems & bit)) {
-                    continue;
-                }
-                other_path(f, sizeof(f), dir, o->Stage[i].Inf);
-                if (strrchr(f, '\\') != NULL) {
-                    *strrchr(f, '\\') = '\0';
-                }
-                if (strstr(folders, f) != NULL) {
-                    continue;
-                }
-                if (shown < 6 && strlen(folders) + strlen(f) + 8 <
-                    sizeof(folders)) {
-                    strcat(folders, nl);
-                    strcat(folders, "  ");
-                    strcat(folders, f);
-                    shown++;
-                }
-                n++;
-            }
-            if (set == INST_SET_FREE) {
-                _snprintf(one, sizeof(one) - 1, "%s: in %s. Latest version: "
-                          "%s.%s%s", inst_other_label(set), dir,
-                          inst_other_address(set), nl, INST_FREE_NOTICE);
-            } else {
-                _snprintf(one, sizeof(one) - 1, "%s: in %s. Latest version: %s.",
-                          inst_other_label(set), dir,
-                          inst_other_address(set));
-            }
-            one[sizeof(one) - 1] = '\0';
-            strncat(text, one, cap - strlen(text) - 1);
-            for (i = 0; i < o->PkgCount; i++) {
-                if (!o->Pkg[i].Tick) {
-                    continue;
-                }
-                _snprintf(one, sizeof(one) - 1, "%s  %s:%s %s.", nl,
-                          other_set_tag(set), o->Pkg[i].Id,
-                          other_pkg_outcome(&o->Pkg[i]));
-                one[sizeof(one) - 1] = '\0';
-                strncat(text, one, cap - strlen(text) - 1);
-            }
-            if (o->Earlier[0] != '\0') {
-                strncat(text, nl, cap - strlen(text) - 1);
-                strncat(text, "  ", cap - strlen(text) - 1);
-                strncat(text, o->Earlier, cap - strlen(text) - 1);
-            }
-            if (n > 0) {
-                strncat(text, nl, cap - strlen(text) - 1);
-                strncat(text, "To install one manually, point Windows' "
-                        "hardware wizard (or Update Driver) at one of:",
-                        cap - strlen(text) - 1);
-                strncat(text, folders, cap - strlen(text) - 1);
-                if (n > shown) {
-                    _snprintf(one, sizeof(one) - 1, "%sand %d more: see "
-                              "%s\\STAGE.TXT", nl, n - shown, dir);
-                    one[sizeof(one) - 1] = '\0';
-                    strncat(text, one, cap - strlen(text) - 1);
-                }
-            }
-        } else if (o->State == INST_OTHER_CARRIED) {
-            _snprintf(one, sizeof(one) - 1, "%s: not copied%s%s; "
-                      "they are in this download's %s. Latest version: %s.",
-                      inst_other_label(set), o->Why[0] ? " (" : "", o->Why[0] ?
-                      o->Why : "", inst_other_folder(set),
-                      inst_other_address(set));
-            one[sizeof(one) - 1] = '\0';
-            if (o->Why[0]) {
-                char *c = strstr(one, "; they are");
-                if (c != NULL) {
-                    memmove(c + 1, c, strlen(c) + 1);
-                    *c = ')';
-                }
-            }
-            strncat(text, one, cap - strlen(text) - 1);
-        } else {
-            inst_other_line(line, sizeof(line), set, o->State,
-                            inst_other_sums(set)[0] != '\0', other_version());
-            _snprintf(one, sizeof(one) - 1, "%s: %s", inst_other_label(set),
-                      line);
-            one[sizeof(one) - 1] = '\0';
-            strncat(text, one, cap - strlen(text) - 1);
-        }
-    }
-}
-
-void inst_eng_other_finish(char *text, size_t cap)
-{
-    other_finish(text, cap, "\n");
-}
 
 /* ---- the window's (record 26 section 5.3) ------------------------------- */
 
@@ -33603,28 +31434,48 @@ void inst_eng_stor_note(char *out, size_t cap)
 
 int inst_eng_stor_state(int *offered, int *def, char *note, size_t cap)
 {
-    /* On 98 SE report coherent NUSB without a box (question 2036).
-     * Confirmation of an unknown install's list is still release 2. */
-    NUSB_BOX b;
-
     int tier;
     int way;
+
     *offered = 0;
     *def = 0;
     inst_eng_stor_note(note, cap);
-    if (stor_kept()) {
-        return INST_STOR_INFO;
-    }
     if (storHere) {
-        inst_nusb_box(&nusbRes, nusbHaveDriver, 0, &b);
-        *offered = b.Available;
-        *def = b.Ticked;
-        inst_eng_fn_state(INST_FN_STORAGE, &tier, def, &way);
+        *offered = inst_eng_fn_state(INST_FN_STORAGE, &tier, def, &way);
     }
     return storHere ? INST_STOR_BOX : INST_STOR_HIDDEN;
 }
 
-/* The Components page's one line for the row (inst_stor_short_text). */
+static void stor_comp_append(char *out, size_t cap, const char *note)
+{
+    size_t len = strlen(out);
+
+    if (cap - len > strlen(note) + 1) {
+        out[len] = ' ';
+        inst_copy(out + len + 1, note, cap - len - 1);
+    }
+}
+
+/* Keep the earlier-storage and lone-INF warnings above the NUSB note. */
+void inst_eng_stor_comp_note(char *out, size_t cap)
+{
+    inst_eng_stor_short(out, cap);
+    if (cap == 0 || !storHere) return;
+    if (storHalf) {
+        if (fn_storage_withdraw()) {
+            stor_comp_append(out, cap, inst_page_text(INST_PT_STOR_HALF));
+        } else {
+            inst_copy(out, inst_page_text(INST_PT_STOR_HALF), cap);
+        }
+    }
+    if (stor_nusb_detected() && (storHalf || !fn_storage_withdraw())) {
+        if (!storHalf) out[0] = '\0';
+        if (out[0] == '\0') inst_copy(out, inst_page_text(INST_PT_STOR_T), cap);
+        else stor_comp_append(out, cap, inst_page_text(INST_PT_STOR_T));
+    }
+}
+
+/* The storage line used by the Summary and the console. */
 void inst_eng_stor_short(char *out, size_t cap)
 {
     if (cap == 0) {
@@ -33633,9 +31484,11 @@ void inst_eng_stor_short(char *out, size_t cap)
     out[0] = '\0';
     if (storHere && fn_storage_withdraw()) {
         inst_copy(out, fnStorageWithdraw, cap);
-    } else if (storHere && storHalf && !stor_kept()) {
+    } else if (storHere && storHalf) {
         /* The lone USBSTOR.INF is the most pressing state. */
         inst_stor_short_text(out, cap, storSt, storUsb20u, storHalf);
+    } else if (stor_nusb_detected()) {
+        inst_copy(out, inst_page_text(INST_PT_STOR_T), cap);
     } else if (storHere) {
         inst_nusb_short(&nusbRes, nusbHaveDriver, stor_will_install(), out,
                         cap);
@@ -33644,27 +31497,7 @@ void inst_eng_stor_short(char *out, size_t cap)
 
 void inst_eng_stor_choose(int include)
 {
-    if (stor_kept()) {
-        return;
-    }
     inst_eng_fn_tick(INST_FN_STORAGE, include);
-    if (include) {
-        if (!nusbHaveDriver) {
-            logonly("storage: a tick asked for; no driver is carried\n");
-        } else if (nusbRes.Outcome == NUSB_CLEAN) {
-            logonly("storage: ticked over a cleanly absent install: the RDC "
-                    "storage driver is installed\n");
-        } else if (nusbRes.Outcome == NUSB_LEFT) {
-            logonly("storage: ticked over NUSB's storage: the migration to "
-                    "the RDC driver is asked for (release 2; no binding "
-                    "changes this run)\n");
-        } else {
-            logonly("storage: a tick asked for; the state is unknown and "
-                    "nothing is changed\n");
-        }
-    } else {
-        logonly("storage: unticked: nothing of storage is staged this run\n");
-    }
 }
 
 void inst_eng_stor_summary(char *out, size_t cap)
@@ -33675,9 +31508,7 @@ void inst_eng_stor_summary(char *out, size_t cap)
     out[0] = '\0';
     if (storHere) {
         char s[200];
-        if (!stor_kept()) {
-            inst_copy(out, "USB storage on Windows 98 SE: ", cap);
-        }
+        inst_copy(out, "USB storage on Windows 98 SE: ", cap);
         inst_eng_stor_short(s, sizeof(s));
         strncat(out, s, cap - strlen(out) - 1);
     }
@@ -33782,17 +31613,15 @@ void inst_eng_usage(void)
 "  /mfr, /nomfr  select or clear function Manufacturer drivers\n"
 "  /allclass     select all eligible USBDRV driver offers\n"
 "  /drv:rdcuaud  select USB audio when offered\n"
-"  /ext, /noext  select or clear eligible optional external packages\n"
-"  /drv:<id>, /nodrv:<id>  select or clear one driver or package\n"
+"  /drv:<id>, /nodrv:<id>  select or clear one function driver\n"
 "                Gamepad, MIDI, printer, serial: rdcupad, rdcumidi,\n"
 "                rdcuprn, rdcuser.\n"
 "  /uas, /nouas  select or clear the shared UAS choice\n"
 "  /storage, /nostorage  select or clear the storage choice where offered;\n"
-"                       ignored when complete NUSB storage is kept\n"
+"                       starts unticked when NUSB storage is detected\n"
 "                /allclass takes precedence for the offers it covers.\n"
 "                Other choices apply in order; the last applicable wins.\n"
 "                /defaults keeps explicit driver choices.\n"
-"  /wdmfree and /wdmnonfree are retired; use the choices above.\n"
 "  /takeover     replace another manufacturer's USB 3 controller driver\n"
 "  /notray       do not start RDC USB Tree at login (and stop it starting)\n"
 "  /faster       turn the \"can run faster\" notification on (/nofaster: off)\n"
@@ -34390,6 +32219,7 @@ static int own_names(const char **names)
     names[n++] = inst_una_script_file(INST_MY_ARCH);
     if (!envNow.Nt) {
         names[n++] = INST_DI_NAME;
+        names[n++] = JRNW_PROGRAM;
     }
     return n;
 }
@@ -34780,11 +32610,10 @@ static int arp_text(HKEY k, const char *name, const char *v)
 {
     char cur[INST_PATH_CHARS * 2];
     DWORD t;
-    DWORD n = sizeof(cur) - 1;
+    DWORD n = sizeof(cur);
 
     if (RegQueryValueExA(k, name, NULL, &t, (LPBYTE)cur, &n) == ERROR_SUCCESS &&
-        t == REG_SZ) {
-        cur[n < sizeof(cur) ? n : sizeof(cur) - 1] = '\0';
+        t == REG_SZ && inst_reg_terminate(cur, n, sizeof(cur))) {
         if (strcmp(cur, v) == 0) {
             return 0;
         }
@@ -36114,7 +33943,7 @@ static int stk_ehci_cache(const char *win)
     HANDLE h;
     HKEY k;
     DWORD t;
-    DWORD n = sizeof(value) - 1;
+    DWORD n = sizeof(value);
     DWORD e;
     LONG r;
     int cabs = 0;
@@ -36136,12 +33965,12 @@ static int stk_ehci_cache(const char *win)
         logonly("stack: EHCI: no DriverCachePath: no driver cache\n");
         return 0;
     }
-    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ)) {
+    if (r != ERROR_SUCCESS || (t != REG_SZ && t != REG_EXPAND_SZ) ||
+        !inst_reg_terminate(value, n, sizeof(value))) {
         logonly("stack: EHCI: DriverCachePath could not be read (error "
                 "%ld)\n", (long)r);
         return -1;
     }
-    value[n < sizeof(value) ? n : sizeof(value) - 1] = '\0';
     if (!inst_stk_cache_dir(value, win, dir, sizeof(dir))) {
         logonly("stack: EHCI: DriverCachePath %s could not be read\n", value);
         return -1;
@@ -36405,7 +34234,6 @@ static void stk_ehci_read(STK_EHCI_SYS *s)
 /* ---- the class drivers (design record 0012, sections 11.5 and 11.11) ------- */
 
 static INST_FN_STATE fnChoice;
-static int fnUasOwn;
 static int uasParentReady;
 static int choiceTest;
 static int fnServed[INST_FN_COUNT];
@@ -36415,6 +34243,7 @@ static int fnMissing[INST_FN_COUNT];
 static int fnRecoveryBlocked[INST_FN_COUNT];
 static int uasImageKept;
 static INST_IDLIST fnMfrIds[INST_MFR_COUNT];
+static INST_IDLIST fnGamepadIds;
 
 static int fn_mfr_index(int row)
 {
@@ -36671,22 +34500,27 @@ static void fn_replan(void)
     for (i = 0; i < INST_CLS_COUNT; i++) {
         clsWay[i] = inst_fn_way(&fnChoice, &envNow, i, fnServed[i], clsBase[i]);
     }
-    uasInclude = fnChoice.Tick[INST_FN_UAS] && inst_eng_uas_offered();
+    if (upgUas) {
+        fnChoice.Tick[INST_FN_UAS] = 1;
+    }
+    uasInclude = upgUas ||
+                 (fnChoice.Tick[INST_FN_UAS] && inst_eng_uas_offered());
     storChosen = fnChoice.Tick[INST_FN_STORAGE] && storHere &&
-                 fnServed[INST_FN_STORAGE] == 0;
+                 (fnServed[INST_FN_STORAGE] == 0 || stor_nusb_detected());
     opts.NoStorage = !storChosen;
 }
 
 static int fn_planned(int row)
 {
-    if (!fnReady || (row == INST_FN_STORAGE && stor_kept())) {
+    if (!fnReady) {
         return 0;
     }
     if (row == INST_FN_STORAGE && !nusbHaveDriver) {
         return fnHad[row];
     }
     if (row == INST_FN_UAS) {
-        return inst_uas_here(osKind) && (inst_eng_uas_offered() || fnHad[row]);
+        return upgUas || (inst_uas_here(osKind) &&
+                          (inst_eng_uas_offered() || fnHad[row]));
     }
     if (row == INST_FN_VIDEO || row == INST_FN_AUDIO) {
         return !fnMissing[row] && inst_fn_for(row, &envNow);
@@ -36741,6 +34575,20 @@ static void fn_read_files(void)
         if (i == INST_FN_AUDIO) {
             fnMissing[i] = !fn_audio_carried();
         }
+        if (i == INST_FN_GAMEPAD) {
+            char path[INST_PATH_CHARS];
+            const char *inf = inst_fn_release_file(i, &envNow, 0);
+            DWORD bytes = 0;
+            char *text = inf != NULL && pkg_path(inf, path, sizeof(path)) ?
+                         read_file(path, &bytes) : NULL;
+
+            memset(&fnGamepadIds, 0, sizeof(fnGamepadIds));
+            if (text != NULL) {
+                inst_stk_inf_narrow(text, bytes, (size_t)bytes + 1);
+                inst_inf_models(text, &envNow, &fnGamepadIds);
+                free(text);
+            }
+        }
         if (i == INST_FN_UAC1 && inst_fn_for(i, &envNow)) {
             char path[INST_PATH_CHARS];
             int f;
@@ -36766,7 +34614,7 @@ static void fn_read_files(void)
             }
             fnMissing[i] = fnMfrIds[m].Count == 0 || fnMfrIds[m].Overflow;
             if (i == INST_FN_REALTEK) {
-                pkg_path(FN_REALTEK_DIR "\\rdcumsc.sys", path, sizeof(path));
+                pkg_path(FN_REALTEK_MEDIA "\\rdcumsc.sys", path, sizeof(path));
                 fnMissing[i] |= file_state(path) != 1;
             }
         }
@@ -36818,66 +34666,21 @@ static void fn_initial(int *installed)
     }
 }
 
-/* Remove the storage switches before validation and choice replay so
- * an explicit selection cannot enter the storage transaction. */
-static void stor_ignore_choices(void)
-{
-    int i, kept = 0;
 
-    if (!stor_kept()) {
-        return;
-    }
-    for (i = 0; i < opts.ChoiceCount; i++) {
-        const INST_CHOICE *c = &opts.Choice[i];
-        if (c->Tier == 0 && inst_eq(c->Id, instFn[INST_FN_STORAGE].Id)) {
-            logonly("storage: %s ignored because NUSB's storage is kept\n",
-                    c->Alias ? (c->Tick ? "/storage" : "/nostorage") :
-                    (c->Tick ? "/drv:rdcumsc" : "/nodrv:rdcumsc"));
-        } else {
-            opts.Choice[kept++] = *c;
-        }
-    }
-    opts.ChoiceCount = kept;
-}
 
 static int fn_read(void)
 {
-    INST_EXT_PKG ext[INST_PKG_MAX];
     int installed[INST_FN_COUNT];
     int blocked[INST_FN_COUNT];
-    int extInstalled[INST_PKG_MAX];
-    OTHSET *o = &oth[INST_SET_EXT];
     char line[400];
     char earlier[INST_PATH_CHARS];
     int i;
-    int count = o->State == INST_OTHER_CARRIED ? o->PkgCount : 0;
 
-    stor_ignore_choices();
     fn_read_files();
     for (i = 0; i < INST_FN_COUNT; i++) {
         blocked[i] = !fn_carried(i);
     }
     if (!inst_fn_validate(&opts, &envNow, blocked, line, sizeof(line))) {
-        out("%s; nothing has been changed.\n", line);
-        return 0;
-    }
-    for (i = 0; i < count; i++) {
-        const OTHPKG *p = &o->Pkg[i];
-        char selection[16];
-
-        extInstalled[i] = p->Owned &&
-            other_selection(INST_SET_EXT, p->Id, selection,
-                            sizeof(selection)) == 1 &&
-            inst_eq(selection, "complete");
-        ext[i].Id = p->Id;
-        ext[i].Eligible = p->Eligible && !p->Blocked;
-        ext[i].Tick = 0;
-        ext[i].CanClear = p->Eligible && extInstalled[i];
-    }
-    if (!inst_ext_validate(&opts, ext, count,
-                           o->State == INST_OTHER_CARRIED ? INST_EXT_FOLDER :
-                           o->State == INST_OTHER_ABSENT ? INST_EXT_ABSENT :
-                           INST_EXT_FOREIGN, line, sizeof(line))) {
         out("%s; nothing has been changed.\n", line);
         return 0;
     }
@@ -36911,18 +34714,20 @@ static int fn_read(void)
     if (!envNow.Nt && earlier[0] != '\0') {
         for (i = 0; i < INST_CLS_COUNT; i++) {
             const char *rel = inst_pkg_rel(INST_FAM_9X, instCls[i].Inf);
-            if (rel != NULL && flat_listed(earlier, INST_FLAT_LIST, rel)) {
+            if (rel != NULL && flat_offer_listed(earlier, rel)) {
                 installed[i] = fnHad[i] = 1;
             }
         }
+        if (flat_offer_listed(earlier, inst_pkg_rel(INST_FAM_9X, "rdcuas.inf"))) {
+            installed[INST_FN_UAS] = fnHad[INST_FN_UAS] = 1;
+        }
         if (inst_fn_for(INST_FN_AUDIO, &envNow) &&
-            flat_listed(earlier, INST_FLAT_LIST,
-                        inst_pkg_rel(INST_FAM_9X, INST_AUDIO_INF))) {
+            flat_offer_listed(earlier, inst_pkg_rel(INST_FAM_9X, INST_AUDIO_INF))) {
             installed[INST_FN_AUDIO] = fnHad[INST_FN_AUDIO] = 1;
         }
         if (inst_fn_for(INST_FN_UAC1, &envNow)) {
             const char *rel = inst_pkg_rel(INST_FAM_9X, instTst[0].File[0]);
-            if (rel != NULL && flat_listed(earlier, INST_FLAT_LIST, rel)) {
+            if (rel != NULL && flat_offer_listed(earlier, rel)) {
                 installed[INST_FN_UAC1] = fnHad[INST_FN_UAC1] = 1;
             }
         }
@@ -36931,40 +34736,23 @@ static int fn_read(void)
         for (i = 0; i < INST_FN_COUNT; i++) {
             const char *inf = inst_fn_release_file(i, &envNow, 0);
             const char *rel = inf != NULL ? inst_pkg_rel(INST_FAM_9X, inf) : NULL;
-            if (rel != NULL && flat_listed(earlier, INST_FLAT_LIST, rel)) {
+            if (rel != NULL && flat_offer_listed(earlier, rel)) {
                 installed[i] = fnHad[i] = 1;
             }
         }
     }
-    inst_fn_first(&fnChoice, &envNow, fnServed, usbInclude,
+    inst_fn_first(&fnChoice, &envNow, fnServed,
                    earlier[0] != '\0' ? installed : NULL);
     if (installed[INST_FN_VIDEO]) {
         inst_fn_tick(&fnChoice, &envNow, INST_FN_VIDEO, 1);
     }
-    fnUasOwn = installed[INST_FN_UAS];
-    for (i = 0; i < opts.ChoiceCount; i++) {
-        if (opts.Choice[i].Tier == INST_TIER_CLASS ||
-            inst_eq(opts.Choice[i].Id, "rdcuas")) {
-            fnUasOwn = 1;
-        }
-    }
     for (i = 0; i < INST_FN_COUNT; i++) {
         blocked[i] |= fnRecoveryBlocked[i];
     }
+    if (stor_nusb_detected()) {
+        inst_fn_tick(&fnChoice, &envNow, INST_FN_STORAGE, 0);
+    }
     inst_fn_apply(&fnChoice, &envNow, &opts, blocked);
-    for (i = 0; i < count; i++) {
-        /* A staging restriction cannot erase an earlier choice. */
-        ext[i].Eligible |= extInstalled[i];
-    }
-    inst_ext_first(ext, count, extInstalled);
-    inst_ext_apply(ext, count, &opts);
-    for (i = 0; i < count; i++) {
-        OTHPKG *p = &o->Pkg[i];
-        p->Wanted = ext[i].Tick;
-        p->Tick = p->Wanted && p->Eligible && !p->Blocked;
-        o->Include |= p->Tick;
-        o->StageOn |= p->Tick;
-    }
     fnReady = 1;
     fn_replan();
     usb_apply(usbInclude);
@@ -36990,8 +34778,10 @@ int inst_eng_fn_count(void)
 
 static int fn_available(int row)
 {
-    return fnReady && inst_fn_for(row, &envNow) && fn_carried(row) &&
-           !fnRecoveryBlocked[row] && !(row == INST_FN_STORAGE && stor_kept());
+    return fnReady && (row != INST_FN_STORAGE || storHere) &&
+           ((row == INST_FN_UAS && upgUas) ||
+                       inst_fn_for(row, &envNow)) && fn_carried(row) &&
+           !fnRecoveryBlocked[row];
 }
 
 int inst_eng_fn_state(int row, int *tier, int *ticked, int *way)
@@ -37006,6 +34796,7 @@ int inst_eng_fn_state(int row, int *tier, int *ticked, int *way)
            ((row == INST_FN_STORAGE && !storHere) ||
             (envNow.Nt && inst_fn_release(row) && row != INST_FN_GAMEPAD)) ?
            INST_CLS_NOREADING :
+           row == INST_FN_STORAGE && stor_will_install() ? INST_CLS_STAGE :
            fnServed[row] > 0 ? INST_CLS_SERVED :
            fnServed[row] < 0 ? INST_CLS_UNREAD : INST_CLS_STAGE;
     return 1;
@@ -37017,7 +34808,7 @@ const char *inst_eng_fn_label(int row)
         "USB floppy (rdcuflp9)", "USB floppy (rdcuflpm)",
         "USB printer (rdcuprnm)", "PTP camera (rdcuptpm)",
         "USB floppy (rdcuflpn)", "CDC serial (rdcucdc)",
-        "RNDIS networking (rdcurnds)", "USB storage (rdcumsc)",
+        "RNDIS networking (rdcurnds)", "USB Mass Storage drivers",
         "UAS disk driver (rdcuas)", "CDC modem (rdcucdcm)",
         "HIDCLASS stand-in (hidclass)", "Realtek USB card reader (rdcurtsm)",
         "USB webcam (rdcuvdu)", "USB Audio 1.0 test (rdcuuac1)",
@@ -37028,18 +34819,41 @@ const char *inst_eng_fn_label(int row)
     return row >= 0 && row < INST_FN_COUNT ? labels[row] : "";
 }
 
+static int fn_present_match(int row, const DEVREC *d)
+{
+    int m = fn_mfr_index(row);
+
+    if (!d->Present || d->RegOnly) return 0;
+    if (m >= 0) return fn_mfr_matches(m, d);
+    if (row == INST_FN_GAMEPAD) {
+        DEVIDS ids = dev_ids(d);
+        return inst_ids_match(ids.Hw, ids.HwBytes, ids.Compat, ids.CompatBytes,
+                              &fnGamepadIds) >= 0;
+    }
+    return 0;
+}
+
+int inst_eng_fn_present(int row)
+{
+    int i;
+    for (i = 0; i < devCount; i++) {
+        if (fn_present_match(row, &devs[i])) return 1;
+    }
+    return 0;
+}
+
 /* Describe present models next to the package choice. These names do not
  * change the unit of selection, which is the complete manufacturer INF. */
 void inst_eng_fn_devices(int row, char *line, size_t cap)
 {
-    int i, m = fn_mfr_index(row);
+    int i;
     if (cap == 0) {
         return;
     }
     line[0] = '\0';
-    for (i = 0; m >= 0 && i < devCount; i++) {
+    for (i = 0; i < devCount; i++) {
         const DEVREC *d = &devs[i];
-        if (d->Present && !d->RegOnly && fn_mfr_matches(m, d)) {
+        if (fn_present_match(row, d)) {
             size_t used = strlen(line);
             if (used + 1 >= cap) {
                 break;
@@ -37077,7 +34891,8 @@ int inst_eng_fn_can_all(void)
 
 int inst_eng_fn_can_choose(int row)
 {
-    return fn_available(row) && !fnChoice.BeforeAll[row];
+    return fn_available(row) && !fnChoice.BeforeAll[row] &&
+           !(upgUas && row == INST_FN_UAS);
 }
 
 int inst_eng_fn_can_group(int tier)
@@ -37107,7 +34922,6 @@ void inst_eng_fn_all(int tick)
 void inst_eng_fn_tick(int row, int tick)
 {
     if (inst_eng_fn_can_choose(row)) {
-        if (row == INST_FN_UAS) { fnUasOwn = 1; }
         inst_fn_tick(&fnChoice, &envNow, row, tick);
         fn_replan();
         usb_apply(usbInclude);
@@ -37133,7 +34947,6 @@ void inst_eng_fn_group(int tier, int tick)
         int i;
         for (i = 0; i < INST_FN_COUNT; i++) {
             if (instFn[i].Tier == tier && inst_eng_fn_can_choose(i)) {
-                if (i == INST_FN_UAS) { fnUasOwn = 1; }
                 inst_fn_tick(&fnChoice, &envNow, i, tick);
             }
         }
@@ -37141,6 +34954,20 @@ void inst_eng_fn_group(int tier, int tick)
         usb_apply(usbInclude);
         plan();
     }
+}
+
+void inst_eng_fn_rest(int tick)
+{
+    int i;
+    for (i = 0; i < INST_FN_COUNT; i++) {
+        if (instFn[i].Tier == INST_TIER_MFR && inst_eng_fn_can_choose(i) &&
+            !inst_eng_fn_present(i)) {
+            inst_fn_tick(&fnChoice, &envNow, i, tick);
+        }
+    }
+    fn_replan();
+    usb_apply(usbInclude);
+    plan();
 }
 
 /* The i-th line of the class drivers' report, for the plan and the
@@ -37176,15 +35003,9 @@ int inst_eng_mfr_line(int i, char *line, size_t cap)
     return 1;
 }
 
-/* Offer packages only after validating the external inventory and policy. */
-int inst_eng_ext_carried(void)
-{
-    return othRead && oth[INST_SET_EXT].State == INST_OTHER_CARRIED;
-}
-
 static int fn_uas_withdraw(void)
 {
-    return fnHad[INST_FN_UAS] && !fnChoice.Tick[INST_FN_UAS];
+    return !upgUas && fnHad[INST_FN_UAS] && !fnChoice.Tick[INST_FN_UAS];
 }
 
 /* Resolve the copy used by the 9x hardware wizard. */
@@ -37225,10 +35046,6 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
          !fnRecoveryBlocked[row])) {
         return 0;
     }
-    if (row == INST_FN_STORAGE && stor_kept() &&
-        !fnRecoveryBlocked[row] && (!usbInclude || !fnHad[row])) {
-        return 0;
-    }
     if (usbInclude && row == INST_FN_STORAGE && fn_storage_withdraw()) {
         inst_copy(line, fnStorageWithdraw, cap);
         return 1;
@@ -37236,11 +35053,9 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
     rel = envNow.Nt ? NULL : fn_9x_offer(row);
     if (fnRecoveryBlocked[row]) {
         reason = "kept: recovery remains";
-    } else if (row == INST_FN_STORAGE && stor_kept()) {
-        reason = "kept";
     } else if (row == INST_FN_UAS && uasImageKept) {
         reason = "kept: its image could not be replaced";
-    } else if (!inst_fn_for(row, &envNow)) {
+    } else if (!(row == INST_FN_UAS && upgUas) && !inst_fn_for(row, &envNow)) {
         reason = "left out: not for this system";
     } else if (row == INST_FN_UAS && usbInclude && fn_uas_withdraw()) {
         reason = "remove if no device still needs it";
@@ -37279,22 +35094,22 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
     } else if (rel != NULL && row != INST_FN_UAS) {
         int manual = target[0] != '\0' && !fn_9x_offer_fits(target, rel);
         reason = row == INST_FN_UAC1 ?
-                 (manual ? "copied for testing; browse to its folder in the hardware wizard" :
+                 (manual ? "copied for testing; browse to USBDRV\\98-ME in the install folder" :
                            "copied for testing; the hardware wizard can find it") :
-                 (manual ? "copied; browse to its folder in the hardware wizard" :
+                 (manual ? "copied; browse to USBDRV\\98-ME in the install folder" :
                            "copied for the hardware wizard");
     } else if (row < INST_CLS_COUNT) {
         inst_eng_cls_line(row, line, cap);
         return 1;
+    } else if (row == INST_FN_UAS && !envNow.Nt && lastScanOk &&
+               !uas_considered_9x(0)) {
+        reason = "no UAS drive present: place files; connect the drive and restart";
     } else if (row == INST_FN_UAS && !uasParentReady &&
                (groupStale[1] || staleOwed[1])) {
-        reason = manual_store_upgrade() && !opts.Restage ?
-                 "copy, stage and bind only if its image is replaced or queued; "
-                 "otherwise run INSTALL.BAT /restage" :
-                 "copy, stage and bind if its image can be replaced or queued";
+        reason = "copy, stage and bind if its image can be replaced or queued";
     } else if (row == INST_FN_UAS && rel != NULL && target[0] != '\0' &&
                !fn_9x_offer_fits(target, rel)) {
-        reason = "selected; browse to its folder if the hardware wizard asks";
+        reason = "selected; browse to USBDRV\\98-ME in the install folder";
     } else if (row == INST_FN_UAS && fn_uas_plan_reuse(dir)) {
         reason = "reuse current selection";
     } else if (row == INST_FN_UAS && dir == NULL) {
@@ -37327,14 +35142,11 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
  * Only that route calls this, after its other screens have finished. */
 void inst_eng_choice_test(int on)
 {
-    static OTHPKG pkgs[3];
     int i;
     fnReady = on;
     choiceTest = on;
-    othRead = on;
     stScreens = on;
     if (!on) {
-        memset(&oth[INST_SET_EXT], 0, sizeof(oth[INST_SET_EXT]));
         return;
     }
     memset(&envNow, 0, sizeof(envNow));
@@ -37345,7 +35157,6 @@ void inst_eng_choice_test(int on)
     osKind = INST_OS_FULL;
     usbInclude = 1;
     usbOffered = 1;
-    fnUasOwn = 0;
     memset(fnServed, 0, sizeof(fnServed));
     memset(fnMissing, 0, sizeof(fnMissing));
     fnMissing[INST_FN_VIDEO] = 1;
@@ -37354,20 +35165,21 @@ void inst_eng_choice_test(int on)
         clsBase[i] = INST_CLS_STAGE;
     }
     clsRead = 1;
-    inst_fn_first(&fnChoice, &envNow, fnServed, 1, NULL);
+    inst_fn_first(&fnChoice, &envNow, fnServed, NULL);
     fn_replan();
-    memset(pkgs, 0, sizeof(pkgs));
-    for (i = 0; i < 3; i++) {
-        _snprintf(pkgs[i].Id, sizeof(pkgs[i].Id), "serial/fixture%d", i);
-        inst_copy(pkgs[i].Desc, "Synthetic serial package", sizeof(pkgs[i].Desc));
-        pkgs[i].Eligible = i < 2;
-        if (i == 2) {
-            inst_copy(pkgs[i].Why, "not for this system", sizeof(pkgs[i].Why));
-        }
+}
+
+int inst_eng_fn_basic_line(int row, char *line, size_t cap)
+{
+    static const char *const basic[] = {
+        "CD/DVD: left out, not carried in this family",
+        "HID: left out, not carried in this family"
+    };
+    if (!fnReady || row < 0 || row >= (int)(sizeof(basic) / sizeof(basic[0]))) {
+        return 0;
     }
-    oth[INST_SET_EXT].State = INST_OTHER_CARRIED;
-    oth[INST_SET_EXT].Pkg = pkgs;
-    oth[INST_SET_EXT].PkgCount = 3;
+    inst_copy(line, basic[row], cap);
+    return 1;
 }
 
 static void cls_print_plan(void)
@@ -37378,26 +35190,26 @@ static void cls_print_plan(void)
         return;
     }
     {
-        static const char *const heads[] = { "", "Basic", "Class", "Manufacturer", "", "Test" };
+        static const char *const heads[] = { "", "Basic drivers", "Class drivers", "Manufacturer drivers" };
         int tier;
-        for (tier = INST_TIER_BASIC; tier <= INST_TIER_TEST; tier++) {
+        stor_out_wrapped("  ", inst_page_text(INST_PT_CLASS));
+        for (tier = INST_TIER_BASIC; tier <= INST_TIER_MFR; tier++) {
             int count = 0;
-            if (tier == INST_TIER_EXT ||
-                (tier == INST_TIER_TEST && !fn_available(INST_FN_UAC1) &&
-                 !fn_uac1_withdraw())) {
-                continue;
-            }
             out("%s:\n", heads[tier]);
+            stor_out_wrapped("  ", inst_fn_group_description(tier));
             for (i = 0; i < INST_FN_COUNT; i++) {
                 if (instFn[i].Tier == tier &&
                     inst_eng_fn_line(i, toolDir, line, sizeof(line))) {
+                    stor_out_wrapped("  ", inst_fn_description(i));
+                    out("\n");
                     stor_out_wrapped("  ", line);
-                    if (opts.List && usbInclude && manual_store_upgrade() &&
-                        inst_fn_release(i) && i != INST_FN_GAMEPAD &&
+                    if (opts.List && usbInclude && envNow.Nt && envNow.Major >= 6 &&
+                        ((inst_fn_release(i) && i != INST_FN_GAMEPAD) || i == INST_FN_AUDIO) &&
                         fnChoice.Tick[i] && fn_available(i)) {
                         char inf[INST_PATH_CHARS];
 
-                        pkg_src(inst_fn_release_file(i, &envNow, 0), inf, sizeof(inf));
+                        pkg_src(i == INST_FN_AUDIO ? INST_AUDIO_INF :
+                                inst_fn_release_file(i, &envNow, 0), inf, sizeof(inf));
                         fn_apply_image(i, inf, NULL);
                     }
                     count++;
@@ -37613,10 +35425,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "8c020486673013e21ca2650f35ab602c047020ff7b783dabde10bbdc87e23800"
-#define FN_TRUST_PAD_CAT_SHA256 "a96d97f2b25e944dd9ff3090142b231144c6bb3497ff7227ba09039ddfed633e"
-#define FN_TRUST_MIDI_CAT_SHA256 "0b734810d4b7dd5ae4c2bb792236d3bcac393993aa7869c54eea7a4153ba07dc"
-#define FN_TRUST_AUDIO_CAT_SHA256 "9f05b273668a037af134a5843ebaaf4768370c58b143d121ffbb0e3020d5f2be"
+#define FN_TRUST_UAS_CAT_SHA256 "1e9e536ad0e602de7f314a25e21b2cfdfc038b58293108a7f5a7010ee3c9b815"
+#define FN_TRUST_PAD_CAT_SHA256 "8df865b7b0890e18ea43440578b523924b9de6ffa64e8b68046d3cb93006c9f3"
+#define FN_TRUST_MIDI_CAT_SHA256 "34a1dfebe461f3e0577b0b0c3590993649553a5f17d06bd7205679a827b61f68"
+#define FN_TRUST_AUDIO_CAT_SHA256 "44099fc2339918e79fca714ebd118515dbd790037ae88b4873a186900106f6fa"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -37759,7 +35571,7 @@ static void cls_install(void)
             if (rel == NULL || !fn_available(k)) {
                 continue;
             }
-            join(from, sizeof(from), srcDir, rel);
+            flat_join(from, sizeof(from), srcDir, rel);
             if (inst_fn_release(k) || k == INST_FN_AUDIO || k == INST_FN_VIDEO || k == INST_FN_UAC1) {
                 fn_apply_image(k, from, NULL);
             } else if (k < INST_CLS_COUNT) {
@@ -37813,7 +35625,7 @@ typedef struct _FNCTX {
     char Mode;
 } FNCTX;
 
-/* Format 4 has a 208-byte prefix. The reader reserves one extra byte. */
+/* Format 4 has a 208-byte prefix plus a path and its terminator. */
 #define FN_RECORD_CHARS (INST_PATH_CHARS + 209)
 
 static int fn_pair(int row)
@@ -37935,6 +35747,11 @@ static int fn_path_in_dir(int row, const char *dir, const char *path)
     join(want, sizeof(want), want, inf);
     if (row == INST_FN_REALTEK && !inst_eq(want, path)) {
         rel = FN_REALTEK_OLD;
+        join(want, sizeof(want), dir, rel);
+        join(want, sizeof(want), want, inf);
+    }
+    if (row == INST_FN_REALTEK && !inst_eq(want, path)) {
+        rel = FN_REALTEK_MEDIA;
         join(want, sizeof(want), dir, rel);
         join(want, sizeof(want), want, inf);
     }
@@ -38157,7 +35974,7 @@ static int fn_unstage_row(int row, const char *token, const char *keepHash,
     }
     r = other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept), 1, keepHash,
                       opts.Uninstall && (row < INST_CLS_COUNT || row == INST_FN_AUDIO),
-                      NULL, stageName,
+                      stageName,
                       keepStage);
     othDriver = NULL;
     join(staged, sizeof(staged), key, "Staged");
@@ -38219,7 +36036,6 @@ static int fn_audio_refresh(const FNCTX *current, const FNCTX *old)
             return 0;
         }
         memset(&s, 0, sizeof(s));
-        s.Stage = 1;
         inst_copy(s.Inf, INST_AUDIO_INF, sizeof(s.Inf));
         _snprintf(othDriverPath, sizeof(othDriverPath), "%s\\Transactions\\%s",
                   instFn[INST_FN_AUDIO].Id, current->Token);
@@ -38319,8 +36135,18 @@ static int fn_retire_copy(const FNCTX *current)
     return fn_write(row, "Retiring", NULL);
 }
 
+/* 1 retired, 0 failed, -1 deferred until the next complete scan. */
 static int fn_retire_versions(const FNCTX *current)
 {
+    const char *inf = inf_only_name(current->Row);
+
+    /* The reference check can miss devices when the scan is incomplete. */
+    if (envNow.Nt && inf != NULL && (!lastScanOk || devTruncated)) {
+        logonly("%s: INF receipts kept because the device scan was incomplete.\n", inf);
+        clsKeepOld |= moving();
+        flagSteps = 1;
+        return -1;
+    }
     if (!fn_unstage_versions(current->Row, current) ||
         ((current->Row == INST_FN_REALTEK || current->Row == INST_FN_AUDIO) &&
          !fn_retire_copy(current))) {
@@ -38363,10 +36189,10 @@ static int fn_finish(const FNCTX *current, const char *backup,
         !fn_apply_storage_clear()) {
         logonly("Storage commit: the old replacement record could not be cleared.\n");
     }
-    /* Keep old INF receipts until notify can refresh the binding. Recovery
-     * that finishes a commit without notify leaves them for the next run. */
+    /* A normal commit lets Notify refresh the binding before retirement.
+     * Recovery finishes without Notify and can retire unreferenced receipts. */
     if (current->Row != INST_FN_GAMEPAD &&
-        !(envNow.Nt && inf_only_name(current->Row) != NULL)) {
+        (!inst_eq(phase, "commit") || !(envNow.Nt && inf_only_name(current->Row) != NULL))) {
         fn_retire_versions(current);
     }
     return 1;
@@ -38540,7 +36366,7 @@ static int fn_recover_row(int row, int *hold)
     c.Row = row;
     ok = fn_recover_io(&c);
     if (ok && retiring && fn_record(row, "recover", "Selection", &c)) {
-        ok = fn_retire_versions(&c);
+        ok = fn_retire_versions(&c) != 0;
     } else if (retiring) {
         ok = 0;
     }
@@ -38912,7 +36738,6 @@ static int fn_stage_uas(const char *path, char *dest, size_t cap)
         return 0;
     }
     memset(&line, 0, sizeof(line));
-    line.Stage = 1;
     inst_copy(line.Inf, leaf + 1, sizeof(line.Inf));
     *leaf = '\0';
     _snprintf(othDriverPath, sizeof(othDriverPath), "%s\\Transactions\\%.8s",
@@ -38963,7 +36788,7 @@ static int fn_realtek_stage(const char *dir, const char *inf)
     } while (FindNextFileA(h, &data));
     last = GetLastError();
     FindClose(h);
-    return found && last == ERROR_NO_MORE_FILES && other_stage_9x(INST_SET_EXT, dir);
+    return found && last == ERROR_NO_MORE_FILES && fn_stage_9x(INST_SET_EXT, dir);
 }
 
 static int fn_stage_io(void *ctx)
@@ -38979,7 +36804,6 @@ static int fn_stage_io(void *ctx)
             return 1;
         }
         memset(&s, 0, sizeof(s));
-        s.Stage = 1;
         inst_copy(s.Inf, inf, sizeof(s.Inf));
         _snprintf(othDriverPath, sizeof(othDriverPath), "%s\\Transactions\\%s",
                   instFn[c->Row].Id, c->Token);
@@ -39023,7 +36847,6 @@ static int fn_stage_io(void *ctx)
         }
     }
     memset(&s, 0, sizeof(s));
-    s.Stage = 1;
     if (c->Row >= INST_CLS_COUNT && c->Row != INST_FN_AUDIO && m < 0) {
         return 0;
     }
@@ -39834,7 +37657,6 @@ static int inf_only_stage_record(int row, const char *inf, const char *token,
     }
     *leaf = '\0';
     memset(&line, 0, sizeof(line));
-    line.Stage = 1;
     inst_copy(line.Inf, inf_only_name(row), sizeof(line.Inf));
     sprintf(transaction, "%s\\Transactions\\%s", instFn[row].Id, token);
     saved = othDriver;
@@ -39928,9 +37750,9 @@ static int inf_only_nt_ready(int row, const char *id, const char *win,
     return target == 1;
 }
 
-/* A hardware or compatible ID can name an in-box peer. Use one present
- * instance and one INF, as in the existing per-device SetupAPI route. */
-static int inf_only_install_nt(int row, const char *id, const char *inf,
+/* A hardware or compatible ID can name an in-box peer. Select one
+ * instance and one INF, including registry-only instances. */
+static int inf_only_install_nt(int row, const DEVREC *d, const char *inf,
                                const char *win, const char *old, BOOL *reboot)
 {
     HDEVINFO set;
@@ -39939,26 +37761,33 @@ static int inf_only_install_nt(int row, const char *id, const char *inf,
     SP_DRVINFO_DATA_W driver;
     char live[INST_PATH_CHARS];
     int built = 0, result = -1;
+    int absent = !d->Present || d->RegOnly;
+    int useDiInstall = envNow.Major >= 6 && !absent;
 
     s98_dev_routines();
     if (api.GetClassDevs == NULL || api.Destroy == NULL ||
         api.EnumInfo == NULL || api.GetInstanceId == NULL ||
         api.GetDiParams == NULL || api.CallCi == NULL ||
         s98dev.Build == NULL || s98dev.Destroy == NULL || s98dev.SetDi == NULL ||
-        (envNow.Major >= 6 && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL)) ||
+        (useDiInstall && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL)) ||
         strlen(inf) >= sizeof(ip.DriverPath)) {
         return -1;
     }
-    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES | (absent ? 0 : DIGCF_PRESENT));
     if (set == INVALID_HANDLE_VALUE) {
         return -1;
     }
     memset(&ip, 0, sizeof(ip));
     ip.cbSize = sizeof(ip);
-    if (!find_in_set(set, id, &data) || !api.GetDiParams(set, &data, &ip)) {
+    if (!find_in_set(set, d->Id, &data) || !api.GetDiParams(set, &data, &ip)) {
         goto done;
     }
     ip.Flags |= INST_DI_ENUMSINGLEINF;
+    if (absent) {
+        /* DiInstallDevice needs a present devnode. Update the installed
+         * binding without asking Configuration Manager to start it. */
+        ip.Flags |= INST_DI_DONOTCALLCONFIGMG;
+    }
     ip.Flags &= ~(DI_NOFILECOPY | DI_NOVCP);
     ip.FlagsEx |= INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
     ip.FlagsEx &= ~INST_FLAGSEX_INSTALLEDDRIVER;
@@ -39971,11 +37800,11 @@ static int inf_only_install_nt(int row, const char *id, const char *inf,
     if (!api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data)) {
         goto done;
     }
-    if (!inf_only_nt_ready(row, id, win, inf, live) || !inst_eq(live, old)) {
+    if (!inf_only_nt_ready(row, d->Id, win, inf, live) || !inst_eq(live, old)) {
         result = 0;
         goto done;
     }
-    if (envNow.Major >= 6) {
+    if (useDiInstall) {
         memset(&driver, 0, sizeof(driver));
         driver.cbSize = sizeof(driver);
         if (s98dev.GetSelW(set, &data, &driver) &&
@@ -39992,7 +37821,7 @@ static int inf_only_install_nt(int row, const char *id, const char *inf,
 done:
     if (result < 0) {
         logonly("INF refresh: %s: SetupAPI error 0x%08lX\n",
-                id, (unsigned long)GetLastError());
+                d->Id, (unsigned long)GetLastError());
     }
     if (built) {
         s98dev.Destroy(set, &data, INST_SPDIT_COMPATDRIVER);
@@ -40023,8 +37852,7 @@ static void inf_only_refresh_nt(int row, const char *inf, const char *oem)
         BOOL reboot = FALSE;
         int result;
 
-        if (!d->Present || d->RegOnly ||
-            !inf_only_nt_ready(row, d->Id, win, inf, old)) {
+        if (!inf_only_nt_ready(row, d->Id, win, inf, old)) {
             continue;
         }
         if (!go_on()) {
@@ -40042,7 +37870,7 @@ static void inf_only_refresh_nt(int row, const char *inf, const char *oem)
             continue;
         }
         logonly("%s: refreshing %s from %s with %s\n", name, d->Id, old, install);
-        result = inf_only_install_nt(row, d->Id, install, win, old, &reboot);
+        result = inf_only_install_nt(row, d, install, win, old, &reboot);
         if (result <= 0) {
             flagSteps |= result < 0;
             continue;
@@ -40182,7 +38010,6 @@ static int inf_only_clear_9x(int row)
 static void inf_only_refresh_9x(int row, const char *inf)
 {
     const char *name = inf_only_name(row);
-    const char *offer;
     char win[INST_PATH_CHARS], path[INST_PATH_CHARS], source[INST_PATH_CHARS];
     char binding[INST_PATH_CHARS], saved[INST_PATH_CHARS], original[INST_PATH_CHARS];
     char value[INST_ID_CHARS + sizeof("InfRefresh:")];
@@ -40242,10 +38069,10 @@ static void inf_only_refresh_9x(int row, const char *inf)
     if (!ok || !any) {
         goto done;
     }
-    offer = fn_9x_offer(row);
-    if (!pkg_path(name, original, sizeof(original)) || !same_file(inf, original) ||
-        (row != INST_FN_REALTEK &&
-         (offer == NULL || !flat_listed(srcDir, INST_FLAT_LIST, offer)))) {
+    /* Realtek's CLASS copy is made outside the flat-copy journal. */
+    if (row == INST_FN_REALTEK ?
+        (!pkg_path(name, original, sizeof(original)) || !same_file(inf, original)) :
+        (!fn_apply_flat_file(fn_9x_offer(row), original) || !inst_eq(inf, original))) {
         logonly("%s: INF refresh could not verify the local package copy.\n", name);
         flagSteps = 1;
         goto done;
@@ -40444,6 +38271,8 @@ static int fn_uas_service_reusable(void)
            (r == ERROR_SUCCESS && type == REG_DWORD && n == sizeof(value) && value == 0);
 }
 
+static int fn_release_store(int row, const char *oem, const char *media, char *stored);
+
 /* Private copies survive an interrupted withdrawal. Reuse requires the
  * hash-scoped staging record and its OEM INF as well. */
 static int fn_uas_stage_current(const FNCTX *previous)
@@ -40462,6 +38291,18 @@ static int fn_uas_stage_current(const FNCTX *previous)
         !inst_eq(hash, previous->Hash) || other_store_holds(name, hash) != 1) {
         return 0;
     }
+    if (envNow.Major >= 6 && envNow.Arch == INST_ARCH_AMD64) {
+        char *leaf;
+
+        if (!pkg_path("rdcuas.inf", key, sizeof(key)) ||
+            (leaf = strrchr(key, '\\')) == NULL) {
+            return 0;
+        }
+        *leaf = '\0';
+        if (fn_release_store(INST_FN_UAS, name, key, image) != 1) {
+            return 0;
+        }
+    }
     n = GetSystemDirectoryA(key, sizeof(key));
     if (n == 0 || n >= sizeof(key)) {
         return 0;
@@ -40472,7 +38313,8 @@ static int fn_uas_stage_current(const FNCTX *previous)
         return 0;
     }
     if (pending < 0 &&
-        (!pkg_path("rdcuas.sys", key, sizeof(key)) || !queued_image_nt(key, image))) {
+        (!pkg_path("rdcuas.sys", key, sizeof(key)) ||
+         !pending_image_nt(key, image, envNow.Major < 6))) {
         return 0;
     }
     scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
@@ -40872,8 +38714,8 @@ static int fn_apply_stamp_diff(const char *installed, const char *selected)
     return match;
 }
 
-/* A byte-identical OEM INF or a complete older release tag proves the
- * binding even when SetupCopyOEMInf has deduplicated the new INF. */
+/* 1 proved, 0 no match, -1 cannot read or verify a possible match.
+ * An identical INF or a complete earlier release tag proves ownership. */
 static int fn_apply_inf_nt(int row, const char *installed, const char *selected)
 {
     char dir[INST_PATH_CHARS], path[INST_PATH_CHARS];
@@ -40882,30 +38724,33 @@ static int fn_apply_inf_nt(int row, const char *installed, const char *selected)
     const char *inf;
     char *old, *current;
     DWORD oldSize, size;
-    int matched = 0, older;
+    int matched = 0, older, ours;
+    int same = same_file3(installed, selected);
 
-    if (same_file(installed, selected)) {
-        return 1;
+    if (same != 0) {
+        return same;
     }
     if (fn_apply_stamp_diff(installed, selected)) {
         return 1;
     }
-    if (!inst_fn_release(row) || !legacy_dir(dir, sizeof(dir))) {
+    if (!inst_fn_release(row)) {
         return 0;
     }
     old = read_file(installed, &oldSize);
     current = read_file(selected, &size);
     older = old != NULL && current != NULL && strlen(old) == oldSize &&
             strlen(current) == size && fn_apply_older_inf(old, current);
+    ours = old == NULL || current == NULL ||
+           (older && inst_inf_provider_is_rdc(old));
     free(old);
     free(current);
-    if (!older) {
-        return 0;
+    if (!older || !legacy_dir(dir, sizeof(dir))) {
+        return ours ? -1 : 0;
     }
     join(path, sizeof(path), dir, "*.*");
     h = FindFirstFileA(path, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        return 0;
+        return ours ? -1 : 0;
     }
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
@@ -40920,7 +38765,7 @@ static int fn_apply_inf_nt(int row, const char *installed, const char *selected)
         }
     } while (!matched && FindNextFileA(h, &fd));
     FindClose(h);
-    return matched;
+    return matched ? 1 : ours ? -1 : 0;
 }
 
 static int fn_apply_inf_list(const char *list, const char *name)
@@ -41219,7 +39064,7 @@ static void fn_gamepad_9x(void)
         inf == NULL) {
         return;
     }
-    join(selected, sizeof(selected), srcDir, inf);
+    flat_join(selected, sizeof(selected), srcDir, inf);
     fn_apply_image(INST_FN_GAMEPAD, selected, NULL);
 }
 
@@ -41289,48 +39134,220 @@ static int fn_gamepad_receipt(const char *id, const char *hash, int write)
     return r == ERROR_SUCCESS;
 }
 
-/* A single-INF compatible list confines the selection to this device
- * and package. Vista's driver node must resolve to the staged package. */
-static int fn_gamepad_install(const char *id, const char *inf, BOOL *reboot)
+static const char *fn_setup_error(unsigned long error)
+{
+    /* SetupAPI's application error values in the Windows DDK setupapi.h. */
+    switch (error) {
+    case 0xE000020EUL: return "ERROR_DI_DO_DEFAULT";
+    case INST_ERROR_NO_COMPAT_DRIVERS: return "ERROR_NO_COMPAT_DRIVERS";
+    case 0xE000023FUL: return "ERROR_NO_AUTHENTICODE_CATALOG";
+    case 0xE0000240UL: return "ERROR_AUTHENTICODE_DISALLOWED";
+    case 0xE0000242UL: return "ERROR_AUTHENTICODE_TRUST_NOT_ESTABLISHED";
+    case 0xE0000243UL: return "ERROR_AUTHENTICODE_PUBLISHER_NOT_TRUSTED";
+    case 0xE0000247UL: return "ERROR_DRIVER_STORE_ADD_FAILED";
+    case ERROR_ACCESS_DENIED: return "ERROR_ACCESS_DENIED";
+    case ERROR_CANCELLED: return "ERROR_CANCELLED";
+    default: return "unmapped error";
+    }
+}
+
+/* Use SetupAPI to resolve the platform decoration and INF string tokens. */
+static int fn_class_image_node(const FN_IMAGE *image, const DEVREC *d,
+                               const char *inf, HDEVINFO set, SP_DEVINFO_DATA *data)
+{
+    typedef BOOL (WINAPI *ACTUAL)(void *, const char *, char *, DWORD, DWORD *, char **);
+    typedef BOOL (WINAPI *FIRST)(void *, const char *, const char *, INFCONTEXT *);
+    typedef BOOL (WINAPI *NEXT)(INFCONTEXT *, const char *, INFCONTEXT *);
+    typedef BOOL (WINAPI *STRING)(INFCONTEXT *, DWORD, char *, DWORD, DWORD *);
+    typedef BOOL (WINAPI *INTEGER)(INFCONTEXT *, DWORD, int *);
+    ACTUAL actual = (ACTUAL)proc(api.SetupApi, "setupapi", "SetupDiGetActualSectionToInstallA");
+    FIRST first = (FIRST)proc(api.SetupApi, "setupapi", "SetupFindFirstLineA");
+    NEXT next = (NEXT)proc(api.SetupApi, "setupapi", "SetupFindNextMatchLineA");
+    STRING field = (STRING)proc(api.SetupApi, "setupapi", "SetupGetStringFieldA");
+    INTEGER integer = (INTEGER)proc(api.SetupApi, "setupapi", "SetupGetIntField");
+    char key[INST_DRIVER_PATH_CHARS], section[256], description[256];
+    char binding[sizeof(d->Driver)];
+    SP_DRVINFO_DATA_A node, sole, match;
+    DWORD i, error;
+    int count = 0, matches = 0, result = 0;
+    void *handle;
+
+    if (actual == NULL || first == NULL || next == NULL || field == NULL || integer == NULL ||
+        uasApi.OpenInf == NULL || uasApi.CloseInf == NULL ||
+        s98dev.Detail == NULL || s98dev.Select == NULL) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return 0;
+    }
+    section[0] = description[0] = '\0';
+    if (enum_driver(d->Id, binding) == 1 &&
+        inst_driver_key_path(key, sizeof(key), 1, binding)) {
+        if (reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", section, sizeof(section)) != 1) {
+            section[0] = '\0';
+        }
+        if (reg_text3(HKEY_LOCAL_MACHINE, key, "DriverDesc", description, sizeof(description)) != 1) {
+            description[0] = '\0';
+        }
+    }
+    handle = uasApi.OpenInf(inf, NULL, INST_INF_STYLE_WIN4, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    for (i = 0; ; i++) {
+        SP_DRVINFO_DETAIL_DATA_A detail;
+        char services[256 + sizeof(".Services")], service[64];
+        INFCONTEXT context;
+        int flags, owns = 0;
+
+        memset(&node, 0, sizeof(node));
+        node.cbSize = sizeof(node);
+        if (!s98dev.EnumDrv(set, data, INST_SPDIT_CLASSDRIVER, i, &node)) {
+            if (GetLastError() != ERROR_NO_MORE_ITEMS) {
+                goto done;
+            }
+            break;
+        }
+        memset(&detail, 0, sizeof(detail));
+        detail.cbSize = sizeof(detail);
+        /* The fixed fields are available even when the device IDs do not fit. */
+        if ((!s98dev.Detail(set, data, &node, &detail, sizeof(detail), NULL) &&
+             GetLastError() != ERROR_INSUFFICIENT_BUFFER) ||
+            !actual(handle, detail.SectionName, services, 256, NULL, NULL)) {
+            goto done;
+        }
+        /* DI_ENUMSINGLEINF confines the list to the staged INF. Windows may
+         * report that INF under another spelling of its path (the store copy
+         * or the published name), so a difference is logged, not refused. */
+        if (!inst_eq(detail.InfFileName, inf)) {
+            logonly("%s: class node %s reports INF %s for %s\n", image->Sys,
+                    detail.SectionName, detail.InfFileName, inf);
+        }
+        strcat(services, ".Services");
+        if (first(handle, services, "AddService", &context)) {
+            do {
+                if (integer(&context, 2, &flags) && (flags & 2) &&
+                    field(&context, 1, service, sizeof(service), NULL) &&
+                    inst_eq(service, image->Service)) {
+                    owns = 1;
+                    break;
+                }
+            } while (next(&context, "AddService", &context));
+        }
+        if (owns) {
+            sole = node;
+            count++;
+            if ((section[0] != '\0' || description[0] != '\0') &&
+                (section[0] == '\0' || inst_eq(section, detail.SectionName)) &&
+                (description[0] == '\0' || inst_eq(description, node.Description))) {
+                match = node;
+                matches++;
+            }
+        }
+    }
+    if (matches == 1 || count == 1) {
+        result = s98dev.Select(set, data, matches == 1 ? &match : &sole) ? 1 : 0;
+    } else {
+        result = 2;
+    }
+done:
+    error = GetLastError();
+    uasApi.CloseInf(handle);
+    SetLastError(error);
+    return result;
+}
+
+/* A single-INF list confines selection to the staged package. A present
+ * Vista+ function driver installed by hand may have only class nodes.
+ * Return 2 when the class list cannot identify one model for the binding. */
+static int fn_install_image_nt(const FN_IMAGE *image, const DEVREC *d,
+                               const char *inf, BOOL *reboot)
 {
     HDEVINFO set;
     SP_DEVINFO_DATA data;
     SP_DEVINSTALL_PARAMS_A ip;
     SP_DRVINFO_DATA_W driver;
-    int built = 0, ok = 0;
+    DWORD built = 0, error;
+    int ok = 0;
+
+    int absent = !d->Present || d->RegOnly;
+    int useDiInstall = envNow.Major >= 6 && !absent;
+    int allowClass = useDiInstall && image->Row != INST_FN_GAMEPAD;
 
     uas_routines();
     if (api.GetClassDevs == NULL || api.Destroy == NULL ||
         api.EnumInfo == NULL || api.GetInstanceId == NULL ||
         api.GetDiParams == NULL || api.CallCi == NULL ||
         s98dev.Build == NULL || s98dev.Destroy == NULL || s98dev.SetDi == NULL ||
-        (envNow.Major >= 6 && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL)) ||
+        (useDiInstall && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL)) ||
         strlen(inf) >= sizeof(ip.DriverPath)) {
         return 0;
     }
-    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES | (absent ? 0 : DIGCF_PRESENT));
     if (set == INVALID_HANDLE_VALUE) {
         return 0;
     }
     memset(&ip, 0, sizeof(ip));
     ip.cbSize = sizeof(ip);
-    if (!find_in_set(set, id, &data) || !api.GetDiParams(set, &data, &ip)) {
+    if (!find_in_set(set, d->Id, &data) || !api.GetDiParams(set, &data, &ip)) {
         goto done;
     }
     ip.Flags |= INST_DI_ENUMSINGLEINF | DI_FORCECOPY;
+    if (absent) {
+        ip.Flags |= INST_DI_DONOTCALLCONFIGMG;
+    }
+    if (image->Row != INST_FN_GAMEPAD) {
+        ip.FlagsEx |= INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
+    }
     ip.Flags &= ~(DI_NOFILECOPY | DI_NOVCP);
     ip.FlagsEx &= ~INST_FLAGSEX_INSTALLEDDRIVER;
     inst_copy(ip.DriverPath, inf, sizeof(ip.DriverPath));
-    if (!s98dev.SetDi(set, &data, &ip) ||
-        !s98dev.Build(set, &data, INST_SPDIT_COMPATDRIVER)) {
+    if (!s98dev.SetDi(set, &data, &ip)) {
         goto done;
     }
-    built = 1;
-    if (!api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data)) {
+    if (s98dev.Build(set, &data, INST_SPDIT_COMPATDRIVER)) {
+        built = INST_SPDIT_COMPATDRIVER;
+    } else if (!allowClass || GetLastError() != INST_ERROR_NO_COMPAT_DRIVERS) {
         goto done;
     }
-    logonly("rdcupad: SetupAPI install on %s from %s\n", id, inf);
-    if (envNow.Major >= 6) {
+    if (allowClass) {
+        SP_DRVINFO_DATA_A node;
+
+        if (s98dev.EnumDrv == NULL) {
+            SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+            goto done;
+        }
+        memset(&node, 0, sizeof(node));
+        node.cbSize = sizeof(node);
+        if (!built || !s98dev.EnumDrv(set, &data, built, 0, &node)) {
+            if (built && (GetLastError() != ERROR_NO_MORE_ITEMS ||
+                          !s98dev.Destroy(set, &data, built))) {
+                goto done;
+            }
+            built = 0;
+            /* Keep separate models even when their descriptions are equal. */
+            ip.FlagsEx |= INST_DI_FLAGSEX_NO_CLASSLIST_NODE_MERGE;
+            if (!s98dev.SetDi(set, &data, &ip)) {
+                goto done;
+            }
+            if (!s98dev.Build(set, &data, INST_SPDIT_CLASSDRIVER)) {
+                error = GetLastError();
+                if (error == INST_ERROR_NO_COMPAT_DRIVERS || error == ERROR_NO_MORE_ITEMS) {
+                    ok = 2;
+                }
+                goto done;
+            }
+            built = INST_SPDIT_CLASSDRIVER;
+            ok = fn_class_image_node(image, d, inf, set, &data);
+            if (ok != 1) {
+                goto done;
+            }
+        }
+    }
+    if (built == INST_SPDIT_COMPATDRIVER &&
+        !api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data)) {
+        goto done;
+    }
+    logonly("%s: SetupAPI install on %s from %s\n", image->Service, d->Id, inf);
+    if (useDiInstall) {
         memset(&driver, 0, sizeof(driver));
         driver.cbSize = sizeof(driver);
         ok = s98dev.GetSelW(set, &data, &driver) &&
@@ -41346,11 +39363,12 @@ static int fn_gamepad_install(const char *id, const char *inf, BOOL *reboot)
     }
 done:
     if (!ok) {
-        logonly("rdcupad: %s: SetupAPI install failed (0x%08lX)\n",
-                id, (unsigned long)GetLastError());
+        error = GetLastError();
+        logonly("%s: %s: SetupAPI install failed (0x%08lX, %s)\n",
+                image->Service, d->Id, (unsigned long)error, fn_setup_error(error));
     }
     if (built) {
-        s98dev.Destroy(set, &data, INST_SPDIT_COMPATDRIVER);
+        s98dev.Destroy(set, &data, built);
     }
     api.Destroy(set);
     return ok;
@@ -41381,6 +39399,9 @@ static int fn_apply_binding_nt(const char *service, const char *id, const char *
 /* 1 identical, 0 different, -1 the store could not be verified. */
 static int fn_release_store(int row, const char *oem, const char *media, char *stored)
 {
+    static const char *const audio[] = { INST_AUDIO_INF, INST_AUDIO_SYS, INST_AUDIO_CAT };
+    static const char *const video[] = { INST_VID_INF, INST_VID_SYS };
+    static const char *const uas[] = { "rdcuas.inf", "rdcuas.sys", "rdcuas.cat" };
     char dir[INST_PATH_CHARS], source[INST_PATH_CHARS], path[INST_PATH_CHARS];
     char *base;
     const char *file;
@@ -41399,8 +39420,20 @@ static int fn_release_store(int row, const char *oem, const char *media, char *s
         return -1;
     }
     *base = '\0';
-    for (i = 0; (file = inst_fn_release_file(row, &envNow, i)) != NULL; i++) {
+    for (i = 0; ; i++) {
         int same;
+        if (row == INST_FN_AUDIO) {
+            file = i < (envNow.Arch == INST_ARCH_AMD64 ? 3 : 2) ? audio[i] : NULL;
+        } else if (row == INST_FN_VIDEO) {
+            file = i < 2 ? video[i] : NULL;
+        } else if (row == INST_FN_UAS) {
+            file = i < (envNow.Arch == INST_ARCH_AMD64 ? 3 : 2) ? uas[i] : NULL;
+        } else {
+            file = inst_fn_release_file(row, &envNow, i);
+        }
+        if (file == NULL) {
+            break;
+        }
         join(source, sizeof(source), media, file);
         join(path, sizeof(path), dir, file);
         same = same_file3(source, path);
@@ -41408,7 +39441,7 @@ static int fn_release_store(int row, const char *oem, const char *media, char *s
             return same;
         }
     }
-    return 1;
+    return i > 0 ? 1 : -1;
 }
 
 static int fn_gamepad_store(const char *oem, const char *media, char *stored)
@@ -41714,10 +39747,9 @@ static int fn_apply_path_nt(const char *service, const char *sys, const char *ds
     return 0;
 }
 
-static int fn_apply_bound_nt(const FN_IMAGE *image, const char *win, const char *inf,
-                             const char *media)
+static int fn_apply_bound_nt(const FN_IMAGE *image, const char *win, const char *inf)
 {
-    char path[INST_PATH_CHARS], name[64], stored[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS], name[64];
     int i, bound = 0;
 
     for (i = 0; i < devCount; i++) {
@@ -41726,13 +39758,8 @@ static int fn_apply_bound_nt(const FN_IMAGE *image, const char *win, const char 
             continue;
         }
         if (!fn_apply_binding_nt(image->Service, d->Id, win, path, name, sizeof(name)) ||
-            !fn_apply_inf_nt(image->Row, path, inf)) {
+            fn_apply_inf_nt(image->Row, path, inf) != 1) {
             out("%s: %s has an unverified binding; left in place.\n", image->Service, d->Id);
-            return -1;
-        }
-        if (media != NULL && fn_release_store(image->Row, name, media, stored) != 1) {
-            logonly("%s: %s: the driver store package differs or could not be read.\n",
-                    image->Service, name);
             return -1;
         }
         bound = 1;
@@ -41766,7 +39793,7 @@ static int fn_gamepad_nt(const FNCTX *c)
     if (pending != 0) {
         return fn_gamepad_result(pending > 0 ? 2 : 0);
     }
-    if (fn_apply_bound_nt(image, win, inf, NULL) < 0) {
+    if (fn_apply_bound_nt(image, win, inf) < 0) {
         return fn_gamepad_result(0);
     }
     for (i = 0; i < devCount; i++) {
@@ -41777,7 +39804,7 @@ static int fn_gamepad_nt(const FNCTX *c)
             continue;
         }
         if (!fn_apply_binding_nt("rdcupad", d->Id, win, path, name, sizeof(name)) ||
-            !fn_apply_inf_nt(INST_FN_GAMEPAD, path, inf)) {
+            fn_apply_inf_nt(INST_FN_GAMEPAD, path, inf) != 1) {
             out("rdcupad: %s has an unverified binding; left in place.\n", d->Id);
             ok = 0;
             break;
@@ -41810,7 +39837,7 @@ static int fn_gamepad_nt(const FNCTX *c)
             }
             marked = 1;
         }
-        if (!fn_gamepad_install(d->Id, install, &reboot)) {
+        if (!fn_install_image_nt(image, d, install, &reboot)) {
             ok = 0;
             continue;
         }
@@ -41849,120 +39876,391 @@ static int fn_apply_result(const char *image, int state)
     return state == 1 ? 1 : -1;
 }
 
-/* Advice is read-only and also serves the /list preview. */
-static void fn_advise_image_nt(const FN_IMAGE *image, const char *inf,
-                              const char *win, DWORD n)
+/* Windows unloads this marker at restart even without a queued rename.
+ * A positive action arms the marker, zero reads it, and -1 clears it. */
+static int fn_image_restart(const FN_IMAGE *image, int action)
 {
-    char dst[INST_PATH_CHARS], source[INST_PATH_CHARS], path[INST_PATH_CHARS];
-    char name[64], *leaf;
-    INST_U32 installed[4], offered[4];
-    int i;
+    char key[INST_PATH_CHARS];
+    HKEY handle;
+    LONG r;
 
-    if (n == 0 || n >= INST_PATH_CHARS || !lastScanOk || devTruncated) {
-        goto unread;
+    join(key, sizeof(key), INST_DIR_KEY "\\Class\\ImageRestart", image->Service);
+    if (action < 0) {
+        r = RegDeleteKeyA(HKEY_LOCAL_MACHINE, key);
+        return r == ERROR_SUCCESS || fn_journal_missing_key(r) ? 1 : -1;
     }
-    inst_copy(source, inf, sizeof(source));
-    leaf = strrchr(source, '\\');
-    if (leaf == NULL) {
-        goto unread;
+    if (action > 0) {
+        r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, key, 0, NULL, REG_OPTION_VOLATILE,
+                            KEY_READ, NULL, &handle, NULL);
+    } else {
+        r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &handle);
     }
-    *leaf = '\0';
-    join(source, sizeof(source), source, image->Sys);
-    join(dst, sizeof(dst), win, "System32\\Drivers");
-    join(dst, sizeof(dst), dst, image->Sys);
-    for (i = 0; i < devCount; i++) {
-        int same;
-
-        if (!inst_eq(devs[i].Service, image->Service) ||
-            !fn_apply_binding_nt(image->Service, devs[i].Id, win, path, name, sizeof(name)) ||
-            !fn_apply_inf_nt(image->Row, path, inf)) {
-            continue;
-        }
-        if (!fn_apply_path_nt(image->Service, image->Sys, dst) ||
-            file_version(source, offered) != 1 || file_version(dst, installed) != 1) {
-            goto unread;
-        }
-        if (inst_ver_cmp(offered, installed) > 0) {
-            same = same_file3(source, dst);
-            if (same < 0) {
-                goto unread;
-            }
-            if (same == 0) {
-                out("%s: use Device Manager Update Driver from the package folder.\n",
-                    image->Sys);
-            }
-        }
-        return;
+    if (r == ERROR_SUCCESS) {
+        RegCloseKey(handle);
+        return 1;
     }
-    return;
-
-unread:
-    out("%s: Setup could not check whether the installed driver needs an update.\n",
-        image->Sys);
+    return !action && fn_journal_missing_key(r) ? 0 : -1;
 }
 
+/* Only a new publication can be undone. Windows keeps an in-use package
+ * in place when removal is requested without force. */
+static void fn_discard_image_nt(const FN_IMAGE *image, const char *name)
+{
+    logonly("SetupUninstallOEMInf(\"%s\", 0) after image apply stopped\n", name);
+    if (api.UninstallOem != NULL && api.UninstallOem(name, 0, NULL)) {
+        return;
+    }
+    out("%s: Setup retained the staged package %s.\n", image->Sys, name);
+}
+
+/* 1 verified, 0 failure, -1 Windows reused a readable but different package. */
+static int fn_stage_image_nt(const FN_IMAGE *image, const char *inf, const char *media,
+                             const char *oem, char *name, char *stored, int *added)
+{
+    char dest[INST_PATH_CHARS];
+    PSTR component = NULL;
+    BOOL copied;
+    int same;
+
+    *added = 0;
+    if (oem != NULL && inst_cls_oem_name(oem, name, 64) &&
+        fn_release_store(image->Row, name, media, stored) == 1) {
+        return 1;
+    }
+    if (api.CopyOem == NULL) {
+        return 0;
+    }
+    dest[0] = '\0';
+    copied = api.CopyOem(inf, media, SPOST_PATH, INST_SP_COPY_NOOVERWRITE,
+                         dest, sizeof(dest), NULL, &component);
+    if (!copied && GetLastError() != ERROR_FILE_EXISTS) {
+        return 0;
+    }
+    if (!inst_cls_oem_name(dest, name, 64) &&
+        !inst_cls_oem_name(component, name, 64)) {
+        if (copied) {
+            out("%s: Setup retained the staged package %s.\n", image->Sys, dest);
+        }
+        return 0;
+    }
+    *added = copied != FALSE;
+    same = fn_release_store(image->Row, name, media, stored);
+    return !copied && same == 0 ? -1 : same == 1;
+}
+
+/* 1 is a verified current package, 0 is an eligible older package,
+ * and -1 is a binding or store read that cannot be verified. */
+static int fn_image_package_nt(const FN_IMAGE *image, const char *path, const char *name,
+                               const char *inf, const char *media)
+{
+    char stored[INST_PATH_CHARS];
+
+    if (same_file3(path, inf) == 1) {
+        return fn_release_store(image->Row, name, media, stored);
+    }
+    if (api.StoreLocation == NULL ||
+        !api.StoreLocation(name, NULL, NULL, stored, sizeof(stored), NULL) ||
+        same_file3(path, stored) != 1) {
+        return -1;
+    }
+    return 0;
+}
+
+static int fn_image_binding_nt(const FN_IMAGE *image, const DEVREC *d, const char *win,
+                               const char *inf, const char *media, char *name)
+{
+    char path[INST_PATH_CHARS];
+
+    if (!fn_apply_binding_nt(image->Service, d->Id, win, path, name, 64) ||
+        fn_apply_inf_nt(image->Row, path, inf) != 1) {
+        return -1;
+    }
+    return fn_image_package_nt(image, path, name, inf, media);
+}
+
+static int fn_image_store_collision_nt(const FN_IMAGE *image, const char *win, const char *inf,
+                                       const char *media, const char *name, const char *stored)
+{
+    char path[INST_PATH_CHARS], source[INST_PATH_CHARS];
+    char *leaf;
+
+    join(path, sizeof(path), win, "INF");
+    join(path, sizeof(path), path, name);
+    if (same_file3(path, inf) != 1 || same_file3(stored, inf) != 1) {
+        return 0;
+    }
+    inst_copy(path, stored, sizeof(path));
+    leaf = strrchr(path, '\\');
+    if (leaf == NULL) {
+        return 0;
+    }
+    *leaf = '\0';
+    join(path, sizeof(path), path, image->Sys);
+    join(source, sizeof(source), media, image->Sys);
+    return same_file3(path, source) == 0;
+}
+
+/* 2 is accepted pending restart, even if a later instance stops the
+ * pass. 3 is cancellation without an accepted restart. 4 is manual steps. */
+static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char *inf,
+                              const char *media, const char *oem)
+{
+    char name[64], staged[64], stored[INST_PATH_CHARS];
+    int i, install, used = 0, stagedOk = 0, marked = 0, pending = 0, added = 0, result = -1;
+
+    /* Read every binding before the first install can change the shared SYS. */
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+
+        if (!inst_eq(d->Service, image->Service)) {
+            continue;
+        }
+        if (fn_image_binding_nt(image, d, win, inf, media, name) < 0) {
+            out("%s: %s: could not verify its driver package.\n", image->Sys, d->Id);
+            return -1;
+        }
+        used = 1;
+    }
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+        BOOL reboot = FALSE;
+        int current;
+
+        if (!inst_eq(d->Service, image->Service)) {
+            continue;
+        }
+        current = fn_image_binding_nt(image, d, win, inf, media, name);
+        if (current == 1) {
+            continue;
+        }
+        if (current < 0) {
+            goto done;
+        }
+        if (!go_on()) {
+            result = 3;
+            goto done;
+        }
+        if (!stagedOk) {
+            int stage = fn_stage_image_nt(image, inf, media, oem, staged, stored, &added);
+
+            if (stage < 0 && inst_fn_release(image->Row) && inst_eq(staged, name) &&
+                fn_image_store_collision_nt(image, win, inf, media, name, stored)) {
+                out("%s: Use Device Manager's Update Driver with the package folder.\n",
+                    image->Sys);
+                flagSteps = 1;
+                return 4;
+            }
+            if (stage != 1) {
+                out("%s: could not verify the staged driver package.\n", image->Sys);
+                goto done;
+            }
+            stagedOk = 1;
+            /* The binding may have changed while Windows staged the INF. */
+            current = fn_image_binding_nt(image, d, win, inf, media, name);
+            if (current > 0) {
+                continue;
+            }
+            if (current < 0) {
+                goto done;
+            }
+        }
+        if (!marked) {
+            if (fn_image_restart(image, 1) < 0) {
+                out("%s: Setup could not record the pending restart.\n", image->Sys);
+                goto done;
+            }
+            marked = 1;
+        }
+        install = fn_install_image_nt(image, d, stored, &reboot);
+        if (install == 2) {
+            out("%s: %s: Setup could not identify one driver model. Use Device Manager's Update Driver with the package folder.\n",
+                image->Sys, d->Id);
+            flagSteps = 1;
+            result = 4;
+            goto done;
+        }
+        if (install == 0) {
+            goto done;
+        }
+        flagChanged = 1;
+        if (reboot) {
+            pending = 1;
+        } else if (fn_image_binding_nt(image, d, win, inf, media, name) != 1 ||
+                   !inst_eq(name, staged)) {
+            out("%s: %s: could not verify the new binding.\n", image->Sys, d->Id);
+            goto done;
+        }
+    }
+    result = used;
+done:
+    if (pending) {
+        if (result < 0) {
+            fn_apply_result(image->Sys, 0);
+        }
+        return 2;
+    }
+    if (marked && fn_image_restart(image, -1) < 0) {
+        flagFailed = 1;
+        logonly("%s: Setup could not clear the restart marker.\n", image->Sys);
+    }
+    if (result != 1 && added) {
+        fn_discard_image_nt(image, staged);
+    }
+    return result;
+}
+
+static void fn_preview_image_nt(const FN_IMAGE *image, const char *win, const char *inf,
+                                const char *media, const char *source, const char *dst)
+{
+    char name[64], path[INST_PATH_CHARS];
+    INST_U32 installed[4], offered[4];
+    int i, staleStore = 0, used = 0, same, unchecked = 0;
+
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+
+        if (!inst_eq(d->Service, image->Service)) {
+            continue;
+        }
+        if (!fn_apply_binding_nt(image->Service, d->Id, win, path, name, sizeof(name))) {
+            unchecked = 1;
+            continue;
+        }
+        same = fn_apply_inf_nt(image->Row, path, inf);
+        if (same == 1) {
+            same = fn_image_package_nt(image, path, name, inf, media);
+            staleStore |= same == 0;
+            used |= same >= 0;
+        } else if (same == 0) {
+            char *text = read_file(path, NULL);
+
+            unchecked |= text == NULL || inst_inf_provider_is_rdc(text);
+            free(text);
+        }
+        unchecked |= same < 0;
+    }
+    if (used) {
+        if (!fn_apply_path_nt(image->Service, image->Sys, dst)) {
+            unchecked = 1;
+        } else if (file_version(dst, installed) <= 0 || file_version(source, offered) <= 0 ||
+                   inst_ver_cmp(installed, offered) <= 0) {
+            same = same_file3(source, dst);
+            unchecked |= same < 0;
+            if (same == 0 || (same == 1 && staleStore)) {
+                out("%s: Setup would update the installed driver.\n", image->Sys);
+            }
+        }
+    }
+    if (unchecked) {
+        out("%s: Setup could not check for an installed driver update.\n", image->Sys);
+    }
+}
+
+/* 0 means no install was needed. 2 means pending restart. Cancellation
+ * (3) and manual steps (4) keep earlier media. */
 static int fn_apply_image_nt(int row, const char *inf, const char *oem)
 {
     const FN_IMAGE *image;
     char win[INST_PATH_CHARS], dst[INST_PATH_CHARS], source[INST_PATH_CHARS];
-    char hash[65], *leaf;
+    char media[INST_PATH_CHARS], hash[65], *leaf;
+    INST_U32 installed[4], offered[4];
     int bound, pending;
-    int releaseImage = inst_fn_release(row) || row == INST_FN_AUDIO;
+    int store = envNow.Major >= 6;
     DWORD n;
 
-    /* The staged OEM name describes the new media only. */
-    (void)oem;
     if (row == INST_FN_GAMEPAD || !fn_apply_info(row, &image) ||
-        (row != INST_FN_VIDEO && !releaseImage)) {
+        (row != INST_FN_VIDEO && !inst_fn_release(row) && row != INST_FN_AUDIO)) {
+        return 0;
+    }
+    if (store && inst_fn_release(row) && inst_fn_release_file(row, &envNow, 0) == NULL) {
         return 0;
     }
     n = GetWindowsDirectoryA(win, sizeof(win));
-    if (releaseImage && manual_store_upgrade()) {
-        fn_advise_image_nt(image, inf, win, n);
-        return 0;
-    }
-    if (n == 0 || n >= sizeof(win) || (row == INST_FN_VIDEO && !scan()) ||
+    inst_copy(media, inf, sizeof(media));
+    leaf = strrchr(media, '\\');
+    if (n == 0 || n >= sizeof(win) || leaf == NULL ||
+        (row == INST_FN_VIDEO && (!opts.List || (store && !lastScanOk)) && !scan()) ||
         !lastScanOk || devTruncated) {
-        return fn_apply_result(image->Sys, 0);
-    }
-    inst_copy(source, inf, sizeof(source));
-    leaf = strrchr(source, '\\');
-    if (leaf == NULL) {
+        if (opts.List) {
+            out("%s: Setup could not check for an installed driver update.\n", image->Sys);
+            return 0;
+        }
         return fn_apply_result(image->Sys, 0);
     }
     *leaf = '\0';
-    bound = fn_apply_bound_nt(image, win, inf, releaseImage ? source : NULL);
+    join(source, sizeof(source), media, image->Sys);
+    join(dst, sizeof(dst), win, "System32\\Drivers");
+    join(dst, sizeof(dst), dst, image->Sys);
+    if (opts.List) {
+        if (store) {
+            fn_preview_image_nt(image, win, inf, media, source, dst);
+        }
+        return 0;
+    }
+    if (store) {
+        pending = fn_image_restart(image, 0);
+        if (pending != 0) {
+            fn_apply_result(image->Sys, pending > 0 ? 2 : 0);
+            return pending > 0 ? 2 : -1;
+        }
+    }
+    bound = fn_apply_bound_nt(image, win, inf);
     if (bound <= 0) {
         return bound < 0 ? fn_apply_result(image->Sys, 0) : 0;
     }
-    join(source, sizeof(source), source, image->Sys);
-    join(dst, sizeof(dst), win, "System32\\Drivers");
-    join(dst, sizeof(dst), dst, image->Sys);
-    if (other_hash(source, hash) != 1 || file_state(dst) != 1 ||
-        !fn_apply_path_nt(image->Service, image->Sys, dst)) {
+    if (file_state(dst) != 1 || !fn_apply_path_nt(image->Service, image->Sys, dst) ||
+        other_hash(source, hash) != 1) {
         return fn_apply_result(image->Sys, 0);
+    }
+    if (store && file_version(dst, installed) > 0 && file_version(source, offered) > 0 &&
+        inst_ver_cmp(installed, offered) > 0) {
+        return 0;
     }
     pending = pending_touches_nt(dst);
     if (pending != 0) {
+        if (store && pending > 0 && pending_image_nt(source, dst, 0)) {
+            fn_apply_result(image->Sys, 2);
+            return 2;
+        }
         return fn_apply_result(image->Sys, pending > 0 ? 2 : 0);
+    }
+    if (store) {
+        bound = fn_rebind_image_nt(image, win, inf, media, oem);
+        if (bound != 1) {
+            if (bound == 2 || bound < 0) {
+                fn_apply_result(image->Sys, bound == 2 ? 2 : 0);
+            }
+            return bound;
+        }
     }
     if (same_file3(source, dst) == 1) {
         return 1;
     }
-    logonly("%s: new image SHA-256 %s\n", image->Service, hash);
+    logonly("%s: new image SHA-256 %s\n", image->Sys, hash);
     return replace_image_nt(source, dst) == 1 ? 1 : -1;
 }
 
 static int fn_apply_flat_file(const char *rel, char *source)
 {
-    char original[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
+    const char *local;
+    int listed;
 
-    if (rel == NULL || !flat_listed(srcDir, INST_FLAT_LIST, rel)) {
+    if (rel == NULL) {
         return 0;
     }
-    join(source, INST_PATH_CHARS, srcDir, rel);
-    pkg_src(rel, original, sizeof(original));
-    return same_file(source, original);
+    local = inst_pkg_stage_rel(rel, staged, sizeof(staged));
+    listed = flat_listed3(srcDir, INST_FLAT_LIST, local);
+    if (listed != 1) {
+        if (flat_media_inf(rel)) {
+            logonly("%s: %s.\n", local, listed < 0 ?
+                    "could not read the flat-copy journal" :
+                    "staged INF is not listed in the flat-copy journal");
+        }
+        return 0;
+    }
+    join(source, INST_PATH_CHARS, srcDir, local);
+    return flat_file_matches(rel, source, 1);
 }
 
 static int fn_apply_monitor_9x(const char *dst)
@@ -42137,12 +40435,16 @@ static int fn_apply_pending_nt(void)
     for (i = 0; i < sizeof(fnImages) / sizeof(fnImages[0]); i++) {
         int row = fnImages[i].Row;
         int pending;
-        if (row == INST_FN_GAMEPAD || (row != INST_FN_VIDEO && !inst_fn_release(row))) {
+        if (row == INST_FN_GAMEPAD ||
+            (row != INST_FN_VIDEO && row != INST_FN_AUDIO && !inst_fn_release(row))) {
             continue;
         }
         join(path, sizeof(path), win, "System32\\Drivers");
         join(path, sizeof(path), path, fnImages[i].Sys);
-        pending = pending_touches_nt(path);
+        pending = envNow.Major >= 6 ? fn_image_restart(&fnImages[i], 0) : 0;
+        if (pending == 0) {
+            pending = pending_touches_nt(path);
+        }
         if (pending != 0) {
             return pending;
         }
@@ -42218,18 +40520,18 @@ static void fn_install_row(int row)
         if (envNow.Nt && (blocked || uasStagedInf[0] == '\0')) {
             return;
         }
-        if ((groupStale[1] || staleOwed[1]) &&
-            !auto_restage_group_covered(1)) {
+        if (groupStale[1] || staleOwed[1]) {
             char binary[INST_PATH_CHARS];
             group_binary(1, binary, sizeof(binary));
+            if (envNow.Nt && envNow.Major >= 6 && !uasQueued &&
+                auto_restage_group_covered(1) && restage_image_pending(binary)) {
+                uasQueued = flagRestart = 1;
+            }
             if (pkg_same(binary) != 1 &&
                 !(envNow.Nt ? uasQueued : helperPlaced[INST_INF_UAS])) {
                 uasImageKept = 1;
                 flagSteps = 1;
                 out("rdcuas: kept: its image could not be replaced.\n");
-                if (manual_store_upgrade() && !opts.Restage) {
-                    out("rdcuas: run INSTALL.BAT /restage to update the driver.\n");
-                }
                 return;
             }
         }
@@ -42270,9 +40572,13 @@ static void fn_install_row(int row)
         goto result;
     }
     if (!remove && row == INST_FN_AUDIO && fn_audio_current(&c, &previous)) {
-        if (!opts.List && !opts.Uninstall && fn_apply_image(row, c.From, NULL) < 0) {
-            clsKeepOld |= moving();
-            return;
+        if (!opts.List && !opts.Uninstall) {
+            int applied = fn_apply_image(row, c.From, NULL);
+
+            if (applied < 0 || applied >= 2) {
+                clsKeepOld |= moving();
+                return;
+            }
         }
         fn_retire_versions(&previous);
         return;
@@ -42295,7 +40601,7 @@ static void fn_install_row(int row)
     if (!remove && row == INST_FN_UAS && other_hash(c.From, c.Hash) == 1 &&
         fn_uas_current(c.Path, c.Hash, &previous)) {
         previous.Row = row;
-        if (fn_retire_versions(&previous)) {
+        if (fn_retire_versions(&previous) == 1) {
             uasParentReady = 1;
         }
         return;
@@ -42314,10 +40620,13 @@ static void fn_install_row(int row)
                 if (inf_only_name(row) != NULL) {
                     inf_only_refresh_nt(row, previous.Path, NULL);
                 }
-                if (row != INST_FN_GAMEPAD && inst_fn_release(row) &&
-                    fn_apply_image(row, c.From, NULL) < 0) {
-                    clsKeepOld |= moving();
-                    return;
+                if (row != INST_FN_GAMEPAD && inst_fn_release(row)) {
+                    int applied = fn_apply_image(row, c.From, NULL);
+
+                    if (applied < 0 || applied >= 2) {
+                        clsKeepOld |= moving();
+                        return;
+                    }
                 }
             }
             if (!envNow.Nt && row == INST_FN_REALTEK) {
@@ -42360,16 +40669,23 @@ static void fn_install_row(int row)
     }
 result:
     if (run.Ok && !remove && envNow.Nt && !opts.List && !opts.Uninstall &&
-        row == INST_FN_AUDIO && fn_apply_image(row, c.From, NULL) < 0) {
-        clsKeepOld |= moving();
+        row == INST_FN_AUDIO) {
+        int applied = fn_apply_image(row, c.From, NULL);
+
+        if (applied < 0 || applied >= 2) {
+            clsKeepOld |= moving();
+        }
     }
     if (run.Ok && !remove && envNow.Nt && !opts.List && !opts.Uninstall &&
         inst_fn_release(row) &&
         (row != INST_FN_GAMEPAD || fn_gamepad_nt(&c))) {
+        int applied = row == INST_FN_GAMEPAD ? 1 : fn_apply_image(row, c.From, NULL);
+
         if (row == INST_FN_GAMEPAD) {
             fn_retire_versions(&c);
         }
-        if (row == INST_FN_GAMEPAD || fn_apply_image(row, c.From, NULL) >= 0) {
+
+        if (applied >= 0 && applied < 2) {
             fn_retire_media(row, srcDir, 0);
         } else {
             clsKeepOld |= moving();
@@ -42571,7 +40887,7 @@ static int cls_staged_get(const char *inf, char *name, size_t cap)
     char v[64];
     HKEY k;
     DWORD t;
-    DWORD n = sizeof(v) - 1;
+    DWORD n = sizeof(v);
     LONG r;
 
     name[0] = '\0';
@@ -42587,10 +40903,10 @@ static int cls_staged_get(const char *inf, char *name, size_t cap)
     if (r == ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    if (r != ERROR_SUCCESS || t != REG_SZ) {
+    if (r != ERROR_SUCCESS || t != REG_SZ ||
+        !inst_reg_terminate(v, n, sizeof(v))) {
         return -1;
     }
-    v[n < sizeof(v) ? n : sizeof(v) - 1] = '\0';
     return inst_cls_oem_name(v, name, cap) ? 1 : -1;
 }
 
@@ -42712,6 +41028,8 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
     char name[64];
     PSTR component;
     UINT n;
+    int applied = 0;
+    int vistaVideo = envNow.Major >= 6 && inst_eq(inf, INST_VID_INF);
 
     if (cls_folder(toolDir, INST_CLS_DIR, dir, sizeof(dir)) !=
         INST_CLS_D_FOLDER) {
@@ -42731,7 +41049,7 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
         flagSteps = 1;
         return 0;
     }
-    n = inst_eq(inf, INST_VID_INF) && r == 1 ?
+    n = envNow.Major < 6 && inst_eq(inf, INST_VID_INF) && r == 1 ?
         GetWindowsDirectoryA(dest, sizeof(dest)) : 0;
     if (n != 0 && n < sizeof(dest) &&
         inst_cls_oem_name(kept, name, sizeof(name))) {
@@ -42781,21 +41099,60 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
             }
         }
     }
-    logonly("SetupCopyOEMInf(\"%s\", \"%s\", SPOST_PATH, 0)\n", path, dir);
-    if (!api.CopyOem(path, dir, SPOST_PATH, 0, dest, sizeof(dest), NULL,
-                     &component)) {
+    if (!vistaVideo) {
+        logonly("SetupCopyOEMInf(\"%s\", \"%s\", SPOST_PATH, 0)\n", path, dir);
+    }
+    if (vistaVideo) {
+        const FN_IMAGE *image;
+        int added;
+
+        if (!fn_apply_info(INST_FN_VIDEO, &image)) {
+            return 0;
+        }
+        if (fn_image_restart(image, 0) == 1) {
+            fn_apply_result(image->Sys, 2);
+            clsKeepOld |= moving();
+            return 1;
+        }
+        if (fn_stage_image_nt(image, path, dir, r == 1 ? kept : NULL,
+                              name, dest, &added) != 1) {
+            if (added) {
+                fn_discard_image_nt(image, name);
+            }
+            fn_apply_result(image->Sys, 0);
+            return 0;
+        }
+        applied = fn_apply_image(INST_FN_VIDEO, path, name);
+        if (applied < 0 || applied == 3) {
+            if (added && !flagRestart) {
+                fn_discard_image_nt(image, name);
+            }
+            clsKeepOld |= moving();
+            return 0;
+        }
+    } else if (!api.CopyOem(path, dir, SPOST_PATH, 0, dest, sizeof(dest), NULL,
+                           &component)) {
         out("%s could not be staged (error 0x%08lX).\n", inf,
             (unsigned long)GetLastError());
         flagFailed = 1;
         return 0;
     }
-    if (!inst_cls_oem_name(component != NULL ? component : dest, name,
-                           sizeof(name))) {
+    if (!vistaVideo && !inst_cls_oem_name(component != NULL ? component : dest, name,
+                                         sizeof(name))) {
         out("%s was staged as %s, a name Setup does not record: it is "
             "not uninstalled by Setup, and nothing is installed from "
             "it.\n", inf, component != NULL ? component : dest);
         flagSteps = 1;
         return 0;   /* not recorded: nothing bound */
+    }
+    if (applied == 2) {
+        clsKeepOld |= moving();
+        if (cls_staged_set(inf, name)) {
+            return 1;
+        }
+        out("%s: Setup retained the staged package %s.\n", INST_VID_SYS, name);
+        flagFailed = 1;
+        return 0;
     }
     /* A copy of another name replaces the recorded one only once that one
      * is gone: a refused one keeps its record, the new copy is taken out
@@ -42831,7 +41188,7 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
         }
     }
     cls_bind(inf, path, ids);
-    if (inst_eq(inf, INST_VID_INF) &&
+    if (envNow.Major < 6 && inst_eq(inf, INST_VID_INF) &&
         fn_apply_image(INST_FN_VIDEO, path, name) < 0) {
         clsKeepOld |= moving();
     }
@@ -42962,11 +41319,15 @@ static int cls_unstage_all(void)
             break;
         }
         n = sizeof(infs[count]);
-        dn = sizeof(data[count]) - 1;
+        dn = sizeof(data[count]);
         r = RegEnumValueA(k, idx, infs[count], &n, NULL, &t,
                           (LPBYTE)data[count], &dn);
         if (r == ERROR_NO_MORE_ITEMS) {
             break;
+        }
+        if (r == ERROR_SUCCESS && t == REG_SZ &&
+            !inst_reg_terminate(data[count], dn, sizeof(data[count]))) {
+            r = ERROR_MORE_DATA;
         }
         if (r != ERROR_SUCCESS) {
             /* A name or value too long for these records (ERROR_MORE_DATA)
@@ -42979,8 +41340,6 @@ static int cls_unstage_all(void)
             }
             break;
         }
-        data[count][dn < sizeof(data[count]) ? dn : sizeof(data[count]) - 1] =
-            '\0';
         if (t != REG_SZ) {
             data[count][0] = '\0';
         }
@@ -43032,7 +41391,7 @@ static int vid_listed(const char *dir)
     }
     free(text);
     return flat_listed(dir, INST_FLAT_LIST, INST_VID_INF) ||
-           flat_listed(dir, INST_FLAT_LIST, inst_pkg_rel(INST_FAM_9X, INST_VID_INF));
+           flat_offer_listed(dir, inst_pkg_rel(INST_FAM_9X, INST_VID_INF));
 }
 
 /* Read the webcam route from installed INF and image evidence, whether
@@ -43081,6 +41440,44 @@ static void vid_read(void)
                 inst_pkg_rel(pkgFam, INST_VID_SYS));
     }
     vidRead = 1;
+}
+
+/* Select the complete Have Disk media independently of the stage plan. */
+static int have_disk_offer(const char *local, const char *rel)
+{
+    int row;
+    int i;
+
+    if (inst_starts(rel, "USBDRV\\uas\\")) {
+        return inst_fn_for(INST_FN_UAS, &envNow);
+    }
+    if (inst_starts(rel, "USBDRV\\storage\\")) {
+        return inst_fn_for(INST_FN_REALTEK, &envNow);
+    }
+    if (inst_starts(rel, "USBDRV\\audio\\")) {
+        return inst_fn_for(INST_FN_AUDIO, &envNow);
+    }
+    if (inst_starts(rel, "USBDRV\\video\\")) {
+        return inst_fn_for(INST_FN_VIDEO, &envNow);
+    }
+    if (inst_starts(rel, "USBDRV\\test\\")) {
+        return inst_fn_for(INST_FN_UAC1, &envNow);
+    }
+    if (inst_eq(local, "rdcumsc.inf") || inst_eq(local, "rdcumsc.sys") ||
+        inst_eq(local, "rdcumsio.inf") || inst_eq(local, "rdcumsio.pdr")) {
+        return inst_fn_for(INST_FN_STORAGE, &envNow) && nusbHaveDriver;
+    }
+    if (inst_eq(local, "rdcucdcm.inf")) return inst_fn_for(INST_FN_MFR, &envNow);
+    for (i = 0; i < INST_CLS_COUNT; i++) {
+        if (inst_eq(local, instCls[i].Inf)) return inst_fn_for(i, &envNow);
+    }
+    for (row = INST_FN_GAMEPAD; row <= INST_FN_SERIAL; row++) {
+        const char *file;
+        for (i = 0; (file = inst_fn_release_file(row, &envNow, i)) != NULL; i++) {
+            if (inst_eq(local, file)) return 1;
+        }
+    }
+    return 0;
 }
 
 static int offer_9x_selected(const char *rel)
@@ -43666,6 +42063,323 @@ static const char *const pdrMarkExt[INST_PDR_MARKS] = {
     ".TX0", ".TX1", ".TX2", ".TX3"
 };
 
+typedef struct _LATE_INF {
+    const char *Source;
+    char *Text;
+    DWORD Size;
+} LATE_INF;
+
+/* KB 324409: the installed INF must bind without invoking the file queue.
+ * Keep the original INF in the shared folder for manual installation. */
+static int late_inf_read(LATE_INF *inf, const char *from, const char *section,
+                         const char *copyList)
+{
+    const char *line, *next, *copy = NULL, *end = NULL;
+    char entry[INST_LINE_CHARS], name[INST_LINE_CHARS], value[INST_LINE_CHARS];
+    char *text = read_file(from, &inf->Size);
+
+    inf->Source = from;
+    inf->Text = NULL;
+    if (text != NULL && strlen(text) == inf->Size) {
+        line = inst_inf_section(text, section);
+        while ((next = inst_inf_line(line, entry, sizeof(entry))) != NULL) {
+            if (inst_inf_kv(entry, name, sizeof(name), value, sizeof(value)) &&
+                inst_eq(name, "CopyFiles")) {
+                if (copy != NULL || !inst_eq(value, copyList)) {
+                    free(text);
+                    return 0;
+                }
+                /* inst_inf_line skips empty lines. Locate this physical line. */
+                copy = next - 1;
+                while (copy > line && copy[-1] != '\n') {
+                    copy--;
+                }
+                end = next;
+            }
+            line = next;
+        }
+    }
+    if (copy != NULL) {
+        memmove(text + (copy - text), end, strlen(end) + 1);
+        inf->Size -= (DWORD)(end - copy);
+        inf->Text = text;
+        return 1;
+    }
+    free(text);
+    return 0;
+}
+
+static int late_inf_same(void *ctx, const char *a, const char *b)
+{
+    const LATE_INF *inf = (const LATE_INF *)ctx;
+    DWORD size;
+    char *file;
+    int same;
+
+    if (!inst_eq(a, inf->Source)) {
+        return pdr_same_op(NULL, a, b);
+    }
+    file = read_file(b, &size);
+    same = file == NULL ? -1 :
+           size == inf->Size && memcmp(file, inf->Text, size) == 0;
+    free(file);
+    return same;
+}
+
+static int late_inf_put(void *ctx, const char *from, const char *to)
+{
+    const LATE_INF *inf = (const LATE_INF *)ctx;
+    HANDLE h;
+    DWORD wrote = 0;
+    int ok;
+
+    if (!inst_eq(from, inf->Source)) {
+        return pdr_put_op(NULL, from, to);
+    }
+    h = CreateFileA(to, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    ok = WriteFile(h, inf->Text, inf->Size, &wrote, NULL) && wrote == inf->Size;
+    CloseHandle(h);
+    return ok;
+}
+
+typedef struct _CONTROLLER_INF_JOURNAL {
+    INST_PDR_PATHS Paths;
+    char To[INST_PATH_CHARS];
+    char Old[INST_PATH_CHARS];
+    char Out[INST_PATH_CHARS];
+    char Mark[INST_PDR_MARKS][INST_PATH_CHARS];
+} CONTROLLER_INF_JOURNAL;
+
+static int controllerInfMarker = INST_PDR_NONE;
+static int uasInfMarker = INST_PDR_NONE;
+static const char controllerInf9x[] = "INF\\OTHER\\Retro Driver Consortiumrdcuxhci.inf";
+
+static int controller_inf_put(void *ctx, const char *from, const char *to)
+{
+    (void)ctx;
+    /* The journal already owns the backup and expects an absent target. */
+    return CopyFileA(from, to, TRUE) ? 1 : 0;
+}
+
+static const INST_PDR_IO controllerInfIo = {
+    NULL, pdr_state_op, pdr_same_op, controller_inf_put, pdr_move_op,
+    pdr_drop_op, pdr_mark_op, pdr_flush_op, pdr_seal_op, pdr_sealed_op
+};
+
+/* Preserve the staged path Windows already records in class keys. */
+static int staged_inf_paths(CONTROLLER_INF_JOURNAL *j, const char *append)
+{
+    char win[INST_PATH_CHARS];
+    UINT n = GetWindowsDirectoryA(win, sizeof(win));
+    int i;
+
+    if (n == 0 || n >= sizeof(win) || n + strlen(append) + 5 >= sizeof(j->To)) {
+        return 0;
+    }
+    memset(&j->Paths, 0, sizeof(j->Paths));
+    join(j->To, sizeof(j->To), win, append);
+    own_variant(j->To, ".RDO", j->Old, sizeof(j->Old));
+    own_variant(j->To, ".RDN", j->Out, sizeof(j->Out));
+    j->Paths.To[INST_PDR_PDR] = j->To;
+    j->Paths.Old[INST_PDR_PDR] = j->Old;
+    j->Paths.Out[INST_PDR_PDR] = j->Out;
+    for (i = 0; i < INST_PDR_MARKS; i++) {
+        own_variant(j->To, pdrMarkExt[i], j->Mark[i], sizeof(j->Mark[i]));
+        j->Paths.Mark[i] = j->Mark[i];
+    }
+    return 1;
+}
+
+static int recover_staged_inf_9x(const char *path)
+{
+    CONTROLLER_INF_JOURNAL j;
+    INST_PDR_RUN run;
+    int i;
+
+    memset(&run, 0, sizeof(run));
+    if (staged_inf_paths(&j, path)) {
+        /* An ordinary INF may be read-only, and needs no journal flush. */
+        if (file_state(j.Old) == 0 && file_state(j.Out) == 0) {
+            for (i = 0; i < INST_PDR_MARKS && file_state(j.Mark[i]) == 0; i++) {
+            }
+            if (i == INST_PDR_MARKS) {
+                return 1;
+            }
+        }
+        if (inst_pdr_recover(&controllerInfIo, &j.Paths, &run)) {
+            return 1;
+        }
+    }
+    step(INST_STEP_LEFT, "Staged INF recovery is incomplete: %s", path);
+    flagSteps = 1;
+    return 0;
+}
+
+static int recover_controller_inf_9x(void)
+{
+    return recover_staged_inf_9x(controllerInf9x);
+}
+
+static int recover_uas_inf_9x(void)
+{
+    return recover_staged_inf_9x(uasInf9x);
+}
+
+static void refresh_controller_inf_9x(void)
+{
+    CONTROLLER_INF_JOURNAL j;
+    INST_PDR_RUN run;
+    char from[INST_PATH_CHARS];
+    char *earlier, *package;
+    int older;
+
+    if (!staged_inf_paths(&j, controllerInf9x)) {
+        return;
+    }
+    join(from, sizeof(from), srcDir, instInfFile[INST_INF_XHCI]);
+    earlier = read_file(j.To, NULL);
+    package = read_file(from, NULL);
+    older = inst_inf_older_owned(earlier, package, "rdcuxhci");
+    free(package);
+    free(earlier);
+    if (!older) {
+        return;
+    }
+    j.Paths.Pkg[INST_PDR_PDR] = from;
+    controllerInfMarker = inst_pdr_prepare(&controllerInfIo, &j.Paths, &run);
+    if (run.Ok != INST_PDR_OK) {
+        step(INST_STEP_LEFT, "The RDC staged controller INF could not be refreshed: %s", j.To);
+        flagSteps = 1;
+    }
+}
+
+static int finish_controller_inf_9x(int commit)
+{
+    CONTROLLER_INF_JOURNAL j;
+    INST_PDR_RUN run;
+    int marker = controllerInfMarker;
+
+    if (marker == INST_PDR_NONE) {
+        return 1;
+    }
+    controllerInfMarker = INST_PDR_NONE;
+    if (!commit) {
+        return recover_controller_inf_9x();
+    }
+    memset(&run, 0, sizeof(run));
+    if (staged_inf_paths(&j, controllerInf9x) &&
+        inst_pdr_commit(&controllerInfIo, &j.Paths, (unsigned int)marker, &run)) {
+        step(INST_STEP_DONE, "Refreshed the RDC staged controller INF: %s", j.To);
+        flagChanged = 1;
+        return 1;
+    }
+    step(INST_STEP_LEFT, "The RDC staged controller INF refresh could not be committed");
+    flagSteps = 1;
+    return 0;
+}
+
+static int uas_index_9x(void)
+{
+    INST_DI_RESULT result;
+
+    return helper_ready() &&
+           helper_job(INST_DI_INDEX, NULL, NULL, 0, &result) == INST_DI_V_PROBED;
+}
+
+static int stage_uas_inf_9x(void)
+{
+    CONTROLLER_INF_JOURNAL j;
+    INST_PDR_IO io = controllerInfIo;
+    INST_PDR_RUN run;
+    LATE_INF inf;
+    char from[INST_PATH_CHARS], dir[INST_PATH_CHARS];
+    const char *rel = inst_pkg_rel(pkgFam, "rdcuas.inf");
+    char *earlier;
+    int state, owned, newer, ok;
+
+    if (!staged_inf_paths(&j, uasInf9x) ||
+        !pkg_path("rdcuas.inf", from, sizeof(from)) ||
+        !late_inf_read(&inf, from, "Uas.Dev", "Uas.CopyFiles")) {
+        logonly("rdcuas: could not prepare the no-copy OEM INF source.\n");
+        return 0;
+    }
+    state = file_state(j.To);
+    earlier = state == 1 ? read_file(j.To, NULL) : NULL;
+    newer = inst_inf_older_owned(inf.Text, earlier, "rdcuas");
+    /* SetupX can have copied our media-qualified INF here during binding. */
+    owned = inst_inf_is_ours_for(inf.Text, "rdcuas") &&
+            (state == 0 || (inst_inf_is_ours_for(earlier, "rdcuas") &&
+             (inst_inf_older_owned(earlier, inf.Text, "rdcuas") ||
+              same_file3(from, j.To) == 1 ||
+              late_inf_same(&inf, from, j.To) == 1 ||
+              (rel != NULL && flat_file_matches(rel, j.To, 0)))));
+    free(earlier);
+    inst_copy(dir, j.To, sizeof(dir));
+    *strrchr(dir, '\\') = '\0';
+    ok = newer || (owned && make_dirs(dir));
+    if (newer) {
+        out("Kept the newer RDC staged UAS INF: %s\n", j.To);
+        step(INST_STEP_LEFT, "Kept the newer RDC staged UAS INF: %s", j.To);
+    } else if (ok) {
+        io.Ctx = &inf;
+        io.Same = late_inf_same;
+        io.Put = late_inf_put;
+        j.Paths.Pkg[INST_PDR_PDR] = from;
+        uasInfMarker = inst_pdr_prepare(&io, &j.Paths, &run);
+        ok = run.Ok == INST_PDR_OK;
+    }
+    free(inf.Text);
+    if (!ok) {
+        logonly("rdcuas: could not prepare the OEM INF at %s.\n", j.To);
+        return 0;
+    }
+    if (!uas_index_9x()) {
+        logonly("rdcuas: could not rebuild the driver index after preparing %s.\n",
+                j.To);
+        return 0;
+    }
+    flagChanged |= uasInfMarker != INST_PDR_NONE;
+    return 1;
+}
+
+static int finish_uas_inf_9x(int commit)
+{
+    CONTROLLER_INF_JOURNAL j;
+    INST_PDR_RUN run;
+    int marker = uasInfMarker;
+
+    if (!commit) {
+        uasLateReady = 0;
+    }
+    if (marker == INST_PDR_NONE) {
+        return 1;
+    }
+    if (!commit) {
+        if (!recover_uas_inf_9x()) {
+            return 0;
+        }
+        if (!uas_index_9x()) {
+            out("The driver index could not be rebuilt after UAS INF rollback.\n");
+            step(INST_STEP_LEFT, "The driver index could not be rebuilt after UAS INF rollback");
+            return 0;
+        }
+        uasInfMarker = INST_PDR_NONE;
+        return 1;
+    }
+    memset(&run, 0, sizeof(run));
+    if (staged_inf_paths(&j, uasInf9x) &&
+        inst_pdr_commit(&controllerInfIo, &j.Paths, (unsigned int)marker, &run)) {
+        uasInfMarker = INST_PDR_NONE;
+        return 1;
+    }
+    step(INST_STEP_LEFT, "The RDC staged UAS INF could not be committed");
+    return 0;
+}
+
 static int fn_storage_bridge_current(void)
 {
     const INST_PDR *r = &instPdr[INST_PDR_STOR];
@@ -43745,6 +42459,7 @@ static int pdr_install_row(const INST_PDR *r)
     INST_PDR_IO io;
     INST_PDR_PATHS pp;
     INST_PDR_RUN run;
+    LATE_INF inf;
     int have;
     int i;
 
@@ -43832,7 +42547,18 @@ static int pdr_install_row(const INST_PDR *r)
         flagSteps = 1;
         return 0;
     }
+    inf.Text = NULL;
+    if (inst_eq(r->Inf, "rdcuasio.inf")) {
+        if (!late_inf_read(&inf, pkgInf, "Child", "Child.Copy")) {
+            flagFailed = 1;
+            return 0;
+        }
+        io.Ctx = &inf;
+        io.Same = late_inf_same;
+        io.Put = late_inf_put;
+    }
     inst_pdr_stage(&io, &pp, &run);
+    free(inf.Text);
     if (run.Steps) {
         flagSteps = 1;
         flagRestart = 1;
@@ -43876,6 +42602,119 @@ static int pdr_install_row(const INST_PDR *r)
     return 0;
 }
 
+/* Keep the trigger until the finisher sees a different boot. A logoff
+ * alone can start the Run entry while the helper's boot atom still exists. */
+static int uas_boot_trigger(const char *command)
+{
+    HKEY key;
+    LONG e;
+    int ok;
+
+    if (command != NULL) {
+        e = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_TRAY_RUN_KEY, 0, NULL, 0,
+                            KEY_SET_VALUE, NULL, &key, NULL);
+        if (e != ERROR_SUCCESS) {
+            return 0;
+        }
+        e = RegSetValueExA(key, INST_UAS_LOGON_VALUE, 0, REG_SZ,
+                           (const BYTE *)command, (DWORD)strlen(command) + 1);
+        ok = e == ERROR_SUCCESS && RegFlushKey(key) == ERROR_SUCCESS;
+    } else {
+        char saved[INST_PATH_CHARS + 40];
+        char *text = saved;
+        DWORD cap = sizeof(saved);
+        DWORD bytes = cap;
+        DWORD type;
+        unsigned long nonce = 0;
+
+        e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_TRAY_RUN_KEY, 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+        if (e != ERROR_SUCCESS) {
+            return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        }
+        e = RegQueryValueExA(key, INST_UAS_LOGON_VALUE, NULL, &type,
+                             (BYTE *)saved, &bytes);
+        /* RegQueryValueExA does not return a usable prefix on overflow. */
+        if (e == ERROR_MORE_DATA && bytes > cap && bytes < (DWORD)-1) {
+            cap = bytes + 1;
+            text = (char *)malloc(cap);
+            if (text != NULL) {
+                bytes = cap;
+                e = RegQueryValueExA(key, INST_UAS_LOGON_VALUE, NULL, &type,
+                                     (BYTE *)text, &bytes);
+            }
+        }
+        if (e == ERROR_SUCCESS && type == REG_SZ &&
+            inst_reg_terminate(text, bytes, cap)) {
+            /* Earlier candidates used both spellings of the nonce argument. */
+            const char suffix[] = "\\" JRNW_PROGRAM "\" /uascheck";
+            const char *arg = strstr(text, suffix);
+
+            if (arg != NULL) {
+                char *end;
+
+                arg += sizeof(suffix) - 1;
+                arg += strspn(arg, " \t");
+                if (*arg >= '0' && *arg <= '9') {
+                    errno = 0;
+                    nonce = strtoul(arg, &end, 10);
+                    /* A retry count can follow the nonce as a separate argument. */
+                    if (errno == ERANGE ||
+                        (*end != '\0' && *end != ' ' && *end != '\t')) {
+                        nonce = 0;
+                    }
+                }
+            }
+        }
+        if (text != saved) {
+            free(text);
+        }
+        if (e != ERROR_FILE_NOT_FOUND) {
+            e = RegDeleteValueA(key, INST_UAS_LOGON_VALUE);
+        }
+        /* The boot atom is shared with the device install helper. */
+        if (nonce != 0 && (e == ERROR_SUCCESS || e == ERROR_FILE_NOT_FOUND)) {
+            char atom[64];
+
+            atom_name(atom, sizeof(atom), nonce);
+            atom_release(atom);
+        }
+        ok = e == ERROR_FILE_NOT_FOUND;
+        if (e == ERROR_SUCCESS) {
+            ok = RegFlushKey(key) == ERROR_SUCCESS;
+            if (ok) {
+                logonly("Removed the previous UAS disk check trigger.\n");
+            }
+        }
+    }
+    RegCloseKey(key);
+    return ok;
+}
+
+static void uas_boot_schedule(void)
+{
+    char tool[INST_PATH_CHARS];
+    char cmd[INST_PATH_CHARS + 40];
+    char atom[64];
+    unsigned long nonce = 0;
+
+    if (runCancelled || stScreens) {
+        return;
+    }
+    join(tool, sizeof(tool), toolDir, JRNW_PROGRAM);
+    if (file_state(tool) == 1 && boot_mark(&nonce)) {
+        sprintf(cmd, "\"%s\" " JRNW_UAS_SWITCH "%lu", tool, nonce);
+        if (uas_boot_trigger(cmd)) {
+            logonly("The UAS disk check is scheduled for after restart.\n");
+            return;
+        }
+        atom_name(atom, sizeof(atom), nonce);
+        atom_release(atom);
+    }
+    step(INST_STEP_LEFT, "The UAS disk check could not be scheduled");
+    flagSteps = 1;
+}
+
 /* Each bridge of instPdr, in the table's order, each a transaction of its
  * own: what one row comes to, a failure or a step included, neither stops
  * nor undoes the other's (design record 0063, section 7; question 1633). */
@@ -43903,6 +42742,21 @@ static void pdr_install(void)
 
         if (k == INST_PDR_STOR) {
             storBridgeOk = ok;
+        } else if (ok) {
+            uasLateReady = !runCancelled && !flagFailed &&
+                           helperPlaced[INST_INF_UAS] && stage_uas_inf_9x();
+            flagFailed |= upgUas && (!uasLateReady || runCancelled);
+            if (!uasLateReady && !runCancelled) {
+                step(INST_STEP_LEFT, "The UAS INF could not be prepared for devices plugged in later");
+                flagSteps = 1;
+            }
+            if (uas_boot_logon_enabled()) {
+                uas_boot_schedule();
+            }
+            if (lastScanOk && !uas_considered_9x(0)) {
+                out("rdcuas: no UAS drive present: files placed; "
+                    "connect the drive and restart.\n");
+            }
         }
     }
 }
@@ -44081,7 +42935,7 @@ static void stor_front_install(void)
 
     storFrontDone = 0;
     if (opts.List || envNow.Nt || !usbInclude || !storHere ||
-        !inst_cls_stor_stage(nusbHaveDriver, storBridgeOk, nusbRes.Outcome,
+        !inst_cls_stor_stage(nusbHaveDriver, storBridgeOk, stor_outcome(),
                              storChosen, opts.NoStorage)) {
         logonly("storage: the front end is not staged (list %d, nt %d, usb "
                 "%d, here %d, carried %d, bridge %d, outcome %d, chosen %d, "
@@ -44095,6 +42949,11 @@ static void stor_front_install(void)
             "folder.\n");
         flagFailed = 1;
         return;
+    }
+    if (stor_nusb_detected()) {
+        logonly("NUSB-bound drives may keep their current driver. In Device "
+                "Manager, choose Update Driver and browse to "
+                "%s\\USBDRV\\bot\\98-me.\n", toolDir);
     }
     /* The image first, then the INF, so the INF is never published without
      * its driver (the bridge's order, design record 0063, section 2). */
@@ -44458,7 +43317,7 @@ static int stk_read(void)
         usbOffered = !upgOn;
         usb_apply(first);
         plan();
-        inst_stk_label(&stkBox[STK_T_XHCI], line, sizeof(line));
+        inst_stk_console_label(&stkBox[STK_T_XHCI], line, sizeof(line));
         if (line[0] != '\0') {
             out("%s\n", line);
         }
@@ -44483,7 +43342,7 @@ static void stk_print_plan(void)
     if (!stkRead) {
         return;
     }
-    inst_stk_label(&stkBox[STK_T_XHCI], line, sizeof(line));
+    inst_stk_console_label(&stkBox[STK_T_XHCI], line, sizeof(line));
     if (line[0] != '\0') {
         out("%s\n\n", line);
     }
@@ -45828,6 +44687,111 @@ static int upg_material_files(const char *id, const char *inf, int keep)
                                  upg_material_file, &keep) == 1;
 }
 
+/* The original Enum link matters if the device is absent during undo:
+ * SetupX can only reinstall a present device. */
+static int upg_uas_driver_copy(const char *id, char *driver, size_t cap)
+{
+    char prefix[INST_ID_CHARS + 8];
+
+    sprintf(prefix, "uas9x|%s|", id);
+    if (upg_copy_find(prefix, upgText, sizeof(upgText)) != 1 ||
+        strlen(upgText + strlen(prefix)) >= cap) {
+        return 0;
+    }
+    strcpy(driver, upgText + strlen(prefix));
+    return inst_driver_value_form(0, driver);
+}
+
+#define UPG_NT_MATERIAL "nt-material|1"
+
+static int upg_restore_nt(const char *id, const char *inf, int uas)
+{
+    char path[INST_PATH_CHARS];
+    char relative[INST_PATH_CHARS];
+    BOOL reboot;
+    DWORD err;
+
+    int material = upg_copy_find(UPG_NT_MATERIAL, upgText, sizeof(upgText));
+
+    /* Older NT controller journals can only reinstall with file copying. */
+    if (material < 0 || strlen(inf) + sizeof("INF\\") > sizeof(relative)) {
+        return 0;
+    }
+    material = material == 1 || uas;
+    if (material && !upg_material_files(id, inf, 0)) {
+        return 0;
+    }
+    sprintf(relative, "INF\\%s", inf);
+    if (!inst_win_path(path, sizeof(path), relative) ||
+        !selected_install(id, path, 0, material, &reboot, &err)) {
+        logonly("upgrade: restoring %s from %s failed\n", id, inf);
+        return 0;
+    }
+    return upg_version_now_ok(id) ? (reboot ? 2 : 1) : 0;
+}
+
+static int upg_uas_apply(const char *id, const char *inf, const char *data)
+{
+    char driver[INST_DRIVER_BYTES];
+    char path[INST_ID_CHARS + 64];
+    BOOL reboot;
+    DWORD err;
+    HKEY key;
+    const char *why;
+    int undo = inst_eq(data, UPG_UAS_THEIRS);
+    int status;
+    int ok;
+
+    if (envNow.Nt) {
+        if (undo) {
+            return upg_restore_nt(id, inf, 1);
+        }
+        if (!selected_install(id, uasStagedInf, 0, 0, &reboot, &err)) {
+            logonly("upgrade: UAS install on %s failed (0x%08lX)\n", id,
+                    (unsigned long)err);
+            return 0;
+        }
+        return reboot ? 2 : 1;
+    }
+    if ((undo && !upg_material_files(id, inf, 0)) ||
+        !upg_uas_driver_copy(id, driver, sizeof(driver))) {
+        return 0;
+    }
+    if (strcmp(data, "-") == 0) {
+        why = usb9x_clear_driver(id, driver);
+        if (why != NULL) {
+            logonly("upgrade: UAS binding on %s: %s\n", id, why);
+        }
+        return why == NULL;
+    }
+    status = upg_started(id);
+    if (!undo) {
+        INST_DI_RESULT result;
+
+        if (status == UPG_ABSENT || status == UPG_UNREAD || !helper_ready()) {
+            return 0;
+        }
+        flat_join(path, sizeof(path), srcDir,
+                  inst_pkg_local_rel(pkgFam, infRel[INST_INF_UAS]));
+        ok = inst_di_outcome(INST_DI_INSTALL,
+                             helper_job(INST_DI_INSTALL, upg_dev_rec(id),
+                                        path, 1, &result));
+        return ok == INST_DI_OUT_RESTART ? 2 : ok == INST_DI_OUT_OK;
+    }
+    if (status != UPG_ABSENT) {
+        return 0;  /* Present devices use the ordinary SetupX undo below. */
+    }
+    if (!upg_enum_path(id, path, sizeof(path)) ||
+        RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &key) !=
+            ERROR_SUCCESS) {
+        return 0;
+    }
+    ok = RegSetValueExA(key, "Driver", 0, REG_SZ, (const BYTE *)driver,
+                        (DWORD)strlen(driver) + 1) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return ok && upg_drv_restore(id) && upg_version_now_ok(id);
+}
+
 static int upg_dev_apply(void *ctx, int kind, const char *target,
                          const char *data)
 {
@@ -45858,6 +44822,11 @@ static int upg_dev_apply(void *ctx, int kind, const char *target,
     if (kind != JRN_K_DEVICE ||
         !upg_target(target, id, sizeof(id), inf, sizeof(inf))) {
         return 0;
+    }
+    if (inst_eq(data, UPG_UAS_OURS) || strcmp(data, "-") == 0 ||
+        (inst_eq(data, UPG_UAS_THEIRS) &&
+         (envNow.Nt || upg_started(id) == UPG_ABSENT))) {
+        return upg_uas_apply(id, inf, data);
     }
     if (inst_upg_ours(data)) {
         /* A controller from this package's USB INF; a host interface from
@@ -45903,18 +44872,14 @@ static int upg_dev_apply(void *ctx, int kind, const char *target,
                    : "upgrade: a controller moved did not start");
         return 0;
     }
-    if (!inst_upg_theirs(data)) {
+    if (!inst_upg_theirs(data) && !inst_eq(data, UPG_UAS_THEIRS)) {
         return 0;
     }
     /* The undo: the driver given back from the INF it had, at the version
      * recorded (record 0056, section 7.2), read before Durable writes the
      * copy back. */
     if (envNow.Nt) {
-        ok = take_restore(id, inf, data, id);
-        if (!ok || !upg_version_now_ok(id)) {
-            return 0;
-        }
-        return takeRestartNow ? 2 : 1;
+        return upg_restore_nt(id, inf, 0);
     }
     if (!upg_material_files(id, inf, 0)) {
         return 0;
@@ -45988,7 +44953,7 @@ static int upg_dev_durable(void *ctx, int kind, const char *target)
         upg_binding(id, b, sizeof(b)) != JRN_PRESENT) {
         return 0;
     }
-    if (inst_upg_theirs(b) &&
+    if ((inst_upg_theirs(b) || inst_eq(b, UPG_UAS_THEIRS)) &&
         (!upg_drv_restore(id) || !upg_drv_same(id))) {
         return 0;
     }
@@ -46203,12 +45168,41 @@ static void upg_ready_log(void *ctx, const char *line)
     upg_log(line);
 }
 
+static int upg_uas_check(const char *id, int cleared, int undo)
+{
+    char binding[64];
+    int status;
+    int t;
+
+    for (t = 0; t < UPG_SETTLE_S; t++) {
+        if (upg_binding(id, binding, sizeof(binding)) == JRN_PRESENT) {
+            if (cleared && strcmp(binding, "-") == 0) {
+                /* SetupX can still offer its driver search at logon. */
+                return 1;
+            }
+            status = upg_started(id);
+            if ((status == UPG_ABSENT || status == 1) &&
+                inst_eq(binding, undo ? UPG_UAS_THEIRS : UPG_UAS_OURS) &&
+                (!undo || (upg_drv_same(id) && upg_version_now_ok(id)))) {
+                return 1;
+            }
+        }
+        Sleep(1000);
+    }
+    logonly("upgrade: UAS parent %s did not read back on %s\n", id,
+            undo ? UPG_UAS_THEIRS : UPG_UAS_OURS);
+    return 0;
+}
+
 static int upg_check_one(const char *id, const JRN_ENTRY *e)
 {
     char prefix[INST_ID_CHARS + 8];
     UPG_READY_CTX ctx;
     UPG_READY_IO io;
 
+    if (inst_eq(e->Former, UPG_UAS_THEIRS)) {
+        return upg_uas_check(id, strcmp(e->New, "-") == 0, 0);
+    }
     if (upg_started(id) == UPG_ABSENT) {
         return 1;
     }
@@ -46243,7 +45237,7 @@ static int upg_op_check(void *ctx)
     if (!upg_each_device(upg_check_one) || !upgChkOk) {
         return 0;
     }
-    if (inst_upgw_service_running(envNow.Nt) != 0) {
+    if (inst_upgw_service_running(envNow.Nt, 0) != 0) {
         upg_log("upgrade: check: a service of xHCI98's is running, or not "
                 "read");
         return 0;
@@ -46287,20 +45281,25 @@ static int upg_x98_entry(const char *id, char *svc, size_t cap)
 {
     char b[64];
 
-    if (inst_x98_is_id(id, NULL)) {
+    if (inst_x98_is_id(id, NULL) || inst_upg_x98_uas_child(id)) {
         return 1;
     }
     if (upg_binding(id, b, sizeof(b)) != JRN_PRESENT) {
         return -1;
     }
-    if (strcmp(b, "-") == 0 || !inst_x98_is_service(b)) {
-        return 0;
+    if (envNow.Nt && (inst_x98_is_service(b) || strcmp(b, "-") == 0)) {
+        unsigned i;
+        const char *name;
+
+        for (i = 0; (name = inst_x98_service_at(i)) != NULL; i++) {
+            if (inst_upg_legacy_node(id, name) &&
+                (inst_eq(b, name) || strcmp(b, "-") == 0)) {
+                inst_copy(svc, name, cap);
+                return 2;
+            }
+        }
     }
-    if (envNow.Nt && inst_upg_legacy_node(id, b)) {
-        inst_copy(svc, b, cap);
-        return 2;
-    }
-    return 1;
+    return inst_x98_is_service(b);
 }
 
 static void upg_entry_add(const char *id)
@@ -46318,10 +45317,10 @@ static void upg_entry_add(const char *id)
     }
     if (x == 2) {
         if (upgLegacies >= UPG_X98_LEGACY) {
-            /* Not step 1's and never counted as left: one past the list
-             * is said and left, and blocks nothing. */
-            logonly("upgrade: removals: the legacy device node %s not "
-                    "listed (more than %d); left\n", id, UPG_X98_LEGACY);
+            logonly("upgrade: removals stopped: the legacy device list "
+                    "holds more than %d entries (including %s)\n",
+                    UPG_X98_LEGACY, id);
+            upgEntriesFull = 1;
             return;
         }
         inst_copy(upgLegacySvc[upgLegacies], svc, sizeof(upgLegacySvc[0]));
@@ -46335,6 +45334,15 @@ static void upg_entry_add(const char *id)
     inst_copy(upgEntry[upgEntries++], id, INST_ID_CHARS);
 }
 
+static int upg_walk_nt(int (*visit)(const char *, void *), void *context);
+
+static int upg_entry_visit(const char *id, void *context)
+{
+    (void)context;
+    upg_entry_add(id);
+    return 1;
+}
+
 /* Every device entry xHCI98 gave, present or not, into upgEntry: 1 read
  * whole; 0 not. */
 static int upg_entries_read(void)
@@ -46343,8 +45351,6 @@ static int upg_entries_read(void)
     char n1[64];
     char n2[INST_ID_CHARS];
     char n3[INST_ID_CHARS];
-    HDEVINFO set;
-    SP_DEVINFO_DATA data;
     HKEY e1;
     HKEY e2;
     HKEY e3;
@@ -46359,26 +45365,7 @@ static int upg_entries_read(void)
     upgEntriesFull = 0;
     upgLegacies = 0;
     if (envNow.Nt) {
-        /* Every class, the devices not present with them (DIGCF_PRESENT
-         * not given), as hlpr_node_remove reads them. */
-        set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
-        if (set == INVALID_HANDLE_VALUE) {
-            return 0;
-        }
-        for (i = 0;; i++) {
-            data.cbSize = sizeof(data);
-            if (!api.EnumInfo(set, i, &data)) {
-                ok = GetLastError() == ERROR_NO_MORE_ITEMS;
-                break;
-            }
-            if (!api.GetInstanceId(set, &data, id, sizeof(id), NULL)) {
-                ok = 0;
-                break;
-            }
-            upg_entry_add(id);
-        }
-        api.Destroy(set);
-        return ok && !upgEntriesFull;
+        return upg_walk_nt(upg_entry_visit, NULL) && !upgEntriesFull;
     }
     /* 98 SE and ME: the three levels of HKLM\Enum, as un9x_scan walks
      * them. */
@@ -46432,25 +45419,30 @@ static int upg_entries_read(void)
 
 /* One device entry removed (NT: DIF_REMOVE, global; 98 SE and ME: the
  * helper's remove job, un9x_remove). 1 removed or gone; 0 not. */
-static int upg_entry_remove(const char *id)
+static int upg_entry_remove(const char *id, int legacy)
 {
     HDEVINFO set;
     SP_DEVINFO_DATA data;
     SP_REMOVEDEVICE_PARAMS rp;
-    int s = upg_started(id);
+    SP_DEVINSTALL_PARAMS_A ip;
+    int unit = inst_upg_x98_uas_child(id);
     int ok;
 
-    if (s == 1 || s == UPG_UNREAD) {
-        /* Started, or not read: a device of xHCI98's that may be in use is
-         * not removed under it. */
-        logonly("upgrade: removals: %s is %s; left\n", id,
-                s == 1 ? "started" : "not read");
-        return 0;
+    if (!legacy && (envNow.Nt || !unit)) {
+        int s = upg_started(id);
+
+        if (s == 1 || s == UPG_UNREAD) {
+            /* Other started devices may still be in use. */
+            logonly("upgrade: removals: %s is %s; left\n", id,
+                    s == 1 ? "started" : "not read");
+            return 0;
+        }
     }
     if (!envNow.Nt) {
-        return helper_ready() && un9x_remove(id);
+        return helper_ready() && (!unit || scsi_disks_9x(id)) &&
+               un9x_remove(id);
     }
-    if (api.SetCiParams == NULL || api.CallCi == NULL) {
+    if (api.SetCiParams == NULL || api.CallCi == NULL || api.GetDiParams == NULL) {
         return 0;
     }
     set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
@@ -46470,6 +45462,16 @@ static int upg_entry_remove(const char *id)
     logonly("upgrade: removals: device entry %s: %s (error 0x%08lX)\n", id,
             ok ? "removed" : "not removed",
             ok ? 0UL : (unsigned long)GetLastError());
+    if (ok) {
+        memset(&ip, 0, sizeof(ip));
+        ip.cbSize = sizeof(ip);
+        /* The removed element may no longer give us its restart flags. */
+        if (!api.GetDiParams(set, &data, &ip) ||
+            (ip.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART)) != 0) {
+            logonly("upgrade: %s removed, restart pending\n", id);
+            flagRestart = 1;
+        }
+    }
     api.Destroy(set);
     return ok;
 }
@@ -46513,10 +45515,8 @@ static int upg_svc_gone(const char *svc)
  * (ROOT\LEGACY_<service>), after step 4 has removed the services, each
  * once its service's key reads gone or marked for deletion, as this
  * project's uninstall removes its helper's node (hlpr_node_remove; design
- * record 0002, section 8.4): through upg_entry_remove, a started node
- * not under it. Each said in the log; a node not removed, or one whose
- * service is still there, is said and is not counted as left: a registry
- * entry that loads nothing once its service is gone. */
+ * record 0002, section 8.4). The stale node can still report started
+ * once its service is gone. */
 static void upg_legacy_remove(void)
 {
     int i;
@@ -46528,13 +45528,15 @@ static void upg_legacy_remove(void)
             logonly("upgrade: removals: the legacy device node %s kept: its "
                     "service %s is %s\n", upgLegacy[i], upgLegacySvc[i],
                     g == 0 ? "still there" : "not read");
+            upgRm.DevLeft++;
             continue;
         }
-        logonly("upgrade: removals: the legacy device node %s: %s\n",
-                upgLegacy[i], upg_entry_remove(upgLegacy[i])
-                                  ? "removed or gone"
-                                  : "not removed; it loads nothing and is "
-                                    "left");
+        if (!upg_entry_remove(upgLegacy[i], 1)) {
+            upgRm.DevLeft++;
+        }
+        if (flagRestart) {
+            return;
+        }
     }
 }
 
@@ -46551,7 +45553,9 @@ static int upg_settings_one(const char *id, const JRN_ENTRY *e)
     HKEY k;
     LONG r;
 
-    (void)e;
+    if (inst_eq(e->Former, UPG_UAS_THEIRS)) {
+        return 1;
+    }
     if (upg_drv_key(id, key, sizeof(key)) != 1 ||
         RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0,
                       KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS) {
@@ -46597,40 +45601,6 @@ static int upg_settings_one(const char *id, const JRN_ENTRY *e)
     return 1;
 }
 
-/* Step 3 (Q42, roadmap question 263): the other drivers' sets xHCI98
- * placed, by the rule of xHCI98's own uninstall of them, which the engine
- * carries as this project's (other_uninstall): run over xHCI98's record,
- * Software\xhci98\Other, with xHCI98's install folder as the run's. 1
- * nothing of them left. */
-static int upg_other_sets(void)
-{
-    char save[INST_PATH_CHARS];
-    HKEY k;
-    LONG e;
-    int ok;
-
-    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, UPG_X98_OTHER_KEY, 0, KEY_READ, &k);
-    if (e == ERROR_FILE_NOT_FOUND) {
-        return 1;
-    }
-    if (e != ERROR_SUCCESS) {
-        upg_log("upgrade: removals: xHCI98's other drivers' record not read");
-        return 0;
-    }
-    RegCloseKey(k);
-    inst_copy(save, toolDir, sizeof(save));
-    if (!inst_upgw_x98_dir(toolDir, sizeof(toolDir))) {
-        toolDir[0] = '\0';
-    }
-    othRoot = UPG_X98_OTHER_KEY;
-    ok = other_uninstall();
-    othRoot = INST_OTHER_KEY;
-    inst_copy(toolDir, save, sizeof(toolDir));
-    upg_log(ok ? "upgrade: removals: xHCI98's other drivers' sets ended" :
-            "upgrade: removals: xHCI98's other drivers' sets: some left");
-    return ok;
-}
-
 static int upg_remove_steps(void)
 {
     LEFT_RESULT lr;
@@ -46650,7 +45620,10 @@ static int upg_remove_steps(void)
     for (rank = 0; rank <= UPG_RANK_MAX; rank++) {
         for (i = 0; i < upgEntries; i++) {
             if (inst_upg_remove_rank(upgEntry[i]) == rank) {
-                upg_entry_remove(upgEntry[i]);
+                upg_entry_remove(upgEntry[i], 0);
+                if (flagRestart) {
+                    return JRN_REMOVE_RESTART;
+                }
             }
         }
     }
@@ -46663,20 +45636,22 @@ static int upg_remove_steps(void)
                 "the removals after it wait");
         return 0;
     }
+    r = inst_upgw_service_running(envNow.Nt, 1);
+    if (r != 0) {
+        upg_log(r > 0 ? "upgrade: xhciuas is still running; restart Windows"
+                      : "upgrade: the xhciuas service could not be read");
+        return r > 0 ? JRN_REMOVE_RESTART : 0;
+    }
     /* Step 2: the moved controllers' driver keys. */
     if (!upg_each_device(upg_settings_one)) {
         upgRm.SetLeft++;
-    }
-    /* Step 3: xHCI98's other drivers' sets (Q42), before its record and
-     * folders, which go once empty. */
-    if (!upg_other_sets()) {
-        upgRm.OtherLeft++;
     }
     /* Step 4: the rest, by record 0051's list and removal. */
     if (!inst_leftw_io(&upgLeftIo, upg_log)) {
         upg_log("upgrade: removals: not read (the Windows folder)");
         upgRm.PlanUnread++;
     } else {
+        upgLeftIo.X98Wizard = left_x98_wizard;
         inst_left_plan_upgrade(&upgLeftIo, &upgPlan);
         upgRm.PlanUnread = upgPlan.Unread;
         upgRm.PlanFull = upgPlan.Full;
@@ -46691,9 +45666,20 @@ static int upg_remove_steps(void)
                     lr.Failed);
         }
     }
-    /* Step 5 (Q1346): the legacy device nodes of the services step 4
-     * removed; none counted as left. */
-    upg_legacy_remove();
+    /* Step 5 (Q1346): the legacy device nodes of the removed services. */
+    if (upgLegacies > 0) {
+        upg_legacy_remove();
+        if (flagRestart) {
+            return JRN_REMOVE_RESTART;
+        }
+        if (upgRm.DevLeft == 0) {
+            if (!upg_entries_read()) {
+                upgRm.DevLeft++;
+            } else {
+                upgRm.DevLeft += (unsigned long)(upgEntries + upgLegacies);
+            }
+        }
+    }
     r = inst_upg_removed(&upgRm);
     upg_log(r == 0 ? "upgrade: removals: some are left" :
             "upgrade: removals: ended");
@@ -46712,9 +45698,8 @@ static void upg_rm_text(char *buf, size_t cap)
 {
     char t[200];
 
-    sprintf(t, "%lu device entries, %lu settings, %lu other drivers' sets "
-            "and %lu other items of xHCI98's (see the log)",
-            upgRm.DevLeft, upgRm.SetLeft, upgRm.OtherLeft,
+    sprintf(t, "%lu device entries, %lu settings, and %lu other items of xHCI98's (see the log)",
+            upgRm.DevLeft, upgRm.SetLeft,
             upgRm.PlanUnread + (unsigned long)upgRm.PlanFull + upgRm.Failed +
                 upgRm.Unread);
     inst_copy(buf, t, cap);
@@ -46820,6 +45805,9 @@ static int upg_back_one(const char *id, const JRN_ENTRY *e)
      * (record 0056, section 8). */
     int cm = inst_eq(e->New, UPG_CM_OURS);
 
+    if (inst_eq(e->Former, UPG_UAS_THEIRS)) {
+        return upg_uas_check(id, 0, 1);
+    }
     t = upg_started(id);
     if (t == UPG_ABSENT) {
         return 1;           /* not present now */
@@ -47401,6 +46389,7 @@ static int upg_decide(const X98_RESULT *found)
             "missing 0x%lX)\n", row, f.RestartOwed, f.Material, missing);
     if (row == X98_D_UPGRADE) {
         upgOn = 1;
+        upgUas = (f.Replaces & upgFound.Parts & X98_P_UAS) != 0;
         upgTb = (upgFound.Parts & X98_P_TB) != 0;
         return -1;
     }
@@ -47646,10 +46635,129 @@ static int upg_settings_report(void)
 /* Before step 1: the devices beneath each controller; then steps 1, 3 to
  * 9 (2 is the install's). 1 done; 0 failed (begun: rolled back by
  * upg_end). */
+typedef struct _UPG_UAS_STAGE {
+    UPG_STEP Step[UPG_X98_ENTRIES];
+    char Target[UPG_X98_ENTRIES][JRN_TARGET_CHARS];
+    unsigned Count;
+} UPG_UAS_STAGE;
+
+static int upg_uas_keep(const char *id, void *context)
+{
+    UPG_UAS_STAGE *stage = (UPG_UAS_STAGE *)context;
+    char binding[64];
+    char key[INST_PATH_CHARS];
+    char prefix[INST_ID_CHARS + 16];
+    char inf[INST_PATH_CHARS];
+    char driver[INST_DRIVER_BYTES];
+    char folder[INST_PATH_CHARS];
+    char paths[2048];
+    char rest[2048];
+    DWORD type;
+    unsigned i = stage->Count;
+    int status;
+    int clear;
+    LONG r;
+    HKEY driverKey;
+
+    if (!envNow.Nt) {
+        r = upg_drv_key(id, key, sizeof(key));
+        if (r > 0) {
+            r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &driverKey);
+            if (r != ERROR_SUCCESS) {
+                return r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND;
+            }
+            RegCloseKey(driverKey);
+        } else {
+            return r == 0;
+        }
+    }
+    if (upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT) {
+        return 0;
+    }
+    if (!inst_eq(binding, UPG_UAS_THEIRS) ||
+        inst_upg_x98_uas_child(id) || inst_upg_legacy_node(id, binding)) {
+        return 1;
+    }
+    if (strlen(id) >= INST_ID_CHARS) {
+        return 0;
+    }
+    status = upg_started(id);
+    if (status == UPG_UNREAD || i >= UPG_X98_ENTRIES ||
+        upg_drv_key(id, key, sizeof(key)) != 1 ||
+        reg_text3(HKEY_LOCAL_MACHINE, key, "InfPath", inf, sizeof(inf)) != 1 ||
+        inf[0] == '\0' || strchr(inf, '\\') != NULL ||
+        strlen(id) + strlen(inf) + 2 > sizeof(stage->Target[i])) {
+        return 0;
+    }
+    clear = !envNow.Nt && status == UPG_ABSENT;
+    if (clear) {
+        join(folder, sizeof(folder), srcDir, INST_9X_OFFER_DIR);
+        if (!reg_text(HKEY_LOCAL_MACHINE, INST_REG_CV, "DevicePath", paths,
+                      sizeof(paths), &type) ||
+            inst_path_remove(paths, folder, rest, sizeof(rest)) <= 0) {
+            upg_log("upgrade: the staged UAS folder is missing from DevicePath");
+            return 0;
+        }
+    }
+    if (!envNow.Nt) {
+        if (reg9x_driver(id, driver) != 1 || !inst_driver_value_form(0, driver)) {
+            return 0;
+        }
+        sprintf(upgText, "uas9x|%s|%s", id, driver);
+        if (!inst_jrn_keep(&upgJ, upgText)) {
+            return 0;
+        }
+    }
+    sprintf(prefix, "drv|%s|", id);
+    if (inst_upgw_key_copy(prefix, key, upgText, sizeof(upgText)) != JRN_PRESENT ||
+        !inst_jrn_keep(&upgJ, upgText) || !upg_material_files(id, inf, 1)) {
+        return 0;
+    }
+    sprintf(stage->Target[i], "%s|%s", id, inf);
+    stage->Step[i].Rule = UPG_R_UAS;
+    stage->Step[i].Kind = JRN_K_DEVICE;
+    stage->Step[i].Target = stage->Target[i];
+    stage->Step[i].New = clear ? "-" : NULL;
+    stage->Count++;
+    logonly("upgrade: UAS parent %s, %s, INF %s\n", id,
+            status == UPG_ABSENT ? "registry only" : "present", inf);
+    return 1;
+}
+
+static int upg_walk_nt(int (*visit)(const char *, void *), void *context)
+{
+    SP_DEVINFO_DATA data;
+    HDEVINFO set;
+    char id[INST_ID_CHARS];
+    DWORD i;
+    int ok;
+
+    /* Omitting DIGCF_PRESENT includes serial instances left in Enum. */
+    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    for (i = 0;; i++) {
+        data.cbSize = sizeof(data);
+        if (!api.EnumInfo(set, i, &data)) {
+            ok = GetLastError() == ERROR_NO_MORE_ITEMS;
+            break;
+        }
+        if (!api.GetInstanceId(set, &data, id, sizeof(id), NULL) ||
+            !visit(id, context)) {
+            ok = 0;
+            break;
+        }
+    }
+    api.Destroy(set);
+    return ok;
+}
+
 static int upg_stage1(void)
 {
     static char below[UPG_CTL_MAX][JRN_DATA_CHARS / 2];
     static UPG_STEP filt[UPG_FILT_MAX];
+    static UPG_UAS_STAGE uas;
     UPG_STEP steps[UPG_CTL_MAX + UPG_TAIL_MAX];
     const char *keys[UPG_COPY_KEYS_MAX];
     char prefix[INST_ID_CHARS + 16];
@@ -47686,6 +46794,16 @@ static int upg_stage1(void)
     }
     upgBegun = 1;
     inst_upgw_restore_point(envNow.Nt, envNow.Major, envNow.Minor, upg_log);
+    uas.Count = 0;
+    if (upgUas &&
+        (infText[INST_INF_UAS] == NULL || infTrap[INST_INF_UAS] ||
+         fnRecoveryBlocked[INST_FN_UAS] ||
+         groupVerdict[group_of_inf(INST_INF_UAS)] != INST_GROUP_OK ||
+         !(envNow.Nt ? uasStagedInf[0] != '\0' && upg_walk_nt(upg_uas_keep, &uas)
+                      : walk_enum_9x(upg_uas_keep, &uas)))) {
+        upg_log("upgrade: the UAS package or the old bindings could not be kept");
+        return 0;
+    }
     /* The devices beneath, the controllers' settings, xHCI98's keys. */
     for (i = 0; i < upgCtlCount; i++) {
         sprintf(prefix, "below|%s|", upgCtlId[i]);
@@ -47700,11 +46818,13 @@ static int upg_stage1(void)
             inst_upgw_key_copy(prefix, key, upgText, sizeof(upgText)) !=
                 JRN_PRESENT ||
             !inst_jrn_keep(&upgJ, upgText) ||
-            (!envNow.Nt &&
-             !upg_material_files(upgCtlId[i], upgCtlInf[i], 1))) {
+            !upg_material_files(upgCtlId[i], upgCtlInf[i], 1)) {
             out("A controller's settings could not be kept.\n");
             return 0;
         }
+    }
+    if (envNow.Nt && !inst_jrn_keep(&upgJ, UPG_NT_MATERIAL)) {
+        return 0;
     }
     n = inst_upg_copy_keys(keys, UPG_COPY_KEYS_MAX);
     for (k = 0; k < n; k++) {
@@ -47764,6 +46884,13 @@ static int upg_stage1(void)
         out("The upgrade stopped: %s\n", why);
         return 0;
     }
+    /* Rebinding the old serial instances before moving their controller
+     * prevents its rescan from starting xhciuas again. */
+    if (!inst_upg_stage1(&upgJ, uas.Step, uas.Count, NULL, &changed, why,
+                         sizeof(why))) {
+        out("The upgrade stopped: %s\n", why);
+        return 0;
+    }
     /* Step 5's host interfaces with step 7's controllers, then step 8 and
      * 9 (xHCI98's Tree asked to quit first). */
     n = 0;
@@ -47815,11 +46942,17 @@ static int upg_end(int code)
         return code;
     }
     upgBegun = 0;
-    if (!flagFailed && code != INST_EXIT_FAILED &&
+    if (!runCancelled && !flagFailed && code != INST_EXIT_FAILED &&
         code != INST_EXIT_REFUSED && upgJ.State == JRN_S_OPEN &&
         inst_jrn_commit(&upgJ)) {
         out("\nRESTART Windows to finish the upgrade from xHCI98.\n");
         return INST_EXIT_RESTART;
+    }
+    if (!finish_uas_inf_9x(0)) {
+        flagFailed = 1;
+    }
+    if (!finish_controller_inf_9x(0)) {
+        flagFailed = 1;
     }
     out("\nThe upgrade from xHCI98 did not complete: xHCI98 is put back.\n");
     t = inst_jrn_rollback(&upgJ, "stage 1 did not complete");
@@ -47881,6 +47014,157 @@ int inst_upg_lock(void)
 void inst_upg_unlock(void)
 {
     run_guard_give();
+}
+
+/* IOS can assign the letter to the disk devnode for the DCB. That
+ * devnode belongs under the rdcuasio adapter, even if IOS inserts a node. */
+static int uas_ios_descendant(const char *id, const char *adapter)
+{
+    char next[INST_ID_CHARS];
+    char current[INST_ID_CHARS];
+    int i;
+
+    inst_copy(current, id, sizeof(current));
+    for (i = 0; i < devCount; i++) {
+        parent_id(current, next, sizeof(next));
+        if (!next[0] || inst_eq(current, next)) {
+            break;
+        }
+        if (inst_eq(next, adapter)) {
+            return 1;
+        }
+        inst_copy(current, next, sizeof(current));
+    }
+    return 0;
+}
+
+static int uas_ios_letters(const DEVREC *adapter, INST_U32 drives)
+{
+    int i, found = 0;
+
+    if (!inst_eq(adapter->Service, "rdcuasio") ||
+        !(adapter->Status & INST_DN_STARTED) || adapter->Problem) {
+        return 0;
+    }
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *d = &devs[i];
+        char letters[64];
+        int letter;
+
+        if (!d->Present || d->RegOnly ||
+            !(d->Status & INST_DN_STARTED) || d->Problem ||
+            (!inst_eq(d->Id, adapter->Id) &&
+             !uas_ios_descendant(d->Id, adapter->Id))) {
+            continue;
+        }
+        inst_bdk_letters(d->Id, letters, sizeof(letters));
+        letter = inst_uas_disk_letter(adapter->Service, 1, letters, drives);
+        if (letter) {
+            logonly("UAS disk: %s on rdcuasio, %s holds %c:\n",
+                    adapter->Id, d->Id, letter);
+            found = 1;
+        }
+    }
+    return found;
+}
+
+static void uas_boot_report(void)
+{
+    INST_U32 drives = 0;
+    char rootPath[] = "A:\\";
+    char tool[INST_PATH_CHARS], folder[INST_PATH_CHARS];
+    int i, j, parents = 0, missing = 0;
+
+    for (i = 0; i < 26; i++) {
+        UINT type;
+        rootPath[0] = (char)('A' + i);
+        type = GetDriveTypeA(rootPath);
+        if (type == DRIVE_FIXED || type == DRIVE_REMOVABLE) {
+            drives |= 1UL << i;
+        }
+    }
+    uas_considered_9x(3);
+    for (i = 0; i < devCount; i++) {
+        const DEVREC *parent = &devs[i];
+        int children = 0;
+
+        if (!parent->Present || parent->RegOnly || !inst_starts(parent->Id, "USB\\") ||
+            !inst_eq(parent->Service, "rdcuas")) {
+            continue;
+        }
+        parents++;
+        for (j = 0; j < devCount; j++) {
+            const DEVREC *child = &devs[j];
+            char owner[INST_ID_CHARS];
+
+            if (!child->Present || child->RegOnly || !inst_uas_ios_disk(child->Id)) {
+                continue;
+            }
+            parent_id(child->Id, owner, sizeof(owner));
+            if (!inst_eq(owner, parent->Id)) {
+                continue;
+            }
+            children++;
+            if (uas_ios_letters(child, drives)) {
+                logonly("UAS disk check: %s -> %s\n", parent->Id, child->Id);
+            } else {
+                logonly("UAS disk without a drive letter: %s -> %s (driver %s, problem %lu); letter not found on the disk child or its disk devices.\n",
+                        parent->Id, child->Id, *child->Service ? child->Service : "none",
+                        (unsigned long)child->Problem);
+                missing = 1;
+            }
+        }
+        if (!children) {
+            logonly("UAS disk without a drive letter: %s has no RDCUUAS\\IosDisk child.\n",
+                    parent->Id);
+            missing = 1;
+        }
+    }
+    if (!parents) {
+        logonly("UAS disk check: no present USB device uses rdcuas.\n");
+    }
+    if (!missing) {
+        return;
+    }
+    if (reg_text3(HKEY_LOCAL_MACHINE, INST_DIR_KEY, INST_DIR_VALUE, tool, sizeof(tool)) == 1) {
+        join(folder, sizeof(folder), tool, "USBDRV\\98-ME");
+    } else {
+        inst_copy(folder, "USBDRV\\98-ME under the install folder", sizeof(folder));
+    }
+    logonly("Issue 0064. Keep the dock and drive connected. Check CompatibleIDs and the driver in Device Manager.\n"
+            "For Prot_62, use Update Driver with rdcuas.inf from %s and restart.\n"
+            "For the RDCUUAS\\IosDisk child, use Update Driver with rdcuasio.inf from that folder or Windows INF and restart.\n"
+            "If the child has no letter, check for an MBR disk with a FAT16 or FAT32 partition.\n"
+            "For Prot_50, use a Bulk-Only driver. Keep the device that holds the Windows drive.\n",
+            folder);
+}
+
+int inst_uas_finish_9x(unsigned long nonce, void (*log)(const char *line))
+{
+    if ((GetVersion() & 0x80000000UL) == 0) {
+        return 1;
+    }
+    if (!inst_upg_lock()) {
+        return 0;
+    }
+    if (inst_uas_boot_due(nonce, boot_same(nonce))) {
+        upgFinLog = log;
+        front.Line = upg_fin_line;
+        front.Log = upg_fin_line;
+        if (scan()) {
+            settle(45000UL, 0UL, 10000UL, 0);
+        }
+        if (scan()) {
+            uas_boot_report();
+            if (!uas_boot_trigger(NULL)) {
+                logonly("The UAS disk check trigger could not be cleared.\n");
+            }
+        } else {
+            logonly("The UAS disk check needs a complete device reading; it will retry at logon.\n");
+        }
+    }
+    inst_upg_unlock();
+    return 0;
 }
 
 int inst_upg_ops(JRN_OPS *ops, JRNW_DEV *dev, char *installDir, size_t cap,
@@ -47968,6 +47252,7 @@ static void left_read(void)
         logonly("leftovers: not read (the Windows folder)\n");
         return;
     }
+    leftIo.X98Wizard = left_x98_wizard;
     inst_left_plan(&leftIo, x98Verdict, &leftPlan);
     inst_left_summary(&leftPlan, text, sizeof(text));
     if (text[0] != '\0') {
@@ -48078,13 +47363,38 @@ static void left_list(void)
  * and in the log; an item not removed, or a plan too long to be whole,
  * leaves a step for the user (exit 4), a file deleted at the next start
  * owes a restart (exit 3). The install goes on either way. */
+static int left_removal_selected(void)
+{
+    return leftChosen && (leftHow == LEFT_O_ASK || leftHow == LEFT_O_BOX ||
+                          leftHow == LEFT_O_REMOVE);
+}
+
+static int left_devicepath_project(char *list, size_t cap)
+{
+    char next[2048];
+    unsigned long i;
+
+    if (!left_removal_selected() || leftPlan.Full) {
+        return 1;
+    }
+    for (i = 0; i < leftPlan.Count; i++) {
+        const LEFT_ITEM *item = &leftPlan.Item[i];
+
+        if (item->Kind == LEFT_DEVPATH) {
+            if (inst_path_remove(list, item->Path, next, sizeof(next)) < 0) {
+                return 0;
+            }
+            inst_copy(list, next, cap);
+        }
+    }
+    return 1;
+}
+
 static void left_remove(void)
 {
     LEFT_RESULT res;
 
-    if (!leftChosen ||
-        (leftHow != LEFT_O_ASK && leftHow != LEFT_O_BOX &&
-         leftHow != LEFT_O_REMOVE)) {
+    if (!left_removal_selected()) {
         if (leftHow != LEFT_O_NONE && leftHow != LEFT_O_LIST) {
             logonly("leftovers: left as they are\n");
         }
@@ -48204,8 +47514,7 @@ static int eng_read_body(void)
     usbWindowTick = 0;
     cls_read();
     vid_read();
-    other_read();
-    if (!other_switch_ok() || !fn_read()) {
+    if (!fn_read()) {
         return INST_EXIT_REFUSED;
     }
     return -1;
@@ -48262,8 +47571,8 @@ static int usb_decide(void)
             "will be installed;\nthe USB drivers are not.\n\n");
     }
     /* 8, 8.1 and 10: the UAS driver is out of the run (owner). */
-    uasInclude = inst_uas_default(r != 0) && !opts.NoUas &&
-                 inst_eng_uas_offered();
+    uasInclude = upgUas || (r != 0 && !opts.NoUas &&
+                            inst_eng_uas_offered());
     usb_apply(r);
     /* Record 23 section 5.4.2: /takeover's refusals by the system; the
      * window takes it as the box's first state where the box is shown. */
@@ -48306,39 +47615,18 @@ int inst_eng_stor_installs(void)
 
 int inst_eng_uas_state(void)
 {
-    return inst_eng_uas_offered() &&
-           (fnReady ? fnChoice.Tick[INST_FN_UAS] : uasInclude);
+    return upgUas || (inst_eng_uas_offered() &&
+                     (fnReady ? fnChoice.Tick[INST_FN_UAS] : uasInclude));
 }
 
-/* The UAS driver's box can be ticked: not on 8, 8.1 and 10. */
+/* Windows 8 to 10 normally leave UAS to Windows. An xHCI98 UAS
+ * binding must still move when this upgrade replaces it. */
 int inst_eng_uas_offered(void)
 {
-    return inst_uas_here(osKind) && inst_fn_for(INST_FN_UAS, &envNow) &&
+    return (upgUas ||
+            (inst_uas_here(osKind) && inst_fn_for(INST_FN_UAS, &envNow))) &&
            (inst_part_carried(INST_PART_UAS) || choiceTest) &&
            !fnRecoveryBlocked[INST_FN_UAS];
-}
-
-int inst_eng_uas_follows_xhci(void)
-{
-    return fnReady && !fnUasOwn && !fnChoice.BeforeAll[INST_FN_UAS] &&
-           inst_eng_uas_offered();
-}
-
-void inst_eng_uas_choose(int include)
-{
-    if (fnReady && fnChoice.BeforeAll[INST_FN_UAS]) {
-        return;
-    }
-    uasInclude = include && inst_uas_here(osKind) &&
-                 inst_part_carried(INST_PART_UAS) ? 1 : 0;
-    if (fnReady) {
-        fnUasOwn = 1;
-        inst_fn_tick(&fnChoice, &envNow, INST_FN_UAS, include);
-        fn_replan();
-    }
-    usb_apply(usbInclude);
-    plan();
-    logonly("uas driver: chosen %d\n", uasInclude);
 }
 
 void inst_eng_usb_choose(int include)
@@ -48347,9 +47635,6 @@ void inst_eng_usb_choose(int include)
         return;
     }
     usb_apply(include);
-    if (inst_eng_uas_follows_xhci()) {
-        inst_fn_tick(&fnChoice, &envNow, INST_FN_UAS, inst_uas_default(usbInclude));
-    }
     fn_replan();
     usb_apply(usbInclude);
     /* The wizard reapplies its choice when rebuilding the plan. */
@@ -48379,7 +47664,6 @@ void inst_eng_tb_question(void)
     pfw_question();
     net_question();
     stor_question();
-    other_question();
 }
 
 int inst_eng_tb_state(int *haveCmOut, int *present, int *defaultYes,
@@ -49223,9 +48507,6 @@ int inst_eng_ask(void)
     if (!choose_dir()) {
         return INST_EXIT_REFUSED;
     }
-    if (!other_9x_after_dir()) {
-        return INST_EXIT_REFUSED;
-    }
     cls_print_plan();
     cm_off_warning();
     comp_warnings_out();
@@ -49344,6 +48625,18 @@ int inst_eng_run(void)
      * exit code is the run's. */
     if (upgBegun) {
         upgCode = upg_end(code);
+    }
+    /* Keep the undo copy until the install and any upgrade commit. */
+    if (!finish_uas_inf_9x(uasLateReady && !flagFailed && !runCancelled &&
+            code != INST_EXIT_FAILED && code != INST_EXIT_REFUSED &&
+            (upgCode < 0 || upgCode == INST_EXIT_RESTART))) {
+        uasLateReady = 0;
+        flagSteps = 1;
+    }
+    if (!finish_controller_inf_9x(!flagFailed && !runCancelled &&
+            code != INST_EXIT_FAILED && code != INST_EXIT_REFUSED &&
+            (upgCode < 0 || upgCode == INST_EXIT_RESTART))) {
+        flagSteps = 1;
     }
     mk_hold_end();
     /* The marks' flags join the run's verdict, which a failure returned
@@ -49668,15 +48961,10 @@ int inst_eng_end(int code, int *line)
     } else if (relaunched) {
         out("\nThe uninstall continues in the window that opened.\n");
     } else if (!opts.SelfTest) {
-        if (!instWindow && othRead && !opts.Uninstall) {
-            char para[4096];
-            other_finish(para, sizeof(para), "\n");
-            out("\n%s\n", para);
-        }
         /* A run of the tools alone asks for no restart unless one of its
          * steps flagged one (task 46.22). */
         code = !w95Route && (ntwRan || (!opts.Uninstall && tools_only_run() &&
-                                        !other_in_run() && !opts.NoTbNet)) ?
+                                        !opts.NoTbNet)) ?
                inst_final_tools(flagChanged, opts.List, code, &last) :
                inst_final(flagChanged, opts.List, code, &last);
         out("\n%s\n", inst_final_text(last));

@@ -241,7 +241,7 @@ def write_png(path, scr):
 
 def grab(port, path_ppm):
     """The guest's screen now, as a Screen; the PPM is left at path_ppm."""
-    qmp(port, 'screendump', {'filename': path_ppm})
+    qmp(port, 'screendump', {'filename': str(path_ppm)})
     for _ in range(20):
         try:
             return read_ppm(path_ppm)

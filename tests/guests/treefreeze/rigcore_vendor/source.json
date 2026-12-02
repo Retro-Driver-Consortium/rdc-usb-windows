@@ -1,0 +1,27 @@
+{
+  "commit": "10aea1c15e291cff43e7b0dcdbc5dcf41f03d5f6",
+  "source": {
+    "rigcore/__init__.py": "21fb006a8531ffe442498be92dda3aaab6efaf86f192c951aca23a8c31cce7b1",
+    "rigcore/dialogs.py": "e6acb52ce217d146b47ca8856ce4ce86ea1becd3621c813a73a156486c0e4dd3",
+    "rigcore/pins.py": "8d4bfee7a8c1dfd52e170f4d1e1612b49a76e329d6428a64231d40d992aaa85d",
+    "rigcore/shake_ocr.ps1": "4677199efb6553bcc6f7ecc0e45e105c513be72edc40ab1158327524e1e697ad",
+    "rigcore/templates/__init__.py": "c4a5e6da357dee1245ba402539ae328053b68851a6cc2380cbc2c43d7fd912d8",
+    "rigcore/wizard9x.py": "ca0be60a8b55661f56d80b91cac9d0091158d661bfc6233c6dc4e3a732506aa2",
+    "screens.py": "6821cd27217e9da57c05b511649f3e6d271b8cb3ae6f77a136abbddac1d851f3",
+    "stress/keyguard.py": "42612185f56ab907b0114e23bb2693194f6f580d4e58446adf5bc25c32c10ccf"
+  },
+  "vendored": {
+    "rigcore/__init__.py": "21fb006a8531ffe442498be92dda3aaab6efaf86f192c951aca23a8c31cce7b1",
+    "rigcore/dialogs.py": "e6acb52ce217d146b47ca8856ce4ce86ea1becd3621c813a73a156486c0e4dd3",
+    "rigcore/pins.py": "8d4bfee7a8c1dfd52e170f4d1e1612b49a76e329d6428a64231d40d992aaa85d",
+    "rigcore/shake_ocr.ps1": "8e11de7e82e657f5781e786803f119f72f8867458b3b3d68e73c480247f883dd",
+    "rigcore/templates/__init__.py": "c4a5e6da357dee1245ba402539ae328053b68851a6cc2380cbc2c43d7fd912d8",
+    "rigcore/wizard9x.py": "c2325a2d09736f686be87a3f9ac492457dc08d42798fb5c4e7d0cafa2d762450",
+    "screens.py": "6821cd27217e9da57c05b511649f3e6d271b8cb3ae6f77a136abbddac1d851f3",
+    "stress/keyguard.py": "42612185f56ab907b0114e23bb2693194f6f580d4e58446adf5bc25c32c10ccf"
+  },
+  "local_changes": {
+    "rigcore/wizard9x.py": "Optional recognizer callback. Default preserves the upstream recognizer.",
+    "rigcore/shake_ocr.ps1": "Select en-US or en-GB Windows OCR."
+  }
+}

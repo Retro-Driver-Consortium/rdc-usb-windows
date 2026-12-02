@@ -5,6 +5,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\test-checks.ps1
 #       [-WorkDir <scratch directory>] [-Keep] [-DownloadsOnly]
+# -Shard i/N selects independent fixture groups. -CaseInventory prints case IDs.
 # -DownloadsOnly runs the package/download fixtures without other checks.
 #
 # Each case builds a scratch tree: a copy of the build's scripts and
@@ -24,12 +25,65 @@ param(
     [string]$WorkDir = "",
     # Keep the scratch trees for reading after the run.
     [switch]$Keep,
-    [switch]$DownloadsOnly
+    [switch]$DownloadsOnly,
+    [string]$Shard = "",
+    [switch]$CaseInventory
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
+function Write-CheckCaseInventory {
+    if ($Shard -ne "" -or $DownloadsOnly) { throw "-CaseInventory enumerates the complete suite." }
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count) { throw "Cannot enumerate cases in a script with parse errors." }
+    $counts = @{}
+    foreach ($token in $tokens) {
+        if ($token.Kind -eq 'Comment' -and $token.Text -match '^# Case count: ([0-9]+)$') {
+            $counts[$token.Extent.EndLineNumber + 1] = [int]$Matches[1]
+        }
+    }
+    $commands = $ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -in @('Select-CheckGroup', 'Test-Case', 'Test-Fact')
+    }, $true)
+    $group = -1
+    foreach ($call in $commands) {
+        $line = $call.Extent.StartLineNumber
+        if ($call.GetCommandName() -eq 'Select-CheckGroup') {
+            $group = [int]$call.CommandElements[1].Value
+        } elseif ($group -ge 0) {
+            # Cases in loops or alternate paths declare their multiplicity
+            # for a successful whole run next to the call site.
+            $count = if ($counts.ContainsKey($line)) { $counts[$line] } else { 1 }
+            for ($i = 1; $i -le $count; $i++) { Write-Host "CASE $group.${line}.$i" }
+        }
+    }
+}
+if ($CaseInventory) {
+    Write-CheckCaseInventory
+    exit 0
+}
 Import-Module (Join-Path $PSScriptRoot "pe-fixture.psm1") -Force
+
+$shardIndex = 0
+$shardCount = 1
+if ($Shard -ne "") {
+    if ($DownloadsOnly -or $Shard -notmatch '^([1-9][0-9]*)/([1-9][0-9]*)$' -or
+        [int]$Matches[1] -gt [int]$Matches[2]) {
+        throw "-Shard expects i/N with 1 <= i <= N and runs the complete suite."
+    }
+    $shardIndex = [int]$Matches[1] - 1
+    $shardCount = [int]$Matches[2]
+}
+$script:currentGroup = -1
+$script:groupCases = @{}
+function Select-CheckGroup([int]$Group) {
+    $script:currentGroup = $Group
+    return ($Group % $shardCount) -eq $shardIndex
+}
 
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 if ($WorkDir -eq "") { $WorkDir = [System.IO.Path]::GetTempPath() }
@@ -58,7 +112,7 @@ if (-not (Test-Path -LiteralPath $probeDir)) {
 $buildFiles = @("build-all.cmd", "build.ps1", "common.psm1", "check-text.ps1", "check-lists.ps1", "check-suites.py", "check-f6-oem.py", "check-imports.ps1",
                 "check-settings.ps1", "check-names.ps1", "names\kept.allow", "check-platform.ps1", "check-paths.ps1", "pe-paths.py", "paths\kept.allow", "check-keys.ps1",
                 "check-arrival-sha.ps1", "refresh-arrival-sha.ps1", "arrival-sha.psm1", "check-wwinf.ps1", "check-driverver.ps1", "driverver.ps1", "check-version.ps1",
-                "check-ehci-inf.ps1", "check-video-inf.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
+                "check-ehci-inf.ps1", "check-video-inf.ps1", "release-command.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
 
 $script:failed = 0
 $script:ran = 0
@@ -179,8 +233,14 @@ function Invoke-Settings {
 function Test-Case {
     # $Expect: "pass" (exit 0), or "fail" (exit not 0); every string in $Has
     # must appear in the output and none in $HasNot.
-    param([string]$Name, $Result, [string]$Expect, [string[]]$Has = @(), [string[]]$HasNot = @())
+    param([string]$Name, $Result, [string]$Expect, [string[]]$Has = @(), [string[]]$HasNot = @(), [int]$CallLine = $MyInvocation.ScriptLineNumber)
     $script:ran++
+    if ($Shard -ne "") {
+        $key = "$script:currentGroup.$CallLine"
+        if (-not $script:groupCases.ContainsKey($key)) { $script:groupCases[$key] = 0 }
+        $script:groupCases[$key]++
+        Write-Host ("CASE {0}.{1}: {2}" -f $key, $script:groupCases[$key], $Name)
+    }
     $why = @()
     if ($Expect -eq "pass" -and $Result.Code -ne 0) { $why += "expected exit 0, got $($Result.Code)" }
     if ($Expect -eq "fail" -and $Result.Code -eq 0) { $why += "expected a non-zero exit, got 0" }
@@ -198,13 +258,52 @@ function Test-Case {
 function Test-Fact {
     # A precondition a case rests on, counted as a case of its own.
     param([string]$Name, [bool]$Condition)
-    Test-Case $Name @{ Code = $(if ($Condition) { 0 } else { 1 }); Output = "" } "pass"
+    Test-Case $Name @{ Code = $(if ($Condition) { 0 } else { 1 }); Output = "" } "pass" -CallLine $MyInvocation.ScriptLineNumber
 }
 
+if (Select-CheckGroup 0) {
 $classReleaseFixture = Join-Path $PSScriptRoot "test-class-release-infs.ps1"
 $classReleaseOutput = & $powershell -NoProfile -ExecutionPolicy Bypass -File $classReleaseFixture -WorkDir $runDir
 Test-Case "pinned function-driver INF and binary checks" `
     @{ Code = $LASTEXITCODE; Output = ($classReleaseOutput -join "`n") } "pass" @("PASS The winwdm alias fulfils the pinned 98-me INF reference")
+}
+
+. (Join-Path $repo "scripts/driverver.ps1")
+$ntosList = @("ntoskrnl.exe!IoCreateDevice all", "ntoskrnl.exe!KeBugCheckEx all")
+$asc = [System.Text.Encoding]::ASCII
+$wide = [System.Text.Encoding]::Unicode
+function Set-FixtureReleasePin([string]$Fixture, [switch]$AlreadyAssembled) {
+    $class = "$Fixture-class"
+    $certName = "rdc-usb-function-drivers.cer"
+    $certSource = Join-Path $class "releases/$certName"
+    Write-Binary $certSource ([byte[]]@(0, 1, 2, 13, 10))
+    foreach ($rel in @("LICENSE", "LICENSE-docs.md", "MANIFEST.md", "README.md", "README.TXT", "release-notes.md")) {
+        Write-Text (Join-Path $class "releases/$rel") @("fixture omission")
+    }
+    $null = Invoke-FixtureGit $class @("add", "-A")
+    $null = Invoke-FixtureGit $class @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid",
+        "commit", "-q", "-m", "Pin the release fixture")
+    $pin = (Invoke-FixtureGit $class @("rev-parse", "HEAD")).Trim()
+    Write-Text (Join-Path $Fixture "src/wdm/class.commit") @($pin)
+    $hash = (Get-FileHash -LiteralPath $certSource -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Text (Join-Path $Fixture "scripts/class-release-files.sha256") @(
+        "# Fixture release", "# Pin $pin, releases/MANIFEST.md.", "$hash  USBDRV/$certName  $certName")
+    if ($AlreadyAssembled) {
+        Copy-Item -LiteralPath $certSource -Destination (Join-Path $Fixture "out/pkg/release/USBDRV/$certName")
+    }
+}
+
+function Get-FixtureHash { param([string]$Path) if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path).Hash } return "missing: $Path" }
+
+function New-NamesImage {
+    param([byte[]]$Tail)
+    return [byte[]]((New-PeFixture "x86" @($ntos)) + [byte[]](0) + $Tail + [byte[]](0))
+}
+function Invoke-Names {
+    param([string]$Fixture)
+    return Invoke-Script $Fixture "check-names.ps1"
+}
+
 
 # The step headers build.ps1 prints; a case that must stop at a check asserts
 # that the steps after it never started.
@@ -228,6 +327,7 @@ $ehciInf = @(
 
 if (-not $DownloadsOnly) {
 
+if (Select-CheckGroup 1) {
 # These source checks can run on the host without launching the installers.
 $wizard = [IO.File]::ReadAllText((Join-Path $repo "src/installer/rdcuwiz.c"))
 $installOrder = [regex]::Match($wizard, '(?s)static const int installOrder\[\] = \{(.*?)\};').Groups[1].Value
@@ -238,6 +338,7 @@ Test-Fact "98-up wizard omits its boot page" (
 $scopedWizard = [regex]::Replace($wizard, $fullOnly, '')
 foreach ($offer in @('inst_eng_boot_nt4_offers', 'inst_eng_boot_offers')) {
     $call = "\b$offer\s*\("
+    # Case count: 2
     Test-Fact "98-up wizard omits $offer" ($wizard -match $call -and $scopedWizard -notmatch $call)
 }
 
@@ -257,6 +358,8 @@ Test-Fact "98-up Setup applies the system gate before /selftest and setup_paths"
     $scopedSetup.IndexOf('return selftest();') -gt $setupRefusal -and
     $scopedSetup.IndexOf('setup_paths(') -gt $setupRefusal)
 
+}
+if (Select-CheckGroup 2) {
 # ---- WDM build warnings ------------------------------------------------------
 
 $warningScripts = Join-Path $repo "scripts"
@@ -276,6 +379,7 @@ foreach ($target in @(
     $gateBeforeCopy = '(?ms)^\s*& \(Join-Path \$PSScriptRoot "check-build-warnings\.ps1"\) -Log ' +
         $p + 'log -IncludeLinker\s+if \(\$LASTEXITCODE -ne 0\) \{\s+Fail [^\r\n]+\s+return\s*\}' +
         '\s*if .*?Copy-Item -LiteralPath ' + $p + 'image -Destination ' + $p + 'dest'
+    # Case count: 2
     Test-Fact "$($target.Name) checks its own build log before publication" ($wdmBuild -match $gateBeforeCopy)
 }
 $clearBeforeBuild = '(?ms)if \(-not \(Start-XhciOutput \$dest \$name\)\) \{ continue \}\s*\$stage ='
@@ -424,15 +528,18 @@ if ($clearPublished.Success -and $helpers.Count -eq 3) {
         $handle = [IO.File]::Open($lockedPath, "Open", "Read", "Read")
         try {
             $result = & $cleanupScript
+            # Case count: 2
             Test-Fact "WDM reports the locked $lockedFile after retrying" `
                 (-not $result.Clean -and $result.Messages.Count -eq 1 -and
                  $result.Messages[0].StartsWith("${name}: cannot remove stale $lockedPath after 3 attempts"))
+            # Case count: 2
             Test-Fact "WDM removes the unlocked output even with $lockedFile locked" `
                 ((Test-Path -LiteralPath $lockedPath) -and -not (Test-Path -LiteralPath $unlockedPath))
         } finally {
             $handle.Dispose()
         }
         $result = & $cleanupScript
+        # Case count: 2
         Test-Fact "WDM cleanup succeeds after the $lockedFile handle closes" `
             ($result.Clean -and -not (Test-Path -LiteralPath $lockedPath))
     }
@@ -523,9 +630,11 @@ if ($clearPublished.Success -and $cmNetHelper.Success) {
             $handle = [IO.File]::Open($lockedPath, "Open", "Read", "Read")
             try {
                 $result = & $cmNetCleanup $dest $target.Image $name $retry
+                # Case count: 6
                 Test-Fact "WDM reports locked $lockedFile after three attempts" `
                     (-not $result.Clean -and $retry.Count -eq 2 -and $result.Messages.Count -eq 1 -and
                      $result.Messages[0].StartsWith("${name}: cannot remove stale $lockedPath after 3 attempts"))
+                # Case count: 6
                 Test-Fact "WDM clears the other output and invalidates the INFs with $lockedFile locked" `
                     ((Test-Path -LiteralPath $lockedPath) -and -not (Test-Path -LiteralPath $unlockedPath) -and
                      @($infs | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0)
@@ -539,6 +648,7 @@ if ($clearPublished.Success -and $cmNetHelper.Success) {
         $retry = @{ Count = 0; Handle = [IO.File]::Open($symbols, "Open", "Read", "Read") }
         try {
             $result = & $cmNetCleanup $dest $target.Image $name $retry
+            # Case count: 3
             Test-Fact "WDM clears $($target.Image) outputs after the PDB lock clears, preserving other files" `
                 ($result.Clean -and $retry.Count -eq 2 -and $result.Messages.Count -eq 0 -and
                  -not (Test-Path -LiteralPath $image) -and -not (Test-Path -LiteralPath $symbols) -and
@@ -583,6 +693,7 @@ if ($xhciGate.Success) {
             [IO.File]::WriteAllLines($warningLog, [string[]]$case.Lines, [Text.Encoding]::ASCII)
         }
         $out = & $invokeXhciGate $warningScripts $runDir "chk_qemu" 6>&1
+        # Case count: 7
         Test-Case "xHCI $($case.Name)" @{ Code = $LASTEXITCODE; Output = ($out -join "`n") } $case.Expect $case.Has
     }
 }
@@ -599,6 +710,7 @@ foreach ($case in @(
 )) {
     Write-Text $warningLog @($case.Line)
     $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $warningCheck -Log $warningLog -IncludeLinker
+    # Case count: 4
     Test-Case "CM and USB4 networking $($case.Name)" @{ Code = $LASTEXITCODE; Output = ($out -join "`n") } $case.Expect $case.Has
 }
 
@@ -607,6 +719,7 @@ foreach ($case in @(
 $gateDir = Join-Path $runDir "image-warning-gates"
 [void](New-Item -ItemType Directory -Path $gateDir)
 Copy-Item -LiteralPath $warningCheck -Destination $gateDir
+Copy-Item -LiteralPath (Join-Path $repo "scripts\release-command.ps1") -Destination $gateDir
 Write-Text (Join-Path $gateDir "accept.ps1") @("exit 0")
 foreach ($target in @(
     @{ Script = "build-wdm"; Start = '    $himage ='; Publish = '    Copy-Item -LiteralPath $himage';
@@ -615,7 +728,7 @@ foreach ($target in @(
     @{ Script = "build-pfwsys"; Start = '    $image = Join-Path $nt'; Publish = '    Move-Item -LiteralPath $image';
        Image = 'objfre\i386\rdcupfw.sys'; Log = 'buildfre.log'; Published = 'pfw\rdcupfw.sys' },
     @{ Script = "build-pfw"; Start = '    if (-not (Test-Path -LiteralPath $new'; Publish = '    Move-Item -LiteralPath $new';
-       Image = 'PFWNEW.VXD'; Log = 'pfw.log'; Published = 'RDCUPFW.VXD' }
+       Image = 'RDCUPFW.VXD'; Log = 'pfw.log'; Published = 'RDCUPFW.VXD' }
 )) {
     $body = [IO.File]::ReadAllText((Join-Path $warningScripts "$($target.Script).ps1"))
     $first = $body.IndexOf($target.Start, [StringComparison]::Ordinal)
@@ -672,10 +785,14 @@ foreach ($target in @(
         $output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path $stage $dest $source $log $published $line
         $result = @{ Code = $LASTEXITCODE; Output = ($output -join [char]10) }
         if ($warn) {
+            # Case count: 3
             Test-Case "$($target.Script) rejects a warning from a successful tool run" $result "fail" @("warning LNK4089", "warning-free")
+            # Case count: 3
             Test-Fact "$($target.Script) publishes nothing on a warning" (-not (Test-Path -LiteralPath $published))
         } else {
+            # Case count: 3
             Test-Case "$($target.Script) accepts a clean tool log" $result "pass" @()
+            # Case count: 3
             Test-Fact "$($target.Script) publishes on a clean tool log" (Test-Path -LiteralPath $published -PathType Leaf)
         }
     }
@@ -729,7 +846,11 @@ $markerSetup = {
         if ($leg -eq "image") {
             Assert-Pending
             Write-Host "fixture image step reached"
-            [IO.File]::WriteAllText((Join-Path $stage "rdcuusbd.sys"), "fresh image")
+            [IO.File]::WriteAllText((Join-Path $stage "usbd.sys"), "fresh image")
+            if ($warnLeg -eq "image-failed") {
+                [IO.File]::WriteAllText((Join-Path $stage "rdcuusbd.sys"), "stray image")
+                return $false
+            }
             $line = if ($warnLeg -eq "image") { "LINK : warning LNK4089: fixture diagnostic" } else { "image compiled" }
             [IO.File]::WriteAllText((Join-Path $stage "image.log"), $line)
         } else { Write-ProbeLog $leg }
@@ -765,7 +886,7 @@ foreach ($target in @(
        Published = "out\wdm\mark\amd64\RDCUMK64.EXE"; Failures = @("image") },
     @{ Script = "build-usbd"; Start = '$dest = Join-Path $Out'; Name = "rdcuusbd";
        Published = "out\usbd\x86\rdcuusbd.sys";
-       Failures = @("image", "kit98", "kit2000", "kit2000osr21", "kit71x86", "kit71amd64") }
+       Failures = @("image", "image-failed", "kit98", "kit2000", "kit2000osr21", "kit71x86", "kit71amd64") }
 )) {
     $body = [IO.File]::ReadAllText((Join-Path $warningScripts "$($target.Script).ps1"))
     $leg = $body.Substring($body.IndexOf($target.Start, [StringComparison]::Ordinal))
@@ -778,7 +899,7 @@ foreach ($target in @(
         $leg = $leg.Substring(0, $tool) + $leg.Substring($header)
         # Leave the real publication tail in place after the image format checks.
         $format = $leg.IndexOf("# ---- the checks of the image", [StringComparison]::Ordinal)
-        $publish = $leg.IndexOf('Remove-Item -LiteralPath (Join-Path $stage "rdcuusbd.sys")', $format)
+        $publish = $leg.IndexOf('Clear-StagedImages', $format)
         $leg = $leg.Substring(0, $format) + '$b = [IO.File]::ReadAllBytes($made)' + [char]10 +
             '$got = @()' + [char]10 + $leg.Substring($publish)
     }
@@ -802,18 +923,28 @@ foreach ($target in @(
         $result = @{ Code = $LASTEXITCODE; Output = ($output -join [char]10) }
         $caseName = "$($target.Script) $warnLeg"
         if ($warnLeg -eq "clean") {
+            # Case count: 3
             Test-Case "$caseName reaches the image step with pending output" $result "pass" @("fixture image step reached")
+            # Case count: 3
             Test-Fact "$caseName publishes fresh output and clears its marker" (
                 (Test-Path -LiteralPath $published -PathType Leaf) -and
                  [IO.File]::ReadAllText($published) -eq "fresh image" -and -not (Test-Path -LiteralPath $marker))
         } else {
             $has = @("warning LNK4089", "fixture image step reached")
             $hasNot = @()
-            if ($target.Script -eq "build-usbd" -and $warnLeg -ne "image") {
+            if ($warnLeg -eq "image-failed") {
+                $has = @("rdcuusbd.sys: the build failed", "fixture image step reached")
+                $stage = Join-Path $root "out\usbd\stage"
+                Test-Fact "$caseName removes both staged images" (
+                    -not (Test-Path -LiteralPath (Join-Path $stage "usbd.sys")) -and
+                    -not (Test-Path -LiteralPath (Join-Path $stage "rdcuusbd.sys")))
+            } elseif ($target.Script -eq "build-usbd" -and $warnLeg -ne "image") {
                 $has = @("$warnLeg.log", "warning C4005", "rdcu_usbd.h $($warnLeg): the build must be warning-free")
                 $hasNot = @("fixture image step reached")
             }
-            Test-Case "$caseName refuses the warning" $result "fail" $has $hasNot
+            # Case count: 9
+            Test-Case "$caseName reports the failure" $result "fail" $has $hasNot
+            # Case count: 9
             Test-Fact "$caseName leaves its marker and publishes nothing" (
                 (Test-Path -LiteralPath $marker -PathType Leaf) -and -not (Test-Path -LiteralPath $published))
         }
@@ -821,6 +952,8 @@ foreach ($target in @(
 }
 
 
+}
+if (Select-CheckGroup 3) {
 # ---- the clean tree -------------------------------------------------------------
 
 $fx = New-Fixture "clean"
@@ -832,6 +965,8 @@ Test-Case "a build that skips the self-tests warns, and its last line says they 
     @{ Code = $r.Code; Output = $r.Output; Last = "" } "pass" @("WARNING: -SkipSelfTests")
 Test-Fact "the last line of that build is not a bare BUILD PASSED" ((@($r.Output -split "`n" | Where-Object { $_.Trim() -ne "" })[-1]) -match '^BUILD PASSED, SELF-TESTS SKIPPED')
 
+}
+if (Select-CheckGroup 4) {
 # ---- the build's folder steps ------------------------------------------------------
 
 # A fixture holds the build and its checks alone, not scripts\build-installer.ps1,
@@ -915,6 +1050,8 @@ Test-Case "a failing host test of the core stops the build before any folder is 
 $fx = New-Fixture "core-tests-absent"
 Test-Case "a tree with no core checkout says the core's host tests did not run" (Invoke-Build $fx) "pass" @("the core's host tests did not run", "BUILD PASSED")
 
+}
+if (Select-CheckGroup 5) {
 # ---- the core's pin (task 0.6) ------------------------------------------------------
 
 # Each folder's build records the commit of rdc-usb-core it expects
@@ -1084,6 +1221,7 @@ $ehciCases = @(
 foreach ($case in $ehciCases) {
     Write-Text $ehciFixturePath ($ehciText.Replace($case.Old, $case.New) -split "`n")
     $output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $ehciCheck -Path $ehciFixturePath
+    # Case count: 13
     Test-Case "the EHCI INF $($case.Name)" @{ Code = $LASTEXITCODE; Output = (@($output) -join "`n") } $case.Expect @($case.Message)
 }
 
@@ -1100,8 +1238,15 @@ $videoCases = @(
        Expect = "pass"; Message = "copy rules hold" }
     @{ Name = "accepts the hexadecimal no-overwrite flag"; Old = "stream.sys,,,16"; New = "stream.sys , , , 0x10"
        Expect = "pass"; Message = "copy rules hold" }
-    @{ Name = "requires the Windows layout"; Old = "LayoutFile=layout.inf"; New = ""
-       Expect = "fail"; Message = "must use layout.inf" }
+    @{ Name = "requires a Windows layout declaration"
+       Old = "LayoutFile=layout.inf,layout1.inf,layout2.inf"; New = ""
+       Expect = "fail"; Message = "must use layout.inf,layout1.inf,layout2.inf" }
+    @{ Name = "rejects the old single-file Windows layout"
+       Old = "LayoutFile=layout.inf,layout1.inf,layout2.inf"; New = "LayoutFile=layout.inf"
+       Expect = "fail"; Message = "must use layout.inf,layout1.inf,layout2.inf" }
+    @{ Name = "requires the layout for vfwwdm.drv"
+       Old = "LayoutFile=layout.inf,layout1.inf,layout2.inf"; New = "LayoutFile=layout.inf,layout1.inf"
+       Expect = "fail"; Message = "must use layout.inf,layout1.inf,layout2.inf" }
     @{ Name = "targets the Windows driver directory"; Old = "Driver.CopyOS=10,System32\Drivers"; New = "Driver.CopyOS=11"
        Expect = "fail"; Message = "must target System32\Drivers" }
     @{ Name = "requires the copy on Windows 9x"; Old = "CopyFiles=Driver.Copy,Driver.CopyOS"; New = "CopyFiles=Driver.Copy"
@@ -1124,6 +1269,7 @@ $videoCases = @(
 foreach ($case in $videoCases) {
     Write-Text $videoFixturePath ($videoText.Replace($case.Old, $case.New) -split "`n")
     $output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $videoCheck -Path $videoFixturePath
+    # Case count: 15
     Test-Case "the webcam INF $($case.Name)" @{ Code = $LASTEXITCODE; Output = (@($output) -join "`n") } $case.Expect @($case.Message)
 }
 
@@ -1358,6 +1504,8 @@ Test-Case "a pin naming a commit the core does not hold stops the whole build be
     @("src/wdm/core.commit: the check reads rdc-usb-core's headers", "holds no commit 0123456789abcdef0123456789abcdef01234567") @("stand-in build-wdm.ps1 given", $folderStep, $importStep, "BUILD PASSED")
 Set-PinCore $pinA
 
+}
+if (Select-CheckGroup 6) {
 # ---- the text check ---------------------------------------------------------------
 
 $fx = New-Fixture "text-high-byte"
@@ -1391,6 +1539,8 @@ $fx = New-Fixture "text-ignored"
 Write-Binary (Join-Path $fx "out/notes.log") ([byte[]](0xFF, 0x0A))
 Test-Case "a file .gitignore excludes is not source" (Invoke-Build $fx) "pass" @("BUILD PASSED")
 
+}
+if (Select-CheckGroup 7) {
 # ---- the arrival manifest check (roadmap question 540) ---------------------------
 #
 # The manifests are planted in tests/host, which the build has no folder step
@@ -1551,6 +1701,8 @@ Test-Fact "the manifest outside the tree is as it was" `
 # fixture cannot reach through it.
 [System.IO.Directory]::Delete((Join-Path $fx "tests\host\ext"))
 
+}
+if (Select-CheckGroup 8) {
 # ---- the import check: PE -------------------------------------------------------
 
 $ntos = @{ Module = "ntoskrnl.exe"; Names = @("IoCreateDevice", "KeBugCheckEx") }
@@ -1784,6 +1936,8 @@ Write-Text $wizardExports @("module,name,$wizardSystems", "user32.dll,MessageBox
 Test-Case "98-up refuses an import that a release 1 system does not export" `
     (Invoke-Script $fx "check-imports.ps1" $wizardArgs) "fail" @("MessageBoxA", "2000")
 
+}
+if (Select-CheckGroup 9) {
 # ---- the import check: the lists held to the 9x export tables (task 2.4) ---------
 
 # The table also registers these imports on ME, so test the INF's system
@@ -1818,6 +1972,35 @@ Write-Text (Join-Path $fx "scripts/imports/systems-9x.list") @("rdcutest.sys-x86
 Test-Case "a system the table has no column for stops the check" (Invoke-Imports $fx) "fail" @("'95 RTM' is not a system of the export table")
 Write-Text (Join-Path $fx "scripts/imports/systems-9x.list") @("rdcuother.sys-x86.allow  98 FE")
 Test-Case "a list named that is not there stops the check" (Invoke-Imports $fx) "fail" @("no list rdcuother.sys-x86.allow")
+
+# Use the tracked Windows lists for the class images as they appear in the
+# base release, with no function-driver build lists in the fixture.
+$fx = New-Fixture "imports-98-up-storage-uas"
+foreach ($list in @("rdcumsc.sys-x86.allow", "rdcuas.sys-x86.allow", "rdcuas.sys-amd64.allow")) {
+    $relative = "scripts/imports/$list"
+    Write-Text (Join-Path $fx $relative) (Get-Content -LiteralPath (Join-Path $repo $relative))
+}
+Write-Text (Join-Path $fx "scripts/imports/systems-9x.list") @(Get-Content -LiteralPath $map9x |
+    Where-Object { $_ -match '^\s*(rdcumsc|rdcuas)\.sys-x86\.allow\s+' })
+$storageImports = @{ Module = "ntoskrnl.exe"; Names = @("RtlUnwind") }
+$uasCancelImports = @("IoAcquireCancelSpinLock", "IoReleaseCancelSpinLock")
+$uasX86Imports = @{ Module = "ntoskrnl.exe"; Names = @("ExQueueWorkItem", "InterlockedExchange") + $uasCancelImports }
+$uasAmd64Imports = @{ Module = "ntoskrnl.exe"; Names = $uasCancelImports }
+Write-Binary (Join-Path $fx "out/dl/base/release/98-me/rdcumsc.sys") (New-PeFixture "x86" @($storageImports))
+Write-Binary (Join-Path $fx "out/dl/base/release/USBDRV/uas/98-me/rdcuas.sys") (New-PeFixture "x86" @($uasX86Imports))
+Write-Binary (Join-Path $fx "out/dl/base/release/USBDRV/uas/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($uasAmd64Imports))
+$storageUasTable = "docs/gap-analysis/wdm9x.csv"
+$storageUasExports = Get-Content -LiteralPath (Join-Path $repo $storageUasTable)
+Write-Text (Join-Path $fx $storageUasTable) $storageUasExports
+$storageUasArgs = @("-ReleaseScope", "98-up", "-Flavour", "release")
+Test-Case "98-up checks the tracked storage and UAS release imports" `
+    (Invoke-Script $fx "check-imports.ps1" $storageUasArgs) "pass" `
+    @("2 list(s) of systems-9x.list", "rdcumsc.sys (x86): 1 imports, each in its list",
+      "rdcuas.sys (x86): 4 imports, each in its list", "rdcuas.sys (amd64): 2 imports, each in its list")
+Write-Text (Join-Path $fx $storageUasTable) ($storageUasExports -creplace '^(ntoskrnl\.exe,IoAcquireCancelSpinLock,.*),[^,]+$', '$1,missing')
+Test-Case "98-up checks the x86 UAS cancel lock provider on ME" `
+    (Invoke-Script $fx "check-imports.ps1" $storageUasArgs) "fail" `
+    @("ntoskrnl.exe!IoAcquireCancelSpinLock is registered by no VxD on ME")
 
 # The converter preflight can run before any of its binaries exist.
 $fx = New-Fixture "imports-converter"
@@ -1871,12 +2054,15 @@ Write-Text (Join-Path $fx "scripts\imports\wkndis.exports") @("NdisMRegisterMini
 Test-Case "WKNDIS answers the hosted NDIS import" (Invoke-Imports $fx) "pass" @("every row answered on each system named")
 foreach ($bad in @("ndis.sys!NdisMissing", "ndis.sys!#1", "other.sys!NdisMRegisterMiniport", "ntoskrnl.exe!NdisMRegisterMiniport", "ndis.sys!ndismregisterminiport")) {
     Write-Text (Join-Path $fx "scripts\imports\rdcunet.sys-x86.allow") @("ntoskrnl.exe!IoCreateDevice all", "$bad all")
+    # Case count: 5
     Test-Case "WKNDIS does not answer $bad" (Invoke-Imports $fx) "fail" @("$bad is in no row")
 }
 Write-Text (Join-Path $fx "scripts\imports\rdcunet.sys-x86.allow") @("ntoskrnl.exe!IoCreateDevice all", "ndis.sys!NdisMRegisterMiniport all")
 Write-Text (Join-Path $fx "docs\gap-analysis\winwdm-names.csv") @("module,name,NT 4.0 SP1", "ntoskrnl.exe,IoCreateDevice,missing")
 Test-Case "WKNDIS cannot hide a missing kernel import" (Invoke-Imports $fx) "fail" @("ntoskrnl.exe!IoCreateDevice is answered neither")
 
+}
+if (Select-CheckGroup 10) {
 # ---- the helper's toolchain check (scripts\check-helper-build.ps1) ---------------
 
 $helperCheck = Join-Path $PSScriptRoot "..\scripts\check-helper-build.ps1"
@@ -1927,6 +2113,8 @@ Test-Case "a helper image with a zero checksum is refused" (Invoke-HelperCheck $
 Test-Case "a helper file that is no image is refused" `
     (Invoke-HelperCheck $goodLog ([System.Text.Encoding]::ASCII.GetBytes("not an image`r`n"))) "fail" @("header cannot be read")
 
+}
+if (Select-CheckGroup 11) {
 # ---- the import check: VxD service calls ------------------------------------------
 
 $vxdCalls = @(@{ Device = 0x0001; Service = 0x010D }, @{ Device = 0x0033; Service = 0x0002; Jump = $true })
@@ -1986,6 +2174,8 @@ Write-Binary (Join-Path $fx "out/vxd/rdcutest.vxd") (New-LeFixture -Services $vx
 Write-Text (Join-Path $fx "scripts/imports/rdcutest.vxd-x86.allow") @("vxd!0001.010d all", "vxd!0033.0002 all")
 Test-Case "a service row in lower-case hex is refused, not left unmatched" (Invoke-Imports $fx) "fail" @("upper-case hex")
 
+}
+if (Select-CheckGroup 12) {
 # ---- the settings check ----------------------------------------------------------
 
 $goodInf = @(
@@ -2410,6 +2600,7 @@ $allow = Join-Path $fx "scripts/settings/exemptions.allow"
 Write-Text $allow (@([System.IO.File]::ReadAllLines($allow)) + @("self-written | src/wdm/drv | RdcUsbSelfRec | driver | src/wdm/drv/planted.c | docs/using/settings.md | the driver's record (fixture)"))
 Test-Case "with the driver's self-written row, the program reading the record passes" (Invoke-Settings $fx) "pass" @("settings check: 2 settings")
 
+}
 # ---- the packaging's INF reading (scripts\make-packages.ps1, make-f6-floppy.ps1) ----
 
 }
@@ -2422,7 +2613,7 @@ Test-Case "with the driver's self-written row, the program reading the record pa
 function New-PkgFixture {
     param([string]$Name, [string[]]$X64Inf)
     $fx = New-Fixture $Name
-    foreach ($f in @("make-packages.ps1", "make-f6-floppy.ps1", "driverver.ps1", "release-scope-deny.txt")) {
+    foreach ($f in @("make-packages.ps1", "make-f6-floppy.ps1", "driverver.ps1", "release-scope-deny.txt", "check-98me.ps1")) {
         Copy-Item -LiteralPath (Join-Path $repo "scripts\$f") -Destination (Join-Path $fx "scripts\$f")
     }
     Write-Text (Join-Path $fx "src\installer\rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 0")
@@ -2447,7 +2638,7 @@ function New-PkgFixture {
     Write-Text (Join-Path $eh "rdcuehci.sys") @("x86 ehci image")
     Write-Text (Join-Path $fx "out\pages\win16\rdcupg.dll") @("Win16 property-page provider")
     $tu = Join-Path $fx "out\class\uac1"
-    Write-Text (Join-Path $tu "rdcuuac1.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "[SourceDisksFiles]", "rdcuuac1.sys=1")
+    Write-Text (Join-Path $tu "rdcuuac1.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", 'Signature="$Chicago$"', "[SourceDisksFiles]", "rdcuuac1.sys=1")
     Write-Text (Join-Path $tu "rdcuuac1.sys") @("x86 uac1 image")
     Write-Text (Join-Path $tu "README.TXT") @("fixture")
     # The storage and UAS front ends and their bridges (design record 0072,
@@ -2461,10 +2652,10 @@ function New-PkgFixture {
     # (design record 0071): the storage set goes to winwdm\ whole.
     Write-Text (Join-Path $msc "rdcumscw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "[SourceDisksFiles]", "rdcumsc.sys=1")
     Write-Text (Join-Path $msc "rdcumsio.pdr") @("x86 storage bridge")
-    $uas = Join-Path $fx "out\class\uas"
-    Write-Text (Join-Path $uas "rdcuas.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "CatalogFile.NTamd64=rdcuas.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
+    $uas = Join-Path $fx "out\basic\uas"
+    Write-Text (Join-Path $uas "rdcuas.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", 'Signature="$Chicago$"', "CatalogFile.NTamd64=rdcuas.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
     Write-Text (Join-Path $uas "rdcuas.sys") @("x86 uas image")
-    Write-Text (Join-Path $uas "rdcuasio.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "[SourceDisksFiles]", "rdcuasio.pdr=1")
+    Write-Text (Join-Path $uas "rdcuasio.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", 'Signature="$Chicago$"', "[SourceDisksFiles]", "rdcuasio.pdr=1")
     Write-Text (Join-Path $uas "rdcuasio.pdr") @("x86 uas bridge")
     Write-Text (Join-Path (Join-Path $uas "amd64") "rdcuas.sys") @("amd64 uas image")
     Write-Text (Join-Path $x64 "rdcuxhci.inf") $X64Inf
@@ -2473,7 +2664,8 @@ function New-PkgFixture {
     Write-Text (Join-Path $fx "src\wdm\txtsetup-amd64.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "[Files.scsi.RDCUXHCI]", "driver = d1, rdcuxhci.sys, rdcuxhci", "inf    = d1, rdcuxhci.inf")
     $cls = "$fx-class"
     foreach ($n in @("rdcuflp9", "rdcuflpm", "rdcuprnm", "rdcuptpm", "rdcuflpn", "rdcucdc", "rdcurnds")) {
-        Write-Text (Join-Path $cls "src\class\inf\$n.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "Signature=`"`$Windows NT`$`"")
+        $signature = if ($n -in @("rdcuflp9", "rdcuflpm", "rdcuprnm", "rdcuptpm")) { 'Signature="$Chicago$"' } else { 'Signature="$Windows NT$"' }
+        Write-Text (Join-Path $cls "src\class\inf\$n.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", $signature)
     }
     Write-Text (Join-Path $cls "src\manufacturer\inf\rdcurtsm.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", 'Signature="$CHICAGO$"')
     Write-Text (Join-Path $cls "src\manufacturer\inf\rdcucdcm.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "Signature=`"`$Windows NT`$`"")
@@ -2518,6 +2710,7 @@ function Write-TreeSums {
 }
 
 $infHead = @("[Version]", "Signature=`"`$Windows NT`$`"", "CatalogFile=rdcuxhci.cat", "[SourceDisksNames.amd64]", "1 = `"disk`",,,")
+if (Select-CheckGroup 13) {
 $brokenEhci = New-PkgFixture "pkg-ehci-bad" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 Write-Text (Join-Path $brokenEhci "out\ehci\x86\release\rdcuehci.inf") ($ehciInf -replace '^usbd\.sys,,,16$', 'usbd.sys,,,0')
 Test-Case "a staged EHCI INF that can overwrite usbd.sys stops the packaging" (Invoke-Packages $brokenEhci) "fail" `
@@ -2529,8 +2722,10 @@ $guestOut = Join-Path $runDir "xhci-guest-package"
 foreach ($arch in @("x86", "amd64")) {
     $pending = Join-Path $fx "out\wdm\$arch\release\rdcuxhci.pending"
     Write-Text $pending @("rebuild pending")
+    # Case count: 2
     Test-Case "packaging refuses a blocked $arch xHCI flavour with a published image still present" (Invoke-Packages $fx) "fail" `
         @("$arch release: xHCI output has a pending rebuild", "rebuild before packaging")
+    # Case count: 2
     Test-Fact "packaging leaves no package for a blocked $arch xHCI flavour" `
         (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release")))
     $errorText = ""
@@ -2539,6 +2734,7 @@ foreach ($arch in @("x86", "amd64")) {
     } catch {
         $errorText = $_.Exception.Message
     }
+    # Case count: 2
     Test-Fact "guest packaging refuses a blocked $arch xHCI flavour before setup" `
         ($errorText.StartsWith("$arch release: xHCI output has a pending rebuild") -and
          -not (Test-Path -LiteralPath $guestOut))
@@ -2563,20 +2759,25 @@ foreach ($component in @(
     $handle = [IO.File]::Open($image, "Open", "Read", "Read")
     try {
         $messages = @(Start-BuildOutput $dest $component.Name @($component.Image) 6>&1)
+        # Case count: 4
         Test-Fact "$($component.Image) cannot be removed after three attempts and stays marked" `
             ($messages[-1] -eq $false -and ($messages -join [char]10) -match "after 3 attempts" -and
              (Test-Path -LiteralPath $marker -PathType Leaf) -and (Test-Path -LiteralPath $image -PathType Leaf))
+        # Case count: 4
         Test-Case "packaging refuses the locked $($component.Image) output" (Invoke-Packages $fx) "fail" `
             @("output has a pending rebuild", "$($component.Name).pending")
+        # Case count: 4
         Test-Fact "packaging creates no package for a locked $($component.Image)" `
             (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release")))
     } finally {
         $handle.Dispose()
     }
+    # Case count: 4
     Test-Fact "$($component.Image) is removed on retry with its marker still present" `
         ((Start-BuildOutput $dest $component.Name @($component.Image)) -and
          (-not (Test-Path -LiteralPath $image)) -and (Test-Path -LiteralPath $marker))
     Write-Text $image @("fresh image")
+    # Case count: 4
     Test-Fact "$($component.Image) clears its marker after publication" `
         ((Complete-BuildOutput $dest $component.Name) -and (-not (Test-Path -LiteralPath $marker)))
     if ($hadImage) { [IO.File]::WriteAllBytes($image, $oldImage) }
@@ -2604,13 +2805,40 @@ Test-Case "the storage files are carried when the installer omits UAS" (Invoke-P
     @("98-me\rdcumsc.sys", "98-me\rdcumsc.inf", "98-me\rdcumsio.pdr", "98-me\rdcumsio.inf")
 $releasePackage = Join-Path $fx "out\pkg\release"
 Test-Fact "built UAS files are absent from a package whose installer omits UAS" `
-    ((Test-Path -LiteralPath (Join-Path $fx "out\class\uas\rdcuas.sys") -PathType Leaf) -and
+    ((Test-Path -LiteralPath (Join-Path $fx "out\basic\uas\rdcuas.sys") -PathType Leaf) -and
      @(Get-ChildItem -LiteralPath $releasePackage -Recurse -File -Filter "rdcuas*").Count -eq 0)
+}
+if (Select-CheckGroup 14) {
+# A second family would write the same case-insensitive local name.
+$collision = New-PkgFixture "pkg-9x-offer-collision" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
+$coreRel = "src/installer/rdcu_inst_core.c"
+$coreSource = [IO.File]::ReadAllText((Join-Path $repo $coreRel))
+$changedSource = $coreSource.Replace('USBDRV\\test\\uac1\\98-me\\rdcuuac1.sys',
+                                    'USBDRV\\test\\uac1\\98-me\\RDCUMIDI.SYS')
+Test-Fact "the package collision fixture changes a real 9x offer path" ($changedSource -cne $coreSource)
+$missingTableSource = $coreSource -creplace 'INST_PKG_FILE\s+instPkgFiles', 'INST_PKG_FILE missingPkgFiles'
+Test-Fact "the missing table fixture renames the package table" ($missingTableSource -cne $coreSource)
+$savedCollisionDate = $env:RDCU_DRIVERVER_DATE
+try {
+    $env:RDCU_DRIVERVER_DATE = "11/29/2026"
+    $collisionArgs = @("-Release", "-DownloadsOnly", "-Flavour", "release", "-ReleaseScope", "98-up")
+    Write-Text (Join-Path $collision $coreRel) @($changedSource.TrimEnd())
+    Test-Case "package refuses case-insensitive 9x offer name collision" `
+        (Invoke-Script $collision "make-packages.ps1" $collisionArgs) "fail" `
+        @("Shared 9x offer name collision", "rdcumidi.sys")
+    Write-Text (Join-Path $collision $coreRel) @($missingTableSource.TrimEnd())
+    Test-Case "package refuses a missing 9x offer table" `
+        (Invoke-Script $collision "make-packages.ps1" $collisionArgs) "fail" `
+        @("package table instPkgFiles not found")
+} finally {
+    $env:RDCU_DRIVERVER_DATE = $savedCollisionDate
+}
+
 $scopeFixture = New-PkgFixture "pkg-98-up" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 $scopeArgs = @("-Flavour", "release", "-ReleaseScope", "98-up")
 $scopeArgs += @("-ClassDir", "$scopeFixture-class")
 $scopeInfs = @(
-    @{ Name = 'rdcuasio'; Input = 'out/class/uas'; Tail = @('[SourceDisksFiles]', 'rdcuasio.pdr=1')
+    @{ Name = 'rdcuasio'; Input = 'out/basic/uas'; Tail = @('[SourceDisksFiles]', 'rdcuasio.pdr=1')
        Before = @('; Windows 98 first edition, Second Edition and ME: binds the child devnode')
        After = @('; Windows 98 SE and ME: binds the child devnode') },
     @{ Name = 'rdcuflp9'; Input = 'src/class/inf'
@@ -2656,7 +2884,7 @@ $scopeInfs = @(
     @{ Name = 'rdcuvdu'; Input = 'out/class/video'
        Before = @('; by this repository''s installer on Windows 98 first edition, 98 SE, ME,')
        After = @('; by this repository''s installer on Windows 98 SE, ME,')
-       Tail = @('LayoutFile=layout.inf', '[SourceDisksFiles]', 'rdcuvdu.sys=1',
+       Tail = @('LayoutFile=layout.inf,layout1.inf,layout2.inf', '[SourceDisksFiles]', 'rdcuvdu.sys=1',
                 '[DestinationDirs]', 'Driver.CopyOS=10,System32\Drivers',
                 '[Driver.CopyOS]', 'stream.sys,,,16', '[Driver.Copy]', 'rdcuvdu.sys',
                 '[Driver]', 'CopyFiles=Driver.Copy,Driver.CopyOS', '[Driver.NT]', 'CopyFiles=Driver.Copy') }
@@ -2665,7 +2893,7 @@ $infNotices = @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 
 foreach ($case in $scopeInfs) {
     $dir = if ($case.Input.StartsWith('src/')) { "$scopeFixture-class" } else { $scopeFixture }
     $case.Path = Join-Path $dir "$($case.Input)/$($case.Name).inf"
-    $case.Directives = @('[Version]') + $case['Tail']
+    $case.Directives = @('[Version]', 'Signature="$Chicago$"') + $case['Tail']
     Write-Text $case.Path ($infNotices + $case.Before + $case.Directives)
 }
 $null = Invoke-FixtureGit "$scopeFixture-class" @("add", "-A")
@@ -2712,26 +2940,6 @@ Test-Fact "98-up removed the hosted package family" `
     (-not (Test-Path -LiteralPath (Join-Path $scopeFixture "out/pkg/release/winwdm")))
 # A minimal release pin for the scoped package fixture. Its signed-set
 # contents are tested separately against an inventory with real members.
-function Set-FixtureReleasePin([string]$Fixture, [switch]$AlreadyAssembled) {
-    $class = "$Fixture-class"
-    $certName = "rdc-usb-function-drivers.cer"
-    $certSource = Join-Path $class "releases/$certName"
-    Write-Binary $certSource ([byte[]]@(0, 1, 2, 13, 10))
-    foreach ($rel in @("LICENSE", "LICENSE-docs.md", "MANIFEST.md", "README.md", "README.TXT", "release-notes.md")) {
-        Write-Text (Join-Path $class "releases/$rel") @("fixture omission")
-    }
-    $null = Invoke-FixtureGit $class @("add", "-A")
-    $null = Invoke-FixtureGit $class @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid",
-        "commit", "-q", "-m", "Pin the release fixture")
-    $pin = (Invoke-FixtureGit $class @("rev-parse", "HEAD")).Trim()
-    Write-Text (Join-Path $Fixture "src/wdm/class.commit") @($pin)
-    $hash = (Get-FileHash -LiteralPath $certSource -Algorithm SHA256).Hash.ToLowerInvariant()
-    Write-Text (Join-Path $Fixture "scripts/class-release-files.sha256") @(
-        "# Fixture release", "# Pin $pin, releases/MANIFEST.md.", "$hash  USBDRV/$certName  $certName")
-    if ($AlreadyAssembled) {
-        Copy-Item -LiteralPath $certSource -Destination (Join-Path $Fixture "out/pkg/release/USBDRV/$certName")
-    }
-}
 
 $zipPath = Join-Path $scopeFixture "out/dl/rdcu-release.zip"
 $downloadArgs = $scopeArgs + @("-DownloadsOnly")
@@ -2746,12 +2954,14 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     foreach ($date in @("11/29/2026", "02/03/2031")) {
         $env:RDCU_DRIVERVER_DATE = $date
+        # Case count: 2
         Test-Case "98-up writes a ZIP for cut date $date" `
             (Invoke-Script $scopeFixture "make-packages.ps1" $downloadArgs) "pass" @("SHA256.TXT and zip checked")
         $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
         try {
             $day = [datetime]::ParseExact($date, "MM/dd/yyyy", [Globalization.CultureInfo]::InvariantCulture)
             $wrongTime = @($archive.Entries | Where-Object { $_.LastWriteTime.DateTime -ne $day })
+            # Case count: 2
             Test-Fact "all ZIP entries, including SHA256.TXT, use midnight on $date" `
                 ($null -ne $archive.GetEntry("SHA256.TXT") -and $wrongTime.Count -eq 0)
         } finally { $archive.Dispose() }
@@ -2824,6 +3034,7 @@ foreach ($case in $scopeInfs) {
         $rel = "$target/$($case.Name).inf"
         $actual = [IO.File]::ReadAllLines((Join-Path $scopeFixture "out/pkg/release/$rel"))
         $expected = $infNotices + $case.After + $case.Directives
+        # Case count: 9
         Test-Fact "98-up $rel changes only its installation comment" (
             ($actual -join "`n") -ceq ($expected -join "`n"))
     }
@@ -2840,6 +3051,7 @@ $scopedInf = Join-Path $scopeFixture "out/pkg/release/nt-x64/rdcuxhci.inf"
 $cleanInf = [IO.File]::ReadAllBytes($scopedInf)
 foreach ($phrase in @('first edition', 'Windows 95', 'rdc-winwdm')) {
     Write-Text $scopedInf (@([IO.File]::ReadAllLines($scopedInf)) + "; $phrase")
+    # Case count: 3
     Test-Case "98-up rejects $phrase in a staged INF" `
         (Invoke-Script $scopeFixture "make-packages.ps1" ($scopeArgs + @("-DownloadsOnly"))) "fail" `
         @("legacy installation text in 98-up INF: nt-x64/rdcuxhci.inf", $phrase)
@@ -2854,6 +3066,7 @@ foreach ($fault in @(
     $imageText = @($fault.Text)
     if ($fault.Error -ne "missing release 2 refusal") { $imageText += "This system is supported from release 2" }
     Write-Text $scopedImage $imageText
+    # Case count: 3
     Test-Case "98-up rejects a wizard with $($fault.Error)" `
         (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "fail" `
         @($fault.Error, "RDCUWIZ.EXE")
@@ -2888,6 +3101,7 @@ foreach ($rel in @("tools/W9X/RDCUMSBV.VXD", "tools/RDCUMSBV.INF",
         $data = if ($isRootSetup) { 'MZ\BOOT\W9X\SETUP.EXE' } else { "boot fixture" }
         Write-Text $path @($data)
         if ($tree -eq $download) { Write-TreeSums $download }
+        # Case count: 10
         Test-Case "98-up detects $rel under $tree" `
             (Invoke-Script $scopeFixture "make-packages.ps1" ($scopeArgs + @("-CheckDownloads"))) "fail" `
             @("legacy payload under 98-up: $rel")
@@ -2904,6 +3118,7 @@ $badRegions = @(
 )
 foreach ($badRegion in $badRegions) {
     [IO.File]::WriteAllText($scopeTemplate, $badRegion, [Text.Encoding]::ASCII)
+    # Case count: 2
     Test-Case "98-up fails when a required template section is malformed or duplicated" `
         (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "fail" `
         @("expected one complete scope section 'helper'")
@@ -2916,6 +3131,8 @@ Test-Case "98-up fails for an empty template variant" `
 [IO.File]::WriteAllText($scopeTemplate, $originalTemplate, [Text.Encoding]::ASCII)
 
 
+}
+if (Select-CheckGroup 15) {
 $treeFixture = New-PkgFixture "pkg-tree" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 Add-PkgTree $treeFixture
 Test-Case "full stages the two USB Tree architectures and readme" (Invoke-Packages $treeFixture) "pass" `
@@ -2939,7 +3156,10 @@ $partsRel = "src\installer\rdcu_inst_parts.c"
 Copy-Item -LiteralPath (Join-Path $repo $partsRel) -Destination (Join-Path $ufx $partsRel)
 Test-Case "a build that carries UAS stages the driver and the 98/ME bridge" (Invoke-Packages $ufx) "pass" `
     @("USBDRV\uas\98-me\rdcuas.sys", "USBDRV\uas\98-me\rdcuas.inf", "USBDRV\uas\98-me\rdcuasio.pdr", "USBDRV\uas\98-me\rdcuasio.inf",
-      "USBDRV\uas\nt-x86\rdcuas.sys", "USBDRV\uas\nt-x86\rdcuas.inf", "USBDRV\uas\nt-x64\rdcuas.sys", "USBDRV\uas\nt-x64\rdcuas.inf")
+      "USBDRV\uas\nt-x86\rdcuas.sys", "USBDRV\uas\nt-x86\rdcuas.inf", "USBDRV\uas\nt-x64\rdcuas.sys", "USBDRV\uas\nt-x64\rdcuas.inf",
+      "out\basic\uas\rdcuas.sys, basic set", "out\basic\uas\amd64\rdcuas.sys, basic set",
+      "out\basic\uas\rdcuas.inf, basic set", "out\basic\uas\rdcuasio.pdr, basic set",
+      "out\basic\uas\rdcuasio.inf, basic set")
 $checkUasDownload = @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")
 $r = Invoke-Script $ufx "make-packages.ps1" $checkUasDownload
 Test-Case "the carried UAS download passes its own check" $r "pass" @("SHA256.TXT and zip checked")
@@ -2958,12 +3178,16 @@ Test-Case "the download check names a missing carried UAS bridge" $r "fail" @("m
 Test-Case "a download from an enabled installer package requires the staged UAS bridge" `
     (Invoke-Script $ufx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly")) "fail" `
     @("missing UAS part file for this installer build: USBDRV/uas/98-me/rdcuasio.pdr")
-Remove-Item -LiteralPath (Join-Path $ufx "out\class\uas\amd64\rdcuas.sys")
+Remove-Item -LiteralPath (Join-Path $ufx "out\basic\uas\amd64\rdcuas.sys")
 Test-Case "a build that carries UAS requires its amd64 image" (Invoke-Packages $ufx) "fail" `
     @("USBDRV\uas\nt-x64\rdcuas.sys: its source")
+}
+if (Select-CheckGroup 13) {
 Test-Fact "the test set's files are in no family folder" `
     ((Test-Path -LiteralPath $releasePackage -PathType Container) -and
      @(Get-ChildItem -LiteralPath $releasePackage -Recurse -File -Filter "rdcuuac1.*" | Where-Object { $_.Directory.FullName -notlike "*\out\pkg\release\USBDRV\test\uac1\98-me" }).Count -eq 0)
+}
+if (Select-CheckGroup 15) {
 # The family folders' catalog rule (design record 0049): a 32-bit INF names
 # no catalog, and a 64-bit one that copies a .sys names one.
 $cfx = New-PkgFixture "pkg-cat32-ok" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
@@ -2980,24 +3204,101 @@ Test-Case "a 64-bit INF that copies no .sys may name no catalog, and the packagi
 $cfx = New-PkgFixture "pkg-cat64-bad" @("[Version]", "Signature=`"`$Windows NT`$`"", "[SourceDisksNames.amd64]", "1 = `"disk`",,,", "[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1")
 Test-Case "a 64-bit INF that copies a .sys and names no catalog stops the packaging" (Invoke-Packages $cfx) "fail" `
     @("nt-x64\rdcuxhci.inf: copies a .sys but names no catalog for amd64")
+}
+if (Select-CheckGroup 13) {
 # The downloads (roadmap task 13.5): the base tree is the package's bytes,
-# summed, and made anew; no external tree is made until its repository is
-# there.
+# summed and made anew.
 $dl = Join-Path $fx "out\dl\base\release"
 $dlImage = Join-Path $dl "nt-x64\rdcuxhci.sys"
 $dlSums = if (Test-Path -LiteralPath (Join-Path $dl "SHA256.TXT")) { [System.IO.File]::ReadAllText((Join-Path $dl "SHA256.TXT")) } else { "" }
 $dlHash = if (Test-Path -LiteralPath $dlImage -PathType Leaf) { (Get-FileHash -Algorithm SHA256 -LiteralPath $dlImage).Hash.ToLowerInvariant() } else { "" }
 Test-Fact "the base download is the package's bytes, with SHA256.TXT, and the stale file is gone" `
     ($dlHash -ne "" -and $dlSums.Contains($dlHash + "  nt-x64/rdcuxhci.sys") -and
-     -not (Test-Path -LiteralPath (Join-Path $dl "stale.txt")) -and
-     -not (Test-Path -LiteralPath (Join-Path $fx "out\dl\external\release")))
+     -not (Test-Path -LiteralPath (Join-Path $dl "stale.txt")))
 Test-Case "a download passes its own check" (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "pass" `
     @("out\dl\base\release: SHA256.TXT and zip checked")
+# Change only the archive so the tree and manifest checks still pass.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$dlZip = Join-Path $fx "out\dl\rdcu-release-partial.zip"
+$cleanZip = [IO.File]::ReadAllBytes($dlZip)
+try {
+    foreach ($fault in @("missing", "extra", "duplicate", "renamed", "changed", "sums")) {
+        [IO.File]::WriteAllBytes($dlZip, $cleanZip)
+        $archive = [IO.Compression.ZipFile]::Open($dlZip, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $entry = $archive.GetEntry("nt-x64/rdcuxhci.sys")
+            $message = switch ($fault) {
+                "missing" {
+                    $entry.Delete()
+                    "zip entry count differs from the tree"
+                }
+                "extra" {
+                    [void]$archive.CreateEntry("extra.txt")
+                    "zip entry name or order differs from the tree: extra.txt"
+                }
+                "duplicate" {
+                    [void]$archive.CreateEntry($entry.FullName)
+                    "zip entry name or order differs from the tree: $($entry.FullName)"
+                }
+                "renamed" {
+                    $entry.Delete()
+                    [void]$archive.CreateEntry("nt-x64/renamed.sys")
+                    "zip entry name or order differs from the tree: nt-x64/renamed.sys"
+                }
+                { $_ -in "changed", "sums" } {
+                    if ($fault -eq "sums") { $entry = $archive.GetEntry("SHA256.TXT") }
+                    $stream = $entry.Open()
+                    try { $stream.SetLength(0); $stream.WriteByte(65) } finally { $stream.Dispose() }
+                    "zip entry hash differs from the tree: $($entry.FullName)"
+                }
+            }
+        } finally { $archive.Dispose() }
+        # Case count: 6
+        Test-Case "base zip with $fault entry fails" `
+            (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" `
+            @($message)
+    }
+} finally {
+    [IO.File]::WriteAllBytes($dlZip, $cleanZip)
+}
+# Keep the package, tree, manifest and zip in agreement. A comparison
+# alone cannot detect an unwanted file carried by every copy.
+$extPath = "eXtDrV/probe.inf"
+$extFile = Join-Path $dl $extPath
+Write-Text $extFile @("fixture")
+Write-Text (Join-Path $fx "out/pkg/release/$extPath") @("fixture")
+$sha = (Get-FileHash -LiteralPath $extFile).Hash.ToLowerInvariant()
+Add-Content -LiteralPath (Join-Path $dl "SHA256.TXT") -Value "$sha  $extPath" -Encoding ASCII
+$archive = [IO.Compression.ZipFile]::OpenRead($dlZip)
+try {
+    [string[]]$members = @($archive.Entries | ForEach-Object { $_.FullName }) + $extPath
+    $stamp = $archive.Entries[0].LastWriteTime
+} finally { $archive.Dispose() }
+[Array]::Sort($members, [StringComparer]::Ordinal)
+Remove-Item -LiteralPath $dlZip
+$archive = [IO.Compression.ZipFile]::Open($dlZip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($rel in $members) {
+        $entry = $archive.CreateEntry($rel)
+        $entry.LastWriteTime = $stamp
+        $source = [IO.File]::OpenRead((Join-Path $dl $rel))
+        try {
+            $stream = $entry.Open()
+            try { $source.CopyTo($stream) } finally { $stream.Dispose() }
+        } finally { $source.Dispose() }
+    }
+} finally { $archive.Dispose() }
+Test-Case "base download refuses EXTDRV in the tree, manifest and ZIP" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" `
+    @("EXTDRV is forbidden in the download tree", "EXTDRV is forbidden in SHA256.TXT", "EXTDRV is forbidden in the zip")
+[void](Invoke-Packages $fx)
 if (Test-Path -LiteralPath $dlImage -PathType Leaf) {
     Remove-Item -LiteralPath $dlImage
     Test-Case "a file removed from a download stops its check" (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" `
         @("SHA256.TXT lists nt-x64\rdcuxhci.sys, which is not in the folder")
 } else {
+    # Case count: 0
     Test-Fact "the download contains the image to remove for the missing-file case" $false
 }
 [void](Invoke-Packages $fx)
@@ -3014,6 +3315,7 @@ foreach ($longName in @("USBDRV/toolongname.sys", "USBDRV/rdc-usb-function-drive
     "USBDRV/gamepad/nt-x64/rdc-usb-function-drivers.cer")) {
     $longPath = Join-Path $releasePackage $longName
     Write-Text $longPath @("long offer file name")
+    # Case count: 3
     Test-Case "the 8.3 check rejects $longName" `
         (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" `
         @("${longName}: not an 8.3 name")
@@ -3065,6 +3367,7 @@ if (Test-Path -LiteralPath $baseZip -PathType Leaf) {
     Remove-Item -LiteralPath $baseZip
     Test-Case "base check requires its zip" (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" @("zip is missing")
 } else {
+    # Case count: 0
     Test-Fact "the download contains the zip to remove for the missing-zip case" $false
 }
 $r = Invoke-Packages $fx
@@ -3078,6 +3381,7 @@ if ($r.Code -eq 0 -and (Test-Path -LiteralPath $baseZip -PathType Leaf)) {
     } finally { $z.Dispose() }
     Test-Case "base check rejects changed zip bytes" (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")) "fail" @("zip entry hash differs")
 } else {
+    # Case count: 0
     Test-Fact "the package rebuild creates a base zip for the changed-bytes case" $false
 }
 [void](Invoke-Packages $fx)
@@ -3154,6 +3458,8 @@ try {
     $env:RDCU_BOOT_INPUTS = $savedBootInputs
 }
 
+}
+if (Select-CheckGroup 16) {
 $fx = New-PkgFixture "pkg-test-missing" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 Remove-Item -LiteralPath (Join-Path $fx "out\class\uac1\rdcuuac1.sys")
 Test-Case "a file of the test set missing from its build stops the packaging" (Invoke-Packages $fx) "fail" `
@@ -3174,39 +3480,31 @@ Write-Text (Join-Path $fx "out\class\msc\rdcumsc.inf") @("[Version]")
 Test-Case "a storage INF without its notices stops the packaging" (Invoke-Packages $fx) "fail" `
     @("98-me\rdcumsc.inf: out\class\msc\rdcumsc.inf carries no SPDX-License-Identifier line or no Copyright line")
 
-# The external download (task 13.5): refused, loudly, until
-# rdc-usb-external-drivers and its pin are there; EXTDRV\ alone holds
-# the files listed in its SHA256.TXT, each held to its hash, and NOTICE.md; the makers' names are left out of the 8.3 check
-# (question 1779).
-$fx = New-PkgFixture "pkg-dl-external-missing" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-Download", "external", "-ExternalDir", "$fx-ext")
-Test-Case "the external download is refused while rdc-usb-external-drivers is not there" $r "fail" `
-    @("no rdc-usb-external-drivers at", "src\wdm\external.commit", "not made until that repository exists")
-Test-Fact "a refused external download leaves no external tree" (-not (Test-Path -LiteralPath (Join-Path $fx "out\dl\external\release")))
-$fx = New-PkgFixture "pkg-dl-external-nopin" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-New-Item -ItemType Directory -Path "$fx-ext" | Out-Null
-$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-Download", "external", "-ExternalDir", "$fx-ext")
-Test-Case "an external checkout with no pin is refused, naming the pin" $r "fail" @("has no pin: src\wdm\external.commit")
-$fx = New-PkgFixture "pkg-dl-external-source" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-Write-Text (Join-Path "$fx-ext" "README.md") @("# fixture")
-[void](Invoke-FixtureGit "$fx-ext" @("init", "-q"))
-[void](Invoke-FixtureGit "$fx-ext" @("add", "-A"))
-[void](Invoke-FixtureGit "$fx-ext" @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-q", "-m", "fixture"))
-$xhead = (Invoke-FixtureGit "$fx-ext" @("rev-parse", "HEAD")).Trim()
-Write-Text (Join-Path $fx "src\wdm\external.commit") @("# fixture", $xhead)
-$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-Download", "external", "-ExternalDir", "$fx-ext")
-Test-Case "an external checkout with no SHA256.TXT is refused, naming the list" $r "fail" @("has no SHA256.TXT")
+$makePackages = Join-Path $fx "scripts/make-packages.ps1"
+$retiredOutput = & {
+    $ErrorActionPreference = "Continue"
+    & $powershell -NoProfile -ExecutionPolicy Bypass -File $makePackages -Root $fx -Download external 2>&1 |
+        ForEach-Object { "$_" }
+}
+Test-Case "make-packages refuses the retired external download argument" `
+    @{ Code = $LASTEXITCODE; Output = (($retiredOutput -join "`n") -replace '\s+', ' ') } "fail" `
+    @("Cannot validate argument on parameter 'Download'", '"external"', '"base"', "ParameterArgumentValidationError")
+
 $releaseScopeDeny = [IO.File]::ReadAllText((Join-Path $repo "scripts/release-scope-deny.txt"))
 foreach ($rel in @("USBDRV/audio/98-me/rdcuaud.sys", "USBDRV/audio/nt-x86/rdcuaud.sys",
                    "USBDRV/audio/nt-x64/rdcuaud.sys", "USBDRV/midi/nt-x64/rdcumidi.sys", "USBDRV/printer/98-me/rdcuprn.sys",
                    "USBDRV/printer/98-me/rdcuprmn.dll", "USBDRV/serial/nt-x86/rdcuser.sys")) {
+    # Case count: 7
     Test-Fact "98-up permits released payload $rel" ($rel -notmatch $releaseScopeDeny)
 }
 foreach ($rel in @("winwdm/rdcumidi.sys", "98-me/rdcuprn.sys", "USBDRV/serial/nt-x64/rdcuser.sys",
                    "nt-x86/rdcuaud.sys", "USBDRV/audio/nt-arm64/rdcuaud.sys")) {
+    # Case count: 5
     Test-Fact "98-up rejects misplaced legacy payload $rel" ($rel -match $releaseScopeDeny)
 }
 
+}
+if (Select-CheckGroup 17) {
 # A new file at the pin must be checked even without a local manifest row.
 $inventoryFixture = New-Fixture "fd-download-inventory"
 $pinRepo = Join-Path $inventoryFixture "fd"
@@ -3228,6 +3526,7 @@ foreach ($rel in @($cerDest) + ($trustCatalogs | Where-Object { $trustFiles.Cont
     $drift = $trustFiles.Clone()
     $drift[$rel] = @{ Hash = ('0' * 64); Source = $trustFiles[$rel].Source }
     $faults = @(Test-InstallerClassTrustPins $trustSource $drift)
+    # Case count: 5
     Test-Fact "the installer trust check rejects digest drift for $rel" `
         ($faults.Count -eq 1 -and $faults[0].Contains($rel))
 }
@@ -3255,6 +3554,7 @@ foreach ($use in $trustOperands) {
     $literal = '"' + $trustFiles[$use.Path].Hash + '"'
     $replaced = $trustSource.Replace($use.Operand, $use.Operand.Replace($use.Name, $literal))
     $faults = @(Test-InstallerClassTrustPins $replaced $trustFiles)
+    # Case count: 3
     Test-Fact "the installer trust check rejects a digest literal in $($use.Function)" `
         ($faults.Count -eq 1 -and $faults[0].Contains($use.Function) -and $faults[0].Contains($use.Name))
 }
@@ -3364,7 +3664,7 @@ Write-Text (Join-Path $driverVerFixture "scripts/class-release-files.sha256") @(
     "$releaseInfHash  nt-x86/rdcuflpn.inf  floppy/nt-x86/rdcuflpn.inf")
 Test-Case "the staged DriverVer check requires a package flavour" `
     (Invoke-Script $driverVerFixture "check-driverver.ps1") "fail" @("no package flavour directories")
-foreach ($flavour in @("base", "external")) {
+foreach ($flavour in @("release", "qemu")) {
     Write-Binary (Join-Path $flavours "$flavour/nt-x86/rdcuflpn.inf") ([IO.File]::ReadAllBytes($releaseInf))
 }
 Test-Case "the staged DriverVer check counts the pinned INFs compared across flavours" `
@@ -3398,6 +3698,7 @@ foreach ($rel in $unmappedPaths) { Write-Text (Join-Path $pinRepo "releases/$rel
 $unmappedPin = (Invoke-FixtureGit $pinRepo @("rev-parse", "HEAD")).Trim()
 $faults = @(Test-ClassDownloadInventory $payload $pinRepo $unmappedPin $fdFiles -CarriesUas $true)
 foreach ($rel in $unmappedPaths) {
+    # Case count: 2
     Test-Fact "the function-driver inventory rejects a pinned file without a package destination: $rel" `
         ($faults.Count -eq $unmappedPaths.Count -and $faults -ccontains "No Windows package destination for releases/$rel")
     Remove-Item -LiteralPath (Join-Path $pinRepo "releases/$rel")
@@ -3411,6 +3712,7 @@ foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x8
         Test-Fact "the package rejects a missing function-driver certificate" `
             ((@(Test-ClassReleaseFiles $payload $fdFiles) -join ' ') -match 'missing pinned function-driver release file')
     }
+    # Case count: 5
     Test-Fact "the function-driver inventory rejects missing $rel" `
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'missing pinned function-driver release file')
     [IO.File]::WriteAllBytes($path, $bytes)
@@ -3424,6 +3726,7 @@ foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/uas/nt-x64/
         Test-Fact "the package rejects a changed function-driver certificate" `
             ((@(Test-ClassReleaseFiles $payload $fdFiles) -join ' ') -match 'bytes differ from the pinned function-driver release file')
     }
+    # Case count: 6
     Test-Fact "the function-driver inventory rejects changed $rel" `
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'bytes differ from the pinned function-driver release blob')
     [IO.File]::WriteAllBytes($path, $bytes)
@@ -3433,179 +3736,16 @@ Test-Fact "the package accepts one copy of the pinned function-driver certificat
 foreach ($rel in @("nt-x64/$cerSource", "BOOT/legacy/$cerSource", "USBDRV/copy.cer")) {
     $path = Join-Path $payload $rel
     Write-Text $path @($fixtureFiles[$cerSource])
+    # Case count: 3
     Test-Fact "the package rejects an extra function-driver certificate at $rel" `
         ((@(Test-ClassReleaseFiles $payload $fdFiles) -join ' ') -match 'unexpected copy')
+    # Case count: 3
     Test-Fact "the download inventory rejects an extra function-driver certificate at $rel" `
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'unexpected copy')
     Remove-Item -LiteralPath $path
 }
-# The external checkout as rdc-usb-external-drivers holds it: its files, a
-# SHA256.TXT listing each with its hash, and NOTICE.md. A name past 8.3 is
-# one of the makers' own and is carried as it is.
-function Write-ExternalSums {
-    param([string]$Dir, [string[]]$Rels)
-    $lines = @()
-    foreach ($rel in $Rels) {
-        $h = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Dir $rel.Replace('/', '\'))).Hash.ToLowerInvariant()
-        $lines += ($h + "  " + $rel)
-    }
-    Write-Text (Join-Path $Dir "SHA256.TXT") $lines
 }
-$fx = New-PkgFixture "pkg-dl-external-good" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-# The fixture's two INFs do not use the production staging table.
-$checker = @'
-import hashlib
-from pathlib import Path
-import sys
-
-flag, checkout, operation, target = sys.argv[1:]
-assert flag == "--external-dir"
-checkout, target = Path(checkout), Path(target)
-controls = {
-    "SHA256.TXT": (checkout / "SHA256.TXT").read_bytes(),
-    "STAGE.TXT": b"COPY|98SE|external/vendor/rdcuext.inf|fixture\r\n",
-    "NOTICE.md": (checkout / "NOTICE.md").read_bytes(),
-}
-controls["CONTROL.TXT"] = "".join(
-    "{}  {}\r\n".format(hashlib.sha256(data).hexdigest(), name)
-    for name, data in controls.items()
-).encode("ascii")
-for name, data in controls.items():
-    path = target / name
-    if operation == "--emit-control":
-        path.write_bytes(data)
-    elif operation == "--check-control":
-        if not path.is_file() or path.read_bytes() != data:
-            sys.exit(1)
-    else:
-        sys.exit(2)
-'@
-Write-Text (Join-Path $fx "scripts\check-external-stage.py") ($checker -split '\r?\n')
-Write-Text (Join-Path "$fx-ext" "vendor\rdcuext.inf") @("[Version]")
-Write-Text (Join-Path "$fx-ext" "vendor\longfilename.inf") @("[Version]", "; a maker's own name")
-Write-Text (Join-Path "$fx-ext" "NOTICE.md") @("# fixture notice")
-Write-ExternalSums "$fx-ext" @("vendor/longfilename.inf", "vendor/rdcuext.inf")
-[void](Invoke-FixtureGit "$fx-ext" @("init", "-q"))
-[void](Invoke-FixtureGit "$fx-ext" @("add", "-A"))
-[void](Invoke-FixtureGit "$fx-ext" @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-q", "-m", "fixture"))
-$xhead = (Invoke-FixtureGit "$fx-ext" @("rev-parse", "HEAD")).Trim()
-Write-Text (Join-Path $fx "src\wdm\external.commit") @("# fixture", $xhead)
-$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-Download", "external", "-ExternalDir", "$fx-ext")
-Test-Case "the external download carries EXTDRV\ alone, a maker's long name kept" $r "pass" `
-    @("out\dl\external\release", ", with EXTDRV\ from rdc-usb-external-drivers at $xhead")
-$xdir = Join-Path $fx "out\dl\external\release"
-$xhash = if (Test-Path -LiteralPath (Join-Path $xdir "EXTDRV\vendor\rdcuext.inf")) { (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $xdir "EXTDRV\vendor\rdcuext.inf")).Hash.ToLowerInvariant() } else { "" }
-$xsums = if (Test-Path -LiteralPath (Join-Path $xdir "SHA256.TXT")) { [System.IO.File]::ReadAllText((Join-Path $xdir "SHA256.TXT")) } else { "" }
-Test-Fact "the external tree holds only the makers' files and NOTICE.md, and sums EXTDRV\'s" `
-    ($xhash -ne "" -and $xsums.Contains($xhash + "  EXTDRV/vendor/rdcuext.inf") -and
-     (Test-Path -LiteralPath (Join-Path $xdir "EXTDRV\vendor\longfilename.inf")) -and
-     (Test-Path -LiteralPath (Join-Path $xdir "EXTDRV\NOTICE.md")) -and
-     -not (Test-Path -LiteralPath (Join-Path $xdir "nt-x64")) -and
-     @(Get-ChildItem -LiteralPath $xdir).Count -eq 2)
-Test-Fact "the external tree contains every generated control file" (@(
-    @("SHA256.TXT", "STAGE.TXT", "NOTICE.md", "CONTROL.TXT") | Where-Object {
-        -not (Test-Path -LiteralPath (Join-Path $xdir "EXTDRV\$_") -PathType Leaf)
-    }).Count -eq 0)
-# Neither creation nor validation of external needs a base package.
-$packageRoot = Join-Path $fx "out\pkg"
-if (Test-Path -LiteralPath $packageRoot -PathType Container) {
-    Remove-Item -LiteralPath $packageRoot -Recurse -Force
-}
-Test-Case "external is made without a base package" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext")) "pass" @("SHA256.TXT and zip checked")
-Write-Text (Join-Path $xdir "BOOT\README.TXT") @("base BOOT file")
-Test-Case "BOOT is refused in the external download" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" @("BOOT is absent from the external download")
-Remove-Item -LiteralPath (Join-Path $xdir "BOOT\README.TXT")
-Remove-Item -LiteralPath (Join-Path $xdir "BOOT")
-# Check archive corruption independently of tree and checkout faults.
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$xzip = Join-Path $fx "out\dl\rdcu-release-external.zip"
-foreach ($fault in @("missing", "extra", "duplicate", "renamed", "changed", "sums")) {
-    $r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext")
-    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $xzip -PathType Leaf)) {
-        Test-Fact "the external download contains a rebuilt zip for the $fault entry case" $false
-        continue
-    }
-    $z = [System.IO.Compression.ZipFile]::Open($xzip, [System.IO.Compression.ZipArchiveMode]::Update)
-    try {
-        if ($fault -eq "missing") { $z.Entries[0].Delete() }
-        elseif ($fault -eq "extra" -or $fault -eq "duplicate") {
-            $name = if ($fault -eq "extra") { "extra.txt" } else { $z.Entries[0].FullName }
-            [void]$z.CreateEntry($name)
-        } elseif ($fault -eq "renamed") {
-            $z.Entries[0].Delete()
-            [void]$z.CreateEntry("EXTDRV\renamed.inf")
-        } else {
-            $entry = if ($fault -eq "sums") { $z.GetEntry("SHA256.TXT") } else { $z.Entries[0] }
-            $stream = $entry.Open()
-            try { $stream.SetLength(0); $stream.WriteByte(65) } finally { $stream.Dispose() }
-        }
-    } finally { $z.Dispose() }
-    Test-Case "external zip with $fault entry fails" `
-        (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" @("zip entry")
-}
-[void](Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext"))
-Write-Text (Join-Path $xdir "INSTALL.BAT") @("base file")
-Write-TreeSums $xdir
-Test-Case "external rejects a base file even with matching sums" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" @("INSTALL.BAT is in the download but not in the package")
-[void](Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext"))
-# The check holds EXTDRV\ to the checkout's SHA256.TXT and NOTICE.md: a tree
-# whose external payload is missing, changed or grown fails even when its
-# own SHA256.TXT is made to match it.
-Test-Case "the external download passes its own check" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "pass" `
-    @("out\dl\external\release:", "SHA256.TXT and zip checked, with EXTDRV")
-if (Test-Path -LiteralPath (Join-Path $xdir "EXTDRV")) { Remove-Item -LiteralPath (Join-Path $xdir "EXTDRV") -Recurse -Force }
-Write-TreeSums $xdir
-Test-Case "an external download without EXTDRV stops its check" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" `
-    @("EXTDRV is not in the tree")
-[void](Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext"))
-$externalInf = Join-Path $xdir "EXTDRV\vendor\rdcuext.inf"
-if (Test-Path -LiteralPath $externalInf -PathType Leaf) {
-    Remove-Item -LiteralPath $externalInf
-    Write-TreeSums $xdir
-    Test-Case "a file removed from EXTDRV stops its check" `
-        (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" `
-        @("EXTDRV\vendor\rdcuext.inf is in the checkout's SHA256.TXT but not in the download")
-} else {
-    Test-Fact "the external download contains the INF to remove for the missing-file case" $false
-}
-[void](Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext"))
-Write-Text (Join-Path $xdir "EXTDRV\vendor\rdcuext.inf") @("changed")
-Write-TreeSums $xdir
-Test-Case "a file changed in EXTDRV stops its check" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" `
-    @("EXTDRV\vendor\rdcuext.inf does not match the hash the checkout's SHA256.TXT gives")
-[void](Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext"))
-Write-Text (Join-Path $xdir "EXTDRV\vendor\extra.inf") @("extra")
-Write-TreeSums $xdir
-Test-Case "a file the checkout's SHA256.TXT does not list stops its check" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" `
-    @("EXTDRV\vendor\extra.inf is in the download but the checkout's SHA256.TXT does not list it")
-# Even matching control bytes cannot authorize a path absent from the payload.
-$checker = $checker.Replace('external/vendor/rdcuext.inf', 'external/vendor/missing.inf')
-Write-Text (Join-Path $fx "scripts\check-external-stage.py") ($checker -split '\r?\n')
-Test-Case "external rejects a generated STAGE path outside the payload inventory" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext")) "fail" `
-    @("STAGE.TXT names missing or unlisted path external/vendor/missing.inf")
-$checker = $checker.Replace('external/vendor/missing.inf', 'external/vendor/rdcuext.inf')
-Write-Text (Join-Path $fx "scripts\check-external-stage.py") ($checker -split '\r?\n')
-Test-Case "qemu external tree and zip are made" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "qemu", "-NoFloppy", "-DownloadsOnly", "-Download", "external", "-ExternalDir", "$fx-ext")) "pass" @("out\dl\external\qemu", "SHA256.TXT and zip checked")
-Test-Case "qemu external tree and zip pass their check" `
-    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "qemu", "-NoFloppy", "-CheckDownloads", "-Download", "external", "-ExternalDir", "$fx-ext")) "pass" @("SHA256.TXT and zip checked")
-# A checkout whose file is not the bytes its SHA256.TXT gives is refused.
-Write-Text (Join-Path "$fx-ext" "vendor\rdcuext.inf") @("[Version]", "; changed after the list")
-[void](Invoke-FixtureGit "$fx-ext" @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-q", "-a", "-m", "changed"))
-$xhead = (Invoke-FixtureGit "$fx-ext" @("rev-parse", "HEAD")).Trim()
-Write-Text (Join-Path $fx "src\wdm\external.commit") @("# fixture", $xhead)
-$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-Download", "external", "-ExternalDir", "$fx-ext")
-Test-Case "an external file that is not the bytes its SHA256.TXT gives is refused" $r "fail" @("not the bytes its SHA256.TXT gives")
-
+if (Select-CheckGroup 19) {
 # The receipt follows the pin's tree even when the checkout and out folder
 # contain a receipt from a later commit. The fixture supplies the FD scripts.
 $fx = New-PkgFixture "pkg-storage-receipt" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys=1"))
@@ -3639,7 +3779,7 @@ Write-Text (Join-Path $cls "scripts\build-test.ps1") @(
     'param([string]$Msvc, [string]$Ddk, [string]$Out)',
     '[void](New-Item -ItemType Directory -Force -Path $Out)',
     'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.sys") -Value "fixture" -Encoding ASCII',
-    'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.inf") -Value @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) fixture", "[Version]") -Encoding ASCII'
+    'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.inf") -Value @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) fixture", "[Version]", ''Signature="$Chicago$"'') -Encoding ASCII'
 )
 Write-Text (Join-Path $cls "src\test\audio\uac1\README.TXT") @("fixture")
 foreach ($name in @("rdcuuac1.imports", "rdcumsc.imports", "rdcumsc.amd64.imports")) {
@@ -3684,6 +3824,7 @@ foreach ($rel in @("rdcumsc.sys", "rdcumsio.pdr", "amd64\rdcumsc.sys")) {
     $builtRel = if ($rel -like "amd64\*") { $rel } else { "x86\$rel" }
     $built = (Get-FileHash -LiteralPath (Join-Path $cls "fixture-ms\$builtRel")).Hash
     $staged = (Get-FileHash -LiteralPath (Join-Path $msOut $rel)).Hash
+    # Case count: 3
     Test-Fact "older build stages the built $rel" ($staged -eq $built)
 }
 Test-Fact "older build keeps rdcumsc.inf bytes" (
@@ -3691,11 +3832,13 @@ Test-Fact "older build keeps rdcumsc.inf bytes" (
     (Get-FileHash -LiteralPath (Join-Path $msOut "rdcumsc.inf")).Hash)
 foreach ($name in @("rdcumsio.inf", "rdcumscw.inf")) {
     $lines = @(Get-Content -LiteralPath (Join-Path $msOut $name))
+    # Case count: 2
     Test-Fact "older build stamps $name" ($lines -ccontains "DriverVer=$msDate,0.1.0.0")
 }
 Test-Fact "older build omits the storage receipt" (-not (Test-Path -LiteralPath $msReceipt))
 Test-Case "storage package accepts the older build without a receipt" (Invoke-Packages $fx) "pass"
 foreach ($name in $msNames[0..3]) {
+    # Case count: 4
     Test-Fact "older package includes 98-me/$name" (Test-Path -LiteralPath (Join-Path $msDownload "98-me/$name") -PathType Leaf)
 }
 Test-Fact "older build packages without a storage receipt" (-not (Test-Path -LiteralPath (Join-Path $msDownload $msRel)))
@@ -3727,6 +3870,7 @@ foreach ($name in $msNames) {
     $built = (Get-FileHash -LiteralPath (Join-Path $fx "obj\class\msc\x86\$name")).Hash
     $staged = (Get-FileHash -LiteralPath (Join-Path $msOut $name)).Hash
     $download = (Get-FileHash -LiteralPath (Join-Path $msDownload $rel)).Hash
+    # Case count: 5
     Test-Fact "$rel keeps the FD build bytes and is summed" ($built -eq $staged -and $staged -eq $download -and
         $msSums -ccontains "$($download.ToLowerInvariant())  $rel")
 }
@@ -3741,6 +3885,8 @@ Test-Case "storage package refuses a validator that differs from the pin" (Invok
 $msOtherHead = (Invoke-FixtureGit $cls @("rev-parse", "HEAD")).Trim()
 Test-Case "class build identifies a checkout at the wrong revision" (Invoke-Script $fx "build-class.ps1" $msBuildArgs) "fail" @("requires the class checkout at pin $msNewPin (HEAD is $msOtherHead)")
 
+}
+if (Select-CheckGroup 20) {
 # Exercise the UAS script rewrite without running the real FD toolchain.
 $fx = New-Fixture "class-uas-include"
 $cls = Join-Path $fx "fixture's class"
@@ -3759,7 +3905,7 @@ foreach ($name in @("rdcuuac1.imports", "rdcuas.imports", "rdcuas.amd64.imports"
     Write-Text (Join-Path $cls "scripts\imports\$name") @("fixture")
 }
 foreach ($name in @("rdcuas.inf", "rdcuasio.inf")) {
-    Write-Text (Join-Path $cls "src\class\uas\$name") @("[Version]", "DriverVer=@DRIVERVER_DATE@,0.1.0.0")
+    Write-Text (Join-Path $cls "src\basic\uas\$name") @("[Version]", "DriverVer=@DRIVERVER_DATE@,0.1.0.0")
 }
 Write-Text (Join-Path $cls "src\include\fixture.h") @("fixture header")
 $uaRel = "scripts/build-uasfe.ps1"
@@ -3792,8 +3938,8 @@ $uaBuild = Join-Path $fx "scripts\build-class.ps1"
 $uaWrapper = [IO.File]::ReadAllText((Join-Path $repo "scripts\build-class.ps1"))
 [IO.File]::WriteAllText($uaBuild, $uaWrapper.Replace("9300b9aed76ff0bf272967e11df6df0715c31510", $uaBlob), [Text.Encoding]::ASCII)
 $uaArgs = @("-ClassDir", $cls)
-$uaCopy = Join-Path $fx "obj\class\uas\build-uasfe-pin.ps1"
-$uaPdr = Join-Path $fx "out\class\uas\rdcuasio.pdr"
+$uaCopy = Join-Path $fx "obj\basic\uas\build-uasfe-pin.ps1"
+$uaPdr = Join-Path $fx "out\basic\uas\rdcuasio.pdr"
 $uaOriginalHash = (Get-FileHash -LiteralPath $uaScript).Hash
 $uaResult = Invoke-Script $fx "build-class.ps1" $uaArgs
 Test-Case "class build uses a generated UAS script for the affected blob" $uaResult "pass" @("UAS fixture ran from $uaCopy")
@@ -3807,10 +3953,12 @@ Test-Fact "UAS rewrite leaves the class checkout bytes intact" (
 Add-Content -LiteralPath $uaScript -Value "# different blob" -Encoding ASCII
 $uaResult = Invoke-Script $fx "build-class.ps1" $uaArgs
 Test-Case "class build refuses a working-tree edit of the affected UAS script" $uaResult "fail" @("The UAS build script must match the pin") @("UAS fixture ran")
-[void](Invoke-FixtureGit $cls @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-qam", "different UAS blob"))
+[void](New-Item -ItemType Directory -Path (Join-Path $cls "src\class"))
+[void](Invoke-FixtureGit $cls @("mv", "src/basic/uas", "src/class/uas"))
+[void](Invoke-FixtureGit $cls @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-qam", "legacy UAS layout and different build script"))
 Write-Text $uaPinFile @(Invoke-FixtureGit $cls @("rev-parse", "HEAD"))
 $uaResult = Invoke-Script $fx "build-class.ps1" $uaArgs
-Test-Case "class build executes another pinned UAS blob directly" $uaResult "pass" @("UAS fixture ran from $uaScript")
+Test-Case "class build executes another pinned UAS blob directly and reads the legacy INF folder" $uaResult "pass" @("UAS fixture ran from $uaScript")
 Test-Fact "different UAS blob leaves no generated script" (-not (Test-Path -LiteralPath $uaCopy))
 
 # Build and package Audio from pins before and after it was published.
@@ -3842,6 +3990,8 @@ Write-Text (Join-Path $audioFx "src/wdm/class.commit") @($newPin)
 Test-Case "base packaging requires the other pinned offer trees" (Invoke-Packages $audioFx) "fail" @("lacks releases/$midiOffer")
 
 
+}
+if (Select-CheckGroup 21) {
 $fx = New-PkgFixture "pkg-video" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys=1"))
 $cls = "$fx-class"
 $vdBuildArgs = @("-ClassDir", $cls)
@@ -3859,7 +4009,7 @@ Write-Text (Join-Path $cls "scripts\build-test.ps1") @(
     'param([string]$Msvc, [string]$Ddk, [string]$Out)',
     '[void](New-Item -ItemType Directory -Force -Path $Out)',
     'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.sys") "fixture"',
-    'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) fixture", "[Version]") -Encoding ASCII'
+    'Set-Content -LiteralPath (Join-Path $Out "rdcuuac1.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) fixture", "[Version]", ''Signature="$Chicago$"'') -Encoding ASCII'
 )
 Write-Text (Join-Path $cls "src\test\audio\uac1\README.TXT") @("fixture")
 foreach ($name in @("rdcuuac1.imports", "rdcuvdu.imports")) {
@@ -3923,9 +4073,11 @@ $vdSums = if (Test-Path -LiteralPath $vdSumsPath -PathType Leaf) { Get-Content -
 foreach ($dir in $vdRels) {
     $rel = "$dir\rdcucam.exe"
     $vdPkgExe = Join-Path $vdPkg $rel
+    # Case count: 2
     Test-Fact "$rel has the staged bytes and a SHA-256 line" ((Test-Path -LiteralPath $vdPkgExe -PathType Leaf) -and
         $vdHash -eq (Get-FileHash -LiteralPath $vdPkgExe).Hash.ToLowerInvariant() -and
         $vdPackageResult.Output -match ("(?m)^  " + [regex]::Escape($rel) + "  \d+ bytes  $vdHash$"))
+    # Case count: 2
     Test-Fact "$rel is summed in the base download" ($vdSums -ccontains "$vdHash  $($rel.Replace('\', '/'))")
 }
 Test-Fact "the viewer goes only to the two x86 video folders" (@(Get-ChildItem -LiteralPath $vdPkg -Recurse -File -Filter "rdcucam.exe").Count -eq 2)
@@ -3985,8 +4137,10 @@ Test-Fact "the viewer without an import list is built but never staged" `
     ((Test-Path -LiteralPath (Join-Path $fx "obj\class\video\x86\rdcucam.exe") -PathType Leaf) -and
      (-not (Test-Path -LiteralPath $vdExe)))
 
+}
 if (-not $DownloadsOnly) {
 
+if (Select-CheckGroup 22) {
 $fx = New-Fixture "imports-class-list"
 Write-Binary (Join-Path $fx "out/class/drv/rdcudrv.sys") (New-PeFixture "x86" @($ntos))
 Write-Text (Join-Path $fx "out/class/drv/rdcudrv.imports") @("# fixture", "ntoskrnl.exe!IoCreateDevice", "ntoskrnl.exe!KeBugCheckEx")
@@ -4012,6 +4166,19 @@ Test-Case "an import the amd64 list lacks stops the build, though the x86 list h
 Remove-Item -LiteralPath (Join-Path $fx "out/class/drv/rdcudrv.amd64.imports")
 Test-Case "a class driver's amd64 image with no amd64 list stops the build; the x86 list is not taken for it" (Invoke-Script $fx "check-imports.ps1" @()) "fail" `
     @("rdcudrv.sys: no import list", "rdcudrv.sys-amd64.allow") @("rdcudrv.sys (amd64): 2 imports")
+$fx = New-Fixture "imports-basic-uas"
+$uasDir = Join-Path $fx "out/basic/uas"
+Write-Binary (Join-Path $uasDir "rdcuas.sys") (New-PeFixture "x86" @($ntos))
+Write-Binary (Join-Path $fx "out/pkg/release/USBDRV/uas/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($ntos))
+$uasImports = @("ntoskrnl.exe!IoCreateDevice", "ntoskrnl.exe!KeBugCheckEx")
+Write-Text (Join-Path $uasDir "rdcuas.imports") $uasImports
+Write-Text (Join-Path $uasDir "rdcuas.amd64.imports") $uasImports
+Test-Case "UAS build and package copies use the lists in out/basic/uas" (Invoke-Imports $fx) "pass" `
+    @("rdcuas.sys (x86): 2 imports, each in its list", "rdcuas.sys (amd64): 2 imports, each in its list")
+Remove-Item -LiteralPath (Join-Path $uasDir "rdcuas.amd64.imports")
+Write-Text (Join-Path $fx "out/class/uas/rdcuas.amd64.imports") $uasImports
+Test-Case "the UAS import check ignores a stale list in the class folder" (Invoke-Imports $fx) "fail" `
+    @("rdcuas.sys: no import list", "rdcuas.sys-amd64.allow")
 $fx = New-PkgFixture "pkg-header-comment" ($infHead + @("[SourceDisksFiles.amd64] ; the amd64 files", "rdcuxhci.sys = 1", "rdcumiss.sys = 1"))
 Test-Case "a file named under a section header with a comment, missing from its folder, stops the packaging" (Invoke-Packages $fx) "fail" `
     @("nt-x64: its INF or txtsetup.oem names rdcumiss.sys, which is not in the folder")
@@ -4033,7 +4200,6 @@ Test-Case "winwdm\ is made with the two INFs, dated, and the two images; the HID
       "HID minidriver is not carried", "HID class stand-in is not carried") @("winwdm\rdcucmw.inf", "winwdm\rdcucmf.inx", "winwdm\rdcuusbd.sys")
 # A file's SHA-256, or a text no hash equals where the file is not there,
 # so that a fact about a file the packaging did not make fails as a case.
-function Get-FixtureHash { param([string]$Path) if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path).Hash } return "missing: $Path" }
 $wwOutPath = Join-Path $fx "out\pkg\release\winwdm\rdcuxhcw.inf"
 $wwOut = if (Test-Path -LiteralPath $wwOutPath -PathType Leaf) { [System.IO.File]::ReadAllText($wwOutPath) } else { "" }
 Test-Fact "winwdm\rdcuxhcw.inf carries the DriverVer date of the build's rdcuxhci.inf and no placeholder" `
@@ -4117,6 +4283,7 @@ for ($mask = 1; $mask -le 7; $mask++) {
     if ($mask -eq 7) {
         Test-Case "the complete printer set is carried" (Invoke-Packages $fx) "pass" @("winwdm\rdcuprnw.inf", "winwdm\rdcuprn.sys", "winwdm\rdcuprmn.dll")
     } else {
+        # Case count: 6
         Test-Case "partial printer set $mask fails" (Invoke-Packages $fx) "fail" @("must be all three or none")
     }
 }
@@ -4132,7 +4299,10 @@ try {
 } finally {
     $env:RDCU_DRIVERVER_DATE = $oldOverridePin
 }
+}
 
+$x64Plain = $infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1")
+if (Select-CheckGroup 23) {
 # Record 0097: exercise both audio layouts through the real package script.
 $fx = New-PkgFixture "pkg-audio" $x64Plain
 $avOut = Join-Path $fx "out\class\ntav"
@@ -4181,6 +4351,7 @@ foreach ($name in ($avImages + $avNtInfs)) {
     $file = Join-Path $avOut $name
     $bytes = [IO.File]::ReadAllBytes($file)
     Remove-Item -LiteralPath $file
+    # Case count: 4
     Test-Case "audio set missing $name is refused" (Invoke-Packages $fx) "fail" @($avError)
     Write-Binary $file $bytes
 }
@@ -4200,8 +4371,10 @@ foreach ($pair in @(
         $file = Join-Path $pair.Dir $name
         if ($name -like "*.inf") {
             $text = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { "" }
+            # Case count: 4
             Test-Fact "$file carries the package's date and version" ($text -match "(?m)^DriverVer\s*=\s*01/02/2026,$avVersion\r?$")
         } else {
+            # Case count: 4
             Test-Fact "$file is the checked x86 image" ((Get-FixtureHash $file) -eq (Get-FixtureHash (Join-Path $avOut $name)))
         }
     }
@@ -4230,6 +4403,8 @@ $avBuild = Invoke-Script $fx "build-class.ps1" @("-ClassDir", "$fx-class")
 Test-Case "class build skips audio on an older pin" $avBuild "pass" @("out\class\ntav: the class pin has no complete audio and MIDI build")
 Test-Fact "older pin clears the previous class build's audio output" (-not (Test-Path -LiteralPath $avOut))
 
+}
+if (Select-CheckGroup 24) {
 # The installer entry points and their programs are a complete set.
 # This fixture has no core programs, regardless of the caller's core path.
 function Invoke-EntryPackages {
@@ -4254,6 +4429,7 @@ foreach ($rel in @("tools\rdcuinst\README.TXT", "INSTALL.BAT")) {
 Test-Case "installer source text without binaries leaves out the entire set" (Invoke-EntryPackages $fx) "pass" `
     @("no installer executable was built")
 foreach ($rel in $installerSources.Keys) {
+    # Case count: 12
     Test-Fact "no installer build leaves out $rel" (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$rel")))
     if ($rel -like "*.EXE") { Write-Text (Join-Path $fx $installerSources[$rel]) @("fixture $rel") }
 }
@@ -4264,9 +4440,11 @@ foreach ($rel in $installerSources.Keys) {
     if ($rel -notlike "*.EXE") {
         $content = [IO.File]::ReadAllText($dst)
         $fullText = if ($rel -eq "INSTALL.BAT") { "nt31, nt35, nt351, nt4" } else { "On Windows 95 the drivers run under rdc-winwdm" }
+        # Case count: 2
         Test-Fact "$rel renders full scope" ($content.Contains($fullText) -and $content -notmatch '@SCOPE:')
         continue
     }
+    # Case count: 10
     Test-Fact "$rel matches its source" ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $dst).Hash)
 }
 foreach ($rel in $installerSources.Keys) {
@@ -4274,11 +4452,15 @@ foreach ($rel in $installerSources.Keys) {
     $saved = [System.IO.File]::ReadAllBytes($src)
     Remove-Item -LiteralPath $src
     $result = Invoke-EntryPackages $fx
+    # Case count: 12
     Test-Case "the installer set without $rel stops packaging" $result "fail" @("incomplete installer set", "missing $rel")
+    # Case count: 12
     Test-Fact "a partial installer set copies no entry points" (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\SETUP.EXE")))
     [System.IO.File]::WriteAllBytes($src, $saved)
 }
 
+}
+if (Select-CheckGroup 25) {
 # The connection manager's cm\ folders, the mark service and RDCUQUAL
 # (design record 0017, section 7.2 and step 10; roadmap task 13.6). The
 # fixture's parts are marked present by a file of each part's source; their
@@ -4452,6 +4634,8 @@ Test-Case "hosted networking without its image stops packaging" (Invoke-Packages
 Write-Text (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys") @("x86 ndis5 image")
 Remove-Item -LiteralPath (Join-Path $fx "src\wdm\net\rdcunetw.inf")
 Test-Case "hosted networking without its INF stops packaging" (Invoke-Packages $fx) "fail" @("winwdm\rdcunetw.inf: its source")
+}
+if (Select-CheckGroup 26) {
 # RDCUQUAL from a stand-in core: a git repository holding the field guide,
 # its head pinned by src\wdm\core.commit, its build output beside.
 function New-QualCore {
@@ -4515,6 +4699,8 @@ $core = New-QualCore $fx
 $r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
 Test-Case "an RDCUQUAL program of no bytes stops the packaging" $r "fail" @("tools\rdcuqual\RDCUQUAL.EXE: the package does not hold it (or it is empty)") @("tools\rdcuqual\RDCUQUAL.TXT: the package does not hold it")
 
+}
+if (Select-CheckGroup 27) {
 # The floppy takes the catalog an INF names by a quoted value with a comment.
 $fx = New-PkgFixture "floppy-quoted-catalog" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 $pk = Join-Path $fx "nt-x64"
@@ -4576,6 +4762,8 @@ Test-Fact "the floppy has no [Config.rdcuhlpr], so the helper's service is Start
 Test-Fact "RDCUXHCI keeps the helper on its dll line" `
     (@((Get-OemSection $oemReal "Files.scsi.RDCUXHCI") | Where-Object { $_ -match '^dll\s*=\s*d1,\s*rdcuhlpr\.sys$' }).Count -eq 1)
 
+}
+if (Select-CheckGroup 28) {
 # The reuse of a test program (tests\testcache.ps1): its cases, on files of their own and a
 # stand-in toolchain (tests\test-testcache.ps1), run with RDCU_REBUILD=1 in their
 # environment, as a caller may have it, which the cases set for themselves.
@@ -4606,20 +4794,13 @@ Test-Fact "the host suites' stamp reads the toolchain's PATH, this process's exp
     (($te.Vars["PATH"] -eq "$tk\VC98\Bin;$tk\Common\MSDev98\Bin;$($env:PATH)") -and
      ((@($te.ToolDirs) -join "|") -eq "$tk\VC98\Bin|$tk\Common\MSDev98\Bin"))
 
+}
+if (Select-CheckGroup 29) {
 # ---- the names check (scripts\check-names.ps1; design record 0017, B2 and B4) ----
 
 $asc = [System.Text.Encoding]::ASCII
 $wide = [System.Text.Encoding]::Unicode
 # An image the import check passes, with a string appended after it.
-function New-NamesImage {
-    param([byte[]]$Tail)
-    return [byte[]]((New-PeFixture "x86" @($ntos)) + [byte[]](0) + $Tail + [byte[]](0))
-}
-function Invoke-Names {
-    param([string]$Fixture)
-    return Invoke-Script $Fixture "check-names.ps1"
-}
-
 # The images of these cases sit outside the outputs the check's table of
 # parts lists (out\wdm\<arch>\<flavour>\cm), so no arrival is asked of
 # them; the check reads every rdcucm.sys by name wherever it is.
@@ -4662,6 +4843,8 @@ Write-Binary (Join-Path $fx "out/other/RDCUPFW.SYS") (New-NamesImage ($asc.GetBy
 Test-Case "in a scan of -Path files, a kept row for a file not among them is not judged" `
     (Invoke-Script $fx "check-names.ps1" @("-Path", (Join-Path $fx "out/other/RDCUPFW.SYS"))) "pass" @("OK: names check: 1 image(s)", "the files named")
 
+}
+if (Select-CheckGroup 30) {
 # ---- the older systems' INF check (scripts\check-wwinf.ps1; record 0053, Q1108) ----
 
 function Invoke-WwInf { param([string]$Fixture, [string[]]$Arguments = @()) return Invoke-Script $Fixture "check-wwinf.ps1" $Arguments }
@@ -4702,8 +4885,10 @@ $wwCases = @(
 )
 $wwText = ($wwGood -join "`r`n") + "`r`n"
 foreach ($c in $wwCases) {
+    # Case count: 20
     Test-Fact "the fixture INF holds the text the case '$($c.Name)' changes" ($wwText.Contains($c.From))
     [System.IO.File]::WriteAllBytes($wwInf, [System.Text.Encoding]::ASCII.GetBytes($wwText.Replace($c.From, $c.To)))
+    # Case count: 20
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 Write-Text $wwInf $wwGood
@@ -4722,6 +4907,7 @@ foreach ($change in @(
     @{ From = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy"; To = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy,RDCUPRN.Monitor"; Has = "NT section must not copy its monitor" }
 )) {
     [System.IO.File]::WriteAllText($prnInf, $prnText.Replace($change.From, $change.To), [System.Text.Encoding]::ASCII)
+    # Case count: 3
     Test-Case "printer invariant $($change.Has)" (Invoke-WwInf $fx @("-Path", $prnInf)) "fail" @($change.Has)
 }
 Remove-Item -LiteralPath $prnInf
@@ -4737,8 +4923,10 @@ $wwScanCases = @(
     @{ Name = "two AddReg lines in the Windows 95 form"; From = "AddReg=M.AddReg"; To = "AddReg=M.AddReg`r`nAddReg=M.AddReg"; Has = @("[m] has more than one AddReg line") }
 )
 foreach ($c in $wwScanCases) {
+    # Case count: 4
     Test-Fact "the fixture INF holds the text the case '$($c.Name)' changes" ($wwText.Contains($c.From))
     [System.IO.File]::WriteAllBytes($wwInf, [System.Text.Encoding]::ASCII.GetBytes($wwText.Replace($c.From, $c.To)))
+    # Case count: 4
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 # An INF of src\wdm\class that is not for these systems (rdcuvdu.inf, the webcam driver's, which
@@ -4810,8 +4998,10 @@ $wwBusCases = @(
     @{ Name = "an id bound to a second install section"; From = "%R%=R.Dev,USB\RDCUXHCI_ROOT_HUB`r`n"; To = "%R%=R.Dev,USB\RDCUXHCI_ROOT_HUB`r`n%D%=R.Dev,PCI\CC_0C0330`r`n"; Has = @("id 'PCI\CC_0C0330' is bound to [x.dev] and to [r.dev]") }
 )
 foreach ($c in $wwBusCases) {
+    # Case count: 15
     Test-Fact "the fixture image INF holds the text the case '$($c.Name)' changes" ($wwBusText.Contains($c.From))
     [System.IO.File]::WriteAllBytes($busInf, [System.Text.Encoding]::ASCII.GetBytes($wwBusText.Replace($c.From, $c.To)))
+    # Case count: 15
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 Remove-Item -LiteralPath (Join-Path $fx "src/wdm/rdcuxhci.inf")
@@ -4830,8 +5020,10 @@ Test-Case "rdcuehcw.inf with its UHCI and OHCI lines beside rdcuehci.inf's passe
 foreach ($line in @("%D%=X.Dev,PCI\CC_0C0300", "%D%=X.Dev,PCI\CC_0C0310", "%R%=R.Dev,USB\RDCUUHCI_ROOT_HUB", "%R%=R.Dev,USB\RDCUOHCI_ROOT_HUB",
         "%D%=X.Dev,PCI\VEN_1033&DEV_00E0", "%D%=X.Dev,PCI\VEN_1106&DEV_3104", "%D%=X.Dev,PCI\VEN_8086&DEV_24CD", "%D%=X.Dev,PCI\VEN_8086&DEV_293A", "%D%=X.Dev,PCI\VEN_8086&DEV_293C")) {
     $id = ($line -split ",")[1]
+    # Case count: 9
     Test-Fact "the fixture rdcuehcw.inf holds $line" ($ehBus.Contains("$line`r`n"))
     [System.IO.File]::WriteAllBytes($ehInf, [System.Text.Encoding]::ASCII.GetBytes($ehBus.Replace("$line`r`n", "")))
+    # Case count: 9
     Test-Case "rdcuehcw.inf without its line for $id fails" (Invoke-WwInf $fx) "fail" @("$id, which this file adds beyond rdcuehci.inf's ids, is not in its models")
 }
 # The real EHCI pair, held value for value to rdcuehci.inf: rdcuehcw.inf now
@@ -4851,8 +5043,10 @@ $ehValueCases = @(
     @{ Name = "another EHCI value differs"; From = "HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1"; To = "HKR,,RdcUsbBulkOnlyOwnId,0x00010003,0"; Has = @("on NT writes \rdcusbbulkonlyownid as 65539|0, rdcuehci.inf's [ehci.dev.ntx86] on Windows 2000 as 65539|1") }
 )
 foreach ($c in $ehValueCases) {
+    # Case count: 5
     Test-Fact "the EHCI INF holds the text the case '$($c.Name)' changes" ($ehBus.Contains($c.From))
     [System.IO.File]::WriteAllBytes($ehInf, [System.Text.Encoding]::ASCII.GetBytes($ehBus.Replace($c.From, $c.To)))
+    # Case count: 5
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 # The real xHCI pair matches value for value, including Bulk-Only 0
@@ -4871,8 +5065,10 @@ $xhValueCases = @(
     @{ Name = "xHCI another value differs"; From = "HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1"; To = "HKR,,RdcUsbBulkOnlyOwnId,0x00010003,0"; Has = @("on NT writes \rdcusbbulkonlyownid as 65539|0") }
 )
 foreach ($c in $xhValueCases) {
+    # Case count: 5
     Test-Fact "the xHCI INF holds the text the case '$($c.Name)' changes" ($xhBus.Contains($c.From))
     [System.IO.File]::WriteAllBytes($xhInf, [System.Text.Encoding]::ASCII.GetBytes($xhBus.Replace($c.From, $c.To)))
+    # Case count: 5
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 # Invoke-Script gives -Root the fixture; this run's -Root is the repository,
@@ -4896,9 +5092,12 @@ foreach ($change in @(
     @{ From = 'AddService=rdcunet,0x00000002'; To = 'AddService=rdcunet,0'; Why = "no function service" }
 )) {
     Write-Text (Join-Path $fx "src\wdm\net\rdcunetw.inf") @($netHosted.Replace($change.From, $change.To))
+    # Case count: 5
     Test-Case "hosted networking refuses $($change.Why)" (Invoke-WwInf $fx) "fail" @("older systems' INF check")
 }
 
+}
+if (Select-CheckGroup 31) {
 # ---- the path check (scripts\check-paths.ps1) ----
 
 $fx = New-Fixture "paths-planted"
@@ -4964,6 +5163,8 @@ Test-Case "a kept row whose string holds none of the names is refused" (Invoke-N
 Write-Text (Join-Path $fx "scripts/names/kept.allow") @("# fixture", "rdcucm.sys | xHCI98")
 Test-Case "a kept row without its reason is refused" (Invoke-Names $fx) "fail" @("not <file name> | <string> | <reason>")
 
+}
+if (Select-CheckGroup 32) {
 # ---- the platform check -------------------------------------------------------------
 
 $platform = { param($f) Invoke-Script $f "check-platform.ps1" }
@@ -5051,6 +5252,8 @@ Write-Text (Join-Path $fx "docs/design/0002_second.md") @("# Second design")
 Test-Case "a duplicate number followed by an underscore fails" (Invoke-Lists $fx) "fail" `
     @("duplicate number 0002 in", "docs/design/0002-first.md", "docs/design/0002_second.md")
 
+}
+if (Select-CheckGroup 33) {
 # ---- the F6 check (scripts\check-f6-oem.py) -------------------------------------
 
 # The check's own altered-copy cases, run against the repository's two files.
@@ -5117,6 +5320,8 @@ $oemText = [System.IO.File]::ReadAllText($oem32)
 Test-Case "an import copy whose service key is empty stops the build at the F6 check" (Invoke-Build $fx) "fail" `
     @("== F6 check", "usbd.sys is ('d2', ''), not ('d2', 'usbd')") @($folderStep, "BUILD PASSED")
 
+}
+if (Select-CheckGroup 34) {
 # ---- the key check (scripts\check-keys.ps1; design record 0049) ---------------------
 #
 # The key forms are made from their bytes here, never written whole in this
@@ -5187,6 +5392,8 @@ Remove-Item -LiteralPath (Join-Path $fx "pkg/nt-x64/cm/rdcucm.dat")
 Test-Case "with -Path, a folder with none passes" (Invoke-Keys $fx @("-Path", (Join-Path $fx "pkg"))) "pass" @("OK: key check: 0 file(s) read")
 Test-Case "with -Path, a folder that is not there fails" (Invoke-Keys $fx @("-Path", (Join-Path $fx "nowhere"))) "fail" @("key check: no folder")
 
+}
+if (Select-CheckGroup 35) {
 # ---- the DriverVer date (scripts\driverver.ps1, scripts\check-driverver.ps1) ----
 
 . (Join-Path $repo "scripts\driverver.ps1")
@@ -5292,7 +5499,7 @@ $shimName = Join-Path $vfx $shimRel
 $shimLines = Get-Content -LiteralPath (Join-Path $repo $shimRel)
 Write-Text $shimName $shimLines
 function Invoke-VersionCheck { return Invoke-Script $vfx "check-version.ps1" }
-Test-Case "release version sources use the header and Common Controls keeps its own version" (Invoke-VersionCheck) "pass" @("OK: release version check: 0.1.1.0")
+Test-Case "release version sources use the header and Common Controls keeps its own version" (Invoke-VersionCheck) "pass" @("OK: release version check: 0.1.2.0")
 Write-Text (Join-Path $vfx "tests\host\host-test.manifest") @(
     '<assembly manifestVersion="1.0">',
     '  <assemblyIdentity version="1.0.0.0" name="RdcUsb.HostTest"/>',
@@ -5329,6 +5536,7 @@ foreach ($change in @(
     @{ Path = (Join-Path $vfx $headerName); Lines = $headerLines; Before = '#define XHCI_VER_CSV RDCU_VERSION_MAJOR,RDCU_VERSION_MINOR,RDCU_VERSION_PATCH,RDCU_VERSION_BUILD'; After = '#define XHCI_VER_CSV 9,9,9,9'; Has = 'rdcu_version.h:' }
 )) {
     Write-Text $change.Path @($change.Lines | ForEach-Object { $_.Replace($change.Before, $change.After) })
+    # Case count: 5
     Test-Case "release version check refuses $($change.After)" (Invoke-VersionCheck) "fail" @($change.Has)
     Write-Text $change.Path $change.Lines
 }
@@ -5345,7 +5553,9 @@ $sourceManifest = ($manifestLines -join "`r`n") + "`r`n"
 $expectedManifest = $sourceManifest.Replace('@RDCU_WINDOWS_VERSION@', $changedVersion)
 foreach ($relativeManifest in @("installer\application.manifest", "tree\tree.manifest")) {
     $stagedManifest = [IO.File]::ReadAllText((Join-Path $programStage $relativeManifest))
+    # Case count: 2
     Test-Fact "program staging stamps $relativeManifest and preserves Common Controls" ($stagedManifest -ceq $expectedManifest)
+    # Case count: 2
     Test-Fact "program staging leaves the source $relativeManifest intact" `
         ([IO.File]::ReadAllText((Join-Path $vfx "src\$relativeManifest")) -ceq $sourceManifest)
 }
@@ -5363,8 +5573,12 @@ $pfwHeader = $headerLines -creplace '^#define RDCU_VERSION_MAJOR [0-9]+$', '#def
     -creplace '^#define RDCU_VERSION_MINOR [0-9]+$', '#define RDCU_VERSION_MINOR 17'
 Write-Text (Join-Path $vfx $headerName) $pfwHeader
 $pfwVersion = Get-WindowsVersion $vfx
-$leImage = New-LeFixture -FixedService @{ Device = 1; Service = 2 }
+# A service byte pattern in data is outside the code scan.
+$leImage = New-LeFixture -FixedService @{ Device = 1; Service = 2 } -DataServices @(@{ Device = 3; Service = 4 })
 $leHeader = [int][BitConverter]::ToUInt32($leImage, 0x3C)
+$leObjects = $leHeader + [int][BitConverter]::ToUInt32($leImage, $leHeader + 0x40)
+Set-U32 $leImage ($leObjects + 8) 0x2045
+Set-U32 $leImage ($leObjects + 32) 0x2047
 $entry = 0x200
 Set-U32 $leImage ($leHeader + 0x5C) ($entry - $leHeader)
 Set-U16 $leImage ($leHeader + 0xC2) 0x400
@@ -5384,6 +5598,7 @@ foreach ($case in @(
     $leImage[$ddb + 8] = $case.Major
     $leImage[$ddb + 9] = $case.Minor
     Write-Binary $pfwImage $leImage
+    # Case count: 3
     Test-Case "the VxD checker handles DDB version $($case.Major).$($case.Minor)" `
         (Invoke-Script $vfx $pfwCheck @("-Image", $pfwImage)) $case.Result @($case.Message)
 }
@@ -5392,9 +5607,10 @@ foreach ($case in @(
 # stale INF of another date.
 $fx = New-PkgFixture "pkg-date" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 $clsInf = @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "Signature=`"`$Windows NT`$`"")
-Write-Text (Join-Path "$fx-class" "src\class\inf\rdcuflp9.inf") ($clsInf + @("DriverVer=@DRIVERVER_DATE@,0.1.0.0"))
+$cls9xInf = $clsInf[0..2] + @('Signature="$Chicago$"')
+Write-Text (Join-Path "$fx-class" "src\class\inf\rdcuflp9.inf") ($cls9xInf + @("DriverVer=@DRIVERVER_DATE@,0.1.0.0"))
 Write-Text (Join-Path "$fx-class" "src\class\inf\rdcucdc.inf") ($clsInf + @("DriverVer=09/08/2025,0.1.0.0"))
-Write-Text (Join-Path $fx "out\class\uac1\rdcuuac1.inf") ($clsInf + @("DriverVer=@DRIVERVER_DATE@,0.1.2.0", "[SourceDisksFiles]", "rdcuuac1.sys=1"))
+Write-Text (Join-Path $fx "out\class\uac1\rdcuuac1.inf") ($cls9xInf + @("DriverVer=@DRIVERVER_DATE@,0.1.2.0", "[SourceDisksFiles]", "rdcuuac1.sys=1"))
 Test-Case "the packaging writes its date into the class drivers' INFs and the test set's, and the check passes" (Invoke-Packages $fx) "pass" `
     @("out\pkg\release: 98-me, nt-x86, nt-x64, winwdm,")
 function Get-PkgText {
@@ -5424,13 +5640,55 @@ Test-Case "a stale INF built on another date stops the packaging" (Invoke-Packag
 $env:RDCU_DRIVERVER_DATE = $savedDate
 
 }
+}
+
+if (Select-CheckGroup 38) {
+function Invoke-98MeCheck {
+    param([switch]$RequireOffers)
+    $flags = @(if ($RequireOffers) { "-RequireOffers" })
+    $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts/check-98me.ps1") -Root $offerPkg @flags
+    return @{ Code = $LASTEXITCODE; Output = ($out -join "`n") }
+}
+
+$offerPkg = Join-Path $runDir "98me-offers"
+New-Item -ItemType Directory -Path $offerPkg | Out-Null
+Test-Case "an empty root permits zero 98-me offers by default" (Invoke-98MeCheck) "pass" @("0 file(s)")
+Test-Case "an empty root fails when 98-me offers are required" (Invoke-98MeCheck -RequireOffers) "fail" `
+    @("no 98-ME offer files found", $offerPkg) @("OK:")
+$printer = Join-Path $offerPkg "USBDRV/printer/98-me"
+$audio = Join-Path $offerPkg "USBDRV/test/uac1/98-me"
+Write-Text (Join-Path $printer "README.TXT") @("printer")
+Write-Text (Join-Path $audio "readme.txt") @("audio")
+Test-Case "offer READMEs alone do not satisfy the 98-me requirement" (Invoke-98MeCheck -RequireOffers) "fail" `
+    @("no 98-ME offer files found")
+Write-Text (Join-Path $printer "printer.inf") @("[Version]", 'Signature="$Chicago$" ; package signature')
+Write-Binary (Join-Path $audio "audio.sys") (New-PeFixture -Arch x86)
+Write-Binary (Join-Path $offerPkg "USBDRV/audio/nt-x64/audio.sys") (New-PeFixture -Arch amd64)
+Write-Text (Join-Path $offerPkg "98-me/printer.inf") @("[Version]", 'Signature="$Chicago$"')
+Test-Case "clean 98-me offers pass with separate controller and NT families" (Invoke-98MeCheck -RequireOffers) "pass" @("2 file(s), 1 PE image(s), 1 INF(s)")
+
+$duplicate = Join-Path $audio "PRINTER.INF"
+Copy-Item -LiteralPath (Join-Path $printer "printer.inf") -Destination $duplicate
+Test-Case "mixed-case, byte-identical 98-me offer names collide" (Invoke-98MeCheck) "fail" @("duplicate basename", "printer.inf", "PRINTER.INF")
+Remove-Item -LiteralPath $duplicate
+
+Write-Binary (Join-Path $audio "audio.sys") (New-PeFixture -Arch amd64)
+Test-Case "amd64 in a 98-me offer fails" (Invoke-98MeCheck) "fail" @("audio.sys", "PE machine 0x8664", "expected i386")
+
+Write-Binary (Join-Path $audio "audio.sys") (New-PeFixture -Arch x86)
+Write-Text (Join-Path $printer "printer.inf") @("[Version]", 'Signature="$Windows NT$"', "[Strings]", 'Signature="$Chicago$"')
+Test-Case "NT-only INF in a 98-me offer fails" (Invoke-98MeCheck) "fail" @("printer.inf", "9x Signature in [Version]")
+}
 
 # ---- result ------------------------------------------------------------------------
 
+if (Select-CheckGroup 36) {
 $bootPython = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
 if (-not $DownloadsOnly) {
     & $bootPython -I (Join-Path $PSScriptRoot "test-arrival-checks.py") $runDir
     Test-Case "the arrival snapshot evidence and installer guard fixtures" @{ Code = $LASTEXITCODE; Output = "" } "pass"
+    & $bootPython -I -B (Join-Path $PSScriptRoot "test-cut-run.py")
+    Test-Case "the release cut runner fixtures" @{ Code = $LASTEXITCODE; Output = "" } "pass"
 }
 $bootErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
@@ -5445,8 +5703,11 @@ $bootResult | ForEach-Object { Write-Host $_ }
 Test-Case "the BOOT packaging and media fixtures" @{ Code = $bootExit; Output = ($bootResult -join "`n") } "pass" `
     @("test_download_media_and_refusals", "test_signed_x64_download", "OK") @("skipped=")
 
+}
 if ($probeMade) {
-    Test-Fact "a file under -WorkDir that this run did not make is still there" (Test-Path -LiteralPath $probeFile -PathType Leaf)
+    if (Select-CheckGroup 37) {
+        Test-Fact "a file under -WorkDir that this run did not make is still there" (Test-Path -LiteralPath $probeFile -PathType Leaf)
+    }
     Remove-Item -LiteralPath $probeDir -Recurse -Force
 }
 

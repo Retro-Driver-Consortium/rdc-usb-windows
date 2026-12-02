@@ -12,6 +12,13 @@ The list was made in two passes at commit `ede87512`, this branch's base. First,
 
 The note is read-only: it changes no string, name or page. Where a marker and a decided entry disagree, the decided entry stands.
 
+## Windows 98 SE and ME storage wording
+
+The disconnected binding offer, UAS plan and placement messages,
+the parked restart diagnostics, and the issue 0064 manual recovery
+steps in the package README and release notes are drafts. The message
+for a legacy disk check trigger that Setup cannot withdraw is a draft.
+
 ## What is counted
 
 - the user pages under `docs/using`, and the readme texts the package carries (`README.TXT`);
@@ -215,3 +222,43 @@ A question decided under the maintainers' standing instruction is a decision of 
 Draft wording for the READMEs and the install, older systems, release notes and Thunderbolt and USB4 pages: "On Windows 98 SE and ME, NVMENT ships its speed layer as NVMENTVS.VXD and installs it through its own nvment9x.inf."
 
 The uninstall page says "NVMENT manages its own speed layer." The Thunderbolt and USB4 page also says "Use the NVMENT package from rdc-nvmewin (branch rdc/changes) that includes the layer."
+
+## Tree declined snapshot probe
+
+Item 1 of the declined probe in
+`src/tree/rdcu_tr_snap.c` (`probe_route`) is draft wording for the maintainers.
+
+> 1. an rdcuxhci whose channel was set to level 0 (off). Run RDCUTR32 /setlevel rdcuxhci=1 to restore it, then RESTART, reproduce, and dump.
+
+## USB Tree stop and descriptor waits (design record 0140)
+
+Draft wording in `src/tree/rdcutree.c`:
+
+- "Stopping the USB device..." (window status during a stop)
+- "The stop could not be started." (the worker or its completion timer could not start)
+- "Some descriptors were not read because the controller was busy. Press F5 to read them again." (port details)
+
+## Installer function-driver pages (question 2050)
+
+The strings below and the associated installer help, install, uninstall
+and packaged README.TXT changes are drafts for maintainer review. Read
+the three pages on 98 SE and XP, and the storage note on 98 SE with NUSB.
+
+- wizard and console page title: "Basic drivers"
+- wizard and console page title: "Class drivers"
+- wizard and console page title: "Manufacturer drivers"
+- wizard and console heading: "Setup copies all drivers for this Windows to the install folder. Only the ticked drivers are staged so Windows can install them automatically."
+- wizard Manufacturer drivers checkbox: "Other manufacturer drivers"
+- wizard Manufacturer drivers description: "Stage the remaining manufacturer drivers for this version of Windows."
+- wizard storage note: "NUSB's storage driver appears to be installed. Tick to also install RDC's."
+- installer log: "NUSB-bound drives may keep their current driver. In Device Manager, choose Update Driver and browse to <install>\USBDRV\bot\98-me."
+- installer log: "Copied <count> function-driver files for Have Disk to <install>\USBDRV."
+- console storage switch help: "starts unticked when NUSB storage is detected"
+- wizard help topic: "Basic, Class and Manufacturer drivers"
+- Basic page description: "Basic drivers such as USB Mass Storage and UAS start selected where Windows needs them."
+- Class page description: "Class drivers such as audio, MIDI and video start selected on a first install."
+- Manufacturer page description: "Setup names the devices it detects. One box covers the remaining manufacturer drivers. These choices start clear on a first install."
+- Select all description: "Select all eligible Class and Manufacturer drivers and UAS where offered. Clear the box to restore your previous choices."
+- Have Disk copy failure: "Some earlier Have Disk files could not be removed. Run INSTALL.BAT again."
+- Have Disk copy failure: "The Have Disk copy in <install> is incomplete. Run INSTALL.BAT again."
+- Have Disk destination warning: "<folder> could not be used for Have Disk."

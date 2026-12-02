@@ -239,6 +239,10 @@ int tr_bos_ssp_text(const unsigned char *d, size_t n, char *out, size_t cap);
  * list: "USB 1.1, USB 2.0, USB 3", or "none reported". */
 void tr_protocols_text(TR_U32 proto, char *out, size_t cap);
 
+/* The port protocols and device speed declarations for the details pane. */
+void tr_speed_declare_text(TR_TEXT *t, int speed, int haveV2, TR_U32 proto,
+                           TR_U32 flags, const unsigned char *bos, size_t bosN);
+
 /* The configuration descriptor's bMaxPower in mA for the speed (2 mA units
  * below SuperSpeed, 8 mA from it); 1 when read. */
 int tr_config_power(const unsigned char *d, size_t n, int speed,
@@ -865,6 +869,10 @@ int tr_stopped_text(TR_U32 problem, int w2k, char *tag, size_t tagCap,
 #define TR_EF_WHY               2   /* the other reason (not started, ...) */
 int tr_eject_first(int behindPort, int biosRefuses, int whyNone);
 
+/* The selected listed USB device, its listed USB owner, its TB unit, or
+ * the port device itself for a USB refusal. Missing indices are -1. */
+int tr_eject_target(int node, int portDevice, int usbListed, int usbOf, int unitOf);
+
 /* What a walk right after an accepted stop reads (section 6.5 step 5):
  * TR_UA_UNPLUG for the walk whole and the device gone, or held for eject
  * (tr_held_for_eject). TR_UA_STARTED for the device started again;
@@ -880,6 +888,7 @@ int tr_usb_after_kind(int walked, int found, int walkBad, int started,
  * TR_UE_OFFER ("a hub", "an input device", "stopped - unplug it", ...),
  * NULL for it. */
 int tr_usb_rule(const TR_USBF *f, const char **why);
+int tr_usb_ios_disk(const char *hardwareIds, size_t bytes);
 
 /* The check right before the call (section 6.5 step 3): 1 when the device
  * found again is under the devnode it was confirmed under (parent ids,

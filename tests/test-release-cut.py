@@ -1,0 +1,1148 @@
+"""Exercise the release cut without a compiler, signing key or guest."""
+
+import argparse
+from contextlib import redirect_stdout
+from datetime import date
+from hashlib import sha256
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+CUT = runpy.run_path(str(SCRIPTS / "release-cut.py"))
+BUILD = CUT["BUILD"]
+PACK = CUT["PACK"]
+PS = CUT["PS"]
+WORK = None
+
+
+class CutTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory(dir=WORK)
+        self.addCleanup(self.temp.cleanup)
+        self.work = Path(self.temp.name)
+
+    def test_arguments_and_step_failure(self):
+        common = ["-Out", self.work / "out", "-CacheDir", self.work / "cache",
+                  "-ReleaseDate", "2024-01-02"]
+        launch = PS(SCRIPTS / "release-cut.ps1", *common)
+        cases = [
+            (["-Sign", "Release", "-DryRun", "-Commit", "b" * 40], "Release signing is refused"),
+            (["-DryRun", "-Commit", "cafebabe"], "requires 40 hexadecimal digits"),
+            (["-Tag", "nonexistent/self-test"], "Release preparation failed"),
+        ]
+        for args, text in cases:
+            result = subprocess.run(launch + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(text, " ".join(result.stdout.split()), result.stdout)
+        report = (self.work / "out/CUT-REPORT.txt").read_text(encoding="ascii")
+        self.assertEqual([row.split()[:2] for row in report.splitlines()], [["checkout", "FAIL"], ["TOTAL", "FAIL"]])
+        self.assertFalse((self.work / "out/src").exists())
+
+    def test_dry_run_reports_failures_after_signing_and_record(self):
+        launcher = self.work / "scripts"
+        launcher.mkdir()
+        for name in ("release-cut.ps1", "release-signing.ps1"):
+            (launcher / name).write_bytes((SCRIPTS / name).read_bytes())
+        (launcher / "release-cut.py").write_text(
+            "from pathlib import Path\nimport runpy, sys\n"
+            f"cut = runpy.run_path({str(SCRIPTS / 'release-cut.py')!r})\n"
+            "args = sys.argv[1:]\nout = Path(args[args.index('--out') + 1])\n"
+            "step = cut['step']\n"
+            "def fail(log):\n    raise ValueError('fixture check failed')\n"
+            "if args[0] == 'prepare':\n"
+            "    stage = out / 'signed-base'\n"
+            "    stage.mkdir()\n"
+            "    (stage / 'image').write_bytes(b'image')\n"
+            "    cut['save_meta'](out, {'tooling': str(out), 'unsigned': {'image': 'fixture'}})\n"
+            "    step(out, 'check-imports', fail, keep_going=True)\n"
+            "    log = out / 'logs/check-imports.log'\n"
+            "    with log.open('a') as output:\n"
+            "        output.write('RELEASE AUDIT FAIL Warning suppression in assembled command: /IGNORE:4033\\n')\n"
+            "    step(out, 'warning-audit', lambda audit: cut['audit_cut_warnings']({log}, audit),"
+            " keep_going=True)\n"
+            "else:\n"
+            "    assert (out / 'logs/sign.log').is_file()\n"
+            "    for name in ('repack', 'verify-final-downloads', 'record'):\n"
+            "        step(out, name, lambda log: log.write_text('fixture passed'))\n",
+            encoding="ascii")
+        out = self.work / "out"
+        result = subprocess.run(PS(launcher / "release-cut.ps1", "-Out", out,
+                                   "-CacheDir", self.work / "cache", "-ReleaseDate", "2024-01-02",
+                                   "-DryRun", "-Commit", "a" * 40),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        rows = (out / "CUT-REPORT.txt").read_text(encoding="ascii").splitlines()
+        self.assertEqual([row.split()[:2] for row in rows],
+                         [["check-imports", "FAIL"], ["warning-audit", "FAIL"], ["sign", "PASS"],
+                          ["repack", "PASS"], ["verify-final-downloads", "PASS"], ["record", "PASS"],
+                          ["TOTAL", "FAIL"]])
+        self.assertIn("RELEASE AUDIT FAIL", (out / "logs/warning-audit.log").read_text())
+        self.assertTrue(rows[-1].endswith("FAIL 2 WARN 0"), rows[-1])
+
+    def test_output_check_uses_staged_98me_offers(self):
+        check_outputs = CUT["check_outputs"]
+        staged = self.work / "signed-base"
+        baseline = self.work / "baseline"
+        meta = {key: str(self.work / key) for key in ("root", "tooling", "core", "ehci", "function", "readme")}
+        meta.update(dry_run=False, scope="98-up")
+        env = {}
+        log = self.work / "check-98me.log"
+        command = Mock()
+        checked_payload = Mock()
+        inventory = {"example": "digest"}
+
+        def step(out, name, action, *, keep_going):
+            if name == "check-98me":
+                action(log)
+
+        with patch.dict(check_outputs.__globals__, step=step, check_version=Mock(),
+                        checked_payload=checked_payload, expected_unsigned=Mock(return_value=inventory),
+                        command=command):
+            check_outputs(self.work, meta, env, staged, baseline)
+
+        checked_payload.assert_called_once_with(staged, inventory)
+        command.assert_called_once_with(PS(Path(meta["tooling"]) / "check-98me.ps1", "-Root", staged, "-RequireOffers"),
+                                        Path(meta["root"]), log, env)
+
+    def test_dirty_checkout(self):
+        git = CUT["git"]
+        root = self.work
+        git(root, "init", "-q")
+        (root / "input").write_text("original", encoding="ascii")
+        git(root, "add", "input")
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        commit = git(root, "rev-parse", "HEAD")
+        checked = CUT["checkout"](root, root / "checked", commit)
+        self.assertEqual(CUT["resolve_candidate"](root, "", commit, True, "None"), commit)
+        with self.assertRaisesRegex(ValueError, "wrong commit"):
+            CUT["assert_checkout"](checked, "0" * 40)
+        (checked / "input").write_text("dirty", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "dirty checkout"):
+            CUT["assert_checkout"](checked, commit)
+        (checked / "input").write_text("original", encoding="ascii")
+        (checked / "untracked").touch()
+        with self.assertRaisesRegex(ValueError, "dirty checkout"):
+            CUT["assert_checkout"](checked, commit)
+
+    def test_ignored_candidate_sources(self):
+        git = CUT["git"]
+        root = self.work / "repo"
+        root.mkdir()
+        git(root, "init", "-q")
+        (root / ".gitignore").write_text("*.tmp\n", encoding="ascii")
+        (root / "src").mkdir()
+        (root / "src/tracked.tmp").touch()
+        git(root, "add", "-f", ".gitignore", "src/tracked.tmp")
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        commit = git(root, "rev-parse", "HEAD")
+        out = self.work / "out"
+        candidate = CUT["checkout"](root, out / "src/windows", commit)
+        (candidate / "elsewhere.tmp").touch()
+        CUT["assert_no_ignored_sources"](candidate)
+        nested = candidate / "src/nested"
+        nested.mkdir()
+        (nested / "ignored source.tmp").touch()
+        self.assertFalse(git(candidate, "status", "--porcelain=v1", "--untracked-files=all"))
+        args = argparse.Namespace(out=out, launcher=root, tag="", commit=commit, dry_run=True, sign="None")
+        with self.assertRaisesRegex(ValueError, "ignored files under src/: 'src/nested/ignored source.tmp'"):
+            CUT["prepare"](args)
+
+    def test_gates(self):
+        commit = "a" * 40
+        verdict = {"schema": 1, "suite": "stress", "verdict": "PASS",
+                   "candidate": {"commit": commit, "payload_sha256": "b" * 64}}
+        classify = CUT["gate_verdict"]
+        self.assertEqual(classify(0, verdict, "stress", commit.upper(), "B" * 64), "PASS")
+        self.assertEqual(classify(0, verdict, "stress", commit, "c" * 64), "UNDECIDED")
+        self.assertEqual(classify(1, verdict, "stress", commit), "FAIL")
+        self.assertEqual(classify(1, verdict, "stress", "c" * 40, "d" * 64), "FAIL")
+        self.assertEqual(classify(2, dict(verdict, verdict="INCOMPLETE"), "stress", commit), "UNDECIDED")
+        self.assertEqual(classify(0, verdict, "stress", "c" * 40), "UNDECIDED")
+        self.assertEqual(classify(0, dict(verdict, candidate={"commit": commit}), "stress", commit), "UNDECIDED")
+        for dry in (True, False):
+            out = self.work / str(dry)
+            out.mkdir()
+            log = out / "gates.log"
+            if dry:
+                self.assertEqual(CUT["judge"](self.work, out, None, commit, dry, log), "GATES UNDECIDED")
+            else:
+                with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+                    CUT["judge"](self.work, out, None, commit, dry, log)
+        evidence = self.work / "evidence"
+        root = self.work / "candidate"
+        for suite in ("stress", "upgrade"):
+            gate = root / "tests/guests" / suite / "gate.py"
+            gate.parent.mkdir(parents=True)
+            (evidence / suite).mkdir(parents=True)
+            data = json.dumps(dict(verdict, suite=suite))
+            gate.write_text("from pathlib import Path\nimport sys\n"
+                            "assert Path(sys.argv[-1]).name == " + repr(suite) + "\n"
+                            "Path(sys.argv[3], 'verdict.json').write_text(" + repr(data) + ")\n",
+                            encoding="ascii")
+        out = self.work / "with-gates"
+        out.mkdir()
+        self.assertEqual(CUT["judge"](root, out, evidence, commit, False, out / "gates.log"), "GATES PASS")
+        mismatch = self.work / "mismatch"
+        mismatch.mkdir()
+        log = mismatch / "gates.log"
+        self.assertEqual(CUT["judge"](root, mismatch, evidence, commit, True, log, "c" * 64),
+                         "GATES UNDECIDED")
+        self.assertIn("Payload SHA-256 mismatch", log.read_text())
+        gate = root / "tests/guests/stress/gate.py"
+        gate.write_text(gate.read_text() + "sys.exit(1)\n", encoding="ascii")
+        failed = self.work / "failed"
+        failed.mkdir()
+        with self.assertRaisesRegex(ValueError, "GATES FAIL"):
+            CUT["judge"](root, failed, evidence, commit, True, failed / "gates.log")
+
+    def test_cache_and_warning_audit(self):
+        root = self.work / "target"
+        root.mkdir()
+        log = root / "build.log"
+        called = []
+        output = root / "image"
+        cache = self.work / "cache"
+
+        def build():
+            called.append(True)
+            output.write_bytes(b"result")
+            log.write_text("clean\n", encoding="ascii")
+
+        def run(input_bytes, build_fn=build):
+            return BUILD["target_cache"]({"source": BUILD["stamp"](input_bytes)}, cache, root, ["image"], log, build_fn)
+
+        self.assertEqual(run("source a"), "built")
+        output.unlink()
+        self.assertEqual(run("source a"), "cache hit")
+        output.unlink()
+        self.assertEqual(run("source b"), "built")
+        self.assertEqual(len(called), 2)
+        self.assertEqual(output.read_bytes(), b"result")
+
+        def warn():
+            build()
+            log.write_text("link: warning LNK4044: ignored\n", encoding="ascii")
+
+        with self.assertRaisesRegex(ValueError, "warning"):
+            run("warning", warn)
+        self.assertFalse((cache / BUILD["stamp"]({"source": BUILD["stamp"]("warning")})).exists())
+        inputs = {"source": BUILD["stamp"]("rehearsal warning")}
+        entry = cache / BUILD["stamp"](inputs)
+        self.assertEqual(BUILD["target_cache"](inputs, cache, root, ["image"], log, warn,
+                                              defer_warnings=True), "built")
+        self.assertTrue(output.is_file())
+        manifest = entry / "key-manifest.json"
+        self.assertEqual(json.loads(manifest.read_text(encoding="ascii")), inputs)
+        output.unlink()
+        self.assertEqual(BUILD["target_cache"](inputs, cache, root, ["image"], log,
+                                              lambda: self.fail("rebuilt"), defer_warnings=True), "cache hit")
+        self.assertEqual(BUILD["warning_lines"](log), ["link: warning LNK4044: ignored"])
+        with self.assertRaisesRegex(ValueError, "warning"):
+            BUILD["target_cache"](inputs, cache, root, ["image"], log, lambda: self.fail("rebuilt"))
+
+    def test_target_keys_follow_same_candidate_across_output_roots(self):
+        git = CUT["git"]
+        candidate = self.work / "candidate"
+        candidate.mkdir()
+        git(candidate, "init", "-q")
+        (candidate / "input").write_bytes(b"candidate source")
+        (candidate / ".gitignore").write_bytes(b"tools/\r\n")
+        git(candidate, "add", "input", ".gitignore")
+        git(candidate, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        commit = git(candidate, "rev-parse", "HEAD")
+        manifests = []
+        for label in ("cold", "warm"):
+            out = self.work / label
+            root = CUT["checkout"](candidate, out / "src/windows", commit)
+            args = argparse.Namespace(root=root, core=out / "src/core", ehci=out / "src/core",
+                                      function=out / "src/function",
+                                      logs=out / "logs/build", scope="98-up")
+            ddk = root / "tools/ntddk"
+            (ddk / "bin").mkdir(parents=True)
+            (ddk / "bin/setenv.bat").write_bytes(b"kit setup")
+            if label == "warm":
+                (ddk / "src").mkdir()
+                (ddk / "dirs").write_bytes(b"generated root index")
+                (ddk / "src/dirs").write_bytes(b"generated sample index")
+            files = BUILD["tool_inventory"](ddk, ddk)
+            self.assertEqual(set(files), {"bin/setenv.bat"})
+            environment = {"RDCU_W2KDDK": str(ddk), "TEMP": str(out / "tmp"),
+                           "RDCU_CORE_ROOT": str(args.core), "PATH": "",
+                           "RDCU_DRIVERVER_DATE": "01/02/2024"}
+            common = BUILD["cache_key_inputs"](args, {}, {}, {}, {str(ddk): files}, environment)
+            declared = BUILD["shared_repo_inputs"](root)
+            dependencies = {name: {"source": BUILD["stamp"](name)} for name in ("core", "ehci", "function")}
+            manifest = {job[0]: BUILD["target_key_inputs"](args, job, common, declared, dependencies, {})
+                        for job in BUILD["build_targets"](args)}
+            manifests.append(manifest)
+
+        self.assertEqual(manifests[0], manifests[1])
+        self.assertEqual({name: BUILD["stamp"](row) for name, row in manifests[0].items()},
+                         {name: BUILD["stamp"](row) for name, row in manifests[1].items()})
+        self.assertIn("@root", next(iter(common["tool files"])))
+        (ddk / "bin/setenv.bat").write_bytes(b"changed setup")
+        self.assertNotEqual(BUILD["tool_inventory"](ddk, ddk), files)
+
+    def test_tool_environment_and_target_inputs(self):
+        self.assertEqual(BUILD["env_lookup"]({"cOmSpEc": "shell"}, "ComSpec"), "shell")
+        select = BUILD["effective_environment"]
+        baseline = {"PATH": "", "WATCOM": "watcom", "RDCU_DRIVERVER_DATE": "01/02/2024"}
+        self.assertEqual(select(dict(baseline, TERM_SESSION_ID="new", RDCU_EXTERNAL_DIR="retired")),
+                         select(baseline))
+        self.assertNotEqual(select(dict(baseline, USER_C_FLAGS="/O1")), select(baseline))
+        self.assertNotEqual(select(dict(baseline, AMD64_INCLUDE="other")), select(baseline))
+        root = self.work
+        args = argparse.Namespace(root=root, core=root, ehci=root, function=root, scope="98-up")
+        targets = {job[0]: job for job in BUILD["build_targets"](args)}
+        self.assertIn("-IndependentArch", targets["mark-amd64"][5])
+        for job, filename in (("ehci", "src/wdm/rdcu_dname.c"),
+                              ("pfw-wdm", "src/vxd/pfw/rdcu_pfw_scan.c")):
+            source = root / filename
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"input")
+            declared = BUILD["input_files"](root, targets[job][2])
+            self.assertIn(filename, declared)
+            stage = self.work / source.name
+            stage.write_bytes(source.read_bytes())
+            BUILD["check_staged_inputs"](root, [stage], declared, declared)
+            with self.assertRaisesRegex(ValueError, "outside the target"):
+                BUILD["check_staged_inputs"](root, [stage], {}, declared)
+        image = self.work / "image"
+        for create in (lambda: None, image.touch):
+            create()
+            with self.assertRaisesRegex(ValueError, "Missing or empty"):
+                BUILD["require_outputs"](self.work, ["image"])
+        image.write_bytes(b"image")
+        self.assertEqual(len(BUILD["require_outputs"](self.work, ["image"])), 1)
+
+    def test_non_source_files_in_target_cache_inputs(self):
+        root = self.work
+        CUT["git"](root, "init", "-q")
+        provenance = root / "docs/legal-provenance.md"
+        provenance.parent.mkdir()
+        provenance.write_text("first BOOT pin")
+        table = root / "scripts/build-inputs.tsv"
+        table.parent.mkdir()
+        table.write_text("first table")
+        source = root / "src/tree/read-in-place.c"
+        source.parent.mkdir(parents=True)
+        source.write_text("first source")
+        CUT["git"](root, "add", "docs", "scripts", "src")
+        args = argparse.Namespace(root=root, core=root, ehci=root, function=root, scope="full")
+        targets = {job[0]: job for job in BUILD["build_targets"](args)}
+        self.assertIn("docs/legal-provenance.md", targets["bootconv"][2])
+        self.assertNotIn("scripts/build-inputs.tsv", targets["ehci"][2])
+        self.assertNotIn("src/tree/read-in-place.c", BUILD["input_files"](root, targets["ehci"][2]))
+
+        def key(target):
+            shared = BUILD["shared_repo_inputs"](root)
+            return BUILD["stamp"](BUILD["target_input_files"](root, targets[target][2], shared))
+
+        bootconv, ehci = key("bootconv"), key("ehci")
+        provenance.write_text("changed BOOT pin")
+        self.assertNotEqual(key("bootconv"), bootconv)
+        self.assertNotEqual(key("ehci"), ehci)
+        ehci = key("ehci")
+        table.write_text("changed table")
+        self.assertNotEqual(key("ehci"), ehci)
+        ehci = key("ehci")
+        new_input = root / "new-root-input.list"
+        new_input.write_text("new input")
+        self.assertNotEqual(key("ehci"), ehci)
+        before = {name: key(name) for name in targets}
+        source.write_text("changed source read without staging")
+        for name, old in before.items():
+            self.assertNotEqual(key(name), old, name)
+
+    def test_winwdm_import_cache_inputs(self):
+        root = self.work / "rdc-winwdm"
+        function = self.work / "function"
+        inputs = BUILD["winwdm_import_inputs"]
+        self.assertEqual(inputs(function, {}), {})
+        root.mkdir()
+        CUT["git"](root, "init", "-q")
+        csv = root / "docs/testing/wdm-10-surface/coverage.csv"
+        kernel = root / "src/kernel/vxd_wdm.c"
+        for path in (csv, kernel):
+            path.parent.mkdir(parents=True)
+            path.write_text("one")
+        CUT["git"](root, "add", ".")
+        git = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+        CUT["git"](root, *git, "commit", "-qm", "initial")
+        initial = inputs(function, {})
+        self.assertEqual(inputs(function, {"rdcu_winwdm": str(root)}), initial)
+        self.assertEqual(inputs(function, {"RDCU_WINWDM": root.name}, self.work), initial)
+        for path in (csv, kernel):
+            path.write_text("two")
+            self.assertNotEqual(inputs(function, {}), initial)
+            path.write_text("one")
+        CUT["git"](root, *git, "commit", "--allow-empty", "-qm", "new ancestry")
+        self.assertNotEqual(inputs(function, {})["HEAD"], initial["HEAD"])
+
+    def test_warning_demotions_and_nasm_enables(self):
+        check = BUILD["check_default_inputs"]
+        script = self.work / "sources"
+        log = self.work / "build.log"
+        for command in ("cl /w14013", "cl /w24013", "cl /w34013", "cl /w44013",
+                        "cl /W0", "cl /W1", "cl /W2", "cl /W4 /W3", "wcc -w3",
+                        "wcc386 -w2", "wcl -w1", "wcl386 -w0", "wcc -wcd303",
+                        "wlink op disable=1027", "wlink option disable", "wlink disa 1027",
+                        "wlink disab=1027", "wlink disabl 1027", "wlink opti disa=1027"):
+            with self.subTest(command=command):
+                script.write_text(command, encoding="ascii")
+                log.write_text(command, encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "warning suppression"):
+                    check([script], {}, (), self.work)
+                self.assertEqual(BUILD["warning_lines"](log), [command])
+        for command in ("nasm -w+error", "nasm -w+macro-params", "cl /W3", "wcc -w4", "wcc -wx"):
+            with self.subTest(command=command):
+                script.write_text(command, encoding="ascii")
+                log.write_text(command, encoding="ascii")
+                check([script], {}, (), self.work)
+                self.assertEqual(BUILD["warning_lines"](log), [])
+
+    @unittest.skipUnless(os.name == "nt", "The program wrapper launches cmd.exe")
+    def test_runtime_program_command_and_environment(self):
+        script = self.work / "invoke.ps1"
+        module = SCRIPTS / "build-programs.psm1"
+        script.write_text(
+            f'Import-Module "{module}" -Force\n'
+            '$ErrorActionPreference = "Stop"\n'
+            '$env:RDCU_RELEASE_BUILD = "1"\n'
+            '$bad = "/" + "w" + "d" + "4603"\n'
+            'if ($args[0] -eq "env") { $env:_CL_ = $bad; $bad = "" }\n'
+            'if ($args[0] -eq "variable") { $env:FIXTURE = $bad; $bad = "%FIXTURE%" }\n'
+            'if ($args[0] -eq "clean") { $bad = "" }\n'
+            '$r = Invoke-ToolCmd @{ Msvc6 = $PSScriptRoot } msvc6 $PSScriptRoot '
+            '("echo fixture " + $bad + " > launched")\n'
+            'exit $r.Code\n',
+            encoding="ascii")
+        env = dict(os.environ, RDCU_RELEASE_AUDIT_PYTHON=sys.executable)
+        log = self.work / "target.log"
+        sentinel = self.work / "launched"
+        for dry in ("0", "1"):
+            for mode in ("argument", "variable", "env", "clean"):
+                sentinel.unlink(missing_ok=True)
+                with self.subTest(dry=dry, mode=mode):
+                    result = subprocess.run(PS(script, mode),
+                                            env=dict(env, RDCU_RELEASE_DRY_RUN=dry),
+                                            text=True, capture_output=True)
+                    blocked = dry == "0" and mode != "clean"
+                    self.assertEqual(result.returncode, int(blocked), result.stdout + result.stderr)
+                    self.assertIn("RELEASE COMMAND echo fixture", result.stdout)
+                    self.assertIn("RELEASE ENV WLINK=", result.stdout)
+                    self.assertEqual(sentinel.exists(), not blocked)
+                    log.write_text(result.stdout, encoding="ascii")
+                    findings = BUILD["warning_lines"](log)
+                    if mode == "clean":
+                        self.assertEqual(findings, [])
+                    elif mode != "env":
+                        self.assertEqual(findings,
+                                         ["RELEASE AUDIT FAIL Warning suppression in assembled command: /wd4603"])
+                    else:
+                        self.assertIn("RELEASE AUDIT FAIL Warning suppression in environment variable _CL_",
+                                      findings)
+
+    @unittest.skipUnless(os.name == "nt", "Requires cmd.exe")
+    def test_program_command_list_audit(self):
+        script = self.work / "program.ps1"
+        script.write_text(
+            f'Import-Module "{SCRIPTS / "build-programs.psm1"}" -Force\n'
+            '$ErrorActionPreference = "Stop"\n'
+            '$bad = "/" + "wd" + "4603"\n'
+            '$first = "echo fixture > first-output"\n'
+            '$second = "echo fixture > final-output"\n'
+            'if ($args[0] -eq "argument") { $second += " " + $bad }\n'
+            'if ($args[0] -eq "response") {\n'
+            '    $first = "copy /y payload.txt generated.rsp"\n'
+            '    $second += " @generated.rsp"\n'
+            '}\n'
+            '$p = @{ Name = "fixture"; Tool = "msvc6"; Dir = "."; Units = @(); Output = "final-output";\n'
+            '    Steps = @(@{Command=$first;Reads=@()}, @{Command=$second;Reads=@()}) }\n'
+            '$r = Invoke-Program @{Msvc6=$PSScriptRoot} $PSScriptRoot $p\n'
+            'if (!$r.Built) { exit 1 }\n',
+            encoding="ascii")
+        kit_bin = self.work / "VC98/Bin"
+        kit_bin.mkdir(parents=True)
+        (kit_bin / "cl.exe").touch()
+        (self.work / "payload.txt").write_bytes(b"/" + b"wd4603")
+        for mode, dry, blocked, first in (("clean", "0", False, True),
+                                          ("argument", "0", True, False),
+                                          ("argument", "1", False, True),
+                                          ("response", "0", True, False)):
+            with self.subTest(mode=mode, dry=dry):
+                final = self.work / "final-output"
+                initial = self.work / "first-output"
+                final.unlink(missing_ok=True)
+                initial.unlink(missing_ok=True)
+                (self.work / "generated.rsp").unlink(missing_ok=True)
+                env = dict(os.environ, RDCU_RELEASE_BUILD="1", RDCU_RELEASE_DRY_RUN=dry,
+                           RDCU_RELEASE_AUDIT_PYTHON=sys.executable)
+                result = subprocess.run(PS(script, mode), env=env, text=True, capture_output=True)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode != 0, blocked, output)
+                self.assertEqual(final.exists(), not blocked, output)
+                self.assertEqual(initial.exists(), first, output)
+                self.assertEqual(output.count("RELEASE COMMAND "), 2, output)
+                self.assertEqual("RELEASE AUDIT FAIL" in output, mode != "clean", output)
+                if mode == "response":
+                    self.assertIn("generated.rsp:1:", output)
+
+    def test_response_files_after_punctuation(self):
+        audit = BUILD["runtime_audit"]
+        for command, name in (("cl /c;@d.rsp", "d.rsp"), ("x.c+@e.rsp", "e.rsp"),
+                              ("-x:@f.rsp", "f.rsp"), ("x.c@12.rsp", "12.rsp")):
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(ValueError, "response file not found"):
+                    audit(command, {}, self.work)
+                (self.work / name).write_text("-wd4005", encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "warning suppression supplied by build input"):
+                    audit(command, {}, self.work)
+
+    def test_decorated_linker_entry_is_not_a_response_file(self):
+        audit = BUILD["runtime_audit"]
+        command = "link -entry:DriverEntry@8 _Foo@12"
+        audit(command, {}, self.work)
+        with self.assertRaisesRegex(ValueError, "response file not found"):
+            audit(command + " @missing.rsp", {}, self.work)
+        (self.work / "link options.rsp").write_text("-ignore:4070", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "warning suppression supplied by build input"):
+            audit(command + ' @"link options.rsp"', {}, self.work)
+
+    def test_driver_stage_runtime_inputs(self):
+        audit = BUILD["runtime_audit"]
+        sources = self.work / "sources"
+        sources.write_text("USER_C_FLAGS=/w44013", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "suppression supplied by build input"):
+            audit("build -cZ", {}, self.work, stage=True)
+        sources.write_text("SOURCES=driver.c", encoding="ascii")
+        for name, flags in (("CL", "/wd4603"), ("WCC_EXTRA", "-w3"),
+                            ("USER_C_FLAGS", "/W2"), ("COMPILER_WARNINGS", "/FIabsent.h")):
+            with self.subTest(name=name), redirect_stdout(StringIO()) as trace:
+                with self.assertRaisesRegex(ValueError, "suppression|force-included file not found"):
+                    audit("build -cZ", {name: flags}, self.work, stage=True)
+                self.assertIn(f"RELEASE ENV {name}={flags}", trace.getvalue())
+
+    def test_joined_flags_and_force_includes(self):
+        check = BUILD["check_default_inputs"]
+        for filename, flag in (
+                ("sources", "USER_C_FLAGS=$(USER_C_FLAGS)/wd4603"),
+                ("sources", "X=/wd + $(X)4603"), ("run.cmd", "%V%/wd4627"),
+                ("build.ps1", '"${a}/wd4627"'), ("opts.rsp", "X=/wd4999"),
+                ("build.cmd", "X=wd4999"), ("sources", "X=prefixignore:4001"),
+                ("build.cmd", "X=%OPTS%/w0"), ("build.cmd", "X=%OPTS%-w"),
+                ("build.cmd", "X=%OPTS%-w=0"), ("build.cmd", "X=%OPTS%-wcd"),
+                ("nasm.cmd", "X=%OPTS%-w-macro-params"), ("link.lnk", "disable 1014")):
+            with self.subTest(flag=flag):
+                item = self.work / filename
+                item.write_text(flag, encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "suppression supplied by build input"):
+                    check([item], {}, (), self.work)
+                log = self.work / "build.log"
+                command = flag.removeprefix("X=%OPTS%")
+                if command in ("-w=0", "-wcd", "-w-macro-params", "disable 1014"):
+                    log.write_text(f"tool {command}\n", encoding="ascii")
+                    self.assertTrue(BUILD["warning_lines"](log))
+
+        header = self.work / "forced header.h"
+        header.write_text("#pragma warning(push)\n# pragma warning( disable : 4996 )\n", encoding="ascii")
+        opts = self.work / "options.rsp"
+        opts.write_text('/FI "forced header.h"\n', encoding="ascii")
+        for files, env in (([opts], {}), ([], {"CL": '/FI"forced header.h"'}),
+                           ([], {"_CL_": "@options.rsp"})):
+            with self.assertRaisesRegex(ValueError, "force-included warning suppression pragma"):
+                check(files, env, (), self.work)
+        inc = self.work / "include dir"
+        inc.mkdir()
+        header.rename(inc / "probe.h")
+        with self.assertRaisesRegex(ValueError, "force-included warning suppression pragma"):
+            check([], {"CL": '/I"include dir" /FIprobe.h'}, (), self.work)
+        for flag, pragma in (
+                ('-fi="forced header.h"', "#pragma disable_message(303)"),
+                ('"-fi=forced header.h"', "#pragma warning 303 4"),
+                ('"/FI forced header.h"', "#pragma warning(push, 0)"),
+                ('/FI"forced header.h"', "#pragma warning(4: 4013)")):
+            with self.subTest(flag=flag, pragma=pragma):
+                header.write_text(pragma, encoding="ascii")
+                opts.write_text(flag, encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "force-included warning suppression pragma"):
+                    check([opts], {}, (), self.work)
+        with self.assertRaisesRegex(ValueError, "force-included file not found"):
+            check([], {"CL": "/FIabsent.h"}, (), self.work)
+        header.write_text("#pragma warning(push)\n#pragma warning(pop)\n", encoding="ascii")
+        check([opts], {}, (), self.work)
+
+    def test_recursive_force_include_pragmas(self):
+        forced = self.work / "forced.h"
+        inc = self.work / "include dir"
+        middle = inc / "outer/nested/middle.h"
+        middle.parent.mkdir(parents=True)
+        leaf = inc / "outer/leaf.h"
+        forced.write_text('#include /* compiler search path */ "outer/first.h"\n', encoding="ascii")
+        (inc / "outer/first.h").write_text('#include "nested/middle.h"\n', encoding="ascii")
+        middle.write_text('#include "leaf.h"\n#include "../../../forced.h"\n', encoding="ascii")
+        for pragma, level in (
+                ("#define QUIET __pragma(warning(disable:4013))", 3),
+                ('#define QUIET _Pragma("warning(disable:4013)")', 3),
+                ('_Pragma(L"warning(suppress:4013)")', 3),
+                ("#pragma warning(push, 2)", 3),
+                ("#pragma warning(push, 3)", 4),
+                ("#pragma warning(/* message\n */ suppress: 4013)", 3),
+                ("#pragma warning * 0", 4)):
+            with self.subTest(pragma=pragma), redirect_stdout(StringIO()):
+                leaf.write_text(pragma, encoding="ascii")
+                cmd = f'cl /W{level} /I"include dir" /FIforced.h sample.c'
+                with self.assertRaisesRegex(ValueError, r"leaf\.h: force-included warning suppression pragma"):
+                    BUILD["runtime_audit"](cmd, {}, self.work)
+        leaf.write_text('#pragma warning(push, 3)\n/* __pragma(warning(disable:4013)) */\n'
+                        'const char *example = "_Pragma(\\"warning(disable:4013)\\")";\n'
+                        '#pragma warning(pop)\n', encoding="ascii")
+        with redirect_stdout(StringIO()):
+            BUILD["runtime_audit"]('cl /W3 /I"include dir" /FIforced.h sample.c', {}, self.work)
+
+    def test_release_control_overrides(self):
+        for name in ("RDCU_RELEASE_DRY_RUN", "RDCU_RELEASE_AUDIT_PYTHON"):
+            for filename, assignment in (("build.cmd", f'@set "{name}=value"'),
+                                         ("build.ps1", f'$env:{name.lower()} = "value"'),
+                                         ("sources", f"{name}=value")):
+                with self.subTest(assignment=assignment):
+                    file = self.work / filename
+                    file.write_text(assignment, encoding="ascii")
+                    with self.assertRaisesRegex(ValueError, "warning suppression supplied by build input"):
+                        BUILD["check_default_inputs"]([file], {}, (), self.work)
+
+    @unittest.skipUnless(os.name == "nt", "NT BOOT provider uses Windows batches")
+    def test_ntboot_release_commands(self):
+        tools = self.work / "tools"
+        msvc = tools / "msvc/VC98/BIN"
+        ddk = tools / "ddk/bin/i386/free"
+        inputs = self.work / "hosted"
+        for directory in (msvc, ddk, tools / "ddk/inc", inputs, self.work / "src/ntboot",
+                          self.work / "src/installer"):
+            directory.mkdir(parents=True)
+        for name in ("hosted/rdcuxhci.sys", "hosted/rdcuxhcw.inf", "tools/ddk/inc/MAKEFILE.DEF",
+                     "src/installer/rdcu_inst_nt.c", "src/installer/rdcu_inst_nt.h"):
+            (self.work / name).touch()
+        src = self.work / "src/ntboot"
+        for name in ("rdcukeys.c", "rdcukeys.h", "rdcuboot.c", "rdcubtp.c", "rdcubtp.h",
+                     "SOURCES", "MAKEFILE", "rdcuboot.tag"):
+            (src / name).touch()
+        (src / "txtsetup.oem").write_text("[Config.wdmhost]\n", encoding="ascii")
+        # The key-generator stand-in uses cmd.exe with stdin closed to exit
+        # successfully. The mock cl writes the two files it would generate.
+        (msvc / "cl.cmd").write_text(
+            '@echo off\ncopy "%ComSpec%" rdcukeys.exe >nul\necho keys>rdcukeys.txt\n'
+            'type nul >config.txt\necho mock cl output\nexit /b 0\n', encoding="ascii")
+        (ddk / "build.cmd").write_text(
+            "@echo off\necho mock build %*\necho mock DDK trace>build.log\n"
+            r"echo image>obj\i386\free\rdcuboot.sys" "\nexit /b 0\n", encoding="ascii")
+        # Pass the kit-file preflight, then let the generated batches resolve
+        # the stand-ins. Both batches and the audit helpers execute normally.
+        harness = self.work / "run-ntboot.ps1"
+        harness.write_text(
+            'param([string]$Script, [string]$Root, [string]$Winwdm, [string]$Out, '
+            '[string]$Msvc, [string]$Ddk)\n'
+            'function cmd {\n'
+            '    foreach ($file in @("$Msvc\\VC98\\BIN\\CL.EXE", "$Ddk\\bin\\i386\\free\\BUILD.EXE")) {\n'
+            '        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }\n'
+            '    }\n'
+            '    & $env:ComSpec @args\n'
+            '}\n'
+            '& $Script -Root $Root -Winwdm $Winwdm -Out $Out -Msvc $Msvc -Ddk $Ddk\n'
+            'exit $LASTEXITCODE\n', encoding="ascii")
+
+        for release in ("0", "1"):
+            (msvc / "CL.EXE").touch()
+            (ddk / "BUILD.EXE").touch()
+            out = self.work / f"provider-{release}"
+            env = {key: value for key, value in os.environ.items()
+                   if key.upper() not in {"RDCU_RELEASE_BUILD", "RDCU_RELEASE_DRY_RUN", "RDCU_RELEASE_AUDIT_PYTHON"}}
+            env.update(RDCU_RELEASE_BUILD=release, RDCU_RELEASE_AUDIT_PYTHON=sys.executable)
+            result = subprocess.run(
+                PS(harness, SCRIPTS / "build-ntboot.ps1", self.work, inputs, out,
+                   tools / "msvc", tools / "ddk"), cwd=self.work, env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual((out / "rdcuboot.sys").read_text(encoding="ascii"), "image\n")
+            options = "-cZ -nmake TARGETPATH=obj -nmake DRIVER_ALIGNMENT=0x200"
+            for evidence in ("RELEASE COMMAND cl /nologo /W3 /WX /Za", "RELEASE ENV _CL_=",
+                             f"RELEASE COMMAND build {options}", "mock cl output",
+                             f"mock build {options}", "mock DDK trace"):
+                with self.subTest(release=release, evidence=evidence):
+                    self.assertEqual(evidence in result.stdout, release == "1", result.stdout)
+
+    def test_wdk_link_suffix_expansion(self):
+        body = """DEFAULT_LINK_LIB_IGNORE=4001,4002
+!IF $(IA64) || $(AMD64)
+LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4111
+!ENDIF
+!if defined(LINK_TIME_CODE_GENERATION) && !defined(FORCENATIVEOBJECT)
+# Applies when the linker restarts.
+LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
+!endif
+"""
+        expand = BUILD["expanded_kit_defaults"]
+        values = expand("bin/makefile.new", body, "set LINK_LIB_IGNORE=4000")
+        self.assertEqual(values, {"/IGNORE:4000,4001,4002", "/IGNORE:4000,4001,4002,4111,4222,4333"})
+
+    def test_kit_forced_header_expansion_and_trace(self):
+        kit = "RDCU_W2KDDK"
+        flag = r"-FI$(BASEDIR)\inc\warning.h"
+        pragma = "#pragma warning(disable:4274)"
+        files = [
+            ("bin/makefile.def", "force-include", flag,
+             "COMPILER_WARNINGS=-FI$(SDK_INC_PATH)\\warning.h"),
+            ("bin/setenv.bat", "setup", "", "set SDK_INC_PATH=%BASEDIR%\\inc"),
+            ("inc/warning.h", "header", "", pragma),
+        ]
+        rows = []
+        for name, kind, text, body in files:
+            path = self.work / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes((body + "\r\n").encode("ascii"))
+            rows.append([kit, name, sha256(path.read_bytes()).hexdigest(), kind, text])
+        table = self.work / "kit.json"
+
+        def load():
+            table.write_text(json.dumps(rows), encoding="ascii")
+            return list(BUILD["kit_defaults"](self.work, {kit: str(self.work)}, table))
+
+        defaults = load()
+        header = self.work / "inc/warning.h"
+        token = f"-FI{header}"
+        self.assertEqual([row[-1] for row in defaults], [token, pragma])
+        self.assertIn(f"{pragma} (ntddk/inc/warning.h {rows[-1][2]})",
+                      BUILD["default_report"](defaults[-1]))
+        log = self.work / "target.log"
+        trace = f"cl -nologo {token} sample.c\n"
+
+        def findings(trace, driver=True):
+            prefix = "--- stage/buildfre.log ---\n" if driver else ""
+            log.write_text(prefix + trace, encoding="ascii")
+            return BUILD["warning_lines"](log, defaults)
+
+        self.assertEqual(findings(trace * 2), [])
+        self.assertTrue(any("found 2" in line for line in findings(f"cl {token} {token} sample.c\n")))
+        self.assertTrue(any("found 0" in line for line in findings("cl sample.c\n")))
+        self.assertTrue(findings(trace, driver=False))
+        summary = self.work / "shipped-build.log"
+        summary.write_text(BUILD["default_report"](defaults[0]) + "\n", encoding="ascii")
+        CUT["audit_cut_warnings"]({summary}, self.work / "warning-audit.log", defaults=defaults)
+        sources = self.work / "sources"
+        sources.write_text(f"USER_C_FLAGS={token}\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "force-included warning suppression pragma"):
+            BUILD["check_default_inputs"]([sources], {}, defaults, self.work)
+        with self.assertRaisesRegex(ValueError, "force-included warning suppression pragma"):
+            BUILD["check_default_inputs"]([], {"PROJECT_COMPILER_WARNINGS": token}, defaults, self.work)
+        rows[0][-1] = flag.replace("-FI", "/FI")
+        with self.assertRaisesRegex(ValueError, "expansion changed"):
+            load()
+        rows[0][-1] = flag
+        header.write_text("#pragma warning(disable:4996)", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "provenance changed"):
+            load()
+
+    def test_worker_path_cleanup(self):
+        missing = str(self.work / "missing")
+        path = os.pathsep.join([missing, f'"{self.work}"', missing])
+        self.assertEqual(BUILD["clean_path"](path), str(self.work))
+        if os.name == "nt":
+            (self.work / "build.cmd").write_text("@echo off\necho %PATH%\nexit /b 17\n", encoding="ascii")
+            run = subprocess.run(PS(SCRIPTS / "invoke-kit-build.ps1", "-CleanPath"), text=True, capture_output=True,
+                                 env=dict(os.environ, PATH=os.pathsep.join([missing, str(self.work)])))
+            self.assertEqual(run.returncode, 17, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), str(self.work))
+
+    def test_kit_warning_provenance_and_patterns(self):
+        make = self.work / "bin/makefile.def"
+        make.parent.mkdir()
+        flag = "-IGNORE:4001,4037"
+        make.write_bytes(f"LINK_LIB_IGNORE_FLAG={flag}\r\n".encode("ascii"))
+        table = self.work / "kit.json"
+        row = ["RDCU_W2KDDK", "bin/makefile.def", sha256(make.read_bytes()).hexdigest(), "flag", flag]
+
+        def load(entries):
+            table.write_text(json.dumps(entries), encoding="ascii")
+            return list(BUILD["kit_defaults"](self.work, {"RDCU_W2KDDK": str(self.work)}, table))
+
+        defaults = load([row])
+        self.assertIn(f"KIT DEFAULT {flag}", BUILD["default_report"](row))
+        with self.assertRaisesRegex(ValueError, "text changed"):
+            load([row[:-1] + ["-IGNORE:4001"]])
+        make.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "provenance changed"):
+            load([row])
+        for name in ("sources", "makefile.inc", "options.rsp", "build.ps1"):
+            item = self.work / name
+            item.write_text(f"USER_C_FLAGS={flag}\n", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "warning suppression supplied"):
+                BUILD["check_default_inputs"]([item], {}, defaults)
+        for name in ("USER_C_FLAGS", "LINKER_FLAGS", "C_DEFINES", "CL"):
+            with self.assertRaisesRegex(ValueError, "environment variable"):
+                BUILD["check_default_inputs"]([], {name: flag}, defaults)
+        banner = "WARNING: x64 Native compiling isn't supported. Using cross compilers."
+        defaults += [["RDCU_WDK71", "bin/setenv.bat", "fixture", "banner", banner]]
+        log = self.work / "build.log"
+        log.write_text(f"{banner}\n--- stage/buildfre.log ---\nlink -out:test.sys -machine:ix86 @link.rsp\n{flag}\n", encoding="ascii")
+        self.assertEqual(BUILD["warning_lines"](log, defaults), [])
+        for line in (" /IGNORE:4070", "cl /w file.c", "x.asm(1): warning A4011: alignment",
+                     " 3 files compiled - 8 Warnings", banner + " (changed)", flag):
+            with self.subTest(line=line):
+                log.write_text(line, encoding="ascii")
+                self.assertEqual(BUILD["warning_lines"](log, defaults), [line])
+        diagnostic = "sample.c(1): warning C4005: one diagnostic"
+        log.write_text(f"4 files compiled - 1 Warning\n--- stage/buildfre.wrn ---\n{diagnostic}\n",
+                       encoding="ascii")
+        self.assertEqual(BUILD["warning_lines"](log), [diagnostic])
+
+    def test_wdk_cflags_and_path_notice_evidence(self):
+        relative = "bin/i386mk.inc"
+        make = self.work / relative
+        make.parent.mkdir()
+        make.write_text("CFLAGS=$(USER_C_FLAGS) /wd4603 /wd4627\n", encoding="ascii")
+        row = ["RDCU_WDK71", relative, sha256(make.read_bytes()).hexdigest(), "flag", "/wd4627"]
+        table = self.work / "kit.json"
+        table.write_text(json.dumps([row]), encoding="ascii")
+        defaults = list(BUILD["kit_defaults"](self.work, {"RDCU_WDK71": str(self.work)}, table))
+        sources = self.work / "sources"
+        sources.write_text("USER_C_FLAGS=/wd4627", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "supplied by build input"):
+            BUILD["check_default_inputs"]([sources], {}, defaults)
+        with self.assertRaisesRegex(ValueError, "environment variable"):
+            BUILD["check_default_inputs"]([], {"USER_C_FLAGS": "/wd4627"}, defaults)
+
+        log = self.work / "build.log"
+        summary = "    1 file compiled - 1 Warning"
+        run = ("path contains nonexistant c:\\missing, removing\n"
+               "BUILD: Compiling and Linking c:\\stage directory\n")
+        sidecar = "\n--- c:\\stage\\buildfre.log ---\n1> cl @i386/cl.rsp\n1> /wd4627\n"
+        log.write_text(run + summary + sidecar, encoding="ascii")
+        self.assertEqual(BUILD["warning_lines"](log, defaults), [])
+        log.write_text(run + summary, encoding="ascii")
+        self.assertEqual(BUILD["warning_lines"](log, defaults), [summary])
+        log.write_text(run + "    1 file compiled\n"
+                       "BUILD: Compiling and Linking c:\\other directory\n" + summary
+                       + sidecar + "\n--- c:\\other\\buildfre.log ---\n", encoding="ascii")
+        self.assertEqual(BUILD["warning_lines"](log, defaults), [summary])
+        warning = "sample.c(1): warning C4161: mismatched pack"
+        error = "sample.c(1): error C2220: warning treated as error"
+        log.write_text(run + summary + sidecar + warning + "\n" + error
+                       + "\n--- c:\\stage\\buildfre.err ---\nunparsed diagnostic\n", encoding="ascii")
+        findings = BUILD["warning_lines"](log, defaults)
+        self.assertIn(warning, findings)
+        self.assertIn(error, findings)
+        self.assertTrue(any("Nonempty diagnostic sidecar" in line for line in findings))
+
+    def test_kit_flag_count_per_command(self):
+        flag = "/wd4627"
+        link = "/IGNORE:4000,4001,4002"
+        defaults = [["RDCU_WDK71", "bin/amd64mk.inc", "fixture", "flag", flag],
+                    ["RDCU_WDK71", "bin/makefile.new", "fixture", "flag", link]]
+        log = self.work / "build.log"
+        compile_trace = f"1> cl @c:/obj/amd64/cl.rsp\n1> {flag}\n"
+        link_trace = f"1> link.exe /machine:amd64 @lnk.rsp\n1>{link}\n"
+        restart = "1>file.obj : restarting link with /LTCG\n"
+        clean = compile_trace * 2 + link_trace + restart + f"1>{link}\n"
+
+        def findings(trace):
+            log.write_text("--- c:/stage/buildfre.log ---\n" + trace, encoding="ascii")
+            return BUILD["warning_lines"](log, defaults)
+
+        self.assertEqual(findings(clean), [])
+        self.assertTrue(any("found 2" in line for line in findings(compile_trace + f"1> {flag}\n")))
+        self.assertTrue(any("found 2" in line for line in findings(link_trace + f"1>{link}\n")))
+        self.assertTrue(any("found 0" in line for line in findings(compile_trace.splitlines()[0] + "\n")))
+        self.assertEqual(findings(f"1> {flag}\n"), [f"1> {flag}"])
+
+    def test_key_check_scans_native_payload_without_exclusions(self):
+        payload = self.work / "base"
+        payload.mkdir()
+        fixture = payload / "driver.sys"
+        fixture.write_bytes(b"first-party")
+        check = PS(SCRIPTS / "check-keys.ps1", "-Root", self.work, "-Path", payload)
+        result = subprocess.run(check, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 file(s)", result.stdout)
+        fixture.write_bytes(b"-----BEGIN " + b"EC PRIVATE KEY-----")
+        result = subprocess.run(check, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("driver.sys holds a PEM", result.stdout + result.stderr)
+
+    def test_shipped_names_inventory(self):
+        marker = self.work / "src/wdm/cm/sources"
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        for arch in ("x86", "amd64"):
+            image = self.work / f"out/wdm/{arch}/release/cm/rdcucm.sys"
+            image.parent.mkdir(parents=True)
+            image.write_bytes(b"rdcucm.sys")
+        check = PS(SCRIPTS / "check-names.ps1", "-Root", self.work)
+        shipped = subprocess.run(check + ["-ReleaseOnly"], capture_output=True, text=True)
+        self.assertEqual(shipped.returncode, 0, shipped.stdout + shipped.stderr)
+        developer = subprocess.run(check, capture_output=True, text=True)
+        self.assertNotEqual(developer.returncode, 0)
+        self.assertIn(r"out\wdm\x86\qemu\cm\rdcucm.sys is missing", developer.stdout + developer.stderr)
+        for arch in ("x86", "amd64"):
+            qemu = self.work / f"out/wdm/{arch}/qemu/cm/rdcucm.sys"
+            qemu.parent.mkdir(parents=True)
+            qemu.write_bytes(b"xhcicm present")
+        shipped = subprocess.run(check + ["-ReleaseOnly"], capture_output=True, text=True)
+        self.assertEqual(shipped.returncode, 0, shipped.stdout + shipped.stderr)
+        developer = subprocess.run(check, capture_output=True, text=True)
+        self.assertNotEqual(developer.returncode, 0)
+        self.assertIn("names xhcicm", developer.stdout + developer.stderr)
+        image.unlink()
+        shipped = subprocess.run(check + ["-ReleaseOnly"], capture_output=True, text=True)
+        self.assertNotEqual(shipped.returncode, 0)
+        self.assertIn(r"out\wdm\amd64\release\cm\rdcucm.sys is missing", shipped.stdout + shipped.stderr)
+
+    def test_shard_inventory(self):
+        shard = CUT["verify_check_shards"]
+        inventory = CUT["check_case_inventory"]
+        expected = inventory("CASE 0.100.1\nCASE 0.200.1\nCASE 1.500.1\n", {0, 1})
+        outputs = ["CASE 0.100.1: red\nCASE 0.200.1: blue\nAll 2 cases passed\n",
+                   "CASE 1.500.1: green\nAll 1 cases passed\n"]
+        self.assertEqual(shard(outputs, expected), 3)
+        for changed in ([outputs[0], ""], [outputs[0], outputs[0]],
+                        [outputs[0].replace("0.200.1", "0.100.1"), outputs[1]],
+                        [outputs[0].replace("0.200.1", "0.300.1"), outputs[1]],
+                        ["CASE 0.100.1: red\nAll 1 cases passed\n", outputs[1]]):
+            with self.assertRaises(ValueError):
+                shard(changed, expected)
+        suite = SCRIPTS.parent / "tests/test-checks.ps1"
+        count_only = subprocess.run(PS(suite, "-CaseInventory", "-WorkDir", self.work / "absent"),
+                                    text=True, capture_output=True, check=True)
+        self.assertGreater(len(inventory(count_only.stdout, CUT["check_shard_groups"](suite))), 1000)
+        self.assertFalse((self.work / "absent").exists())
+
+    def test_empty_or_missing_cut_inputs(self):
+        for empty in (False, True):
+            out = self.work / str(empty)
+            logs = out / "logs"
+            logs.mkdir(parents=True)
+            root = out / "source"
+            root.mkdir()
+            base = out / "signed-base"
+            final = out / "verified-final"
+            if empty:
+                for directory in (base, final / "base"):
+                    directory.mkdir(parents=True)
+                    (directory / "SHA256.TXT").touch()
+            readme = out / "readme.txt"
+            readme.write_bytes(b"fixture\r\n")
+            meta = dict(root=str(root), tooling=str(SCRIPTS), core=str(root), ehci=str(root),
+                        function=str(root), version="1.2.3.4",
+                        date="2024-01-02", scope="98-up", readme=str(readme), sign="None",
+                        dry_run=True)
+            CUT["save_meta"](out, meta)
+            CUT["finish_cut"](out)
+            rows = (out / "CUT-REPORT.txt").read_text().splitlines()
+            for name in ("check-signing-changes", "repack", "verify-final-downloads",
+                         "final-version", "final-base-catalogs",
+                         "final-key-check", "final-warning-audit", "record"):
+                self.assertTrue(any(row.startswith(name + " FAIL ") for row in rows), rows)
+            self.assertFalse((out / "downloads").exists())
+            with self.assertRaisesRegex(ValueError, "No check or build logs"):
+                CUT["audit_cut_warnings"](set(), logs / "audit.log")
+            blank = logs / "blank.log"
+            blank.touch()
+            with self.assertRaisesRegex(ValueError, "Missing or empty input"):
+                CUT["audit_cut_warnings"]({blank}, logs / "audit.log", required=[blank])
+            with self.assertRaisesRegex(ValueError, "Base payload is missing"):
+                PACK["input_files"](base, readme, root)
+
+    def test_verify_refuses_extdrv_and_retired_archive(self):
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"] | {"boot/readme.txt"}
+        base = dict.fromkeys(names, payload)
+        path = self.work / "rdc-usb-windows-1.2.3.4.zip"
+        stamp = date(2024, 1, 2)
+
+        def run(label):
+            return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "verify-downloads.py",
+                                   self.work, self.work / label, "--version", "1.2.3.4"],
+                                  capture_output=True, text=True)
+
+        PACK["write_zip"](path, base, stamp)
+        result = run("base")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        for suffix in ("ZIP", "ZIP.sha256"):
+            with self.subTest(retired_suffix=suffix):
+                extra = self.work / f"rdc-usb-windows-1.2.3.4-EXTERNAL.{suffix}"
+                extra.write_bytes(b"retired download file")
+                result = run(f"retired-{suffix}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"unexpected external download: {extra.name}", result.stderr)
+                extra.unlink()
+
+        for index, member in enumerate(("eXtDrV/vendor/driver.inf", "tools/eXtDrV/driver.inf")):
+            with self.subTest(member=member):
+                path.unlink()
+                PACK["write_zip"](path, base | {member: payload}, stamp)
+                result = run(f"vendor-{index}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("EXTDRV is forbidden", result.stderr)
+
+    def test_audit_refuses_extdrv(self):
+        audit = runpy.run_path(str(SCRIPTS / "audit-release.py"))
+        base = self.work / "base"
+        path = base / "eXtDrV/driver.inf"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fixture")
+        bus = base / "nt-x64/rdcuxhci.sys"
+        bus.parent.mkdir()
+        bus.write_bytes(b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + bytes(8))
+        with self.assertRaisesRegex(ValueError, "EXTDRV is forbidden"):
+            audit["inspect_payload"](base, SCRIPTS.parent, base, base, date(2024, 1, 2), "1.2.3.4")
+        archive = self.work / "release.zip"
+        PACK["write_zip"](archive, {"eXtDrV/driver.inf": path}, date(2024, 1, 2))
+        with self.assertRaisesRegex(ValueError, "EXTDRV is forbidden"):
+            audit["verify_unsigned"](archive, {"eXtDrV/driver.inf": path}, date(2024, 1, 2))
+
+    def test_cut_refuses_retired_download_label(self):
+        archived = self.work / "rdc-usb-windows-1.2.3.3-external.zip"
+        archived.write_bytes(b"previous release archive")
+        (self.work / "SHA256.TXT").write_bytes(b"previous base inventory")
+        out = self.work / "out"
+        out.mkdir()
+        readme = self.work / "approved.txt"
+        args = argparse.Namespace(readme=readme, previous=self.work, out=out, dry_run=False)
+        self.assertEqual(CUT["previous_snapshot"](args, self.work, "1.2.3.4"), self.work)
+        text = b"rdc-usb-windows-1.2.3.4.zip\r\nPreviously: rdc-usb-windows-1.2.3.3-external.zip\r\n"
+        readme.write_bytes(text)
+        self.assertEqual(CUT["readme_for"](args, self.work, "1.2.3.4", self.work).read_bytes(), text)
+        readme.write_bytes(text + b"RDC-USB-WINDOWS-1.2.3.4-EXTERNAL.ZIP\r\n")
+        with self.assertRaisesRegex(ValueError, r"release readme names .*1\.2\.3\.4-external\.zip"):
+            CUT["readme_for"](args, self.work, "1.2.3.4", self.work)
+
+    def test_cut_refuses_removed_external_dir(self):
+        result = subprocess.run(PS(SCRIPTS / "release-cut.ps1", "-ExternalDir", self.work,
+                                   "-Out", self.work / "out", "-CacheDir", self.work / "cache",
+                                   "-ReleaseDate", "2024-01-02"),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        output = " ".join(result.stdout.split())
+        self.assertIn("cannot be found that matches parameter name 'ExternalDir'", output, result.stdout)
+        self.assertIn("NamedParameterNotFound", output, result.stdout)
+        self.assertFalse((self.work / "out").exists())
+
+    def test_pending_steps_do_not_run_after_failure(self):
+        ran = []
+        reported = []
+
+        def work(job):
+            ran.append(job)
+            if job == "failure":
+                raise ValueError("failure")
+
+        def report(job, error, _seconds):
+            reported.append((job, bool(error)))
+
+        with self.assertRaisesRegex(ValueError, "parallel steps failed"):
+            BUILD["run_batch"](["ok", "failure", "skipped"], work, 1, report)
+        self.assertEqual(ran, ["ok", "failure"])
+        self.assertEqual(reported, [("ok", False), ("failure", True)])
+
+    def test_mock_signer_secret_never_logged(self):
+        log = self.work / "sign.log"
+        signer = self.work / "mock.ps1"
+        caller = self.work / "invoke.ps1"
+        plan = self.work / "signing-plan.json"
+        secret = "fixture-password-never-in-output"
+        signer.write_text(
+            "param([Security.SecureString]$ReleasePassword, [string]$CutPlan, [switch]$Fail)\n"
+            'if ($ReleasePassword.Length -lt 10) { throw "missing secure input" }\n'
+            "if ($Fail) { throw ([Net.NetworkCredential]::new('', $ReleasePassword).Password) }\n"
+            '[IO.File]::WriteAllText($CutPlan, "{}")\n'
+            "Write-Host $ReleasePassword\n", encoding="ascii")
+        caller.write_text(
+            "param([string]$Library,[string]$Signer,[string]$Log,[string]$Plan,[switch]$Fail)\n"
+            "$ErrorActionPreference = 'Stop'\n"
+            ". $Library\n"
+            "$p = ConvertTo-SecureString ([Console]::ReadLine()) -AsPlainText -Force\n"
+            "try { Invoke-ReleaseCutSigning $Signer @{ CutPlan = $Plan; Fail = $Fail } $Log $p }\n"
+            "finally { $p.Dispose() }\n", encoding="ascii")
+        launch = PS(caller, "-Library", SCRIPTS / "release-signing.ps1", "-Signer", signer,
+                    "-Log", log, "-Plan", plan)
+        for args, status in (([], 0), (["-Fail"], 1)):
+            result = subprocess.run(launch + args, input=(secret + "\n").encode("ascii"),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, status, result.stdout)
+            blobs = [path.read_bytes() for path in self.work.rglob("*") if path.is_file()]
+            for blob in [result.stdout, *blobs]:
+                for encoding in ("ascii", "utf-16-le"):
+                    self.assertNotIn(secret.encode(encoding), blob)
+
+    def test_record_patch_applies_without_dirtying_candidate(self):
+        git = CUT["git"]
+        root = self.work / "source"
+        root.mkdir()
+        git(root, "init", "-q")
+        (root / "releases").mkdir()
+        (root / "releases/README.md").write_bytes(b"# releases\r\n")
+        git(root, "add", "releases/README.md")
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        commit = git(root, "rev-parse", "HEAD")
+        git(root, "checkout", "--quiet", "--detach", commit)
+        out = self.work / "out"
+        out.mkdir()
+        snapshot = out / "snapshot"
+        snapshot.mkdir()
+        (snapshot / "readme.txt").write_bytes(b"release\r\n")
+        downloads = out / "downloads"
+        downloads.mkdir()
+        for download in PACK["downloads"]("1.2.3.4"):
+            (downloads / download).write_bytes(b"zip fixture")
+        meta = {"root": str(root), "version": "1.2.3.4", "commit": commit, "scope": "98-up",
+                "pins": {name: "0" * 40 for name in CUT["PIN_FILES"]}, "gates": "GATES PASS",
+                "sign": "None", "dry_run": False, "previous": ""}
+        CUT["record_cut"](out, meta, snapshot, downloads, out / "record.log")
+        self.assertFalse(git(root, "status", "--porcelain"))
+        self.assertTrue((out / "record/releases/1.2.3.4/readme.txt").is_file())
+        self.assertTrue((out / "record/release-record.patch").stat().st_size)
+
+    def test_repack_is_deterministic(self):
+        date = CUT["release_day"]("2024-01-02")
+        a, b = self.work / "one", self.work / "two"
+        readme = self.work / "readme.txt"
+        file = self.work / "one.bin"
+        readme.write_bytes(b"Fixture\r\n")
+        file.write_bytes(b"payload")
+        base = {"readme.txt": readme, "z/one.bin": file}
+        self.assertEqual(PACK["downloads"]("1.2.3.4"), ["rdc-usb-windows-1.2.3.4.zip"])
+        for dest in (a, b):
+            PACK["repack"](dest, "1.2.3.4", date, base)
+            self.assertEqual({path.name for path in dest.iterdir()},
+                             {"rdc-usb-windows-1.2.3.4.zip", "rdc-usb-windows-1.2.3.4.zip.sha256"})
+        for name in PACK["downloads"]("1.2.3.4"):
+            self.assertEqual((a / name).read_bytes(), (b / name).read_bytes())
+            with ZipFile(a / name) as archive:
+                self.assertTrue(all(entry.create_system == 0 and entry.external_attr == 0
+                                    for entry in archive.infolist()))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work-dir", type=Path)
+    args = parser.parse_args()
+    if args.work_dir:
+        WORK = args.work_dir.resolve()
+        WORK.mkdir(parents=True, exist_ok=True)
+    unittest.main(argv=[__file__], verbosity=2)

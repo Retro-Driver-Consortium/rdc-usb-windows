@@ -81,8 +81,9 @@ int inst_upgw_key_copy(const char *prefix, const char *key, char *buf,
 int inst_upgw_x98_dir(char *buf, size_t cap);
 
 /* 1 when one of the table's services is running (NT; 98 SE and ME have
- * no service controller for them: 0); -1 not read. */
-int inst_upgw_service_running(int nt);
+ * no service controller for them: 0); -1 not read. Query xhciuas alone
+ * if uasOnly is set, or the other table services otherwise. */
+int inst_upgw_service_running(int nt, int uasOnly);
 
 /* A service asked to stop and read until it is stopped, for up to 30 s
  * (NT; record 0056, section 8, step 4): 1 stopped or not there; 0 still

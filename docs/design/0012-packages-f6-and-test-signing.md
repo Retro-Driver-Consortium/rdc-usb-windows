@@ -148,7 +148,7 @@ The wrapper verifies the checkout script's Git blob with the normal
 line-ending filter before applying the fix. A working-tree edit that
 changes this blob stops the build even if the generic pin check warns
 that changed files will be built. The wrapper writes the adjusted script
-under obj/class/uas and resolves its script-relative paths against the
+under obj/basic/uas and resolves its script-relative paths against the
 class checkout. Other UAS script blobs run directly from the checkout.
 The class pin, source checkout and package layout remain as specified
 above. The wrapper still forwards -CoreDir for older pins.
@@ -408,9 +408,11 @@ The installer upgrade rules for these rows are in
 
 ### 11.13 The two downloads, the external set, and the release candidate's choice (task 13.5; amends section 11.9, step 5)
 
+Superseded for 0.1.2.0 and later (maintainers): the release has one download, rdc-usb-windows-<version>.zip, with the existing base payload and root readme.txt. The release excludes EXTDRV and uses no external driver pin. The two-download layout below records 0.1.1.0. See [design record 0137](0137-single-release-download.md).
+
 **Release 1 layout (question 2038).** The base archive has the basic drivers flat beside `rdcuxhci.inf` in each family folder. The offered drivers and test set are in the root `USBDRV\` tree as listed in section 11.3. This replaces the family-folder layout below and the base placement described in section 11.14. Section 11.14 gives the two-archive split, with `EXTDRV\` in the separate external archive.
 
-**The layout** (roadmap task 13.5; questions 1419 to 1421; `scripts/README.md`, "The downloads"). A download is a tree under `out\dl\`, made anew by `scripts/make-packages.ps1`:
+**The layout** (roadmap task 13.5; questions 1419 to 1421; `scripts/README.md`, "The download"). A download is a tree under `out\dl\`, made anew by `scripts/make-packages.ps1`:
 
 | Set | Tree | Holds |
 |---|---|---|
@@ -428,6 +430,8 @@ The maintainers revised xHCI98's three downloads to two (question 1419): the cla
 The host fixtures in `tests/test-checks.ps1` check complete Have Disk sets, 8.3 names, duplicate names, absent or misplaced files, and offered catalogs. The installer host suites check selection, journal cleanup and the DevicePath limits. Task 8.13-R covers the guest reading.
 
 ### 11.14 Separate external archive (task 13.5; question 2028; replaces the layout in 11.13)
+
+Superseded for 0.1.2.0 and later (maintainers): the release has one download, rdc-usb-windows-<version>.zip, with the existing base payload and root readme.txt. The release excludes EXTDRV and uses no external driver pin. The two-download layout below records 0.1.1.0. See [design record 0137](0137-single-release-download.md).
 
 Question 2038 changes the base archive's driver placement as described in sections 11.3 and 11.13. The two-archive split below describes the build outputs.
 

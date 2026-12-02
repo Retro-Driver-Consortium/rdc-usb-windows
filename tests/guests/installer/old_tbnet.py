@@ -6,6 +6,7 @@ No peer, traffic, or successful driver start is inferred from staging.
 --stage-only writes media and command lines without a guest or overlay.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'winwdm-usbd'))
+sys.path[:0] = [str(HERE.parent / 'winwdm-usbd'), str(HERE.parent)]
 import run_wwusbd as W
 
 USB4 = [
@@ -159,14 +160,29 @@ rundll32.exe shell32.dll,SHExitWindowsEx 5
 
 
 def fe_medium(a, dest):
-    dest.mkdir(parents=True, exist_ok=False)
+    from run_e0 import HELPER_SHA256
+
     guest = HERE.parent / 'guest'
-    for n in ('E0POLL.BAT', 'E0SETUP.BAT', 'E0SETUP.REG', 'E0NAP.BAT', 'E0SEND.BAT'):
-        shutil.copyfile(guest / n, dest / n)
+    helper = guest / 'E0HELP.EXE'
+    if not helper.is_file():
+        helper = Path(a.e0cm).with_name(helper.name)
+    data = helper.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != HELPER_SHA256:
+        raise ValueError(f'{helper} SHA-256 {digest}, expected {HELPER_SHA256}')
+
+    dest.mkdir(parents=True, exist_ok=False)
+    for name in ('E0SETUP.BAT', 'E0SETUP.REG'):
+        shutil.copyfile(guest / 'rig2' / name, dest / name)
+    for name in ('E0NAP.BAT', 'E0SEND.BAT'):
+        shutil.copyfile(guest / name, dest / name)
+    (dest / helper.name).write_bytes(data)
     shutil.copyfile(a.e0cm, dest / 'E0CM.EXE')
     shutil.copytree(a.pkg, dest / 'PKG')
     write(dest / 'E0LEG.BAT', FE_BAT)
     write(dest / 'NETON.REG', 'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\RdcUsb]\n"RdcUsbCmNet"=dword:00000001\n')
+
+    return digest
 
 
 def fe_run(a):
@@ -185,7 +201,7 @@ def fe_run(a):
             if not a.stage_only:
                 q.new_overlay(a.qemu_img, a.base, q.image_format(a.qemu_img, a.base), self.disk)
             self.medium = str(Path(self.dir) / 'medium')
-            fe_medium(a, Path(self.medium))
+            self.e0help_sha256 = fe_medium(a, Path(self.medium))
         def qemu_args(self, tag):
             args = E.Reading.qemu_args(self, tag)
             i = args.index('qemu-xhci,id=xh,p2=4,p3=0')
@@ -219,7 +235,7 @@ def fe_run(a):
             r.phase_seen = lambda phase: phase == 1
             commands.append(('after-staging', r.qemu_args('reading')))
             write_commands(a, commands)
-            return [], Path(r.dir)
+            return [], Path(r.dir), r.e0help_sha256
         r.setup_boot()
         ended = E.Reading.leg(r)
         logs = r.logs()
@@ -238,7 +254,7 @@ def fe_run(a):
             raise
         checks = [('reading-ended', False)]
         write(Path(r.dir) / 'error.txt', str(e) + '\n')
-    return checks, Path(r.dir)
+    return checks, Path(r.dir), getattr(r, 'e0help_sha256', None)
 
 
 def write_commands(a, commands):
@@ -261,13 +277,16 @@ def main():
     run = Path(a.run)
     if run.exists():
         ap.error('run folder exists')
+    result = {}
     if a.system == '98fe':
         if not a.e0cm:
             ap.error('--e0cm required for 98fe')
         if a.stage_only:
             fe_run(a)
             return 0
-        checks, run = fe_run(a)
+        checks, run, digest = fe_run(a)
+        if digest is not None:
+            result['e0help_sha256'] = digest
         rc = 0 if all(v for _, v in checks) else 1
     else:
         run.mkdir(parents=True)
@@ -284,8 +303,9 @@ def main():
         checks = nt_checks(a)
         if rc == 0 and not all(v for _, v in checks):
             rc = 1
-    write(run / 'result.json', json.dumps(dict(system=a.system, reading='E1 emulator attempt',
-          checks=checks, exit=rc, scope='INF acceptance and staging; no peer or traffic reading'), indent=2) + '\n')
+    result.update(system=a.system, reading='E1 emulator attempt', checks=checks, exit=rc,
+                  scope='INF acceptance and staging; no peer or traffic reading')
+    write(run / 'result.json', json.dumps(result, indent=2) + '\n')
     return rc
 
 

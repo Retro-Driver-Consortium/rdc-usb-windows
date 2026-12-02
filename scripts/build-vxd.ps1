@@ -16,7 +16,8 @@
 param(
     [string]$Root = "",
     [string]$Watcom = "",
-    [string]$W98Ddk = ""
+    [string]$W98Ddk = "",
+    [switch]$Shipped
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +30,7 @@ $out = Join-Path $Root "out\vxd"
 if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
 
 $kits = @()
+if ($Shipped) { $kits += "-Shipped" }
 if ($Watcom -ne "") { $kits += @("-Watcom", $Watcom) }
 if ($W98Ddk -ne "") { $kits += @("-W98Ddk", $W98Ddk) }
 

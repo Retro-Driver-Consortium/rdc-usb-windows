@@ -113,6 +113,27 @@ static void site(const char *code, const char *text, const char *what)
     check_eq_impl((check_eq_t)count_of(code, text), (check_eq_t)1, what, __FILE__, __LINE__);
 }
 
+/* The full sequence keeps both calls inside the raise, with no exit
+   between either call and its matching lower. */
+static void test_door_irql(void)
+{
+    char *code = slurp_code("../wdm/rdcu_hcd_door.c");
+
+    CHECK(code != NULL, "rdcu_hcd_door.c read");
+    if (code == NULL) {
+        return;
+    }
+    CHECK_EQ(count_of(code, "RdcuXferSubmit("), 1, "one door submit site");
+    site(code, "KeRaiseIrql(DISPATCH_LEVEL,&oldIrql);"
+               "st=RdcuXferSubmit(x->Pipe,x);KeLowerIrql(oldIrql);",
+         "door submit runs between raise to DISPATCH_LEVEL and matching lower");
+    CHECK_EQ(count_of(code, "RdcuXferCancelOne("), 1, "one door cancel site");
+    site(code, "KeRaiseIrql(DISPATCH_LEVEL,&oldIrql);"
+               "(VOID)RdcuXferCancelOne(x->Pipe,x);KeLowerIrql(oldIrql);",
+         "door cancel runs between raise to DISPATCH_LEVEL and matching lower");
+    free(code);
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -167,6 +188,7 @@ int main(void)
          "the stop waits on the object only when it was referenced");
 
     free(code);
+    test_door_irql();
     printf("test_platctl: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

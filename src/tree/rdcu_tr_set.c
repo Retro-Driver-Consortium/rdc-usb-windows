@@ -11,6 +11,7 @@
 
 /* ---- this Windows's defaults (tr_set.h) ---------------------------------- */
 
+/* Setup and Tree resolve the per-system Bulk-Only default together. */
 static INST_ENV trsSystem;
 
 void trs_set_system(const INST_ENV *e)

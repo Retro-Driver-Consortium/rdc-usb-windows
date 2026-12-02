@@ -8,7 +8,7 @@
 #       [-Msvc <dir>] [-Nt4Ddk <dir>] [-W2kDdk <dir>] [-Wdk <dir>]
 #       [-PasswordFile <file>]
 #       [-Pfx <file>] [-SignHook <script>] [-PreflightOnly]
-#       [-Download base[,external]] [-ExternalDir <checkout>]
+#       [-Download base]
 #
 # Before step 1, create and immediately remove a throwaway certificate with
 # make-package.ps1's parameters in Cert:\CurrentUser\My, including its key
@@ -46,12 +46,7 @@
 #        wdm-qemu\     x86\, amd64\ and rdcutest.cer, the qemu flavour's driver package the
 #                      NT guest readings install (tests\guests\rdcu-nt\make-package.ps1
 #                      over out\wdm, with its own throwaway certificate, not the test key)
-#        dl\<set>\<flavour>\  the release downloads (roadmap task 13.5), the
-#                      sets -Download names: base\, made by the build, and,
-#                      asked for, external\, made here by
-#                      make-packages.ps1 -DownloadsOnly -Release -Download external
-#                      (-ExternalDir, else RDCU_EXTERNAL_DIR, else
-#                      ..\rdc-usb-external-drivers), each with its SHA256.TXT
+#        dl\base\<flavour>\  the base release download tree with SHA256.TXT.
 #   3. the signing hook (scripts\rc-sign-hook.ps1, or -SignHook): called once
 #      with -Rc <out\rc>, -PasswordFile, -Pfx and -Wdk. With no -PasswordFile
 #      it signs nothing, and says so. With one it copies release\ and qemu\
@@ -87,8 +82,8 @@ param(
     [string]$Pfx = "",
     [string]$SignHook = "",
     [switch]$PreflightOnly,
-    [string[]]$Download = @("base"),
-    [string]$ExternalDir = "",
+    # Base is the only set. Keep -Download as a compatibility selector.
+    [ValidateSet("base")][string]$Download = "base",
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
     [ValidateSet("full", "98-up")]
     [string]$ReleaseScope = "full"
@@ -306,36 +301,28 @@ foreach ($f in $prerequisites) {
     if (-not (Test-Path -LiteralPath (Join-Path $outRoot $f))) { Stop-Rc "out\$f is not there: run scripts\build.ps1 first" }
 }
 
-# A choice given through -File arrives as one comma-separated string
-# (scripts\build.ps1 -RcDownload passes it so), a direct call as an array;
-# both are taken, and a name other than the two sets is refused.
-$Download = @($Download | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-foreach ($d in $Download) { if ($d -notin @("base", "external")) { Stop-Rc "-Download names $d, not base or external" } }
-if (@($Download).Count -eq 0) { $Download = @("base") }
-
 $partialBase = $ReleaseScope -eq "full" -and [string]::IsNullOrEmpty($BootInputs)
-function Test-RcDownloads([string]$Set) {
-    $checkArgs = @("-Root", $Root, "-ClassDir", $ClassDir, "-ReleaseScope", $ReleaseScope, "-CheckDownloads", "-Download", $Set)
-    if ($Set -eq "base" -and $partialBase) { $checkArgs += "-NoFloppy" }
+function Test-RcDownloads {
+    $checkArgs = @("-Root", $Root, "-ClassDir", $ClassDir, "-ReleaseScope", $ReleaseScope, "-CheckDownloads")
+    if ($partialBase) { $checkArgs += "-NoFloppy" }
     else { $checkArgs += "-Release" }
-    if ($ExternalDir -ne "") { $checkArgs += @("-ExternalDir", $ExternalDir) }
     if ($BootInputs -ne "") { $checkArgs += @("-BootInputs", $BootInputs) }
     & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "make-packages.ps1") @checkArgs
-    if ($LASTEXITCODE -ne 0) { Stop-Rc "$ReleaseScope $Set download check failed (exit $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { Stop-Rc "$ReleaseScope base download check failed (exit $LASTEXITCODE)" }
 }
-function Stop-MissingZip([string]$Zip, [string]$Set) {
-    if ($Set -eq "base" -and $partialBase) {
+function Stop-MissingZip([string]$Zip) {
+    if ($partialBase) {
         Stop-Rc "$Zip is missing. If the build used -BootInputs, pass the same -BootInputs or RDCU_BOOT_INPUTS to build-rc.ps1."
     }
     Stop-Rc "$Zip is not there: the download zip was not made"
 }
-if ($partialBase -and $Download -contains "base") {
+if ($partialBase) {
     foreach ($fl in @("release", "qemu")) {
         $partial = Join-Path $outRoot "dl\rdcu-$fl-partial.zip"
-        if (-not (Test-Path -LiteralPath $partial -PathType Leaf)) { Stop-MissingZip $partial "base" }
+        if (-not (Test-Path -LiteralPath $partial -PathType Leaf)) { Stop-MissingZip $partial }
     }
 }
-if ($ReleaseScope -eq "98-up" -or ($partialBase -and $Download -contains "base")) { Test-RcDownloads "base" }
+if ($ReleaseScope -eq "98-up" -or $partialBase) { Test-RcDownloads }
 
 # 1. The rig programs.
 $testDir = Join-Path $outRoot "test"
@@ -396,40 +383,26 @@ foreach ($fl in @("release", "qemu")) {
     if ($LASTEXITCODE -ne 0) { Stop-Rc "make_pkg.py --cm --tbnet --flavour $fl failed (exit $LASTEXITCODE)" }
 }
 
-# The downloads (roadmap task 13.5): out\dl\<set>\<flavour>, each tree's
-# SHA256.TXT with it. The base set is made by the build
-# (scripts\make-packages.ps1 -Download base); the external set is made here,
-# from the package already made, when asked for.
-if ($Download -contains "external") {
-    $mpArgs = @("-Root", $Root, "-ReleaseScope", $ReleaseScope, "-DownloadsOnly", "-Release", "-Download", "external")
-    if ($ExternalDir -ne "") { $mpArgs += @("-ExternalDir", $ExternalDir) }
-    Write-Step "downloads: make-packages.ps1 -DownloadsOnly -Release -Download external"
-    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "make-packages.ps1") @mpArgs
-    if ($LASTEXITCODE -ne 0) { Stop-Rc "make-packages.ps1 -DownloadsOnly -Release -Download external failed (exit $LASTEXITCODE)" }
-}
-foreach ($set in $Download) {
-    if ($ReleaseScope -eq "98-up" -and $set -eq "external") { Test-RcDownloads $set }
-    foreach ($fl in @("release", "qemu")) {
-        $src = Join-Path $outRoot ("dl\{0}\{1}" -f $set, $fl)
-        $dst = Join-Path $Out ("dl\{0}\{1}" -f $set, $fl)
-        if (-not (Test-Path -LiteralPath $src -PathType Container)) { Stop-Rc "$src is not there: the download was not made" }
-        Copy-TreeAll $src $dst
-        $zipName = if ($set -eq "external") { "rdcu-$fl-external.zip" }
-                   elseif ($partialBase) { "rdcu-$fl-partial.zip" }
-                   else { "rdcu-$fl.zip" }
-        $zipSrc = Join-Path $outRoot ("dl\" + $zipName)
-        $zipDst = Join-Path $Out ("dl\" + $zipName)
-        if (-not (Test-Path -LiteralPath $zipSrc -PathType Leaf)) {
-            $partial = Join-Path $outRoot "dl\rdcu-$fl-partial.zip"
-            if ($set -eq "base" -and $zipSrc -ne $partial -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
-                Stop-Rc "$partial is a developer partial base download. Rebuild with -BootInputs or RDCU_BOOT_INPUTS to make the complete base download required by the release candidate."
-            }
-            Stop-MissingZip $zipSrc $set
+# Collect the build download for each flavour.
+foreach ($fl in @("release", "qemu")) {
+    $src = Join-Path $outRoot ("dl\base\{0}" -f $fl)
+    $dst = Join-Path $Out ("dl\base\{0}" -f $fl)
+    if (-not (Test-Path -LiteralPath $src -PathType Container)) { Stop-Rc "$src is not there: the download was not made" }
+    Copy-TreeAll $src $dst
+    $zipName = if ($partialBase) { "rdcu-$fl-partial.zip" }
+               else { "rdcu-$fl.zip" }
+    $zipSrc = Join-Path $outRoot ("dl\" + $zipName)
+    $zipDst = Join-Path $Out ("dl\" + $zipName)
+    if (-not (Test-Path -LiteralPath $zipSrc -PathType Leaf)) {
+        $partial = Join-Path $outRoot "dl\rdcu-$fl-partial.zip"
+        if ($zipSrc -ne $partial -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
+            Stop-Rc "$partial is a developer partial base download. Rebuild with -BootInputs or RDCU_BOOT_INPUTS to make the complete base download required by the release candidate."
         }
-        Copy-Item -LiteralPath $zipSrc -Destination $zipDst -Force
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zipSrc).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $zipDst).Hash) {
-            Stop-Rc "$zipName differs after the copy"
-        }
+        Stop-MissingZip $zipSrc
+    }
+    Copy-Item -LiteralPath $zipSrc -Destination $zipDst -Force
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zipSrc).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $zipDst).Hash) {
+        Stop-Rc "$zipName differs after the copy"
     }
 }
 

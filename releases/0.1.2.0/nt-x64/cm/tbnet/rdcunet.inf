@@ -1,0 +1,127 @@
+;
+; rdcunet-amd64.inf - the 64-bit twin of rdcunet.inf (design record 35
+; section 8.2, roadmap-usb4.md task 45.59 steps S6 and S7), on
+; RDCUCM\TBNET. No undecorated section (a 32-bit engine would fall back to
+; it and put an amd64 binary on a 32-bit machine); NTamd64 for XP x64 to
+; 7 x64 installs rdcunet.sys x64, the NDIS 5.1 miniport, and the
+; NTamd64.6.2 models for 8 to 10 x64 install rdcunet6.sys x64, the NDIS
+; 6.20 miniport, both as the one service rdcunet. The package signs the
+; catalog (design record 19 section 3a). The arrival check holds it
+; (design record 0032, section 8, Q5).
+;
+[Version]
+Signature="$CHICAGO$"
+Compatible=1
+Class=Net
+ClassGUID={4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/02/2026,0.1.2.0
+CatalogFile=rdcunet.cat
+
+[Manufacturer]
+%Mfg%=NetModels,NTamd64,NTamd64.6.2
+
+[NetModels.NTamd64]
+%NetDesc%=Net.Dev,RDCUCM\TBNET
+
+; 8, 8.1 and 10 x64: rdcunet6.sys.
+[NetModels.NTamd64.6.2]
+%NetDesc%=Net6.Dev,RDCUCM\TBNET
+
+[ControlFlags]
+ExcludeFromSelect=*
+
+[SourceDisksNames]
+1=%DiskName%,rdcunet.sys,,
+
+[SourceDisksFiles]
+rdcunet.sys=1
+rdcunet6.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+Net.CopyFiles=12
+Net6.CopyFiles=12
+
+; ---- XP x64, Server 2003 x64, Vista x64 and 7 x64: the NDIS 5.1 image ----
+; NCF_PHYSICAL | NCF_HAS_UI; BusType 15 (PNPBus), the adapter being a child
+; of the connection manager's bus role (record 35 section 6.1).
+[Net.Dev.NTamd64]
+Characteristics=0x84
+BusType=15
+AddReg=Net.RegNt,Net.Values,Net.Params
+CopyFiles=Net.CopyFiles
+
+[Net.Dev.NTamd64.Services]
+AddService=rdcunet,0x00000002,Net.Service
+
+[Net.RegNt]
+HKR,Ndi,Service,,rdcunet
+HKR,Ndi\Interfaces,UpperRange,,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,,"ethernet"
+
+[Net.Service]
+DisplayName=%SvcDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcunet.sys
+LoadOrderGroup=NDIS
+
+[Net.CopyFiles]
+rdcunet.sys
+
+; ---- Windows 8, 8.1 and 10 x64: the NDIS 6.20 image (record 35 section
+; 7.9) ----
+; As the NT install above, the image rdcunet6.sys, and the three NDIS 6
+; media keywords, which Setup writes to the driver key and NDIS itself
+; reads: *IfType 6 (ethernetCsmacd), *MediaType 0 (NdisMedium802_3),
+; *PhysicalMediaType 0 (NdisPhysicalMediumUnspecified).
+[Net6.Dev.NTamd64]
+Characteristics=0x84
+BusType=15
+*IfType=6
+*MediaType=0
+*PhysicalMediaType=0
+AddReg=Net.RegNt,Net.Values,Net.Params
+CopyFiles=Net6.CopyFiles
+
+[Net6.Dev.NTamd64.Services]
+AddService=rdcunet,0x00000002,Net6.Service
+
+[Net6.Service]
+DisplayName=%SvcDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcunet6.sys
+LoadOrderGroup=NDIS
+
+[Net6.CopyFiles]
+rdcunet6.sys
+
+; ---- The driver's values (record 35 section 8.3), each written at its
+; default with no-overwrite (FLG_ADDREG_NOCLOBBER, a string, the form the
+; Advanced page writes), so a user's value survives an update. The
+; Ndi\params entry shows it in the Advanced page with its range; its
+; default is the same value, since the 98 SE network setup writes the
+; params' defaults over the driver key's.
+[Net.Values]
+HKR,,RdcUsbNetMtu,0x00000002,"1500"
+
+[Net.Params]
+HKR,Ndi\params\RdcUsbNetMtu,ParamDesc,,%MtuDesc%
+HKR,Ndi\params\RdcUsbNetMtu,type,,dword
+HKR,Ndi\params\RdcUsbNetMtu,default,,"1500"
+HKR,Ndi\params\RdcUsbNetMtu,min,,"1500"
+HKR,Ndi\params\RdcUsbNetMtu,max,,"65522"
+HKR,Ndi\params\RdcUsbNetMtu,step,,"1"
+HKR,Ndi\params\RdcUsbNetMtu,base,,"10"
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+NetDesc="Thunderbolt Networking (RDC)"
+SvcDesc="Thunderbolt Networking (RDC)"
+MtuDesc="MTU"

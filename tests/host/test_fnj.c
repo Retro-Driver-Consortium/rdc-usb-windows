@@ -37,12 +37,19 @@ LONG WINAPI RegQueryValueExA(HKEY key, LPCSTR name, LPDWORD reserved,
     check(key == (HKEY)&opened && strcmp(name, "Intent") == 0 &&
           reserved == NULL, "query Intent on the opened key");
     if (queryStatus == ERROR_SUCCESS) {
-        if (*bytes < valueBytes) {
+        if (type != NULL) {
+            *type = valueType;
+        }
+        if (data != NULL && *bytes < valueBytes) {
+            *bytes = valueBytes;
             return ERROR_MORE_DATA;
         }
-        memcpy(data, valueData, valueBytes);
-        *bytes = valueBytes;
-        *type = valueType;
+        if (data != NULL) {
+            memcpy(data, valueData, valueBytes);
+        }
+        if (bytes != NULL) {
+            *bytes = valueBytes;
+        }
     }
     return queryStatus;
 }
@@ -75,7 +82,7 @@ static void read_case(LONG open, LONG query, int want, LONG wantStatus,
     check(opened == 1 && queried == hasKey && closed == hasKey,
           "query and close only after a successful open");
     if (want == 1) {
-        check(strcmp(text, "saved") == 0, "return terminated registry text");
+        check(strcmp(text, valueData) == 0, "return terminated registry text");
     }
 }
 
@@ -106,7 +113,14 @@ int main(void)
     valueBytes = 5;
     read_case(ERROR_SUCCESS, ERROR_SUCCESS, 1, ERROR_SUCCESS,
               "RegQueryValueExA", "terminate a saved string by byte count");
+    valueData = "1234567";
     valueBytes = 8;
+    read_case(ERROR_SUCCESS, ERROR_SUCCESS, 1, ERROR_SUCCESS,
+              "RegQueryValueExA", "read a value that fills the buffer with its NUL");
+    valueData = "12345678";
+    read_case(ERROR_SUCCESS, ERROR_SUCCESS, -1, ERROR_SUCCESS,
+              "RegQueryValueExA (invalid string)", "reject a full unterminated value");
+    valueBytes = 9;
     read_case(ERROR_SUCCESS, ERROR_SUCCESS, -1, ERROR_MORE_DATA,
               "RegQueryValueExA", "oversized value is unreadable");
     valueData = "saved\0x";

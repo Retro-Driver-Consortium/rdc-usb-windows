@@ -23,6 +23,7 @@ step. The code is written for this repository.
 
 import argparse
 import faulthandler
+import importlib.util
 import json
 import os
 import random
@@ -33,10 +34,17 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qemuguest as q          # noqa: E402
-import screens                 # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Installer rigs can already have the rdcu-nt screen reader loaded.
+_screen_spec = importlib.util.spec_from_file_location('e0_screens', os.path.join(HERE, 'screens.py'))
+screens = importlib.util.module_from_spec(_screen_spec)
+_screen_spec.loader.exec_module(screens)
 GUEST_DIR = os.path.join(HERE, 'guest')
+HELPER_SETUP = ('E0SETUP.BAT', 'E0SETUP.CMD', 'E0SETUP.REG', 'E0SETNT.REG')
+LEGACY_POLLER = ('E0POLL.BAT', 'E0POLL.CMD', 'E0RUN.VBS')
+HELPER_SHA256 = '6997cc438f4a3b484c64a92d85576e2eb092344ba2adfc0d8d6da7a53bce873f'
 
 # The guest settings, as xHCI98's launchers for these images set them
 # (scripts/setup-qemu*.ps1 and their run scripts at xHCI98 3.6.0.0): the
@@ -123,6 +131,8 @@ class Reading(object):
         self.events = []
         self.boots = []
         self.tokens = {}
+        self.gate_misses = []
+        self.kbd_withheld = {}
         self.mouse = {}
         self.plugged = set()
         # The devices the guest asked for and the profile keeps unplugged.
@@ -180,9 +190,42 @@ class Reading(object):
 
     # ------------------------------------------------------------ set-up
 
+    require_helper = False
+
+    def guest_helper(self):
+        path = getattr(self.a, 'e0help', None)
+        if not path:
+            if self.require_helper:
+                raise SystemExit('--e0help requires the pinned E0HELP.EXE')
+            return None
+        if not os.path.isfile(path) or q.sha256_file(path).lower() != HELPER_SHA256:
+            raise SystemExit('%s must be the pinned E0HELP.EXE (SHA-256 %s)' % (path, HELPER_SHA256))
+        return path
+
+    def stage_guest(self, medium, helper, *, matrix=False):
+        for f in os.listdir(GUEST_DIR):
+            name = f.upper()
+            if not name.endswith(('.BAT', '.CMD', '.VBS', '.REG')):
+                continue
+            if matrix and name.startswith('E0LEG'):
+                continue
+            if helper and name in HELPER_SETUP + LEGACY_POLLER:
+                continue
+            shutil.copy(os.path.join(GUEST_DIR, f), medium)
+        if helper:
+            for f in HELPER_SETUP:
+                shutil.copy(os.path.join(GUEST_DIR, 'rig2', f), medium)
+            staged = os.path.join(medium, 'E0HELP.EXE')
+            shutil.copyfile(helper, staged)
+            self.e0help_sha256 = q.sha256_file(staged)
+            if self.e0help_sha256 != HELPER_SHA256:
+                raise SystemExit('%s must be the pinned E0HELP.EXE (SHA-256 %s)' %
+                                 (staged, HELPER_SHA256))
+
     def prepare(self):
         if os.path.exists(self.dir):
             raise SystemExit('%s exists already: a reading starts from a new folder' % self.dir)
+        helper = self.guest_helper()
         os.makedirs(self.shots)
         fmt = q.image_format(self.qimg, self.a.base)
         self.disk = os.path.join(self.dir, 'disk.qcow2')
@@ -191,9 +234,7 @@ class Reading(object):
         # The medium: the guest scripts, E0CM.EXE, the package and the data.
         m = os.path.join(self.dir, 'medium')
         os.makedirs(os.path.join(m, 'E0DATA'))
-        for f in os.listdir(GUEST_DIR):
-            if f.upper().endswith(('.BAT', '.CMD', '.VBS', '.REG')):
-                shutil.copy(os.path.join(GUEST_DIR, f), m)
+        self.stage_guest(m, helper)
         shutil.copy(self.a.e0cm, os.path.join(m, 'E0CM.EXE'))
         shutil.copytree(self.a.package, os.path.join(m, 'PKG'))
         self.stage_uac1(m)
@@ -270,19 +311,154 @@ class Reading(object):
                 return True
         return True
 
+    def setup_watcher(self):
+        watch_class = self.setup_watch_class or screens.ModalWatcher
+        watcher = watch_class(self.qmp, self.layout, 'nt6', self.shots, self.note)
+        watcher.prefix = 'setup-input-'
+        watcher.n = getattr(self, 'setup_shots', 0)
+        return watcher
+
+    def window_input(self, watcher, kind, key, *, text=False, console=False):
+        screen = watcher.capture()
+        if not screens.input_match(screen, kind):
+            watcher.unrecognised(screen)
+            if ((kind in screens.SHELL_MENU_BOXES or kind == 'desktop-vista64')
+                    and screens.load_captured_template(kind) is None):
+                self.note('missing or invalid screen template: ' + kind)
+            return False
+        self.send_input(key, text=text, console=console)
+        return True
+
+    def send_input(self, key, *, text=False, console=False):
+        self.sent_inputs = getattr(self, 'sent_inputs', 0) + 1
+        if console:
+            send = q.console_text if text else q.console_chord
+            send(self.qmp, 'e0vga', key, self.layout)
+        else:
+            send = q.send_text if text else q.send_chord
+            send(self.qmp, key, self.layout)
+
+    def setup_input(self, watcher, kind, key, *, text=False):
+        sent = self.window_input(watcher, kind, key, text=text)
+        self.setup_shots = watcher.n
+        return sent
+
+    def dismiss_shell(self, screen, kind, *, console=False):
+        if not screens.input_match(screen, kind):
+            return False
+        self.send_input('esc', console=console)
+        self.note('dismissed stale ' + kind)
+        return True
+
+    def open_run(self, watcher, *, console=False):
+        kind = screens.desktop_kind(self.a.guest)
+        screen = watcher.capture()
+        if screen is not None and self.dismiss_shell(screen, 'run', console=console):
+            time.sleep(1)
+            screen = watcher.capture()
+        if screen is None:
+            self.note('Win+R withheld: screen capture unavailable')
+            return False
+        if not screens.run_desktop_match(screen, kind, console=console):
+            watcher.unrecognised(screen)
+            self.gate_miss(watcher, screen, kind)
+            reason = 'no matching ' + kind + ' template'
+            if kind == 'desktop-vista64' and screens.load_captured_template(kind) is None:
+                reason += ' (missing or invalid PNG)'
+            self.note('Win+R withheld: ' + reason)
+            return False
+        self.send_input('meta_l-r', console=console)
+        return True
+
+    def gate_miss(self, watcher, screen, kind):
+        """A desktop that did not match: the screen and a mask of the pixels
+        that differ (red) kept beside the shots, and what they say recorded in
+        the result ("gate_misses"), so a withheld input can be read."""
+        try:
+            ok, count, box, mask, _ = screens.tolerant_diff(screen, kind)
+            names = [watcher.keep(screen, 'desktop-mismatch')]
+            if mask is not None:
+                names.append(watcher.keep(mask, 'desktop-diff'))
+            self.__dict__.setdefault('gate_misses', []).append({'kind': kind, 'differing_pixels': count if ok else None,
+                                     'box': box, 'files': names})
+            self.note('desktop gate: %s differs in %s pixels, box %s (%s)' % (
+                kind, count if ok else '-', box, ', '.join(names)))
+        except Exception as e:
+            self.note('desktop gate: mismatch not kept (%s)' % e)
+
+    def open_shell_menu(self, watcher, desktop, menu, shortcut):
+        screen = watcher.capture()
+        if self.dismiss_shell(screen, menu):
+            time.sleep(1)
+            screen = watcher.capture()
+        matched = screens.fixed_match(screen, desktop)
+        if matched:
+            self.send_input(shortcut)
+        else:
+            watcher.unrecognised(screen)
+            if desktop == 'desktop-vista64' and screens.load_captured_template(desktop) is None:
+                self.note('missing or invalid screen template: ' + desktop)
+        self.setup_shots = watcher.n
+        return matched
+
+    def open_setup_run(self, watcher):
+        opened = self.open_run(watcher)
+        self.setup_shots = watcher.n
+        return opened
+
+    def answer_consent(self, consent, key):
+        kind = {'alt-c': 'vista', 'alt-y': '7',
+                'runbox': '10', 'winx': 'winx'}[consent]
+        return self.setup_input(self.setup_watcher(), 'consent-' + kind, key)
+
+    def type_run(self, watcher, text, *, console=False):
+        # Win+R can return to an earlier Run box after interrupted typing.
+        # Home and Shift+End also select the path in the classic edit field.
+        for key in ('home', 'shift-end'):
+            if not self.window_input(watcher, 'run', key, console=console):
+                return False
+            time.sleep(0.15)
+        return all(self.window_input(watcher, 'run', char, text=True, console=console)
+                   for char in text)
+
     def run_box(self, text):
-        q.send_chord(self.qmp, 'esc')
-        time.sleep(2)
-        q.send_chord(self.qmp, 'meta_l-r', self.layout)
+        watcher = self.setup_watcher()
+        if not self.open_setup_run(watcher):
+            return False
         time.sleep(5)
-        q.send_text(self.qmp, text, self.layout)
-        time.sleep(1)
-        q.send_chord(self.qmp, 'ret')
+        if not self.type_run(watcher, text):
+            self.setup_shots = watcher.n
+            return False
+        return self.setup_input(watcher, 'run', 'ret')
+
+    def submit_elevated_run(self, text):
+        watcher = self.setup_watcher()
+        if not self.type_run(watcher, 'cmd /c ' + text):
+            self.setup_shots = watcher.n
+            return False
+        return self.setup_input(watcher, 'run', 'ctrl-shift-ret')
+
+    def submit_admin_console(self, text):
+        watcher = self.setup_watcher()
+        for char in text:
+            if not self.window_input(watcher, 'admin-console', char, text=True):
+                self.setup_shots = watcher.n
+                return False
+        return self.setup_input(watcher, 'admin-console', 'ret')
+
+    def submit_kbd_run(self, text, check, attempt):
+        if not self.type_run(self.watcher, text, console=True):
+            return False
+        self.shot('%s-typed-%d' % (check, attempt))
+        return self.window_input(self.watcher, 'run', 'ret', console=True)
 
     def elevated_box(self, text, consent):
-        q.send_chord(self.qmp, 'esc')
-        time.sleep(2)
         if consent == 'winx':
+            if self.a.guest != '8164':
+                self.note('Win+X setup unsupported on ' + self.a.guest)
+                return False
+            menu = screens.SHELL_MENU_TEMPLATES[self.a.guest]
+            desktop = screens.desktop_kind(self.a.guest)
             # Windows 8.1: Ctrl+Shift+Enter in Run started the line at the
             # user's own integrity, so the elevated console is asked for in
             # the Win+X menu (A: Command Prompt (Admin)), the consent answered
@@ -291,28 +467,28 @@ class Reading(object):
             serial = os.path.join(self.dir, 'serial-setup.log')
             for attempt in range(3):
                 time.sleep(60 if attempt == 0 else 10)
-                q.send_chord(self.qmp, 'esc')
-                time.sleep(2)
-                q.send_chord(self.qmp, 'meta_l-x', self.layout)
+                watcher = self.setup_watcher()
+                if not self.open_shell_menu(watcher, desktop, menu, 'meta_l-x'):
+                    return False
                 time.sleep(5)
-                q.send_chord(self.qmp, 'a', self.layout)
+                if not self.setup_input(watcher, menu, 'a'):
+                    return False
                 time.sleep(15)
                 self.shot('setup-consent-%d' % attempt)
-                q.send_chord(self.qmp, 'alt-y', self.layout)
+                if self.answer_consent(consent, 'alt-y') is False:
+                    continue
                 time.sleep(20)
-                q.send_text(self.qmp, text, self.layout)
-                time.sleep(1)
-                q.send_chord(self.qmp, 'ret')
+                if not self.submit_admin_console(text):
+                    continue
                 t = time.time()
                 while time.time() - t < 60:
                     time.sleep(5)
                     if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
                         time.sleep(2)
-                        q.send_text(self.qmp, 'exit', self.layout)
-                        q.send_chord(self.qmp, 'ret')
-                        return
+                        self.submit_admin_console('exit')
+                        return True
                 self.shot('setup-console-%d' % attempt)
-            return
+            return False
         if consent == 'runbox':
             # Windows 10: the line typed into Run as cmd /c and taken with
             # Ctrl+Shift+Enter; the consent answered (Alt+Y) every 15 s until
@@ -321,33 +497,40 @@ class Reading(object):
             serial = os.path.join(self.dir, 'serial-setup.log')
             for attempt in range(3):
                 time.sleep(60 if attempt == 0 else 10)
-                q.send_chord(self.qmp, 'esc')
-                time.sleep(2)
-                q.send_chord(self.qmp, 'meta_l-r', self.layout)
+                if not self.open_setup_run(self.setup_watcher()):
+                    continue
                 time.sleep(15)
-                q.send_chord(self.qmp, 'ctrl-a', self.layout)
-                time.sleep(1)
-                q.send_chord(self.qmp, 'delete', self.layout)
-                time.sleep(1)
-                q.send_text(self.qmp, 'cmd /c ' + text, self.layout)
-                time.sleep(2)
-                q.send_chord(self.qmp, 'ctrl-shift-ret', self.layout)
+                if not self.submit_elevated_run(text):
+                    continue
                 t = time.time()
                 while time.time() - t < 150:
                     time.sleep(15)
                     if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
-                        return
+                        return True
                     self.shot('setup-consent-%d' % attempt)
-                    q.send_chord(self.qmp, 'alt-y', self.layout)
-            return
-        q.send_chord(self.qmp, 'meta_l')
+                    self.answer_consent(consent, 'alt-y')
+            return False
+        if consent == 'alt-c':
+            platform = self.a.guest
+            if platform not in ('vista', 'vista64'):
+                self.note('Vista Start-search setup unsupported on ' + platform)
+                return False
+            kind = screens.SHELL_MENU_TEMPLATES[platform]
+        else:
+            platform, kind = '7', 'start-search-7'
+        watcher = self.setup_watcher()
+        if not self.open_shell_menu(watcher, screens.desktop_kind(platform), kind, 'meta_l'):
+            return False
         time.sleep(5)
-        q.send_text(self.qmp, text, self.layout)
+        for char in text:
+            if not self.setup_input(watcher, kind, char, text=True):
+                return False
         time.sleep(3)
-        q.send_chord(self.qmp, 'ctrl-shift-ret')
+        if not self.setup_input(watcher, kind, 'ctrl-shift-ret'):
+            return False
         time.sleep(10)
         self.shot('setup-consent')
-        q.send_chord(self.qmp, consent, self.layout)
+        return self.answer_consent(consent, consent)
 
     def wait_off(self, proc, seconds=420):
         """Waits for the guest to switch off. A guest that cannot (2000
@@ -401,6 +584,10 @@ class Reading(object):
         path = os.path.join(self.dir, 'poweroff-regs-%s-%d.txt' % (tag, after))
         lines = []
         try:
+            self.shot('poweroff-regs-%s-%d' % (tag, after))
+        except (OSError, q.QmpError, ValueError) as e:
+            self.note('poweroff screen not read: %s' % e)
+        try:
             with open(path, 'w') as f:
                 for i in range(3):
                     if i:
@@ -412,6 +599,12 @@ class Reading(object):
             lines.append('registers not read: %s' % e)
         self.note('%s: not off %d s after POWEROFF: %s' % (tag, after, ' / '.join(lines)))
 
+    def open_signing_properties(self):
+        return self.run_box('sysdm.cpl')
+
+    def signing_key(self, window, key):
+        q.send_chord(self.qmp, key, self.layout)
+
     def signing_ignore(self):
         """XP and 2000: the unsigned-driver policy set to Ignore, as the
         system default, through System Properties, Hardware, Driver Signing
@@ -420,28 +613,27 @@ class Reading(object):
         leghost.ps1 at 3.6.0.0: a policy value written by a script is not
         honoured). Without it every unsigned install raises a question
         that opens without the focus."""
-        q.send_chord(self.qmp, 'meta_l-r', self.layout)
-        time.sleep(5)
-        q.send_text(self.qmp, 'sysdm.cpl', self.layout)
-        time.sleep(1)
-        q.send_chord(self.qmp, 'ret')
+        if self.open_signing_properties() is False:
+            raise RuntimeError('setup: could not open System Properties through Run')
         time.sleep(15)
-        q.send_chord(self.qmp, 'ctrl-tab')
+        self.signing_key('properties', 'ctrl-tab')
         time.sleep(2)
-        q.send_chord(self.qmp, 'ctrl-tab')
+        self.signing_key('properties', 'ctrl-tab')
         time.sleep(3)
         self.shot('setup-sig-1')
-        q.send_chord(self.qmp, 'alt-s', self.layout)
+        self.signing_key('properties', 'alt-s')
         time.sleep(6)
-        q.send_chord(self.qmp, 'alt-i', self.layout)
+        self.signing_key('signing', 'alt-i')
         time.sleep(2)
         self.shot('setup-sig-2')
-        q.send_chord(self.qmp, 'ret')
+        self.signing_key('signing', 'ret')
         time.sleep(3)
-        q.send_chord(self.qmp, 'ret')
+        self.signing_key('properties', 'ret')
         time.sleep(3)
         self.shot('setup-sig-3')
         self.note('setup: driver signing set to Ignore through System Properties (screens setup-sig-1 to 3)')
+
+    setup_watch_class = None
 
     def setup_boot(self):
         """The poller onto the disk: typed into Start, Run (Vista and 7:
@@ -450,10 +642,11 @@ class Reading(object):
         serial = os.path.join(self.dir, 'serial-setup.log')
         try:
             fam = self.p['family']
+            watch_class = self.setup_watch_class or screens.Watcher
             if fam == '9x':
                 # The Add New Hardware wizard for the controller, which has
                 # no driver yet, comes at every start: escaped.
-                w = screens.Watcher(self.qmp, self.layout, '9x', self.shots, self.note)
+                w = watch_class(self.qmp, self.layout, '9x', self.shots, self.note)
                 w.prefix = 'setup-'
                 t = time.time()
                 while time.time() - t < 300:
@@ -464,7 +657,7 @@ class Reading(object):
                         break
             else:
                 self.wait_desktop(proc, 120 if self.p.get('watch') != 'nt6' else 240, 900)
-                w = screens.Watcher(self.qmp, self.layout, 'xp', self.shots, self.note)
+                w = watch_class(self.qmp, self.layout, 'xp', self.shots, self.note)
                 w.prefix = 'setup-'
                 self.note('setup: ' + w.cancel_fnh())
             self.shot('setup-desktop')
@@ -472,12 +665,16 @@ class Reading(object):
             layouts = [self.layout] + [l for l in ('qwerty', 'dvorak') if l != self.layout]
             for lay in layouts:
                 self.layout = lay
-                for letter in ('D', 'E'):
+                for letter in self.p.get('letters', ('D', 'E')):
                     script = 'E0SETUP.BAT' if fam == '9x' else 'E0SETUP.CMD'
+                    command = '%s:\\%s %s' % (letter, script, letter)
                     if self.p.get('elevated'):
-                        self.elevated_box('%s:\\%s %s' % (letter, script, letter), self.p['elevated'])
+                        sent = self.elevated_box(command, self.p['elevated'])
                     else:
-                        self.run_box('%s:\\%s %s' % (letter, script, letter))
+                        sent = self.run_box(command)
+                    if sent is False:
+                        self.note('setup: command withheld on %s: (%s)' % (letter, lay))
+                        continue
                     t = time.time()
                     while time.time() - t < 90:
                         if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
@@ -496,11 +693,13 @@ class Reading(object):
             if self.p.get('signing_ignore'):
                 self.signing_ignore()
             if fam == '9x':
-                self.run_box('rundll32.exe shell32.dll,SHExitWindowsEx 5')
+                command = 'rundll32.exe shell32.dll,SHExitWindowsEx 5'
             elif self.p.get('host_poweroff'):
-                self.run_box('cscript //nologo C:\\E0\\E0OFF.VBS')
+                command = 'cscript //nologo C:\\E0\\E0OFF.VBS'
             else:
-                self.run_box('shutdown -s -f -t 0')
+                command = 'shutdown -s -f -t 0'
+            if self.run_box(command) is False:
+                raise RuntimeError('shut down command withheld after the set-up')
             if not self.wait_off(proc):
                 raise RuntimeError('the guest did not switch off after the set-up')
             self.note('setup: switched off')
@@ -576,22 +775,27 @@ class Reading(object):
                     quiet += 1
         time.sleep(5)
         before = self.shot('%s-0' % check)
+        sent_any = False
+        sent_before = getattr(self, 'sent_inputs', 0)
         for attempt in (1, 2):
-            q.console_chord(self.qmp, 'e0vga', 'esc', self.layout)
-            time.sleep(2)
-            q.console_chord(self.qmp, 'e0vga', 'meta_l-r', self.layout)
+            if not self.open_run(self.watcher, console=True):
+                continue
+            sent_any = True
             time.sleep(6)
             self.shot('%s-run-%d' % (check, attempt))
-            q.console_text(self.qmp, 'e0vga', '%s:\\%s %s' % (letter, script, token), self.layout)
-            time.sleep(1)
-            self.shot('%s-typed-%d' % (check, attempt))
-            q.console_chord(self.qmp, 'e0vga', 'ret', self.layout)
+            command = '%s:\\%s %s' % (letter, script, token)
+            if not self.submit_kbd_run(command, check, attempt):
+                continue
             t = time.time()
             while time.time() - t < 60:
                 if any(l == 'E0 KBD ' + token for l in q.serial_lines(self.serial)):
                     self.note('%s: token %s typed with the USB keyboard arrived (try %d)' % (check, token, attempt))
                     return
                 time.sleep(3)
+        if not sent_any and getattr(self, 'sent_inputs', 0) == sent_before:
+            # The rig never pressed a key: no verdict on the keyboard (INCOMPLETE, rig).
+            self.__dict__.setdefault('kbd_withheld', {})[check] = 'Win+R withheld on both tries (the screen was not the desktop template)'
+            self.note('%s: input withheld by the rig, no key was sent (INCOMPLETE, not a keyboard failure)' % check)
         self.note('%s: token %s not seen on COM1 after two tries' % (check, token))
 
     def move_mouse(self, check):
@@ -831,10 +1035,13 @@ class Reading(object):
             'boots': self.boots, 'layout': self.layout, 'seconds': round(time.time() - self.t0),
             'lines': [l for l in self.all_lines()],
             'kbd_tokens': self.tokens, 'mouse': self.mouse,
+            'kbd_withheld': self.kbd_withheld, 'gate_misses': self.gate_misses,
             'not_plugged': sorted(self.not_plugged),
             'rand_sha256': want, 'stick_readback_sha256': back,
             'qemu_args': self.qemu_args('<tag>'),
         }
+        if hasattr(self, 'e0help_sha256'):
+            rec['e0help_sha256'] = self.e0help_sha256
         rec.update(self.audio_record())
         with open(os.path.join(self.dir, 'result.json'), 'w') as f:
             json.dump(rec, f, indent=1)
@@ -848,6 +1055,7 @@ def main():
     ap.add_argument('--package', required=True, help="xHCI98's release folder (INSTALL.BAT at its top)")
     ap.add_argument('--work', required=True, help='the working folder; <work>/<guest> must not exist')
     ap.add_argument('--e0cm', required=True, help='E0CM.EXE, built by build-e0cm.cmd')
+    ap.add_argument('--e0help', help='pinned E0HELP.EXE for the Win32 logon helper')
     ap.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or 'qemu-system-x86_64')
     ap.add_argument('--layout', choices=('qwerty', 'dvorak'), help="the guest's keyboard layout, if not the profile's")
     ap.add_argument('--port', type=int, help='QMP port (VNC on the next one)')

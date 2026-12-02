@@ -9094,8 +9094,8 @@ static int probe_route(HANDLE device)
                     "DECLINED. The ROUTE WORKS.");
         say("    ", "Two things look exactly like this and the driver cannot "
                     "tell you which:");
-        say_hang("      ", "         ", "1. an rdcuxhci whose channel is switched off - the default "
-                      "on every machine. Fix: RDCUTR32 /setlevel rdcuxhci=2, then "
+        say_hang("      ", "         ", "1. an rdcuxhci whose channel was set to level 0 (off). "
+                      "Run RDCUTR32 /setlevel rdcuxhci=1 to restore it, then "
                       "RESTART, reproduce, and dump.");
         say_hang("      ", "         ", "2. some other controller's driver on this HCD index, or an rdcuxhci "
                       "from before the channel shipped. Try /c 1, /c 2, or "
@@ -13998,6 +13998,7 @@ static int selftest_report(const char *base)
     return 3;
 }
 
+/* User mode, no kernel IRQL or caller-held lock. */
 int tr_snap_main(int argc, char **argv)
 {
     unsigned long controller;
@@ -14052,7 +14053,7 @@ int tr_snap_main(int argc, char **argv)
             strcmp(argv[i], "-disable") == 0 || strcmp(argv[i], "-force") == 0) {
             printf("%s is not taken here. Set rdcuxhci's logging level in the "
                    "RDC USB Tree\n(View > Logging level), or run RDCUTR32 "
-                   "/setlevel rdcuxhci=<0-4>, then restart.\nNothing was "
+                   "/setlevel rdcuxhci=<0-2>, then restart.\nNothing was "
                    "changed.\n", argv[i]);
             return 2;
         }

@@ -383,10 +383,20 @@ int RdcuEhciParentKind(int Function, int HasParentHub)
     return HasParentHub ? RDCU_EHCI_PARENT_HUB : RDCU_EHCI_PARENT_ROOT;
 }
 
-/* IRQL: any. */
-int RdcuEhciNodeDeletable(int Present, int Reported, int RemoveReceived, int PnpBusy)
+/* IRQL: any; no lock needed. */
+int RdcuEhciNodeDeletable(int Present, int Reported, int Missing, int RemoveReceived,
+                         int PnpBusy, int FinalRemove, int Caller)
 {
-    return !Present && (!Reported || RemoveReceived) && !PnpBusy;
+    if (Present || PnpBusy) {
+        return 0;
+    }
+    if (Caller == RDCU_EHCI_DELETE_PARENT) {
+        return !Reported || RemoveReceived;
+    }
+    if (Caller == RDCU_EHCI_DELETE_PASS) {
+        return !Reported || (!FinalRemove && Missing && RemoveReceived);
+    }
+    return FinalRemove && Missing && RemoveReceived;
 }
 
 /* IRQL: any. */

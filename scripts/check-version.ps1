@@ -1,6 +1,8 @@
 # check-version.ps1 - require Windows release stamps to use rdcu_version.h.
 [CmdletBinding()]
-param([string]$Root = "", [switch]$ReleaseFiles)
+param([string]$Root = "", [switch]$ReleaseFiles, [string]$DownloadReadme = "",
+      [string]$DownloadRoot = "", [string]$ReleaseDate = "", [switch]$ReadmeOnly,
+      [string]$ExpectedVersion = "")
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
@@ -30,28 +32,45 @@ function Require-One([string]$File, [string]$Text, [string]$Pattern, [string]$Ex
 $header = "src/include/rdcu_version.h"
 $errs = New-Object System.Collections.Generic.List[string]
 
+if ($ExpectedVersion) {
+    try { $actual = Get-WindowsVersion $Root } catch { Write-Err "$_"; exit 1 }
+    if ($actual -cne $ExpectedVersion) {
+        Write-Err "${header}: expected release version $ExpectedVersion, found $actual"
+        exit 1
+    }
+}
+if ($DownloadRoot -and (-not $ReleaseFiles -or -not $DownloadReadme)) {
+    throw "-DownloadRoot requires -ReleaseFiles and -DownloadReadme"
+}
+if ($ReadmeOnly -and (-not $ReleaseFiles -or -not $DownloadReadme -or $DownloadRoot)) {
+    throw "-ReadmeOnly requires -ReleaseFiles and -DownloadReadme and excludes -DownloadRoot"
+}
 if ($ReleaseFiles) {
     try { $version = Get-WindowsVersion $Root } catch { Write-Err "$_"; exit 1 }
     $release = "releases/$version"
     $folder = Join-Path $Root $release
     # Missing directories and directories with only placeholder files are
     # normal before a cut. A partial or stale payload must fail the check.
-    if (-not (Test-Path -LiteralPath $folder) -or
+    if (-not $DownloadReadme -and (-not (Test-Path -LiteralPath $folder) -or
         ((Test-Path -LiteralPath $folder -PathType Container) -and
          -not (Get-ChildItem -LiteralPath $folder -Force | Where-Object {
              $_.PSIsContainer -or $_.Name -notin @(".gitkeep", "README.md")
-         }))) {
+         })))) {
         Write-Host "SKIP: $release has no release payload"
         exit 0
     }
 
     $notes = "docs/using/release-notes.md"
-    $dateLines = [regex]::Matches((Read-Source $notes), '(?m)^Release date:[ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]*\r?$')
-    if ($dateLines.Count -ne 1) {
-        Write-Err "${notes}: expected one Release date line in yyyy-MM-dd form"
-        exit 1
+    if ($DownloadReadme) {
+        $date = $ReleaseDate
+    } else {
+        $dateLines = [regex]::Matches((Read-Source $notes), '(?m)^Release date:[ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]*\r?$')
+        if ($dateLines.Count -ne 1) {
+            Write-Err "${notes}: expected one Release date line in yyyy-MM-dd form"
+            exit 1
+        }
+        $date = $dateLines[0].Groups[1].Value
     }
-    $date = $dateLines[0].Groups[1].Value
     $day = [datetime]::MinValue
     if (-not [datetime]::TryParseExact($date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture,
             [Globalization.DateTimeStyles]::None, [ref]$day)) {
@@ -59,15 +78,19 @@ if ($ReleaseFiles) {
         exit 1
     }
 
-    $readme = "$release/readme.txt"
-    if (Test-Path -LiteralPath (Join-Path $Root $readme) -PathType Leaf) {
-        $source = Read-Source $readme
+    $readme = if ($DownloadReadme) { $DownloadReadme } else { Join-Path $Root "$release/readme.txt" }
+    if (Test-Path -LiteralPath $readme -PathType Leaf) {
+        $source = [IO.File]::ReadAllText($readme)
+        $retired = "rdc-usb-windows-$version-external.zip"
+        if ($DownloadReadme -and $source.IndexOf($retired, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $errs.Add("${readme}: release readme names $retired")
+        }
         Require-One $readme $source '(?m)^[ \t]*RDC USB for Windows[ \t]+(\S+)[ \t]*\r?$' $version
         Require-One $readme $source '(?m)^Released[ \t]+([^ \t\r\n]+)\.[ \t]*\r?$' $date
         $number = '([0-9]+(?:\.[0-9]+){3})(?![0-9]|\.[0-9])'
         $labels = @(
             @{ Pattern = "^[ \t]*[0-9]+\.[ \t]+What is new in[ \t]+$number"; Required = "release heading" },
-            @{ Pattern = "rdc-usb-windows-${number}(?:-external)?\.zip"; Required = "download label" },
+            @{ Pattern = "rdc-usb-windows-${number}\.zip"; Required = "download label" },
             @{ Pattern = "RDC USB for Windows[ \t]+$number\. The\b"; Required = "" },
             @{ Pattern = "RDC USB (?:3 drivers|Thunderbolt 3 / USB4 connection manager)[ \t]+$number"; Required = "" }
         )
@@ -88,8 +111,11 @@ if ($ReleaseFiles) {
         $errs.Add("${readme}: missing release readme")
     }
 
-    foreach ($exe in @("$release/SETUP.EXE", "$release/tools/rdcuinst/RDCUINST.EXE")) {
-        $path = Join-Path $Root $exe
+    $images = if (-not $ReadmeOnly) { @("$release/SETUP.EXE", "$release/tools/rdcuinst/RDCUINST.EXE") }
+    foreach ($exe in $images) {
+        $path = if ($DownloadRoot) {
+            Join-Path $DownloadRoot ($exe.Substring($release.Length + 1))
+        } else { Join-Path $Root $exe }
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             $errs.Add("${exe}: missing release executable")
             continue
@@ -106,7 +132,8 @@ if ($ReleaseFiles) {
         foreach ($err in $errs) { Write-Err $err }
         exit 1
     }
-    Write-Ok "release files: $version, $date"
+    if ($ReadmeOnly) { Write-Ok "release readme: $version, $date" }
+    else { Write-Ok "release files: $version, $date" }
     exit 0
 }
 
@@ -149,6 +176,8 @@ foreach ($file in $files) {
         }
         '\.in[fx]$' {
             if ($file -eq "tests/guests/fdset/FDOWN.INF") { continue }
+            # A guest-upgrade fixture stands for an older shipped media INF, not a stamped source.
+            if ($file -eq "tests/guests/upgrade/fixtures/9x-media.inf") { continue }
             if ($source -notmatch '(?mi)^[ \t]*DriverVer[ \t]*=') { continue }
             $hasVersionSource = $true
             Require-One $file $source '(?mi)^[ \t]*DriverVer[ \t]*=([^;\r\n]*)' "$script:DriverVerToken,$script:WindowsVersionToken"

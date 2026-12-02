@@ -1,0 +1,50 @@
+; Installer host fixture for design record 0142. No driver is supplied.
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+
+[Manufacturer]
+%Provider%=UasModels
+
+[UasModels]
+%Own%=Uas.Dev,USB\Class_08&SubClass_06&Prot_62
+%Map%=Uas.MapDev,USB\Class_08&SubClass_06&Prot_62
+
+[DestinationDirs]
+Uas.CopyFiles=10,System32\Drivers
+
+[Uas.Dev]
+AddReg=Uas.AddReg
+CopyFiles=Uas.CopyFiles
+
+[Uas.Dev.HW]
+AddReg=Uas.Param98.AddReg
+
+[Uas.MapDev]
+AddReg=Uas.AddReg
+CopyFiles=Uas.CopyFiles
+
+[Uas.MapDev.HW]
+AddReg=Uas.Map.HW.AddReg,Uas.Param98.AddReg
+
+[Uas.Map.HW.AddReg]
+HKR,,upperfilters,0,"USBNTMAP.SYS"
+HKR,,RdcUsbUasMapper,0x00000001,01,00,00,00
+
+[Uas.Param98.AddReg]
+HKR,,RdcUsbUasNoAtaPassThrough,0x00000003,00,00,00,00
+HKR,,RdcUsbUasFastReset,0x00000003,00,00,00,00
+
+[Uas.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuas.sys
+
+[Uas.CopyFiles]
+rdcuas.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Own="USB Attached SCSI Storage (RDC)"
+Map="USB Attached SCSI Storage, Windows Map (RDC)"

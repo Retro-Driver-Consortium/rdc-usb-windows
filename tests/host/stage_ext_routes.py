@@ -1,6 +1,5 @@
 from pathlib import Path
 import hashlib
-import importlib.util
 import json
 import subprocess
 import re
@@ -25,21 +24,11 @@ for rel in inf_paths:
 
 
 def function(text, route, name):
-    pattern = r'^(?:static )?(?:int |void |size_t |unsigned long |const char \*|LONG |const W95_INF_NEW \*)' + name + r'\([^{};]*\)\s*\{.*?^\}'
+    pattern = r'^(?:static )?(?:int |void |size_t |unsigned long |char \*|const char \*|LONG |const W95_INF_NEW \*)' + name + r'\([^{};]*\)\s*\{.*?^\}'
     matches = re.findall(pattern, text, re.M | re.S)
     if len(matches) != 1:
         raise SystemExit('expected one definition: ' + route + ':' + name)
     return matches[0]
-
-
-def steps_9x_after_helper(text):
-    # Keep the real reset and early return without pulling in the manual
-    # instructions and their device enumeration dependencies.
-    steps = function(text, 'eng', 'steps_9x')
-    start = steps.index("    int needs = 0;") + len("    int needs = 0;")
-    end = steps.index("    stepsCapture = 1;")
-    return ("static int steps_9x_after_helper(void)\n{" + steps[start:end] +
-            "    return -1;\n}")
 
 
 def nt_boot_steps(text):
@@ -68,14 +57,14 @@ def nt_boot_steps(text):
 
 
 for route, names in {
-    'eng': ['group_of_inf', 'group_binary', 'auto_restage_bound', 'manual_store_upgrade', 'auto_restage_needed', 'restage_requested',
-            'auto_restage_target', 'restage_trap_ready', 'restage_trap_plan',
+    'eng': ['group_of_inf', 'group_binary', 'auto_restage_bound', 'pending_image_nt', 'restage_image_pending', 'auto_restage_needed', 'restage_requested',
+            'auto_restage_target', 'restage_trap_ready', 'restage_manual_advice', 'restage_trap_plan', 'restage_settle',
             'auto_restage_store_route', 'auto_restage_group_covered',
-            'restage_uas_catalog', 'restage_movable', 'trap_scan', 'store_matches',
+            'restage_uas_catalog', 'restage_movable', 'restage_record', 'trap_scan', 'restage_scan_plan', 'store_matches',
             'ehci_image_compare', 'queued_image_nt', 'auto_restage_ehci', 'ehci_restage_plan',
             'ehci_inf_path', 'ehci_run_nt', 'ehci_run_9x', 'inst_eng_stk_ehci_line',
-            'identical_oem', 'stage_nt', 'group_in_run', 'stale_group_nt', 'stale_hlpr_nt', 'stale_plan',
-            'flat_listed', 'reg_text3',
+            'identical_oem', 'copy_oem_retry', 'stage_nt', 'group_in_run', 'stale_group_nt', 'stale_hlpr_nt', 'stale_plan',
+            'flat_join', 'have_disk_entry', 'have_disk_hash', 'flat_find', 'flat_listed3', 'flat_listed', 'flat_offer_listed', 'reg_text3',
             'fn_apply_info', 'fn_apply_driver_date', 'fn_apply_inf_stamp', 'fn_apply_older_inf',
             'fn_apply_stamp_diff', 'fn_apply_inf_nt',
             'fn_apply_inf_list', 'fn_apply_old_inf_9x',
@@ -83,75 +72,90 @@ for route, names in {
             'fn_apply_storage_owned', 'fn_apply_storage_record', 'fn_apply_storage_clear',
             'fn_apply_queue_9x',
             'fn_release_store', 'fn_apply_binding_nt', 'fn_apply_path_nt', 'fn_apply_bound_nt', 'fn_apply_result',
-            'fn_advise_image_nt', 'fn_apply_image_nt', 'fn_apply_image_9x', 'fn_apply_image',
+            'fn_setup_error', 'fn_class_image_node', 'fn_install_image_nt', 'fn_image_restart', 'fn_discard_image_nt',
+            'fn_stage_image_nt', 'fn_image_package_nt', 'fn_image_binding_nt',
+            'fn_image_store_collision_nt', 'fn_rebind_image_nt', 'fn_preview_image_nt', 'fn_apply_image_nt', 'fn_apply_image_9x', 'fn_apply_image',
+            'flat_media_inf', 'flat_inf_bytes', 'flat_file_matches',
             'fn_apply_flat_file', 'fn_apply_monitor_9x', 'fn_apply_storage_9x',
             'fn_apply_storage_restart', 'fn_apply_storage_pending', 'fn_apply_storage_finish',
             'fn_apply_pending_nt', 'fn_apply_pending_9x',
-            'other_inf_named', 'other_staged_data', 'other_pending_resolve', 'other_find', 'ext_copy_file', 'other_owned_copy', 'other_replace_sources', 'other_copy_file', 'other_9x_keeps',
-            'other_installed_pkg', 'other_store_remove', 'other_unstage', 'other_retire_inf',
-            'other_stage_record', 'other_stage_nt', 'other_block', 'inst_eng_other_pkg_tick', 'other_run_set', 'other_remove_copies', 'other_ext_off',
-            'other_selection', 'other_ext_withdraw', 'other_run', 'fn_scope', 'fn_journal_path',
-            'fn_journal_error', 'fn_journal_state', 'fn_recover_row', 'fn_prune_key',
+            'other_inf_named', 'other_staged_data', 'other_pending_resolve',
+            'fn_stage_9x', 'other_store_remove', 'other_unstage', 'other_retire_inf',
+            'other_stage_record', 'other_stage_nt', 'other_remove_copies',
+            'other_rec_load', 'other_rmdirs', 'other_remove', 'other_uninstall',
+            'fn_scope', 'fn_journal_path',
+            'fn_journal_error', 'fn_value', 'fn_journal_state', 'fn_recover_row', 'fn_prune_key',
             'fn_path_in_dir', 'fn_path_owned', 'fn_decode', 'fn_encode',
             'fn_uas_withdraw_retry', 'vsd_delete_line', 'vsd_entry_r', 'sys_9x_paths', 'sys_9x_entry', 'sys_9x_conflict',
             'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'sys_9x_take_back', 'sys_9x_withdraw',
             'fn_prepare_dir', 'fn_record', 'fn_begin_image', 'fn_begin_io', 'cls_put', 'fn_copy_io', 'fn_retire_begin',
             'fn_audio_oem', 'fn_audio_refresh', 'fn_retire_copy', 'fn_audio_keeps',
             'fn_retire_versions', 'fn_realtek_keeps', 'uas_image_match',
-            'plan_version_9x', 'pdr_install', 'stor_front_install',
+            'plan_version_9x', 'uas_considered_9x', 'uas_ios_descendant', 'uas_ios_letters',
+            'stale_usb_kept', 'stale_usb_save', 'stale_usb_absent', 'usb9x_clear_driver', 'stale_usb_clear',
+            'stale_usb_visit', 'stale_usb_steps', 'stale_usb_9x', 'stale_usb_undo_needed', 'stale_usb_prune',
+            'pdr_state_op', 'pdr_same_op', 'pdr_put_op', 'pdr_move_op', 'pdr_drop_op',
+            'pdr_mark_op', 'pdr_flush_op', 'pdr_seal_op', 'pdr_sealed_op',
+            'late_inf_read', 'late_inf_same', 'late_inf_put', 'controller_inf_put',
+            'staged_inf_paths', 'recover_staged_inf_9x', 'recover_uas_inf_9x',
+            's98_same_inf', 'selected_install',
+            'uas_index_9x', 'stage_uas_inf_9x', 'finish_uas_inf_9x', 'upg_end', 'atom_name',
+            'uas_boot_logon_enabled', 'uas_boot_trigger', 'uas_boot_schedule',
+            'pdr_install_row', 'pdr_install', 'stor_front_install',
             'fn_unstage_row', 'fn_unstage_versions', 'fn_prune_row', 'cls_staged_get', 'fn_keep_legacy_storage',
             'fn_remove_legacy', 'pending_path', 'fn_uas_pending_delete',
             'fn_uas_remove_service', 'fn_uas_remove_installed', 'fn_uas_remove_ready',
             'infs_9x', 'placed9x_forget', 'file_remove_9x', 'uas_units_9x',
             'uas_node_9x', 'uas_remove_nodes_9x', 'fn_uas_remove_9x_locked', 'fn_uas_remove_9x',
             'fn_withdraw_storage', 'fn_remove_io', 'fn_remove_needed', 'fn_storage_bridge_current', 'fn_storage_current',
-            'fn_uas_service_reusable', 'fn_uas_stage_current', 'fn_uas_current', 'fn_uas_plan_reuse', 'trust_add', 'fn_gamepad_media_hash', 'fn_audio_current', 'fn_gamepad_result', 'fn_gamepad_9x', 'fn_gamepad_pending', 'fn_gamepad_receipt', 'fn_gamepad_install',
+            'fn_uas_service_reusable', 'fn_uas_stage_current', 'fn_uas_current', 'fn_uas_plan_reuse', 'trust_add', 'fn_gamepad_media_hash', 'fn_audio_current', 'fn_gamepad_result', 'fn_gamepad_9x', 'fn_gamepad_pending', 'fn_gamepad_receipt',
             'tag_file', 'fn_media_inf', 'fn_gamepad_store', 'fn_trust_unread', 'fn_catalog_signer', 'fn_trust_compare', 'fn_release_trust_left', 'fn_gamepad_stage_path',
             'fn_gamepad_nt', 'fn_install_row', 'fn_trust_state', 'fn_remove_row', 'fn_remove_release', 'fn_remove_plan', 'fn_remove_owned_uas', 'warn_uninstall',
-            'stor_kept', 'stor_will_install', 'stor_note', 'stor_print_plan',
+            'stor_nusb_detected', 'stor_outcome', 'stor_will_install', 'stor_note', 'stor_print_plan',
             'fn_remove_all', 'own_names', 'job_file_for', 'own_remove_in', 'own_remove',
             'fn_planned', 'fn_storage_withdraw', 'fn_available', 'inst_eng_cls_line',
             'inst_eng_fn_label', 'inst_eng_fn_state', 'fn_9x_offer', 'fn_uac1_withdraw', 'inst_eng_fn_line', 'inst_eng_fn_all',
             'inst_eng_fn_group', 'inst_eng_fn_all_state', 'inst_eng_fn_can_all', 'inst_eng_fn_can_choose', 'cls_print_plan', 'inst_eng_stor_note',
-            'inst_eng_stor_state', 'inst_eng_stor_short', 'inst_eng_stor_summary_final',
+            'inst_eng_stor_state', 'inst_eng_stor_short', 'stor_comp_append', 'inst_eng_stor_comp_note', 'inst_eng_stor_summary_final',
             'fn_audio_carried', 'fn_read_files', 'fn_mfr_index', 'fn_carried', 'fn_initial', 'fn_uas_withdraw',
             'inf_only_name', 'inf_only_leaf', 'inf_only_live_path', 'inf_only_original',
             'inf_only_prior', 'inf_only_recorded', 'inf_only_owned', 'inf_only_nt_path',
             'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_install_nt', 'inf_only_refresh_nt', 'inf_only_9x_path',
             'inf_only_pending_name', 'inf_only_pending_values', 'inf_only_sweep_9x', 'inf_only_clear_9x',
             'inf_only_refresh_9x', 'fn_notify_io',
-            'fn_pair', 'fn_folder', 'fn_stage_uas', 'fn_image', 'cls_image', 'offer_9x_selected', 'flat_inf_in_plan', 'package_files', 'offer_devicepath_one', 'offer_devicepath', 'devicepath_compose', 'fn_9x_offer_fits', 'offer_devicepath_steps',
-            'offer_parent', 'flat_journal_file', 'flat_delete', 'offer_prune',
-            'flat_remove_list', 'flat_drop_work', 'flat_move_in',
-            'pkg_src', 'tag_one', 'package_tag', 'flat_media_inf', 'flat_inf_bytes', 'flat_inf_copy', 'copy_one', 'local_committed', 'flat_tag',
-            'flat_check_one', 'flat_free_one', 'make_flat_copy',
+            'fn_pair', 'fn_folder', 'fn_stage_uas', 'fn_image', 'cls_image', 'offer_9x_selected', 'earlier_dir', 'left_removal_selected',
+            'left_devicepath_project', 'flat_inf_in_plan', 'package_files', 'devicepath_slot', 'devicepath_steps_folder', 'offer_devicepath', 'devicepath_compose', 'fn_9x_offer_fits', 'offer_devicepath_steps', 'devicepath_write',
+            'offer_parent', 'have_disk_parent', 'flat_journal_file', 'flat_delete', 'offer_prune',
+            'flat_missing', 'local_committed', 'have_disk_delete', 'flat_remove_list', 'flat_drop_work', 'flat_move_in',
+            'have_disk_offer', 'have_disk_rel', 'pkg_src', 'tag_one', 'package_tag', 'flat_inf_copy', 'copy_one', 'flat_tag',
+            'flat_check_one', 'flat_free_one', 'make_flat_copy', 'flat_select',
+            'flat_remove', 'have_disk_copy', 'have_disk_remove',
             'cls_remove_in', 'fn_realtek_stage', 'fn_stage_io',
             'inst_eng_fn_count', 'inst_eng_uas_offered',
             'inst_eng_uas_state', 'uas_package', 'uas_inf_arch_ok', 'package_inf_arch_ok',
             'uas_inf_catalog', 'inst_eng_fn_basic_line', 'wininit_pending_line',
             'wininit_pending', 'cls_unit_copied', 'vid_leave_copy', 'replace_image_nt', 'stale_fix_nt', 'stale_files_nt',
-            'fn_replan', 'stor_ignore_choices', 'fn_read', 'inst_eng_stor_summary', 'inst_eng_ext_line', 'group_verdicts', 'package_root', 'check_package',
+            'fn_replan', 'fn_read', 'inst_eng_stor_summary', 'group_verdicts', 'package_root', 'check_package',
             'inf_source', 'fn_previous', 'fn_read_image', 'fn_read_io',
             'fn_uas_previous_image', 'inst_eng_resident_plan', 'sys_9x', 'plan_still_holds',
             'fn_clear_intent', 'fn_finish', 'fn_complete_io', 'fn_restore_copy',
             'fn_front_begin', 'fn_front_end', 'fn_recover',
             'fn_remove_image', 'fn_recorded_or_unread',
-            'inst_eng_other_pkg', 'inst_eng_other_summary',
             'cls_stage_one', 'cls_stage', 'vid_keep', 'vid_stage', 'wwdm_gate',
             'fn_trust_needed', 'fn_trust_add', 'fn_trust_remove', 'fn_remove_receipts', 'cls_install', 'fn_copy_inf', 'fn_media_unused', 'fn_retire_media', 'copies_remove', 'local_remove'],
-    'wiz': ['comp_usb_state', 'comp_usb_click', 'comp_keep', 'comp_shown', 'comp_stor_text', 'othlist_id',
-            'ext_box_enabled', 'ext_group_tick', 'ext_list_sync', 'othlist_fn_sync', 'othlist_fn_click', 'othlist_choice_rows',
+    'wiz': ['comp_usb_state', 'comp_keep', 'comp_shown', 'othlist_id',
+            'othlist_fn_sync', 'othlist_fn_click', 'othlist_choice_box', 'othlist_choice_rows',
+            'choice_page_has_rows',
             'summary_driver_choices', 'summary_fn_choices', 'rows_stack', 'st_comp_row'],
     'ntw': ['absent_err', 'join', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
-            'external_plan', 'external_install', 'un_read', 'set_recorded',
+            'un_read', 'set_recorded',
             'audio_file_ok', 'audio_owned', 'audio_keys_absent', 'audio_file_name',
             'audio_source_state', 'audio_plan', 'plan_make', 'plan_say', 'boot_replace',
             'run_uninstall'],
     'w95w': ['join', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
-             'external_available', 'external_pick', 'external_unbound',
-             'external_install', 'remove_copies', 'audio_recorded',
+             'remove_copies', 'audio_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
              'inst_w95_uninstall', 'wu_file_mark', 'wu_files',
              'wu_stop', 'w95_env', 'set_check', 'inst_w95_read',
@@ -161,12 +165,22 @@ for route, names in {
     source = 'rdcuwiz.c' if route == 'wiz' else 'rdcu_inst_' + route + '.c'
     text = (root / 'src/installer' / source).read_text(encoding='ascii')
     chunks = []
+    if route == 'wiz':
+        page_proc = re.search(r'^static WIZ_DLGRET CALLBACK page_proc\([^;{}]*\)'
+                              r'\s*\{.*?^\}', text, re.M | re.S)
+        if not page_proc or not re.search(
+                r'case WM_COMMAND:.*?case IDC_S_ADVANCED:\s*'
+                r'if \(!settings_leave\(dlg, page\)\) \{\s*return TRUE;\s*\}'
+                r'\s*advPage = page;\s*DialogBoxParamA\(hInst, '
+                r'MAKEINTRESOURCEA\(IDD_ADVANCED\)', page_proc.group(), re.S):
+            raise SystemExit('page_proc must validate settings and open Advanced on its command')
     if route == 'eng':
         chunks.append(re.search(r'^#define INST_PATH_CHARS[ \t]+[0-9]+', text, re.M).group())
-        for name in ['FN_REALTEK_DIR', 'FN_REALTEK_OLD', 'CLS_UNITS', 'INST_PLACED9X_KEY',
-                     'INST_GROUPS', 'INST_GROUP_S98', 'INST_GROUP_NET',
+        for name in ['DP_COMPOSED', 'DP_ROOT_OFF', 'DP_OFFER_OFF', 'FN_REALTEK_DIR', 'FN_REALTEK_MEDIA', 'FN_REALTEK_OLD', 'CLS_UNITS', 'INST_PLACED9X_KEY',
+                     'INST_MAX_STALE', 'INST_GROUPS', 'INST_GROUP_S98', 'INST_GROUP_NET',
                      'INST_VE_UAS_DELETE', 'INST_VE_UAS_DELETE_CONFLICT', 'INST_VE_UNREAD',
-                     'INST_VE_UAS_OTHER_DELETE', 'FN_RECORD_CHARS', 'FN_TRUST_CERT_SHA256',
+                     'INST_VE_UAS_OTHER_DELETE', 'INST_UAS_LOGON_CHECK', 'INST_UAS_LOGON_VALUE',
+                     'FN_RECORD_CHARS', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
                      'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256']:
             chunks.append(re.search(r'^#define ' + name + r'[^\n]*', text, re.M).group())
@@ -191,7 +205,7 @@ for route, names in {
                                 text, re.M | re.S).group())
         chunks.append(re.search(r'^enum \{\n    INF_REFRESH_PRUNE,.*?^\};',
                                 text, re.M | re.S).group())
-        for name in ['OTHFILE', 'OTHREAD', 'OTHPKG', 'OTHSET', 'OTHREC', 'FNCTX', 'WIPEND', 'UN9X', 'VSD_DELETE', 'FN_IMAGE', 'FN_BIND_9X', 'FN_SIGNER']:
+        for name in ['OTHREC', 'FNCTX', 'WIPEND', 'UN9X', 'VSD_DELETE', 'LATE_INF', 'CONTROLLER_INF_JOURNAL', 'STALE_USB_9X', 'STALE_USB_SCAN', 'FN_IMAGE', 'FN_BIND_9X', 'FN_SIGNER']:
             chunks.append(re.search(r'^typedef struct _' + name +
                                     r' \{.*?^\} ' + name + r';',
                                     text, re.M | re.S).group())
@@ -212,10 +226,18 @@ for route, names in {
     chunks = []
     for name in names:
         body = function(text, route, name)
-        if route == 'eng' and name in ('fn_record', 'fn_begin_io', 'fn_begin_image', 'fn_copy_io',
+        if route == 'eng' and name in ('fn_value', 'fn_record', 'fn_begin_io',
+                                        'fn_begin_image', 'fn_copy_io',
                                         'fn_complete_io', 'fn_remove_image'):
             body = body.replace(name + '(', name + '_tx(', 1)
+        if route == 'eng' and name == 'pdr_install_row':
+            body = body.replace('pdr_install_row(', 'pdr_install_real_row(', 1)
         chunks.append(body)
+        if route == 'eng' and name == 'controller_inf_put':
+            chunks.append(re.search(r'^static const INST_PDR_IO controllerInfIo .*?^\};',
+                                    text, re.M | re.S).group())
+            chunks.append(re.search(r'^static const char uasInf9x\[\].*?;',
+                                    text, re.M).group())
     if route == 'eng':
         journal = (root / 'src/installer/rdcu_inst_fnj.h').read_text(encoding='ascii')
         chunks.insert(0, function(journal, 'fnj', 'fn_journal_missing_key'))
@@ -227,6 +249,16 @@ for route, names in {
         end = plan.index('        /* A device this run already reached', start)
         chunks.append('static void restage_plan_runs(DEVREC *d)\n{\n' +
                       plan[start:end] + '}')
+        print_plan = function(text, 'eng', 'print_plan')
+        start = print_plan.index('} else if (d->Runs &&\n')
+        end = print_plan.index('        if (d->Action == INST_ACT_ORPHAN)', start)
+        chunks.append('static void restage_print_device(const DEVREC *d)\n{\n'
+                      '    if (d->Refused) {\n        ' + print_plan[start:end] + '}')
+        # Exercise the 9x install's trigger cleanup before the install routes split.
+        install = function(text, route, 'run_install_9x')
+        preamble = install.split('    unsigned mask;\n', 1)[1].split('    if (tools_only_run())', 1)[0]
+        chunks.append('static int uas_boot_install_preamble(void)\n{\n' +
+                      preamble + '    return INST_EXIT_DONE;\n}')
         # Use the result expression at the normal end of the NT install.
         install = function(text, route, 'run_install_nt').split('\nstopped:', 1)[0]
         finish = install.rsplit('    return ', 1)[1]
@@ -234,12 +266,23 @@ for route, names in {
     if route == 'ntw':
         chunks.extend(nt_boot_steps(text))
     if route == 'eng':
-        chunks.append(steps_9x_after_helper(text))
+        chunks.extend(function(text, route, name) for name in
+                      ('steps_add_id', 'steps_add', 'steps_why', 'uas_fix', 'print_uas_fix',
+                       'cd_folder', 'controller_listed', 'steps_9x'))
     (stage / ('ext_' + route + '_body.h')).write_bytes(('\r\n\r\n'.join(chunks) + '\r\n').replace('\r\r\n','\r\n').encode('ascii'))
 
 eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
+(stage / 'ext_eng_upgrade_removal.h').write_bytes(
+    ('\r\n\r\n'.join(function(eng, 'eng', name).replace('\n', '\r\n')
+                    for name in ('upg_entry_add', 'upg_entry_visit', 'upg_entries_read',
+                                 'upg_entry_remove')) + '\r\n').encode('ascii'))
 chunks = [function(eng, 'eng', name) for name in
-          ('inf_unused', 'remove_own_infs', 'finish_remove', 'stop_uninstall', 'run_uninstall_nt')]
+          ('mk_delete_log', 'inf_unused', 'remove_own_infs', 'finish_remove', 'stop_uninstall', 'run_uninstall_nt')]
+uninstall = function(eng, 'eng', 'run_uninstall_9x_locked')
+confirm = uninstall.index('    if (!go_on())')
+recover = uninstall.index('    if (!recover_controller_inf_9x()', confirm)
+chunks.append('static int uas_boot_uninstall_confirm(void)\n{\n' +
+              uninstall[confirm:recover] + '    return INST_EXIT_DONE;\n}')
 (stage / 'ext_eng_uninstall_body.h').write_bytes(
     ('\n\n'.join(chunks) + '\n').replace('\n', '\r\n').encode('ascii'))
 
@@ -263,7 +306,7 @@ rc = (root / 'src/installer/rdcuwiz.rc').read_text(encoding='ascii')
 components = re.search(r'^IDD_COMPONENTS DIALOG.*?^END$', rc, re.M | re.S).group()
 (stage / 'wizcomponents_dialog.rc').write_bytes(
     (components + '\n').replace('\n', '\r\n').encode('ascii'))
-layout = ['page_redraw', 'text_h', 'comp_stor_text', 'comp_stor_h',
+layout = ['page_redraw', 'text_h', 'comp_stor_h',
           'comp_du', 'comp_shown', 'comp_text_h', 'boot_row_height', 'rows_stack',
           'boot_keep', 'boot_clear', 'comp_stack', 'comp_layout', 'st_comp_dirline_ok',
           'st_comp_longest', 'st_comp_words', 'st_comp_vis_ok', 'st_comp_row',
@@ -277,70 +320,6 @@ chunks.append(re.search(r'^static RECT st_rect\([^{};]*\)\s*\{.*?^\}', wiz, re.M
 (stage / 'ext_summary_body.h').write_bytes(
     (function(wiz, 'wiz', 'summary_fn_choices') + '\n').replace('\n', '\r\n').encode('ascii'))
 
-# Feed the C parser the emitter's output for every INF in the shipped table.
-# The contents that accompany STAGE.TXT are irrelevant to this parser test.
-spec = importlib.util.spec_from_file_location("external_stage", root / "scripts/check-external-stage.py")
-external = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(external)
-
-class ControlFixture:
-    def read(self, path):
-        return b"fixture\r\n"
-
-_, rows = external.read_table(root / "src/wdm/external-stage.tsv")
-control = external.control_files(ControlFixture(), rows)
-(stage / "ext_control_lines.h").write_bytes(
-    "".join("    " + json.dumps(line) + ",\r\n"
-            for line in control["STAGE.TXT"].decode("ascii").splitlines()).encode("ascii"))
-
-# Cross-check the emitted labels against their wording record.
-draft_path = root / "scripts/arrival-installer/drafts.json"
-drafts = json.loads(draft_path.read_text(encoding="ascii"))["drafts"]
-draft_prefix = "scripts/check-external-stage.py PACKAGES "
-package_drafts = [draft for draft in drafts if draft["set"] == "30" and
-                  (" PACKAGES " in draft["where"] or "PACKAGE metadata" in draft["where"])]
-expected = {}
-for draft in package_drafts:
-    if not draft["where"].startswith(draft_prefix):
-        raise SystemExit("External PACKAGE draft lacks its source: " + draft["where"])
-    ident = draft["where"][len(draft_prefix):]
-    if ident in expected:
-        raise SystemExit("Duplicate External PACKAGE draft: " + ident)
-    expected[ident] = draft["text"]
-emitted = dict((ident, desc)
-               for _, ident, _, desc in (line.split("|") for line in
-                   control["STAGE.TXT"].decode("ascii").splitlines()
-                   if line.startswith("PACKAGE|")))
-if emitted != expected:
-    raise SystemExit("External PACKAGE descriptions differ from their drafts")
-
-# Use the recorded vendor digests with the emitter's CONTROL.TXT formatting
-# and its digest of the real STAGE.TXT.
-pin_text = (root / "src/wdm/external.commit").read_text(encoding="ascii")
-rows = re.findall(r"^# SHA256 ([0-9a-f]{64})  (SHA256\.TXT|NOTICE\.md)$",
-                  pin_text, re.M)
-digests = {name: digest for digest, name in rows}
-if len(rows) != 2 or set(digests) != {"SHA256.TXT", "NOTICE.md"}:
-    raise SystemExit("external.commit must record the pinned SHA256.TXT and NOTICE.md digests")
-control_bytes = control["CONTROL.TXT"]
-fixture_hash = hashlib.sha256(ControlFixture().read("")).hexdigest()
-for name, digest in digests.items():
-    old = (fixture_hash + "  " + name).encode("ascii")
-    if control_bytes.count(old) != 1:
-        raise SystemExit("CONTROL.TXT must contain one digest for " + name)
-    control_bytes = control_bytes.replace(old, (digest + "  " + name).encode("ascii"))
-pin = re.search(r'^#define INST_EXT_SUMS[ \t]+"([0-9a-f]{64})"$',
-                (root / "src/installer/rdcu_inst_core.h").read_text(encoding="ascii"),
-                re.M)
-if not pin or hashlib.sha256(control_bytes).hexdigest() != pin[1]:
-    raise SystemExit("CONTROL.TXT from external.commit and external-stage.tsv differs from INST_EXT_SUMS")
-
-coverage = (root / "docs/testing/older-external-drivers.md").read_text(encoding="ascii")
-coverage = coverage.split("## Host route coverage", 1)[1]
-for phrase in ("test_ext_eng", "rdcu_inst_eng.c", "update withdrawal",
-               "owned copy replacement", "legacy storage retention"):
-    if phrase not in coverage:
-        raise SystemExit("Host route record omits " + phrase)
 # Exercise the engine's early return before OS dispatch using the parsed
 # switches and a simulated version reading.
 engine = (root / 'src/installer/rdcu_inst_eng.c').read_text()
@@ -351,7 +330,7 @@ gate = re.search(r'^(#ifdef RDCU_SCOPE_98UP\n    if \(opts\.Audio.*?\n#endif\n)'
 (stage / 'ext_audio_engine.h').write_bytes(gate.replace('\n', '\r\n').encode('ascii'))
 
 def read_pinned_uas(git, pin):
-    uas_paths = ("src/class/uas/rdcuas.inf", "src/basic/uas/rdcuas.inf")
+    uas_paths = ("src/basic/uas/rdcuas.inf", "src/class/uas/rdcuas.inf")
     pinned_paths = subprocess.check_output(
         git + ["ls-tree", "-r", "--name-only", pin, "--", *uas_paths],
         text=True, encoding="ascii").splitlines()
@@ -361,22 +340,25 @@ def read_pinned_uas(git, pin):
     return subprocess.check_output(git + ["show", f"{pin}:{uas_inf}"])
 
 
-def check_legacy_uas_layout():
-    legacy = "src/basic/uas/rdcuas.inf"
+def check_uas_layouts():
+    basic = "src/basic/uas/rdcuas.inf"
+    legacy = "src/class/uas/rdcuas.inf"
     git = ["git", "-C", "fixture"]
     blob = b"[Version]\r\n"
-    with patch.object(subprocess, "check_output", side_effect=[legacy + "\n", blob]) as run:
-        result = read_pinned_uas(git, "fixture-pin")
-    expected = [
-        call(git + ["ls-tree", "-r", "--name-only", "fixture-pin", "--",
-                    "src/class/uas/rdcuas.inf", legacy], text=True, encoding="ascii"),
-        call(git + ["show", f"fixture-pin:{legacy}"]),
-    ]
-    if result != blob or run.call_args_list != expected:
-        raise SystemExit("Pinned UAS fixture failed to read the legacy INF")
+    for paths, selected in (([legacy, basic], basic), ([legacy], legacy)):
+        listing = "\n".join(paths) + "\n"
+        with patch.object(subprocess, "check_output", side_effect=[listing, blob]) as run:
+            result = read_pinned_uas(git, "fixture-pin")
+        expected = [
+            call(git + ["ls-tree", "-r", "--name-only", "fixture-pin", "--", basic, legacy],
+                 text=True, encoding="ascii"),
+            call(git + ["show", f"fixture-pin:{selected}"]),
+        ]
+        if result != blob or run.call_args_list != expected:
+            raise SystemExit(f"Pinned UAS fixture failed to read {selected}")
 
 
-check_legacy_uas_layout()
+check_uas_layouts()
 
 
 def check_audio_trust(source, manifest):
@@ -451,6 +433,8 @@ if class_dir.is_dir():
         for name, data in (("Sys", signed_sys), ("Cat", signed_cat)):
             release_data += (f'static const char pinnedUas{name}[] = '
                              f'"{hashlib.sha256(data).hexdigest()}";\n')
+if release_data.startswith("#define HAVE_PINNED_UAS_RELEASE 0"):
+    print("SKIP signed x64 UAS auto-restage and reuse: pinned INF, SYS and CAT unavailable.")
 uas_release.write_bytes(release_data.replace("\n", "\r\n").encode("ascii"))
 # The release-1 ownership fallback is checked against the released blobs.
 names = ("rdcuflpn.inf", "rdcucdc.inf", "rdcucdcm.inf", "rdcurnds.inf")

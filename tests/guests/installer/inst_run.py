@@ -108,6 +108,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'rdcu-nt'))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.dirname(HERE))
+from usb_qtree import usb_scsi_disk_on_port  # noqa: E402
 import qemuguest as q     # noqa: E402
 import run_rdcu           # noqa: E402
 import tb_eval            # noqa: E402
@@ -154,6 +156,91 @@ run_rdcu.PROFILES['xp64'] = dict(
 RANDS = ('RAND1.BIN', 'RAND2.BIN', 'RAND3.BIN')
 
 
+PSW_MUX = re.compile(r"\busb_ehci_mux port 0 -> (ehci|partner|none)\b")
+PSW_TRACES = ('usb_ehci_mux', 'usb_xhci_psw')
+
+
+def psw_snapshot(usb, tree, trace):
+    # The mux changes which controller sees the connection. The qdev parent
+    # remains EHCI, so use the mux trace for ownership and the live USB
+    # inventory to establish that the sole stick is still attached.
+    routes = PSW_MUX.findall(trace)
+    storage = re.findall(r'(?m)^ +dev: usb-(?:storage|uas(?:-storejet)?|bot), id "[^"\r\n]*"\r?$', tree)
+    live = re.findall(r'(?m)^ +Device \d+\.\d+, Port 1, Speed 480 Mb/s, Product [^\r\n]+, ID: pswstick\r?$', usb)
+    attached = (len(storage) == len(live) == 1 and
+                usb_scsi_disk_on_port(tree, 'usb-storage', 'pswstick', 'ehci.0', 1, 'rstk'))
+    return dict(route=routes[-1] if routes else None, attached=attached,
+                routed='partner' in routes,
+                usb=usb, qtree=tree)
+
+
+def psw_checks(leg, logs, lines, snapshots, driver_trace, readback, boots, model_routes):
+    """Evaluate the XP fresh install or the update over an explicit zero."""
+    def value(phase):
+        match = re.search(r'(?im)^[ \t]*RdcUsbIntelPortSwitch[ \t]+REG_DWORD[ \t]+0x([0-9a-f]+)\s*$',
+                          logs.get('psw-' + phase, ''))
+        return int(match[1], 16) if match else None
+
+    def on_bus(phase, route):
+        s = snapshots.get(phase, {})
+        return s.get('route') == route and s.get('attached') is True
+
+    def success(name):
+        exits = [line.split()[-1] for line in lines if line.startswith('R EXIT ' + name + ' ')]
+        return len(exits) == 1 and exits[0] in ('0', '3')
+
+    expected = 1 if leg == 'fresh' else 0
+    checks = {
+        'install': success('psw-install'),
+        'initial-ehci': on_bus('before', 'ehci'),
+        'after-install-value': value('installed') == expected,
+        'after-restart-value': value('final') == expected,
+        'end': 'R END psw' in lines,
+    }
+    if leg == 'fresh':
+        phase_boots = [snapshots.get(phase, {}).get('boot') for phase in ('before', 'guard', 'final')]
+        checks['fresh-boot-order'] = len(boots) == 3 and phase_boots == boots
+        verdicts = re.findall(r'\bpsw\.setup\.verdict=([0-9a-fA-F]{8})\b',
+                              logs.get('psw-guard-driver', ''))
+        # The verdict occupies the low byte, with the reason above it.
+        checks['first-session-guard'] = any(int(v, 16) & 0xff == 0x0d for v in verdicts)
+        checks['guard-value'] = value('guard') == 1
+        checks['guard-ehci'] = on_bus('guard', 'ehci') and set(model_routes.get(phase_boots[1], [])) == {'ehci'}
+        checks['originally-absent'] = ('unable to find the specified registry key or value'
+                                       in logs.get('psw-before', '').lower())
+        output = [line.strip() for line in logs.get('out-psw-install', '').splitlines()]
+        log = [re.sub(r'^\[\d\d:\d\d:\d\d\.\d{3}\] ', '', line).strip()
+               for line in logs.get('log-psw-install', '').splitlines()]
+        confirmed = 'RdcUsbIntelPortSwitch set to 1 for all controllers.'
+        write = (r'wrote HKLM\System\CurrentControlSet\Services\RdcUsb'
+                 r'\RdcUsbIntelPortSwitch = 1 (absent; Setup'
+                 "'s proposal, task 49.47)")
+        # The engine logs the write only after RegSetValueExA succeeds.
+        checks['written-after-results'] = (
+            output.count('Results:') == output.count(confirmed) == 1 and
+            output.index('Results:') < output.index(confirmed) and
+            log.count('Results:') == log.count(write) == 1 and
+            log.index('Results:') < log.index(write))
+        route = re.findall(r'(?:XUSB2PR now|psw\.xusb2pr)=([0-9a-fA-F]{8})\b', driver_trace)
+        checks['driver-route'] = any(int(v, 16) & 1 for v in route)
+        checks['final-xhci'] = on_bus('final', 'partner')
+        for action in ('write', 'read'):
+            prefix = 'R CHECK psw-stick-' + action + ' '
+            checks['stick-' + action] = any(l.startswith(prefix + 'PASS') for l in lines) and not any(
+                l.startswith(prefix + 'FAIL') for l in lines)
+        checks['stick-host-readback'] = readback
+    else:
+        checks['explicit-zero'] = value('before') == 0 and value('before-update') == 0
+        checks['update'] = success('psw-update')
+        checks['after-update-value'] = value('updated') == 0
+        checks['update-ehci'] = on_bus('before-update', 'ehci')
+        checks['final-ehci'] = on_bus('final', 'ehci')
+        checks['never-routed'] = not any(s.get('routed') for s in snapshots.values())
+        checks['all-starts-ehci'] = bool(boots) and set(boots) == model_routes.keys() and all(
+            set(routes) == {'ehci'} for routes in model_routes.values())
+    return checks
+
+
 class Install(EhciMachine, run_rdcu.Reading):
     # The upgrade reading: the install's restart, the script installer's,
     # and five starts after stage 1 (the reading's own six, one more).
@@ -161,10 +248,15 @@ class Install(EhciMachine, run_rdcu.Reading):
 
     def __init__(self, a):
         super().__init__(a)
+        self.psw_snapshots = {}
+        self.psw_final_tag = None
         if getattr(a, 'ehci_box', False):
             # SP3 and first-release bases have different HALs from refusal bases.
             self.p.update(run_ehci.PROFILES[a.guest])
             self.layout = self.p['layout']
+        if getattr(a, 'signing_ignore', False):
+            # The unsigned-driver policy set to Ignore in the set-up boot, as the XP profiles do.
+            self.p['signing_ignore'] = True
 
     def wait_desktop(self, proc, minimum, maximum):
         if not getattr(self.a, 'ehci_box', False):
@@ -204,7 +296,23 @@ class Install(EhciMachine, run_rdcu.Reading):
     def xp_ehci(self):
         return self.a.ehci_box and self.a.guest == 'xp'
 
+    def install_seen(self):
+        if getattr(self.a, 'psw', None):
+            return any(line.startswith('R EXIT psw-install ') for line in self.all_lines())
+        return super().install_seen()
+
     def on_line(self, line, watcher):
+        if getattr(self.a, 'psw', None) and line.startswith('R WANT psw '):
+            self.note('guest: ' + line)
+            phase = line.split()[-1]
+            tag = self.boots[-1]
+            usb = q.hmp(self.qmp, 'info usb')
+            tree = q.hmp(self.qmp, 'info qtree')
+            with open(os.path.join(self.dir, 'psw-%s.log' % tag), encoding='ascii', errors='replace') as f:
+                self.psw_snapshots[phase] = dict(psw_snapshot(usb, tree, f.read()), boot=tag)
+            if phase == 'final':
+                self.psw_final_tag = tag
+            return
         if line == 'R WANT finish-pnp' and self.a.ehci_box:
             self.note('guest: ' + line)
             watcher.fnh = True
@@ -357,6 +465,9 @@ class Install(EhciMachine, run_rdcu.Reading):
             shutil.copy(os.path.join(GUEST, 'NWAIT.CMD'), m)
         else:
             shutil.copy(os.path.join(GUEST, 'XLEG.CMD'), os.path.join(m, 'RLEG.CMD'))
+        if getattr(self.a, 'psw', None):
+            with open(os.path.join(m, 'PSW.TXT'), 'w') as f:
+                f.write(self.a.psw + '\n')
         shutil.copy(os.path.join(GUEST, 'OTHERHC.INF'), m)
         shutil.copy(os.path.join(self.a.bin, self.p['arch'], 'RDCUDEV.EXE'), os.path.join(m, 'RDCUDEV.EXE'))
         # RSETUP.CMD adds PKG\rdcutest.cer to the certificate stores on
@@ -429,7 +540,16 @@ class Install(EhciMachine, run_rdcu.Reading):
               '-drive', 'if=none,id=md0,format=raw,snapshot=on,file=fat:16:' + self.medium,
               '-device', 'ide-hd,drive=hd0,bus=ide.0,unit=0',
               '-device', 'ide-hd,drive=md0,bus=ide.0,unit=1', '-boot', 'order=c']
-        if not (tag == 'setup' and self.a.bare_setup):
+        if getattr(self.a, 'psw', None):
+            a += ['-device', 'ich9-usb-ehci1,id=ehci,addr=0x1d',
+                  '-device', 'qemu-xhci,id=xh,p2=4,p3=2,addr=0xa,x-intel-psw=on,x-psw-ehci=ehci,'
+                             'x-pci-vendor-id=0x8086,x-pci-device-id=0x1e31',
+                  '-blockdev', 'node-name=rstk,driver=qcow2,file.driver=file,file.filename=' + self.stick,
+                  '-device', 'usb-storage,id=pswstick,bus=ehci.0,port=1,drive=rstk,removable=on,serial=RDCUPSW001',
+                  '-D', os.path.join(self.dir, 'psw-%s.log' % tag)]
+            for event in PSW_TRACES:
+                a += ['-trace', event]
+        elif not (tag == 'setup' and self.a.bare_setup):
             a += ['-device', 'qemu-xhci,id=xh,p2=4,p3=2,addr=0xa']
             if self.a.two_xhci or self.a.mixed:
                 a += ['-device', 'qemu-xhci,id=xh2,p2=4,p3=2,addr=0xb']
@@ -505,6 +625,26 @@ class Install(EhciMachine, run_rdcu.Reading):
             'logs': sorted(logs), 'qemu_args': self.qemu_args('<tag>'),
             'snap_diff': run_rdcu.snap_diff(logs),
         }
+        if getattr(self.a, 'psw', None):
+            model_routes = {}
+            for tag in self.boots:
+                path = os.path.join(self.dir, 'psw-%s.log' % tag)
+                if os.path.isfile(path):
+                    with open(path, encoding='ascii', errors='replace') as f:
+                        model_routes[tag] = PSW_MUX.findall(f.read())
+            driver_trace = logs.get('psw-driver', '')
+            if self.psw_final_tag:
+                path = os.path.join(self.dir, 'debugcon-%s.log' % self.psw_final_tag)
+                if os.path.exists(path):
+                    with open(path, encoding='ascii', errors='replace') as f:
+                        driver_trace += '\n' + f.read()
+            checks = psw_checks(self.a.psw, logs, rec['lines'], self.psw_snapshots,
+                                driver_trace, back['RAND1.BIN'] == want, self.boots, model_routes)
+            self.psw_pass = all(checks.values())
+            rec.update(psw=self.a.psw, psw_checks=checks, psw_snapshots=self.psw_snapshots, psw_routes=model_routes,
+                       psw_verdict='PASS' if self.psw_pass else 'FAIL')
+            self.note('PSW verdict %s (failed checks: %s)' %
+                      (rec['psw_verdict'], ', '.join(k for k, v in checks.items() if not v) or 'none'))
         if getattr(self.a, 'native_restore', False):
             checks = {}
             controller = upg_eval.binding_ctrl(logs.get('ctrl-native-before'))
@@ -675,6 +815,8 @@ def main():
                     help='remove the previous stand-in OEM package before uninstall on Windows 10 x86')
     ap.add_argument('--manual-rollback', action='store_true',
                     help='use Device Manager Have Disk and Roll Back Driver on the Windows 10 x64 base')
+    ap.add_argument('--signing-ignore', action='store_true',
+                    help='the driver signing policy set to Ignore in the set-up boot (Windows 2000: no signature prompts)')
     ap.add_argument('--control', action='store_true',
                     help='nothing installed: three starts and the System log (with --two-xhci, the machine of that reading)')
     ap.add_argument('--mixed', action='store_true',
@@ -708,7 +850,15 @@ def main():
     ap.add_argument('--ehci-first-boot-only', action='store_true',
                     help='XP RTM diagnosis: stop after the first start following /ehci /yes')
     ap.add_argument('--seven-zip', metavar='PATH', help='7-Zip executable for offline XP RTM artifact collection')
+    ap.add_argument('--psw', nargs='?', const='fresh', choices=('fresh', 'update'),
+                    help='XP Intel port switch, fresh install or update over a machine-wide zero')
     a = ap.parse_args()
+    if a.psw and (a.guest != 'xp' or any((
+            a.bare_setup, a.two_runs, a.short, a.move, a.two_xhci, a.other, a.take,
+            a.native_restore, a.manual_rollback, a.missing_restore_source, a.control,
+            a.mixed, a.installed_uninstall, a.unattended, a.tb, a.tbnet, a.upgrade,
+            a.upgrade_tb, a.upgrade_mark, a.ehci_box, a.ehci_refuse))):
+        ap.error('--psw is a standalone --guest xp reading')
     if a.manual_rollback:
         if a.native_restore or a.guest != '1064pc':
             ap.error('--manual-rollback is a separate reading on --guest 1064pc')
@@ -787,6 +937,8 @@ def main():
         return 2
     # The upgrade or the Thunderbolt reading: ended, and a check failed or
     # was not read: 2.
+    if a.psw and not r.psw_pass:
+        return 2
     if getattr(r, 'ehcibox_verdict', 'PASS') != 'PASS':
         return 2
     if getattr(r, 'upgrade_verdict', 'PASS') != 'PASS' or getattr(r, 'tb_verdict', 'PASS') != 'PASS':

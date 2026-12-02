@@ -212,15 +212,11 @@ HKR,,RdcUsbAcpiTables,0x00010003,1
 ; its SuperSpeed link's recovery (task 45.41): on is each one's default
 ; (absent, or anything but a DWORD 0, is on; src\hcd_ctl.c), written since
 ; task 45.50 so that every value is in the key, ready to change.
-; RdcUsbResumeKeepBot (task 49.34, design record 20 section 4.3.4, M18;
-; maintainers: "INF writes the other") is written at 0, the default on
-; every Windows this INF installs on (a Bulk-Only drive is kept after a
-; hibernation on 2000 alone, which has no x64), so that it is in the key,
-; ready to change; the driver gives that default when the value is absent
-; (xhci_bot.c, XhciBotKeepDefault).
+; RdcUsbResumeKeepBot is written where missing at 2, the standby keep
+; default on XP x64 and later (design record 0128).
 HKR,,RdcUsbUsb2Bos,0x00010003,1
 HKR,,RdcUsbResumeKeep,0x00010003,1
-HKR,,RdcUsbResumeKeepBot,0x00010003,0
+HKR,,RdcUsbResumeKeepBot,0x00010003,2
 HKR,,RdcUsbLinkKeep,0x00010003,1
 ; A SuperSpeed link that keeps failing sent to USB 2.0 (issue 29, design
 ; record 13 section 21): 1, the default, sends it; 0 gives it up after the

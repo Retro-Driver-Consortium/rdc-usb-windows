@@ -1,0 +1,890 @@
+"""Reading E0 on one guest: xHCI98's release installed on an overlay of an
+installed Windows, and the controller, a USB keyboard, a USB mouse, a
+Bulk-Only stick and a composite audio device read on a root port of
+QEMU's qemu-xhci, then again after the controller is disabled, enabled,
+removed and found again. See README.md.
+
+  python run_e0.py --guest <profile> --base <image> --package <folder>
+                   --work <folder> --e0cm <E0CM.EXE> [--qemu <exe>]
+
+The base image is only ever read: the guest runs on a qcow2 overlay made
+in the work folder. Everything the reading gives (the guest's serial log,
+screens, the stick image and its read-back, the record) is written under
+<work>/<profile>.
+
+The method is xHCI98's release matrix at xHCI98 3.6.0.0 (commit
+044021d0178de83f8c6b0818bc3aa1ecc10cc2f5, scripts/vm-matrix/: make-start.ps1,
+run-leg.ps1, lib/legvm.ps1, lib/leghost.ps1): a poller set up once from
+Start, Run, one phase per cold start, the guest reporting on COM1, devices
+plugged over QMP when the guest asks, a guest that cannot switch itself
+off ended once its disk and screen are still, and XP's driver-signing
+step. The code is written for this repository.
+"""
+
+import argparse
+import faulthandler
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import qemuguest as q          # noqa: E402
+import screens                 # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GUEST_DIR = os.path.join(HERE, 'guest')
+HELPER = os.path.join(os.path.dirname(HERE), 'E0HELP.EXE')
+
+# The guest settings, as xHCI98's launchers for these images set them
+# (scripts/setup-qemu*.ps1 and their run scripts at xHCI98 3.6.0.0): the
+# machine, processor, memory and display each base was installed under.
+PROFILES = {
+    # audio_driver='uac1': QEMU's usb-audio is plugged on 98 SE only with
+    # the test set's uac1 (rdcuuac1.sys) staged for it. 98 SE's own
+    # usbaudio.sys stops Windows at the first sound it plays on that device
+    # (docs/issues/0019); a system sound at a key press then ends every
+    # later check of the start (docs/issues/0032). With no uac1 given the
+    # device is left unplugged, as usbaudio=False leaves it.
+    '98se': dict(name='Windows 98 SE', family='9x', layout='qwerty', audio_driver='uac1',
+                 hw=['-machine', 'pc', '-cpu', 'pentium3', '-m', '256'], vga='VGA'),
+    'me': dict(name='Windows ME', family='9x', layout='qwerty',
+               hw=['-machine', 'pc', '-cpu', 'pentium3', '-m', '256'], vga='VGA'),
+    '2000': dict(name='Windows 2000', family='nt', layout='dvorak', watch='xp', signing_ignore=True,
+                 hw=['-machine', 'pc,acpi=off', '-cpu', 'pentium3,-apic', '-m', '512',
+                     '-rtc', 'base=localtime'], vga='cirrus-vga', host_poweroff=True),
+    'xp': dict(name='Windows XP', family='nt', layout='dvorak', watch='xp', signing_ignore=True,
+               hw=['-machine', 'pc', '-cpu', 'pentium3', '-smp', '2', '-accel', 'tcg,thread=multi',
+                   '-m', '1024', '-rtc', 'base=localtime'], vga='VGA'),
+    'vista': dict(name='Windows Vista', family='nt', layout='dvorak', watch='nt6', elevated='alt-c',
+                  hw=['-machine', 'pc', '-cpu', 'qemu64', '-smp', '2', '-accel', 'tcg,thread=multi',
+                      '-m', '2048', '-rtc', 'base=localtime'], vga='VGA'),
+    '7': dict(name='Windows 7', family='nt', layout='dvorak', watch='nt6', elevated='alt-y',
+              hw=['-machine', 'pc', '-cpu', 'qemu64', '-smp', '2', '-accel', 'tcg,thread=multi',
+                  '-m', '2048', '-rtc', 'base=localtime'], vga='VGA'),
+    # The i440FX base of Windows 10 x86 (its README: -machine pc, qemu64,
+    # two processors, 3072 MB, an IDE disk, autologon).
+    '10': dict(name='Windows 10', family='nt', layout='qwerty', watch='nt6', elevated='runbox',
+               hw=['-machine', 'pc', '-cpu', 'qemu64', '-smp', '2', '-accel', 'tcg,thread=multi',
+                   '-m', '3072', '-rtc', 'base=localtime'], vga='VGA'),
+}
+
+UAC1_FILES = ('rdcuuac1.inf', 'rdcuuac1.sys')
+
+
+def uac1_folder(path):
+    """The folder if it holds the test set's uac1 (its INF and image under
+    the lower-case names the class build writes), else None."""
+    if path and all(os.path.isfile(os.path.join(path, n)) for n in UAC1_FILES):
+        return os.path.abspath(path)
+    return None
+
+
+def wav_sound(path):
+    """What QEMU's wav back end kept of a start: (bytes after its 44-byte
+    header, samples that are not 0). The header's sizes stay 0 when the
+    guest switches the machine off, so the file's own length is read."""
+    import array
+    n = nz = 0
+    try:
+        with open(path, 'rb') as f:
+            f.read(44)
+            while True:
+                b = f.read(1 << 20)
+                if not b:
+                    break
+                n += len(b)
+                s = array.array('h')
+                s.frombytes(b[:len(b) // 2 * 2])
+                nz += sum(1 for x in s if x)
+    except OSError:
+        return None
+    return n, nz
+
+
+PORTS = {'98se': 48720, 'me': 48723, '2000': 48726, 'xp': 48729, 'vista': 48732, '7': 48735, '10': 48738}
+
+
+class Reading(object):
+    def __init__(self, a):
+        self.a = a
+        self.p = PROFILES[a.guest]
+        self.layout = a.layout or self.p['layout']
+        self.dir = os.path.join(os.path.abspath(a.work), a.guest)
+        self.shots = os.path.join(self.dir, 'screens')
+        self.qmp = a.port or PORTS[a.guest]
+        self.vnc = self.qmp + 1 - 5900
+        self.qemu = a.qemu
+        self.qimg = os.path.join(os.path.dirname(a.qemu), 'qemu-img.exe')
+        if not os.path.exists(self.qimg):
+            self.qimg = 'qemu-img'
+        self.events = []
+        self.boots = []
+        self.tokens = {}
+        self.mouse = {}
+        self.plugged = set()
+        # The devices the guest asked for and the profile keeps unplugged.
+        self.not_plugged = set()
+        # The test set's uac1 (a folder holding rdcuuac1.inf and rdcuuac1.sys)
+        # a profile with audio_driver 'uac1' stages for usb-audio.
+        self.uac1 = self.find_uac1()
+        self.quiet_done = False
+        self.t0 = time.time()
+
+    def find_uac1(self):
+        return uac1_folder(getattr(self.a, 'uac1', None))
+
+    def audio_left_out(self):
+        """Why QEMU's usb-audio is not plugged on this profile, or None."""
+        if not self.p.get('usbaudio', True):
+            return ('its usbaudio.sys stops Windows at the first sound (docs/issues/0019, 0032)')
+        if self.p.get('audio_driver') == 'uac1' and not self.uac1:
+            return ('no test uac1 to stage for it (--uac1, or the package\'s test\\98-me\\uac1), and its '
+                    'usbaudio.sys stops Windows at the first sound (docs/issues/0019, 0032)')
+        if self.p.get('audio_driver') == 'uac1' and self.guest_stage_failed():
+            return ('the guest did not stage the test uac1 (its E0 CHECK audio-uac1-stage is not PASS), and its '
+                    'usbaudio.sys stops Windows at the first sound (docs/issues/0019, 0032)')
+        return None
+
+    def guest_stage_failed(self):
+        """True unless the guest has said, in some start, that staging the
+        test uac1 left its INF where Windows looks (E0UAC1.BAT stages before
+        the guest first asks for a device, and says nothing when it finds no
+        uac1 on the medium): a device plugged without that word could be taken
+        by usbaudio.sys."""
+        said = [l for l in self.all_lines() if l.startswith('E0 CHECK audio-uac1-stage ')]
+        return not any(l.startswith('E0 CHECK audio-uac1-stage PASS') for l in said)
+
+    def stage_uac1(self, m):
+        """The test set's uac1 onto the medium (UAC1\\), where the guest's
+        E0UAC1.BAT reads it; only for a profile that binds usb-audio to it."""
+        if self.p.get('audio_driver') != 'uac1' or not self.uac1:
+            return
+        d = os.path.join(m, 'UAC1')
+        os.makedirs(d)
+        for n in UAC1_FILES:
+            shutil.copy(os.path.join(self.uac1, n), os.path.join(d, n))
+        self.note('uac1 staged on the medium: %s' % ', '.join(
+            '%s %s' % (n, q.sha256_file(os.path.join(d, n))[:16]) for n in UAC1_FILES))
+
+    # ------------------------------------------------------------ record
+
+    def note(self, text):
+        line = '%7.0f s  %s' % (time.time() - self.t0, text)
+        self.events.append(line)
+        print('[%s] %s' % (self.a.guest, line), flush=True)
+        with open(os.path.join(self.dir, 'host.log'), 'a') as f:
+            f.write(line + '\n')
+
+    # ------------------------------------------------------------ set-up
+
+    def prepare(self):
+        if os.path.exists(self.dir):
+            raise SystemExit('%s exists already: a reading starts from a new folder' % self.dir)
+        os.makedirs(self.shots)
+        fmt = q.image_format(self.qimg, self.a.base)
+        self.disk = os.path.join(self.dir, 'disk.qcow2')
+        q.new_overlay(self.qimg, self.a.base, fmt, self.disk)
+        self.note('overlay %s over %s (%s)' % (self.disk, os.path.basename(self.a.base), fmt))
+        # The medium: the guest scripts, E0CM.EXE, the package and the data.
+        m = os.path.join(self.dir, 'medium')
+        os.makedirs(os.path.join(m, 'E0DATA'))
+        for f in os.listdir(GUEST_DIR):
+            if f.upper().endswith(('.BAT', '.CMD', '.VBS', '.REG')):
+                shutil.copy(os.path.join(GUEST_DIR, f), m)
+        shutil.copy(HELPER, m)
+        shutil.copy(self.a.e0cm, os.path.join(m, 'E0CM.EXE'))
+        shutil.copytree(self.a.package, os.path.join(m, 'PKG'))
+        self.stage_uac1(m)
+        rnd = random.Random()
+        with open(os.path.join(m, 'E0DATA', 'RAND.BIN'), 'wb') as f:
+            f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
+        stick_src = os.path.join(self.dir, 'stick-src')
+        os.makedirs(stick_src)
+        with open(os.path.join(stick_src, 'TESTDATA.BIN'), 'wb') as f:
+            f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
+        shutil.copy(os.path.join(stick_src, 'TESTDATA.BIN'), os.path.join(m, 'E0DATA'))
+        self.medium = m
+        self.stick = os.path.join(self.dir, 'stick.qcow2')
+        q.make_fat_image(self.qimg, stick_src, self.stick)
+        self.note('medium %s; stick %s (FAT16, TESTDATA.BIN)' % (m, self.stick))
+
+    def audiodev(self, tag):
+        """usb-audio's back end: none, except where it is bound to the test
+        uac1, where what reaches it is kept (the start's audio-<tag>.wav,
+        QEMU's own format for the device) as evidence that a sound played
+        and Windows went on."""
+        if self.p.get('audio_driver') == 'uac1' and self.uac1:
+            return ('wav,id=e0snd,path=%s,out.frequency=48000,out.channels=2,out.format=s16'
+                    % os.path.join(self.dir, 'audio-%s.wav' % tag))
+        return 'none,id=e0snd'
+
+    def qemu_args(self, tag):
+        vga = self.p['vga']
+        a = list(self.p['hw'])
+        a += ['-name', 'e0-' + self.a.guest, '-nic', 'none',
+              '-vga', 'none', '-device', '%s,id=e0vga,addr=0x2' % vga,
+              '-display', 'none', '-vnc', '127.0.0.1:%d' % self.vnc,
+              '-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.qmp,
+              '-monitor', 'none', '-parallel', 'none',
+              '-serial', 'file:' + os.path.join(self.dir, 'serial-%s.log' % tag),
+              '-chardev', 'file,id=dbg,path=' + os.path.join(self.dir, 'debugcon-%s.log' % tag),
+              '-device', 'isa-debugcon,iobase=0xe9,chardev=dbg',
+              '-action', 'reboot=shutdown',
+              '-audiodev', self.audiodev(tag),
+              '-drive', 'if=none,id=hd0,format=qcow2,file=' + self.disk,
+              '-device', 'ide-hd,drive=hd0,bus=ide.0,unit=0',
+              '-drive', 'if=none,id=md0,format=raw,snapshot=on,file=fat:16:' + self.medium,
+              '-device', 'ide-hd,drive=md0,bus=ide.0,unit=1',
+              '-device', 'qemu-xhci,id=xh,p2=4,p3=0',
+              '-boot', 'order=c']
+        return a
+
+    # ------------------------------------------------------------ boots
+
+    def start(self, tag):
+        for port in (self.qmp, self.vnc + 5900):
+            if not q.port_free(port):
+                raise RuntimeError('port %d is in use' % port)
+        self.plugged = set()
+        p = q.start_qemu(self.qemu, self.qemu_args(tag), self.dir, tag, self.qmp,
+                          guest=self.a.guest)
+        self.note('boot %s started, pid %d' % (tag, p.pid))
+        self.boots.append(tag)
+        return p
+
+    def shot(self, name):
+        return q.shot(self.qmp, os.path.join(self.shots, name + '.png'), os.path.join(self.dir, 'g.ppm'))
+
+    def wait_desktop(self, proc, minimum, maximum):
+        t = time.time()
+        while time.time() - t < minimum:
+            if proc.poll() is not None:
+                return False
+            time.sleep(3)
+        while time.time() - t < maximum:
+            if proc.poll() is not None:
+                return False
+            if q.settled(self.qmp, os.path.join(self.dir, 'g.ppm'), 8):
+                return True
+        return True
+
+    def run_box(self, text):
+        q.send_chord(self.qmp, 'esc')
+        time.sleep(2)
+        q.send_chord(self.qmp, 'meta_l-r', self.layout)
+        time.sleep(5)
+        q.send_text(self.qmp, text, self.layout)
+        time.sleep(1)
+        q.send_chord(self.qmp, 'ret')
+
+    def elevated_box(self, text, consent):
+        q.send_chord(self.qmp, 'esc')
+        time.sleep(2)
+        if consent == 'winx':
+            # Windows 8.1: Ctrl+Shift+Enter in Run started the line at the
+            # user's own integrity, so the elevated console is asked for in
+            # the Win+X menu (A: Command Prompt (Admin)), the consent answered
+            # (Alt+Y), the line typed into that console and the console left
+            # (up to three attempts, until the set-up speaks on COM1).
+            serial = os.path.join(self.dir, 'serial-setup.log')
+            for attempt in range(3):
+                time.sleep(60 if attempt == 0 else 10)
+                q.send_chord(self.qmp, 'esc')
+                time.sleep(2)
+                q.send_chord(self.qmp, 'meta_l-x', self.layout)
+                time.sleep(5)
+                q.send_chord(self.qmp, 'a', self.layout)
+                time.sleep(15)
+                self.shot('setup-consent-%d' % attempt)
+                q.send_chord(self.qmp, 'alt-y', self.layout)
+                time.sleep(20)
+                q.send_text(self.qmp, text, self.layout)
+                time.sleep(1)
+                q.send_chord(self.qmp, 'ret')
+                t = time.time()
+                while time.time() - t < 60:
+                    time.sleep(5)
+                    if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                        time.sleep(2)
+                        q.send_text(self.qmp, 'exit', self.layout)
+                        q.send_chord(self.qmp, 'ret')
+                        return
+                self.shot('setup-console-%d' % attempt)
+            return
+        if consent == 'runbox':
+            # Windows 10: the line typed into Run as cmd /c and taken with
+            # Ctrl+Shift+Enter; the consent answered (Alt+Y) every 15 s until
+            # the set-up speaks on COM1, up to three attempts (as
+            # rdcu-nt/run_rdcu.py does).
+            serial = os.path.join(self.dir, 'serial-setup.log')
+            for attempt in range(3):
+                time.sleep(60 if attempt == 0 else 10)
+                q.send_chord(self.qmp, 'esc')
+                time.sleep(2)
+                q.send_chord(self.qmp, 'meta_l-r', self.layout)
+                time.sleep(15)
+                q.send_chord(self.qmp, 'ctrl-a', self.layout)
+                time.sleep(1)
+                q.send_chord(self.qmp, 'delete', self.layout)
+                time.sleep(1)
+                q.send_text(self.qmp, 'cmd /c ' + text, self.layout)
+                time.sleep(2)
+                q.send_chord(self.qmp, 'ctrl-shift-ret', self.layout)
+                t = time.time()
+                while time.time() - t < 150:
+                    time.sleep(15)
+                    if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                        return
+                    self.shot('setup-consent-%d' % attempt)
+                    q.send_chord(self.qmp, 'alt-y', self.layout)
+            return
+        q.send_chord(self.qmp, 'meta_l')
+        time.sleep(5)
+        q.send_text(self.qmp, text, self.layout)
+        time.sleep(3)
+        q.send_chord(self.qmp, 'ctrl-shift-ret')
+        time.sleep(10)
+        self.shot('setup-consent')
+        q.send_chord(self.qmp, consent, self.layout)
+
+    def wait_off(self, proc, seconds=420):
+        """Waits for the guest to switch off. A guest that cannot (2000
+        under the Standard PC HAL stops at "It is now safe to turn off your
+        computer") is ended once its screen and disk are still."""
+        t = time.time()
+        last = None
+        quiet = 0
+        # 98 SE and ME: where the processor is, at 60 s and 300 s, in a
+        # shut down that has not switched off (docs/issues/0031).
+        regs_at = [60, 300] if self.p['family'] == '9x' else []
+        self.poweroff_eip_samples = {}
+        while time.time() - t < seconds:
+            if proc.poll() is not None:
+                return True
+            time.sleep(5)
+            while regs_at and time.time() - t >= regs_at[0] and proc.poll() is None:
+                after = regs_at.pop(0)
+                self.poweroff_eip_samples[str(after)] = self.poweroff_regs(after)
+            if self.p.get('host_poweroff') and time.time() - t > 45:
+                try:
+                    w = [d['stats']['wr_operations'] for d in q.qmp(self.qmp, 'query-blockstats')
+                         if d.get('device') == 'hd0'][0]
+                except Exception:
+                    w = None
+                if w is not None and w == last and q.settled(self.qmp, os.path.join(self.dir, 'g.ppm'), 5):
+                    quiet += 1
+                else:
+                    quiet = 0
+                last = w
+                if quiet >= 4:
+                    self.shot('poweroff-%d' % len(self.boots))
+                    q.stop_qemu(proc, self.qmp)
+                    self.note('guest still after its shut down: QEMU ended by the host')
+                    return True
+        return proc.poll() is not None
+
+    def exited_after_poweroff(self, proc, deadline=None):
+        """Check for a clean guest-requested exit after losing QMP."""
+        # The monitor can close before QEMU finishes flushing its files.
+        seconds = 30
+        if deadline is not None:
+            seconds = min(seconds, max(0, deadline - time.time()))
+        try:
+            return proc.wait(timeout=seconds) == 0 and 'E0 POWEROFF' in q.serial_lines(self.serial)
+        except subprocess.TimeoutExpired:
+            return False
+
+    def poweroff_regs(self, after):
+        """Three readings of the processor's registers, 2 s apart, kept in
+        poweroff-regs-<boot>-<after>.txt, with one line each in host.log."""
+        tag = self.boots[-1] if self.boots else 'x'
+        path = os.path.join(self.dir, 'poweroff-regs-%s-%d.txt' % (tag, after))
+        lines = []
+        eips = []
+        try:
+            self.shot('poweroff-regs-%s-%d' % (tag, after))
+        except (OSError, q.QmpError, ValueError) as e:
+            self.note('poweroff screen not read: %s' % e)
+        try:
+            with open(path, 'w') as f:
+                for i in range(3):
+                    if i:
+                        time.sleep(2)
+                    text = q.hmp(self.qmp, 'info registers')
+                    f.write('--- reading %d\n%s\n' % (i + 1, text))
+                    lines.append(q.cpu_summary(text))
+                    eip = re.search(r'\bEIP=([0-9A-Fa-f]+)', text)
+                    eips.append(eip[1].upper() if eip else None)
+        except (OSError, q.QmpError, ValueError) as e:
+            lines.append('registers not read: %s' % e)
+        self.note('%s: not off %d s after POWEROFF: %s' % (tag, after, ' / '.join(lines)))
+        return eips
+
+    def signing_ignore(self):
+        """XP and 2000: the unsigned-driver policy set to Ignore, as the
+        system default, through System Properties, Hardware, Driver Signing
+        (2000's dialog has the same tab order and keys; the
+        keys of xHCI98's xp-signing-ignore step, scripts/vm-matrix/lib/
+        leghost.ps1 at 3.6.0.0: a policy value written by a script is not
+        honoured). Without it every unsigned install raises a question
+        that opens without the focus."""
+        q.send_chord(self.qmp, 'meta_l-r', self.layout)
+        time.sleep(5)
+        q.send_text(self.qmp, 'sysdm.cpl', self.layout)
+        time.sleep(1)
+        q.send_chord(self.qmp, 'ret')
+        time.sleep(15)
+        q.send_chord(self.qmp, 'ctrl-tab')
+        time.sleep(2)
+        q.send_chord(self.qmp, 'ctrl-tab')
+        time.sleep(3)
+        self.shot('setup-sig-1')
+        q.send_chord(self.qmp, 'alt-s', self.layout)
+        time.sleep(6)
+        q.send_chord(self.qmp, 'alt-i', self.layout)
+        time.sleep(2)
+        self.shot('setup-sig-2')
+        q.send_chord(self.qmp, 'ret')
+        time.sleep(3)
+        q.send_chord(self.qmp, 'ret')
+        time.sleep(3)
+        self.shot('setup-sig-3')
+        self.note('setup: driver signing set to Ignore through System Properties (screens setup-sig-1 to 3)')
+
+    def setup_boot(self):
+        """The poller onto the disk: typed into Start, Run (Vista and 7:
+        into the Start menu's search, elevated), then a shut down."""
+        proc = self.start('setup')
+        serial = os.path.join(self.dir, 'serial-setup.log')
+        try:
+            fam = self.p['family']
+            if fam == '9x':
+                # The Add New Hardware wizard for the controller, which has
+                # no driver yet, comes at every start: escaped.
+                w = screens.Watcher(self.qmp, self.layout, '9x', self.shots, self.note)
+                w.prefix = 'setup-'
+                t = time.time()
+                while time.time() - t < 300:
+                    time.sleep(10)
+                    if time.time() - t > 40 and w.escape98():
+                        continue
+                    if time.time() - t > 120 and q.settled(self.qmp, os.path.join(self.dir, 'g.ppm')):
+                        break
+            else:
+                self.wait_desktop(proc, 120 if self.p.get('watch') != 'nt6' else 240, 900)
+                w = screens.Watcher(self.qmp, self.layout, 'xp', self.shots, self.note)
+                w.prefix = 'setup-'
+                self.note('setup: ' + w.cancel_fnh())
+            self.shot('setup-desktop')
+            ok = False
+            layouts = [self.layout] + [l for l in ('qwerty', 'dvorak') if l != self.layout]
+            for lay in layouts:
+                self.layout = lay
+                for letter in ('D', 'E'):
+                    script = 'E0SETUP.BAT' if fam == '9x' else 'E0SETUP.CMD'
+                    if self.p.get('elevated'):
+                        self.elevated_box('%s:\\%s %s' % (letter, script, letter), self.p['elevated'])
+                    else:
+                        self.run_box('%s:\\%s %s' % (letter, script, letter))
+                    t = time.time()
+                    while time.time() - t < 90:
+                        if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                            break
+                        time.sleep(3)
+                    if any(l.startswith('E0 SETUP OK') for l in q.serial_lines(serial)):
+                        ok = True
+                        break
+                    self.shot('setup-try-%s-%s' % (lay, letter))
+                if ok:
+                    break
+            self.shot('setup-done')
+            if not ok:
+                raise RuntimeError('E0SETUP did not say OK on COM1')
+            self.note('setup: poller set up (layout %s)' % self.layout)
+            if self.p.get('signing_ignore'):
+                self.signing_ignore()
+            if fam == '9x':
+                self.run_box('rundll32.exe shell32.dll,SHExitWindowsEx 5')
+            elif self.p.get('host_poweroff'):
+                self.run_box('cscript //nologo C:\\E0\\E0OFF.VBS')
+            else:
+                self.run_box('shutdown -s -f -t 0')
+            if not self.wait_off(proc):
+                raise RuntimeError('the guest did not switch off after the set-up')
+            self.note('setup: switched off')
+        finally:
+            q.stop_qemu(proc, self.qmp)
+
+    # ------------------------------------------------------------ devices
+
+    def plug(self, what):
+        if what in self.plugged:
+            return
+        if what == 'audio' and self.audio_left_out():
+            self.not_plugged.add(what)
+            self.note('%s not plugged on %s: %s' % (what, self.p['name'], self.audio_left_out()))
+            return
+        if what == 'kbd':
+            args = {'driver': 'usb-kbd', 'id': 'e0kbd', 'bus': 'xh.0', 'port': '1', 'display': 'e0vga'}
+        elif what == 'mouse':
+            args = {'driver': 'usb-mouse', 'id': 'e0mouse', 'bus': 'xh.0', 'port': '2'}
+        elif what == 'stick':
+            # The node stays after an unplug (device_del does not remove
+            # it), so a second plug uses it again.
+            q.qmp(self.qmp, 'blockdev-add', {'node-name': 'e0stk', 'driver': 'qcow2',
+                                             'file': {'driver': 'file', 'filename': self.stick}},
+                  allow_error=True)
+            args = {'driver': 'usb-storage', 'id': 'e0stick', 'bus': 'xh.0', 'port': '3',
+                    'drive': 'e0stk', 'removable': True, 'serial': 'E0STICK0001'}
+        elif what == 'audio':
+            args = {'driver': 'usb-audio', 'id': 'e0audio', 'bus': 'xh.0', 'port': '4', 'audiodev': 'e0snd'}
+        else:
+            self.note('unknown device ' + what)
+            return
+        q.qmp(self.qmp, 'device_add', args)
+        self.plugged.add(what)
+        time.sleep(2)
+        self.note('plugged %s: %s' % (what, q.hmp(self.qmp, 'info usb').strip().replace('\r\n', ' / ')))
+
+    def unplug(self, what):
+        ids = {'kbd': 'e0kbd', 'mouse': 'e0mouse', 'stick': 'e0stick', 'audio': 'e0audio'}
+        q.qmp(self.qmp, 'device_del', {'id': ids[what]}, allow_error=True)
+        t = time.time()
+        while time.time() - t < 30 and ids[what] in q.hmp(self.qmp, 'info usb'):
+            time.sleep(1)
+        self.plugged.discard(what)
+        self.note('unplugged %s: %s' % (what, q.hmp(self.qmp, 'info usb').strip().replace('\r\n', ' / ')))
+
+    def type_kbd(self, check, letter):
+        """A line typed into Start, Run through the USB keyboard alone: the
+        keyboard is bound to the display (its 'display' property) and the
+        keys are sent to that display's console, which reaches no other
+        keyboard; send-key, used for every other key, reaches only the
+        unbound PS/2 keyboard."""
+        token = 'K%06d' % random.randrange(10 ** 6)
+        self.tokens[check] = token
+        script = 'E0KBD.BAT' if self.p['family'] == '9x' else 'E0KBD.CMD'
+        if self.p['family'] == '9x':
+            # 98 SE and ME install the keyboard through the Add New
+            # Hardware wizard: the line is typed only once no dialog has
+            # been on the screen for two looks in a row (at most 600 s),
+            # the dialogs answered meanwhile as the leg's loop would.
+            quiet = 0
+            t = time.time()
+            while quiet < 2 and time.time() - t < 600:
+                time.sleep(8)
+                try:
+                    d = screens.dialog98(q.grab(self.qmp, os.path.join(self.dir, 'g.ppm')))
+                except Exception:
+                    d = 'unknown'
+                if d in ('wizard', 'copy-files', 'box'):
+                    quiet = 0
+                    self.watcher.look()
+                else:
+                    quiet += 1
+        time.sleep(5)
+        before = self.shot('%s-0' % check)
+        for attempt in (1, 2):
+            q.console_chord(self.qmp, 'e0vga', 'esc', self.layout)
+            time.sleep(2)
+            q.console_chord(self.qmp, 'e0vga', 'meta_l-r', self.layout)
+            time.sleep(6)
+            self.shot('%s-run-%d' % (check, attempt))
+            q.console_text(self.qmp, 'e0vga', '%s:\\%s %s' % (letter, script, token), self.layout)
+            time.sleep(1)
+            self.shot('%s-typed-%d' % (check, attempt))
+            q.console_chord(self.qmp, 'e0vga', 'ret', self.layout)
+            t = time.time()
+            while time.time() - t < 60:
+                if any(l == 'E0 KBD ' + token for l in q.serial_lines(self.serial)):
+                    self.note('%s: token %s typed with the USB keyboard arrived (try %d)' % (check, token, attempt))
+                    return
+                time.sleep(3)
+        self.note('%s: token %s not seen on COM1 after two tries' % (check, token))
+
+    def move_mouse(self, check):
+        """The USB mouse moved (input-send-event, relative motion: the
+        guest's active pointer device takes it); QEMU's own list of mice
+        says which one is active; the screen read before and after."""
+        mice = q.hmp(self.qmp, 'info mice').strip()
+        a = self.shot('%s-a' % check)
+        # Each reading moves the other way from the one before, so the
+        # pointer does not end up pressed into a corner of the screen.
+        sign = -1 if len(self.mouse) % 2 else 1
+        for _ in range(10):
+            q.qmp(self.qmp, 'input-send-event', {'events': [
+                {'type': 'rel', 'data': {'axis': 'x', 'value': 15 * sign}},
+                {'type': 'rel', 'data': {'axis': 'y', 'value': 10 * sign}}]})
+            time.sleep(0.15)
+        time.sleep(2)
+        b = self.shot('%s-b' % check)
+        n, box = (q.screen_diff(a, b) if a and b else (-1, None))
+        usb_active = any(l.strip().startswith('*') and 'HID Mouse' in l for l in mice.splitlines())
+        self.mouse[check] = {'info_mice': mice, 'usb_mouse_active': usb_active, 'pixels_changed': n, 'box': box}
+        self.note('%s: info mice [%s]; screen changed in %s pixels, box %s' % (
+            check, mice.replace('\r\n', ' / '), n, box))
+
+    # ------------------------------------------------------------ the leg
+
+    def leg(self, make_watcher=None):
+        fam = self.p['family']
+        mode = '9x' if fam == '9x' else self.p['watch']
+        # Eight starts; a reading that has more phases (the matrix's legs)
+        # sets max_boots.
+        for k in range(1, getattr(self, 'max_boots', 8) + 1):
+            tag = 'b%d' % k
+            self.serial = os.path.join(self.dir, 'serial-%s.log' % tag)
+            proc = self.start(tag)
+            if make_watcher is None:
+                w = screens.Watcher(self.qmp, self.layout, mode, self.shots, self.note)
+            else:
+                w = make_watcher(mode)
+            self.watcher = w
+            w.prefix = tag + '-'
+            if fam == '9x':
+                # Asked for in turn when a copy asks for files: the
+                # package's install folder, then Windows' own files.
+                w.copy_dirs = self.copy_dirs_9x()
+            seen = 0
+            booted = phase2 = False
+            t = time.time()
+            last_look = 0
+            try:
+                while proc.poll() is None:
+                    lines = q.serial_lines(self.serial)
+                    for l in lines[seen:]:
+                        self.on_line(l, w)
+                        if l.startswith('E0 BOOT'):
+                            booted = True
+                        if l.startswith('E0 PHASE 2'):
+                            phase2 = True
+                    seen = len(lines)
+                    if 'E0 POWEROFF' in lines:
+                        self.wait_off(proc)
+                        break
+                    # 98 SE and ME: a restart question before phase 2 is
+                    # Yes (the install's own restart), during phase 2 No.
+                    w.restart_key = w.question_key = 'alt-n' if phase2 else 'ret'
+                    if time.time() - last_look > 8:
+                        installed = self.install_seen()
+                        if mode == '9x' and not installed:
+                            # Before the install, 98 SE and ME raise the
+                            # wizard for the controller at every start,
+                            # and nothing started at logon runs under it:
+                            # escaped, as xHCI98's esc-wizard98 step does.
+                            # Once the poller runs, the install's own
+                            # dialogs (an earlier xHCI98 replaced asks for
+                            # Windows' files) are answered.
+                            if not booted and time.time() - t > 30:
+                                w.escape98()
+                            elif booted:
+                                w.look()
+                        elif mode == 'xp' and not installed:
+                            # 2000 starts nothing from its Run value while
+                            # the controller's Found New Hardware wizard is
+                            # open: cancelled until the poller is up.
+                            # Once the controller's wizard is cancelled
+                            # before the install (WANT quiet), the install
+                            # runs: its unsigned-driver questions are
+                            # answered and the wizard XP raises for the root
+                            # hub, which the install waits on, is walked.
+                            if not booted and time.time() - t > 90:
+                                self.note('before the poller: ' + w.cancel_fnh(2))
+                            else:
+                                w.fnh = self.quiet_done
+                                w.look()
+                                w.fnh = True
+                        else:
+                            w.look()
+                        last_look = time.time()
+                    if not booted and time.time() - t > 1500:
+                        self.shot('%s-noboot' % tag)
+                        self.note('%s: no BOOT line in 1500 s' % tag)
+                        break
+                    if time.time() - t > 4 * 3600:
+                        self.note('%s: 4 h deadline' % tag)
+                        break
+                    time.sleep(2)
+            except (OSError, q.QmpError):
+                if not self.exited_after_poweroff(proc):
+                    raise
+                self.note('%s: QMP closed during the requested power-off' % tag)
+            finally:
+                try:
+                    if proc.poll() is None:
+                        self.shot('%s-end' % tag)
+                finally:
+                    q.stop_qemu(proc, self.qmp)
+            self.note('boot %s ended (exit %s)' % (tag, proc.returncode))
+            if self.ended():
+                return True
+        return False
+
+    def on_line(self, l, w):
+        self.note('guest: ' + l)
+        parts = l.split()
+        if l.startswith('E0 WANT quiet'):
+            if self.p['family'] == 'nt':
+                self.note('before the install: ' + w.cancel_fnh())
+            self.quiet_done = True
+        elif l.startswith('E0 WANT plug '):
+            self.plug(parts[3])
+        elif l.startswith('E0 WANT unplug '):
+            self.unplug(parts[3])
+        elif l.startswith('E0 WANT type '):
+            self.type_kbd(parts[3], parts[4] if len(parts) > 4 else 'D')
+        elif l.startswith('E0 WANT move '):
+            self.move_mouse(parts[3])
+
+    def all_lines(self):
+        out = []
+        for tag in self.boots:
+            out += q.serial_lines(os.path.join(self.dir, 'serial-%s.log' % tag))
+        return out
+
+    def phase_seen(self, n):
+        return any(l.startswith('E0 PHASE %d' % n) for l in self.all_lines())
+
+    def ended(self):
+        return any(l.startswith('E0 END') for l in self.all_lines())
+
+    def install_seen(self):
+        return any(l.startswith('E0 EXIT install') for l in self.all_lines())
+
+    def source_path(self):
+        logs = self.logs()
+        for line in logs.get('setup-key', '').splitlines():
+            if line.startswith('"SourcePath"='):
+                v = line.split('=', 1)[1].strip().strip('"').replace('\\\\', '\\').rstrip('\\')
+                return v
+        return 'C:\\WINDOWS\\OPTIONS\\CABS'
+
+    # ------------------------------------------------------------ logs
+
+    def logs(self):
+        """Every LOG-BEGIN ... LOG-END block of every boot, by name (a name
+        seen twice keeps both, the later under name#2)."""
+        out = {}
+        for tag in self.boots:
+            try:
+                with open(os.path.join(self.dir, 'serial-%s.log' % tag), 'rb') as f:
+                    text = f.read().decode('latin-1')
+            except OSError:
+                continue
+            cur = None
+            buf = []
+            for raw in text.split('\n'):
+                line = raw.rstrip('\r')
+                if line.startswith('E0 LOG-BEGIN '):
+                    cur = line.split(' ', 2)[2].strip()
+                    buf = []
+                elif line.startswith('E0 LOG-END ') and cur:
+                    name = cur
+                    i = 2
+                    while name in out:
+                        name = '%s#%d' % (cur, i)
+                        i += 1
+                    out[name] = '\n'.join(buf)
+                    cur = None
+                elif cur is not None:
+                    buf.append(line.replace('\x00', ''))
+        return out
+
+    def copy_dirs_9x(self):
+        return [r'C:\RDCUSB', r'C:\XHCI98', r'C:\RDCUUAC1', r'C:\WINDOWS\SYSTEM32\DRIVERS',
+                r'C:\WINDOWS\SYSTEM', self.source_path(), r'C:\WINDOWS\OPTIONS\CABS']
+
+    def audio_record(self):
+        """What the record says of the audio device's driver: the driver
+        the reading staged for it (None where it staged none) and each
+        start's capture."""
+        return {'audio_driver': 'uac1' if self.p.get('audio_driver') == 'uac1' and self.uac1 else None,
+                'audio_capture': self.audio_capture()}
+
+    def audio_capture(self):
+        """Each start's audio-<tag>.wav: its bytes and its samples that are
+        not 0 ({} when no start kept one)."""
+        out = {}
+        for tag in self.boots:
+            s = wav_sound(os.path.join(self.dir, 'audio-%s.wav' % tag))
+            if s is not None:
+                out[tag] = {'bytes': s[0], 'nonzero_samples': s[1]}
+        return out
+
+    def finish(self):
+        logs = self.logs()
+        d = os.path.join(self.dir, 'logs')
+        os.makedirs(d, exist_ok=True)
+        for k, v in logs.items():
+            with open(os.path.join(d, k.replace('#', '_') + '.txt'), 'w', encoding='latin-1') as f:
+                f.write(v)
+        # The stick read back on the host: each file the guest wrote, its
+        # SHA-256 against the medium's RAND.BIN.
+        want = q.sha256_file(os.path.join(self.medium, 'E0DATA', 'RAND.BIN'))
+        back = {}
+        for n in ('RAND1.BIN', 'RAND2.BIN', 'RAND3.BIN'):
+            try:
+                b = q.fat_read_file(self.qimg, self.stick, n, self.dir)
+            except Exception as e:
+                b = None
+                self.note('stick read-back of %s failed: %s' % (n, e))
+            if b is None:
+                back[n] = None
+            else:
+                import hashlib
+                back[n] = hashlib.sha256(b).hexdigest()
+        rec = {
+            'guest': self.a.guest, 'system': self.p['name'], 'base': os.path.basename(self.a.base),
+            'qemu': q.qemu_version(self.qemu), 'package': os.path.abspath(self.a.package),
+            'boots': self.boots, 'layout': self.layout, 'seconds': round(time.time() - self.t0),
+            'lines': [l for l in self.all_lines()],
+            'kbd_tokens': self.tokens, 'mouse': self.mouse,
+            'not_plugged': sorted(self.not_plugged),
+            'rand_sha256': want, 'stick_readback_sha256': back,
+            'qemu_args': self.qemu_args('<tag>'),
+        }
+        rec.update(self.audio_record())
+        with open(os.path.join(self.dir, 'result.json'), 'w') as f:
+            json.dump(rec, f, indent=1)
+        self.note('record written: %s' % os.path.join(self.dir, 'result.json'))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--guest', required=True, choices=sorted(PROFILES))
+    ap.add_argument('--base', required=True, help='the installed system image, only read')
+    ap.add_argument('--package', required=True, help="xHCI98's release folder (INSTALL.BAT at its top)")
+    ap.add_argument('--work', required=True, help='the working folder; <work>/<guest> must not exist')
+    ap.add_argument('--e0cm', required=True, help='E0CM.EXE, built by build-e0cm.cmd')
+    ap.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or 'qemu-system-x86_64')
+    ap.add_argument('--layout', choices=('qwerty', 'dvorak'), help="the guest's keyboard layout, if not the profile's")
+    ap.add_argument('--port', type=int, help='QMP port (VNC on the next one)')
+    ap.add_argument('--uac1', help="a folder holding the test set's rdcuuac1.inf and rdcuuac1.sys, staged "
+                                   'for usb-audio on 98 SE (else usb-audio is left unplugged there)')
+    a = ap.parse_args()
+    if not os.path.exists(os.path.join(a.package, 'INSTALL.BAT')):
+        raise SystemExit('no INSTALL.BAT in ' + a.package)
+    r = Reading(a)
+    r.prepare()
+    # A stalled host loop leaves its stack in the reading's folder.
+    stacks = open(os.path.join(r.dir, 'stacks.txt'), 'w')
+    faulthandler.dump_traceback_later(900, repeat=True, file=stacks)
+    ok = False
+    try:
+        r.setup_boot()
+        ok = r.leg()
+    except Exception as e:
+        r.note('stopped: %s' % e)
+    finally:
+        r.finish()
+    r.note('reading %s' % ('ended (E0 END seen)' if ok else 'did not reach its end'))
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

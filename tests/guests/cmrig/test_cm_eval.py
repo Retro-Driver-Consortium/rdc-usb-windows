@@ -286,7 +286,8 @@ class NvmeStep(unittest.TestCase):
         self.assertEqual({k: E.LEGS[k].get('nvme') for k in E.LEGS},
                          {'L1': 'nvment', 'L2': 'nvment', 'L3': None, 'L4': None, 'L5': 'nvment',
                           'L7': 'nvment', 'L8': 'inbox', 'L9': 'inbox', 'L10': 'inbox', 'L11': None,
-                          'L12': 'inbox', 'x17chain': None, 'x17w2k': None})
+                          'L12': 'inbox', 'x17chain': None, 'x17w2k': None,
+                          'x17route': None, 'x18place': None, 'x18reopen': None, 'x21line': None})
 
     def test_medium64_keeps_the_signed_infs(self):
         with tempfile.TemporaryDirectory() as t:
@@ -818,6 +819,233 @@ class U4Legs(unittest.TestCase):
             self.assertNotIn(n, cs, n)
 
 
+class X18Legs(unittest.TestCase):
+    PORT = 0x200
+    BRIDGES = {
+        'usp': (0x300, 0x80708000),
+        'dsp': (0x400, 0x80308030),
+        'dsp2': (0x408, 0x80708040),
+        'dsp3': (0x410, 0x80208020),
+    }
+
+    def fixture(self, case):
+        options = {'x-x98-sib': '4M,1M'}
+        aperture = [0x80000000, 0x80800000]
+        functions = {name: {'present': True, 'bdf': bdf, 'mem-window': raw}
+                     for name, (bdf, raw) in self.BRIDGES.items()}
+        for name, address in [('ep', 0x80300000), ('ep2', 0x80400000), ('ep3', 0x80200000)]:
+            functions[name] = {'present': True, 'bar0': address}
+        if case != 'alignment':
+            upstream = case == 'budget'
+            options = {'x-x98-sib': '4M', 'x-x98-bar': 'usp:16K' if upstream else 'dsp:16K'}
+            aperture[1] = 0x80c00000
+            if upstream:
+                functions['usp']['bar0'] = 0x80800000
+            else:
+                functions['usp']['mem-window'] = 0x80b08000
+                functions['dsp']['bar0'] = 0x80800000
+            functions['dsp2']['mem-window'] = 0x80708040
+            functions['ep2']['bar0'] = 0x80400000
+            del functions['dsp3'], functions['ep3']
+        return {'plugged': True, 'case': case, 'x18': {
+            'options': options, 'aperture': aperture, 'port': self.PORT,
+            'nvme-bar-size': 0x4000, 'final': {'functions': functions},
+        }}
+
+    def capture(self, *entries, outcome=1, port=PORT):
+        return ring(('cm.brnum.9x.outcome', (port << 8) | outcome),
+                    *(('cm.brnum.9x.' + name, value) for name, value in entries), *FLUSH)
+
+    def placement_log(self, case='alignment', *, omit=None, outcome=1, need=0xc00000, extra=()):
+        ev = self.fixture(case)['x18']
+        entries = [('win-outcome', 1)]
+        if case == 'alignment':
+            entries.append(('port-window', 0x80708000))
+        elif need is not None:
+            entries.append(('win-need', need))
+        for name, fn in ev['final']['functions'].items():
+            if 'mem-window' in fn:
+                entries.extend([('bridge', fn['bdf']), ('buses', 0x060504)])
+                if name != omit:
+                    entries.append(('window', fn['mem-window']))
+        return self.capture(*entries, *extra, outcome=outcome)
+
+    def check(self, events, capture, plug=None):
+        return E.verdict(E.checks('x18place', capture, '', events, plug))[0]
+
+    def test_alignment_pass_uses_the_plug_and_matches_windows_by_bdf(self):
+        plug = self.capture(('win-outcome', 3), ('win-where', 0x408), port=0x208) + self.placement_log()
+        later = self.capture(('win-outcome', 3), ('win-where', 0x408))
+        self.assertEqual(self.check(self.fixture('alignment'), plug + later, plug), 'PASS')
+
+    def test_alignment_requires_fresh_numbering_and_an_in_range_bar(self):
+        ev = self.fixture('alignment')
+        self.assertEqual(self.check(ev, self.placement_log(outcome=12)), 'FAIL')
+        ev['x18']['final']['functions']['ep']['bar0'] = 0x803ffff0
+        self.assertEqual(self.check(ev, self.placement_log()), 'FAIL')
+
+    def test_alignment_no_room_requires_the_recorded_location(self):
+        ev = self.fixture('alignment')
+        ev['x18'].pop('final')
+        self.assertEqual(self.check(ev, self.capture(('win-outcome', 3), ('win-where', 0x408))), 'FAIL')
+        self.assertEqual(self.check(ev, self.capture(('win-outcome', 3))), 'INCOMPLETE')
+
+    def test_alignment_mismatched_or_missing_window(self):
+        ev = self.fixture('alignment')
+        self.assertEqual(self.check(ev, self.placement_log(omit='dsp2')), 'INCOMPLETE')
+        wrong = self.placement_log().replace('cm.brnum.9x.window=80208020', 'cm.brnum.9x.window=80108010')
+        self.assertEqual(self.check(ev, wrong), 'FAIL')
+
+    def test_alignment_unproved_preflight_is_unread(self):
+        mib = 1 << 20
+        floor, top = self.fixture('alignment')['x18']['aperture']
+        self.assertTrue(E.x18_fits((4 * mib, mib, mib), floor, top))
+        self.assertFalse(E.x18_fits((mib, 4 * mib, mib), floor, top))
+        self.assertTrue(E.x18_fits((mib, mib, 4 * mib), floor, top))
+        ev = self.fixture('alignment')
+        ev['x18']['aperture'][0] += 0x100000
+        self.assertEqual(self.check(ev, self.placement_log()), 'INCOMPLETE')
+        ev = self.fixture('alignment')
+        ev['x18']['options']['x-x98-sib'] = '1M,4M'
+        self.assertEqual(self.check(ev, self.placement_log()), 'INCOMPLETE')
+        ev = self.fixture('alignment')
+        wrong = self.placement_log().replace('cm.brnum.9x.port-window=80708000',
+                                             'cm.brnum.9x.port-window=80B08000')
+        self.assertEqual(self.check(ev, wrong), 'INCOMPLETE')
+
+    def test_alignment_lost_capture_is_unread(self):
+        ev = self.fixture('alignment')
+        torn = self.placement_log().replace('flush.dropped=00000000', 'flush.dropped=00000001')
+        self.assertEqual(self.check(ev, torn), 'INCOMPLETE')
+
+    def test_budget_requires_rounded_need_numbering_windows_and_endpoint_bars(self):
+        for case in ('budget', 'budget-dsp'):
+            with self.subTest(case=case):
+                ev = self.fixture(case)
+                log = self.placement_log(case)
+                self.assertEqual(self.check(ev, log), 'PASS')
+                self.assertEqual(self.check(ev, self.placement_log(case, need=0x804000)), 'FAIL')
+                self.assertEqual(self.check(ev, self.placement_log(case, need=None)), 'INCOMPLETE')
+                self.assertEqual(self.check(ev, self.placement_log(case, outcome=12)), 'FAIL')
+                self.assertEqual(self.check(ev, self.placement_log(case, omit='dsp2')), 'INCOMPLETE')
+                self.assertEqual(self.check(ev, self.capture(('win-outcome', 3))), 'FAIL')
+                ev['x18']['final']['functions']['ep']['bar0'] = 0x803ffff0
+                self.assertEqual(self.check(ev, log), 'FAIL')
+
+    def test_placement_rejects_extra_and_duplicate_bridge_windows(self):
+        for case in ('alignment', 'budget', 'budget-dsp'):
+            for bdf in (0x400, 0x418):
+                with self.subTest(case=case, bdf=bdf):
+                    log = self.placement_log(case, extra=(('bridge', bdf), ('window', 0x80308030)))
+                    self.assertEqual(self.check(self.fixture(case), log), 'FAIL')
+
+    def test_budget_overlap_fails_for_both_bar_locations(self):
+        for case, target, overlap in [('budget', 'usp', 0x807fc000), ('budget-dsp', 'dsp', 0x80400000)]:
+            with self.subTest(case=case):
+                ev = self.fixture(case)
+                ev['x18']['final']['functions'][target]['bar0'] = overlap
+                self.assertEqual(self.check(ev, self.placement_log(case)), 'FAIL')
+
+    def test_budget_active_upstream_bar_leaves_the_case_unread(self):
+        self.assertEqual(self.check(self.fixture('budget'), self.capture(('win-outcome', 4))), 'INCOMPLETE')
+
+    def test_x18_phase_registration(self):
+        self.assertFalse(E.LEGS['x18place']['replug'])
+        self.assertTrue(E.LEGS['x18reopen']['replug'])
+
+    def reopen(self, case, log, state=None, serial='', trace='', before=None, plug=None):
+        if plug is None:
+            plug = self.capture(('win-outcome', 1))
+        ev = {'case': case, 'replugged': True, 'x18': {'port': self.PORT},
+              'x98_state': state, 'x98_state_before': before}
+        cs = E.checks('x18reopen', plug + log, serial, ev, plug, trace)
+        self.assertEqual([check[0] for check in cs], [E.X18_REOPEN[case]])
+        return {True: 'PASS', False: 'FAIL', None: 'NOT READ'}[cs[0][1]]
+
+    def test_reopen_overlap_requires_inconsistent_at_dsp2_without_bus_writes(self):
+        state = {'functions': {name: {'bdf': bdf} for name, (bdf, _) in self.BRIDGES.items()}}
+        trace = 'pci_cfg_read dsp2 04:01.0 @0x18 -> 0x050504\n'
+        log = self.capture(('where', 0x408), outcome=9)
+        self.assertEqual(self.reopen('overlap', log, state, trace=trace), 'PASS')
+        self.assertEqual(self.reopen('overlap', self.capture(outcome=12)), 'FAIL')
+        self.assertEqual(self.reopen('overlap', log, state), 'NOT READ')
+        self.assertEqual(self.reopen('overlap', self.capture(('where', 0x400), outcome=9),
+                                     state, trace=trace), 'NOT READ')
+        trace += 'pci_cfg_write tp0 02:00.0 @0x19 <- 0x03\n'
+        self.assertEqual(self.reopen('overlap', log, state, trace=trace), 'NOT READ')
+
+    def test_reopen_hidden_endpoint_uses_low_byte_of_seen_and_replug_devnodes(self):
+        start = 'CM SNAPU replug BEGIN\nREGEDIT4\n'
+        section = '[HKEY_DYN_DATA\\Config Manager\\Enum\\C1234]\n'
+        end = 'CM SNAPU replug END\n'
+        present = start + section + '"HardWareKey"="PCI\\\\VEN_1B36&DEV_0010&REV_02"\n' + end
+        absent = present.replace('VEN_1B36&DEV_0010', 'VEN_1B21&DEV_2463')
+        retry = self.capture(('seen', 0x030202), outcome=12)
+        first = self.capture(('seen', 0x030201), outcome=12)
+        self.assertEqual(self.reopen('hide', retry, serial=present), 'PASS')
+        self.assertEqual(self.reopen('hide', first, serial=absent), 'FAIL')
+        self.assertEqual(self.reopen('hide', retry, serial=absent), 'FAIL')
+        self.assertEqual(self.reopen('hide', first, serial=present), 'NOT READ')
+        self.assertEqual(self.reopen('hide', first, serial=start + end), 'NOT READ')
+        self.assertEqual(self.reopen('hide', retry, serial=present.replace('replug', 'plug')), 'NOT READ')
+        self.assertEqual(self.reopen('hide', self.capture(outcome=12), serial=present), 'NOT READ')
+
+    def test_reopen_active_bar_checks_trace_and_cumulative_write_counter(self):
+        log = self.capture(('win-outcome', 4), ('win-where', 0x400), outcome=12)
+        dsp = {'bdf': None, 'BDF': 0x400, 'BAR0': 0x80000004, 'BAR-writes-while-MEM': 0}
+        state = {'functions': {'dsp': dsp}}
+        trace = 'pci_cfg_read dsp 04:00.0 @0x10 -> 0x80000004\n'
+        self.assertEqual(self.reopen('active', log, state, trace=trace), 'PASS')
+        self.assertEqual(self.reopen('active', log, state), 'NOT READ')
+        self.assertEqual(self.reopen('active', log, state, trace=trace.replace('@0x10', '@0x04')),
+                         'NOT READ')
+        self.assertEqual(self.reopen('active', log, state, trace=trace +
+                                     'pci_cfg_write dsp 04:00.0 @0x14 <- 0x00\n'), 'NOT READ')
+        before = {'functions': {'dsp': dict(dsp)}}
+        dsp['BAR-writes-while-MEM'] = 1
+        self.assertEqual(self.reopen('active', log, state, before=before), 'FAIL')
+        self.assertEqual(self.reopen('active', log, state, trace=trace), 'NOT READ')
+        before['functions']['dsp']['BAR-writes-while-MEM'] = 1
+        self.assertEqual(self.reopen('active', log, state, trace=trace, before=before), 'PASS')
+
+    def test_reopen_missing_restore_checks_mem_and_undo_failed_high_word(self):
+        log = self.capture(('win-outcome', 5), ('win-where', 0x400), ('undone', 0x10000), outcome=12)
+        dsp = {'bdf': 0x400, 'Command': 4}
+        state = {'trigger-count': 1, 'functions': {'dsp': dsp}}
+        self.assertEqual(self.reopen('norestore', log, state), 'PASS')
+        for where, undone in [(0x400, 1), (self.PORT, 0x10000)]:
+            wrong = self.capture(('win-outcome', 5), ('win-where', where), ('undone', undone), outcome=12)
+            self.assertEqual(self.reopen('norestore', wrong, state), 'NOT READ')
+        dsp['Command'] = 6
+        self.assertEqual(self.reopen('norestore', log, state), 'FAIL')
+        state['trigger-count'] = 0
+        self.assertEqual(self.reopen('norestore', log, state), 'NOT READ')
+
+    def test_reopen_id_swap_requires_zero_command_writes_after_trigger(self):
+        log = self.capture(('win-outcome', 5), ('win-where', 0x400), ('undone', 0x20001), outcome=12)
+        dsp = {'bdf': 0x400, 'cmd-writes-after-idswap': 0}
+        state = {'trigger-count': 1, 'functions': {'dsp': dsp}}
+        self.assertEqual(self.reopen('idswap', log, state), 'PASS')
+        wrong = self.capture(('win-outcome', 5), ('win-where', self.PORT), ('undone', 0x20001), outcome=12)
+        self.assertEqual(self.reopen('idswap', wrong, state), 'NOT READ')
+        missing = self.capture(('win-outcome', 5), ('undone', 0x20001), outcome=12)
+        self.assertEqual(self.reopen('idswap', missing, state), 'NOT READ')
+        dsp['cmd-writes-after-idswap'] = 1
+        self.assertEqual(self.reopen('idswap', log, state), 'FAIL')
+        del dsp['cmd-writes-after-idswap']
+        self.assertEqual(self.reopen('idswap', log, state), 'NOT READ')
+
+    def test_reopen_ignores_plug_other_ports_and_lossy_captures(self):
+        plug = self.capture(outcome=12)
+        other_port = self.capture(outcome=12, port=0x208)
+        self.assertEqual(self.reopen('overlap', other_port, plug=plug), 'NOT READ')
+        self.assertEqual(self.reopen('overlap', self.capture(outcome=12), plug=''), 'NOT READ')
+        lossy = plug.replace('flush.dropped=00000000', 'flush.dropped=00000001')
+        self.assertEqual(self.reopen('overlap', lossy, plug=plug), 'NOT READ')
+        unflushed = ring(('cm.brnum.9x.outcome', (self.PORT << 8) | 12))
+        self.assertEqual(self.reopen('overlap', unflushed, plug=plug), 'NOT READ')
+
+
 class NtControlFlow(unittest.TestCase):
     """The NT leg's control flow (run_cm.leg_nt) with the guest operations
     mocked: the plug, the re-plug and the spec's unplug key. A spec must name
@@ -886,7 +1114,7 @@ class Verdict(unittest.TestCase):
         self.assertIn('L6', E.NOT_QUEUEABLE)
         self.assertNotIn('L6', E.LEGS)
         self.assertEqual(sorted(E.LEGS), ['L1', 'L10', 'L11', 'L12', 'L2', 'L3', 'L4', 'L5', 'L7', 'L8', 'L9',
-                                          'x17chain', 'x17w2k'])
+                                          'x17chain', 'x17route', 'x17w2k', 'x18place', 'x18reopen', 'x21line'])
 
     def test_facts_are_the_records(self):
         # rdcuplat.h: answer in bits 0-7, form in 8-15, selector in 16-31.

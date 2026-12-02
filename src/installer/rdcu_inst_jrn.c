@@ -751,6 +751,18 @@ static int removals(JRN *j)
 {
     int r = j->Ops->Remove(j->Ops->Ctx);
 
+    if (r == JRN_REMOVE_RESTART) {
+        int before = j->Io->Marker(j->Io->Ctx);
+
+        if (!j->Io->MarkerMake(j->Io->Ctx)) {
+            if (before == JRN_ABSENT) {
+                j->Io->MarkerDrop(j->Io->Ctx);
+            }
+            return JRN_T_UNREAD;
+        }
+        say(j, "upgrade: removals pending; restart Windows", NULL);
+        return JRN_T_RESTART;
+    }
     if (r == 0) {
         say(j, "upgrade: removals left; tried again at the next start", NULL);
         return JRN_T_LEFT;
@@ -805,7 +817,7 @@ int inst_jrn_take_up(JRN *j, const JRN_IO *io, const JRN_OPS *ops, int by)
         say(j, "upgrade journal: its closing finished", NULL);
         return JRN_T_CLOSED;
     }
-    if (j->State == JRN_S_COMMITTED ||
+    if (j->State == JRN_S_COMMITTED || j->State == JRN_S_CHECKED ||
         ((j->State == JRN_S_ROLLING || j->State == JRN_S_RBFAILED) &&
          j->Boot)) {
         r = io->Marker(io->Ctx);

@@ -1,0 +1,27 @@
+Windows 98 SE disk-node proof
+
+The Tree renders no separate disk row on this 98 SE USB storage topology by
+design. It shows one occupied USB port row labelled with the disk name.
+The live devnode subtree still contains the IOS bridge and the ESDI DiskDrive.
+
+The GUI proof joins the mounted letter and ESDI instance to the USB owner,
+selects its disk-labelled port row, checks the letter and stop-set members in
+the confirmation, then verifies the stopped result, dismissal and drive
+removal. The separate RDCUTR32 /eject proof uses the ESDI ID and checks
+child-ID routing through the owning USB devnode's removal.
+
+Evidence and source references
+postsplit/treefreeze-diag12-REPORT.txt
+src/tree/rdcutree.c:2333-2338,2396-2416,2757
+src/tree/rdcu_tr_core.c:2942-2945
+docs/testing/tree-guest-readings.md:101-103
+
+On both GUI layouts the fixture letter, ESDI leaf, IOS bridge and USB
+owner are checked against the live CONFIGMG tree before eject. All disk CLI
+post-eject observations share a 60-second settle window.
+
+E0 GUIEJ ticks are 32-bit GetTickCount samples from one guest boot, used with
+journal order and host receipt times within a single leg. No verdict joins
+these samples across boots or across a 49.7-day counter cycle. The runner
+does not suspend guests during legs. A decreasing tick in an ordered proof
+fails closed. The short guest polling deadlines use unsigned elapsed time.

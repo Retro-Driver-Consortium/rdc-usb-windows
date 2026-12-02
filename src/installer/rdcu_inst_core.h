@@ -12,6 +12,7 @@
 #define RDCU_INST_CORE_H
 
 #include <stddef.h>
+#include "di/rdcu_di_core.h"
 
 typedef unsigned long INST_U32;
 
@@ -151,9 +152,11 @@ int inst_inf_addreg_default(const char *text, const char *name,
 int inst_inf_is_ours(const char *text);
 /* With a service, require an AddService for that service. */
 int inst_inf_is_ours_for(const char *text, const char *service);
+int inst_inf_older_owned(const char *old, const char *package, const char *service);
 
 /* Whether [Version] names the RDC provider, with string tokens resolved. */
 int inst_inf_provider_is_rdc(const char *text);
+int inst_inf_rdc_driver(const char *text, const char *name, const char *file);
 
 /* ---- ids --------------------------------------------------------------------- */
 
@@ -199,9 +202,8 @@ int inst_ids9x_ok(int reg, int haveCm, unsigned long cr);
 
 /* A devnode's Driver value names its driver key: a class key name and an
  * instance key name of at most 255 characters each and the separator
- * (record 23 section 5.3.1). The record's buffer holds that, the
- * terminator, and the readers' spare bytes (enum_value and cm_prop read
- * two bytes less than their buffer, reg9x_value three). */
+ * (record 23 section 5.3.1). The buffer holds the name, its terminator
+ * and spare bytes for readers that reserve space. */
 #define INST_DRIVER_CHARS       511
 #define INST_DRIVER_BYTES       515
 /* A driver key path: the longer class root (98 SE's and ME's
@@ -350,7 +352,7 @@ int inst_hlpr_stale_ok(int v0ok, int v2ok, int usbIn, int cmIn);
 int inst_group_verdict(int anyNewer, int anyUnknown, int binary, int force);
 
 /* 98 SE and ME: a UAS entry at Code 2 (CM_PROB_DEVLOADER_FAILED) while
- * System32\Drivers holds no USBNTMAP.SYS, the upper filter rdcuas.inf names.
+ * System32\Drivers lacks the USBNTMAP.SYS filter of Uas.MapDev.
  * minor: 10 for 98 SE, 90 for ME. INST_UASFIX_ME_STICK: ME copies the file
  * from its own cabinets when its first ordinary stick installs, so a stick
  * and then a replug of the disk; INST_UASFIX_NUSB: 98 SE has it only from
@@ -359,7 +361,7 @@ int inst_group_verdict(int anyNewer, int anyUnknown, int binary, int force);
 #define INST_UASFIX_ME_STICK        1
 #define INST_UASFIX_NUSB            2
 
-int inst_uas_fix_9x(int nt, INST_U32 minor, int isUas, INST_U32 problem,
+int inst_uas_fix_9x(int nt, INST_U32 minor, int mapper, INST_U32 problem,
                     int ntmapPresent);
 
 /* The XHCI98_FLAVOUR_* markers in an image: their count, and the first's
@@ -843,19 +845,18 @@ INST_U32 inst_def_set_mask(const INST_VALUE *v, const INST_ENV *env);
  * not write (the amd64 xhcicm.inf), the table's. 1 when there is one. */
 int inst_value_default(int index, const char *infText, INST_U32 *def);
 
-/* XhciResumeKeepBot's default (design record 20 section 4.3.4, M18): no INF
- * writes it, and the driver's own (src\xhci_bot.c, XhciBotKeepDefault)
- * is 1, a Bulk-Only drive kept after a hibernation, on Windows 2000 (NT
- * 5.0) and 0 on every other Windows. */
+/* The installed and absent defaults for RdcUsbResumeKeepBot (record 0128):
+ * off on 95, 98 SE and ME, hibernation on NT 3.1 through 4.0 and 2000,
+ * standby on XP through 10. */
 INST_U32 inst_keepbot_default(const INST_ENV *env);
 
-/* Whether Setup writes XhciResumeKeepBot itself (record 20 section 4.3.4,
- * M19; owner: every value present after an install), at this
- * Windows's default, as an answer of its own: 1 on 2000 and later (nt)
- * with an xhci98 controller the run is for (targets), no answer given,
+/* Whether Setup seeds RdcUsbResumeKeepBot (record 0128): returns 1
+ * on NT 3.1 and later with a controller the run is for (targets),
+ * no answer given,
  * the machine-wide value absent (mwState 0) and no controller's own key
  * holding a DWORD of it (every State <= 0). An update keeps a value found
- * anywhere; 98 SE and ME never seed. */
+ * anywhere. The seed is 1 on NT 3.1 through 4.0 and 2000, and 2
+ * on XP through 10. Windows 95, 98 SE and ME never seed. */
 struct _INST_VNOW;
 int inst_keepbot_seed(int nt, int targets, int answered, int mwState,
                       const struct _INST_VNOW *now, int n);
@@ -1162,15 +1163,13 @@ const char *inst_fast_list_text(int want, int have, INST_U32 now);
 
 /* Record 26 section 6.7.11: a package id, and the packages of a set. */
 #define INST_PKG_ID_CHARS       64  /* "<class>/<package>"                  */
-#define INST_PKG_MAX            48  /* packages of one set                   */
 
 /* Design record 0002 section 9.7: retain command-line order. */
 #define INST_CHOICE_MAX 128
 #define INST_TIER_BASIC 1
 #define INST_TIER_CLASS 2
 #define INST_TIER_MFR   3
-#define INST_TIER_EXT   4
-#define INST_TIER_TEST  5
+#define INST_TIER_TEST  4
 typedef struct INST_CHOICE {
     int Tier;              /* 0: individual Id, otherwise a group */
     int Tick;
@@ -1235,14 +1234,6 @@ typedef struct _INST_OPTS {
     int Storage;            /* /storage: the USB storage drivers, 98 SE
                                only (record 26 section 6.5.9)          */
     int NoStorage;          /* /nostorage: left out, on any system      */
-    int Free;               /* /free: the free USB class drivers copied
-                               (record 26 section 6.7.4)                */
-    int NonFree;            /* /nonfree: the non-free pack copied       */
-    /* Record 26 section 6.7.11: /wdmfree:stage= and /wdmnonfree:stage=,
-     * the packages of a set to stage (each implies its set's copy). */
-    int StageCount[3];
-    int FreeTrust;          /* /wdmfree:trust (section 6.7.11)          */
-    char StageIds[3][INST_PKG_MAX * INST_PKG_ID_CHARS];
     int Faster;             /* /faster: XHCITR's "can run faster" notice
                                on for this computer (record 23 section
                                9.5 item 7)                              */
@@ -1282,8 +1273,7 @@ typedef struct _INST_OPTS {
  * line within 79 columns (test_inst). */
 #define INST_TOOMANY_TEXT \
     "Too many arguments for INSTALL.BAT on this Windows (eight at most, " \
-    "seven\nafter /console; /set Name=Value counts as three, and a " \
-    "/wdmfree:stage=\nlist one more than its packages). Run\n" \
+    "seven\nafter /console; /set Name=Value counts as three). Run\n" \
     "TOOLS\\RDCUINST\\RDCUINST.EXE /dir 98-me with the same " \
     "arguments\ninstead, or use fewer arguments.\n"
 
@@ -1936,9 +1926,6 @@ int inst_take_rec_parse(const char *data, char *state, size_t stateCap,
                         char *service, size_t serviceCap, char *infPath,
                         size_t infCap);
 
-/* The rdcuas selection initially follows the xHCI choice. */
-int inst_uas_default(int xhci);
-
 /* 1 when this kind of system takes rdcuas.sys at all (owner;
  * design record 13 section 6.13.10): 98 SE, ME and 2000 to 7. On 8, 8.1
  * and 10 (INST_OS_CMONLY) Windows' own UASPStor runs UAS disks through
@@ -2105,7 +2092,11 @@ extern const int instPkgFileCount;
  * or NULL when the family does not carry it or the table has no such
  * name. */
 const char *inst_pkg_rel(int fam, const char *local);
+#define INST_9X_OFFER_DIR "USBDRV\\98-ME"
 int inst_pkg_offer_file(const char *rel);
+const char *inst_pkg_9x_offer_leaf(const char *rel);
+int inst_pkg_9x_offer_unique(const INST_PKG_FILE *files, int count);
+const char *inst_pkg_stage_rel(const char *rel, char *staged, size_t cap);
 int inst_pkg_offer_devicepath(const char *list, const char *dir,
                               const char *file, int add, char *out, size_t cap);
 const char *inst_pkg_local_rel(int fam, const char *local);
@@ -2190,7 +2181,7 @@ int inst_tb_port_known(const char *hw, size_t hwBytes);
  * support (and so neither Stor98 nor the network driver), no other driver
  * set ticked (otherIn), and on 98 SE not the USB storage drivers (storIn).
  * Its confirmation and the Summary's head are inst_tools_only_text(). */
-int inst_tools_only(int usbIn, int tbIn, int otherIn, int storIn);
+int inst_tools_only(int usbIn, int tbIn, int storIn);
 const char *inst_tools_only_text(void);
 /* The line under the USB drivers' box: INST_PT_DRIVERS_T8 on 8, 8.1 and
  * 10 (notHere), INST_PT_DRIVERS_T ticked, INST_PT_DRIVERS_OFF unticked
@@ -2305,6 +2296,15 @@ int inst_scsi_disk_of(const char *instance, const char *unitId,
 /* 1 when id is an entry of the XHCIUAS enumerator, which only rdcuas.sys
  * creates (a UAS unit). */
 int inst_uas_unit_id(const char *id);
+enum { INST_USB_STORAGE_NONE, INST_USB_STORAGE_BULK, INST_USB_STORAGE_UAS };
+int inst_usb_storage(const char *ids, size_t bytes);
+enum { INST_USB_STALE = 1, INST_USB_OTHER_STORAGE = 2 };
+int inst_usb_binding(int transport, const char *image, int imageState);
+int inst_usb_clear_binding(int verdict, int absent, int windowsPath);
+int inst_uas_ios_disk(const char *id);
+int inst_uas_disk_letter(const char *service, int started, const char *letters,
+                         INST_U32 driveMask);
+int inst_uas_boot_due(unsigned long nonce, int sameBoot);
 
 /* ---- the machine-wide value (record 26 section 5.4; task 42-A.17) ------------ */
 
@@ -2352,6 +2352,7 @@ int inst_wizard_title(const char *title);
 #define INST_DI_NAME            "RDCUDI.EXE"
 #define INST_DI_RESULT_NAME     "RDCUDI.RES"
 
+#define INST_DI_INDEX           5
 #define INST_DI_PROBE           0
 #define INST_DI_INSTALL         1
 #define INST_DI_REMOVE          2
@@ -2383,9 +2384,9 @@ int inst_di_cmdline(char *out, size_t cap, const char *version,
                     const char *jobFile);
 
 /* The job file for one job (record 27 section 4.1, format 1), CRLF:
- * XHCIDI-JOB 1, JOB, RESULT, HWND, and for an install and a removal
- * DEVICE, for an install INF and FLAGS (force, quiet; the line left out
- * for neither), then END. Every operand checked: the paths 8.3 in every
+ * RDCUDI-JOB 1, JOB, RESULT, HWND, and for an install and a removal
+ * DEVICE, for an install INF, optional SECTION and optional FLAGS
+ * (force, quiet, nocopy), then END. The paths are 8.3 in every
  * part and at most 255 characters, the INF ending .INF, the id at most
  * 200 characters with no space, the handle 0 to 65535; the whole at most
  * 2048 bytes. 1 with the text in out; 0 when the job cannot be written. */
@@ -2400,6 +2401,14 @@ int inst_di_jobfile(char *out, size_t cap, int job, const char *result,
 int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
                        unsigned long hwnd, const char *devId, const char *inf,
                        int force, int quiet, int nocopy);
+/* First bind defaults to own-IOS. An RDC rebind needs a readable mode. */
+int inst_di_uas_section(int bound, const char *service, const char *current,
+                        const char **section);
+
+/* A non-NULL section adds SECTION after INF and before FLAGS. */
+int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
+                            unsigned long hwnd, const char *devId, const char *inf,
+                            const char *section, int force, int quiet, int nocopy);
 
 /* 1 when a 98 SE or ME install job passes nocopy: a later controller of an
  * INF a controller's job of this run copied (task 45.38), or a device of
@@ -2437,6 +2446,7 @@ typedef struct _INST_DI_RESULT {
     int HaveFlags;
     INST_U32 Flags;         /* the FLAGS line: DEVICE_INFO.Flags after it  */
     INST_U32 Number;        /* failed: the RETERR                          */
+    char Section[DI_SECTION_MAX + 1]; /* install: selected DRIVER section */
     char Error[48];         /* failed: the ERR_DI_* name                   */
     char Detail[128];       /* refused: the reason; failed: what follows   */
 } INST_DI_RESULT;
@@ -2464,6 +2474,8 @@ int inst_di_parse(const char *text, const char *version, int job,
 #define INST_DI_OUT_ABSENT      4   /* not present: "recorded, not running" */
 #define INST_DI_OUT_REFUSED     5   /* the helper's route fails this run    */
 int inst_di_outcome(int job, int verdict);
+/* enumExists is 1 for a readable entry, 0 if missing, -1 if unreadable. */
+int inst_enum9x_stale(int outcome, int enumExists, unsigned long locateStatus);
 
 /* 1 when the verdict is not one the helper reported: the helper did not
  * finish (no END line, a count that differs), which is an install left
@@ -2614,8 +2626,7 @@ const char *inst_window_refusal(const INST_OPTS *opts, int argc, char **argv);
 #define INST_PT_UN_TITLE_CM     36
 #define INST_PT_UN_WARN_CM      37
 #define INST_PT_UN_AGREE_CM     38
-#define INST_PT_UAS             39  /* the UAS box (owner)                */
-#define INST_PT_UAS_T           40
+/* IDs 39 and 40 were the UAS box texts. Retired, do not reuse. */
 /* Record 26 section 6.5 (task 43.4): the USB storage drivers, 98 SE. */
 #define INST_PT_STOR            41
 #define INST_PT_STOR_T          42
@@ -2658,9 +2669,7 @@ const char *inst_window_refusal(const INST_OPTS *opts, int argc, char **argv);
 /* Roadmap task 11.1 (design record 0002, section 9.5): the class drivers'
  * page. */
 #define INST_PT_CLASS           64
-/* Roadmap task 11.9 (design record 0002, section 9.6): the external
- * drivers' page. */
-#define INST_PT_EXT             65
+#define INST_PT_STOR_HALF       66
 
 typedef struct _INST_PAGE_TEXT {
     int Id;
@@ -2738,21 +2747,18 @@ INST_U32 inst_prog_pos(const INST_PROG *p, INST_U32 now);
 #define INST_HK_WELCOME         0
 #define INST_HK_COMP            1
 #define INST_HK_TBT             2
-#define INST_HK_FREE            3
-#define INST_HK_NONFREE         4
-#define INST_HK_SET_USB         5
-#define INST_HK_SET_TB          6
+#define INST_HK_SET_USB         3
+#define INST_HK_SET_TB          4
 /* Stor98's two kinds are not carried (design record 0002, section 4.1);
  * the kinds and topics are internal and follow. */
-#define INST_HK_ADV             7
-#define INST_HK_SUMMARY         8
-#define INST_HK_PROGRESS        9
-#define INST_HK_STEPS           10
-#define INST_HK_FINISH          11
-#define INST_HK_CLASS           12  /* the class drivers' page (task 11.1) */
-#define INST_HK_EXT             13  /* the external drivers' page (task 11.9) */
-#define INST_HK_BOOT            14
-#define INST_HK_COUNT           15
+#define INST_HK_ADV             5
+#define INST_HK_SUMMARY         6
+#define INST_HK_PROGRESS        7
+#define INST_HK_STEPS           8
+#define INST_HK_FINISH          9
+#define INST_HK_CLASS           10  /* the class drivers' page (task 11.1) */
+#define INST_HK_BOOT            11
+#define INST_HK_COUNT           12
 
 /* The Finish page's two buttons: the restart words, or none shown (the
  * run changed nothing, whatever the reason). 1 was the shut-down words,
@@ -2771,29 +2777,26 @@ INST_U32 inst_prog_pos(const INST_PROG *p, INST_U32 now);
 #define INST_HELP_UWELCOME      1
 #define INST_HELP_COMP          2
 #define INST_HELP_TBT           3
-#define INST_HELP_FREE          4
-#define INST_HELP_NONFREE       5
-#define INST_HELP_SET_USB       6
-#define INST_HELP_SET_TB        7
-#define INST_HELP_ADV           8
-#define INST_HELP_SUMMARY       9
-#define INST_HELP_USUMMARY      10
-#define INST_HELP_PROGRESS      11
-#define INST_HELP_STEPS         12
-#define INST_HELP_FINISH        13
-#define INST_HELP_FINISH_NONE   14
-#define INST_HELP_UFINISH       15
-#define INST_HELP_PROGRESS_9X   16
-#define INST_HELP_CLASS         17
-#define INST_HELP_EXT           18
-#define INST_HELP_BOOT          19
-#define INST_HELP_COUNT         20
+#define INST_HELP_SET_USB       4
+#define INST_HELP_SET_TB        5
+#define INST_HELP_ADV           6
+#define INST_HELP_SUMMARY       7
+#define INST_HELP_USUMMARY      8
+#define INST_HELP_PROGRESS      9
+#define INST_HELP_STEPS         10
+#define INST_HELP_FINISH        11
+#define INST_HELP_FINISH_NONE   12
+#define INST_HELP_UFINISH       13
+#define INST_HELP_PROGRESS_9X   14
+#define INST_HELP_CLASS         15
+#define INST_HELP_BOOT          16
+#define INST_HELP_COUNT         17
 
 /* The help window's text control, in dialog units (xhciwiz.rc IDD_HELP):
  * every text is inst_page_cols wide; one longer than inst_page_rows
  * scrolls there (owner: a blank line between paragraphs). */
-#define INST_HELP_W             284
-#define INST_HELP_H             166
+#define INST_HELP_W             281
+#define INST_HELP_H             163
 
 /* The topic for a kind of page, the run's mode (1: the uninstall) and the
  * page's variant: the Finish page's INST_FV_*, the Progress page's
@@ -3228,180 +3231,29 @@ int inst_qc_build(const unsigned char *b, size_t n, INST_U32 member,
 /* ---- the other USB drivers: usb-wdm-free and usb-wdm-nonfree (record 26
  * section 6.7; roadmap-usb4 task 43.48) --------------------------------- */
 
-/* The SHA-256 of each set's SHA256.TXT in this release's downloads, as
- * make-release.ps1 writes it for package-common.ps1's pins (the cut and
- * test-package.ps1 hold the two equal): the installer's record of what the
- * folder must hold. "" for a release with no such set. */
-#define INST_WDMFREE_SUMS       "CAFBF4FCAAFB8983A35D2A08D4008C60A6646E9B1877AA218523CA647253471A"
-#define INST_NONFREE_SUMS     "674BAFDE7BA8F7FE6855E19E3C8E2BB26D33BA4F0B9E10E1D9CFF6ABFBDDE062"
-/* The owner: NUSB 3.3's files and both sets under one folder,
- * in the download and in the install directory, every level 8.3. */
-#define INST_USBDRV_DIR         "USBDRV"
+/* Legacy uninstall journal identifiers. */
 #define INST_WDMFREE_DIR        "USBDRV\\FREE"
 #define INST_NONFREE_DIR        "USBDRV\\NONFREE"
-#define INST_SET_FREE           0   /* usb-wdm-free, USBDRV\FREE\          */
-#define INST_SET_NONFREE        1   /* usb-wdm-nonfree's non-free/, USBDRV\NONFREE\ */
-#define INST_SET_EXT            2   /* optional EXTDRV at the package root */
+#define INST_SET_FREE           0
+#define INST_SET_NONFREE        1
+#define INST_SET_EXT            2
 #define INST_SET_COUNT          3
-/* CONTROL.TXT, generated and checked by scripts/check-external-stage.py
- * against the pinned maker inventory and this release's STAGE table. */
-#define INST_EXT_SUMS           "b33e9a1853d2af368c156c483c16809f5cd0324b11f3231094bfac7a0b102761"
-/* The free set's certificate's public half (record 26 section 6.7.11). */
-#define INST_WDMFREE_CER        "usb-wdm-free-test.cer"
-/* The owner's sentence for the free set, verbatim, its last
- * sentence (the address) dropped by the owner (task 47.2):
- * the line under it gives the address. */
-#define INST_FREE_NOTICE "These drivers are experimental. They may not work " \
-    "with every device and can make Windows unstable."
-/* A set's state in the download (section 6.7.3). */
-#define INST_OTHER_ABSENT       0   /* no folder                             */
-#define INST_OTHER_CARRIED      1   /* the folder holds what the record names */
-#define INST_OTHER_NOTOURS      2   /* a folder, not this release's          */
-/* The longest path under a set's folder (section 6.7.2), and a nul. */
-#define INST_OTHER_REL_CHARS    141
 #define INST_OTHER_KEY          "Software\\RdcUsb\\Other"
 
-/* The folder, the compiled hash, the prefix STAGE.TXT's INF paths carry,
- * the up-to-date address and the registry subkey of a set. */
 const char *inst_other_folder(int set);
-const char *inst_other_sums(int set);
-const char *inst_other_prefix(int set);
-const char *inst_other_address(int set);
 const char *inst_other_subkey(int set);
-/* 1 when rel is a path under a set's folder the installer accepts:
- * '/'-separated, relative, printable ASCII without \ : * ? " < > | ;, no
- * empty, "." or ".." part, no part starting with a space or ending with a
- * space or a dot, at most 140 characters (package-common.ps1's
- * Test-OtherSetRelPath). */
+const char *inst_other_label(int set);
+int inst_other_pnf(const char *path, char *out, size_t cap);
+
+/* Relative paths and hashes in release file inventories. */
+#define INST_OTHER_REL_CHARS    141
 int inst_other_rel_ok(const char *rel);
-
-/* The systems of STAGE.TXT and READ.TXT, by token (W98SE ... W10X64). */
-#define INST_SYS_COUNT          13
-/* The running system's token: nt 0 for 98 SE (4.10.2222) and ME (4.90);
- * -1 for a system with none (98 FE, Server 2003 x86, 11). */
-int inst_sys_token(int nt, unsigned long major, unsigned long minor,
-                   unsigned long build, int is64);
-const char *inst_sys_name(int tok);
-/* The tokens of list, separated by spaces, as bits (1 << token): 1, or 0
- * for an unknown token or none. */
-int inst_sys_mask(const char *list, INST_U32 *mask);
-
-/* One line of STAGE.TXT: 1 a data line read into out (the INF's path with
- * prefix and its '/' stripped, checked by inst_other_rel_ok), 0 a comment
- * or a blank line, -1 a line it cannot read. */
-typedef struct _INST_STAGE_LINE {
-    int Stage;              /* STAGE 1, COPY 0                            */
-    INST_U32 Systems;       /* inst_sys_mask                              */
-    char Inf[INST_OTHER_REL_CHARS];
-    char Reason[INST_LINE_CHARS]; /* field 3, without truncation */
-    int Models;             /* its INF is a device driver's: it names a
-                               [Manufacturer] (inst_inf_has_models); 1 as
-                               parsed, the reader clears it (record 26
-                               section 6.7.15)                           */
-} INST_STAGE_LINE;
-int inst_stage_parse(const char *line, const char *prefix,
-                     INST_STAGE_LINE *out);
-/* One line of a SHA256.TXT, "<64 hex>  <path>": 1 read (hex upper case),
- * 0 blank, -1 not so or a path inst_other_rel_ok refuses. */
 int inst_sums_parse(const char *line, char hex65[65], char *rel, size_t cap);
-/* One line of READ.TXT, "<class>/<package> | <systems>": as above. */
-int inst_read_parse(const char *line, char *pkg, size_t cap, INST_U32 *mask);
 
-/* ---- Driver packages of the other sets (record 26 section 6.7.11, draft
- * 37): staging one box per package ------------------------------------ */
+typedef struct _INST_STAGE_LINE {
+    char Inf[INST_OTHER_REL_CHARS];
+} INST_STAGE_LINE;
 
-#define INST_PKG_CLASS          0   /* a USB class driver: no brand words   */
-#define INST_PKG_DEVICE         1   /* a device driver: its chip family     */
-#define INST_PKG_DESC_MAX       80
-#define INST_SYS_ALL            0x1FFFUL    /* every STAGE.TXT token        */
-
-typedef struct _INST_OTHER_PKG {
-    int Set;                /* INST_SET_*                                 */
-    const char *Id;         /* "<class>/<package>", as STAGE.TXT's paths  */
-    int Kind;               /* INST_PKG_*                                 */
-    const char *Heading;    /* Audio, Video, HID, Network, Storage, ...   */
-    const char *Desc;
-    int Withdrawn;          /* a package no release carries any more      */
-} INST_OTHER_PKG;
-extern const INST_OTHER_PKG instOtherPkgs[];
-extern const int instOtherPkgCount;
-
-/* EXCLUDES (1) or COEXISTS (0) of two set-qualified packages on Systems;
- * 2 a COEXISTS lifted from an EXCLUDES where the cut read the two apart
- * (record 26 section 6.7.14): COEXISTS between the packages of the
- * releases a download carries, EXCLUDES against an earlier staging of
- * another release (inst_other_rel_bars). */
-#define INST_REL_COEXISTS   0
-#define INST_REL_EXCLUDES   1
-#define INST_REL_LIFTED     2
-typedef struct _INST_OTHER_REL {
-    int SetA;
-    const char *A;
-    int SetB;
-    const char *B;
-    INST_U32 Systems;
-    int Excludes;
-} INST_OTHER_REL;
-extern const INST_OTHER_REL instOtherRels[];
-extern const int instOtherRelCount;
-
-/* The headings, in the page's order; and the index of a heading (the last,
- * "Other", for one the list does not hold). */
-extern const char *const instOtherHeadings[];
-extern const int instOtherHeadingCount;
-int inst_other_heading_index(const char *heading);
-
-/* The package of a path under a set's folder: its first two parts. */
-void inst_other_pkg_of(const char *rel, char *pkg, size_t cap);
-/* Record 26 section 6.7.13 (task 45.7): on 98 SE and ME every package of
- * either set may be staged (on DevicePath) where its set has a STAGE line
- * for the system, within the system's limit; section 6.7.12's list of
- * two free packages is gone. 1 for any package id of a known set. */
-int inst_other_9x_stageable(int set, const char *id);
-/* Section 6.7.13's rule for an earlier run's DevicePath entry of a
- * package: kept (1) when its set is not carried in this download (its
- * lines are not known), or when it is and the package has a STAGE line
- * for this system; 0 (taken out) when the set is carried and the package
- * has none. */
-int inst_other_9x_keeps(int carried, int stageHere);
-/* Section 6.7.13's page and console on 98 SE and ME: a package with only
- * COPY lines for the system, as "<desc>: <folder>[; <folder>...]" (the
- * folders given, each "USBDRV\FREE\<class>\<package>\<folder>"). */
-void inst_other_copy_only_line(char *out, size_t cap, const char *desc,
-                               const char *const *folders, int n);
-/* Record 26 section 6.7.15 (task 46.22): 1 when an INF's bytes - ASCII,
- * UTF-8 or UTF-16 (little- or big-endian, with its byte-order mark) - hold
- * a [Manufacturer] section header, the mark of a device driver's INF; 0
- * for one with none (a co-installer or helper set up by hand,
- * DefaultInstall alone). */
-int inst_inf_has_models(const unsigned char *buf, unsigned long len);
-/* Section 6.7.15: the folders (each a '/'-separated path under the set's
- * folder, the INF's file name dropped) where package id is copied only on
- * the system bit: 0 when the package has a STAGE line for it, else every
- * distinct folder of its COPY lines for it whose INF names models, the
- * first cap copied into folders, *more 1 when there were more. */
-int inst_other_copy_folders(const INST_STAGE_LINE *lines, int n,
-                            const char *id, INST_U32 bit,
-                            char (*folders)[INST_OTHER_REL_CHARS], int cap,
-                            int *more);
-/* Section 6.7.15's row (a draft for the owner): "<desc>: copied only on
- * this Windows. Install it by hand from <A>[, <B>] [or <C>]." each folder
- * under setDir (the install folder's copy of the set, "\" joined), and
- * with more "..., <C> or another folder listed in <setDir>\STAGE.TXT.". */
-void inst_other_copy_row(char *out, size_t cap, const char *desc,
-                         const char *setDir,
-                         const char (*folders)[INST_OTHER_REL_CHARS], int n,
-                         int more);
-#define INST_OTHER_ROW_FOLDERS 3
-/* Section 6.7.13's words for the rest of a set's packages, in two parts
- * (part 0: what a tick does, or that nothing is copied; part 1: what an
- * unticked package is and where its folder is, "" when nothing is
- * copied): copy ticked or not; replaced, this run's copy taking out what
- * an earlier run staged of the set; earlier, an earlier run's staging of
- * it shown on the page; dir the install directory. */
-void inst_other_rest_text(char *out, size_t cap, int part, int set,
-                          const char *dir, int copy, int replaced,
-                          int earlier);
 /* The longest DevicePath with which 98 SE's hardware wizard was read to
  * find a driver (280 characters; none with 285 or more, section 6.7.6). */
 #define INST_9X_DEVICEPATH_MAX  280
@@ -3414,66 +3266,11 @@ int inst_9x_devicepath_max(int me);
 /* What a longer DevicePath does there, after "past which ": "Windows 98
  * SE's hardware wizard finds no driver" or ME's words. */
 const char *inst_9x_devicepath_harm(int me);
-/* Section 6.7.12's projection: base (DevicePath as this run will leave it
- * before any staging: its own changes and withdrawals made) with each of
- * the n folders appended in order where the value stays within max (the
- * system's limit, at most INST_9X_DEVICEPATH_MAX); fits[i] 1 for a folder
- * appended or already an entry, 0 for one left out (then counted no
- * further). Returns the projected length, or -1 when base alone passes
- * the limit (every fits[i] then 0) or a folder is not a valid entry
- * (empty, or holding ';'). */
-int inst_9x_devicepath_project(const char *base, const char *const *folders,
-                               int n, int *fits, int max);
 /* The same limit for the install directory's own entry: 1 when withDir,
  * DevicePath as the run would write it with that entry, stays within max;
  * 0 when it passes it, and the entry is left off (a longer value takes
  * every driver from the wizard, not only this package's). */
 int inst_9x_devicepath_room(const char *withDir, int max);
-/* The table's row of a package, or NULL. */
-const INST_OTHER_PKG *inst_other_pkg(int set, const char *id);
-/* 1 when the table's relations exclude the pair on system token tok
- * (an EXCLUDES row; a lifted row does not, between this download's
- * releases). */
-int inst_other_excludes(int setA, const char *a, int setB, const char *b,
-                        int tok);
-/* 1 when a lifted row of the table (INST_REL_LIFTED) names the pair on
- * system token tok. */
-int inst_other_lifted(int setA, const char *a, int setB, const char *b,
-                      int tok);
-/* Record 26 section 6.7.14: 1 when a relation of kind (INST_REL_*) bars a
- * package against its partner - ticked now (earlier 0), or staged by an
- * earlier run (earlier 1) from the release of its set this download
- * carries (sameRelease 1) or from another or an unknown one (0). */
-int inst_other_rel_bars(int kind, int earlier, int sameRelease);
-/* 1 when a description keeps the rules: printable ASCII, no '|', at most
- * INST_PKG_DESC_MAX characters, and for a CLASS row no brand word. */
-int inst_other_desc_ok(int kind, const char *desc);
-/* The brand word a description holds (whole word, any case), or NULL. */
-const char *inst_other_brand_word(const char *desc);
-/* A /wdmfree:stage= list, "<class>/<package>[,...]": the count of ids put
- * into ids (each INST_PKG_ID_CHARS), -1 when an id is not of that form or
- * there are more than cap. */
-int inst_other_id_list(const char *list, char *ids, int cap);
-/* The device installer's precompiled copy beside an INF a set's uninstall
- * deletes: 1 with path's <name>.PNF in out when path ends in .inf (any
- * case), 0 for any other file or when it does not fit. */
-int inst_other_pnf(const char *path, char *out, size_t cap);
-/* The plan's line for usb-wdm-free's test certificate: NULL when the offer
- * is not made, else whether the run adds it to the Root and
- * TrustedPublisher stores. */
-const char *inst_other_trust_plan(int offered, int chosen);
-/* A metadata line of STAGE.TXT (PACKAGE, EXCLUDES, COEXISTS): 1 the
- * line is one (kind 'P', 'E' or 'C', the fields copied), 0 not a metadata
- * line, -1 a metadata line it cannot read, or a NEEDS line (unsupported). */
-typedef struct _INST_STAGE_META {
-    char Kind;
-    char A[INST_PKG_ID_CHARS + 16];   /* PACKAGE: the id; else "set:id"  */
-    char B[INST_PKG_ID_CHARS + 16];   /* PACKAGE: CLASS or DEVICE        */
-    char Desc[INST_PKG_DESC_MAX + 1];  /* PACKAGE's words; else the why */
-    INST_U32 Systems;
-} INST_STAGE_META;
-int inst_stage_meta(const char *line, INST_STAGE_META *out);
-
 /* The record file (section 6.7.5): its header line, and one later line
  * read: 1 (Kind 'F' with Token, Hash and Path; 'T', 'D' or 'A' with Token
  * and Path), -1 a line it cannot read. */
@@ -3485,31 +3282,6 @@ typedef struct _INST_REC_LINE {
 } INST_REC_LINE;
 void inst_rec_header(char *out, size_t cap, int set, const char *dir);
 int inst_rec_parse(const char *line, INST_REC_LINE *out);
-
-/* The page's texts (section 6.7.4; proposals for the owner): the box, its
- * sentence (dir the install folder), the stage box and its line for n INFs,
- * and the line under the row or in its place for the set's state; version
- * the release's, releaseHas 0 when the release has no such set. */
-const char *inst_other_label(int set);
-void inst_other_sentence(char *out, size_t cap, int set, const char *dir,
-                         int nt);
-/* A set's page's line when it offers no package (record 26 section
- * 6.7.12: one page per set): on 98 SE and ME (nt 0) that the set's
- * drivers are copied, not staged, and where in the set's folder to point
- * the hardware wizard; elsewhere that none is for this Windows. */
-const char *inst_other_none_text(int nt, int set);
-const char *inst_other_stage_label(void);
-void inst_other_stage_text(char *out, size_t cap, int n);
-void inst_other_line(char *out, size_t cap, int set, int state,
-                     int releaseHas, const char *version);
-/* The page's warnings on Next (section 6.7.4): the 64-bit signature notes
- * alone, no testing warning (the owner's decision); the boxes
- * as ticked, x64nt6 1 for 64-bit Vista or 7, 2 for 64-bit 8 to 10. */
-#define INST_OW_X64SIG          0x04UL
-#define INST_OW_X64STORE        0x08UL  /* 64-bit 8 to 10 (section 6.7.11) */
-INST_U32 inst_other_warnings(int freeTicked, int freeStage,
-                             int nonfreeTicked, int nonfreeStage, int x64nt6);
-void inst_other_warn_text(INST_U32 set, char *out, size_t cap);
 
 /* ---- the USB storage drivers on Windows 98 SE (record 26 section 6.5;
  * roadmap-usb4 task 43.4) ----------------------------------------------- */
@@ -3645,6 +3417,8 @@ void inst_stor_short_text(char *out, size_t cap,
 /* A device's storage kind by its ids (record 26 section 6.5.5). */
 #define INST_STOR_KIND_NONE     0
 #define INST_STOR_KIND_BULK     1   /* USB\Class_08&SubClass_0{2,5,6}&Prot_50 */
+#define INST_STOR_KIND_UAS      3
+#define INST_STOR_KIND_UAS_UNIT 4
 #define INST_STOR_KIND_UNIT     2   /* USBSTOR\GenDisk, GenCdRom, GenSfloppy */
 #define INST_STOR_BULK_IDS 3
 extern const char *const instStorBulkIds[INST_STOR_BULK_IDS];
@@ -3704,6 +3478,8 @@ int inst_dev_canon(const char *hw, size_t hwBytes, const char *compat,
 #define INST_NAME_NONE      0   /* nothing written                          */
 #define INST_NAME_SET       1   /* FriendlyName := canon                    */
 #define INST_NAME_CLEAR     2   /* FriendlyName removed                     */
+/* A disconnected node's recorded name is retained during an install. */
+int inst_name_visit(int uninstall, int present);
 int inst_name_action(int ours, const char *canon, const char *current,
                      const char *recorded, int *record);
 

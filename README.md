@@ -62,7 +62,8 @@ By default, the connection manager approves every device (`RdcUsbCmApprove` `1`)
 
 ### Downloads
 
-See the [release notes](docs/using/release-notes.md) for the release downloads. Use the folder for your version of Windows from [The package](#the-package).
+See the [release notes](docs/using/release-notes.md) for the release downloads.
+The [0.1.2.0 release notes](docs/using/release-notes-0.1.2.0.md) are draft wording. Use the folder for your version of Windows from [The package](#the-package).
 
 ### Requirements
 
@@ -111,7 +112,6 @@ Choose the family for the Windows version you are installing. `scripts/make-pack
 | `USBDRV\test\uac1\98-me\` | USB audio driver for manual testing |
 | `SETUP.EXE`, `INSTALL.BAT` | Installer entry points |
 | `tools\` | Installer programs, RDC USB Tree (32-bit and 64-bit), the safe-removal mark service and RDCUQUAL, with their documentation |
-| `EXTDRV\` | Optional drivers from other makers, included in the cumulative external download |
 
 The basic drivers sit beside `rdcuxhci.inf`. Connection manager and Thunderbolt networking files are under the family folder's `cm\` and `cm\tbnet\`. For manual installation of an offered driver, use the folder for that kind and Windows family under `USBDRV\`. The [integration guide](docs/using/integration.md) lists the driver paths, and [Media and kits](docs/media-and-kits.md) describes what development needs.
 

@@ -1,282 +1,372 @@
-# From xHCI98 3.6.0.0, src/vsd/callcheck.py;
-# "record 30" is that project's design record.
-# callcheck.py <vxd> <map> <obj>... | --self-test: every call the linker resolved must reach the function the
-# compiler named. For each object, reads its code segment's self-relative fixups to external
-# symbols and its public definitions there (Open Watcom's dmpobj), places the object's code in the
-# image by its publics' map addresses, then checks that each such call's target in the linked
-# image is the map address of the symbol the fixup names. Catches the 98 DDK's LINK 5.12
-# resolving a reference to a different symbol (record 30
-# section 6.1). Open Watcom writes _TEXT as an object's first segment (index 1).
-# It also holds every segment-relative (M=1) fixup of every object to the image:
-# LINK 5.12 resolved each fixup to an object's own segment wrongly when the object's THEADR name
-# was a multiple of 18 characters long (record 30 section 6.1). For each such fixup the image's LE
-# fixup table must hold, at the place the map puts it, exactly one internal 32-bit offset to the
-# code object at the address the object names (the map address of the external symbol, or the
-# object's own segment placed by that segment's publics, plus the addend in the object's data and
-# the fixup's displacement), and every LE fixup must be one of these. Any other fixup shape, or an
-# image of more than one object, fails. --self-test runs both halves on synthetic input.
-import re, subprocess, struct, sys
-CODE = 1
+# Adapted from xHCI98 3.6.0.0, src/vsd/callcheck.py (see its record 30,
+# section 6.1). Check each linker-resolved reference against the COFF symbol
+# and addend. Public symbols in the map locate each input's contribution.
+# COFF layouts and i386 relocation types: Microsoft PE Format, "Section
+# Table (Section Headers)", "COFF Relocations (Object Only)" and "COFF
+# Symbol Table" (https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
+import re
+import struct
+import sys
+from pathlib import Path
+
+DIR32 = 0x0006
+REL32 = 0x0014
+EXTERNAL = 2
+STATIC = 3
+FUNCTION = 0x20
+SECTIONS = {'_TEXT': (1, 'CODE', 0x2045), '_DATA': (2, 'DATA', 0x2047)}
 
 
 class Refuse(Exception):
     pass
 
 
-def le_fixups(d):
-    # The LE fixup table as {offset in object 1: set of (source type, target object, target offset)}.
-    le = struct.unpack_from('<I', d, 0x3c)[0]
-    U = lambda o: struct.unpack_from('<I', d, le + o)[0]
-    ps, npages, nobj, ot = U(0x28), U(0x14), U(0x44), le + U(0x40)
-    fp, fr = le + U(0x68), le + U(0x6c)
-    if nobj != 1:
-        raise Refuse('the image has %d objects, not one' % nobj)
-    vs, _, _, pti, npe, _ = struct.unpack_from('<6I', d, ot)
-    if pti < 1 or pti - 1 + npe > npages:
-        raise Refuse("the object's pages %d..%d lie outside the %d pages" % (pti, pti + npe - 1, npages))
-    pt = [struct.unpack_from('<I', d, fp + 4 * i)[0] for i in range(npages + 1)]
-    fix = {}; tails = []
-    for pg in range(npages):
-        o, e = fr + pt[pg], fr + pt[pg + 1]
-        if o < e and not pti - 1 <= pg < pti - 1 + npe:
-            raise Refuse('LE fixups on page %d, outside the object' % (pg + 1))
-        while o < e:
-            src, flg = d[o], d[o + 1]; o += 2
-            if src & ~0x20 != 7 or flg & ~0x50:
-                raise Refuse('an LE fixup of source %#x flags %#x on page %d, not an internal 32-bit offset' % (src, flg, pg + 1))
-            srcs = []
-            if src & 0x20:
-                cnt = d[o]; o += 1
-            else:
-                srcs.append(struct.unpack_from('<h', d, o)[0]); o += 2
-            tobj = d[o]; o += 1
-            if flg & 0x40:
-                tobj |= d[o] << 8; o += 1
-            if flg & 0x10:
-                tgt = struct.unpack_from('<I', d, o)[0]; o += 4
-            else:
-                tgt = struct.unpack_from('<H', d, o)[0]; o += 2
-            if src & 0x20:
-                srcs += [struct.unpack_from('<h', d, o + 2 * i)[0] for i in range(cnt)]; o += 2 * cnt
-            for s in srcs:
-                at = (pg - (pti - 1)) * ps + s
-                if s < 0:
-                    # the tail of a fixup across a page boundary, listed again on its second page
-                    tails.append((at, (src & 0x0F, tobj, tgt), pg))
-                    continue
-                fix.setdefault(at, set()).add((src & 0x0F, tobj, tgt))
-        if o != e:
-            raise Refuse("page %d's LE fixups run past their end" % (pg + 1))
-    for at, f, pg in tails:
-        if at < -3 + (pg - (pti - 1)) * ps or f not in fix.get(at, set()):
-            raise Refuse("a fixup across page %d's start at %#x that its first page lacks" % (pg + 1, at))
-    return fix
+def read_le(d):
+    le, = struct.unpack_from('<I', d, 0x3c)
+    if d[:2] != b'MZ' or d[le:le + 2] != b'LE':
+        raise Refuse('not an MZ/LE image')
+
+    def u32(o):
+        return struct.unpack_from('<I', d, le + o)[0]
+
+    page_size, page_count = u32(0x28), u32(0x14)
+    table, page_map, data_pages = le + u32(0x40), le + u32(0x48), u32(0x80)
+    if page_size < 4 or u32(0x2c) > page_size:
+        raise Refuse('invalid LE page size')
+    objects, pages = {}, {}
+    for index in range(1, u32(0x44) + 1):
+        size, _, flags, first, count, _ = struct.unpack_from('<6I', d, table + 24 * (index - 1))
+        if not size or count != (size + page_size - 1) // page_size or first < 1 or first + count - 1 > page_count:
+            raise Refuse('invalid page range for LE object %d' % index)
+        data = bytearray()
+        for page in range(first, first + count):
+            if page in pages:
+                raise Refuse('overlapping LE object page ranges')
+            pages[page] = (index, len(data))
+            entry = page_map + 4 * (page - 1)
+            number = int.from_bytes(d[entry:entry + 3], 'big')
+            if d[entry + 3] != 0 or not 1 <= number <= page_count:
+                raise Refuse('LE page %d is not an ordinary file page' % page)
+            start = data_pages + (number - 1) * page_size
+            length = (u32(0x2c) or page_size) if number == page_count else page_size
+            if start + length > len(d):
+                raise Refuse('LE page %d runs past the file end' % page)
+            data.extend(d[start:start + length])
+        if len(data) < size:
+            raise Refuse('LE object %d lacks mapped bytes' % index)
+        objects[index] = flags, bytes(data[:size])
+    if len(pages) != page_count:
+        raise Refuse('some LE pages do not belong to an object')
+    return objects, pages, page_size, le + u32(0x68), le + u32(0x6c)
 
 
-def omf_fixups(path, b, pub):
-    # Every M=1 fixup of an OMF object as (object, place in object 1, the LE fixup it needs, its
-    # target's name), its segments placed by their publics' map addresses (pub: name -> offset in
-    # object 1). Self-relative fixups to externals (calls) are the check above's.
-    def idx(x, j):
-        v = x[j]; j += 1
-        if v & 0x80:
-            v = ((v & 0x7F) << 8) | x[j]; j += 1
-        return v, j
-    i = 0; ext = [None]; base = {}; last = None; raw = []; pend = []
-    while i + 3 <= len(b):
-        t = b[i]; n = struct.unpack_from('<H', b, i + 1)[0]; x = b[i + 3:i + 2 + n]; i += 3 + n
-        if t in (0x90, 0x91):
-            j = 0; _, j = idx(x, j); sg, j = idx(x, j)
-            if sg == 0:
-                j += 2
-            while j < len(x):
-                l = x[j]; nm = x[j + 1:j + 1 + l].decode('latin-1'); j += 1 + l
-                off = struct.unpack_from('<I' if t == 0x91 else '<H', x, j)[0]; j += 4 if t == 0x91 else 2
-                _, j = idx(x, j)
-                if nm in pub and sg:
-                    if base.setdefault(sg, pub[nm] - off) != pub[nm] - off:
-                        raise Refuse('%s: the publics of segment %d place it at %#x and %#x' % (path, sg, base[sg], pub[nm] - off))
-        elif t == 0x8C:
-            j = 0
-            while j < len(x):
-                l = x[j]; ext.append(x[j + 1:j + 1 + l].decode('latin-1')); j += 1 + l; _, j = idx(x, j)
-        elif t in (0xB0, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xBC, 0xC2, 0xC3, 0xC4, 0xC5):
-            raise Refuse('%s: a record %#x this check does not read' % (path, t))
-        elif t in (0xA0, 0xA1):
-            sg, j = idx(x, 0)
-            off = struct.unpack_from('<I' if t == 0xA1 else '<H', x, j)[0]; j += 4 if t == 0xA1 else 2
-            last = (sg, off, x[j:])
-        elif t in (0xA2, 0xA3):
-            last = None
-        elif t in (0x9C, 0x9D):
-            j = 0
-            while j < len(x):
-                c = x[j]
-                if not c & 0x80:
-                    raise Refuse('%s: a fixup thread' % path)
-                loc = ((c << 8) | x[j + 1]) & 0x3FF; M = (c >> 6) & 1; lt = (c >> 2) & 15; j += 2
-                fd = x[j]; j += 1
-                if fd & 0x88:
-                    raise Refuse('%s: a fixup through a thread' % path)
-                fm, tm, P = (fd >> 4) & 7, fd & 3, (fd >> 2) & 1
-                if fm < 3:
-                    _, j = idx(x, j)
-                tdat, j = idx(x, j)
-                disp = 0
-                if not P:
-                    disp = struct.unpack_from('<i' if t == 0x9D else '<h', x, j)[0]; j += 4 if t == 0x9D else 2
-                if last is None:
-                    raise Refuse('%s: a fixup to iterated data or to no data' % path)
-                if lt != 9 or fm != 1 or tm not in (0, 2):
-                    raise Refuse('%s: a fixup of location %d, frame method %d, target method %d' % (path, lt, fm, tm))
-                if not M:
-                    if tm != 2:
-                        raise Refuse('%s: a self-relative fixup to a segment' % path)
+def le_fixups(d, image):
+    # The page's object and offset identify the source independently of
+    # the target object encoded by the record. Count a cross-page site once.
+    objects, pages, page_size, page_table, records = image
+    fixups = {}
+    tails, expected_tails = set(), set()
+    for page, (obj, base) in sorted(pages.items()):
+        start, end = struct.unpack_from('<II', d, page_table + 4 * (page - 1))
+        if not start <= end <= len(d) - records:
+            raise Refuse('invalid fixup table range for page %d' % page)
+        data = d[records + start:records + end]
+        at = 0
+        while at < len(data):
+            source, flags = struct.unpack_from('<BB', data, at)
+            at += 2
+            if source not in (7, 0x27) or flags & ~0x50:
+                raise Refuse('page %d: fixup is not an internal 32-bit offset' % page)
+            if source == 0x27:
+                count = data[at]
+                at += 1
+                if not count:
+                    raise Refuse('page %d: empty fixup source list' % page)
+            else:
+                offsets = (struct.unpack_from('<h', data, at)[0],)
+                at += 2
+            target_format = ('H' if flags & 0x40 else 'B') + ('I' if flags & 0x10 else 'H')
+            target = struct.unpack_from('<' + target_format, data, at)
+            at += struct.calcsize('<' + target_format)
+            if target[0] not in objects or target[1] >= len(objects[target[0]][1]):
+                raise Refuse('page %d: fixup target %d:%#x outside its object' % (page, *target))
+            if source == 0x27:
+                offsets = struct.unpack_from('<%dh' % count, data, at)
+                at += 2 * count
+            for offset in offsets:
+                site = obj, base + offset
+                if not -3 <= offset < page_size or not 0 <= site[1] <= len(objects[obj][1]) - 4:
+                    raise Refuse('page %d: fixup source %#x outside its object' % (page, offset))
+                if offset < 0:
+                    tail = page, site, target
+                    if tail in tails:
+                        raise Refuse('page %d: duplicate fixup tail' % page)
+                    tails.add(tail)
                     continue
-                sg, off, data = last
-                if loc + 4 > len(data):
-                    raise Refuse('%s: a fixup past its data record' % path)
-                pend.append((sg, off + loc, tm, tdat, struct.unpack_from('<I', data, loc)[0] + disp))
-    # Placed once every PUBDEF is read (omfpub.py moves them all to the end).
-    for sg, at, tm, tdat, add in pend:
-        if sg not in base:
-            raise Refuse('%s: a fixup in segment %d, which no public places' % (path, sg))
-        if tm == 0:
-            if tdat not in base:
-                raise Refuse('%s: a fixup to segment %d, which no public places' % (path, tdat))
-            tb, what = base[tdat], 'segment %d' % tdat
+                if site in fixups:
+                    raise Refuse('duplicate LE fixup at %d:%#x' % site)
+                fixups[site] = target
+                if offset + 4 > page_size:
+                    expected_tails.add((page + 1, site, target))
+    if tails != expected_tails:
+        raise Refuse('cross-page fixup heads and tails disagree')
+    return fixups
+
+
+def read_map(text):
+    # The "Start Length Name Class" table lists the segments in the VxD.
+    header = re.search(r'(?m)^ +Start +Length +Name +Class[ \t\r]*\n', text)
+    if header is None:
+        raise Refuse('the LINK map has no segment table')
+    segments = []
+    for line in text[header.end():].splitlines():
+        if not line.strip():
+            break
+        row = re.fullmatch(r'\s*([0-9a-f]{4}):([0-9a-f]{8})\s+([0-9a-f]{8})H\s+(\S+)\s+(\S+)\s*', line, re.I)
+        if row is None:
+            raise Refuse('unreadable map segment: ' + line)
+        obj, start, size = (int(field, 16) for field in row.groups()[:3])
+        segments.append((obj, start, size, row[4], row[5]))
+    if [(obj, start, name, kind) for obj, start, _, name, kind in segments] != [
+            (obj, 0, name, kind) for name, (obj, kind, _) in SECTIONS.items()]:
+        raise Refuse('expected only _TEXT in object 1 and _DATA in object 2, got %r' % (segments,))
+
+    publics = {}
+    pattern = r'(?m)^[ \t]+([0-9a-f]{4}):([0-9a-f]{8})[ \t]+(\S+)[ \t]+[0-9a-f]{8}(?:[ \t]+[fi]+)?[ \t]+(\S+\.obj)[ \t\r]*$'
+    for row in re.finditer(pattern, text, re.I):
+        address = int(row[1], 16), int(row[2], 16), row[4].lower()
+        if publics.setdefault(row[3], address) != address:
+            raise Refuse('conflicting map addresses for %s' % row[3])
+    return segments, publics
+
+
+def check_layout(segments, objects):
+    expected = {obj: (SECTIONS[name][2], size) for obj, _, size, name, _ in segments}
+    got = {obj: (flags, len(data)) for obj, (flags, data) in objects.items()}
+    if got != expected:
+        raise Refuse('LE objects (flags, size) %r, expected %r' % (got, expected))
+
+
+def read_coff(data):
+    machine, count, _, table, num_symbols, optional, _ = struct.unpack_from('<HHIIIHH', data)
+    if machine != 0x14c or optional or not table or not num_symbols:
+        raise Refuse('expected an i386 COFF object with a symbol table')
+    strings = table + 18 * num_symbols
+    string_size, = struct.unpack_from('<I', data, strings)
+    if string_size < 4 or strings + string_size > len(data):
+        raise Refuse('invalid COFF string table')
+
+    def long_name(offset):
+        if not 4 <= offset < string_size:
+            raise Refuse('invalid COFF string offset')
+        end = data.find(b'\0', strings + offset, strings + string_size)
+        if end < 0:
+            raise Refuse('unterminated COFF name')
+        return data[strings + offset:end].decode('ascii')
+
+    sections = {}
+    for number in range(1, count + 1):
+        at = 20 + 40 * (number - 1)
+        name, _, _, size, raw, reloc, _, num_reloc, _, flags = struct.unpack_from('<8sIIIIIIHHI', data, at)
+        name = name.rstrip(b'\0')
+        name = long_name(int(name[1:])) if name.startswith(b'/') else name.decode('ascii')
+        if not size and not num_reloc:
+            continue
+        if name not in SECTIONS:
+            raise Refuse('unexpected nonempty COFF section ' + name)
+        if not raw or raw + size > table or (num_reloc and not reloc) or reloc + 10 * num_reloc > table:
+            raise Refuse('invalid COFF data or relocation range for ' + name)
+        # COMDAT and relocation-overflow records require separate handling.
+        if flags & (0x1000 | 0x01000000):
+            raise Refuse('unsupported COFF section flags for ' + name)
+        entries = [struct.unpack_from('<IIH', data, reloc + 10 * i) for i in range(num_reloc)]
+        sections[number] = name, data[raw:raw + size], entries
+
+    symbols = {}
+    index = 0
+    while index < num_symbols:
+        at = table + 18 * index
+        name, value, section, symbol_type, kind, aux = struct.unpack_from('<8sIhHBB', data, at)
+        if kind in (EXTERNAL, STATIC):
+            name = long_name(struct.unpack_from('<I', name, 4)[0]) if name[:4] == b'\0' * 4 else name.rstrip(b'\0').decode('ascii')
+            symbols[index] = name, value, section, kind, symbol_type
+        index += 1 + aux
+    if index != num_symbols:
+        raise Refuse('COFF auxiliary entries run past the symbol table')
+    return sections, symbols
+
+
+def code_start(sections, symbols):
+    # Watcom places literals before the functions in _TEXT. Unlike OMF,
+    # its COFF has no data-in-code markers for wdis to skip those bytes.
+    starts = []
+    for _, value, section, _, symbol_type in symbols.values():
+        if symbol_type != FUNCTION or section <= 0:
+            continue
+        if section not in sections or sections[section][0] != '_TEXT' or value >= len(sections[section][1]):
+            raise Refuse('COFF function is outside _TEXT')
+        starts.append(value)
+    return min(starts, default=-1)
+
+
+def coff_references(path, sections, symbols, publics, objects):
+    bases = {}
+    for name, value, section, kind, _ in symbols.values():
+        if kind != EXTERNAL or section not in sections:
+            continue
+        obj, offset, owner = publics.get(name, (0, 0, ''))
+        expected_obj = SECTIONS[sections[section][0]][0]
+        if obj != expected_obj or owner != path.name.lower():
+            raise Refuse('map does not place %s in %s object %d' % (name, path.name, expected_obj))
+        base = obj, offset - value
+        if bases.setdefault(section, base) != base:
+            raise Refuse('map symbols disagree on the location of ' + sections[section][0])
+
+    for section, (name, data, relocs) in sections.items():
+        if section not in bases:
+            raise Refuse('no public symbol places ' + name)
+        obj, base = bases[section]
+        if not 0 <= base <= len(objects[obj][1]) - len(data):
+            raise Refuse(name + ' contribution extends outside its LE object')
+        for offset, index, kind in relocs:
+            if kind not in (DIR32, REL32) or offset + 4 > len(data) or index not in symbols:
+                raise Refuse('%s+%#x: unsupported COFF relocation' % (name, offset))
+            symbol, value, target_section, storage, _ = symbols[index]
+            addend, = struct.unpack_from('<i', data, offset)
+            if target_section in bases:
+                target_obj, target_base = bases[target_section]
+                target = target_obj, target_base + value + addend
+            elif target_section == 0 and storage == EXTERNAL and not value and symbol in publics:
+                target_obj, target_offset, _ = publics[symbol]
+                target = target_obj, target_offset + addend
+            else:
+                raise Refuse('cannot locate COFF relocation target ' + symbol)
+            if target[0] not in objects or not 0 <= target[1] < len(objects[target[0]][1]):
+                raise Refuse('relocation target %s%+#x outside its object' % (symbol, addend))
+            yield (obj, base + offset), kind, target, symbol
+
+
+def check_references(objects, references, fixups):
+    calls = absolutes = 0
+    seen, absolute_sources = set(), set()
+    for source, kind, target, name in references:
+        obj, offset = source
+        if kind == DIR32:
+            absolutes += 1
+            absolute_sources.add(source)
+            got = fixups.get(source)
         else:
-            if tdat >= len(ext) or ext[tdat] not in pub:
-                raise Refuse('%s: a fixup to external %d, not in the map' % (path, tdat))
-            tb, what = pub[ext[tdat]], ext[tdat]
-        raw.append((path, base[sg] + at, (7, 1, (tb + add) & 0xFFFFFFFF), what))
-    return raw
-
-
-def match(raw, fix):
-    # A message for every object fixup the LE table does not hold as named, and for every LE fixup
-    # no object fixup accounts for.
-    out = []; seen = set()
-    for path, at, want, what in raw:
-        got = fix.get(at, set())
-        if at in seen or got != {want}:
-            out.append('MISMATCH %s at %#x (to %s): compiler %#x, image %s' % (path, at, what, want[2],
-                       ', '.join('%#x' % g[2] for g in sorted(got)) or 'no fixup'))
-        seen.add(at)
-    for at in sorted(set(fix) - seen):
-        out.append("MISMATCH the image's LE fixup at %#x is no object's" % at)
-    return out
+            calls += 1
+            displacement, = struct.unpack_from('<i', objects[obj][1], offset)
+            # An inter-object displacement cannot survive independent object loading.
+            got = obj, offset + 4 + displacement
+        if source in seen or got != target:
+            raise Refuse('MISMATCH %d:%#x (%s): COFF wants %r, LE has %r' % (obj, offset, name, target, got))
+        seen.add(source)
+    extra = set(fixups) - absolute_sources
+    if extra:
+        raise Refuse('LE fixups without corresponding DIR32 relocations: %r' % sorted(extra))
+    if not calls or not absolutes:
+        raise Refuse('expected both REL32 and DIR32 relocations')
+    return calls, absolutes
 
 
 def self_test():
-    def rec(t, body):
-        r = bytes([t]) + struct.pack('<H', len(body) + 1) + body
-        return r + bytes([-sum(r) & 0xFF])
-    def obj(fixup):
-        return b''.join([rec(0x80, b'\x03t.c'), rec(0x96, b'\x00\x05_TEXT\x04CODE\x04FLAT'),
-                         rec(0x99, b'\xa9\x10\x00\x00\x00\x02\x03\x01'), rec(0x9A, b'\x04'),
-                         rec(0x8C, b'\x01X\x00'),
-                         rec(0xA1, b'\x01\x00\x00\x00\x00' + struct.pack('<IIII', 8, 0, 0, 0)),
-                         rec(0x9D, fixup), rec(0x91, b'\x00\x01\x01F\x00\x00\x00\x00\x00'), rec(0x8A, b'\x00')])
-    # An M=1 OFFSET386 fixup at 0, frame GRPDEF 1, target SEGDEF 1, no displacement (the addend 8
-    # in the data), and one at 4 to external 1 (X); the segment's public F at 100h in the map.
-    fx = b'\xe4\x00\x14\x01\x01' + b'\xe4\x04\x16\x01\x01'
-    pub = {'F': 0x100, 'X': 0x200}
-    fails = 0
-    raw = omf_fixups('t.obj', obj(fx), pub)
-    if [r[1:3] for r in raw] != [(0x100, (7, 1, 0x108)), (0x104, (7, 1, 0x200))]:
-        print('callcheck self-test: the object fixups read as %r' % raw); return 1
-    good = {0x100: {(7, 1, 0x108)}, 0x104: {(7, 1, 0x200)}}
-    for name, fix, want in (('matched', good, 0),
-                            ('the mislink (segment offset less 1000h)', {0x100: {(7, 1, 0xFFFFF008)}, 0x104: {(7, 1, 0x200)}}, 1),
-                            ('a fixup missing', {0x104: {(7, 1, 0x200)}}, 1),
-                            ('a fixup the objects lack', {0x100: {(7, 1, 0x108)}, 0x104: {(7, 1, 0x200)}, 0x110: {(7, 1, 0)}}, 1),
-                            ('two fixups at one place', {0x100: {(7, 1, 0x108), (7, 1, 0)}, 0x104: {(7, 1, 0x200)}}, 1)):
-        got = len(match(raw, fix))
-        if got != want:
-            print('callcheck self-test: %s: %d mismatches, not %d' % (name, got, want)); fails += 1
-    for name, fx2 in (('a fixup thread', b'\x00\x01' + fx), ('a self-relative fixup to a segment', b'\xa4\x00\x14\x01\x01'),
-                      ('a 16-bit offset', b'\xc4\x00\x14\x01\x01'), ('a fixup past its data', b'\xe4\x0e\x14\x01\x01')):
+    # Watcom uses slash offsets for long section names and section-local
+    # static symbols with an in-place addend for literals. Include a file
+    # auxiliary slot to exercise relocation indices across auxiliary records.
+    code = struct.pack('<iii', 8, 4, 0) + bytes(8)
+    data = bytes(4)
+    relocs = b''.join(struct.pack('<IIH', *entry) for entry in
+                      ((0, 3, DIR32), (4, 4, DIR32), (8, 2, REL32), (0, 2, DIR32)))
+    raw = 100
+    reloc = raw + len(code) + len(data)
+    table = reloc + len(relocs)
+    header = struct.pack('<HHIIIHH', 0x14c, 2, 0, table, 6, 0, 0)
+    sections = b''.join(struct.pack('<8sIIIIIIHHI', *entry) for entry in (
+        (b'/4', 0, 0, len(code), raw, reloc, 0, 3, 0, 0x60100020),
+        (b'_DATA', 0, 0, len(data), raw + len(code), reloc + 30, 0, 1, 0, 0xc0300040)))
+    names = b'_TEXT\0LongDataName\0'
+    symbols = b''.join(struct.pack('<8sIhHBB', *entry) for entry in (
+        (b'.file', 0, -2, 0, 103, 1), (b't.c', 0, 0, 0, 0, 0),
+        (b'F', 12, 1, 0x20, EXTERNAL, 0), (b'$S1', 4, 1, 0, STATIC, 0),
+        (struct.pack('<II', 0, 10), 0, 0, 0, EXTERNAL, 0),
+        (b'D', 0, 2, 0, EXTERNAL, 0)))
+    coff = header + sections + code + data + relocs + symbols + struct.pack('<I', len(names) + 4) + names
+    image = {1: (0x2045, bytes(16) + bytes(20)), 2: (0x2047, bytes(8))}
+    publics = {'F': (1, 28, 't.obj'), 'D': (2, 0, 't.obj'), 'LongDataName': (2, 0, 'u.obj')}
+    parsed = read_coff(coff)
+    if code_start(*parsed) != 12:
+        raise Refuse('self-test: COFF function boundary')
+    references = list(coff_references(Path('t.obj'), *parsed, publics, image))
+    valid = {(1, 16): (1, 28), (1, 20): (2, 4), (2, 0): (1, 28)}
+    if check_references(image, references, valid) != (1, 3):
+        raise Refuse('self-test: COFF reference counts')
+    bad_call = dict(image)
+    bad_call[1] = 0x2045, bytes(24) + struct.pack('<i', -4) + bytes(8)
+    # Retarget the REL32 at code offset 8 to symbol D in the data object.
+    cross_object_coff = coff[:reloc + 24] + struct.pack('<I', 5) + coff[reloc + 28:]
+    cross_object = list(coff_references(Path('t.obj'), *read_coff(cross_object_coff), publics, image))
+    unsupported_coff = coff[:reloc + 8] + struct.pack('<H', 0x0007) + coff[reloc + 10:]
+    map_text = (' Start Length Name Class\n'
+                ' 0001:00000000 00001294H _TEXT CODE\n'
+                ' 0002:00000000 00000be4H _DATA DATA\n')
+    read_map(map_text)
+    layout_segments = [(1, 0, 36, '_TEXT', 'CODE'), (2, 0, 8, '_DATA', 'DATA')]
+    check_layout(layout_segments, image)
+    for label, action in (
+        ('wrong DIR32 object', lambda: check_references(image, references, {**valid, (1, 20): (1, 4)})),
+        ('missing DIR32', lambda: check_references(image, references, {(1, 16): (1, 28), (2, 0): (1, 28)})),
+        ('unexpected LE fixup', lambda: check_references(image, references, {**valid, (1, 24): (1, 28)})),
+        ('wrong REL32', lambda: check_references(bad_call, references, valid)),
+        ('REL32 between objects', lambda: check_references(image, cross_object, valid)),
+        ('unsupported COFF relocation', lambda: list(coff_references(
+            Path('t.obj'), *read_coff(unsupported_coff), publics, image))),
+        ('relocation through auxiliary entry', lambda: list(coff_references(
+            Path('t.obj'), *read_coff(coff[:reloc + 4] + struct.pack('<I', 1) + coff[reloc + 8:]), publics, image))),
+        ('unexpected map segment', lambda: read_map(
+            map_text + ' 0002:00000be4 00000004H _BSS DATA\n')),
+        ('unexpected object flags', lambda: check_layout(
+            layout_segments, {**image, 2: (0x2043, bytes(8))})),
+        ('third LE object', lambda: check_layout(
+            layout_segments, {**image, 3: (0x2043, bytes(4))})),
+        ('unexpected COFF section', lambda: read_coff(coff[:60] + b'_BSS\0\0\0\0' + coff[68:])),
+    ):
         try:
-            omf_fixups('t.obj', obj(fx2), pub)
-            print('callcheck self-test: %s was read' % name); fails += 1
+            action()
         except Refuse:
-            pass
-    print('callcheck self-test: %s' % ('ok' if not fails else '%d failing' % fails))
-    return 1 if fails else 0
+            continue
+        raise Refuse('self-test: accepted ' + label)
+    print('callcheck self-test: ok')
 
 
-if sys.argv[1:] == ['--self-test']:
-    sys.exit(self_test())
-vxd, mp = sys.argv[1:3]
-objs = sys.argv[3:]
-d = open(vxd, 'rb').read(); le = struct.unpack_from('<I', d, 0x3c)[0]
-U = lambda o: struct.unpack_from('<I', d, le + o)[0]
-ps, dp, ot, om = U(0x28), U(0x80), le + U(0x40), le + U(0x48)
-vs, _, fl, pti, npe, _ = struct.unpack_from('<6I', d, ot)
-img = bytearray(vs + ps)
-npages = U(0x14)
-for k in range(npe):
-    e = d[om + 4 * (pti + k - 1): om + 4 * (pti + k)]; pn = (e[0] << 16) | (e[1] << 8) | e[2]
-    # only ordinary file pages: what the loader maps for another type is not these bytes
-    need = U(0x2c) if pn == npages else ps   # a whole page, but the module's last
-    if e[3] != 0 or pn < 1 or pn > npages or dp + (pn - 1) * ps + need > len(d):
-        print('callcheck: code page %d: type %d, number %d: not a whole file page this check can read' % (k, e[3], pn)); sys.exit(1)
-    if need > ps:
-        print('callcheck: the last page size %d exceeds the page size %d' % (need, ps)); sys.exit(1)
-    src = d[dp + (pn - 1) * ps: dp + (pn - 1) * ps + need]; img[k * ps:k * ps + len(src)] = src
-mapped = min(vs, sum(ps for _ in range(npe)))
-pub = {}
-mt = open(mp, encoding='latin-1').read()
-for m in re.finditer(r'(?m)^\s*0001:([0-9a-f]{8})\s+(\S+)\s+[0-9a-f]{8}\s+\S+\.obj', mt):
-    pub[m.group(2)] = int(m.group(1), 16)
-n = bad = 0
-for obj in objs:
-    res = subprocess.run(['dmpobj', obj], capture_output=True, text=True)
-    if res.returncode != 0 or 'MODEND' not in res.stdout:
-        print('callcheck: dmpobj could not read %s (exit %d)' % (obj, res.returncode)); sys.exit(1)
-    lines = res.stdout.splitlines()
-    base = None; seg = None
-    for l in lines:
-        m = re.match(r'\s+Group: \d+, Seg: (\d+)', l)
-        if m:
-            seg = int(m.group(1)); continue
-        m = re.match(r'\s+([0-9a-f]{8})h - \'(\S+)\' Type', l)
-        if m and seg == CODE and m.group(2) in pub:
-            b = pub[m.group(2)] - int(m.group(1), 16)
-            if base is not None and b != base:
-                print('callcheck: %s: its publics place its code at %#x and %#x' % (obj, base, b)); sys.exit(1)
-            base = b
-    ext = {}; cur = None
-    for l in lines:
-        m = re.match(r'\s+(\d+) - \'(\S+)\' Type', l)
-        if m: ext[int(m.group(1))] = m.group(2)
-    for l in lines:
-        m2 = re.search(r'Seg index:(\d+) offset:([0-9a-f]+)h', l)
-        if m2: cur = (int(m2.group(1)), int(m2.group(2), 16))
-        m = re.match(r'\s+([0-9a-f]{4})h Self\s+OFFSET386\s+Frame: \S+\s+Target: EI\((\d+)\)', l)
-        if m and cur and cur[0] == CODE:
-            if base is None:
-                print('callcheck: %s: calls, but no public to place its code by' % obj); sys.exit(1)
-            loc = base + cur[1] + int(m.group(1), 16); name = ext[int(m.group(2))]
-            if loc + 4 > mapped:
-                print('callcheck: %s: a call at %#x lies outside the mapped code' % (obj, loc)); sys.exit(1)
-            tgt = (loc + 4 + struct.unpack_from('<i', img, loc)[0]) & 0xffffffff
-            n += 1
-            if tgt >= mapped:
-                print('callcheck: %s: a call at %#x targets %#x, outside the mapped code' % (obj, loc, tgt)); sys.exit(1)
-            if pub.get(name) != tgt:
-                bad += 1
-                print('MISMATCH %s at %#x: compiler %s (%s), image %#x' % (obj, loc, name, hex(pub[name]) if name in pub else '?', tgt))
-print('callcheck: %d linker-resolved calls, %d mismatching' % (n, bad))
-try:
-    fix = le_fixups(d); raw = []
-    for obj in objs:
-        raw += omf_fixups(obj, open(obj, 'rb').read(), pub)
-except Refuse as e:
-    print('callcheck: %s' % e); sys.exit(1)
-mis = match(raw, fix)
-for m in mis:
-    print(m)
-print('callcheck: %d segment-relative fixups, %d LE fixups, %d mismatching' % (len(raw), len(fix), len(mis)))
-sys.exit(1 if bad or not n or mis or not raw else 0)
+def main(args):
+    if args == ['--self-test']:
+        self_test()
+        return
+    if len(args) == 2 and args[0] == '--code-start':
+        print(code_start(*read_coff(Path(args[1]).read_bytes())))
+        return
+    vxd, map_file, *objs = map(Path, args)
+    data = vxd.read_bytes()
+    image = read_le(data)
+    objects = image[0]
+    segments, publics = read_map(map_file.read_text(encoding='latin-1'))
+    check_layout(segments, objects)
+    fixups = le_fixups(data, image)
+    references = []
+    for path in objs:
+        try:
+            references.extend(coff_references(path, *read_coff(path.read_bytes()), publics, objects))
+        except (Refuse, ValueError, struct.error) as error:
+            raise Refuse('%s: %s' % (path.name, error)) from error
+    calls, absolutes = check_references(objects, references, fixups)
+    print('callcheck: %d linker-resolved REL32 references, 0 mismatching' % calls)
+    print('callcheck: %d DIR32 relocations, %d LE fixups, 0 mismatching' % (absolutes, len(fixups)))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (Refuse, OSError, ValueError, IndexError, struct.error) as error:
+        sys.exit('callcheck: %s' % error)

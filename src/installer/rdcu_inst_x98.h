@@ -3,8 +3,9 @@
  *
  * Before anything is changed, Setup reads whether xHCI98 3.6.0.0 is
  * installed. Installed (active, bound or filter evidence, or a package
- * record whose files are present) stops the run with INST_EXIT_XHCI98;
- * evidence that cannot be read stops it the same way; everything else of
+ * program registration whose file is present) stops the run with
+ * INST_EXIT_XHCI98; a recorded folder alone is a leftover.
+ * Evidence that cannot be read stops it the same way; everything else of
  * xHCI98's found is a leftover, written to the log and left as it is.
  *
  * This file and rdcu_inst_x98.c are this project's own, outside the

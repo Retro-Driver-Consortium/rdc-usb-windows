@@ -49,6 +49,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'nt'))
+from usb_qtree import usb_scsi_disk_on_port  # noqa: E402
 import qemuguest as q  # noqa: E402
 import ntvm            # noqa: E402
 
@@ -288,6 +289,77 @@ def oem_choices(oem_text):
 
 # ---------------------------------------------------------------- the run
 
+PR_COUNTERS = ('pr-held', 'pr-handoff')
+G3_STICKS = {
+    'pr': 'usb-storage',
+    'pr-control': 'usb-storage',
+    'bot': 'usb-uas-storejet',
+    'uas-control': 'usb-uas',
+}
+
+
+def g3_judge(case, record, output, trace):
+    """Judge the recorded Setup screen, driver output and model evidence."""
+    steps = {s['what']: s for s in record['steps']}
+    if 'stop-screen' in steps:
+        return 'FAIL', ['Setup displayed STOP']
+    if 'partitions' not in steps:
+        return 'FAIL', ['Setup did not reach the partition list']
+    disks = record.get('usb_disks')
+    has_disk = bool(disks)
+    if case in ('pr-control', 'uas-control') and disks == []:
+        if not usb_scsi_disk_on_port(record.get('control_qtree', ''), G3_STICKS[case],
+                                     'ustick', 'xhci.0', 4, 'stick'):
+            return 'RIG', ['control disk not verified on xHCI port 4']
+    if case.startswith('pr'):
+        counters = record.get('pr_counters', {})
+        if any(not counters.get(k) for k in PR_COUNTERS):
+            return 'RIG', ['no held handoff reset in the final QMP counters']
+        trace = trace.splitlines()
+        # Use the last handoff, after SeaBIOS. Port writes must set PR (bit 4).
+        handoffs = [i for i, line in enumerate(trace)
+                    if re.search(r'\busb_x98_pr \S+ port 4 handoff\b', line)]
+        if not handoffs:
+            return 'RIG', ['no port 4 handoff in the model trace']
+        tail = trace[handoffs[-1] + 1:]
+        completes = [i for i, line in enumerate(tail)
+                     if re.search(r'\busb_x98_pr \S+ port 4 complete\b', line)]
+        port_write = re.compile(r'\busb_xhci_port_write port 4, off 0x0+, val 0x([0-9a-fA-F]+)\b')
+        writes = [i for i, m in enumerate(map(port_write.search, tail)) if m and int(m[1], 16) & 0x10]
+        waits = [int(v, 16) for v in re.findall(
+            r'running reset waited out, prwait note=(04[0-9A-Fa-f]{6})\b', output)]
+        if case == 'pr-control':
+            if disks == [] and 0x048003E8 in waits and not writes:
+                return 'EXPECTED-FAIL', ['port 4 exhausted its wait budget without a reset write or USB disk']
+            return 'FAIL', ['expected no USB disk and an elapsed port 4 wait budget without a reset write']
+        if not any(v & 0xFFFF and not v & 0x00800000 for v in waits):
+            return 'FAIL', ['missing successful nonzero port 4 prwait']
+        if not (completes and writes and completes[0] < writes[0]):
+            return 'FAIL', ['port 4 completion did not precede the next reset write']
+    if case == 'uas-control':
+        if disks == []:
+            return 'EXPECTED-FAIL', ['the partition list contains no USB disk']
+        return 'FAIL', ['the UAS-only disk appeared in Setup']
+    if not (has_disk and steps.get('highlight-moved', {}).get('ok')):
+        return 'FAIL', ['the partition list lacks a USB disk or USB keyboard movement']
+    if case == 'bot':
+        # Port 4, BOT=1, forced by policy=4, alternate 0 (rdcu_hcd_pdo.c).
+        # UAS-only can legally report UAS transport with a different reason.
+        transports = re.findall(r'storage transport, port/transport/why/alternate=(0004[0-9A-Fa-f]{4})\b', output)
+        if ('00041400' not in transports or any(v[4] == '2' for v in transports)
+                or re.search(r'\bProt_62\b', output, re.I)):
+            return 'FAIL', ['missing forced BOT selection or UAS transport observed']
+    return 'PASS', ['Setup listed the USB disk with the required driver and model evidence']
+
+
+def read_output(folder, name):
+    try:
+        with open(os.path.join(folder, name), encoding='ascii', errors='replace') as f:
+            return f.read()
+    except FileNotFoundError:
+        return ''
+
+
 class Run(object):
     def __init__(self, a):
         self.a = a
@@ -358,6 +430,26 @@ class Run(object):
 
     def args(self):
         p = self.p
+        a = self.a
+        case = getattr(a, 'g3', None)
+        xhci = 'qemu-xhci,id=xhci,p2=4,p3=%d' % (0 if case in ('pr', 'pr-control') else 4)
+        if getattr(a, 'xhci_opts', ''):
+            xhci += ',' + a.xhci_opts
+        stick = getattr(a, 'stick_dev', 'usb-storage,drive=stick')
+        driver, _, props = stick.partition(',')
+        if driver == 'usb-uas':
+            if props not in ('', 'drive=stick'):
+                raise ValueError('use usb-uas or usb-uas,drive=stick')
+            devices = ['-device', 'usb-uas,bus=xhci.0,port=4,id=ustick',
+                       '-device', 'scsi-hd,bus=ustick.0,scsi-id=0,lun=0,drive=stick']
+        else:
+            devices = ['-device', driver + ',bus=xhci.0,port=4,id=ustick,' + (props or 'drive=stick')]
+        evidence = []
+        if case:
+            evidence = ['-serial', 'file:' + os.path.join(self.dir, 'serial.log')]
+        if case in ('pr', 'pr-control'):
+            evidence += ['-trace', 'usb_x98_pr', '-trace', 'usb_xhci_port_write',
+                         '-D', os.path.join(self.dir, 'trace.log')]
         return p['hw'] + [
             '-display', 'none', '-vga', 'none', '-device', '%s,id=%s' % (p['vga'], DISPLAY),
             '-rtc', 'base=localtime', '-net', 'none', '-no-reboot',
@@ -365,14 +457,13 @@ class Run(object):
             '-drive', 'file=%s,format=qcow2,if=ide,index=0' % self.disk,
             '-drive', 'file=%s,media=cdrom,if=ide,index=2,readonly=on' % os.path.abspath(self.a.cd),
             '-drive', 'file=%s,format=raw,if=floppy,index=0' % self.floppy,
-            '-device', 'qemu-xhci,id=xhci,p2=4,p3=4',
+            '-device', xhci,
             '-device', 'usb-kbd,bus=xhci.0,port=1,display=%s,id=ukbd' % DISPLAY,
             '-drive', 'file=%s,format=qcow2,if=none,id=stick' % self.stick,
-            '-device', 'usb-storage,bus=xhci.0,port=4,drive=stick,id=ustick',
             '-chardev', 'file,id=dbg,path=%s' % os.path.join(self.dir, 'e9.log'),
             '-device', 'isa-debugcon,iobase=0xe9,chardev=dbg',
             '-boot', 'order=dc',
-        ]
+        ] + devices + evidence
 
     # -- keys
     def usb(self, keys, gap=0.25):
@@ -439,6 +530,20 @@ class Run(object):
             self.g = ntvm.Qmp(self.port, timeout=60)
             code = self.loop()
         finally:
+            case = getattr(self.a, 'g3', None)
+            if case in ('pr-control', 'uas-control'):
+                try:
+                    self.result['control_qtree'] = self.g.hmp('info qtree')
+                except (AttributeError, OSError, RuntimeError) as exc:
+                    self.note('control attachment unavailable: %s' % exc)
+            if getattr(self.a, 'xhci_opts', '') or case:
+                counters = self.result['pr_counters'] = {}
+                for prop in PR_COUNTERS:
+                    try:
+                        counters[prop] = self.g.cmd('qom-get', path='/machine/peripheral/xhci',
+                                                    property=prop)
+                    except (AttributeError, OSError, RuntimeError) as exc:
+                        self.note('%s unavailable: %s' % (prop, exc))
             try:
                 self.g.close()
             except Exception:
@@ -452,6 +557,12 @@ class Run(object):
                 self.result['e9_lines'] = len(lines)
                 self.result['e9_flagged_count'] = len(bad)
                 self.result['e9_flagged'] = bad[:50]
+            if case:
+                output = '\n'.join(read_output(self.dir, n) for n in ('e9.log', 'serial.log'))
+                v, why = g3_judge(case, self.result, output, read_output(self.dir, 'trace.log'))
+                self.result.update(setup_verdict=self.result['verdict'], verdict=v,
+                                   g3=case, g3_detail=why)
+                code = 0 if v in ('PASS', 'EXPECTED-FAIL') else 1
             with open(os.path.join(self.dir, 'result.json'), 'w') as f:
                 json.dump(self.result, f, indent=1)
             self.note('VERDICT %s' % self.result['verdict'])
@@ -741,7 +852,20 @@ def main():
     ap.add_argument('--timeout', type=int, default=5400)
     ap.add_argument('--stale', type=int, default=900, help='seconds of one unanswered screen before giving up')
     ap.add_argument('--hash-cd', action='store_true', help='record the CD image SHA-256')
+    ap.add_argument('--xhci-opts', default='', help='extra comma-separated qemu-xhci properties')
+    ap.add_argument('--stick-dev', default='usb-storage,drive=stick',
+                    help='USB stick model and properties, or usb-uas with a SCSI disk')
+    ap.add_argument('--g3', choices=sorted(G3_STICKS), help='judge a G3 Setup reading')
     a = ap.parse_args()
+    if a.g3:
+        if (a.guest, a.mode) != ('xp64', 'setup'):
+            ap.error('--g3 needs --guest xp64 --mode setup')
+        if a.stick_dev.partition(',')[0] != G3_STICKS[a.g3]:
+            ap.error('--g3 %s needs --stick-dev %s' % (a.g3, G3_STICKS[a.g3]))
+        if a.g3 in ('pr', 'pr-control'):
+            ms = 70 if a.g3 == 'pr' else 1500
+            if set(a.xhci_opts.split(',')) != {'x-pr-hold-ms=%d' % ms, 'x-pr-at-handoff=0x08'}:
+                ap.error('--g3 %s needs --xhci-opts x-pr-hold-ms=%d,x-pr-at-handoff=0x08' % (a.g3, ms))
     if shutil.which(a.qemu):
         a.qemu = shutil.which(a.qemu)
     return Run(a).go()

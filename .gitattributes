@@ -2,3 +2,6 @@
 
 # Keep the published release files byte for byte.
 /releases/*/** -text whitespace=cr-at-eol
+
+# Keep the guest rig's captured screen templates byte for byte.
+/tests/guests/screen-templates/*.png -text

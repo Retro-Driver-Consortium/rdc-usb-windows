@@ -56,6 +56,8 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
+$releaseBuild = $env:RDCU_RELEASE_BUILD -eq "1"
+if ($releaseBuild) { . (Join-Path $PSScriptRoot "release-command.ps1") }
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 if ($Msvc -eq "") { $Msvc = if ($env:RDCU_MSVC6) { $env:RDCU_MSVC6 } else { Join-Path $Root "tools\MSVC600" } }
@@ -128,12 +130,20 @@ $genLines = @(
     "set ""PATH=$Msvc\VC98\BIN;$Msvc\Common\MSDev98\Bin;%SystemRoot%\system32""",
     "set ""INCLUDE=$Msvc\VC98\INCLUDE""",
     "set ""LIB=$Msvc\VC98\LIB""",
-    "cd /d ""$stage""",
-    "cl /nologo /W3 /WX /Za /Ferdcukeys.exe rdcukeys.c rdcu_inst_nt.c > gen-cl.log 2>&1 || exit /b 1"
+    "cd /d ""$stage"""
 )
+if ($releaseBuild) { $genLines += Get-ReleaseCommandCheck ($genLines.Count + 2) }
+$genLines += "cl /nologo /W3 /WX /Za /Ferdcukeys.exe rdcukeys.c rdcu_inst_nt.c > gen-cl.log 2>&1 || exit /b 1"
 $genCmd = Join-Path $stage "rdcu-gen.cmd"
 [System.IO.File]::WriteAllText($genCmd, (($genLines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-& cmd /c "`"$genCmd`"" | Out-Null
+if ($releaseBuild) {
+    Assert-ReleaseBatch $genCmd
+    & cmd /c "`"$genCmd`"" | Out-Host
+    $genExit = $LASTEXITCODE
+    $genLog = Join-Path $stage "gen-cl.log"
+    if (Test-Path -LiteralPath $genLog -PathType Leaf) { Get-Content -LiteralPath $genLog | Out-Host }
+    if ($genExit -ne 0) { exit $genExit }
+} else { & cmd /c "`"$genCmd`"" | Out-Null }
 $gen = Join-Path $stage "rdcukeys.exe"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gen)) {
     Write-Err "rdcukeys.exe: the build failed (see $(Join-Path $stage "gen-cl.log"))"
@@ -173,6 +183,7 @@ $rc += "RDCUKEYS RCDATA ""rdcukeys.txt"""
 
 # ---- 3. the image -------------------------------------------------------------
 foreach ($f in @("rdcuboot.c", "rdcubtp.c", "rdcubtp.h", "SOURCES", "MAKEFILE")) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination $stage }
+$buildOptions = "-nmake TARGETPATH=obj -nmake DRIVER_ALIGNMENT=0x200"
 $envLines = @(
     "@echo off",
     "set ""BASEDIR=$Ddk""",
@@ -195,11 +206,25 @@ $envLines = @(
     "set ""_NTROOT=$Ddk""",
     "cd /d ""$stage""",
     "if not exist obj\i386\free mkdir obj\i386\free",
-    "build -cZ -nmake TARGETPATH=obj -nmake DRIVER_ALIGNMENT=0x200"
+    $(if ($releaseBuild) {
+        '"{0}\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}\invoke-kit-build.ps1" -BuildOptions "{2}"' -f $PSHOME, $PSScriptRoot, $buildOptions
+    } else { "build -cZ $buildOptions" })
 )
 $cmdFile = Join-Path $stage "rdcu-build.cmd"
 [System.IO.File]::WriteAllText($cmdFile, (($envLines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-& cmd /c "`"$cmdFile`"" | Out-Null
+if ($releaseBuild) {
+    Assert-ReleaseBatch $cmdFile
+    & cmd /c "`"$cmdFile`"" | Out-Host
+    $buildExit = $LASTEXITCODE
+    foreach ($name in @("build.log", "build.wrn", "build.err")) {
+        $log = Join-Path $stage $name
+        if (Test-Path -LiteralPath $log -PathType Leaf) {
+            Write-Host "--- $log ---"
+            Get-Content -LiteralPath $log | Out-Host
+        }
+    }
+    if ($buildExit -ne 0) { exit $buildExit }
+} else { & cmd /c "`"$cmdFile`"" | Out-Null }
 $image = Join-Path $stage "obj\i386\free\rdcuboot.sys"
 $err = Join-Path $stage "build.err"
 if ((Test-Path -LiteralPath $err) -or -not (Test-Path -LiteralPath $image)) {

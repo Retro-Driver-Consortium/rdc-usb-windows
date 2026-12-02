@@ -412,7 +412,14 @@ class Evaluate(unittest.TestCase):
 
     def test_a_whole_reading_passes(self):
         with tempfile.TemporaryDirectory() as d:
-            write_run(d, result(), logs())
+            rec = result()
+            rec['lines'][1:1] = [
+                'E0 HB 400 00:00:00',
+                'E0 SD HELPER TREELEG capture exit 0',
+                'E0 SD HELPER TREELEG quick launch failed 2',
+                'E0 SD HELPER TREELEG snapshot status failed 6',
+            ]
+            write_run(d, rec, logs())
             out = eval_items(d)
             for name in ('controller starts', 'keyboard', 'mouse', 'stick',
                          'composite audio device', 'disable, enable, remove, scan'):

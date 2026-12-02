@@ -10,7 +10,8 @@
  * stop waits on the thread object, on Windows 98 and ME on an event). Every
  * ring access, mailbox command, ICM command, configuration-space access of
  * the start and the stop, wait and re-enumeration call runs on it; nothing
- * else touches the rings.
+ * else touches the rings. Final REMOVE has the separate, limited PCI
+ * configuration retirement of record 0155, with the thread joined.
  *
  * THE QUEUE is a word of work bits and three IRP slots under WorkLock
  * (one power IRP of each kind is in flight at a time, the power manager
@@ -57,7 +58,7 @@
 
 /* The configuration IRP's completion. IRQL: <= DISPATCH_LEVEL. */
 /* IRQL: <= DISPATCH_LEVEL, as the comment above says (a completion routine;
- * KeSetEvent with Wait FALSE). No lock. Set only by cmConfigOnce on the IRP
+ * KeSetEvent with Wait FALSE). No lock. Set by cmConfigRequest on the IRP
  * it sends. */
 static NTSTATUS NTAPI cmConfigDone(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                                    PVOID Context)
@@ -84,14 +85,14 @@ static NTSTATUS NTAPI cmConfigDone(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     ((read) && (nhi)->Rirq.ProofRead && (offset) == 0 && \
      ((length) == 2 || (length) == 4))
 
-/* IRQL: PASSIVE_LEVEL, as the comment above says (IoCallDriver to the PDO,
- * then CmWaitEvent). No lock held across the request: CmPowerSleeping takes
- * and releases WorkLock before it, so no caller may hold WorkLock, and none
- * of its callers in this file (cmConfig, CmCfgBytes, cmRetireRead,
- * CmCfgIntxRetire, CmCfgBusMasterRetire) holds a lock at the call. */
-static NTSTATUS cmConfigOnce(PCM_NHI nhi, BOOLEAN read, PVOID buffer,
-                             ULONG offset, ULONG length, UCHAR fill,
-                             PULONG info)
+/* IRQL: PASSIVE_LEVEL (configuration IRP to the PDO, then CmWaitEvent).
+ * No lock held by cmConfigOnce, cmRetireRead or CmCfgBusMasterRetire.
+ * CmPowerSleeping takes and releases WorkLock before the request.
+ * Record 0155 permits only identity/Command reads and the two-byte
+ * Command write after rundown at final REMOVE. */
+static NTSTATUS cmConfigRequest(PCM_NHI nhi, BOOLEAN read, PVOID buffer,
+                                ULONG offset, ULONG length, UCHAR fill,
+                                PULONG info, BOOLEAN finalRemove)
 {
     PIO_STACK_LOCATION next;
     KEVENT done;
@@ -107,7 +108,10 @@ static NTSTATUS cmConfigOnce(PCM_NHI nhi, BOOLEAN read, PVOID buffer,
             p[i] = fill;
         }
     }
-    if (nhi->Live.Revoked && !cmProofAdmits(nhi, read, offset, length)) {
+    if (nhi->Live.Revoked && !cmProofAdmits(nhi, read, offset, length) &&
+        !(finalRemove &&
+          ((read && length == 4 && (offset == 0 || offset == CM_PCI_COMMAND)) ||
+           (!read && length == 2 && offset == CM_PCI_COMMAND)))) {
         /* Read again before each request: a surprise removal during the
          * first of a strict read's two stops the second. */
         return STATUS_DEVICE_REMOVED;
@@ -142,6 +146,16 @@ static NTSTATUS cmConfigOnce(PCM_NHI nhi, BOOLEAN read, PVOID buffer,
     *info = (ULONG)irp->IoStatus.Information;
     IoFreeIrp(irp);
     return status;
+}
+
+/* IRQL: PASSIVE_LEVEL (cmConfigRequest waits). No lock held by cmConfig,
+ * CmCfgBytes or CmCfgIntxRetire, and none held across the request. */
+static NTSTATUS cmConfigOnce(PCM_NHI nhi, BOOLEAN read, PVOID buffer,
+                             ULONG offset, ULONG length, UCHAR fill,
+                             PULONG info)
+{
+    return cmConfigRequest(nhi, read, buffer, offset, length, fill, info,
+                           FALSE);
 }
 
 /*
@@ -288,14 +302,16 @@ ULONG CmCfgRead32(PCM_NHI nhi, ULONG offset)
 /* One DW through the PDO with no gate, the retirement's (below): FALSE
  * unless the request succeeded and reported the whole DW or no length (98
  * SE's PCI bus driver reports none, cmConfig's comment). */
-/* IRQL: PASSIVE_LEVEL (cmConfigOnce waits). No lock taken; called only by
- * CmCfgIntxRetire and CmCfgBusMasterRetire, which hold none. */
-static BOOLEAN cmRetireRead(PCM_NHI nhi, ULONG offset, PULONG out)
+/* IRQL: PASSIVE_LEVEL (cmConfigRequest waits). No lock held by
+ * CmCfgIntxRetire or CmCfgBusMasterRetire, or across the request. */
+static BOOLEAN cmRetireRead(PCM_NHI nhi, ULONG offset, PULONG out,
+                            BOOLEAN finalRemove)
 {
     UCHAR b[4];
     ULONG info;
 
-    if (!NT_SUCCESS(cmConfigOnce(nhi, TRUE, b, offset, 4, 0xFF, &info)) ||
+    if (!NT_SUCCESS(cmConfigRequest(nhi, TRUE, b, offset, 4, 0xFF, &info,
+                                    finalRemove)) ||
         (info != 0 && info < 4)) {
         return FALSE;
     }
@@ -321,10 +337,10 @@ BOOLEAN CmCfgIntxRetire(PCM_NHI nhi, PULONG ours)
     if (nhi->Live.Revoked || nhi->Live.State == CM_LIVE_REVOKED) {
         return FALSE;
     }
-    if (!cmRetireRead(nhi, 0x00, &v) || v != nhi->LiveIds) {
+    if (!cmRetireRead(nhi, 0x00, &v, FALSE) || v != nhi->LiveIds) {
         return FALSE;
     }
-    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v)) {
+    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v, FALSE)) {
         return FALSE;
     }
     cmd = (USHORT)(v & 0xFFFFUL);
@@ -339,35 +355,33 @@ BOOLEAN CmCfgIntxRetire(PCM_NHI nhi, PULONG ours)
         nhi->Counters.ConfigFailures++;
         return FALSE;
     }
-    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v) || (v & 0x0400UL) == 0) {
+    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v, FALSE) || (v & 0x0400UL) == 0) {
         return FALSE;
     }
     *ours = 1;
     return TRUE;
 }
 
-/* The NT quarantine's prerequisite (cm_rirqos.h, record 21 section 4.5.14
- * item 4): the same narrow class as the retirement above - the identity DW
- * matched, the Command word read, bit 2 (Bus Master Enable) alone cleared,
- * read back - past the gate's recoverable states, refused once revoked.
- * TRUE when the bit reads clear afterwards. IRQL: PASSIVE_LEVEL. */
-/* IRQL: PASSIVE_LEVEL, as the comment above says (configuration IRPs). No
- * lock taken; its one caller, cmRirqMsgBusMasterOff (rdcu_cm_rirqos.c),
- * holds none at the call. */
-BOOLEAN CmCfgBusMasterRetire(PCM_NHI nhi)
+/* IRQL: PASSIVE_LEVEL (configuration IRPs). Neither cmRirqMsgBusMasterOff
+ * on the worker nor CmDmaClose at final REMOVE holds a lock. No lock is
+ * held across a request. Record 21 section 4.5.14 item 4 and record 0155
+ * use this sequence. Only final REMOVE after rundown can use the narrow
+ * revocation exception. TRUE means BME read clear on the matched function. */
+BOOLEAN CmCfgBusMasterRetire(PCM_NHI nhi, BOOLEAN finalRemove)
 {
     UCHAR b[2];
     ULONG v;
     ULONG info;
     USHORT cmd;
 
-    if (nhi->Live.Revoked || nhi->Live.State == CM_LIVE_REVOKED) {
+    if (!finalRemove &&
+        (nhi->Live.Revoked || nhi->Live.State == CM_LIVE_REVOKED)) {
         return FALSE;
     }
-    if (!cmRetireRead(nhi, 0x00, &v) || v != nhi->LiveIds) {
+    if (!cmRetireRead(nhi, 0x00, &v, finalRemove) || v != nhi->LiveIds) {
         return FALSE;
     }
-    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v)) {
+    if (!cmRetireRead(nhi, CM_PCI_COMMAND, &v, finalRemove)) {
         return FALSE;
     }
     cmd = (USHORT)(v & 0xFFFFUL);
@@ -377,12 +391,12 @@ BOOLEAN CmCfgBusMasterRetire(PCM_NHI nhi)
     cmd = (USHORT)(cmd & ~0x0004U);
     b[0] = (UCHAR)(cmd & 0xFF);
     b[1] = (UCHAR)((cmd >> 8) & 0xFF);
-    if (!NT_SUCCESS(cmConfigOnce(nhi, FALSE, b, CM_PCI_COMMAND, 2, 0,
-                                 &info))) {
+    if (!NT_SUCCESS(cmConfigRequest(nhi, FALSE, b, CM_PCI_COMMAND, 2, 0,
+                                    &info, finalRemove))) {
         nhi->Counters.ConfigFailures++;
         return FALSE;
     }
-    return (BOOLEAN)(cmRetireRead(nhi, CM_PCI_COMMAND, &v) &&
+    return (BOOLEAN)(cmRetireRead(nhi, CM_PCI_COMMAND, &v, finalRemove) &&
                      (v & 0x0004UL) == 0);
 }
 
@@ -656,6 +670,18 @@ static ULONG cmNowMs(PVOID context)
     return nhi->ClockMs;
 }
 
+/* IRQL: PASSIVE_LEVEL on the CM thread; no lock held.
+ * Use the boot tick count independently of the lifetime of this NHI.
+ * The millisecond result and the source's low tick word both wrap. */
+static ULONG cmBootMs(PVOID context)
+{
+    LARGE_INTEGER ticks;
+
+    UNREFERENCED_PARAMETER(context);
+    KeQueryTickCount(&ticks);
+    return CmQueryBootMs(ticks.LowPart, KeQueryTimeIncrement());
+}
+
 /*
  * TBT_HOST.ClockUs (record 22 section 5.3): the low 32 bits of the tick
  * count times the tick period in microseconds, modulo 2^32. Every reader
@@ -710,6 +736,7 @@ VOID CmThrAccessors(PCM_NHI nhi)
     nhi->Host.ClockUs = cmClockUs;
     nhi->Host.TickUs = nhi->ClockTickUs;
     nhi->Host.Cancelled = cmCancelled;
+    nhi->Host.BootMs = cmBootMs;
     nhi->AccessClass = CM_ACCESS_ORDINARY;
     KeQueryTickCount(&ticks);
     nhi->ClockLast = ticks.LowPart;
@@ -881,7 +908,7 @@ VOID CmPowerSetSystem(PCM_NHI nhi, SYSTEM_POWER_STATE state)
 /* Whether the system is (or is going) anywhere but S0, read under
  * WorkLock: then no client is activated. IRQL: <= DISPATCH_LEVEL. */
 /* IRQL: <= DISPATCH_LEVEL, as the comment above says; takes WorkLock for the
- * read, so no caller may hold WorkLock. Called by cmConfigOnce,
+ * read, so no caller may hold WorkLock. Called by cmConfigRequest,
  * CmThrLiveness, rdcu_cm_nhi.c's start and activation paths and
  * rdcu_cm_qryos.c, on the thread or the PnP path. */
 BOOLEAN CmPowerSleeping(PCM_NHI nhi)

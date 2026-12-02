@@ -910,6 +910,25 @@ int inst_inf_provider_is_rdc(const char *text)
     return 0;
 }
 
+int inst_inf_rdc_driver(const char *text, const char *name, const char *file)
+{
+    const char *p = text;
+    char line[INST_LINE_CHARS];
+    char field[INST_LINE_CHARS];
+
+    if (!inst_inf_provider_is_rdc(text)) {
+        return 0;
+    }
+    while ((p = inst_raw_line(p, line, sizeof(line))) != NULL) {
+        if (inst_inf_field(line, 0, field, sizeof(field)) && inst_eq(field, "HKR") &&
+            inst_inf_field(line, 2, field, sizeof(field)) && inst_eq(field, name) &&
+            inst_inf_field(line, 4, field, sizeof(field)) && inst_eq(field, file)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int inst_inf_is_ours_for(const char *text, const char *service)
 {
     char line[INST_LINE_CHARS];
@@ -940,6 +959,15 @@ int inst_inf_is_ours_for(const char *text, const char *service)
         }
     }
     return 0;
+}
+
+int inst_inf_older_owned(const char *old, const char *package, const char *service)
+{
+    INST_U32 found[4], latest[4];
+
+    return old != NULL && package != NULL && inst_inf_is_ours_for(old, service) &&
+           inst_inf_is_ours_for(package, service) && inst_inf_driverver(old, found) &&
+           inst_inf_driverver(package, latest) && inst_ver_cmp(found, latest) < 0;
 }
 
 int inst_inf_is_ours(const char *text)
@@ -1322,10 +1350,10 @@ int inst_group_verdict(int anyNewer, int anyUnknown, int binary, int force)
     return INST_GROUP_OK;
 }
 
-int inst_uas_fix_9x(int nt, INST_U32 minor, int isUas, INST_U32 problem,
+int inst_uas_fix_9x(int nt, INST_U32 minor, int mapper, INST_U32 problem,
                     int ntmapPresent)
 {
-    if (nt || !isUas || problem != 2UL || ntmapPresent) {
+    if (nt || !mapper || problem != 2UL || ntmapPresent) {
         return INST_UASFIX_NONE;
     }
     return minor == 90UL ? INST_UASFIX_ME_STICK : INST_UASFIX_NUSB;
@@ -1601,77 +1629,6 @@ int inst_path_append(const char *list, const char *dir, char *out, size_t cap)
     return 1;
 }
 
-int inst_other_9x_stageable(int set, const char *id)
-{
-    return (set == INST_SET_FREE || set == INST_SET_NONFREE ||
-            set == INST_SET_EXT) && id != NULL &&
-           id[0] != '\0';
-}
-
-int inst_other_9x_keeps(int carried, int stageHere)
-{
-    return !carried || stageHere;
-}
-
-void inst_other_copy_only_line(char *out, size_t cap, const char *desc,
-                               const char *const *folders, int n)
-{
-    int i;
-    int any = 0;
-
-    if (cap == 0) {
-        return;
-    }
-    inst_copy(out, desc != NULL ? desc : "", cap);
-    for (i = 0; i < n; i++) {
-        if (folders[i] == NULL || folders[i][0] == '\0') {
-            continue;
-        }
-        strncat(out, any ? "; " : ": ", cap - strlen(out) - 1);
-        strncat(out, folders[i], cap - strlen(out) - 1);
-        any = 1;
-    }
-}
-
-void inst_other_rest_text(char *out, size_t cap, int part, int set,
-                          const char *dir, int copy, int replaced,
-                          int earlier)
-{
-    if (cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    if (!copy) {
-        if (part != 0) {
-            return;
-        }
-        inst_copy(out, "Not copied: tick the box above to copy these drivers "
-                  "and choose which to stage.", cap);
-        if (earlier) {
-            strncat(out, " Earlier staged drivers are listed above.",
-                    cap - strlen(out) - 1);
-        }
-        return;
-    }
-    if (part == 0) {
-        inst_copy(out, "Ticked: staged, so Windows finds the driver itself.",
-                  cap);
-        strncat(out, replaced ? " This replaces the earlier copy and its "
-                "staging." : earlier ? " Earlier staged drivers are listed "
-                "above." : "", cap - strlen(out) - 1);
-        return;
-    }
-    inst_copy(out, "Not ticked: copied only. When Windows asks for a "
-              "driver, choose Specify a location and select the package's "
-              "folder under ", cap);
-    strncat(out, dir != NULL && dir[0] != '\0' ? dir : "the install folder",
-            cap - strlen(out) - 1);
-    strncat(out, "\\", cap - strlen(out) - 1);
-    strncat(out, inst_other_folder(set),
-            cap - strlen(out) - 1);
-    strncat(out, ".", cap - strlen(out) - 1);
-}
-
 int inst_9x_devicepath_max(int me)
 {
     return me ? INST_ME_DEVICEPATH_MAX : INST_9X_DEVICEPATH_MAX;
@@ -1681,41 +1638,6 @@ const char *inst_9x_devicepath_harm(int me)
 {
     return me ? "Windows ME's hardware wizard stops responding" :
                 "Windows 98 SE's hardware wizard finds no driver";
-}
-
-int inst_9x_devicepath_project(const char *base, const char *const *folders,
-                               int n, int *fits, int max)
-{
-    char cur[INST_9X_DEVICEPATH_MAX + 2];
-    char next[INST_9X_DEVICEPATH_MAX + 2];
-    int i;
-    int bad = 0;
-
-    for (i = 0; i < n; i++) {
-        fits[i] = 0;
-    }
-    if (max <= 0 || max > INST_9X_DEVICEPATH_MAX) {
-        max = INST_9X_DEVICEPATH_MAX;
-    }
-    if (strlen(base) > (size_t)max) {
-        return -1;
-    }
-    inst_copy(cur, base, sizeof(cur));
-    for (i = 0; i < n; i++) {
-        const char *f = folders[i];
-        if (f == NULL || f[0] == '\0' || strchr(f, ';') != NULL) {
-            bad = 1;
-            continue;
-        }
-        /* next holds at most the limit and its zero: a longer result is a
-         * refusal of inst_path_append, so the folder is left out. */
-        if (inst_path_append(cur, f, next, (size_t)max + 1) < 0) {
-            continue;
-        }
-        inst_copy(cur, next, sizeof(cur));
-        fits[i] = 1;
-    }
-    return bad ? -1 : (int)strlen(cur);
 }
 
 int inst_9x_devicepath_room(const char *withDir, int max)
@@ -2246,19 +2168,15 @@ const INST_VALUE instValues[] = {
       "keep devices on root ports as they were after standby or "
       "hibernation resets the controller",
       NULL, 0, { "off", "on", NULL, NULL } },
-    /* Task 49.34 (design record 20 section 4.3.4, M18; owner):
-     * asked on 2000 and later, 0 or 1 (2 and 3 by /set and Advanced); no
-     * INF writes it, so its default is the driver's for this Windows
-     * (inst_keepbot_default, NoInf). The draft texts are the owner's to
-     * rephrase. */
-    { "RdcUsbResumeKeepBot", INST_INF_XHCI, INST_APPLY_NT_XHCI, 0x3UL, 0xFUL,
-      "keep a USB drive that is not UAS as it was, with its drive letter "
-      "and open files, after hibernation or standby resets the controller",
-      "a drive swapped during the sleep for one with the same serial number "
-      "and the same size is not noticed.", 0xEUL,
+    /* Draft wording (design record 0128). The INF default depends on
+     * the Windows version (inst_keepbot_default). */
+    { "RdcUsbResumeKeepBot", INST_INF_XHCI, INST_APPLY_NT_XHCI, 0x7UL, 0xFUL,
+      "keep a USB Bulk-Only drive's drive letter and open files when "
+      "the controller starts afresh after standby or hibernation",
+      "The drive is found again if its serial identity, capacity or first "
+      "block changed or could not be verified.", 0xEUL,
       { "off", "after hibernation", "after standby",
-        "after hibernation and standby", NULL },
-      0, 0, 1, 0UL },
+        "after hibernation and standby", NULL } },
     { "RdcUsbUsb2Bos", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
       "read a USB 2.1 device's BOS descriptor to see whether it can run at "
       "SuperSpeed",
@@ -3618,9 +3536,11 @@ const char *inst_def_only(const INST_VALUE *v)
 
 INST_U32 inst_keepbot_default(const INST_ENV *env)
 {
-    return (env != NULL && env->Nt && env->Major == 5UL && env->Minor == 0UL)
-               ? 1UL
-               : 0UL;
+    if (env == NULL || !env->Nt) {
+        return 0UL;
+    }
+    return (env->Major < 5UL || (env->Major == 5UL && env->Minor == 0UL))
+               ? 1UL : 2UL;
 }
 
 int inst_keepbot_seed(int nt, int targets, int answered, int mwState,
@@ -4366,24 +4286,24 @@ static int driver_choice(const char *a, INST_OPTS *opts)
 {
     static const char *const names[] = {
         "basic", "nobasic", "class", "noclass", "mfr", "nomfr",
-        "ext", "noext", "uas", "nouas", "storage", "nostorage"
+        "uas", "nouas", "storage", "nostorage"
     };
     INST_CHOICE c;
     int i;
     memset(&c, 0, sizeof(c));
-    for (i = 0; i < 12; i++) {
+    for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
         if (inst_switch(a, names[i])) {
             c.Tick = (i % 2) == 0;
-            if (i < 8) {
+            if (i < 6) {
                 c.Tier = i / 2 + 1;
             } else {
                 c.Alias = 1;
-                inst_copy(c.Id, i < 10 ? "rdcuas" : "rdcumsc", sizeof(c.Id));
+                inst_copy(c.Id, i < 8 ? "rdcuas" : "rdcumsc", sizeof(c.Id));
             }
             break;
         }
     }
-    if (i == 12) {
+    if (i == (int)(sizeof(names) / sizeof(names[0]))) {
         if ((a[0] != '/' && a[0] != '-') ||
             (!inst_starts(a + 1, "drv:") &&
              !inst_starts(a + 1, "nodrv:"))) {
@@ -4391,7 +4311,8 @@ static int driver_choice(const char *a, INST_OPTS *opts)
         }
         c.Tick = inst_starts(a + 1, "drv:");
         a += c.Tick ? 5 : 7;
-        if (*a == '\0' || strlen(a) >= sizeof(c.Id)) {
+        if (*a == '\0' || strlen(a) >= sizeof(c.Id) ||
+            strchr(a, '/') != NULL) {
             return -1;
         }
         inst_copy(c.Id, a, sizeof(c.Id));
@@ -4580,9 +4501,10 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
             (inst_starts(a + 1, "wdmfree") ||
              inst_starts(a + 1, "wdmnonfree") ||
              inst_switch(a, "free") || inst_switch(a, "nonfree") ||
-             inst_switch(a, "freestage") || inst_switch(a, "nonfreestage"))) {
+             inst_switch(a, "freestage") || inst_switch(a, "nonfreestage") ||
+              inst_switch(a, "ext") || inst_switch(a, "noext"))) {
             inst_err(err, errCap, "Old driver-set switches are retired; use "
-                     "/basic, /class, /mfr, /ext or /drv:<id>.", NULL);
+                     "/basic, /class, /mfr or /drv:<id>.", NULL);
             return 1;
         }
         if (inst_switch(a, "list")) {
@@ -4659,83 +4581,6 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
         } else if (inst_switch(a, "nostorage")) {
             opts->NoStorage = 1;
             opts->Storage = 0;
-        } else if (inst_switch(a, "free") || inst_switch(a, "wdmfree:copy")) {
-            opts->Free = 1;
-        } else if (inst_switch(a, "nonfree") ||
-                   inst_switch(a, "wdmnonfree:copy")) {
-            opts->NonFree = 1;
-        } else if (inst_switch(a, "wdmfree:trust")) {
-            opts->FreeTrust = 1;
-            opts->Free = 1;
-        } else if (inst_switch(a, "freestage") ||
-                   inst_switch(a, "nonfreestage")) {
-            /* Record 26 section 6.7.11: never read as a subset. */
-            inst_err(err, errCap, inst_eq(a + 1, "freestage") ?
-                     "/freestage staged a whole set; name the packages: "
-                     "/wdmfree:stage=<class/package>,... (INSTALL /console "
-                     "/list lists them)" :
-                     "/nonfreestage staged a whole set; name the packages: "
-                     "/wdmnonfree:stage=<class/package>,... (INSTALL "
-                     "/console /list lists them)", NULL);
-            return 1;
-        } else if (inst_switch(a, "wdmfree:stage") ||
-                   inst_switch(a, "wdmnonfree:stage") ||
-                   ((a[0] == '/' || a[0] == '-') &&
-                    (inst_starts(a + 1, "wdmfree:stage=") ||
-                     inst_starts(a + 1, "wdmnonfree:stage=")))) {
-            int set = inst_starts(a + 1, "wdmfree:") ? INST_SET_FREE
-                                                     : INST_SET_NONFREE;
-            char joined[INST_PKG_MAX * INST_PKG_ID_CHARS];
-            const char *list;
-            int n;
-            if (strchr(a, '=') != NULL) {
-                list = strchr(a, '=') + 1;
-            } else {
-                /* COMMAND.COM splits a batch file's arguments at '=' and
-                 * at ',', so INSTALL.BAT hands on /wdmfree:stage=a/b,c/d as
-                 * /wdmfree:stage a/b c/d: take back the ids that follow. */
-                size_t used = 0;
-                joined[0] = '\0';
-                while (i + 1 < argc && argv[i + 1][0] != '/' &&
-                       argv[i + 1][0] != '-' &&
-                       strchr(argv[i + 1], '/') != NULL) {
-                    size_t len = strlen(argv[i + 1]);
-                    if (used + len + 2 > sizeof(joined)) {
-                        inst_err(err, errCap, "not a package list "
-                                 "(<class>/<package>,...): ", argv[i + 1]);
-                        return 1;
-                    }
-                    if (used != 0) {
-                        joined[used++] = ',';
-                    }
-                    memcpy(joined + used, argv[i + 1], len + 1);
-                    used += len;
-                    i++;
-                }
-                if (used == 0) {
-                    inst_err(err, errCap, a, " needs =<class/package>,...");
-                    return 1;
-                }
-                list = joined;
-            }
-            if (opts->StageCount[set] != 0) {
-                inst_err(err, errCap, set == INST_SET_FREE ?
-                         "/wdmfree:stage= given twice" :
-                         "/wdmnonfree:stage= given twice", NULL);
-                return 1;
-            }
-            n = inst_other_id_list(list, opts->StageIds[set], INST_PKG_MAX);
-            if (n <= 0) {
-                inst_err(err, errCap, "not a package list (<class>/<package>"
-                         ",...): ", list);
-                return 1;
-            }
-            opts->StageCount[set] = n;
-            if (set == INST_SET_FREE) {
-                opts->Free = 1;
-            } else {
-                opts->NonFree = 1;
-            }
         } else if (inst_switch(a, "notray")) {
             opts->NoTray = 1;
         } else if (inst_switch(a, "faster")) {
@@ -5041,13 +4886,6 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
         (opts->Uninstall || opts->Devices || opts->Eject)) {
         inst_err(err, errCap, opts->Storage ? "/storage belongs to an install"
                  : "/nostorage belongs to an install", NULL);
-        return 1;
-    }
-    if ((opts->Free || opts->NonFree) &&
-        (opts->Uninstall || opts->Devices || opts->Eject)) {
-        inst_err(err, errCap, opts->Free ? "/wdmfree: and /free belong to an "
-                 "install" : "/wdmnonfree: and /nonfree belong to an install",
-                 NULL);
         return 1;
     }
     if (opts->Storage && opts->NoStorage) {
@@ -6735,12 +6573,6 @@ const char *inst_os_name(int nt, INST_U32 major, INST_U32 minor,
     return "Windows";
 }
 
-/* Change the initial UAS policy here. Explicit choices are applied later. */
-int inst_uas_default(int xhci)
-{
-    return xhci != 0;
-}
-
 int inst_di_nocopy(int controller, int controllerCopied, int placed)
 {
     return (controller && controllerCopied) || placed;
@@ -7447,9 +7279,9 @@ int inst_tb_port_known(const char *hw, size_t hwBytes)
     return 0;
 }
 
-int inst_tools_only(int usbIn, int tbIn, int otherIn, int storIn)
+int inst_tools_only(int usbIn, int tbIn, int storIn)
 {
-    return !usbIn && !tbIn && !otherIn && !storIn;
+    return !usbIn && !tbIn && !storIn;
 }
 
 const char *inst_tools_only_text(void)
@@ -7679,8 +7511,8 @@ const char *inst_pkg_rel(int fam, const char *local)
 
 static int inst_name83(const char *s, size_t len);
 
-/* The copy journal outlives the package table, including renamed files.
- * Restrict it to the 9x offer layout. Realtek has its own journal. */
+/* The copy journals outlive the package table, including renamed files.
+ * Only the shared staging and per-family Have Disk layouts are valid. */
 int inst_pkg_offer_file(const char *rel)
 {
     const char *part;
@@ -7688,11 +7520,14 @@ int inst_pkg_offer_file(const char *rel)
     int dirs = 1;
     int i;
 
-    if (rel == NULL || !inst_starts(rel, "USBDRV\\") ||
-        inst_starts(rel, "USBDRV\\storage\\")) {
+    if (rel == NULL || !inst_starts(rel, "USBDRV\\")) {
         return 0;
     }
     part = rel + sizeof("USBDRV\\") - 1;
+    if (inst_starts(rel, INST_9X_OFFER_DIR "\\")) {
+        part = rel + sizeof(INST_9X_OFFER_DIR);
+        return inst_name83(part, strlen(part));
+    }
     if (inst_starts(part, "test\\")) {
         dirs = 2;
     }
@@ -7703,9 +7538,11 @@ int inst_pkg_offer_file(const char *rel)
         }
         part = end + 1;
     }
-    return inst_starts(part, "98-me\\") &&
-           inst_name83(part + sizeof("98-me\\") - 1,
-                       strlen(part + sizeof("98-me\\") - 1));
+    end = strchr(part, '\\');
+    return end != NULL &&
+           ((end - part == 5 && inst_starts(part, "98-me\\")) ||
+            inst_starts(part, "nt-x86\\") || inst_starts(part, "nt-x64\\")) &&
+           inst_name83(end + 1, strlen(end + 1));
 }
 
 const char *inst_pkg_local_rel(int fam, const char *local)
@@ -7713,6 +7550,51 @@ const char *inst_pkg_local_rel(int fam, const char *local)
     const char *rel = inst_pkg_rel(fam, local);
     return fam == INST_FAM_9X && rel != NULL && inst_pkg_offer_file(rel) ?
            rel : local;
+}
+
+/* README files stay in the extracted download. */
+const char *inst_pkg_9x_offer_leaf(const char *rel)
+{
+    const char *leaf;
+
+    if (!inst_pkg_offer_file(rel) || inst_starts(rel, INST_9X_OFFER_DIR "\\") ||
+        inst_starts(rel, "USBDRV\\storage\\") ||
+        inst_starts(rel, "USBDRV\\bot\\")) {
+        return NULL;
+    }
+    leaf = strrchr(rel, '\\') + 1;
+    if (leaf - rel < 7 || !inst_starts(leaf - 6, "98-me\\")) return NULL;
+    return inst_eq(leaf, "README") || inst_starts(leaf, "README.") ? NULL : leaf;
+}
+
+int inst_pkg_9x_offer_unique(const INST_PKG_FILE *files, int count)
+{
+    int i, j;
+
+    for (i = 0; i < count; i++) {
+        const char *leaf = inst_pkg_9x_offer_leaf(files[i].Fam[INST_FAM_9X]);
+        if (leaf != NULL) {
+            for (j = 0; j < i; j++) {
+                const char *other = inst_pkg_9x_offer_leaf(files[j].Fam[INST_FAM_9X]);
+                if (other != NULL && inst_eq(leaf, other)) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+const char *inst_pkg_stage_rel(const char *rel, char *staged, size_t cap)
+{
+    const char *leaf = inst_pkg_9x_offer_leaf(rel);
+
+    if (leaf == NULL) {
+        return rel;
+    }
+    inst_copy(staged, INST_9X_OFFER_DIR "\\", cap);
+    inst_copy(staged + strlen(staged), leaf, cap - strlen(staged));
+    return staged;
 }
 
 int inst_pkg_offer_devicepath(const char *list, const char *dir,
@@ -7928,6 +7810,81 @@ int inst_scsi_disk_of(const char *instance, const char *unitId,
     }
     return inst_eqn(instance + n, target, strlen(target)) &&
            inst_eq(instance + n + strlen(target), lun);
+}
+
+/* USB mass-storage compatible IDs carry the selected interface protocol. */
+int inst_usb_storage(const char *ids, size_t bytes)
+{
+    static const char prefix[] = "USB\\Class_08";
+    static const char uas[] = "USB\\Class_08&SubClass_06&Prot_62";
+    size_t off = 0;
+    int storage = INST_USB_STORAGE_NONE;
+
+    while (ids != NULL && off < bytes && ids[off] != '\0') {
+        const char *id = ids + off;
+        const char *end = (const char *)memchr(id, '\0', bytes - off);
+        size_t n;
+
+        if (end == NULL) {
+            break;
+        }
+        n = (size_t)(end - id);
+        if (n >= sizeof(prefix) - 1 && inst_starts(id, prefix) &&
+            (id[sizeof(prefix) - 1] == '\0' || id[sizeof(prefix) - 1] == '&')) {
+            if (inst_eq(id, uas)) {
+                return INST_USB_STORAGE_UAS;
+            }
+            storage = INST_USB_STORAGE_BULK;
+        }
+        off += n + 1;
+    }
+    return storage;
+}
+
+int inst_usb_binding(int transport, const char *image, int imageState)
+{
+    int verdict = 0;
+
+    if (inst_eq(image, "xhciuas.sys") || (*image && imageState == 0)) {
+        verdict |= INST_USB_STALE;
+    }
+    if (transport != INST_USB_STORAGE_NONE && !inst_eq(image, "rdcuas.sys") &&
+        !inst_eq(image, "usbstor.sys") && !inst_eq(image, "rdcumsc.sys")) {
+        verdict |= INST_USB_OTHER_STORAGE;
+    }
+    return verdict;
+}
+
+int inst_usb_clear_binding(int verdict, int absent, int windowsPath)
+{
+    return (verdict & INST_USB_STALE) && absent && windowsPath == 0;
+}
+
+int inst_uas_ios_disk(const char *id)
+{
+    return inst_starts(id, "RDCUUAS\\IosDisk\\");
+}
+
+int inst_uas_disk_letter(const char *service, int started, const char *letters,
+                         INST_U32 driveMask)
+{
+    const char *p;
+
+    if (!started || !inst_eq(service, "rdcuasio")) {
+        return 0;
+    }
+    for (p = letters; *p; p++) {
+        int c = (*p >= 'a' && *p <= 'z') ? *p - 'a' + 'A' : *p;
+        if (c >= 'A' && c <= 'Z' && (driveMask & (1UL << (c - 'A')))) {
+            return c;
+        }
+    }
+    return 0;
+}
+
+int inst_uas_boot_due(unsigned long nonce, int sameBoot)
+{
+    return nonce != 0 && sameBoot == 0;
 }
 
 int inst_uas_unit_id(const char *id)
@@ -8364,9 +8321,8 @@ static int inst_value_question_at(char *out, size_t cap, int index,
         if (now[i].State > 0) {
             inst_cat_number(line, sizeof(line), now[i].Value);
         } else {
-            /* A value no INF writes (NoInf) stays unset: the driver's own
-             * default is what runs (XhciResumeKeepBot, record 20 section
-             * 4.3.4 M18). */
+            /* For a value absent from the INF the driver supplies
+             * the default. */
             inst_cat(line, sizeof(line),
                      now[i].State != 0 ? "new install, the default "
                      : instValues[index].NoInf ? "not set, the driver uses "
@@ -8787,8 +8743,16 @@ int inst_di_path(const char *p)
     return 1;
 }
 
+static int inst_di_no_device(int job)
+{
+    return job == INST_DI_PROBE || job == INST_DI_INDEX;
+}
+
 static const char *inst_di_job_word(int job)
 {
+    if (job == INST_DI_INDEX) {
+        return "index";
+    }
     return job == INST_DI_INSTALL ? "install" :
            job == INST_DI_REMOVE ? "remove" :
            job == INST_DI_REMOVESTALE ? "removestale" : "probe";
@@ -8883,20 +8847,48 @@ int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
                        unsigned long hwnd, const char *devId, const char *inf,
                        int force, int quiet, int nocopy)
 {
+    return inst_di_jobfile_section(out, cap, job, result, hwnd, devId, inf,
+                                   NULL, force, quiet, nocopy);
+}
+
+int inst_di_uas_section(int bound, const char *service, const char *current,
+                        const char **section)
+{
+    *section = NULL;
+    if (!bound) {
+        *section = "Uas.Dev";
+    } else if (!service[0] || inst_eq(service, "rdcuas")) {
+        if (inst_eq(current, "Uas.Dev")) {
+            *section = "Uas.Dev";
+        } else if (inst_eq(current, "Uas.MapDev")) {
+            *section = "Uas.MapDev";
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
+                            unsigned long hwnd, const char *devId, const char *inf,
+                            const char *section, int force, int quiet, int nocopy)
+{
     char t[INST_DI_JOB_BYTES + 64];
     size_t n;
 
     if (cap > 0) {
         out[0] = '\0';
     }
-    if ((job != INST_DI_PROBE && job != INST_DI_INSTALL &&
+    if ((!inst_di_no_device(job) && job != INST_DI_INSTALL &&
          job != INST_DI_REMOVE && job != INST_DI_REMOVESTALE) ||
         (job == INST_DI_REMOVESTALE && inst_bus_id(devId) != 1) ||
         result == NULL || strlen(result) > 255 || !inst_di_path(result) ||
-        hwnd > 65535UL) {
+        hwnd > 65535UL ||
+        (section != NULL &&
+         (job != INST_DI_INSTALL || !inst_di_operand(section, DI_SECTION_MAX)))) {
         return 0;
     }
-    if (job != INST_DI_PROBE && !inst_di_operand(devId, 200)) {
+    if (!inst_di_no_device(job) && !inst_di_operand(devId, 200)) {
         return 0;
     }
     if (job == INST_DI_INSTALL &&
@@ -8912,7 +8904,7 @@ int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
     inst_cat(t, sizeof(t), "\r\nHWND ");
     inst_cat_number(t, sizeof(t), (INST_U32)hwnd);
     inst_cat(t, sizeof(t), "\r\n");
-    if (job != INST_DI_PROBE) {
+    if (!inst_di_no_device(job)) {
         inst_cat(t, sizeof(t), "DEVICE ");
         inst_cat(t, sizeof(t), devId);
         inst_cat(t, sizeof(t), "\r\n");
@@ -8921,6 +8913,11 @@ int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
         inst_cat(t, sizeof(t), "INF ");
         inst_cat(t, sizeof(t), inf);
         inst_cat(t, sizeof(t), "\r\n");
+        if (section != NULL) {
+            inst_cat(t, sizeof(t), "SECTION ");
+            inst_cat(t, sizeof(t), section);
+            inst_cat(t, sizeof(t), "\r\n");
+        }
         if (force || quiet || nocopy) {
             inst_cat(t, sizeof(t), "FLAGS");
             if (force) {
@@ -8943,7 +8940,7 @@ int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
     return 1;
 }
 
-/* The next line of text into line (CR and LF removed); NULL at the end. */
+/* The next line of text without its terminator; NULL at the end. */
 static const char *inst_di_line(const char *p, char *line, size_t cap)
 {
     size_t n = 0;
@@ -8952,7 +8949,7 @@ static const char *inst_di_line(const char *p, char *line, size_t cap)
         return NULL;
     }
     while (*p != '\0' && *p != '\n') {
-        if (*p != '\r' && n + 1 < cap) {
+        if ((*p != '\r' || (p[1] != '\n' && p[1] != '\0')) && n + 1 < cap) {
             line[n++] = *p;
         }
         p++;
@@ -9034,6 +9031,7 @@ int inst_di_parse(const char *text, const char *version, int job,
     int lines = 0;
     int versionOk = 0;
     int jobOk = 0;
+    int drivers = 0;
     int results = 0;
     int after = 0;
     INST_U32 count = 0;
@@ -9069,13 +9067,23 @@ int inst_di_parse(const char *text, const char *version, int job,
         } else if (strcmp(w, "JOB") == 0) {
             jobOk = inst_di_word(line, 1, w, sizeof(w)) &&
                     inst_eq(w, inst_di_job_word(job));
-            if (jobOk && job != INST_DI_PROBE) {
+            if (jobOk && !inst_di_no_device(job)) {
                 jobOk = inst_di_word(line, 2, w, sizeof(w)) &&
                         inst_eq(w, devId);
             }
             if (jobOk && job == INST_DI_INSTALL) {
                 jobOk = inst_di_word(line, 3, w, sizeof(w)) &&
                         inst_eq(w, inf);
+            }
+        } else if (job == INST_DI_INSTALL && strcmp(w, "DRIVER") == 0) {
+            const char *desc = inst_di_rest(line, 2);
+            const char *end = *desc == '"' ? strchr(desc + 1, '"') : NULL;
+
+            r->Section[0] = '\0';
+            if (++drivers == 1 && end != NULL && strncmp(end + 1, " rank ", 6) == 0 &&
+                inst_di_word(line, 2, w, sizeof(w)) &&
+                inst_di_operand(w, DI_SECTION_MAX) && strcmp(w, "-") != 0) {
+                inst_copy(r->Section, w, sizeof(r->Section));
             }
         } else if (strcmp(w, "RESULT") == 0) {
             results++;
@@ -9108,7 +9116,10 @@ int inst_di_parse(const char *text, const char *version, int job,
         !jobOk || results > 1) {
         return INST_DI_V_NONE;
     }
-    if (job == INST_DI_PROBE) {
+    if (job == INST_DI_INDEX) {
+        verdict = (results == 1 && inst_eq(word, "indexed")) ?
+                  INST_DI_V_PROBED : INST_DI_V_NONE;
+    } else if (job == INST_DI_PROBE) {
         /* The probe's one verdict word (the helper writes "probed"): any
          * other, or none, is no clean probe (record 27 section 4.2). */
         verdict = (results == 1 && inst_eq(word, "probed")) ?
@@ -9159,6 +9170,12 @@ int inst_di_outcome(int job, int verdict)
     default:
         return INST_DI_OUT_FAILED;   /* failed, or the helper did not finish */
     }
+}
+
+int inst_enum9x_stale(int outcome, int enumExists, unsigned long locateStatus)
+{
+    return outcome == INST_DI_OUT_ABSENT && enumExists == 1 &&
+           locateStatus == INST_CR_NO_SUCH_DEVNODE;
 }
 
 int inst_di_unfinished(int verdict)
@@ -9452,18 +9469,13 @@ const INST_PAGE_TEXT instPageTexts[] = {
     { INST_PT_DRIVERS_T,
       "Runs USB 3 controllers, hubs and devices.",
       272, 16 },
-    { INST_PT_UAS, "UAS disk driver (rdcuas.sys)", 258, 10 },
-    { INST_PT_UAS_T,
-      "Untick only if you use another UAS driver. Bulk-Only disks are not "
-      "affected.",
-      260, 18 },
-    { INST_PT_STOR, "USB storage on Win 98 SE",
+    { INST_PT_STOR, "USB Mass Storage drivers",
       284, 10 },
-    /* Under the row with the detection's line, whole (owner:
-     * succinct, no box that scrolls; task 44.36). */
     { INST_PT_STOR_T,
-      "Ticked: the RDC storage driver is installed where none serves the "
-      "disks; unticked, NUSB's storage keeps serving them.",
+      "NUSB storage found. Setup keeps it. Tick to also install RDC's.",
+      272, 16 },
+    { INST_PT_STOR_HALF,
+      "USBSTOR.INF found alone. NTMAP.INF may take a disk and stop Windows.",
       272, 16 },
     { INST_PT_TB,
       "Experimental support for Thunderbolt / USB4 (rdcucm.sys)", 270, 10 },
@@ -9615,14 +9627,9 @@ const INST_PAGE_TEXT instPageTexts[] = {
       184, 10 },
     /* Roadmap task 11.1: the class drivers' page (a draft). */
     { INST_PT_CLASS,
-      "Function drivers: select Basic, Class, Manufacturer and Test drivers. "
-      "Focus a box for its details.",
-      284, 18 },
-    /* Roadmap task 11.9: the external drivers' page (a draft). */
-    { INST_PT_EXT,
-      "External drivers: select eligible packages from this download. "
-      "Focus a box for its details.",
-      284, 18 },
+      "Setup copies all drivers for this Windows to the install folder. "
+      "Only the ticked drivers are staged so Windows can install them automatically.",
+      284, 24 },
     { INST_PT_GATE,
       "If Windows has a hardware wizard open (Found New Hardware, Add New "
       "Hardware), finish it first: click Next until Finish, even if it "
@@ -11012,6 +11019,25 @@ const char *const instStorBulkIds[INST_STOR_BULK_IDS] = {
     "USB\\Class_08&SubClass_06&Prot_50"
 };
 
+static int uas_storage_unit(const char *ids, size_t bytes)
+{
+    size_t at = 0;
+    size_t end;
+
+    while (ids != NULL && at < bytes && ids[at] != '\0') {
+        for (end = at; end < bytes && ids[end] != '\0'; end++) {
+        }
+        if (end == bytes) {
+            break;
+        }
+        if (inst_uas_unit_id(ids + at)) {
+            return 1;
+        }
+        at = end + 1;
+    }
+    return 0;
+}
+
 int inst_stor_kind(const char *hw, size_t hwBytes, const char *compat,
                    size_t compatBytes)
 {
@@ -11020,6 +11046,13 @@ int inst_stor_kind(const char *hw, size_t hwBytes, const char *compat,
     };
     int i;
 
+    if (uas_storage_unit(hw, hwBytes) || uas_storage_unit(compat, compatBytes)) {
+        return INST_STOR_KIND_UAS_UNIT;
+    }
+    if (inst_msz_has(hw, hwBytes, "USB\\Class_08&SubClass_06&Prot_62") ||
+        inst_msz_has(compat, compatBytes, "USB\\Class_08&SubClass_06&Prot_62")) {
+        return INST_STOR_KIND_UAS;
+    }
     for (i = 0; i < 3; i++) {
         if (inst_msz_has(hw, hwBytes, unit[i]) ||
             inst_msz_has(compat, compatBytes, unit[i])) {
@@ -11056,37 +11089,11 @@ static void inst_catv(char *out, size_t cap, int n, ...)
     va_end(ap);
 }
 
-static const char *const instSysNames[INST_SYS_COUNT] = {
-    "W98SE", "WME", "W2K", "WXP", "WXP64", "WVISTA", "WVISTA64", "W7",
-    "W7X64", "W8", "W8X64", "W10", "W10X64"
-};
-
 const char *inst_other_folder(int set)
 {
     return set == INST_SET_EXT ? "EXTDRV" :
            set == INST_SET_FREE ? INST_WDMFREE_DIR :
            set == INST_SET_NONFREE ? INST_NONFREE_DIR : "";
-}
-
-const char *inst_other_sums(int set)
-{
-    return set == INST_SET_EXT ? INST_EXT_SUMS :
-           set == INST_SET_FREE ? INST_WDMFREE_SUMS :
-           set == INST_SET_NONFREE ? INST_NONFREE_SUMS : "";
-}
-
-const char *inst_other_prefix(int set)
-{
-    return set == INST_SET_EXT ? "external" :
-           set == INST_SET_FREE ? "free" :
-           set == INST_SET_NONFREE ? "non-free" : "";
-}
-
-const char *inst_other_address(int set)
-{
-    return set == INST_SET_EXT ? "https://github.com/yeokm1/rdc-usb-external-drivers" :
-           set == INST_SET_FREE ? "https://github.com/yeokm1/usb-wdm-free"
-                                : "https://github.com/yeokm1/usb-wdm-nonfree";
 }
 
 const char *inst_other_subkey(int set)
@@ -11399,351 +11406,6 @@ static int name_put(char *out, size_t cap, int base, const char *product)
     return 1;
 }
 
-int inst_sys_token(int nt, unsigned long major, unsigned long minor,
-                   unsigned long build, int is64)
-{
-    if (!nt) {
-        if (major == 4 && minor == 10 && build == 2222) {
-            return 0;
-        }
-        if (major == 4 && minor == 90) {
-            return 1;
-        }
-        return -1;
-    }
-    if (major == 5 && minor == 0) {
-        return is64 ? -1 : 2;
-    }
-    if (major == 5 && minor == 1) {
-        return is64 ? -1 : 3;
-    }
-    if (major == 5 && minor == 2) {
-        return is64 ? 4 : -1;
-    }
-    if (major == 6 && minor == 0) {
-        return is64 ? 6 : 5;
-    }
-    if (major == 6 && minor == 1) {
-        return is64 ? 8 : 7;
-    }
-    if (major == 6 && (minor == 2 || minor == 3)) {
-        return is64 ? 10 : 9;
-    }
-    if (major == 10 && minor == 0 && build < 22000UL) {
-        return is64 ? 12 : 11;
-    }
-    return -1;
-}
-
-const char *inst_sys_name(int tok)
-{
-    return tok >= 0 && tok < INST_SYS_COUNT ? instSysNames[tok] : "";
-}
-
-int inst_sys_mask(const char *list, INST_U32 *mask)
-{
-    char word[16];
-    const char *p = list;
-    int any = 0;
-    int i;
-    size_t n;
-
-    *mask = 0;
-    for (;;) {
-        while (*p == ' ' || *p == '\t') {
-            p++;
-        }
-        if (*p == '\0') {
-            break;
-        }
-        n = 0;
-        while (p[n] != '\0' && p[n] != ' ' && p[n] != '\t') {
-            n++;
-        }
-        if (n >= sizeof(word)) {
-            return 0;
-        }
-        memcpy(word, p, n);
-        word[n] = '\0';
-        p += n;
-        for (i = 0; i < INST_SYS_COUNT; i++) {
-            if (strcmp(word, instSysNames[i]) == 0) {
-                break;
-            }
-        }
-        if (i == INST_SYS_COUNT) {
-            return 0;
-        }
-        *mask |= (INST_U32)1 << i;
-        any = 1;
-    }
-    return any;
-}
-
-/* field i (0-based) of a '|'-separated line, trimmed of spaces and tabs;
- * 0 when the line has fewer fields or the field does not fit. */
-static int inst_field(const char *line, int i, char *out, size_t cap)
-{
-    const char *p = line;
-    const char *e;
-    size_t n;
-
-    while (i > 0) {
-        p = strchr(p, '|');
-        if (p == NULL) {
-            return 0;
-        }
-        p++;
-        i--;
-    }
-    e = strchr(p, '|');
-    if (e == NULL) {
-        e = p + strlen(p);
-    }
-    while (p < e && (*p == ' ' || *p == '\t')) {
-        p++;
-    }
-    while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' ||
-                     e[-1] == '\n')) {
-        e--;
-    }
-    n = (size_t)(e - p);
-    if (n >= cap) {
-        return 0;
-    }
-    memcpy(out, p, n);
-    out[n] = '\0';
-    return 1;
-}
-
-static int inst_blank_or_comment(const char *line)
-{
-    while (*line == ' ' || *line == '\t') {
-        line++;
-    }
-    return *line == '\0' || *line == '\r' || *line == '\n' || *line == '#';
-}
-
-static int inst_count_char(const char *s, char c)
-{
-    int n = 0;
-
-    for (; *s != '\0'; s++) {
-        if (*s == c) {
-            n++;
-        }
-    }
-    return n;
-}
-
-int inst_stage_parse(const char *line, const char *prefix,
-                     INST_STAGE_LINE *out)
-{
-    char f[INST_OTHER_REL_CHARS + 32];
-    size_t pl = strlen(prefix);
-
-    memset(out, 0, sizeof(*out));
-    if (inst_blank_or_comment(line)) {
-        return 0;
-    }
-    if (!inst_field(line, 0, f, sizeof(f))) {
-        return -1;
-    }
-    if (strcmp(f, "PACKAGE") == 0 || strcmp(f, "EXCLUDES") == 0 ||
-        strcmp(f, "COEXISTS") == 0) {
-        return 0;   /* metadata: inst_stage_meta's (section 6.7.11) */
-    }
-    if (inst_count_char(line, '|') != 3) {
-        return -1;
-    }
-    if (strcmp(f, "STAGE") == 0) {
-        out->Stage = 1;
-    } else if (strcmp(f, "COPY") != 0) {
-        return -1;
-    }
-    if (!inst_field(line, 1, f, sizeof(f)) ||
-        !inst_sys_mask(f, &out->Systems)) {
-        return -1;
-    }
-    if (!inst_field(line, 2, f, sizeof(f)) || strncmp(f, prefix, pl) != 0 ||
-        f[pl] != '/' || !inst_other_rel_ok(f + pl + 1)) {
-        return -1;
-    }
-    inst_copy(out->Inf, f + pl + 1, sizeof(out->Inf));
-    if (!inst_field(line, 3, out->Reason, sizeof(out->Reason))) {
-        return -1;
-    }
-    out->Models = 1;
-    return 1;
-}
-
-int inst_inf_has_models(const unsigned char *buf, unsigned long len)
-{
-    static const char want[] = "[manufacturer]";
-    char line[64];
-    unsigned long i = 0;
-    unsigned long step = 1;
-    unsigned long lo = 0;
-    size_t n = 0;
-    int skipping = 0;
-    int lead = 1;
-
-    if (buf == NULL) {
-        return 0;
-    }
-    if (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) {
-        step = 2;
-        i = 2;
-    } else if (len >= 2 && buf[0] == 0xFE && buf[1] == 0xFF) {
-        step = 2;
-        i = 2;
-        lo = 1;
-    } else if (len >= 3 && buf[0] == 0xEF && buf[1] == 0xBB &&
-               buf[2] == 0xBF) {
-        i = 3;
-    }
-    for (; i + step - 1 < len; i += step) {
-        unsigned int c = buf[i + lo];
-        if (step == 2 && buf[i + 1 - lo] != 0) {
-            c = '?';
-        }
-        if (c == '\r' || c == '\n') {
-            line[n] = '\0';
-            if (!skipping && inst_eq(line, want)) {
-                return 1;
-            }
-            n = 0;
-            skipping = 0;
-            lead = 1;
-            continue;
-        }
-        if (skipping) {
-            continue;
-        }
-        if (c == ';') {
-            skipping = 1;
-            line[n] = '\0';
-            if (inst_eq(line, want)) {
-                return 1;
-            }
-            continue;
-        }
-        if (lead && (c == ' ' || c == '\t')) {
-            continue;
-        }
-        lead = 0;
-        if (c == ' ' || c == '\t') {
-            /* Spaces inside or after the header: "[ Manufacturer ]" is not
-             * a form the setup engines' own INFs use; trailing ones end it. */
-            continue;
-        }
-        if (c == 0) {
-            c = '?';
-        }
-        if (n + 1 < sizeof(line)) {
-            line[n++] = (char)c;
-        } else {
-            skipping = 1;
-        }
-    }
-    line[n] = '\0';
-    return !skipping && inst_eq(line, want);
-}
-
-int inst_other_copy_folders(const INST_STAGE_LINE *lines, int n,
-                            const char *id, INST_U32 bit,
-                            char (*folders)[INST_OTHER_REL_CHARS], int cap,
-                            int *more)
-{
-    char pkg[INST_PKG_ID_CHARS];
-    char rel[INST_OTHER_REL_CHARS];
-    char seen[16][INST_OTHER_REL_CHARS];
-    int nSeen = 0;
-    int got = 0;
-    int k;
-    int j;
-
-    *more = 0;
-    if (lines == NULL || id == NULL) {
-        return 0;
-    }
-    for (k = 0; k < n; k++) {
-        inst_other_pkg_of(lines[k].Inf, pkg, sizeof(pkg));
-        if (lines[k].Stage && (lines[k].Systems & bit) && inst_eq(pkg, id)) {
-            return 0;
-        }
-    }
-    for (k = 0; k < n; k++) {
-        if (lines[k].Stage || !(lines[k].Systems & bit) || !lines[k].Models) {
-            continue;
-        }
-        inst_other_pkg_of(lines[k].Inf, pkg, sizeof(pkg));
-        if (!inst_eq(pkg, id)) {
-            continue;
-        }
-        inst_copy(rel, lines[k].Inf, sizeof(rel));
-        if (strrchr(rel, '/') != NULL) {
-            *strrchr(rel, '/') = '\0';
-        }
-        for (j = 0; j < nSeen && !inst_eq(seen[j], rel); j++) {
-        }
-        if (j < nSeen) {
-            continue;
-        }
-        if (nSeen < (int)(sizeof(seen) / sizeof(seen[0]))) {
-            inst_copy(seen[nSeen++], rel, INST_OTHER_REL_CHARS);
-        }
-        if (got < cap) {
-            inst_copy(folders[got++], rel, INST_OTHER_REL_CHARS);
-        } else {
-            *more = 1;
-        }
-    }
-    return got;
-}
-
-void inst_other_copy_row(char *out, size_t cap, const char *desc,
-                         const char *setDir,
-                         const char (*folders)[INST_OTHER_REL_CHARS], int n,
-                         int more)
-{
-    char one[600];
-    char *p;
-    int i;
-
-    if (cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    if (n <= 0) {
-        return;
-    }
-    inst_copy(out, desc != NULL ? desc : "", cap);
-    strncat(out, ": copied only on this Windows. Install it by hand from ",
-            cap - strlen(out) - 1);
-    for (i = 0; i < n; i++) {
-        if (i > 0) {
-            strncat(out, i == n - 1 && !more ? " or " : ", ",
-                    cap - strlen(out) - 1);
-        }
-        inst_copy(one, setDir != NULL ? setDir : "", sizeof(one));
-        strncat(one, "\\", sizeof(one) - strlen(one) - 1);
-        strncat(one, folders[i], sizeof(one) - strlen(one) - 1);
-        for (p = one; *p != '\0'; p++) {
-            if (*p == '/') {
-                *p = '\\';
-            }
-        }
-        strncat(out, one, cap - strlen(out) - 1);
-    }
-    if (more) {
-        strncat(out, " or another folder listed in ", cap - strlen(out) - 1);
-        strncat(out, setDir != NULL ? setDir : "", cap - strlen(out) - 1);
-        strncat(out, "\\STAGE.TXT", cap - strlen(out) - 1);
-    }
-    strncat(out, ".", cap - strlen(out) - 1);
-}
-
 static int inst_is_hex64(const char *s)
 {
     int i;
@@ -11789,23 +11451,6 @@ int inst_sums_parse(const char *line, char hex65[65], char *rel, size_t cap)
         return -1;
     }
     inst_upper64(hex65, line);
-    return 1;
-}
-
-int inst_read_parse(const char *line, char *pkg, size_t cap, INST_U32 *mask)
-{
-    char f[160];
-
-    *mask = 0;
-    if (inst_blank_or_comment(line)) {
-        return 0;
-    }
-    if (inst_count_char(line, '|') != 1 || !inst_field(line, 0, pkg, cap) ||
-        pkg[0] == '\0' || inst_count_char(pkg, '/') != 1 ||
-        !inst_other_rel_ok(pkg) || !inst_field(line, 1, f, sizeof(f)) ||
-        !inst_sys_mask(f, mask)) {
-        return -1;
-    }
     return 1;
 }
 
@@ -11880,449 +11525,6 @@ const char *inst_other_label(int set)
         "Non-free USB drivers (usb-wdm-nonfree)";
 }
 
-void inst_other_sentence(char *out, size_t cap, int set, const char *dir,
-                         int nt)
-{
-    /* Both systems alike since the owner's pass: the list's
-     * own label says what a tick does. */
-    (void)nt;
-    if (cap == 0) {
-        return;
-    }
-    if (set == INST_SET_EXT) {
-        inst_catv(out, cap, 3, "Selected packages copied to ", dir, "\\EXTDRV.");
-    } else if (set == INST_SET_FREE) {
-        /* The owner's sentence, verbatim (experimental,
-         * not beta). */
-        inst_catv(out, cap, 4, "Copied to ", dir,
-                  "\\" INST_WDMFREE_DIR ". ", INST_FREE_NOTICE);
-    } else {
-        inst_catv(out, cap, 3, "Setup will copy all drivers to ", dir,
-                  "\\" INST_NONFREE_DIR ".");
-    }
-}
-
-const char *inst_other_none_text(int nt, int set)
-{
-    if (!nt) {
-        return set == INST_SET_FREE ?
-               "These drivers are only copied. When Windows asks for a "
-               "driver, choose Specify a location and select the package's "
-               "folder: <install folder>\\USBDRV\\FREE\\<class>\\"
-               "<package>\\<folder>." :
-               "These drivers are only copied. When Windows asks for a "
-               "driver, choose Specify a location and select the package's "
-               "folder: <install folder>\\USBDRV\\NONFREE\\<class>\\"
-               "<package>\\<folder>.";
-    }
-    return "No driver here supports this Windows version.";
-}
-
-const char *inst_other_stage_label(void)
-{
-    return "Install automatically when a matching device is plugged in";
-}
-
-void inst_other_stage_text(char *out, size_t cap, int n)
-{
-    char num[12];
-    int i = (int)sizeof(num) - 1;
-
-    if (cap == 0) {
-        return;
-    }
-    if (n <= 0) {
-        inst_copy(out, "None of them supports this Windows version.", cap);
-        return;
-    }
-    num[i] = '\0';
-    do {
-        num[--i] = (char)('0' + n % 10);
-        n /= 10;
-    } while (n > 0 && i > 0);
-    inst_catv(out, cap, 2, num + i,
-              (num[i] == '1' && num[i + 1] == '\0') ?
-              " driver will be staged for this Windows." :
-              " drivers will be staged for this Windows.");
-}
-
-void inst_other_line(char *out, size_t cap, int set, int state,
-                     int releaseHas, const char *version)
-{
-    const char *addr = inst_other_address(set);
-    const char *suffix = set == INST_SET_FREE ? "-free.zip" : "-nonfree.zip";
-
-    if (cap == 0) {
-        return;
-    }
-    if (state == INST_OTHER_CARRIED) {
-        inst_catv(out, cap, 3, "Latest version: ", addr, ".");
-    } else if (state == INST_OTHER_NOTOURS && releaseHas) {
-        inst_catv(out, cap, 8, "The ", inst_other_folder(set), " folder "
-                  "next to Setup does not match this release (see the log), "
-                  "so it is not offered. Get them from xhci98-",
-                  version, suffix, " or ", addr, ".");
-    } else if (state == INST_OTHER_NOTOURS) {
-        inst_catv(out, cap, 5, "The ", inst_other_folder(set), " folder "
-                  "next to Setup does not match this release (see the log), "
-                  "so it is not offered. Get them from ", addr, ".");
-    } else if (releaseHas) {
-        inst_catv(out, cap, 7, "Not in this download. Get them from ",
-                  "xhci98-", version, suffix, " or ", addr, ".");
-    } else {
-        inst_catv(out, cap, 3, "Not yet released for this version: see ",
-                  addr, ".");
-    }
-}
-
-INST_U32 inst_other_warnings(int freeTicked, int freeStage,
-                             int nonfreeTicked, int nonfreeStage, int x64nt6)
-{
-    INST_U32 w = 0;
-
-    if (x64nt6 && ((freeTicked && freeStage) ||
-                   (nonfreeTicked && nonfreeStage))) {
-        w |= x64nt6 == 2 ? INST_OW_X64STORE : INST_OW_X64SIG;
-    }
-    return w;
-}
-
-void inst_other_warn_text(INST_U32 set, char *out, size_t cap)
-{
-    if (cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    if (set & INST_OW_X64SIG) {
-        inst_cat_para(out, cap,
-                      "On 64-bit Windows, a staged driver loads only if its "
-                      "signature is accepted: unsigned drivers need driver "
-                      "signature enforcement disabled (F8), test-signed "
-                      "drivers also load in test-signing mode.");
-    }
-    if (set & INST_OW_X64STORE) {
-        inst_cat_para(out, cap,
-                      "On 64-bit Windows 8 to 10, Windows stages a driver only "
-                      "if its signature is valid. Otherwise it is only "
-                      "copied.");
-    }
-}
-
-/* ======================================================================== */
-/* Driver packages of the other sets (record 26 section 6.7.11, draft 37)    */
-/* ======================================================================== */
-
-const char *const instOtherHeadings[] = {
-    "Audio", "Video", "HID", "Network", "Storage", "Serial", "Other"
-};
-const int instOtherHeadingCount =
-    (int)(sizeof(instOtherHeadings) / sizeof(instOtherHeadings[0]));
-
-/* The words are proposals for the packs' maintainer (the owner); a class
- * driver's names its class and version and no brand (owner).
- * xpad98's is the owner's compatibility wording, a DEVICE
- * row, with the trademark notice in the release notes. */
-const INST_OTHER_PKG instOtherPkgs[] = {
-    /* uac1, withdrawn until usb-wdm-free v0.1.9 carried it, is current
-     * with that release for Windows 98 SE alone, opt-in like every
-     * package (task 47.42; the owner's words); from v0.1.10
-     * its set copies it only (a COPY line, owner), so it has
-     * no box and the stage switch naming it is refused (task 49.3). ax88179,
-     * withdrawn in 3.2.0.0 (v0.1.0 lacked it), is current again with
-     * v0.1.1 (task 44.34). */
-    { INST_SET_FREE, "audio/uac1", INST_PKG_CLASS, "Audio",
-      "USB audio (uac1, Windows 98 SE): USB Audio Class 1.0 sound cards, "
-      "headsets, mics", 0 },
-    { INST_SET_FREE, "audio/uac2", INST_PKG_CLASS, "Audio",
-      "USB audio (uac2): USB Audio Class 2.0 sound cards and DACs", 0 },
-    { INST_SET_FREE, "audio/usbmidi", INST_PKG_CLASS, "Audio",
-      "MIDI (usbmidi): USB MIDI 1.0 keyboards and interfaces", 0 },
-    { INST_SET_FREE, "video/uvc98", INST_PKG_CLASS, "Video",
-      "Webcams (uvc98): USB Video Class 1.0 and 1.5 cameras", 0 },
-    { INST_SET_FREE, "hid/xpad98", INST_PKG_DEVICE, "HID",
-      "Game pads (xpad98): for Xbox 360 and Xbox One controllers", 0 },
-    { INST_SET_FREE, "net/cdcnet", INST_PKG_CLASS, "Network",
-      "USB Ethernet (cdcnet): CDC ECM, CDC NCM and RNDIS adapters", 0 },
-    { INST_SET_FREE, "net/ax88179", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88179): adapters with an ASIX AX88179 or AX88178A "
-      "chip", 0 },
-    { INST_SET_FREE, "net/rtl815x", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (rtl815x): Realtek RTL8152, 8153, 8156, 8157 and 8159 "
-      "adapters", 0 },
-    /* net/ax88772, net/sr9700 and hid/absptr: new with usb-wdm-free
-     * v0.1.9 (task 47.42), their words its PACKAGE lines'. */
-    { INST_SET_FREE, "net/ax88772", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88772): ASIX AX88772B and AX88772C, CoreChips "
-      "SR9800", 0 },
-    { INST_SET_FREE, "net/sr9700", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (sr9700): CoreChips SR9700 adapters", 0 },
-    { INST_SET_FREE, "hid/absptr", INST_PKG_DEVICE, "HID",
-      "Pointing (absptr): pen tablets, HID touch screens and absolute "
-      "mice", 0 },
-    { INST_SET_FREE, "serial/usbcom", INST_PKG_CLASS, "Serial",
-      "USB serial (usbcom): CDC ACM serial ports and modems", 0 },
-    { INST_SET_FREE, "storage/usbflop", INST_PKG_CLASS, "Storage",
-      "USB floppy (usbflop): USB Mass Storage UFI floppy drives", 0 },
-    /* print/usbprn: new with usb-wdm-free v0.1.7 (task 45.44), under the
-     * existing Other heading. */
-    { INST_SET_FREE, "print/usbprn", INST_PKG_CLASS, "Other",
-      "Printers (usbprn): USB printers and USB-to-parallel printer cables",
-      0 },
-    { INST_SET_FREE, "generic/libusb0", INST_PKG_DEVICE, "Other",
-      "libusb (libusb0): libusb-win32 0.1 for listed programmer devices",
-      0 },
-    /* audio/us122: new with usb-wdm-nonfree v1.2.0 (owner),
-     * under the existing Audio heading; its INF stages on 98 SE and ME. */
-    { INST_SET_NONFREE, "audio/us122", INST_PKG_DEVICE, "Audio",
-      "USB audio (us122): the TASCAM US-122 audio and MIDI interface", 0 },
-    /* smartcard/usbccid: new with usb-wdm-nonfree v1.3.0 (task 47.42; the
-     * owner's words), under the existing Other heading; copied
-     * only, on 2000 and XP. */
-    { INST_SET_NONFREE, "smartcard/usbccid", INST_PKG_CLASS, "Other",
-      "Smart cards (usbccid): USB CCID smart card readers and tokens", 0 },
-    { INST_SET_NONFREE, "ethernet/ax88172", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88172): adapters with an ASIX AX88172 chip", 0 },
-    { INST_SET_NONFREE, "ethernet/ax88172a", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88172a): adapters with an ASIX AX88172A chip", 0 },
-    { INST_SET_NONFREE, "ethernet/ax88178", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88178): Gigabit adapters with an ASIX AX88178 chip",
-      0 },
-    { INST_SET_NONFREE, "ethernet/ax88179", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88179): adapters with an ASIX AX88179 or AX88178A "
-      "chip", 0 },
-    { INST_SET_NONFREE, "ethernet/ax88772", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88772): adapters with an ASIX AX88772 chip", 0 },
-    { INST_SET_NONFREE, "ethernet/ax88772b", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (ax88772b): adapters with an ASIX AX88772B or "
-      "AX88772C chip", 0 },
-    { INST_SET_NONFREE, "ethernet/dm96xx", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (dm96xx): adapters with a Davicom DM9601 or DM962x "
-      "chip", 0 },
-    { INST_SET_NONFREE, "ethernet/mcs7830", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (mcs7830): MosChip MCS7830, MCS7832 and MCS7730 "
-      "adapters", 0 },
-    { INST_SET_NONFREE, "ethernet/rtl8150", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (rtl8150): adapters with a Realtek RTL8150 chip", 0 },
-    { INST_SET_NONFREE, "ethernet/rtl815x", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (rtl815x): adapters with a Realtek RTL8152 or "
-      "RTL8153 chip", 0 },
-    /* ethernet/rtl8157: new with usb-wdm-nonfree v1.4.0 (task 49.3; owner),
-     * under the existing Network heading: Realtek's 7 and 8
-     * INFs with six lines enabled, so unsigned; copied only on every
-     * Windows (its STAGE.TXT has COPY lines alone), so it has no box. */
-    { INST_SET_NONFREE, "ethernet/rtl8157", INST_PKG_DEVICE, "Network",
-      "USB Ethernet (rtl8157): adapters with a Realtek RTL8157 or "
-      "RTL8159 chip", 0 },
-    { INST_SET_NONFREE, "hid/x360c", INST_PKG_DEVICE, "HID",
-      "Game pads (x360c): for Xbox 360 controllers", 0 },
-    { INST_SET_NONFREE, "hid/x360wc", INST_PKG_DEVICE, "HID",
-      "Game pads (x360wc): for the Xbox 360 wireless receiver", 0 },
-    { INST_SET_NONFREE, "serial/ch341", INST_PKG_DEVICE, "Serial",
-      "USB serial (ch341): adapters with a WCH CH340 or CH341 chip", 0 },
-    { INST_SET_NONFREE, "serial/ft2232d", INST_PKG_DEVICE, "Serial",
-      "USB serial (ft2232d): adapters with an FTDI FT2232D chip", 0 },
-    { INST_SET_NONFREE, "serial/ftdi", INST_PKG_DEVICE, "Serial",
-      "USB serial (ftdi): adapters with an FTDI FT232 family chip", 0 }
-};
-const int instOtherPkgCount =
-    (int)(sizeof(instOtherPkgs) / sizeof(instOtherPkgs[0]));
-
-/* Proposals for the maintainer: the generic and the specific driver of one
- * device, or two drivers of one device, not staged together. */
-const INST_OTHER_REL instOtherRels[] = {
-    /* usb-wdm-free 0.1.9 to 0.1.12 have the two side by side on 98 SE, where uac1
-     * serves no MIDI and usbmidi's hardware ids outrank uac1's class line
-     * (its STAGE.TXT COEXISTS there): COEXISTS on W98SE (0x1), EXCLUDES
-     * on the rest (0x1FFE). No release staged uac1 before 0.1.9, so no
-     * earlier staging of it is held against (record 26 section 6.7.16). */
-    { INST_SET_FREE, "audio/uac1", INST_SET_FREE, "audio/usbmidi",
-      0x1FFEUL, 1 },
-    { INST_SET_FREE, "audio/uac1", INST_SET_FREE, "audio/usbmidi",
-      0x1UL, 0 },
-    { INST_SET_FREE, "net/ax88179", INST_SET_NONFREE, "ethernet/ax88179",
-      INST_SYS_ALL, 1 },
-    /* usb-wdm-free 0.1.5 reads the two apart on XP to 7 x64 (its STAGE.TXT
-     * COEXISTS there): lifted on WXP ... W7X64 (0x1F8), EXCLUDES on the
-     * rest (0x1E07). */
-    { INST_SET_FREE, "net/rtl815x", INST_SET_NONFREE, "ethernet/rtl815x",
-      0x1E07UL, 1 },
-    { INST_SET_FREE, "net/rtl815x", INST_SET_NONFREE, "ethernet/rtl815x",
-      0x1F8UL, 2 },
-    { INST_SET_FREE, "hid/xpad98", INST_SET_NONFREE, "hid/x360wc",
-      INST_SYS_ALL, 1 },
-    { INST_SET_FREE, "hid/xpad98", INST_SET_NONFREE, "hid/x360c",
-      INST_SYS_ALL, 0 }
-};
-const int instOtherRelCount =
-    (int)(sizeof(instOtherRels) / sizeof(instOtherRels[0]));
-
-/* Matched as whole words, case-insensitively: the cut's list,
- * scripts\package\brand-words.txt, word for word (make-release.ps1 refuses
- * the two apart; record 26 section 6.7.11). */
-static const char *const instBrandWords[] = {
-    "Microsoft", "Xbox", "Creative", "Logitech", "Sony", "Realtek", "ASIX",
-    "FTDI", "WCH", "Qinheng", "Morii", "Prolific", "Apple", "Samsung",
-    "Intel", "Brio", "Blaster", "Mitsumi", "Orico", "8BitDo"
-};
-
-int inst_other_heading_index(const char *heading)
-{
-    int i;
-
-    for (i = 0; i < instOtherHeadingCount; i++) {
-        if (heading != NULL && inst_eq(heading, instOtherHeadings[i])) {
-            return i;
-        }
-    }
-    return instOtherHeadingCount - 1;
-}
-
-void inst_other_pkg_of(const char *rel, char *pkg, size_t cap)
-{
-    const char *s = strchr(rel, '/');
-
-    inst_copy(pkg, rel, cap);
-    if (s != NULL) {
-        s = strchr(s + 1, '/');
-    }
-    if (s != NULL && (size_t)(s - rel) < cap) {
-        pkg[s - rel] = '\0';
-    }
-}
-
-const INST_OTHER_PKG *inst_other_pkg(int set, const char *id)
-{
-    int i;
-
-    for (i = 0; i < instOtherPkgCount; i++) {
-        if (instOtherPkgs[i].Set == set && inst_eq(instOtherPkgs[i].Id, id)) {
-            return &instOtherPkgs[i];
-        }
-    }
-    return NULL;
-}
-
-/* 1 when a row of kind names the pair on tok. */
-static int inst_other_rel_has(int kind, int setA, const char *a, int setB,
-                              const char *b, int tok)
-{
-    INST_U32 bit = tok >= 0 && tok < 32 ? ((INST_U32)1 << tok) : 0;
-    int i;
-
-    for (i = 0; i < instOtherRelCount; i++) {
-        const INST_OTHER_REL *r = &instOtherRels[i];
-        if (r->Excludes != kind || !(r->Systems & bit)) {
-            continue;
-        }
-        if ((r->SetA == setA && inst_eq(r->A, a) && r->SetB == setB &&
-             inst_eq(r->B, b)) ||
-            (r->SetA == setB && inst_eq(r->A, b) && r->SetB == setA &&
-             inst_eq(r->B, a))) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-int inst_other_lifted(int setA, const char *a, int setB, const char *b,
-                      int tok)
-{
-    return inst_other_rel_has(INST_REL_LIFTED, setA, a, setB, b, tok);
-}
-
-int inst_other_rel_bars(int kind, int earlier, int sameRelease)
-{
-    if (kind == INST_REL_EXCLUDES) {
-        return 1;
-    }
-    return kind == INST_REL_LIFTED && earlier && !sameRelease;
-}
-
-int inst_other_excludes(int setA, const char *a, int setB, const char *b,
-                        int tok)
-{
-    INST_U32 bit = tok >= 0 && tok < 32 ? ((INST_U32)1 << tok) : 0;
-    int i;
-
-    for (i = 0; i < instOtherRelCount; i++) {
-        const INST_OTHER_REL *r = &instOtherRels[i];
-        if (r->Excludes != INST_REL_EXCLUDES || !(r->Systems & bit)) {
-            continue;
-        }
-        if ((r->SetA == setA && inst_eq(r->A, a) && r->SetB == setB &&
-             inst_eq(r->B, b)) ||
-            (r->SetA == setB && inst_eq(r->A, b) && r->SetB == setA &&
-             inst_eq(r->B, a))) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int inst_word_char(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9');
-}
-
-const char *inst_other_brand_word(const char *desc)
-{
-    size_t i;
-    size_t k;
-
-    for (k = 0; k < sizeof(instBrandWords) / sizeof(instBrandWords[0]); k++) {
-        size_t n = strlen(instBrandWords[k]);
-        for (i = 0; desc[i] != '\0'; i++) {
-            if ((i == 0 || !inst_word_char(desc[i - 1])) &&
-                inst_eqn(desc + i, instBrandWords[k], n) &&
-                !inst_word_char(desc[i + n])) {
-                return instBrandWords[k];
-            }
-        }
-    }
-    return NULL;
-}
-
-int inst_other_desc_ok(int kind, const char *desc)
-{
-    size_t i;
-
-    if (desc == NULL || desc[0] == '\0' || strlen(desc) > INST_PKG_DESC_MAX) {
-        return 0;
-    }
-    for (i = 0; desc[i] != '\0'; i++) {
-        if (desc[i] < 0x20 || desc[i] > 0x7E || desc[i] == '|') {
-            return 0;
-        }
-    }
-    return kind != INST_PKG_CLASS || inst_other_brand_word(desc) == NULL;
-}
-
-/* "<class>/<package>": two parts, lower-case letters, digits, '-', '_'. */
-static int inst_pkg_id_ok(const char *id)
-{
-    int slash = 0;
-    size_t i;
-    size_t n = strlen(id);
-
-    if (n == 0 || n >= INST_PKG_ID_CHARS || id[0] == '/' || id[n - 1] == '/') {
-        return 0;
-    }
-    for (i = 0; i < n; i++) {
-        char c = id[i];
-        if (c == '/') {
-            if (id[i + 1] == '/') {
-                return 0;
-            }
-            slash++;
-        } else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-                     c == '-' || c == '_')) {
-            return 0;
-        }
-    }
-    return slash == 1;
-}
-
 int inst_other_pnf(const char *path, char *out, size_t cap)
 {
     size_t n = strlen(path);
@@ -12334,116 +11536,6 @@ int inst_other_pnf(const char *path, char *out, size_t cap)
     memcpy(out, path, n - 4);
     strcpy(out + n - 4, ".PNF");
     return 1;
-}
-
-const char *inst_other_trust_plan(int offered, int chosen)
-{
-    if (!offered) {
-        return NULL;
-    }
-    return chosen ?
-        "usb-wdm-free's test certificate (" INST_WDMFREE_CER "): added to "
-        "the Root and TrustedPublisher stores." :
-        "usb-wdm-free's test certificate (" INST_WDMFREE_CER "): not added "
-        "to the certificate stores.";
-}
-
-int inst_other_id_list(const char *list, char *ids, int cap)
-{
-    int n = 0;
-    const char *p = list;
-
-    if (list == NULL || list[0] == '\0') {
-        return -1;
-    }
-    for (;;) {
-        const char *e = strchr(p, ',');
-        size_t len = e != NULL ? (size_t)(e - p) : strlen(p);
-        char one[INST_PKG_ID_CHARS];
-        int i;
-        if (len == 0 || len >= sizeof(one) || n >= cap) {
-            return -1;
-        }
-        memcpy(one, p, len);
-        one[len] = '\0';
-        for (i = 0; one[i] != '\0'; i++) {
-            if (one[i] >= 'A' && one[i] <= 'Z') {
-                one[i] = (char)(one[i] - 'A' + 'a');
-            }
-        }
-        if (!inst_pkg_id_ok(one)) {
-            return -1;
-        }
-        for (i = 0; i < n; i++) {
-            if (inst_eq(ids + (size_t)i * INST_PKG_ID_CHARS, one)) {
-                break;
-            }
-        }
-        if (i == n) {
-            inst_copy(ids + (size_t)n * INST_PKG_ID_CHARS, one,
-                      INST_PKG_ID_CHARS);
-            n++;
-        }
-        if (e == NULL) {
-            return n;
-        }
-        p = e + 1;
-    }
-}
-
-/* "free:<id>" or "nonfree:<id>" checked. */
-static int inst_meta_qualified(const char *f)
-{
-    if (inst_starts(f, "free:")) {
-        return inst_pkg_id_ok(f + 5);
-    }
-    if (inst_starts(f, "nonfree:")) {
-        return inst_pkg_id_ok(f + 8);
-    }
-    return 0;
-}
-
-int inst_stage_meta(const char *line, INST_STAGE_META *out)
-{
-    char f[INST_OTHER_REL_CHARS + 32];
-    int bars = inst_count_char(line, '|');
-
-    memset(out, 0, sizeof(*out));
-    if (inst_blank_or_comment(line) || !inst_field(line, 0, f, sizeof(f))) {
-        return 0;
-    }
-    if (strcmp(f, "NEEDS") == 0) {
-        return -1;
-    }
-    if (strcmp(f, "PACKAGE") == 0) {
-        out->Kind = 'P';
-        if (bars != 3 || !inst_field(line, 1, out->A, sizeof(out->A)) ||
-            !inst_pkg_id_ok(out->A) ||
-            !inst_field(line, 2, out->B, sizeof(out->B)) ||
-            (strcmp(out->B, "CLASS") != 0 && strcmp(out->B, "DEVICE") != 0) ||
-            !inst_field(line, 3, f, sizeof(f)) ||
-            !inst_other_desc_ok(strcmp(out->B, "CLASS") == 0 ?
-                                INST_PKG_CLASS : INST_PKG_DEVICE, f)) {
-            return -1;
-        }
-        inst_copy(out->Desc, f, sizeof(out->Desc));
-        return 1;
-    }
-    if (strcmp(f, "EXCLUDES") == 0 || strcmp(f, "COEXISTS") == 0) {
-        out->Kind = f[0] == 'E' ? 'E' : 'C';
-        if (bars != 4 || !inst_field(line, 1, out->A, sizeof(out->A)) ||
-            !inst_meta_qualified(out->A) ||
-            !inst_field(line, 2, out->B, sizeof(out->B)) ||
-            !inst_meta_qualified(out->B) ||
-            !inst_field(line, 3, f, sizeof(f)) ||
-            !inst_sys_mask(f, &out->Systems) ||
-            !inst_field(line, 4, f, sizeof(f))) {
-            return -1;
-        }
-        inst_copy(out->Desc, f, sizeof(out->Desc));
-        return 1;
-    }
-    return 0;
 }
 
 static const INST_NAMEROW *name_row(const INST_NAMEROW *t, int n, INST_U32 ven,
@@ -12522,6 +11614,11 @@ int inst_dev_canon(const char *hw, size_t hwBytes, const char *compat,
         return out[0] != '\0';
     }
     return 0;
+}
+
+int inst_name_visit(int uninstall, int present)
+{
+    return uninstall || present;
 }
 
 int inst_name_action(int ours, const char *canon, const char *current,

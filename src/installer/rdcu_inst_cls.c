@@ -35,7 +35,7 @@ const INST_CLS instCls[INST_CLS_COUNT] = {
       { "USB\\Class_06&SubClass_01&Prot_01", NULL }, 0, 0, INST_TIER_CLASS, "rdcuptpm" },
     { "rdcuflpn.inf", 1, V(5, 0), V(10, 0), 0,
       { "USB\\Class_08&SubClass_04&Prot_00",
-        "USB\\Class_08&SubClass_04&Prot_01", NULL }, 0, 0, INST_TIER_BASIC, "rdcuflpn" },
+        "USB\\Class_08&SubClass_04&Prot_01", NULL }, 0, 0, INST_TIER_CLASS, "rdcuflpn" },
     { "rdcucdc.inf", 1, V(5, 0), V(10, 0), 0,
       { "USB\\Class_02&SubClass_02", "USB\\Class_02&SubClass_02&Prot_01",
         NULL }, 0, 0, INST_TIER_CLASS, "rdcucdc" },
@@ -392,15 +392,85 @@ int inst_tst_for(const INST_TST *t, const struct _INST_ENV *env)
 const INST_FN instFn[INST_FN_COUNT] = {
     { "rdcuflp9", INST_TIER_CLASS }, { "rdcuflpm", INST_TIER_CLASS },
     { "rdcuprnm", INST_TIER_CLASS }, { "rdcuptpm", INST_TIER_CLASS },
-    { "rdcuflpn", INST_TIER_BASIC }, { "rdcucdc", INST_TIER_CLASS },
+    { "rdcuflpn", INST_TIER_CLASS }, { "rdcucdc", INST_TIER_CLASS },
     { "rdcurnds", INST_TIER_CLASS }, { "rdcumsc", INST_TIER_BASIC },
-    { "rdcuas", INST_TIER_CLASS }, { "rdcucdcm", INST_TIER_MFR },
+    { "rdcuas", INST_TIER_BASIC }, { "rdcucdcm", INST_TIER_MFR },
     { "hidclass", INST_TIER_BASIC }, { "rdcurtsm", INST_TIER_MFR },
-    { "rdcuvdu", INST_TIER_CLASS }, { "rdcuuac1", INST_TIER_TEST },
+    { "rdcuvdu", INST_TIER_CLASS }, { "rdcuuac1", INST_TIER_CLASS },
     { "rdcupad", INST_TIER_MFR }, { "rdcumidi", INST_TIER_CLASS },
     { "rdcuprn", INST_TIER_CLASS }, { "rdcuser", INST_TIER_CLASS },
     { "rdcuaud", INST_TIER_CLASS }
 };
+
+const char instFnAllDescription[] =
+    "Select all eligible Class and Manufacturer drivers and UAS where offered. "
+    "Clear the box to restore your previous choices.";
+
+/* Keep the version wording in step with inst_fn_for (test_cls). */
+static const char *const fnDescriptions[INST_FN_COUNT] = {
+    "USB floppy driver for external USB floppy drives."
+    " For Windows 98 SE.",
+    "USB floppy support for external drives using ME's storage driver."
+    " For Windows ME.",
+    "USB printer support for printers using ME's USB print driver."
+    " For Windows ME.",
+    "Picture Transfer Protocol (PTP) support for digital still cameras."
+    " For Windows ME.",
+    "USB floppy support for external drives using Windows' storage driver."
+    " For Windows 2000 through 10.",
+    "CDC serial ports for USB modems and development boards."
+    " For Windows 2000 through 10.",
+    "RNDIS networking for USB Ethernet gadgets and tethered phones."
+    " For Windows XP through 7.",
+    "Bulk-Only mass storage for USB flash drives and external disks."
+    " For Windows 98 SE and ME.",
+    "USB Attached SCSI (UAS) for compatible drives and disk enclosures."
+    " For Windows 98 SE, ME and 2000 through 7.",
+    "CDC modem support for supported USB dial-up and cellular modems."
+    " For Windows 2000 x86.",
+    "HID class support for input devices such as keyboards and mice."
+    " For Windows 95 and NT 3.1 through 4.0.",
+    "Mass storage support for matching Realtek USB memory-card readers."
+    " For Windows 98 SE and ME.",
+    "USB Video Class support for webcams, including the RDC camera tool."
+    " For Windows 98 SE, ME, 2000 and XP x86.",
+    "USB Audio 1.0 test driver for devices such as USB speakers."
+    " For Windows 98 SE.",
+    "USB gamepad driver for supported controllers and joysticks."
+    " For Windows 98 SE, ME and 2000 through Vista.",
+    "USB MIDI support for keyboards, controllers and synthesizers."
+    " For Windows 98 SE, ME and 2000 through 10.",
+    "USB printing and a printer port for compatible USB printers."
+    " For Windows 98 SE.",
+    "USB serial ports for supported USB-to-serial adapters."
+    " For Windows 98 SE, ME, 2000 and XP x86.",
+    "USB audio playback and recording for headsets and sound adapters."
+    " For Windows 98 SE, ME and 2000 through 10.",
+};
+
+const char *inst_fn_description(int row)
+{
+    return row >= 0 && row < INST_FN_COUNT ? fnDescriptions[row] : "";
+}
+
+const char *inst_fn_group_description(int tier)
+{
+    switch (tier) {
+    case INST_TIER_BASIC:
+        return "Basic drivers such as USB Mass Storage and UAS start selected "
+               "where Windows needs them.";
+    case INST_TIER_CLASS:
+        return "Class drivers such as audio, MIDI and video start selected "
+               "on a first install.";
+    case INST_TIER_MFR:
+        return "Setup names the devices it detects. One box covers the remaining "
+               "manufacturer drivers. These choices start clear on a first install.";
+    case INST_TIER_TEST:
+        return "USB Audio 1.0 test support for devices such as speakers on Windows 98 SE.";
+    default:
+        return "";
+    }
+}
 
 int inst_fn_release(int row)
 {
@@ -504,11 +574,22 @@ int inst_fn_for(int row, const INST_ENV *env)
            (env->Nt ? v >= V(3, 10) && v <= V(4, 0) : v == V(4, 0));
 }
 
+/* The bulk and group switches predate the page split. Keep the rows
+ * they controlled even when an offer moves to another page. */
+static int fn_switch_tier(int row)
+{
+    if (row == INST_FN_UAS) return INST_TIER_CLASS;
+    if (row == INST_FN_FLOPPY_NT) return INST_TIER_BASIC;
+    if (row == INST_FN_UAC1) return INST_TIER_TEST;
+    return instFn[row].Tier;
+}
+
 int inst_fn_offer(int row)
 {
-    return row >= 0 && row < INST_FN_COUNT &&
-           (instFn[row].Tier == INST_TIER_CLASS ||
-            instFn[row].Tier == INST_TIER_MFR);
+    int tier;
+    if (row < 0 || row >= INST_FN_COUNT) return 0;
+    tier = fn_switch_tier(row);
+    return tier == INST_TIER_CLASS || tier == INST_TIER_MFR;
 }
 
 void inst_fn_all(INST_FN_STATE *s, const INST_ENV *env, const int *blocked,
@@ -533,16 +614,15 @@ void inst_fn_all(INST_FN_STATE *s, const INST_ENV *env, const int *blocked,
 }
 
 void inst_fn_first(INST_FN_STATE *s, const INST_ENV *env, const int *served,
-                   int xhci, const int *installed)
+                   const int *installed)
 {
     int i;
     memset(s, 0, sizeof(*s));
     for (i = 0; i < INST_FN_COUNT; i++) {
         s->Tick[i] = inst_fn_for(i, env) &&
-            (installed != NULL && (i != INST_FN_UAS || installed[i]) ?
-            installed[i] != 0 :
-            (instFn[i].Tier == INST_TIER_BASIC && served[i] == 0) ||
-            (i == INST_FN_UAS && inst_uas_default(xhci)));
+            (installed != NULL ? installed[i] != 0 :
+             (instFn[i].Tier == INST_TIER_BASIC && served[i] == 0) ||
+             instFn[i].Tier == INST_TIER_CLASS);
     }
 }
 
@@ -605,7 +685,7 @@ int inst_fn_validate(INST_OPTS *opts, const INST_ENV *env,
     line[0] = '\0';
     for (n = 0; n < opts->ChoiceCount; n++) {
         INST_CHOICE *c = &opts->Choice[n];
-        if (c->Tier != 0 || strchr(c->Id, '/') != NULL) {
+        if (c->Tier != 0) {
             continue;
         }
         for (i = 0; i < INST_FN_COUNT; i++) {
@@ -641,7 +721,7 @@ void inst_fn_apply(INST_FN_STATE *s, const INST_ENV *env, const INST_OPTS *opts,
         const INST_CHOICE *c = &opts->Choice[n];
         if (c->Tier != 0) {
             for (i = 0; i < INST_FN_COUNT; i++) {
-                if (instFn[i].Tier == c->Tier &&
+                if (fn_switch_tier(i) == c->Tier &&
                     (!c->Tick || blocked == NULL || !blocked[i])) {
                     inst_fn_tick(s, env, i, c->Tick);
                 }

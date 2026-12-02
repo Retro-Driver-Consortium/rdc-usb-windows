@@ -86,6 +86,9 @@ On 98 SE and Me an unread byte comparison leaves the ordinary device
 install available, as does an unrelated or unreadable rename entry for an
 already matching image. A verified mismatch still requires a safe queue.
 
+See [record 0159](0159-vista-10-upgrade-automation.md) for the enabled
+Vista through 10 routes and verification in 0.1.2.0.
+
 Host fixtures check matching, different and unavailable images, INF
 ownership, the plan recheck, the UAS catalog and the legacy EHCI
 replacement and restart paths.

@@ -17,6 +17,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "rdcu_inst_core.h"
@@ -163,6 +164,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     (void)show;
     while (*cmd == ' ') {
         cmd++;
+    }
+    if (strncmp(cmd, JRNW_UAS_SWITCH, sizeof(JRNW_UAS_SWITCH) - 1) == 0) {
+        char *end;
+        const char *start = cmd + sizeof(JRNW_UAS_SWITCH) - 1;
+        unsigned long nonce = strtoul(start, &end, 10);
+
+        return end != start && *end == '\0' ? inst_uas_finish_9x(nonce, fin_log) : 1;
     }
     if (lstrcmpiA(cmd, JRNW_SWITCH) != 0) {
         return 1;

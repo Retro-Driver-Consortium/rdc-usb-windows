@@ -1,0 +1,200 @@
+[
+  [
+    "pass",
+    "98se-uas",
+    "none",
+    "PASS"
+  ],
+  [
+    "missing final snapshot",
+    "98se-uas",
+    "missing",
+    "INCOMPLETE"
+  ],
+  [
+    "candidate setup exit 2",
+    "98se-uas",
+    "setup-fails",
+    "FAIL"
+  ],
+  [
+    "shutdown flake allowed",
+    "98se-uas",
+    "flake",
+    "FLAKE-PASS"
+  ],
+  [
+    "shutdown flake disallowed",
+    "xp-upg",
+    "flake",
+    "INCOMPLETE"
+  ],
+  [
+    "shutdown flake without evidence",
+    "98se-uas",
+    "flake-unproved",
+    "INCOMPLETE"
+  ],
+  [
+    "wrong candidate result hash",
+    "98se-uas",
+    "candidate-hash",
+    "INCOMPLETE"
+  ],
+  [
+    "wrong previous result hash",
+    "98se-uas",
+    "previous-hash",
+    "INCOMPLETE"
+  ],
+  [
+    "wrong previous archive hash",
+    "98se-uas",
+    "previous-archive",
+    "INCOMPLETE"
+  ],
+  [
+    "rig error",
+    "98se-uas",
+    "rig",
+    "INCOMPLETE"
+  ],
+  [
+    "product failure with rig error",
+    "98se-uas",
+    "rig+bad-readback",
+    "FAIL"
+  ],
+  [
+    "product failure with identical candidate",
+    "98se-uas",
+    "same-files+bad-readback",
+    "FAIL"
+  ],
+  [
+    "product failure with unproved shutdown flake",
+    "98se-uas",
+    "flake-unproved+bad-readback",
+    "FAIL"
+  ],
+  [
+    "product failure with final bindings unread",
+    "98se-uas",
+    "missing+bad-readback",
+    "FAIL"
+  ],
+  [
+    "previous setup failed",
+    "98se-uas",
+    "previous-fails",
+    "INCOMPLETE"
+  ],
+  [
+    "previous binding missing",
+    "98se-uas",
+    "previous-unbound",
+    "INCOMPLETE"
+  ],
+  [
+    "previous binding unread",
+    "98se-uas",
+    "previous-unread",
+    "INCOMPLETE"
+  ],
+  [
+    "wrong previous image hash",
+    "98se-uas",
+    "previous-image",
+    "INCOMPLETE"
+  ],
+  [
+    "raw image contradicts result",
+    "98se-uas",
+    "old-image",
+    "FAIL"
+  ],
+  [
+    "raw bridge contradicts result",
+    "98se-uas",
+    "old-bridge",
+    "FAIL"
+  ],
+  [
+    "raw bridge INF contradicts result",
+    "98se-uas",
+    "old-bridge-inf",
+    "FAIL"
+  ],
+  [
+    "drive letter lost",
+    "98se-uas",
+    "no-letter",
+    "FAIL"
+  ],
+  [
+    "drive letter changed",
+    "98se-uas",
+    "changed-letter",
+    "FAIL"
+  ],
+  [
+    "post-restart read differs",
+    "98se-uas",
+    "bad-readback",
+    "FAIL"
+  ],
+  [
+    "registry-only old service",
+    "98se-uas",
+    "old-service",
+    "FAIL"
+  ],
+  [
+    "pending replacement remains",
+    "98se-uas",
+    "pending",
+    "FAIL"
+  ],
+  [
+    "Windows 10 keeps inbox UAS",
+    "10x64-restage",
+    "none",
+    "PASS"
+  ],
+  [
+    "Windows 10 picked RDC UAS",
+    "10x64-restage",
+    "rdcuas",
+    "FAIL"
+  ],
+  [
+    "Windows 10 keeps old xHCI",
+    "10x64-restage",
+    "old-image",
+    "FAIL"
+  ],
+  [
+    "Windows 7 trusts the shipped FD certificate",
+    "7x64-uas",
+    "none",
+    "PASS"
+  ],
+  [
+    "Windows 7 stores report a different certificate",
+    "7x64-uas",
+    "fd-wrong",
+    "FAIL"
+  ],
+  [
+    "Windows 10 installed an idle RDC UAS service",
+    "10x64-restage",
+    "rdcuas-idle",
+    "FAIL"
+  ],
+  [
+    "claimed shutdown flake has halted raw sample",
+    "98se-uas",
+    "flake-halted",
+    "INCOMPLETE"
+  ]
+]

@@ -183,7 +183,8 @@ typedef struct _USB_BUS_INFORMATION_LEVEL_1 {
    calling thread already holds it (rdcu_ehci_pnp.c; record 0016, section
    7). IRQL: PASSIVE_LEVEL; the caller may hold the core's mutex, no other
    lock. */
-void    WdmRunInWorker(void (*Fn)(void *), void *Arg);
+BOOLEAN WdmRunInWorker(void (*Fn)(void *), void *Arg);
+void    WdmRunInWorkerRundown(void (*Fn)(void *), void *Arg);
 
 /* A driverless node's name and usbccgp's functions' names, which WINUSB 1.4
    wrote into the registry: nothing here, since a driverless devnode shows
@@ -246,7 +247,7 @@ BOOLEAN UsbdiWanted(struct _UD_FUNC *F);
 void    UsbdiFreeFunc(struct _UD_FUNC *F);
 NTSTATUS UsbdiQueryId(struct _UD_FUNC *F, PIRP Irp, BUS_QUERY_ID_TYPE Type);
 NTSTATUS UsbdiQueryText(struct _UD_FUNC *F, PIRP Irp, DEVICE_TEXT_TYPE Type);
-NTSTATUS UsbdiPnp(struct _UD_FUNC *F, PIRP Irp, BOOLEAN Reported, BOOLEAN *Free);
+NTSTATUS UsbdiPnp(struct _UD_FUNC *F, PIRP Irp);
 NTSTATUS UsbdiPower(struct _UD_FUNC *F, PIRP Irp);
 NTSTATUS UsbdiInternal(struct _UD_FUNC *F, PIRP Irp);
 const char *UsbClassName(UCHAR C, UCHAR S, UCHAR P);

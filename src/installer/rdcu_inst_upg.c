@@ -302,6 +302,12 @@ int inst_upg_x98_root(const char *id)
     return 0;
 }
 
+int inst_upg_x98_uas_child(const char *id)
+{
+    static const char prefix[] = "XHCIUAS\\";
+    return eq_in(id, prefix, sizeof(prefix) - 1);
+}
+
 int inst_upg_dev_part(const char *id, char *out, size_t cap)
 {
     const char *last = strrchr(id, '\\');
@@ -480,9 +486,11 @@ int inst_upg_copy_sort(char *text)
     const char *p = text;
     const char *type;
     const char *next;
-    unsigned count = 0;
-    unsigned i;
-    unsigned k;
+    /* MSVC 6 /O2 scales the backwards loop's index before testing it
+     * against zero. Its translated lower bound must stay signed. */
+    int count = 0;
+    int i;
+    int k;
     int r;
 
     if (strlen(text) >= sizeof(tmp)) {
@@ -968,6 +976,49 @@ static void why_set(char *why, size_t cap, const char *a, const char *b)
     }
 }
 
+/* Win98 DDK inc/win98/REGSTR.H: ConfigFlags, REINSTALL, FAILEDINSTALL.
+ * This value gets its own write-ahead entry so either half of the move
+ * can be undone after an interruption. */
+#define UPG_CFG_REINSTALL      0x20
+#define UPG_CFG_FAILEDINSTALL  0x40
+#define UPG_REG_BINARY         3UL
+
+static int upg_uas_reinstall(JRN *j, const char *target)
+{
+    const char *bar = strchr(target, '|');
+    const JRN_IO *io = j->Io;
+    unsigned char flags[4] = {0, 0, 0, 0};
+    unsigned long type = UPG_REG_BINARY;
+    size_t idLen;
+    size_t n;
+
+    if (bar == NULL || bar == target) {
+        return 0;
+    }
+    idLen = (size_t)(bar - target);
+    if (idLen + sizeof("Enum\\|ConfigFlags") > sizeof(upgE.Target)) {
+        return 0;
+    }
+    memset(&upgE, 0, sizeof(upgE));
+    upgE.Kind = JRN_K_VALUE;
+    sprintf(upgE.Target, "Enum\\%.*s|ConfigFlags", (int)idLen, target);
+    if (io->Read(io->Ctx, upgE.Kind, upgE.Target, upgE.Former,
+                 sizeof(upgE.Former)) != JRN_PRESENT) {
+        return 0;
+    }
+    if (strcmp(upgE.Former, "-") != 0 &&
+        (!inst_upg_value_bytes(upgE.Former, &type, flags, sizeof(flags), &n) ||
+         n != sizeof(flags) ||
+         (type != UPG_REG_BINARY && type != UPG_REG_DWORD))) {
+        return 0;
+    }
+    flags[0] = (unsigned char)((flags[0] & ~UPG_CFG_FAILEDINSTALL) |
+                               UPG_CFG_REINSTALL);
+    sprintf(upgE.New, "%lx:%02x%02x%02x%02x", type, (unsigned)flags[0],
+            (unsigned)flags[1], (unsigned)flags[2], (unsigned)flags[3]);
+    return strcmp(upgE.Former, upgE.New) == 0 || inst_jrn_change(j, &upgE);
+}
+
 int inst_upg_stage1(JRN *j, const UPG_STEP *steps, unsigned count,
                     const UPG_CTX *ctx, unsigned *changed, char *why,
                     size_t cap)
@@ -1019,6 +1070,14 @@ int inst_upg_stage1(JRN *j, const UPG_STEP *steps, unsigned count,
             strcpy(upgE.New, ours);
             break;
         }
+        case UPG_R_UAS:
+            if (!eq_i(upgCur, UPG_UAS_THEIRS) ||
+                (s->New != NULL && strcmp(s->New, "-") != 0)) {
+                why_set(why, cap, "a UAS device binding changed: ", s->Target);
+                return 0;
+            }
+            strcpy(upgE.New, s->New != NULL ? s->New : UPG_UAS_OURS);
+            break;
         case UPG_R_SET:
             if (s->New == NULL || strlen(s->New) >= sizeof(upgE.New)) {
                 why_set(why, cap, "no data for: ", s->Target);
@@ -1060,6 +1119,11 @@ int inst_upg_stage1(JRN *j, const UPG_STEP *steps, unsigned count,
             return 0;
         }
         if (!inst_jrn_change(j, &upgE)) {
+            why_set(why, cap, "a change failed: ", s->Target);
+            return 0;
+        }
+        if (s->Rule == UPG_R_UAS && s->New != NULL &&
+            !upg_uas_reinstall(j, s->Target)) {
             why_set(why, cap, "a change failed: ", s->Target);
             return 0;
         }
@@ -1986,7 +2050,7 @@ int inst_upg_setting_scope(const char *key, const char **scope, int *notice)
 
 int inst_upg_removed(const UPG_REMOVED *r)
 {
-    if (r->DevLeft != 0 || r->SetLeft != 0 || r->OtherLeft != 0 ||
+    if (r->DevLeft != 0 || r->SetLeft != 0 ||
         r->PlanUnread != 0 ||
         r->PlanFull || r->Failed != 0 || r->Unread != 0) {
         return 0;

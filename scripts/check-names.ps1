@@ -6,7 +6,7 @@
 # 5.1, each a row of scripts\names\kept.allow with its reason.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-names.ps1
-#       [-Root <tree>] [-Path <file> ...] [-Kept <list>]
+#       [-Root <tree>] [-Path <file> ...] [-Kept <list>] [-ReleaseOnly]
 #
 # What is read, under src\ and out\ of the tree (hidden files included), or
 # the files -Path names:
@@ -58,7 +58,8 @@
 param(
     [string]$Root = "",
     [string[]]$Path = @(),
-    [string]$Kept = ""
+    [string]$Kept = "",
+    [switch]$ReleaseOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,6 +95,11 @@ $parts = @(
                    "out\wdm\x86\release\net\rdcunet6.sys", "out\wdm\x86\qemu\net\rdcunet6.sys",
                    "out\wdm\amd64\release\net\rdcunet6.sys", "out\wdm\amd64\qemu\net\rdcunet6.sys") }
 )
+
+if ($ReleaseOnly) {
+    if ($Path.Count -gt 0) { throw "-ReleaseOnly requires a full scan" }
+    foreach ($p in $parts) { $p.Outputs = @($p.Outputs | Where-Object { $_ -notmatch '\\qemu\\' }) }
+}
 
 $latin1 = [System.Text.Encoding]::GetEncoding(28591)
 $utf16 = [System.Text.Encoding]::Unicode
@@ -194,6 +200,7 @@ if ($Path.Count -gt 0) {
         foreach ($fi in @(Get-ChildItem -LiteralPath $d -Recurse -File -Force)) {
             $leaf = $fi.Name.ToLowerInvariant()
             $rel = $fi.FullName.Substring($Root.Length).TrimStart('\')
+            if ($ReleaseOnly -and $rel -match '^out\\(?:.*\\)?qemu\\') { continue }
             $inPart = $false
             foreach ($pf in $partFolders) {
                 if ($rel.StartsWith($pf + "\", [System.StringComparison]::OrdinalIgnoreCase) -and

@@ -1300,6 +1300,7 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *Host, RDCU_EVENT *Storage, RDCU_U32 Ms)
     ULONG need = Ms + RdcuClockStep(&Clock);
     ULONG spun;
     LARGE_INTEGER t;
+    NTSTATUS status;
 
     for (spun = 0; spun < 500; spun += 20) {
         RdcuEhciPollAll();
@@ -1330,12 +1331,18 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *Host, RDCU_EVENT *Storage, RDCU_U32 Ms)
         if (slice > 10) {
             slice = 10;
         }
-        if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
+        if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
+            ASSERT(FALSE);
             RdcuSvcStall(100);
             continue;
         }
         t.QuadPart = -(LONGLONG)(LONG)(slice * 10000UL);
-        (void)KeWaitForSingleObject(&ev->Event, Executive, KernelMode, FALSE, &t);
+        status = KeWaitForSingleObject(&ev->Event, Executive, KernelMode, FALSE, &t);
+        /* NTKERN can return an unsatisfied wait before the slice elapses. */
+        if (status != STATUS_SUCCESS && status != STATUS_TIMEOUT) {
+            t.QuadPart = -10000L;
+            (void)KeDelayExecutionThread(KernelMode, FALSE, &t);
+        }
     }
 }
 

@@ -1,0 +1,9 @@
+
+E0 TREE BEGIN quick
+E0 TREE RETURN 0 500
+E0 TREE FILE 123 C:\USBTEST\Reports\one\REPORT.TXT
+E0 TREE FILE 123 C:\USBTEST\Reports\one\RDCUSET.TXT
+E0 TREE FILE 123 C:\USBTEST\Reports\one\README.TXT
+E0 TREE MANIFEST REPORT.TXT    the report, the drivers' logs and the snapshot's text (saved)
+E0 TREE MANIFEST RDCUSET.TXT   the settings (saved)
+E0 TREE END

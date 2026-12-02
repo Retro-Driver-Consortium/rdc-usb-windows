@@ -24,15 +24,15 @@ rem   INSTALL /console /yes /nopause /set RdcUsbInterruptMode=2   unattended
 rem   INSTALL /console /devices    the connected Thunderbolt and USB4
 rem                                devices; /eject removes one safely
 rem
-rem Driver choices: /basic /nobasic /class /noclass /mfr /nomfr /ext /noext.
-rem /drv:<id> selects one driver or package; /nodrv:<id> clears it.
-rem /uas /nouas share the Components UAS box.
+rem Driver choices: /basic /nobasic /class /noclass /mfr /nomfr.
+rem /drv:<id> selects one function driver; /nodrv:<id> clears it.
+rem Setup refuses /ext, /noext and the retired /wdmfree and /wdmnonfree switches.
+rem /uas /nouas set the Function drivers UAS choice.
 rem /allclass selects all eligible USBDRV driver offers.
 rem /storage and /nostorage set the storage choice where offered.
 rem Setup logs and ignores both switches when complete NUSB storage is kept.
 rem /allclass takes precedence for the offers it covers.
 rem Other choices apply in order, last applicable wins; /defaults keeps them.
-rem /wdmfree and /wdmnonfree are retired and refused; use these choices.
 rem @SCOPE:boot-systems:full@
 rem Boot operations run on their own. Use /boot:convert or /boot:disk.
 rem /boot:disk takes /bootsys:<system> /bootmedia:floppy or :folder,

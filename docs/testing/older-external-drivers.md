@@ -149,6 +149,11 @@ the hash table above; the current own output name is RDCUEXT.EXE.
 
 ## Host route coverage
 
+The external offer, installation and update cases below record the
+earlier installer. Setup 0.1.2.0 removed those paths and the external
+control-inventory checker. The hosted uninstall and function-driver
+readings still describe their respective paths.
+
 The MSVC 6 host suites test_ext_ntw, test_ext_w95w and test_ext_eng compile
 the named route functions from rdcu_inst_ntw.c, rdcu_inst_w95w.c and
 rdcu_inst_eng.c using stage_ext_routes.py. File, registry and helper calls use in-memory fixtures;
@@ -194,14 +199,12 @@ and summary text, and the reuse decision with either CLASS file missing. A recov
 the first-wait refusals and checked the final outcome. The Realtek
 retirement cases retried after a read error on either old file.
 
-For the original NT vendor INF, set RDCU_EXT_FTDI_INF to serial/ftdi/w2k/ftdibus.inf
-from the external repository and commit in record 0083, section 5. Keep it in an
-ignored or external folder. The suite checks its recorded SHA-256, passes its
-original bytes through external_plan and the installer's INF parser, keeps only
-0403:6001 and installs through write_driver. Without the environment variable
-that artifact-dependent case prints that it was not supplied; the fixture
-cases still run. A supplied file that cannot be read or has the wrong hash
-fails the suite. This covers the host glue, not an interactive guest cycle.
+The earlier host runner took RDCU_EXT_FTDI_INF for serial/ftdi/w2k/ftdibus.inf
+from the external repository and commit in record 0083, section 5. The suite
+checked its recorded SHA-256, passed its bytes through external_plan and the
+installer's INF parser, kept only 0403:6001 and installed through write_driver.
+Without the variable it skipped this case and ran the other fixtures. A supplied
+file that could not be read or had the wrong hash failed the suite.
 
 ## XP floppy selection without an install directory
 

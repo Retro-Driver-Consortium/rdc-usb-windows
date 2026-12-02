@@ -35,7 +35,6 @@
 /* 10, 11, 12 and 14 were Stor98's and S98VSD.VXD's questions (design
  * record 0002, section 4.1); the others keep their numbers. */
 #define INST_Q_STOR         13  /* 98 SE: the USB storage drivers?         */
-#define INST_Q_OTHER        15  /* a free or non-free set: copy it, stage it? */
 #define INST_Q_PFW          16  /* XHCIPFW.VXD or XHCIPFW.SYS?             */
 #define INST_Q_TBNET        17  /* Thunderbolt networking?                 */
 #define INST_Q_LEFT         18  /* remove what an earlier xHCI98 left?     */
@@ -43,6 +42,7 @@
 #define INST_Q_NTAUDIO      19  /* Hosted USB audio and MIDI?               */
 
 #define INST_Q_UNSTEADY     21  /* continue after an unsteady first settle? */
+#define INST_Q_STALE_USB    22  /* clear disconnected USB driver bindings? */
 typedef struct _INST_ASK {
     int Kind;               /* INST_Q_*                                   */
     int Retry;
@@ -246,9 +246,7 @@ void inst_eng_usb_choose(int include);
  * planned again. inst_eng_uas_offered: 0 on 8, 8.1 and 10, where the
  * box stays unticked and greyed (owner). */
 int inst_eng_uas_state(void);
-int inst_eng_uas_follows_xhci(void);
 int inst_eng_uas_offered(void);
-void inst_eng_uas_choose(int include);
 int inst_eng_cm_only_machine(void);
 int inst_eng_os_read(OSVERSIONINFOA *v);
 #ifdef RDCU_SCOPE_98UP
@@ -416,6 +414,7 @@ int inst_eng_stor_state(int *offered, int *def, char *note, size_t cap);
 void inst_eng_stor_note(char *out, size_t cap);
 /* The Components page's one line under the row's sentence, the most
  * pressing state alone (task 44.36; inst_stor_short_text). */
+void inst_eng_stor_comp_note(char *out, size_t cap);
 void inst_eng_stor_short(char *out, size_t cap);
 /* The USB drivers' box's label where the machine has an xHCI controller:
  * what the stack detection found for them (design record 0002, section
@@ -430,10 +429,6 @@ void inst_eng_stk_ehci_line(int which, char *out, size_t cap);
  * the user's choice, handed over at Install. */
 int inst_eng_ehci_box(int *first, int *fixed);
 void inst_eng_ehci_choice(int ticked);
-/* The install directory the window has chosen, for the 98 SE and ME
- * projection of DevicePath that bars a package box (record 26 section
- * 6.7.12); the boxes' bars made again. */
-void inst_eng_other_dir(const char *dir);
 void inst_eng_stor_choose(int include);
 /* Record 26 section 5.3.1 (task 43.43): the Components page's warnings for
  * the boxes as ticked (stor: the storage row; tb: the Thunderbolt box),
@@ -447,71 +442,12 @@ void inst_eng_stor_summary(char *out, size_t cap);
  * the run) is not shown under it (owner). */
 int inst_eng_stor_summary_final(void);
 
-/* The other USB drivers (record 26 section 6.7): a set's state in the
- * download (INST_OTHER_*), its STAGE lines for this system, and the boxes;
- * 0 before the read. Its sentence for dir and the line under its row; the
- * choice; the page's warnings on Next ("" for none); the Summary's lines;
- * the Finish page's paragraph. */
-/* A set's page's line when it offers no package: on 98 SE and ME the
- * copy-only note (inst_other_none_text). */
-const char *inst_eng_other_none_text(int set);
-
-int inst_eng_other_state(int set, int *state, int *forThis, int *include,
-                         int *stage);
-void inst_eng_other_texts(int set, const char *dir, char *sentence,
-                          size_t sCap, char *line, size_t lCap);
-void inst_eng_other_choose(int set, int include);
-/* Record 26 section 6.7.11: the i-th package of a set (0 past the last),
- * its box ticked (0 when it cannot be: not eligible, barred, or the set
- * not copied), and the set's earlier staging in words ("" for none). */
-typedef struct _INST_OTHPKG_VIEW {
-    char Id[INST_PKG_ID_CHARS];
-    char Desc[INST_PKG_DESC_MAX + 1];
-    char Why[200];
-    int Heading;
-    int Eligible;
-    int Infs;
-    int Tick;
-    int Blocked;
-    int Earlier;
-    int Wanted;  /* External selection, including a retained barred choice */
-} INST_OTHPKG_VIEW;
-int inst_eng_other_pkg(int set, int i, INST_OTHPKG_VIEW *v);
-int inst_eng_other_pkg_tick(int set, int i, int tick);
-const char *inst_eng_other_earlier(int set);
-/* The package's scope on this system in words, for its details. */
-void inst_eng_other_pkg_scope(int set, int i, const char *dir, char *out,
-                              size_t cap);
-/* Record 26 section 6.7.15 (task 46.22), every system: 1 with its greyed
- * row's text when the i-th package of a set is copied only on this system
- * (no STAGE line, a COPY line of a driver's INF), its folders under dir
- * (the install folder; Setup's own when empty). Section 6.7.13: the
- * sentence for the rest of the set's packages ("" on NT). */
-int inst_eng_other_copy_only(int set, int i, const char *dir, char *out,
-                             size_t cap);
-void inst_eng_other_rest(int set, const char *dir, int part, char *out,
-                         size_t cap);
-/* The free set's certificate (section 6.7.11): ticked, and *offered the
- * box shown; and its choice. */
-int inst_eng_other_trust(int *offered);
-int inst_eng_other_trust_possible(void);
-void inst_eng_other_trust_choose(int on);
-void inst_eng_other_warnings(char *text, size_t cap);
-/* The same for one set's page alone (record 26 section 6.7.12). */
-void inst_eng_other_warnings_set(int set, char *text, size_t cap);
-/* Row zero describes the set. An omitted package gives an empty line. */
-int inst_eng_other_summary(int usb, int row, const char *dir,
-                           char *text, size_t cap);
 /* The i-th class driver's line of the Summary ("" for one that is for
  * another system; design record 0012, section 11.11): 1, 0 past the last. */
 int inst_eng_cls_line(int i, char *line, size_t cap);
 /* Manufacturer plan row, including an exclusion reason when choices
  * have been read: 1, or 0 past the last row. */
 int inst_eng_mfr_line(int i, char *line, size_t cap);
-/* 1 when the download carries the external set: EXTDRV\ beside the running
- * program is a folder (design record 0002, section 9.6; roadmap task 11.9). */
-int inst_eng_ext_carried(void);
-void inst_eng_other_finish(char *text, size_t cap);
 /* The store trap found (record 23 section 5.7): the Components page's
  * "Replace the stored build" box shown; its choice is /restage's. */
 int inst_eng_restage_state(void);
@@ -531,15 +467,15 @@ void inst_eng_take_choose(int on);
 
 /* Function-page choices (record 0002 section 9.7). State returns 0 for a
  * row not offered on this system; way is INST_CLS_*. Reads never reseed. */
-const char *inst_eng_ext_note(void);
 int inst_eng_fn_basic_line(int row, char *line, size_t cap);
-int inst_eng_ext_line(int row, char *line, size_t cap);
 void inst_eng_choice_test(int on);
 int inst_eng_fn_changes(void);
 int inst_eng_fn_count(void);
 int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap);
 const char *inst_eng_fn_id(int row);
 const char *inst_eng_fn_label(int row);
+int inst_eng_fn_present(int row);
+void inst_eng_fn_rest(int tick);
 void inst_eng_fn_devices(int row, char *line, size_t cap);
 int inst_eng_fn_state(int row, int *tier, int *ticked, int *way);
 void inst_eng_fn_tick(int row, int tick);

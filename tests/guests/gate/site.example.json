@@ -1,0 +1,139 @@
+{
+  "machines": {
+    "local": {
+      "queue_machine": "<local-queue-machine>",
+      "stage_root": "<local-stage-root>",
+      "python": "<local-python>",
+      "qemu": "<local-qemu-dir>",
+      "bases": "<local-bases-dir>",
+      "run_root": "<local-run-dir>",
+      "qemu_qhub2": "<local-qhub2-qemu>",
+      "qemu_storejet": "<local-storejet-qemu>",
+      "qemu_bios": "<local-pc-bios-dir>",
+      "qemu_img": "<local-qemu-img>",
+      "isos": {
+        "98se": "<local-98se-iso>"
+      },
+      "base_sha256": {},
+      "tools": {
+        "treeleg": "<local-TREELEG.EXE>",
+        "uasload": "<local-UASLOAD.EXE>",
+        "rdcudev-x86": "<local-x86-RDCUDEV.EXE>",
+        "cdm": "<local-DiskMark9x.EXE-or-dir>",
+        "qhub2_sha256": "<local-qhub2-sha256>",
+        "upgrade-probe-x86": "<local-x86-PROBE.EXE>",
+        "upgrade-probe-amd64": "<local-amd64-PROBE.EXE>",
+        "upgrade-seed-98se": "<local-98se-seed-dir>",
+        "upgrade-seed-xp": "<local-xp-seed-dir>",
+        "upgrade-seed-764": "<local-764-seed-dir>",
+        "upgrade-seed-1064": "<local-1064-seed-dir>"
+      },
+      "stage_tools": {},
+      "x98": {
+        "source": "<local-xHCI98-distribution-dir>",
+        "tools": "<local-xHCI98-tools-dir>",
+        "seeds": "<local-xHCI98-seeds-dir>",
+        "fixtures": "<local-xHCI98-fixtures-dir>"
+      }
+    },
+    "remote-tcg": {
+      "queue_machine": "<remote-queue-machine>",
+      "root": "<remote-root>",
+      "stage_root": "<remote-stage-root>",
+      "python": "<remote-python>",
+      "qemu": "<remote-qemu-dir>",
+      "bases": "<remote-bases-dir>",
+      "run_root": "<remote-run-dir>",
+      "qemu_qhub2": "<remote-qhub2-qemu>",
+      "qemu_storejet": "<remote-storejet-qemu>",
+      "qemu_bios": "<remote-pc-bios-dir>",
+      "qemu_img": "<remote-qemu-img>",
+      "isos": {
+        "98se": "<remote-98se-iso>"
+      },
+      "base_sha256": {},
+      "tools": {
+        "treeleg": "<remote-TREELEG.EXE>",
+        "uasload": "<remote-UASLOAD.EXE>",
+        "rdcudev-x86": "<remote-x86-RDCUDEV.EXE>",
+        "cdm": "<remote-DiskMark9x.EXE-or-dir>",
+        "qhub2_sha256": "<remote-qhub2-sha256>",
+        "upgrade-probe-x86": "<remote-x86-PROBE.EXE>",
+        "upgrade-probe-amd64": "<remote-amd64-PROBE.EXE>",
+        "upgrade-seed-98se": "<remote-98se-seed-dir>",
+        "upgrade-seed-xp": "<remote-xp-seed-dir>",
+        "upgrade-seed-764": "<remote-764-seed-dir>",
+        "upgrade-seed-1064": "<remote-1064-seed-dir>"
+      },
+      "stage_tools": {},
+      "x98": {
+        "source": "<remote-xHCI98-distribution-dir>",
+        "tools": "<remote-xHCI98-tools-dir>",
+        "seeds": "<remote-xHCI98-seeds-dir>",
+        "fixtures": "<remote-xHCI98-fixtures-dir>"
+      },
+      "stage_command": [
+        "<local-python>",
+        "<transfer-script>",
+        "stage",
+        "{src}",
+        "{dst}"
+      ],
+      "fetch_command": [
+        "<local-python>",
+        "<transfer-script>",
+        "fetch",
+        "{src}",
+        "{dst}"
+      ]
+    },
+    "box2": {
+      "queue_machine": "<box2-queue-machine>",
+      "root": "<box2-root>",
+      "stage_root": "<box2-stage-root>",
+      "python": "<box2-python>",
+      "qemu": "<box2-qemu-dir>",
+      "bases": "<box2-bases-dir>",
+      "run_root": "<box2-run-dir>",
+      "qemu_qhub2": "<box2-qhub2-qemu>",
+      "qemu_storejet": "<box2-storejet-qemu>",
+      "qemu_bios": "<box2-pc-bios-dir>",
+      "qemu_img": "<box2-qemu-img>",
+      "isos": {},
+      "base_sha256": {},
+      "tools": {
+        "treeleg": "<box2-TREELEG.EXE>",
+        "uasload": "<box2-UASLOAD.EXE>",
+        "rdcudev-x86": "<box2-x86-RDCUDEV.EXE>",
+        "cdm": "<box2-DiskMark9x.EXE-or-dir>",
+        "qhub2_sha256": "<box2-qhub2-sha256>",
+        "upgrade-probe-x86": "<box2-x86-PROBE.EXE>",
+        "upgrade-probe-amd64": "<box2-amd64-PROBE.EXE>",
+        "upgrade-seed-xp": "<box2-xp-seed-dir>",
+        "upgrade-seed-764": "<box2-764-seed-dir>",
+        "upgrade-seed-1064": "<box2-1064-seed-dir>"
+      },
+      "stage_tools": {},
+      "x98": {
+        "source": "<box2-xHCI98-distribution-dir>",
+        "tools": "<box2-xHCI98-tools-dir>",
+        "seeds": "<box2-xHCI98-seeds-dir>",
+        "fixtures": "<box2-xHCI98-fixtures-dir>"
+      },
+      "stage_command": [
+        "<local-python>",
+        "<transfer-script>",
+        "stage",
+        "{src}",
+        "{dst}"
+      ],
+      "fetch_command": [
+        "<local-python>",
+        "<transfer-script>",
+        "fetch",
+        "{src}",
+        "{dst}"
+      ]
+    }
+  }
+}

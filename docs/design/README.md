@@ -99,6 +99,70 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0122](0122-me-cut-report.md) | Windows Me cut reporting through the guest batch | Implementation | 11.30-R |
 | [0123](0123-tree-and-setup-icons.md) | USB Tree and Setup icons | Agreed | Question 2040 |
 | [0124](0124-installer-upgrade-scope.md) | Installer upgrades in 0.1.1.0 | Implementation | 8.13 |
+| [0125](0125-single-processor-drains.md) | Single-processor transfer and wait progress | Agreed | - |
+| [0126](0126-windows-9x-storage-bindings.md) | Windows 98 SE and ME storage bindings and install reporting | Proposed | [0064](../issues/0064-w98se-uas-driver-staging.md) |
+| [0127](0127-standby-storage-reading.md) | Windows 7 standby storage reading | Implementation | 7.1-R |
+| [0128](0128-standby-storage-default.md) | Keep xHCI storage across standby on Windows | Implementation | 7.4, 7.4-R, question 2041 |
+| [0130](0130-installer-registry-strings.md) | Installer registry strings and interrupted retirement | Implementation | [0066](../issues/0066-w98me-locked-storage-upgrade.md) |
+| [0131](0131-x98-upgrade-source-and-boot-evidence.md) | xHCI98 upgrade source and boot evidence | Guest rig | 13.17 |
+| [0135](0135-rdcupfw-vxd-warning-free-link.md) | Warning-free RDCUPFW.VXD link with native COFF and separate code and data objects | Agreed under the maintainers' blanket decision | 9.9 |
+| [0136](0136-cm-work-item-warnings.md) | Connection manager kept-child work items | Agreed under the maintainers' blanket decision | - |
+| [0138](0138-msbv-own-without-warning-pragma.md) | Build the Own boot VxD without a warning pragma | Agreed for the compiler change (maintainers) | Release cut |
+| [0139](0139-xhci-abort-failed-stop-pairing.md) | Failed xHCI abort pairing for WDM and Own VxD | Agreed under the maintainers' blanket decision, an independent review agreeing; pairing with rdc-usb-core record 0095 | - |
+| [0142](0142-uas-windows-map-mode-selection.md) | Select UAS Windows Map mode on Windows 98 SE and ME | Mode policy decided by the maintainers. Installer switch deferred in 0.1.2.0. Read-only groundwork ships | 11.47, 11.47-R, question 2080 |
+| [0144](0144-uas-basic-build-paths.md) | UAS build paths and image set | Agreed (maintainers) | None |
+| [0145](0145-xhci98-upgrade-gate-evidence.md) | xHCI98 upgrade gate evidence | Guest rig | 13.17 |
+| [0146](0146-xhci98-uas-upgrade.md) | Move xHCI98 UAS bindings during the upgrade | Agreed for Windows 0.1.2.0 | 11.31 to 11.34 |
+| [0147](0147-ehci-pdo-deleted-once.md) | Delete each EHCI tree PDO once | Proposed | None |
+| [0148](0148-cm-network-pdo-lifetime.md) | Delete the CM network PDO once | PDO lifetime | None |
+| [0149](0149-guest-release-gate-verdicts.md) | Guest release gate verdicts and cut identity | Agreed | 13.17 |
+| [0150](0150-xp-run-autocomplete.md) | Recognize XP Run with AutoComplete open | Agreed | - |
+| [0151](0151-keep-unsigned-candidate.md) | Keep the unsigned guest candidate | Agreed | - |
+| [0152](0152-opt-in-guest-rig-library.md) | Opt-in guest rig library | Agreed under the maintainers' blanket decision | None |
+| [0153](0153-treeleg-receipt-relay.md) | Stream TREELEG receipts during the child wait | Proposed | 13.17 |
+| [0154](0154-verify-guest-rig-decisions.md) | Verify guest rig decisions and snapshot publication | Agreed under the maintainers' blanket decision | None |
+| [0155](0155-cm-nhi-teardown-dma-adapter.md) | CM NHI teardown and DMA adapter ownership | Agreed (maintainers) | - |
+| [0156](0156-remote-whpx-release-gates.md) | Remote WHPX placement for the release gates | Proposed | 13.17 |
+| [0157](0157-x98sim-fixture-evidence.md) | x98sim fixture and fault evidence | Agreed for the rig corrections | X2.4, XL.7, X29.3, X24.3, X26.6 |
+| [0158](0158-guest-rig-boot-and-evidence.md) | Guest rig boot and evidence | Agreed for the directed rig corrections | X15.1, X15.2, X26.6, X27.5, XL.7 |
+| [0159](0159-vista-10-upgrade-automation.md) | Vista through 10 upgrade automation | Included in 0.1.2.0 (maintainers) | Questions 2130 to 2139 |
+| [0160](0160-x18-placement-evaluator.md) | X18 placement evaluator | Agreed for the directed RA1 host checks | X18.1, X18.4 |
+| [0161](0161-x18-guest-fixtures.md) | X18 guest fixtures | Directed host checks and queued guest readings | X18.1, X18.4 to X18.7 |
+| [0163](0163-x28-pair-evidence.md) | X28 pair evidence | Directed rig corrections | X28.1-X28.6 |
+| [0164](0164-x28-xp-provisioning.md) | X28 XP provisioning | Directed rig work | X28.1-X28.6 |
+| [0165](0165-verify-run-dialog.md) | Verify the guest Run dialog | Agreed for the directed rig correction | None |
+| [0166](0166-verify-dialog-actions.md) | Verify dialog actions on fresh observations | Agreed | None |
+| [0167](0167-98se-load-clean.md) | Safely remove the Windows 98 SE UAS load disk | Agreed | None |
+| [0170](0170-capture-guest-shell-templates.md) | Capture guest shell templates behind desktop gates | Capture requested | None |
+| [0171](0171-guard-shell-capture-and-publication.md) | Guard shell capture and publication | Agreed for the directed rig correction | None |
+| [0172](0172-validate-shell-capture-frames.md) | Validate shell capture frames before use | Agreed for the directed rig correction | None |
+| [0173](0173-win9x-late-uas-rediscovery.md) | Rediscover an unplugged UAS parent after the xHCI98 upgrade | Agreed | None |
+| [0184](0184-capture-sweetlow-desktop.md) | Capture the SweetLow Windows 98 SE desktop | Captured and adopted | None |
+| [0190](0190-x98sim-98se-image-swap.md) | x98sim Windows 98 SE test image | Agreed for the directed rig correction | X29.2, X29.3 |
+| [0191](0191-uninstall-stale-scsi-disk-entry.md) | Uninstall stale SCSI disk entries | Agreed (maintainers), taken under the overnight rule | None |
+| [0192](0192-98se-wizard-search-locations.md) | Advance the Windows 98 SE search-locations page | Requested implementation, independent verification pending | None |
+| [0193](0193-verify-shakedown-inputs-and-receipts.md) | Verify guest shakedown inputs and receipts | Proposed | None |
+| [0194](0194-confirm-98se-updated-driver.md) | Confirm the Windows 98 SE updated-driver selection | Proposed | None |
+| [0195](0195-classic-9x-wizard-recognition.md) | Recognize classic 9x wizard pages across archived frames | Agreed | None |
+| [0196](0196-allow-98se-wizard-transition.md) | Allow the Windows 98 SE wizard time to advance | Agreed | None |
+| [0197](0197-report-98se-shakedown-stage-timing.md) | Recognize the populated Windows 98 SE desktop and report stage timing | Agreed | None |
+| [0198](0198-accept-98se-wizard-restart.md) | Accept the Windows 98 SE controller restart | Agreed | None |
+| [0199](0199-recognize-98se-shell-structure.md) | Recognize the Windows 98 SE shakedown shell | Agreed | None |
+| [0200](0200-guest-rig-cold-start-recovery.md) | Recover the shared guest rig cold starts | Requested implementation, independent verification pending | None |
+| [0201](0201-open-98se-shakedown-run.md) | Verify Run in the Windows 98 SE shakedown | Agreed | None |
+| [0202](0202-guest-rig-shakedown.md) | Shakedown legs for the shared guest rig | Requested implementation, independent verification pending | None |
+| [0203](0203-complete-98se-shakedown-worker.md) | Complete the Windows 98 SE shakedown worker | Agreed | None |
+| [0204](0204-98se-load-run-retry.md) | Retry the Windows 98 SE load rig's Run shortcut | Agreed for the directed rig correction | None |
+| [0205](0205-verify-shakedown-foreground-payload-and-receipts.md) | Verify shakedown foreground, payload and receipts | Agreed | None |
+| [0206](0206-recover-9x-wizard-observations.md) | Recover the 9x wizard after a missed observation | Agreed | None |
+| [0207](0207-correct-release-prep-guest-rig-checks.md) | Correct release-prep guest rig checks | Agreed for the directed rig corrections | None |
+| [0208](0208-cm-xdomain-boot-clock.md) | Supply the XDomain boot clock from Windows | Agreed under the maintainers' blanket decision | None |
+| [0210](0210-x28-queue-and-setup.md) | X28 queue output and setup checks | Directed rig work | X28.1-X28.6 |
+| [0211](0211-x28-foreign-login-id.md) | X28 foreign Login Response ID | Directed rig work | X28.2 |
+| [0212](0212-x28-baseline-driver-starts.md) | X28 baseline driver starts | Directed rig work | X28 reconnect cases |
+| [0213](0213-live-xdomain-pair.md) | Live XDomain pair readings | Directed rig work | X28.1-X28.6 |
+| [0215](0215-release-gate-rig-errors-and-readings.md) | Keep release gate rig errors and guest readings | Agreed for the directed rig corrections | None |
+| [0218](0218-x98sim-98se-uas-streams.md) | The UAS stream code-10 recovery leg on Windows 98 SE | Directed rig work | X24.1 |
 
 ## What a record contains
 

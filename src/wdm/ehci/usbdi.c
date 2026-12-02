@@ -1907,7 +1907,10 @@ static VOID NTAPI JobWork(PVOID Ctx)
 {
     UD_JOB *j = (UD_JOB *)Ctx;
 
-    WdmRunInWorker(JobW, j);
+    if (!WdmRunInWorker(JobW, j)) {
+        j->St = STATUS_IO_TIMEOUT;
+        if (j->Urb != NULL) j->Urb->UrbHeader.Status = USBD_STATUS_XACT_ERROR;
+    }
     j->Irp->IoStatus.Status = j->St;
     if (j->Code == UD_JOB_POWER) PoStartNextPowerIrp(j->Irp);
     IoCompleteRequest(j->Irp, IO_NO_INCREMENT);
@@ -1937,7 +1940,10 @@ static NTSTATUS Job(UD_FUNC *F, PIRP Irp, PURB Urb, ULONG Code)
         if (UsbDebugLevel >= LOG_TRACE) {
             UsbLog(LOG_TRACE, "usbdi: irp %p job %x\n", Irp, Urb ? Urb->UrbHeader.Function : Code);
         }
-        WdmRunInWorker(JobW, &jj);
+        if (!WdmRunInWorker(JobW, &jj)) {
+            jj.St = STATUS_IO_TIMEOUT;
+            if (jj.Urb != NULL) jj.Urb->UrbHeader.Status = USBD_STATUS_XACT_ERROR;
+        }
         Irp->IoStatus.Status = jj.St;
         if (Code == UD_JOB_POWER) PoStartNextPowerIrp(Irp);
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -3063,14 +3069,14 @@ static void CloseAllW(void *A)
     ClosePipes((UD_FUNC *)A, 0xFF);
 }
 
-/* IRP_MJ_PNP of a USB PDO; *Free: the PDO is to be deleted (REMOVE of a device no longer reported) */
-NTSTATUS UsbdiPnp(UD_FUNC *F, PIRP Irp, BOOLEAN Reported, BOOLEAN *Free)
+/* IRP_MJ_PNP of a USB function. The tree owns PDO deletion and pins F
+   across this call. IRQL: PASSIVE_LEVEL; no lock held. */
+NTSTATUS UsbdiPnp(UD_FUNC *F, PIRP Irp)
 {
     PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS st = Irp->IoStatus.Status;
     ULONG_PTR info = Irp->IoStatus.Information;
 
-    *Free = FALSE;
     if (!F->NameDone && sp->MinorFunction != IRP_MN_QUERY_ID && sp->MinorFunction != IRP_MN_QUERY_CAPABILITIES &&
         sp->MinorFunction != IRP_MN_QUERY_DEVICE_TEXT && KeGetCurrentIrql() == PASSIVE_LEVEL) {
         /* a node without a driver keeps the name it got first ("USB Device" from older versions) */
@@ -3124,10 +3130,7 @@ NTSTATUS UsbdiPnp(UD_FUNC *F, PIRP Irp, BOOLEAN Reported, BOOLEAN *Free)
             F->RemoveSeen = TRUE;
         }
         GhostDrain(F, TRUE);
-        WdmRunInWorker(CloseAllW, F);
-        if (sp->MinorFunction == IRP_MN_REMOVE_DEVICE && !Reported) {
-            *Free = TRUE;
-        }
+        WdmRunInWorkerRundown(CloseAllW, F);
         st = STATUS_SUCCESS;
         break;
     case IRP_MN_QUERY_CAPABILITIES: {
@@ -3845,7 +3848,7 @@ static void FreeW(void *A)
    block the worker or free a live function after an arbitrary timeout. */
 void UsbdiFreeFunc(UD_FUNC *F)
 {
-    WdmRunInWorker(FreeW, F);
+    WdmRunInWorkerRundown(FreeW, F);
 }
 
 /* Device Manager (wdmtree.c): is the device, or a function of it, on a PDO for Windows' drivers? */

@@ -60,8 +60,8 @@ DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
 ; the highest decoration that matches. The decorated form is the one this
 ; file already gave NT 6.x; the WDK 7.1's own documentation of it is not
 ; among the kits in xHCI98\tools. The two NT 5.x paths install the same
-; sections but for RdcUsbResumeKeepBot: 1 on 2000, 0 on XP and later, the
-; driver's default on each (xhci_bot.c, XhciBotKeepDefault).
+; sections but for RdcUsbResumeKeepBot: 1 on 2000, 2 on XP and later,
+; the driver's default on each (design record 0128).
 %Mfg%=XhciModels,NTx86.5.1,NTx86.6.0
 
 [XhciModels]
@@ -475,8 +475,7 @@ HKR,,RdcUsbAcpiTables,0x00010003,1
 ; maintainers: "INF writes the other") is written here at 0, the default
 ; on 98 SE and ME (no Bulk-Only drive kept), so that it is in the key,
 ; ready to change. The NT paths write it from sections of their own
-; (Xhci.BotKeep2000.AddReg, Xhci.BotKeepOff.AddReg), since its default is
-; not the same on every NT (xhci_bot.c, XhciBotKeepDefault).
+; (Xhci.BotKeep2000.AddReg, Xhci.BotKeepStandby.AddReg).
 HKR,,RdcUsbUsb2Bos,0x00010003,1
 HKR,,RdcUsbResumeKeep,0x00010003,1
 HKR,,RdcUsbResumeKeepBot,0x00010003,0
@@ -595,12 +594,12 @@ CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI,XhciHlpr.CopyFiles
 AddService=rdcuxhci,0x00000002,Xhci.AddService
 AddService=rdcuhlpr,,XhciHlpr.AddService
 
-; XP and later NT 5.x: [Xhci.Dev.NTx86] with 0 for RdcUsbResumeKeepBot. No
+; XP and later NT 5.x write 2 for RdcUsbResumeKeepBot. No
 ; .HW section, as on 2000 (Windows 2000 DDK, d_setup.chm, "INF DDInstall
 ; Section": the .ntx86, .ntx86.Services and .ntx86.HW sections of one
 ; install name).
 [Xhci.Dev5.NTx86]
-AddReg=Xhci.AddReg.NT,Xhci.BotKeepOff.AddReg
+AddReg=Xhci.AddReg.NT,Xhci.BotKeepStandby.AddReg
 CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI,XhciHlpr.CopyFiles
 
 [Xhci.Dev5.NTx86.Services]
@@ -609,12 +608,13 @@ AddService=rdcuhlpr,,XhciHlpr.AddService
 
 ; RdcUsbResumeKeepBot on each NT path (task 49.34, design record 20
 ; section 4.3.4): 1, a Bulk-Only drive kept after a hibernation, on
-; Windows 2000; 0 on XP and later. Written where missing.
+; Windows 2000; 2 for standby on XP and later (record 0128).
+; Written where missing.
 [Xhci.BotKeep2000.AddReg]
 HKR,,RdcUsbResumeKeepBot,0x00010003,1
 
-[Xhci.BotKeepOff.AddReg]
-HKR,,RdcUsbResumeKeepBot,0x00010003,0
+[Xhci.BotKeepStandby.AddReg]
+HKR,,RdcUsbResumeKeepBot,0x00010003,2
 
 [Xhci.AddReg.NT]
 HKR,,RdcUsbLogVerbosity,0x00010003,1
@@ -670,8 +670,8 @@ HKR,,RdcUsbAcpiTables,0x00010003,1
 ; RdcUsbResumeKeepBot (task 49.34, design record 20 section 4.3.4, M18)
 ; is not written in this section, which 2000, XP and later share: its
 ; default is not the same on every NT, so each controller install section
-; adds it (Xhci.BotKeep2000.AddReg on 2000, Xhci.BotKeepOff.AddReg on XP
-; and later; xhci_bot.c, XhciBotKeepDefault).
+; adds it (Xhci.BotKeep2000.AddReg on 2000, Xhci.BotKeepStandby.AddReg on XP
+; and later; design record 0128).
 HKR,,RdcUsbUsb2Bos,0x00010003,1
 HKR,,RdcUsbResumeKeep,0x00010003,1
 HKR,,RdcUsbLinkKeep,0x00010003,1
@@ -763,7 +763,7 @@ HKR,,EnumPropPages32
 ; decision H3): its service deleted, and its file - loaded and in use -
 ; deleted at the restart (DELFLG_IN_USE1, 0x00010000).
 [Xhci.Dev6.NTx86]
-AddReg=Xhci.AddReg.NT,Xhci.BotKeepOff.AddReg
+AddReg=Xhci.AddReg.NT,Xhci.BotKeepStandby.AddReg
 CopyFiles=Xhci.CopyFiles,XhciHlpr.CopyFiles
 Reboot
 

@@ -518,6 +518,40 @@ static void test_age(void)
     CHECK_EQ(CmQueryAgeMs(5, 0xFFFFFFF0UL, 100000), 210, "after, across the wrap");
 }
 
+static void test_boot_clock(void)
+{
+    ULONG firstNhiStart = 599990UL;
+    ULONG firstSample = 600000UL;
+    ULONG secondNhiStart = 600100UL;
+    ULONG secondSample = 600101UL;
+    ULONG period = 156250UL;
+
+    CHECK_EQ(CmQueryBootMs(0, period), 0, "zero boot ticks");
+    CHECK_EQ(CmQueryBootMs(1, period), 15, "15.625 ms rounded down");
+    CHECK_EQ(CmQueryBootMs(1, 100000UL), 10, "one 10 ms boot tick");
+    CHECK_EQ(CmQueryBootMs(1, 550000UL), 55, "one 55 ms boot tick");
+    CHECK_EQ(CmQueryBootMs(firstSample, period), 9375000UL,
+             "600000 fractional boot ticks");
+    CHECK_EQ(CmQueryBootMs(firstSample, 100000UL), 6000000UL,
+             "600000 10 ms boot ticks");
+    CHECK_EQ(CmQueryBootMs(firstSample, 550000UL), 33000000UL,
+             "600000 55 ms boot ticks");
+    CHECK_EQ(CmQueryBootMs(274877906UL, period), 4294967281UL,
+             "last tick before the millisecond counter wraps");
+    CHECK_EQ(CmQueryBootMs(274877907UL, period), 0,
+             "millisecond counter wraps at 2^32");
+    CHECK_EQ(CmQueryBootMs(0x80000000UL, period), 3489660928UL,
+             "the high tick bit contributes to boot time");
+    CHECK_EQ(CmQueryBootMs(0xFFFFFFFFUL, period), 2684354544UL,
+             "last tick before the source low word wraps");
+
+    CHECK(CmQueryAgeMs(secondSample, secondNhiStart, period) <
+          CmQueryAgeMs(firstSample, firstNhiStart, period),
+          "the replacement NHI has less elapsed time");
+    CHECK(CmQueryBootMs(secondSample, period) > CmQueryBootMs(firstSample, period),
+          "boot time advances across NHI replacement");
+}
+
 /* The IOCTL's order: the copy under the lock with the age unknown, then
  * the clock read and the age written; the stopping flag's generation. */
 static void test_order_and_bump(void)
@@ -1297,6 +1331,7 @@ int main(void)
     test_content_gen();
     test_id_from_link();
     test_age();
+    test_boot_clock();
     test_order_and_bump();
     test_seed_inert();
     test_more_cases();

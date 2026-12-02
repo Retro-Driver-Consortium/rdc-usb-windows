@@ -9,11 +9,10 @@
 # Run by scripts\build-vxd.ps1, and on its own: it takes nothing of
 # rdc-usb-core.
 #
-# The toolchain and its checks are xHCI98's (question 286): Open Watcom 2's
-# wcc386 and the Windows 98 SE DDK's LINK 5.12 /VXD, held to its SHA-256, with
-# that project's checks of what LINK 5.12 is known to mislink, scripts\pfw's
-# omfpub.py, omfcheck.py and callcheck.py. So no file-scope static in the
-# sources, and the data in objects of their own. No DDK header is compiled.
+# Question 286's toolchain: Open Watcom 2 emits i386 COFF directly and the
+# Windows 98 SE DDK's LINK 5.12 /VXD, held to its SHA-256, links it. The
+# map and COFF/LE relocation checks are in scripts\pfw\callcheck.py.
+# No DDK header is compiled.
 #
 # Kits, each failing clearly when absent:
 #   -Watcom, else RDCU_WATCOM, else WATCOM, else tools\watcom: Open Watcom 2's
@@ -38,7 +37,8 @@
 param(
     [string]$Root = "",
     [string]$Watcom = "",
-    [string]$W98Ddk = ""
+    [string]$W98Ddk = "",
+    [switch]$Shipped
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,8 +70,9 @@ if (-not $wbin) {
     Write-Err "no Open Watcom 2 at '$Watcom' (binnt64\wcc386.exe; -Watcom, RDCU_WATCOM, WATCOM or tools\watcom)"
     exit 1
 }
-foreach ($t in @("wdis.exe", "dmpobj.exe")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $wbin $t))) { Write-Err "no $t beside wcc386.exe in $wbin (the link checks)"; exit 1 }
+if (-not (Test-Path -LiteralPath (Join-Path $wbin "wdis.exe"))) {
+    Write-Err "no wdis.exe beside wcc386.exe in $wbin (the port checks)"
+    exit 1
 }
 $py = (Get-Command python -ErrorAction SilentlyContinue)
 if (-not $py) { Write-Err "no Python 3 on PATH (scripts\pfw's link checks)"; exit 1 }
@@ -82,7 +83,7 @@ $py = $py.Source
 # reads every binary there.
 $done = $false
 function Clear-Work {
-    foreach ($q in @((Join-Path $work "bin"), (Join-Path $work "release\PFWNEW.VXD"), (Join-Path $work "qemu\PFWNEW.VXD"))) {
+    foreach ($q in @((Join-Path $work "bin"), (Join-Path $work "release\RDCUPFW.VXD"), (Join-Path $work "qemu\RDCUPFW.VXD"))) {
         if (Test-Path -LiteralPath $q) { Remove-Item -Recurse -Force -LiteralPath $q }
     }
     if (-not $script:done) {
@@ -118,9 +119,17 @@ foreach ($m in $members) {
 $log = Join-Path $work "build.log"
 "build of src/vxd/pfw" | Set-Content -Encoding ASCII $log
 
+. (Join-Path $PSScriptRoot "release-command.ps1")
+
 function Run {
     param([string]$Exe, [string[]]$Arguments)
     Add-Content -Encoding ASCII $log ("> $Exe " + ($Arguments -join " "))
+    if ([IO.Path]::GetFileName($Exe) -in @("wcc386.exe", "link.exe")) {
+        $command = '"' + $Exe + '" ' + (($Arguments | ForEach-Object {
+            if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
+        }) -join " ")
+        Assert-ReleaseCommand $command 4
+    }
     $ErrorActionPreference = "Continue"
     $o = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_" })
     $rc = $LASTEXITCODE
@@ -160,23 +169,19 @@ function Build-Flavour {
     # -zc: string literals in the code segment. -s: no stack probes. -zl
     # -zls: no default-library records. -oxi: inline inpd and outpd. -we: a
     # warning fails. -zld: no dependency records (each header's full path and
-    # time stamp), so with omfpub.py's THEADR the objects do not depend on
-    # where they are built.
-    $cf = @("-q", "-bt=windows", "-3r", "-zp1", "-zc", "-s", "-zl", "-zls", "-zld", "-oxi", "-w4", "-we", "-i=$(Join-Path $Watcom 'h')")
+    # time stamp). The COFF file symbol remains in the intermediate only.
+    $cf = @("-q", "-bt=windows", "-eoc", "-3r", "-zp1", "-zc", "-s", "-zl", "-zls", "-zld", "-oxi", "-w4", "-we", "-i=$(Join-Path $Watcom 'h')")
     if ($Flavour -eq "qemu") { $cf += "-dPFW_DEBUGCON" }
     $objs = @()
     foreach ($u in $units) {
         $ob = Join-Path $o "$u.obj"
         Run (Join-Path $wbin "wcc386.exe") ($cf + @("-fo=$ob", (Join-Path $stage "$u.c")))
-        Run $py @("-I", (Join-Path $checks "omfpub.py"), $ob)
         $objs += $ob
     }
-    Run $py (@("-I", (Join-Path $checks "omfcheck.py")) + $objs)
-    $new = Join-Path $o "PFWNEW.VXD"
+    $new = Join-Path $o "RDCUPFW.VXD"
     $map = Join-Path $o "rdcupfw.map"
-    # The warnings left out are xHCI98's: the ones LINK 5.12 gives for the
-    # .def's SEGMENTS of the VxD form.
-    Run (Join-Path $tools "link.exe") (@("/VXD", "/NOD", "/NOLOGO", "/IGNORE:4033", "/IGNORE:4078", "/IGNORE:4039", "/IGNORE:4070",
+    # The DDB object needs the VxD code type and writable data (record 0135).
+    Run (Join-Path $tools "link.exe") (@("/VXD", "/NOD", "/NOLOGO", "/SECTION:LDATA_vxdpn,ERW",
         "/OUT:$new", "/MAP:$map", "/DEF:$(Join-Path $stage 'rdcupfw.def')") + $objs)
     if (-not (Test-Path -LiteralPath $new -PathType Leaf)) { Write-Err "link.exe made no image; see $log"; exit 1 }
     & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log $log -IncludeLinker
@@ -194,9 +199,23 @@ function Build-Flavour {
         $dis = @(& (Join-Path $wbin "wdis.exe") (Join-Path $o "$u.obj"))
         if ($LASTEXITCODE -ne 0) { Write-Err "wdis could not disassemble $u.obj"; exit 1 }
         $dis | Set-Content -Encoding ASCII (Join-Path $o "$u.dis")
-        # A line of code: its offset and its bytes first.
-        $code = @($dis | Where-Object { $_ -match '^[0-9A-F]{4}[ \t]' })
-        if ($withCode -contains $u -and $code.Count -eq 0) { Write-Err "$u.obj: no disassembled code"; exit 1 }
+        # wdis sees the literal prefix of COFF _TEXT as instructions.
+        # Scan the disassembly from the first COFF function symbol.
+        $first = & $py -I (Join-Path $checks "callcheck.py") --code-start (Join-Path $o "$u.obj")
+        if ($LASTEXITCODE -ne 0 -or $first -notmatch '^-?[0-9]+$') { Write-Err "cannot find the start of code in $u.obj"; exit 1 }
+        if ([int]$first -lt 0 -and $withCode -notcontains $u) { continue }
+        if ([int]$first -lt 0) { Write-Err "$u.obj has no COFF function"; exit 1 }
+        $code = @()
+        foreach ($line in $dis) {
+            if ($line -match '^Segment: ') {
+                if ($line -notmatch '^Segment: _TEXT ') { break }
+                continue
+            }
+            if ($line -match '^([0-9A-F]{4,8})  [0-9A-F]{2}[ \t]' -and [Convert]::ToInt32($Matches[1], 16) -ge [int]$first) {
+                $code += $line
+            }
+        }
+        if ($code.Count -eq 0) { Write-Err "$u.obj has no disassembled code"; exit 1 }
         $ports = @($code | Where-Object { $_ -match $port })
         if ($u -ne "rdcu_pfw_io") {
             if ($Flavour -ne "qemu" -and $ports.Count -gt 0) {
@@ -227,7 +246,7 @@ function Build-Flavour {
 }
 
 Build-Flavour "release" (Join-Path $bin "RDCUPFW.VXD")
-Build-Flavour "qemu" (Join-Path $bin "qemu\RDCUPFW.VXD")
+if (-not $Shipped) { Build-Flavour "qemu" (Join-Path $bin "qemu\RDCUPFW.VXD") }
 $done = $true
 } finally {
     Clear-Work

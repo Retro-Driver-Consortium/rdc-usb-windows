@@ -1124,12 +1124,25 @@ static NTSTATUS cmChildCreate(PCM_FILTER parent, PDEVICE_OBJECT pdo,
     CmWpuChildInit(child);
     CmRegFilterInit(child);
     if (CmKeptOn) {
+#if defined(_M_AMD64)
+        /* Prepare the final-release item before the child can be attached. */
+        child->KeptWork = IoAllocateWorkItem(self);
+        if (child->KeptWork == NULL) {
+            IoDeleteDevice(self);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+#endif
         /* Design record 31 section 4.10: kept, before the attach, after
          * which the callback can come. */
         CmKeptInit(child);
     }
     lower = IoAttachDeviceToDeviceStack(self, pdo);
     if (lower == NULL) {
+#if defined(_M_AMD64)
+        if (child->KeptWork != NULL) {
+            IoFreeWorkItem(child->KeptWork);
+        }
+#endif
         IoDeleteDevice(self);
         return STATUS_NO_SUCH_DEVICE;
     }

@@ -22,11 +22,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rdcu_inst_regstr.h"
+
 #include "rdcu_inst_eng.h"
 #include "rdcu_inst_una.h"
 #include "rdcu_inst_w95w.h"
 #include "rdcu_inst_safew.h"
-#include "rdcu_inst_ext.h"
 
 #define W95_PATH    MAX_PATH
 #define W95_PAGE    "rdcupg.dll"
@@ -102,11 +103,6 @@ static int gbInf[2];
 static int gbAny;
 
 static W95_REC rec;
-static int extAvailable;
-static int extSelected;
-static char extSource[W95_PATH];
-static char extInstance[INST_ID_CHARS];
-static char extInf[2048];
 static int recState;                /* uninstall: 1 read, 0 none, -1 bad   */
 
 /* One package INF the Windows 95 route puts in INF\OTHER, and this run's
@@ -341,7 +337,7 @@ static void usbd_read(const char *path, W95_USBD_SEEN *s)
 static int w95_reg_text(HKEY k, const char *name, char *out, size_t cap)
 {
     DWORD type = 0;
-    DWORD n = (DWORD)cap - 1;
+    DWORD n = (DWORD)cap;
     LONG e;
 
     out[0] = '\0';
@@ -350,11 +346,11 @@ static int w95_reg_text(HKEY k, const char *name, char *out, size_t cap)
         out[0] = '\0';
         return absent((DWORD)e) ? 0 : -1;
     }
-    if (type != REG_SZ && type != REG_BINARY) {
+    if ((type != REG_SZ && type != REG_BINARY) ||
+        !inst_reg_terminate(out, n, (DWORD)cap)) {
         out[0] = '\0';
         return -1;
     }
-    out[n < cap ? n : cap - 1] = '\0';
     return 1;
 }
 
@@ -1585,70 +1581,6 @@ static int net_write(void)
     return ok;
 }
 
-/* The Windows 95 route offers only the direct-interface image audited in
- * record 0083. It never substitutes the unsupported FTDI bus binding. */
-static int external_available(void)
-{
-    char hash[65];
-    DWORD attributes;
-    extSelected = 0;
-    join(extSource, sizeof(extSource), root, INST_EXT_DIR);
-    attributes = GetFileAttributesA(extSource);
-    if (inst_ext_carried((unsigned long)attributes, GetLastError()) !=
-        INST_EXT_FOLDER) { extAvailable = 0; return 0; }
-    join(extSource, sizeof(extSource), extSource, instExtOld[0].Rel);
-    extAvailable = file_hash(extSource, hash, NULL) &&
-                   inst_ext_old_allowed(0, 0, hash);
-    if (extAvailable) say("  [ ] libusb0 (external; select an unbound USB instance)\n");
-    return extAvailable;
-}
-
-static int external_pick(void)
-{
-    char answer[16];
-    char id[22];
-    char path[W95_PATH];
-    static W95_CTL c;
-    int classOnly;
-
-    extSelected = 0;
-    if (!extAvailable || ops->Opts->Yes) return 1;
-    if (!ops->Ask(INST_Q_OTHER, "External driver: 1 libusb0, Enter none: ",
-                  answer, sizeof(answer))) return 0;
-    if (answer[0] == '\0') return 1;
-    if (inst_ext_old_pick(answer, 0) != 0) {
-        say("External driver skipped: invalid or unavailable choice; continuing the install.\n");
-        return 1;
-    }
-    if (!ops->Ask(INST_Q_OTHER,
-        "USB instance (USB\\VID_hhhh&PID_hhhh\\instance, capitals): ",
-        extInstance, sizeof(extInstance))) return 0;
-    if (!inst_ext_old_instance(extInstance, id, sizeof(id))) {
-        say("External driver skipped: invalid USB instance; continuing the install.\n");
-        return 1;
-    }
-    memset(&c, 0, sizeof(c));
-    inst_copy(c.Id, extInstance, sizeof(c.Id));
-    if (ctl_read(&c, &classOnly) != 1 || c.Facts.HasDriver) {
-        say("External driver skipped: instance absent, unreadable or already bound; left alone. Continuing the install.\n");
-        return 1;
-    }
-    join(path, sizeof(path), winDir, "SYSTEM32\\DRIVERS\\libusb0.sys");
-    if (file_state(path) != 0) {
-        say("External driver skipped: destination image unavailable; left alone. Continuing the install.\n");
-        return 1;
-    }
-    join(path, sizeof(path), winDir, "INF\\OTHER\\rdculib.inf");
-    if (file_state(path) != 0) {
-        say("External driver skipped: destination INF unavailable; left alone. Continuing the install.\n");
-        return 1;
-    }
-    if (!inst_ext_old_inf(id, extInf, sizeof(extInf))) return 0;
-    extSelected = 1;
-    say("  libusb0: %s, through *WDMKIT.\n", extInstance);
-    return 1;
-}
-
 static void pfw_plan(void)
 {
     if (pfwMode == INST_VSD_SELECTED) {
@@ -1676,7 +1608,6 @@ int inst_w95_plan_out(void)
     if (o->Uninstall) {
         return -1;
     }
-    external_available();
     planned = inst_w95_plan(ctls, nCtl, o->StkTick, o->StkUntick, box,
                             first, &refusal);
     (void)inst_w95_cm_plan(ctls, nCtl, 0, &cmBox);
@@ -1747,9 +1678,8 @@ int inst_w95_plan_out(void)
         if (box[t].State == STK_B_NONE) {
             continue;
         }
-        inst_stk_label(&box[t], label, sizeof(label));
-        say("  [%c] %s: %s\n", first[t] ? 'x' : ' ',
-            inst_stk_type_name(t), label);
+        inst_stk_console_label(&box[t], label, sizeof(label));
+        say("  [%c] %s\n", first[t] ? 'x' : ' ', label);
     }
     if (nCtl == 0) {
         say("  none found\n");
@@ -1855,7 +1785,7 @@ int inst_w95_plan_out(void)
         say("(/list: nothing will be changed.)\n");
         return INST_EXIT_DONE;
     }
-    if (planned == 0 && !extAvailable && !audioSelected &&
+    if (planned == 0 && !audioSelected &&
         !(audioAvailable && !o->Yes && !o->NoAudio) &&
         !gbAny && !o->NoTbNet && !o->TbNet && !(cmThere && cmBox.Count) &&
         pfwMode == INST_VSD_INACTIVE && !o->Pfw) {
@@ -1951,8 +1881,8 @@ int inst_w95_ask(void)
             planned += ctls[i].Install;
         }
     }
-    if (!audio_ask() || !external_pick()) return INST_EXIT_REFUSED;
-    if (planned == 0 && !extSelected && !audioSelected &&
+    if (!audio_ask()) return INST_EXIT_REFUSED;
+    if (planned == 0 && !audioSelected &&
         !gbAny && !ops->Opts->NoTbNet &&
         !ops->Opts->TbNet && pfwMode != INST_VSD_SELECTED &&
         pfwMode != INST_VSD_DESELECTED) {
@@ -2598,65 +2528,7 @@ static int set_defaults_clear(void)
     return ok;
 }
 
-static int external_unbound(void)
-{
-    static W95_CTL c;
-    int classOnly;
-    memset(&c, 0, sizeof(c));
-    inst_copy(c.Id, extInstance, sizeof(c.Id));
-    return ctl_read(&c, &classOnly) == 1 && !c.Facts.HasDriver;
-}
-
-static int external_install(void)
-{
-    char hash[65];
-    char path[W95_PATH];
-    char infPath[W95_PATH];
-    char shortInf[W95_PATH];
-    char detail[256];
-    HANDLE h;
-    DWORD n;
-    DWORD wrote;
-    int verdict;
-    int ok;
-
-    if (!extSelected) return 1;
-    if (!external_unbound() || !file_hash(extSource, hash, NULL) ||
-        !inst_ext_old_allowed(0, 0, hash)) return 0;
-    join(path, sizeof(path), winDir, "SYSTEM32\\DRIVERS\\libusb0.sys");
-    join(infPath, sizeof(infPath), winDir, "INF\\OTHER\\rdculib.inf");
-    if (file_state(path) != 0 || file_state(infPath) != 0 || !ops->HelperReady()) return 0;
-    if (!inst_w95_rec_sum(&rec, "libusb0.sys", hash)) return 0;
-    n = (DWORD)strlen(extInf);
-    inst_sha256((const unsigned char *)extInf, (size_t)n, hash);
-    if (!inst_w95_rec_sum(&rec, "rdculib.inf", hash) ||
-        !inst_w95_rec_ctl(&rec, extInstance) || !record_write()) return 0;
-    if (!put_file(extSource, path) || !file_hash(path, hash, NULL) ||
-        !inst_ext_old_allowed(0, 0, hash)) return 0;
-    ops->Changed();
-    h = CreateFileA(infPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    wrote = 0;
-    ok = WriteFile(h, extInf, n, &wrote, NULL) && wrote == n && FlushFileBuffers(h);
-    if (!CloseHandle(h)) ok = 0;
-    if (!ok) {
-        DeleteFileA(infPath);
-        return 0;
-    }
-    if (!file_hash(infPath, hash, NULL) ||
-        !inst_w95_rec_ours_as(&rec, "rdculib.inf", hash) ||
-        !GetShortPathNameA(infPath, shortInf, sizeof(shortInf))) return 0;
-    detail[0] = '\0';
-    if (!external_unbound()) return 0;
-    verdict = ops->HelperJob(INST_DI_INSTALL, extInstance, "libusb-win32",
-                             shortInf, 0, 1, detail, sizeof(detail));
-    say("  %s%s%s\n", inst_di_verdict_text(verdict), detail[0] ? ": " : "", detail);
-    return verdict == INST_DI_V_INSTALLED || verdict == INST_DI_V_INSTALLED_RESTART;
-}
-
-/* A filename and its recovery files may be replaced only when absent or
- * owned by an earlier run. Check before recording the new package hashes. */
+/* Check existing ownership before recording the new audio package hashes. */
 static int audio_owned_path(const char *name, const char *path)
 {
     char hash[65];
@@ -3033,7 +2905,6 @@ int inst_w95_run(void)
             return inst_exit_code(0, failed, restart, steps);
         }
     }
-    if (failed == 0 && !external_install()) failed++;
     if (failed == 0 && (pfwMode == INST_VSD_SELECTED ||
                         pfwMode == INST_VSD_DESELECTED)) {
         int code = ops->PfwRun(pfwMode);
@@ -3042,7 +2913,6 @@ int inst_w95_run(void)
         restart |= code == INST_EXIT_RESTART;
         steps += code == INST_EXIT_STEPS;
     }
-    if (extSelected) restart = 1;
     if ((!netChoice || failed == 0) && !net_write()) {
         say("RdcUsbCmNet could not be written whole.\n");
         failed++;

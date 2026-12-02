@@ -1,0 +1,188 @@
+[
+  {
+    "case": "complete-ehci-no-uas",
+    "leg": "98se-ehci",
+    "verdict": "PASS"
+  },
+  {
+    "case": "missing-uas-on-xhci",
+    "leg": "98se-xhci",
+    "omit": "uas-copy",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "required-step-missing",
+    "leg": "98se-ehci",
+    "omit": "safe-remove",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "raw-failure-over-summary",
+    "leg": "98se-ehci",
+    "fail": 2,
+    "verdict": "FAIL"
+  },
+  {
+    "case": "explicit-failed-check",
+    "leg": "98se-ehci",
+    "fail": 2,
+    "reportedFalse": "bot-copy",
+    "verdict": "FAIL"
+  },
+  {
+    "case": "known-98se-shutdown-flake",
+    "leg": "98se-ehci",
+    "flake": true,
+    "verdict": "FLAKE-PASS"
+  },
+  {
+    "case": "flake-before-missing-step",
+    "leg": "98se-ehci",
+    "flake": true,
+    "omit": "tree-report",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "xp-shutdown-flake-rejected",
+    "leg": "xp-ehci",
+    "flake": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "unknown-flake-with-complete-checks",
+    "leg": "98se-ehci",
+    "extraFlake": "FLAKE-9999 other",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "wrong-candidate",
+    "leg": "98se-ehci",
+    "wrongHash": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "rig-error",
+    "leg": "98se-ehci",
+    "rig": "wizard stalled",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "driver-override",
+    "leg": "98se-ehci",
+    "override": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "verified-freeze",
+    "leg": "98se-ehci",
+    "freeze": 0,
+    "verdict": "FAIL"
+  },
+  {
+    "case": "hlt-one-is-not-freeze",
+    "leg": "98se-ehci",
+    "freeze": 1,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "report-exit-zero-with-empty-file",
+    "leg": "98se-ehci",
+    "emptyReport": true,
+    "verdict": "FAIL"
+  },
+  {
+    "case": "xhci-complete",
+    "leg": "xp-xhci",
+    "verdict": "PASS"
+  },
+  {
+    "case": "xhci-quick-save-needs-snapshot",
+    "leg": "xp-xhci",
+    "omitSnapshot": true,
+    "verdict": "FAIL"
+  },
+  {
+    "case": "ehci-refusal-needs-observed-message",
+    "leg": "98se-ehci",
+    "omitMessage": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "missing-safe-remove-dialog",
+    "leg": "98se-ehci",
+    "omitDialog": "safe-remove",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "missing-restart-confirm-dialog",
+    "leg": "xp-xhci",
+    "omitDialog": "restart-confirm",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "missing-restart-result-text",
+    "leg": "xp-xhci",
+    "verdict": "INCOMPLETE",
+    "omitMessage": true
+  },
+  {
+    "case": "ehci-restart-unexpected-success",
+    "leg": "98se-ehci",
+    "restartRc": 0,
+    "omitDialog": "restart-refusal",
+    "verdict": "FAIL"
+  },
+  {
+    "case": "ehci-restart-unexpected-exit",
+    "leg": "xp-ehci",
+    "restartRc": 3,
+    "openStep": 6,
+    "verdict": "FAIL"
+  },
+  {
+    "case": "restart-s2-did-not-return",
+    "leg": "xp-xhci",
+    "omitDisk": "AFTER S2",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "restart-s3-was-not-mounted-before",
+    "leg": "xp-xhci",
+    "omitDisk": "BEFORE S3",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "restart-uas-did-not-return",
+    "leg": "98se-xhci",
+    "omitDisk": "AFTER UAS",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "98se-xhci-complete-with-bridge",
+    "leg": "98se-xhci",
+    "verdict": "PASS"
+  },
+  {
+    "case": "98se-uas-bridge-evidence-missing",
+    "leg": "98se-xhci",
+    "omitBridge": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "restart-uas-not-detached",
+    "leg": "98se-xhci",
+    "omitDisk": "DETACHED UAS",
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "xp-ehci-needs-havedisk",
+    "leg": "xp-ehci",
+    "omitHaveDisk": true,
+    "verdict": "INCOMPLETE"
+  },
+  {
+    "case": "xp-ehci-with-havedisk",
+    "leg": "xp-ehci",
+    "verdict": "PASS"
+  }
+]

@@ -31,6 +31,29 @@ python tests\guests\f6\selftest.py
 
 `selftest.py` holds the screen readers and the 0xE9 filter to made-up screens and lines on the host: no guest (66 checks).
 
+## G3 XP x64 Setup readings
+
+Use the XP x64 SP2 CD and the amd64 qemu-flavour F6 floppy. Select
+RDCUXHCI, use a blank IDE disk and set --timeout 900 --stale 300.
+
+| Reading | Arguments | Evidence |
+|---|---|---|
+| X15.1 | --g3 pr --xhci-opts x-pr-hold-ms=70,x-pr-at-handoff=0x08 | USB disk listed, keyboard moves the highlight, port 4 prwait success with a nonzero wait, handoff counted and completed before the next port 4 reset write |
+| X15.1 control | --g3 pr-control --xhci-opts x-pr-hold-ms=1500,x-pr-at-handoff=0x08 | Port 4 exhausts its 1 s budget without a reset write or USB disk |
+| X15.2 | --g3 bot --stick-dev usb-uas-storejet,drive=stick | USB disk listed with keyboard movement and port 4 forced-BOT selection (transport 1, reason 4, alternate 0) |
+| X15.2 control | --g3 uas-control --stick-dev usb-uas | Partition list reached without a USB disk |
+
+The PR pair uses p3=0 so the USB 2 stick on connector 4 is root port 4.
+The StoreJet pair has four SuperSpeed ports and its SuperSpeed
+connector 4 maps to root port 4. The runner adds a SCSI disk behind
+plain usb-uas. The floppy supplies the text Setup registry with no
+RdcUsbForceBulkOnly value. The judge reads e9.log and serial.log for
+driver evidence. The PR pair also keeps the QEMU port reset trace.
+The result includes the final QMP pr-held and pr-handoff counters
+when available. The two controls exit 0 with EXPECTED-FAIL when the
+partition screen and required control evidence are present. STOP or
+failure to reach the partition list fails a control too.
+
 ## Files
 
 | File | What it is |

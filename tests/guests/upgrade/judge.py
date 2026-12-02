@@ -1,0 +1,589 @@
+"""Recompute upgrade results from retained package and guest readings."""
+from dataclasses import dataclass
+import json
+import ntpath
+from pathlib import Path
+import re
+import sys
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from inf_media import absolute_folder, projected_matches
+from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
+                           image_version, inf_version, package_problem, unchanged_files)
+from profiles import disks, drivers, previous_bindings, replacement_files
+
+OLD = re.compile(r"(?:xhci(?:98|uas|hlpr|msi)\w*|stor98\w*)", re.I)
+
+
+@dataclass
+class Node:
+    instance: str
+    present: bool
+    state: int
+    problem: int
+    service: str
+    inf_path: str
+    image_path: str
+    inf_blob: str
+    image_blob: str
+
+    @property
+    def started(self):
+        return self.present and self.state & 8 != 0 and self.problem == 0
+
+
+def read_text(path):
+    data = path.read_bytes()
+    return data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "cp1252")
+
+
+def serial(root, phase):
+    path = root / ("serial-" + phase + ".log")
+    return read_text(path).splitlines() if path.is_file() else []
+
+
+def exit_for(lines, name, *, allow_999=False):
+    codes = [m[1] for line in lines
+             if (m := re.fullmatch(r"UPG exit " + re.escape(name) + r" (\d+)", line))]
+    return int(codes[0]) if len(codes) == 1 and (allow_999 or codes[0] != "999") else None
+
+
+def setup_read(root, phase, name):
+    code = exit_for(serial(root, phase), name + ".OUT")
+    if code is None:
+        return None
+    if code not in (0, 3):
+        return False
+    path = root / "logs" / (name + ".LOG")
+    if not path.is_file():
+        return None
+    logged = setup_log_exit(read_text(path))
+    return logged == code if logged is not None else None
+
+
+def setup_log_exit(log):
+    exits = re.findall(r"(?im)^(?:\[[^\]\r\n]+\][ \t]*)?exit (\d+)[ \t]*\r?$", log)
+    return int(exits[-1]) if exits else None
+
+
+def setup_rejected_qemu(root):
+    path = root / "logs" / "CAND.LOG"
+    if exit_for(serial(root, "candidate"), "CAND.OUT") != 1 or not path.is_file():
+        return False
+    log = read_text(path)
+    return (setup_log_exit(log) == 1 and
+            "rdcuxhci.sys has 1 build marker(s), the first QEMU; this folder is RELEASE." in log and
+            "A driver from another build is in the folder." in log and "No changes were made." in log)
+
+
+def snapshot(root, tag):
+    path = root / "logs" / (tag + "NODE.TXT")
+    if not path.is_file():
+        return None
+    lines = read_text(path).splitlines()
+    if not lines or lines[-1] != "complete":
+        return None
+    nodes = {}
+    for line in lines[:-1]:
+        fields = line.lower().split("\t")
+        if len(fields) != 10 or fields[0] != "node" or fields[2] not in ("0", "1"):
+            raise ValueError("malformed device row")
+        _, instance, present, state, problem, service, inf, image, inf_blob, image_blob = fields
+        if instance in nodes:
+            raise ValueError(f"duplicate device row {instance}")
+        nodes[instance] = Node(instance, present == "1", int(state, 16), int(problem),
+                               service, inf, image, inf_blob, image_blob)
+    return nodes
+
+
+def blob(root, name):
+    if not name:
+        return None
+    if not re.fullmatch(r"[ab][0-9a-f]{6}\.[is]", name):
+        raise ValueError("invalid evidence file name")
+    path = root / "logs" / name.upper()
+    return path.read_bytes() if path.is_file() else None
+
+
+def driver_hashes(root):
+    measurements = {}
+    for tag in ("A", "B"):
+        nodes = snapshot(root, tag)
+        if nodes is None:
+            continue
+        measurements[tag] = {}
+        for node in nodes.values():
+            if node.started and node.image_blob:
+                image = blob(root, node.image_blob)
+                if image is not None:
+                    measurements[tag][node.instance] = {
+                        "image": node.image_path, "sha256": digest(image)}
+    return measurements
+
+
+def role_nodes(nodes, role):
+    return [n for n in nodes.values() if n.present and
+            (n.instance == role.instance or n.instance.startswith((role.instance + "\\", role.instance + "&")))]
+
+
+def install_folders(root, label, notes):
+    path = root / "logs" / (label + ".LOG")
+    if not path.is_file():
+        notes.append(f"{label}.LOG missing. INF comparison uses exact package bytes")
+        return ()
+    rows = re.findall(r"(?im)^(?:\[[^\]\r\n]+\][ \t]*)?Install folder: "
+                      r"([A-Z]:\\[^\r\n]*?)(?: \(/to\)| \(current\)| \(the default\)|"
+                      r" \(chosen on the Components page\))?\r?$", read_text(path))
+    folders = {row.encode("cp1252").lower(): row.encode("cp1252") for row in rows}
+    if len(folders) != 1:
+        reason = "names no install folder" if not folders else "names conflicting install folders"
+        notes.append(f"{label}.LOG {reason}. INF comparison uses exact package bytes")
+        return ()
+    long_path = next(iter(folders.values()))
+    if not absolute_folder(long_path):
+        notes.append(f"{label}.LOG names an invalid install folder. INF comparison uses exact package bytes")
+        return ()
+    alias = root / "logs" / (label + ".DIR")
+    if alias.is_file():
+        lines = alias.read_bytes().splitlines()
+        if (len(lines) == 2 and lines[0].lower() == long_path.lower() and
+                lines[1][:2].lower() == long_path[:2].lower() and absolute_folder(lines[1])):
+            return long_path, lines[1]
+    return (long_path,)
+
+
+def inf_matches(package, path, got, folders):
+    if got is None or path not in package.inventory:
+        return False
+    expected = package.read(path)
+    parent = path.rpartition("/")[0].replace("/", "\\").encode("ascii")
+    projections = [folder.rstrip(b"\\") + b"\\" + parent if parent else folder
+                   for folder in folders]
+    if path == "98-me/rdcuxhci.inf":
+        projections.extend(folders)
+    matches = got == expected or any(projected_matches(expected, got, folder)
+                                     for folder in projections)
+    if not matches:
+        return False
+    version = inf_version(expected)
+    return version is not None and inf_version(got) == version
+
+
+def identity(root, package, role, node, folders):
+    if not node.started or node.service != role.service:
+        return False
+    if any(path and path not in package.inventory for path in (role.inf, role.image)):
+        return False
+    if role.inf:
+        inf = blob(root, node.inf_blob)
+        if not inf:
+            return None
+        if not inf_matches(package, role.inf, inf, folders):
+            return False
+    if role.image:
+        expected = package.read(role.image)
+        got = blob(root, node.image_blob)
+        if not got:
+            return None
+        leaf = role.image.rsplit("/", 1)[-1]
+        if ntpath.basename(node.image_path) != leaf or digest(got) != package.inventory[role.image]:
+            return False
+        if leaf.endswith(".pdr") and ntpath.basename(ntpath.dirname(node.image_path)) != "iosubsys":
+            return False
+        return image_version(got) == image_version(expected)
+    return True
+
+
+def readings(root, phase, tag):
+    path = root / "logs" / (tag + "DISK.TXT")
+    if not path.is_file() or not any(line.startswith("UPG done ") for line in serial(root, phase)):
+        return None
+    rows = {}
+    for line in read_text(path).splitlines():
+        role, letter, status = line.split("\t")
+        if role in rows or not re.fullmatch(r"[D-Z-]", letter) or status not in ("0", "1"):
+            raise ValueError("malformed disk reading")
+        rows[role] = (letter, status == "1")
+    return rows
+
+
+def disk_proof(root, data, tag, role):
+    if role not in data:
+        return None
+    if data[role][0] == '-' or not data[role][1]:
+        return False
+    challenge = root / "challenge.bin"
+    guest = root / "logs" / (tag + role[0].upper() + ".BIN")
+    host = root / (tag + "-" + role + "-disk.bin")
+    if not all(p.is_file() for p in (challenge, guest, host)):
+        return None
+    return challenge.stat().st_size == 65536 and file_sha(challenge) == file_sha(guest) == file_sha(host)
+
+
+def keyboard_proof(root):
+    lines = serial(root, "final")
+    token = root / "keyboard.txt"
+    value = token.read_text(encoding="ascii").strip() if token.is_file() else ""
+    if not re.fullmatch(r"[a-z]{12}", value):
+        return None
+    expected = "UPG keyboard " + value
+    measured = [line for line in lines if line.startswith("UPG keyboard ")]
+    if any(line.startswith("UPG probe ") for line in lines):
+        if "UPG probe 2" not in lines:
+            return None
+        receipt = root / "keyboard-input.txt"
+        sent = receipt.read_text(encoding="ascii").splitlines() if receipt.is_file() else []
+        if not sent or len(sent) > 12 or sent != [str(i) for i in range(len(sent))]:
+            return None
+        if "UPG keyboard-probe-read" not in lines:
+            return None
+        if expected and measured == [expected]:
+            return True if len(sent) == 12 else None
+        # An unsent readiness receipt leaves the remainder unread. A
+        # character already received in error is independent evidence.
+        if (expected and len(measured) == 1 and expected.startswith(measured[0])
+                and any(line.startswith(f"UPG key-ready {len(sent)} ") for line in lines)):
+            return None
+    elif expected and measured == [expected]:
+        return True
+    if (not expected or "UPG keyboard-window unavailable" in lines or "UPG keyboard-focus-lost" in lines):
+        return None
+    # Legacy probes could announce a focused window that was still minimized
+    # by the elevation launch. An empty token without a focus receipt is unread.
+    if "UPG keyboard-probe-read" not in lines and measured in ([], ["UPG keyboard "]):
+        return None
+    return False
+
+
+def all_read(checks):
+    checks = list(checks)
+    if False in checks:
+        return False
+    return None if None in checks else True
+
+
+def consumed(root, roles):
+    names = {ntpath.basename(r.image) for r in roles if r.image}
+    path = root / "logs" / "BWIN.TXT"
+    if not path.is_file():
+        return None
+    active = False
+    for line in read_text(path).lower().splitlines():
+        if line.strip().startswith("["):
+            active = line.strip() == "[rename]"
+        elif active and "=" in line:
+            destination = line.split("=", 1)[0].strip().strip('"')
+            if ntpath.basename(destination) in names:
+                return False
+    return True
+
+
+def stale_free(root, previous, candidate, roles, nodes, folders):
+    unread = False
+    for node in nodes.values():
+        if OLD.fullmatch(node.service):
+            return False
+        if node.present:
+            continue
+        for role in roles:
+            if role.service != node.service or not role.inf:
+                continue
+            if not role.service.startswith("rdcu") and not node.instance.startswith(role.instance):
+                continue
+            got = blob(root, node.inf_blob)
+            if not got:
+                unread = True
+            elif not inf_matches(candidate, role.inf, got, folders):
+                return False
+            if role.image and previous.inventory.get(role.image) != candidate.inventory.get(role.image):
+                image = blob(root, node.image_blob)
+                if not image:
+                    unread = True
+                elif digest(image) != candidate.inventory.get(role.image):
+                    return False
+    return None if unread else True
+
+
+def fd_trust(root, thumbprint):
+    phase = serial(root, "final")
+    reads = []
+    for name in ("TESTMODE.TXT", "FDROOT.TXT", "FDPUB.TXT"):
+        path = root / "logs" / name
+        code = exit_for(phase, name)
+        if code is None or not path.is_file():
+            reads.append(None)
+        elif code != 0:
+            reads.append(False)
+        elif name == "TESTMODE.TXT":
+            reads.append(bool(re.search(r"(?im)^\s*testsigning\s+Yes\s*$", read_text(path))))
+        else:
+            reads.append(any(thumbprint in line.lower().replace(" ", "")
+                             for line in read_text(path).splitlines()))
+    return all_read(reads)
+
+
+def assess(leg, root, previous, candidate, checks=None, notes=None):
+    name = leg["id"]
+    nine = name.startswith("98se")
+    if notes is None:
+        notes = []
+    previous_folders = install_folders(root, "PREV", notes) if nine else ()
+    candidate_folders = install_folders(root, "CAND", notes) if nine else ()
+    roles = drivers(name)
+    if checks is None:
+        checks = dict.fromkeys(leg["required_checks"])
+    before = snapshot(root, "A")
+    a_disk = readings(root, "baseline", "A")
+    baseline = {}
+    prior_setup = setup_read(root, "previous", "PREV")
+    if before is not None:
+        baseline = {r.role: role_nodes(before, r) for r in roles}
+    a_ok = None if before is None else all(
+        baseline[r.role] and all(identity(root, previous, r, n, previous_folders) for n in baseline[r.role])
+        for r in roles)
+    checks["previous-installed"] = all_read((prior_setup, a_ok))
+    if checks["previous-installed"] is not True:
+        if prior_setup is True and before is not None:
+            missing = [r.role for r in roles if not baseline[r.role] or not all(
+                identity(root, previous, r, n, previous_folders) for n in baseline[r.role])]
+            if missing:
+                notes.append("previous binding identity missing for " + ", ".join(missing))
+        # Setup and identity establish the premise for comparing versions.
+        checks["previous-installed"] = None
+        return checks
+    baseline_disk = None if a_disk is None else all_read(
+        disk_proof(root, a_disk, "A", role) for role in disks(name))
+    if baseline_disk is not True:
+        checks["previous-installed"] = baseline_disk
+        return checks
+
+    checks["candidate-setup-exit"] = setup_read(root, "candidate", "CAND")
+    if checks["candidate-setup-exit"] is not True:
+        return checks
+    if disks(name):
+        mounted = readings(root, "candidate", "C")
+        challenge = root / "challenge.bin"
+        candidate_disks = []
+        for role in disks(name):
+            row = (mounted or {}).get(role)
+            path = root / "logs" / ("C" + role[0].upper() + ".BIN")
+            if row is None:
+                candidate_disks.append(None)
+            elif row[0] == "-" or not row[1]:
+                candidate_disks.append(False)
+            elif not path.is_file() or not challenge.is_file():
+                candidate_disks.append(None)
+            else:
+                candidate_disks.append(file_sha(path) == file_sha(challenge))
+        mount_proof = all_read(candidate_disks)
+        if mount_proof is not True:
+            checks["devices-work-after"] = mount_proof
+            return checks
+    b_disk = readings(root, "final", "B")
+    if b_disk is not None:
+        functional = [disk_proof(root, b_disk, "B", role) for role in disks(name)]
+        keyboard = keyboard_proof(root)
+        functional.append(keyboard)
+        if keyboard is None:
+            notes.append("USB keyboard probe did not establish a readable window and token")
+        if "uas" in disks(name):
+            trace = root / "final-uas.log"
+            functional.append(any("usb_uas_command " in l for l in read_text(trace).splitlines())
+                              if trace.is_file() else None)
+        checks["devices-work-after"] = all_read(functional)
+        if "drive-letter-returns" in checks:
+            checks["drive-letter-returns"] = all_read((
+                b_disk.get("uas", ("-", False))[0] == a_disk["uas"][0],
+                disk_proof(root, b_disk, "B", "uas")))
+
+    if "fd-trusted" in checks:
+        thumb = certificate_thumbprint(candidate.read("usbdrv/rdc-usb-function-drivers.cer"))
+        checks["fd-trusted"] = fd_trust(root, thumb)
+    after = snapshot(root, "B")
+    if after is None:
+        return checks
+    final = {r.role: role_nodes(after, r) for r in roles}
+    replaced = {}
+    for role in roles:
+        earlier = {n.instance: n for n in baseline[role.role]}
+        current = {n.instance: n for n in final[role.role]}
+        replaced[role.role] = (earlier.keys() == current.keys() and
+                               all_read(identity(root, candidate, role, n, candidate_folders)
+                                        for n in current.values()))
+        if replaced[role.role] and not role.image:
+            # XP's BOT and CDC and Windows 10's UASPStor keep the in-box image.
+            for instance, node in current.items():
+                old_image = blob(root, earlier[instance].image_blob)
+                new_image = blob(root, node.image_blob)
+                if old_image is None or new_image is None:
+                    replaced[role.role] = None
+                elif old_image != new_image:
+                    replaced[role.role] = False
+                    break
+    replacement = all_read(replaced.values())
+    if nine:
+        replacement = all_read((replacement, consumed(root, roles)))
+    if name == "10x64-restage":
+        probe = root / "logs" / "BNOUS.TXT"
+        no_rdc_uas = None if not probe.is_file() else read_text(probe).strip() == "0 0"
+        checks["inbox-uas-retained"] = all_read((replaced["uas"], no_rdc_uas, not any(
+            node.service == "rdcuas" for node in after.values())))
+    checks["old-drivers-replaced"] = replacement
+    checks["no-leftover-bindings"] = stale_free(root, previous, candidate, roles, after, candidate_folders)
+    if "uas-driver-replaced" in checks:
+        checks["uas-driver-replaced"] = replaced["uas"]
+    if "uas-bridge-replaced" in checks:
+        checks["uas-bridge-replaced"] = replaced["uas-bridge"]
+    return checks
+
+
+def shutdown_requested(lines):
+    if any(line.startswith("UPG shutdown failed") for line in lines):
+        return False
+    shell = "UPG shutdown request SHExitWindowsEx 5"
+    if shell in lines:
+        return "UPG shutdown shell launched" in lines[lines.index(shell) + 1:]
+    return "UPG shutdown request ExitWindowsEx 5" in lines
+
+
+def guest_shutdown(root, phase):
+    receipt = root / (phase + "-qmp-shutdown.json")
+    if not receipt.is_file() or not shutdown_requested(serial(root, phase)):
+        return False
+    result = json.loads(receipt.read_text(encoding="ascii"))
+    event = result["event"] or {}
+    return (type(result["exit"]) is int and result["exit"] == 0
+            and event.get("event") == "SHUTDOWN"
+            and event.get("data", {}).get("guest") is True
+            and event["data"].get("reason") == "guest-shutdown")
+
+
+def flake_proved(root, flake):
+    match = re.fullmatch(r"FLAKE-0031 (sign|previous|bind|baseline|candidate|final) shutdown stall", flake)
+    if not match:
+        return False
+    phase = match[1]
+    report = root / (phase + "-shutdown.txt")
+    screenshot = root / (phase + "-shutdown.png")
+    if not report.is_file() or not screenshot.is_file():
+        return False
+    lines = serial(root, phase)
+    if not any(line.startswith("UPG done ") for line in lines):
+        return False
+    if "UPG probe 2" in lines and not shutdown_requested(lines):
+        return False
+    if not screenshot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    lines = report.read_text(encoding="ascii").splitlines()
+    if len(lines) != 3:
+        return False
+    for index, summary in enumerate(lines):
+        raw = root / f"{phase}-regs-{index}.txt"
+        if not raw.is_file():
+            return False
+        registers = read_text(raw)
+        fields = [re.search(expression, registers, re.I) for expression in (
+            r"\bCS\s*=([0-9a-f]+)", r"\bEIP=([0-9a-f]+)", r"\bCR0=([0-9a-f]+)",
+            r"\bCPL=(\d)", r"\bHLT=(\d)")]
+        if not all(fields):
+            return False
+        cs, ip, cr0, cpl, hlt = (item[1].lower() for item in fields)
+        if summary != f"{cs} {ip} {int(cr0, 16) & 1} {cpl} {hlt}":
+            return False
+    samples = [re.fullmatch(r"([0-9a-f]+) ([0-9a-f]+) 1 0 0", line) for line in lines]
+    return (all(samples) and len({m[1] for m in samples}) == 1 and
+            all(0xC0000000 <= int(m[2], 16) < 0xC0040000 for m in samples))
+
+
+def verdict(leg, checks, flakes, rig_error=None):
+    def answer(state, reason):
+        return dict(verdict=state, reason=reason, checks=checks, flakes=flakes)
+
+    failed = [name for name, value in checks.items() if value is False]
+    if failed:
+        return answer("FAIL", ", ".join(failed))
+    if rig_error:
+        return answer("INCOMPLETE", rig_error)
+    if any(f.split()[0] not in leg["allowed_flakes"] for f in flakes):
+        return answer("INCOMPLETE", "unexpected flake")
+    missing = [name for name in leg["required_checks"] if checks.get(name) is not True]
+    if missing:
+        return answer("INCOMPLETE", "unread " + ", ".join(missing))
+    return answer("FLAKE-PASS" if flakes else "PASS", "all required checks passed")
+
+
+def check_reported_failures(result, checks):
+    reported = result["checks"]
+    if not isinstance(reported, dict) or any(
+            value is not None and type(value) is not bool for value in reported.values()):
+        raise ValueError("invalid result checks")
+    contradicted = [name for name, value in reported.items() if value is False and checks.get(name) is True]
+    if contradicted:
+        checks.update(dict.fromkeys(contradicted))
+        raise ValueError("runner recorded false but raw evidence reads true for " + ", ".join(contradicted))
+
+
+def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
+    root = Path(evidence_dir)
+    checks = dict.fromkeys(leg["required_checks"])
+    flakes = []
+    notes = []
+    same = ()
+    try:
+        result = json.loads((root / "result.json").read_text(encoding="ascii"))
+        if result.get("leg") != leg["id"] or result.get("schema") != 1:
+            raise ValueError("result does not identify this leg")
+        if result.get("candidate_sha256") != candidate_sha256 or result.get("previous_sha256") != previous_sha256:
+            raise ValueError("result archive identity differs from the gate inputs")
+        previous_zip, candidate_zip = (root / n for n in ("previous.zip", "candidate.zip"))
+        if not archive_matches(candidate_zip, candidate_sha256) or file_sha(previous_zip) != previous_sha256:
+            raise ValueError("retained archives differ from the gate inputs")
+        with Package(previous_zip) as previous, Package(candidate_zip) as candidate:
+            image = drivers(leg["id"])[0].image
+            previous_problem = package_problem(previous, image, "previous")
+            candidate_problem = package_problem(candidate, image, "candidate")
+            same = unchanged_files(replacement_files(leg["id"]), previous.inventory, candidate.inventory)
+            assess(leg, root, previous, candidate, checks, notes)
+        error = result.get("rig_error") or previous_problem or candidate_problem
+        if candidate_problem and setup_rejected_qemu(root):
+            checks["candidate-setup-exit"] = None
+            error = candidate_problem
+        check_reported_failures(result, checks)
+        reported_flakes = result["flakes"]
+        if not isinstance(reported_flakes, list) or any(
+                not isinstance(f, str) or not f.split() for f in reported_flakes):
+            raise ValueError("invalid flake list")
+        flakes = reported_flakes
+        if any(not flake_proved(root, f) for f in flakes):
+            error = error or "unverified shutdown evidence"
+        if "driver_sha256" in result and result["driver_sha256"] != driver_hashes(root):
+            error = error or "driver hashes differ from the retained snapshots"
+        if leg["os"] == "98se":
+            steps = result.get("steps", {})
+            if not isinstance(steps, dict):
+                raise ValueError("invalid result steps")
+            # A failed native phase may leave a transcript without a step.
+            phases = {"previous", "baseline", "candidate", "final"}
+            if previous_bindings(leg["id"]):
+                phases.add("bind")
+            phases.update(steps)
+            for transcript in sorted(root.glob("serial-*.log")):
+                phase = transcript.stem.removeprefix("serial-")
+                if (phase in phases and "UPG probe 2" in serial(root, phase)
+                        and f"FLAKE-0031 {phase} shutdown stall" not in flakes
+                        and not guest_shutdown(root, phase)):
+                    error = error or f"{phase}: missing guest-shutdown receipt"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as exc:
+        error = str(exc).splitlines()[0]
+    if checks["previous-installed"] is not True:
+        error = error or "previous release installation or binding premise not established"
+    elif same:
+        for name in ("old-drivers-replaced", "uas-driver-replaced", "uas-bridge-replaced"):
+            if checks.get(name) is True:
+                checks[name] = None
+        error = error or "candidate does not differ from previous for " + ", ".join(same)
+    outcome = verdict(leg, checks, flakes, error)
+    if notes:
+        outcome["reason"] = ". ".join([outcome["reason"], *notes])
+    return outcome

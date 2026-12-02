@@ -28,8 +28,9 @@ class Setup(unittest.TestCase):
         patches = (
             patch.object(matrix.time, 'monotonic', side_effect=lambda: self.now),
             patch.object(matrix.time, 'sleep', side_effect=self.sleep),
-            patch.object(screens, 'blue_message', return_value=False),
-            patch.object(screens, 'dialog98', side_effect=lambda s, **opts: s.kind),
+            patch.object(screens, 'fixed_match', side_effect=lambda s, kind:
+                         s.desktop and kind == 'desktop-98se'),
+            patch.object(screens, 'modal98', side_effect=lambda s: s.kind if s.kind != 'other' else None),
             patch.object(q, 'write_png'),
             patch.object(q, 'stop_qemu'),
         )
@@ -45,9 +46,9 @@ class Setup(unittest.TestCase):
         return True
 
     def screen(self, kind='other', desktop=False, gray=False):
-        screen = Mock(kind=kind, w=640, h=480)
-        background = (192, 199, 200) if gray or desktop else (0, 0, 0)
-        screen.px.side_effect = lambda x, y: (255, 255, 255) if desktop and y == 453 else background
+        screen = Mock(kind=kind, desktop=desktop, w=640, h=480, rgb=b'')
+        background = (192, 199, 200) if gray else (0, 0, 0)
+        screen.px.return_value = background
         screen.digest.return_value = kind
         return screen
 
@@ -150,7 +151,7 @@ class Setup(unittest.TestCase):
     def test_watcher_marks_only_affirmative_restart_answer(self):
         for key, requested in (('ret', True), ('alt-n', False)):
             with self.subTest(key=key):
-                watcher = screens.Watcher(self.rig.qmp, self.rig.layout, '9x',
+                watcher = screens.ModalWatcher(self.rig.qmp, self.rig.layout, '9x',
                                           self.rig.shots, self.rig.note)
                 watcher.restart_key = key
                 screen = self.screen('restart')
@@ -160,6 +161,59 @@ class Setup(unittest.TestCase):
                     watcher.look9x(screen)
                 send_chord.assert_called_once_with(self.rig.qmp, key, self.rig.layout)
                 self.assertIs(watcher.restart_requested, requested)
+
+    def test_interrupted_run_reselects_text_on_retry(self):
+        run, decoy = self.screen('run'), self.screen('decoy')
+        self.rig.run_box = matrix.Matrix.run_box.__get__(self.rig)
+        desktop = self.screen(desktop=True)
+        frames = [desktop, run, run, run, decoy, desktop] + [run] * 5
+        with patch.object(q, 'grab', side_effect=frames), \
+                patch.object(q, 'send_chord') as keys, patch.object(q, 'send_text') as typed, \
+                patch.object(screens, 'window_match', side_effect=lambda frame, kind:
+                             (0, 0) if frame is run and kind == 'run' else None):
+            self.rig.run_box('AB')
+            self.assertEqual([c.args[1] for c in keys.call_args_list],
+                             ['meta_l-r', 'home', 'shift-end'])
+            typed.assert_called_once_with(1234, 'A', 'qwerty')
+            keys.reset_mock()
+            typed.reset_mock()
+            self.rig.run_box('AB')
+            self.assertEqual([c.args[1] for c in keys.call_args_list],
+                             ['meta_l-r', 'home', 'shift-end', 'ret'])
+            self.assertEqual([c.args[1] for c in typed.call_args_list], ['A', 'B'])
+
+    def test_setup_screen_dismisses_only_a_recognized_stale_run(self):
+        run = self.screen('run')
+        watcher = self.rig.setup_watcher()
+        with patch.object(q, 'grab', side_effect=[run, self.screen()]), \
+                patch.object(screens, 'window_match', side_effect=lambda frame, kind:
+                             (0, 0) if frame is run and kind == 'run' else None), \
+                patch.object(q, 'send_chord') as keys:
+            self.assertEqual(self.rig.setup_screen(watcher), 'run')
+            self.assertEqual(self.rig.setup_screen(watcher), 'other')
+        keys.assert_called_once_with(1234, 'esc', 'qwerty')
+
+    def test_nt_setup_retries_withheld_command_and_reports_withheld_shutdown(self):
+        self.rig.p = {'family': 'nt'}
+        self.rig.wait_desktop = Mock()
+        self.rig.setup_watch_class = Mock()
+        self.rig.setup_watch_class.return_value.cancel_fnh.return_value = 'no dialog'
+        self.rig.run_box.side_effect = [False, True, False]
+        with patch.object(q, 'serial_lines', return_value=['E0 SETUP OK']) as serial:
+            with self.assertRaisesRegex(RuntimeError, 'shut down command withheld'):
+                self.rig.setup_boot()
+        self.assertEqual(self.rig.run_box.call_args_list, [
+            call(r'D:\E0SETUP.CMD D'), call(r'E:\E0SETUP.CMD E'),
+            call('shutdown -s -f -t 0')])
+        self.assertEqual(serial.call_count, 2)
+        self.rig.wait_off.assert_not_called()
+
+    def test_9x_setup_retries_withheld_shutdown_without_waiting_for_poweroff(self):
+        self.rig.setup_poller = Mock(return_value=True)
+        self.rig.run_box.side_effect = [False, True]
+        self.assertTrue(self.rig.setup_start('setup', 900))
+        self.assertEqual(self.rig.run_box.call_args_list, [call('EXIT'), call('EXIT')])
+        self.rig.wait_off.assert_called_once_with(self.proc, 150)
 
     def test_setup_rejects_unexpected_or_failed_exits(self):
         for key, code in ((None, 0), ('alt-n', 0), ('ret', 1)):

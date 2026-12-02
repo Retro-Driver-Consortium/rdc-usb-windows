@@ -162,6 +162,8 @@ typedef TR_NIDA TR_NID;
 #define TRAY_POLL_MS    1000    /* TIMER_POLL's period                    */
 #define TIMER_CHANGE    2
 #define TIMER_CLICK     3
+#define TIMER_EJECT     4
+#define WM_TREJECT      (WM_APP + 10)
 
 /* GUID_DEVINTERFACE_DISK */
 static const GUID trGuidDisk = {
@@ -390,6 +392,7 @@ typedef struct _UPORT {
     unsigned char *Cfg;
     DWORD CfgN;
     int CfgTried;
+    int DescBusy;
     char HubName[TR_NAME_LEN];
     unsigned char HubNode[TR_NI_BYTES];
     int HaveHubNode;
@@ -549,7 +552,6 @@ static int reportMode;     /* a report decodes every descriptor */
 /* Device-change broadcasts counted by the watcher thread (record 25
  * section 6.5), and the count read just before the model was. */
 static volatile LONG chgCount;
-static LONG modelGen;
 static int watchOk;
 /* XHCITR.EXE on 64-bit Windows with no XHCITR64.EXE beside it
  * (wow64_handoff): the restart is not offered there (R4). */
@@ -557,9 +559,9 @@ static int trWow64Limited;
 static int rst_offered(int c);
 static int rst_blocked(int c);
 static void rst_ui(HWND owner, int c, int fromTray);
-/* A restart or a stop of a device is in progress on this thread (its
- * waits answer the window): another of either is refused (task 50.32). */
+/* UI-owned: another restart or stop is refused through the answer. */
 static int trActionBusy;
+static struct _USBJOB *usbJob;
 /* A restart's call or settle is running (in this process, or the elevated
  * run's while the window waits for it): no reading of the controller, the
  * hold job's included (record 25 section 27 item 4). */
@@ -577,9 +579,10 @@ static HANDLE holdGate;
 static const char *ej_why_not(int u);
 static void usb_label(int d, char *out, size_t cap);
 static const char *usb_suffix(int d);
+static int usb_port_device(int d);
 static int usb_listed(int d);
 static const char *usb_why(int d);
-static void details_usb_eject(TR_TEXT *t, int d);
+static void details_eject(TR_TEXT *t, int d);
 static void usb_derive(void);
 static void log_node_add(int parentT, int which, int index, const char *id);
 static void pci_node_add(int parentT, int which, int index, const char *id);
@@ -624,18 +627,22 @@ static void w2k_stopped_add(const char *id)
     tr_copy(w2kStopped[w2kStoppedN++], id, sizeof(w2kStopped[0]));
 }
 
+static int w2k_stopped_has(const char *id)
+{
+    int i;
+
+    for (i = 0; i < w2kStoppedN; i++) {
+        if (tr_eq(w2kStopped[i], id)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The w2k argument of tr_held_for_eject for devnode n. */
 static int w2k_code24(const DNODE *n)
 {
-    int i;
-    int here = 0;
-
-    for (i = 0; i < w2kStoppedN; i++) {
-        if (tr_eq(w2kStopped[i], n->Id)) {
-            here = 1;
-        }
-    }
-    return tr_w2k_code24(env_w2k(), here, n->UPort >= 0,
+    return tr_w2k_code24(env_w2k(), w2k_stopped_has(n->Id), n->UPort >= 0,
                          n->UPort >= 0 ? up[n->UPort].Conn.Config : 0);
 }
 
@@ -1107,7 +1114,7 @@ static int lv_set(const int *level, char *msg, size_t cap)
  * ME, and a heap corruption was seen there (T.7 leg). */
 static DWORD cm_prop(DWORD dn, ULONG prop, char *buf, DWORD cap, DWORD *bytes)
 {
-    static char scratch[TR_PROP_SCRATCH];
+    char scratch[TR_PROP_SCRATCH];
     ULONG type;
     ULONG n = TR_PROP_SCRATCH - 64;
     DWORD cr = 0xFFFFFFFFUL;
@@ -1366,19 +1373,14 @@ static void walk_from(WALK *w, DWORD dn, int parent, int depth)
 }
 
 /* The whole tree into w; 0 when the routines are missing. */
-static int walk(WALK *w)
+static int walk_into(WALK *w, DNODE *nodes)
 {
     DWORD root;
     int i;
 
     w->Count = 0;
     w->Bad = 0;
-    if (w->N == NULL) {
-        w->N = (DNODE *)calloc(TR_MAX_DEVS, sizeof(DNODE));
-        if (w->N == NULL) {
-            return 0;
-        }
-    }
+    w->N = nodes;
     if (api.Locate == NULL || api.Child == NULL || api.Sibling == NULL ||
         api.DeviceId == NULL || api.Status == NULL ||
         api.Locate(&root, NULL, 0) != TR_CR_SUCCESS) {
@@ -1402,6 +1404,20 @@ static int walk(WALK *w)
         t->Candidate = inst_tb_candidate(t->Hw, t->HwBytes);
     }
     return 1;
+}
+
+/* UI and synchronous callers may allocate the walk on demand. */
+static int walk(WALK *w)
+{
+    if (w->N == NULL) {
+        w->N = (DNODE *)calloc(TR_MAX_DEVS, sizeof(DNODE));
+        if (w->N == NULL) {
+            w->Count = 0;
+            w->Bad = 0;
+            return 0;
+        }
+    }
+    return walk_into(w, w->N);
 }
 
 static int walk_find_id(const WALK *w, const char *id)
@@ -2060,7 +2076,7 @@ static int usb_name(HANDLE h, DWORD code, TR_U32 port, char *out, size_t cap)
  * new buffer. */
 static DWORD usb_desc(const char *hub, TR_U32 port, unsigned int type,
                       unsigned int index, unsigned int lang, unsigned int len,
-                      unsigned char **outBuf)
+                      unsigned char **outBuf, int *busy)
 {
     HANDLE h;
     unsigned char *b;
@@ -2069,12 +2085,19 @@ static DWORD usb_desc(const char *hub, TR_U32 port, unsigned int type,
     DWORD n = 0;
 
     *outBuf = NULL;
+    if (busy != NULL && *busy) {
+        return 0;
+    }
     h = open_device(hub);
     if (h == INVALID_HANDLE_VALUE) {
         return 0;
     }
     b = (unsigned char *)calloc(1, TR_DR_BYTES + len);
     if (b != NULL) {
+        BOOL ok;
+        DWORD start;
+        DWORD error;
+
         memset(&rq, 0, sizeof(rq));
         rq.ConnectionIndex = port;
         rq.bmRequest = 0x80;
@@ -2083,13 +2106,22 @@ static DWORD usb_desc(const char *hub, TR_U32 port, unsigned int type,
         rq.wIndex = (unsigned short)lang;
         rq.wLength = (unsigned short)len;
         memcpy(b, &rq, sizeof(rq));
-        if (usb_ioctl(h, TR_IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION, b,
-                      TR_DR_BYTES + len, b, TR_DR_BYTES + len, &got) &&
-            got > TR_DR_BYTES) {
+        start = GetTickCount();
+        ok = DeviceIoControl(h, TR_IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION,
+                                  b, TR_DR_BYTES + len, b, TR_DR_BYTES + len,
+                                  &got, NULL);
+        error = ok ? ERROR_SUCCESS : GetLastError();
+        if (ok && got > TR_DR_BYTES && got <= TR_DR_BYTES + len) {
             n = got - TR_DR_BYTES;
             memmove(b, b + TR_DR_BYTES, n);
             *outBuf = b;
         } else {
+            /* NTKERN may surface STATUS_DEVICE_BUSY as an empty success. */
+            if (busy != NULL &&
+                (error == ERROR_BUSY ||
+                 ((!ok || got <= TR_DR_BYTES) && GetTickCount() - start >= 400UL))) {
+                *busy = 1;
+            }
             free(b);
         }
     }
@@ -2105,7 +2137,7 @@ static void usb_config(UPORT *p)
     unsigned int total;
 
     p->CfgTried = 1;
-    n = usb_desc(p->Hub, p->Conn.Port, 2, 0, 0, 9, &b);
+    n = usb_desc(p->Hub, p->Conn.Port, 2, 0, 0, 9, &b, &p->DescBusy);
     if (n < 9) {
         free(b);
         return;
@@ -2115,7 +2147,7 @@ static void usb_config(UPORT *p)
     if (total < 9 || total > 4096) {
         return;
     }
-    p->CfgN = usb_desc(p->Hub, p->Conn.Port, 2, 0, 0, total, &p->Cfg);
+    p->CfgN = usb_desc(p->Hub, p->Conn.Port, 2, 0, 0, total, &p->Cfg, &p->DescBusy);
 }
 
 /* The configuration, string and BOS descriptors: only for the selected
@@ -2136,7 +2168,7 @@ static void usb_fetch(UPORT *p)
     if (!p->CfgTried) {
         usb_config(p);
     }
-    n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b);
+    n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b, &p->DescBusy);
     if (n >= 4) {
         lang = (unsigned int)b[2] | ((unsigned int)b[3] << 8);
     }
@@ -2146,7 +2178,7 @@ static void usb_fetch(UPORT *p)
         if (idx == 0) {
             continue;
         }
-        n = usb_desc(p->Hub, p->Conn.Port, 3, idx, lang, 255, &b);
+        n = usb_desc(p->Hub, p->Conn.Port, 3, idx, lang, 255, &b, &p->DescBusy);
         p->HaveStr[i] = tr_dec_string(b, n, p->Str[i], sizeof(p->Str[i]));
         if (b != NULL && n <= sizeof(p->StrRaw[i])) {
             memcpy(p->StrRaw[i], b, n);
@@ -2156,13 +2188,13 @@ static void usb_fetch(UPORT *p)
     }
     if (((unsigned int)p->Conn.Dev[2] | ((unsigned int)p->Conn.Dev[3] << 8)) >=
         0x0201) {
-        n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, 5, &b);
+        n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, 5, &b, &p->DescBusy);
         if (n >= 5) {
             unsigned int total = (unsigned int)b[2] | ((unsigned int)b[3] << 8);
             free(b);
             if (total >= 5 && total <= 4096) {
                 p->BosN = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, total,
-                                   &p->Bos);
+                                   &p->Bos, &p->DescBusy);
             }
         } else {
             free(b);
@@ -3311,6 +3343,9 @@ static void refresh_model(int withUsb)
         setMissed = 1;
         return;
     }
+    if (usbJob != NULL) {
+        return;
+    }
     if (rstBusy) {
         /* A restart's settle: no reading of its controller until it ends
          * (record 25 section 27 item 4); the restart reads the model again
@@ -3321,7 +3356,6 @@ static void refresh_model(int withUsb)
     tnCount = 0;
     usbDevices = 0;
     tbDevices = 0;
-    modelGen = chgCount;
     if (!walk(&gw)) {
         gw.Count = 0;
     }
@@ -4022,7 +4056,6 @@ static void details_uport(TR_TEXT *t, int i, int fetch)
     int speed;
     unsigned int ma;
     int self;
-    char ssp[96];
 
     tr_printf(t, "\001USB port %s on %s\n", p->Path,
               c->Dn >= 0 ? dn_name(&gw.N[c->Dn]) : "a USB host controller");
@@ -4052,18 +4085,8 @@ static void details_uport(TR_TEXT *t, int i, int fetch)
     speed = uport_speed(p);
     tr_printf(t, "  Speed:         %s%s\n", tr_speed_name(speed),
               p->Ex ? "" : " (from the original connection request)");
-    if (p->HaveV2) {
-        char protos[48];
-        tr_protocols_text(p->V2Proto, protos, sizeof(protos));
-        tr_printf(t, "  Port supports: %s; device %s\n", protos,
-                  (p->V2Flags & TR_V2_F_SSP_CAPABLE) ? "SuperSpeedPlus capable"
-                  : (p->V2Flags & TR_V2_F_SS_CAPABLE) ? "SuperSpeed capable"
-                                                      : "not SuperSpeed capable");
-    }
-    if (p->Bos != NULL && tr_bos_ssp_text(p->Bos, p->BosN, ssp, sizeof(ssp))) {
-        tr_printf(t, "  Supported:     %s (the negotiated lane rate and count "
-                     "are not reported)\n", ssp);
-    }
+    tr_speed_declare_text(t, speed, p->HaveV2, p->V2Proto, p->V2Flags,
+                          p->Bos, p->BosN);
     {
         TR_FAST f;
         if (fast_port(i, &f, 0)) {
@@ -4191,7 +4214,10 @@ static void details_uport(TR_TEXT *t, int i, int fetch)
     if (p->HaveStr[2]) {
         tr_printf(t, "\001  Serial number: %s\n", p->Str[2]);
     }
-    if (!p->Fetched) {
+    if (p->DescBusy) {
+        tr_put(t, "  Some descriptors were not read because the controller was busy. "
+                  "Press F5 to read them again.\n");
+    } else if (!p->Fetched) {
         tr_put(t, "  (strings, configuration and BOS: View > Descriptors "
                   "reads them)\n");
     }
@@ -4210,7 +4236,11 @@ static void details_uport(TR_TEXT *t, int i, int fetch)
             details_hubnode(t, p->HubNode);
         }
     }
-    details_usb_eject(t, p->Dn);
+    if (p->Dn >= 0) {
+        int d = p->Dn;
+        details_eject(t, tr_eject_target(d, usb_port_device(d), usb_listed(d),
+                                         gw.N[d].UsbOf, gw.N[d].UnitOf));
+    }
     details_devnode(t, p->Dn, 0, 0);
     if ((viewFlags & TR_V_DESC) || reportMode) {
         int k;
@@ -5349,11 +5379,14 @@ static void details_of(TR_TEXT *t, int i, int fetch)
     case K_TUNNEL:
         details_router(t, n->A, n->B);
         break;
-    case K_DEV:
-        tr_printf(t, "\001%s\n", dn_name(&gw.N[n->Dn]));
-        details_unit(t, n->Dn);
-        details_devnode(t, n->Dn, 0, 0);
+    case K_DEV: {
+        int d = n->Dn;
+        tr_printf(t, "\001%s\n", dn_name(&gw.N[d]));
+        details_eject(t, tr_eject_target(d, usb_port_device(d), usb_listed(d),
+                                         gw.N[d].UsbOf, gw.N[d].UnitOf));
+        details_devnode(t, d, 0, 0);
         break;
+    }
     case K_USBROOT:
         tr_printf(t, "%d USB host controller%s, %d USB device%s.\n", ucCount,
                   tr_plural(ucCount), usbDevices, tr_plural(usbDevices));
@@ -10197,22 +10230,28 @@ static void tray_balloon_clear(void);
 #define TR_GETIDLIST_EJECTRELATIONS     0x00000004UL
 #define TR_GETIDLIST_REMOVALRELATIONS   0x00000008UL
 
-/* Why the last set read was not known, for the details. */
-static char setFail[INST_ID_CHARS * 2 + 64];
+/* Room for the reason a set could not be read, for the details. */
+#define TR_USB_SET_FAIL_BYTES (INST_ID_CHARS * 2 + 64)
+#define TR_USB_REL_MAX        65536UL
+
+typedef struct _USBWORK {
+    DNODE Before[TR_MAX_DEVS];
+    DNODE After[TR_MAX_DEVS];
+    char Relations[TR_USB_REL_MAX + 2];
+} USBWORK;
 
 /* The relations of one kind of devnode `id` added to set (walk indexes):
  * 1 read (possibly none), 0 not read or naming a devnode the walk lacks. */
 static int usb_relations(const WALK *w, const char *id, ULONG flags, int *set,
-                         int cap, int *n, int *over)
+                         int cap, int *n, int *over, char *setFail, char *buf)
 {
     ULONG len = 0;
-    char *buf;
     const char *p;
     DWORD cr;
 
     if (api.ListSize == NULL || api.List == NULL) {
         tr_copy(setFail, "this Windows does not offer the relations call",
-                sizeof(setFail));
+                TR_USB_SET_FAIL_BYTES);
         return 0;
     }
     cr = api.ListSize(&len, id, flags);
@@ -10220,7 +10259,7 @@ static int usb_relations(const WALK *w, const char *id, ULONG flags, int *set,
         return 1;   /* Windows 7: a devnode with no relations of the kind */
     }
     if (cr != TR_CR_SUCCESS) {
-        tr_sprintf(setFail, sizeof(setFail), "%s relations of %s: answer 0x%08lX",
+        tr_sprintf(setFail, TR_USB_SET_FAIL_BYTES, "%s relations of %s: answer 0x%08lX",
                    flags == TR_GETIDLIST_EJECTRELATIONS ? "ejection" : "removal",
                    id, (unsigned long)cr);
         return 0;
@@ -10228,29 +10267,27 @@ static int usb_relations(const WALK *w, const char *id, ULONG flags, int *set,
     if (len <= 1) {
         return 1;
     }
-    if (len > 65536UL) {
-        tr_copy(setFail, "a relations list too long", sizeof(setFail));
+    if (len > TR_USB_REL_MAX) {
+        tr_copy(setFail, "a relations list too long", TR_USB_SET_FAIL_BYTES);
         return 0;
     }
-    buf = (char *)calloc(1, len + 2);
     if (buf == NULL) {
         return 0;
     }
+    memset(buf, 0, len + 2);
     cr = api.List(id, buf, len, flags);
     if (cr != TR_CR_SUCCESS) {
-        tr_sprintf(setFail, sizeof(setFail), "the relations list of %s: answer "
+        tr_sprintf(setFail, TR_USB_SET_FAIL_BYTES, "the relations list of %s: answer "
                    "0x%08lX", id, (unsigned long)cr);
-        free(buf);
         return 0;
     }
-    for (p = buf; *p != '\0' && p < buf + len; p += strlen(p) + 1) {
+    for (p = buf; p < buf + len && *p != '\0'; p += strlen(p) + 1) {
         int k = walk_find_id(w, p);
         int j;
         int seen = 0;
         if (k < 0) {
-            tr_sprintf(setFail, sizeof(setFail), "%s is not in the device list",
+            tr_sprintf(setFail, TR_USB_SET_FAIL_BYTES, "%s is not in the device list",
                        p);
-            free(buf);
             return 0;
         }
         for (j = 0; j < *n; j++) {
@@ -10266,7 +10303,6 @@ static int usb_relations(const WALK *w, const char *id, ULONG flags, int *set,
             }
         }
     }
-    free(buf);
     return 1;
 }
 
@@ -10274,11 +10310,16 @@ static int usb_relations(const WALK *w, const char *id, ULONG flags, int *set,
  * and on NT the removal and ejection relations of every member and what is
  * below them, until nothing new is added. 1 when known; *over when more
  * than cap. */
-static int usb_set(const WALK *w, int d, int *set, int cap, int *n, int *over)
+static int usb_set_buf(const WALK *w, int d, int *set, int cap, int *n,
+                       int *over, char *setFail, char *relations)
 {
+    char scratch[TR_USB_SET_FAIL_BYTES];
     int i;
     int known = 1;
 
+    if (setFail == NULL) {
+        setFail = scratch;
+    }
     *n = 0;
     *over = 0;
     if (d < 0 || cap < 1) {
@@ -10308,13 +10349,28 @@ static int usb_set(const WALK *w, int d, int *set, int cap, int *n, int *over)
         }
         if (envNt && known) {
             if (!usb_relations(w, w->N[m].Id, TR_GETIDLIST_REMOVALRELATIONS, set,
-                               cap, n, over) ||
+                               cap, n, over, setFail, relations) ||
                 !usb_relations(w, w->N[m].Id, TR_GETIDLIST_EJECTRELATIONS, set,
-                               cap, n, over)) {
+                               cap, n, over, setFail, relations)) {
                 known = 0;
             }
         }
     }
+    return known;
+}
+
+/* Model and confirmation reads are on the UI thread. */
+static int usb_set(const WALK *w, int d, int *set, int cap, int *n, int *over,
+                   char *setFail)
+{
+    char *relations = NULL;
+    int known;
+
+    if (envNt) {
+        relations = (char *)malloc(TR_USB_REL_MAX + 2);
+    }
+    known = usb_set_buf(w, d, set, cap, n, over, setFail, relations);
+    free(relations);
     return known;
 }
 
@@ -10327,13 +10383,13 @@ static int usb_call_available(void)
 
 /* The facts of the rule for devnode d of walk w and its set. */
 static void usb_facts(const WALK *w, int d, int portIsHub, int devClass,
-                      const int *set, int n, int known, int over, TR_USBF *f)
+                      const int *set, int n, int known, int over, int w2k, TR_USBF *f)
 {
     int i;
 
     memset(f, 0, sizeof(*f));
     f->Nt = envNt;
-    f->W2k = d >= 0 && w2k_code24(&w->N[d]);
+    f->W2k = w2k;
     f->HaveDevnode = d >= 0;
     f->IsHub = portIsHub;
     f->Radio = devClass == 0xE0;
@@ -10361,7 +10417,7 @@ static void usb_facts(const WALK *w, int d, int portIsHub, int devClass,
             tr_msz_has_prefix(m->Compat, m->CompatBytes, "USB\\Class_E0")) {
             f->Radio = 1;
         }
-        if (m->IsDisk) {
+        if (m->IsDisk || (!envNt && tr_usb_ios_disk(m->Hw, m->HwBytes))) {
             f->Disks++;
         }
         if (m->IsVolume) {
@@ -10403,10 +10459,12 @@ static void usb_derive(void)
             continue;
         }
         p = &up[gw.N[k].UPort];
-        known = usb_set(&gw, k, set, TR_USB_SET_MAX + 1, &n, &over);
-        usb_facts(&gw, k, p->Conn.IsHub, p->Conn.Dev[4], set, n, known, over, &f);
+        known = usb_set(&gw, k, set, TR_USB_SET_MAX + 1, &n, &over, NULL);
+        usb_facts(&gw, k, p->Conn.IsHub, p->Conn.Dev[4], set, n, known, over,
+                  w2k_code24(&gw.N[k]), &f);
         gw.N[k].UsbRule = tr_usb_rule(&f, &gw.N[k].UsbWhy);
         if (gw.N[k].UsbRule != TR_UE_DETAILS) {
+            /* The first listed device by devnode index owns each member. */
             for (i = 0; i < n; i++) {
                 if (gw.N[set[i]].UsbOf < 0) {
                     gw.N[set[i]].UsbOf = k;
@@ -10416,11 +10474,15 @@ static void usb_derive(void)
     }
 }
 
+static int usb_port_device(int d)
+{
+    return d >= 0 && d < gw.Count && gw.N[d].UPort >= 0;
+}
+
 /* 1 when devnode d is a USB device section 6.5 lists. */
 static int usb_listed(int d)
 {
-    return d >= 0 && d < gw.Count && gw.N[d].UPort >= 0 &&
-           gw.N[d].UsbRule != TR_UE_DETAILS;
+    return usb_port_device(d) && gw.N[d].UsbRule != TR_UE_DETAILS;
 }
 
 /* What the user sees for USB device d: its disks and their letters, else
@@ -10487,21 +10549,25 @@ static const char *usb_suffix(int d)
     return "";
 }
 
-/* Why device d cannot be stopped now, or NULL. */
+/* Why device d cannot be stopped now. NULL only for an offered device. */
 static const char *usb_why(int d)
 {
-    if (!usb_listed(d)) {
+    if (!usb_port_device(d)) {
         return "it is not a USB device that can be stopped here";
     }
-    return gw.N[d].UsbRule == TR_UE_OFFER ? NULL : gw.N[d].UsbWhy;
+    return gw.N[d].UsbWhy;
 }
 
-/* The Safely Remove line of a USB device's details. */
-static void details_usb_eject(TR_TEXT *t, int d)
+/* The Safely Remove details of the resolved target. */
+static void details_eject(TR_TEXT *t, int d)
 {
     int i;
 
-    if (d < 0 || gw.N[d].UPort < 0) {
+    if (d < 0) {
+        return;
+    }
+    if (!usb_port_device(d)) {
+        details_unit(t, d);
         return;
     }
     if (gw.N[d].UsbRule == TR_UE_OFFER) {
@@ -10510,9 +10576,12 @@ static void details_usb_eject(TR_TEXT *t, int d)
         static int set[TR_USB_SET_MAX + 1];
         int n;
         int over;
+        char setFail[TR_USB_SET_FAIL_BYTES];
+
         tr_printf(t, "  Safely Remove: not now - %s\n", gw.N[d].UsbWhy);
         setFail[0] = '\0';
-        if (!usb_set(&gw, d, set, TR_USB_SET_MAX + 1, &n, &over) &&
+        if (usbJob == NULL &&
+            !usb_set(&gw, d, set, TR_USB_SET_MAX + 1, &n, &over, setFail) &&
             setFail[0] != '\0') {
             tr_printf(t, "  (%s)\n", setFail);
         }
@@ -10540,7 +10609,7 @@ typedef struct _USBREQ {
     char What[TR_LETTERS_TEXT_BYTES + 32]; /* letters, or the name         */
     int PortIsHub;
     int DevClass;
-    LONG Gen;               /* the change count before the model was read  */
+    int W2kStopped;
     int Count;
     char Ids[TR_USB_SET_MAX][INST_ID_CHARS];
 } USBREQ;
@@ -10557,7 +10626,7 @@ static int usb_prepare(int d, USBREQ *q)
     if (!usb_listed(d) || gw.N[d].UsbRule != TR_UE_OFFER) {
         return 0;
     }
-    if (!usb_set(&gw, d, set, TR_USB_SET_MAX + 1, &n, &over) || over ||
+    if (!usb_set(&gw, d, set, TR_USB_SET_MAX + 1, &n, &over, NULL) || over ||
         n > TR_USB_SET_MAX) {
         return 0;   /* the relations grew since the rule was read */
     }
@@ -10570,7 +10639,7 @@ static int usb_prepare(int d, USBREQ *q)
     usb_what(d, q->What, sizeof(q->What));
     q->PortIsHub = up[gw.N[d].UPort].Conn.IsHub;
     q->DevClass = up[gw.N[d].UPort].Conn.Dev[4];
-    q->Gen = modelGen;
+    q->W2kStopped = tr_w2k_code24(env_w2k(), w2k_stopped_has(q->Id), 0, 0);
     for (i = 0; i < n; i++) {
         tr_copy(q->Ids[q->Count++], gw.N[set[i]].Id, sizeof(q->Ids[0]));
     }
@@ -10613,7 +10682,7 @@ static int usb_confirm(HWND owner, const USBREQ *q)
 }
 
 /* After an accepted call: what a new walk reads (section 6.5 step 5). */
-static int usb_after(const USBREQ *q, TR_TEXT *t)
+static int usb_after(const USBREQ *q, TR_TEXT *t, int *markStopped, DNODE *nodes)
 {
     WALK w;
     int d = -1;
@@ -10621,8 +10690,7 @@ static int usb_after(const USBREQ *q, TR_TEXT *t)
     int kind;
     int code = INST_EXIT_DONE;
 
-    memset(&w, 0, sizeof(w));
-    walked = walk(&w);
+    walked = walk_into(&w, nodes);
     if (walked) {
         d = walk_find_id(&w, q->Id);
     }
@@ -10634,27 +10702,22 @@ static int usb_after(const USBREQ *q, TR_TEXT *t)
         code = INST_EXIT_STEPS;
     } else if (kind == TR_UA_UNPLUG) {
         if (d >= 0 && env_w2k()) {
-            w2k_stopped_add(q->Id);
+            *markStopped = 1;
         }
         tr_put(t, "\nYou can now unplug the device.");
     } else {
         tr_put(t, "\nIts state could not be read again: check that it is not "
                   "running before you unplug it.");
     }
-    free(w.N);
     return code;
 }
 
-/* The transaction (section 6.5 steps 2 to 5). Returns XHCIINST's exit
- * code; msg the answer; *rights for a rights refusal. */
-static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights)
+/* Rebuild the confirmed stop set and resolve the devnode for this walk. */
+static int usb_revalidate(const USBREQ *q, USBWORK *work, WALK *w, TR_TEXT *t)
 {
-    static int set[TR_USB_SET_MAX + 1];
+    int set[TR_USB_SET_MAX + 1];
     const char *nowIds[TR_USB_SET_MAX];
     const char *thenIds[TR_USB_SET_MAX];
-    char answer[1024];
-    HANDLE m;
-    WALK w;
     TR_USBF f;
     const char *why;
     int d;
@@ -10662,14 +10725,62 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights)
     int over;
     int known;
     int i;
+
+    if (!walk_into(w, work->Before)) {
+        tr_put(t, "The device list cannot be read now; nothing was stopped.");
+        return -1;
+    }
+    d = walk_find_id(w, q->Id);
+    if (d < 0) {
+        tr_printf(t, "%s is no longer connected; nothing was stopped.", q->Label);
+        return -1;
+    }
+    known = usb_set_buf(w, d, set, TR_USB_SET_MAX + 1, &n, &over, NULL,
+                        work->Relations);
+    usb_facts(w, d, q->PortIsHub, q->DevClass, set, n, known, over,
+              q->W2kStopped, &f);
+    if (n > TR_USB_SET_MAX || q->Count < 1 || q->Count > TR_USB_SET_MAX) {
+        tr_printf(t, "%s cannot be stopped now: too many devices would stop "
+                      "with it to list. Nothing was stopped.", q->Label);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        nowIds[i] = w->N[set[i]].Id;
+    }
+    for (i = 0; i < q->Count; i++) {
+        thenIds[i] = q->Ids[i];
+    }
+    if (!tr_usb_recheck(w->N[d].Parent >= 0 ? w->N[w->N[d].Parent].Id : "",
+                        q->ParentId, nowIds, n, thenIds, q->Count, &f, &why)) {
+        tr_printf(t, "%s cannot be stopped now: %s. Nothing was stopped.",
+                  q->Label, why != NULL ? why : "it changed");
+        return -1;
+    }
+    return d;
+}
+
+/* The transaction (section 6.5 steps 2 to 5). Returns XHCIINST's exit
+ * code; msg the answer; *rights for a rights refusal. */
+static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights,
+                   int *markStopped, USBWORK *work)
+{
+    char answer[1024];
+    HANDLE m;
+    WALK w;
+    int d;
+    int tries;
+    LONG gen;
+    ULONG veto = 0;
+    char vetoName[MAX_PATH];
+    int i;
     int outcome;
     int code = INST_EXIT_REFUSED;
     DWORD cr;
     TR_TEXT t;
 
     *rights = 0;
+    *markStopped = 0;
     tr_text_init(&t, msg, cap);
-    memset(&w, 0, sizeof(w));
     if (!usb_call_available()) {
         tr_put(&t, "This Windows does not offer the call that stops a device.");
         return INST_EXIT_REFUSED;
@@ -10680,44 +10791,27 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights)
                    "finished.");
         return INST_EXIT_REFUSED;
     }
-    if (!walk(&w)) {
-        tr_put(&t, "The device list cannot be read now; nothing was stopped.");
-        goto out;
+    memset(vetoName, 0, sizeof(vetoName));
+    /* Broadcasts before the walk can be unrelated to this stop. A
+     * broadcast during validation makes the devnode reading suspect. */
+    for (tries = 0; tries < 2; tries++) {
+        tr_text_init(&t, msg, cap);
+        gen = chgCount;
+        d = usb_revalidate(q, work, &w, &t);
+        if (gen == chgCount) {
+            break;
+        }
     }
-    d = walk_find_id(&w, q->Id);
-    if (d < 0) {
-        tr_printf(&t, "%s is no longer connected; nothing was stopped.", q->Label);
-        goto out;
-    }
-    known = usb_set(&w, d, set, TR_USB_SET_MAX + 1, &n, &over);
-    usb_facts(&w, d, q->PortIsHub, q->DevClass, set, n, known, over, &f);
-    if (n > TR_USB_SET_MAX || q->Count < 1 || q->Count > TR_USB_SET_MAX) {
-        tr_printf(&t, "%s cannot be stopped now: too many devices would stop "
-                      "with it to list. Nothing was stopped.", q->Label);
-        goto out;
-    }
-    for (i = 0; i < n; i++) {
-        nowIds[i] = w.N[set[i]].Id;
-    }
-    for (i = 0; i < q->Count; i++) {
-        thenIds[i] = q->Ids[i];
-    }
-    if (!tr_usb_recheck(w.N[d].Parent >= 0 ? w.N[w.N[d].Parent].Id : "",
-                        q->ParentId, nowIds, n, thenIds, q->Count, &f, &why)) {
-        tr_printf(&t, "%s cannot be stopped now: %s. Nothing was stopped.",
-                  q->Label, why != NULL ? why : "it changed");
-        goto out;
-    }
-    /* Immediately before the call: no device change since the model. */
-    if (chgCount != q->Gen) {
+    if (tries == 2) {
+        tr_text_init(&t, msg, cap);
         tr_put(&t, "The device list changed; nothing was stopped. Look at the "
                    "tree again.");
         goto out;
     }
+    if (d < 0) {
+        goto out;
+    }
     if (envNt) {
-        ULONG veto = 0;
-        char vetoName[MAX_PATH];
-        memset(vetoName, 0, sizeof(vetoName));
         cr = api.Eject(w.N[d].Dn, &veto, vetoName, MAX_PATH, 0);
         vetoName[MAX_PATH - 1] = '\0';
         {
@@ -10737,7 +10831,7 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights)
             goto out;
         }
         tr_printf(&t, "Windows has stopped %s.", q->Label);
-        code = usb_after(q, &t);
+        code = usb_after(q, &t, markStopped, work->After);
     } else {
         const char *text;
         cr = api.QueryRemove(w.N[d].Dn, TR_UI_NOT_OK);
@@ -10756,70 +10850,182 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights)
             goto out;
         }
         tr_printf(&t, "Windows has stopped %s.", q->Label);
-        code = usb_after(q, &t);
+        code = usb_after(q, &t, markStopped, work->After);
         tr_put(&t, "\nUntil you unplug it, Device Manager's Refresh can start it "
                    "again.");
     }
 out:
     ej_unlock(m);
-    free(w.N);
     return code;
+}
+
+typedef struct _USBJOB {
+    USBREQ Request;
+    USBWORK *Work;
+    char Answer[2048];
+    HANDLE Thread;
+    HWND Receiver;
+    int FromTray;
+    int Show;
+    int Rights;
+    int MarkStopped;
+    int Code;
+} USBJOB;
+
+static void update_status(void);
+static void quit_all(void);
+
+static DWORD WINAPI usb_eject_thread(LPVOID arg)
+{
+    USBJOB *job = (USBJOB *)arg;
+
+    job->Code = usb_run(&job->Request, job->Answer, sizeof(job->Answer),
+                        &job->Rights, &job->MarkStopped, job->Work);
+    PostMessageA(job->Receiver, WM_TREJECT, 0, 0);
+    return 0;
+}
+
+static void usb_eject_answer(HWND owner, USBJOB *job)
+{
+    char *msg = job->Answer;
+
+    tr_join_lines(msg);
+    if (job->Rights && envMajor >= 6) {
+        char ask[2300];
+        tr_sprintf(ask, sizeof(ask), "%s\n\nTry again as an administrator?", msg);
+        if (MessageBoxA(owner, ask, "RDC USB Tree",
+                        MB_YESNO | MB_ICONWARNING) == IDYES) {
+            ej_elevated(owner, job->Request.Id);
+        }
+    } else if (job->FromTray && (shellV5 || tr_pop_ready(hTray)) &&
+               strlen(msg) < 250) {
+        tray_balloon(job->Code == INST_EXIT_DONE ? "Device stopped"
+                                                : "Device not stopped",
+                     msg, job->Code != INST_EXIT_DONE);
+    } else {
+        MessageBoxA(owner, msg, "RDC USB Tree",
+                    MB_OK | (job->Code == INST_EXIT_DONE ? MB_ICONINFORMATION
+                                                        : MB_ICONWARNING));
+    }
+}
+
+/* Thread exit publishes the answer, including when PostMessage fails. */
+static void usb_eject_collect(HWND receiver)
+{
+    USBJOB *job = usbJob;
+
+    if (job == NULL || WaitForSingleObject(job->Thread, 0) != WAIT_OBJECT_0) {
+        return;
+    }
+    CloseHandle(job->Thread);
+    KillTimer(receiver, TIMER_EJECT);
+    usbJob = NULL;
+    if (job->MarkStopped) {
+        w2k_stopped_add(job->Request.Id);
+    }
+    if (hStatus != NULL) {
+        update_status();
+    }
+    if (!quitting && (job->Show || job->Code != INST_EXIT_DONE)) {
+        HWND owner = job->FromTray ? receiver : job->Show ? hMain : NULL;
+        usb_eject_answer(owner, job);
+    }
+    free(job->Work);
+    free(job);
+    trActionBusy = 0;
+    if (quitting) {
+        quitting = 0;
+        quit_all();
+    } else if (hTray != NULL) {
+        SetTimer(hTray, TIMER_CHANGE, 1, NULL);
+    }
+}
+
+static int usb_eject_start(HWND receiver, USBJOB *job)
+{
+    DWORD tid;
+
+    job->Receiver = receiver;
+    if (SetTimer(receiver, TIMER_EJECT, 100, NULL) == 0) {
+        return 0;
+    }
+    job->Thread = CreateThread(NULL, 0, usb_eject_thread, job, 0, &tid);
+    if (job->Thread == NULL) {
+        KillTimer(receiver, TIMER_EJECT);
+        return 0;
+    }
+    usbJob = job;
+    if (hStatus != NULL) {
+        update_status();
+    }
+    return 1;
+}
+
+static void usb_eject_window_closed(void)
+{
+    if (usbJob != NULL && !usbJob->FromTray) {
+        usbJob->Show = 0;
+    }
 }
 
 /* The whole eject of USB device d from the window or the tray. */
 static void usb_eject_ui(HWND owner, int d, int fromTray)
 {
-    USBREQ *q = (USBREQ *)calloc(1, sizeof(USBREQ));
-    char msg[2048];
+    USBJOB *job = (USBJOB *)calloc(1, sizeof(*job));
     const char *why = usb_why(d);
-    int rights = 0;
-    int code;
-    HCURSOR old;
 
-    if (q == NULL) {
+    if (job == NULL) {
         return;
     }
-    if (why != NULL || !usb_prepare(d, q)) {
-        tr_sprintf(msg, sizeof(msg), "%s cannot be stopped here: %s.",
+    if (why != NULL || !usb_prepare(d, &job->Request)) {
+        tr_sprintf(job->Answer, sizeof(job->Answer),
+                   "%s cannot be stopped here: %s.",
                    d >= 0 ? dn_name(&gw.N[d]) : "This device",
                    why != NULL ? why : "what would stop with it changed");
-        MessageBoxA(owner, msg, "RDC USB Tree", MB_OK | MB_ICONINFORMATION);
-        free(q);
+        MessageBoxA(owner, job->Answer, "RDC USB Tree", MB_OK | MB_ICONINFORMATION);
+        free(job);
         return;
     }
-    if (!usb_confirm(owner, q)) {
-        free(q);
+    if (!usb_confirm(owner, &job->Request)) {
+        free(job);
         return;
     }
-    old = SetCursor(LoadCursor(NULL, IDC_WAIT));
-    code = usb_run(q, msg, sizeof(msg), &rights);
-    tr_join_lines(msg);
-    SetCursor(old);
-    if (rights && envMajor >= 6) {
-        char ask[2300];
-        tr_sprintf(ask, sizeof(ask), "%s\n\nTry again as an administrator?", msg);
-        if (MessageBoxA(owner, ask, "RDC USB Tree",
-                        MB_YESNO | MB_ICONWARNING) == IDYES) {
-            ej_elevated(owner, q->Id);
+    if (quitting || (hTray == NULL && !tr_wcm_on())) {
+        free(job);
+        return;
+    }
+    job->FromTray = fromTray;
+    job->Show = 1;
+    job->Work = (USBWORK *)malloc(sizeof(*job->Work));
+    if (job->Work != NULL && tr_wcm_on()) {
+        HCURSOR old = SetCursor(LoadCursor(NULL, IDC_WAIT));
+        job->Code = usb_run(&job->Request, job->Answer, sizeof(job->Answer),
+                            &job->Rights, &job->MarkStopped, job->Work);
+        SetCursor(old);
+        if (job->MarkStopped) {
+            w2k_stopped_add(job->Request.Id);
         }
-    } else if (fromTray && (shellV5 || tr_pop_ready(hTray)) && strlen(msg) < 250) {
-        tray_balloon(code == INST_EXIT_DONE ? "Device stopped" : "Device not stopped",
-                     msg, code != INST_EXIT_DONE);
+        usb_eject_answer(owner, job);
     } else {
-        MessageBoxA(owner, msg, "RDC USB Tree",
-                    MB_OK | (code == INST_EXIT_DONE ? MB_ICONINFORMATION
-                                                    : MB_ICONWARNING));
+        if (job->Work != NULL && usb_eject_start(hTray, job)) {
+            return;
+        }
+        MessageBoxA(owner, "The stop could not be started.", "RDC USB Tree",
+                    MB_OK | MB_ICONWARNING);
     }
-    free(q);
+    free(job->Work);
+    free(job);
 }
 
 /* /eject id= for a USB device: the whole transaction once. */
 static int usb_run_eject(int d)
 {
     USBREQ *q = (USBREQ *)calloc(1, sizeof(USBREQ));
+    USBWORK *work;
     char msg[2048];
     const char *why = usb_why(d);
     int rights;
+    int markStopped;
     int code;
 
     if (q == NULL) {
@@ -10837,7 +11043,17 @@ static int usb_run_eject(int d)
         free(q);
         return INST_EXIT_REFUSED;
     }
-    code = usb_run(q, msg, sizeof(msg), &rights);
+    work = (USBWORK *)malloc(sizeof(*work));
+    if (work == NULL) {
+        say("The stop could not be started.", 1);
+        free(q);
+        return INST_EXIT_FAILED;
+    }
+    code = usb_run(q, msg, sizeof(msg), &rights, &markStopped, work);
+    free(work);
+    if (markStopped) {
+        w2k_stopped_add(q->Id);
+    }
     tr_join_lines(msg);
     say(msg, code != INST_EXIT_DONE);
     free(q);
@@ -10919,7 +11135,9 @@ static void ej_unit(HWND owner, int u, int fromTray)
     }
     trActionBusy = 1;
     ej_unit_run(owner, u, fromTray);
-    trActionBusy = 0;
+    if (usbJob == NULL) {
+        trActionBusy = 0;
+    }
 }
 
 static void ej_unit_run(HWND owner, int u, int fromTray)
@@ -10933,7 +11151,7 @@ static void ej_unit_run(HWND owner, int u, int fromTray)
     ULONG caps;
     HCURSOR old;
 
-    if (usb_listed(u)) {
+    if (usb_port_device(u)) {
         usb_eject_ui(owner, u, fromTray);
         return;
     }
@@ -11365,20 +11583,20 @@ static void fast_top_read(void)
 
 /* A Windows port's BOS through its hub (item 11): the header, then the
  * whole set; tr_bos_top's answer, -1 for any failure. */
-static int fast_win_bos(const UPORT *p)
+static int fast_win_bos(UPORT *p)
 {
     unsigned char *b;
     DWORD n;
     unsigned int total;
     int v = -1;
 
-    n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, 5, &b);
+    n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, 5, &b, &p->DescBusy);
     if (n >= 5) {
         total = (unsigned int)b[2] | ((unsigned int)b[3] << 8);
         free(b);
         b = NULL;
         if (total >= 5 && total <= 4096) {
-            n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, total, &b);
+            n = usb_desc(p->Hub, p->Conn.Port, 0x0F, 0, 0, total, &b, &p->DescBusy);
             v = tr_bos_top(b, n);
         }
     }
@@ -11409,8 +11627,9 @@ static int fast_qual(int k, int ask)
     if (v >= 0 || !ask || !tr_qual_room(&qualCache, key)) {
         return v > 0 ? 1 : 0;
     }
-    n = usb_desc(up[k].Hub, up[k].Conn.Port, 6, 0, 0, TR_QUAL_BYTES, &b);
-    v = tr_qual_put(&qualCache, key, b, n);
+    n = usb_desc(up[k].Hub, up[k].Conn.Port, 6, 0, 0, TR_QUAL_BYTES, &b,
+                 &up[k].DescBusy);
+    v = up[k].DescBusy ? 0 : tr_qual_put(&qualCache, key, b, n);
     free(b);
     return v;
 }
@@ -11420,7 +11639,7 @@ static int fast_qual(int k, int ask)
  * read the answers it settled. */
 static void fast_in(int k, TR_FAST_IN *in0, int ask)
 {
-    const UPORT *p = &up[k];
+    UPORT *p = &up[k];
     TR_FAST_IN in;
     int a;
 
@@ -11470,7 +11689,9 @@ static void fast_in(int k, TR_FAST_IN *in0, int ask)
         if (tr_fast_wants_bos(&in)) {
             if (v == -2 && ask && tr_wbos_room(&wbosCache, key)) {
                 v = fast_win_bos(p);
-                tr_wbos_put(&wbosCache, key, v);
+                if (!p->DescBusy) {
+                    tr_wbos_put(&wbosCache, key, v);
+                }
             }
             in.WinBos = v >= TR_SPEED_SUPER ? v : -1;
         }
@@ -11576,14 +11797,17 @@ static void fast_product(int k, const char *key, char (*nk)[TR_FAST_KEY],
             idx == 0 || fast_tt(k)) {
             return;
         }
-        n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b);
+        n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b, &p->DescBusy);
         if (n >= 4) {
             lang = (unsigned int)b[2] | ((unsigned int)b[3] << 8);
         }
         free(b);
-        n = usb_desc(p->Hub, p->Conn.Port, 3, idx, lang, 255, &b);
+        n = usb_desc(p->Hub, p->Conn.Port, 3, idx, lang, 255, &b, &p->DescBusy);
         (void)tr_dec_string(b, n, p->Prod, sizeof(p->Prod));
         free(b);
+        if (p->DescBusy) {
+            return;
+        }
     }
     tr_copy(nk[*nn], key, TR_FAST_KEY);
     tr_copy(np[*nn], p->Prod, 128);
@@ -12040,17 +12264,17 @@ static void stor_name(int k, TR_STOR_OBS *o)
          * item 4's request */
         unsigned char *b = NULL;
         unsigned int lang = 0x0409;
-        DWORD n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b);
+        DWORD n = usb_desc(p->Hub, p->Conn.Port, 3, 0, 0, 255, &b, &p->DescBusy);
 
         if (n >= 4) {
             lang = (unsigned int)b[2] | ((unsigned int)b[3] << 8);
         }
         free(b);
         b = NULL;
-        n = usb_desc(p->Hub, p->Conn.Port, 3, p->Conn.Dev[15], lang, 255, &b);
+        n = usb_desc(p->Hub, p->Conn.Port, 3, p->Conn.Dev[15], lang, 255, &b, &p->DescBusy);
         (void)tr_dec_string(b, n, o->Prod, sizeof(o->Prod));
         free(b);
-        o->Asked = 1;
+        o->Asked = !p->DescBusy;
         prod = o->Prod;
     }
     o->Rank = tr_stor_name(o->Name, sizeof(o->Name), label, prod, o->Vid,
@@ -12698,12 +12922,13 @@ static int unit_of_node(int i)
         return -1;
     }
     n = &tn[i];
-    if (n->Dn >= 0 && (n->Kind == K_DEV || n->Kind == K_UPORT) && usb_listed(n->Dn)) {
-        return n->Dn;   /* a USB device by itself, even behind a dock */
-    }
-    if (n->Dn >= 0 && (n->Kind == K_DEV || n->Kind == K_UPORT || n->Kind == K_CTRL) &&
-        gw.N[n->Dn].UnitOf >= 0) {
-        return gw.N[n->Dn].UnitOf;
+    if (n->Dn >= 0 &&
+        (n->Kind == K_DEV || n->Kind == K_UPORT || n->Kind == K_CTRL)) {
+        int d = n->Dn;
+
+        /* A listed USB device stops by itself, even behind a dock. */
+        return tr_eject_target(d, usb_port_device(d), usb_listed(d),
+                               gw.N[d].UsbOf, gw.N[d].UnitOf);
     }
     if (n->Kind == K_ROUTER || n->Kind == K_TUNNEL) {
         const unsigned char *e = router_entry(n->A, n->B);
@@ -12737,6 +12962,9 @@ static void show_details(void)
     TR_TEXT t;
     int i = tree_selected();
 
+    if (usbJob != NULL) {
+        return;
+    }
     tr_text_init(&t, detail, sizeof(detail));
     if (i >= 0) {
         details_of(&t, i, (viewFlags & TR_V_DESC) ? 1 : 0);
@@ -12752,6 +12980,10 @@ static void update_status(void)
 {
     char text[192];
 
+    if (usbJob != NULL) {
+        SendMessageA(hStatus, SB_SETTEXTA, 0, (LPARAM)"Stopping the USB device...");
+        return;
+    }
     tr_sprintf(text, sizeof(text), "%d USB device%s, %d Thunderbolt/USB4 device%s%s%s",
                usbDevices, tr_plural(usbDevices), tbDevices, tr_plural(tbDevices),
                viewStale ? " - changed, press F5" : "",
@@ -12867,6 +13099,12 @@ static void refresh_window(void)
 {
     HCURSOR old;
 
+    if (usbJob != NULL) {
+        if (hStatus != NULL) {
+            update_status();
+        }
+        return;
+    }
     if (rstBusy) {
         /* A restart's settle: no new reading of its controller until it
          * ends (record 25 section 27 item 4); the restart refreshes the
@@ -13499,15 +13737,17 @@ static int rst_scan9x(RSTPORTS *s, const WALK *w, const char *hub,
              * leaves Cfg NULL (R16). */
             unsigned int idx;
             unsigned int count = conn.Dev[17];
-            for (idx = 0; conn.Config != 0 && idx < count && idx < 8; idx++) {
+            int busy = 0;
+            for (idx = 0; !busy && conn.Config != 0 && idx < count && idx < 8;
+                 idx++) {
                 unsigned char *c9 = NULL;
-                DWORD n = usb_desc(hub, i, 2, idx, 0, 9, &c9);
+                DWORD n = usb_desc(hub, i, 2, idx, 0, 9, &c9, &busy);
                 if (n >= 9 && c9[5] == conn.Config) {
                     unsigned int total = (unsigned int)c9[2] |
                                          ((unsigned int)c9[3] << 8);
                     if (total >= 9 && total <= 4096) {
                         unsigned char *all = NULL;
-                        DWORD m = usb_desc(hub, i, 2, idx, 0, total, &all);
+                        DWORD m = usb_desc(hub, i, 2, idx, 0, total, &all, &busy);
                         if (m == total) {
                             s->Cfg[me] = all;
                             p->Cfg = all;
@@ -14483,7 +14723,7 @@ static void init_menu(HMENU m)
                                                                     : MF_UNCHECKED));
     }
     EnableMenuItem(m, IDM_EJECT, MF_BYCOMMAND |
-                                     (u >= 0 && (usb_listed(u) ? usb_why(u) == NULL
+                                     (u >= 0 && (usb_port_device(u) ? usb_why(u) == NULL
                                                                : ej_offered(u))
                                           ? MF_ENABLED : MF_GRAYED));
     if (GetMenuState(m, IDM_LOGIN, MF_BYCOMMAND) != (UINT)-1) {
@@ -14752,6 +14992,7 @@ static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_DESTROY:
+        usb_eject_window_closed();
         hMain = NULL;
         hTree = NULL;
         hEdit = NULL;
@@ -16040,6 +16281,9 @@ static void quit_all(void)
         SendMessageA(hMain, WM_CLOSE, 0, 0);
     }
     tray_remove();
+    if (usbJob != NULL) {
+        return;
+    }
     if (hTray != NULL) {
         DestroyWindow(hTray);
     }
@@ -16666,8 +16910,31 @@ static void hk_changed(HWND dlg)
     hk_fill(dlg, hk_apply());
 }
 
+/* Let system broadcasts and job replies through while the tray quits. */
+static int tray_eject_exit_blocks(HWND w, UINT msg, WPARAM wp)
+{
+    if (!quitting || usbJob == NULL) {
+        return 0;
+    }
+    if (msg == WM_TIMER && (wp == TIMER_CLICK || wp == TIMER_CHANGE)) {
+        KillTimer(w, wp);
+        return 1;
+    }
+    return msg == WM_TRAYICON || msg == WM_HOTKEY ||
+           (msgShow != 0 && msg == msgShow) ||
+           (msgTaskbarCreated != 0 && msg == msgTaskbarCreated) ||
+           (msg == WM_TIMER && wp == TIMER_POLL);
+}
+
 static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == WM_TREJECT || (msg == WM_TIMER && wp == TIMER_EJECT)) {
+        usb_eject_collect(w);
+        return 0;
+    }
+    if (tray_eject_exit_blocks(w, msg, wp)) {
+        return 0;
+    }
     if (msg == msgTaskbarCreated && msgTaskbarCreated != 0) {
         iconAdded = 0;
         tray_add();
@@ -16803,6 +17070,9 @@ static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
                 quit_all();
                 return 0;
             }
+            if (usbJob != NULL) {
+                return 0;
+            }
             poll();
             fast_hold_tick();
             fast_balloon_event(TR_BE_TICK);
@@ -16815,6 +17085,9 @@ static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             tray_hover_poll();
         } else if (wp == TIMER_CHANGE) {
             KillTimer(w, TIMER_CHANGE);
+            if (usbJob != NULL) {
+                return 0;
+            }
             if (rstBusy) {
                 /* A restart's settle: no reading of its controller until
                  * it ends (record 25 section 27 item 4); asked again. */
@@ -18600,15 +18873,16 @@ static int run_eject(void)
     }
     refresh_model(0);
     u = walk_find_id(&gw, opts.EjectId);
-    if (u >= 0 && gw.N[u].UPort >= 0) {
-        free(q);
-        return usb_run_eject(u);
-    }
-    if (u >= 0 && gw.N[u].UnitOf >= 0) {
-        /* A device inside a unit (the drive in an enclosure, behind its
-         * switch ports) stops with that unit, as the window's Eject takes
-         * it (unit_of_node); the confirmation lists the whole unit. */
-        u = gw.N[u].UnitOf;
+    if (u >= 0) {
+        int d = u;
+
+        /* A member with no listed USB target stops with its unit. */
+        u = tr_eject_target(d, usb_port_device(d), usb_listed(d),
+                            gw.N[d].UsbOf, gw.N[d].UnitOf);
+        if (usb_port_device(u)) {
+            free(q);
+            return usb_run_eject(u);
+        }
     }
     if (u < 0 || gw.N[u].UnitOf != u) {
         tr_sprintf(msg, sizeof(msg), "No USB device, and no device behind a "

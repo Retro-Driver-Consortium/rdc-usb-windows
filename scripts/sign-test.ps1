@@ -105,13 +105,24 @@ param(
     [switch]$Create,
     [string]$Wdk = "",
     [switch]$BootX64,
-    [switch]$Release
+    [switch]$Release,
+    [string]$CutPlan = "",
+    [Security.SecureString]$ReleasePassword,
+    [string]$ReleaseCertificate = ""
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 
+if ($CutPlan -and (-not $Release -or $Create -or $BootX64)) {
+    throw "-CutPlan requires -Release and a Windows package"
+}
+if ($ReleasePassword -or $ReleaseCertificate) {
+    if (-not $CutPlan -or -not $ReleasePassword -or -not $ReleaseCertificate -or $PasswordFile) {
+        throw "Release signing requires the cut plan, secure password and public certificate"
+    }
+}
 $catalogDay = ""
 if ($Release -and [string]::IsNullOrEmpty($env:RDCU_DRIVERVER_DATE)) {
     Write-Err "-Release requires RDCU_DRIVERVER_DATE (MM/dd/yyyy)"
@@ -574,6 +585,11 @@ if (-not $BootX64) {
         throw "Signed x64 function-driver sets require their pinned inventory"
     }
 }
+if ($CutPlan) {
+    $folders = @($folders | Where-Object {
+        $_ -eq $dir -or $_.StartsWith("$dir\", [StringComparison]::OrdinalIgnoreCase)
+    })
+}
 foreach ($fd in $folders) {
     $here = @(Get-ChildItem -LiteralPath $fd -File -Force | Sort-Object Name)
     $images += @($here | Where-Object { $_.Extension -ieq ".sys" } | ForEach-Object { $_.FullName })
@@ -636,7 +652,9 @@ foreach ($e in $plan) { Write-Host ("  {0}: {1} over {2}" -f $e.Inf, (Get-Rel (J
 # certificate, with its private key, and that certificate must not be in the
 # current user's store already, so that removing it afterwards can only
 # remove what this run added.
-try { $pw = Read-Password "Password of the test key" } catch { Write-Err $_.Exception.Message; exit 1 }
+try {
+    $pw = if ($ReleasePassword) { $ReleasePassword } else { Read-Password "Password of the test key" }
+} catch { Write-Err "Could not read the signing password"; exit 1 }
 try {
     $data = Get-PfxData -FilePath $Pfx -Password $pw
 } catch {
@@ -652,16 +670,34 @@ if ($ends.Count -ne 1 -or $others.Count -ne 0) {
     exit 1
 }
 $thumb = $ends[0].Thumbprint
-if ((Get-StoreThumbprints) -contains $thumb) {
-    $pw = $null
-    Write-Err "the certificate $thumb of the test key is in Cert:\CurrentUser\My already; this script imports it for the signing and deletes it afterwards, so it refuses to touch one that was there before"
-    exit 1
+if ($ReleasePassword) {
+    $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($ReleaseCertificate)
+    try {
+        if ($public.HasPrivateKey -or $public.Thumbprint -ne $thumb -or
+            $thumb -ne "72631CD4C2BBFE8D2B9DC2128ED4F7147C363C55") {
+            throw "Unexpected release signing certificate"
+        }
+    } finally { $public.Dispose() }
 }
 
 $result = 1
+$importStarted = $false
+$mutex = [Threading.Mutex]::new($false, "Local\RDCU-sign-$thumb")
+$locked = $false
 try {
-    $imported = @(Import-PfxCertificate -FilePath $Pfx -CertStoreLocation $myStore -Password $pw)
-    $pw = $null
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw "Another signing process is using $thumb" }
+    if ((Get-StoreThumbprints) -contains $thumb) {
+        throw "Signing certificate $thumb already exists in CurrentUser\My"
+    }
+    $importStarted = $true
+    try {
+        $imported = @(Import-PfxCertificate -FilePath $Pfx -CertStoreLocation $myStore -Password $pw)
+    } catch { throw "Could not import the signing certificate" }
+    finally {
+        if (-not $ReleasePassword) { $pw.Dispose() }
+        $pw = $null
+    }
     $cert = @($imported | Where-Object { $_.Thumbprint -eq $thumb -and $_.HasPrivateKey })
     if ($cert.Count -ne 1) { throw "the test key's certificate $thumb was not imported with its private key" }
     $cert = $cert[0]
@@ -720,11 +756,15 @@ try {
     # Only the test key's own certificate, which was not in the store when
     # this run began: whatever stopped the run, and however much of the
     # import was done.
-    if (Test-Path -LiteralPath ("$myStore\" + $thumb)) {
-        Remove-Item -LiteralPath ("$myStore\" + $thumb) -DeleteKey -ErrorAction SilentlyContinue
+    try {
+        if ($importStarted -and (Test-Path -LiteralPath ("$myStore\" + $thumb))) {
+            Remove-Item -LiteralPath ("$myStore\" + $thumb) -DeleteKey
+        }
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
 }
-if (Test-Path -LiteralPath ("$myStore\" + $thumb)) { Write-Err "the test key is still in the store (thumbprint $thumb); delete it with Remove-Item -DeleteKey"; exit 1 }
 if ($result -ne 0) { exit 1 }
 
 foreach ($f in (Get-ChildItem -LiteralPath $folders -File -Force | Sort-Object FullName)) {
@@ -735,5 +775,15 @@ foreach ($f in (Get-ChildItem -LiteralPath $folders -File -Force | Sort-Object F
 $powershell = (Get-Process -Id $PID).Path
 & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-keys.ps1") -Path $Package
 if ($LASTEXITCODE -ne 0) { Write-Err "the key check found key material in $Package"; exit 1 }
+if ($CutPlan) {
+    $receipt = @{
+        Thumbprint = $thumb
+        Images = @($images | ForEach-Object { (Get-Rel $_).Replace('\', '/') })
+        Catalogs = @($plan | ForEach-Object {
+            @{ Path = (Get-Rel (Join-Path $_.Dir $_.Cat)).Replace('\', '/'); Members = @($_.Members) }
+        })
+    }
+    [IO.File]::WriteAllText($CutPlan, (ConvertTo-Json $receipt -Depth 5), [Text.Encoding]::ASCII)
+}
 Write-Ok "nt-x64 test-signed by the certificate $thumb ($($cert.Subject)): $($images.Count) image(s), $($plan.Count) catalog(s)"
 exit 0

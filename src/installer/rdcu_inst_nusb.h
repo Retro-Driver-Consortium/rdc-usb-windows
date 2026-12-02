@@ -26,7 +26,8 @@
 #define NUSB_P_NONE     (-1)
 #define NUSB_P_33       0       /* NUSB 3.3, English */
 #define NUSB_P_36       1       /* NUSB 3.6, English */
-#define NUSB_PROFILES   2
+#define NUSB_98SE_PROFILES  2    /* entries in the NUSB hash table */
+#define NUSB_P_ME       NUSB_98SE_PROFILES /* separate inbox profile */
 
 /* The parts of a profile, read apart: NUSB's own uninstall removes one
  * and leaves the others. */
@@ -51,7 +52,7 @@ typedef struct NUSB_FILE {
     const char *Name;
     int Dir;
     int Part;
-    const char *Hash[NUSB_PROFILES];
+    const char *Hash[NUSB_98SE_PROFILES];
     const char *Se;             /* 98 SE's own, with no NUSB            */
     const char *KeyFile;        /* an INF found under another name by
                                    the file its text names; else NULL   */
@@ -91,6 +92,7 @@ typedef struct NUSB_FILE_IN {
 #define NUSB_INF_NAME   64
 
 typedef struct NUSB_INPUT {
+    int Me;             /* read the inbox mapper profile on Windows ME */
     NUSB_FILE_IN File[NUSB_FILES];
     char InfSeen[NUSB_INF_SEEN][NUSB_INF_NAME];
     int InfSeenKind[NUSB_INF_SEEN];
@@ -169,6 +171,9 @@ const char *inst_nusb_se_media(int index);
 #define NUSB_ROLE_DISK  1   /* a disk unit, USBSTOR\DISK...             */
 #define NUSB_ROLE_EHCI  2   /* an EHCI controller                       */
 
+#define NUSB_ROLE_UAS   3
+#define NUSB_ROLE_UAS_UNIT 4
+
 typedef struct NUSB_DEV {
     int Role;
     int Parent;             /* NUSB_ROLE_DISK: the index of its USB
@@ -204,6 +209,7 @@ typedef struct NUSB_DEV {
 #define NUSB_B_RDC      4   /* this project's storage driver            */
 #define NUSB_B_UNREAD   5
 #define NUSB_B_SKIP     6   /* the package's own, or under it           */
+#define NUSB_B_ME       7   /* Windows ME inbox storage binding         */
 
 /* The binding of devs[i]; the INFs and files must have been read into in
  * first. */
@@ -279,6 +285,8 @@ int inst_nusb_rd_filter(unsigned long err, unsigned long type,
 
 /* A device of the engine's list, as the engine knows it before reading. */
 typedef struct NUSB_DEVIN {
+    int Uas;
+    int UasUnit;
     const char *Id;
     int Ehci;               /* the EHCI class id                        */
     int Bulk;               /* inst_stor_kind: a Bulk-Only device       */
@@ -309,6 +317,8 @@ typedef struct NUSB_REG {
                   size_t cap, size_t *bytes);
     /* The id of the devnode's parent, 1, or 0 when it cannot be read. */
     int (*Parent)(void *ctx, const char *id, char *buf, size_t cap);
+    /* Read a renamed UAS INF and verify its provider and driver entry. */
+    int (*UasInf)(void *ctx, const char *name, int role);
     void *(*Alloc)(size_t n);   /* zeroed memory, NULL none            */
     void (*Free)(void *p);
     void (*Log)(void *ctx, const char *line);
@@ -365,6 +375,20 @@ typedef struct NUSB_RESULT {
 } NUSB_RESULT;
 
 void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r);
+
+/* A read of one live UAS LUN. A missing Removable value is not
+ * affirmative evidence of a fixed disk. */
+enum {
+    NUSB_UAS_UNKNOWN = 0,
+    NUSB_UAS_FIXED = 1,
+    NUSB_UAS_OPTICAL = 2,
+    NUSB_UAS_REMOVABLE = 4
+};
+
+int inst_nusb_uas_unit(const char *id, int removable);
+int inst_nusb_uas_profile(const NUSB_RESULT *r, int me);
+const char *inst_nusb_uas_plan(int mapped, unsigned units, unsigned fixed,
+                               int incomplete, int profile);
 
 /* A profile's name as said: "3.3", "3.6". */
 const char *inst_nusb_profile_name(int profile);

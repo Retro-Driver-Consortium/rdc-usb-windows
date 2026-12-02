@@ -133,11 +133,11 @@ class Tree(rm.Matrix):
             try:
                 q.send_chord(self.qmp, 'alt-y', self.layout)
                 time.sleep(3)
-                super().run_box(text)
+                return super().run_box(text)
             except (OSError, q.QmpError) as e:
                 self.note('shutdown after the restart question: %s' % e)
-            return
-        super().run_box(text)
+                return False
+        return super().run_box(text)
 
     def qemu_args(self, tag):
         self.cold_hub = False

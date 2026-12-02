@@ -183,46 +183,11 @@
 # to 4.0 and 95 under rdc-winwdm read no catalog. The build's output is
 # only read.
 #
-# The downloads (roadmap task 13.5; questions 1419 to 1421). Beside
-# out\pkg\<flavour>\ this script makes the release downloads under out\dl\,
-# each a tree of its own, made anew:
+# The download tree out\dl\base\<flavour>\ copies out\pkg\<flavour>\
+# and includes the separate BOOT tree in complete full-scope builds.
+# -CheckDownloads verifies the tree, SHA256.TXT and ZIP against the
+# package and refuses EXTDRV.
 #
-#   base\<flavour>\     out\pkg\<flavour>\ as it is: the family folders with
-#             their drivers and the class files of rdc-usb-function-drivers
-#             that task 8.9's table puts in them, winwdm\, tools\ and the
-#             independent BOOT tree. xHCI98's first download is the drivers and tools;
-#             the maintainers decided the class drivers are always carried
-#             with them (roadmap, "The class drivers always installed with
-#             the USB drivers"). They stay in base; no separate
-#             drivers-only zip is made (section 11.14).
-#   external\<flavour>\ EXTDRV\ alone, the files of
-#             rdc-usb-external-drivers at the commit src\wdm\external.commit
-#             names in SHA256.TXT, each held to the pinned hash. EXTDRV
-#             carries the pin's SHA256.TXT and NOTICE.md with generated
-#             STAGE.TXT and CONTROL.TXT (design record 0002, section 9.7). While
-#             the repository or its pin is absent, -Download external fails,
-#             naming what is missing, and writes no external tree; a run
-#             that does not ask for it makes the base set and says the
-#             external one is not made.
-#
-# Each tree is made anew, every copy compared, every file name held to 8.3
-# and to one file of a name in a folder. The base set exempts the shared
-# USBDRV\rdc-usb-function-drivers.cer from 8.3. In the external set, EXTDRV\
-# keeps the makers' own names, held by the checkout's SHA256.TXT (question
-# 1779). Each tree carries SHA256.TXT: one
-# line "<sha256, lower case>  <path>" per other file of the tree, '/'
-# separated, in ordinal order of the path, CRLF, as xHCI98's USBDRV\FREE\
-# and USBDRV\NONFREE\ carry theirs (its scripts\package\package-common.ps1,
-# $script:OtherSums, at 3.6.0.0); WINUSB 1.4, its NT line as
-# it stood at 1.3, carries a MANIFEST.json of every file's bytes and
-# SHA-256 instead (the release archive USBNT-1.3.zip). -CheckDownloads
-# re-reads a tree's SHA256.TXT, holds base to the package, and holds the
-# external tree's EXTDRV\ to the pinned payload hashes and all four
-# control files. Each summed tree is zipped, including SHA256.TXT, with paths
-# in ordinal order and forward slashes. Names (section 11.14):
-# zip 1 (base) is out\dl\rdcu-<flavour>.zip; zip 2 (external) is
-# out\dl\rdcu-<flavour>-external.zip. -CheckDownloads -Download base,external
-# compares each archive's entry names and hashes to its own tree.
 # The build
 # does not sign: to publish, sign out\pkg\<flavour> first
 # (scripts\sign-test.ps1), then run this script with -DownloadsOnly, so the
@@ -245,9 +210,9 @@ param(
     [string]$ClassDir = "",
     [string]$ClassCommit = "",
     [string]$CoreDir = "",
-    [ValidateSet("base", "external")]
-    [string[]]$Download = @("base"),
-    [string]$ExternalDir = "",
+    # Base is the only set. Keep -Download as a compatibility selector.
+    [ValidateSet("base")]
+    [string]$Download = "base",
     [switch]$DownloadsOnly,
     [switch]$CheckDownloads,
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
@@ -282,12 +247,21 @@ if ($null -ne $releaseDay -and ($releaseDay.Year -lt 1980 -or $releaseDay.Year -
 }
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
-if (-not $CheckDownloads -and $Download -contains "base") {
+if (-not $CheckDownloads) {
     foreach ($fl in $Flavour) {
         foreach ($name in @("rdcu-$fl.zip", "rdcu-$fl-partial.zip")) {
             $stale = Join-Path $Root "out\dl\$name"
             if (Test-Path -LiteralPath $stale -PathType Leaf) { Remove-Item -LiteralPath $stale -Force }
         }
+    }
+}
+
+if (Test-Path -LiteralPath (Join-Path $Root 'src/installer/rdcu_inst_core.c') -PathType Leaf) {
+    try {
+        Assert-9xOfferNames $Root
+    } catch {
+        Write-Err "$_"
+        exit 1
     }
 }
 
@@ -329,13 +303,14 @@ $classFiles = @(
 
 # UAS files follow the installer's build declaration (record 0002,
 # section 9.1). The 98/ME bridge serves the UAS driver (record 0063,
-# section 7), so it follows the same declaration.
+# section 7), so it follows the same declaration. These files are in the
+# basic set (maintainers, design record 0144).
 $uasFiles = @(
-    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.sys";   Families = @("98-me", "nt-x86"); Sub = "" }
-    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.sys";   Families = @("nt-x64"); Sub = "amd64" }
-    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuas.inf";   Families = @("98-me", "nt-x86", "nt-x64"); Sub = "" }
-    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuasio.pdr"; Families = @("98-me"); Sub = "" }
-    @{ Kind = "uas"; Driver = "uas"; Name = "rdcuasio.inf"; Families = @("98-me"); Sub = "" }
+    @{ Kind = "uas"; Name = "rdcuas.sys";   Families = @("98-me", "nt-x86"); Sub = ""; Set = "basic" }
+    @{ Kind = "uas"; Name = "rdcuas.sys";   Families = @("nt-x64"); Sub = "amd64"; Set = "basic" }
+    @{ Kind = "uas"; Name = "rdcuas.inf";   Families = @("98-me", "nt-x86", "nt-x64"); Sub = ""; Set = "basic" }
+    @{ Kind = "uas"; Name = "rdcuasio.pdr"; Families = @("98-me"); Sub = ""; Set = "basic" }
+    @{ Kind = "uas"; Name = "rdcuasio.inf"; Families = @("98-me"); Sub = ""; Set = "basic" }
 )
 
 # The test set's files (design record 0012, section 11.10), of set "test" of
@@ -750,26 +725,6 @@ function Test-PkgCatalogRules {
 }
 
 # ---- the release downloads (task 13.5; questions 1419 to 1421) ------------------
-# Each set's tree under out\dl\, the folder it adds at the tree's root, and
-# the repository and pin the external set's files come from.
-$downloadSets = [ordered]@{
-    "base"     = @{ Dir = "base";     Adds = ""; Zip = "rdcu-{0}.zip" }
-    "external" = @{ Dir = "external"; Adds = "EXTDRV"; Zip = "rdcu-{0}-external.zip" }
-}
-$externalRepoRel = "..\rdc-usb-external-drivers"
-$externalPinRel  = "src\wdm\external.commit"
-$externalSumsRel = "SHA256.TXT"
-$externalNoticeRel = "NOTICE.md"
-$externalPython = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
-if ($ExternalDir -eq "") {
-    $ExternalDir = if ($env:RDCU_EXTERNAL_DIR) { $env:RDCU_EXTERNAL_DIR } else { Join-Path $Root $externalRepoRel }
-}
-if (-not [System.IO.Path]::IsPathRooted($ExternalDir)) { $ExternalDir = Join-Path $Root $ExternalDir }
-$script:externalRoot = ""
-$script:externalFiles = @()
-$script:externalCommit = ""
-$script:externalOk = $false
-if (@($Download).Count -eq 0) { Write-Err "no download set was asked for (-Download base or external)"; exit 1 }
 
 function Get-TreeFiles {
     # Every file under $Dir as a path relative to it with '/', in ordinal
@@ -879,6 +834,11 @@ function Test-DownloadSums {
         if (-not $m.Success) { Fail "${Label}: SHA256.TXT has a line that is not a SHA-256 and a path: $l"; $ok = $false; continue }
         $h = $m.Groups[1].Value
         $rel = $m.Groups[2].Value
+        if ($rel -match '(^|[/\\])EXTDRV([/\\]|$)') {
+            Fail "$($Label): EXTDRV is forbidden in SHA256.TXT: $rel"
+            $ok = $false
+            continue
+        }
         if ($rel -match '\\' -or $rel.StartsWith('/') -or $rel -match ':' -or $rel -match '(^|/)\.\.?(/|$)') {
             Fail "${Label}: SHA256.TXT names a path it cannot hold: $rel"
             $ok = $false
@@ -902,39 +862,40 @@ function Test-DownloadSums {
 }
 
 function Test-DownloadTree {
-    # Base is held to the package. External allows only its own folder
-    # and sums here; Test-ExternalPayload holds that folder to the checkout.
-    param([string]$Dir, [string]$Pkg, [string]$Label, [string[]]$AllowedTop = @(), [string]$Flavour = "release")
+    param([string]$Dir, [string]$Pkg, [string]$Label, [string]$Flavour = "release")
     if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { Fail "${Label}: $Dir is not there"; return $false }
     $ok = Test-DownloadSums $Dir $Label
     $links = @(Get-TreeLinks $Dir)
     if ($links.Count -gt 0) { Fail "${Label}: $Dir holds a reparse point ($($links[0]))"; $ok = $false }
-    if (-not ($AllowedTop -contains "EXTDRV") -and -not (Test-Path -LiteralPath $Pkg -PathType Container)) { Fail "${Label}: the package $Pkg is not there to compare with"; return $false }
+    if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { Fail "${Label}: the package $Pkg is not there to compare with"; return $false }
     $pkgSet = @{}
-    $pkgFiles = if (-not ($AllowedTop -contains "EXTDRV")) { @(Get-TreeFiles $Pkg) } else { @() }
+    $pkgFiles = @(Get-TreeFiles $Pkg)
+    foreach ($member in (Get-ChildItem -LiteralPath $Dir -Filter "EXTDRV" -Recurse -Force)) {
+        if ($member.Name -ieq "EXTDRV") { Fail "$($Label): EXTDRV is forbidden in the download tree: $($member.FullName)"; $ok = $false }
+    }
     $boot = Join-Path $Dir "BOOT"
     try {
         if ($ReleaseScope -eq "98-up") {
             if (Test-Path -LiteralPath $boot) { throw "legacy payload under 98-up: BOOT" }
         }
-        if ($AllowedTop -contains "EXTDRV") {
-            if (Test-Path -LiteralPath $boot) { throw "BOOT is absent from the external download" }
+        Test-NormalTree $Pkg
+        # Use the expected inventory even if staging lost all the offers.
+        $requireOffers = @($classReleaseFiles.Keys -match '^(?:USBDRV/test/[^/]+|USBDRV/(?!test/)[^/]+)/98-me/(?!README(?:\.|$))[^/]+$').Count -gt 0
+        & (Join-Path $PSScriptRoot "check-98me.ps1") -Root $Dir -RequireOffers:$requireOffers
+        if ($LASTEXITCODE -ne 0) { throw "98-ME offer check failed" }
+        if ($downloadClassPin) {
+            $faults = @(Test-ClassDownloadInventory $Dir $ClassDir $downloadClassPin $classReleaseFiles -CarriesUas $carriesUas)
+            if ($faults.Count -gt 0) { throw ($faults -join [Environment]::NewLine) }
+        }
+        Test-PkgCatalogRules $Pkg -OffersOnly
+        foreach ($e in @(Test-DriverVerDates -Dir @($Pkg) -Release:$Release -Date $CutDate -ClassInfHashes $classInfHashes)) { throw "DriverVer: $e" }
+        if ($ReleaseScope -eq "full" -and $NoFloppy) {
+            if (Test-Path -LiteralPath $boot) { throw "BOOT is present in the developer partial download" }
         } else {
-            Test-NormalTree $Pkg
-            if ($downloadClassPin) {
-                $faults = @(Test-ClassDownloadInventory $Dir $ClassDir $downloadClassPin $classReleaseFiles -CarriesUas $carriesUas)
-                if ($faults.Count -gt 0) { throw ($faults -join [Environment]::NewLine) }
-            }
-            Test-PkgCatalogRules $Pkg -OffersOnly
-            foreach ($e in @(Test-DriverVerDates -Dir @($Pkg) -Release:$Release -Date $CutDate -ClassInfHashes $classInfHashes)) { throw "DriverVer: $e" }
-            if ($ReleaseScope -eq "full" -and $NoFloppy) {
-                if (Test-Path -LiteralPath $boot) { throw "BOOT is present in the developer partial download" }
-            } else {
-                if ($ReleaseScope -eq "full") { Test-BootTree $boot $Pkg $Flavour }
-                & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-keys.ps1") -Root $Root -Path $Dir |
-                    ForEach-Object { Write-Host $_ }
-                if ($LASTEXITCODE -ne 0) { throw "private-key check failed" }
-            }
+            if ($ReleaseScope -eq "full") { Test-BootTree $boot $Pkg $Flavour }
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-keys.ps1") -Root $Root -Path $Dir |
+                ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw "private-key check failed" }
         }
     } catch {
         Fail "${Label}: $_"
@@ -959,161 +920,17 @@ function Test-DownloadTree {
         if ($rel -ieq "SHA256.TXT") { continue }
         if ($pkgSet.ContainsKey($rel.ToLowerInvariant())) { continue }
         $top = ($rel -split '/')[0]
-        if ($ReleaseScope -eq "full" -and $top -ceq "BOOT" -and -not $NoFloppy -and $AllowedTop -notcontains "EXTDRV") { continue }
-        if ($AllowedTop -contains $top) { continue }
+        if ($ReleaseScope -eq "full" -and $top -ceq "BOOT" -and -not $NoFloppy) { continue }
         Fail "${Label}: $($rel.Replace('/', '\')) is in the download but not in the package"
         $ok = $false
     }
     return $ok
 }
 
-function Test-ExternalPayload {
-    # The external download's EXTDRV\ held to rdc-usb-external-drivers'
-    # pinned SHA256.TXT: the listed payload hashes and all four control
-    # files must match the pinned inputs.
-    param([string]$Dir, [string]$Label)
-    # Paths intentionally omitted from EXTDRV, with the reason for each.
-    $externalOmissions = @{}
-    if ($script:externalRoot -eq "" -or $script:externalFiles.Count -eq 0) { Fail "${Label}: EXTDRV\ cannot be checked: no rdc-usb-external-drivers checkout was read"; return $false }
-    $ext = Join-Path $Dir "EXTDRV"
-    if (-not (Test-Path -LiteralPath $ext -PathType Container)) { Fail "${Label}: EXTDRV is not in the tree"; return $false }
-    $ok = $true
-    $names = @{}
-    foreach ($f in $script:externalFiles) {
-        if ($externalOmissions.ContainsKey($f.Rel)) { continue }
-        $names[$f.Rel.ToLowerInvariant()] = $true
-        $b = Join-Path $ext ($f.Rel.Replace('/', '\'))
-        if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { Fail "${Label}: EXTDRV\$($f.Rel.Replace('/', '\')) is in the checkout's SHA256.TXT but not in the download"; $ok = $false; continue }
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $b).Hash.ToLowerInvariant() -ne $f.Hash) {
-            Fail "${Label}: EXTDRV\$($f.Rel.Replace('/', '\')) does not match the hash the checkout's SHA256.TXT gives"
-            $ok = $false
-        }
-    }
-    & $externalPython (Join-Path $PSScriptRoot "check-external-stage.py") --external-dir $script:externalRoot --check-control $ext | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail "${Label}: the external control inventory failed verification"; $ok = $false }
-    $stage = Join-Path $ext "STAGE.TXT"
-    if (Test-Path -LiteralPath $stage -PathType Leaf) {
-        foreach ($line in [IO.File]::ReadLines($stage)) {
-            foreach ($field in ($line -split '\|')) {
-                if (-not $field.StartsWith("external/", [StringComparison]::Ordinal)) { continue }
-                $rel = $field.Substring(9)
-                if ($externalOmissions.ContainsKey($rel)) { continue }
-                if (-not $names.ContainsKey($rel) -or
-                    -not (Test-Path -LiteralPath (Join-Path $ext $rel) -PathType Leaf)) {
-                    Fail "${Label}: STAGE.TXT names missing or unlisted path $field"
-                    $ok = $false
-                }
-            }
-        }
-    }
-    $extFiles = @(Get-TreeFiles $ext)
-    if ($extFiles.Count -eq 0) { Fail "${Label}: EXTDRV holds no file"; $ok = $false }
-    foreach ($rel in $extFiles) {
-        if ($rel -in @($externalNoticeRel, $externalSumsRel, "STAGE.TXT", "CONTROL.TXT") -or $names.ContainsKey($rel.ToLowerInvariant())) { continue }
-        Fail "${Label}: EXTDRV\$($rel.Replace('/', '\')) is in the download but the checkout's SHA256.TXT does not list it"
-        $ok = $false
-    }
-    return $ok
-}
-
-function Copy-ExternalSet {
-    # The external set into $To (EXTDRV\): the files the checkout's
-    # SHA256.TXT lists, each copied byte for byte at its own path and held
-    # to the pinned hash. The checker writes the four control files.
-    # $false (and a fault) when a listed file is missing, a copy does not
-    # match its hash, a control file cannot be generated, or an extra file
-    # is in $To.
-    param([string]$To, [string]$Label)
-    if ($script:externalRoot -eq "") { Fail "${Label}: no rdc-usb-external-drivers checkout was read"; return $false }
-    if (-not (Test-Path -LiteralPath $To -PathType Container)) { New-Item -ItemType Directory -Path $To -Force | Out-Null }
-    $extRoot = $script:externalRoot
-    $ok = $true
-    $names = @{}
-    foreach ($f in $script:externalFiles) {
-        $rel = $f.Rel
-        $src = Join-Path $extRoot ($rel.Replace('/', '\'))
-        $dst = Join-Path $To ($rel.Replace('/', '\'))
-        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "${Label}\$($rel.Replace('/', '\')): its source is not in the checkout"; $ok = $false; continue }
-        $dir = Split-Path -Parent $dst
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-        Copy-Item -LiteralPath $src -Destination $dst
-        $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $dst).Hash.ToLowerInvariant()
-        if ($h -ne $f.Hash) { Fail "${Label}\$($rel.Replace('/', '\')): not the bytes its SHA256.TXT gives"; $ok = $false }
-        $names[$rel.ToLowerInvariant()] = $true
-    }
-    & $externalPython (Join-Path $PSScriptRoot "check-external-stage.py") --external-dir $extRoot --emit-control $To | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail "${Label}: the external control inventory could not be generated"; $ok = $false }
-    foreach ($rel in (Get-TreeFiles $To)) {
-        if ($rel -in @($externalNoticeRel, $externalSumsRel, "STAGE.TXT", "CONTROL.TXT") -or $names.ContainsKey($rel.ToLowerInvariant())) { continue }
-        Fail "${Label}\$($rel.Replace('/', '\')): in EXTDRV, but the checkout's SHA256.TXT does not list it"
-        $ok = $false
-    }
-    return $ok
-}
-
-function Resolve-ExternalSet {
-    # The external download's checkout, pin and set, read before any tree is
-    # written. The pin's SHA256.TXT lists the payload from the six category
-    # folders (task 13.5, questions 1775 and 1776). Answers "" when its files can be
-    # taken, else the reason.
-    if (-not (Test-Path -LiteralPath $ExternalDir -PathType Container)) {
-        return "no rdc-usb-external-drivers at $ExternalDir (-ExternalDir or RDCU_EXTERNAL_DIR); the download with the external drivers is not made until that repository exists and $externalPinRel pins it"
-    }
-    $repo = (Resolve-Path -LiteralPath $ExternalDir).Path
-    $pinFile = Join-Path $Root $externalPinRel
-    if (-not (Test-Path -LiteralPath $pinFile -PathType Leaf)) {
-        return "the checkout at $repo has no pin: $externalPinRel is not in the tree, so the packaging knows no commit of it to carry"
-    }
-    $pin = @(Get-Content -LiteralPath $pinFile | Where-Object { $_ -notmatch "^\s*(#|$)" })
-    if ($pin.Count -ne 1 -or $pin[0].Trim() -notmatch "^[0-9a-f]{40}$") {
-        return "$externalPinRel holds no single 40-digit commit"
-    }
-    $pin = $pin[0].Trim()
-    $head = (& git -C $repo rev-parse HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $head) { return "$repo is not in a git work tree" }
-    $head = "$head".Trim()
-    if ($head -ne $pin) {
-        return "the checkout at $repo is at $head, not $pin, the commit $externalPinRel names"
-    }
-    # Windows PowerShell can turn Git stderr into a terminating error.
-    $gitCode = 1
-    try {
-        $lines = @(& git -C $repo show "${pin}:$externalSumsRel" 2>$null)
-        $gitCode = $LASTEXITCODE
-    } catch [System.Management.Automation.RemoteException] {
-        $lines = @()
-    }
-    if ($gitCode -ne 0) {
-        return "$pin in $repo has no $externalSumsRel"
-    }
-    $files = @()
-    foreach ($l in $lines) {
-        if ($l.Trim() -eq "") { continue }
-        $m = [regex]::Match($l, '^([0-9a-f]{64})  (.+)$')
-        if (-not $m.Success) {
-            return "$externalSumsRel of $repo has a line that is not a SHA-256 and a path: $l"
-        }
-        $rel = $m.Groups[2].Value
-        if ($rel -match '\\' -or $rel.StartsWith('/') -or $rel -match ':' -or $rel -match '(^|/)\.\.?(/|$)') {
-            return "$externalSumsRel of $repo names a path it cannot hold: $rel"
-        }
-        $files += @{ Rel = $rel; Hash = $m.Groups[1].Value }
-    }
-    if ($files.Count -eq 0) { return "$externalSumsRel of $repo lists no file" }
-    $dirty = @(& git -C $repo status --porcelain 2>$null)
-    if ($dirty.Count -gt 0) {
-        Write-Host "WARNING: rdc-usb-external-drivers has $($dirty.Count) changed file(s); listed payload files must still match $pin" -ForegroundColor Yellow
-    }
-    $script:externalRoot = $repo
-    $script:externalFiles = $files
-    $script:externalCommit = $pin
-    return ""
-}
-
 function Get-DownloadZip {
-    param([string]$Set, [string]$Flavour)
-    if ($Set -eq "base" -and $ReleaseScope -eq "full" -and $NoFloppy) { return Join-Path $Root "out\dl\rdcu-$Flavour-partial.zip" }
-    return Join-Path $Root ("out\dl\" + ($downloadSets[$Set].Zip -f $Flavour))
+    param([string]$Flavour)
+    if ($ReleaseScope -eq "full" -and $NoFloppy) { return Join-Path $Root "out\dl\rdcu-$Flavour-partial.zip" }
+    return Join-Path $Root ("out\dl\" + ("rdcu-{0}.zip" -f $Flavour))
 }
 
 function Test-BootOnlyName([string]$Path) {
@@ -1605,6 +1422,10 @@ function Test-DownloadZip {
         if ($archive.Entries.Count -ne $files.Count) { Fail "${Label}: zip entry count differs from the tree"; $ok = $false }
         $i = 0
         foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -match '(^|[/\\])EXTDRV([/\\]|$)') {
+                Fail "$($Label): EXTDRV is forbidden in the zip: $($entry.FullName)"
+                $ok = $false
+            }
             if ($null -ne $Day -and $entry.LastWriteTime.DateTime -ne $Day) {
                 Fail "${Label}: zip entry timestamp differs from the cut date at midnight: $($entry.FullName)"
                 $ok = $false
@@ -1633,35 +1454,27 @@ function Test-DownloadZip {
 }
 
 function New-Download {
-    # Each set is rebuilt independently; only base copies the package.
-    param([string]$Set, [string]$Flavour)
-    $row = $downloadSets[$Set]
+    param([string]$Flavour)
     $pkg = Join-Path $Root ("out\pkg\" + $Flavour)
-    $dst = Join-Path $Root ("out\dl\{0}\{1}" -f $row.Dir, $Flavour)
-    $zip = Get-DownloadZip $Set $Flavour
-    $label = "download ${Set} ${Flavour}"
-    Write-Step ("download {0}, flavour {1}: out\dl\{0}\{1}" -f $Set, $Flavour)
+    $dst = Join-Path $Root ("out\dl\base\" + $Flavour)
+    $zip = Get-DownloadZip $Flavour
+    $label = "download base $Flavour"
+    Write-Step "download base, flavour $($Flavour): out\dl\base\$Flavour"
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-    if ($Set -eq "external") {
-        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
-        New-Item -ItemType Directory -Path $dst -Force | Out-Null
-        $ok = Copy-ExternalSet (Join-Path $dst $row.Adds) "${label}\EXTDRV"
-    } else {
-        $ok = Copy-TreeVerified $pkg $dst $label
-        if ($ok) {
-            try {
-                Test-NormalTree $pkg
-                if ($ReleaseScope -eq "full" -and $NoFloppy) {
-                    if ($Release -or $CdI386 -ne "" -or $BootSignedX64 -ne "") {
-                        throw "-NoFloppy stages a developer partial package and cannot make a complete release base zip"
-                    }
-                } elseif ($ReleaseScope -eq "full") {
-                    New-BootTree $pkg (Join-Path $dst "BOOT") $Flavour
+    $ok = Copy-TreeVerified $pkg $dst $label
+    if ($ok) {
+        try {
+            Test-NormalTree $pkg
+            if ($ReleaseScope -eq "full" -and $NoFloppy) {
+                if ($Release -or $CdI386 -ne "" -or $BootSignedX64 -ne "") {
+                    throw "-NoFloppy stages a developer partial package and cannot make a complete release base zip"
                 }
-            } catch {
-                Fail "${label}: $_"
-                $ok = $false
+            } elseif ($ReleaseScope -eq "full") {
+                New-BootTree $pkg (Join-Path $dst "BOOT") $Flavour
             }
+        } catch {
+            Fail "${label}: $_"
+            $ok = $false
         }
     }
     if (-not $ok) {
@@ -1669,9 +1482,7 @@ function New-Download {
         return
     }
     if (-not (Write-DownloadSums $dst $label)) { return }
-    $allowed = if ($row.Adds -ne "") { @($row.Adds) } else { @() }
-    if (-not (Test-DownloadTree $dst $pkg $label $allowed $Flavour)) { return }
-    if ($Set -eq "external" -and -not (Test-ExternalPayload $dst $label)) { return }
+    if (-not (Test-DownloadTree $dst $pkg $label $Flavour)) { return }
     $tmp = "$zip.tmp"
     try {
         Write-DownloadZip $dst $tmp $releaseDay
@@ -1686,47 +1497,25 @@ function New-Download {
     }
     if (Test-Path -LiteralPath $zip) {
         $n = @(Get-TreeFiles $dst).Count
-        $extra = if ($row.Adds -ne "") { ", with $($row.Adds)\ from rdc-usb-external-drivers at $script:externalCommit" } else { ", the package's bytes" }
-        Write-Ok ("out\dl\{0}\{1}: {2} file(s), SHA256.TXT and zip checked{3}" -f $row.Dir, $Flavour, $n, $extra)
+        Write-Ok "out\dl\base\$($Flavour): $n file(s), SHA256.TXT and zip checked, the package's bytes"
     }
 }
 
 function Test-Downloads {
-    # Each tree and zip checked again, base against the package and
-    # external against the pinned checkout alone.
-    $extChecked = $false
     foreach ($fl in $Flavour) {
         $pkg = Join-Path $Root ("out\pkg\" + $fl)
-        foreach ($set in @("base", "external")) {
-            if (-not ($Download -contains $set)) { continue }
-            $row = $downloadSets[$set]
-            $dst = Join-Path $Root ("out\dl\{0}\{1}" -f $row.Dir, $fl)
-            $label = "download ${set} ${fl}"
-            if (-not (Test-Path -LiteralPath $dst -PathType Container)) { Fail "${label}: $dst is not there"; continue }
-            $allowed = if ($row.Adds -ne "") { @($row.Adds) } else { @() }
-            $ok = Test-DownloadTree $dst $pkg $label $allowed $fl
-            if ($row.Adds -ne "") {
-                if (-not $extChecked) {
-                    $why = Resolve-ExternalSet
-                    if ($why -ne "") { Fail "download external ${fl}: $why" }
-                    $extChecked = $true
-                }
-                if ($script:externalRoot -eq "") { $ok = $false }
-                elseif (-not (Test-ExternalPayload $dst $label)) { $ok = $false }
-            }
-            if (-not (Test-DownloadZip $dst (Get-DownloadZip $set $fl) $label $releaseDay)) { $ok = $false }
-            if ($ok) {
-                $extra = if ($row.Adds -ne "") { ", with $($row.Adds)\" } else { ", the package's bytes" }
-                Write-Ok ("out\dl\{0}\{1}: SHA256.TXT and zip checked{2}" -f $row.Dir, $fl, $extra)
-            }
-        }
+        $dst = Join-Path $Root ("out\dl\base\" + $fl)
+        $label = "download base $fl"
+        if (-not (Test-Path -LiteralPath $dst -PathType Container)) { Fail "$($Label): $dst is not there"; continue }
+        $ok = Test-DownloadTree $dst $pkg $label $fl
+        if (-not (Test-DownloadZip $dst (Get-DownloadZip $fl) $label $releaseDay)) { $ok = $false }
+        if ($ok) { Write-Ok "out\dl\base\$($fl): SHA256.TXT and zip checked, the package's bytes" }
     }
 }
 
-# A downloads-only run reads an existing build and the release pin; a check
-# run makes nothing. The default is the base download alone; the external set
-# is asked for by name and refuses, loudly, until its repository exists.
-$downloadClassPin = if ($Download -contains "base" -and $classReleaseFiles.Count -gt 0) {
+# A downloads-only run reads an existing build and the function-driver pin.
+# A check run makes nothing.
+$downloadClassPin = if ($classReleaseFiles.Count -gt 0) {
     if ($ClassDir -eq "") { $ClassDir = if (($fdEnv = Get-FunctionDriversEnvDir)) { $fdEnv } else { Join-Path $Root "..\rdc-usb-function-drivers" } }
     if (-not (Test-Path -LiteralPath $ClassDir -PathType Container)) {
         Write-Err "No function-drivers checkout at $ClassDir (use -ClassDir to check the release inventory)"
@@ -1736,22 +1525,20 @@ $downloadClassPin = if ($Download -contains "base" -and $classReleaseFiles.Count
     if ($DownloadsOnly -or $CheckDownloads) { $classPin } else { $expectedClass }
 }
 # A tree with a release inventory must use it for base packaging.
-if ($Download -contains "base" -and $classReleaseFiles.Count -eq 0 -and
+if ($classReleaseFiles.Count -eq 0 -and
     (Test-Path -LiteralPath (Join-Path $Root "scripts/class-release-files.sha256") -PathType Leaf)) {
     Write-Err "No released function-driver inventory matches the selected pin"
     exit 1
 }
 $carriesUas = $false
-if ($Download -contains "base" -or (-not $CheckDownloads -and -not $DownloadsOnly)) {
-    # Build the installer for the selected scope before packaging. A stale
-    # installer built with a different declaration can disagree with the
-    # package inventory. Refuse an unreadable or ambiguous declaration.
-    try {
-        $carriesUas = Get-PackageUasPart $Root
-    } catch {
-        Write-Err "$_"
-        exit 1
-    }
+# Build the installer for the selected scope before packaging. A stale
+# installer built with a different declaration can disagree with the
+# package inventory. Refuse an unreadable or ambiguous declaration.
+try {
+    $carriesUas = Get-PackageUasPart $Root
+} catch {
+    Write-Err "$_"
+    exit 1
 }
 # UAS follows the installer declaration for both source and release files.
 if (-not $carriesUas) { Remove-ClassReleaseUas $classReleaseFiles }
@@ -1774,7 +1561,7 @@ if ($classReleaseFiles.Count -gt 0 -and $inventoryPin) {
 $classInfHashes = Get-ClassReleaseInfHashes $classReleaseFiles
 
 if ($CheckDownloads) {
-    if ($ReleaseScope -eq "full" -and $NoFloppy -and $Release -and $Download -contains "base") {
+    if ($ReleaseScope -eq "full" -and $NoFloppy -and $Release) {
         Write-Err "-NoFloppy cannot check a complete release base zip"
         exit 1
     }
@@ -1782,27 +1569,10 @@ if ($CheckDownloads) {
     if ($failed -ne 0) { Write-Err "$failed download fault(s)"; exit 1 }
     exit 0
 }
-$externalMissing = $false
-if ($Download -contains "external") {
-    $externalWhy = Resolve-ExternalSet
-    if ($externalWhy -ne "") {
-        Write-Err "download external: $externalWhy"
-        $externalMissing = $true
-    } else {
-        $script:externalOk = $true
-    }
-} else {
-    Write-Host "out\dl\external\<flavour> is not made: the download with rdc-usb-external-drivers waits on that repository and src\wdm\external.commit (task 13.5; -Download external)"
-}
 if ($DownloadsOnly) {
     foreach ($fl in $Flavour) {
-        foreach ($set in @("base", "external")) {
-            if (-not ($Download -contains $set)) { continue }
-            if ($set -eq "external" -and -not $script:externalOk) { continue }
-            New-Download $set $fl
-        }
+        New-Download $fl
     }
-    if ($externalMissing) { $failed++ }
     if ($failed -ne 0) { Write-Err "$failed download fault(s)"; exit 1 }
     exit 0
 }
@@ -1833,14 +1603,12 @@ if ($vdViewer -and (-not $vdInfPresent -or ($vdMade -and -not (Test-Path -Litera
     $vdMade = $false
 }
 
-# The storage and UAS WDM class binaries (design record 0072; roadmap tasks
-# 8.9 and 11.26): from scripts\build-class.ps1's output, out\class\<driver>,
-# into the family folders design record 0072, section 2.2 names. Each row:
-# Driver (out\class\<driver>), Name (its file in the folder), Families, and
-# Sub, the fallback under out\class\<driver> ("" the folder itself,
-# "amd64" the amd64 image). The release pin uses the published files and
-# generates a receipt over their bytes. Other receipt-capable pins carry
-# the receipt made by their build.
+# The storage and UAS binaries (design records 0072 and 0144; roadmap tasks
+# 8.9 and 11.26) come from scripts\build-class.ps1. Storage rows name their
+# out\class\<driver> folder. UAS rows use out\basic\uas. Sub selects the
+# architecture subfolder ("" for files in the driver folder itself).
+# The release pin uses published files and generates a receipt over their
+# bytes. Other receipt-capable pins carry the receipt made by their build.
 $binFiles = @(
     @{ Driver = "msc"; Name = "rdcumsc.sys";  Families = @("98-me"); Sub = "" }
     @{ Driver = "msc"; Name = "rdcumsc.inf";  Families = @("98-me"); Sub = "" }
@@ -1920,6 +1688,7 @@ foreach ($fl in $Flavour) {
             if (Test-Path -LiteralPath $to) { Fail "${rel}: the name is in the folder twice"; continue }
             $from = if ($e.ContainsKey("Source")) { $e.Source }
                     elseif ($e["Kind"] -eq "video") { "out\class\video\$name" }
+                    elseif ($e["Kind"] -eq "uas") { Join-Path (Join-Path "out\basic\uas" $e.Sub) $name }
                     else { Join-Path (Join-Path "out\class\$($e.Driver)" $e.Sub) $name }
             $src = if ($e.ContainsKey("Source")) { Join-Path $ClassDir $from } else { Join-Path $Root $from }
             $src = Get-ClassPackageSource $rel $src
@@ -1940,7 +1709,12 @@ foreach ($fl in $Flavour) {
                         $e["Kind"] -eq "video") { Update-ScopedInfComments $to }
                 }
             }
-            $note = if ($e.ContainsKey("Set")) { "  rdc-usb-function-drivers $from, $($e.Set) set" } else { "" }
+            $note = ""
+            if ($e.ContainsKey("Set")) {
+                $releaseFile = $classReleaseFiles[$rel.Replace('\', '/')]
+                $notePath = if ($null -ne $releaseFile) { "releases/$($releaseFile.Source)" } else { $from }
+                $note = "  rdc-usb-function-drivers $notePath, $($e.Set) set"
+            }
             Write-Host ("  {0}  {1} bytes  {2}{3}" -f $rel, (Get-Item -LiteralPath $to).Length, (Get-FileHash -LiteralPath $to).Hash.ToLowerInvariant(), $note)
         }
         if ($fam -eq "98-me") {
@@ -2607,14 +2381,9 @@ foreach ($fl in $Flavour) {
     if ($failed -eq 0) { Write-Ok "out\pkg\${fl}: 98-me, nt-x86, nt-x64$(if ($ReleaseScope -eq "full") { ", winwdm" }), with $($classFiles.Count) file(s) of rdc-usb-function-drivers and $($testFiles.Count) of its test set at $expectedClass$(if ($cmMade.Count -gt 0) { ', cm\ in ' + ($cmMade -join ', ') })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcuinst')) { ', tools\rdcuinst' })$(if ($treeCarried) { ', tools\rdcutree' })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcumark')) { ', tools\rdcumark' })$(if (Test-Path -LiteralPath (Join-Path $pkg 'tools\rdcuqual')) { ', tools\rdcuqual' })" }
     # The downloads, from the package as it now stands (task 13.5).
     if ($failed -eq 0) {
-        foreach ($set in @("base", "external")) {
-            if (-not ($Download -contains $set)) { continue }
-            if ($set -eq "external" -and -not $script:externalOk) { continue }
-            New-Download $set $fl
-        }
+        New-Download $fl
     }
 }
 
-if ($externalMissing) { $failed++ }
 if ($failed -ne 0) { Write-Err "$failed package fault(s)"; exit 1 }
 exit 0

@@ -113,7 +113,7 @@ static int w_node(void *ctx, unsigned long index, char *id, size_t cap)
     return BDK_PRESENT;
 }
 
-static int w_letters(void *ctx, const char *id, char *buf, size_t cap)
+int inst_bdk_letters(const char *id, char *buf, size_t cap)
 {
     char path[BDK_ID_CHARS + 8];
     BYTE raw[64];
@@ -124,7 +124,7 @@ static int w_letters(void *ctx, const char *id, char *buf, size_t cap)
     HKEY k;
     LONG e;
 
-    (void)ctx;
+    buf[0] = '\0';
     if (strlen(id) + 6 > sizeof(path)) {
         return BDK_UNREADABLE;
     }
@@ -165,6 +165,12 @@ static int w_letters(void *ctx, const char *id, char *buf, size_t cap)
     }
     buf[o] = '\0';
     return BDK_PRESENT;
+}
+
+static int w_letters(void *ctx, const char *id, char *buf, size_t cap)
+{
+    (void)ctx;
+    return inst_bdk_letters(id, buf, cap);
 }
 
 static int w_parent(void *ctx, const char *id, char *buf, size_t cap)

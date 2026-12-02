@@ -3298,8 +3298,8 @@ static NTSTATUS hcdDoorConnInfoV2(PHCD_CONTROLLER hc,
 static const UCHAR hcdDoorCleanedMark = 0;
 
 /* A live read can retire one record before the next worker pass. */
-#define HCD_DOOR_READ_TIMEOUT_MS  5000UL
 #define HCD_DOOR_READ_LIMIT       4UL
+#define HCD_DOOR_READ_TIMEOUT_MS  5000UL
 
 /*
  * The device record behind connection `location` of `parent`, referenced -
@@ -3398,6 +3398,88 @@ static VOID NTAPI hcdDoorCancel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     (VOID)InterlockedDecrement((PLONG)&hc->CancelsRunning);
 }
 
+/* IRQL: any; no lock needed. Both readings use the wrapping ms clock. */
+static ULONG hcdDoorTimeLeft(ULONG start, ULONG now)
+{
+    ULONG elapsed = now - start;
+
+    return elapsed < HCD_DOOR_BUSY_WAIT_MS ? HCD_DOOR_BUSY_WAIT_MS - elapsed : 0;
+}
+
+/* IRQL: DISPATCH_LEVEL, controller lock held. The cancel routine owns an
+ * IRP if it was already claimed by cancellation. */
+static ULONG hcdDoorClaim(PIRP irp)
+{
+    if (IoSetCancelRoutine(irp, NULL) == NULL) {
+        return 0;
+    }
+    RemoveEntryList(&irp->Tail.Overlay.ListEntry);
+    return 1;
+}
+
+/* IRQL: DISPATCH_LEVEL, controller lock held. An armed, queued or running
+ * delivery owns the one timer until it is cancelled or is done. */
+static VOID hcdDoorArm(PHCD_CONTROLLER hc)
+{
+    PIRP first;
+    ULONG left;
+    LARGE_INTEGER due;
+
+    if (!hc->DoorQueueOpen || hc->DoorTimerActive ||
+        IsListEmpty(&hc->DoorIrps)) {
+        return;
+    }
+    first = CONTAINING_RECORD(hc->DoorIrps.Flink, IRP, Tail.Overlay.ListEntry);
+    left = hcdDoorTimeLeft((ULONG)(ULONG_PTR)first->Tail.Overlay.DriverContext[3],
+                           RdcuSvcClockMs());
+    HcdRelativeMs(&due, left != 0 ? left : 1);
+    hc->DoorTimerActive = 1;
+    (VOID)KeSetTimer(&hc->DoorTimer, due, &hc->DoorDpc);
+}
+
+/* IRQL: DISPATCH_LEVEL, no lock held on entry. Do not wait for the power
+ * gate: the controller pass holding it may be the reason for expiry. */
+static VOID NTAPI hcdDoorDeadline(PKDPC dpc, PVOID context, PVOID arg1,
+                                 PVOID arg2)
+{
+    PHCD_CONTROLLER hc = (PHCD_CONTROLLER)context;
+    LIST_ENTRY mine;
+    PLIST_ENTRY entry;
+    PIRP irp;
+    KIRQL oldIrql;
+    ULONG now;
+
+    UNREFERENCED_PARAMETER(dpc);
+    UNREFERENCED_PARAMETER(arg1);
+    UNREFERENCED_PARAMETER(arg2);
+    InitializeListHead(&mine);
+    XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
+    now = RdcuSvcClockMs();
+    entry = hc->DoorIrps.Flink;
+    while (hc->DoorQueueOpen && entry != &hc->DoorIrps) {
+        irp = CONTAINING_RECORD(entry, IRP, Tail.Overlay.ListEntry);
+        if (hcdDoorTimeLeft((ULONG)(ULONG_PTR)irp->Tail.Overlay.DriverContext[3],
+                            now) != 0) {
+            break;
+        }
+        entry = entry->Flink;
+        if (hcdDoorClaim(irp)) {
+            InsertTailList(&mine, &irp->Tail.Overlay.ListEntry);
+        }
+    }
+    XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
+    while (!IsListEmpty(&mine)) {
+        entry = RemoveHeadList(&mine);
+        irp = CONTAINING_RECORD(entry, IRP, Tail.Overlay.ListEntry);
+        hcdDoorFinish(irp, STATUS_DEVICE_BUSY, 0);
+    }
+    XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
+    hc->DoorTimerActive = 0;
+    hcdDoorArm(hc);
+    /* The lock release is the delivery's last controller access. */
+    XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
+}
+
 /*
  * Pend the request for the thread: the device referenced,
  * one more count on the door FDO's I/O, the cancel routine armed, and the
@@ -3405,7 +3487,7 @@ static VOID NTAPI hcdDoorCancel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
  * the record not Gone - the hold the device's drain sets Gone under before
  * it flushes the list (HcdDoorFlushDevice). Returns STATUS_PENDING, the IRP
  * then the thread's or its cancel routine's, or a refusal the caller
- * completes. IRQL: <= DISPATCH_LEVEL.
+ * completes. IRQL: <= DISPATCH_LEVEL; no lock held on entry.
  */
 static NTSTATUS hcdDoorPend(PHCD_CONTROLLER hc, const HCD_DOOR_NODE *node,
                             ULONG location, PIRP irp)
@@ -3442,6 +3524,7 @@ static NTSTATUS hcdDoorPend(PHCD_CONTROLLER hc, const HCD_DOOR_NODE *node,
     irp->Tail.Overlay.DriverContext[0] = dev;
     irp->Tail.Overlay.DriverContext[1] = node->Io;
     irp->Tail.Overlay.DriverContext[2] = node->IoDone;
+    irp->Tail.Overlay.DriverContext[3] = (PVOID)(ULONG_PTR)RdcuSvcClockMs();
     (VOID)InterlockedIncrement(node->Io);
     IoMarkIrpPending(irp);
     (VOID)IoSetCancelRoutine(irp, hcdDoorCancel);
@@ -3453,6 +3536,7 @@ static NTSTATUS hcdDoorPend(PHCD_CONTROLLER hc, const HCD_DOOR_NODE *node,
     /* Listed even when the routine is already running: it waits for this
      * lock and then takes the IRP off the list. */
     InsertTailList(&hc->DoorIrps, &irp->Tail.Overlay.ListEntry);
+    hcdDoorArm(hc);
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
     HcdThreadWake(hc);
     return STATUS_PENDING;
@@ -3491,8 +3575,7 @@ static PIRP hcdDoorTake(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                 continue;
             }
         }
-        if (IoSetCancelRoutine(irp, NULL) != NULL) {
-            RemoveEntryList(entry);
+        if (hcdDoorClaim(irp)) {
             return irp;
         }
     }
@@ -3564,6 +3647,14 @@ VOID HcdDoorFlushDevice(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev)
     hcdDoorRefuse(hc, dev, STATUS_DEVICE_NOT_CONNECTED);
 }
 
+/* IRQL: PASSIVE_LEVEL, no lock held. AddDevice has not published hc. */
+VOID HcdDoorQueueInit(PHCD_CONTROLLER hc)
+{
+    InitializeListHead(&hc->DoorIrps);
+    KeInitializeTimer(&hc->DoorTimer);
+    KeInitializeDpc(&hc->DoorDpc, hcdDoorDeadline, hc);
+}
+
 /* The queue opens once the thread runs (hcdThreadStart). IRQL: PASSIVE_LEVEL.
  * Takes the controller lock for the one store and lets it go; the caller
  * holds no spin lock, only the door gate (an event, held by
@@ -3578,8 +3669,8 @@ VOID HcdDoorQueueOpen(PHCD_CONTROLLER hc)
 }
 
 /* The queue closes as the thread leaves its loop: what is left is refused,
- * and the close returns only when the list is empty and no cancel routine is
- * still running - one whose IRP a taker could not claim unlinks it itself,
+ * and the close returns only when the list is empty, the timer is drained
+ * and no cancel routine is still running - one whose IRP a taker could not claim unlinks it itself,
  * and may still be completing it - so nothing touches the controller after
  * the thread has gone, whether or not the device records could be freed.
  * IRQL: PASSIVE_LEVEL (the thread's, and it delays). Takes the controller lock
@@ -3593,11 +3684,14 @@ VOID HcdDoorQueueClose(PHCD_CONTROLLER hc)
 
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     hc->DoorQueueOpen = 0;
+    if (hc->DoorTimerActive && KeCancelTimer(&hc->DoorTimer)) {
+        hc->DoorTimerActive = 0;
+    }
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
     for (;;) {
         hcdDoorRefuse(hc, NULL, STATUS_DEVICE_NOT_READY);
         XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
-        empty = IsListEmpty(&hc->DoorIrps);
+        empty = IsListEmpty(&hc->DoorIrps) && !hc->DoorTimerActive;
         XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
         if (empty && hc->CancelsRunning == 0) {
             break;
@@ -3793,7 +3887,14 @@ static NTSTATUS hcdDoorReadDescriptor(PHCD_CONTROLLER hc, RDCU_DEV *dev,
     x->Context = read;
     RdcuSvcEventInit(host, &read->Event, RDCU_EVENT_NOTIFICATION);
 
-    st = (x->Pipe != NULL) ? RdcuXferSubmit(x->Pipe, x) : RDCU_E_GONE;
+    if (x->Pipe != NULL) {
+        /* The drain must not preempt the counted submit on this CPU. */
+        KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
+        st = RdcuXferSubmit(x->Pipe, x);
+        KeLowerIrql(oldIrql);
+    } else {
+        st = RDCU_E_GONE;
+    }
     if (st != RDCU_OK) {
         hcdDoorReadFree(read);
         if (RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE) {
@@ -3805,11 +3906,15 @@ static NTSTATUS hcdDoorReadDescriptor(PHCD_CONTROLLER hc, RDCU_DEV *dev,
     hc->DoorForwarded++;
     wait = RdcuSvcEventWait(host, &read->Event, HCD_DOOR_READ_TIMEOUT_MS);
     if (wait != RDCU_WAIT_SIGNALLED) {
+        KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
         (VOID)RdcuXferCancelOne(x->Pipe, x);
+        KeLowerIrql(oldIrql);
         hcdDoorReadRetire(hc, read);
         hc->DoorForwardFailed++;
-        return (RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE)
-                   ? STATUS_DEVICE_NOT_CONNECTED : STATUS_CANCELLED;
+        if (RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE) {
+            return STATUS_DEVICE_NOT_CONNECTED;
+        }
+        return STATUS_CANCELLED;
     }
 
     /* The callback can still be returning from RdcuSvcEventSet. */
@@ -3876,7 +3981,7 @@ static VOID hcdDoorServeOne(PHCD_CONTROLLER hc, PIRP irp)
     }
     handle = RdcuXhciDevHandle(dev);
     status = hcdDoorReadDescriptor(hc, handle, &plan,
-                                    buf + XHCI_HUB_DR_REQUEST_BYTES, &n);
+                                   buf + XHCI_HUB_DR_REQUEST_BYTES, &n);
     if (NT_SUCCESS(status)) {
         info = XhciHubDescInfo(&plan, n);
     } else {
@@ -3901,6 +4006,7 @@ VOID HcdDoorService(PHCD_CONTROLLER hc, ULONG serve)
     PIRP irp;
     KIRQL oldIrql;
     ULONG more;
+    ULONG expired;
 
     hcdDoorReadReap(hc);
     if (!serve || hc->Core->Hc.ControllerFailed) {
@@ -3912,12 +4018,19 @@ VOID HcdDoorService(PHCD_CONTROLLER hc, ULONG serve)
     }
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     irp = hcdDoorTake(hc, NULL, NULL, 1);
+    expired = irp != NULL &&
+              hcdDoorTimeLeft((ULONG)(ULONG_PTR)irp->Tail.Overlay.DriverContext[3],
+                              RdcuSvcClockMs()) == 0;
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
     if (irp == NULL) {
         /* Requests still blocked on EP0 are retried on the worker poll. */
         return;
     }
-    hcdDoorServeOne(hc, irp);
+    if (expired) {
+        hcdDoorFinish(irp, STATUS_DEVICE_BUSY, 0);
+    } else {
+        hcdDoorServeOne(hc, irp);
+    }
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     more = !IsListEmpty(&hc->DoorIrps);
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);

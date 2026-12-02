@@ -1,0 +1,63 @@
+# Function-driver pin ed39bc44, scripts/imports/rdcuas.imports.
+hal.dll!KeGetCurrentIrql  all
+hal.dll!KeStallExecutionProcessor  all
+hal.dll!KfAcquireSpinLock  all
+hal.dll!KfReleaseSpinLock  all
+ntoskrnl.exe!DbgPrint  all
+ntoskrnl.exe!ExAllocatePoolWithTag  all
+ntoskrnl.exe!ExFreePool  all
+ntoskrnl.exe!ExQueueWorkItem  all  Queues the IOS reserve refill at PASSIVE_LEVEL (FD record 0079, b58c20f1); 98 SE/ME NTKERN
+ntoskrnl.exe!ExfInterlockedInsertTailList  all
+ntoskrnl.exe!ExfInterlockedRemoveHeadList  all
+ntoskrnl.exe!InterlockedCompareExchange  all
+ntoskrnl.exe!InterlockedDecrement  all
+ntoskrnl.exe!InterlockedExchange  all  W2K DDK IoSetCancelRoutine atomic pointer exchange (FD record 0083, 43dd47a0); 98 SE/ME NTKERN
+ntoskrnl.exe!InterlockedIncrement  all
+ntoskrnl.exe!IoAcquireCancelSpinLock  all  Serializes pass-through IRP cancel ownership (FD record 0083, 43dd47a0); 98 SE/ME NTKERN
+ntoskrnl.exe!IoAllocateMdl  all
+ntoskrnl.exe!IoAttachDeviceToDeviceStack  all
+ntoskrnl.exe!IoCancelIrp  all
+ntoskrnl.exe!IoCreateDevice  all
+ntoskrnl.exe!IoDeleteDevice  all
+ntoskrnl.exe!IoDetachDevice  all
+ntoskrnl.exe!IoFreeMdl  all
+ntoskrnl.exe!IoGetConfigurationInformation  all
+ntoskrnl.exe!IoGetDeviceProperty  all
+ntoskrnl.exe!IoInitializeIrp  all
+ntoskrnl.exe!IoInvalidateDeviceRelations  all
+ntoskrnl.exe!IoIsWdmVersionAvailable  all
+ntoskrnl.exe!IoOpenDeviceRegistryKey  all
+ntoskrnl.exe!IoReleaseCancelSpinLock  all  Releases the I/O manager cancel lock during pass-through completion, cancel and rundown (FD record 0083, 43dd47a0); 98 SE/ME NTKERN
+ntoskrnl.exe!IofCallDriver  all
+ntoskrnl.exe!IofCompleteRequest  all
+ntoskrnl.exe!KeCancelTimer  all
+ntoskrnl.exe!KeClearEvent  all
+ntoskrnl.exe!KeDelayExecutionThread  all
+ntoskrnl.exe!KeGetCurrentThread  all
+ntoskrnl.exe!KeInitializeDpc  all
+ntoskrnl.exe!KeInitializeEvent  all
+ntoskrnl.exe!KeInitializeSpinLock  all
+ntoskrnl.exe!KeInitializeTimerEx  all
+ntoskrnl.exe!KeInsertQueueDpc  all
+ntoskrnl.exe!KeQueryInterruptTime  all
+ntoskrnl.exe!KeSetEvent  all
+ntoskrnl.exe!KeSetTimer  all
+ntoskrnl.exe!KeWaitForMultipleObjects  all
+ntoskrnl.exe!KeWaitForSingleObject  all
+ntoskrnl.exe!MmMapLockedPages  all
+ntoskrnl.exe!MmProbeAndLockPages  all
+ntoskrnl.exe!MmUnlockPages  all
+ntoskrnl.exe!ObReferenceObjectByHandle  all
+ntoskrnl.exe!ObfDereferenceObject  all
+ntoskrnl.exe!ObfReferenceObject  all
+ntoskrnl.exe!PoCallDriver  all
+ntoskrnl.exe!PoStartNextPowerIrp  all
+ntoskrnl.exe!PsCreateSystemThread  all
+ntoskrnl.exe!PsTerminateSystemThread  all
+ntoskrnl.exe!RtlUnwind  all
+ntoskrnl.exe!ZwClose  all
+ntoskrnl.exe!ZwQueryValueKey  all
+ntoskrnl.exe!ZwSetValueKey  all
+ntoskrnl.exe!ZwWaitForSingleObject  all
+ntoskrnl.exe!RtlQueryRegistryValues  all
+ntoskrnl.exe!RtlInitUnicodeString  all

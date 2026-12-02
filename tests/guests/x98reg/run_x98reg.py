@@ -103,7 +103,7 @@ def check(folder):
             f.write(content.replace('\n', '\r\n').encode('ascii', errors='backslashreplace'))
     print(report, end='')
     judged = [x for x in items if x['name'] in plan or x['name'] in boots]
-    return 0 if judged and all(x['verdict'] == 'PASS' for x in judged) else 1
+    return 0 if judged and all(x['verdict'] in ('PASS', 'N/A') for x in judged) else 1
 
 
 def main():

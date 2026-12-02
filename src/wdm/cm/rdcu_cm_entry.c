@@ -391,7 +391,8 @@ static NTSTATUS cmAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 }
 
 /* IRQL: PASSIVE_LEVEL, as the I/O manager calls an unload routine; no lock
- * held. */
+ * held. Each NHI's final REMOVE has reclaimed its DMA before device deletion
+ * (record 0155). The unload routine runs after the last device is removed. */
 static VOID cmUnload(PDRIVER_OBJECT driver)
 {
     UNREFERENCED_PARAMETER(driver);

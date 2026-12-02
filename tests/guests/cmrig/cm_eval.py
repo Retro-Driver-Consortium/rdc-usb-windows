@@ -4,7 +4,7 @@ the legs L1 to L6 of task 2.12), read on the host from what the guest and
 the emulator wrote. Pure: no guest, no file. Python 3, standard library only.
 
   checks(leg, ring_text, serial_text, events) -> [[name, ok, detail], ...]
-  verdict(cs) -> ('PASS' | 'FAIL' | 'INCOMPLETE', [names not passed])
+  verdict(cs) -> ('PASS' | 'FAIL' | 'INCOMPLETE' | 'RIG', [names not passed])
 
 What is read, and where it comes from in the driver's source:
 
@@ -42,6 +42,7 @@ child, no filter on 98) is judged only on a capture that lost nothing.
 """
 
 import re
+import struct
 
 # The answers of RdcuPlatFacts for the two kernels (src/wdm/rdcuplat.h, and
 # design record 0025, section 3: the answer 2 (NT) or 1 (VMM), the path's
@@ -76,8 +77,12 @@ PROFILE_USB4 = 5
 
 # rdc-usb-core tbt_brnum.h: the outcomes of the 9x worker's three stages.
 BRNUM_DONE = 1          # the chain numbered
+BRNUM_INCONSISTENT = 9
 BRNUM_REOPENED = 12     # a stopped chain's windows and lines set up again
 BRWIN_DONE = 1          # every bridge's window written
+BRWIN_NO_ROOM = 3
+BRWIN_ACTIVE = 4
+BRWIN_ACCESS = 5
 BRIRQ_DONE = 1          # every eligible interrupt line written
 
 # The address records: written at log level 4 alone (CmLogNoteAddress).
@@ -144,6 +149,10 @@ LEGS = {
                    cfg_ids=ASM_CFG_IDS, plug=True, replug=True, unplug=False,
                    verbosity=2, letters=['E', 'D']),
 }
+for leg in ('x21line', 'x17route'):
+    LEGS[leg] = dict(LEGS['x17chain'], replug=False, fault=True)
+LEGS['x18place'] = dict(LEGS['x17chain'], replug=False)
+LEGS['x18reopen'] = dict(LEGS['x17chain'])
 # L6 (NT 4.0 under rdc-winwdm's WDMHOST.SYS) has no row: no q35 base of NT
 # 4.0 exists and no usb4-emu NHI can be given to such a guest (README.md).
 NOT_QUEUEABLE = {
@@ -315,20 +324,34 @@ def brnum_txns(recs):
     (the tunnel port's BDF in the high bits, the outcome in the low byte) and
     takes the win-outcome, irq and irq-counts records that follow it before
     the next outcome: the one transaction the worker writes per port and pass.
-    Returns [dict(bdf, outcome, win, irq, counts), ...]."""
+    Each dict also carries windows by bridge BDF and any window diagnostics."""
     txns = []
     cur = None
+    bridge = None
     for (n, v) in recs:
         if n == 'cm.brnum.9x.outcome':
             if cur is not None:
                 txns.append(cur)
-            cur = {'bdf': v >> 8, 'outcome': v & 0xFF, 'win': None, 'irq': None, 'counts': None}
+            cur = {'bdf': v >> 8, 'outcome': v & 0xFF, 'win': None, 'irq': None, 'counts': None,
+                   'windows': {}}
+            bridge = None
         elif n == 'cm.brnum.9x.win-outcome' and cur is not None:
             cur['win'] = v
         elif n == 'cm.brnum.9x.irq' and cur is not None:
             cur['irq'] = v
         elif n == 'cm.brnum.9x.irq-counts' and cur is not None:
             cur['counts'] = v
+        elif cur is not None:
+            if n == 'cm.brnum.9x.bridge':
+                bridge = v
+            elif n == 'cm.brnum.9x.window' and bridge is not None:
+                if bridge in cur['windows']:
+                    cur['duplicate-window'] = True
+                cur['windows'][bridge] = v
+                bridge = None
+            elif n in ('cm.brnum.9x.win-need', 'cm.brnum.9x.win-where', 'cm.brnum.9x.port-window',
+                       'cm.brnum.9x.where', 'cm.brnum.9x.seen', 'cm.brnum.9x.undone'):
+                cur[n.rsplit('.', 1)[1]] = v
     if cur is not None:
         txns.append(cur)
     return txns
@@ -666,14 +689,527 @@ def u4_checks(add, spec, recs, serial, ev, complete, plug_recs, replug_recs):
                     irq_phase(add, 'replug-irq-', replug_recs, nvme_bdf(serial, 'replug'), complete)
 
 
-def checks(leg, ring_text, serial_text, events=None, plug_ring_text=None):
+def registry_binary(serial, tag, name, key_prefix):
+    block = lines_between(serial, 'CM REG ' + tag + ' BEGIN', 'CM REG ' + tag + ' END')
+    if block is None:
+        return None
+    active = False
+    found = []
+    text = re.sub(r',\\\r?\n\s*', ',', '\n'.join(block))
+    for line in text.splitlines():
+        if line.startswith('['):
+            active = line[1:-1].casefold().startswith(key_prefix.casefold())
+        if active:
+            match = re.fullmatch(r'"' + name + r'"=hex:((?:[0-9a-f]{2},)*[0-9a-f]{2})',
+                                 line.strip(), re.I)
+            if match:
+                found.append(bytes.fromhex(match[1].replace(',', '')))
+    return found[0] if len(found) == 1 else None
+
+
+def started_9x(snapshot, bdf, identity):
+    # X18 has one NHI with this PCI ID. Its q35 guest uses a compact
+    # instance path, so require an unambiguous ID match without a BDF.
+    suffix = r'[^\\]+'
+    if bdf is not None:
+        suffix = 'BUS_%02X&DEV_%02X&FUNC_%02X' % (bdf >> 8, (bdf >> 3) & 31, bdf & 7)
+    instance = re.compile(r'PCI\\' + re.escape(identity) + r'(?:&[^\\]+)?\\' + suffix)
+    found = []
+    text = re.sub(r',\\\r?\n[ \t]*', ',', '\n'.join(snapshot or []))
+    for block in re.split(r'(?m)^\[', text):
+        keys = devnode_keys(block.splitlines())
+        if not any(instance.fullmatch(k.upper()) for k in keys):
+            continue
+        numbers = {}
+        for name, dword, binary in re.findall(
+                r'^"(Problem|Status)"=(?:dword:([0-9a-f]{8})|hex:((?:[0-9a-f]{2},){3}[0-9a-f]{2}))\s*$',
+                block, re.I | re.M):
+            numbers[name.lower()] = (int(dword, 16) if dword else
+                                     int.from_bytes(bytes.fromhex(binary.replace(',', '')), 'little'))
+        if set(numbers) == {'problem', 'status'}:
+            found.append(numbers)
+    if len(found) != 1:
+        return None
+    return found[0]['problem'] == 0 and bool(found[0]['status'] & 8)
+
+
+FAULT_TRACE = re.compile(
+    r'\busb4_cfg_fault_served (\S+) bdf=0x([0-9a-f]+) (\S+) off=0x([0-9a-f]+) '
+    r'original=0x([0-9a-f]+) served=0x([0-9a-f]+) count=(\d+)\s*$')
+PCI_TRACE = re.compile(
+    r'\bpci_cfg_(read|write) (\S+) ([0-9a-f]{2}):([0-9a-f]{2})\.([0-7]) '
+    r'@0x([0-9a-f]+) (?:->|<-) 0x([0-9a-f]+)\s*$')
+ROUTE_VALUES = {'mismatch': '24261b21', 'transient': 'ffffffff', 'vendor-ffff': '1b21ffff'}
+REAL_TUNNEL = 0x24231b21
+LINE_CASES = {'on': 1, 'off': 0}
+FW_LINES = {'u4': 7, 'd3': 9}
+LINE_DEVICES = ('u4', 'd3', 'tp0', 'tp1', 'asmxhci')
+
+
+def model_records(trace):
+    faults, pci, inserts = [], [], []
+    for i, line in enumerate(trace.splitlines()):
+        m = FAULT_TRACE.search(line)
+        if m:
+            dev, bdf, action, off, original, served, count = m.groups()
+            faults.append((i, dev, int(bdf, 16), action, int(off, 16),
+                           int(original, 16), int(served, 16), int(count)))
+        m = PCI_TRACE.search(line)
+        if m:
+            kind, dev, bus, slot, func, off, value = m.groups()
+            bdf = (int(bus, 16) << 8) | (int(slot, 16) << 3) | int(func)
+            pci.append((i, kind, dev, bdf, int(off, 16), int(value, 16)))
+        if re.search(r'\busb4_tp_insert tp0: insert endpoint .* cold=0\s*$', line):
+            inserts.append(i)
+    return faults, pci, inserts
+
+
+def line_checks(add, serial, ev, faults, pci, model_trace):
+    case = LINE_CASES.get(ev.get('case'))
+    devices = ev.get('pci', {})
+    served = ev.get('served', {})
+    if case is None or any(not devices.get(dev) for dev in LINE_DEVICES):
+        add('line-model', 'RIG', 'switch setting or PCI snapshot missing')
+        return
+    expected_faults = {(dev, devices[dev][0], 'fwline', 0x3c, line, 1)
+                       for dev, line in FW_LINES.items()}
+    got_faults = [(dev, bdf, action, off, value, count)
+                  for _, dev, bdf, action, off, _, value, count in faults]
+    if (served.keys() != FW_LINES.keys() or any(type(n) is not int or n != 1 for n in served.values())
+            or len(got_faults) != 2 or
+            set(got_faults) != expected_faults or any(devices[d][1] != 1 for d in FW_LINES)):
+        add('line-model', 'RIG', 'both INTA firmware replacements must be served once')
+        return
+    add('line-model', True, 'both INTA firmware replacements served once')
+    key = r'HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\RDCUPFW'
+    export = lines_between(serial, 'CM REG line BEGIN', 'CM REG line END')
+    captured = 'REGEDIT4' in (export or [])
+    switch = registry_binary(serial, 'line', 'RdcUsbPfwLineSwitch', key)
+    add('line-switch', switch == struct.pack('<6I', 0, 0, 4, 4, case, case) if captured else None,
+        'PFW read the explicit registry DWORD before the pass')
+    expected = set()
+    for role, (dev, before) in enumerate(FW_LINES.items(), 1):
+        bdf = devices[dev][0]
+        expected.add(bytes([bdf >> 8, bdf & 255, role, 1 if case else 6,
+                            before, 255 if case else before, role - 1, 0]))
+    lines = registry_binary(serial, 'line', 'RdcUsbPfwLines', key)
+    add('line-records', bool(lines and len(lines) == 16 and {lines[:8], lines[8:]} == expected)
+        if captured else None, 'NHI and PORT BDF, role, firmware byte and WRITTEN/LEFT readback')
+    if case:
+        snap = snap_block(serial, 'line')
+        for dev, identity in (('u4', 'VEN_1B21&DEV_2425'), ('d3', 'VEN_1B21&DEV_2423')):
+            add(dev + '-started', started_9x(snap, devices[dev][0], identity),
+                'DYN_DATA at model BDF %04x has DN_STARTED and problem zero' % devices[dev][0])
+    begin, end = [], []
+    for i, line in enumerate(model_trace.splitlines()):
+        if line.startswith('rdcupfw sys_critical_init order '):
+            begin.append(i)
+        elif line.startswith('rdcupfw scan result/functions/subjects '):
+            end.append(i)
+    if len(begin) != 1 or len(end) != 1 or begin[0] >= end[0]:
+        add('line-window', 'RIG', 'same-boot PFW start and end markers are required in the PCI trace')
+        return
+    start, stop = begin[0], end[0]
+    add('line-window', True, 'PCI records bracketed by the PFW pass on this boot')
+    for dev in LINE_DEVICES:
+        bdf, _, desktop = devices[dev]
+        accesses = [(i, op, val & 255) for i, op, _, target, off, val in pci if target == bdf and off == 0x3c]
+        prior = [val for i, _, val in accesses if i < start]
+        during = [val for i, op, val in accesses if start < i < stop and op == 'write']
+        later = [val for i, op, val in accesses if i > stop and op == 'write']
+        before = FW_LINES.get(dev, prior[-1] if prior else None)
+        after = 255 if case and dev in FW_LINES else before
+        detail = ('BDF %04x, before %s, PFW writes %s, later writes %s, desktop %s'
+                  % (bdf, before, during, later, desktop))
+        if dev in FW_LINES:
+            ok = during == ([255] if case else [])
+            add(dev + '-line-selected', ok, detail)
+        else:
+            add(dev + '-unchanged', all(val == before for val in during) if before is not None else 'RIG', detail)
+        if after is not None:
+            add(dev + '-line-attributed', True if desktop == (later[-1] if later else after) else 'RIG', detail)
+
+
+def route_checks(add, ring, serial, ev, faults, pci, inserts):
+    case = ev.get('case')
+    alternate = ROUTE_VALUES.get(case)
+    devices = ev.get('pci', {})
+    if ev.get('already_open'):
+        add('route-model', 'RIG', 'worker already opened or refused the route before arming; read pair unavailable')
+        return
+    if alternate is None or not devices.get('tp0') or not ev.get('plugged'):
+        add('route-model', 'RIG', 'missing route case, tunnel BDF or successful plug')
+        return
+    bdf = devices['tp0'][0]
+    different = int(alternate, 16)
+    expected = [('tp0', bdf, 'seq=real', 0, REAL_TUNNEL, REAL_TUNNEL, 1),
+                ('tp0', bdf, 'seq', 0, REAL_TUNNEL, different, 2)]
+    indices = [i for i, *payload in faults if tuple(payload) in expected]
+    # The host trace reports the return immediately after the fault event.
+    # Other config accesses between the samples make the pair ambiguous.
+    pair = [(i, op, target, off, value) for i, op, _, target, off, value in pci
+            if len(indices) == 2 and indices[0] < i <= indices[1] + 1]
+    paired = len(indices) == 2 and pair == [
+        (indices[0] + 1, 'read', bdf, 0, REAL_TUNNEL),
+        (indices[1] + 1, 'read', bdf, 0, different)]
+    served = ev.get('served', {})
+    predicates = {
+        'arm readback': ev.get('armed') == '0:4:seq=real/' + alternate,
+        'served counter': served == {'tp0': 2} and type(served['tp0']) is int,
+        'fault records': [r[1:] for r in faults] == expected,
+        'adjacent config accesses': paired,
+        'insertion precedes script': bool(inserts and indices and inserts[0] < indices[0]),
+    }
+    missing = [name for name, ok in predicates.items() if not ok]
+    if missing:
+        reads = pair or [(i, op, target, off, value) for i, op, _, target, off, value in pci
+                         if op == 'read' and target == bdf and off == 0 and inserts and i > inserts[0]][:2]
+        actual = ', '.join('%s BDF %04x @0x%x = 0x%08x' % row[1:] for row in reads) or 'none'
+        add('route-model', 'RIG', '%s; served %r; read pair: %s' % (', '.join(missing), served, actual))
+        return
+    add('route-model', True, 'both expected ID reads after endpoint insertion')
+    if case != 'mismatch' and ev.get('direct_endpoint'):
+        add('route-topology', 'RIG', 'the model exposed a direct NVMe instead of a bridge chain')
+        return
+    recs = ring_records(ring)
+    complete = lossless(recs) is True
+    add('route-log', True if complete else None, 'CM debug capture reports no dropped records')
+    profiles = values(recs, 'cm.profile')
+    numbering = values(recs, 'cm.bridge.numbering')
+    enabled = (profiles[-1] == 5 and numbering[-1] & 0x301 == 0x101) if profiles and numbering else (
+        False if complete else None)
+    add('route-enabled', enabled, 'software CM and bridge numbering enabled')
+    refused = values(recs, 'cm.brnum.9x.pci-refused')
+    opened = values(recs, 'cm.brnum.9x.pci-open')
+    outcomes = [v & 255 for v in values(recs, 'cm.brnum.9x.outcome') if v >> 8 == bdf]
+    key = r'HKEY_LOCAL_MACHINE\Enum\PCI\VEN_1B21&DEV_2425'
+    before = registry_binary(serial, 'before', 'RdcUsbCmBridgeDiag', key)
+    after = registry_binary(serial, 'after', 'RdcUsbCmBridgeDiag', key)
+    baseline = lines_between(serial, 'CM REG before BEGIN', 'CM REG before END')
+    end = lines_between(serial, 'CM REG after BEGIN', 'CM REG after END')
+    baseline_ok = 'REGEDIT4' in (baseline or []) and (before is None or len(before) == 80)
+    add('route-registry', True if baseline_ok else None, 'pre-plug registry export')
+    diag = struct.unpack('<20I', after) if (baseline_ok and 'REGEDIT4' in (end or []) and
+                                            after and len(after) == 80) else None
+    fresh = (diag and diag[0] and diag[1] == bdf and
+             (before is None or diag[0] > int.from_bytes(before[:4], 'little')))
+    buses = ev.get('buses')
+    if not buses or len(buses) != 2 or not 0 < buses[0] <= buses[1]:
+        add('route-buses', 'RIG', 'missing valid reserved tunnel bus range')
+        return
+    writes = [row for row in pci if row[0] > indices[0] and row[1] == 'write'
+              and (row[3] == bdf or buses[0] <= row[3] >> 8 <= buses[1])
+              and 0x18 <= row[4] <= 0x1a]
+    if case == 'mismatch':
+        refused_ok = False if opened or (refused and refused != [different]) else (
+            refused == [different] if complete else None)
+        add('route-refused', refused_ok, 'the worker latched exactly the scripted usable ID')
+        add('route-diag', bool(fresh and diag[2] == 0 and diag[16] == 2 and diag[17] == different)
+            if diag is not None else None, 'fresh same-BDF diagnostic with PCI refusal flag 2 and guard ID')
+        add('route-no-write', False if writes or outcomes else True if complete else None,
+            'no bus-number writes at the tunnel or inside its bus range')
+    else:
+        add('route-unlatched', False if refused else True if complete else None, 'no PCI.VXD refusal latch')
+        add('route-reopened', opened == [REAL_TUNNEL] if opened or complete else None,
+            'a later worker attempt opened the real ID')
+        deadline = writes[0][0] if writes else float('inf')
+        later = [(op, target, off, value) for i, op, _, target, off, value in pci
+                 if indices[1] + 1 < i < deadline]
+        good = ('read', bdf, 0, REAL_TUNNEL)
+        clean_retry = any(left == right == good for left, right in zip(later, later[1:]))
+        add('route-first-no-write', clean_retry,
+            'a later real/real pair before the first bus-number write')
+        add('route-numbered', bool(writes and fresh and diag[2] == 1 and not diag[16] & 2
+                                   and diag[17] == REAL_TUNNEL and 1 in outcomes)
+            if diag is not None and (complete or 1 in outcomes) else None,
+            'same-BDF numbering outcome done and bus-number writes')
+
+
+# G4 X18.1 and X18.4, design record 0160. The stock NVMe is on DSP
+# device 0. x-x98-sib appends its endpoints in PCI device order,
+# so 4M,1M gives window sizes 1,4,1 MiB in bus order. With 1M,4M,
+# bus order would fit the same 8 MiB span.
+X18_MIB = 1 << 20
+X18_ALIGN = 4 * X18_MIB
+X18_BAR_SIZE = 16 * 1024
+X18_PLACE = {
+    'alignment': {'x-x98-sib': '4M,1M'},
+    'budget': {'x-x98-sib': '4M', 'x-x98-bar': 'usp:16K'},
+    'budget-dsp': {'x-x98-sib': '4M', 'x-x98-bar': 'dsp:16K'},
+}
+
+
+def x18_mem_window(raw):
+    # PCI-to-PCI Bridge Architecture Specification 1.2, section 3.2.5.8.
+    # Decode the inclusive limit as the end of a half-open range.
+    return (raw & 0xfff0) << 16, ((raw >> 16 & 0xfff0) + 0x10) << 16
+
+
+def x18_fits(sizes, floor, top):
+    for size in sizes:
+        top = (top - size) & -size
+        if top < floor:
+            return False
+    return True
+
+
+def x18_bar_base(fn):
+    low = fn.get('bar0')
+    if low is None:
+        return None
+    high = fn.get('bar1') if low & 6 == 4 else 0
+    return None if high is None else (high << 32) | (low & ~15)
+
+
+def x18_place_checks(add, recs, ev):
+    case = ev.get('case')
+    fixture = ev.get('x18', {})
+    options = X18_PLACE.get(case)
+    aperture = fixture.get('aperture')
+    port = fixture.get('port')
+    if ev.get('crashed'):
+        add('guest-alive', 'RIG', 'QEMU exited before the capture')
+        return
+    if (not ev.get('plugged') or options is None or fixture.get('options') != options
+            or not isinstance(port, int) or not aperture):
+        add('placement-fixture', None, 'missing plug, topology or preflight aperture')
+        return
+    aperture = tuple(aperture)
+    if case == 'alignment':
+        lo, hi = aperture
+        # The USP's 1+4+1 MiB child windows round to an 8 MiB span.
+        # Match brSpan: an exclusive 4 GiB end cannot fit in ULONG,
+        # so the worker leaves the final alignment unit unused.
+        top = min(hi, 0xffffffff) & -X18_ALIGN
+        floor = top - 2 * X18_ALIGN
+        if (lo <= 0 or floor < lo
+                or not x18_fits((X18_ALIGN, X18_MIB, X18_MIB), floor, top)
+                or x18_fits((X18_MIB, X18_ALIGN, X18_MIB), floor, top)):
+            add('placement-preflight', None, 'aperture does not prove that only largest-first fits')
+            return
+    if lossless(recs) is not True:
+        add('placement-capture', None, 'lossless ring capture missing')
+        return
+    txn = next((t for t in brnum_txns(recs) if t['bdf'] == port and t['outcome'] not in (0, 2)), None)
+    if txn is None:
+        add('placement-transaction', None, 'no plug numbering transaction on the tunnel port')
+        return
+    raw_aperture = txn.get('port-window')
+    if raw_aperture is not None and x18_mem_window(raw_aperture) != aperture:
+        add('placement-preflight', None, 'worker aperture differs from the preflight read')
+        return
+
+    win = txn['win']
+    where = txn.get('win-where')
+    if win == BRWIN_NO_ROOM:
+        add('window-room', None if case == 'alignment' and where is None else False,
+            'NO_ROOM, win-where %s' % ('missing' if where is None else '%04X' % where))
+        return
+    if case == 'budget' and win == BRWIN_ACTIVE:
+        add('bridge-bar-staging', None, 'upstream BAR is active; use the downstream BAR variant')
+        return
+
+    state = fixture.get('final', {}).get('functions', {})
+    bridges = ('usp', 'dsp', 'dsp2', 'dsp3') if case == 'alignment' else ('usp', 'dsp', 'dsp2')
+    windows = {}
+    for name in bridges:
+        fn = state.get(name, {})
+        if fn.get('present') is True and 'mem-window' in fn:
+            windows[name] = x18_mem_window(fn['mem-window'])
+
+    if case != 'alignment':
+        target = 'dsp' if case == 'budget-dsp' else 'usp'
+        fn = state.get(target, {})
+        base = x18_bar_base(fn) if fn.get('present') is True else None
+        end = None if base is None else base + X18_BAR_SIZE
+        beside = bridges[1:] if target == 'dsp' else ('usp',)
+        if base and any(lo < hi and base < hi and lo < end for lo, hi in
+                        (windows[name] for name in beside if name in windows)):
+            add('bar-window-overlap', False, 'bridge BAR overlaps a decoded window')
+            return
+
+    if win != BRWIN_DONE:
+        add('window-outcome', None, 'expected window outcome 1, got %s' % ('no record' if win is None else hx(win)))
+        return
+    if case != 'alignment':
+        need = txn.get('win-need')
+        # A 16 KiB BAR subtotal rounds to 4 MiB beside the 8 MiB child span.
+        add('rounded-need', None if need is None else need == 3 * X18_ALIGN,
+            'win-need %s, expected 12 MiB' % ('missing' if need is None else hx(need)))
+        parent = windows.get('usp') if target == 'dsp' else aperture
+        have_ranges = parent is not None and all(name in windows for name in beside)
+        add('bridge-bar', None if base is None or not have_ranges else
+            base != 0 and parent[0] <= base < end <= parent[1]
+            and all(windows[name][0] < windows[name][1] for name in beside),
+            '16 KiB bridge BAR inside its parent with no window overlap')
+
+    add('initial-numbering', txn['outcome'] == BRNUM_DONE, 'initial numbering outcome 1')
+    logged = txn['windows']
+    readback = {}
+    for name in windows:
+        fn = state[name]
+        bdf = x98_uint(fn, 'bdf', 'BDF', limit=0xffff)
+        if bdf is not None:
+            readback[bdf] = fn['mem-window']
+    complete = len(readback) == len(bridges)
+    if (txn.get('duplicate-window') or (complete and logged.keys() - readback.keys())
+            or any(logged[bdf] != readback[bdf] for bdf in logged.keys() & readback.keys())):
+        matched = False
+    else:
+        matched = True if complete and logged.keys() == readback.keys() else None
+    add('logged-bridge-windows', matched, 'one matching window record per bridge')
+    usp = windows.get('usp')
+    add('upstream-window', None if usp is None else aperture[0] <= usp[0] < usp[1] <= aperture[1],
+        'upstream window inside the tunnel-port aperture')
+    stock_size = fixture.get('nvme-bar-size')
+    for bridge, ep, size in zip(bridges[1:], ('ep', 'ep2', 'ep3'), (stock_size, X18_ALIGN, X18_MIB)):
+        fn = state.get(ep, {})
+        base = x18_bar_base(fn) if fn.get('present') is True else None
+        window = windows.get(bridge)
+        contained = None
+        if usp is not None and window is not None and base is not None and isinstance(size, int) and size > 0:
+            contained = base != 0 and usp[0] <= window[0] <= base < base + size <= window[1] <= usp[1]
+        add(ep + '-bar', contained, 'endpoint BAR inside its downstream bridge window')
+
+
+X18_REOPEN = {'overlap': 'X18.5a', 'hide': 'X18.5b', 'active': 'X18.6a',
+              'norestore': 'X18.6b', 'idswap': 'X18.7'}
+
+
+def x98_uint(fields, *keys, limit=0xffffffff):
+    if not isinstance(fields, dict):
+        return None
+    for key in keys:
+        value = fields.get(key)
+        if type(value) is int and 0 <= value <= limit:
+            return value
+    return None
+
+
+def x98_function(state, name):
+    group = state.get('functions') if isinstance(state, dict) else None
+    fn = group.get(name) if isinstance(group, dict) else None
+    return fn if isinstance(fn, dict) and fn.get('present') is not False else {}
+
+
+def x18_replug_endpoint(serial):
+    snap = snap_block(serial, 'replug')
+    if snap_has(snap, ASM_NVME_ID):
+        return True
+    # A failed export can still produce both serial markers.
+    head = '[HKEY_DYN_DATA\\CONFIG MANAGER\\ENUM\\'
+    if devnode_keys(snap) and any(line.strip().upper().startswith(head) for line in snap):
+        return False
+    return None
+
+
+def x18_reopen_checks(add, recs, phase, serial, ev, trace):
+    case = ev.get('case')
+    row = X18_REOPEN.get(case)
+    if row is None:
+        add('reopen-evidence', None, 'reopen variant missing')
+        return
+    port = x98_uint(ev.get('x18', {}), 'port', limit=0xffff)
+    if (not ev.get('replugged') or ev.get('crashed') or port is None
+            or phase is None or lossless(recs) is not True or lossless(phase) is not True):
+        add(row, None, 'replug, tunnel port or lossless replug capture missing')
+        return
+    txn = next((t for t in brnum_txns(phase) if t['bdf'] == port and t['outcome'] not in (0, 2)), None)
+    if txn is None:
+        add(row, None, 'no retained-topology transaction on the tunnel port')
+        return
+
+    state = ev.get('x98_state')
+    dsp = x98_function(state, 'dsp')
+    dsp_bdf = x98_uint(dsp, 'bdf', 'BDF', limit=0xffff)
+    outcome, win = txn['outcome'], txn['win']
+    result = None
+    if case == 'overlap':
+        detail = 'expected INCONSISTENT at DSP2 with no bus-number write'
+        if outcome == BRNUM_REOPENED:
+            result = False
+        elif outcome == BRNUM_INCONSISTENT:
+            dsp2 = x98_uint(x98_function(state, 'dsp2'), 'bdf', 'BDF', limit=0xffff)
+            usp = x98_uint(x98_function(state, 'usp'), 'bdf', 'BDF', limit=0xffff)
+            bridges = {port, usp, dsp_bdf, dsp2}
+            if len(bridges) == 4 and None not in bridges and txn.get('where') == dsp2:
+                _, pci, _ = model_records(trace)
+                # PCI-to-PCI Bridge Architecture Specification 1.2, sections 3.2.5.2-4.
+                tested = any(op == 'read' and bdf == dsp2 and 0x18 <= off <= 0x1a
+                             for _, op, _, bdf, off, _ in pci)
+                written = any(op == 'write' and bdf in bridges and 0x18 <= off <= 0x1a
+                              for _, op, _, bdf, off, _ in pci)
+                if tested and not written:
+                    result = True
+    elif case == 'hide':
+        detail = 'expected REOPENED after multiple tries with the NVMe in the replug devnodes'
+        if outcome == BRNUM_REOPENED and 'seen' in txn:
+            tries = txn['seen'] & 0xff
+            endpoint = x18_replug_endpoint(serial)
+            if tries > 1 and endpoint is True:
+                result = True
+            elif tries >= 1 and endpoint is False:
+                result = False
+    elif case == 'active':
+        detail = 'expected ACTIVE at DSP with a seeded BAR and no BAR writes'
+        counter = ('BAR-writes-while-MEM', 'bar-writes-while-mem', 'bar-writes-mem-on')
+        count = x98_uint(dsp, *counter)
+        before = x98_function(ev.get('x98_state_before'), 'dsp')
+        baseline = x98_uint(before, *counter)
+        # A zero cumulative count proves no writes while MEM was set. A
+        # positive count needs a baseline to locate the writes in replug.
+        delta = 0 if count == 0 and baseline is None else None
+        if count is not None and baseline is not None:
+            delta = count - baseline
+        if delta is not None and delta > 0:
+            result = False
+        elif delta == 0 and win == BRWIN_ACTIVE and dsp_bdf is not None and txn.get('win-where') == dsp_bdf:
+            bar0 = x98_uint(dsp, 'BAR0', 'bar0')
+            bar1 = x98_uint(dsp, 'BAR1', 'bar1')
+            seeded = bar0 is not None and (bar0 & ~15 or (bar0 & 6 == 4 and bar1))
+            _, pci, _ = model_records(trace)
+            dsp_bar_ops = {op for _, op, _, bdf, off, _ in pci
+                           if bdf == dsp_bdf and 0x10 <= off <= 0x17}
+            if seeded and dsp_bar_ops == {'read'}:
+                result = True
+    else:
+        detail = ('expected ACCESS with UndoFailed and DSP MEM clear' if case == 'norestore' else
+                  'expected ACCESS with UndoFailed and no DSP Command write after idswap')
+        if x98_uint(state, 'trigger-count') == 1:
+            if case == 'norestore':
+                command = x98_uint(dsp, 'Command', 'command', 'cmd', limit=0xffff)
+                # PCI Local Bus Specification 3.0, section 6.2.2.
+                restored = None if command is None else bool(command & 2)
+            else:
+                writes = x98_uint(dsp, 'cmd-writes-after-idswap')
+                restored = None if writes is None else writes > 0
+            if restored is True:
+                result = False
+            elif (restored is False and win == BRWIN_ACCESS and txn.get('undone', 0) >> 16 >= 1
+                  and dsp_bdf is not None and txn.get('win-where') == dsp_bdf):
+                result = True
+    add(row, result, detail)
+
+
+def checks(leg, ring_text, serial_text, events=None, plug_ring_text=None, model_trace=""):
     """Every check of one leg. leg is a key of LEGS; ring_text the debug
     console's text of the read start; serial_text the COM1 text of the
     starts of the leg; events the host's own record (dict: plugged,
     unplugged: True once the host did it; crashed: QEMU ended on its own
     before the leg did); plug_ring_text the debug console's text read
     before the re-plug, so a re-plugging leg's plug and re-plug phases are
-    judged apart."""
+    judged apart. The x18place host evidence adds case and x18 to events.
+    x18 carries the options readback, port BDF, aperture as [base, end),
+    NVMe BAR size, and final x-x98-state when available.
+
+    For x18reopen, case names the staged variant, replugged marks the
+    cable replug and x18.port is the tunnel-port BDF. x98_state is the
+    post-replug QOM x-x98-state dictionary. For active, x98_state_before
+    is the optional pre-replug snapshot of the cumulative BAR counter.
+    The trigger variants use their own one-shot DSP trigger (nth=1).
+    For overlap and active, model_trace is the complete PCI config read
+    and write trace from the replug boundary through the reading.
+    """
     spec = LEGS[leg]
     ev = events or {}
     recs = ring_records(ring_text)
@@ -684,6 +1220,29 @@ def checks(leg, ring_text, serial_text, events=None, plug_ring_text=None):
 
     def add(name, ok, detail):
         cs.append([name, ok, detail])
+
+    if leg == 'x18place':
+        if plug_ring_text is not None:
+            plug_recs, _ = split_phases(ring_text, plug_ring_text)
+            if plug_recs is None:
+                add('placement-capture', None, 'plug snapshot is not a prefix of the capture')
+                return cs
+        phase = recs if plug_recs is None else plug_recs
+        x18_place_checks(add, last_start(phase) or phase, ev)
+        return cs
+    if leg == 'x18reopen':
+        x18_reopen_checks(add, recs, replug_recs, serial_text, ev, model_trace)
+        return cs
+
+    if spec.get('fault'):
+        faults, accesses, inserts = model_records(model_trace)
+        if ev.get('crashed'):
+            add('guest-alive', 'RIG', 'QEMU exited before the capture')
+        if leg == 'x21line':
+            line_checks(add, serial_text, ev, faults, accesses, model_trace)
+        else:
+            route_checks(add, ring_text, serial_text, ev, faults, accesses, inserts)
+        return cs
 
     # --- the install (NT: by Have Disk and Update, guest/CMLEG.CMD) -------
     if spec['family'] == 'nt':
@@ -897,11 +1456,12 @@ def checks(leg, ring_text, serial_text, events=None, plug_ring_text=None):
 
 
 def verdict(cs):
-    """('PASS', []) when every check is True; ('FAIL', names) when one is
-    False; ('INCOMPLETE', names) when none is False and some is None."""
+    """Prefer a proved FAIL, then a RIG fault, then incomplete evidence."""
     bad = [c[0] for c in cs if c[1] is not True]
     if not bad:
         return 'PASS', []
     if any(c[1] is False for c in cs):
         return 'FAIL', bad
+    if any(c[1] == 'RIG' for c in cs):
+        return 'RIG', bad
     return 'INCOMPLETE', bad

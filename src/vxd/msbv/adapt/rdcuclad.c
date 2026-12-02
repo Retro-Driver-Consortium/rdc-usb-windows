@@ -1655,8 +1655,8 @@ void RdcuClXferCancel(RDCUCL_XFER *x)
 /* ------------------------------------------------------------------ */
 
 /* After the core's drain of the pipe: a transfer whose callback has not
-   run is the core's still, held (kept) or, when the cancel word ended the
-   drain (orphan), perhaps still to come back; either way its class
+   run is the core's still, held (kept) or, if the drain did not finish
+   (orphan), perhaps still to come back; either way its class
    transfer is ended here once, RDCUCL_E_KEPT with Actual 0 (the drain
    rule) or RDCUCL_E_CANCELLED, and its slot never reused. The queue ended
    as cancelled. Returns how many were claimed kept. No lock held. */
@@ -1812,6 +1812,7 @@ static RDCU_STATUS AdDrain(RDCUCL_PIPE *p)
     RDCU_STATUS r;
     RDCU_TOKEN t;
     ULONG before;
+    BOOLEAN orphan;
 
     t = AdLock(p->Host);
     before = p->State;
@@ -1826,13 +1827,13 @@ static RDCU_STATUS AdDrain(RDCUCL_PIPE *p)
         AdUnlock(p->Host, t);
         return r;
     }
-    (void)AdSettle(p, (BOOLEAN)(r == RDCU_E_CANCELLED));
-    if (r == RDCU_E_CANCELLED) {
-        t = AdLock(p->Host);
-        p->Held = 1;
-        AdUnlock(p->Host, t);
-    }
+    /* Either result can leave a marked transfer in the core. */
+    orphan = (BOOLEAN)(r == RDCU_E_CANCELLED || r == RDCU_E_IO);
+    (void)AdSettle(p, orphan);
     t = AdLock(p->Host);
+    if (orphan) {
+        p->Held = 1;
+    }
     if (p->State == AD_DRAINING && before == AD_OPEN) {
         p->State = AD_OPEN;
     }
@@ -1856,6 +1857,9 @@ RDCUCL_STATUS RdcuClPipeCancel(RDCUCL_PIPE *p)
         return RDCUCL_E_PARAM;
     }
     r = AdDrain(p);
+    if (r == RDCU_E_IO) {
+        return RDCUCL_E_FAILED;
+    }
     if (r == RDCU_E_CANCELLED) {
         return RDCUCL_E_GONE;
     }
@@ -1882,6 +1886,9 @@ RDCUCL_STATUS RdcuClPipeReset(RDCUCL_PIPE *p)
         return RDCUCL_E_PARAM;
     }
     r = AdDrain(p);
+    if (r == RDCU_E_IO) {
+        return RDCUCL_E_FAILED;
+    }
     if (r == RDCU_E_CANCELLED) {
         return RDCUCL_E_GONE;
     }

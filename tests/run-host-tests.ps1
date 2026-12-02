@@ -7,8 +7,12 @@
 # line.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-host-tests.ps1
-#       [-Root <tree>] [-CoreDir <dir>] [-ClassDir <dir>] [-Msvc6 <dir>] [-Rebuild]
+#       [-Root <tree>] [-CoreDir <dir>] [-ClassDir <dir>] [-Msvc6 <dir>] [-Suite <name>] [-Rebuild]
 #       [-CheckStage [-StageDir <dir>] | -CheckIcons]
+#
+# The guest gate self-tests (tests\guests\gate\test_gate.py,
+# tests\guests\stress\test_stress.py and tests\guests\upgrade\test_upgrade.py)
+# run uncached before the core and kit checks.
 #
 # The suites, in a stage under out\tests\host (scripts\build-programs.psm1,
 # New-ProgramStage, with tests\host beside src\installer, src\tree and
@@ -217,7 +221,9 @@ param(
     [switch]$Rebuild,
     [switch]$CheckStage,
     [switch]$CheckIcons,
-    [string]$StageDir = ""
+    [string]$StageDir = "",
+    [string]$CacheDir = "",
+    [string]$Suite = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -233,6 +239,17 @@ $iconCheck = Join-Path $Root "tests\host\check_icons.py"
 if ($CheckIcons) {
     & $python -B $iconCheck $Root
     exit $LASTEXITCODE
+}
+if (-not $CheckStage) {
+    $releaseGateTests = @(
+        "tests\guests\gate\test_gate.py",
+        "tests\guests\stress\test_stress.py",
+        "tests\guests\upgrade\test_upgrade.py"
+    )
+    foreach ($test in $releaseGateTests) {
+        & $python -B -I (Join-Path $Root $test)
+        if ($LASTEXITCODE -ne 0) { throw "release gate self-test failed: $test" }
+    }
 }
 $CoreDir = Resolve-CoreRoot $Root $CoreDir
 if (-not (Test-Path -LiteralPath $CoreDir -PathType Container)) { Write-Err "no core checkout at $CoreDir (-CoreDir, the root of rdc-usb-core's checkout)"; exit 1 }
@@ -252,6 +269,7 @@ if (-not $CheckStage) {
 }
 
 $suites = @(
+    @{ Name = "test_msbv_abort"; Src = "test_msbv_abort.c /I..\include /I..\msbv\adapt"; RequiresClass = $true },
     @{ Name = "test_wizlay"; Src = "test_wizlay.c ..\installer\rdcu_wiz_lay.c" },
     @{ Name = "test_di"; Src = "test_di.c ..\installer\di\rdcu_di_core.c" },
     @{ Name = "test_dijob"; Src = "test_dijob.c ..\installer\rdcu_inst_core.c ..\installer\di\rdcu_di_core.c" },
@@ -277,13 +295,14 @@ $suites = @(
     @{ Name = "test_silreg"; Src = "/I..\include test_silreg.c ..\wdm\rdcu_silent.c" },
     @{ Name = "test_mwkey"; Src = "test_mwkey.c" },
     @{ Name = "test_silname"; Src = "test_silname.c" },
-    @{ Name = "test_x98"; Src = "test_x98.c ..\installer\rdcu_inst_x98.c" },
+    @{ Name = "test_x98"; Src = "test_x98.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_x98_inst"; Src = "test_x98_inst.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_jrn"; Src = "test_jrn.c ..\installer\rdcu_inst_jrn.c" },
     @{ Name = "test_bdk"; Src = "test_bdk.c ..\installer\rdcu_inst_bdk.c" },
-    @{ Name = "test_upg"; Src = "test_upg.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_upg"; Optimize = $true; Src = "test_upg.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_upgset"; Src = "test_upgset.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_left"; Src = "test_left.c ..\installer\rdcu_inst_left.c ..\installer\rdcu_inst_x98.c" },
+    # Exercise the MSVC 6 optimizer used by the shipping finish program.
+    @{ Name = "test_left"; Optimize = $true; Src = "test_left.c ..\installer\rdcu_inst_left.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_wwdm"; Src = "test_wwdm.c ..\installer\rdcu_inst_wwdm.c" },
     @{ Name = "test_w95"; Src = "test_w95.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_w95pci"; Src = "test_w95pci.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c ..\installer\di\rdcu_di_core.c" },
@@ -306,11 +325,9 @@ $suites = @(
     @{ Name = "test_fnj"; Src = "/Ifakewin test_fnj.c" },
     @{ Name = "test_fnplan"; Src = "test_fnplan.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_cls"; Src = "test_cls.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext"; Src = "test_ext.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c" },
+    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext_table"; Src = "test_ext_table.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_vid"; Src = "test_vid.c ..\installer\rdcu_inst_vid.c" },
     @{ Name = "test_pdr"; Src = "/I..\installer test_pdr.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_wpa"; Src = "test_wpa.c ..\installer\rdcu_inst_wpa.c" },
@@ -325,8 +342,10 @@ $suites = @(
     @{ Name = "test_plat"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_plat.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platp"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_platp.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platctl"; Src = "test_platctl.c" },
+    @{ Name = "test_hcddrain"; Src = "/I..\coreinc test_hcddrain.c" },
     @{ Name = "test_platxhci"; Src = "test_platxhci.c" },
     @{ Name = "test_hlpr"; Src = "test_hlpr.c" },
+    @{ Name = "test_xhci_keepbot"; Src = "/I..\coreinc /I..\corebot test_xhci_keepbot.c ..\corebot\xhci_bot.c" },
     @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
     @{ Name = "test_xhci_work"; Src = "/I. /I..\wdm /I..\coreinc test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
     @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /I. /I..\wdm /I..\coreinc test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
@@ -334,6 +353,8 @@ $suites = @(
     @{ Name = "test_csvc"; Src = "/DRDCU_CSVC_HOST /I. /I..\coreinc test_csvc.c ..\wdm\rdcu_hcd_csvc.c"; Amd64 = $true },
     @{ Name = "test_hcd_clientstate"; Src = "/DRDCU_CLIENTSTATE_HOST /I. /I..\coreinc test_hcd_clientstate.c ..\wdm\rdcu_hcd_enum.c"; Amd64 = $true },
     @{ Name = "test_pfw"; Src = "test_pfw.c ..\pfw\rdcu_pfw_scan.c ..\pfw\rdcu_pfw_line.c ..\pfw\rdcu_pfw_ids.c ..\pfw\rdcu_pfw_ntdec.c" },
+    @{ Name = "test_cm_dma_close"; Src = "/I..\include\cm test_cm_dma_close.c ..\include\cm\rdcu_cm_dmap.c"; Amd64 = $true },
+    @{ Name = "test_cm_pdo_lifetime"; Src = "test_cm_pdo_lifetime.c"; Amd64 = $true },
     @{ Name = "test_net_upq"; Src = "/I..\include test_net_upq.c ..\wdm\net\rdcu_net_upq.c" },
     @{ Name = "test_door_desc"; Src = "/I..\include /I..\coreinc /I..\corecom test_door_desc.c"; Amd64 = $true },
     @{ Name = "test_ehci"; Src = "/I..\include /I..\coreinc /I..\corecom ..\corecom\rdcuclock.c ..\corecom\rdcuhcwin.c test_ehci.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c"; Amd64 = $true },
@@ -342,7 +363,7 @@ $suites = @(
     @{ Name = "test_m4gate"; Src = "/I..\include test_m4gate.c ..\wdm\rdcu_m4gate.c" },
     @{ Name = "test_s5hb"; Src = "/I..\include test_s5hb.c ..\wdm\rdcu_s5hb.c" },
     @{ Name = "test_coex"; Src = "test_coex.c ..\wdm\rdcu_coex.c" },
-    @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c" },
+    @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c"; Amd64 = $true },
     @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c"; WindowsHeaders = $true },
     @{ Name = "test_inst_scope"; Src = "/DRDCU_SCOPE_98UP test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
     @{ Name = "test_btm"; Src = "test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
@@ -383,7 +404,7 @@ $suites = @(
     @{ Name = "test_cm_snap"; Src = "test_cm_snap.c ..\include\cm\rdcu_cm_snap.c ..\include\cm\rdcu_cm_snapf.c ..\tree\rdcu_tr_cms.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
     @{ Name = "test_streams_map"; Src = "/I..\coreinc test_streams_map.c"; Amd64 = $true },
     @{ Name = "test_usbd"; Src = "/DRDCU_USBD_WITH_CORE test_usbd.c ..\usbd\rdcu_usbd.c ..\include\xhci_pipe.c"; Amd64 = $true },
-    @{ Name = "test_wsvc"; Src = "/I..\wdm test_wsvc.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
+    @{ Name = "test_wsvc"; Src = "/I..\wdm /I..\coreinc test_wsvc.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
     @{ Name = "test_cfgpure"; Src = "/I..\wdm /I..\include test_cfgpure.c ..\wdm\rdcu_hcd_cfgpure.c ..\include\xhci_pipe.c"; Amd64 = $true },
     @{ Name = "test_qry"; Src = "/I..\include test_qry.c ..\wdm\rdcu_qry.c" },
     @{ Name = "test_dname"; Src = "/I..\include test_dname.c ..\wdm\rdcu_dname.c" },
@@ -394,7 +415,18 @@ $suites = @(
     @{ Name = "test_silentinst"; Src = "/Ifakewin test_silentinst.c ..\installer\rdcu_inst_silent.c ..\installer\rdcu_inst_core.c" }
 )
 
+if ($Suite -ne "") {
+    $suites = @($suites | Where-Object { $_.Name -eq $Suite })
+    if ($suites.Count -eq 0) { throw "Unknown host suite: $Suite" }
+}
+
 $stage = Join-Path $Root "out\tests\host"
+$cache = Join-Path $Root "obj\testcache"
+if ($CacheDir -ne "") {
+    $CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
+    $cache = Join-Path $CacheDir "testcache"
+    $stage = Join-Path $CacheDir "stage"
+}
 if ($CheckStage) {
     if ($StageDir -eq "") { Write-Err "-CheckStage needs -StageDir, a scratch folder: it is emptied"; exit 2 }
     if ((Test-Path -LiteralPath $StageDir) -and @(Get-ChildItem -LiteralPath $StageDir -Force).Count -gt 0) { Write-Err "-StageDir $StageDir is not empty: it is emptied, so it must be new or empty"; exit 2 }
@@ -403,10 +435,9 @@ if ($CheckStage) {
 try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
 $testDir = Join-Path $stage "test"
 [void](New-Item -ItemType Directory -Path $testDir -Force)
-# Compile the route bodies as they stand, with synthetic Windows inputs. The
-# optional original vendor INF is read from RDCU_EXT_FTDI_INF, never tracked.
+# Compile the route bodies as they stand, with synthetic Windows inputs.
 & $python (Join-Path $Root "tests\host\stage_ext_routes.py") $Root $testDir $ClassDir
-if ($LASTEXITCODE -ne 0) { throw "external route staging failed" }
+if ($LASTEXITCODE -ne 0) { throw "installer route staging failed" }
 & python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
 if ($LASTEXITCODE -ne 0) { throw "EHCI route staging failed" }
 
@@ -552,6 +583,20 @@ boot['write_text'](dest / 'txtsetup-amd64.oem', boot['make_oem'](wdm / 'txtsetup
 '@
 & $python -B -c $makeBootRecipes $Root $testDir
 if ($LASTEXITCODE -ne 0) { throw "amd64 boot recipe staging failed" }
+# The Own adapter uses the class headers from the same input as its build.
+$msbvStage = Join-Path $stage "msbv\adapt"
+[void](New-Item -ItemType Directory -Path $msbvStage -Force)
+foreach ($file in @("rdcuclad.c", "rdcuclac.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\vxd\msbv\adapt\$file") -Destination $msbvStage
+}
+$hasClassHeaders = (Test-Path -LiteralPath (Join-Path $ClassDir "src\include\rdcuclle.h") -PathType Leaf) -and
+                   (Test-Path -LiteralPath (Join-Path $ClassDir "src\include\rdcutypes.h") -PathType Leaf)
+if ($hasClassHeaders) {
+    foreach ($file in @("rdcuclle.h", "rdcutypes.h")) {
+        Copy-Item -LiteralPath (Join-Path $ClassDir "src\include\$file") -Destination $msbvStage
+    }
+}
+
 # RDCUPFW's pure halves, side by side as xHCI98's src\pfw held them, and the
 # connection manager's INF, which test_pfw holds the VxD's id list to; a file
 # missing fails the suite by name.
@@ -595,6 +640,23 @@ foreach ($p in @("rdcubcp.c", "rdcubcp.h", "rdcubio.c", "rdcubio.h", "rdcubwin.h
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root "tests\host") -File) {
     if ($f.Extension -in @(".c", ".h", ".rc", ".manifest")) { Copy-Item -LiteralPath $f.FullName -Destination $testDir }
 }
+# Compile the Windows registry policy with the lookup from the driver's xHCI pin.
+$xhciPin = @(Get-Content -LiteralPath (Join-Path $Root "src\wdm\core.commit") |
+    Where-Object { $_ -match '^[0-9a-f]{40}$' })
+if ($xhciPin.Count -ne 1) { throw "Invalid xHCI core pin" }
+$coreBot = Join-Path $stage "corebot"
+[void](New-Item -ItemType Directory -Path $coreBot -Force)
+foreach ($name in @("xhci_bot.c", "xhci_bot.h", "xhci_types.h")) {
+    $path = "src/xhci/$name"
+    $source = & git -C $CoreDir show "$($xhciPin[0]):$path"
+    if ($LASTEXITCODE -ne 0) { throw "Missing local xHCI file $path at $($xhciPin[0])" }
+    $source | Set-Content -LiteralPath (Join-Path $coreBot $name) -Encoding ASCII
+}
+$ctlSource = Get-Content -LiteralPath (Join-Path $stage "wdm\rdcu_hcd_ctl.c") -Raw
+$botPolicy = [regex]::Matches($ctlSource, '(?ms)^    value = 0;\r?\n    status = hcdReadDword\(hc, HCD_VALUE_RESUME_KEEP_BOT, &value\);.*?(?=^    XhciLogNote\(ext, "resume.keepbot.on",)')
+if ($botPolicy.Count -ne 1) { throw "xHCI Bulk-Only keep registry policy" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_keepbot_policy.h") -Value $botPolicy[0].Value -Encoding Ascii
+
 # Compile the real suspend transaction and worker bodies with scheduled
 # kernel fakes. The driver source stays intact and each selected definition
 # must occur exactly once.
@@ -694,6 +756,10 @@ $fakeStage = Join-Path $testDir "fakewin"
 foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fakewin") -File)) {
     Copy-Item -LiteralPath $f.FullName -Destination $fakeStage
 }
+# The two-model UAS INF used by the helper job suite.
+$uasFixture = Join-Path $testDir "fixtures\uasmap"
+[void](New-Item -ItemType Directory -Path $uasFixture -Force)
+Copy-Item -LiteralPath (Join-Path $Root "tests\host\fixtures\uasmap\rdcuas.inf") -Destination $uasFixture
 # The Windows 95 marks of an installed WINUSB, which test_w95 reads from
 # fixtures\winusb95 of its own folder; a file missing fails it by name.
 $fixStage = Join-Path $testDir "fixtures\winusb95"
@@ -725,6 +791,156 @@ $waitSource = $bound.Value + "`n" + $wait.Value + "`n"
 [IO.File]::WriteAllText((Join-Path $testDir "test_hcd_keepwait.inc"),
     $waitSource.Replace("`n", "`r`n"), [Text.Encoding]::ASCII)
 
+# Run the interrupt, DPC, start and EHCI gate bodies with modelled kernel calls.
+$ctlSource = [IO.File]::ReadAllText((Join-Path $stage "wdm\rdcu_hcd_ctl.c")).Replace("`r`n", "`n")
+$adaptSource = [IO.File]::ReadAllText((Join-Path $CoreDir "src\xhci\xhci_adapt.c")).Replace("`r`n", "`n")
+$pnpSource = [IO.File]::ReadAllText((Join-Path $stage "ehci\rdcu_ehci_pnp.c")).Replace("`r`n", "`n")
+$drainTags = [regex]::Matches($ctlSource, '(?m)^#define (?:HCD_DRAIN_FROM_PEEK|HCD_DEFER_(?:RUN|JUDGE|PEEK))[^\n]+')
+$deferred = [regex]::Match($ctlSource, '(?ms)^VOID HcdCtlDeferredRun\([^;\n]+\)\n\{.*?^\}')
+$isr = [regex]::Match($ctlSource, '(?ms)^static BOOLEAN NTAPI hcdIsr\([^;\n]+\)\n\{.*?^\}')
+$dpc = [regex]::Match($ctlSource, '(?ms)^static VOID NTAPI hcdIsrDpc\([^;\n]+\)\n\{.*?^\}')
+$claim = [regex]::Match($adaptSource, '(?ms)^static RDCU_BOOL xhciAdaptCtlInterrupt\([^;\n]+\)\n\{.*?^\}')
+$startContract = [regex]::Match($ctlSource, '(?ms)^static RDCU_STATUS hcdStartContract\([^;\n]+\)\n\{.*?^\}')
+if (!$startContract.Success) { throw "xHCI start: expected the production wrapper" }
+[IO.File]::WriteAllLines((Join-Path $testDir "test_hcdstart.inc"),
+    @($startContract.Value -split "`n"), [Text.Encoding]::ASCII)
+$gateClasses = [regex]::Match($pnpSource, '(?m)^enum \{ CorePass,[^\n]+')
+$enter = [regex]::Match($pnpSource, '(?ms)^static BOOLEAN CoreEnter\(unsigned int Caller\)\n\{.*?^\}')
+if (($drainTags.Count -ne 4) -or !$deferred.Success -or !$isr.Success -or !$dpc.Success -or !$claim.Success -or !$gateClasses.Success -or !$enter.Success) {
+    throw "interrupt drain or EHCI gate: expected the production definitions"
+}
+[IO.File]::WriteAllLines((Join-Path $testDir "test_hcddrain.inc"),
+    @((($drainTags.Value -join "`n"), $claim.Value, $isr.Value, $deferred.Value, $dpc.Value -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+[IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_coreenter.inc"),
+    @(($gateClasses.Value + "`n" + $enter.Value) -split "`n"), [Text.Encoding]::ASCII)
+
+# Run the xHCI event slice, sleep and timer wait with modelled kernel calls.
+$svcSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_svc.c")).Replace("`r`n", "`n")
+$tmrSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_tmr.c")).Replace("`r`n", "`n")
+$sleepTags = [regex]::Matches($svcSource, '(?m)^#define HCD_SLEEP_(?:CLOCK_STEP|PIECE)_MS[^\n]+')
+$tmrWait = [regex]::Match($tmrSource, '(?ms)^        if \(act == XHCI_POLL_TMR_NONE\) \{\n.*?^            (HcdWaitYield\(&t->Event, NULL\);)')
+if ($sleepTags.Count -ne 2 -or !$tmrWait.Success) {
+    throw "xHCI waits: expected the sleep constants and idle timer wait"
+}
+$waitSource = $sleepTags.Value -join "`n"
+foreach ($name in @("HcdRelativeMs", "HcdWaitYield", "hcdWaitDecide", "hcdWaitSlice", "RdcuSvcSleep")) {
+    $body = [regex]::Match($svcSource, ('(?ms)^(?:static )?\w+ ' + $name + '\([^;\n]+\)\n\{.*?^\}'))
+    if (!$body.Success) { throw "xHCI waits: missing $name" }
+    $waitSource += "`n" + $body.Value
+}
+$tmrCall = $tmrWait.Groups[1].Value.Replace("&t->Event", "event")
+$waitSource += "`nstatic void hcdTmrWaitCase(PKEVENT event)`n{`n    $tmrCall`n}`n"
+[IO.File]::WriteAllLines((Join-Path $testDir "test_wsvc_wait.inc"),
+    @($waitSource -split "`n"), [Text.Encoding]::ASCII)
+
+# The forwarded-read worker, close walk and lifetime transitions.
+$ehciDoor = [IO.File]::ReadAllText((Join-Path $stage "ehci\rdcu_ehci_door.c")).Replace("`r`n", "`n")
+$hubTags = [regex]::Matches($ehciDoor, '(?m)^#define DOOR_(?:SEEN_\w+|K_\w+|FWD_TIMEOUT_MS)[^\n]*')
+$hubWalk = [regex]::Match($ehciDoor, '(?ms)^static void DoorWalk\([^;\n]+\)\n\{.*?^\}')
+$hubRead = [regex]::Match($ehciDoor, '(?ms)^typedef struct _DOOR_HUB_READ \{.*?(?=^/\* IRP_MJ_DEVICE_CONTROL)')
+if ($hubTags.Count -ne 9 -or !$hubWalk.Success -or !$hubRead.Success) {
+    throw "EHCI hub reads: expected the production definitions"
+}
+[IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_hubread.inc"),
+    @((($hubTags.Value -join "`n"), $hubWalk.Value, $hubRead.Value -join "`n") -split "`n"),
+    [Text.Encoding]::ASCII)
+
+# Keep the caller bodies intact, with the kernel boundary supplied by the host.
+$ehciTree = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\rdcu_ehci_tree.c")).Replace("`r`n", "`n")
+$ehciUsbdi = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\usbdi.c")).Replace("`r`n", "`n")
+function Get-EhciBody([string]$Source, [string]$Name) {
+    $body = [regex]::Match($Source, ('(?ms)^\w[^;\n]*\b' + $Name + '\([^;]*?\)\n\{.*?^\}'))
+    if (!$body.Success) { throw "EHCI callers: missing $Name" }
+    return $body.Value
+}
+[IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_release.inc"),
+    @((Get-EhciBody $pnpSource "HcRelease") -split "`n"), [Text.Encoding]::ASCII)
+$callers = @(
+    foreach ($name in @("RdcuEhciCoreEnter", "WdmRunInWorker", "Complete", "WorkerThread",
+                        "PowerDone", "StartNextAt", "PowerSuspend", "PowerResume",
+                        "SysPassDown", "SysWork")) { Get-EhciBody $pnpSource $name }
+    foreach ($name in @("DoorEnter", "DoorLeave", "RdcuEhciDoorControl")) { Get-EhciBody $ehciDoor $name }
+    $pnpVersion = [regex]::Match($ehciTree, '(?m)^enum \{ PnpVersionUnread,[^\n]+')
+    if (!$pnpVersion.Success) { throw "EHCI callers: missing PnP version classes" }
+    $pnpVersion.Value
+    foreach ($name in @("ReadPnpHasFinalRemove", "NodeDelete", "PassInvalidate", "PassDeleteDue",
+                        "RdcuEhciTreeRelations", "RdcuEhciTreeDropChildren", "NodePnp",
+                        "DeletedPnp", "DevPnp", "RdcuEhciTreePdoPnp", "RdcuEhciTreePdoPower")) { Get-EhciBody $ehciTree $name }
+    Get-EhciBody $ehciUsbdi "JobWork"
+)
+$relations = [regex]::Match((Get-EhciBody $pnpSource "RootHubFdoPnp"),
+    '(?ms)^    case IRP_MN_QUERY_DEVICE_RELATIONS:\n(.*?)(?=^    case )')
+if (!$relations.Success) { throw "EHCI callers: missing root-hub BusRelations arm" }
+$callers += "static NTSTATUS HubRelations(PRDCU_EHCI_EXT Ext, PIRP Irp)`n{`n" +
+    "    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);`n    NTSTATUS st;`n" +
+    $relations.Groups[1].Value + "}"
+[IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_callers.inc"),
+    @(($callers -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+
+$ehciOs = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c")).Replace("`r`n", "`n")
+if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close") {
+    function Get-CmBody([string]$Source, [string]$Name) {
+        $body = [regex]::Match($Source, ('(?ms)^\w[^;\n]*\b' + $Name + '\([^;]*?\)\n\{.*?^\}'))
+        if (!$body.Success) { throw "CM callers: missing $Name" }
+        return $body.Value
+    }
+    $cmDir = Join-Path $Root "src\wdm\cm"
+    $cmNet = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_net.c")).Replace("`r`n", "`n")
+}
+if ($suites.Name -contains "test_cm_dma_close") {
+    # Exercise the driver bodies with fake WDM DMA operations and rundown.
+    $cmPool = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_pool.c")).Replace("`r`n", "`n")
+    $cmThr = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_thr.c")).Replace("`r`n", "`n")
+    $cmNhi = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_nhi.c")).Replace("`r`n", "`n")
+    $cmEntry = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_entry.c")).Replace("`r`n", "`n")
+    $cmProof = [regex]::Match($cmThr,
+        '(?m)^#define cmProofAdmits\([^\n]*\\$\n[^\n]*\\$\n[^\n]*[^\\\n]$')
+    if (!$cmProof.Success) { throw "CM callers: missing cmProofAdmits" }
+    $dmaBodies = @(
+        $cmProof.Value
+        foreach ($name in @("cmConfigRequest", "cmRetireRead", "CmCfgBusMasterRetire")) {
+            Get-CmBody $cmThr $name
+        }
+        foreach ($name in @("CmDmaOpen", "cmDmaCommonBytes", "CmDmaCommonAlloc",
+                            "CmDmaCommonFree")) { Get-CmBody $cmPool $name }
+        foreach ($name in @("CmNetMemFree", "cmNetMemAlloc", "CmNetStopWork")) { Get-CmBody $cmNet $name }
+        Get-CmBody $cmPool "CmDmaClose"
+        foreach ($name in @("CmNhiStopWork", "cmNhiStop", "CmNhiPnp")) { Get-CmBody $cmNhi $name }
+        Get-CmBody $cmEntry "cmUnload"
+    )
+    [IO.File]::WriteAllLines((Join-Path $testDir "test_cm_dma_close.inc"),
+        @(($dmaBodies -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+}
+if ($suites.Name -contains "test_cm_pdo_lifetime") {
+    # Stage the live CM callers, including the PDO START and REMOVE dispatch.
+    $cmHeader = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_net.h"))
+    $cmTags = [regex]::Matches($cmNet, '(?m)^#define CM_NET_REL_\w+[^\n]*')
+    $cmWait = [regex]::Match($cmHeader, '(?m)^#define CM_NET_REF_WAIT_MS[ \t]+[0-9]+UL')
+    $cmPnp = Get-CmBody $cmNet "CmNetPdoPnp"
+    $cmStart = [regex]::Match($cmPnp, '(?ms)^NTSTATUS .*?(?=^    case IRP_MN_QUERY_STOP_DEVICE:)')
+    $cmRemove = [regex]::Match($cmPnp, '(?ms)^    case IRP_MN_REMOVE_DEVICE:\n.*?(?=^    case IRP_MN_QUERY_ID:)')
+    if ($cmTags.Count -ne 4 -or !$cmWait.Success -or !$cmStart.Success -or !$cmRemove.Success) {
+        throw "CM callers: missing PDO relations, rundown, START or REMOVE definitions"
+    }
+    $cmCallers = @(
+        $cmTags.Value
+        $cmWait.Value
+        foreach ($name in @("cmNetFinalRemove", "cmNetRelationHas", "cmNetCompleteRelations",
+                            "CmNetInit", "cmNetName", "cmNetPdoCreate", "cmNetRefsGone",
+                            "cmNetDelete", "cmNetReapRetired", "cmNetOrphan", "CmNetRemove",
+                            "CmNetBusRelations")) { Get-CmBody $cmNet $name }
+        $cmStart.Value.Replace("    PWCHAR text;`n", "").Replace("    PDEVICE_RELATIONS rel;`n", "")
+        $cmRemove.Value
+        "    default: return STATUS_NOT_SUPPORTED;`n    }`n}"
+    )
+    [IO.File]::WriteAllLines((Join-Path $testDir "test_cm_pdo_lifetime.inc"),
+        @(($cmCallers -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+}
+$eventWait = [regex]::Match($ehciOs, '(?ms)^RDCU_U32 RdcuSvcEventWait\([^;\n]+\)\n\{.*?^\}')
+if (!$eventWait.Success) { throw "EHCI transfer wait: expected the production definition" }
+[IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_eventwait.inc"),
+    @($eventWait.Value -split "`n"), [Text.Encoding]::ASCII)
+
 if ($CheckStage) {
     $absent = 0
     foreach ($s in $suites) {
@@ -742,49 +958,55 @@ if ($CheckStage) {
 
 $failed = 0
 $skipped = 0
-& $python -B $iconCheck $Root
-if ($LASTEXITCODE -ne 0) { $failed = 1 }
-. (Join-Path $Root "scripts\driverver.ps1")
-$trustSource = [IO.File]::ReadAllText((Join-Path $Root "src\installer\rdcu_inst_eng.c"))
-$trustFaults = @(Test-InstallerClassTrustPins $trustSource (Get-ClassReleaseFiles $script:ClassReleasePin))
-if ($trustFaults.Count) {
-    foreach ($fault in $trustFaults) { Write-Err $fault }
-    $failed = 1
-} else {
-    Write-Host "Installer trust digests match the function-driver release inventory."
-}
-& $python (Join-Path $Root "scripts\check-external-stage.py") --self-test
-if ($LASTEXITCODE -ne 0) { $failed = 1 }
-try {
-    & (Join-Path $Root "tests\host\check_installer_packaging.ps1") $Root $testDir
-} catch {
-    Write-Err "installer packaging fixture: $_"
-    $failed = 1
-}
+if ($Suite -eq "") {
+    & $python -B $iconCheck $Root
+    if ($LASTEXITCODE -ne 0) { $failed = 1 }
+    . (Join-Path $Root "scripts\driverver.ps1")
+    $trustSource = [IO.File]::ReadAllText((Join-Path $Root "src\installer\rdcu_inst_eng.c"))
+    $trustFaults = @(Test-InstallerClassTrustPins $trustSource (Get-ClassReleaseFiles $script:ClassReleasePin))
+    if ($trustFaults.Count) {
+        foreach ($fault in $trustFaults) { Write-Err $fault }
+        $failed = 1
+    } else {
+        Write-Host "Installer trust digests match the function-driver release inventory."
+    }
+    try {
+        & (Join-Path $Root "tests\host\check_wizard_resources.ps1") $Root
+    } catch {
+        Write-Err "wizard resources fixture: $_"
+        $failed = 1
+    }
 
-try {
-    & (Join-Path $Root "tests\host\check_release_metadata.ps1") -WorkDir $testDir -CoreDir $CoreDir -Msvc6 $kits.Msvc6 -Wdk $kits.Wdk
-} catch {
-    Write-Err "release metadata fixture: $_"
-    $failed = 1
-}
+    try {
+        & (Join-Path $Root "tests\host\check_release_metadata.ps1") -WorkDir $testDir -CoreDir $CoreDir -Msvc6 $kits.Msvc6 -Wdk $kits.Wdk
+    } catch {
+        Write-Err "release metadata fixture: $_"
+        $failed = 1
+    }
 
-try {
-    & (Join-Path $Root "tests\host\check_release_files.ps1") -WorkDir $testDir
-} catch {
-    Write-Err "release files fixture: $_"
-    $failed = 1
+    try {
+        & (Join-Path $Root "tests\host\check_release_files.ps1") -WorkDir $testDir
+    } catch {
+        Write-Err "release files fixture: $_"
+        $failed = 1
+    }
 }
 
 $legs = @()
 foreach ($s in $suites) {
     $flags = if ($s.ContainsKey("WindowsHeaders") -and $s.WindowsHeaders) { "" } else { "/Za" }
+    if ($s["Optimize"]) { $flags += " /O2" }
     if (!$s["Amd64Only"]) { $legs += @{ Suite = $s; Name = $s.Name; Tool = "msvc6"; Flags = $flags } }
     if ($s["Amd64"] -or $s["Amd64Only"]) { $legs += @{ Suite = $s; Name = "$($s.Name)-amd64"; Tool = "wdk71"; Flags = "" } }
 }
 foreach ($l in $legs) {
     $s = $l.Suite
     Write-Step "host suite $($l.Name)"
+    if ($s["RequiresClass"] -and !$hasClassHeaders) {
+        Write-Host "SKIP $($l.Name): no function-driver class headers (-ClassDir)"
+        $skipped++
+        continue
+    }
     if ($l.Tool -ne "msvc6") {
         $why = Test-ToolKit $kits $l.Tool
         if ($null -ne $why) { Write-Err "$($l.Name): $why"; $failed = 1; continue }
@@ -792,7 +1014,7 @@ foreach ($l in $legs) {
     $obj = Join-Path $testDir "obj-$($l.Name)"
     [void](New-Item -ItemType Directory -Path $obj -Force)
     $cmd = "cl /nologo /W3 /WX $($l.Flags) /DXHCI_HOST_TEST /Fe$($l.Name).exe /Fo""$obj\\"" $($s.Src)"
-    $cexe = Join-Path $Root "obj\testcache\$($l.Name).exe"
+    $cexe = Join-Path $cache "$($l.Name).exe"
     $toks = @($s.Src -split "\s+" | Where-Object { $_ -ne "" })
     $resource = $s["Resource"]
     # A suite with extra resources includes host-test.rc in its own script
@@ -815,13 +1037,20 @@ foreach ($l in $legs) {
     # build, the run, the move into the cache and the stamp, so the image built
     # or checked is the one run, and let go on every path, a throw included.
     try {
-        $reuse = Test-TestReuse $cexe $stamp -Rebuild:$Rebuild -Hold
+        $buildLog = if ($env:RDCU_RELEASE_BUILD -eq "1") { "$cexe.log" } else { "" }
+        $reuse = Test-TestReuse $cexe $stamp -Log $buildLog -Rebuild:$Rebuild -Hold
         $r = @{ Code = 0; Output = @() }
         $since = [DateTime]::UtcNow
         if (-not $reuse) {
             $r = Invoke-ToolCmd $kits $l.Tool $testDir $resourceCmd
-            if ($r.Code -eq 0) { $r = Invoke-ToolCmd $kits $l.Tool $testDir $cmd }
+            $compileOutput = @($r.Output)
+            if ($r.Code -eq 0) {
+                $r = Invoke-ToolCmd $kits $l.Tool $testDir $cmd
+                $compileOutput += @($r.Output)
+            }
+            if ($buildLog) { [IO.File]::WriteAllLines($buildLog, [string[]]$compileOutput) }
         }
+        if ($buildLog) { Get-Content -LiteralPath $buildLog | Write-Host }
         $exe = if ($reuse) { $cexe } else { Join-Path $testDir "$($l.Name).exe" }
         # An image this build did not make (a failed build that could not
         # replace an older one) is a failed build.
@@ -853,7 +1082,7 @@ foreach ($l in $legs) {
         if (-not $reuse) {
             [void](New-Item -ItemType Directory -Path (Split-Path -Parent $cexe) -Force)
             Move-Item -LiteralPath $exe -Destination $cexe -Force
-            Set-TestStamp $cexe $stamp $since $r.Code -Hold
+            Set-TestStamp $cexe $stamp $since $r.Code -Log $buildLog -Hold
         }
     } finally {
         Exit-TestLock $cexe

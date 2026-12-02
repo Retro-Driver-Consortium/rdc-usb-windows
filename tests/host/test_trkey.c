@@ -607,6 +607,85 @@ static int count(const char *b, const char *s)
     return n;
 }
 
+static int in_function(const char *source, const char *signature, const char *s)
+{
+    const char *body = strstr(source, signature);
+    const char *end;
+    const char *hit;
+
+    if (body == NULL) {
+        return 0;
+    }
+    end = strstr(body, "\r\n}");
+    hit = strstr(body, s);
+    return end != NULL && hit != NULL && hit < end;
+}
+
+static void test_eject_sources(const char *b)
+{
+    static const char *const usb[] = {
+        "static const char *usb_why(int d)\r\n{",
+        "static int usb_run(const USBREQ *q,",
+        "static void usb_eject_ui(HWND owner,",
+        "static int usb_run_eject(int d)\r\n{"
+    };
+    const char *reason = "it is not behind a Thunderbolt port";
+    const char *cli = "static int run_eject(void)\r\n{";
+    const char *details = "static void details_of(TR_TEXT *t, int i, int fetch)\r\n{";
+    const char *render = "static void details_eject(TR_TEXT *t, int d)\r\n{";
+    size_t i;
+
+    CHECK(in_function(b, "static int unit_of_node(int i)\r\n{",
+                      "\r\n        return tr_eject_target(d, usb_port_device(d), usb_listed(d),\r\n"
+                      "                               gw.N[d].UsbOf, gw.N[d].UnitOf);"),
+          "the window returns the common eject target for a selected devnode");
+    CHECK(in_function(b, cli,
+                      "\r\n        u = tr_eject_target(d, usb_port_device(d), usb_listed(d),\r\n"
+                      "                            gw.N[d].UsbOf, gw.N[d].UnitOf);\r\n"
+                      "        if (usb_port_device(u)) {\r\n"
+                      "            free(q);\r\n"
+                      "            return usb_run_eject(u);"),
+          "the command line dispatches the common eject target");
+    CHECK(in_function(b, details,
+                      "\r\n    case K_DEV: {\r\n"
+                      "        int d = n->Dn;\r\n"
+                      "        tr_printf(t, \"\\001%s\\n\", dn_name(&gw.N[d]));\r\n"
+                      "        details_eject(t, tr_eject_target(d, usb_port_device(d), usb_listed(d),\r\n"
+                      "                                         gw.N[d].UsbOf, gw.N[d].UnitOf));"),
+          "device details render the common eject target");
+    CHECK(in_function(b, "static void details_uport(TR_TEXT *t, int i, int fetch)\r\n{",
+                      "\r\n    if (p->Dn >= 0) {\r\n"
+                      "        int d = p->Dn;\r\n"
+                      "        details_eject(t, tr_eject_target(d, usb_port_device(d), usb_listed(d),\r\n"
+                      "                                         gw.N[d].UsbOf, gw.N[d].UnitOf));"),
+          "USB port details render the common eject target");
+    CHECK(in_function(b, render,
+                      "\r\n    if (!usb_port_device(d)) {\r\n"
+                      "        details_unit(t, d);\r\n"
+                      "        return;\r\n"
+                      "    }\r\n"
+                      "    if (gw.N[d].UsbRule == TR_UE_OFFER) {"),
+          "details render unit or USB wording according to the target");
+    CHECK(strstr(b, "usb_port_device(d) && !usb_listed(u)") == NULL &&
+          !in_function(b, details, "usb_port_device(n->Dn) || gw.N[n->Dn].UsbOf >= 0") &&
+          strstr(b, "tr_eject_pick(") == NULL,
+          "the former eject target overrides are gone");
+    CHECK(in_function(b, "static void ej_unit_run(HWND owner, int u, int fromTray)\r\n{",
+                      "if (usb_port_device(u))"),
+          "window and tray send USB targets to the USB refusal path");
+    CHECK(count(b, reason) == 2 &&
+          in_function(b, "static const char *ej_why_not(int u)\r\n{", reason),
+          "the Thunderbolt port refusal belongs to the Thunderbolt reason");
+    for (i = 0; i < sizeof(usb) / sizeof(usb[0]); i++) {
+        CHECK(strstr(b, usb[i]) != NULL &&
+              !in_function(b, usb[i], reason) &&
+              !in_function(b, usb[i], "ej_first(") &&
+              !in_function(b, usb[i], "ej_why_not("),
+              "USB details and refusals do not use the Thunderbolt reason");
+    }
+}
+
+/* Host fixture, no kernel IRQL or lock. */
 static void test_sources(void)
 {
     static const char *const tree[] = {
@@ -644,6 +723,7 @@ static void test_sources(void)
 
     b = slurp("../tree/rdcutree.c");
     if (b != NULL) {
+        test_eject_sources(b);
         CHECK(strstr(b, "#define TR_SETTINGS_KEY INST_TREE_KEY") != NULL,
               "the Tree's key is the installer's name");
         CHECK(count(b, "Software\\\\RDC") == 0,
@@ -661,6 +741,15 @@ static void test_sources(void)
               "the snapshot's files removed under RDCUTR32");
         CHECK(strstr(b, "\"rdcutr32-report.txt\"") != NULL,
               "the report's default file name rdcutr32-report.txt");
+        s = strstr(b, "static void details_uport(TR_TEXT *t, int i, int fetch)\r\n{");
+        e = s != NULL ? strstr(s, "\n}") : NULL;
+        if (e != NULL) {
+            char *call = strstr(s, "tr_speed_declare_text(t, speed, p->HaveV2, p->V2Proto, p->V2Flags,");
+            CHECK(call != NULL && call < e,
+                  "the USB port details use the tested speed declaration formatter");
+        } else {
+            CHECK(0, "the USB port details function was found");
+        }
         /* The move before the first read of the settings in WinMain. */
         s = strstr(b, "int WINAPI WinMain(");
         CHECK(s != NULL, "WinMain found");
@@ -681,6 +770,14 @@ static void test_sources(void)
         CHECK(strstr(b, "(default RDCUTR32)") != NULL &&
               strstr(b, "Default RDCUTR32,") != NULL,
               "the help says the default base RDCUTR32");
+        CHECK(in_function(b, "int tr_snap_main(int argc, char **argv)\r\n{",
+                          "\"RDC USB Tree\\n(View > Logging level), or run RDCUTR32 \"\r\n"
+                          "                   \"/setlevel rdcuxhci=<0-2>, then restart."),
+              "legacy snapshot switch message names /setlevel rdcuxhci=<0-2>");
+        CHECK(in_function(b, "static int probe_route(HANDLE device)\r\n{",
+                          "\"1. an rdcuxhci whose channel was set to level 0 (off). \"\r\n"
+                          "                      \"Run RDCUTR32 /setlevel rdcuxhci=1 to restore it, then \""),
+              "declined snapshot probe names level 0 and restores level 1");
         free(b);
     }
     b = slurp("../tree/rdcu_tr_core.c");

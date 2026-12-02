@@ -1,0 +1,15 @@
+{
+  "98se-present": {"guest": "98se", "mode": "present", "machine": "box3", "base": "win98-clean.qcow2", "cd": "win98se-4.10.2222.iso", "max_minutes": 460, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "98se-late": {"guest": "98se", "mode": "late", "machine": "box3", "base": "win98-clean.qcow2", "cd": "win98se-4.10.2222.iso", "max_minutes": 550, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "98se-x98gone-late": {"guest": "98se", "mode": "gone", "machine": "box3", "base": "win98-clean.qcow2", "cd": "win98se-4.10.2222.iso", "max_minutes": 555, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "me-present": {"guest": "me", "mode": "present", "machine": "box3", "base": "winme-sl-base.qcow2", "max_minutes": 450, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "me-late": {"guest": "me", "mode": "late", "machine": "box3", "base": "winme-sl-base.qcow2", "max_minutes": 525, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "2000-present": {"guest": "2000", "mode": "present", "machine": "box3", "base": "win2k-clean.qcow2", "max_minutes": 450, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "2000-late": {"guest": "2000", "mode": "late", "machine": "box3", "base": "win2k-clean.qcow2", "max_minutes": 510, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "xp-present": {"guest": "xp", "mode": "present", "machine": "local", "base": "winxp-base.qcow2", "max_minutes": 270, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "xp-late": {"guest": "xp", "mode": "late", "machine": "local", "base": "winxp-base.qcow2", "max_minutes": 290, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "7x64-present": {"guest": "764", "mode": "present", "machine": "local", "base": "win7-x64-base.qcow2", "max_minutes": 320, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "7x64-late": {"guest": "764", "mode": "late", "machine": "local", "base": "win7-x64-base.qcow2", "max_minutes": 365, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "10x64-present": {"guest": "1064", "mode": "present", "machine": "local", "base": "win10-x64-base.qcow2", "max_minutes": 350, "uas_fixture": "storejet", "uas_before": "UASPStor", "uas_after": "UASPStor", "uas_reason": "Windows' own by design of both installers"},
+  "10x64-late": {"guest": "1064", "mode": "late", "machine": "local", "base": "win10-x64-base.qcow2", "max_minutes": 390, "uas_fixture": "storejet", "uas_before": "UASPStor", "uas_after": "UASPStor", "uas_reason": "Windows' own by design of both installers"}
+}

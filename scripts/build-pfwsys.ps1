@@ -47,6 +47,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
+. (Join-Path $PSScriptRoot "release-command.ps1")
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 if ($Ddk -eq "") { $Ddk = if ($env:RDCU_W2KDDK) { $env:RDCU_W2KDDK } else { Join-Path $Root "tools\ntddk" } }
@@ -101,10 +102,15 @@ foreach ($fl in $Flavour) {
         "call ""$Ddk\bin\setenv.bat"" $Ddk free w2k x86",
         "set ""BUILD_ALT_DIR=$alt""",
         "cd /d ""$nt""",
-        "build -cZ"
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") {
+            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}\invoke-kit-build.ps1"' -f $PSScriptRoot
+        } else { "build -cZ" })
     )
     [System.IO.File]::WriteAllText($cmdFile, (($cmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$cmdFile`"" | Out-Null
+    Assert-ReleaseBatch $cmdFile
+    if ($env:RDCU_RELEASE_BUILD -eq "1") { & cmd /c "`"$cmdFile`"" | Out-Host }
+    else { & cmd /c "`"$cmdFile`"" | Out-Null }
+    if ($env:RDCU_RELEASE_BUILD -eq "1" -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $image = Join-Path $nt "obj$alt\i386\rdcupfw.sys"
     $err = Join-Path $nt "build$alt.err"
     if ((Test-Path -LiteralPath $err) -or -not (Test-Path -LiteralPath $image)) {

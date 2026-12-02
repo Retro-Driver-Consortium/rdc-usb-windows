@@ -140,3 +140,27 @@ UAS placement used the actual local USBDRV path with different bytes at
 the older flat path. The XP fixture passed the Basic floppy INF from its
 flat family folder into the staging transaction. Task 11.45-R tracks the
 guest readings.
+
+## Locked Bulk-Only storage upgrades and interrupted Realtek retirement
+
+For design record 0130, the MSVC 6.0 host suites passed 75 journal
+checks and 8347 installer engine checks. The journal fixture accepts
+a REG_SZ that fills its buffer including the NUL, supplies an omitted
+NUL when it fits, and rejects oversize values, a full value without
+a NUL, and embedded NUL bytes. The engine fixture writes and reads a
+64-digit OldHash using the production reader and the host registry
+seam.
+
+The Windows 98 SE host model held rdcumsc.sys locked during an upgrade.
+Undo reached the registry reader, restored the old pair and cleared
+the intent. The fixture verified the IN$ side image and WININIT.INI
+rename, simulated the rename, and retried Setup. The single emulator
+reading of the original failure is recorded in
+[issue 0066](../issues/0066-w98me-locked-storage-upgrade.md).
+A guest replay with the fix is pending.
+
+For interrupted Realtek retirement on NT, separate failed and truncated
+scan cases kept the row available and retained the journal and old CLASS
+folder during the move. A complete scan retried retirement. The
+existing read-error cases continued to block recovery until both files
+were readable.

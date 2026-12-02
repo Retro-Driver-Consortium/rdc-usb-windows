@@ -72,6 +72,9 @@ int inst_upg_binding(const char *image, char *out, size_t cap);
  * 2.4.0.0, XHCI98\ROOT_HUB before). */
 int inst_upg_x98_root(const char *id);
 
+/* An old UAS disk or IOS child. */
+int inst_upg_x98_uas_child(const char *id);
+
 /* The device id of an instance id: the id without its last part (after the
  * last backslash), which a new parent changes. 1 when it fits and has one. */
 int inst_upg_dev_part(const char *id, char *out, size_t cap);
@@ -175,12 +178,13 @@ int inst_upg_inf_files(const char *inf, const char *section,
                                    xhcicm to rdcucm (section 8)            */
 #define UPG_R_FILTERS       5   /* a filter list, xHCI98's filters taken
                                    out of it as read now (section 8)       */
+#define UPG_R_UAS          6   /* a UAS parent: xhciuas to rdcuas     */
 
 typedef struct UPG_STEP {
     int Rule;                       /* UPG_R_*                             */
     int Kind;                       /* JRN_K_*                             */
     const char *Target;
-    const char *New;                /* UPG_R_SET's data                    */
+    const char *New;                /* Value for SET, or a 9x UAS clear   */
 } UPG_STEP;
 
 /* What UPG_R_DEVICEPATH reads. */
@@ -196,6 +200,8 @@ typedef struct UPG_CTX {
 /* A host interface's (record 0056, section 8, Q1299). */
 #define UPG_CM_THEIRS   "xhcicm"
 #define UPG_CM_OURS     "rdcucm"
+#define UPG_UAS_THEIRS  "xhciuas"
+#define UPG_UAS_OURS    "rdcuas"
 
 /* 1 when name is xHCI98's (theirs) or this package's (ours) binding of a
  * device entry, a controller's or a host interface's, without regard to
@@ -360,7 +366,6 @@ int inst_upg_report_kept(unsigned shown, int complete, int ok);
 typedef struct UPG_REMOVED {
     unsigned long DevLeft;
     unsigned long SetLeft;
-    unsigned long OtherLeft;            /* the other drivers' sets (Q42)   */
     unsigned long PlanUnread;
     int PlanFull;
     unsigned long Failed;
@@ -385,11 +390,6 @@ int inst_upg_remove_rank(const char *id);
  * entry: it is removed after step 4 has removed its service (record 0056,
  * section 7.2, step 5; Q1346). */
 int inst_upg_legacy_node(const char *id, const char *service);
-
-/* xHCI98's record of the other drivers' sets it placed (Q42, roadmap
- * question 263), here outside the arrival's maps so that the name stays
- * xHCI98's. */
-#define UPG_X98_OTHER_KEY   "Software\\xhci98\\Other"
 
 /* A text value of a key's copy (inst_upg_copy_add's form), by its name in
  * any case: 1 and out (REG_SZ or REG_EXPAND_SZ, up to its first NUL); 0 no

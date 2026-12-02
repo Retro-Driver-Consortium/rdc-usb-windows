@@ -29,8 +29,9 @@ function Fail([string]$Message) {
 }
 
 $layout = @(@($sections["Version"]) -match '^LayoutFile\s*=')
-if ($layout.Count -ne 1 -or $layout[0] -notmatch '^LayoutFile\s*=\s*layout\.inf$') {
-    Fail "[Version] must use layout.inf"
+if ($layout.Count -ne 1 -or
+    $layout[0] -notmatch '^LayoutFile\s*=\s*layout\.inf\s*,\s*layout1\.inf\s*,\s*layout2\.inf$') {
+    Fail "[Version] must use layout.inf,layout1.inf,layout2.inf"
 }
 $dest = @(@($sections["DestinationDirs"]) -match '^Driver\.CopyOS\s*=')
 if ($dest.Count -ne 1 -or $dest[0] -notmatch '^Driver\.CopyOS\s*=\s*10\s*,\s*System32\\Drivers$') {

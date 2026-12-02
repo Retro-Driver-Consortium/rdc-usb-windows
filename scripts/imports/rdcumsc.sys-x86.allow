@@ -62,6 +62,10 @@ ntoskrnl.exe!PsTerminateSystemThread        all
 ntoskrnl.exe!RtlEqualUnicodeString          all
 ntoskrnl.exe!RtlInitUnicodeString           all
 ntoskrnl.exe!RtlQueryRegistryValues         all
+# RtlUnwind evidence: E:/rdc-usb-scratch/relprep/allow2/vmm-exports.txt
+# SHA-256 5388459336c8612607758604b4df4fd824e77524f61d7c99079834f32c6834f4
+# Lines 12 (98 FE), 24 (98 SE), 36 (ME). Input paths and hashes in testing record 0214.
+ntoskrnl.exe!RtlUnwind                     all  x86 SEH for native NT DOS-link discovery (FD record 0029 section 11.9, b924ffb5). Direct VMM32.VXD (VMM) registration, ordinal 5 on 98 FE, 98 SE and ME.
 ntoskrnl.exe!ZwClose                        all
 ntoskrnl.exe!ZwCreateKey                    all  Creates the volatile NT disk-class alias service key (FD record 0029 section 11.3, 2053802a)
 ntoskrnl.exe!ZwDeleteKey                    all  Cleans up the alias service key after a failed or deferred load (FD record 0029 section 11.3, 2053802a)

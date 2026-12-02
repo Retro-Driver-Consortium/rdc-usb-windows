@@ -98,7 +98,7 @@ If the item is grey ("Start at login (off for this computer)"), the program was 
 
 A USB device with a disk on it - a stick, a card reader, a USB or UAS disk - can be stopped on every Windows, 98 SE and ME included. The tree names it by its drive letter and marks it "  [can be stopped]".
 
-1. Select the device, or click the icon and choose it under "USB devices".
+1. Select the device, or anything under it, or click the icon and choose it under "USB devices".
 2. Choose Action > Safely Remove... (or press Delete, or right-click the device).
 3. The tool lists what will stop and asks you to confirm.
 4. The tool asks Windows to stop the device and tells you when you can unplug it.

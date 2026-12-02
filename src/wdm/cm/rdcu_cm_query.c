@@ -443,6 +443,19 @@ ULONG CmQueryAgeMs(ULONG ticksNow, ULONG ticksThen, ULONG incr)
     return cmQAddSat(ms, r * b / 10000UL);
 }
 
+/* IRQL: any; no lock. Convert the low word of the boot tick count.
+ * Splitting at 10000 keeps both fractional products in ULONG.
+ * Wrap the whole milliseconds and the sum modulo 2^32. */
+ULONG CmQueryBootMs(ULONG ticks, ULONG incr)
+{
+    ULONG fraction;
+
+    fraction = incr % 10000UL;
+    return ticks * (incr / 10000UL) +
+           (ticks / 10000UL) * fraction +
+           (ticks % 10000UL) * fraction / 10000UL;
+}
+
 /* IRQL: any; no lock; writes only the caller's buffer. Its one caller,
  * cmQAnswer (rdcu_cm_qryos.c), calls it after the query device's Lock is
  * released. */

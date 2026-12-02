@@ -74,7 +74,7 @@ The toolchains were read on a Windows 11 x64 host. From a fresh clone:
    - `WIN2KDDK.EXE` is a cabinet self-extractor; its cabinets are extracted into `tools/ntddk` (`bin/setenv.bat`, `inc`, `libfre`, `libchk`), with a local `tools/ntddk/bin/ddkvars.bat` that points the DDK at `tools/MSVC600`. No installer is run.
    - The Windows 2000 DDK's `bin/setenv.bat` writes into the kit's own folder each time it runs: its line `%BASEDIR%\bin\MkCDir %BASEDIR%` makes the `dirs` files of the kit's sample tree again (twelve files, at the kit's root and under `src`, in the kit as unpacked here), so every 32-bit build of `src/wdm` gives those files and their folders a new time, whatever their contents were. A kit folder that must stay as it is, as one shared with another project, cannot serve this build: name a copy of it with `RDCU_W2KDDK`. Read on a full build: the twelve `dirs` files and their twelve folders carried the time of that build's 32-bit `src/wdm` step, and nothing else under the kits did.
    - WDK 7.1's payload MSIs are laid out with `msiexec /a <msi> TARGETDIR=...` (an administrative install, which registers nothing) into `tools/WinDDK71`.
-   - The Windows 98 SE DDK is extracted into `tools/win98ddk-extracted`; xHCI98's builds copy the members they use from there, held to recorded hashes. `scripts/build-pfw.ps1` (`RDCUPFW.VXD`) also takes the kit with its files where its INFs place them, in `tools/win98ddk` (`bin/LINK.EXE` and `bin/MSPDB50.DLL`, as `BINS_DDK.INF`'s `[DestinationDirs]` gives them), when there is no `tools/win98ddk-extracted`, or named by `-W98Ddk` or `RDCU_W98DDK`; the two members are held to the same SHA-256 in either layout (roadmap question 1310). Its compiler is Open Watcom 2's; it needs no MSVC. The other builds that use the kit read it in the flattened layout alone.
+   - The Windows 98 SE DDK is extracted into `tools/win98ddk-extracted`; xHCI98's builds copy the members they use from there, held to recorded hashes. `scripts/build-pfw.ps1` (`RDCUPFW.VXD`) also takes the kit with its files where its INFs place them, in `tools/win98ddk` (`bin/LINK.EXE` and `bin/MSPDB50.DLL`, as `BINS_DDK.INF`'s `[DestinationDirs]` gives them), when there is no `tools/win98ddk-extracted`, or named by `-W98Ddk` or `RDCU_W98DDK`; the two members are held to the same SHA-256 in either layout (roadmap question 1310). Open Watcom 2 emits i386 COFF directly with `-eoc`. LINK 5.12 links the staged `RDCUPFW.VXD` under that name and places its code and data in separate LE objects (design record 0135). It needs no MSVC. The other builds that use the kit read it in the flattened layout alone.
 3. Install Open Watcom 2 from one of its release files (`tools/README.md` gives each file's size and SHA-256), set the `WATCOM` environment variable to its install folder (or, for the VxD builds, link that folder as `tools/watcom`), and check its four files against the SHA-256 values of `tools/README.md`.
 4. Fetch Python 3, QEMU and 7-Zip by the rows of the table above, check each file's SHA-256, install them (the build host used Scoop, `scoop install python qemu 7zip`) and put them on `PATH`.
 5. Clone to a path without a space: the DDK's `setenv.bat` takes its base directory verbatim, and xHCI98's build refuses such a path.
@@ -122,7 +122,7 @@ The release candidate collection (`build.ps1 -Rc`, or `scripts/build-rc.ps1` dir
 
 The whole build feeding `-Rc` reads the Windows 98 SE DDK extracted at `tools\win98ddk-extracted`, or the folder named by `RDCU_W98DDK` (`-W98Ddk` on the individual VxD, USB driver and port-filter builds, `-Ddk98` on the installer and class builds); the collection itself reads the built files. A folder or link named `tools\win98ddk` is a fallback for `scripts/build-pfw.ps1` alone; the other builds require the extracted folder and report the missing path or member.
 
-In full scope for release 2 development, `scripts/make-packages.ps1` makes seven required ready Setup images and up to three xHCI images for NT 3.1 to 4.0 per flavour in the base download's `BOOT\IMAGES` (design record 0002, section 9.8). The finalized 1.44 MB FAT12 layout includes each catalog. An oversized EHCI disk fails packaging. NTSETUP.TXT lists present images and any oversized xHCI images. Supply the explicit BOOT inputs through `-BootInputs` or `RDCU_BOOT_INPUTS`. An incomplete input set fails the base download. With no BOOT input directory configured, `scripts/build.ps1` selects developer partial staging and a distinct partial zip through `-NoFloppy`. See `scripts/README.md`, "The downloads", for the input layout and local Setup media.
+In full scope for release 2 development, `scripts/make-packages.ps1` makes seven required ready Setup images and up to three xHCI images for NT 3.1 to 4.0 per flavour in the base download's `BOOT\IMAGES` (design record 0002, section 9.8). The finalized 1.44 MB FAT12 layout includes each catalog. An oversized EHCI disk fails packaging. NTSETUP.TXT lists present images and any oversized xHCI images. Supply the explicit BOOT inputs through `-BootInputs` or `RDCU_BOOT_INPUTS`. An incomplete input set fails the base download. With no BOOT input directory configured, `scripts/build.ps1` selects developer partial staging and a distinct partial zip through `-NoFloppy`. See `scripts/README.md`, "The download", for the input layout and local Setup media.
 
 ## The checks
 
@@ -150,11 +150,59 @@ Phase 0 is done when, from a fresh clone, following this document, the build run
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-test.ps1 -Package out\pkg\<flavour> -Pfx <key>.pfx -PasswordFile <key>.pass -Wdk <WDK 7.1 folder>
 ```
 
-`make-packages.ps1` makes the build's download inputs (`out\dl\base\<flavour>\` and, with the external drivers, `out\dl\external\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The downloads", for the full sequence. For release 1, `make-packages.ps1` kept its build output names and separate external overlay. A one-off repack produced the published downloads listed in [the release directory index](../releases/README.md).
+`make-packages.ps1` makes the build's download tree (`out\dl\base\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The download", for the full sequence. From 0.1.2.0 the cut produces one release ZIP with a root readme and its SHA-256 sidecar. See [the release directory index](../releases/README.md).
 
 Release signing never uses the password file or the test key; it is a separate step the maintainers take by hand. `tests/test-sign-test.ps1 [-WorkDir <dir>] [-Wdk <WDK 7.1 folder>]` holds the option's cases, on a throwaway key the run makes in a scratch folder of its own: a password file inside the repository, reached through a junction, missing, with a second hard link, a folder, the `.cer`, empty, not one line of ASCII, or longer than 1,024 bytes, each refused; a `.cer` that is a symbolic link to the password file refused, where the run may make one; the key made and opened under the file's password; a wrong password stopping the signing; and, with `-Wdk`, a small image and its catalog signed. In every case the password is absent from the script's output, whole or with its white space taken out, and no certificate of the test subject is left in the current user's `My` or `CA` store.
 
-Starting with the next release, the guest stress and upgrade suites must both pass before every release.
+### The release gates
+
+Before every release cut, run both suites on the candidate built from the Windows commit being cut. Use the shared guest queue and give each suite a fresh round name and output directory. Use `--place <leg>=box2` to move a selected WHPX-capable leg to the remote WHPX host. See [the site settings](../tests/guests/gate/README.md#site-settings).
+
+```text
+python -B -I tests/guests/stress/gate.py submit --candidate <candidate.zip> --candidate-commit <windows-commit> --unsigned-payload <unsigned-base-download> --out <stress-out> --site <site.json> --queue <queue> --round <stress-round> --release-blocking
+python -B -I tests/guests/upgrade/gate.py submit --candidate <candidate.zip> --candidate-commit <windows-commit> --unsigned-payload <unsigned-base-download> --out <upgrade-out> --site <site.json> --queue <queue> --round <upgrade-round> --release-blocking
+python -B -I tests/guests/stress/gate.py collect --out <stress-out> --queue <queue>
+python -B -I tests/guests/upgrade/gate.py collect --out <upgrade-out> --queue <queue>
+```
+
+Use `run` with the same submission options to wait and collect in one command. With an unsigned base-download out folder as the candidate, submit and run can compute the payload inventory directly from the folder.
+
+- The stress suite installs the candidate fresh on single-CPU Windows 98 SE and XP. It uses hubs on RDC xHCI and EHCI controllers and covers hot-plug, Bulk-Only and UAS copies, Safely Remove, USB Tree report and quick save, and Restart Controller. The default stress selection includes every required leg, including the Windows 98 SE load with Safely Remove (`98se-load-clean`). Select `98se-load` explicitly for forced-removal diagnostics. Its verdict is nonblocking. See [the stress suite](../tests/guests/stress/).
+- The upgrade suite defaults to every required xHCI98 3.6.0.0 bridge leg in plan, submit and run. An omitted required leg leaves the gate INCOMPLETE unless another required leg fails. `--release-blocking` sets queue priority metadata. See [the upgrade suite](../tests/guests/upgrade/) and [the xHCI98 upgrade legs](../tests/guests/upgrade/x98/).
+
+| Guest | Required upgrade legs |
+| --- | --- |
+| Windows 98 SE | `x98-98se-present`, `x98-98se-late`, `x98-98se-x98gone-late` |
+| Windows ME | `x98-me-present`, `x98-me-late` |
+| Windows 2000 | `x98-2000-present` |
+| Windows XP | `x98-xp-present`, `x98-xp-late` |
+| Windows 7 x64 | `x98-7x64-present` |
+
+Use `--legs` to select optional shakedown legs. The native legs
+(`98se-upg`, `98se-uas`, `xp-upg`, `7x64-uas`, `10x64-restage`)
+use the unpublished RDC 0.1.1.0 package as an old-driver control and require
+`--previous <previous.zip>`. The optional `x98-10x64-present` uses the bridge.
+
+Fresh installs on 7 x64 and 10 x64 have separate installer emulator readings
+on earlier test builds. The Windows 10 x64 reading covers default Setup
+keeping inbox USBXHCI and explicit `/xhci` installing the RDC controller.
+Neither suite has a fresh-install leg for those systems, so the two gate
+verdicts do not attest to a fresh install of the cut candidate there.
+See [7 x64 installer readings](testing/installer-first-installs.md) and
+[10 x64 installer readings](testing/installer-first-installs-more-systems.md).
+
+Read each output's `verdict.json`. The top-level `verdict` is the suite decision, `legs` gives the required flag, checks, flakes and evidence for each leg, and `counts` tallies all leg verdicts. FLAKE-PASS means the leg recorded an allowed flake and all its required checks passed. INCOMPLETE means the evidence is missing or the reading is unfinished or invalid. Rerun the named legs under a new round and keep the original evidence intact. A release verdict must cover every required leg.
+
+Exit codes are 0 for PASS (or success from plan or submit), 1 for a required product check failure, 2 for incomplete required evidence, and 3 for command, input or staging errors that prevent the gate from producing a verdict. A queue or evidence-fetch fault affecting one leg leaves otherwise passing evidence INCOMPLETE. Cut the release only when both suites say PASS and each `candidate.commit` equals the cut commit. Each `candidate.payload_sha256` records the gated build's unsigned payload hash, which the cut compares with its own. The `candidate.sha256` value identifies the package used by the gate. The cut rebuilds that commit and its ZIP may differ from the gated package.
+
+The scripted cut in roadmap task 13.18 calls both suite entry points offline.
+
+```text
+python -I tests/guests/<suite>/gate.py judge --out <judge-out> --evidence <gate-evidence>/<suite>
+```
+
+For the scripted cut (`scripts\release-cut.ps1`, roadmap task 13.18), copy `<stress-out>/evidence` as `<gate-evidence>/stress/` and `<upgrade-out>/evidence` as `<gate-evidence>/upgrade/`, then pass `-GateEvidence <gate-evidence>`, as in the release checklist below. Each suite's `<suite-out>/evidence` folder contains `gate-inputs.json` with its candidate commit, unsigned payload hash, input hashes and queue states, plus the leg directories with `result.json`, the raw evidence used by the judge, and the wrapper logs.
+Starting with the next release, the guest stress and upgrade suites must both pass before every release. The upgrade suite includes the [xHCI98 to RDC guest legs](../tests/guests/upgrade/x98/README.md).
 
 ### Reuse of test programs
 
@@ -193,6 +241,32 @@ No image carries the folder it was built in, or any folder of the machine it was
 - **`__FILE__`.** The Windows 2000 DDK's remove-lock macros and the checked kits' `ASSERT` take it, and the kit's `build.exe` compiles by full path. The C files of the images that use one are staged with `#line 1 "<file>"` before their first line (`Copy-NamedSource`), which keeps their line numbers; the tracked files are unchanged. WDK 7.1's own `wdm.h`, whose checked `ASSERT` in inline routines takes it too, is staged the same way for the three test images it reached (`New-NamedKitHeaders`), first on the compiler's include path by the variable `CL`; the kit is not changed.
 
 `scripts/check-paths.ps1`, run by the build last, reads every image under `out\` but a stage's, narrow and wide, for the tree's root, the core's and the user's folder, each component by its name or by an 8.3 alias (`RDC-US~1`), and for any path with a drive letter that ends as a source, header, object, library or `.pdb` does. `scripts/paths/kept.allow`, whose rows let a path through in a test build alone, has none.
+
+## Release checklist
+
+1. Prepare the approved download readme for the candidate version and
+   cut date. Make the candidate commit available through its release tag.
+   Copy `<stress-out>/evidence` as `<gate-evidence>/stress/` and
+   `<upgrade-out>/evidence` as `<gate-evidence>/upgrade/`. Each verdict must
+   identify the same candidate commit.
+2. Set the kit variables for the build host. Run the scripted cut.
+
+   ~~~powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-cut.ps1 -Tag <tag> -ReleaseDate <yyyy-MM-dd> -Readme <file> -Out <empty-folder> -CacheDir <cache-folder> -Jobs <count> -GateEvidence <gate-evidence> -Sign Release
+   ~~~
+
+   The cut prepares detached pinned trees, runs the checks alongside
+   the shipped build, judges the retained evidence offline, signs and
+   verifies the release download. It prompts for the release key password at
+   the start. For a signed rehearsal use -Commit <full-hash> -DryRun
+   -Sign Test and supply the test key and password file.
+3. Read CUT-REPORT.txt in the cut output. Review the generated
+   record\release-record.patch and the downloaded file inventories.
+   Publish the verified ZIPs and their checksums and apply the record
+   through the release review.
+
+See [the release tooling](../scripts/README.md#cutting-a-release) for
+the optional inputs and standalone shipped build.
 
 ## Release scope
 

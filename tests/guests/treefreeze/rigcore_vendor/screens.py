@@ -1,0 +1,1466 @@
+"""What a guest's screen shows, by a few pixels, and the keys that answer
+it: the dialogs an unattended reading meets on Windows 98 SE and ME (the
+Add New Hardware wizard, its file copy, the restart question), on 2000
+and XP (the unsigned-driver question, the Found New Hardware wizard) and
+on Vista and 7 (the unsigned-driver question).
+
+The original pixel readings are xHCI98's (scripts/vm-matrix/lib/leghost.ps1 at
+xHCI98 3.6.0.0:
+Get-Leg98DialogOf, Invoke-LegXpLogoAnswer, Invoke-LegXpFnhPage,
+Get-LegNavyCount and the red band of Invoke-LegNt6UnsignedAnswer), carried
+over to Python with the same points and colours.
+"""
+
+import hashlib
+import os
+import shutil
+import time
+
+import qemuguest as q
+from rig98 import rig98_plan
+
+
+def navy(c):
+    return c[0] < 40 and c[1] < 40 and c[2] > 120
+
+
+def dim(c):
+    return 120 <= c[0] <= 150 and 120 <= c[1] <= 150 and 125 <= c[2] <= 160
+
+
+def title_colour(c):
+    """The active title colour: navy, or the blue of its gradient."""
+    return c[0] < 60 and c[2] > 100 and c[2] > c[1]
+
+
+def face_colour(c):
+    """The grey face of a 98 SE or ME dialog: (192,192,192) in the palette,
+    a few steps off in QEMU's screen."""
+    return min(c) >= 170 and max(c) <= 225 and max(c) - min(c) <= 24
+
+
+def titlebar(s, min_width=100):
+    """The topmost active title bar on a 98 SE or ME screen: (y, x0, x1),
+    the first row holding a run of at least min_width pixels of the active
+    title colour (navy, or the blue of its gradient) with a window frame
+    above it, or None. A run whose row above is mostly of the title colour
+    too (a desktop painted navy or blue, which is of that colour row after
+    row) is no title bar: it has no frame above it. The search starts at
+    the second row, so a title bar needs one row above it."""
+    for y in range(1, s.h - 40):
+        x = 0
+        while x < s.w:
+            if not title_colour(s.px(x, y)):
+                x += 1
+                continue
+            a = x
+            while x < s.w and title_colour(s.px(x, y)):
+                x += 1
+            b = x - 1
+            if b - a + 1 >= min_width:
+                above = sum(1 for xx in range(a, b + 1) if title_colour(s.px(xx, y - 1)))
+                if above * 5 < b - a + 1:
+                    return y, a, b
+    return None
+
+
+FACE_SHARE_MIN = 0.35
+
+
+def face_share(s, y0, x0, x1):
+    """The share of a 4-pixel grid under a title bar (rows 20 to 140 below
+    it) that is a dialog's grey face. The wizard, the file copy and the
+    boxes are mostly grey; a console window (black) and Explorer (white)
+    are not."""
+    n = m = 0
+    for y in range(y0 + 20, min(s.h, y0 + 140), 4):
+        for x in range(x0, x1 + 1, 4):
+            m += 1
+            if face_colour(s.px(x, y)):
+                n += 1
+    return float(n) / m if m else 0.0
+
+
+def white_field(s, y0, x0, x1):
+    """Whether the window under a title bar holds a white edit field (a run
+    of 120 white pixels in its next 200 rows): the "Copy files from" box."""
+    for y in range(y0 + 20, min(s.h, y0 + 220)):
+        run = 0
+        for x in range(x0, x1 + 1):
+            c = s.px(x, y)
+            if c[0] > 245 and c[1] > 245 and c[2] > 245:
+                run += 1
+                if run >= 120:
+                    return True
+            else:
+                run = 0
+    return False
+
+
+# The Insert Disk title on 98 SE, measured from the active title bar.
+INSERT_DISK_REGION = (1, 13, 4, 75)
+INSERT_DISK_TITLE = '63551cbf98563ca1b14fa9e33bdce36a67954572d1301121c7d305c9b6155250'
+
+
+def insert_disk_copy_field(s, y, x0, x1):
+    """Find the white rows above and below the path text in 98 SE's
+    Insert Disk source dialog."""
+    upper, lower = y + 166, y + 180
+    # The lower sample is followed by two more white rows in both dialogs.
+    top, bottom = upper - 1, lower + 3
+    if x0 < 2 or x1 + 2 >= s.w or bottom >= s.h:
+        return False
+    # The raised frame starts at the title and ends above any background
+    # controls. Its left highlight and right shadow must reach the field.
+    if not all(min(s.px(x0 - 2, yy)) > 245 and dim(s.px(x1 + 2, yy))
+               for yy in range(y, bottom + 1)):
+        return False
+    # The ks.sys and usbd.sys combo boxes start at different columns.
+    run = 0
+    for x in range(x0, x1 + 1):
+        if (min(s.px(x, upper)) > 245 and min(s.px(x, lower)) > 245
+                and min(s.px(x, top)) <= 245 and min(s.px(x, bottom)) <= 245):
+            run += 1
+            if run >= 120:
+                return True
+        else:
+            run = 0
+    return False
+
+
+def dialog98(s, recognize_restart=False, recognize_insert_disk=False):
+    """What a 98 SE or ME screen shows in front: 'wizard' (an active window
+    at least 420 pixels wide: the Add New Hardware wizard), 'copy-files'
+    (a smaller one with a white edit field), 'box' (a smaller one without:
+    Insert Disk, or a question such as System Settings Change), 'other'
+    (no active title bar with a frame above it, or no grey face under it: a
+    navy desktop, a console window) or 'unknown'. The fixed points xHCI98 read on
+    its q35 screens do not hold on these images, whose windows sit
+    elsewhere; the title bar is looked for instead. The watcher asks for
+    'restart', 'insert-disk' and 'insert-disk-copy' for the matching dialogs."""
+    if s is None:
+        return 'unknown'
+    t = titlebar(s)
+    if t is None:
+        return 'other'
+    y, x0, x1 = t
+    if y > s.h - 60:
+        return 'other'
+    # A dialog has a grey face under its title bar; a console window
+    # (black, or white at its edges) or Explorer is no dialog, and no key
+    # is sent to it.
+    if face_share(s, y, x0, x1) < FACE_SHARE_MIN:
+        return 'other'
+    # The white field search can see the wizard behind these prompts.
+    if recognize_restart and rig98_plan.is_restart_box(s.px, t):
+        return 'restart'
+    if (recognize_insert_disk and x1 - x0 >= INSERT_DISK_REGION[3]
+            and rig98_plan.region_hash(s.px, y, x0, INSERT_DISK_REGION) == INSERT_DISK_TITLE):
+        if insert_disk_copy_field(s, y, x0, x1):
+            return 'insert-disk-copy'
+        return 'insert-disk'
+    white = white_field(s, y, x0, x1)
+    # The wizard's picture panel fills its left part with teal; the file
+    # copy's "Copy files from" box, which can be as wide as the wizard,
+    # has none there.
+    if white and teal_left(s, y, x0, x1) < 1500:
+        return 'copy-files'
+    if x1 - x0 + 1 >= 420:
+        return 'wizard'
+    if white:
+        return 'copy-files'
+    return 'box'
+
+
+def teal_left(s, y0, x0, x1):
+    """Teal points on a 3-pixel grid in the left part of the window under
+    a title bar (150 pixels across, 240 down)."""
+    n = 0
+    for y in range(y0 + 20, min(s.h, y0 + 260), 3):
+        for x in range(x0 + 5, min(x1, x0 + 150), 3):
+            c = s.px(x, y)
+            if c[0] < 100 and c[1] > 100 and c[2] > 100 and abs(c[1] - c[2]) < 20:
+                n += 1
+    return n
+
+
+def blue_message(s):
+    """A screen of the system's text-mode messages ("Disk Write Error ...
+    Press any key to continue"): 80 by 25 characters of 9 by 16 pixels (720
+    by 400), at least 60 per cent of an 8-pixel grid the message's blue,
+    and a grey band (the message's title or a box)."""
+    if s is None or (s.w, s.h) != (720, 400):
+        return False
+    n = m = grey = 0
+    for y in range(4, s.h, 8):
+        for x in range(4, s.w, 8):
+            c = s.px(x, y)
+            m += 1
+            if c[0] < 40 and c[1] < 40 and c[2] > 120:
+                n += 1
+            elif min(c) >= 150 and max(c) <= 200 and max(c) - min(c) <= 10:
+                grey += 1       # the text mode's light grey, 168,168,168 in QEMU
+    return n * 10 >= m * 6 and grey >= 10
+
+
+def same_but_cursor(a, b):
+    """Whether two text-mode screens differ in at most one character cell
+    (9 by 16 pixels), the blinking cursor's. A message on screen shows
+    the same at every look but for that cell."""
+    if a is None or b is None or (a.w, a.h) != (b.w, b.h):
+        return False
+    if a.rgb == b.rgb:
+        return True
+    cells = set()
+    row = a.w * 3
+    for y in range(a.h):
+        ra = a.rgb[y * row:(y + 1) * row]
+        rb = b.rgb[y * row:(y + 1) * row]
+        if ra == rb:
+            continue
+        for x in range(a.w):
+            if ra[x * 3:x * 3 + 3] != rb[x * 3:x * 3 + 3]:
+                cells.add((x // 9, y // 16))
+                if len(cells) > 1:
+                    return False
+    return True
+
+
+def grid(s, step, pred):
+    n = 0
+    for y in range(8, s.h, step):
+        for x in range(8, s.w, step):
+            if pred(s.px(x, y)):
+                n += 1
+    return n
+
+
+def xp_yellow(c):
+    return c[0] > 220 and c[1] > 180 and c[2] < 50
+
+
+def xp_logo_triangle(s):
+    # Read from the EHCI rig's own XP RTM captures, run
+    # wininst-ehcibox-xprtm-ich9-r5, screens/b1-w002-logo.png.
+    # The signing icon's narrow tip and wider base distinguish it from
+    # Found New Hardware's yellow question mark.
+    for y in range(2, s.h - 20, 4):
+        for x in range(10, s.w - 10, 4):
+            if (xp_yellow(s.px(x, y)) and
+                    xp_yellow(s.px(x - 10, y + 20)) and xp_yellow(s.px(x + 10, y + 20)) and
+                    not xp_yellow(s.px(x - 6, y)) and not xp_yellow(s.px(x + 6, y))):
+                return True
+    return False
+
+
+def xp_fnh_no_driver(s):
+    """XP Luna's active no-local-driver page, which offers an Internet search."""
+    if s is None:
+        return False
+    # Read from wininst-ehcibox-xprtm-alone-r5, screens/b1-w002-logo.png
+    # and screens/b2-w002-logo.png. XP's Luna wizard has a white header,
+    # blue wizard icon and yellow question mark. Search wherever all
+    # the sampled points fit, including at the screen edges.
+    for y in range(96, s.h - 5):
+        for x in range(s.w - 440):
+            if (xp_yellow(s.px(x, y)) and xp_yellow(s.px(x + 9, y + 5))
+                    and s.px(x + 10, y - 43) == (255, 255, 255)
+                    and s.px(x + 340, y - 43) == (255, 255, 255)
+                    and s.px(x + 440, y - 56) == (0, 0, 255)
+                    and sum(title_colour(s.px(x + dx, y - 96))
+                            for dx in range(124, 177, 4)) >= 10):
+                return True
+    return False
+
+
+def xp_logo(s, any_size=False):
+    """'logo' for XP's "has not passed Windows Logo testing" box, 'sig2k'
+    for 2000's "Digital Signature Not Found", '' for neither. any_size
+    finds XP's box by the shape of its warning triangle at any resolution."""
+    if s is None:
+        return ''
+    if any_size:
+        if xp_logo_triangle(s):
+            return 'logo'
+    elif s.w == 1024 and s.h == 768:
+        if all(xp_yellow(s.px(x, y)) for x, y in ((343, 275), (338, 280), (348, 280))):
+            return 'logo'
+    teal = grid(s, 8, lambda c: c[0] <= 10 and 120 <= c[1] <= 135 and 120 <= c[2] <= 135)
+    if teal >= 100:
+        return 'sig2k'
+    return ''
+
+
+def xp_boot(s):
+    """True for XP's boot screen: almost all black, with the four-colour
+    flag's yellow block on it. A console window's black leaves the rest
+    of the screen visible, and a dialog covers much of it, so neither
+    passes. XP's last screen ("It is now safe to turn off your computer",
+    poweroff_screen) has the flag on black too, and is not the boot
+    screen. XP's own screen saver draws the same flag on black, so a
+    watcher sends a Shift before it takes this screen for a restart."""
+    if s is None:
+        return False
+    black = yellow = total = 0
+    for y in range(2, s.h, 4):
+        for x in range(2, s.w, 4):
+            total += 1
+            c = s.px(x, y)
+            if c[0] == 0 and c[1] == 0 and c[2] == 0:
+                black += 1
+            elif c[0] > 220 and c[1] > 180 and c[2] < 50:
+                yellow += 1
+    return (total > 0 and black * 20 >= total * 17 and yellow >= 15
+            and not poweroff_screen(s))
+
+
+# XP's "It is now safe to turn off your computer.", as its Standard PC HAL
+# draws it under the Windows flag: 213 by 11 pixels of white on black, each
+# row a 213-bit number in hex, one bit a pixel, the leftmost pixel its
+# highest bit. Read from
+# the EHCI rig's own captures of XP's last screen at 640x480 (four
+# captures, from two smoke runs, the same pixel for pixel; the message
+# at x 215 to 427, y 282 to 292). It is the only shutdown message kept:
+# no capture of 2000's last screen, nor of 98 SE's or ME's, was kept, so
+# none of those is recognised.
+XP_SAFE_W = 213
+XP_SAFE_ROWS = (
+    '000100000000000030000000000000019800000000000000000000',
+    '1d0000000000000040010002000000022000000000000000004000',
+    '090000000000000040010002000000022000000000000000004000',
+    '0bc11c0f1c49038ef383ce07a25f8077f8447225838e7b8f22f396',
+    '09012008a2490401444111022264408a20288a2604514448a24458',
+    '09013008a255060f47c111022244408a20288a2404114448a247d0',
+    '09010c08a2550191440111022244408a20288a2404114448a24410',
+    '09010408a2220091444111022244408a20108a2404514448a24451',
+    '1cc138089c22070f4380ce019e444072201071e4038e444f1e3391',
+    '000000000000000000000000000000000010000000000008000000',
+    '000000000000000000000000000000000020000000000008000000',
+)
+
+
+def _lit_bands(s):
+    """The bands of rows holding any pixel that is not black (a channel
+    of 40 or more), as (first row, last row) pairs."""
+    bands = []
+    top = None
+    row = s.w * 3
+    for y in range(s.h):
+        if max(s.rgb[y * row:(y + 1) * row]) >= 40:
+            if top is None:
+                top = y
+        elif top is not None:
+            bands.append((top, y - 1))
+            top = None
+    if top is not None:
+        bands.append((top, s.h - 1))
+    return bands
+
+
+def _band_matches(s, y0, rows, width):
+    """Whether the band of rows from y0 holds the message: its lit pixels
+    span exactly the message's width, each pixel of the message's bits is
+    white (every channel 200 or more) and each other one dark (every
+    channel below 40)."""
+    x0 = None
+    for y in range(y0, y0 + len(rows)):
+        for x in range(s.w):
+            if max(s.px(x, y)) >= 40:
+                if x0 is None or x < x0:
+                    x0 = x
+                break
+    if x0 is None or x0 + width > s.w:
+        return False
+    for i, hexrow in enumerate(rows):
+        bits = int(hexrow, 16)
+        y = y0 + i
+        for x in range(s.w):
+            c = s.px(x, y)
+            if x0 <= x < x0 + width:
+                on = (bits >> (width - 1 - (x - x0))) & 1
+            else:
+                on = 0
+            if on and min(c) < 200:
+                return False
+            if not on and max(c) >= 40:
+                return False
+    return True
+
+
+def poweroff_screen(s):
+    """XP's last screen under the Standard PC HAL, "It is now safe to turn
+    off your computer.": a band of lit rows exactly as high as the message
+    (XP_SAFE_ROWS) whose pixels are the message's, pixel for pixel, white
+    on black, wherever on the screen the band sits. Any other screen is
+    not it: a blank black screen, a cursor, a desktop, XP's boot screen,
+    a halt or stop message, or any other line of text, which has other
+    pixels. A shutdown message not kept as a capture (2000's, 98 SE's,
+    ME's) is not recognised either, so the host never ends such a guest."""
+    if s is None:
+        return False
+    for top, bottom in _lit_bands(s):
+        if bottom - top + 1 == len(XP_SAFE_ROWS) and _band_matches(s, top, XP_SAFE_ROWS, XP_SAFE_W):
+            return True
+    return False
+
+
+def fnh_navy(s):
+    """Points of a 16-pixel grid that are pure navy: the Found New Hardware
+    wizard's left panel on 2000 and XP."""
+    if s is None:
+        return -1
+    return grid(s, 16, lambda c: c[0] == 0 and c[1] == 0 and 128 <= c[2] <= 132)
+
+
+def nt6_red(s):
+    """Points of an 8-pixel grid in the red band of Vista's and 7's
+    "Windows can't verify the publisher of this driver software"."""
+    if s is None:
+        return 0
+    return grid(s, 8, lambda c: c[0] >= 170 and c[1] <= 50 and c[2] <= 50)
+
+
+class Watcher(object):
+    """Looks at the screen now and then and answers what it knows.
+    mode: '9x', 'xp' (2000 and XP) or 'nt6'. log(line) records each act."""
+
+    def __init__(self, port, layout, mode, shots, log, any_size_logo=False,
+                 require_ready_wizard=False, input_sender=None):
+        self.port, self.layout, self.mode, self.shots, self.log = port, layout, mode, shots, log
+        # XP's unsigned-driver box found at any screen size, not only
+        # 1024x768 (the caller's guest runs at another size).
+        self.any_size_logo = any_size_logo
+        self.require_ready_wizard = require_ready_wizard
+        self.input_sender = input_sender
+        self.waiting_wizard = None
+        self.scratch = os.path.join(shots, 'watch.ppm')
+        self.last = None
+        self.same = 0
+        self.copy_dirs = []
+        self.copy_typed = 0
+        self.setup_media_dir = None
+        self.boot = False
+        self.question_key = 'ret'
+        self.restart_key = 'ret'
+        self.restart_requested = False
+        self.fnh = True
+        self.n = 0
+        self.prefix = ''
+        self.box_turn = 0
+        self.blue_last = None
+
+    def keep(self, s, what):
+        self.n += 1
+        p = os.path.join(self.shots, '%sw%03d-%s.png' % (self.prefix, self.n, what))
+        try:
+            q.write_png(p, s)
+        except Exception:
+            pass
+        return os.path.basename(p)
+
+    unmatched = None
+
+    def unrecognised(self, s):
+        if s is None:
+            return
+        digest = s.digest()
+        if digest != self.unmatched:
+            self.unmatched = digest
+            self.log('modal not recognised (%s)' % self.keep(s, 'modal-not-recognised'))
+
+    def capture(self):
+        try:
+            return q.grab(self.port, self.scratch)
+        except (OSError, q.QmpError, ValueError, IndexError):
+            return None
+
+    def look(self):
+        """For XP and 2000, return True when a dialog action was attempted."""
+        try:
+            s = q.grab(self.port, self.scratch)
+        except Exception:
+            return
+        if self.mode == '9x':
+            self.look9x(s)
+        elif self.mode == 'xp':
+            if xp_boot(s):
+                # XP's own screen saver, after ten minutes with no key, is
+                # the same flag on black, moved about the screen: a Shift
+                # ends it and leaves a boot screen as it was. Only a flag
+                # still there after the Shift is a restart, which the
+                # caller reads in self.boot and ends its start.
+                q.send_chord(self.port, 'shift')
+                time.sleep(3)
+                try:
+                    s = q.grab(self.port, self.scratch)
+                except Exception:
+                    return
+                if xp_boot(s):
+                    self.boot = True
+                    return
+                self.log('xp screen saver ended by a Shift')
+            return self.lookxp(s)
+        else:
+            self.looknt6(s)
+
+    def clear_9x_history(self):
+        self.same = 0
+        self.last = None
+
+    def wait_for_wizard(self, s):
+        self.clear_9x_history()
+        digest = s.digest()
+        if digest == self.waiting_wizard:
+            return
+        name = self.prefix + 'wizard-wait.png'
+        q.write_png(os.path.join(self.shots, name), s)
+        self.waiting_wizard = digest
+        self.log('9x wizard: waiting for an enabled default button (%s)' % name)
+
+    def send_9x(self, name, send, value, *args):
+        """Pass the frame and input label to the sender before the callable and its arguments."""
+        if self.input_sender is None:
+            send(self.port, value, *args)
+        else:
+            self.input_sender(name, value, send, self.port, value, *args)
+
+    def look9x(self, s):
+        if blue_message(s):
+            # The system's own text-mode message: the blinking cursor keeps
+            # two looks from being identical, so the digest test below
+            # never fires. It is answered with Escape at the second look
+            # in a row that shows the same message, the cursor's cell
+            # masked.
+            self.same = 0       # a message between two looks of a dialog
+            self.last = None    # breaks their staying the same
+            if self.blue_last is not None and same_but_cursor(self.blue_last, s):
+                self.blue_last = None
+                name = self.keep(s, 'message')
+                q.send_chord(self.port, 'esc')
+                self.log('9x message: Escape (%s)' % name)
+                time.sleep(3)
+            else:
+                self.blue_last = s
+            return
+        self.blue_last = None
+        d = dialog98(s, recognize_restart=True, recognize_insert_disk=True)
+        if d not in ('wizard', 'copy-files', 'box', 'restart', 'insert-disk', 'insert-disk-copy'):
+            self.same = 0
+            self.last = None
+            return
+        if self.require_ready_wizard and d == 'wizard' and not ready_wizard98(s):
+            self.wait_for_wizard(s)
+            return
+        self.waiting_wizard = None
+        dig = s.digest()
+        if dig == self.last:
+            self.same += 1
+        else:
+            self.same = 0
+        self.last = dig
+        if self.same < 1:
+            return      # act only on a screen that stayed the same
+        name = self.keep(s, d)
+        if d == 'restart':
+            key = self.restart_key
+            # The monitor may close before it acknowledges the key.
+            self.restart_requested = key == 'ret'
+            self.send_9x(name, q.send_chord, key, self.layout)
+            self.log('9x restart: %s (%s)' % (key, name))
+        elif d in ('copy-files', 'insert-disk-copy'):
+            # Each folder of copy_dirs is offered once, in turn; a file
+            # none of them holds is skipped (Skip File, Alt+S) from then on,
+            # and the record says so.
+            dirs = self.copy_dirs or [r'C:\WINDOWS\OPTIONS\CABS']
+            t = self.setup_media_dir if d == 'insert-disk-copy' else None
+            if t is None and self.copy_typed < len(dirs):
+                t = dirs[self.copy_typed]
+                self.copy_typed += 1
+            if t is not None:
+                self.send_9x(name, q.send_chord, 'home')
+                self.send_9x(name, q.send_chord, 'shift-end')
+                self.send_9x(name, q.send_text, t, self.layout)
+                self.send_9x(name, q.send_chord, 'ret')
+                self.log('9x %s: typed %s (%s)' % (d, t, name))
+            else:
+                self.send_9x(name, q.send_chord, 'alt-s', self.layout)
+                self.log('9x %s: Skip File (%s)' % (d, name))
+        elif d == 'box':
+            # A question takes the phase's answer (Yes before the reading's
+            # own phase, No during it); Insert Disk has no such key and
+            # takes Enter, so a box still there at the next look gets
+            # Enter, and the two alternate.
+            self.box_turn += 1
+            k = self.question_key if self.box_turn % 2 else 'ret'
+            self.send_9x(name, q.send_chord, k, self.layout)
+            self.log('9x box: %s (%s)' % (k, name))
+        else:
+            self.send_9x(name, q.send_chord, 'ret')
+            self.log('9x %s: Enter (%s)' % (d, name))
+        self.same = 0
+        self.last = None
+        time.sleep(3)
+
+    def lookxp(self, s):
+        k = xp_logo(s, self.any_size_logo)
+        if k == 'logo':
+            name = self.keep(s, 'logo')
+            if self.any_size_logo:
+                # Software Installation and Hardware Installation share
+                # the warning triangle and Continue Anyway accelerator.
+                # Enter can choose STOP Installation on either box.
+                q.send_chord(self.port, 'alt-c', self.layout)
+                self.log('xp logo question at %dx%d: Continue Anyway (Alt+C, %s)' % (s.w, s.h, name))
+                time.sleep(4)
+                for _ in range(3):
+                    try:
+                        current = q.grab(self.port, self.scratch)
+                    except Exception:
+                        return True
+                    if xp_logo(current, True) != 'logo':
+                        break
+                    if current.digest() != s.digest():
+                        # Another signing dialog may have opened in its place.
+                        name = self.keep(current, 'logo')
+                    s = current
+                    q.send_chord(self.port, 'alt-tab')
+                    time.sleep(2)
+                    q.send_chord(self.port, 'alt-c', self.layout)
+                    self.log('xp logo question still visible: retried Continue Anyway (Alt+C, %s)' % name)
+                    time.sleep(4)
+                return True
+            # The box can open without the focus (its title bar pale):
+            # Alt+Tab brings it forward. Then Continue Anyway by its
+            # accelerator; where that leaves the box, Shift+Tab moves the
+            # focus one control back from STOP Installation and Enter
+            # presses the one reached, until the box is gone.
+            t = s.px(400, 227)
+            if t[0] > 50:
+                q.send_chord(self.port, 'alt-tab')
+                time.sleep(3)
+            q.send_chord(self.port, 'alt-c', self.layout)
+            time.sleep(4)
+            keys = 'alt-c'
+            for _ in range(3):
+                if xp_logo(q.grab(self.port, self.scratch)) != 'logo':
+                    break
+                q.send_chord(self.port, 'shift-tab')
+                time.sleep(1)
+                q.send_chord(self.port, 'ret')
+                keys += ', shift-tab, ret'
+                time.sleep(4)
+            self.log('xp logo question: Continue Anyway (%s; keys %s)' % (name, keys))
+            return True
+        if k == 'sig2k':
+            name = self.keep(s, 'sig2k')
+            q.send_chord(self.port, 'ret')
+            self.log('2000 box with the teal picture (Digital Signature Not Found: Yes, '
+                     'or Unsafe Removal of Device: OK): Enter (%s)' % name)
+            time.sleep(3)
+            return True
+        if self.fnh and self.cancel_xp_fnh_no_driver(s):
+            return True
+        if self.fnh and fnh_navy(s) >= 20:
+            dig = s.digest()
+            if dig != self.last:
+                self.last = dig
+                return
+            self.last = None
+            self.walk_fnh(s)
+
+    def cancel_xp_fnh_no_driver(self, s):
+        if not self.any_size_logo or not xp_fnh_no_driver(s):
+            return False
+        # The active title strip and the page must still be visible when
+        # we send Escape. A dialog that took focus meanwhile gets no key.
+        try:
+            s = q.grab(self.port, self.scratch)
+        except Exception:
+            return True
+        if not xp_fnh_no_driver(s) or xp_logo_triangle(s):
+            self.log('Found New Hardware no-driver page lost focus or closed before Escape')
+            return True
+        name = self.keep(s, 'fnh-no-driver')
+        q.send_chord(self.port, 'esc')
+        self.log('Found New Hardware offers an Internet search: Escape sent (%s)' % name)
+        return True
+
+    def fnh_title(self, s):
+        """The Found New Hardware wizard's navy panel: its topmost navy
+        point on an 8-pixel grid (x, y), or None. xHCI98's
+        Invoke-LegXpFnhPage reads the title bar above it."""
+        for y in range(8, s.h, 8):
+            for x in range(8, s.w, 8):
+                c = s.px(x, y)
+                if c[0] == 0 and c[1] == 0 and 128 <= c[2] <= 132:
+                    return (x, y)
+        return None
+
+    def walk_fnh(self, s):
+        """Walks the Found New Hardware wizard (2000, XP) to its end, as
+        xHCI98's walk-fnh step does: Alt+T ("No, not this time", XP), then
+        Enter on each page, the default button (Next, then Finish).
+        Keys go only to the wizard: its title bar, a strip of it read on
+        the first page just above the navy panel, must be active (dark
+        blue: XP's (0,84,227), the dark end of 2000's gradient; an inactive
+        one is pale or grey), and Alt+Tab brings it forward when it is not;
+        before each later Enter that strip must still read the same, or the
+        wizard is gone or behind another window and nothing is sent."""
+        name = self.keep(s, 'fnh')
+        pt = self.fnh_title(s)
+        if pt is None:
+            return
+        x0, x1 = max(0, pt[0]), min(s.w, pt[0] + 150)
+        y0, y1 = max(0, pt[1] - 22), max(0, pt[1] - 6)
+
+        def strip(scr):
+            return [scr.px(x, y) for y in range(y0, y1) for x in range(x0, x1, 2)]
+
+        def active(st):
+            reds = sorted(c[0] for c in st if not (c[0] > 200 and c[1] > 200 and c[2] > 200))
+            return bool(reds) and reds[len(reds) // 2] < 60
+
+        ref = strip(s)
+        if not active(ref):
+            q.send_chord(self.port, 'alt-tab')
+            time.sleep(3)
+            s = q.grab(self.port, self.scratch)
+            ref = strip(s)
+            if not active(ref):
+                self.log('Found New Hardware wizard not brought forward; no key sent (%s)' % name)
+                return
+        q.send_chord(self.port, 'alt-t', self.layout)
+        time.sleep(1)
+        q.send_chord(self.port, 'ret')
+        pages = 1
+        for _ in range(6):
+            time.sleep(10)
+            s2 = q.grab(self.port, self.scratch)
+            if xp_logo(s2, self.any_size_logo):
+                self.lookxp(s2)
+                continue
+            if self.cancel_xp_fnh_no_driver(s2):
+                break
+            if strip(s2) != ref:
+                break
+            self.keep(s2, 'fnh-page')
+            q.send_chord(self.port, 'ret')
+            pages += 1
+        self.log('Found New Hardware wizard walked: Alt+T, Enter on %d pages (%s)' % (pages, name))
+        time.sleep(3)
+
+    def looknt6(self, s):
+        if nt6_red(s) >= 100:
+            name = self.keep(s, 'unsigned')
+            # "Install this driver software anyway": the box opens without
+            # the focus; a click needs none. The pointer, not yet moved at
+            # the install, rests at the middle of the screen, on that
+            # choice of the centred box (xHCI98's reading).
+            q.hmp(self.port, 'mouse_button 1')
+            time.sleep(0.3)
+            q.hmp(self.port, 'mouse_button 0')
+            self.log('nt6 unsigned question: clicked at the pointer (%s)' % name)
+            time.sleep(5)
+
+    def escape98(self, allow_restart=False):
+        """98 SE and ME: the Add New Hardware wizard the controller raises
+        at every start while it has no driver, escaped when it is on the
+        screen (xHCI98's esc-wizard98 step). An opted-in phase can answer
+        a recognized restart question with its restart key. Returns True
+        when a key was sent."""
+        try:
+            s = q.grab(self.port, self.scratch)
+        except Exception:
+            return False
+        kind = dialog98(s, recognize_restart=allow_restart)
+        if kind == 'restart':
+            self.look9x(s)
+            return self.restart_requested
+        if allow_restart:
+            self.last = None
+            self.same = 0
+        if kind not in ('wizard', 'box'):
+            return False
+        name = self.keep(s, 'esc98')
+        q.send_chord(self.port, 'esc')
+        self.log('9x wizard escaped (%s)' % name)
+        time.sleep(3)
+        return True
+
+    def cancel_fnh(self, tries=8):
+        """2000 and XP: the Found New Hardware wizard for the controller,
+        while it has no driver, cancelled (Escape; Alt+Tab first when the
+        wizard does not have the focus). Returns what was done."""
+        done = 0
+        for _ in range(tries):
+            try:
+                s = q.grab(self.port, self.scratch)
+            except Exception:
+                time.sleep(3)
+                continue
+            if self.any_size_logo and xp_logo_triangle(s):
+                return 'signing dialog visible (%d wizard Escape attempts)' % done
+            if self.cancel_xp_fnh_no_driver(s):
+                done += 1
+                time.sleep(6)
+                continue
+            if fnh_navy(s) < 20:
+                return 'no wizard open (%d cancelled)' % done
+            self.keep(s, 'fnh-cancel')
+            q.send_chord(self.port, 'esc')
+            time.sleep(6)
+            s = q.grab(self.port, self.scratch)
+            if fnh_navy(s) >= 20:
+                q.send_chord(self.port, 'alt-tab')
+                time.sleep(3)
+                if self.any_size_logo:
+                    s = q.grab(self.port, self.scratch)
+                    if xp_logo_triangle(s):
+                        return 'signing dialog visible after Alt+Tab'
+                    if fnh_navy(s) < 20:
+                        continue
+                q.send_chord(self.port, 'esc')
+                time.sleep(6)
+            done += 1
+        return 'wizard still open after %d tries' % tries
+
+
+# Exact RGB fingerprints of the named screen regions. For a window,
+# the first crop locates the dialog and the remaining crops are relative
+# to it. The active caption/decoration is part of the fingerprint.
+WINDOW_TEMPLATES = {
+    '9x-wizard': (
+        # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/setup-w001-wizard.png
+        ((144, 9), '0000a80000a80000a8ffffffffffffffffffffffffffffff0000a80000a80000a80000a8',
+         ((0, 0, 159, 12),),
+         '0f0553fdb9141c214586d99bb3c717107eaee124cf4ae319b0a086a357af97c0'),
+        # buildclean/pfw98/fixtures/me-w001-wizard.png
+        ((140, 10), 'ffffff0000a8ffffffffffff0000a80000a80000a8ffffffffffffffffffffffffffffff',
+         ((0, 0, 154, 13),),
+         '003fe35b235c05fdd07bc02bd98c7e7e7d74f9225bceaf1ae44d0118c35f9526'),
+    ),
+    '9x-insert-copy': (
+        # decisions/x4p/runs/decisions.x4y-98se-xhci98/98se/screens/b4-w007-insert-disk-copy.png
+        ((60, 11), 'ffffff0000a80000a80000a80000a80000a80000a80000a80000a80000a80000a80000a8',
+         ((0, 0, 79, 14), (57, 144, 76, 16)),
+         '2094e6b4aeeb59ac3110933fe11dfd3e5c41dce2553764f6e89cb574979b1a2c'),
+    ),
+    '9x-insert': (
+        # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/b2-w016-insert-disk.png
+        ((56, 9), '0000a80000a8ffffffffffff0000a80000a80000a80000a80000a80000a80000a80000a8',
+         ((0, 0, 76, 12), (55, 32, 139, 13)),
+         '6d99bafdc123f7872f448931c32f041f89b27d3e7b9c76551354d58afed773ae'),
+    ),
+    'run': (
+        # auditfix/rigT/keyguard-fixtures/98-run.png
+        ((20, 12), 'ffffffffffff0000a80000a80000a80000a80000a80000a80000a80000a80000a80000a8',
+         ((0, 0, 68, 16), (4, 81, 46, 16)),
+         '540e1debbcea5289bd6b491c799b315ec4e6826c5d6f643642f987906dea3fd3'),
+        # auditfix/rigT/keyguard-fixtures/xp-run.png
+        ((4, 11), '0a1883036bfb69a7fef8f9fdf8f8fb085fea066cfcf1f6feffffff8188bf9dc5fdffffff',
+         ((0, 0, 62, 16), (6, 88, 40, 14)),
+         '3155c90e2afba18986e4386b49c30f899eca883992f719f3f0c5f8489603e06d'),
+        # x98regress/results/x98r2-2k/screens/x31ring-kbd-run-1.png
+        ((20, 11), '103073ffffffffffff18307b18307318347b18307b18347b18347b21347b18347b21387b',
+         ((0, 0, 50, 17), (8, 82, 39, 12)),
+         '3ddd36160a8f2f2512765da5a368d7b7eb5c51785c44fc38787e4730cc4e31ff'),
+        # plat1b/remote/me/screens/kbd-run-1.png
+        ((20, 11), '0000a80000a8ffffffffffff0000a80000a80000a80000a80000a80000a80000a80000a8',
+         ((0, 0, 50, 15), (6, 82, 39, 15)),
+         'ddc73371d33766026d526845833d43bbb0fdd36e56b0c5d9c4ba31116d9be972'),
+        # x98regress/results/x98r2-w7/screens/x31ring-kbd-run-1.png
+        ((4, 13), 'e5f1fed6e8fd5198ef81b1f07aa9ed75a3e96f9ce56a96e27299e11d59cce6f1feb8c2ce',
+         ((0, 0, 59, 21), (8, 94, 43, 17), (364, 2, 31, 20)),
+         'a88e1b7d14f17b6b844bab9b43abd81d6771bfc9200c33fbadfa6d41a8a90f4a'),
+        # treeread/results/treeread-tree-vista-r2/screens/kbd-first-run-1.png
+        ((4, 13), 'e5f1fed6e8fd5198ef81b1f07aa9ed75a3e96f9ce56a96e27299e11d59cce6f1feb8c2ce',
+         ((0, 0, 59, 17), (8, 96, 43, 17), (365, -1, 33, 17)),
+         '0b0d9da7ed49627331b40cee04738155117e84dac37f8f57ffe8f5ef044481ca'),
+        # win-next15/readings/xp64-release/screens/kbd-run-1.png
+        ((4, 17), 'ffffff0a1883036bfb69a7fef8f9fdf8f8fb085fea066cfcf1f6feffffff8188bf9dc5fd',
+         ((0, 0, 62, 22), (7, 87, 37, 12)),
+         'f370afbee50f77c9b90921e9f5a6620dc5a93174da32453f91a7eb4a3a1e2bae'),
+        # os-gaps/tbnet/results/osgaps-sk-e1-w10x86-r2/screens/setup-run-0.png
+        ((4, 18), '7cbae178b9e273b8e36fb7e46ab6e565b4e560b3e65bb2e757b0e75cb8f482bbe6f8f8f8',
+         ((0, 0, 53, 24), (2, 99, 37, 17), (364, 1, 23, 22)),
+         '16e5a2dbfbb08c31a78ea15e7dec796b9e8e18b23ed3b900c8c7bd14a2d32958'),
+        # os-gaps/rdcu/results/osgaps-sk-rdcu-81-p5/screens/kbd-run-1.png
+        ((24, 19), '28474ad2c869f0c85573282828282828283fb3b14a50283fb3c869f0c85f944728739869',
+         ((0, 0, 54, 23), (-161, 99, 31, 15), (196, 0, 36, 19)),
+         '0f4ac65e3cdfbf319a84a2dd0544e8cc6abda7579fcaa9100e32f0349ba6ff6a'),
+    ),
+    'admin-console': (
+        # os-gaps/rdcu/results/osgaps-sk-rdcu-81-p5/screens/setup-cmd.png
+        ((200, 10), 'f0c869b3632828283494b169f0c869d27f3428282828474ad2c869f0c85f944728286355',
+         ((0, 0, 233, 22), (400, -4, 45, 21)),
+         '62dec9f221bd7d9efe53685aa5339322ba0d41e005fc846ca3de438e2d2f3254'),
+    ),
+    'properties': (
+        # auditfix/rigT/cand/af5/stage/runs/auditfix-T-af5.auditfix.xp-hub-quick/xp/screens/setup-sig-1.png
+        ((0, 14), '0265f90368fa0663f00945c50a18830932a80956d90671fe0772fd0774fe8fc0feffffff',
+         ((0, 0, 144, 17),),
+         '104fb135b91086880a833294c1dce51c8dc209375a45e37994ab41f95745e8bc'),
+        # x98regress/results/x98r2-2k/screens/setup-sig-1.png
+        ((88, 10), '314d8c314d94314d8cffffffffffff315194ffffffffffff31518c39519431518c395594',
+         ((0, 0, 112, 16),),
+         'e68f07ce9eccb2746b8c7c83134c9aad4eab34dadd14d4d5b63dd16358acf1ca'),
+    ),
+    'properties-hardware': (
+        # auditfix/rigT/cand/af5/stage/runs/auditfix-T-af5.auditfix.xp-hub-quick/xp/screens/setup-sig-1.png
+        ((0, 14), '0265f90368fa0663f00945c50a18830932a80956d90671fe0772fd0774fe8fc0feffffff',
+         ((0, 0, 144, 17), (103, 272, 93, 18)),
+         '9a1775733a925a645561225051c6c1a97ab65ede0c62633cfad152587646eed7'),
+        # x98regress/results/x98r2-2k/screens/setup-sig-1.png
+        ((88, 10), '314d8c314d94314d8cffffffffffff315194ffffffffffff31518c39519431518c395594',
+         ((0, 0, 112, 16), (97, 251, 99, 17)),
+         '883cb2362969d379a8f848e261ecdb6900086099a7dd23711b323541fd244a09'),
+    ),
+    'signing': (
+        # auditfix/rigT/cand/af5/stage/runs/auditfix-T-af5.auditfix.xp-hub-quick/xp/screens/setup-sig-2.png
+        ((20, 12), '0164f90060f9d1e1fcffffffd2d4e80a1883045bf2bdd6fdffffffbfc3dfb2cffdf8fafe',
+         ((0, 0, 156, 19),),
+         '693e1fa28eab945606e4919d3586e502c3a2d7405fa8cff6baccba9a0d361b2f'),
+        # x98regress/results/x98r2-2k/screens/setup-sig-2.png
+        ((60, 4), '29418429458c294584ffffffffffff29498c29458431498c29498431498c29498c314d8c',
+         ((0, 0, 147, 16),),
+         'fe5c56d99c29dbdf7c73a8b3ed56ad03a0ee7f2808e221843f05217742a48c32'),
+    ),
+    '9x-copy': (
+        # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/b2-w017-copy-files.png
+        ((104, 9), 'ffffff0000a8ffffffffffff0000a80000a8ffffffffffff0000a80000a8ffffffffffff',
+         ((0, 0, 117, 11), (54, 143, 81, 15)),
+         'fc0a19874755d67a40cd406739531f286d9b99d0fc661fdfeb14815c5ef2ec15'),
+    ),
+    'xp-logo': (
+        # auditfix/rigT/keyguard-fixtures/xp-hardware-installation.png
+        ((100, 10), '9bc2fcf8f9fcb5bad90164f9d1ddf6ffffffc8dbfbd1dff9ffffff9ea4ce055deea7c9fc',
+         ((0, 0, 182, 13), (66, 39, 269, 17)),
+         '282b654d7976693d5c4e8eaea924f0aec082f3675cb3f1676b3005aef9560a0e'),
+        # auditfix/rigT/keyguard-fixtures/xp-software-installation.png
+        ((0, 12), '0160f50265f90368fa0663f00945c50a18830932a80956d90671fe0772fd0774fe0954d3',
+         ((0, 0, 160, 13),),
+         '62b2f7841d24af1028abf6227e95c3af05952df3c32d88ca4ae78b2b284fc7a8'),
+    ),
+    'xp-fnh': (
+        # auditfix/rigT/keyguard-fixtures/xp-fnh.png
+        ((164, 8), '0452e20058ebffffffffffffaaafd49db3e80930ad0055ead0dffbffffffb5c3ea0a1883',
+         ((0, 0, 198, 12),),
+         '0460751284ebb958bd83e5f28de524f39c149abcfa34cd6015641fa032267281'),
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/setup-w001-fnh-cancel.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16),),
+         'ab07f884447f800104d202672f7f0dad72af15aa2f035319d2f256e11a959cdf'),
+    ),
+    'xp-fnh-internet': (
+        # auditfix/rigT/keyguard-fixtures/xp-fnh.png
+        ((164, 8), '0452e20058ebffffffffffffaaafd49db3e80930ad0055ead0dffbffffffb5c3ea0a1883',
+         ((0, 0, 198, 12), (163, 167, 284, 29)),
+         'ad6999bdcfa8f005c8e6370873e13e8a50a94d26a887d4121463b7eef6f93e35'),
+    ),
+    'w2k-fnh-page': (
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/b2-w001-fnh.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16), (164, 29, 257, 46)),
+         '08b388633bee0bd268399b5f451659d01d04658afccd5582341416261bf0924e'),
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/b2-w002-fnh-page.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16), (14, 24, 223, 20)),
+         '7c76b568b1ea4a43e06b85e93070c1012bbfe004d0bdb94a30cfe85cdac14cd5'),
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/b2-w003-fnh-page.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16), (14, 24, 201, 20)),
+         '3b1aa71ed31008c35a26b50633a548ece8bf8eafed7ae513c7c861577aedf8b4'),
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/b2-w004-fnh-page.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16), (14, 24, 230, 20)),
+         '794894c34104c5bcc39b627118ef0c1ee9caa3338ee71a4fa4f3fd7894db932d'),
+        # newrigs/results/newrigs-uas-2000-xhci-r2/screens/b2-w005-fnh-page.png
+        ((152, 3), '395994425d9c39599cffffffffffff425d9c42599c425d9c395d9c425d9c425d9c425d9c',
+         ((0, 0, 170, 16), (164, 29, 257, 46)),
+         '9664d00471dd4a46cf9811e5a7130b147119f508381a5ac6711c9ecbc8d4d79f'),
+    ),
+    'xp-fnh-next': (
+        # auditfix/rigT/cand/af5/stage/runs/auditfix-T-af5.auditfix.xp-hub-report/xp/screens/install-w003-fnh-page.png
+        ((164, 7), '0452e20058ebffffffffffffaaafd49db3e80930ad0055ead0dffbffffffb5c3ea0a1883',
+         ((0, 0, 192, 14), (170, 228, 161, 18)),
+         '7bc1474c20d074e0332b23014d0edcfc2b283ad54a64f33ad29a1faf351689ce'),
+    ),
+    'xp-fnh-finish': (
+        # auditfix/rigT/cand/af5/stage/runs/auditfix-T-af5.auditfix.xp-hub-report/xp/screens/install-w004-fnh-page.png
+        ((164, 7), '0452e20058ebffffffffffffaaafd49db3e80930ad0055ead0dffbffffffb5c3ea0a1883',
+         ((0, 0, 192, 14), (166, 29, 253, 47)),
+         '11aae61b78245db77a7c2c54c4779d9973fe15ad774b22576f373217994ddaaf'),
+    ),
+    'xp-fnh-no-driver': (
+        # pkgset/guest/g8/runs/pkgset-guest8-final.pkgset.l5/xp/screens/install-a-w004-fnh-no-driver.png
+        ((108, 7), 'c9cce30452e2c7dafaffffffaaafd40937b50058eb0932ad8188bfffffffe9eef90452e2',
+         ((0, 0, 193, 18), (16, 30, 417, 16)),
+         'b7ade717199cf6a13ea71dbf320653efd6c5261eb9ad885b32a54d02111b8dee'),
+    ),
+    'sig2k': (
+        # nvme34t/cxA-runs/nvme34t-a-w2k-ship/screens/install-w002-sig2k.png
+        ((92, 9), '314d8c31498c314d94314d8cffffff314d8c315194314d8c315194ffffff39519431518c',
+         ((0, 0, 189, 13),),
+         '4bf23fc25a419bc987c62972e95ab2ca3d27673f2476fff794ce619d23535eb3'),
+    ),
+    'unsafe-removal': (
+        # win-next8/remote/a/2000/screens/b2-w001-sig2k.png
+        ((168, 10), '5a7db5637dbd637db56382bd637db56382bd6382b56382bd6382b56b82bd6382bd6386bd',
+         ((0, 0, 191, 13),),
+         'ebf7b6bb7ff7e11ff4bbb3e1546270dbc66207e52fa9c897a43be3341ab59abb'),
+    ),
+    'unsigned': (
+        # x98regress/results/x98r2-w7/screens/b1-w001-unsigned.png
+        ((356, 17), 'd99bd4ffeabae10072edeaeaed7200da72baf9ffd4e70072edeafff39b00db0100db009b',
+         ((0, 0, 399, 22), (411, -27, 30, 14), (24, 140, 172, 23)),
+         '2436b72c319f39ba5e8713a37fb5a8f921ac5c08f780e658141d8e0a30cc1f68'),
+        # os-gaps/tbnet/results/osgaps-sk-e1-vista-r3/screens/b1-w001-unsigned.png
+        ((364, 16), 'd99bd4ffeabae10072edeaeaed7200da72baf9ffd4e70072edeafff39b00db0100db009b',
+         ((0, 0, 407, 22), (422, -28, 27, 13), (31, 141, 172, 21)),
+         'ef1a801cf18745addeb9c84d2586315b977f2d87e1368bf978f929df55312a71'),
+        # os-gaps/tbnet/results/osgaps-sk-e1-w10x86-r2/screens/b1-w001-unsigned.png
+        ((356, 16), 'ffdb90e0003aeddbdbed3a00da3a90f9ffb6e7003aeddbfff26600db0100db0066f3ffff',
+         ((0, 0, 397, 25), (-56, -39, 7, 7), (3, 145, 197, 24)),
+         'c1b8861e753ebd61e34262dfa7514925124b8f41616a10aca939a4434f2a6e1f'),
+    ),
+    'consent-vista': (
+        # os-gaps/tbnet/results/osgaps-sk-e1-vista-r3/screens/setup-consent.png
+        ((36, 9), 'ffffffd49b009bd4ffffffeaba7272baead49b72baeaffeaba729bd4eaba7272baeaffff',
+         ((0, 0, 173, 29), (-48, -66, 325, 23), (299, -96, 33, 18)),
+         '8c84624316cb03d877716e593bbe5e8d58bb5d41e199da042be9ecd118faa4f8'),
+    ),
+    'consent-7': (
+        # os-gaps/tbnet/results/osgaps-sk-e1-w7/screens/setup-consent.png
+        ((36, 13), 'd49b009bd4ffffffeaba7272baead49b72baeaffeaba729bd4eaba7272baeaffffffffff',
+         ((0, 0, 176, 20), (-150, -62, 372, 46), (216, -90, 34, 21)),
+         'df16845c5b88a8735fb704c588fe68db980d541ddbb4f1feac2f8831d694e3c7'),
+    ),
+    'consent-10': (
+        # os-gaps/tbnet/results/osgaps-sk-e1-w10x86-r2/screens/setup-consent-0-0.png
+        ((24, 6), '1e1e1e1c1c1c1b1b1b1a1a1a1717171111110e0e0e0d0d0d0c0c0c060606010101000000',
+         ((0, 0, 298, 25), (-2, -121, 140, 18), (-1, -90, 368, 52)),
+         '8df43f2c917cef31f5477c5b213dde2c3be68fd59a7839224f8958626e74420c'),
+    ),
+    'consent-winx': (
+        # os-gaps/rdcu/results/osgaps-sk-rdcu-81-p5/screens/setup-consent.png
+        ((68, 7), 'ffffffffdb903a003a90dbffffffb6660000003a90dbffffffb6660000003a90dbffffff',
+         ((0, 0, 180, 18), (-150, -66, 373, 41), (219, -105, 34, 25)),
+         '5693fbb22c70b94d3b43274280f32340e3ece1ce8e496fd35d5cfb5b3e2f65c1'),
+    ),
+}
+
+FIXED_TEMPLATES = {
+    # Match the entire desktop with only the taskbar clock area omitted.
+    # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/setup-desktop.png
+    'desktop-98se': ((640, 480),
+        ((0, 0, 640, 458), (0, 458, 582, 19), (634, 458, 6, 19), (0, 477, 640, 3)),
+        '9cc768dfc59c49b85abb2fe1e18b72fb0212fbe6225afb1e12dc00680079a88e'),
+    # plat1b/remote/me/screens/setup-desktop.png
+    'desktop-me': ((640, 480),
+        ((0, 0, 640, 458), (0, 458, 577, 19), (634, 458, 6, 19), (0, 477, 640, 3)),
+        'd73622feab46e6aedf5431a32441e376c037aeaa5af71a88c655c0a215a18443'),
+    # treeread/res/treeread-tree-vista/screens/mouse-before-a.png
+    'desktop-vista': ((800, 600),
+        ((0, 0, 800, 571), (0, 571, 730, 27), (796, 571, 4, 27), (0, 598, 800, 2)),
+        'cd796072ed22d93d260e0209904995eded7ede2096549d706b8b082748637886'),
+    # wininst/WSB2-stage/runs/final.wininst.wsb2-w7-xhci-bot/reading/7/screens/setup-desktop.png
+    'desktop-7': ((800, 600),
+        ((0, 0, 800, 563), (0, 563, 722, 36), (785, 563, 15, 36), (0, 599, 800, 1)),
+        '2134f73254b9e7573426d8a6e058564e764ca9035b882e4704a16655e2ab5bba'),
+    # os-gaps/rdcu/results/final.os-gaps.rdcu-81/screens/setup-desktop.png
+    'desktop-81': ((1024, 768),
+        ((0, 0, 1024, 730), (0, 730, 947, 37), (1016, 730, 8, 37), (0, 767, 1024, 1)),
+        '72e6e7e41d0eb30d76ad866922bdebcfbd2c1557313ffd697879edfeb1366e42'),
+    # Start closes on loss of focus. Match the search-field frame and
+    # adjacent controls at the taskbar, leaving room for text and the icon.
+    # wininst/WSB2-stage/runs/final.wininst.wsb2-w7-xhci-bot/reading/7/screens/setup-search-dvorak-D.png
+    'start-search-7': ((800, 600),
+        ((16, 516, 8, 26), (24, 516, 216, 4), (24, 537, 216, 5),
+         (236, 520, 9, 17), (264, 515, 100, 28), (9, 543, 392, 7)),
+        'a8e8a887cc21245ad7f76420ad9525b88890b68a15b7df035b3e35550fe5967b'),
+    # x98regress/results/x98r2-2k/screens/x31ring-kbd-0.png
+    'desktop-2000': ((1024, 768),
+        ((0, 0, 1024, 738), (0, 738, 935, 28), (1020, 738, 4, 28), (0, 766, 1024, 2)),
+        'dedbee6207b8f524d13b071e2f3beb4c8a90029f9b2b1e957fdbb0f0414bf882'),
+    # plat1b/remote/xp/screens/kbd-0.png and setup-desktop.png (with the balloon).
+    'desktop-xp': ((1024, 768),
+        ((0, 0, 1024, 737), (0, 737, 972, 29), (1020, 737, 4, 29), (0, 766, 1024, 2)),
+        'ab36fd80b08e80f6f8ba9b262515835d89e511801610550013e6855b67163717'),
+    'desktop-xp-setup': ((1024, 768),
+        ((0, 0, 1024, 737), (0, 737, 972, 29), (1020, 737, 4, 29), (0, 766, 1024, 2)),
+        'cd86dfb740270e04441f2835d7a58185cae844164bf02005433b9df53ab649bf'),
+    # os-gaps/tbnet/results/osgaps-sk-e1-xp64-r2/screens/setup-desktop.png
+    'desktop-xp64': ((1280, 800),
+        ((0, 0, 1280, 765), (0, 765, 1227, 33), (1275, 765, 5, 33), (0, 798, 1280, 2)),
+        'c67ecc2be243617ab683b4ea879ca13165d24b2b99d9a85f3d7f54539e31a26f'),
+    # vdulayout/rig/runs/vdulayout-2000-old-local/2000/screens/setup-desktop.png
+    'desktop-2000-800': ((800, 600),
+        ((0, 0, 800, 570), (0, 570, 730, 28), (795, 570, 5, 28), (0, 598, 800, 2)),
+        'd36db13c14ba66225d86448e7054c5e58a7bda0566a28eca7edc925f79cf1b13'),
+    # win-next15/readings/xp64-release/screens/kbd-0.png
+    'desktop-xp64-bare': ((1280, 800),
+        ((0, 0, 1280, 765), (0, 765, 1227, 33), (1275, 765, 5, 33), (0, 798, 1280, 2)),
+        'cb44e9d30391cba749fcc939067decc19f449e6081dfc23a8e1ef929b40e8107'),
+    # os-gaps/tbnet/results/osgaps-sk-e1-w7x64-rq-rq-rq/screens/setup-desktop.png
+    'desktop-764': ((800, 600),
+        ((0, 0, 800, 563), (0, 563, 722, 36), (785, 563, 15, 36), (0, 599, 800, 1)),
+        'c01a3fd8bd259b1a4f40097bc855d11e4b3d69836eb58895916c1a0ac5f476e8'),
+    # sweepfix/rigs/G7/power-runs/sf-g7-standby-10-keep/10/screens/setup-desktop.png
+    'desktop-10': ((1024, 768),
+        ((0, 0, 1024, 727), (0, 727, 908, 40), (976, 727, 48, 40), (0, 767, 1024, 1)),
+        'e2b98cc38aaed7843b4405aff419b6513541ae8f4742b24e7b42dee88af626f7'),
+    # pkgset/guest/g5/runs/pkgset-guest5-bake.pkgset.g5/1064pc/screens/setup-desktop.png
+    'desktop-1064pc': ((1024, 768),
+        ((0, 0, 1024, 727), (0, 727, 908, 40), (976, 727, 48, 40), (0, 767, 1024, 1)),
+        '602725daaf8cd3ed2f8d5bfd5ac76702b178c0be27dee07eb469dbb4b0c02568'),
+    # sleepkeep/98se/sk-fix98-98se-matrix/screens/kbd-0.png
+    'desktop-98se-poller': ((640, 480),
+        ((0, 0, 640, 458), (0, 458, 582, 19), (634, 458, 6, 19), (0, 477, 640, 3)),
+        '28aaddc45bc25b199431f62f588efea31200789c8eefa2da9f7132bde228cc8d'),
+
+    # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/b2-w030-bluemsg.png
+    'disk-write-error': ((720, 400), ((279, 176, 162, 16), (243, 258, 224, 13)),
+        'dfa74bbb6fc01f4e170a504d0c8972a97222bd59838ba96e395a27acdb4f301c'),
+    # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/b2-w028-bluemsg.png
+    'disk-read-error': ((720, 400), ((216, 176, 259, 16), (189, 258, 348, 10)),
+        '241b14273be4b3c9193d1527d1ea2243f55ebdc3985d52a3710dcdca5fecff70'),
+    # os-gaps/tbnet/results/osgaps-sk-e1-w7x64-rq-rq-rq/screens/bootmenu-1.png
+    'advanced-boot-options': ((1024, 768), ((350, 12, 330, 24), (33, 105, 552, 23)),
+        '53f5996185c8b993a70e675e44b792bbc2d6a298a2dc150e55bde6d392ef82c4'),
+    # os-gaps/tbnet/results/osgaps-sk-e1-w7x64-rq-rq-rq/screens/bootmenu-1-chosen.png
+    'start-windows-normally': ((1024, 768), ((32, 579, 312, 30),),
+        '511e7a7feb795094d3b49c069abdbfcba0e7795816e16341160be5eadf528765'),
+}
+
+
+def patch_matches(s, x, y, boxes, digest):
+    h = hashlib.sha256()
+    stride = s.w * 3
+    for dx, dy, width, height in boxes:
+        left, top = x + dx, y + dy
+        if left < 0 or top < 0 or left + width > s.w or top + height > s.h:
+            return False
+        start = top * stride + left * 3
+        for row in range(start, start + height * stride, stride):
+            h.update(s.rgb[row:row + width * 3])
+    return h.hexdigest() == digest
+
+
+def window_match(s, kind):
+    """Find an exact active-window template at any on-screen position."""
+    if s is None:
+        return None
+    for (dx, dy), anchor, boxes, digest in WINDOW_TEMPLATES.get(kind, ()):
+        needle = bytes.fromhex(anchor)
+        offset = s.rgb.find(needle)
+        while offset >= 0:
+            y, col = divmod(offset, s.w * 3)
+            if col % 3 == 0 and col + len(needle) <= s.w * 3:
+                x, top = col // 3 - dx, y - dy
+                if patch_matches(s, x, top, boxes, digest):
+                    return x, top
+            offset = s.rgb.find(needle, offset + 1)
+    return None
+
+
+def desktop_kind(guest):
+    return 'desktop-' + {'8164': '81'}.get(guest, guest)
+
+
+def run_desktop_match(s, kind, *, console=False):
+    if fixed_match(s, kind):
+        return True
+    variant = {
+        'desktop-2000': 'desktop-2000-800',
+        'desktop-xp': 'desktop-xp-setup',
+        'desktop-xp64': 'desktop-xp64-bare',
+        'desktop-764': 'desktop-7',
+    }.get(kind)
+    if console and kind == 'desktop-98se':
+        variant = 'desktop-98se-poller'
+    return variant is not None and fixed_match(s, variant)
+
+
+SHELL_MENU_TEMPLATES = {
+    'vista': 'start-search-vista',
+    'vista64': 'start-search-vista64',
+    '8164': 'winx-menu-8164',
+}
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'screen-templates')
+SWEETLOW_DESKTOP = 'desktop-98se-sl'
+SWEETLOW_SIZE = (640, 480)
+# Record 0184. The reference alone does not open the input gate.
+SWEETLOW_REFERENCE = '0fab93b1e482131d632b977921202cc3e4459759be46730c69754e1897dc0f8a'
+CAPTURED_DESKTOPS = ('desktop-vista64', SWEETLOW_DESKTOP)
+
+# Left, distance from the screen bottom to the top, width, height.
+# Vista: the controls to the right of the editable field. Win+X: the
+# menu body above the taskbar and away from the pointer's resting spot.
+MENU_IGNORED_PIXEL = bytes((255, 0, 255))
+SHELL_MENU_BOXES = {
+    'start-search-vista': (262, 91, 112, 49),
+    'start-search-vista64': (262, 91, 112, 49),
+    'winx-menu-8164': (10, 220, 151, 166),
+}
+
+
+def captured_patch(s, kind):
+    if kind == SWEETLOW_DESKTOP:
+        if (s.w, s.h) != SWEETLOW_SIZE:
+            raise ValueError('SweetLow capture must be 640 by 480')
+        pixels = bytearray(s.rgb)
+        for x, y, width, height in ((312, 232, 32, 32), (560, 454, 80, 26)):
+            for row in range(y, y + height):
+                start = (row * s.w + x) * 3
+                pixels[start:start + width * 3] = bytes(width * 3)
+        return q.Screen(s.w, s.h, pixels)
+    if kind == 'desktop-vista64':
+        # Keep the full desktop dimensions, blanking the taskbar clock.
+        if s.w < 640 or s.h < 480:
+            raise ValueError('desktop capture is too small')
+        pixels = bytearray(s.rgb)
+        stride = s.w * 3
+        for row in range(s.h - 32, s.h):
+            end = (row + 1) * stride
+            pixels[end - 80 * 3:end] = bytes(80 * 3)
+        return q.Screen(s.w, s.h, pixels)
+    x, bottom, width, height = SHELL_MENU_BOXES[kind]
+    if s.w < x + width or s.h < bottom:
+        raise ValueError('screen is too small for ' + kind)
+    stride = s.w * 3
+    start = (s.h - bottom) * stride + x * 3
+    rgb = b''.join(s.rgb[row:row + width * 3]
+                   for row in range(start, start + height * stride, stride))
+    return q.Screen(width, height, rgb)
+
+
+def menu_pixels(patch):
+    return {i: bytes(patch.rgb[i:i + 3]) for i in range(0, len(patch.rgb), 3)
+            if patch.rgb[i:i + 3] != MENU_IGNORED_PIXEL}
+
+
+def usable_menu(pixels):
+    return len(pixels) >= 256 and len(set(pixels.values())) >= 8
+
+
+def load_captured_template(kind):
+    path = os.path.join(TEMPLATE_DIR, kind + '.png')
+    try:
+        template = q.read_rig_png(path)
+    except (OSError, ValueError):
+        return None
+    if kind in SHELL_MENU_BOXES:
+        if (template.w, template.h) != SHELL_MENU_BOXES[kind][2:] or not usable_menu(menu_pixels(template)):
+            return None
+    if kind == SWEETLOW_DESKTOP:
+        if ((template.w, template.h) != SWEETLOW_SIZE or template.digest() != SWEETLOW_REFERENCE):
+            return None
+    return template
+
+
+def captured_match(s, kind):
+    if s is None:
+        return False
+    expected = load_captured_template(kind)
+    if expected is None:
+        return False
+    try:
+        actual = captured_patch(s, kind)
+    except ValueError:
+        return False
+    if (actual.w, actual.h) != (expected.w, expected.h):
+        return False
+    if kind in SHELL_MENU_BOXES:
+        return all(actual.rgb[i:i + 3] == rgb for i, rgb in menu_pixels(expected).items())
+    return actual.rgb == expected.rgb
+
+# Window-relative RGB patches from the native 98 SE bind reading.
+# Next has a default border with either focus. Only focused Finish was read.
+WIZARD98_DEFAULT_BUTTONS = (
+    'aa9b7683778fb1a62d159e224b2080db13acd8720ca2ebec4c90cb6d01cbfa12',  # Next, focused
+    'b29396ba6dda148167897614ae704075c7dca60b764cb60809d8e138ce743a35',  # Next, default
+    '9b65a78de5e7ee0ce20f405a61bebf263fce998b3623b7cefe0d00f92c956bcb',  # Finish, focused
+)
+
+
+def ready_wizard98(s):
+    """Confirm the front wizard has a painted panel and a safe Enter target."""
+    title = titlebar(s)
+    at = window_match(s, '9x-wizard')
+    if title is None or at != (title[1] + 2, title[0] + 3):
+        return False
+    x, y = at
+    # A modal finishing a file copy can leave an active title above a
+    # partially repainted body. Require the whole illustration and an
+    # ordinary Cancel button alongside the enabled default button.
+    if not patch_matches(s, x, y, ((12, 27, 120, 228), (350, 281, 75, 23)),
+                         'b02577270f5ad4455170e74bfe932e1602a03f8d93372b5a58f6ae61ddd6b2df'):
+        return False
+    if not any(patch_matches(s, x, y, ((265, 281, 75, 23),), digest)
+               for digest in WIZARD98_DEFAULT_BUTTONS):
+        return False
+    # The painted text spans several rows in the captured pages. A stray
+    # black pixel in the otherwise blank panel cannot establish readiness.
+    text_rows = sum(
+        sum(s.px(col, row) == (0, 0, 0) for col in range(x + 149, x + 421)) >= 8
+        for row in range(y + 27, y + 67))
+    return text_rows >= 4
+
+
+def fixed_match(s, kind):
+    if kind in CAPTURED_DESKTOPS or kind in SHELL_MENU_BOXES:
+        return captured_match(s, kind)
+    template = FIXED_TEMPLATES.get(kind)
+    if s is None or template is None:
+        return False
+    size, boxes, digest = template
+    return (s.w, s.h) == size and patch_matches(s, 0, 0, boxes, digest)
+
+
+def input_match(s, kind):
+    if kind in FIXED_TEMPLATES or kind in CAPTURED_DESKTOPS or kind in SHELL_MENU_BOXES:
+        return fixed_match(s, kind)
+    return window_match(s, kind) is not None
+
+
+def modal98(s):
+    for kind in ('disk-write-error', 'disk-read-error'):
+        if fixed_match(s, kind):
+            return kind
+    for template, kind in (('9x-insert-copy', 'insert-disk-copy'),
+                           ('9x-copy', 'copy-files'), ('9x-insert', 'insert-disk'),
+                           ('9x-wizard', 'wizard')):
+        if window_match(s, template) is not None:
+            return kind
+    if s is not None and rig98_plan.is_restart_box(s.px, titlebar(s)):
+        return 'restart'
+    return None
+
+
+class ModalWatcher(Watcher):
+    """Power and matrix input authorized by a fresh, specific screen match."""
+
+    def look(self):
+        s = self.capture()
+        if s is not None:
+            return {'9x': self.look9x, 'xp': self.lookxp,
+                    'nt6': self.looknt6}[self.mode](s)
+
+    def answer(self, s, kind, key):
+        self.unmatched = None
+        name = self.keep(s, kind)
+        q.send_chord(self.port, key, self.layout)
+        self.log('%s: %s (%s)' % (kind, key, name))
+
+    def look9x(self, s):
+        kind = modal98(s)
+        if kind is None:
+            self.last = None
+            self.unrecognised(s)
+            return
+        # Reuse the setup watcher cadence for windowed dialogs. The
+        # system's text-mode errors can have a blinking cursor.
+        if kind not in ('disk-write-error', 'disk-read-error'):
+            digest = s.digest()
+            if self.last != digest:
+                self.last = digest
+                return
+        self.last = None
+        if kind in ('copy-files', 'insert-disk-copy'):
+            self.copy_file(s, kind)
+        elif kind == 'restart':
+            self.restart_requested = self.restart_key == 'ret'
+            self.answer(s, kind, self.restart_key)
+        else:
+            key = 'esc' if kind in ('disk-write-error', 'disk-read-error') else 'ret'
+            self.answer(s, kind, key)
+        time.sleep(3)
+
+    def copy_file(self, s, kind):
+        dirs = self.copy_dirs or [r'C:\WINDOWS\OPTIONS\CABS']
+        media = self.setup_media_dir if kind == 'insert-disk-copy' else None
+        path = media
+        if path is None and self.copy_typed < len(dirs):
+            path = dirs[self.copy_typed]
+        if path is None:
+            self.answer(s, kind, 'alt-s')
+            return
+        name = self.keep(s, kind)
+        for key in ('home', 'shift-end', *path, 'ret'):
+            live = self.capture()
+            if modal98(live) != kind:
+                self.unrecognised(live)
+                return
+            if len(key) == 1:
+                q.send_text(self.port, key, self.layout)
+            else:
+                q.send_chord(self.port, key)
+                time.sleep(0.12)
+        if media is None:
+            self.copy_typed += 1
+        self.log('9x %s: typed %s (%s)' % (kind, path, name))
+
+    def escape98(self, allow_restart=False):
+        s = self.capture()
+        kind = modal98(s)
+        if allow_restart and kind == 'restart':
+            self.look9x(s)
+            return self.restart_requested
+        if kind != 'wizard':
+            self.unrecognised(s)
+            return False
+        self.answer(s, kind, 'esc')
+        time.sleep(3)
+        return True
+
+    def lookxp(self, s):
+        actions = [('xp-logo', 'alt-c'), ('sig2k', 'ret'), ('unsafe-removal', 'ret')]
+        if self.fnh:
+            actions.extend([('xp-fnh-no-driver', 'esc'), ('xp-fnh-internet', 'alt-t'),
+                            ('xp-fnh-next', 'ret'), ('xp-fnh-finish', 'ret'),
+                            ('w2k-fnh-page', 'ret')])
+        for kind, key in actions:
+            if window_match(s, kind) is not None:
+                self.answer(s, kind, key)
+                time.sleep(3)
+                if kind == 'xp-fnh-internet':
+                    live = self.capture()
+                    if window_match(live, kind) is not None:
+                        self.answer(live, kind, 'ret')
+                    else:
+                        self.unrecognised(live)
+                return True
+        self.unrecognised(s)
+        return False
+
+    def cancel_fnh(self, tries=8):
+        done = 0
+        for _ in range(tries):
+            s = self.capture()
+            if not any(window_match(s, kind) is not None
+                       for kind in ('xp-fnh', 'xp-fnh-no-driver')):
+                self.unrecognised(s)
+                break
+            self.answer(s, 'fnh-cancel', 'esc')
+            done += 1
+            time.sleep(6)
+        return 'Found New Hardware Escape attempts: %d' % done
+
+    def looknt6(self, s):
+        at = window_match(s, 'unsigned')
+        if at is None:
+            self.unrecognised(s)
+            return
+        # On the install start the PS/2 pointer is at screen centre.
+        # The matched Install choice must cover that point.
+        x, y = at
+        if not (x <= s.w // 2 < x + 400 and y + 126 <= s.h // 2 < y + 172):
+            self.unrecognised(s)
+            return
+        self.unmatched = None
+        name = self.keep(s, 'unsigned')
+        q.hmp(self.port, 'mouse_button 1')
+        time.sleep(0.3)
+        q.hmp(self.port, 'mouse_button 0')
+        self.log('nt6 unsigned question: Install anyway (%s)' % name)
+        time.sleep(5)

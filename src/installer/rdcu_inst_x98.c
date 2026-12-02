@@ -15,10 +15,11 @@
  * names) exists; a device node whose service, filter or (98 SE and ME)
  * NTMPDriver names one of the table's, its service live or its image
  * present; XHCIPFW.VXD's static-VxD key with the file present; the
- * uninstall entry with its program present; the record naming a folder
- * that holds one of xHCI98's tools; xHCI98's Tree at login with its file
- * present (this project's Tree under that value's name is neither
- * evidence nor a leftover). Everything else found is a leftover: logged,
+ * uninstall entry with its program present; xHCI98's Tree at login with
+ * its file present (this project's Tree under that value's name is
+ * neither evidence nor a leftover). A recorded folder with one of
+ * xHCI98's tools adds the tools part if other installed evidence exists.
+ * The folder alone, and everything else found, is a leftover: logged,
  * not changed, and not a stop; a staged INF among them (maintainers: "Log
  * it and continue"). A read that is neither present nor absent stops the run,
  * saying what it was, unless what it could find can only be a leftover
@@ -32,6 +33,7 @@
 #include <string.h>
 
 #include "rdcu_inst_x98.h"
+#include "rdcu_inst_core.h"
 
 #define X98_PATH    600
 #define X98_TEXT    2048
@@ -916,7 +918,11 @@ static void check_records(X98_RUN *x)
         }
         r = io->File(io->Ctx, p);
         if (r == X98_PRESENT) {
-            found(x, X98_P_TOOLS, "install folder", NULL);
+            if (x->Installed) {
+                found(x, X98_P_TOOLS, "install folder", NULL);
+            } else {
+                leftover(x, "install folder ", dir);
+            }
             return;
         }
         if (r != X98_ABSENT) {
@@ -961,6 +967,9 @@ int inst_x98_inf_is_xhci98(const char *text)
     const char *p;
     size_t i;
 
+    if (inst_inf_provider_is_rdc(text)) {
+        return 0;
+    }
     for (p = text; *p != '\0'; p++) {
         if (starts_i(p, "addservice")) {
             const char *q = p + 10;
@@ -1014,7 +1023,9 @@ static void inf_one(void *arg, const char *name)
     }
     r = x->Io->Text(x->Io->Ctx, path, x98Inf, sizeof(x98Inf));
     if (r == X98_PRESENT) {
-        if (inst_x98_inf_is_xhci98(x98Inf)) {
+        if (inst_inf_provider_is_rdc(x98Inf)) {
+            log_line(x, "RDC staged INF: ", path, NULL);
+        } else if (inst_x98_inf_is_xhci98(x98Inf)) {
             leftover(x, "staged INF ", path);
         }
     } else if (r != X98_ABSENT) {

@@ -1,0 +1,5 @@
+UPG begin 5ca55a8a8918cccd-final
+UPG keyboard-window RDC upgrade keyboard
+UPG key-ready 0
+UPG keyboard
+UPG done 5ca55a8a8918cccd-final

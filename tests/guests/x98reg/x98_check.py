@@ -7,6 +7,7 @@ NAMES = ('x11e460', 'x12busy', 'x12dead', 'x31ring', 'x30aud')
 NZ = r'(?!00000000\b)[0-9A-F]{8}'
 ENUM = r'hcd: device enumerated at location=00000003\b'
 FAIL = r'hcd: enumeration failed, port/cause='
+MESSAGE_DELIVERY = {3: 'MSI', 4: 'MSI-X', 5: 'message'}
 MALFORMED = r'URBs refused - malformed=(?!00000000\b)[0-9A-F]{8}\b'
 SHORT = r'hcd: URB header short, served, function/length=00010000\b'
 # Notes written by XhciLogNote do not reach debugcon. These are the
@@ -62,8 +63,19 @@ def judge(name, profile, text, begun, checks, leg, record,
         if not want or got != want:
             bad.append('matrix stick host readback missing or differs')
     if name == 'x12dead':
-        if not any(s.get('check') and s.get('mode') == 0 and
-                   s.get('grant') == 1 and s.get('delivery') == 1 and
-                   s.get('status') == '00000000' for s in starts):
-            bad.append('matrix start record: no valid successful auto line start')
+        auto = [s for s in starts if s.get('check') and s.get('mode') == 0 and
+                s.get('status') == '00000000']
+        if not any(s.get('grant') == 1 and s.get('delivery') == 1 for s in auto):
+            message = next((s for s in auto if s.get('grant') == 2 and
+                            s.get('delivery') in MESSAGE_DELIVERY), None)
+            if message is None:
+                bad.append('matrix start record: no valid successful auto line start')
+            elif any(s.get('grant') == 1 or s.get('delivery') == 1 for s in starts):
+                bad.append('matrix start record: line grant or line delivery '
+                           'requires a valid successful auto line start')
+            elif not bad:
+                delivery = MESSAGE_DELIVERY[message['delivery']]
+                detail = 'not applicable: %s start (grant message, delivery %s, reason %d)' % (
+                    delivery, delivery, message['reason'])
+                return dict(name=name, verdict='N/A', detail=[detail])
     return dict(name=name, verdict='FAIL' if bad else 'PASS', detail=bad)

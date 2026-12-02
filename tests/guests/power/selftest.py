@@ -12,6 +12,9 @@ import argparse
 import os
 import re
 import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -38,6 +41,146 @@ TRACE = '\n'.join([
     'usb_xhci_port_link port 4, pls 3',      # 8  every port at the shut down
     'usb_xhci_port_link port 1, pls 0',      # 9
 ]) + '\n'
+
+
+def helper_stage_checks(args):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        medium = root / 'medium'
+        medium.mkdir()
+        a = argparse.Namespace(**vars(args))
+        a.e0cm = str(root / 'E0CM.EXE')
+        rig = rp.Power(a)
+        with patch.object(rig, 'install_tool') as install:
+            try:
+                rig.prepare()
+            except SystemExit as e:
+                check('missing helper is reported before starting preparation',
+                      ('E0HELP.EXE' in str(e), install.called), (True, False))
+            else:
+                check('missing helper is reported before starting preparation', False, True)
+        helper = root / 'E0HELP.EXE'
+        helper.write_bytes(b'test E0HELP')
+        a.e0help = str(helper)
+        try:
+            rig.guest_helper()
+        except SystemExit as e:
+            check('mismatched helper is rejected', 'must be the pinned E0HELP.EXE' in str(e), True)
+        else:
+            check('mismatched helper is rejected', False, True)
+        with patch.object(rp.run_e0, 'HELPER_SHA256', rp.q.sha256_file(helper).lower()):
+            rig.stage_guest(str(medium), rig.guest_helper(), matrix=True)
+        check('E0HELP staged byte for byte', (medium / 'E0HELP.EXE').read_bytes(), helper.read_bytes())
+        check('new medium omits retired autostart scripts',
+              any((medium / name).exists() for name in rp.run_e0.LEGACY_POLLER), False)
+        check('matrix supplies its own finite legs',
+              any((medium / name).exists() for name in ('E0LEG.CMD', 'E0LEG.BAT')), False)
+        for name in ('E0SETUP.REG', 'E0SETNT.REG'):
+            check(name + ' registers E0HELP',
+                  r'"E0LEG"="C:\\E0\\E0HELP.EXE"' in (medium / name).read_text(), True)
+        for name in ('E0SETUP.BAT', 'E0SETUP.CMD'):
+            setup = (medium / name).read_text()
+            check(name + ' installs E0HELP', r'%1:\E0HELP.EXE C:\E0\E0HELP.EXE' in setup, True)
+        setup = (medium / 'E0SETUP.CMD').read_text()
+        check('E0HELP keeps the highest-level logon task',
+              r'/tn E0LEG /tr "C:\E0\E0HELP.EXE" /sc onlogon /rl highest' in setup, True)
+        check('E0HELP setup preserves the numeric QXL stage status on COM1',
+              '>COM1 echo E0 QXL STAGE %QE%' in setup.splitlines(), True)
+        old = root / 'legacy-medium'
+        old.mkdir()
+        rig.stage_guest(str(old), None)
+        check('legacy staging can still supply the old bootstrap and finite legs',
+              all((old / name).is_file() for name in rp.run_e0.LEGACY_POLLER + ('E0LEG.CMD',)), True)
+
+
+def uas_image_checks(args):
+    # A distinct MBR signature must leave the partition and payload intact.
+    mbr = bytearray(512)
+    mbr[440:444] = bytes.fromhex('FA FD 1A BE')
+    mbr[446:462] = bytes.fromhex('80 01 01 00 06 0F FF FF 3F 00 00 00 C1 BF 0F 00')
+    mbr[510:512] = bytes.fromhex('55 AA')
+    original = bytes(mbr) + b'partition and payload'
+    for removable in ('on', 'off'):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            medium = root / 'medium'
+            medium.mkdir()
+            (medium / 'E0DATA').mkdir()
+            for name in ('E0LEG.CMD', 'E0LEG.BAT'):
+                (medium / name).touch()
+            probe = root / 'probe.exe'
+            probe.write_bytes(b'test probe')
+            a = argparse.Namespace(**vars(args))
+            a.uas, a.psleep, a.prun = removable, str(probe), str(probe)
+            a.keepbot, a.ss = '0', '0'
+            rig = rp.Power(a)
+            rig.dir, rig.medium, rig.pkg, rig.qimg = tmp, str(medium), {}, 'qemu-img'
+            formats = []
+
+            def convert(command, **kwargs):
+                _, _, _, source_format, _, dest_format, source, dest = command
+                formats.append((source_format, dest_format))
+                if source_format == 'vvfat':
+                    check('UAS %s stages the FAT payload' % removable,
+                          sorted(p.name for p in Path(source[len('fat:16:'):]).iterdir()),
+                          ['PRUN.EXE', 'PRUNDATA.BIN', 'UASHOLD.BIN'])
+                    data = original
+                else:
+                    data = Path(source).read_bytes()
+                Path(dest).write_bytes(data)
+
+            with patch.object(rp.run_matrix.Matrix, 'prepare'), patch.object(
+                    rp.q.subprocess, 'run', side_effect=convert):
+                rig.prepare()
+            if removable == 'on':
+                expected = original
+                expected_formats = [('vvfat', 'qcow2')]
+            else:
+                expected = original[:440] + b'UAS1' + original[444:]
+                expected_formats = [('vvfat', 'raw'), ('raw', 'qcow2')]
+            check('UAS %s image conversion path' % removable, formats, expected_formats)
+            check('UAS %s MBR and payload bytes' % removable,
+                  Path(rig.uas_disk).read_bytes(), expected)
+
+
+def win7_watch_checks():
+    pixels = bytearray(800 * 600 * 3)
+    screen = rp.q.Screen(800, 600, pixels)
+
+    def put(x, y, colour):
+        i = (y * screen.w + x) * 3
+        pixels[i:i + 3] = bytes(colour)
+
+    # The unsigned red banner stays visible behind the foreground notice.
+    for y in range(146, 188):
+        for x in range(142, 642):
+            put(x, y, (220, 0, 0))
+    x, y = 228, 141
+    put(x, y, (250, 239, 74))
+    put(x + 322, y - 4, (232, 166, 153))
+    check('other warning with a yellow icon and red Close is ignored',
+          rp.win7_wga_foreground(screen), False)
+    for row, pattern in zip((0, 5), rp.WGA_CAPTION):
+        for col, mark in enumerate(pattern):
+            put(x + 12 + col, y + row, (30, 30, 30) if mark == '#' else (170, 195, 220))
+
+    watch = rp.Win7StandbyWatch(48990, 'dvorak', 'nt6', HERE, lambda line: None)
+    watch.prefix = 'b1-'
+    with patch.object(watch, 'keep', return_value='fixture.png') as keep, \
+            patch.object(rp.q, 'send_chord') as chord, patch.object(rp.q, 'hmp') as hmp, \
+            patch.object(rp.time, 'sleep'):
+        watch.looknt6(screen)
+        check('foreground optional update closes before the publisher click',
+              (keep.call_args.args[1], chord.call_args.args, hmp.call_count),
+              ('optional-update', (48990, 'alt-f4'), 0))
+
+        put(x + 322, y - 4, (191, 195, 200))
+        check('inactive optional update caption does not get Alt+F4',
+              rp.win7_wga_foreground(screen), False)
+        watch.looknt6(screen)
+        check('unsigned red without publisher template gets no click',
+              (keep.call_args.args[1], chord.call_count, hmp.call_count),
+              ('modal-not-recognised', 1, 0))
 
 
 def main():
@@ -142,6 +285,8 @@ def main():
                                              for x in [setup[i + 1] for i, x in enumerate(setup) if x == '-device']),
           False)
     check('name', leg[leg.index('-name') + 1], 'pw-xp')
+    check('XP install keeps the USB test mouse',
+          'usb-mouse,id=e0mouse,bus=xh.0,port=2' in r.qemu_args('b1'), True)
     check('profile display by default', 'VGA,id=e0vga,addr=0x2' in devs, True)
     a.vga = 'cirrus-vga'
     rv = rp.Power(a)
@@ -187,7 +332,223 @@ def main():
                     b'"RdcUsbResumeKeepBot"=dword:%08x\r\n' % (keep, bot))
         check(mode + ': emitted settings bytes', rp.standby_reg(mode), expected)
 
-    import tempfile
+    a.guest = '7'
+    a.vga = None
+    for removable in ('on', 'off'):
+        a.uas = removable
+        r7 = rp.Power(a)
+        r7.disk, r7.medium, r7.stick, r7.uas_disk = 'os.qcow2', 'medium', 'bot.qcow2', 'uas.qcow2'
+        install = r7.qemu_args('b1')
+        args = r7.qemu_args('b2')
+        check(removable + ': the install can use PS/2',
+              (r7.watch_class, 'usb-mouse,id=e0mouse,bus=xh.0,port=2' in install),
+              (rp.Win7StandbyWatch, False))
+        check(removable + ': the measurement restores the USB test mouse',
+              'usb-mouse,id=e0mouse,bus=xh.0,port=2' in args, True)
+        check(removable + ': install and measurement keep the guest clock',
+              ([cmd[cmd.index('-rtc') + 1] for cmd in (install, args)], a.sleep),
+              (['base=localtime', 'base=localtime'], 30))
+        check(removable + ': keep USB 2.0 port numbering',
+              'qemu-xhci,id=xh,p2=4,p3=0' in args, True)
+        check(removable + ': explicit S3 on the pc machine',
+              (args[args.index('-machine') + 1], args[args.index('-global') + 1]),
+              ('pc', 'PIIX4_PM.disable_s3=0'))
+        check(removable + ': UAS on root port 4',
+              'usb-uas,id=uas0,bus=xh.0,port=4,serial=UAS0001' in args, True)
+        check(removable + ': SCSI disk with requested RMB',
+              'scsi-hd,bus=uas0.0,drive=e0uas,serial=UAS0001,removable=' + removable in args, True)
+        check(removable + ': no UAS disk at setup',
+              not any('uas0' in arg for arg in r7.qemu_args('setup')), True)
+
+    win7_watch_checks()
+    helper_stage_checks(a)
+    uas_image_checks(a)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp, 'driver')
+        source.mkdir()
+        medium = Path(tmp, 'medium')
+        medium.mkdir()
+        psleep = Path(tmp, 'PSLEEP.EXE')
+        psleep.touch()
+        qxl = argparse.Namespace(**vars(a))
+        qxl.win7_qxl, qxl.psleep, qxl.uas = str(source), str(psleep), None
+        qxl.keepbot = qxl.ss = None
+        rig = rp.Power(qxl)
+        rig.dir = tmp
+        rig.disk, rig.stick, rig.medium, rig.pkg = 'os.qcow2', 'bot.qcow2', str(medium), {}
+        for tag, display in (('setup', 'VGA'), ('b1', 'VGA'), ('b2', 'qxl-vga'), ('b3', 'qxl-vga')):
+            cmd = rig.qemu_args(tag)
+            check('QXL display on ' + tag, [arg for arg in cmd if ',id=e0vga,' in arg],
+                  [display + ',id=e0vga,addr=0x2'])
+            check('QXL guest has one virtual processor on ' + tag, cmd[cmd.index('-smp') + 1], '1')
+        hw = rp.run_e0.PROFILES['7']['hw']
+        check('QXL leaves the ordinary Windows 7 profile at two processors', hw[hw.index('-smp') + 1], '2')
+        check('QXL measurement keeps the screen keyboard',
+              'usb-kbd,id=e0kbd,bus=xh.0,port=1,display=e0vga' in cmd, True)
+        with patch.object(rp.run_matrix.Matrix, 'prepare') as prepare:
+            try:
+                rig.prepare()
+            except SystemExit as e:
+                check('QXL missing package fails before preparing overlay',
+                      ('missing QXL package file:' in str(e), prepare.called), (True, False))
+            else:
+                check('QXL missing package fails before preparing overlay', False, True)
+            for name in rp.QXL_FILES:
+                (source / name).write_bytes(name.encode('ascii'))
+            for name in ('E0LEG.CMD', 'E0LEG.BAT'):
+                (medium / name).touch()
+            rig.prepare()
+        check('QXL files staged intact and inventoried',
+              {p.name: rp.q.sha256_file(p) for p in (medium / 'QXL').iterdir()},
+              {p.name: rig.pkg.get('QXL/' + p.name) for p in source.iterdir()})
+        check('QXL staging uses its own input directory',
+              all((medium / 'QXL' / name).read_bytes() == (source / name).read_bytes()
+                  for name in rp.QXL_FILES), True)
+        xp = argparse.Namespace(**vars(qxl))
+        xp.guest, xp.xp_qxl, xp.win7_qxl = 'xp', str(source), None
+        xp.rdcudev = tmp
+        xp_rig = rp.Power(xp)
+        xp_rig.dir = tmp
+        xp_rig.disk, xp_rig.stick = 'os.qcow2', 'bot.qcow2'
+        xp_medium = Path(tmp, 'xp-medium')
+        xp_medium.mkdir()
+        xp_rig.medium, xp_rig.pkg = str(xp_medium), {}
+        for tag in ('setup', 'b1', 'b2'):
+            cmd = xp_rig.qemu_args(tag)
+            check('XP QXL display on ' + tag, [arg for arg in cmd if ',id=e0vga,' in arg],
+                  ['qxl-vga,id=e0vga,addr=0x2'])
+            check('XP QXL advertises S3 on ' + tag, 'PIIX4_PM.disable_s3=0' in cmd, True)
+            check('XP QXL has one processor on ' + tag, cmd[cmd.index('-smp') + 1], '1')
+        hw = rp.run_e0.PROFILES['xp']['hw']
+        check('XP QXL leaves the ordinary XP profile at two processors', hw[hw.index('-smp') + 1], '2')
+        check('XP QXL measurement keeps USB input',
+              ('usb-kbd,id=e0kbd,bus=xh.0,port=1,display=e0vga' in cmd,
+               'usb-mouse,id=e0mouse,bus=xh.0,port=2' in cmd), (True, True))
+        with patch.object(rp.run_matrix.Matrix, 'prepare') as prepare:
+            try:
+                xp_rig.prepare()
+            except SystemExit as e:
+                check('XP QXL requires its update helper before preparing the overlay',
+                      ('requires a built x86 RDCUDEV.EXE' in str(e), prepare.called), (True, False))
+            else:
+                check('XP QXL requires its update helper before preparing the overlay', False, True)
+            helper = Path(xp.rdcudev, 'x86', 'RDCUDEV.EXE')
+            helper.parent.mkdir()
+            helper.write_bytes(b'test helper')
+            prepare.side_effect = lambda: (xp_medium / 'RDCUDEV.EXE').write_bytes(helper.read_bytes())
+            for name in ('E0LEG.CMD', 'E0LEG.BAT'):
+                (xp_medium / name).touch()
+            xp_rig.prepare()
+        check('XP QXL marks the medium and inventories the matrix update helper',
+              ((xp_medium / 'XPQXL.ON').is_file(), xp_rig.pkg['RDCUDEV.EXE']),
+              (True, rp.q.sha256_file(helper)))
+    setup = (Path(HERE).parent / 'guest' / 'E0SETUP.CMD').read_text(encoding='ascii')
+    check('QXL stage status redirects stdout before the numeric exit code',
+          '>COM1 echo E0 QXL STAGE %QE%' in setup.splitlines(), True)
+
+    for keepbot, bot_line in (('0', 'dword:00000000'), ('2', 'dword:00000002'), ('absent', '-')):
+        for ss in ('0', '1'):
+            reg = rp.standby_reg('keep', keepbot, ss).decode('ascii').splitlines()
+            check('registry keepbot=%s ss=%s' % (keepbot, ss), reg[3:],
+                  ['"RdcUsbXhciResumeReinit"=dword:00000002', '"RdcUsbResumeKeep"=dword:00000001',
+                   '"RdcUsbResumeKeepBot"=' + bot_line, '"RdcUsbSelectiveSuspend"=dword:0000000' + ss])
+    a.keepbot, a.ss = 'absent', '1'
+    a.expect_bot, a.expect_uas = None, None
+    grid_rec = dict(rec, lines=rec['lines'] + ['E0 EXIT install 3', 'E0 EXIT keepbot-delete 0',
+                    'E0 CHECK uas-binding PASS', 'E0 CHECK prun-ready PASS',
+                    'E0 CHECK uas-s3-read PASS', 'E0 EXIT prun -1073741818'])
+    grid_logs = {
+        'standby-settings': ('RdcUsbXhciResumeReinit REG_DWORD 0x2\n'
+                             'RdcUsbResumeKeep REG_DWORD 0x1\n'
+                             'RdcUsbSelectiveSuspend REG_DWORD 0x1'),
+        'psleep-s3': ('PSLEEP: PRUN at wake alive\nPSLEEP: wake marker PASS\n'
+                      'PSLEEP: retained read PASS\n'
+                      'PSLEEP: UAS retained read PASS\n'
+                      'PSLEEP: settled retained read PASS\n'
+                      'PSLEEP: UAS settled retained read LOST, error 21\n'),
+        'wake-ring': 'resume.keep.port=0000040B\npnp.pdo=00041700',
+    }
+    result, row = rp.standby_grid(a, grid_rec, grid_logs, s3, ['usb_xhci_reset'])
+    check('grid completed with lost UAS handle and PRUN exception', all(result.values()), True)
+    check('grid old handles are independent', (row['bot_old_handle'], row['uas_old_handle']), ('kept', 'LOST'))
+    both_lost = grid_logs['psleep-s3'].replace('settled retained read PASS', 'settled retained read LOST, error 21')
+    result, row = rp.standby_grid(a, grid_rec, dict(grid_logs, **{'psleep-s3': both_lost}), s3,
+                                  ['usb_xhci_reset'])
+    check('grid wake can pass with both old handles lost',
+          (result['sleep-and-wake'], row['bot_old_handle'], row['uas_old_handle']), (True, 'LOST', 'LOST'))
+    check('grid PRUN signed NTSTATUS', (row['prun_at_wake'], row['prun']), ('alive', 'exit 0xC0000006'))
+    check('grid driver ring', row['driver_log'], grid_logs['wake-ring'].splitlines())
+    check('grid default rejects a value that was not deleted',
+          rp.standby_grid(a, grid_rec, dict(grid_logs, **{'standby-settings': grid_logs['standby-settings'] +
+                                                         '\nRdcUsbResumeKeepBot REG_SZ override'}),
+                          s3, ['usb_xhci_reset'])[0]['settings'], False)
+    a.expect_bot, a.expect_uas = 'dropped', 'dropped'
+    result, _ = rp.standby_grid(a, grid_rec, grid_logs, s3, ['usb_xhci_reset'])
+    check('grid old-handle expectations', (result['expect-bot'], result['expect-uas']), (False, True))
+    a.expect_bot = None
+    kept_log = grid_logs['psleep-s3'].replace('LOST, error 21', 'PASS')
+    for name, log, prun, expect, outcome in (
+        ('clean', kept_log, '0', 'kept', True),
+        ('uncached read failed', kept_log, '12', 'kept', False),
+        ('in-page error', kept_log, '-1073741818', 'dropped', True),
+        ('uncached read proved drop', kept_log, '12', 'dropped', True),
+        ('held data mismatch', kept_log, '13', 'dropped', True),
+        ('mapped data mismatch', kept_log, '14', 'dropped', True),
+        ('NTSTATUS lower bound', kept_log, '2147483648', 'dropped', True),
+        ('PSLEEP handle lost with clean PRUN', grid_logs['psleep-s3'], '0', 'dropped', False),
+        ('probe died', kept_log, 'died', 'dropped', True),
+        ('probe timed out', kept_log, 'timeout', 'dropped', False),
+        ('probe gone at wake', kept_log.replace('wake alive', 'wake gone'), '0', 'kept', False),
+        ('missing settled read', kept_log.rsplit('PSLEEP:', 1)[0], '0', 'kept', False),
+    ):
+        a.expect_uas = expect
+        case_rec = dict(grid_rec, lines=grid_rec['lines'][:-1] + ['E0 EXIT prun ' + prun])
+        case_logs = dict(grid_logs, **{'psleep-s3': log})
+        result, _ = rp.standby_grid(a, case_rec, case_logs, s3, ['usb_xhci_reset'])
+        check('grid UAS expectation: ' + name, result['expect-uas'], outcome)
+    for code, reason in (('17', 'NO_WAKE_PASS (exit 0x00000011)'),
+                         ('15', 'TRIM_FAILED (exit 0x0000000F)'),
+                         ('16', 'LOG_FAILED (exit 0x00000010)'),
+                         ('2147483647', 'exit 0x7FFFFFFF')):
+        case_rec = dict(grid_rec, lines=grid_rec['lines'][:-1] + ['E0 EXIT prun ' + code])
+        for expect in ('dropped', None):
+            a.expect_uas = expect
+            result, row = rp.standby_grid(a, case_rec, grid_logs, s3, ['usb_xhci_reset'])
+            check('grid PRUN failure %s with expectation %s' % (code, expect),
+                  (all(result.values()), result.get('expect-uas'), row['incomplete']),
+                  (False, False if expect else None, ['PRUN ' + reason]))
+    a.expect_uas = 'dropped'
+    for marker, reason in (('FAIL', 'failed'), (None, 'missing')):
+        log = grid_logs['psleep-s3'].replace('PSLEEP: wake marker PASS\n',
+                                            'PSLEEP: wake marker %s\n' % marker if marker else '')
+        result, row = rp.standby_grid(a, grid_rec, dict(grid_logs, **{'psleep-s3': log}),
+                                      s3, ['usb_xhci_reset'])
+        check('grid wake marker ' + reason,
+              (all(result.values()), result['expect-uas'], row['incomplete']),
+              (False, False, ['PSLEEP wake marker ' + reason]))
+    for device, label in (('bot', 'settled retained read'), ('uas', 'UAS settled retained read')):
+        changed = kept_log.replace('PSLEEP: ' + label + ' PASS',
+                                   'PSLEEP: ' + label + ' returned different data')
+        _, row = rp.standby_grid(a, grid_rec, dict(grid_logs, **{'psleep-s3': changed}),
+                                 s3, ['usb_xhci_reset'])
+        check('grid %s changed data' % device, row[device + '_old_handle'], 'CHANGED')
+    delayed_bot = kept_log.replace('PSLEEP: settled retained read PASS',
+                                   'PSLEEP: settled retained read LOST, error 21')
+    a.expect_bot = 'dropped'
+    result, row = rp.standby_grid(a, grid_rec, dict(grid_logs, **{'psleep-s3': delayed_bot}),
+                                  s3, ['usb_xhci_reset'])
+    check('grid BOT delayed loss', (row['bot_old_handle'], result['expect-bot']), ('LOST', True))
+    check('PRUN clean exit', rp.prun_reading(['E0 EXIT prun 0'], grid_logs['psleep-s3']), ('alive', 0))
+    check('PRUN died without an exit file',
+          rp.prun_reading(['E0 EXIT prun died'], 'PSLEEP: PRUN at wake gone\n'), ('gone', 'died'))
+    check('PRUN missing evidence', rp.prun_reading([], ''), ('not read', 'not read'))
+    check('general heartbeat does not establish a PRUN wake',
+          rp.prun_reading(['E0 HB 1500 02:30:00'], ''), ('not read', 'not read'))
+    check('grid binding failure is fatal',
+          rp.standby_grid(a, dict(grid_rec, lines=grid_rec['lines'] + ['E0 CHECK uas-binding FAIL']),
+                          grid_logs, s3, ['usb_xhci_reset'])[0]['uas-binding'], False)
+
     with tempfile.TemporaryDirectory() as tmp:
         r.dir = tmp
         with open(r.trace_path('b2'), 'wb') as trace:
@@ -200,6 +561,21 @@ def main():
     defined = set(m.lower() for m in re.findall(r'^:(\w+)', text, re.M))
     used = set(m.lower() for m in re.findall(r'(?:call|goto)\s+:?(\w+)', text, re.I)) - {'eof'}
     check('PLEG.CMD labels', sorted(used - defined), [])
+    check('PLEG.CMD standby probe labels', {'uasbefore', 'uasfresh', 'prunstart', 'prunstop',
+                                            'keepbotabs', 'standbyss', 'wakereport'} <= defined & used, True)
+    check('PLEG.CMD report follows fresh I/O, stop and trace mark',
+          text.index('call :uasfresh') < text.index('call :prunstop')
+          < text.index('mark s3-done') < text.index('call :wakereport'), True)
+    check('PLEG.CMD report timeout kills Tree',
+          'if %XRW% GEQ 30 goto wakereporttimeout' in text and
+          ':wakereporttimeout\ntaskkill /f /im RDCUTR32.EXE' in text, True)
+    check('XP QXL is installed on phase 1 before the RDC package',
+          text.index('goto ph2') < text.index('call :xpqxl') < text.index('E0MLEG.CMD %XC%')
+          and '>COM1 echo E0 EXIT xp-qxl %XQE%' in text, True)
+    check('XP QXL reports the sleep states and display service before S3',
+          text.index('call :send xp-qxl-state') < text.index('echo E0 WANT wake s3'),
+          True)
+    check('PLEG.CMD no early arm marker', 'PRUN.ARM' in text, False)
     check('PLEG.CMD ASCII', all(ord(ch) < 0x80 for ch in text), True)
 
     n = len(RESULTS)

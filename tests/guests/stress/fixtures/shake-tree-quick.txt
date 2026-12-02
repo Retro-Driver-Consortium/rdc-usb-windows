@@ -1,0 +1,12 @@
+E0 TREE BEGIN quick
+E0 TREE RETURN 0 11880
+E0 TREE FILE 105320 C:\USBTEST\Reports\one\REPORT.TXT
+E0 TREE FILE 12207 C:\USBTEST\Reports\one\B301856A.D0
+E0 TREE FILE 48099 C:\USBTEST\Reports\one\B301856A.T0
+E0 TREE FILE 32 C:\USBTEST\Reports\one\B301856A.P0
+E0 TREE FILE 5859 C:\USBTEST\Reports\one\RDCUSET.TXT
+E0 TREE FILE 410 C:\USBTEST\Reports\one\README.TXT
+E0 TREE MANIFEST REPORT.TXT    the report, the drivers' logs and the snapshot's text (saved)
+E0 TREE MANIFEST B301856A.*    the driver's snapshots, a set for each controller (saved)
+E0 TREE MANIFEST RDCUSET.TXT   the settings (saved)
+E0 TREE END

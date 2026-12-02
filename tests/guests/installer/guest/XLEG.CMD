@@ -73,6 +73,7 @@ if "%XNT%"=="5" set "XSL=%SystemRoot%\setupapi.log"
 set XW=61
 ver | find "Version 10." >NUL 2>&1
 if not errorlevel 1 set XW=241
+if exist %XC%:\PSW.TXT goto psw
 if exist %XL%\P5.ON goto again
 if exist %XL%\P4.ON goto ph4
 if exist %XL%\P3.ON goto ph3
@@ -650,4 +651,83 @@ if exist %SystemRoot%\system32\shutdown.exe (
 ) else (
     "%XT%" restart
 )
+goto end
+
+:psw
+set "PSWMODE="
+set /p PSWMODE=<%XC%:\PSW.TXT
+set "PSWKEY=HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb"
+if exist %XL%\PSWDONE.ON goto again
+if exist %XL%\PSWFIN.ON goto psw-final
+if exist %XL%\PSWGUARD.ON goto psw-guard
+if exist %XL%\PSWBOOT.ON goto psw-update
+
+echo R PHASE 1 psw-install>COM1
+echo R WANT quiet>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+if /i "%PSWMODE%"=="update" reg add "%PSWKEY%" /v RdcUsbIntelPortSwitch /t REG_DWORD /d 0 /f >NUL 2>&1
+rem Keep the driver's ring on for the post-restart routing witness.
+reg add "%PSWKEY%" /v RdcUsbLogVerbosity /t REG_DWORD /d 2 /f >NUL 2>&1
+call :psw-value before
+echo R WANT psw before>COM1
+ping -n 6 127.0.0.1 >NUL 2>&1
+call :inst psw-install /notray
+call :psw-value installed
+if /i "%PSWMODE%"=="fresh" (echo x>%XL%\PSWGUARD.ON) else (echo x>%XL%\PSWBOOT.ON)
+goto psw-restart
+
+:psw-guard
+echo R PHASE 2 psw-guard>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+call :psw-value guard
+call :psw-report psw-guard-driver
+echo R WANT psw guard>COM1
+ping -n 6 127.0.0.1 >NUL 2>&1
+echo x>%XL%\PSWFIN.ON
+goto psw-restart
+
+:psw-update
+echo R PHASE 2 psw-update>COM1
+call :psw-value before-update
+echo R WANT psw before-update>COM1
+ping -n 6 127.0.0.1 >NUL 2>&1
+call :inst psw-update /notray
+call :psw-value updated
+echo x>%XL%\PSWFIN.ON
+goto psw-restart
+
+:psw-final
+echo R PHASE 3 psw-final>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+call :psw-value final
+if /i "%PSWMODE%"=="fresh" (
+    call :stick psw-stick 300 RAND1.BIN
+    if defined XS call :psw-flush
+    call :psw-report psw-driver
+)
+echo R WANT psw final>COM1
+ping -n 6 127.0.0.1 >NUL 2>&1
+echo x>%XL%\PSWDONE.ON
+echo R END psw>COM1
+goto off
+
+:psw-report
+del /q %XL%\PSWREP.TXT >NUL 2>&1
+"%XC%:\PKG\tools\rdcutree\RDCUTR32.EXE" /report %XL%\PSWREP.TXT
+call :send %1 %XL%\PSWREP.TXT
+goto :eof
+
+:psw-flush
+"%XT%" flush %XS% >NUL 2>&1
+goto :eof
+
+:psw-value
+reg query "%PSWKEY%" /v RdcUsbIntelPortSwitch >%XL%\PSWREG.TXT 2>&1
+call :send psw-%1 %XL%\PSWREG.TXT
+goto :eof
+
+:psw-restart
+echo R RESTART>COM1
+goto restart
+
 :end

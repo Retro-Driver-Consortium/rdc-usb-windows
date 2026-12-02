@@ -31,7 +31,7 @@ INF and images of one build.
                      certificate; its rdcutest.cer at the package's root
 
   when the installer build carries the UAS part (INST_CARRIES_UAS, task
-  11.30), from out\\class\\uas:
+  11.30), from out\\basic\\uas:
   USBDRV\\uas\\98-me\\  rdcuas.inf, rdcuas.sys (x86), rdcuasio.inf, rdcuasio.pdr
   USBDRV\\uas\\nt-x86\\ rdcuas.inf, rdcuas.sys (x86)
   USBDRV\\uas\\nt-x64\\ with --signed: rdcuas.inf, rdcuas.sys, rdcuas.cat (amd64)
@@ -270,7 +270,7 @@ def main():
             for n in ('rdcuehci.inf', 'rdcuehci.sys'):
                 plan.append((os.path.join(a.out, 'ehci', 'x86', a.flavour, n), fam + '/' + n, True))
     if carries_uas:
-        uas = Path(a.out) / 'class' / 'uas'
+        uas = Path(a.out) / 'basic' / 'uas'
         for fam in ('98-me', 'nt-x86'):
             plan += [(uas / 'rdcuas.sys', 'USBDRV/uas/' + fam + '/rdcuas.sys', True),
                      (uas / 'rdcuas.inf', 'USBDRV/uas/' + fam + '/rdcuas.inf', True)]

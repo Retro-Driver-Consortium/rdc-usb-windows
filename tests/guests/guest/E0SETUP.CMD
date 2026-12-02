@@ -55,6 +55,10 @@ reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >NUL
 powercfg -change -monitor-timeout-ac 0 >NUL 2>&1
 powercfg -change -standby-timeout-ac 0 >NUL 2>&1
 powercfg -change -hibernate-timeout-ac 0 >NUL 2>&1
+if exist "%~1:\QXL\qxl.inf" (
+    call :stageqxl "%~1:\QXL\qxl.inf"
+    if errorlevel 1 goto fail
+)
 :ok
 reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDriveTypeAutoRun /t REG_DWORD /d 255 /f >NUL
 :said
@@ -65,4 +69,12 @@ echo E0 SETUP FAIL nt>COM1
 goto end
 :usage
 echo usage: E0SETUP.CMD drive-letter
+goto end
+:stageqxl
+rem Stage the signed package before the power rig changes the VGA device.
+pnputil.exe -a "%~1" >C:\E0\QXL.TXT 2>&1
+set "QE=%ERRORLEVEL%"
+>COM1 echo E0 QXL STAGE %QE%
+type C:\E0\QXL.TXT >COM1
+exit /b %QE%
 :end

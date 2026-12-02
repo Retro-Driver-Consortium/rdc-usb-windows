@@ -35,6 +35,7 @@ docs/references/*
 # Python caches
 __pycache__/
 *.pyc
+/tests/guests/rigcore/templates/INDEX.lock
 
 # Published release binaries are tracked as shipped.
 !/releases/0.1.1.0/**/*.exe

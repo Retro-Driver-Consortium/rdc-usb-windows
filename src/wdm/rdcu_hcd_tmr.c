@@ -197,8 +197,7 @@ static VOID NTAPI hcdTmrThread(PVOID Context)
             if (stop) {
                 break;
             }
-            (VOID)KeWaitForSingleObject(&t->Event, Executive, KernelMode,
-                                        FALSE, NULL);
+            HcdWaitYield(&t->Event, NULL);
             continue;
         }
 

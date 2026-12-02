@@ -31,11 +31,13 @@ def function(source, name):
 engine = read('rdcu_inst_eng')
 (stage / 'inst_usage.h').write_bytes((function(engine, 'inst_eng_usage') + '\n')
                                      .replace('\n', '\r\n').encode('ascii'))
-source = [function(engine, name) for name in (
+source = [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M).group()]
+source += [function(engine, name) for name in (
     'usb_apply', 'inst_eng_usb_choose', 'ehci_in', 'flat_inf_in_plan',
     'stage_plan',
     'confirm_words', 'nothing_pending', 'run_install_nt', 'copy_plan_9x',
-    'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'run_install_9x',
+    'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'stale_usb_repair_skipped',
+    'uas_boot_logon_enabled', 'run_install_9x',
     'inst_eng_confirm_text', 'inst_eng_summary_head')]
 source += [function(read('rdcu_inst_stk'), 'inst_stk_ehci_in')]
 source += [function(read('rdcu_inst_core'), name) for name in (
@@ -175,7 +177,8 @@ timeout = re.search(r'(?m)^#define DOOR_FWD_TIMEOUT_MS .*$', ehci)[0]
 adapt = (core / 'src/xhci/xhci_adapt.h').read_text(encoding='ascii')
 max_control = re.search(r'(?m)^#define XHCI_ADAPT_MAX_CONTROL .*$', adapt)[0]
 xhci_read = re.search(r'typedef struct _HCD_DOOR_READ \{[^}]+\} HCD_DOOR_READ;', xhci)[0]
-xhci_defines = re.findall(r'(?m)^#define HCD_DOOR_READ_(?:TIMEOUT_MS|LIMIT) .*$', xhci)
+xhci_defines = re.findall(r'(?m)^#define HCD_DOOR_(?:READ_LIMIT|READ_TIMEOUT_MS|BUSY_WAIT_MS) .*$', xhci)
+xhci_mark = re.search(r'(?m)^static const UCHAR hcdDoorCleanedMark .*$', xhci)[0]
 # The function-backed and hub dispatch share this guard inside the core gate.
 # Pin its reach to both cases and its position before the forwarding context.
 dispatch = function(ehci, 'DoorHubRequest')
@@ -191,15 +194,42 @@ door = [read_type, timeout, xhci_read, max_control, function(pure, 'RdcuEhciDesc
 door += [function(ehci, name) for name in (
     'DoorDescLength', 'DoorAnswer', 'DoorHubDone', 'DoorHubFree',
     'DoorHubRetire', 'DoorHubHoldDma', 'DoorHubReap',
-    'RdcuEhciDoorRelease', 'DoorHubStatus', 'DoorReadHubRequest')]
-door += ['static void ServiceHubRead(PRDCU_EHCI_EXT Ctrl)\n{\n' + service + '}']
+    'RdcuEhciDoorRelease', 'DoorHubStatus', 'DoorHubDevice',
+    'DoorReadHubRequest', 'DoorHubAnswer', 'DoorHubFinish', 'DoorHubProgress')]
+door += ['static void ServiceHubRead(PRDCU_EHCI_EXT Ctrl)\n{\n'
+         '    struct RdcuHost *host = Ctrl->Host;\n' + service + '}']
 door += [function(hub, name) for name in (
     'xhciHubGet32', 'XhciHubDescPlan', 'XhciHubDescInfo')]
+door += [xhci_mark]
 door += [function(xhci, name) for name in (
-    'hcdDoorTake', 'hcdDoorRefuseOf', 'hcdDoorRefuse',
-    'hcdDoorDescPlan', 'hcdDoorReadDone', 'hcdDoorReadFree',
+    'hcdDoorCancel', 'hcdDoorTimeLeft', 'hcdDoorClaim',
+    'hcdDoorArm', 'hcdDoorDeadline', 'hcdDoorPend',
+    'hcdDoorTake', 'hcdDoorRefuseOf', 'hcdDoorRefuse', 'HcdDoorQueueInit',
+    'HcdDoorQueueOpen', 'HcdDoorQueueClose', 'hcdDoorDescPlan', 'hcdDoorReadDone', 'hcdDoorReadFree',
     'hcdDoorReadRetire', 'hcdDoorReadReap', 'HcdDoorReadRelease',
     'hcdDoorReadStatus', 'hcdDoorReadDescriptor', 'hcdDoorServeOne',
     'HcdDoorService', 'hcdDoorDescriptor')]
 (stage / 'door_desc_routes.h').write_bytes(
     ('\n\n'.join(door) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# The Tree fixture supplies Windows calls and the displayed selection.
+tree = (root / 'src/tree/rdcutree.c').read_text(encoding='ascii')
+tree_types = [
+    re.search(r'typedef struct _' + name + r' \{[^}]+\} ' + name + ';', tree)[0]
+    for name in ('DNODE', 'WALK', 'USBREQ', 'USBWORK', 'USBJOB')]
+tree_defines = re.findall(r'(?m)^#define (?:TR_CM_DRP_\w+|TR_CR_\w+|'
+                          r'TR_GETIDLIST_\w+|TR_UI_NOT_OK|TR_MAX_DEVS|TR_MSZ|TR_PROP_SCRATCH|'
+                          r'TR_USB_SET_FAIL_BYTES|TR_USB_REL_MAX|'
+                          r'WM_TREJECT|WM_TRAYICON|TIMER_\w+) .*$', tree)
+(stage / 'tree_eject_types.h').write_bytes(
+    ('\n\n'.join(tree_defines + tree_types) + '\n').replace('\n', '\r\n').encode('ascii'))
+job = [function(tree, name) for name in (
+    'env_w2k', 'join', 'first_hw', 'dn_started', 'dn_name', 'driver_key_path',
+    'cm_prop', 'dword_prop', 'prop_ok', 'prop9x', 'dn_read', 'walk_from',
+    'walk_into', 'walk', 'walk_find_id', 'usb_desc', 'fast_win_bos', 'usb_relations',
+    'usb_set_buf', 'usb_set', 'usb_call_available', 'usb_facts', 'usb_after',
+    'usb_revalidate', 'usb_run', 'usb_eject_thread', 'usb_eject_answer', 'usb_eject_collect',
+    'usb_eject_start', 'usb_eject_window_closed', 'usb_eject_ui', 'ej_unit',
+    'quit_all', 'tray_eject_exit_blocks')]
+(stage / 'tree_eject_routes.h').write_bytes(
+    ('\n\n'.join(job) + '\n').replace('\n', '\r\n').encode('ascii'))

@@ -191,14 +191,14 @@ int RdcuEhciNodeId(int Node, int Which, const RDCU_EHCI_U8 *Desc, char *Out,
 
 int RdcuEhciParentKind(int Function, int HasParentHub);
 
-/*
- * Whether a devnode of the tree may be deleted now: its device gone, and
- * either never given to PnP or removed by it, and no PnP request of its own
- * running in rdcu_ehci_tree.c's dispatch, which uses its function after it
- * lets the core's mutex go (DevPnp); that dispatch deletes it at its end
- * instead. IRQL: any.
- */
-int RdcuEhciNodeDeletable(int Present, int Reported, int RemoveReceived, int PnpBusy);
+/* Deletion decisions for tree PDOs (record 0147). Parent removal is an
+ * implicit omission. FinalRemove is true for native NT 5+ PnP, which
+ * sends a final REMOVE after omission. IRQL: any; no lock needed. */
+#define RDCU_EHCI_DELETE_PASS    0
+#define RDCU_EHCI_DELETE_REMOVE  1
+#define RDCU_EHCI_DELETE_PARENT  2
+int RdcuEhciNodeDeletable(int Present, int Reported, int Missing, int RemoveReceived,
+                         int PnpBusy, int FinalRemove, int Caller);
 
 /*
  * Whether the controller's removal deletes its root hub's PDO

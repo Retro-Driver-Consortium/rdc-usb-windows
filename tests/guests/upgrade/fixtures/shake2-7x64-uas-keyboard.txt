@@ -1,0 +1,6 @@
+UPG begin 5ad26becf29c079f-final
+UPG keyboard-window unavailable
+UPG exit TESTMODE.TXT 0
+UPG exit FDROOT.TXT 0
+UPG exit FDPUB.TXT 0
+UPG done 5ad26becf29c079f-final

@@ -12,12 +12,13 @@
  * start whose RdcUsbCmNet is 1 under either connection manager and reported
  * in its BusRelations at every such start; kept across an orderly
  * stop; reported no more by a start with RdcUsbCmNet 0 or after a surprise
- * removal. Deleted at the NHI's removal once the PnP manager has removed
- * it, or at its own removal once the NHI has orphaned it (Windows 2000 and
- * later; on 98 SE and ME an orphan is left allocated, as more IRPs may
- * follow its removal there, hcd_pdo.c's measurement). An answer that
- * leaves it out retires it: never reported again, and no fresh PDO made
- * until its removal has come (section 6.6, task 48.16).
+ * removal. An omitting answer retires the PDO. Native NT 5+ releases it
+ * at its subsequent REMOVE. Other platforms, including an unreadable NT
+ * version, reap it at a later BusRelations answer after REMOVE completes
+ * (record 0148). At NHI removal a never-reported or already-removed PDO
+ * can be deleted. A reported orphan's first REMOVE can delete it on
+ * native NT after rundown. On 98 SE, ME, NT 4.0 under rdc-winwdm and
+ * hosts with an unreadable NT version, it stays allocated (bounded leak).
  *
  * THE INTERFACE. IRP_MN_QUERY_INTERFACE for GUID_XHCI_CM_NET (version 1)
  * at the PDO, and the same table from IRP_MJ_INTERNAL_DEVICE_CONTROL
@@ -59,12 +60,15 @@ struct _CM_NHI;
 /* The network PDO's extension. */
 typedef struct _CM_NETPDO {
     CM_COMMON Common;       /* Kind CM_KIND_NETPDO; Pdo and Lower NULL     */
-    KSPIN_LOCK Lock;        /* guards Gate                                 */
+    KSPIN_LOCK Lock;        /* guards Gate, RemoveComplete and RemoveEpoch */
     CM_NETR_GATE Gate;      /* the way to the NHI (struct _CM_NHI *),      */
                             /* closed by whichever removal unlinks it      */
-    LONG Refs;              /* the interface's holds                       */
+    LONG Refs;              /* interface holds, interlocked outside Lock  */
     ULONG Started;
     ULONG RemoveReceived;
+    ULONG RemoveComplete;   /* later-answer REMOVE completed (Lock)      */
+    ULONG RemoveEpoch;      /* START invalidates the REMOVE mark (Lock)   */
+    BOOLEAN FinalRemove;    /* parent's platform rule, fixed at creation */
     ULONG Reported;         /* given in a BusRelations answer (PdoLock)    */
     ULONG Retired;          /* left out of a later one (PdoLock)           */
     LONG DeleteClaim;       /* the first to raise it to 1 deletes          */
@@ -102,9 +106,12 @@ typedef struct _CM_NET_COUNTERS {
 
 typedef struct _CM_NET {
     /* The PDO's bookkeeping, under PdoLock (record 35 section 6.6): every
-     * decision on Pdo, Report, Retired and a PDO's Reported and Retired,
-     * and BusRelations' reference, made under it; no IRP sent, no device
-     * made or deleted with it held. */
+     * decision on Pdo, Report, Retired and a linked PDO's Reported and
+     * Retired, and BusRelations' reference, made under it. Reported is
+     * immutable after unlink. PdoLock precedes the
+     * PDO's Lock when both are needed. No IRP sent, no device made or
+     * deleted with it held. */
+    BOOLEAN FinalRemove;    /* fixed before the NHI is attached           */
     KSPIN_LOCK PdoLock;
     PDEVICE_OBJECT Pdo;     /* the network PDO, NULL before the first      */
     ULONG Report;           /* this start reports it                       */
@@ -167,7 +174,7 @@ typedef struct _CM_NET {
      * kept until the stop; MemMayRun while a ring may still write it. */
     ULONG MemOn;
     ULONG MemMayRun;
-    ULONG MemKept;          /* kept at a stop: the adapter is not put back */
+    ULONG MemKept;          /* tuples held with the adapter after stop */
     ULONG RxFrames;
     ULONG TxFrames;
     PVOID RxDescVa;

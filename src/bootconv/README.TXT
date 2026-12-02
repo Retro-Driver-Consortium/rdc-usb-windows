@@ -1,8 +1,8 @@
 Boot from USB
 =============
 
-Extract the whole base download (zip 1), including SHA256.TXT. Keep the
-BOOT folders together. The external-drivers download has no BOOT folder.
+Extract the release download, including SHA256.TXT. Keep the BOOT
+folders together.
 Use the ordinary driver folders for a normal driver installation.
 
 USB Setup media and installed-system conversion for Windows NT 3.1 to

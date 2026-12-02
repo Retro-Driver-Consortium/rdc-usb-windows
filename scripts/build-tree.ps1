@@ -38,7 +38,8 @@ param(
     [string[]]$Arch = @("x86", "amd64"),
     [string]$CoreDir = "",
     [string]$Msvc6 = "",
-    [string]$Wdk = ""
+    [string]$Wdk = "",
+    [switch]$IndependentArch
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,7 +78,9 @@ $instUnits = @("..\installer\rdcu_inst_core.c", "..\installer\rdcu_inst_silent.c
     "..\installer\rdcu_inst_trkey.c", "..\installer\rdcu_inst_trkeyw.c")
 
 $failed = 0
-$stage = Join-Path $Root "out\tree\stage"
+if ($IndependentArch -and $Arch.Count -ne 1) { throw "-IndependentArch requires one architecture" }
+$stageName = if ($IndependentArch) { "stage-$($Arch[0])" } else { "stage" }
+$stage = Join-Path $Root "out\tree\$stageName"
 Write-Step "src\tree: staging src\installer, src\tree, src\include and the core's files"
 try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
 # Generate the Tree icons from the tracked pixel map.

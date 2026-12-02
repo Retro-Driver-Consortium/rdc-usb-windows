@@ -57,7 +57,7 @@ if ($full) {
     if (Test-Path -LiteralPath $out -PathType Container) {
         $Path = @(Get-ChildItem -LiteralPath $out -Recurse -File -Force |
             Where-Object { $binaryExt -contains $_.Extension.ToLowerInvariant() -and
-                           $_.FullName.Substring($out.Length) -notmatch '(?i)\\(stage|obj)\\' } |
+                           $_.FullName.Substring($out.Length) -notmatch '(?i)\\(stage(?:-x86|-amd64|-win16)?|obj)\\' } |
             ForEach-Object { $_.FullName })
     }
 }

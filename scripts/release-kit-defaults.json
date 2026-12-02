@@ -1,0 +1,15 @@
+[
+  ["RDCU_W2KDDK", "bin/makefile.def", "ba39e9b50f622bf5ccc48eaf7723205e1cc9787f5ca0b5515cb708c326b5a09d", "flag", "-IGNORE:4001,4037,4039,4044,4065,4070,4078,4087,4089,4198"],
+  ["RDCU_W2KDDK", "bin/makefile.def", "ba39e9b50f622bf5ccc48eaf7723205e1cc9787f5ca0b5515cb708c326b5a09d", "force-include", "-FI$(BASEDIR)\\inc\\warning.h"],
+  ["RDCU_W2KDDK", "bin/setenv.bat", "23871bfec4ef5bbffc9f82144d048d6e65174a46bc5ba0cbe6eb59612e17afca", "setup", ""],
+  ["RDCU_W2KDDK", "inc/warning.h", "4575d05859e673e98f6961b83226b4bffe437eafc74f0f4fe65ab20b16192280", "header", ""],
+  ["RDCU_WDK71", "bin/makefile.new", "63fc5a376872cf0a838fcd895e8d8eb416e7e2df42a60cfeadf322169f237327", "flag", "/IGNORE:4198,4010,4037,4039,4065,4070,4078,4087,4089,4221"],
+  ["RDCU_WDK71", "bin/makefile.new", "63fc5a376872cf0a838fcd895e8d8eb416e7e2df42a60cfeadf322169f237327", "flag", "/IGNORE:4198,4010,4037,4039,4065,4070,4078,4087,4089,4221,4108,4088,4218,4218,4235"],
+  ["RDCU_WDK71", "bin/makefile.new", "63fc5a376872cf0a838fcd895e8d8eb416e7e2df42a60cfeadf322169f237327", "force-include", "/FI$(BASEDIR)\\inc\\api\\warning.h"],
+  ["RDCU_WDK71", "inc/api/warning.h", "40373668202fccc7768aae077fb2c7c368497dad17d74592115fa42b76f6c538", "header", ""],
+  ["RDCU_WDK71", "bin/i386mk.inc", "49d7db57e9f2ec99dec1f83f86e746d312644096cec1fc4f9940791e797690f7", "flag", "/wd4603"],
+  ["RDCU_WDK71", "bin/i386mk.inc", "49d7db57e9f2ec99dec1f83f86e746d312644096cec1fc4f9940791e797690f7", "flag", "/wd4627"],
+  ["RDCU_WDK71", "bin/amd64mk.inc", "5c121ab3c50aea8d7808be481c4dee7e3c87c6f6de47e247e84c97c3cec85f10", "flag", "/wd4603"],
+  ["RDCU_WDK71", "bin/amd64mk.inc", "5c121ab3c50aea8d7808be481c4dee7e3c87c6f6de47e247e84c97c3cec85f10", "flag", "/wd4627"],
+  ["RDCU_WDK71", "bin/setenv.bat", "a80d0f77df177cd9711a467d15a2bf7cb3b160ad688fafb43cc6ce66b4242282", "banner", "WARNING: x64 Native compiling isn't supported. Using cross compilers."]
+]

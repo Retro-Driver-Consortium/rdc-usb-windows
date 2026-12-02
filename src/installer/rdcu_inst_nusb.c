@@ -22,6 +22,14 @@
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_nusb.h"
 
+/* Windows ME inbox files (design record 0142, section 4). */
+#define ME_USBSTOR_INF \
+    "9917C2476296CDE348554EA5E7D8A4BE469CC8EB23162D2CFF8493987F51B818"
+#define ME_USBNTMAP_INF \
+    "1F3C8BF9887DB9D69A31CCECF3FDFCEF5BB8082935EC251C69C5EA27D4956326"
+#define ME_USBMPHLP \
+    "0CF971891BAE64EE35E90181B3659DA0A6A4DC0556BA09BEAAFB5790EBBCA836"
+
 /* 98 SE's own (frameworks.csv). */
 #define SE_USBD \
     "0118DB141D3FD7A51C72AB71D575939794FE5985CAF76D7570A352C00AF6F56A"
@@ -517,7 +525,7 @@ static int bound(const NUSB_INPUT *in, const NUSB_DEV *devs, int n, int i,
     int v;
     NUSB_FILTER_CTX c;
 
-    if (d->Package) {
+    if (d->Package && d->Role != NUSB_ROLE_UAS) {
         return NUSB_B_SKIP;
     }
     /* A disk unit under a device that is the package's is the package's
@@ -532,6 +540,13 @@ static int bound(const NUSB_INPUT *in, const NUSB_DEV *devs, int n, int i,
     }
     if (d->Rdc) {
         return NUSB_B_RDC;
+    }
+    if (d->Role == NUSB_ROLE_UAS) {
+        return NUSB_B_SKIP;
+    }
+    if (d->Role == NUSB_ROLE_DISK && d->Parent >= 0 && d->Parent < n &&
+        devs[d->Parent].Role == NUSB_ROLE_UAS) {
+        return NUSB_B_ODD;
     }
     if (!d->HasDriver) {
         return NUSB_B_NONE;
@@ -576,6 +591,33 @@ static int bound(const NUSB_INPUT *in, const NUSB_DEV *devs, int n, int i,
             return NUSB_B_ODD;
         }
     }
+    if (d->Role == NUSB_ROLE_UAS_UNIT) {
+        const NUSB_DEV *parent;
+
+        if (d->Parent < 0 || d->Parent >= n || d->Parent == i) {
+            return NUSB_B_ODD;
+        }
+        parent = &devs[d->Parent];
+        if (parent->Role != NUSB_ROLE_UAS || parent->Unread || !parent->Rdc ||
+            parent->Upper == NULL || parent->UpperBytes != sizeof("USBNTMAP.SYS") ||
+            parent->Upper[sizeof("USBNTMAP.SYS") - 1] != '\0' ||
+            !eq_nocase(parent->Upper, "USBNTMAP.SYS")) {
+            return NUSB_B_ODD;
+        }
+        return NUSB_B_RDC;
+    }
+    if (in->Me) {
+        const NUSB_FILE_IN *image = &in->File[inst_nusb_index(file)];
+        const NUSB_FILE_IN *model = &in->File[inf];
+        int disk = d->Role == NUSB_ROLE_DISK;
+
+        if (image->State == NUSB_PRESENT && !image->Differ &&
+            strcmp(image->Hash, disk ? ME_USBMPHLP : N_USBSTOR) == 0 &&
+            model->State == NUSB_PRESENT && !model->Differ &&
+            strcmp(model->Hash, disk ? ME_USBNTMAP_INF : ME_USBSTOR_INF) == 0) {
+            return NUSB_B_ME;
+        }
+    }
     return NUSB_B_NUSB;
 }
 
@@ -610,7 +652,8 @@ void inst_nusb_bindings(NUSB_INPUT *in, const NUSB_DEV *devs, int n)
             if (b == NUSB_B_NUSB) {
                 in->EhciNusb++;
             }
-        } else if (b == NUSB_B_ODD) {
+        } else if (b == NUSB_B_ODD ||
+                   (d->Role == NUSB_ROLE_UAS_UNIT && b != NUSB_B_RDC)) {
             in->StorOdd++;
         } else if (d->Role == NUSB_ROLE_USB) {
             if (b == NUSB_B_NUSB) {
@@ -619,7 +662,7 @@ void inst_nusb_bindings(NUSB_INPUT *in, const NUSB_DEV *devs, int n)
                 in->StorOurs++;
             } else if (b == NUSB_B_OTHER) {
                 in->StorOther++;
-            } else {
+            } else if (b != NUSB_B_ME) {
                 in->StorFree++;
             }
         } else if (b == NUSB_B_NUSB) {
@@ -633,13 +676,14 @@ void inst_nusb_bindings(NUSB_INPUT *in, const NUSB_DEV *devs, int n)
             d->Parent != i && devs[d->Parent].Role == NUSB_ROLE_USB) {
             pb = bound(in, devs, n, d->Parent, 0);
             if (pb != NUSB_B_UNREAD &&
-                (pb == NUSB_B_NUSB) != (b == NUSB_B_NUSB)) {
+                (pb == NUSB_B_NUSB || pb == NUSB_B_ME) !=
+                (b == NUSB_B_NUSB || b == NUSB_B_ME)) {
                 in->Split++;
             }
         }
         filters(in, d, 0, &c);
         in->FilterGone += c.Gone;
-        if (b == NUSB_B_NUSB) {
+        if (b == NUSB_B_NUSB || b == NUSB_B_ME) {
             in->FilterForeign += c.Foreign;
         }
     }
@@ -647,13 +691,13 @@ void inst_nusb_bindings(NUSB_INPUT *in, const NUSB_DEV *devs, int n)
 
 const char *inst_nusb_bound_name(int bound)
 {
-    static const char *const names[7] = {
+    static const char *const names[] = {
         "no driver", "NUSB's, as its INF sets it", "another driver",
         "NUSB's file, not as NUSB's INF sets it", "the RDC storage driver",
-        "not read", "this package's"
+        "not read", "this package's", "Windows ME inbox storage"
     };
 
-    return bound >= 0 && bound < 7 ? names[bound] : "?";
+    return bound >= 0 && bound <= NUSB_B_ME ? names[bound] : "?";
 }
 
 int inst_nusb_role(int ehci, int bulk, int unit)
@@ -691,11 +735,28 @@ static int stor_ours(int role, const char *driver, const char *inf)
     } else if (role == NUSB_ROLE_DISK) {
         file = "RDCUMSIO.PDR";
         infName = "rdcumsio.inf";
+    } else if (role == NUSB_ROLE_UAS) {
+        file = "RDCUAS.SYS";
+        infName = "rdcuas.inf";
+    } else if (role == NUSB_ROLE_UAS_UNIT) {
+        file = "RDCUASIO.PDR";
+        infName = "rdcuasio.inf";
     } else {
         return 0;
     }
-    return value_is(driver, file) == 1 &&
-           inf != NULL && eq_nocase(base_name(inf), infName);
+    if (value_is(driver, file) != 1 || inf == NULL) {
+        return 0;
+    }
+    inf = base_name(inf);
+    if ((role == NUSB_ROLE_UAS || role == NUSB_ROLE_UAS_UNIT) &&
+        strlen(inf) == sizeof("Retro Driver Consortium") - 1 + strlen(infName) &&
+        eq_nocase(inf + sizeof("Retro Driver Consortium") - 1, infName)) {
+        char provider[sizeof("Retro Driver Consortium")];
+
+        copy(provider, sizeof(provider), inf);
+        return eq_nocase(provider, "Retro Driver Consortium");
+    }
+    return eq_nocase(inf, infName);
 }
 
 void inst_nusb_dev_fill(NUSB_DEV *d, const NUSB_READ *r)
@@ -713,7 +774,8 @@ void inst_nusb_dev_fill(NUSB_DEV *d, const NUSB_READ *r)
                   r->DriverRd == NUSB_RD_UNREAD ||
                   r->InfRd == NUSB_RD_UNREAD)) ||
                 r->UpperRd == NUSB_RD_UNREAD || r->LowerRd == NUSB_RD_UNREAD ||
-                (r->Role == NUSB_ROLE_DISK && r->ParentRd == NUSB_RD_UNREAD);
+                ((r->Role == NUSB_ROLE_DISK || r->Role == NUSB_ROLE_UAS_UNIT) &&
+                 r->ParentRd == NUSB_RD_UNREAD);
     d->DevLoader = read_text(r->Key, r->LoaderRd, r->Loader);
     d->Driver = read_text(r->Key, r->DriverRd, r->Driver);
     d->InfPath = read_text(r->Key, r->InfRd, r->InfPath);
@@ -808,13 +870,15 @@ static int dev_read(const NUSB_REG *reg, const NUSB_DEVIN *dv, NUSB_DEV *nd,
     NUSB_READ r;
 
     memset(&r, 0, sizeof(r));
-    r.Role = inst_nusb_role(dv->Ehci, dv->Bulk, dv->Unit);
+    r.Role = dv->Uas ? NUSB_ROLE_UAS : dv->UasUnit ? NUSB_ROLE_UAS_UNIT :
+             inst_nusb_role(dv->Ehci, dv->Bulk, dv->Unit);
     if (r.Role < 0) {
         return 0;
     }
     /* A Bulk-Only device one of this package's INFs matches (a UAS drive)
      * is the package's, and so is a disk unit under it. */
-    r.Package = r.Role == NUSB_ROLE_USB && dv->PackageInf;
+    r.Package = (r.Role == NUSB_ROLE_USB || r.Role == NUSB_ROLE_UAS) &&
+                dv->PackageInf;
     r.Problem = dv->Problem;
     b->Id = dv->Id;
     /* The driver key the Enum entry names: none named, or one that is not
@@ -832,7 +896,9 @@ static int dev_read(const NUSB_REG *reg, const NUSB_DEVIN *dv, NUSB_DEV *nd,
         r.LoaderRd = read_value(reg, dv->KeyPath, "DevLoader", b->Loader,
                                 sizeof(b->Loader));
         r.Loader = b->Loader;
-        r.DriverRd = read_value(reg, dv->KeyPath, r.Role == NUSB_ROLE_DISK ?
+        r.DriverRd = read_value(reg, dv->KeyPath,
+                                (r.Role == NUSB_ROLE_DISK ||
+                                 r.Role == NUSB_ROLE_UAS_UNIT) ?
                                 "PortDriver" : "NTMPDriver", b->Driver,
                                 sizeof(b->Driver));
         r.Driver = b->Driver;
@@ -846,7 +912,7 @@ static int dev_read(const NUSB_REG *reg, const NUSB_DEVIN *dv, NUSB_DEV *nd,
     r.LowerRd = read_filter(reg, dv->Id, "LowerFilters", b->Lower,
                             sizeof(b->Lower), &r.LowerBytes);
     r.Lower = b->Lower;
-    if (r.Role == NUSB_ROLE_DISK) {
+    if (r.Role == NUSB_ROLE_DISK || r.Role == NUSB_ROLE_UAS_UNIT) {
         /* Its USB device: the devnode's parent (question 1539). */
         b->Parent[0] = '\0';
         if (!reg->Parent(reg->Ctx, dv->Id, b->Parent, sizeof(b->Parent))) {
@@ -856,6 +922,12 @@ static int dev_read(const NUSB_REG *reg, const NUSB_DEVIN *dv, NUSB_DEV *nd,
         r.ParentRd = b->Parent[0] != '\0' ? NUSB_RD_READ : NUSB_RD_UNREAD;
     }
     inst_nusb_dev_fill(nd, &r);
+    if (!nd->Rdc && !nd->Unread && reg->UasInf != NULL &&
+        (r.Role == NUSB_ROLE_UAS || r.Role == NUSB_ROLE_UAS_UNIT) &&
+        value_is(nd->Driver, r.Role == NUSB_ROLE_UAS ? "rdcuas.sys" :
+                 "rdcuasio.pdr") == 1 && nd->InfPath[0] != '\0') {
+        nd->Rdc = reg->UasInf(reg->Ctx, base_name(nd->InfPath), r.Role);
+    }
     return 1;
 }
 
@@ -922,7 +994,7 @@ int inst_nusb_read_devs(const NUSB_REG *reg, NUSB_INPUT *in)
         }
     }
     for (i = 0; i < n; i++) {
-        if (nd[i].Role == NUSB_ROLE_DISK) {
+        if (nd[i].Role == NUSB_ROLE_DISK || nd[i].Role == NUSB_ROLE_UAS_UNIT) {
             nd[i].Parent = inst_nusb_parent(ids, n, nb[i].Parent);
         }
     }
@@ -941,7 +1013,8 @@ int inst_nusb_read_devs(const NUSB_REG *reg, NUSB_INPUT *in)
         add(line, sizeof(line), ", InfPath ");
         add(line, sizeof(line), nd[i].InfPath[0] ? nd[i].InfPath : "none");
         add(line, sizeof(line), ", parent ");
-        add(line, sizeof(line), nd[i].Role != NUSB_ROLE_DISK ? "-" :
+        add(line, sizeof(line), (nd[i].Role != NUSB_ROLE_DISK &&
+                                 nd[i].Role != NUSB_ROLE_UAS_UNIT) ? "-" :
                                 nd[i].Parent >= 0 ? ids[nd[i].Parent] :
                                 nb[i].Parent[0] ? nb[i].Parent : "unread");
         add(line, sizeof(line), ": ");
@@ -998,7 +1071,7 @@ static int is(const NUSB_INPUT *in, int i, const char *want)
     if (want[0] != '*') {
         return strcmp(f->Hash, want) == 0;
     }
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         if (instNusbFile[i].Hash[p][0] != '*' &&
             strcmp(f->Hash, instNusbFile[i].Hash[p]) == 0) {
             return 0;
@@ -1015,7 +1088,7 @@ static int known(const NUSB_INPUT *in, int i)
     if (in->File[i].State != NUSB_PRESENT) {
         return 1;
     }
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         if (is(in, i, instNusbFile[i].Hash[p])) {
             return 1;
         }
@@ -1096,8 +1169,54 @@ static void item(NUSB_RESULT *r, const char *text)
     }
 }
 
+int inst_nusb_uas_unit(const char *id, int removable)
+{
+    if (inst_starts(id, "RDCUUAS\\IosCdRom\\") ||
+        inst_starts(id, "RDCUUAS\\CdRom")) {
+        return NUSB_UAS_OPTICAL;
+    }
+    if (!inst_uas_ios_disk(id) && !inst_starts(id, "RDCUUAS\\Disk")) {
+        return NUSB_UAS_UNKNOWN;
+    }
+    return removable < 0 ? NUSB_UAS_UNKNOWN :
+           removable ? NUSB_UAS_REMOVABLE : NUSB_UAS_FIXED;
+}
+
+int inst_nusb_uas_profile(const NUSB_RESULT *r, int me)
+{
+    return r->Outcome == NUSB_COHERENT &&
+           (me ? r->Profile == NUSB_P_ME :
+            (r->Profile == NUSB_P_33 || r->Profile == NUSB_P_36));
+}
+
+const char *inst_nusb_uas_plan(int mapped, unsigned units, unsigned fixed,
+                               int incomplete, int profile)
+{
+    if (mapped) {
+        return "Windows Map is configured. It serves fixed disks only.";
+    }
+    if (units & NUSB_UAS_OPTICAL) {
+        return "Windows Map requires fixed disks only.\n"
+               "This UAS device also has an optical drive.";
+    }
+    if (units & NUSB_UAS_REMOVABLE) {
+        return "Windows Map requires fixed disks only.\n"
+               "This UAS device also has removable storage.";
+    }
+    if (!profile) {
+        return "Windows Map requires a verified Windows mapper stack.";
+    }
+    if (!fixed || incomplete) {
+        return "Setup could not verify that all UAS units are fixed disks.";
+    }
+    return "Windows Map switching is unavailable in this installer.";
+}
+
 const char *inst_nusb_profile_name(int profile)
 {
+    if (profile == NUSB_P_ME) {
+        return "Windows ME inbox";
+    }
     return profile == NUSB_P_33 ? "3.3" : profile == NUSB_P_36 ? "3.6" : "";
 }
 
@@ -1111,7 +1230,7 @@ static int nearest(const NUSB_INPUT *in)
     int i;
 
     for (k = NUSB_PART_STOR; k <= NUSB_PART_USB2; k++) {
-        for (p = NUSB_PROFILES - 1; p >= 0; p--) {
+        for (p = NUSB_98SE_PROFILES - 1; p >= 0; p--) {
             if (part_ok(in, p, k) && (p == NUSB_P_33 ||
                                       part_ok(in, p, NUSB_PART_USB11))) {
                 return p;
@@ -1119,7 +1238,7 @@ static int nearest(const NUSB_INPUT *in)
         }
     }
     for (k = NUSB_PART_STOR; k <= NUSB_PART_USB2; k++) {
-        for (p = 0; p < NUSB_PROFILES; p++) {
+        for (p = 0; p < NUSB_98SE_PROFILES; p++) {
             if (part_ok(in, p, k)) {
                 return p;
             }
@@ -1130,7 +1249,7 @@ static int nearest(const NUSB_INPUT *in)
             instNusbFile[i].KeyFile == NULL) {
             continue;
         }
-        for (p = 0; p < NUSB_PROFILES; p++) {
+        for (p = 0; p < NUSB_98SE_PROFILES; p++) {
             if (in->File[i].State == NUSB_PRESENT &&
                 strcmp(in->File[i].Hash, instNusbFile[i].Hash[p]) == 0) {
                 return p;
@@ -1138,6 +1257,42 @@ static int nearest(const NUSB_INPUT *in)
         }
     }
     return NUSB_P_NONE;
+}
+
+/* The binaries are from the ME media inventory in frameworks.csv.
+ * The INF is the usbntmap.inf member of ME OEM PRECOPY1.CAB (record 0142). */
+static void classify_me(const NUSB_INPUT *in, NUSB_RESULT *r)
+{
+    static const struct {
+        const char *Name;
+        const char *Hash;
+    } mapper[] = {
+        { "USBNTMAP.SYS", "D1595CDBFDC22925C4E47D1720F117FE6C9BEDA36417BA41A1FD7398878CC6E4" },
+        { "USBMPHLP.PDR", ME_USBMPHLP },
+        { "USBNTMAP.INF", ME_USBNTMAP_INF }
+    };
+    char text[NUSB_ITEM_CHARS];
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        int index = inst_nusb_index(mapper[i].Name);
+
+        if (in->File[index].Differ || !is(in, index, mapper[i].Hash)) {
+            sprintf(text, "%s: Windows ME inbox file absent, unreadable or different",
+                    mapper[i].Name);
+            item(r, text);
+        }
+    }
+    if (in->Unread || in->InfSeenMore || in->StorOdd || in->UnitOther ||
+        in->StorOther || in->Split || in->FilterGone || in->FilterForeign ||
+        in->StorNusb || in->UnitNusb || in->EhciNusb) {
+        item(r, "Windows ME storage bindings are inconsistent or unreadable");
+    }
+    r->Outcome = r->ItemCount == 0 ? NUSB_COHERENT : NUSB_UNKNOWN;
+    r->Part[NUSB_PART_STOR] = r->ItemCount == 0 ? NUSB_PS_WHOLE : NUSB_PS_PARTIAL;
+    if (r->Outcome == NUSB_COHERENT) {
+        r->Profile = NUSB_P_ME;
+    }
 }
 
 void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
@@ -1152,6 +1307,10 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
 
     memset(r, 0, sizeof(*r));
     r->Profile = NUSB_P_NONE;
+    if (in->Me) {
+        classify_me(in, r);
+        return;
+    }
     r->StorByNusb = in->StorNusb > 0 || in->UnitNusb > 0;
 
     for (i = 0; i < NUSB_FILES; i++) {
@@ -1174,7 +1333,7 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
         }
         return;
     }
-    for (p = 0; p < NUSB_PROFILES && found == NUSB_P_NONE; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES && found == NUSB_P_NONE; p++) {
         if (part_ok(in, p, NUSB_PART_STOR) && part_ok(in, p, NUSB_PART_USB2) &&
             part_ok(in, p, NUSB_PART_USB11)) {
             found = p;
@@ -1314,7 +1473,7 @@ int inst_nusb_file_owner(const NUSB_INPUT *in, const char *name)
         strcmp(in->File[i].Hash, inst_nusb_se_media(i)) == 0) {
         return NUSB_FO_SE;
     }
-    for (p = 0; p < NUSB_PROFILES; p++) {
+    for (p = 0; p < NUSB_98SE_PROFILES; p++) {
         if (instNusbFile[i].Hash[p][0] != '\0' &&
             instNusbFile[i].Hash[p][0] != '*' &&
             strcmp(in->File[i].Hash, instNusbFile[i].Hash[p]) == 0) {

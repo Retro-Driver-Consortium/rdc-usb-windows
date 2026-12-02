@@ -37,6 +37,21 @@ VOID HcdRelativeMs(PLARGE_INTEGER due, ULONG milliseconds)
     due->HighPart = (ticks == 0) ? 0 : -1;
 }
 
+/* Wait once so the caller can recheck its clock, cancel or stop state.
+ * NTKERN can return immediately with an unsatisfied event. IRQL:
+ * PASSIVE_LEVEL, no spin lock held or taken. */
+VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due)
+{
+    LARGE_INTEGER retry;
+    NTSTATUS status;
+
+    status = KeWaitForSingleObject(event, Executive, KernelMode, FALSE, due);
+    if (status != STATUS_SUCCESS && status != STATUS_TIMEOUT) {
+        HcdRelativeMs(&retry, 1);
+        (VOID)KeDelayExecutionThread(KernelMode, FALSE, &retry);
+    }
+}
+
 /*
  * A wait on a KEVENT that returns only once the event satisfied it.
  * Windows 98 can end KeWaitForSingleObject with an undocumented 0xFFFFFFFF
@@ -379,7 +394,7 @@ static VOID NTAPI hcdDeferDpc(PKDPC Dpc, PVOID Context, PVOID Arg1,
         /* The contract's deferred entry, whose run ends with the logical
          * timers, through the deferred gate (design record 0060, step W3;
          * question 1408). */
-        HcdCtlDeferredRun(hc);
+        HcdCtlDeferredRun(hc, 0);
     }
     delay = 0;
     idle = 0;
@@ -959,8 +974,8 @@ static RDCU_WSVC_U32 hcdWaitClock(PVOID ctx)
     return (RDCU_WSVC_U32)RdcuSvcClockMs();
 }
 
-/* One slice: the event's wake waited on for at most `ms` (Windows 98 may
- * answer it unsatisfied before its time; the course reads the clock).
+/* One slice: a wait of at most `ms`, followed by a short yield if the
+ * event was unsatisfied. The course then checks the event and clock.
  * IRQL: PASSIVE_LEVEL; no spin lock held; takes none. */
 static VOID hcdWaitSlice(PVOID ctx, RDCU_WSVC_U32 ms)
 {
@@ -969,19 +984,18 @@ static VOID hcdWaitSlice(PVOID ctx, RDCU_WSVC_U32 ms)
 
     w = (HCD_WAIT_CTX *)ctx;
     HcdRelativeMs(&due, (ULONG)ms);
-    (VOID)KeWaitForSingleObject(&w->Event->Wake, Executive, KernelMode,
-                                FALSE, &due);
+    HcdWaitYield(&w->Event->Wake, &due);
 }
 
 static const RDCU_WSVC_WAIT_OPS hcdWaitOps = {
     hcdWaitDecide, hcdWaitClock, hcdWaitSlice
 };
 
-/* Signalled, timed out, or cancelled (rdcuhost.h, "Waits that end early":
- * cancelled over signalled over timed out), decided in one hold before
- * each slice and after the last (hcdWaitDecide), so a signal is taken only
- * when the word does not end the wait, and a wait that returns cancelled
- * or timed out leaves the event as it was; the slices wait on the event's
+/* Signalled, timed out, or cancelled (rdcuhost.h, "Waits that end early"),
+ * decided in one hold before each slice and after the last (hcdWaitDecide).
+ * A signalled detach notification survives cancellation. Other waits give
+ * cancellation precedence. A cancelled or timed out wait leaves the
+ * event as it was; the slices wait on the event's
  * wake, at most HCD_WAIT_SLICE_MS each so that the word is read again, the
  * time left measured on the contract's clock (Windows 98 may answer a wait
  * unsatisfied before its time). The course is the shared unit's
@@ -1050,9 +1064,8 @@ RDCU_U32 RdcuSvcSleep(RDCU_HOST *host, RDCU_U32 ms)
                 break;
             }
             HcdRelativeMs(&due, need - gone);
-            (VOID)KeWaitForSingleObject(hc->StopWaits ? &hc->GoneEvent
-                                                      : &hc->CancelEvent,
-                                        Executive, KernelMode, FALSE, &due);
+            HcdWaitYield(hc->StopWaits ? &hc->GoneEvent : &hc->CancelEvent,
+                         &due);
         }
     }
     return RDCU_WAIT_ELAPSED;

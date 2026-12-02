@@ -1016,6 +1016,10 @@ static VOID cmKeptDestroy(PCM_FILTER filter)
     CmRegAttRemoved(filter, (BOOLEAN)(filter->QueryRemoved &&
                                       !filter->SurpriseRemoved));
     CmRegKeptNote(filter, "cm.kept.final", filter->KeptRemoves & 0xFUL);
+#if defined(_M_AMD64)
+    /* Inline destruction never queues it, and the worker has dequeued it. */
+    IoFreeWorkItem(filter->KeptWork);
+#endif
     IoDeleteDevice(filter->Common.Self);
 }
 
@@ -1024,8 +1028,15 @@ static VOID cmKeptDestroy(PCM_FILTER filter)
  * stays loaded on 8.1 (DriverEntry clears DriverUnload). PASSIVE_LEVEL. */
 /* IRQL: PASSIVE_LEVEL (a work item queued on DelayedWorkQueue by cmKeptLast).
  * No lock held on entry; takes none itself. */
+#if defined(_M_AMD64)
+static VOID cmKeptWork(PDEVICE_OBJECT device, PVOID context)
+#else
 static VOID cmKeptWork(PVOID context)
+#endif
 {
+#if defined(_M_AMD64)
+    UNREFERENCED_PARAMETER(device);
+#endif
     cmKeptDestroy((PCM_FILTER)context);
 }
 
@@ -1046,12 +1057,9 @@ static VOID cmKeptLast(PCM_FILTER filter)
         /* The final kept-child release owns the device until deletion.
          * DriverEntry pins the image on this route. See record 0121. */
 #if defined(_M_AMD64)
-#pragma warning(push)
-#pragma warning(disable:4996)
-#endif
+        IoQueueWorkItem(filter->KeptWork, cmKeptWork, DelayedWorkQueue, filter);
+#else
         ExQueueWorkItem(&filter->KeptWork, DelayedWorkQueue);
-#if defined(_M_AMD64)
-#pragma warning(pop)
 #endif
     } else {
         /* Not expected: the attach's reference goes only at Detached. */
@@ -1067,13 +1075,8 @@ VOID CmKeptInit(PCM_FILTER child)
 {
     child->Kept = 1;
     child->KeptState = CM_KEPT_ATTACHED;
-#if defined(_M_AMD64)
-#pragma warning(push)
-#pragma warning(disable:4995)
-#endif
+#if !defined(_M_AMD64)
     ExInitializeWorkItem(&child->KeptWork, cmKeptWork, child);
-#if defined(_M_AMD64)
-#pragma warning(pop)
 #endif
 }
 

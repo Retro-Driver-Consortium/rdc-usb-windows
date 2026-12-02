@@ -10,8 +10,7 @@
 )([./]|$)
 # USB boot folders and media. The ordinary Setup launcher is at the root.
 | (^|/)(boot|setup-nt|images|convert|w9x)(/|$)
-# The pinned external payload also has vendor installers with this basename.
-| ^(?!extdrv/).+/setup\.exe$
+| .+/setup\.exe$
 | (^|/)(rdcuboot[^/]*\.[^/]+|txtsetup\.oem|ntsetup\.txt|sources\.txt|own\.json|rdcumsbv\.[^/]+|
     rdcu(2k|xp|2003|x64|-f6-x86|-f6-x64)\.img|(usbd|hidclass|hidparse|usbstor)\.sy_)$
 | ^nt-x86/rdcuxhci\.cat$

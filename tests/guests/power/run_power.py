@@ -7,7 +7,7 @@ selective suspend turned on, idle, with an empty hub on a root port, the
 root ports' link states taken from QEMU's own trace.
 
   python run_power.py one --guest <profile> --base <image> --package <folder>
-                          --e0cm <exe> --psleep <exe> --work <folder> --port N
+                          --e0cm <exe> --e0help <exe> --psleep <exe> --work <folder> --port N
                           [--cdrom iso] [--sleep s]
   python run_power.py summary --work <folder>
 
@@ -40,6 +40,29 @@ import run_e0              # noqa: E402
 import run_matrix          # noqa: E402
 
 P_GUEST = os.path.join(HERE, 'guest')
+QXL_FILES = ('qxl.inf', 'qxl.cat', 'qxl.sys', 'qxldd.dll')
+
+
+def win7_qxl_files(a):
+    if a.guest != '7' or not a.standby or a.vga:
+        raise SystemExit('--win7-qxl requires --guest 7 --standby and the default install VGA')
+    return qxl_package_files(a.win7_qxl)
+
+
+def xp_qxl_files(a):
+    if a.guest != 'xp' or not a.standby or a.vga or getattr(a, 'win7_qxl', None):
+        raise SystemExit('--xp-qxl requires --guest xp --standby and no other display override')
+    if not a.rdcudev or not os.path.isfile(os.path.join(a.rdcudev, 'x86', 'RDCUDEV.EXE')):
+        raise SystemExit('--xp-qxl requires a built x86 RDCUDEV.EXE in --rdcudev')
+    return qxl_package_files(a.xp_qxl)
+
+
+def qxl_package_files(directory):
+    files = [os.path.join(directory, name) for name in QXL_FILES]
+    for path in files:
+        if not os.path.isfile(path):
+            raise SystemExit('missing QXL package file: ' + path)
+    return files
 
 # On QEMU's command line from the first start after the set-up on, so that
 # they are there again when QEMU is started after a hibernation: root
@@ -160,8 +183,8 @@ def debug_counts(text):
 
 def boot_kinds(serials):
     """serials: [(tag, [COM1 lines])] in start order. For each start: how
-    it began, 'cold' (the poller's own BOOT line), 'resumed' (the leg's
-    BOOT RESUMED line and no poller BOOT line before it) or 'none'."""
+    it began, 'cold' (the bootstrap's BOOT line), 'resumed' (the leg's
+    BOOT RESUMED line first) or 'none'."""
     out = {}
     for tag, lines in serials:
         kind = 'none'
@@ -252,6 +275,44 @@ def exits_of(lines):
 
 # ---------------------------------------------------------------- the run
 
+# The active "Optional update delivery is not working" caption on the
+# Windows 7 SP1 x86 base. Dark text rows start 12 pixels right of the icon.
+WGA_CAPTION = (
+    '.........#.##..###..#...###...#.##....##...#.....#...#..#.##....',
+    '..###....#.##....#..#...###...#...#...#.#..#......##.#..#.##....',
+)
+
+
+def win7_wga_foreground(screen):
+    if screen is None or screen.w < 640 or screen.h < 480:
+        return False
+    # The popup is near the centre; allow for the owner's window position.
+    for y in range(screen.h // 2 - 199, screen.h // 2 - 118):
+        for x in range(screen.w // 2 - 196, screen.w // 2 - 147):
+            r, g, b = screen.px(x, y)
+            if r < 235 or g < 215 or b > 110:
+                continue
+            # An inactive caption has a grey Close box. Alt+F4 needs focus.
+            r, g, b = screen.px(x + 322, y - 4)
+            if r < 200 or r - g < 45 or r - b < 55:
+                continue
+            if all(''.join('#' if max(screen.px(x + 12 + col, y + row)) < 120 else '.'
+                           for col in range(len(pattern))) == pattern
+                   for row, pattern in zip((0, 5), WGA_CAPTION)):
+                return True
+    return False
+
+
+class Win7StandbyWatch(run_matrix.Watch):
+    def looknt6(self, screen):
+        if self.prefix == 'b1-' and win7_wga_foreground(screen):
+            name = self.keep(screen, 'optional-update')
+            q.send_chord(self.port, 'alt-f4')
+            self.log('Windows 7 optional update delivery notification: Close (%s)' % name)
+            return
+        super().looknt6(screen)
+
+
 class Power(run_matrix.Matrix):
     def __init__(self, a):
         super().__init__(a)
@@ -264,15 +325,46 @@ class Power(run_matrix.Matrix):
             hw[hw.index('-machine') + 1] = 'pc,acpi=on'
             hw[hw.index('-cpu') + 1] = 'pentium3'
             self.p = dict(self.p, name='Windows 2000 SP4 ACPI', hw=hw, host_poweroff=False)
+        if a.guest == '7' and getattr(a, 'standby', None):
+            self.p = dict(self.p, hw=self.p['hw'] + ['-global', 'PIIX4_PM.disable_s3=0'])
+            self.watch_class = Win7StandbyWatch
+            if getattr(a, 'win7_qxl', None):
+                # A two-vCPU WHPX guest bugchecked in the HAL on S3 wake.
+                hw = self.p['hw']
+                hw[hw.index('-smp') + 1] = '1'
+        if getattr(a, 'xp_qxl', None):
+            hw = self.p['hw'] + ['-global', 'PIIX4_PM.disable_s3=0']
+            # The two-processor WHPX guest stalled at the desktop after S3.
+            hw[hw.index('-smp') + 1] = '1'
+            self.p = dict(self.p, vga='qxl-vga', hw=hw)
         self.marks = []
         self.power = {}
         self.hub = None
 
+    require_helper = True
+
     def prepare(self):
+        xp_qxl = getattr(self.a, 'xp_qxl', None)
+        qxl_files = ()
+        if xp_qxl:
+            qxl_files = xp_qxl_files(self.a)
+        elif getattr(self.a, 'win7_qxl', None):
+            qxl_files = win7_qxl_files(self.a)
         super().prepare()
         m = self.medium
+        if qxl_files:
+            os.mkdir(os.path.join(m, 'QXL'))
+            for path in qxl_files:
+                name = os.path.basename(path)
+                staged = os.path.join(m, 'QXL', name)
+                shutil.copyfile(path, staged)
+                self.pkg['QXL/' + name] = q.sha256_file(staged)
+        if xp_qxl:
+            self.pkg['RDCUDEV.EXE'] = q.sha256_file(os.path.join(m, 'RDCUDEV.EXE'))
+            with open(os.path.join(m, 'XPQXL.ON'), 'w'):
+                pass
         # The matrix's leg stays for its install, under another name; this
-        # folder's leg takes the name the poller looks for.
+        # folder's leg takes the name E0HELP looks for.
         shutil.move(os.path.join(m, 'E0LEG.CMD'), os.path.join(m, 'E0MLEG.CMD'))
         os.remove(os.path.join(m, 'E0LEG.BAT'))
         for f in os.listdir(P_GUEST):
@@ -284,7 +376,32 @@ class Power(run_matrix.Matrix):
         standby = getattr(self.a, 'standby', None)
         if standby:
             with open(os.path.join(m, 'STANDBY.REG'), 'wb') as f:
-                f.write(standby_reg(standby))
+                f.write(standby_reg(standby, self.a.keepbot, self.a.ss))
+            if self.a.keepbot == 'absent':
+                with open(os.path.join(m, 'KEEPBOT.ABS'), 'w'):
+                    pass
+            if self.a.ss is not None:
+                with open(os.path.join(m, 'SS-%s.ON' % self.a.ss), 'w'):
+                    pass
+        if self.a.uas:
+            src = os.path.join(self.dir, 'uas-src')
+            os.mkdir(src)
+            shutil.copy(self.a.prun, os.path.join(src, 'PRUN.EXE'))
+            self.pkg['UAS/PRUN.EXE'] = q.sha256_file(self.a.prun)
+            hold = bytes(i ^ 0xa5 for i in range(256)) * 16
+            with open(os.path.join(src, 'UASHOLD.BIN'), 'wb') as f:
+                f.write(hold)
+            shutil.copy(os.path.join(src, 'UASHOLD.BIN'), os.path.join(m, 'E0DATA'))
+            with open(os.path.join(src, 'PRUNDATA.BIN'), 'wb') as f:
+                for page in range(8192):
+                    f.write(bytes([(0x5a ^ page ^ (page >> 8)) & 0xff]) * 4096)
+            self.uas_disk = os.path.join(self.dir, 'uas.qcow2')
+            # The IDE setup disk and BOT stick use the default vvfat
+            # signature. Windows can take a fixed disk with that ID offline.
+            signature = 0x31534155 if self.a.uas == 'off' else None  # UAS1
+            q.make_fat_image(self.qimg, src, self.uas_disk, disk_signature=signature)
+            with open(os.path.join(m, 'UAS.ON'), 'w'):
+                pass
         if getattr(self.a, 'acpi_2000', False):
             with open(os.path.join(m, 'ACPI2000.ON'), 'w'):
                 pass
@@ -293,19 +410,31 @@ class Power(run_matrix.Matrix):
     def trace_path(self, tag):
         return os.path.join(self.dir, 'trace-%s.log' % tag)
 
+    def cold_devices(self, tag):
+        # Use PS/2 for the unsigned-driver click while Windows is binding
+        # xHCI. The USB test mouse is present from the next cold boot.
+        return [device for device in COLD
+                if not (device[1] == 'e0mouse' and tag == 'b1' and self.watch_class is Win7StandbyWatch)]
+
     def qemu_args(self, tag):
         self.cold_hub = False
         a = super().qemu_args(tag)
         a[a.index('-name') + 1] = 'pw-' + self.a.guest
+        if getattr(self.a, 'win7_qxl', None) and tag not in ('setup', 'b1'):
+            a[a.index('VGA,id=e0vga,addr=0x2')] = 'qxl-vga,id=e0vga,addr=0x2'
         if tag != 'setup':
             a += ['-blockdev', 'node-name=e0stk,driver=qcow2,file.driver=file,file.filename=' + self.stick]
-            for drv, did, port in COLD:
+            for drv, did, port in self.cold_devices(tag):
                 d = ['%s' % drv, 'id=' + did, 'bus=xh.0', 'port=' + port]
                 if drv == 'usb-kbd':
                     d.append('display=e0vga')
                 elif drv == 'usb-storage':
                     d += ['drive=e0stk', 'removable=on', 'serial=E0STICK0001']
                 a += ['-device', ','.join(d)]
+            if getattr(self.a, 'uas', None):
+                a += ['-blockdev', 'node-name=e0uas,driver=qcow2,file.driver=file,file.filename=' + self.uas_disk,
+                      '-device', 'usb-uas,id=uas0,bus=xh.0,port=4,serial=UAS0001',
+                      '-device', 'scsi-hd,bus=uas0.0,drive=e0uas,serial=UAS0001,removable=' + self.a.uas]
         for e in TRACE_EVENTS:
             a += ['-trace', e]
         if getattr(self.a, 'standby', None):
@@ -316,7 +445,7 @@ class Power(run_matrix.Matrix):
     def start(self, tag):
         p = super().start(tag)
         if tag != 'setup':
-            self.plugged = set(['kbd', 'mouse', 'stick'])
+            self.plugged = {PORT_NAMES[int(port)] for _, _, port in self.cold_devices(tag)}
         return p
 
     def plug(self, what):
@@ -426,8 +555,21 @@ class Power(run_matrix.Matrix):
             s3 = self.power.get('s3', {})
             wake_trace = []
             if 'wake_boot' in s3:
-                wake_trace = read_text(self.trace_path(s3['wake_boot'])).splitlines()[s3['wake_trace_line']:]
-            result = standby_checks(standby, rec, self.logs(), s3, wake_trace)
+                boot = s3['wake_boot']
+                end = next((m['trace_line'] for m in self.marks
+                            if m['boot'] == boot and m['name'] == 's3-done'), None)
+                wake_trace = read_text(self.trace_path(boot)).splitlines()[s3['wake_trace_line']:end]
+            logs = self.logs()
+            if self.a.guest == '7' or any((self.a.uas, self.a.keepbot, self.a.ss,
+                                          self.a.expect_uas, self.a.expect_bot)):
+                result, grid = standby_grid(self.a, rec, logs, s3, wake_trace)
+                rec['standby_grid'] = grid
+                for reason in grid['incomplete']:
+                    self.note('standby %s incomplete: %s' % (standby, reason))
+            else:
+                result = standby_checks(standby, rec, logs, s3, wake_trace)
+            if getattr(self.a, 'xp_qxl', None):
+                result['qxl-install'] = exits_of(rec['lines']).get('xp-qxl') in ('0', '3')
             self.standby_pass = all(result.values())
             rec['standby_checks'] = result
             for name, passed in result.items():
@@ -438,27 +580,121 @@ class Power(run_matrix.Matrix):
 
 # ---------------------------------------------------------------- summary
 
-def standby_reg(standby):
+def standby_values(standby, keepbot=None, ss=None):
     keep = standby == 'keep'
-    return ('REGEDIT4\r\n\r\n'
-            '[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\RdcUsb]\r\n'
-            '"RdcUsbXhciResumeReinit"=dword:00000002\r\n'
-            '"RdcUsbResumeKeep"=dword:%08x\r\n'
-            '"RdcUsbResumeKeepBot"=dword:%08x\r\n' % (keep, 2 if keep else 0)).encode('ascii')
+    bot = 2 if keep else 0
+    if keepbot is not None:
+        bot = None if keepbot == 'absent' else int(keepbot)
+    values = {'RdcUsbXhciResumeReinit': 2, 'RdcUsbResumeKeep': int(keep), 'RdcUsbResumeKeepBot': bot}
+    if ss is not None:
+        values['RdcUsbSelectiveSuspend'] = int(ss)
+    return values
 
 
-def standby_checks(standby, rec, logs, s3, wake_trace):
+def standby_reg(standby, keepbot=None, ss=None):
+    lines = ['REGEDIT4', '', r'[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RdcUsb]']
+    for name, value in standby_values(standby, keepbot, ss).items():
+        lines.append('"%s"=%s' % (name, '-' if value is None else 'dword:%08x' % value))
+    return ('\r\n'.join(lines) + '\r\n').encode('ascii')
+
+
+def retained_read(log, *labels):
+    reads = [re.search(r'^PSLEEP: ' + re.escape(label) +
+                       r' (PASS|LOST|returned different data)\b', log, re.M)
+             for label in labels]
+    states = [match[1] if match else 'not read' for match in reads]
+    if 'returned different data' in states:
+        return 'CHANGED'
+    if 'LOST' in states:
+        return 'LOST'
+    return 'kept' if all(state == 'PASS' for state in states) else 'not read'
+
+
+# Exit codes from guest/prun.c.
+PRUN_DROP_CODES = (12, 13, 14)  # HOLD_READ_FAILED, HOLD_DATA_FAILED, PAGE_DATA_FAILED
+PRUN_RIG_FAILURES = {
+    10: 'OPEN_FAILED',
+    11: 'MAP_FAILED',
+    15: 'TRIM_FAILED',
+    16: 'LOG_FAILED',
+    17: 'NO_WAKE_PASS',
+}
+
+
+def prun_reading(lines, psleep):
+    match = re.search(r'^PSLEEP: PRUN at wake (alive|gone|unknown)\b', psleep, re.M)
+    wake = match[1] if match else 'not read'
+    code = exits_of(lines).get('prun')
+    if code is None:
+        return wake, 'not read'
+    if code in ('died', 'timeout'):
+        return wake, code
+    try:
+        return wake, int(code, 10) & 0xffffffff
+    except ValueError:
+        return wake, 'unrecognized exit %s' % code
+
+
+def standby_grid(a, rec, logs, s3, wake_trace):
+    result = standby_checks(a.standby, rec, logs, s3, wake_trace, a.keepbot, a.ss)
+    del result['old-handle']
+    checks = checks_of(rec['lines'])
+    exits = exits_of(rec['lines'])
+    log = logs.get('psleep-s3', '')
+    result['install'] = exits.get('install') in ('0', '3')
+    if a.keepbot == 'absent':
+        result['keepbot-default'] = exits.get('keepbot-delete') == '0'
+    bot_labels = ('retained read', 'settled retained read') if a.uas else ('retained read',)
+    bot = retained_read(log, *bot_labels)
+    uas = retained_read(log, 'UAS retained read', 'UAS settled retained read')
+    wake, code = prun_reading(rec['lines'], log)
+    prun = code
+    dropped = code == 'died'
+    if isinstance(code, int):
+        prun = 'exit 0' if code == 0 else 'exit 0x%08X' % code
+        dropped = code in PRUN_DROP_CODES or code >= 0x80000000
+    incomplete = []
+    if a.uas:
+        marker = re.search(r'^PSLEEP: wake marker (PASS|FAIL)[ \t\r]*$', log, re.M)
+        if marker is None:
+            incomplete.append('PSLEEP wake marker missing')
+        elif marker[1] == 'FAIL':
+            incomplete.append('PSLEEP wake marker failed')
+        if code != 0 and not dropped:
+            failure = PRUN_RIG_FAILURES.get(code)
+            incomplete.append('PRUN %s (%s)' % (failure, prun) if failure else 'PRUN ' + prun)
+        result['uas-evidence'] = not incomplete
+        for key in ('uas-binding', 'prun-ready'):
+            result[key] = checks.get(key, ('',))[0] == 'PASS'
+        result['fresh-io'] = result['fresh-io'] and checks.get('uas-s3-read', ('',))[0] == 'PASS'
+    if a.expect_uas == 'kept':
+        result['expect-uas'] = not incomplete and uas == 'kept' and wake == 'alive' and code == 0
+    elif a.expect_uas == 'dropped':
+        result['expect-uas'] = not incomplete and dropped
+    if a.expect_bot:
+        result['expect-bot'] = {'kept': 'kept', 'dropped': 'LOST'}[a.expect_bot] == bot
+    ring = logs.get('wake-ring')
+    return result, {
+        'guest': a.guest, 'uas_removable': a.uas, 'keepbot': a.keepbot or (2 if a.standby == 'keep' else 0),
+        'ss': a.ss, 'uas_old_handle': uas, 'bot_old_handle': bot,
+        'prun': prun, 'prun_at_wake': wake, 'fresh_io': result['fresh-io'] and result['host-readback'],
+        'reinitialized': result['reinitialized'], 'incomplete': incomplete,
+        'driver_log': [line.strip() for line in ring.splitlines()] if ring is not None else None,
+    }
+
+
+def standby_checks(standby, rec, logs, s3, wake_trace, keepbot=None, ss=None):
     lines = rec['lines']
     checks = checks_of(lines)
     exits = exits_of(lines)
     old = 'PASS' if standby == 'keep' else 'LOST'
     settings = logs.get('standby-settings', '')
-    keep = standby == 'keep'
-    expected = {'RdcUsbXhciResumeReinit': 2, 'RdcUsbResumeKeep': int(keep),
-                'RdcUsbResumeKeepBot': 2 if keep else 0}
+    expected = standby_values(standby, keepbot, ss)
     return {
-        'settings': all(re.search(r'^\s*%s\s+REG_DWORD\s+0x%x\s*$' % (name, value),
-                                  settings, re.M | re.I) for name, value in expected.items()),
+        'settings': bool(settings) and all(
+            not re.search(r'^\s*%s\s' % name, settings, re.M | re.I) if value is None
+            else re.search(r'^\s*%s\s+REG_DWORD\s+0x%x\s*$' % (name, value), settings, re.M | re.I)
+            for name, value in expected.items()),
         'sleep-and-wake': (s3.get('suspended_after_s') is not None and
                            s3.get('status_after') == 'running' and exits.get('suspend-s3') == '0'),
         'reinitialized': any('usb_xhci_reset' in line for line in wake_trace),
@@ -537,6 +773,9 @@ def evaluate(d):
     res['boot_kinds'] = boot_kinds(serials)
     res['end'] = 'END seen' if any(l.startswith('E0 END') for l in lines) else 'did not reach END'
     res['selective'] = ss
+    if 'standby_grid' in rec:
+        res['standby_grid'] = rec['standby_grid']
+        res['standby_checks'] = rec['standby_checks']
     return rec, res
 
 
@@ -568,6 +807,22 @@ def summary(work):
             rec, res = {}, {'error': str(e)}
         out[name] = res
         text.append('== %s (%s, %s s): %s' % (name, rec.get('system'), rec.get('seconds'), res.get('end')))
+        if 'standby_grid' in res:
+            row = res['standby_grid']
+            text.append('  {guest} | uas removable {uas_removable} | keepbot {keepbot} | ss {ss} | '
+                        'UAS {uas_old_handle} | BOT {bot_old_handle} | PRUN {prun_at_wake} {prun} | '
+                        'fresh I/O {fresh_io} | wake reset {reinitialized}'.format(**row))
+            for reason in row.get('incomplete', ()):
+                text.append('  INCOMPLETE ' + reason)
+            for k, passed in res['standby_checks'].items():
+                if not passed:
+                    text.append('  FAIL ' + k)
+            if row['driver_log']:
+                text.extend('  ' + line for line in row['driver_log'])
+            else:
+                text.append('  Driver log: ' + ('no matching lines' if row['driver_log'] == []
+                                                 else 'not read'))
+            continue
         for k, title in ITEMS:
             text.append('  %-50s %s' % (title, res.get(k, '-')))
     with open(os.path.join(work, 'power.json'), 'w') as f:
@@ -582,8 +837,18 @@ def one(a):
         raise SystemExit('%s: not served (the power leg is written for Windows 2000 and later)' % a.guest)
     if a.acpi_2000 and (a.guest != '2000' or not a.standby):
         raise SystemExit('--acpi-2000 requires --guest 2000 and --standby')
-    if a.standby and a.guest not in ('xp', '10') and not a.acpi_2000:
+    if a.standby and a.guest not in ('xp', '7', '10') and not a.acpi_2000:
         raise SystemExit('--standby requires an ACPI profile')
+    if any((a.uas, a.keepbot, a.ss, a.expect_uas, a.expect_bot)) and not a.standby:
+        raise SystemExit('UAS and standby policy or expectations require --standby')
+    if a.uas:
+        if a.guest != '7' or a.standby != 'keep' or not a.prun or not os.path.isfile(a.prun):
+            raise SystemExit('--uas requires --guest 7 --standby keep and a built --prun EXE')
+        for name in ('rdcuas.inf', 'rdcuas.sys'):
+            if not os.path.isfile(os.path.join(a.package, 'USBDRV', 'uas', 'nt-x86', name)):
+                raise SystemExit('missing USBDRV/uas/nt-x86/' + name + ' in --package')
+    elif a.expect_uas:
+        raise SystemExit('--expect-uas requires --uas')
     r = Power(a)
     r.prepare()
     ok = False
@@ -606,11 +871,18 @@ def main():
     o.add_argument('--base', required=True)
     o.add_argument('--package', required=True)
     o.add_argument('--e0cm', required=True)
+    o.add_argument('--e0help', required=True, help='pinned E0HELP.EXE for the Win32 logon helper')
     o.add_argument('--psleep', required=True, help='PSLEEP.EXE, built by build-psleep.cmd')
     o.add_argument('--work', required=True)
     o.add_argument('--port', type=int, required=True)
     o.add_argument('--standby', choices=('keep', 'fallback'),
                    help='S3 with xHCI reinitialization and a BOT file held open')
+    o.add_argument('--uas', choices=('on', 'off'), help='add the UAS disk with this SCSI removable bit')
+    o.add_argument('--prun', help='PRUN.EXE, built by build-prun.cmd (required with --uas)')
+    o.add_argument('--keepbot', choices=('0', '2', 'absent'), help='override the standby BOT policy')
+    o.add_argument('--ss', choices=('0', '1'), help='set the selective suspend policy for standby')
+    o.add_argument('--expect-uas', choices=('kept', 'dropped'))
+    o.add_argument('--expect-bot', choices=('kept', 'dropped'))
     o.add_argument('--acpi-2000', action='store_true',
                    help='use the 2000 SP4 ACPI HAL image for standby')
     o.add_argument('--cdrom')
@@ -618,6 +890,8 @@ def main():
     o.add_argument('--layout', choices=('qwerty', 'dvorak'))
     o.add_argument('--sleep', type=int, default=30, help='seconds the machine is left in standby (default 30)')
     o.add_argument('--vga', help="the display device in place of the profile's (as cirrus-vga)")
+    o.add_argument('--win7-qxl', metavar='DIR', help='stage the Windows 7 x86 QXL package for standby boots')
+    o.add_argument('--xp-qxl', metavar='DIR', help='use the Windows XP x86 QXL package for standby')
     run_matrix.add_leg_args(o)
     s = sub.add_parser('summary')
     s.add_argument('--work', required=True)

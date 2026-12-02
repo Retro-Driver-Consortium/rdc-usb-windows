@@ -141,6 +141,9 @@ def item_kbd(rec, logs, check='kbd', snap='tree-devices'):
     ev = []
     if check not in c:
         return 'not read', ['no %s check reported' % check]
+    held = rec.get('kbd_withheld', {}).get(check)
+    if held:
+        return 'not read', ['rig: input withheld, no key was sent (%s); no verdict on the keyboard' % held]
     seen = [l for l in rec['lines'] if l.startswith('E0 KBD ')]
     arrived = tok is not None and ('E0 KBD ' + tok) in seen
     ev.append('guest: %s %s; host token %s %s' % (check, c[check], tok, 'arrived on COM1' if arrived else 'not seen on COM1'))

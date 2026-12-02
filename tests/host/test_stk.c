@@ -479,6 +479,10 @@ static void test_ntold(void)
     STK_BOX b;
     char t[200];
     int type;
+    static const char *const heads[] = {
+        "USB 1.1 controllers (UHCI)", "USB 1.1 controllers (OHCI)",
+        "USB 2.0 controllers (EHCI)", "USB 3 controllers (xHCI)"
+    };
 
     CHECK(strcmp(inst_stk_ntold_known("usbnt"), "USBNT") == 0 &&
           strcmp(inst_stk_ntold_known("USBNT"), "USBNT") == 0,
@@ -494,7 +498,7 @@ static void test_ntold(void)
         CHECK(b.State == STK_B_FREE && b.Ticked && b.Unread == 0 &&
               b.Type == type, "no stack: ticked");
         inst_stk_label(&b, t, sizeof(t));
-        CHECK(strstr(t, "no driver runs them") != NULL && strlen(t) <= 70,
+        CHECK(strcmp(t, heads[type]) == 0,
               "no stack: the label");
         /* A count given without a report is not used. */
         inst_stk_box_ntold(type, STK_NTO_NONE, "USBNT", 3, 0, &b);
@@ -1024,9 +1028,9 @@ static void test_texts(void)
     int i;
 
     c[0] = ctrl(STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE, "", 28);
-    label_is(c, 1, STK_T_XHCI, "USB 3 controller (xHCI): no driver runs it");
+    label_is(c, 1, STK_T_XHCI, "USB 3 controller (xHCI)");
     c[1] = ctrl(STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE, "", 28);
-    label_is(c, 2, STK_T_XHCI, "USB 3 controllers (xHCI): no driver runs them");
+    label_is(c, 2, STK_T_XHCI, "USB 3 controllers (xHCI)");
     c[0] = ctrl(STK_T_XHCI, STK_S_SERVED, STK_O_WINDOWS, "USBXHCI", 0);
     label_is(c, 1, STK_T_XHCI,
              "USB 3 controller (xHCI): Windows' own driver runs it");
@@ -1068,6 +1072,18 @@ static void test_texts(void)
     inst_stk_box(c, 0, STK_T_UHCI, &b);
     inst_stk_label(&b, t, sizeof(t));
     CHECK(t[0] == '\0', "no label without a box");
+    inst_stk_console_label(&b, t, sizeof(t));
+    CHECK(t[0] == '\0', "no console label without a box");
+    c[0] = ctrl(STK_T_UHCI, STK_S_UNSERVED, STK_O_NONE, "", 0);
+    inst_stk_box(c, 1, STK_T_UHCI, &b);
+    inst_stk_console_label(&b, t, sizeof(t));
+    CHECK(strcmp(t, "USB 1.1 controller (UHCI): no driver") == 0,
+          "Windows 95 console wording identifies the type once");
+    c[0] = c[1] = ctrl(STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE, "", 0);
+    inst_stk_box(c, 2, STK_T_XHCI, &b);
+    inst_stk_console_label(&b, t, sizeof(t));
+    CHECK(strcmp(t, "USB 3 controllers (xHCI): no driver") == 0,
+          "console retains the meaning of the bare Components heading");
 
     /* The longest labels: two digits, a long name, three digits of code. */
     for (type = 0; type < STK_TYPES; type++) {

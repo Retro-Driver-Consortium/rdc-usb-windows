@@ -253,8 +253,25 @@ static void pkg_rows(void)
           inst_pkg_offer_file("USBDRV\\retired\\98-me\\retired.inf") &&
           !inst_pkg_offer_file("USBDRV\\..\\98-me\\rdcucam.exe") &&
           !inst_pkg_offer_file("USBDRV\\video\\98-me\\..\\rdcucam.exe") &&
-          !inst_pkg_offer_file("USBDRV\\storage\\98-me\\rdcurtsm.inf"),
+          inst_pkg_offer_file("USBDRV\\storage\\98-me\\rdcurtsm.inf") &&
+          inst_pkg_9x_offer_leaf("USBDRV\\storage\\98-me\\rdcurtsm.inf") == NULL,
           "offer journal accepts older files and confines them to the 98-me tree");
+    {
+        static const INST_PKG_FILE names[] = {
+            { "vid", { "USBDRV\\video\\98-me\\Same.inf", NULL, NULL } },
+            { "other", { "USBDRV\\storage\\98-me\\same.inf", NULL, NULL } },
+            { "docs1", { "USBDRV\\video\\98-me\\README.TXT", NULL, NULL } },
+            { "docs2", { "USBDRV\\test\\uac1\\98-me\\readme.txt", NULL, NULL } },
+            { "snd", { "USBDRV\\audio\\98-me\\sAME.INF", NULL, NULL } }
+        };
+
+        CHECK(inst_pkg_9x_offer_unique(instPkgFiles, instPkgFileCount),
+              "the shipped 9x offer inventory has unique local names");
+        CHECK(inst_pkg_9x_offer_unique(names, 4),
+              "storage and READMEs do not consume names in the shared folder");
+        CHECK(!inst_pkg_9x_offer_unique(names, 5),
+              "reject a case-insensitive name collision across offered families");
+    }
     CHECK(instPkgFileCount <= INST_PKG_FILE_MAX, "package inventory fits the installer");
     for (i = INST_FAM_9X; i <= INST_FAM_NT64; i++) {
         char path[80];
@@ -373,6 +390,29 @@ int main(void)
           !inst_part_hlpr_node("PCI\\VEN_1B36&DEV_000D\\3&0&50") &&
           !inst_part_hlpr_node("") && !inst_part_hlpr_node(NULL),
           "no other device");
+
+    /* The finishing service's legacy node, with its own service name. */
+    CHECK(inst_part_hlpr_node("ROOT\\LEGACY_RDCUFIN\\0000"),
+          "the finishing service's node");
+    CHECK(inst_part_hlpr_node("Root\\legacy_rdcufin\\0000"),
+          "any case, the finishing service");
+    CHECK(inst_part_legacy_svc("ROOT\\LEGACY_RDCUFIN\\0000") != NULL &&
+          strcmp(inst_part_legacy_svc("ROOT\\LEGACY_RDCUFIN\\0000"),
+                 "rdcufin") == 0,
+          "that node belongs to rdcufin");
+    CHECK(inst_part_legacy_svc("ROOT\\LEGACY_RDCUHLPR\\0000") != NULL &&
+          strcmp(inst_part_legacy_svc("ROOT\\LEGACY_RDCUHLPR\\0000"),
+                 "rdcuhlpr") == 0,
+          "the helper's node belongs to rdcuhlpr");
+    CHECK(!inst_part_hlpr_node("ROOT\\LEGACY_RDCUFIN") &&
+          !inst_part_hlpr_node("ROOT\\LEGACY_RDCUFIN\\") &&
+          !inst_part_hlpr_node("ROOT\\LEGACY_RDCUFIN\\0000\\X") &&
+          !inst_part_hlpr_node("ROOT\\LEGACY_RDCUFIN2\\0000"),
+          "no instance, an empty one, a child, another service");
+    CHECK(inst_part_legacy_svc(NULL) == NULL &&
+          inst_part_legacy_svc("") == NULL &&
+          inst_part_legacy_svc("ROOT\\LEGACY_RDCUXHCI\\0000") == NULL,
+          "no other device has a service here");
 
     printf("test_parts: %d checks, %d failures\n", checks, failures);
     return failures != 0;

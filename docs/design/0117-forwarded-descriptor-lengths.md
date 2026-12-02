@@ -150,7 +150,9 @@ and cancel routines. A later request for another device can proceed
 in the same pass. The next pass runs core recovery before taking
 another read. Refusal and cleanup take requests even if EP0 owes
 recovery.
-An admitted read waits for up to five seconds. The queue check
+Record 0140 gives a queued read 500 ms to be claimed for service.
+An expired queued read returns STATUS_DEVICE_BUSY. A read claimed
+in time has a separate transfer wait of up to five seconds. The queue check
 observes recovery pending when the worker takes the IRP. Recovery that
 becomes pending after the take can still delay an admitted read until
 its timeout. DoorForwarded counts accepted core submissions.

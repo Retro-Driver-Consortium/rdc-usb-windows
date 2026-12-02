@@ -1,7 +1,7 @@
 @echo off
 rem MLEG.CMD - the guest side of the exit matrix on Windows 2000 to 7
 rem (tests/guests/matrix/README.md). Put on the medium as E0LEG.CMD and run
-rem by tests/guests/guest/E0POLL.CMD at every logon, %1 the medium's drive
+rem by the logon bootstrap, %1 the medium's drive
 rem letter. One phase per Windows start, chosen by the marker files in
 rem C:\E0; each phase ends by switching the machine off and the host starts
 rem it again cold. The guest only reports, on COM1. The helpers follow

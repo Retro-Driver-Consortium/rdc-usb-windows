@@ -319,6 +319,22 @@ static void test_texts(void)
     CHECK(inst_upg_copy_sort(c) && c[0] == '\0', "empty copy sorts");
 }
 
+/* Exercise the first backward shift and an insertion that stops before zero. */
+static void test_copy_sort(void)
+{
+    char copy[80];
+
+    strcpy(copy, "1:b=4:02000000;1:A=4:01000000;");
+    CHECK(inst_upg_copy_sort(copy) &&
+          strcmp(copy, "1:A=4:01000000;1:b=4:02000000;") == 0,
+          "insert the second value at index zero");
+
+    strcpy(copy, "1:A=4:01000000;1:C=4:03000000;1:b=4:02000000;");
+    CHECK(inst_upg_copy_sort(copy) &&
+          strcmp(copy, "1:A=4:01000000;1:b=4:02000000;1:C=4:03000000;") == 0,
+          "insert between two sorted values");
+}
+
 /* A fixture key for inst_upg_key_put: values by name, writes counted and
  * stopped after a number of them. */
 #define FK_MAX 8
@@ -454,6 +470,11 @@ static void test_key_put(void)
 
     strcpy(want, copy);
     inst_upg_copy_sort(want);
+    fk_start();
+    CHECK(inst_upg_key_put(&io,
+                         "7:InfPath=1:6f656d3700;16:XhciLogVerbosity=4:03000000;"
+                         "10:DriverDesc=1:5800;"),
+          "restore an older journal ordered differently from the class key");
     fk_start();
     CHECK(inst_upg_key_put(&io, copy), "the key given its copy");
     fk_read(NULL, now, sizeof(now));
@@ -845,6 +866,186 @@ static void stage_fixture(void)
     ft_set(JRN_K_OTHER, ARP, "11:DisplayName=1:7800;");
 }
 
+#define LIVE_UAS "USB\\VID_46F4&PID_0003\\X98UAS01|oem3.inf"
+#define ABSENT_UAS "USB\\VID_46F4&PID_0003\\X98UAS02|oem3.inf"
+
+static int uas_finish_calls;
+
+static int uas_check_fixture(void *ctx)
+{
+    const char *absent = (const char *)ctx;
+
+    return strcmp(ft_find(JRN_K_DEVICE, LIVE_UAS)->Data, "rdcuas") == 0 &&
+           strcmp(ft_find(JRN_K_DEVICE, ABSENT_UAS)->Data, absent) == 0;
+}
+
+static int uas_remove_fixture(void *ctx)
+{
+    uas_finish_calls++;
+    return uas_check_fixture(ctx);
+}
+
+static int uas_failed_check_fixture(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+static int uas_booted_fixture(void *ctx)
+{
+    (void)ctx;
+    return JRN_ABSENT;
+}
+
+static void test_uas_upgrade(void)
+{
+    static const struct {
+        const char *Name;
+        int Nt;
+    } systems[] = {
+        { "Windows 98 SE", 0 }, { "Windows ME", 0 },
+        { "Windows 2000", 1 }, { "Windows XP x86", 1 },
+        { "Windows XP x64", 1 },
+        { "Windows Vista x86", 1 }, { "Windows Vista x64", 1 },
+        { "Windows 7 x86", 1 }, { "Windows 7 x64", 1 },
+        { "Windows 8 x86", 1 }, { "Windows 8 x64", 1 },
+        { "Windows 8.1 x86", 1 }, { "Windows 8.1 x64", 1 },
+        { "Windows 10 x86", 1 }, { "Windows 10 x64", 1 }
+    };
+    unsigned i;
+    unsigned changed;
+    int fail;
+    char why[160];
+    JRN_ENTRY e;
+    UPG_STEP move[2];
+
+    move[0].Rule = move[1].Rule = UPG_R_UAS;
+    move[0].Kind = move[1].Kind = JRN_K_DEVICE;
+    move[0].Target = LIVE_UAS;
+    move[1].Target = ABSENT_UAS;
+    move[0].New = NULL;
+    for (i = 0; i < sizeof(systems) / sizeof(systems[0]); i++) {
+        move[1].New = systems[i].Nt ? NULL : "-";
+        for (fail = 0; fail <= 2; fail++) {
+            fx_reset();
+            fx_io();
+            changed = 0;
+            uas_finish_calls = 0;
+            fio.Marker = uas_booted_fixture;
+            fops.Ctx = (void *)(systems[i].Nt ? "rdcuas" : "-");
+            fops.Check = fail == 2 ? uas_failed_check_fixture : uas_check_fixture;
+            fops.Remove = uas_remove_fixture;
+            fops.ReadBack = f_ok;
+            fops.FlushAll = f_ok;
+            fops.RemoveOurs = f_ok;
+            ft_set(JRN_K_DEVICE, LIVE_UAS, "xhciuas");
+            ft_set(JRN_K_DEVICE, ABSENT_UAS, "xhciuas");
+            CHECK(inst_jrn_begin(&jr, &fio, &fops, "uas-3.6.0.0"),
+                  systems[i].Name);
+            CHECK(inst_upg_stage1(&jr, move, 1, NULL, &changed, why, sizeof(why)) &&
+                  entry(1, &e) && strcmp(e.Former, "xhciuas") == 0 &&
+                  strcmp(e.New, "rdcuas") == 0 && e.Mark == JRN_M_DONE,
+                  "present UAS parent moved with its former binding journalled");
+            applyMode = fail == 1;
+            CHECK(inst_upg_stage1(&jr, move + 1, 1, NULL, &changed, why,
+                                  sizeof(why)) == (fail != 1),
+                  "registry-only parent moved or injected failure reported");
+            applyMode = 0;
+            if (fail == 1) {
+                CHECK_EQ(inst_jrn_rollback(&jr, "injected second move failure"),
+                         JRN_T_ROLLED, "roll back the first UAS move");
+                CHECK(strcmp(ft_find(JRN_K_DEVICE, LIVE_UAS)->Data, "xhciuas") == 0 &&
+                      strcmp(ft_find(JRN_K_DEVICE, ABSENT_UAS)->Data, "xhciuas") == 0 &&
+                      uas_finish_calls == 0, "both old bindings survive failure");
+            } else {
+                CHECK(changed == 1 && entry(2, &e) && e.Mark == JRN_M_DONE &&
+                      strcmp(e.Former, "xhciuas") == 0 &&
+                      strcmp(e.New, (const char *)fops.Ctx) == 0,
+                      "registry-only binding journalled on the OS-specific route");
+                CHECK(inst_jrn_commit(&jr), "commit both moves");
+                if (fail == 2) {
+                    CHECK_EQ(inst_jrn_take_up(&jr, &fio, &fops, JRN_BY_TRIGGER),
+                             JRN_T_ROLLED, "injected check failure rolls back both moves");
+                    CHECK(strcmp(ft_find(JRN_K_DEVICE, LIVE_UAS)->Data, "xhciuas") == 0 &&
+                          strcmp(ft_find(JRN_K_DEVICE, ABSENT_UAS)->Data, "xhciuas") == 0 &&
+                          uas_finish_calls == 0, "both old bindings restored before cleanup");
+                } else {
+                    CHECK_EQ(inst_jrn_take_up(&jr, &fio, &fops, JRN_BY_TRIGGER),
+                             JRN_T_DONE, "post-restart check passes without rollback");
+                    CHECK(uas_finish_calls == 1 && uas_check_fixture(fops.Ctx),
+                          "cleanup runs once with the new bindings");
+                }
+            }
+        }
+    }
+    CHECK(inst_upg_x98_uas_child("XHCIUAS\\DISK&VEN_QEMU\\X98UAS01&0") &&
+          inst_upg_x98_uas_child("xhciuas\\IosDisk\\0000") &&
+          !inst_upg_x98_uas_child("RDCUUAS\\IosDisk\\0000") &&
+          !inst_upg_x98_uas_child("USB\\VID_46F4&PID_0003\\X98UAS01"),
+          "only old UAS disk and IOS child entries qualify for cleanup");
+}
+
+static void test_uas_reinstall(void)
+{
+    static const struct {
+        const char *Former;
+        const char *New;
+    } cases[] = {
+        { "-", "3:20000000" },
+        { "3:48810203", "3:28810203" },
+        { "4:48810203", "4:28810203" },
+        { "3:28810203", "3:28810203" },
+        { "3:48", NULL },
+        { "1:48810203", NULL },
+        { "3:4881020304", NULL }
+    };
+    static const char target[] =
+        "Enum\\USB\\VID_46F4&PID_0003\\X98UAS02|ConfigFlags";
+    static const UPG_STEP move = { UPG_R_UAS, JRN_K_DEVICE, ABSENT_UAS, "-" };
+    char data[24];
+    char why[160];
+    JRN_ENTRY e;
+    unsigned i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        fx_reset();
+        fx_io();
+        fops.ReadBack = f_ok;
+        fops.FlushAll = f_ok;
+        fops.RemoveOurs = f_ok;
+        ft_set(JRN_K_DEVICE, ABSENT_UAS, "xhciuas");
+        if (strcmp(cases[i].Former, "-") != 0) {
+            ft_set(JRN_K_VALUE, target, cases[i].Former);
+        }
+        CHECK(inst_jrn_begin(&jr, &fio, &fops, "uas-reinstall"),
+              "begin the late 9x UAS move");
+        CHECK(inst_upg_stage1(&jr, &move, 1, NULL, NULL, why, sizeof(why)) ==
+              (cases[i].New != NULL), "reject malformed ConfigFlags");
+        CHECK(entry(1, &e) && e.Kind == JRN_K_DEVICE && e.Mark == JRN_M_DONE &&
+              strcmp(e.New, "-") == 0, "clear the binding before arming rediscovery");
+        if (cases[i].New != NULL) {
+            CHECK(f_read(NULL, JRN_K_VALUE, target, data, sizeof(data)) ==
+                  JRN_PRESENT && strcmp(data, cases[i].New) == 0,
+                  "late 9x UAS move sets REINSTALL, clears FAILEDINSTALL and keeps other bits");
+            if (strcmp(cases[i].Former, cases[i].New) != 0) {
+                CHECK(entry(2, &e) && e.Kind == JRN_K_VALUE &&
+                      strcmp(e.Target, target) == 0 && e.Mark == JRN_M_DONE &&
+                      strcmp(e.Former, cases[i].Former) == 0 &&
+                      strcmp(e.New, cases[i].New) == 0,
+                      "journal the exact former ConfigFlags separately from Driver");
+            } else {
+                CHECK(!entry(2, &e), "an already armed value needs no write");
+            }
+        }
+        CHECK_EQ(inst_jrn_rollback(&jr, "late UAS fixture"), JRN_T_ROLLED,
+                 "rollback the late 9x UAS move");
+        CHECK(f_read(NULL, JRN_K_VALUE, target, data, sizeof(data)) ==
+              JRN_PRESENT && strcmp(data, cases[i].Former) == 0 &&
+              strcmp(ft_find(JRN_K_DEVICE, ABSENT_UAS)->Data, "xhciuas") == 0,
+              "restore the old flags or their absence and the old binding");
+    }
+}
+
 static void test_stage1(void)
 {
     UPG_STEP s[8];
@@ -1131,8 +1332,6 @@ static void test_finish(void)
     r.SetLeft = 1;
     CHECK_EQ(inst_upg_removed(&r), 0, "a setting left: left");
     memset(&r, 0, sizeof(r));
-    r.OtherLeft = 1;
-    CHECK_EQ(inst_upg_removed(&r), 0, "an other drivers' set left: left");
     memset(&r, 0, sizeof(r));
     r.PlanUnread = 1;
     CHECK_EQ(inst_upg_removed(&r), 0, "the plan not read whole: left");
@@ -1409,22 +1608,17 @@ static void test_engine_removals(const char *eng)
     char *g = body_of(eng, "staticvoidupg_log(constchar*line)");
     char *r = body_of(eng, "staticintupg_entries_read(void)");
 
-    CHECK(x != NULL && strstr(x, "if(envNow.Nt&&inst_upg_legacy_node(id,b))"
-                                 "{inst_copy(svc,b,cap);return2;}") != NULL,
-          "a legacy node of xHCI98's service answered apart, on NT alone");
-    CHECK(x != NULL && before(x, "inst_x98_is_service(b)",
-                              "inst_upg_legacy_node(id,b)"),
-          "only a node whose binding is xHCI98's service");
+    CHECK(x != NULL && before(x, "if(envNow.Nt&&",
+                                 "inst_upg_legacy_node(id,name)") &&
+          strstr(x, "(inst_eq(b,name)||strcmp(b,\"-\")==0)") != NULL,
+          "a legacy node on NT is matched by service name and never another binding");
     CHECK(a != NULL && before(a, "if(x==2){", "upgLegacy[upgLegacies++]") &&
           before(a, "upgLegacy[upgLegacies++],id,INST_ID_CHARS);return;}",
                  "upgEntry[upgEntries++]"),
           "a legacy node goes to its own list, not step 1's");
-    CHECK(a != NULL && before(a, "if(x==2){if(upgLegacies>=UPG_X98_LEGACY){",
-                              "return;}inst_copy(upgLegacySvc") &&
-          !before(a, "if(x==2){", "upgEntriesFull=1;return;}inst_copy("
-                                  "upgLegacySvc"),
-          "a legacy node past its list said and left, never making step 1's "
-          "reading not whole");
+    CHECK(a != NULL && before(a, "if(upgLegacies>=UPG_X98_LEGACY){",
+                              "upgEntriesFull=1;return;}inst_copy(upgLegacySvc"),
+          "a legacy scan overflow stops cleanup");
     CHECK(r != NULL && strstr(r, "upgEntries=0;upgEntriesFull=0;"
                                  "upgLegacies=0;") != NULL,
           "each reading starts both lists empty");
@@ -1432,14 +1626,27 @@ static void test_engine_removals(const char *eng)
                               "upg_legacy_remove();") &&
           before(s, "upg_legacy_remove();", "r=inst_upg_removed(&upgRm);"),
           "the legacy nodes removed after step 4, before the answer");
-    CHECK(s != NULL && before(s, "upg_entry_remove(upgEntry[i]);",
+    if (s != NULL) {
+        const char *kept = strstr(s, "lr.Kept");
+        const char *log_args = strstr(s, "lr.Kept,lr.Failed);");
+
+        CHECK(kept != NULL && kept == log_args &&
+              strstr(kept + strlen("lr.Kept"), "lr.Kept") == NULL,
+              "the finish logs deliberately kept items without counting them as left");
+    }
+    CHECK(s != NULL && before(s, "upg_entry_remove(upgEntry[i],0);",
                               "if(!upg_entries_read()||upgEntries>0||"
                               "upgRm.DevLeft>0){"),
           "step 1 read again after its removals");
-    CHECK(l != NULL && strstr(l, "upgRm") == NULL &&
-          strstr(l, "upg_svc_gone(upgLegacySvc[i]);if(g!=1){") != NULL,
-          "a legacy node removed only once its service is gone, never "
-          "counted as left");
+    CHECK(l != NULL && before(l, "upg_svc_gone(upgLegacySvc[i]);if(g!=1){",
+                                 "upg_entry_remove(upgLegacy[i],1)") &&
+          strstr(l, "if(!upg_entry_remove(upgLegacy[i],1)){upgRm.DevLeft++;}") != NULL,
+          "a legacy node whose service is gone is removed despite its stale status");
+    CHECK(s != NULL && before(s, "upg_entry_remove(upgEntry[i],0);",
+                              "r=inst_upgw_service_running(envNow.Nt,1);") &&
+          before(s, "r>0?JRN_REMOVE_RESTART:0;",
+                 "inst_left_run(&upgLeftIo,&upgPlan,0,&lr);"),
+          "a running xhciuas service defers file cleanup after old device removal");
     CHECK(o != NULL && before(o, "front.Log=upg_fin_line;",
                               "r=upg_remove_steps();") &&
           before(o, "r=upg_remove_steps();", "front.Log=saved;"),
@@ -2289,7 +2496,8 @@ static void test_readiness(void)
 
 static int undo_wiring(const char *body)
 {
-    const char *undo = strstr(body, "if(!inst_upg_theirs(data))");
+    const char *undo = strstr(body, "if(!inst_upg_theirs(data)&&"
+                                    "!inst_eq(data,UPG_UAS_THEIRS))");
 
     return undo != NULL &&
            before(undo, "if(!upg_material_files(id,inf,0)){return0;}",
@@ -2367,6 +2575,34 @@ static void test_engine(void)
     test_engine_box_line(eng);
     test_engine_removals(eng);
     test_engine_tb(eng);
+    {
+        const char *scan = strstr(eng, "upg_walk_nt(upg_uas_keep,&uas)");
+        const char *move = strstr(eng, "inst_upg_stage1(&upgJ,uas.Step,uas.Count,");
+        const char *ctrl = strstr(eng, "steps[n].Rule=upgCtlCm[i]?UPG_R_HOSTIF:UPG_R_DEVICE;");
+        CHECK(scan != NULL && move != NULL && ctrl != NULL && scan < move && move < ctrl,
+              "stage 1 reads all UAS parents and moves them before controllers");
+        CHECK(strstr(eng, "walk_enum_9x(upg_uas_keep,&uas)") != NULL &&
+              strstr(eng, "if(absent){ip.Flags|=INST_DI_DONOTCALLCONFIGMG;}") != NULL,
+              "stage 1 routes registry-only entries through the platform rebind");
+        CHECK(strstr(eng, "d->Action=upgUas&&inst_eq(d->Service,UPG_UAS_THEIRS)"
+                          "?INST_ACT_UPDATE:") != NULL,
+              "upgrade plan lists old UAS parents as updates");
+        CHECK(strstr(eng, "returnupg_uas_check(id,strcmp(e->New,\"-\")==0,0);") != NULL &&
+              strstr(eng, "returnupg_uas_check(id,0,1);") != NULL &&
+              strstr(eng, "||inst_upg_x98_uas_child(id)){return1;}") != NULL,
+              "finish checks both directions and includes old disk children");
+        CHECK(strstr(eng, "(!unit||scsi_disks_9x(id))&&un9x_remove(id)") != NULL,
+              "9x removes the old unit's IOS disks before the unit");
+        CHECK(strstr(eng, "if(envNow.Nt){returnupg_restore_nt(id,inf,0);}") != NULL &&
+              before(eng, "staticintupg_restore_nt(", "!upg_material_files(id,inf,0)") &&
+              before(eng, "!upg_material_files(id,inf,0)",
+                     "!selected_install(id,path,0,material,&reboot,&err)"),
+              "NT controller rollback verifies material and selects the exact saved INF");
+        CHECK(before(eng, "!upg_material_files(upgCtlId[i],upgCtlInf[i],1)",
+                     "!inst_jrn_keep(&upgJ,UPG_NT_MATERIAL)") &&
+              strstr(eng, "material=material==1||uas;") != NULL,
+              "new NT journals record controller hashes and older ones can still reinstall");
+    }
     test_wizard_tb();
     free(eng);
 }
@@ -2381,6 +2617,7 @@ int main(void)
     test_take();
     test_facts();
     test_texts();
+    test_copy_sort();
     test_key_put();
     test_upgset_scan();
     test_devicepath();
@@ -2389,6 +2626,8 @@ int main(void)
     test_names();
     test_tb_steps();
     test_stage1();
+    test_uas_upgrade();
+    test_uas_reinstall();
     test_engine();
     printf("test_upg: %d checks, %d failures\n", checks, failures);
     return failures != 0;

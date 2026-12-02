@@ -82,3 +82,37 @@ For comparison, xHCI98's own build of `xhcicm.sys` at that commit (`xhci98-3.6.0
 ## Not run
 
 The host suites of tier B, `test_cm_ports` and what `test_inst` gains (step 5); `RDCUPFW.VXD`, `RDCUPFW.SYS` and the mark service (steps 6 to 8); any reading (steps 11 and 12). xHCI98's own connection-manager build and suites as the reference (step 1) were not re-run here: its images' sizes are those of `xhci98-3.6.0.0-reference-build.md`.
+
+## Kept-child work-item warnings (record 0136)
+
+Built with `scripts/build-wdm.ps1 -Target Cm` at the pin in
+`src/wdm/core.commit`, with the Windows 2000 DDK and MSVC 6.0 for x86
+and WDK 7.1 `x64 WNET` for amd64. Read the console, each complete
+`build*.log` and any `build*.wrn` and `build*.err` files. The baseline
+with the pragmas had zero compiler and linker warnings. Removing only
+the pragmas reproduced C4996 (`ExQueueWorkItem`) and C4995
+(`ExInitializeWorkItem`) in amd64 qemu. Its warning file listed both
+and the build's warning check refused publication. The other three
+configurations had zero diagnostics. Only the checked WDK invocation
+defined `DEPRECATE_DDK_FUNCTIONS`.
+
+| Final image | Bytes | Compiler or linker warnings | Imports (pairs) |
+|---|---:|---:|---:|
+| x86 release | 694,443 | 0 | 67 |
+| x86 qemu | 696,395 | 0 | 68 |
+| amd64 release | 716,800 | 0 | 63 |
+| amd64 qemu | 1,195,008 | 0 | 64 |
+
+The import check passed for all four images. The final x86 filter
+objects match the baseline in 38 code sections (6,428 bytes and 303
+relocations per flavour). Both x86 images match after excluding PE
+timestamps, checksum and debug metadata. The amd64 images changed
+with the work-item migration. The normal WDK console summary counted
+eight missing PATH entries per amd64 flavour. Re-running the two
+staged WDK builds with the existing `-CleanPath` option removed
+those notices and still gave zero diagnostics. The host runner passed the
+22 legs named `test_cm*` and `test_trwcm`, including the kept-child
+state cases in `test_cm_ports`. No guest was run. Not shown: the amd64
+kept-child route runs only on Windows 8.1 x64, and its inline and queued
+destruction and the work item allocation failure path were checked in
+source only; no guest leg covers 8.1 x64 (record 0136).

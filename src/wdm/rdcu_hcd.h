@@ -956,7 +956,8 @@ typedef struct _HCD_CONTROLLER {
      * value, which ends the contract's waits, GoneEvent at "gone" alone,
      * which ends the stop's and the release's own sleeps (StopWaits); the
      * deferred gate's words under DeferLock (question 1408): DeferRunning
-     * while a DPC runs RdcuCtlDeferred, DeferOwed a run asked meanwhile;
+     * while a DPC drains and does its post-drain work, DeferOwed the work
+     * asked meanwhile;
      * DeferLock is also the contract events' lock (rdcu_hcd_svc.c), and
      * the innermost of this driver's locks. */
     struct RdcuCtl *Ctl;
@@ -1004,6 +1005,7 @@ typedef struct _HCD_CONTROLLER {
     ULONG IntDelivery;
     PKINTERRUPT Interrupt;
     KDPC IsrDpc;
+    volatile LONG InterruptOwed; /* A claimed interrupt requested the drain. */
     volatile LONG DpcsInFlight;
     volatile ULONG DpcClosed;
     /* A work wake asked above DISPATCH_LEVEL (RdcuSvcWakeWork,
@@ -1538,6 +1540,9 @@ typedef struct _HCD_CONTROLLER {
      * [2]. Open while the thread runs. Controller lock. */
     LIST_ENTRY DoorIrps;
     ULONG DoorQueueOpen;
+    KTIMER DoorTimer;
+    KDPC DoorDpc;
+    ULONG DoorTimerActive;
     /* Worker power gate, or release after the worker is joined. */
     ULONG DoorReadRetiredCount;
     struct _HCD_DOOR_READ *DoorReadRetired;
@@ -1965,7 +1970,7 @@ VOID HcdControllerInitObjects(PHCD_CONTROLLER hc);
 VOID HcdCancelInit(PHCD_CONTROLLER hc);
 VOID HcdCancelClear(PHCD_CONTROLLER hc);
 VOID HcdCancelSignal(PHCD_CONTROLLER hc);
-VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc);
+VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work);
 VOID HcdThreadWake(PHCD_CONTROLLER hc);
 VOID HcdThreadWakeRaised(PHCD_CONTROLLER hc);
 VOID HcdCancelRaised(PHCD_CONTROLLER hc);
@@ -2542,6 +2547,7 @@ VOID HcdRelativeMs(PLARGE_INTEGER due, ULONG milliseconds);
  * IRQL: PASSIVE_LEVEL, the creator. */
 ULONG HcdThreadReference(PHCD_CONTROLLER hc, HANDLE handle, PVOID *object,
                          const char *label, PCWSTR inject);
+VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due);
 /* 0 waits until satisfied; a gate's bound, in unsatisfied returns. */
 ULONG HcdWaitEvent(PKEVENT event, ULONG bound);
 #if defined(_M_IX86)
@@ -2602,6 +2608,7 @@ NTSTATUS HcdDoorHubIoctl(PHCD_CONTROLLER hc, PHCD_DEVICE_PDO hub, PIRP irp,
 VOID HcdDoorService(PHCD_CONTROLLER hc, ULONG serve);
 VOID HcdDoorReadRelease(PHCD_CONTROLLER hc);
 VOID HcdDoorFlushDevice(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev);
+VOID HcdDoorQueueInit(PHCD_CONTROLLER hc);
 VOID HcdDoorQueueOpen(PHCD_CONTROLLER hc);
 VOID HcdDoorQueueClose(PHCD_CONTROLLER hc);
 VOID HcdDoorCleanup(PHCD_CONTROLLER hc, PIRP irp);

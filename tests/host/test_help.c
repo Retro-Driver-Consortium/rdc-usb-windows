@@ -70,12 +70,11 @@ int main(void)
 
     {
         const char *storage = inst_help_text(INST_HELP_COMP);
-        CHECK(strstr(storage, "NUSB's USB storage found and kept") != NULL,
-              "Components Help identifies the complete NUSB report");
-        CHECK(strstr(storage, "starts ticked") != NULL &&
-              strstr(storage, "rdcumsc.sys") != NULL &&
-              strstr(storage, "incomplete or mixed") != NULL,
-              "Components Help covers a clean or mixed storage install");
+        CHECK(strstr(storage, "USB Mass Storage drivers") != NULL &&
+              strstr(storage, "the box starts unticked") != NULL &&
+              strstr(storage, "Tick it to also install RDC's") != NULL &&
+              strstr(storage, "Windows may keep NUSB's binding") != NULL,
+              "Components Help covers the NUSB override and existing bindings");
     }
 
     CHECK(INST_HELP_COUNT > 0, "some pages");
@@ -125,10 +124,6 @@ int main(void)
              "Components, uninstalling too");
     CHECK_EQ(inst_help_topic(INST_HK_TBT, 0, 0), INST_HELP_TBT,
              "Thunderbolt and USB4");
-    CHECK_EQ(inst_help_topic(INST_HK_FREE, 0, 0), INST_HELP_FREE,
-             "the free drivers");
-    CHECK_EQ(inst_help_topic(INST_HK_NONFREE, 0, 0), INST_HELP_NONFREE,
-             "the non-free drivers");
     CHECK_EQ(inst_help_topic(INST_HK_SET_USB, 0, 0), INST_HELP_SET_USB,
              "the USB settings");
     CHECK_EQ(inst_help_topic(INST_HK_SET_TB, 0, 0), INST_HELP_SET_TB,
@@ -147,8 +142,6 @@ int main(void)
              "the steps");
     CHECK_EQ(inst_help_topic(INST_HK_CLASS, 0, 0), INST_HELP_CLASS,
              "the class drivers' page");
-    CHECK_EQ(inst_help_topic(INST_HK_EXT, 0, 0), INST_HELP_EXT,
-             "the external drivers' page");
     CHECK_EQ(inst_help_topic(INST_HK_FINISH, 0, INST_FV_RESTART),
              INST_HELP_FINISH, "the Finish page after a restart");
     CHECK_EQ(inst_help_topic(INST_HK_FINISH, 0, INST_FV_NONE),
@@ -189,35 +182,24 @@ int main(void)
                  "a page that has no variant");
     }
 
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Back and Next") != NULL,
+    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Setup remembers earlier selections") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "Clear Select all"),
           "function help explains retained choices");
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "one choice") != NULL,
-          "function help explains shared UAS state");
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Clear it to restore your individual choices.") != NULL,
-          "function help explains what clearing Select all restores");
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Offered drivers start clear") &&
-          strstr(inst_help_text(INST_HELP_CLASS), "follows the Components USB 3 / xHCI choice") &&
-          strstr(inst_help_text(INST_HELP_CLASS), "8 to 10"),
-          "function help states the UAS exception and system exclusion");
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "\nUSB Audio starts clear on a first install.") != NULL,
-          "function help gives Audio a plain description");
-    CHECK(strstr(inst_help_text(INST_HELP_EXT), "/drv:<id>") != NULL,
-          "external help explains ordered selection");
-    CHECK(strstr(inst_help_text(INST_HELP_EXT), "refused") != NULL,
-          "external help explains retired switches");
-
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "selected on an update") != NULL,
-          "function help explains earlier selections on update");
-    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "where Setup can tell") != NULL,
-          "Basic defaults require a readable state");
-    CHECK(strstr(inst_help_text(INST_HELP_EXT), "start clear on a first install") != NULL &&
-          strstr(inst_help_text(INST_HELP_EXT), "earlier start selected") != NULL,
-          "external help distinguishes clean install from update");
-    CHECK(strstr(inst_help_text(INST_HELP_EXT), "/uas and /nouas") != NULL,
-          "window help names both UAS aliases");
-    CHECK(strstr(inst_help_text(INST_HELP_EXT), "/nodrv:<id>") != NULL &&
-          strstr(inst_help_text(INST_HELP_EXT), "<kind>/<chip>") != NULL,
-          "window help shows external id form and both switches");
+    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Basic drivers start selected") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "Class drivers start selected") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "remaining manufacturer drivers"),
+          "function help explains the three pages");
+    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Windows 8 and later") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "/basic, /class, /mfr") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "/drv:<id>") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "/nodrv:<id>, /allclass") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "/uas or /nouas") &&
+          !strstr(inst_help_text(INST_HELP_COMP), "UAS disk driver:"),
+          "function help covers the Basic UAS choice");
+    CHECK(strstr(inst_help_text(INST_HELP_CLASS), "copies all drivers") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "Have Disk or Update Driver") &&
+          strstr(inst_help_text(INST_HELP_CLASS), "Only the ticked drivers are staged"),
+          "function help distinguishes manual copies and staging");
 
     CHECK_EQ(inst_help_topic(INST_HK_BOOT, 0, 0), INST_HELP_BOOT,
              "the Boot from USB page");

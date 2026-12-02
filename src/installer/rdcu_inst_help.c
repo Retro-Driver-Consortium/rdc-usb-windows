@@ -47,9 +47,6 @@ static const struct {
       "RDC USB 3 driver: runs the USB 3 controllers listed on the Welcome "
       "page. Untick it to skip the USB 3 driver. Other component choices "
       "still apply.\n\n"
-      "UAS disk driver: the faster protocol for USB disks that support it. "
-      "Its box and the Function drivers UAS row share one retained choice. "
-      "Initially it follows the USB 3 / xHCI box.\n\n"
       "Replace another manufacturer's driver on USB 3 controllers: shown "
       "when another manufacturer's driver runs a USB 3 controller. Ticked, "
       "RDC USB replaces it there, one controller at a time; uninstalling "
@@ -59,11 +56,11 @@ static const struct {
       "starts ticked where offered. It stays ticked if the RDC driver "
       "already runs a controller. The UHCI and OHCI companions stay on "
       "their drivers.\n\n"
-      "USB storage on Win 98 SE: \"NUSB's USB storage found and kept\" "
-      "appears in place of the box when NUSB's storage is complete. When "
-      "none is found, the box starts ticked and Setup installs rdcumsc.sys. "
-      "If the installation is incomplete or mixed, Setup reports what "
-      "it found and leaves storage as it is.\n\n"
+      "USB Mass Storage drivers: on Windows 98 SE this box starts ticked "
+      "when Setup can install rdcumsc.sys. If Setup finds signs of NUSB "
+      "storage, the box starts unticked. Tick it to also install RDC's "
+      "driver. Windows may keep NUSB's binding for drives it already "
+      "knows.\n\n"
       "Thunderbolt / USB4 support: the connection manager. Tick it if "
       "this computer has such a port; the next page has its options.\n\n"
       "Start RDC USB Tree (tray icon) at login: the tool that lists USB "
@@ -106,29 +103,6 @@ static const struct {
       "restart. Greyed when this package has no network driver for this "
       "Windows.\n\n"
       "Settings...: the Thunderbolt / USB4 settings." },
-    { INST_HELP_FREE, "Free USB drivers",
-      "The box: copies the free USB drivers (usb-wdm-free) to the install "
-      "folder, for USB devices this Windows has no driver for.\n\n"
-      "The list: a ticked package is staged, so Windows installs it "
-      "automatically when a matching device is plugged in. Unticked, point "
-      "Windows' hardware wizard at its folder when you need it. The text "
-      "under the list says which are only copied on this Windows.\n\n"
-      "Trust usb-wdm-free's 64-bit test certificate (64-bit Windows): adds "
-      "the certificate its 64-bit drivers are signed with to this "
-      "computer's trusted certificates. Uninstalling will remove this "
-      "certificate if Setup added it.\n\n"
-      "The line under the box says where the drivers are, or where to "
-      "download them." },
-    { INST_HELP_NONFREE, "Non-free USB drivers",
-      "The box: copies all non-free USB drivers (USB Ethernet, serial, game "
-      "pads and audio) to the install folder. Copying installs "
-      "nothing.\n\n"
-      "The list: a ticked package is staged, so Windows installs it "
-      "automatically when a matching device is plugged in. Unticked, point "
-      "Windows' hardware wizard at its folder when you need it. The text "
-      "under the list says which are only copied on this Windows.\n\n"
-      "The line under the box says where the drivers are, or where to "
-      "download them." },
     { INST_HELP_SET_USB, "USB settings",
       "RdcUsbSilentInstall (98 SE and ME): installs hubs, keyboards, mice and "
       "Bulk-Only disks without the Add New Hardware wizard.\n\n"
@@ -218,54 +192,20 @@ static const struct {
       "waits for a Thunderbolt drive to reconnect, Cancel skips only that "
       "wait and Setup continues." },
     /* Roadmap task 11.1 (design record 0002, section 9.5; a draft). */
-    { INST_HELP_CLASS, "Function drivers",
-      "Basic, Class, Manufacturer and Test: each box is one carried driver for "
-      "this Windows. A group box selects or clears its eligible children; "
-      "a mixed mark means only some are selected. Drivers for other systems "
-      "are omitted. Select all marks eligible Class and Manufacturer offers from "
-      "USBDRV. Clear it to restore your individual choices.\n\n"
-      "USB Audio starts clear on a first install. Select it "
-      "individually, with the Class box, or with Select all when offered. "
-      "For a script, use /drv:rdcuaud or /allclass.\n\n"
-      "Drivers selected by this installer on an earlier install start "
-      "selected on an update. On a first install, Basic starts selected "
-      "where Setup can tell that Windows or NUSB does not serve the "
-      "function. Offered drivers start clear, except that UAS "
-      "follows the Components USB 3 / xHCI choice until explicitly changed. "
-      "Its row and the Components UAS box are one choice; an individual "
-      "change is kept when you go Back and Next. UAS is excluded on Windows "
-      "8 to 10.\n\n"
-      "Focus a driver for its outcome and reason. A selected driver may "
-      "be copied only where Windows or NUSB already serves it, service "
-      "could not be read, or its required reading is missing.\n\n"
-      "MIDI, USB printing and USB serial are Class choices. USB gamepads "
-      "are a Manufacturer choice. On NT, MIDI and serial are copied for "
-      "Have Disk. Selecting a gamepad makes it available for Windows to bind.\n\n"
-      "On Windows 98 SE, the USB printer port appears after you restart "
-      "Windows once the printer driver is installed.\n\n"
-      "Tab enters the list; arrows move between open boxes, Space changes "
-      "a box, and Page Up, Page Down, Home and End scroll. Back and Next "
-      "keep your choices. Nothing changes before Install." },
-    { INST_HELP_EXT, "External drivers",
-      "Select packages from this download's EXTDRV folder. The group box "
-      "selects or clears eligible packages; a mixed mark means only some "
-      "are selected. Packages start clear on a first install. On an "
-      "update, packages selected by this installer earlier start selected. "
-      "The notice in EXTDRV names each driver's owner.\n\n"
-      "Focus a package for its INFs, destination and any reason it cannot "
-      "be selected. Packages for other systems are omitted. A missing or "
-      "invalid inventory permits no offers. Catalog trust is checked on "
-      "64-bit Vista and later; no certificate or boot setting is changed.\n\n"
-      "A package selects its applicable dependency chain. Windows ranks "
-      "drivers; selecting a package does not promise to replace a device's "
-      "current driver.\n\n"
-      "Tab, arrows, Space and the scrolling keys work as on Function "
-      "drivers. Back and Next retain choices. The console and unattended "
-      "paths accept /basic, /class, /mfr, /ext and their clearing forms, "
-      "plus /drv:<id> and /nodrv:<id>. For an external package, use "
-      "<kind>/<chip> as its id. /uas and /nouas share the Components UAS "
-      "choice. /allclass takes precedence for the USBDRV offers it covers. "
-      "Other choices apply in order; the last applicable choice wins. The old /wdmfree and /wdmnonfree switches are refused." },
+    { INST_HELP_CLASS, "Basic, Class and Manufacturer drivers",
+      "Setup copies all drivers for this Windows to the install folder. "
+      "Only the ticked drivers are staged so Windows can install them automatically. "
+      "For a manual installation, use Have Disk or Update Driver and browse "
+      "to the driver's folder under USBDRV in the install folder.\n\n"
+      "Basic drivers start selected where Windows needs the driver. "
+      "Windows 8 and later use their own UAS driver. Class drivers start "
+      "selected on a first install. Manufacturer drivers for devices Setup "
+      "detects appear by name. One box covers the remaining manufacturer drivers. "
+      "Both start clear on a first install.\n\n"
+      "Clear Select all to restore your previous choices. "
+      "Setup remembers earlier selections. Focus a box for its description "
+      "and status. Scripts can use /basic, /class, /mfr, /drv:<id>, "
+      "/nodrv:<id>, /allclass, /uas or /nouas." },
 #ifdef RDCU_SCOPE_98UP
     { INST_HELP_BOOT, "Boot from USB", "USB boot will be available in release 2." }
 #else
@@ -298,10 +238,6 @@ int inst_help_topic(int kind, int uninstall, int variant)
         return INST_HELP_COMP;
     case INST_HK_TBT:
         return INST_HELP_TBT;
-    case INST_HK_FREE:
-        return INST_HELP_FREE;
-    case INST_HK_NONFREE:
-        return INST_HELP_NONFREE;
     case INST_HK_SET_USB:
         return INST_HELP_SET_USB;
     case INST_HK_SET_TB:
@@ -319,8 +255,6 @@ int inst_help_topic(int kind, int uninstall, int variant)
         return INST_HELP_STEPS;
     case INST_HK_CLASS:
         return INST_HELP_CLASS;
-    case INST_HK_EXT:
-        return INST_HELP_EXT;
     case INST_HK_BOOT:
         return INST_HELP_BOOT;
     case INST_HK_FINISH:

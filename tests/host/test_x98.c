@@ -307,7 +307,10 @@ static const FF rdc9xFiles[] = {
     { DRV9X "rdcuxhci.sys", P, NULL }, { "C:\\WINDOWS\\SYSTEM\\RDCUPFW.VXD", P, NULL },
     { "C:\\RDCUSB\\RDCUINST.LST", P, NULL },
     { "C:\\WINDOWS\\INF\\OTHER", P, NULL },
-    { "C:\\WINDOWS\\INF\\OTHER\\RDCrdcuxhci.inf", P, "AddService=rdcuxhci,2,X\r\n" },
+    { "C:\\WINDOWS\\INF\\OTHER\\Retro Driver Consortiumrdcuxhci.inf", P,
+      "[Version]\r\nProvider=%Provider%\r\n"
+      "[Models]\r\n%Hub%=Hub.Dev,XHCI98\\ROOT_HUB\r\n"
+      "[Strings]\r\nProvider=\"Retro Driver Consortium\"\r\n" },
     { NULL, 0, NULL }
 };
 
@@ -701,7 +704,7 @@ static void table_and_decision(void)
     run(1, markKeys, markVals, markFiles, &r);
     CHECK(r.Parts == X98_P_MARK, "the mark service");
     run(1, toolKeys, toolVals, toolFiles, &r);
-    CHECK(r.Parts == X98_P_TOOLS, "the tools alone");
+    CHECK(r.Parts == 0, "a retained tools folder adds no installed part");
 
     /* Versions. */
     CHECK(inst_x98_version_text("3.6.0.0", v) && inst_x98_version_cmp(v, v3600) == 0,
@@ -873,9 +876,12 @@ int main(void)
     run(1, tbKeys, tbVals, tbFiles, &r);
     CHECK(r.Verdict == X98_INSTALLED && has(r.Found, "service xhcicm"),
           "the Thunderbolt part alone: installed");
+    run(0, toolKeys, toolVals, toolFiles, &r);
+    CHECK(r.Verdict == X98_NONE && has(fix.Log, "install folder D:"),
+          "98 SE or ME: a recorded folder with tools alone allows uninstall");
     run(1, toolKeys, toolVals, toolFiles, &r);
-    CHECK(r.Verdict == X98_INSTALLED && has(r.Found, "install folder"),
-          "the tools alone: installed");
+    CHECK(r.Verdict == X98_NONE && has(fix.Log, "install folder D:"),
+          "XP: a recorded folder with tools alone allows uninstall");
     run(1, pfwKeys, NULL, pfwFiles, &r);
     CHECK(r.Verdict == X98_INSTALLED && has(r.Found, "service xhcipfw"),
           "the filter on its alternate image: installed");
@@ -930,6 +936,19 @@ int main(void)
     CHECK(!inst_x98_inf_is_xhci98("AddService=xhci98x,2,X\r\n"), "another service's name");
     CHECK(!inst_x98_inf_is_xhci98("AddService=rdcuxhci,2,X\r\nUSB\\RDCUXHCI_HUB\r\n"), "this project's INF");
     CHECK(!inst_x98_inf_is_xhci98("; xhci98 in a comment\r\n"), "the word alone");
+    {
+        static const char old[] = "[Version]\nProvider=%M%\nDriverVer=01/01/2020,0.1.0.0\n"
+            "[Install]\nAddService=rdcuxhci,2,X\n"
+            "[Models]\n%D%=Legacy,USB\\XHCI98_HUB\n"
+            "[Strings]\nM=\"Retro Driver Consortium\"\n";
+        static const char current[] = "[Version]\nProvider=Retro Driver Consortium\n"
+            "DriverVer=01/01/2020,0.1.2.0\n[Install]\nAddService=rdcuxhci,2,X\n";
+
+        CHECK(!inst_x98_inf_is_xhci98(old), "ownership outranks a shared model ID");
+        CHECK(inst_inf_older_owned(old, current, "rdcuxhci"), "refresh an older RDC INF");
+        CHECK(!inst_inf_older_owned(current, old, "rdcuxhci"), "preserve a newer RDC INF");
+        CHECK(!inst_inf_older_owned(old, old, "rdcuxhci"), "preserve the same version");
+    }
     CHECK(inst_x98_is_service("XHCIPFF") && !inst_x98_is_service("stor98") &&
           !inst_x98_is_service("rdcuxhci"), "the table's services");
 

@@ -12,8 +12,7 @@
 # -Rc adds the release candidate step (scripts\build-rc.ps1) after the last
 # check: the rig programs, and out\rc with the package flavours, the
 # connection manager's packages, the downloads of -RcDownload (roadmap task
-# 13.5) and a manifest of names, sizes and SHA-256. -RcDownload names the
-# download sets (base alone by default; external the tree that adds EXTDRV\).
+# 13.5) and a manifest of names, sizes and SHA-256. -RcDownload accepts base.
 # -Rc requires RDCU_DRIVERVER_DATE (MM/dd/yyyy) for the whole build.
 # -RcPasswordFile and -RcPfx are the test key's password file and .pfx, which
 # the step's signing hook passes to scripts\sign-test.ps1; without the
@@ -97,9 +96,10 @@ param(
     [switch]$Rc,
     [string]$RcPasswordFile = "",
     [string]$RcPfx = "",
-    [string[]]$RcDownload = @("base"),
+    [ValidateSet("base")][string]$RcDownload = "base",
     [ValidateSet("full", "98-up")]
-    [string]$ReleaseScope = "full"
+    [string]$ReleaseScope = "full",
+    [switch]$SourceChecksOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -107,14 +107,6 @@ Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 . (Join-Path $PSScriptRoot "driverver.ps1")
 $pinnedBuildDate = $env:RDCU_DRIVERVER_DATE
-# -RcDownload base,external comes as one string through powershell -File and
-# as an array from a direct call: both are split at the commas, and each name
-# is checked before any step runs.
-$RcDownload = @($RcDownload | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-foreach ($d in $RcDownload) {
-    if ($d -notin @("base", "external")) { Write-Err "-RcDownload names $d, not base or external"; exit 1 }
-}
-if ($RcDownload.Count -eq 0) { $RcDownload = @("base") }
 if ($Rc -and [string]::IsNullOrEmpty($pinnedBuildDate)) {
     Write-Err "-Rc requires RDCU_DRIVERVER_DATE (MM/dd/yyyy)"
     exit 1
@@ -305,7 +297,9 @@ function Invoke-FolderBuild {
     exit 1
 }
 
-if ($SkipSelfTests) {
+if ($SourceChecksOnly) {
+    # The cut schedules self-tests independently.
+} elseif ($SkipSelfTests) {
     Write-Host ""
     Write-Host "WARNING: -SkipSelfTests: the checks' self-tests are not run, so this build does not prove its checks catch what they exist to catch."
 } else {
@@ -325,6 +319,8 @@ Invoke-PyStep "installer expected guard-name inventory check" (Join-Path $PSScri
 Invoke-Step "arrival manifest check" (Join-Path $PSScriptRoot "check-arrival-sha.ps1") @("-Root", $Root)
 Invoke-Step "platform check" (Join-Path $PSScriptRoot "check-platform.ps1") @("-Root", $Root)
 Invoke-Step "settings check" (Join-Path $PSScriptRoot "check-settings.ps1") (@("-Root", $Root) + $coreArgs)
+
+if ($SourceChecksOnly) { exit 0 }
 
 # rdc-usb-core's host tests (task 0.6), run from the core checkout this build
 # is routed to, every test built again (RDCU_REBUILD, as the core's own build
@@ -419,7 +415,7 @@ if ($Rc) {
     if ($BootInputs -ne "") { $rcArgs += @("-BootInputs", $BootInputs) }
     if ($RcPasswordFile -ne "") { $rcArgs += @("-PasswordFile", $RcPasswordFile) }
     if ($RcPfx -ne "") { $rcArgs += @("-Pfx", $RcPfx) }
-    if (@($RcDownload).Count -gt 0) { $rcArgs += @("-Download", (@($RcDownload) -join ",")) }
+    $rcArgs += @("-Download", $RcDownload)
     if (-not $wdmBuilt) { Write-Err "-Rc needs src\wdm built; the release candidate step stops here."; exit 1 }
     Invoke-Step "release candidate: rig programs and out\rc (scripts\build-rc.ps1)" (Join-Path $PSScriptRoot "build-rc.ps1") $rcArgs
 }

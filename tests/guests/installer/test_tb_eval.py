@@ -1057,7 +1057,7 @@ class Switches(unittest.TestCase):
                                 ('win16', ('RDCUDI.EXE',)),
                                 ('amd64', ('RDCUIN64.EXE', 'RDCUWZ64.EXE', 'RDCUSC64.EXE', 'RDCUFN64.EXE'))):
                 need += [os.path.join(out, 'installer', arch, name) for name in names]
-            need += [os.path.join(out, 'class', 'uas', n) for n in
+            need += [os.path.join(out, 'basic', 'uas', n) for n in
                      ('rdcuas.inf', 'rdcuas.sys', 'rdcuasio.inf', 'rdcuasio.pdr')]
             need += [os.path.join(out, 'class', 'uac1', n) for n in ('rdcuuac1.inf', 'rdcuuac1.sys', 'README.TXT')]
             need += [os.path.join(cls, 'src', 'class', 'inf', n) for n in
@@ -1088,7 +1088,7 @@ class Switches(unittest.TestCase):
             with open(os.path.join(to, 'PACKAGE.TXT')) as f:
                 self.assertIn('nt-x86/cm/tbnet/rdcunet6.sys', f.read())
             for name in ('rdcuas.inf', 'rdcuas.sys', 'rdcuas.cat'):
-                with open(os.path.join(to, 'nt-x64', name), 'rb') as f:
+                with open(os.path.join(to, 'USBDRV', 'uas', 'nt-x64', name), 'rb') as f:
                     self.assertEqual(f.read(), ('signed ' + name).encode('ascii'))
 
     def test_tb_9x_refusal(self):

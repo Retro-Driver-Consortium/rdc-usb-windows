@@ -864,12 +864,6 @@ static RDCU_STATUS hcdCfgWorkConfig(PHCD_CFG_WORK work, PURB urb,
     XHCI_DBG_VALUE("hcd: select, URB length", urb->UrbHeader.Length);
     XHCI_DBG_VALUE("hcd: select, ConfigurationDescriptor",
                    (ULONG)(ULONG_PTR)sc->ConfigurationDescriptor);
-    if (sc->ConfigurationDescriptor != NULL) {
-        XHCI_DBG_VALUE("hcd: select, first interface length/number/alternate",
-                       ((ULONG)sc->Interface.Length << 16) |
-                           ((ULONG)sc->Interface.InterfaceNumber << 8) |
-                           sc->Interface.AlternateSetting);
-    }
     if (RdcuCfgpSelectWalk(s) != RDCU_CFGP_OK) {
         XHCI_DBG_VALUE("hcd: select refused, entry/verdict",
                        (s->Count << 8) | s->Verdict);
@@ -878,6 +872,10 @@ static RDCU_STATUS hcdCfgWorkConfig(PHCD_CFG_WORK work, PURB urb,
         return RDCU_E_PARAM;
     }
     if (s->Config != NULL) {
+        XHCI_DBG_VALUE("hcd: select, first interface length/number/alternate",
+                       ((ULONG)sc->Interface.Length << 16) |
+                           ((ULONG)sc->Interface.InterfaceNumber << 8) |
+                           sc->Interface.AlternateSetting);
         work->Pairs = (PUCHAR)HcdPoolAlloc(2 * s->Count);
         if (work->Pairs == NULL) {
             prep->ExactStatus = (RDCU_U32)HCD_USBD_NO_MEMORY;

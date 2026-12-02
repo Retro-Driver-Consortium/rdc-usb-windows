@@ -6,8 +6,8 @@
 #
 # What counts as source: every file git tracks, and every file not yet added
 # that .gitignore does not exclude (common.psm1, Get-SourceFiles), except
-# for published release binaries kept as shipped. The documents are held
-# to the same rule as source.
+# for published release binaries and the rig's captured PNG templates.
+# Documents are held to the same rule as source.
 #
 # The working tree's bytes are read, not the index's, because those are the
 # bytes each toolchain reads. A file git stores with LF endings and checks out
@@ -99,13 +99,32 @@ Assert-SelfTest "a BEL is caught" `
 Assert-SelfTest "a DEL is caught" `
     ((Get-TextFaults ([byte[]](0x61, 0x7F))).Count -eq 1)
 
+function Test-ScreenTemplatePath {
+    param([string]$RelativePath)
+    return ($RelativePath -replace '\\', '/') -cmatch '^tests/guests/screen-templates/(start-search-vista(64)?|winx-menu-8164|desktop-(vista64|98se-sl|me))\.png$'
+}
+
+Assert-SelfTest "captured PNG paths may use slash or backslash" `
+    ((Test-ScreenTemplatePath 'tests/guests/screen-templates/start-search-vista.png') -and
+     (Test-ScreenTemplatePath 'tests\guests\screen-templates\desktop-vista64.png'))
+Assert-SelfTest "other PNG paths are still checked as text" `
+    (-not (Test-ScreenTemplatePath 'tests\guests\screen-templates\other.png'))
+
 $files = Get-SourceFiles $Root
 $checked = 0
 $bad = New-Object System.Collections.Generic.List[string]
 foreach ($rel in $files) {
     if (($rel -replace '\\', '/') -match '^releases/[^/]+/.+\.(sys|cat|cer|dll|exe|pdr|vxd|mpd|386)$') { continue }
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $Root $rel))
+    # The rig's captured screen templates are PNG assets.
+    if (Test-ScreenTemplatePath $rel) {
+        if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') {
+            $bad.Add("  ${rel}: missing PNG signature")
+        }
+        continue
+    }
     $checked++
-    $faults = Get-TextFaults ([System.IO.File]::ReadAllBytes((Join-Path $Root $rel)))
+    $faults = Get-TextFaults $bytes
     # One line per file past a few faults: a file saved with LF endings or in
     # another encoding would otherwise print one line per line of the file.
     if ($faults.Count -gt 4) {

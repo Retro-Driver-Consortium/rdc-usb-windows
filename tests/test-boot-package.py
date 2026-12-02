@@ -118,6 +118,9 @@ def ps(script, *args, accept=True, driverver_date=None, cwd=None):
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=cwd)
     if accept != (result.returncode == 0):
         raise AssertionError(result.stdout)
+    if not accept:
+        # PowerShell can wrap diagnostics at a path-dependent column.
+        return " ".join(result.stdout.split())
     return result.stdout
 
 
@@ -218,6 +221,8 @@ class InstallerBuild(unittest.TestCase):
                 (core / "src" / rel).write_bytes(b"/* fixture */\r\n")
             template = b"OEM fixture\r\n"
             (root / "src/wdm/txtsetup.oem").write_bytes(template)
+            package_table = "src/installer/rdcu_inst_core.c"
+            shutil.copyfile(ROOT / package_table, root / package_table)
 
             # Stage the inputs with no selected program for this architecture.
             output = "custom installer"
@@ -470,8 +475,6 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/W9X/RDCUMSBV.VXD"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/SETUP-NT/TXTSETUP.OEM"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/RDCUBOOT64.EXE"),
-                ("rdc-usb-windows-0.1.1.0-external.zip", "EXTDRV/vendor/4.10.1998/driver.inf"),
-                ("rdc-usb-windows-0.1.1.0-external.zip", "EXTDRV/vendor/WDMHOST.SYS"),
             )
             for archive, name in fixtures:
                 with self.subTest(name=name):
@@ -479,7 +482,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                         z.writestr(name, b"legacy")
                     with self.assertRaisesRegex(ValueError, "Legacy payload under 98-up"):
                         verifier["extract"](base / archive, base / "new",
-                                            external=archive.endswith("-external.zip"), deny=rule)
+                                            deny=rule)
                     (base / archive).unlink()
             scoped_leaks = (
                 ("tools/W9X/RDCUMSBV.VXD", b"legacy"),
@@ -487,7 +490,6 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                 ("tools/amd64/RDCUBOOT64.EXE", b"legacy"),
                 ("tools/SETUP.EXE", b"legacy"),
                 ("SETUP.EXE", b"MZ\0\\BOOT\\W9X\\SETUP.EXE\0"),
-                ("EXTDRV/vendor/SETUP.EXE", b"MZ\0\\BOOT\\W9X\\SETUP.EXE\0"),
             )
             for name, data in scoped_leaks:
                 with self.subTest(name=name):
@@ -510,7 +512,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
 
             (base / "RDCUBOOT.EXE").touch()
             with self.assertRaisesRegex(ValueError, "Legacy payload under 98-up"):
-                verifier["check_union"](base, {}, rule)
+                verifier["check_tree"](base, {}, rule)
 
     def test_98_up_complete_downloads(self):
         def manifest(files):
@@ -538,16 +540,9 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
         native.update(f"tools/rdcutree/{name}" for name in
                       ("RDCUTR32.EXE", "RDCUTR64.EXE", "README.TXT"))
         base_files = {name: name.encode("ascii") for name in native}
-        payload = {f"vendor/{i:04}.inf": str(i).encode("ascii") for i in range(1, 1053)}
-        payload["vendor/SETUP.EXE"] = b"vendor installer"
-        external_files = {f"EXTDRV/{name}": data for name, data in payload.items()}
-        external_files["EXTDRV/SHA256.TXT"] = manifest(payload)
-        external_files.update({f"EXTDRV/{name}": b"fixture" for name in
-                               ("NOTICE.md", "STAGE.TXT", "CONTROL.TXT")})
         with BOOT["private_dir"](WORK) as root:
             base = root / "rdcu-release.zip"
             archive(base, base_files)
-            archive(root / "rdcu-release-external.zip", external_files)
             verifier = ROOT / "scripts/verify-downloads.py"
 
             def verify(destination):
@@ -557,17 +552,14 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
 
             result = verify("valid")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Combined tree verified", result.stdout)
-            extracted = root / "valid" / "combined"
+            self.assertIn("payload files verified", result.stdout)
+            extracted = root / "valid" / "base"
             self.assertFalse((extracted / "BOOT").exists())
             self.assertEqual((extracted / "SETUP.EXE").read_bytes(), base_files["SETUP.EXE"])
-            self.assertEqual((extracted / "EXTDRV/vendor/SETUP.EXE").read_bytes(),
-                             payload["vendor/SETUP.EXE"])
             archive(base, dict(base_files, **{"BOOT/IMAGES/RDCU2003.IMG": b"leak"}))
             result = verify("leaked")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Legacy payload under 98-up", result.stderr)
-            self.assertEqual((extracted / "EXTDRV/vendor/1052.inf").read_bytes(), b"1052")
             for name, message in (
                 ("SETUP.EXE", "Incomplete release base"),
                 ("tools/rdcuinst/rdcudi.exe", "Incomplete 98-up base"),
@@ -583,20 +575,12 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
 
             base_files.update({name: b"fixture" for name in ("readme.txt", "LICENSE", "LICENSE-docs.md")})
             published_base = root / "rdc-usb-windows-0.1.1.0.zip"
-            published_external = root / "rdc-usb-windows-0.1.1.0-external.zip"
             archive(published_base, base_files)
-            archive(published_external, base_files | external_files)
             result = verify("published")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Combined tree verified", result.stdout)
-            self.assertEqual((root / "published/combined/SHA256.TXT").read_bytes(),
-                             manifest(base_files | external_files))
-
-            changed_base = dict(base_files, **{"readme.txt": b"different"})
-            archive(published_external, changed_base | external_files)
-            result = verify("published-mismatch")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Published external download differs from the base payload", result.stderr)
+            self.assertIn("payload files verified", result.stdout)
+            self.assertEqual((root / "published/base/SHA256.TXT").read_bytes(),
+                             manifest(base_files))
 
             extract = runpy.run_path(str(verifier))["extract"]
             without_tree = {name: data for name, data in base_files.items()
@@ -660,6 +644,10 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                         self.assertCountEqual(rows, guide_media)
 
     def test_packaged_readme_documents_installer_media_creation(self):
+        for path in (BOOT_README, BOOT_README.with_name("README-98UP.TXT")):
+            with self.subTest(document=path.name):
+                doc = path.read_text(encoding="ascii")
+                self.assertIn("Extract the release download, including SHA256.TXT.", doc)
         doc = BOOT_README.read_text(encoding="ascii")
         section = doc.split("Creating a Setup driver disk", 1)[1]
         section = section.split("Preparing an installed Windows", 1)[0]
@@ -852,7 +840,7 @@ class UasPackage(unittest.TestCase):
                 "out/installer/amd64": ("RDCUIN64.EXE", "RDCUWZ64.EXE", "RDCUSC64.EXE", "RDCUFN64.EXE"),
                 "out/installer/win16": ("RDCUDI.EXE",),
                 "out/class/uac1": ("rdcuuac1.inf", "rdcuuac1.sys", "README.TXT"),
-                "out/class/uas": ("rdcuas.inf", "rdcuas.sys", "rdcuasio.inf", "rdcuasio.pdr"),
+                "out/basic/uas": ("rdcuas.inf", "rdcuas.sys", "rdcuasio.inf", "rdcuasio.pdr"),
                 "class/src/class/inf": ("rdcuflp9.inf", "rdcuflpm.inf", "rdcuprnm.inf", "rdcuptpm.inf",
                                         "rdcuflpn.inf", "rdcucdc.inf", "rdcurnds.inf"),
                 "class/src/manufacturer/inf": ("rdcucdcm.inf",),
@@ -865,7 +853,7 @@ class UasPackage(unittest.TestCase):
                 for name in names:
                     (root / folder / name).write_bytes(f"{folder}/{name}".encode("ascii"))
 
-            uas = root / "out/class/uas"
+            uas = root / "out/basic/uas"
             expected = {
                 "USBDRV/uas/98-me/rdcuas.inf": uas / "rdcuas.inf",
                 "USBDRV/uas/98-me/rdcuas.sys": uas / "rdcuas.sys",
@@ -1059,7 +1047,7 @@ class Package(unittest.TestCase):
             "scripts/imports/rdcuxhci.sys-x86.allow", "scripts/imports/rdcuxhci.sys-amd64.allow",
             "scripts/imports/rdcuhlpr.sys-x86.allow", "src/wdm/core.commit",
             "scripts/make-packages.ps1", "scripts/make-f6-floppy.ps1", "scripts/driverver.ps1",
-            "scripts/common.psm1", "scripts/boot-package.py", "scripts/check-keys.ps1",
+            "scripts/common.psm1", "scripts/boot-package.py", "scripts/check-keys.ps1", "scripts/check-98me.ps1",
             "scripts/release-scope-deny.txt", "src/bootconv/README-98UP.TXT",
             "src/installer/rdcu_inst_parts.c",
             "scripts/check-ntboot.py", "scripts/check-f6-oem.py", "scripts/gap/pe.py",
@@ -1105,11 +1093,12 @@ class Package(unittest.TestCase):
             offer = cls.pkg / "USBDRV/uas" / family
             offer.mkdir(parents=True)
             catalog = "CatalogFile.NTamd64=rdcuas.cat\n" if family == "nt-x64" else ""
+            signature = 'Signature="$Chicago$"\n' if family == "98-me" else ""
             BOOT["write_text"](offer / "rdcuas.inf", notice + "[Version]\n" +
-                               catalog + "[SourceDisksFiles]\nrdcuas.sys=1\n")
+                               signature + catalog + "[SourceDisksFiles]\nrdcuas.sys=1\n")
             (offer / "rdcuas.sys").write_bytes(b"rdcuas.sys")
         offer_9x = cls.pkg / "USBDRV/uas/98-me"
-        BOOT["write_text"](offer_9x / "rdcuasio.inf", notice + "[Version]\n" +
+        BOOT["write_text"](offer_9x / "rdcuasio.inf", notice + '[Version]\nSignature="$Chicago$"\n'
                            "[SourceDisksFiles]\nrdcuasio.pdr=1\n")
         (offer_9x / "rdcuasio.pdr").write_bytes(b"rdcuasio.pdr")
         for rel, arch in BOOT["FRONTENDS"].items():

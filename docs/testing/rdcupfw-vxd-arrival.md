@@ -88,3 +88,133 @@ On branch `wt/pfwvxd2`, from `085cd8e1`. A build record, host-only: a change to 
 | `out\vxd\x86\qemu\RDCUPFW.VXD` | 13,061 | `01d41243a85a9a83f1ad972fd4864bd0e4ada3651e806967f546dbfd4a033e43` | 120 calls, 114 fixups, 0 mismatching |
 
 Each the same SHA-256 as the image of question 710's stamp in `rdcupfw-win95.md`, the release image also the one `cm-packages.md` records in `98-me\cm\`; what the build compiles (the `.c`, `.h` and `.def` files of `src/vxd/pfw` and `src/include/rdcu_version.h`) is unchanged since that commit, `b22b226e`. That record finds its release image differing from the arrival's above at the two SDK version fields alone, so the comparison with xHCI98's code above holds for these images too. The import check: the release run 1 binary, the qemu run 2, 5 service calls each, every one in its list. The path check: 2 images, no build path, none let through.
+
+## Native COFF and separate code and data objects
+
+Host build and image comparison for design record 0135, against base
+0aa52a47. Open Watcom 2 and the Windows 98 SE DDK LINK 5.12 produced
+both flavours with zero warnings under the command audit. The version
+stamp built from these sources is RDCUPFW.VXD 0.1.1.0.
+
+| Flavour | Code bytes | Data bytes | LE fixups | Image bytes | SHA-256 |
+|---|---:|---:|---:|---:|---|
+| Release | 1294h | BE4h | 59 | 12,353 | 8db71c0edbaea4427a01e3e1207b032a82c08fb1a86c7ce87f2fb7b2d03d0d0a |
+| Qemu | 16C2h | BE4h | 114 | 13,377 | f57caccabf6530f50f7032e85570b44ea01dd3980cf330242d03d3e3eb19f740 |
+
+In a single-object probe, OMF objects converted to COFF with objconv
+were linked with LINK 5.12. Compared with the baseline OMF-linked
+images, 18 release bytes and 68 qemu bytes differed within the common
+range of the mapped LE object, measured from the data-page start.
+
+The old images put data at zero and code at BE4h in one LE object. The
+initial split puts code and data at zero with flags 2045h and 2043h,
+respectively. The segment bytes compare equal, including the bytes at
+the fixup sites. Every LE fixup has the same source and target by map
+symbol plus offset. LINK resolves 54 COFF REL32 references in each
+flavour with no mismatches. Watcom resolves additional same-file
+branches itself, so LINK saw more relative references with OMF.
+
+The resident and non-resident names, ordinal 1 and DDB fields agree.
+The ordinal now names object 2, offset zero. The DDB's control fixup
+still names PfwControl_, the init order is 16300000h, both SDK fields
+are 0400h, and the LE module flags are 28000h. The MZ stub locates the
+LE header at B0h instead of C0h. The old qemu object included two CCh
+padding bytes after the final segment. The new LE object table, page
+map and fixup records express the split layout.
+
+Two builds in different folders gave the SHA-256 values above. The
+link and image self-tests passed, and both images passed the VxD import
+check with the five allowed services. [Design record 0135](../design/0135-rdcupfw-vxd-warning-free-link.md) describes the VMM
+loading risk and the checks for the separate guest reading.
+
+## Code type for the DDB object
+
+Diagnostic links with MSVC 6.0 LINK 6.00.8447 produced LNK4212 for the
+2043h object of each flavour. LINK 5.12.8181 produced the same images
+without that warning. Adding `/SECTION:LDATA_vxdpn,ERW` made the
+DDB-bearing object read/write/execute (2047h). Both linkers then produced
+byte-identical images with zero warnings. LINK 5.12 remains the build
+linker. See [design record 0135](../design/0135-rdcupfw-vxd-warning-free-link.md).
+
+| Flavour | Image bytes | LE fixups | SHA-256 |
+|---|---:|---:|---|
+| Release | 12,353 | 59 | 63f9e83b145fb5e8ac2f635bf166436f04f510ef3805b184219fd00c9ece9dd7 |
+| Qemu | 13,377 | 114 | 740c9da005c12472255899a99b5fc0f4605890f5ede5259729f666e80f48539f |
+
+Against the initial split, only file offset 194h changed, from 43h to
+47h in object 2's flags. The code and data bytes, names, DDB at ordinal
+1 (object 2, offset zero) and all fixups match. Against the earlier
+single-object host build, segment bytes and fixup source and target
+symbols plus offsets still match. Both flavours passed the layout, call,
+port and import checks, and builds in two folders gave the same hashes.
+
+## Windows 98 SE emulator readings
+
+QEMU 11.1 under TCG, `-cpu pentium3 -m 256`, with the high bridge layout
+(four firmware-opened 64-bit prefetchable windows above 4 GB). The Windows
+98 SE base image SHA-256 was
+`4fe54dfbb5df04cf8f3968e4a68a8279a503840b9df7f5c424ef1513d6e1c3c9`.
+The scratch rig is untracked. Its package manifest SHA-256 for the scored
+runs was `b61ea0be0eff2bb4aad96f46f525b2238b242d8bfde0e12547adb8d8efa51ed2`.
+The rig installed the VxD using real-mode `REGEDIT` on the first boot,
+then scored a cold boot.
+
+In the earlier single emulator readings of the initial split (2043h
+data object, hashes under [Native COFF](#native-coff-and-separate-code-and-data-objects)),
+neither image ran. The PCI traces showed no VxD close writes and the
+test image's E9 log was empty. The published single-object image did
+run and made four close writes. That run stopped at a wizard screen on
+the first boot. The separate no-VxD control and both initial split
+runs lost QMP on the second boot.
+
+All four cold-boot jobs passed their checks, with a single scored
+emulator reading per image and a single no-VxD control reading.
+
+| Image | SHA-256 | Cold-boot result |
+|---|---|---|
+| No VxD | | The window at bridge 02:01.0 stayed open. The bridge reported problem 12. |
+| Published single-object `RDCUPFW.VXD` | `df61d628fe2874325c23005f98f16fb54832cd8b10c9134b5a7555d106705ea7` | Four early closes, all bridges problem 0 |
+| Two-object release (2047h data object) | `63f9e83b145fb5e8ac2f635bf166436f04f510ef3805b184219fd00c9ece9dd7` | Four early closes, all bridges problem 0 |
+| Two-object test (2047h data object) | `740c9da005c12472255899a99b5fc0f4605890f5ede5259729f666e80f48539f` | Four early closes, all bridges problem 0, full E9 log |
+
+Each VxD trace showed four ordered close writes with readbacks before
+Windows wrote its own window registers. Each VxD recorded
+`RdcUsbPfwResult` 1, `RdcUsbPfwClosed` 4, `RdcUsbPfwRefused` 0,
+`RdcUsbPfwParked` 0, `RdcUsbPfwFunctions` 11 and
+`RdcUsbPfwVersion` "RDCUPFW.VXD 0.1.1.0". The test image's E9 log
+showed `Sys_Critical_Init`, the four bridge closes, `Device_Init` and
+a successful registry log write.
+
+## Windows Millennium Edition emulator readings
+
+QEMU 11.1 under TCG used the same four-bridge high layout as Windows
+98 SE. The Windows ME base image SHA-256 was
+`4578c938fb42e9732727039984d4c86ac80d044517e2d1b5afd4a5787749b7b2`.
+The scratch rig (rig17) is untracked. Its package manifest SHA-256 was
+`7c82efbfb2cc08cb3e1e4e9d9db1084f1eb64012d88f1bb1cc2e2f2b640277da`.
+
+At S01, the rig answered three Add New Hardware bridge wizard
+intro/finish pairs and the restart prompt. A Startup batch installed the
+VxD at S02. On the scored cold boots with a VxD, ME showed the wizard for
+the previously uninstalled bridge 02:01.0 and an Ethernet wizard. The
+rig answered both using verified screen templates.
+
+Rig17 recorded a single emulator reading each for the control, published
+image and two-object release image, and two for the two-object test image.
+Run IDs start with `buildclean-pfw98-me-`.
+
+| Image | SHA-256 | Run ID suffix | Cold-boot result |
+|---|---|---|---|
+| No VxD | | `ctl-r7` | PASS. Bridge 02:01.0 reported problem 12 and its window stayed open. |
+| Published single-object `RDCUPFW.VXD` | `df61d628fe2874325c23005f98f16fb54832cd8b10c9134b5a7555d106705ea7` | `old-r7` | PASS. Four early closes and all bridge problems zero. |
+| Two-object release (2047h data object) | `63f9e83b145fb5e8ac2f635bf166436f04f510ef3805b184219fd00c9ece9dd7` | `var-A-rel-r7` | PASS. Four ordered early closes with readbacks, all bridge problems zero, fresh registry counters, and silent E9. |
+| Two-object test (2047h data object) | `740c9da005c12472255899a99b5fc0f4605890f5ede5259729f666e80f48539f` | `var-A-test-r7`, `var-A-test-r8` | r7 had no verdict. r8 passed with E9 agreeing with the PCI trace. |
+
+The first test-image run reached `DUMPED` with the complete E9 sequence
+and four ordered PCI closes with readbacks. The ME guest stalled after
+the dump and timed out at the deadline without sending a power-off
+request. The shutdown stall did not recur in r8.
+
+Earlier ME attempts with a VxD stopped on rig issues involving wizard
+templates or the ME install batch, before a complete image reading.
+The earlier r6 no-VxD control passed with a different rig manifest.

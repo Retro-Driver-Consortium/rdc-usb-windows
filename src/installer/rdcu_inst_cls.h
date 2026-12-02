@@ -283,6 +283,9 @@ typedef struct INST_FN {
     int Tier;
 } INST_FN;
 extern const INST_FN instFn[INST_FN_COUNT];
+extern const char instFnAllDescription[];
+const char *inst_fn_description(int row);
+const char *inst_fn_group_description(int tier);
 typedef struct INST_FN_STATE {
     int Tick[INST_FN_COUNT];
     int All;
@@ -298,7 +301,7 @@ const char *inst_fn_release_file(int row, const INST_ENV *env, int file);
  * NULL selects fresh defaults.
  * On updates, installed is the initial set, rather than fresh defaults. */
 void inst_fn_first(INST_FN_STATE *s, const INST_ENV *env, const int *served,
-                   int xhci, const int *installed);
+                   const int *installed);
 int inst_fn_offer(int row);
 void inst_fn_all(INST_FN_STATE *s, const INST_ENV *env, const int *blocked,
                  int tick);
@@ -311,8 +314,7 @@ int inst_fn_group_state(const INST_FN_STATE *s, const INST_ENV *env, int tier);
 int inst_fn_way(const INST_FN_STATE *s, const INST_ENV *env, int row,
                  int served, int way);
 int inst_fn_bridge(const INST_FN_STATE *s, const INST_ENV *env, int bridge);
-/* Validate before applying any choice. External ids are left for
- * inst_ext_validate; no individual other-system id is silently skipped.
+/* Validate each driver ID for the running system before applying choices.
  * Return 1 valid, 0 refused with a line. Ids normalize to declared spelling. */
 int inst_fn_validate(INST_OPTS *opts, const INST_ENV *env,
                      const int *blocked, char *line, size_t cap);

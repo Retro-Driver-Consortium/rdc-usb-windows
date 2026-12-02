@@ -1,5 +1,7 @@
 # 0083 - Selected external USB drivers on the older systems
 
+Superseded for 0.1.2.0 and later (maintainers): the release carries no external drivers. See [design record 0137](0137-single-release-download.md).
+
 **Status: Agreed under the standing instruction.** Tasks 19.1 and 19.7, parity rows 57 and 58.
 
 ## 1. Scope and decision

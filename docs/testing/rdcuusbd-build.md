@@ -34,3 +34,16 @@ The counts differ by the sizes a 64-bit build meets and by the xHCI walk's check
 ## The mutants
 
 `tests/usbd/mutants.py`, MSVC 6.0 and the build: 81 changes, 67 of the routines held to the suite and 14 of the exports, the version resource, the layouts and the data held to the build; all 81 killed. An earlier run left six of 79 alive. Three were gaps of the suite, closed: the sizes taken from the header under test, a start before the buffer with the largest length (since the wrapping length is refused, the start's own test alone is no mutant, and the two are changed together), an alternate setting found before setting 0. Three were changes that made the same program, two of them replaced by others and one (`bLength` 0) dropped; one of the replacements lived once, until the suite had interface numbers one apart.
+
+## Matching the stage link name
+
+The MSVC 6.0 link under the command audit matched the export file's module
+name by staging usbd.sys, then published rdcuusbd.sys. The five header
+probes and the image build ran with zero warnings. Compared with the
+base build at 0aa52a47, the 6,144-byte image differed only at the COFF
+timestamp, the export-directory timestamp and the PE checksum. The
+entry RVA stayed 0835h. After clearing those fields in memory, both
+images had SHA-256
+cef8ab6fed14c9e0a967b28f83007fed8a4a41628f03af33e4d20c877d8617b4.
+The twelve export names and both imported kernel routines passed
+their checks.

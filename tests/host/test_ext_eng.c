@@ -1,9 +1,16 @@
-/* Setup's external update and function-removal routes under fixture IO. */
+/* Setup function-driver routes and legacy receipt removal under fixture IO. */
 #include "rdcu_nodialog.h"
+#define FX_FILE_MAX 160
 #include "ext_route_fixture.h"
+#include <errno.h>
 #include "../installer/rdcu_inst_cls.h"
+#include "../installer/rdcu_inst_left.h"
 #include "../installer/rdcu_inst_eng.h"
+#include "../installer/rdcu_inst_ext.h"
 #include "../installer/rdcu_inst_jrn.h"
+#include "../installer/rdcu_inst_bdk.h"
+#include "../installer/rdcu_inst_jrnw.h"
+#include "../installer/rdcu_inst_una.h"
 #include "../installer/rdcu_inst_nusb.h"
 #include "../installer/rdcu_inst_ntw.h"
 #include "../installer/rdcu_inst_wwdm.h"
@@ -31,6 +38,7 @@ typedef int (*FARPROC)(void);
 #define ERROR_NO_MORE_ITEMS 259
 #define REG_EXPAND_SZ 2
 #define FILE_SHARE_READ 1
+#define GENERIC_READ 0x80000000UL
 #define OPEN_EXISTING 3
 #define INST_REG_CV "CurrentVersion"
 #define SPOST_PATH 1
@@ -52,6 +60,11 @@ typedef int (*FARPROC)(void);
 #define INST_DI_ENUMSINGLEINF 0x00010000UL
 #define INST_FLAGSEX_INSTALLEDDRIVER 0x04000000UL
 #define INST_SPDIT_COMPATDRIVER 2
+#define INST_SPDIT_CLASSDRIVER 1
+#define INST_DI_FLAGSEX_NO_CLASSLIST_NODE_MERGE 0x08000000UL
+#define INST_ERROR_NO_COMPAT_DRIVERS 0xE0000228UL
+#define INST_INF_STYLE_WIN4 2
+#define ERROR_CANCELLED 1223
 #define INST_DIF_SELECTBESTCOMPATDRV 0x17
 #define DIF_INSTALLDEVICE 2
 #define DI_FORCECOPY 0x20000000UL
@@ -86,28 +99,33 @@ typedef char *PSTR;
 typedef struct { DWORD cbSize; } SP_DEVINFO_DATA;
 typedef struct { DWORD cbSize, Flags, FlagsEx; char DriverPath[260]; } SP_DEVINSTALL_PARAMS_A;
 typedef struct { DWORD cbSize; } SP_DRVINFO_DATA_W;
+typedef struct { DWORD cbSize, Index; char Description[64]; } SP_DRVINFO_DATA_A;
+typedef struct { const char *Next; char Value[128]; } INFCONTEXT;
+typedef struct { DWORD cbSize; char InfFileName[260], SectionName[64]; }
+    SP_DRVINFO_DETAIL_DATA_A, *PSP_DRVINFO_DETAIL_DATA_A;
 typedef DWORD DI_FUNCTION;
 #define DIGCF_ALLCLASSES 4
 #define ERROR_INSUFFICIENT_BUFFER 122
+#define ERROR_NO_SUCH_DEVINST 0xE000020BUL
 #define ERROR_CALL_NOT_IMPLEMENTED 120
 
 static void fixture_setup_marker(void) {}
 static BOOL fixture_get_di(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DEVINSTALL_PARAMS_A *ip);
 static BOOL fixture_call_ci(DI_FUNCTION code, HDEVINFO set, SP_DEVINFO_DATA *data);
 static int find_in_set(HDEVINFO set, const char *id, SP_DEVINFO_DATA *data);
+static DWORD fixtureDeviceFlags;
 static HDEVINFO fixture_devices(const void *g, const char *e, HWND w, DWORD f)
-{ (void)g; (void)e; (void)w; (void)f; return (HDEVINFO)1; }
+{ (void)g; (void)e; (void)w; fixtureDeviceFlags = f; return (HDEVINFO)1; }
 static void fixture_destroy(HDEVINFO set) { (void)set; }
 typedef struct {
     DWORD dwServiceType, dwCurrentState;
 } SERVICE_STATUS;
 #define out stage_log
 #define logonly stage_log
-#define logonly stage_log
 
 typedef BOOL (*PFN_MOVEEX)(const char *, const char *, DWORD);
 static struct {
-    void *SetupApi;
+    void *SetupApi, *CfgMgr;
     int (*CopyOem)(const char *, const char *, DWORD, DWORD, char *, DWORD,
                    DWORD *, char **);
     int (*UninstallOem)(const char *, DWORD, void *);
@@ -122,24 +140,31 @@ static struct {
     HDEVINFO (*GetClassDevs)(const void *, const char *, HWND, DWORD);
     void (*Destroy)(HDEVINFO);
     int (*StoreLocation)(const char *, void *, const char *, char *, DWORD, DWORD *);
+    DWORD (*WaitInstall)(DWORD);
 } api;
 static struct {
     BOOL (*Build)(HDEVINFO, SP_DEVINFO_DATA *, DWORD);
     BOOL (*Destroy)(HDEVINFO, SP_DEVINFO_DATA *, DWORD);
     BOOL (*SetDi)(HDEVINFO, SP_DEVINFO_DATA *, SP_DEVINSTALL_PARAMS_A *);
+    BOOL (*EnumDrv)(HDEVINFO, SP_DEVINFO_DATA *, DWORD, DWORD, SP_DRVINFO_DATA_A *);
+    BOOL (*Select)(HDEVINFO, SP_DEVINFO_DATA *, SP_DRVINFO_DATA_A *);
+    BOOL (*Detail)(HDEVINFO, SP_DEVINFO_DATA *, SP_DRVINFO_DATA_A *,
+                   SP_DRVINFO_DETAIL_DATA_A *, DWORD, DWORD *);
     BOOL (*GetSelW)(HDEVINFO, SP_DEVINFO_DATA *, SP_DRVINFO_DATA_W *);
     BOOL (*DiInstall)(HWND, HDEVINFO, SP_DEVINFO_DATA *, SP_DRVINFO_DATA_W *, DWORD, BOOL *);
 } s98dev;
 static struct { HWND Owner; } front;
-static OTHSET oth[INST_SET_COUNT];
 static INST_ENV envNow;
 static INST_OPTS opts;
 static INST_FN_STATE fnChoice;
-static int othRead = 1, fnReady = 1, othKeepFull, othRecBroken;
-static int othSys, progNextKind, choiceTest, storHere, storHalf, storUsb20u;
-static int usbInclude, fitLimited, fnUasOwn, staged9x;
+static int fnReady = 1, othKeepFull, othRecBroken;
+static int progNextKind, choiceTest, storHere, storHalf, storUsb20u;
+static int usbInclude, staged9x, upgUas, upgBegun;
+static int haveDiskCopy;
+static JRN upgJ;
+static LEFT_PLAN leftPlan;
+static int leftChosen, leftHow;
 static char stagedFolder[INST_PATH_CHARS];
-static const char *othPairWhy;
 static int storSt[INST_STOR_COUNT];
 static int fnHad[INST_FN_COUNT], fnServed[INST_FN_COUNT], fnMissing[INST_FN_COUNT];
 static int osKind = INST_OS_FULL, uasInclude, carriesUas;
@@ -159,17 +184,44 @@ static char root[INST_PATH_CHARS];
 typedef struct {
     int Inf, Present, Action, Runs, Done, Refused, VersionState, RegOnly, Problem;
     INST_U32 Version[4];
+    unsigned long Status;
     char Service[32], Id[32], Driver[32], Desc[64];
     int InfPathState;
     char InfPath[64];
+    const char *Compat;
+    DWORD CompatBytes;
 } DEVREC;
+
+typedef struct {
+    const char *Compat;
+    DWORD CompatBytes;
+} DEVIDS;
+
+static DEVIDS dev_ids(const DEVREC *d)
+{
+    DEVIDS ids;
+
+    ids.Compat = d->Compat;
+    ids.CompatBytes = d->CompatBytes;
+    return ids;
+}
 static DEVREC devs[5];
 static int devCount, haveCm, tbInclude, haveNet, netInclude, hlprStale, hlprOwed;
 static int pkgFam, pkgSigned, pkgCmSigned;
 static int scanOk, outQuiet, trapUnknown[INST_INF_COUNT], restageOk[INST_INF_COUNT];
 static char trapOem[INST_INF_COUNT][INST_PATH_CHARS];
 static int restagePending[INST_INF_COUNT], restageFixture, restageRecords;
-static int restageWrites, restageBadCat, restageStoreUnread, restageInstalled;
+#define INST_MAX_RDEV 64
+#define INST_SP_COPY_NOOVERWRITE 0x00000008UL
+static int restageDevCount, restageDevInf[INST_MAX_RDEV];
+static char restageDevId[INST_MAX_RDEV][INST_ID_CHARS];
+static char restagePkg[INST_PATH_CHARS], restageOem[INST_INF_COUNT][INST_PATH_CHARS];
+static char imageRestart[64], videoRecorded[64];
+static int imageMarkerDenied, imageBadComponent, imageSecondFailure, imageSecondUnread;
+static unsigned imageUnreadReads;
+static int imageRemoves, imageRemoveRefused, imageCancel;
+static int restageWrites, restageBadCat, restageStoreUnread, restageInstalled, restageUnplug;
+static int restageStoreChanged, restageUnreadOnScan, restageOemChanged;
 static int tbStaged, netStaged, uasRefused, hlprState;
 static char ehciPending[1024];
 static DWORD ehciPendingSize;
@@ -189,6 +241,10 @@ static unsigned char pkgHave[INST_PKG_FILE_MAX];
 static INST_U32 pkgVersion[4];
 static INST_U32 uasVersion[4] = {0, 1, 0, 0};
 static int helperPlaced[INST_INF_COUNT];
+static int uasLateReady, lateIndexCalls, lateIndexFail, lateFixture, runCancelled;
+static int uasInfMarker = INST_PDR_NONE;
+static int lateIndexParent, lateKept, lateRollbackIndexFailed, staleOtherImage;
+static const char *lockedInf;
 static char retiringValue[INST_PATH_CHARS + 144], placedHash[65];
 static char selectedImageHash[65], previousImageHash[65], queuedFrom[INST_PATH_CHARS];
 static int clsKeepOld, subRemoved, classRemoved, classStagingRefused, otherInf;
@@ -200,6 +256,7 @@ static int clsBase[INST_CLS_COUNT];
 static char clsBy[INST_CLS_COUNT][64];
 static int clsRead = 1;
 static NUSB_RESULT nusbRes;
+static NUSB_INPUT nusbIn;
 #define PK_SET 0
 static int flagChanged, flagSteps, flagRestart, flagFailed, nusbHaveDriver;
 static int stepsCapture;
@@ -209,14 +266,12 @@ static int infFailedRun[INST_INF_COUNT], storChosen, clsWay[INST_CLS_COUNT];
 static char toolDir[INST_PATH_CHARS] = "C:\\RDC", pkgDir[INST_PATH_CHARS] = "C:\\PKG", uasStagedInf[64];
 static const char *othDriver;
 static char othDriverPath[INST_PATH_CHARS];
-static OTHPKG pkgs[2];
-static OTHREC ledger[2];
-static int ledgerCount, stageCount, copies, withdrawAll;
+static int stageCount, copies;
 static int completed[2], fnRemoved, fnBegan, fnRecovered, classOwned;
 static LONG journalOpen, journalInfo, stagedOpen, journalDelete;
 static LONG installDirStatus, transactionOpen, transactionQuery;
 static DWORD transactionType;
-static int failSetupCopy;
+static int failSetupCopy, failCopyTimes, waitCalls, sleepCalls;
 static const char *stageReadback;
 
 static void stage_log(const char *fmt, ...)
@@ -281,12 +336,12 @@ static int uasRestageFixture, selectionWrites, pendingReadFault, pendingRename;
 static int serviceKeyReadFault;
 static HKEY uasServiceKey = (HKEY)&serviceKeyReadFault;
 static char selection[FN_RECORD_CHARS], intent[FN_RECORD_CHARS];
-static char oldRecord[65];
+static char oldRecord[65], catalogOldRecord[65];
 static DWORD journalValues, journalSubkeys;
 static int stagedReads, journalQueries, journalCloses;
 static HKEY journalHandle = (HKEY)&journalOpen;
 static HKEY stagedHandle = (HKEY)&stagedOpen;
-static char newHash[65], oldHash[65], devicePath[256];
+static char newHash[65], oldHash[65], devicePath[512];
 static char sourcePath[64];
 static int sourcePathWrites;
 static const char chip[] = "serial/chip";
@@ -297,12 +352,14 @@ static const char dir[] = "C:\\RDC\\EXTDRV";
 static const char dst[] = "C:\\RDC\\EXTDRV\\serial\\chip\\w2k\\driver.inf";
 static const char keepDst[] = "C:\\RDC\\EXTDRV\\serial\\sibling\\w2k\\driver.inf";
 static const char folder[] = "C:\\RDC\\EXTDRV\\serial\\chip\\w2k";
-static const char keepFolder[] = "C:\\RDC\\EXTDRV\\serial\\sibling\\w2k";
-static char stageName[2][512], stageData[2][512];
+static char stageName[4][512], stageData[4][512];
+static int retryDevicePath;
 static int inStore, storeRefuse, audioRetireReads;
 static char tmpName[512];
 static const char *shortToolDir;
 static int shortToolCalls, failInfWrite, partialInfWrites;
+static char *writtenBytes[32];
+static unsigned writtenCount;
 
 static void join(char *to, size_t cap, const char *a, const char *b)
 {
@@ -332,14 +389,8 @@ static char *read_file(const char *path, DWORD *n)
     DWORD size;
     return file_state(path) == 1 ? (char *)file_read(path, n != NULL ? n : &size) : NULL;
 }
-static int other_rec_load(int set, const char *p, const char *d, OTHREC **r, int *n)
-{
-    (void)set; (void)p; (void)d;
-    *n = ledgerCount;
-    *r = (OTHREC *)malloc(sizeof(ledger));
-    memcpy(*r, ledger, sizeof(ledger));
-    return 1;
-}
+static int other_rec_trim(const char *p, DWORD size)
+{ (void)p; (void)size; return 0; }
 static int other_rec_recover(const char *p, OTHREC *r, int n)
 { (void)p; (void)r; (void)n; return 1; }
 static int other_rec_line(const char *p, char kind, const char *token,
@@ -348,33 +399,61 @@ static int other_rec_line(const char *p, char kind, const char *token,
     (void)p; (void)kind; (void)token; (void)hash; (void)name;
     return 1;
 }
-static void other_mkdirs(const char *path) { (void)path; }
+static int WriteFile(HANDLE h, const void *bytes, DWORD n, DWORD *put, void *o)
+{
+    char hex[65];
+    char *copy;
+    FX_FILE *file;
+
+    (void)h; (void)o;
+    if (failCopy || writtenCount == sizeof(writtenBytes) / sizeof(writtenBytes[0])) {
+        return 0;
+    }
+    *put = failInfWrite ? n / 2 : n;
+    copy = (char *)malloc(*put + 1);
+    if (copy == NULL) { return 0; }
+    memcpy(copy, bytes, *put);
+    copy[*put] = '\0';
+    writtenBytes[writtenCount++] = copy;
+    inst_sha256((const unsigned char *)bytes, *put, hex);
+    file = fx_add(tmpName, hex);
+    file->bytes = copy;
+    file->size = *put;
+    if (failInfWrite) { partialInfWrites++; }
+    return !failInfWrite;
+}
+static int ReadFile(HANDLE h, void *bytes, DWORD cap, DWORD *got, void *o)
+{
+    FX_FILE *f = fx_file(tmpName);
+
+    (void)h; (void)o;
+    if (f == NULL || f->state != 1 || f->bytes == NULL || f->size > cap) {
+        if (got != NULL) {
+            *got = 0;
+        }
+        return 0;
+    }
+    if (got != NULL) {
+        *got = f->size;
+    }
+    memcpy(bytes, f->bytes, f->size);
+    return 1;
+}
+static int FlushFileBuffers(HANDLE h) { (void)h; return 1; }
 static HANDLE CreateFileA(const char *p, DWORD a, DWORD b, void *c, DWORD d,
                            DWORD e, HANDLE f)
 {
     (void)a; (void)b; (void)c; (void)e; (void)f;
     if (d == CREATE_NEW && file_state(p)) return INVALID_HANDLE_VALUE;
+    if (lateFixture && d == CREATE_NEW) {
+        FX_FILE *entry = fx_add(p, oldHash);
+        entry->bytes = "";
+        entry->size = 0;
+    }
     strcpy(tmpName, p);
     return (HANDLE)1;
 }
-static int WriteFile(HANDLE h, const void *bytes, DWORD n, DWORD *put, void *o)
-{
-    char hex[65];
-    (void)h; (void)o;
-    if (failCopy) { return 0; }
-    if (failInfWrite) {
-        *put = n / 2;
-        inst_sha256((const unsigned char *)bytes, *put, hex);
-        fx_add(tmpName, hex)->size = *put;
-        partialInfWrites++;
-        return 0;
-    }
-    inst_sha256((const unsigned char *)bytes, n, hex);
-    fx_add(tmpName, hex);
-    *put = n;
-    return 1;
-}
-static int FlushFileBuffers(HANDLE h) { (void)h; return 1; }
+
 static int CloseHandle(HANDLE h) { (void)h; return 1; }
 static int MoveFileA(const char *from, const char *to)
 {
@@ -418,6 +497,11 @@ static STK_EHCI stkEhci;
 static STK_CTRL stkCtrl[2];
 static char stkId[2][32];
 static int stepsCount, stale9xFailCount, stale9xRemoved, keyGoneFixed, stale9xMoreRun;
+#define INST_MAX_STEPDEVS 4
+static char stepsId[INST_MAX_STEPDEVS][INST_ID_CHARS];
+static char stepsWhy[INST_MAX_STEPDEVS][192];
+static DEVREC stale9xFail[1];
+static const char *stale9xWhy[1];
 static int orphan_count(void) { return 0; }
 static int stor_advice(void) { return 0; }
 static void stor_advice_out(void) {}
@@ -456,16 +540,9 @@ static void other_key(int set, char *key, size_t cap)
         inst_copy(key, "Fixture", cap);
     }
 }
+static const char legacyRecord[] = "C:\\RDC\\EXTDRV.REC";
 static int other_key_text(int set, const char *value, char *buf, DWORD cap)
-{ (void)set; inst_copy(buf, inst_eq(value, "Dir") ? dir : "fixture.rec", cap); return 1; }
-static int other_pkg_index(const OTHSET *o, const char *id)
-{
-    int i;
-    for (i = 0; i < o->PkgCount; i++) {
-        if (inst_eq(o->Pkg[i].Id, id)) { return i; }
-    }
-    return -1;
-}
+{ (void)set; inst_copy(buf, inst_eq(value, "Dir") ? dir : legacyRecord, cap); return 1; }
 static int other_staged_enum(int set, DWORD i, char *name, DWORD nc,
                              char *data, DWORD dc)
 {
@@ -506,11 +583,49 @@ static unsigned refreshProofReads;
 static char bindingKeys[6];
 static HKEY refreshJournal = (HKEY)&refreshPending;
 
+#define STALE_USB_KEY INST_DIR_KEY "\\StaleUsbBindings"
+
+static const char staleId[] = "USB\\VID_1234&PID_5678\\1";
+static char staleBackup[INST_DRIVER_BYTES];
+static HKEY staleJournal = (HKEY)&staleBackup;
+static HKEY staleEnum = (HKEY)&staleId;
+static int staleWrites, staleFlushed, staleDeletes, staleReturned, staleArrives;
+static int staleFlushFailed, staleWasDurable;
+
+enum {
+    STALE_UNDO_UNBOUND, STALE_UNDO_GONE, STALE_UNDO_PATH_GONE,
+    STALE_UNDO_BOUND, STALE_UNDO_UNREAD, STALE_UNDO_COUNT
+};
+static struct {
+    const char *Id;
+    LONG Open;
+    LONG Driver;
+    int Saved;
+} staleUndo[STALE_UNDO_COUNT] = {
+    { "USB\\VID_1234&PID_5678\\KEEP", ERROR_SUCCESS, ERROR_FILE_NOT_FOUND, 1 },
+    { "USB\\VID_1234&PID_5678\\GONE", ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, 1 },
+    { "USB\\VID_1234&PID_0000\\1", ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, 1 },
+    { "USB\\VID_1234&PID_5678\\BOUND", ERROR_SUCCESS, ERROR_SUCCESS, 1 },
+    { "USB\\VID_1234&PID_5678\\UNREAD", ERROR_SUCCESS, ERROR_ACCESS_DENIED, 1 }
+};
+static int stalePruneActive, staleJournalGone;
+static DWORD staleJournalSubkeys;
+
 static LONG RegEnumValueA(HKEY key, DWORD index, char *name, DWORD *size,
                           DWORD *reserved, DWORD *type, BYTE *data, DWORD *bytes)
 {
     int i;
     (void)reserved; (void)type; (void)data; (void)bytes;
+    if (stalePruneActive && key == staleJournal) {
+        for (i = 0; i < STALE_UNDO_COUNT; i++) {
+            if (staleUndo[i].Saved && index-- == 0) {
+                inst_copy(name, staleUndo[i].Id, *size);
+                *size = (DWORD)strlen(name);
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_NO_MORE_ITEMS;
+    }
     if (key != refreshJournal) {
         return ERROR_NO_MORE_ITEMS;
     }
@@ -529,8 +644,44 @@ static LONG RegEnumValueA(HKEY key, DWORD index, char *name, DWORD *size,
     return ERROR_NO_MORE_ITEMS;
 }
 
+static char uasRunCommand[2 * INST_PATH_CHARS + 40];
+static HKEY uasRunKey = (HKEY)&uasRunCommand;
+static int uasRunWrites, uasNoncePresent;
+static int uasRunEmpty, uasRunDeleteFault;
+static DWORD uasRunType;
+static const char uasRunName[] = "RDC USB disk check";
+
 static LONG RegDeleteValueA(HKEY key, const char *name)
 {
+    if (key == uasRunKey && inst_eq(name, uasRunName) &&
+        (uasRunCommand[0] || uasRunEmpty)) {
+        if (uasRunDeleteFault) {
+            return ERROR_ACCESS_DENIED;
+        }
+        uasRunCommand[0] = '\0';
+        uasRunEmpty = 0;
+        return ERROR_SUCCESS;
+    }
+    if (stalePruneActive) {
+        int i;
+
+        CHECK(key == staleJournal, "prune only deletes values in StaleUsbBindings");
+        if (key != staleJournal) {
+            return ERROR_ACCESS_DENIED;
+        }
+        for (i = 0; i < STALE_UNDO_COUNT; i++) {
+            if (staleUndo[i].Saved && inst_eq(name, staleUndo[i].Id)) {
+                staleUndo[i].Saved = 0;
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (key == staleEnum && inst_eq(name, "Driver")) {
+        staleWasDurable = staleFlushed && inst_eq(staleBackup, "USB\\0001");
+        staleDeletes++;
+        return ERROR_SUCCESS;
+    }
     if (key == refreshJournal) {
         int i = atoi(name + sizeof("InfRefresh:") - 1);
 
@@ -550,6 +701,7 @@ static LONG RegDeleteValueA(HKEY key, const char *name)
 }
 
 static const char *fnDriverKey;
+static const char *classFixtureDescription;
 
 static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *outKey)
 {
@@ -557,8 +709,46 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
 
     (void)z;
     (void)access;
+    if (inst_eq(key, INST_TRAY_RUN_KEY)) {
+        *outKey = uasRunKey;
+        return ERROR_SUCCESS;
+    }
+    if (stalePruneActive && inst_starts(key, "Enum\\")) {
+        int i;
+
+        CHECK(h == HKEY_LOCAL_MACHINE && access == KEY_QUERY_VALUE,
+              "prune opens device Enum keys read-only");
+        for (i = 0; i < STALE_UNDO_COUNT; i++) {
+            if (inst_eq(key + sizeof("Enum\\") - 1, staleUndo[i].Id)) {
+                if (staleUndo[i].Open == ERROR_SUCCESS) {
+                    *outKey = (HKEY)&staleUndo[i];
+                }
+                return staleUndo[i].Open;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (inst_eq(key, "Enum\\USB\\VID_1234&PID_5678\\1")) {
+        *outKey = staleEnum;
+        return ERROR_SUCCESS;
+    }
+    if (inst_eq(key, STALE_USB_KEY)) {
+        if (stalePruneActive && staleJournalGone) {
+            return ERROR_FILE_NOT_FOUND;
+        }
+        *outKey = staleJournal;
+        return ERROR_SUCCESS;
+    }
+    if (inst_eq(key, INST_REG_CV)) {
+        *outKey = h;
+        return ERROR_SUCCESS;
+    }
     if (receiptPruneFault && certRemoves && inst_eq(key, INST_DIR_KEY "\\Class")) {
         return ERROR_ACCESS_DENIED;
+    }
+    if (classFixtureDescription != NULL && inst_eq(key, INST_CLASS_ROOT_NT "\\1")) {
+        *outKey = (HKEY)&classFixtureDescription;
+        return ERROR_SUCCESS;
     }
     if (refreshActive && leaf != NULL &&
         (inst_starts(key, INST_CLASS_ROOT_NT "\\") ||
@@ -619,6 +809,11 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
             }
         }
     }
+    if (inst_starts(key, INST_DIR_KEY "\\Class\\ImageRestart\\")) {
+        *outKey = h;
+        return inst_eq(strrchr(key, '\\') + 1, imageRestart) ?
+               ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
     if (releaseFixture && leaf != NULL) {
         int row;
         for (row = INST_FN_GAMEPAD; row <= INST_FN_SERIAL; row++) {
@@ -630,7 +825,7 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
     }
     if (strstr(key, INST_DIR_KEY "\\Class\\Drivers") == key) {
         *outKey = journalHandle;
-        return journalOpen;
+        return storageFixture ? ERROR_SUCCESS : journalOpen;
     }
     if (inst_eq(key, PAD_STATE)) {
         *outKey = padReceiptKey;
@@ -670,6 +865,10 @@ static LONG RegQueryInfoKeyA(HKEY key, char *cls, DWORD *clsLen, DWORD *reserved
 {
     (void)cls; (void)clsLen; (void)reserved; (void)maxSubkey; (void)maxClass;
     (void)maxName; (void)maxValue; (void)security; (void)writeTime;
+    if (stalePruneActive && key == staleJournal) {
+        *subkeys = staleJournalSubkeys;
+        return ERROR_SUCCESS;
+    }
     if (key == HKEY_LOCAL_MACHINE && certOwned) {
         *subkeys = *values = 0;
         return ERROR_SUCCESS;
@@ -688,110 +887,115 @@ static LONG RegQueryInfoKeyA(HKEY key, char *cls, DWORD *clsLen, DWORD *reserved
     return journalInfo;
 }
 
+static LONG mock_reg_query(const void *value, DWORD size, DWORD valueType,
+                          DWORD *type, BYTE *data, DWORD *bytes)
+{
+    if (type != NULL) {
+        *type = valueType;
+    }
+    if (data != NULL && *bytes < size) {
+        *bytes = size;
+        return ERROR_MORE_DATA;
+    }
+    if (data != NULL) {
+        memcpy(data, value, size);
+    }
+    if (bytes != NULL) {
+        *bytes = size;
+    }
+    return ERROR_SUCCESS;
+}
+
+static LONG mock_reg_text(const char *text, DWORD *type, BYTE *data, DWORD *bytes)
+{
+    return mock_reg_query(text, (DWORD)strlen(text) + 1, REG_SZ, type, data, bytes);
+}
+
 static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
                              DWORD *type, BYTE *data, DWORD *bytes)
 {
     (void)reserved;
+    if (key == uasRunKey && inst_eq(name, uasRunName)) {
+        if (!uasRunCommand[0] && !uasRunEmpty) {
+            return ERROR_FILE_NOT_FOUND;
+        }
+        return mock_reg_query(uasRunCommand, (DWORD)strlen(uasRunCommand) + 1,
+                              uasRunType, type, data, bytes);
+    }
+    if (stalePruneActive && inst_eq(name, "Driver")) {
+        int i;
+
+        for (i = 0; i < STALE_UNDO_COUNT; i++) {
+            if (key == (HKEY)&staleUndo[i]) {
+                return staleUndo[i].Driver;
+            }
+        }
+    }
+    if (key == staleJournal && inst_eq(name, staleId)) {
+        if (!staleBackup[0]) {
+            return ERROR_FILE_NOT_FOUND;
+        }
+        return mock_reg_text(staleBackup, type, data, bytes);
+    }
     if (key == uasServiceKey && inst_eq(name, "DeleteFlag")) {
         DWORD marked = 1;
         if (!serviceMarked) {
             return ERROR_FILE_NOT_FOUND;
         }
-        *type = REG_DWORD;
-        *bytes = sizeof(marked);
-        memcpy(data, &marked, sizeof(marked));
-        return ERROR_SUCCESS;
+        return mock_reg_query(&marked, sizeof(marked), REG_DWORD, type, data, bytes);
     }
     if (monitorDriver != NULL && inst_eq(name, "Driver")) {
-        DWORD size = (DWORD)strlen(monitorDriver) + 1;
-        if (*bytes < size) { return ERROR_MORE_DATA; }
-        *type = REG_SZ;
-        memcpy(data, monitorDriver, size);
-        *bytes = size;
-        return ERROR_SUCCESS;
+        return mock_reg_text(monitorDriver, type, data, bytes);
     }
     if (refreshActive && inst_eq(name, "InfPath")) {
         int i;
         for (i = 1; i < 6; i++) {
             if (key == (HKEY)&bindingKeys[i]) {
-                const char *value = refreshBinding[i];
-                DWORD size = value == NULL ? 0 : (DWORD)strlen(value) + 1;
-                if (value == NULL) {
-                    return ERROR_FILE_NOT_FOUND;
-                }
-                if (size > *bytes) {
-                    return ERROR_MORE_DATA;
-                }
-                memcpy(data, value, size);
-                *bytes = size;
-                *type = REG_SZ;
-                return ERROR_SUCCESS;
+                return refreshBinding[i] == NULL ? ERROR_FILE_NOT_FOUND :
+                       mock_reg_text(refreshBinding[i], type, data, bytes);
             }
         }
     }
     if (txFixture && key == HKEY_LOCAL_MACHINE && inst_eq(name, INST_DIR_VALUE)) {
-        DWORD size;
         if (installDirStatus != ERROR_SUCCESS) {
             return installDirStatus;
         }
-        size = (DWORD)strlen(installDir) + 1;
-        *type = REG_SZ;
-        if (size > *bytes) {
-            *bytes = size;
-            return ERROR_MORE_DATA;
-        }
-        memcpy(data, installDir, size);
-        *bytes = size;
-        return ERROR_SUCCESS;
+        return mock_reg_text(installDir, type, data, bytes);
     }
     if (inst_eq(name, "InfPath") && fnDriverKey != NULL) {
         int i;
         for (i = 0; i < devCount; i++) {
             if (inst_eq(fnDriverKey, devs[i].Driver)) {
-                DWORD size = (DWORD)strlen(devs[i].InfPath) + 1;
-                if (*bytes < size) { return ERROR_MORE_DATA; }
-                *type = REG_SZ;
-                memcpy(data, devs[i].InfPath, size);
-                *bytes = size;
-                return ERROR_SUCCESS;
+                return mock_reg_text(devs[i].InfPath, type, data, bytes);
             }
         }
+    }
+    if (key == (HKEY)&classFixtureDescription && inst_eq(name, "DriverDesc")) {
+        return mock_reg_text(classFixtureDescription, type, data, bytes);
     }
     if ((inst_eq(name, "NTMPDriver") && padNtMpDriver != NULL) ||
         (inst_eq(name, "InfSection") && padInfSection != NULL)) {
         const char *value = inst_eq(name, "NTMPDriver") ? padNtMpDriver : padInfSection;
-        DWORD size = (DWORD)strlen(value) + 1;
-        if (*bytes < size) { return ERROR_MORE_DATA; }
-        *type = REG_SZ;
-        memcpy(data, value, size);
-        *bytes = size;
-        return ERROR_SUCCESS;
+        return mock_reg_text(value, type, data, bytes);
     }
     if (key == padReceiptKey) {
         if (!inst_eq(name, padReceiptId)) {
             return ERROR_FILE_NOT_FOUND;
         }
-        if (*bytes < sizeof(padReceipt)) {
-            *bytes = sizeof(padReceipt);
-            return ERROR_MORE_DATA;
-        }
-        *type = REG_SZ;
-        *bytes = sizeof(padReceipt);
-        memcpy(data, padReceipt, *bytes);
-        return ERROR_SUCCESS;
+        return mock_reg_query(padReceipt, sizeof(padReceipt), REG_SZ,
+                              type, data, bytes);
     }
     if (key == transactionHandle || key == selectionsHandle ||
         (txFixture && key == journalHandle)) {
         const char *value = NULL;
-        DWORD size;
+        DWORD valueType = REG_SZ;
         int i;
 
-        *type = REG_SZ;
         if (key == transactionHandle) {
             if (transactionQuery != ERROR_SUCCESS) {
                 return transactionQuery;
             }
-            *type = transactionType;
+            valueType = transactionType;
             for (i = 0; i < stageCount; i++) {
                 if (inst_eq(stageName[i], name)) {
                     value = stageData[i];
@@ -802,8 +1006,28 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
                 }
             }
         } else if (key == journalHandle) {
-            if (inst_eq(name, "Intent") && intent[0] != '\0') {
+            if (inst_eq(name, "Selection")) {
+                if (selectionUnreadable) {
+                    return ERROR_ACCESS_DENIED;
+                }
+                value = selection;
+            } else if (inst_eq(name, "Intent")) {
                 value = intent;
+            } else if (inst_eq(name, "OldHash")) {
+                value = oldRecord;
+            } else if (inst_eq(name, "FrontOld")) {
+                value = frontOld;
+            } else if (inst_eq(name, "FrontQueued")) {
+                value = frontQueued;
+            } else if (inst_eq(name, "ImageOldHash")) {
+                value = imageOldRecord;
+            } else if (inst_eq(name, "CatalogOldHash")) {
+                value = catalogOldRecord;
+            } else if (inst_eq(name, "Retiring")) {
+                value = retiringValue;
+            }
+            if (value != NULL && value[0] == '\0') {
+                value = NULL;
             }
         } else {
             int state = completed[inst_eq(name, sibling)];
@@ -814,14 +1038,8 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
         if (value == NULL) {
             return ERROR_FILE_NOT_FOUND;
         }
-        size = (DWORD)strlen(value) + 1;
-        if (size > *bytes) {
-            *bytes = size;
-            return ERROR_MORE_DATA;
-        }
-        memcpy(data, value, size);
-        *bytes = size;
-        return ERROR_SUCCESS;
+        return mock_reg_query(value, (DWORD)strlen(value) + 1, valueType,
+                              type, data, bytes);
     }
     CHECK(key == stagedHandle, "query the opened staging key");
     return ERROR_FILE_NOT_FOUND;
@@ -847,6 +1065,23 @@ static LONG RegEnumKeyExA(HKEY key, DWORD index, char *name, DWORD *len,
 static LONG RegDeleteKeyA(HKEY root, const char *key)
 {
     (void)root;
+    if (stalePruneActive) {
+        int own = root == HKEY_LOCAL_MACHINE && inst_eq(key, STALE_USB_KEY);
+
+        CHECK(own, "prune only deletes the StaleUsbBindings key");
+        if (!own) {
+            return ERROR_ACCESS_DENIED;
+        }
+        staleJournalGone = 1;
+        return ERROR_SUCCESS;
+    }
+    if (inst_starts(key, INST_DIR_KEY "\\Class\\ImageRestart\\")) {
+        CHECK(root == HKEY_LOCAL_MACHINE &&
+              inst_eq(strrchr(key, '\\') + 1, imageRestart),
+              "clear only the marker armed for this image");
+        imageRestart[0] = '\0';
+        return ERROR_SUCCESS;
+    }
     if (inst_eq(key, PAD_PENDING)) {
         padPending = 0;
         return ERROR_SUCCESS;
@@ -868,6 +1103,22 @@ static LONG RegDeleteKeyA(HKEY root, const char *key)
 static LONG RegSetValueExA(HKEY h, const char *n, DWORD z, DWORD t, const BYTE *b, DWORD count)
 {
     (void)z;
+    if (h == uasRunKey && inst_eq(n, uasRunName)) {
+        uasRunWrites++;
+        if (count >= sizeof(uasRunCommand)) {
+            return ERROR_MORE_DATA;
+        }
+        memcpy(uasRunCommand, b, count);
+        uasRunCommand[count] = '\0';
+        uasRunEmpty = !uasRunCommand[0];
+        uasRunType = t;
+        return ERROR_SUCCESS;
+    }
+    if (h == staleJournal && inst_eq(n, staleId)) {
+        staleWrites++;
+        inst_copy(staleBackup, (const char *)b, sizeof(staleBackup));
+        return ERROR_SUCCESS;
+    }
     if (h == padReceiptKey) {
         if (t != REG_SZ || count != sizeof(padReceipt) || b[count - 1] != 0) {
             return ERROR_INVALID_DATA;
@@ -891,7 +1142,17 @@ static LONG RegCloseKey(HKEY h)
     }
     return ERROR_SUCCESS;
 }
-static LONG RegFlushKey(HKEY h) { (void)h; return ERROR_SUCCESS; }
+static LONG RegFlushKey(HKEY h)
+{
+    if (h == staleJournal) {
+        if (staleFlushFailed) {
+            return ERROR_ACCESS_DENIED;
+        }
+        staleFlushed = 1;
+        staleReturned = staleArrives;
+    }
+    return ERROR_SUCCESS;
+}
 
 static int other_key_str(int set, const char *sub, const char *n, const char *v)
 {
@@ -907,6 +1168,22 @@ static int other_key_str(int set, const char *sub, const char *n, const char *v)
         sprintf(expected, "rdcuas\\Transactions\\%.8s", oldHash);
         CHECK(othDriver != NULL && inst_eq(othDriver, expected),
               "UAS writes Staged under the retained hash token");
+    }
+    if (inst_eq(v, "DevicePath")) {
+        int i;
+        for (i = 0; i < stageCount && !inst_eq(stageName[i], n); i++) {
+        }
+        if (i >= (int)(sizeof(stageName) / sizeof(stageName[0]))) {
+            return 0;
+        }
+        if (i == stageCount) {
+            stageCount++;
+        }
+        strcpy(stageName[i], n);
+        strcpy(stageData[i], v);
+        staged9x++;
+        inst_copy(stagedFolder, n, sizeof(stagedFolder));
+        return 1;
     }
     CHECK(stageCount == 0 || inst_eq(stageName[0], n), "update stays within its OEM value");
     if (!stageCount) { strcpy(stageName[stageCount++], n); }
@@ -975,7 +1252,12 @@ static int store_delete(const char *path)
         SetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
-    if (!envNow.Nt || (releaseFixture && inst_starts(path, "C:\\LEGACY\\"))) {
+    if (lockedInf != NULL && inst_eq(path, lockedInf)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
+    if (haveDiskCopy || !envNow.Nt ||
+        (releaseFixture && inst_starts(path, "C:\\LEGACY\\"))) {
         return fx_delete(path);
     }
     present = strstr(path, ".pnf") != NULL ? &pnfPresent : &inStore;
@@ -1073,6 +1355,11 @@ static int setup_copy(const char *p, const char *media, DWORD a, DWORD b,
             fx_add("C:\\STORE\\rdcuas.cat", oldHash);
         }
     }
+    if (failCopyTimes > 0) {
+        failCopyTimes--;
+        attrError = 255;
+        return 0;
+    }
     if (failSetupCopy) {
         attrError = ERROR_ACCESS_DENIED;
         return 0;
@@ -1085,40 +1372,12 @@ static int setup_copy(const char *p, const char *media, DWORD a, DWORD b,
 static int other_kept(const char *kept, const char *p) { (void)kept; (void)p; return 0; }
 static void other_keep(char *kept, size_t cap, const char *d, const char *p)
 { (void)d; inst_copy(kept, p, cap); }
-static int other_remove(int set) { CHECK_EQ(set, INST_SET_EXT, "only EXTDRV"); withdrawAll++; return 1; }
-static int other_same_release(int set) { return oth[set].State == INST_OTHER_CARRIED; }
-static int other_9x_replaced(int set, const char *d) { (void)set; (void)d; return 0; }
-static void other_withdraw_devicepath(int set) { (void)set; }
-static void other_9x_restore(int set) { (void)set; }
-static void other_recover_only(int set) { (void)set; }
-static int other_begin(int set, const char *path, char *rec, size_t cap)
-{ (void)set; (void)path; inst_copy(rec, "fixture.rec", cap); return 1; }
-static void step(int state, const char *format, ...) { (void)state; (void)format; }
-static void other_trust_add(void) {}
-static int other_folder_whole(OTHSET *o, const char *d, const char *f, char *why, size_t cap)
-{ (void)o; (void)d; (void)f; (void)why; (void)cap; return 1; }
-static int other_listed(const char *list, const char *name)
-{ return other_in_list(list, name); }
-static int other_9x_bar_left(int set, const char *id, char *why, size_t cap)
-{ (void)set; (void)id; (void)why; (void)cap; return 0; }
-static int other_stage_9x(int set, const char *folderPath)
+static void step(int state, const char *format, ...)
 {
-    CHECK_EQ(set, INST_SET_EXT, "only the External folder is published");
-    staged9x++;
-    inst_copy(stagedFolder, folderPath, sizeof(stagedFolder));
-    return 1;
-}
-static const char *other_set_tag(int set) { return inst_other_subkey(set); }
-static const char *other_pkg_outcome(const OTHPKG *p) { (void)p; return ""; }
-static int other_pair_excluded(int set, const char *id, int s2, const char *id2)
-{ (void)set; (void)id; (void)s2; (void)id2; return 0; }
-static int other_9x_fits(int set, int k, char *why, size_t cap)
-{
-    if (set == INST_SET_EXT && k == 1 && fitLimited && pkgs[0].Tick) {
-        inst_copy(why, "DevicePath limit", cap);
-        return 0;
-    }
-    return 1;
+    (void)state;
+    lateKept += inst_starts(format, "Kept the newer RDC staged UAS INF:");
+    lateRollbackIndexFailed += inst_eq(format,
+        "The driver index could not be rebuilt after UAS INF rollback");
 }
 
 static int fixture_part_carried(int part)
@@ -1143,7 +1402,7 @@ static int refuse(const char *a, const char *b)
     say("%s%s\n", a, b != NULL ? b : "");
     return 0;
 }
-static int go_on(void) { return !refreshCancel || !refreshCalls; }
+static int go_on(void) { return !imageCancel && (!refreshCancel || !refreshCalls); }
 
 static UINT GetWindowsDirectoryA(char *p, UINT cap)
 { inst_copy(p, "C:\\WIN", cap); return strlen(p); }
@@ -1183,30 +1442,36 @@ static int cls_unstage_all(void) { return !classStagingRefused; }
 static void vid_uninstall_nodes(void) {}
 static const char *cls_unit_rel(int u) { return u ? "TEST\\UAC1" : "CLASS"; }
 static const char *cls_unit_file(int u, int k) { (void)u; (void)k; return NULL; }
+static char lastDirRemoved[INST_PATH_CHARS];
 static int remove_dir(const char *p)
 {
+    inst_copy(lastDirRemoved, p, sizeof(lastDirRemoved));
     if (releaseFixture && inst_eq(p, releaseMedia)) {
         mediaPurges++;
     }
     if (!offerPruned[0]) { inst_copy(offerPruned, p, sizeof(offerPruned)); }
-    if (inst_eq(p, "C:\\RDC\\USBDRV\\storage\\98-me")) { subRemoved = 1; }
+    if (inst_eq(p, "C:\\RDC\\USBDRV\\storage\\RDC-STG")) { subRemoved = 1; }
     if (inst_eq(p, "C:\\RDC\\CLASS")) { classRemoved = subRemoved; }
     return 1;
 }
 #undef RemoveDirectoryA
 #define RemoveDirectoryA remove_dir
-static void find_inf_9x(WIN32_FIND_DATAA *data, const char *name)
+static int find_inf_9x(WIN32_FIND_DATAA *data, const char *name)
 {
     char path[INST_PATH_CHARS];
     FX_FILE *f;
 
     join(path, sizeof(path), otherInfDir, name);
     f = fx_file(path);
+    if (f == NULL || f->state == 0) {
+        return 0;
+    }
     data->dwFileAttributes = 0;
     data->nFileSizeHigh = 0;
-    data->nFileSizeLow = f != NULL ? f->size : 0;
+    data->nFileSizeLow = f->size;
     data->cAlternateFileName[0] = '\0';
     inst_copy(data->cFileName, name, sizeof(data->cFileName));
+    return 1;
 }
 static const char sweepDir[] = "C:\\WIN\\inf";
 static const char sweepUas[] = "C:\\WIN\\inf\\oem21.inf";
@@ -1224,7 +1489,8 @@ static HANDLE FindFirstFileA(const char *glob, WIN32_FIND_DATAA *data)
 {
     if (inst_eq(glob, "C:\\WIN\\inf\\oem*.inf")) {
         if (restageFixture && inStore) {
-            inst_copy(data->cFileName, "oem1.inf", sizeof(data->cFileName));
+            inst_copy(data->cFileName, restageOemChanged ? "oem2.inf" : "oem1.inf",
+                      sizeof(data->cFileName));
             return (HANDLE)5;
         }
         SetLastError(ERROR_FILE_NOT_FOUND);
@@ -1240,9 +1506,16 @@ static HANDLE FindFirstFileA(const char *glob, WIN32_FIND_DATAA *data)
         return (HANDLE)4;
     }
     if (!envNow.Nt && inst_eq(glob, "C:\\WIN\\INF\\OTHER\\*.INF")) {
-        find_inf_9x(data, ownedUasInf);
         find9x = 1;
-        return (HANDLE)2;
+        if (find_inf_9x(data, ownedUasInf)) {
+            return (HANDLE)2;
+        }
+        find9x = 2;
+        if (find_inf_9x(data, "other.inf")) {
+            return (HANDLE)2;
+        }
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
     }
     if (!envNow.Nt && inst_eq(glob, "C:\\WIN\\INF\\*.INF")) {
         SetLastError(ERROR_FILE_NOT_FOUND);
@@ -1257,7 +1530,7 @@ static HANDLE FindFirstFileA(const char *glob, WIN32_FIND_DATAA *data)
         inst_copy(data->cFileName, "oem21.inf", sizeof(data->cFileName));
         return (HANDLE)3;
     }
-    if (!inst_eq(glob, "C:\\RDC\\USBDRV\\storage\\98-me\\*.inf")) {
+    if (!inst_eq(glob, "C:\\RDC\\USBDRV\\storage\\RDC-STG\\*.inf")) {
         return INVALID_HANDLE_VALUE;
     }
     data->dwFileAttributes = 0;
@@ -1273,8 +1546,9 @@ static int FindNextFileA(HANDLE h, WIN32_FIND_DATAA *data)
     }
     if (h == (HANDLE)2 && find9x == 1) {
         find9x++;
-        find_inf_9x(data, "other.inf");
-        return 1;
+        if (find_inf_9x(data, "other.inf")) {
+            return 1;
+        }
     }
     if (h == (HANDLE)3 && inst_eq(data->cFileName, "oem21.inf")) {
         inst_copy(data->cFileName, "oem22.inf", sizeof(data->cFileName));
@@ -1285,9 +1559,26 @@ static int FindNextFileA(HANDLE h, WIN32_FIND_DATAA *data)
     return 0;
 }
 static void FindClose(HANDLE h) { (void)h; }
+static int boot_mark(unsigned long *nonce)
+{
+    *nonce = 42;
+    uasNoncePresent = 1;
+    return 1;
+}
+
+static void atom_release(const char *name)
+{
+    CHECK(inst_eq(name, INST_UNA_ATOM_PREFIX "0000002A"),
+          "release only the disk check nonce, preserving shared helper atoms");
+    uasNoncePresent = 0;
+}
 static int fn_front_begin(const FNCTX *c);
+static int pdr_install_real_row(const INST_PDR *p);
 static int pdr_install_row(const INST_PDR *p)
-{ bridgeRuns += p == &instPdr[INST_PDR_UAS]; return 1; }
+{
+    bridgeRuns += p == &instPdr[INST_PDR_UAS];
+    return !lateFixture || p != &instPdr[INST_PDR_UAS] || pdr_install_real_row(p);
+}
 static int pdr_remove_row(const INST_PDR *p, int list)
 {
     (void)list;
@@ -1349,6 +1640,8 @@ static int fn_recover_row(int row, int *hold);
 static int fn_decode(const char *v, FNCTX *c);
 static int fn_record_tx(int row, const char *phase, const char *name, FNCTX *c);
 static int fn_value(int row, const char *phase, const char *name, char *v, size_t cap);
+static int fn_value_tx(int row, const char *phase, const char *name,
+                       char *v, size_t cap);
 static int fn_write(int row, const char *name, const char *v);
 static int fn_unstage_versions(int row, const FNCTX *c);
 static int fn_retire_begin(const FNCTX *c);
@@ -1371,6 +1664,14 @@ static int fn_stage_io(void *ctx);
 static int fn_complete_io(void *ctx);
 static void copies_remove(const char *dir, int all);
 static void fn_retire_media(int row, const char *current, int plan);
+static const char *flatList = "RDCUINST.LST";
+static const char *flatOld = "RDCUINST.OLD";
+static const char *flatWork = "RDCUINST.NEW";
+static INST_IDLIST fnGamepadIds;
+static int have_disk_offer(const char *local, const char *rel);
+static const char *have_disk_rel(const char *local, const char *rel);
+static int stor_outcome(void);
+static int stor_nusb_detected(void);
 static void pkg_src(const char *rel, char *path, size_t cap);
 static int fn_gamepad_media_hash(const char *media, char *hash);
 
@@ -1425,7 +1726,9 @@ static DWORD package_attrs(const char *path)
     if (inst_eq(path, pkgDir)) {
         return FILE_ATTRIBUTE_DIRECTORY;
     }
-    return file_exists(path, NULL) ? FILE_ATTRIBUTE_NORMAL : 0xFFFFFFFFUL;
+    if (file_exists(path, NULL)) return FILE_ATTRIBUTE_NORMAL;
+    if (haveDiskCopy) SetLastError(ERROR_FILE_NOT_FOUND);
+    return 0xFFFFFFFFUL;
 }
 static int pfwDesc;
 static int vxd_check_package(const int *desc) { (void)desc; return 1; }
@@ -1459,6 +1762,8 @@ static int pkg_same(const char *p)
 static int same_file(const char *a, const char *b) { return same_file3(a, b) == 1; }
 static int versionedUas;
 static int offeredImageVersion, installedImageVersion;
+static const char *rebindSys;
+static int rebindRow, rebindLostOwner;
 static int x98_place_9x(void) { return 0; }
 static int file_version(const char *p, INST_U32 *v)
 {
@@ -1466,7 +1771,8 @@ static int file_version(const char *p, INST_U32 *v)
         return 0;
     }
     if (offeredImageVersion && installedImageVersion && strrchr(p, '\\') != NULL &&
-        inst_eq(strrchr(p, '\\') + 1, "rdcumidi.sys")) {
+        (inst_eq(strrchr(p, '\\') + 1, "rdcumidi.sys") ||
+         inst_eq(strrchr(p, '\\') + 1, INST_AUDIO_SYS))) {
         memset(v, 0, 4 * sizeof(*v));
         v[3] = inst_starts(p, "C:\\WIN\\") ? installedImageVersion : offeredImageVersion;
         return 1;
@@ -1583,12 +1889,18 @@ static int fn_record(int row, const char *phase, const char *n, FNCTX *c)
     }
     inst_copy(c->Path, selectedPath, sizeof(c->Path));
     sprintf(c->Token, "%.8s", uasRestageFixture ? oldHash : "00000000");
-    strcpy(c->Hash, oldHash);
+    if (restageFixture && row == INST_FN_UAS && file_state(selectedPath) == 1) {
+        strcpy(c->Hash, fx_file(selectedPath)->sha);
+    } else {
+        strcpy(c->Hash, oldHash);
+    }
     strcpy(c->ImageHash, selectedImageHash);
     c->Mode = 'S';
     return 1;
 }
 static DWORD GetTickCount(void) { return 0; }
+static void Sleep(DWORD ms) { (void)ms; sleepCalls++; }
+static DWORD fixture_wait_install(DWORD ms) { (void)ms; waitCalls++; return 0; }
 static DWORD GetCurrentProcessId(void) { return 0; }
 static char startedSource[INST_PATH_CHARS];
 static int fn_begin_io_tx(void *v);
@@ -1634,7 +1946,6 @@ int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f)
 }
 static int mk_hold_acquire(void) { holdCount++; return 1; }
 static void mk_hold_release(void) { releaseCount++; }
-static char imageOldRecord[65], catalogOldRecord[65];
 static int fn_recover_io(void *v)
 {
     FNCTX *c = (FNCTX *)v;
@@ -1668,6 +1979,10 @@ static int fn_value(int row, const char *phase, const char *name, char *v, size_
     }
     if (txFixture) {
         const char *text = NULL;
+
+        if (storageFixture && row == INST_FN_STORAGE) {
+            return fn_value_tx(row, phase, name, v, cap);
+        }
         if (inst_eq(name, "Selection")) {
             if (selectionUnreadable) {
                 return -1;
@@ -1809,7 +2124,16 @@ static int fn_write(int row, const char *name, const char *v)
     }
     return 0;
 }
-#define fn_undo_io fn_recover_io
+static int fn_undo_io(void *ctx)
+{
+    FNCTX *c = (FNCTX *)ctx;
+
+    if (storageFixture && c->Row == INST_FN_STORAGE) {
+        fnRecovered++;
+        return !frontUndoFails && fn_recover(ctx, "undo");
+    }
+    return fn_recover_io(ctx);
+}
 static int fn_copy_io(void *v)
 {
     int row = ((FNCTX *)v)->Row;
@@ -1824,11 +2148,6 @@ static int fn_complete_io(void *v)
 }
 static void cls_bind(const char *inf, const char *path, const char *const *ids);
 static int fn_mfr_matches(int m, const DEVREC *d) { (void)m; (void)d; return 0; }
-
-int inst_eng_ext_carried(void)
-{
-    return oth[INST_SET_EXT].State == INST_OTHER_CARRIED;
-}
 
 static void recorded_dir(char *text, size_t cap)
 {
@@ -1846,7 +2165,21 @@ static int fn_begin_image(FNCTX *c, int catalog, char *image, char *backup, char
          fn_begin_image_tx(c, catalog, image, backup, old); }
 static void usb_apply(int include) { (void)include; }
 static void plan(void) {}
-static int scan(void) { scanCalls++; return lastScanOk = scanOk; }
+static int scan(void)
+{
+    scanCalls++;
+    if (restageUnplug) {
+        devs[0].Present = 0;
+    }
+    if (restageStoreChanged) {
+        CHECK(CopyFileA("C:\\LOCAL\\rdcuas.sys", "C:\\STORE\\rdcuas.sys", 0),
+              "Windows updates the stored SYS during the staging rescan");
+    }
+    if (restageUnreadOnScan) {
+        restageStoreUnread = 1;
+    }
+    return lastScanOk = scanOk;
+}
 static int ctrl_disabled_left(const DEVREC *d) { (void)d; return 0; }
 static int tunnel_filter(const DEVREC *d) { return inst_eq(d->Service, "pci"); }
 static int cmf_port_left(void) { return 0; }
@@ -1860,14 +2193,32 @@ static const DEVREC *dev_by_id(const char *id)
     }
     return NULL;
 }
-static int restage_listed(const char *id) { (void)id; return 0; }
-static int restage_record(int k)
+static int restage_listed(const char *id)
 {
-    restageRecords++;
-    restagePending[k] = 1;
+    int i;
+
+    for (i = 0; i < restageDevCount; i++) {
+        if (inst_eq(id, restageDevId[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+static int package_identity(char *id, size_t cap)
+{
+    inst_copy(id, "test-release", cap);
     return 1;
 }
-static int restage_write(void) { restageWrites++; return 1; }
+static int restage_write(void)
+{
+    if (!restageRecords && restageOem[INST_INF_UAS][0] && !restageNew[INST_INF_UAS][0]) {
+        restageRecords++;
+    } else {
+        restageWrites++;
+    }
+    return 1;
+}
+static int result_ok(const DEVREC *d, int inf) { return d->Done && d->Inf == inf; }
 static int fn_stage_uas(const char *path, char *dest, size_t cap);
 static int wininit_pending(const char *bin, const INST_U32 *want,
                            const char *source);
@@ -1921,6 +2272,7 @@ static int fn_apply_monitor_9x(const char *dst);
 static int fn_apply_result(const char *image, int state);
 static int fn_gamepad_result(int state);
 static void release_text(const char *path, char *text, const char *hash);
+static int project_offer_9x(const char *rel, const char *inf);
 static const char *fn_9x_offer(int row);
 static const char *fn_copy_inf(const char *dir, const char *name, int row);
 static void fn_gamepad_9x(void);
@@ -1980,6 +2332,9 @@ static void dev_driver_values(DEVREC *d)
     for (i = 0; i < devCount; i++) {
         if (inst_eq(d->Id, devs[i].Id)) {
             d->InfPathState = devs[i].InfPathState;
+            if (imageSecondUnread && i == 1 && d->InfPathState < 0) {
+                imageUnreadReads++;
+            }
             strcpy(d->InfPath, devs[i].InfPath);
             return;
         }
@@ -2076,7 +2431,59 @@ static BOOL fixture_di_install(HWND owner, HDEVINFO set, SP_DEVINFO_DATA *data,
     return fixture_pad_install(padDriverPath, reboot);
 }
 static int fixture_api_present(void) { return 1; }
+static BOOL fixture_compatible_node(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type,
+                                    DWORD index, SP_DRVINFO_DATA_A *node)
+{
+    (void)set; (void)data; (void)node;
+    return type == INST_SPDIT_COMPATDRIVER && index == 0;
+}
+
 static void uas_routines(void) {}
+static struct {
+    BOOL (*GetSel)(HDEVINFO, SP_DEVINFO_DATA *, SP_DRVINFO_DATA_A *);
+    void *(*OpenInf)(const char *, const char *, DWORD, unsigned *);
+    void (*CloseInf)(void *);
+} uasApi;
+static int selectedExcluded, selectedInstalled;
+static DWORD selectedFlags;
+static char selectedPathSeen[INST_PATH_CHARS];
+
+static BOOL selected_params(HDEVINFO set, SP_DEVINFO_DATA *d, SP_DEVINSTALL_PARAMS_A *ip)
+{
+    (void)set; (void)d;
+    ip->FlagsEx = 0x00000800UL;
+    return 1;
+}
+
+static BOOL selected_set(HDEVINFO set, SP_DEVINFO_DATA *d, SP_DEVINSTALL_PARAMS_A *ip)
+{
+    (void)set; (void)d;
+    selectedExcluded = (ip->FlagsEx & 0x00000800UL) != 0;
+    selectedFlags = ip->Flags;
+    inst_copy(selectedPathSeen, ip->DriverPath, sizeof(selectedPathSeen));
+    return 1;
+}
+
+static BOOL selected_get(HDEVINFO set, SP_DEVINFO_DATA *d, SP_DRVINFO_DATA_A *drv)
+{
+    (void)set; (void)d;
+    return drv->cbSize == sizeof(*drv);
+}
+
+static BOOL selected_detail(HDEVINFO set, SP_DEVINFO_DATA *d, SP_DRVINFO_DATA_A *drv,
+                            SP_DRVINFO_DETAIL_DATA_A *detail, DWORD size, DWORD *need)
+{
+    (void)set; (void)d; (void)drv; (void)size; (void)need;
+    inst_copy(detail->InfFileName, selectedPathSeen, sizeof(detail->InfFileName));
+    return 1;
+}
+
+static BOOL selected_call(DI_FUNCTION fn, HDEVINFO set, SP_DEVINFO_DATA *d)
+{
+    (void)set; (void)d;
+    selectedInstalled += fn == DIF_INSTALLDEVICE;
+    return 1;
+}
 
 static const char *const othStores[] = { "Root", "TrustedPublisher" };
 typedef struct {
@@ -2200,10 +2607,23 @@ static int other_crypt(OTHCRYPT *c)
     return 1;
 }
 static int other_is64(void) { return envNow.Arch == INST_ARCH_AMD64; }
+static int legacyReceipt;
+static DWORD legacyMade;
+static int legacyFolderRemoved;
+static int legacyMadeWrites;
 static int other_key_exists(int set)
-{ return set == INST_TRUST_FD ? (trustReadFault ? -1 : certOwned != 0) : 0; }
+{
+    if (set == INST_SET_EXT && othDriver == NULL) return legacyReceipt;
+    if (set != INST_TRUST_FD && othDriver == NULL) return 0;
+    if (set == INST_TRUST_FD) {
+        return trustReadFault ? -1 : certOwned != 0;
+    }
+    return set == INST_SET_EXT && stageCount != 0;
+}
 static int other_trust_remove(int set)
 {
+    /* Legacy FREE certificate removal is outside this fixture's trust store. */
+    if (set == INST_SET_FREE) { return 1; }
     CHECK(set == INST_TRUST_FD, "uninstall uses the FD ownership record");
     certMask &= ~certOwned;
     certRemoves++;
@@ -2218,7 +2638,7 @@ static int trust_record(int set, const char *sub, const char *name, const char *
     return 1;
 }
 
-static int inst_jrnw_delete_uas_9x(const char *path)
+int inst_jrnw_delete_uas_9x(const char *path)
 {
     FX_FILE *f;
     int gone;
@@ -2291,9 +2711,25 @@ static LONG RegCreateKeyExA(HKEY k, const char *path, DWORD r, char *cls, DWORD 
                             DWORD access, void *sa, HKEY *outKey, DWORD *disp)
 {
     (void)k; (void)r; (void)cls; (void)sa; (void)disp;
+    if (inst_eq(path, INST_TRAY_RUN_KEY)) {
+        *outKey = uasRunKey;
+        return ERROR_SUCCESS;
+    }
+    if (inst_eq(path, STALE_USB_KEY)) {
+        *outKey = staleJournal;
+        return ERROR_SUCCESS;
+    }
     if (inst_eq(path, PAD_STATE)) {
         *outKey = padReceiptKey;
         return ERROR_SUCCESS;
+    }
+    if (inst_starts(path, INST_DIR_KEY "\\Class\\ImageRestart\\")) {
+        CHECK(opt == REG_OPTION_VOLATILE && access == KEY_READ,
+              "the image restart latch expires at reboot");
+        if (imageMarkerDenied) {
+            return ERROR_ACCESS_DENIED;
+        }
+        inst_copy(imageRestart, strrchr(path, '\\') + 1, sizeof(imageRestart));
     }
     if (inst_eq(path, PAD_PENDING)) {
         CHECK(opt == REG_OPTION_VOLATILE && access == KEY_READ,
@@ -2303,11 +2739,6 @@ static LONG RegCreateKeyExA(HKEY k, const char *path, DWORD r, char *cls, DWORD 
     *outKey = journalHandle;
     return ERROR_SUCCESS;
 }
-void inst_eng_other_pkg_scope(int set, int row, const char *path, char *text, size_t cap)
-{ (void)set; (void)row; (void)path; inst_copy(text, "", cap); }
-
-/* Only the Windows operations needed to test refusal and an unrecordable
- * OEM name are implemented. Neither case may proceed to record or bind. */
 static int fixture_stage_copy(const char *path, const char *media, DWORD how,
                               DWORD flags, char *dest, DWORD cap,
                               DWORD *needed, char **component)
@@ -2327,6 +2758,7 @@ static int fixture_stage_copy(const char *path, const char *media, DWORD how,
     *component = dest;
     return 1;
 }
+
 static int fixture_update_driver(HWND w, const char *id, const char *path,
                                  DWORD flags, BOOL *reboot)
 {
@@ -2335,7 +2767,14 @@ static int fixture_update_driver(HWND w, const char *id, const char *path,
     return 0;
 }
 static int cls_staged_set(const char *inf, const char *name)
-{ (void)inf; (void)name; CHECK(0, "the INF must not be recorded"); return 0; }
+{
+    if (videoFixture && envNow.Major >= 6 && inst_eq(inf, INST_VID_INF) && name != NULL) {
+        inst_copy(videoRecorded, name, sizeof(videoRecorded));
+        return 1;
+    }
+    CHECK(0, "the INF must not be recorded");
+    return 0;
+}
 static void cls_bind(const char *inf, const char *path, const char *const *ids)
 {
     (void)inf; (void)path; (void)ids;
@@ -2367,17 +2806,69 @@ static int fn_carried(int row);
 static const char *offerCopy;
 static char offerJournal[2048];
 static int copiedNow;
-static int copyWorkCreated;
+static int copyWorkCreated, flatCopyFixture;
+static char flatJournal[2][4096];
+static const char flatJournalPath[] = "ext-eng-flat-journal.tmp";
+
+static FILE *flat_journal_open(const char *path, const char *mode)
+{
+    char journal[INST_PATH_CHARS];
+
+    join(journal, sizeof(journal), toolDir, flatWork);
+    join(journal, sizeof(journal), journal, flatList);
+    if (flatCopyFixture && inst_eq(path, journal)) {
+        /* MSVC 6 tmpfile writes at the drive root. */
+        return fopen(flatJournalPath, "w+b");
+    }
+    return fopen(path, mode);
+}
+
+static int flat_journal_close(FILE *stream)
+{
+    size_t n;
+    char hash[65];
+    char journal[INST_PATH_CHARS];
+    FX_FILE *file;
+    int result;
+
+    if (flatCopyFixture) {
+        rewind(stream);
+        n = fread(flatJournal[haveDiskCopy], 1,
+                  sizeof(flatJournal[haveDiskCopy]) - 1, stream);
+        CHECK(feof(stream) && !ferror(stream), "read the staged flat-copy journal");
+        flatJournal[haveDiskCopy][n] = '\0';
+        inst_sha256((const unsigned char *)flatJournal[haveDiskCopy], n, hash);
+        join(journal, sizeof(journal), toolDir, flatWork);
+        join(journal, sizeof(journal), journal, flatList);
+        file = fx_add(journal, hash);
+        CHECK(writtenCount < sizeof(writtenBytes) / sizeof(writtenBytes[0]),
+              "fixture space for immutable journal bytes");
+        file->bytes = _strdup(flatJournal[haveDiskCopy]);
+        if (file->bytes != NULL) {
+            writtenBytes[writtenCount++] = (char *)file->bytes;
+        }
+        file->size = (DWORD)n;
+    }
+    result = fclose(stream);
+    if (flatCopyFixture) {
+        CHECK(remove(flatJournalPath) == 0, "remove the staged flat-copy fixture journal");
+    }
+    return result;
+}
+
 static int CreateDirectoryA(const char *dir, void *attributes)
 {
     (void)dir;
     (void)attributes;
     copyWorkCreated = 1;
-    return 0;
+    return flatCopyFixture;
 }
+static int devicepath_write(const char *dir);
+static int dpLeftOff;
 static int devicepath_update(const char *dir)
 {
-    (void)dir;
+    if (flatCopyFixture) { return dir == NULL && devicepath_write(dir); }
+    if (retryDevicePath) { return devicepath_write(dir); }
     CHECK(0, "the up-to-date copy requires no DevicePath withdrawal");
     return 0;
 }
@@ -2398,6 +2889,8 @@ static int make_local_copy(void)
 }
 
 static int fn_9x_offer_fits(const char *dir, const char *rel);
+static int devicepath_compose(const char *list, const char *rootDir,
+                              const char *addDir, char *out, size_t cap, int mode);
 static int dp_9x_max(void) { return envNow.Minor == 90 ? 259 : 280; }
 static int ehci_in(void) { return stkCount != 0; }
 static void out_flush(void) {}
@@ -2474,10 +2967,17 @@ static BOOL refresh_query_original(PVOID buf, UINT index, PVOID alt, INF_ONLY_OR
     return TRUE;
 }
 
+static FARPROC class_fixture_proc(const char *name);
+
 static FARPROC proc(void *module, const char *dll, const char *name)
 {
     (void)module;
     CHECK(inst_eq(dll, "setupapi"), "look up OEM INF metadata in SetupAPI");
+    if (inst_starts(name, "SetupDiGetActualSection") ||
+        inst_starts(name, "SetupFind") || inst_starts(name, "SetupGetStringField") ||
+        inst_starts(name, "SetupGetIntField")) {
+        return class_fixture_proc(name);
+    }
     if (!refreshName) {
         return NULL;
     }
@@ -2496,15 +2996,28 @@ static int refresh_install(const char *id, const char *inf, BOOL *reboot)
     CHECK(inst_starts(inf, "C:\\STORE\\") || inst_starts(inf, "C:\\RDC\\CLASS\\"),
           "NT refresh uses the verified selected INF");
     refreshCalls |= 1U << index;
-    if (refreshFail) {
+    if (refreshFail || (index == 2 && imageSecondFailure)) {
         return 0;
     }
     *reboot = refreshReboot;
-    if (!refreshNoReadback) {
+    if (index == 1 && imageSecondUnread) {
+        devs[1].InfPathState = -1;
+    }
+    if (!refreshNoReadback && rebindSys != NULL && !*reboot) {
+        char from[INST_PATH_CHARS], to[INST_PATH_CHARS];
+
+        join(from, sizeof(from), "C:\\STORE", rebindSys);
+        join(to, sizeof(to), "C:\\WIN\\System32\\Drivers", rebindSys);
+        if (!CopyFileA(from, to, 0)) {
+            return 0;
+        }
+        strcpy(devs[index - 1].InfPath, "oem42.inf");
+    } else if (!refreshNoReadback) {
         refreshBinding[index] = "oem41.inf";
     }
     return 1;
 }
+#define INST_DI_DONOTCALLCONFIGMG 0x00020000UL
 static const char *refreshInstance;
 static char refreshInf[INST_PATH_CHARS];
 static unsigned refreshBuilt, refreshSelected, refreshReleased;
@@ -2523,6 +3036,8 @@ static BOOL refresh_set_di(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DEVINSTALL_PA
           (ip->FlagsEx & INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS) &&
           !(ip->FlagsEx & INST_FLAGSEX_INSTALLEDDRIVER),
           "only the selected INF is used for the device install");
+    CHECK(!!(ip->Flags & INST_DI_DONOTCALLCONFIGMG) == !devs[0].Present,
+          "absent devices install without calling Configuration Manager");
     inst_copy(refreshInf, ip->DriverPath, sizeof(refreshInf));
     return 1;
 }
@@ -2557,7 +3072,7 @@ static BOOL refresh_call_ci(DI_FUNCTION fn, HDEVINFO set, SP_DEVINFO_DATA *data)
         }
         return 1;
     }
-    CHECK(fn == DIF_INSTALLDEVICE && envNow.Major < 6 &&
+    CHECK(fn == DIF_INSTALLDEVICE && (envNow.Major < 6 || !devs[0].Present) &&
           refreshSelected == refreshBuilt, "NT 5.x installs the selected driver");
     return refresh_install(refreshInstance, refreshInf, &restart);
 }
@@ -2565,7 +3080,7 @@ static BOOL refresh_di_install(HWND owner, HDEVINFO set, SP_DEVINFO_DATA *data,
                                SP_DRVINFO_DATA_W *driver, DWORD flags, BOOL *reboot)
 {
     (void)owner; (void)set; (void)data;
-    CHECK(envNow.Major >= 6 && driver->cbSize == sizeof(*driver) &&
+    CHECK(envNow.Major >= 6 && devs[0].Present && driver->cbSize == sizeof(*driver) &&
           flags == 0 && refreshSelected == refreshBuilt,
           "Vista and later install one explicitly selected driver node");
     return refresh_install(refreshInstance, refreshInf, reboot);
@@ -2576,6 +3091,19 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
     int index;
 
     (void)r;
+    if (job == INST_DI_INDEX) {
+        lateIndexCalls++;
+        CHECK(d == NULL && inf == NULL && !envNow.Nt, "indexing names no device");
+        lateIndexParent = file_state("C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuas.inf");
+        CHECK(file_state("C:\\WIN\\INF\\rdcuasio.inf") == 1 &&
+              file_state("C:\\WIN\\SYSTEM\\IOSUBSYS\\rdcuasio.pdr") == 1,
+              "the IOS INF and image exist before indexing");
+        if (lateIndexFail > 0) {
+            lateIndexFail--;
+            return INST_DI_V_NONE;
+        }
+        return INST_DI_V_PROBED;
+    }
     if (!refreshActive) {
         ehciInstalls++;
         return INST_DI_V_INSTALLED_RESTART;
@@ -2598,7 +3126,196 @@ static int helper_job(int job, const DEVREC *d, const char *inf, int force,
     return refreshReboot ? INST_DI_V_INSTALLED_RESTART : INST_DI_V_INSTALLED;
 }
 
+#define fopen flat_journal_open
+#define fclose flat_journal_close
+static int stale_usb_read(const char *id, char *driver, char *image, size_t cap)
+{
+    inst_copy(image, staleOtherImage ? "another.sys" : "xhciuas.sys", cap);
+    return reg9x_driver(id, driver) == 1 ? INST_USB_STALE : 0;
+}
+
+int inst_bdk_has(const BDK_PATH *boot, const char *id)
+{
+    (void)id;
+    return boot->State != BDK_PRESENT;
+}
+
+static DWORD fixture_stale_locate(DWORD *dn, char *id, DWORD flags)
+{
+    (void)dn;
+    (void)id;
+    (void)flags;
+    return staleReturned ? INST_CR_SUCCESS : INST_CR_NO_SUCH_DEVNODE;
+}
+
+static const char *iosParents[5];
+static const char *iosLetters[5];
+static unsigned iosLetterReads;
+
+static void parent_id(const char *id, char *parent, size_t cap)
+{
+    int i;
+
+    *parent = '\0';
+    for (i = 0; i < devCount; i++) {
+        if (inst_eq(id, devs[i].Id) && iosParents[i] != NULL) {
+            inst_copy(parent, iosParents[i], cap);
+            return;
+        }
+    }
+}
+
+static int inst_bdk_letters(const char *id, char *letters, size_t cap)
+{
+    int i;
+
+    *letters = '\0';
+    for (i = 0; i < devCount; i++) {
+        if (inst_eq(id, devs[i].Id)) {
+            iosLetterReads |= 1U << i;
+            if (iosLetters[i] != NULL) {
+                inst_copy(letters, iosLetters[i], cap);
+                return BDK_PRESENT;
+            }
+        }
+    }
+    return BDK_ABSENT;
+}
+
+#include "../installer/rdcu_inst_regstr.h"
+static void steps_add_id(const char *id, const char *why);
+static int finish_controller_inf_9x(int commit) { return !commit; }
+static int walk_enum_bus_9x(const char *bus, int (*visit)(const char *, void *), void *ctx)
+{
+    CHECK(inst_eq(bus, "USB"), "ordinary repair walks USB instances");
+    return visit(staleId, ctx);
+}
+
+static void inst_bdk_read_module(HMODULE module, char letter, BDK_PATH *boot,
+                                 void (*log)(const char *))
+{
+    (void)module; (void)log;
+    boot->State = letter == 'C' ? BDK_PRESENT : BDK_UNREADABLE;
+}
+
+static int reg_dword(HKEY root, const char *key, const char *name, DWORD *value)
+{
+    (void)root;
+    if (!legacyReceipt || !inst_eq(key, "Fixture") ||
+        !inst_eq(name, "RecordMade")) return 0;
+    *value = legacyMade;
+    return 1;
+}
+static int other_key_made(int set, DWORD made)
+{
+    if (set != INST_SET_EXT || !legacyReceipt) return 0;
+    legacyMade = made;
+    legacyMadeWrites++;
+    return 1;
+}
+static int other_key_delete(int set)
+{
+    if (set != INST_SET_EXT || stageCount != 0) return 0;
+    legacyReceipt = 0;
+    return 1;
+}
+static int other_adoptable(int set) { (void)set; return 0; }
+static int other_adopt(int set) { (void)set; return 0; }
+static int other_key_bare(int set) { (void)set; return 0; }
+static int other_adopted(int set) { (void)set; return 0; }
+static int other_adopted_keep(int set, const char *d, const OTHREC *r,
+                              int n, char *kept, size_t cap)
+{
+    (void)set; (void)d; (void)r; (void)n; (void)kept; (void)cap;
+    return 0;
+}
+static int legacy_remove_directory(const char *path)
+{
+    legacyFolderRemoved |= inst_eq(path, dir);
+    return remove_dir(path);
+}
+#undef RemoveDirectoryA
+#define RemoveDirectoryA legacy_remove_directory
 #include "ext_eng_body.h"
+#undef RemoveDirectoryA
+#define RemoveDirectoryA remove_dir
+
+#define DIF_REMOVE 5
+#define DI_REMOVEDEVICE_GLOBAL 1
+#define UPG_ABSENT (-1)
+#define UPG_UNREAD (-2)
+typedef struct { DWORD cbSize, InstallFunction; } SP_CLASSINSTALL_HEADER;
+typedef struct {
+    SP_CLASSINSTALL_HEADER ClassInstallHeader;
+    DWORD Scope;
+} SP_REMOVEDEVICE_PARAMS;
+#define UPG_X98_LEGACY 16
+#define UPG_X98_ENTRIES 64
+static int upgEntries, upgEntriesFull, upgLegacies;
+static char upgEntry[UPG_X98_ENTRIES][INST_ID_CHARS];
+static char upgLegacy[UPG_X98_LEGACY][INST_ID_CHARS];
+static char upgLegacySvc[UPG_X98_LEGACY][64];
+static struct { unsigned long DevLeft; } upgRm;
+static int removalStarted, removalCount, removalParamsRead, removalLegacyPresent;
+static int upg_walk_nt(int (*visit)(const char *, void *), void *ctx)
+{
+    return visit("unrelated", ctx) &&
+           (!removalLegacyPresent || visit("owned", ctx));
+}
+
+static int upg_x98_entry(const char *id, char *service, size_t cap)
+{
+    if (!inst_eq(id, "owned")) {
+        return 0;
+    }
+    inst_copy(service, "xhcihlpr", cap);
+    return 2;
+}
+static int upg_started(const char *id) { (void)id; return removalStarted; }
+static int inst_upg_x98_uas_child(const char *id) { return inst_eq(id, "owned"); }
+
+static BOOL removal_params(HDEVINFO h, SP_DEVINFO_DATA *d,
+                           SP_CLASSINSTALL_HEADER *params, DWORD size)
+{
+    (void)h; (void)d;
+    return params->InstallFunction == DIF_REMOVE && size == sizeof(SP_REMOVEDEVICE_PARAMS);
+}
+
+static BOOL removal_call(DI_FUNCTION fn, HDEVINFO h, SP_DEVINFO_DATA *d)
+{
+    (void)h; (void)d;
+    if (fn != DIF_REMOVE) {
+        return 0;
+    }
+    removalCount++;
+    removalLegacyPresent = 0;
+    return 1;
+}
+
+static BOOL removal_get(HDEVINFO h, SP_DEVINFO_DATA *d, SP_DEVINSTALL_PARAMS_A *ip)
+{
+    (void)h; (void)d;
+    if (!removalParamsRead) {
+        return 0;
+    }
+    memset(ip, 0, sizeof(*ip));
+    ip->cbSize = sizeof(*ip);
+    return 1;
+}
+
+static const struct {
+    HDEVINFO (*GetClassDevs)(const void *, const char *, HWND, DWORD);
+    BOOL (*SetCiParams)(HDEVINFO, SP_DEVINFO_DATA *, SP_CLASSINSTALL_HEADER *, DWORD);
+    BOOL (*CallCi)(DI_FUNCTION, HDEVINFO, SP_DEVINFO_DATA *);
+    BOOL (*GetDiParams)(HDEVINFO, SP_DEVINFO_DATA *, SP_DEVINSTALL_PARAMS_A *);
+    void (*Destroy)(HDEVINFO);
+} removalApi = { fixture_devices, removal_params, removal_call, removal_get,
+                 fixture_destroy };
+#define api removalApi
+#include "ext_eng_upgrade_removal.h"
+#undef api
+#undef fclose
+#undef fopen
 #undef inst_fn_release_file
 #undef other_key_str
 #undef DeleteFileA
@@ -2636,6 +3353,10 @@ static int find_in_set(HDEVINFO s, const char *id, SP_DEVINFO_DATA *d)
     (void)s;
     if (refreshOriginal != NULL) {
         refreshInstance = id;
+        if (inst_eq(id, "1") && !devs[0].Present &&
+            (fixtureDeviceFlags & DIGCF_PRESENT)) {
+            return 0;
+        }
         d->cbSize = sizeof(*d);
         return inst_eq(id, "1") || inst_eq(id, "2");
     }
@@ -2685,6 +3406,7 @@ static int fixture_other_uninstall(void) { otherSweep++; return !fixtureOtherFai
 static int pfw_run(int mode) { (void)mode; pfwSweep++; return 1; }
 static int names_reconcile(int remove) { ownNames += remove; return 1; }
 
+#define INST_MK_LOG_DIR "LogFiles\\RdcUsb"
 #undef GetFileAttributesA
 #define GetFileAttributesA fixture_attrs_absent
 #define fn_remove_owned_uas fixture_remove_uas
@@ -2706,8 +3428,17 @@ static void tb_add(TEXTBUF *t, const char *s) { strcat(t->text, s); }
 static void reset(int nt)
 {
     int i;
-    fixtureUasDeferred = 0;
+    fixtureUasDeferred = flatCopyFixture = 0;
+    flat_select(0);
+    uasLateReady = lateIndexCalls = lateIndexFail = lateFixture = 0;
+    lateIndexParent = lateKept = lateRollbackIndexFailed = staleOtherImage = 0;
+    upgBegun = upgUas = 0;
+    lockedInf = NULL;
+    uasInfMarker = INST_PDR_NONE;
+    memset(helperPlaced, 0, sizeof(helperPlaced));
+    retryDevicePath = 0;
     fx_reset();
+    while (writtenCount) { free(writtenBytes[--writtenCount]); }
     shortToolDir = NULL;
     shortToolCalls = failInfWrite = partialInfWrites = 0;
     un9xCount = uasDisk = failPlacedDelete = unreadUasSelection = 0;
@@ -2725,12 +3456,17 @@ static void reset(int nt)
     scanOk = lastScanOk = 1;
     devTruncated = trustReadFault = receiptDeleteFault = receiptPruneFault = 0;
     padPending = padInstalls = padRename = padPendingFault = 0;
+    rebindSys = NULL;
+    rebindLostOwner = imageRemoves = imageRemoveRefused = imageCancel = 0;
+    imageRestart[0] = videoRecorded[0] = '\0';
+    imageMarkerDenied = imageBadComponent = imageSecondFailure = imageSecondUnread = 0;
+    imageUnreadReads = 0;
     padReceiptId[0] = '\0';
     padStageRefresh = padSelect = padBuild = padListDestroyed = 0;
     padDriverPath[0] = '\0';
     certRead = certAdds = certMask = certOwned = certRemoves = 0;
     certOpenError = certAddError = staleService = receiptDeletes = trustDeletes = 0;
-    padNtMpDriver = padInfSection = NULL;
+    padNtMpDriver = padInfSection = classFixtureDescription = NULL;
     padImagePath = "System32\\Drivers\\rdcupad.sys";
     applyImagePath = monitorDriver = NULL;
     applyQueuedNt[0] = applyQueued9x[0] = '\0';
@@ -2746,7 +3482,6 @@ static void reset(int nt)
     uasVersion[1] = 1;
     memset(groupVerdict, 0, sizeof(groupVerdict));
     memset(&opts, 0, sizeof(opts));
-    memset(pkgs, 0, sizeof(pkgs));
     memset(&fnChoice, 0, sizeof(fnChoice));
     memset(fnHad, 0, sizeof(fnHad));
     memset(fnMissing, 0, sizeof(fnMissing));
@@ -2765,17 +3500,24 @@ static void reset(int nt)
     pendingRow = secondPending = pendingFails = holdCount = releaseCount = 0;
     retiringValue[0] = placedHash[0] = selectedImageHash[0] = previousImageHash[0] = queuedFrom[0] = '\0';
     catalogMarked = queueNt = uasQueued = uasParentReady = bridgeRuns = 0;
+    uasRunCommand[0] = '\0';
+    uasRunWrites = uasNoncePresent = 0;
+    uasRunEmpty = uasRunDeleteFault = 0;
+    uasRunType = REG_SZ;
+    stScreens = 0;
     strcpy(pkgDir, "C:\\PKG");
     memset(groupStale, 0, sizeof(groupStale));
     memset(staleOwed, 0, sizeof(staleOwed));
     memset(autoRestage, 0, sizeof(autoRestage));
     memset(restagePending, 0, sizeof(restagePending));
     memset(restageNew, 0, sizeof(restageNew));
+    memset(restageOem, 0, sizeof(restageOem));
     memset(restageOk, 0, sizeof(restageOk));
     memset(trapOem, 0, sizeof(trapOem));
     memset(trapUnknown, 0, sizeof(trapUnknown));
-    restageFixture = restageRecords = restageWrites = restageBadCat = 0;
-    restageStoreUnread = restageInstalled = ehciQueuedCount = 0;
+    restageFixture = restageRecords = restageWrites = restageBadCat = restageDevCount = 0;
+    restageStoreUnread = restageInstalled = restageUnplug = ehciQueuedCount = 0;
+    restageStoreChanged = restageUnreadOnScan = restageOemChanged = 0;
     ehciPendingSize = 0;
     hlprState = 1;
     stkRead = ehciRestagePlanned = 0;
@@ -2786,22 +3528,16 @@ static void reset(int nt)
     nusbHaveDriver = uasInclude = carriesUas = 0;
     osKind = INST_OS_FULL;
     memset(&nusbRes, 0, sizeof(nusbRes));
-    storHere = storHalf = choiceTest = fitLimited = staged9x = 0;
+    inst_nusb_input_clear(&nusbIn);
+    storHere = storHalf = choiceTest = staged9x = 0;
+    leftChosen = leftHow = leftPlan.Full = 0;
+    leftPlan.Count = 0;
     stagedFolder[0] = '\0';
     usbInclude = clsRead = 1;
     memset(&envNow, 0, sizeof(envNow));
     envNow.Nt = nt; envNow.Major = 4; envNow.Minor = 10;
     envNow.Arch = INST_ARCH_X86;
-    memset(oth, 0, sizeof(oth));
-    oth[INST_SET_EXT].Pkg = pkgs;
-    oth[INST_SET_EXT].State = INST_OTHER_CARRIED;
-    oth[INST_SET_EXT].PkgCount = 2;
-    oth[INST_SET_EXT].Include = 1;
-    strcpy(pkgs[0].Id, chip);
-    strcpy(pkgs[1].Id, sibling);
-    pkgs[0].Eligible = pkgs[1].Eligible = pkgs[1].Tick = pkgs[1].Wanted = 1;
-    completed[0] = completed[1] = 1;
-    stageCount = copies = withdrawAll = fnRemoved = 0;
+    stageCount = copies = fnRemoved = 0;
     stagedRow = -1;
     othDriver = NULL;
     txFixture = anchorWrites = intentWrites = selectionWrites = uasRestageFixture = 0;
@@ -2827,6 +3563,8 @@ static void reset(int nt)
     journalValues = journalSubkeys = 0;
     flagChanged = flagSteps = flagRestart = flagFailed = 0;
     offerJournal[0] = '\0';
+    legacyReceipt = legacyFolderRemoved = legacyMadeWrites = 0;
+    legacyMade = 0;
     inStore = 1;
     rejectDelete = deleteAt = pnfPresent = 0;
     memset(&api, 0, sizeof(api));
@@ -2837,114 +3575,21 @@ static void reset(int nt)
     api.CallCi = fixture_call_ci;
     api.GetClassDevs = fixture_devices;
     api.Destroy = fixture_destroy;
+    s98dev.EnumDrv = fixture_compatible_node;
     s98dev.Build = fixture_build;
     s98dev.Destroy = fixture_destroy_list;
     s98dev.SetDi = fixture_set_di;
     s98dev.GetSelW = fixture_get_selected;
     s98dev.DiInstall = fixture_di_install;
-    memset(ledger, 0, sizeof(ledger));
-    ledgerCount = 2;
-    strcpy(ledger[0].Path, dst); strcpy(ledger[0].Hash, oldHash); ledger[0].Done = 1;
-    strcpy(ledger[1].Path, keepDst); strcpy(ledger[1].Hash, oldHash); ledger[1].Done = 1;
     fx_add(dst, oldHash);
     fx_add(keepDst, oldHash);
     devicePath[0] = '\0';
 }
 
-static void publication(int nt)
-{
-    stageCount = 2;
-    if (nt) {
-        strcpy(stageName[0], rel);
-        strcpy(stageName[1], keepRel);
-        sprintf(stageData[0], "own %s oem1.inf", oldHash);
-        sprintf(stageData[1], "own %s oem2.inf", oldHash);
-    } else {
-        strcpy(stageName[0], folder);
-        strcpy(stageName[1], keepFolder);
-        strcpy(stageData[0], "DevicePath");
-        strcpy(stageData[1], "DevicePath");
-        sprintf(devicePath, "C:\\WIN\\INF;%s;%s", folder, keepFolder);
-    }
-}
-
-static void summary_cases(void)
-{
-    char line[512];
-    reset(1);
-    strcpy(pkgs[1].Desc, "Sibling adapter");
-    CHECK(!inst_eng_other_summary(0, 0, dir, line, sizeof(line)),
-          "no external Summary section with USB drivers off");
-    CHECK(inst_eng_other_summary(1, 0, "C:\\New", line, sizeof(line)) &&
-          strstr(line, "copied to C:\\New\\EXTDRV.") != NULL,
-          "selected external set has a destination");
-    CHECK(inst_eng_other_summary(1, 1, dir, line, sizeof(line)) && !line[0],
-          "unticked eligible package omitted");
-    CHECK(inst_eng_other_summary(1, 2, dir, line, sizeof(line)) &&
-          strcmp(line, "serial/sibling: Sibling adapter") == 0,
-          "selected package described");
-    pkgs[1].Eligible = 0;
-    CHECK(inst_eng_other_summary(1, 2, dir, line, sizeof(line)) && !line[0],
-          "package for another system omitted even with a retained tick");
-    CHECK(!inst_eng_other_summary(1, 3, dir, line, sizeof(line)),
-          "end of package lines");
-    oth[INST_SET_EXT].Include = 0;
-    CHECK(inst_eng_other_summary(1, 0, dir, line, sizeof(line)) &&
-          strstr(line, "not copied.") != NULL, "carried set with no choices");
-    oth[INST_SET_EXT].State = INST_OTHER_ABSENT;
-    CHECK(!inst_eng_other_summary(1, 0, dir, line, sizeof(line)),
-          "absent external set omitted");
-}
-
-static void copy_stage_cases(void)
-{
-    static const char missing[] = "serial/chip/companion.sys";
-    OTHSET *o = &oth[INST_SET_EXT];
-    OTHFILE files[3];
-    INST_STAGE_LINE stages[2];
-    FX_FILE *payload;
-
-    reset(0);
-    memset(files, 0, sizeof(files));
-    memset(stages, 0, sizeof(stages));
-    strcpy(files[0].Rel, rel);
-    strcpy(files[1].Rel, missing);
-    strcpy(files[2].Rel, keepRel);
-    strcpy(files[0].Hash, oldHash);
-    strcpy(files[1].Hash, newHash);
-    strcpy(files[2].Hash, oldHash);
-    strcpy(stages[0].Inf, rel);
-    strcpy(stages[1].Inf, keepRel);
-    stages[0].Stage = stages[1].Stage = 1;
-    stages[0].Systems = stages[1].Systems = 1;
-    o->Files = files;
-    o->Count = 3;
-    o->Stage = stages;
-    o->StageCount = 2;
-    o->StageOn = 1;
-    strcpy(o->Src, "C:\\PKG");
-    pkgs[0].Tick = pkgs[0].Wanted = 1;
-    pkgs[0].Infs = pkgs[1].Infs = 1;
-    fx_file(dst)->bytes = fx_file(keepDst)->bytes = "old";
-    fx_file(dst)->size = fx_file(keepDst)->size = 3;
-
-    other_run_set(INST_SET_EXT);
-    CHECK(pkgs[0].CopyFailed && pkgs[0].Failed == 1 && !pkgs[0].Staged,
-          "a failed companion copy bars even an intact INF from staging");
-    CHECK(pkgs[1].Staged == 1 && !pkgs[1].Failed && o->StagedNow == 1,
-          "the other package still stages");
-
-    payload = fx_add("C:\\PKG\\serial\\chip\\companion.sys", newHash);
-    payload->bytes = "new";
-    payload->size = 3;
-    other_run_set(INST_SET_EXT);
-    CHECK(!pkgs[0].CopyFailed && !pkgs[0].Failed && pkgs[0].Staged == 1,
-          "a successful retry clears the failure and stages the package");
-}
-
 static void storage_plan_cases(void)
 {
-    char line[240], note[240];
+    char line[320], note[320], compNote[200];
+    const char *warning = inst_page_text(INST_PT_STOR_HALF);
     int offered, tick;
 
     reset(0);
@@ -2964,50 +3609,58 @@ static void storage_plan_cases(void)
     inst_eng_stor_short(note, sizeof(note));
     CHECK(inst_eq(note, line) && inst_eng_stor_summary_final(),
           "the storage Summary line is final when it describes removal");
+    inst_eng_stor_comp_note(note, sizeof(note));
+    CHECK(inst_eq(note, line), "Components shows the removal without a lone INF");
+
+    storHalf = 1;
+    nusbRes.Outcome = NUSB_UNKNOWN;
+    nusbRes.StorByNusb = 1;
+    sprintf(line, "%s %s", fnStorageWithdraw, warning);
+    inst_eng_stor_comp_note(compNote, sizeof(compNote));
+    CHECK(inst_eq(compNote, line),
+          "Components fits removal first and the lone-INF warning second");
+    inst_eng_stor_comp_note(note, strlen(fnStorageWithdraw) + 1);
+    CHECK(inst_eq(note, fnStorageWithdraw),
+          "a short buffer preserves the removal text");
+    sprintf(line, "%s %s %s", fnStorageWithdraw, warning,
+            inst_page_text(INST_PT_STOR_T));
+    inst_eng_stor_comp_note(note, sizeof(note));
+    CHECK(inst_eq(note, line), "the NUSB note follows both messages when it fits");
+
     nusbHaveDriver = 1;
     CHECK(!inst_eng_stor_summary_final(), "ordinary storage notes still appear in Summary");
 }
 
-static void nusb_kept_plan(void)
+static void test_nusb_override(void)
 {
     static char *const switches[] = { "/storage", "/nostorage" };
-    static const char kept[] = "NUSB's USB storage found and kept";
+    static const char warning[] =
+        "USBSTOR.INF found alone. NTMAP.INF may take a disk and stop Windows.";
     char line[400];
-    int i, offered, tick, tier, way;
+    char warningOnly[sizeof(warning)];
+    int i, offered, tick, file;
     char *args[3];
 
     args[0] = "setup";
     args[2] = "/nouas";
     for (i = 0; i < 2; i++) {
         reset(0);
-        storHere = storHalf = nusbHaveDriver = 1;
-        nusbRes.Outcome = NUSB_COHERENT;
-        nusbRes.Part[NUSB_PART_STOR] = NUSB_PS_WHOLE;
+        storHere = nusbHaveDriver = 1;
+        nusbRes.Outcome = i ? NUSB_LEFT : NUSB_COHERENT;
         fnServed[INST_FN_STORAGE] = 1;
-        args[1] = switches[i];
-        CHECK_EQ(inst_parse_args(3, args, &opts, line, sizeof(line)), 0,
-                 "storage switch parses on 98 SE");
-        CHECK(fn_read() && opts.ChoiceCount == 1 &&
-              inst_eq(opts.Choice[0].Id, "rdcuas"),
-              "Setup accepts the storage switch and preserves the UAS choice");
-        sprintf(line, "storage: %s ignored", switches[i]);
-        CHECK(strstr(output, line) != NULL, "the ignored switch is logged");
-        CHECK(inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
-              INST_STOR_INFO && !offered && !tick && inst_eq(line, kept),
-              "complete NUSB shows just the approved note, even with an old INF hint");
-        CHECK(!inst_eng_fn_state(INST_FN_STORAGE, &tier, &tick, &way) &&
-              !inst_eng_fn_line(INST_FN_STORAGE, toolDir, line, sizeof(line)),
-              "storage is absent from the Function page, console questions and plan group");
-        inst_eng_stor_summary(line, sizeof(line));
-        CHECK(inst_eq(line, kept), "Summary uses the approved line without a heading");
-        output[0] = '\0';
-        stor_print_plan();
-        sprintf(line, "%s\n\n", kept);
-        CHECK(inst_eq(output, line), "console plan has one plain storage line");
-        pdr_install();
-        stor_front_install();
-        CHECK(!fnBegan && !fnRemoved && !frontPuts && !storBridgeOk,
-              "neither switch can start the storage transaction or publish its driver");
+        CHECK(fn_read() && inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
+              INST_STOR_BOX && offered && !tick && !stor_will_install() &&
+              strstr(line, inst_page_text(INST_PT_STOR_T)),
+              "complete and partial NUSB show an unticked box with a reason");
+        args[1] = switches[0];
+        CHECK(inst_parse_args(3, args, &opts, line, sizeof(line)) == 0 &&
+              fn_read() && inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
+              INST_STOR_BOX && offered && tick && stor_will_install(),
+              "/storage explicitly selects RDC with NUSB already present");
+        args[1] = switches[1];
+        CHECK(inst_parse_args(3, args, &opts, line, sizeof(line)) == 0 &&
+              fn_read() && !stor_will_install(),
+              "/nostorage leaves RDC staging off");
     }
 
     reset(0);
@@ -3018,85 +3671,112 @@ static void nusb_kept_plan(void)
           inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
           INST_STOR_BOX && offered && tick && storChosen &&
           stor_will_install(), "absent NUSB selects the RDC storage front end");
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(strstr(line, "NUSB") == NULL, "clean Components text does not name NUSB");
     reset(0);
     txFixture = 1;
     nusbHaveDriver = storHere = 1;
     nusbRes.Outcome = NUSB_UNKNOWN;
     fnServed[INST_FN_STORAGE] = -1;
     CHECK(fn_read() && inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
-          INST_STOR_BOX && !offered && strstr(line, "incomplete or mixed") &&
+          INST_STOR_BOX && offered && !tick && strstr(line, "incomplete or mixed") &&
           !stor_will_install(), "mixed storage still reports the finding and does not stage");
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(strstr(line, "NUSB") == NULL, "unattributed mixed storage does not name NUSB");
+    file = inst_nusb_index("USBSTOR.SYS");
+    inst_nusb_file(&nusbIn, file, NUSB_PRESENT, instNusbFile[file].Hash[NUSB_P_33]);
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(inst_eq(line, inst_page_text(INST_PT_STOR_T)) && !tick,
+          "a partial NUSB install is named and the box stays unticked");
+
+    storHalf = 1;
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(strncmp(line, warning, sizeof(warning) - 1) == 0 &&
+          line[sizeof(warning) - 1] == ' ' &&
+          inst_eq(line + sizeof(warning), inst_page_text(INST_PT_STOR_T)),
+          "the lone-INF warning comes before the NUSB note");
+    inst_eng_stor_comp_note(warningOnly, sizeof(warningOnly));
+    CHECK(inst_eq(warningOnly, warning), "a short buffer preserves the warning");
+
+    storHalf = 0;
+    nusbHaveDriver = 0;
+    fnHad[INST_FN_STORAGE] = 1;
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(inst_eq(line, fnStorageWithdraw),
+          "withdrawal without a replacement does not invite ticking storage");
+
+    reset(0);
+    storHere = storUsb20u = storHalf = nusbHaveDriver = 1;
+    nusbRes.Outcome = NUSB_UNKNOWN;
+    CHECK(!stor_nusb_detected() && stor_outcome() == NUSB_UNKNOWN,
+          "a USB 2.0 marker and a lone INF cannot authorize a storage override");
+
+    inst_nusb_input_clear(&nusbIn);
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(inst_eq(line, warning), "a lone INF can warn without NUSB evidence");
+    nusbRes.StorByNusb = 1;
+    inst_eng_stor_comp_note(line, sizeof(line));
+    CHECK(strncmp(line, warning, sizeof(warning) - 1) == 0 &&
+          line[sizeof(warning) - 1] == ' ' &&
+          inst_eq(line + sizeof(warning), inst_page_text(INST_PT_STOR_T)),
+          "a binding alone suffices to append the NUSB note");
 }
 
-static void selection_seed_cases(void)
+static void test_legacy_external_uninstall(int nt)
 {
-    OTHSET *o = &oth[INST_SET_EXT];
-    INST_OTHPKG_VIEW v;
-    char line[256];
-    char *clear[] = { "setup", "/nodrv:serial/sibling" };
-    char *select[] = { "setup", "/drv:serial/sibling" };
-    int nt;
+    char journal[2048];
+    char projected[512];
+    FX_FILE *receipt;
 
-    reset(1);
-    pkgs[1].Wanted = pkgs[1].Tick = 0;
-    CHECK(fn_read() && !pkgs[1].Wanted && !pkgs[1].Tick,
-          "a completion record without owned files does not seed a selection");
-
-    reset(1);
-    pkgs[1].Owned = 1;
-    pkgs[1].Eligible = pkgs[1].Wanted = pkgs[1].Tick = 0;
-    o->Include = o->StageOn = 0;
-    CHECK(fn_read() && pkgs[1].Wanted && !pkgs[1].Tick &&
-          !o->Include && !o->StageOn,
-          "an owned selection for another system does not stage");
-    CHECK_EQ(inst_parse_args(2, clear, &opts, line, sizeof(line)), 0,
-             "parse individual clear for an other-system package");
-    CHECK(!fn_read(), "individual clear still refuses another system's package");
-
-    for (nt = 0; nt <= 1; nt++) {
-        reset(nt);
-        publication(nt);
-        o->Include = o->StageOn = 0;
-        pkgs[0].Owned = pkgs[1].Owned = 1;
-        pkgs[1].Wanted = pkgs[1].Tick = 0;
-        if (nt) {
-            o->EarlierUnknown = 1;
-        } else {
-            fitLimited = 1;
-            pkgs[0].Tick = pkgs[1].Tick = 1;
-        }
-        other_block();
-        CHECK(pkgs[1].Blocked && (nt || pkgs[1].Unfit[0]),
-              "fixture reads a staging bar before the choices are seeded");
-        pkgs[0].Wanted = pkgs[0].Tick = pkgs[1].Wanted = pkgs[1].Tick = 0;
-        CHECK(fn_read(), "engine reads the installed selections");
-        CHECK(pkgs[1].Wanted && !pkgs[1].Tick,
-              "an installed blocked or unfit package is retained without staging");
-        CHECK(o->Include == !nt && o->StageOn == !nt && pkgs[0].Tick == !nt,
-              "only a stageable earlier selection seeds staging and inclusion");
-        CHECK(inst_eng_other_pkg(INST_SET_EXT, 1, &v) && v.Wanted && !v.Tick &&
-              inst_eng_ext_line(1, line, sizeof(line)) &&
-              strstr(line, "selection retained") != NULL,
-              "the External page exposes the retained choice and its restriction");
-
-        CHECK_EQ(inst_parse_args(2, select, &opts, line, sizeof(line)), 0,
-                 "parse individual select");
-        CHECK(!fn_read(), "the console refuses to select the barred package");
-        CHECK(!inst_eng_other_pkg_tick(INST_SET_EXT, 1, 1),
-              "the window cannot tick a barred package for staging");
-        if (nt) {
-            CHECK_EQ(inst_parse_args(2, clear, &opts, line, sizeof(line)), 0,
-                     "parse individual clear");
-            CHECK(fn_read() && !pkgs[1].Wanted && pkgs[0].Wanted,
-                  "console clears only the named barred selection");
-        } else {
-            CHECK(inst_eng_other_pkg_tick(INST_SET_EXT, 1, 0) && !pkgs[1].Wanted,
-                  "window clears the retained selection while it is still barred");
-        }
-        other_run();
-        CHECK(!completed[1] && !file_state(keepDst) && completed[0] == 1,
-              "explicit clear withdraws only the named package");
+    reset(nt);
+    legacyReceipt = 1;
+    legacyMade = 1;
+    /* other_rec_load parses these bytes; append and recovery are stubbed. */
+    sprintf(journal, "XHCI98 SET RECORD 1 Ext %s\r\n"
+                     "F 12345678 %s %s\r\nD 12345678 %s\r\n",
+            dir, oldHash, dst, dst);
+    receipt = fx_add(legacyRecord, oldHash);
+    receipt->bytes = journal;
+    receipt->size = strlen(journal);
+    fx_add("C:\\RDC\\EXTDRV\\foreign.bin", newHash);
+    stageCount = 1;
+    if (nt) {
+        envNow.Major = 5;
+        envNow.Minor = 1;
+        strcpy(stageName[0], rel);
+        sprintf(stageData[0], "own %s oem1.inf", oldHash);
+    } else {
+        strcpy(stageName[0], folder);
+        strcpy(stageData[0], "DevicePath");
+        sprintf(devicePath, "C:\\WIN\\INF;%s", folder);
     }
+    CHECK(fn_read(), "main package keeps an earlier external receipt");
+    CHECK(legacyReceipt && legacyMade == 1 && !legacyMadeWrites &&
+          stageCount == 1 && file_state(dst) && file_state(legacyRecord) &&
+          (nt ? inStore == 1 : strstr(devicePath, folder) != NULL),
+          "upgrade planning preserves external publications, journal and copies");
+    if (!nt) {
+        CHECK(devicepath_compose(devicePath, toolDir, toolDir, projected,
+                                 sizeof(projected), 2) == DP_COMPOSED &&
+              strstr(projected, folder) != NULL,
+              "98 SE shared function-folder publication keeps the external DevicePath entry");
+        inst_copy(devicePath, projected, sizeof(devicePath));
+    }
+    opts.Uninstall = 1;
+    opts.List = 1;
+    CHECK(other_uninstall() && legacyReceipt && !legacyMadeWrites &&
+          stageCount == 1 && file_state(dst) && file_state(legacyRecord),
+          "uninstall preview preserves the legacy publication and copies");
+    opts.List = 0;
+    CHECK(other_uninstall(), "explicit uninstall withdraws the recorded external package");
+    CHECK(!legacyReceipt && legacyMade == 2 && legacyMadeWrites == 1 &&
+          stageCount == 0 && !file_state(legacyRecord) && !file_state(dst) &&
+          legacyFolderRemoved,
+          "uninstall removes the owned staging receipt and copy");
+    CHECK(nt ? inStore == 0 : strstr(devicePath, folder) == NULL,
+          "uninstall removes the OEM INF or the DevicePath entry");
+    CHECK(file_state("C:\\RDC\\EXTDRV\\foreign.bin"),
+          "uninstall preserves a file outside the receipt");
 }
 
 static void cleared_basic_cases(void)
@@ -3107,12 +3787,12 @@ static void cleared_basic_cases(void)
         reset(nt);
         envNow.Major = nt ? 5 : 4;
         envNow.Minor = nt ? 1 : 10;
-        inst_fn_first(&fnChoice, &envNow, fnServed, 0, NULL);
-        CHECK_EQ(fnChoice.Tick[row], nt, "only the Basic NT floppy starts ticked");
+        inst_fn_first(&fnChoice, &envNow, fnServed, NULL);
+        CHECK(fnChoice.Tick[row], "Class floppy starts selected");
         opts.ChoiceCount = 1;
-        opts.Choice[0].Tier = INST_TIER_BASIC;
+        opts.Choice[0].Tier = nt ? INST_TIER_BASIC : INST_TIER_CLASS;
         inst_fn_apply(&fnChoice, &envNow, &opts, NULL);
-        CHECK(!fnChoice.Tick[row], "/nobasic clears the Basic floppy");
+        CHECK(!fnChoice.Tick[row], "the old group switch clears its floppy variant");
         fn_install_row(row);
         CHECK(!fnBegan && !fnRecovered && !fnRemoved && !flagSteps && !flagFailed,
               "cleared fresh floppy skips recovery and removal");
@@ -3210,7 +3890,7 @@ static void test_function_plan(void)
     storHere = 1;
     clsBase[0] = INST_CLS_NOPACK;
     fnMissing[0] = 1;
-    inst_fn_first(&fnChoice, &envNow, fnServed, 1, NULL);
+    inst_fn_first(&fnChoice, &envNow, fnServed, NULL);
     inst_fn_tick(&fnChoice, &envNow, INST_FN_REALTEK, 1);
     cls_print_plan();
     summary.text[0] = '\0';
@@ -3255,7 +3935,7 @@ static void test_install_result(void)
     sweep_inf("C:\\RDC\\CLASS\\rdcucdc.inf", "old");
     CHECK(!cls_stage_one(instCls[cdcRow].Inf, 1, instCls[cdcRow].Ids, 0, ""),
           "a class INF refused by SetupCopyOEMInf cannot be staged");
-    CHECK(copies == 1 && strstr(output, "rdcucdc.inf could not be staged"),
+    CHECK(copies == 3 && strstr(output, "rdcucdc.inf could not be staged"),
           "the refusal came from the class INF staging step");
     CHECK_EQ(nt_install_result(), 2, "a refused class INF returns exit 2");
 
@@ -3370,14 +4050,14 @@ static void test_function_routes(void)
           "uninstall removes Realtek's empty folder before CLASS");
     memset(&c, 0, sizeof(c));
     c.Row = INST_FN_REALTEK;
-    CHECK(fn_pair(c.Row) && inst_eq(fn_folder(c.Row), "USBDRV\\storage\\98-me"),
+    CHECK(fn_pair(c.Row) && inst_eq(fn_folder(c.Row), "USBDRV\\storage\\RDC-STG"),
           "Realtek is an isolated pair");
-    fn_image(c.Row, "C:\\RDC\\USBDRV\\storage\\98-me\\rdcurtsm.inf", image, sizeof(image));
-    CHECK(inst_eq(image, "C:\\RDC\\USBDRV\\storage\\98-me\\rdcumsc.sys"),
+    fn_image(c.Row, "C:\\RDC\\USBDRV\\storage\\RDC-STG\\rdcurtsm.inf", image, sizeof(image));
+    CHECK(inst_eq(image, "C:\\RDC\\USBDRV\\storage\\RDC-STG\\rdcumsc.sys"),
           "the companion is the storage image in the same directory");
     attrError = ERROR_NO_MORE_FILES;
     CHECK(fn_stage_io(&c) && staged9x == 1 &&
-          inst_eq(stagedFolder, "C:\\RDC\\USBDRV\\storage\\98-me"),
+          inst_eq(stagedFolder, "C:\\RDC\\USBDRV\\storage\\RDC-STG"),
           "only the isolated Realtek folder is published");
     otherInf = 1;
     CHECK(!fn_stage_io(&c) && staged9x == 1, "a foreign INF blocks publication");
@@ -3385,29 +4065,29 @@ static void test_function_routes(void)
     CHECK(!fn_stage_io(&c), "rows without a manufacturer index cannot use this route");
     fx_add("C:\\WIN\\SYSTEM\\HID.VXD", oldHash);
     CHECK(cls_image("C:\\WIN", "HID.VXD"), "native 9x VxD image can prove service");
-    strcpy(selectedPath, "C:\\RDC\\USBDRV\\storage\\98-me\\rdcurtsm.inf");
+    strcpy(selectedPath, "C:\\RDC\\USBDRV\\storage\\RDC-STG\\rdcurtsm.inf");
     fnChoice.Tick[INST_FN_REALTEK] = 1;
     fn_install_row(INST_FN_REALTEK);
     CHECK(inst_eq(startedToken, "00000000"), "same-folder update keeps the stage record");
-    strcpy(selectedPath, "C:\\OLD\\USBDRV\\storage\\98-me\\rdcurtsm.inf");
+    strcpy(selectedPath, "C:\\RDC\\USBDRV\\storage\\98-me\\rdcurtsm.inf");
     fn_install_row(INST_FN_REALTEK);
     CHECK(startedToken[0] && !inst_eq(startedToken, "00000000"),
-          "a move leaves the earlier selection in a different stage record");
+          "a base upgrade keeps the earlier stage record for retirement");
 
-    strcpy(stageName[0], "C:\\OLD\\USBDRV\\storage\\98-me");
-    strcpy(stageName[1], "C:\\RDC\\USBDRV\\storage\\98-me");
+    strcpy(stageName[0], "C:\\RDC\\USBDRV\\storage\\98-me");
+    strcpy(stageName[1], "C:\\RDC\\USBDRV\\storage\\RDC-STG");
     strcpy(stageData[0], "DevicePath");
     strcpy(stageData[1], "DevicePath");
     stageCount = 2;
-    strcpy(devicePath, "C:\\OLD\\USBDRV\\storage\\98-me;C:\\RDC\\USBDRV\\storage\\98-me");
+    strcpy(devicePath, "C:\\RDC\\USBDRV\\storage\\98-me;C:\\RDC\\USBDRV\\storage\\RDC-STG");
     CHECK(other_unstage(INST_SET_EXT, toolDir, image, sizeof(image), 1, NULL,
-                        0, NULL, NULL, stageName[1]) &&
-          inst_eq(devicePath, "C:\\RDC\\USBDRV\\storage\\98-me") && stageCount == 1,
+                        0, NULL, stageName[1]) &&
+          inst_eq(devicePath, "C:\\RDC\\USBDRV\\storage\\RDC-STG") && stageCount == 1,
           "retirement drops the old path even if both share a legacy token");
 
-    CHECK(devicepath_compose("C:\\RDC\\CLASS\\rdcurtsm;C:\\RDC\\USBDRV\\storage\\98-me;C:\\RDC\\A1234567;C:\\INF",
+    CHECK(devicepath_compose("C:\\RDC\\CLASS\\rdcurtsm;C:\\RDC\\USBDRV\\storage\\RDC-STG;C:\\RDC\\A1234567;C:\\INF",
                              toolDir, toolDir, line, sizeof(line), 1) &&
-          inst_eq(line, "C:\\RDC\\CLASS\\rdcurtsm;C:\\RDC\\USBDRV\\storage\\98-me;C:\\INF;C:\\RDC"),
+          inst_eq(line, "C:\\RDC\\CLASS\\rdcurtsm;C:\\RDC\\USBDRV\\storage\\RDC-STG;C:\\RDC\\A1234567;C:\\INF;C:\\RDC"),
           "DevicePath maintenance preserves the Realtek entry in its original order");
 }
 
@@ -3415,8 +4095,9 @@ static int capture_offer(const char *rel, void *ctx)
 {
     int *count = (int *)ctx;
     if (inst_pkg_offer_file(rel)) {
+        char staged[INST_PATH_CHARS];
         offerCopy = rel;
-        strcat(offerJournal, rel);
+        strcat(offerJournal, inst_pkg_stage_rel(rel, staged, sizeof(staged)));
         strcat(offerJournal, "\n");
         (*count)++;
     }
@@ -3466,7 +4147,7 @@ static void test_release_offers(void)
         pkgFam = inst_family(envNow.Nt, envNow.Arch);
         strcpy(root, "C:\\PKG");
         usbInclude = fnReady = 1;
-        inst_fn_first(&fnChoice, &envNow, fnServed, 0, NULL);
+        inst_fn_first(&fnChoice, &envNow, fnServed, NULL);
         inst_fn_group(&fnChoice, &envNow, INST_TIER_CLASS, 1);
         for (j = 0; j < 4; j++) {
             row = INST_FN_GAMEPAD + j;
@@ -3474,10 +4155,11 @@ static void test_release_offers(void)
             CHECK_EQ(inst_fn_for(row, &envNow), inf != NULL, "release offer OS and width");
             CHECK_EQ(fnChoice.Tick[row], inf != NULL && j != 0, "Class group skips gamepads");
         }
-        inst_fn_first(&fnChoice, &envNow, fnServed, 0, NULL);
+        inst_fn_first(&fnChoice, &envNow, fnServed, NULL);
         for (j = 0; j < 4; j++) {
             row = INST_FN_GAMEPAD + j;
-            CHECK_EQ(fnChoice.Tick[row], 0, "release offer starts unticked");
+            CHECK_EQ(fnChoice.Tick[row], systems[i].Inf[j] != NULL && j != 0,
+                     "release Class starts ticked and Manufacturer starts clear");
         }
         inst_fn_all(&fnChoice, &envNow, NULL, 1);
         for (j = 0; j < 4; j++) {
@@ -3522,7 +4204,8 @@ static void test_release_offers(void)
         }
         inst_fn_all(&fnChoice, &envNow, NULL, 0);
         for (j = 0; j < 4; j++) {
-            CHECK_EQ(fnChoice.Tick[INST_FN_GAMEPAD + j], 0, "clearing Select all restores fresh choices");
+            CHECK_EQ(fnChoice.Tick[INST_FN_GAMEPAD + j], systems[i].Inf[j] != NULL && j != 0,
+                     "clearing Select all restores fresh choices");
         }
     }
 }
@@ -3573,7 +4256,7 @@ static void test_release_gamepad_recovery(void)
           "gamepad transaction copies the CLASS INF before staging");
     inStore = 0;
     failSetupCopy = 1;
-    CHECK(!fn_stage_io(&c) && copies == 1 && intent[0] && oldRecord[0],
+    CHECK(!fn_stage_io(&c) && copies == 3 && intent[0] && oldRecord[0],
           "gamepad staging failure leaves its journal for recovery");
 
     memset(&c, 0, sizeof(c));
@@ -4059,7 +4742,7 @@ static void test_fd_trust_without_journal(void)
             release_text("C:\\STORE\\rdcumidi.inf", "old", oldHash);
             fx_add(image, oldHash);
             release_text(catalog, "old", mode == 5 ? newHash :
-                   "0b734810d4b7dd5ae4c2bb792236d3bcac393993aa7869c54eea7a4153ba07dc");
+                   FN_TRUST_MIDI_CAT_SHA256);
         }
         trustReadFault = mode == 1;
         devTruncated = mode == 2;
@@ -4142,10 +4825,10 @@ static void test_fd_trust_release_evidence(void)
         api.Destroy = fixture_destroy;
         if (mode == 9) {
             trust_device("rdcuaud", "C:\\STORE\\rdcuaud.inf", "C:\\STORE\\rdcuaud.cat",
-                         "9f05b273668a037af134a5843ebaaf4768370c58b143d121ffbb0e3020d5f2be");
+                         FN_TRUST_AUDIO_CAT_SHA256);
         } else {
             trust_device("rdcupad", padInf, padCat, mode == 7 ? NULL :
-                         mode == 8 ? "a96d97f2b25e944dd9ff3090142b231144c6bb3497ff7227ba09039ddfed633e" :
+                         mode == 8 ? FN_TRUST_PAD_CAT_SHA256 :
                          oldHash);
         }
         if (mode == 0 || (mode >= 3 && mode <= 5)) {
@@ -4221,11 +4904,11 @@ static void test_fd_trust_partial_uninstall(void)
         fx_add(midiMarker, newHash);
         if (uas) {
             trust_device("rdcuas", "C:\\STORE\\rdcuas.inf", "C:\\STORE\\rdcuas.cat",
-                         "8c020486673013e21ca2650f35ab602c047020ff7b783dabde10bbdc87e23800");
+                         FN_TRUST_UAS_CAT_SHA256);
             fx_add("C:\\STORE\\rdcuas.sys", oldHash);
         } else {
             trust_device("rdcupad", "C:\\STORE\\rdcupadx.inf", "C:\\STORE\\rdcupad.cat",
-                         "a96d97f2b25e944dd9ff3090142b231144c6bb3497ff7227ba09039ddfed633e");
+                         FN_TRUST_PAD_CAT_SHA256);
             fx_add("C:\\STORE\\rdcupad.sys", oldHash);
         }
         CHECK(run_uninstall_nt() == INST_EXIT_DONE &&
@@ -4253,10 +4936,10 @@ static void test_gamepad_live_image(void)
     static const char newNt[] = "C:\\NEXT\\rdcupad.sys";
     static const char installedInf[] =
         "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcupad9.inf";
-    static char list[] = "USBDRV\\gamepad\\98-me\\rdcupad9.inf\r\n"
-                         "USBDRV\\gamepad\\98-me\\rdcupad.sys\r\nEND\r\n";
-    static const char flatSys[] = "C:\\RDC\\USBDRV\\gamepad\\98-me\\rdcupad.sys";
-    static const char flatInf[] = "C:\\RDC\\USBDRV\\gamepad\\98-me\\rdcupad9.inf";
+    static char list[] = "USBDRV\\98-ME\\rdcupad9.inf\r\n"
+                         "USBDRV\\98-ME\\rdcupad.sys\r\nEND\r\n";
+    static const char flatSys[] = "C:\\RDC\\USBDRV\\98-ME\\rdcupad.sys";
+    static const char flatInf[] = "C:\\RDC\\USBDRV\\98-ME\\rdcupad9.inf";
     static const char padInf[] =
         "[Version]\r\nSignature=\"$CHICAGO$\"\r\nClass=HIDClass\r\n"
         "Provider=%%Provider%%\r\nDriverVer=%s\r\n"
@@ -4265,7 +4948,8 @@ static void test_gamepad_live_image(void)
         "[RDCUPAD]\r\n%s\r\n%s\r\n"
         "[RDCUPAD.Copy]\r\n%s\r\n"
         "[RDCUPAD.AddReg]\r\nHKR,,%s,,%s\r\nHKR,,DevLoader,,*ntkern\r\n"
-        "[Strings]\r\nProvider=\"%s\"\r\n";
+        "[Strings]\r\nProvider=\"%s\"\r\n"
+        "[SourceDisksNames]\r\n1=%%Provider%%,,,\r\n";
     char oldPadInf[512], newPadInf[512], oldInfHash[65], newInfHash[65];
     static char oldList[] = "rdcupad2.inf\r\nrdcupad.sys\r\nEND\r\n";
     int mode;
@@ -4376,10 +5060,15 @@ static void test_gamepad_live_image(void)
         fnChoice.Tick[INST_FN_GAMEPAD] = mode != 5;
         release_text("C:\\RDC\\RDCUINST.LST", list, newHash);
         fx_add(flatSys, newHash);
-        release_text(flatInf, newPadInf, newInfHash);
         fx_add("C:\\PKG\\USBDRV\\gamepad\\98-me\\rdcupad.sys",
                mode == 4 ? oldHash : newHash);
         release_text("C:\\PKG\\USBDRV\\gamepad\\98-me\\rdcupad9.inf", newPadInf, newInfHash);
+        if (!project_offer_9x(fn_9x_offer(INST_FN_GAMEPAD), flatInf)) {
+            CHECK(0, "stage and publish the gamepad INF");
+            continue;
+        }
+        CHECK(same_file3(flatInf, "C:\\PKG\\USBDRV\\gamepad\\98-me\\rdcupad9.inf") == 0,
+              "the staged gamepad INF differs from the package INF");
         if (mode == 2 || mode >= 8) {
             sprintf(oldPadInf, padInf,
                     mode == 11 ? "12/01/2026,0.1.2.0" :
@@ -4391,10 +5080,18 @@ static void test_gamepad_live_image(void)
                     mode == 16 ? "OtherValue" : "NTMPDriver",
                     mode == 10 ? "other.sys" : "rdcupad.sys",
                     mode == 8 ? "Another Provider" : "Retro Driver Consortium");
+            if (mode == 2) {
+                char projected[512];
+                CHECK(inst_9x_inf_media(oldPadInf, "C:\\RDC\\USBDRV\\gamepad\\98-me",
+                                         projected, sizeof(projected)) != 0,
+                      "project the installed 0.1.0.0 gamepad INF for its old media");
+                strcpy(oldPadInf, projected);
+            }
             inst_sha256((const unsigned char *)oldPadInf, strlen(oldPadInf), oldInfHash);
             release_text(installedInf, oldPadInf, oldInfHash);
         } else {
-            release_text(installedInf, newPadInf, newInfHash);
+            CHECK(CopyFileA(flatInf, installedInf, TRUE),
+                  "the wizard binds from the projected gamepad INF");
         }
         fx_add(live, oldHash);
         devCount = 1;
@@ -4450,47 +5147,505 @@ static void test_gamepad_live_image(void)
     }
 }
 
-static int fixture_midi_apply_store(const char *oem, void *alt, const char *locale,
-                              char *path, DWORD cap, DWORD *needed)
+static int fixture_image_store(const char *oem, void *alt, const char *locale,
+                               char *path, DWORD cap, DWORD *needed)
 {
+    const char *inf = rebindSys == NULL ? "rdcumidi.inf" :
+                      rebindRow == INST_FN_AUDIO ? INST_AUDIO_INF :
+                      rebindRow == INST_FN_VIDEO ? INST_VID_INF :
+                      rebindRow == INST_FN_SERIAL ? "rdcuser2.inf" : "rdcumidi.inf";
+
     (void)alt; (void)locale; (void)needed;
-    CHECK(inst_eq(oem, "oem41.inf"), "check the bound OEM INF's store package");
-    inst_copy(path, "C:\\STORE\\rdcumidi.inf", cap);
+    CHECK(inst_eq(oem, "oem41.inf") || inst_eq(oem, "oem42.inf"),
+          "read only the bound or staged OEM package");
+    join(path, cap, inst_eq(oem, "oem41.inf") ? "C:\\OLDSTORE" : "C:\\STORE", inf);
     return 1;
+}
+
+static int fixture_remove_image(const char *oem, DWORD flags, void *reserved)
+{
+    (void)reserved;
+    CHECK(!flags && inst_eq(oem, "oem42.inf"), "only undo the newly published package, without force");
+    imageRemoves++;
+    return !imageRemoveRefused && fx_delete("C:\\WIN\\INF\\oem42.inf");
+}
+
+static BOOL fixture_stage_image(const char *inf, const char *media, DWORD type, DWORD flags,
+                                char *outPath, DWORD cap, DWORD *needed, char **leaf)
+{
+    static const char oem[] = "C:\\WIN\\INF\\oem42.inf";
+    const char *name;
+    char from[INST_PATH_CHARS], to[INST_PATH_CHARS];
+    int i;
+    const char *members[3];
+
+    members[0] = inf_only_leaf(inf);
+    members[1] = rebindSys;
+    members[2] = envNow.Arch != INST_ARCH_AMD64 ? NULL :
+                 rebindRow == INST_FN_AUDIO ? INST_AUDIO_CAT : "rdcumidi.cat";
+    (void)needed;
+    CHECK(type == SPOST_PATH && flags == INST_SP_COPY_NOOVERWRITE && inst_eq(media, srcDir),
+          "stage from the complete immutable media directory without overwriting a package");
+    inst_copy(outPath, oem, cap);
+    *leaf = imageBadComponent ? outPath + strlen(oem) :
+            outPath + strlen(oem) - strlen("oem42.inf");
+    if (file_state(oem) == 1 && flags == INST_SP_COPY_NOOVERWRITE) {
+        SetLastError(ERROR_FILE_EXISTS);
+        return FALSE;
+    }
+    copies++;
+    for (i = 0; i < 3 && (name = members[i]) != NULL; i++) {
+        join(from, sizeof(from), media, name);
+        join(to, sizeof(to), "C:\\STORE", name);
+        if (!CopyFileA(from, to, 0)) {
+            return FALSE;
+        }
+        if (i == 2 && restageBadCat) {
+            fx_add(to, oldHash);
+        }
+    }
+    join(from, sizeof(from), media, members[0]);
+    CHECK(CopyFileA(from, oem, 0), "publish the new OEM INF");
+    if (rebindLostOwner) {
+        strcpy(devs[0].InfPath, "oem43.inf");
+    }
+    return TRUE;
+}
+
+static BOOL fixture_reuse_bound_image(const char *inf, const char *media, DWORD type, DWORD flags,
+                                      char *dest, DWORD cap, DWORD *needed, char **leaf)
+{
+    static const char oem[] = "C:\\WIN\\INF\\oem41.inf";
+
+    (void)needed;
+    CHECK(type == SPOST_PATH && flags == INST_SP_COPY_NOOVERWRITE &&
+          inst_eq(media, srcDir) && same_file(inf, oem),
+          "SetupAPI finds the published MIDI INF byte for byte");
+    inst_copy(dest, oem, cap);
+    *leaf = dest + strlen("C:\\WIN\\INF\\");
+    stageCount++;
+    SetLastError(ERROR_FILE_EXISTS);
+    return FALSE;
+}
+
+static void test_release_image_store_collision(void)
+{
+    static char midi[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                         "DriverVer=01/01/2001,0.1.1.0\r\n";
+    static const char inf[] = "C:\\RDC\\rdcumidi.inf";
+    static const char sys[] = "C:\\RDC\\rdcumidi.sys";
+    static const char oem[] = "C:\\WIN\\INF\\oem41.inf";
+    static const char storedInf[] = "C:\\OLDSTORE\\rdcumidi.inf";
+    static const char storedSys[] = "C:\\OLDSTORE\\rdcumidi.sys";
+    static const char live[] = "C:\\WIN\\System32\\Drivers\\rdcumidi.sys";
+    static const char advice[] =
+        "rdcumidi.sys: Use Device Manager's Update Driver with the package folder.";
+    int present, run;
+
+    for (present = 0; present <= 1; present++) {
+        reset(1);
+        envNow.Major = 6;
+        envNow.Minor = 0;
+        envNow.Arch = INST_ARCH_X86;
+        strcpy(srcDir, "C:\\RDC");
+        rebindSys = "rdcumidi.sys";
+        rebindRow = INST_FN_MIDI;
+        applyImagePath = "System32\\Drivers\\rdcumidi.sys";
+        installedImageVersion = 1;
+        offeredImageVersion = 2;
+        api.StoreLocation = fixture_image_store;
+        api.CopyOem = fixture_reuse_bound_image;
+        api.UninstallOem = fixture_remove_image;
+        refreshCalls = 0;
+        release_text(inf, midi, newHash);
+        release_text(oem, midi, newHash);
+        release_text(storedInf, midi, newHash);
+        fx_add(sys, newHash);
+        fx_add(storedSys, oldHash);
+        fx_add(live, oldHash);
+        devCount = 1;
+        strcpy(devs[0].Id, "1");
+        strcpy(devs[0].Service, "rdcumidi");
+        strcpy(devs[0].InfPath, "oem41.inf");
+        devs[0].InfPathState = 1;
+        devs[0].Present = present;
+        for (run = 1; run <= 2; run++) {
+            const char *line;
+            int result;
+
+            flagSteps = 0;
+            output[0] = '\0';
+            result = fn_apply_image(INST_FN_MIDI, inf, NULL);
+            line = strstr(output, advice);
+            CHECK(result == 4 && inst_exit_code(0, flagFailed, flagRestart, flagSteps) == INST_EXIT_STEPS &&
+                  line && !strstr(line + 1, advice) && !strstr(output, "installed image update failed") &&
+                  !strstr(output, "could not verify the staged driver package"),
+                  "Vista defers an identical MIDI INF with a stale store SYS to Device Manager");
+            CHECK(stageCount == run && !imageRemoves && !refreshCalls && !flagChanged &&
+                  !queueNt && !imageRestart[0] && inst_eq(devs[0].InfPath, "oem41.inf") &&
+                  same_file(storedInf, inf) && same_file(oem, inf) &&
+                  same_file(storedSys, live) && !same_file(storedSys, sys),
+                  "Vista keeps the bound MIDI store and live SYS across identical-INF retries");
+        }
+    }
+}
+
+static const char *classFixtureInf;
+static DWORD classFixtureSelected, classFixtureList;
+static int classFixtureReleased, classFixtureDenied, classFixtureAlias;
+
+static BOOL class_fixture_set(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DEVINSTALL_PARAMS_A *ip)
+{
+    CHECK(!classFixtureReleased || (ip->FlagsEx & INST_DI_FLAGSEX_NO_CLASSLIST_NODE_MERGE),
+          "the single-INF class list preserves separate model nodes");
+    return refresh_set_di(set, data, ip);
+}
+
+static BOOL class_fixture_build(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type)
+{
+    (void)set; (void)data;
+    CHECK(!classFixtureList && inst_eq(refreshInf, "C:\\STORE\\rdcumidi.inf"),
+          "build each list for the devnode from the staged store INF");
+    classFixtureList = type;
+    return TRUE;
+}
+
+static BOOL class_fixture_release(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type)
+{
+    (void)set; (void)data;
+    CHECK(type == classFixtureList, "destroy the list with its original type");
+    classFixtureList = 0;
+    classFixtureReleased++;
+    return TRUE;
+}
+
+static BOOL class_fixture_call(DI_FUNCTION code, HDEVINFO set, SP_DEVINFO_DATA *data)
+{
+    (void)set; (void)data;
+    CHECK(code == INST_DIF_SELECTBESTCOMPATDRV && classFixtureList == INST_SPDIT_COMPATDRIVER,
+          "the historic class installer saw an empty compatible list");
+    SetLastError(INST_ERROR_NO_COMPAT_DRIVERS);
+    return FALSE;
+}
+
+static const char *class_fixture_model(DWORD index, char *description, size_t cap)
+{
+    const char *p = inst_inf_section(classFixtureInf, "Models.NTx86.5.1");
+    static char value[128];
+    char line[128];
+
+    while ((p = inst_inf_line(p, line, sizeof(line))) != NULL) {
+        if (inst_inf_kv(line, description, cap, value, sizeof(value)) && index-- == 0) {
+            return value;
+        }
+    }
+    return NULL;
+}
+
+static BOOL class_fixture_enum(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type,
+                               DWORD index, SP_DRVINFO_DATA_A *node)
+{
+    (void)set; (void)data;
+    CHECK(type == classFixtureList && node->cbSize == sizeof(*node),
+          "enumerate nodes in the requested per-device list");
+    /* The fixture devnode has USB hardware IDs. The decorated models have only manual IDs. */
+    if (type == INST_SPDIT_COMPATDRIVER ||
+        class_fixture_model(index, node->Description, sizeof(node->Description)) == NULL) {
+        SetLastError(ERROR_NO_MORE_ITEMS);
+        return FALSE;
+    }
+    node->Index = index;
+    return TRUE;
+}
+
+static BOOL class_fixture_detail(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DRVINFO_DATA_A *node,
+                                 SP_DRVINFO_DETAIL_DATA_A *detail, DWORD size, DWORD *need)
+{
+    char description[64];
+
+    (void)set; (void)data; (void)size; (void)need;
+    /* Windows may report the staged INF under its published name. */
+    inst_copy(detail->InfFileName, classFixtureAlias ? "C:\\WIN\\INF\\oem42.inf" : refreshInf,
+              sizeof(detail->InfFileName));
+    CHECK(inst_inf_field(class_fixture_model(node->Index, description, sizeof(description)),
+                         0, detail->SectionName, sizeof(detail->SectionName)),
+          "read the class node's undecorated install section");
+    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+    return FALSE;
+}
+
+static BOOL class_fixture_select(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DRVINFO_DATA_A *node)
+{
+    (void)set; (void)data;
+    CHECK(classFixtureList == INST_SPDIT_CLASSDRIVER && classFixtureSelected == 0,
+          "select a single node while its class list is live");
+    classFixtureSelected = node->Index + 1;
+    return TRUE;
+}
+
+static BOOL class_fixture_selected(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DRVINFO_DATA_W *node)
+{
+    (void)set; (void)data;
+    return node->cbSize == sizeof(*node) && classFixtureSelected != 0;
+}
+
+static BOOL class_fixture_install(HWND owner, HDEVINFO set, SP_DEVINFO_DATA *data,
+                                  SP_DRVINFO_DATA_W *node, DWORD flags, BOOL *reboot)
+{
+    (void)owner; (void)set; (void)data; (void)node;
+    CHECK(!flags && classFixtureSelected && classFixtureList == INST_SPDIT_CLASSDRIVER,
+          "DiInstallDevice uses the selected class node and the existing prompt flags");
+    if (classFixtureDenied) {
+        SetLastError(0xE000023FUL);
+        return FALSE;
+    }
+    return refresh_install(refreshInstance, refreshInf, reboot);
+}
+
+static void *class_fixture_open(const char *path, const char *cls, DWORD style, unsigned *err)
+{
+    (void)cls; (void)err;
+    CHECK(style == INST_INF_STYLE_WIN4 && same_file(path, "C:\\RDC\\rdcumidi.inf"),
+          "read service metadata from the verified staged INF");
+    return (void *)classFixtureInf;
+}
+
+static void class_fixture_close(void *handle)
+{
+    CHECK(handle == classFixtureInf, "close the staged INF handle");
+}
+
+static BOOL class_fixture_actual(void *handle, const char *section, char *actual,
+                                 DWORD cap, DWORD *need, char **ext)
+{
+    (void)need; (void)ext;
+    inst_copy(actual, section, cap);
+    strcat(actual, ".NT");
+    return inst_inf_section((const char *)handle, actual) != NULL;
+}
+
+static BOOL class_fixture_next(INFCONTEXT *context, const char *key, INFCONTEXT *out)
+{
+    char line[128], name[32];
+    const char *p = context->Next;
+
+    while ((p = inst_inf_line(p, line, sizeof(line))) != NULL) {
+        if (inst_inf_kv(line, name, sizeof(name), out->Value, sizeof(out->Value)) &&
+            inst_eq(key, name)) {
+            out->Next = p;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL class_fixture_first(void *handle, const char *section, const char *key,
+                                INFCONTEXT *out)
+{
+    out->Next = inst_inf_section((const char *)handle, section);
+    return class_fixture_next(out, key, out);
+}
+
+static BOOL class_fixture_field(INFCONTEXT *ctx, DWORD index, char *field, DWORD cap, DWORD *need)
+{
+    (void)need;
+    return index > 0 && inst_inf_field(ctx->Value, (int)index - 1, field, cap);
+}
+
+static BOOL class_fixture_int(INFCONTEXT *ctx, DWORD index, int *value)
+{
+    char field[16];
+
+    if (!class_fixture_field(ctx, index, field, sizeof(field), NULL)) {
+        return FALSE;
+    }
+    *value = (int)strtol(field, NULL, 0);
+    return TRUE;
+}
+
+static FARPROC class_fixture_proc(const char *name)
+{
+    if (inst_eq(name, "SetupDiGetActualSectionToInstallA")) return (FARPROC)class_fixture_actual;
+    if (inst_eq(name, "SetupFindFirstLineA")) return (FARPROC)class_fixture_first;
+    if (inst_eq(name, "SetupFindNextMatchLineA")) return (FARPROC)class_fixture_next;
+    if (inst_eq(name, "SetupGetStringFieldA")) return (FARPROC)class_fixture_field;
+    return (FARPROC)class_fixture_int;
+}
+
+static void test_release_image_class_models(void)
+{
+    static const char inf[] = "C:\\RDC\\rdcumidi.inf";
+    static const char oem[] = "C:\\WIN\\INF\\oem41.inf";
+    static const char stored[] = "C:\\OLDSTORE\\rdcumidi.inf";
+    static const char live[] = "C:\\WIN\\System32\\Drivers\\rdcumidi.sys";
+    static const char newOem[] = "C:\\WIN\\INF\\oem42.inf";
+    static const char layout[] =
+        "[Version]\r\nProvider=Retro Driver Consortium\r\nDriverVer=%s\r\n"
+        "[Manufacturer]\r\nRDC=Models,NTx86.5.1\r\n"
+        "[Models]\r\nGeneric=RDCUMIDI,USB\\Class_01&SubClass_03&Prot_00\r\n"
+        "[Models.NTx86.5.1]\r\n%s"
+        "[RDCUMIDI.NT]\r\n"
+        "[RDCUMIDI.NT.Services]\r\nAddService=midiFilter,0,Filter\r\n"
+        "AddService=rdcumidi,0x00000002,Service\r\n"
+        "[Other.NT]\r\n"
+        "[Other.NT.Services]\r\nAddService=rdcumidi,0,Filter\r\n"
+        "AddService=foreign,0x00000002,Service\r\n";
+    static const char *const models[] = {
+        "Manual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n",
+        "Alternate=RDCUMIDI,RDCUMIDI_ALT\r\nManual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n",
+        "Alternate=RDCUMIDI,RDCUMIDI_ALT\r\nManual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n",
+        "",
+        "Foreign=Other,FOREIGN_BY_HAND\r\n",
+        "Manual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n",
+        "Manual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n",
+        "Manual=RDCUMIDI,RDCUMIDI_BY_HAND\r\n"
+    };
+    static const char advice[] = "Setup could not identify one driver model.";
+    enum { UNIQUE, PREFERRED, AMBIGUOUS, EMPTY, FOREIGN, DENIED, RESTART, ALIAS };
+    char oldInf[1024], newInf[1024];
+    int mode, result;
+
+    for (mode = UNIQUE; mode <= ALIAS; mode++) {
+        reset(1);
+        envNow.Major = 6;
+        envNow.Minor = 0;
+        strcpy(srcDir, "C:\\RDC");
+        rebindSys = "rdcumidi.sys";
+        rebindRow = INST_FN_MIDI;
+        applyImagePath = "System32\\Drivers\\rdcumidi.sys";
+        installedImageVersion = 1;
+        offeredImageVersion = 2;
+        refreshOriginal = "rdcumidi.inf";
+        refreshCalls = refreshNoReadback = refreshFail = 0;
+        refreshReboot = mode == RESTART;
+        api.StoreLocation = fixture_image_store;
+        api.CopyOem = fixture_stage_image;
+        api.UninstallOem = fixture_remove_image;
+        api.GetDiParams = refresh_get_di;
+        api.CallCi = class_fixture_call;
+        s98dev.SetDi = class_fixture_set;
+        s98dev.Build = class_fixture_build;
+        s98dev.Destroy = class_fixture_release;
+        s98dev.EnumDrv = class_fixture_enum;
+        s98dev.Detail = class_fixture_detail;
+        s98dev.Select = class_fixture_select;
+        s98dev.GetSelW = class_fixture_selected;
+        s98dev.DiInstall = class_fixture_install;
+        uasApi.OpenInf = class_fixture_open;
+        uasApi.CloseInf = class_fixture_close;
+        classFixtureInf = newInf;
+        classFixtureSelected = classFixtureList = 0;
+        classFixtureReleased = 0;
+        classFixtureDenied = mode == DENIED;
+        classFixtureAlias = mode == ALIAS;
+        classFixtureDescription = mode == PREFERRED ? "Manual" : "Old model";
+        padInfSection = "RDCUMIDI";
+        sprintf(oldInf, layout, "12/01/2026,0.1.1.0", models[mode]);
+        sprintf(newInf, layout, "12/02/2026,0.1.1.1", models[mode]);
+        release_text(inf, newInf, newHash);
+        release_text(oem, oldInf, oldHash);
+        release_text(stored, oldInf, oldHash);
+        fx_add("C:\\RDC\\rdcumidi.sys", newHash);
+        fx_add("C:\\OLDSTORE\\rdcumidi.sys", oldHash);
+        fx_add(live, oldHash);
+        devCount = 1;
+        memset(&devs[0], 0, sizeof(devs[0]));
+        strcpy(devs[0].Id, "1");
+        strcpy(devs[0].Service, "rdcumidi");
+        strcpy(devs[0].InfPath, "oem41.inf");
+        devs[0].InfPathState = devs[0].Present = 1;
+
+        result = fn_apply_image(INST_FN_MIDI, inf, NULL);
+        if (mode == UNIQUE || mode == PREFERRED || mode == ALIAS) {
+            CHECK(result == 1 && classFixtureSelected == (DWORD)(mode == PREFERRED ? 2 : 1) &&
+                  !flagFailed && !flagSteps && !imageRemoves && flagChanged && refreshCalls == 2 &&
+                  !imageRestart[0] && inst_eq(devs[0].InfPath, "oem42.inf") &&
+                  same_file(live, "C:\\RDC\\rdcumidi.sys"),
+                  "Vista rebinds MIDI through the unique or preferred class node");
+            if (mode == ALIAS) {
+                CHECK(strstr(output, "class node RDCUMIDI reports INF C:\\WIN\\INF\\oem42.inf"),
+                      "Vista logs a class node that reports the INF under another path");
+            }
+        } else if (mode == DENIED) {
+            CHECK(result == -1 && flagFailed && !flagSteps && imageRemoves == 1 &&
+                  !imageRestart[0] && strstr(output, "0xE000023F, ERROR_NO_AUTHENTICODE_CATALOG"),
+                  "Vista logs the symbolic install error and discards the rejected package");
+        } else if (mode == RESTART) {
+            CHECK(result == 2 && flagRestart && !flagFailed && !flagSteps && !imageRemoves &&
+                  imageRestart[0] && refreshCalls == 2 && file_state(newOem) == 1,
+                  "Vista keeps the selected class package and marker pending restart");
+        } else {
+            const char *line = strstr(output, advice);
+            CHECK(result == 4 && flagSteps && !flagFailed && !flagChanged &&
+                  inst_exit_code(0, flagFailed, flagRestart, flagSteps) == INST_EXIT_STEPS &&
+                  imageRemoves == 1 && file_state(newOem) == 0 && !classFixtureSelected &&
+                  !refreshCalls && !imageRestart[0] && inst_eq(devs[0].InfPath, "oem41.inf") &&
+                  same_file(oem, stored) && same_file(live, "C:\\OLDSTORE\\rdcumidi.sys") &&
+                  line && !strstr(line + 1, advice),
+                  "Vista keeps MIDI bound when the class list is ambiguous, empty or foreign");
+        }
+        CHECK(classFixtureReleased == 2 && !classFixtureList,
+              "the compatible and class driver lists are both released");
+    }
+    classFixtureAlias = 0;
+    classFixtureDescription = NULL;
+    refreshOriginal = NULL;
+    uasApi.OpenInf = NULL;
+    uasApi.CloseInf = NULL;
+}
+
+static void test_image_fixture_leaf(void)
+{
+    char dest[INST_PATH_CHARS], *leaf;
+
+    reset(1);
+    fx_add("C:\\LOCAL\\rdcumidi.inf", newHash);
+    CHECK(fixture_stage_image("rdcumidi.inf", srcDir, SPOST_PATH,
+                              INST_SP_COPY_NOOVERWRITE, dest, sizeof(dest), NULL, &leaf) &&
+          inst_eq(leaf, "oem42.inf") && file_state(dest) == 1,
+          "the staging fixture accepts a bare INF name");
 }
 
 static void test_function_image_nt(void)
 {
-    static const int rows[] = { INST_FN_MIDI, INST_FN_SERIAL, INST_FN_VIDEO };
+    static const int rows[] = { INST_FN_MIDI, INST_FN_SERIAL, INST_FN_VIDEO, INST_FN_AUDIO };
     static char oldVideo[] = "[Version]\r\nDriverVer = 01/01/2001,0.1.0.0\r\n[Driver.NT]\r\n";
     static char newVideo[] = "[Version]\r\nDriverVer=01/01/2001,0.1.1.0\r\n[Driver.NT]\r\n";
+    static char sameStamp[] = "[Version]\r\nDriverVer = 01/01/2001,0.1.1.0\r\n[Driver.NT]\r\n";
+    static char earlierMidi[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                               "DriverVer=01/01/2000,0.1.0.0\r\n[EarlierModels]\r\n";
+    static char earlierList[] = "rdcumidi.inf\r\nrdcumidi.sys\r\nrdcumidi.cat\r\nEND\r\n";
+    static const char *const videoIds[] = { "USB\\VID_0001&PID_0001", NULL };
     char live[INST_PATH_CHARS], source[INST_PATH_CHARS], inf[INST_PATH_CHARS];
     char imagePath[INST_PATH_CHARS];
     const FN_IMAGE *image;
     size_t i;
-    int mode;
+    enum { MARKER_DENIED = 19, BAD_COMPONENT, LATER_CANCEL,
+           LATER_UNREAD, LATER_FAIL };
+    int mode, minor;
 
-    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-        for (mode = 0; mode < (rows[i] == INST_FN_MIDI ? 8 : 4); mode++) {
+    for (minor = 0; minor <= 1; minor++) {
+      for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        for (mode = minor == 1 ? 0 : 4; mode <= LATER_FAIL; mode++) {
+            if ((mode >= 4 && rows[i] == INST_FN_SERIAL && mode != 4) ||
+                (mode == 17 && rows[i] != INST_FN_MIDI) ||
+                (mode == 18 && rows[i] != INST_FN_VIDEO) ||
+                (mode >= MARKER_DENIED && rows[i] != INST_FN_MIDI)) {
+                continue;
+            }
             reset(1);
             envNow.Major = mode >= 4 ? 6 : 5;
-            if (mode >= 4) {
-                envNow.Arch = INST_ARCH_AMD64;
-                installedImageVersion = 1;
-                offeredImageVersion = 2;
-                release_source(srcDir, INST_FN_MIDI);
-                release_source("C:\\STORE", INST_FN_MIDI);
-                api.StoreLocation = mode == 7 ? NULL : fixture_midi_apply_store;
-                if (mode == 5) {
-                    fx_add("C:\\STORE\\rdcumidi.sys", oldHash);
-                } else if (mode == 6) {
-                    fx_add("C:\\STORE\\rdcumidi.cat", oldHash);
-                }
+            envNow.Minor = minor;
+            if (mode == 18) {
+                strcpy(srcDir, "C:\\RDC\\CLASS");
             }
-            envNow.Minor = 1;
+            envNow.Arch = mode >= 4 && rows[i] != INST_FN_VIDEO &&
+                          rows[i] != INST_FN_SERIAL ? INST_ARCH_AMD64 : INST_ARCH_X86;
             CHECK(fn_apply_info(rows[i], &image), "NT row supplies image metadata");
             join(inf, sizeof(inf), srcDir, rows[i] == INST_FN_VIDEO ? INST_VID_INF :
-                 inst_fn_release_file(rows[i], &envNow, 0));
+                  rows[i] == INST_FN_AUDIO ? INST_AUDIO_INF :
+                  rows[i] == INST_FN_SERIAL ? "rdcuser2.inf" :
+                  inst_fn_release_file(rows[i], &envNow, 0));
             join(source, sizeof(source), srcDir, image->Sys);
             join(imagePath, sizeof(imagePath), "System32\\Drivers", image->Sys);
             join(live, sizeof(live), "C:\\WIN", imagePath);
@@ -4498,10 +5653,12 @@ static void test_function_image_nt(void)
             fx_add(source, newHash);
             fx_add(live, oldHash);
             fx_add("C:\\WIN\\INF\\oem41.inf", newHash);
-            fx_add("C:\\WIN\\INF\\oem42.inf", oldHash);
+            if (mode < 4) {
+                fx_add("C:\\WIN\\INF\\oem42.inf", oldHash);
+            }
             if (rows[i] == INST_FN_VIDEO) {
                 release_text(inf, newVideo, newHash);
-                release_text("C:\\WIN\\INF\\oem41.inf", oldVideo, oldHash);
+                release_text("C:\\WIN\\INF\\oem41.inf", mode == 11 ? sameStamp : oldVideo, oldHash);
             }
             devCount = 2;
             memset(devs, 0, 2 * sizeof(devs[0]));
@@ -4516,6 +5673,91 @@ static void test_function_image_nt(void)
             devs[1].Present = mode != 2;
             applyImagePath = mode == 3 ? "C:\\OTHER.SYS" : imagePath;
             queueNt = mode == 1;
+            if (mode >= 4) {
+                const char *members[3];
+                char path[INST_PATH_CHARS];
+                int j;
+
+                members[0] = strrchr(inf, '\\') + 1;
+                members[1] = image->Sys;
+                members[2] = rows[i] == INST_FN_MIDI ? "rdcumidi.cat" :
+                             rows[i] == INST_FN_AUDIO ? INST_AUDIO_CAT : NULL;
+                rebindSys = image->Sys;
+                rebindRow = rows[i];
+                strcpy(devs[0].Id, "1");
+                devs[0].Present = mode != 5;
+                devs[0].RegOnly = mode == 5;
+                refreshOriginal = members[0];
+                refreshCalls = refreshBuilt = refreshSelected = refreshReleased = 0;
+                api.StoreLocation = mode == 7 ? NULL : fixture_image_store;
+                api.CopyOem = fixture_stage_image;
+                api.UninstallOem = fixture_remove_image;
+                api.GetDiParams = refresh_get_di;
+                api.CallCi = refresh_call_ci;
+                s98dev.SetDi = refresh_set_di;
+                s98dev.Build = refresh_build;
+                s98dev.Destroy = refresh_release;
+                s98dev.GetSelW = refresh_get_selected;
+                s98dev.DiInstall = refresh_di_install;
+                restageBadCat = mode == 6;
+                refreshFail = mode == 8 || mode == 14 || mode == BAD_COMPONENT;
+                imageRemoveRefused = mode == 14;
+                imageCancel = mode == 13;
+                refreshNoReadback = mode == 9;
+                refreshReboot = mode == 10 || mode == 18 ||
+                                mode == MARKER_DENIED || mode >= LATER_CANCEL;
+                imageMarkerDenied = mode == MARKER_DENIED;
+                imageBadComponent = mode == BAD_COMPONENT;
+                refreshCancel = mode == LATER_CANCEL;
+                imageSecondUnread = mode == LATER_UNREAD;
+                imageSecondFailure = mode == LATER_FAIL;
+                if (mode >= LATER_CANCEL) {
+                    devs[1] = devs[0];
+                    strcpy(devs[1].Id, "2");
+                }
+                rebindLostOwner = mode == 12;
+                installedImageVersion = offeredImageVersion = 2;
+                for (j = 0; j < 3 && members[j] != NULL; j++) {
+                    join(path, sizeof(path), "C:\\OLDSTORE", members[j]);
+                    fx_add(path, oldHash);
+                    if (j == 2) {
+                        join(path, sizeof(path), srcDir, members[j]);
+                        fx_add(path, newHash);
+                    }
+                }
+                release_text(inf, newVideo, newHash);
+                release_text("C:\\WIN\\INF\\oem41.inf", mode == 11 ? sameStamp : oldVideo, oldHash);
+                join(path, sizeof(path), "C:\\OLDSTORE", members[0]);
+                release_text(path, mode == 11 ? sameStamp : oldVideo,
+                             mode == 15 ? newHash : oldHash);
+                if (mode == 16) {
+                    char *publishedLeaf;
+
+                    CHECK(fixture_stage_image(inf, srcDir, SPOST_PATH, INST_SP_COPY_NOOVERWRITE,
+                                              path, sizeof(path), NULL, &publishedLeaf),
+                          "seed a previously staged package");
+                    refreshFail = 1;
+                }
+                if (mode == 17) {
+                    INST_U32 tag = 0;
+                    int member;
+                    const char *oldOem = "C:\\WIN\\INF\\oem41.inf";
+
+                    release_text(oldOem, earlierMidi, oldHash);
+                    for (member = 0; member < 3; member++) {
+                        join(path, sizeof(path), "C:\\OLDSTORE", members[member]);
+                        release_text(path, member == 0 ? earlierMidi : "old", oldHash);
+                        CHECK(tag_file(members[member], path, &tag),
+                              "hash each member of the complete earlier release");
+                    }
+                    local_copy_name(tag, applyArchiveTag, sizeof(applyArchiveTag));
+                    release_tagged(applyArchiveTag, earlierList, "old", oldHash);
+                    for (member = 0; member < 3; member++) {
+                        sprintf(path, "C:\\LEGACY\\%s\\%s", applyArchiveTag, members[member]);
+                        release_text(path, member == 0 ? earlierMidi : "old", oldHash);
+                    }
+                }
+            }
             if (mode == 2 || mode == 3) {
                 CHECK(fn_apply_image(rows[i], inf, "oem41.inf") == -1 &&
                       flagFailed && !flagChanged && !flagRestart && !same_file(live, source),
@@ -4525,6 +5767,25 @@ static void test_function_image_nt(void)
                       flagRestart && !flagFailed && same_file(queuedFrom, source) &&
                       !same_file(live, source) && fn_apply_pending_nt() == 1,
                       "NT queues the verified image and retains the pending guard");
+                if (rows[i] == INST_FN_AUDIO) {
+                    opts.Uninstall = opts.List = 1;
+                    flagRestart = 0;
+                    output[0] = '\0';
+                    CHECK(run_uninstall_nt() == INST_EXIT_STEPS &&
+                          strstr(output, "a function driver update is pending") &&
+                          !flagRestart && !scanCalls && same_file(queuedFrom, source) &&
+                          !same_file(live, source),
+                          "Audio preview stops before withdrawing the queued driver");
+                    opts.List = 0;
+                    opts.Yes = 1;
+                    output[0] = '\0';
+                    CHECK(run_uninstall_nt() != INST_EXIT_DONE &&
+                          strstr(output, "a function driver update is pending") &&
+                          flagRestart && !scanCalls && same_file(queuedFrom, source) &&
+                          !same_file(live, source),
+                          "Audio uninstall stops before the queued image could return");
+                    opts.Uninstall = 0;
+                }
                 CHECK(fn_apply_image(rows[i], inf, NULL) == -1 &&
                       CopyFileA(queuedFrom, live, 0), "NT waits for the queued rename");
                 applyQueuedNt[0] = '\0';
@@ -4532,45 +5793,221 @@ static void test_function_image_nt(void)
                 CHECK(fn_apply_image(rows[i], inf, NULL) == 1 && !flagRestart && !flagFailed,
                       "NT verifies the installed bytes after restart");
             } else if (mode >= 4) {
-                CHECK(fn_apply_image(rows[i], inf, NULL) == 0 &&
-                      !flagFailed && !flagRestart && !flagChanged && !same_file(live, source) &&
-                      strstr(output, "rdcumidi.sys: use Device Manager Update Driver"),
-                      "Vista leaves the bound image and advises a manual update");
-                installedImageVersion = 3;
-                output[0] = '\0';
-                CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && !output[0] &&
-                      !same_file(live, source), "Vista has no advice for a newer installed image");
-                installedImageVersion = offeredImageVersion;
-                CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && !output[0] &&
-                      !same_file(live, source), "Vista has no advice for an equal-version rebuild");
-                CHECK(CopyFileA(source, live, 0), "fixture updates the bound image");
-                output[0] = '\0';
-                CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && !output[0],
-                      "Vista has no advice for a current image");
+                int result;
+                if (mode == 4 && rows[i] == INST_FN_MIDI) {
+                    installedImageVersion = 3;
+                    CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && !copies &&
+                          !flagChanged && !same_file(live, source),
+                          "Vista keeps a newer installed image without staging");
+                    installedImageVersion = offeredImageVersion;
+                }
+                if (mode == 4 && rows[i] == INST_FN_VIDEO) {
+                    opts.List = 1;
+                    lastScanOk = 0;
+                    CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && scanCalls == 1 &&
+                          strstr(output, "Setup would update the installed driver.") && !copies,
+                          "the Vista video preview scans when there is no prior inventory");
+                    opts.List = 0;
+                }
+                if (mode == 18) {
+                    videoFixture = 1;
+                    api.UpdateDriver = fixture_update_driver;
+                    CHECK(cls_stage_one(INST_VID_INF, 1, videoIds, 1, "oem41.inf") &&
+                          flagRestart && !flagFailed && !imageRemoves && copies == 1 &&
+                          inst_eq(videoRecorded, "oem42.inf") && !videoBinds,
+                          "Vista records the reboot-pending video package and preserves both packages");
+                    CHECK(cls_stage_one(INST_VID_INF, 1, videoIds, 1, videoRecorded) &&
+                          copies == 1 && refreshBuilt == 1 && !videoBinds,
+                          "the video stage does not repeat a pending rebind");
+                    continue;
+                }
+                result = fn_apply_image(rows[i], inf, NULL);
+                refreshCancel = 0;
+                if (mode >= LATER_CANCEL) {
+                    int kept = result == 2 && flagRestart &&
+                               inst_eq(imageRestart, image->Service) && !imageRemoves &&
+                               copies == 1 && file_state("C:\\WIN\\INF\\oem41.inf") == 1 &&
+                               file_state("C:\\WIN\\INF\\oem42.inf") == 1;
+                    int reported = strstr(output, "rdcumidi.sys: installed image update failed.") != NULL;
+
+                    if (mode == LATER_CANCEL) {
+                        CHECK(kept && !flagFailed && !reported && refreshCalls == 2,
+                              "later cancellation preserves the accepted restart without reporting failure");
+                    } else if (mode == LATER_UNREAD) {
+                        CHECK(kept && flagFailed && reported && refreshCalls == 2 &&
+                              imageUnreadReads == 1,
+                              "a later unread binding reports failure and preserves the accepted restart");
+                    } else {
+                        CHECK(kept && flagFailed && reported && refreshCalls == 6,
+                              "a later install failure is reported and preserves the accepted restart");
+                    }
+                } else if (mode == MARKER_DENIED) {
+                    CHECK(result == -1 && flagFailed && !flagRestart && !refreshCalls &&
+                          !imageRestart[0] && copies == 1 && imageRemoves == 1 &&
+                          !file_state("C:\\WIN\\INF\\oem42.inf"),
+                          "a denied restart marker stops before install and removes the new package");
+                } else if (mode == BAD_COMPONENT) {
+                    CHECK(result == -1 && flagFailed && refreshCalls == 2 && !imageRestart[0] &&
+                          copies == 1 && imageRemoves == 1 &&
+                          !file_state("C:\\WIN\\INF\\oem42.inf"),
+                          "the destination path identifies the package to undo after a bad component");
+                } else if (rows[i] == INST_FN_SERIAL) {
+                    CHECK(result == 0 && !flagFailed && !copies && !refreshCalls &&
+                          !same_file(live, source) && !inst_fn_for(rows[i], &envNow),
+                          "Vista refuses the XP-only serial release without touching its binding");
+                } else if (mode == 17) {
+                    CHECK(result == 1 && copies == 1 && refreshBuilt == 1 &&
+                          inst_eq(devs[0].InfPath, "oem42.inf") && same_file(live, source),
+                          "Vista rebinds a version-bumped release with a changed INF and complete older media");
+                } else if (mode == 4 || mode == 5 || mode == 11 ||
+                           (mode == 6 && rows[i] == INST_FN_VIDEO)) {
+                    char oldSys[INST_PATH_CHARS];
+
+                    join(oldSys, sizeof(oldSys), "C:\\OLDSTORE", image->Sys);
+                    CHECK(result == 1 && copies == 1 && refreshCalls == 2 &&
+                          inst_eq(devs[0].InfPath, "oem42.inf") && same_file(live, source) &&
+                          !same_file(oldSys, source) && !flagFailed,
+                          "Vista stages and rebinds from an older store package");
+                    CHECK(fn_apply_image(rows[i], inf, NULL) == 1 && copies == 1 &&
+                          refreshBuilt == 1 && refreshReleased == 1,
+                          "completed Vista rebind is not repeated");
+                    if (mode == 11) {
+                        CHECK(!imageRemoves && file_state("C:\\WIN\\INF\\oem42.inf") == 1,
+                              "the equal-stamp rebind keeps its installed package");
+                    }
+                } else if (mode == 12) {
+                    CHECK(result == -1 && flagFailed && copies == 1 &&
+                          !refreshCalls && !same_file(live, source),
+                          "Vista rechecks the owned binding if it changes during staging");
+                    CHECK(imageRemoves == 1 && !file_state("C:\\WIN\\INF\\oem42.inf"),
+                          "a binding changed during staging leaves no new package");
+                } else if (mode == 10) {
+                    CHECK(result == 2 && flagRestart && !flagFailed && copies == 1 &&
+                          !imageRemoves && file_state("C:\\WIN\\INF\\oem42.inf") == 1 &&
+                          !same_file(live, source),
+                          "Vista accepts a restart-dependent rebind and keeps its staged package");
+                    flagRestart = flagChanged = refreshReboot = 0;
+                    CHECK(fn_apply_image(rows[i], inf, NULL) == 2 && copies == 1 &&
+                          refreshBuilt == 1 && flagRestart && !flagChanged && !flagFailed &&
+                          inst_eq(imageRestart, image->Service),
+                          "Vista pending restart does not stage or rebind again");
+                    CHECK(fn_apply_pending_nt() == 1, "Vista pending rebind also guards uninstall");
+                    imageRestart[0] = '\0';
+                    refreshReboot = flagRestart = 0;
+                    CHECK(CopyFileA(source, live, 0), "apply the PnP copy at restart");
+                    strcpy(devs[0].InfPath, "oem42.inf");
+                    CHECK(fn_apply_image(rows[i], inf, NULL) == 1 && copies == 1 &&
+                          refreshBuilt == 1 && !flagRestart && !flagFailed,
+                          "Vista verifies the completed restart without staging again");
+                } else if (mode == 13) {
+                    CHECK(result == 3 && !flagFailed && !copies && !refreshCalls &&
+                          !strstr(output, "installed image update failed"),
+                          "a cancelled Vista rebind leaves the row without a failure");
+                } else if (mode == 15) {
+                    CHECK(result == -1 && !copies && !refreshCalls && !same_file(live, source),
+                          "Vista refuses an older OEM INF that disagrees with the actual store");
+                } else {
+                    CHECK(result == -1 && !same_file(live, source) && flagFailed && !flagRestart,
+                          "Vista retains the old image when staging or binding is incomplete");
+                    CHECK(refreshCalls == (mode >= 8 ? 2U : 0U),
+                          "a failed store check prevents the instance install");
+                    if (mode == 6 || mode == 8 || mode == 9) {
+                        CHECK(imageRemoves == 1 && !file_state("C:\\WIN\\INF\\oem42.inf"),
+                              "Vista undoes a newly staged package after a failed rebind");
+                    } else if (mode == 14) {
+                        CHECK(imageRemoves == 1 && file_state("C:\\WIN\\INF\\oem42.inf") &&
+                              strstr(output, "Setup retained the staged package oem42.inf."),
+                              "Vista records the staged name if Windows refuses removal");
+                    } else if (mode == 16) {
+                        CHECK(!imageRemoves && copies == 1 && file_state("C:\\WIN\\INF\\oem42.inf"),
+                              "a failed rebind preserves the already staged package");
+                    }
+                    if (mode == 8) {
+                        refreshFail = flagFailed = 0;
+                        CHECK(fn_apply_image(rows[i], inf, NULL) == 1 &&
+                              same_file(live, source) && !flagFailed,
+                              "a failed per-instance install can be retried");
+                    }
+                }
             } else {
                 CHECK(fn_apply_image(rows[i], inf, NULL) == 1 &&
                       flagRestart && !flagFailed && same_file(live, source),
                       "NT replaces the verified resident image and requests a restart");
             }
         }
+      }
+    }
+}
+
+static int fixture_audio_apply_store(const char *oem, void *alt, const char *locale,
+                                     char *path, DWORD cap, DWORD *needed)
+{
+    (void)alt; (void)locale; (void)needed;
+    CHECK(inst_eq(oem, "oem41.inf"), "check the bound Audio store package");
+    inst_copy(path, "C:\\STORE\\" INST_AUDIO_INF, cap);
+    return 1;
+}
+
+static void test_audio_store(void)
+{
+    static const char media[] = "C:\\MEDIA";
+    static const char *const members[] = { INST_AUDIO_INF, INST_AUDIO_SYS, INST_AUDIO_CAT };
+    char stored[INST_PATH_CHARS], source[INST_PATH_CHARS], target[INST_PATH_CHARS];
+    int i, amd64;
+
+    for (amd64 = 0; amd64 < 2; amd64++) {
+        reset(1);
+        envNow.Major = 6;
+        envNow.Arch = amd64 ? INST_ARCH_AMD64 : INST_ARCH_X86;
+        api.StoreLocation = fixture_audio_apply_store;
+        for (i = 0; i < 2 + amd64; i++) {
+            join(source, sizeof(source), media, members[i]);
+            join(target, sizeof(target), "C:\\STORE", members[i]);
+            fx_add(source, newHash);
+            fx_add(target, newHash);
+        }
+        CHECK(fn_release_store(INST_FN_AUDIO, "oem41.inf", media, stored) == 1,
+              "Audio store verifies the complete package for its architecture");
+        for (i = 0; i < 2 + amd64; i++) {
+            join(target, sizeof(target), "C:\\STORE", members[i]);
+            fx_delete(target);
+            CHECK(fn_release_store(INST_FN_AUDIO, "oem41.inf", media, stored) == -1,
+                  "Audio store rejects an unreadable member");
+            fx_add(target, oldHash);
+            CHECK(fn_release_store(INST_FN_AUDIO, "oem41.inf", media, stored) == 0,
+                  "Audio store rejects a changed member");
+            fx_add(target, newHash);
+        }
     }
 }
 
 static void test_release_image_preview(void)
 {
-    static const char advice[] = "rdcumidi.sys: use Device Manager Update Driver";
+    static const char advice[] = "rdcumidi.sys: Setup would update the installed driver.";
+    static const char unread[] = "rdcumidi.sys: Setup could not check for an installed driver update.";
+    static char foreign[] = "[Version]\r\nProvider=Foreign\r\n"
+                                  "DriverVer=01/01/2000,0.1.0.0\r\n";
+    static char earlier[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                                  "DriverVer=01/01/2000,0.1.0.0\r\n; earlier models\r\n";
+    static char selected[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                                   "DriverVer=01/01/2001,0.1.1.0\r\n";
     static const char live[] = "C:\\WIN\\System32\\Drivers\\rdcumidi.sys";
     const char *line;
 
     reset(1);
     opts.List = 1;
     envNow.Major = 6;
+    envNow.Minor = 0;
     envNow.Arch = INST_ARCH_AMD64;
     strcpy(root, "C:\\PKG");
     release_source("C:\\PKG\\USBDRV\\midi\\nt-x64", INST_FN_MIDI);
+    release_source("C:\\STORE", INST_FN_MIDI);
+    release_text("C:\\STORE\\rdcumidi.inf", selected, newHash);
+    api.StoreLocation = fixture_image_store;
+    release_text("C:\\PKG\\USBDRV\\midi\\nt-x64\\rdcumidi.inf", selected, newHash);
     fnChoice.Tick[INST_FN_MIDI] = 1;
     fx_add(live, oldHash);
-    fx_add("C:\\WIN\\INF\\oem41.inf", oldHash);
+    release_text("C:\\WIN\\INF\\oem41.inf", foreign, oldHash);
     fx_add("C:\\WIN\\INF\\oem42.inf", newHash);
     devCount = 2;
     strcpy(devs[0].Id, "other");
@@ -4591,18 +6028,60 @@ static void test_release_image_preview(void)
     devCount = 1;
     output[0] = '\0';
     cls_print_plan();
-    CHECK(!strstr(output, advice), "/list has no advice for a foreign binding");
+    CHECK(!strstr(output, advice) && !strstr(output, unread),
+          "/list has no advice for a readable foreign binding");
+    release_text("C:\\WIN\\INF\\oem41.inf", earlier, oldHash);
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, unread) && !strstr(output, advice),
+          "/list reports an earlier RDC INF whose release media cannot be verified");
+    release_text("C:\\WIN\\INF\\oem41.inf", selected, newHash);
+    release_text("C:\\OLDSTORE\\rdcumidi.inf", selected, newHash);
+    fx_add("C:\\OLDSTORE\\rdcumidi.sys", oldHash);
+    fx_add(live, newHash);
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, advice) && !strstr(output, unread) && !copies,
+          "/list reports the stale store even when the installed image matches");
+    release_text("C:\\WIN\\INF\\oem41.inf",
+                 "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                 "; unrecognized release identity\r\n", oldHash);
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, unread) && !strstr(output, advice),
+          "/list explains why a different RDC package cannot be verified");
+    fx_add(live, oldHash);
+    release_text("C:\\WIN\\INF\\oem41.inf", foreign, oldHash);
     devCount = 2;
+    fx_delete("C:\\WIN\\INF\\oem42.inf");
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, unread) && strlen(unread) <= INST_COLUMNS &&
+          !strstr(output, advice) && !flagChanged && !flagSteps,
+          "/list reports a missing OEM INF within the console width");
+    fx_add("C:\\WIN\\INF\\oem42.inf", newHash);
+    fx_delete("C:\\WIN\\INF\\oem41.inf");
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, unread) && strstr(output, advice),
+          "/list reports both an unreadable binding and a verified update on the row");
+    release_text("C:\\WIN\\INF\\oem41.inf", foreign, oldHash);
+    devs[1].InfPathState = -1;
+    output[0] = '\0';
+    cls_print_plan();
+    CHECK(strstr(output, unread) && !strstr(output, advice),
+          "/list reports an unreadable device binding");
+    devs[1].InfPathState = 1;
     applyImagePath = "C:\\OTHER.SYS";
     output[0] = '\0';
     cls_print_plan();
-    CHECK(strstr(output, "rdcumidi.sys: Setup could not check whether") &&
+    CHECK(strstr(output, unread) &&
           !strstr(output, advice) && !flagChanged && !flagSteps,
           "/list reports an unverified image path without suggesting an update");
     lastScanOk = 0;
     output[0] = '\0';
     cls_print_plan();
-    CHECK(strstr(output, "rdcumidi.sys: Setup could not check whether") &&
+    CHECK(strstr(output, unread) &&
           !strstr(output, advice) && !flagChanged && !flagSteps,
           "/list reports incomplete device inventory without suggesting an update");
 }
@@ -4702,23 +6181,53 @@ static void test_release_image_older_binding(void)
     }
 }
 
+/* Use the production copy callback and publish the staged INF. */
+static int project_offer_9x(const char *rel, const char *inf)
+{
+    static const char path[] = "ext-eng-offer-journal.tmp";
+    COPY_CTX copy;
+    char staged[INST_PATH_CHARS];
+    int ok;
+
+    copy.Dir = "C:\\RDC\\RDCUINST.NEW";
+    copy.Count = 0;
+    copy.List = fopen(path, "w+b");
+    if (copy.List == NULL) { return 0; }
+    ok = copy_one(rel, &copy);
+    fclose(copy.List);
+    CHECK(remove(path) == 0, "remove the offer projection fixture journal");
+    flat_join(staged, sizeof(staged), copy.Dir, rel);
+    return ok && MoveFileA(staged, inf);
+}
+
 static void test_function_image_9x(void)
 {
     static const int rows[] = {
-        INST_FN_MIDI, INST_FN_PRINTER, INST_FN_SERIAL, INST_FN_VIDEO, INST_FN_UAC1
+        INST_FN_MIDI, INST_FN_PRINTER, INST_FN_SERIAL, INST_FN_VIDEO, INST_FN_UAC1,
+        INST_FN_AUDIO
+    };
+    static const char *const refusals[] = {
+        "differs from the projected bytes (matches the unprojected package)",
+        "staged INF is not listed in the flat-copy journal",
+        "could not read or prepare INF bytes for verification",
+        "differs from the projected bytes and the unprojected package",
+        "could not read the flat-copy journal"
     };
     static const char monitor[] = "C:\\WIN\\SYSTEM\\rdcuprmn.dll";
     static const char monitorSide[] = "C:\\WIN\\SYSTEM\\rdcuprmn.IN$";
+    static char original[] = "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
     const FN_IMAGE *image;
     const char *infRel, *sysRel, *name, *monRel;
     char live[INST_PATH_CHARS], side[INST_PATH_CHARS], source[INST_PATH_CHARS];
     char inf[INST_PATH_CHARS], installed[INST_PATH_CHARS], pkg[INST_PATH_CHARS];
     char list[512], text[512], hash[65], shared[64];
+    char projected[INST_PATH_CHARS + sizeof(original) + 2];
+    char dir[INST_PATH_CHARS];
     size_t i;
     int mode;
 
     for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-        for (mode = 0; mode < 5; mode++) {
+        for (mode = 0; mode < 10; mode++) {
             reset(0);
             strcpy(root, "C:\\PKG");
             strcpy(srcDir, "C:\\RDC");
@@ -4727,16 +6236,44 @@ static void test_function_image_9x(void)
             sysRel = inst_pkg_rel(INST_FAM_9X, image->Sys);
             monRel = inst_pkg_rel(INST_FAM_9X, "rdcuprmn.dll");
             name = strrchr(infRel, '\\') + 1;
-            sprintf(list, "%s\r\n%s\r\n%s\r\nEND\r\n", infRel, sysRel, monRel);
-            release_text("C:\\RDC\\RDCUINST.LST", list, newHash);
-            join(inf, sizeof(inf), srcDir, infRel);
-            join(source, sizeof(source), srcDir, sysRel);
+            sprintf(list, "USBDRV\\98-ME\\%s\r\nUSBDRV\\98-ME\\%s\r\n"
+                    "USBDRV\\98-ME\\rdcuprmn.dll\r\nEND\r\n", name, image->Sys);
+            flat_join(inf, sizeof(inf), srcDir, infRel);
+            flat_join(source, sizeof(source), srcDir, sysRel);
             join(pkg, sizeof(pkg), root, infRel);
-            fx_add(inf, newHash);
-            fx_add(pkg, newHash);
+            inst_copy(dir, inf, sizeof(dir));
+            *strrchr(dir, '\\') = '\0';
+            sprintf(projected, "[SourceDisksNames]\r\n1=%%Disk%%,,,\"%s\"\r\n", dir);
+            inst_sha256((const unsigned char *)original, strlen(original), hash);
+            release_text(pkg, original, hash);
+            if (!project_offer_9x(infRel, inf)) {
+                CHECK(0, "stage and publish the image apply INF");
+                continue;
+            }
+            CHECK(!same_file(pkg, inf), "Setup writes a different INF for 9x image apply");
+            inst_sha256((const unsigned char *)projected, strlen(projected), hash);
+            CHECK(fx_file(inf) != NULL && inst_eq(fx_file(inf)->sha, hash),
+                  "Setup wrote the expected media path");
+            if (mode == 5) {
+                inst_sha256((const unsigned char *)original, strlen(original), hash);
+                release_text(inf, original, hash);
+            }
+            if (mode == 7) {
+                fx_file(inf)->state = -1;
+            } else if (mode == 8) {
+                release_text(inf, "foreign INF", oldHash);
+            }
+            if (mode != 9) {
+                release_text("C:\\RDC\\RDCUINST.LST", mode == 6 ? "END\r\n" : list, newHash);
+            }
             join(pkg, sizeof(pkg), root, sysRel);
             fx_add(source, newHash);
             fx_add(pkg, mode == 3 ? oldHash : newHash);
+            if (rows[i] == INST_FN_SERIAL && mode == 0) {
+                CHECK(fn_apply_image(rows[i], inf, NULL) == 0 && !flagFailed && !queue9x,
+                      "9x serial with no binding accepts the projected offer");
+                flagFailed = 0;
+            }
             join(live, sizeof(live), "C:\\WIN\\System32\\Drivers", image->Sys);
             own_variant(live, ".IN$", side, sizeof(side));
             fx_add(live, oldHash);
@@ -4770,13 +6307,14 @@ static void test_function_image_9x(void)
             residentFixture = 1;
             if (rows[i] == INST_FN_PRINTER) {
                 monitorDriver = "rdcuprmn.dll";
-                join(pkg, sizeof(pkg), srcDir, monRel);
+                flat_join(pkg, sizeof(pkg), srcDir, monRel);
                 fx_add(pkg, newHash);
                 join(pkg, sizeof(pkg), root, monRel);
                 fx_add(pkg, newHash);
                 fx_add(monitor, oldHash);
             }
             if (mode == 0) {
+                frontLocked = rows[i] == INST_FN_AUDIO;
                 CHECK(fn_apply_image(rows[i], inf, NULL) == -1 &&
                       flagRestart && !flagFailed && same_file(side, source) &&
                       !same_file(live, source), "9x queues only the verified owned SYS bytes");
@@ -4785,6 +6323,15 @@ static void test_function_image_9x(void)
                           "9x stages the registered printer monitor under SYSTEM");
                     fx_delete(monitor);
                     CHECK(MoveFileA(monitorSide, monitor), "WININIT applies the monitor");
+                }
+                if (rows[i] == INST_FN_AUDIO) {
+                    char pending[64];
+
+                    CHECK(fn_apply_pending_9x("C:\\WIN", pending, sizeof(pending)) == 1 &&
+                          inst_eq(pending, INST_AUDIO_SYS) &&
+                          strstr(output, "rdcuaud.sys: installed image update pending restart."),
+                          "9x Audio reports and guards the queued replacement");
+                    fx_delete(wininitIni);
                 }
                 fx_delete(live);
                 CHECK(MoveFileA(side, live), "WININIT applies the SYS");
@@ -4795,7 +6342,11 @@ static void test_function_image_9x(void)
                 CHECK(fn_apply_image(rows[i], inf, NULL) == -1 &&
                       flagFailed && !flagRestart && !queue9x && file_state(side) == 0,
                       mode == 4 ? "9x refuses a disconnected foreign binding" :
-                      "9x refuses unowned NTMPDriver or INF, and divergent flat media");
+                      "9x refuses unowned or unverified flat media");
+                if (mode >= 5) {
+                    CHECK(strstr(output, refusals[mode - 5]) != NULL,
+                          "the log identifies why the staged INF was refused");
+                }
             }
         }
     }
@@ -4815,8 +6366,8 @@ static void test_unverified_printer_monitor(void)
         strcpy(root, "C:\\PKG");
         strcpy(srcDir, "C:\\RDC");
         release_text("C:\\RDC\\RDCUINST.LST",
-                     "USBDRV\\printer\\98-me\\rdcuprmn.dll\r\nEND\r\n", newHash);
-        fx_add("C:\\RDC\\USBDRV\\printer\\98-me\\rdcuprmn.dll", newHash);
+                     "USBDRV\\98-ME\\rdcuprmn.dll\r\nEND\r\n", newHash);
+        fx_add("C:\\RDC\\USBDRV\\98-ME\\rdcuprmn.dll", newHash);
         fx_add("C:\\PKG\\USBDRV\\printer\\98-me\\rdcuprmn.dll", newHash);
         fx_add(monitor, oldHash);
         residentFixture = 1;
@@ -4834,7 +6385,7 @@ static void test_storage_image_restart(void)
     static const char inf[] = "C:\\WIN\\INF\\rdcumsc.inf";
     static const char source[] = "C:\\PKG\\rdcumsc.sys";
     static const char sourceInf[] = "C:\\PKG\\rdcumsc.inf";
-    char what[64], nextHash[65];
+    char what[65], nextHash[65];
     int mode, puts;
 
     memset(nextHash, 'C', 64);
@@ -4879,7 +6430,17 @@ static void test_storage_image_restart(void)
               queue9x == 1 && fn_apply_pending_9x("C:\\WIN", what, sizeof(what)) == 1 &&
               inst_eq(what, "rdcumsc.sys") && strstr(output, "then run Setup again"),
               "storage queues a verified side image after rollback");
+        CHECK(!strstr(output, "RegQueryValueExA OldHash; registry status 234") &&
+              !intent[0] && !oldRecord[0],
+              "locked storage finishes undo through the registry before WININIT");
         if (mode == 0) {
+            CHECK(strstr(applyQueued9x, "[rename]\r\n"
+                         "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys="
+                         "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.IN$\r\n") &&
+                  file_state("C:\\WIN\\WININIT.INI") == 1 && same_file(side, source) &&
+                  !same_file(image, source) && other_hash(inf, what) == 1 &&
+                  inst_eq(what, oldHash),
+                  "locked storage queues the new SYS in WININIT and keeps the old live pair");
             opts.List = opts.Uninstall = 1;
             flagRestart = flagSteps = 0;
             output[0] = '\0';
@@ -5103,8 +6664,8 @@ static void test_release_uninstall(void)
 
 static void test_release_9x_choices(void)
 {
-    static char prior[] = "USBDRV\\gamepad\\98-me\\rdcupad9.inf\r\n"
-                          "USBDRV\\serial\\98-me\\rdcuser9.inf\r\nEND\r\n";
+    static char prior[] = "USBDRV\\98-ME\\rdcupad9.inf\r\n"
+                          "USBDRV\\98-ME\\rdcuser9.inf\r\nEND\r\n";
     reset(0);
     classOwned = 1;
     strcpy(root, "C:\\PKG");
@@ -5135,8 +6696,8 @@ static void test_offer_9x(void)
     char list[256];
     int copies = 0;
     FX_FILE *journal;
-    static char rows[] = "USBDRV\\floppy\\98-me\\rdcuflp9.inf\r\n"
-                         "USBDRV\\floppy\\98-me\\rdcuflpm.inf\r\n";
+    static char rows[] = "USBDRV\\98-ME\\rdcuflp9.inf\r\n"
+                         "USBDRV\\98-ME\\rdcuflpm.inf\r\n";
     static char oldRows[] = "USBDRV\\retired\\98-me\\retired.inf\r\n";
     char nearLimit[256];
 
@@ -5168,7 +6729,7 @@ static void test_offer_9x(void)
     journal->size = (DWORD)strlen(oldRows);
     CHECK(devicepath_compose("C:\\INF;C:\\OLD\\USBDRV\\retired\\98-me",
                              "C:\\LEGACY", toolDir, list, sizeof(list), 1) &&
-          inst_eq(list, "C:\\INF;C:\\RDC;C:\\RDC\\USBDRV\\floppy\\98-me"),
+          inst_eq(list, "C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC"),
           "DevicePath adds the shared folder once and drops the retired folder");
     memset(nearLimit, 'x', 248);
     nearLimit[248] = '\0';
@@ -5176,9 +6737,9 @@ static void test_offer_9x(void)
     CHECK(devicepath_compose(nearLimit, "C:\\LEGACY", toolDir, list, sizeof(list), 1) &&
           strlen(list) == 255 && inst_9x_devicepath_room(list, 259) &&
           strstr(list, ";C:\\RDC") != NULL && strstr(list, "USBDRV") == NULL,
-          "ME gives the basic install folder priority over offers at the limit");
+          "ME keeps the root if the shared entry alone would exceed the limit");
     envNow.Minor = 10;
-    CHECK(devicepath_compose("C:\\INF;C:\\RDC;C:\\RDC\\USBDRV\\floppy\\98-me",
+    CHECK(devicepath_compose("C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC",
                              "C:\\LEGACY", NULL, list, sizeof(list), 0) &&
           inst_eq(list, "C:\\INF"), "uninstall withdraws the journaled offer");
     classOwned = 1;
@@ -5186,7 +6747,7 @@ static void test_offer_9x(void)
     CHECK(fn_read() && fnChoice.Tick[0], "a rerun reads the selection from the source list");
     inst_fn_tick(&fnChoice, &envNow, 0, 0);
     CHECK(!offer_9x_selected(floppy), "an explicit untick supersedes the recorded selection");
-    CHECK(devicepath_compose("C:\\INF;C:\\RDC;C:\\RDC\\USBDRV\\floppy\\98-me",
+    CHECK(devicepath_compose("C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC",
                              "C:\\LEGACY", toolDir, list, sizeof(list), 2) &&
           inst_eq(list, "C:\\INF;C:\\RDC"), "projection uses the unticked rerun choice");
     CHECK(inst_eng_fn_line(0, toolDir, list, sizeof(list)) &&
@@ -5194,6 +6755,194 @@ static void test_offer_9x(void)
           "the plan reports that the earlier 98 SE offer is withdrawn");
     offerCopy = NULL;
     offerJournal[0] = '\0';
+}
+
+
+static void test_shared_devicepath(void)
+{
+    static const char withdrawn[] =
+        "C:\\WINDOWS\\INF;C:\\RDCUSB\\USBDRV\\storage\\98-me";
+    static const char basePath[] =
+        "C:\\WINDOWS\\INF;C:\\RDCUSB\\USBDRV\\storage\\98-me"
+        ";C:\\RDCUSB\\USBDRV\\98-ME;C:\\RDCUSB";
+    static char baseList[] =
+        "#TAG 12345678\r\nrdcuxhci.sys\r\n"
+        "USBDRV\\98-ME\\rdcuas.inf\r\n"
+        "USBDRV\\98-ME\\rdcuvdu.inf\r\nEND\r\n";
+
+    static char legacyList[] =
+        "#TAG 12345678\r\nrdcuxhci.sys\r\n"
+        "USBDRV\\video\\98-me\\rdcuvdu.inf\r\n"
+        "USBDRV\\midi\\98-me\\rdcumidi.inf\r\nEND\r\n";
+    static const char oldWebcam[] = "C:\\RDCUSB\\USBDRV\\video\\98-me\\rdcuvdu.inf";
+    static const char expected[] =
+        "C:\\WINDOWS\\INF;C:\\RDCUSB\\USBDRV\\storage\\98-me"
+        ";C:\\RDCUSB\\USBDRV\\98-ME;C:\\RDCUSB";
+    static const char storageFile[] = "C:\\RDCUSB\\USBDRV\\storage\\98-me\\rdcurtsm.inf";
+    static const char foreignFile[] = "C:\\RDCUSB\\USBDRV\\video\\98-me\\USER.TXT";
+    static const char localInf[] = "C:\\RDCUSB\\USBDRV\\98-ME\\rdcuvdu.inf";
+    static const char *const allSystems[] = {
+        "rdcuas.inf", "rdcupad9.inf", "rdcumidi.inf", "rdcuser9.inf",
+        "rdcuaud.inf", "rdcuvdu.inf"
+    };
+    static const char *const only98SE[] = {
+        "rdcuflp9.inf", "rdcuprn.inf", "rdcuuac1.inf"
+    };
+    static const char *const onlyME[] = {
+        "rdcuflpm.inf", "rdcuprnm.inf", "rdcuptpm.inf"
+    };
+    static char inf[] = "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
+    char list[512], foreign[512], lengthNote[80];
+    char journal[INST_PATH_CHARS], path[INST_PATH_CHARS];
+    size_t priorOutput;
+    int i, run, mode, composed;
+
+    for (run = 0; run < 4; run++) {
+        reset(0);
+        pkgFam = INST_FAM_9X;
+        envNow.Minor = run >= 2 ? 90 : 10;
+        strcpy(root, "C:\\PKG");
+        strcpy(pkgDir, "C:\\PKG\\98-me");
+        strcpy(toolDir, "C:\\RDCUSB");
+        memset(pkgHave, 0, sizeof(pkgHave));
+        for (i = 0; i < instPkgFileCount; i++) {
+            const char *rel = instPkgFiles[i].Fam[INST_FAM_9X];
+            if (rel != NULL) {
+                join(path, sizeof(path), inst_starts(rel, "USBDRV\\") ? root : pkgDir, rel);
+                release_text(path, inf, oldHash);
+            }
+        }
+        usbInclude = tbInclude = fnReady = uasInclude = 1;
+        vidCarried = INST_VID_P_BOTH;
+        for (i = 0; i < INST_FN_COUNT; i++) {
+            fnChoice.Tick[i] = 1;
+        }
+        fx_add(storageFile, oldHash);
+        fx_add(foreignFile, oldHash);
+        if (run % 2 == 0) {
+            strcpy(devicePath, basePath);
+            join(journal, sizeof(journal), toolDir, INST_FLAT_LIST);
+            release_text(journal, baseList, oldHash);
+            fx_add(localInf, oldHash);
+            fx_add("C:\\RDCUSB\\USBDRV\\98-ME\\rdcuas.inf", oldHash);
+            CHECK(devicepath_compose(devicePath, toolDir, NULL, list, sizeof(list), 0) &&
+                  inst_eq(list, withdrawn), "withdraw the base shared folder and root");
+        } else if (run == 1) {
+            sprintf(devicePath, "%s;C:\\RDCUSB;C:\\RDCUSB\\USBDRV\\video\\98-me"
+                    ";C:\\RDCUSB\\USBDRV\\midi\\98-me", withdrawn);
+            join(journal, sizeof(journal), toolDir, INST_FLAT_LIST);
+            release_text(journal, legacyList, oldHash);
+            fx_add(oldWebcam, oldHash);
+            CHECK(devicepath_compose(devicePath, toolDir, NULL, list, sizeof(list), 0) &&
+                  inst_eq(list, withdrawn), "withdraw the earlier journaled per-kind paths");
+        } else {
+            strcpy(devicePath, withdrawn);
+        }
+        CHECK(devicepath_compose(devicePath, toolDir, toolDir, list, sizeof(list), 2) == DP_COMPOSED &&
+              inst_eq(list, expected), "all applicable 98 SE and ME families fit in one planned entry");
+        flatCopyFixture = 1;
+        if (!make_flat_copy()) {
+            CHECK(0, "commit the shared journal and payload");
+            flatCopyFixture = 0;
+            continue;
+        }
+        flatCopyFixture = 0;
+        CHECK(inst_eq(devicePath, withdrawn) && file_state(storageFile) == 1 &&
+              file_state(foreignFile) == 1,
+              "journal swap withdraws old paths and preserves storage and user media");
+        CHECK(!file_state(oldWebcam), "the pre-shared owned webcam copy is retired");
+        sprintf(lengthNote, "DevicePath composed (%lu characters):",
+                (unsigned long)strlen(expected));
+        CHECK(devicepath_write(toolDir) && !dpLeftOff && inst_eq(devicePath, expected) &&
+              strstr(output, lengthNote) != NULL,
+              "publish one shared entry, then the needed root, and log the composed length");
+        CHECK(file_state(localInf) == 1 &&
+              fx_file(localInf)->bytes != NULL &&
+              strstr(fx_file(localInf)->bytes, "C:\\RDCUSB\\USBDRV\\98-ME") != NULL &&
+              fn_apply_flat_file(inst_pkg_rel(INST_FAM_9X, INST_VID_INF), path) &&
+              inst_eq(path, localInf), "the present webcam is reachable and its projected INF verifies");
+        for (i = 0; i < (int)(sizeof(allSystems) / sizeof(allSystems[0])); i++) {
+            join(path, sizeof(path), "C:\\RDCUSB\\USBDRV\\98-ME", allSystems[i]);
+            CHECK(file_state(path) == 1, "a family common to 98 SE and ME was staged");
+        }
+        for (i = 0; i < (int)(sizeof(only98SE) / sizeof(only98SE[0])); i++) {
+            join(path, sizeof(path), "C:\\RDCUSB\\USBDRV\\98-ME", only98SE[i]);
+            CHECK(file_state(path) == (run < 2), "a 98 SE family was staged only on 98 SE");
+        }
+        for (i = 0; i < (int)(sizeof(onlyME) / sizeof(onlyME[0])); i++) {
+            join(path, sizeof(path), "C:\\RDCUSB\\USBDRV\\98-ME", onlyME[i]);
+            CHECK(file_state(path) == (run >= 2), "an ME family was staged only on ME");
+        }
+        CHECK(file_state("C:\\RDCUSB\\USBDRV\\98-ME\\README.TXT") == 0,
+              "Setup leaves the README in the extracted download");
+        /* The shared entry fits on its own, but the root has priority. */
+        strcpy(foreign, "C:\\RDCUSB\\CUSTOM;");
+        memset(foreign + strlen(foreign), 'x',
+               dp_9x_max() - strlen(";C:\\RDCUSB\\USBDRV\\98-ME") - strlen(foreign));
+        foreign[dp_9x_max() - strlen(";C:\\RDCUSB\\USBDRV\\98-ME")] = '\0';
+        for (mode = 1; mode <= 2; mode++) {
+            composed = devicepath_compose(foreign, toolDir, toolDir, list,
+                                          sizeof(list), mode);
+            CHECK(composed == (DP_COMPOSED | DP_OFFER_OFF) &&
+                  inst_eqn(list, foreign, strlen(foreign)) &&
+                  inst_eq(list + strlen(foreign), ";C:\\RDCUSB"),
+                  "the controller root has priority in the write and plan");
+        }
+        strcpy(devicePath, foreign);
+        CHECK(!file_state(oldWebcam), "the pre-shared owned webcam copy is retired");
+        sprintf(lengthNote, "DevicePath composed (%lu characters):",
+                (unsigned long)strlen(expected));
+        CHECK(devicepath_write(toolDir) && dpLeftOff == DP_OFFER_OFF &&
+              inst_eq(devicePath, list),
+              "Setup publishes the controller root and preserves the foreign list");
+        offer_devicepath_steps(toolDir);
+        CHECK(flagSteps && strstr(stepsText, "point the wizard at C:\\RDCUSB\\USBDRV\\98-ME"),
+              "overflow leaves the shared folder in the Finish steps");
+
+        memset(foreign, 'x', dp_9x_max() - 1);
+        foreign[dp_9x_max() - 1] = '\0';
+        strcpy(devicePath, foreign);
+        output[0] = stepsText[0] = '\0';
+        flagSteps = 0;
+        CHECK(!file_state(oldWebcam), "the pre-shared owned webcam copy is retired");
+        sprintf(lengthNote, "DevicePath composed (%lu characters):",
+                (unsigned long)strlen(expected));
+        CHECK(devicepath_write(toolDir) && devicepath_write(toolDir) &&
+              dpLeftOff == (DP_ROOT_OFF | DP_OFFER_OFF) &&
+              inst_eq(devicePath, foreign) && !strstr(output, "point the wizard at"),
+              "neither attempt emits manual steps when both folders are left off");
+        priorOutput = strlen(output);
+        offer_devicepath_steps(toolDir);
+        CHECK(flagSteps && inst_eq(stepsText, "\nWhat to do now\n"
+                 "DevicePath limit: point the wizard at C:\\RDCUSB.\n"
+                 "DevicePath limit: point the wizard at C:\\RDCUSB\\USBDRV\\98-ME.\n") &&
+              inst_eq(output + priorOutput, stepsText),
+              "the final steps print each omitted folder once and capture the instructions");
+
+        output[0] = stepsText[0] = '\0';
+        flagSteps = 0;
+        CHECK(!file_state(oldWebcam), "the pre-shared owned webcam copy is retired");
+        sprintf(lengthNote, "DevicePath composed (%lu characters):",
+                (unsigned long)strlen(expected));
+        CHECK(devicepath_write(toolDir) && dpLeftOff, "the first attempt still leaves folders off");
+        strcpy(devicePath, withdrawn);
+        CHECK(!file_state(oldWebcam), "the pre-shared owned webcam copy is retired");
+        sprintf(lengthNote, "DevicePath composed (%lu characters):",
+                (unsigned long)strlen(expected));
+        CHECK(devicepath_write(toolDir) && !dpLeftOff && inst_eq(devicePath, expected),
+              "a retry can publish both folders in order once room is freed");
+        offer_devicepath_steps(toolDir);
+        CHECK(!flagSteps && !stepsText[0] && !strstr(output, "point the wizard at"),
+              "a successful retry leaves no stale manual steps");
+
+        strcpy(devicePath, expected);
+        offerPruned[0] = '\0';
+        CHECK(devicepath_write(NULL) && inst_eq(devicePath, withdrawn) &&
+              flat_remove_list(toolDir, INST_FLAT_LIST) &&
+              !file_state(localInf) && inst_eq(offerPruned, "C:\\RDCUSB\\USBDRV\\98-ME") &&
+              file_state(storageFile) == 1,
+              "the flat uninstall withdraws and prunes the shared media, leaving Realtek to its journal");
+    }
 }
 
 static void test_video_and_audio_copy(void)
@@ -5204,8 +6953,8 @@ static void test_video_and_audio_copy(void)
         "USBDRV\\test\\uac1\\98-me\\rdcuuac1.inf", "USBDRV\\test\\uac1\\98-me\\rdcuuac1.sys",
         "USBDRV\\test\\uac1\\98-me\\README.TXT"
     };
-    static char rows[] = "USBDRV\\video\\98-me\\rdcuvdu.inf\n"
-                         "USBDRV\\test\\uac1\\98-me\\rdcuuac1.inf\n";
+    static char rows[] = "USBDRV\\98-ME\\rdcuvdu.inf\n"
+                         "USBDRV\\98-ME\\rdcuuac1.inf\n";
     char path[INST_PATH_CHARS], line[INST_PATH_CHARS], projected[512];
     int i, copies;
     FX_FILE *f;
@@ -5228,8 +6977,8 @@ static void test_video_and_audio_copy(void)
     fnServed[INST_FN_VIDEO] = 1;
     vidWay = INST_VID_KEEP;
     copies = 0;
-    CHECK(package_files(capture_offer, &copies) && copies == 6 &&
-          strstr(offerJournal, "USBDRV\\video\\98-me\\rdcucam.exe\n"),
+    CHECK(package_files(capture_offer, &copies) && copies == 5 &&
+          strstr(offerJournal, "USBDRV\\98-ME\\rdcucam.exe\n"),
           "a served webcam and selected UAC1 copy both sets, including the viewer");
     CHECK(inst_eng_fn_line(INST_FN_VIDEO, toolDir, line, sizeof(line)) &&
           strstr(line, "copied for the hardware wizard"),
@@ -5240,12 +6989,12 @@ static void test_video_and_audio_copy(void)
     vidWay = INST_VID_UNREAD;
     fnServed[INST_FN_VIDEO] = -1;
     copies = 0;
-    CHECK(package_files(capture_offer, &copies) && copies == 6,
+    CHECK(package_files(capture_offer, &copies) && copies == 5,
           "a selected webcam is copied when the service read is inconclusive");
     vidStaged = fnHad[INST_FN_VIDEO] = 1;
     fnChoice.Tick[INST_FN_VIDEO] = 0;
     copies = 0;
-    CHECK(package_files(capture_offer, &copies) && copies == 3 &&
+    CHECK(package_files(capture_offer, &copies) && copies == 2 &&
           inst_eng_fn_line(INST_FN_VIDEO, toolDir, line, sizeof(line)) &&
           inst_eq(line, "rdcuvdu: removed"),
           "an untick withdraws the earlier webcam even after an inconclusive read");
@@ -5255,39 +7004,37 @@ static void test_video_and_audio_copy(void)
     f->size = (DWORD)strlen(rows);
     fnChoice.Tick[INST_FN_VIDEO] = 1;
     for (i = 0; i < 2; i++) {
-        /* The install folder fits in the first case and overflows in the second. */
+        char nearLimit[INST_PATH_CHARS];
+        int mode;
         size_t n = i ? 277 : 265;
-        char longList[INST_PATH_CHARS];
-        memset(longList, 'x', n);
-        longList[n] = '\0';
-        /* The normal fixture DevicePath fits in 256 bytes. Use the real
-         * compose and final journal walk for the longer values. */
-        CHECK(devicepath_compose(longList, "C:\\LEGACY", toolDir,
-                                 projected, sizeof(projected), 1) &&
-              strstr(projected, "USBDRV") == NULL &&
-              inst_9x_devicepath_room(projected, dp_9x_max()) == !i,
-              "the base and offer limits are handled separately");
-        CHECK(devicepath_compose(longList, "C:\\LEGACY", toolDir,
-                                 projected, sizeof(projected), 2) &&
-              strstr(projected, "USBDRV") == NULL &&
-              inst_9x_devicepath_room(projected, dp_9x_max()) == !i,
-              "the External offer projection still receives an oversized base");
+
+        memset(nearLimit, 'x', n);
+        nearLimit[n] = '\0';
+        for (mode = 1; mode <= 2; mode++) {
+            int composed = devicepath_compose(nearLimit, "C:\\LEGACY", toolDir,
+                                               projected, sizeof(projected), mode);
+            CHECK(composed == (DP_COMPOSED | DP_OFFER_OFF | (i ? DP_ROOT_OFF : 0)) &&
+                  strlen(projected) == n + (i ? 0 : strlen(";C:\\RDC")) &&
+                  inst_eqn(projected, nearLimit, n),
+                  "copy and plan omit a shared folder that cannot fit, preserving the foreign list");
+        }
     }
-    memset(devicePath, 'x', 254);
-    devicePath[254] = '\0';
+    memset(devicePath, 'x', 265);
+    devicePath[265] = '\0';
     CHECK(inst_eng_fn_line(INST_FN_UAC1, toolDir, line, sizeof(line)) &&
-          strstr(line, "browse to its folder"),
+          strstr(line, "browse to USBDRV\\98-ME"),
           "the test-copy plan calls out manual browsing when its folder will not fit");
     flagSteps = 0;
     strcpy(stepsText, "Steps from a previous pass.");
     helperRan = 1;
-    CHECK(steps_9x_after_helper() == 0 && stepsText[0] == 0,
+    CHECK(steps_9x(toolDir) == 0 && stepsText[0] == 0,
           "the helper-only path clears the earlier Finish steps");
     helperRan = 0;
     offer_devicepath_steps(toolDir);
-    CHECK(flagSteps && strstr(stepsText, "C:\\RDC\\USBDRV\\video\\98-me") &&
-          strstr(stepsText, "C:\\RDC\\USBDRV\\test\\uac1\\98-me"),
-          "the Finish steps name each omitted offer folder");
+    CHECK(flagSteps && strstr(stepsText, "C:\\RDC\\USBDRV\\98-ME") &&
+          strstr(strstr(stepsText, "C:\\RDC\\USBDRV\\98-ME") + 1,
+                 "C:\\RDC\\USBDRV\\98-ME") == NULL,
+          "the Finish steps name the omitted shared folder once");
     CHECK(inst_starts(stepsText, "\nWhat to do now\n") &&
           strstr(stepsText + strlen("\nWhat to do now\n"), "What to do now") == NULL,
           "the first omitted offer opens the Finish steps once");
@@ -5299,8 +7046,10 @@ static void test_video_and_audio_copy(void)
           "the earlier UAC1 copy is withdrawn when the test set is incomplete");
     output[0] = '\0';
     cls_print_plan();
-    CHECK(strstr(output, "Test:\n  rdcuuac1: removed"),
-          "the plan reports the withdrawn UAC1 copy");
+    CHECK(strstr(output, "Class drivers:\n") &&
+          strstr(output, "USB Audio 1.0 test driver for devices such as USB speakers.") &&
+          strstr(output, "\n\n  rdcuuac1: removed"),
+          "the plan describes the UAC1 test driver above its removal status");
     summary.text[0] = '\0';
     summary_fn_choices(&summary);
     CHECK(strstr(summary.text, "- rdcuuac1: removed\n"),
@@ -5316,6 +7065,218 @@ static void test_video_and_audio_copy(void)
     CHECK(fn_read() && !fnHad[INST_FN_UAC1] &&
           !inst_eng_fn_line(INST_FN_UAC1, toolDir, line, sizeof(line)),
           "ME ignores a 98 SE UAC1 journal entry");
+}
+
+static void test_copy_all(void)
+{
+    static const struct {
+        unsigned int systems;
+        const char *kind;
+        const char *name;
+    } expected[] = {
+        { 7, "uas", "rdcuas.inf" }, { 7, "uas", "rdcuas.sys" },
+        { 3, "uas", "rdcuasio.inf" }, { 3, "uas", "rdcuasio.pdr" },
+        { 1, "floppy", "rdcuflp9.inf" }, { 2, "floppy", "rdcuflpm.inf" },
+        { 4, "floppy", "rdcuflpn.inf" }, { 2, "ptp", "rdcuptpm.inf" },
+        { 1, "printer", "rdcuprn.inf" }, { 1, "printer", "rdcuprn.sys" },
+        { 1, "printer", "rdcuprmn.dll" }, { 2, "printer", "rdcuprnm.inf" },
+        { 3, "gamepad", "rdcupad9.inf" }, { 4, "gamepad", "rdcupadx.inf" },
+        { 7, "gamepad", "rdcupad.sys" }, { 7, "midi", "rdcumidi.inf" },
+        { 7, "midi", "rdcumidi.sys" }, { 7, "serial", "rdcuser.sys" },
+        { 3, "serial", "rdcuser9.inf" }, { 4, "serial", "rdcuser2.inf" },
+        { 7, "audio", "rdcuaud.inf" }, { 7, "audio", "rdcuaud.sys" },
+        { 7, "video", "rdcuvdu.inf" }, { 7, "video", "rdcuvdu.sys" },
+        { 7, "video", "rdcucam.exe" }, { 4, "cdc", "rdcucdc.inf" },
+        { 4, "network", "rdcurnds.inf" }, { 0, "cdc", "rdcucdcm.inf" },
+        { 3, "storage", "rdcurtsm.inf" }, { 3, "storage", "rdcumsc.sys" },
+        { 3, "bot", "rdcumsc.inf" }, { 3, "bot", "rdcumsc.sys" },
+        { 3, "bot", "rdcumsio.inf" }, { 3, "bot", "rdcumsio.pdr" },
+        { 1, "test\\uac1", "rdcuuac1.inf" },
+        { 1, "test\\uac1", "rdcuuac1.sys" },
+        { 1, "test\\uac1", "README.TXT" }
+    };
+    static char raw[] = "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
+    char source[INST_PATH_CHARS], dest[INST_PATH_CHARS], rel[INST_PATH_CHARS];
+    char list[300];
+    const char *family;
+    const char *packageRel;
+    int os, i, round;
+
+    for (os = 0; os < 3; os++) {
+        reset(os == 2);
+        envNow.Major = os == 2 ? 5 : 4;
+        envNow.Minor = os == 2 ? 1 : os == 1 ? 90 : 10;
+        pkgFam = os == 2 ? INST_FAM_NT86 : INST_FAM_9X;
+        family = os == 2 ? "nt-x86" : "98-me";
+        strcpy(root, "C:\\PKG");
+        join(pkgDir, sizeof(pkgDir), root, family);
+        usbInclude = fnReady = nusbHaveDriver = 1;
+        memset(&fnChoice, 0, sizeof(fnChoice));
+        release_text("C:\\PKG\\98-me\\rdcuxhci.sys", raw, oldHash);
+        for (i = 0; i < (int)(sizeof(expected) / sizeof(expected[0])); i++) {
+            sprintf(rel, "USBDRV\\%s\\%s\\%s", expected[i].kind, family,
+                    expected[i].name);
+            packageRel = inst_pkg_rel(pkgFam, expected[i].name);
+            if (inst_eq(expected[i].kind, "storage") ||
+                inst_eq(expected[i].kind, "test\\uac1")) {
+                packageRel = rel;
+            }
+            if (packageRel != NULL) {
+                join(source, sizeof(source), inst_starts(packageRel, "USBDRV\\") ?
+                     root : pkgDir, packageRel);
+                release_text(source, raw, oldHash);
+            }
+        }
+        flatCopyFixture = 1;
+        CHECK(have_disk_copy(), "copy all offers with every checkbox clear");
+        CHECK(!file_state("C:\\RDC\\USBDRV\\98-ME\\rdcumidi.inf") &&
+              !file_state("C:\\RDC\\RDCUINST.LST"),
+              "manual copy creates no staging");
+        for (round = 0; round < 2; round++) {
+            for (i = 0; i < (int)(sizeof(expected) / sizeof(expected[0])); i++) {
+                int applicable = (expected[i].systems & (1U << os)) != 0;
+                sprintf(rel, "USBDRV\\%s\\%s\\%s", expected[i].kind, family,
+                        expected[i].name);
+                join(dest, sizeof(dest), toolDir, rel);
+                if (round == 0 && applicable) {
+                    DWORD size;
+                    char *bytes = read_file(dest, &size);
+                    CHECK(bytes && size == strlen(raw) && memcmp(bytes, raw, size) == 0 &&
+                          flat_listed(toolDir, "RDCUHD.LST", rel),
+                          "applicable Have Disk file retains package bytes and is journaled");
+                    free(bytes);
+                } else {
+                    CHECK(!file_state(dest), "inapplicable or uninstalled media is absent");
+                }
+            }
+            if (round != 0) break;
+            if (!envNow.Nt) {
+                fnChoice.Tick[INST_FN_MIDI] = 1;
+                leftChosen = 1;
+                leftHow = LEFT_O_REMOVE;
+                leftPlan.Count = 1;
+                leftPlan.Item[0].Kind = LEFT_DEVPATH;
+                strcpy(leftPlan.Item[0].Path, "C:\\XHCI98");
+                CHECK(devicepath_compose("C:\\INF;C:\\XHCI98", "C:\\OLD",
+                          toolDir, list, sizeof(list), 2) &&
+                      inst_eq(list, "C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC"),
+                      "xHCI98 upgrade projection retires its owned DevicePath entry");
+                leftChosen = 0;
+                CHECK(make_flat_copy() && devicepath_compose("C:\\INF", "C:\\OLD",
+                      toolDir, list, sizeof(list), 1) &&
+                      inst_eq(list, "C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC") &&
+                      flat_listed(toolDir, INST_FLAT_LIST, "USBDRV\\98-ME\\rdcumidi.inf") &&
+                      !flat_listed(toolDir, INST_FLAT_LIST, "USBDRV\\midi\\98-me\\rdcumidi.inf") &&
+                      !file_state("C:\\RDC\\USBDRV\\98-ME\\rdcuaud.inf"),
+                      "only MIDI stages and the base journal preserves its selection");
+                fnChoice.Tick[INST_FN_MIDI] = 0;
+                CHECK(devicepath_compose(list, "C:\\OLD", toolDir,
+                                         list, sizeof(list), 2) &&
+                      inst_eq(list, "C:\\INF;C:\\RDC"),
+                      "unticking withdraws the shared DevicePath entry");
+                CHECK(make_flat_copy() &&
+                      !file_state("C:\\RDC\\USBDRV\\98-ME\\rdcumidi.inf") &&
+                      have_disk_copy() &&
+                      file_state("C:\\RDC\\USBDRV\\midi\\98-me\\rdcumidi.inf"),
+                      "unticking keeps the independent Have Disk copy");
+            }
+            if (envNow.Nt) {
+                const int row = INST_FN_FLOPPY_NT;
+                fnChoice.Tick[row] = 1;
+                clsBase[row] = INST_CLS_STAGE;
+                clsWay[row] = INST_CLS_STAGE;
+                fn_install_row(row);
+                CHECK(fnBegan && inst_eq(startedSource, "C:\\PKG\\nt-x86\\rdcuflpn.inf") &&
+                      !fnChoice.Tick[INST_FN_AUDIO] && !fnChoice.Tick[INST_FN_UAS],
+                      "XP starts only the ticked row's staging transaction");
+            }
+            CHECK(have_disk_remove(toolDir) &&
+                  !file_state("C:\\RDC\\RDCUHD.LST"),
+                  "uninstall removes journaled Have Disk media and retires its journal");
+        }
+        flatCopyFixture = 0;
+    }
+}
+
+static void test_have_disk_recovery(void)
+{
+    static const char rel[] = "USBDRV\\midi\\nt-x86\\rdcumidi.inf";
+    static const char source[] = "C:\\PKG\\USBDRV\\midi\\nt-x86\\rdcumidi.inf";
+    static const char dest[] = "C:\\RDC\\USBDRV\\midi\\nt-x86\\rdcumidi.inf";
+    static const char pnf[] = "C:\\RDC\\USBDRV\\midi\\nt-x86\\rdcumidi.PNF";
+    static const char journal[] = "C:\\RDC\\RDCUHD.LST";
+    static const char retired[] = "C:\\RDC\\RDCUHD.OLD";
+    static const char work[] = "C:\\RDC\\RDCUHD.NEW";
+    static const char corrupt[] = "C:\\RDC\\OUTSIDE.INF";
+    static const char oldName[] = "USBDRV\\retired\\nt-x86\\retired.inf";
+    static const char oldFile[] = "C:\\RDC\\USBDRV\\retired\\nt-x86\\retired.inf";
+    char workFile[INST_PATH_CHARS], workList[INST_PATH_CHARS];
+    char rows[600], oldRows[200], actual[65];
+
+    reset(1);
+    envNow.Major = 5;
+    envNow.Minor = 1;
+    envNow.Arch = INST_ARCH_X86;
+    pkgFam = INST_FAM_NT86;
+    strcpy(root, "C:\\PKG");
+    strcpy(pkgDir, "C:\\PKG\\nt-x86");
+    flatCopyFixture = 1;
+    release_text(source, "original package bytes", oldHash);
+    release_text(dest, "same bytes without ownership", newHash);
+    CHECK(!have_disk_copy() && other_hash(dest, actual) == 1 &&
+          inst_eq(actual, newHash) && !file_state(journal),
+          "a foreign destination cannot be overwritten or adopted");
+    release_text(dest, "original package bytes", oldHash);
+    CHECK(!have_disk_copy() && !file_state(journal),
+          "matching package bytes alone do not establish ownership");
+    fx_delete(dest);
+    CHECK(have_disk_copy() && flat_listed(toolDir, "RDCUHD.LST", rel),
+          "publication writes the copy journal");
+    sprintf(oldRows, "%s|%s\r\nEND\r\n", oldName, oldHash);
+    release_text(retired, oldRows, newHash);
+    release_text(oldFile, "retired bytes", oldHash);
+    CHECK(have_disk_copy() && !file_state(retired) && !file_state(oldFile),
+          "the cache never bypasses a retiring journal");
+
+    release_text(dest, "replacement by another installer", newHash);
+    release_text(pnf, "an incidental cached INF", oldHash);
+    CHECK(!have_disk_copy() && other_hash(dest, actual) == 1 &&
+          inst_eq(actual, newHash), "a recorded name cannot authorize overwriting changed bytes");
+    CHECK(have_disk_remove(toolDir) && !file_state(journal) &&
+          file_state(dest) == 1 && file_state(pnf) == 1,
+          "uninstall keeps a changed file and its incidental PNF");
+
+    sprintf(rows, "bad.inf|%s\r\nUSBDRV\\..\\nt-x86\\OUTSIDE.INF|%s\r\n"
+            "%s|%s\r\nEND\r\n", oldHash, oldHash, rel, oldHash);
+    release_text(corrupt, "outside the manual layout", oldHash);
+    fx_add(work, oldHash);
+    join(workList, sizeof(workList), work, "RDCUHD.LST");
+    join(workFile, sizeof(workFile), work, rel);
+    release_text(workList, rows, newHash);
+    release_text(workFile, "original package bytes", oldHash);
+    release_text(dest, "identical bytes placed while the work file stayed", oldHash);
+    CHECK(have_disk_remove(toolDir) && file_state(dest) == 1 &&
+          !file_state(workFile) && !file_state(workList) && file_state(corrupt) == 1,
+          "rollback preserves a destination when its staged source never moved");
+
+    release_text(workList, rows, newHash);
+    CHECK(have_disk_remove(toolDir) && !file_state(dest) && !file_state(workList) &&
+          file_state(corrupt) == 1 && file_state(pnf) == 1,
+          "rollback removes a published matching file and ignores malformed entries");
+
+    CHECK(have_disk_rel("unmapped.sys", "unmapped.sys") == NULL,
+          "an unknown flat source has no manual destination");
+    envNow.Major = 6;
+    envNow.Minor = 1;
+    CHECK(have_disk_offer("rdcuas.inf", "USBDRV\\uas\\nt-x86\\rdcuas.inf"),
+          "Windows 7 has applicable manual UAS media");
+    envNow.Minor = 2;
+    CHECK(!have_disk_offer("rdcuas.inf", "USBDRV\\uas\\nt-x86\\rdcuas.inf"),
+          "Windows 8 keeps its inbox UAS driver");
+    envNow.Major = 10;
+    envNow.Minor = 0;
+    CHECK(!have_disk_offer("rdcuas.inf", "USBDRV\\uas\\nt-x86\\rdcuas.inf"),
+          "Windows 10 and 11 keep their inbox UAS driver");
 }
 
 static void test_offer_journal(void)
@@ -5360,12 +7321,13 @@ static void test_offer_journal(void)
 static void test_max_journal_path(void)
 {
     FNCTX saved, decoded;
-    char key[INST_PATH_CHARS], value[FN_RECORD_CHARS];
+    char key[INST_PATH_CHARS], value[FN_RECORD_CHARS], hash[65];
     LONG status;
     const char *operation;
 
     reset(1);
     txFixture = 1;
+    installDirStatus = ERROR_SUCCESS;
     journalOpen = ERROR_SUCCESS;
     memset(&saved, 0, sizeof(saved));
     saved.Row = INST_FN_AUDIO;
@@ -5382,6 +7344,10 @@ static void test_max_journal_path(void)
           fn_decode(value, &decoded) && inst_eq(decoded.Path, saved.Path) &&
           inst_eq(decoded.CatalogHash, saved.CatalogHash),
           "read and decode a format-4 journal with a maximum-length path");
+    CHECK(fn_write(saved.Row, "OldHash", oldHash) &&
+          fn_value_tx(saved.Row, "undo", "OldHash", hash, sizeof(hash)) == 1 &&
+          strlen(hash) == 64 && inst_eq(hash, oldHash),
+          "round-trip a journaled OldHash with all 64 digits and its NUL");
 }
 
 static void test_wizard_copy_source(void)
@@ -5513,7 +7479,7 @@ static void test_wizard_short_source(void)
         if (copy.List == NULL) return;
         copy.Dir = "C:\\STAGE";
         copy.Count = 0;
-        join(staged, sizeof(staged), copy.Dir, rel);
+        flat_join(staged, sizeof(staged), copy.Dir, rel);
         CHECK(copy_one(rel, &copy) && shortToolCalls == 1 &&
               other_hash(staged, found) == 1 && inst_eq(found, expected),
               cases[i].Folder);
@@ -5524,60 +7490,154 @@ static void test_wizard_short_source(void)
     }
 }
 
+static void test_uas_manual_steps(void)
+{
+    static const int actions[] = { INST_ACT_INSTALL, INST_ACT_UPDATE, INST_ACT_CURRENT };
+    static const char rel[] = "USBDRV\\uas\\98-me\\rdcuas.inf";
+    static char journal[] = "USBDRV\\98-ME\\rdcuas.inf\r\nEND\r\n";
+    static const struct {
+        const char *Dir;
+        int HasInf;
+    } paths[] = {
+        { "C:\\RDCUSB", 1 },
+        { "D:\\Program Files\\RDC USB", 0 },
+        { "D:\\PROGRA~1\\RDCUSB~1", 1 }
+    };
+    static const char extracted[] = "USBDRV\\UAS\\98-ME\n  in the extracted download.";
+    char folder[INST_PATH_CHARS];
+    char list[INST_PATH_CHARS], inf[INST_PATH_CHARS], prompt[INST_PATH_CHARS];
+    DEVREC *d = &devs[0];
+    unsigned i, k;
+
+    for (k = 0; k < sizeof(paths) / sizeof(paths[0]); k++) {
+        for (i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+            reset(0);
+            envNow.Minor = 10;
+            pkgFam = INST_FAM_9X;
+            strcpy(toolDir, paths[k].Dir);
+            strcpy(srcDir, toolDir);
+            strcpy(infRel[INST_INF_UAS], "rdcuas.inf");
+            flat_join(inf, sizeof(inf), srcDir, rel);
+            if (paths[k].HasInf) {
+                fx_add(inf, oldHash);
+            }
+            join(folder, sizeof(folder), srcDir, "USBDRV\\98-ME");
+            join(list, sizeof(list), srcDir, INST_FLAT_LIST);
+            release_text(list, journal, oldHash);
+            memset(devicePath, 'x', 265);
+            devicePath[265] = '\0';
+            CHECK(!fn_9x_offer_fits(toolDir, rel), "crowded 98 SE DevicePath omits UAS");
+            usbInclude = uasInclude = fnChoice.Tick[INST_FN_UAS] = 1;
+            devCount = d->Present = 1;
+            d->Inf = INST_INF_UAS;
+            d->Action = actions[i];
+            opts.Force = actions[i] == INST_ACT_CURRENT;
+            strcpy(d->Id, "USB\\VID_1234&PID_5678\\UAS");
+            strcpy(d->Desc, "UAS test disk");
+
+            /* Feed Finish the same per-device failure record as helper_install. */
+            helperRan = 1;
+            stepsCount = 0;
+            steps_add(d, inst_di_verdict_text(INST_DI_V_FAILED));
+            CHECK(steps_9x(srcDir) == 1 &&
+                  strstr(stepsText, "The helper could not install it:") != NULL,
+                  "98 SE writes manual instructions after the UAS helper fails");
+
+            sprintf(prompt, "For a manual driver search other than UAS, use:  %s\n", srcDir);
+            CHECK(strstr(stepsText, prompt) != NULL, "the root path applies to other drivers");
+            CHECK((strstr(stepsText, extracted) != NULL) == !paths[k].HasInf,
+                  "use the extracted download only when the local UAS INF is missing");
+
+            if (actions[i] == INST_ACT_INSTALL) {
+                sprintf(prompt, "\"Specify a location\", type %s\n", folder);
+                CHECK(strstr(stepsText, prompt) != NULL, "UAS Specify a location names its INF folder");
+            } else {
+                sprintf(prompt, "Have Disk, type %s, OK.\n", folder);
+                CHECK(strstr(stepsText, prompt) != NULL, "UAS Have Disk names its INF folder");
+            }
+            if (actions[i] != INST_ACT_CURRENT) {
+                sprintf(prompt, "type %s\n     under \"Copy files from\"", folder);
+                CHECK(strstr(stepsText, prompt) != NULL, "UAS Copy files from names its INF folder");
+            }
+        }
+    }
+    stepsCount = 0;
+}
+
+static void refresh_reset(int nt);
+static void refresh_end(void);
+static void refresh_dev(int index, const char *binding, int present);
+
 static void test_offer_current(void)
 {
     static char data[] = "fixture";
     static char original[] = "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
-    static char projected[] =
-        "[SourceDisksNames]\r\n1=%Disk%,,,"
-        "\"C:\\RDC\\USBDRV\\floppy\\98-me\"\r\n";
-    char projectedHash[65];
-    static char journalRows[160];
-    static const char rel[] = "USBDRV\\floppy\\98-me\\rdcuflp9.inf";
-    char src[INST_PATH_CHARS], dst[INST_PATH_CHARS];
-    FX_FILE *f;
-    INST_U32 tag;
+    static const char rel[] = "USBDRV\\serial\\98-me\\rdcuser9.inf";
+    static const char sysRel[] = "USBDRV\\serial\\98-me\\rdcuser.sys";
+    static const char floppy[] = "USBDRV\\floppy\\98-me\\rdcuflp9.inf";
+    static const char binding[] = "Retro Driver Consortiumrdcuflp9.inf";
+    static const char other[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuflp9.inf";
+    static char floppyInf[] = "[Version]\r\nProvider=\"Retro Driver Consortium\"\r\n"
+                             "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
+    char src[INST_PATH_CHARS], dst[INST_PATH_CHARS], sys[INST_PATH_CHARS];
+    char floppySrc[INST_PATH_CHARS], floppyDst[INST_PATH_CHARS];
 
-    reset(0);
-    envNow.Major = 4;
+    refresh_reset(0);
     envNow.Minor = 10;
     pkgFam = INST_FAM_9X;
     strcpy(root, "C:\\PKG");
     strcpy(pkgDir, "C:\\PKG\\98-me");
-    usbInclude = fnReady = 1;
-    fnChoice.Tick[0] = 1;
-    f = fx_add("C:\\PKG\\98-me\\rdcuxhci.sys", oldHash);
-    f->bytes = data;
-    f->size = sizeof(data) - 1;
-    fx_add("C:\\RDC\\rdcuxhci.sys", oldHash)->size = f->size;
+    fnChoice.Tick[INST_FN_SERIAL] = 1;
+    release_text("C:\\PKG\\98-me\\rdcuxhci.sys", data, oldHash);
     join(src, sizeof(src), root, rel);
-    join(dst, sizeof(dst), toolDir, rel);
-    f = fx_add(src, oldHash);
-    f->bytes = original;
-    f->size = sizeof(original) - 1;
-    fx_add(dst, oldHash)->size = f->size;
-    fx_file(dst)->bytes = original;
-    CHECK(package_tag(&tag), "the copy tag includes the selected offer");
-    sprintf(journalRows, "#TAG %08lX\r\nrdcuxhci.sys\r\n%s\r\nEND\r\n",
-            (unsigned long)tag, rel);
-    f = fx_add("C:\\RDC\\RDCUINST.LST", oldHash);
-    f->bytes = journalRows;
-    f->size = (DWORD)strlen(journalRows);
+    flat_join(dst, sizeof(dst), toolDir, rel);
+    release_text(src, original, oldHash);
+    join(sys, sizeof(sys), root, sysRel);
+    release_text(sys, data, oldHash);
+    fnChoice.Tick[0] = 1;
+    join(floppySrc, sizeof(floppySrc), root, floppy);
+    flat_join(floppyDst, sizeof(floppyDst), toolDir, floppy);
+    release_text(floppySrc, floppyInf, oldHash);
 
+    flatCopyFixture = 1;
     copyWorkCreated = copiedNow = 0;
-    CHECK(!make_flat_copy() && copyWorkCreated && !copiedNow,
-          "an unprojected installed offer starts a new copy");
-    inst_sha256((const unsigned char *)projected, sizeof(projected) - 1,
-                projectedHash);
-    f = fx_add(dst, projectedHash);
-    f->bytes = projected;
-    f->size = sizeof(projected) - 1;
-    copyWorkCreated = 0;
+    if (!make_flat_copy()) {
+        CHECK(0, "create the staged flat-copy fixture and journal");
+        flatCopyFixture = 0;
+        refresh_end();
+        return;
+    }
+    CHECK(copyWorkCreated && copiedNow &&
+          !same_file(src, dst) && flat_listed(srcDir, INST_FLAT_LIST, "USBDRV\\98-ME\\rdcuser9.inf"),
+          "Setup commits the projected serial INF and journal");
+    CHECK(fn_apply_image(INST_FN_SERIAL, dst, NULL) == 0 && !flagFailed && !queue9x,
+          "first 9x run accepts the INF it just projected");
+
+    flagChanged = flagFailed = copiedNow = copyWorkCreated = 0;
+    srcDir[0] = '\0';
     CHECK(make_flat_copy() && !copyWorkCreated && !copiedNow &&
           strstr(output, "is up to date") != NULL,
-          "the projected installed offer takes the up-to-date path");
+          "the later run reuses the committed copy");
+    CHECK(fn_apply_image(INST_FN_SERIAL, dst, NULL) == 0 && !flagFailed && !queue9x,
+          "later 9x run applies from the reused projected INF");
+    CHECK(same_file3(floppySrc, floppyDst) == 0 &&
+          flat_listed(srcDir, INST_FLAT_LIST, "USBDRV\\98-ME\\rdcuflp9.inf"),
+          "the reused floppy offer has a projected INF and journal entry");
+    refresh_dev(1, binding, 1);
+    release_text(other, floppyInf, oldHash);
+    refreshCache = other;
+    inf_only_refresh_9x(0, floppyDst);
+    CHECK(refreshCalls == 2 && !flagSteps && !refreshPending[1][0] &&
+          same_file(other, floppyDst),
+          "later 9x run refreshes the bound INF from the reused projected copy");
+    refresh_end();
 
-    fnChoice.Tick[0] = 0;
+    flatCopyFixture = 0;
+    release_text(dst, original, oldHash);
+    CHECK(!make_flat_copy() && copyWorkCreated && !copiedNow,
+          "an unprojected installed offer starts a new copy");
+    copyWorkCreated = 0;
+    fnChoice.Tick[INST_FN_SERIAL] = 0;
     CHECK(!make_flat_copy() && copyWorkCreated && !copiedNow,
           "unticking the offer invalidates the tag and starts a new copy");
 }
@@ -5787,7 +7847,7 @@ static void test_audio_offer(void)
         strcpy(root, "C:\\PKG");
         CHECK_EQ(inst_parse_args(2, args, &opts, err, sizeof(err)), 0,
                  "parse /allclass for Audio");
-        CHECK(fn_read() && !fn_available(INST_FN_AUDIO) && !fnChoice.Tick[INST_FN_AUDIO],
+        CHECK(fn_read() && !fn_available(INST_FN_AUDIO) && !fnChoice.BeforeAll[INST_FN_AUDIO],
               "/allclass excludes absent Audio");
 
         join(path, sizeof(path), paths[family], INST_AUDIO_INF);
@@ -5806,13 +7866,13 @@ static void test_audio_offer(void)
         CHECK(fn_read() && fn_available(INST_FN_AUDIO) && fnChoice.Tick[INST_FN_AUDIO],
               "/allclass selects the complete Audio offer");
         inst_eng_fn_all(0);
-        CHECK(!fnChoice.Tick[INST_FN_AUDIO], "clearing Select all restores Audio");
+        CHECK(fnChoice.Tick[INST_FN_AUDIO], "clearing Select all restores the Audio default");
 
         CHECK_EQ(inst_parse_args(1, args, &opts, err, sizeof(err)), 0,
                  "parse first install defaults for Audio");
         CHECK(fn_read() && inst_eng_fn_state(INST_FN_AUDIO, &tier, &selected, &way) &&
-              tier == INST_TIER_CLASS && !selected && way == INST_CLS_OUT,
-              "Audio is an unticked Class offer on a first install");
+              tier == INST_TIER_CLASS && selected && way == INST_CLS_STAGE,
+              "Audio is a ticked Class offer on a first install");
         CHECK(strcmp(inst_eng_fn_label(INST_FN_AUDIO), "USB Audio (rdcuaud)") == 0,
               "Audio has a plain Class label");
         inst_eng_fn_group(INST_TIER_CLASS, 1);
@@ -5835,7 +7895,7 @@ static void test_audio_offer(void)
             installDir = toolDir;
             installDirStatus = ERROR_SUCCESS;
             journal = fx_add("C:\\RDC\\RDCUINST.LST", oldHash);
-            journal->bytes = "USBDRV\\audio\\98-me\\rdcuaud.inf\r\n";
+            journal->bytes = "USBDRV\\98-ME\\rdcuaud.inf\r\n";
             journal->size = (DWORD)strlen(journal->bytes);
             CHECK(inst_parse_args(1, args, &opts, err, sizeof(err)) == 0 &&
                   fn_read() && fnHad[INST_FN_AUDIO] && fnChoice.Tick[INST_FN_AUDIO],
@@ -5961,8 +8021,9 @@ static void test_select_all(void)
               "fresh wizard starts with Select all clear and the UAS default");
         for (i = 0; i < INST_FN_COUNT; i++) {
             if (inst_fn_offer(i)) {
-                CHECK_EQ(fnChoice.Tick[i], i == INST_FN_UAS,
-                         "fresh wizard stages only its default UAS offer");
+                CHECK_EQ(fnChoice.Tick[i], inst_fn_for(i, &envNow) &&
+                         (i == INST_FN_UAS || instFn[i].Tier == INST_TIER_CLASS),
+                         "fresh wizard selects UAS and applicable Class offers");
             }
         }
         inst_fn_tick(&fnChoice, &envNow, row, 1);
@@ -5983,7 +8044,7 @@ static void test_select_all(void)
                  "the eligible 98 SE manufacturer offer is selected");
         CHECK(!all.Tick[INST_FN_MFR],
               "the Windows 2000-only manufacturer is skipped on both targets");
-        CHECK_EQ(inst_eng_fn_can_choose(row), nt, "bulk choice leaves Basic editable");
+        CHECK_EQ(inst_eng_fn_can_choose(row), nt, "bulk choice keeps the NT floppy independent");
         inst_eng_fn_all(1);
         inst_eng_fn_all(0);
         CHECK(memcmp(&before, &fnChoice, sizeof(before)) == 0,
@@ -5996,8 +8057,9 @@ static void test_select_all(void)
               "unattended and script default leaves Select all off");
         for (i = 0; i < INST_FN_COUNT; i++) {
             if (inst_fn_offer(i)) {
-                CHECK_EQ(fnChoice.Tick[i], i == INST_FN_UAS,
-                         "unattended and script use the same UAS default");
+                CHECK_EQ(fnChoice.Tick[i], inst_fn_for(i, &envNow) &&
+                         (i == INST_FN_UAS || instFn[i].Tier == INST_TIER_CLASS),
+                         "unattended and script use the same defaults");
             }
         }
         copyCount = 0;
@@ -6006,12 +8068,12 @@ static void test_select_all(void)
         if (!nt) {
             pkg_path("rdcuas.sys", path, sizeof(path));
             fx_add(path, oldHash);
-            CHECK(package_files(capture_offer, &copyCount) && copyCount == 1 &&
-                  inst_eq(offerCopy, "USBDRV\\uas\\98-me\\rdcuas.sys"),
+            CHECK(package_files(capture_offer, &copyCount) && copyCount > 1 &&
+                  strstr(offerJournal, "USBDRV\\98-ME\\rdcuas.sys"),
                   "unattended 98 SE default copies the UAS offer");
         } else {
             CHECK(fnChoice.Tick[row] && !fnChoice.BeforeAll[row],
-                  "unattended defaults keep the eligible Basic NT floppy selected");
+                  "unattended defaults select the eligible Class NT floppy");
         }
         CHECK_EQ(inst_parse_args(2, args, &opts, err, sizeof(err)), 0,
                  "parse /allclass");
@@ -6033,18 +8095,8 @@ static void test_select_all(void)
             inf->bytes = offerJournal;
             inf->size = (DWORD)strlen(offerJournal);
             CHECK(devicepath_compose("C:\\INF", "C:\\LEGACY", toolDir, list, sizeof(list), 1) &&
-                  strstr(list, "C:\\RDC\\USBDRV\\uas\\98-me") != NULL,
-                  "compose DevicePath from the selected 98 SE offers, including UAS");
-            for (i = 0; i < INST_FN_COUNT; i++) {
-                const char *rel = fn_9x_offer(i);
-                char folder[INST_PATH_CHARS];
-                char unused[512];
-                if (rel != NULL && fnChoice.Tick[i]) {
-                    CHECK(inst_pkg_offer_devicepath("", toolDir, rel, 1, folder, sizeof(folder)) &&
-                          inst_path_remove(list, folder, unused, sizeof(unused)) > 0,
-                          "DevicePath contains each selected flat-copy offer folder");
-                }
-            }
+                  inst_eq(list, "C:\\INF;C:\\RDC\\USBDRV\\98-ME;C:\\RDC"),
+                  "compose one DevicePath entry for all selected 98 SE offers");
             for (k = 0; k < (int)(sizeof(clears) / sizeof(clears[0])); k++) {
                 choices[1] = clears[k];
                 CHECK(inst_parse_args(3, choices, &opts, err, sizeof(err)) == 0 &&
@@ -6071,7 +8123,7 @@ static void test_select_all(void)
             fn_install_row(row);
             join(path, sizeof(path), pkgDir, floppyRel[nt]);
             CHECK(fnBegan && inst_eq(startedSource, path) && file_state(path) == 1,
-                  "NT staging starts with the selected flat Basic INF");
+                  "NT staging starts with the selected flat floppy INF");
         }
         offerCopy = NULL;
         offerJournal[0] = '\0';
@@ -6109,6 +8161,7 @@ static void test_uas_package_and_choice(void)
 
     for (i = 0; i < 2; i++) {
         reset(1);
+        txFixture = 1;
         envNow.Major = 5;
         envNow.Minor = 1;
         carriesUas = 1;
@@ -6116,8 +8169,8 @@ static void test_uas_package_and_choice(void)
         fx_add("C:\\PKG\\rdcuas.inf", oldHash);
         fx_add("C:\\PKG\\rdcuas.sys", oldHash);
         CHECK(uas_package(&present) && present, "an NT package needs no IOS bridge");
-        CHECK(fn_read() && inst_eng_uas_offered() && inst_eng_uas_state() == i,
-              "the offered UAS default follows the initial xHCI choice");
+        CHECK(fn_read() && inst_eng_uas_offered() && inst_eng_uas_state(),
+              "the UAS default is independent of the initial xHCI choice");
     }
     CHECK(inst_parse_args(2, args, &opts, line, sizeof(line)) == 0 &&
           fn_read() && !inst_eng_uas_state(), "/nouas clears the xHCI default");
@@ -6323,15 +8376,16 @@ static void test_uas_install_row(void)
     static const char classInf[] = "C:\\RDC\\CLASS\\rdcuas.inf";
     static const char classSys[] = "C:\\RDC\\CLASS\\rdcuas.sys";
     TEXTBUF summary;
-    enum { UNQUEUED, VISTA_UNQUEUED, VISTA_QUEUED, NO_INF, NO_SYS, QUEUED,
+    enum { UNQUEUED, VISTA_UNQUEUED, VISTA_EXPLICIT, VISTA_QUEUED, NO_INF, NO_SYS, QUEUED,
            STORE, STORE_FAILED, STORE_HELD };
     int scenario;
 
     for (scenario = UNQUEUED; scenario <= STORE_HELD; scenario++) {
         reset(1);
         envNow.Major = scenario >= STORE || scenario == VISTA_UNQUEUED ||
-                       scenario == VISTA_QUEUED ? 6 : 5;
-        envNow.Minor = 1;
+                       scenario == VISTA_EXPLICIT || scenario == VISTA_QUEUED ? 6 : 5;
+        envNow.Minor = envNow.Major == 6 ? 0 : 1;
+        opts.Restage = scenario == VISTA_EXPLICIT;
         carriesUas = uasInclude = 1;
         fnChoice.Tick[INST_FN_UAS] = 1;
         strcpy(uasStagedInf, "oem1.inf");
@@ -6367,19 +8421,18 @@ static void test_uas_install_row(void)
             infTrap[INST_INF_UAS] = scenario == STORE_HELD;
             CHECK(auto_restage_group_covered(1) == (scenario == STORE) && !uasQueued,
                   "only a usable UAS store route covers the image");
-        } else if (scenario != UNQUEUED && scenario != VISTA_UNQUEUED) {
+        } else if (scenario != UNQUEUED && scenario != VISTA_UNQUEUED &&
+                   scenario != VISTA_EXPLICIT) {
             uasQueued = 1;
         } else {
             summary.text[0] = '\0';
             summary_fn_choices(&summary);
-            CHECK(strstr(summary.text, scenario == VISTA_UNQUEUED ?
-                         "otherwise run INSTALL.BAT /restage" :
-                         "rdcuas: copy, stage and bind if its image") &&
+            CHECK(strstr(summary.text, "rdcuas: copy, stage and bind if its image") &&
                   !strstr(summary.text, "rdcuas: copied, staged and bound"),
                   "the pre-install Summary makes a stale UAS update conditional");
         }
         fn_install_row(INST_FN_UAS);
-        if (scenario == UNQUEUED || scenario == VISTA_UNQUEUED) {
+        if (scenario == UNQUEUED || scenario == VISTA_UNQUEUED || scenario == VISTA_EXPLICIT) {
             summary.text[0] = '\0';
             summary_fn_choices(&summary);
             CHECK(!fnBegan && !uasParentReady && flagSteps &&
@@ -6391,19 +8444,21 @@ static void test_uas_install_row(void)
                 FNCTX previous;
 
                 CHECK(!fn_uas_current(classInf, oldHash, &previous) &&
-                      strstr(output, "rdcuas: run INSTALL.BAT /restage"),
-                      "normal Vista Setup keeps the prior UAS selection and advises restage");
+                      !strstr(output, "/restage"),
+                      "normal Vista Setup keeps the prior UAS selection");
                 fn_install_row(INST_FN_UAS);
                 CHECK(!fnBegan && !uasParentReady,
                       "a repeated Vista run still declines the stale UAS selection");
+            } else {
+                CHECK(!strstr(output, "rdcuas: run INSTALL.BAT /restage"),
+                      "XP and Vista already using /restage get no /restage advice");
             }
         } else if (scenario >= STORE_FAILED) {
             CHECK(!fnBegan && !uasImageKept,
                   "failed store staging still blocks the UAS row before its transaction");
         } else if (scenario == STORE) {
-            CHECK(fnBegan == 1 && !uasImageKept &&
-                  !strstr(output, "rdcuas: kept: its image could not be replaced"),
-                  "the covered UAS row runs with different live bytes and no raw queue");
+            CHECK(!fnBegan && uasImageKept && flagSteps,
+                  "a store plan alone cannot commit a UAS selection over the old image");
         } else if (scenario == QUEUED || scenario == VISTA_QUEUED) {
             CHECK(!fnBegan && uasParentReady,
                   "the UAS row reuses an intact CLASS pair after queuing the image");
@@ -6416,6 +8471,7 @@ static void test_uas_install_row(void)
 
 static void test_uas_repeat_preview(void)
 {
+    static const char uas[] = "USB\\Class_08&SubClass_06&Prot_62\0";
     TEXTBUF summary;
 
     int nt;
@@ -6424,6 +8480,11 @@ static void test_uas_repeat_preview(void)
         reset(nt);
         envNow.Major = nt ? 5 : 4;
         envNow.Minor = nt ? 0 : 10;
+        devCount = 1;
+        strcpy(devs[0].Id, "USB\\VID_1\\1");
+        devs[0].Present = 1;
+        devs[0].Compat = uas;
+        devs[0].CompatBytes = sizeof(uas);
         carriesUas = uasInclude = fnHad[INST_FN_UAS] = fnChoice.Tick[INST_FN_UAS] = 1;
         strcpy(uasStagedInf, "oem1.inf");
         if (envNow.Nt) {
@@ -6453,6 +8514,14 @@ static void test_uas_repeat_preview(void)
         CHECK(strstr(summary.text, "rdcuas: reuse current selection") &&
               !strstr(summary.text, "rdcuas: copied, staged and bound") && !flagChanged,
               "the Summary reports reuse at the chosen CLASS destination");
+        if (!nt) {
+            devs[0].Present = 0;
+            summary.text[0] = '\0';
+            summary_fn_choices(&summary);
+            CHECK(strstr(summary.text, "no UAS drive present: place files") != NULL,
+                  "the Windows 9x plan describes media when the drive is absent");
+            devs[0].Present = 1;
+        }
         fn_install_row(INST_FN_UAS);
         CHECK(!fnBegan && uasParentReady && !flagChanged,
               "the repeat takes the same reuse path as the preview");
@@ -6494,14 +8563,15 @@ static void test_kept_storage_recovery(void)
         fx_add("C:\\RDC\\CLASS\\rdcumsc.sys", oldHash);
 
         CHECK(fn_read(), "kept NUSB can be planned with an earlier RDC journal");
-        CHECK(!inst_eng_fn_state(INST_FN_STORAGE, &tier, &tick, &way),
-              "earlier ownership never offers a storage choice");
+        CHECK(inst_eng_fn_state(INST_FN_STORAGE, &tier, &tick, &way) == (mode != 2) &&
+              !fnChoice.Tick[INST_FN_STORAGE],
+              "NUSB leaves the storage row clear after recovery");
         if (mode == 3) {
             CHECK(!holdCount && pendingRow && !fnHad[INST_FN_STORAGE],
                   "list does not recover an interrupted storage update");
         } else {
             const char *status = mode == 2 ? "rdcumsc: kept: recovery remains" :
-                                            "rdcumsc: kept";
+                                            "rdcumsc: left out: a driver already serves this";
             CHECK(pendingRow == (mode == 2 ? INST_FN_STORAGE + 1 : 0) &&
                   holdCount == (mode != 0) && releaseCount == holdCount,
                   "storage recovery uses the hold and clears only a recovered intent");
@@ -6513,7 +8583,7 @@ static void test_kept_storage_recovery(void)
                   "failed storage recovery is reported before the plan");
             cls_print_plan();
             summary.text[0] = '\0';
-            storShown = INST_STOR_INFO;
+            storShown = INST_STOR_BOX;
             summary_fn_choices(&summary);
             CHECK(inst_eng_fn_line(INST_FN_STORAGE, toolDir, line, sizeof(line)) &&
                   inst_eq(line, status) && strstr(output, status) &&
@@ -6521,14 +8591,16 @@ static void test_kept_storage_recovery(void)
                   "the console plan and Summary report earlier RDC storage");
             usbInclude = 0;
             CHECK(inst_eng_fn_line(INST_FN_STORAGE, toolDir, line, sizeof(line)) ==
-                  (mode == 2) && inst_eq(line, mode == 2 ? status : ""),
+                  1 && inst_eq(line, mode == 2 ? status :
+                  "rdcumsc: left out: USB drivers are not selected"),
                   "with USB drivers out of the run, report only blocked storage recovery");
             usbInclude = 1;
         }
         if (!opts.List) {
+            storageFixture = 1;
             pdr_install();
             stor_front_install();
-            CHECK(!fnBegan && !fnRemoved && !frontPuts && !storBridgeOk,
+            CHECK(!fnBegan && !frontPuts && !storBridgeOk,
                   "kept NUSB never starts a new storage transaction");
         }
     }
@@ -6590,7 +8662,7 @@ static void test_unchanged_storage(void)
 static void test_resident_preview(void)
 {
     static const char installed[] = "C:\\WIN\\System32\\Drivers\\rdcuas.sys";
-    static const char local[] = "C:\\LOCAL\\USBDRV\\uas\\98-me\\rdcuas.sys";
+    static const char local[] = "C:\\LOCAL\\USBDRV\\98-ME\\rdcuas.sys";
     static const char pending[] = "C:\\WIN\\System32\\Drivers\\rdcuas.IN$";
 
     reset(0);
@@ -6668,6 +8740,65 @@ static void test_resident_preview(void)
     CHECK(!inst_eng_resident_plan(0), "an exact rename for other bytes does not qualify");
 }
 
+static int restage_fixture_store(const char *oem, void *alt, const char *locale,
+                                 char *path, DWORD cap, DWORD *needed);
+
+static void test_vista_signed_uas_reuse(void)
+{
+#if HAVE_PINNED_UAS_RELEASE
+    static const char media[] = "C:\\PKG\\USBDRV\\uas\\nt-x64";
+    char inf[INST_PATH_CHARS], sys[INST_PATH_CHARS], cat[INST_PATH_CHARS], hash[65];
+
+    reset(1);
+    restageFixture = 1;
+    envNow.Major = 6;
+    envNow.Minor = 0;
+    envNow.Arch = INST_ARCH_AMD64;
+    pkgFam = INST_FAM_NT64;
+    strcpy(root, "C:\\PKG");
+    join(inf, sizeof(inf), media, "rdcuas.inf");
+    join(sys, sizeof(sys), media, "rdcuas.sys");
+    join(cat, sizeof(cat), media, "rdcuas.cat");
+    inst_sha256((const unsigned char *)pinnedUasRelease, strlen(pinnedUasRelease), hash);
+    release_text(inf, pinnedUasRelease, hash);
+    release_text("C:\\STORE\\rdcuas.inf", pinnedUasRelease, hash);
+    fx_add(sys, pinnedUasSys);
+    fx_add(cat, pinnedUasCat);
+    fx_add("C:\\STORE\\rdcuas.sys", pinnedUasSys);
+    fx_add("C:\\STORE\\rdcuas.cat", pinnedUasCat);
+    fx_add("C:\\WIN\\System32\\drivers\\rdcuas.sys", oldHash);
+    fx_add("C:\\WIN\\TEMP\\uas-replace.tmp", pinnedUasSys);
+    strcpy(ehciPending, "C:\\WIN\\TEMP\\uas-replace.tmp");
+    ehciPendingSize = (DWORD)strlen(ehciPending) + 1;
+    strcpy(ehciPending + ehciPendingSize, "!C:\\WIN\\System32\\drivers\\rdcuas.sys");
+    ehciPendingSize += (DWORD)strlen(ehciPending + ehciPendingSize) + 1;
+    strcpy(selectedPath, "C:\\RDC\\CLASS\\rdcuas.inf");
+    strcpy(selectedImageHash, pinnedUasSys);
+    fx_add(selectedPath, hash);
+    fx_add("C:\\RDC\\CLASS\\rdcuas.sys", pinnedUasSys);
+    stagedRow = INST_FN_UAS;
+    strcpy(stageName[0], "rdcuas.inf");
+    sprintf(stageData[0], "own %s oem1.inf", hash);
+    stageCount = inStore = 1;
+    journalOpen = ERROR_SUCCESS;
+    journalValues = 1;
+    api.StoreLocation = restage_fixture_store;
+    CHECK(fn_uas_plan_reuse(toolDir) && !copies,
+          "Vista x64 reuses the pinned UAS store and verified pending SYS");
+    fx_add("C:\\STORE\\rdcuas.cat", oldHash);
+    CHECK(!fn_uas_plan_reuse(toolDir),
+          "Vista x64 refuses UAS reuse with a different catalog");
+    fx_add("C:\\STORE\\rdcuas.cat", pinnedUasCat);
+    CHECK(fn_uas_plan_reuse(toolDir) && !copies,
+          "restoring only the catalog restores UAS plan reuse");
+    fx_add("C:\\STORE\\rdcuas.sys", oldHash);
+    CHECK(!fn_uas_plan_reuse(toolDir),
+          "Vista x64 refuses UAS reuse with a different stored SYS");
+#else
+    puts("SKIP signed x64 UAS reuse: pinned INF, SYS and CAT unavailable.");
+#endif
+}
+
 static void test_uas_install_after_deferred_withdrawal(void)
 {
     static const char installed[] = "C:\\WIN\\System32\\drivers\\rdcuas.sys";
@@ -6728,6 +8859,14 @@ static void test_uas_install_after_deferred_withdrawal(void)
     fn_install_row(INST_FN_UAS);
     CHECK(uasParentReady && !selectionWrites && !fnBegan,
           "rerunning Setup while a UAS replacement is queued reuses staging");
+    envNow.Major = 6;
+    fx_add("C:\\WIN\\TEMP\\uas-replace.tmp", oldHash);
+    strcpy(ehciPending, "C:\\WIN\\TEMP\\uas-replace.tmp");
+    ehciPendingSize = (DWORD)strlen(ehciPending) + 1;
+    strcpy(ehciPending + ehciPendingSize, "!C:\\WIN\\System32\\drivers\\rdcuas.sys");
+    ehciPendingSize += (DWORD)strlen(ehciPending + ehciPendingSize) + 1;
+    CHECK(fn_uas_plan_reuse(toolDir),
+          "Vista also reuses UAS staging with a verified PnP copy pending");
     ehciPendingSize = 0;
     flagRestart = uasQueued = 0;
     fx_add(installed, oldHash);
@@ -6867,6 +9006,11 @@ static const char meSide[] = "C:\\WIN\\System32\\drivers\\rdcuas.IN$";
 static const char meCopy[] = "C:\\RDC\\CLASS\\rdcuas.sys";
 static const char mePublished[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuas.inf";
 static const char mePnf[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuas.PNF";
+static char meUasText[] =
+    "[Version]\r\nSignature=\"$CHICAGO$\"\r\n"
+    "Provider=\"Retro Driver Consortium\"\r\n"
+    "[Uas.Dev]\r\nAddReg=Uas.AddReg\r\n"
+    "[Uas.Dev.NTx86.Services]\r\nAddService=rdcuas,2,UasService\r\n";
 
 static void me_selection(void)
 {
@@ -6885,7 +9029,8 @@ static void test_me_uas_withdrawal_edges(void)
     static char longRename[2048];
     enum { QUEUED, PRESENT, FOREIGN, PLACED, OTHER_HASH, CONFLICT,
            UNREAD_INI, LONG_INI, UNREAD_OTHER, UNREAD_MATCH, QUEUE_FAILED,
-           UNMARKED };
+           UNMARKED, MISSING_PRIVATE, LOCKED_INF };
+    static const char otherInf[] = "C:\\WIN\\INF\\OTHER\\other.inf";
 
     me_selection();
     fn_initial(installed);
@@ -6903,23 +9048,22 @@ static void test_me_uas_withdrawal_edges(void)
     fn_remove_row(INST_FN_UAS);
     CHECK(file_state(meSys) && selectedPath[0], "withdrawal refuses an unreadable Selection");
 
-    for (scenario = QUEUED; scenario <= UNMARKED; scenario++) {
+    for (scenario = QUEUED; scenario <= LOCKED_INF; scenario++) {
         me_selection();
-        fx_add(selectedPath, oldHash);
+        if (scenario != MISSING_PRIVATE) {
+            fx_add(selectedPath, oldHash);
+        }
         fx_add(meCopy, oldHash);
         fx_add(meSys, scenario == FOREIGN ? newHash : oldHash);
         strcpy(placedHash, oldHash);
-        fx_add(mePublished, scenario == OTHER_HASH ? newHash : oldHash);
+        release_text(mePublished, meUasText,
+                     scenario == OTHER_HASH || scenario == MISSING_PRIVATE ? newHash : oldHash);
         fx_add(mePnf, newHash);
         if (scenario == OTHER_HASH) {
-            FX_FILE *uas = fx_add(mePublished, newHash);
-            FX_FILE *other = fx_add("C:\\WIN\\INF\\OTHER\\other.inf", newHash);
-            uas->bytes = "[Version]\r\nSignature=\"$CHICAGO$\"\r\n"
-                         "Provider=\"Retro Driver Consortium\"\r\n"
-                         "[Install.Services]\r\nAddService=rdcuas,2,UasService\r\n";
-            other->bytes = "[Version]\r\nSignature=\"$CHICAGO$\"\r\n";
-            uas->size = (DWORD)strlen(uas->bytes);
-            other->size = (DWORD)strlen(other->bytes);
+            release_text(otherInf, meUasText, newHash);
+        }
+        if (scenario == LOCKED_INF) {
+            lockedInf = mePublished;
         }
         if (scenario == UNMARKED) {
             renameEntry = INST_VE_UAS_OTHER_DELETE;
@@ -6945,7 +9089,8 @@ static void test_me_uas_withdrawal_edges(void)
         deferFails = scenario == QUEUE_FAILED;
         imageLocked = deferFails || scenario == UNMARKED;
         if (scenario == UNREAD_MATCH) {
-            fx_add(mePublished, oldHash)->state = -1;
+            fx_file(mePublished)->size++;
+            fx_file(mePublished)->state = -1;
         }
         if (scenario == UNREAD_OTHER) {
             FX_FILE *f = fx_add("C:\\WIN\\INF\\OTHER\\other.inf", newHash);
@@ -6980,14 +9125,22 @@ static void test_me_uas_withdrawal_edges(void)
                   "a placement-only retry reports the remaining record");
             break;
         case OTHER_HASH:
-            CHECK(file_state(mePublished) && file_state(mePnf) && !selectedPath[0],
-                  "a different-hash published INF and its PNF are kept without failing");
-            CHECK(strstr(output, "Retained published INF") &&
-                  strstr(output, mePublished) && strstr(output, fx_file(mePublished)->sha),
-                  "the log identifies the retained INF and its hash");
-            CHECK(file_state("C:\\WIN\\INF\\OTHER\\other.inf") &&
-                  !strstr(output, "other.inf"),
-                  "the retained INF log omits unrelated readable INFs");
+            CHECK(!file_state(mePublished) && !file_state(mePnf) &&
+                  !file_state(meSys) && !selectedPath[0],
+                  "withdrawal removes the fixed OEM INF with a different hash");
+            CHECK(file_state(otherInf) && strstr(output, "Retained published INF") &&
+                  strstr(output, otherInf) && strstr(output, fx_file(otherInf)->sha),
+                  "withdrawal retains and identifies a different-hash noncanonical INF");
+            break;
+        case MISSING_PRIVATE:
+            CHECK(!file_state(mePublished) && !file_state(mePnf) &&
+                  !file_state(meSys) && !selectedPath[0],
+                  "withdrawal removes the owned no-copy OEM INF without the private source");
+            break;
+        case LOCKED_INF:
+            CHECK(file_state(mePublished) && file_state(meSys) && selectedPath[0] &&
+                  flagRestart && strstr(output, "could not be deleted"),
+                  "a locked OEM INF stops withdrawal before image deletion");
             break;
         case CONFLICT:
             CHECK(file_state(meSys) && file_state(meSide) && selectedPath[0] &&
@@ -7018,8 +9171,9 @@ static void test_me_uas_withdrawal_edges(void)
                   "an unrelated unreadable INF of a different size does not block withdrawal");
             break;
         case UNREAD_MATCH:
-            CHECK(selectedPath[0] && file_state(mePnf) && file_state(meSys),
-                  "an unreadable INF of the same size could be ours and stops withdrawal");
+            CHECK(fx_file(mePublished)->size != strlen(meUasText) && selectedPath[0] &&
+                  file_state(mePnf) && file_state(meSys),
+                  "the unreadable fixed OEM INF stops withdrawal even at a different size");
             break;
         case QUEUE_FAILED:
             CHECK(queueDeletes == 1 && !pendingDelete[0] && selectedPath[0] &&
@@ -7148,7 +9302,7 @@ static void test_me_uas_untick(void)
         fx_add(selectedPath, oldHash);
         fx_add(meCopy, oldHash);
         fx_add(meSys, oldHash);
-        fx_add(mePublished, oldHash);
+        release_text(mePublished, meUasText, oldHash);
         fx_add(mePnf, newHash);
         fx_add(bridge, newHash);
         fx_add(bridgeInf, newHash);
@@ -7206,7 +9360,7 @@ static void test_nt50_store_fallback(void)
         rejectDelete = fail;
         kept[0] = '\0';
         CHECK_EQ(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                              1, NULL, 0, NULL, NULL, NULL), !fail,
+                              1, NULL, 0, NULL, NULL), !fail,
                  "Windows 2000 withdraws an unused owned INF without SetupAPI");
         CHECK(inst_eq(deleteOrder, fail == 1 ? "P" : "PI"),
               "fallback deletes the PNF before attempting the INF");
@@ -7219,7 +9373,7 @@ static void test_nt50_store_fallback(void)
             deleteAt = rejectDelete = 0;
             kept[0] = '\0';
             CHECK(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                                1, NULL, 0, NULL, NULL, NULL) &&
+                                1, NULL, 0, NULL, NULL) &&
                   !kept[0] && !inStore && !stageCount,
                   "retry succeeds after a previous run deleted the PNF");
         }
@@ -7230,7 +9384,7 @@ static void test_nt50_store_fallback(void)
     deleteAt = 0;
     kept[0] = '\0';
     CHECK(!other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                         1, NULL, 0, NULL, NULL, NULL) &&
+                         1, NULL, 0, NULL, NULL) &&
           !deleteAt && stageCount && kept[0] &&
           strstr(output, "its staging record cannot be read"),
           "an invalid store name stays recorded without file deletion");
@@ -7399,7 +9553,7 @@ static void test_phantom_uas_stage(void)
         storeRefuse = refuse;
         kept[0] = '\0';
         CHECK_EQ(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                              1, NULL, 0, NULL, NULL, NULL), !refuse,
+                              1, NULL, 0, NULL, NULL), !refuse,
                  "an absent UAS device does not preempt the system's OEM INF decision");
         CHECK(refuse ? kept[0] && inStore && stageCount && flagSteps :
               !kept[0] && !inStore && !stageCount,
@@ -7457,7 +9611,7 @@ static void test_uas_replacement(void)
             CHECK(!wininit_pending(binary, NULL, package), "foreign pending bytes do not qualify");
             fx_add(pending, newHash);
             CHECK(wininit_pending(binary, NULL, package), "WININIT.INI accepts unversioned package bytes");
-            fx_add("C:\\LOCAL\\USBDRV\\uas\\98-me\\rdcuas.sys", newHash);
+            fx_add("C:\\LOCAL\\USBDRV\\98-ME\\rdcuas.sys", newHash);
             CHECK(sys_9x(INST_INF_UAS, "rdcuas.sys", 1, NULL) &&
                   flagRestart && !flagFailed && unlocks == 1 && !queue9x &&
                   same_file(pending, package) && !same_file(binary, package),
@@ -7532,13 +9686,14 @@ static void test_move_retirement(void)
     static const char *const oldDir = "C:\\OLD";
     static const char *const oldInf = "C:\\OLD\\CLASS\\rdcurtsm\\rdcurtsm.inf";
     static const char *const oldImage = "C:\\OLD\\CLASS\\rdcurtsm\\rdcumsc.sys";
-    static const char *const newInf = "C:\\RDC\\USBDRV\\storage\\98-me\\rdcurtsm.inf";
-    static const char *const newImage = "C:\\RDC\\USBDRV\\storage\\98-me\\rdcumsc.sys";
+    static const char *const newInf = "C:\\RDC\\USBDRV\\storage\\RDC-STG\\rdcurtsm.inf";
+    static const char *const newImage = "C:\\RDC\\USBDRV\\storage\\RDC-STG\\rdcumsc.sys";
     FNCTX next;
     int scenario, hold;
+    int installed[INST_FN_COUNT];
 
-    for (scenario = 0; scenario < 7; scenario++) {
-        reset(0);
+    for (scenario = 0; scenario < 9; scenario++) {
+        reset(scenario >= 7);
         classOwned = 1;
         journalOpen = ERROR_SUCCESS;
         journalValues = 1;
@@ -7560,7 +9715,22 @@ static void test_move_retirement(void)
             classOwned = 0;
         }
         hold = 0;
-        if (scenario >= 5) {
+        if (scenario >= 7) {
+            lastScanOk = devTruncated = scenario == 8;
+            fn_initial(installed);
+            CHECK(!fnRecoveryBlocked[INST_FN_REALTEK] &&
+                  !strstr(output, "an interrupted update could not be recovered"),
+                  "an incomplete scan does not block Realtek recovery");
+            CHECK(retiringValue[0] && flagSteps &&
+                  file_state(oldInf) == 1 && file_state(oldImage) == 1,
+                  "Realtek recovery defers retirement until a complete scan");
+            CHECK(clsKeepOld, "a deferred Realtek retirement keeps the old CLASS folder");
+            lastScanOk = 1;
+            devTruncated = 0;
+            CHECK(fn_recover_row(INST_FN_REALTEK, &hold) && !retiringValue[0] &&
+                  !file_state(oldInf) && !file_state(oldImage),
+                  "a complete scan retries the deferred Realtek retirement");
+        } else if (scenario >= 5) {
             FX_FILE *unread = fx_file(scenario == 5 ? oldInf : oldImage);
             unread->state = -1;
             CHECK(!fn_recover_row(INST_FN_REALTEK, &hold) && retiringValue[0] &&
@@ -7645,8 +9815,40 @@ static void test_choice_repairs(void)
     pdr_install();
     CHECK(!bridgeRuns, "an incomplete UAS parent cannot publish the bridge");
     uasParentReady = 1;
+    fx_add("C:\\RDC\\" JRNW_PROGRAM, oldHash);
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          !uasNoncePresent && !output[0], "a clean install has no disk check to withdraw");
     pdr_install();
     CHECK_EQ(bridgeRuns, 1, "a completed carried UAS parent can publish the bridge");
+    CHECK(!uasRunWrites && !uasRunCommand[0] && !uasNoncePresent,
+          "successful UAS placement writes no disk-check trigger or nonce");
+    CHECK(flagSteps, "deferring the disk check preserves the INF preparation step");
+    lastScanOk = 1;
+    pdr_install();
+    CHECK(strstr(output, "no UAS drive present: files placed") != NULL,
+          "successful placement without a UAS devnode is reported");
+    {
+        static const char uas[] = "USB\\Class_08&SubClass_06&Prot_62\0";
+        static const char bulk[] = "USB\\Class_08&SubClass_06&Prot_50\0";
+
+        memset(devs, 0, sizeof(devs));
+        devCount = 1;
+        strcpy(devs[0].Id, "USB\\VID_1\\1");
+        strcpy(devs[0].Service, "USBSTOR");
+        devs[0].Present = 1;
+        devs[0].Compat = bulk;
+        devs[0].CompatBytes = sizeof(bulk);
+        CHECK_EQ(uas_considered_9x(1), 0, "Bulk-Only is logged without a UAS match");
+        CHECK(strstr(output, "Prot_50") && strstr(output, "driver USBSTOR"),
+              "binding log records compatible ID and driver");
+        devs[0].Compat = uas;
+        devs[0].CompatBytes = sizeof(uas);
+        CHECK_EQ(uas_considered_9x(1), 1, "present UAS compatible ID is considered");
+        devs[0].RegOnly = 1;
+        CHECK_EQ(uas_considered_9x(1), 0, "registry-only USB record is not present");
+        CHECK(strstr(output, "UAS binding candidates: none") != NULL,
+              "empty candidate list is logged");
+    }
 
     reset(0);
     args[1] = "/nomfr";
@@ -7810,9 +10012,20 @@ static int stage_nt_route(int row, const char *path, const char *inf)
         return fn_stage_io(&ctx);
     }
     memset(&line, 0, sizeof(line));
-    line.Stage = 1;
     inst_copy(line.Inf, inf, sizeof(line.Inf));
     return other_stage_nt(INST_SET_EXT, dir, &line, newHash);
+}
+
+static void test_mark_log(void)
+{
+    const char *log = "C:\\WIN\\system32\\LogFiles\\RdcUsb\\RDCUMARK.LOG";
+
+    reset(1);
+    fx_add(log, newHash);
+    lastDirRemoved[0] = '\0';
+    CHECK(mk_delete_log("C:\\WIN\\system32") && file_state(log) == 0 &&
+          inst_eq(lastDirRemoved, "C:\\WIN\\system32\\LogFiles\\RdcUsb"),
+          "the uninstall deletes the mark service's log and then its folder, not LogFiles");
 }
 
 static void test_nt_staging_row(int row, const char *inf)
@@ -7855,9 +10068,11 @@ static void test_nt_staging_row(int row, const char *inf)
             break;
         case 5:
             failSetupCopy = 1;
-            CHECK(!stage_nt_route(row, path, inf) && copies == 1 && !inStore &&
+            CHECK(!stage_nt_route(row, path, inf) && copies == 3 && !inStore &&
                   stageCount == 1 && inst_starts(stageData[0], "pending "),
-                  "failed SetupCopyOEMInf leaves the pending record");
+                  "a SetupCopyOEMInf that fails every try leaves the pending record");
+            CHECK(strstr(output, "try 3 of 3 failed (error 0x00000005)") != NULL,
+                  "every failed try is logged with its raw error");
             CHECK(strstr(output, "SetupCopyOEMInfA failed (error 0x00000005)") &&
                   strstr(output, "could not be staged (error 0x00000005)"),
                   "both staging messages retain the SetupCopyOEMInf error after logging");
@@ -7867,6 +10082,11 @@ static void test_nt_staging_row(int row, const char *inf)
             strcpy(stageName[stageCount++], inf);
             sprintf(stageData[0], "pending %s >oem1.inf", newHash);
             inStore = 2;
+            break;
+        case 7:
+            failCopyTimes = 1;
+            sleepCalls = waitCalls = 0;
+            api.WaitInstall = fixture_wait_install;
             break;
         }
         if (scenario >= 8) {
@@ -7891,10 +10111,16 @@ static void test_nt_staging_row(int row, const char *inf)
                                                  "validate Staged (status 13)") != NULL,
                   "staging diagnostic records the phase and status");
         } else {
-            int expectedCopies = scenario == 6 ? 0 : 1;
+            int expectedCopies = scenario == 6 ? 0 : scenario == 7 ? 2 : 1;
             CHECK(stage_nt_route(row, path, inf) && copies == expectedCopies &&
                   inStore == 2 && stageCount == 1 && inst_starts(stageData[0], "own "),
                   "absent or recoverable staging record produces the verified owned OEM copy");
+            if (scenario == 7) {
+                CHECK(strstr(output, "SetupCopyOEMInf try 1 of 3 failed (error 0x000000FF)") &&
+                      !strstr(output, "try 2 of 3") && sleepCalls == 1 && waitCalls == 1,
+                      "a failed first copy waits for the other installs and the retry succeeds");
+                api.WaitInstall = NULL;
+            }
             CHECK(stage_nt_route(row, path, inf) && copies == expectedCopies,
                   "the completed OEM stage is reused");
         }
@@ -7905,19 +10131,29 @@ static int restage_fixture_store(const char *oem, void *alt, const char *locale,
                                  char *path, DWORD cap, DWORD *needed)
 {
     (void)alt; (void)locale; (void)needed;
-    CHECK(inst_eq(oem, "oem1.inf"), "restage verifies the store by OEM basename");
+    CHECK(inst_eq(oem, restageOemChanged ? "oem2.inf" : "oem1.inf"),
+          "restage verifies the store by OEM basename");
     inst_copy(path, "C:\\STORE\\rdcuas.inf", cap);
     return inStore != 0 && !restageStoreUnread;
 }
 
 static int restage_fixture_remove(const char *oem, DWORD flags, void *reserved)
 {
+    const DEVREC *d = &devs[0];
+
     (void)reserved;
     CHECK(restageRecords == 1 && inst_eq(oem, "oem1.inf") &&
           flags == INST_SUOI_FORCEDELETE, "the restage journal precedes removal");
+    CHECK(inStore && devCount == 1 && d->Present && d->Runs && !d->Done &&
+          d->InfPathState == 1 && inst_eq(d->InfPath, oem) &&
+          restageDevCount == 1 && restageDevInf[0] == d->Inf &&
+          inst_eq(restageDevId[0], d->Id) && inst_eq(restageOem[d->Inf], oem),
+          "the still-bound device and its old OEM package are journalled before forced removal");
     inStore = 0;
     return 1;
 }
+
+static void ehci_pending_pair(const char *from, const char *to);
 
 static void test_auto_restage(void)
 {
@@ -7938,15 +10174,23 @@ static void test_auto_restage(void)
     int scenario;
     enum { TRAP, MATCH, FOREIGN_SERVICE, BAD_CAT, UNREAD_IMAGE, STORE_MATCH,
            OLDER_INF, FOREIGN_INF, PHANTOM, UNOWNED_REF, NO_RUN_TRAP,
-           UNREAD_STAGE, UNKNOWN_UAS };
+           UNREAD_STAGE, UNKNOWN_UAS, LATE_PHANTOM, STORE_CAT_ONLY,
+           LATE_STORE_MATCH, LATE_STORE_UNREAD, LATE_OEM_CHANGE, INBOX_8, INBOX_81, INBOX_10 };
+    const char *temp = "C:\\WIN\\TEMP\\uas-restage.tmp";
 
+#if !HAVE_PINNED_UAS_RELEASE
+    puts("SKIP signed x64 UAS auto-restage: pinned INF, SYS and CAT unavailable.");
+#endif
     inst_sha256((const unsigned char *)uasInf, strlen(uasInf), infHash);
-    for (scenario = TRAP; scenario <= UNKNOWN_UAS; scenario++) {
+    for (scenario = TRAP; scenario <= INBOX_10; scenario++) {
         int trapped = scenario <= UNREAD_IMAGE || scenario == PHANTOM ||
-                      scenario == UNOWNED_REF || scenario == NO_RUN_TRAP;
+                      scenario == UNOWNED_REF || scenario == NO_RUN_TRAP ||
+                      scenario == LATE_PHANTOM || scenario == STORE_CAT_ONLY ||
+                       (scenario >= LATE_STORE_MATCH && scenario <= LATE_OEM_CHANGE);
         reset(1);
         restageFixture = 1;
-        envNow.Major = 6;
+        envNow.Major = scenario == INBOX_10 ? 10 : 6;
+        envNow.Minor = scenario == INBOX_8 ? 2 : scenario == INBOX_81 ? 3 : 0;
         instWindow = scenario % 2;
         instUnattended = !instWindow;
         envNow.Arch = INST_ARCH_AMD64;
@@ -7954,7 +10198,11 @@ static void test_auto_restage(void)
         strcpy(root, "C:\\PKG");
         api.StoreLocation = restage_fixture_store;
         api.UninstallOem = restage_fixture_remove;
-        infText[INST_INF_UAS] = uasInf;
+        infText[INST_INF_UAS] = _strdup(uasInf);
+        CHECK(infText[INST_INF_UAS] != NULL, "copy the UAS INF for this pass");
+        if (infText[INST_INF_UAS] == NULL) {
+            return;
+        }
         strcpy(infRel[INST_INF_UAS], "rdcuas.inf");
         release_text("C:\\WIN\\INF\\oem1.inf",
                      scenario == FOREIGN_INF ?
@@ -7966,12 +10214,14 @@ static void test_auto_restage(void)
         release_text("C:\\LOCAL\\rdcuas.inf", uasInf, infHash);
         fx_add("C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.sys", sysHash);
         fx_add("C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.cat", catHash);
-        fx_add("C:\\STORE\\rdcuas.sys", scenario == STORE_MATCH ? sysHash : oldHash);
-        fx_add("C:\\STORE\\rdcuas.cat", catHash);
+        fx_add("C:\\STORE\\rdcuas.sys",
+               scenario == STORE_MATCH || scenario == STORE_CAT_ONLY ? sysHash : oldHash);
+        fx_add("C:\\STORE\\rdcuas.cat", scenario == STORE_CAT_ONLY ? oldHash : catHash);
         fx_add("C:\\LOCAL\\rdcuas.sys", sysHash);
         fx_add("C:\\LOCAL\\rdcuas.cat", catHash);
         fx_add(live, scenario == MATCH ? sysHash : oldHash);
         uasInclude = 1;
+        memset(devs, 0, 2 * sizeof(devs[0]));
         if (scenario != UNKNOWN_UAS) {
             strcpy(selectedPath, "C:\\RDC\\CLASS\\rdcuas.inf");
             strcpy(selectedImageHash, oldHash);
@@ -7980,7 +10230,8 @@ static void test_auto_restage(void)
         devs[0].Inf = INST_INF_UAS;
         devs[0].Present = devs[0].InfPathState = 1;
         strcpy(devs[0].Id, "UAS DEVICE");
-        strcpy(devs[0].Service, scenario == FOREIGN_SERVICE ? "usbstor" : "rdcuas");
+        strcpy(devs[0].Service, scenario == FOREIGN_SERVICE ? "usbstor" :
+                                scenario >= INBOX_8 ? "UASPStor" : "rdcuas");
         strcpy(devs[0].InfPath, "oem1.inf");
         if (scenario == UNREAD_IMAGE) {
             fx_file(live)->state = -1;
@@ -7993,30 +10244,91 @@ static void test_auto_restage(void)
             strcpy(devs[1].Id, "OTHER DISK");
         }
 
-        trap_scan();
-        CHECK((strstr(output, "run INSTALL.BAT /restage") != NULL) == trapped,
-              "Vista trap advice directs the user to explicit restage");
+        restage_scan_plan();
         CHECK((trapOem[INST_INF_UAS][0] != '\0') == trapped,
               "the same INF reports a trap only when store files differ");
-        CHECK(!auto_restage_needed(INST_INF_UAS) && !restage_requested(INST_INF_UAS),
-              "Vista normal Setup cannot request a store restage");
-        if (trapped) {
+        CHECK(autoRestage[INST_INF_UAS] ==
+              (scenario == TRAP || scenario == BAD_CAT || scenario == STORE_MATCH ||
+               scenario == OLDER_INF || scenario == PHANTOM || scenario == UNOWNED_REF ||
+                scenario == NO_RUN_TRAP || scenario == UNREAD_STAGE ||
+                scenario == LATE_PHANTOM || scenario == STORE_CAT_ONLY ||
+                 (scenario >= LATE_STORE_MATCH && scenario <= LATE_OEM_CHANGE)),
+              "Vista automatically requests restage only for a verified stale image");
+        if (scenario == STORE_CAT_ONLY) {
+            CHECK(trapOem[INST_INF_UAS][0] && envNow.Arch == INST_ARCH_AMD64,
+                  "the pinned x64 UAS catalog alone can identify a store trap");
+        }
+        if (scenario >= INBOX_8) {
+            CHECK(!inst_fn_for(INST_FN_UAS, &envNow) && !restage_requested(INST_INF_UAS) &&
+                  !copies && inst_eq(devs[0].Service, "UASPStor"),
+                  "Windows 8 through 10 keep inbox UASPStor outside the RDC UAS update");
+        }
+        devs[0].Runs = scenario != NO_RUN_TRAP;
+        restage_trap_plan();
+        if (scenario == LATE_PHANTOM) {
+            /* The confirmed plan was runnable; the staging scan sees it unplugged. */
+            restageUnplug = 1;
             CHECK(stage_nt(1U << INST_INF_UAS) && infTrap[INST_INF_UAS] &&
+                  scanCalls == 1 && inStore && !restageRecords && !copies,
+                  "automatic restage keeps the old package when a planned device disappears");
+        }
+        if (scenario >= LATE_STORE_MATCH && scenario <= LATE_OEM_CHANGE) {
+            restageStoreChanged = scenario == LATE_STORE_MATCH;
+            restageUnreadOnScan = scenario == LATE_STORE_UNREAD;
+            restageOemChanged = scenario == LATE_OEM_CHANGE;
+            if (restageOemChanged) {
+                release_text("C:\\WIN\\INF\\oem2.inf", uasInf, infHash);
+            }
+            CHECK(stage_nt(1U << INST_INF_UAS) && infTrap[INST_INF_UAS] &&
+                  scanCalls == 1 && inStore && !restageRecords && !copies,
+                  "automatic restage skips a trap that changed or became unreadable");
+        }
+        if (scenario == PHANTOM || scenario == UNOWNED_REF || scenario == NO_RUN_TRAP) {
+            CHECK(!strstr(output, "will replace the stored copy") &&
+                  strstr(output, scenario == PHANTOM ? "plug it in" :
+                                 instWindow ? "on the Components page" : "INSTALL.BAT /restage") &&
+                  stage_nt(1U << INST_INF_UAS) && infTrap[INST_INF_UAS] &&
                   !restageRecords && !copies,
-                  "normal staging preserves the trap without removing the store copy");
+                  "automatic refusal explains how to proceed without promising removal");
         }
         if (scenario == TRAP || scenario == BAD_CAT) {
-            opts.Restage = 1;
-            infTrap[INST_INF_UAS] = 0;
-            restageOk[INST_INF_UAS] = restage_movable(INST_INF_UAS);
+            opts.Restage = scenario == BAD_CAT;
             restageBadCat = scenario == BAD_CAT;
-            CHECK(restageOk[INST_INF_UAS] &&
+            CHECK(restageOk[INST_INF_UAS] && restage_requested(INST_INF_UAS) &&
                   stage_nt(1U << INST_INF_UAS) == !restageBadCat &&
                   copies == 1 && restageRecords == 1 &&
                   restageWrites == !restageBadCat,
-                  "explicit restage verifies all three signed UAS members");
+                  "automatic and explicit trap routes verify all three signed UAS members");
+            if (scenario == TRAP) {
+                CHECK(strstr(output, "Setup: the stored oem1.inf was removed.") &&
+                      !strstr(output, "/restage"),
+                      "automatic trap removal names Setup");
+                restage_settle();
+                CHECK(restagePending[INST_INF_UAS],
+                      "a matching OEM name on the still-bound device cannot settle the journal");
+                devs[0].Done = restageInstalled = 1;
+                devs[0].Runs = 0;
+                restage_settle();
+                CHECK(!restagePending[INST_INF_UAS] && auto_restage_group_covered(1),
+                      "a settled automatic trap covers UAS after Windows reuses the OEM name");
+                fnChoice.Tick[INST_FN_UAS] = groupStale[1] = carriesUas = 1;
+                strcpy(uasStagedInf, "oem1.inf");
+                fx_add(temp, sysHash);
+                ehci_pending_pair("\\??\\C:\\WIN\\TEMP\\uas-restage.tmp",
+                                  "!\\??\\C:\\WIN\\System32\\Drivers\\rdcuas.sys");
+                fn_install_row(INST_FN_UAS);
+                CHECK(uasQueued && flagRestart && !uasImageKept &&
+                      !strstr(output, "its image could not be replaced"),
+                      "the settled UAS route accepts an image queued by its reinstall");
+            }
         }
-
+        if (scenario == UNREAD_STAGE || scenario == OLDER_INF) {
+            restageStoreUnread = scenario == UNREAD_STAGE;
+            CHECK(stage_nt(1U << INST_INF_UAS) && copies == 1 && !restageRecords &&
+                  infTrap[INST_INF_UAS] == restageStoreUnread &&
+                  flagSteps == restageStoreUnread,
+                  "a no-trap staged store read failure skips only its INF");
+        }
     }
 }
 
@@ -8028,7 +10340,11 @@ static void test_windows_restage(void)
         const char *Service, *Image;
     } cases[] = {
         { INST_INF_XHCI, 6, 0, "rdcuxhci", "rdcuxhci.sys" },
+        { INST_INF_XHCI, 6, 0, "rdcuxhci", "rdcuhlpr.sys" },
         { INST_INF_XHCI, 6, 1, "rdcuxhci", "rdcuhlpr.sys" },
+        { INST_INF_CM,   6, 0, "rdcucm",   "rdcucm.sys" },
+        { INST_INF_CMF,  6, 0, "pci",      "rdcucm.sys" },
+        { INST_INF_NET,  6, 0, "rdcunet",  "rdcunet.sys" },
         { INST_INF_CM,   6, 1, "rdcucm",   "rdcucm.sys" },
         { INST_INF_CMF,  6, 2, "pci",      "rdcucm.sys" },
         { INST_INF_NET,  6, 1, "rdcunet",  "rdcunet.sys" },
@@ -8044,7 +10360,11 @@ static void test_windows_restage(void)
         envNow.Minor = cases[i].Minor;
         versionedUas = 1;
         memset(pkgVersion, 0, sizeof(pkgVersion));
-        infText[slot] = inf;
+        infText[slot] = _strdup(inf);
+        CHECK(infText[slot] != NULL, "copy the controller INF for this pass");
+        if (infText[slot] == NULL) {
+            return;
+        }
         strcpy(trapOem[slot], "oem5.inf");
         strcpy(devs[0].InfPath, trapOem[slot]);
         strcpy(devs[0].Service, cases[i].Service);
@@ -8054,8 +10374,8 @@ static void test_windows_restage(void)
         join(media, sizeof(media), pkgDir, cases[i].Image);
         fx_add(media, newHash);
         fx_add(live, oldHash);
-        CHECK(!auto_restage_needed(slot), "Vista Windows driver or helper mismatches require explicit restage");
-        if (i == 1) {
+        CHECK(auto_restage_needed(slot), "a Vista driver or helper mismatch requests automatic restage");
+        if (inst_eq(cases[i].Image, "rdcuhlpr.sys")) {
             hlprState = 2;
             CHECK(!auto_restage_needed(slot), "a helper marked for deletion cannot request restage");
             hlprState = 1;
@@ -8075,6 +10395,15 @@ static void test_windows_restage(void)
     }
 }
 
+static int restage_xhci_store(const char *oem, void *alt, const char *locale,
+                              char *path, DWORD cap, DWORD *needed)
+{
+    (void)alt; (void)locale; (void)needed;
+    CHECK(inst_eq(oem, "oem1.inf"), "read the owned XHCI store package");
+    inst_copy(path, "C:\\STORE\\rdcuxhci.inf", cap);
+    return 1;
+}
+
 static void test_restage_coverage(void)
 {
     static char owned[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
@@ -8089,9 +10418,18 @@ static void test_restage_coverage(void)
     for (major = 5; major <= 6; major++) {
         reset(1);
         envNow.Major = major;
-        autoRestage[INST_INF_XHCI] = major == 6;
+        envNow.Minor = major == 6 ? 0 : 1;
+        api.StoreLocation = restage_xhci_store;
+        infText[INST_INF_XHCI] = _strdup(owned);
+        CHECK(infText[INST_INF_XHCI] != NULL, "copy the XHCI INF for this pass");
+        if (infText[INST_INF_XHCI] == NULL) {
+            return;
+        }
+        versionedUas = 1;
+        memset(pkgVersion, 0, sizeof(pkgVersion));
         groupStale[0] = hlprOwed = 1;
         haveCm = tbInclude = 1;
+        memset(d, 0, sizeof(*d));
         d->Inf = INST_INF_XHCI;
         d->Present = d->InfPathState = d->Runs = devCount = 1;
         d->Action = INST_ACT_CURRENT;
@@ -8103,8 +10441,46 @@ static void test_restage_coverage(void)
         fx_add(package, newHash);
         fx_add(helper, oldHash);
         fx_add(packageHelper, newHash);
-        CHECK(!restage_requested(INST_INF_XHCI), "normal Setup rejects a latched restage request");
-        CHECK(!auto_restage_group_covered(0), "normal Setup rejects latched NT store coverage");
+        restageFixture = 1;
+        restage_scan_plan();
+        restageFixture = 0;
+        CHECK(!trapUnknown[INST_INF_XHCI] && !trapOem[INST_INF_XHCI][0] &&
+              restage_requested(INST_INF_XHCI) == (major == 6) &&
+              auto_restage_group_covered(0) == (major == 6),
+              "Vista covers a verified planned store install while XP uses the image path");
+        if (major == 6) {
+            const char *queued = "C:\\WIN\\TEMP\\pnp-copy.tmp";
+
+            CHECK(stale_plan(0) == 0, "the Windows store route also covers the shared helper");
+            d->Runs = 0;
+            CHECK(!auto_restage_group_covered(0) && stale_plan(0) == 2,
+                  "a no-trap request without a runnable device leaves both image repairs available");
+            d->Runs = 1;
+            release_text("C:\\WIN\\INF\\oem1.inf", "[Version]\r\nProvider=Foreign\r\n", oldHash);
+            CHECK(!auto_restage_group_covered(0), "a no-trap foreign OEM INF supplies no coverage");
+            release_text("C:\\WIN\\INF\\oem1.inf", owned, oldHash);
+            CHECK(auto_restage_needed(INST_INF_XHCI), "the owned OEM INF proves a no-trap candidate");
+            fx_add(queued, newHash);
+            ehci_pending_pair("\\??\\C:\\WIN\\TEMP\\pnp-copy.tmp",
+                              "!\\??\\C:\\WIN\\System32\\Drivers\\rdcuxhci.sys");
+            CHECK(!auto_restage_needed(INST_INF_XHCI),
+                  "Vista does not request another store install with a verified PnP copy pending");
+            stale_fix_nt(live);
+            CHECK(flagRestart && !flagChanged && !same_file(package, live),
+                  "the image fallback does not queue over the verified PnP copy");
+            flagRestart = 0;
+            ehciPendingSize = 0;
+        }
+        autoRestage[INST_INF_XHCI] = 0;
+        if (major == 6) {
+            restageDevCount = 1;
+            strcpy(restageDevId[0], d->Id);
+            d->Runs = 0;
+            restage_plan_runs(d);
+            restage_print_device(d);
+            CHECK(d->Runs && strstr(output, "Setup will reinstall it from this package."),
+                  "the recorded restage device still runs and is named in the plan");
+        }
         opts.List = 1;
         CHECK(stale_plan(1) == 2 &&
               strstr(output, "rdcuxhci.sys: same version, other bytes") &&
@@ -8248,9 +10624,9 @@ static void test_ehci_callers(void)
 
     for (nt = 0; nt < 2; nt++) {
         for (scenario = QUEUE; scenario <= (nt ? EQUAL : CONFLICT_DIFF); scenario++) {
-            int helper = scenario == EQUAL || scenario == UNREAD;
-            int fails = scenario == LOCK_FAIL || scenario == CONFLICT_DIFF ||
-                        scenario == CONFLICT_EQUAL || scenario == UNREAD_ENTRY;
+            int helper = scenario == EQUAL || scenario == UNREAD ||
+                         scenario == CONFLICT_EQUAL || scenario == UNREAD_ENTRY;
+            int fails = scenario == LOCK_FAIL || scenario == CONFLICT_DIFF;
             reset(nt);
             envNow.Major = nt ? 5 : 4;
             versionedUas = residentFixture = 1;
@@ -8326,6 +10702,13 @@ static void test_ehci_callers(void)
                                      fails ? "could not be replaced." :
                                              "at the next start."),
                       "9x reports the result of the path that handled the controller");
+                if (scenario == UNREAD_ENTRY) {
+                    CHECK(ehciInstalls == 1 && unlocks == 1 && !queue9x &&
+                          fx_file(wininitIni)->state == -1 &&
+                          !file_state("C:\\WIN\\System32\\Drivers\\rdcuehci.IN$") &&
+                          same_file(media, live),
+                          "9x leaves an unreadable WININIT entry and matching EHCI image intact");
+                }
             }
         }
     }
@@ -8424,9 +10807,9 @@ static void test_inf_only_nt(void)
         if (!(row < INST_CLS_COUNT && instCls[row].Nt) && row != INST_FN_MFR) {
             continue;
         }
-        for (scenario = 0; scenario < 18; scenario++) {
+        for (scenario = 0; scenario < 19; scenario++) {
             refresh_reset(1);
-            envNow.Major = scenario == 5 || scenario == 7 ? 6 : 5;
+            envNow.Major = scenario == 5 || scenario == 7 || scenario == 18 ? 6 : 5;
             envNow.Minor = row == INST_FN_MFR ? 0 : 1;
             if (row == INST_FN_MFR && envNow.Major >= 6) {
                 continue;
@@ -8437,7 +10820,7 @@ static void test_inf_only_nt(void)
             refresh_dev(2, "oem12.inf", 1);
             refresh_dev(3, "oem13.inf", 1);
             refresh_dev(4, "usbser.inf", 1);
-            refresh_dev(5, "oem11.inf", 0);
+            refresh_dev(5, "usbser.inf", 0);
             refresh_text(proposed, refreshNew);
             refresh_text("C:\\WIN\\INF\\oem11.inf", refreshOld);
             refresh_text("C:\\WIN\\INF\\oem12.inf", refreshNew);
@@ -8514,7 +10897,8 @@ static void test_inf_only_nt(void)
                 char digest[65];
 
                 devCount = 1;
-                devs[0].Present = scenario != 14;
+                devs[0].Present = scenario != 14 && scenario != 18;
+                devs[0].RegOnly = !devs[0].Present;
                 stagedRow = row;
                 stageCount = 1;
                 transactionOpen = ERROR_SUCCESS;
@@ -8526,11 +10910,14 @@ static void test_inf_only_nt(void)
                 api.UninstallOem = store_remove;
                 inf_only_refresh_nt(row, proposed, "oem41.inf");
                 fn_notify_io(&record);
-                CHECK(refreshCalls == (scenario == 14 ? 0U : 2U) &&
-                      stageCount == (scenario != 13) && flagSteps == (scenario == 16) &&
-                      flagRestart == (scenario == 15),
-                      "retirement preserves absent, failed and restart-dependent bindings");
-                if (scenario != 13) {
+                CHECK(refreshCalls == 2 && stageCount == (scenario == 15 || scenario == 16) &&
+                      flagSteps == (scenario == 16) && flagRestart == (scenario == 15),
+                      "NT refreshes absent bindings and preserves failed or pending bindings");
+                if (scenario == 14 || scenario == 18) {
+                    CHECK(inst_eq(devs[0].InfPath, "oem41.inf") && !stageCount,
+                          "readback verifies the absent binding before retiring the old INF");
+                }
+                if (scenario == 15 || scenario == 16) {
                     strcpy(devs[0].InfPath, "oem41.inf");
                     flagSteps = 0;
                     CHECK(fn_retire_versions(&record) && !stageCount && !flagSteps,
@@ -8593,8 +10980,11 @@ static void test_inf_only_nt(void)
 
 static void test_inf_only_9x(void)
 {
+    static char refreshMedia[] = "[Version]\r\nProvider=\"Retro Driver Consortium\"\r\n"
+                                 "[SourceDisksNames]\r\n1=%Disk%,,,\r\n";
     char local[INST_PATH_CHARS], other[INST_PATH_CHARS], name[64];
     char list[INST_PATH_CHARS], listText[INST_PATH_CHARS];
+    const char *offer;
     int row, scenario;
 
     for (row = 0; row < INST_FN_COUNT; row++) {
@@ -8603,28 +10993,41 @@ static void test_inf_only_9x(void)
         }
         for (scenario = 0; scenario < 15; scenario++) {
             refresh_reset(0);
+            pkgFam = INST_FAM_9X;
             envNow.Minor = row == 0 || row == INST_FN_REALTEK ? 10 : 90;
             fnChoice.Tick[row] = scenario != 4;
-            join(local, sizeof(local), "C:\\LOCAL", inf_only_name(row));
+            strcpy(root, "C:\\PKG");
+            strcpy(srcDir, toolDir);
             sprintf(name, "Retro Driver Consortium%s", inf_only_name(row));
             join(other, sizeof(other), "C:\\WIN\\INF\\OTHER", name);
             refresh_dev(1, name, 1);
             refresh_dev(2, name, 1);
             refresh_dev(3, "usbprint.inf", 1);
             refresh_dev(4, name, 0);
-            refresh_text(other, scenario == 3 ? refreshNew :
-                                scenario == 5 ? refreshForeign : refreshOld);
-            refresh_text(local, refreshNew);
+            refresh_text(other, scenario == 5 ? refreshForeign : refreshOld);
             CHECK(pkg_path(inf_only_name(row), local, sizeof(local)), "9x fixture has media");
-            refresh_text(local, scenario == 6 ? refreshOld : refreshNew);
-            join(local, sizeof(local), "C:\\LOCAL", inf_only_name(row));
-
-            if (row != INST_FN_REALTEK && scenario != 7) {
-                join(list, sizeof(list), srcDir, INST_FLAT_LIST);
-                sprintf(listText, "%s\r\n", fn_9x_offer(row));
-                refresh_text(list, listText);
-            } else if (row == INST_FN_REALTEK && scenario == 7) {
-                continue;
+            if (row == INST_FN_REALTEK) {
+                if (scenario == 7) { continue; }
+                refresh_text(local, scenario == 6 ? refreshOld : refreshNew);
+                join(local, sizeof(local), srcDir, inf_only_name(row));
+                refresh_text(local, refreshNew);
+            } else {
+                offer = fn_9x_offer(row);
+                refresh_text(local, refreshMedia);
+                flat_join(local, sizeof(local), srcDir, offer);
+                if (!project_offer_9x(offer, local)) {
+                    CHECK(0, "stage and publish the INF-only offer");
+                    continue;
+                }
+                if (scenario == 6) { refresh_text(local, refreshMedia); }
+                if (scenario != 7) {
+                    join(list, sizeof(list), srcDir, INST_FLAT_LIST);
+                    sprintf(listText, "USBDRV\\98-ME\\%s\r\nEND\r\n", strrchr(offer, '\\') + 1);
+                    refresh_text(list, listText);
+                }
+            }
+            if (scenario == 3) {
+                refresh_text(other, fx_file(local)->bytes);
             }
             refreshCache = other;
             refreshReboot = scenario == 1;
@@ -8637,7 +11040,7 @@ static void test_inf_only_9x(void)
                 strcpy(refreshPending[3], name);
                 strcpy(refreshPending[4], name);
                 strcpy(refreshPending[5], name);
-                refresh_text(other, refreshNew);
+                refresh_text(other, fx_file(local)->bytes);
             }
             if (scenario == 13) {
                 strcpy(refreshPending[1], name);
@@ -8759,6 +11162,8 @@ static void test_inf_only_retirement(void)
     FNCTX current;
     char backup[INST_PATH_CHARS] = "C:\\RDC\\CLASS\\unused.bak";
     int row = 5;
+    int truncated;
+    const char *deferred = "INF receipts kept because the device scan was incomplete.";
 
     refresh_reset(1);
     envNow.Major = 5;
@@ -8784,10 +11189,40 @@ static void test_inf_only_retirement(void)
     strcpy(current.Hash, newHash);
     CHECK(fn_finish(&current, backup, "commit") && stageCount == 1,
           "commit keeps previous INF receipts until refresh");
+    for (truncated = 0; truncated <= 1; truncated++) {
+        lastScanOk = truncated;
+        devTruncated = truncated;
+        stageCount = 1;
+        flagSteps = 0;
+        output[0] = '\0';
+        CHECK(fn_finish(&current, backup, "recover") && stageCount == 1 && flagSteps,
+              "recovery keeps INF receipts and reports steps for an incomplete scan");
+        CHECK(strstr(output, deferred) != NULL, "recovery logs deferred INF retirement");
+
+        stageCount = 1;
+        flagSteps = 0;
+        output[0] = '\0';
+        fn_notify_io(&current);
+        CHECK(stageCount == 1 && flagSteps,
+              "Notify keeps INF receipts and reports steps for an incomplete scan");
+        CHECK(strstr(output, deferred) != NULL, "Notify logs deferred INF retirement");
+    }
+    lastScanOk = 1;
+    devTruncated = flagSteps = 0;
+    stageCount = 1;
+    CHECK(fn_finish(&current, backup, "recover") && stageCount == 0 && !flagSteps,
+          "recovery without notification retires unused earlier INF receipts");
+    stageCount = 1;
+    refresh_dev(1, "oem11.inf", 0);
+    devs[0].RegOnly = 1;
     CHECK(fn_finish(&current, backup, "recover") && stageCount == 1,
-          "recovery without notification retains previous INF receipts");
+          "recovery retains a receipt for a referenced OEM INF");
+    devCount = 0;
+    CHECK(fn_finish(&current, backup, "undo") && stageCount == 0,
+          "undo of an already committed selection also retires unused INF receipts");
+    stageCount = 1;
     fn_notify_io(&current);
-    CHECK(stageCount == 0, "notify retires previous INF receipts after refresh");
+    CHECK(stageCount == 0 && !flagSteps, "Notify retires previous INF receipts after refresh");
     fnReady = 0;
     stageCount = 1;
     cls_stage();
@@ -8836,13 +11271,568 @@ static void test_inf_only_prior(void)
     }
 }
 
+static void test_stale_binding_clear(void)
+{
+    STALE_USB_9X r;
+    BDK_PATH boot;
+
+    memset(&boot, 0, sizeof(boot));
+    boot.State = BDK_PRESENT;
+    memset(devs, 0, sizeof(devs));
+    devCount = 1;
+    strcpy(devs[0].Id, staleId);
+    strcpy(devs[0].Driver, "USB\\0001");
+    strcpy(r.Id, staleId);
+    strcpy(r.Driver, devs[0].Driver);
+    api.Locate = fixture_stale_locate;
+    uasLateReady = 1;
+    staleArrives = 1;
+    CHECK(!stale_usb_clear(staleJournal, &r, &boot) &&
+          staleWrites == 1 && staleFlushed && staleDeletes == 0 &&
+          strstr(output, "absence could not be confirmed before the clear"),
+          "a device returning after the backup is flushed prevents the delete");
+
+    staleReturned = staleArrives = staleWrites = staleDeletes = 0;
+    strcpy(staleBackup, "USB\\0002");
+    CHECK(!stale_usb_clear(staleJournal, &r, &boot) &&
+          staleWrites == 0 && staleDeletes == 0 &&
+          strstr(output, "existing undo record names another driver"),
+          "an existing different backup blocks the clear and remains in place");
+    CHECK(inst_eq(staleBackup, "USB\\0002"), "backup conflict preserves the existing record");
+
+    staleBackup[0] = '\0';
+    staleFlushed = staleDeletes = 0;
+    staleFlushFailed = 1;
+    CHECK(!stale_usb_clear(staleJournal, &r, &boot) && staleDeletes == 0 &&
+          strstr(output, "could not flush the undo record"),
+          "failure to make the backup durable prevents the delete");
+    staleBackup[0] = '\0';
+    staleFlushed = staleFlushFailed = staleDeletes = 0;
+    CHECK(stale_usb_clear(staleJournal, &r, &boot) && staleDeletes == 1 && staleWasDurable,
+          "a verified stale binding is deleted after the backup is written and flushed");
+}
+
+static int late_model(const char *file, const char *id, const char *section)
+{
+    INST_IDLIST ids;
+    FX_FILE *f = fx_file(file);
+    const char *p;
+    char line[INST_LINE_CHARS];
+
+    if (f == NULL || f->state != 1 || f->bytes == NULL ||
+        !inst_inf_models(f->bytes, &envNow, &ids) ||
+        ids.Count != 1 || !inst_eq(ids.Id[0], id)) {
+        return 0;
+    }
+    p = inst_inf_section(f->bytes, section);
+    if (p == NULL) {
+        return 0;
+    }
+    while ((p = inst_inf_line(p, line, sizeof(line))) != NULL) {
+        if (inst_starts(line, "CopyFiles")) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int late_journal_put(void *ctx, const char *name, const char *value)
+{
+    (void)name;
+    strcpy((char *)ctx, value);
+    return 1;
+}
+
+static int late_journal_get(void *ctx, const char *name, char *value, size_t cap)
+{
+    (void)name;
+    inst_copy(value, (const char *)ctx, cap);
+    return JRN_PRESENT;
+}
+
+static int late_journal_ok(void *ctx)
+{
+    (void)ctx;
+    return 1;
+}
+
+static int late_journal_defer(void *ctx)
+{
+    (void)ctx;
+    return 3;
+}
+
+static void test_fixture_read(void)
+{
+    static char data[] = "x";
+    char byte = 0;
+    DWORD got = 1;
+
+    reset(0);
+    strcpy(tmpName, "C:\\WIN\\missing.inf");
+    CHECK(!ReadFile((HANDLE)1, &byte, 1, &got, NULL) && got == 0,
+          "a failed fixture read clears the returned byte count");
+    CHECK(!ReadFile((HANDLE)1, &byte, 1, NULL, NULL),
+          "a failed fixture read accepts a missing byte count");
+    refresh_text(tmpName, data);
+    CHECK(ReadFile((HANDLE)1, &byte, 1, NULL, NULL) && byte == 'x',
+          "a successful fixture read copies data without a byte count");
+}
+
+static void test_upgrade_selection(void)
+{
+    BOOL reboot;
+    DWORD error;
+
+    reset(1);
+    refreshOriginal = "oem1.inf";
+    api.GetClassDevs = fixture_devices;
+    api.Destroy = fixture_destroy;
+    api.EnumInfo = api.GetInstanceId = fixture_api_present;
+    api.Locate = fixture_stale_locate;
+    api.GetDiParams = selected_params;
+    api.CallCi = selected_call;
+    s98dev.SetDi = selected_set;
+    s98dev.Build = refresh_build;
+    s98dev.Destroy = refresh_release;
+    s98dev.Detail = selected_detail;
+    uasApi.GetSel = selected_get;
+    staleReturned = selectedInstalled = 0;
+    CHECK(selected_install("1", "C:\\WIN\\INF\\oem1.inf", 1, 0, &reboot, &error) &&
+          !selectedExcluded && selectedInstalled == 1 &&
+          (selectedFlags & INST_DI_DONOTCALLCONFIGMG),
+          "ordinary refresh applies a single INF without overriding exclusion");
+    staleReturned = 1;
+    CHECK(selected_install("1", "C:\\WIN\\INF\\oem1.inf", 0, 0, &reboot, &error) &&
+          selectedExcluded && selectedInstalled == 2 &&
+          !(selectedFlags & INST_DI_DONOTCALLCONFIGMG),
+          "the upgrade selects the replacement and configures a present instance");
+    staleReturned = 0;
+    reset(0);
+}
+
+static void test_upgrade_removal(void)
+{
+    SP_DEVINSTALL_PARAMS_A ip, expected;
+
+    reset(1);
+    refreshOriginal = NULL;
+    removalParamsRead = 0;
+    removalCount = 0;
+    removalStarted = 1;
+    CHECK(!upg_entry_remove("owned", 0) && removalCount == 0 && !flagRestart,
+          "a started NT UAS unit is kept");
+    removalStarted = UPG_UNREAD;
+    CHECK(!upg_entry_remove("owned", 0) && removalCount == 0,
+          "an NT UAS unit whose status is unreadable is kept");
+    removalStarted = 0;
+    CHECK(upg_entry_remove("owned", 0) && removalCount == 1 && flagRestart,
+          "successful removal with unreadable flags requests a restart");
+    flagRestart = 0;
+    removalParamsRead = 1;
+    memset(&ip, 0xA5, sizeof(ip));
+    ip.cbSize = sizeof(ip);
+    memset(&expected, 0, sizeof(expected));
+    expected.cbSize = sizeof(expected);
+    CHECK(removal_get(NULL, NULL, &ip) && memcmp(&ip, &expected, sizeof(ip)) == 0,
+          "the removal fixture returns initialized parameters with clear flags");
+    CHECK(upg_entry_remove("owned", 0) && removalCount == 2 && !flagRestart,
+          "successful removal with readable clear flags needs no restart");
+    removalLegacyPresent = 1;
+    CHECK(upg_entries_read() && upgEntries == 0 && upgLegacies == 1 &&
+          inst_eq(upgLegacy[0], "owned"),
+          "only the owned legacy node enters the removal lists");
+    CHECK(upg_entry_remove(upgLegacy[0], 1) && upg_entries_read() &&
+          upgEntries + upgLegacies == 0,
+          "the fresh enumeration counts no entries after clean legacy removal");
+    upgLegacies = UPG_X98_LEGACY;
+    upg_entry_add("owned");
+    CHECK(upgEntriesFull && upgLegacies == UPG_X98_LEGACY &&
+          strstr(output, "removals stopped") != NULL,
+          "a full legacy list signals that removals must stop");
+    reset(0);
+}
+
+static void test_late_uas(void)
+{
+    static char parent[] =
+        "[Version]\r\nProvider=Retro Driver Consortium\r\nDriverVer=01/01/2000,0.1.2.0\r\n"
+        "[Manufacturer]\r\nRDC=Models\r\n"
+        "[Models]\r\nUAS=Uas.Dev,USB\\Class_08&SubClass_06&Prot_62\r\n"
+        "[SourceDisksNames]\r\n1=Disk,rdcuas.sys,,\r\n"
+        "[Uas.Dev]\r\nAddReg=Uas.AddReg\r\n\r\nCopyFiles=Uas.CopyFiles\r\n\r\n"
+        "[Uas.AddReg]\r\nHKR,,NTMPDriver,,rdcuas.sys\r\n"
+        "[Uas.Dev.NTx86]\r\nCopyFiles=Uas.CopyFiles\r\n"
+        "[Uas.Dev.NTx86.Services]\r\nAddService=rdcuas,2,Service\r\n";
+    static char child[] =
+        "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+        "[Manufacturer]\r\nRDC=Models\r\n"
+        "[Models]\r\nIOS=Child,RDCUUAS\\IosDisk\r\n"
+        "[Child]\r\nCopyFiles=Child.Copy\r\nAddReg=Child.AddReg\r\n"
+        "[Child.AddReg]\r\nHKR,,PortDriver,,rdcuasio.pdr\r\n";
+    static const char installed[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuas.inf";
+    static const char parentSource[] = "C:\\PKG\\rdcuas.inf";
+    static const char oldInf[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuas.RDO";
+    static const char copyLine[] = "CopyFiles=Uas.CopyFiles\r\n";
+    char earlier[sizeof(parent)], projected[sizeof(parent) + INST_PATH_CHARS];
+    char *copy, *version;
+    char journalText[JRN_LINE_CHARS];
+    JRN_IO io;
+    JRN_OPS ops;
+    int me, cancel;
+
+    memset(&io, 0, sizeof(io));
+    io.Ctx = journalText;
+    io.Put = late_journal_put;
+    io.Get = late_journal_get;
+    io.Flush = late_journal_ok;
+    memset(&ops, 0, sizeof(ops));
+    ops.ReadBack = late_journal_ok;
+    ops.FlushAll = late_journal_ok;
+    ops.RemoveOurs = late_journal_defer;
+    for (me = 0; me <= 1; me++) {
+        reset(0);
+        envNow.Minor = me ? 90 : 10;
+        lateFixture = usbInclude = uasInclude = uasParentReady = carriesUas = 1;
+        refresh_text("C:\\RDC\\RDCUINST.LST", "USBDRV\\98-ME\\rdcuas.inf\r\nEND\r\n");
+        refresh_text("C:\\RDC\\USBDRV\\98-ME\\rdcuas.inf", parent);
+        strcpy(devicePath, "C:\\WIN\\INF");
+        CHECK(devicepath_write(toolDir) &&
+              strstr(devicePath, "C:\\RDC\\USBDRV\\98-ME") != NULL,
+              "Setup keeps the shared 98-ME DevicePath source");
+        helperPlaced[INST_INF_UAS] = 1;
+        refresh_text(parentSource, parent);
+        refresh_text("C:\\PKG\\rdcuasio.inf", child);
+        refresh_text("C:\\PKG\\rdcuasio.pdr", "PDR");
+        refresh_text("C:\\WIN\\System32\\Drivers\\rdcuas.sys", "SYS");
+
+        opts.Yes = 1;
+        strcpy(devs[0].Id, staleId);
+        strcpy(devs[0].Driver, "USB\\0001");
+        devCount = 1;
+        api.Locate = fixture_stale_locate;
+        staleBackup[0] = '\0';
+        staleReturned = staleArrives = staleFlushFailed = staleDeletes = staleWrites = 0;
+
+        lateIndexFail = 1;
+        pdr_install();
+        CHECK(!uasLateReady && lateIndexCalls == 1 && lateIndexParent == 1 && flagSteps,
+              "index failure is visible after publication");
+        stale_usb_9x(1);
+        CHECK(!staleDeletes && !staleWrites, "index failure leaves the legacy Enum binding");
+        CHECK(finish_uas_inf_9x(0) && !file_state(installed) &&
+              lateIndexCalls == 2 && lateIndexParent == 0,
+              "first publication rolls back and rebuilds the index");
+
+        for (cancel = 0; cancel <= 1; cancel++) {
+            int indexBefore = lateIndexCalls;
+
+            memset(&upgJ, 0, sizeof(upgJ));
+            upgJ.State = JRN_S_OPEN;
+            upgJ.Io = &io;
+            upgJ.Ops = &ops;
+            upgUas = upgBegun = 1;
+            lateIndexFail = !cancel;
+            pdr_install();
+            CHECK(flagFailed == !cancel && uasLateReady == cancel &&
+                  lateIndexCalls == indexBefore + 1 && lateIndexParent == 1 &&
+                  file_state(installed),
+                  "an index failure fails the upgrade with the UAS INF journal still open");
+            runCancelled = cancel;
+            CHECK(upg_end(cancel ? INST_EXIT_STEPS : INST_EXIT_FAILED) ==
+                  inst_jrn_exit(&upgJ, JRN_T_DEFER) &&
+                  upgJ.State == JRN_S_ROLLED && !upgBegun && !file_state(installed) &&
+                  lateIndexCalls == indexBefore + 2 && lateIndexParent == 0,
+                  "failed or cancelled upgrade rolls back the staged UAS INF before reindexing");
+            runCancelled = upgUas = flagFailed = flagSteps = 0;
+        }
+
+        strcpy(earlier, parent);
+        version = strstr(earlier, "0.1.2.0");
+        version[4] = '1';
+        refresh_text(installed, earlier);
+        fx_add("C:\\RDC\\" JRNW_PROGRAM, oldHash);
+        pdr_install();
+        CHECK(!flagSteps && !uasRunWrites && !uasNoncePresent,
+              "successful preparation has no disk-check step, trigger or nonce");
+        CHECK(uasLateReady && lateIndexCalls == 7 && lateIndexParent == 1 && file_state(oldInf) == 1 &&
+              late_model(installed, "USB\\Class_08&SubClass_06&Prot_62", "Uas.Dev") &&
+              late_model("C:\\WIN\\INF\\rdcuasio.inf", "RDCUUAS\\IosDisk", "Child"),
+              "late parent and IOS child match their indexed no-copy INFs");
+        CHECK(strcmp(fx_file(parentSource)->bytes, parent) == 0 &&
+              file_state(installed) == 1 && strstr(fx_file(installed)->bytes, "[Uas.Dev.NTx86]\r\nCopyFiles="),
+              "publication preserves the source and any NT file queue");
+        lateIndexFail = 1;
+        CHECK(!finish_uas_inf_9x(0) && lateRollbackIndexFailed == 1 &&
+              lateIndexCalls == 8 && lateIndexParent == 1 &&
+              strcmp(fx_file(installed)->bytes, earlier) == 0 && !file_state(oldInf),
+              "rollback restores the previous owned OEM INF and reports reindex failure");
+        lateIndexFail = 0;
+        CHECK(finish_uas_inf_9x(0) && lateIndexCalls == 9 &&
+              lateIndexParent == 1 && uasInfMarker == INST_PDR_NONE,
+              "rollback retry indexes the restored INF and releases the marker");
+        pdr_install();
+        failCopy = 1;
+        CHECK(uasLateReady && !finish_uas_inf_9x(1) &&
+              uasInfMarker != INST_PDR_NONE && file_state(oldInf) == 1,
+              "a seal failure leaves the backup and in-process marker for retry");
+        failCopy = 0;
+        CHECK(finish_uas_inf_9x(1) && uasInfMarker == INST_PDR_NONE &&
+              !file_state(oldInf),
+              "retry can commit the refreshed INF and discard the backup");
+        stale_usb_9x(1);
+        CHECK(staleDeletes == 1 && staleWasDurable,
+              "ordinary Setup clears the absent xhciuas Driver after durable backup");
+        CHECK(strcmp(staleBackup, "USB\\0001") == 0,
+              "the original Driver value is available for restoration");
+        strcpy(earlier, parent);
+        version = strstr(earlier, "0.1.2.0");
+        version[4] = '3';
+        copy = strstr(earlier, copyLine);
+        memmove(copy, copy + sizeof(copyLine) - 1, strlen(copy + sizeof(copyLine) - 1) + 1);
+        refresh_text(installed, earlier);
+        upgBegun = upgUas = 1;
+        pdr_install();
+        CHECK(uasLateReady && !flagFailed && lateKept == 1 && lateIndexCalls == 11 &&
+              inst_eq(fx_file(installed)->bytes, earlier) && !file_state(oldInf),
+              "upgrade keeps, reports and indexes the newer owned OEM INF");
+        strcpy(devs[0].Driver, "USB\\0001");
+        staleDeletes = staleWrites = 0;
+        stale_usb_9x(1);
+        CHECK(!staleDeletes && !staleWrites,
+              "ordinary repair leaves the xhciuas binding to the upgrade journal");
+        staleOtherImage = flagFailed = 1;
+        stale_usb_9x(1);
+        CHECK(staleDeletes == 1,
+              "a failed upgrade still offers general repair for other stale USB bindings");
+        upgBegun = upgUas = flagFailed = 0;
+
+        CHECK(infs_9x(0, NULL, NULL) && !file_state(installed),
+              "uninstall removes the published RDC-owned OEM INF");
+        /* SetupX copies the private, media-qualified INF to INF\OTHER
+         * when stage 1 moves a live parent. The class key can keep that
+         * binding while the controller waits to restart. */
+        strcpy(root, "C:\\PKG");
+        pkgFam = INST_FAM_9X;
+        {
+            char source[INST_PATH_CHARS];
+            char dir[INST_PATH_CHARS];
+            char edited[sizeof(projected)];
+            int indexBefore = lateIndexCalls;
+
+            CHECK(pkg_path("rdcuas.inf", source, sizeof(source)), "locate 9x UAS media");
+            refresh_text(source, parent);
+            refresh_text("C:\\PKG\\USBDRV\\uas\\98-me\\rdcuasio.inf", child);
+            refresh_text("C:\\PKG\\USBDRV\\uas\\98-me\\rdcuasio.pdr", "PDR");
+            join(dir, sizeof(dir), toolDir, "USBDRV\\98-ME");
+            CHECK(inst_9x_inf_media(parent, dir, projected, sizeof(projected)) != 0 &&
+                  strcmp(parent, projected) != 0, "project the private UAS INF");
+            refresh_text(installed, projected);
+            upgBegun = upgUas = 1;
+            pdr_install();
+            CHECK(uasLateReady && !flagFailed && lateIndexCalls == indexBefore + 1 &&
+                  lateIndexParent && late_model(installed,
+                      "USB\\Class_08&SubClass_06&Prot_62", "Uas.Dev"),
+                  "live UAS move permits replacing the SetupX OEM copy and indexing it");
+            CHECK(finish_uas_inf_9x(0) && !strcmp(fx_file(installed)->bytes, projected),
+                  "undo restores the exact media-qualified SetupX OEM INF");
+            memset(&upgJ, 0, sizeof(upgJ));
+            upgJ.State = JRN_S_OPEN;
+            upgJ.Io = &io;
+            upgJ.Ops = &ops;
+            indexBefore = lateIndexCalls;
+            lateIndexFail = 1;
+            pdr_install();
+            CHECK(flagFailed && !uasLateReady && lateIndexCalls == indexBefore + 1 &&
+                  uasInfMarker != INST_PDR_NONE && file_state(oldInf) == 1 &&
+                  late_model(installed, "USB\\Class_08&SubClass_06&Prot_62", "Uas.Dev"),
+                  "index failure leaves the replacement and its OEM INF undo available");
+            CHECK(upg_end(INST_EXIT_FAILED) == inst_jrn_exit(&upgJ, JRN_T_DEFER) &&
+                  upgJ.State == JRN_S_ROLLED && uasInfMarker == INST_PDR_NONE &&
+                  file_state(oldInf) == 0 && file_state(installed) == 1 &&
+                  !strcmp(fx_file(installed)->bytes, projected) &&
+                  lateIndexCalls == indexBefore + 2 && lateIndexParent == 1,
+                  "failed upgrade restores the exact SetupX OEM INF and reindexes it");
+
+            upgUas = flagFailed = flagSteps = 0;
+            strcpy(edited, projected);
+            copy = strstr(edited, "AddReg=Uas.AddReg");
+            CHECK(copy != NULL, "the projected OEM INF has the UAS AddReg directive");
+            if (copy != NULL) {
+                copy[7] = 'V';
+                refresh_text(installed, edited);
+                indexBefore = lateIndexCalls;
+                pdr_install();
+                CHECK(!uasLateReady && file_state(installed) == 1 &&
+                      !strcmp(fx_file(installed)->bytes, edited) &&
+                      lateIndexCalls == indexBefore && file_state(oldInf) == 0,
+                      "same-version OEM INF with other edits is kept");
+            }
+        }
+        root[0] = '\0';
+        refresh_text(installed, "[Version]\r\nProvider=Foreign\r\n");
+        pdr_install();
+        CHECK(!uasLateReady && file_state(installed) == 1 &&
+              strstr(fx_file(installed)->bytes, "Provider=Foreign"),
+              "an occupied foreign OEM path is preserved");
+    }
+    stepsCount = 0;
+    reset(0);
+}
+
+static void test_stale_binding_prune(void)
+{
+    stalePruneActive = 1;
+    CHECK(!stale_usb_prune() && staleUndo[STALE_UNDO_UNREAD].Saved,
+          "an unreadable Driver value keeps its undo record for retry");
+    CHECK(staleUndo[STALE_UNDO_UNBOUND].Saved && !staleJournalGone,
+          "an existing Enum key without Driver keeps its undo record and journal");
+    CHECK(!staleUndo[STALE_UNDO_GONE].Saved, "a missing Enum key prunes its undo record");
+    CHECK(!staleUndo[STALE_UNDO_PATH_GONE].Saved, "a missing Enum path prunes its undo record");
+    CHECK(!staleUndo[STALE_UNDO_BOUND].Saved, "a restored Driver prunes its undo record");
+
+    staleUndo[STALE_UNDO_UNREAD].Driver = ERROR_SUCCESS;
+    CHECK(stale_usb_prune() && !staleUndo[STALE_UNDO_UNREAD].Saved &&
+          staleUndo[STALE_UNDO_UNBOUND].Saved && !staleJournalGone,
+          "a readable replacement Driver allows retry to prune the record");
+
+    staleUndo[STALE_UNDO_UNBOUND].Driver = ERROR_SUCCESS;
+    staleJournalSubkeys = 1;
+    CHECK(stale_usb_prune() && !staleUndo[STALE_UNDO_UNBOUND].Saved && !staleJournalGone,
+          "a journal with a subkey is kept when its last value is pruned");
+
+    staleJournalSubkeys = 0;
+    CHECK(stale_usb_prune() && staleJournalGone, "the empty journal key is removed");
+    CHECK(stale_usb_prune(), "pruning succeeds again when the journal is absent");
+    stalePruneActive = 0;
+}
+
+static void test_uas_logon_cleanup(void)
+{
+    const char *removed;
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck42");
+    uasNoncePresent = 1;
+    stScreens = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && uasRunCommand[0] &&
+          uasNoncePresent, "screen rendering leaves an earlier candidate's trigger alone");
+    stScreens = 0;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          !uasNoncePresent && !uasRunWrites, "upgrade withdraws a nonce joined to the switch");
+    removed = strstr(output, "Removed the previous UAS disk check trigger.");
+    CHECK(removed && uas_boot_install_preamble() == INST_EXIT_DONE &&
+          !strstr(removed + 1, "Removed the previous UAS disk check trigger."),
+          "repeating the cleanup produces no second removal line");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck 42 1");
+    uasNoncePresent = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          !uasNoncePresent, "upgrade withdraws a separate nonce followed by a retry count");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck42 ");
+    memset(uasRunCommand + strlen(uasRunCommand), ' ',
+           sizeof(uasRunCommand) - strlen(uasRunCommand) - 1);
+    uasRunCommand[sizeof(uasRunCommand) - 1] = '\0';
+    uasNoncePresent = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          !uasNoncePresent, "upgrade withdraws an over-long command and its nonce");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck 42bad");
+    uasNoncePresent = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          uasNoncePresent, "upgrade deletes a command with an invalid nonce");
+
+    reset(0);
+    uasRunEmpty = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunEmpty,
+          "upgrade deletes an existing empty Run value");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck42");
+    uasNoncePresent = 1;
+    uasRunType = REG_DWORD;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          uasNoncePresent, "upgrade deletes a non-string value without releasing an atom");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck42");
+    uasNoncePresent = uasRunDeleteFault = 1;
+    CHECK(uas_boot_install_preamble() == INST_EXIT_FAILED && uasRunCommand[0] &&
+          uasNoncePresent, "upgrade stops if it cannot delete the Run value");
+
+    reset(0);
+    strcpy(uasRunCommand, "\"C:\\RDC USB\\RDCUFIN.EXE\" /uascheck42");
+    uasNoncePresent = 1;
+    refreshCancel = 1;
+    refreshCalls = 1;
+    CHECK(uas_boot_uninstall_confirm() != INST_EXIT_DONE && uasRunCommand[0] &&
+          uasNoncePresent, "cancelling uninstall preserves the Run value and nonce");
+    refreshCancel = 0;
+    refreshCalls = 0;
+    CHECK(uas_boot_uninstall_confirm() == INST_EXIT_DONE && !uasRunCommand[0] &&
+          !uasNoncePresent, "confirmed uninstall withdraws the Run value and nonce");
+    CHECK(uas_boot_uninstall_confirm() == INST_EXIT_DONE && !uasRunCommand[0],
+          "confirmed uninstall succeeds with no Run value");
+}
+
+static void test_uas_ios_letters(void)
+{
+    int i;
+    static const char *const ids[] = {
+        "RDCUUAS\\IosDisk\\1", "ESDI\\INTERMEDIATE\\1", "ESDI\\DISK\\1",
+        "ESDI\\DISK\\2", "ESDI\\DISK\\3"
+    };
+    const INST_U32 liveH = 1UL << ('H' - 'A');
+
+    memset(devs, 0, sizeof(devs));
+    devCount = 5;
+    for (i = 0; i < devCount; i++) {
+        strcpy(devs[i].Id, ids[i]);
+        devs[i].Present = 1;
+        devs[i].Status = INST_DN_STARTED;
+    }
+    strcpy(devs[0].Service, "rdcuasio");
+    iosParents[1] = iosParents[4] = ids[0];
+    iosParents[2] = ids[1];
+    iosLetters[2] = iosLetters[3] = iosLetters[4] = "H";
+    devs[4].Present = 0;
+    iosLetterReads = 0;
+    CHECK(uas_ios_letters(&devs[0], liveH) && strstr(output, "ESDI\\DISK\\1 holds H:"),
+          "the IOS adapter inherits the live letter from its per-DCB disk descendant");
+    CHECK_EQ(iosLetterReads, 7, "the adapter and all present descendants are read");
+    devs[2].Status = 0;
+    CHECK(!uas_ios_letters(&devs[0], liveH), "an unstarted disk cannot supply the live letter");
+    devs[2].Status = INST_DN_STARTED;
+    devs[2].Problem = 28;
+    CHECK(!uas_ios_letters(&devs[0], liveH), "a disk with a problem cannot supply the live letter");
+    devs[2].Problem = 0;
+    iosLetters[2] = "I";
+    CHECK(!uas_ios_letters(&devs[0], liveH), "unrelated and absent disks do not count");
+    iosLetters[0] = "H";
+    CHECK(uas_ios_letters(&devs[0], liveH), "a letter on the adapter itself still counts");
+    devs[0].Status = 0;
+    CHECK(!uas_ios_letters(&devs[0], liveH), "the IOS adapter must be started");
+}
+
 int main(void)
 {
-    INST_STAGE_LINE line;
-    int nt, made;
+    int nt;
     RdcuHostNoDialogs();
     inst_sha256((const unsigned char *)"new", 3, newHash);
     inst_sha256((const unsigned char *)"old", 3, oldHash);
+    test_stale_binding_clear();
+    test_fixture_read();
+    test_upgrade_selection();
+    test_upgrade_removal();
+    test_late_uas();
+    test_stale_binding_prune();
+    test_uas_ios_letters();
+    test_uas_logon_cleanup();
+    test_vista_signed_uas_reuse();
     test_auto_restage();
     test_windows_restage();
     test_restage_coverage();
@@ -8855,9 +11845,9 @@ int main(void)
     test_inf_only_legacy();
     test_inf_only_nt();
     test_inf_only_9x();
+    test_mark_log();
     test_nt_staging_row(INST_FN_UAS, "rdcuas.inf");
     test_nt_staging_row(INST_FN_MFR, instMfr[0].Inf);
-    test_nt_staging_row(-1, rel);
     for (nt = 0; nt < INST_CLS_COUNT; nt++) {
         if (instCls[nt].Nt) {
             test_nt_staging_row(nt, instCls[nt].Inf);
@@ -8879,10 +11869,14 @@ int main(void)
     test_fd_trust_release_evidence();
     test_fd_trust_partial_uninstall();
     test_gamepad_live_image();
+    test_image_fixture_leaf();
     test_function_image_nt();
+    test_audio_store();
     test_release_image_preview();
     test_video_image_reuse();
     test_release_image_older_binding();
+    test_release_image_store_collision();
+    test_release_image_class_models();
     test_function_image_9x();
     test_unverified_printer_monitor();
     test_storage_image_restart();
@@ -8890,12 +11884,18 @@ int main(void)
     test_release_uninstall();
     test_release_9x_choices();
     test_offer_9x();
+    test_shared_devicepath();
+    test_legacy_external_uninstall(0);
+    test_legacy_external_uninstall(1);
     test_video_and_audio_copy();
     test_offer_journal();
+    test_copy_all();
+    test_have_disk_recovery();
     test_max_journal_path();
     test_wizard_copy_source();
     test_wizard_short_source();
     test_offer_current();
+    test_uas_manual_steps();
     test_nt_allclass_gate();
     test_select_all();
     test_audio_systems();
@@ -8930,135 +11930,6 @@ int main(void)
     test_recovery_outcome();
     test_move_retirement();
     test_choice_repairs();
-    for (nt = 0; nt <= 1; nt++) {
-        reset(nt);
-        publication(nt);
-        CHECK(!other_9x_keeps(INST_SET_EXT, chip), "projection excludes cleared selection");
-        other_run();
-        CHECK_EQ(stageCount, 1, "run withdraws the unticked publication");
-        CHECK(!completed[0] && completed[1], "only withdrawn selection is cleared");
-        CHECK(!file_state(dst) && file_state(keepDst), "only unticked copies are removed");
-        if (nt) {
-            CHECK_EQ(inStore, 0, "owned INF is removed from the store");
-        } else {
-            CHECK(strstr(devicePath, folder) == NULL, "unticked path is withdrawn");
-            CHECK(strstr(devicePath, keepFolder) != NULL, "selected path is retained");
-        }
-        reset(nt);
-        publication(nt);
-        oth[INST_SET_EXT].Include = pkgs[1].Tick = pkgs[1].Wanted = 0;
-        other_run();
-        CHECK_EQ(stageCount, 0, "withdrawal also runs when all boxes are clear");
-    }
-    selection_seed_cases();
-    for (nt = 0; nt <= 1; nt++) {
-        OTHFILE file;
-        INST_STAGE_LINE stage;
-        OTHSET *o = &oth[INST_SET_EXT];
-
-        reset(nt);
-        publication(nt);
-        pkgs[0].Tick = 1;
-        pkgs[0].Wanted = pkgs[1].Wanted = 1;
-        if (nt) {
-            pkgs[1].Tick = 0;
-            oth[INST_SET_EXT].EarlierUnknown = 1;
-            other_block();
-        } else {
-            /* Only the sibling was published before this run. */
-            strcpy(stageName[0], keepFolder);
-            sprintf(devicePath, "C:\\WIN\\INF;%s", keepFolder);
-            stageCount = 1;
-            completed[0] = 0;
-            pkgs[0].Tick = pkgs[0].Wanted = 0;
-            fitLimited = 1;
-            CHECK(inst_eng_other_pkg_tick(INST_SET_EXT, 0, 1),
-                  "the new package is selected in the window");
-            other_block(); /* The final directory can be read again before the run. */
-            CHECK(!pkgs[1].Tick && pkgs[1].Unfit[0],
-                  "earlier candidate leaves no room for this package to stage");
-            CHECK(ext_copy_file(&oth[INST_SET_EXT], "serial/sibling/manual.sys"),
-                  "the selected package still supplies files for manual setup");
-            CHECK(other_9x_keeps(INST_SET_EXT, sibling),
-                  "projection reserves the installed package when its new folder cannot fit");
-            memset(&file, 0, sizeof(file));
-            memset(&stage, 0, sizeof(stage));
-            strcpy(file.Rel, rel);
-            strcpy(file.Hash, oldHash);
-            strcpy(stage.Inf, rel);
-            stage.Stage = stage.Systems = 1;
-            o->Files = &file;
-            o->Count = 1;
-            o->Stage = &stage;
-            o->StageCount = 1;
-            pkgs[0].Infs = 1;
-        }
-        other_run();
-        CHECK(completed[1] == 1 && file_state(keepDst),
-              "a staging restriction keeps the installed package and choice");
-        CHECK(nt || strstr(devicePath, keepFolder) != NULL,
-              "the installed package keeps its DevicePath entry");
-        if (!nt) {
-            CHECK(staged9x == 1 && inst_eq(stagedFolder, folder) &&
-                  o->StagedNow == 1 && pkgs[0].Staged == 1 && !pkgs[1].Staged,
-                  "the newly selected package stages while the unfit sibling stays put");
-            fitLimited = 0;
-            other_block();
-            CHECK(pkgs[1].Tick && !pkgs[1].Blocked, "a shorter path restores staging");
-            inst_eng_other_pkg_tick(INST_SET_EXT, 1, 0);
-            other_run();
-            CHECK(!completed[1] && !file_state(keepDst), "an explicit untick still withdraws");
-        }
-    }
-    reset(1);
-    publication(1);
-    set_store_device(1);
-    other_run();
-    CHECK(stageCount == 2 && completed[0] == 2 && file_state(dst) && flagSteps,
-          "an in-use INF keeps ownership and withdraw intent, with its dependencies");
-    devCount = 0;
-    other_run();
-    CHECK(stageCount == 1 && !completed[0] && !file_state(dst),
-          "a following run completes the pending withdrawal");
-    reset(1);
-    oth[INST_SET_EXT].State = INST_OTHER_ABSENT;
-    oth[INST_SET_EXT].Include = 0;
-    opts.ChoiceCount = 1; opts.Choice[0].Tier = INST_TIER_EXT;
-    other_run();
-    CHECK_EQ(withdrawAll, 1, "/noext withdraws an earlier set even from a lean download");
-
-    reset(1);
-    CHECK(other_copy_file(INST_SET_EXT, &oth[INST_SET_EXT], dir, "fixture.rec", dst,
-                          rel, newHash, "12345678", "new", 3, &made) && made &&
-          inst_eq(fx_file(dst)->sha, newHash), "replacement publishes verified new bytes");
-    reset(1);
-    badCopy = 1;
-    CHECK(!other_copy_file(INST_SET_EXT, &oth[INST_SET_EXT], dir, "fixture.rec", dst,
-                           rel, newHash, "12345678", "new", 3, &made) &&
-          inst_eq(fx_file(dst)->sha, oldHash), "failed publish preserves the old bytes");
-    reset(1);
-    publication(1);
-    set_store_device(1);
-    CHECK(!other_copy_file(INST_SET_EXT, &oth[INST_SET_EXT], dir, "fixture.rec", dst,
-                           rel, newHash, "12345678", "new", 3, &made) &&
-          inst_eq(fx_file(dst)->sha, oldHash), "in-use OEM retains its old source");
-    reset(1);
-    ledgerCount = 0;
-    CHECK(!other_copy_file(INST_SET_EXT, &oth[INST_SET_EXT], dir, "fixture.rec", dst,
-                           rel, newHash, "12345678", "new", 3, &made) &&
-          inst_eq(fx_file(dst)->sha, oldHash), "foreign destination is kept");
-
-    reset(1);
-    publication(1);
-    stageCount = 1;
-    memset(&line, 0, sizeof(line)); strcpy(line.Inf, rel);
-    fx_file(dst)->bytes = "old"; fx_file(dst)->size = 3;
-    CHECK(!other_stage_nt(INST_SET_EXT, dir, &line, newHash) && !copies && inStore == 1,
-          "stale source is refused before changing the OEM store");
-    fx_file(dst)->bytes = "new";
-    CHECK(other_stage_nt(INST_SET_EXT, dir, &line, newHash) && copies == 1 && inStore == 2,
-          "old owned OEM record is retired and new INF staged");
-
     reset(0);
     nusbHaveDriver = 1;
     fx_add("C:\\WIN\\INF\\rdcumsc.inf", oldHash);
@@ -9084,9 +11955,7 @@ int main(void)
     cleared_basic_cases();
     journal_cases();
     orphaned_selection_cases();
-    summary_cases();
-    copy_stage_cases();
-    nusb_kept_plan();
+    test_nusb_override();
     storage_plan_cases();
     printf("test_ext_eng: %d checks, %d failures\n", checks, failures);
     return failures != 0;

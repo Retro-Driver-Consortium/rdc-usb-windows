@@ -59,15 +59,48 @@ comes from `-CoreDir`, `RDCU_CORE_ROOT` or `..\rdc-usb-core`, in that order.
 
 `build-mark.ps1`, run by `build-wdm.ps1` and also alone, builds `src\wdm\mark`, the safe-removal mark service (design record 0017, sections 3.6 and 3.9): `RDCUMARK.EXE` with MSVC 6.0 and `RDCUMK64.EXE` with WDK 7.1's amd64 compiler (`-Arch` either or both), as xHCI98's `xhcimark\build.cmd` builds them, with the pure half `src\wdm\rdcu_mark_core.c` and the installer's files it links, staged as the installer's programs are, into `out\wdm\mark\<arch>\`. Each image the build host can run is held to xHCI98's `selftest.cmd`: `-selftest` prints its `<n> checks, 0 failures` line and exits 0, an unknown switch and `-selftest` with another are refused with exit 1; an image that fails is not left.
 
-`build-usbd.ps1` builds `src\wdm\usbd`, `rdcuusbd.sys`, this project's `usbd.sys` for NT 3.1 to 4.0 and Windows 95 (design record 0024), with MSVC 6.0 and the NT 4.0 DDK, and holds it: its header against the USB headers of the Windows 98 SE, 2000 and WDK 7.1 kits, its PE form, its twelve exports and their argument bytes, its version resource. `build.ps1` calls it after `build-ehci.ps1`. `tests\usbd\mutants.py` is its mutation run.
+`build-usbd.ps1` builds `src\wdm\usbd`, `rdcuusbd.sys`, this project's `usbd.sys` for NT 3.1 to 4.0 and Windows 95 (design record 0024), with MSVC 6.0 and the NT 4.0 DDK, and holds it: its header against the USB headers of the Windows 98 SE, 2000 and WDK 7.1 kits, its PE form, its twelve exports and their argument bytes, its version resource. `build.ps1` calls it after `build-ehci.ps1`. `tests\usbd\mutants.py` is its mutation run. It links the staged image as usbd.sys to match the export file, then publishes it as rdcuusbd.sys.
 
-`build.ps1` runs `build-vxd.ps1` for `src\vxd`. The script takes no core and no NASM, and removes `out\vxd` of an earlier run first. The Windows 95 host `RDCUHCD.VXD`, which this folder once held, was retired (roadmap question 493, task 25.9); with it went `vxdsvc.py` and `fixvxd.py`, its service numbers and its link fix, and `arrival-vxd\`. `src\vxd` holding source without `build-vxd.ps1` stops the build. It runs `build-pfw.ps1`, which also runs alone: `src\vxd\pfw`, `RDCUPFW.VXD` of 98 SE and ME (design record 0017, section 3.5), release and the test build, with Open Watcom 2 and the Windows 98 SE DDK's `LINK.EXE` 5.12 (held to its SHA-256; the kit's cabinets flattened or its files placed by its INFs, alone of the kit's builds, `tools\win98ddk` its default when there is no `tools\win98ddk-extracted`), nothing of rdc-usb-core and no NASM, into `out\vxd\x86\RDCUPFW.VXD` and `out\vxd\x86\qemu\RDCUPFW.VXD`; `pfw\` holds xHCI98's checks of that link: `omfpub.py` and `omfcheck.py` (the object shapes the linker mislinks), `callcheck.py` (every resolved call and fixup held to what the object asked for) and `check-pfw.ps1` (the DDB, the services, the stamp, the fixups, no debug port in the release image).
+`build.ps1` runs `build-vxd.ps1` for `src\vxd`. The script takes no core and no NASM, and removes `out\vxd` of an earlier run first. The Windows 95 host `RDCUHCD.VXD`, which this folder once held, was retired (roadmap question 493, task 25.9); with it went `vxdsvc.py` and `fixvxd.py`, its service numbers and its link fix, and `arrival-vxd\`. `src\vxd` holding source without `build-vxd.ps1` stops the build. It runs `build-pfw.ps1`, which also runs alone: `src\vxd\pfw`, `RDCUPFW.VXD` of 98 SE and ME (design record 0017, section 3.5), release and the test build, with Open Watcom 2 and the Windows 98 SE DDK's `LINK.EXE` 5.12 (held to its SHA-256; the kit's cabinets flattened or its files placed by its INFs, alone of the kit's builds, `tools\win98ddk` its default when there is no `tools\win98ddk-extracted`), nothing of rdc-usb-core and no NASM, into `out\vxd\x86\RDCUPFW.VXD` and `out\vxd\x86\qemu\RDCUPFW.VXD`; `pfw\` holds the checks of that link (design record 0135). Watcom emits i386 COFF with `-eoc`. LINK writes `RDCUPFW.VXD` in the flavour's work folder, with one code object and one data object. `callcheck.py` verifies the segment map and checks the COFF relocations against the linked calls and LE fixups. `check-pfw.ps1` checks the DDB entry in the data object, the services in the code object, the stamp, the fixups, and the release debug-port rule. The build disassembles the objects with `wdis` and checks port instructions starting at the first COFF function in each code unit.
 
 `build-installer.ps1` and `build-tree.ps1` build `src\installer` and `src\tree` as they arrived from xHCI98, with xHCI98's toolchains for them, into `out\installer\` and `out\tree\`, with the Tree's icons that `make-icons.ps1` generates from `icons\tree-icons.txt` (`src\tree\README.md`, "The icons"); `build-programs.psm1` holds what they share with `tests\run-host-tests.ps1` (the kits, the stage, a program built from a table of its steps, each unit compiled on its own so that what does not compile is named). `build.ps1` runs both steps. The snapshot plans, permitted regions and strings register preserve how the installer, Tree and host suites arrived. `arrival-installer\check-guard.py` checks the installer guard against the expected guard-name inventory in every build.
 
 `build-class.ps1` builds the binaries of rdc-usb-function-drivers this repository takes, from the checkout at the commit `src\wdm\class.commit` names, by that repository's own build scripts, into `out\class\`, each with that repository's import list beside it: the test set's `uac1`, which the packages carry (design record 0012, section 11.10); where the pinned commit makes them, the storage front end `rdcumsc.sys` (x86 and amd64) and the HID class stand-in `hidclass.sys` for Windows 95 and NT 3.1 to 4.0, which no family folder of 98 to 10 carries (section 11.12; roadmap questions 1270 and 1271; the stand-in goes to `winwdm\`, question 1263), and the HID minidriver for the older systems (design record 0053, section 10). When the pin builds the hosted audio and MIDI set, the script stages `rdcuauwn.inf`, `rdcumdwn.inf`, `rdcuaud.sys` and `rdcumidi.sys` in `out\class\ntav` with the class commit stamp (design record 0097). Where the class pin holds `scripts/build-video.ps1`, the class build runs `check-video-inf.ps1` on the source `rdcuvdu.inf` before building the webcam driver.
 
 `make-packages.ps1` makes the packages, one folder per Windows family (roadmap task 8.1; design record 0012): for each flavour, `out\pkg\<flavour>\98-me\` (the x86 `rdcuxhci.inf` and `rdcuxhci.sys`), `nt-x86\` (those and `rdcuhlpr.sys`) and `nt-x64\` (the amd64 INF and image); and the basic drivers beside `rdcuxhci.inf`. Offered drivers from rdc-usb-function-drivers go under `USBDRV\<kind>\<family>\` (tasks 8.8, 8.9 and 8.13; design record 0012, sections 11.2 to 11.4): six offered INFs from its `src/class/inf`, `rdcuflp9.inf`, `rdcuflpm.inf`, `rdcuprnm.inf` and `rdcuptpm.inf` under `USBDRV\floppy\98-me\`, `USBDRV\printer\98-me\`, and `USBDRV\ptp\98-me\` for 98 SE and ME, and `rdcucdc.inf` and `rdcurnds.inf` under `USBDRV\cdc\` and `USBDRV\network\` for both NT families, with the Basic `rdcuflpn.inf` flat in both NT family folders and the manufacturer set's `rdcucdcm.inf` in `USBDRV\cdc\nt-x86\` and `rdcurtsm.inf` with `rdcumsc.sys` in `USBDRV\storage\98-me\`, taken from that repository's checkout (`-ClassDir`, else `RDCU_FUNCTION_DIR` (`RDCU_CLASS_DIR`, its name before the repository became rdc-usb-function-drivers, is still read for one more release, with a deprecation notice), else `..\rdc-usb-function-drivers`) at the commit `src\wdm\class.commit` names, which it holds to that pin as `build-class.ps1` does, by one table in the script that alone names that repository's paths and gives each file its folders and its set (basic, class or manufacturer). Each name is held to 8.3 and to one file of that name in its folder, whichever repository each comes from, each file an INF names held to its folder, each class INF to the SPDX and copyright lines its provenance records it as keeping, and each copy compared with its source; each folder held to the signature's folder rule (design record 0049): an INF or INX of `98-me\` or `nt-x86\` (or a folder below) that names a catalog for x86 stops the packaging, naming the file (question 44), as does one of `nt-x64\` (or below) that names a `.sys` in `[SourceDisksFiles]` or `[SourceDisksFiles.amd64]` and names no catalog for amd64, an INF that copies no `.sys` naming none (question 182). Packaging runs `check-ehci-inf.ps1` on both staged copies of `rdcuehci.inf` and rejects a packaged `usbd.sys` in either family folder. When it stages the webcam pair, packaging runs `check-video-inf.ps1` in `USBDRV\video\98-me` and `USBDRV\video\nt-x86`. The connection manager's parts go to a `cm\` folder in each family folder, each part when its source is in the tree (task 9.14; design record 0017, section 7.2): `rdcucm.inf` and `rdcucm.sys` in each, the filter INF as `rdcucmf.inx` in the two NT folders, `RDCUPFW.VXD` in `98-me\cm\`, `RDCUPFW.SYS` and a second copy of `rdcuhlpr.sys` in `nt-x86\cm\` (question 1181); USB4 networking goes to `cm\tbnet\` in each family folder when `src\wdm\net\ndis5\sources` is in the tree (design record 0032, section 7.2): from `out\wdm\<arch>\<flavour>\net\`, the INF of the family's architecture as `rdcunet.inf` and `rdcunet.sys` in each, and `rdcunet6.sys` in `nt-x86\` and `nt-x64\` alone (98 SE and ME read only the INF's undecorated section, so a `rdcunet6.sys` in `98-me\cm\tbnet\` is a fault); each `cm\tbnet\` folder is held to its INF as the `cm\` folder is; each `cm\` folder, `cm\tbnet\` with it, is held to its INFs and to the installer's table `instPkgFiles`, read from `src\installer\rdcu_inst_core.c`: every file of the folder a row of the table for its family, and every row under `cm\` in the folder but the catalogs, which must be those the INFs of their folder name, and the rows of a part not in the tree (section 7.3). The mark service's two images go to `tools\rdcumark\` with `src\wdm\mark\README.TXT`. RDCUQUAL goes to `tools\rdcuqual\` (`RDCUQUAL.EXE` and its field guide as `RDCUQUAL.TXT`, from the core at `src\wdm\core.commit`, task 13.6) only once that core carries the field guide, `rdcuqual\hardware-testing.md`; until then the script says it is not made (question 1183); once the commit `src\wdm\core.commit` names holds the guide, a package without both files, or with either empty, stops the packaging; and `build.ps1` builds RDCUQUAL with the core's `scripts\build-rdcuqual.ps1` only then. Windows 95 and NT 3.1 to 4.0 under rdc-winwdm get `winwdm\` (design record 0053, section 11; questions 1258 to 1263): the older systems' INFs `src\wdm\rdcuxhcw.inf`, `src\wdm\ehci\rdcuehcw.inf` and, with the connection manager's source, `src\wdm\cm\rdcucmw.inf`, each with the `DriverVer` date of that flavour's built `rdcuxhci.inf` written in, the x86 images they install, `rdcuusbd.sys` from `out\usbd\x86\`, and rdc-usb-function-drivers' `rdcuhdu.inf` and its image from `out\class\hidmini` together with `hidclass.sys` from `out\class\hidclass`, the minidriver only when the class build has made them both (it imports `HidRegisterMinidriver` from the stand-in); each name held to 8.3 and to one file in the folder, each file an INF names held to the folder, and each image of this repository there to a row of `imports\systems-winwdm.list`. When `out\class\ntav` carries the complete pinned set, the script checks the images' imports and stages all four files in `winwdm\` for NT. It copies the same two images into `winwdm\audio95\` with `rdcuau95.inf` and `rdcumd95.inf` stamped with the package's `DriverVer` date. `check-wwinf.ps1` holds the older systems' INFs to their form (design record 0053, question 1108, and section 11): the class INFs of `src\wdm\class`, and the three of this repository's images, each also held to its Windows 98 INF id by id and value by value; `build-class.ps1` runs it. `build.ps1` runs `make-packages.ps1` after `src\wdm`'s build. `sign-test.ps1 -Package out\pkg\<flavour> [-Pfx <file>]` test-signs the 64-bit folder (task 8.6; design record 0049): every `.sys` in `nt-x64\`, the folders below it, and the `USBDRV` amd64 offers that use Windows package signing are signed with WDK 7.1's SignTool by this project's test key, and every catalog an `.inf` or `.inx` there names made with WDK 7.1's MakeCat over that INF and the files its `[SourceDisksFiles]` sections name, and signed (`rdcuxhci.sys` and `rdcuxhci.cat`; by the same rule `nt-x64\cm\`'s `rdcucm.sys`, `rdcucm.cat` and `rdcucmf.cat`, which `docs/testing/cm-packages.md` records as not yet signed in a run, and `nt-x64\cm\tbnet\`'s `rdcunet.sys`, `rdcunet6.sys` and `rdcunet.cat`, not yet signed in a run either, `docs/testing/usb4-networking-packages.md`); the certificate's public half written as `rdcutest.cer`; then the key check over the package. The pinned x64 Audio, gamepad and MIDI offers, and their shared certificate at USBDRV\rdc-usb-function-drivers.cer, keep their release bytes. It stops, signing nothing, where an INF names a file not in its folder or in a subfolder, or a catalog is named twice or by no INF. The key is a password-protected `.pfx` kept outside the repository (`-Pfx`, else `RDCU_TESTSIGN_PFX`; a path inside the repository is refused); `sign-test.ps1 -Create -Pfx <file>` makes one. The password is read at run time and passed on no command line: from the console, or, with `-PasswordFile <file>`, from a file the caller made (roadmap questions 1344 and 1345; design record 0012, section 5), for this project's test key alone; release signing never uses it and stays the maintainers' own step by hand. The password file holds the password alone, printable ASCII, at most 1,024 bytes, with at most one line end after it, and is held to the `.pfx`'s rules: outside the repository where the filesystem resolves it, a file, one hard link, neither the `.pfx` nor its `.cer` by name or by the object each is; it is opened when the password is needed, the handle checked to be the object those checks were made on, read unbuffered into one buffer of the script's own, its bytes put into a `SecureString` and the buffer zeroed, and no message shows them. `tests/test-sign-test.ps1` holds its cases. It is not part of the build.
+
+## Cutting a release
+
+Run scripts\release-cut.ps1 with -Tag <tag>, -ReleaseDate <yyyy-MM-dd>,
+-Out <empty folder>, -CacheDir <persistent folder>, -GateEvidence <folder>
+and -Readme <approved readme.txt>. -Version, when supplied, must agree with
+src\include\rdcu_version.h. -ReleaseScope defaults to 98-up. Full scope
+requires the BOOT inputs described below. -CoreDir and -ClassDir select
+local Git repositories. Use the existing RDCU kit
+variables for toolchains. -Previous selects the snapshot to compare with.
+It defaults to the latest earlier version under releases\.
+
+Choose -Sign Release, Test or None. Release prompts once at startup and
+uses the certificate under -ReleaseKeyDir. Test uses -TestPfx and
+-TestPasswordFile, or RDCU_TESTSIGN_PFX and RDCU_TESTSIGN_PASSWORD_FILE.
+A rehearsal takes -Commit <40-hex> -DryRun. It reports failed checks
+and audits, continues through the signing and record steps, and exits 1
+if any step failed. It can finish with undecided gate evidence. Real cuts
+require PASS from both suites for the candidate commit.
+
+The verified rdc-usb-windows-<version>.zip and its SHA-256 sidecar are under
+<Out>\downloads. The proposed release snapshot, README section and patch
+are under <Out>\record. Check <Out>\CUT-REPORT.txt for step results,
+including the location of each log. Review and apply the patch separately.
+
+The shipped build is also available through scripts\build-release.ps1
+-CacheDir <folder> -Jobs <count>. Set RDCU_DRIVERVER_DATE first. It
+takes -ReleaseScope and the same local kit and repository inputs, and
+expects a clean Windows checkout and matching core and function-driver pins.
+Its release package inputs are under out\dl and its logs are under
+obj\release-build-*. Use build.ps1 for the developer flavours and rig
+collection. Run the release tooling fixtures with
+python -I -B tests/test-release-cut.py.
 
 ## The DriverVer date
 
@@ -101,34 +134,48 @@ and the compiler date and time for Tree.
 
 `make-nt-setup-disk.ps1 -Package <build-ntboot-output-folder> -Winwdm <rdc-winwdm-release-folder> -Out <disk-folder>` makes NT 3.1 to 4.0's driver disk folder from the standalone build's `rdcuboot.sys`, `txtsetup.oem` and `rdcuboot.tag` and the user's own `WDMHOST.SYS`. For a packaged NT Setup source, use -BootFamily with NT31, NT35 or NT4 for EHCI, or NT31X, NT35X or NT4X for xHCI, and omit -Winwdm. This standalone route requires a host with the provider name. `-Image <file>` also calls `make-f6-floppy.ps1` to write a 1.44 MB image where it fits; the disk need not fit a floppy (question 1761). `make-f6-floppy.ps1` takes the tag file named by `d1` as well as the files the option names.
 
-## The downloads
+## The download
 
-UAS staging follows `INST_CARRIES_UAS` in `src/installer/rdcu_inst_parts.c`
+The UAS basic-set build uses `obj\basic\uas` and stages its files
+in `out\basic\uas` (maintainers, design record 0144). Package staging
+follows `INST_CARRIES_UAS` in `src/installer/rdcu_inst_parts.c`
 (design record 0002, section 9.1). When it is 1, the package requires
 `rdcuas.inf` and the matching architecture's `rdcuas.sys` under
 `USBDRV\uas\<family>\`, with the bridge pair in `USBDRV\uas\98-me\`. When it is 0, both the
-driver and the bridge are omitted, even when `out\class\uas` holds a
+driver and the bridge are omitted, even when `out\basic\uas` holds a
 complete build. `-CheckDownloads` checks the ordinary package against
 that declaration as well as comparing the base download to its contents.
 
-`make-packages.ps1` also makes the build's download inputs (roadmap task 13.5; questions 1419 to 1421). A download is a tree under `out\dl\`, made anew:
+`make-packages.ps1` makes the build's download input for each flavour (roadmap task 13.5). The download starts as a tree under `out\dl\`, made anew:
 
 | Set | Tree | Holds |
 |---|---|---|
 | base | `out\dl\base\<flavour>\` | The separate BOOT tree and the contents of `out\pkg\<flavour>\` (`98-me\`, `nt-x86\`, `nt-x64\`, `winwdm\` in full scope, the `cm\` folders, root `SETUP.EXE` and `INSTALL.BAT`, and `tools\` including `tools\rdcuinst\README.TXT` and the two RDC USB Tree images and readme under `tools\rdcutree\`). The basic drivers are flat in the family folders. The offered class and manufacturer drivers supplied by the function-drivers pin are under `USBDRV\<kind>\<family>\` (task 8.13). The UAC1 test set is in `USBDRV\test\uac1\98-me\`. |
-| external | `out\dl\external\<flavour>\` | `EXTDRV\` holds the payload listed in the pinned `SHA256.TXT`, each file held to its listed hash. It carries the pin's `SHA256.TXT` and `NOTICE.md` alongside the generated `STAGE.TXT` and `CONTROL.TXT`. |
 
 xHCI98 3.6.0.0 makes three downloads, each a superset of the one before (`scripts\package\package-common.ps1`, `$script:DownloadKindTable`): `xhci98-<version>.zip` (the family-layout package with `readme.txt`, `LICENSE`, `SETUP.EXE`, `INSTALL.BAT`, `INTEGRATE.TXT` and `tools\`, and `USBDRV\NUSB33\`), `xhci98-<version>-free.zip` (with `USBDRV\FREE\`, the usb-wdm-free drivers) and `xhci98-<version>-nonfree.zip` (with `USBDRV\NONFREE\` too). `USBDRV\FREE\` and `USBDRV\NONFREE\` each carry `STAGE.TXT` and `SHA256.TXT`, the latter one `<sha256, lower case>  <path>` line per other file of the folder, '/'-separated, in ordinal order, CRLF.
 
 WINUSB 1.4, its NT line as it stood at 1.3 (https://github.com/ages2001/USBNT), packages one archive, `USBNT-1.3.zip` (SHA-256 `4998fa5f1f60523a3df27f442e3f7af83cd3fa5f85d95f9ee2c6f4880a6afdc6`): at its root the x86 `usbnt.sys`, the tools (`usbinst.exe`, `usbtree.exe`, `usbmon.exe`, `usbeject.exe`, `usbcam.exe`, `wheeltst.exe`, `usbntcap.dll`), three 1.44 MB floppy images (`USBNT2K.IMG`, `USBNTNT.IMG`, `USBNT64.IMG`), the documents and `MANIFEST.json`; `2kxp\` holds the INFs and `i386\` and `amd64\` images; `OEMDISK\2KXP\`, `OEMDISK\NT\` and `OEMDISK\XP64\` hold the text-mode Setup files. `MANIFEST.json` lists every other file's `bytes` and `sha256`. No file of either release is copied into this repository.
 
+The following decision records the layout for 0.1.1.0.
+
 The maintainers' answer (design record 0012, section 11.14): "TWO zips. Zip 1: the Windows host drivers (rdc-usb-windows), plus function-drivers' basic drivers installed by default, plus the optional manufacturer drivers the user can choose to install. Zip 2: the optional external drivers (rdc-usb-external-drivers). There is no separate drivers-only zip."
 
-Extract zip 2 into the folder where zip 1 was extracted, putting `EXTDRV\` at the package root, the folder `inst_eng_ext_carried` reads. The installer derives that root from its program path under `tools\rdcuinst\`. Each tree carries `SHA256.TXT` in the form above and is then zipped with that sums file. The build output names are `out\dl\rdcu-<flavour>.zip` for zip 1 (base) and `out\dl\rdcu-<flavour>-external.zip` for zip 2 (external); packaging has no release version input for these names. Entries use forward-slash paths in ordinal order. QEMU build archives are for guests. For release 1, `make-packages.ps1` kept these output names and the separate external overlay. A one-off repack produced the versioned base and cumulative external downloads listed in [the release directory index](../releases/README.md).
+From 0.1.2.0 the release carries one archive (maintainers).
+The build writes `out\dl\rdcu-<flavour>.zip`. The cut repacks the release
+flavour as `rdc-usb-windows-<version>.zip` with `readme.txt` at its root
+and a `.zip.sha256` sidecar. The ZIP contains `SHA256.TXT` with the
+payload hashes. Entries use forward-slash paths in ordinal order.
+QEMU build archives serve guest tests.
 
-`-Download` names the sets (`base` alone by default; `external` makes only the external tree). `-ExternalDir` names the external checkout, else `RDCU_EXTERNAL_DIR`, else `..\rdc-usb-external-drivers`; `src\wdm\external.commit` pins it, as `src\wdm\class.commit` pins the class drivers. A missing checkout or pin refuses external. `-DownloadsOnly` copies an existing package and assembles BOOT for base. Base assembly and checks read the function-drivers checkout to verify the included function-driver sets against the pin. An external-only run uses its own pinned checkout. `-CheckDownloads -Download base,external` verifies `rdcu-<flavour>.zip` and `rdcu-<flavour>-external.zip` against their respective trees. It verifies each tree's sums, base against the package with a separate check of the BOOT tree, external against the pinned payload hashes and all four control files (`SHA256.TXT`, `NOTICE.md`, `STAGE.TXT` and `CONTROL.TXT`), and each zip's exact entry names and SHA-256 against its tree, including `SHA256.TXT`. No base files are allowed in external.
+`-Download base` remains accepted. `-DownloadsOnly` copies the existing
+package and assembles BOOT in full scope when complete inputs are supplied.
+Base assembly and checking use the pinned function-driver inventory.
+`-CheckDownloads` checks the ZIP names and hashes against the tree, the
+tree against its manifest and package, and BOOT separately. It rejects
+`EXTDRV\` paths in the tree, manifest or ZIP.
 
-`src/wdm/external-stage.tsv` holds this repository's staging policy and source facts for every external INF at the full commit in its header (design record 0002, section 9.7; input `18838de`). Its per-INF system intersection and selected systems are separate: label precedence chooses the latter; unsupported rows emit COPY for inventory coverage only. Models, carried dependencies, catalogs, missing companions and the two path exceptions are explicit. Catalog names do not establish trust. Missing named catalogs on applicable non-9x systems keep an INF copy-only; absent catalogs on copy-only or unsupported rows are accounted for without failing the check. Missing companions keep a row copy-only; Windows prerequisites are recorded separately. No maker's file is stored here. Run `python scripts/check-external-stage.py --external-dir <checkout> --commit 18838de` to check that input, and `python scripts/check-external-stage.py --self-test` for altered-copy cases without a checkout. The check reads Git objects without changing the checkout. Without `--commit` it reads `src/wdm/external.commit`; without `--external-dir` it uses `RDCU_EXTERNAL_DIR`, then `../rdc-usb-external-drivers`, as packaging does. It refuses a table/commit mismatch, including the older pin until that pin and its matching table are advanced together. External packaging generates the control files with this checker and refuses the download if generation fails. `-CheckDownloads` checks the files against the same generation inputs. The check holds every emitted INF and inventory path, including `external/`, to `inst_other_rel_ok` and lists each fault before returning 1.
+Installer host tests use synthetic legacy package receipts to check that
+upgrades preserve existing publications and uninstall removes owned items.
 
 Base packaging takes `-BootInputs <folder>` (or `RDCU_BOOT_INPUTS`). In full scope the folder supplies `README.TXT`, `CONVERT\RDCUBOOT.EXE` and its `X86` and `X64` workers, `W9X\SETUP.EXE`, `W9X\RDCUMSBV.VXD`, `OWN.JSON` from the pinned standalone Own build, and `WDMHOST.SYS` with its pinned release notice. Packaging takes `W9X\RDCUMSBV.INF` from `src/vxd/msbv/RDCUMSBV.INF`. See `docs/legal-provenance.md` for the host pin. Missing or stale inputs stop the base zip. The package builds the NT provider from a private copy of the hosted inputs. Each Setup folder and image has an explicit inventory, a checked catalog and exact file hashes in the download sums. `-NoFloppy` selects developer staging and `rdcu-<flavour>-partial.zip` for base. A complete release refuses that switch.
 
@@ -145,7 +192,7 @@ For local media, `make-f6-floppy.ps1 -BootFamily X86 -Package <ready X86 folder>
 
 For explicit X64 BOOT test signing, first make the unsigned base download. Copy its `BOOT\SETUP-NT\X64` folder to a separate location and pass that copy to `sign-test.ps1 -BootX64 -Package <copy>` with the usual test-key arguments. To carry signatures in the ordinary package too, sign `out\pkg\<flavour>` with `sign-test.ps1 -Package out\pkg\<flavour>`. Make the signed base download with `make-packages.ps1 -DownloadsOnly -Flavour <flavour> -BootInputs <inputs> -BootSignedX64 <copy>`; repeat `-BootSignedX64 <copy>` with `-CheckDownloads`. The same signed ready folder can be used with the matching unsigned ordinary package. Packaging makes the X64 floppy from the signed ready files and checks signer presence separately from catalog membership.
 
-`build-rc.ps1` is the release candidate step (`build.ps1 -Rc` runs it after the last check, or run it by itself after a whole build): it builds the rig programs the guest readings use and no package carries, `rdcuusbt.sys` and `rdcuabst.sys` (`tests/guests/winwdm-usbd/build-rdcuusbt.cmd`), `E0CM.EXE` (`tests/guests/build-e0cm.cmd`), `RDCUMSG.EXE` (`tests/guests/startprog/build-rdcumsg.cmd`) and `RDCUDEV.EXE`, x86 and amd64 (`tests/guests/rdcu-nt/build-rdcudev.cmd`), into `out\test\`, with the kits through the `tools\` fallback (`tools\MSVC600`, `tools\nt4ddk`, `tools\ntddk`, `tools\WinDDK71`, or `RDCU_MSVC6`, `RDCU_NT4DDK`, `RDCU_W2KDDK`, `RDCU_WDK71`; explicit `-Msvc`, `-Nt4Ddk`, `-W2kDdk`, `-Wdk` take precedence); and it collects in `out\rc\` the package flavours the final round takes: `release\` and `qemu\` (`out\pkg\`), `usbd\x86\` (`rdcuusbd.sys`), `pkg-cm\` and `pkg-cm-qemu\` (`tests/guests/installer/make_pkg.py --cm --tbnet` over the same `out\`), `tool\` (RDCUDEV) and `test\` (`winwdm-usbd\`, `e0cm\` and `rdcumsg\` from `out\test\`), `wdm-qemu\` (`x86\`, `amd64\` and `rdcutest.cer`, the qemu flavour's driver package of the NT guest readings, by `tests/guests/rdcu-nt/make-package.ps1` with its own throwaway certificate), the downloads of `-Download` as `dl\<set>\<flavour>\` and their zips directly under `dl\` (the `external` set made by `make-packages.ps1 -DownloadsOnly -Release -Download external`), and `MANIFEST.txt`, every file's name, size and SHA-256. `build.ps1 -Rc -RcDownload base[,external]` passes the same choice. Its signing hook, `rc-sign-hook.ps1`, runs `sign-test.ps1` over copies of `release\` and `qemu\` as `pkg64\release` and `pkg64\qemu` when `-PasswordFile` (and `-Pfx`) name the test key's files, and signs nothing without them; the manifest's second line says which.
+`build-rc.ps1` is the release candidate step (`build.ps1 -Rc` runs it after the last check, or run it by itself after a whole build): it builds the rig programs the guest readings use and no package carries, `rdcuusbt.sys` and `rdcuabst.sys` (`tests/guests/winwdm-usbd/build-rdcuusbt.cmd`), `E0CM.EXE` (`tests/guests/build-e0cm.cmd`), `RDCUMSG.EXE` (`tests/guests/startprog/build-rdcumsg.cmd`) and `RDCUDEV.EXE`, x86 and amd64 (`tests/guests/rdcu-nt/build-rdcudev.cmd`), into `out\test\`, with the kits through the `tools\` fallback (`tools\MSVC600`, `tools\nt4ddk`, `tools\ntddk`, `tools\WinDDK71`, or `RDCU_MSVC6`, `RDCU_NT4DDK`, `RDCU_W2KDDK`, `RDCU_WDK71`; explicit `-Msvc`, `-Nt4Ddk`, `-W2kDdk`, `-Wdk` take precedence); and it collects in `out\rc\` the package flavours the final round takes: `release\` and `qemu\` (`out\pkg\`), `usbd\x86\` (`rdcuusbd.sys`), `pkg-cm\` and `pkg-cm-qemu\` (`tests/guests/installer/make_pkg.py --cm --tbnet` over the same `out\`), `tool\` (RDCUDEV) and `test\` (`winwdm-usbd\`, `e0cm\` and `rdcumsg\` from `out\test\`), `wdm-qemu\` (`x86\`, `amd64\` and `rdcutest.cer`, the qemu flavour's driver package of the NT guest readings, by `tests/guests/rdcu-nt/make-package.ps1` with its own throwaway certificate), the base tree for each flavour at `dl\base\<flavour>\` and its ZIP directly under `dl\`, and `MANIFEST.txt` with each file's name, size and SHA-256. `build.ps1 -Rc -RcDownload base` selects that base tree. Its signing hook, `rc-sign-hook.ps1`, runs `sign-test.ps1` over copies of `release\` and `qemu\` as `pkg64\release` and `pkg64\qemu` when `-PasswordFile` (and `-Pfx`) name the test key's files, and signs nothing without them; the manifest's second line says which.
 
 A full-scope candidate built without BOOT inputs collects
 `rdcu-<flavour>-partial.zip` for each base download. For standalone
@@ -168,6 +215,89 @@ launcher, the x86 and amd64 workers, and W9X SETUP.EXE. The tools are
 MSVC 6.0 and WDK 7.1 (`RDCU_MSVC6` and `RDCU_WDK71`). The default
 output is `obj\bootconv` for full and `obj\bootconv\98-up` for 98-up. The full build runs this step for `src/bootconv`. See `scripts/imports/README.md` for the maps.
 
+## Scripted release cut
+
+Use `build-release.ps1 -ReleaseScope 98-up -CacheDir <folder> -Jobs <count>`
+for a shipped-only build. Set `RDCU_DRIVERVER_DATE` and supply the pinned
+core and function-driver checkouts. Explicit kit paths enable
+cross-session target reuse. The runner hashes the source roots, pins, tool
+files, shared repository inputs, resolved PATH tools and build-related
+environment. To diagnose a miss, compare key-manifest.json for the same
+target in both entries under the cache's targets folder. Its normalized
+input names and per-input hashes show what changed. After workers join it
+checks the publication inventory before assembling the release download.
+
+`release-cut.ps1` runs the build alongside source checks, host tests and
+sharded check self-tests verified against the script's case inventory. The
+developer `build.ps1` keeps its two flavours, existing skip advisory and
+default stage paths. Windows host suite caching
+uses source stamps. Core host caches use the pinned tree and toolchain.
+Use `tests/test-release-cut.py` for the targeted toolchain-free fixtures.
+
+`cut-run.ps1 -DryRun -WindowsDir <release checkout> -CoreDir <core>
+-ClassDir <function drivers> -Out <empty folder> -CacheDir <cache>
+-WorktreeParent <scratch parent> -HeavyLock <slot script>` freezes the three
+local release branches (default `0.1.2.0`). It checks checkout cleanliness,
+pin ancestry and freshness, the function-driver inventory and versions. On a
+version-named branch the header must match the branch version.
+It then runs the installer host tests and the source checks. It runs the
+xHCI host tests when xHCI inputs changed since the published release or
+when the comparison commit is unavailable. The detached unsigned 98-up
+rehearsal always uses `release-cut.ps1 -DryRun -Sign None`. It waits up to
+30 minutes for a LOCALHEAVY slot and runs the whole check suite alongside
+the build. Its output checks cover imports, paths, dates, package contents
+and warnings.
+`CUT-RUN-REPORT.txt` records timings, exits and log paths. Independent
+checks continue after failures. Failed, undecided and malformed cut
+status rows fail the runner. The detached preflight clones are removed.
+Use `-Readme` for the approved download text and `-ReleaseDate` to set the cut
+date. The runner's `-DryRun` uses the release head and discards the cut's
+source copies. Omit it to retain those copies or select an ancestor of the
+release head with `-Commit`. Set `RDCU_PYTHON` to an interpreter executable.
+`-KeepCandidate` saves the unsigned base ZIP for guest testing, its SHA-256 sidecar, payload inventory and build metadata in `<Out>/candidate/`, even if the cut fails after building the ZIP or uses `-DryRun`.
+
+`-BumpClassPin` refreshes the pin, mapped manifest hashes, function-driver
+release date and Setup's certificate and catalog digests. It also refreshes
+the arrival hash for the Setup source when those digests change.
+`-BumpCorePins` refreshes both core pins. These modes test the
+edits against the frozen heads and leave them for review in the launcher's
+checkout, or discard them with `-DryRun`. The unsigned cut requires a
+committed candidate.
+
+To rehearse with a function-driver payload built from source, stage it as a
+flat `releases/` tree with its `MANIFEST.md` in a scratch function-driver
+clone. Include the signed x64 sets and their public certificate before
+hashing the files. Keep the destination mapping in
+`class-release-files.sha256` aligned with the payload's paths. Commit the
+tree on the selected local branch in that clone. Run `cut-run.ps1
+-BumpClassPin` from a scratch Windows checkout with `-WindowsDir` pointing
+to that checkout and `-ClassDir` to the scratch function-driver clone. Commit
+the edits in the scratch Windows checkout, then run `cut-run.ps1 -DryRun
+-KeepCandidate` with the same checkout paths and a fresh output folder.
+All three input checkouts must be on the selected branch at its local head.
+
+`-FillSignWin <copy.ps1>` fills the signing copy's metadata from the verified
+unsigned download, checks the protected function-driver bytes and writes an
+adjacent diff. It parses the copy without running it. The cut runner fixtures
+also run directly with `python -I -B tests/test-cut-run.py`.
+`-FillSignWin` requires omitting `-DryRun` so the copy's source tree is retained.
+
+The warning audit replays build logs from cache hits. It accepts the exact
+kit defaults in `release-kit-defaults.json` once per matching command after
+verifying their provenance.
+The list and its provisional decision are documented in
+[design record 0129](../docs/design/0129-release-cut.md). Repository warning
+flags, nonempty diagnostic sidecars and unexplained build.exe summaries
+fail the audit. WDK 7.1 PATH cleanup notices account for the corresponding
+part of the summary.
+The shipped names check uses -ReleaseOnly. The import, path and key checks
+scan the release outputs without a vendor exclusion inventory.
+
+A dry run records guest FAIL and UNDECIDED as FAIL and WARN respectively.
+It continues through independent checks and reports the number of failed
+and warning steps. Download checks require the populated package inventory.
+A real cut requires matching gate evidence before signing.
+
 ## Release scope
 
 `build.ps1 -ReleaseScope full|98-up` defaults to full. It passes the
@@ -185,11 +315,10 @@ output paths are resolved against the repository root by the build and
 packaging scripts. The installer README and batch help use named scope
 sections rendered during packaging.
 
-- `verify-downloads.py` extracts the base and external download ZIPs,
-  checks their SHA-256 manifests and validates the combined tree. Use
-  `--release-scope 98-up` to verify scoped downloads, including the
-  versioned release 1 archives. It checks the published external download
-  against the base manifest and the pinned external inventory.
+- `verify-downloads.py` extracts the base ZIP and validates its SHA-256
+  manifest and tree. Use `--version <version>` for the published archive
+  and `--release-scope 98-up` for scoped archives. It rejects a retired
+  external ZIP beside the base ZIP and any `EXTDRV\` archive member.
 - `release-scope-deny.txt` holds the path pattern that
   `make-packages.ps1` and `verify-downloads.py` apply to reject
   excluded payload in 98-up packages and downloads.
@@ -216,6 +345,7 @@ Each runs on its own as well, against the repository or, with `-Root`, against a
 - `check-platform.ps1` (design record 0025): every mention of `IoIsWdmVersionAvailable` in the C sources and headers under `src\` is a row of `platform\wdm-version.allow`, by file, arguments and count; a new use fails, and a listed one that is gone fails until its row goes.
 - `check-names.ps1` (design record 0017, section 11.1, B2; design record 0032, section 11.1, B2): no string `xhci98`, `XHCI98`, `xhcicm`, `XHCICM`, `xhcipf`, `XHCIPFW`, `xhcimark`, `xhcinet` or `XHCINET`, matched in any case, is left in an image of the connection manager's parts or of USB4 networking (`rdcucm.sys`, `RDCUPFW.SYS`, `RDCUPFW.VXD`, `RDCUMARK.EXE`, `RDCUMK64.EXE`, `rdcunet.sys`, `rdcunet6.sys`, found by name under `src\` and `out\`), in one of their INFs (`rdcucm.inf`, `rdcucmf.inf`, `rdcunet.inf`, their `-amd64` twins, the packaged `rdcucmf.inx`) or in an `.inf`, `.inx` or `.def` of their source folders (`src\wdm\cm`, `src\wdm\pfw`, `src\vxd\pfw`, `src\wdm\mark`, `src\wdm\net`). An image's strings are its runs of printable ASCII, read as bytes and as UTF-16LE at both alignments; a text file's are its lines. `names\kept.allow` lists the strings kept, each a whole string in files of one name with its reason (record 0017, section 5.1); a row with no reason or whose string holds none of the names fails, and in a full scan so does a row matching nothing read (in a scan of `-Path` files, only a row whose file was among them is judged). A table in the script lists each part of B1 with the marker file that says it has arrived and the outputs its build makes: in a full scan every output of an arrived part must be there (today `rdcucm.sys`'s four flavours under `out\wdm`, `RDCUPFW.SYS`'s two there, `RDCUPFW.VXD`'s two under `out\vxd`, `RDCUMARK.EXE` and `RDCUMK64.EXE` under `out\wdm\mark`, and `rdcunet.sys`'s and `rdcunet6.sys`'s four flavours each under `out\wdm`), a part arrived with no outputs listed fails, and a listed output found while its part's marker is absent fails too. C sources are not read: an identifier the images do not carry stays there. Its detector's cases run on every invocation.
 - `check-paths.ps1` (`docs/build-and-test.md`, "No build path in an image"): no image under `out\` but a stage's carries the tree's root, the core's or the user's folder, by name or by an 8.3 alias, or a path with a drive letter that ends as a source, header, object, library or `.pdb` does, read as bytes and as UTF-16LE at both alignments in any case. `paths\kept.allow` lists the ones let through, in test builds alone (none today); in a full scan a row that lets nothing through fails. `pe-paths.py`, which reads the images, runs its own cases first.
+- `check-98me.ps1 -Root <package root> [-RequireOffers]` checks the Windows 98 SE and ME function-driver offers before packaging and during a release cut. It rejects repeated basenames regardless of case or contents, PE images other than i386, and INFs without a 9x signature in `[Version]`. It checks per-kind and test offers, including the separately staged Realtek offer, and skips offer READMEs. With `-RequireOffers`, it exits 1 if it finds no offer files. The release cut uses the switch, and packaging uses it when the pinned inventory lists an offer for 98 SE and ME. The archive checks verify the same payload bytes (design records 0002, section 9.11, and 0137).
 - `check-keys.ps1` (roadmap task 8.6; design record 0049): no private key reaches a tracked file, a package or a log. It reads every file git tracks and every file not yet added that `.gitignore` does not exclude, every file under `out\` and every `.log` file under `obj\` (with `-Path <folder>`, every file under that folder instead), as bytes, and fails on a file named `.pfx`, `.p12`, `.pvk` or `.snk` and on any file holding a PKCS #12 file's start or key bag type, an unencrypted PKCS #8 RSA key, a PVK header, a CryptoAPI private key blob, a PEM private key block or a Base64 PKCS #12 file's start, the text forms read as bytes and as UTF-16LE at both alignments. A certificate, a signed image and a signed catalog pass. It sees no password and no key in another form. Its detector's cases run on every invocation.
 - `compare-sections.py compare <before> <after>` (rdc-usb-core's design record 0051, section 8): the images of two builds of `out\wdm`, made by the same script in the same tree, compared section by section under masks located from each image's debug directory (each entry's time stamp, a CodeView record's signature and age where it lies in a section), the masks checked to be the same in both builds and each inside its structure, the CodeView records compared apart; `plant` writes copies with one byte changed outside the masks, the control's second half (`docs/testing/cm-move-steps.md`).
 - `check-helper-build.ps1 -Log <log> -Image <image>`: a build of `rdcuhlpr.sys` is WDK 7.1's `WXP` target (the kit's `_NT_TARGET_VERSION SET TO WINXP` line in the log), links libraries from `lib\wxp\i386` alone but `lib\crt\i386\safecrtnt.lib`, and its header, read from the image's bytes, is subsystem Native 5.00, section alignment 0x80, checksum set. WDK 7.1 builds an unknown target for Windows 7 without stopping, and no header field shows it, so the log is read. Run by `build-wdm.ps1` after each helper link.

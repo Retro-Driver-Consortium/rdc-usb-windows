@@ -29,6 +29,9 @@
  * value is, RDC USB Tree (Q43). */
 #define JRNW_RUNSERVICES_VALUE "RDC USB Upgrade"
 #define JRNW_SWITCH         "/finish"
+#define JRNW_UAS_SWITCH     "/uascheck "
+
+int inst_uas_finish_9x(unsigned long nonce, void (*log)(const char *line));
 
 #define JRNW_PATH           272
 

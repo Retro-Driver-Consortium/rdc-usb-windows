@@ -870,6 +870,9 @@ int main(void)
     table_rows(instNhiNames, instNhiNameCount, "instNhiNames");
     names_built();
     dev_canon();
+    CHECK(!inst_name_visit(0, 0), "install preserves names on absent controllers");
+    CHECK(inst_name_visit(0, 1), "install reconciles names on live controllers");
+    CHECK(inst_name_visit(1, 0), "uninstall reconciles names on absent controllers");
     name_action();
     infs_and_doc();
     printf("test_names: %d checks, %d failures\n", checks, failures);

@@ -245,6 +245,8 @@ static int lw_value_name(void *ctx, const char *path, unsigned long index,
     return e == ERROR_NO_MORE_ITEMS ? X98_ABSENT : X98_UNREADABLE;
 }
 
+/* Pass the caller's full name capacity to RegEnumKeyExA, including space
+ * for its terminator. A failed read cannot establish ownership. */
 static int lw_subkey(void *ctx, const char *path, unsigned long index,
                      char *name, size_t cap)
 {
@@ -252,19 +254,33 @@ static int lw_subkey(void *ctx, const char *path, unsigned long index,
     FILETIME ft;
     HKEY k;
     LONG e;
+    const char *op = "open key for enumeration";
 
     (void)ctx;
     e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_ENUMERATE_SUB_KEYS,
                       &k);
-    if (e != ERROR_SUCCESS) {
-        return lw_absent(e) ? X98_ABSENT : X98_UNREADABLE;
+    if (lw_absent(e)) {
+        return X98_ABSENT;
     }
-    e = RegEnumKeyExA(k, (DWORD)index, name, &n, NULL, NULL, NULL, &ft);
-    RegCloseKey(k);
     if (e == ERROR_SUCCESS) {
-        return X98_PRESENT;
+        op = "enumerate subkey";
+        e = RegEnumKeyExA(k, (DWORD)index, name, &n, NULL, NULL, NULL, &ft);
+        RegCloseKey(k);
+        if (e == ERROR_SUCCESS) {
+            return X98_PRESENT;
+        }
+        if (e == ERROR_NO_MORE_ITEMS) {
+            return X98_ABSENT;
+        }
     }
-    return e == ERROR_NO_MORE_ITEMS ? X98_ABSENT : X98_UNREADABLE;
+    if (lw.Log != NULL) {
+        char line[LW_PATH + 96];
+
+        sprintf(line, "xhci98: %s index %lu failed (error %ld): %.*s",
+                op, index, e, LW_PATH - 1, path);
+        lw.Log(line);
+    }
+    return X98_UNREADABLE;
 }
 
 static int lw_del_value(void *ctx, const char *path, const char *name)
@@ -646,8 +662,8 @@ static int lw_del_inf(void *ctx, const char *dir, const char *name)
 static int lw_inf_in_use(void *ctx, const char *name)
 {
     char root[LW_PATH];
-    char cls[256];
-    char inst[64];
+    char cls[LEFT_SUBKEY_CHARS];
+    char inst[LEFT_SUBKEY_CHARS];
     char key[LW_PATH];
     char val[LW_PATH];
     unsigned long c;

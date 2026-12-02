@@ -1,0 +1,114 @@
+treefreeze guest rig - GUESTJOBS DRAFT, ROUND tf13
+
+Both jobs use the pinned source runner on box 2 at rig12c/stage.
+From the rig root,
+prepare a fresh stage using the pkg5 QEMU ZIP and package.pin.c:
+  python -I -B stage.py --package ../pkg5/candidate.zip --package-pin package.pin.c --leg c --out rig12c
+Preview the draft under a free round:
+  python -I -B ../../guestq/submit.py --round tf13 --from GUESTJOBS-C-draft.txt --dry-run
+
+Boot the pinned xHCI98 3.6.0.0 source with the StoreJet UAS disk attached.
+Require successful Setup without rollback, a live rdcuas binding, and
+matching source and post-upgrade write/read hashes before the Tree action.
+GUESTQ {"id": "c-uas-disk", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 460, "command": "D:/remote-usage/scratch/treefreeze/rig12c/stage/leg.ps1", "args": ["c-uas-disk"], "bases": ["win98-clean.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE xHCI98 3.6.0.0 to pkg5 via the pinned source runner, StoreJet UAS present. Tree Safely Remove from the disk node."}
+GUESTQ {"id": "c-uas-device", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 460, "command": "D:/remote-usage/scratch/treefreeze/rig12c/stage/leg.ps1", "args": ["c-uas-device"], "bases": ["win98-clean.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE xHCI98 3.6.0.0 to pkg5 via the pinned source runner, StoreJet UAS present. Tree Safely Remove from the USB node."}
+
+Box 2 prerequisites for E and C
+
+Copy rig12/stage and rig12c/stage with their sibling stage-sha256.json files.
+The C kit carries the 112 runner inputs (including the vendored OCR pair),
+the manifest-checked rig98_plan.py import, the source manifest, seed receipt,
+and upgrade/98se.qcow2 (4128768 bytes,
+002304308d175dd6164773954b83c1f619f941905c9e63adc7a15c9a5769c4b3).
+The runner verifies these inputs and rebases a private seed copy against
+the verified win98-clean.qcow2 backing image.
+
+Box 2 already has the three verified images in D:/remote-usage/bases.
+The 392-file rdc-models2 bin at D:/remote-usage/scratch/treefreeze/rdc-models2/bin
+and the 206-file qhub2 kit at D:/remote-usage/scratch/stall120/qhub2 were hash-verified.
+Verify Python and recheck any inputs that change. For qhub2 use the manifest from
+E:/rdc-usb-scratch/treefix/rig/qhub2/qhub2-sha.txt. Put a copy at
+D:/remote-usage/scratch/stall120/qhub2-sha.txt if the 19665-byte probe
+manifest is absent. The 206 listed files are rooted at
+E:/rdc-usb-vm/qemu-models/qhub2 and total 141324053 bytes.
+For rdc-models2 prepare the exact byte count and hash list on the local PC.
+This writes the probe list under TEMP. Transfer the CSV for the probe.
+
+    $model = 'E:/rdc-usb-vm/qemu-models/rdc-models2/bin'
+    $modelBase = (Get-Item -LiteralPath $model).FullName
+    Get-ChildItem -LiteralPath $model -Recurse -Force -File |
+        Where-Object Name -NotLike '*.old-*' |
+        ForEach-Object {
+            [pscustomobject]@{
+                Path = $_.FullName.Substring($modelBase.Length + 1).Replace('\','/')
+                Bytes = $_.Length
+                SHA256 = (Get-FileHash -LiteralPath $_.FullName).Hash
+            }
+        } | Sort-Object Path | Export-Csv -NoTypeInformation "$env:TEMP/rdc-models2-tf13.csv"
+
+Run on box 2 in PowerShell. Place the CSV in that session's TEMP. Each
+BASE/QHUB2/MODEL mismatch names the file to copy from its matching local
+source, with size and SHA-256 for bases and for every model file in the CSV.
+The rdc-models2 bin contains 392 listed files (254930803 bytes) under
+scratch/treefreeze/rdc-models2/bin. Run the checks again after any copy.
+The local base sources are E:/rdc-usb-vm/bases/w98se-nonusb.qcow2,
+E:/rdc-usb-vm/9x/media/win98se-4.10.2222.iso and
+E:/rdc-usb-vm/nvme34t/cxG2-remote-qa/bases/win98-clean.qcow2.
+
+    $ErrorActionPreference = 'Stop'
+    $root = 'D:/remote-usage'
+    $python = "$root/tools/python/python.exe"
+    & $python -I -B -c 'import hashlib,sys; assert sys.version_info >= (3,11); print(sys.version)'
+    if ($LASTEXITCODE -ne 0) { throw 'Python probe failed' }
+    $bases = @(
+        @('w98se-nonusb.qcow2',386138112,'4fe54dfbb5df04cf8f3968e4a68a8279a503840b9df7f5c424ef1513d6e1c3c9'),
+        @('win98se-4.10.2222.iso',656203776,'c048c31e414e3fe4fec1cdbba42c62452f7df5e9f3afd62464823de4def7f584'),
+        @('win98-clean.qcow2',219873280,'827f89f593c70f0cc310dd3a73b8c8f5c4ddebfb45c2ed5aed4fb876150d56ee')
+    )
+    foreach ($row in $bases) {
+        $name, $bytes, $hash = $row
+        $file = "$root/bases/$name"
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-Item -LiteralPath $file).Length -ne $bytes -or
+            (Get-FileHash -LiteralPath $file).Hash -ne $hash) {
+            "BASE $name $bytes $hash"
+        }
+    }
+    $hub = "$root/scratch/stall120/qhub2"
+    $hubList = "$hub-sha.txt"
+    if ((Get-FileHash -LiteralPath $hubList -ErrorAction Stop).Hash -ne
+        'fc71bb526b0d7c7badb4f35a96953cb10ac93819a790a819219ecc4c74e89290') {
+        throw 'qhub2 manifest differs'
+    }
+    foreach ($line in Get-Content -LiteralPath $hubList) {
+        $hash, $name = $line -split '  ',2
+        $file = "$hub/$name"
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $file).Hash -ne $hash) { "QHUB2 $name $hash" }
+    }
+    $model = "$root/scratch/treefreeze/rdc-models2/bin"
+    foreach ($row in Import-Csv "$env:TEMP/rdc-models2-tf13.csv") {
+        $file = "$model/$($row.Path)"
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-Item -LiteralPath $file).Length -ne [int64]$row.Bytes -or
+            (Get-FileHash -LiteralPath $file).Hash -ne $row.SHA256) {
+            "MODEL $($row.Path) $($row.Bytes) $($row.SHA256)"
+        }
+    }
+    foreach ($kit in "$hub/bin", $model) {
+        & "$kit/qemu-system-x86_64.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "QEMU probe failed: $kit" }
+        & "$kit/qemu-img.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "qemu-img probe failed: $kit" }
+    }
+    foreach ($name in 'rig12', 'rig12c') {
+        $kit = "$root/scratch/treefreeze/$name"
+        $manifest = Get-Content -Raw -LiteralPath "$kit/stage-sha256.json" | ConvertFrom-Json
+        foreach ($entry in $manifest.PSObject.Properties) {
+            if ((Get-FileHash -LiteralPath "$kit/stage/$($entry.Name)" -ErrorAction Stop).Hash -ne $entry.Value) {
+                throw "Stage hash mismatch: $name/$($entry.Name)"
+            }
+        }
+    }
+    & $python -I -B "$root/scratch/treefreeze/rig12c/stage/upgrade_source.py" --check --base "$root/bases/win98-clean.qcow2"
+    if ($LASTEXITCODE -ne 0) { throw 'C source probe failed' }

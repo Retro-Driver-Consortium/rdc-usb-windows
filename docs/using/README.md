@@ -2,6 +2,8 @@
 
 Documents for users: installation, settings, release notes and known limitations. See [Release notes](release-notes.md#the-systems) for the release 1 systems. Windows 98 first edition is planned for release 2. Windows 95, Windows NT 3.1 to 4.0 and support through rdc-winwdm are planned for a later release.
 
+- **Draft wording.** [Release notes for 0.1.2.0](release-notes-0.1.2.0.md) cover xHCI storage across standby and the Bulk-Only setting on upgrades.
+
 The wording approvals below apply to the inventory at the revision named in roadmap question 30.
 
 - **Draft wording.** [Installing from Windows Setup and from integrated install media](integration.md) covers the package folders, nLite, NTLite, DISM and the 64-bit test signature. The F6 floppy and BOOT text-mode Setup media are planned for release 2.
@@ -10,6 +12,7 @@ The wording approvals below apply to the inventory at the revision named in road
 - [Installing with the Setup window](install.md): the graphical installer's pages and choices, the controllers it offers, the settings and log, the checks before any change, and the differences on Windows 98 SE and ME (wording approved).
 - Later release: [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md): rdc-winwdm installed first and found, never bundled, the package's `winwdm` folder, the commands that install there, the stops, and the settings (wording approved).
 - Later release: [What each older system carries, and what it does not](older-systems.md): the features that work on Windows 95 and NT 3.1 to 4.0, and every feature each does not carry, each with its record (wording approved).
+- [UAS disk without a drive letter on Windows 98 SE or ME](release-notes.md#windows-98-se-and-me): Device Manager recovery steps (draft wording).
 - [USB storage](storage.md): the storage driver on Windows 95 and NT 3.1 to 4.0, and its `RdcUsbStorageMaxTransferKB` setting (wording approved).
 - [USB serial ports](serial-ports.md): the serial driver on Windows 95 and NT 3.1 to 4.0, and its `RdcUsbSerial` settings (wording approved).
 - [Settings of the USB 3 controller driver](settings.md): every registry setting `rdcuxhci.sys` reads, where it is, its range and default, and what it does; and, under their names, the settings of the USB 2.0 controller driver, the connection manager, the PCI port filter, the safe-removal mark service, the UAS driver and USB4 networking.

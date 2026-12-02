@@ -277,8 +277,8 @@ ULONG CmRirqDataState(struct _CM_NHI *nhi);
  * PASSIVE_LEVEL, the thread.
  */
 BOOLEAN CmCfgIntxRetire(struct _CM_NHI *nhi, PULONG ours);
-/* The same class for Bus Master Enable, cleared before an NT quarantine
- * (record 21 section 4.5.14 item 4): TRUE when it reads clear. */
-BOOLEAN CmCfgBusMasterRetire(struct _CM_NHI *nhi);
+/* Clear Bus Master Enable before NT quarantine or during final REMOVE
+ * after rundown. TRUE when it reads clear on the expected function. */
+BOOLEAN CmCfgBusMasterRetire(struct _CM_NHI *nhi, BOOLEAN finalRemove);
 
 #endif /* CM_RIRQOS_H */

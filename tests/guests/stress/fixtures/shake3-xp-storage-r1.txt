@@ -1,0 +1,16 @@
+E0 SD ASK UNPLUG UAS
+E0 SD GONE UAS 0s
+E0 SD STEP 8 END
+E0 SD STEP 9 BEGIN bot-load
+E0 SD ASK PLUG LOADBOT
+E0 SD UP LOAD D LOADBOT
+E0 SD XPLOAD mapping before-create tick=306812 drive=D: guid=- guid_error=2 target=- target_error=2 same_marker=unknown
+E0 SD UASLOAD FAIL buf id=0 op=create off=0 bytes=0 error=3 elapsed=16
+E0 SD UASLOAD FAIL nb id=0 op=create off=0 bytes=0 error=3 elapsed=0
+E0 SD XPLOAD retry due_ms=2000 elapsed_ms=2000 error=55 cleanup_error=0
+E0 SD XPLOAD retry due_ms=10000 elapsed_ms=10015 error=0 cleanup_error=0
+E0 SD LOADRC 1
+E0 SD RESULT 9 FAIL load tool exit 1
+E0 SD ASK UNPLUG LOADBOT
+E0 SD GONE LOADBOT 0s
+E0 SD STEP 9 END

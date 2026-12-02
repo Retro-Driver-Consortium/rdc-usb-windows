@@ -1,0 +1,51 @@
+E0 SD STEP 2 BEGIN bot-copy
+E0 SD ASK PLUG S1
+E0 SD STORAGE MISS S1 stable pnp=0 stable=120000 error=258
+E0 SD RESULT 2 FAIL S1 did not show a drive in 420 s
+E0 SD STEP 2 END
+
+E0 SD STEP 3 BEGIN uas-copy
+E0 SD ASK PLUG UAS
+E0 SD STORAGE MISS UAS stable pnp=0 stable=120000 error=258
+E0 SD RESULT 3 FAIL the UAS disk did not mount
+E0 SD STEP 3 END
+
+E0 SD STEP 1 BEGIN hotplug
+E0 SD ASK PLUG S1
+E0 SD READY S1 pnp=0 stable=2000 drive=D
+E0 SD UP S1 D 2s
+E0 SD ASK UNPLUG S1
+E0 SD STORAGE MISS S1 unmap pnp=0 stable=120000 error=0
+E0 SD RESULT 1 FAIL cycle 1: S1 drive D: still there 150 s after the unplug
+E0 SD STEP 1 END
+
+E0 SD STEP 4 BEGIN safe-remove
+E0 SD EJECT RC 0
+E0 SD EJECT GONE D
+E0 SD ASK UNPLUG S1
+E0 SD STORAGE MISS S1 unmap pnp=0 stable=60000 error=0
+E0 SD RESULT 4 FAIL S1 drive D: still there after the unplug
+E0 SD STEP 4 END
+
+E0 SD STEP 2 BEGIN bot-copy
+E0 SD ASK PLUG S1
+E0 SD RIG STORAGE S1 pnp pnp=120000 stable=0 error=258
+E0 POWEROFF
+
+E0 SD STEP 3 BEGIN uas-copy
+E0 SD ASK PLUG UAS
+E0 SD RIG STORAGE UAS pnp pnp=1 stable=0 error=5
+E0 POWEROFF
+
+E0 SD STEP 6 BEGIN restart-controller
+E0 SD ASK ENSURE S1
+E0 SD RIG STORAGE S1 ready guest watchdog expired
+E0 POWEROFF
+
+E0 SD STEP 1 BEGIN hotplug
+E0 SD ASK PLUG S1
+E0 SD READY S1 pnp=0 stable=2000 drive=D
+E0 SD UP S1 D 2s
+E0 SD ASK UNPLUG S1
+E0 SD RIG STORAGE S1 pnp pnp=0 stable=120000 error=258
+E0 POWEROFF

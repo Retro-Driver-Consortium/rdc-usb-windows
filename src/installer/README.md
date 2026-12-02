@@ -14,6 +14,10 @@ Decided by the maintainers:
 
 As made (design record 0002, section 9.3; change set 19; `docs/roadmap.md` questions 160 to 165, decided under the maintainers' standing instruction by the recommended options, not by the maintainers' own choice): the window's unattended mode is `/unattended`, or `/yes`, on the window's command line; the script installer is `RDCUSCR.EXE` and `RDCUSC64.EXE`, built from `rdcuscr.c` beside the console.
 
+When UAS is selected on Windows 98 SE or ME, the plan reports each present
+parent's observed Windows Map binding or the reason Setup cannot offer
+switching. Setup uses own-IOS for new bindings. See [design record 0142](../../docs/design/0142-uas-windows-map-mode-selection.md).
+
 ## What came from xHCI98
 
 xHCI98's installer, `xhciinst` of the xHCI98 3.6.0.0 snapshot, as it stands apart from the decided names (`docs/arrival-plan.md`, "What is planned to come from xHCI98": `xhciinst` to `src/installer`). Its form is xHCI98's: the window and the console tool on one engine. The form decided above (an unattended mode of the window, a separate script installer) is later work of Phase 11; nothing of it is written on arrival. `ARRIVAL.tsv` holds one row for each file: its path in xHCI98, the blob, its SHA-256 here, its notices and what changed on arrival. The arrival manifests carry the live checksums. See `docs/legal-provenance.md` for the snapshot evidence.
@@ -105,11 +109,27 @@ The two faults the arrival carried, set right in change set 3:
 - **The update warning of xHCI98 2.3.x** (`ask_9x`, in the 98 SE checks before an update): it warned when the installed driver's file version was below 2.4.0.0, which this project's 0.1.x always is (roadmap question 17). The loop is gone, with the other 2.3.x sentences (the input warning's, the restart's, the keyboard note).
 - **The scan for stale enumerator entries** (`stale_bus_scan_9x`): read again, it is right as it stands. xHCI98's scan read its own current bus entries (`Enum\USB\XHCI98_*` whose driver key was deleted by hand), not 2.3.x's; the rename made it read this project's own (`Enum\USB\RDCUXHCI_*`), which is what design record 0002 (section 4.4) keeps. What did read 2.3.x's entries was the bus-id test's second form, `XHCI98\...` (`inst_bus_id` answering 2, counted and said by `note_old_entries`): that form is gone, and the bus-id test answers 1 for this project's own ids and 0 for any other.
 
+## Section-qualified RDCUDI jobs
+
+An install job can place a SECTION line after INF and before FLAGS or END.
+RDCUDI selects a compatible model in that INF by whole section name, ignoring
+case, and writes the selected section on its DRIVER result line. An absent
+section match yields no-match. Unqualified jobs keep the normal compatibility
+ranking. Setup specifies Uas.Dev when binding a new unbound UAS device.
+
+## Windows 98 SE and ME storage diagnostics
+
+For a UAS disk that binds without a drive letter, see
+[issue 0064](../../docs/issues/0064-w98se-uas-driver-staging.md). Setup
+reports the storage transport and selected driver and offers to clear
+verified stale bindings on disconnected USB devices. For a missing letter,
+follow the Device Manager steps in [the package README](README.TXT).
+
 ## Names
 
 Applied on arrival, through rdc-usb-core's `scripts/arrival/renames.json`, `scripts/arrival-wdm/renames-additions.json` and `scripts/arrival-installer/renames-additions.json`:
 
-- the names decided before (`docs/roadmap.md`, "Decided for every RDC repository"; design record 0001, section 6): the settings (`RdcUsb...`), the driver's service and files (`rdcuxhci`, `rdcuxhci.sys`, `rdcuxhci.inf`, `rdcuxhci.cat`, `rdcuhlpr`, `rdcucm.sys`), the enumerator ids (`USB\RDCUXHCI_...`), the device names (`RDCUXHC<n>`), the key for every controller at once (`Services\RdcUsb`), the names Device Manager shows, the INF's `Mfg` and disk name, the flavour markers, and in the version resources `CompanyName` and `LegalCopyright`; the version is 0.1.1.0, from `rdcu_version.h` and in the manifests;
+- the names decided before (`docs/roadmap.md`, "Decided for every RDC repository"; design record 0001, section 6): the settings (`RdcUsb...`), the driver's service and files (`rdcuxhci`, `rdcuxhci.sys`, `rdcuxhci.inf`, `rdcuxhci.cat`, `rdcuhlpr`, `rdcucm.sys`), the enumerator ids (`USB\RDCUXHCI_...`), the device names (`RDCUXHC<n>`), the key for every controller at once (`Services\RdcUsb`), the names Device Manager shows, the INF's `Mfg` and disk name, the flavour markers, and in the version resources `CompanyName` and `LegalCopyright`; the version is 0.1.2.0, from `rdcu_version.h` and in the manifests;
 - the names of the programs, their files, keys, folders and objects (maintainers: "Accept as proposed", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\xhci98 -> Software\RdcUsb; C:\XHCI98 -> C:\RDCUSB; with the statement that the full list of names in `docs/design/notes-installer-tree-strings.md` follows the same pattern): the map rows of kind `name`, 161 of them, among them the programs' 64-bit names (`RDCUIN64.EXE`, `RDCUWZ64.EXE`), their logs and lists (`RDCUINST.LOG`, `RDCUINST.LST`), the events, mutexes and window classes (`RdcuSetupRun`, `RdcuInstMaint`), and the files, services and settings of the parts not yet arrived by the same pattern (`rdcupfw`, `rdcunet.sys`, `RdcUsbCm...`, `RdcUsbPfw...`); `SETUP.EXE` keeps Windows' convention;
 - the source files' names, following the rule the maintainers set for `src/wdm` ("How about add rdcu as prefix to all?"; "Both stand"): `rdcu_` in front, as `hcd_pnp.c` became `rdcu_hcd_pnp.c`, and a file named after one of xHCI98's programs takes that program's decided name (`xhciinst.c` to `rdcuinst.c`, `di/xhcidi.c` to `di/rdcudi.c`), renamed by `git mv` in a commit of their own; the host suites keep their `test_` names.
 

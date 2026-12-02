@@ -1,5 +1,7 @@
 # Notes: installer, USB Tree and boot converter wording register
 
+External drivers removed in 0.1.2.0 (maintainers). See [design record 0137](0137-single-release-download.md).
+
 The maintainers' approval of the inventoried wording is recorded in `roadmap.md`, question 30. This register also preserves earlier mechanical proposals. The retired installer arrival tool first generated the inventory from the files of `src/installer` and `src/tree` as they arrived from the xHCI98 3.6.0.0 snapshot. Update this register directly. The [source table](../provenance/source-files.tsv) identifies the arrived files.
 
 The arrival applied the decided names only (`src/installer/README.md`, "Names"): the settings of design record 0001, section 6.2, the files, service, ids and device names of section 6.1, the key for every controller at once, the names Device Manager shows and the INF's `Mfg` and disk name (section 6.3), `CompanyName` and `LegalCopyright` in the version resources, the version 0.1.0.0; and the names of the programs, their files, keys, folders and objects (maintainers: "Accept as proposed", put to them as XHCITR -> RDCUTREE, XHCIWIZ -> RDCUWIZ, XHCIINST -> RDCUINST, XHCIDI -> RDCUDI; Software\xhci98 -> Software\RdcUsb; C:\XHCI98 -> C:\RDCUSB; with the statement that the full list of names in this file follows the same pattern), through the map rows of kind `name` in `scripts/arrival-installer/renames-additions.json`. That decision covered names. The later wording approval is recorded in roadmap question 30.
@@ -558,7 +560,7 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | 11.37 | `src/bootconv/rdcubio.c nativeDependencies` |  | `expected a native amd64 driver; PE machine, magic and subsystem in hex bytes` |
 | 11.37 | `src/bootconv/rdcubio.c readNative` |  | `invalid amd64 recipe` |
 | 0062 | `docs/using/install.md Windows 98 SE and ME, step 4` |  | `If Windows shows **Insert Disk** while installing a USB controller or the RDC webcam driver, follow [When Windows asks for its installation files](#windows-installation-files).` |
-| 0062 | `docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME` |  | ``When Windows installs the RDC webcam driver from `rdcuvdu.inf`, it uses `layout.inf` to find `stream.sys` if it is missing and keeps any installed copy.`` |
+| 0062 | `docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME` |  | ``When Windows installs the RDC webcam driver from `rdcuvdu.inf`, it uses Windows' `layout.inf`, `layout1.inf` and `layout2.inf` to find `stream.sys` and the capture files (`vfwwdm.drv`, `kstvtune.ax`, `ksxbar.ax`, `kswdmcap.ax`). Windows keeps any installed copy of `stream.sys`.`` |
 | 0062 | `docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME` |  | `If the webcam install skips a needed file, run the camera's hardware wizard again with the Windows source available.` |
 | 0109 | `src/installer/rdcu_inst_eng.c tray_keys_remove` |  | `(/list) RDC USB Tree's settings for this user:` |
 | 0109 | `src/installer/rdcu_inst_eng.c tray_keys_remove` |  | `(/list) (HKCU\%s) would be kept. Setup could not verify that this key can be removed.` |
@@ -1097,3 +1099,34 @@ Tab, arrows, Space and the scrolling keys work as on Function drivers. Back and 
 | 11.45 | `src/installer/rdcu_inst_eng.c inst_eng_usage` |  | `/drv:rdcuaud  select USB audio when offered` |
 | 11.45 | `src/installer/rdcu_inst_help.c INST_HELP_CLASS` |  | `USB Audio starts clear on a first install. Select it individually, with the Class box, or with Select all when offered. For a script, use /drv:rdcuaud or /allclass.` |
 | 11.45 | `src/installer/README.TXT` |  | `USB Audio in 0.1.1.0 starts clear on a first install. Select Audio in Class or use Select all when offered. Scripts can use /drv:rdcuaud or /allclass. For Have Disk, browse to rdcuaud.inf in the matching USBDRV\audio\98-me, USBDRV\audio\nt-x86 or USBDRV\audio\nt-x64 folder. Keep rdcuaud.cat with the x64 set.` |
+| 0128 | `src/installer/rdcu_inst_core.c instValues` |  | `keep a USB Bulk-Only drive's drive letter and open files when the controller starts afresh after standby or hibernation` |
+| 0128 | `src/installer/rdcu_inst_core.c instValues` |  | `The drive is found again if its serial identity, capacity or first block changed or could not be verified.` |
+| 0146 | `src/installer/rdcu_inst_eng.c steps_9x` |  | `If a UAS disk plugged in later opens Windows' New Hardware wizard,\nclick Next until Finish to install it, no disk needed.` |
+| 0146 | `src/installer/rdcu_inst_eng.c pdr_install` |  | `The UAS INF could not be prepared for devices plugged in later` |
+| 0146 | `src/installer/rdcu_inst_eng.c recover_staged_inf_9x` |  | `Staged INF recovery is incomplete: %s` |
+| 0146 | `src/installer/rdcu_inst_eng.c finish_uas_inf_9x` |  | `The RDC staged UAS INF could not be committed` |
+| 0146 | `src/installer/rdcu_inst_eng.c helper_job` |  | `Windows' device installer is updating the driver index` |
+| 0146 | `src/installer/rdcu_inst_eng.c stage_uas_inf_9x` |  | `Kept the newer RDC staged UAS INF: %s` |
+| 0146 | `src/installer/rdcu_inst_eng.c finish_uas_inf_9x` |  | `The driver index could not be rebuilt after UAS INF rollback` |
+| 0146 | `src/installer/rdcu_inst_eng.c stale_usb_repair_skipped` |  | `Skipped the disconnected USB binding repair` |
+| 0146 | `src/installer/rdcu_inst_eng.c stale_usb_clear` |  | `the xHCI98 upgrade handles this binding` |
+| 0146 | `src/installer/rdcu_inst_eng.c stale_usb_clear` |  | `the RDC UAS INF search is not ready` |
+| 0146 | `src/installer/rdcu_inst_eng.c run_uninstall_9x_locked` |  | `a staged INF journal could not be recovered.` |
+| 0191 | `src/installer/rdcu_inst_eng.c enum9x_drop_stale` |  | `%s removed (stale entry)` |
+
+## UAS Windows Map draft wording
+
+For the per-parent UAS plan in [design record 0142](0142-uas-windows-map-mode-selection.md):
+
+| Set | Where | Hard | Text |
+|---|---|---|---|
+| 0142 | Setup per-parent UAS plan (Fixed disk with an optical sibling) |  | `Windows Map requires fixed disks only. This UAS device also has an optical drive.` |
+| 0142 | Setup per-parent UAS plan (Fixed disk with a removable sibling) |  | `Windows Map requires fixed disks only. This UAS device also has removable storage.` |
+| 0142 | Setup per-parent UAS plan (Existing Windows Map parent with unsupported siblings) |  | `Windows Map is active. Only the fixed disks are available.` |
+| 0142 | `src/installer/rdcu_inst_eng.c helper_job_section` |  | `the requested INF section was not confirmed` |
+| 0142 | `src/installer/rdcu_inst_nusb.c inst_nusb_uas_plan` |  | `Windows Map is configured. It serves fixed disks only.` |
+| 0142 | `src/installer/rdcu_inst_nusb.c inst_nusb_uas_plan` |  | `Windows Map requires a verified Windows mapper stack.` |
+| 0142 | `src/installer/rdcu_inst_nusb.c inst_nusb_uas_plan` |  | `Setup could not verify that all UAS units are fixed disks.` |
+| 0142 | `src/installer/rdcu_inst_nusb.c inst_nusb_uas_plan` |  | `Windows Map switching is unavailable in this installer.` |
+| 0142 | `src/installer/rdcu_inst_eng.c uas_map_print_parent` |  | `UAS %s` |
+| 0142 | `src/installer/rdcu_inst_eng.c uas_map_print_parent` |  | `Published Windows Map disk entries read: %u.` |

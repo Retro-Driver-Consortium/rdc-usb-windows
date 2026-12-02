@@ -39,6 +39,7 @@
  */
 
 #include "rdcu_cm.h"
+#include "../rdcu_coexk.h"
 
 static const GUID cmNetGuid = XHCI_CM_NET_GUID_INIT;
 static const WCHAR cmNetId[] = L"RDCUCM\\TBNET";
@@ -407,9 +408,11 @@ static VOID NTAPI cmNetTimerDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 /* The rings' memory (record 35 section 5.3)                              */
 /* ---------------------------------------------------------------------- */
 
-/* IRQL: PASSIVE_LEVEL (CmDmaCommonFree), on the thread; no lock taken or
- * held by its callers (cmNetMemAlloc's failure paths and CmNetStopWork). */
-static VOID cmNetMemFree(PCM_NHI nhi)
+/* IRQL: PASSIVE_LEVEL (CmDmaCommonFree). No lock taken or held.
+ * cmNetMemAlloc and CmNetStopWork call on the thread. CmDmaClose can
+ * also call on the PnP path at final REMOVE after thread and PDO rundown,
+ * even if BME isolation remains unconfirmed. */
+VOID CmNetMemFree(PCM_NHI nhi)
 {
     PCM_NET net;
     ULONG i;
@@ -434,13 +437,16 @@ static VOID cmNetMemFree(PCM_NHI nhi)
         net->TxDescVa = NULL;
     }
     net->MemOn = 0;
+    net->MemMayRun = 0;
+    net->MemKept = 0;
 }
 
 /* At the first service after a start: both descriptor blocks and one page
  * per descriptor, each its own common buffer, so a fragmented machine can
  * still start a service. FALSE (everything given back) on a failure. */
 /* IRQL: PASSIVE_LEVEL (CmDmaCommonAlloc), on the thread; no lock taken.
- * Its one caller, cmNetRingsUp, holds none at the call. */
+ * Its one caller, cmNetRingsUp, holds none at the call. Kept memory
+ * still belongs to the previous stop. */
 static BOOLEAN cmNetMemAlloc(PCM_NHI nhi)
 {
     PCM_NET net;
@@ -450,7 +456,7 @@ static BOOLEAN cmNetMemAlloc(PCM_NHI nhi)
     if (net->MemOn) {
         return TRUE;
     }
-    if (nhi->Dma == NULL) {
+    if (nhi->Dma == NULL || net->MemKept) {
         return FALSE;
     }
     net->RxFrames = nhi->Values.Value[CM_VAL_NET_RX_FRAMES];
@@ -462,20 +468,20 @@ static BOOLEAN cmNetMemAlloc(PCM_NHI nhi)
     net->RxDescVa = CmDmaCommonAlloc(nhi, net->RxFrames * TBT_DESC_BYTES, &net->RxDescPa);
     net->TxDescVa = CmDmaCommonAlloc(nhi, net->TxFrames * TBT_DESC_BYTES, &net->TxDescPa);
     if (net->RxDescVa == NULL || net->TxDescVa == NULL) {
-        cmNetMemFree(nhi);
+        CmNetMemFree(nhi);
         return FALSE;
     }
     for (i = 0; i < net->RxFrames; i++) {
         net->RxBufVa[i] = CmDmaCommonAlloc(nhi, CM_NETR_BUFFER_BYTES, &net->RxBufPa[i]);
         if (net->RxBufVa[i] == NULL) {
-            cmNetMemFree(nhi);
+            CmNetMemFree(nhi);
             return FALSE;
         }
     }
     for (i = 0; i < net->TxFrames; i++) {
         net->TxBufVa[i] = CmDmaCommonAlloc(nhi, CM_NETR_BUFFER_BYTES, &net->TxBufPa[i]);
         if (net->TxBufVa[i] == NULL) {
-            cmNetMemFree(nhi);
+            CmNetMemFree(nhi);
             return FALSE;
         }
     }
@@ -901,9 +907,18 @@ static VOID cmNetRingsDown(PVOID context, ULONG port, BOOLEAN lost)
 /* The thread's share                                                     */
 /* ---------------------------------------------------------------------- */
 
+/* IRQL: PASSIVE_LEVEL (RdcuCoexNtMajor reads the registry); no lock held.
+ * An unreadable version uses the path that needs no final REMOVE. */
+static BOOLEAN cmNetFinalRemove(VOID)
+{
+    ULONG major = 0;
+
+    return (BOOLEAN)(RdcuPlatIsNt() && RdcuCoexNtMajor(&major) && major >= 5);
+}
+
 /* IRQL: PASSIVE_LEVEL (CmNhiAddDevice, before the NHI object is attached
  * to the stack); no lock held. It initialises the locks, DPCs and timer
- * the other functions of this file use. */
+ * the other functions of this file use and reads the PDO lifetime rule. */
 VOID CmNetInit(PCM_NHI nhi)
 {
     PCM_NET net;
@@ -912,6 +927,7 @@ VOID CmNetInit(PCM_NHI nhi)
     KeInitializeSpinLock(&net->Lock);
     KeInitializeSpinLock(&net->OwnerLock);
     KeInitializeSpinLock(&net->PdoLock);
+    net->FinalRemove = cmNetFinalRemove();
     KeInitializeEvent(&net->Ack, NotificationEvent, FALSE);
     KeInitializeEvent(&net->Idle, NotificationEvent, TRUE);
     KeInitializeDpc(&net->ServiceDpc, cmNetServiceDpc, nhi);
@@ -1082,22 +1098,16 @@ VOID CmNetStopWork(PCM_NHI nhi)
     }
     if (net->MemOn) {
         if (net->MemMayRun) {
-            /* Kept with its adapter until the next boot (cm_pool.c), and
-             * forgotten here, so no later start frees or reuses it. */
+            /* Keep the allocation tuples for CmDmaClose. MemOn clears
+             * so a later service cannot treat these buffers as usable. */
             net->Counters.MemKept++;
             net->MemKept = 1;
             net->MemOn = 0;
             CmLogNote(nhi, "cm.net.mem.kept", net->RxFrames + net->TxFrames);
-            CmZero(net->RxBufVa, sizeof(net->RxBufVa));
-            CmZero(net->TxBufVa, sizeof(net->TxBufVa));
-            net->RxDescVa = NULL;
-            net->TxDescVa = NULL;
         } else {
-            cmNetMemFree(nhi);
+            CmNetMemFree(nhi);
         }
     }
-    /* A new adapter at the next start: nothing of this one may still run. */
-    net->MemMayRun = 0;
 }
 
 static const char *const cmNetCounterNames[] = {
@@ -1761,7 +1771,8 @@ static VOID cmNetName(PWCHAR buffer, ULONG serial)
 }
 
 /* A network PDO made, initialised and not yet given to the NHI; NULL where
- * IoCreateDevice failed. PASSIVE_LEVEL, no lock held. */
+ * IoCreateDevice failed. IRQL: PASSIVE_LEVEL, no lock held. The NHI
+ * lifetime rule is immutable. */
 static PDEVICE_OBJECT cmNetPdoCreate(PCM_NHI nhi)
 {
     WCHAR nameBuffer[40];
@@ -1791,6 +1802,7 @@ static PDEVICE_OBJECT cmNetPdoCreate(PCM_NHI nhi)
     pdo->Common.Self = obj;
     KeInitializeSpinLock(&pdo->Lock);
     pdo->Gate.Nhi = nhi;
+    pdo->FinalRemove = nhi->Net.FinalRemove;
     obj->Flags |= DO_POWER_PAGABLE;
     obj->Flags &= ~DO_DEVICE_INITIALIZING;
     CmLogNote(nhi, "cm.net.pdo", serial);
@@ -1883,28 +1895,84 @@ VOID CmNetGone(PCM_NHI nhi)
 #define CM_NET_REL_OMIT     2UL     /* reported no more: left out         */
 #define CM_NET_REL_NOMEM    3UL     /* to add, and no list for it         */
 
+static BOOLEAN cmNetReapRetired(PCM_NHI nhi, PDEVICE_OBJECT obj, ULONG epoch);
+
+/* IRQL: PASSIVE_LEVEL (BusRelations); no lock held or taken. The IRP
+ * owns the returned list until completion. */
+static BOOLEAN cmNetRelationHas(PIRP irp, PDEVICE_OBJECT obj)
+{
+    PDEVICE_RELATIONS rel;
+    ULONG i;
+
+    rel = (PDEVICE_RELATIONS)irp->IoStatus.Information;
+    if (rel != NULL) {
+        for (i = 0; i < rel->Count; i++) {
+            if (rel->Objects[i] == obj) {
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* IRQL: PASSIVE_LEVEL (BusRelations); no lock held or taken. The NHI is
+ * still attached to the parent PDO at the reference. Completion can let
+ * NHI REMOVE run, so keep the separate parent reference for invalidation
+ * and do not use the NHI again in this path. */
+static NTSTATUS cmNetCompleteRelations(PCM_NHI nhi, PIRP irp, NTSTATUS status,
+                                       BOOLEAN ask)
+{
+    PDEVICE_OBJECT parent;
+
+    if (!ask) {
+        return CmCompleteIrp(irp, status, irp->IoStatus.Information);
+    }
+    parent = nhi->Common.Pdo;
+    ObReferenceObject(parent);
+    status = CmCompleteIrp(irp, status, irp->IoStatus.Information);
+    IoInvalidateDeviceRelations(parent, BusRelations);
+    ObDereferenceObject(parent);
+    return status;
+}
+
 /* IRP_MN_QUERY_DEVICE_RELATIONS (BusRelations) at the NHI's FDO: what a
  * filter above may have built, plus the network PDO while reported,
  * referenced as PnP requires; the IRP then goes down. An answer that
  * leaves out a PDO an earlier one reported retires it (record 35 section
  * 6.6): that object is never reported again, and no fresh one is made
- * until its removal. PASSIVE_LEVEL.
- * No lock held at entry (CmNhiPnp's BusRelations case); PdoLock is taken
- * in short sections and held across no allocation, IoCallDriver or
- * CmForwardSync. */
+ * until its removal. On the later-answer path, reap a PDO whose REMOVE
+ * had already completed when this successful query began. IRQL: PASSIVE_LEVEL.
+ * No lock held at entry (CmNhiPnp's BusRelations case). PdoLock precedes
+ * the PDO Lock when reading its completion mark. Neither is held across
+ * allocation, IoCallDriver or CmForwardSync. */
 NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
 {
     PCM_NET net;
     PDEVICE_RELATIONS old;
     PDEVICE_RELATIONS rel;
     PDEVICE_OBJECT obj;
+    PDEVICE_OBJECT reap;
     KIRQL irql;
+    KIRQL pdoIrql;
     ULONG count;
     ULONG action;
+    ULONG reapEpoch = 0;
     ULONG i;
 
     net = &nhi->Net;
+    reap = NULL;
     KeAcquireSpinLock(&net->PdoLock, &irql);
+    if (!net->FinalRemove && net->Retired != NULL) {
+        PCM_NETPDO pdo = (PCM_NETPDO)net->Retired->DeviceExtension;
+
+        KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+        if (pdo->RemoveComplete) {
+            reap = net->Retired;
+            reapEpoch = pdo->RemoveEpoch;
+            ObReferenceObject(reap);
+        }
+        KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+    }
     i = (ULONG)(net->Report && net->Pdo == NULL && net->Retired == NULL);
     KeReleaseSpinLock(&net->PdoLock, irql);
     if (i) {
@@ -1923,8 +1991,9 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
     } else if (!net->Report) {
         action = CM_NET_REL_OMIT;
         if (((PCM_NETPDO)net->Pdo->DeviceExtension)->Reported) {
-            /* To retire once this answer has succeeded (below). */
+            /* Hold it until the lower answer can be checked. */
             obj = net->Pdo;
+            ObReferenceObject(obj);
         }
     } else if (rel == NULL) {
         action = CM_NET_REL_NOMEM;
@@ -1935,21 +2004,31 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
     }
     KeReleaseSpinLock(&net->PdoLock, irql);
 
-    if (action == CM_NET_REL_NONE) {
+    if (action == CM_NET_REL_NONE && reap == NULL) {
         if (rel != NULL) {
             CmFree(rel);
         }
         IoSkipCurrentIrpStackLocation(irp);
         return IoCallDriver(nhi->Common.Lower, irp);
     }
-    if (action == CM_NET_REL_OMIT) {
+    if (action == CM_NET_REL_OMIT || reap != NULL) {
         NTSTATUS status;
+        BOOLEAN ask = FALSE;
 
-        /* Withdrawn (a start with RdcUsbCmNet 0, a surprise removal): a
-         * successful answer without it, the incoming list kept or an
-         * empty one, so the PnP manager removes the child. */
+        /* Answer with an empty list when there is nothing to report and
+         * nothing to carry down. The lower stack can leave it as is. */
         if (irp->IoStatus.Information == 0) {
             if (rel == NULL) {
+                if (reap != NULL) {
+                    /* This query can still pass down. Keep the retired PDO
+                     * for a query that can supply its relations list. */
+                    ObDereferenceObject(reap);
+                    IoSkipCurrentIrpStackLocation(irp);
+                    return IoCallDriver(nhi->Common.Lower, irp);
+                }
+                if (obj != NULL) {
+                    ObDereferenceObject(obj);
+                }
                 return CmCompleteIrp(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
             }
             rel->Count = 0;
@@ -1958,29 +2037,43 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
             CmFree(rel);
         }
         irp->IoStatus.Status = STATUS_SUCCESS;
-        if (obj == NULL) {
+        if (obj == NULL && reap == NULL) {
             IoSkipCurrentIrpStackLocation(irp);
             return IoCallDriver(nhi->Common.Lower, irp);
         }
-        /* Record 35 section 6.6: the PnP manager learns it is gone only
-         * from an answer that succeeds, so the PDO is retired once this
-         * one has; one that fails below leaves it for the next answer. */
         status = CmForwardSync(&nhi->Common, irp);
-        if (NT_SUCCESS(status)) {
+        if (reap != NULL) {
+            /* The NHI serializes BusRelations. A retired slot excludes a
+             * current PDO, so this branch owns reap alone, with obj NULL. */
+            if (NT_SUCCESS(status) && !cmNetRelationHas(irp, reap)) {
+                ask = cmNetReapRetired(nhi, reap, reapEpoch);
+            }
+            ObDereferenceObject(reap);
+            return cmNetCompleteRelations(nhi, irp, status, ask);
+        }
+        /* PnP learns it is gone only from a successful omitting answer. */
+        if (NT_SUCCESS(status) && !cmNetRelationHas(irp, obj)) {
+            BOOLEAN retired = FALSE;
+
             KeAcquireSpinLock(&net->PdoLock, &irql);
             if (net->Pdo == obj && !net->Report) {
-                ((PCM_NETPDO)obj->DeviceExtension)->Retired = 1;
+                PCM_NETPDO pdo = (PCM_NETPDO)obj->DeviceExtension;
+
+                pdo->Retired = 1;
+                KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+                ask = (BOOLEAN)(!net->FinalRemove && pdo->RemoveComplete);
+                KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+                retired = TRUE;
                 net->Retired = obj;
                 net->Pdo = NULL;
-            } else {
-                obj = NULL;
             }
             KeReleaseSpinLock(&net->PdoLock, irql);
-            if (obj != NULL) {
+            if (retired) {
                 CmLogNote(nhi, "cm.net.pdo.retired", 0);
             }
         }
-        return CmCompleteIrp(irp, status, irp->IoStatus.Information);
+        ObDereferenceObject(obj);
+        return cmNetCompleteRelations(nhi, irp, status, ask);
     }
     if (action == CM_NET_REL_NOMEM) {
         /* The list a filter above built given back, with its references. */
@@ -2023,7 +2116,7 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
 /* The PDO's holds waited out (at most 2 s): FALSE when one is still held,
  * and the object is then left allocated rather than freed under it. */
 /* IRQL: PASSIVE_LEVEL (it sleeps); no lock taken. Its callers, cmNetOrphan
- * and CmNetPdoPnp, hold none at the call. */
+ * CmNetPdoPnp and cmNetReapRetired, hold none at the call. */
 static BOOLEAN cmNetRefsGone(PCM_NETPDO pdo)
 {
     ULONG waited;
@@ -2040,7 +2133,7 @@ static BOOLEAN cmNetRefsGone(PCM_NETPDO pdo)
  * wins the claim (record 35 section 6.6); each holds a reference on the
  * object while it looks, so the loser never reads a freed extension. */
 /* IRQL: PASSIVE_LEVEL (IoDeleteDevice); no lock taken or held by its
- * callers (cmNetOrphan and CmNetPdoPnp). The delete claim is an
+ * callers (cmNetOrphan, CmNetPdoPnp and cmNetReapRetired). The claim is an
  * interlocked counter. */
 static VOID cmNetDelete(PCM_NETPDO pdo)
 {
@@ -2050,10 +2143,52 @@ static VOID cmNetDelete(PCM_NETPDO pdo)
     }
 }
 
+/* A successful later answer omitted this retired PDO. Leave its gate
+ * open while waiting so a timeout leaves it usable for the next query
+ * triggered by PnP or policy. Return TRUE if policy wants a replacement.
+ * IRQL: PASSIVE_LEVEL. No lock held on entry.
+ * PdoLock precedes the PDO Lock. Neither is held across wait or delete.
+ * The caller holds obj referenced. NHI BusRelations and REMOVE serialize.
+ * Gate helpers take no lock. Refs is interlocked independently of Lock.
+ * A client can copy a held interface. A fresh grant relies on PnP ordering
+ * between completed REMOVE and the later answer, not on the gate lock. */
+static BOOLEAN cmNetReapRetired(PCM_NHI nhi, PDEVICE_OBJECT obj, ULONG epoch)
+{
+    PCM_NET net = &nhi->Net;
+    PCM_NETPDO pdo = (PCM_NETPDO)obj->DeviceExtension;
+    KIRQL irql;
+    KIRQL pdoIrql;
+    BOOLEAN unlinked;
+    BOOLEAN ask = FALSE;
+
+    if (!cmNetRefsGone(pdo)) {
+        return FALSE;
+    }
+
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+    /* START and a new gate user can arrive while the query is in flight. */
+    unlinked = (BOOLEAN)(net->Retired == obj && pdo->RemoveComplete &&
+                         pdo->RemoveEpoch == epoch && pdo->Refs == 0 &&
+                         CmNetrGateIdle(&pdo->Gate));
+    if (unlinked) {
+        CmNetrGateClose(&pdo->Gate, FALSE);
+        net->Retired = NULL;
+        ask = (BOOLEAN)net->Report;
+    }
+    KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+    KeReleaseSpinLock(&net->PdoLock, irql);
+    if (unlinked) {
+        cmNetDelete(pdo);
+    }
+    return ask;
+}
+
 /* One PDO of the NHI's at its removal: orphaned (no way to the NHI from
  * now, every call inside waited out), then deleted when the PnP manager
  * has removed it or never learned of it; otherwise it deletes itself at
  * its own removal. The caller holds a reference on obj. PASSIVE_LEVEL.
+ * Reported is stable after CmNetRemove unlinks the PDO under PdoLock.
  * No spin lock is held at the call (CmNetRemove releases PdoLock first);
  * the PDO's Lock is taken inside, and dropped before the wait. */
 static VOID cmNetOrphan(PDEVICE_OBJECT obj)
@@ -2199,9 +2334,10 @@ static NTSTATUS cmNetQueryInterface(PCM_NETPDO pdo, PIRP irp)
 }
 
 /* IRQL: PASSIVE_LEVEL (PnP dispatch, as the file header says; the remove
- * path sleeps). No lock held at entry. The PDO's Lock and PdoLock are
- * taken in short sections only, never together and never across a sleep,
- * CmCompleteIrp or IoInvalidateDeviceRelations. */
+ * path sleeps). No lock held at entry. PdoLock precedes the PDO Lock
+ * when checking or publishing REMOVE; neither is held across a sleep,
+ * CmCompleteIrp or IoInvalidateDeviceRelations. Later-answer REMOVE keeps
+ * its NHI and object holds through the completion mark. */
 NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
@@ -2210,6 +2346,14 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
     PCM_NHI nhi;
 
     stack = IoGetCurrentIrpStackLocation(irp);
+    if (stack->MinorFunction == IRP_MN_START_DEVICE && !pdo->FinalRemove) {
+        KIRQL irql;
+
+        KeAcquireSpinLock(&pdo->Lock, &irql);
+        pdo->RemoveComplete = 0;
+        pdo->RemoveEpoch++;
+        KeReleaseSpinLock(&pdo->Lock, irql);
+    }
     nhi = cmNetEnter(pdo);
     if (nhi != NULL) {
         if (stack->MinorFunction <= IRP_MN_CANCEL_STOP_DEVICE ||
@@ -2247,8 +2391,10 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
         nhi = cmNetEnter(pdo);
         if (nhi != NULL) {
             KIRQL irql;
+            KIRQL pdoIrql;
             BOOLEAN keep;
             BOOLEAN ask;
+            ULONG removeEpoch;
 
             /* The NHI held before either link is cleared (record 35
              * section 6.6): once unlinked, this PDO is not one the NHI's
@@ -2261,24 +2407,54 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
             keep = FALSE;
             ask = FALSE;
             KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+            KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+            removeEpoch = pdo->RemoveEpoch;
+            KeReleaseSpinLock(&pdo->Lock, pdoIrql);
             if (nhi->Net.Pdo == pdo->Common.Self) {
-                if (nhi->Net.Report) {
-                    /* Still reported (a disable): kept, the bus-driver
-                     * rule. */
+                if (nhi->Net.Report || pdo->Reported) {
+                    /* A successful omitting answer moves it to Retired.
+                     * Until then PnP may still have it listed. */
                     keep = TRUE;
                 } else {
-                    /* Reported no more and never left out of an answer
-                     * (the NHI's surprise removal): retired now. */
                     nhi->Net.Pdo = NULL;
                 }
             } else if (nhi->Net.Retired == pdo->Common.Self) {
-                /* Left out of an answer: gone, and a fresh one may be made
-                 * if the NHI wants one again. */
-                nhi->Net.Retired = NULL;
-                ask = (BOOLEAN)(nhi->Net.Report && nhi->Net.Pdo == NULL);
+                if (pdo->FinalRemove) {
+                    nhi->Net.Retired = NULL;
+                    ask = (BOOLEAN)(nhi->Net.Report && nhi->Net.Pdo == NULL);
+                } else {
+                    keep = TRUE;
+                }
             }
             KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
             if (keep) {
+                if (!pdo->FinalRemove) {
+                    PDEVICE_OBJECT parent = NULL;
+
+                    /* Complete once before publishing. PdoCalls covers the
+                     * remaining NHI access after we leave the gate. */
+                    (VOID)CmCompleteIrp(irp, STATUS_SUCCESS, 0);
+                    cmNetLeave(pdo);
+                    KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+                    KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+                    /* Completion can let a new START run before we publish. */
+                    if (pdo->RemoveEpoch == removeEpoch) {
+                        pdo->RemoveComplete = 1;
+                        if (nhi->Net.Retired == pdo->Common.Self) {
+                            parent = nhi->Common.Pdo;
+                            ObReferenceObject(parent);
+                        }
+                    }
+                    KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+                    KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
+                    (VOID)InterlockedDecrement(&nhi->Net.PdoCalls);
+                    ObDereferenceObject(pdo->Common.Self);
+                    if (parent != NULL) {
+                        IoInvalidateDeviceRelations(parent, BusRelations);
+                        ObDereferenceObject(parent);
+                    }
+                    return STATUS_SUCCESS;
+                }
                 cmNetLeave(pdo);
                 (VOID)InterlockedDecrement(&nhi->Net.PdoCalls);
                 ObDereferenceObject(pdo->Common.Self);
@@ -2299,10 +2475,13 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
             /* The last use of the NHI here. */
             (VOID)InterlockedDecrement(&nhi->Net.PdoCalls);
         }
-        /* Orphaned by the NHI's removal. On 98 SE and ME more IRPs may
-         * follow a REMOVE (hcd_pdo.c), so the object stays allocated. */
+        /* BusRelations writes Reported under PdoLock only for Net.Pdo.
+         * This path either unlinked that PDO under PdoLock, found it
+         * already unlinked, or entered after its gate closed. In all
+         * cases Reported is stable here. A reported orphan on the
+         * later-answer path has no parent relations pass to release it. */
         (VOID)CmCompleteIrp(irp, STATUS_SUCCESS, 0);
-        if (RdcuPlatIsNt() && cmNetRefsGone(pdo)) {
+        if ((pdo->FinalRemove || !pdo->Reported) && cmNetRefsGone(pdo)) {
             cmNetDelete(pdo);
         }
         ObDereferenceObject(pdo->Common.Self);

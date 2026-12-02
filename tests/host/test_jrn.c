@@ -58,6 +58,7 @@ typedef struct FIXT {
     int UndoRead;
     int UndoApplied;
     char Log[12000];
+    int FailRemovalMarker;          /* removal has already queued a boot */
     int FailUndo0;                  /* putting t0 back fails             */
     int DevNoBoot;                  /* a device install owes no restart  */
     int Removes;
@@ -245,7 +246,16 @@ static int f_durable(void *c, int kind, const char *t)
 }
 
 static int f_marker(void *c) { (void)c; tick(); return fx.Marker ? JRN_PRESENT : JRN_ABSENT; }
-static int f_mmake(void *c) { (void)c; tick(); fx.Marker = 1; return 1; }
+static int f_mmake(void *c)
+{
+    (void)c;
+    tick();
+    if (fx.FailRemovalMarker) {
+        return 0;
+    }
+    fx.Marker = 1;
+    return 1;
+}
 static int f_mdrop(void *c) { (void)c; tick(); fx.Marker = 0; return 1; }
 static int f_trig(void *c)
 {
@@ -312,7 +322,17 @@ static int o_check(void *c)
     }
     return fx.Check;
 }
-static int o_remove(void *c) { (void)c; tick(); fx.OpsCalls++; fx.Removes++; return fx.Remove; }
+static int o_remove(void *c)
+{
+    (void)c;
+    tick();
+    fx.OpsCalls++;
+    fx.Removes++;
+    if (fx.FailRemovalMarker) {
+        fx.Marker = 1;
+    }
+    return fx.Remove;
+}
 
 /* A device given back answers with a restart flag, and reads back working
  * only after the next start. */
@@ -830,6 +850,36 @@ static void cases(void)
                   "intended, the target neither: rollback failed, both kept");
         }
     }
+
+    fresh();
+    targets();
+    stage1();
+    fx.Remove = JRN_REMOVE_RESTART;
+    boot();
+    t = inst_jrn_take_up(&j, &io, &ops, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_RESTART && j.State == JRN_S_CHECKED &&
+          fx.Marker && fx.Trigger && !fx.ResultSet && fx.Removes == 1,
+          "deferred removal preserves the checked journal and marks the boot");
+    t = inst_jrn_take_up(&j, &io, &ops, JRN_BY_SETUP);
+    CHECK(t == JRN_T_RESTART && fx.Removes == 1 && head_attempts() == 0,
+          "the same boot neither reruns deferred removal nor charges it");
+    boot();
+    fx.Remove = 1;
+    t = inst_jrn_take_up(&j, &io, &ops, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_DONE && fx.Removes == 2 && !fx.Trigger && !fx.KeyVis,
+          "restart resumes deferred removal and closes the journal");
+
+    fresh();
+    targets();
+    stage1();
+    boot();
+    fx.Remove = JRN_REMOVE_RESTART;
+    fx.FailRemovalMarker = 1;
+    t = inst_jrn_take_up(&j, &io, &ops, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_UNREAD && fx.Marker && fx.Trigger,
+          "failed marker creation preserves the already queued boot");
+    CHECK(inst_jrn_take_up(&j, &io, &ops, JRN_BY_SETUP) == JRN_T_RESTART &&
+          fx.Removes == 1, "removals wait until the queued boot");
 
     /* Removals that always fail: tried, then the attempts spent. */
     fresh();

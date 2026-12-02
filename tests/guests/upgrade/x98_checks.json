@@ -1,0 +1,6 @@
+{
+  "common": ["setup-exit", "x98-before", "x98-leftovers", "rebound", "uas-bound",
+             "letters-rw", "no-stale-inf", "x98-tree-gone", "tree-eject", "uninstall"],
+  "9x": ["x98-install"],
+  "gone": ["x98-uninstall"]
+}

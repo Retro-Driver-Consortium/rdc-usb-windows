@@ -83,7 +83,7 @@ static int w_value(void *ctx, const char *path, int value, char *buf,
                    size_t cap)
 {
     static BYTE b[8192];
-    DWORD n = sizeof(b) - 2;
+    DWORD n = sizeof(b);
     DWORD type = 0;
     HKEY k;
     LONG e;
@@ -139,11 +139,9 @@ static int w_value(void *ctx, const char *path, int value, char *buf,
     if (e == ERROR_FILE_NOT_FOUND) {
         return X98_ABSENT;
     }
-    if (e != ERROR_SUCCESS || n > sizeof(b) - 2) {
+    if (e != ERROR_SUCCESS || n > sizeof(b)) {
         return X98_UNREADABLE;
     }
-    b[n] = 0;
-    b[n + 1] = 0;
     return w_text(type, b, n, value, buf, cap);
 }
 

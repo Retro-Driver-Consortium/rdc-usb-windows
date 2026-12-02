@@ -16,10 +16,12 @@ is written for this repository.
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import struct
 import subprocess
+import tempfile
 import time
 import zlib
 
@@ -28,29 +30,53 @@ class QmpError(Exception):
     pass
 
 
-def qmp(port, command, arguments=None, timeout=30.0, allow_error=False):
+def qmp(port, command, arguments=None, timeout=30.0, allow_error=False, *, transaction_timeout=None):
     """One QMP command on a fresh connection; returns its 'return'."""
-    s = socket.create_connection(('127.0.0.1', port), timeout=5.0)
-    try:
-        s.settimeout(timeout)
-        f = s.makefile('rwb')
-        f.readline()
-        f.write(b'{"execute":"qmp_capabilities"}\r\n')
-        f.flush()
-        _answer(f, 'qmp_capabilities', False)
+    deadline = None if transaction_timeout is None else time.monotonic() + transaction_timeout
+
+    def remaining(limit):
+        if deadline is None:
+            return limit
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('QMP transaction timed out')
+        return min(limit, left)
+
+    with socket.create_connection(('127.0.0.1', port), timeout=remaining(5.0)) as s:
+        buffer = bytearray()
+
+        def readline():
+            while (end := buffer.find(b'\n')) < 0:
+                s.settimeout(remaining(timeout))
+                chunk = s.recv(65536)
+                if not chunk:
+                    return b''
+                buffer.extend(chunk)
+            line = bytes(buffer[:end + 1])
+            del buffer[:end + 1]
+            return line
+
+        def send(message):
+            s.settimeout(remaining(timeout))
+            s.sendall(json.dumps(message).encode('ascii') + b'\r\n')
+
+        readline()
+        send({'execute': 'qmp_capabilities'})
+        _read_answer(readline, 'qmp_capabilities', False)
         o = {'execute': command}
         if arguments is not None:
             o['arguments'] = arguments
-        f.write(json.dumps(o).encode('ascii') + b'\r\n')
-        f.flush()
-        return _answer(f, command, allow_error)
-    finally:
-        s.close()
+        send(o)
+        return _read_answer(readline, command, allow_error)
 
 
 def _answer(f, command, allow_error):
+    return _read_answer(f.readline, command, allow_error)
+
+
+def _read_answer(readline, command, allow_error):
     while True:
-        line = f.readline()
+        line = readline()
         if not line:
             raise QmpError('QMP closed while waiting for ' + command)
         r = json.loads(line.decode('ascii', 'replace'))
@@ -256,9 +282,50 @@ def write_png(path, scr):
         f.write(png)
 
 
+def read_rig_png(path):
+    """Read the RGB, unfiltered PNGs produced by write_png for screen templates."""
+    with open(path, 'rb') as f:
+        return decode_rig_png(f.read())
+
+
+def decode_rig_png(data):
+    """Decode a screen template already read into memory."""
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('missing PNG signature')
+    offset = 8
+    chunks = []
+    for kind in (b'IHDR', b'IDAT', b'IEND'):
+        if offset + 12 > len(data):
+            raise ValueError('truncated PNG')
+        length, name = struct.unpack_from('>I4s', data, offset)
+        end = offset + 8 + length
+        if name != kind or end + 4 > len(data):
+            raise ValueError('unexpected PNG chunk')
+        if zlib.crc32(data[offset + 4:end]) != struct.unpack_from('>I', data, end)[0]:
+            raise ValueError('bad PNG checksum')
+        chunks.append(data[offset + 8:end])
+        offset = end + 4
+    header, compressed, trailer = chunks
+    if len(header) != 13 or trailer or offset != len(data):
+        raise ValueError('bad PNG structure')
+    w, h, depth, colour, compression, filtering, interlace = struct.unpack('>IIBBBBB', header)
+    if not (0 < w <= 4096 and 0 < h <= 4096) or (depth, colour, compression, filtering, interlace) != (8, 2, 0, 0, 0):
+        raise ValueError('unexpected PNG format')
+    stride = w * 3 + 1
+    decoder = zlib.decompressobj()
+    try:
+        raw = decoder.decompress(compressed, stride * h + 1)
+    except zlib.error as e:
+        raise ValueError('bad PNG pixel data') from e
+    if len(raw) != stride * h or not decoder.eof or decoder.unused_data or any(raw[::stride]):
+        raise ValueError('unexpected PNG scan lines')
+    rgb = b''.join(raw[row + 1:row + stride] for row in range(0, len(raw), stride))
+    return Screen(w, h, rgb)
+
+
 def grab(port, path_ppm):
     """The guest's screen now, as a Screen; the PPM is left at path_ppm."""
-    qmp(port, 'screendump', {'filename': path_ppm})
+    qmp(port, 'screendump', {'filename': str(path_ppm)})
     for _ in range(20):
         try:
             return read_ppm(path_ppm)
@@ -329,6 +396,31 @@ ACCEL_NAMES = ('whpx', 'tcg')
 ACCEL_VETTED = frozenset(('xp', 'vista', '7', '764', '10pc', '1064pc'))
 
 
+def placement_policy():
+    path = Path(__file__).with_name('placement.json')
+    try:
+        return json.loads(path.read_text(encoding='ascii'))
+    except OSError as exc:
+        raise ValueError(f'cannot read placement policy {path}: {exc.strerror}') from exc
+
+
+def placement_accel(placement, guest, leg, site=None):
+    policy = placement_policy()
+    if not isinstance(placement, str) or placement not in policy['accelerators']:
+        raise ValueError(f'{leg}: unknown placement {placement!r}')
+    if guest in policy['tcg_only_guests']:
+        accel = policy['tcg_only_accelerators'][placement]
+        if accel is None:
+            raise ValueError(f'{leg}: {placement} requires a WHPX-capable guest ({guest} is TCG-only)')
+    else:
+        if placement == 'box2' and guest not in policy['box2_whpx_guests']:
+            raise ValueError(f'{leg}: box2 requires a supported Windows guest ({guest})')
+        accel = policy['accelerators'][placement]
+    if site is not None and 'accel' in site and site['accel'] != accel:
+        raise ValueError(f"{leg}: {placement} requires {accel} for {guest}; site accel is {site['accel']!r}")
+    return accel
+
+
 def accel_args(exe, args, env=None, guest=None):
     """args with WHPX tried first where it is to be used.
 
@@ -384,11 +476,11 @@ def start_qemu(exe, args, run_dir, tag, qmp_port, guest=None):
     args, how = accel_args(exe, args, guest=guest)
     with open(os.path.join(run_dir, 'cmdline-%s.txt' % tag), 'w') as f:
         f.write(subprocess.list2cmdline([exe] + args) + '\n')
-    err = open(os.path.join(run_dir, 'qemu-%s.err' % tag), 'wb')
-    out = open(os.path.join(run_dir, 'qemu-%s.out' % tag), 'wb')
     flags = 0x08000000 if os.name == 'nt' else 0   # CREATE_NO_WINDOW
-    p = subprocess.Popen([exe] + args, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                         creationflags=flags)
+    with open(os.path.join(run_dir, 'qemu-%s.err' % tag), 'wb') as err, \
+         open(os.path.join(run_dir, 'qemu-%s.out' % tag), 'wb') as out:
+        p = subprocess.Popen([exe] + args, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                             creationflags=flags)
     deadline = time.time() + 30
     while not qmp_up(qmp_port):
         if p.poll() is not None:
@@ -460,11 +552,22 @@ def image_format(qemu_img, path):
     return json.loads(r.stdout)['format']
 
 
-def make_fat_image(qemu_img, src_dir, path):
+def make_fat_image(qemu_img, src_dir, path, *, disk_signature=None):
     """A FAT16 disk (MBR, one partition) holding src_dir's files, as qcow2,
     made by QEMU's own vvfat driver read once."""
-    subprocess.run([qemu_img, 'convert', '-f', 'vvfat', '-O', 'qcow2',
-                    'fat:16:' + os.path.abspath(src_dir), path], check=True, capture_output=True)
+    source = 'fat:16:' + os.path.abspath(src_dir)
+    convert = [qemu_img, 'convert', '-f', 'vvfat', '-O']
+    if disk_signature is None:
+        subprocess.run(convert + ['qcow2', source, path], check=True, capture_output=True)
+        return
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as tmp:
+        raw = os.path.join(tmp, 'fat.raw')
+        subprocess.run(convert + ['raw', source, raw], check=True, capture_output=True)
+        with open(raw, 'r+b') as f:
+            f.seek(440)  # MBR disk signature, before the partition table.
+            f.write(struct.pack('<I', disk_signature))
+        subprocess.run([qemu_img, 'convert', '-f', 'raw', '-O', 'qcow2', raw, path],
+                       check=True, capture_output=True)
 
 
 # ---------------------------------------------------------------- FAT16 read-back
@@ -622,11 +725,31 @@ def _self_test():
             sbad += 1
             print('FAIL cpu_summary: %r, wanted %r' % (got, want))
     print('cpu_summary: %d cases, %d failed' % (len(summaries), sbad))
-    return 1 if bad or sbad else 0
+    # grab: a pathlib path must reach the QMP request as a string
+    sent = []
+    saved = (globals()['qmp'], globals()['read_ppm'])
+    globals()['qmp'] = lambda port, command, arguments=None, **kw: sent.append(arguments)
+    globals()['read_ppm'] = lambda path: 'screen'
+    try:
+        grab(1, Path('x.ppm'))
+    finally:
+        globals()['qmp'], globals()['read_ppm'] = saved
+    gbad = 0 if sent == [{'filename': 'x.ppm'}] else 1
+    print('grab: 1 case, %d failed' % gbad)
+    return 1 if bad or sbad or gbad else 0
 
 
 if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['--self-test']:
         sys.exit(_self_test())
-    sys.exit('usage: python qemuguest.py --self-test')
+    if len(sys.argv) in (5, 6) and sys.argv[1] == '--placement-accel':
+        try:
+            site = (json.loads(Path(sys.argv[5]).read_text(encoding='utf-8-sig'))
+                    if len(sys.argv) == 6 else None)
+            print(placement_accel(*sys.argv[2:5], site))
+        except (OSError, ValueError) as exc:
+            print(exc)
+            sys.exit(4)
+        sys.exit(0)
+    sys.exit('usage: python qemuguest.py --self-test | --placement-accel PLACEMENT GUEST LEG [SITE]')

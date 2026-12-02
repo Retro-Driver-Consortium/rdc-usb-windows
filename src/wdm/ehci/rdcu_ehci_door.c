@@ -374,6 +374,9 @@ void RdcuEhciDoorCtrlRemove(PRDCU_EHCI_EXT Ext)
     DoorIfaceOff(Ext, TRUE);
     idle = DoorClose(Ext);
     DoorWalk(Ext, DOOR_SEEN_REMOVE, NULL, NULL, STATUS_DEVICE_NOT_CONNECTED);
+    RdcuEhciCoreEnterRundown();
+    RdcuEhciDoorEndHubRead(Ext, NULL, STATUS_DEVICE_NOT_CONNECTED, FALSE);
+    RdcuEhciCoreLeave();
     DoorDrain(Ext, idle);
 }
 
@@ -420,7 +423,7 @@ static BOOLEAN DoorIsHubFdo(PRDCU_EHCI_EXT Ext)
    the root hub's name kept for its controller's GET_ROOT_HUB_NAME, a hub's
    marked for its parent's GET_NODE_CONNECTION_NAME; the door opened.
    IRQL: PASSIVE_LEVEL; no lock held (the core's mutex is taken). */
-void RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext)
+NTSTATUS RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext)
 {
     PRDCU_EHCI_EXT pdo = (PRDCU_EHCI_EXT)Ext->Pdo->DeviceExtension;
     BOOLEAN root = (BOOLEAN)(Ext->Kind == RDCU_EHCI_KIND_RH_FDO);
@@ -433,25 +436,29 @@ void RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext)
     ULONG chars;
     ULONG bareChars;
     ULONG i;
+    BOOLEAN named = FALSE;
 
     if (!DoorIsHubFdo(Ext)) {
-        return;
+        return STATUS_SUCCESS;
     }
     chars = RdcuEhciDoorFormat((RDCU_EHCI_U16 *)link, 40, "\\DosDevices\\", stem, pdo->Number);
     bareChars = RdcuEhciDoorFormat((RDCU_EHCI_U16 *)bare, 24, "", stem, pdo->Number);
     if (chars == 0 || bareChars == 0 ||
         RdcuEhciDoorFormat((RDCU_EHCI_U16 *)target, 40, "\\Device\\", root ? "RDCUEHRH" : "RDCUEHD",
                            pdo->Number) == 0) {
-        return;
+        return STATUS_SUCCESS;
     }
     if (!Ext->DoorNamed && NT_SUCCESS(DoorLink(link, target))) {
         Ext->DoorNamed = TRUE;
+        named = TRUE;
     }
-    DoorIfaceOn(Ext->Pdo, &DoorGuidHub, Ext);
-    if (Ext->DoorNamed) {
-        DoorSymbolicName(Ext->Pdo, link, chars);
+    if (!RdcuEhciCoreEnter()) {
+        if (named) {
+            (void)DoorLink(link, NULL);
+            Ext->DoorNamed = FALSE;
+        }
+        return STATUS_IO_TIMEOUT;
     }
-    RdcuEhciCoreEnter();
     if (Ext->DoorNamed) {
         if (root) {
             ctrl = DoorController(Ext);
@@ -467,19 +474,22 @@ void RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext)
             pdo->HubLinked = TRUE;
         }
     }
-    RdcuEhciCoreLeave();
     KeAcquireSpinLock(&Ext->DoorLock, &irql);
     RdcuEhciGateOpen(&Ext->Gate);
     KeReleaseSpinLock(&Ext->DoorLock, irql);
     if (!root) {
         /* its own hub descriptor, read by the worker (section 5.1) */
-        RdcuEhciCoreEnter();
         ctrl = DoorController(Ext);
         if (ctrl != NULL) {
             DoorQueueHubDesc(Ext, ctrl);
         }
-        RdcuEhciCoreLeave();
     }
+    RdcuEhciCoreLeave();
+    DoorIfaceOn(Ext->Pdo, &DoorGuidHub, Ext);
+    if (Ext->DoorNamed) {
+        DoorSymbolicName(Ext->Pdo, link, chars);
+    }
+    return STATUS_SUCCESS;
 }
 
 /* IRQL: PASSIVE_LEVEL; no lock held. */
@@ -511,7 +521,7 @@ void RdcuEhciDoorHubRemove(PRDCU_EHCI_EXT Ext)
         return;
     }
     idle = DoorClose(Ext);
-    RdcuEhciCoreEnter();
+    RdcuEhciCoreEnterRundown();
     ctrl = DoorController(Ext);
     if (ctrl != NULL) {
         KeAcquireSpinLock(&ctrl->DoorLock, &irql);
@@ -527,6 +537,7 @@ void RdcuEhciDoorHubRemove(PRDCU_EHCI_EXT Ext)
     if (!root) {
         pdo->HubLinked = FALSE;
     }
+    RdcuEhciDoorEndReceiverReads(Ext);
     RdcuEhciCoreLeave();
     if (held != NULL) {
         DoorWalk(held, DOOR_SEEN_HUBREMOVE, Ext, NULL, STATUS_DEVICE_NOT_CONNECTED);
@@ -622,7 +633,7 @@ NTSTATUS NTAPI RdcuEhciDoorCleanup(PDEVICE_OBJECT Dev, PIRP Irp)
            this handle any more, and the remove walks those there are */
         return DoorComplete(Irp, STATUS_SUCCESS, 0);
     }
-    RdcuEhciCoreEnter();
+    RdcuEhciCoreEnterRundown();
     ctrl = DoorController(ext);
     if (ctrl != NULL) {
         KeAcquireSpinLock(&ctrl->DoorLock, &irql);
@@ -754,7 +765,9 @@ static NTSTATUS DoorCtrlLogx(PRDCU_EHCI_EXT Ext, PUCHAR Buf, ULONG InLen, ULONG 
     RDCU_U32 r;
 
     *Info = 0;
-    RdcuEhciCoreEnter();
+    if (!RdcuEhciCoreEnter()) {
+        return STATUS_IO_TIMEOUT;
+    }
     ctl = (Ext->Host != NULL) ? Ext->Host->Ctl : (RDCU_CTL *)NULL;
     r = RdcuLgxMake(&ask, (const unsigned char *)Buf, (RDCU_U32)InLen, (RDCU_U32)OutLen, ctl);
     if (r == RDCU_LGX_ASK_OK) {
@@ -882,7 +895,9 @@ static NTSTATUS DoorHubRequest(PRDCU_EHCI_EXT Fdo, PRDCU_EHCI_EXT Ctrl, RDCU_EHC
 
     *Info = 0;
     RtlZeroMemory(&node, sizeof(node));
-    RdcuEhciCoreEnter();
+    if (!RdcuEhciCoreEnter()) {
+        return STATUS_IO_TIMEOUT;
+    }
     node.Root = (BOOLEAN)(Fdo->Kind == RDCU_EHCI_KIND_RH_FDO);
     node.Host = Ctrl->Host;
     if (node.Host == NULL || node.Host->State != RDCU_EHCI_HS_RUNNING) {
@@ -1209,6 +1224,8 @@ static VOID NTAPI DoorOuterCancel(PDEVICE_OBJECT Dev, PIRP Irp)
     (void)DoorComplete(Irp, STATUS_CANCELLED, 0);
     if (act == RDCU_EHCI_FWDC_NOW) {
         (void)IoCancelIrp(c->Inner);
+    } else if (c->Kind == DOOR_K_HUB) {
+        (void)KeSetEvent(&RdcuEhciWorkerEvent, IO_NO_INCREMENT, FALSE);
     }
     DoorDrop(c);
 }
@@ -1368,6 +1385,9 @@ static NTSTATUS DoorForward(PRDCU_EHCI_EXT Fdo, PRDCU_EHCI_EXT Ctrl, PIRP Irp, c
         }
     }
 
+    if (fail == STATUS_SUCCESS && !RdcuEhciCoreEnter()) {
+        fail = STATUS_IO_TIMEOUT;
+    }
     if (fail == STATUS_SUCCESS) {
         RtlZeroMemory(c->Urb, sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
         c->Urb->UrbHeader.Length = (USHORT)sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST);
@@ -1389,7 +1409,6 @@ static NTSTATUS DoorForward(PRDCU_EHCI_EXT Fdo, PRDCU_EHCI_EXT Ctrl, PIRP Irp, c
         IoSetCompletionRoutine(c->Inner, DoorInnerDone, c, TRUE, TRUE, TRUE);
         c->Inner->IoStatus.Status = STATUS_NOT_SUPPORTED;
 
-        RdcuEhciCoreEnter();
         d = (c->DevIndex < RDCU_EHCI_DEV_MAX) ? &RdcuEhciDevs[c->DevIndex] : NULL;
         if (d != NULL && d->Live && d->Gen == c->DevGen) {
             f = RdcuEhciTreeLiveFunc(d, &pdo);
@@ -1497,6 +1516,8 @@ static void DoorWalk(PRDCU_EHCI_EXT Ctrl, ULONG Seen, PRDCU_EHCI_EXT Recv, PFILE
             }
             if (job[i]) {
                 DoorDrop(got[i]);
+            } else if (took && got[i]->Kind == DOOR_K_HUB) {
+                (void)KeSetEvent(&RdcuEhciWorkerEvent, IO_NO_INCREMENT, FALSE);
             }
             DoorDrop(got[i]);
         }
@@ -1598,8 +1619,9 @@ static int DoorReadHubDesc(RDCU_EHCI_DEV *Dev, PUCHAR Buf, ULONG *Actual)
 typedef struct _DOOR_HUB_READ {
     struct _DOOR_HUB_READ *Next;
     RDCU_XFER Xfer;
-    RDCU_EVENT Event;
-    struct RdcuHost *Host;
+    DOOR_FWD *Job;
+    ULONG Deadline;
+    ULONG CompletedAt;
     BOOLEAN Done;
 } DOOR_HUB_READ;
 
@@ -1609,8 +1631,9 @@ static void DoorHubDone(RDCU_XFER *Xfer)
 {
     DOOR_HUB_READ *read = (DOOR_HUB_READ *)Xfer->Context;
 
+    read->CompletedAt = RdcuSvcClockMs();
     read->Done = TRUE;
-    RdcuSvcEventSet(read->Host, &read->Event);
+    (void)KeSetEvent(&RdcuEhciWorkerEvent, IO_NO_INCREMENT, FALSE);
 }
 
 /* Free a refused or retired transfer. The allocator honors a kept
@@ -1635,8 +1658,9 @@ static void DoorHubRetire(struct RdcuHost *Host, DOOR_HUB_READ *Read)
    PASSIVE_LEVEL; the core's mutex held. */
 static BOOLEAN DoorHubHoldDma(struct RdcuHost *Host, DOOR_HUB_READ *Read)
 {
-    return (BOOLEAN)(Read->Xfer.Status == RDCU_E_CANCELLED &&
-                     Host->Fdo->HcType == RDCU_EHCI_HC_EHCI);
+    return (BOOLEAN)(Read->Xfer.Status == RDCU_E_KEPT ||
+                     (Read->Xfer.Status == RDCU_E_CANCELLED &&
+                      Host->Fdo->HcType == RDCU_EHCI_HC_EHCI));
 }
 
 /* Reap after callbacks have returned. IRQL: PASSIVE_LEVEL;
@@ -1669,7 +1693,7 @@ void RdcuEhciDoorRelease(struct RdcuHost *Host)
     while ((read = Host->DoorHubRetired) != NULL) {
         Host->DoorHubRetired = read->Next;
         Host->DoorHubRetiredCount--;
-        if (read->Done || read->Xfer.Status != RDCU_E_KEPT) {
+        if (read->Xfer.Status != RDCU_E_KEPT) {
             DoorHubFree(Host, read);
         }
     }
@@ -1692,25 +1716,39 @@ static NTSTATUS DoorHubStatus(RDCU_STATUS Status)
     }
 }
 
-/* Read the full planned data stage on a hub's client EP0 pipe. The transfer
-   owns its DMA and never references the outer request, which may end
-   before transfer retirement. IRQL: PASSIVE_LEVEL; the core's mutex held. */
-static NTSTATUS DoorReadHubRequest(RDCU_EHCI_DEV *Dev, const RDCU_EHCI_DPLAN *Plan, PUCHAR Buf, ULONG *Actual)
+/* The slot is borrowed only under the core gate. Never cancel through a
+   pipe saved by a read after the slot was retired or reused.
+   IRQL: PASSIVE_LEVEL; the core's mutex held. */
+static RDCU_EHCI_DEV *DoorHubDevice(DOOR_FWD *Job)
+{
+    RDCU_EHCI_DEV *dev;
+
+    if (Job->DevIndex >= RDCU_EHCI_DEV_MAX) {
+        return NULL;
+    }
+    dev = &RdcuEhciDevs[Job->DevIndex];
+    return dev->Live && dev->Gen == Job->DevGen && dev->Host == Job->Ctrl->Host ?
+           dev : NULL;
+}
+
+/* Submit on client EP0. The transfer record and its DMA can outlive the
+   door context. Publish the active record before submit for an inline
+   callback. IRQL: PASSIVE_LEVEL; the core's mutex held. */
+static NTSTATUS DoorReadHubRequest(RDCU_EHCI_DEV *Dev, DOOR_FWD *Job)
 {
     struct RdcuHost *host = Dev->Host;
     DOOR_HUB_READ *read;
     RDCU_XFER *x;
     RDCU_STATUS st;
-    RDCU_U32 wait;
     NTSTATUS status;
-    ULONG len = Plan->Length;
+    const RDCU_EHCI_DPLAN *plan = &Job->Plan;
+    ULONG len = plan->Length;
 
-    *Actual = 0;
     status = DoorDescLength(len, Dev->MaxControl);
     if (!NT_SUCCESS(status)) {
         return status;
     }
-    /* A serialized read can retire at most one more record. */
+    /* The active record can become one additional retired record. */
     if (host->DoorHubRetiredCount >= 4) {
         return STATUS_DEVICE_NOT_READY;
     }
@@ -1719,7 +1757,6 @@ static NTSTATUS DoorReadHubRequest(RDCU_EHCI_DEV *Dev, const RDCU_EHCI_DPLAN *Pl
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(read, sizeof(*read));
-    read->Host = host;
     x = &read->Xfer;
     if (len != 0) {
         x->Buffer = RdcuSvcDmaAlloc(host, len, RDCU_PAGE_SIZE, 0, &x->DevAddr);
@@ -1734,18 +1771,21 @@ static NTSTATUS DoorReadHubRequest(RDCU_EHCI_DEV *Dev, const RDCU_EHCI_DPLAN *Pl
     x->Flags = RDCU_XFER_SHORT_OK;
     x->Setup[0] = 0x80;
     x->Setup[1] = USB_REQ_GET_DESCRIPTOR;
-    x->Setup[2] = (RDCU_U8)Plan->Value;
-    x->Setup[3] = (RDCU_U8)(Plan->Value >> 8);
-    x->Setup[4] = (RDCU_U8)Plan->Index;
-    x->Setup[5] = (RDCU_U8)(Plan->Index >> 8);
+    x->Setup[2] = (RDCU_U8)plan->Value;
+    x->Setup[3] = (RDCU_U8)(plan->Value >> 8);
+    x->Setup[4] = (RDCU_U8)plan->Index;
+    x->Setup[5] = (RDCU_U8)(plan->Index >> 8);
     x->Setup[6] = (RDCU_U8)len;
     x->Setup[7] = (RDCU_U8)(len >> 8);
     x->Complete = DoorHubDone;
     x->Context = read;
-    RdcuSvcEventInit(host, &read->Event, RDCU_EVENT_NOTIFICATION);
+    read->Job = Job;
+    read->Deadline = RdcuSvcClockMs() + DOOR_FWD_TIMEOUT_MS;
+    host->DoorHubActive = read;
 
     st = RdcuXferSubmit(x->Pipe, x);
     if (st != RDCU_OK) {
+        host->DoorHubActive = NULL;
         DoorHubFree(host, read);
         if ((st == RDCU_E_REFUSED || st == RDCU_E_BUSY) &&
             RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE) {
@@ -1753,50 +1793,136 @@ static NTSTATUS DoorReadHubRequest(RDCU_EHCI_DEV *Dev, const RDCU_EHCI_DPLAN *Pl
         }
         return DoorHubStatus(st);
     }
-    wait = RdcuSvcEventWait(host, &read->Event, DOOR_FWD_TIMEOUT_MS);
-    if (wait != RDCU_WAIT_SIGNALLED) {
-        if (!read->Done) {
-            (void)RdcuXferCancelOne(x->Pipe, x);
-        }
-        DoorHubRetire(host, read);
-        return wait == RDCU_WAIT_CANCELLED && RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE
-               ? STATUS_DEVICE_NOT_CONNECTED : STATUS_UNSUCCESSFUL;
-    }
-    st = x->Status;
-    if (st == RDCU_E_CANCELLED && RdcuSvcWaitCancelled(host) == RDCU_CANCEL_GONE) {
-        st = RDCU_E_GONE;
-    }
-    status = DoorHubStatus(st);
-    if (NT_SUCCESS(status) && x->Actual != 0) {
-        if (x->Actual > len) {
-            status = STATUS_UNSUCCESSFUL;
-        } else {
-            *Actual = (ULONG)x->Actual;
-            RtlCopyMemory(Buf, x->Buffer, *Actual);
-        }
-    }
-    if (DoorHubHoldDma(host, read)) {
-        DoorHubRetire(host, read);
-    } else {
-        DoorHubFree(host, read);
-    }
-    return status;
+    return STATUS_PENDING;
 }
 
-/* A queued hub request or hub descriptor probe. A request already taken
-   by cancellation is skipped. IRQL: PASSIVE_LEVEL; the core's mutex held. */
-static void DoorHubJob(DOOR_FWD *C)
+/* Take the outer request, if still available, before copying its data.
+   IRQL: PASSIVE_LEVEL; the core's mutex held, takes the cancel spin lock. */
+static void DoorHubAnswer(DOOR_FWD *Job, NTSTATUS Status, ULONG Actual)
 {
-    RDCU_EHCI_DEV *d = (C->DevIndex < RDCU_EHCI_DEV_MAX) ? &RdcuEhciDevs[C->DevIndex] : NULL;
-    BOOLEAN live = (BOOLEAN)(d != NULL && d->Live && d->Gen == C->DevGen);
+    KIRQL ci;
+    BOOLEAN took;
+
+    IoAcquireCancelSpinLock(&ci);
+    took = DoorTakeOuter(Job);
+    IoReleaseCancelSpinLock(ci);
+    if (took) {
+        DoorAnswer(Job, Status, Actual);
+        DoorDrop(Job);
+    }
+}
+
+/* End the active job without waiting on the transfer. After this point
+   the completion can only reach the transfer record, never the door.
+   IRQL: PASSIVE_LEVEL; the core's mutex held. */
+static void DoorHubFinish(struct RdcuHost *Host, RDCU_EHCI_DEV *Dev,
+                          NTSTATUS Status, ULONG Actual)
+{
+    DOOR_HUB_READ *read = Host->DoorHubActive;
+    DOOR_FWD *job = read->Job;
+    RDCU_XFER *x = &read->Xfer;
+
+    Host->DoorHubActive = NULL;
+    read->Job = NULL;
+    if (!read->Done && Dev != NULL && RdcuDevPipe0(Dev->Handle) == x->Pipe) {
+        (void)RdcuXferCancelOne(x->Pipe, x);
+    }
+    if (!read->Done || DoorHubHoldDma(Host, read)) {
+        DoorHubRetire(Host, read);
+    } else {
+        DoorHubFree(Host, read);
+    }
+    DoorHubAnswer(job, Status, Actual);
+    DoorDrop(job);                 /* the job's reference */
+}
+
+/* Advances an outstanding read without waiting for either its callback
+   or another work pass. IRQL: PASSIVE_LEVEL; the core's mutex held. */
+static void DoorHubProgress(struct RdcuHost *Host)
+{
+    DOOR_HUB_READ *read = Host->DoorHubActive;
+    DOOR_FWD *job = read->Job;
+    RDCU_XFER *x = &read->Xfer;
+    RDCU_EHCI_DEV *dev = DoorHubDevice(job);
+    KIRQL ci;
+    BOOLEAN waiting;
+    NTSTATUS status;
+    RDCU_U32 cancel = RdcuSvcWaitCancelled(Host);
+    ULONG actual = 0;
+
+    IoAcquireCancelSpinLock(&ci);
+    waiting = (BOOLEAN)(job->Fwd.Routine != 0);
+    IoReleaseCancelSpinLock(ci);
+
+    if (cancel != RDCU_CANCEL_NONE) {
+        dev = NULL;
+        status = cancel == RDCU_CANCEL_GONE ? STATUS_DEVICE_NOT_CONNECTED : STATUS_DEVICE_NOT_READY;
+    } else if (!waiting) {
+        status = STATUS_CANCELLED;
+    } else if (dev == NULL) {
+        status = STATUS_DEVICE_NOT_CONNECTED;
+    } else if (read->Done && (LONG)(read->CompletedAt - read->Deadline) <= 0) {
+        status = DoorHubStatus(x->Status);
+        if (NT_SUCCESS(status) && x->Actual != 0) {
+            if (x->Actual > x->Length) {
+                status = STATUS_UNSUCCESSFUL;
+            } else {
+                actual = (ULONG)x->Actual;
+                RtlCopyMemory(job->Bounce, x->Buffer, actual);
+            }
+        }
+    } else if ((LONG)(RdcuSvcClockMs() - read->Deadline) >= 0) {
+        status = STATUS_UNSUCCESSFUL;
+    } else {
+        return;
+    }
+    DoorHubFinish(Host, dev, status, actual);
+}
+
+/* Close, stop and suspend can finish the active read without the worker.
+   Controller transitions let the core retire the transfer with its other
+   work, without scheduling an unlink on a gone or unpowered controller.
+   IRQL: PASSIVE_LEVEL; the core's mutex held. */
+void RdcuEhciDoorEndHubRead(PRDCU_EHCI_EXT Ctrl, PRDCU_EHCI_EXT Recv,
+                           NTSTATUS Status, BOOLEAN Cancel)
+{
+    struct RdcuHost *host = Ctrl->Host;
+    DOOR_HUB_READ *read;
+
+    if (host != NULL && (read = host->DoorHubActive) != NULL &&
+        (Recv == NULL || read->Job->Recv == Recv)) {
+        RDCU_EHCI_DEV *dev = NULL;
+
+        if (Cancel && RdcuSvcWaitCancelled(host) == RDCU_CANCEL_NONE) {
+            dev = DoorHubDevice(read->Job);
+        }
+        DoorHubFinish(host, dev, Status, 0);
+    }
+}
+
+/* TRUE transfers the job reference to an accepted read, which can finish
+   inline if the callback already ran. FALSE leaves the reference for the
+   caller to drop. IRQL: PASSIVE_LEVEL; the core's mutex held. */
+static BOOLEAN DoorHubJob(DOOR_FWD *C)
+{
+    RDCU_EHCI_DEV *d = DoorHubDevice(C);
+    BOOLEAN live = (BOOLEAN)(d != NULL);
     RDCU_EHCI_HUBDESC desc;
     ULONG actual = 0;
     KIRQL ci;
     KIRQL irql;
     NTSTATUS st;
-    BOOLEAN took;
+    BOOLEAN open;
+    BOOLEAN waiting;
     int r;
 
+    KeAcquireSpinLock(&C->Recv->DoorLock, &irql);
+    open = (BOOLEAN)(C->Recv->Gate.Open != 0);
+    KeReleaseSpinLock(&C->Recv->DoorLock, irql);
+    if (!open) {
+        DoorHubAnswer(C, STATUS_DEVICE_NOT_CONNECTED, 0);
+        return FALSE;
+    }
     if (C->Kind == DOOR_K_HUBDESC) {
         r = live ? DoorReadHubDesc(d, C->Bounce, &actual) : USB_ERR_NODEV;
         KeAcquireSpinLock(&C->Recv->DoorLock, &irql);
@@ -1810,36 +1936,41 @@ static void DoorHubJob(DOOR_FWD *C)
         if (r != USB_OK) {
             UsbLog(LOG_INFO, "door: hub %u: its hub descriptor not read (%d)\n", C->DevIndex, r);
         }
-        return;
+        return FALSE;
     }
     IoAcquireCancelSpinLock(&ci);
-    took = DoorTakeOuter(C);
+    waiting = (BOOLEAN)(C->Fwd.Routine != 0);
     IoReleaseCancelSpinLock(ci);
-    if (!took) {
-        return;
+    if (!waiting) {
+        return FALSE;
     }
     if (!live) {
         st = STATUS_DEVICE_NOT_CONNECTED;
-    } else if (C->Ctrl->Suspended) {
+    } else if (C->Ctrl->Suspended || d->Host->State != RDCU_EHCI_HS_RUNNING) {
         st = STATUS_DEVICE_NOT_READY;
     } else {
-        st = DoorReadHubRequest(d, &C->Plan, C->Bounce, &actual);
+        st = DoorReadHubRequest(d, C);
+        if (st == STATUS_PENDING) {
+            DoorHubProgress(d->Host);
+            return TRUE;
+        }
     }
-    DoorAnswer(C, st, actual);
-    DoorDrop(C);
+    DoorHubAnswer(C, st, 0);
+    return FALSE;
 }
 
 /* The worker's pass for one controller (sections 6.3 and 6.4), under a
    door count of its own: each forwarded request past its deadline
    cancelled as its state allows (once), then at most one queued hub
-   request or hub descriptor read sent. Nothing when the door is closed:
-   its remove walks the list itself. IRQL: PASSIVE_LEVEL; the core's mutex
+   request or hub descriptor read sent. Active retirement runs even after
+   admission closes. IRQL: PASSIVE_LEVEL; the core's mutex
    held (the worker's pass). */
 void RdcuEhciDoorService(PRDCU_EHCI_EXT Ctrl)
 {
     DOOR_FWD *got[8];
     DOOR_FWD *job = NULL;
     PLIST_ENTRY e;
+    struct RdcuHost *host = Ctrl->Host;
     ULONG now = OsTimeMs();
     ULONG n = 0;
     ULONG i;
@@ -1847,9 +1978,12 @@ void RdcuEhciDoorService(PRDCU_EHCI_EXT Ctrl)
     KIRQL ci;
     RDCU_EHCI_U32 act;
 
-    /* Reap completed retired reads even while the door is closed. */
-    if (Ctrl->Host != NULL && Ctrl->Host->DoorHubRetired != NULL) {
-        DoorHubReap(Ctrl->Host);
+    /* Closing admission must not prevent an existing reference leaving. */
+    if (host != NULL) {
+        DoorHubReap(host);
+        if (host->DoorHubActive != NULL) {
+            DoorHubProgress(host);
+        }
     }
     KeAcquireSpinLock(&Ctrl->DoorLock, &irql);
     if (RdcuEhciGateEnter(&Ctrl->Gate) != RDCU_EHCI_ST_SUCCESS) {
@@ -1865,7 +1999,8 @@ void RdcuEhciDoorService(PRDCU_EHCI_EXT Ctrl)
                 c->Seen |= DOOR_SEEN_TIMEOUT;
                 got[n++] = c;
             }
-        } else if (job == NULL && (c->Seen & DOOR_SEEN_WORKER) == 0 && RdcuEhciFwdRef(&c->Fwd)) {
+        } else if (job == NULL && (host == NULL || host->DoorHubActive == NULL) &&
+                   (c->Seen & DOOR_SEEN_WORKER) == 0 && RdcuEhciFwdRef(&c->Fwd)) {
             c->Seen |= DOOR_SEEN_WORKER;
             job = c;
         }
@@ -1883,8 +2018,9 @@ void RdcuEhciDoorService(PRDCU_EHCI_EXT Ctrl)
         DoorDrop(got[i]);
     }
     if (job != NULL) {
-        DoorHubJob(job);
-        DoorDrop(job);              /* the job's */
+        if (!DoorHubJob(job)) {
+            DoorDrop(job);          /* the job's */
+        }
         DoorDrop(job);              /* this pass's */
         (void)KeSetEvent(&RdcuEhciWorkerEvent, IO_NO_INCREMENT, FALSE);
     }
@@ -1947,7 +2083,10 @@ NTSTATUS NTAPI RdcuEhciDoorControl(PDEVICE_OBJECT Dev, PIRP Irp)
     if (!NT_SUCCESS(st)) {
         return DoorComplete(Irp, st, 0);
     }
-    RdcuEhciCoreEnter();
+    if (!RdcuEhciCoreEnter()) {
+        DoorLeave(ext);
+        return DoorComplete(Irp, STATUS_IO_TIMEOUT, 0);
+    }
     ctrl = DoorController(ext);
     st = STATUS_DEVICE_NOT_CONNECTED;
     if (ctrl != NULL) {

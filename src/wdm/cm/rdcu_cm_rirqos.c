@@ -1233,7 +1233,7 @@ static VOID cmRirqMsgBusMasterOff(PCM_NHI nhi)
 {
     BOOLEAN proven;
 
-    proven = CmCfgBusMasterRetire(nhi);
+    proven = CmCfgBusMasterRetire(nhi, FALSE);
     CmLogNote(nhi, proven ? "cm.irq.msg.bm" : "cm.irq.msg.bm.unproven",
               nhi->Live.State);
 }

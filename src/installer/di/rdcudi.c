@@ -127,6 +127,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR lpszCmdLine,
     OFSTRUCT of;
     int parsed;
     HWND hwnd;
+    BOOL indexed;
 
     (void)hInstance;
     (void)hPrev;
@@ -191,6 +192,15 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR lpszCmdLine,
     case DI_JOB_REMOVE:
     case DI_JOB_REMOVESTALE:
         di_sys_remove(&g_run, &g_cmd, hwnd);
+        break;
+    case DI_JOB_INDEX:
+        if (g_run.win95) {
+            return xhcidiRefuse("system", g_version_number);
+        }
+        /* Microsoft KB 324409, BLDDRV.cpp: refresh after pre-copying the INFs. */
+        indexed = DiBuildDriverIndex(FALSE);
+        di_emit(&g_run, di_out_result_text(&g_run.out,
+                                          indexed ? "indexed" : "failed", NULL));
         break;
     case DI_JOB_PCIREAD:
         di_sys_pciread(&g_run, &g_cmd, hwnd);

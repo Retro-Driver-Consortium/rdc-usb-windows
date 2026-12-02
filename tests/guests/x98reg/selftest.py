@@ -151,8 +151,14 @@ import contextlib
 import io
 from unittest.mock import mock_open
 
-body = 'M86 S 0001 0001 0001 ' + ' '.join('%08X' % x for x in (0, 1, 0, 0, 0, 1, 0, 0))
-line = body + ' c%02X' % (sum(body.encode('ascii')) & 255)
+def start_line(mode, grant, delivery, reason, status=0, bad_checksum=False):
+    fields = (mode, grant, 0, 0, 0, delivery, reason, status)
+    body = 'M86 S 0001 0001 0001 ' + ' '.join('%08X' % x for x in fields)
+    checksum = (sum(body.encode('ascii')) & 255) ^ bad_checksum
+    return body + ' c%02X' % checksum
+
+
+line = start_line(0, 1, 1, 0)
 check('real matrix start parser accepts made-up record', r.legs.start_records(line)[0],
       dict(START, helper=0, reason=0))
 rec = dict(profile='xp', legs=[dict(name='x12busy', kind='dev', nn='01')],
@@ -173,6 +179,45 @@ check('selected but not begun fails', saved_check(dict(rec, leg_boots={}), trace
 check('no rig legs fails', saved_check(dict(rec, legs=[], leg_boots={}), trace), 1)
 check('duplicate success cannot hide failure', saved_check(dict(rec, lines=[
     'E0 CHECK x12busy-stick-write FAIL', *rec['lines']]), trace), 1)
+
+dead = dict(rec, profile='7', legs=[dict(name='x12dead', kind='dev', nn='01')],
+            leg_boots={'x12dead': 'b4'},
+            lines=['E0 CHECK x12dead-stick-write PASS', 'E0 CHECK x12dead-stick-read PASS'])
+dead_trace = SAMPLES['x12dead'][0] + '\n'
+for delivery, label in ((3, 'MSI'), (4, 'MSI-X'), (5, 'message')):
+    text = dead_trace + start_line(0, 2, delivery, 10)
+    item = c.judge('x12dead', '7', text, True,
+                   {'x12dead-stick-write': 'PASS', 'x12dead-stick-read': 'PASS'},
+                   dead['legs'][0], dead, r.legs.start_records(text))
+    check('saved ' + label + ' start verdict and detail', item,
+          dict(name='x12dead', verdict='N/A',
+               detail=['not applicable: %s start (grant message, delivery %s, reason 10)' %
+                       (label, label)]))
+
+message = start_line(0, 2, 4, 10)
+trace = {'debugcon-b4.log': dead_trace + message}
+check('saved message start exits successfully', saved_check(dead, trace), 0)
+check('saved message start with failed stick check fails',
+      saved_check(dict(dead, lines=[*dead['lines'], 'E0 CHECK x12dead-stick-read FAIL']), trace), 1)
+check('saved message start with bad checksum fails', saved_check(
+    dead, {'debugcon-b4.log': dead_trace + start_line(0, 2, 4, 10, bad_checksum=True)}), 1)
+check('saved message start with nonzero status fails', saved_check(
+    dead, {'debugcon-b4.log': dead_trace + start_line(0, 2, 4, 10, status=1)}), 1)
+check('saved message start outside auto mode fails', saved_check(
+    dead, {'debugcon-b4.log': dead_trace + start_line(1, 2, 4, 10)}), 1)
+check('saved invalid line start cannot fall back to message verdict', saved_check(
+    dead, {'debugcon-b4.log': dead_trace + message + '\n' + start_line(1, 1, 1, 0)}), 1)
+
+for delivery in (0, 2):
+    text = dead_trace + message + '\n' + start_line(0, 1, delivery, 0)
+    item = c.judge('x12dead', '7', text, True,
+                   {'x12dead-stick-write': 'PASS', 'x12dead-stick-read': 'PASS'},
+                   dead['legs'][0], dead, r.legs.start_records(text))
+    check('saved message start with line grant and delivery %d fails' % delivery,
+          item, dict(name='x12dead', verdict='FAIL',
+                     detail=['matrix start record: line grant or line delivery '
+                             'requires a valid successful auto line start']))
+
 
 for name in ('run_x98reg.py', 'x98_check.py', 'selftest.py', 'README.md'):
     with open(os.path.join(HERE, name), 'rb') as f:

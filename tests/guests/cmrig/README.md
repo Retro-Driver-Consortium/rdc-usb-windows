@@ -33,18 +33,32 @@ Three things a leg cannot read, and the verdict does not pretend to. The two gat
 
 ## The USB4 software-CM legs (issues 17, 18 and 19)
 
-Two legs read the software-CM route (the driver's USB4 profile), not the
-firmware-CM client route of L1 to L12: `-Usb4 asm4242 -Enc orico` gives the
+These legs read the software-CM route (the driver's USB4 profile).
+`-Usb4 asm4242 -Enc orico` gives the
 ASM4242 host model and the ORICO enclosure model (the ASM2464's own two-level
 switch, `1B21:2463`, with the emulator's NVMe `1B36:0010` behind it). The leg
 boots with the tunnel port empty and hot-adds the enclosure over QMP after the
-desktop (`device_add` of the launcher's `enc:` line), then pulls it and plugs
-it in again (issue 18's re-open).
+desktop (`device_add` of the launcher's `enc:` line). The re-plug legs then
+pull the enclosure and plug it in again (issue 18's re-open).
 
 | Leg | System | Expects |
 |---|---|---|
 | x17chain | 98 SE | `cm.profile` 5 (the USB4 software CM); `cm.bridge.numbering` on and found; in the plug phase `cm.brnum.9x.outcome` done (the chain numbered), `cm.brnum.9x.win-outcome` done (every window written), `cm.brnum.9x.irq` done and `cm.brnum.9x.irq-counts` with a function given the line at the plug (the initial assignment); in the re-plug phase a numbering outcome done or re-opened (outcome 12) for the same tunnel port, its windows and its interrupt (written or kept); the ASM2464 switch and the NVMe in the devnodes at the plug, the switch back after the re-plug |
 | x17w2k | 2000 SP4 x86 (Standard PC) | `cm.profile` 5; the child filter's interrupt addition (`cm.chain.irq` or `cm.chain.irq.filter`), with no refusal/allocation-failure record for that function and a matching `cm.chain.irq.start.stripped` where the start is exercised; the NHI at problem 0 and the NVMe appearing after the plug; over the re-plug, the removal and re-add done, a whole `replug` tree with the chain and the NVMe, and the interrupt added again for that phase's NVMe BDF, with the same refusal and stripping checks |
+| x18place | 98 SE q35 TCG | `--case alignment` checks largest-first placement against the pre-plug tunnel aperture. `budget` and `budget-dsp` check the rounded child window beside a 16 KiB bridge BAR on the USP or DSP. |
+| x18reopen | 98 SE q35 TCG | `--case overlap`, `hide`, `active`, `norestore` or `idswap` selects overlapping retained bus ranges, 600 ms of hidden endpoints, a retained active DSP BAR, a skipped BAR restore or an identity change during decode pause. The cable is pulled and inserted through QMP. |
+
+For X18, use the G4 QEMU model and a q35 launcher with an ASM4242 host
+that prints the ASM2464 enclosure as `enc:`. The runner uses its firmware padding and
+accepts `--base` and `--cdrom` to pass to the launcher as `-Base` and `-Iso`.
+`--qemu-exe` selects the G4 executable. The local default is the executable
+in `E:/rdc-usb-vm/x98simg4/qemu`. The launcher supplies its boot assets and
+firmware paths. `--qemu-dll` points at the G4 DLLs. `result.json` includes
+`x98_state` and, for re-open, `x98_state_before`. `pci-config.trace` holds
+the placement or re-plug phase's PCI config and trigger events. Run the
+host-only launcher checks with `python tests/guests/cmrig/test_x18_runner.py`.
+See [placement evidence](../../../docs/design/0160-x18-placement-evaluator.md)
+and [guest fixtures](../../../docs/design/0161-x18-guest-fixtures.md).
 
 These are the xHCI98 issues where a bridge chain is hot-added behind a tunnel
 and left unconfigured: 98 SE's PCI.VXD leaves it at Code 29 until the 9x
@@ -103,6 +117,41 @@ filter role does not run there (`cmAddDevice`, `RdcuPlatIsVmm`), so no device
 answers Removable and the shell's unplug-or-eject has no entry for the chain.
 The enclosure is pulled by the host (`device_del`) without a guest Safely
 Remove, and the `accepted-stop` check reports that half NOT READ.
+
+## Windows 98 SE USB4 configuration fault legs
+
+Use the non-ACPI i440FX base, the M4 USB4 model and the QEMU-flavour
+x86 CM and helper. Give the runner `--base`, `--cdrom`, `--package-9x`
+(the candidate's 98-me folder), `--qemu-dll` (the model's bin directory)
+and `--case` in place of the q35 launcher. The base is read through a
+private overlay. CMLEG9.BAT stages the images and captures the exports
+on COM1.
+
+| Leg | Cases | Evidence |
+|---|---|---|
+| x21line | on, off | Both model `fwline` actions are armed at boot. The NHI is alone at slot 1 below the INTA parent. `--pfwq` supplies the debug-port PFW VxD. The registry gives both selected BDFs with WRITTEN and FF readback for on, or LEFT with the original bytes for off. For on the two devnodes must be started with problem 0. A pre-PFW PCI snapshot, the writes and the final snapshot check the lines of both tunnel ports and the xHCI. |
+| x17route | mismatch, transient, vendor-ffff | The rig stops the VM, arms `tp0` using QMP, reads back the rule and its zero count, attaches the enclosure and resumes. It checks the fault and PCI traces, worker log and NHI registry diagnostic. If needed, it requests a second plug after both transient reads have been consumed. |
+
+The mismatch value is `24261b21`. The original plan's `1b21ffff` has
+vendor FFFF and exercises the same retry decision as the all-ones
+`ffffffff` case. For a usable mismatch the driver stores PCI refusal
+flag 2, numbering outcome 0 and the mismatched ID in a fresh
+`RdcUsbCmBridgeDiag`. The verdict requires one refusal, no open and no
+bus-number write in the port's range. For an unusable ID, the check
+requires a later successful open and new numbering evidence.
+
+The fault trace identifies the access order and BDF. A pre-insertion
+read or an intervening PCI access makes the pair unsuitable and yields
+RIG. Two adjacent reads have no caller identity in the model trace.
+The evaluator also checks the worker's response and the diagnostic to
+avoid treating the served count alone as a reading.
+
+The delivered M4 conventional tunnel produces a direct NVMe endpoint
+for ASM2464. The PCIe tunnel implementation produces its two-level
+switch, and it lacks the M4 fault property. A direct endpoint yields
+RIG for the numbering cases. The registry and traces are retained for
+inspection. Run the host-only rig checks with
+`python tests/guests/cmrig/test_g3.py`.
 
 ## How the log reaches the host
 

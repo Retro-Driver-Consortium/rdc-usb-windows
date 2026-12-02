@@ -96,8 +96,6 @@ FONT 8, "MS Sans Serif"
 BEGIN
     AUTOCHECKBOX    "", IDC_C_DRIVERS, 8, 4, 284, 10, WS_TABSTOP
     LTEXT           "", IDC_C_DRIVERS_T, 20, 15, 272, 16
-    AUTOCHECKBOX    "", IDC_C_UAS, 20, 33, 272, 10, WS_TABSTOP
-    LTEXT           "", IDC_C_UAS_T, 32, 44, 260, 18
     AUTOCHECKBOX    "", IDC_C_TAKE, 20, 44, 272, 10, WS_TABSTOP
     LTEXT           "", IDC_C_TAKE_T, 32, 55, 260, 18, SS_NOPREFIX
     AUTOCHECKBOX    "", IDC_C_EHCI, 8, 44, 284, 10, WS_TABSTOP
@@ -226,27 +224,31 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 242, 70, 50, 14
 END
 
-IDD_OTHER DIALOG 0, 0, 300, 210
+IDD_CHOICES DIALOG 0, 0, 300, 210
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
-CAPTION "Other USB drivers"
+CAPTION "Class drivers"
 FONT 8, "MS Sans Serif"
 BEGIN
-    AUTOCHECKBOX    "", 1090, 8, 2, 284, 10, WS_TABSTOP
-    LTEXT           "", 1091, 20, 12, 272, 34
-    LTEXT           "", 1094, 8, 46, 284, 16
-    AUTOCHECKBOX    "", 1095, 8, 63, 284, 10, WS_TABSTOP
-    LTEXT           "", 1096, 20, 73, 272, 34
-    LTEXT           "", 1099, 8, 107, 284, 16
-    LTEXT           "Stage these drivers so Windows installs them automatically:",
-                    IDC_O_HEAD, 8, 124, 284, 10
-    LTEXT           "", IDC_O_AREA, 8, 134, 284, 42, NOT WS_VISIBLE
-    EDITTEXT        IDC_O_DETAIL, 8, 178, 284, 29, ES_MULTILINE | ES_READONLY |
+    LTEXT           "", IDC_O_HEAD, 8, 4, 284, 24
+    LTEXT           "", IDC_O_AREA, 8, 30, 284, 136, NOT WS_VISIBLE
+    EDITTEXT        IDC_O_DETAIL, 8, 170, 284, 37, ES_MULTILINE | ES_READONLY |
                     ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
 END
 
-IDD_CHOICES DIALOG 0, 0, 300, 210
+IDD_BASIC DIALOG 0, 0, 300, 210
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
-CAPTION "Function drivers"
+CAPTION "Basic drivers"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "", IDC_O_HEAD, 8, 4, 284, 24
+    LTEXT           "", IDC_O_AREA, 8, 30, 284, 136, NOT WS_VISIBLE
+    EDITTEXT        IDC_O_DETAIL, 8, 170, 284, 37, ES_MULTILINE | ES_READONLY |
+                    ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+IDD_MFR DIALOG 0, 0, 300, 210
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Manufacturer drivers"
 FONT 8, "MS Sans Serif"
 BEGIN
     LTEXT           "", IDC_O_HEAD, 8, 4, 284, 24

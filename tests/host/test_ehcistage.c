@@ -20,6 +20,7 @@
 #define INST_PATH_CHARS 80
 #define INST_GROUP_OK 0
 #define INST_EXIT_REFUSED 1
+#define INST_EXIT_FAILED 2
 #define INST_VE_UAS_DELETE 3
 #define INST_VE_UAS_DELETE_CONFLICT 4
 #define INST_VE_UNREAD 5
@@ -30,6 +31,8 @@ typedef void *HANDLE;
 #define INST_STEP_BEGIN 0
 #define INST_STEP_FAILED 1
 #define INST_STEP_DONE 2
+#define INST_STEP_LEFT 3
+static int staleRepairSkipped;
 #define GetLastError() 5UL
 
 typedef unsigned long INST_U32;
@@ -47,24 +50,23 @@ static int devCount;
 static struct { int Nt; } envNow;
 static struct { int Offered; } stkEhci;
 static int stkRead = 1, stkActs[4] = {0, 0, 1, 0}, ehciWindow = -1;
-static int upgOn, restagePending[INST_INF_COUNT], restageOk[INST_INF_COUNT];
+static int upgOn, upgUas, restagePending[INST_INF_COUNT], restageOk[INST_INF_COUNT];
 static int infTrap[INST_INF_COUNT], infFailedRun[INST_INF_COUNT], groupStale[4], staleOwed[4];
 static int usbInclude, usbFirst, usbOffered, usbWindowTick;
 static int groupVerdict[2], pendingUas, queueDuringCopy, residentReads;
 static int fnReady, fnUasOwn, fnChoice;
 static int inst_eng_uas_follows_xhci(void) { return fnReady && !fnUasOwn; }
-static int inst_uas_default(int xhci) { return xhci != 0; }
 static int tbInclude, uasInclude, osKind;
 static int flagFailed, flagRestart, flagSteps, runCancelled, runChanging;
 static int firstSettle, allowUnsteady, consentAsked, planChanged, scanCount;
 static int planChecks;
 static struct { int (*WaitInstall)(unsigned long); } api;
-static int progNextKind, dpLeftOff, helperRan;
+static int progNextKind, dpLeftOff, helperRan, storChosen, lastScanOk;
 static int takeover, absent, staleBus, xhciRepair, staleFiles, olderUas;
-static int leftChosen, otherChosen, setting, directoryFails, moveRequested;
+static int leftChosen, setting, directoryFails, moveRequested;
 static int committedCopy;
 static int errorShown, stepFailed, devicePathWrites, resultShown;
-static int removed, otherInstalled, settingsWritten, uasUpdated, staleFixed;
+static int removed, settingsWritten, uasUpdated, staleFixed;
 static int toolsInstalled, arpWritten, namesUpdated, managerOpened;
 static unsigned flatStageMask = INST_STAGE_ALL, copied, applied;
 static const char toolDir[] = "INSTDIR", oldToolDir[] = "OLDDIR";
@@ -191,7 +193,8 @@ static void out(const char *fmt, ...)
 static void logonly(const char *fmt, ...) { (void)fmt; }
 static void step(int state, const char *fmt, ...)
 {
-    (void)fmt;
+    staleRepairSkipped += state == INST_STEP_LEFT &&
+                          strcmp(fmt, "Skipped the disconnected USB binding repair") == 0;
     stepFailed += state == INST_STEP_FAILED;
 }
 static int inst_exit_code(int refused, int failed, int restart, int steps)
@@ -199,7 +202,6 @@ static int inst_exit_code(int refused, int failed, int restart, int steps)
     return refused * 2 + failed + restart * 4 + steps * 8;
 }
 static int tools_only_run(void) { return 0; }
-static int other_in_run(void) { return otherChosen; }
 static const char *run_name(void) { return "Setup"; }
 static int wait_available(unsigned long timeout) { (void)timeout; return 0; }
 static int plan_still_holds(INST_U32 before)
@@ -239,8 +241,14 @@ static int restage_write(void) { return 1; }
 static void tray_install(void) { toolsInstalled++; }
 static void own_install(void) {}
 static void cls_install(void) {}
-static void other_run(void) { otherInstalled += otherChosen; }
-static void old_dir_cleanup(void) {}
+static int manualCopies, manualCopyFails, retireManual;
+static int have_disk_copy(void)
+{
+    manualCopies++;
+    return !manualCopyFails;
+}
+static int inst_eng_fn_changes(void) { return 0; }
+static void old_dir_cleanup(int manualCopied) { retireManual = manualCopied; }
 static void arp_write(int mode) { (void)mode; arpWritten++; }
 static void names_reconcile(int mode) { (void)mode; namesUpdated++; }
 static void tb_later_note(const char *dir) { (void)dir; }
@@ -285,7 +293,31 @@ static void helper_installs(unsigned mask)
     }
     helperRan = applied != 0;
 }
-static void pdr_install(void) {}
+static int failAfterIndex, cancelAfterIndex;
+
+static void pdr_install(void)
+{
+    flagFailed |= failAfterIndex;
+    runCancelled |= cancelAfterIndex;
+}
+static int controllerRecoveryBlocked;
+static int recover_controller_inf_9x(void) { return !controllerRecoveryBlocked; }
+static void refresh_controller_inf_9x(void) {}
+static int recover_uas_inf_9x(void) { return 1; }
+static int upgBegun, uasLateReady, uasFinish, staleReads, uasReadyAtRepair;
+
+static int finish_uas_inf_9x(int commit)
+{
+    uasFinish = commit ? 1 : -1;
+    uasLateReady = commit;
+    return 1;
+}
+static void stale_usb_9x(int apply)
+{
+    staleReads += apply;
+    uasReadyAtRepair = uasFinish == 1;
+}
+static int uas_considered_9x(int report) { (void)report; return 0; }
 static void stor_front_install(void) {}
 static const char *steps_why(const char *id) { (void)id; return NULL; }
 static int steps_9x(const char *dir) { (void)dir; return 0; }
@@ -375,6 +407,12 @@ static const struct {
 #define ops (&oldOps)
 #define say out
 
+static int stScreens;
+static int uas_boot_trigger(const char *command)
+{
+    return command == NULL;
+}
+
 #include "ehci_stage_routes.h"
 
 static int checks, failures;
@@ -392,6 +430,9 @@ static void reset(int nt)
 {
     int k;
 
+    controllerRecoveryBlocked = 0;
+    upgBegun = uasLateReady = uasFinish = staleReads = uasReadyAtRepair = 0;
+    staleRepairSkipped = failAfterIndex = cancelAfterIndex = runCancelled = 0;
     memset(&opts, 0, sizeof(opts));
     memset(devs, 0, sizeof(devs));
     memset(restagePending, 0, sizeof(restagePending));
@@ -408,14 +449,15 @@ static void reset(int nt)
         devs[k].Service = devs[k].Desc = devs[k].Id = "";
     }
     devCount = INST_INF_COUNT;
-    upgOn = takeover = absent = staleBus = xhciRepair = 0;
+    upgOn = upgUas = takeover = absent = staleBus = xhciRepair = 0;
     moveRequested = committedCopy = 0;
     staleFiles = olderUas = uasInclude = groupStale[1] = 0;
-    leftChosen = otherChosen = setting = directoryFails = 0;
+    leftChosen = setting = directoryFails = 0;
     errorShown = stepFailed = devicePathWrites = resultShown = 0;
-    removed = otherInstalled = settingsWritten = uasUpdated = staleFixed = 0;
+    removed = settingsWritten = uasUpdated = staleFixed = 0;
     toolsInstalled = arpWritten = namesUpdated = managerOpened = 0;
     count = flagFailed = flagSteps = helperRan = 0;
+    manualCopies = manualCopyFails = retireManual = 0;
     firstSettle = 1;
     pendingUas = queueDuringCopy = residentReads = flagRestart = 0;
     groupVerdict[0] = groupVerdict[1] = INST_GROUP_OK;
@@ -439,6 +481,8 @@ static void check_run(const char *scenario, unsigned general, int ehci)
 
     rc = envNow.Nt ? run_install_nt() : run_install_9x();
     expect(rc == 0, scenario, "unexpected install result");
+    expect(manualCopies == 1 && retireManual, scenario,
+           "copy Have Disk media even when there is no ordinary staging");
     for (k = 0; k < INST_INF_COUNT; k++) {
         if (general & INF_BIT(k)) {
             expect(next < count && inst_eq(staged[next], instInfFile[k]),
@@ -463,11 +507,11 @@ static void check_modern(int nt)
     int k;
 
     reset(nt);
-    leftChosen = otherChosen = setting = staleFiles = 1;
+    leftChosen = setting = staleFiles = 1;
     expect(inst_eq(confirm_words(0, 1, nt, 0), "Install the drivers now"),
            name, "console confirmation must describe the install");
     check_run(name, 0, 1);
-    expect(removed == 1 && otherInstalled == 1 && settingsWritten == 1 &&
+    expect(removed == 1 && settingsWritten == 1 &&
            staleFixed == nt, name, "confirmed work was skipped");
 
     reset(nt);
@@ -697,10 +741,41 @@ static void check_uas_pending(void)
     reset(0);
     uasInclude = queueDuringCopy = 1;
     device_work(INST_INF_UAS);
-    expect(run_install_9x() == inst_exit_code(0, 1, 1, 0) &&
+    expect(run_install_9x() == inst_exit_code(0, 1, 1, 1) && staleRepairSkipped == 1 &&
            residentReads == 1 && devicePathWrites == 1 && !helperRan &&
            !toolsInstalled && !arpWritten,
            "9x UAS deletion after preflight", "failure must stop before the helper");
+}
+
+static void check_stale_repair(void)
+{
+    reset(0);
+    uasLateReady = 1;
+    expect(run_install_9x() == 0 && staleReads == 1 && uasReadyAtRepair,
+           "9x stale USB repair", "commit the indexed UAS INF before the repair");
+
+    reset(0);
+    upgBegun = uasLateReady = 1;
+    expect(run_install_9x() == 0 && staleReads == 1 && uasFinish == 0,
+           "9x upgrade stale USB repair", "offer repair and leave the INF journal open");
+
+    reset(0);
+    failAfterIndex = uasLateReady = 1;
+    expect(run_install_9x() == inst_exit_code(0, 1, 0, 0) && staleReads == 1 &&
+           uasFinish == -1 && !uasReadyAtRepair && !staleRepairSkipped,
+           "9x failed install stale USB repair", "roll back the INF and offer general repair");
+
+    reset(0);
+    upgBegun = failAfterIndex = 1;
+    expect(run_install_9x() == inst_exit_code(0, 1, 0, 0) && staleReads == 1 &&
+           uasFinish == 0 && !staleRepairSkipped,
+           "9x failed upgrade stale USB repair", "offer general repair before upgrade rollback");
+
+    reset(0);
+    cancelAfterIndex = 1;
+    expect(run_install_9x() == inst_exit_code(0, 0, 0, 1) &&
+           staleRepairSkipped == 1 && !staleReads && !uasFinish,
+           "9x cancelled install stale USB repair", "report the skipped repair");
 }
 
 int main(void)
@@ -712,8 +787,25 @@ int main(void)
         check_old(nt, 0);
         check_old(nt, 1);
         check_first_settle(nt);
+        reset(nt);
+        manualCopyFails = 1;
+        expect((nt ? run_install_nt() : run_install_9x()) != 0 &&
+               manualCopies == 1 && !retireManual,
+               "Have Disk copy failure", "retain earlier media for a retry");
     }
+    reset(1);
+    upgOn = upgUas = uasInclude = 1;
+    infText[INST_INF_UAS] = "rdcuas.inf";
+    expect((stage_plan() & INF_BIT(INST_INF_UAS)) != 0,
+           "NT xHCI98 upgrade with registry-only UAS",
+           "stage rdcuas even with no ordinary device update");
     check_uas_pending();
+    check_stale_repair();
+    reset(0);
+    controllerRecoveryBlocked = leftChosen = 1;
+    expect(run_install_9x() == INST_EXIT_FAILED && !removed &&
+           !devicePathWrites && !helperRan,
+           "9x staged INF recovery", "recovery must finish before the driver run writes");
     printf("test_ehcistage: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

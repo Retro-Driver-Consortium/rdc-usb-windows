@@ -6,11 +6,10 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\test-sign-test.ps1
 #       [-WorkDir <scratch directory>] [-Wdk <WDK 7.1 folder>] [-Keep]
 #
-# The cases copy sign-test.ps1, common.psm1, check-keys.ps1, driverver.ps1
-# and stamp-catalog-date.py into a scratch tree that stands for the
-# repository (its scripts\ folder's parent is the root the copy compares
-# paths with), and keep their keys and
-# password files in a folder beside it, outside that tree. Every key is a
+# The cases copy the signing scripts and the function-driver pin and
+# inventory into a scratch tree that stands for the repository
+# (the parent of its scripts\ folder). The cases keep the keys and
+# password files in a folder beside that tree. Every key is a
 # throwaway one made by the case run itself under a password drawn by this
 # run from the system's cryptographic generator; the password is never
 # written to the output. The trees go in a folder of this run's own, made
@@ -50,9 +49,11 @@ $powershell = (Get-Process -Id $PID).Path
 $fx = Join-Path $runDir "tree"
 $out = Join-Path $runDir "keys"
 foreach ($d in @($fx, (Join-Path $fx "scripts"), $out)) { New-Item -ItemType Directory -Path $d | Out-Null }
-foreach ($f in @("sign-test.ps1", "common.psm1", "check-keys.ps1", "driverver.ps1", "stamp-catalog-date.py")) {
+foreach ($f in @("sign-test.ps1", "common.psm1", "check-keys.ps1", "driverver.ps1", "stamp-catalog-date.py", "class-release-files.sha256")) {
     Copy-Item -LiteralPath (Join-Path $repo "scripts\$f") -Destination (Join-Path $fx "scripts\$f")
 }
+New-Item -ItemType Directory -Path (Join-Path $fx "src\wdm") | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo "src\wdm\class.commit") -Destination (Join-Path $fx "src\wdm\class.commit")
 $sign = Join-Path $fx "scripts\sign-test.ps1"
 
 function New-Password {
@@ -229,7 +230,7 @@ try {
 
     $catalogPath = Join-Path $x64 "rdcuxhci.cat"
     $r = Invoke-Sign @("-Release", "-Package", $pkg, "-Pfx", $pfx, "-PasswordFile", $good, "-Wdk", $fakeWdk)
-    Test-Case "release signing without the pin is refused" $r 1 "-Release requires RDCU_DRIVERVER_DATE" @($catalogPath)
+    Test-Case "release signing without the cut date is refused" $r 1 "-Release requires RDCU_DRIVERVER_DATE" @($catalogPath)
 
     $wrong = Join-Path $out "wrong.pass"
     Write-Ascii $wrong $pwOther

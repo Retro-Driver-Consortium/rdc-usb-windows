@@ -64,6 +64,7 @@ struct RdcuHost {
     volatile LONG       InDeferred;     /* a deferred run of it in progress */
     volatile LONG       WorkOwed;       /* RdcuSvcWakeWork since its last work call */
     /* Detached client EP0 reads, under CoreMutex. */
+    struct _DOOR_HUB_READ *DoorHubActive;
     ULONG DoorHubRetiredCount;
     struct _DOOR_HUB_READ *DoorHubRetired;
     ULONG               WorkAt;         /* RdcuSvcClockMs at its last work call */
@@ -237,9 +238,8 @@ typedef struct _RDCU_EHCI_EXT {
     BOOLEAN             RemoveReceived; /* PnP sent it IRP_MN_REMOVE_DEVICE */
     BOOLEAN             EverStarted;    /* the root hub's PDO: PnP started it
                                            once (issue 0029) */
-    BOOLEAN             Deleted;        /* the root hub's PDO: deleted, at its
-                                           own remove or at its controller's
-                                           (issue 0029) */
+    volatile BOOLEAN    Deleted;        /* PDO delete claimed, readable
+                                           while an object reference remains */
     BOOLEAN             SurpriseReceived; /* the root hub's PDO:
                                            IRP_MN_SURPRISE_REMOVAL seen, no
                                            start since (issue 0029) */
@@ -261,10 +261,14 @@ typedef struct _RDCU_EHCI_EXT {
     BOOLEAN             Whole;          /* a device PDO: the whole device */
     UCHAR               Port;           /* its port on its parent */
     UCHAR               DevIndex;       /* RDCU_EHCI_DEV.Index */
-    BOOLEAN             PnpBusy;        /* a device PDO: its PnP dispatch is
-                                           using its function with the
-                                           core's mutex let go (DevPnp); the
-                                           pass does not delete it then */
+    ULONG               PnpBusy;        /* PnP dispatches using this PDO
+                                           with the core's mutex let go */
+    BOOLEAN             Missing;        /* omitted from its parent's relations
+                                           or orphaned by parent removal */
+    BOOLEAN             FinalRemove;   /* PnP policy at the first REMOVE */
+    BOOLEAN             DeferDelete;    /* wait for later BusRelations */
+    BOOLEAN             DeleteAfterPnp; /* REMOVE or parent drop won deletion
+                                           while a PnP dispatch held the PDO */
     BOOLEAN             PnpStopped;     /* a hub PDO: IRP_MN_STOP_DEVICE
                                            seen, no start or remove since */
     BOOLEAN             Dormant;        /* a hub PDO: its device away since
@@ -323,7 +327,8 @@ typedef struct _RDCU_EHCI_EXT {
    tree (design record 0016, section 7), and the controller FDO that holds
    a core controller (design record 0052, section 5.8). IRQL:
    PASSIVE_LEVEL. */
-void    RdcuEhciCoreEnter(void);
+BOOLEAN RdcuEhciCoreEnter(void);
+void    RdcuEhciCoreEnterRundown(void);
 void    RdcuEhciCoreLeave(void);
 PRDCU_EHCI_EXT RdcuEhciFdoOf(struct RdcuHost *Host);
 
@@ -361,7 +366,7 @@ NTSTATUS RdcuEhciDoorCtrlName(ULONG Serial, PUNICODE_STRING Name, PWCHAR Buf, UL
 void    RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorCtrlStop(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorCtrlRemove(PRDCU_EHCI_EXT Ext);
-void    RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext);
+NTSTATUS RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorHubStop(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorHubRemove(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorDevStart(PRDCU_EHCI_EXT Ext);
@@ -370,6 +375,9 @@ NTSTATUS NTAPI RdcuEhciDoorCreateClose(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS NTAPI RdcuEhciDoorCleanup(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS NTAPI RdcuEhciDoorControl(PDEVICE_OBJECT Dev, PIRP Irp);
 void    RdcuEhciDoorService(PRDCU_EHCI_EXT Ctrl);
+void    RdcuEhciDoorEndHubRead(PRDCU_EHCI_EXT Ctrl, PRDCU_EHCI_EXT Recv,
+                               NTSTATUS Status, BOOLEAN Cancel);
+void    RdcuEhciDoorEndReceiverReads(PRDCU_EHCI_EXT Recv);
 void    RdcuEhciDoorRelease(struct RdcuHost *Host);
 
 /* rdcu_ehci_pnp.c: every running controller's deferred entry run once,

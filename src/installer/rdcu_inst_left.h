@@ -36,8 +36,9 @@
 
 #include "rdcu_inst_x98.h"
 
-#define LEFT_PATH   300
+#define LEFT_PATH   320     /* includes the CDDB root and a full subkey */
 #define LEFT_NAME   64
+#define LEFT_SUBKEY_CHARS 256
 #define LEFT_MAX    700     /* items of one plan; more stops the plan   */
 
 /* The kinds of leftover, in the order they are removed. */
@@ -94,6 +95,9 @@ typedef struct LEFT_IO {
     /* The file's text, whole: a file holding a NUL byte, or one larger
      * than cap, answers X98_UNREADABLE (its text would not be read whole). */
     int (*Text)(void *ctx, const char *path, char *buf, size_t cap);
+    /* The wizard's version resource identifies xHCI98: 1 yes, 0 no,
+     * X98_UNREADABLE on a read error. */
+    int (*X98Wizard)(void *ctx, const char *path);
     /* 1 when a device's driver key names the INF (InfPath), 0 when none
      * does, X98_UNREADABLE when that could not be read. May be NULL: no
      * INF is then removed (it is not known to be unused). */

@@ -1,0 +1,2952 @@
+{
+  "f080da28ed667db4d21812efd6fe65a51ac64ee7e41a35f4c7ab02aecd37bac6": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w001-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: LISB Human Interface Device A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "LISB Human Interface Device"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: LISB Human Interface Device A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB Human Interface Device"
+    }
+  },
+  "c0bf0a5528ec9dbc6f30ac32ad556231f7107112bebc787fec4e5f6d7e7737b0": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w002-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "d6c23a90c8f4a78cbf0002dc1dfa9d5f7ab8321175de0584c7a1c2b0f140858e": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w003-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a location: C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a location: C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "82d862b53c88b043bf2ebb54f83c32ca1acd6202d3a73db589b4c6366740faf8": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w004-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: LISB Human Interface Device Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\HIDDEV.INF Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "LISB Human Interface Device",
+      "CAWINDOWSMNF\\HIDDEV.INF"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: LISB Human Interface Device Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\HIDDEV.INF Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB Human Interface Device",
+      "inf": "C:\\WINDOWS\\INF\\HIDDEV.INF"
+    }
+  },
+  "7ca01aa545503b985497f37500c1e42aa0fa2d6d68a3b5a78f78314d5ee0c03d": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w005-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "LISB Human Interface Device Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "LISB Human Interface Device"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "LISB Human Interface Device Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB Human Interface Device"
+    }
+  },
+  "69b47b11e74d2bfb23e904089c350512fae3ce87b05d6da32b83ebcb29ba0352": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w006-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "8c95ee6becda47e30a71230f76a60b7140f3dd51db4701c9f827246e7e260dd0": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w007-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "8781a7b4eda5e4a05b74fcb688a9d01bcd1e9a0976927ccc90baa1abefae639f": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w008-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Wi ows Update Specify a location: C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Wi ows Update Specify a location: C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "4c490509955b523da21be7493e55605b295e645d90f17c68549a7cf34bd8d4eb": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w009-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB Attached Storage",
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB Attached SCSI Storage (RDC)",
+      "inf": ""
+    }
+  },
+  "72b99e25a07efb1a49701324d3632d8c9bb74127b9ed74c219d3adc1c51eb37d": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-retry-w010-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "75819cceaed3d4b303eddf25d8275a45a84e3ec219653cb3fb3e50c074edf274": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-w001-controller.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w001-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w002-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w002-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w003-controller-source.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w001-controller.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: USB 3 Controller [Red Hat QEMU A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: USB 3 Controller [Red Hat QEMU A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB 3 Controller (Red Hat QEMU xHCI) (RDC)"
+    }
+  },
+  "b777ba376637e85585813bba19d5c266fdcfdebff70c0edd6e362746c292d5d4": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-w002-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w012-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w012-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w002-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU",
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB 3 Controller (Red Hat QEMU xHCI) (RDC)",
+      "inf": "C:\\USBTEST\\RDCUXHCI.INF"
+    }
+  },
+  "f6c5f95da725c039580c6d93e7eeeaf0867b1027040b0ca2c7e17f5441fa8990": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-w003-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w021-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w022-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w020-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w021-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w032-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w033-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w024-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w025-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w024-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w025-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w033-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w034-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w023-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w024-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w022-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w023-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w023-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w024-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w022-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w023-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w020-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w021-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w019-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w020-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w033-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w034-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w046-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w047-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w037-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w038-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w036-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w037-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w034-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w035-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w033-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w034-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w005-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "USB 3 Controller [Red Hat QEMU Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "USB 3 Controller [Red Hat QEMU Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB 3 Controller (Red Hat QEMU xHCI) (RDC)"
+    }
+  },
+  "0e723775474ee1ed030e5927f5476a392a5f19b8d609c96650edac7f15f761e9": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/hubs-w004-restart.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w023-restart-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w024-restart.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w022-restart-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w023-restart.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w034-restart-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w035-restart.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w026-restart-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w027-restart.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w026-restart-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w027-restart.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w035-restart-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w036-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w025-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w026-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w024-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w025-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w025-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w026-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w024-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w025-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w022-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w023-restart.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w021-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w022-restart.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w035-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w036-restart.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w048-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w039-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w040-restart.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w038-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w039-restart.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w036-restart-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w037-restart.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w035-restart-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w036-restart.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w037-restart-seen.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w006-restart.png"
+    ],
+    "title": "System Settings Change",
+    "size": [
+      357,
+      116
+    ],
+    "text": "To finish setting up your new hardware. you must restart your computer. Do you want to restart your computer now?",
+    "trusted": true,
+    "core": "restart",
+    "textual": [
+      "restart-progress"
+    ],
+    "fields": [
+      ""
+    ],
+    "yes": true,
+    "confirmed": {
+      "title": "System Settings Change",
+      "text": "To finish setting up your new hardware. you must restart your computer. Do you want to restart your computer now?",
+      "trusted": true,
+      "page": "restart"
+    }
+  },
+  "ad09036dda3eb8f4997d8d69df427215d06b14f06b814e6c9ef5a6aa13869cfa": {
+    "paths": [
+      "stall120/D/box3/stall120-shake3.stall120.98se-uas/98se/screens/plug-uas-5.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB Attached HBA Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB Attached HBA Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "39c41ab7b12138d358d3c56ca32a3ad07daa297f2b4efbc8a360eab633d1b8c9": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w001-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "504a9bc718080f8ac4d0b46be8c6c35d53d3c0fe37e552780064e0e028cfcc0d": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w004-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "QEMU USB HARDDRIV Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "QEMU USB HARDDRIV Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "e9b88af89f9821786e4ec46d5b99f5da260656bed9d8da55aab578002564da3e": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w004-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "LISB mass storage (bulk-only) [RDC)"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "f600ff55fb981bada713a586e89a97d705ce36522c2e1667daa42eef1bc86838": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w003-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w004-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "ec7eabda6e9d9d38b049dda55f73c35bb6f04f1f765d5ebc6cc19e252313d99c": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w008-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w008-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "3d8aa1eb0bc54ff4504ad5619e94c38dfa7c409ffe46ad6d7c7d5357c65b865c": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w010-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w011-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w012-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w009-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "LISB mass storage [bulk-only] [RDC]",
+      "CAWINDOWSMNF\\RDCUMSC.INF"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB mass storage (bulk-only) (RDC)",
+      "inf": "C:\\WINDOWS\\INF\\RDCUMSC.INF"
+    }
+  },
+  "2821392132929a2b4791386bfe313b1809247ec8d05c97d25b2239113fbc7368": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-retry-w012-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w013-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-retry-w013-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w013-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w014-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "LISB mass storage [bulk-only] [RDC] Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "LISB mass storage [bulk-only] [RDC]"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "LISB mass storage [bulk-only] [RDC] Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "54cbf69bcf3326dd148db9a5063d0ea8cf8c5939925d46cd1a3cd4d55f0a4175": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w004-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w005-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "433b3a7db65723dfdc19f5bb5490c6bf71160d217d0a05d409b3fa7c9e48e995": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w005-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w006-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "c5e456ca1981df071ff1a27f958c61072b574da6532ed8e2645704fa7984fc6a": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w006-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w007-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "ec8f6426cbb29fe80792e62b57b4a253a8337ac61430929db201c866fecfcf97": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w007-controller-source.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w008-controller-source.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w008-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTESTI Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      "3BTESTl"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTESTI Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "400cfcceab862179d1ee1bdad7c0ebff1c649fb3b0395ee41633112451d5c6e1": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w010-wizard.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w010-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB 3 Controller [Red Hat QEMU One of the other drivers. View List... Cancel",
+    "trusted": true,
+    "core": "updated-driver",
+    "textual": [
+      "updated-driver"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU"
+    ],
+    "radio": true,
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB 3 Controller [Red Hat QEMU One of the other drivers. View List... Cancel",
+      "trusted": true,
+      "page": "updated-driver",
+      "device": "USB 3 Controller (Red Hat QEMU xHCI) (RDC)"
+    }
+  },
+  "c059384c8faf8561859c15c00f29a041adf6c81c7565ebd7c7a5afde38b48d50": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w014-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "7139bbd28dedd8aec36b4b0d060cfbef3e167db0f3a2bbbb334636f0a44bddab": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database. 27 Z",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database. 27 Z",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "10508b1055264adf4050d7f7d934d096cabfbda19ce0be1080cf009519439d9e": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.a-bot-device/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "9bdcdcee60083890b7894b01ab29a0d7cef4654852037edf0906a2939ec137c3": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w001-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB 3 Hub Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB 3 Hub Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "00d6c5c9b426f9975f6477b09ad4a664545c99115d0401f90f0b572806ad72a2": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-retry-w002-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "58e26777f01a7c6cd58d39098c01fdcd1f3d6a81df348a46baa9966f695ec7b4": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w004-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w006-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w004-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "e4c2e5309e22014dcc27b34333bef285d3e3043334fe900ca5323b4f559c5bbc": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w011-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w010-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB Attached Storage",
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB Attached SCSI Storage (RDC)",
+      "inf": ""
+    }
+  },
+  "72ace3130788268f2ba9b7237c3bce629f41c4804c4c921d56d686e1780899c2": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w017-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "4dfc430f96e3372ae502551cc32a911f850ea9428dfd0afff2256f2b56c5c300": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "462af4567e1c3bb025a49fd89ccc54f09d43b2715a706bf4ebd1be99e13aefb6": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10.treefreeze.d-bot-uas/98se/screens/gui-w017-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "255f4d82138541f8e2719f7822bf327d68c8b518a0401166e9628559349ecea7": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w005-wizard.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w004-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w005-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w004-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w003-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w004-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: USB Attached Storage A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "bd079aa01e7cea22bc7d8b6ea68760c5abe9297b70cd483e5d1cf92e65736717": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w007-wizard.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w006-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w007-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w006-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w005-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w006-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "977d14951e9ed899823c76fef782f3d87843cd93af8685a45b6683029687f9df": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w008-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w009-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w008-wizard.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w007-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w008-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a location: Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a location: Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "37e497c4d2240d17ce36b5a03340aadfb60c38195b449a0288dbde7ecc22000a": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box2/runs/tf10c.treefreeze.c-uas-disk/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w011-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CARDCUSBWSB Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB Attached Storage",
+      "CARDCUSBWSB"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CARDCUSBWSB Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB Attached SCSI Storage (RDC)",
+      "inf": ""
+    }
+  },
+  "79683c0a3cd9a1149d0b9817d894575556e4341412d32b572d22b26f41ee7633": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w001-pnp-progress.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w001-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "PCl Universal Serial Bus Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "PCl Universal Serial Bus Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "d029c39d94c19545d61c8b2f8151e5a03ea1f3206b07366e247de0d001a28c77": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w013-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w013-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w013-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w013-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w013-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w014-copy-files-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: Windows SB Second Edition CD-ROM Destination: Scanning . 33 Z Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: Windows SB Second Edition CD-ROM Destination: Scanning . 33 Z Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "00f31458f8163c288c236414922ae39a97fbeb7dbcf4874df2ebefbeb76dc593": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "114ed68cd15c9ba205652bd509293dd6c6c655178a86e545e432d492a2876ded": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "d35e238885fa6ed48be4d6d710edb165785e94c7efaf29bd92a4452abde6bb0c": {
+    "paths": [
+      "treefreeze/tf-fail/tf10/box3/runs/tf10.treefreeze.b-stop/98se/screens/gui-w031-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w033-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU",
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back Cancel",
+      "trusted": true,
+      "page": "wizard-progress"
+    }
+  },
+  "5450e9acb535f68551a1924bfc5a42a810a7902557a9fc5fa56425c5c7c37c32": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w013-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "ab9b2e32deaced3e6ab56fe00b43dce95717ebfe66dbddac59019404a6cf4f51": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.a-bot-device/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "cba70c5b7cbfa8bfe6b73798e61e488c2cccce13e931ae0383c04897f1927e55": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w002-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w004-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w003-pnp-progress.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w002-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB Attached HBA Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB Attached HBA Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "90d54e7f8fe77d02ed2b99eeee563414a3d21b1e4987a449df5599ffb500b486": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w013-wizard.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w013-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "f7df664bcf1799f90a3a8ace754f2020b1fb95133e4bd8b47f80f353d4a4acaa": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w014-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w015-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "LISB mass storage (bulk-only) [RDC)"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "7ab4341c1922794573771a4a7bad73ac0a1a3e44fe3c81629bc683190b1707e8": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w016-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w017-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "9017a14c4ab4f025c68cd5b53c81afc88be1e4f81ae05151d2aa3a0798299cbc": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w018-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w019-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Wi ows Update Specify a location: C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Wi ows Update Specify a location: C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "a42b256962782b0033da556b303cfaefa7557877fce16fa6cdf94eb79bfe0e80": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-retry-w020-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "LISB mass storage [bulk-only] [RDC]",
+      "CAWINDOWSMNF\\RDCUMSC.INF"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB mass storage (bulk-only) (RDC)",
+      "inf": "C:\\WINDOWS\\INF\\RDCUMSC.INF"
+    }
+  },
+  "734cda7a1c6bc615b9b337e6038d2a37209614b95202a71aa6f044460091573d": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w013-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "USB 3 Controller [Red Hat QEMU",
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back Cancel",
+      "trusted": true,
+      "page": "wizard-progress"
+    }
+  },
+  "e67481e928b884fe1b9fd93d1ab20675bcdb475c8982f30dc7bf56c4336c87c4": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w014-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w013-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "f43d88a686a7bbe5035256898f42e384024d5e4da87ee9bb97a2590db08e7b23": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2/runs/tf11.treefreeze.d-bot-uas/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database. 37 Z",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database. 37 Z",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "887b43fbfda9cf986f514475814cc2aef33425ccd8a3d829ef97058c347001c1": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf11/box2c/runs/tf11c.treefreeze.c-uas-disk/98se/screens/gui-w013-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "USB Attached Storage Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "3ca7f6688404fdc4db2647db940c286b8b79891b1855e1b104f63bf6454e5a4d": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-retry-w011-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back",
+    "trusted": true,
+    "core": "wizard-progress",
+    "textual": [
+      "driver-ready"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB Attached Storage Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back",
+      "trusted": true,
+      "page": "wizard-progress"
+    }
+  },
+  "75aaf2f48144cca8c0fe2de5886735c988eafb8cc5ae45a6b3a95832b5c14785": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w014-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w014-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w015-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w014-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-w014-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back",
+    "trusted": true,
+    "core": "wizard-progress",
+    "textual": [
+      "driver-ready"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: USB 3 Controller [Red Hat QEMU Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: < Back",
+      "trusted": true,
+      "page": "wizard-progress"
+    }
+  },
+  "f56b10ccd7fef2b824c5b7f7338cc4b5cb3dd6b1292fdc525a4c76949447ee69": {
+    "paths": [
+      "treefreeze/tf-fail/tf11/box3/runs/tf11.treefreeze.b-stop/98se/screens/gui-w017-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "afd6124db63ee30cfc488747e0d328638d742d4418de4c8b85d699f1a3bb5d66": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database. 21 Z",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database. 21 Z",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "6879e5c6bb7a3fea0540e7c6e7c1eae9690de04627878aa7ece44e74169c5aa6": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-bot-device/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "171a4da273058eee0f853b9c3897ac3227cd29aae5d3778960a033c01b7e525e": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-retry-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w012-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-retry-w011-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-retry-w010-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-stop/98se/screens/gui-retry-w009-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB Attached Storage One of the other drivers. View List... Cancel",
+    "trusted": true,
+    "core": "updated-driver",
+    "textual": [
+      "updated-driver"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "radio": true,
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB Attached Storage One of the other drivers. View List... Cancel",
+      "trusted": true,
+      "page": "updated-driver",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "19807863db723a21bf84dba0cb3febaf152bccdd751bb9a39bef65bf24be03d8": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w013-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w017-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w017-copy-files-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "132e4743c2a695c3f502a888aacf4fab4eb18b89f26d13e310a72466b40231f9": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "89d527e9c40f64edce81477e754a1eb25964ca46309cd9c5239cf518f35a47f5": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-device/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "e8b1443e101885ccee9e7ab17be5027bddf59b096c8787eb7b1b2a4dfa489639": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.a-uas-disk-cli/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "a35ccc7cb5702b42a9e8d3aed5718ec9e5dc7530ac66cba383bbbd23c2dfba7b": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "94b7f81e42b96c08fd9388775e785fb51153f4b6fdf5b5e91b92b5278d3fe341": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.b-descriptors/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database. 45 Z",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database. 45 Z",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "3066912c8dc5fe6c7c6bc5e3ce4badd00c7cff6b19cf3d2c9c8c0c9b21fd9ade": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "ac80fa8b930a8dd018f309b446aea4196ae6dae4ed2d28db070abf4fb2fe36b2": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.d-bot-uas/98se/screens/gui-w017-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w035-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "e703c9b4954e77f150d4d01cb2bcbdd64547f121414dd03cceb054aceec34c3c": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w003-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB Hub Windows is installing the software for your new hardware.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB Hub Windows is installing the software for your new hardware.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "69b2fbd4ae1db39419353dea4b2003f089bc250ce7d7c8d7f9102b4dc5a8d483": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w004-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB 3 Hub Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB 3 Hub Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "391ffa69913665165d10eabb2f64e1043124befb8191b3cc6e676e4f06950d10": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-retry-w005-pnp-progress.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "USB 3 Hub Windows is installing the software for your new hardware.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "d2f610867d5860e52b7b5b6ea50fb6f78860e49fd2a95f38530f6cd778acef62": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12.treefreeze.e-late-cli/98se/screens/gui-w014-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "a01fe085035ea97b26c4ca0fc6ac0e7f432198721d3473d2251636ea862119ad": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-device/98se/screens/gui-w009-wizard-seen.png",
+      "treefreeze/tf-fail/tf12/box2/runs/tf12c.treefreeze.c-uas-disk/98se/screens/gui-w009-wizard-seen.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB Attached Storage One of the other drivers View List... Cancel",
+    "trusted": true,
+    "core": "updated-driver",
+    "textual": [
+      "updated-driver"
+    ],
+    "fields": [
+      "USB Attached Storage"
+    ],
+    "radio": true,
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows has found an updated driver for this device. and also some other drivers that should work with this device. What do you want to install? updated driver USB Attached Storage One of the other drivers View List... Cancel",
+      "trusted": true,
+      "page": "updated-driver",
+      "device": "USB Attached SCSI Storage (RDC)"
+    }
+  },
+  "bc66439413a5fbcc9fdbd1b2d37d235a5550b77bcb00e57be4b36739a11c994b": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk/98se/screens/gui-w017-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "9b2d8a6821c38abb5124f40f5cebe9582ea507b3ffc2561612eb4c221f06cb37": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w013-file copy progress-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: C: WSBTEST\\rdcuxhci.sys Destination: Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: C: WSBTEST\\rdcuxhci.sys Destination: Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "5af6486043a2d8131430fcc5a1381f35315d41ed713040ea30c8d8b2d276a02c": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w014-file copy progress-seen.png",
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w013-copy-files-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: Windows SB Second Edition CD-ROM Destination: Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: Windows SB Second Edition CD-ROM Destination: Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "147bb9a93ed80541092ecafe6d45e1457e8406a9c1f1e3af7ac3e5f7402585ea": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w044-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "a761a6477925c036f40a918eba268d57c417a04df0ad9d0ad05d06fb30ad9a91": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-bot-disk-cli/98se/screens/gui-w045-driver database progress-seen.png",
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.b-held-stop/98se/screens/gui-w035-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "098ebc1bb33188fc4789b0ee0f3f7b31b525053b3757a3cdf1ade52438f6b34d": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w008-controller-source.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      "3BTEST"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. floppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "e75fd1445b80ee39944ac3cff0ff6a0df6b95a247094a30ff9e971313d05e52d": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w013-file copy progress-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: C: WSBTEST\\rdcuxhci.sys Destination: 33 Z Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: C: WSBTEST\\rdcuxhci.sys Destination: 33 Z Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "44fbd0bbb1bbee99f669c594b331bf7f3d1605a4660f7a25e2505609df8ea819": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w014-file copy progress-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: Windows SB Second Edition CD-ROM Destination: Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: Windows SB Second Edition CD-ROM Destination: Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "924174327dff2e5be26f801cf9b0db882f2914696be5fae06c3f8295d6cca2b6": {
+    "paths": [
+      "treefreeze/tf-fail/tf12/box3/runs/tf12.treefreeze.a-uas-disk/98se/screens/gui-w035-driver database progress-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "718e59b7973219cd10de4beb14bc6dd8fbb6e9718a5286824ff6ef700d86239f": {
+    "paths": [
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w014-copy-files-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "9c05c0f6090081f382ab835d7dea38f1405328fef360febbce2cfb4a4207f075": {
+    "paths": [
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-bot-disk/98se/screens/gui-w017-copy-files-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database. 25 Z",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database. 25 Z",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "892482f22618219900d970649898ae7f9dbbf83d8a080696b5f6e63c2f2d14ca": {
+    "paths": [
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w013-copy-files-seen.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      312,
+      173
+    ],
+    "text": "Source: Destination: Cancel",
+    "trusted": true,
+    "core": "copy-progress",
+    "textual": [
+      "copy-progress"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "Source: Destination: Cancel",
+      "trusted": true,
+      "page": "copy-progress"
+    }
+  },
+  "d3d13d046dbda24170c027e9f455b734a2a2f9c1e64d6e72b134ef6f5f005058": {
+    "paths": [
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w035-copy-files-seen.png"
+    ],
+    "title": "",
+    "size": [
+      255,
+      117
+    ],
+    "text": "Please wait while Windows builds a driver information database.",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Driver database",
+      "text": "Please wait while Windows builds a driver information database.",
+      "trusted": true,
+      "page": "database-progress"
+    }
+  },
+  "b1323ed3abc83b252926960ec732f2022ea7c36f190d8bd185b629b5af16051c": {
+    "paths": [
+      "treefreeze/tf-fail/tf8b/box3/runs/tf8b.treefreeze.a-uas-disk/98se/screens/gui-w036-restart-seen.png"
+    ],
+    "title": "System Settings Change",
+    "size": [
+      357,
+      116
+    ],
+    "text": "",
+    "trusted": true,
+    "core": "restart-progress",
+    "textual": [
+      "restart-progress"
+    ],
+    "confirmed": {
+      "title": "System Settings Change",
+      "text": "",
+      "trusted": true,
+      "page": "restart-progress"
+    }
+  },
+  "e00718d36f480ab0fe218dfc98f641c054b52f72a7c5553d03372bc308636e1c": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w003-box.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w004-box.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w005-box.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w006-box.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "Unknown Device Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "Unknown Device Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "a202cb1dcf10e6e87b031f0b0c2cefb2bfc2aea8b4a402c913094a035bf806ed": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w007-box.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "PCI Bridge Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "PCI Bridge Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "b137f9b426f124445531eba4922c2170f74d8c2e1b8f725e4a715e9d904f8d62": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w008-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-retry-w009-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-w006-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Please wait while Windows searches for a new driver for this device... Windows drivers < Back Cancel",
+    "trusted": true,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Please wait while Windows searches for a new driver for this device... Windows drivers < Back Cancel",
+      "trusted": true,
+      "page": "wizard-progress"
+    }
+  },
+  "bf46f180e06696532c471a33bc7e07bb302f4ae6bc5e40efed9a7c7f05860481": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-w001-message.png"
+    ],
+    "title": "",
+    "size": [],
+    "text": "",
+    "trusted": false,
+    "core": null,
+    "textual": [],
+    "confirmed": {
+      "title": "",
+      "text": "",
+      "trusted": false,
+      "page": null
+    }
+  },
+  "784e849acfb22cac66568db6455894d2b0c4025e69e407a31332675deedb52f1": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-w003-box.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-w004-box.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r3/98se/screens/hubs-w005-box.png"
+    ],
+    "title": "New Hardware Found",
+    "size": [
+      384,
+      83
+    ],
+    "text": "QEMU Monitor Windows has found new hardware and is locating the software for it.",
+    "trusted": true,
+    "core": "hardware-searching",
+    "textual": [
+      "hardware-searching"
+    ],
+    "confirmed": {
+      "title": "New Hardware Found",
+      "text": "QEMU Monitor Windows has found new hardware and is locating the software for it.",
+      "trusted": true,
+      "page": "hardware-searching"
+    }
+  },
+  "af1ea783a038741d622129b1ff8c7bfcf4b9baad1797f37de165652863f52720": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w001-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "LISB mass storage (bulk-only) [RDC)"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "ee2f7c664a4e3c8ac808b51e1722af8dfb0714bfb954fb5f33cb538d7012d0eb": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w002-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+    "trusted": true,
+    "core": "search-choice",
+    "textual": [
+      "search-choice"
+    ],
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "What do you want Windows to do? \u2022 Search for the best driver for your device. : (Recommended]. Display a list of all the drivers in a specific location. so you can select the driver you want. Cancel",
+      "trusted": true,
+      "page": "search-choice"
+    }
+  },
+  "d71d8f68cd50e2243e327739ae04a5bd07d4c498b3196eca7aaf6ff0cf534823": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w003-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+    "trusted": true,
+    "core": "search-locations",
+    "textual": [
+      "search-locations"
+    ],
+    "fields": [
+      ""
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows \"ill search for new drivers in its driver database on your hard drive. and in any of the following selected locations. Click Next to start the search. Eloppy disk drives CD-ROM drive Microsoft Windows Update Specify a Jocatio C:WSBTEST Browse... Cancel",
+      "trusted": true,
+      "page": "search-locations"
+    }
+  },
+  "78674a344c0c8ff202b4517ad4b28bd522d7587681754692a70ac19e1d612415": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w004-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+    "trusted": true,
+    "core": "driver-ready",
+    "textual": [
+      "driver-ready"
+    ],
+    "fields": [
+      "LISB mass storage [bulk-only] [RDC]",
+      "CAWINDOWSMNF\\RDCUMSC.INF"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "Windows driver file search for the device: LISB mass storage [bulk-only] [RDC] Windows is now ready to install the best driver for this device. Click Back to select a different driver. or click Next to continue. Location of driver: CAWINDOWSMNF\\RDCUMSC.INF Cancel",
+      "trusted": true,
+      "page": "driver-ready",
+      "device": "USB mass storage (bulk-only) (RDC)",
+      "inf": "C:\\WINDOWS\\INF\\RDCUMSC.INF"
+    }
+  },
+  "798eca734126c21d3a85944bdc8e95f598044a29675898d2162b245ecfc0a7f6": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w005-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "LISB mass storage [bulk-only] [RDC] Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+    "trusted": true,
+    "core": "finish",
+    "textual": [
+      "finish"
+    ],
+    "fields": [
+      "LISB mass storage [bulk-only] [RDC]"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "LISB mass storage [bulk-only] [RDC] Windows has finished installing the software that your new hardware device requires. < Back Cancel",
+      "trusted": true,
+      "page": "finish",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "5788f806c5771fe77f574ddcd5a6b9eccb10fc4a89854acaa133cc82f547d0ab": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w006-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w007-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w008-wizard.png",
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-retry-w009-wizard.png"
+    ],
+    "title": "Add New Hardware Wizard",
+    "size": [
+      435,
+      300
+    ],
+    "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+    "trusted": true,
+    "core": "welcome",
+    "textual": [
+      "welcome"
+    ],
+    "fields": [
+      "LISB mass storage (bulk-only) [RDC)"
+    ],
+    "nav": true,
+    "confirmed": {
+      "title": "Add New Hardware Wizard",
+      "text": "This \"izard searches for new drivers for: LISB mass storage [bulk-only] [RDC] A device driver is a software program that makes a hardware device work. < Back Cancel",
+      "trusted": true,
+      "page": "welcome",
+      "device": "USB mass storage (bulk-only) (RDC)"
+    }
+  },
+  "65d52ad8f263d751d7641628fcaab3b8c41fc48a33d1287e37ba1cc3b19ee9a4": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w003-insert-disk.png"
+    ],
+    "title": "Insert Disk",
+    "size": [
+      392,
+      96
+    ],
+    "text": "Please insert the disk label 'PIDC LISB Driver Disk'. and then click tiK",
+    "trusted": true,
+    "core": "insert-disk",
+    "textual": [
+      "insert-disk"
+    ],
+    "confirmed": {
+      "title": "Insert Disk",
+      "text": "Please insert the disk label 'PIDC LISB Driver Disk'. and then click tiK",
+      "trusted": true,
+      "page": "insert-disk"
+    }
+  },
+  "0706f9d01607040c1973d12fcf26209bf5d7643b5866a4c6597803be269e6ba4": {
+    "paths": [
+      "postsplit/hubleg/results/hubleg-98se-release-r4/98se/screens/hubs-w004-copy-files.png"
+    ],
+    "title": "Copying Files...",
+    "size": [
+      375,
+      179
+    ],
+    "text": "The file 'rdcuxhci.sys' on RDC LISB Driver Disk cannot be found. Insert RDC LISB Driver Disk in the selected drive. and click 0K. Copy files from: Cancel D etails... Browse...",
+    "trusted": true,
+    "core": "copy-files",
+    "textual": [
+      "copy-files"
+    ],
+    "confirmed": {
+      "title": "Copying Files...",
+      "text": "The file 'rdcuxhci.sys' on RDC LISB Driver Disk cannot be found. Insert RDC LISB Driver Disk in the selected drive. and click 0K. Copy files from: Cancel D etails... Browse...",
+      "trusted": true,
+      "page": "copy-files"
+    }
+  }
+}

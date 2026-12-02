@@ -321,8 +321,8 @@ static VOID cmLogLine(PVOID context, const UCHAR *bytes, ULONG n)
 /* IRQL: PASSIVE_LEVEL only, as its header says (the connection-manager thread;
  * the PnP stop path once the thread has ended). Takes LogLock twice, around
  * the drain and around the end of the flush, and holds none while the lines
- * are printed; cmThread holds none at its call, and cmNhiStop's call
- * (rdcu_cm_nhi.c) was not read for one. */
+ * are printed. cmThread, cmNhiStop and CmDmaClose hold no lock at their
+ * calls. The last two call on the PnP path after thread rundown. */
 VOID CmLogEmit(PCM_NHI nhi, ULONG reason)
 {
     KIRQL irql;

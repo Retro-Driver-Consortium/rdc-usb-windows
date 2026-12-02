@@ -1080,8 +1080,9 @@ foreach ($bin in $Path) {
     $list = Join-Path $ListDir ("{0}-{1}.allow" -f $name, $img.Arch)
     # A binary of rdc-usb-function-drivers is held to that repository's own list
     # (design record 0012, section 11.4), which scripts\build-class.ps1 puts
-    # beside its output, out\class\<driver>: rows of MODULE!SYMBOL, for every
-    # flavour; <image>.imports for an x86 image, <image>.amd64.imports for an
+    # beside its output: out\basic\uas for UAS, out\class\<driver> for the
+    # others. The list has MODULE!SYMBOL rows for every flavour and is named
+    # <image>.imports for an x86 image, <image>.amd64.imports for an
     # amd64 one (design record 0012, section 11.12). A list here of the same
     # name comes first.
     if ($ReleaseScope -eq "98-up" -and $BootConverter -eq "" -and $kind -eq "PE" -and
@@ -1094,7 +1095,8 @@ foreach ($bin in $Path) {
     $classRows = $null
     if (-not (Test-Path -LiteralPath $list -PathType Leaf) -and ($img.Arch -eq "x86" -or $img.Arch -eq "amd64")) {
         $classTail = if ($img.Arch -eq "amd64") { ".amd64.imports" } else { ".imports" }
-        $classLists = @(Get-ChildItem -Path (Join-Path $Root "out\class\*\$([System.IO.Path]::GetFileNameWithoutExtension($name))$classTail") -File -ErrorAction SilentlyContinue)
+        $fdListDir = if ($name -eq "rdcuas.sys") { "out\basic\uas" } else { "out\class\*" }
+        $classLists = @(Get-ChildItem -Path (Join-Path $Root "$fdListDir\$([System.IO.Path]::GetFileNameWithoutExtension($name))$classTail") -File -ErrorAction SilentlyContinue)
         if ($classLists.Count -eq 1) {
             $list = $classLists[0].FullName
             $classRows = @([System.IO.File]::ReadAllLines($list) | ForEach-Object { if ($_.Trim() -eq "" -or $_.Trim().StartsWith("#")) { $_ } else { "$($_.Trim()) all" } })

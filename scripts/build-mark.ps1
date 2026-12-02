@@ -44,7 +44,8 @@ param(
     [string[]]$Arch = @("x86", "amd64"),
     [string]$CoreDir = "",
     [string]$Msvc6 = "",
-    [string]$Wdk = ""
+    [string]$Wdk = "",
+    [switch]$IndependentArch
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,7 +74,8 @@ foreach ($l in $legs) {
     if ($null -ne $why) { Write-Err "$($l.Image): $why"; exit 1 }
 }
 
-$stage = Join-Path $Root "out\wdm\mark\stage"
+$stageName = if ($IndependentArch -and $Arch.Count -eq 1) { "stage-$($Arch[0])" } else { "stage" }
+$stage = Join-Path $Root "out\wdm\mark\$stageName"
 try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
 $mk = Join-Path $stage "mark"
 [void](New-Item -ItemType Directory -Path $mk -Force)

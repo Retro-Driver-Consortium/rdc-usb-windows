@@ -162,7 +162,6 @@ static void test_switches(void)
     refused[n++] = &o.AllClass;
     refused[n++] = &o.Takeover;
     refused[n++] = &o.Storage;
-    refused[n++] = &o.Free;
     o.Pfw = 1;
     CHECK(inst_w95_switches(&o) == NULL, "/rdcupfw is taken");
     o.Pfw = 0;
@@ -177,7 +176,6 @@ static void test_switches(void)
     o.NoTbNet = 0;
     refused[n++] = &o.Devices;
     refused[n++] = &o.Eject;
-    refused[n++] = &o.StageCount[1];
     for (i = 0; i < n; i++) {
         *refused[i] = 1;
         CHECK(inst_w95_switches(&o) != NULL, "a switch the route does not take");

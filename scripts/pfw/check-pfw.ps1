@@ -3,7 +3,8 @@
 #
 #   check-pfw.ps1 <image> [-Root <tree>] [-Qemu] | -SelfTest
 #
-#   - an LE image whose one entry point is the DDB named "RDCUPFW ";
+#   - an LE image with code in object 1 and data in object 2, whose one
+#     entry point is the DDB named "RDCUPFW " in the data object;
 #   - the SDK version 4.00 (0400h) in the device block and in the LE header,
 #     the one Windows 95 loads (roadmap question 710);
 #   - every VxD service it calls (an "int 20h" followed by the service's dword
@@ -20,7 +21,7 @@
 #     30, section 6.1: the DDK's linker once resolved fixups to FFFFF0xxh).
 #
 # -SelfTest runs that fixup check over synthetic fixup tables, one that passes
-# per shape and one per refusal, and reads no image.
+# per shape and one per refusal, including cross-object fixups.
 #
 # The service scan reads the code object's bytes as they are in the file: VMM
 # patches each dynalink into a direct call only when it first runs.
@@ -154,6 +155,26 @@ function Test-LeFixupCheck {
             $fails += ("self-test: {0}: {1} fault(s), expected {2}: {3}" -f $c[0], $got.Count, $(if ($c[1] -eq 1) { 'some' } else { 'none' }), ($got -join '; '))
         }
     }
+    # One page per object. The code refers to data and the data back to code.
+    $img = New-Object byte[] 0x10E
+    [BitConverter]::GetBytes([uint32]2).CopyTo($img, 0x14)
+    [BitConverter]::GetBytes([uint32]0x200).CopyTo($img, 0x28)
+    [BitConverter]::GetBytes([uint32]0xC4).CopyTo($img, 0x40)
+    [BitConverter]::GetBytes([uint32]2).CopyTo($img, 0x44)
+    [BitConverter]::GetBytes([uint32]0xF4).CopyTo($img, 0x68)
+    [BitConverter]::GetBytes([uint32]0x100).CopyTo($img, 0x6C)
+    [BitConverter]::GetBytes([uint32]0x100).CopyTo($img, 0xC4)
+    [BitConverter]::GetBytes([uint32]1).CopyTo($img, 0xD0)
+    [BitConverter]::GetBytes([uint32]1).CopyTo($img, 0xD4)
+    [BitConverter]::GetBytes([uint32]0x80).CopyTo($img, 0xDC)
+    [BitConverter]::GetBytes([uint32]2).CopyTo($img, 0xE8)
+    [BitConverter]::GetBytes([uint32]1).CopyTo($img, 0xEC)
+    [BitConverter]::GetBytes([uint32]7).CopyTo($img, 0xF8)
+    [BitConverter]::GetBytes([uint32]14).CopyTo($img, 0xFC)
+    ([byte[]]@(7, 0, 0x10, 0, 2, 0x40, 0, 7, 0, 0x18, 0, 1, 0x90, 0)).CopyTo($img, 0x100)
+    if (@(Get-LeFixupFaults $img 0).Count -ne 0) { $fails += 'self-test: valid cross-object fixups refused' }
+    $img[0x105] = 0x80
+    if (@(Get-LeFixupFaults $img 0).Count -ne 1) { $fails += 'self-test: fixup past data object accepted' }
     return $fails
 }
 
@@ -180,20 +201,27 @@ $nobj = [int](U32 ($le + 0x44)); $ot = $le + [int](U32 ($le + 0x40)); $om = $le 
 # page count and its bytes within the file: any other page type is refused,
 # since what the loader maps for it is not the file's bytes these checks read.
 $npages = [int](U32 ($le + 0x14))
+if ($nobj -ne 2 -or (U32 ($ot + 8)) -ne 0x2045 -or (U32 ($ot + 32)) -ne 0x2047) {
+    Bad 'expected LE object 1 with flags 2045h and object 2 with flags 2047h'
+    exit 1
+}
 $mem = @{}
 for ($o = 0; $o -lt $nobj; $o++) {
     $vs = [int](U32 ($ot + 24 * $o)); $pti = [int](U32 ($ot + 24 * $o + 12)); $npe = [int](U32 ($ot + 24 * $o + 16))
-    $buf = New-Object byte[] ($vs + $ps)
+    $buf = New-Object byte[] $vs
     for ($k = 0; $k -lt $npe; $k++) {
         $e = $om + 4 * ($pti + $k - 1)
-        $pn = ($d[$e] -shl 16) -bor ($d[$e + 1] -shl 8) -bor $d[$e + 2]
+        $pn = ([int]$d[$e] -shl 16) -bor ([int]$d[$e + 1] -shl 8) -bor $d[$e + 2]
         if ($d[$e + 3] -ne 0) { Bad ('object {0} page {1}: page type {2}, not a file page' -f ($o + 1), $k, $d[$e + 3]); continue }
         if ($pn -lt 1 -or $pn -gt $npages) { Bad ('object {0} page {1}: page number {2} outside 1..{3}' -f ($o + 1), $k, $pn, $npages); continue }
         $src = $dp + ($pn - 1) * $ps
         # A whole page, but the module's last, whose size the header gives.
         $len = $(if ($pn -eq $npages) { [int](U32 ($le + 0x2C)) } else { $ps })
         if ($src + $len -gt $d.Length) { Bad ('object {0} page {1}: its {2} bytes run past the file end' -f ($o + 1), $k, $len); continue }
-        [Array]::Copy($d, $src, $buf, $k * $ps, $len)
+        $offset = $k * $ps
+        $copy = [Math]::Min($len, $vs - $offset)
+        if ($copy -le 0) { Bad ('object {0} page {1}: outside the object' -f ($o + 1), $k); continue }
+        [Array]::Copy($d, $src, $buf, $offset, $copy)
     }
     $mem[$o + 1] = $buf
 }
@@ -213,6 +241,10 @@ if ($d[$et + 9] -ne 0) { Bad 'the entry table has more than the one entry' }
 if ($d[$et] -ne 1 -or $d[$et + 1] -ne 3) { Bad ('the entry table is not one 32-bit entry (count {0}, type {1})' -f $d[$et], $d[$et + 1]) }
 else {
     $eobj = [int](U16 ($et + 2)); $eoff = [int](U32 ($et + 5))
+    if ($eobj -ne 2 -or $eoff -lt 0 -or $eoff -gt $mem[2].Length - 0x50) {
+        Bad 'the DDB entry lies outside object 2'
+        exit 1
+    }
     $name = [System.Text.Encoding]::ASCII.GetString($mem[$eobj], $eoff + 12, 8)
     if ($name -cne 'RDCUPFW ') { Bad "the DDB's name is '$name', not 'RDCUPFW '" }
     $sdk = [BitConverter]::ToUInt16($mem[$eobj], $eoff + 4)
@@ -234,14 +266,12 @@ foreach ($l in (Get-Content -LiteralPath (Join-Path $repo $allowRel))) {
 }
 if ($allow.Count -eq 0) { Bad "no service row in $allowRel" }
 $seen = @{}
-foreach ($o in $mem.Keys) {
-    $b = $mem[$o]
-    for ($i = 0; $i -lt $b.Length - 6; $i++) {
-        if ($b[$i] -eq 0xCD -and $b[$i + 1] -eq 0x20) {
-            $svc = [BitConverter]::ToUInt32($b, $i + 2)
-            if (-not $allow.ContainsKey($svc)) { Bad ('object {0} offset 0x{1:X}: int 20h service 0x{2:X8} is not in {3}' -f $o, $i, $svc, $allowRel) }
-            $seen[$svc] = 1
-        }
+$code = $mem[1]
+for ($i = 0; $i -le $code.Length - 6; $i++) {
+    if ($code[$i] -eq 0xCD -and $code[$i + 1] -eq 0x20) {
+        $svc = [BitConverter]::ToUInt32($code, $i + 2)
+        if (-not $allow.ContainsKey($svc)) { Bad ('code offset 0x{0:X}: int 20h service 0x{1:X8} is not in {2}' -f $i, $svc, $allowRel) }
+        $seen[$svc] = 1
     }
 }
 foreach ($k in $allow.Keys) { if (-not $seen.ContainsKey($k)) { Bad ('{0}: a row never called: {1}' -f $allowRel, $allow[$k]) } }
@@ -256,13 +286,14 @@ if (-not $found) { Bad "no stamp 'RDCUPFW.VXD $ver' in the image's mapped object
 
 # The release image writes to no debug port.
 if (-not $Qemu) {
-    for ($i = 0; $i -lt $d.Length - 5; $i++) {
+    $code += [byte[]]@(0, 0, 0, 0)
+    for ($i = 0; $i -lt $mem[1].Length; $i++) {
         # Byte patterns only; scripts\build-pfw.ps1 also disassembles every
         # release object and refuses a port instruction outside pfw_io.obj.
-        if (($d[$i] -eq 0xE6 -and $d[$i + 1] -eq 0xE9) -or ($d[$i] -eq 0xE7 -and $d[$i + 1] -eq 0xE9) -or
-            ($d[$i] -eq 0x66 -and $d[$i + 1] -eq 0xBA -and $d[$i + 2] -eq 0xE9 -and $d[$i + 3] -eq 0) -or
-            ($d[$i] -eq 0xBA -and $d[$i + 1] -eq 0xE9 -and $d[$i + 2] -eq 0 -and $d[$i + 3] -eq 0 -and $d[$i + 4] -eq 0)) {
-            Bad ('file offset 0x{0:X}: a write to port 0E9h in the release image' -f $i)
+        if (($code[$i] -eq 0xE6 -and $code[$i + 1] -eq 0xE9) -or ($code[$i] -eq 0xE7 -and $code[$i + 1] -eq 0xE9) -or
+            ($code[$i] -eq 0x66 -and $code[$i + 1] -eq 0xBA -and $code[$i + 2] -eq 0xE9 -and $code[$i + 3] -eq 0) -or
+            ($code[$i] -eq 0xBA -and $code[$i + 1] -eq 0xE9 -and $code[$i + 2] -eq 0 -and $code[$i + 3] -eq 0 -and $code[$i + 4] -eq 0)) {
+            Bad ('code offset 0x{0:X}: a write to port 0E9h in the release image' -f $i)
         }
     }
 }

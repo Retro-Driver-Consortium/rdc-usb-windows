@@ -3810,15 +3810,14 @@ static VOID cmU4LogPorts(PCM_NHI nhi)
  */
 /* IRQL: PASSIVE_LEVEL, on the connection-manager thread (the file's header;
  * configuration reads and the core's sequences, which sleep). Called by
- * cmStartActivate. No lock taken, and none held by its callers at the call.
+ * cmStartActivate with no lock held. CmDmaOpen also runs without a lock.
  */
 static VOID cmU4Activate(PCM_NHI nhi)
 {
     CmLogNote(nhi, "u4.select.route", nhi->Sel.Route);
     CmLogNote(nhi, "u4.select.experimental", nhi->Sel.Experimental ? 1UL : 0);
     CmLogNote(nhi, "u4.select.forced", nhi->Sel.Forced ? 1UL : 0);
-    nhi->DmaBytes = TBT_RING_U4_DMA_BYTES;
-    if (!NT_SUCCESS(CmDmaOpen(nhi))) {
+    if (!NT_SUCCESS(CmDmaOpen(nhi, TBT_RING_U4_DMA_BYTES))) {
         cmInert(nhi, CM_INERT_RESOURCES);
         return;
     }
@@ -4145,7 +4144,7 @@ static VOID cmStartActivate(PCM_NHI nhi, ULONG mode)
         return;
     }
 
-    if (!NT_SUCCESS(CmDmaOpen(nhi))) {
+    if (!NT_SUCCESS(CmDmaOpen(nhi, TBT_RING_DMA_BYTES))) {
         cmInert(nhi, CM_INERT_RESOURCES);
         return;
     }
@@ -4438,8 +4437,8 @@ VOID CmNhiBind(PCM_NHI nhi)
 /* ---------------------------------------------------------------------- */
 
 /* IRQL: PASSIVE_LEVEL, on the connection-manager thread (the file's header).
- * Called by cmThread (rdcu_cm_thr.c). No lock taken, and none held by its
- * callers at the call. */
+ * cmThread calls with no lock held. The rundown helpers take their own
+ * locks. CmDmaClose runs with none held after interrupt and network rundown. */
 VOID CmNhiStopWork(PCM_NHI nhi)
 {
     BOOLEAN active;
@@ -4512,7 +4511,11 @@ VOID CmNhiStopWork(PCM_NHI nhi)
     CmLogNote(nhi, "cm.live.refused",
               (nhi->Live.Counters.RefusedWrites << 16) |
                   (nhi->Live.Counters.RefusedReads & 0xFFFFUL));
-    CmDmaClose(nhi);
+    CmDmaClose(nhi, FALSE);
+    if (nhi->CommonVa != NULL) {
+        nhi->Counters.BuffersKept++;
+        CmLogNote(nhi, "cm.buffer-kept", 1);
+    }
     if (powered && active &&
         !CmPowerShutdownConfig((ULONG)nhi->SystemPower, nhi->PowerOnNt)) {
         /* A stop that runs after a 9x shutdown took the system IRP down:
@@ -4786,8 +4789,9 @@ static VOID cmNhiStop(PCM_NHI nhi, ULONG reason)
 /* IRQL: PASSIVE_LEVEL, on the PnP path (the file's header: PnP IRPs on a
  * DO_POWER_PAGABLE object). The NHI's PnP dispatch, from cmDispatchPnp
  * (CmForwardSync waits). Called by cmDispatchPnp (rdcu_cm_entry.c). No lock
- * held at entry; CmNhiRevoke and CmPowerDrain take WorkLock in their own
- * sections. */
+ * held at entry or across the final DMA close, after thread, power and
+ * network PDO rundown. CmNhiRevoke and CmPowerDrain take WorkLock in
+ * their own sections. */
 NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
@@ -4796,6 +4800,13 @@ NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
     stack = IoGetCurrentIrpStackLocation(irp);
     switch (stack->MinorFunction) {
     case IRP_MN_START_DEVICE:
+        /* PnP serializes START with STOP and REMOVE. Stop (including
+         * failed START cleanup) joins the old worker before returning.
+         * This START has yet to launch the new one. A retained adapter
+         * must block START before it resets the allocation length. */
+        if (nhi->Dma != NULL) {
+            return CmCompleteIrp(irp, STATUS_DEVICE_BUSY, 0);
+        }
         cmStartDoneSet(nhi, 0);
         status = CmForwardSync(&nhi->Common, irp);
         if (NT_SUCCESS(status) && CmOldNt) {
@@ -4866,8 +4877,9 @@ NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
         CmWpuDomStop(nhi);
         CmWpuCount(nhi, FALSE);
         if (stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL) {
-            /* The function is gone: no access of any class from now, even
-             * inside a sequence the thread is running (cm_live.h). */
+            /* Revoke ordinary access even inside a sequence the thread
+             * is running (cm_live.h). Record 0155 allows the narrow BME
+             * retirement only at final REMOVE, after rundown. */
             CmNhiRevoke(nhi);
             CmNetGone(nhi);
             /* Record 21 section 4.5.14 item 4: a removal Windows
@@ -4896,6 +4908,9 @@ NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
         /* Record 35 section 6.1: the network PDO orphaned, and deleted
          * once the PnP manager has removed it. */
         CmNetRemove(nhi);
+        /* The original PDO and DMA tuples are still valid here.
+         * Reclaim before forwarding and before deleting the owner. */
+        CmDmaClose(nhi, TRUE);
         irp->IoStatus.Status = STATUS_SUCCESS;
         IoSkipCurrentIrpStackLocation(irp);
         status = IoCallDriver(nhi->Common.Lower, irp);

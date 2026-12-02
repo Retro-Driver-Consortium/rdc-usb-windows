@@ -45,7 +45,6 @@
 #include "rdcu_inst_eng.h"
 #include "rdcu_inst_btm.h"
 #include "rdcu_inst_cls.h"
-#include "rdcu_inst_ext.h"
 #include "rdcu_inst_board.h"
 #include "rdcu_wiz_lay.h"
 #include "rdcu_inst_una.h"
@@ -118,23 +117,17 @@
 #define P_PROGRESS          6
 #define P_STEPS             7
 #define P_FINISH            8
-#define P_OTHER             9   /* the free set's page, after P_COMP (record
-                                   26 sections 6.7.4 and 6.7.12)          */
-#define P_OTHERNF           10  /* the non-free set's page, after it       */
-#define P_TBT               11  /* the Thunderbolt and USB4 page, after
+#define P_TBT               9  /* the Thunderbolt and USB4 page, after
                                    P_COMP (record 26 section 5.3.5)       */
-#define P_UPGRADE           12  /* the upgrade from xHCI98's confirmation
+#define P_UPGRADE           10  /* the upgrade from xHCI98's confirmation
                                    page, after Welcome, before the install's
                                    pages (design record 0002, section 6.8;
                                    roadmap task 11.33)                    */
-#define P_CLASS             13  /* the class drivers' page, after the
-                                   Thunderbolt and USB4 page (roadmap task
-                                   11.1; design record 0002, section 9.5) */
-#define P_EXT               14  /* the external drivers' page, after the
-                                   class drivers' page (roadmap task 11.9;
-                                   design record 0002, section 9.6)        */
-#define P_BOOT              15
-#define P_COUNT             16
+#define P_CLASS             11
+#define P_BOOT              12
+#define P_BASIC             13
+#define P_MFR               14
+#define P_COUNT             15
 static int bootOffers;
 static int bootLegacy;
 static int bootCommand;
@@ -186,11 +179,9 @@ static int ehciFixed;
 static int usbOffered;
 static int usbNotHere;
 static int tbOwn;
-static int uasChoice;       /* the UAS driver's box (owner) */
-static int uasOwn;          /* its own state while the USB box is off   */
 /* The takeover box (record 26 section 5.3.10, task 49.44): shown when the
  * reading found a controller another manufacturer's driver runs; unticked
- * unless /takeover; a child of the USB drivers' box as the UAS box is. */
+ * unless /takeover; a child of the USB drivers' box. */
 static int takeHere;
 static int takeCountW;
 static char takeSvcW[64];
@@ -409,6 +400,10 @@ static int wiz_ask(void *ctx, const INST_ASK *q, char *answer, size_t cap)
     case INST_Q_DEVMGR:
         inst_copy(answer, "N", cap);
         return 1;
+    case INST_Q_STALE_USB:
+        inst_copy(answer, MessageBoxA(sheet, q->Text, "RDC USB Setup",
+                  MB_YESNO | MB_ICONQUESTION) == IDYES ? "Y" : "N", cap);
+        return 1;
     case INST_Q_BOOT_MEDIA:
         inst_copy(answer, MessageBoxA(sheet, q->Text, "Boot from USB",
                   MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES ?
@@ -532,8 +527,6 @@ static unsigned __stdcall job_main(void *arg)
         if (readCode < 0 && !uninstallMode) {
             usbChoice = inst_eng_usb_state(&usbOffered, &usbNotHere);
             ehciHere = inst_eng_ehci_box(&ehciChoice, &ehciFixed);
-            uasChoice = inst_eng_uas_state();
-            uasOwn = uasChoice;
             inst_eng_tb_state(&tbHave, &tbPresent, &tbDefault, &tbInstalled);
             /* Owner: unticked unless asked for, a
              * controller found or not (record 26 section 5.3, draft
@@ -582,7 +575,7 @@ static unsigned __stdcall job_main(void *arg)
             }
             storShown = inst_eng_stor_state(&storOffered, &storChoice,
                                             storNote, sizeof(storNote));
-            inst_eng_stor_short(storShort, sizeof(storShort));
+            inst_eng_stor_comp_note(storShort, sizeof(storShort));
             /* The other USB drivers' boxes: unticked, but by /free,
              * /nonfree and the /wdm...: switches (record 26 sections 6.7.4
              * and 6.7.11), which the read applied to the engine's choices. */
@@ -838,13 +831,12 @@ static const int helpKind[P_COUNT] = {
     INST_HK_PROGRESS,   /* P_PROGRESS                                   */
     INST_HK_STEPS,      /* P_STEPS                                      */
     INST_HK_FINISH,     /* P_FINISH                                     */
-    INST_HK_FREE,       /* P_OTHER                                      */
-    INST_HK_NONFREE,    /* P_OTHERNF                                    */
     INST_HK_TBT,        /* P_TBT                                        */
     INST_HK_SUMMARY,    /* P_UPGRADE: the confirmation, as the Summary's */
     INST_HK_CLASS,      /* P_CLASS                                      */
-    INST_HK_EXT,        /* P_EXT                                        */
-    INST_HK_BOOT        /* P_BOOT                                       */
+    INST_HK_BOOT,       /* P_BOOT                                       */
+    INST_HK_CLASS,      /* P_BASIC                                      */
+    INST_HK_CLASS       /* P_MFR                                        */
 };
 
 /* The Advanced dialog's kind, as it was opened for a tab. */
@@ -1330,8 +1322,6 @@ static void replan(void)
         return;
     }
     inst_eng_usb_choose(usbChoice);
-    uasChoice = inst_eng_uas_state();
-    uasOwn = uasChoice;
     if (ehciHere) {
         inst_eng_ehci_choice(ehciChoice);
     }
@@ -1343,7 +1333,7 @@ static void replan(void)
     inst_eng_pfw_choose(pfwChoice);
     storShown = inst_eng_stor_state(&storOffered, &storChoice, storNote,
                                     sizeof(storNote));
-    inst_eng_stor_short(storShort, sizeof(storShort));
+    inst_eng_stor_comp_note(storShort, sizeof(storShort));
     inst_eng_left_choose(leftChoice);
     EnterCriticalSection(&textLock);
     tb_clear(&planText);
@@ -1390,17 +1380,7 @@ static int comp_owed(void);
 static void comp_usb_state(HWND dlg)
 {
     int usb = IsDlgButtonChecked(dlg, IDC_C_DRIVERS) == BST_CHECKED;
-    int uas = usb && inst_eng_uas_offered();
 
-    /* The UAS driver's box, the USB drivers' child: open only while they
-     * are ticked, unticked and greyed with them, its own state back when
-     * they are ticked again (owner); on 8, 8.1 and 10 always
-     * unticked and greyed (owner). */
-    CheckDlgButton(dlg, IDC_C_UAS, (uas && uasOwn) ? BST_CHECKED :
-                                                    BST_UNCHECKED);
-    EnableWindow(GetDlgItem(dlg, IDC_C_UAS), uas &&
-                 (!inst_eng_fn_count() || inst_eng_fn_can_choose(INST_FN_UAS)));
-    EnableWindow(GetDlgItem(dlg, IDC_C_UAS_T), uas);
     /* The takeover box, the same child (record 26 section 5.3.10). */
     CheckDlgButton(dlg, IDC_C_TAKE, (takeHere && usb && takeOwn) ?
                    BST_CHECKED : BST_UNCHECKED);
@@ -1426,20 +1406,8 @@ static void comp_usb_state(HWND dlg)
     comp_layout(dlg);
 }
 
-static void comp_usb_click(HWND dlg)
-{
-    if (inst_eng_uas_follows_xhci()) {
-        uasOwn = inst_uas_default(IsDlgButtonChecked(dlg, IDC_C_DRIVERS) ==
-                                  BST_CHECKED);
-    }
-    /* The Thunderbolt box is the user's whatever this one does (task
-     * 46.22). */
-    comp_usb_state(dlg);
-}
-
 static int dlu_y(HWND dlg, int y);
 static int text_h(HDC dc, const char *text, int w, int *wide);
-static int text_h_wrap(HDC dc, const char *text, int w);
 
 /* A read-only edit box's height for a number of lines of its font: the
  * lines, its frame (the control's window less its client height) and
@@ -1466,18 +1434,6 @@ static int box_lines_h(HWND dlg, int id, int lines)
            dlu_y(dlg, 2);
 }
 
-/* The storage row's words: its sentence, then the detection's line. */
-static void comp_stor_text(const char *note, char *out, size_t cap)
-{
-    if (storShown == INST_STOR_INFO) {
-        inst_copy(out, note, cap);
-        return;
-    }
-    _snprintf(out, cap - 1, "%s\r\n%s", inst_page_text(INST_PT_STOR_T),
-              note);
-    out[cap - 1] = '\0';
-}
-
 /* Their height in pixels at the storage control's width and font. */
 static int comp_stor_h(HWND dlg)
 {
@@ -1485,13 +1441,11 @@ static int comp_stor_h(HWND dlg)
     HFONT f = (HFONT)SendMessageA(box, WM_GETFONT, 0, 0);
     HDC dc = GetDC(box);
     HFONT old = f != NULL ? (HFONT)SelectObject(dc, f) : NULL;
-    char text[1200];
     RECT cli;
     int h;
 
     GetClientRect(box, &cli);
-    comp_stor_text(storShort, text, sizeof(text));
-    h = text_h(dc, text, cli.right, NULL);
+    h = text_h(dc, storShort, cli.right, NULL);
     if (old != NULL) {
         SelectObject(dc, old);
     }
@@ -1502,7 +1456,7 @@ static int comp_stor_h(HWND dlg)
 /* The page's rows in order (record 26 section 5.3.4, task 45.28): each a
  * box and its sentence (0 for none). */
 static const int compRows[][2] = {
-    { IDC_C_DRIVERS, IDC_C_DRIVERS_T }, { IDC_C_UAS, IDC_C_UAS_T },
+    { IDC_C_DRIVERS, IDC_C_DRIVERS_T },
     { IDC_C_TAKE, IDC_C_TAKE_T }, { IDC_C_EHCI, IDC_C_EHCI_T },
     { IDC_C_STOR, IDC_C_STOR_T }, { IDC_C_TB, IDC_C_TB_T },
     { IDC_C_TRAY, 0 }, { IDC_C_FAST, 0 }, { IDC_C_RESTAGE, 0 },
@@ -1995,8 +1949,7 @@ static void comp_fill(HWND dlg)
     char text[1200];
 
     if (storShown) {
-        comp_stor_text(storShort, text, sizeof(text));
-        SetDlgItemTextA(dlg, IDC_C_STOR_T, text);
+        SetDlgItemTextA(dlg, IDC_C_STOR_T, storShort);
     }
     if (storShown == INST_STOR_BOX) {
         SetDlgItemTextA(dlg, IDC_C_STOR, inst_page_text(INST_PT_STOR));
@@ -2025,8 +1978,6 @@ static void comp_fill(HWND dlg)
                     inst_page_text(INST_PT_DRIVERS));
     CheckDlgButton(dlg, IDC_C_DRIVERS, usbChoice ? BST_CHECKED : BST_UNCHECKED);
     EnableWindow(GetDlgItem(dlg, IDC_C_DRIVERS), usbOffered);
-    SetDlgItemTextA(dlg, IDC_C_UAS, inst_page_text(INST_PT_UAS));
-    SetDlgItemTextA(dlg, IDC_C_UAS_T, inst_page_text(INST_PT_UAS_T));
     if (takeHere) {
         inst_take_box_text(takeCountW, text, sizeof(text));
         SetDlgItemTextA(dlg, IDC_C_TAKE, text);
@@ -2173,7 +2124,6 @@ static void comp_keep(HWND dlg)
 {
     int tb;
     int usb;
-    int uas;
     int stor;
     int rs;
     int lf;
@@ -2186,13 +2136,6 @@ static void comp_keep(HWND dlg)
                      : usbChoice;
     tb = tbHave && IsDlgButtonChecked(dlg, IDC_C_TB) == BST_CHECKED;
     tbOwn = tb;
-    uas = usb && IsDlgButtonChecked(dlg, IDC_C_UAS) == BST_CHECKED;
-    if (usb) {
-        if (usb == usbChoice && uas != uasChoice) {
-            inst_eng_uas_choose(uas);
-        }
-        uasOwn = uas;
-    }
     /* The Function page can offer storage when this box cannot. */
     stor = storShown && storOffered ?
            IsDlgButtonChecked(dlg, IDC_C_STOR) == BST_CHECKED : storChoice;
@@ -2220,10 +2163,9 @@ static void comp_keep(HWND dlg)
         compOwed |= 1;
     }
     if (usb != usbChoice || tb != tbChoice ||
-        uas != uasChoice || stor != storChoice ||
+        stor != storChoice ||
         rs != restageChoice || lf != leftChoice) {
         usbChoice = usb;
-        uasChoice = uas;
         tbChoice = tb;
         if (stor != storChoice) {
             inst_eng_stor_choose(stor);
@@ -2339,112 +2281,57 @@ static HWND make_px(HWND dlg, const char *cls, const char *text, DWORD style,
                     int x, int y, int w, int h, int id, HFONT font);
 static int text_h(HDC dc, const char *text, int w, int *wide);
 
-static int oth_id(int set, int what)
+static const char *const fnHeads[] = { "", "Basic drivers", "Class drivers",
+                                       "Manufacturer drivers" };
+static const char fnRest[] = "Other manufacturer drivers";
+static const char fnRestDetail[] =
+    "Stage the remaining manufacturer drivers for this version of Windows.";
+static int othTier = INST_TIER_CLASS;
+static int choicePos[INST_TIER_MFR + 1];
+static int choiceFocus[INST_TIER_MFR + 1];
+
+static int choice_tier(int page)
 {
-    return IDC_O_BASE + IDC_O_STRIDE * set + what;
+    return page == P_BASIC ? INST_TIER_BASIC :
+           page == P_MFR ? INST_TIER_MFR :
+           page == P_CLASS ? INST_TIER_CLASS : 0;
 }
 
-/* The set the page shown holds (record 26 section 6.7.12, task 44.10: one
- * page per set, both from IDD_OTHER, the other set's controls hidden). */
-static int othPageSet = INST_SET_FREE;
-/* -1 is the function list; EXT is the optional package list. */
-static int choiceList;
-static const char *const fnHeads[] = { "", "Basic", "Class", "Manufacturer", "", "Test" };
-
-/* The packages' list: a child dialog in IDC_O_AREA's place, with a heading
- * per set and class and one plain check box per package for this system,
- * scrolled by its own bar (not a list view: section 6.7.11). */
+/* The function driver list is a scrollable child dialog. */
 static HWND othList;
 static int othListH;            /* the contents' height, pixels             */
 static int othListPos;          /* the scroll position, pixels              */
-static int choicePos[2];
-static int choiceFocus[2];
-static int choiceShown = -1;
 static int othBoxH;             /* one line's height                        */
 
-static int othlist_id(int set, int i)
+static int othlist_id(int row)
 {
-    return IDC_OL_BASE + 100 * set + i;
+    return IDC_OL_BASE + row;
 }
 
-static void othlist_detail(int set, int i)
+static void othlist_detail(int i)
 {
-    INST_OTHPKG_VIEW v;
     char text[1100];
     HWND page = othList != NULL ? GetParent(othList) : NULL;
 
-    if (page != NULL && choiceList && othPageSet < 0) {
-        if (i == FN_ALL_BOX) {
-            inst_copy(text, "Select all", sizeof(text));
-        } else if (i >= 90) {
-            inst_copy(text, fnHeads[i - 90], sizeof(text));
-        } else {
-            inst_eng_fn_line(i, NULL, text, sizeof(text));
-        }
-        SetDlgItemTextA(page, IDC_O_DETAIL, text);
+    if (page == NULL) {
         return;
     }
-    if (page == NULL || !inst_eng_other_pkg(set, i, &v)) {
-        return;
-    }
-    if (choiceList && set == INST_SET_EXT) {
-        inst_eng_ext_line(i, text, sizeof(text));
-        SetDlgItemTextA(page, IDC_O_DETAIL, text);
-        return;
-    }
-    {
-        char scope[600];
-        inst_eng_other_pkg_scope(set, i, dirChoice, scope, sizeof(scope));
-        _snprintf(text, sizeof(text) - 1, "%s:%s. %s%s%s%s",
-                  set == INST_SET_EXT ? "external" :
-                  set == INST_SET_FREE ? "free" : "nonfree", v.Id,
-                  v.Blocked ? "Not available: " : "", v.Blocked ? v.Why : "",
-                  v.Blocked ? " " : "", scope);
-        if (v.Earlier) {
-            strncat(text, " Staged by an earlier run.", sizeof(text) -
-                    strlen(text) - 1);
+    if (i == FN_ALL_BOX) {
+        inst_copy(text, instFnAllDescription, sizeof(text));
+    } else if (i == FN_REST_BOX) {
+        inst_copy(text, fnRestDetail, sizeof(text));
+    } else if (i >= 90) {
+        inst_copy(text, inst_fn_group_description(i - 90), sizeof(text));
+    } else {
+        size_t used;
+        inst_copy(text, inst_fn_description(i), sizeof(text));
+        used = strlen(text);
+        if (inst_eng_fn_line(i, NULL, text + used + 4,
+                             sizeof(text) - used - 4)) {
+            memcpy(text + used, "\r\n\r\n", 4);
         }
     }
-    text[sizeof(text) - 1] = '\0';
     SetDlgItemTextA(page, IDC_O_DETAIL, text);
-}
-
-static int ext_box_enabled(const INST_OTHPKG_VIEW *v)
-{
-    return v->Eligible && (!v->Blocked || v->Wanted);
-}
-
-static void ext_group_tick(int set, int tick)
-{
-    int i;
-    INST_OTHPKG_VIEW v;
-    for (i = 0; inst_eng_other_pkg(set, i, &v); i++) {
-        if (ext_box_enabled(&v) && (tick ? !v.Blocked : v.Wanted)) {
-            inst_eng_other_pkg_tick(set, i, tick);
-        }
-    }
-}
-
-static void ext_list_sync(void)
-{
-    int i;
-    int all = 0;
-    int on = 0;
-    INST_OTHPKG_VIEW v;
-    for (i = 0; inst_eng_other_pkg(INST_SET_EXT, i, &v); i++) {
-        HWND b = GetDlgItem(othList, othlist_id(INST_SET_EXT, i));
-        CheckDlgButton(othList, othlist_id(INST_SET_EXT, i),
-                       v.Wanted ? BST_CHECKED : BST_UNCHECKED);
-        EnableWindow(b, ext_box_enabled(&v));
-        if (ext_box_enabled(&v)) {
-            all++;
-            on += v.Wanted != 0;
-        }
-    }
-    CheckDlgButton(othList, othlist_id(INST_SET_EXT, 98),
-                   !on ? BST_UNCHECKED : on == all ? BST_CHECKED :
-                   BST_INDETERMINATE);
-    EnableWindow(GetDlgItem(othList, othlist_id(INST_SET_EXT, 98)), all > 0);
 }
 
 static void othlist_fn_sync(void)
@@ -2453,88 +2340,51 @@ static void othlist_fn_sync(void)
     int tier;
     int tick;
     int way;
-    CheckDlgButton(othList, othlist_id(0, FN_ALL_BOX),
+    int rest = 0, restTick = 0, restCan = 0;
+    CheckDlgButton(othList, othlist_id(FN_ALL_BOX),
                    inst_eng_fn_all_state() ? BST_CHECKED : BST_UNCHECKED);
-    EnableWindow(GetDlgItem(othList, othlist_id(0, FN_ALL_BOX)),
+    EnableWindow(GetDlgItem(othList, othlist_id(FN_ALL_BOX)),
                  inst_eng_fn_can_all());
     for (i = 0; i < inst_eng_fn_count(); i++) {
-        if (inst_eng_fn_state(i, &tier, &tick, &way)) {
-            SetDlgItemTextA(othList, othlist_id(0, i), inst_eng_fn_label(i));
-            CheckDlgButton(othList, othlist_id(0, i), tick ?
-                           BST_CHECKED : BST_UNCHECKED);
-            EnableWindow(GetDlgItem(othList, othlist_id(0, i)),
-                         inst_eng_fn_can_choose(i));
+        if (!inst_eng_fn_state(i, &tier, &tick, &way) || tier != othTier) {
+            continue;
+        }
+        if (tier == INST_TIER_MFR && !inst_eng_fn_present(i)) {
+            rest++;
+            restTick += tick;
+            restCan |= inst_eng_fn_can_choose(i);
+        } else {
+            CheckDlgButton(othList, othlist_id(i), tick ? BST_CHECKED : BST_UNCHECKED);
+            EnableWindow(GetDlgItem(othList, othlist_id(i)), inst_eng_fn_can_choose(i));
         }
     }
-    for (i = INST_TIER_BASIC; i <= INST_TIER_TEST; i++) {
-        if (i == INST_TIER_EXT) { continue; }
-        CheckDlgButton(othList, othlist_id(0, 90 + i),
-                       inst_eng_fn_group_state(i));
-        EnableWindow(GetDlgItem(othList, othlist_id(0, 90 + i)),
-                     inst_eng_fn_can_group(i));
-    }
+    CheckDlgButton(othList, othlist_id(90 + othTier), inst_eng_fn_group_state(othTier));
+    EnableWindow(GetDlgItem(othList, othlist_id(90 + othTier)),
+                 inst_eng_fn_can_group(othTier));
+    CheckDlgButton(othList, othlist_id(FN_REST_BOX),
+                   restTick == 0 ? BST_UNCHECKED :
+                   restTick == rest ? BST_CHECKED : BST_INDETERMINATE);
+    EnableWindow(GetDlgItem(othList, othlist_id(FN_REST_BOX)), restCan);
 }
 
 /* Each box's tick, label and enabled state from the engine. */
 static void othlist_sync(void)
 {
-    int set;
-    int i;
     int first = 1;
 
     if (othList == NULL) {
         return;
     }
-    if (choiceList && othPageSet < 0) {
-        othlist_fn_sync();
-        goto tab_stops;
-    }
-    if (choiceList) {
-        ext_list_sync();
-        goto tab_stops;
-    }
+    othlist_fn_sync();
     {
-        HWND tb = GetDlgItem(othList, othlist_id(INST_SET_FREE, 99));
-        int offered = 0;
-        int on = inst_eng_other_trust(&offered);
-        if (tb != NULL) {
-            CheckDlgButton(othList, othlist_id(INST_SET_FREE, 99),
-                           on ? BST_CHECKED : BST_UNCHECKED);
-            EnableWindow(tb, offered);
-        }
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        int open = IsDlgButtonChecked(GetParent(othList), oth_id(set,
-                                      IDC_O_BOX)) == BST_CHECKED;
-        INST_OTHPKG_VIEW v;
-        (void)first;
-        for (i = 0; inst_eng_other_pkg(set, i, &v); i++) {
-            HWND b = GetDlgItem(othList, othlist_id(set, i));
-            char label[INST_PKG_DESC_MAX + 40];
-            if (b == NULL) {
-                continue;
-            }
-            _snprintf(label, sizeof(label) - 1, "%s%s", v.Desc, v.Blocked ?
-                      " (not available: see below)" : "");
-            label[sizeof(label) - 1] = '\0';
-            SetWindowTextA(b, label);
-            CheckDlgButton(othList, othlist_id(set, i), v.Tick ? BST_CHECKED
-                                                               : BST_UNCHECKED);
-            EnableWindow(b, open);
-        }
-    }
-tab_stops:
-    {
-        /* The tab stop and the group on the first open box in the list's
-         * own order: Tab enters the list there, the arrows move within it,
-         * and no other control starts a group. */
+        /* Only the first enabled checkbox starts a tab group. */
         HWND c = GetWindow(othList, GW_CHILD);
         for (; c != NULL; c = GetWindow(c, GW_HWNDNEXT)) {
             int id = GetDlgCtrlID(c);
             LONG st = GetWindowLongA(c, GWL_STYLE) &
                       ~(LONG)(WS_TABSTOP | WS_GROUP);
             if (first && IsWindowEnabled(c) && id >= IDC_OL_BASE &&
-                id < IDC_OL_BASE + 100 * INST_SET_COUNT) {
+                id < IDC_OL_BASE + 100) {
                 st |= WS_TABSTOP | WS_GROUP;
                 first = 0;
             }
@@ -2558,7 +2408,7 @@ static HWND othlist_step(HWND box, int dir)
             return NULL;
         }
         id = GetDlgCtrlID(c);
-        if (id >= IDC_OL_BASE && id < IDC_OL_BASE + 100 * INST_SET_COUNT &&
+        if (id >= IDC_OL_BASE && id < IDC_OL_BASE + 100 &&
             IsWindowEnabled(c)) {
             return c;
         }
@@ -2567,24 +2417,6 @@ static HWND othlist_step(HWND box, int dir)
 
 static void othlist_scroll(int to);
 static int othlist_page(void);
-static WNDPROC othCopyProc;
-
-/* The set's copy box on the page: Page Down, Page Up, End and Home scroll
- * the list under it, whose boxes are greyed while the copy box is
- * unticked, so its lines can be read by keyboard in every state (record
- * 26 section 6.7.13). */
-static LRESULT CALLBACK othcopy_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
-{
-    if (msg == WM_KEYDOWN && othList != NULL &&
-        (wp == VK_NEXT || wp == VK_PRIOR || wp == VK_END || wp == VK_HOME)) {
-        othlist_scroll(wp == VK_END ? othListH : wp == VK_HOME ? 0 :
-                       othListPos + (wp == VK_NEXT ? othlist_page() :
-                                     -othlist_page()));
-        return 0;
-    }
-    return CallWindowProcA(othCopyProc, h, msg, wp, lp);
-}
-
 static LRESULT CALLBACK othbox_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_MOUSEWHEEL && othList != NULL) {
@@ -2735,7 +2567,7 @@ static void othlist_take_focus(void)
         RECT r;
         POINT a;
         POINT b;
-        if (id < IDC_OL_BASE || id >= IDC_OL_BASE + 100 * INST_SET_COUNT ||
+        if (id < IDC_OL_BASE || id >= IDC_OL_BASE + 100 ||
             !IsWindowEnabled(c)) {
             continue;
         }
@@ -2776,6 +2608,8 @@ static void othlist_fn_click(HWND dlg, int id, int i)
 {
     if (i == FN_ALL_BOX) {
         inst_eng_fn_all(IsDlgButtonChecked(dlg, id) == BST_CHECKED);
+    } else if (i == FN_REST_BOX) {
+        inst_eng_fn_rest(IsDlgButtonChecked(dlg, id) != BST_CHECKED);
     } else if (i >= 90) {
         inst_eng_fn_group(i - 90,
             inst_eng_fn_group_state(i - 90) != 1);
@@ -2783,17 +2617,15 @@ static void othlist_fn_click(HWND dlg, int id, int i)
         inst_eng_fn_tick(i, IsDlgButtonChecked(dlg, id) ==
                          BST_CHECKED);
     }
-    uasChoice = inst_eng_uas_state();
-    uasOwn = uasChoice;
     storShown = inst_eng_stor_state(&storOffered, &storChoice,
                                     storNote, sizeof(storNote));
+    inst_eng_stor_comp_note(storShort, sizeof(storShort));
 }
 
 static WIZ_DLGRET CALLBACK othlist_proc(HWND dlg, UINT msg, WPARAM wp,
                                         LPARAM lp)
 {
     int id;
-    int set;
     int i;
 
     switch (msg) {
@@ -2845,64 +2677,20 @@ static WIZ_DLGRET CALLBACK othlist_proc(HWND dlg, UINT msg, WPARAM wp,
         return TRUE;
     case WM_COMMAND:
         id = LOWORD(wp);
-        if (id < IDC_OL_BASE || id >= IDC_OL_BASE + 100 * INST_SET_COUNT) {
+        if (id < IDC_OL_BASE || id >= IDC_OL_BASE + 100) {
             break;
         }
-        set = (id - IDC_OL_BASE) / 100;
-        i = (id - IDC_OL_BASE) % 100;
-        if (choiceList) {
-            if (HIWORD(wp) == BN_SETFOCUS && choiceShown >= 0) {
-                choiceFocus[choiceShown] = id;
-            }
-            if (HIWORD(wp) == BN_CLICKED) {
-                if (othPageSet < 0) {
-                    othlist_fn_click(dlg, id, i);
-                } else if (i == 98) {
-                    ext_group_tick(set, IsDlgButtonChecked(dlg, id) !=
-                                   BST_CHECKED);
-                } else {
-                    inst_eng_other_pkg_tick(set, i,
-                        IsDlgButtonChecked(dlg, id) == BST_CHECKED);
-                }
-                othlist_sync();
-            }
-            if (HIWORD(wp) == BN_SETFOCUS || HIWORD(wp) == BN_CLICKED) {
-                othlist_show((HWND)lp);
-                if (othPageSet >= 0 && i == 98) {
-                    SetDlgItemTextA(GetParent(dlg), IDC_O_DETAIL,
-                                   "Select or clear every eligible package.");
-                } else {
-                    othlist_detail(set, i);
-                }
-            }
-            return TRUE;
-        }
-        if (i == 99) {
-            /* The free set's certificate (record 26 section 6.7.11). */
-            if (HIWORD(wp) == BN_CLICKED) {
-                inst_eng_other_trust_choose(IsDlgButtonChecked(dlg, id) ==
-                                            BST_CHECKED);
-                othlist_sync();
-            } else if (HIWORD(wp) == BN_SETFOCUS) {
-                othlist_show((HWND)lp);
-                SetDlgItemTextA(GetParent(dlg), IDC_O_DETAIL, "usb-wdm-free's "
-                                "64-bit drivers are signed with its own test "
-                                "certificate. Tick to add it to this "
-                                "computer's trusted certificates. "
-                                "Uninstalling will remove this certificate "
-                                "if Setup added it.");
-            }
-            return TRUE;
-        }
+        i = id - IDC_OL_BASE;
         if (HIWORD(wp) == BN_SETFOCUS) {
-            othlist_show((HWND)lp);
-            othlist_detail(set, i);
-        } else if (HIWORD(wp) == BN_CLICKED) {
-            int tick = IsDlgButtonChecked(dlg, id) == BST_CHECKED;
-            /* A barred box takes no tick: its reason said again. */
-            inst_eng_other_pkg_tick(set, i, tick);
+            choiceFocus[othTier] = id;
+        }
+        if (HIWORD(wp) == BN_CLICKED) {
+            othlist_fn_click(dlg, id, i);
             othlist_sync();
-            othlist_detail(set, i);
+        }
+        if (HIWORD(wp) == BN_SETFOCUS || HIWORD(wp) == BN_CLICKED) {
+            othlist_show((HWND)lp);
+            othlist_detail(i);
         }
         return TRUE;
     default:
@@ -2912,129 +2700,72 @@ static WIZ_DLGRET CALLBACK othlist_proc(HWND dlg, UINT msg, WPARAM wp,
 }
 
 /* A line of text in the list at y, w wide: the y below it. */
-static int othlist_static(HWND page, HDC dc, HFONT font, const char *t, int x,
-                          int y, int w)
+static int othlist_choice_box(HWND page, HDC dc, HFONT font, int w, int y,
+                              int row, const char *label, DWORD style, int inset)
 {
-    int h = text_h(dc, t, w, NULL) + 2;
+    int x = dlu_x(page, inset);
+    int h = text_h(dc, label, w - x - dlu_x(page, 8), NULL) + 4;
+    HWND b;
 
-    (void)page;
-    if (h < othBoxH) {
-        h = othBoxH;
+    if (h < othBoxH) h = othBoxH;
+    b = make_px(othList, "BUTTON", label,
+                     style | BS_MULTILINE | BS_TOP | BS_NOTIFY,
+                     x, y, w - x, h, othlist_id(row), font);
+    if (b != NULL) {
+        othBoxProc = GET_PROC(b);
+        SET_PROC(b, othbox_sub);
     }
-    make_px(othList, "STATIC", t, SS_LEFT | SS_NOPREFIX, x, y, w, h, -1, font);
-    return y + h;
+    return y + h + 3;
 }
 
-/* 98 SE and ME (record 26 section 6.7.13, task 45.8): the set's packages
- * copied only, each with its folders, and the sentence for the rest. */
-static int othlist_9x_rest(HWND page, HDC dc, HFONT font, int set, int w,
-                           int y)
-{
-    char line[700];
-    int i;
-
-    /* The packages copied only are rows of the list now (record 26
-     * section 6.7.15); the sentence for the rest stays here. */
-    for (i = 0; i < 2; i++) {
-        inst_eng_other_rest(set, dirChoice, i, line, sizeof(line));
-        if (line[0] != '\0') {
-            y = othlist_static(page, dc, font, line, dlu_x(page, 2), y + 2,
-                               w);
-        }
-    }
-    return y;
-}
-
-/* The Function and External pages use the same list and group controls. */
 static int othlist_choice_rows(HWND page, HDC dc, HFONT font, int w)
 {
     int y = 0;
-    int h;
     int i;
-    int tier;
-    int tick;
-    int way;
-    int count;
-    INST_OTHPKG_VIEW v;
-    if (othPageSet < 0) {
-        HWND all = make_px(othList, "BUTTON", "Select all",
-                           BS_AUTOCHECKBOX | BS_NOTIFY, dlu_x(page, 2), y,
-                           w, othBoxH + 4, othlist_id(0, FN_ALL_BOX), font);
-        if (all != NULL) {
-            othBoxProc = GET_PROC(all);
-            SET_PROC(all, othbox_sub);
-        }
-        y += othBoxH + 6;
+    int rest = 0;
+
+    if (othTier == INST_TIER_CLASS) {
+        y = othlist_choice_box(page, dc, font, w, y, FN_ALL_BOX,
+                              "Select all", BS_AUTOCHECKBOX, 2);
     }
-    for (h = 1; h <= (othPageSet < 0 ? INST_TIER_TEST : 1); h++) {
-        HWND group;
-        if (h == INST_TIER_EXT ||
-            (h == INST_TIER_TEST &&
-             !inst_eng_fn_state(INST_FN_UAC1, &tier, &tick, &way))) {
+    if (othTier != INST_TIER_MFR) {
+        y = othlist_choice_box(page, dc, font, w, y, 90 + othTier,
+                              fnHeads[othTier], BS_3STATE, 2);
+    }
+    for (i = 0; i < inst_eng_fn_count(); i++) {
+        int tier, tick, way;
+        char label[1200];
+
+        if (!inst_eng_fn_state(i, &tier, &tick, &way) || tier != othTier) {
             continue;
         }
-        count = 0;
-        group = make_px(othList, "BUTTON", othPageSet < 0 ? fnHeads[h] :
-                        "External drivers", BS_3STATE | BS_NOTIFY,
-                        dlu_x(page, 2), y, w, othBoxH + 4,
-                        othlist_id(othPageSet < 0 ? 0 : INST_SET_EXT,
-                                   othPageSet < 0 ? 90 + h : 98), font);
-        if (group != NULL) {
-            othBoxProc = GET_PROC(group);
-            SET_PROC(group, othbox_sub);
-        }
-        y += othBoxH + 6;
-        for (i = 0; othPageSet < 0 ? i < inst_eng_fn_count() :
-             inst_eng_other_pkg(INST_SET_EXT, i, &v); i++) {
-            HWND b;
-            char label[1200];
-            int lh;
-            if (othPageSet < 0) {
-                if (!inst_eng_fn_state(i, &tier, &tick, &way) || tier != h) {
-                    continue;
-                }
-                inst_copy(label, inst_eng_fn_label(i), sizeof(label));
-                if (tier == INST_TIER_MFR) {
-                    size_t n = strlen(label);
-                    if (n + 2 < sizeof(label)) {
-                        inst_eng_fn_devices(i, label + n + 2, sizeof(label) - n - 2);
-                        if (label[n + 2]) {
-                            label[n] = ':';
-                            label[n + 1] = ' ';
-                        }
-                    }
-                }
-            } else {
-                if (!v.Eligible && !v.Why[0]) { continue; }
-                _snprintf(label, sizeof(label) - 1, "%s: %s%s%s",
-                          v.Id, v.Desc, v.Blocked ? " - " : "", v.Why);
-                label[sizeof(label) - 1] = '\0';
+        inst_copy(label, inst_eng_fn_label(i), sizeof(label));
+        if (tier == INST_TIER_MFR) {
+            size_t n = strlen(label);
+            if (!inst_eng_fn_present(i)) {
+                rest++;
+                continue;
             }
-            lh = text_h(dc, label, w - dlu_x(page, 14), NULL) + 4;
-            b = make_px(othList, "BUTTON", label,
-                        BS_AUTOCHECKBOX | BS_MULTILINE | BS_TOP | BS_NOTIFY,
-                        dlu_x(page, 12), y, w - dlu_x(page, 12), lh,
-                        othlist_id(othPageSet < 0 ? 0 : INST_SET_EXT, i), font);
-            if (b != NULL) {
-                othBoxProc = GET_PROC(b);
-                SET_PROC(b, othbox_sub);
-                count++;
+            if (n + 2 < sizeof(label)) {
+                inst_eng_fn_devices(i, label + n + 2, sizeof(label) - n - 2);
+                if (label[n + 2]) {
+                    label[n] = ':';
+                    label[n + 1] = ' ';
+                }
             }
-            y += lh + 3;
         }
-        if (group != NULL) {
-            EnableWindow(group, count > 0);
-        }
-        if (!count) {
-            y = othlist_static(page, dc, font,
-                "No eligible drivers in this group.", dlu_x(page, 12), y, w);
-        }
+        y = othlist_choice_box(page, dc, font, w, y, i, label, BS_AUTOCHECKBOX,
+                              tier == INST_TIER_MFR ? 2 : 12);
+    }
+    if (rest) {
+        y = othlist_choice_box(page, dc, font, w, y, FN_REST_BOX,
+                              fnRest, BS_3STATE, 2);
     }
     return y;
 }
 
-/* The list made again from the engine's packages, in IDC_O_AREA's place. */
-static void othlist_build(HWND page)
+/* Rebuild the function-driver list when the page is shown. */
+static void othlist_build(HWND page, int tier)
 {
     HFONT font = (HFONT)SendMessageA(page, WM_GETFONT, 0, 0);
     RECT area;
@@ -3043,26 +2774,20 @@ static void othlist_build(HWND page)
     HDC dc;
     HFONT old;
     int y = 0;
-    int first = 1;
     int w;
-    int set;
-    int h;
-    int i;
-    int sys9x = inst_eng_sys9x();
-    int elig = 0;
-    int copyRows = 0;
 
     if (othList != NULL) {
-        if (choiceShown >= 0) {
+        {
             HWND f = GetFocus();
-            choicePos[choiceShown] = othListPos;
+            choicePos[othTier] = othListPos;
             if (f != NULL && GetParent(f) == othList) {
-                choiceFocus[choiceShown] = GetDlgCtrlID(f);
+                choiceFocus[othTier] = GetDlgCtrlID(f);
             }
         }
         DestroyWindow(othList);
         othList = NULL;
     }
+    othTier = tier;
     GetWindowRect(GetDlgItem(page, IDC_O_AREA), &area);
     pt.x = area.left;
     pt.y = area.top;
@@ -3080,135 +2805,7 @@ static void othlist_build(HWND page)
     dc = GetDC(othList);
     old = font != NULL ? (HFONT)SelectObject(dc, font) : NULL;
     othBoxH = text_h(dc, "Xg", w, NULL) + 2;
-    if (choiceList) {
-        y = othlist_choice_rows(page, dc, font, w);
-        goto built;
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        if (set != othPageSet) {
-            continue;
-        }
-        for (h = 0; h < instOtherHeadingCount; h++) {
-            INST_OTHPKG_VIEW v;
-            int any = 0;
-            int pass;
-            /* Record 26 section 6.7.15: the stageable packages, then the
-             * ones copied only on this Windows, greyed, taking no tick. */
-            for (pass = 0; pass < 2; pass++)
-            for (i = 0; inst_eng_other_pkg(set, i, &v); i++) {
-                char head[96];
-                char label[INST_PKG_DESC_MAX + 40];
-                char row[1200];
-                int lh;
-                HWND b;
-                if (v.Heading != h || (pass == 0 && !v.Eligible) ||
-                    (pass == 1 && !inst_eng_other_copy_only(set, i,
-                                                            dirChoice, row,
-                                                            sizeof(row)))) {
-                    continue;
-                }
-                if (!any) {
-                    _snprintf(head, sizeof(head) - 1, "%s: %s", set ==
-                              INST_SET_FREE ? "Free drivers" :
-                              "Non-free drivers", instOtherHeadings[h]);
-                    head[sizeof(head) - 1] = '\0';
-                    make_px(othList, "STATIC", head, SS_LEFT | SS_NOPREFIX,
-                            dlu_x(page, 2), y, w, othBoxH, -1, font);
-                    y += othBoxH;
-                    any = 1;
-                }
-                if (pass == 1) {
-                    /* A greyed box, and the words beside it in a disabled
-                     * read-only edit control, which breaks a folder's path
-                     * longer than the line where a static would cut it. */
-                    lh = text_h_wrap(dc, row, w - dlu_x(page, 22) - 4);
-                    if (lh < othBoxH) {
-                        lh = othBoxH;
-                    }
-                    make_px(othList, "BUTTON", "", BS_CHECKBOX | BS_TOP |
-                            WS_DISABLED, dlu_x(page, 10), y, dlu_x(page, 12),
-                            othBoxH, -1, font);
-                    make_px(othList, "EDIT", row, ES_MULTILINE |
-                            ES_READONLY | WS_DISABLED, dlu_x(page, 22), y,
-                            w - dlu_x(page, 22), lh + 2, -1, font);
-                    y += lh + 3;
-                    copyRows = 1;
-                    continue;
-                }
-                elig = 1;
-                _snprintf(label, sizeof(label) - 1, "%s (not available: see "
-                          "below)", v.Desc);
-                label[sizeof(label) - 1] = '\0';
-                lh = text_h(dc, label, w - dlu_x(page, 22), NULL);
-                if (lh < othBoxH) {
-                    lh = othBoxH;
-                }
-                b = make_px(othList, "BUTTON", v.Desc, BS_AUTOCHECKBOX |
-                            BS_MULTILINE | BS_TOP | BS_NOTIFY |
-                            (first ? WS_TABSTOP | WS_GROUP : 0),
-                            dlu_x(page, 10), y, w - dlu_x(page, 10), lh + 2,
-                            othlist_id(set, i), font);
-                if (b != NULL) {
-                    othBoxProc = GET_PROC(b);
-                    SET_PROC(b, othbox_sub);
-                }
-                first = 0;
-                y += lh + 3;
-            }
-        }
-        if (set == INST_SET_FREE && inst_eng_other_trust_possible()) {
-            const char *t = "Trust usb-wdm-free's 64-bit test certificate";
-            int th = text_h(dc, t, w - dlu_x(page, 22), NULL);
-            if (th < othBoxH) {
-                th = othBoxH;
-            }
-            {
-                HWND tb = make_px(othList, "BUTTON", t, BS_AUTOCHECKBOX |
-                                  BS_MULTILINE | BS_TOP | BS_NOTIFY,
-                                  dlu_x(page, 10), y, w - dlu_x(page, 10),
-                                  th + 2, othlist_id(set, 99), font);
-                if (tb != NULL) {
-                    othBoxProc = GET_PROC(tb);
-                    SET_PROC(tb, othbox_sub);
-                }
-            }
-            y += th + 3;
-        }
-        /* 98 SE and ME with no box: the line saying where to point the
-         * wizard, then the lists below (record 26 section 6.7.13). */
-        if (sys9x && !elig) {
-            SetDlgItemTextA(page, IDC_O_HEAD,
-                            "Using these drivers on Windows 98 SE and ME:");
-            y = othlist_static(page, dc, font,
-                               inst_eng_other_none_text(set), dlu_x(page, 2),
-                               y, w);
-        }
-        {
-            const char *e = inst_eng_other_earlier(set);
-            if (e[0] != '\0') {
-                int eh = text_h(dc, e, w, NULL) + 2;
-                make_px(othList, "STATIC", e, SS_LEFT | SS_NOPREFIX,
-                        dlu_x(page, 2), y, w, eh, -1, font);
-                y += eh + 2;
-            }
-        }
-        if (sys9x) {
-            y = othlist_9x_rest(page, dc, font, set, w, y);
-        }
-    }
-    if (!elig && !copyRows && !sys9x) {
-        /* No package offered: the line says where to point the hardware
-         * wizard (none with copied-only rows, which say it). */
-        const char *none = inst_eng_other_none_text(othPageSet);
-        int nh = text_h(dc, none, w, NULL) + 2;
-        if (nh < othBoxH) {
-            nh = othBoxH;
-        }
-        make_px(othList, "STATIC", none, SS_LEFT | SS_NOPREFIX,
-                dlu_x(page, 2), y, w, nh, -1, font);
-        y += nh;
-    }
-built:
+    y = othlist_choice_rows(page, dc, font, w);
     if (old != NULL) {
         SelectObject(dc, old);
     }
@@ -3216,187 +2813,12 @@ built:
     othListH = y;
     othListPos = 0;
     othWheel = 0;
-    choiceShown = choiceList ? (othPageSet < 0 ? 0 : 1) : -1;
-    othlist_scroll(choiceShown >= 0 ? choicePos[choiceShown] : 0);
+    othlist_scroll(choicePos[tier]);
     othlist_sync();
-    if (choiceShown >= 0 && choiceFocus[choiceShown]) {
-        HWND f = GetDlgItem(othList, choiceFocus[choiceShown]);
+    if (choiceFocus[tier]) {
+        HWND f = GetDlgItem(othList, choiceFocus[tier]);
         if (f != NULL && IsWindowEnabled(f)) { SetFocus(f); }
     }
-}
-
-/* A set's copy box: its packages open only while it is ticked. */
-static void oth_sync(HWND dlg, int set)
-{
-    inst_eng_other_choose(set, IsDlgButtonChecked(dlg, oth_id(set,
-                          IDC_O_BOX)) == BST_CHECKED);
-    /* 98 SE and ME: the sentence for the rest follows the copy box
-     * (record 26 section 6.7.13). */
-    if (inst_eng_sys9x()) {
-        othlist_build(dlg);
-        return;
-    }
-    othlist_sync();
-}
-
-/* The page's texts at the heights they take, no taller than the template
- * gives each, and the list given the room that leaves above the details
- * box: more of its rows in view when a set is absent or its words short. */
-static void oth_flow(HWND dlg)
-{
-    HFONT font = (HFONT)SendMessageA(dlg, WM_GETFONT, 0, 0);
-    HFONT old;
-    HDC dc;
-    RECT d;
-    POINT pt;
-    char text[800];
-    int x = dlu_x(dlg, 8);
-    int w = dlu_x(dlg, 284);
-    int tx = dlu_x(dlg, 20);
-    int tw = dlu_x(dlg, 272);
-    int y = dlu_y(dlg, 2);
-    int set;
-    int h;
-
-    dc = GetDC(dlg);
-    if (dc == NULL) {
-        return;
-    }
-    old = font != NULL ? (HFONT)SelectObject(dc, font) : NULL;
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        HWND box = GetDlgItem(dlg, oth_id(set, IDC_O_BOX));
-        HWND t = GetDlgItem(dlg, oth_id(set, IDC_O_TEXT));
-        HWND ln = GetDlgItem(dlg, oth_id(set, IDC_O_LINE));
-        /* Alone, the line has the whole row's place, so all of it shows. */
-        int most = dlu_y(dlg, 60);
-        if (set != othPageSet) {
-            continue;
-        }
-        if (GetWindowLongA(box, GWL_STYLE) & WS_VISIBLE) {
-            most = dlu_y(dlg, 16);
-            SetWindowPos(box, NULL, x, y, w, dlu_y(dlg, 10), SWP_NOZORDER |
-                         SWP_NOACTIVATE);
-            y += dlu_y(dlg, 10);
-            GetWindowTextA(t, text, sizeof(text));
-            h = text_h(dc, text, tw, NULL);
-            if (h > dlu_y(dlg, 34)) {
-                h = dlu_y(dlg, 34);
-            }
-            SetWindowPos(t, NULL, tx, y, tw, h, SWP_NOZORDER |
-                         SWP_NOACTIVATE);
-            y += h;
-        }
-        GetWindowTextA(ln, text, sizeof(text));
-        h = text_h(dc, text, w, NULL);
-        if (h > most) {
-            h = most;
-        }
-        if (h > 0) {
-            SetWindowPos(ln, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-            y += h;
-        }
-        y += dlu_y(dlg, 1);
-    }
-    if (old != NULL) {
-        SelectObject(dc, old);
-    }
-    ReleaseDC(dlg, dc);
-    SetWindowPos(GetDlgItem(dlg, IDC_O_HEAD), NULL, x, y, w, dlu_y(dlg, 10),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-    y += dlu_y(dlg, 10);
-    GetWindowRect(GetDlgItem(dlg, IDC_O_DETAIL), &d);
-    pt.x = d.left;
-    pt.y = d.top;
-    ScreenToClient(dlg, &pt);
-    h = pt.y - dlu_y(dlg, 2) - y;
-    if (h >= dlu_y(dlg, 42)) {
-        SetWindowPos(GetDlgItem(dlg, IDC_O_AREA), NULL, x, y, w, h,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-}
-
-static void oth_fill(HWND dlg)
-{
-    int set;
-
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        char sentence[800];
-        char line[512];
-        int state = INST_OTHER_ABSENT;
-        int forThis = 0;
-        int inc = 0;
-        int stage = 0;
-        int shown;
-        int w;
-        RECT top;
-        RECT r;
-
-        inst_eng_other_state(set, &state, &forThis, &inc, &stage);
-        if (set != othPageSet) {
-            /* The other set's page holds it (section 6.7.12). */
-            for (w = IDC_O_BOX; w <= IDC_O_LINE; w++) {
-                ShowWindow(GetDlgItem(dlg, oth_id(set, w)), SW_HIDE);
-            }
-            continue;
-        }
-        inst_eng_other_texts(set,
-                             dirChoice[0] ? dirChoice : "the install folder",
-                             sentence, sizeof(sentence), line, sizeof(line));
-        shown = state == INST_OTHER_CARRIED;
-        SetDlgItemTextA(dlg, oth_id(set, IDC_O_BOX), inst_other_label(set));
-        SetDlgItemTextA(dlg, oth_id(set, IDC_O_TEXT), sentence);
-        SetDlgItemTextA(dlg, oth_id(set, IDC_O_LINE), line);
-        ShowWindow(GetDlgItem(dlg, oth_id(set, IDC_O_LINE)), SW_SHOW);
-        for (w = IDC_O_BOX; w <= IDC_O_TEXT; w++) {
-            ShowWindow(GetDlgItem(dlg, oth_id(set, w)), shown ? SW_SHOW
-                                                              : SW_HIDE);
-        }
-        /* Absent or not this release's, the line takes the row's place;
-         * either set's row at the page's top (section 6.7.12). */
-        r.left = 8;
-        r.top = shown ? 46 : 2;
-        r.right = 8 + 284;
-        r.bottom = r.top + 16;
-        top = r;
-        MapDialogRect(dlg, &top);
-        SetWindowPos(GetDlgItem(dlg, oth_id(set, IDC_O_LINE)), NULL, top.left,
-                     top.top, top.right - top.left, top.bottom - top.top,
-                     SWP_NOZORDER);
-        CheckDlgButton(dlg, oth_id(set, IDC_O_BOX), shown && inc ?
-                       BST_CHECKED : BST_UNCHECKED);
-        {
-            HWND cb = GetDlgItem(dlg, oth_id(set, IDC_O_BOX));
-            if (cb != NULL && GET_PROC(cb) != (WNDPROC)othcopy_sub) {
-                othCopyProc = GET_PROC(cb);
-                SET_PROC(cb, othcopy_sub);
-            }
-        }
-    }
-    SetDlgItemTextA(dlg, IDC_O_DETAIL, "");
-    oth_flow(dlg);
-    othlist_build(dlg);
-}
-
-/* Next from the page: section 6.7.4's warnings, once per Next; Cancel in
- * the box stays on the page. The choices are the engine's already. */
-static int oth_leave(HWND dlg)
-{
-    char warn[2048];
-    char box[2200];
-
-    (void)dlg;
-    inst_eng_other_warnings_set(othPageSet, warn, sizeof(warn));
-    if (warn[0] != '\0') {
-        _snprintf(box, sizeof(box) - 1, "%s\n\nClick OK to continue, or "
-                  "Cancel to change your choice.", warn);
-        box[sizeof(box) - 1] = '\0';
-        if (MessageBoxA(GetParent(dlg), box, "RDC USB Setup",
-                        MB_OKCANCEL | MB_ICONWARNING) != IDOK) {
-            return 0;
-        }
-    }
-    replan();
-    return 1;
 }
 
 /* ---- the settings pages (record 26 sections 5.4 and 5.5) ------------------- */
@@ -4007,24 +3429,6 @@ typedef struct _LAYGEO {
 
 /* Text in the font selected into dc: its height wrapped at w, or (w 0) on
  * one line with its width in *wide. */
-/* The height text takes in a multiline edit control w pixels wide, which
- * breaks a word longer than the line (DT_EDITCONTROL). */
-static int text_h_wrap(HDC dc, const char *text, int w)
-{
-    RECT r;
-
-    if (text[0] == '\0') {
-        return 0;
-    }
-    r.left = 0;
-    r.top = 0;
-    r.right = w > 0 ? w : 1;
-    r.bottom = 0;
-    DrawTextA(dc, text, -1, &r, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK |
-              DT_EDITCONTROL);
-    return r.bottom - r.top;
-}
-
 static int text_h(HDC dc, const char *text, int w, int *wide)
 {
     RECT r;
@@ -5094,16 +4498,6 @@ static void summary_cm_xhci(TEXTBUF *t, int tbIn, int toolsOnly,
 
 static void summary_driver_choices(TEXTBUF *t)
 {
-    char ol[1200];
-    int c;
-    for (c = 0; inst_eng_other_summary(usbChoice, c, dirChoice,
-                                      ol, sizeof(ol)); c++) {
-        if (ol[0]) {
-            tb_add(t, c == 0 ? "- " : "  ");
-            tb_add(t, ol);
-            tb_add(t, "\n");
-        }
-    }
     if (storShown) {
         char sl[400];
         inst_eng_stor_summary(sl, sizeof(sl));
@@ -5161,22 +4555,11 @@ static void upg_fill(HWND dlg)
 }
 
 /* The retained choices belong to the engine, not to the page controls. */
-static void class_fill(HWND dlg)
+static void class_fill(HWND dlg, int tier)
 {
-    choiceList = 1;
-    othPageSet = -1;
     SetDlgItemTextA(dlg, IDC_O_HEAD, inst_page_text(INST_PT_CLASS));
-    othlist_build(dlg);
-}
-
-static void ext_fill(HWND dlg)
-{
-    choiceList = 1;
-    othPageSet = INST_SET_EXT;
-    inst_eng_other_dir(dirChoice);
-    SetDlgItemTextA(dlg, IDC_O_HEAD, inst_page_text(INST_PT_EXT));
-    SetDlgItemTextA(dlg, IDC_O_DETAIL, inst_eng_ext_note());
-    othlist_build(dlg);
+    SetDlgItemTextA(dlg, IDC_O_DETAIL, inst_fn_group_description(tier));
+    othlist_build(dlg, tier);
 }
 
 static void summary_fill(HWND dlg)
@@ -5227,7 +4610,6 @@ static void summary_fill(HWND dlg)
     } else {
         int writes = 0;
         int other;
-        int otherSet = 0;
         int toolsOnly;
         SetDlgItemTextA(dlg, IDC_TEXT, inst_page_text(INST_PT_SUMMARY));
         /* The headline from what the page lists below it, not from the
@@ -5244,22 +4626,11 @@ static void summary_fill(HWND dlg)
                 (trayHere && trayChoice != inst_eng_tray_started()) ||
                 (trayHere && (fastForced || fastChoice != fastNow));
         other |= usbChoice && inst_eng_fn_changes();
-        /* A driver set the download carries and the user chose to copy
-         * (section 6.7) counts too. */
-        for (i = 0; i < INST_SET_COUNT; i++) {
-            int state = INST_OTHER_ABSENT;
-            int forThis = 0;
-            int inc = 0;
-            int stage = 0;
-            inst_eng_other_state(i, &state, &forThis, &inc, &stage);
-            other |= state == INST_OTHER_CARRIED && inc;
-            otherSet |= state == INST_OTHER_CARRIED && inc;
-        }
         /* No driver in the run (task 46.22): the tools alone. /notbnet
          * writes even then (record 35 section 9.5); 98 SE's storage
          * drivers are drivers. */
         toolsOnly = !writes && !opts->NoTbNet &&
-                    inst_tools_only(usbChoice, tbHave && tbChoice, otherSet,
+                    inst_tools_only(usbChoice, tbHave && tbChoice,
                                     storShown && storOffered && storChoice &&
                                     inst_eng_stor_installs());
         _snprintf(line, sizeof(line) - 1, "%s.\n\n", toolsOnly ?
@@ -5712,29 +5083,7 @@ static void finish_fill(HWND dlg)
     SetDlgItemTextA(dlg, IDC_F_LAST, ran ? last :
                     "No changes were made.");
     EnterCriticalSection(&textLock);
-    {
-        /* The other USB drivers' paragraph under the run's text, on every
-         * install run (record 26 section 6.7.7). */
-        static char para[4096];
-        char *all;
-        const char *run = runText.Buf != NULL ? runText.Buf : "";
-        para[0] = '\0';
-        if (!uninstallMode && opts->Boot.Operation < INST_BOOT_CONVERT) {
-            inst_eng_other_finish(para, sizeof(para));
-        }
-        all = (char *)malloc(strlen(run) + strlen(para) + 8);
-        if (all != NULL) {
-            strcpy(all, run);
-            if (para[0] != '\0') {
-                strcat(all, "\n\n");
-                strcat(all, para);
-            }
-            set_edit(dlg, IDC_DETAIL, all);
-            free(all);
-        } else {
-            set_edit(dlg, IDC_DETAIL, run);
-        }
-    }
+    set_edit(dlg, IDC_DETAIL, runText.Buf != NULL ? runText.Buf : "");
     LeaveCriticalSection(&textLock);
     SetDlgItemTextA(dlg, IDC_F_NOW, inst_page_text(INST_PT_NOW));
     SetDlgItemTextA(dlg, IDC_F_LATER, inst_page_text(INST_PT_LATER));
@@ -5801,12 +5150,22 @@ static void steps_save(HWND dlg)
 
 /* ---- the pages' procedure --------------------------------------------------- */
 
+static int choice_page_has_rows(int wanted)
+{
+    int row, tier, tick, way;
+
+    for (row = 0; row < inst_eng_fn_count(); row++) {
+        if (inst_eng_fn_state(row, &tier, &tick, &way) && tier == wanted) return 1;
+    }
+    return 0;
+}
+
 static int page_skipped(int page)
 {
     int idx[WIZ_ROWS];
 
     if (bootLegacy && (page == P_UPGRADE || page == P_TBT ||
-                       page == P_CLASS || page == P_EXT)) return 1;
+                       choice_tier(page))) return 1;
     switch (page) {
     case P_BOOT:
         return !bootOffers || bootOnComp;
@@ -5814,9 +5173,6 @@ static int page_skipped(int page)
         /* Record 26 section 5.3.5: on the effective Thunderbolt choice
          * alone, Next and Back alike. */
         return opts->Boot.Operation >= INST_BOOT_CONVERT || !tbChoice;
-    case P_OTHER:
-    case P_OTHERNF:
-        return 1;
     case P_USB:
         return rows_for(P_USB, 0, idx, WIZ_ROWS) == 0 &&
                rows_for(P_USB, 1, idx, WIZ_ROWS) == 0;
@@ -5829,14 +5185,11 @@ static int page_skipped(int page)
          * text; the page shows when that text begins with the upgrade's
          * head. */
         return !inst_upg_text_head(inst_eng_confirm_text());
+    case P_BASIC:
     case P_CLASS:
-        /* The class drivers go with the USB drivers (cls_print_plan). */
-        return opts->Boot.Operation >= INST_BOOT_CONVERT || !usbChoice;
-    case P_EXT:
-        /* The external drivers are offered with the USB drivers, when the
-         * download carries them (inst_eng_ext_carried). */
-        return opts->Boot.Operation >= INST_BOOT_CONVERT ||
-               !inst_ext_page(usbChoice, inst_eng_ext_carried());
+    case P_MFR:
+        return opts->Boot.Operation >= INST_BOOT_CONVERT || !usbChoice ||
+               !choice_page_has_rows(choice_tier(page));
     default:
         return 0;
     }
@@ -5964,13 +5317,6 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 pfwOwn = IsDlgButtonChecked(dlg, IDC_C_PFW) == BST_CHECKED;
             }
             return TRUE;
-        case IDC_C_UAS:
-            if (HIWORD(wp) == BN_CLICKED) {
-                uasOwn = IsDlgButtonChecked(dlg, IDC_C_UAS) == BST_CHECKED;
-                inst_eng_uas_choose(uasOwn);
-                uasChoice = inst_eng_uas_state();
-            }
-            return TRUE;
         case IDC_C_TAKE:
             if (HIWORD(wp) == BN_CLICKED) {
                 takeOwn = IsDlgButtonChecked(dlg, IDC_C_TAKE) == BST_CHECKED;
@@ -5978,14 +5324,7 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         case IDC_C_DRIVERS:
             if (HIWORD(wp) == BN_CLICKED) {
-                comp_usb_click(dlg);
-            }
-            return TRUE;
-        case IDC_O_BASE + IDC_O_BOX:
-        case IDC_O_BASE + IDC_O_STRIDE + IDC_O_BOX:
-            if (HIWORD(wp) == BN_CLICKED) {
-                oth_sync(dlg, LOWORD(wp) == IDC_O_BASE + IDC_O_BOX ?
-                         INST_SET_FREE : INST_SET_NONFREE);
+                comp_usb_state(dlg);
             }
             return TRUE;
         case IDC_S_ADVANCED:
@@ -6046,15 +5385,6 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 tbt_fill(dlg);
                 buttons(PSWIZB_BACK | PSWIZB_NEXT);
                 break;
-            case P_OTHER:
-            case P_OTHERNF:
-                choiceList = 0;
-                othPageSet = page == P_OTHER ? INST_SET_FREE :
-                                               INST_SET_NONFREE;
-                inst_eng_other_dir(dirChoice);
-                oth_fill(dlg);
-                buttons(PSWIZB_BACK | PSWIZB_NEXT);
-                break;
             case P_USB:
             case P_TBS:
                 /* Entered with Back: the last part (record 26 section
@@ -6072,12 +5402,10 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 upg_fill(dlg);
                 buttons(PSWIZB_BACK | PSWIZB_NEXT);
                 break;
+            case P_BASIC:
             case P_CLASS:
-                class_fill(dlg);
-                buttons(PSWIZB_BACK | PSWIZB_NEXT);
-                break;
-            case P_EXT:
-                ext_fill(dlg);
+            case P_MFR:
+                class_fill(dlg, choice_tier(page));
                 buttons(PSWIZB_BACK | PSWIZB_NEXT);
                 break;
             case P_PROGRESS:
@@ -6112,7 +5440,6 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             if ((page == P_COMP && !comp_leave(dlg, 1)) ||
                 (page == P_BOOT && !comp_leave(pageWnd[P_COMP], 0)) ||
                 (page == P_TBT && !tbt_leave(dlg, 1)) ||
-                ((page == P_OTHER || page == P_OTHERNF) && !oth_leave(dlg)) ||
                 ((page == P_USB || page == P_TBS) &&
                  !settings_leave(dlg, page))) {
                 SET_RESULT(dlg, -1);
@@ -6328,7 +5655,7 @@ static const int installOrder[] = {
 #ifndef RDCU_SCOPE_98UP
     P_BOOT,
 #endif
-    P_TBT, P_CLASS, P_EXT,
+    P_TBT, P_BASIC, P_CLASS, P_MFR,
     P_SUMMARY, P_PROGRESS, P_STEPS, P_FINISH
 };
 
@@ -6340,15 +5667,15 @@ static int run_wizard(void)
     static const int tmpl[P_COUNT] = {
         IDD_WELCOME, IDD_FOUND, IDD_COMPONENTS, IDD_SETTINGS, IDD_SETTINGS,
         IDD_SUMMARY, IDD_PROGRESS, IDD_STEPS, IDD_FINISH,
-        IDD_OTHER, IDD_OTHER, IDD_TBT, IDD_UPGRADE,
-        IDD_CHOICES, IDD_CHOICES, IDD_BOOT
+        IDD_TBT, IDD_UPGRADE,
+        IDD_CHOICES, IDD_BOOT, IDD_BASIC, IDD_MFR
     };
     static const char *const title[P_COUNT] = {
         "Welcome", "What was found", "Components", "USB settings",
         "Thunderbolt settings", "Summary", "Progress",
-        "Steps left for you", "Finish", "Free USB drivers",
-        "Non-free USB drivers", "Thunderbolt and USB4", "Upgrade from xHCI98",
-        "Function drivers", "External drivers", "Boot from USB"
+        "Steps left for you", "Finish", "Thunderbolt and USB4",
+        "Upgrade from xHCI98", "Class drivers", "Boot from USB",
+        "Basic drivers", "Manufacturer drivers"
     };
     PROPSHEETPAGEA pg[P_COUNT];
     HPROPSHEETPAGE hp[P_COUNT];
@@ -6691,12 +6018,11 @@ static void st_comp_words(HWND d, const char *note)
     static const int tb[] = {
         INST_PT_TB_T, INST_PT_TB_ABSENT, INST_PT_TB_INTEL, INST_PT_TB_PORTS
     };
+
     char text[1200];
 
     SetDlgItemTextA(d, IDC_C_DRIVERS, inst_page_text(INST_PT_DRIVERS));
     st_comp_longest(d, IDC_C_DRIVERS_T, drv, 3);
-    SetDlgItemTextA(d, IDC_C_UAS, inst_page_text(INST_PT_UAS));
-    SetDlgItemTextA(d, IDC_C_UAS_T, inst_page_text(INST_PT_UAS_T));
     /* The takeover row at its longest (record 26 section 5.3.10): two
      * digits, a name as long as the sentence says. */
     inst_take_box_text(99, text, sizeof(text));
@@ -6704,8 +6030,7 @@ static void st_comp_words(HWND d, const char *note)
     inst_take_line_text(99, "WWWWWWWWWWWWWWWWWWWWWWWW", text, sizeof(text));
     SetDlgItemTextA(d, IDC_C_TAKE_T, text);
     SetDlgItemTextA(d, IDC_C_STOR, inst_page_text(INST_PT_STOR));
-    comp_stor_text(note, text, sizeof(text));
-    SetDlgItemTextA(d, IDC_C_STOR_T, text);
+    SetDlgItemTextA(d, IDC_C_STOR_T, note);
     SetDlgItemTextA(d, IDC_C_TB, inst_page_text(INST_PT_TB));
     st_comp_longest(d, IDC_C_TB_T, tb, 4);
     SetDlgItemTextA(d, IDC_C_TRAY, inst_page_text(INST_PT_TRAY));
@@ -6771,7 +6096,11 @@ static void st_comp_variant(HWND parent, const char *what, int stor, int pfw,
 {
     HWND d = CreateDialogParamA(hInst, MAKEINTRESOURCEA(IDD_COMPONENTS),
                                 parent, st_proc, 0);
-    int saved[7];
+    enum {
+        SAVE_STOR_SHOWN, SAVE_PFW_SHOWN, SAVE_RESTAGE_SYS, SAVE_TRAY_HERE,
+        SAVE_COUNT
+    };
+    int saved[SAVE_COUNT];
     char savedNote[sizeof(storShort)];
     RECT page;
     RECT foot;
@@ -6790,10 +6119,10 @@ static void st_comp_variant(HWND parent, const char *what, int stor, int pfw,
     if (d == NULL) {
         return;
     }
-    saved[0] = storShown;
-    saved[1] = pfwShown;
-    saved[2] = restageSys;
-    saved[4] = trayHere;
+    saved[SAVE_STOR_SHOWN] = storShown;
+    saved[SAVE_PFW_SHOWN] = pfwShown;
+    saved[SAVE_RESTAGE_SYS] = restageSys;
+    saved[SAVE_TRAY_HERE] = trayHere;
     inst_copy(savedNote, storShort, sizeof(savedNote));
     storShown = stor;
     pfwShown = pfw;
@@ -6872,10 +6201,10 @@ static void st_comp_variant(HWND parent, const char *what, int stor, int pfw,
               "the buttons (%s)", what);
     msg[sizeof(msg) - 1] = '\0';
     st(ok, msg);
-    storShown = saved[0];
-    pfwShown = saved[1];
-    restageSys = saved[2];
-    trayHere = saved[4];
+    storShown = saved[SAVE_STOR_SHOWN];
+    pfwShown = saved[SAVE_PFW_SHOWN];
+    restageSys = saved[SAVE_RESTAGE_SYS];
+    trayHere = saved[SAVE_TRAY_HERE];
     inst_copy(storShort, savedNote, sizeof(storShort));
     DestroyWindow(d);
 }
@@ -7121,8 +6450,21 @@ static void st_comp_layout(HWND parent)
     int nusb;
     int half;
 
-    st_comp_variant(parent, "98 SE with NUSB", INST_STOR_INFO, 1, 0, 1, 1, 1, 1,
-                    "NUSB's USB storage found and kept");
+    st_comp_variant(parent, "98 SE with complete NUSB", INST_STOR_BOX,
+                    1, 0, 1, 1, 1, 1, inst_page_text(INST_PT_STOR_T));
+    st_comp_variant(parent, "98 SE with incomplete NUSB", INST_STOR_BOX,
+                    1, 0, 1, 1, 1, 1, inst_page_text(INST_PT_STOR_T));
+    inst_copy(note, inst_page_text(INST_PT_STOR_HALF), sizeof(note));
+    strncat(note, " ", sizeof(note) - strlen(note) - 1);
+    strncat(note, inst_page_text(INST_PT_STOR_T), sizeof(note) - strlen(note) - 1);
+    st_comp_variant(parent, "98 SE with lone INF and NUSB evidence", INST_STOR_BOX,
+                    1, 0, 1, 1, 1, 1, note);
+    inst_copy(note, "The earlier storage driver is selected for removal "
+              "because this package carries no replacement. ", sizeof(note));
+    strncat(note, inst_page_text(INST_PT_STOR_HALF),
+            sizeof(note) - strlen(note) - 1);
+    st_comp_variant(parent, "98 SE with storage removal and lone INF", INST_STOR_BOX,
+                    1, 0, 1, 1, 1, 1, note);
     for (k = 0; k < (int)(sizeof(kinds) / sizeof(kinds[0])); k++) {
         for (i = 0; i < INST_STOR_COUNT; i++) {
             st7[i] = i < kinds[k][0] ? INST_STOR_SAME :
@@ -7607,151 +6949,6 @@ static void st_settings_layout(HWND parent)
     DestroyWindow(d);
 }
 
-/* The Other USB drivers page's list with every row of both tables, current
- * and withdrawn (record 26 section 6.7.11): the list made in IDC_O_AREA's
- * place as othlist_build makes it, each package's longest label (its "not
- * available" form) in its box's text width with no word wider than it and
- * no taller than the list's window, so every row can be scrolled into view
- * whole; each "<set>: <heading>" one line in the list's width; the trust
- * box's words likewise. */
-static void st_other_layout(HWND parent)
-{
-    HWND d = CreateDialogParamA(hInst, MAKEINTRESOURCEA(IDD_OTHER), parent,
-                                st_proc, 0);
-    HWND l;
-    HFONT font;
-    HFONT old;
-    HDC dc;
-    RECT area;
-    RECT c;
-    POINT pt;
-    char msg[200];
-    char label[INST_PKG_DESC_MAX + 40];
-    int w;
-    int boxH;
-    int set;
-    int i;
-    int lh;
-    int wide;
-
-    st(d != NULL, "the other USB drivers page");
-    if (d == NULL) {
-        return;
-    }
-    st_box_lines(GetDlgItem(d, IDC_O_DETAIL), 3, "the other USB drivers' "
-                 "details box");
-    font = (HFONT)SendMessageA(d, WM_GETFONT, 0, 0);
-    GetWindowRect(GetDlgItem(d, IDC_O_AREA), &area);
-    pt.x = area.left;
-    pt.y = area.top;
-    ScreenToClient(d, &pt);
-    l = CreateDialogParamA(hInst, MAKEINTRESOURCEA(IDD_OTHERLIST), d, st_proc,
-                           0);
-    st(l != NULL, "the other USB drivers' list");
-    if (l == NULL) {
-        DestroyWindow(d);
-        return;
-    }
-    SetWindowPos(l, NULL, pt.x, pt.y, area.right - area.left,
-                 area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    GetClientRect(l, &c);
-    w = c.right - dlu_x(d, 4);
-    dc = GetDC(l);
-    old = font != NULL ? (HFONT)SelectObject(dc, font) : NULL;
-    boxH = text_h(dc, "Xg", w, NULL) + 2;
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        for (i = 0; i < instOtherHeadingCount; i++) {
-            _snprintf(label, sizeof(label) - 1, "%s: %s", set ==
-                      INST_SET_FREE ? "Free drivers" : "Non-free drivers",
-                      instOtherHeadings[i]);
-            label[sizeof(label) - 1] = '\0';
-            text_h(dc, label, 0, &wide);
-            _snprintf(msg, sizeof(msg) - 1, "the heading \"%s\" fits one "
-                      "line of the list", label);
-            msg[sizeof(msg) - 1] = '\0';
-            st(wide <= w - dlu_x(d, 2), msg);
-        }
-    }
-    for (i = 0; i < instOtherPkgCount; i++) {
-        const INST_OTHER_PKG *p = &instOtherPkgs[i];
-        _snprintf(label, sizeof(label) - 1, "%s (not available: see below)",
-                  p->Desc);
-        label[sizeof(label) - 1] = '\0';
-        lh = text_h(dc, label, w - dlu_x(d, 22), &wide);
-        _snprintf(msg, sizeof(msg) - 1, "%s:%s's box: no word wider than "
-                  "it, and whole in the list's window", p->Set ==
-                  INST_SET_FREE ? "free" : "nonfree", p->Id);
-        msg[sizeof(msg) - 1] = '\0';
-        st(wide <= w - dlu_x(d, 22) && lh > 0 &&
-           (lh < boxH ? boxH : lh) + 2 <= c.bottom, msg);
-    }
-    lh = text_h(dc, "Trust usb-wdm-free's test certificate on this computer "
-                "(its 64-bit drivers are signed with it; they load only in "
-                "test-signing mode)", w - dlu_x(d, 22), &wide);
-    st(wide <= w - dlu_x(d, 22) && lh + 2 <= c.bottom, "the trust box: whole "
-       "in the list's window");
-    /* Record 26 section 6.7.15 (every system): each package's greyed
-     * copied-only row with one folder as long as the packs' longest (the
-     * packs have one per package and system), at Setup's own install
-     * folder, whole in the list's window at its smallest; a path
-     * longer than the line is broken by its edit control (the sentence
-     * for the rest of 6.7.13 below). */
-    for (i = 0; i < instOtherPkgCount; i++) {
-        const INST_OTHER_PKG *p = &instOtherPkgs[i];
-        char line[1200];
-        char setDir[WIZ_PATH];
-        char fr[INST_OTHER_ROW_FOLDERS][INST_OTHER_REL_CHARS];
-        int k;
-        _snprintf(setDir, sizeof(setDir) - 1, "C:\\RDCUSB\\%s",
-                  inst_other_folder(p->Set));
-        setDir[sizeof(setDir) - 1] = '\0';
-        for (k = 0; k < INST_OTHER_ROW_FOLDERS; k++) {
-            _snprintf(fr[k], sizeof(fr[k]) - 1, "%s/w98se-xp/WinX64%d",
-                      p->Id, k);
-            fr[k][sizeof(fr[k]) - 1] = '\0';
-        }
-        inst_other_copy_row(line, sizeof(line), p->Desc, setDir,
-                            (const char (*)[INST_OTHER_REL_CHARS])fr, 1, 0);
-        lh = text_h_wrap(dc, line, w - dlu_x(d, 22) - 4);
-        _snprintf(msg, sizeof(msg) - 1, "%s:%s's copied-only row: whole in "
-                  "the list's window", p->Set == INST_SET_FREE ? "free" :
-                  "nonfree", p->Id);
-        msg[sizeof(msg) - 1] = '\0';
-        st(lh > 0 && lh + 2 <= c.bottom, msg);
-    }
-    for (set = 0; set < INST_SET_COUNT; set++) {
-        char line[700];
-        int copy;
-        int part;
-        for (copy = 0; copy < 2; copy++) {
-            for (part = 0; part < 2; part++) {
-                /* A long install directory of 98 SE's 8.3 rule (the words
-                 * are shown on 98 SE and ME alone); copied, the longer
-                 * form, a copy replaced. */
-                inst_other_rest_text(line, sizeof(line), part, set,
-                                     "C:\\DRIVERS\\USB3\\XHCI98\\TOOLS", copy,
-                                     copy, 1);
-                if (line[0] == '\0') {
-                    continue;
-                }
-                lh = text_h(dc, line, w, &wide);
-                _snprintf(msg, sizeof(msg) - 1, "the %s set's words for the "
-                          "rest (copy %d, part %d): whole in the list's "
-                          "window", set == INST_SET_FREE ? "free" :
-                          "non-free", copy, part);
-                msg[sizeof(msg) - 1] = '\0';
-                st(lh > 0 && lh + 2 <= c.bottom, msg);
-            }
-        }
-    }
-    if (old != NULL) {
-        SelectObject(dc, old);
-    }
-    ReleaseDC(l, dc);
-    DestroyWindow(l);
-    DestroyWindow(d);
-}
-
 /* Record 26 section 5.3.5: the page skipped on the Thunderbolt choice
  * alone; the approval's buttons from the row in their three states (1, 0,
  * neither where the controllers differ); the networking box and its
@@ -7994,8 +7191,9 @@ static void st_help(HWND parent)
     static const int kinds[P_COUNT] = {
         INST_HK_WELCOME, INST_HK_WELCOME, INST_HK_COMP, INST_HK_SET_USB,
         INST_HK_SET_TB, INST_HK_SUMMARY, INST_HK_PROGRESS,
-        INST_HK_STEPS, INST_HK_FINISH, INST_HK_FREE, INST_HK_NONFREE,
-        INST_HK_TBT, INST_HK_SUMMARY, INST_HK_CLASS, INST_HK_EXT, INST_HK_BOOT
+        INST_HK_STEPS, INST_HK_FINISH,
+        INST_HK_TBT, INST_HK_SUMMARY, INST_HK_CLASS, INST_HK_BOOT,
+        INST_HK_CLASS, INST_HK_CLASS
     };
     char msg[160];
     HWND d;
@@ -8115,7 +7313,11 @@ static void st_help(HWND parent)
 static void st_tb_installed(HWND parent)
 {
     HWND d;
-    int saved[4];
+    enum {
+        SAVE_TB_HAVE, SAVE_TB_PRESENT, SAVE_TB_CHOICE, SAVE_TB_OWN,
+        SAVE_COUNT
+    };
+    int saved[SAVE_COUNT];
 
     st(tb_first_box(1, 1, 0, 0, 1, 0) && tb_first_box(1, 0, 0, 0, 1, 0),
        "tb installed: the box starts ticked, a controller found or not");
@@ -8136,10 +7338,10 @@ static void st_tb_installed(HWND parent)
     if (d == NULL) {
         return;
     }
-    saved[0] = tbHave;
-    saved[1] = tbPresent;
-    saved[2] = tbChoice;
-    saved[3] = tbOwn;
+    saved[SAVE_TB_HAVE] = tbHave;
+    saved[SAVE_TB_PRESENT] = tbPresent;
+    saved[SAVE_TB_CHOICE] = tbChoice;
+    saved[SAVE_TB_OWN] = tbOwn;
     tbHave = 1;
     tbPresent = 1;
     tbOwn = tb_first_box(1, 1, 0, 0, 1, 0);
@@ -8148,10 +7350,10 @@ static void st_tb_installed(HWND parent)
     st(IsDlgButtonChecked(d, IDC_C_TB) == BST_CHECKED,
        "tb installed: the Components page shows the box ticked");
     DestroyWindow(d);
-    tbHave = saved[0];
-    tbPresent = saved[1];
-    tbChoice = saved[2];
-    tbOwn = saved[3];
+    tbHave = saved[SAVE_TB_HAVE];
+    tbPresent = saved[SAVE_TB_PRESENT];
+    tbChoice = saved[SAVE_TB_CHOICE];
+    tbOwn = saved[SAVE_TB_OWN];
 }
 
 /* Back from the Components page keeps the boxes as the user left them,
@@ -8162,33 +7364,38 @@ static void st_comp_back(HWND parent)
 {
     HWND d = CreateDialogParamA(hInst, MAKEINTRESOURCEA(IDD_COMPONENTS),
                                 parent, st_proc, 0);
-    int saved[21];
+    enum {
+        SAVE_TB_HAVE, SAVE_TB_PRESENT, SAVE_TB_CHOICE, SAVE_TB_OWN,
+        SAVE_USB_CHOICE, SAVE_USB_OFFERED, SAVE_USB_NOT_HERE, SAVE_TRAY_CHOICE,
+        SAVE_FAST_CHOICE, SAVE_STOR_SHOWN, SAVE_PFW_SHOWN, SAVE_RESTAGE_HERE,
+        SAVE_RESTAGE_CHOICE, SAVE_STOR_CHOICE, SAVE_PFW_CHOICE, SAVE_COMP_OWED,
+        SAVE_LEFT_HERE, SAVE_LEFT_CHOICE, SAVE_COUNT
+    };
+    int saved[SAVE_COUNT];
     int ok;
 
     st(d != NULL, "back: the components made");
     if (d == NULL) {
         return;
     }
-    saved[0] = tbHave;
-    saved[1] = tbPresent;
-    saved[2] = tbChoice;
-    saved[3] = tbOwn;
-    saved[4] = usbChoice;
-    saved[5] = usbOffered;
-    saved[6] = usbNotHere;
-    saved[7] = trayChoice;
-    saved[8] = fastChoice;
-    saved[9] = storShown;
-    saved[10] = pfwShown;
-    saved[11] = restageHere;
-    saved[12] = restageChoice;
-    saved[14] = uasChoice;
-    saved[15] = uasOwn;
-    saved[18] = storChoice;
-    saved[19] = pfwChoice;
-    saved[20] = compOwed;
-    saved[13] = leftHere;
-    saved[16] = leftChoice;
+    saved[SAVE_TB_HAVE] = tbHave;
+    saved[SAVE_TB_PRESENT] = tbPresent;
+    saved[SAVE_TB_CHOICE] = tbChoice;
+    saved[SAVE_TB_OWN] = tbOwn;
+    saved[SAVE_USB_CHOICE] = usbChoice;
+    saved[SAVE_USB_OFFERED] = usbOffered;
+    saved[SAVE_USB_NOT_HERE] = usbNotHere;
+    saved[SAVE_TRAY_CHOICE] = trayChoice;
+    saved[SAVE_FAST_CHOICE] = fastChoice;
+    saved[SAVE_STOR_SHOWN] = storShown;
+    saved[SAVE_PFW_SHOWN] = pfwShown;
+    saved[SAVE_RESTAGE_HERE] = restageHere;
+    saved[SAVE_RESTAGE_CHOICE] = restageChoice;
+    saved[SAVE_STOR_CHOICE] = storChoice;
+    saved[SAVE_PFW_CHOICE] = pfwChoice;
+    saved[SAVE_COMP_OWED] = compOwed;
+    saved[SAVE_LEFT_HERE] = leftHere;
+    saved[SAVE_LEFT_CHOICE] = leftChoice;
     leftHere = 0;
     leftChoice = 0;
     tbHave = 1;
@@ -8204,8 +7411,6 @@ static void st_comp_back(HWND parent)
     pfwShown = 0;
     restageHere = 0;
     restageChoice = 0;
-    uasChoice = 1;
-    uasOwn = 1;
     compOwed = 0;
     comp_fill(d);
     st(IsDlgButtonChecked(d, IDC_C_TB) == BST_UNCHECKED &&
@@ -8214,7 +7419,6 @@ static void st_comp_back(HWND parent)
     CheckDlgButton(d, IDC_C_TB, BST_CHECKED);
     CheckDlgButton(d, IDC_C_TRAY, BST_UNCHECKED);
     CheckDlgButton(d, IDC_C_FAST, BST_UNCHECKED);
-    CheckDlgButton(d, IDC_C_UAS, BST_UNCHECKED);
     ok = page_back(d, P_COMP);
     DestroyWindow(d);
     d = CreateDialogParamA(hInst, MAKEINTRESOURCEA(IDD_COMPONENTS), parent,
@@ -8245,33 +7449,30 @@ static void st_comp_back(HWND parent)
     st(ok && d != NULL && tbChoice && (compOwed & 2) != 0 &&
        IsDlgButtonChecked(d, IDC_C_TB) == BST_CHECKED &&
        IsDlgButtonChecked(d, IDC_C_TRAY) == BST_UNCHECKED &&
-       IsDlgButtonChecked(d, IDC_C_FAST) == BST_UNCHECKED &&
-       IsDlgButtonChecked(d, IDC_C_UAS) == BST_UNCHECKED,
+       IsDlgButtonChecked(d, IDC_C_FAST) == BST_UNCHECKED,
        "back: Back from the components keeps their boxes for the next "
        "entry, the plan owed to its Next");
     if (d != NULL) {
         DestroyWindow(d);
     }
-    tbHave = saved[0];
-    tbPresent = saved[1];
-    tbChoice = saved[2];
-    tbOwn = saved[3];
-    usbChoice = saved[4];
-    usbOffered = saved[5];
-    usbNotHere = saved[6];
-    trayChoice = saved[7];
-    fastChoice = saved[8];
-    storShown = saved[9];
-    pfwShown = saved[10];
-    restageHere = saved[11];
-    restageChoice = saved[12];
-    uasChoice = saved[14];
-    uasOwn = saved[15];
-    storChoice = saved[18];
-    pfwChoice = saved[19];
-    compOwed = saved[20];
-    leftHere = saved[13];
-    leftChoice = saved[16];
+    tbHave = saved[SAVE_TB_HAVE];
+    tbPresent = saved[SAVE_TB_PRESENT];
+    tbChoice = saved[SAVE_TB_CHOICE];
+    tbOwn = saved[SAVE_TB_OWN];
+    usbChoice = saved[SAVE_USB_CHOICE];
+    usbOffered = saved[SAVE_USB_OFFERED];
+    usbNotHere = saved[SAVE_USB_NOT_HERE];
+    trayChoice = saved[SAVE_TRAY_CHOICE];
+    fastChoice = saved[SAVE_FAST_CHOICE];
+    storShown = saved[SAVE_STOR_SHOWN];
+    pfwShown = saved[SAVE_PFW_SHOWN];
+    restageHere = saved[SAVE_RESTAGE_HERE];
+    restageChoice = saved[SAVE_RESTAGE_CHOICE];
+    storChoice = saved[SAVE_STOR_CHOICE];
+    pfwChoice = saved[SAVE_PFW_CHOICE];
+    compOwed = saved[SAVE_COMP_OWED];
+    leftHere = saved[SAVE_LEFT_HERE];
+    leftChoice = saved[SAVE_LEFT_CHOICE];
 }
 
 static void st_choices(HWND parent)
@@ -8292,83 +7493,51 @@ static void st_choices(HWND parent)
     SetWindowPos(GetDlgItem(d, IDC_O_AREA), NULL, dlu_x(d, 8), dlu_y(d, 30),
                  dlu_x(d, 284), dlu_y(d, 44),
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
-    class_fill(d);
-    inst_eng_usb_choose(0);
-    st(!inst_eng_uas_state(), "choices: without xHCI the UAS default is clear");
-    inst_eng_usb_choose(1);
-    othlist_sync();
-    st(inst_eng_uas_state(), "choices: choosing xHCI seeds UAS");
-    st(othList != NULL && GetDlgItem(othList, othlist_id(0, 92)) != NULL,
-       "choices: Class has a tri-state group control");
-    st(IsDlgButtonChecked(othList, othlist_id(0, 92)) == BST_INDETERMINATE,
-       "choices: UAS seeds a partial Class group");
-    b = GetDlgItem(othList, othlist_id(0, 92));
-    SendMessageA(othList, WM_COMMAND, MAKEWPARAM(othlist_id(0, 92), BN_CLICKED),
-                 (LPARAM)b);
-    st(inst_eng_fn_group_state(INST_TIER_CLASS) == 1,
-       "choices: a partial group selects eligible children");
-    SendMessageA(othList, WM_COMMAND, MAKEWPARAM(othlist_id(0, 92), BN_CLICKED),
+    class_fill(d, INST_TIER_CLASS);
+    for (row = 0; row < INST_FN_COUNT; row++) {
+        SetDlgItemTextA(d, IDC_O_DETAIL, inst_fn_description(row));
+        st(fits(GetDlgItem(d, IDC_O_DETAIL)),
+           "choices: each driver description fits the detail box");
+    }
+    st(GetDlgItem(othList, othlist_id(INST_FN_UAS)) == NULL,
+       "choices: Class has no UAS row");
+    b = GetDlgItem(othList, othlist_id(90 + INST_TIER_CLASS));
+    st(b != NULL && inst_eng_fn_group_state(INST_TIER_CLASS) == 1,
+       "choices: Class starts selected");
+    SendMessageA(othList, WM_COMMAND,
+                 MAKEWPARAM(othlist_id(90 + INST_TIER_CLASS), BN_CLICKED),
                  (LPARAM)b);
     st(inst_eng_fn_group_state(INST_TIER_CLASS) == 0,
-       "choices: a full group clears its children");
-    for (row = 0; row < inst_eng_fn_count(); row++) {
-        if (inst_eq(inst_eng_fn_id(row), "rdcuas")) { break; }
-    }
-    b = GetDlgItem(othList, othlist_id(0, row));
-    CheckDlgButton(othList, othlist_id(0, row), BST_CHECKED);
-    SendMessageA(othList, WM_COMMAND, MAKEWPARAM(othlist_id(0, row), BN_CLICKED),
-                 (LPARAM)b);
-    st(inst_eng_uas_state() && uasOwn,
-       "choices: UAS row updates the Components choice");
-    inst_eng_usb_choose(0);
-    inst_eng_usb_choose(1);
-    st(inst_eng_uas_state() && !inst_eng_uas_follows_xhci(),
-       "choices: an individual UAS override survives xHCI changes");
-    inst_eng_uas_choose(0);
-    othlist_sync();
-    inst_eng_fn_state(row, &tier, &tick, &way);
-    st(!tick && IsDlgButtonChecked(othList, othlist_id(0, row)) == BST_UNCHECKED,
-       "choices: Components UAS change updates its row");
-    othlist_detail(0, row);
-    GetDlgItemTextA(d, IDC_O_DETAIL, detail, sizeof(detail));
-    st(strstr(detail, "rdcuas") != NULL,
-       "choices: focus details use the final driver outcome");
+       "choices: the Class group clears its rows");
     othlist_scroll(othListH);
     savedPos = othListPos;
-    st(savedPos > 0, "choices: the list scrolls beyond the first screen");
-    class_fill(d);
-    st(othListPos == savedPos && !inst_eng_uas_state(),
-       "choices: rebuilding after Back retains state and scrolling");
-    b = GetDlgItem(othList, othlist_id(0, 92));
-    st(b != NULL && othlist_step(b, 1) != NULL,
-       "choices: arrows can reach the group's children");
-    if (b != NULL) {
-        SendMessageA(b, WM_KEYDOWN, VK_END, 0);
-        st(othListPos >= savedPos, "choices: End scrolls the list");
-        SendMessageA(b, WM_KEYDOWN, VK_HOME, 0);
-        st(othListPos == 0, "choices: Home scrolls to the first row");
-    }
-    ext_fill(d);
-    b = GetDlgItem(othList, othlist_id(INST_SET_EXT, 98));
-    SendMessageA(othList, WM_COMMAND,
-                 MAKEWPARAM(othlist_id(INST_SET_EXT, 98), BN_CLICKED), (LPARAM)b);
-    st(IsDlgButtonChecked(othList, othlist_id(INST_SET_EXT, 98)) == BST_CHECKED,
-       "choices: external group selects its eligible packages");
-    st(!IsWindowEnabled(GetDlgItem(othList, othlist_id(INST_SET_EXT, 2))),
-       "choices: incompatible package cannot be selected");
-    CheckDlgButton(othList, othlist_id(INST_SET_EXT, 0), BST_UNCHECKED);
-    SendMessageA(othList, WM_COMMAND,
-                 MAKEWPARAM(othlist_id(INST_SET_EXT, 0), BN_CLICKED),
-                 (LPARAM)GetDlgItem(othList, othlist_id(INST_SET_EXT, 0)));
-    st(IsDlgButtonChecked(othList, othlist_id(INST_SET_EXT, 98)) == BST_INDETERMINATE,
-       "choices: external group shows partial selection");
-    ext_fill(d);
-    st(IsDlgButtonChecked(othList, othlist_id(INST_SET_EXT, 98)) == BST_INDETERMINATE,
-       "choices: external selection survives Back and Next");
+    st(savedPos > 0, "choices: the Class list scrolls");
+    class_fill(d, INST_TIER_BASIC);
+    row = INST_FN_UAS;
+    b = GetDlgItem(othList, othlist_id(row));
+    st(b != NULL && inst_eng_uas_state(), "choices: Basic UAS starts selected");
+    CheckDlgButton(othList, othlist_id(row), BST_UNCHECKED);
+    SendMessageA(othList, WM_COMMAND, MAKEWPARAM(othlist_id(row), BN_CLICKED),
+                 (LPARAM)b);
+    inst_eng_usb_choose(0);
+    inst_eng_usb_choose(1);
+    inst_eng_fn_state(row, &tier, &tick, &way);
+    st(!tick, "choices: clearing UAS survives a Components change");
+    othlist_detail(row);
+    GetDlgItemTextA(d, IDC_O_DETAIL, detail, sizeof(detail));
+    st(strstr(detail, inst_fn_description(row)) == detail &&
+       strstr(detail, "\r\n\r\nrdcuas") != NULL,
+       "choices: focus details show the description above the driver outcome");
+    st(fits(GetDlgItem(d, IDC_O_DETAIL)), "choices: UAS details fit");
+    class_fill(d, INST_TIER_MFR);
+    st(GetDlgItem(othList, othlist_id(FN_REST_BOX)) != NULL &&
+       IsDlgButtonChecked(othList, othlist_id(FN_REST_BOX)) == BST_UNCHECKED,
+       "choices: remaining manufacturer drivers start unticked");
+    class_fill(d, INST_TIER_CLASS);
+    st(othListPos == savedPos && inst_eng_fn_group_state(INST_TIER_CLASS) == 0,
+       "choices: Back retains the Class selection and scroll");
     DestroyWindow(d);
     othList = NULL;
-    choiceShown = -1;
-    choiceList = 0;
     inst_eng_choice_test(0);
 }
 
@@ -8383,11 +7552,11 @@ static int selftest(void)
     static const int fTexts[] = { INST_PT_DIR, INST_PT_DIR_9X };
     static const int cIds[] = {
         IDC_C_DRIVERS, IDC_C_DRIVERS_T, IDC_C_TB, IDC_C_TB_T, IDC_C_TRAY,
-        IDC_C_FAST, IDC_C_UAS, IDC_C_UAS_T, IDC_C_STOR
+        IDC_C_FAST, IDC_C_STOR
     };
     static const int cTexts[] = {
         INST_PT_DRIVERS, INST_PT_DRIVERS_T, INST_PT_TB, INST_PT_TB_T,
-        INST_PT_TRAY, INST_PT_FAST, INST_PT_UAS, INST_PT_UAS_T, INST_PT_STOR
+        INST_PT_TRAY, INST_PT_FAST, INST_PT_STOR
     };
     /* Record 26 section 5.3.5 (task 45.60): the Thunderbolt and USB4
      * page. */
@@ -8431,8 +7600,6 @@ static int selftest(void)
     static const int y2Texts[] = { INST_PT_UN_SUMMARY };
     static const int kIds[] = { IDC_O_HEAD };
     static const int kTexts[] = { INST_PT_CLASS };
-    static const int eIds[] = { IDC_O_HEAD };
-    static const int eTexts[] = { INST_PT_EXT };
     static const int pIds[] = { IDC_TEXT };
     static const int pTexts[] = { INST_PT_PROGRESS };
     static const int tIds[] = { IDC_TEXT };
@@ -8479,7 +7646,8 @@ static int selftest(void)
         st_page(parent, IDD_UWELCOME, uIds, uTexts, 3, "the uninstall's "
                 "welcome");
         st_page(parent, IDD_FOLDER, fIds, fTexts, 2, "the install folder");
-        st_page(parent, IDD_COMPONENTS, cIds, cTexts, 9, "the components");
+        st_page(parent, IDD_COMPONENTS, cIds, cTexts,
+                sizeof(cIds) / sizeof(cIds[0]), "the components");
         st_page(parent, IDD_TBT, bIds, bTexts, 10, "the Thunderbolt and "
                 "USB4 page");
         st_tbt(parent);
@@ -8491,7 +7659,6 @@ static int selftest(void)
         inst_btm_selftest(st);
         inst_eng_boot_selftest(st);
         st_comp_layout_nt(parent);
-        st_other_layout(parent);
         st_page(parent, IDD_COMPONENTS, c2Ids, c2Texts, 1, "the components, "
                 "no controller");
         st_page(parent, IDD_COMPONENTS, c5Ids, c5Texts, 1, "the components, "
@@ -8514,8 +7681,9 @@ static int selftest(void)
         st_page(parent, IDD_SUMMARY, yIds, yTexts, 1, "the summary");
         st_page(parent, IDD_SUMMARY, y2Ids, y2Texts, 1, "the uninstall's "
                 "summary");
-        st_page(parent, IDD_CHOICES, kIds, kTexts, 1, "the class drivers");
-        st_page(parent, IDD_CHOICES, eIds, eTexts, 1, "the external drivers");
+        st_page(parent, IDD_BASIC, kIds, kTexts, 1, "Basic drivers");
+        st_page(parent, IDD_CHOICES, kIds, kTexts, 1, "Class drivers");
+        st_page(parent, IDD_MFR, kIds, kTexts, 1, "Manufacturer drivers");
         st_page(parent, IDD_PROGRESS, pIds, pTexts, 1, "the progress");
         st_page(parent, IDD_STEPS, tIds, tTexts, 1, "the steps");
         st_page(parent, IDD_FINISH, nIds, nTexts, 2, "the finish");

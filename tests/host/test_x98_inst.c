@@ -281,12 +281,72 @@ static void test_settle_switch(void)
           !opts.AllowUnsteady, "a log path is consumed as a value");
 }
 
+static void test_usb_storage(void)
+{
+    static const char uas[] = "USB\\Class_08&SubClass_06&Prot_62\0"
+                              "USB\\Class_08&SubClass_06\0";
+    static const char bulk[] = "USB\\Class_08&SubClass_06&Prot_50\0"
+                               "USB\\Class_08\0";
+    static const char other[] = "USB\\Class_08&SubClass_06&Prot_00\0";
+    static const char hid[] = "USB\\Class_03\0";
+
+    CHECK_EQ(inst_usb_storage(uas, sizeof(uas)), INST_USB_STORAGE_UAS,
+             "protocol 62 is UAS");
+    CHECK_EQ(inst_usb_storage(bulk, sizeof(bulk)), INST_USB_STORAGE_BULK,
+             "protocol 50 is Bulk-Only");
+    CHECK_EQ(inst_usb_storage(other, sizeof(other)), INST_USB_STORAGE_BULK,
+             "other mass storage is not UAS");
+    CHECK_EQ(inst_usb_storage(hid, sizeof(hid)), INST_USB_STORAGE_NONE,
+             "other classes are not candidates");
+    CHECK_EQ(inst_usb_storage(uas, 12), INST_USB_STORAGE_NONE,
+             "the ID must fit in the reported bytes");
+}
+
+static void test_usb_binding(void)
+{
+    int verdict = inst_usb_binding(INST_USB_STORAGE_UAS, "XHCIUAS.SYS", 1);
+    CHECK(verdict & INST_USB_STALE, "old xHCI98 binding is stale");
+    CHECK(inst_usb_clear_binding(verdict, 1, 0), "absent stale binding is clearable");
+    CHECK(!inst_usb_clear_binding(verdict, 0, 0), "a live binding stays");
+    CHECK(!inst_usb_clear_binding(verdict, 1, 1), "Windows drive binding stays");
+    CHECK(!inst_usb_clear_binding(verdict, 1, -1), "unknown Windows drive stays");
+    CHECK_EQ(inst_usb_binding(INST_USB_STORAGE_NONE, "some.sys", 0), INST_USB_STALE,
+             "a missing NTMPDriver marks a disconnected USB device stale");
+    CHECK_EQ(inst_usb_binding(INST_USB_STORAGE_BULK, "vendor.sys", 1),
+             INST_USB_OTHER_STORAGE, "working vendor storage is report only");
+    CHECK_EQ(inst_usb_binding(INST_USB_STORAGE_BULK, "USBSTOR.SYS", 1), 0,
+             "working USBSTOR stays");
+    CHECK_EQ(inst_usb_binding(INST_USB_STORAGE_BULK, "rdcumsc.sys", 1), 0,
+             "working RDC Bulk-Only storage stays");
+}
+
+static void test_uas_boot(void)
+{
+    CHECK(!inst_uas_boot_due(42, 1), "same boot or logoff leaves the check pending");
+    CHECK(!inst_uas_boot_due(42, -1), "unread boot marker leaves the check pending");
+    CHECK(!inst_uas_boot_due(0, 0), "no pending marker");
+    CHECK(inst_uas_boot_due(42, 0), "run the check after restart");
+    CHECK(inst_uas_ios_disk("RDCUUAS\\IosDisk\\0001"), "IOS disk child");
+    CHECK(!inst_uas_ios_disk("RDCUUAS\\IosCdRom\\0001"), "CD children are not disks");
+    CHECK_EQ(inst_uas_disk_letter("RDCUASIO", 1, "h", 1UL << 7), 'H',
+             "child assignment agrees with a live drive");
+    CHECK_EQ(inst_uas_disk_letter("rdcuasio", 1, "H", 1UL << 8), 0,
+             "another unit's live drive does not count");
+    CHECK_EQ(inst_uas_disk_letter("rdcuasio", 0, "H", 1UL << 7), 0,
+             "a stopped disk's assignment does not count");
+    CHECK_EQ(inst_uas_disk_letter("other", 1, "H", 1UL << 7), 0,
+             "a child on a different port driver is reported");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_uas_absent();
     test_uas_here();
+    test_usb_storage();
+    test_usb_binding();
+    test_uas_boot();
     test_di_nocopy();
     test_psw();
     test_settle_snapshot();

@@ -25,11 +25,11 @@
 #define MAXF 400
 #define MAXM 1200
 
-typedef struct FV { char Key[300]; char Name[64]; char Text[2048]; } FV;
+typedef struct FV { char Key[LEFT_PATH]; char Name[64]; char Text[2048]; } FV;
 typedef struct FF { char Path[300]; int Dir; int InUse; char Text[4096]; } FF;
 
 typedef struct FIX {
-    char Keys[MAXK][300];
+    char Keys[MAXK][LEFT_PATH];
     int NKeys;
     FV Vals[MAXV];
     int NVals;
@@ -46,6 +46,7 @@ typedef struct FIX {
     int BulkOther;              /* extra CDDB entries naming another    */
     char Mut[MAXM][360];        /* every change asked for               */
     int NMut;
+    long CddbUnreadIndex;       /* -1 when every index can be read     */
     char Log[16384];
     int Nt;
     char Alias[300];            /* a folder DirSafe answers 0 for       */
@@ -124,6 +125,7 @@ static void reset(int nt)
     memset(&F, 0, sizeof(F));
     F.Nt = nt;
     F.InfUseKnown = 1;
+    F.CddbUnreadIndex = -1;
 }
 
 static void key(const char *path)
@@ -331,6 +333,9 @@ static int io_subkey(void *c, const char *k, unsigned long idx, char *name,
         return U;
     }
     if (eq_i(k, CDDB)) {
+        if ((long)idx == F.CddbUnreadIndex) {
+            return U;
+        }
         /* the bulk entries come first */
         if (idx < (unsigned long)F.Bulk) {
             sprintf(name, "bulk%lu", idx);
@@ -343,12 +348,14 @@ static int io_subkey(void *c, const char *k, unsigned long idx, char *name,
         idx -= (unsigned long)(F.Bulk + F.BulkOther);
     }
     for (i = 0; i < F.NKeys; i++) {
-        char nm[64];
+        char nm[256];
 
         if (child_of(k, F.Keys[i], nm, sizeof(nm))) {
             if (n == idx) {
-                strncpy(name, nm, cap - 1);
-                name[cap - 1] = '\0';
+                if (strlen(nm) >= cap) {
+                    return U;   /* RegEnumKeyExA returns ERROR_MORE_DATA */
+                }
+                strcpy(name, nm);
                 return P;
             }
             n++;
@@ -530,7 +537,7 @@ static int io_delkey(void *c, const char *path)
 {
     int i;
     int j;
-    char nm[64];
+    char nm[256];
 
     (void)c;
     mut("delkey", path, NULL);
@@ -638,6 +645,14 @@ static LEFT_IO io;
 static LEFT_PLAN plan;
 static LEFT_RESULT res;
 
+static int io_x98_wizard(void *ctx, const char *path)
+{
+    int i = find_file(path);
+
+    (void)ctx;
+    return i >= 0 && strcmp(F.Files[i].Text, "xHCI98 wizard") == 0;
+}
+
 static void setio(void)
 {
     memset(&io, 0, sizeof(io));
@@ -652,6 +667,7 @@ static void setio(void)
     io.Each = io_each;
     io.Dirs = io_dirs;
     io.Text = io_text;
+    io.X98Wizard = io_x98_wizard;
     io.InfInUse = F.InfUseKnown ? io_infuse : NULL;
     io.DirSafe = F.HaveSafe ? io_dirsafe : NULL;
     io.RootBusNames = F.NoRootBus ? NULL : io_rootbus;
@@ -851,6 +867,71 @@ static void test_verdict(void)
     CHECK_EQ(res.Removed + res.Failed + res.Kept + res.Pending, 0,
              "an empty plan changes nothing");
     CHECK_EQ(F.NMut, 0, "an empty plan asks for no change");
+}
+
+static void test_plan_sort(void)
+{
+    reset(1);
+    key(CDDB);
+    val(CDDB "\\pci#cc_0c0340", "Service", "xhcicm");
+    val(CDDB "\\pci#cc_0604", "LowerFilters", "xhcicm");
+    val(CDDB "\\pci#cc_0604", "UpperFilters", "xhcicm");
+    do_plan(X98_NONE);
+
+    CHECK_EQ(plan.Count, 3, "the plan contains the binding and both filters");
+    CHECK(plan.Item[0].Kind == LEFT_CDDB_FILT &&
+          strcmp(plan.Item[0].Name, "LowerFilters") == 0 &&
+          plan.Item[1].Kind == LEFT_CDDB_FILT &&
+          strcmp(plan.Item[1].Name, "UpperFilters") == 0 &&
+          plan.Item[2].Kind == LEFT_CDDB_KEY &&
+          strcmp(plan.Item[2].Path, CDDB "\\pci#cc_0c0340") == 0,
+          "insert at index zero and keep equal kinds in discovery order");
+}
+
+static void test_cddb_subkeys(void)
+{
+    char lRead[64];
+    char foreign[sizeof(CDDB "\\") + 100] = CDDB "\\";
+    char filtered[sizeof(CDDB "\\") + 255] = CDDB "\\";
+
+    reset(1);
+    memset(foreign + strlen(foreign), 'a', 100);
+    memset(filtered + strlen(filtered), 'b', 255);
+    key(CDDB);
+    val(foreign, "Service", "usbehci");
+    val(CDDB "\\pci#cc_0c0340", "Service", "xhcicm");
+    val(filtered, "LowerFilters", "xhcicm\nstorflt\n");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(plan.Unread, 0, "long CDDB names are readable");
+    CHECK(in_plan(LEFT_CDDB_KEY, CDDB "\\pci#cc_0c0340", NULL),
+          "an owned entry after a 100-character foreign name is planned");
+    CHECK(in_plan(LEFT_CDDB_FILT, filtered, "LowerFilters"),
+          "a 255-character key's owned filter is planned with its full path");
+    do_run(0);
+    CHECK_EQ(res.Unread + res.Failed, 0, "the full CDDB path is readable during removal");
+    CHECK(has_key(foreign) && !mutated(foreign),
+          "the long foreign entry is untouched");
+    CHECK(!has_key(CDDB "\\pci#cc_0c0340"), "the later owned entry is removed");
+    CHECK(io_value(NULL, filtered, "LowerFilters", lRead, sizeof(lRead)) == P &&
+          strcmp(lRead, "storflt\n") == 0, "only the owned filter is removed");
+
+    reset(1);
+    key(CDDB);
+    val(CDDB "\\pci#cc_0c0320", "Service", "usbehci");
+    F.CddbUnreadIndex = 1;
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(plan.Unread, 1, "an unreadable CDDB subkey still counts");
+    CHECK(strstr(F.Log, CDDB " (enumerate subkey index 1)") != NULL,
+          "a failed enumeration logs its index");
+
+    reset(1);
+    key(CDDB);
+    bad(CDDB "|key");
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(plan.Unread, 1, "a failed key open still counts");
+    CHECK(strstr(F.Log, CDDB " (open key)") != NULL,
+          "a failed key open logs the operation");
 }
 
 static void test_nt_kinds(void)
@@ -1298,20 +1379,25 @@ static void test_foreign_values(void)
 
 static void test_services(void)
 {
+    char foreign[sizeof(SVC "xhcicm\\") + 100] = SVC "xhcicm\\";
+
     reset(1);
+    memset(foreign + strlen(foreign), 'a', 100);
     key(SVC "xhci98");
     val(SVC "xhci98", "DeleteFlag", "1");
     key(SVC "xhcicm");
+    key(foreign);
     key(SVC "xhcicm\\Parameters");
     key(SVC "xhcicm\\Enum");
-    key(SVC "xhcicm\\Mystery");
     do_plan(X98_NONE);
+    CHECK_EQ(plan.Unread, 0, "the service plan has no unread entries");
     CHECK(!in_plan(LEFT_SVC, SVC "xhci98", NULL), "a service the system deletes at the restart is left");
     CHECK(in_plan(LEFT_SVC, SVC "xhcicm", NULL), "another is planned");
     do_run(0);
+    CHECK_EQ(res.Unread, 0, "the long foreign service subkey is readable during removal");
     CHECK(has_key(SVC "xhcicm"), "a service key with a subkey that is not xHCI98's stays");
     CHECK(!has_key(SVC "xhcicm\\Parameters") && !has_key(SVC "xhcicm\\Enum"), "its own subkeys go");
-    CHECK(has_key(SVC "xhcicm\\Mystery"), "the other stands");
+    CHECK(has_key(foreign), "the long foreign key stands");
     CHECK_EQ(res.Failed, 0, "and that is not a failure");
 }
 
@@ -1398,7 +1484,9 @@ static void test_list_only_and_full(void)
     F.BulkOther = 25000;
     key(CDDB);
     do_plan(X98_NONE);
-    CHECK(plan.Unread >= 1, "an endless list is not read to its end");
+    CHECK_EQ(plan.Unread, 1, "an endless list is not read to its end");
+    CHECK(strstr(F.Log, CDDB " (too many subkeys)") != NULL,
+          "the subkey limit is logged");
 }
 
 static void test_predicates(void)
@@ -2087,6 +2175,17 @@ static void test_service_subkey_reread(void)
     do_run(0);
     CHECK(!has_key(RECK), "and read present and empty, it goes");
 
+    reset(1);
+    key(RECK);
+    key(RECK "\\Other");
+    do_plan(X98_NONE);
+    CHECK_EQ(plan.Unread, 0, "the nonempty record root can be read");
+    do_run(0);
+    CHECK(has_key(RECK) && !mutated("delkey " RECK), "the nonempty record root stays");
+    CHECK_EQ(res.Kept, 1, "the record root is deliberately kept");
+    CHECK_EQ(res.Unread + res.Failed + res.Pending, 0,
+             "keeping the record root leaves no blocking result");
+
     /* a critical device entry: its key read unreadable while its Service
      * value still reads xHCI98's, it stays and is not asked for */
     reset(1);
@@ -2604,12 +2703,122 @@ static void test_upgrade_plan(void)
     CHECK_EQ(plan.Count, 0, "an empty 98 SE system: nothing planned");
 }
 
+/* 98 SE and ME share the 9x file path. XP uses the NT plan. */
+static void test_upgrade_installer_files(void)
+{
+    static const char folder[] = "C:\\XHCI98";
+    static const char wiz[] = "C:\\XHCI98\\XHCIWIZ.EXE";
+    static const char console[] = "C:\\XHCI98\\XHCIINST.EXE";
+    static const char helper[] = "C:\\XHCI98\\XHCIDI.EXE";
+    static const char job[] = "C:\\XHCI98\\DIJOB.TXT";
+    static const char result[] = "C:\\XHCI98\\XHCIDI.RES";
+    static const char retired[] = "C:\\XHCI98\\XHCIPERF.EXE";
+    static const char elsewhere[] = "C:\\RDCUSB\\DIJOB.TXT";
+    static const char rec[] = "Software\\xhci98";
+    int os;
+    int keep;
+
+    for (os = 0; os < 3; os++) {
+        for (keep = 0; keep < 2; keep++) {
+            reset(os == 2);
+            val(rec, "InstallDir", folder);
+            dir(folder);
+            file(wiz, "xHCI98 wizard");
+            file(console, NULL);
+            file(helper, NULL);
+            file(job, "XHCIDI-JOB 1\r\nJOB remove\r\n");
+            file(result, "XHCIDI 3.6.0.0\r\n");
+            file(retired, NULL);
+            file(elsewhere, "XHCIDI-JOB 1\r\n");
+            setio();
+            inst_left_plan_upgrade(&io, &plan);
+            CHECK(in_plan(LEFT_FFILE, wiz, NULL) &&
+                  in_plan(LEFT_FFILE, console, NULL) &&
+                  in_plan(LEFT_FFILE, helper, NULL) &&
+                  in_plan(LEFT_FFILE, job, NULL) &&
+                  in_plan(LEFT_FFILE, result, NULL) &&
+                  in_plan(LEFT_FFILE, retired, NULL),
+                  "finish plans xHCI98's installer and helper files");
+            CHECK(!in_plan(LEFT_FFILE, elsewhere, NULL),
+                  "the same job name outside xHCI98's folder is left");
+
+            if (keep) {
+                strcpy(F.Files[find_file(wiz)].Text, "foreign wizard");
+                strcpy(F.Files[find_file(job)].Text, "RDCUDI-JOB 1\r\n");
+                file("C:\\XHCI98\\notes.txt", "keep");
+            }
+            do_run(0);
+            CHECK_EQ(res.Failed, 0, "the installer files are retired");
+            CHECK(!has_file(console) && !has_file(helper) &&
+                  !has_file(result) && !has_file(retired),
+                  "the old installer and helper files are gone");
+            CHECK(has_file(elsewhere), "the other folder's job is still there");
+            CHECK_EQ(has_file(wiz), keep, "wizard ownership is checked again");
+            CHECK_EQ(has_file(job), keep, "job ownership is checked again");
+            CHECK_EQ(has_file(folder), keep, "only an empty folder goes");
+            CHECK_EQ(has_val(rec, "InstallDir"), keep,
+                     "InstallDir goes with its folder");
+
+            setio();
+            inst_left_plan_upgrade(&io, &plan);
+            CHECK(!in_plan(LEFT_FFILE, wiz, NULL) &&
+                  !in_plan(LEFT_FFILE, job, NULL),
+                  "a later finish leaves the foreign files out of its plan");
+        }
+    }
+}
+
+/* 98 SE finish accepted the recorded folder. The source installer
+ * copied its own programs outside the package list. */
+static void test_98se_finish_known_names(void)
+{
+    reset(0);
+    dir("C:\\XHCI98");
+    val(RECK, "InstallDir", "C:\\XHCI98");
+    key(RECK "\\Placed9x");
+    file("C:\\WINDOWS\\INF\\OTHER\\Yeo Kheng Mengxhci98.inf", XINF);
+    file("C:\\WINDOWS\\System32\\Drivers\\xhci98.sys", NULL);
+    file("C:\\WINDOWS\\System32\\Drivers\\xhciuas.sys", NULL);
+    file("C:\\XHCI98\\XHCITR.EXE", NULL);
+    file("C:\\XHCI98\\xhci98.inf", XINF);
+    file("C:\\XHCI98\\xhci98.PNF", NULL);
+    file("C:\\XHCI98\\xhci98.sys", NULL);
+    file("C:\\XHCI98\\xhciuas.inf", XINF);
+    file("C:\\XHCI98\\xhciuas.sys", NULL);
+    file("C:\\XHCI98\\XHCIPFW.VXD", NULL);
+    file("C:\\XHCI98\\XHCIINST.LST",
+         "#TAG 1\r\nXHCITR.EXE\r\nxhci98.inf\r\nxhci98.sys\r\n"
+         "xhciuas.inf\r\nxhciuas.sys\r\nXHCIPFW.VXD\r\nEND\r\n");
+    file("C:\\XHCI98\\XHCIWIZ.EXE", "xHCI98 wizard");
+    file("C:\\XHCI98\\XHCIINST.EXE", NULL);
+    file("C:\\XHCI98\\XHCIDI.EXE", NULL);
+    file("C:\\XHCI98\\DIJOB.TXT", "XHCIDI-JOB 1\r\n");
+    file("C:\\XHCI98\\XHCIDI.RES", "XHCIDI 3.6.0.0\r\n");
+
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(in_plan(LEFT_FFILE, "C:\\XHCI98\\XHCITR.EXE", NULL) &&
+          in_plan(LEFT_FFILE, "C:\\XHCI98\\xhci98.inf", NULL) &&
+          in_plan(LEFT_DIR, "C:\\XHCI98", NULL),
+          "98 SE finish recognizes the folder and its package files");
+    CHECK(in_plan(LEFT_FFILE, "C:\\XHCI98\\XHCIWIZ.EXE", NULL) &&
+          in_plan(LEFT_FFILE, "C:\\XHCI98\\XHCIINST.EXE", NULL) &&
+          in_plan(LEFT_FFILE, "C:\\XHCI98\\XHCIDI.EXE", NULL),
+          "98 SE finish plans the installer programs outside the list");
+    do_run(0);
+    CHECK_EQ(res.Failed, 0, "98 SE finish removes the old files");
+    CHECK(!has_file("C:\\XHCI98") && !has_val(RECK, "InstallDir"),
+          "98 SE finish removes the empty folder and InstallDir");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_offer();
     test_upgrade_plan();
+    test_upgrade_installer_files();
+    test_98se_finish_known_names();
     test_review_fixes();
     test_folder_forms();
     test_ownership_rechecks();
@@ -2623,6 +2832,8 @@ int main(void)
     test_filter_images_and_pairs();
     test_predicates();
     test_verdict();
+    test_plan_sort();
+    test_cddb_subkeys();
     test_nt_kinds();
     test_nt_run();
     test_never_asked();

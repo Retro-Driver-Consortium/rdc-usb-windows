@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <string.h>
+#include "rdcu_inst_regstr.h"
 
 static int fn_journal_missing_key(LONG status)
 {
@@ -14,7 +15,7 @@ static int fn_journal_read(const char *key, const char *name, char *text,
                            DWORD cap, LONG *status, const char **operation)
 {
     HKEY h;
-    DWORD type, bytes = cap - 1;
+    DWORD type, bytes = cap;
 
     *operation = "RegOpenKeyExA";
     *status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &h);
@@ -34,12 +35,11 @@ static int fn_journal_read(const char *key, const char *name, char *text,
         *operation = "RegQueryValueExA (wrong type)";
         return -1;
     }
-    if (bytes >= cap ||
+    if (!inst_reg_terminate(text, bytes, cap) ||
         (bytes > 1 && memchr(text, '\0', bytes - 1) != NULL)) {
         *operation = "RegQueryValueExA (invalid string)";
         return -1;
     }
-    text[bytes] = '\0';
     return 1;
 }
 

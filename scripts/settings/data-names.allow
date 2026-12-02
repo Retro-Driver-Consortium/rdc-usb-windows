@@ -42,13 +42,7 @@ src/installer/rdcu_inst_leftw.c | inst_leftw_io | Windows value name | lw_set_va
 src/installer/rdcu_inst_leftw.c | inst_leftw_io | Windows value name | lw_set_list, the list writer of LEFT_IO: a filter list (UpperFilters, LowerFilters) of a critical device entry with xHCI98's xhcicm taken out (design record 0051)
 src/installer/rdcu_inst_trkeyw.c | w_io | install record | the USB Tree's own per-user values (the view, the window's place, the quick save's key and the others) under the key an earlier build kept them in, enumerated there and written under the same names into its new key, w_have_new handed to the move as its reader (design record 0002, section 2)
 src/installer/rdcu_inst_eng.c | trust_add | install record | the Trust record's value name identifies the certificate store, read back after recording the certificate thumbprint
-src/installer/rdcu_inst_eng.c | other_run_set | INF or file name | the 9x package folder path used as the Staged value name when adding the folder to DevicePath
-src/installer/rdcu_inst_eng.c | other_run_set | install record | the external package ID used as the Selections value name for completion and its readback
-src/installer/rdcu_inst_eng.c | other_9x_restore | INF or file name | the 9x package folder path enumerated from Staged and reused as the value name when restoring DevicePath
 src/installer/rdcu_inst_eng.c | other_unstage | INF or file name | the INF name enumerated from Staged and passed to resolve its pending record
-src/installer/rdcu_inst_eng.c | other_ext_withdraw | install record | the external package ID used to read its Selections entry
-src/installer/rdcu_inst_eng.c | other_ext_withdraw | install record | the same package ID used to record withdrawal under Selections and read it back
-src/installer/rdcu_inst_eng.c | fn_read | install record | the external package ID used to read its Selections entry when loading the per-driver plan
 src/installer/rdcu_inst_eng.c | fn_stage_uas | INF or file name | the source INF's name used to read the UAS Staged record
 src/installer/rdcu_inst_eng.c | fn_gamepad_stage_path | INF or file name | the selected gamepad INF's name used to find the staged driver-store package
 src/installer/rdcu_inst_eng.c | fn_gamepad_nt | device id | the instance ID used to read the gamepad's applied package digest
@@ -60,6 +54,7 @@ src/bootconv/rdcubio.c | serviceEnumOwned | Windows value name | Windows numbers
 src/installer/rdcu_inst_eng.c | fn_unstage_row | INF or file name | the selected INF's name used to look up its staged copy for retirement
 src/installer/rdcu_inst_eng.c | inf_only_recorded | INF or file name | the selected INF's name used to check whether a transaction owns the OEM copy
 src/installer/rdcu_inst_eng.c | inf_only_stage_record | INF or file name | the source INF's name used to verify the staged copy after publishing it
+src/installer/rdcu_inst_eng.c | stale_usb_save | device id | the Windows device instance ID names its saved Driver link in the StaleUsbBindings journal
 src/installer/rdcu_inst_eng.c | inf_only_pending_values | device id | an InfRefresh value named for a device instance, enumerated from the journal and checked before pruning
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value written before the helper changes a shared INF
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the same pending value cleared after the binding and INF are verified

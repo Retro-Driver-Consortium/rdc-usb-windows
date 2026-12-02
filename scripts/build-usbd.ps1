@@ -93,6 +93,8 @@ foreach ($f in Get-ChildItem -LiteralPath $Src -File) {
 }
 Copy-Item -LiteralPath (Join-Path $Root "src\include\rdcu_version.h") -Destination $stage
 
+. (Join-Path $PSScriptRoot "release-command.ps1")
+
 function Invoke-Stage {
     # Command lines run one after another in the stage with MSVC 6.0's tools
     # and nothing inherited; $true when every one succeeded.
@@ -102,10 +104,15 @@ function Invoke-Stage {
         "set ""PATH=$Msvc\VC98\BIN;$Msvc\Common\MSDev98\Bin;%SystemRoot%\system32""",
         "set ""INCLUDE=""", "set ""LIB=""", "set ""CL=""", "set ""_CL_=""", "set ""LINK=""",
         "cd /d ""$stage""")
-    foreach ($c in $Commands) { $lines += "$c >> $Name.log 2>&1 || exit /b 1" }
+    $level = if ($Name -eq "kit2000osr21") { 2 } else { 3 }
+    foreach ($c in $Commands) {
+        $lines += @(Get-ReleaseCommandCheck ($lines.Count + 2) $level)
+        $lines += "$c >> $Name.log 2>&1 || exit /b 1"
+    }
     $cmdFile = Join-Path $stage "$Name.cmd"
     [System.IO.File]::WriteAllText($cmdFile, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$cmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") { & cmd /c "`"$cmdFile`"" | Out-Host }
+    else { & cmd /c "`"$cmdFile`"" | Out-Null }
     if ($LASTEXITCODE -eq 0) { return $true }
     $log = Join-Path $stage "$Name.log"
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -First 15 | ForEach-Object { Write-Host $_ } }
@@ -146,11 +153,14 @@ foreach ($k in $kits) {
 foreach ($t in @(@("kit71x86", "$Wdk\bin\x86\x86", "-D_X86_=1"), @("kit71amd64", "$Wdk\bin\x86\amd64", "-D_AMD64_=1"))) {
     $lines = @(
         "@echo off", "set ""PATH=$($t[1]);$Wdk\bin\x86;%SystemRoot%\system32""", "set ""INCLUDE=""", "set ""LIB=""", "set ""CL=""",
-        "cd /d ""$stage""",
+        "cd /d ""$stage""")
+    $lines += @(Get-ReleaseCommandCheck ($lines.Count + 2))
+    $lines += @(
         "cl -nologo -c -W3 -Zp8 $($t[2]) -D_WIN32_WINNT=0x0601 -DNTDDI_VERSION=0x06010000 -DWIN32_LEAN_AND_MEAN ""-I$Wdk\inc\api"" ""-I$Wdk\inc\ddk"" ""-I$Wdk\inc\crt"" -Fo$($t[0]).obj rdcu_usbd_kit.c > $($t[0]).log 2>&1")
     $cmdFile = Join-Path $stage "$($t[0]).cmd"
     [System.IO.File]::WriteAllText($cmdFile, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$cmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") { & cmd /c "`"$cmdFile`"" | Out-Host }
+    else { & cmd /c "`"$cmdFile`"" | Out-Null }
     if ($LASTEXITCODE -eq 0) {
         if (Test-HeaderLog $t[0]) { Write-Ok "rdcu_usbd.h is as WDK 7.1's headers ($($t[0])), 0 warnings" }
     } else {
@@ -163,22 +173,38 @@ if ($failed) { exit 1 }
 
 # ---- the image ---------------------------------------------------------------
 
+function Clear-StagedImages {
+    foreach ($name in @("usbd.sys", "rdcuusbd.sys")) {
+        $path = Join-Path $stage $name
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    }
+}
+
 Write-Step "src\wdm\usbd: rdcuusbd.sys, x86"
 $cl = "cl -nologo -c -W3 -WX -Gz -Gy -Zp8 -O1 -Gs99999 -GX- -Zl -D_X86_=1 -Di386=1 -DSTD_CALL -DCONDITION_HANDLING=1 -DNT_UP=1 -DNT_INST=0 -DWIN32=100 -D_NT1X_=100 -DWINNT=1 -D_WIN32_WINNT=0x0400 -D_IDWBUILD ""-I$Ddk\inc"" ""-I$Msvc\VC98\INCLUDE"""
 # lib reads the .def alone: given the object it takes the decorated and the
 # undecorated name of one routine for one export.
+# The staged link name matches the export file. Publication uses rdcuusbd.sys.
 $built = Invoke-Stage "image" @(
     "$cl -Fordcu_usbd.obj rdcu_usbd.c",
     "$cl -Fordcu_usbd_drv.obj rdcu_usbd_drv.c",
     "rc -l 409 ""-i$Msvc\VC98\INCLUDE"" -fordcu_usbd.res rdcu_usbd.rc",
     "lib -nologo -machine:ix86 -def:rdcu_usbd.def -out:rdcu_usbd.lib",
-    "link -nologo -ignore:4070 -machine:ix86 -driver -nodefaultlib -release -incremental:no -opt:ref -align:0x200 -subsystem:native,3.10 -osversion:4.00 -base:0x10000 -entry:DriverEntry@8 -map:rdcu_usbd.map -out:rdcuusbd.sys rdcu_usbd.exp rdcu_usbd.obj rdcu_usbd_drv.obj rdcu_usbd.res ""$Ddk\lib\i386\free\ntoskrnl.lib"""
+    "link -nologo -machine:ix86 -driver -nodefaultlib -release -incremental:no -opt:ref -align:0x200 -subsystem:native,3.10 -osversion:4.00 -base:0x10000 -entry:DriverEntry@8 -map:rdcu_usbd.map -out:usbd.sys rdcu_usbd.exp rdcu_usbd.obj rdcu_usbd_drv.obj rdcu_usbd.res ""$Ddk\lib\i386\free\ntoskrnl.lib"""
 )
-$made = Join-Path $stage "rdcuusbd.sys"
-if (-not $built -or -not (Test-Path -LiteralPath $made)) { Fail "rdcuusbd.sys: the build failed (see $stage)"; exit 1 }
+$made = Join-Path $stage "usbd.sys"
+if (-not $built -or -not (Test-Path -LiteralPath $made)) {
+    Clear-StagedImages
+    Fail "rdcuusbd.sys: the build failed (see $stage)"
+    exit 1
+}
 
 & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log (Join-Path $stage "image.log") -IncludeLinker
-if ($LASTEXITCODE -ne 0) { Fail "rdcuusbd.sys: the build must be warning-free (above)"; exit 1 }
+if ($LASTEXITCODE -ne 0) {
+    Clear-StagedImages
+    Fail "rdcuusbd.sys: the build must be warning-free (above)"
+    exit 1
+}
 
 # ---- the checks of the image ---------------------------------------------------
 
@@ -284,7 +310,7 @@ Want "CompanyName" $vi.CompanyName "Retro Driver Consortium"
 Want "InternalName" $vi.InternalName "rdcuusbd"
 Want "OriginalFilename" $vi.OriginalFilename "usbd.sys"
 
-Remove-Item -LiteralPath (Join-Path $stage "rdcuusbd.sys") -Force
+Clear-StagedImages
 if ($failed) { exit 1 }
 [System.IO.File]::WriteAllBytes($image, $b)
 if (-not (Complete-BuildOutput $dest "rdcuusbd")) { exit 1 }

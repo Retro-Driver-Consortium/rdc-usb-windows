@@ -26,6 +26,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "xhci_adapt.h"
 #include "rdcu_s5hb.h"
 #include "xhci_dbg.h"
 #include "hcd_svc.h"
@@ -854,21 +855,21 @@ static VOID hcdReadValues(PHCD_CONTROLLER hc, ULONG readStage)
     hc->Core->ResumeKeepOn = (NT_SUCCESS(status) && value == 0) ? 0UL : 1UL;
     XhciLogNote(ext, "resume.keep.on", hc->Core->ResumeKeepOn);
 
-    /* Task 49.34 (design record 20 section 4.3.4, M9 and M18): a Bulk-Only
-     * drive kept too, after a hibernation (1) or a standby (2). Only a
-     * DWORD's known bits count. The INFs write it at this Windows's
-     * default (maintainers: "INF writes the other", "Split 2000 from XP in
-     * the INF"); absent, or not a DWORD, is that default
-     * (XhciBotKeepDefault: 1 on 2000, 0 on every other). */
+    /* NT hosts below WDM 1.20 take the Windows 2000 policy
+     * (Windows record 0128 and core record 0094). */
     value = 0;
     status = hcdReadDword(hc, HCD_VALUE_RESUME_KEEP_BOT, &value);
-    hc->Core->ResumeKeepBot =
-        NT_SUCCESS(status)
-            ? (value & XHCI_BOT_KEEP_MASK)
-            : XhciBotKeepDefault((RdcuPlatIsNt() &&
-                                  !IoIsWdmVersionAvailable(1, 0x20))
-                                     ? 1UL
-                                     : 0UL);
+    if (NT_SUCCESS(status)) {
+        hc->Core->ResumeKeepBot = value & XHCI_BOT_KEEP_MASK;
+    } else {
+        ULONG policy = XHCI_BOT_POLICY_OFF;
+
+        if (RdcuPlatIsNt()) {
+            policy = IoIsWdmVersionAvailable(1, 0x20)
+                         ? XHCI_BOT_POLICY_XP_TO_10 : XHCI_BOT_POLICY_2000;
+        }
+        hc->Core->ResumeKeepBot = XhciBotKeepDefault(policy);
+    }
     XhciLogNote(ext, "resume.keepbot.on", hc->Core->ResumeKeepBot);
 #if defined(XHCI_FLAVOUR_QEMU)
     /* Task 49.34's leg aid, qemu flavour only and written by no INF: the
@@ -3218,12 +3219,14 @@ static VOID hcdIntxEnable(PHCD_CONTROLLER hc)
 static LONG g3DeadDeclineLogged;
 #endif
 
+static ULONG hcdQueueDrain(PHCD_CONTROLLER hc);
+
 /* IRQL: DIRQL. XhciIsr is the miniport's one-shot ISR, unchanged: it claims
  * on USBSTS.EINT, acknowledges and returns, and the DPC drains.
  * Lock: runs with the interrupt object's own spin lock held by the kernel
  * (hcdConnect gives IoConnectInterrupt no lock of this driver's, and a
  * message connection's SpinLock is NULL); takes none of this driver's: the
- * core's claim reads and writes registers and counters, and RdcuSvcKick
+ * core's claim reads and writes registers and counters, and hcdQueueDrain
  * only counts and queues the DPC. */
 static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context)
 {
@@ -3232,19 +3235,17 @@ static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context)
     UNREFERENCED_PARAMETER(Interrupt);
 
     hc = (PHCD_CONTROLLER)Context;
-#if defined(XHCI_FLAVOUR_QEMU)
-    /* The test build keeps the core's claim itself, so that its faults can
-     * withhold the drain after the acknowledgement (35-T.9's lost
-     * interrupt, task 36.4's start hold, record 15 section 11's dead line,
-     * which also withholds the claim from the watcher); the drain then
-     * asked as the contract's interrupt entry asks it (RdcuSvcKick). */
     if (!XhciIsr(&hc->Core->Hc)) {
+#if defined(XHCI_FLAVOUR_QEMU)
         if (hc->Core->Hc.LastIsrStatus == 0xFFFFFFFFUL &&
             InterlockedExchange(&g3DeadDeclineLogged, 1) == 0) {
             XHCI_DBG_VALUE("g3.isr.declined-all-ones", hc->Core->Hc.LastIsrStatus);
         }
+#endif
         return FALSE;
     }
+#if defined(XHCI_FLAVOUR_QEMU)
+    /* Delivery faults can suppress the drain after acknowledgement. */
     if (hc->Core->QemuDeadLatched) {
         (VOID)InterlockedIncrement((PLONG)&hc->Core->QemuDeadClaims);
         return TRUE;
@@ -3252,14 +3253,19 @@ static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context)
     if (RdcuXhciTestDropDelivery(hc->Ctl) || RdcuXhciTestStartHeld(hc->Ctl)) {
         return TRUE;
     }
-    RdcuSvcKick((RDCU_HOST *)hc);
-    return TRUE;
 #else
-    /* The contract's interrupt entry (design record 0060, section 4): the
-     * core's claim, and a deferred run asked when it was this controller's
-     * (RdcuSvcKick, the ISR's DPC through its own admission and count). */
-    return RdcuCtlInterrupt(hc->Ctl) ? TRUE : FALSE;
+    /* Match xhciAdaptCtlInterrupt (xhci_adapt.c): even a line moved to
+     * polling may need acknowledgement. Set the debt after the claim:
+     * a DPC already queued on another CPU could take an early debt
+     * before XhciIsr clears IMAN.IE. */
+    if (((PXHCI_ADAPT_CTL)(PVOID)hc->Ctl)->HostPolled) {
+        return FALSE;
+    }
 #endif
+    /* An existing kick's insertion arguments survive coalescing. */
+    (VOID)InterlockedExchange((PLONG)&hc->InterruptOwed, 1);
+    (VOID)hcdQueueDrain(hc);
+    return TRUE;
 }
 
 /* IRQL: DIRQL. The message ISR (record 15 section 4.3). Only Interrupter 0
@@ -3771,27 +3777,30 @@ static NTSTATUS hcdConnect(PHCD_CONTROLLER hc)
  * insertion passes NULL. */
 #define HCD_DRAIN_FROM_PEEK ((PVOID)(ULONG_PTR)1)
 
+#define HCD_DEFER_RUN   1UL
+#define HCD_DEFER_JUDGE 2UL
+#define HCD_DEFER_PEEK  4UL
+
 static VOID hcdRearmPeek(PHCD_CONTROLLER hc);
 
 /* IRQL: DISPATCH_LEVEL. The event drain, with the interrupter re-armed as
  * usbport's InterruptDpc(ext, TRUE) asked. A port change wakes the thread,
  * which owns the ports from task 26-A.3.
  * Lock: no spin lock held on entry; the controller lock is taken
- * (XhciControllerLockAcquire) around HcdMsg4DrainLocked and let go at
- * once, and the brake (HcdMsg4DpcBrake) and the re-arm helper (hcdRearmPeek)
- * take it inside their own paths; DeferLock is taken inside
- * HcdCtlDeferredRun and the cancel signalling. None of them is held across
- * the contract's deferred entry. */
+ * inside the brake and the deferred gate's post-drain work. DeferLock is
+ * taken inside HcdCtlDeferredRun and the cancel signalling. Neither lock
+ * is held across the contract's deferred entry. */
 static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
 {
     PHCD_CONTROLLER hc;
-    ULONG lost;
-    KIRQL oldIrql;
+    ULONG work;
+    LONG interruptOwed;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(Arg2);
 
     hc = (PHCD_CONTROLLER)Context;
+    interruptOwed = InterlockedExchange((PLONG)&hc->InterruptOwed, 0);
     /* Mode 4's brake of strategy 1, latched before the drain (record 15
      * section 4.5.6); nothing unless the routine tripped it. */
     HcdMsg4DpcBrake(hc);
@@ -3821,20 +3830,13 @@ static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
          * thread from inside it (RdcuSvcWakeWork). Mode 4's bar on the
          * interrupter's re-enable is not the adapter's: the drain re-arms
          * under a message as under a line (step W6, rdcu_hcd_msg4.c). */
-        HcdCtlDeferredRun(hc);
-        /* Mode 4's judge (section 4.5.6): drains that took events with no
-         * claimed entry of the routine, counted as a run. */
-        if (HcdMsg4Live(hc)) {
-            XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
-            HcdMsg4DrainLocked(hc->Core, &lost);
-            XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
+        work = HCD_DEFER_JUDGE;
+        /* The poller peeks in the deferred entry. For interrupt delivery,
+         * only an interrupt can ask for the re-arm peek. */
+        if (interruptOwed != 0 && Arg1 != HCD_DRAIN_FROM_PEEK) {
+            work |= HCD_DEFER_PEEK;
         }
-        /* Under a poll delivery the deferred entry made the poller's peek
-         * itself; otherwise the re-arm's peek (section 7.1). */
-        if (hc->Core->Hc.EventDelivery != XHCI_POLL_DELIVERY_POLL &&
-            Arg1 != HCD_DRAIN_FROM_PEEK) {
-            hcdRearmPeek(hc);
-        }
+        HcdCtlDeferredRun(hc, work);
     }
     (VOID)InterlockedDecrement((PLONG)&hc->DpcsInFlight);
 }
@@ -3844,20 +3846,23 @@ static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
  * DPC that runs the contract's deferred entry comes through here, so that
  * RdcuCtlDeferred is never nested in itself for the controller
  * (rdcuhost.h, the contexts) although the ISR's DPC and the timers' DPC may
- * run at once on two processors. Under DeferLock a running and an owed
- * word: a caller that finds a run in sets owed and returns; one that finds
- * none runs, and before it gives the gate back takes the lock again and
- * runs once more for a request owed meanwhile, so none is lost. On 98 SE
- * and ME, one processor, it never meets itself and runs at once. IRQL:
- * DISPATCH_LEVEL (a DPC); takes DeferLock, never across the entry.
+ * run at once on two processors. Under DeferLock a running word and a
+ * mask of work asked meanwhile. A caller that finds a run in progress
+ * hands its work to the owner and returns. The owner drains before it
+ * judges mode 4 or peeks and keeps the gate through both. A timer caller
+ * passes zero for Work. IRQL: DISPATCH_LEVEL; no spin lock held on entry.
+ * Takes DeferLock to pass work and the controller lock for post-drain
+ * work, never either lock across the deferred entry.
  */
-VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc)
+VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
 {
     KIRQL oldIrql;
+    ULONG lost;
 
+    Work |= HCD_DEFER_RUN;
     KeAcquireSpinLock(&hc->DeferLock, &oldIrql);
     if (hc->DeferRunning) {
-        hc->DeferOwed = 1;
+        hc->DeferOwed |= Work;
         KeReleaseSpinLock(&hc->DeferLock, oldIrql);
         return;
     }
@@ -3865,15 +3870,26 @@ VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc)
     KeReleaseSpinLock(&hc->DeferLock, oldIrql);
     for (;;) {
         RdcuCtlDeferred(hc->Ctl);
-        KeAcquireSpinLock(&hc->DeferLock, &oldIrql);
-        if (hc->DeferOwed) {
-            hc->DeferOwed = 0;
-            KeReleaseSpinLock(&hc->DeferLock, oldIrql);
-            continue;
+        /* Mode 4's judge counts ISR-DPC drains that took events with no
+         * claimed interrupt (section 4.5.6). */
+        if ((Work & HCD_DEFER_JUDGE) != 0 && HcdMsg4Live(hc)) {
+            XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
+            HcdMsg4DrainLocked(hc->Core, &lost);
+            XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
         }
-        hc->DeferRunning = 0;
+        if ((Work & HCD_DEFER_PEEK) != 0 &&
+            hc->Core->Hc.EventDelivery != XHCI_POLL_DELIVERY_POLL) {
+            hcdRearmPeek(hc);
+        }
+        KeAcquireSpinLock(&hc->DeferLock, &oldIrql);
+        Work = hc->DeferOwed;
+        if (Work == 0) {
+            hc->DeferRunning = 0;
+            KeReleaseSpinLock(&hc->DeferLock, oldIrql);
+            return;
+        }
+        hc->DeferOwed = 0;
         KeReleaseSpinLock(&hc->DeferLock, oldIrql);
-        return;
     }
 }
 
@@ -3915,7 +3931,7 @@ VOID HcdControllerInitObjects(PHCD_CONTROLLER hc)
     KeInitializeEvent(&hc->DoorGate, SynchronizationEvent, TRUE);
     hc->DoorBusyKnown = 0;
     hc->DoorBusyLeaves = 0;
-    InitializeListHead(&hc->DoorIrps);
+    HcdDoorQueueInit(hc);
     /* Task 38.10: the shutdown's log flush (hcd_quirk.c). */
     KeInitializeEvent(&hc->ShutFlushDone, NotificationEvent, FALSE);
     hc->ShutFlushWanted = 0;
@@ -4032,10 +4048,9 @@ static ULONG hcdQueueDrain(PHCD_CONTROLLER hc)
  * (rdc-usb-core record 0039, section 5: the kept transfers told by it
  * after its completions). Through the ISR's own admission, so nothing is
  * queued once the DPC is closed; the core asks none after its close.
- * IRQL: any, up to the interrupt's (hcdIsr calls it at DIRQL in the qemu
- * build, and the core's interrupt entry does in the others); the caller may
- * hold the interrupt object's lock, a lock of the contract or none; takes no
- * lock of its own and never waits (interlocked words and a DPC insertion).
+ * IRQL: any, up to the interrupt's. The caller may hold a lock of the
+ * contract or none. Takes no lock of its own and never waits (interlocked
+ * words and a DPC insertion). The ISR queues through hcdQueueDrain directly.
  */
 void RdcuSvcKick(RDCU_HOST *host)
 {
@@ -4081,8 +4096,9 @@ VOID HcdCancelRaised(PHCD_CONTROLLER hc)
 
 /*
  * The event ring check after the re-arm (roadmap-hcd 37.4, design record 17
- * section 4.1, "Amended for 37.4"): hcdIsrDpc's, after an interrupt-
- * delivered drain released EHB and set IMAN.IE. An event the controller
+ * section 4.1, "Amended for 37.4"): HcdCtlDeferredRun's gate owner
+ * peeks after the drain requested by the interrupt, which releases EHB
+ * and sets IMAN.IE. The owner may be the timer DPC. An event the controller
  * wrote while IE was clear raised IP, which a compliant interrupter delivers
  * once IE is back; QEMU's MSI-X instead drops that message, since it raises
  * it while the vector is unused across the IE toggle, and the event waited
@@ -4781,12 +4797,13 @@ static NTSTATUS hcdThreadStart(PHCD_CONTROLLER hc)
  *     the image, its last call chained into PsTerminateSystemThread
  *     (HcdThreadEnd9x, record 15 section 4.5.22).
  */
-/* IRQL: PASSIVE_LEVEL.
- * Takes no lock of its own, and the power gate must not be held by the caller, since
- * the thread holds it across each pass (hcdStopBody enters it only after
- * this returns); no spin lock is held. */
+/* IRQL: PASSIVE_LEVEL; no spin lock held on entry or across the join.
+ * The power gate must be free for the thread's pass. Takes the controller
+ * lock to publish that the thread has joined. */
 static VOID hcdThreadStop(PHCD_CONTROLLER hc)
 {
+    XHCI_LOCK_WORD oldIrql;
+
     if (!hc->Core->ThreadRunning) {
         return;
     }
@@ -4809,7 +4826,10 @@ static VOID hcdThreadStop(PHCD_CONTROLLER hc)
     /* Task 50.38: the trigger reader, once nothing takes its readings. */
     HcdInjReaderStop(hc);
 #endif
+    /* Detach reads this state if its wait misses the exit signal. */
+    XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     hc->Core->ThreadRunning = 0;
+    XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
 }
 
 /* --------------------------------------------------------------------- */
@@ -5114,8 +5134,8 @@ static VOID hcdXstatGrant(PHCD_CONTROLLER hc)
  * allocates the controller block and the scratch (RdcuSvcDmaAlloc), makes
  * the core's resource packet and runs the core's start, its step points
  * this host's (RdcuSvcCtlStep). The periods it states back are the thread's
- * and the poller's own here (HCD_POLL_MS). Context: work, the power gate
- * held. IRQL: PASSIVE_LEVEL.
+ * and the poller's own here (HCD_POLL_MS). IRQL: PASSIVE_LEVEL. The
+ * caller holds the door and power gates and no spin lock.
  */
 static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
 {
@@ -5161,7 +5181,16 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
     {
         RDCU_STATUS status;
         status = RdcuCtlStart(hc->Ctl, &start, &started);
-        if (status == RDCU_OK) HcdQuirkPowerAccess(hc->Core, 1);
+        if (status == RDCU_OK) {
+            /* The contract reports all messages as one delivery. The
+             * gates serialize startup, and the line watcher can only
+             * replace a line delivery. */
+            if (hc->PollDelivery == XHCI_POLL_DELIVERY_MSI ||
+                hc->PollDelivery == XHCI_POLL_DELIVERY_MSIX) {
+                hc->Core->Counters.IntrDelivery = hc->PollDelivery;
+            }
+            HcdQuirkPowerAccess(hc->Core, 1);
+        }
         return status;
     }
 }
@@ -5304,6 +5333,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
         hcdHeldLine(hc);
     }
     HcdTimersOpen(hc);
+    (VOID)InterlockedExchange((PLONG)&hc->InterruptOwed, 0);
     hc->DpcClosed = 0;
 
     /* Connected before the sequence, as usbport connected it before

@@ -633,7 +633,9 @@ static void next_run(FAKE *f, int v)
     f->SealWrites = 0;
 }
 
-static INST_PDR_RUN stage(FAKE *f)
+enum { PDR_STAGE, PDR_PREPARE, PDR_COMMIT, PDR_RECOVER, PDR_REMOVE };
+
+static INST_PDR_RUN run_files(FAKE *f, int pair, int action)
 {
     INST_PDR_IO io;
     INST_PDR_PATHS pp;
@@ -651,18 +653,40 @@ static INST_PDR_RUN stage(FAKE *f)
     io.Seal = fk_seal;
     io.Sealed = fk_sealed;
     pp.Out[INST_PDR_PDR] = OUT_PDR;
-    pp.Out[INST_PDR_INF] = OUT_INF;
+    pp.Out[INST_PDR_INF] = pair ? OUT_INF : NULL;
     pp.Pkg[INST_PDR_PDR] = PKG_PDR;
     pp.To[INST_PDR_PDR] = TO_PDR;
     pp.Old[INST_PDR_PDR] = OLD_PDR;
-    pp.Pkg[INST_PDR_INF] = PKG_INF;
-    pp.To[INST_PDR_INF] = TO_INF;
-    pp.Old[INST_PDR_INF] = OLD_INF;
+    pp.Pkg[INST_PDR_INF] = pair ? PKG_INF : NULL;
+    pp.To[INST_PDR_INF] = pair ? TO_INF : NULL;
+    pp.Old[INST_PDR_INF] = pair ? OLD_INF : NULL;
     for (i = 0; i < INST_PDR_MARKS; i++) {
         pp.Mark[i] = markName[i];
     }
-    inst_pdr_stage(&io, &pp, &run);
+    memset(&run, 0, sizeof(run));
+    switch (action) {
+    case PDR_PREPARE:
+        (void)inst_pdr_prepare(&io, &pp, &run);
+        break;
+    case PDR_COMMIT:
+        run.Ok = inst_pdr_commit(&io, &pp, 0, &run);
+        break;
+    case PDR_RECOVER:
+        run.Ok = inst_pdr_recover(&io, &pp, &run);
+        break;
+    case PDR_REMOVE:
+        (void)inst_pdr_remove(&io, &pp, &run);
+        break;
+    default:
+        inst_pdr_stage(&io, &pp, &run);
+        break;
+    }
     return run;
+}
+
+static INST_PDR_RUN stage(FAKE *f)
+{
+    return run_files(f, 1, PDR_STAGE);
 }
 
 static int has(FAKE *f, const char *name, const char *text)
@@ -1529,14 +1553,73 @@ static void two_bridges(void)
           "two bridges: the storage bridge's port driver still there for the next uninstall");
 }
 
+static void test_staged_inf(void)
+{
+    FAKE f;
+    INST_PDR_RUN r;
+
+    reset(&f);
+    fk_set(&f, TO_PDR, "previous INF");
+    r = run_files(&f, 0, PDR_PREPARE);
+    CHECK(r.Ok == INST_PDR_OK && has(&f, TO_PDR, "pdr2") &&
+          has(&f, OLD_PDR, "previous INF") && has(&f, markName[0], ""),
+          "staging leaves the old copy and unsealed marker until install completion");
+    r = run_files(&f, 0, PDR_RECOVER);
+    CHECK(r.Ok == INST_PDR_OK && exactly(&f, "previous INF", NULL),
+          "install rollback restores the previous staged file and retires sidecars");
+
+    r = run_files(&f, 0, PDR_PREPARE);
+    CHECK(r.Ok == INST_PDR_OK, "refresh can be retried after rollback");
+    r = run_files(&f, 0, PDR_COMMIT);
+    CHECK(r.Ok == INST_PDR_OK && exactly(&f, "pdr2", NULL),
+          "successful install keeps the refreshed INF and retires sidecars");
+
+    reset(&f);
+    fk_set(&f, OLD_PDR, "previous INF");
+    fk_set(&f, OUT_PDR, "interrupted withdrawal");
+    r = run_files(&f, 0, PDR_RECOVER);
+    CHECK(r.Ok == INST_PDR_OK && exactly(&f, "previous INF", NULL),
+          "next setup recovers the copy moved aside before the marker and retires RDN");
+
+    r = run_files(&f, 0, PDR_PREPARE);
+    CHECK(r.Ok == INST_PDR_OK, "another refresh leaves an unsealed journal");
+    fk_set(&f, OUT_PDR, "interrupted withdrawal");
+    r = run_files(&f, 0, PDR_REMOVE);
+    CHECK(r.Ok == INST_PDR_OK && exactly(&f, NULL, NULL),
+          "uninstall recovers the open refresh and removes its INF and sidecars");
+
+    reset(&f);
+    fk_set(&f, TO_PDR, "pdr2");
+    fk_set(&f, OLD_PDR, "previous INF");
+    fk_set(&f, markName[0], "C");
+    r = run_files(&f, 0, PDR_RECOVER);
+    CHECK(r.Ok == INST_PDR_OK && exactly(&f, "pdr2", NULL),
+          "the next run keeps a sealed refresh and removes its obsolete backup");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
+    test_staged_inf();
     {
     FAKE f;
     INST_PDR_RUN r;
     const unsigned int pdrBit = 1U << INST_PDR_PDR;
     const unsigned int infBit = 1U << INST_PDR_INF;
+
+    reset(&f);
+    fk_set(&f, TO_PDR, "pdr1");
+    r = run_files(&f, 0, PDR_STAGE);
+    CHECK(r.Ok == INST_PDR_OK && r.Put == pdrBit && has(&f, TO_PDR, "pdr2"),
+          "single staged INF can be refreshed through the journal");
+    CHECK(absent(&f, OLD_PDR) && absent(&f, TO_INF),
+          "single-file update retires its backup without touching the other slot");
+    reset(&f);
+    fk_set(&f, TO_PDR, "pdr1");
+    f.FailPut = PKG_PDR;
+    r = run_files(&f, 0, PDR_STAGE);
+    CHECK(r.Ok == INST_PDR_STOP && has(&f, TO_PDR, "pdr1"),
+          "failed staged INF refresh restores the original file");
 
     /* First install: both files put and kept, nothing left beside them. */
     reset(&f);

@@ -19,7 +19,7 @@ try {
     $expected = "[Version]`r`nDriverVer=11/30/2026,0.1.1.0`r`n"
     [IO.File]::WriteAllText($inf, $expected, [Text.Encoding]::ASCII)
     $hashes = @{ $rel = (Get-FileHash -LiteralPath $inf).Hash }
-    [IO.File]::WriteAllText((Join-Path $root "windows.inf"), "DriverVer=12/01/2026,0.1.1.0", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $root "windows.inf"), "DriverVer=12/01/2026,0.1.2.0", [Text.Encoding]::ASCII)
     function Check-Result([string]$Name, [string]$Fault = "") {
         $errors = @(Test-DriverVerDates -Dir @($root) -Date "12/01/2026" -ClassInfHashes $hashes)
         if ($Fault -eq "") {

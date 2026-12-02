@@ -184,7 +184,7 @@ def _goertzel(x, hz, rate):
     return s1 * s1 + s2 * s2 - k * s1 * s2
 
 
-def read_wav(path):
+def read_wav(path, start_byte=0, end_byte=None):
     """(channels, sample width, rate, PCM bytes) of a capture. A file whose
     RIFF and data sizes are still 0 (QEMU's wav backend writes them only
     when it closes the file, and a QEMU ended from outside leaves them so)
@@ -198,22 +198,30 @@ def read_wav(path):
     while i + 8 <= len(b):
         cid, size = b[i:i + 4], struct.unpack_from('<I', b, i + 4)[0]
         if cid == b'fmt ':
+            if size < 16 or i + 24 > len(b):
+                raise ValueError('short WAV format chunk')
             fmt = struct.unpack_from('<HHIIHH', b, i + 8)
         elif cid == b'data':
             if fmt is None:
                 raise ValueError('data before fmt')
-            end = len(b) if size == 0 else min(len(b), i + 8 + size)
-            return fmt[1], fmt[5] // 8, fmt[2], b[i + 8:end]
+            pcm = i + 8
+            end = len(b) if size == 0 else min(len(b), pcm + size)
+            frame = fmt[1] * (fmt[5] // 8)
+            if frame <= 0:
+                raise ValueError('invalid PCM frame size')
+            start = max(0, start_byte - pcm)
+            start = pcm + (start + frame - 1) // frame * frame
+            return fmt[1], fmt[5] // 8, fmt[2], b[start:min(end, end_byte) if end_byte is not None else end]
         i += 8 + size + (size & 1)
     raise ValueError('no data chunk')
 
 
-def analyse_wav(path, hz=TONE_HZ):
+def analyse_wav(path, hz=TONE_HZ, start_byte=0, end_byte=None):
     """What a capture holds, a 50 ms window at a time on its first
     channel: the seconds in all, the seconds with sound (RMS above 1% of
     full scale), and the seconds where the tone carries at least 80% of
     the window's power. tone_s of 2 or more is called the tone heard."""
-    ch, width, rate, data = read_wav(path)
+    ch, width, rate, data = read_wav(path, start_byte, end_byte)
     if width != 2 or rate <= 0:
         return dict(rate=rate, channels=ch, width=width, seconds=0, sound_s=0, tone_s=0, heard=False)
     count = len(data) // (2 * ch)

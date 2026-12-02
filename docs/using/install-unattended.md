@@ -4,6 +4,12 @@ The installer runs an install, an update or an uninstall two ways without its pa
 
 ## The unattended mode
 
+On Windows XP, the default unsigned-driver policy, Warn, can pause Setup
+at Windows' **Software Installation** Logo prompt, including with `/unattended /upgrade`.
+Click **Continue Anyway** for each unsigned driver Windows asks about,
+or set the driver signing policy to **Ignore** before starting Setup.
+Setup never changes that policy.
+
 The Setup window (`RDCUWIZ.EXE`, `RDCUWZ64.EXE`) runs without its pages when its command line holds `/unattended`, or `/yes`, which it takes as the same. It shows no window and no message box: it runs the engine the console installer runs with `/yes` and `/nopause`, so every choice of the pages comes from the switches and from the defaults, every line goes to the log, and it ends with the run's exit code.
 
 `INSTALL /unattended [switches]` starts the window and waits for it, passing its exit code on, so a script runs the install that way, with the console installer's switches for an install, an update or an uninstall. Refused before any change, exit 1: `/console` (`INSTALL.BAT`'s), `/list` and `/set /show` (the script installer's), `/devices` and `/eject` (the USB Tree's), and `/dir` (the console installer run directly).
@@ -22,7 +28,7 @@ It refuses `/devices` and `/eject` (the USB Tree's: `RDCUTR32 /devices`, then `R
 
 **Draft wording.** The switch starts off. Pass `/allclass` to select the eligible Class and Manufacturer offers from `USBDRV\<kind>\<family>\`. For example, use `INSTALL /unattended /allclass`, `INSTALL /console /yes /allclass` or `RDCUSCR /allclass`. Setup applies the staging rules for each driver and skips ineligible drivers. The switch takes precedence over individual and group choices for the offers it covers. The Basic NT floppy and the UAC1 test choice follow their own selections.
 
-A new unattended or script install selects UAS where offered when the USB 3 (xHCI) drivers are selected. Use `/nouas` to leave it out or `/uas` to select it explicitly. Other offers require an individual or group switch. On an update, the earlier owned selections are the starting point.
+A new unattended or script install selects UAS where offered when the USB 3 (xHCI) drivers are selected. Use `/nouas` to leave it out or `/uas` to select it explicitly. Other offers require an individual or group switch. On an update, the earlier owned selections are the starting point. An upgrade that replaces xHCI98 UAS includes its RDC replacement even with `/nouas`.
 
 ## The first device settle
 
@@ -77,12 +83,13 @@ operation, including restore. Preview and conversion are refused on
     RDCUBOOT.EXE /help
 
 Bare `/list` previews conversion. `/restore /list` previews undo.
-Omit the operation for help without writes. The source is the extracted
-zip 1 root containing `BOOT` and `SHA256.TXT`. The converter normally
-derives it from the executable's absolute path. Use `/source` to name
-it explicitly, quoting a path that contains spaces. Restore requires a
-saved journal and backups from a conversion on the same Windows
-installation. Restore takes neither `/source` nor `/controller`.
+Omit the operation for help without writes. The source is the root of
+the extracted release download containing `BOOT` and `SHA256.TXT`. The
+converter normally derives it from the executable's absolute path.
+Use `/source` to name it explicitly, quoting a path that contains
+spaces. Restore requires a saved journal and backups from a conversion
+on the same Windows installation. Restore takes neither `/source`
+nor `/controller`.
 Unknown or contradictory switches, including `/convert /restore` and
 `/list /yes`, exit 1 before writes.
 

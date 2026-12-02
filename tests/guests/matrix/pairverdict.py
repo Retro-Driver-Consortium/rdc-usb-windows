@@ -125,8 +125,8 @@ def _stick(checks, back, want, key, name, out, group):
     out[group]['%s-host' % key] = NOTREAD if h is None else (PASS if h == want else FAIL)
 
 
-def _kbd(checks, key, out, group):
-    v = checks.get(key)
+def _kbd(checks, key, out, group, withheld=()):
+    v = None if key in withheld else checks.get(key)
     out[group][key] = NOTREAD if v is None else (PASS if v == 'PASS' else FAIL)
 
 
@@ -148,6 +148,7 @@ def matrix_checks(rec, logs):
     (that the intended driver served the reading), whether it ended,
     and its fixture diagnostic (reason, blocks the pair) if present."""
     lines = rec.get('lines', [])
+    held = rec.get('kbd_withheld') or {}
     checks, exits = {}, {}
     legacy_fixture = None
     for l in lines:
@@ -171,8 +172,8 @@ def matrix_checks(rec, logs):
         # the cut copy's recovery runs on the legs that cut one; where a
         # reading has it and the other does not, the pair is not decided
         _stick(checks, back, want, 'stick-cancel', 'RAND2.BIN', g, 'storage')
-    _kbd(checks, 'kbd', g, 'keyboard')
-    _kbd(checks, 'ckbd', g, 'keyboard')
+    _kbd(checks, 'kbd', g, 'keyboard', held)
+    _kbd(checks, 'ckbd', g, 'keyboard', held)
     _mouse(mouse, 'mouse', g, 'mouse')
     _mouse(mouse, 'cmouse', g, 'mouse')
     hub = [t for t in _tree(logs, 'tree-hub') if re.search(r'VID_0409&PID_55AA', t[3], re.I)]
@@ -180,17 +181,17 @@ def matrix_checks(rec, logs):
         g['hub']['hub-entry'] = NOTREAD
     else:
         g['hub']['hub-entry'] = PASS if hub and all(_problem(t) == '0' for t in hub) else FAIL
-    _kbd(checks, 'hkbd', g, 'hub')
+    _kbd(checks, 'hkbd', g, 'hub', held)
     _mouse(mouse, 'hmouse', g, 'hub')
     _stick(checks, back, want, 'hstick', 'RAND5.BIN', g, 'hub')
     _stick(checks, back, want, 'stick-moved', 'RAND6.BIN', g, 'hub')
     for k in ('cm-disable', 'cm-enable', 'cm-remove', 'cm-rescan'):
         e = exits.get(k)
         g['reenable'][k] = NOTREAD if e is None else (PASS if e == '0' else FAIL)
-    _kbd(checks, 'kbd-enable', g, 'reenable')
+    _kbd(checks, 'kbd-enable', g, 'reenable', held)
     _stick(checks, back, want, 'stick-enable', 'RAND3.BIN', g, 'reenable')
     _mouse(mouse, 'mouse-enable', g, 'reenable')
-    _kbd(checks, 'kbd-rescan', g, 'reenable')
+    _kbd(checks, 'kbd-rescan', g, 'reenable', held)
     _stick(checks, back, want, 'stick-rescan', 'RAND4.BIN', g, 'reenable')
     _mouse(mouse, 'mouse-rescan', g, 'reenable')
     ended = any(l.startswith('E0 END') for l in lines)

@@ -1,0 +1,57 @@
+treefreeze guest rig - GUESTJOBS DRAFT, ROUND tf13
+
+Run from the rig root with the pinned QEMU pkg5 candidate. All jobs here use
+a private Windows 98 SE disk from the clean non-USB base. Install boot
+failures, refusals, zero changes, installer shutdown timeouts, and incomplete
+GUI hardware wizards yield RIG (exit 5). Unrecovered stalls yield FAIL (exit 4).
+Use the rig-root E0HELP.EXE verified by helper.pin for these new stages.
+
+Planned layout
+  A, B, D (alternating box3 and remote): python -I -B stage.py --package ../pkg5/candidate.zip --out rig12
+  Copy the same rig12/stage to both destinations and verify each copy against
+  rig12/stage-sha256.json. Each box needs w98se-nonusb.qcow2 and
+  win98se-4.10.2222.iso in its own bases folder.
+  E (box 2): use the same rig12/stage shown above. A kit built with only
+  --leg e-late-cli also targets that stage. Box 2 has verified qhub2 at
+  D:/remote-usage/scratch/stall120/qhub2/bin and the base and ISO under
+  D:/remote-usage/bases. See GUESTJOBS-C-draft.txt for the C model kit.
+  Validate with guestq submit.py --round tf13 --from GUESTJOBS-draft.txt --dry-run.
+
+Leg A proves disk removal through the owning disk-labelled USB port on the
+98 SE port-only layout, and runs a separate /eject test with the live ESDI
+disk ID. The device legs select the USB device. UAS retains direct disk-row
+selection if the live Tree renders a separate matching disk row.
+In tf6 the a-bot-disk and a-uas-device installers completed,
+but Windows stayed on its shutdown screen. The cause is undetermined.
+The first-logon stall on a-uas-disk, b-stop and b-descriptors is tracked
+by s1fix and remains a product FAIL.
+GUESTQ {"id": "a-bot-disk", "owner": "treefreeze", "machine": "box3", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "C:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-bot-disk"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE BOT disk proof through its disk-labelled port row. Requires ESDI-to-owner binding, confirmation, stop result and drive removal."}
+GUESTQ {"id": "a-bot-device", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-bot-device"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE Tree Safely Remove from the BOT USB device node"}
+GUESTQ {"id": "a-uas-disk", "owner": "treefreeze", "machine": "box3", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "C:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-uas-disk"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE UAS disk proof through the disk-labelled port when the live scan shows no separate disk row."}
+GUESTQ {"id": "a-uas-device", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-uas-device"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE Tree Safely Remove from the UAS USB device node"}
+GUESTQ {"id": "a-bot-disk-cli", "owner": "treefreeze", "machine": "box3", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "C:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-bot-disk-cli"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE BOT child-ID routing through RDCUTR32 /eject with the live ESDI instance. Requires success output, drive removal and USB devnode removal."}
+GUESTQ {"id": "a-uas-disk-cli", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["a-uas-disk-cli"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE UAS child-ID routing through RDCUTR32 /eject with the live ESDI instance. Requires success output, drive removal and USB devnode removal."}
+
+Leg B (numbered 100 ms WM_NULL samples on a 250 ms cadence. Stops require the Tree's
+busy status and at least one reply with a started-devnode witness.
+Successful replies before CONFIGMG completion cover the 400 ms cadence.
+The descriptor pane first proves handler execution at completion. Fresh descriptor
+output alone yields COMPLETED-BEFORE-SAMPLING):
+GUESTQ {"id": "b-stop", "owner": "treefreeze", "machine": "box3", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "C:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["b-stop"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE Tree window answers every probe during an unheld UAS stop"}
+GUESTQ {"id": "b-descriptors", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["b-descriptors"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE fresh View > Descriptors output. The pane gives no in-flight responsiveness proof"}
+GUESTQ {"id": "b-held-stop", "owner": "treefreeze", "machine": "box3", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 135, "command": "C:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["b-held-stop"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE Tree answers while the test-build rendezvous (fault 0x23 point 1) holds the controller thread ~20 s inside the UAS stop, result under the driver's 60 s timeout; NOT-HELD if not (needs the QEMU-flavour rdcuxhci.sys; stage.py says so)"}
+
+Leg C (c-uas-disk and c-uas-device) has its own GUESTJOBS-C-draft.txt.
+
+Leg D reads the second stop within 1.5 s of the first disk unplug.
+GUESTQ {"id": "d-bot-uas", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 135, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["d-bot-uas"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE: second Safely Remove within 1.5 s of the first disk's unplug succeeds (relgates shake3 device-list-changed defect)"}
+
+Leg E (box 2 qhub2, 98 SE, shake3-like: hub h3 on port 1, S1 at 5000 Mb/s on 1.1, UAS disk on 1.3 mounted throughout, S2 on 5.2
+and S3 on 6; S1 stopped with RDCUTR32 /eject, unplugged, S1/S2/S3 plugged back at once; as soon as the S1/S2/S3/UAS
+tag letters appear and S1's letter moved, RDCUTR32 /eject on S1's instance ID again (no second eject if the letter
+did not move). The verdict requires the post-replug ports and speeds, S1/S2/S3 add order,
+and a fresh pinned class-driver hash for S1 under the hashed controller. Verdict: PASS = refusal not reproduced in this sequence; FAIL = refusal reproduced (product finding)
+or another result, quoted; SCENARIO-NOT-REACHED = S1 kept its letter. The historical shake3 exit 1 kept only its code:
+this leg can support or fail to support that cause, never prove it):
+GUESTQ {"id": "e-late-cli", "owner": "treefreeze", "machine": "remote", "kind": "windows", "priority": 12, "release_blocking": false, "max_minutes": 125, "command": "D:/remote-usage/scratch/treefreeze/rig12/stage/leg.ps1", "args": ["e-late-cli"], "bases": ["w98se-nonusb.qcow2", "win98se-4.10.2222.iso"], "note": "98 SE on box 2 qhub2 for x-split-ports. Reads S1 /eject after a shake3-like replug. Can support, never prove, the shake3 cause."}
+

@@ -1,0 +1,207 @@
+; rdcuehci.inf - rdcuehci.sys, the EHCI driver for Windows 98 SE, ME and
+; 32-bit Windows 2000 and XP (design record 0015; roadmap Phase 24).
+;
+; The driver drives the EHCI controller on rdc-usb-core's EHCI core (task
+; 24.4) and presents the devices behind it to Windows' class drivers (task
+; 24.5; design record 0016). The companion UHCI and OHCI controllers keep
+; the system's own drivers (record 0015, section 5): nothing here names
+; them.
+;
+; Four roles from one binary, as rdcuxhci.inf installs rdcuxhci.sys: the
+; function driver of the PCI EHCI controller, matched on its class code
+; PCI\CC_0C0320 alone (record 0015, section 6.2: no PCI\VEN&DEV line, so
+; that the compatible-id match of this unsigned package ranks below Windows'
+; own usb.inf on 2000 SP4 and usbport.inf on XP SP1 and later); and the
+; function driver of the root hub the controller makes, of each hub the
+; driver serves and of each composite device it splits, under the ids
+; USB\RDCUEHCI_ROOT_HUB, USB\RDCUEHCI_HUB and USB\RDCUEHCI_COMPOSITE,
+; which no system INF names (record 0016, section 2). The devices and
+; functions behind them carry Windows' own hub ids, and Windows' class
+; drivers' INFs bind them.
+;
+; Windows 98 SE and ME read the undecorated sections and load the driver
+; through *NTKERN and NTMPDriver; Windows 2000 reads the undecorated models
+; section and the .NTx86 install sections; 32-bit XP the NTx86.5.1 models
+; section. Vista and later 32-bit Windows, which have Windows' own EHCI
+; driver, take the NTx86.6.0 models section, the most specific decoration
+; that applies there, and it is empty: so this file matches no controller
+; on them (record 0015, sections 2.3 and 6.2). scripts\build-ehci.ps1
+; holds that section present and empty and PCI\CC_0C0320 the one PCI id.
+;
+; On 98 SE, ME, 32-bit 2000 and XP the controller queues Windows' own
+; usbd.sys through layout.inf and preserves any existing copy (question 430).
+; The property pages follow the system INFs (design record 0020, section 7.2;
+; question 528): the controller's page and the root hub's and each hub's
+; Power tab on each system's provider (sysclass.dll on 98 SE and ME,
+; usbui.dll on 2000 and XP), none on a composite device, whose sections
+; delete the value; usbui.dll and sysclass.dll are not copied, since the
+; system's own usb.inf or usbport.inf copies usbui.dll with every companion
+; UHCI or OHCI controller it installs (task 24.8 adds what the package
+; needs).
+;
+; ASCII only, CRLF line endings.
+
+[Version]
+Signature="$CHICAGO$"
+LayoutFile=layout.inf
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+DriverVer=12/02/2026,0.1.2.0
+
+[Manufacturer]
+%Mfg%=EhciModels,NTx86.5.1,NTx86.6.0
+
+; Windows 98 SE, ME and 2000.
+[EhciModels]
+%EhciDesc%=Ehci.Dev,PCI\CC_0C0320
+%RootHubDesc%=RootHub.Dev,USB\RDCUEHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUEHCI_HUB
+%CompositeDesc%=Comp.Dev,USB\RDCUEHCI_COMPOSITE
+
+; 32-bit XP.
+[EhciModels.NTx86.5.1]
+%EhciDesc%=Ehci.Dev,PCI\CC_0C0320
+%RootHubDesc%=RootHub.Dev,USB\RDCUEHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUEHCI_HUB
+%CompositeDesc%=Comp.Dev,USB\RDCUEHCI_COMPOSITE
+
+; 32-bit Vista and later: present and empty, so that nothing matches there.
+[EhciModels.NTx86.6.0]
+
+[SourceDisksNames]
+1=%DiskName%,rdcuehci.sys,,
+
+[SourceDisksFiles]
+rdcuehci.sys=1
+
+[DestinationDirs]
+DefaultDestDir=10
+Ehci.CopyFiles=10,System32\Drivers
+Ehci.CopyOS=10,System32\Drivers
+
+; --- Windows 98 SE and ME ---------------------------------------------------
+
+[Ehci.Dev]
+AddReg=Ehci.AddReg,Ehci.Settings.AddReg
+CopyFiles=Ehci.CopyFiles,Ehci.CopyOS
+
+[Ehci.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuehci.sys
+; The controller's page, as 98 SE's and ME's usb.inf registers it.
+HKR,,EnumPropPages,,"sysclass.dll,USBControllerPropPage"
+
+; The settings rdc-usb-core reads through this driver (record 0015, section
+; 8; docs\using\settings-ehci.md), at their defaults, in the controller's
+; driver key (roadmap question 173).
+[Ehci.Settings.AddReg]
+HKR,,RdcUsbLogVerbosity,0x00010003,1
+HKR,,RdcUsbVendorConfig,0x00010003,1
+HKR,,RdcUsbDisableControllers,0x00010003,0
+HKR,,RdcUsbUsb3Hubs,0x00010003,1
+HKR,,RdcUsbHubMultiTt,0x00010003,0
+; Read by the OHCI core the image carries (design record 0052, section
+; 5.4), written here too since the image reads its one list on every
+; system; no OHCI is bound by this file.
+HKR,,RdcUsbOhciOutPackets,0x00010003,0
+; A storage drive that offers UAS and Bulk-Only runs UAS, and its
+; Bulk-Only form, where it is used, has a Device Manager entry of its own
+; (design record 0079, section 2), as rdcuxhci.inf writes them.
+HKR,,RdcUsbForceBulkOnly,0x00010003,0
+HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+
+; The root hub, a hub and a composite device copy nothing: their devnodes
+; exist only under a running rdcuehci.sys, as rdcuxhci.inf's root hub, hubs
+; and composite parent. The root hub and a hub share the AddReg, with the
+; Power tab as 98 SE's [StandardHub.Dev] registers it; the composite has
+; sections of its own, with no page and the value deleted, as 98 SE's
+; [Composite.Dev].
+[RootHub.Dev]
+AddReg=RootHub.AddReg
+
+[Hub.Dev]
+AddReg=RootHub.AddReg
+
+[RootHub.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuehci.sys
+HKR,,EnumPropPages,,"sysclass.dll,USBHubPropPage"
+
+[Comp.Dev]
+AddReg=Comp.AddReg
+DelReg=Comp.DelReg
+
+[Comp.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuehci.sys
+
+[Comp.DelReg]
+HKR,,EnumPropPages
+
+; --- Windows 2000 and 32-bit XP ---------------------------------------------
+
+[Ehci.Dev.NTx86]
+AddReg=Ehci.Settings.AddReg,Ehci.AddReg.NT
+CopyFiles=Ehci.CopyFiles,Ehci.CopyOS
+
+; The controller's page (the Advanced tab), as 2000's usb.inf and XP's
+; usbport.inf register it.
+[Ehci.AddReg.NT]
+HKR,,EnumPropPages32,,"usbui.dll,USBControllerPropPageProvider"
+
+[Ehci.Dev.NTx86.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[RootHub.Dev.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[RootHub.Dev.NTx86.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[Hub.Dev.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[Hub.Dev.NTx86.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+; The root hub's and each hub's Power tab, the provider 2000's usb.inf
+; registers for its hubs.
+[RootHub.AddReg.NT]
+HKR,,EnumPropPages32,,"usbui.dll,USBHubPropPageProvider"
+
+[Comp.Dev.NTx86]
+DelReg=Comp.DelReg.NT
+
+[Comp.Dev.NTx86.Services]
+AddService=rdcuehci,0x00000002,Ehci.AddService
+
+[Comp.DelReg.NT]
+HKR,,EnumPropPages32
+
+[Ehci.AddService]
+DisplayName=%EhciSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcuehci.sys
+LoadOrderGroup=Base
+
+[Ehci.CopyFiles]
+rdcuehci.sys,,rdcuehci.tmp
+
+; COPYFLG_NO_OVERWRITE keeps an existing Windows file.
+[Ehci.CopyOS]
+usbd.sys,,,16
+
+; The names Windows shows are approved by the maintainers (roadmap
+; questions 30 and 174).
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+EhciDesc="USB 2.0 Enhanced Host Controller (RDC)"
+RootHubDesc="USB 2.0 Root Hub (RDC)"
+HubDesc="USB 2.0 Hub (RDC)"
+CompositeDesc="USB Composite Device (RDC)"
+EhciSvcDesc="RDC USB 2.0 Enhanced Host Controller Driver"

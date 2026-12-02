@@ -90,4 +90,6 @@ ntoskrnl.exe!KeInitializeTimer            all      nt52-amd64-export; twin of th
 ntoskrnl.exe!KeSetTimer                   all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!KeCancelTimer                all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!ObfReferenceObject           all      nt52-amd64-export; twin of the x86 row
-ntoskrnl.exe!ExQueueWorkItem              all      SITES=cm_filt.obj,cm_reenum.obj nt52-amd64-export; twin of the x86 row, cm_reenum.obj: named only in the wake power-up's route R2, which is not compiled (CM_WPU_R2_BUILT 0,); the site is here because these objects are LTCG and the rule is checked on the source text, while the x86 row, checked on the objects, keeps cm_filt.obj alone
+ntoskrnl.exe!IoAllocateWorkItem           all      SITES=cm_reenum.obj nt52-amd64-export; design record 0136
+ntoskrnl.exe!IoQueueWorkItem              all      SITES=cm_filt.obj nt52-amd64-export; design record 0136
+ntoskrnl.exe!IoFreeWorkItem               all      SITES=cm_filt.obj,cm_reenum.obj nt52-amd64-export; design record 0136

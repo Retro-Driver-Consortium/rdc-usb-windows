@@ -10,6 +10,7 @@ static const INST_W95_OPS *ops;
 static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
 static char record[W95_REC_BYTES];
+static const char hosted_id[] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
 static int file_hash(const char *p, char *h, DWORD *n) { return fx_hash(p, n, h); }
 static int ctl_read(W95_CTL *c, int *classOnly)
 {
@@ -38,9 +39,10 @@ static int job(int j, const char *id, const char *d, const char *inf, int force,
 {
     (void)d; (void)force; (void)detail; (void)cap;
     CHECK(saved, "record saved before helper job");
-    CHECK(strcmp(id, extInstance) == 0, "helper uses selected instance");
-    if (j == INST_DI_INSTALL) { CHECK(inf && strstr(inf, "rdculib.inf"), "helper receives installed INF"); CHECK(nocopy, "helper does not copy image again"); bound = 1; }
-    else bound = 0;
+    (void)inf; (void)nocopy;
+    CHECK(j == INST_DI_REMOVE && strcmp(id, hosted_id) == 0,
+          "the helper only removes the recorded hosted binding");
+    bound = 0;
     helperCalls++; return helperVerdict;
 }
 static int record_write(void)
@@ -187,16 +189,13 @@ static int prn_unregister(void) { return 1; }
 #include "ext_w95w_body.h"
 static void reset(void)
 {
-    char p[512];
     fx_reset(); memset(&rec, 0, sizeof(rec)); memset(&options, 0, sizeof(options));
-    extSelected = extAvailable = bound = helperCalls = changed = wrongLoader = 0;
+    bound = helperCalls = changed = wrongLoader = 0;
     nInfNew = failRename = confirmed = question = 0;
     ctlState = 1; record[0] = 0; helperVerdict = INST_DI_V_INSTALLED;
     failMidi = audioAvailable = audioSelected = 0;
     strcpy(root, "C:\\PKG"); strcpy(winDir, "C:\\WIN");
-    sprintf(p, "C:\\PKG\\%s\\%s", INST_EXT_DIR, instExtOld[0].Rel); fx_add(p, instExtOld[0].Sha);
     answers[0] = "1"; answers[1] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
-    CHECK(external_available(), "audited image offered");
 }
 static int pfw_run_for_uninstall(int mode)
 {
@@ -409,7 +408,6 @@ static void audio_route(void)
 
     reset();
     /* An audio-only choice, with an already usable usbd.sys. */
-    extAvailable = 0;
     for (i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         join(path, sizeof(path), audio_folder, required[i]);
         inst_sha256((const unsigned char *)required[i], strlen(required[i]), hash);
@@ -471,64 +469,55 @@ static void audio_route(void)
     }
 }
 
+static void hosted_receipt_uninstall(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\libusb0.sys";
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdculib.inf";
+    static const char page[] = "C:\\WIN\\SYSTEM\\rdcupg.dll";
+    char hash[65];
+    char foreign[65];
+    int i;
+
+    inst_sha256((const unsigned char *)"owned", 5, hash);
+    inst_sha256((const unsigned char *)"foreign", 7, foreign);
+    for (i = 0; i < 4; i++) {
+        reset();
+        bound = 1;
+        wrongLoader = i == 2;
+        fx_add(image, i == 1 ? foreign : hash);
+        fx_add(inf, hash);
+        fx_add(page, i == 1 ? foreign : hash);
+        CHECK(inst_w95_rec_ctl(&rec, hosted_id) &&
+              inst_w95_rec_sum(&rec, "libusb0.sys", hash) &&
+              inst_w95_rec_sum(&rec, "rdculib.inf", hash) &&
+              (i == 2 || inst_w95_rec_sum(&rec, "rdcupg.dll", hash)) &&
+              record_write(), "seed the earlier hosted receipts");
+        if (i == 3) strcpy(record, "broken");
+        options.Yes = 1;
+        helperVerdict = INST_DI_V_REMOVED;
+        CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE,
+                 "uninstall reads the earlier hosted receipts");
+        CHECK_EQ(helperCalls, i == 0 ? 1 : 0,
+                 "only the unchanged recorded binding is removed");
+        CHECK_EQ(file_state(image), i == 1 || i == 3 ? 1 : 0,
+                 "changed or unrecorded hosted image is kept");
+        CHECK_EQ(file_state(page), i == 0 ? 0 : 1,
+                 "only the unchanged recorded page provider is removed");
+        CHECK_EQ(file_state(inf), i == 3 ? 1 : 0,
+                 "only the recorded hosted INF is removed");
+    }
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
-    static const char page_path[] = "C:\\WIN\\SYSTEM\\rdcupg.dll";
-    int i;
     RdcuHostNoDialogs();
     front.Ask = ask; front.Confirm = confirm; front.Guard = ready;
     front.PfwRead = pfw_read; front.HelperReady = ready; front.HelperJob = job;
     front.HelperStopped = stopped; front.Changed = change; front.Opts = &options; ops = &front;
     front.PfwRun = pfw_run_for_uninstall;
     front.SelfName = "RDCUINST.EXE";
-    for (i = 0; i < 8; i++) {
-        reset();
-        if (i == 0) bound = 1;
-        if (i == 1) ctlState = 0;
-        if (i == 2) ctlState = -1;
-        if (i == 3) answers[0] = "2";
-        if (i == 4) answers[1] = "USB\\CLASS_02";
-        if (i == 5) fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\libusb0.sys", "foreign");
-        if (i == 6) fx_add("C:\\WIN\\INF\\OTHER\\rdculib.inf", "foreign");
-        if (i == 7) { FX_FILE *f = fx_add("C:\\WIN\\INF\\OTHER\\rdculib.inf", "foreign"); f->state = -1; }
-        CHECK(external_pick(), "optional conflict continues install");
-        CHECK(!extSelected && !writes, "conflict leaves external alone");
-        CHECK(strstr(output, "External driver skipped:") != NULL, "clear skip message");
-    }
-    reset(); options.Yes = 1; CHECK(external_pick() && !extSelected && !asked, "yes never selects");
-    reset(); answers[0] = ""; CHECK(external_pick() && !extSelected, "Enter selects none");
-    reset(); cancelAsk = 1; CHECK(!external_pick(), "cancel stops");
-    for (i = 0; i < 4; i++) {
-        reset(); CHECK(external_pick(), "unbound model selected");
-        CHECK(external_install(), "route installs libusb");
-        CHECK_EQ(helperCalls, 1, "helper binds once");
-        CHECK_EQ(rec.CtlCount, 1, "selected instance recorded");
-        CHECK_EQ(rec.SumCount, 2, "image and INF hashes recorded");
-        CHECK(changed, "successful copy reported");
-        if (i == 1) fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\libusb0.sys", "foreign");
-        if (i == 2) wrongLoader = 1;
-        fx_add(page_path, i == 1 ? "foreign" : instExtOld[0].Sha);
-        if (i != 2) {
-            CHECK(inst_w95_rec_sum(&rec, "rdcupg.dll", instExtOld[0].Sha) &&
-                  record_write(), "page provider ownership recorded");
-        }
-        if (i == 3) strcpy(record, "broken");
-        options.Yes = 1; helperCalls = 0; helperVerdict = INST_DI_V_REMOVED;
-        CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE, "uninstall from record");
-        CHECK_EQ(helperCalls, i == 0 ? 1 : 0, "only recorded unchanged hosted binding removed");
-        CHECK_EQ(file_state(page_path), i == 0 ? 0 : 1,
-                 "only the recorded unchanged page provider is removed");
-        CHECK_EQ(file_state("C:\\WIN\\SYSTEM32\\DRIVERS\\libusb0.sys"), i == 1 || i == 3 ? 1 : 0, "changed or unrecorded external image kept");
-    }
-    for (i = 0; i < 5; i++) {
-        reset(); CHECK(external_pick(), "failure case selected");
-        failCopy = i == 0; badCopy = i == 1; failSave = i == 2;
-        if (i == 3) bound = 1;
-        if (i == 4) fx_add("C:\\WIN\\INF\\OTHER\\rdculib.inf", "foreign");
-        CHECK(!external_install(), "failed or raced install reported");
-        CHECK_EQ(helperCalls, 0, "failed staging never binds");
-    }
+    hosted_receipt_uninstall();
     audio_nt_only();
     audio_cases();
     audio_retry();

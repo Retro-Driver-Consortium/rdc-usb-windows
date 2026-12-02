@@ -105,7 +105,9 @@ param(
     [string]$Wdk = "",
     [string]$CoreDir = "",
     [ValidateSet("full", "98-up")]
-    [string]$ReleaseScope = "full"
+    [string]$ReleaseScope = "full",
+    [ValidateSet("all", "msc", "serial", "printer", "ntav", "hidclass", "video", "hidmini")]
+    [string]$Family = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -156,16 +158,18 @@ if ($msBootReceipt -and $head -cne $expected) {
 $dirty = @(& git -C $ClassDir status --porcelain -- @paths 2>$null)
 if ($dirty.Count -gt 0) { Write-Host "WARNING: rdc-usb-function-drivers has $($dirty.Count) changed file(s) under $($paths -join ', '); building them as they are, which is not commit $expected" -ForegroundColor Yellow }
 
-$out = Join-Path $Root "out\class\uac1"
-if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
-& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-test.ps1") -Msvc $Msvc6 -Ddk $Ddk -Out $out
-if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-test.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-Copy-Item -LiteralPath (Join-Path $ClassDir "src\test\audio\uac1\README.TXT") -Destination $out
-Copy-Item -LiteralPath (Join-Path $ClassDir "scripts\imports\rdcuuac1.imports") -Destination $out
-foreach ($f in @("rdcuuac1.sys", "rdcuuac1.inf", "README.TXT", "rdcuuac1.imports")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $out $f) -PathType Leaf)) { Write-Err "out\class\uac1\$f was not made"; exit 1 }
+if ($Family -eq "all") {
+    $out = Join-Path $Root "out\class\uac1"
+    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-test.ps1") -Msvc $Msvc6 -Ddk $Ddk -Out $out
+    if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-test.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+    Copy-Item -LiteralPath (Join-Path $ClassDir "src\test\audio\uac1\README.TXT") -Destination $out
+    Copy-Item -LiteralPath (Join-Path $ClassDir "scripts\imports\rdcuuac1.imports") -Destination $out
+    foreach ($f in @("rdcuuac1.sys", "rdcuuac1.inf", "README.TXT", "rdcuuac1.imports")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $out $f) -PathType Leaf)) { Write-Err "out\class\uac1\$f was not made"; exit 1 }
+    }
+    Write-Ok "out\class\uac1: rdcuuac1.sys, rdcuuac1.inf, README.TXT, of rdc-usb-function-drivers at $expected"
 }
-Write-Ok "out\class\uac1: rdcuuac1.sys, rdcuuac1.inf, README.TXT, of rdc-usb-function-drivers at $expected"
 
 # ---- the storage front end and the HID class stand-in (record 0012, s11.12) ----
 # 1 when the pinned commit holds rel; git says on stderr that a path is not
@@ -198,113 +202,115 @@ if ($Ddk98 -ne "") { $kitArgs += @("-Ddk98", $Ddk98) }
 if ($CoreDir -ne "") { $kitArgs += @("-CoreDir", $CoreDir) }
 $lists = Join-Path $ClassDir "scripts\imports"
 
-$msOut = Join-Path $Root "out\class\msc"
-if (Test-Path -LiteralPath $msOut) { Remove-Item -LiteralPath $msOut -Recurse -Force }
-if (-not (Test-Pinned "scripts/build-msfe.ps1")) {
-    Write-Host "out\class\msc: not built: rdc-usb-function-drivers at $expected has no scripts\build-msfe.ps1"
-} else {
-    Test-PinnedFiles @("src/basic/storage", "src/adapt", "src/common", "src/include", "scripts/build-msfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
-    $msObj = Join-Path $Root "obj\class\msc"
-    if (Test-Path -LiteralPath $msObj) { Remove-Item -LiteralPath $msObj -Recurse -Force }
-    $msArgs = $kitArgs + @("-Out", $msObj)
-    if ($msBootReceipt) { $msArgs += "-BootReceipt" }
-    if ($Wdk -ne "") { $msArgs += @("-Wdk", $Wdk) }
-    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-msfe.ps1") @msArgs
-    if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-msfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-    Copy-Built (Join-Path $msObj "x86\rdcumsc.sys") (Join-Path $msOut "rdcumsc.sys") (Join-Path $lists "rdcumsc.imports") $msOut
-    Copy-Built (Join-Path $msObj "amd64\rdcumsc.sys") (Join-Path $msOut "amd64\rdcumsc.sys") (Join-Path $lists "rdcumsc.amd64.imports") $msOut
-    $msX86 = Join-Path $msObj "x86"
-    $msFiles = @("rdcumsio.pdr", "rdcumsc.inf", "rdcumsio.inf")
-    if ($msBootReceipt) {
-        # Both INFs already have the FD producer's effective bytes.
-        $msFiles += "RDCUMSBT.TXT"
-        foreach ($f in $msFiles) {
-            Copy-Item -LiteralPath (Join-Path $msX86 $f) -Destination $msOut
-        }
-        . (Join-Path $ClassDir "scripts\msboot-receipt.ps1")
-        Confirm-MsBootReceipt $msOut $expected
+if ($Family -in @("all", "msc")) {
+    $msOut = Join-Path $Root "out\class\msc"
+    if (Test-Path -LiteralPath $msOut) { Remove-Item -LiteralPath $msOut -Recurse -Force }
+    if (-not (Test-Pinned "scripts/build-msfe.ps1")) {
+        Write-Host "out\class\msc: not built: rdc-usb-function-drivers at $expected has no scripts\build-msfe.ps1"
     } else {
-        Copy-Item -LiteralPath (Join-Path $msX86 "rdcumsio.pdr") -Destination $msOut
-        foreach ($inf in @("rdcumsc.inf", "rdcumsio.inf")) {
-            $infText = [IO.File]::ReadAllText((Join-Path $ClassDir "src\basic\storage\$inf"), [Text.Encoding]::ASCII)
-            [IO.File]::WriteAllText((Join-Path $msOut $inf), (Set-DriverVerDate $infText $fdDate $Root), [Text.Encoding]::ASCII)
+        Test-PinnedFiles @("src/basic/storage", "src/adapt", "src/common", "src/include", "scripts/build-msfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
+        $msObj = Join-Path $Root "obj\class\msc"
+        if (Test-Path -LiteralPath $msObj) { Remove-Item -LiteralPath $msObj -Recurse -Force }
+        $msArgs = $kitArgs + @("-Out", $msObj)
+        if ($msBootReceipt) { $msArgs += "-BootReceipt" }
+        if ($Wdk -ne "") { $msArgs += @("-Wdk", $Wdk) }
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-msfe.ps1") @msArgs
+        if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-msfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+        Copy-Built (Join-Path $msObj "x86\rdcumsc.sys") (Join-Path $msOut "rdcumsc.sys") (Join-Path $lists "rdcumsc.imports") $msOut
+        Copy-Built (Join-Path $msObj "amd64\rdcumsc.sys") (Join-Path $msOut "amd64\rdcumsc.sys") (Join-Path $lists "rdcumsc.amd64.imports") $msOut
+        $msX86 = Join-Path $msObj "x86"
+        $msFiles = @("rdcumsio.pdr", "rdcumsc.inf", "rdcumsio.inf")
+        if ($msBootReceipt) {
+            # Both INFs already have the FD producer's effective bytes.
+            $msFiles += "RDCUMSBT.TXT"
+            foreach ($f in $msFiles) {
+                Copy-Item -LiteralPath (Join-Path $msX86 $f) -Destination $msOut
+            }
+            . (Join-Path $ClassDir "scripts\msboot-receipt.ps1")
+            Confirm-MsBootReceipt $msOut $expected
+        } else {
+            Copy-Item -LiteralPath (Join-Path $msX86 "rdcumsio.pdr") -Destination $msOut
+            foreach ($inf in @("rdcumsc.inf", "rdcumsio.inf")) {
+                $infText = [IO.File]::ReadAllText((Join-Path $ClassDir "src\basic\storage\$inf"), [Text.Encoding]::ASCII)
+                [IO.File]::WriteAllText((Join-Path $msOut $inf), (Set-DriverVerDate $infText $fdDate $Root), [Text.Encoding]::ASCII)
+            }
         }
-    }
-    # This repository's INF of the older systems, beside the x86 image
-    # (design record 0071).
-    if ($ReleaseScope -eq "full") {
-        $msText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcumscw.inf"), [System.Text.Encoding]::ASCII)
-        [System.IO.File]::WriteAllText((Join-Path $msOut "rdcumscw.inf"), (Set-DriverVerDate $msText $date $Root), [System.Text.Encoding]::ASCII)
-    }
+        # This repository's INF of the older systems, beside the x86 image
+        # (design record 0071).
+        if ($ReleaseScope -eq "full") {
+            $msText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcumscw.inf"), [System.Text.Encoding]::ASCII)
+            [System.IO.File]::WriteAllText((Join-Path $msOut "rdcumscw.inf"), (Set-DriverVerDate $msText $date $Root), [System.Text.Encoding]::ASCII)
+        }
 
-    $msRequired = @("rdcumsc.sys") + $msFiles
-    if ($ReleaseScope -eq "full") { $msRequired += "rdcumscw.inf" }
-    foreach ($f in $msRequired) {
-        if (-not (Test-Path -LiteralPath (Join-Path $msOut $f) -PathType Leaf)) { Write-Err "out\class\msc\$f was not made"; exit 1 }
-    }
-    if ($ReleaseScope -eq "full") {
-        Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf, of rdc-usb-function-drivers at $expected; in 98-me\ and winwdm\ where the package carries them"
-    } else {
-        Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs, of rdc-usb-function-drivers at $expected"
+        $msRequired = @("rdcumsc.sys") + $msFiles
+        if ($ReleaseScope -eq "full") { $msRequired += "rdcumscw.inf" }
+        foreach ($f in $msRequired) {
+            if (-not (Test-Path -LiteralPath (Join-Path $msOut $f) -PathType Leaf)) { Write-Err "out\class\msc\$f was not made"; exit 1 }
+        }
+        if ($ReleaseScope -eq "full") {
+            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf, of rdc-usb-function-drivers at $expected; in 98-me\ and winwdm\ where the package carries them"
+        } else {
+            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs, of rdc-usb-function-drivers at $expected"
+        }
     }
 }
 
 # ---- the UAS driver (design record 0030; roadmap task 11.26) ----
-# Where the pinned commit holds that repository's scripts\build-uasfe.ps1:
-# the images built by it into obj\class\uas, x86 and amd64, with the UAS
-# bridge's port driver file rdcuasio.pdr (x86), and the INFs of its
-# UAS source folder, each stamped with the build's DriverVer date as the
-# storage INFs are. scripts\make-packages.ps1 carries rdcuas.sys and
-# rdcuas.inf under USBDRV\uas\ in the 98-me, nt-x86 and nt-x64 folders
-# (the amd64 image in nt-x64) and the bridge in the 98-me offer alone when the installer build carries the UAS
-# part (INST_CARRIES_UAS, task 11.30). A pinned commit without that script
-# builds none.
-$uaOut = Join-Path $Root "out\class\uas"
-if (Test-Path -LiteralPath $uaOut) { Remove-Item -LiteralPath $uaOut -Recurse -Force }
-if (-not (Test-Pinned "scripts/build-uasfe.ps1")) {
-    Write-Host "out\class\uas: not built: rdc-usb-function-drivers at $expected has no scripts\build-uasfe.ps1; the UAS driver comes with the pin that brings it"
-} else {
-    # Older development pins still have UAS under src/basic.
-    $uaSource = "src/class/uas"
-    if (-not (Test-Pinned "$uaSource/rdcuas.inf")) { $uaSource = "src/basic/uas" }
-    Test-PinnedFiles @($uaSource, "src/basic/storage", "src/adapt", "src/common", "src/include", "scripts/build-uasfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
-    $uaObj = Join-Path $Root "obj\class\uas"
-    if (Test-Path -LiteralPath $uaObj) { Remove-Item -LiteralPath $uaObj -Recurse -Force }
-    $uaArgs = $kitArgs + @("-Out", $uaObj)
-    if ($Wdk -ne "") { $uaArgs += @("-Wdk", $Wdk) }
-    $uaScript = Join-Path $ClassDir "scripts\build-uasfe.ps1"
-    $uaBlob = & git -C $ClassDir rev-parse "${expected}:scripts/build-uasfe.ps1"
-    if ($LASTEXITCODE -ne 0) { Write-Err "Cannot read the pinned UAS build script at $expected"; exit 1 }
-    if ($uaBlob -eq "9300b9aed76ff0bf272967e11df6df0715c31510") {
-        # FD e3137752 adds the class headers to the PDR compile. Apply its
-        # flag to a build-local copy of the affected script, with the FD
-        # checkout still supplying the sources and import checks.
-        $actualBlob = & git -C $ClassDir hash-object -- $uaScript
-        if ($LASTEXITCODE -ne 0 -or $actualBlob -ne $uaBlob) {
-            Write-Err "The UAS build script must match the pin to apply the PDR include fix"; exit 1
+# The pinned scripts\build-uasfe.ps1 builds the x86 and amd64 images and
+# the x86 bridge in obj\basic\uas.
+# Stage them in out\basic\uas with the INFs from the pinned UAS source
+# folder, stamped with the build's DriverVer date. scripts\make-packages.ps1
+# carries rdcuas.sys and rdcuas.inf under USBDRV\uas\ in 98-me, nt-x86
+# and nt-x64, and the bridge only in 98-me, when the installer build carries
+# the UAS part (INST_CARRIES_UAS, task 11.30). A pin without the script builds none.
+if ($Family -eq "all") {
+    $uaOut = Join-Path $Root "out\basic\uas"
+    if (Test-Path -LiteralPath $uaOut) { Remove-Item -LiteralPath $uaOut -Recurse -Force }
+    if (-not (Test-Pinned "scripts/build-uasfe.ps1")) {
+        Write-Host "out\basic\uas: not built: rdc-usb-function-drivers at $expected has no scripts\build-uasfe.ps1; the UAS driver comes with the pin that brings it"
+    } else {
+        # Older pins can still have UAS in the class source tree.
+        $uaSource = "src/basic/uas"
+        if (-not (Test-Pinned "$uaSource/rdcuas.inf")) { $uaSource = "src/class/uas" }
+        Test-PinnedFiles @($uaSource, "src/basic/storage", "src/adapt", "src/common", "src/include", "scripts/build-uasfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
+        $uaObj = Join-Path $Root "obj\basic\uas"
+        if (Test-Path -LiteralPath $uaObj) { Remove-Item -LiteralPath $uaObj -Recurse -Force }
+        $uaArgs = $kitArgs + @("-Out", $uaObj)
+        if ($Wdk -ne "") { $uaArgs += @("-Wdk", $Wdk) }
+        $uaScript = Join-Path $ClassDir "scripts\build-uasfe.ps1"
+        $uaBlob = & git -C $ClassDir rev-parse "${expected}:scripts/build-uasfe.ps1"
+        if ($LASTEXITCODE -ne 0) { Write-Err "Cannot read the pinned UAS build script at $expected"; exit 1 }
+        if ($uaBlob -eq "9300b9aed76ff0bf272967e11df6df0715c31510") {
+            # FD e3137752 adds the class headers to the PDR compile. Apply its
+            # flag to a build-local copy of the affected script, with the FD
+            # checkout still supplying the sources and import checks.
+            $actualBlob = & git -C $ClassDir hash-object -- $uaScript
+            if ($LASTEXITCODE -ne 0 -or $actualBlob -ne $uaBlob) {
+                Write-Err "The UAS build script must match the pin to apply the PDR include fix"; exit 1
+            }
+            $uaText = [IO.File]::ReadAllText($uaScript, [Text.Encoding]::ASCII)
+            $uaText = $uaText.Replace('"/I$Storage", "/DRDCUMS_IB_UAS")', '"/I$Storage", "/I$Inc", "/DRDCUMS_IB_UAS")')
+            $uaScriptDir = "'" + (Split-Path -Parent $uaScript).Replace("'", "''") + "'"
+            $uaText = $uaText.Replace('$PSScriptRoot', $uaScriptDir)
+            [void](New-Item -ItemType Directory -Force -Path $uaObj)
+            $uaScript = Join-Path $uaObj "build-uasfe-pin.ps1"
+            [IO.File]::WriteAllText($uaScript, $uaText, [Text.Encoding]::ASCII)
         }
-        $uaText = [IO.File]::ReadAllText($uaScript, [Text.Encoding]::ASCII)
-        $uaText = $uaText.Replace('"/I$Storage", "/DRDCUMS_IB_UAS")', '"/I$Storage", "/I$Inc", "/DRDCUMS_IB_UAS")')
-        $uaScriptDir = "'" + (Split-Path -Parent $uaScript).Replace("'", "''") + "'"
-        $uaText = $uaText.Replace('$PSScriptRoot', $uaScriptDir)
-        [void](New-Item -ItemType Directory -Force -Path $uaObj)
-        $uaScript = Join-Path $uaObj "build-uasfe-pin.ps1"
-        [IO.File]::WriteAllText($uaScript, $uaText, [Text.Encoding]::ASCII)
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $uaScript @uaArgs
+        if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-uasfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+        Copy-Built (Join-Path $uaObj "x86\rdcuas.sys") (Join-Path $uaOut "rdcuas.sys") (Join-Path $lists "rdcuas.imports") $uaOut
+        Copy-Built (Join-Path $uaObj "amd64\rdcuas.sys") (Join-Path $uaOut "amd64\rdcuas.sys") (Join-Path $lists "rdcuas.amd64.imports") $uaOut
+        if (-not (Test-Path -LiteralPath (Join-Path $uaObj "x86\rdcuasio.pdr") -PathType Leaf)) { Write-Err "build-uasfe.ps1 made no x86\rdcuasio.pdr"; exit 1 }
+        Copy-Item -LiteralPath (Join-Path $uaObj "x86\rdcuasio.pdr") -Destination (Join-Path $uaOut "rdcuasio.pdr")
+        foreach ($inf in @("rdcuas.inf", "rdcuasio.inf")) {
+            $infText = [System.IO.File]::ReadAllText((Join-Path $ClassDir "$uaSource/$inf"), [System.Text.Encoding]::ASCII)
+            [System.IO.File]::WriteAllText((Join-Path $uaOut $inf), (Set-DriverVerDate $infText $fdDate $Root), [System.Text.Encoding]::ASCII)
+        }
+        foreach ($f in @("rdcuas.sys", "rdcuasio.pdr", "rdcuas.inf", "rdcuasio.inf")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $uaOut $f) -PathType Leaf)) { Write-Err "out\basic\uas\$f was not made"; exit 1 }
+        }
+        Write-Ok "out\basic\uas: rdcuas.sys x86 and amd64, rdcuasio.pdr and the UAS INFs, of rdc-usb-function-drivers at $expected"
     }
-    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $uaScript @uaArgs
-    if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-uasfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-    Copy-Built (Join-Path $uaObj "x86\rdcuas.sys") (Join-Path $uaOut "rdcuas.sys") (Join-Path $lists "rdcuas.imports") $uaOut
-    Copy-Built (Join-Path $uaObj "amd64\rdcuas.sys") (Join-Path $uaOut "amd64\rdcuas.sys") (Join-Path $lists "rdcuas.amd64.imports") $uaOut
-    if (-not (Test-Path -LiteralPath (Join-Path $uaObj "x86\rdcuasio.pdr") -PathType Leaf)) { Write-Err "build-uasfe.ps1 made no x86\rdcuasio.pdr"; exit 1 }
-    Copy-Item -LiteralPath (Join-Path $uaObj "x86\rdcuasio.pdr") -Destination (Join-Path $uaOut "rdcuasio.pdr")
-    foreach ($inf in @("rdcuas.inf", "rdcuasio.inf")) {
-        $infText = [System.IO.File]::ReadAllText((Join-Path $ClassDir "$uaSource/$inf"), [System.Text.Encoding]::ASCII)
-        [System.IO.File]::WriteAllText((Join-Path $uaOut $inf), (Set-DriverVerDate $infText $fdDate $Root), [System.Text.Encoding]::ASCII)
-    }
-    foreach ($f in @("rdcuas.sys", "rdcuasio.pdr", "rdcuas.inf", "rdcuasio.inf")) {
-        if (-not (Test-Path -LiteralPath (Join-Path $uaOut $f) -PathType Leaf)) { Write-Err "out\class\uas\$f was not made"; exit 1 }
-    }
-    Write-Ok "out\class\uas: rdcuas.sys x86 and amd64, rdcuasio.pdr and the UAS INFs, of rdc-usb-function-drivers at $expected"
 }
 
 # ---- the serial front end, rdcuser.sys (design record 0071; task 17.1) ----
@@ -315,105 +321,115 @@ if (-not (Test-Pinned "scripts/build-uasfe.ps1")) {
 # scripts\make-packages.ps1 carries the x86 pair in winwdm\. A pinned commit
 # without that script builds none and says so.
 if ($ReleaseScope -eq "full") {
-    $srOut = Join-Path $Root "out\class\serial"
-    if (Test-Path -LiteralPath $srOut) { Remove-Item -LiteralPath $srOut -Recurse -Force }
-    if (-not (Test-Pinned "scripts/build-srfe.ps1")) {
-        Write-Host "out\class\serial: not built: rdc-usb-function-drivers at $expected has no scripts\build-srfe.ps1; the serial front end comes with the pin that brings it"
-    } else {
-        Test-PinnedFiles @("src/class/serial", "src/manufacturer/serial", "src/adapt", "src/common", "src/include", "scripts/build-srfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
-        $srObj = Join-Path $Root "obj\class\serial"
-        if (Test-Path -LiteralPath $srObj) { Remove-Item -LiteralPath $srObj -Recurse -Force }
-        $srArgs = $kitArgs + @("-Out", $srObj)
-        if ($Wdk -ne "") { $srArgs += @("-Wdk", $Wdk) }
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-srfe.ps1") @srArgs
-        if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-srfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-        Copy-Built (Join-Path $srObj "x86\rdcuser.sys") (Join-Path $srOut "rdcuser.sys") (Join-Path $lists "rdcuser.imports") $srOut
-        Copy-Built (Join-Path $srObj "amd64\rdcuser.sys") (Join-Path $srOut "amd64\rdcuser.sys") (Join-Path $lists "rdcuser.amd64.imports") $srOut
-        $srText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcuserw.inf"), [System.Text.Encoding]::ASCII)
-        [System.IO.File]::WriteAllText((Join-Path $srOut "rdcuserw.inf"), (Set-DriverVerDate $srText $date $Root), [System.Text.Encoding]::ASCII)
-        Write-Ok "out\class\serial: rdcuser.sys x86 and amd64 with their import lists, and rdcuserw.inf for the older systems, of rdc-usb-function-drivers at $expected"
+    if ($Family -in @("all", "serial")) {
+        $srOut = Join-Path $Root "out\class\serial"
+        if (Test-Path -LiteralPath $srOut) { Remove-Item -LiteralPath $srOut -Recurse -Force }
+        if (-not (Test-Pinned "scripts/build-srfe.ps1")) {
+            Write-Host "out\class\serial: not built: rdc-usb-function-drivers at $expected has no scripts\build-srfe.ps1; the serial front end comes with the pin that brings it"
+        } else {
+            Test-PinnedFiles @("src/class/serial", "src/manufacturer/serial", "src/adapt", "src/common", "src/include", "scripts/build-srfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
+            $srObj = Join-Path $Root "obj\class\serial"
+            if (Test-Path -LiteralPath $srObj) { Remove-Item -LiteralPath $srObj -Recurse -Force }
+            $srArgs = $kitArgs + @("-Out", $srObj)
+            if ($Wdk -ne "") { $srArgs += @("-Wdk", $Wdk) }
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-srfe.ps1") @srArgs
+            if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-srfe.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+            Copy-Built (Join-Path $srObj "x86\rdcuser.sys") (Join-Path $srOut "rdcuser.sys") (Join-Path $lists "rdcuser.imports") $srOut
+            Copy-Built (Join-Path $srObj "amd64\rdcuser.sys") (Join-Path $srOut "amd64\rdcuser.sys") (Join-Path $lists "rdcuser.amd64.imports") $srOut
+            $srText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcuserw.inf"), [System.Text.Encoding]::ASCII)
+            [System.IO.File]::WriteAllText((Join-Path $srOut "rdcuserw.inf"), (Set-DriverVerDate $srText $date $Root), [System.Text.Encoding]::ASCII)
+            Write-Ok "out\class\serial: rdcuser.sys x86 and amd64 with their import lists, and rdcuserw.inf for the older systems, of rdc-usb-function-drivers at $expected"
+        }
+
+
+        # Record 0082: one older printer set, built from the selected class source.
     }
 
+    if ($Family -in @("all", "printer")) {
+        $prOut = Join-Path $Root "out\class\printer"
+        if (Test-Path -LiteralPath $prOut) { Remove-Item -LiteralPath $prOut -Recurse -Force }
+        if (-not (Test-Pinned "scripts/build-prn.ps1") -or
+            -not (Test-Pinned "docs/design/0058-printer-older-systems.md")) {
+            Write-Host "out\class\printer: not built: the class pin has no older-systems printer route"
+        } else {
+            Test-PinnedFiles @("src/class/printer", "src/adapt", "src/common", "src/include", "scripts/build-prn.ps1", "scripts/build-prnmon.ps1", "scripts/check-imports.ps1", "scripts/imports")
+            $prObj = Join-Path $Root "obj\class\printer"
+            $prArgs = $kitArgs + @("-Out", $prObj)
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-prn.ps1") @prArgs
+            if ($LASTEXITCODE -ne 0) { throw "printer driver build failed" }
+            $pmObj = Join-Path $prObj "monitor"
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-prnmon.ps1") -Msvc $Msvc6 -Ddk98 $Ddk98 -Out $pmObj
+            if ($LASTEXITCODE -ne 0) { throw "printer monitor build failed" }
+            Copy-Built (Join-Path $prObj "x86\rdcuprn.sys") (Join-Path $prOut "rdcuprn.sys") (Join-Path $lists "rdcuprn.imports") $prOut
+            Copy-Built (Join-Path $pmObj "rdcuprmn.dll") (Join-Path $prOut "rdcuprmn.dll") (Join-Path $lists "rdcuprmn.imports") $prOut
+            $prText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcuprnw.inf"), [System.Text.Encoding]::ASCII)
+            [System.IO.File]::WriteAllText((Join-Path $prOut "rdcuprnw.inf"), (Set-DriverVerDate $prText $date $Root), [System.Text.Encoding]::ASCII)
+        }
 
-    # Record 0082: one older printer set, built from the selected class source.
-    $prOut = Join-Path $Root "out\class\printer"
-    if (Test-Path -LiteralPath $prOut) { Remove-Item -LiteralPath $prOut -Recurse -Force }
-    if (-not (Test-Pinned "scripts/build-prn.ps1") -or
-        -not (Test-Pinned "docs/design/0058-printer-older-systems.md")) {
-        Write-Host "out\class\printer: not built: the class pin has no older-systems printer route"
-    } else {
-        Test-PinnedFiles @("src/class/printer", "src/adapt", "src/common", "src/include", "scripts/build-prn.ps1", "scripts/build-prnmon.ps1", "scripts/check-imports.ps1", "scripts/imports")
-        $prObj = Join-Path $Root "obj\class\printer"
-        $prArgs = $kitArgs + @("-Out", $prObj)
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-prn.ps1") @prArgs
-        if ($LASTEXITCODE -ne 0) { throw "printer driver build failed" }
-        $pmObj = Join-Path $prObj "monitor"
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-prnmon.ps1") -Msvc $Msvc6 -Ddk98 $Ddk98 -Out $pmObj
-        if ($LASTEXITCODE -ne 0) { throw "printer monitor build failed" }
-        Copy-Built (Join-Path $prObj "x86\rdcuprn.sys") (Join-Path $prOut "rdcuprn.sys") (Join-Path $lists "rdcuprn.imports") $prOut
-        Copy-Built (Join-Path $pmObj "rdcuprmn.dll") (Join-Path $prOut "rdcuprmn.dll") (Join-Path $lists "rdcuprmn.imports") $prOut
-        $prText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcuprnw.inf"), [System.Text.Encoding]::ASCII)
-        [System.IO.File]::WriteAllText((Join-Path $prOut "rdcuprnw.inf"), (Set-DriverVerDate $prText $date $Root), [System.Text.Encoding]::ASCII)
+        # Record 0097: build the x86 front ends with the NT-only INF inputs.
     }
 
-    # Record 0097: build the x86 front ends with the NT-only INF inputs.
-    $avOut = Join-Path $Root "out\class\ntav"
-    if (Test-Path -LiteralPath $avOut) {
-        foreach ($rel in @("out", "out\class", "out\class\ntav")) {
-            $item = Get-Item -LiteralPath (Join-Path $Root $rel) -Force
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw "Cannot clear audio and MIDI output through $($item.FullName)"
+    if ($Family -in @("all", "ntav")) {
+        $avOut = Join-Path $Root "out\class\ntav"
+        if (Test-Path -LiteralPath $avOut) {
+            foreach ($rel in @("out", "out\class", "out\class\ntav")) {
+                $item = Get-Item -LiteralPath (Join-Path $Root $rel) -Force
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "Cannot clear audio and MIDI output through $($item.FullName)"
+                }
             }
+            $avResolved = (Resolve-Path -LiteralPath $avOut).Path
+            if ($avResolved -ne $avOut) { throw "Unexpected audio and MIDI output path $avResolved" }
+            Remove-Item -LiteralPath $avResolved -Recurse -Force
         }
-        $avResolved = (Resolve-Path -LiteralPath $avOut).Path
-        if ($avResolved -ne $avOut) { throw "Unexpected audio and MIDI output path $avResolved" }
-        Remove-Item -LiteralPath $avResolved -Recurse -Force
-    }
-    $avSources = @(
-        @{ Name = "rdcuaud"; Inf = "rdcuauwn.inf"; Build = "build-aufe.ps1"; Source = "src/class/audio" },
-        @{ Name = "rdcumidi"; Inf = "rdcumdwn.inf"; Build = "build-midi.ps1"; Source = "src/class/midi" }
-    )
-    if ((Test-Pinned "docs/design/0050-midi-in-the-audio-driver.md") -and
-        (Test-Pinned "scripts/build-aufe.ps1") -and (Test-Pinned "scripts/build-midi.ps1")) {
-        [void](New-Item -ItemType Directory -Force -Path $avOut)
-        $avStamp = Join-Path $avOut "class.commit"
-        Set-Content -LiteralPath $avStamp -Value "incomplete" -Encoding ASCII
-        $avArgs = $kitArgs
-        if ($Wdk -ne "") { $avArgs += @("-Wdk", $Wdk) }
-        foreach ($e in $avSources) {
-            $name = $e.Name
-            $build = "scripts/$($e.Build)"
-            Test-PinnedFiles @($e.Source, "src/class/midi", "src/adapt", "src/common",
-                               "src/include", $build, "scripts/check-imports.ps1", "scripts/imports")
-            $avObj = Join-Path $Root "obj\class\$name"
-            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir $build) @avArgs -Out $avObj
-            if ($LASTEXITCODE -ne 0) { throw "$name build failed" }
-            $image = "$name.sys"
-            Copy-Built (Join-Path $avObj "x86\$image") (Join-Path $avOut $image) (Join-Path $lists "$name.imports") $avOut
-            $inf = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\$($e.Inf)"), [Text.Encoding]::ASCII)
-            [IO.File]::WriteAllText((Join-Path $avOut $e.Inf), (Set-DriverVerDate $inf $date $Root), [Text.Encoding]::ASCII)
+        $avSources = @(
+            @{ Name = "rdcuaud"; Inf = "rdcuauwn.inf"; Build = "build-aufe.ps1"; Source = "src/class/audio" },
+            @{ Name = "rdcumidi"; Inf = "rdcumdwn.inf"; Build = "build-midi.ps1"; Source = "src/class/midi" }
+        )
+        if ((Test-Pinned "docs/design/0050-midi-in-the-audio-driver.md") -and
+            (Test-Pinned "scripts/build-aufe.ps1") -and (Test-Pinned "scripts/build-midi.ps1")) {
+            [void](New-Item -ItemType Directory -Force -Path $avOut)
+            $avStamp = Join-Path $avOut "class.commit"
+            Set-Content -LiteralPath $avStamp -Value "incomplete" -Encoding ASCII
+            $avArgs = $kitArgs
+            if ($Wdk -ne "") { $avArgs += @("-Wdk", $Wdk) }
+            foreach ($e in $avSources) {
+                $name = $e.Name
+                $build = "scripts/$($e.Build)"
+                Test-PinnedFiles @($e.Source, "src/class/midi", "src/adapt", "src/common",
+                                   "src/include", $build, "scripts/check-imports.ps1", "scripts/imports")
+                $avObj = Join-Path $Root "obj\class\$name"
+                & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir $build) @avArgs -Out $avObj
+                if ($LASTEXITCODE -ne 0) { throw "$name build failed" }
+                $image = "$name.sys"
+                Copy-Built (Join-Path $avObj "x86\$image") (Join-Path $avOut $image) (Join-Path $lists "$name.imports") $avOut
+                $inf = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\$($e.Inf)"), [Text.Encoding]::ASCII)
+                [IO.File]::WriteAllText((Join-Path $avOut $e.Inf), (Set-DriverVerDate $inf $date $Root), [Text.Encoding]::ASCII)
+            }
+            $avImages = @((Join-Path $avOut "rdcuaud.sys"), (Join-Path $avOut "rdcumidi.sys"))
+            & (Join-Path $PSScriptRoot "check-imports.ps1") -Root $Root -Path $avImages
+            if ($LASTEXITCODE -ne 0) { throw "hosted audio and MIDI import check failed" }
+            Set-Content -LiteralPath $avStamp -Value $expected -Encoding ASCII
+        } else {
+            Write-Host "out\class\ntav: the class pin has no complete audio and MIDI build"
         }
-        $avImages = @((Join-Path $avOut "rdcuaud.sys"), (Join-Path $avOut "rdcumidi.sys"))
-        & (Join-Path $PSScriptRoot "check-imports.ps1") -Root $Root -Path $avImages
-        if ($LASTEXITCODE -ne 0) { throw "hosted audio and MIDI import check failed" }
-        Set-Content -LiteralPath $avStamp -Value $expected -Encoding ASCII
-    } else {
-        Write-Host "out\class\ntav: the class pin has no complete audio and MIDI build"
     }
 
-    $hcOut = Join-Path $Root "out\class\hidclass"
-    if (Test-Path -LiteralPath $hcOut) { Remove-Item -LiteralPath $hcOut -Recurse -Force }
-    if (-not (Test-Pinned "scripts/build-hidclass.ps1")) {
-        Write-Host "out\class\hidclass: not built: rdc-usb-function-drivers at $expected has no scripts\build-hidclass.ps1"
-    } else {
-        Test-PinnedFiles @("src/basic/standin/hidclass", "src/basic/hid", "src/common", "src/include", "scripts/build-hidclass.ps1", "scripts/check-imports.ps1", "scripts/imports")
-        $hcObj = Join-Path $Root "obj\class\hidclass"
-        if (Test-Path -LiteralPath $hcObj) { Remove-Item -LiteralPath $hcObj -Recurse -Force }
-        $hcArgs = $kitArgs + @("-Out", $hcObj)
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-hidclass.ps1") @hcArgs
-        if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-hidclass.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-        Copy-Built (Join-Path $hcObj "x86\hidclass.sys") (Join-Path $hcOut "hidclass.sys") (Join-Path $lists "hidclass.imports") $hcOut
-        Write-Ok "out\class\hidclass: hidclass.sys with its import list, of rdc-usb-function-drivers at $expected; for Windows 95 and NT 3.1 to 4.0, in no family folder of 98 to 10 (question 1271)"
+    if ($Family -in @("all", "hidclass")) {
+        $hcOut = Join-Path $Root "out\class\hidclass"
+        if (Test-Path -LiteralPath $hcOut) { Remove-Item -LiteralPath $hcOut -Recurse -Force }
+        if (-not (Test-Pinned "scripts/build-hidclass.ps1")) {
+            Write-Host "out\class\hidclass: not built: rdc-usb-function-drivers at $expected has no scripts\build-hidclass.ps1"
+        } else {
+            Test-PinnedFiles @("src/basic/standin/hidclass", "src/basic/hid", "src/common", "src/include", "scripts/build-hidclass.ps1", "scripts/check-imports.ps1", "scripts/imports")
+            $hcObj = Join-Path $Root "obj\class\hidclass"
+            if (Test-Path -LiteralPath $hcObj) { Remove-Item -LiteralPath $hcObj -Recurse -Force }
+            $hcArgs = $kitArgs + @("-Out", $hcObj)
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-hidclass.ps1") @hcArgs
+            if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-hidclass.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+            Copy-Built (Join-Path $hcObj "x86\hidclass.sys") (Join-Path $hcOut "hidclass.sys") (Join-Path $lists "hidclass.imports") $hcOut
+            Write-Ok "out\class\hidclass: hidclass.sys with its import list, of rdc-usb-function-drivers at $expected; for Windows 95 and NT 3.1 to 4.0, in no family folder of 98 to 10 (question 1271)"
+        }
     }
 
 }
@@ -426,47 +442,67 @@ if ($ReleaseScope -eq "full") {
 # minidriver's is. scripts\make-packages.ps1 carries the pair in USBDRV\video\98-me\
 # and USBDRV\video\nt-x86\, with the viewer where the pin builds it.
 # A pinned commit without build-video.ps1 builds none.
-$vdOut = Join-Path $Root "out\class\video"
-if (Test-Path -LiteralPath $vdOut) { Remove-Item -LiteralPath $vdOut -Recurse -Force }
-if (-not (Test-Pinned "scripts/build-video.ps1")) {
-    Write-Host "out\class\video: not built: rdc-usb-function-drivers at $expected has no scripts\build-video.ps1; the webcam driver comes with the pin that brings it"
-} else {
-    $vdPaths = @("src/class/video", "src/adapt", "src/common", "src/include", "scripts/build-video.ps1", "scripts/check-imports.ps1", "scripts/imports")
-    $vdHasViewer = Test-Pinned "scripts/build-viewer.ps1"
-    if ($vdHasViewer) { $vdPaths += "scripts/build-viewer.ps1" }
-    Test-PinnedFiles $vdPaths
-    $vdInf = Join-Path $Root "src\wdm\class\rdcuvdu.inf"
-    & (Join-Path $PSScriptRoot "check-video-inf.ps1") -Path $vdInf
-    if ($LASTEXITCODE -ne 0) { exit 1 }
-    $vdText = [System.IO.File]::ReadAllText($vdInf, [System.Text.Encoding]::ASCII)
-    $vdImage = @()
-    $inFiles = $false
-    foreach ($l in ($vdText -split "`r`n")) {
-        $t = ($l -split ";")[0].Trim()
-        if ($t -match '^\[(.+)\]$') { $inFiles = ($Matches[1].Trim() -ieq "SourceDisksFiles"); continue }
-        if ($inFiles -and $t -ne "") { $vdImage += ($t -split "=")[0].Trim() }
-    }
-    if ($vdImage.Count -ne 1) { Write-Err "src\wdm\class\rdcuvdu.inf names $($vdImage.Count) file(s) under [SourceDisksFiles], not one image"; exit 1 }
-    $vdObj = Join-Path $Root "obj\class\video"
-    if (Test-Path -LiteralPath $vdObj) { Remove-Item -LiteralPath $vdObj -Recurse -Force }
-    $vdArgs = $kitArgs + @("-Out", $vdObj)
-    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-video.ps1") @vdArgs
-    if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-video.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
-    $built = @(Get-ChildItem -LiteralPath (Join-Path $vdObj "x86") -File -Filter "*.sys")
-    if ($built.Count -ne 1 -or $built[0].Name -ine $vdImage[0]) { Write-Err "build-video.ps1 made $(@($built | ForEach-Object { $_.Name }) -join ', '), not the one image src\wdm\class\rdcuvdu.inf names, $($vdImage[0])"; exit 1 }
-    $vdViewer = Join-Path $vdObj "x86\rdcucam.exe"
-    if ($vdHasViewer -and -not (Test-Path -LiteralPath $vdViewer -PathType Leaf)) { Write-Err "$vdViewer was not made"; exit 1 }
-    Copy-Built $built[0].FullName (Join-Path $vdOut $vdImage[0]) (Join-Path $lists ("{0}.imports" -f [System.IO.Path]::GetFileNameWithoutExtension($vdImage[0]))) $vdOut
-    [System.IO.File]::WriteAllText((Join-Path $vdOut "rdcuvdu.inf"), (Set-DriverVerDate $vdText $date $Root), [System.Text.Encoding]::ASCII)
-    Write-Ok "out\class\video: $($vdImage[0]), its import list and rdcuvdu.inf, of rdc-usb-function-drivers at $expected"
-    if ($vdHasViewer) {
-        Copy-Built $vdViewer (Join-Path $vdOut "rdcucam.exe") (Join-Path $lists "rdcucam.imports") $vdOut
-        Write-Ok "out\class\video\rdcucam.exe: standalone camera viewer, of rdc-usb-function-drivers at $expected"
+if ($Family -in @("all", "video")) {
+    $vdOut = Join-Path $Root "out\class\video"
+    if (Test-Path -LiteralPath $vdOut) { Remove-Item -LiteralPath $vdOut -Recurse -Force }
+    if (-not (Test-Pinned "scripts/build-video.ps1")) {
+        Write-Host "out\class\video: not built: rdc-usb-function-drivers at $expected has no scripts\build-video.ps1; the webcam driver comes with the pin that brings it"
+    } else {
+        $vdPaths = @("src/class/video", "src/adapt", "src/common", "src/include", "scripts/build-video.ps1", "scripts/check-imports.ps1", "scripts/imports")
+        $vdHasViewer = Test-Pinned "scripts/build-viewer.ps1"
+        if ($vdHasViewer) { $vdPaths += "scripts/build-viewer.ps1" }
+        Test-PinnedFiles $vdPaths
+        $vdInf = Join-Path $Root "src\wdm\class\rdcuvdu.inf"
+        & (Join-Path $PSScriptRoot "check-video-inf.ps1") -Path $vdInf
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $vdText = [System.IO.File]::ReadAllText($vdInf, [System.Text.Encoding]::ASCII)
+        $vdImage = @()
+        $inFiles = $false
+        foreach ($l in ($vdText -split "`r`n")) {
+            $t = ($l -split ";")[0].Trim()
+            if ($t -match '^\[(.+)\]$') { $inFiles = ($Matches[1].Trim() -ieq "SourceDisksFiles"); continue }
+            if ($inFiles -and $t -ne "") { $vdImage += ($t -split "=")[0].Trim() }
+        }
+        if ($vdImage.Count -ne 1) { Write-Err "src\wdm\class\rdcuvdu.inf names $($vdImage.Count) file(s) under [SourceDisksFiles], not one image"; exit 1 }
+        $rdcVideo = Get-ClassReleaseFiles $expected
+        if ($env:RDCU_RELEASE_BUILD -eq "1" -and $rdcVideo.Count -gt 0) {
+            # The signed release inventory already supplies both images.
+            # Windows still owns and stamps their package INF.
+            foreach ($name in @($vdImage[0], "rdcucam.exe")) {
+                $row = $rdcVideo["USBDRV/video/98-me/$name"]
+                if (-not $row) { throw "The function-driver inventory lacks $name" }
+                $path = Join-Path $ClassDir ("releases\" + $row.Source)
+                if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $row.Hash) {
+                    throw "$path differs from the pinned video payload"
+                }
+                $list = Join-Path $lists (([IO.Path]::GetFileNameWithoutExtension($name)) + ".imports")
+                Copy-Built $path (Join-Path $vdOut $name) $list $vdOut
+            }
+            [IO.File]::WriteAllText((Join-Path $vdOut "rdcuvdu.inf"), (Set-DriverVerDate $vdText $date $Root),
+                [Text.Encoding]::ASCII)
+            exit 0
+        }
+        $vdObj = Join-Path $Root "obj\class\video"
+        if (Test-Path -LiteralPath $vdObj) { Remove-Item -LiteralPath $vdObj -Recurse -Force }
+        $vdArgs = $kitArgs + @("-Out", $vdObj)
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ClassDir "scripts\build-video.ps1") @vdArgs
+        if ($LASTEXITCODE -ne 0) { Write-Err "rdc-usb-function-drivers' build-video.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
+        $built = @(Get-ChildItem -LiteralPath (Join-Path $vdObj "x86") -File -Filter "*.sys")
+        if ($built.Count -ne 1 -or $built[0].Name -ine $vdImage[0]) { Write-Err "build-video.ps1 made $(@($built | ForEach-Object { $_.Name }) -join ', '), not the one image src\wdm\class\rdcuvdu.inf names, $($vdImage[0])"; exit 1 }
+        $vdViewer = Join-Path $vdObj "x86\rdcucam.exe"
+        if ($vdHasViewer -and -not (Test-Path -LiteralPath $vdViewer -PathType Leaf)) { Write-Err "$vdViewer was not made"; exit 1 }
+        Copy-Built $built[0].FullName (Join-Path $vdOut $vdImage[0]) (Join-Path $lists ("{0}.imports" -f [System.IO.Path]::GetFileNameWithoutExtension($vdImage[0]))) $vdOut
+        [System.IO.File]::WriteAllText((Join-Path $vdOut "rdcuvdu.inf"), (Set-DriverVerDate $vdText $date $Root), [System.Text.Encoding]::ASCII)
+        Write-Ok "out\class\video: $($vdImage[0]), its import list and rdcuvdu.inf, of rdc-usb-function-drivers at $expected"
+        if ($vdHasViewer) {
+            Copy-Built $vdViewer (Join-Path $vdOut "rdcucam.exe") (Join-Path $lists "rdcucam.imports") $vdOut
+            Write-Ok "out\class\video\rdcucam.exe: standalone camera viewer, of rdc-usb-function-drivers at $expected"
+        }
     }
 }
 
 # ---- the HID minidriver, for the older systems (record 0053, question 1108) ----
-if ($ReleaseScope -eq "98-up") { exit 0 }
+if ($ReleaseScope -eq "98-up" -or $Family -notin @("all", "hidmini")) { exit 0 }
 & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-wwinf.ps1") -Root $Root
 if ($LASTEXITCODE -ne 0) { Write-Err "the older systems' INF check failed"; exit 1 }
 $hmInf = Join-Path $Root "src\wdm\class\rdcuhdu.inf"

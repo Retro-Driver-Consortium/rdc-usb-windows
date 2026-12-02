@@ -20,6 +20,10 @@ if not exist %XL%\RRUN.VBS goto fail
 if exist %SystemRoot%\system32\reg.exe goto hasreg
 regedit /s %1:\RSETNT.REG
 if errorlevel 1 goto fail
+rem Windows 2000 is switched off from here, so its driver signing policy is set to
+rem Ignore here (the second argument "ignore"), not through System Properties.
+if /i "%~2"=="ignore" regedit /s %1:\RSIGN.REG
+if /i "%~2"=="ignore" if errorlevel 1 goto fail
 goto said
 :hasreg
 ver | find " 5." >NUL

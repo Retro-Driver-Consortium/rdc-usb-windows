@@ -26,6 +26,7 @@
 #include <windows.h>
 #include <setupx.h>
 #include "rdcu_di_sys.h"
+#include "../rdcu_inst_regstr.h"
 
 #define DI_ENUM_MAX 32
 
@@ -135,13 +136,12 @@ static void di_ids(DI_RUN *run, LPDEVICE_INFO lpdi)
     }
     for (i = 0; i < 2; i++) {
         static char value[512];
-        DWORD size = sizeof value - 1;
+        DWORD size = sizeof value;
         value[0] = '\0';
         if (SURegQueryValueEx(hk, names[i], NULL, NULL, value, &size) !=
-            DI_REG_OK) {
+            DI_REG_OK || !inst_reg_terminate(value, size, sizeof value)) {
             value[0] = '\0';
         }
-        value[sizeof value - 1] = '\0';
         di_emit(run, di_out_ids(&run->out, names[i], value));
     }
     SURegCloseKey(hk);
@@ -250,9 +250,30 @@ void di_sys_install(DI_RUN *run, const DI_CMD *cmd, HWND hwnd)
      * DIF_SELECTBESTCOMPATDRV (0x0017 first appears in the 98 DDK's): it is
      * not sent there, and the node is chosen as below, as if the
      * dispatcher had answered ERR_DI_DO_DEFAULT (design record 0057, step
-     * 5; question 1332).
+     * 5; question 1332). An explicit section selects directly from
+     * DiBuildCompatDrvList on either system. No match ends the job before
+     * the selected driver is read or the class installer is called.
      */
-    if (run->win95) {
+    if (cmd->section[0] != '\0') {
+        LPDRIVER_NODE node;
+
+        for (node = lpdi->lpCompatDrvList; node != NULL; node = node->lpNextDN) {
+            if (di_section_match(cmd->section, node->lpszSectionName)) {
+                infname[0] = '\0';
+                GlobalGetAtomName(node->atInfFileName, infname, sizeof infname);
+                if (di_same_inf(infname, cmd->inf)) {
+                    break;
+                }
+            }
+        }
+        if (node == NULL) {
+            di_ids(run, lpdi);
+            di_emit(run, di_out_result(&run->out, DI_V_NO_MATCH, 0));
+            goto cleanup;
+        }
+        lpdi->lpSelectedDriver = node;
+        err = OK;
+    } else if (run->win95) {
         err = ERR_DI_DO_DEFAULT;
     } else {
         err = DiCallClassInstaller(DIF_SELECTBESTCOMPATDRV, lpdi);
@@ -427,7 +448,7 @@ static const char *di_stale_why(DI_RUN *run, const DI_CMD *cmd,
         /* A string, read whole and terminated, or no Driver value at all
          * (kept, "driver"): another type, an over-long value or bytes
          * after a NUL are no value of 98's form. */
-        cb = sizeof driver - 1;
+        cb = sizeof driver;
         type = 0;
         if (SURegQueryValueEx(hk, "Driver", NULL, &type, driver, &cb) ==
                 DI_REG_OK &&
@@ -733,7 +754,7 @@ cleanup:
 int di_sys_version_number(char *out, unsigned size)
 {
     HKEY hk;
-    DWORD cb = (DWORD)size - 1;
+    DWORD cb = (DWORD)size;
     DWORD rc;
     out[0] = '\0';
     if (SURegOpenKey(HKEY_LOCAL_MACHINE,
@@ -743,8 +764,7 @@ int di_sys_version_number(char *out, unsigned size)
     }
     rc = SURegQueryValueEx(hk, "VersionNumber", NULL, NULL, out, &cb);
     SURegCloseKey(hk);
-    out[size - 1] = '\0';
-    if (rc != DI_REG_OK) {
+    if (rc != DI_REG_OK || !inst_reg_terminate(out, cb, size)) {
         out[0] = '\0';
         return 0;
     }

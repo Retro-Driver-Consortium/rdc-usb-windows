@@ -6,7 +6,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 and conversion of an installed Windows system. The steps below apply to
 builds that carry BOOT.
 
-Extract the complete base download (zip 1) with `SHA256.TXT`. The
+Extract the release download with `SHA256.TXT`. The
 `BOOT` folder contains the packaged `README.TXT`, the Setup drivers
 in `SETUP-NT`, ready floppy images in `IMAGES` and the NT converter in
 `CONVERT`. Use the ordinary driver folders for a normal installation.
@@ -91,7 +91,7 @@ route in this package.
    separate media for its recovery files. You supply the firmware boot
    path, disk layout and boot loader. The converter leaves the
    partition table, MBR, boot sector, `BOOT.INI` and drive letters alone.
-2. From the extracted zip 1, run `BOOT\CONVERT\RDCUBOOT.EXE /list`.
+2. From the extracted release download, run `BOOT\CONVERT\RDCUBOOT.EXE /list`.
    If several controllers qualify, specify one by PCI
    bus:device.function, for example `/controller:00:1d.0`. The disk
    shown is the disk containing the running Windows volume. The

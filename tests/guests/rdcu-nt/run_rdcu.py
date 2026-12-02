@@ -654,6 +654,8 @@ class Reading(object):
             ok = False
             for letter in ('D', 'E', 'F'):
                 cmd = '%s:\\RSETUP.CMD %s' % (letter, letter)
+                if self.p.get('signing_ignore') and self.p.get('host_poweroff'):
+                    cmd += ' ignore'
                 if self.p.get('elevate'):
                     self.elevated(cmd)
                 else:
@@ -675,7 +677,7 @@ class Reading(object):
             if not ok:
                 raise RuntimeError('RSETUP did not say OK on COM1')
             self.note('setup: poller set up')
-            if self.p.get('signing_ignore'):
+            if self.p.get('signing_ignore') and not self.p.get('host_poweroff'):
                 self.signing_ignore()
             if self.p.get('host_poweroff'):
                 pass    # RSETUP.CMD switches 2000 off itself

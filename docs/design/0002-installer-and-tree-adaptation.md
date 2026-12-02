@@ -253,13 +253,13 @@ From the maps' old names, as read, and checked since against xHCI98's install co
 | Its PCI-port filter | Both service namespaces and both image names of each: `xhcipfw` (images `xhcipfw.sys`, `xhcipf2.sys`, which an update alternates) and, on 8 and 8.1, the filter role's `xhcipff` (`xhcipff.sys`, `xhcipff2.sys`) (`inst_core.h` 3885-3897 at `044021d01`); either named in a device's `UpperFilters` or `LowerFilters`; on 98 SE and ME `XHCIPFW.VXD` by its static-VxD key `Services\VxD\XHCIPFW` (3879) and its file | As xHCI98 installs it |
 | The mark service | A service `xhcimark` whose image is `XHCIMARK.EXE` (x86) or `XHCIMK64.EXE` (x64) (`mk_exe`, 17553-17555) | Where it runs |
 | USB4 networking | A service `xhcinet`; `xhcinet.inf` in use; a device bound to it by the INF's ids, which the table as written lacks | 8 to 10 and where offered |
-| Tools only, or the package's own records | `HKLM\Software\xhci98` with an install folder recorded; the uninstall entry `Uninstall\xhci98`; the Tree's start-at-login value naming `XHCITR.EXE`; `C:\XHCI98` or `%windir%\XHCI98` holding xHCI98's list file | All |
+| Tools only, or the package's own records | The uninstall entry `Uninstall\xhci98` or the Tree's start-at-login value naming `XHCITR.EXE`, with the named program present. A folder recorded in `HKLM\Software\xhci98`, or `C:\XHCI98` or `%windir%\XHCI98` holding xHCI98's list file, can be a leftover. | All |
 
 Each INF is read by its contents, not its name: every `oem*.inf` and every copy in `INF` and `INF\OTHER` (renamed copies included) whose provider, service names or hardware ids are xHCI98's, with the devices that name it. Excluded, never evidence: Windows' own files xHCI98 also copies (`usbd.sys`, `usbui.dll`), NUSB's files, `Services\USB\SilentClasses`, and Stor98's own service, files and INF, which a user can have without xHCI98. The table's host suite runs RDC-only fixtures (this project's `rdcu*` services, files, INFs and keys, alone) that must give "absent".
 
 **This project's own Run value.** The Tree's start-at-login value, the Run value users see in startup lists, is named `RDC USB Tree`, not `xHCI98 USB Tree` (maintainers: "RDC USB Tree"; put to them as: "This project's USB Tree program registers its startup Run value under the name 'xHCI98 USB Tree', the same name xHCI98 uses. The upgrade can't tell them apart until it's renamed. What should the Run value (a name users can see in startup lists) be?"; Q43, roadmap question 264). The installer, the Tree and the uninstall write, read and remove it through `INST_TRAY_RUN_VALUE` in `src/installer/rdcu_inst_core.h`, a permitted region of the arrival (`scripts/arrival-installer/permitted-differences.json`); the guard of this section reads xHCI98's own name, `xHCI98 USB Tree`, as a literal in `src/installer/rdcu_inst_x98w.c`, so the two are distinct and the guard still finds xHCI98's value. An earlier build of this project wrote its own value under xHCI98's name, so a value of that name is read by its program: the program is taken from the command line as a command line is read (a quoted path to its closing quote, an unquoted one to the first space after a component ending `.exe`, so a folder named `TOOLS.EXE` does not end it and `RDCUTR32.EXE.COM` is not the Tree), and the whole final name compared. One that starts a program named as this project's Tree (`RDCUTR32.EXE` or `RDCUTR64.EXE`, `inst_x98_run_is_ours`) is not evidence of xHCI98 and not a leftover of it. The name alone is not ownership: only when the path is this install's own Tree (the Tree's file name in the install directory or the one a move leaves, the folders compared in any case or by their short paths where both exist, so an 8.3 form and its long form agree; `tray_own_exe` in `rdcu_inst_eng.c`) do the install, `/notray` and the uninstall each remove it; a program of that name elsewhere is left and said (the removal: `inst_x98_old_run`, the one place that deletes, in `rdcu_inst_x98w.c`; the install and `/notray` do it where they set or remove this project's own value, so a package without the Tree, or a move not completed, leaves it to a later run, and `/list` says it would be removed); one that starts xHCI98's Tree (`XHCITR.EXE`, `XHCITR64.EXE`) stays evidence, or a leftover when its program is gone, and is left to the upgrade. `tests/host/test_x98.c` holds both names, the guard's fixtures for both programs, and the removal for each of the three runs.
 
-**One predicate.** **Installed** (the upgrade's subject; until this revision, what stopped the install) is active, bound or filter evidence: a service of the table whose key is present and not marked for deletion and whose image (either of its alternating names) exists; a device node whose service or `NTMPDriver` names one; a filter value naming one; a static-VxD key naming `XHCIPFW.VXD` with the file present; or a package record whose files are present (the uninstall entry `Uninstall\xhci98`, or `Software\xhci98` naming a folder that holds its tool). That covers an install of the Thunderbolt and USB4 part alone (task 11.19, xHCI98's default on 8 to 10) and of the tools alone.
+**One predicate.** **Installed** (the upgrade's subject; until this revision, what stopped the install) is active, bound or filter evidence: a service of the table whose key is present and not marked for deletion and whose image (either of its alternating names) exists; a device node whose service or `NTMPDriver` names one; a filter value naming one; a static-VxD key naming `XHCIPFW.VXD` with the file present; or a package record whose files are present (the uninstall entry `Uninstall\xhci98` or the Tree's start-at-login value, with the named program present). That covers an install of the Thunderbolt and USB4 part alone (task 11.19, xHCI98's default on 8 to 10) and of the tools alone with either registration. A folder named by `Software\xhci98` that holds a tool adds the tools part alongside other installed evidence. The folder alone is a leftover (record 0146, F5).
 
 **Leftovers** are everything else of the table: files with no record or service naming them, settings under xHCI98's names, a record whose files are gone, a service key whose image is gone, an empty folder, and a staged xHCI98 INF. A staged INF that matches a present device is called bindable and logged as such: it does not stop the install (maintainers: "Log it and continue"), put to the maintainers as: an xHCI98 INF only staged (copied into Windows, matching a present controller, not bound, no xHCI98 driver running): only active, bound or filter evidence stops the install; the staged INF is written to the log and left alone. Every leftover is logged and nothing of it is changed (question 33's (a)).
 
@@ -295,7 +295,7 @@ With the upgrade: leftovers found beside an installed xHCI98 are part of what st
 | The USB driver `xhci98` on the controllers, with its bus's children | `rdcuxhci` | Yes |
 | The x86 helper `xhcihlpr` | `rdcuhlpr` | Yes |
 | 2.3.x's `xhcimsi` (a boot-start helper, 2.3.1.0's `[XhciMsi.AddService]`) | None needed: xHCI98 2.4.0.0 and later retire it (3.6.0.0's INF deletes it on Vista and later); kept from starting in stage 1 and removed in stage 2 (section 6.4) | Not a part to replace |
-| The UAS driver `xhciuas` | The class set's UAS driver (rdc-usb-class-drivers, task 11.30) | When the package carries the class set |
+| The UAS driver `xhciuas` | The basic set's UAS driver (rdc-usb-function-drivers, task 11.30; design record 0139) | When the package carries UAS |
 | The connection manager `xhcicm` and its filter INF | `rdcucm` and `rdcucmf.inf` | Not yet (Phase 9) |
 | The PCI-port filter (`xhcipfw`, `xhcipff`, `XHCIPFW.VXD`) | `rdcupfw`, `rdcupff`, `RDCUPFW.VXD` | Not yet |
 | The mark service `xhcimark` | `rdcumark` | Not yet |
@@ -312,7 +312,8 @@ The items as the footprint notes list them. "Recorded" means written to the jour
 | Item | Stage 1 | Stage 2, the check passed | The rollback |
 |---|---|---|---|
 | Controllers bound to `xhci98` | Each given `rdcuxhci` by an install on that device, from this package's INF alone: on NT the takeover's route (section 8.10; the device's compatible list built from the one INF, the node selected, `DIF_INSTALLDEVICE`); on 98 SE and ME the helper's install job with the one INF and `force` (xHCI98's record 27 section 5.2). The device restarts on the new driver; an install that answers with a restart flag (on NT `DI_NEEDRESTART` or `DI_NEEDREBOOT`; on 98 SE and ME the helper's `installed-restart`, xHCI98's record 27 section 5.4) is recorded as pending, not as checked. Recorded before the install: its instance id, the INF, section and `DriverVersion` it had, and a copy of its driver key's values (the settings xHCI98's INF and the user wrote there) | Checked as section 6.6's stage 2 says: on `rdcuxhci`, started, no problem code, its root hub present and started, and the hubs and devices it had beneath it enumerated again within a bounded settle | Each given xHCI98's driver back the same way, from the INF it had, still in place; its driver key's values restored from the copy; then read back: bound to `xhci98` at the recorded `DriverVersion`, started, no problem code, its root hub present (xHCI98's own check, its record 23 section 5.9) |
-| The bus's children (`USB\XHCI98_*`, 2.x's `XHCI98\*`), the UAS devices on `xhciuas`, the network adapters on `xhcinet` | Not touched: they are left without a present device when their controller moves; the devices behind come back under this project's hubs and take this project's drivers (a UAS drive the class set's) | Removed, children first by kind (the devices, the hubs, the root hubs, the tunnel bridge; within a kind in the order listed, every listed entry tried in the same pass and one gone with its parent counted as removed, since the parent of an entry with no present device is not read: roadmap question 1238; design record 0056, section 7.2): on NT `DIF_REMOVE` with `DI_REMOVEDEVICE_GLOBAL`; on 98 SE and ME the helper's remove job; then the devices read again, and any still bound stops the steps after it | They come back with their controller |
+| The bus's children (`USB\XHCI98_*`, 2.x's `XHCI98\*`), the network adapters on `xhcinet` | Not touched: they are left without a present device when their controller moves; the devices behind come back under this project's hubs and take drivers for their new device entries | Removed, children first by kind (the devices, the hubs, the root hubs, the tunnel bridge; within a kind in the order listed, every listed entry tried in the same pass and one gone with its parent counted as removed, since the parent of an entry with no present device is not read: roadmap question 1238; design record 0056, section 7.2): on NT `DIF_REMOVE` with `DI_REMOVEDEVICE_GLOBAL`; on 98 SE and ME the helper's remove job; then the devices read again, and any still bound stops the steps after it | They come back with their controller |
+| UAS parents bound to `xhciuas` | Setup records each present and registry-only binding and moves it before its controller. A drive with a serial-keyed USB instance keeps its driver key when the controller changes. On NT the selected-driver install uses the basic set's staged `rdcuas.inf`, with `DI_DONOTCALLCONFIGMG` for registry-only instances. On Windows 98 SE and ME the helper rebinds a present drive. For a registry-only drive Setup clears its saved Enum `Driver` value and requests reinstallation on arrival. See [record 0146](0146-xhci98-uas-upgrade.md) and [record 0173](0173-win9x-late-uas-rediscovery.md). | Read back the parents and remove stale `XHCIUAS` disk and IOS entries. The new driver enumerates its own children. | Reinstall from the saved INF and restore the saved driver-key values. On 98 SE and ME restore the original Enum `Driver` value directly if the drive is absent. |
 | Host interfaces on `xhcicm`; bridges whose `UpperFilters` name `xhcicm` | Each given `rdcucm`, or `rdcucmf`'s filter, by an install on that device; `xhcicm` taken out of the bridge's value, the other names kept in order. Recorded | Checked as the controllers | Put back as the controllers; each value restored |
 | The safe-removal marks: `LowerFilters` naming `xhcicm` on PCI devices and in `CriticalDeviceDatabase` entries | Taken out as xHCI98's uninstall step 0 does, each value recorded; this project's mark service marks again as it runs | | Restored |
 | Services `xhci98`, `xhciuas`, `xhcicm`, `xhcinet` (demand start) | Left: nothing bound loads them | Deleted after the INFs, as step 5 | Nothing to do |
@@ -667,7 +668,9 @@ Each record is made by `inst_nusb_dev_fill` from what was read with how each rea
 
 **NUSB's storage left alone.** Nothing of storage is written by this reading: it opens keys for reading only (the host suite holds, by their text, that the engine's readers name no registry call or access that writes). At the time of this change set the package carried no storage front end, so the box offered nothing and `/storage` was refused. Since design record 0072, section 3.1, the package check detects the front end and the installer can stage it on a cleanly absent system, as read in the [NUSB storage matrix on Windows 98 SE](../testing/nusb-matrix-98se.md). The migration of tasks 11.23 to 11.25 remains release 2 work. The 98 SE and ME storage bridge (design record 0063) puts an INF whose ids are the storage front end's children alone, which no Bulk-Only device or NUSB's disk unit has; the class INFs are copied to the install folder on 98 SE and ME and never staged (`cls_install`).
 
-**ME and the systems below 98 SE.** The classifier reads nothing on ME (question 1538): NUSB 3.3 and 3.6 are 98 SE packages, ME carries its own `usbstor.sys` (section 7.0). Some ME inbox binaries are also found in NUSB. The storage row stays 98 SE's alone, as before.
+**ME and the systems below 98 SE.** The classifier reads nothing on ME under question 1538, with a proposed exception for the Windows Map eligibility read in [design record 0142](0142-uas-windows-map-mode-selection.md). NUSB 3.3 and 3.6 are 98 SE packages, and ME carries its own `usbstor.sys` (section 7.0). Some ME inbox binaries are also found in NUSB. The storage row stays 98 SE's alone, as before.
+
+**UAS Windows Map on ME (task 11.47).** [Design record 0142](0142-uas-windows-map-mode-selection.md) proposes extending the classifier's read path to ME for Windows Map eligibility. The read checks the installed inbox USB mapper profile and recognizes an RDC UAS parent with Microsoft-mapped RDC children as a coherent binding. The 98 SE NUSB profiles continue to govern 98 SE. The Bulk-Only storage row remains 98 SE only.
 
 **How it is tested.** `tests/host/test_nusb.c`: the role, the record from each kind of read (every value read, a key not there with values said read and not, a key or each value unread, the filters unread with and without a key, a disk unit's parent unread and a USB device's not asked), the parent by id in any case and none, the verdicts' names; the engine's sequence on model machines (each profile with its `USBSTOR.INF` in effect as a renamed copy and a stick and two EHCI controllers: coherent; then an `InfPath` naming no copy, the upper filter missing, the parent unread, the disk unit on 98 SE's own `NTMAP`, a driver key unread, a filter unread: each unknown; a 98 SE that never had NUSB with a stick with no driver and a UAS drive of the package's with its disk unit on another driver: cleanly absent; a stick on another driver: unknown; NUSB 3.3's uninstall's leaving with the controllers still set: the fourth outcome); `inst_nusb_read_devs` itself run on a registry of tables standing in for Windows' readers (each profile's main case as the readings found it, with a bridge of no role and a devnode not present beside it: four records, coherent, each logged, everything freed; the disk unit's driver file under `NTMPDriver` instead of `PortDriver`; the stick's key not there, unreadable, answering otherwise, its path not built and not asked; each value unread and `InfPath` not there; the filters unread, past the buffer, at its longest, and written past the count the reader gave; an EHCI controller's filter unread; the parent unread and a parent of no record; a 98 SE that never had NUSB with a stick whose key is not named, no key asked for it, and a UAS drive of the package's; each of the three allocations failing, a failed read and nothing left allocated), and Windows' answers as numbers (`inst_nusb_rd_key`, `inst_nusb_rd_filter`: not there, access denied, the types, more data, the longest value kept and one byte more); and, read from `rdcu_inst_eng.c` as it stands, that the INF reading keeps each copy's name, that the engine's readers give present devnodes alone with the three roles' facts, the package's mark and the driver key the `Enum` entry names, open keys for reading and map Windows' answers through the module's rules, read the filter with room for its NULs and the parent from the device tree, write nothing, and are all given to `inst_nusb_read_devs`, that `nusb_read_devs` keeps no count of its own, that the files and INFs are read before the devices are judged, and that the storage row says the outcome. The engine's readers themselves call Windows and are not run on the host: they are held by their text alone. Altered copies of `rdcu_inst_nusb.c` and `rdcu_inst_eng.c`, each to fail the suite, are recorded in the test record. The guest matrix is task 11.27's (section 7.4).
 
@@ -683,7 +686,7 @@ Release 2 (maintainers: the detection of the NUSB install and leaving its storag
 
 - **NUSB's EHCI controllers** stay on NUSB's `usbehci.sys`: the EHCI box is not offered where another's EHCI stack is present, bound or not (question 166, section 8.11), and after NUSB's own uninstall nothing is offered for the controllers it left (question 68). This project's storage driver is meant to serve a drive on any USB stack under it; on NUSB's EHCI controller that is expected and not read (reading R7).
 - **NUSB 3.6's USB 1.1 files** (`usbd.sys`, `usbhub.sys`, `uhcd.sys`, `openhci.sys` at 4.90, `usbccgp.sys`, `wdmstub.sys`, `qv2kux.sys`) stay: this project carries no UHCI or OHCI driver for Windows 98 to 10 (`docs/roadmap.md`, Phase 21), and none of them decides who serves a drive.
-- **ME** has no migration: the classifier reads nothing there (question 1538), ME's own `usbstor.sys` serves Bulk-Only (section 7.0), and rdc-usb-class-drivers' front end is not installed there (its record 0029). NUSB on ME has not been read.
+- **ME** has no NUSB migration: ME's own `usbstor.sys` serves Bulk-Only (section 7.0), and rdc-usb-class-drivers' front end is not installed there (its record 0029). NUSB on ME has not been read. [Design record 0142](0142-uas-windows-map-mode-selection.md) proposes per-parent UAS mode switching on ME and eligible 98 SE systems. That transaction concerns the RDC UAS function and its LUNs. The Bulk-Only migration of this section remains 98 SE only.
 - **98 first edition and below** are outside this migration's scope; whether NUSB installs on 98 first edition has not been checked (section 7.0).
 
 **Which groups can move.** A group moves only where this project's chain serves each of its units: today `rdcumsio.inf` binds `RDCUMS\GenDisk` and installs `RDCUMS\GenCdRom` with no driver, so a group with a CD unit is left, its row saying why, until rdc-usb-class-drivers serves that unit on 98 SE. Which groups the readers see: `inst_stor_kind` today knows the three Bulk-Only ids and NUSB's `USBSTOR\Gen*` units; CBI (`USB\Class_08&SubClass_04&Prot_00` and `_01`, the ids `rdcuflp9.inf` takes) and this project's `RDCUMS\Gen*` children are added to the readers in step 1 (section 7.8.9). A group whose units cannot all be read is left.
@@ -1381,6 +1384,11 @@ Written from this repository at `e683401a`: roadmap tasks 11.1 and 11.30 and que
 
 ### 9.6 The external drivers' page (roadmap task 11.9; change set 29)
 
+Superseded for 0.1.2.0 and later (maintainers): the release download
+carries no EXTDRV\ folder, so Setup has no external drivers to offer
+from it. Draft wording for manual installation and upgrades is in
+[design record 0137](0137-single-release-download.md).
+
 Written from this repository at `2a11a8e1`: roadmap tasks 11.1, 11.9 and 13.5 and questions 179 and 184; design record 0012, sections 11.3 and 11.13; `src/installer/rdcu_inst_core.h` and `.c` (the page texts), `rdcuwiz.c` (the pages, the self-test), `rdcu_inst_help.c`, `rdcu_inst_eng.c` (the download's folders, `root`); rdc-usb-external-drivers at `1e6467ce`, its `SHA256.TXT` and `NOTICE.md`.
 
 **What there was.** The class drivers' page (section 9.5) is shown whenever the USB drivers are in the run, since every download carries the class drivers (task 11.9's note). The external drivers, carried by the external download alone as `EXTDRV\` (design record 0012, section 11.13), had no page: xHCI98's free and non-free pages (`P_OTHER`, `P_OTHERNF`), which read `USBDRV\FREE\` and `USBDRV\NONFREE\` by their `STAGE.TXT`, are skipped in every download this project makes (neither folder is made), and are left as they arrived, dormant, for the staging that comes later or their retirement.
@@ -1392,6 +1400,11 @@ Written from this repository at `2a11a8e1`: roadmap tasks 11.1, 11.9 and 13.5 an
 **How it is tested.** `tests/host/test_ext.c`: the detection (folder, absent, a file of that name) and the page choice (each of the four). `tests/host/test_help.c`: the new topic's route and text. The window's self-test renders the new page's heading and checks its help kind. Not read in a guest (the page's per-driver list and its switches come with the staging).
 
 ### 9.7 The function drivers' page in three groups, and the external drivers offered per package (roadmap tasks 11.9 and 11.30; change set 30)
+
+Superseded for 0.1.2.0 and later (maintainers): the release download
+carries no EXTDRV\ folder, so Setup has no external drivers to offer
+from it. Draft wording for manual installation and upgrades is in
+[design record 0137](0137-single-release-download.md).
 
 For release 1, design record 0012, section 11.3 replaces the source layout for offered drivers with `USBDRV\<kind>\<family>\`. It also gives the Windows 98 SE and ME copy and `DevicePath` rule and the new test set path. The earlier layout and handling below stand as history.
 
@@ -1546,9 +1559,9 @@ package again after a restart. On 98 SE and ME it checks the staged
 files, NTMPDriver and INF\OTHER binding before queuing the verified SYS
 through WININIT.INI. A failed or pending NT apply keeps the media for retry.
 
-Vista through 10 uses the verified store restage path for UAS and the
-Windows service groups. The release image apply covers its own service
-and verifies the bound store files before it touches a live image.
+For the Vista through 10 restage and release image upgrade policy, see
+[design record 0124](0124-installer-upgrade-scope.md) for 0.1.1.0 and
+[design record 0159](0159-vista-10-upgrade-automation.md) for 0.1.2.0.
 The INF-only refresh covers the applicable class and manufacturer INFs;
 video keeps its separate staging and image path.
 
@@ -1732,7 +1745,7 @@ images must never become native NT boot services.
 
 Windows dev merge `4836ccf1` delivered the RDCUMSBV.VXD Own body (record 0085) in `src/vxd/msbv`, with `rdcumsbo.c`, the VMM host `rdcumsbh.c`, the host decisions `rdcumsbq.c` and the adapter, class binding and storage glue in `adapt/`. Windows `scripts/build-msbv-own.ps1` checks `src/wdm/core.commit` and `src/wdm/class.commit` and builds `out/msbv-own/x86/RDCUMSBV.VXD` by default. It builds the function-drivers probe front end and storage sources from `src/basic/storage` with `RDCUMS_OWN` and takes the polled controller sources from the Windows core pin. The standalone core-free probe remains in function-drivers (`scripts/build-msbv.ps1`), governed by its record 0049, especially sections 8, 10 and 13. Supply the freshly built and pinned Windows Own output to BOOT packaging as an explicit input under the exception to question 2013 above. Windows record 0075 sections 1 to 7 defines the controller handoff, shutdown and chosen companion groups (`src/wdm/rdcu_hcd_ctl.c`, `HcdStartController`, `src/wdm/ehci/rdcu_ehci_pnp.c`, `FdoStart` and `ShutStop`, and `src/installer/rdcu_inst_eng.c`, `pfw_key_write` and `take_boot`). Its unresolved link and boot readings remain prerequisites.
 
-Function-drivers moved UAS to `src/class/uas` at `1f8af747` and made its builds independent of rdc-usb-core at `3b79845f` (its record 0051). The current Windows dev class pin predates the UAS move. When advancing it to function-drivers containing these changes, update Windows `scripts/build-class.ps1`'s UAS pinned-file checks and INF lookups to `src/class/uas` along with the pin. Function-driver scripts use their own repository sources and headers. Windows supplies its core checkout directly to the Windows Own builder.
+Function-drivers moved UAS to `src/class/uas` at `1f8af747` and made its builds independent of rdc-usb-core at `3b79845f` (its record 0051). UAS moved back to `src/basic/uas` in `4c872cba` (maintainers). Windows checks the pinned tree for the basic source path first and uses the class source path for older pins (design record 0144). Function-driver scripts use their own repository sources and headers. Windows supplies its core checkout directly to the Windows Own builder.
 
 **Placement at the minimum page size.** Use the normal Components page when both unticked boot choices fit with the existing footer and the usual 4-unit row gaps. Measure the visible stack and both labels after layout and wrapping, including the gap before the footer. When the measured stack does not fit, use the separate Boot from USB page. The wizard is fixed-size (`wiz_fit` moves the sheet). `IDD_COMPONENTS` in `rdcuwiz.rc` is 300 by 210 dialog units with 10-unit checkboxes and a 14-unit footer button. `comp_fill` sets row text and visibility, then `comp_layout` stacks visible rows starting 2 units down, measures wrapped descriptions, and tries gaps of 4, 3, 2 and 1 units above a footer set 2 units from the bottom. `tests/host/test_wizlay.c` checks the Settings page's row-and-gap arithmetic for splitting its contents. The Components page's own layout uses comp_stack/rows_stack and `comp_layout`, with dense variants in `st_comp_layout` and `st_comp_layout_nt`.
 
@@ -2101,10 +2114,22 @@ existing install folder and the package's 8.3 subdirectory, if any.
 A row already naming that directory is preserved. An unusual media
 row or a source path unsuitable for SetupX leaves the whole INF as
 distributed and is logged. A retry compares against the same expected
-bytes. A failed write or flush removes the incomplete staged INF.
+bytes. The 9x image apply and the INF-only refresh verify the staged INF
+against those same projected bytes, with the journal listing it.
+A failed write or flush removes the incomplete staged INF.
 The storage bridge and front end keep their publication order. Setup
 pre-places their own files before publishing the respective INFs.
 The EHCI-only helper supplies the source during its device install.
+
+On Windows 98 SE and ME, the manual fallback summary labels the install
+root as the folder for drivers other than UAS. For a UAS disk, Specify
+a location, Have Disk and Copy files from name the folder holding
+the local rdcuas.inf resolved by the helper. If that INF is absent,
+the manual steps also name USBDRV\UAS\98-ME in the extracted download.
+The helper's install and the UAS bridge sequence keep their existing
+routes. The host fixture checks all three prompt types after helper
+failure, with default and non-default paths and with the local INF
+present or missing.
 
 Publishing an OEM INF by itself changes discovery. The 9x wizard uses
 SetupX, whereas the SetupCopyOEMInfA export in 98 SE's SetupAPI writes
@@ -2116,6 +2141,233 @@ Host checks cover the projected path, files without a private disk,
 and interruption before publication. The guest leg starts with the
 controller wizard cancelled, runs Setup into a non-default directory,
 and fails if the controller install opens a file-copy or disk dialog.
+
+### 9.10 Later answers on the installer pages
+
+External drivers removed in 0.1.2.0 (maintainers). See [design record 0137](0137-single-release-download.md).
+
+Installer feedback (maintainers):
+
+> Components page:
+> Remove no driver runs them
+> UAS driver option can be removed as it will be covered in the function drivers page
+>
+> USB Storage change to USB Mass Storage drivers on Win 98. Ticked by default. Only mention NUSB and untick if NUSB is present
+>
+> Function drivers Page
+> For each component: A basic description should be given in the description box on what that is. Currently nothing substantial is there.
+>
+> External drivers page
+> ON Win 98, nothing can be selected as windows says will exceed 280 characters
+>
+> For Function drivers and external drivers
+> It needs to be clear in description that all drivers will be copied, but only those ticked will be staged.
+
+The free-controller labels in sections 8.8, 11 and 11.1 show the
+controller heading alone on Components, for example "USB 3 controllers
+(xHCI)". The console and its log append ": no driver" for that state.
+The other states keep their suffixes.
+
+Question 1862 now takes option (c) for the location of the UAS choice.
+The Class row is the sole control. The M5 default, owned and explicit
+choices, groups, switches and UAS bridge still follow section 9.7.
+
+The storage checkbox uses "USB Mass Storage drivers". Its first state
+is ticked where Setup can install the RDC driver and no saved or explicit
+choice clears it. Complete NUSB storage keeps question 2037's approved
+information line in place of the box. For positive NUSB storage evidence
+in the other outcomes, the note under the initially unticked box says
+why and that Setup keeps NUSB's files. When Setup will remove an earlier
+storage driver, Components shows the existing removal text first. A lone
+USBSTOR.INF warning follows the removal text when both apply and leads
+otherwise. The NUSB note follows the warning where it fits. Incomplete
+installations keep their handling under section 7. Release 1 does not
+migrate NUSB. The existing system and package gates and switch defaults
+still apply.
+
+Focus on a function driver shows its purpose and supported Windows
+versions above its existing status. The headings describe the current
+copy and staging rules. Copying every driver to the install folder and
+the Windows 98 external staging limit need separate engine work.
+Question 2050 tracks the copy and staging decision after the 9x
+DevicePath work.
+
+Host checks cover the window and console labels, eligibility,
+descriptions and choices, including the lone-INF warning with NUSB
+evidence and with removal of an earlier storage driver. The window
+self-test checks the layout and
+navigation for the guest leg.
+
+### 9.11 One local Windows 98 SE and ME function-driver folder in 0.1.2.0
+
+External drivers removed in 0.1.2.0 (maintainers). See [design record 0137](0137-single-release-download.md).
+
+The recommended option is taken under the maintainers' standing
+instruction in section 9.7. Setup stages the selected ordinary 9x
+USBDRV offers together in `USBDRV\98-ME` under the install folder.
+This replaces the per-offer local media paths of section 9.9. The
+extracted download keeps its per-kind Have Disk folders and INF bytes.
+Setup skips offer README files. The build and package checks reject
+case-insensitive file name collisions in the shared folder.
+
+Setup withdraws the old entries and files using the current and retiring
+flat-copy journals, including the previous journal left by an interrupted
+copy. On 98 SE and ME the flat-copy DevicePath cleanup is journal-only.
+The old sweep under `%windir%\RDCUSB` and the sweep for eight-hex-digit
+copy directories under the install root are removed. Releases 0.1.0.0
+and 0.1.1.0 journaled each offer before publishing it, so their per-kind
+paths can be withdrawn from those journals. Untracked entries and files
+stay. Realtek storage and external drivers use their separate journals.
+
+Setup adds the shared folder to DevicePath only when its staging journal
+records an INF in that folder. When both entries fit, Setup publishes the
+shared folder first and the install root second. If the two do not fit
+together, the install root has priority because it contains the
+controller INFs. Setup logs the composed DevicePath and its length.
+After any retry, it names each omitted folder once in What to do now
+for a manual search. Uninstall withdraws the entry and uses the same
+journal to remove the shared copy.
+The separate storage route keeps its publication order from section
+9.9. Installing devices directly with the helper was considered. That
+would cover present devices only. Devices plugged in later still need
+DevicePath.
+
+Host fixtures cover all offers on both systems, the reported upgrade,
+foreign entries at the limit, root priority with room for one folder,
+manual steps after a retry, name collisions, uninstall, and verifying
+and applying the projected INF bytes.
+
+#### External driver choices
+
+On Windows 98 SE and ME the External page starts with the same
+DevicePath composition as the function-driver plan. It projects the
+chosen install folder even before the run has adopted that directory.
+The projection withdraws journaled entries from the chosen and
+retiring directories, takes out the older xHCI98 paths selected for
+cleanup, and reserves the shared function-driver folder and the
+controller root before accounting for external folders. The preview
+can overestimate the room if xHCI98 cleanup leaves a selected entry in
+place, or if a 9x run stages no package files and skips
+`devicepath_update` because `mask == 0`. In the latter case, the old
+per-kind entries stay. Setup checks the live value before publishing
+each external folder and leaves a manual step if the folder no longer fits.
+
+Keep the external packages in their own media directories. The
+external route validates the whole staged directory against the
+package inventory and publishes all INFs in that directory together.
+Its Staged values identify the package by the directory's path. The
+exclusion checks, restoration, upgrade and per-package withdrawal all
+use that identity (arriving installer record 26, sections 6.7.11 to
+6.7.13). A shared directory would publish a package's INF as soon as
+another package put that directory on DevicePath. Unique file names
+alone cannot preserve those guarantees. The third-party INF bytes and
+their original media layout stay as in section 9.9.
+
+Host coverage uses the reported 0.1.1.0 value and flat-copy journal
+with all function families selected. It checks the 98 SE and ME
+budgets, foreign paths, and the independent publication and withdrawal
+of external packages with colliding names. It also checks that the
+retry gives the shared folder and controller root room before restoring
+a kept external folder, and that replacing EXTDRV withdraws its earlier
+DevicePath entries before the retry and restorations.
+
+### 9.12 Copy all applicable function drivers and stage the selected drivers
+
+Question 2050 takes the recommended option under the maintainers' standing
+instruction. Setup copies every applicable carried offer into the install
+folder under `USBDRV\<kind>\<family>`, including unselected offers.
+These journaled copies keep the package bytes for Have Disk and Update
+Driver. On 98 SE and ME, SourceDisksNames projection under section 9.9
+belongs to the staged copy only. Setup puts the shared
+`USBDRV\98-ME` folder on DevicePath only once at least one ticked offer
+has been staged there, so with nothing ticked the raw copies go under
+`USBDRV\<kind>\<family>` without adding to the controller-only DevicePath.
+The storage front end and Realtek retain their ordered publication as
+storage exceptions. DevicePath can also contain the install root and
+selected storage paths. The copies of the four flat BOT and bridge files
+go under USBDRV\bot\98-me. The flat NT floppy INF goes under
+USBDRV\floppy in the corresponding NT family folder.
+The Realtek stage moves to USBDRV\storage\RDC-STG so its old 0.1.2.0
+package folder can carry raw Have Disk media. Its previous journal
+withdraws the former DevicePath entry and owned pair. RDCUHD.LST
+records Have Disk paths and SHA-256 hashes separately from the staging
+journal. Only matching bytes are owned. An unlisted file, a file whose
+bytes changed, and any incidental PNF alongside a manual INF are kept.
+A name-only entry supplies no byte ownership. During recovery, a staged
+file still present in the work directory proves it was never published.
+NT uses its existing
+staging and pre-install routes. Unticking withdraws owned staging and
+keeps the Have Disk files. Upgrade and uninstall retire owned copies by
+journal. The upgrade baselines are Windows 0.1.2.0 and xHCI98 3.6.0.0.
+
+The maintainers decided:
+
+> split the installer's function-driver page into THREE pages matching rdc-usb-function-drivers design record 0011's sets:
+> (1) Basic drivers (HID, Bulk-Only and UAS storage, CD/DVD) - copied by default, staged only where the system has no driver of
+> its own for that kind (maintainers' rule); (2) Class drivers (audio UAC1/2, video UVC, printer, MIDI, CDC serial... - follow
+> the FD repo's src/basic, src/class, src/manufacturer placement as the source of truth) - ticked/copied by default;
+> (3) Manufacturer drivers (gamepad rdcupad, FTDI/PL2303/CP210x bridges, vendor storage quirks...) - unticked; drivers for
+> devices present are listed by name, plus one unticked box for the rest (question 84). Keep the silent/command-line switches,
+> saved choices and the shared 98-ME DevicePath folder working; descriptions per row stay.
+
+> UAS goes on the Basic page under the basic rule - copied by
+> default, staged only where Windows has no UAS driver of its own (98/ME/2000/XP/Vista/7 stage RDC's rdcuas + the 98/ME
+> rdcuasio bridge; 8-11 keep Windows' UASPStor), replacing "default follows the xHCI choice". Keep /uas, /nouas and saved
+> choices working.
+
+This supersedes question 1331.
+
+On 98 SE the maintainers decided to show the storage checkbox even with
+complete or partial NUSB evidence: "the detection may be faulty; allow the
+user to still install". It starts unticked with NUSB evidence. An explicit
+tick uses the normal bridge-first route. Previously installed devices can
+keep their current binding and the log names the manual Update Driver
+source. Uninstall restores owned replacements.
+
+| Page | Offer ids | Pinned source set |
+|---|---|---|
+| Basic | rdcumsc, rdcuas | basic/storage, basic/uas |
+| Class | rdcuflp9, rdcuflpm, rdcuflpn, rdcuprnm, rdcuptpm, rdcucdc, rdcurnds | class/inf |
+| Class | rdcuvdu, rdcuaud, rdcumidi, rdcuprn, rdcuser | class/video, class/audio, class/midi, class/printer, class/serial |
+| Class | rdcuuac1 | test/audio/uac1 |
+| Manufacturer | rdcucdcm, rdcurtsm, rdcupad | manufacturer/inf, manufacturer/storage, manufacturer/gamepad |
+
+The source is rdc-usb-function-drivers at 4c872cba, record 0011 and its
+source folders. The separately built serial bridges and the CD/DVD core
+have no offer in this package. The HID stand-in and minidriver are for
+the separate older-system route, because 98 SE and later supply HID.
+The BOT offer uses 98 SE and ME applicability and the existing installed
+Bulk-Only model and image scan. 98 SE lacks inbox USBSTOR. ME and NT
+2000 onward supply USBSTOR, with the run's installed binding evidence
+governing the 9x choice. The NT floppy INF extends inbox USBSTOR.
+Ordinary UAS manual media and staging use the OS version boundary in
+inst_uas_here. Staging also uses the existing
+bridge dependency. An owned xHCI98 binding still uses the upgrade
+handoff. The floppy INF rows use their existing model and dependency
+checks. The console shows the same groups and row ids as the wizard.
+Saved staging evidence continues to use the row ids and journals.
+The command-line groups and Select all keep their earlier scope. The
+Class forms and Select all include UAS. The command-line Basic forms
+still cover the flat NT floppy INF, and Select all excludes that INF and
+the UAC1 test row. UAC1 follows its Class page default. A served NT
+floppy can be ticked on Class while its existing binding is kept. The
+page group boxes follow their own page.
+
+xHCI98 3.6.0.0 displayed UAS beneath the USB driver switch and described
+it directly below the checkbox (xhciinst/xhciwiz.rc:99-100,
+xhciinst/xhciwiz.c:1362-1369). Separate Free and Non-free pages followed
+Components for the corresponding downloads (xhciinst/README.TXT:294-304).
+Its storage row started unticked on NUSB
+evidence, left existing NUSB storage in place and let the user tick the
+row (xhciinst/README.TXT:270-292, xhciinst/inst_core.c:11624-11625).
+Setup retains checkboxes with nearby descriptions and preserves existing
+bindings unless the user updates them through Windows.
+
+Host fixtures cover package inventory, staged subsets and journal recovery
+and withdrawal. Guest readings cover fresh and upgraded installs, Have
+Disk and wizard discovery, and screenshots of all three pages on 98 SE
+and XP.
+
 
 ## 10. Tests
 
@@ -2384,7 +2636,9 @@ whenever it is detected.
 Where NUSB storage is absent, the box defaults to ticked and Setup
 installs the RDC storage driver, subject to the existing package and USB
 driver conditions. The switches still set the choice where offered.
-Incomplete or mixed installations keep their report and existing handling.
+Incomplete or mixed installations keep their existing handling. Section
+9.10 describes the note under the unticked box when there is positive
+NUSB storage evidence, and the priority of the lone USBSTOR.INF warning.
 The migration described in section 7 moves to release 2 (task 11.25).
 
 Host tests check the wizard controls and Summary, the Components help,

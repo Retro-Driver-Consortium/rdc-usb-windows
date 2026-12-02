@@ -9,6 +9,7 @@
  */
 
 #include <stdio.h>
+#include "rdcuhost.h"
 #include "rdcu_wsvc_pure.h"
 #include "test_harness.h"
 
@@ -1153,11 +1154,182 @@ static void test_dbg_sinks(void)
           "the two sinks are distinct bits");
 }
 
+/* Model the kernel calls of the live Windows wait bodies. */
+typedef unsigned long ULONG;
+typedef long LONG, NTSTATUS;
+typedef void VOID, *PVOID;
+typedef int KEVENT, *PKEVENT;
+typedef struct {
+    ULONG LowPart;
+    LONG HighPart;
+} LARGE_INTEGER, *PLARGE_INTEGER;
+
+typedef int KIRQL;
+typedef struct {
+    KEVENT Wake;
+    RDCU_WSVC_U32 Signalled;
+    ULONG Kind;
+} HCD_EVENT, *PHCD_EVENT;
+
+typedef struct {
+    HCD_EVENT EnumDetachDone;
+} WAIT_CORE;
+
+typedef struct {
+    KEVENT GoneEvent, CancelEvent;
+    ULONG StopWaits, Cancelled;
+    WAIT_CORE *Core;
+    int DeferLock;
+} HCD_CONTROLLER, *PHCD_CONTROLLER;
+
+typedef struct {
+    HCD_EVENT *Event;
+    PHCD_CONTROLLER Hc;
+} HCD_WAIT_CTX;
+
+static void KeAcquireSpinLock(int *lock, KIRQL *oldIrql)
+{
+    *oldIrql = 0;
+    (*lock)++;
+}
+
+static void KeReleaseSpinLock(int *lock, KIRQL oldIrql)
+{
+    (void)oldIrql;
+    (*lock)--;
+}
+
+static void KeClearEvent(PKEVENT event)
+{
+    *event = 0;
+}
+
+#define Executive 0
+#define KernelMode 0
+#define STATUS_SUCCESS 0L
+#define STATUS_TIMEOUT 0x102L
+#define FALSE 0
+
+static LONG WaitAnswer;
+static ULONG WaitCalls, WaitDelays, WaitClock;
+static PKEVENT LastWait;
+static HCD_CONTROLLER *CancelOnWait;
+
+static LONG KeWaitForSingleObject(PKEVENT event, int reason, int mode,
+                                  int alertable, PLARGE_INTEGER due)
+{
+    (void)reason;
+    (void)mode;
+    (void)alertable;
+    (void)due;
+    LastWait = event;
+    WaitCalls++;
+    if (CancelOnWait != NULL) {
+        CancelOnWait->Cancelled = 1;
+    }
+    /* Let a baseline with no retry delay reach its existing deadline. */
+    if (WaitCalls > 1) {
+        WaitClock += 20;
+    }
+    return WaitAnswer;
+}
+
+static LONG KeDelayExecutionThread(int mode, int alertable, PLARGE_INTEGER due)
+{
+    (void)mode;
+    (void)alertable;
+    CHECK(due->HighPart == -1 && due->LowPart == 0UL - 10000UL,
+          "retry yields for one relative millisecond");
+    WaitDelays++;
+    WaitClock++;
+    return STATUS_SUCCESS;
+}
+
+RDCU_U32 RdcuSvcClockMs(void)
+{
+    return WaitClock;
+}
+
+static ULONG hcdWaitEnds(PHCD_CONTROLLER hc)
+{
+    return hc->Cancelled;
+}
+
+#include "test_wsvc_wait.inc"
+
+static void reset_live_wait(LONG answer)
+{
+    WaitAnswer = answer;
+    WaitCalls = WaitDelays = WaitClock = 0;
+    LastWait = NULL;
+    CancelOnWait = NULL;
+}
+
+static void test_live_wait(void)
+{
+    HCD_EVENT event = {0};
+    WAIT_CORE core = {{0}};
+    HCD_WAIT_CTX ctx;
+    HCD_CONTROLLER hc = {0};
+    RDCU_HOST *host = (RDCU_HOST *)(PVOID)&hc;
+
+    ctx.Hc = &hc;
+    hc.Core = &core;
+    ctx.Event = &core.EnumDetachDone;
+    ctx.Event->Kind = RDCU_EVENT_NOTIFICATION;
+    ctx.Event->Signalled = 1;
+    hc.Cancelled = 1;
+    CHECK_EQ(hcdWaitDecide(&ctx), RDCU_WSVC_WAIT_CANCELLED,
+             "cancellation wins over the detach notification");
+    CHECK(ctx.Event->Signalled && hc.DeferLock == 0,
+          "cancel preserves the signal and releases the lock");
+    hc.Cancelled = 0;
+    CHECK_EQ(hcdWaitDecide(&ctx), RDCU_WSVC_WAIT_SIGNALLED,
+             "the detach notification is visible without cancellation");
+
+    ctx.Event = &event;
+    reset_live_wait(-1);
+    hcdWaitSlice(&ctx, 10);
+    CHECK(WaitCalls == 1 && WaitDelays == 1 && LastWait == &event.Wake,
+          "an unsatisfied event slice yields before returning");
+
+    reset_live_wait(STATUS_SUCCESS);
+    hcdWaitSlice(&ctx, 10);
+    CHECK(WaitCalls == 1 && WaitDelays == 0, "a successful event slice does not yield");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    hcdWaitSlice(&ctx, 10);
+    CHECK(WaitCalls == 1 && WaitDelays == 0, "a timed-out event slice does not yield");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    CHECK_EQ(RdcuSvcSleep(host, 1), RDCU_WAIT_ELAPSED, "ordinary timeouts reach the sleep deadline");
+    CHECK(WaitCalls != 0 && WaitDelays == 0, "ordinary sleep timeouts do not yield");
+
+    reset_live_wait(-1);
+    CHECK_EQ(RdcuSvcSleep(host, 1), RDCU_WAIT_ELAPSED, "sleep reaches its deadline");
+    CHECK(WaitDelays != 0 && WaitDelays == WaitCalls && LastWait == &hc.CancelEvent,
+          "sleep yields after each unsatisfied wait on the cancel event");
+
+    reset_live_wait(STATUS_SUCCESS);
+    hc.StopWaits = 1;
+    CancelOnWait = &hc;
+    CHECK_EQ(RdcuSvcSleep(host, 1), RDCU_WAIT_CANCELLED, "a wake still ends sleep on cancellation");
+    CHECK(WaitCalls == 1 && WaitDelays == 0 && LastWait == &hc.GoneEvent,
+          "a successful cancellation wake on the gone event does not yield");
+    CHECK_EQ(RdcuSvcSleep(host, 1), RDCU_WAIT_CANCELLED, "pre-existing cancellation ends sleep");
+    CHECK_EQ(WaitCalls, 1, "pre-existing cancellation skips the wait");
+
+    reset_live_wait(-1);
+    hcdTmrWaitCase(&event.Wake);
+    CHECK(WaitCalls == 1 && WaitDelays == 1, "an unsatisfied timer wake yields before rechecking");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_sleep();
+    test_live_wait();
     test_settings();
     test_lang();
     test_string();

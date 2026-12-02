@@ -3,7 +3,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File make-package.ps1
 #       -Build <out\wdm folder> -Flavour release|qemu -Out <folder> -Wdk <WDK 7.1 folder>
-#       [-UasDir <out\class\uas folder>]
+#       [-UasDir <out\basic\uas folder>]
 #
 # -UasDir adds the amd64 UAS INF and image and signs them with the same key
 # through rdcuas.cat, for the installer guest package.

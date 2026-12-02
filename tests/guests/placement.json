@@ -1,0 +1,20 @@
+{
+  "accelerators": {
+    "local": "whpx",
+    "remote-tcg": "tcg",
+    "box2": "whpx"
+  },
+  "tcg_only_accelerators": {
+    "local": "tcg",
+    "remote-tcg": "tcg",
+    "box2": "tcg"
+  },
+  "box2_whpx_guests": ["xp", "vista", "7", "764", "8", "864", "81", "8164", "8164pc",
+                      "10", "1064", "10pc", "1064pc"],
+  "x98_standalone_roots": {
+    "box3": "C:\\remote-usage",
+    "box2": "D:\\remote-usage"
+  },
+  "tcg_only_guests": ["95", "98", "98se", "me", "nt31", "nt35", "nt351", "nt4", "nt40",
+                      "2000", "xp64", "2003x64", "vista64"]
+}

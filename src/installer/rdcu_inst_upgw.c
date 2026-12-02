@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "rdcu_inst_regstr.h"
+
 #include "rdcu_inst_upgw.h"
 #include "rdcu_inst_safew.h"
 #include "rdcu_inst_stk.h"
@@ -58,7 +60,7 @@ static int sz_value(const char *key, const char *name, char *buf,
                     DWORD cap)
 {
     DWORD type = 0;
-    DWORD n = cap - 1;
+    DWORD n = cap;
     HKEY k;
     LONG e;
 
@@ -72,10 +74,9 @@ static int sz_value(const char *key, const char *name, char *buf,
         return 0;
     }
     if (e != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) ||
-        n >= cap) {
+        !inst_reg_terminate(buf, n, cap)) {
         return -1;
     }
-    buf[n] = '\0';
     return 1;
 }
 
@@ -951,7 +952,7 @@ typedef SC_HANDLE (WINAPI *UPGW_OPENSVC)(SC_HANDLE, LPCSTR, DWORD);
 typedef BOOL (WINAPI *UPGW_QUERYSVC)(SC_HANDLE, LPSERVICE_STATUS);
 typedef BOOL (WINAPI *UPGW_CLOSESVC)(SC_HANDLE);
 
-int inst_upgw_service_running(int nt)
+int inst_upgw_service_running(int nt, int uasOnly)
 {
     UPGW_OPENSCM openScm;
     UPGW_OPENSVC openSvc;
@@ -986,7 +987,12 @@ int inst_upgw_service_running(int nt)
         return -1;
     }
     for (i = 0; inst_x98_service_at(i) != NULL && r == 0; i++) {
-        s = openSvc(scm, inst_x98_service_at(i), SERVICE_QUERY_STATUS);
+        const char *name = inst_x98_service_at(i);
+
+        if ((strcmp(name, UPG_UAS_THEIRS) == 0) != uasOnly) {
+            continue;
+        }
+        s = openSvc(scm, name, SERVICE_QUERY_STATUS);
         if (s == NULL) {
             if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
                 r = -1;

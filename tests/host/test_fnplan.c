@@ -201,13 +201,9 @@ int main(void)
           "owned unused selection is removed");
     CHECK_EQ(INST_SET_COUNT, 3, "three distinct optional sets");
     CHECK(strcmp(inst_other_folder(INST_SET_EXT), "EXTDRV") == 0,
-          "external directory is not NONFREE");
-    CHECK(strcmp(inst_other_prefix(INST_SET_EXT), "external") == 0,
-          "external STAGE prefix");
+          "legacy external copies use EXTDRV");
     CHECK(strcmp(inst_other_subkey(INST_SET_EXT), "Ext") == 0,
-          "external ownership namespace");
-    CHECK(inst_other_9x_stageable(INST_SET_EXT, "serial/fixture"),
-          "external packages use the 9x publication gate");
+          "legacy external receipts use the Ext registry subkey");
     printf("test_fnplan: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

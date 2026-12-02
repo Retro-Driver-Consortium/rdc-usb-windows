@@ -347,7 +347,7 @@ static void test_stor_front(void)
         char *c = w != NULL ? strstr(w, "storShown = inst_eng_stor_state(&storOffered, &storChoice, storNote,")
                             : NULL;
         char *n = c != NULL ? strstr(c, "sizeof(storNote));") : NULL;
-        char *s = n != NULL ? strstr(n, "inst_eng_stor_short(storShort") : NULL;
+        char *s = n != NULL ? strstr(n, "inst_eng_stor_comp_note(storShort") : NULL;
         char *p = c != NULL ? strstr(c, "planCode = inst_eng_plan();") : NULL;
 
         CHECK(w != NULL && c != NULL && n != NULL && c < n,
@@ -461,14 +461,16 @@ static void test_selection(void)
                 served[i] = fact;
                 installed[i] = (i % 2) == 0;
             }
-            inst_fn_first(&state, &systems[k], served, 0, NULL);
+            inst_fn_first(&state, &systems[k], served, NULL);
             for (i = 0; i < INST_FN_COUNT; i++) {
                 want = inst_fn_for(i, &systems[k]) &&
-                       instFn[i].Tier == INST_TIER_BASIC && fact == 0;
+                       ((instFn[i].Tier == INST_TIER_BASIC && fact == 0) ||
+                        instFn[i].Tier == INST_TIER_CLASS);
                 CHECK_EQ(state.Tick[i], want, "per-system tier default and evidence");
                 CHECK_EQ(inst_fn_way(&state, &systems[k], i, fact, INST_CLS_STAGE),
-                         want ? INST_CLS_STAGE : INST_CLS_OUT,
-                         "unticked makes no copy");
+                         want ? fact < 0 ? INST_CLS_UNREAD : fact > 0 ?
+                                INST_CLS_SERVED : INST_CLS_STAGE : INST_CLS_OUT,
+                         "stage plan honors the choice and installed evidence");
             }
             inst_fn_group(&state, &systems[k], INST_TIER_BASIC, 1);
             for (i = 0; i < INST_FN_COUNT; i++) {
@@ -486,10 +488,10 @@ static void test_selection(void)
             inst_fn_group(&state, &systems[k], INST_TIER_BASIC, 0);
             CHECK_EQ(inst_fn_group_state(&state, &systems[k], INST_TIER_BASIC),
                      0, "basic group clears children");
-            inst_fn_first(&state, &systems[k], served, 1, NULL);
-            CHECK_EQ(state.Tick[INST_FN_UAS], inst_fn_for(INST_FN_UAS, &systems[k]),
-                     "UAS seeded from xHCI only when supported");
-            inst_fn_first(&state, &systems[k], served, 1, installed);
+            inst_fn_first(&state, &systems[k], served, NULL);
+            CHECK_EQ(state.Tick[INST_FN_UAS], fact == 0 && inst_fn_for(INST_FN_UAS, &systems[k]),
+                     "Basic UAS default follows system support");
+            inst_fn_first(&state, &systems[k], served, installed);
             for (i = 0; i < INST_FN_COUNT; i++) {
                 CHECK_EQ(state.Tick[i], inst_fn_for(i, &systems[k]) && installed[i],
                          "owned installed set replaces fresh defaults");
@@ -499,26 +501,25 @@ static void test_selection(void)
     CHECK_EQ(instTst[0].Tier, INST_TIER_TEST, "test set separate tier");
     CHECK(strcmp(instTst[0].Id, "rdcuuac1") == 0, "test stable id");
     memset(served, 0, sizeof(served));
-    inst_fn_first(&state, &systems[5], served, 1, NULL);
-    CHECK_EQ(inst_fn_group_state(&state, &systems[5], INST_TIER_CLASS), 2,
-             "UAS alone makes Class partial");
+    inst_fn_first(&state, &systems[5], served, NULL);
+    CHECK_EQ(inst_fn_group_state(&state, &systems[5], INST_TIER_CLASS), 1,
+             "Class rows start selected");
     inst_fn_group(&state, &systems[5], INST_TIER_CLASS, 1);
     CHECK_EQ(inst_fn_group_state(&state, &systems[5], INST_TIER_CLASS), 1,
              "all Class eligible children");
-    inst_fn_tick(&state, &systems[5], INST_FN_UAS, 0);
+    inst_fn_tick(&state, &systems[5], INST_FN_MIDI, 0);
     kept = state;
     CHECK_EQ(inst_fn_group_state(&state, &systems[5], INST_TIER_CLASS), 2,
              "individual clear reflected by group");
     CHECK(memcmp(&kept, &state, sizeof(state)) == 0,
           "reading group state retains the individual choice");
-    CHECK(!inst_uas_default(0) && inst_uas_default(1), "initial xHCI policy");
     bad[1] = "/nouas";
-    inst_fn_first(&state, &systems[5], served, 1, NULL);
+    inst_fn_first(&state, &systems[5], served, NULL);
     CHECK_EQ(inst_parse_args(2, bad, &opts, line, sizeof(line)), 0, "parse /nouas");
     inst_fn_apply(&state, &systems[5], &opts, NULL);
     CHECK_EQ(state.Tick[INST_FN_UAS], 0, "/nouas overrides the xHCI default");
     bad[1] = "/uas";
-    inst_fn_first(&state, &systems[5], served, 0, NULL);
+    inst_fn_first(&state, &systems[5], served, NULL);
     CHECK_EQ(inst_parse_args(2, bad, &opts, line, sizeof(line)), 0, "parse /uas");
     inst_fn_apply(&state, &systems[5], &opts, NULL);
     CHECK_EQ(state.Tick[INST_FN_UAS], 1, "/uas overrides the default with xHCI off");
@@ -561,12 +562,12 @@ static void test_selection(void)
     for (k = 2; k <= 3; k++) {
         INST_ENV e = sys(1, 6, k, 0);
         CHECK(!inst_fn_validate(&opts, &e, NULL, line, sizeof(line)), "8 and 8.1 exclude UAS");
-        inst_fn_first(&state, &e, served, 1, NULL);
+        inst_fn_first(&state, &e, served, NULL);
         inst_fn_apply(&state, &e, &opts, NULL);
         CHECK(!state.Tick[INST_FN_UAS], "8 and 8.1 never select UAS");
     }
     CHECK(!inst_fn_validate(&opts, &systems[11], NULL, line, sizeof(line)), "10 excludes UAS");
-    inst_fn_first(&state, &systems[11], served, 1, NULL);
+    inst_fn_first(&state, &systems[11], served, NULL);
     inst_fn_apply(&state, &systems[11], &opts, NULL);
     CHECK(!state.Tick[INST_FN_UAS], "10 never selects UAS");
     bad[1] = "/drv:";
@@ -594,11 +595,11 @@ static void test_selection_regressions(void)
     env.Major = 4;
     env.Minor = 10;
     installed[INST_FN_STORAGE] = 1;
-    inst_fn_first(&choices, &env, served, 1, installed);
-    CHECK(choices.Tick[INST_FN_STORAGE] && choices.Tick[INST_FN_UAS],
-          "an update preserves recorded storage and unrecorded UAS follows xHCI");
+    inst_fn_first(&choices, &env, served, installed);
+    CHECK(choices.Tick[INST_FN_STORAGE] && !choices.Tick[INST_FN_UAS],
+          "an update preserves stored storage and UAS choices");
     installed[INST_FN_UAS] = 1;
-    inst_fn_first(&choices, &env, served, 0, installed);
+    inst_fn_first(&choices, &env, served, installed);
     CHECK(choices.Tick[INST_FN_UAS], "recorded UAS stays selected with xHCI off");
     CHECK_EQ(inst_fn_storage_served(1, NUSB_LEFT, NUSB_PS_ABSENT), 1,
              "incomplete NUSB cannot override proof of Windows service");
@@ -634,12 +635,9 @@ static void test_selection_regressions(void)
               end != NULL && retained != NULL && retained < end &&
               strstr(cleanup, "for (u = 0; u < CLS_UNITS; u++)") != NULL,
               "a retained row does not stop independent class cleanup");
-        CHECK(strstr(b, "if (!other_switch_ok() || !fn_read())") != NULL &&
+        CHECK(strstr(b, "if (!fn_read())") != NULL &&
               strstr(b, "driver choice requires the USB drivers in this run; ") != NULL,
               "refusals precede recovery and say no changes were made");
-        CHECK(strstr(b, "set == INST_SET_EXT && !inst_eng_ext_carried()") != NULL &&
-              strstr(b, "oth[INST_SET_EXT].State == INST_OTHER_CARRIED") != NULL,
-              "a partially read external inventory cannot offer package ticks");
         CHECK(strstr(b, "opts.Uninstall && (row < INST_CLS_COUNT || row == INST_FN_AUDIO)") != NULL &&
               strstr(b, "if (finalClass && e > 0 && !opts.List") != NULL,
               "modern class staging shares the final-uninstall exception");
@@ -693,11 +691,90 @@ static void test_9x_addreg(void)
     CHECK(inst_eq(svc, "USB.VXD"), "the driver's image is used instead of its loader");
 }
 
+static void check_description(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    CHECK(text != NULL && *text && strlen(text) <= 200,
+          "the description is present and bounded");
+    if (p == NULL) { return; }
+    while (*p >= 32 && *p <= 126) { p++; }
+    CHECK(*p == 0, "the description is plain ASCII");
+    CHECK(inst_text_lines(text, inst_page_cols(284)) <= 2,
+          "the description leaves room for the blank line and status");
+}
+
+static void test_descriptions(void)
+{
+    enum { SE = 1, ME = 2, W95 = 4, NT_OLD = 24, NT2K = 32,
+           XP86 = 64, XP64 = 128, VISTA = 768, W7 = 3072,
+           XP_TO_7 = XP86 | XP64 | VISTA | W7,
+           XP_UP = XP_TO_7 | (63 << 12) };
+    static const int systems[][4] = {
+        { 0, 4, 10, INST_ARCH_X86 }, { 0, 4, 90, INST_ARCH_X86 },
+        { 0, 4, 0, INST_ARCH_X86 }, { 1, 3, 10, INST_ARCH_X86 },
+        { 1, 4, 0, INST_ARCH_X86 }, { 1, 5, 0, INST_ARCH_X86 },
+        { 1, 5, 1, INST_ARCH_X86 }, { 1, 5, 2, INST_ARCH_AMD64 },
+        { 1, 6, 0, INST_ARCH_X86 }, { 1, 6, 0, INST_ARCH_AMD64 },
+        { 1, 6, 1, INST_ARCH_X86 }, { 1, 6, 1, INST_ARCH_AMD64 },
+        { 1, 6, 2, INST_ARCH_X86 }, { 1, 6, 2, INST_ARCH_AMD64 },
+        { 1, 6, 3, INST_ARCH_X86 }, { 1, 6, 3, INST_ARCH_AMD64 },
+        { 1, 10, 0, INST_ARCH_X86 }, { 1, 10, 0, INST_ARCH_AMD64 },
+        { 1, 10, 0, INST_ARCH_AMD64 + 1 }
+    };
+    static const struct {
+        const char *Versions;
+        unsigned long Systems;
+    } row[] = {
+        { "For Windows 98 SE.", SE },
+        { "For Windows ME.", ME },
+        { "For Windows ME.", ME },
+        { "For Windows ME.", ME },
+        { "For Windows 2000 through 10.", NT2K | XP_UP },
+        { "For Windows 2000 through 10.", NT2K | XP_UP },
+        { "For Windows XP through 7.", XP_TO_7 },
+        { "For Windows 98 SE and ME.", SE | ME },
+        { "For Windows 98 SE, ME and 2000 through 7.", SE | ME | NT2K | XP_TO_7 },
+        { "For Windows 2000 x86.", NT2K },
+        { "For Windows 95 and NT 3.1 through 4.0.", W95 | NT_OLD },
+        { "For Windows 98 SE and ME.", SE | ME },
+        { "For Windows 98 SE, ME, 2000 and XP x86.", SE | ME | NT2K | XP86 },
+        { "For Windows 98 SE.", SE },
+        { "For Windows 98 SE, ME and 2000 through Vista.", SE | ME | NT2K | XP86 | XP64 | VISTA },
+        { "For Windows 98 SE, ME and 2000 through 10.", SE | ME | NT2K | XP_UP },
+        { "For Windows 98 SE.", SE },
+        { "For Windows 98 SE, ME, 2000 and XP x86.", SE | ME | NT2K | XP86 },
+        { "For Windows 98 SE, ME and 2000 through 10.", SE | ME | NT2K | XP_UP },
+    };
+    int i;
+    int j;
+    CHECK_EQ(sizeof(row) / sizeof(row[0]), INST_FN_COUNT,
+             "every function row has a version check");
+    for (i = 0; i < (int)(sizeof(row) / sizeof(row[0])) && i < INST_FN_COUNT; i++) {
+        const char *text = inst_fn_description(i);
+        check_description(text);
+        CHECK(text != NULL && strstr(text, row[i].Versions) != NULL,
+              "the description names the checked versions");
+        for (j = 0; j < (int)(sizeof(systems) / sizeof(systems[0])); j++) {
+            const int *v = systems[j];
+            INST_ENV env = sys(v[0], v[1], v[2], v[3]);
+            CHECK_EQ(inst_fn_for(i, &env), (row[i].Systems & (1UL << j)) != 0,
+                     instFn[i].Id);
+        }
+    }
+    check_description(instFnAllDescription);
+    for (i = INST_TIER_BASIC; i <= INST_TIER_TEST; i++) {
+        check_description(inst_fn_group_description(i));
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     test_9x_addreg();
     test_selection_regressions();
+    test_descriptions();
+    CHECK(inst_text_lines(inst_page_text(INST_PT_CLASS), inst_page_cols(284)) <= 3,
+          "the Function drivers heading fits three rows");
     {
     char got[200];
     char line[200];
@@ -1087,7 +1164,12 @@ int main(void)
         static const char *const retired[] = {
             "/wdmfree", "/wdmfree:copy", "/wdmfree:stage=audio/midi",
             "/wdmfree:trust", "/wdmnonfree", "/wdmnonfree:copy",
-            "/free", "/nonfree", "/WDMNONFREE:stage=serial/chip"
+            "/free", "/nonfree", "/WDMNONFREE:stage=serial/chip",
+            "/ext", "/noext", "-ext", "-noext"
+        };
+        static const char *const external[] = {
+            "/drv:serial/chip", "/nodrv:serial/chip",
+            "-drv:serial/chip", "-nodrv:serial/chip"
         };
         INST_OPTS o;
         char err[300];
@@ -1098,9 +1180,15 @@ int main(void)
             args[1] = (char *)retired[k];
             CHECK(inst_parse_args(2, args, &o, err, sizeof(err)) != 0,
                   "retired set switch is refused");
-            CHECK(strstr(err, "/drv:<id>") != NULL &&
-                  strstr(err, "/ext") != NULL,
-                  "retired refusal names replacement choices");
+            CHECK(strstr(err, "Old driver-set switches are retired") != NULL,
+                  "retired switch gets the driver-set refusal");
+        }
+        for (k = 0; k < (int)(sizeof(external) / sizeof(external[0])); k++) {
+            args[1] = (char *)external[k];
+            CHECK(inst_parse_args(2, args, &o, err, sizeof(err)) != 0 &&
+                  strstr(err, "invalid driver choice: ") == err &&
+                  strstr(err, external[k]) != NULL && o.ChoiceCount == 0,
+                  "external driver ID is rejected before any choice is recorded");
         }
     }
 

@@ -27,6 +27,7 @@
 #define DI_DEVID_MAX        200
 #define DI_PATH_MAX         255
 #define DI_VERSION_MAX      31
+#define DI_SECTION_MAX      63
 #define DI_LINE_MAX         1024
 
 /*
@@ -40,6 +41,7 @@
 #define DI_JOB_NONE         0
 #define DI_JOB_INSTALL      1
 #define DI_JOB_REMOVE       2
+#define DI_JOB_INDEX        6
 #define DI_JOB_PROBE        3
 #define DI_JOB_REMOVESTALE  4   /* a stale bus entry (record 27 9.1)    */
 #define DI_JOB_PCIREAD      5   /* the PCI class of a present devnode,
@@ -70,6 +72,7 @@ typedef struct _DI_CMD {
     unsigned long hwnd;
     char devid[DI_DEVID_MAX + 1];
     char inf[DI_PATH_MAX + 1];
+    char section[DI_SECTION_MAX + 1];
     unsigned flags;
     const char *why;
 } DI_CMD;
@@ -85,6 +88,7 @@ int di_devid_ok(const char *devid);
 int di_enumerator(const char *devid, char *out, unsigned size);
 int di_subkey_matches(const char *subkey, const char *devid);
 int di_inf_dir(const char *inf, char *out, unsigned size);
+int di_section_match(const char *requested, const char *actual);
 int di_same_inf(const char *atom_text, const char *inf);
 const char *di_basename(const char *path);
 int di_system_supported(const char *version_number);
@@ -200,7 +204,7 @@ int di_enum_path(char *out, unsigned size, const char *devid);
 #define DI_REG_SZ               1UL
 
 /* A Driver value as SURegQueryValueEx gave it: 1 when its type is DI_REG_SZ
- * and its cb bytes (cb < size, the buffer's size) are one string, with or
+ * and its cb bytes (cb <= size, the buffer's size) are one string, with or
  * without its terminating NUL and nothing after it; buf is then terminated
  * at the string's end. 0 for any other type, an empty or over-long value,
  * or bytes after an embedded NUL (record 27 section 9.1). */

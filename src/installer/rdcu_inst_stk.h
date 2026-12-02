@@ -618,6 +618,7 @@ int inst_stk_cache_answer(const int *each, int n);
 /* The texts (design record 0002, section 11). */
 /* The box's label: within 70 characters. "" for STK_B_NONE. */
 void inst_stk_label(const STK_BOX *b, char *out, size_t cap);
+void inst_stk_console_label(const STK_BOX *b, char *out, size_t cap);
 /* The log's line for one controller (id its instance id) and for a type. */
 void inst_stk_ctrl_line(const char *id, const STK_CTRL *c, char *out,
                         size_t cap);

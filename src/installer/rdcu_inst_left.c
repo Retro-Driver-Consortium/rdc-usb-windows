@@ -26,8 +26,10 @@
  * never-touched list, and read back. */
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "rdcu_inst_core.h"
 #include "rdcu_inst_left.h"
 
 #define L_TEXT      2048
@@ -47,6 +49,7 @@
 #define L_DEV_NAME  "DevicePath"
 #define L_FOLDER    "XHCI98"
 #define L_LIST_FILE "XHCIINST.LST"
+#define L_DI_RESULT "XHCIDI.RES"
 
 /* The services (instServices, cddbOwn, the filter's and the mark
  * service's). Cddb is 1 where xHCI98's own cddbOwn names it. */
@@ -128,7 +131,8 @@ static const char *const lTool[] = {
     "XHCITR64.TMP", "XHCITR64.BAK", "XHCITR64.DEL", "XHCIINST.EXE",
     "XHCIIN64.EXE", "XHCIWIZ.EXE", "XHCIWZ64.EXE", "XHCIDI.EXE",
     "XHCIPF64.EXE", "XHCIMARK.EXE", "XHCIMK64.EXE", "XHCIINST.LST",
-    "XHCIINST.OLD"
+    "XHCIINST.OLD", "XHCIPERF.EXE", "XHCIPERF.TXT", INST_DI_JOB_NAME,
+    L_DI_RESULT
 };
 #define L_TOOL_COUNT (sizeof(lTool) / sizeof(lTool[0]))
 
@@ -382,7 +386,7 @@ int inst_left_is_service(const char *name)
     return 0;
 }
 
-/* A file the known list holds, by its name. */
+/* A system file the known lists hold, by its name. */
 static int known_file(const char *name)
 {
     const char *b = base_of(name);
@@ -390,7 +394,6 @@ static int known_file(const char *name)
     return in_table(lDrv, L_DRV_COUNT, b) ||
            in_table(lSys9x, L_SYS9X_COUNT, b) ||
            in_table(lMark, L_MARK_COUNT, b) ||
-           in_table(lTool, L_TOOL_COUNT, b) ||
            in_table(lInf, L_INF_COUNT, b) || eq_i(b, L_MARK_LOG);
 }
 
@@ -563,7 +566,8 @@ static void plan_run(const LEFT_IO *io, LEFT_PLAN *p)
 
 static void plan_cddb(const LEFT_IO *io, LEFT_PLAN *p)
 {
-    char name[LEFT_NAME];
+    /* xHCI98's cddb_service_scrub also enumerates into a full key name. */
+    char name[LEFT_SUBKEY_CHARS];
     char path[LEFT_PATH];
     unsigned long i;
     size_t k;
@@ -574,7 +578,7 @@ static void plan_cddb(const LEFT_IO *io, LEFT_PLAN *p)
     }
     r = io->Key(io->Ctx, L_CDDB_KEY);
     if (r == X98_UNREADABLE) {
-        unread(io, p, L_CDDB_KEY);
+        unread(io, p, L_CDDB_KEY " (open key)");
         return;
     }
     if (r != X98_PRESENT) {
@@ -584,7 +588,7 @@ static void plan_cddb(const LEFT_IO *io, LEFT_PLAN *p)
         int own = 0;
 
         if (i >= L_KEYS_MAX) {
-            unread(io, p, L_CDDB_KEY);
+            unread(io, p, L_CDDB_KEY " (too many subkeys)");
             return;
         }
         r = io->Subkey(io->Ctx, L_CDDB_KEY, i, name, sizeof(name));
@@ -592,7 +596,10 @@ static void plan_cddb(const LEFT_IO *io, LEFT_PLAN *p)
             return;
         }
         if (r != X98_PRESENT) {
-            unread(io, p, L_CDDB_KEY);
+            char where[sizeof(L_CDDB_KEY) + 48];
+
+            sprintf(where, L_CDDB_KEY " (enumerate subkey index %lu)", i);
+            unread(io, p, where);
             return;
         }
         if (!cat(path, sizeof(path), L_CDDB_KEY "\\", name, NULL)) {
@@ -1360,6 +1367,35 @@ static int read_list(const LEFT_IO *io, const char *dir, LEFT_PLAN *p)
     return 1;
 }
 
+/* These names need more than the folder check. DIJOB.TXT is also used
+ * by RDC Setup. The old console and Win16 helper have no version
+ * resource to check. */
+static int ffile_tool_ok(const LEFT_IO *io, const char *path)
+{
+    const char *name = base_of(path);
+    char text[INST_DI_JOB_BYTES + 1];
+    const char *end;
+    int r;
+
+    if (eq_i(name, "XHCIWIZ.EXE") || eq_i(name, "XHCIWZ64.EXE")) {
+        return io->X98Wizard != NULL ? io->X98Wizard(io->Ctx, path) : 0;
+    }
+    if (!eq_i(name, INST_DI_JOB_NAME) && !eq_i(name, L_DI_RESULT)) {
+        return 1;
+    }
+    r = io->Text(io->Ctx, path, text, sizeof(text));
+    if (r != X98_PRESENT) {
+        return r == X98_UNREADABLE ? X98_UNREADABLE : 0;
+    }
+    if (eq_i(name, INST_DI_JOB_NAME)) {
+        end = text + sizeof("XHCIDI-JOB 1") - 1;
+        return starts_i(text, "XHCIDI-JOB 1") &&
+               (*end == '\r' || *end == '\n');
+    }
+    end = text + sizeof("XHCIDI ") - 1;
+    return starts_i(text, "XHCIDI ") && *end >= '0' && *end <= '9';
+}
+
 /* A file of a folder, and its .PNF when it is an INF. An INF is taken only
  * when its text reads xHCI98's (inf_is_ours), whatever its name or the
  * list says, and a .PNF only when its INF does; any other answer keeps the
@@ -1393,6 +1429,17 @@ static void add_ffile(const LEFT_IO *io, LEFT_PLAN *p, const char *path,
             return;
         }
     }
+    r = ffile_tool_ok(io, path);
+    if (r != 1) {
+        if (r == X98_UNREADABLE) {
+            unread(io, p, path);
+            *inc = 1;
+        } else {
+            log_line(io, "xhci98: kept, not shown to be xHCI98's file: ",
+                     path, NULL);
+        }
+        return;
+    }
     add(io, p, LEFT_FFILE, path, "", "file ");
     if (ends_i(path, ".inf") && sibling(path, "PNF", pnf, sizeof(pnf))) {
         r = io->File(io->Ctx, pnf);
@@ -1405,6 +1452,33 @@ static void add_ffile(const LEFT_IO *io, LEFT_PLAN *p, const char *path,
     }
 }
 
+/* Keep the index local to one table. MSVC 6 /O2 can exit a combined
+ * loop early when it folds the table boundaries into unsigned offsets. */
+static void plan_folder_names(const LEFT_IO *io, LEFT_PLAN *p,
+                              const char *dir, const char *const *names,
+                              size_t count, int *inc)
+{
+    char path[LEFT_PATH];
+    size_t i;
+    int r;
+
+    for (i = 0; i < count; i++) {
+        const char *name = names[i];
+
+        if (eq_i(name, L_LIST_FILE) ||
+            !cat(path, sizeof(path), dir, "\\", name)) {
+            continue;
+        }
+        r = io->File(io->Ctx, path);
+        if (r == X98_UNREADABLE) {
+            unread(io, p, path);
+            *inc = 1;
+        } else if (r == X98_PRESENT && !inst_left_never_file(name)) {
+            add_ffile(io, p, path, inc);
+        }
+    }
+}
+
 /* A folder of xHCI98's: the known files in it and what its complete list
  * names, its list last and only when every file of it was read, and the
  * folder when empty. */
@@ -1413,7 +1487,6 @@ static void plan_folder(const LEFT_IO *io, LEFT_PLAN *p, const char *dir)
     char path[LEFT_PATH];
     char nm[LEFT_NAME + 2];
     const char *s;
-    size_t i;
     int inc = 0;
     int whole;
     int r;
@@ -1426,24 +1499,9 @@ static void plan_folder(const LEFT_IO *io, LEFT_PLAN *p, const char *dir)
     if (r != X98_PRESENT) {
         return;
     }
-    for (i = 0; i < L_TOOL_COUNT + L_DRV_COUNT + L_INF_COUNT; i++) {
-        const char *n = i < L_TOOL_COUNT ? lTool[i]
-                        : i < L_TOOL_COUNT + L_DRV_COUNT
-                              ? lDrv[i - L_TOOL_COUNT]
-                              : lInf[i - L_TOOL_COUNT - L_DRV_COUNT];
-
-        if (eq_i(n, L_LIST_FILE) ||
-            !cat(path, sizeof(path), dir, "\\", n)) {
-            continue;
-        }
-        r = io->File(io->Ctx, path);
-        if (r == X98_UNREADABLE) {
-            unread(io, p, path);
-            inc = 1;
-        } else if (r == X98_PRESENT && !inst_left_never_file(n)) {
-            add_ffile(io, p, path, &inc);
-        }
-    }
+    plan_folder_names(io, p, dir, lTool, L_TOOL_COUNT, &inc);
+    plan_folder_names(io, p, dir, lDrv, L_DRV_COUNT, &inc);
+    plan_folder_names(io, p, dir, lInf, L_INF_COUNT, &inc);
     whole = read_list(io, dir, p);
     if (whole) {
         s = lInfText;
@@ -1819,10 +1877,13 @@ static void plan_records(const LEFT_IO *io, LEFT_PLAN *p)
 static void plan_sort(LEFT_PLAN *p)
 {
     static LEFT_ITEM tmp;
-    unsigned long i;
-    unsigned long j;
+    /* Count is bounded by LEFT_MAX. Keep the backward insertion bound
+     * signed for MSVC 6 /O2, as in inst_upg_copy_sort. */
+    int count = (int)p->Count;
+    int i;
+    int j;
 
-    for (i = 1; i < p->Count; i++) {
+    for (i = 1; i < count; i++) {
         tmp = p->Item[i];
         for (j = i; j > 0 && p->Item[j - 1].Kind > tmp.Kind; j--) {
             p->Item[j] = p->Item[j - 1];
@@ -2035,7 +2096,7 @@ static int devpath_blocks(const L_RUN *x, const char *path, int isDir)
 static int key_tree(L_RUN *x, const char *key, int *foreign)
 {
     const LEFT_IO *io = x->Io;
-    char name[LEFT_NAME];
+    char name[LEFT_SUBKEY_CHARS];
     char sub[LEFT_PATH];
     unsigned long i;
     int ok = 1;
@@ -2740,6 +2801,15 @@ static void run_item(L_RUN *x, LEFT_ITEM *it)
             x->FileFailed = 1;
             break;
         }
+        if (it->Kind == LEFT_FFILE && (r = ffile_tool_ok(io, it->Path)) != 1) {
+            if (r == X98_UNREADABLE) {
+                kept_unread(x, "its ownership could not be read: ", it->Path);
+            } else {
+                kept(x, "not shown to be xHCI98's file: ", it->Path);
+            }
+            x->FolderFailed = 1;
+            break;
+        }
         if (it->Kind == LEFT_FFILE && (r = ffile_inf_ok(x, it->Path)) != 1) {
             if (r < 0) {
                 kept_unread(x, "its INF not read: ", it->Path);
@@ -2925,7 +2995,7 @@ static void run_item(L_RUN *x, LEFT_ITEM *it)
     }
 
     case LEFT_RECROOT: {
-        char nm[LEFT_NAME];
+        char nm[LEFT_SUBKEY_CHARS];
         int v;
         int k;
 

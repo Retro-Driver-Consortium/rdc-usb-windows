@@ -101,34 +101,62 @@ int inst_part_key_goes(unsigned long subkeys, unsigned long values)
     return subkeys == 0UL && values == 0UL;
 }
 
-int inst_part_hlpr_node(const char *id)
+/* ROOT\LEGACY_<service>\<instance>, the legacy device node Windows makes
+ * for one of the package's own legacy drivers: the helper, and the
+ * upgrade's finishing service. Returns the service's name, or NULL. */
+static const char *legacy_node_service(const char *id)
 {
-    static const char want[] = "ROOT\\LEGACY_RDCUHLPR\\";
-    size_t i;
+    static const struct {
+        const char *prefix;
+        const char *service;
+    } nodes[] = {
+        { "ROOT\\LEGACY_RDCUHLPR\\", "rdcuhlpr" },
+        { "ROOT\\LEGACY_RDCUFIN\\", "rdcufin" }
+    };
+    size_t n;
 
     if (id == NULL) {
-        return 0;
+        return NULL;
     }
-    for (i = 0; want[i] != '\0'; i++) {
-        int c = (unsigned char)id[i];
+    for (n = 0; n < sizeof(nodes) / sizeof(nodes[0]); n++) {
+        const char *want = nodes[n].prefix;
+        size_t i;
 
-        if (c >= 'a' && c <= 'z') {
-            c = c - 'a' + 'A';
+        for (i = 0; want[i] != '\0'; i++) {
+            int c = (unsigned char)id[i];
+
+            if (c >= 'a' && c <= 'z') {
+                c = c - 'a' + 'A';
+            }
+            if (c != want[i]) {
+                break;
+            }
         }
-        if (c != want[i]) {
-            return 0;
+        if (want[i] != '\0') {
+            continue;
         }
-    }
-    /* One more part, the instance, and nothing under it. */
-    if (id[i] == '\0') {
-        return 0;
-    }
-    for (; id[i] != '\0'; i++) {
-        if (id[i] == '\\') {
-            return 0;
+        /* One more part, the instance, and nothing under it. */
+        if (id[i] == '\0') {
+            return NULL;
         }
+        for (; id[i] != '\0'; i++) {
+            if (id[i] == '\\') {
+                return NULL;
+            }
+        }
+        return nodes[n].service;
     }
-    return 1;
+    return NULL;
+}
+
+const char *inst_part_legacy_svc(const char *id)
+{
+    return legacy_node_service(id);
+}
+
+int inst_part_hlpr_node(const char *id)
+{
+    return legacy_node_service(id) != NULL;
 }
 
 const char *inst_part_note(int part)

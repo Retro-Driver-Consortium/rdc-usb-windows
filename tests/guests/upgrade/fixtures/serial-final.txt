@@ -1,0 +1,4 @@
+UPG begin fixture-final
+UPG keyboard-window RDC upgrade keyboard
+UPG keyboard abcdefghijkl
+UPG done fixture-final

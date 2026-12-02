@@ -1183,6 +1183,130 @@ static void test_texts(void)
     CHECK(out[0] == '\0', "no row, no caution's text");
 }
 
+static void test_keepbot_inf(const char *file, const char *install,
+                             INST_U32 expected)
+{
+    FILE *f = fopen(file, "rb");
+    char *inf;
+    long length;
+    const char *p;
+    char line[INST_LINE_CHARS];
+    char key[INST_NAME_CHARS];
+    char sections[INST_LINE_CHARS];
+    char section[INST_NAME_CHARS];
+    char field[INST_NAME_CHARS];
+    int i;
+    int found = 0;
+
+    CHECK(f != NULL, file);
+    if (f == NULL) {
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    length = ftell(f);
+    rewind(f);
+    inf = length > 0 ? (char *)malloc((size_t)length + 1) : NULL;
+    CHECK(inf != NULL, file);
+    if (inf == NULL) {
+        fclose(f);
+        return;
+    }
+    inf[fread(inf, 1, (size_t)length, f)] = '\0';
+    fclose(f);
+
+    p = inst_inf_section(inf, install);
+    while ((p = inst_inf_line(p, line, sizeof(line))) != NULL) {
+        if (!inst_inf_kv(line, key, sizeof(key), sections, sizeof(sections)) ||
+            !inst_eq(key, "AddReg")) {
+            continue;
+        }
+        for (i = 0; inst_inf_field(sections, i, section, sizeof(section)); i++) {
+            const char *entry = inst_inf_section(inf, section);
+            while ((entry = inst_inf_line(entry, line, sizeof(line))) != NULL) {
+                if (inst_inf_field(line, 2, field, sizeof(field)) &&
+                    inst_eq(field, "RdcUsbResumeKeepBot")) {
+                    found++;
+                    CHECK(inst_inf_field(line, 3, field, sizeof(field)) &&
+                          strtoul(field, NULL, 0) == 0x00010003UL,
+                          "Bulk-Only INF DWORD keeps existing values");
+                    CHECK(inst_inf_field(line, 4, field, sizeof(field)), install);
+                    CHECK_EQ(strtoul(field, NULL, 0), expected, install);
+                }
+            }
+        }
+    }
+    CHECK_EQ(found, 1, install);
+    free(inf);
+}
+
+static void test_keepbot_defaults(void)
+{
+    static const struct {
+        const char *Name;
+        int Nt;
+        INST_U32 Major;
+        INST_U32 Minor;
+        int Arch;
+        INST_U32 Expected;
+    } systems[] = {
+        { "Windows 95",    0, 4UL, 0UL,  INST_ARCH_X86, 0UL },
+        { "Windows 98 SE", 0, 4UL, 10UL, INST_ARCH_X86, 0UL },
+        { "Windows ME",    0, 4UL, 90UL, INST_ARCH_X86, 0UL },
+        { "Windows NT 3.51", 1, 3UL, 51UL, INST_ARCH_X86, 1UL },
+        { "Windows NT 4.0",  1, 4UL, 0UL,  INST_ARCH_X86, 1UL },
+        { "Windows 2000",  1, 5UL, 0UL,  INST_ARCH_X86, 1UL },
+        { "Windows XP",    1, 5UL, 1UL,  INST_ARCH_X86, 2UL },
+        { "Windows XP x64",1, 5UL, 2UL,  INST_ARCH_AMD64, 2UL },
+        { "Windows Vista", 1, 6UL, 0UL,  INST_ARCH_X86, 2UL },
+        { "Windows 7",     1, 6UL, 1UL,  INST_ARCH_AMD64, 2UL },
+        { "Windows 8",     1, 6UL, 2UL,  INST_ARCH_X86, 2UL },
+        { "Windows 8.1",   1, 6UL, 3UL,  INST_ARCH_AMD64, 2UL },
+        { "Windows 10",    1, 10UL, 0UL, INST_ARCH_AMD64, 2UL }
+    };
+    const char *name = "RdcUsbResumeKeepBot";
+    const TRS_ROW *row = trs_row_find(name);
+    int index = inst_value_find(name);
+    INST_VNOW now;
+    unsigned int i;
+
+    CHECK(row != NULL && index >= 0, "Setup and Tree have the Bulk-Only row");
+    if (row == NULL || index < 0) {
+        return;
+    }
+    memset(&now, 0, sizeof(now));
+    for (i = 0; i < sizeof(systems) / sizeof(systems[0]); i++) {
+        INST_ENV env;
+        INST_U32 def = ~0UL;
+        char what[100];
+        int how;
+
+        memset(&env, 0, sizeof(env));
+        env.Nt = systems[i].Nt;
+        env.Major = systems[i].Major;
+        env.Minor = systems[i].Minor;
+        env.Arch = systems[i].Arch;
+        env.AnyXhci = 1;
+        sprintf(what, "Bulk-Only keep default on %s", systems[i].Name);
+        CHECK(inst_value_default_env(index, NULL, &env, &def), what);
+        CHECK_EQ(def, systems[i].Expected, what);
+        trs_set_system(&env);
+        CHECK_EQ(trs_absent_def(row), systems[i].Expected, what);
+        CHECK_EQ(trs_install_def(row), systems[i].Expected, what);
+        CHECK_EQ(trs_effective(row, 1, 0UL, 0UL, &how), 0UL,
+                 "Tree respects a stored off value");
+        CHECK_EQ(inst_keepbot_seed(env.Nt, 1, 0, 0, &now, 1), env.Nt,
+                 "Setup seeds only on NT with no value");
+    }
+
+    CHECK(!inst_keepbot_seed(1, 1, 0, 1, &now, 1),
+          "Setup preserves an existing machine-wide zero");
+    now.State = 1;
+    CHECK(!inst_keepbot_seed(1, 1, 0, 0, &now, 1),
+          "Setup preserves an existing controller zero");
+    CHECK(!inst_keepbot_seed_all(1, &now, 1),
+          "Setup preserves an existing zero on a disconnected controller");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -1195,6 +1319,14 @@ int main(void)
     test_apply();
     test_req();
     test_texts();
+    test_keepbot_defaults();
+    test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev", 0UL);
+    test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev.NTx86", 1UL);
+    test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev5.NTx86", 2UL);
+    test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev6.NTx86", 2UL);
+    test_keepbot_inf("..\\winwdm\\rdcuxhcw.inf", "Xhci.Dev.NT", 1UL);
+    test_keepbot_inf("..\\wdm\\rdcuxhci-amd64.inf", "Xhci.Dev.NTamd64", 2UL);
+    test_keepbot_inf("..\\wdm\\rdcuxhci-amd64.inf", "Xhci.Dev6.NTamd64", 2UL);
 
     printf("test_trset: %d checks, %d failures\n", checks, failures);
     return failures;

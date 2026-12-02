@@ -45,6 +45,7 @@
  */
 
 #include "rdcu_ehci_usbdi.h"
+#include "rdcu_coexk.h"
 #include "xhci_func.h"
 
 /* usbdi.c's detach hook, set by UsbdiInit (rdcu_ehci_usbdi.h). */
@@ -54,6 +55,10 @@ void (*UsbDetachHook)(RDCU_EHCI_DEV *Dev);
 static PRDCU_EHCI_EXT Nodes;
 static ULONG NodeCount;
 static LONG NodeSerial;
+/* A known NT version class never changes. Leave it unread until the
+   SOFTWARE hive can answer, since it may be absent early in boot. */
+enum { PnpVersionUnread, PnpVersionLegacy, PnpVersionFinalRemove };
+static volatile LONG PnpVersion;
 /* Something changed in the core's devices since the last pass. */
 static volatile LONG Kick;
 
@@ -408,6 +413,31 @@ RDCU_BOOL RdcuSvcDevRequestsIdle(RDCU_HOST *Host, RDCU_DEV *Dev)
     return RDCU_FALSE;
 }
 
+/* Only native NT 5+ PnP sends a final REMOVE after omitting a PDO
+   that was removed while still listed. Retry a missing version when
+   another REMOVE arrives. IRQL: PASSIVE_LEVEL; no lock held. */
+static BOOLEAN ReadPnpHasFinalRemove(void)
+{
+    ULONG major;
+    LONG version;
+
+    if (!RdcuPlatIsNt()) {
+        return FALSE;
+    }
+    if (PnpVersion == PnpVersionUnread) {
+        if (RdcuCoexNtMajor(&major)) {
+            version = major >= 5 ? PnpVersionFinalRemove : PnpVersionLegacy;
+            if (InterlockedCompareExchange((LONG *)&PnpVersion, version, PnpVersionUnread) == PnpVersionUnread) {
+                UsbLog(LOG_INFO, "tree PDO PnP: NT major %lu, final REMOVE %d\n",
+                       major, version == PnpVersionFinalRemove);
+            }
+        } else {
+            UsbLog(LOG_INFO, "tree PDO PnP: NT version unavailable, deferring deletion\n");
+        }
+    }
+    return (BOOLEAN)(PnpVersion == PnpVersionFinalRemove);
+}
+
 /* DriverEntry, before any controller starts. IRQL: PASSIVE_LEVEL; no lock
    held. */
 void RdcuEhciTreeInit(void)
@@ -579,13 +609,17 @@ static PRDCU_EHCI_EXT NodeCreate(ULONG Kind, RDCU_EHCI_DEV *Dev, ULONG Gen)
     return ext;
 }
 
-/* Unlinks a devnode and deletes its PDO; a device PDO's function goes to
-   usbdi.c to be freed once its requests have run down. IRQL:
+/* Claim deletion before touching the tree or the function. PnP's object
+   reference keeps Deleted readable after IoDeleteDevice. IRQL:
    PASSIVE_LEVEL; the core's mutex held. */
 static void NodeDelete(PRDCU_EHCI_EXT Ext)
 {
     PRDCU_EHCI_EXT *pp;
 
+    if (Ext->Deleted) {
+        return;
+    }
+    Ext->Deleted = TRUE;
     for (pp = &Nodes; *pp != NULL; pp = &(*pp)->NextNode) {
         if (*pp == Ext) {
             *pp = Ext->NextNode;
@@ -601,6 +635,8 @@ static void NodeDelete(PRDCU_EHCI_EXT Ext)
        7.1), turned off at its stop or removal */
     RdcuEhciDoorDevStop(Ext, TRUE);
     IoDeleteDevice(Ext->Self);
+    /* The old instance held up planning for its replacement. */
+    RdcuEhciTreeKick();
 }
 
 static RDCU_EHCI_DEV *NodeDevice(PRDCU_EHCI_EXT Ext);
@@ -946,9 +982,8 @@ static void PassInvalidateAll(void *Ctx)
     }
 }
 
-/* A devnode gone and never reported, or removed meanwhile, goes now,
-   unless its PnP dispatch is using it (DevPnp deletes it then). IRQL:
-   PASSIVE_LEVEL; the core's mutex held. */
+/* Reap never-reported PDOs and PDOs released by the later relations answer.
+   IRQL: PASSIVE_LEVEL; the core's mutex held. */
 static void PassDeleteDue(void *Ctx)
 {
     PRDCU_EHCI_EXT n = Nodes;
@@ -957,7 +992,9 @@ static void PassDeleteDue(void *Ctx)
     while (n != NULL) {
         PRDCU_EHCI_EXT next = n->NextNode;
 
-        if (RdcuEhciNodeDeletable(n->Present, n->Reported, n->RemoveReceived, n->PnpBusy)) {
+        if (!n->DeferDelete &&
+            RdcuEhciNodeDeletable(n->Present, n->Reported, n->Missing, n->RemoveReceived,
+                                 n->PnpBusy != 0, n->FinalRemove, RDCU_EHCI_DELETE_PASS)) {
             NodeDelete(n);
         }
         n = next;
@@ -1098,9 +1135,10 @@ void RdcuEhciTreeService(void)
 
 /* BusRelations of the root hub, a hub or a composite, answered by its FDO
    (rdcu_ehci_pnp.c): whatever a filter above put there, then each devnode
-   listed under ParentPdo, every one referenced. The IRP is left for the
-   caller to pass down; an error is returned for it to complete. IRQL:
-   PASSIVE_LEVEL; no lock held (the core's mutex is taken). */
+   listed under ParentPdo, every one referenced. A successful answer
+   records omissions and releases older deletion deferrals. This driver's PDO
+   below the caller preserves the answer. IRQL: PASSIVE_LEVEL; no lock
+   held (the core's mutex is taken). */
 NTSTATUS RdcuEhciTreeRelations(PDEVICE_OBJECT ParentPdo, PIRP Irp)
 {
     PDEVICE_RELATIONS old = (PDEVICE_RELATIONS)Irp->IoStatus.Information;
@@ -1109,8 +1147,11 @@ NTSTATUS RdcuEhciTreeRelations(PDEVICE_OBJECT ParentPdo, PIRP Irp)
     ULONG count = 0;
     ULONG have = (old != NULL) ? old->Count : 0;
     ULONG i;
+    BOOLEAN ask = FALSE;
 
-    RdcuEhciCoreEnter();
+    if (!RdcuEhciCoreEnter()) {
+        return STATUS_IO_TIMEOUT;
+    }
     for (n = Nodes; n != NULL; n = n->NextNode) {
         if (n->Parent == ParentPdo && n->Present) {
             count++;
@@ -1126,13 +1167,39 @@ NTSTATUS RdcuEhciTreeRelations(PDEVICE_OBJECT ParentPdo, PIRP Irp)
         rel->Objects[i] = old->Objects[i];
     }
     for (n = Nodes; n != NULL; n = n->NextNode) {
-        if (n->Parent == ParentPdo && n->Present) {
+        if (n->Parent != ParentPdo && n->Parent != NULL) {
+            continue;
+        }
+        if (n->DeferDelete && n->PnpBusy == 0) {
+            n->DeferDelete = FALSE;
+            RdcuEhciTreeKick();
+        }
+        if (n->Parent != ParentPdo) {
+            continue;
+        }
+        if (n->Present) {
             rel->Objects[i++] = n->Self;
             ObReferenceObject(n->Self);
             n->Reported = TRUE;
+        } else if (n->Reported && !n->Missing) {
+            ULONG j;
+
+            /* A filter's incoming reference can still carry this PDO. */
+            for (j = 0; j < have && rel->Objects[j] != n->Self; j++) {
+            }
+            if (j == have) {
+                n->Missing = TRUE;
+                if (!n->FinalRemove && n->RemoveReceived) {
+                    n->DeferDelete = TRUE;
+                    ask = TRUE;
+                }
+            }
         }
     }
     rel->Count = i;
+    if (ask) {
+        PassInvalidate(NULL, ParentPdo);
+    }
     RdcuEhciCoreLeave();
     if (old != NULL) {
         ExFreePool(old);
@@ -1142,14 +1209,14 @@ NTSTATUS RdcuEhciTreeRelations(PDEVICE_OBJECT ParentPdo, PIRP Irp)
     return STATUS_SUCCESS;
 }
 
-/* A parent's FDO removed: each devnode under it that PnP has removed, or
-   never saw, deleted; any other orphaned, to delete itself at its own
-   remove. IRQL: PASSIVE_LEVEL; no lock held (the core's mutex is taken). */
+/* Parent removal is an implicit omission. PnP still owns reported
+   orphans that have yet to receive REMOVE. IRQL: PASSIVE_LEVEL; no lock
+   held (the core's mutex is taken). */
 void RdcuEhciTreeDropChildren(PDEVICE_OBJECT ParentPdo)
 {
     PRDCU_EHCI_EXT n;
 
-    RdcuEhciCoreEnter();
+    RdcuEhciCoreEnterRundown();
     n = Nodes;
     while (n != NULL) {
         PRDCU_EHCI_EXT next = n->NextNode;
@@ -1157,8 +1224,14 @@ void RdcuEhciTreeDropChildren(PDEVICE_OBJECT ParentPdo)
         if (n->Parent == ParentPdo) {
             n->Parent = NULL;
             n->Present = FALSE;
-            if (RdcuEhciNodeDeletable(FALSE, n->Reported, n->RemoveReceived, n->PnpBusy)) {
-                NodeDelete(n);
+            n->Missing = TRUE;
+            if (RdcuEhciNodeDeletable(FALSE, n->Reported, TRUE, n->RemoveReceived,
+                                     FALSE, FALSE, RDCU_EHCI_DELETE_PARENT)) {
+                if (n->PnpBusy == 0) {
+                    NodeDelete(n);
+                } else {
+                    n->DeleteAfterPnp = TRUE;
+                }
             }
         }
         n = next;
@@ -1280,7 +1353,7 @@ static void DormantWait(PRDCU_EHCI_EXT Ext)
             t.QuadPart = -(LONGLONG)RDCU_EHCI_DORMANT_STEP_MS * 10000;
             (void)KeDelayExecutionThread(KernelMode, FALSE, &t);
         }
-        RdcuEhciCoreEnter();
+        RdcuEhciCoreEnterRundown();
         waited = OsTimeMs() - start;
     }
     if (act == RDCU_EHCI_DSTART_EXPIRE) {
@@ -1297,7 +1370,8 @@ static void DormantWait(PRDCU_EHCI_EXT Ext)
     }
 }
 
-/* IRQL: PASSIVE_LEVEL; no lock held. */
+/* Hub or composite PnP. IRQL: PASSIVE_LEVEL; the caller holds the
+   core's mutex and pins the PDO. Releases the mutex before reply. */
 static NTSTATUS NodePnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
@@ -1305,14 +1379,24 @@ static NTSTATUS NodePnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
 
     switch (stack->MinorFunction) {
     case IRP_MN_START_DEVICE:
-        RdcuEhciCoreEnter();
-        Ext->PnpBusy = TRUE;
         DormantWait(Ext);
-        Ext->PnpBusy = FALSE;
         Ext->PnpStarted = TRUE;
         Ext->PnpStopped = FALSE;
-        Ext->RemoveReceived = FALSE;
-        RdcuEhciCoreLeave();
+        break;
+    case IRP_MN_STOP_DEVICE:
+        Ext->PnpStarted = FALSE;
+        Ext->PnpStopped = TRUE;
+        break;
+    case IRP_MN_REMOVE_DEVICE:
+        Ext->PnpStarted = FALSE;
+        Ext->PnpStopped = FALSE;
+        Ext->Dormant = FALSE;
+        break;
+    }
+    RdcuEhciCoreLeave();
+
+    switch (stack->MinorFunction) {
+    case IRP_MN_START_DEVICE:
         /* a composite's device interface (design record 0020, section
            7.1) */
         RdcuEhciDoorDevStart(Ext);
@@ -1325,30 +1409,10 @@ static NTSTATUS NodePnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
         return Complete(Irp, STATUS_SUCCESS, 0);
 
     case IRP_MN_SURPRISE_REMOVAL:
-        RdcuEhciDoorDevStop(Ext, FALSE);
-        return Complete(Irp, STATUS_SUCCESS, 0);
-
     case IRP_MN_STOP_DEVICE:
-        RdcuEhciDoorDevStop(Ext, FALSE);
-        RdcuEhciCoreEnter();
-        Ext->PnpStarted = FALSE;
-        Ext->PnpStopped = TRUE;
-        RdcuEhciCoreLeave();
-        return Complete(Irp, STATUS_SUCCESS, 0);
-
     case IRP_MN_REMOVE_DEVICE:
         RdcuEhciDoorDevStop(Ext, FALSE);
-        RdcuEhciCoreEnter();
-        Ext->PnpStarted = FALSE;
-        Ext->PnpStopped = FALSE;
-        Ext->Dormant = FALSE;
-        Ext->RemoveReceived = TRUE;
-        Complete(Irp, STATUS_SUCCESS, 0);
-        if (!Ext->Present) {
-            NodeDelete(Ext);
-        }
-        RdcuEhciCoreLeave();
-        return STATUS_SUCCESS;
+        return Complete(Irp, STATUS_SUCCESS, 0);
 
     case IRP_MN_QUERY_ID:
         return NodeQueryId(Ext, Irp, stack->Parameters.QueryId.IdType);
@@ -1386,95 +1450,131 @@ static NTSTATUS NodePnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
     }
 }
 
-/* A device PDO: usbdi.c answers (UsbdiPnp), told whether the devnode is
-   still listed; a remove of one no longer listed deletes it. The function
-   is used with the core's mutex let go, so the devnode is marked busy
-   (PnpBusy) from before that until after: the worker's pass and a parent's
-   removal then leave it, and this dispatch deletes it at its end if it is
-   by then deletable (RdcuEhciNodeDeletable). IRQL: PASSIVE_LEVEL; no lock
-   held. */
+/* Reply to a PDO with no function or one already deleted. IRQL:
+   PASSIVE_LEVEL; no lock held. */
+static NTSTATUS DeletedPnp(PIRP Irp, UCHAR Minor)
+{
+    if (Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_SURPRISE_REMOVAL) {
+        return Complete(Irp, STATUS_SUCCESS, 0);
+    }
+    return Complete(Irp, Irp->IoStatus.Status, Irp->IoStatus.Information);
+}
+
+/* Device PnP. IRQL: PASSIVE_LEVEL; the caller holds the core's mutex
+   and pins the PDO and Func with PnpBusy. Releases the mutex before
+   UsbdiPnp, which takes it where needed. */
 static NTSTATUS DevPnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
-    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
-    UCHAR minor = stack->MinorFunction;
-    struct _UD_FUNC *f;
-    BOOLEAN present;
-    BOOLEAN free = FALSE;
+    UCHAR minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+    struct _UD_FUNC *f = Ext->Func;
     NTSTATUS st;
 
-    if (minor == IRP_MN_STOP_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
-        /* a whole device's interface off (design record 0020, section
-           7.1), before the devnode can be deleted */
-        RdcuEhciDoorDevStop(Ext, FALSE);
-    }
-    RdcuEhciCoreEnter();
-    f = Ext->Func;
-    if (f == NULL) {
-        /* its function already given back (an orphan's) */
-        if (minor == IRP_MN_REMOVE_DEVICE) {
-            Complete(Irp, STATUS_SUCCESS, 0);
-            NodeDelete(Ext);
-            RdcuEhciCoreLeave();
-            return STATUS_SUCCESS;
-        }
-        RdcuEhciCoreLeave();
-        return Complete(Irp, minor == IRP_MN_SURPRISE_REMOVAL ? STATUS_SUCCESS : Irp->IoStatus.Status,
-                        Irp->IoStatus.Information);
-    }
-    Ext->PnpBusy = TRUE;
-    if (minor == IRP_MN_START_DEVICE) {
+    if (minor == IRP_MN_START_DEVICE && f != NULL) {
         DormantWait(Ext);
-    }
-    present = Ext->Present;
-    if (minor == IRP_MN_START_DEVICE) {
         Ext->PnpStarted = TRUE;
-        Ext->RemoveReceived = FALSE;
     } else if (minor == IRP_MN_STOP_DEVICE || minor == IRP_MN_REMOVE_DEVICE) {
         Ext->PnpStarted = FALSE;
     }
-    if (minor == IRP_MN_REMOVE_DEVICE) {
-        Ext->RemoveReceived = TRUE;
-    }
-    Ext->PnpBusy = TRUE;
     RdcuEhciCoreLeave();
-    /* usbdi.c takes the mutex itself where it needs it (WdmRunInWorker) */
-    st = UsbdiPnp(f, Irp, present, &free);
+
+    if (minor == IRP_MN_STOP_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
+        RdcuEhciDoorDevStop(Ext, FALSE);
+    }
+    if (f == NULL) {
+        return DeletedPnp(Irp, minor);
+    }
+
+    st = UsbdiPnp(f, Irp);
     if (minor == IRP_MN_START_DEVICE && NT_SUCCESS(st)) {
         RdcuEhciDoorDevStart(Ext);
     }
-    RdcuEhciCoreEnter();
-    Ext->PnpBusy = FALSE;
-    /* any other request leaves a deletable devnode to the next pass, as
-       before; the worker is kicked so that the pass comes */
-    if (minor != IRP_MN_REMOVE_DEVICE) {
-        if (RdcuEhciNodeDeletable(Ext->Present, Ext->Reported, Ext->RemoveReceived, FALSE)) {
-            RdcuEhciTreeKick();
-        }
-    } else if (RdcuEhciNodeDeletable(Ext->Present, Ext->Reported, Ext->RemoveReceived, FALSE)) {
-        NodeDelete(Ext);
-    }
-    RdcuEhciCoreLeave();
-    (void)free;
     return st;
 }
 
-/* IRP_MJ_PNP of a tree PDO. IRQL: PASSIVE_LEVEL; no lock held. */
+/* Pin the PDO for the whole reply, including the part after completion.
+   Sample Missing before the REMOVE is answered, since an omission during
+   this dispatch cannot qualify that REMOVE as the final one. IRQL:
+   PASSIVE_LEVEL; no lock held, the core's mutex taken and released. */
 NTSTATUS RdcuEhciTreePdoPnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
-    if (Ext->Kind == RDCU_EHCI_KIND_DEV_PDO) {
-        return DevPnp(Ext, Irp);
+    UCHAR minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+    BOOLEAN dev;
+    BOOLEAN finalRemove = FALSE;
+    NTSTATUS st;
+
+    if (Ext->Deleted) {
+        return DeletedPnp(Irp, minor);
     }
-    return NodePnp(Ext, Irp);
+    if (minor == IRP_MN_REMOVE_DEVICE) {
+        finalRemove = ReadPnpHasFinalRemove();
+    }
+    dev = (BOOLEAN)(Ext->Kind == RDCU_EHCI_KIND_DEV_PDO);
+    if (minor == IRP_MN_STOP_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
+        RdcuEhciCoreEnterRundown();
+    } else if (!RdcuEhciCoreEnter()) {
+        if (Ext->Deleted) {
+            return DeletedPnp(Irp, minor);
+        }
+        /* The corresponding queries leave no stop or remove state to undo. */
+        if (minor == IRP_MN_CANCEL_STOP_DEVICE || minor == IRP_MN_CANCEL_REMOVE_DEVICE) {
+            return Complete(Irp, STATUS_SUCCESS, Irp->IoStatus.Information);
+        }
+        return Complete(Irp, STATUS_IO_TIMEOUT, 0);
+    }
+    if (Ext->Deleted) {
+        RdcuEhciCoreLeave();
+        return DeletedPnp(Irp, minor);
+    }
+
+    Ext->PnpBusy++;
+    if (minor == IRP_MN_START_DEVICE && !Ext->Missing) {
+        Ext->RemoveReceived = FALSE;
+    } else if (minor == IRP_MN_REMOVE_DEVICE) {
+        /* Keep the first REMOVE's policy even if the version becomes
+           readable while this PDO is awaiting a later answer. */
+        if (!Ext->RemoveReceived) {
+            Ext->FinalRemove = finalRemove;
+        }
+        Ext->RemoveReceived = TRUE;
+        if (RdcuEhciNodeDeletable(Ext->Present, Ext->Reported, Ext->Missing, TRUE, FALSE,
+                                 Ext->FinalRemove, RDCU_EHCI_DELETE_REMOVE)) {
+            Ext->DeleteAfterPnp = TRUE;
+        } else if (!Ext->FinalRemove && Ext->Missing) {
+            /* CONFIGMG can issue further IRPs in this removal pass. */
+            Ext->DeferDelete = TRUE;
+        }
+    }
+    st = dev ? DevPnp(Ext, Irp) : NodePnp(Ext, Irp);
+
+    RdcuEhciCoreEnterRundown();
+    Ext->PnpBusy--;
+    if (Ext->PnpBusy == 0) {
+        if (Ext->DeleteAfterPnp) {
+            NodeDelete(Ext);
+        } else if (Ext->DeferDelete && Ext->Parent != NULL) {
+            PassInvalidate(NULL, Ext->Parent);
+        } else if (RdcuEhciNodeDeletable(Ext->Present, Ext->Reported, Ext->Missing, Ext->RemoveReceived,
+                                        FALSE, Ext->FinalRemove, RDCU_EHCI_DELETE_PASS)) {
+            RdcuEhciTreeKick();
+        }
+    }
+    RdcuEhciCoreLeave();
+    return st;
 }
 
 /* IRP_MJ_POWER of a tree PDO: a device's to usbdi.c; a hub's or a
-   composite's answered, its state recorded. IRQL: PASSIVE_LEVEL
-   (DO_POWER_PAGABLE); no lock held. */
+   composite's answered, its state recorded. A deleted PDO preserves
+   the incoming status. IRQL: PASSIVE_LEVEL (DO_POWER_PAGABLE); no lock
+   held. */
 NTSTATUS RdcuEhciTreePdoPower(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS st = Irp->IoStatus.Status;
 
+    if (Ext->Deleted) {
+        PoStartNextPowerIrp(Irp);
+        return Complete(Irp, st, Irp->IoStatus.Information);
+    }
     if (Ext->Kind == RDCU_EHCI_KIND_DEV_PDO && Ext->Func != NULL) {
         return UsbdiPower(Ext->Func, Irp);
     }

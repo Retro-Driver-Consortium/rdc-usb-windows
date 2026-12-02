@@ -63,6 +63,7 @@ NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, 
    under it. */
 static KSPIN_LOCK CoreGate;
 static RDCU_EHCI_CGATE CoreState;
+static BOOLEAN CoreHoldLogged; /* under CoreGate */
 static KEVENT CoreWake;
 static PKTHREAD volatile CoreOwner;
 /* The poll DPC queued by a release that found a DPC's mark (record 0023,
@@ -144,23 +145,58 @@ static void CoreRelease(void)
     }
 }
 
-/* IRQL: PASSIVE_LEVEL; returns holding CoreMutex, which the caller does
-   not hold already. */
-static void CoreEnter(void)
+enum { CorePass, CoreRequest, CoreRundown };
+
+/* IRQL: PASSIVE_LEVEL; CoreMutex not held. The result is TRUE with
+   ownership, or FALSE without it. CoreRundown preserves the existing
+   wait for paths that cannot release their objects before taking it. */
+static BOOLEAN CoreEnter(unsigned int Caller)
 {
+    unsigned int limit = Caller == CoreRequest ? 600000U : 100U;
     KIRQL irql;
+    LARGE_INTEGER due;
+    unsigned int unsatisfied = 0;
     int r;
 
     for (;;) {
         KeAcquireSpinLock(&CoreGate, &irql);
         r = RdcuEhciCoreGateEnter(&CoreState);
+        if (r == RDCU_EHCI_CGATE_TAKEN) {
+            CoreHoldLogged = FALSE;
+        }
         KeReleaseSpinLock(&CoreGate, irql);
         if (r == RDCU_EHCI_CGATE_TAKEN) {
             break;
         }
-        (void)KeWaitForSingleObject(&CoreWake, Executive, KernelMode, FALSE, NULL);
+        if (unsatisfied < limit &&
+            KeWaitForSingleObject(&CoreWake, Executive, KernelMode, FALSE,
+                                  NULL) == STATUS_SUCCESS) {
+            unsatisfied = 0;
+            continue;
+        }
+        /* NTKERN can return immediately while the owner is still in. */
+        due.QuadPart = -10000L;
+        (void)KeDelayExecutionThread(KernelMode, FALSE, &due);
+        if (unsatisfied < limit && ++unsatisfied == limit) {
+            BOOLEAN log;
+
+            KeAcquireSpinLock(&CoreGate, &irql);
+            log = CoreState.Held && !CoreHoldLogged;
+            if (log) {
+                CoreHoldLogged = TRUE;
+            }
+            KeReleaseSpinLock(&CoreGate, irql);
+            if (log) {
+                UsbLog(LOG_ERR, "core gate: %u unsatisfied waits\n", unsatisfied);
+            }
+            if (Caller != CoreRundown) {
+                return FALSE;
+            }
+            /* The lifetime transition still needs ownership. */
+        }
     }
     CoreOwner = KeGetCurrentThread();
+    return TRUE;
 }
 
 /* IRQL: PASSIVE_LEVEL; CoreMutex held, released. */
@@ -180,6 +216,9 @@ static BOOLEAN CoreTry(void)
 
     KeAcquireSpinLock(&CoreGate, &irql);
     r = RdcuEhciCoreGateTry(&CoreState);
+    if (r == RDCU_EHCI_CGATE_TAKEN) {
+        CoreHoldLogged = FALSE;
+    }
     KeReleaseSpinLock(&CoreGate, irql);
     if (r != RDCU_EHCI_CGATE_TAKEN) {
         (void)InterlockedIncrement((PLONG)&PollsMarked);
@@ -188,11 +227,16 @@ static BOOLEAN CoreTry(void)
     return TRUE;
 }
 
-/* rdcu_ehci.h: the mutex for the tree. IRQL: PASSIVE_LEVEL; returns
-   holding it; the caller does not hold it already. */
-void RdcuEhciCoreEnter(void)
+/* IRQL: PASSIVE_LEVEL, CoreMutex not held. FALSE leaves it unowned. */
+BOOLEAN RdcuEhciCoreEnter(void)
 {
-    CoreEnter();
+    return CoreEnter(CoreRequest);
+}
+
+/* IRQL: PASSIVE_LEVEL, CoreMutex not held. Returns with it held. */
+void RdcuEhciCoreEnterRundown(void)
+{
+    (void)CoreEnter(CoreRundown);
 }
 
 /* IRQL: PASSIVE_LEVEL; the mutex held, released. */
@@ -201,17 +245,31 @@ void RdcuEhciCoreLeave(void)
     CoreLeave();
 }
 
-/* rdcu_ehci_usbdi.h: WINUSB 1.4's worker for usbdi.c's work, the core's mutex
-   here; at once when this thread holds it already (the worker, or a
-   thread whose transfer's completion sent a configuration request).
-   IRQL: PASSIVE_LEVEL; the caller may hold the mutex, no other lock. */
-void WdmRunInWorker(void (*Fn)(void *), void *Arg)
+/* Run a USB job at once if this thread owns the gate already.
+   IRQL: PASSIVE_LEVEL; only CoreMutex may be held. */
+BOOLEAN WdmRunInWorker(void (*Fn)(void *), void *Arg)
+{
+    if (CoreOwner == KeGetCurrentThread()) {
+        Fn(Arg);
+        return TRUE;
+    }
+    if (!CoreEnter(CoreRequest)) {
+        return FALSE;
+    }
+    Fn(Arg);
+    CoreLeave();
+    return TRUE;
+}
+
+/* A USB function's lifetime transition requires ownership.
+   IRQL: PASSIVE_LEVEL; only CoreMutex may be held. */
+void WdmRunInWorkerRundown(void (*Fn)(void *), void *Arg)
 {
     if (CoreOwner == KeGetCurrentThread()) {
         Fn(Arg);
         return;
     }
-    CoreEnter();
+    RdcuEhciCoreEnterRundown();
     Fn(Arg);
     CoreLeave();
 }
@@ -430,6 +488,20 @@ static void WorkAll(void)
     }
 }
 
+/* The receiver's parent chain may already be gone. Each started
+   controller still owns its active read until stop or removal takes it.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+void RdcuEhciDoorEndReceiverReads(PRDCU_EHCI_EXT Recv)
+{
+    ULONG i;
+
+    for (i = 0; i < RDCU_EHCI_HC_MAX; i++) {
+        if (Fdos[i] != NULL) {
+            RdcuEhciDoorEndHubRead(Fdos[i], Recv, STATUS_DEVICE_NOT_CONNECTED, TRUE);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* The polls made in a DPC (design record 0023, sections 5 and 6)       */
 /* ------------------------------------------------------------------ */
@@ -611,6 +683,8 @@ static int HcStop(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone)
         return USB_OK;
     }
     if (h->State == RDCU_EHCI_HS_RUNNING) {
+        RdcuEhciDoorEndHubRead(Fdo, NULL,
+                               Gone ? STATUS_DEVICE_NOT_CONNECTED : STATUS_DEVICE_NOT_READY, FALSE);
         RdcuSvcWaitCancel(h, Gone ? RDCU_CANCEL_GONE : RDCU_CANCEL_STOPPING);
         while (RdcuCtlWork(h->Ctl, &notBefore) != RDCU_WORK_IDLE) {
         }
@@ -638,6 +712,8 @@ static int HcRelease(PRDCU_EHCI_EXT Fdo)
     if (h->State == RDCU_EHCI_HS_RUNNING) {
         return USB_ERR_BUSY;
     }
+    /* Return the door counts even if an earlier stop missed this read. */
+    RdcuEhciDoorEndHubRead(Fdo, NULL, STATUS_DEVICE_NOT_CONNECTED, FALSE);
     if (h->State != RDCU_EHCI_HS_RELEASED) {
         RdcuCtlRelease(h->Ctl);
         RdcuEhciDoorRelease(h);
@@ -745,6 +821,7 @@ static int HcSuspend(PRDCU_EHCI_EXT Fdo)
     if (h == NULL || h->State != RDCU_EHCI_HS_RUNNING) {
         return USB_ERR_BUSY;
     }
+    RdcuEhciDoorEndHubRead(Fdo, NULL, STATUS_DEVICE_NOT_READY, FALSE);
     r = RdcuCtlSuspend(h->Ctl);
     if (r == RDCU_E_GONE || r == RDCU_E_FAILED) {
         RDCU_U32 notBefore = 0;
@@ -1161,7 +1238,9 @@ static VOID NTAPI WorkerThread(PVOID Context)
         if (Stopping) {
             break;
         }
-        CoreEnter();
+        if (!CoreEnter(CorePass)) {
+            continue;
+        }
         TakeOverStarts();
         RdcuEhciPollAll();
         WorkAll();
@@ -1257,7 +1336,7 @@ static void RootHubDrop(PRDCU_EHCI_EXT Fdo)
     ext = (PRDCU_EHCI_EXT)pdo->DeviceExtension;
     /* under the core's mutex, where the door's walk from a hub's FDO to
        its controller reads it (design record 0020, section 6.3) */
-    CoreEnter();
+    RdcuEhciCoreEnterRundown();
     ext->Controller = NULL;
     CoreLeave();
     if (RdcuEhciRootHubDropDeletes(ext->Reported, ext->RemoveReceived, ext->EverStarted,
@@ -1885,26 +1964,32 @@ static void PowerSuspend(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     UCHAR steps[RDCU_EHCI_STEPS_MAX];
     POWER_STATE ps;
+    BOOLEAN entered;
     ULONG flags;
     int n;
     int r;
 
-    CoreEnter();
-    if (Ext->DevStage == DEV_SHUT) {
-        ShutStop(Ext);
-    } else {
-        /* a controller the core does not hold (not added at the start) is
-           refused as one not running: nothing changed, no resume at the
-           wake */
-        r = HcSuspend(Ext);
-        n = RdcuEhciSuspendPlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
-        RunSteps(Ext, steps, n, flags, "the suspend", r);
-        Ext->Suspended = (BOOLEAN)(r == USB_OK);
-        Ext->SuspendFlags = flags;
-        UsbLog(LOG_INFO, "power: D%u: the core's suspend answered %d\n", Ext->DevTarget - 1, r);
+    /* A gate miss skips the core transition but the bus still needs Dx. */
+    entered = CoreEnter(CoreRequest);
+    if (entered) {
+        if (Ext->DevStage == DEV_SHUT) {
+            ShutStop(Ext);
+        } else {
+            /* a controller the core does not hold (not added at the start) is
+               refused as one not running: nothing changed, no resume at the
+               wake */
+            r = HcSuspend(Ext);
+            n = RdcuEhciSuspendPlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
+            RunSteps(Ext, steps, n, flags, "the suspend", r);
+            Ext->Suspended = (BOOLEAN)(r == USB_OK);
+            Ext->SuspendFlags = flags;
+            UsbLog(LOG_INFO, "power: D%u: the core's suspend answered %d\n", Ext->DevTarget - 1, r);
+        }
     }
     Ext->DState = Ext->DevTarget;
-    CoreLeave();
+    if (entered) {
+        CoreLeave();
+    }
     ps.DeviceState = (DEVICE_POWER_STATE)Ext->DevTarget;
     (void)PoSetPowerState(Ext->Self, DevicePowerState, ps);
     StartNextAt(Irp, RDCU_EHCI_PATH_SUSPEND, RDCU_EHCI_AT_DEV_ITEM);
@@ -1922,18 +2007,23 @@ static void PowerResume(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     NTSTATUS lower = Irp->IoStatus.Status;
     BOOLEAN ok = (BOOLEAN)NT_SUCCESS(lower);
-    BOOLEAN report;
+    BOOLEAN entered;
+    BOOLEAN report = FALSE;
     POWER_STATE ps;
     int gate;
 
     UsbLog(LOG_INFO, "power: D0 answered %08x below, power state %u\n", lower, PmState(Ext));
-    CoreEnter();
-    gate = RdcuEhciWakeGate(ok, Ext->Suspended, Ext->SleepStopped, Ext->SuspendFlags);
-    report = WakeHandle(Ext, gate);
+    entered = CoreEnter(CoreRequest);
+    if (entered) {
+        gate = RdcuEhciWakeGate(ok, Ext->Suspended, Ext->SleepStopped, Ext->SuspendFlags);
+        report = WakeHandle(Ext, gate);
+    }
     if (ok) {
         Ext->DState = RDCU_EHCI_D0;
     }
-    CoreLeave();
+    if (entered) {
+        CoreLeave();
+    }
     if (ok) {
         ps.DeviceState = PowerDeviceD0;
         (void)PoSetPowerState(Ext->Self, DevicePowerState, ps);
@@ -2086,10 +2176,11 @@ static VOID NTAPI SysWork(PVOID Context)
         /* question 298 (a): no device request will come, so the
            controller is stopped and released for the sleep, not
            suspended */
-        CoreEnter();
-        SleepStop(ext);
-        ext->SleepStopped = TRUE;
-        CoreLeave();
+        if (CoreEnter(CoreRequest)) {
+            SleepStop(ext);
+            ext->SleepStopped = TRUE;
+            CoreLeave();
+        }
         ext->SysIrp = NULL;
         SysPassDown(ext, irp);
         break;
@@ -2097,21 +2188,23 @@ static VOID NTAPI SysWork(PVOID Context)
     case SYS_SHUT:
         /* S5 with no device request (question 413): the core's stop all
            the same, then the system request goes on */
-        CoreEnter();
-        ShutStop(ext);
-        CoreLeave();
+        if (CoreEnter(CoreRequest)) {
+            ShutStop(ext);
+            CoreLeave();
+        }
         ext->SysIrp = NULL;
         SysPassDown(ext, irp);
         break;
 
     case SYS_WAKE_NOD0:
-        CoreEnter();
-        /* no D0 was reached: only a controller stopped for the sleep,
-           whose function its bus driver still holds in D0, is touched */
-        r = RdcuEhciWakeGate(ext->SleepStopped && NT_SUCCESS(ext->SysStatus), ext->Suspended,
-                             ext->SleepStopped, ext->SuspendFlags);
-        report = WakeHandle(ext, r);
-        CoreLeave();
+        if (CoreEnter(CoreRequest)) {
+            /* no D0 was reached: only a controller stopped for the sleep,
+               whose function its bus driver still holds in D0, is touched */
+            r = RdcuEhciWakeGate(ext->SleepStopped && NT_SUCCESS(ext->SysStatus), ext->Suspended,
+                                 ext->SleepStopped, ext->SuspendFlags);
+            report = WakeHandle(ext, r);
+            CoreLeave();
+        }
         /* fall through: the system request completed */
     case SYS_WAKE_DONE:
     default:
@@ -2485,7 +2578,9 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
     Ext->MmioTranslated.LowPart = tres[i].Low;
     Ext->MmioTranslated.HighPart = (LONG)tres[i].High;
 
-    CoreEnter();
+    if (!CoreEnter(CoreRequest)) {
+        return Complete(Irp, STATUS_IO_TIMEOUT, 0);
+    }
     Ext->Slot = RdcuEhciOwnedJoin(Ext->MmioRaw, Ext->MmioLen, Ext->MmioTranslated, Ext->WinKind);
     if (Ext->Slot == 0) {
         CoreLeave();
@@ -2531,11 +2626,9 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
        record 0020, sections 3.1 and 7.1) */
     RdcuEhciDoorCtrlStart(Ext);
     if (wait) {
-        /* Arm only after the door is initialised; the worker may run as
-           soon as the gate is released, without waiting on this START. */
-        CoreEnter();
+        /* Publish the open door to the worker with the interlocked arm.
+           The power path may have already cancelled the preparation. */
         (void)InterlockedCompareExchange(&Ext->TakeOverPending, 1, 4);
-        CoreLeave();
         KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
     } else {
         RootHubCreate(Ext);
@@ -2559,7 +2652,7 @@ static void FdoStop(PRDCU_EHCI_EXT Ext, BOOLEAN Gone, int Point)
     LONG pending;
 #endif
 
-    CoreEnter();
+    RdcuEhciCoreEnterRundown();
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
     pending = InterlockedExchange(&Ext->TakeOverPending, 0);
     if (pending == 1 || pending == 4) {
@@ -2733,7 +2826,8 @@ static NTSTATUS RootHubFdoPnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
         if (NT_SUCCESS(st)) {
             /* a root hub's or a hub's names and interface; its door opened
                (design record 0020, sections 3.2 and 7.1) */
-            RdcuEhciDoorHubStart(Ext);
+            st = RdcuEhciDoorHubStart(Ext);
+            Ext->Started = (BOOLEAN)NT_SUCCESS(st);
         }
         return Complete(Irp, st, Irp->IoStatus.Information);
 

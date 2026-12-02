@@ -1,0 +1,90 @@
+{
+  "suite": "stress",
+  "schema": 1,
+  "flakes": {
+    "FLAKE-0031": "Synthetic flake"
+  },
+  "legs": [
+    {
+      "id": "first",
+      "required": true,
+      "os": "xp",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 10,
+      "wrapper": "leg.ps1",
+      "args": [
+        "first",
+        "arg with spaces"
+      ],
+      "bases": [
+        "test.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "step"
+      ],
+      "note": "Synthetic leg"
+    },
+    {
+      "id": "second",
+      "required": true,
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "remote-tcg",
+      "kind": "windows",
+      "max_minutes": 10,
+      "wrapper": "leg.ps1",
+      "args": [
+        "second",
+        "arg with spaces"
+      ],
+      "bases": [
+        "test.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "step"
+      ],
+      "note": "Synthetic leg"
+    },
+    {
+      "id": "optional",
+      "required": false,
+      "os": "xp",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 10,
+      "wrapper": "leg.ps1",
+      "args": [
+        "optional",
+        "arg with spaces"
+      ],
+      "bases": [
+        "test.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "step"
+      ],
+      "note": "Synthetic leg"
+    }
+  ]
+}

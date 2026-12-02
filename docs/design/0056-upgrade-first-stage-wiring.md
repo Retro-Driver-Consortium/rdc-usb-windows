@@ -1,5 +1,10 @@
 # 0056. The upgrade from xHCI98, its first stage: the wiring
 
+External drivers removed in 0.1.2.0 (maintainers). Setup no longer
+withdraws xHCI98's Free and NonFree sets during upgrade. An explicit
+RDC uninstall reads the prior RDC Setup's own records. See
+[design record 0137](0137-single-release-download.md).
+
 **Status:** Agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"), an independent review agreeing it.
 
 **Roadmap task:** 11.31 (the upgrade from xHCI98, its first stage). Design record 0002, sections 6.1 to 6.8, says what the upgrade does; its section 6.12 lists the groundwork written in files of their own and "the wiring" they wait for, items 1 to 10. This record settles the choices that list leaves open for items 1 to 6 and 10, as far as task 11.31 needs them. Tasks 11.32 (the finish, the removals and the rollback's own steps), 11.33 (the front ends' page and question, the documents) and 11.34 (the readings) follow; what each takes over from here is said in section 4.

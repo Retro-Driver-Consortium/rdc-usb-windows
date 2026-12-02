@@ -7,6 +7,7 @@ what it holds.
 """
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_f6 as r  # noqa: E402
@@ -245,6 +246,59 @@ def main():
     check('PROFILES: 2000, xp and xp64', sorted(r.PROFILES) == ['2000', 'xp', 'xp64'])
     check('PROFILES: each names a display and a machine',
           all(v['vga'] and '-machine' in v['hw'] for v in r.PROFILES.values()))
+
+    good = dict(steps=[dict(what='partitions'), dict(what='highlight-moved', ok=True)],
+                usb_disks=['disk on rdcuxhci'], pr_counters={'pr-held': 2, 'pr-handoff': 2})
+    held = 'usb_x98_pr xhci port 4 handoff\n'
+    completed = 'usb_x98_pr xhci port 4 complete\n'
+    reset = 'usb_xhci_port_write port 4, off 0x0000, val 0x00000010\n'
+    prwait = 'hcd: running reset waited out, prwait note=04000046\n'
+    empty = dict(good, usb_disks=[])
+    def control_tree(driver, port=4, bus='xhci.0', backing='stick'):
+        return ('    bus: %s\n      type usb-bus\n      dev: %s, id "ustick"\n'
+                '        addr 0.0, port %s, speed 480, name storage, attached\n'
+                '        bus: ustick.0\n          type SCSI\n          dev: scsi-hd, id ""\n'
+                '            lun = 0\n            drive = "%s"\n' % (bus, driver, port, backing))
+
+    pr_ctl = dict(empty, control_qtree=control_tree('usb-storage'))
+    uas_ctl = dict(empty, control_qtree=control_tree('usb-uas'))
+    cases = [
+        ('pr', empty, prwait, held + completed + reset, 'FAIL'),
+        ('pr', dict(good, steps=good['steps'][:1]), prwait, held + completed + reset, 'FAIL'),
+        ('pr-control', empty, prwait.replace('04000046', '048003E8'), held + completed, 'RIG'),
+        ('pr-control', dict(pr_ctl, control_qtree=control_tree('usb-storage', port=3)),
+         prwait.replace('04000046', '048003E8'), held + completed, 'RIG'),
+        ('uas-control', empty, '', '', 'RIG'),
+        ('uas-control', dict(uas_ctl, control_qtree=control_tree('usb-uas', bus='ehci.0')), '', '', 'RIG'),
+        ('uas-control', dict(uas_ctl, control_qtree=control_tree('usb-uas', backing='other')), '', '', 'RIG'),
+        ('uas-control', dict(uas_ctl, control_qtree=uas_ctl['control_qtree'].replace(', attached', '')), '', '', 'RIG'),
+        ('pr', good, prwait, held + completed + reset, 'PASS'),
+        ('pr', good, prwait, held + reset + completed, 'FAIL'),
+        ('pr', good, prwait.replace('04000046', '03000046'), held + completed + reset, 'FAIL'),
+        ('pr', good, prwait, held + completed + reset + held, 'FAIL'),
+        ('pr-control', pr_ctl, prwait.replace('04000046', '048003E8'), held + completed, 'EXPECTED-FAIL'),
+        ('pr-control', pr_ctl, prwait.replace('04000046', '048003E8'), held + reset + completed, 'FAIL'),
+        ('bot', good, 'hcd: storage transport, port/transport/why/alternate=00041400', '', 'PASS'),
+        ('bot', good, r'USB\Class_08&SubClass_06&Prot_62', '', 'FAIL'),
+        ('uas-control', uas_ctl, '', '', 'EXPECTED-FAIL'),
+        ('uas-control', dict(empty, steps=[dict(what='stop-screen')]), '', '', 'FAIL'),
+    ]
+    for i, (case, record, log, trace, want) in enumerate(cases):
+        got, reasons = r.g3_judge(case, record, log, trace)
+        check('G3 fixture %d %s %s' % (i, got, reasons), got == want)
+
+    rig = r.Run(SimpleNamespace(work='work', guest='xp64', mode='setup', qemu='qemu',
+                                port=49000, cd='xp64.iso', g3='pr',
+                                xhci_opts='x-pr-hold-ms=70,x-pr-at-handoff=0x08'))
+    rig.disk, rig.floppy, rig.stick = 'disk', 'floppy', 'stick'
+    args = rig.args()
+    check('G3 PR machine gives USB 2 connector 4 root port 4',
+          'qemu-xhci,id=xhci,p2=4,p3=0,x-pr-hold-ms=70,x-pr-at-handoff=0x08' in args)
+    rig.a.g3, rig.a.xhci_opts, rig.a.stick_dev = 'uas-control', '', 'usb-uas'
+    args = rig.args()
+    check('G3 UAS-only control has a backing SCSI disk',
+          'usb-uas,bus=xhci.0,port=4,id=ustick' in args
+          and 'scsi-hd,bus=ustick.0,scsi-id=0,lun=0,drive=stick' in args)
 
     failed = RESULTS.count(False)
     print('%d checks, %d failed' % (len(RESULTS), failed))

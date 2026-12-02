@@ -56,7 +56,7 @@ profiles. The four storage legs are kind dev; x30aud is kind audio.
 |---|---|---|---|
 | x11e460 | Issue 11, Sunrise Point SSIC table: RdcUsbQemuPsiE460=1; p2=4,p3=4 on this start only; matrix stick on connector 3 uses its SuperSpeed half | Device enumerated at root port 3, nonzero SuperSpeed decode count, matrix stick write/compare/read and host readback | Enumeration failure for root port 3 |
 | x12busy | Issue 12, boot BUSY retry: RdcUsbQemuStartHold=3000; keyboard attached at power-on on connector 1 so enumeration can meet the hold | The keyboard enumerated at root port 1, the stick at root port 3, and matrix stick checks/readback | Enumeration no-slot failure on any port |
-| x12dead | Issue 12, dead line: RdcUsbInterruptMode=0, RdcUsbQemuDeadLine=1 | Stick enumerated at root port 3 and matrix stick checks/readback; valid checksummed successful M86 start with auto mode, line grant and line delivery | None |
+| x12dead | Issue 12, dead line: RdcUsbInterruptMode=0, RdcUsbQemuDeadLine=1 | Stick enumerated at root port 3 and matrix stick checks/readback. An auto line start passes with a valid checksummed successful M86 record, a line grant and line delivery. A successful auto message start with a message grant is N/A when no start with a line grant or line delivery is present. | None |
 | x31ring | Issue 31, pre-1.0 small ring: RdcUsbQemuHciVersion=0x96, RdcUsbXhciEventRingTrbs=1024, arg big | Stick enumerated at root port 3, matrix stick checks/readback and 32 MiB unplug/replug compare | None |
 | x30aud | Issue 30, Windows 2000 usbaudio SELECT_INTERFACE with header length 0: matrix usb-audio and tone | Matrix tone analysis says heard; malformed counter observed as zero; on 2000, SELECT_INTERFACE short-header-served trace with length 0 | Any observed nonzero malformed-URB counter |
 
@@ -127,7 +127,7 @@ one match; forbidden means no match anywhere in that start's text.
 | x12busy | Required | hcd: device enumerated at location=00000001 | core src/xhci/xhci_enumctl.c:3943 |
 | x12busy | Forbidden | hcd: enumeration failed, port/cause=HEX40002 | core src/xhci/xhci_enumctl.c:4168,4177; core src/xhci/xhci_enum.h:77 (NO_SLOT=2) |
 | x12dead | Required | hcd: device enumerated at location=00000003 | core src/xhci/xhci_enumctl.c:3943 |
-| x12dead | Parsed requirement | M86 S; checksum valid, mode 0, grant 1, delivery 1, status 00000000 | src/wdm/rdcu_hcd_msi86.c:248-263; tests/guests/matrix/legs.py:246-267 |
+| x12dead | Parsed requirement | M86 S with valid checksum, mode 0 and status 00000000. Grant 1 and delivery 1 qualify for PASS. Grant 2 and delivery 3 (MSI), 4 (MSI-X) or 5 (message) qualify for N/A if no start with a line grant or line delivery is present. | src/wdm/rdcu_hcd_msi86.c:248-263; tests/guests/matrix/legs.py:246-267 |
 | x31ring | Required | hcd: device enumerated at location=00000003 | core src/xhci/xhci_enumctl.c:3943 |
 | x30aud | Required | URBs refused - malformed=00000000 | core src/xhci/xhci_cntrace.c:63 |
 | x30aud | Required on 2000 | hcd: URB header short, served, function/length=00010000 | src/wdm/rdcu_hcd_urb.c:1371-1372 |
@@ -176,12 +176,15 @@ L<nn>.BIN SHA-256 equal to rand_sha256, as recorded by Matrix.finish
 is retained if a later duplicate check says PASS. No per-start log is
 substituted with another start's text.
 
-check.txt and check.json contain PASS, FAIL with the missing/forbidden
-pattern or matrix evidence, or NOT RUN for an absent start. Unselected
-legs remain NOT RUN and do not fail a subset reading. Selected legs that
-never began do fail the command; an empty selection never passes. No
-actual guest result is supplied in this folder. The self-test checks all
-required-pattern omissions and forbidden-pattern appearances for each
-leg, the 2000-only audio rule, missing matrix evidence, registration,
-reset values, argument changes and source-file encoding. It starts no
-guest and suppresses imported-module bytecode writes.
+check.txt and check.json contain PASS, N/A with the observed message
+delivery and reason, FAIL with the missing/forbidden pattern or matrix
+evidence, or NOT RUN for an absent start. The command exits 0 when at
+least one leg is judged and all judged legs are PASS or N/A. An x12dead
+message start still requires stick enumeration, both stick checks and
+host readback. Unselected legs remain NOT RUN. A selected leg that
+never began fails the command. No actual guest result is supplied in
+this folder. The self-test checks all required-pattern omissions and
+forbidden-pattern appearances for each leg, the 2000-only audio rule,
+missing matrix evidence, registration, reset values, argument changes
+and source-file encoding. It starts no guest and suppresses
+imported-module bytecode writes.

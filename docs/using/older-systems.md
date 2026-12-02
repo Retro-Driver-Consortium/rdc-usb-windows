@@ -35,10 +35,10 @@ manager. See [the connection manager and networking settings](settings.md).
 
 ## Optional drivers written by others
 
-- **Drivers written by others** (design record 0083). The console offers exact supported images from EXTDRV, initially unticked. Select an external driver and enter an exact USB hardware id in capitals, such as `USB\VID_0403&PID_6001`. On NT the choice applies to every instance of that model; it uses a hosted Drivers key, not an ordinary NT service. FTDI's Windows 2000 bus driver is offered there for the FT232 model above, using its original INF. Its D2XX application interface is separate from a COM port: the serial upper driver is not installed by this choice. The Windows 2000 image is excluded on Windows 95 because the host does not answer PsGetVersion. The supplied D2XX DLL also needs SETUPAPI.dll!CM_Get_Device_ID_ExA, which NT 4.0's own SETUPAPI lacks; a compatible direct client is needed. The installer does not adapt that DLL.
-- **libusb-win32** (design record 0083). The pinned external download contains no libusb image. A separately supplied libusb image is recognized only at `EXTDRV\generic\libusb0\w98se-me\LIBUSB0.SYS` with the hash and provenance named in that record. On Windows 95 enter the existing unbound USB instance path; the installer uses `*WDMKIT`. Applications on Windows 95 need rdc-winwdm's gateway to open a hosted driver's interface; installing the image does not adapt an existing libusb application or DLL. An existing destination image, hosted key or Windows 95 device binding is left alone. Enter, `/yes` and `/list` select no new external driver. The uninstall removes recorded external bindings and unchanged recorded files; without the record it leaves external files and devices alone.
+Draft wording. From 0.1.2.0 the release carries no external drivers for
+Windows 95 or NT 3.1 to 4.0.
 
-The offered images and their limits are in [design record 0083](../design/0083-older-systems-external-drivers.md). The Windows 98 FTDI serial stack is outside the Windows 95 offer after its start failed (see [the Windows 95 FTDI issue](../issues/older-external-ftdi.md)). Other external images require individual compatibility checks.
+The earlier offers and their limits are in [design record 0083](../design/0083-older-systems-external-drivers.md). See also [the Windows 95 FTDI issue](../issues/older-external-ftdi.md).
 
 ## Limits shared by these systems
 

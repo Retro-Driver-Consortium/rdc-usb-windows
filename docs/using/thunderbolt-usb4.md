@@ -63,7 +63,7 @@ On 2000 to 10, `rdcucm.sys` is the upper filter of each tunnel bridge. `rdcucmf.
 
 ### The safe-removal mark service
 
-`rdcumark`, a Win32 service on 2000 to 10, keeps the child filter on a device across the device's driver rebuilds; the child filter is what safe removal uses. Its images are `RDCUMARK.EXE` and `RDCUMK64.EXE`, and its log is `RDCUMARK.LOG`. `RdcUsbMarkRestart` `1` restarts the stack of a device first plugged in while the service rebuilt its marks, so that the mark applies at once; `0` never does, and the device is listed after its next start. The installer writes `1`. `RdcUsbMarkLogBytes` is the largest size of the log in bytes; below `4096` is `4096`, and the default is `262144`.
+`rdcumark`, a Win32 service on 2000 to 10, keeps the child filter on a device across the device's driver rebuilds; the child filter is what safe removal uses. Its images are `RDCUMARK.EXE` and `RDCUMK64.EXE`, and its log is `RDCUMARK.LOG`, which the uninstall removes with its folder. `RdcUsbMarkRestart` `1` restarts the stack of a device first plugged in while the service rebuilt its marks, so that the mark applies at once; `0` never does, and the device is listed after its next start. The installer writes `1`. `RdcUsbMarkLogBytes` is the largest size of the log in bytes; below `4096` is `4096`, and the default is `262144`.
 
 ## USB4 networking
 
@@ -72,6 +72,10 @@ Two computers joined by one Thunderbolt or USB4 cable share a network connection
 ## NVMe drives behind a tunnel
 
 This project ships no NVMe driver of its own, and its installer neither bundles nor installs one. That is a deliberate narrowing of what xHCI98 does, which bundles Stor98. The driver the project points users to for a drive behind a tunnel is NVMENT, by the author of WINUSB and WINUSB 1.4, at https://github.com/ages2001/NVMENT; nothing of it is bundled or installed by this project. On Windows 95, 98 SE and ME, set `HOTPLUG=1` in NVMENT's `AdapterSettings`: at NVMENT's default on those systems, its once-a-second check for a disconnected drive is off, so a write in flight when the connection to the drive drops is not failed at once: NVMENT's own recovery can keep the processor busy for tens of seconds before the write fails. The recorded 98 SE reading is in `docs/testing/nvment-connection-manager.md` ("98 SE"). `HOTPLUG=1` bounds no more than that once-a-second check: a request in NVMENT's polling mode, the fallback for a tunnelled drive with no interrupt line, can keep the processor for up to 60 seconds with the check shut out, and NVMENT's reset of the controller, reached after a timed-out request or at a wake whose tunnel is not back, can take 30 seconds (`docs/testing/nvment-connection-manager.md`, "No notification"). The connection manager's wake power-up and its start of a drive with no interrupt act for a drive run by Stor98, so with NVMENT both do nothing. A driver written to read the state of the connection to a drive behind a tunnel can use the link-state channel (`link-state-channel.md`); it is off by default (`RdcUsbCmLinkState` `0`).
+
+### First plug on Windows 98 SE and ME
+
+The first time a Thunderbolt or USB4 device with PCI Express bridges of its own is plugged in, Windows 98 SE and ME open an Add New Hardware wizard for each "PCI standard PCI-to-PCI bridge" and may ask for a restart. Finish each wizard (a restart is not needed). On Windows 98 SE a PCI Express device behind the tunnel was read to get its memory address only once it has a driver of its own, so a device with no driver for 98 SE stays at problem 28 in Device Manager.
 
 ### Large requests to NVMENT on Windows 98 SE and ME
 

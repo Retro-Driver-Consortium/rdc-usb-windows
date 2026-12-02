@@ -53,7 +53,8 @@ typedef struct INST_PDR_IO {
 /* Where everything is, by file (INST_PDR_PDR, INST_PDR_INF): the package's
  * copy, its place, the place of the previous copy while the transaction is
  * open, the name a file is renamed to on its way out (so that its going is
- * written through); and the marker's names, by the bits above. */
+ * written through); and the marker's names, by the bits above. A one-file
+ * journal uses slot INST_PDR_PDR and leaves the other slot NULL. */
 typedef struct INST_PDR_PATHS {
     const char *Pkg[2];
     const char *To[2];
@@ -113,6 +114,15 @@ int inst_pdr_recover(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
  * run. */
 void inst_pdr_stage(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
                     INST_PDR_RUN *run);
+
+/* The same transaction with a deferred commit. Prepare returns the marker
+ * index for a changed copy, or INST_PDR_NONE on failure or no change (see
+ * run->Ok). Keep the paths locked until commit or until recover rolls back
+ * the unsealed marker. A failed commit leaves the marker for recovery. */
+int inst_pdr_prepare(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
+                    INST_PDR_RUN *run);
+int inst_pdr_commit(const INST_PDR_IO *io, const INST_PDR_PATHS *pp,
+                   unsigned int marker, INST_PDR_RUN *run);
 
 /* The uninstall's: inst_pdr_recover first, so that no Old copy or marker is
  * left for a later run to put back; then the INF taken away, its going

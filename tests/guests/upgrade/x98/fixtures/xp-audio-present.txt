@@ -1,0 +1,5 @@
+XP signing foreground: #32770 Software Installation, PID 160, installer PID 160
+XP signing control SysLink: The software you are installing has not passed Windows Logo testing to verify its compatibility with Windows XP. (<A>Tell me why this testing is important.</A>)
+XP signing control Button: &Continue Anyway
+XP signing control Button: &STOP Installation
+[05:26:14.765] SetupCopyOEMInf("C:\RDCUSB\CLASS\rdcuaud.inf", "C:\RDCUSB\CLASS", SPOST_PATH, 0)

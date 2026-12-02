@@ -14,7 +14,7 @@ A reading on Vista and later keeps the guest's display on: the poller `tests/gue
 | `guest/ELEG9.BAT`, `guest/E9ST.BAT` | 9x EHCI leg and binding/inventory exports, using E0CM and the existing T9RUN.BAT step sender |
 | `guest/E9SLP.BAT` | Standby and post-wake checks for the 9x EHCI box leg |
 | `guest/DEVUI.PS1` | Device Manager actions for manual selection and rollback |
-| `make_pkg.py` | The package a reading runs from, laid out as the installer's package check expects it, from one build's `out` folder: the programs in `tools\rdcuinst`, the Tree in `tools\rdcutree`, `nt-x86\` and `98-me\` with the driver's INF and images, and with `--signed` `nt-x64\` from a folder `tests/guests/rdcu-nt/make-package.ps1` made of the same build and signed with a throwaway certificate (pass the class build's UAS folder as -UasDir when Setup carries UAS); `PACKAGE.TXT` lists each file's SHA-256; `--cm` adds the connection manager's parts and `--tbnet` with it Thunderbolt networking's `cm\tbnet\`, as `scripts/make-packages.ps1` lays them out. The flavour is release: the installer takes a driver image only when its build marker says RELEASE. The package carries the UAS files only when the installer build carries the UAS part (`INST_CARRIES_UAS`, task 11.30). `--uas` asserts that the installer build carries the part. |
+| `make_pkg.py` | The package a reading runs from, laid out as the installer's package check expects it, from one build's `out` folder: the programs in `tools\rdcuinst`, the Tree in `tools\rdcutree`, `nt-x86\` and `98-me\` with the driver's INF and images, and with `--signed` `nt-x64\` from a folder `tests/guests/rdcu-nt/make-package.ps1` made of the same build and signed with a throwaway certificate (pass `out\basic\uas` as -UasDir when Setup carries UAS); `PACKAGE.TXT` lists each file's SHA-256; `--cm` adds the connection manager's parts and `--tbnet` with it Thunderbolt networking's `cm\tbnet\`, as `scripts/make-packages.ps1` lays them out. The flavour is release: the installer takes a driver image only when its build marker says RELEASE. The package carries the UAS files only when the installer build carries the UAS part (`INST_CARRIES_UAS`, task 11.30). `--uas` asserts that the installer build carries the part. |
 | `inst_nt.py` | Windows 2000 to 10: one reading through `tests/guests/rdcu-nt`'s poller and boots and `tests/guests/detect`'s controllers (`detect_nt.py`, imported): a set-up start, then one start with the ten USB host controllers of the detection readings, in which `guest/ILEG.CMD` runs the program once the devices have settled and sends what it printed and its log to COM1. The profile `10pc` is a Windows 10 x86 base installed on the i440FX machine with autologon |
 | `guest/ILEG.CMD` | The leg, copied onto the medium as `RLEG.CMD` |
 | `inst_run.py` | Windows 2000 to 10: one install reading. A set-up start, then: the install (`RDCUINST.EXE /yes`; with `--two-runs` a run without and then one with `/xhci`, for Windows 8 and later), switched off; after a cold start the controller, root hub and services, a USB keyboard typed on, a file written to a High-Speed stick, compared in the guest and read back on the host, the install run again (the update), the keyboard and stick again, a restart; the state, keyboard and stick once more, the uninstall (`/uninstall /yes`), a restart; what is left, by `RDCUDEV snap` against the state before the install. The machine has one `qemu-xhci` with `p2=4,p3=2`: the stick's port has no SuperSpeed side. With `--short` it is the install and the uninstall alone, each with its start: the state after the cold start, the uninstall, a restart, and what is left (no keyboard, stick or update). With `--short --move` the install is followed, in the same start, by the class drivers' `CLASS` folder read through a move of the install folder in a run without the USB drivers (`/noxhci /to`), an update over a changed copy, a move with the USB drivers, a move one copy of which fails (a folder in the way of its `.TMP`) and the same move again, and on Vista and later a run and the uninstall with `CLASS` a junction, its target compared byte for byte (design record 0012, section 11.11); a `dir` of the folders after each. With `--two-xhci` (which implies `--short`) the machine has a second `qemu-xhci` at 00:0b.0, which the guest leaves with no driver before the install (`RDCUDEV nodriver`), and `/list` is run without a switch and with `/xhci` before the two install runs of `--two-runs`. With `--other` it is another reading, `/list` alone at each step: the controller with no driver; disabled (and `/list /xhci`); enabled and bound by `guest/OTHERHC.INF` to a service that takes no device (bound and not working; and `/list /xhci`); that one disabled (and `/list /xhci`, `/list /takeover`). With `--tb` it is the Thunderbolt and USB4 reading (below) |
@@ -345,3 +345,28 @@ mode for Setup and run it again.", exit code 1, and whether a log,
 wizard page or package change appeared. Keep the guest version, image
 hashes, refusal screenshots or console output and exit codes with the
 reading.
+
+## G3 X27.5 Intel port switch on XP SP3
+
+Run inst_run.py with --guest xp and --psw fresh or --psw update. Use
+a clean XP SP3 base, an installer package with RELEASE drivers and a
+matching USB Tree, and G3 QEMU. The stick starts on connector 1 of the
+ICH9 EHCI. The Intel 8086:1E31 xHCI shares the connector through the
+model's port mux.
+
+- Fresh reads the machine-wide value absent, runs the installer and
+  requires Results before the successful write of 1 in the installer log.
+  After restart
+  it reads the value, the driver route, the live stick and the model's
+  connector owner. It writes and reads the stick and compares the
+  written file's SHA-256 from the host.
+- Update seeds a machine-wide DWORD 0 before an initial install, takes
+  a restart, verifies the zero and runs the installer again. It reads
+  0 immediately after the update and again after restart. The stick
+  stays with the EHCI throughout the recorded starts.
+
+The result keeps the checks, USB and qtree snapshots and mux routes.
+The physical connector stays represented by its EHCI qdev parent even
+when the model routes it to the xHCI. The mux trace identifies the
+live owner. Each leg has a 60 min queue budget.
+Run python -B tests/guests/installer/test_psw.py for the offline fixtures.

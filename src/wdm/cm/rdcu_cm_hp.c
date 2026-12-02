@@ -8,10 +8,9 @@
  * handed to the host by the publish request (rdcu_cm_whpub.h), withdrawn
  * when told gone. The decisions are rdcu_cm_hpp.c's.
  *
- * Only on NT below 5 (CmOldNt, section 5.1); every entry does nothing
- * elsewhere. The amd64 build has no system below 5: its services are
- * stand-ins answering that the host has no route, so it imports nothing
- * new.
+ * PCI hot plug runs only on NT below 5 (CmOldNt, section 5.1). The
+ * amd64 PCI hot plug services are stand-ins. The atomic exchange also
+ * guards the XDomain property generation table on both architectures.
  *
  * Every RdcuPciHp entry but RdcuPciHpKick runs on the domain's thread,
  * under cmHpGate (one handle's call at a time image-wide, since the
@@ -111,6 +110,21 @@ static NTSTATUS cmHpPdoRequest(PDEVICE_OBJECT pdo, ULONG ioctl,
 
 /* ---------------------------------------------------------------- services */
 
+/* No interlocked exchange is imported by this image: a spin lock of its
+ * own, innermost. IRQL: <= DISPATCH_LEVEL; cmHpAtomLock taken inside,
+ * cmHpLock possibly held by the caller. */
+RDCU_U32 RdcuSvcAtomicXchg(volatile RDCU_U32 *p, RDCU_U32 value)
+{
+    KIRQL irql;
+    RDCU_U32 old;
+
+    KeAcquireSpinLock(&cmHpAtomLock, &irql);
+    old = *p;
+    *p = value;
+    KeReleaseSpinLock(&cmHpAtomLock, irql);
+    return old;
+}
+
 #if defined(_X86_)
 
 /* IRQL: <= DISPATCH_LEVEL for nonpaged pool; no lock held by this file. */
@@ -160,21 +174,6 @@ void RdcuSvcWakeWork(RDCU_HOST *host)
     (VOID)KeSetEvent(&host->Nhi->WorkEvent, IO_NO_INCREMENT, FALSE);
 }
 
-/* No interlocked exchange is imported by this image: a spin lock of its
- * own, innermost. IRQL: <= DISPATCH_LEVEL; cmHpAtomLock taken inside,
- * cmHpLock possibly held by the caller. */
-RDCU_U32 RdcuSvcAtomicXchg(volatile RDCU_U32 *p, RDCU_U32 value)
-{
-    KIRQL irql;
-    RDCU_U32 old;
-
-    KeAcquireSpinLock(&cmHpAtomLock, &irql);
-    old = *p;
-    *p = value;
-    KeReleaseSpinLock(&cmHpAtomLock, irql);
-    return old;
-}
-
 #else /* amd64: no system below 5 */
 
 /* IRQL: any; no lock. */
@@ -214,16 +213,6 @@ RDCU_U32 RdcuSvcWaitCancelled(RDCU_HOST *host)
 void RdcuSvcWakeWork(RDCU_HOST *host)
 {
     UNREFERENCED_PARAMETER(host);
-}
-
-/* IRQL: any; no lock (never called on amd64, no handle is made). */
-RDCU_U32 RdcuSvcAtomicXchg(volatile RDCU_U32 *p, RDCU_U32 value)
-{
-    RDCU_U32 old;
-
-    old = *p;
-    *p = value;
-    return old;
 }
 
 /* IRQL: any; no lock. */

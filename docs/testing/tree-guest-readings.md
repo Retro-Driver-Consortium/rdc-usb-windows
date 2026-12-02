@@ -92,3 +92,134 @@ Emulator readings in QEMU on the release candidate's packages (the connection ma
 ### What was run
 
 The release candidate's `RDCUTR32.EXE` (SHA-256 `8d9cacf6f62d74fd5b6f9e9268cf757a365985fb3e8e5ed6037050531ebcfb37`) and `rdcuxhci.sys` (`bfbf7a92453066983f933753d196542b359ac1ee95532b7e04bde017f5a5a506`) from its `pkg-cm` set, installed by `RDCUINST.EXE /yes`. Bases: `win98-clean.qcow2` (98 SE with NUSB 3.3), `winme-stock-base.qcow2`, `winxp-base.qcow2`, `vista-base.qcow2`, `win7-base.qcow2`, only read. QEMU as the rigs name it.
+
+
+## Safely Remove from the window for a Bulk-Only disk (design record 0036, section 7)
+
+One reading each of a baseline and a candidate, in QEMU on Windows XP SP3 (emulator readings, each single). The rig is the guest queue's `treeeject` rig: a helper (`GUIEJ.EXE`) drives the Tree's window with no key presses, reads the window's items and runs Action > Safely Remove on the target it names. The guest has this project's controller driver (`rdcuxhci.sys`) with a QEMU `usb-storage` disk (Bulk-Only) mounted as D:.
+
+- **Baseline** (the shipped 0.1.1.0 Tree). The helper asked for the disk's node (`target=disk D:`) and found none: the window lists no disk child node for the drive. Safely Remove was offered, and enabled, on the USB device's own port node (USB port 2): "Safely Remove: can be stopped here (Action > Safely Remove)". The rig reads this as "no matching target node"; D: stayed present.
+- **Candidate** (the Tree built from `959d1ed9`, the merged fix; its `RDCUTR32.EXE` SHA-256 is `ca614b78d362676448cd35b6d81f1f9df21f3beac7b1db9b8d66a65234c649f3`). The helper chose the USB device node (`target=device D:`), which is the same port 2 node (item 10) that the baseline offered, with Safely Remove enabled, and ran it from the window. The baseline never ran an eject, so the pair shows the eject from the window working in the candidate, not a before and after difference. Both Trees show the version string 0.1.1.0; the candidate is identified by its SHA-256. The confirmation read "Stop QEMU QEMU HARDDISK USB Device (D:)?" and listed three things that would stop: USB Mass Storage Device, Disk drive and Generic volume. The result text read "Windows has stopped QEMU QEMU HARDDISK USB Device (D:). You can now unplug the device." and D: was gone afterwards. The rig's own verdict was FAIL (helper rc 96, "result dialog missing or could not be dismissed"): its check that the result dialog was dismissed did not match, and why is not established. The confirmation, the result text and the drive's disappearance were all read.
+- **What this does not show.** The candidate reading selected the USB device node, as the shipped Tree also offers; it did not select a disk, volume or interface child node, so the child-node fix is read by the host suites only (`test_tr`, `test_trkey`). On Windows 98 SE, the Bulk-Only legs of baseline and candidate gave no reading: the Tree did not answer the helper (helper rc 92 in the rig's result files, "Tree hung or the GUI read failed"), or the rig's capture deadline expired, or the leg was cancelled; the cause is not established. The 98 SE case of the fix (Bulk-Only and UAS disks counted as disks) is therefore read by host tests alone. No UAS leg produced a reading.
+
+
+## Safely Remove on Windows 98 SE: device and disk selections (design record 0036, section 7)
+
+Guest readings in QEMU (TCG, one reading per candidate per leg), on Windows 98 SE with the
+project's xHCI driver and a QEMU `usb-storage` (Bulk-Only) or `usb-uas`
+disk mounted as F:. The rig is the `treefreeze` rig: `GUIEJ.EXE` drives the
+Tree's window by messages, reads the rows, the Action menu and the dialogs,
+and the host verdict compares each record with the live CONFIGMG tree and
+the drive map. Two candidates were run, both component builds of the
+Windows 0.1.2.0 branch with the QEMU build flavour of the installer and
+drivers (not a full build):
+
+- Candidate A: Windows `2be98334a`, core `16101467`, function drivers
+  `ed39bc44`. Package SHA-256
+  `db16205098e92831cf62431c7d15e6d028bcc9773982998757cd89a3d6b90356`;
+  `RDCUTR32.EXE` SHA-256
+  `5aaefc64c818c2f2dc090d19058e4659990b214f2c9ccb9bb5ee6e3cb44c90d5`;
+  `GUIEJ.EXE` SHA-256
+  `ce449dcf23a9aa313dcc5d8fe76f84a15e88ea9bcbcb0493beec86afafba9ef2`.
+- Candidate B: Windows `4714364f0` (the second release candidate), core
+  `16101467`, function drivers `9e3b904d`. Package SHA-256
+  `68ce2828a50b5ac5390fa576c3fd94c133cfb2dc11fc2d723cf76d4aca0a0b95`;
+  `RDCUTR32.EXE` SHA-256
+  `aa87fdf2155376d2b2b914f9ad79d57ca606a16b3d0379501712648b88687ce1`;
+  `GUIEJ.EXE` SHA-256
+  `83dffce039a9b8605b4ef398f1cd369890cf6883c64343c7f118e69cfcc3568d`.
+  The `src/tree` sources of the two candidates are identical.
+
+Both ran the shared guest helper `E0HELP.EXE` (SHA-256
+`6997cc438f4a3b484c64a92d85576e2eb092344ba2adfc0d8d6da7a53bce873f`).
+The verdict compares the host and guest package and payload hashes with the
+pin; every result record cited here carries that comparison.
+
+### What passed
+
+| Leg | Candidate | Selection | Result |
+|-----|-----------|-----------|--------|
+| `a-bot-device` | A and B | USB device node, Bulk-Only | PASS |
+| `a-uas-device` | A | USB device node, UAS | PASS |
+| `a-bot-disk` | A and B | the disk's port row, Bulk-Only | PASS |
+| `a-uas-disk` | A | the disk's port row, UAS | PASS |
+
+In each passing leg the record shows, in order: the disk mounted as F:, the
+Tree window and its controls, the target row selected, Action > Safely
+Remove enabled, the confirmation naming the disk and F: with the full
+stop set, the answer, the stop, the success dialog, its dismissal, F: gone
+(`DRIVE_NO_ROOT_DIR`, the logical-drive mask bit cleared), and the helper's
+return code 0. The screenshots at the selected row, the menu, the
+confirmation, the result and the dismissed window match the record's
+hashes. Safely Remove removed the drive by this route on 98 SE in all four
+legs.
+
+The disk legs additionally require, before the selection, that the mounted
+letter and the live ESDI DiskDrive instance belong to the USB owner through
+the IOS bridge (`RDCUMS` GenDisk for Bulk-Only, `RDCUUAS` for UAS). The
+confirmation must list the letter, the DiskDrive and the bridge.
+
+The UAS legs did not run on candidate B: the second candidate's UAS driver
+file adds a second 9x model line, which probably explains why Windows shows
+an extra "updated driver (Recommended)" wizard page that the rig did not yet
+recognise (the captures do not isolate the trigger); the
+legs stopped as rig failures before the Tree workload. Candidate A's two
+UAS passes stand.
+
+### No separate disk row on 98 SE, by design
+
+The Tree draws one row per occupied USB port and has no disk row kind
+(`src/tree/rdcutree.c:2333-2338`, `2396-2416`, `2757`). On 98 SE the live
+subtree of the Bulk-Only disk under the xHCI controller is: the root hub,
+`USB\VID_46F4&PID_0001\X98BOT01` (driver `rdcumsc.sys`, drawn as port row
+2, labelled with the disk name), `RDCUMS\GENDISK\0USB&...` (driver
+`rdcumsio.pdr`), `ESDI\QEMU____QEMU_HARDDISK___2\...` (DiskDrive) and F:. Only
+the port row is drawn. The 9x stop set includes every live descendant and
+`UsbOf` maps each member to the USB owner (`src/tree/rdcutree.c:10309-10359`,
+`10420-10425`, `10462-10471`; `src/tree/rdcu_tr_core.c:2942-2945`), so a
+selection or an id naming the DiskDrive resolves to the USB owner. XP shows
+the same port-only layout (above). A first leg that asked for a separate
+disk row (`target=disk`, 17 rows read) found none and exited, which is the
+layout, not a fault. The disk-node proof on 98 SE is therefore the
+disk-labelled port row through the window, with the drive letter, the
+ESDI instance and the bridge tied to the owner as described. This proves
+the disk's identity and its stop through the one row the Tree offers; a
+separate disk-row selection cannot be shown on this topology, and would need
+a view or topology that draws that row.
+
+### Not read
+
+- **Safely Remove by command line with the disk's ESDI id** (`RDCUTR32
+  /eject id=<ESDI id>`), the child-id route. Both legs (`a-bot-disk-cli`,
+  `a-uas-disk-cli`, candidate A) started the process; neither returned an exit
+  record in 60 s, and no confirmation text or output was captured. The cause is open
+  (an unseen confirmation dialog of the child, or a hang). No reading.
+- **The upgrade from xHCI98 3.6.0.0 with a UAS disk** (`c-uas-disk`,
+  `c-uas-device`, 98 SE, UAS disk on `xhciuas`). The installer's upgrade
+  ran to its end on both legs: `SETUP.LOG` exit 3, "upgrade: changed" for
+  the UAS device and the controller, no rollback, the UAS disk bound to
+  `rdcuas.sys`, and the disk's written and read SHA-256 equal. The guest
+  then stalled before the Tree workload started (the helper logged its
+  boot and settle records but no workload start for 2600 s while its
+  heartbeat continued; the screen was black with
+  a cursor); the cause is not found. No Tree reading for the upgrade case.
+- **A late-arrival replug followed by `/eject`** (leg E, the shake3
+  sequence). It never reached the Tree workload (the rig stopped at wizard
+  pages in the runs made). It could only support, never prove, that shake3's
+  98 SE exit 1 was the old "device list changed" refusal: only the exit
+  code of that run survives.
+- **The second stop within 1.5 s of a disk unplug** (leg D). It never
+  reached the Tree workload. Its live-dialog text rules and their limits
+  (a window handle can be reused; an unkeyed device-change message is a
+  timing correlation, not proof that the Tree's guard fired) stay with the
+  design record.
+
+### Hang signatures
+
+No wedge of the Windows 98 SE kernel was seen in these runs, which used
+the installer with the logon disk check removed. The stall ledgers are empty
+and no sample at the addresses of the earlier `IFSMGR` hang (`C02B2A56`,
+`C02B2A61`) or of the virtual-memory-manager stall (`C00339A5`) appears. The
+installer no longer writes the `RDC USB disk check` Run value and
+withdraws it on upgrade; the leg C registry snapshots show it absent. The
+other legs do not read the Run key back.

@@ -895,7 +895,7 @@
     {
       "set": "0062",
       "where": "docs/using/install.md When Windows asks for its installation files, Windows 98 SE and ME",
-      "text": "When Windows installs the RDC webcam driver from `rdcuvdu.inf`, it uses `layout.inf` to find `stream.sys` if it is missing and keeps any installed copy."
+      "text": "When Windows installs the RDC webcam driver from `rdcuvdu.inf`, it uses Windows' `layout.inf`, `layout1.inf` and `layout2.inf` to find `stream.sys` and the capture files (`vfwwdm.drv`, `kstvtune.ax`, `ksxbar.ax`, `kswdmcap.ax`). Windows keeps any installed copy of `stream.sys`."
     },
     {
       "set": "0062",
@@ -3340,7 +3340,7 @@
     {
       "set": "8.13",
       "where": "src/installer/README.TXT Function drivers",
-      "text": "On 98 SE and ME, Setup copies selected function offers into the matching USBDRV folders under the install folder. The hardware wizard searches those added to DevicePath. Setup gives the install folder priority within the 280-character limit on 98 SE and the 259-character limit on ME. If an offer folder is left off, Setup gives the folder to browse. On 2000 and later, Setup stages the gamepad INF from a complete local copy. For MIDI and USB serial, use Have Disk and browse to the folder Setup reports."
+      "text": "On 98 SE and ME, Setup copies selected function offers into USBDRV\\98-ME under the install folder. Setup adds the shared folder first and the install root for the controller INFs second to DevicePath, within the 280-character limit on 98 SE and the 259-character limit on ME. If a folder does not fit, Setup gives the folder to browse. The Realtek storage offer uses its own folder. On 2000 and later, Setup stages the gamepad INF from a complete local copy. For MIDI and USB serial, use Have Disk and browse to the folder Setup reports."
     },
     {
       "set": "8.13",
@@ -3399,13 +3399,8 @@
     },
     {
       "set": "8.13",
-      "where": "src/installer/rdcu_inst_eng.c offer_devicepath_one",
+      "where": "src/installer/rdcu_inst_eng.c devicepath_steps_folder",
       "text": "DevicePath limit: point the wizard at %s."
-    },
-    {
-      "set": "8.13",
-      "where": "src/installer/rdcu_inst_eng.c offer_devicepath_one",
-      "text": "DevicePath limit: find %s under %s."
     },
     {
       "set": "8.13",
@@ -3425,17 +3420,32 @@
     {
       "set": "11.45",
       "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
-      "text": "copied; browse to its folder in the hardware wizard"
+      "text": "copied; browse to USBDRV\\98-ME in the install folder"
     },
     {
       "set": "11.45",
       "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
-      "text": "copied for testing; browse to its folder in the hardware wizard"
+      "text": "copied for testing; browse to USBDRV\\98-ME in the install folder"
     },
     {
       "set": "11.45",
       "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
-      "text": "selected; browse to its folder if the hardware wizard asks"
+      "text": "selected; browse to USBDRV\\98-ME in the install folder"
+    },
+    {
+      "set": "0002-9.11",
+      "where": "src/installer/rdcu_inst_eng.c copy and DevicePath",
+      "text": "Two Windows 98 SE or ME offer files have the same name."
+    },
+    {
+      "set": "0002-9.11",
+      "where": "src/installer/rdcu_inst_eng.c devicepath_write",
+      "text": "DevicePath could not be composed."
+    },
+    {
+      "set": "0002-9.11",
+      "where": "src/installer/rdcu_inst_eng.c run_install_9x",
+      "text": "Package in %s, DevicePath limit reached"
     },
     {
       "set": "11.45",
@@ -3725,12 +3735,12 @@
     {
       "set": "8.13",
       "where": "src/installer/rdcu_inst_eng.c fn_advise_image_nt",
-      "text": "%s: Setup could not check whether the installed driver needs an update."
+      "text": "%s: Setup could not check whether the driver needs an update."
     },
     {
       "set": "8.13",
       "where": "docs/using/release-notes.md",
-      "text": "On Windows Vista through 10, when upgrading from 0.1.0.0, run `INSTALL.BAT /restage` if Setup advises it, with all bound devices plugged in. Use Device Manager Update Driver from the package folder for the drivers Setup names. On Vista, Setup still updates gamepad and INF-only selections automatically."
+      "text": "Use Device Manager Update Driver from the package folder for the drivers Setup names. On these systems, Setup still updates INF-only selections automatically, and gamepad selections on Vista. From 0.1.2.0 Setup also upgrades the other drivers on Vista through 10 itself; the notes for 0.1.2.0 name the one case that still needs Device Manager."
     },
     {
       "set": "8.13",
@@ -3759,6 +3769,11 @@
     },
     {
       "set": "8.13",
+      "where": "src/installer/rdcu_inst_eng.c fn_retire_versions",
+      "text": "%s: INF receipts kept because the device scan was incomplete."
+    },
+    {
+      "set": "8.13",
       "where": "src/installer/rdcu_inst_eng.c fn_finish",
       "text": "Storage commit: the old replacement record could not be cleared."
     },
@@ -3781,6 +3796,491 @@
       "set": "8.13",
       "where": "src/installer/rdcu_inst_eng.c inst_eng_fn_line",
       "text": "copy, stage and bind only if its image is replaced or queued; otherwise run INSTALL.BAT /restage"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 1.1 controller (UHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 1.1 controllers (UHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 1.1 controller (OHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 1.1 controllers (OHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 2.0 controller (EHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 2.0 controllers (EHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 3 controller (xHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_label",
+      "text": "USB 3 controllers (xHCI)"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_help.c Function drivers Help",
+      "text": "Back and Next retain the UAS row selection."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_help.c External drivers Help",
+      "text": "/uas and /nouas set the Function drivers UAS choice."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_core.c IDC_C_STOR and IDC_C_STOR_T",
+      "text": "USB Mass Storage drivers"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_core.c IDC_C_STOR and IDC_C_STOR_T",
+      "text": "NUSB storage was found. This box starts unticked. Setup keeps NUSB's files."
+    },
+    {
+      "set": "instui-0120b",
+      "where": "src/installer/rdcu_inst_stk.c inst_stk_console_label free-controller suffix",
+      "text": ": no driver"
+    },
+    {
+      "set": "instui-0120b",
+      "where": "src/installer/rdcu_inst_core.c INST_PT_STOR_HALF",
+      "text": "USBSTOR.INF found alone. NTMAP.INF may take a disk and stop Windows."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_help.c Components Help",
+      "text": "USB Mass Storage drivers: on Windows 98 SE this box starts ticked when Setup can install rdcumsc.sys. With complete NUSB storage, Setup shows \"NUSB's USB storage found and kept\" in place of the box. Other signs of NUSB storage leave the box unticked by default. Setup keeps NUSB's files."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB floppy driver for external USB floppy drives. For Windows 98 SE."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB floppy support for external drives using ME's storage driver. For Windows ME."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB printer support for printers using ME's USB print driver. For Windows ME."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "Picture Transfer Protocol (PTP) support for digital still cameras. For Windows ME."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB floppy support for external drives using Windows' storage driver. For Windows 2000 through 10."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "CDC serial ports for USB modems and development boards. For Windows 2000 through 10."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "RNDIS networking for USB Ethernet gadgets and tethered phones. For Windows XP through 7."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "Bulk-Only mass storage for USB flash drives and external disks. For Windows 98 SE and ME."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB Attached SCSI (UAS) for compatible drives and disk enclosures. For Windows 98 SE, ME and 2000 through 7."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "CDC modem support for supported USB dial-up and cellular modems. For Windows 2000 x86."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "HID class support for input devices such as keyboards and mice. For Windows 95 and NT 3.1 through 4.0."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "Mass storage support for matching Realtek USB memory-card readers. For Windows 98 SE and ME."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB Video Class support for webcams, including the RDC camera tool. For Windows 98 SE, ME, 2000 and XP x86."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB Audio 1.0 test driver for devices such as USB speakers. For Windows 98 SE."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB gamepad driver for supported controllers and joysticks. For Windows 98 SE, ME and 2000 through Vista."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB MIDI support for keyboards, controllers and synthesizers. For Windows 98 SE, ME and 2000 through 10."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB printing and a printer port for compatible USB printers. For Windows 98 SE."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB serial ports for supported USB-to-serial adapters. For Windows 98 SE, ME, 2000 and XP x86."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB audio playback and recording for headsets and sound adapters. For Windows 98 SE, ME and 2000 through 10."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "Core drivers such as floppy and mass storage. Choices depend on which services this version of Windows already provides."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB class drivers such as audio, MIDI and UAS. Setup lists the drivers that apply to this version of Windows."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "Drivers for specific devices such as Realtek card readers and gamepads. Setup lists matches for this version of Windows."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL and console descriptions",
+      "text": "USB Audio 1.0 test support for devices such as speakers on Windows 98 SE."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_cls.c IDC_O_DETAIL Select all",
+      "text": "Select all eligible Class and Manufacturer drivers for this version of Windows. Clear the box to restore your previous choices."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_core.c IDC_O_HEAD Function drivers",
+      "text": "Tick function drivers to include them. Setup copies or stages them as supported. Focus a box for its description and status."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/rdcu_inst_core.c IDC_O_HEAD External drivers",
+      "text": "Tick external packages to include their applicable files. Setup copies selected packages to EXTDRV and stages eligible drivers."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/INSTALL.BAT switch comment",
+      "text": "/uas /nouas set the Function drivers UAS choice."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/README.TXT",
+      "text": "To skip the USB 3 driver, untick it on the Components page. The UAS row on Function drivers follows the USB 3 choice by default. The USB 2.0 and Thunderbolt / USB4 choices still apply."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/README.TXT",
+      "text": "Components       the USB controller drivers,"
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/README.TXT",
+      "text": "USB Mass Storage drivers (Windows 98 SE). The box starts ticked when Setup can install the RDC storage driver (rdcumsc.sys). With complete NUSB storage, Setup shows \"NUSB's USB storage found and kept\" in place of the box. Other signs of NUSB storage leave the box unticked by default. Setup reports incomplete or mixed storage and keeps NUSB's files in place."
+    },
+    {
+      "set": "instui-0120",
+      "where": "src/installer/README.TXT",
+      "text": "Setup copies files for selected packages and stages eligible drivers."
+    },
+    {
+      "set": "instui-0120",
+      "where": "docs/using/install.md",
+      "text": "USB Mass Storage drivers (Windows 98 SE). With complete NUSB storage, Setup shows \"NUSB's USB storage found and kept\" in place of the box."
+    },
+    {
+      "set": "instui-0120b",
+      "where": "docs/using/install.md",
+      "text": "If storage is incomplete or mixed, Setup reports what it found and leaves storage as it is. When it finds signs of NUSB storage, the box starts unticked."
+    },
+    {
+      "set": "instui-0120",
+      "where": "docs/using/install.md",
+      "text": "Choose UAS on this page. If the package omits it, Setup continues without the driver and keeps any earlier UAS installation."
+    },
+    {
+      "set": "instui-0120",
+      "where": "docs/using/install.md",
+      "text": "Setup copies files for selected packages to the install folder and stages eligible drivers."
+    },
+    {
+      "set": "inst-p3s-0120c",
+      "where": "docs/using/release-notes.md",
+      "text": "On Windows 98 SE and ME, an upgrade with a locked Bulk-Only storage driver could end with exit code 2. Setup 0.1.2.0 queues the replacement for the next Windows start."
+    },
+    {
+      "set": "0128",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "keep a USB Bulk-Only drive's drive letter and open files when the controller starts afresh after standby or hibernation"
+    },
+    {
+      "set": "0128",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "The drive is found again if its serial identity, capacity or first block changed or could not be verified."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard and console page title",
+      "text": "Basic drivers"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard and console page title",
+      "text": "Class drivers"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard and console page title",
+      "text": "Manufacturer drivers"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard and console heading",
+      "text": "Setup copies all drivers for this Windows to the install folder. Only the ticked drivers are staged so Windows can install them automatically."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard Manufacturer drivers checkbox",
+      "text": "Other manufacturer drivers"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard Manufacturer drivers description",
+      "text": "Stage the remaining manufacturer drivers for this version of Windows."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard storage note",
+      "text": "NUSB storage found. Setup keeps it. Tick to also install RDC's."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "installer log",
+      "text": "NUSB-bound drives may keep their current driver. In Device Manager, choose Update Driver and browse to <install>\\USBDRV\\bot\\98-me."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "installer log",
+      "text": "Copied <count> function-driver files for Have Disk to <install>\\USBDRV."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "console storage switch help",
+      "text": "starts unticked when NUSB storage is detected"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "wizard help topic",
+      "text": "Basic, Class and Manufacturer drivers"
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Basic page description",
+      "text": "Basic drivers such as USB Mass Storage and UAS start selected where Windows needs them."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Class page description",
+      "text": "Class drivers such as audio, MIDI and video start selected on a first install."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Manufacturer page description",
+      "text": "Setup names the devices it detects. One box covers the remaining manufacturer drivers. These choices start clear on a first install."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Select all description",
+      "text": "Select all eligible Class and Manufacturer drivers and UAS where offered. Clear the box to restore your previous choices."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Have Disk copy failure",
+      "text": "Some earlier Have Disk files could not be removed. Run INSTALL.BAT again."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Have Disk copy failure",
+      "text": "The Have Disk copy in <install> is incomplete. Run INSTALL.BAT again."
+    },
+    {
+      "set": "inst-copyall-0120",
+      "where": "Have Disk destination warning",
+      "text": "<folder> could not be used for Have Disk."
+    },
+    {
+      "set": "0159",
+      "where": "docs/using/release-notes-0.1.2.0.md",
+      "text": "On Windows Vista through 10, Setup replaces the stored copy of a core driver and reinstalls its devices when the installed image is older than the package, or is the same version with other contents, and it updates installed function-driver images by staging the new package and rebinding the devices. Plug in the devices that use a core driver first: Setup does not replace the stored copy of a core driver while a device bound to it is unplugged. One case still needs you: when a function driver has the same INF as the installed one but a different driver file, Setup cannot replace the stored copy. It prints one line telling you to use Device Manager's Update Driver with the package folder, finishes the rest of the run, and ends with exit code 4. `INSTALL.BAT /restage` remains available for an explicit replacement."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c restage_read",
+      "text": "Unfinished driver-store replacement of %s: %s was removed.\nSetup will reinstall its devices from the recorded package."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c plan_nt",
+      "text": "unfinished driver-store replacement"
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c plan_nt",
+      "text": "Cannot continue: the driver-store work file cannot be read; nothing is\nchanged."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c print_plan",
+      "text": "    Setup will reinstall it from this package."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c restage_manual_advice",
+      "text": "To try the replacement explicitly, select the driver-store option\non the Components page."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c trap_scan",
+      "text": "Its devices are skipped."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: %s is kept in the driver store: a tunnel port's UpperFilters\nlist is too long for rdcucm, so its devices could not all be installed again."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: the work file could not be saved; nothing was removed."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: the stored %s could not be removed (error 0x%08lX)."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: the stored %s was removed."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: the staged %s does not have this package's files.\nRun INSTALL.BAT%s again to reinstall its devices."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c stage_nt",
+      "text": "%s: the work file could not be updated."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c run_install_nt",
+      "text": "The driver-store work file could not be updated."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_image_nt",
+      "text": "%s: SetupAPI install on %s from %s"
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_install_image_nt",
+      "text": "%s: %s: SetupAPI install failed (0x%08lX, %s)"
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: %s: could not verify its driver package."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: could not verify the staged driver package."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: %s: could not verify the new binding."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: %s: Setup could not identify one driver model. Use Device Manager's Update Driver with the package folder."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_preview_image_nt",
+      "text": "%s: Setup would update the installed driver."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_preview_image_nt",
+      "text": "%s: Setup could not check for an installed driver update."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c restage_manual_advice",
+      "text": "To try the replacement explicitly, run INSTALL.BAT /restage."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_discard_image_nt, fn_stage_image_nt, cls_stage_one",
+      "text": "%s: Setup retained the staged package %s."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: Setup could not record the pending restart."
+    },
+    {
+      "set": "0159",
+      "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
+      "text": "%s: Use Device Manager's Update Driver with the package folder."
     }
   ],
   "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037."

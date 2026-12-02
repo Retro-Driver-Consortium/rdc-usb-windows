@@ -75,6 +75,8 @@ param(
     [string[]]$Arch = @("x86", "amd64"),
     [ValidateSet("release", "qemu")]
     [string[]]$Flavour = @("release", "qemu"),
+    [ValidateSet("All", "Bus", "Cm", "Network")]
+    [string]$Target = "All",
     [string]$CoreDir = "",
     [string]$Ddk = "",
     [string]$Wdk = ""
@@ -84,13 +86,20 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 . (Join-Path $PSScriptRoot "driverver.ps1")
+if ($env:RDCU_RELEASE_BUILD -eq "1") {
+    . (Join-Path $PSScriptRoot "release-command.ps1")
+    # WDK/DDK build.exe is x86, so check PATH in the same filesystem view.
+    $kitShell = Join-Path $env:SystemRoot "SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $kitShell -PathType Leaf)) { $kitShell = "powershell.exe" }
+    $releaseBuildCommand = """$kitShell"" -NoProfile -ExecutionPolicy Bypass -File ""$PSScriptRoot\invoke-kit-build.ps1"" -CleanPath"
+}
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
 # RDCUPFW.SYS's images of an earlier run go before any prerequisite is looked
 # for: whatever stops this build, none is left (build-pfwsys.ps1 does the same
 # when run alone).
-if ($Arch -contains "x86") {
+if ($Target -eq "All" -and $Arch -contains "x86") {
     foreach ($f in $Flavour) {
         $old = Join-Path $Root "out\wdm\x86\$f\pfw"
         if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
@@ -137,7 +146,7 @@ function Start-XhciOutput([string]$Dest, [string]$Name) {
     $pending = Join-Path $Dest "rdcuxhci.pending"
     try {
         if (-not (Test-Path -LiteralPath $Dest)) {
-            [void](New-Item -ItemType Directory -Path $Dest)
+            [void](New-Item -ItemType Directory -Path $Dest -Force)
         }
         [System.IO.File]::WriteAllText($pending, "")
     } catch {
@@ -304,10 +313,14 @@ function Build-Helper {
         $hcl,
         "set ""BUILD_ALT_DIR=$Alt""",
         "cd /d ""$hstage""",
-        "build -cZ"
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") { $releaseBuildCommand } else { "build -cZ" })
     )
     [System.IO.File]::WriteAllText($hcmdFile, (($hcmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$hcmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        Assert-ReleaseBatch $hcmdFile
+        & cmd /c "`"$hcmdFile`"" | Out-Host
+    }
+    else { & cmd /c "`"$hcmdFile`"" | Out-Null }
     $himage = Join-Path $hstage "obj$Alt\i386\rdcuhlpr.sys"
     $herr = Join-Path $hstage "build$Alt.err"
     $hlog = Join-Path $hstage "build$Alt.log"
@@ -460,10 +473,14 @@ function Build-ConnectionManager {
         $ccl,
         "set ""BUILD_ALT_DIR=$Alt""",
         "cd /d ""$cdir""",
-        "build -cZ"
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") { $releaseBuildCommand } else { "build -cZ" })
     )
     [System.IO.File]::WriteAllText($ccmdFile, (($ccmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$ccmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        Assert-ReleaseBatch $ccmdFile
+        & cmd /c "`"$ccmdFile`"" | Out-Host
+    }
+    else { & cmd /c "`"$ccmdFile`"" | Out-Null }
     $cimage = Join-Path $cdir "obj$Alt\$ObjArch\rdcucm.sys"
     $cerr = Join-Path $cdir "build$Alt.err"
     $clog = Join-Path $cdir "build$Alt.log"
@@ -573,10 +590,14 @@ function Build-Network {
         $ncl,
         "set ""BUILD_ALT_DIR=$Alt""",
         "cd /d ""$ndir""",
-        "build -cZ"
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") { $releaseBuildCommand } else { "build -cZ" })
     )
     [System.IO.File]::WriteAllText($ncmdFile, (($ncmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-    & cmd /c "`"$ncmdFile`"" | Out-Null
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        Assert-ReleaseBatch $ncmdFile
+        & cmd /c "`"$ncmdFile`"" | Out-Host
+    }
+    else { & cmd /c "`"$ncmdFile`"" | Out-Null }
     $nimage = Join-Path $ndir "obj$Alt\$ObjArch\$Image.sys"
     $nerr = Join-Path $ndir "build$Alt.err"
     $nlog = Join-Path $ndir "build$Alt.log"
@@ -619,63 +640,69 @@ foreach ($a in $Arch) {
         $name = "$a $fl"
         Write-Step "src\wdm: rdcuxhci.sys, $name"
         $dest = Join-Path $Root "out\wdm\$a\$fl"
-        # Packaging must refuse the directory until all xHCI files are published.
-        if (-not (Start-XhciOutput $dest $name)) { continue }
-        $stage = Join-Path $Root "out\wdm\stage\$a-$fl"
-        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-        [void](New-Item -ItemType Directory -Path $stage)
-        foreach ($f in $own + $include + $core) { Copy-Item -LiteralPath $f.FullName -Destination $stage }
-        $mcl = if ($a -eq "amd64" -and $fl -eq "qemu") { "set ""CL=/I$(New-NamedKitHeaders $kit $stage)""" } else { "set ""CL=""" }
-        $cmdFile = Join-Path $stage "rdcu-build.cmd"
-        $cmd = @(
-            "@echo off",
-            "set ""XHCI_EXTRA_DEFINES=""",
-            "set ""DDKROOT=""",
-            "call ""$kit\bin\setenv.bat"" $kit $env1 $envArgs",
-            $mcl,
-            "set ""BUILD_ALT_DIR=$alt""",
-            "cd /d ""$stage""",
-            "build -cZ"
-        )
-        [System.IO.File]::WriteAllText($cmdFile, (($cmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-        & cmd /c "`"$cmdFile`"" | Out-Null
-        $image = Join-Path $stage "obj$alt\$objArch\rdcuxhci.sys"
-        $err = Join-Path $stage "build$alt.err"
-        $wrn = Join-Path $stage "build$alt.wrn"
-        if ((Test-Path -LiteralPath $err) -or -not (Test-Path -LiteralPath $image)) {
-            $why = if (Test-Path -LiteralPath $err) { "see $err" } else { "no image; see $(Join-Path $stage "build$alt.log")" }
-            Fail "${name}: the build failed ($why)"
-            continue
+        if ($Target -in @("All", "Bus")) {
+            # Packaging must refuse the directory until all xHCI files are published.
+            if (-not (Start-XhciOutput $dest $name)) { continue }
+            $stage = Join-Path $Root "out\wdm\stage\$a-$fl"
+            if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+            [void](New-Item -ItemType Directory -Path $stage)
+            foreach ($f in $own + $include + $core) { Copy-Item -LiteralPath $f.FullName -Destination $stage }
+            $mcl = if ($a -eq "amd64" -and $fl -eq "qemu") { "set ""CL=/I$(New-NamedKitHeaders $kit $stage)""" } else { "set ""CL=""" }
+            $cmdFile = Join-Path $stage "rdcu-build.cmd"
+            $cmd = @(
+                "@echo off",
+                "set ""XHCI_EXTRA_DEFINES=""",
+                "set ""DDKROOT=""",
+                "call ""$kit\bin\setenv.bat"" $kit $env1 $envArgs",
+                $mcl,
+                "set ""BUILD_ALT_DIR=$alt""",
+                "cd /d ""$stage""",
+                $(if ($env:RDCU_RELEASE_BUILD -eq "1") { $releaseBuildCommand } else { "build -cZ" })
+            )
+            [System.IO.File]::WriteAllText($cmdFile, (($cmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+            if ($env:RDCU_RELEASE_BUILD -eq "1") {
+                Assert-ReleaseBatch $cmdFile
+                & cmd /c "`"$cmdFile`"" | Out-Host
+            }
+            else { & cmd /c "`"$cmdFile`"" | Out-Null }
+            $image = Join-Path $stage "obj$alt\$objArch\rdcuxhci.sys"
+            $err = Join-Path $stage "build$alt.err"
+            $wrn = Join-Path $stage "build$alt.wrn"
+            if ((Test-Path -LiteralPath $err) -or -not (Test-Path -LiteralPath $image)) {
+                $why = if (Test-Path -LiteralPath $err) { "see $err" } else { "no image; see $(Join-Path $stage "build$alt.log")" }
+                Fail "${name}: the build failed ($why)"
+                continue
+            }
+            & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log (Join-Path $stage "build$alt.log") -IncludeLinker
+            if ($LASTEXITCODE -ne 0) {
+                Fail "${name}: xHCI build warning check failed"
+                continue
+            }
+            if (-not (Set-ImagePdbName $image)) { Fail "${name}: the .pdb's name in the image could not be set (above)"; continue }
+            Copy-Item -LiteralPath $image -Destination $dest -Force
+            $pdb = Join-Path $stage "obj$alt\$objArch\rdcuxhci.pdb"
+            if (Test-Path -LiteralPath $pdb) { Copy-Item -LiteralPath $pdb -Destination $dest -Force }
+            Remove-Item -LiteralPath $image -Force
+            if ($a -eq "x86" -and -not (Build-Helper $fl $alt $dest)) { continue }
+            $text = [System.IO.File]::ReadAllText((Join-Path $wdm $inf), [System.Text.Encoding]::ASCII)
+            if (-not $text.Contains($placeholder)) { Fail "${a}: $inf holds no $placeholder"; continue }
+            [System.IO.File]::WriteAllText((Join-Path $dest "rdcuxhci.inf"), (Set-DriverVerDate $text $date $Root),
+                [System.Text.Encoding]::ASCII)
+            if (-not (Complete-XhciOutput $dest $name)) { continue }
+            $warnings = 0
+            if (Test-Path -LiteralPath $wrn) {
+                $warnings = @(Get-Content -LiteralPath $wrn | Where-Object { $_ -match "warning [A-Z]+\d+" }).Count
+            }
+            $size = (Get-Item -LiteralPath (Join-Path $dest "rdcuxhci.sys")).Length
+            Write-Ok "${name}: out\wdm\$a\$fl\rdcuxhci.sys, $size bytes, $warnings compiler or linker warning line(s)"
+            $before = $failed
+            Test-PackageFolder $dest
+            if ($failed -eq $before) { Write-Ok "${name}: every file rdcuxhci.inf's [SourceDisksFiles] names is in out\wdm\$a\$fl" }
         }
-        & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log (Join-Path $stage "build$alt.log") -IncludeLinker
-        if ($LASTEXITCODE -ne 0) {
-            Fail "${name}: xHCI build warning check failed"
-            continue
-        }
-        if (-not (Set-ImagePdbName $image)) { Fail "${name}: the .pdb's name in the image could not be set (above)"; continue }
-        Copy-Item -LiteralPath $image -Destination $dest -Force
-        $pdb = Join-Path $stage "obj$alt\$objArch\rdcuxhci.pdb"
-        if (Test-Path -LiteralPath $pdb) { Copy-Item -LiteralPath $pdb -Destination $dest -Force }
-        Remove-Item -LiteralPath $image -Force
-        if ($a -eq "x86" -and -not (Build-Helper $fl $alt $dest)) { continue }
-        $text = [System.IO.File]::ReadAllText((Join-Path $wdm $inf), [System.Text.Encoding]::ASCII)
-        if (-not $text.Contains($placeholder)) { Fail "${a}: $inf holds no $placeholder"; continue }
-        [System.IO.File]::WriteAllText((Join-Path $dest "rdcuxhci.inf"), (Set-DriverVerDate $text $date $Root),
-            [System.Text.Encoding]::ASCII)
-        if (-not (Complete-XhciOutput $dest $name)) { continue }
-        $warnings = 0
-        if (Test-Path -LiteralPath $wrn) {
-            $warnings = @(Get-Content -LiteralPath $wrn | Where-Object { $_ -match "warning [A-Z]+\d+" }).Count
-        }
-        $size = (Get-Item -LiteralPath (Join-Path $dest "rdcuxhci.sys")).Length
-        Write-Ok "${name}: out\wdm\$a\$fl\rdcuxhci.sys, $size bytes, $warnings compiler or linker warning line(s)"
-        $before = $failed
-        Test-PackageFolder $dest
-        if ($failed -eq $before) { Write-Ok "${name}: every file rdcuxhci.inf's [SourceDisksFiles] names is in out\wdm\$a\$fl" }
-        if ($cmOwn.Count -gt 0) {
+        if ($Target -in @("All", "Cm") -and $cmOwn.Count -gt 0) {
             Build-ConnectionManager $a $fl $alt $kit $envArgs $env1 $objArch $dest
         }
-        if ($netOwn.Count -gt 0) {
+        if ($Target -in @("All", "Network") -and $netOwn.Count -gt 0) {
             # Both miniports publish the same INF. Finish both cleanups
             # before either can republish it after a cleanup failure.
             $ndest = Join-Path $dest "net"
@@ -690,14 +717,14 @@ foreach ($a in $Arch) {
     }
 }
 # ---- src\wdm\pfw: RDCUPFW.SYS, x86, in its own script ------------------------------
-if (($Arch -contains "x86") -and (Test-Path -LiteralPath (Join-Path $wdm "pfw\sources") -PathType Leaf)) {
+if ($Target -eq "All" -and ($Arch -contains "x86") -and (Test-Path -LiteralPath (Join-Path $wdm "pfw\sources") -PathType Leaf)) {
     # One run for every flavour, so that a failure takes them all back; in this
     # process, since a command line passes no array.
     & (Join-Path $PSScriptRoot "build-pfwsys.ps1") -Root $Root -Flavour $Flavour -Ddk $Ddk
     if ($LASTEXITCODE -ne 0) { Fail "rdcupfw.sys: build-pfwsys.ps1 failed ($LASTEXITCODE)" }
 }
 # ---- src\wdm\mark: the mark service, in its own script ------------------------------
-if (Test-Path -LiteralPath (Join-Path $wdm "mark\rdcumark.c") -PathType Leaf) {
+if ($Target -eq "All" -and (Test-Path -LiteralPath (Join-Path $wdm "mark\rdcumark.c") -PathType Leaf)) {
     & (Join-Path $PSScriptRoot "build-mark.ps1") -Root $Root -Arch $Arch -CoreDir $CoreDir -Wdk $Wdk
     if ($LASTEXITCODE -ne 0) { Fail "rdcumark: build-mark.ps1 failed ($LASTEXITCODE)" }
 }

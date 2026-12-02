@@ -208,14 +208,7 @@ try {
     }
     foreach ($s in @(Get-ChildItem (Join-Path $CoreDir "src\xhci\*.c") | Sort-Object Name | ForEach-Object { $_.FullName })) {
         $o = "$Dir\core-" + [System.IO.Path]::GetFileNameWithoutExtension($s) + ".obj"
-        # The pinned core has one unused local in this translation unit.
-        $localFlags = @()
-        if ([IO.Path]::GetFileName($s) -eq "xhci_hubctl.c") {
-            $quiet = Join-Path $Dir "unused.h"
-            [IO.File]::WriteAllText($quiet, "#pragma warning(disable:4101)`r`n", [Text.Encoding]::ASCII)
-            $localFlags = @("/FI$quiet")
-        }
-        [void](Run "$vc\CL.EXE" ($cf + $localFlags + @("/Fo$o", $s)))
+        [void](Run "$vc\CL.EXE" ($cf + @("/Fo$o", $s)))
         $objs += $o
     }
     $rsp = Join-Path $Dir "link.rsp"

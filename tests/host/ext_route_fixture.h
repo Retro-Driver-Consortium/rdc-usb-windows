@@ -38,15 +38,12 @@ typedef struct { DWORD dwFileAttributes, nFileSizeHigh, nFileSizeLow; char cFile
 #include "test_harness.h"
 #include "../installer/rdcu_inst_eng.h"
 #include "../installer/rdcu_inst_una.h"
-#include "../installer/rdcu_inst_ext.h"
 
 static char output[32768];
 static const char *answers[3];
 static int asked, cancelAsk, writes, saved, failCopy, badCopy, failSave;
 static int attrError = 2;
 static unsigned long attrs = FILE_ATTRIBUTE_DIRECTORY;
-static char *original;
-static size_t originalSize;
 typedef struct FX_FILE {
     char path[512];
     char sha[65];
@@ -54,7 +51,10 @@ typedef struct FX_FILE {
     int state;
     char *bytes;
 } FX_FILE;
-static FX_FILE files[32];
+#ifndef FX_FILE_MAX
+#define FX_FILE_MAX 32
+#endif
+static FX_FILE files[FX_FILE_MAX];
 static int fileCount;
 static FX_FILE *fx_file(const char *path)
 {
@@ -114,20 +114,6 @@ static void fx_reset(void)
     answers[0] = answers[1] = answers[2] = NULL; asked = 0; cancelAsk = 0;
     writes = saved = failCopy = badCopy = failSave = 0;
     output[0] = 0; attrs = FILE_ATTRIBUTE_DIRECTORY; attrError = 2;
-}
-/* Optional original vendor artifact stays outside the tracked tree. A supplied
- * artifact must be the exact recorded input, and is never silently substituted. */
-static void fx_original(void)
-{
-    const char *p = getenv("RDCU_EXT_FTDI_INF"); FILE *f; long n; char sha[65];
-    if (!p) { puts("Original FTDI INF not supplied (RDCU_EXT_FTDI_INF)."); return; }
-    f = fopen(p, "rb"); CHECK(f != NULL, "original FTDI INF opens");
-    if (!f) return;
-    fseek(f, 0, SEEK_END); n = ftell(f); rewind(f);
-    original = (char *)malloc(n + 1); originalSize = fread(original, 1, n, f);
-    original[originalSize] = 0; fclose(f);
-    inst_sha256((const unsigned char *)original, originalSize, sha);
-    CHECK(inst_eq(sha, instExtOld[1].InfSha), "original FTDI INF exact hash");
 }
 #define GetFileAttributesA fx_attrs
 #define GetLastError fx_error

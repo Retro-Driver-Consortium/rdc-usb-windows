@@ -30,14 +30,13 @@ E0CM.EXE (tests/guests/build-e0cm.cmd). --bases names a text file of
 here. "all" runs "one" for each profile as a process of its own, at most
 --jobs at once, each on its own ports, then "summary".
 
-The boots, the poller, the dialogs and the record are
+The boots, logon bootstrap, dialogs and record are
 tests/guests/run_e0.py's, imported, not copied; the guest's phases are
 this folder's guest\\MLEG.CMD and guest\\MLEG.BAT, put on the medium under
-the names E0POLL looks for.
+the E0LEG names selected by the logon bootstrap.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import random
@@ -54,9 +53,8 @@ import qemuguest as q      # noqa: E402
 import run_e0              # noqa: E402
 import evaluate_e0 as EV   # noqa: E402
 import legs as L           # noqa: E402
-from rig98.rig98_plan import desktop_up
 
-E0_GUEST = os.path.join(HERE, '..', 'guest')
+E0_GUEST = run_e0.GUEST_DIR
 M_GUEST = os.path.join(HERE, 'guest')
 
 # 98 SE without NUSB: xHCI98's image of 98 SE with SweetLow's USB 2.0 stack
@@ -66,7 +64,7 @@ run_e0.PROFILES['98se-sl'] = dict(run_e0.PROFILES['98se'], name='Windows 98 SE (
 # The 64-bit systems, with the machines their bases were installed under:
 # Vista and 7 x64 as tests/guests/rdcu-nt/run_rdcu.py's PROFILES (xHCI98's
 # images, which open Windows Boot Manager's menu or Advanced Boot Options
-# at every start: walked by run_rdcu's boot_menu), XP x64 and 10 x64 as
+# at every start: walked by the matrix boot watcher), XP x64 and 10 x64 as
 # tests/guests/installer/inst_run.py's (10 x64: the i440FX base).
 _NT6_X64 = ['-machine', 'pc', '-cpu', 'qemu64', '-smp', '2', '-accel', 'tcg,thread=multi',
             '-m', '2048', '-rtc', 'base=localtime']
@@ -98,20 +96,6 @@ run_e0.PROFILES['8164'] = dict(name='Windows 8.1 x64 (i440FX base)', family='nt'
 
 ORDER = ['98se', '98se-sl', 'me', '2000', 'xp', 'vista', '7', '10', 'xp64', 'vista64', '764', '1064pc', '8164']
 
-
-def _boot_menu():
-    """run_rdcu.py's Reading.boot_menu, imported, not copied: loaded under
-    a name of its own, with this folder's qemuguest and screens already
-    loaded, so that its imports take them."""
-    path = os.path.join(HERE, '..', 'rdcu-nt', 'run_rdcu.py')
-    keep = list(sys.path)
-    try:
-        spec = importlib.util.spec_from_file_location('matrix_run_rdcu', path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-    finally:
-        sys.path[:] = keep
-    return mod.Reading.boot_menu
 
 # The devices the guest asks for by name. Root ports 1 to 4 of qemu-xhci
 # (p2=4,p3=0: USB 2.0 ports only); behind the hub on port 1 its ports 1.1
@@ -154,7 +138,7 @@ def dev_args(name, stick_node):
     return a
 
 
-class Watch(run_e0.screens.Watcher):
+class Watch(run_e0.screens.ModalWatcher):
     """run_e0's watcher with two of its settings held: the folders a copy
     prompt is offered (run_e0's leg sets xHCI98's), and the answer to a
     restart question once the install has run (run_e0's leg answers Yes
@@ -185,6 +169,8 @@ class Watch(run_e0.screens.Watcher):
     def copy_dirs(self, v):
         self._dirs = list(Watch.dirs) if Watch.dirs else v
 
+    # Derived rigs still override this property. ModalWatcher leaves
+    # generic questions unanswered until their specific dialog matches.
     @property
     def question_key(self):
         return 'alt-n' if Watch.installed else self._qk
@@ -201,27 +187,6 @@ class Watch(run_e0.screens.Watcher):
     def restart_key(self, v):
         self._restart_key = v
 
-    def look9x(self, s):
-        # 98 SE and ME: a system message on the blue text screen (as "Disk
-        # Write Error" or "Error Reading Disk" after the stick is unplugged
-        # during a write) stops the machine until a key: kept and answered
-        # with Escape (Cancel where the message offers Enter for a retry).
-        try:
-            n = t = 0
-            for y in range(0, s.h, 8):
-                for x in range(0, s.w, 8):
-                    t += 1
-                    if s.px(x, y) == (0, 0, 168):
-                        n += 1
-            if t and n * 10 >= t * 9:
-                name = self.keep(s, 'bluemsg')
-                q.send_chord(self.port, 'esc')
-                self.log('9x blue system message: Escape (%s)' % name)
-                time.sleep(3)
-                return
-        except Exception:
-            pass
-        return super().look9x(s)
 
 
 class PendingInstall(RuntimeError):
@@ -230,6 +195,7 @@ class PendingInstall(RuntimeError):
 
 class Matrix(run_e0.Reading):
     watch_class = Watch
+    setup_watch_class = run_e0.screens.ModalWatcher
 
     def __init__(self, a):
         super().__init__(a)
@@ -240,8 +206,6 @@ class Matrix(run_e0.Reading):
         self.cd_drive = None
         self.fixture_failure = None
         self.post_rescan_source_turns = None
-        if self.p.get('boot_menu'):
-            self.boot_menu = _boot_menu().__get__(self)
 
     def find_uac1(self):
         # The package's own copy of the test set's uac1 (make_pkg.py:
@@ -367,6 +331,35 @@ class Matrix(run_e0.Reading):
                 return leg
         return None
 
+    def signing_key(self, window, key):
+        if key == 'alt-s':
+            window = 'properties-hardware'
+        if not self.setup_input(self.setup_watcher(), window, key):
+            raise RuntimeError('setup: expected %s before %s' % (window, key))
+
+    def boot_menu(self):
+        screens = run_e0.screens
+        scratch = os.path.join(self.dir, 'g.ppm')
+        acted = False
+        for _ in range(16):
+            try:
+                screen = q.grab(self.qmp, scratch)
+            except (OSError, q.QmpError, ValueError):
+                return acted
+            if not screens.fixed_match(screen, 'advanced-boot-options'):
+                return acted
+            if screens.fixed_match(screen, 'start-windows-normally'):
+                self.shot('bootmenu-chosen')
+                q.send_chord(self.qmp, 'ret')
+                time.sleep(5)
+                return True
+            q.send_chord(self.qmp, 'down')
+            acted = True
+            time.sleep(0.8)
+        self.shot('bootmenu-unrecognised')
+        self.note('modal not recognised (bootmenu-unrecognised.png)')
+        return acted
+
     def wait_desktop(self, proc, minimum, maximum):
         if not self.p.get('boot_menu'):
             return super().wait_desktop(proc, minimum, maximum)
@@ -384,6 +377,7 @@ class Matrix(run_e0.Reading):
     def prepare(self):
         if os.path.exists(self.dir):
             raise SystemExit('%s exists already: a reading starts from a new folder' % self.dir)
+        helper = self.guest_helper()
         self.install_tool()
         os.makedirs(self.shots)
         fmt = q.image_format(self.qimg, self.a.base)
@@ -392,9 +386,7 @@ class Matrix(run_e0.Reading):
         self.note('overlay over %s (%s)' % (os.path.basename(self.a.base), fmt))
         m = os.path.join(self.dir, 'medium')
         os.makedirs(os.path.join(m, 'E0DATA'))
-        for f in os.listdir(E0_GUEST):
-            if f.upper().endswith(('.BAT', '.CMD', '.VBS', '.REG')) and not f.upper().startswith('E0LEG'):
-                shutil.copy(os.path.join(E0_GUEST, f), m)
+        self.stage_guest(m, helper, matrix=True)
         for f in os.listdir(M_GUEST):
             shutil.copy(os.path.join(M_GUEST, f), m)
         shutil.move(os.path.join(m, 'MLEG.CMD'), os.path.join(m, 'E0LEG.CMD'))
@@ -426,6 +418,8 @@ class Matrix(run_e0.Reading):
         self.stick = os.path.join(self.dir, 'stick.qcow2')
         q.make_fat_image(self.qimg, src, self.stick)
         self.pkg = {}
+        if helper:
+            self.pkg['E0HELP.EXE'] = q.sha256_file(os.path.join(m, 'E0HELP.EXE'))
         for root, _, files in os.walk(os.path.join(m, 'PKG')):
             for f in files:
                 p = os.path.join(root, f)
@@ -494,19 +488,13 @@ class Matrix(run_e0.Reading):
     def setup_screen(self, watcher):
         screens = run_e0.screens
         screen = q.grab(self.qmp, os.path.join(self.dir, 'g.ppm'))
-        if screens.blue_message(screen):
-            kind = 'message'
-        else:
-            kind = screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
-            if kind == 'other' and desktop_up(screen.px, screen.w, screen.h):
-                # ME's background can be the same gray as the taskbar.
-                # Look for the taskbar's raised top edge across the screen.
-                columns = (screen.w // 3, screen.w // 2, 2 * screen.w // 3)
-                if any(all(min(screen.px(x, y)) > 235 for x in columns)
-                       for y in range(screen.h - 48, screen.h - 12)):
-                    kind = 'desktop'
+        if screens.fixed_match(screen, screens.desktop_kind(self.a.guest)):
+            return 'desktop'
+        if self.dismiss_shell(screen, 'run'):
+            return 'run'
+        kind = screens.modal98(screen)
         self.setup_dialog(watcher, kind, screen)
-        return kind
+        return kind or 'other'
 
     def setup_poller(self, proc, watcher, serial, deadline):
         """Return True after E0SETUP, or False at an accepted wizard restart."""
@@ -552,7 +540,9 @@ class Matrix(run_e0.Reading):
                     attempts += 1
                     self.note('setup: starting E0SETUP on %s: (try %d)' % (letter, attempts))
                     try:
-                        self.run_box('%s:\\E0SETUP.BAT %s' % (letter, letter))
+                        sent = self.run_box('%s:\\E0SETUP.BAT %s' % (letter, letter))
+                        if sent is False:
+                            self.note('setup: Run command withheld')
                     except (OSError, q.QmpError) as err:
                         self.note('setup: Run input interrupted: %s' % err)
                     next_try = time.monotonic() + 120
@@ -583,7 +573,7 @@ class Matrix(run_e0.Reading):
         proc = self.start(tag)
         serial = os.path.join(self.dir, 'serial-%s.log' % tag)
         try:
-            w = run_e0.screens.Watcher(self.qmp, self.layout, '9x', self.shots, self.note)
+            w = run_e0.screens.ModalWatcher(self.qmp, self.layout, '9x', self.shots, self.note)
             w.prefix = tag + '-'
             w.question_key = getattr(self, 'setup_question_key', 'ret')
             w.restart_key = getattr(self, 'setup_restart_key', 'ret')
@@ -596,7 +586,10 @@ class Matrix(run_e0.Reading):
             # On ME the keys of one such Run command were lost once.
             exit_setup = self.setup_exit()
             for attempt in range(3):
-                self.run_box(exit_setup)
+                if self.run_box(exit_setup) is False:
+                    self.note('setup: shut down command withheld (try %d)' % (attempt + 1))
+                    time.sleep(5)
+                    continue
                 if self.wait_off(proc, 150):
                     break
                 self.shot('setup-off-%d' % attempt)
@@ -814,6 +807,12 @@ class Matrix(run_e0.Reading):
             merged = dict(prev.get(k) or {})
             merged.update(rec.get(k) or {})
             rec[k] = merged
+        held = dict(prev.get('kbd_withheld') or {})
+        for k in (rec.get('kbd_tokens') or {}):
+            held.pop(k, None)  # this run read the check again
+        held.update(rec.get('kbd_withheld') or {})
+        rec['kbd_withheld'] = held
+        rec['gate_misses'] = list(prev.get('gate_misses') or []) + list(rec.get('gate_misses') or [])
         rec['not_plugged'] = sorted(set(prev.get('not_plugged') or []) | set(rec.get('not_plugged') or []))
         attempts = list(prev.get('attempts') or [])
         if not attempts and prev:
@@ -930,7 +929,11 @@ def evaluate(d):
     back = rec.get('stick_readback_sha256', {})
     want = rec.get('rand_sha256')
 
+    withheld = rec.get('kbd_withheld') or {}
+
     def c(k):
+        if k in withheld:
+            return 'INCOMPLETE (rig: input withheld)'
         return checks.get(k, ('-', ''))[0]
 
     def host(n):
@@ -1059,7 +1062,9 @@ def evaluate_legs(d, rec, checks, exits, logs, host):
             continue
         dbg = _read(os.path.join(d, 'debugcon-%s.log' % tag)) or ''
         mine = sorted((k, v) for k, v in checks.items() if k == n or k.startswith(n + '-'))
+        held = rec.get('kbd_withheld') or {}
         parts = ['%s %s%s' % (k[len(n) + 1:] or 'check', v[0], (' ' + v[1]) if v[0] == 'FAIL' and v[1] else '')
+                 if k not in held else '%s INCOMPLETE (rig: input withheld)' % (k[len(n) + 1:] or 'check')
                  for k, v in mine]
         parts += ['%s exit %s' % (k[len(n) + 1:], v) for k, v in sorted(exits.items()) if k.startswith(n + '-')]
         if kind in ('dev', 'dbgview', 'inject'):
@@ -1156,9 +1161,13 @@ def verdict(r, ok, pending_install_stop=False):
     if failure:
         r.note('reading fixture failure: ' + failure)
     r.note('reading %s' % ('ended (E0 END seen)' if ok else 'did not reach its end'))
+    held = rec.get('kbd_withheld') or {}
     fails = [m[1] for line in rec.get('lines', [])
              if (m := re.match(r'E0 CHECK (\S+) FAIL(?: |$)', line))
-             and m[1] != 'fixture-pending-install']
+             and m[1] != 'fixture-pending-install' and m[1] not in held]
+    if held:
+        r.note('%d keyboard check(s) INCOMPLETE (rig: input withheld, no key sent): %s' % (
+            len(held), ' / '.join(sorted(held))))
     want = rec.get('rand_sha256')
     back = rec.get('stick_readback_sha256') or {}
     if want:
@@ -1170,7 +1179,7 @@ def verdict(r, ok, pending_install_stop=False):
         return code
     if failure and (ok or pending_install_stop):
         return FIXTURE_EXIT
-    if not ok:
+    if not ok or held:
         return 1
     return 0
 
@@ -1317,6 +1326,8 @@ def run_all(a):
             cmd = [sys.executable, os.path.abspath(__file__), 'one', '--guest', g, '--base', bases[g][0],
                    '--package', a.package, '--e0cm', a.e0cm, '--work', a.work, '--port', str(port0 + 3 * s),
                    '--qemu', a.qemu] + leg_argv(a)
+            if getattr(a, 'e0help', None):
+                cmd += ['--e0help', a.e0help]
             if len(bases[g]) > 1:
                 cmd += ['--cdrom', bases[g][1]]
             log = open(os.path.join(a.work, 'run-%s.log' % g), 'w')
@@ -1383,6 +1394,7 @@ def main():
     o.add_argument('--base', required=True)
     o.add_argument('--package', required=True)
     o.add_argument('--e0cm', required=True)
+    o.add_argument('--e0help', help='pinned E0HELP.EXE for the Win32 logon helper')
     o.add_argument('--work', required=True)
     o.add_argument('--port', type=int, required=True)
     o.add_argument('--cdrom')
@@ -1394,6 +1406,7 @@ def main():
     al.add_argument('--bases', required=True)
     al.add_argument('--package', required=True)
     al.add_argument('--e0cm', required=True)
+    al.add_argument('--e0help', help='pinned E0HELP.EXE for the Win32 logon helper')
     al.add_argument('--work', required=True)
     al.add_argument('--guests')
     al.add_argument('--jobs', type=int, default=3, choices=(1, 2, 3),

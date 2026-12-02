@@ -218,15 +218,50 @@ function Test-ToolKit {
     return "no toolchain $Tool"
 }
 
+. (Join-Path $PSScriptRoot "release-command.ps1")
+
+function Test-ToolCommandList {
+    param($Kits, [string]$Tool, [string]$Dir, [string[]]$Commands)
+    if ($env:RDCU_RELEASE_BUILD -ne "1" -or !$Commands.Count) { return $false }
+    foreach ($command in $Commands) {
+        if ($command -match '[\r\n]') { return $false }
+    }
+    $prefix = Join-Path $Dir ("rdcu-audit-" + [guid]::NewGuid().ToString("N"))
+    $list = "$prefix.txt"
+    $batch = "$prefix.cmd"
+    $level = if ($Tool -eq "watcom") { 4 } else { 3 }
+    $python = Get-ReleaseAuditPython
+    $lines = @("@echo off") + (Get-ToolEnv $Kits $Tool) + @(
+        "cd /d ""$Dir""",
+        ('"{0}" -I -B "{1}\build-release.py" --audit-program "{2}" {3}' -f $python, $PSScriptRoot, $list, $level))
+    try {
+        [IO.File]::WriteAllLines($list, $Commands, [Text.Encoding]::ASCII)
+        [IO.File]::WriteAllLines($batch, $lines, [Text.Encoding]::ASCII)
+        & cmd /c "`"$batch`"" | Out-Host
+        if ($LASTEXITCODE -eq 2) { return $false }
+        if ($LASTEXITCODE -ne 0) { throw "Release program audit failed" }
+        return $true
+    } finally {
+        Remove-Item -LiteralPath $list, $batch -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-ToolCmd {
     # Runs one command line in a child cmd with the toolchain's environment,
     # in $Dir. Returns @{ Code; Output }.
-    param($Kits, [string]$Tool, [string]$Dir, [string]$Command)
+    param($Kits, [string]$Tool, [string]$Dir, [string]$Command, [switch]$AlreadyAudited)
     $cmdFile = Join-Path $Dir ("rdcu-step-{0}.cmd" -f ([guid]::NewGuid().ToString("N").Substring(0, 8)))
-    $lines = @("@echo off") + (Get-ToolEnv $Kits $Tool) + @("cd /d ""$Dir""", $Command)
+    $lines = @("@echo off") + (Get-ToolEnv $Kits $Tool) + @("cd /d ""$Dir""")
+    $level = if ($Tool -eq "watcom") { 4 } else { 3 }
+    if (!$AlreadyAudited) { $lines += @(Get-ReleaseCommandCheck ($lines.Count + 2) $level) }
+    $lines += $Command
     [System.IO.File]::WriteAllText($cmdFile, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
     $out = & cmd /c "`"$cmdFile`"" 2>&1
     $code = $LASTEXITCODE
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        $out | ForEach-Object { Write-Host "$_" }
+        $out = @($out | Where-Object { "$_" -notlike "RELEASE *" })
+    }
     Remove-Item -LiteralPath $cmdFile -Force
     return @{ Code = $code; Output = (@($out) | ForEach-Object { "$_" }) }
 }
@@ -263,13 +298,19 @@ function Invoke-Program {
     $objDir = Join-Path $dir ("obj-units-" + $P.Name.ToLowerInvariant().Replace(".", "-"))
     if (Test-Path -LiteralPath $objDir) { Remove-Item -LiteralPath $objDir -Recurse -Force }
     [void](New-Item -ItemType Directory -Path $objDir)
-    foreach ($u in $P.Units) {
+    $units = @(foreach ($u in $P.Units) {
         if (-not (Test-Path -LiteralPath (Join-Path $dir $u.File))) { continue }
-        if ($P.Tool -eq "watcom") {
-            $r = Invoke-ToolCmd $Kits $P.Tool $dir "wcc $($u.Flags) -fo=""$objDir\\"" $($u.File)"
+        $command = if ($P.Tool -eq "watcom") {
+            "wcc $($u.Flags) -fo=""$objDir\\"" $($u.File)"
         } else {
-            $r = Invoke-ToolCmd $Kits $P.Tool $dir "cl /nologo /c $($u.Flags) /Fo""$objDir\\"" $($u.File)"
+            "cl /nologo /c $($u.Flags) /Fo""$objDir\\"" $($u.File)"
         }
+        @{ File = $u.File; Command = $command }
+    })
+    $audited = Test-ToolCommandList $Kits $P.Tool $dir @($units | ForEach-Object { $_.Command })
+    foreach ($u in $units) {
+        $r = Invoke-ToolCmd $Kits $P.Tool $dir $u.Command -AlreadyAudited:$audited
+        if ($env:RDCU_RELEASE_BUILD -eq "1") { $report += @($r.Output) }
         if ($r.Code -ne 0) {
             $unitFails++
             $report += "  unit $($u.File): does not compile: $(Get-FirstError $r.Output)"
@@ -286,8 +327,10 @@ function Invoke-Program {
     }
     $out = Join-Path $dir $P.Output
     if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
+    $audited = Test-ToolCommandList $Kits $P.Tool $dir @($P.Steps | ForEach-Object { $_.Command })
     foreach ($s in $P.Steps) {
-        $r = Invoke-ToolCmd $Kits $P.Tool $dir $s.Command
+        $r = Invoke-ToolCmd $Kits $P.Tool $dir $s.Command -AlreadyAudited:$audited
+        if ($env:RDCU_RELEASE_BUILD -eq "1") { $report += @($r.Output) }
         if ($r.Code -ne 0) {
             return @{ Built = $false; Report = @("$($P.Name): not built: the step '$($s.Command)' failed: $(Get-FirstError $r.Output)") + $report; Image = $null }
         }

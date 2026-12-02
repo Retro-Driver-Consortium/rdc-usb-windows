@@ -154,19 +154,11 @@ static NTW_RUN run;
 static NTW_PLAN plan;
 static void reset(void)
 {
-    FX_FILE *f;
     fx_reset(); memset(&run, 0, sizeof(run)); memset(&plan, 0, sizeof(plan));
     audioAsked = 0;
     keyCount = valCount = foreignKey = failRegistry = bootKey = failKeyDelete = 0;
     strcpy(recText, NTI_REC_HEAD "\r\n");
     strcpy(plan.Root, "C:\\PKG"); strcpy(plan.Drv, "C:\\WIN\\SYSTEM32\\drivers"); strcpy(plan.Dir, "C:\\INSTALL");
-    /* Use table paths, so a changed candidate path is covered as well. */
-    { char p[512]; sprintf(p, "C:\\PKG\\%s\\%s", INST_EXT_DIR, instExtOld[0].Rel); fx_add(p, instExtOld[0].Sha); }
-    if (original) {
-        char p[512]; sprintf(p, "C:\\PKG\\%s\\%s", INST_EXT_DIR, instExtOld[1].Rel); fx_add(p, instExtOld[1].Sha);
-        sprintf(p, "C:\\PKG\\%s\\%s", INST_EXT_DIR, instExtOld[1].InfRel);
-        f = fx_add(p, instExtOld[1].InfSha); f->bytes = original; f->size = originalSize;
-    }
     answers[0] = "1"; answers[1] = "USB\\VID_0403&PID_6001";
 }
 static void boot_upgrade(void)
@@ -223,6 +215,35 @@ static void uninstall(int changed)
     CHECK_EQ(key_there("SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\libusb0"), NTI_ABSENT, "recorded binding removed");
     free(unHeld); unHeld = NULL;
 }
+
+static void base_receipt_uninstall(int changed)
+{
+    const char *image = "C:\\WIN\\SYSTEM32\\drivers\\libusb0.sys";
+    const char *inf = "C:\\INSTALL\\rdculib.inf";
+    const char *key = "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\libusb0";
+    char hash[65];
+    unsigned long size;
+    HKEY handle;
+
+    reset();
+    inst_sha256((const unsigned char *)"old", 3, hash);
+    fx_add(image, hash);
+    fx_file(image)->bytes = "old";
+    fx_file(image)->size = 3;
+    inst_sha256((const unsigned char *)"inf", 3, hash);
+    fx_add(inf, hash);
+    fx_file(inf)->bytes = "inf";
+    fx_file(inf)->size = 3;
+    CHECK(file_hash(image, &size, hash) && rec_add(NTI_REC_FILE, image, size, hash),
+          "seed the old Setup image receipt");
+    CHECK(file_hash(inf, &size, hash) && rec_add(NTI_REC_INF, inf, size, hash),
+          "seed the old Setup INF receipt");
+    CHECK(rec_add(NTI_REC_KEY, key, 0, NULL) && rec_save() &&
+          key_make(HKEY_LOCAL_MACHINE, key, &handle), "seed the old hosted binding receipt");
+    uninstall(changed);
+    CHECK(!file_state(inf), "uninstall deletes the recorded INF");
+}
+
 /* Use the package INFs already staged by the host runner. */
 static void plan_inf(const char *name, char *bytes, size_t cap)
 {
@@ -446,77 +467,13 @@ static void audio_uninstall(void)
 int main(void)
 {
     static NTW_FRONT front = { fx_out, fx_out, ask };
-    int i, before;
     RdcuHostNoDialogs();
-    fr = &front; fx_original();
+    fr = &front;
     boot_upgrade();
-    for (i = 0; i < 7; i++) {
-        reset();
-        if (i == 0) foreignKey = 1;
-        if (i == 1) fx_add("C:\\WIN\\SYSTEM32\\drivers\\libusb0.sys", "foreign");
-        if (i == 2) fx_add("C:\\INSTALL\\rdculib.inf", "foreign");
-        if (i == 3) {
-            char p[512]; FX_FILE *f;
-            answers[0] = "2";
-            sprintf(p, "C:\\PKG\\%s\\%s", INST_EXT_DIR, instExtOld[1].Rel);
-            f = fx_file(p); if (f) f->state = 0;
-        }
-        if (i == 4) answers[0] = "bad";
-        if (i == 5) answers[1] = "USB\\CLASS_02";
-        if (i == 6) { FX_FILE *f = fx_add("C:\\INSTALL\\rdculib.inf", "foreign"); f->state = -1; }
-        CHECK(external_plan(&run, &plan), "conflict continues the remaining install");
-        CHECK(plan.External == NULL, "conflict leaves external unselected");
-        CHECK(strstr(output, "External driver skipped:") != NULL, "clear skip message");
-        CHECK_EQ(writes, 0, "conflict writes nothing");
-    }
-    for (i = 0; i < 3; i++) { reset(); run.Yes = i == 0; run.List = i == 1; run.Window = i == 2;
-        CHECK(external_plan(&run, &plan) && !plan.External && !asked, "unattended/list/window never selects"); }
-    reset(); answers[0] = ""; CHECK(external_plan(&run, &plan) && !plan.External, "Enter selects none");
-    reset(); cancelAsk = 1; CHECK(!external_plan(&run, &plan), "cancellation still stops");
-    for (i = 0; i < 2; i++) {
-        reset(); CHECK(external_plan(&run, &plan), "libusb planned");
-        CHECK(external_install(&run, &plan), "libusb route install");
-        CHECK(run.Changed && keyCount > 1, "image and hosted registry written");
-        { int j, found = 0; for (j = 0; j < valCount; j++) if (!strcmp(vals[j].name, "HardwareIds")) {
-            found++; CHECK(!strcmp((char *)vals[j].data, answers[1]), "registry binds selected hardware id");
-            CHECK_EQ(vals[j].n, strlen(answers[1]) + 2, "no extra registry hardware ids");
-        } CHECK_EQ(found, 1, "one hosted HardwareIds value"); }
-        { int j, found = 0; for (j = 0; j < valCount; j++) if (!strcmp(vals[j].name, "Function") && *(DWORD *)vals[j].data == 1) found = 1;
-          CHECK(found, "selected model Function is one"); }
-        free(plan.External); uninstall(i);
-    }
-    for (i = 0; i < 4; i++) {
-        reset(); CHECK(external_plan(&run, &plan), "failure case planned");
-        failCopy = i == 0; badCopy = i == 1; failSave = i == 2; failRegistry = i == 3;
-        before = keyCount; CHECK(!external_install(&run, &plan), "copy/hash/record/registry failure reported");
-        if (i != 3) CHECK_EQ(keyCount, before, "failed staging never binds");
-        free(plan.External);
-    }
-    reset(); CHECK(external_install(&run, &plan) && !writes, "no selection installs nothing");
-    reset(); CHECK(external_plan(&run, &plan), "race case planned");
-    foreignKey = 1;
-    CHECK(!external_install(&run, &plan) && !writes, "new foreign key prevents staging and binding");
-    free(plan.External);
-    if (original) {
-        reset(); answers[0] = "2"; answers[1] = "USB\\VID_1234&PID_5678";
-        CHECK(external_plan(&run, &plan) && !plan.External, "unsupported FTDI model skipped");
-        CHECK(strstr(output, "External driver skipped:") != NULL, "unsupported model explained");
-        reset(); answers[0] = "2";
-        CHECK(external_plan(&run, &plan), "original FTDIBUS.INF parsed by route");
-        CHECK(plan.External != NULL, "original FTDI plan exists");
-        if (plan.External) {
-            int j, kept = 0;
-            for (j = 0; j < plan.External->IdCount; j++) if (plan.External->Ids[j].Kept) {
-                kept++; CHECK(strcmp(plan.External->Ids[j].Id, answers[1]) == 0, "FTDI keeps selected id only");
-            }
-            CHECK_EQ(kept, 1, "one original FTDI model retained");
-            CHECK(external_install(&run, &plan), "original FTDI writes through write_driver");
-            free(plan.External);
-        }
-    }
+    base_receipt_uninstall(0);
+    base_receipt_uninstall(1);
     audio_plans();
     audio_engine();
     audio_uninstall();
-    free(original);
     printf("test_ext_ntw: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

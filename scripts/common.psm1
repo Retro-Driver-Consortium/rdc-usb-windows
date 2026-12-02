@@ -313,4 +313,25 @@ function Complete-BuildOutput([string]$Dest, [string]$Name) {
     return $true
 }
 
-Export-ModuleMember -Function Start-BuildOutput, Complete-BuildOutput, Get-Wdk71MakeCat, Get-FunctionDriversEnvDir, Get-PinnedCheckout, New-NamedKitHeaders, Set-ImagePdbName, Copy-NamedSource, Get-RepoRoot, Write-Step, Write-Ok, Write-Err, Invoke-Git, Get-SourceFiles, Get-SupersededCoreFiles, Get-CoreStageFolders, Resolve-CoreRoot, Get-CoreStageFiles
+# Check every package-table path that can feed the shared 9x media folder.
+function Assert-9xOfferNames([string]$Root) {
+    $text = [IO.File]::ReadAllText((Join-Path $Root 'src/installer/rdcu_inst_core.c'))
+    $table = [regex]::Match($text, '(?s)const\s+INST_PKG_FILE\s+instPkgFiles\s*\[\s*\]\s*=\s*\{(.*?)\n\};')
+    if (-not $table.Success) { throw "src/installer/rdcu_inst_core.c: package table instPkgFiles not found" }
+    $body = [regex]::Replace($table.Groups[1].Value, '(?s)/\*.*?\*/', '')
+    $seen = @{}
+    $rows = [regex]::Matches($body, '\{\s*"[^"]+"\s*,\s*\{\s*"([^"]+)"')
+    foreach ($row in $rows) {
+        $rel = $row.Groups[1].Value.Replace('\\', '\')
+        if ($rel -match '^USBDRV\x5c(?:test\x5c)?[^\x5c]+\x5c98-me\x5c([^\x5c]+)$' -and
+            $rel -notlike 'USBDRV\storage\*' -and $Matches[1] -notlike 'README.*' -and $Matches[1] -ine 'README') {
+            $leaf = $Matches[1]
+            if ($seen.ContainsKey($leaf)) {
+                throw "Shared 9x offer name collision: $($seen[$leaf]) and $rel"
+            }
+            $seen[$leaf] = $rel
+        }
+    }
+}
+
+Export-ModuleMember -Function Assert-9xOfferNames, Start-BuildOutput, Complete-BuildOutput, Get-Wdk71MakeCat, Get-FunctionDriversEnvDir, Get-PinnedCheckout, New-NamedKitHeaders, Set-ImagePdbName, Copy-NamedSource, Get-RepoRoot, Write-Step, Write-Ok, Write-Err, Invoke-Git, Get-SourceFiles, Get-SupersededCoreFiles, Get-CoreStageFolders, Resolve-CoreRoot, Get-CoreStageFiles

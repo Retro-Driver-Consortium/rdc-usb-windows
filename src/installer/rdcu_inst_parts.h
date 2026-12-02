@@ -61,9 +61,15 @@ int inst_part_key_goes(unsigned long subkeys, unsigned long values);
 
 /* Design record 0002, section 8.4 (roadmap question 72): 1 when a device
  * instance id is the device node Windows 2000 to 7 make for the x86
- * helper, a legacy driver: ROOT\LEGACY_RDCUHLPR\<instance>, any case. The
+ * helper, a legacy driver: ROOT\LEGACY_RDCUHLPR\<instance>, any case; the
+ * finishing service's ROOT\LEGACY_RDCUFIN\<instance> too. The
  * uninstall removes it once the helper's service is gone or marked for
  * deletion. */
 int inst_part_hlpr_node(const char *id);
+
+/* The service that owns a node inst_part_hlpr_node accepts: "rdcuhlpr" for
+ * ROOT\LEGACY_RDCUHLPR\<instance>, "rdcufin" for ROOT\LEGACY_RDCUFIN\<instance>
+ * (the upgrade's finishing service), else NULL. */
+const char *inst_part_legacy_svc(const char *id);
 
 #endif

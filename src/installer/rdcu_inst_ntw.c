@@ -28,13 +28,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rdcu_inst_regstr.h"
+
 #include "rdcu_inst_eng.h"
 #include "rdcu_inst_stk.h"
 #include "rdcu_inst_una.h"
 #include "rdcu_inst_wwdm.h"
 #include "rdcu_inst_nt.h"
 #include "rdcu_inst_ntw.h"
-#include "rdcu_inst_ext.h"
 
 static const NTW_FRONT *fr;
 static HANDLE ntwGuard;
@@ -710,10 +711,6 @@ typedef struct _NTW_PLAN {
     char Dir[MAX_PATH + 1];         /* the install folder                 */
     char Prev[MAX_PATH + 1];        /* the folder registered before, or "" */
     NTI_DRV *D[NTW_DEFS];           /* the drivers carried                */
-    NTI_DRV *External;
-    int ExternalIndex;
-    char ExternalPath[MAX_PATH + 1];
-    char ExternalInf[65536];
     int Net;                        /* selected hosted networking         */
     int NetWas;
     int AudioSet;
@@ -746,7 +743,7 @@ static int boot_read(char *path, size_t cap)
     char image[MAX_PATH + 1];
     char win[MAX_PATH + 1];
     DWORD type = 0;
-    DWORD n = sizeof(image) - 1;
+    DWORD n = sizeof(image);
     LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, NTI_BOOT_KEY, 0,
                            KEY_QUERY_VALUE, &k);
 
@@ -757,9 +754,8 @@ static int boot_read(char *path, size_t cap)
     image[0] = '\0';
     e = RegQueryValueExA(k, "ImagePath", NULL, &type, (LPBYTE)image, &n);
     RegCloseKey(k);
-    if (e == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
-        image[n < sizeof(image) ? n : sizeof(image) - 1] = '\0';
-    } else {
+    if (e != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) ||
+        !inst_reg_terminate(image, n, sizeof(image))) {
         image[0] = '\0';
     }
     if (GetWindowsDirectoryA(win, sizeof(win)) == 0 ||
@@ -775,7 +771,6 @@ static void plan_free(NTW_PLAN *p)
 {
     int i;
 
-    free(p->External);
     for (i = 0; i < NTW_DEFS; i++) {
         free(p->D[i]);
         p->D[i] = NULL;
@@ -1034,96 +1029,6 @@ static int net_write(NTW_RUN *r, int value)
     }
     if (ok) r->Changed = 1;
     return ok;
-}
-
-/* Record 0083: absence and an unchecked image never offer a binding. */
-static int external_plan(const NTW_RUN *r, NTW_PLAN *p)
-{
-    char dir[MAX_PATH + 1];
-    char path[MAX_PATH + 1];
-    char hash[65];
-    char answer[32];
-    char id[NTI_ID];
-    char key[NTI_PATH];
-    unsigned long n;
-    DWORD attributes;
-    unsigned char *b;
-    NTI_INF inf;
-    int available[INST_EXT_OLD_COUNT];
-    int i;
-    int pick;
-
-    if (!join(dir, sizeof(dir), p->Root, INST_EXT_DIR)) return 0;
-    attributes = GetFileAttributesA(dir);
-    if (inst_ext_carried((unsigned long)attributes, GetLastError()) !=
-        INST_EXT_FOLDER) return 1;
-    for (i = 0; i < INST_EXT_OLD_COUNT; i++) {
-        available[i] = join(path, sizeof(path), dir, instExtOld[i].Rel) &&
-            file_hash(path, &n, hash) && inst_ext_old_allowed(i, 1, hash);
-        if (available[i] && instExtOld[i].InfRel != NULL) {
-            available[i] = join(path, sizeof(path), dir, instExtOld[i].InfRel) &&
-                file_hash(path, &n, hash) && inst_eq(hash, instExtOld[i].InfSha);
-        }
-        if (available[i]) say("  [%d] %s (external, initially unticked)\n",
-                              i + 1, instExtOld[i].Name);
-    }
-    if (r->List || r->Yes || r->Window || (!available[0] && !available[1])) return 1;
-    if (!fr->Ask(INST_Q_OTHER, "External driver: 1 libusb0, 2 ftdibus, Enter none: ",
-                 0, 0, answer, sizeof(answer))) return 0;
-    pick = inst_ext_old_pick(answer, 0);
-    if (pick < 0) {
-        if (answer[0] != '\0')
-            say("External driver skipped: invalid choice; continuing the install.\n");
-        return 1;
-    }
-    if (!available[pick]) {
-        say("External driver skipped: selected image unavailable; continuing the install.\n");
-        return 1;
-    }
-    if (!fr->Ask(INST_Q_OTHER,
-        "USB hardware id (USB\\VID_hhhh&PID_hhhh, capitals; all matching instances): ",
-        0, 0, id, sizeof(id))) return 0;
-    if (!inst_ext_old_id(id) ||
-        (pick == 1 && strcmp(id, "USB\\VID_0403&PID_6001") != 0)) {
-        say("External driver skipped: invalid or unsupported hardware id; continuing the install.\n");
-        return 1;
-    }
-    if (!inst_nt_drv_key(instExtOld[pick].Name, key, sizeof(key)) ||
-        key_there(key) != NTI_ABSENT ||
-        !join(path, sizeof(path), p->Drv, instExtOld[pick].Image) ||
-        file_state(path) != NTI_ABSENT ||
-        !join(path, sizeof(path), p->Dir, instExtOld[pick].Inf) ||
-        file_state(path) != NTI_ABSENT) {
-        say("External driver skipped: key or destination unavailable; left alone. Continuing the install.\n");
-        return 1;
-    }
-    if (instExtOld[pick].InfRel == NULL) {
-        if (!inst_ext_old_inf(id, p->ExternalInf, sizeof(p->ExternalInf))) return 0;
-    } else {
-        if (!join(path, sizeof(path), dir, instExtOld[pick].InfRel)) return 0;
-        b = file_read(path, &n);
-        if (b == NULL) return 0;
-        if (n >= sizeof(p->ExternalInf) || memchr(b, 0, n) != NULL) {
-            free(b);
-            return 0;
-        }
-        inst_sha256(b, (size_t)n, hash);
-        if (!inst_eq(hash, instExtOld[pick].InfSha)) { free(b); return 0; }
-        memcpy(p->ExternalInf, b, n + 1);
-        free(b);
-    }
-    p->External = (NTI_DRV *)malloc(sizeof(NTI_DRV));
-    if (p->External == NULL || !inst_nt_inf_load(&inf, p->ExternalInf,
-                                               strlen(p->ExternalInf))) return 0;
-    i = inst_nt_drv_read(&inf, instExtOld[pick].Name, instExtOld[pick].Image,
-                         NTI_T_CHILD, p->External);
-    inst_nt_inf_free(&inf);
-    if (!i || !inst_ext_old_select(p->External, id)) return 0;
-    p->ExternalIndex = pick;
-    if (!join(p->ExternalPath, sizeof(p->ExternalPath), dir, instExtOld[pick].Rel)) return 0;
-    say("  %s: %s, hosted from its INF; restart to bind the device.\n",
-        instExtOld[pick].Name, id);
-    return 1;
 }
 
 /* The reads before any change, and the plan. 1 go on; 0 stopped (said). */
@@ -1717,7 +1622,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     }
     logl("ntinst: %s: %d, the piece's file %s\n", NTI_BOOT_KEY, p->Boot,
          p->BootPath);
-    return external_plan(r, p);
+    return 1;
 }
 
 static void plan_say(const NTW_PLAN *p)
@@ -2035,39 +1940,6 @@ static int install_file(const char *src, const char *dir, const char *name,
     free(b);
     *size = n;
     return ok;
-}
-
-/* Record every external write before it can reach the host. */
-static int external_install(NTW_RUN *r, const NTW_PLAN *p)
-{
-    const INST_EXT_OLD *e;
-    char path[MAX_PATH + 1];
-    char key[NTI_PATH];
-    char hash[65];
-    unsigned long n;
-    int size;
-
-    if (p->External == NULL) return 1;
-    e = &instExtOld[p->ExternalIndex];
-    /* Recheck the source after the confirmation, before copying. */
-    if (!file_hash(p->ExternalPath, &n, hash) ||
-        !inst_ext_old_allowed(p->ExternalIndex, 1, hash) ||
-        !join(path, sizeof(path), p->Drv, e->Image) ||
-        file_state(path) != NTI_ABSENT ||
-        !inst_nt_drv_key(e->Name, key, sizeof(key)) || key_there(key) != NTI_ABSENT) return 0;
-    if (!install_file(p->ExternalPath, p->Drv, e->Image, "rdcuext.tmp",
-                       NTI_REC_FILE, &n, hash) || !inst_eq(hash, e->Sha) ||
-        !file_hash(path, &n, hash) || !inst_eq(hash, e->Sha)) return 0;
-    r->Changed = 1;
-    size = (int)strlen(p->ExternalInf);
-    inst_sha256((const unsigned char *)p->ExternalInf, (size_t)size, hash);
-    if (!join(path, sizeof(path), p->Dir, e->Inf) ||
-        file_state(path) != NTI_ABSENT ||
-        !rec_add(NTI_REC_INF, path, (unsigned long)size, hash) || !rec_save() ||
-        !put_file(p->Dir, e->Inf, "rdcuext.tmp",
-                   (const unsigned char *)p->ExternalInf, (unsigned long)size) ||
-        !rec_add(NTI_REC_KEY, key, 0UL, NULL) || !rec_save()) return 0;
-    return write_driver(p->External);
 }
 
 /* One file of a driver given back, as the uninstall takes a file away
@@ -2670,7 +2542,6 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p)
     } else if (!failed && !set_reapply(r)) {
         failed = 1;
     }
-    if (!failed && !external_install(r, p)) failed = 1;
     if (!failed && !set_write(r)) {
         failed = 1;
     }

@@ -69,7 +69,8 @@ param(
     # The programs to build, by their names; all of them when none is named.
     [string[]]$Programs = @(),
     [ValidateSet("full", "98-up")]
-    [string]$ReleaseScope = "full"
+    [string]$ReleaseScope = "full",
+    [switch]$IndependentArch
 )
 
 $ErrorActionPreference = "Stop"
@@ -78,6 +79,7 @@ Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "build-programs.psm1") -Force
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
+Assert-9xOfferNames $Root
 # A list given through -File arrives as one comma-separated string.
 $Programs = @($Programs | ForEach-Object { $_ -split "," } | Where-Object { $_ -ne "" })
 $CoreDir = Resolve-CoreRoot $Root $CoreDir
@@ -107,7 +109,7 @@ $cmHeaders = @("..\include\cm_status.h", "..\include\rdcu_cm_query.h", "..\inclu
 $w3 = "/nologo /W3 /WX /O2" + $(if ($Defines -ne "") { " /D$Defines" } else { "" })
 if ($ReleaseScope -eq "98-up") { $w3 += " /DRDCU_SCOPE_98UP /Gy" }
 $wlibs = "user32.lib gdi32.lib advapi32.lib comctl32.lib comdlg32.lib shell32.lib"
-$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
+$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
 
 if ($ReleaseScope -eq "98-up") {
     $common = @($common | Where-Object { $_ -notmatch '^rdcu_inst_(w95w?|wwdmw?|ntw?|wpa)\.c$' })
@@ -229,7 +231,9 @@ $diTable = @{
 }
 
 $failed = 0
-$stage = Join-Path $outPath "stage"
+if ($IndependentArch -and $Arch.Count -ne 1) { throw "-IndependentArch requires one architecture" }
+$stageName = if ($IndependentArch) { "stage-$($Arch[0])" } else { "stage" }
+$stage = Join-Path $outPath $stageName
 Write-Step "src\installer: staging installer, tree, include, bootconv, NT boot and core inputs"
 try { New-ProgramStage $Root $stage $CoreDir @("installer", "tree", "include", "bootconv")
       # The console and window resource scripts embed this full x86 OEM template.
@@ -246,7 +250,7 @@ New-Rt31InstallerObject (Join-Path $stage "installer\inst_rt31i.obj")
 # An architecture this run does not build keeps no program image of an
 # earlier run either.
 foreach ($a in @("x86", "amd64")) {
-    if ($Arch -contains $a) { continue }
+    if ($IndependentArch -or $Arch -contains $a) { continue }
     foreach ($p in (New-InstallerTable $a)) {
         $old = Join-Path $outPath "$a\$($p.Name)"
         if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
@@ -254,7 +258,8 @@ foreach ($a in @("x86", "amd64")) {
 }
 # The Win16 helper likewise, before its selection and its kit's checks.
 $oldDi = Join-Path $outPath "win16\RDCUDI.EXE"
-if (Test-Path -LiteralPath $oldDi -PathType Leaf) { Remove-Item -LiteralPath $oldDi -Force }
+if ((-not $IndependentArch -or $Arch -contains "win16") -and
+    (Test-Path -LiteralPath $oldDi -PathType Leaf)) { Remove-Item -LiteralPath $oldDi -Force }
 foreach ($a in $Arch) {
     if ($a -eq "win16") {
         if ($Programs.Count -gt 0 -and $Programs -notcontains "RDCUDI.EXE") { continue }

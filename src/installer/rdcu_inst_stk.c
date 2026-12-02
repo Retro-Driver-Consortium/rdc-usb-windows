@@ -1902,11 +1902,11 @@ size_t inst_stk_inf_narrow(char *buf, size_t n, size_t cap)
     return o;
 }
 
-void inst_stk_label(const STK_BOX *b, char *out, size_t cap)
+static void stk_label(const STK_BOX *b, int console, char *out, size_t cap)
 {
     static const char *const head[STK_TYPES] = {
-        "USB 1.1 controller%s (UHCI): ", "USB 1.1 controller%s (OHCI): ",
-        "USB 2.0 controller%s (EHCI): ", "USB 3 controller%s (xHCI): "
+        "USB 1.1 controller%s (UHCI)", "USB 1.1 controller%s (OHCI)",
+        "USB 2.0 controller%s (EHCI)", "USB 3 controller%s (xHCI)"
     };
     char t[200];
     char cut[13];
@@ -1926,10 +1926,15 @@ void inst_stk_label(const STK_BOX *b, char *out, size_t cap)
         name = "Another driver";
     }
     sprintf(t, head[b->Type], b->Count == 1 ? "" : "s");
+    if (b->State == STK_B_FREE && !console) {
+        copy(out, cap, t);
+        return;
+    }
+    strcat(t, ": ");
     n = strlen(t);
     switch (b->State) {
     case STK_B_FREE:
-        sprintf(t + n, "no driver runs %s", obj);
+        strcpy(t + n, "no driver");
         break;
     case STK_B_OURS:
         if (b->Free > 0) {
@@ -1971,6 +1976,16 @@ void inst_stk_label(const STK_BOX *b, char *out, size_t cap)
         break;
     }
     copy(out, cap, t);
+}
+
+void inst_stk_label(const STK_BOX *b, char *out, size_t cap)
+{
+    stk_label(b, 0, out, cap);
+}
+
+void inst_stk_console_label(const STK_BOX *b, char *out, size_t cap)
+{
+    stk_label(b, 1, out, cap);
 }
 
 void inst_stk_ctrl_line(const char *id, const STK_CTRL *c, char *out,

@@ -1,0 +1,343 @@
+{
+  "suite": "stress",
+  "schema": 1,
+  "flakes": {
+    "FLAKE-0031": "Windows 98 SE shutdown stall: evidence captured, then QMP quit; counted as flake"
+  },
+  "legs": [
+    {
+      "id": "98se-xhci",
+      "required": true,
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "remote-tcg",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-xhci"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "uas-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Single-CPU xHCI stress with both halves of the dual hub."
+    },
+    {
+      "id": "98se-ehci",
+      "required": true,
+      "os": "98se",
+      "controller": "ehci",
+      "machine": "remote-tcg",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-ehci"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller-refused-cleanly",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Single-CPU EHCI stress with the USB2 hub. QEMU usb-uas requires SuperSpeed. Restart must report the xHCI-only scope and quick save must write report and settings."
+    },
+    {
+      "id": "98se-load",
+      "required": false,
+      "explicit_only": true,
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "remote-tcg",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-load"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "uas-load",
+        "bot-load",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Diagnostic load with a VFAT Dirty Data sample before forced UAS removal."
+    },
+    {
+      "id": "98se-load-clean",
+      "required": true,
+      "variant": "clean-load",
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "remote-tcg",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-load-clean"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "uas-load",
+        "bot-load",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Required load with Windows 98 SE Safely Remove before UAS detach."
+    },
+    {
+      "id": "xp-xhci",
+      "required": true,
+      "os": "xp",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-xhci"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "uas-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Single-CPU xHCI stress with both halves of the dual hub."
+    },
+    {
+      "id": "xp-ehci",
+      "required": true,
+      "os": "xp",
+      "controller": "ehci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-ehci"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller-refused-cleanly",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Single-CPU EHCI stress with the USB2 hub. QEMU usb-uas requires SuperSpeed. Restart must report the xHCI-only scope and quick save must write report and settings."
+    },
+    {
+      "id": "xp-ehci-dump",
+      "required": false,
+      "os": "xp",
+      "controller": "ehci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 210,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-ehci-dump"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller-refused-cleanly",
+        "no-bugcheck",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "xp-ehci with a complete crash dump kept: a confirmed stop page fails no-bugcheck, the overlay is kept and the dump is copied into the evidence.",
+      "required_reason": "diagnostic reproduction of the XP EHCI stop after Safely Remove; not a release gate",
+      "variant": "dump",
+      "crash_dump": "complete"
+    },
+    {
+      "id": "xp-ehci-verifier",
+      "required": false,
+      "os": "xp",
+      "controller": "ehci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 210,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-ehci-verifier"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "safe-remove",
+        "tree-report",
+        "tree-quicksave",
+        "restart-controller-refused-cleanly",
+        "no-bugcheck",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "xp-ehci-dump with Driver Verifier on rdcuehci.sys and rdcuxhci.sys from the measured boot.",
+      "required_reason": "diagnostic reproduction of the XP EHCI stop after Safely Remove; not a release gate",
+      "variant": "verifier",
+      "crash_dump": "complete"
+    },
+    {
+      "id": "xp-ehci-inbox",
+      "required": false,
+      "os": "xp",
+      "controller": "ehci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 210,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-ehci-inbox"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "hotplug",
+        "bot-copy",
+        "safe-remove",
+        "no-bugcheck",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "xp-ehci-dump steps 1, 2 and 4 with the Windows inbox usbehci left bound, to tell whether the stop needs the candidate controller driver.",
+      "required_reason": "diagnostic reproduction of the XP EHCI stop after Safely Remove; not a release gate",
+      "variant": "inbox",
+      "crash_dump": "complete"
+    },
+    {
+      "id": "xp-load",
+      "required": false,
+      "os": "xp",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-load"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "uas-load",
+        "bot-load",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "CrystalDiskMark 2.2 style load on separate UAS and Bulk-Only disks behind the dual hub.",
+      "required_reason": "joins the gate when the 98 SE / XP UAS load fix merges (issue 0061 family)"
+    }
+  ],
+  "shared": [
+    "qemuguest.py",
+    "placement.json",
+    "upgrade/suite.json",
+    "screens.py",
+    "rig98/rig98_plan.py",
+    "run_e0.py",
+    "guest/E0OFF.VBS",
+    "guest/E0SEND.BAT"
+  ]
+}

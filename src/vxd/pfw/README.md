@@ -16,3 +16,10 @@ It takes nothing of rdc-usb-core. `scripts\build-pfw.ps1`, run by `build-vxd.ps1
 Setup installs it as a static VxD from the connection manager package on Windows 98 SE and ME (record 0017, section 12), or from winwdm on Windows 95 (record 0077, section 2.9). Its setting and the values it writes are in `docs/using/settings.md`.
 
 What was built, compared and read is in `docs/testing/rdcupfw-vxd-arrival.md`.
+
+Watcom emits COFF directly. LINK writes the image as RDCUPFW.VXD in the
+build stage, with preloaded, nondiscardable code and data objects. The
+data object holds the DDB exported at ordinal 1. The build checks the map,
+object flags, calls, fixups and port instructions before publication.
+See [design record 0135](../../../docs/design/0135-rdcupfw-vxd-warning-free-link.md)
+for the VMM loading risk and the checks for the separate guest reading.

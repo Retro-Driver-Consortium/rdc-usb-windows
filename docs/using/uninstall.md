@@ -19,7 +19,9 @@ An uninstall that stops at a step keeps Setup, its records and the Add/Remove Pr
 
 On Windows 2000 to 10, a controller the uninstall could not give back does not stop the run: Setup says which controller and what it runs now, goes on and ends with exit code 2 (failed part-way), and can remove its files and the Add/Remove Programs entry with the rest. It keeps the controller's record. Restart Windows, then run the uninstall again. If the Add/Remove Programs entry has gone, run `INSTALL /uninstall` from the package you installed from: it reads the record and tries the controller again.
 
-When a function driver such as UAS or an external driver needs a retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
+When a function driver such as UAS needs a retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
+
+**Draft wording.** Uninstall removes the Have Disk copies that Setup put in the install folder under USBDRV and withdraws its staged drivers. Where Windows still needs a staged driver, Setup reports the files and records it keeps for a retry.
 
 ## From the command line
 
@@ -51,7 +53,7 @@ On Windows 2000 to 10, in this order:
 On Windows 98 SE and ME:
 
 1. It removes every device entry through the helper. Where the helper cannot run, it lists the devices to remove in Device Manager by hand and stops; run the uninstall again without restarting, and it removes the rest.
-2. It removes the package copy and its search-path entry. The journal also removes the offered-driver folders Setup copied under `USBDRV\` in the install folder and the corresponding entries it added to `DevicePath`. Setup then removes the INF copies Windows kept and the driver files. NVMENT manages its own speed layer. A restart is owed after it.
+2. It removes the package copy and its search-path entry. Setup withdraws the `USBDRV\98-ME` entry from `DevicePath` and removes the files it recorded in the shared folder. It also handles any earlier per-kind copies and their entries, and withdraws the separately recorded Realtek offer. Setup then removes the INF copies Windows kept and the driver files. NVMENT manages its own speed layer. A restart is owed after it.
 3. It removes the tools, settings, records, the Add/Remove Programs entry and the install folder, as in step 5 above.
 
 Setup reports what was left. It may stop when a later step depends on a failed or unfinished one. On Windows 2000 to 10 it continues independent cleanup after a controller hand-back or driver row fails, as described above.

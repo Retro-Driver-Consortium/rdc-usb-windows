@@ -455,8 +455,12 @@ static void test_stale(void)
         memcpy(b, "\0", 1);
         CHECK(!di_driver_text(DI_REG_SZ, b, 1UL, sizeof b), "driver text: empty");
         CHECK(!di_driver_text(DI_REG_SZ, b, 0UL, sizeof b), "driver text: no bytes");
-        memcpy(b, "USB\\0009\0", 9);
-        CHECK(!di_driver_text(DI_REG_SZ, b, 16UL, sizeof b), "driver text: as long as the buffer");
+        memset(b, 'x', sizeof b);
+        CHECK(!di_driver_text(DI_REG_SZ, b, 16UL, sizeof b),
+              "driver text: full buffer without a NUL");
+        b[sizeof b - 1] = '\0';
+        CHECK(di_driver_text(DI_REG_SZ, b, 16UL, sizeof b),
+              "driver text: full buffer with a NUL");
     }
     CHECK(di_driver_value_ok("USB\\0009"), "driver: USB\\0009");
     CHECK(!di_driver_value_ok("USB\\009"), "driver: three digits");
@@ -859,6 +863,10 @@ int main(void)
     test_paths();
     test_ids();
     test_inf_helpers();
+    CHECK(di_section_match("Uas.MapDev", "uas.mapdev"), "whole section, any case");
+    CHECK(!di_section_match("Uas.MapDev", "Uas.Dev") &&
+          !di_section_match("Uas.MapDev", "Uas.MapDev.HW") &&
+          !di_section_match("Uas.MapDev", NULL), "other or missing sections");
     test_system();
     test_verdicts();
     test_stale();

@@ -101,8 +101,7 @@ const char *inst_w95_switches(const INST_OPTS *o)
     if (o->Restage || o->Leftovers || o->Upgrade ||
         o->CmOnly || o->NoTray || o->NoUas || o->AllClass || o->Takeover ||
         o->Storage ||
-        o->NoStorage || o->Free || o->NonFree || o->StageCount[0] ||
-        o->StageCount[1] || o->FreeTrust || o->Faster || o->NoFaster ||
+        o->NoStorage || o->Faster || o->NoFaster ||
         o->Devices ||
         o->Eject || o->To[0] != '\0' ||
         o->From[0] != '\0') {

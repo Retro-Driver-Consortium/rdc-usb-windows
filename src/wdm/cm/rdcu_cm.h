@@ -1012,7 +1012,11 @@ typedef struct _CM_FILTER {
     ULONG KeptLogical;      /* no presence in the marks (Logical, Detached) */
     ULONG KeptDeparted;     /* its departure recorded, not yet ended        */
     ULONG KeptRemoves;      /* logical removals seen (the log)              */
+#if defined(_M_AMD64)
+    PIO_WORKITEM KeptWork;      /* its destruction above PASSIVE_LEVEL      */
+#else
     WORK_QUEUE_ITEM KeptWork;   /* its destruction above PASSIVE_LEVEL      */
+#endif
 
     /* ---- the wake power-up (design record 21 section 6.3.1, task 49.46),
      * a child's, every field under Lock. Epochs are CmWpuEpoch's values,
@@ -1632,8 +1636,9 @@ VOID CmPoolInit(VOID);
 PVOID CmAlloc(ULONG bytes);
 PVOID CmAllocPaged(ULONG bytes);
 VOID CmFree(PVOID p);
-NTSTATUS CmDmaOpen(PCM_NHI nhi);
-VOID CmDmaClose(PCM_NHI nhi);
+NTSTATUS CmDmaOpen(PCM_NHI nhi, ULONG bytes);
+/* IRQL: PASSIVE_LEVEL. Caller holds no lock. */
+VOID CmDmaClose(PCM_NHI nhi, BOOLEAN finalRemove);
 /* One common buffer of `bytes` on the NHI's adapter, cached, below 4 GB and
  * 16-byte aligned, zeroed; its bus address in *pa. NULL on a failure. The
  * Thunderbolt networking rings' (cm_net.c). PASSIVE_LEVEL. */
@@ -1646,6 +1651,7 @@ VOID CmNetBindOps(PCM_NHI nhi, BOOLEAN fw);
 VOID CmNetPass(PCM_NHI nhi);
 VOID CmNetAck(PCM_NHI nhi);
 VOID CmNetStopWork(PCM_NHI nhi);
+VOID CmNetMemFree(PCM_NHI nhi);
 /* The ring interrupt's DPC, on a claim while the data ring's cause is
  * open (record 35 section 5.5): the receive service kicked while it is up
  * and not closing. DISPATCH_LEVEL. */

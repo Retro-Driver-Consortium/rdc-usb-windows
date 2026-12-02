@@ -70,6 +70,7 @@ The log
 
 %SystemRoot%\System32\LogFiles\RdcUsb\RDCUMARK.LOG, one line per notice,
 check, write, removal and restart. Send it with a Thunderbolt report.
+Uninstall removes the log and its RdcUsb folder.
 
 Settings
 --------

@@ -768,5 +768,650 @@ class CopiedReadings(unittest.TestCase):
                                    'spent-after-attempts']))
 
 
+class ReleaseGate(unittest.TestCase):
+    ctl = r'pci\ven_1b36&dev_000d\1'
+    old_hub = r'usb\xhci98_root_hub\1'
+    root = r'usb\rdcuxhci_root_hub\1'
+    hub = r'usb\vid_0409&pid_55aa\1'
+    kbd = r'usb\vid_0627&pid_0001\2'
+    uas = r'usb\vid_46f4&pid_0003\x98uas01'
+    ios = r'rdcuuas\iosdisk\disk'
+    bot = r'usb\vid_46f4&pid_0001\x98bot01'
+    ps2 = r'acpi\pnp0303\2'
+    uas_id = r'usb\class_08&subclass_06&prot_62'
+    bot_id = r'usb\class_08&subclass_06&prot_50'
+    source_infs = ('inf-owner\txhciuas.inf\t1\t0\n'
+                   'inf-line\txhciuas.inf\t' + uas_id + '\n')
+    own_infs = 'inf-owner\tRetro Driver Consortiumrdcuxhci.inf\t0\t1\n'
+    markers = ''.join('read\t' + reader + '\t1\n'
+                      for reader in ('enum', 'services', 'run', 'process', 'inf'))
+    devicepath = 'devicepath\t%windir%\\inf\nwindows-dir\tC:\\WINDOWS\n'
+    installed = 'x98-install\tpresent\tC:\\Custom Drivers\\XHCI\n'
+    startup = ('run\thklm\tsoftware\\microsoft\\windows\\currentversion\\run\t'
+               'xHCI98 USB Tree\tC:\\XHCI98\\XHCITR.EXE\n')
+
+    @staticmethod
+    def dev(did, service, ids=''):
+        return '\t'.join(('dev', did, 'USB\\0001', ids, '', service + '.sys' if service else '',
+                          '*ntkern' if service else '', '')) + '\n'
+
+    @staticmethod
+    def tree(rows):
+        return ''.join(f'{depth} | status=00000008 | problem=0 | {did} | {name}\n'
+                       for depth, did, name in rows)
+
+    def setUp(self):
+        v = self
+        base = [(0, r'htree\root\0', 'Root'), (1, v.ctl, 'Controller')]
+        stack = [(3, v.hub, 'USB Hub'), (4, v.kbd, 'Keyboard'),
+                 (3, v.uas, 'UAS'), (3, v.bot, 'Mass Storage')]
+        pre_tree = self.tree([*base, (2, v.old_hub, 'Root Hub'), *stack])
+        final_tree = self.tree([*base, (2, v.root, 'Root Hub'), *stack[:3],
+                                (4, v.ios, 'IOS Disk'), stack[3]])
+        pre = (v.markers + v.devicepath + v.installed + v.dev(v.ctl, 'xhci98') + v.dev(v.old_hub, 'xhci98') +
+               v.dev(v.uas, 'xhciuas', v.uas_id) + v.dev(v.bot, 'usbstor', v.bot_id) +
+               v.startup + 'process\tC:\\XHCI98\\XHCITR.EXE\nsvc\txhci98\t3\txhci98.sys\n' +
+               v.source_infs + v.own_infs)
+        final = (v.markers + v.devicepath + v.dev(v.ctl, 'rdcuxhci') + v.dev(v.root, 'rdcuxhci') +
+                 v.dev(v.hub, 'usbhub') + v.dev(v.kbd, 'hidusb') + v.dev(v.uas, 'rdcuas', v.uas_id) +
+                 v.dev(v.ios, 'rdcuasio').replace('.sys', '.pdr').replace('*ntkern', '*IOS') +
+                 v.dev(v.bot, 'usbstor', v.bot_id) +
+                 v.dev(v.old_hub, '') + v.own_infs)
+        setup = ('==== rdcuwiz /unattended 0.1.1.0\n'
+                 'Left by an earlier xHCI98 (not changed): staged INF C:\\WINDOWS\\INF\\OTHER\\xhciuas.inf\n'
+                 'Exit code 3. The log is C:\\RDCUINST.LOG\n[23:00:00.00] exit 3\n')
+        self.logs = {'P0TREE.TXT': pre_tree, 'P0REG.TXT': pre,
+                     'P0RW.TXT': 'rw\tUAS\tF\t1\nrw\tBOT\tG\t1\n',
+                     'A0TREE.TXT': final_tree, 'A0REG.TXT': final,
+                     'A1TREE.TXT': final_tree, 'A1REG.TXT': final,
+                     'A1RW.TXT': 'rw\tUAS\tF\t1\nrw\tBOT\tG\t1\n',
+                     'U0TREE.TXT': self.tree([*base, (1, v.ps2, 'PS/2 Keyboard')]),
+                     'U0REG.TXT': v.markers + v.dev(v.ctl, '') + 'desktop\t1\n',
+                     'X98INST.LOG': '[00:00:01.00] exit 3\n', 'X98UNIN.LOG': 'exit 0\n',
+                     'SETUP.LOG': setup, 'REMOVE.LOG': setup + 'uninstall\nexit 3\n',
+                     'F1SETUP.LOG': 'xhci98: removed INF C:\\WINDOWS\\INF\\OTHER\\xhciuas.inf\n'
+                                    'upgrade: removals: 1 removed, 0 at the restart, 0 kept, 0 failed\n'}
+        sha = 'a' * 64
+        disk = {tag + role + '.BIN': sha for tag in ('P0', 'A1') for role in ('U', 'B')}
+        self.rec = dict(guest='98se', mode='present', setup_exit=3, uninstall_exit=3,
+                        uas_before='xhciuas', uas_after='rdcuas',
+                        finish={'boot': 'F1', 'trigger': False}, tree_reads=[
+                            n for n in self.logs if n.endswith('TREE.TXT')],
+                        boots={'final': {'actions': ['replug']}},
+                        random_sha256=sha, disk_sha256=dict(disk), readback_sha256=dict(disk),
+                        uas_trace='usb_uas_command dev 0 lun 0')
+
+    def check(self, name):
+        return U.gate_checks(self.rec, lambda n: self.logs.get(n, ''))[name]['status']
+
+    def test_complete_gate(self):
+        self.assertTrue(all(c['status'] == 'PASS' for c in U.gate_checks(
+            self.rec, lambda n: self.logs.get(n, '')).values()))
+
+    def test_tree_eject_is_an_independent_menu_observation(self):
+        log = lambda name: self.logs.get(name, '')
+        existing = U.gate_checks(self.rec, log)
+        self.rec['tree_eject_reading'] = True
+        self.assertEqual(self.check('tree-eject'), 'NOT-READ')
+        self.rec['tree_screenshots'] = ['disk', 'device']
+        self.logs['TEDISK.TXT'] = f'X98 TREE disk menu 0000 {self.ios}\n'
+        self.logs['TEDEVICE.TXT'] = f'X98 TREE device menu 0003 {self.uas}\n'
+        checks = U.gate_checks(self.rec, log)
+        row = checks.pop('tree-eject')
+        self.assertEqual(row['status'], 'FAIL')
+        self.assertIn('disabled (0x0003', row['evidence'])
+        self.assertEqual(checks, existing)
+        self.logs['TEDEVICE.TXT'] = self.logs['TEDEVICE.TXT'].replace('0003', '0000', 1)
+        self.assertEqual(self.check('tree-eject'), 'PASS')
+        self.logs['TEDISK.TXT'] = self.logs['TEDISK.TXT'].replace(self.ios, self.bot)
+        self.assertEqual(self.check('tree-eject'), 'FAIL')
+        self.logs['TEDISK.TXT'] = f'X98 TREE disk menu 0003 {self.ios}\n'
+        self.assertEqual(self.check('tree-eject'), 'FAIL')
+        self.rec['tree_screenshots'].remove('disk')
+        self.assertEqual(self.check('tree-eject'), 'NOT-READ')
+
+    def test_menu_replay_accepts_legacy_capture_receipts(self):
+        self.rec['tree_eject_reading'] = True
+        self.rec['boots']['final']['actions'] += ['tree-disk', 'tree-device']
+        self.logs['TEDISK.TXT'] = f'X98 TREE disk menu 0000 {self.ios}\n'
+        self.logs['TEDEVICE.TXT'] = f'X98 TREE device menu 0000 {self.uas}\n'
+        self.assertEqual(self.check('tree-eject'), 'PASS')
+        self.rec['tree_screenshots'] = []
+        self.assertEqual(self.check('tree-eject'), 'NOT-READ')
+
+    def test_null_receipts_are_unread(self):
+        for key, row in (('uas_before', 'x98-before'), ('uas_after', 'uas-bound'),
+                         ('finish', 'x98-leftovers'), ('boots', 'no-stale-inf'),
+                         ('readback_sha256', 'letters-rw')):
+            with self.subTest(key=key):
+                saved, self.rec[key] = self.rec[key], None
+                self.assertEqual(self.check(row), 'NOT-READ')
+                self.rec[key] = saved
+        del self.rec['finish']['boot']
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['SETUP.LOG'] += 'upgrade: removals: some are left\n'
+        self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_mixed_transport_ids_do_not_prove_uas(self):
+        final = self.logs['A1REG.TXT']
+        self.logs['A1REG.TXT'] = final.replace(self.uas_id, self.uas_id + '|' + self.bot_id)
+        self.assertEqual(self.check('uas-bound'), 'NOT-READ')
+
+    def test_each_required_file_and_receipt(self):
+        required = {
+            'SETUP.LOG': ('setup-exit', 'x98-leftovers'), 'P0REG.TXT': ('x98-before', 'x98-leftovers'),
+            'P0TREE.TXT': ('x98-before',), 'P0RW.TXT': ('letters-rw',),
+            'A0TREE.TXT': ('no-stale-inf',), 'A1TREE.TXT': ('no-stale-inf', 'rebound', 'uas-bound'),
+            'A1REG.TXT': ('rebound', 'uas-bound', 'no-stale-inf', 'x98-leftovers', 'x98-tree-gone'),
+            'A1RW.TXT': ('letters-rw',), 'U0REG.TXT': ('uninstall',),
+            'U0TREE.TXT': ('uninstall',), 'REMOVE.LOG': ('uninstall',),
+        }
+        for file, checks in required.items():
+            for check in checks:
+                with self.subTest(file=file, check=check):
+                    value = self.logs.pop(file)
+                    self.assertNotEqual(self.check(check), 'PASS')
+                    self.logs[file] = value
+        for key, check in (('setup_exit', 'setup-exit'), ('uninstall_exit', 'uninstall'),
+                           ('uas_trace', 'uas-bound'), ('finish', 'rebound'),
+                           ('random_sha256', 'letters-rw'), ('disk_sha256', 'letters-rw'),
+                           ('readback_sha256', 'letters-rw'), ('boots', 'no-stale-inf')):
+            value = self.rec.pop(key)
+            with self.subTest(key=key):
+                self.assertNotEqual(self.check(check), 'PASS')
+            self.rec[key] = value
+
+    def test_each_required_line(self):
+        cases = [
+            ('SETUP.LOG', r'(?m)^\[.*\] exit 3\n', 'setup-exit'),
+            ('A1REG.TXT', r'(?m)^read\tinf\t1\n', 'no-stale-inf'),
+            ('A1REG.TXT', r'(?m)^read\tenum\t1\n', 'rebound'),
+            ('A1REG.TXT', r'(?m)^read\tservices\t1\n', 'rebound'),
+            ('A1REG.TXT', r'(?m)^read\t(?:run|process)\t1\n', 'x98-tree-gone'),
+            ('P0REG.TXT', r'(?m)^(?:run|process)\t.*\n', 'x98-before'),
+            ('A1REG.TXT', r'(?m)^dev\t.*iosdisk.*\n', 'uas-bound'),
+            ('U0REG.TXT', r'(?m)^(?:desktop|read)\t.*\n', 'uninstall'),
+            ('P0RW.TXT', r'(?m)^rw\t.*\n', 'letters-rw'),
+            ('A1RW.TXT', r'(?m)^rw\t.*\n', 'letters-rw'),
+            ('A1TREE.TXT', r'(?m)^[1-4] \| (?![^\n]*iosdisk).*\n', 'rebound'),
+            ('A1TREE.TXT', r'(?m)^4 \| .*iosdisk.*\n', 'uas-bound'),
+        ]
+        for file, pattern, check in cases:
+            original = self.logs[file]
+            matches = list(re.finditer(pattern, original))
+            self.assertTrue(matches)
+            for match in matches:
+                with self.subTest(file=file, line=match[0]):
+                    self.logs[file] = original[:match.start()] + original[match.end():]
+                    self.assertNotEqual(self.check(check), 'PASS')
+            self.logs[file] = original
+
+    def test_contrary_values(self):
+        cases = [
+            ('SETUP.LOG', 'exit 3\n', 'exit 2\n', 'setup-exit'),
+            ('P0REG.TXT', 'xhciuas.sys', 'usbstor.sys', 'x98-before'),
+            ('P0REG.TXT', 'xhci98.sys\t*ntkern', 'rdcuxhci.sys\t*ntkern', 'x98-before'),
+            ('SETUP.LOG', 'OTHER\\xhciuas.inf', 'OTHER\\Retro Driver Consortiumrdcuxhci.inf', 'x98-leftovers'),
+            ('A1REG.TXT', 'rdcuxhci.sys', 'xhci98.sys', 'rebound'),
+            ('A1REG.TXT', 'rdcuxhci.sys', 'usbxhci.sys', 'rebound'),
+            ('A1REG.TXT', 'hidusb.sys', 'usbstor.sys', 'rebound'),
+            ('A1REG.TXT', 'rdcuas.sys', 'xhciuas.sys', 'uas-bound'),
+            ('A1REG.TXT', 'rdcuasio.pdr', 'stor98.mpd', 'uas-bound'),
+            ('A1REG.TXT', 'prot_62', 'prot_50', 'uas-bound'),
+            ('A1REG.TXT', self.dev(self.old_hub, ''), self.dev(self.old_hub, 'xhci98'), 'rebound'),
+            ('A1REG.TXT', self.own_infs, self.own_infs + self.source_infs, 'no-stale-inf'),
+            ('A1REG.TXT', self.own_infs, self.own_infs + self.source_infs, 'x98-leftovers'),
+            ('A1REG.TXT', self.own_infs, self.own_infs + 'svc\txhci98\t4\t\n', 'x98-leftovers'),
+            ('A1REG.TXT', self.own_infs, self.own_infs + self.startup, 'x98-tree-gone'),
+            ('A1REG.TXT', self.own_infs, self.own_infs + 'process\tXHCITR.EXE\n', 'x98-tree-gone'),
+            ('A1RW.TXT', 'BOT\tG\t1', 'BOT\tF\t1', 'letters-rw'),
+            ('A1RW.TXT', 'BOT\tG\t1', 'BOT\tG\t0', 'letters-rw'),
+            ('A1TREE.TXT', 'problem=0 | ' + self.kbd, 'problem=10 | ' + self.kbd, 'rebound'),
+            ('U0REG.TXT', 'desktop\t1', 'desktop\t0', 'uninstall'),
+            ('U0REG.TXT', 'desktop\t1', 'desktop\t1\nsvc\trdcuxhci\t3\t\n', 'uninstall'),
+            ('U0REG.TXT', 'desktop\t1', 'desktop\t1\n' + self.startup, 'uninstall'),
+            ('U0REG.TXT', self.dev(self.ctl, ''), self.dev(self.ctl, 'rdcuxhci'), 'uninstall'),
+            ('U0TREE.TXT', self.ps2, 'keyboard missing', 'uninstall'),
+        ]
+        for file, old, new, check in cases:
+            with self.subTest(file=file, value=new, check=check):
+                original = self.logs[file]
+                self.assertIn(old, original)
+                self.logs[file] = original.replace(old, new, 1)
+                self.assertEqual(self.check(check), 'FAIL')
+                self.logs[file] = original
+        for name in ('disk_sha256', 'readback_sha256'):
+            for proof in self.rec[name]:
+                with self.subTest(name=name, proof=proof):
+                    got = self.rec[name][proof]
+                    self.rec[name][proof] = 'b' * 64
+                    self.assertEqual(self.check('letters-rw'), 'FAIL')
+                    self.rec[name][proof] = got
+
+    def test_late_and_gone(self):
+        self.rec['tree_reads'].append('P1TREE.TXT')
+        self.logs['P1TREE.TXT'] = '\n'.join(
+            l for l in self.logs['P0TREE.TXT'].splitlines() if self.uas not in l and self.bot not in l)
+        self.logs['P1REG.TXT'] = self.logs['P0REG.TXT']
+        self.rec['mode'] = 'late'
+        self.rec['boots']['final']['actions'].append('attach')
+        self.assertEqual(self.check('x98-before'), 'PASS')
+        self.assertEqual(self.check('no-stale-inf'), 'PASS')
+        self.rec['boots']['final']['actions'].remove('attach')
+        self.assertEqual(self.check('no-stale-inf'), 'FAIL')
+        self.rec['boots']['late-pnp'] = {'actions': ['attach']}
+        self.assertEqual(self.check('no-stale-inf'), 'PASS')
+        self.rec['mode'] = 'gone'
+        self.assertEqual(self.check('x98-before'), 'FAIL')
+        self.logs['P1REG.TXT'] = self.markers + self.devicepath + 'x98-install\tabsent\t\n'
+        self.assertEqual(self.check('x98-before'), 'PASS')
+        self.assertEqual(self.check('x98-uninstall'), 'PASS')
+
+    def use_nt_services(self):
+        for tag in ('P0', 'A0', 'A1', 'U0'):
+            tree = tag + 'TREE.TXT'
+            scsi = r'scsi\disk&ven_qemu&prod_harddisk\1'
+            self.logs[tree] = self.logs[tree].replace(self.ios, scsi)
+            name = tag + 'REG.TXT'
+            lines = []
+            for line in self.logs[name].splitlines():
+                fields = line.split('\t')
+                if fields[0] == 'dev':
+                    if fields[1] == self.ios:
+                        fields[1], fields[2] = scsi, 'disk'
+                    else:
+                        fields[2] = re.sub(r'\.(?:sys|pdr)$', '', fields[5])
+                    fields[5:7] = ['', '']
+                    line = '\t'.join(fields)
+                lines.append(line)
+            self.logs[name] = '\n'.join(lines) + '\n'
+
+    def test_nt_reads_service_without_reg_exe(self):
+        self.rec['guest'] = '2000'
+        self.use_nt_services()
+        self.logs['P0REG.TXT'] += 'version\t5.0.2195\tService Pack 4\n'
+        self.assertTrue(all(c['status'] == 'PASS' for c in U.gate_checks(
+            self.rec, lambda n: self.logs.get(n, '')).values()))
+        self.logs['P0REG.TXT'] = self.logs['P0REG.TXT'].replace('Service Pack 4', 'Service Pack 3')
+        self.assertEqual(self.check('x98-before'), 'FAIL')
+        self.logs['A1REG.TXT'] = self.logs['A1REG.TXT'].replace('\trdcuas\t', '\tuaspstor\t')
+        self.assertEqual(self.check('uas-bound'), 'FAIL')
+
+    def test_reported_keep_does_not_excuse_identified_residue(self):
+        self.logs['A1REG.TXT'] += 'svc\txhci98\t4\t\n'
+        for summary in ('upgrade: removals: 1 removed, 0 at the restart, 0 kept, 0 failed',
+                        'upgrade: removals: 1 removed, 0 at the restart, 1 kept, 0 failed',
+                        'leftovers: 5 found, offer 1'):
+            with self.subTest(summary=summary):
+                self.logs['F1SETUP.LOG'] = summary + '\n'
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_incomplete_leftover_log_cannot_pass(self):
+        finish = self.logs['F1SETUP.LOG']
+        for line in ('leftovers: not read (the Windows folder)',
+                     'upgrade: removals: not read (the Windows folder)',
+                     'xhci98: leftovers not listed: it is installed or not read',
+                     'xhci98: leftover not listed (name too long): C:\\old.inf',
+                     'upgrade: removals: the device entries not read whole'):
+            with self.subTest(line=line):
+                self.logs['F1SETUP.LOG'] = finish + line + '\n'
+                self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['F1SETUP.LOG'] = finish.splitlines()[0] + '\n'
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['F1SETUP.LOG'] += 'upgrade: removals: 1 removed\n'
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['F1SETUP.LOG'] += 'leftovers: 1 found, offer 1\n'
+        self.assertEqual(self.check('x98-leftovers'), 'PASS')
+
+    def test_explicit_leftovers_fail(self):
+        summary = 'upgrade: removals: some are left'
+        clean = self.logs
+        for name, prefix in (('SETUP.LOG', ''), ('F1SETUP.LOG', 'finish: ')):
+            with self.subTest(log=name):
+                self.logs = {name: prefix + summary + '\n'}
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+        self.logs = clean
+        finish = self.logs['F1SETUP.LOG']
+        for detail in ('', 'upgrade: removals: the device entries not read whole\n'):
+            with self.subTest(detail=detail):
+                self.logs['F1SETUP.LOG'] = finish + detail + 'finish: ' + summary + '\n'
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_own_inf_logged_as_leftover(self):
+        self.logs['F1SETUP.LOG'] += (
+            '[12:00:00.00] xhci98: leftover staged INF C:\\WINDOWS\\INF\\OTHER\\'
+            'Retro Driver Consortiumrdcuxhci.inf\n')
+        self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_ended_removal_compares_final_inventory(self):
+        self.logs['F1SETUP.LOG'] = 'upgrade: removals: ended\n'
+        self.assertEqual(self.check('x98-leftovers'), 'PASS')
+        self.logs['F1SETUP.LOG'] = ('finish: upgrade: removals: 19 removed, 0 at the restart, 1 kept, 0 failed\n'
+                                  'finish: upgrade: removals: ended\n')
+        self.assertEqual(self.check('x98-leftovers'), 'PASS')
+        final = self.logs['A1REG.TXT']
+        for row in ('svc\txhcicm\t4\t\n', 'inf-owner\tC:\\WINDOWS\\INF\\OEM33.INF\t1\t0\n'):
+            with self.subTest(row=row):
+                self.logs['A1REG.TXT'] = final + row
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_finish_rollback_checks_final_leftovers(self):
+        self.use_nt_services()
+        self.rec.update(guest='764')
+        self.logs['F1SETUP.LOG'] = (
+            'finish: upgrade: check: a service of xHCI98\'s is running, or not read\n'
+            'finish: upgrade: put back: the check after the restart failed\n')
+        final = self.logs['A1REG.TXT']
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['A1REG.TXT'] = ''
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        for row in ('svc\txhciuas\t3\txhciuas.sys\n', 'inf-owner\tC:\\Windows\\INF\\oem3.inf\t1\t0\n'):
+            with self.subTest(row=row):
+                self.logs['A1REG.TXT'] = final + row
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_nt_uninstall_requires_successful_retry_and_clean_final_snapshot(self):
+        self.rec.update(guest='xp', uninstall_exit=4)
+        self.use_nt_services()
+        self.logs['REMOVE.LOG'] = 'exit 4\n'
+        self.assertEqual(self.check('uninstall'), 'FAIL')
+        final = self.logs['U0REG.TXT']
+        for code in (0, 3):
+            with self.subTest(retry=code):
+                self.rec['uninstall_retry_exit'] = code
+                self.logs['REMOVE2.LOG'] = f'exit 4\nexit {code}\n'
+                self.assertEqual(self.check('uninstall'), 'PASS')
+                for residue in ('svc\trdcuas\t3\trdcuas.sys\n', self.own_infs):
+                    self.logs['U0REG.TXT'] = final + residue
+                    self.assertEqual(self.check('uninstall'), 'FAIL')
+                self.logs['U0REG.TXT'] = ''
+                self.assertEqual(self.check('uninstall'), 'NOT-READ')
+                self.logs['U0REG.TXT'] = final
+        for receipt, logged in ((0, 4), (0, 3), (3, 0), (3, None), (4, 4), (5, 5)):
+            with self.subTest(receipt=receipt, logged=logged):
+                self.rec['uninstall_retry_exit'] = receipt
+                self.logs['REMOVE2.LOG'] = '' if logged is None else f'exit {logged}\n'
+                self.assertEqual(self.check('uninstall'), 'FAIL')
+        self.rec['uninstall_retry_exit'] = 3
+        self.logs['REMOVE2.LOG'] = 'exit 3\n'
+        self.logs['REMOVE.LOG'] = 'exit 3\n'
+        self.assertEqual(self.check('uninstall'), 'FAIL')
+
+    def test_uninstall_lists_exact_residue_and_ps2_evidence_without_changing_gate(self):
+        self.rec['guest'] = '2000'
+        self.use_nt_services()
+        base = self.logs['U0REG.TXT']
+        rows = [
+            r'SYSTEM\CurrentControlSet\Services\RdcuFin',
+            r'SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN',
+            r'SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN\0000',
+        ]
+        ps2 = r'Root\*PNP030b\1_0_22_0_32_0'
+        live = f'0 | status=8 | problem=0 | {ps2} | Standard PS/2 Keyboard'
+        self.logs['UBREG.TXT'] = '\n'.join(f'rdc-key\t{row}' for row in rows)
+        self.logs['UBTREE.TXT'] = live
+        self.rec['tree_reads'] += ['UBTREE.TXT']
+        self.logs['U0REG.TXT'] = base + f'dev\t{ps2}\ti8042prt\tPS2_KEYBOARD\t*PNP030b\t\t\tkeyboard.inf\n'
+        self.logs['U0REG.TXT'] += '\n'.join(f'rdc-key\t{row}' for row in rows[1:]) + '\n'
+        # Diagnostic rows alone never change the existing uninstall predicate.
+        before = self.check('uninstall')
+        self.logs['U0REG.TXT'] += 'dev\tRoot\\LEGACY_RDCUFIN\\0000\trdcufin\t\t\t\t\t\n'
+        check = U.gate_checks(self.rec, lambda name: self.logs.get(name, ''))['uninstall']
+        self.assertEqual(before, 'PASS')
+        self.assertEqual(check['status'], 'FAIL')
+        self.assertIn('\n'.join(rows), check['evidence'])
+        self.assertIn(f'PS/2 live tree:\n{live}', check['evidence'])
+        self.assertIn(f'PS/2 registry IDs: {ps2}', check['evidence'])
+        self.assertIn('U0 registry residue:\n' + '\n'.join(rows[1:]), check['evidence'])
+
+    def test_uninstall_absence_requires_complete_captures(self):
+        registry = ("version\t5.0.2195\tService Pack 4\ndesktop\t1\n"
+                    "read\tenum\t1\nread\tservices\t1\nread\trun\t1\n"
+                    "read\tprocess\t1\nread\tinf\t1\n")
+        row = "0 | status=8 | problem=0 | HTREE\\ROOT\\0 | Root\n"
+        tree = row + "X98 tree complete\n"
+        for reg, raw, read, residue, ps2 in (
+                ("", "", True, "unread", "unread"),
+                (registry.split("read\trun")[0], row, True, "unread", "unread"),
+                (registry[:-1], tree[:-1], True, "unread", "unread"),
+                (registry, tree, False, "none", "unread"),
+                (registry, "X98 tree complete\n", True, "none", "unread"),
+                (registry, row + "1 | stat\nX98 tree complete\n", True, "none", "unread"),
+                (registry, tree, True, "none", "none")):
+            with self.subTest(reg=reg, tree=raw, read=read):
+                self.logs['URREG.TXT'] = reg
+                self.logs['URTREE.TXT'] = raw
+                self.rec['tree_reads'] = ['URTREE.TXT'] if read else []
+                detail = U.gate_checks(self.rec, lambda name: self.logs.get(name, ''))['uninstall']['evidence']
+                self.assertIn(f'UR registry residue:\n{residue}\n', detail)
+                self.assertIn(f'PS/2 live tree:\n{ps2}', detail.split('UR registry residue:')[1].split('U0 ')[0])
+
+    def test_xp_native_bot_volume_and_rdc_uas_disk(self):
+        self._native_bot_volume('xp')
+
+    def test_2000_native_bot_volume_and_rdc_uas_disk(self):
+        self._native_bot_volume('2000')
+
+    def _native_bot_volume(self, guest):
+        self.rec['guest'] = guest
+        self.use_nt_services()
+        disk = r'rdcuuas\disk&ven_qemu&prod_harddisk\x98uas01&0'
+        scsi = r'scsi\disk&ven_qemu&prod_harddisk\1'
+        bot_disk = r'usbstor\disk&ven_qemu\x98bot01&0'
+        volume = r'storage\removablemedia\7&3afb14bd&0&rm'
+        for tag in ('A0', 'A1'):
+            self.logs[tag + 'TREE.TXT'] = self.logs[tag + 'TREE.TXT'].replace(scsi, disk) + self.tree([
+                (4, bot_disk, 'USB Disk'), (5, volume, 'Generic volume')])
+            self.logs[tag + 'REG.TXT'] = self.logs[tag + 'REG.TXT'].replace(scsi, disk) + (
+                f'dev\t{bot_disk}\tdisk\t\t\t\t\tdisk.inf\n'
+                f'dev\t{volume}\t\tSTORAGE\\Volume\tSTORAGE\\Volume\t\t\tvolume.inf\n')
+        self.assertEqual(self.check('rebound'), 'PASS')
+        self.assertEqual(self.check('uas-bound'), 'PASS')
+        final = self.logs['A1REG.TXT']
+        self.logs['A1REG.TXT'] = final.replace('volume.inf', 'foreign.inf')
+        self.assertEqual(self.check('rebound'), 'FAIL')
+        self.logs['A1REG.TXT'] = final.replace(f'{disk}\tdisk', f'{disk}\tforeign')
+        self.assertEqual(self.check('uas-bound'), 'FAIL')
+
+    def test_uninstall_refusal_before_shutdown_stall(self):
+        self.rec.pop('uninstall_exit')
+        self.rec['boots']['final']['lines'] = ['X98 exit REMOVE.TXT 5']
+        self.logs['REMOVE.LOG'] = 'exit 5\n'
+        self.logs['U0REG.TXT'] = ''
+        self.assertEqual(self.check('uninstall'), 'FAIL')
+        self.logs['REMOVE.LOG'] = 'exit 3\n'
+        self.assertEqual(self.check('uninstall'), 'NOT-READ')
+
+    def test_finish_failed_rollback_requires_final_leftover_evidence(self):
+        self.use_nt_services()
+        self.rec.update(guest='xp')
+        self.logs['F1SETUP.LOG'] = (
+            'finish: upgrade: stopped after 3 attempts; state rollback failed; '
+            'left: no counts of the removals (see the log)\n')
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['A1REG.TXT'] += 'inf-owner\tC:\\Windows\\INF\\oem1.inf\t1\t0\n'
+        self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_checked_finish_with_leftover_devices_requires_inventory(self):
+        log = ('finish: upgrade: stopped after 3 attempts; state checked; '
+               'left: 1 device entries, 0 settings, 0 other drivers\' sets '
+               'and 0 other items of xHCI98\'s (see the log)\n')
+        self.logs['F1SETUP.LOG'] = log
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.logs['A1REG.TXT'] += self.source_infs
+        self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+        self.logs['F1SETUP.LOG'] = log.replace('1 device entries', '0 device entries')
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+
+    def test_windows_10_uses_uaspstor_and_requires_migration_and_traffic(self):
+        self.use_nt_services()
+        self.rec.update(guest='1064', uas_before='UASPStor', uas_after='UASPStor')
+        for tag, driver in (('P0', 'xhciuas'), ('A0', 'rdcuas'), ('A1', 'rdcuas')):
+            name = tag + 'REG.TXT'
+            self.logs[name] = self.logs[name].replace(f'\t{driver}\t', '\tUASPStor\t')
+        self.assertEqual(self.check('x98-before'), 'PASS')
+        self.assertEqual(self.check('uas-bound'), 'PASS')
+        self.assertEqual(self.check('rebound'), 'PASS')
+        final = self.logs['A1REG.TXT']
+        for old in ('xhci98', 'xhciuas', 'xhcicm'):
+            with self.subTest(service=old):
+                self.logs['A1REG.TXT'] = final + f'dev\troot\\phantom\\0001\t{old}\t\t\t\t\t\n'
+                self.assertEqual(self.check('rebound'), 'FAIL')
+        self.logs['A1REG.TXT'] = final.replace('\trdcuxhci\t', '\tusbxhci\t', 1)
+        self.assertEqual(self.check('rebound'), 'FAIL')
+        self.logs['A1REG.TXT'] = final
+        for trace in (None, 'usb_msd_cmd_submit dev 0'):
+            with self.subTest(trace=trace):
+                self.rec['uas_trace'] = trace
+                self.assertEqual(self.check('uas-bound'), 'NOT-READ')
+                self.assertEqual(self.check('rebound'), 'NOT-READ')
+
+    def test_unread_devnode_status(self):
+        final = self.logs['A1TREE.TXT']
+        for missing in ('status-cr=13 | problem=-', 'status=- | problem=-', 'status=- | problem=0'):
+            with self.subTest(missing=missing):
+                self.logs['A1TREE.TXT'] = final.replace('status=00000008 | problem=0 | ' + self.uas,
+                                                     missing + ' | ' + self.uas)
+                self.assertEqual(self.check('rebound'), 'NOT-READ')
+                self.assertEqual(self.check('uas-bound'), 'NOT-READ')
+        self.logs['A1TREE.TXT'] = final.replace('status=00000008 | problem=0 | ' + self.ios,
+                                             'status-cr=13 | problem=- | ' + self.ios)
+        self.assertEqual(self.check('uas-bound'), 'NOT-READ')
+        self.logs['U0TREE.TXT'] = self.logs['U0TREE.TXT'].replace('status=00000008', 'status=-')
+        self.assertEqual(self.check('uninstall'), 'NOT-READ')
+
+    def test_ios_loader_does_not_hide_unknown_port_driver(self):
+        final = self.logs['A1REG.TXT']
+        self.logs['A1REG.TXT'] = final.replace('rdcuasio.pdr', 'foreign.mpd')
+        self.assertEqual(self.check('rebound'), 'FAIL')
+        self.logs['A1REG.TXT'] = final.replace('rdcuasio.pdr', '')
+        self.assertEqual(self.check('rebound'), 'FAIL')
+
+    def test_9x_accepts_only_the_proven_bot_ios_chain(self):
+        bot_disk = r'usbstor\disk&ven_qemu\x98bot01&0'
+        scsi_disk = r'scsi\qemu_disk\usbstor&disk&ven_qemu&x98bot01&000'
+        original_tree = self.logs['A1TREE.TXT']
+        original_reg = self.logs['A1REG.TXT']
+        for guest in ('98se', 'me'):
+            with self.subTest(guest=guest):
+                self.rec['guest'] = guest
+                self.logs['A1TREE.TXT'] = original_tree + self.tree([
+                    (4, bot_disk, 'USB Storage'), (5, scsi_disk, 'Disk')])
+                final = original_reg + (
+                    f'dev\t{bot_disk}\tstorage\\0000\t\t\tusbmphlp.pdr\t*ios\tusbntmap.inf\n'
+                    f'dev\t{scsi_disk}\tdiskdrive\\0000\t\t\t\t\tdiskdrv.inf\n')
+                self.logs['A1REG.TXT'] = final
+                self.assertEqual(self.check('rebound'), 'PASS')
+                for bad in (final.replace('usbmphlp.pdr', 'unknown.pdr'),
+                            final.replace('diskdrv.inf', 'other.inf'),
+                            final.replace(self.dev(self.bot, 'usbstor', self.bot_id),
+                                          self.dev(self.bot, 'hidusb', self.bot_id))):
+                    self.logs['A1REG.TXT'] = bad
+                    self.assertEqual(self.check('rebound'), 'FAIL')
+
+    def test_9x_accepts_native_esdi_only_below_the_rdc_ios_disk(self):
+        esdi = r'esdi\qemu____qemu_harddisk___2\rdcuuas&iosdisk&0usb&vid_46f4&pid_0003&x98uas01'
+        for tag in ('A0', 'A1'):
+            tree, reg = tag + 'TREE.TXT', tag + 'REG.TXT'
+            row = self.tree([(5, esdi, 'Disk drive')])
+            self.logs[tree] = self.logs[tree].replace(self.tree([(4, self.ios, 'IOS Disk')]),
+                                                     self.tree([(4, self.ios, 'IOS Disk')]) + row)
+            self.logs[reg] += f'dev\t{esdi}\tDiskDrive\\0007\tGenDisk\t\t\t\tDISKDRV.INF\n'
+        self.assertEqual(self.check('rebound'), 'PASS')
+        self.assertEqual(self.check('uas-bound'), 'PASS')
+        native = self.logs['A1REG.TXT']
+        for bad in (native.replace('DISKDRV.INF', 'foreign.inf'),
+                    native.replace('\t\t\tDISKDRV.INF', '\tforeign.pdr\t\tDISKDRV.INF'),
+                    native.replace('rdcuasio.pdr', 'foreign.pdr')):
+            self.logs['A1REG.TXT'] = bad
+            self.assertEqual(self.check('rebound'), 'FAIL')
+        self.logs['A1REG.TXT'] = native
+        self.logs['A1TREE.TXT'] = self.logs['A1TREE.TXT'].replace(row, '') + row
+        self.assertEqual(self.check('rebound'), 'FAIL')
+
+    def test_owner_and_foreign_bindings_before_and_after_replug(self):
+        for mode in ('present', 'late'):
+            self.rec['mode'] = mode
+            for tag in ('A0', 'A1'):
+                name = tag + 'REG.TXT'
+                good = self.logs[name]
+                for change, check in (
+                        (good.replace('rdcuas.sys', 'xhciuas.sys'), 'uas-bound'),
+                        (good + self.dev(r'usb\vid_46f4&pid_0003\phantom', 'xhciuas'), 'rebound'),
+                        (good.replace('rdcuasio.pdr', 'foreign.pdr'), 'rebound')):
+                    with self.subTest(mode=mode, phase=tag, check=check):
+                        self.logs[name] = change
+                        self.assertEqual(self.check(check), 'FAIL')
+                self.logs[name] = good
+        self.assertEqual(self.check('uas-bound'), 'PASS')
+        self.assertEqual(self.check('rebound'), 'PASS')
+
+    def test_removals_ended_with_kept_or_pending_items(self):
+        self.logs['F1SETUP.LOG'] = ('finish: upgrade: removals: 12 removed, 1 at the restart, '
+                                   '3 kept, 0 failed\nfinish: upgrade: removals: ended\n')
+        self.assertEqual(self.check('x98-leftovers'), 'PASS')
+        self.logs['F1SETUP.LOG'] += 'finish: upgrade: removals: some are left\n'
+        self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+
+    def test_no_stale_inf_does_not_infer_a_binding_from_missing_uas(self):
+        for tag in ('A0', 'A1'):
+            tree = tag + 'TREE.TXT'
+            self.logs[tree] = ''.join(line for line in self.logs[tree].splitlines(keepends=True)
+                                      if self.uas not in line and self.ios not in line)
+        self.assertEqual(self.check('no-stale-inf'), 'NOT-READ')
+        self.assertEqual(self.check('uas-bound'), 'FAIL')
+        self.logs['A1REG.TXT'] += self.source_infs
+        self.assertEqual(self.check('no-stale-inf'), 'FAIL')
+
+    def test_read_tree_without_the_controller_or_uas_fails_uas_bound(self):
+        self.logs['A1TREE.TXT'] = self.tree([(0, r'htree\root\0', 'Root')])
+        self.assertEqual(self.check('uas-bound'), 'FAIL')
+        del self.logs['A1TREE.TXT']
+        self.assertEqual(self.check('uas-bound'), 'NOT-READ')
+
+    def test_storejet_is_recognized_on_9x(self):
+        self.rec['uas_fixture'] = 'storejet'
+        for name in self.logs:
+            self.logs[name] = self.logs[name].replace('vid_46f4&pid_0003', 'vid_174c&pid_5106')
+        for check in ('x98-before', 'rebound', 'uas-bound', 'no-stale-inf'):
+            self.assertEqual(self.check(check), 'PASS', check)
+
+    def test_9x_console_log_and_install_record(self):
+        self.rec['mode'] = 'gone'
+        self.logs['P1REG.TXT'] = 'x98-install\tabsent\t\n'
+        for label, log, registry in (('install', 'X98INST.LOG', 'P0REG.TXT'),
+                                     ('uninstall', 'X98UNIN.LOG', 'P1REG.TXT')):
+            name = 'x98-' + label
+            original = self.logs[log]
+            self.assertEqual(self.check(name), 'PASS')
+            self.logs[log] = 'unread trailer\n'
+            self.assertEqual(self.check(name), 'NOT-READ')
+            self.logs[log] = 'exit 2\n'
+            self.assertEqual(self.check(name), 'FAIL')
+            self.logs[log] = original
+            state = self.logs[registry]
+            self.logs[registry] = re.sub(r'(?m)^x98-install\t.*\n', '', state)
+            self.assertEqual(self.check(name), 'NOT-READ')
+            wrong = 'x98-install\tabsent\t\n' if label == 'install' else self.installed
+            self.logs[registry] += wrong
+            self.assertEqual(self.check(name), 'FAIL')
+
+    def test_9x_search_paths_and_matching_infs(self):
+        self.logs['F1SETUP.LOG'] = 'upgrade: removals: ended\n'
+        final = self.logs['A1REG.TXT']
+        for folder in (r'C:\XHCI98', r'C:\Custom Drivers\XHCI'):
+            with self.subTest(folder=folder):
+                inf = folder + r'\XHCIUAS.INF'
+                self.logs['A1REG.TXT'] = final + f'inf-owner\t{inf}\t1\t0\ninf-line\t{inf}\t{self.uas_id}\n'
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+                self.assertEqual(self.check('no-stale-inf'), 'FAIL')
+                self.logs['A1REG.TXT'] = final.replace('%windir%\\inf', '%windir%\\inf;"' + folder + '\\"')
+                self.assertEqual(self.check('x98-leftovers'), 'FAIL')
+                self.assertEqual(self.check('no-stale-inf'), 'FAIL')
+        self.logs['A1REG.TXT'] = final.replace(self.devicepath, '')
+        self.assertEqual(self.check('x98-leftovers'), 'NOT-READ')
+        self.assertEqual(self.check('no-stale-inf'), 'NOT-READ')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

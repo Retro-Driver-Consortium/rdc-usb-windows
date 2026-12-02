@@ -27,13 +27,16 @@
 ;
 ; On 98 and ME the KS registrations leave STREAM.SYS unqueued. Setup takes
 ; it from Windows media through layout.inf, as for USBD.SYS in rdcuehci.inf.
+; Setup needs all three layouts to find the KS capture files kscaptur.inf
+; queues because vfwwdm.drv is in layout2.inf and kstvtune.ax, ksxbar.ax
+; and kswdmcap.ax are in layout1.inf.
 ;
 ; ASCII only, CRLF line endings. The build writes the DriverVer date in
 ; place of the placeholder (an INF needs a date; none is tracked).
 
 [Version]
 Signature="$CHICAGO$"
-LayoutFile=layout.inf
+LayoutFile=layout.inf,layout1.inf,layout2.inf
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%

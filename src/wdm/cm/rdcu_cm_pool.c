@@ -31,11 +31,12 @@
  *
  * IRQL: CmAlloc and CmFree at <= DISPATCH_LEVEL (CmFree of a paged block
  * at PASSIVE_LEVEL); CmAllocPaged at PASSIVE_LEVEL; CmDmaOpen and CmDmaClose
- * at PASSIVE_LEVEL (IoGetDmaAdapter and AllocateCommonBuffer require it),
- * on the connection-manager thread.
+ * at PASSIVE_LEVEL. The thread opens DMA. The thread or the PnP REMOVE
+ * path after thread rundown closes it.
  */
 
 #include "rdcu_cm.h"
+#include "rdcu_cm_dmap.h"
 
 /*
  * The nonpaged pool type: NonPagedPoolNx (512), Windows 8's no-execute
@@ -117,24 +118,28 @@ VOID CmFree(PVOID p)
 /* IRQL: PASSIVE_LEVEL (IoGetDmaAdapter and AllocateCommonBuffer require
  * it); takes no lock. Called on the connection-manager thread by
  * cmU4Activate and cmStartActivate (rdcu_cm_nhi.c), neither of which takes
- * a spin lock before the call. */
-NTSTATUS CmDmaOpen(PCM_NHI nhi)
+ * a spin lock before the call. The worker serializes opens and stop
+ * work. PnP tests for retained DMA before launching this worker and
+ * joins it before any final close. The guard protects the live length
+ * even if activation is retried on the same worker. */
+NTSTATUS CmDmaOpen(PCM_NHI nhi, ULONG bytes)
 {
     DEVICE_DESCRIPTION desc;
     ULONG mapRegisters;
     PHYSICAL_ADDRESS pa;
     PVOID va;
 
+    if (nhi->Dma != NULL) {
+        return STATUS_DEVICE_BUSY;
+    }
     CmZero(&desc, sizeof(desc));
     desc.Version = DEVICE_DESCRIPTION_VERSION;
     desc.Master = TRUE;
     desc.ScatterGather = TRUE;
     desc.Dma32BitAddresses = TRUE;
     desc.InterfaceType = PCIBus;
-    if (nhi->DmaBytes == 0) {
-        nhi->DmaBytes = TBT_RING_DMA_BYTES;
-    }
-    desc.MaximumLength = nhi->DmaBytes;
+    nhi->DmaBytes = bytes;
+    desc.MaximumLength = bytes;
 
     mapRegisters = 0;
     nhi->Dma = IoGetDmaAdapter(nhi->Common.Pdo, &desc, &mapRegisters);
@@ -213,9 +218,8 @@ PVOID CmDmaCommonAlloc(PCM_NHI nhi, ULONG bytes, PULONG pa)
     return va;
 }
 
-/* IRQL: PASSIVE_LEVEL (FreeCommonBuffer), on the connection-manager
- * thread; takes no lock. Its callers are in cmNetMemFree (rdcu_cm_net.c),
- * which holds none at the call. */
+/* IRQL: PASSIVE_LEVEL (FreeCommonBuffer). Takes no lock. CmNetMemFree
+ * (rdcu_cm_net.c) holds none, on the thread or after thread rundown. */
 VOID CmDmaCommonFree(PCM_NHI nhi, ULONG bytes, ULONG pa, PVOID va)
 {
     PHYSICAL_ADDRESS phys;
@@ -229,39 +233,41 @@ VOID CmDmaCommonFree(PCM_NHI nhi, ULONG bytes, ULONG pa, PVOID va)
     nhi->Dma->DmaOperations->FreeCommonBuffer(nhi->Dma, bytes, phys, va, TRUE);
 }
 
-/* The block given back, unless the host interface may still DMA into it:
- * a ring enabled and no verified stop since (TBT_RING.DmaMayRun - a
- * partial start counts, and an unanswered or refused read-back never
- * clears it). Then a bus master may hold its addresses, and it stays
- * allocated with its adapter until the next boot (hcd_dma.c's rule). */
-/* IRQL: PASSIVE_LEVEL (FreeCommonBuffer, PutDmaAdapter), on the
- * connection-manager thread; takes no lock. Its one caller is
- * CmNhiStopWork (rdcu_cm_nhi.c), which holds no spin lock at the call. */
-VOID CmDmaClose(PCM_NHI nhi)
+/* IRQL: PASSIVE_LEVEL (configuration IRPs, FreeCommonBuffer, PutDmaAdapter).
+ * CmNhiStopWork calls after interrupt and network rundown. CmNhiPnp calls
+ * with finalRemove after joining the thread and draining power and PDO calls.
+ * Neither caller holds a lock. CmLogNote and CmLogEmit take LogLock
+ * internally. No lock is held across a configuration request. */
+VOID CmDmaClose(PCM_NHI nhi, BOOLEAN finalRemove)
 {
+    unsigned int keep;
+    BOOLEAN bmeUnconfirmed;
+
+    /* Terminal retirement protects the buffers about to be freed.
+     * An earlier stop that put the adapter already freed them all. */
     if (nhi->Dma == NULL) {
         return;
     }
-    if (nhi->CommonVa != NULL) {
-        if (nhi->Ring.Running || nhi->Ring.DmaMayRun) {
-            nhi->Counters.BuffersKept++;
-            CmLogNote(nhi, "cm.buffer-kept", 1);
-            nhi->CommonVa = NULL;
-            nhi->Dma = NULL;
-            nhi->Net.MemKept = 0;
-            return;
-        }
+    bmeUnconfirmed = (BOOLEAN)(finalRemove && !CmCfgBusMasterRetire(nhi, TRUE));
+    /* Stop work has freed active net memory or moved it to MemKept. */
+    keep = CmDmaKeep(nhi->CommonVa != NULL &&
+                     (nhi->Ring.Running || nhi->Ring.DmaMayRun),
+                     nhi->Net.MemKept, finalRemove);
+    if (!(keep & CM_DMA_KEEP_RING) && nhi->CommonVa != NULL) {
         nhi->Dma->DmaOperations->FreeCommonBuffer(
             nhi->Dma, nhi->DmaBytes, nhi->CommonPa, nhi->CommonVa, TRUE);
         nhi->CommonVa = NULL;
     }
-    if (nhi->Net.MemKept) {
-        /* The networking rings' memory kept (CmNetStopWork): its adapter
-         * stays with it until the next boot, as the block's would. */
-        nhi->Net.MemKept = 0;
-        nhi->Dma = NULL;
-        return;
+    if (nhi->Net.MemKept && !(keep & CM_DMA_KEEP_NET)) {
+        CmNetMemFree(nhi);
     }
-    nhi->Dma->DmaOperations->PutDmaAdapter(nhi->Dma);
-    nhi->Dma = NULL;
+    if (keep == 0) {
+        nhi->Dma->DmaOperations->PutDmaAdapter(nhi->Dma);
+        nhi->Dma = NULL;
+    }
+    if (bmeUnconfirmed) {
+        /* The stop already emitted its log before final REMOVE. */
+        CmLogNote(nhi, "cm.dma.remove-bme-unconfirmed", 1);
+        CmLogEmit(nhi, XHCI_LOG_REASON_STOP);
+    }
 }

@@ -1,0 +1,5 @@
+{"event": "plug", "boot": "stress-retry", "device": "HUB", "line": "Device 0.0, Port 1, Speed 5000 Mb/s, Product QEMU USB 3.0 Hub, ID: h3"}
+{"event": "plug", "boot": "stress-retry", "device": "UAS", "line": "Device 0.0, Port 1.3, Speed 5000 Mb/s, Product USB Attached SCSI HBA, ID: uas"}
+{"event": "plug", "boot": "stress-retry", "device": "S1", "line": "Device 0.0, Port 1.1, Speed 5000 Mb/s, Product QEMU USB MSD, ID: s1"}
+{"event": "plug", "boot": "stress-retry", "device": "S2", "line": "Device 0.0, Port 5.2, Speed 480 Mb/s, Product QEMU USB MSD, ID: s2"}
+{"event": "plug", "boot": "stress-retry", "device": "S3", "line": "Device 0.0, Port 6, Speed 480 Mb/s, Product QEMU USB MSD, ID: s3"}

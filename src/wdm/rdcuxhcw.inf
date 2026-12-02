@@ -413,9 +413,9 @@ HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
 HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
 HKR,,Controller,1,01
 
-; RdcUsbResumeKeepBot at Windows 2000's default, the one the driver takes
-; under WDMHOST.SYS, which answers the WDM version 1.10 (rdcu_hcd_ctl.c,
-; XhciBotKeepDefault); rdcuxhci.inf's [Xhci.BotKeep2000.AddReg].
+; RdcUsbResumeKeepBot is 1 under WDMHOST.SYS (WDM 1.10): hcdReadValues
+; selects the Windows 2000 policy for XhciBotKeepDefault (record 0128).
+; See also rdcuxhci.inf's [Xhci.BotKeep2000.AddReg].
 [Xhci.BotKeep.AddReg]
 HKR,,RdcUsbResumeKeepBot,0x00010003,1
 

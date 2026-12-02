@@ -110,6 +110,7 @@ SOURCES=cm_vals.c      \
         ..\rdcu_coex.c \
         ..\rdcu_coexk.c \
         rdcu_cm_hpp.c       \
+        rdcu_cm_dmap.c      \
         rdcu_cm_hp.c        \
         tbt_pcihp.c    \
         rdcupcihp.c    \
