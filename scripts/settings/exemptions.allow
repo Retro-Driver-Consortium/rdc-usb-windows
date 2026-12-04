@@ -69,6 +69,8 @@ targets | src/wdm/cm | RdcUsbCmBridgeNumbering | 9x | docs/using/settings.md | t
 targets | src/wdm/cm | RdcUsbCmNoIrqStart | 9x | docs/using/settings.md | the start with no interrupt is the driver's on 98 SE and ME alone; rdcucm.inf writes it in its 98 SE and ME section, as xHCI98's
 targets | src/wdm/cm | RdcUsbCmBridgeReq | x86-nt5,amd64-nt5 | docs/using/settings.md | the bridges' requirement lists are set on 2000, XP and XP x64 alone; the INFs write it in their NT 5.x sections, as xHCI98's (roadmap question 334)
 targets | src/wdm/cm | RdcUsbCmAsm4242Reads | x86,amd64 | docs/using/settings.md | the reads of the firmware's tables are the NT handover's; the INFs write it in their NT sections, as xHCI98's
+test-build | src/wdm/cm | RdcUsbCmQemuFailWorkItemAlloc | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
+test-build | src/wdm/cm | RdcUsbCmQemuForceQueuedRelease | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm/cm | RdcUsbCmQemuIrqDead | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm/cm | RdcUsbCmQemuFailD0 | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm/cm | RdcUsbCmQemuFailReenum | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")

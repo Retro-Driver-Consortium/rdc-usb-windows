@@ -1906,4 +1906,32 @@ void tr_at_utc(char *out, size_t cap, TR_U32 nowLo, TR_U32 nowHi, TR_U32 age);
  * or no dry event, before the close), 0 for any other line. */
 int tr_at_line(const char *line, TR_U32 *value);
 
+/* The early list uses the model's parent-before-child indices. */
+typedef struct _TR_TREE_NODE {
+    const char *Key;
+    int Parent;
+    int Expanded;
+    int FirstChild;
+    int NextSibling;
+} TR_TREE_NODE;
+
+typedef struct _TR_TREE_ROW {
+    int Node;
+    int Depth;
+    char Mark;
+} TR_TREE_ROW;
+
+enum {
+    TR_TREE_TOGGLE, TR_TREE_LEFT, TR_TREE_RIGHT,
+    TR_TREE_EXPAND, TR_TREE_COLLAPSE
+};
+
+/* Rows has room for count entries. */
+int tr_tree_rows(TR_TREE_NODE *nodes, int count, TR_TREE_ROW *rows);
+int tr_tree_row_for_node(const TR_TREE_ROW *rows, int count, int node);
+int tr_tree_restore(const TR_TREE_NODE *nodes, int count, const char *key);
+void tr_tree_reveal(TR_TREE_NODE *nodes, int node);
+int tr_tree_step(TR_TREE_NODE *nodes, int node, int action);
+int tr_tree_pane_height(int height, int status_height);
+
 #endif /* TR_CORE_H */

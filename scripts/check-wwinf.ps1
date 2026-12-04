@@ -40,10 +40,12 @@
 #     (the device's function driver), whose ServiceBinary is %12%\<image>;
 #     no .NTx86 form and no .NTx86.Services, which HOSTCTL would take first;
 #     each form with one AddReg line at most (infValue reads the first
-#     alone); both forms copying the image, but a child's of this
-#     repository's images (bound by this project's own ids alone), which
-#     copies nothing: its devnode exists only under the running image, as
-#     the Windows 98 INFs' children have it;
+#     alone); Windows 95 class and hosted network installs use prestaged
+#     files, while the NT forms copy their image. Controller and connection
+#     manager forms copy their image except for children whose devnodes
+#     exist only under the running image;
+#   * rdcumsiw.inf has the Windows 95 IOS disk binding and the empty CD
+#     binding, with the port driver prestaged in SYSTEM\IOSUBSYS;
 #   * no *NTKERN anywhere: that is Windows 98's loader;
 #   * every line of an AddReg section a Windows 95 form reads (each
 #     undecorated install section's, [ClassInstall]'s) with flags in the
@@ -278,6 +280,8 @@ function Test-WwInf {
     $errs = New-Object System.Collections.Generic.List[string]
     $image = $null
     $only95 = $FileName -in @("rdcuau95.inf", "rdcumd95.inf")
+    $storageUnit = $FileName -ieq "rdcumsiw.inf"
+    $preinstalled95 = -not $Bus -or $FileName -ieq "rdcunetw.inf"
     if ($FileName -notmatch $name83) { $errs.Add("the file name is not within 8.3") }
     if ($Text -match '(?i)\*ntkern') { $errs.Add("it names *NTKERN, Windows 98's loader; these systems' is *WDMKIT") }
     Test-IdText $Text $errs
@@ -285,11 +289,37 @@ function Test-WwInf {
 
     $sig = @(Get-Values $s "version" "Signature")
     if ($sig.Count -ne 1 -or $sig[0].Trim('"') -ine '$CHICAGO$') { $errs.Add("[Version] has no Signature `$CHICAGO`$") }
-    foreach ($k in @("Class", "ClassGUID")) {
+    $versionKeys = if ($storageUnit) { @("Class") } else { @("Class", "ClassGUID") }
+    foreach ($k in $versionKeys) {
         if (@(Get-Values $s "version" $k).Count -ne 1) { $errs.Add("[Version] has no single $k") }
     }
     $dv = @(Get-Values $s "version" "DriverVer")
     if ($dv.Count -ne 1 -or -not $dv[0].StartsWith("@DRIVERVER_DATE@,")) { $errs.Add("[Version] DriverVer is not @DRIVERVER_DATE@,<version>: the build writes the date") }
+
+    if ($storageUnit) {
+        if ((@(Get-Values $s "version" "Class") -join ",") -ine "Storage") {
+            $errs.Add("the Windows 95 storage-unit INF must use Class=Storage")
+        }
+        foreach ($sec in $s.Keys) {
+            if (@(Get-Values $s $sec "CopyFiles").Count -ne 0 -or $sec -match '\.nt') {
+                $errs.Add("[$sec] must use the prestaged Windows 95 port driver")
+            }
+        }
+        $ids = Get-ModelIds $s
+        if ($ids.Count -ne 2 -or $ids["RDCUMS\GENDISK"] -ne "child" -or
+            $ids["RDCUMS\GENCDROM"] -ne "nodriver") {
+            $errs.Add("the Windows 95 storage-unit INF must bind the disk to [Child] and the CD to [NoDriver]")
+        }
+        if (-not $s.ContainsKey("nodriver") -or $s["nodriver"].Count -ne 0) {
+            $errs.Add("[NoDriver] must be present and empty")
+        }
+        if ((@(Get-Values $s "child" "AddReg") -join ",") -ine "Child.AddReg" -or
+            "HKR,,DevLoader,,*IOS" -notin $s["child.addreg"] -or
+            "HKR,,PortDriver,,RDCUMSIO.PDR" -notin $s["child.addreg"]) {
+            $errs.Add("[Child] must register *IOS and RDCUMSIO.PDR")
+        }
+        return @{ Errors = $errs; Image = "rdcumsio.pdr" }
+    }
 
     $files = @()
     if ($s.ContainsKey("sourcedisksfiles")) {
@@ -311,9 +341,6 @@ function Test-WwInf {
             $errs.Add("printer INF must carry rdcuprmn.dll once")
         }
         $files = @($files | Where-Object { $_ -ine "rdcuprmn.dll" })
-        if (@(Get-CopyFiles $s "rdcuprn" | Where-Object { $_ -ieq "rdcuprmn.dll" }).Count -eq 0) {
-            $errs.Add("printer Windows 95 section must copy its monitor")
-        }
         if (@(Get-CopyFiles $s "rdcuprn.nt" | Where-Object { $_ -ieq "rdcuprmn.dll" }).Count -ne 0) {
             $errs.Add("printer NT section must not copy its monitor")
         }
@@ -387,19 +414,14 @@ function Test-WwInf {
         $child = $Bus -and $childBound.ContainsKey($inst) -and -not $pciBound.ContainsKey($inst)
         if ($Bus -and $childBound.ContainsKey($inst) -and $pciBound.ContainsKey($inst)) { $errs.Add("[$inst] is bound by a controller's PCI id and a child's id both") }
         foreach ($form in $forms) {
-            $copied = $false
-            $any = $false
-            foreach ($c in @(Get-Values $s $form "CopyFiles")) {
-                foreach ($cs in (Get-Fields $c)) {
-                    $cs = $cs.ToLowerInvariant()
-                    if ($cs -eq "") { continue }
-                    $any = $true
-                    if ($s.ContainsKey($cs)) { foreach ($cl in $s[$cs]) { if (((Get-Fields $cl)[0]) -ieq $image) { $copied = $true } } }
-                }
-            }
+            $copyDirectives = @(Get-Values $s $form "CopyFiles")
             if ($child) {
-                if ($any) { $errs.Add("[$form] copies files: a child's devnode exists only under the running $image, as the Windows 98 INF's children have it") }
-            } elseif (-not $copied) { $errs.Add("[$form] does not copy $image") }
+                if ($copyDirectives.Count -ne 0) { $errs.Add("[$form] copies files: a child's devnode exists only under the running $image, as the Windows 98 INF's children have it") }
+            } elseif ($preinstalled95 -and $form -eq $inst) {
+                if ($copyDirectives.Count -ne 0) { $errs.Add("[$form] must omit CopyFiles on Windows 95") }
+            } elseif ($image -notin @(Get-CopyFiles $s $form)) {
+                $errs.Add("[$form] does not copy $image")
+            }
         }
         $regs = @()
         foreach ($a in @(Get-Values $s $inst "AddReg")) {
@@ -505,20 +527,17 @@ function Test-WwInf {
             }
         }
         if ($installs.Count -ne 1 -or $installs[0] -ne "hosted" -or
-            (@(Get-Values $s "destinationdirs" "Hosted.Copy") -join "") -ine "10,System32\Drivers" -or
-            (@(Get-Values $s "hosted" "CopyFiles") -join "") -ine "Hosted.Copy" -or
             (@(Get-Values $s "hosted" "AddReg") -join "") -ine "Defaults") {
-            $errs.Add("the Windows 95 hardware install must copy the hosted image and write its defaults")
+            $errs.Add("the Windows 95 hardware install must write the hosted image defaults")
         }
-        $allowed = @("version", "manufacturer", "models", "sourcedisksnames",
-                     "sourcedisksfiles", "destinationdirs", "hosted", "hosted.copy",
-                     "defaults", "strings")
+        $allowed = @("version", "manufacturer", "models", "sourcedisksfiles",
+                     "hosted", "defaults", "strings")
         if (@($s.Keys | Where-Object { $_ -notin $allowed }).Count -ne 0 -or
-            ($s.ContainsKey("hosted") -and $s["hosted"].Count -ne 2) -or
+            ($s.ContainsKey("hosted") -and $s["hosted"].Count -ne 1) -or
             ($s.ContainsKey("defaults") -and @($s["defaults"] | Where-Object {
                 $_ -notmatch '^HKR\s*,\s*,'
             }).Count -ne 0)) {
-            $errs.Add("the hardware INF may only install the hosted image and device properties")
+            $errs.Add("the hardware INF may only register the hosted image and device properties")
         }
         $mine = Get-HkrValues $s "hosted" -Win95
         $theirs = Get-HkrValues $nt "hosted.nt"
@@ -526,10 +545,9 @@ function Test-WwInf {
             @($theirs.Keys | Where-Object { $mine[$_] -ne $theirs[$_] }).Count -ne 0) {
             $errs.Add("Windows 95 defaults differ from $ntName")
         }
-        if ((@(Get-CopyFiles $s "hosted") -join ",") -ine $image -or
-            -not $nt.ContainsKey("sourcedisksfiles") -or
+        if (-not $nt.ContainsKey("sourcedisksfiles") -or
             ($nt["sourcedisksfiles"][0] -split '=')[0].Trim() -ine $image) {
-            $errs.Add("Windows 95 must copy the same hosted image as $ntName")
+            $errs.Add("Windows 95 must name the same hosted image as $ntName")
         }
     }
 

@@ -1464,6 +1464,55 @@ unsigned inst_upg_copy_keys(const char **keys, unsigned cap)
 /* ---- the changed-settings list (design record 0002, section 6.5; --------- */
 /* roadmap question 1481) ---------------------------------------------------- */
 
+int inst_upg_psw_ready(int devHas, unsigned long devVal, int mwHas,
+                       unsigned long mwVal, int setupDone)
+{
+    /* xHCI98's own precedence (xhci98 src/hcd_ctl.c hcdReadDwordFrom, with
+     * src/xhci_regsrc.c XhciRegPick): Services/USB first, and a value of
+     * any type there stands, so a wrong-type value there (Has -1) is the
+     * switch's reading, not a DWORD 1, and the driver key is not asked. */
+    if (!setupDone) {
+        return 0;
+    }
+    if (mwHas != 0) {
+        return mwHas > 0 && mwVal == 1UL;
+    }
+    return devHas > 0 && devVal == 1UL;
+}
+
+int inst_upg_options_minint(const char *text)
+{
+    const char *p = text;
+
+    /* The driver's XhciPswOptionsMinint (xhci_psw.c): blank-separated
+     * words, an optional leading slash, MININT in any case. */
+    while (p != NULL && *p != '\0') {
+        const char *start;
+        size_t n;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        start = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') {
+            p++;
+        }
+        if (p > start && *start == '/') {
+            start++;
+        }
+        n = (size_t)(p - start);
+        if (n == 6 && eq_in(start, "MININT", 6)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int inst_upg_image_complete(const char *text)
+{
+    return text != NULL && eq_i(text, "IMAGE_STATE_COMPLETE");
+}
+
 int inst_upg_setting_name(const char *name, int notice)
 {
     if (name == NULL || strlen(name) < 5) {

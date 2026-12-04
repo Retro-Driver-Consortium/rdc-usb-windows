@@ -7143,8 +7143,8 @@ static VOID cmWkNiExec(PCM_CFGWK w, ULONG i, const CM_NI_OP *op,
         pd[0] = 0;
         dlCr = CmCfgmgReadSoftwareValue(&w->Cfgmg, op->Dn, "DevLoader", dl,
                                         &dlBytes);
-        /* The second value of the kind's pair (record 28 section 14.2):
-         * Stor98's PortDriver, rdcuxhci.inf's NTMPDriver. */
+        /* The kind's second value: the NVMe miniport's PortDriver or
+         * rdcuxhci.inf's NTMPDriver (records 28 and 0219). */
         pdCr = CmCfgmgReadSoftwareValue(&w->Cfgmg, op->Dn,
                                         op->FnKind == CM_NI_KIND_XHCI
                                             ? "NTMPDriver" : "PortDriver",
@@ -7342,6 +7342,13 @@ static VOID cmWkNiLogs(PCM_CFGWK w, PCM_NI_MEMBER m)
     ULONG value;
 
     while (CmNiLogNext(m, &what, &value)) {
+        if (what == CM_NI_LOG_FAILED) {
+            cmWkLog(w, (value & 0xFFUL) == CM_NI_W_TIMEOUT
+                           ? "cm.reenum.9x.noirq.timeout"
+                           : "cm.reenum.9x.noirq.refused",
+                    value);
+            continue;
+        }
         cmWkLog(w, what == CM_NI_LOG_HOLD ? "cm.reenum.9x.noirq.hold"
                    : what == CM_NI_LOG_CREDIT ? "cm.reenum.9x.noirq.credit"
                    : what == CM_NI_LOG_CLOSE ? "cm.reenum.9x.noirq.close"
@@ -7388,7 +7395,7 @@ static ULONG cmWkNiMake(PCM_CFGWK w, ULONG i, PCM_NI_MEMBER m,
     if (op->Dev < CM_NOIRQ_DEVICES && m->Dev[op->Dev].Used &&
         m->Dev[op->Dev].State != state &&
         (m->Dev[op->Dev].State == CM_NI_S_EXCLUDED ||
-         m->Dev[op->Dev].State == CM_NI_S_FAILED ||
+         (m->Dev[op->Dev].State == CM_NI_S_FAILED && state != CM_NI_S_ACTIVE) ||
          m->Dev[op->Dev].State == CM_NI_S_DONE ||
          m->Dev[op->Dev].State == CM_NI_S_ACTIVE)) {
         cmWkLog(w, m->Dev[op->Dev].State == CM_NI_S_DONE ||
@@ -7479,6 +7486,8 @@ static VOID cmWkNoIrq(PCM_CFGWK w, ULONG i)
             break;
         }
     }
+    /* With the gate closed, CmNiNext can fail entries and return no op. */
+    cmWkNiLogs(w, m);
     cmWkNiDiagCopy(w, i);
     w->Port[i].NiEnd = cmWkNiNow(w);
     w->Port[i].NiTicking = CmNiBusy(m) ? 1UL : 0UL;

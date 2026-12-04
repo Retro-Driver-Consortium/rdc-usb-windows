@@ -22,6 +22,10 @@ Manager, including the traps of an update (Windows 2000 keeping the old
 driver unless Have Disk is used; Vista and 7 keeping an old build of the
 same version; the root hub's own update).
 
+Windows 98 first edition is treated as 98 SE wherever this file says 98 SE
+and ME, except that it has no NUSB, no boot conversion and no connection
+manager reading yet.
+
 On Windows 98 SE and ME it copies the package's drivers to the install
 folder (C:\RDCUSB unless you choose another), adds that folder to the
 places Windows' hardware wizard searches, and installs each device's
@@ -50,7 +54,8 @@ install it from the INF Windows finds. What was installed is recorded in
 RDCUW95.REC in the Windows folder.
 
 @SCOPE:legacy:98-up@
-Windows 98 First Edition (4.10.1998) is planned for release 2.
+Windows 98 first edition (4.10.1998) uses the RDC drivers for USB mass
+storage.
 
 @SCOPE:legacy:end@
 On Windows 98 SE and ME the Thunderbolt and USB4 page also offers "Find
@@ -177,7 +182,7 @@ manager only" below.
 Which file
 ----------
 
-  RDCUWIZ.EXE    the window: Windows 98 SE, ME, 2000, XP, 32-bit Vista
+  RDCUWIZ.EXE    the window: Windows 98 first edition, 98 SE, ME, 2000, XP, 32-bit Vista
                  to 10 (on 64-bit Windows it starts RDCUWZ64.EXE itself)
   RDCUWZ64.EXE   the window: Windows XP x64, and Vista x64 to 10 x64
   RDCUINST.EXE   the console tool, for scripts: 32-bit Windows
@@ -185,7 +190,7 @@ Which file
 @SCOPE:helper:full@
   RDCUDI.EXE     Windows 95, 98 SE and ME only: the helper that installs a
 @SCOPE:helper:98-up@
-  RDCUDI.EXE     Windows 98 SE and ME only: the helper that installs a
+  RDCUDI.EXE     Windows 98 (first edition and SE) and ME only: the helper that installs a
 @SCOPE:helper:end@
                  driver on a device; run by the other two, never by you
 
@@ -199,6 +204,10 @@ INSTALL.BAT picks the right one and the right folder (98-me on 98 SE
 and ME, nt-x86 on 32-bit 2000 to 10, nt-x64 on 64-bit Windows) and waits
 for it. Either passes its arguments on (SETUP /uninstall, INSTALL /console
 /list).
+
+On Windows 98 first edition (4.10.1998), Setup stages 98-me\fe\rdcuxhci.inf
+as rdcuxhci.inf beside the controller driver. This INF omits the usbui.dll
+copy and its property-page entries.
 
 The Setup window
 ----------------
@@ -257,11 +266,11 @@ Experimental support for Thunderbolt / USB4
 With the RDC USB drivers selected, the box starts unticked on a new
 install. On Windows 98 SE and ME it starts ticked if Setup finds a host
 by its switch ports before Windows lists its router. With the RDC USB
-drivers left out, the box starts ticked on Windows 98 SE through 7 even
-if no host is found. For a new install on Windows 8, 8.1 and 10, it
-starts ticked when Setup finds a Thunderbolt or USB4 host and otherwise
-starts unticked. Where Intel's Thunderbolt driver runs the controller,
-the box starts unticked.
+drivers left out on a new install, Setup ticks the box when it finds an
+NHI or a known switch or tunnel port. Otherwise the box starts unticked
+unless /thunderbolt was given, or /cmonly was given on Windows 98 SE
+through 7. Where Intel's Thunderbolt driver runs the controller, the
+box starts unticked unless /thunderbolt was given.
 
 On an update with Intel's driver out of use, installed RDC Thunderbolt /
 USB4 support also makes the box start ticked, even if Setup finds no
@@ -353,10 +362,11 @@ Unattended: /unattended, or /yes, runs the window with no page and no
 message. Every choice is the switches' or its default, as INSTALL /console
 /yes takes it; every line goes to the log; the window ends with the exit code
 (below). INSTALL /unattended waits for it and ends with that code; SETUP.EXE
-ends at once. Not with /list, /devices, /eject or /dir. On 98 SE and ME it
+ends at once. Not with /list, /devices, /eject or /dir. On Windows 98 and ME it
 stops before any change where Windows would ask for the Windows CD
-(usbd.sys or usbui.dll not installed and no setup files at Windows' source
-path), and stops waiting for a dialog after 15 minutes, leaving it running:
+(usbd.sys is missing, or usbui.dll is missing on 98 SE or ME, and no setup
+files are at Windows' source path). It stops waiting for a dialog after
+15 minutes, leaving it running:
 Setup then starts no other run until that installer has ended. Where
 xHCI98 is installed it upgrades it only with /upgrade; without the switch
 it stops, exit 5, before any change. The xHCI98 upgrade proceeds without
@@ -397,10 +407,14 @@ The console tool
                                 when the console offers a choice. With
                                 the USB drivers left out, 98 SE through
                                 7 includes the support without asking
-                                where Intel's driver is out of use.
-                                On 8, 8.1 and 10 with the USB drivers
-                                left out, finding a controller or known
-                                port makes the default Y.
+                                if a controller or known port is found,
+                                the RDC support is already installed or
+                                /cmonly was given on Windows 98 SE
+                                through 7, where Intel's driver is out
+                                of use. On 8, 8.1 and 10 with
+                                the USB drivers left out, finding a
+                                controller or known port makes the
+                                default Y.
                                 On 98 SE and ME, finding a host by its
                                 switch ports before Windows lists its
                                 router also makes the default Y.
@@ -527,23 +541,27 @@ beside the INFs. With Secure Boot on, Windows 10 from 1607 loads only
 drivers Microsoft has signed (and some older cross-signed ones), and
 Windows 8, 8.1 and 10 block unsigned drivers on 32-bit too.
 
-The connection manager on 64-bit Vista, 7, 8, 8.1 and 10. Windows makes it
-a boot driver when it installs its filter on the Thunderbolt controller's
-PCI ports, and while it is one, a start that cannot load it (test-signing
-mode off) does not finish: 64-bit Windows 8 stopped in Automatic Repair,
-and 7 undid the whole install. So Setup installs it there only in
-test-signing mode it can confirm (a start with enforcement disabled is not
-enough), and at the end of each run sets it back to start on demand; the
-mark service does the same after an install Setup did not run. A start
-without test-signing mode then reaches the desktop, with the Thunderbolt
-devices and this package's USB controllers at Code 52 (Code 39 on Vista)
-until test-signing mode is on again. Where the disk Windows starts from is
-below a device the filter is on, it remains a boot driver, and Setup says
-so. Keep test-signing mode on while it is installed. Should a start stop
-in Automatic Repair or undo the install, the way back is a start with
-enforcement disabled (F8 on Vista and 7; on 8 to 10 Advanced startup,
-Troubleshoot, Advanced options, Startup Settings, 7), test-signing mode
-turned on again there, a restart, and Setup run again.
+The connection manager on 64-bit Vista, 7, 8, 8.1 and 10. Setup requires
+a test-signed package and accepts a start in test-signing mode or with
+driver signature enforcement disabled. Windows makes the connection
+manager a boot driver when it installs its filter on a PCI bridge.
+Setup sets it back to start on demand where it can; the mark service
+does the same after an install Setup did not run. If the Windows boot
+disk is below a device with the filter, the manager remains a boot
+driver and Setup says so. Windows can also make it a boot driver again,
+for example when you hot-plug a Thunderbolt device on a new bridge.
+A normal boot with signature enforcement on and test-signing mode off
+then does not finish. Keep Secure Boot off and keep test-signing mode
+on (bcdedit /set testsigning on), or choose Disable Driver Signature
+Enforcement at every boot (F8 on Vista and 7; on 8 to 10 Advanced
+startup, Troubleshoot, Advanced options, Startup Settings, 7).
+
+While the manager starts on demand, a boot with enforcement on and
+test-signing off can reach the desktop with the Thunderbolt devices
+and this package's USB controllers at Code 52 (Code 39 on Vista).
+If a boot stops in Automatic Repair or undoes the install, start with
+enforcement disabled, turn test-signing mode on, restart and run
+Setup again.
 
 Where Setup reads Secure Boot as on (Windows 8, 8.1 and 10), it stops
 before changing anything when the USB drivers are ticked (Windows would
@@ -585,10 +603,9 @@ and C:\WINDOWS\OPTIONS\INSTALL on ME.
 On Vista x64 and 7 x64 the host drivers are test-signed: they load in
 test-signing mode (bcdedit /set testsigning on, then restart) or on a
 start where F8 chose "Disable Driver Signature Enforcement"; on 8, 8.1 and
-10 x64 test-signing mode needs Secure Boot off first (above). Setup says
-whether it could confirm test-signing mode; it never changes it. It
-installs the Thunderbolt / USB4 support on 64-bit Vista to 10 only when it
-can confirm test-signing mode (above).
+10 x64 test-signing mode needs Secure Boot off first (above). Setup
+checks the current boot options and leaves them alone. For Thunderbolt /
+USB4 on 64-bit Vista to 10, the boot-driver requirements are above.
 
 The rdc-usb-function-drivers project signs the pinned x64 UAS, gamepad,
 MIDI and audio drivers. Enable Test Mode on Vista through 10 x64. Setup
@@ -659,7 +676,9 @@ switchover was first turned on (docs/using/tuning.md says when). Advanced...
 on each tab has the settings to change only if the release notes advise
 it. On the USB tab: RdcUsbIntelPortSwitchSetup (with an Intel 7-, 8- or
 9-series controller), RdcUsbInterruptMode,
-RdcUsbLinkKeep, RdcUsbSsFlapFallback, RdcUsbResumeKeep, RdcUsbUsb2Bos,
+RdcUsbLinkKeep, RdcUsbSsFlapFallback, RdcUsbUsb2FlapGuard,
+RdcUsbUsb2FlapCount, RdcUsbUsb2FlapWindowMs, RdcUsbUsb2FlapBackoffMs,
+RdcUsbResumeKeep, RdcUsbUsb2Bos,
 RdcUsbXhciImodInterval250ns, the driver's log (RdcUsbLogVerbosity,
 RdcUsbLogDebugView), the polling periods (RdcUsbPollIdleMs, RdcUsbPollActiveMs)
 and RdcUsbPollFineTimer on 2000 to 7,
@@ -775,9 +794,18 @@ Windows kept and the driver files. Then the RDC USB tools and Setup, the
 settings it saved, its records in the registry, the Add/Remove Programs
 entry and the install folder if nothing else is in it.
 
-An uninstall that stops part-way keeps Setup, its records and the
-Add/Remove Programs entry, named "(incomplete: run again)": restart
-Windows if it asked, then run it again; it continues from there. Windows
+Draft for 0.1.3.0. On 32-bit Windows 2000 and XP, run the uninstall once.
+If Setup asks you to restart to finish the removal automatically, restart
+Windows. Removal continues before logon. A later step can need a further
+restart. The Add/Remove Programs entry stays while the removal is
+pending, and its Comments value tells you to restart. If automatic
+removal could not finish, restart Windows if needed, then run
+INSTALL.BAT /uninstall again and follow the steps it gives.
+
+When Setup stops and asks you to run the uninstall again, it keeps its
+records and the Add/Remove Programs entry for the retry. The entry can
+read "(incomplete: run again)". Restart Windows if Setup asked, then run
+the uninstall again to continue. Windows
 usbd.sys and usbui.dll are kept together with other drivers, and no other
 USB driver that was there before is put back: Windows will look for a
 driver for the controller on next boot.

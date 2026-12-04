@@ -1744,6 +1744,81 @@ static VOID test_memonly(VOID)
     CHECK_EQ(f.Reprocessed, 0, "not reprocessed");
 }
 
+/* Stop the normal operation loop just as the function enters ACTIVE. */
+static VOID noirq_active(VOID)
+{
+    CM_NI_OP op;
+    CM_NI_RES res;
+
+    model();
+    start();
+    CmNiPass(&mem, &ctx);
+    while (st() == CM_NI_S_PENDING && CmNiNext(&mem, &ctx, &op)) {
+        exec(&op, &res);
+        CmNiTake(&mem, &ctx, &res);
+    }
+    CHECK_EQ(st(), CM_NI_S_ACTIVE, "admitted and active");
+}
+
+static ULONG noirq_failure(PULONG value)
+{
+    ULONG what;
+
+    while (CmNiLogNext(&mem, &what, value)) {
+        if (what == CM_NI_LOG_FAILED) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static VOID test_active_failure_report(VOID)
+{
+    CM_NI_OP op;
+    ULONG value;
+
+    noirq_active();
+    ctx.Now = mem.Dev[0].Deadline;
+    CmNiPass(&mem, &ctx);
+    CHECK_EQ(st(), CM_NI_S_FAILED, "deadline: failed");
+    CHECK_EQ(why(), CM_NI_W_TIMEOUT, "deadline: timeout");
+    CHECK(noirq_failure(&value) &&
+          value == ((FN << 16) | (CM_NI_S_FAILED << 8) | CM_NI_W_TIMEOUT),
+          "deadline: one report with BDF, state and reason");
+    CHECK(!noirq_failure(&value), "deadline: report consumed");
+    ++ctx.Now;
+    pass();
+    CHECK(!noirq_failure(&value), "later pass: no repeat");
+
+    noirq_active();
+    pass();
+    ctx.Now += 200;
+    pass();
+    CHECK_EQ(st(), CM_NI_S_DONE, "before deadline: completed");
+    CHECK(!noirq_failure(&value), "completed: no failure report");
+
+    noirq_active();
+    CHECK(CmNiNext(&mem, &ctx, &op), "active operation handed out");
+    ctx.Now = mem.Dev[0].Deadline;
+    CHECK(!CmNiAgain(&mem, &ctx, &op), "expired operation not made again");
+    CHECK_EQ(st(), CM_NI_S_FAILED, "expired operation: failed");
+    CHECK_EQ(why(), CM_NI_W_TIMEOUT, "expired operation: timeout");
+    CHECK(noirq_failure(&value) &&
+          value == ((FN << 16) | (CM_NI_S_FAILED << 8) | CM_NI_W_TIMEOUT),
+          "expired operation: one report");
+    CHECK(!noirq_failure(&value), "expired operation: no repeat");
+
+    noirq_active();
+    ctx.Gate = 0;
+    CHECK(!CmNiNext(&mem, &ctx, &op), "closed gate: no operation");
+    CHECK_EQ(st(), CM_NI_S_FAILED, "closed gate: failed");
+    CHECK_EQ(why(), CM_NI_W_CONTROLLER, "closed gate: controller loss");
+    CHECK(noirq_failure(&value) &&
+          value == ((FN << 16) | (CM_NI_S_FAILED << 8) | CM_NI_W_CONTROLLER),
+          "closed gate: one controller loss report");
+    CHECK(!noirq_failure(&value), "closed gate: no repeat");
+}
+
 static VOID test_budgets_and_late(VOID)
 {
     CM_NI_OP op;
@@ -2570,6 +2645,80 @@ static VOID test_unenumerated(VOID)
           "bound: the last hold a bridge with no Driver value");
 }
 
+static VOID test_nvmew9x(VOID)
+{
+    CM_NI_IRQ irq;
+
+    memonly();
+    ctx.Stor98 = CM_NI_STOR98_NONE;
+    f.UseStr = 1;
+    f.Dl = "*IOS";
+    f.Pd = "NVMEW9X.MPD";
+    start();
+    pass();
+    CHECK_EQ(st(), CM_NI_S_ATTEMPTED, "NVMEW9X admitted from its binding");
+    CHECK_EQ(mem.C.MemOnly, 1, "memory-only start");
+    CHECK_EQ(f.Calls[CM_NI_OP_ADD_EMPTY], 0, "no configuration added");
+    CHECK_EQ(f.Reprocessed, 1, "NVMEW9X reprocessed once");
+
+    model();
+    ctx.Stor98 = CM_NI_STOR98_NONE;
+    f.UseStr = 1;
+    f.Dl = "*IoS";
+    f.Pd = "NvMeW9x.MpD";
+    start();
+    pass();
+    CHECK_EQ(st(), CM_NI_S_ATTEMPTED, "NVMEW9X binding ignores case");
+    CHECK_EQ(f.Reprocessed, 1, "mixed-case binding reprocessed once");
+
+    model();
+    f.UseStr = 1;
+    f.Dl = "*IOS";
+    f.Pd = "other.mpd";
+    start();
+    pass();
+    CHECK_EQ(st(), CM_NI_S_EXCLUDED, "another MPD excluded");
+    CHECK_EQ(why(), CM_NI_W_NOT_STOR98, "another PortDriver");
+    CHECK_EQ(f.Reprocessed, 0, "another MPD was never reprocessed");
+    CHECK_EQ(CmNiBindFlags(1, "*IOS", 5, 1, "NVMEW9X.MPDx", 13),
+             CM_NI_BIND_DL | CM_NI_BIND_DL_IOS | CM_NI_BIND_PD,
+             "NVMEW9X match requires the whole name");
+    CHECK_EQ(CmNiBindFlagsKind(CM_NI_KIND_NVME, 1, "*IOS", 5, 1,
+                               "NvMeW9x.MpD", 12),
+             CM_NI_BIND_NVMEW9X, "NVMEW9X classified, any case");
+    CHECK(CmNiBindFlagsKind(CM_NI_KIND_NVME, 1, "*other", 7, 1,
+                            "NVMEW9X.MPD", 12) != CM_NI_BIND_NVMEW9X,
+          "NVMEW9X under another DevLoader is not classified");
+    CHECK(CmNiBindFlagsKind(CM_NI_KIND_NVME, 0, NULL, 0, 1,
+                            "NVMEW9X.MPD", 12) != CM_NI_BIND_NVMEW9X,
+          "NVMEW9X with no DevLoader is not classified");
+
+    model();
+    ctx.Stor98 = CM_NI_STOR98_FAILED;
+    f.UseStr = 1;
+    f.Dl = "*IOS";
+    f.Pd = "NVMEW9X.MPD";
+    start();
+    pass();
+    CHECK_EQ(st(), CM_NI_S_ATTEMPTED,
+             "NVMEW9X ignores the Stor98 record, even an unread one");
+
+    model();
+    f.UseStr = 1;
+    f.Dl = "*IOS";
+    f.Pd = "NVMEW9X.MPD";
+    memset(&irq, 0, sizeof(irq));
+    irq.Valid = 1;
+    irq.Count = 1;
+    irq.Bdf[0] = FN;
+    irq.Out[0] = CM_NI_IRQ_WRITTEN;
+    CmNiSetIrq(&mem, 1, &irq);
+    start();
+    pass();
+    CHECK_EQ(why(), CM_NI_W_INTERRUPT, "a routed line excludes NVMEW9X");
+    CHECK_EQ(f.Reprocessed, 0, "routed NVMEW9X was never reprocessed");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -2581,6 +2730,7 @@ int main(void)
     test_memonly();
     test_leftovers_and_generations();
     test_handles_and_admission();
+    test_active_failure_report();
     test_budgets_and_late();
     test_window_walk_port();
     test_readings();
@@ -2588,6 +2738,7 @@ int main(void)
     test_xhci();
     test_combined();
     test_unenumerated();
+    test_nvmew9x();
     printf("test_cm_noirq: %d checks, %d failures\n", checks, failures);
     return failures;
     }

@@ -192,6 +192,51 @@ function Test-Tracked {
     return (Invoke-FixtureGit $Fixture @("ls-files", "--", $Rel)) -ne ""
 }
 
+# Each case runs its script in a runspace of this process, new for the case, so
+# that no module, variable, preference or strict mode of one case reaches the
+# next, instead of starting a PowerShell process of about a second a case.
+# RDCU_CHECKS_CHILD=1 runs each case in a child process as before, for a
+# comparison of the two, and the build scripts always run so. Only what the
+# child's stdout would carry is read: the output, Write-Host text and
+# warnings; errors are left out as stderr was.
+function Format-ScriptCommand {
+    param([string]$Path, [string[]]$Arguments)
+    $text = New-Object System.Text.StringBuilder
+    [void]$text.Append("& '" + $Path.Replace("'", "''") + "'")
+    foreach ($a in $Arguments) {
+        if ($a -cmatch '^-[A-Za-z][A-Za-z0-9]*$') { [void]$text.Append(" $a") }
+        else { [void]$text.Append(" '" + $a.Replace("'", "''") + "'") }
+    }
+    return $text.ToString()
+}
+
+function Invoke-ScriptInProcess {
+    param([string]$Path, [string[]]$Arguments)
+    $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $state.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass
+    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($state)
+    $runspace.Open()
+    $shell = [powershell]::Create()
+    $shell.Runspace = $runspace
+    try {
+        $command = Format-ScriptCommand $Path $Arguments
+        # The last object is the exit code; a terminating error is exit 1.
+        [void]$shell.AddScript('$global:LASTEXITCODE = 0; try { ' + $command + ' 6>&1 3>&1 4>&1 5>&1 } catch { $global:LASTEXITCODE = 1 }; $global:LASTEXITCODE')
+        $lines = New-Object System.Collections.Generic.List[string]
+        $code = 1
+        foreach ($o in @($shell.Invoke())) { if ($null -ne $o) { $lines.Add([string]$o) } }
+        if ($lines.Count -gt 0) {
+            $last = $lines[$lines.Count - 1]
+            $lines.RemoveAt($lines.Count - 1)
+            if (-not [int]::TryParse($last, [ref]$code)) { $lines.Add($last); $code = 1 }
+        }
+        return @{ Code = $code; Output = ($lines -join "`n") }
+    } finally {
+        $shell.Dispose()
+        $runspace.Dispose()
+    }
+}
+
 function Invoke-Script {
     # Returns @{ Code; Output }. stderr is not merged: under Windows
     # PowerShell 5.1 that turns each line into an error record.
@@ -207,8 +252,14 @@ function Invoke-Script {
     try {
         $env:RDCU_CORE_ROOT = $null
         $env:RDCU_CORE_DIR = $null
-        $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Fixture @Arguments
-        return @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
+        # The build scripts run native tools and children whose stderr a hosted
+        # runspace turns into terminating errors under their own preference, so
+        # they keep a process of their own.
+        if ($env:RDCU_CHECKS_CHILD -eq "1" -or $Script -match '^(build|rc-fixture)') {
+            $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Fixture @Arguments
+            return @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
+        }
+        return Invoke-ScriptInProcess $path (@("-Root", $Fixture) + $Arguments)
     } finally {
         $env:RDCU_CORE_ROOT = $savedCoreRoot
         $env:RDCU_CORE_DIR = $savedCoreDir
@@ -265,7 +316,7 @@ if (Select-CheckGroup 0) {
 $classReleaseFixture = Join-Path $PSScriptRoot "test-class-release-infs.ps1"
 $classReleaseOutput = & $powershell -NoProfile -ExecutionPolicy Bypass -File $classReleaseFixture -WorkDir $runDir
 Test-Case "pinned function-driver INF and binary checks" `
-    @{ Code = $LASTEXITCODE; Output = ($classReleaseOutput -join "`n") } "pass" @("PASS The winwdm alias fulfils the pinned 98-me INF reference")
+    @{ Code = $LASTEXITCODE; Output = ($classReleaseOutput -join "`n") } "pass" @("PASS The 98-me rdcumsio.inf fulfils its pinned INF reference")
 }
 
 . (Join-Path $repo "scripts/driverver.ps1")
@@ -348,11 +399,15 @@ Test-Fact "98-up script installer applies the system gate before /selftest" (
     $scriptMain -match '(?ms)^#ifdef RDCU_SCOPE_98UP\r?\n(?:(?!^#).)*?inst_eng_scope_refusal\(\).*?return INST_EXIT_REFUSED;.*?^#endif\b.*?if \(o->SelfTest\)\s*\{\s*return inst_eng_selftest\(\);' -and
     $scriptMain.IndexOf('inst_eng_scope_refusal(') -lt $scriptMain.IndexOf('inst_eng_selftest();'))
 
-$setupMain = [IO.File]::ReadAllText((Join-Path $repo "src/installer/rdcu_setup.c"))
-$setupMain = $setupMain.Substring($setupMain.IndexOf('int WINAPI WinMain('))
-$scopedSetup = [regex]::Replace($setupMain, $fullOnly, '')
-$setupRefusal = $scopedSetup.IndexOf('if (refusal != NULL) return fail(refusal);')
+$setupText = [IO.File]::ReadAllText((Join-Path $repo "src/installer/rdcu_setup.c"))
+# WinMain fills the function table and hands over to setup_run, which holds the gate,
+# the 98-up /selftest and setup_paths; nothing of either runs in WinMain before that.
+$scopedMain = [regex]::Replace($setupText.Substring($setupText.IndexOf('int WINAPI WinMain(')), $fullOnly, '')
+$runCall = $scopedMain.IndexOf('return setup_run(&api, tail);')
+$scopedSetup = [regex]::Replace($setupText.Substring($setupText.IndexOf('static int setup_run(')), $fullOnly, '')
+$setupRefusal = $scopedSetup.IndexOf('if (refusal != NULL) return fail(api, refusal);')
 Test-Fact "98-up Setup applies the system gate before /selftest and setup_paths" (
+    $runCall -gt 0 -and $scopedMain.Substring(0, $runCall) -notmatch '\bselftest\s*\(|\bsetup_paths\s*\(' -and
     $scopedSetup -match 'refusal = rdcu_inst_os_refusal\(&version\);' -and
     $setupRefusal -gt $scopedSetup.IndexOf('refusal = rdcu_inst_os_refusal(&version);') -and
     $scopedSetup.IndexOf('return selftest();') -gt $setupRefusal -and
@@ -1901,6 +1956,87 @@ Test-Case "a truncated NE image is refused, not passed" (Invoke-Imports $fx) "fa
 Write-Binary $neBin (New-NeFixture)
 Test-Case "an NE header with no tables is refused, not passed" (Invoke-Imports $fx) "fail" @("could not be read as an NE image")
 
+# The three x86 entry points that run on NT 3.1 carry subsystem 3.10 in
+# the full scope and 4.0 in 98-up.
+$fx = New-Fixture "imports-installer-subsystem"
+Write-Text (Join-Path $fx "scripts/imports/installer-98-up-x86.allow") @("# no extra imports in fixture")
+$entryPe = New-PeFixture "x86" @(@{ Module = "kernel32.dll"; Names = @("ExitProcess") })
+$opt = [BitConverter]::ToInt32($entryPe, 0x3c) + 24
+foreach ($name in @("setup.exe", "rdcuinst.exe", "rdcuscr.exe")) {
+    $entryPath = Join-Path $fx "out/installer/x86/$name"
+    Write-Text (Join-Path $fx "scripts/imports/$name-x86.allow") @("kernel32.dll!ExitProcess all")
+    $fullArgs = @("-ReleaseScope", "full", "-Path", $entryPath)
+    $scopedArgs = @("-ReleaseScope", "98-up", "-Path", $entryPath)
+    $subsystem = if ($name -eq "setup.exe") { 2 } else { 3 }
+    Set-U16 $entryPe ($opt + 68) $subsystem
+    Set-U16 $entryPe ($opt + 48) 3
+    Set-U16 $entryPe ($opt + 50) 10
+    Write-Binary $entryPath $entryPe
+    # Case count: 3
+    Test-Case "full accepts $name at subsystem 3.10" `
+        (Invoke-Script $fx "check-imports.ps1" $fullArgs) "pass"
+    # Case count: 3
+    Test-Case "98-up refuses $name at subsystem 3.10" `
+        (Invoke-Script $fx "check-imports.ps1" $scopedArgs) "fail" @("requires subsystem $subsystem version 4.0")
+    Set-U16 $entryPe ($opt + 48) 4
+    Set-U16 $entryPe ($opt + 50) 0
+    Write-Binary $entryPath $entryPe
+    # Case count: 3
+    Test-Case "full refuses $name at subsystem 4.0" `
+        (Invoke-Script $fx "check-imports.ps1" $fullArgs) "fail" @("requires subsystem $subsystem version 3.10")
+    # Case count: 3
+    Test-Case "98-up accepts $name at subsystem 4.0" `
+        (Invoke-Script $fx "check-imports.ps1" $scopedArgs) "pass"
+}
+
+$fx = New-Fixture "imports-mixed-installer-subsystems"
+$fullSetup = Join-Path $fx "out/installer/x86/SETUP.EXE"
+$scopedSetup = Join-Path $fx "out/installer-98-up/nested/x86/SETUP.EXE"
+Write-Text (Join-Path $fx "scripts/imports/setup.exe-x86.allow") @("kernel32.dll!ExitProcess all")
+Write-Text (Join-Path $fx "scripts/imports/installer-98-up-x86.allow") @("kernel32.dll!GetVersionExA all")
+$fullPe = New-PeFixture "x86" @(@{ Module = "kernel32.dll"; Names = @("ExitProcess") })
+$scopedPe = New-PeFixture "x86" @(@{ Module = "kernel32.dll"; Names = @("ExitProcess", "GetVersionExA") })
+$opt = [BitConverter]::ToInt32($fullPe, 0x3c) + 24
+Set-U16 $fullPe ($opt + 68) 2
+Set-U16 $fullPe ($opt + 48) 3
+Set-U16 $fullPe ($opt + 50) 10
+Set-U16 $scopedPe ($opt + 68) 2
+Set-U16 $scopedPe ($opt + 48) 4
+Set-U16 $scopedPe ($opt + 50) 0
+Write-Binary $fullSetup $fullPe
+Write-Binary $scopedSetup $scopedPe
+Test-Case "full scan accepts sibling 3.10 full and 4.0 scoped installers" (Invoke-Imports $fx) "pass"
+Test-Case "explicit scoped path overrides full for the installer image" `
+    (Invoke-Script $fx "check-imports.ps1" @("-ReleaseScope", "full", "-Path", $scopedSetup)) "pass"
+Set-U16 $scopedPe ($opt + 48) 3
+Set-U16 $scopedPe ($opt + 50) 10
+Write-Binary $scopedSetup $scopedPe
+Test-Case "mixed scan refuses the scoped installer at 3.10" `
+    (Invoke-Imports $fx) "fail" @("the 98-up x86 installer requires subsystem 2 version 4.0")
+Set-U16 $scopedPe ($opt + 48) 4
+Set-U16 $scopedPe ($opt + 50) 0
+Write-Binary $scopedSetup $scopedPe
+Set-U16 $fullPe ($opt + 48) 4
+Set-U16 $fullPe ($opt + 50) 0
+Write-Binary $fullSetup $fullPe
+Test-Case "mixed scan refuses the full installer at 4.0" `
+    (Invoke-Imports $fx) "fail" @("the full x86 installer requires subsystem 2 version 3.10")
+
+$fx = New-Fixture "imports-mixed-early-programs"
+Write-Binary (Join-Path $fx "out/installer-98-up/x86/SETUP.EXE") $scopedPe
+Write-Text (Join-Path $fx "scripts/imports/setup.exe-x86.allow") @("kernel32.dll!ExitProcess all")
+Write-Text (Join-Path $fx "scripts/imports/installer-98-up-x86.allow") @("kernel32.dll!GetVersionExA all")
+$earlyPe = New-PeFixture "x86" @(@{ Module = "kernel32.dll"; Names = @("ExitProcess") })
+Write-Binary (Join-Path $fx "out/installer/x86/RDCUWZ31.EXE") $earlyPe
+Write-Binary (Join-Path $fx "out/tree/x86/RDCUTR31.EXE") $earlyPe
+Write-Text (Join-Path $fx "scripts/imports/rdcuwz31.exe-x86.allow") @("kernel32.dll!ExitProcess all")
+Write-Text (Join-Path $fx "scripts/imports/rdcutr31.exe-x86.allow") @("kernel32.dll!ExitProcess all")
+Test-Case "98-up scan skips both early programs beside a scoped installer" (
+    Invoke-Script $fx "check-imports.ps1" @("-ReleaseScope", "98-up")) "pass" @("1 binaries within their lists")
+Test-Case "full scan still checks both early programs" (Invoke-Imports $fx) "fail" @(
+    "RDCUWZ31.EXE requires x86 Windows subsystem and OS version 3.10",
+    "RDCUTR31.EXE requires x86 Windows subsystem and OS version 3.10")
+
 # A scoped wizard keeps the Windows 4.0 subsystem and every import must
 # exist on the release 1 systems for which we have tracked export tables.
 $fx = New-Fixture "imports-scoped-wizard"
@@ -1913,7 +2049,7 @@ $opt = [BitConverter]::ToInt32($wizardPe, 0x3c) + 24
 Write-Binary $wizardPath $wizardPe
 Write-Text (Join-Path $fx "scripts/imports/$wizardAllow") @("user32.dll!MessageBoxA all")
 Write-Text (Join-Path $fx "scripts/imports/installer-98-up-x86.allow") @("# no extra imports in fixture")
-$wizardSystems = "98 SE,ME,2000,XP x86,Server 2003 x86"
+$wizardSystems = "98 FE,98 SE,ME,2000,XP x86,Server 2003 x86"
 $mappedWizard = @(Get-Content (Join-Path $repo "scripts/imports/systems-user-98-up.list") |
     Where-Object { $_ -match "^rdcuwiz[.]exe-x86[.]allow[ ]+" })
 Test-Fact "the tracked scoped wizard covers the release 1 x86 export tables" (
@@ -1921,7 +2057,7 @@ Test-Fact "the tracked scoped wizard covers the release 1 x86 export tables" (
 Write-Text (Join-Path $fx "scripts/imports/systems-user-98-up.list") @("$wizardAllow  $wizardSystems")
 $wizardExports = Join-Path $fx "docs/gap-analysis/user-exports.csv"
 $wizardArgs = @("-ReleaseScope", "98-up", "-Path", $wizardPath)
-Write-Text $wizardExports @("module,name,$wizardSystems", "user32.dll,MessageBoxA,user32.dll,user32.dll,user32.dll,user32.dll,user32.dll")
+Write-Text $wizardExports @("module,name,$wizardSystems", "user32.dll,MessageBoxA,user32.dll,user32.dll,user32.dll,user32.dll,user32.dll,user32.dll")
 Test-Case "98-up checks the wizard subsystem and its imports" `
     (Invoke-Script $fx "check-imports.ps1" $wizardArgs) "pass" @("systems-user-98-up.list")
 $wizardPe[$opt + 48] = 3
@@ -1932,7 +2068,7 @@ Test-Case "98-up refuses a wizard marked subsystem 3.10" `
 $wizardPe[$opt + 48] = 4
 $wizardPe[$opt + 50] = 0
 Write-Binary $wizardPath $wizardPe
-Write-Text $wizardExports @("module,name,$wizardSystems", "user32.dll,MessageBoxA,user32.dll,user32.dll,missing,user32.dll,user32.dll")
+Write-Text $wizardExports @("module,name,$wizardSystems", "user32.dll,MessageBoxA,user32.dll,user32.dll,user32.dll,missing,user32.dll,user32.dll")
 Test-Case "98-up refuses an import that a release 1 system does not export" `
     (Invoke-Script $fx "check-imports.ps1" $wizardArgs) "fail" @("MessageBoxA", "2000")
 
@@ -2124,7 +2260,7 @@ $fx = New-Fixture "vxd-listed"
 Write-Binary (Join-Path $fx "out/vxd/rdcutest.vxd") (New-LeFixture -Services $vxdCalls -FixedService @{ Device = 0x0077; Service = 7 })
 Write-Text (Join-Path $fx "scripts/imports/rdcutest.vxd-x86.allow") $vxdList
 Test-Case "a VxD whose service calls are listed builds; fixed-up bytes are no call" (Invoke-Build $fx) "pass" `
-    @("rdcutest.vxd (x86): 2 service calls, each in its list", "BUILD PASSED") @("0077")
+    @("rdcutest.vxd (x86): 2 service calls, each in its list", "BUILD PASSED") @("vxd!0077.")
 
 $fx = New-Fixture "vxd-data-object"
 Write-Binary (Join-Path $fx "out/vxd/rdcutest.vxd") (New-LeFixture -Services $vxdCalls -DataServices @(@{ Device = 0x0099; Service = 1 }))
@@ -2623,7 +2759,9 @@ function New-PkgFixture {
         "foreach (`$n in @('rdcuboot.sys', 'txtsetup.oem', 'rdcuboot.tag')) { Set-Content -LiteralPath (Join-Path `$Out `$n) -Value ('fixture ' + `$n) }")
     $x86 = Join-Path $fx "out\wdm\x86\release"
     $x64 = Join-Path $fx "out\wdm\amd64\release"
-    Write-Text (Join-Path $x86 "rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksNames]", "1 = `"disk`",,,", "[SourceDisksFiles]", "rdcuxhci.sys = 1", "rdcuhlpr.sys = 1")
+    $hostInf = [IO.File]::ReadAllText((Join-Path $repo 'src/wdm/rdcuxhci.inf'))
+    $hostInf = $hostInf.Replace('@DRIVERVER_DATE@', '01/02/2026').Replace('@RDCU_WINDOWS_VERSION@', '0.1.0.0')
+    Write-Text (Join-Path $x86 "rdcuxhci.inf") ($hostInf.TrimEnd("`r", "`n") -split '\r\n')
     # The older systems' INFs (winwdm\), with the build's placeholder, and
     # the list that holds their images' imports to rdc-winwdm's answers.
     Write-Text (Join-Path $fx "src\wdm\rdcuxhcw.inf") @("[Version]", "DriverVer=@DRIVERVER_DATE@,0.1.0.0", "[SourceDisksFiles]", "rdcuxhci.sys=1", "rdcupg.dll=1")
@@ -2651,6 +2789,7 @@ function New-PkgFixture {
     # The older systems' storage INF beside them, as build-class.ps1 makes it
     # (design record 0071): the storage set goes to winwdm\ whole.
     Write-Text (Join-Path $msc "rdcumscw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", "[SourceDisksFiles]", "rdcumsc.sys=1")
+    Write-Text (Join-Path $msc "rdcumsiw.inf") @("[Version]")
     Write-Text (Join-Path $msc "rdcumsio.pdr") @("x86 storage bridge")
     $uas = Join-Path $fx "out\basic\uas"
     Write-Text (Join-Path $uas "rdcuas.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]", 'Signature="$Chicago$"', "CatalogFile.NTamd64=rdcuas.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
@@ -2681,6 +2820,8 @@ function Add-PkgTree([string]$Fixture) {
     Write-Text (Join-Path $Fixture "src\tree\rdcutree.c") @("fixture")
     Write-Text (Join-Path $Fixture "src\tree\README.TXT") @("Tree readme")
     Write-Text (Join-Path $Fixture "out\tree\x86\RDCUTR32.EXE") @("x86 Tree")
+    # The early-NT image, which the full scope alone stages (make-packages.ps1).
+    Write-Text (Join-Path $Fixture "out\tree\x86\RDCUTR31.EXE") @("early-NT Tree")
     Write-Text (Join-Path $Fixture "out\tree\amd64\RDCUTR64.EXE") @("amd64 Tree")
 }
 
@@ -2792,6 +2933,8 @@ Test-Case "the packages are made from a clean fixture, the seven class INFs and 
       "USBDRV\cdc\nt-x86\rdcucdcm.inf", "src/manufacturer/inf/rdcucdcm.inf, manufacturer set",
       "USBDRV\storage\98-me\rdcurtsm.inf", "src/manufacturer/inf/rdcurtsm.inf, manufacturer set")
 $basicPackage = Join-Path $fx "out\pkg\release"
+Test-Fact "full package ships the first edition xHCI INF without usbui.dll" `
+    ([IO.File]::ReadAllText((Join-Path $basicPackage '98-me/fe/rdcuxhci.inf')) -notmatch 'usbui\.dll')
 Test-Fact "the NT floppy INF stays in both flat Basic folders" (
     (Test-Path -LiteralPath (Join-Path $basicPackage "nt-x86\rdcuflpn.inf") -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $basicPackage "nt-x64\rdcuflpn.inf") -PathType Leaf) -and
@@ -2839,8 +2982,7 @@ $scopeArgs = @("-Flavour", "release", "-ReleaseScope", "98-up")
 $scopeArgs += @("-ClassDir", "$scopeFixture-class")
 $scopeInfs = @(
     @{ Name = 'rdcuasio'; Input = 'out/basic/uas'; Tail = @('[SourceDisksFiles]', 'rdcuasio.pdr=1')
-       Before = @('; Windows 98 first edition, Second Edition and ME: binds the child devnode')
-       After = @('; Windows 98 SE and ME: binds the child devnode') },
+       Before = @('; Windows 98 first edition, Second Edition and ME: binds the child devnode') },
     @{ Name = 'rdcuflp9'; Input = 'src/class/inf'
        Before = @('; Windows 98 first edition and Second Edition (ME has rdcuflpm.inf): binds',
                   '; the USB mass storage driver of a storage pack on the system to USB floppy',
@@ -2848,11 +2990,7 @@ $scopeInfs = @(
                   '; carries no file. It needs USBSTOR.SYS, USBNTMAP.SYS and USBMPHLP.PDR and',
                   '; the floppy child binding on the system; neither edition of Windows 98',
                   '; has them of its own, so a storage pack must have put them there. Where',
-                  '; they are absent the device finds no driver file.')
-       After = @('; On Windows 98 SE this INF binds a storage pack''s USB mass storage driver',
-                 '; to UFI USB floppy drives (class 08, subclass 04, protocol 00 or 01). ME',
-                 '; uses rdcuflpm.inf. The INF carries no files. The storage pack must supply',
-                 '; USBSTOR.SYS, USBNTMAP.SYS, USBMPHLP.PDR and the floppy child binding.') },
+                  '; they are absent the device finds no driver file.') },
     @{ Name = 'rdcumsc'; Input = 'out/class/msc'; Tail = @('[SourceDisksFiles]', 'rdcumsc.sys=1')
        Before = @('; The systems are Windows 98 first edition and Second Edition, which have no',
                   '; mass storage driver of their own. ME carries one, and 2000 and later carry',
@@ -2861,29 +2999,24 @@ $scopeInfs = @(
                   '; NT 3.1 to 4.0 are installed by rdc-winwdm''s installer, with no INF of this',
                   '; repository; no NT and no 64-bit section here, the image being installed on',
                   '; x86 alone (scripts/build-msfe.ps1).')
-       After = @('; Windows 98 SE lacks a built-in USB mass storage driver. The installer',
-                 '; offers this INF there only when no storage driver is present (task 11.21',
+       After = @('; Both editions of Windows 98 lack a built-in USB mass storage driver.',
+                 '; Setup offers this INF when no storage driver is present (task 11.21',
                  '; and design record 0029, section 2). This INF installs the x86 driver',
                  '; (scripts/build-msfe.ps1).') },
     @{ Name = 'rdcumsio'; Input = 'out/class/msc'; Tail = @('[SourceDisksFiles]', 'rdcumsio.pdr=1')
        Before = @('; Windows 98 first edition, Second Edition and ME, and Windows 95 under',
                   '; rdc-winwdm''s WINWDM.386 (design record 0034, section 2.16): binds the child devnode')
-       After = @('; Windows 98 SE and ME (design record 0034, section 2.16): binds the child devnode') },
+       After = @('; Windows 98 first edition, Second Edition and ME (design record 0034, section 2.16): binds the child devnode') },
     @{ Name = 'rdcuprnm'; Input = 'src/class/inf'
        Before = @('; listed: 1284.4-only printers are out of scope. Windows 98 first edition',
-                  '; and Second Edition have no usbprint.sys.')
-       After = @('; listed: 1284.4-only printers are out of scope. Windows 98 SE has no',
-                 '; usbprint.sys.') },
+                  '; and Second Edition have no usbprint.sys.') },
     @{ Name = 'rdcuptpm'; Input = 'src/class/inf'
-       Before = @('; writes. Windows 98 first edition, 98 SE and 2000 have no PTP section in')
-       After = @('; writes. Windows 98 SE and 2000 have no PTP section in') },
+       Before = @('; writes. Windows 98 first edition, 98 SE and 2000 have no PTP section in') },
     @{ Name = 'rdcurtsm'; Input = 'src/manufacturer/inf'
        Before = @('; [Models]; the installer offers this file on Windows 98 first edition, 98',
-                  '; SE and ME only, by device name')
-       After = @('; [Models]; the installer offers this file on Windows 98 SE and ME only, by device name') },
+                  '; SE and ME only, by device name') },
     @{ Name = 'rdcuvdu'; Input = 'out/class/video'
        Before = @('; by this repository''s installer on Windows 98 first edition, 98 SE, ME,')
-       After = @('; by this repository''s installer on Windows 98 SE, ME,')
        Tail = @('LayoutFile=layout.inf,layout1.inf,layout2.inf', '[SourceDisksFiles]', 'rdcuvdu.sys=1',
                 '[DestinationDirs]', 'Driver.CopyOS=10,System32\Drivers',
                 '[Driver.CopyOS]', 'stream.sys,,,16', '[Driver.Copy]', 'rdcuvdu.sys',
@@ -2911,6 +3044,7 @@ foreach ($image in @("x86\SETUP", "x86\RDCUINST", "x86\RDCUWIZ", "x86\RDCUSCR", 
                      "amd64\RDCUIN64", "amd64\RDCUWZ64", "amd64\RDCUSC64", "amd64\RDCUFN64", "win16\RDCUDI")) {
     Write-Text (Join-Path $scopeInstaller "$image.EXE") @("fixture $image", "This system is supported from release 2")
 }
+Write-Text (Join-Path $scopeInstaller "x86/RDCUWZ31.EXE") @("early wizard fixture")
 Add-PkgTree $scopeFixture
 $scopeArgs += @("-ScopedInstallerOut", "custom installer")
 foreach ($name in @("README.TXT", "INSTALL.BAT")) {
@@ -2921,6 +3055,84 @@ Test-Case "98-up builds native staging and omits hosted output from a full build
     @("98-me, nt-x86, nt-x64", "SHA256.TXT and zip checked", "tools\rdcutree\RDCUTR32.EXE",
       "tools\rdcutree\RDCUTR64.EXE", "tools\rdcutree\README.TXT") @("winwdm, with")
 $scopeDownload = Join-Path $scopeFixture "out/dl/base/release"
+Test-Fact "98-up omits the early wizard" (-not (Test-Path -LiteralPath (Join-Path $scopeDownload "tools/rdcuinst/RDCUWZ31.EXE")))
+$sharedInf = [IO.File]::ReadAllText((Join-Path $scopeDownload '98-me/rdcuxhci.inf'))
+$feDownload = [IO.File]::ReadAllText((Join-Path $scopeDownload '98-me/fe/rdcuxhci.inf'))
+$sourceInf = Join-Path $scopeFixture 'out/wdm/x86/release/rdcuxhci.inf'
+Test-Fact "98-up ships the original 98 SE and ME INF byte for byte" `
+    ((Get-FileHash -LiteralPath $sourceInf).Hash -eq
+     (Get-FileHash -LiteralPath (Join-Path $scopeDownload '98-me/rdcuxhci.inf')).Hash)
+Test-Fact "98-up download ships the first edition xHCI INF without usbui.dll" `
+    ($feDownload -notmatch 'usbui\.dll|Xhci\.CopyUI')
+$expectedFe = $sharedInf -creplace '(?m)^(Xhci\.CopyUI=11|\[Xhci\.CopyUI\]|usbui\.dll,,,16|HKR,,EnumPropPages32,,"usbui\.dll,USB(Controller|Hub)PropPageProvider")\r\n', ''
+$expectedFe = $expectedFe -creplace '(?m)^(CopyFiles=[^\r\n]+),Xhci\.CopyUI', '$1'
+$expectedFe = $expectedFe -creplace '(?m)^; The OS supplies usbd\.sys[^\r\n]+\r\n; import its helper exports[^\r\n]+\r\n; through LayoutFile[^\r\n]+', `
+    ("; The OS supplies usbd.sys through LayoutFile exactly as for the miniport.`r`n" +
+     "; The class drivers above the HCD's device PDOs import its helper exports.`r`n; usbport.sys and usbhub.sys")
+$expectedFe = $expectedFe -creplace '(?m)^; This section keeps usbui\.dll[^\r\n]+\r\n(?:; [^\r\n]+\r\n){2}; the undecorated models section, which the driver store leaves out when', `
+    "; The NT 5.x path is the undecorated models section, which the driver`r`n; store leaves out when"
+Test-Fact "the first edition INF differs only at the usbui.dll edits" `
+    ([string]::Equals($feDownload, $expectedFe, [StringComparison]::Ordinal))
+$feStage = Join-Path $scopeFixture 'out/pkg/release/98-me/fe/rdcuxhci.inf'
+$feBytes = [IO.File]::ReadAllBytes($feStage)
+try {
+    [IO.File]::WriteAllText($feStage, ($feDownload + "; usbui.dll`r`n"), [Text.Encoding]::ASCII)
+    Test-Case "98-up rejects a modified first edition INF in staging" `
+        (Invoke-Script $scopeFixture "make-packages.ps1" ($scopeArgs + @("-CheckDownloads"))) "fail" `
+        @("98-me/fe/rdcuxhci.inf: differs from the expected first edition INF")
+} finally { [IO.File]::WriteAllBytes($feStage, $feBytes) }
+function Write-VerifierZip([string]$Tree, [string]$Zip) {
+    Write-TreeSums $Tree
+    $archive = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $Tree -Recurse -File) {
+            $rel = $file.FullName.Substring($Tree.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $rel)
+        }
+    } finally { $archive.Dispose() }
+}
+
+function Invoke-DownloadVerifier([string]$InputDir, [string]$Destination, [string]$Version, [string]$Scope) {
+    $ErrorActionPreference = "Continue"
+    $lines = & python -I -B (Join-Path $repo "scripts/verify-downloads.py") $InputDir $Destination --version $Version --release-scope $Scope 2>&1
+    return @{ Code = $LASTEXITCODE; Output = ($lines -join "`n") }
+}
+
+# Rebuild SHA256.TXT after removing the variant so the ZIP and manifest
+# agree. Exercise the standalone verifier with each release scope.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+foreach ($scope in @("98-up", "full")) {
+    $verifyInput = Join-Path $runDir "verify-fe-$scope"
+    $verifyTree = Join-Path $verifyInput "payload"
+    [void](New-Item -ItemType Directory -Path $verifyInput)
+    Copy-Item -LiteralPath $scopeDownload -Destination $verifyTree -Recurse -Force
+    foreach ($name in @("readme.txt", "license", "license-docs.md")) {
+        Write-Text (Join-Path $verifyTree $name) @("fixture")
+    }
+    if ($scope -eq "full") {
+        Write-Text (Join-Path $verifyTree "boot/readme.txt") @("fixture")
+    }
+    $verifyZip = Join-Path $verifyInput "rdc-usb-windows-0.1.3.0.zip"
+    Write-VerifierZip $verifyTree $verifyZip
+    # Case count: 2
+    Test-Case "$scope verifier accepts the ZIP with the first edition INF" `
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "complete") "0.1.3.0" $scope) "pass"
+
+    Remove-Item -LiteralPath (Join-Path $verifyTree "98-me/fe/rdcuxhci.inf")
+    Remove-Item -LiteralPath $verifyZip
+    Write-VerifierZip $verifyTree $verifyZip
+    # Case count: 2
+    Test-Case "$scope verifier rejects a ZIP and manifest missing the first edition INF" `
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "incomplete") "0.1.3.0" $scope) "fail" `
+        @("Incomplete release base", "98-me/fe/rdcuxhci.inf")
+    foreach ($oldVersion in @("0.1.1.0", "0.1.2.0")) {
+        Copy-Item -LiteralPath $verifyZip -Destination (Join-Path $verifyInput "rdc-usb-windows-$oldVersion.zip")
+        # Case count: 4
+        Test-Case "$scope verifier accepts the $oldVersion layout without the variant" `
+            (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "old-$oldVersion") $oldVersion $scope) "pass"
+    }
+}
 $scopeTreeSums = @(Get-Content -LiteralPath (Join-Path $scopeDownload "SHA256.TXT") |
     Where-Object { $_ -match "  tools/rdcutree/" })
 $scopeTreeInputs = [ordered]@{
@@ -3015,8 +3227,8 @@ try {
 }
 $scopeReadme = [IO.File]::ReadAllText((Join-Path $scopeFixture "out/pkg/release/tools/rdcuinst/README.TXT"))
 $scopeBat = [IO.File]::ReadAllText((Join-Path $scopeFixture "out/pkg/release/INSTALL.BAT"))
-Test-Fact "98-up README keeps x86 Vista to 10 and names the 98 FE exclusion" `
-    ($scopeReadme -match '32-bit Vista\s+to 10' -and $scopeReadme.Contains('Windows 98 First Edition') -and
+Test-Fact "98-up README keeps x86 Vista to 10 and names the 98 first edition" `
+    ($scopeReadme -match '32-bit Vista\s+to 10' -and $scopeReadme -match '(?m)^\s*RDCUWIZ\.EXE\s+the window: Windows 98 first edition, 98 SE, ME,' -and
      $scopeReadme -notmatch 'On Windows 95|winwdm|@SCOPE:')
 Test-Fact "98-up INSTALL.BAT omits boot instructions" `
     ($scopeBat.Contains('USB boot will be available in release 2.') -and $scopeBat -notmatch '/boot:|nt31|F6 floppy|@SCOPE:')
@@ -3033,9 +3245,10 @@ foreach ($case in $scopeInfs) {
     foreach ($target in $targets) {
         $rel = "$target/$($case.Name).inf"
         $actual = [IO.File]::ReadAllLines((Join-Path $scopeFixture "out/pkg/release/$rel"))
-        $expected = $infNotices + $case.After + $case.Directives
+        $header = if ($case.ContainsKey('After')) { $case.After } else { $case.Before }
+        $expected = $infNotices + $header + $case.Directives
         # Case count: 9
-        Test-Fact "98-up $rel changes only its installation comment" (
+        Test-Fact "98-up $rel keeps the expected installation comment and directives" (
             ($actual -join "`n") -ceq ($expected -join "`n"))
     }
 }
@@ -3049,7 +3262,7 @@ Test-Case "98-up repackages after restoring the pinned INF header" `
     (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "pass" @("SHA256.TXT and zip checked")
 $scopedInf = Join-Path $scopeFixture "out/pkg/release/nt-x64/rdcuxhci.inf"
 $cleanInf = [IO.File]::ReadAllBytes($scopedInf)
-foreach ($phrase in @('first edition', 'Windows 95', 'rdc-winwdm')) {
+foreach ($phrase in @('Windows NT 4.0', 'Windows 95', 'rdc-winwdm')) {
     Write-Text $scopedInf (@([IO.File]::ReadAllLines($scopedInf)) + "; $phrase")
     # Case count: 3
     Test-Case "98-up rejects $phrase in a staged INF" `
@@ -3135,8 +3348,8 @@ Test-Case "98-up fails for an empty template variant" `
 if (Select-CheckGroup 15) {
 $treeFixture = New-PkgFixture "pkg-tree" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
 Add-PkgTree $treeFixture
-Test-Case "full stages the two USB Tree architectures and readme" (Invoke-Packages $treeFixture) "pass" `
-    @("tools\rdcutree\RDCUTR32.EXE", "tools\rdcutree\RDCUTR64.EXE", "tools\rdcutree\README.TXT")
+Test-Case "full stages the two USB Tree architectures, the early-NT image and readme" (Invoke-Packages $treeFixture) "pass" `
+    @("tools\rdcutree\RDCUTR32.EXE", "tools\rdcutree\RDCUTR64.EXE", "tools\rdcutree\RDCUTR31.EXE", "tools\rdcutree\README.TXT")
 $treeCheck = @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")
 $stagedTree = Join-Path $treeFixture "out\pkg\release\tools\rdcutree"
 Write-Text (Join-Path $stagedTree "RDCUTR64.EXE") @("different amd64 Tree")
@@ -3188,14 +3401,25 @@ Test-Fact "the test set's files are in no family folder" `
      @(Get-ChildItem -LiteralPath $releasePackage -Recurse -File -Filter "rdcuuac1.*" | Where-Object { $_.Directory.FullName -notlike "*\out\pkg\release\USBDRV\test\uac1\98-me" }).Count -eq 0)
 }
 if (Select-CheckGroup 15) {
+$brokenFe = New-PkgFixture "pkg-fe-missing-edit" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
+$brokenFeSource = Join-Path $brokenFe "out/wdm/x86/release/rdcuxhci.inf"
+$brokenFeText = [IO.File]::ReadAllText($brokenFeSource).Replace("usbui.dll,,,16`r`n", '')
+[IO.File]::WriteAllText($brokenFeSource, $brokenFeText, [Text.Encoding]::ASCII)
+Test-Case "packaging fails when a required first edition INF edit is missing" `
+    (Invoke-Packages $brokenFe) "fail" `
+    @("98-me/fe/rdcuxhci.inf: expected 1 occurrence(s) of '[Xhci.CopyUI] / usbui.dll,,,16'")
+
 # The family folders' catalog rule (design record 0049): a 32-bit INF names
 # no catalog, and a 64-bit one that copies a .sys names one.
 $cfx = New-PkgFixture "pkg-cat32-ok" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-Write-Text (Join-Path $cfx "out\wdm\x86\release\rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "CatalogFile.NTamd64=rdcuxhci.cat", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksNames]", "1 = `"disk`",,,", "[SourceDisksFiles]", "rdcuxhci.sys = 1", "rdcuhlpr.sys = 1")
+$catalogHostInf = Join-Path $cfx "out/wdm/x86/release/rdcuxhci.inf"
+$catalogHostText = [IO.File]::ReadAllText($catalogHostInf)
+[IO.File]::WriteAllText($catalogHostInf, $catalogHostText.Replace("[Version]`r`n", "[Version]`r`nCatalogFile.NTamd64=rdcuxhci.cat`r`n"), [Text.Encoding]::ASCII)
 Test-Case "a 32-bit INF whose catalog is decorated for amd64 alone names none for x86, and the packaging passes" (Invoke-Packages $cfx) "pass" `
     @("98-me, nt-x86, nt-x64") @("names catalog rdcuxhci.cat for x86")
 $cfx = New-PkgFixture "pkg-cat32-bad" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-Write-Text (Join-Path $cfx "out\wdm\x86\release\rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "CatalogFile=rdcuxhci.cat", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksNames]", "1 = `"disk`",,,", "[SourceDisksFiles]", "rdcuxhci.sys = 1", "rdcuhlpr.sys = 1")
+$catalogHostInf = Join-Path $cfx "out/wdm/x86/release/rdcuxhci.inf"
+[IO.File]::WriteAllText($catalogHostInf, $catalogHostText.Replace("[Version]`r`n", "[Version]`r`nCatalogFile=rdcuxhci.cat`r`n"), [Text.Encoding]::ASCII)
 Test-Case "a 32-bit INF naming a catalog for x86 stops the packaging" (Invoke-Packages $cfx) "fail" `
     @("names catalog rdcuxhci.cat for x86", "question 44")
 $cfx = New-PkgFixture "pkg-cat64-ok" @("[Version]", "Signature=`"`$Windows NT`$`"")
@@ -3425,13 +3649,17 @@ Write-Text (Join-Path $fx "tests\guests\rdcu-nt\make-package.ps1") @(
     '}')
 Write-Text (Join-Path $fx "scripts\rc-sign-hook.ps1") @('param($Rc, $Root, $Wdk)', 'exit 0')
 Write-Text (Join-Path $fx "scripts\rc-fixture.ps1") @(
-    'param($Root)',
+    'param($Root, [switch]$MissingPartial)',
     'function New-SelfSignedCertificate { @{ Thumbprint = "" } }',
     '$env:RDCU_DRIVERVER_DATE = "11/29/2026"',
-    '& (Join-Path $PSScriptRoot "make-packages.ps1") -Root $Root -ClassDir "$Root-class" -NoFloppy -DownloadsOnly',
-    'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
-    'Set-Content -LiteralPath (Join-Path $Root "out\dl\rdcu-release.zip") -Value "a stale complete zip" -Encoding ASCII',
-    '& (Join-Path $PSScriptRoot "build-rc.ps1") -Root $Root -BootInputs "" -ClassDir "$Root-class" `',
+    '$options = @{}',
+    'if (-not $MissingPartial) {',
+    '    & (Join-Path $PSScriptRoot "make-packages.ps1") -Root $Root -ClassDir "$Root-class" -NoFloppy -DownloadsOnly',
+    '    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
+    '    Set-Content -LiteralPath (Join-Path $Root "out\dl\rdcu-release.zip") -Value "a stale complete zip" -Encoding ASCII',
+    '    $options.BootInputs = ""',
+    '}',
+    '& (Join-Path $PSScriptRoot "build-rc.ps1") -Root $Root -ClassDir "$Root-class" @options `',
     '    -Msvc "$Root\kits\msvc" -W2kDdk "$Root\kits\w2k" -Nt4Ddk "$Root\kits\nt4" -Wdk "$Root\kits\wdk"',
     'exit $LASTEXITCODE')
 Test-Case "full RC checks both partial downloads and completes collection without BOOT inputs" `
@@ -3450,8 +3678,7 @@ try {
     $env:RDCU_DRIVERVER_DATE = "11/29/2026"
     $env:RDCU_BOOT_INPUTS = $null
     Test-Case "standalone full RC gives the BOOT inputs hint when its partial archive is missing" `
-        (Invoke-Script $fx "build-rc.ps1" @("-ClassDir", "$fx-class",
-            "-Msvc", "$fx\kits\msvc", "-W2kDdk", "$fx\kits\w2k", "-Nt4Ddk", "$fx\kits\nt4", "-Wdk", "$fx\kits\wdk")) "fail" `
+        (Invoke-Script $fx "rc-fixture.ps1" @("-MissingPartial")) "fail" `
         @("rdcu-release-partial.zip is missing", "pass the same -BootInputs or RDCU_BOOT_INPUTS")
 } finally {
     $env:RDCU_DRIVERVER_DATE = $savedCut
@@ -3790,6 +4017,7 @@ Write-Text (Join-Path $fx "scripts\check-wwinf.ps1") @('param([string]$Root)', '
 $msWinInf = Join-Path $fx "src\wdm\class\rdcumscw.inf"
 $msWinLines = @(Get-Content -LiteralPath (Join-Path $msOut "rdcumscw.inf"))
 Write-Text $msWinInf ($msWinLines[0..2] + @("DriverVer=@DRIVERVER_DATE@,0.1.0.0") + $msWinLines[3..4])
+Write-Text (Join-Path $fx "src\wdm\class\rdcumsiw.inf") @("[Version]", "DriverVer=@DRIVERVER_DATE@,0.1.0.0")
 $msBuildArgs = @("-ClassDir", $cls)
 Write-Text (Join-Path $cls "scripts\build-msfe.ps1") @(
     '[CmdletBinding()]',
@@ -3819,7 +4047,7 @@ $msHostInf = Join-Path $fx "out\wdm\x86\release\rdcuxhci.inf"
 $msHostText = [IO.File]::ReadAllText($msHostInf)
 [IO.File]::WriteAllText($msHostInf, (Set-DriverVerDate $msHostText $msDate), [Text.Encoding]::ASCII)
 Write-Text $msReceipt @("stale receipt")
-Test-Case "class build at the older pin stages storage without requesting a receipt" (Invoke-Script $fx "build-class.ps1" $msBuildArgs) "pass" @("storage INFs and rdcumscw.inf, of rdc-usb-function-drivers at $msOldPin")
+Test-Case "class build at the older pin stages storage without requesting a receipt" (Invoke-Script $fx "build-class.ps1" $msBuildArgs) "pass" @("storage INFs and rdcumscw.inf and rdcumsiw.inf, of rdc-usb-function-drivers at $msOldPin")
 foreach ($rel in @("rdcumsc.sys", "rdcumsio.pdr", "amd64\rdcumsc.sys")) {
     $builtRel = if ($rel -like "amd64\*") { $rel } else { "x86\$rel" }
     $built = (Get-FileHash -LiteralPath (Join-Path $cls "fixture-ms\$builtRel")).Hash
@@ -3830,9 +4058,9 @@ foreach ($rel in @("rdcumsc.sys", "rdcumsio.pdr", "amd64\rdcumsc.sys")) {
 Test-Fact "older build keeps rdcumsc.inf bytes" (
     (Get-FileHash -LiteralPath (Join-Path $msSource "rdcumsc.inf")).Hash -eq
     (Get-FileHash -LiteralPath (Join-Path $msOut "rdcumsc.inf")).Hash)
-foreach ($name in @("rdcumsio.inf", "rdcumscw.inf")) {
+foreach ($name in @("rdcumsio.inf", "rdcumscw.inf", "rdcumsiw.inf")) {
     $lines = @(Get-Content -LiteralPath (Join-Path $msOut $name))
-    # Case count: 2
+    # Case count: 3
     Test-Fact "older build stamps $name" ($lines -ccontains "DriverVer=$msDate,0.1.0.0")
 }
 Test-Fact "older build omits the storage receipt" (-not (Test-Path -LiteralPath $msReceipt))
@@ -4223,7 +4451,8 @@ $fx = New-PkgFixture "pkg-ww-noplace" $x64Plain
 Write-Text (Join-Path $fx "src\wdm\rdcuxhcw.inf") @("[Version]", "DriverVer=01/01/2026,0.1.0.0", "[SourceDisksFiles]", "rdcuxhci.sys=1")
 Test-Case "an older systems' INF without the date's placeholder stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm\rdcuxhcw.inf: src\wdm\rdcuxhcw.inf holds no @DRIVERVER_DATE@")
 $fx = New-PkgFixture "pkg-ww-nodate" $x64Plain
-Write-Text (Join-Path $fx "out\wdm\x86\release\rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "[SourceDisksNames]", "1 = `"disk`",,,", "[SourceDisksFiles]", "rdcuxhci.sys = 1", "rdcuhlpr.sys = 1")
+$datedHostInf = Join-Path $fx "out/wdm/x86/release/rdcuxhci.inf"
+Write-Text $datedHostInf @([IO.File]::ReadAllLines($datedHostInf) | Where-Object { $_ -notmatch '^DriverVer=' })
 Test-Case "a build's rdcuxhci.inf with no DriverVer date stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: no DriverVer date in")
 $fx = New-PkgFixture "pkg-ww-hidmini" $x64Plain
 Write-Text (Join-Path $fx "out\class\hidmini\rdcuhdu.inf") @("[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "rdcuhdu.sys=1")
@@ -4239,27 +4468,27 @@ Test-Case "the HID minidriver's INF without its image stops the packaging" (Invo
 $fx = New-PkgFixture "pkg-ww-stgser" $x64Plain
 Write-Text (Join-Path $fx "out\class\msc\rdcumscw.inf") @("[Version]", "[SourceDisksFiles]", "rdcumsc.sys=1")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsc.sys") @("storage image")
-Write-Text (Join-Path $fx "out\class\msc\rdcumsio.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
+Write-Text (Join-Path $fx "out\class\msc\rdcumsiw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsio.pdr") @("storage port driver file")
 Write-Text (Join-Path $fx "out\class\serial\rdcuserw.inf") @("[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "rdcuser.sys=1")
 Write-Text (Join-Path $fx "out\class\serial\rdcuser.sys") @("serial image")
 Write-Text (Join-Path $fx "scripts\imports\systems-winwdm.list") @("# fixture", "rdcuxhci.sys-x86.allow  NT 4.0 SP1", "rdcuehci.sys-x86.allow  NT 4.0 SP1", "rdcumsc.sys-x86.allow  NT 4.0 SP1", "rdcuser.sys-x86.allow  NT 4.0 SP1")
 Test-Case "the storage and serial sets, both made, go to winwdm\" (Invoke-Packages $fx) "pass" `
-    @("winwdm\rdcumscw.inf", "winwdm\rdcumsc.sys", "winwdm\rdcumsio.inf", "winwdm\rdcumsio.pdr", "winwdm\rdcuserw.inf", "winwdm\rdcuser.sys") `
-    @("rdcumscw.inf is not carried", "rdcuserw.inf is not carried", "storage port driver pair is not carried")
+    @("winwdm\rdcumscw.inf", "winwdm\rdcumsc.sys", "winwdm\rdcumsiw.inf", "winwdm\rdcumsio.pdr", "winwdm\rdcuserw.inf", "winwdm\rdcuser.sys") `
+    @("rdcumscw.inf is not carried", "rdcuserw.inf is not carried", "storage port driver pair is not carried", "winwdm\rdcumsio.inf")
 Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsio.pdr")
-Test-Case "one of the storage port driver pair alone stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: out\class\msc holds one of rdcumsio.inf and rdcumsio.pdr but not the other")
+Test-Case "one of the storage port driver pair alone stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: out\class\msc holds one of rdcumsiw.inf and rdcumsio.pdr but not the other")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsio.pdr") @("storage port driver file")
-Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsio.inf")
-Test-Case "one of the storage port driver pair alone (the INF) stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: out\class\msc holds one of rdcumsio.inf and rdcumsio.pdr but not the other")
-Write-Text (Join-Path $fx "out\class\msc\rdcumsio.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
+Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsiw.inf")
+Test-Case "one of the storage port driver pair alone (the INF) stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: out\class\msc holds one of rdcumsiw.inf and rdcumsio.pdr but not the other")
+Write-Text (Join-Path $fx "out\class\msc\rdcumsiw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
 Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsc.sys")
 Test-Case "a storage INF without its image stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm\rdcumsc.sys: its source")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsc.sys") @("storage image")
-Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsio.inf")
+Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsiw.inf")
 Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsio.pdr")
 Test-Case "the storage front end without its port driver pair stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: the storage set is a partial one")
-Write-Text (Join-Path $fx "out\class\msc\rdcumsio.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
+Write-Text (Join-Path $fx "out\class\msc\rdcumsiw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsio.pdr") @("storage port driver file")
 Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumscw.inf")
 Test-Case "the storage port driver pair without the storage front end stops the packaging" (Invoke-Packages $fx) "fail" @("winwdm: the storage set is a partial one")
@@ -4413,7 +4642,7 @@ function Invoke-EntryPackages {
 }
 $fx = New-PkgFixture "pkg-entry" $x64Plain
 $installerSources = [ordered]@{}
-foreach ($n in @("RDCUINST.EXE", "RDCUWIZ.EXE", "RDCUSCR.EXE", "RDCUFIN.EXE")) {
+foreach ($n in @("RDCUINST.EXE", "RDCUWIZ.EXE", "RDCUWZ31.EXE", "RDCUSCR.EXE", "RDCUFIN.EXE")) {
     $installerSources["tools\rdcuinst\$n"] = "out\installer\x86\$n"
 }
 foreach ($n in @("RDCUIN64.EXE", "RDCUWZ64.EXE", "RDCUSC64.EXE", "RDCUFN64.EXE")) {
@@ -4429,7 +4658,7 @@ foreach ($rel in @("tools\rdcuinst\README.TXT", "INSTALL.BAT")) {
 Test-Case "installer source text without binaries leaves out the entire set" (Invoke-EntryPackages $fx) "pass" `
     @("no installer executable was built")
 foreach ($rel in $installerSources.Keys) {
-    # Case count: 12
+    # Case count: 13
     Test-Fact "no installer build leaves out $rel" (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$rel")))
     if ($rel -like "*.EXE") { Write-Text (Join-Path $fx $installerSources[$rel]) @("fixture $rel") }
 }
@@ -4444,7 +4673,7 @@ foreach ($rel in $installerSources.Keys) {
         Test-Fact "$rel renders full scope" ($content.Contains($fullText) -and $content -notmatch '@SCOPE:')
         continue
     }
-    # Case count: 10
+    # Case count: 11
     Test-Fact "$rel matches its source" ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $dst).Hash)
 }
 foreach ($rel in $installerSources.Keys) {
@@ -4452,9 +4681,9 @@ foreach ($rel in $installerSources.Keys) {
     $saved = [System.IO.File]::ReadAllBytes($src)
     Remove-Item -LiteralPath $src
     $result = Invoke-EntryPackages $fx
-    # Case count: 12
+    # Case count: 13
     Test-Case "the installer set without $rel stops packaging" $result "fail" @("incomplete installer set", "missing $rel")
-    # Case count: 12
+    # Case count: 13
     Test-Fact "a partial installer set copies no entry points" (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\SETUP.EXE")))
     [System.IO.File]::WriteAllBytes($src, $saved)
 }
@@ -4852,7 +5081,7 @@ function Invoke-WwInf { param([string]$Fixture, [string[]]$Arguments = @()) retu
 $wwGood = @("[Version]", 'Signature="$CHICAGO$"', "Class=HIDClass", "ClassGUID={745a17a0-74d3-11d0-b6fe-00a0c90f57da}",
             "Provider=%P%", "DriverVer=@DRIVERVER_DATE@,0.1.0.0", "[DestinationDirs]", "M.Copy=10,System32\Drivers",
             "[SourceDisksNames]", "1=%P%,,,", "[SourceDisksFiles]", "rdcuxx.sys=1", "[Manufacturer]", "%P%=Mods",
-            "[Mods]", "%D%=M,USB\Class_03&SubClass_01", "%D%=M,USB\Class_03", "[M]", "CopyFiles=M.Copy", "AddReg=M.AddReg",
+            "[Mods]", "%D%=M,USB\Class_03&SubClass_01", "%D%=M,USB\Class_03", "[M]", "AddReg=M.AddReg",
             "[M.Copy]", "rdcuxx.sys", "[M.AddReg]", "HKR,,DevLoader,,*WDMKIT", "HKR,,NTMPDriver,,rdcuxx.sys", "[M.NT]", "CopyFiles=M.Copy",
             "[M.NT.Services]", "AddService=rdcuxx,0x00000002,M.Service", "[M.Service]", "ServiceType=1", "StartType=3", "ErrorControl=1",
             "ServiceBinary=%12%\rdcuxx.sys", "[Strings]", 'P="fixture"', 'D="fixture device"')
@@ -4862,6 +5091,7 @@ Test-Case "with no INF in src\wdm\class the older systems' INF check passes and 
 Write-Text $wwInf $wwGood
 Test-Case "an INF of the form passes, its image named" (Invoke-WwInf $fx) "pass" @("1 INF(s): rdcuxx.inf (rdcuxx.sys)")
 $wwCases = @(
+    @{ Name = "a Windows 95 CopyFiles directive"; From = "[M]"; To = "[M]`r`nCopyFiles=M.Copy"; Has = @("[m] must omit CopyFiles on Windows 95") },
     @{ Name = "an INF naming *NTKERN"; From = "HKR,,DevLoader,,*WDMKIT"; To = "HKR,,DevLoader,,*ntkern"; Has = @("names *NTKERN", "does not write HKR,,DevLoader,,*WDMKIT once") },
     @{ Name = "a decorated models entry"; From = "%P%=Mods"; To = "%P%=Mods,NTx86.5.1"; Has = @("names a decoration") },
     @{ Name = "a decorated models section"; From = "[Strings]"; To = "[Mods.NTx86.5.1]`r`n%D%=M,USB\Class_03`r`n[Strings]"; Has = @("[mods.ntx86.5.1] is a decorated models section") },
@@ -4885,10 +5115,10 @@ $wwCases = @(
 )
 $wwText = ($wwGood -join "`r`n") + "`r`n"
 foreach ($c in $wwCases) {
-    # Case count: 20
+    # Case count: 21
     Test-Fact "the fixture INF holds the text the case '$($c.Name)' changes" ($wwText.Contains($c.From))
     [System.IO.File]::WriteAllBytes($wwInf, [System.Text.Encoding]::ASCII.GetBytes($wwText.Replace($c.From, $c.To)))
-    # Case count: 20
+    # Case count: 21
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
 Write-Text $wwInf $wwGood
@@ -4896,21 +5126,26 @@ Write-Text (Join-Path $fx "src/wdm/class/rdcuxxxxx.inf") $wwGood
 Test-Case "an INF name past 8.3 fails" (Invoke-WwInf $fx) "fail" @("rdcuxxxxx.inf: the file name is not within 8.3")
 Test-Case "with -Path, the file named alone is read" (Invoke-WwInf $fx @("-Path", $wwInf)) "pass" @("1 INF(s): rdcuxx.inf (rdcuxx.sys)")
 Test-Case "the repository's own INFs of src\wdm\class pass" (Invoke-Script $fx "check-wwinf.ps1" @("-Path", (Join-Path $repo "src\wdm\class\rdcuhdu.inf"))) "pass" @("rdcuhdu.inf (rdcuhdu.sys)")
-# Record 0082: monitor copy only on Windows 95.
+# Record 0082: the installer prestages the Windows 95 monitor.
 $prnInf = Join-Path $fx "src/wdm/class/rdcuprnw.inf"
 $prnText = [System.IO.File]::ReadAllText((Join-Path $repo "src/wdm/class/rdcuprnw.inf"))
 Write-Text $prnInf @($prnText)
 Test-Case "older printer INF passes" (Invoke-WwInf $fx @("-Path", $prnInf)) "pass" @("rdcuprnw.inf (rdcuprn.sys)")
 foreach ($change in @(
     @{ From = "rdcuprmn.dll=1"; To = ""; Has = "must carry rdcuprmn.dll once" },
-    @{ From = "CopyFiles=RDCUPRN.Copy,RDCUPRN.Monitor"; To = "CopyFiles=RDCUPRN.Copy"; Has = "Windows 95 section must copy its monitor" },
-    @{ From = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy"; To = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy,RDCUPRN.Monitor"; Has = "NT section must not copy its monitor" }
+    @{ From = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy"; To = "[RDCUPRN.NT]`r`nCopyFiles=RDCUPRN.Copy,@rdcuprmn.dll"; Has = "NT section must not copy its monitor" }
 )) {
     [System.IO.File]::WriteAllText($prnInf, $prnText.Replace($change.From, $change.To), [System.Text.Encoding]::ASCII)
-    # Case count: 3
+    # Case count: 2
     Test-Case "printer invariant $($change.Has)" (Invoke-WwInf $fx @("-Path", $prnInf)) "fail" @($change.Has)
 }
 Remove-Item -LiteralPath $prnInf
+$unitInf = Join-Path $fx "src/wdm/class/rdcumsiw.inf"
+$unitText = [IO.File]::ReadAllText((Join-Path $repo "src/wdm/class/rdcumsiw.inf"))
+Write-Text $unitInf @($unitText)
+Test-Case "Windows 95 storage-unit INF passes" (Invoke-WwInf $fx @("-Path", $unitInf)) "pass" @("rdcumsiw.inf (rdcumsio.pdr)")
+[IO.File]::WriteAllText($unitInf, $unitText.Replace("[Child]", "[Child]`r`nCopyFiles=@RDCUMSIO.PDR"), [Text.Encoding]::ASCII)
+Test-Case "Windows 95 storage-unit INF cannot copy the port driver" (Invoke-WwInf $fx @("-Path", $unitInf)) "fail" @("[child] must use the prestaged Windows 95 port driver")
 # HOSTCTL's raw scan of ids (hostctl.c, infIds) and its one AddReg line
 # (infValue), for every INF (design record 0053, section 11).
 $fx = New-Fixture "wwinf-scan"
@@ -5076,7 +5311,7 @@ foreach ($c in $xhValueCases) {
 $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\check-wwinf.ps1") -Root $repo
 $r = @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
 Test-Case "the repository's own older systems' INFs pass, each INF named" $r "pass" `
-    @("OK: older systems' INF check: 10 INF(s): rdcuau95.inf (rdcuaud.sys), rdcuhdu.inf (rdcuhdu.sys), rdcumd95.inf (rdcumidi.sys), rdcumscw.inf (rdcumsc.sys), rdcuprnw.inf (rdcuprn.sys), rdcuserw.inf (rdcuser.sys), rdcuxhcw.inf (rdcuxhci.sys; ids and values as rdcuxhci.inf's), rdcuehcw.inf (rdcuehci.sys; ids and values as rdcuehci.inf's), rdcunetw.inf (rdcunet.sys; ids and values as rdcunet.inf's), rdcucmw.inf (rdcucm.sys; ids and values as rdcucm.inf's)")
+    @("OK: older systems' INF check: 11 INF(s): rdcuau95.inf (rdcuaud.sys), rdcuhdu.inf (rdcuhdu.sys), rdcumd95.inf (rdcumidi.sys), rdcumscw.inf (rdcumsc.sys), rdcumsiw.inf (rdcumsio.pdr), rdcuprnw.inf (rdcuprn.sys), rdcuserw.inf (rdcuser.sys), rdcuxhcw.inf (rdcuxhci.sys; ids and values as rdcuxhci.inf's), rdcuehcw.inf (rdcuehci.sys; ids and values as rdcuehci.inf's), rdcunetw.inf (rdcunet.sys; ids and values as rdcunet.inf's), rdcucmw.inf (rdcucm.sys; ids and values as rdcucm.inf's)")
 
 $fx = New-Fixture "wwinf-network"
 $netHosted = [System.IO.File]::ReadAllText((Join-Path $repo "src\wdm\net\rdcunetw.inf"))
@@ -5498,8 +5733,75 @@ $shimRel = 'src\wdm\usbd\rdcu_usbd.rc'
 $shimName = Join-Path $vfx $shimRel
 $shimLines = Get-Content -LiteralPath (Join-Path $repo $shimRel)
 Write-Text $shimName $shimLines
+# The expected release version is read from the header the fixture uses.
+$hdrText = $headerLines -join "`n"
+$relParts = @(foreach ($part in 'MAJOR', 'MINOR', 'PATCH', 'BUILD') {
+    $found = @([regex]::Matches($hdrText, "(?m)^\s*#\s*define\s+RDCU_VERSION_$part\s+(\d+)\b"))
+    if ($found.Count -ne 1) { throw "the version header must define RDCU_VERSION_$part exactly once, found $($found.Count)" }
+    $found[0].Groups[1].Value
+})
+$relVer = $relParts -join '.'
+$oldRel = (@($relParts[0], $relParts[1], $relParts[2], $(if ($relParts[3] -eq '0') { '1' } else { '0' })) -join '.')
+if ($oldRel -eq $relVer) { throw "the stale fixture version equals the current one" }
 function Invoke-VersionCheck { return Invoke-Script $vfx "check-version.ps1" }
-Test-Case "release version sources use the header and Common Controls keeps its own version" (Invoke-VersionCheck) "pass" @("OK: release version check: 0.1.2.0")
+Test-Case "release version sources use the header and Common Controls keeps its own version" (Invoke-VersionCheck) "pass" @("OK: release version check: $relVer")
+# The release download's readme (tasks 13.11 and 13.13): the version and the
+# release date it states, read from the download itself.
+$dlReadme = Join-Path $vfx "dl\readme.txt"
+$dlReadmeLines = @(
+    "RDC USB for Windows $relVer",
+    'Released 2026-01-02.',
+    '',
+    "1. What is new in $relVer",
+    "Download rdc-usb-windows-$relVer.zip.")
+function Invoke-ReadmeCheck([string]$Date = "2026-01-02") {
+    return Invoke-Script $vfx "check-version.ps1" @("-ReleaseFiles", "-ReadmeOnly", "-DownloadReadme", $dlReadme, "-ReleaseDate", $Date)
+}
+Write-Text $dlReadme $dlReadmeLines
+Test-Case "the release download's readme with the right version and date passes" (Invoke-ReadmeCheck) "pass" @("OK: release readme: $relVer, 2026-01-02")
+Test-Case "a release download's readme with another release date fails" (Invoke-ReadmeCheck "2026-01-03") "fail" @("expected one 2026-01-03")
+Write-Text $dlReadme @($dlReadmeLines | ForEach-Object { $_.Replace("RDC USB for Windows $relVer", "RDC USB for Windows $oldRel") })
+Test-Case "a release download's readme with a stale version fails" (Invoke-ReadmeCheck) "fail" @("expected one $relVer")
+Write-Text $dlReadme @($dlReadmeLines | ForEach-Object { $_.Replace("rdc-usb-windows-$relVer.zip", "rdc-usb-windows-$oldRel.zip") })
+Test-Case "a release download's readme naming another version's archive fails" (Invoke-ReadmeCheck) "fail" @("expected release version $relVer, found $oldRel")
+Write-Text $dlReadme @($dlReadmeLines + "Also rdc-usb-windows-$relVer-external.zip.")
+Test-Case "a release download's readme naming the retired external archive fails" (Invoke-ReadmeCheck) "fail" @("names rdc-usb-windows-$relVer-external.zip")
+Remove-Item -LiteralPath $dlReadme
+Test-Case "a release download without its readme fails" (Invoke-ReadmeCheck) "fail" @("missing release readme")
+
+# The list of the other USB driver packages (task 13.16).
+$opFx = Join-Path $runDir "otherpkgs"
+New-Item -ItemType Directory -Path (Join-Path $opFx "docs\using") | Out-Null
+$opList = Join-Path $opFx "docs\using\otherpkgs.txt"
+$opPage = Join-Path $opFx "docs\using\controller-coexistence.md"
+Copy-Item -LiteralPath (Join-Path $repo "docs\using\controller-coexistence.md") -Destination $opPage
+$opLines = Get-Content -LiteralPath (Join-Path $repo "docs\using\otherpkgs.txt")
+New-Item -ItemType Directory -Path (Join-Path $opFx "scripts") | Out-Null
+foreach ($opScript in @("check-otherpkgs.ps1", "common.psm1")) {
+    Copy-Item -LiteralPath (Join-Path $repo "scripts\$opScript") -Destination (Join-Path $opFx "scripts\$opScript")
+}
+function Invoke-OtherPkgsCheck { return Invoke-Script $opFx "check-otherpkgs.ps1" }
+function Set-OtherPkgs([string[]]$Lines) { Write-Text $opList $Lines }
+Set-OtherPkgs $opLines
+Test-Case "the list of other USB driver packages passes its check" (Invoke-OtherPkgsCheck) "pass" @("OK: other packages list")
+Set-OtherPkgs @($opLines | Where-Object { $_ -notmatch '^ROW \| nusb:storage ' })
+Test-Case "a relation naming a package with no row fails" (Invoke-OtherPkgsCheck) "fail" @("nusb:storage has no ROW")
+Set-OtherPkgs @($opLines | Where-Object { $_ -notmatch '^ROW \| xhci98:all ' -and $_ -notmatch '\| xhci98:all \|' })
+Test-Case "a package the coexistence page names must have its row" (Invoke-OtherPkgsCheck) "fail" @("no row xhci98:all")
+Set-OtherPkgs @($opLines | Where-Object { $_ -notmatch '^(EXCLUDES|COEXISTS) \| rdc:xhci \| vendor:via ' })
+Test-Case "a row in no relation fails" (Invoke-OtherPkgsCheck) "fail" @("vendor:via is in no EXCLUDES or COEXISTS line")
+Set-OtherPkgs @($opLines | ForEach-Object { if ($_ -like 'EXCLUDES | rdc:ehci | nusb:usb2 *') { $_.Replace('EXCLUDES', 'COEXISTS') } else { $_ } })
+Test-Case "a relation the installer's rules fix, reversed, fails" (Invoke-OtherPkgsCheck) "fail" @("rdc:ehci with nusb:usb2 on W98SE must be EXCLUDES")
+Set-OtherPkgs @($opLines + 'COEXISTS | rdc:xhci | xhci98:all | W7 | wrong')
+Test-Case "a pair on a system both excluded and coexisting fails" (Invoke-OtherPkgsCheck) "fail" @("as both EXCLUDES and COEXISTS")
+Set-OtherPkgs @($opLines + 'COEXISTS | rdc:xhci | vendor:via | W11 | no such system')
+Test-Case "a system code outside the header's list fails" (Invoke-OtherPkgsCheck) "fail" @("system W11 is not in the header's code list")
+Set-OtherPkgs @($opLines + 'MAYBE | rdc:xhci | vendor:via | W7 | no such relation')
+Test-Case "a line of an unknown relation fails" (Invoke-OtherPkgsCheck) "fail" @("unknown line 'MAYBE'")
+Set-OtherPkgs @($opLines + 'COEXISTS | rdc:uhci | vendor:via | W7 | no such driver')
+Test-Case "an RDC id outside the list fails" (Invoke-OtherPkgsCheck) "fail" @("rdc:uhci is not one of")
+Set-OtherPkgs @($opLines + '# updated 2026-01-02')
+Test-Case "a date in the list fails" (Invoke-OtherPkgsCheck) "fail" @("a date")
 Write-Text (Join-Path $vfx "tests\host\host-test.manifest") @(
     '<assembly manifestVersion="1.0">',
     '  <assemblyIdentity version="1.0.0.0" name="RdcUsb.HostTest"/>',
@@ -5630,7 +5932,9 @@ Set-FixtureReleasePin $fx
 Test-Case "with -Release, stamped INFs pass and a partial base download fails" (Invoke-ReleasePackages $fx) "fail" `
     @("out\pkg\release: 98-me, nt-x86, nt-x64, winwdm,", "cannot make a complete release base zip") @("DriverVer:")
 $fx = New-PkgFixture "pkg-date-placeholder" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
-Write-Text (Join-Path $fx "out\wdm\x86\release\rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "DriverVer=01/01/2026,0.1.0.0", "[SourceDisksNames]", "1 = `"disk`",,,", "[SourceDisksFiles]", "rdcuxhci.sys = 1", "rdcuhlpr.sys = 1")
+$datedHostInf = Join-Path $fx "out/wdm/x86/release/rdcuxhci.inf"
+$datedHostText = Set-DriverVerDate ([IO.File]::ReadAllText($datedHostInf)) "01/01/2026"
+[IO.File]::WriteAllText($datedHostInf, $datedHostText, [Text.Encoding]::ASCII)
 Test-Case "without -Release, a package carrying one old date is made" (Invoke-Packages $fx) "pass" @("out\pkg\release: 98-me, nt-x86, nt-x64, winwdm,")
 Set-FixtureReleasePin $fx
 Test-Case "with -Release, a package carrying another date stops the packaging" (Invoke-ReleasePackages $fx) "fail" `

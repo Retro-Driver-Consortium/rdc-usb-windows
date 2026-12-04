@@ -424,6 +424,11 @@ class Windows81(unittest.TestCase):
         self.assertIn(line, text)
         self.assertLess(text.index('set "XP=%XC%:\\PKG\\tools\\rdcuinst\\RDCUINST.EXE"'), text.index(line))
         self.assertLess(text.index(line), text.index('"%XP%" /list'))
+        # a 32-bit command processor names the real architecture elsewhere
+        wow = line.replace('%PROCESSOR_ARCHITECTURE%', '%PROCESSOR_ARCHITEW6432%')
+        self.assertIn(wow, text)
+        self.assertLess(text.index(line), text.index(wow))
+        self.assertLess(text.index(wow), text.index('"%XP%" /list'))
 
 
 class AudioOn98(unittest.TestCase):

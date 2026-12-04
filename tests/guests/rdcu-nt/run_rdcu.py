@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -112,7 +113,49 @@ DEVICES = {
     'mouse': dict(driver='usb-mouse', id='rmouse', port='2'),
     'tablet': dict(driver='usb-tablet', id='rtab', port='3'),
     'stick': dict(driver='usb-storage', id='rstick', port='4'),
+    # --ehci-control: a keyboard on a second, standalone EHCI (Windows' own driver)
+    'kbd2': dict(driver='usb-kbd', id='rkbd2', port='1', bus='ehc0.0'),
 }
+
+# --flap-read: a full-speed mouse on root port 2 that is deleted and added
+# again every FLAP_STEP seconds, a connect about every 0.3 s, as the device
+# of issue 0050's report did (design record 0225). The USB device is unplugged
+# at once by device_del, so nothing is read back between the steps.
+FLAP = dict(driver='usb-mouse', id='rflap', port='2')
+FLAP_STEP = 0.15
+
+
+class Flapper(threading.Thread):
+    def __init__(self, qmp, note):
+        super().__init__()
+        self.daemon = True
+        self.qmp = qmp
+        self.note = note
+        self.done = threading.Event()
+        self.events = []
+        self.error = None
+
+    def run(self):
+        # The first step adds the device (an odd number of events is present).
+        args = {'driver': FLAP['driver'], 'id': FLAP['id'], 'bus': 'xh.0', 'port': FLAP['port']}
+        try:
+            while not self.done.is_set():
+                op = 'device_del' if len(self.events) % 2 else 'device_add'
+                q.qmp(self.qmp, op, args if op == 'device_add' else {'id': FLAP['id']}, timeout=10)
+                self.events.append([time.monotonic(), op])
+                self.done.wait(FLAP_STEP)
+        except Exception as e:     # a guest that ended closes QMP
+            self.error = str(e)
+        if len(self.events) % 2 == 1:
+            # End with the device gone, so the port is empty for the replug.
+            try:
+                q.qmp(self.qmp, 'device_del', {'id': FLAP['id']}, timeout=10)
+            except Exception:
+                pass
+
+    def stop(self):
+        self.done.set()
+        self.join()
 
 # --usb3-hub: a model of a USB 3 hub, both halves on connector 4, in a
 # QEMU build that has it (usb-hub3, usb-hub container-id, qemu-xhci
@@ -313,6 +356,15 @@ class Reading(object):
         if route_action:
             with open(os.path.join(m, 'ROUTE.TXT'), 'w') as f:
                 f.write(route_action + '\n')
+        if getattr(self.a, 'flap_read', False):
+            with open(os.path.join(m, 'FLAP.TXT'), 'w') as f:
+                f.write('flap' + chr(10))
+        if getattr(self.a, 'disable_read', False):
+            with open(os.path.join(m, 'DISABLE.TXT'), 'w') as f:
+                f.write('disable' + chr(10))
+            if getattr(self.a, 'ehci_control', False):
+                with open(os.path.join(m, 'EHCICTL.TXT'), 'w') as f:
+                    f.write('ehci' + chr(10))
         rnd = random.Random()
         with open(os.path.join(m, 'RDATA', 'RAND.BIN'), 'wb') as f:
             f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
@@ -695,8 +747,8 @@ class Reading(object):
         if what in self.plugged or what not in DEVICES:
             return
         d = DEVICES[what]
-        args = {'driver': d['driver'], 'id': d['id'], 'bus': 'xh.0', 'port': d['port']}
-        if self.hub:
+        args = {'driver': d['driver'], 'id': d['id'], 'bus': d.get('bus', 'xh.0'), 'port': d['port']}
+        if self.hub and 'bus' not in d:
             args['port'] = HUB_PORTS[what]
             if what == 'stick' and not self.usb3:
                 args['port'] = HUB_PORT_STICK_HS
@@ -903,6 +955,18 @@ class Reading(object):
                 q.send_chord(self.qmp, 'meta_l-d', self.layout)
                 self.note('quiet: Win+D, the desktop over the Start screen')
             self.quiet_done = True
+        elif l == 'R WANT flapstart':
+            self.flapper = Flapper(self.qmp, self.note)
+            self.flapper.start()
+            self.note('flap: started (one transition every %.2f s)' % FLAP_STEP)
+        elif l == 'R WANT flapstop':
+            f = getattr(self, 'flapper', None)
+            if f:
+                f.stop()
+                self.note('flap: stopped after %d transitions%s' % (
+                    len(f.events), (', error: ' + f.error) if f.error else ''))
+                self.flap_error = f.error
+                self.flapper = None
         elif l.startswith('R WANT plug '):
             self.plug(parts[3])
         elif l.startswith('R WANT unplug '):
@@ -1168,6 +1232,15 @@ def main():
     ap.add_argument('--renesas-device', choices=('0014', '0015'), default='0014')
     ap.add_argument('--route-action', choices=('disable', 'remove', 'shutdown', 'failed-start'),
                     help='read the Intel fixture around one controller lifecycle action')
+    ap.add_argument('--disable-read', action='store_true',
+                    help="phase 2 reads the controller's and root hub's Device Manager status with nothing, "
+                         "a stick and a keyboard attached, and does Disable then Enable (RLEG.CMD, :dis)")
+    ap.add_argument('--ehci-control', action='store_true',
+                    help="with --disable-read: Windows' own EHCI (usb-ehci id ehc0, pass it with --device) gets a keyboard "
+                         'too and its status and Disable are read, the control for the xHCI reading')
+    ap.add_argument('--flap-read', action='store_true',
+                    help="phase 2 runs a full-speed mouse that reconnects every 0.3 s and reads the tree, the "
+                         "Tree's report and the driver's log through it, then a normal replug (RLEG.CMD, :flap)")
     a = ap.parse_args()
     if a.route_action:
         if a.usb3_hub:
@@ -1219,6 +1292,8 @@ def main():
     ic = record.get('interrupt_check')
     if ic and ic[0] != 'PASS':
         fails.append('HOST CHECK intr-delivery FAIL')
+    if getattr(r, 'flap_error', None):
+        fails.append('HOST CHECK flap QMP error: %s' % r.flap_error)
     if a.route_action:
         route = check_route_action(r, a.route_action)
         record['route_action'] = route

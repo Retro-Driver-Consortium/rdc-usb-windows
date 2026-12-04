@@ -60,3 +60,10 @@ python tests\guests\wkndis\run_wkndis.py nt --system nt40 --dev rtl8157 ... --mi
 python tests\guests\wkndis\run_wkndis.py w95 --dev usbnet --base <disk> --boot BOOT98SE.IMG --winwdm <dir> --usb <dir> --miniport rdcutnet.sys --service rdcutnet --run <folder> --qemu <qemu-system-i386>
 python tests\guests\wkndis\run_wkndis.py check nt|w95 <run folder>
 ```
+
+## Known limits
+
+- NT 3.50/3.51 real-LAN runs capture `ipconfig`, `route`, `net start` and twelve service keys (`REGDMP31.EXE`) on the test floppy; a missing or failed capture is reported as `INCOMPLETE` lines in the log and an `incomplete` list in `result.json`, and does not change the pass or fail verdict. The floppy is nearly full, so the key dumps can fail with a disk-full error.
+- The NT 3.50 network-setup waits and the restart polling do not read QEMU's libusb lines, so a libusb error during the setup is seen only at the end of the run (the real-LAN verdict does check the log); the hard reset fallback can reset QEMU with the real device attached.
+- One real-device run per host is enforced by a lock file in the temporary folder (`rdreal-<vid>-<pid>.lock`); a run that is killed outright leaves it behind and the next run refuses to start until it is deleted.
+- The NT 3.50 automatic-logon branch after the setup's own restart is not verified by a reading; only the hard-reset path (Welcome box, Enter) is.

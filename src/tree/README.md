@@ -75,6 +75,8 @@ The approval in question 30 supersedes the status labels on the inventoried word
 
 ## The build
 
+On NT 3.1 or NT 3.5, start `RDCUTR31.EXE` from the full package, and on NT 3.51 and later and Windows 95 and later on x86, use `RDCUTR32.EXE`.
+
 `scripts/build-tree.ps1`, with xHCI98's toolchains (task 0.1): MSVC 6.0 for `RDCUTR32.EXE`, WDK 7.1's amd64 compiler for `RDCUTR64.EXE`, the flags and steps of xHCI98's `build.cmd`; outputs under `out\tree\`. Both build, with the generated icons and the silent install's list from `src/installer/rdcusil.reg`, and import exactly the 220 and 243 rows of `scripts/imports/rdcutr32.exe-x86.allow` and `rdcutr64.exe-amd64.allow`; `scripts/build.ps1` builds them.
 
 ## Host tests

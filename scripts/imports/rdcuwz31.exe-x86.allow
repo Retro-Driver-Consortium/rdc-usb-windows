@@ -1,0 +1,206 @@
+# RDCUWZ31.EXE, the NT 3.1 and 3.5 installer window (design record 0232,
+# section 9). Shared rows come from rdcuwiz.exe-x86.allow. The early sheet
+# and window self-test account for the other rows. Read the current imports
+# with scripts/check-imports.ps1 -Report.
+
+ADVAPI32.DLL!CloseServiceHandle   all   xHCI98's row
+ADVAPI32.DLL!DeleteService   all   xHCI98's row
+ADVAPI32.DLL!OpenSCManagerA   all   xHCI98's row
+ADVAPI32.DLL!OpenServiceA   all   xHCI98's row
+ADVAPI32.DLL!QueryServiceStatus   all   xHCI98's row
+ADVAPI32.DLL!RegCloseKey   all   xHCI98's row
+ADVAPI32.DLL!RegCreateKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegDeleteKeyA   all   xHCI98's row
+ADVAPI32.DLL!RegDeleteValueA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumValueA   all   xHCI98's row
+ADVAPI32.DLL!RegFlushKey   all   xHCI98's row
+ADVAPI32.DLL!RegOpenKeyExA   all   xHCI98's row
+ADVAPI32.DLL!RegQueryInfoKeyA   all   xHCI98's row
+ADVAPI32.DLL!RegQueryValueExA   all   xHCI98's row
+ADVAPI32.DLL!RegSetValueExA   all   xHCI98's row
+COMCTL32.DLL!#17   all   xHCI98's row: InitCommonControls, by ordinal
+COMDLG32.DLL!GetSaveFileNameA   all   xHCI98's row
+GDI32.DLL!CreateSolidBrush   all   early sheet, control adapters or window self-test
+GDI32.DLL!GetTextExtentPoint32A   all   xHCI98's row
+GDI32.DLL!GetTextMetricsA   all   xHCI98's row
+GDI32.DLL!SelectObject   all   xHCI98's row
+GDI32.DLL!SetBkColor   all   xHCI98's row
+GDI32.DLL!SetTextColor   all   xHCI98's row
+KERNEL32.DLL!CloseHandle   all   xHCI98's row
+KERNEL32.DLL!CopyFileA   all   xHCI98's row
+KERNEL32.DLL!CreateDirectoryA   all   xHCI98's row
+KERNEL32.DLL!CreateEventA   all   xHCI98's row
+KERNEL32.DLL!CreateFileA   all   xHCI98's row
+KERNEL32.DLL!CreateMutexA   all   xHCI98's row
+KERNEL32.DLL!CreatePipe   all   Boot operation dispatch and media verification
+KERNEL32.DLL!CreateProcessA   all   xHCI98's row
+KERNEL32.DLL!CreateThread   all   xHCI98's row
+KERNEL32.DLL!DeleteCriticalSection   all   xHCI98's row
+KERNEL32.DLL!DeleteFileA   all   xHCI98's row
+KERNEL32.DLL!DeviceIoControl   all   xHCI98's row
+KERNEL32.DLL!EnterCriticalSection   all   xHCI98's row
+KERNEL32.DLL!EnumResourceLanguagesA   all   xHCI98's row
+KERNEL32.DLL!ExitProcess   all   xHCI98's row
+KERNEL32.DLL!ExitThread   all   xHCI98's row
+KERNEL32.DLL!ExpandEnvironmentStringsA   all   design record 0056: the USB driver's ImagePath expanded as Windows expands it (rdcu_inst_upgw.c)
+KERNEL32.DLL!FindClose   all   xHCI98's row
+KERNEL32.DLL!FindFirstFileA   all   xHCI98's row
+KERNEL32.DLL!FindNextFileA   all   xHCI98's row
+KERNEL32.DLL!FindResourceA   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!FlushFileBuffers   all   xHCI98's row
+KERNEL32.DLL!FreeLibrary   all   xHCI98's row
+KERNEL32.DLL!GetACP   all   xHCI98's row
+KERNEL32.DLL!GetCommandLineA   all   xHCI98's row
+KERNEL32.DLL!GetCPInfo   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcess   all   xHCI98's row
+KERNEL32.DLL!GetCurrentProcessId   all   xHCI98's row
+KERNEL32.DLL!GetCurrentThreadId   all   xHCI98's row
+KERNEL32.DLL!GetDiskFreeSpaceA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetDriveTypeA   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentStrings   all   xHCI98's row
+KERNEL32.DLL!GetEnvironmentVariableA   all   xHCI98's row
+KERNEL32.DLL!GetExitCodeProcess   all   xHCI98's row
+KERNEL32.DLL!GetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!GetFileInformationByHandle   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetFileSize   all   xHCI98's row
+KERNEL32.DLL!GetFileType   all   xHCI98's row
+KERNEL32.DLL!GetFullPathNameA   all   xHCI98's row
+KERNEL32.DLL!GetLastError   all   xHCI98's row
+KERNEL32.DLL!GetLocalTime   all   xHCI98's row
+KERNEL32.DLL!GetModuleFileNameA   all   xHCI98's row
+KERNEL32.DLL!GetModuleHandleA   all   xHCI98's row
+KERNEL32.DLL!GetOEMCP   all   xHCI98's row
+KERNEL32.DLL!GetProcAddress   all   xHCI98's row
+KERNEL32.DLL!GetProcessHeap   all   xHCI98's row
+KERNEL32.DLL!GetStartupInfoA   all   xHCI98's row
+KERNEL32.DLL!GetStdHandle   all   xHCI98's row
+KERNEL32.DLL!GetStringTypeW   all   xHCI98's row
+KERNEL32.DLL!GetSystemDefaultLangID   all   xHCI98's row
+KERNEL32.DLL!GetSystemDirectoryA   all   xHCI98's row
+KERNEL32.DLL!GetSystemInfo   all   design record 0002, section 9.3: the unattended mode runs the console's questions, whose RDCUPFW note reads the processor count; the console's row
+KERNEL32.DLL!GetSystemTime   all   the installer's own runtime unit's fallback where GetSystemTimeAsFileTime is missing (design record 0057, section 13)
+KERNEL32.DLL!GetTempPathA   all   xHCI98's row
+KERNEL32.DLL!GetTickCount   all   xHCI98's row
+KERNEL32.DLL!GetVersion   all   xHCI98's row
+KERNEL32.DLL!GetVolumeInformationA   all   Boot operation dispatch and media verification
+KERNEL32.DLL!GetWindowsDirectoryA   all   xHCI98's row
+KERNEL32.DLL!HeapAlloc   all   xHCI98's row
+KERNEL32.DLL!HeapCreate   all   xHCI98's row
+KERNEL32.DLL!HeapDestroy   all   xHCI98's row
+KERNEL32.DLL!HeapFree   all   xHCI98's row
+KERNEL32.DLL!HeapReAlloc   all   xHCI98's row
+KERNEL32.DLL!InitializeCriticalSection   all   xHCI98's row
+KERNEL32.DLL!InterlockedDecrement   all   xHCI98's row
+KERNEL32.DLL!InterlockedExchange   all   xHCI98's row
+KERNEL32.DLL!InterlockedIncrement   all   xHCI98's row
+KERNEL32.DLL!LCMapStringW   all   xHCI98's row
+KERNEL32.DLL!LeaveCriticalSection   all   xHCI98's row
+KERNEL32.DLL!LoadLibraryA   all   xHCI98's row
+KERNEL32.DLL!LoadResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!LockResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!lstrcmpiA   all   xHCI98's row
+KERNEL32.DLL!MoveFileA   all   xHCI98's row
+KERNEL32.DLL!MulDiv   all   early sheet, control adapters or window self-test
+KERNEL32.DLL!MultiByteToWideChar   all   xHCI98's row
+KERNEL32.DLL!OpenEventA   all   xHCI98's row
+KERNEL32.DLL!OpenMutexA   all   xHCI98's row
+KERNEL32.DLL!OpenProcess   all   xHCI98's row
+KERNEL32.DLL!ReadFile   all   xHCI98's row
+KERNEL32.DLL!ReleaseMutex   all   xHCI98's row
+KERNEL32.DLL!RemoveDirectoryA   all   xHCI98's row
+KERNEL32.DLL!RtlUnwind   all   xHCI98's row
+KERNEL32.DLL!SetEndOfFile   all   xHCI98's row
+KERNEL32.DLL!SetEvent   all   xHCI98's row
+KERNEL32.DLL!SetFileAttributesA   all   xHCI98's row
+KERNEL32.DLL!SetFilePointer   all   xHCI98's row
+KERNEL32.DLL!SetHandleCount   all   xHCI98's row
+KERNEL32.DLL!SetLastError   all   xHCI98's row
+KERNEL32.DLL!SetStdHandle   all   xHCI98's row
+KERNEL32.DLL!SizeofResource   all   Boot media preflight and the full OEM template
+KERNEL32.DLL!Sleep   all   xHCI98's row
+KERNEL32.DLL!SystemTimeToFileTime   all   the installer's own runtime unit's fallback where GetSystemTimeAsFileTime is missing (design record 0057, section 13)
+KERNEL32.DLL!TerminateProcess   all   xHCI98's row
+KERNEL32.DLL!TlsAlloc   all   xHCI98's row
+KERNEL32.DLL!TlsGetValue   all   xHCI98's row
+KERNEL32.DLL!TlsSetValue   all   xHCI98's row
+KERNEL32.DLL!UnhandledExceptionFilter   all   xHCI98's row
+KERNEL32.DLL!VirtualAlloc   all   xHCI98's row
+KERNEL32.DLL!VirtualFree   all   xHCI98's row
+KERNEL32.DLL!WaitForSingleObject   all   xHCI98's row
+KERNEL32.DLL!WideCharToMultiByte   all   xHCI98's row
+KERNEL32.DLL!WriteFile   all   xHCI98's row
+KERNEL32.DLL!WritePrivateProfileStringA   all   xHCI98's row
+SHELL32.DLL!ShellExecuteA   all   xHCI98's row
+USER32.DLL!BeginPaint   all   early sheet, control adapters or window self-test
+USER32.DLL!CallNextHookEx   all   keep the Cancel key filter's chain (the read's keyboard hook, 0.1.3.0)
+USER32.DLL!CharPrevA   all   keep ANSI character boundaries when fitting list cells
+USER32.DLL!CallWindowProcA   all   xHCI98's row
+USER32.DLL!CheckDlgButton   all   xHCI98's row
+USER32.DLL!CheckRadioButton   all   xHCI98's row
+USER32.DLL!CreateDialogParamA   all   xHCI98's row
+USER32.DLL!CreateWindowExA   all   xHCI98's row
+USER32.DLL!DefWindowProcA   all   early sheet, control adapters or window self-test
+USER32.DLL!DestroyWindow   all   xHCI98's row
+USER32.DLL!DialogBoxParamA   all   xHCI98's row
+USER32.DLL!DrawTextA   all   xHCI98's row
+USER32.DLL!EnableWindow   all   xHCI98's row
+USER32.DLL!EndDialog   all   xHCI98's row
+USER32.DLL!EndPaint   all   early sheet, control adapters or window self-test
+USER32.DLL!ExitWindowsEx   all   xHCI98's row
+USER32.DLL!FillRect   all   early sheet, control adapters or window self-test
+USER32.DLL!GetClassNameA   all   xHCI98's row
+USER32.DLL!GetClientRect   all   xHCI98's row
+USER32.DLL!GetDC   all   xHCI98's row
+USER32.DLL!GetDlgCtrlID   all   xHCI98's row
+USER32.DLL!GetDlgItem   all   xHCI98's row
+USER32.DLL!GetDlgItemTextA   all   xHCI98's row
+USER32.DLL!GetFocus   all   xHCI98's row
+USER32.DLL!GetKeyState   all   xHCI98's row
+USER32.DLL!GetNextDlgGroupItem   all   xHCI98's row
+USER32.DLL!GetNextDlgTabItem   all   Boot page keyboard navigation check
+USER32.DLL!GetParent   all   xHCI98's row
+USER32.DLL!GetPropA   all   early sheet, control adapters or window self-test
+USER32.DLL!GetScrollPos   all   early sheet, control adapters or window self-test
+USER32.DLL!GetSysColor   all   xHCI98's row
+USER32.DLL!GetSystemMetrics   all   xHCI98's row
+USER32.DLL!GetWindow   all   xHCI98's row
+USER32.DLL!GetWindowLongA   all   xHCI98's row
+USER32.DLL!GetWindowRect   all   xHCI98's row
+USER32.DLL!GetWindowTextA   all   xHCI98's row
+USER32.DLL!GetWindowTextLengthA   all   xHCI98's row
+USER32.DLL!IntersectRect   all   xHCI98's row
+USER32.DLL!InvalidateRect   all   early sheet, control adapters or window self-test
+USER32.DLL!IsChild   all   the read's keyboard hook tests the focus window
+USER32.DLL!IsDialogMessageA   all   early sheet, control adapters or window self-test
+USER32.DLL!IsDlgButtonChecked   all   xHCI98's row
+USER32.DLL!IsWindowEnabled   all   xHCI98's row
+USER32.DLL!IsWindowVisible   all   xHCI98's row
+USER32.DLL!KillTimer   all   xHCI98's row
+USER32.DLL!MapDialogRect   all   xHCI98's row
+USER32.DLL!MessageBoxA   all   xHCI98's row
+USER32.DLL!PeekMessageA   all   Boot Progress self-test reads its posted plan line
+USER32.DLL!PostMessageA   all   xHCI98's row
+USER32.DLL!PtInRect   all   xHCI98's row
+USER32.DLL!RedrawWindow   all   xHCI98's row
+USER32.DLL!RegisterClassA   all   early sheet, control adapters or window self-test
+USER32.DLL!ReleaseDC   all   xHCI98's row
+USER32.DLL!RemovePropA   all   early sheet, control adapters or window self-test
+USER32.DLL!ScreenToClient   all   xHCI98's row
+USER32.DLL!ScrollWindowEx   all   xHCI98's row
+USER32.DLL!SendDlgItemMessageA   all   xHCI98's row
+USER32.DLL!SendMessageA   all   xHCI98's row
+USER32.DLL!SetDlgItemTextA   all   xHCI98's row
+USER32.DLL!SetFocus   all   xHCI98's row
+USER32.DLL!SetPropA   all   early sheet, control adapters or window self-test
+USER32.DLL!SetRect   all   early sheet, control adapters or window self-test
+USER32.DLL!SetScrollPos   all   early sheet, control adapters or window self-test
+USER32.DLL!SetScrollRange   all   early sheet, control adapters or window self-test
+USER32.DLL!SetTimer   all   xHCI98's row
+USER32.DLL!SetWindowLongA   all   xHCI98's row
+USER32.DLL!SetWindowPos   all   xHCI98's row
+USER32.DLL!SetWindowsHookExA   all   the read's keyboard hook that keeps Cancel off during the device scan
+USER32.DLL!SetWindowTextA   all   xHCI98's row
+USER32.DLL!ShowWindow   all   xHCI98's row
+USER32.DLL!SystemParametersInfoA   all   xHCI98's row
+USER32.DLL!UnhookWindowsHookEx   all   the read's keyboard hook is removed when the read ends

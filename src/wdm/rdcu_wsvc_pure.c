@@ -502,25 +502,86 @@ int RdcuWsvcWaitDecide(int ended, int sync, RDCU_WSVC_U32 *signalled,
     return RDCU_WSVC_WAIT_SIGNALLED;
 }
 
+/* IRQL: any; no lock required. The caller serializes the budget.
+ * The extra looks cover coarse clock ticks, early wakes and retries
+ * that do not sleep. */
+void RdcuWsvcPollBegin(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample,
+                       RDCU_WSVC_U32 LimitMs, RDCU_WSVC_U32 StepMs)
+{
+    RDCU_WSVC_U32 polls;
+
+    polls = StepMs ? LimitMs / StepMs + (LimitMs % StepMs != 0)
+                   : (LimitMs != 0);
+    Poll->Limit = (polls > (0xFFFFFFFFUL - 64UL) / 4UL) ?
+                  0xFFFFFFFFUL : polls * 4UL + 64UL;
+    Poll->Left = Poll->Limit;
+    Poll->Sample = Sample;
+    Poll->Stalls = 0;
+}
+
+/* IRQL: any; no lock required. The caller serializes the budget. */
+int RdcuWsvcPollSpent(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample)
+{
+    if (Poll->Left == 0) {
+        return 1;
+    }
+    if (Sample != Poll->Sample) {
+        Poll->Sample = Sample;
+        Poll->Left = Poll->Limit;
+    }
+    return --Poll->Left == 0;
+}
+
+/* IRQL: the stall service's; no lock required. The caller serializes
+ * the budget and checks for completion between verification stalls. */
+int RdcuWsvcPollDue(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample,
+                   void (*Stall)(RDCU_WSVC_U32 Us))
+{
+    if (Sample != Poll->Sample) {
+        Poll->Left = Poll->Limit;
+        Poll->Stalls = 0;
+    }
+    if (!RdcuWsvcPollSpent(Poll, Sample)) {
+        return 0;
+    }
+    if (Poll->Stalls == 320UL) {
+        return 1;
+    }
+    Stall(50UL);
+    Poll->Stalls++;
+    return 0;
+}
+
 /* IRQL: the host's (rdcuxhci.sys: PASSIVE_LEVEL, in RdcuSvcEventWait); takes
  * no lock itself, its Decide takes the event's. The elapsed time is the
  * clock's difference, unsigned, so a clock that wraps is measured right. */
 int RdcuWsvcWaitRun(const RDCU_WSVC_WAIT_OPS *Ops, void *Ctx,
                     RDCU_WSVC_U32 Ms, RDCU_WSVC_U32 SliceMs)
 {
+    RDCU_WSVC_POLL poll;
     RDCU_WSVC_U32 start;
+    RDCU_WSVC_U32 now;
     RDCU_WSVC_U32 gone;
     RDCU_WSVC_U32 slice;
     int d;
 
     start = Ops->ClockMs(Ctx);
+    RdcuWsvcPollBegin(&poll, start, Ms, SliceMs);
+    slice = 0;
     for (;;) {
         d = Ops->Decide(Ctx);
         if (d == RDCU_WSVC_WAIT_CANCELLED || d == RDCU_WSVC_WAIT_SIGNALLED) {
             return d;
         }
-        gone = Ops->ClockMs(Ctx) - start;
+        now = Ops->ClockMs(Ctx);
+        gone = now - start;
         if (gone >= Ms) {
+            return RDCU_WSVC_WAIT_TIMED_OUT;
+        }
+        if (slice != 0 && RdcuWsvcPollDue(&poll, now, Ops->Stall)) {
+            if (Ops->Capped != 0) {
+                Ops->Capped(Ctx);
+            }
             return RDCU_WSVC_WAIT_TIMED_OUT;
         }
         slice = Ms - gone;

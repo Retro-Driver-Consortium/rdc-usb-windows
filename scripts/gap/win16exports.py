@@ -8,7 +8,8 @@ Design record 0057, step 5 (roadmap tasks 19.2 and 25.7): RDCUDI.EXE, a
 KERNEL and USER (scripts/imports/rdcudi.exe-win16.allow), and a system
 whose module lacks one refuses to load it. Also read the installed COMMCTRL
 for the property-page provider (record 0095): its cabinet name is KOMMCTRL.DLL.
-For those four files on Windows 95's first release and OSR2 (FILES), read
+For those four files on Windows 95's first release and OSR2 and on Windows 98
+first edition (FILES), read
 each ordinal the file's entry table defines and the name its name tables
 give it (scripts/gap/ne.py), and writes two tables into --out:
 
@@ -28,7 +29,7 @@ names to the first table, each row's ordinal and the name its notes give.
 
 An image is found and checked as extract.py finds and checks it (media.py:
 its name or an earlier one, else its size and SHA-256). Each file is taken
-from the cabinets the system is installed from, WIN95_<n>.CAB and
+from the cabinets the system is installed from, WIN95_<n>.CAB, BASE<n>.CAB, WIN98_<n>.CAB and
 PRECOPY<n>.CAB of the setup folder; MINI.CAB, which holds other builds of
 KRNL386.EXE and USER.EXE, is listed in the files table and not read (it is
 setup's own starting set, inferred). Two read copies that differ stop the
@@ -53,9 +54,9 @@ import ne  # noqa: E402
 
 FILES = ['SETUPX.DLL', 'KRNL386.EXE', 'USER.EXE', 'KOMMCTRL.DLL']
 
-SYSTEMS = ['w95rtm', 'w95']
+SYSTEMS = ['w95rtm', 'w95', 'w98fe']
 
-READ_CABS = re.compile(r'^(WIN95_\d+|PRECOPY\d+)\.CAB$', re.IGNORECASE)
+READ_CABS = re.compile(r'^(WIN(?:95|98)_\d+|BASE\d+|PRECOPY\d+)\.CAB$', re.IGNORECASE)
 
 
 def label(ident):
@@ -172,15 +173,18 @@ def main():
     ap.add_argument('--work', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--sevenzip', default='7z')
+    ap.add_argument('--system', choices=SYSTEMS, action='append',
+                    help='read only the named system (repeat to select more)')
     a = ap.parse_args()
+    systems = a.system or SYSTEMS
     if os.path.isdir(a.work) and os.listdir(a.work):
         sys.exit('--work %s is not empty' % a.work)
     os.makedirs(a.work, exist_ok=True)
-    columns = [label(i) for i in SYSTEMS]
+    columns = [label(i) for i in systems]
     allfiles = []
     per = {}
     try:
-        for ident in SYSTEMS:
+        for ident in systems:
             files, exports = read_system(a, ident)
             allfiles.extend(files)
             per[label(ident)] = exports

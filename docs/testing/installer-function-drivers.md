@@ -164,3 +164,12 @@ scan cases kept the row available and retained the journal and old CLASS
 folder during the move. A complete scan retried retirement. The
 existing read-error cases continued to block recovery until both files
 were readable.
+
+0.1.3.0: the window no longer shows a Select all box; each page's tri-state
+header does the same for its page, and /allclass stays on the command line.
+Under Other manufacturer drivers the window lists each manufacturer driver
+that is eligible for the running Windows and has no device present, one
+indented box each (98 SE and ME: rdcupad, rdcurtsm; 2000 x86: rdcupad,
+rdcucdcm; XP and Vista: rdcupad; 7 to 10: none, the page skipped), and the
+header is tri-state over them. The wizard's own self-test and `test_wizchoices`
+cover the lists and the skip.

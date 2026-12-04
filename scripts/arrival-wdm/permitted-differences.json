@@ -2,6 +2,28 @@
   "about": "The permitted differences of the arrival of src/wdm (design record 0001, section 7): code changes beyond the rename maps, each with its reason. A region replaces source lines (1-based, inclusive, pinned by the SHA-1 of their LF text) before the maps are applied; a line rule rewrites a non-comment line of an INF, .rc or build file after the maps, in an INF optionally only within the section it names. arrival.py applies both in make and in check; rdc-usb-core's strip_compare.py does not read this file yet. Since design record 0017 the connection manager's files in src/wdm/cm too: the Stor98 channel's removal (change 8), the includes of the headers src/include holds, and the line rules of its INFs, version resource and sources. And RDCUPFW.VXD's files in src/vxd/pfw (its step 6): the DDB name.",
   "regions": [
     {
+      "file": "src/hcd_ctl.c",
+      "lines": [
+        155,
+        154
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "#define HCD_VALUE_U2_FLAP_GUARD L\"RdcUsbUsb2FlapGuard\"\n#define HCD_VALUE_U2_FLAP_COUNT L\"RdcUsbUsb2FlapCount\"\n#define HCD_VALUE_U2_FLAP_WINDOW L\"RdcUsbUsb2FlapWindowMs\"\n#define HCD_VALUE_U2_FLAP_BACKOFF L\"RdcUsbUsb2FlapBackoffMs\"",
+      "reason": "Read the USB 2 root-port reconnect guard settings with the existing machine and controller precedence, using the core defaults and clamps."
+    },
+    {
+      "file": "src/hcd_ctl.c",
+      "lines": [
+        839,
+        838
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "\n    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_GUARD, &value);\n    hc->Core->Usb2FlapGuard = (NT_SUCCESS(status) && value == 0)\n                             ? 0UL : XHCI_USB2_FLAP_GUARD_DEFAULT;\n    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_COUNT, &value);\n    hc->Core->Usb2FlapCount = NT_SUCCESS(status)\n                             ? XhciUsb2FlapClampCount(value)\n                             : XHCI_USB2_FLAP_COUNT_DEFAULT;\n    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_WINDOW, &value);\n    hc->Core->Usb2FlapWindowMs = NT_SUCCESS(status)\n                                ? XhciUsb2FlapClampWindowMs(value)\n                                : XHCI_USB2_FLAP_WINDOW_MS_DEFAULT;\n    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_BACKOFF, &value);\n    hc->Core->Usb2FlapBackoffMs = NT_SUCCESS(status)\n                                 ? XhciUsb2FlapClampBackoffMs(value)\n                                 : XHCI_USB2_FLAP_BACKOFF_MS_DEFAULT;\n    XhciLogNote(ext, \"usb2.flap.enabled\", hc->Core->Usb2FlapGuard);",
+      "reason": "Read the USB 2 root-port reconnect guard settings with the existing machine and controller precedence, using the core defaults and clamps."
+    },
+    {
       "file": "src/hcd_door.c",
       "lines": [
         59,
@@ -19972,6 +19994,15 @@
     }
   ],
   "line_rules": [
+    {
+      "files": [
+        "src/xhci98.inf",
+        "src/xhci98-amd64.inf"
+      ],
+      "source": "^HKR,,RdcUsbSsFlapFallback,0x00010003,1$",
+      "arrived": "HKR,,RdcUsbSsFlapFallback,0x00010003,1\nHKR,,RdcUsbUsb2FlapGuard,0x00010003,1\nHKR,,RdcUsbUsb2FlapCount,0x00010003,6\nHKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000\nHKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000",
+      "reason": "Write the four USB 2 reconnect guard defaults beside SuperSpeed fallback in each controller settings section."
+    },
     {
       "files": [
         "src/xhci98.inf",

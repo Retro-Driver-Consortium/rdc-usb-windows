@@ -3,7 +3,7 @@
 Readings in QEMU guests. Each run is an emulator reading and is recorded as one (`AGENTS.md`, "How work is done"). The scripts at this folder's top take reading E0 of design record 0001 (section 10.3): xHCI98 3.6.0.0's own release on the Phase 2 guests, the baseline this project's driver is later compared with. Its record is `docs/testing/e0-xhci98-3.6.0.0-baseline.md`.
 
 The [release gate engine](gate/) stages jobs through the shared guest queue
-and reads their evidence. The [stress](stress/) and [upgrade](upgrade/)
+and reads their evidence. The [stress](stress/), [upgrade](upgrade/) and [install](install/)
 suites use it for the release checklist.
 The [xHCI98 to RDC upgrade legs](upgrade/x98/README.md) cover present and late UAS and Bulk-Only disks, with an uninstall reading.
 

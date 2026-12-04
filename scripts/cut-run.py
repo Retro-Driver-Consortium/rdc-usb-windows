@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 from time import monotonic, sleep
 from zipfile import ZipFile
 
@@ -55,6 +56,7 @@ class Run:
         self.logs.mkdir(parents=True)
         self.report = out / "CUT-RUN-REPORT.txt"
         self.failed = False
+        self.lock = threading.Lock()    # steps that run side by side record themselves one at a time
         write_line(self.report, "Step | Seconds | Exit | Log")
 
     def step(self, name, action, *, informational=False):
@@ -70,13 +72,15 @@ class Run:
             code = 1
             write_line(log, str(error))
         elapsed = monotonic() - started
-        write_line(self.report, f"{name} | {elapsed:.3f} | {code} | {log}")
-        print(f"{name}: {elapsed:.3f}s, exit {code}, {log}", flush=True)
-        self.failed |= code not in (0, "INFO")
+        with self.lock:
+            write_line(self.report, f"{name} | {elapsed:.3f} | {code} | {log}")
+            print(f"{name}: {elapsed:.3f}s, exit {code}, {log}", flush=True)
+            self.failed |= code not in (0, "INFO")
         return code
 
     def skip(self, name, reason):
-        write_line(self.report, f"{name} | 0.000 | SKIP | {reason}")
+        with self.lock:
+            write_line(self.report, f"{name} | 0.000 | SKIP | {reason}")
 
 
 def ancestors(repo, pin, head):
@@ -240,6 +244,11 @@ def record_cut_steps(run, cut, first, *, final=False):
     rows = report.read_text(encoding="ascii").splitlines(keepends=True)
     if not final and rows and not rows[-1].endswith("\n"):
         rows.pop()
+    with run.lock:      # the background host steps record themselves meanwhile
+        return record_rows(run, report, rows, first)
+
+
+def record_rows(run, report, rows, first):
     for number, line in enumerate(rows[first:], first + 1):
         if line.startswith(("ENV ", "KIT DEFAULT ")):
             continue
@@ -432,6 +441,28 @@ def cut_run(args, run, work, heads, candidate):
     def ps(name, file, *flags):
         return run.step(name, lambda log: command(PS(root / file, *flags), root, log, env))
 
+    # The two host suites (the installer's and the core's xHCI one) are independent of each other, of the
+    # checks below and of the package build, and take most of the rehearsal's time: they run in the
+    # background from here, each recording its own step when it ends, and are waited for before the
+    # rehearsal ends (join_background, also on the way out of a failed step).
+    threads = []
+
+    def background(name, action):
+        def target():
+            try:
+                run.step(name, action)
+            except BaseException as error:      # even a failure of the recording itself fails the rehearsal
+                with run.lock:
+                    run.failed = True
+                    write_line(run.report, f"{name} | 0.000 | 1 | background step stopped: {error}")
+        thread = threading.Thread(target=target, name=name)
+        thread.start()
+        threads.append(thread)
+
+    def join_background():
+        for thread in threads:
+            thread.join()
+
     def py(name, file, *flags):
         return run.step(name, lambda log: command([sys.executable, "-I", "-B", root / file, *flags],
                                                   root, log, env))
@@ -452,16 +483,17 @@ def cut_run(args, run, work, heads, candidate):
             with CUT["host_lock"](cache, "windows-source"):
                 return command(PS(root / "tests/run-host-tests.ps1", "-CoreDir", core, "-ClassDir", fd,
                                   "-CacheDir", cache / "windows-source"), root, log, env)
-        run.step("installer-host", installer)
+        background("installer-host", installer)
     else:
         run.skip("installer-host", "dependency checkout failed")
 
-    run.step("xhci-host-if-changed", lambda log: xhci_host(root, core, candidate, log, env))
+    background("xhci-host-if-changed", lambda log: xhci_host(root, core, candidate, log, env))
     ps("arrival-sha", "scripts/check-arrival-sha.ps1")
     py("arrival-evidence", "scripts/check-arrival-evidence.py")
     py("arrival-guard", "scripts/arrival-installer/check-guard.py")
     ps("check-text", "scripts/check-text.ps1")
     ps("check-lists", "scripts/check-lists.ps1", "-Check")
+    ps("check-otherpkgs", "scripts/check-otherpkgs.ps1")
     if core:
         ps("check-settings", "scripts/check-settings.ps1", "-CoreDir", core)
     else:
@@ -471,6 +503,7 @@ def cut_run(args, run, work, heads, candidate):
         ps("bump-driverver", "scripts/check-driverver.ps1", "-Source")
         run.step("bump-inventory", lambda log: check_inventory(root, args.function, pins["function"], log))
         run.skip("release-cut", "pin edits require a committed candidate")
+        join_background()
         return
 
     cut = args.out / "cut"
@@ -528,6 +561,7 @@ def cut_run(args, run, work, heads, candidate):
             run.step("fill-sign-win", lambda log: command(
                 [sys.executable, "-I", "-B", HERE / "fill-sign-win.py", args.fill_sign_win, cut], root, log, env))
     finally:
+        join_background()
         if args.dry_run and (cut / "src").is_dir():
             def cleanup(log):
                 source = (cut / "src").resolve()

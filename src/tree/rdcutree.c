@@ -484,6 +484,12 @@ static HWND hMain;
 static HWND hTree;
 static HWND hEdit;
 static HWND hStatus;
+#ifdef RDCU_TREE_EARLY
+static int statusStatic;
+static TR_TREE_NODE earlyNodes[TR_MAX_TNODES];
+static TR_TREE_ROW earlyRows[TR_MAX_TNODES];
+static int earlyRowCount;
+#endif
 static HFONT hFixed;
 static HACCEL hAccel;
 static HICON hIconBig;
@@ -8501,10 +8507,102 @@ static void set_fill_scope(HWND dlg)
 
 static const TRS_ROW *set_selected(HWND dlg);
 
+/* The setting index is item data in both controls; headers carry -1. */
+static int set_item_index(HWND list, int item)
+{
+#ifdef RDCU_TREE_EARLY
+    return (int)SendMessageA(list, LB_GETITEMDATA, item, 0);
+#else
+    LVITEMA it;
+    memset(&it, 0, sizeof(it));
+    it.mask = LVIF_PARAM;
+    it.iItem = item;
+    return SendMessageA(list, LVM_GETITEMA, 0, (LPARAM)&it)
+        ? (int)it.lParam : -1;
+#endif
+}
+
+static int set_list_selection(HWND list)
+{
+#ifdef RDCU_TREE_EARLY
+    return (int)SendMessageA(list, LB_GETCURSEL, 0, 0);
+#else
+    return (int)SendMessageA(list, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
+#endif
+}
+
+static void set_select_item(HWND list, int item)
+{
+#ifdef RDCU_TREE_EARLY
+    SendMessageA(list, LB_SETCURSEL, item, 0);
+#else
+    LVITEMA si;
+    memset(&si, 0, sizeof(si));
+    si.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    si.state = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageA(list, LVM_SETITEMSTATE, item, (LPARAM)&si);
+    SendMessageA(list, LVM_ENSUREVISIBLE, item, FALSE);
+#endif
+}
+
+static void set_list_add(HWND list, int row, int index, char *label,
+                         char *shown, char *def)
+{
+#ifdef RDCU_TREE_EARLY
+    char text[640];
+    int item;
+    HDC dc;
+    SIZE size;
+    HGDIOBJ font;
+    HGDIOBJ old;
+
+    (void)row;
+    if (shown != NULL) {
+        tr_sprintf(text, sizeof(text), "%s    %s    (default: %s)",
+                   label, shown, def);
+        label = text;
+    }
+    item = (int)SendMessageA(list, LB_ADDSTRING, 0, (LPARAM)label);
+    if (item < 0) {
+        return;
+    }
+    SendMessageA(list, LB_SETITEMDATA, item, index);
+    dc = GetDC(list);
+    if (dc != NULL) {
+        font = (HGDIOBJ)SendMessageA(list, WM_GETFONT, 0, 0);
+        old = font != NULL ? SelectObject(dc, font) : NULL;
+        if (GetTextExtentPoint32A(dc, label, (int)strlen(label), &size) &&
+            size.cx + 8 > SendMessageA(list, LB_GETHORIZONTALEXTENT, 0, 0)) {
+            SendMessageA(list, LB_SETHORIZONTALEXTENT, size.cx + 8, 0);
+        }
+        if (old != NULL) {
+            SelectObject(dc, old);
+        }
+        ReleaseDC(list, dc);
+    }
+#else
+    LVITEMA it;
+    memset(&it, 0, sizeof(it));
+    it.mask = LVIF_TEXT | LVIF_PARAM;
+    it.iItem = row;
+    it.pszText = label;
+    it.lParam = index;
+    SendMessageA(list, LVM_INSERTITEMA, 0, (LPARAM)&it);
+    if (shown != NULL) {
+        it.mask = LVIF_TEXT;
+        it.iSubItem = 1;
+        it.pszText = shown;
+        SendMessageA(list, LVM_SETITEMTEXTA, row, (LPARAM)&it);
+        it.iSubItem = 2;
+        it.pszText = def;
+        SendMessageA(list, LVM_SETITEMTEXTA, row, (LPARAM)&it);
+    }
+#endif
+}
+
 static void set_fill_list(HWND dlg)
 {
     HWND lv = GetDlgItem(dlg, IDC_S_LIST);
-    LVITEMA it;
     char now[200];
     char shown[300];
     char def[160];
@@ -8512,13 +8610,18 @@ static void set_fill_list(HWND dlg)
     int i;
     int row = 0;
     const char *sep = NULL;
-    int sel = (int)SendMessageA(lv, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
+    int sel = set_list_selection(lv);
     const TRS_ROW *was = set_selected(dlg);
     int selRow = -1;
     int firstItem = -1;     /* the first setting listed, not a header */
 
     setFilling = 1;
+#ifdef RDCU_TREE_EARLY
+    SendMessageA(lv, LB_RESETCONTENT, 0, 0);
+    SendMessageA(lv, LB_SETHORIZONTALEXTENT, 0, 0);
+#else
     SendMessageA(lv, LVM_DELETEALLITEMS, 0, 0);
+#endif
     setRowN = 0;
     for (i = 0; i < trs_row_count() && setRowN < SET_ROWS_MAX; i++) {
         const TRS_ROW *r = trs_row_at(i);
@@ -8537,12 +8640,7 @@ static void set_fill_list(HWND dlg)
                                 ? gv->Group : "Advanced settings";
             if (sep == NULL || strcmp(sep, g) != 0) {
                 sep = g;
-                memset(&it, 0, sizeof(it));
-                it.mask = LVIF_TEXT | LVIF_PARAM;
-                it.iItem = row++;
-                it.pszText = (LPSTR)sep;
-                it.lParam = -1;
-                SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it);
+                set_list_add(lv, row++, -1, (char *)sep, NULL, NULL);
             }
         }
         set_now(r, set_row_scope(r), now, sizeof(now));
@@ -8571,31 +8669,13 @@ static void set_fill_list(HWND dlg)
             firstItem = row;
         }
         setRows[setRowN] = r;
-        memset(&it, 0, sizeof(it));
-        it.mask = LVIF_TEXT | LVIF_PARAM;
-        it.iItem = row;
         tr_sprintf(nv, sizeof(nv), "%s%s", s >= 0 ? "* " : "", r->Name);
-        it.pszText = nv;
-        it.lParam = setRowN++;
-        SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it);
-        it.mask = LVIF_TEXT;
-        it.iSubItem = 1;
-        it.pszText = shown;
-        SendMessageA(lv, LVM_SETITEMTEXTA, (WPARAM)row, (LPARAM)&it);
-        it.iSubItem = 2;
-        it.pszText = def;
-        SendMessageA(lv, LVM_SETITEMTEXTA, (WPARAM)row, (LPARAM)&it);
-        row++;
+        set_list_add(lv, row++, setRowN++, nv, shown, def);
     }
     if (row == 0 && !inst_has_text("", setFind)) {
         char none[TR_SET_ARG_CHARS + 40];
         tr_sprintf(none, sizeof(none), "No setting matches \"%s\".", setFind);
-        memset(&it, 0, sizeof(it));
-        it.mask = LVIF_TEXT | LVIF_PARAM;
-        it.iItem = row++;
-        it.pszText = none;
-        it.lParam = -1;
-        SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it);
+        set_list_add(lv, row++, -1, none, NULL, NULL);
     }
     if (was != NULL) {
         /* The same row selected again where it is still listed. */
@@ -8605,12 +8685,7 @@ static void set_fill_list(HWND dlg)
         sel = firstItem;    /* -1: only the no-match line, none selected */
     }
     if (row > 0 && sel >= 0) {
-        LVITEMA si;
-        memset(&si, 0, sizeof(si));
-        si.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
-        si.state = LVIS_SELECTED | LVIS_FOCUSED;
-        SendMessageA(lv, LVM_SETITEMSTATE, (WPARAM)sel, (LPARAM)&si);
-        SendMessageA(lv, LVM_ENSUREVISIBLE, (WPARAM)sel, FALSE);
+        set_select_item(lv, sel);
     }
     setFilling = 0;
 }
@@ -8619,20 +8694,10 @@ static void set_fill_list(HWND dlg)
 static const TRS_ROW *set_selected(HWND dlg)
 {
     HWND lv = GetDlgItem(dlg, IDC_S_LIST);
-    LVITEMA it;
-    int sel = (int)SendMessageA(lv, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
+    int sel = set_list_selection(lv);
+    int index = sel >= 0 ? set_item_index(lv, sel) : -1;
 
-    if (sel < 0) {
-        return NULL;
-    }
-    memset(&it, 0, sizeof(it));
-    it.mask = LVIF_PARAM;
-    it.iItem = sel;
-    if (!SendMessageA(lv, LVM_GETITEMA, 0, (LPARAM)&it) || it.lParam < 0 ||
-        it.lParam >= setRowN) {
-        return NULL;
-    }
-    return setRows[it.lParam];
+    return index >= 0 && index < setRowN ? setRows[index] : NULL;
 }
 
 /* The selected row's note and choice. */
@@ -9235,36 +9300,52 @@ static void set_restart_now(HWND dlg)
     }
 }
 
+static void set_add_tab(HWND tab, int index, int category, char *name)
+{
+#ifdef RDCU_TREE_EARLY
+    int item = (int)SendMessageA(tab, CB_INSERTSTRING, index, (LPARAM)name);
+    if (item >= 0) {
+        SendMessageA(tab, CB_SETITEMDATA, item, category);
+    }
+#else
+    TC_ITEMA it;
+    memset(&it, 0, sizeof(it));
+    it.mask = TCIF_TEXT | TCIF_PARAM;
+    it.pszText = name;
+    it.lParam = category;
+    SendMessageA(tab, TCM_INSERTITEMA, index, (LPARAM)&it);
+#endif
+}
+
 static void set_fill_tabs(HWND dlg)
 {
     HWND tab = GetDlgItem(dlg, IDC_S_TAB);
-    TC_ITEMA it;
     int t;
     int n = 0;
 
+#ifdef RDCU_TREE_EARLY
+    SendMessageA(tab, CB_RESETCONTENT, 0, 0);
+#else
     SendMessageA(tab, TCM_DELETEALLITEMS, 0, 0);
+#endif
     for (t = 0; t < TRS_TABS; t++) {
-        if (!set_tab_shown(t)) {
-            continue;
+        if (set_tab_shown(t)) {
+            set_add_tab(tab, n++, t,
+                        t == TRS_TAB_USB ? "USB" : "Thunderbolt / USB4");
         }
-        memset(&it, 0, sizeof(it));
-        it.mask = TCIF_TEXT | TCIF_PARAM;
-        it.pszText = t == TRS_TAB_USB ? "USB" : "Thunderbolt / USB4";
-        it.lParam = t;
-        SendMessageA(tab, TCM_INSERTITEMA, (WPARAM)n, (LPARAM)&it);
-        n++;
     }
     /* The tool's own settings, for this user (owner). */
-    memset(&it, 0, sizeof(it));
-    it.mask = TCIF_TEXT | TCIF_PARAM;
-    it.pszText = "RDC USB Tree";
-    it.lParam = TRS_TABS;
-    SendMessageA(tab, TCM_INSERTITEMA, (WPARAM)n, (LPARAM)&it);
+    set_add_tab(tab, n, TRS_TABS, "RDC USB Tree");
 }
 
-/* The tab at the strip's index. */
+/* The category at the control's index. */
 static int set_tab_at(HWND dlg, int idx)
 {
+#ifdef RDCU_TREE_EARLY
+    int category = (int)SendDlgItemMessageA(dlg, IDC_S_TAB, CB_GETITEMDATA,
+                                           idx, 0);
+    return category >= 0 ? category : TRS_TAB_USB;
+#else
     TC_ITEMA it;
 
     memset(&it, 0, sizeof(it));
@@ -9274,6 +9355,7 @@ static int set_tab_at(HWND dlg, int idx)
         return TRS_TAB_USB;
     }
     return (int)it.lParam;
+#endif
 }
 
 static void set_show_tab(HWND dlg)
@@ -9313,14 +9395,26 @@ static void set_show_tab(HWND dlg)
     set_head(dlg);
 }
 
+static void set_change_tab(HWND dlg, int idx)
+{
+    setTab = set_tab_at(dlg, idx);
+    setScope = -1;
+    setScopeUas = -1;
+    setComboUas = 0;
+    setScopeId[0] = '\0';
+    set_show_tab(dlg);
+}
+
 static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_INITDIALOG: {
         HWND lv = GetDlgItem(dlg, IDC_S_LIST);
+#ifndef RDCU_TREE_EARLY
         LVCOLUMNA col;
         RECT rc;
         int w;
+#endif
         int i;
         int n;
         (void)lp;
@@ -9328,6 +9422,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
          * section 28 item 4). */
         SendDlgItemMessageA(dlg, IDC_S_HEAD, EM_SETMARGINS,
                             EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+#ifndef RDCU_TREE_EARLY
         SendMessageA(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT,
                      LVS_EX_FULLROWSELECT);
         GetClientRect(lv, &rc);
@@ -9343,6 +9438,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         col.pszText = "Default";
         col.cx = w - w * 36 / 100 - w * 50 / 100;
         SendMessageA(lv, LVM_INSERTCOLUMNA, 2, (LPARAM)&col);
+#endif
         setStgN = 0;
         setFind[0] = '\0';
         SendDlgItemMessageA(dlg, IDC_S_FIND, EM_LIMITTEXT,
@@ -9368,11 +9464,18 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                     : "",
                 sizeof(setScopeId));
         set_fill_tabs(dlg);
-        n = (int)SendMessageA(GetDlgItem(dlg, IDC_S_TAB), TCM_GETITEMCOUNT, 0, 0);
+#ifdef RDCU_TREE_EARLY
+        n = (int)SendDlgItemMessageA(dlg, IDC_S_TAB, CB_GETCOUNT, 0, 0);
+#else
+        n = (int)SendDlgItemMessageA(dlg, IDC_S_TAB, TCM_GETITEMCOUNT, 0, 0);
+#endif
         for (i = 0; i < n; i++) {
             if (set_tab_at(dlg, i) == setTab) {
-                SendMessageA(GetDlgItem(dlg, IDC_S_TAB), TCM_SETCURSEL,
-                             (WPARAM)i, 0);
+#ifdef RDCU_TREE_EARLY
+                SendDlgItemMessageA(dlg, IDC_S_TAB, CB_SETCURSEL, i, 0);
+#else
+                SendDlgItemMessageA(dlg, IDC_S_TAB, TCM_SETCURSEL, i, 0);
+#endif
             }
         }
         if (lv_need_elev()) {
@@ -9387,22 +9490,27 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             /* The first drive row selected, the drive its scope. */
             for (i = 0; i < setRowN; i++) {
                 if (trs_loc(setRows[i]) == TRS_LOC_DEVICE) {
-                    LVFINDINFOA fi;
-                    LVITEMA si;
                     int item;
+#ifdef RDCU_TREE_EARLY
+                    int count = (int)SendMessageA(lv, LB_GETCOUNT, 0, 0);
+                    for (item = 0; item < count; item++) {
+                        if (set_item_index(lv, item) == i) {
+                            break;
+                        }
+                    }
+                    if (item >= count) {
+                        item = -1;
+                    }
+#else
+                    LVFINDINFOA fi;
                     memset(&fi, 0, sizeof(fi));
                     fi.flags = LVFI_PARAM;
                     fi.lParam = i;
                     item = (int)SendMessageA(lv, LVM_FINDITEMA, (WPARAM)-1,
                                              (LPARAM)&fi);
+#endif
                     if (item >= 0) {
-                        memset(&si, 0, sizeof(si));
-                        si.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
-                        si.state = LVIS_SELECTED | LVIS_FOCUSED;
-                        SendMessageA(lv, LVM_SETITEMSTATE, (WPARAM)item,
-                                     (LPARAM)&si);
-                        SendMessageA(lv, LVM_ENSUREVISIBLE, (WPARAM)item,
-                                     FALSE);
+                        set_select_item(lv, item);
                     }
                     break;
                 }
@@ -9413,16 +9521,12 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SetFocus(lv);
         return FALSE;
     }
+#ifndef RDCU_TREE_EARLY
     case WM_NOTIFY: {
         NMHDR *nh = (NMHDR *)lp;
         if (nh->idFrom == IDC_S_TAB && nh->code == TCN_SELCHANGE) {
             int idx = (int)SendMessageA(nh->hwndFrom, TCM_GETCURSEL, 0, 0);
-            setTab = set_tab_at(dlg, idx);
-            setScope = -1;
-            setScopeUas = -1;
-            setComboUas = 0;
-            setScopeId[0] = '\0';
-            set_show_tab(dlg);
+            set_change_tab(dlg, idx);
             return TRUE;
         }
         if (nh->idFrom == IDC_S_LIST && nh->code == LVN_ITEMCHANGED &&
@@ -9432,8 +9536,24 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     }
+#endif
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+#ifdef RDCU_TREE_EARLY
+        case IDC_S_TAB:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                set_change_tab(dlg, (int)SendDlgItemMessageA(
+                    dlg, IDC_S_TAB, CB_GETCURSEL, 0, 0));
+                return TRUE;
+            }
+            break;
+        case IDC_S_LIST:
+            if (HIWORD(wp) == LBN_SELCHANGE && !setFilling) {
+                set_fill_choice(dlg);
+                return TRUE;
+            }
+            break;
+#endif
         case IDC_S_SCOPE:
             if (HIWORD(wp) == CBN_SELCHANGE && setComboUas) {
                 setScopeUas = (int)SendDlgItemMessageA(dlg, IDC_S_SCOPE,
@@ -12893,6 +13013,14 @@ static void fast_toggle(void)
 
 static int tree_selected(void)
 {
+#ifdef RDCU_TREE_EARLY
+    int row;
+    if (hTree == NULL) {
+        return -1;
+    }
+    row = (int)SendMessageA(hTree, LB_GETCURSEL, 0, 0);
+    return row >= 0 && row < earlyRowCount ? earlyRows[row].Node : -1;
+#else
     HTREEITEM it;
     TVITEMA tvi;
 
@@ -12911,6 +13039,7 @@ static int tree_selected(void)
         return -1;
     }
     return (int)tvi.lParam;
+#endif
 }
 
 /* The unit or the USB device (section 6.5) a tree node stops, or -1. */
@@ -12976,19 +13105,32 @@ static void show_details(void)
     SetWindowTextA(hEdit, detailFit);
 }
 
+static void status_text(const char *text)
+{
+    if (hStatus != NULL) {
+#ifdef RDCU_TREE_EARLY
+        if (statusStatic) {
+            SetWindowTextA(hStatus, text);
+            return;
+        }
+#endif
+        SendMessageA(hStatus, SB_SETTEXTA, 0, (LPARAM)text);
+    }
+}
+
 static void update_status(void)
 {
     char text[192];
 
     if (usbJob != NULL) {
-        SendMessageA(hStatus, SB_SETTEXTA, 0, (LPARAM)"Stopping the USB device...");
+        status_text("Stopping the USB device...");
         return;
     }
     tr_sprintf(text, sizeof(text), "%d USB device%s, %d Thunderbolt/USB4 device%s%s%s",
                usbDevices, tr_plural(usbDevices), tbDevices, tr_plural(tbDevices),
                viewStale ? " - changed, press F5" : "",
                verWarn ? " - restart Windows to finish the driver update" : "");
-    SendMessageA(hStatus, SB_SETTEXTA, 0, (LPARAM)text);
+    status_text(text);
 }
 
 /* The keys of the expanded nodes and the selection, kept across a
@@ -13018,6 +13160,9 @@ static void keep_state(void)
         return;
     }
     for (i = 0; i < tnCount; i++) {
+#ifdef RDCU_TREE_EARLY
+        if (earlyNodes[i].Expanded && earlyNodes[i].FirstChild >= 0) {
+#else
         TVITEMA tvi;
         memset(&tvi, 0, sizeof(tvi));
         tvi.mask = TVIF_STATE;
@@ -13025,6 +13170,7 @@ static void keep_state(void)
         tvi.stateMask = TVIS_EXPANDED;
         if (tn[i].Item != NULL && TreeView_GetItem(hTree, &tvi) &&
             (tvi.state & TVIS_EXPANDED)) {
+#endif
             size_t l = strlen(tn[i].Key);
             memcpy(keepKeys + keepLen, tn[i].Key, l + 1);
             keepLen += l + 1;
@@ -13045,21 +13191,87 @@ static int was_expanded(const char *key)
     return 0;
 }
 
+#ifdef RDCU_TREE_EARLY
+static void early_fill_rows(int selected)
+{
+    char line[sizeof(tn[0].Label) + 83];
+    int i;
+    int top = (int)SendMessageA(hTree, LB_GETTOPINDEX, 0, 0);
+    int extent = 0;
+    HDC dc = GetDC(hTree);
+    HGDIOBJ old = dc != NULL ? SelectObject(dc, hFixed) : NULL;
+
+    earlyRowCount = tr_tree_rows(earlyNodes, tnCount, earlyRows);
+    SendMessageA(hTree, WM_SETREDRAW, FALSE, 0);
+    SendMessageA(hTree, LB_RESETCONTENT, 0, 0);
+    for (i = 0; i < earlyRowCount; i++) {
+        const TR_TREE_ROW *row = &earlyRows[i];
+        int indent = row->Depth > 40 ? 80 : row->Depth * 2;
+        SIZE size;
+
+        memset(line, ' ', indent);
+        line[indent] = row->Mark;
+        line[indent + 1] = ' ';
+        tr_copy(line + indent + 2, tn[row->Node].Label,
+                sizeof(line) - indent - 2);
+        if (SendMessageA(hTree, LB_ADDSTRING, 0, (LPARAM)line) < 0) {
+            break;
+        }
+        if (dc != NULL &&
+            GetTextExtentPoint32A(dc, line, (int)strlen(line), &size) &&
+            size.cx > extent) {
+            extent = size.cx;
+        }
+    }
+    if (dc != NULL) {
+        if (old != NULL) {
+            SelectObject(dc, old);
+        }
+        ReleaseDC(hTree, dc);
+    }
+    earlyRowCount = i;
+    SendMessageA(hTree, LB_SETHORIZONTALEXTENT, extent + 8, 0);
+    if (top >= 0 && top < earlyRowCount) {
+        SendMessageA(hTree, LB_SETTOPINDEX, top, 0);
+    }
+    SendMessageA(hTree, LB_SETCURSEL,
+                 tr_tree_row_for_node(earlyRows, earlyRowCount, selected), 0);
+    SendMessageA(hTree, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(hTree, NULL, TRUE);
+    show_details();
+}
+#endif
+
 /* Select item and scroll it into view, then back to the left edge
  * (TRSCROLL.1): the tree-view scrolls sideways to show a deep item's text,
  * which leaves the start of every node name cut off. SB_LEFT is a plain
  * WM_HSCROLL, the same on 98 SE's comctl32 4.72 and on NT. */
-static void tree_select_shown(HTREEITEM item)
+static void tree_select_shown(int node)
 {
+#ifdef RDCU_TREE_EARLY
+    tr_tree_reveal(earlyNodes, node);
+    early_fill_rows(node);
+#else
+    HTREEITEM item = tn[node].Item;
     TreeView_SelectItem(hTree, item);
     TreeView_EnsureVisible(hTree, item);
     SendMessageA(hTree, WM_HSCROLL, SB_LEFT, 0);
+#endif
 }
 
 static void fill_tree(void)
 {
     int i;
-    HTREEITEM select = NULL;
+#ifdef RDCU_TREE_EARLY
+    for (i = 0; i < tnCount; i++) {
+        earlyNodes[i].Key = tn[i].Key;
+        earlyNodes[i].Parent = tn[i].Parent;
+        earlyNodes[i].Expanded = firstBuild || was_expanded(tn[i].Key);
+    }
+    firstBuild = 0;
+    tree_select_shown(tr_tree_restore(earlyNodes, tnCount, keepSel));
+#else
+    int select = -1;
 
     SendMessageA(hTree, WM_SETREDRAW, FALSE, 0);
     TreeView_DeleteAllItems(hTree);
@@ -13074,7 +13286,7 @@ static void fill_tree(void)
         tn[i].Item = (HTREEITEM)SendMessageA(hTree, TVM_INSERTITEMA, 0,
                                              (LPARAM)&ins);
         if (keepSel[0] != '\0' && strcmp(tn[i].Key, keepSel) == 0) {
-            select = tn[i].Item;
+            select = tn[i].Item != NULL ? i : -1;
         }
     }
     for (i = 0; i < tnCount; i++) {
@@ -13083,15 +13295,16 @@ static void fill_tree(void)
         }
     }
     firstBuild = 0;
-    if (select == NULL && tnCount > 0) {
-        select = tn[0].Item;
+    if (select < 0 && tnCount > 0 && tn[0].Item != NULL) {
+        select = 0;
     }
-    if (select != NULL) {
+    if (select >= 0) {
         tree_select_shown(select);
     }
     SendMessageA(hTree, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hTree, NULL, TRUE);
     show_details();
+#endif
     update_status();
 }
 
@@ -13137,11 +13350,21 @@ static void layout(void)
         /* Minimised (width 0): nothing to lay out, and splitX is kept. */
         return;
     }
-    SendMessageA(hStatus, WM_SIZE, 0, 0);
-    GetWindowRect(hStatus, &sb);
-    h = rc.bottom - (sb.bottom - sb.top);
-    if (h < 0) {
-        h = 0;
+    h = rc.bottom;
+    if (hStatus != NULL) {
+#ifdef RDCU_TREE_EARLY
+        if (statusStatic) {
+            int height = GetSystemMetrics(SM_CYHSCROLL) + 4;
+            h = tr_tree_pane_height(rc.bottom, height);
+            MoveWindow(hStatus, 0, h, rc.right, rc.bottom - h, TRUE);
+        } else
+#endif
+        {
+            SendMessageA(hStatus, WM_SIZE, 0, 0);
+            if (GetWindowRect(hStatus, &sb)) {
+                h = tr_tree_pane_height(rc.bottom, sb.bottom - sb.top);
+            }
+        }
     }
     drawnSplit = splitX;
     if (drawnSplit > rc.right - 60) {
@@ -14849,15 +15072,142 @@ static int command(HWND w, UINT id)
     return 0;
 }
 
+static void tree_context(HWND w, POINT p)
+{
+    HMENU bar = GetMenu(w);
+
+    if (bar != NULL) {
+        HMENU action = GetSubMenu(bar, 3);
+        /* A controller's or an NHI's menu also opens its
+         * driver's logging level (section 7.5). */
+        int lvd = lv_driver_of_node(tree_selected());
+        int uas = set_uas_node(tree_selected());
+        init_menu(action);
+        if (uas && lvd < 0) {
+            /* A UAS drive's own two values (task 49.38). */
+            AppendMenuA(action, MF_SEPARATOR, 0, NULL);
+            AppendMenuA(action, MF_STRING, IDM_SETTINGS,
+                        "Setti&ngs...");
+        }
+        if (lvd >= 0) {
+            AppendMenuA(action, MF_SEPARATOR, 0, NULL);
+            AppendMenuA(action, MF_STRING, IDM_LEVEL,
+                        "Logging le&vel...");
+            if (lvd != TR_LV_EHCI) {
+                AppendMenuA(action, MF_STRING, IDM_SETTINGS,
+                            "Setti&ngs...");
+            }
+        }
+        TrackPopupMenu(action, TPM_RIGHTBUTTON, p.x, p.y, 0, w, NULL);
+        if (uas && lvd < 0) {
+            DeleteMenu(action, IDM_SETTINGS, MF_BYCOMMAND);
+            DeleteMenu(action, GetMenuItemCount(action) - 1,
+                       MF_BYPOSITION);
+        }
+        if (lvd >= 0) {
+            DeleteMenu(action, IDM_SETTINGS, MF_BYCOMMAND);
+            DeleteMenu(action, IDM_LEVEL, MF_BYCOMMAND);
+            DeleteMenu(action, GetMenuItemCount(action) - 1,
+                       MF_BYPOSITION);
+        }
+    }
+}
+
+#ifdef RDCU_TREE_EARLY
+/* The NT 3.1 list box predates LB_ITEMFROMPOINT. Its rows are fixed-height. */
+static int early_tree_message(const MSG *msg)
+{
+    int action;
+    int row;
+    RECT rc;
+    POINT p;
+
+    if (hTree == NULL || msg->hwnd != hTree) {
+        return 0;
+    }
+    if (msg->message == WM_RBUTTONUP) {
+        int top = (int)SendMessageA(hTree, LB_GETTOPINDEX, 0, 0);
+        int height = (int)SendMessageA(hTree, LB_GETITEMHEIGHT, 0, 0);
+        p.x = (short)LOWORD(msg->lParam);
+        p.y = (short)HIWORD(msg->lParam);
+        GetClientRect(hTree, &rc);
+        if (top >= 0 && height > 0 && PtInRect(&rc, p)) {
+            row = top + p.y / height;
+            if (row < earlyRowCount) {
+                SendMessageA(hTree, LB_SETCURSEL, row, 0);
+                show_details();
+            }
+        }
+        ClientToScreen(hTree, &p);
+        tree_context(hMain, p);
+        return 1;
+    }
+    /* The character path also handles Plus and Minus on non-US keyboards. */
+    if (msg->message == WM_CHAR && (msg->wParam == '+' || msg->wParam == '-')) {
+        action = msg->wParam == '+' ? TR_TREE_EXPAND : TR_TREE_COLLAPSE;
+        early_fill_rows(tr_tree_step(earlyNodes, tree_selected(), action));
+        return 1;
+    }
+    if (msg->message != WM_KEYDOWN &&
+        !(msg->message == WM_SYSKEYDOWN && msg->wParam == VK_F10)) {
+        return 0;
+    }
+    switch (msg->wParam) {
+    case VK_APPS:
+    case VK_F10:
+        if (msg->wParam == VK_F10 && GetKeyState(VK_SHIFT) >= 0) {
+            return 0;
+        }
+        row = (int)SendMessageA(hTree, LB_GETCURSEL, 0, 0);
+        p.x = 0;
+        p.y = 0;
+        if (row >= 0 && SendMessageA(hTree, LB_GETITEMRECT, row, (LPARAM)&rc)
+                        != LB_ERR) {
+            p.y = rc.bottom;
+        }
+        ClientToScreen(hTree, &p);
+        tree_context(hMain, p);
+        return 1;
+    case VK_RETURN:
+        properties(tree_selected());
+        return 1;
+    case VK_LEFT:
+        action = TR_TREE_LEFT;
+        break;
+    case VK_RIGHT:
+        action = TR_TREE_RIGHT;
+        break;
+    case VK_ADD:
+        action = TR_TREE_EXPAND;
+        break;
+    case VK_SUBTRACT:
+        action = TR_TREE_COLLAPSE;
+        break;
+    default:
+        return 0;
+    }
+    early_fill_rows(tr_tree_step(earlyNodes, tree_selected(), action));
+    return 1;
+}
+#endif
+
 static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_CREATE:
+#ifdef RDCU_TREE_EARLY
+        hTree = CreateWindowExA(0, "LISTBOX", "",
+                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
+                                    WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY |
+                                    LBS_NOINTEGRALHEIGHT,
+                                0, 0, 10, 10, w, (HMENU)1, hInst, NULL);
+#else
         hTree = CreateWindowExA(WS_EX_CLIENTEDGE, WC_TREEVIEWA, "",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASLINES |
                                     TVS_LINESATROOT | TVS_HASBUTTONS |
                                     TVS_SHOWSELALWAYS,
                                 0, 0, 10, 10, w, (HMENU)1, hInst, NULL);
+#endif
         hEdit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                                     WS_HSCROLL | ES_MULTILINE | ES_READONLY |
@@ -14866,7 +15216,17 @@ static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         hStatus = CreateWindowExA(0, STATUSCLASSNAMEA, "",
                                   WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0,
                                   w, (HMENU)3, hInst, NULL);
+#ifdef RDCU_TREE_EARLY
+        statusStatic = hStatus == NULL;
+        if (statusStatic) {
+            hStatus = CreateWindowExA(0, "STATIC", "",
+                                      WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP,
+                                      0, 0, 0, 0, w, (HMENU)3, hInst, NULL);
+        }
+        SendMessageA(hTree, WM_SETFONT, (WPARAM)hFixed, 0);
+#else
         SendMessageA(hTree, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 0);
+#endif
         SendMessageA(hEdit, WM_SETFONT, (WPARAM)hFixed, 0);
         SendMessageA(hEdit, EM_LIMITTEXT, 0, 0);
         return 0;
@@ -14917,10 +15277,22 @@ static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         init_menu((HMENU)wp);
         return 0;
     case WM_COMMAND:
+#ifdef RDCU_TREE_EARLY
+        if ((HWND)lp == hTree) {
+            if (HIWORD(wp) == LBN_SELCHANGE) {
+                show_details();
+            } else if (HIWORD(wp) == LBN_DBLCLK) {
+                early_fill_rows(tr_tree_step(earlyNodes, tree_selected(),
+                                             TR_TREE_TOGGLE));
+            }
+            return 0;
+        }
+#endif
         if (command(w, LOWORD(wp))) {
             return 0;
         }
         break;
+#ifndef RDCU_TREE_EARLY
     case WM_NOTIFY: {
         NMHDR *nh = (NMHDR *)lp;
         if (nh->hwndFrom == hTree) {
@@ -14929,48 +15301,13 @@ static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             } else if (nh->code == NM_RCLICK) {
                 TVHITTESTINFO ht;
                 POINT p;
-                HMENU bar = GetMenu(w);
                 GetCursorPos(&p);
                 ht.pt = p;
                 ScreenToClient(hTree, &ht.pt);
                 if (TreeView_HitTest(hTree, &ht) != NULL) {
                     TreeView_SelectItem(hTree, ht.hItem);
                 }
-                if (bar != NULL) {
-                    HMENU action = GetSubMenu(bar, 3);
-                    /* A controller's or an NHI's menu also opens its
-                     * driver's logging level (section 7.5). */
-                    int lvd = lv_driver_of_node(tree_selected());
-                    int uas = set_uas_node(tree_selected());
-                    init_menu(action);
-                    if (uas && lvd < 0) {
-                        /* A UAS drive's own two values (task 49.38). */
-                        AppendMenuA(action, MF_SEPARATOR, 0, NULL);
-                        AppendMenuA(action, MF_STRING, IDM_SETTINGS,
-                                    "Setti&ngs...");
-                    }
-                    if (lvd >= 0) {
-                        AppendMenuA(action, MF_SEPARATOR, 0, NULL);
-                        AppendMenuA(action, MF_STRING, IDM_LEVEL,
-                                    "Logging le&vel...");
-                        if (lvd != TR_LV_EHCI) {
-                            AppendMenuA(action, MF_STRING, IDM_SETTINGS,
-                                        "Setti&ngs...");
-                        }
-                    }
-                    TrackPopupMenu(action, TPM_RIGHTBUTTON, p.x, p.y, 0, w, NULL);
-                    if (uas && lvd < 0) {
-                        DeleteMenu(action, IDM_SETTINGS, MF_BYCOMMAND);
-                        DeleteMenu(action, GetMenuItemCount(action) - 1,
-                                   MF_BYPOSITION);
-                    }
-                    if (lvd >= 0) {
-                        DeleteMenu(action, IDM_SETTINGS, MF_BYCOMMAND);
-                        DeleteMenu(action, IDM_LEVEL, MF_BYCOMMAND);
-                        DeleteMenu(action, GetMenuItemCount(action) - 1,
-                                   MF_BYPOSITION);
-                    }
-                }
+                tree_context(w, p);
                 return TRUE;
             } else if (nh->code == NM_RETURN) {
                 properties(tree_selected());
@@ -14979,6 +15316,7 @@ static LRESULT CALLBACK main_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     }
+#endif
     case WM_CLOSE: {
         WINDOWPLACEMENT wpl;
         memset(&wpl, 0, sizeof(wpl));
@@ -15496,8 +15834,12 @@ static void open_window_at(const char *want)
     }
     for (pass = 0; pass < 2 && key[0] != '\0'; pass++) {
         for (i = 0; i < tnCount; i++) {
-            if (tn[i].Item != NULL && strcmp(tn[i].Key, key) == 0) {
-                tree_select_shown(tn[i].Item);
+            if (strcmp(tn[i].Key, key) == 0
+#ifndef RDCU_TREE_EARLY
+                && tn[i].Item != NULL
+#endif
+                ) {
+                tree_select_shown(i);
                 return;
             }
         }
@@ -15508,8 +15850,12 @@ static void open_window_at(const char *want)
     /* Not in the tree (a view setting may hide its branch): the top node,
      * rather than whatever the refresh kept selected. */
     for (i = 0; i < tnCount; i++) {
-        if (tn[i].Item != NULL && strcmp(tn[i].Key, "R:root") == 0) {
-            tree_select_shown(tn[i].Item);
+        if (strcmp(tn[i].Key, "R:root") == 0
+#ifndef RDCU_TREE_EARLY
+            && tn[i].Item != NULL
+#endif
+            ) {
+            tree_select_shown(i);
             return;
         }
     }
@@ -18037,6 +18383,83 @@ static int report_snapshots(HANDLE f)
  * first xhci98 controller, and a short message of where its files went
  * (record 25 section 15 item 8, revision 25: the engine's whole text in a
  * message box was taller than a 640 by 480 screen). */
+#ifdef RDCU_TREE_EARLY
+typedef struct _TR_FOLDER {
+    const char *Title;
+    char *Path;
+} TR_FOLDER;
+
+static BOOL CALLBACK folder_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    TR_FOLDER *folder;
+    DWORD attrs;
+
+    if (msg == WM_INITDIALOG) {
+        folder = (TR_FOLDER *)lp;
+        SetWindowLongA(dlg, DWL_USER, (LONG)folder);
+        SetWindowTextA(dlg, folder->Title);
+        SendDlgItemMessageA(dlg, IDC_FOLDER_PATH, EM_LIMITTEXT, MAX_PATH - 1, 0);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND) {
+        switch (LOWORD(wp)) {
+        case IDOK:
+            folder = (TR_FOLDER *)GetWindowLongA(dlg, DWL_USER);
+            GetDlgItemTextA(dlg, IDC_FOLDER_PATH, folder->Path, MAX_PATH);
+            attrs = GetFileAttributesA(folder->Path);
+            if (attrs == (DWORD)-1 || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                MessageBoxA(dlg, "Enter the path of an existing folder.",
+                            folder->Title, MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(dlg, IDC_FOLDER_PATH));
+                return TRUE;
+            }
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        case IDCANCEL:
+            EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+#endif
+
+static int pick_save_folder(const char *title, char *dir)
+{
+    BROWSEINFOA bi;
+    LPITEMIDLIST pidl;
+    IMalloc *m;
+    int havePath;
+
+#ifdef RDCU_TREE_EARLY
+    /* An absent shell picker needs a fallback. Cancel from a working
+     * picker is the user's decision and must end the command. */
+    if (!tr_shell_has_folder_picker()) {
+        TR_FOLDER folder;
+        folder.Title = title;
+        folder.Path = dir;
+        return DialogBoxParamA(hInst, MAKEINTRESOURCEA(IDD_FOLDER), hMain,
+                               folder_proc, (LPARAM)&folder) == IDOK;
+    }
+#endif
+    memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = hMain;
+    bi.pszDisplayName = dir;
+    bi.lpszTitle = title;
+    bi.ulFlags = BIF_RETURNONLYFSDIRS;
+    pidl = SHBrowseForFolderA(&bi);
+    if (pidl == NULL) {
+        return 0;
+    }
+    dir[0] = '\0';
+    havePath = SHGetPathFromIDListA(pidl, dir);
+    if (SHGetMalloc(&m) == NOERROR) {
+        m->lpVtbl->Free(m, pidl);
+        m->lpVtbl->Release(m);
+    }
+    return havePath && dir[0] != '\0';
+}
+
 static void save_snapshot_dialog(void)
 {
     static TR_SNAP_ONE dlgSnap[TR_MAX_CTRL];
@@ -18045,9 +18468,6 @@ static void save_snapshot_dialog(void)
     int nh;
     char head[1024];
     char name[16];
-    BROWSEINFOA bi;
-    LPITEMIDLIST pidl;
-    IMalloc *m;
     char dir[MAX_PATH];
     char out[MAX_PATH];
     char args[64];
@@ -18067,22 +18487,7 @@ static void save_snapshot_dialog(void)
                     "RDC USB Tree", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = hMain;
-    bi.pszDisplayName = dir;
-    bi.lpszTitle = "Save the snapshot in:";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS;
-    pidl = SHBrowseForFolderA(&bi);
-    if (pidl == NULL) {
-        return;
-    }
-    dir[0] = '\0';
-    i = SHGetPathFromIDListA(pidl, dir);
-    if (SHGetMalloc(&m) == NOERROR) {
-        m->lpVtbl->Free(m, pidl);
-        m->lpVtbl->Release(m);
-    }
-    if (!i || dir[0] == '\0') {
+    if (!pick_save_folder("Save the snapshot in:", dir)) {
         return;
     }
     /* Task 49.35 (record 25 section 15 item 12): every xhci98
@@ -18713,30 +19118,11 @@ static int acpi_save(const char *dir, char *msg, size_t cap)
 static void save_acpi_dialog(void)
 {
     static char msg[MAX_PATH + 8192];
-    BROWSEINFOA bi;
-    LPITEMIDLIST pidl;
-    IMalloc *m;
     char dir[MAX_PATH];
     HCURSOR old;
     int rc;
-    int i;
 
-    memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = hMain;
-    bi.pszDisplayName = dir;
-    bi.lpszTitle = "Save the firmware tables in:";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS;
-    pidl = SHBrowseForFolderA(&bi);
-    if (pidl == NULL) {
-        return;
-    }
-    dir[0] = '\0';
-    i = SHGetPathFromIDListA(pidl, dir);
-    if (SHGetMalloc(&m) == NOERROR) {
-        m->lpVtbl->Free(m, pidl);
-        m->lpVtbl->Release(m);
-    }
-    if (!i || dir[0] == '\0') {
+    if (!pick_save_folder("Save the firmware tables in:", dir)) {
         return;
     }
     old = SetCursor(LoadCursor(NULL, IDC_WAIT));
@@ -19016,11 +19402,15 @@ static int run_selftest(void)
         uc[0].HoldMap.RootLocs = 4;
         uc[0].HoldMap.HubLocs = 2;
         uc[0].Hold[1] = TR_HOLD_REENUMS;
+        uc[0].Hold[2] = TR_HOLD_U2LOOP;
         uc[0].Hold[3] = TR_HOLD_OC_WAIT;
         uc[0].Hold[5] = TR_HOLD_REPOWERS;
         ST(hold_root(0, 1) == 0 && hold_root(0, 2) == TR_HOLD_REENUMS &&
            hold_root(0, 4) == TR_HOLD_OC_WAIT && hold_root(0, 5) == -1 &&
            hold_root(0, 0) == -1);
+        ST(hold_hub_kinds(0) == 2);
+        ST(hold_root(0, 3) == TR_HOLD_U2LOOP);
+        uc[0].Hold[4] = TR_HOLD_U2LOOP;
         ST(hold_hub_kinds(0) == 2);
         uc[0].Hold[4] = TR_HOLD_REENUMS;
         ST(hold_hub_kinds(0) == 3);
@@ -19032,6 +19422,10 @@ static int run_selftest(void)
                        "failures.", 62) == 0 &&
            strstr(tb, "\n                 ") != NULL &&
            strstr(tb, "controller restarts.") != NULL);
+        tr_text_init(&tt, tb, sizeof(tb));
+        details_note(&tt, tr_hold_note(TR_HOLD_U2LOOP));
+        ST(strstr(tb, "the port is tried again") != NULL &&
+           strstr(tb, "restarts.") != NULL);
         /* Task 50.5: the note under a transport of "none", wrapped. */
         tr_text_init(&tt, tb, sizeof(tb));
         details_note(&tt, tr_xport_none_note);
@@ -19270,6 +19664,7 @@ static int wow64_handoff(int *code)
 /* 1 when the tree view the window's left pane is can be made: not on NT
  * 3.1 and 3.5, whose COMCTL32.DLL is taken to have none (design record
  * 0065, section 2). */
+#ifndef RDCU_TREE_EARLY
 static int tree_view_class(void)
 {
     WNDCLASSA wc;
@@ -19278,6 +19673,8 @@ static int tree_view_class(void)
     return (cc != NULL && GetClassInfoA(cc, WC_TREEVIEWA, &wc)) ||
            GetClassInfoA(NULL, WC_TREEVIEWA, &wc);
 }
+
+#endif
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
 {
@@ -19334,6 +19731,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
         }
     }
     InitCommonControls();
+#ifndef RDCU_TREE_EARLY
     {
         /* The Settings window's list and tab classes: under Common
          * Controls 6 (XP and later, the manifest) InitCommonControls
@@ -19348,6 +19746,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
             iccEx(&icc);
         }
     }
+#endif
     load_routines();
     watch_start();
     settings_load();
@@ -19379,12 +19778,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
     if (opts.Restart) {
         return run_restart();
     }
+#ifndef RDCU_TREE_EARLY
     if (envNt && envMajor == 3 && envMinor < 51 && !tree_view_class()) {
         /* NT 3.1 and 3.5 (design record 0065, section 6). */
         say("The RDC USB Tree's window needs Windows NT 3.51 or later. "
             "/report <file> writes the report on this computer.", 1);
         return INST_EXIT_REFUSED;
     }
+
+#endif
 
     /* One tray per session; a second plain start asks the first to show
      * its window (record 25 section 7.1). */
@@ -19475,6 +19877,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
             if (msg.message == WM_QUIT) {
                 goto done;
             }
+#ifdef RDCU_TREE_EARLY
+            if (early_tree_message(&msg)) {
+                continue;
+            }
+#endif
             if (hMain != NULL && hAccel != NULL &&
                 (msg.hwnd == hMain || IsChild(hMain, msg.hwnd)) &&
                 TranslateAcceleratorA(hMain, hAccel, &msg)) {

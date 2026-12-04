@@ -1,0 +1,210 @@
+[
+ {
+  "expect": {
+   "action": "",
+   "name": "desktop-2000",
+   "state": "idle",
+   "stops": false
+  },
+  "file": "2000-desktop.png",
+  "guest": "2000",
+  "id": "2000-desktop",
+  "sha256": "56b68d2b65b4c50d0153cc2244ca883f71fd6cf52297e38846b7b0601c65a7d9",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "",
+   "name": "",
+   "state": "unknown",
+   "stops": true
+  },
+  "file": "2000-pnp-wizard.png",
+  "guest": "2000",
+  "id": "2000-pnp-wizard",
+  "sha256": "7aea5d81f3dee80d0b4e0b805f84c4625e33fdcfe67cda931669aaa26cae26b5",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "ret",
+   "name": "driver-signing",
+   "state": "known",
+   "stops": false
+  },
+  "file": "2000-signing.png",
+  "guest": "2000",
+  "id": "2000-signing",
+  "sha256": "3d8ce3bc4d95238aaa4a20e68b211d84912dc659262cab01f901d31bdf4132ea",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "path",
+   "name": "copy-files",
+   "state": "known",
+   "stops": false
+  },
+  "file": "98se-copyfiles-b3.png",
+  "guest": "98se",
+  "id": "98se-copyfiles-b3",
+  "sha256": "d924eca501b6f6948d5f47fb9c93e42394dcc64fede57c50eeaaabdb69956dc4",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "stop",
+   "name": "disk-write-error",
+   "state": "known",
+   "stops": true
+  },
+  "file": "98se-disk-error.png",
+  "guest": "98se",
+  "id": "98se-disk-error",
+  "sha256": "afe80da5db122bbc09f3f7cc8a4d0251c6dece4b0b93460b065fb553a8d18c65",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "",
+   "name": "desktop-98se-poller",
+   "state": "idle",
+   "stops": false
+  },
+  "file": "98se-poller-desktop.png",
+  "guest": "98se",
+  "id": "98se-poller-desktop",
+  "sha256": "cc636060ea109c93b13e8018a0331fe5266405d7ab1c30497a4b84853df9be3d",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "ret",
+   "name": "restart",
+   "state": "known",
+   "stops": false
+  },
+  "file": "98se-restart.png",
+  "guest": "98se",
+  "id": "98se-restart",
+  "sha256": "8bea4c24f6ddd2d79f810b4a25839c58839a7341112f58bd5efe8353ae4da47c",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "",
+   "name": "desktop-98se",
+   "state": "idle",
+   "stops": false
+  },
+  "file": "98se-setup-desktop.png",
+  "guest": "98se",
+  "id": "98se-setup-desktop",
+  "sha256": "4ee3186fb4b5d357ff6b3ae7225285fa56942480b544db50c4ab9aeba91d1e36",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "",
+   "name": "",
+   "state": "unknown",
+   "stops": false
+  },
+  "file": "98se-tray-hub.png",
+  "guest": "98se",
+  "id": "98se-tray-hub",
+  "sha256": "46d7d363ed9adbc679013d864f9a206fbe388e754e8c147dd1aad6ea4cbe9012",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "ret",
+   "name": "add-hardware-wizard",
+   "state": "known",
+   "stops": false
+  },
+  "file": "98se-wizard.png",
+  "guest": "98se",
+  "id": "98se-wizard",
+  "sha256": "f52df6db3262f3e75f3e7464903aff581e4b621de09a980c5cd710754e60150e",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "path",
+   "name": "copy-files",
+   "state": "known",
+   "stops": false
+  },
+  "file": "me-restart-typed.png",
+  "guest": "me",
+  "id": "me-restart-typed",
+  "sha256": "a1668e0fc5937dbff5edd93d4ebfedc7e21d1bf9c70544bf2f78381043af939d",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "path",
+   "name": "copy-files",
+   "state": "known",
+   "stops": false
+  },
+  "file": "me-unrecognised.png",
+  "guest": "me",
+  "id": "me-unrecognised",
+  "sha256": "a191b6e9bc98a8518b01ecf7efe78329b8166863ce6d1a1881eb1a6ecd44a7e3",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "ret",
+   "name": "add-hardware-wizard",
+   "state": "known",
+   "stops": false
+  },
+  "file": "me-wizard.png",
+  "guest": "me",
+  "id": "me-wizard",
+  "sha256": "c3148787e507e0f326e88d315080f65ac27a7010a007cf9bf6aa5990ba6dcdc0",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "",
+   "name": "dark-screen",
+   "state": "boot",
+   "stops": false
+  },
+  "file": "xp-boot.png",
+  "guest": "xp",
+  "id": "xp-boot",
+  "sha256": "46c8785495dbe7643ff95ce99f6bd959735a5089b9c3fc049849afeaa11e90a4",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "ret",
+   "name": "fnh-next",
+   "state": "known",
+   "stops": false
+  },
+  "file": "xp-fnh-next.png",
+  "guest": "xp",
+  "id": "xp-fnh-next",
+  "sha256": "e964325ffd4ebf7586da88f7dbcb8ec996ef42c21031426aed28b1e50b6da051",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ },
+ {
+  "expect": {
+   "action": "alt-c",
+   "name": "xp-logo",
+   "state": "known",
+   "stops": false
+  },
+  "file": "xp-logo.png",
+  "guest": "xp",
+  "id": "xp-logo",
+  "sha256": "ca25bb3e1252c92547128420810ec78e16380a65a62f3a7a85205a9a747e8144",
+  "source": "lane evidence screen from the 0.1.2.0 rounds"
+ }
+]

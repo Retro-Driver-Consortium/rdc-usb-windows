@@ -22,7 +22,7 @@ Net.CopyFiles=10,System32\Drivers
 
 [Net.Dev]
 AddReg=Net.Load,Net.Values
-CopyFiles=Net.CopyFiles
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
 [Net.Load]
 HKR,,DevLoader,,*WDMKIT
 HKR,,NTMPDriver,,rdcunet.sys

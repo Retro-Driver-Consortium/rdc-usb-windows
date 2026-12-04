@@ -30,6 +30,7 @@ PENDING_FIRST = re.compile(
     + LINE_PREFIX + r'Hardware window\s+' + LINE_PREFIX + r'waiting for an answer\.')
 SUCCESS = (0, 3)
 MIN_CYCLES = 12
+MIN_CYCLES_GUARD = 10
 
 
 def pending_first(log):
@@ -94,7 +95,7 @@ def evaluate(record, logs):
     require(code is not None, 'installer exit is missing')
     evidence.append('installer exit: %s' % code)
     events = record['flaps']
-    expected = 'settled' if leg == 'c' else 'unsteady'
+    expected = 'settled' if leg in 'cd' else 'unsteady'
     require(record.get('first') == expected, 'missing or wrong live first-settle marker')
     verdict = 'first settle stopped without consent'
     if leg == 'c':
@@ -103,6 +104,30 @@ def evaluate(record, logs):
         require(REFUSED not in log and OVERRIDE not in log, 'control logged an unsteady decision')
         require(code in SUCCESS, 'control did not finish successfully')
         verdict = 'settled and completed'
+    elif leg == 'd':
+        # The reconnect loop (about every 0.3 s) runs through the whole first
+        # settle: the guard holds the port, so the tree stands still.
+        run = record.get('run_at')
+        end = record.get('first_at')
+        if end is not None:
+            events = [event for event in events if event[0] < end]
+        if run is None or end is None or len(events) < 2:
+            errors.append('no continuous flap evidence around the measured run')
+        else:
+            gaps = [b[0] - a[0] for a, b in zip(events, events[1:])]
+            cycles = sum(t >= run and op == 'del' and next_op == 'add'
+                         for (t, op), (_, next_op) in zip(events, events[1:]))
+            require(cycles >= MIN_CYCLES_GUARD,
+                    'fewer than %d completed flap cycles during the measured run' % MIN_CYCLES_GUARD)
+            require(max(gaps) <= 1.0, 'QMP cadence of the fast loop had a gap over one second')
+            require(events[0][0] < run + 3.0 and 0 <= end - events[-1][0] < 3.0,
+                    'the loop did not span the run through the first-settle marker')
+            evidence.append('QMP: %d cycles, longest gap %.2f s, %d failed attempts' %
+                            (cycles, max(gaps), record.get('flap_failures', 0)))
+        require(terminal and terminal[1] == 'settled after', 'first settle did not settle under the loop')
+        require(REFUSED not in log and OVERRIDE not in log, 'the loop run logged an unsteady decision')
+        require(code in SUCCESS, 'the loop run did not finish successfully')
+        verdict = 'settled under a 0.3 s reconnect loop and completed'
     else:
         run = record.get('run_at')
         end = record.get('first_at')

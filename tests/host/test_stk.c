@@ -1423,9 +1423,12 @@ static void test_ehci_rows(void)
     s.SysInf = 1;
     EHCI_IS(c, 1, &s, STK_E_WINDOWS, 0, "XP SP1, the INF alone");
 
-    /* 98 first edition: Phase 20 (question 175). */
+    /* Only 98 SE uses the unread NUSB state to withhold this offer. */
     s = esys(STK_EF_98, 0);
-    EHCI_IS(c, 1, &s, STK_E_LATER, 0, "98 first edition");
+    s.NusbUsb2 = NUSB_PS_UNREAD;
+    EHCI_IS(c, 1, &s, STK_E_FREE, 1, "98 first edition");
+    s.Family = STK_EF_98SE;
+    EHCI_IS(c, 1, &s, STK_E_UNREAD, 0, "98 SE with unread NUSB state");
 
     /* Vista to 10, 64-bit Windows: no line. */
     s = esys(STK_EF_OTHER, 0);

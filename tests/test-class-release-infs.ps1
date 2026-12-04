@@ -19,7 +19,7 @@ try {
     $expected = "[Version]`r`nDriverVer=11/30/2026,0.1.1.0`r`n"
     [IO.File]::WriteAllText($inf, $expected, [Text.Encoding]::ASCII)
     $hashes = @{ $rel = (Get-FileHash -LiteralPath $inf).Hash }
-    [IO.File]::WriteAllText((Join-Path $root "windows.inf"), "DriverVer=12/01/2026,0.1.2.0", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $root "windows.inf"), "DriverVer=12/01/2026,0.1.3.0", [Text.Encoding]::ASCII)
     function Check-Result([string]$Name, [string]$Fault = "") {
         $errors = @(Test-DriverVerDates -Dir @($root) -Date "12/01/2026" -ClassInfHashes $hashes)
         if ($Fault -eq "") {
@@ -58,11 +58,11 @@ try {
     if (@(Test-ClassReleaseFiles $root $release) -notlike "*missing pinned*") { throw "Absent binary passed" }
     Write-Host "PASS Absent binary fails"
     Remove-Item -LiteralPath $inf, $extra
-    $alias = Join-Path $root "winwdm\rdcumsio.inf"
+    $alias = Join-Path $root "98-me\rdcumsio.inf"
     New-Item -ItemType Directory -Path (Split-Path $alias) | Out-Null
     [IO.File]::WriteAllText($alias, $expected, [Text.Encoding]::ASCII)
     $hashes = @{ "98-me/rdcumsio.inf" = (Get-FileHash -LiteralPath $alias).Hash }
-    Check-Result "The winwdm alias fulfils the pinned 98-me INF reference"
+    Check-Result "The 98-me rdcumsio.inf fulfils its pinned INF reference"
     Write-Host "11 fixture cases passed"
 } finally {
     # Files are isolated under the explicitly supplied scratch directory.

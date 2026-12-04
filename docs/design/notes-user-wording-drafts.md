@@ -12,6 +12,12 @@ The list was made in two passes at commit `ede87512`, this branch's base. First,
 
 The note is read-only: it changes no string, name or page. Where a marker and a decided entry disagree, the decided entry stands.
 
+## SETUP.EXE launch diagnostics
+
+- "SETUP.EXE could not build the installer program's path."
+- "SETUP.EXE could not build the installer's command line."
+- "The installer, %s, could not be started (error %lu)." (`%s` is the console or script installer path.)
+
 ## Windows 98 SE and ME storage wording
 
 The disconnected binding offer, UAS plan and placement messages,
@@ -262,3 +268,31 @@ the three pages on 98 SE and XP, and the storage note on 98 SE with NUSB.
 - Have Disk copy failure: "Some earlier Have Disk files could not be removed. Run INSTALL.BAT again."
 - Have Disk copy failure: "The Have Disk copy in <install> is incomplete. Run INSTALL.BAT again."
 - Have Disk destination warning: "<folder> could not be used for Have Disk."
+
+## Single-run uninstall on Windows 2000 and XP (task 11.48)
+
+The uninstall restart and recovery messages, ARP Comments and result
+texts in the installer, and the corresponding uninstall, release notes
+and packaged README.TXT wording, are drafts. Design record 0002,
+section 9.13 gives the restart message.
+
+- The restart message is "RESTART Windows to finish the removal; it finishes by itself at the start".
+- The pending ARP comment is "Restart Windows to finish the removal automatically."
+- The manual ARP comment is "Restart Windows if needed, then run INSTALL.BAT /uninstall."
+- Setup with a pending resume says "Restart Windows and let the removal finish before running Setup again."
+- Setup with work left for the user says "Run INSTALL.BAT /uninstall to finish the previous removal before running Setup again."
+- The completed result is "No part of this package was found. Removal complete."
+- The result after three attempts is "Removal incomplete after three attempts. See the log for what remains. Run INSTALL.BAT /uninstall."
+
+## Hosted NT installer window (design record 0232, section 9)
+
+- "USB audio and MIDI"
+- "Wait for Setup to finish. Cancel and Close are disabled."
+- "Setup declined a question that Summary could not answer."
+- "%s: unticked: left out" (the hosted Thunderbolt or networking driver)
+- "HKLM\\%s\\RdcUsbCmNet: %s" (the settings key and "the saved value is kept" or "the saved value is deleted")
+- "Setup could not verify %s again. Nothing has been changed." (the uninstall file path)
+
+## Setup wizard read startup (design record 0237)
+
+- "Setup could not start its reading of this computer. Close this window and run Setup again."

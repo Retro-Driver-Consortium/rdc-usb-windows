@@ -283,6 +283,11 @@ static void pkg_rows(void)
         CHECK(i == INST_FAM_NT64 ? is(cat, "USBDRV\\uas\\nt-x64\\rdcuas.cat") :
               cat == NULL, "UAS catalog is only in the amd64 offer");
     }
+    CHECK(is(inst_pkg_rel(INST_FAM_WW, "rdcumsiw.inf"), "rdcumsiw.inf") &&
+          inst_pkg_rel(INST_FAM_WW, "rdcumsio.inf") == NULL &&
+          is(inst_pkg_rel(INST_FAM_9X, "rdcumsio.inf"), "rdcumsio.inf") &&
+          inst_pkg_rel(INST_FAM_9X, "rdcumsiw.inf") == NULL,
+          "each package carries its own storage-unit INF");
     CHECK(is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.sys"), "rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_WW, "rdcumsc.sys"), "rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.inf"), "rdcumsc.inf") &&

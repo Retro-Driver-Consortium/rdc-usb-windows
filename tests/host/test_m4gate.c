@@ -2,7 +2,7 @@
  * test_m4gate.c - the host test of rdcu_m4gate.c: where interrupt mode 4
  * (msi4nt) may run, the system class from the platform answer and the
  * hosted resource-map exception (design record 0009,
- * section 13).
+ * section 13), legacy reporter gate and claim sharing.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
@@ -54,12 +54,48 @@ static void test_kernel(void)
     CHECK_EQ(RdcuM4PinPrivate(0xFFFFFFFFUL), 0, "absent asserts no privacy");
 }
 
+/* Every hosted verdict crossed with each dispatch class and an unknown. */
+static void test_legacy_report(void)
+{
+    static const ULONG classes[] = {
+        XHCI_MSG4_SYS_9X, XHCI_MSG4_SYS_NT5, XHCI_MSG4_SYS_NT6, 0xFFFFFFFFUL
+    };
+    ULONG hosted, i, expose;
+
+    for (hosted = 0; hosted < 2; hosted++) {
+        for (i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
+            expose = hosted && classes[i] == XHCI_MSG4_SYS_NT5;
+            CHECK_EQ(RdcuM4ExposeLegacyReport(hosted, classes[i]), expose,
+                     "legacy reporter requires hosted NT in the NT 5 class");
+        }
+    }
+}
+
+/* Every effective registry value, including the default and both bounds. */
+static void test_claim_share(void)
+{
+    ULONG share;
+
+    for (share = 0; share <= XHCI_MSG4_SHARE_MAX; share++) {
+        CHECK_EQ(RdcuM4ClaimShare(1, share), 0,
+                 "hosted claim is exclusive for every share value");
+        CHECK_EQ(RdcuM4ClaimShare(0, share), share,
+                 "other systems retain every share value");
+    }
+    CHECK_EQ(RdcuM4ClaimShare(2, 0xFFFFFFFFUL), 0,
+             "any hosted verdict forces an exclusive claim");
+    CHECK_EQ(RdcuM4ClaimShare(0, 0xFFFFFFFFUL), 0xFFFFFFFFUL,
+             "unqualified claim leaves the input to the existing cap");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_class();
     test_kernel();
+    test_legacy_report();
+    test_claim_share();
     printf("test_m4gate: %d checks, %d failures\n", checks, failures);
     return failures;
     }

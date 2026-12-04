@@ -31,7 +31,8 @@ void inst_upgw_restore_point(int nt, unsigned long major,
 
 /* xHCI98's Tree asked to quit (section 2.3, step 9): its quit event set
  * and WM_CLOSE posted to its window; never terminated. */
-void inst_upgw_tree_close(int nt, void (*log)(const char *line));
+void inst_upgw_tree_close(int nt, unsigned long major,
+                          void (*log)(const char *line));
 
 /* The rollback material of one controller (Q1178): its INF by the name in
  * its driver key's InfPath, the section InfSection and InfSectionExt name

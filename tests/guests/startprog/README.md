@@ -13,6 +13,8 @@ A rig that starts named programs in a Windows NT 3.1 to 4.0 or Windows 95 guest 
 
 `run_prog.py` takes `tests/guests/nt/ntvm.py`, `floppy.py` and `tests/guests/winwdm-usbd/run_wwusbd.py` (its guest, its NT harness steps, its Windows 95 start) from the folders beside it.
 
+Build the common-control probe with `build-ctlprobe.cmd <MSVC 6.0 folder> <NT 4.0 DDK ddk folder> <output folder>` and run `ctlprobe.exe` on NT 3.1, 3.5, 3.51 or 4.0 for design record 0232. Its `PROBE` lines on standard output give the OS version, the COMCTL32 file version and available entry points, and whether each control can be created before initialisation and after each available initialiser. The TreeView and ListView lines also give the result of inserting one item when the control was created.
+
 ## A reading
 
 ```
@@ -25,3 +27,8 @@ The package is copied from `--progdir` into a folder of the run, its layout kept
 `--expect none` (question 1190): each program's outcome is kept, and a message is found: a dialog, what the program printed, an exit status, `CreateProcess`'s error, or its still running. It says whether the program loaded, as a reading; no outcome fails it. `--expect winwdm` (task 11.15): each program loaded (no loader message in a dialog, no exit status of 0xC0000000 or above) and a dialog or its output says "This Windows needs rdc-winwdm" (design record 0054, section 5). The exit code: 0 no check failed, 1 a check failed, 2 the run did not finish, 3 the guest stopped.
 
 What a reading cannot show: a loader message the system prints to no window, or raises on a desktop the helper cannot list (a service desktop, or a window of another session), is not in the report; the screens are kept for that case, and a program that shows nothing and exits is "exit status N" alone.
+## Arguments, rdc-winwdm, keys and a guest log (task 11.15-R)
+
+- A program may carry arguments: `--progs "SETUP.EXE,tools\rdcuinst\RDCUINST.EXE|/console /list /nopause"`. The text after `|` is put after the program in the batch file (no comma and no character the command interpreter reads, `| & < > ^ %`, in it).
+- `--ww DIR` (a folder with `WDMHOST.SYS`, `HOSTCTL.EXE` and `WINWDM.386`, rdc-winwdm's build) registers rdc-winwdm before the programs start, without a restart: on NT `HOSTCTL host register` from the floppy, its answer checked (`A:\WWREG.TXT` must say the service was made or was there; a failed registration fails the run); on Windows 95 `WINWDM.386` is copied to `C:\WINDOWS\WINWDM` and the `StaticVxD` value of `Services\VxD\WDMKIT` is written, by the set-up start (OSR2) or by `regedit /s` in the batch file (the first release, whose real-mode `REGEDIT` refuses the DOS 7.1 boot floppy, and which is started from a batch file in the Startup folder for the same reason). The Windows 95 registration is not read back by the rig; the program's own text ("rdc-winwdm is installed") is the evidence.
+- `--keys ret,ret --keys-after S --keys-gap S` (NT only) sends QMP key names while the programs run, a screen after each; `--post "line||line"` adds batch lines before the end (for instance `copy c:\rdcuinst.log a:\wizlog.txt`, whose `.TXT` comes back). Neither has a host case: both need a guest.

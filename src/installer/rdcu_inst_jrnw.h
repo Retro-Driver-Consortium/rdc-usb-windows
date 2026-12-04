@@ -61,6 +61,7 @@ typedef struct JRNW {
  * (no backslash at the end), source the finishing program this package
  * carries (RDCUFIN.EXE, or RDCUFN64.EXE on 64-bit Windows), log may be
  * NULL. 1 filled; 0 a path too long or the system folder not read. */
+int inst_jrnw_windows_dir(char *out, size_t cap);
 int inst_jrnw_init(JRNW *w, const char *installDir, const char *source,
                    void (*log)(const char *line));
 
@@ -81,7 +82,7 @@ int inst_upg_ops(JRN_OPS *ops, JRNW_DEV *dev, char *installDir, size_t cap,
                  void (*log)(const char *line));
 
 /* Append a deletion to WININIT.INI with the installer's run guard held. */
-int inst_jrnw_delete_9x(const char *path);
-int inst_jrnw_delete_uas_9x(const char *path);
+int inst_jrnw_delete_9x(const char *path, void (*log)(const char *));
+int inst_jrnw_delete_uas_9x(const char *path, void (*log)(const char *));
 
 #endif

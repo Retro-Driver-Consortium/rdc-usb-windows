@@ -470,6 +470,24 @@ exit 1
         with self.assertRaisesRegex(ValueError, "absent or empty"):
             RUN["Run"](self.work / "out")
 
+    def test_steps_running_side_by_side_each_record_one_whole_row(self):
+        import threading
+        run = RUN["Run"](self.work / "out")
+        gate = threading.Barrier(2)
+
+        def waits(_log):
+            gate.wait(timeout=10)       # both steps are inside their action at the same time
+            return 0
+
+        threads = [threading.Thread(target=run.step, args=("side-%d" % n, waits)) for n in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        rows = run.report.read_bytes().split(b"\r\n")
+        self.assertEqual(sorted(r.split(b" | ")[0] for r in rows[1:] if r), [b"side-0", b"side-1"])
+        self.assertFalse(run.failed)
+
     def test_live_cut_report_preserves_native_exit_and_warn(self):
         run = RUN["Run"](self.work / "out")
         cut = self.work / "cut"

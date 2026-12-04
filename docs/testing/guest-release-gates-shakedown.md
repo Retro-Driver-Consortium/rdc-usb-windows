@@ -187,6 +187,18 @@ xhciperf/xhciperf.c lines 3041-3054 report the create error and end the attempt.
   the [issue 0061 family](../issues/0061-w98se-ehci-first-write-after-mount.md).
   The specific cause remained unread. The uasbsod lane owns the follow-up.
 
+## Install gate, Windows 8.1 and 10 x64 matrix
+
+Single readings on QEMU under WHPX, the install suite's `81-x64`, `10-x64` and `10-x64-matrix` legs, from the signed release ZIP (SHA-256 19fbf2e214d5b315724fc158322b344319a1e84a09357a1aa6c164a772e83008). Earlier runs of these legs failed for two rig reasons, neither a product fault. On Windows 10 x64 the desktop gate refused every Win+R because the Test Mode watermark of the test-signed guest was not in its reference desktop, so no key was sent. On 8.1 and 10 x64 a controller remove and rescan returns the controller to Windows' inbox USBXHCI (documented in `docs/using/troubleshooting.md`; Setup /xhci restores it), and the stick and keyboard were read on the inbox driver. The rig now ignores the watermark, checks the return (`rescan-inbox`), runs Setup /xhci (`reinstall-rescan`, exit 3) and checks the controller on rdcuxhci again (`bind-reinstall-rescan`) before the stick, keyboard and mouse are read after the rescan.
+
+| Leg | Result |
+| --- | --- |
+| 81-x64 | PASS. Rescan: stick PASS/PASS host=equal, keyboard PASS, mouse 337 px; `rescan-inbox`, `bind-reinstall-rescan`, hub-start and cold-start binding PASS; no input withheld |
+| 10-x64 | PASS (default installer, inbox xHCI kept) |
+| 10-x64-matrix | PASS. Keyboard PASS at every step; rescan: stick PASS/PASS host=equal, keyboard PASS, mouse 649 px; `rescan-inbox`, `bind-reinstall-rescan`, hub-start and cold-start binding PASS; no input withheld |
+
+Verdict JSON SHA-256 c44b5d60eed9f925ebb2797c659b662ff3aed1a9e276b5392856faf22468a2cd. The suite verdict stays INCOMPLETE because only these three legs were selected.
+
 ## Guest proof still owed
 
 - xHCI98 bridge retention and replay of the challenge and physical disk

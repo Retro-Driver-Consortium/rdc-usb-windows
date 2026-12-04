@@ -108,7 +108,26 @@ def _inactive_xp_caption(c):
     return 120 <= c[0] <= 130 and 147 <= c[1] <= 169 and 221 <= c[2] <= 233
 
 
+_SCANS = {}
+
+
+def _scanned(s, name, scan, *args):
+    """scan(s, *args), remembered by the screen's pixels: the guards read one
+    screen several times (confirm, recheck, wait) and the scan is pure Python
+    over every pixel. Keyed by content, so a changed screen is scanned again."""
+    key = (name, s.w, s.h, s.digest()) + args
+    if key not in _SCANS:
+        if len(_SCANS) >= 64:
+            _SCANS.clear()
+        _SCANS[key] = scan(s, *args)
+    return _SCANS[key]
+
+
 def _band_xp(s, color=xp_caption, min_width=150):
+    return _scanned(s, 'band_xp', _scan_band_xp, color, min_width)
+
+
+def _scan_band_xp(s, color, min_width):
     # The taskbar (the bottom 40 rows) is of the caption blue too: never a caption.
     for y in range(0, s.h - 40):
         x = 0
@@ -132,6 +151,10 @@ def _band_xp(s, color=xp_caption, min_width=150):
 
 
 def title_mask(s):
+    return _scanned(s, 'title_mask', _scan_title_mask)
+
+
+def _scan_title_mask(s):
     """The canonical mask of the active title's text, or None when no active
     caption is found. The largest cluster of white pixels in the caption band
     (clusters split by 10 or more empty columns; the right 70 pixels, where the
@@ -423,6 +446,7 @@ def install(q, screens, refs):
     """Wire the guard into qemuguest (idempotent)."""
     global _q, _screens
     _q, _screens = q, screens
+    _SCANS.clear()
     REFS.clear()
     REFS.update(refs)
     REFS.update(XP_SETUP_TITLE_REFS)

@@ -8,8 +8,9 @@
  *
  *   admission (PENDING; read again from the first at every pass of the
  *   window): HEADER (rule 3; a pin-0 NVMe function counted), STATUS
- *   (rule 2), BINDING and the installer's record (rule 4), the numbering's
- *   record or PORT_INTR for a fresh classification (rule 5), LC_LIST (the
+ *   (rule 2), BINDING and Stor98's installer record where applicable
+ *   (rule 4 and record 0219), the numbering's record or PORT_INTR for a fresh
+ *   classification (rule 5), LC_LIST (the
  *   existing configurations, "read first"), RD_READ until the list ends
  *   (the source's descriptors) - then ACTIVE with its deadline;
  *
@@ -354,6 +355,9 @@ static VOID niFail(PCM_NI_MEMBER m, CM_NI_DEV *d, ULONG why, ULONG cr,
         if (d->State == CM_NI_S_ATTEMPTED) {
             m->C.Unstarted++;
         }
+    }
+    if (d->State == CM_NI_S_ACTIVE) {
+        d->LogFailed = (d->Bdf << 16) | (CM_NI_S_FAILED << 8) | why;
     }
     d->State = CM_NI_S_FAILED;
     d->Why = why;
@@ -837,6 +841,8 @@ static VOID niClosed(PCM_NI_MEMBER m, ULONG now)
  * at the call. */
 ULONG CmNiLogNext(PCM_NI_MEMBER m, PULONG what, PULONG value)
 {
+    ULONG k;
+
     if (m->LogHold) {
         m->LogHold = 0;
         *what = CM_NI_LOG_HOLD;
@@ -860,6 +866,14 @@ ULONG CmNiLogNext(PCM_NI_MEMBER m, PULONG what, PULONG value)
         *what = CM_NI_LOG_CLOSE_HOLD;
         *value = m->LogCloseHoldV;
         return 1;
+    }
+    for (k = 0; k < CM_NOIRQ_DEVICES; k++) {
+        if (m->Dev[k].LogFailed != 0) {
+            *what = CM_NI_LOG_FAILED;
+            *value = m->Dev[k].LogFailed;
+            m->Dev[k].LogFailed = 0;
+            return 1;
+        }
     }
     return 0;
 }
@@ -964,8 +978,7 @@ ULONG CmNiBindFlagsKind(ULONG kind, ULONG dlFound, const char *dl,
     const char *wantDl;
     const char *wantPd;
 
-    /* The pairs the INFs' 98 SE and ME sections write: Stor98's and
-     * rdcuxhci.inf's (record 28 sections 4 and 14.2). */
+    /* Record 28 sections 4 and 14.2, and record 0219 for NVMEW9X. */
     if (kind == CM_NI_KIND_XHCI) {
         wantDl = "*NTKERN";
         wantPd = "rdcuxhci.sys";
@@ -984,6 +997,9 @@ ULONG CmNiBindFlagsKind(ULONG kind, ULONG dlFound, const char *dl,
         f |= CM_NI_BIND_PD;
         if (pd != NULL && niIs(pd, pdBytes, wantPd)) {
             f |= CM_NI_BIND_PD_STOR98;
+        } else if (kind == CM_NI_KIND_NVME && pd != NULL &&
+                   niIs(pd, pdBytes, "NVMEW9X.MPD")) {
+            f |= CM_NI_BIND_PD_NVMEW9X;
         }
     }
     return f;
@@ -1809,22 +1825,24 @@ VOID CmNiTake(PCM_NI_MEMBER m, const CM_NI_CTX *ctx, const CM_NI_RES *res)
                 break;
             }
             d->WaitDrv = 0;
-            if (res->Bind != CM_NI_BIND_OK) {
+            if (res->Bind != CM_NI_BIND_OK &&
+                (d->Kind != CM_NI_KIND_NVME || res->Bind != CM_NI_BIND_NVMEW9X)) {
                 niExclude(m, d, CM_NI_W_NOT_STOR98);
                 break;
             }
-            /* The installer's record is Stor98's alone; rdcuxhci.sys has
-             * none (record 28 section 14.2, rule 4). */
-            if (d->Kind == CM_NI_KIND_NVME &&
-                ctx->Stor98 == CM_NI_STOR98_FAILED) {
-                d->Step = NI_AT_WAIT;
-                break;
+            /* NVMEW9X is assumed to poll. Stor98 still needs the
+             * installer's record (record 28 section 14.2, rule 4). */
+            if (d->Kind == CM_NI_KIND_NVME && res->Bind == CM_NI_BIND_OK) {
+                if (ctx->Stor98 == CM_NI_STOR98_FAILED) {
+                    d->Step = NI_AT_WAIT;
+                    break;
+                }
+                if (ctx->Stor98 != CM_NI_STOR98_OK) {
+                    niExclude(m, d, CM_NI_W_NOT_STOR98);
+                    break;
+                }
             }
-            if (d->Kind == CM_NI_KIND_NVME &&
-                ctx->Stor98 != CM_NI_STOR98_OK) {
-                niExclude(m, d, CM_NI_W_NOT_STOR98);
-                break;
-            }
+            d->Bind = res->Bind;
             out = niRecorded(m, d->Bdf);
             if (out == CM_NI_IRQ_NONE || out == CM_NI_IRQ_UNKNOWN_READ) {
                 d->Step = NI_AD_PORT;   /* classified afresh */
@@ -1833,7 +1851,7 @@ VOID CmNiTake(PCM_NI_MEMBER m, const CM_NI_CTX *ctx, const CM_NI_RES *res)
             }
             break;
         }
-        if (res->Cr != CM_NI_CR_SUCCESS || res->Bind != CM_NI_BIND_OK) {
+        if (res->Cr != CM_NI_CR_SUCCESS || res->Bind != d->Bind) {
             if (d->Step == NI_AT_BIND) {
                 d->ReadyTried = 1;
                 d->Step = NI_AT_WAIT;

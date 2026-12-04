@@ -662,6 +662,15 @@ BOOL tr_shell_execute_ex(SHELLEXECUTEINFOA *info)
 }
 
 /* No folder dialog: answered as cancelled. */
+#ifdef RDCU_TREE_EARLY
+int tr_shell_has_folder_picker(void)
+{
+    return wcm_proc("shell32.dll", "SHBrowseForFolderA") != NULL &&
+           wcm_proc("shell32.dll", "SHGetPathFromIDListA") != NULL &&
+           wcm_proc("shell32.dll", "SHGetMalloc") != NULL;
+}
+#endif
+
 LPITEMIDLIST tr_sh_browse_for_folder(LPBROWSEINFOA info)
 {
     PFN_W_BROWSE f = (PFN_W_BROWSE)wcm_proc("shell32.dll", "SHBrowseForFolderA");

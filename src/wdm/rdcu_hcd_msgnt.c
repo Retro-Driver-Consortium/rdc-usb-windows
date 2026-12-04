@@ -129,9 +129,15 @@ PVOID HcdMsgNtFindRoutine(PHCD_CONTROLLER hc, PCWSTR name)
 
 /* ---- the host table and the configuration routines -------------------- */
 
+/* IRQL: PASSIVE_LEVEL; no lock taken; caller holds no spin lock. */
+static ULONG hcdMsgNtHosted(VOID);
+
 /*
  * IRQL: PASSIVE_LEVEL (the library's host table, called inside the calls
- * this file makes, all at PASSIVE_LEVEL). Takes no lock itself.
+ * this file makes, all at PASSIVE_LEVEL). Takes no lock, and may be
+ * called with HcdMsgNtLock held during initialisation. The hosted check
+ * uses HcdMsiResolve directly, without re-entering this callback or
+ * waiting on HcdMsgNtLock. Only the exact legacy name needs that check.
  */
 static PVOID __stdcall hcdMsgNtResolve(PVOID context, PCWSTR name)
 {
@@ -139,10 +145,11 @@ static PVOID __stdcall hcdMsgNtResolve(PVOID context, PCWSTR name)
     ULONG i;
 
     UNREFERENCED_PARAMETER(context);
-    /* Preserve the strategy 0 refusal on older NT (record 0009, 13.4). */
     for (i = 0; name[i] == legacyReport[i]; ++i) {
         if (legacyReport[i] == L'\0') {
-            return NULL;
+            return RdcuM4ExposeLegacyReport(hcdMsgNtHosted(),
+                                            HcdMsg4SystemClass())
+                       ? HcdMsiResolve(name) : NULL;
         }
     }
     return HcdMsiResolve(name);
@@ -283,9 +290,6 @@ static BOOLEAN __stdcall hcdMsgNtIsr(PKINTERRUPT Interrupt, PVOID Context,
     }
     return claimed;
 }
-
-/* IRQL: PASSIVE_LEVEL; no lock taken; caller holds no spin lock. */
-static ULONG hcdMsgNtHosted(VOID);
 
 /* ---- the veto of strategy 1 (section 4.5.3) ---------------------------- */
 
@@ -603,10 +607,57 @@ static VOID hcdMsgNtResult(PHCD_CONTROLLER hc, ULONG status,
     hc->Core->Counters.Msg4HighFirstRefused = firstRefused;
 }
 
+/* IRQL: PASSIVE_LEVEL (hosted routine lookup); takes no lock.
+ * Caller holds neither a spin lock nor HcdMsgNtLock. */
+static VOID hcdMsgNtClaimOptions(PHCD_CONTROLLER hc, MSGIRQ_ISA_PARAMS *opt)
+{
+    PUCHAR p;
+    ULONG share;
+    ULONG i;
+
+    p = (PUCHAR)opt;
+    for (i = 0; i < sizeof(*opt); i++) {
+        p[i] = 0;
+    }
+    opt->Size = sizeof(*opt);
+    opt->DriverObject = hc->Common.Self->DriverObject;
+    if (hc->Msg4Claim.Irq != 0) {
+        opt->Flags |= MSGIRQ_ISA_FLAG_OVERRIDE;
+        opt->CandidateCount = 1;
+        opt->Candidates[0] = (UCHAR)hc->Msg4Claim.Irq;
+    }
+    share = RdcuM4ClaimShare(HcdMsg4SystemClass() == XHCI_MSG4_SYS_NT5 &&
+                              hcdMsgNtHosted(), hc->Msg4Share);
+    if (share != 0) {
+        /* XhciMsiShare fills a line before another is taken (the owner);
+         * JOIN_FIRST is valid only with SHARE. */
+        opt->Flags |= MSGIRQ_ISA_FLAG_SHARE | MSGIRQ_ISA_FLAG_JOIN_FIRST;
+    }
+    opt->QuietMilliseconds = HCD_MSGNT_QUIET_MS;
+    opt->BrakeEntries = HCD_MSGNT_BRAKE_ENTRIES;
+    opt->Exclude = 0;
+    /* An exclusive claim has one member through its flags. msi4nt
+     * validates MaxMembers even without SHARE and rejects a literal 1. */
+    opt->MaxMembers = XhciMsg4MaxMembers(share);
+    /* A cap above the library's own would refuse every claim, the first
+     * controller's too: held to the library's. */
+    if (opt->MaxMembers > MSGIRQP_ISA_MAX_MEMBERS) {
+        opt->MaxMembers = MSGIRQP_ISA_MAX_MEMBERS;
+    }
+    opt->Pools = hc->Msg4Claim.LibPools;
+    if ((opt->Pools & MSGIRQ_POOL_HIGH) != 0) {
+        opt->HighFirst = hc->Msg4Claim.HighFirst;
+        opt->HighLast = hc->Msg4Claim.HighLast;
+        opt->HighBudget = hc->Msg4Claim.Budget;
+        opt->RegistryPath = &HcdMsgNtRegistryPath;
+    }
+}
+
 /* MSGIRQ_STATUS_OK with the claim held, else the refusal's status and
  * *reason. IRQL: PASSIVE_LEVEL, a PnP IRP's thread. Takes no lock itself
  * (HcdMsg4EnterRefusal takes HcdMsg4Lock and lets it go, XhciLogNote the
- * controller lock); the library's claim is called holding no spin lock. */
+ * controller lock); the library's claim is called holding no spin lock.
+ * HcdMsgNtLock was released by hcdMsgNtLibrary before the hosted check. */
 static ULONG hcdMsgNtClaim(PHCD_CONTROLLER hc, MSGIRQ_CONNECT_PARAMS *params,
                            PULONG reason)
 {
@@ -621,43 +672,13 @@ static ULONG hcdMsgNtClaim(PHCD_CONTROLLER hc, MSGIRQ_CONNECT_PARAMS *params,
         *reason = XHCI_POLL_R_MSG4_CLAIM_REFUSED;
         return MSGIRQ_STATUS_NO_MEMORY;
     }
-    p = (PUCHAR)&opt;
-    for (i = 0; i < sizeof(opt); i++) {
-        p[i] = 0;
-    }
     p = (PUCHAR)res;
     for (i = 0; i < sizeof(*res); i++) {
         p[i] = 0;
     }
-    opt.Size = sizeof(opt);
     res->Size = sizeof(*res);
-    opt.DriverObject = hc->Common.Self->DriverObject;
-    if (hc->Msg4Claim.Irq != 0) {
-        opt.Flags |= MSGIRQ_ISA_FLAG_OVERRIDE;
-        opt.CandidateCount = 1;
-        opt.Candidates[0] = (UCHAR)hc->Msg4Claim.Irq;
-    }
-    if (hc->Msg4Share != 0) {
-        /* XhciMsiShare fills a line before another is taken (the owner);
-         * JOIN_FIRST is valid only with SHARE. */
-        opt.Flags |= MSGIRQ_ISA_FLAG_SHARE | MSGIRQ_ISA_FLAG_JOIN_FIRST;
-    }
-    opt.QuietMilliseconds = HCD_MSGNT_QUIET_MS;
-    opt.BrakeEntries = HCD_MSGNT_BRAKE_ENTRIES;
-    opt.Exclude = 0;
-    opt.MaxMembers = XhciMsg4MaxMembers(hc->Msg4Share);
-    /* A cap above the library's own would refuse every claim, the first
-     * controller's too: held to the library's. */
-    if (opt.MaxMembers > MSGIRQP_ISA_MAX_MEMBERS) {
-        opt.MaxMembers = MSGIRQP_ISA_MAX_MEMBERS;
-    }
-    opt.Pools = hc->Msg4Claim.LibPools;
-    if ((opt.Pools & MSGIRQ_POOL_HIGH) != 0) {
-        opt.HighFirst = hc->Msg4Claim.HighFirst;
-        opt.HighLast = hc->Msg4Claim.HighLast;
-        opt.HighBudget = hc->Msg4Claim.Budget;
-        opt.RegistryPath = &HcdMsgNtRegistryPath;
-    }
+    hcdMsgNtClaimOptions(hc, &opt);
+    XhciLogNote(&hc->Core->Hc, "msg4.claim.share", opt.MaxMembers);
     status = MsgIrqIsaClaim(params, &opt, res);
     XhciLogNote(&hc->Core->Hc, "msg4.claim", status);
     hcdMsgNtResult(hc, status, res);

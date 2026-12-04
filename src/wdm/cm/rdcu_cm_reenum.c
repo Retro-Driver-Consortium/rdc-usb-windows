@@ -116,6 +116,18 @@ NTHALAPI ULONG HalGetBusData(BUS_DATA_TYPE BusDataType, ULONG BusNumber,
 
 /* The registration list. */
 static KSPIN_LOCK cmRegLock;
+#if defined(XHCI_FLAVOUR_QEMU) && defined(_M_AMD64)
+ULONG CmQemuForceQueuedRelease;
+static ULONG cmQemuFailWorkItemAlloc;
+
+/* IRQL: PASSIVE_LEVEL. DriverEntry calls once before AddDevice or dispatch
+ * can run. No spin lock held. The count then belongs to cmRegLock. */
+VOID CmKeptQemuInit(VOID)
+{
+    CmQemuForceQueuedRelease = CmRegQemuDword(L"RdcUsbCmQemuForceQueuedRelease");
+    cmQemuFailWorkItemAlloc = CmRegQemuDword(L"RdcUsbCmQemuFailWorkItemAlloc");
+}
+#endif
 static LIST_ENTRY cmRegFilters;
 static LIST_ENTRY cmRegDomains;
 static ULONG cmRegSerial;
@@ -1126,8 +1138,36 @@ static NTSTATUS cmChildCreate(PCM_FILTER parent, PDEVICE_OBJECT pdo,
     if (CmKeptOn) {
 #if defined(_M_AMD64)
         /* Prepare the final-release item before the child can be attached. */
-        child->KeptWork = IoAllocateWorkItem(self);
+#if defined(XHCI_FLAVOUR_QEMU)
+        BOOLEAN fail;
+        ULONG switches;
+
+        KeAcquireSpinLock(&cmRegLock, &irql);
+        switches = ((ULONG)(CmQemuForceQueuedRelease != 0) << 31) |
+                   (cmQemuFailWorkItemAlloc & 0xFFFFUL);
+        /* Keep the count for creations after the connection manager starts.
+         * Boot-time enumeration can prepare kept children before a domain exists. */
+        dom = cmLogDom(top);
+        fail = (BOOLEAN)(dom != NULL && cmQemuFailWorkItemAlloc != 0);
+        if (fail) {
+            cmQemuFailWorkItemAlloc--;
+        }
+        if (dom != NULL) {
+            CmLogNote(dom, "cm.kept.switch", switches);
+        }
+        KeReleaseSpinLock(&cmRegLock, irql);
+        if (dom == NULL) {
+            CmLogImageNote("cm.kept.switch", switches);
+        }
+        if (fail) {
+            child->KeptWork = NULL;
+        } else
+#endif
+        {
+            child->KeptWork = IoAllocateWorkItem(self);
+        }
         if (child->KeptWork == NULL) {
+            CmRegKeptNote(child, "cm.kept.allocfail", child->KeptRemoves & 0xFUL);
             IoDeleteDevice(self);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
@@ -1135,6 +1175,7 @@ static NTSTATUS cmChildCreate(PCM_FILTER parent, PDEVICE_OBJECT pdo,
         /* Design record 31 section 4.10: kept, before the attach, after
          * which the callback can come. */
         CmKeptInit(child);
+        CmRegKeptNote(child, "cm.kept.made", child->KeptRemoves & 0xFUL);
     }
     lower = IoAttachDeviceToDeviceStack(self, pdo);
     if (lower == NULL) {
@@ -3859,9 +3900,10 @@ VOID CmRegKeptAttached(PCM_FILTER filter)
  * address. IRQL: <= DISPATCH_LEVEL.
  */
 /* IRQL: <= DISPATCH_LEVEL, as the comment above says. Called by
- * CmFilterDetachCb, CmKeptDispatch, cmKeptDestroy, cmKeptLast, cmKeptRemove
- * and cmKeptStep (rdcu_cm_filt.c). Takes cmRegLock in its own sections and
- * releases it before returning. No caller holds a spin lock at the call. */
+ * CmFilterDetachCb, CmKeptDispatch, cmKeptDestroy, cmKeptLast, cmKeptWork,
+ * cmKeptRemove and cmKeptStep (rdcu_cm_filt.c), and cmChildCreate before
+ * attaching the child. Takes cmRegLock in its own sections and releases
+ * it before returning. No caller holds a spin lock at the call. */
 VOID CmRegKeptNote(PCM_FILTER filter, const char *label, ULONG event)
 {
     KIRQL irql;

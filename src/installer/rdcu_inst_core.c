@@ -975,6 +975,13 @@ int inst_inf_is_ours(const char *text)
     return inst_inf_is_ours_for(text, NULL);
 }
 
+int inst_inf_is_ours_9x_sweep(const char *text)
+{
+    return inst_inf_is_ours(text) ||
+           inst_inf_rdc_driver(text, "PortDriver", "rdcuasio.pdr") ||
+           inst_inf_rdc_driver(text, "PortDriver", "rdcumsio.pdr");
+}
+
 /* ======================================================================== */
 /* Ids                                                                       */
 /* ======================================================================== */
@@ -1350,10 +1357,16 @@ int inst_group_verdict(int anyNewer, int anyUnknown, int binary, int force)
     return INST_GROUP_OK;
 }
 
-int inst_uas_fix_9x(int nt, INST_U32 minor, int mapper, INST_U32 problem,
-                    int ntmapPresent)
+int inst_uas_fix_9x(int nt, INST_U32 minor, int firstEdition, int mapper,
+                    INST_U32 problem, int ntmapPresent)
 {
-    if (nt || !mapper || problem != 2UL || ntmapPresent) {
+    if (nt || !mapper || problem != 2UL) {
+        return INST_UASFIX_NONE;
+    }
+    if (firstEdition) {
+        return INST_UASFIX_RDC_BRIDGE;
+    }
+    if (ntmapPresent) {
         return INST_UASFIX_NONE;
     }
     return minor == 90UL ? INST_UASFIX_ME_STICK : INST_UASFIX_NUSB;
@@ -1858,7 +1871,7 @@ int inst_filter_drop(const char *in, size_t inBytes, const char *name,
     return INST_FD_SET;
 }
 
-int inst_testsigning(const char *options)
+int inst_driver_start_option(const char *options)
 {
     const char *s = options;
 
@@ -1873,7 +1886,9 @@ int inst_testsigning(const char *options)
         while (s[n] != '\0' && s[n] != ' ' && s[n] != '/' && s[n] != '\t') {
             n++;
         }
-        if (n == 11 && inst_eqn(s, "TESTSIGNING", 11)) {
+        if ((n == 11 && inst_eqn(s, "TESTSIGNING", n)) ||
+            (n == 24 && inst_eqn(s, "DISABLE_INTEGRITY_CHECKS", n)) ||
+            (n == 17 && inst_eqn(s, "NOINTEGRITYCHECKS", n))) {
             return 1;
         }
         s += n;
@@ -1905,7 +1920,7 @@ const char *inst_sig_x86_sb_text(void)
 }
 
 int inst_cm_boot_gate(int arch, int nt, INST_U32 major, int osKind,
-                      int cmSigned, int tsOn)
+                      int cmSigned, int startConfirmed)
 {
     /* Every 64-bit NT 6.0 and later the tool installs on (record 23
      * section 5.14, task 44.12): Vista and 7 x64 as 8 to 10. */
@@ -1913,7 +1928,7 @@ int inst_cm_boot_gate(int arch, int nt, INST_U32 major, int osKind,
         osKind == INST_OS_REFUSED) {
         return INST_CMBOOT_NONE;
     }
-    return (cmSigned == 1 && tsOn) ? INST_CMBOOT_WARN : INST_CMBOOT_REFUSE;
+    return (cmSigned == 1 && startConfirmed) ? INST_CMBOOT_WARN : INST_CMBOOT_REFUSE;
 }
 
 int inst_cm_start_fix(int found, INST_U32 type, INST_U32 start)
@@ -1949,32 +1964,30 @@ int inst_bp_prop_verdict(INST_U32 cr, INST_U32 type, const char *buf,
 
 const char *inst_cm_boot_warn_text(void)
 {
-    return "Windows makes the connection manager a boot driver when it "
-           "installs its filter\non a PCI bridge. Setup sets it back to "
-           "start on demand at the end, and the\nsafe-removal mark "
-           "service (if installed) does so after a later install. Keep\n"
-           "test-signing mode on, and Secure Boot off, while it is "
-           "installed: with\nsignature enforcement on and test-signing "
-           "mode off, the Thunderbolt / USB4\nsupport does not load, "
-           "and a start while the connection manager is still a\nboot "
-           "driver does not finish (Automatic Repair, or Windows "
-           "undoing the\ninstall). If that happens, start once with "
-           "driver signature enforcement\ndisabled (F8, or Startup "
-           "Settings), turn test-signing mode on again, restart,\nand "
-           "run INSTALL.BAT again.\n";
+    return "Windows makes the connection manager a boot driver when it installs its\n"
+           "filter on a PCI bridge. Setup sets it back to start on demand where it\n"
+           "can, but Windows can make it a boot driver again, for example when you\n"
+           "hot-plug a Thunderbolt device on a new bridge. A normal boot with\n"
+           "signature enforcement on and test-signing off then does not finish.\n"
+           "Keep Secure Boot off and keep test-signing mode on\n"
+           "(bcdedit /set testsigning on), or choose Disable Driver Signature\n"
+           "Enforcement at every boot (F8 on Vista and 7, Startup Settings on\n"
+           "8 to 10).\n"
+           "On Windows 7 and 8, a permanent bcdedit nointegritychecks or\n"
+           "loadoptions DISABLE_INTEGRITY_CHECKS setting does not turn enforcement\n"
+           "off. If you rely on the startup choice, select it at every boot\n"
+           "(F8 on 7, Startup Settings on 8).\n";
 }
 
 const char *inst_cm_boot_refuse_text(void)
 {
-    return "Cannot continue: on this 64-bit Windows the connection "
-           "manager is installed\nonly in test-signing mode, from a "
-           "test-signed package. Windows makes it a boot\ndriver while "
-           "it installs it, and a start that cannot load a boot driver "
-           "does\nnot finish. Turn test-signing mode on - Secure Boot "
-           "off in the firmware setup\nwhere it has one, then in an "
-           "elevated Command Prompt:\n  bcdedit /set testsigning on\n"
-           "restart, and run this again; or leave the Thunderbolt 3 / "
-           "USB4 support out.\nNothing was changed.\n";
+    return "Cannot continue: on this 64-bit Windows the connection manager needs a\n"
+           "test-signed package and a boot with test-signing mode or driver signature\n"
+           "enforcement disabled. Windows makes it a boot driver during installation.\n"
+           "If Windows cannot load it then, the next start may fail. Turn Secure Boot\n"
+           "off where available, start Windows in test-signing mode or with driver\n"
+           "signature enforcement disabled, or leave Thunderbolt 3 / USB4 support out.\n"
+           "Nothing was changed.\n";
 }
 
 const char *inst_stage_error_text(INST_U32 err, int arch, int osKind)
@@ -2011,17 +2024,11 @@ const char *inst_sb_text(int arch, int state)
 {
     if (arch == INST_ARCH_AMD64) {
         if (state == INST_SB_ON) {
-            return "Secure Boot is on: Windows does not load the test-signed "
-                   "drivers, and\ntest-signing mode cannot be turned on, until "
-                   "you turn Secure Boot off in the\ncomputer's firmware setup. "
-                   "Until then they load only with driver signature\n"
-                   "enforcement disabled (Advanced startup, Troubleshoot, "
-                   "Startup Settings,\nevery time).\n";
+            return "Secure Boot is on. Turn it off in the computer's "
+                   "firmware setup to install\nthe test-signed drivers.\n";
         }
         if (state == INST_SB_OFF) {
-            return "Secure Boot is off: test-signing mode can be turned on (in "
-                   "an elevated\nCommand Prompt: bcdedit /set testsigning on, "
-                   "then restart).\n";
+            return "Secure Boot is off.\n";
         }
         return NULL;
     }
@@ -2039,9 +2046,9 @@ const char *inst_sb_text(int arch, int state)
     return NULL;
 }
 
-int inst_ts_confirmed(int tsOption, int sbState)
+int inst_driver_start_confirmed(int startOption, int sbState)
 {
-    return tsOption && sbState != INST_SB_ON;
+    return startOption && sbState != INST_SB_ON;
 }
 
 int inst_cm_sb_refused(int arch, int osKind, int cmInRun, int sbState)
@@ -2164,6 +2171,18 @@ const INST_VALUE instValues[] = {
       "USB 2.0 side of its connector or hub; off stops resetting the link "
       "and leaves the device off until it is plugged in again",
       NULL, 0, { "off", "on", NULL, NULL } },
+    { "RdcUsbUsb2FlapGuard", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "pause a USB 2 root port when its device keeps disconnecting and "
+      "connecting", NULL, 0, { "off", "on", NULL, NULL } },
+    { "RdcUsbUsb2FlapCount", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,
+      "number of USB 2 connects in the window that starts the pause", NULL, 0,
+      { NULL, NULL, NULL, NULL }, 3UL, 50UL, 0, 0 },
+    { "RdcUsbUsb2FlapWindowMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,
+      "window in milliseconds for counting USB 2 connects", NULL, 0,
+      { NULL, NULL, NULL, NULL }, 1000UL, 120000UL, 0, 0 },
+    { "RdcUsbUsb2FlapBackoffMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,
+      "pause in milliseconds after repeated USB 2 connects", NULL, 0,
+      { NULL, NULL, NULL, NULL }, 5000UL, 3600000UL, 0, 0 },
     { "RdcUsbResumeKeep", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
       "keep devices on root ports as they were after standby or "
       "hibernation resets the controller",
@@ -3187,6 +3206,19 @@ const INST_VALUE instValues[] = {
       },
       0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
       INST_G_U4, INST_VK_DWORD, 0 },
+    { "RdcUsbCmLinkState", INST_INF_CM, INST_APPLY_CM, 0x0UL, 0x3UL,
+      "Thunderbolt / USB4: publish the state of the connection to each "
+      "NVMe drive behind a tunnel, for an NVMe driver written to read it",
+      "no driver this project ships reads it: leave it at 0.", 0x2UL,
+      {
+        "no: publish nothing",
+        "yes",
+        NULL,
+        NULL,
+        NULL
+      },
+      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
+      INST_G_U4, INST_VK_DWORD, 0 },
     { "RdcUsbCmAsmediaPcie7Credits", INST_INF_CM, INST_APPLY_CM, 0x0UL, 0x3UL,
       "USB4: write 7 credits into the adapter entries of a PCIe "
       "tunnel between an ASM4242 host and an ASM2464 device",
@@ -3249,6 +3281,15 @@ const INST_VALUE instValues[] = {
       NULL, INST_VK_DWORD, 0 }
 };
 const int instValueCount = (int)(sizeof(instValues) / sizeof(instValues[0]));
+
+const char *const instClassMwValues[] = {
+    "RdcUsbUasMaxCommands",
+    "RdcUsbUasFixedTag",
+    "RdcUsbUasMaxPieceKB"
+};
+
+const int instClassMwValueCount =
+    (int)(sizeof(instClassMwValues) / sizeof(instClassMwValues[0]));
 
 static int inst_hexval(char c)
 {
@@ -4311,6 +4352,10 @@ static int driver_choice(const char *a, INST_OPTS *opts)
         }
         c.Tick = inst_starts(a + 1, "drv:");
         a += c.Tick ? 5 : 7;
+        if (c.Tick && (inst_eq(a, "-rdcuaud") || inst_eq(a, "-rdcumidi"))) {
+            c.Tick = 0;
+            a++;
+        }
         if (*a == '\0' || strlen(a) >= sizeof(c.Id) ||
             strchr(a, '/') != NULL) {
             return -1;
@@ -5010,6 +5055,41 @@ int inst_final_tools(int changed, int list, int code, int *line)
     return inst_final(changed, list, code, line);
 }
 
+int inst_hlpr_restart(const INST_HLPR_STATE *before,
+                      const INST_HLPR_STATE *after, int replaced,
+                      int installed)
+{
+    int reason = INST_HLPR_UNCHANGED;
+
+    if (after->Status == INST_HLPR_STOPPED &&
+        after->BootConfig == 1 && after->Image == 1 &&
+        (installed || before->Service == 0 ||
+         (before->Service == 1 &&
+          (before->BootConfig == 0 || before->Image == 0)))) {
+        reason |= INST_HLPR_LOAD;
+    }
+    if (replaced || (before->HashValid && after->HashValid &&
+                     !inst_eq(before->Hash, after->Hash))) {
+        reason |= INST_HLPR_REPLACE;
+    }
+    return reason;
+}
+
+/* A helper load can only explain a device waiting to start on its driver. */
+int inst_hlpr_pending_device(int inf, int bound, unsigned long status,
+                             unsigned long problem)
+{
+    return bound && (status & INST_DN_STARTED) == 0 &&
+           (problem == 0 || problem == INST_PROB_NOT_CONFIGURED ||
+            (inf == INST_INF_XHCI && problem == 28UL));
+}
+
+int inst_final_hlpr(int changed, int list, int code, int owed, int *line)
+{
+    return inst_final_tools(changed || (owed && code == INST_EXIT_RESTART),
+                            list, code, line);
+}
+
 const char *inst_final_text(int line)
 {
     switch (line) {
@@ -5020,6 +5100,9 @@ const char *inst_final_text(int line)
     case INST_FINAL_UNFINISHED:
         return "Not everything is done: follow the steps above first, then "
                "restart Windows.";
+    case INST_FINAL_UPGRADE_DRIVER:
+        return "The controller may be without a driver. In Device Manager, "
+               "use Update Driver to install xHCI98 or this package.";
     default:
         return "No changes were made.";
     }
@@ -5540,10 +5623,16 @@ int inst_port_step(int present, int otherFilters)
     return otherFilters ? INST_PORT_WAIT : INST_PORT_REMOVE;
 }
 
-int inst_remove_rank_nt(const char *instanceId, const char *service)
+int inst_remove_rank_nt(const char *instanceId, const char *service,
+                        int uasPhantom)
 {
     int old;
-    int r = inst_remove_rank(instanceId, service, 0);
+    int r;
+
+    if (inst_uas_unit_id(instanceId)) {
+        return uasPhantom ? 0 : -1;
+    }
+    r = inst_remove_rank(instanceId, service, 0);
 
     if (r == 3 && inst_bus_base(instanceId, &old) == 1) {
         return INST_REMOVE_RANK_NT_MAX;
@@ -5806,6 +5895,17 @@ int inst_run_guard_needed(int nt, int list)
 int inst_mk_end_may(int ownsGuard)
 {
     return ownsGuard != 0;
+}
+
+const char *inst_obj_name(const char *name, int nt, INST_U32 major)
+{
+    static const char prefix[] = "Global\\";
+    size_t len = sizeof(prefix) - 1;
+
+    if ((!nt || major < 5UL) && strncmp(name, prefix, len) == 0) {
+        return name + len;
+    }
+    return name;
 }
 
 int inst_run_guard_how(int got, int owner)
@@ -6487,9 +6587,9 @@ const char *inst_eject_remind_text(void)
 int inst_os_kind(int nt, INST_U32 major, INST_U32 minor, INST_U32 build)
 {
     if (!nt) {
-        /* 98 SE is 4.10.2222, ME 4.90.3000; 98 (4.10.1998) and 95 are
-         * not targets. */
-        return (major == 4UL && ((minor == 10UL && build >= 2222UL) ||
+        /* 98 first edition is 4.10.1998, 98 SE 4.10.2222, ME 4.90.3000
+         * (design record 0226); 95 is not a target here. */
+        return (major == 4UL && ((minor == 10UL && build >= 1998UL) ||
                                  minor == 90UL)) ? INST_OS_FULL
                                                  : INST_OS_REFUSED;
     }
@@ -6552,6 +6652,8 @@ const char *inst_os_name(int nt, INST_U32 major, INST_U32 minor,
                          INST_U32 build)
 {
     if (!nt) {
+        if (major == 4UL && minor == 0UL)
+            return "Windows 95";
         if (major == 4UL && minor == 10UL && build == 1998UL)
             return "Windows 98 First Edition";
         return minor >= 90UL ? "Windows ME" : "Windows 98 SE";
@@ -7199,15 +7301,17 @@ int inst_tb_decide(int haveCm, int nhiPresent, int optYes, int optThunderbolt,
     if (optThunderbolt) {
         return 1;
     }
-    /* The connection manager alone is in the run unasked, but not over
-     * Intel's driver (record 23 section 8.5.1; owner: ask, the
-     * default leave). */
+    /* With the USB drivers out, keep Intel's driver unless asked to
+     * replace it (record 23 section 8.5.1). */
     if (cmAlone == INST_TB_ALONE_ASK && !intel) {
         /* Windows 8, 8.1 and 10 (task 46.22): asked, yes the default where
          * an NHI or a known switch or tunnel port is found, else no
          * (owner, record 26 section 5.3.9). */
         *defaultYes = nhiPresent != 0;
-    } else if (cmAlone && !intel) {
+    } else if (!intel &&
+               (cmAlone == INST_TB_ALONE_REQUESTED ||
+                (cmAlone == INST_TB_ALONE_IF_FOUND &&
+                 (nhiPresent || installed)))) {
         return 1;
     }
     /* A host found by its switch ports, its router not listed (record 26
@@ -7243,6 +7347,88 @@ int inst_tb_box_default(int haveCm, int nhiPresent, int optThunderbolt,
                           installed, &ask, &def);
 }
 
+int inst_tb_xhci_host(const char *hw, size_t hwBytes)
+{
+    /* The xHCI function of an Intel Thunderbolt 3 or 4 host (Alpine,
+     * Titan, Maple and Barlow Ridge, the ids rdcuxhci.inf names) or of the ASM4242
+     * board; the NHI is the connection manager's INF. */
+    static const char *const want[] = {
+        "PCI\\VEN_8086&DEV_15B5", "PCI\\VEN_8086&DEV_15B6",
+        "PCI\\VEN_8086&DEV_15C1", "PCI\\VEN_8086&DEV_15D4",
+        "PCI\\VEN_8086&DEV_15DB", "PCI\\VEN_8086&DEV_15E9",
+        "PCI\\VEN_8086&DEV_15EC", "PCI\\VEN_8086&DEV_15F0",
+        "PCI\\VEN_8086&DEV_1135", "PCI\\VEN_8086&DEV_1138",
+        "PCI\\VEN_8086&DEV_5782", "PCI\\VEN_8086&DEV_5785"
+    };
+    size_t i = 0;
+    size_t k;
+
+    if (inst_cm_xhci_target(hw, hwBytes)) {
+        return 1;
+    }
+    while (hw != NULL && i < hwBytes && hw[i] != '\0') {
+        size_t len = 0;
+        while (i + len < hwBytes && hw[i + len] != '\0') {
+            len++;
+        }
+        for (k = 0; k < sizeof(want) / sizeof(want[0]); k++) {
+            size_t n = strlen(want[k]);
+            if (len >= n && inst_eqn(hw + i, want[k], n) &&
+                (len == n || hw[i + n] == '&')) {
+                return 1;
+            }
+        }
+        i += len + 1;
+    }
+    return 0;
+}
+
+int inst_tb_bound(const char *service, const char *upper, size_t upperBytes,
+                  int nhi, int tbXhci)
+{
+    if (service == NULL) {
+        service = "";
+    }
+    if (nhi && inst_eq(service, "rdcucm")) {
+        return INST_TB_BOUND_RDC;
+    }
+    if (tbXhci && inst_eq(service, "rdcuxhci")) {
+        return INST_TB_BOUND_RDC;
+    }
+    if (upper != NULL && inst_msz_has(upper, upperBytes, "rdcucm")) {
+        return INST_TB_BOUND_RDC;
+    }
+    if (nhi && inst_eq(service, "xhcicm")) {
+        return INST_TB_BOUND_X98;
+    }
+    if (tbXhci && inst_eq(service, "xhci98")) {
+        return INST_TB_BOUND_X98;
+    }
+    if (upper != NULL && inst_msz_has(upper, upperBytes, "xhcicm")) {
+        return INST_TB_BOUND_X98;
+    }
+    return INST_TB_BOUND_NONE;
+}
+
+int inst_tb_installed_dev(int present, int regOnly, const char *service,
+                          const char *upper, size_t upperBytes,
+                          const char *hw, size_t hwBytes, int nhi)
+{
+    int port;
+
+    if (!present || regOnly) {
+        return 0;
+    }
+    port = inst_tb_port_known(hw, hwBytes);
+    if (inst_eq(service != NULL ? service : "", "rdcucm") ||
+        (port && upper != NULL && inst_msz_has(upper, upperBytes, "rdcucm"))) {
+        return 1;
+    }
+    return inst_tb_bound(service, port ? upper : NULL, port ? upperBytes : 0,
+                         nhi, inst_tb_xhci_host(hw, hwBytes)) !=
+           INST_TB_BOUND_NONE;
+}
+
 int inst_hlpr_removable(int xhciGone, int cmGone)
 {
     return xhciGone && cmGone;
@@ -7250,11 +7436,13 @@ int inst_hlpr_removable(int xhciGone, int cmGone)
 
 int inst_tb_alone(int cmOnlySystem, int usbIn, int optCmOnly)
 {
-    (void)optCmOnly;
     if (usbIn) {
         return 0;
     }
-    return cmOnlySystem ? INST_TB_ALONE_ASK : 1;
+    if (cmOnlySystem) {
+        return INST_TB_ALONE_ASK;
+    }
+    return optCmOnly ? INST_TB_ALONE_REQUESTED : INST_TB_ALONE_IF_FOUND;
 }
 
 int inst_tb_port_known(const char *hw, size_t hwBytes)
@@ -7412,7 +7600,8 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuhdu.sys",  { NULL, NULL, NULL, "rdcuhdu.sys" } },
     { "hidclass.sys", { NULL, NULL, NULL, "hidclass.sys" } },
     { "rdcumscw.inf", { NULL, NULL, NULL, "rdcumscw.inf" } },
-    { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, "rdcumsio.inf" } },
+    { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, NULL } },
+    { "rdcumsiw.inf", { NULL, NULL, NULL, "rdcumsiw.inf" } },
     { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "rdcumsio.pdr" } },
     { "rdcunetw.inf", { NULL, NULL, NULL, "rdcunetw.inf" } },
     { "rdcuauwn.inf", { NULL, NULL, NULL, "rdcuauwn.inf" } },
@@ -9477,6 +9666,9 @@ const INST_PAGE_TEXT instPageTexts[] = {
     { INST_PT_STOR_HALF,
       "USBSTOR.INF found alone. NTMAP.INF may take a disk and stop Windows.",
       272, 16 },
+    { INST_PT_STOR_HALF_FE,
+      "USBSTOR.INF found without USBNTMAP.INF. The storage INF pair is incomplete.",
+      272, 16 },
     { INST_PT_TB,
       "Experimental support for Thunderbolt / USB4 (rdcucm.sys)", 270, 10 },
     { INST_PT_TB_T,
@@ -10902,8 +11094,15 @@ int inst_stor_pair_warn(int pair)
     return pair < 0 || pair == INST_STOR_PAIR_STOR;
 }
 
-const char *inst_stor_half_text(int fixable)
+const char *inst_stor_half_text(int fixable, int firstEdition)
 {
+    if (firstEdition) {
+        return fixable ?
+            "USBSTOR.INF is in the INF folder without USBNTMAP.INF. "
+            "These drivers complete the storage INF pair." :
+            "USBSTOR.INF is in the INF folder without USBNTMAP.INF. "
+            "Run Setup again or remove that copy of USBSTOR.INF.";
+    }
     return fixable ?
         "USBSTOR.INF is in the INF folder without USBNTMAP.INF: "
         "until these drivers complete the pair, a new USB disk would "

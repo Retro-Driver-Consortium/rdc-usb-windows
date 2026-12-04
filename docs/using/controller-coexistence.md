@@ -6,6 +6,8 @@ The maintainers approved the wording inventoried at the revision named in roadma
 
 A Windows system may already have a USB driver for a host controller: the system's own, a controller maker's, NUSB's (a third-party package for Windows 98 SE), WINUSB's, or rdc-usb-dos's on Windows 95. This page says which controllers this project's drivers take on each system, which they leave to another driver, the other USB stacks that stop the installer, and how to change a controller's driver after the install. Where the installer or the drivers of this release do not yet do what the design says, the page says so.
 
+The other driver packages that exclude or coexist with this project's drivers are listed, system by system with the reason, in [otherpkgs.txt](otherpkgs.txt), which is also at the root of the release download. The installer does not read it: it reads each controller's bound driver from the system.
+
 A controller is served when its driver is bound and started with no problem; on Windows 98 SE and ME its driver file must also be present.
 
 ## The rule
@@ -29,7 +31,7 @@ Where Windows chooses a controller's driver itself, at a device's install, at an
 | NT 3.1, 3.5, 3.51, 4.0 | This project's, ticked (`rdcuehci.sys`, the UHCI core) | This project's, ticked (`rdcuehci.sys`, the OHCI core) | This project's, ticked (`rdcuehci.sys`, the EHCI core) | This project's, ticked (`rdcuxhci.sys`) | WINUSB 1.4's NT driver (`winusbnt`, or its earlier name `usbnt`), unless its service is disabled and stopped. No controller can be listed on NT, so a third-party stack other than WINUSB's is not seen. |
 | Windows 95, first release, OSR2, OSR 2.5 | This project's, ticked | This project's, ticked | This project's, ticked | This project's, ticked | WINUSB stops it; rdc-usb-dos's Windows 95 driver is to, and is not checked yet (see "What stops the installer") |
 | Windows 95 with the OSR 2.1 USB supplement | The supplement's `uhcd.sys` | The supplement's `openhci.sys` | Nothing of the supplement's | Nothing | The OSR 2.1 USB supplement |
-| Windows 98 first edition | Its own `uhcd.sys` | Its own `openhci.sys` | None of its own | None of its own | Release 2 target. The current Setup stops on this edition |
+| Windows 98 first edition | Its own `uhcd.sys`; kept, no box | Its own `openhci.sys`; kept, no box | This project's, ticked when offered (see "The EHCI box"); the companions keep the system's drivers | This project's, ticked | NUSB does not install on this edition |
 | Windows 98 SE without NUSB's USB 2.0 part (NUSB's storage part alone included), and ME | Kept; no box | Kept; no box | This project's, ticked when offered (see "The EHCI box"); the companions keep the system's drivers | This project's, ticked; a maker's driver kept, the box unticked and the driver named | - |
 | Windows 98 SE with NUSB's USB 2.0 part, or after NUSB's own uninstall | Kept (the system's own, or NUSB 3.6's replacements); no box | Kept; no box | Kept: NUSB's; not offered. After NUSB's own uninstall: not offered, "could not be read" | As without NUSB | - |
 | 2000 before SP4, XP's first release | Kept; no box | Kept; no box | This project's, ticked when offered (see "The EHCI box") | This project's, ticked; a maker's driver kept | - |

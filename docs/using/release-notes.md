@@ -4,7 +4,22 @@ These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13
 
 Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
 
-See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download.
+See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it.
+
+## Changes in 0.1.3.0
+
+- The installation instructions now say to run Setup with compatibility mode off. A compatibility mode can change the Windows version Setup uses to decide whether to continue and which drivers to offer. See [Troubleshooting](troubleshooting.md#setup-refused-to-start-or-chose-the-wrong-drivers).
+- Thunderbolt/USB4 NVMe on Windows 98 SE/ME needs RDC NVMe driver 3.5 or later; an older driver may fail to start (Code 10) on a machine where the tunnel gives no interrupt.
+
+**Draft wording for 0.1.3.0.** On 32-bit Windows 2000 and XP, one
+uninstall run is enough when Setup asks for a restart to finish the
+removal automatically. Restart Windows and removal continues before
+logon. When Setup verifies that the restart is owed only for deletion
+of both the UAS service and its driver file, it removes the other drivers
+in the same run. Other restart gates and remaining cleanup can need a further restart.
+The Add/Remove Programs entry's Comments value shows the pending removal or asks you to run
+`INSTALL.BAT /uninstall` again if automatic removal could not finish.
+See [Uninstall](uninstall.md).
 
 ## This release
 
@@ -35,7 +50,7 @@ The USB host controller drivers of the Retro Driver Consortium for Windows, with
 
 Windows 98 SE, ME, 2000 SP4, XP SP3, XP x64 SP2 and Server 2003 (x86/x64), and Vista SP2, 7 SP1, 8, 8.1 and 10 below build 22000 (32-bit and 64-bit). On Windows 8, 8.1 and 10, the RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them. With the RDC USB drivers selected, the Thunderbolt and USB4 box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router. With the RDC USB drivers left out, the box starts ticked on Windows 98 SE through 7 even if no host is found. For a new install on Windows 8, 8.1 and 10, it starts ticked when Setup finds a Thunderbolt or USB4 host and otherwise starts unticked. Where Intel's Thunderbolt driver runs the controller, the box starts unticked. On an update with Intel's driver out of use, installed RDC Thunderbolt and USB4 support also makes the box start ticked, even if Setup finds no host. If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10. Windows 95 (retail and OSR2), Windows NT 3.1, 3.50, 3.51 and 4.0, and rdc-winwdm-based support, including NDIS 5 on Windows 98 first edition, are planned for a later release.
 
-Windows 98 first edition is planned for release 2, including ordinary USB through its own NTKERN.
+Windows 98 first edition is supported for ordinary USB and EHCI through its own NTKERN, with the limits in the [installation guide](install.md#windows-98-first-edition); booting it from a USB system disk is planned for release 2.
 
 **Draft wording.** USB boot is planned for release 2 on all targets, including Windows Setup driver media and conversion of an installed Windows system.
 
@@ -175,11 +190,11 @@ The maintainers approved the wording inventoried at the revision named in roadma
 - 2000, XP and XP x64: a USB 3 controller the BIOS gives no interrupt (some HP laptops with the Intel 7 Series controller) is offered the chipset's line or polled (`RdcUsbIntelNoRouteIrq`); Windows 2000 with an ACPI computer type can still stop at start there (STOP 0x000000A5).
 - When the F6 floppy is available in release 2, Windows 2000 from the F6 floppy needs four files from its own CD; XP from the F6 floppy may need a PS/2 keyboard; on some ACPI computers the graphical part of Windows 2000 Setup from the F6 floppy may restart repeatedly.
 - On an Intel 7 Series controller, a UAS drive under Windows' own UAS driver can disconnect and reconnect when a monitoring program queries it (`RdcUsbForceBulkOnly`).
-- 32-bit Vista and 7: the install asks for a restart; 32-bit 2000 and XP: the finer timer (`RdcUsbPollFineTimer`) starts at the next boot after the install.
+- On 32-bit NT, Setup asks for a restart when a driver it installs is waiting for the boot helper to load, or when Setup replaces or queues the helper image. Setup keeps that request if you run it again before restarting. On 32-bit 2000 and XP, the finer timer (`RdcUsbPollFineTimer`) becomes available once the helper loads.
 - 64-bit Windows Vista to 10 require the bundled certificate to be trusted and Test Mode enabled for the release 1 drivers. Secure Boot must be off on Windows 8, 8.1 and 10. XP x64 and Server 2003 x64 can load them without Test Mode, though Windows may prompt during installation. See [the test-signature instructions](integration.md#64-bit-windows-vista-to-10-the-test-signature).
 - Windows 2000 and XP: the controller's Advanced tab is unchanged and does not list each device's bandwidth; that list is for Vista and later.
 - Windows 7: after the controller is restarted without restarting Windows, a USB disk already plugged in may not get its drive letter back; unplug it and plug it in again.
-- 10 (8 and 8.1 carry the same Windows driver and are expected to behave alike): after the controller is removed in Device Manager, Windows' own USB 3 driver takes the controller again at the next rescan or start; run the installer again with the USB drivers ticked (`/xhci` on its command line) to put this project's driver back (issue 0030).
+- 8.1 and 10: after the controller is removed in Device Manager (or by a remove and rescan), Windows' own USB 3 driver takes the controller again at the next rescan or start; run the installer again with the USB drivers ticked (`/xhci` on its command line) to put this project's driver back (issue 0030). The guest readings of 8.1 and 10 x64 show it; on real hardware Windows' own driver normally runs the controller, so USB keeps working on Windows' driver until the installer is run again.
 - 2000 to 8.1: a USB Audio 2.0 device that Windows already installed with its own USB Audio 1.0 driver keeps that driver.
 - Unplugging a USB Audio 2.0 device while it plays or records can leave the program using it waiting and the device's removal unfinished on Windows 2000, also with Windows' own USB 2.0 stack; one stop 0x8E on Windows XP was seen once and not again. The audio device's driver in those readings is usb-wdm-free's `uac2wdm.sys`, which this package does not carry (issue 0026).
 

@@ -10,7 +10,8 @@
 # (design record 0056, section 7.2), whose rows are rdcuin64.exe-amd64.allow's as well.
 #
 # Checked with `check-imports.ps1 -Report` against the image this repository's build makes:
-# it imports exactly these 131 rows.
+# the 98-up image imports 133 of these rows and the full-scope image 134 (the full scope
+# links without /Gy, so the engine's GetEnvironmentVariableA callers come in as well).
 
 ADVAPI32.DLL!AdjustTokenPrivileges   all   rdcufin.c's own
 ADVAPI32.DLL!CloseServiceHandle   all   as in rdcuin64.exe-amd64.allow
@@ -69,6 +70,7 @@ KERNEL32.DLL!GetCurrentProcess   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetCurrentProcessId   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetCurrentThreadId   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetEnvironmentStringsW   all   as in rdcuin64.exe-amd64.allow
+KERNEL32.DLL!GetEnvironmentVariableA   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetExitCodeProcess   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetFileAttributesA   all   as in rdcuin64.exe-amd64.allow
 KERNEL32.DLL!GetFileSize   all   as in rdcuin64.exe-amd64.allow

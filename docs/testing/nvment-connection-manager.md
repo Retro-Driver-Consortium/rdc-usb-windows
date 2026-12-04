@@ -2,6 +2,32 @@
 
 **Status: Historical.** Question 2020 superseded task 9.13 and closed the remaining guest work for the speed layer. NVMENT ships the layer with its own INF.
 
+The 98 SE and ME admission rule since design record 0219 also takes
+`*IOS` and `NVMEW9X.MPD` with no version test (assumed polling-capable). The Stor98-only no-interrupt rule below describes the build read
+here. Guest readings of the new rule on 98 SE and ME are in `0219-nvmew9x-noirq-guest.md`.
+
+## The NVMEW9X version rule on the host (an earlier build, removed)
+
+This section reads a build that checked the installed file's version. Record 0219 no longer does: the file read, the parser and the gate are gone, and the guest record `0219-nvmew9x-noirq-guest.md` holds the readings of the current rule.
+
+`tests/run-host-tests.ps1 -Suite test_cm_noirq` with MSVC 6.0 ran 1596
+checks with no failures. It read the version boundary, malformed and
+oversized images, every truncation of the synthetic image, and language
+versions that disagree. The state-machine cases read a failed file read
+followed by a retry, a failed read through the end of the window, a version
+change before commit, a routed line, and the existing Stor98 and xHCI rules.
+
+A separate MSVC 6.0 host program called `CmNiNvmeVersion` on two distinct
+`NVMEW9X.MPD` images. It refused rdc-nvmewin 3.4's release binary (92,672
+bytes, SHA-256 `34d902efe5191add355b7851b5d2098d07ec9326259ce00c28e1991fe6828683`)
+and accepted the 3.6.0.0 build in `P14S-36` (93,696 bytes, SHA-256
+`c59736b2405f9826ccc310ebba6b8af1da60090227be8d55757b56ef6366688d`).
+`build-wdm.ps1 -Target Cm` linked `rdcucm.sys` for x86 and amd64, in
+release and qemu. All four images passed `check-imports.ps1` with
+`-ReleaseScope 98-up`.
+
+## The earlier NVMENT readings
+
 Question 5 (an NVMe drive behind Thunderbolt or USB4 with NVMENT, which has no link to the connection manager) is answered "Test NVMENT, then decide (Recommended)" (maintainers). This record holds the test as far as it goes: `rdcucm.sys` loaded on a guest for the first time, NVMENT 3.3 read behind it on Windows XP and 7, NVMENT alone on Windows 98 SE, what xHCI98 read of Stor98 and Windows' own NVMe driver, what WINUSB 1.4-pre does, whether NVMENT handles a disconnect with no notification ("No notification"), whether it wants a vendor-supplied driver as Stor98 has one ("The VSD"), and the plan for the rest. **Every guest reading is an emulator reading, single unless a count is given, on a model by the author of the connection manager this project inherits.** Nothing was read on a real machine. What was read in source and not run is said so.
 
 ## Answer
@@ -17,7 +43,7 @@ Question 5 (an NVMe drive behind Thunderbolt or USB4 with NVMENT, which has no l
 
 **What this gives question 5.** Nothing read on XP or 7 failed for want of a link-state channel. Two things did show, and neither is the missing channel:
 
-1. **Two parts of `src/wdm/cm` still act for Stor98 alone, by its name**, though the channel itself is not carried ("The couplings that remain"): the wake power-up (`RdcUsbCmWakePowerUp`) and 98 SE and ME's start with no interrupt (`RdcUsbCmNoIrqStart`) never act for NVMENT.
+1. **Two parts of `src/wdm/cm` acted for Stor98 alone in this build** ("The couplings that remain"): the wake power-up (`RdcUsbCmWakePowerUp`) and 98 SE and ME's start with no interrupt (`RdcUsbCmNoIrqStart`) did not act for NVMENT 3.3.
 2. **On Windows 98 SE, at NVMENT's default, a write in flight at a drop failed only after 43.3 s with the processor busy at one ring 0 address in every sample taken**; with `HOTPLUG=1` in `AdapterSettings` the same drop failed the write after 0.9 s with the system idle.
 
 Recommended, for the maintainers, whose decision question 5 is: (a), no channel, its limits written wherever NVMENT is recommended, with questions 760 to 763 below. Before it is final: standby with a write in flight repeated (xHCI98's fault came in about half of the wakes), 98 SE and ME under the connection manager, 2000, and real hardware (the plan, P1 to P8).
@@ -131,7 +157,7 @@ Read in `dev` `c06d146`. The channel went (design record 0017, section 3.8); the
 | Where | What it does | With NVMENT |
 |---|---|---|
 | `cm_ports.c` (`CmPortsWpuInfSection`, `CmPortsWpuOwner` and the pass that ends with `CM_WPU_WHY_NOT_STOR98`) and `rdcu_cm_reenum.c` | The wake power-up asks for D0 only where the driver key's `InfSection` is `Stor98_Inst` and the top of the stack is `\Driver\stor98` | Never acts. A unit left in D3 at a wake, as xHCI98 read on Stor98, would stay there; `RdcUsbCmWakeOrder` 1 (7 to 10, off by default) is the only other means |
-| `rdcu_cm_noirq.c` (`CmNiBindFlagsKind`, `CmNiStor98Version`) and `rdcu_cm_cfgwk.c` (`cmWkNiStor98`) | On 98 SE and ME the start with no interrupt is made for `PortDriver` `stor98.mpd` and a recorded Stor98 version of 0.4 or later | Never acts: a tunnelled drive with no routable line would be left without it, though NVMENT can poll |
+| `rdcu_cm_noirq.c` (`CmNiBindFlagsKind`, `CmNiStor98Version`) and `rdcu_cm_cfgwk.c` (`cmWkNiStor98`) | In the build read here, the 98 SE and ME start with no interrupt took `PortDriver` `stor98.mpd` and a recorded Stor98 version of 0.4 or later | Left NVMENT 3.3 outside the no-interrupt start. Record 0219 adds the `NVMEW9X.MPD` binding, assumed polling-capable, with no version check. |
 | `docs/using/settings.md`, `RdcUsbCmWakePowerUp` and `RdcUsbCmNoIrqStart` | Said "a drive" | Corrected to say which drives (question 760) |
 
 Whether the first two could act by the controller's class: design record 0026 (no; questions 764 and 765).

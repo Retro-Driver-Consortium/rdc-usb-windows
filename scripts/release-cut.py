@@ -122,7 +122,7 @@ def step(out, name, action, *, keep_going=False):
             raise
         return None
     state = ("WARN (UNDECIDED)" if result == "GATES UNDECIDED" else
-             "WARN (WAIVED)" if result == "GATES WAIVED" else True)
+             "WARN (PENDING)" if result == "GATES PENDING" else True)
     report(out, name, state, time.monotonic() - started, log)
     return result
 
@@ -155,15 +155,31 @@ def host_lock(cache, name):
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def gate_verdict(code, verdict, suite, commit, payload=None):
+GATE_SUITES = ("stress", "upgrade", "install")
+REHEARSAL_MARKER = "REHEARSAL.txt"
+# With a previous release in the evidence these optional upgrade legs block the release.
+NATIVE_UPGRADE = ("98se-upg", "98se-uas", "xp-upg", "7x64-uas", "10x64-restage")
+
+
+def gate_verdict(code, verdict, suite, commit, payload=None, package=None):
     if code == 1:
         return "FAIL"
     candidate = verdict.get("candidate") if isinstance(verdict, dict) else None
     if isinstance(candidate, dict):
         evidence_commit = str(candidate.get("commit", ""))
         evidence_payload = str(candidate.get("payload_sha256", ""))
+        # A folder candidate records its staged ZIP hash apart from its listing hash.
+        evidence_package = str(candidate.get("zip_sha256") or candidate.get("sha256", ""))
         if evidence_commit.lower() != commit.lower() or (
-                payload and evidence_payload and evidence_payload.lower() != payload.lower()):
+                payload and evidence_payload and evidence_payload.lower() != payload.lower()) or (
+                package and evidence_package.lower() != package.lower()):
+            return "UNDECIDED"
+    if suite == "upgrade" and isinstance(verdict, dict) and verdict.get("previous"):
+        rows = {leg.get("id"): leg.get("verdict") for leg in verdict.get("legs", []) if isinstance(leg, dict)}
+        states = [rows.get(leg, "missing") for leg in NATIVE_UPGRADE]
+        if "FAIL" in states:
+            return "FAIL"
+        if any(state not in ("PASS", "FLAKE-PASS") for state in states):
             return "UNDECIDED"
     if code == 0 and isinstance(candidate, dict) and HEX64.fullmatch(evidence_payload):
         if verdict.get("schema") == 1 and verdict.get("suite") == suite and verdict.get("verdict") == "PASS":
@@ -171,17 +187,27 @@ def gate_verdict(code, verdict, suite, commit, payload=None):
     return "UNDECIDED"
 
 
-def judge(root, out, evidence, commit, dry, log, payload=None, waiver=""):
+def judge(root, out, evidence, commit, dry, log, payload=None, package=None, folder="gates"):
+    """Judge both suites' evidence for the commit.
+
+    A suite whose evidence is absent is not a mismatch: a real cut signs first and the
+    gates are recorded afterwards against the signed ZIP (record_gates), so absent evidence
+    on a real cut gives GATES PENDING. Evidence that is present but stale, incomplete or for
+    another commit or payload is UNDECIDED and refuses a real cut, and a failing suite
+    always refuses. `package` is the SHA-256 of the signed ZIP the evidence must name.
+    """
     results = []
+    absent = []
     if payload:
         log.write_text(f"Cut unsigned payload SHA-256 {payload}\n", encoding="ascii")
-    for suite in ("stress", "upgrade"):
+    for suite in GATE_SUITES:
         script = root / "tests/guests" / suite / "gate.py"
-        target = out / "gates" / suite
+        target = out / folder / suite
         target.mkdir(parents=True)
         suite_log = target / "judge.log"
         verdict = None
         code = None
+        present = bool(evidence) and (evidence / suite).exists()
         if script.is_file() and evidence and (evidence / suite).is_dir():
             code = RUN([sys.executable, "-I", script, "judge", "--out", target,
                         "--evidence", evidence / suite], root, suite_log)
@@ -194,7 +220,11 @@ def judge(root, out, evidence, commit, dry, log, payload=None, waiver=""):
                         stream.write(f"\nCould not read verdict: {error}\n")
         else:
             suite_log.write_text("Gate script or evidence directory is absent.\n", encoding="ascii")
-        result = gate_verdict(code, verdict, suite, commit, payload)
+            if not present:
+                # Genuinely no evidence. Evidence that is there but cannot be judged (no gate
+                # script, not a folder) is undecided and refuses a real cut.
+                absent.append(suite)
+        result = gate_verdict(code, verdict, suite, commit, payload, package)
         results.append(result)
         with log.open("a", encoding="utf-8") as stream:
             stream.write(f"{suite}: {result} (exit {code}), {suite_log}\n")
@@ -208,13 +238,19 @@ def judge(root, out, evidence, commit, dry, log, payload=None, waiver=""):
     if "UNDECIDED" in results:
         with log.open("a", encoding="ascii") as stream:
             stream.write("WARNING: GATES UNDECIDED\n")
-        if waiver:
-            # The maintainer's recorded waiver: undecided gates only, never a failing one.
-            with log.open("a", encoding="ascii", errors="backslashreplace") as stream:
-                stream.write(f"GATES WAIVED by the maintainers: {waiver}\n")
-            return "GATES WAIVED"
-        require(dry, f"GATES UNDECIDED, see {log}")
-        return "GATES UNDECIDED"
+        if dry:
+            return "GATES UNDECIDED"
+        undecided = {suite for suite, result in zip(GATE_SUITES, results) if result == "UNDECIDED"}
+        require(undecided <= set(absent), f"GATES UNDECIDED, see {log}")
+        with log.open("a", encoding="ascii") as stream:
+            stream.write("GATES PENDING: to be recorded against the signed ZIP\n")
+        return "GATES PENDING"
+    if not dry and package is None:
+        # Evidence judged before signing names no ZIP, so it cannot pass the signed
+        # download: it only had to hold no failure. The gates are recorded afterwards.
+        with log.open("a", encoding="ascii") as stream:
+            stream.write("GATES PENDING: the evidence names no signed ZIP; record-gates decides\n")
+        return "GATES PENDING"
     return "GATES PASS"
 
 
@@ -270,7 +306,9 @@ def prepare(args):
         tooling = HERE
     if not args.dry_run:
         for leaf in ("release-cut.ps1", "release-cut.py", "release-signing.ps1",
-                     "build-release.py", "repack-release.py", "verify-downloads.py"):
+                     "build-release.py", "repack-release.py", "verify-downloads.py", "stamp-pe.py",
+                     "make-packages.ps1", "check-version.ps1",
+                     "release-cut-gates.ps1"):
             require((tooling / leaf).read_bytes() == (HERE / leaf).read_bytes(),
                     f"Run the cut from the tagged tooling ({leaf} differs)")
     version = version_at(root)
@@ -290,7 +328,9 @@ def prepare(args):
         copies[name] = checkout(sources[name], path, pin)
 
     meta = {"root": str(root), "tooling": str(tooling), "version": version, "commit": commit,
-            "previous": str(previous) if previous else "", "readme": str(readme or out / "readme.txt"),
+            "previous": str(previous) if previous else "",
+            "previous_manifest": sha256((previous / "SHA256.TXT").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            if previous else "", "readme": str(readme or out / "readme.txt"),
             "date": args.date.isoformat(), "scope": args.scope, "pins": pins, "sign": args.sign,
             "dry_run": args.dry_run, **{name: str(path) for name, path in copies.items()}}
     return meta
@@ -473,7 +513,7 @@ def prepare_cut(args):
 
     def gates(log):
         return judge(root, out, args.gate_evidence, meta["commit"], args.dry_run, log,
-                     meta.get("unsigned_payload_sha256"), args.gates_waived)
+                     meta.get("unsigned_payload_sha256"))
     def unsigned(log):
         files = checked_payload(staged, expected_unsigned(baseline))
         inventory = {name: PACK["zip_digest"](file) for name, file in files.items()}
@@ -484,8 +524,6 @@ def prepare_cut(args):
         log.write_text(f"{meta['unsigned_payload_sha256']}\n", encoding="ascii")
     run("unsigned-inventory", unsigned)
     meta["gates"] = run("gates", gates) or "GATES FAIL"
-    if meta["gates"] == "GATES WAIVED":
-        meta["gates_waiver"] = args.gates_waived
     def stage(log):
         require(meta.get("unsigned"), "Unsigned package inventory was not verified")
         checked_payload(staged, meta["unsigned"])
@@ -516,7 +554,7 @@ def require_files(*paths):
         require(path.is_file() and path.stat().st_size, f"Missing or empty input: {path}")
 
 
-def checked_payload(root, expected=None):
+def checked_payload(root, expected=None, digests=False):
     actual = PACK["tree"](root)
     require(actual, f"Missing or empty payload: {root}")
     expected = {name.lower(): digest for name, digest in expected.items()} if expected is not None else None
@@ -524,6 +562,9 @@ def checked_payload(root, expected=None):
         require(expected and {name.lower() for name in actual} == expected.keys(),
                 f"{root}: payload inventory differs from its manifest")
     require_files(*actual.values())
+    if digests and expected is not None:
+        for name, path in actual.items():
+            require(PACK["zip_digest"](path) == expected[name.lower()], f"{path}: bytes differ from the manifest")
     return actual
 
 
@@ -663,9 +704,12 @@ def finish_cut(out):
 
     def repack(log):
         verify_sign_changes(base, meta, plan)
-        files = PACK["input_files"](base, Path(meta["readme"]), root)
-        PACK["repack"](dest, meta["version"], day, files)
-        log.write_text("Repacked the release ZIP.\n", encoding="ascii")
+        # The release download is made by the launcher's packaging script (a
+        # rehearsal of an older candidate has none of its own), from the signed
+        # payload, and read back by its own check (tasks 13.11, 13.13).
+        command(PS(HERE / "make-packages.ps1", "-ReleaseZip", "-Root", root, "-Payload", base,
+                   "-Readme", Path(meta["readme"]), "-ZipOut", dest, "-ReleaseDate", meta["date"],
+                   "-Version", meta["version"], "-ReleaseScope", meta["scope"]), root, log)
 
     run("check-signing-changes", lambda log: verify_sign_changes(base, meta, plan))
     run("repack", repack)
@@ -717,15 +761,68 @@ def finish_cut(out):
     run("final-warning-audit", final_warnings)
 
     def record(log):
+        archive = dest / PACK["downloads"](meta["version"])[0]
         require_files(*(dest / name for name in PACK["downloads"](meta["version"])))
         record_cut(out, meta, final_payload(), dest, log)
+        # record-gates holds the gates to exactly this ZIP.
+        meta["final_zip_sha256"] = PACK["zip_digest"](archive)
+        save_meta(out, meta)
 
     run("record", record)
 
 
-def record_cut(out, meta, snapshot, downloads, log):
+GUEST_NAMES = {"98se": "Windows 98 SE", "me": "Windows ME", "2000": "Windows 2000", "xp": "Windows XP",
+               "7x64": "Windows 7", "10x64": "Windows 10", "764": "Windows 7", "1064": "Windows 10"}
+
+
+def install_legs_text(meta, archive, package, out, folder, evidence):
+    """The install legs of a release download as a testing record (roadmap task 13.15).
+
+    Every leg row names the archive, the guest Windows version and architecture, the
+    install path and the result, read from the judged verdicts and the retained leg results.
+    """
+    rows = []
+    for suite in GATE_SUITES:
+        path = out / folder / suite / "verdict.json"
+        require(path.is_file(), f"No {suite} verdict for the install legs record")
+        verdict = json.loads(path.read_text(encoding="utf-8-sig"))
+        for leg in verdict.get("legs", []):
+            if leg["verdict"] == "INCOMPLETE" and "not selected" in str(leg.get("reason", "")):
+                continue
+            result = {}
+            result_path = evidence / suite / leg["id"] / "result.json"
+            if result_path.is_file():
+                try:
+                    result = json.loads(result_path.read_text(encoding="utf-8-sig"))
+                except ValueError:
+                    result = {}
+            guest = result.get("guest_os") or GUEST_NAMES.get(str(leg.get("os")), str(leg.get("os")))
+            arch = result.get("guest_arch") or ("x64" if str(leg.get("os", "")).endswith("64") else "x86")
+            if result.get("install_path"):
+                path_text = result["install_path"]
+            elif suite == "stress":
+                path_text = f"Fresh Setup, {leg.get('controller')} controller, stress rig"
+            elif leg["id"].startswith("x98-"):
+                path_text = "Upgrade over xHCI98 3.6.0.0, bridge leg"
+            else:
+                path_text = "Candidate Setup over the previous release"
+            native = suite == "upgrade" and leg["id"] in NATIVE_UPGRADE and verdict.get("previous")
+            rows.append((suite, leg["id"], guest, arch, path_text, leg["verdict"],
+                         "required" if leg.get("required") or native else "optional"))
+    lines = [f"# Release {meta['version']} install legs", "",
+             f"Archive `{archive}`, SHA-256 `{package}`. Windows commit `{meta['commit']}`. "
+             "Each leg installed this signed download in an emulator guest; the Result column is the "
+             "gate verdict of the leg (roadmap task 13.15, 13.17). The raw captures stay with the gate evidence.", "",
+             "| Suite | Leg | Guest Windows | Architecture | Install path | Result | Gate |",
+             "|---|---|---|---|---|---|---|"]
+    for row in rows:
+        lines.append("| " + " | ".join(str(cell).replace("|", "/") for cell in row) + " |")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def record_cut(out, meta, snapshot, downloads, log, folder="record"):
     root = Path(meta["root"])
-    record = out / "record"
+    record = out / folder
     version = meta["version"]
     release = record / "releases" / version
     shutil.copytree(snapshot, release)
@@ -737,10 +834,17 @@ def record_cut(out, meta, snapshot, downloads, log):
     for name, label in (("core", "rdc-usb-core (xHCI)"), ("ehci", "rdc-usb-core (EHCI)"),
                         ("function", "rdc-usb-function-drivers")):
         lines.append(f"- {label} is pinned at `{meta['pins'][name]}`.")
-    if meta["gates"] != "GATES PASS":
+    if meta["gates"] == "GATES PASS" and meta.get("gates_package"):
+        lines += ["", f"Gates passed on the signed download (SHA-256 `{meta['gates_package']}`)."]
+        require(meta["sign"] != "None", "Gates are recorded against a signed download")
+    elif meta["gates"] != "GATES PASS":
         lines += ["", meta["gates"] + "."]
-        if meta.get("gates_waiver"):
-            lines += ["", f"Gates waived by the maintainers: {meta['gates_waiver']}"]
+        if meta["gates"] == "GATES PENDING":
+            lines += ["", "The stress, upgrade and install gates are recorded against the signed download "
+                      "after the cut (release-cut.py record-gates)."]
+    install_name = f"release-install-{version}.md"
+    if meta.get("install_legs"):
+        lines += ["", f"Install legs of the download: [docs/testing/{install_name}](../docs/testing/{install_name})."]
     if meta["dry_run"]:
         lines += ["", "Dry-run record."]
     if meta["sign"] != "None":
@@ -752,7 +856,12 @@ def record_cut(out, meta, snapshot, downloads, log):
         lines.append(f"| `{name}` | {file.stat().st_size} | `{PACK['zip_digest'](file)}` |")
     if meta["previous"]:
         previous = Path(meta["previous"])
-        old = PACK["VERIFY"]["sums"]((previous / "SHA256.TXT").read_bytes())
+        previous_bytes = (previous / "SHA256.TXT").read_bytes()
+        pinned = meta.get("previous_manifest")
+        if pinned and sha256(previous_bytes.replace(b"\r\n", b"\n")).hexdigest() != pinned:
+            raise ValueError(f"The snapshot {previous.name} changed since the cut was prepared: its SHA256.TXT "
+                             "is not the one the comparison and the upgrade legs were pinned to")
+        old = PACK["VERIFY"]["sums"](previous_bytes)
         new = PACK["VERIFY"]["sums"]((release / "SHA256.TXT").read_bytes())
         unchanged = sum(value == old.get(name) for name, value in new.items())
         lines += ["", f"Compared with snapshot {previous.name}: {unchanged} unchanged, "
@@ -772,6 +881,10 @@ def record_cut(out, meta, snapshot, downloads, log):
     gl = ["git", "--git-dir", str(root / ".git"), "--work-tree", str(record)]
     subprocess.run(gl + ["read-tree", "HEAD"], cwd=record, env=env, check=True)
     selected = ["releases/README.md", f"releases/{version}"]
+    if meta.get("install_legs"):
+        (record / "docs/testing").mkdir(parents=True, exist_ok=True)
+        (record / "docs/testing" / install_name).write_bytes(meta["install_legs"].encode("ascii"))
+        selected.append(f"docs/testing/{install_name}")
     subprocess.run(gl + ["add", "-A", "--", *selected], cwd=record, env=env, check=True)
     with (record / "release-record.patch").open("wb") as stream:
         subprocess.run(gl + ["diff", "--cached", "--binary", "--", *selected],
@@ -781,6 +894,120 @@ def record_cut(out, meta, snapshot, downloads, log):
     assert_checkout(root, meta["commit"])
     assert_no_ignored_sources(root)
     log.write_text("Release snapshot, README section and applicable patch written.\n", encoding="ascii")
+
+
+def zip_matches_tree(archive, tree):
+    """The extracted tree holds exactly the signed ZIP's members, byte for byte (SHA256.TXT included)."""
+    import zipfile
+    with zipfile.ZipFile(archive) as zf:
+        members = {info.filename: info for info in zf.infolist() if not info.is_dir()}
+        files = {path.relative_to(tree).as_posix(): path for path in tree.rglob("*") if path.is_file()}
+        require(members.keys() == files.keys(),
+                f"{tree}: file names differ from the signed ZIP {archive.name}")
+        for name, path in files.items():
+            require(sha256(zf.read(members[name])).hexdigest() == PACK["zip_digest"](path),
+                    f"{path}: bytes differ from the signed ZIP {archive.name}")
+
+
+def previous_zip_matches_snapshot(previous, evidence_upgrade, snapshot, pinned=None):
+    """The previous release ZIP the upgrade legs used carries the SHA256.TXT of the snapshot the cut compared with."""
+    import zipfile
+    candidates = [Path(str(previous.get("path", "")))] + sorted(evidence_upgrade.glob("*/previous.zip"))
+    zip_path = next((path for path in candidates if path.is_file()
+                     and PACK["zip_digest"](path) == previous.get("sha256")), None)
+    require(zip_path, "The previous release ZIP named by the upgrade evidence is not available to check")
+    with zipfile.ZipFile(zip_path) as zf:
+        names = [name for name in zf.namelist() if name.lower() == "sha256.txt"]
+        require(len(names) == 1, f"{zip_path.name}: expected one SHA256.TXT")
+        taken = zf.read(names[0]).replace(b"\r\n", b"\n")
+    wanted = pinned or sha256((snapshot / "SHA256.TXT").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    require(sha256(taken).hexdigest() == wanted,
+            f"The upgrade evidence used {zip_path.name} as the previous release, but its manifest is not "
+            f"the one of the snapshot {snapshot.name} the cut compared with")
+
+
+def record_gates(out, evidence):
+    """Record the guest gates against the signed ZIP of a finished real cut.
+
+    The cut signs first without gate evidence (GATES PENDING). The gates then run on the
+    signed ZIP and are judged here: the evidence must name the cut commit, the cut's
+    unsigned payload hash and the signed ZIP's SHA-256. PASS rewrites the release record
+    (out/record, the old one kept as out/record-pending) so it says so; anything else
+    leaves the cut as it was and the caller recuts.
+    """
+    meta = load_meta(out)
+    for marker in [evidence / REHEARSAL_MARKER, *(evidence / suite / REHEARSAL_MARKER for suite in GATE_SUITES)]:
+        require(not marker.exists(), f"{evidence}: rehearsal evidence cannot be recorded against a release")
+    for suite in GATE_SUITES:
+        inputs = evidence / suite / "gate-inputs.json"
+        if inputs.is_file():
+            round_name = str(json.loads(inputs.read_text(encoding="utf-8-sig")).get("round") or "")
+            require(not round_name.startswith("rh-"),
+                    f"{evidence}: the {suite} evidence is from the rehearsal round {round_name}")
+    require(not meta["dry_run"], "A dry-run cut has no signed release to gate")
+    require(meta["gates"] == "GATES PENDING", f"The cut's gates are {meta['gates']}, not pending")
+    require(meta["sign"] != "None", "The cut was not signed: there is no signed ZIP to gate")
+    require((out / "record").is_dir(), "The cut has no release record to update")
+    root = Path(meta["root"])
+    # The gate scripts are judged from the candidate checkout: it must be the cut commit, untouched.
+    assert_checkout(root, meta["commit"])
+    version = meta["version"]
+    archive = out / "downloads" / PACK["downloads"](version)[0]
+    require_files(archive)
+    package = PACK["zip_digest"](archive)
+    require(meta.get("final_zip_sha256") == package,
+            "The ZIP differs from the one the cut verified (or the cut did not finish)")
+    payload = meta.get("unsigned_payload_sha256")
+    require(payload, "The cut has no unsigned payload hash")
+    count = 1
+    while (out / "logs" / f"gates-signed-{count}.log").exists():
+        count += 1
+    name = f"gates-signed-{count}"
+
+    def gates(log):
+        log.write_text(f"Signed ZIP SHA-256 {package}\n", encoding="ascii")
+        return judge(root, out, evidence, meta["commit"], True, log, payload, package, name)
+
+    result = step(out, name, gates)
+    if result != "GATES PASS":
+        raise ValueError(f"{result}: recut, see {out / 'logs' / (name + '.log')}")
+    final = out / "verified-final/base"
+    checked_payload(final, manifest_at(final / "SHA256.TXT"), digests=True)
+    zip_matches_tree(archive, final)
+    if meta.get("previous"):
+        upgrade = json.loads((out / name / "upgrade/verdict.json").read_text(encoding="utf-8-sig"))
+        require(upgrade.get("previous"),
+                "The cut names a previous release but the upgrade evidence was taken without one: "
+                "rerun the guest gates with the previous release ZIP")
+        previous_zip_matches_snapshot(upgrade["previous"], evidence / "upgrade", Path(meta["previous"]),
+                                      meta.get("previous_manifest"))
+    meta["gates"] = result
+    meta["gates_package"] = package
+    meta["install_legs"] = install_legs_text(meta, archive.name, package, out, name, evidence)
+    require(PACK["zip_digest"](archive) == package, "The ZIP changed while the gates were recorded")
+    # Build the new record beside the old one; only a complete one replaces it.
+    new = out / "record-new"
+    if new.exists():
+        shutil.rmtree(new)
+    step(out, name + "-record", lambda log: record_cut(out, meta, final, out / "downloads", log, "record-new"))
+    require(PACK["zip_digest"](archive) == package, "The ZIP changed while the record was written")
+    checked_payload(final, manifest_at(final / "SHA256.TXT"), digests=True)
+    zip_matches_tree(archive, final)
+    zip_matches_tree(archive, new / "releases" / meta["version"])  # the copy the record actually carries
+    old = out / "record-pending"
+    count = 1
+    while old.exists():
+        count += 1
+        old = out / f"record-pending-{count}"
+    (out / "record").rename(old)
+    try:
+        new.rename(out / "record")
+        save_meta(out, meta)
+    except BaseException:
+        if (out / "record").exists() and not new.exists():
+            (out / "record").rename(new)
+        old.rename(out / "record")
+        raise
 
 
 def save_meta(out, meta):
@@ -805,7 +1032,7 @@ def main():
         start.add_argument(f"--{name}", required=True, type=directory)
     for name in ("gate-evidence", "previous", "readme", "boot-inputs"):
         start.add_argument(f"--{name}", type=directory)
-    for name in ("tag", "commit", "version", "gates-waived"):
+    for name in ("tag", "commit", "version"):
         start.add_argument(f"--{name}", default="")
     start.add_argument("--dry-run", action="store_true")
     start.add_argument("--whole-check-suite", action="store_true")
@@ -815,9 +1042,14 @@ def main():
     start.add_argument("--jobs", type=int, required=True)
     end = sub.add_parser("finish")
     end.add_argument("--out", required=True, type=directory)
+    gates = sub.add_parser("record-gates")
+    gates.add_argument("--out", required=True, type=directory)
+    gates.add_argument("--gate-evidence", required=True, type=directory)
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare_cut(args)
+    elif args.mode == "record-gates":
+        record_gates(args.out, args.gate_evidence)
     else:
         finish_cut(args.out)
 

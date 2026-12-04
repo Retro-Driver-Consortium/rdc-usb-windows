@@ -1307,6 +1307,42 @@ static void test_keepbot_defaults(void)
           "Setup preserves an existing zero on a disconnected controller");
 }
 
+static void test_usb2_flap_settings(void)
+{
+    static const struct {
+        const char *Name;
+        INST_U32 Default;
+        INST_U32 Lo;
+        INST_U32 Hi;
+    } rows[] = {
+        { "RdcUsbUsb2FlapGuard", 1UL, 0UL, 1UL },
+        { "RdcUsbUsb2FlapCount", 6UL, 3UL, 50UL },
+        { "RdcUsbUsb2FlapWindowMs", 10000UL, 1000UL, 120000UL },
+        { "RdcUsbUsb2FlapBackoffMs", 60000UL, 5000UL, 3600000UL }
+    };
+    unsigned int i;
+    int how;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        const TRS_ROW *r = trs_row_find(rows[i].Name);
+        CHECK(r != NULL, rows[i].Name);
+        if (r == NULL) {
+            continue;
+        }
+        CHECK_EQ(r->Tab, TRS_TAB_USB, "USB 2 settings are on the USB tab");
+        CHECK_EQ(r->View, TRS_VIEW_ADV, "USB 2 settings are advanced");
+        CHECK_EQ(r->Apply, TRS_AP_CTRL, "USB 2 settings apply on restart");
+        CHECK_EQ(trs_absent_def(r), rows[i].Default, "USB 2 absent default");
+        CHECK_EQ(trs_install_def(r), rows[i].Default, "USB 2 INF default");
+        CHECK_EQ(trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how), rows[i].Lo,
+                 "USB 2 setting at zero");
+        CHECK_EQ(trs_effective(r, 1, rows[i].Default, TRS_NO_HOLD, &how),
+                 rows[i].Default, "USB 2 setting inside its range");
+        CHECK_EQ(trs_effective(r, 1, 0xFFFFFFFFUL, TRS_NO_HOLD, &how),
+                 rows[i].Hi, "USB 2 setting above its normal range");
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -1320,6 +1356,7 @@ int main(void)
     test_req();
     test_texts();
     test_keepbot_defaults();
+    test_usb2_flap_settings();
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev", 0UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev.NTx86", 1UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev5.NTx86", 2UL);

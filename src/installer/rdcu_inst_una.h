@@ -102,7 +102,8 @@ int inst_una_guard_how9x(int made, int existed);
  * installer asks for the Windows CD when it does not find them at
  * Windows' SourcePath. Nobody answers that in an unattended run, so the
  * run checks first, before any change. usbd, usbui: the file is in place
- * (1) or not (0, also when it cannot be read); cabs: Windows' SourcePath
+ * (1) or not (0, also when it cannot be read). Pass 1 for usbui on Windows
+ * 98 first edition, where its INF has no dependency on it. cabs: Windows' SourcePath
  * names a folder that holds at least one CAB file. 1 when the run may go
  * on. */
 int inst_una_source_ok(int usbd, int usbui, int cabs);
@@ -111,7 +112,8 @@ void inst_una_source_text(char *out, size_t cap, int usbd, int usbui,
                           const char *src);
 /* The refusal's text when the source path could not be read within
  * INST_UNA_PROBE_MS (an unreachable network path may take minutes). */
-void inst_una_source_late_text(char *out, size_t cap, const char *src);
+void inst_una_source_late_text(char *out, size_t cap, const char *src,
+                               int firstEdition);
 #define INST_UNA_PROBE_MS   30000UL
 
 /* The bound of the wait for 98 SE's and ME's device install helper in an

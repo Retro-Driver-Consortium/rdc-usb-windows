@@ -24,6 +24,7 @@ static INST_OPTS opts;
 static struct { int Nt; } envNow;
 static int flagChanged, flagRestart, flagSteps;
 static int trayDeferred;
+static int unjUnattended;
 static char trayDeferredDir[INST_PATH_CHARS], ownDeferredDir[INST_PATH_CHARS];
 static const char toolDir[] = "C:\\RDCUSB";
 static const char oldToolDir[] = "C:\\RDCOLD";
@@ -58,7 +59,12 @@ static int query_version(const void *buf, const char *field, LPVOID *value,
 static int file_version(const char *path, INST_U32 *version);
 static void inst_trkey_remove_user_fixture(int list, INST_TRKEY_GONE *gone);
 #define inst_trkey_remove_user inst_trkey_remove_user_fixture
-int inst_jrnw_delete_9x(const char *path);
+int inst_jrnw_delete_9x(const char *path, void (*log)(const char *));
+
+static void upg_log(const char *line)
+{
+    (void)line;
+}
 
 static void join(char *path, size_t cap, const char *dir, const char *file)
 {
@@ -83,9 +89,11 @@ static int delete_at_restart(const char *path)
     return queueOk;
 }
 
-static int ini_edit(const char *path, int add, int uas)
+static int ini_edit(const char *path, int add, int uas,
+                    void (*log)(const char *))
 {
     (void)uas;
+    (void)log;
     schedules9x++;
     CHECK(add, "legacy removal adds a WININIT deletion");
     if (queueOk) {

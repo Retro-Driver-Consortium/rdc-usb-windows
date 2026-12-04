@@ -1552,6 +1552,7 @@ typedef struct _HCD_CONTROLLER {
      * the root-hub PDO's ControllerLock while it still names this
      * controller, and drained by the orphaning before the storage goes. */
     LONG RootHubUsers;
+    ULONG RootHubDetachPending; /* root-hub PnP retains the old child PDOs */
 
     /* The controller lock (hcd_svc.h, HcdSvcControllerLock): created once at
      * AddDevice, outside Hc, which every start zeroes. */
@@ -1949,6 +1950,7 @@ VOID HcdUrbOut(PIRP irp, ULONG ours);
 
 /* hcd_pnp.c */
 NTSTATUS HcdControllerPnp(PHCD_CONTROLLER hc, PIRP irp);
+NTSTATUS HcdForwardStart(PDEVICE_OBJECT lower, PIRP irp);
 NTSTATUS HcdForwardAndWait(PHCD_CONTROLLER hc, PIRP irp);
 
 /* hcd_power.c */
@@ -1979,6 +1981,7 @@ ULONG HcdCtlProveDmaStopped(PXHCI_EXTENSION ext);
  * idempotently, once the controller thread is joined (or never ran).
  * IRQL: PASSIVE_LEVEL. */
 VOID HcdCtlIsoRelease(PHCD_CONTROLLER hc);
+ULONG HcdPowerGateWorkerEnter(PHCD_CONTROLLER hc);
 VOID HcdPowerGateEnter(PHCD_CONTROLLER hc);
 VOID HcdPowerGateLeave(PHCD_CONTROLLER hc);
 /* 50.32 (eject wait): the power gate if it is free or comes free within
@@ -2547,9 +2550,12 @@ VOID HcdRelativeMs(PLARGE_INTEGER due, ULONG milliseconds);
  * IRQL: PASSIVE_LEVEL, the creator. */
 ULONG HcdThreadReference(PHCD_CONTROLLER hc, HANDLE handle, PVOID *object,
                          const char *label, PCWSTR inject);
-VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due);
+NTSTATUS HcdWaitYield(PKEVENT event, PLARGE_INTEGER due);
 /* 0 waits until satisfied; a gate's bound, in unsatisfied returns. */
 ULONG HcdWaitEvent(PKEVENT event, ULONG bound);
+#define HCD_PNP_WAIT_SLICE_MS 100UL
+ULONG HcdWaitEventBounded(PKEVENT event, ULONG ms, const char *trace);
+
 #if defined(_M_IX86)
 /* hcd_ctl.c (record 15 section 4.5.22): a thread's end on 98 SE and ME,
  * the event set (KeSetEvent) or the flag set to 1 (InterlockedExchange),

@@ -454,3 +454,16 @@ ULONG HcdDbgContext(VOID)
     return (ULONG)KeGetCurrentIrql();
 }
 #endif /* XHCI_DBG_TRACE */
+
+/* IRQL: any; caller may hold the controller lock. The diagnostic build
+ * has a bounded line channel. A release build drops context-free lines. */
+RDCU_BOOL RdcuSvcLogLine(const char *text)
+{
+#ifdef XHCI_DBG_TRACE
+    XhciDbgText(text);
+    return RDCU_TRUE;
+#else
+    UNREFERENCED_PARAMETER(text);
+    return RDCU_FALSE;
+#endif
+}

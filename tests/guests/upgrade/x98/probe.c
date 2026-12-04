@@ -390,6 +390,53 @@ static void snapshot(const char *previous_dir)
     fprintf(out, "read\tinf\t%d\n", inf);
 }
 
+/* regdump: every value under HKLM\<key>, one per line "key<TAB>name<TAB>type<TAB>data",
+ * recursively (the single-run uninstall's journal and result are read this way). */
+static void regdump_key(const char *path, int depth)
+{
+    HKEY k;
+    DWORD i, n, kind, size;
+    char name[256], data[BUFSIZE], sub[BUFSIZE];
+    LONG rc = open_key(HKEY_LOCAL_MACHINE, path, &k);
+    if (rc != ERROR_SUCCESS) {
+        fprintf(out, "%s\t\tabsent\t%ld\n", path, rc);
+        return;
+    }
+    for (i = 0;; ++i) {
+        n = sizeof(name);
+        size = sizeof(data) - 2;
+        rc = RegEnumValueA(k, i, name, &n, NULL, &kind, (BYTE *)data, &size);
+        if (rc == ERROR_MORE_DATA) {
+            fprintf(out, "%s\t%s\tmore\t%lu\n", path, name, (unsigned long)size);
+            continue;
+        }
+        if (rc != ERROR_SUCCESS) break;
+        if (kind == REG_DWORD && size == 4) {
+            DWORD v;
+            memcpy(&v, data, 4);
+            fprintf(out, "%s\t%s\tdword\t%lu\n", path, name, (unsigned long)v);
+        } else if (kind == REG_SZ || kind == REG_EXPAND_SZ || kind == REG_MULTI_SZ) {
+            DWORD j;
+            data[size] = data[size + 1] = 0;
+            for (j = 0; j + 1 < size; ++j)
+                if (data[j] == 0) data[j] = '|';
+            clean(data);
+            fprintf(out, "%s\t%s\tsz\t%s\n", path, name, data);
+        } else {
+            fprintf(out, "%s\t%s\tother\t%lu\n", path, name, (unsigned long)size);
+        }
+    }
+    for (i = 0; depth < 4; ++i) {
+        n = sizeof(name);
+        if (RegEnumKeyExA(k, i, name, &n, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+        if (strlen(path) + n + 2 < sizeof(sub)) {
+            sprintf(sub, "%s\\%s", path, name);
+            regdump_key(sub, depth + 1);
+        }
+    }
+    RegCloseKey(k);
+}
+
 static char drive(const char *name)
 {
     char path[80], letter;
@@ -761,6 +808,16 @@ int main(int argc, char **argv)
             out = fopen(path, "w");
             if (!out) break;
             snapshot(p ? p : "");
+            code = ferror(out);
+            if (fclose(out) || code) break;
+        } else if (!strcmp(line, "regdump")) {
+            p = strchr(arg, ' ');
+            if (!p) break;
+            *p++ = 0;
+            sprintf(path, "%c:\\%s", output, arg);
+            out = fopen(path, "w");
+            if (!out) break;
+            regdump_key(p, 0);
             code = ferror(out);
             if (fclose(out) || code) break;
         } else if (!strcmp(line, "rw")) {

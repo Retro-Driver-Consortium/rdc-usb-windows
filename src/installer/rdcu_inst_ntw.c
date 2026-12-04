@@ -61,6 +61,18 @@ static void say(const char *fmt, ...)
     fr->Out(buf);
 }
 
+static void reject(const char *fmt, ...)
+{
+    char buf[4096];
+    va_list ap;
+
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    buf[sizeof(buf) - 1] = '\0';
+    (fr->Refuse != NULL ? fr->Refuse : fr->Out)(buf);
+}
+
 static void logl(const char *fmt, ...)
 {
     char buf[2048];
@@ -703,6 +715,11 @@ static const NTW_DEF ntwDefs[] = {
 #define NTW_CTLS 3
 #define NTW_AUDIO_FIRST (NTW_DEFS - NTI_AUDIO_FILES / 2)
 
+static int reading(void)
+{
+    return fr->Reading == NULL || fr->Reading();
+}
+
 typedef struct _NTW_PLAN {
     char Root[MAX_PATH + 1];
     char Ww[MAX_PATH + 1];
@@ -713,6 +730,7 @@ typedef struct _NTW_PLAN {
     NTI_DRV *D[NTW_DEFS];           /* the drivers carried                */
     int Net;                        /* selected hosted networking         */
     int NetWas;
+    int NetOffered;
     int AudioSet;
     int Audio;
     int In[NTW_DEFS];               /* in this run                        */
@@ -726,6 +744,7 @@ typedef struct _NTW_PLAN {
     int Hid;                        /* hidclass.sys, the HID minidriver's
                                        class stand-in: 1 carried and the
                                        minidriver installed               */
+    int BootReplace;
     int Boot;                       /* Services\rdcuboot there: installed
                                        from the NT driver disk (question
                                        1696)                              */
@@ -843,7 +862,7 @@ static int winusb_check(void)
              names[i], scm, key, start, type, value, v);
         if (v != NTI_WU_NONE) {
             inst_nt_winusb_text(names[i], v, text, sizeof(text));
-            say("%s\n", text);
+            reject("%s\n", text);
             return 0;
         }
     }
@@ -920,7 +939,7 @@ static int set_check(const NTW_RUN *r)
     for (k = 0; k < r->SetCount; k++) {
         const INST_VALUE *v = &instValues[r->SetIndex[k]];
         if (!inst_value_allowed(r->SetIndex[k], &env, r->SetValue[k])) {
-            say("Cannot continue: /set %s=%lu does not apply on Windows NT "
+            reject("Cannot continue: /set %s=%lu does not apply on Windows NT "
                 "3.1 to 4.0.\nNothing has been changed.\n", v->Name,
                 (unsigned long)r->SetValue[k]);
             return 0;
@@ -1064,7 +1083,7 @@ static int audio_plan(const NTW_RUN *r, NTW_PLAN *p)
     p->AudioSet = inst_nt_audio_set(states);
     p->Audio = inst_nt_audio_choice(p->AudioSet, r->Audio);
     if (p->Audio == NTI_UNREAD) {
-        say(p->AudioSet == NTI_UNREAD ?
+        reject(p->AudioSet == NTI_UNREAD ?
             "The USB audio and MIDI set is incomplete or unreadable.\n" :
             "/audio: this package has no hosted USB audio and MIDI set.\n");
         return 0;
@@ -1112,7 +1131,7 @@ static int audio_owned(const NTW_PLAN *p)
         if (!inst_nt_audio_owned(key_there(key), recorded, 1) ||
             !audio_file_ok(p->Drv, d->Image, NTI_REC_FILE) ||
             !audio_file_ok(p->Dir, d->Inf, NTI_REC_INF)) {
-            say("%s: existing hosted key, image or INF is unowned, changed "
+            reject("%s: existing hosted key, image or INF is unowned, changed "
                 "or unreadable. Nothing has been changed.\n", d->Name);
             return 0;
         }
@@ -1141,7 +1160,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     }
     if (GetModuleFileNameA(NULL, self, sizeof(self)) == 0 ||
         !inst_nt_pkg_root(self, p->Root, sizeof(p->Root))) {
-        say("Setup must run from the package's tools\\rdcuinst\\ folder. "
+        reject("Setup must run from the package's tools\\rdcuinst\\ folder. "
             "Unzip the WHOLE package and run tools\\rdcuinst\\RDCUINST.EXE "
             "from it.\n");
         return 0;
@@ -1149,14 +1168,14 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     if (r->Dir != NULL && r->Dir[0] != '\0' &&
         !inst_eq(r->Dir, inst_family_dir(INST_FAM_WW)) &&
         !inst_eq(r->Dir, inst_family_dir(INST_FAM_NT86))) {
-        say("/dir %s: on this Windows the package's folder is %s.\n", r->Dir,
+        reject("/dir %s: on this Windows the package's folder is %s.\n", r->Dir,
             inst_family_dir(INST_FAM_WW));
         return 0;
     }
     if (!join(p->Ww, sizeof(p->Ww), p->Root, inst_family_dir(INST_FAM_WW)) ||
         GetSystemDirectoryA(p->Sys, sizeof(p->Sys)) == 0 ||
         !join(p->Drv, sizeof(p->Drv), p->Sys, "drivers")) {
-        say("Setup could not make its folders' names. Nothing has been "
+        reject("Setup could not make its folders' names. Nothing has been "
             "changed.\n");
         return 0;
     }
@@ -1179,7 +1198,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             else if (state != NTI_ABSENT) bad = 1;
         }
         if (bad || (count != 0 && count != 3)) {
-            say("The printer set is incomplete or unreadable. Nothing has been changed.\n");
+            reject("The printer set is incomplete or unreadable. Nothing has been changed.\n");
             return 0;
         }
     }
@@ -1188,6 +1207,9 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         unsigned char *b;
         unsigned long n = 0;
         int st;
+        if (!reading()) {
+            return 0;
+        }
         if (!pkg_path(p, ntwDefs[i].Inf, path, sizeof(path))) {
             continue;
         }
@@ -1196,7 +1218,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             char image[NTI_PATH];
             if (!pkg_path(p, ntwDefs[i].Image, image, sizeof(image)) ||
                 file_state(image) != NTI_ABSENT) {
-                say("The package is incomplete: %s is missing. Unzip the whole "
+                reject("The package is incomplete: %s is missing. Unzip the whole "
                     "package. Nothing has been changed.\n", path);
                 return 0;
             }
@@ -1207,26 +1229,26 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         }
         b = st == NTI_PRESENT ? file_read(path, &n) : NULL;
         if (b == NULL) {
-            say("%s could not be read. Nothing has been changed.\n", path);
+            reject("%s could not be read. Nothing has been changed.\n", path);
             return 0;
         }
         if (!pkg_path(p, ntwDefs[i].Image, path, sizeof(path)) ||
             file_state(path) != NTI_PRESENT) {
             free(b);
-            say("The package is incomplete: %s is missing. Unzip the whole "
+            reject("The package is incomplete: %s is missing. Unzip the whole "
                 "package. Nothing has been changed.\n", path);
             return 0;
         }
         p->D[i] = (NTI_DRV *)malloc(sizeof(NTI_DRV));
         if (p->D[i] == NULL || !inst_nt_inf_load(&inf, (const char *)b, n)) {
             free(b);
-            say("Out of memory.\n");
+            reject("Out of memory.\n");
             return 0;
         }
         free(b);
         if (!inst_nt_drv_read(&inf, ntwDefs[i].Name, ntwDefs[i].Image,
                               ntwDefs[i].PciType, p->D[i])) {
-            say("%s: this Setup cannot read it (error %d). Nothing has been "
+            reject("%s: this Setup cannot read it (error %d). Nothing has been "
                 "changed.\n", ntwDefs[i].Inf, p->D[i]->Error);
             inst_nt_inf_free(&inf);
             return 0;
@@ -1234,31 +1256,31 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         inst_nt_inf_free(&inf);
         if (ntwDefs[i].Inf2 != NULL) {
             if (!pkg_path(p, ntwDefs[i].Inf2, path, sizeof(path))) {
-                say("The package is incomplete: %s is not in its file table. "
+                reject("The package is incomplete: %s is not in its file table. "
                     "Nothing has been changed.\n", ntwDefs[i].Inf2);
                 return 0;
             }
             st = file_state(path);
             if (st == NTI_ABSENT) {
-                say("The package is incomplete: %s is missing. Unzip the whole "
+                reject("The package is incomplete: %s is missing. Unzip the whole "
                     "package. Nothing has been changed.\n", path);
                 return 0;
             }
             b = st == NTI_PRESENT ? file_read(path, &n) : NULL;
             if (b == NULL) {
-                say("%s could not be read. Nothing has been changed.\n", path);
+                reject("%s could not be read. Nothing has been changed.\n", path);
                 return 0;
             }
             if (!inst_nt_inf_load(&inf, (const char *)b, n)) {
                 free(b);
-                say("Out of memory.\n");
+                reject("Out of memory.\n");
                 return 0;
             }
             free(b);
             st = inst_nt_drv_add(&inf, ntwDefs[i].PciType, p->D[i]);
             inst_nt_inf_free(&inf);
             if (!st) {
-                say("%s: this Setup cannot read it (error %d). Nothing has been "
+                reject("%s: this Setup cannot read it (error %d). Nothing has been "
                     "changed.\n", ntwDefs[i].Inf2, p->D[i]->Error);
                 return 0;
             }
@@ -1268,7 +1290,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         }
     }
     if (!any) {
-        say("The package's %s folder holds none of this Windows' INFs "
+        reject("The package's %s folder holds none of this Windows' INFs "
             "(rdcuxhcw.inf, rdcuehcw.inf, rdcucmw.inf). Unzip the whole "
             "package. Nothing has been changed.\n",
             inst_family_dir(INST_FAM_WW));
@@ -1303,7 +1325,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     }
     if (!inst_nt_boxes(rule, tick, untick, p->Carried, p->Boxes, why,
                        sizeof(why))) {
-        say("Cannot continue: %s Nothing has been changed.\n", why);
+        reject("Cannot continue: %s Nothing has been changed.\n", why);
         return 0;
     }
     for (i = 0; i < NTW_DEFS; i++) {
@@ -1312,13 +1334,24 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             p->In[i] = inst_nt_drv_in(p->D[i]);
         }
     }
-    if (!net_read(&p->NetWas)) {
-        say("RdcUsbCmNet could not be read. Nothing has been changed.\n");
+    if (!reading()) {
         return 0;
     }
+    if (!net_read(&p->NetWas)) {
+        reject("RdcUsbCmNet could not be read. Nothing has been changed.\n");
+        return 0;
+    }
+    p->NetOffered = p->D[2] != NULL && p->D[5] != NULL;
     p->Net = r->TbNet ? 1 : r->NoTbNet ? 0 : p->NetWas;
+    if (fr->Reading != NULL && !p->NetOffered) {
+        p->Net = 0;
+    }
+    if (r->NoThunderbolt) {
+        p->In[2] = 0;
+        p->Net = 0;
+    }
     if (r->TbNet && (p->D[2] == NULL || p->D[5] == NULL)) {
-        say("/tbnet: this package has no Thunderbolt networking driver for "
+        reject("/tbnet: this package has no Thunderbolt networking driver for "
             "this system\n");
         return 0;
     }
@@ -1367,7 +1400,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         }
         if (!pkg_path(p, ntwDefs[i].Extra, path, sizeof(path)) ||
             file_state(path) != NTI_PRESENT) {
-            say("The package is incomplete: %s is missing. Unzip the whole "
+            reject("The package is incomplete: %s is missing. Unzip the whole "
                 "package. Nothing has been changed.\n", ntwDefs[i].Extra);
             return 0;
         }
@@ -1389,7 +1422,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             }
             there = key_there(path);
             if (there == NTI_UNREAD) {
-                say("Setup could not read HKLM\\%s. Nothing has been "
+                reject("Setup could not read HKLM\\%s. Nothing has been "
                     "changed.\n", path);
                 return 0;
             }
@@ -1407,7 +1440,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
                  p->D[i] != NULL && p->In[i], p->Gb[i]);
         }
         if (out && !stays) {
-            say("With these boxes every driver of this package that is "
+            reject("With these boxes every driver of this package that is "
                 "installed would be taken out and none installed: that is "
                 "the uninstall. Run tools\\rdcuinst\\RDCUINST.EXE /uninstall "
                 "instead. Nothing has been changed.\n");
@@ -1430,14 +1463,14 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         logl("ntinst: %s: key %d, Start %d (type %lu, %lu): %d\n", path, key,
              start, type, value, c);
         if (c == 1) {
-            say("HKLM\\%s has a Start value other than 4, so Windows' own "
+            reject("HKLM\\%s has a Start value other than 4, so Windows' own "
                 "loader could start %s beside rdc-winwdm's host. Remove that "
                 "service (or set its Start to 4) first. Nothing has been "
                 "changed.\n", path, ntwDefs[i].Image);
             return 0;
         }
         if (c == 2) {
-            say("Setup could not read HKLM\\%s. Nothing has been changed.\n",
+            reject("Setup could not read HKLM\\%s. Nothing has been changed.\n",
                 path);
             return 0;
         }
@@ -1477,7 +1510,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     install_dir(r, p->Dir, sizeof(p->Dir), p->Prev, sizeof(p->Prev),
                 &carryDir);
     if (p->Dir[0] == '\0') {
-        say("The install folder's name is too long. Nothing has been "
+        reject("The install folder's name is too long. Nothing has been "
             "changed.\n");
         return 0;
     }
@@ -1521,7 +1554,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         free(rb[0]);
         free(rb[1]);
         if (c < 0) {
-            say("The record of an earlier install (%s in %s or %s) is not "
+            reject("The record of an earlier install (%s in %s or %s) is not "
                 "whole, or holds more than Setup can carry. Uninstall with "
                 "it first, or remove it by hand. Nothing has been changed.\n",
                 NTI_REC_NAME, p->Prev[0] != '\0' ? p->Prev : "-", p->Dir);
@@ -1562,7 +1595,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             RegCloseKey(k);
         }
         if (e != ERROR_SUCCESS && !absent_err(e)) {
-            say("Setup could not read which files Windows changes at its next "
+            reject("Setup could not read which files Windows changes at its next "
                 "start (error %lu). Nothing has been changed.\n",
                 (unsigned long)e);
             return 0;
@@ -1612,7 +1645,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     /* A system installed from the NT driver disk (question 1696). */
     p->Boot = boot_read(p->BootPath, sizeof(p->BootPath));
     if (p->Boot < 0) {
-        say("Setup could not read HKLM\\%s. Nothing has been changed.\n",
+        reject("Setup could not read HKLM\\%s. Nothing has been changed.\n",
             NTI_BOOT_KEY);
         return 0;
     }
@@ -1625,7 +1658,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     return 1;
 }
 
-static void plan_say(const NTW_PLAN *p)
+static void plan_say(const NTW_PLAN *p, int held)
 {
     int t;
     int i;
@@ -1661,6 +1694,10 @@ static void plan_say(const NTW_PLAN *p)
             say("  %s: installed; left as it is (its boxes are unticked; "
                 "/no%s gives its controllers back)\n", d->Image,
                 ntwDefs[i].PciType == NTI_T_XHCI ? "xhci" : "ehci");
+            continue;
+        }
+        if (held && !p->In[i] && (i == 2 || i == 5)) {
+            say("  %s: unticked: left out\n", d->Image);
             continue;
         }
         if (!p->In[i] && i >= NTW_AUDIO_FIRST) {
@@ -1707,7 +1744,8 @@ static void plan_say(const NTW_PLAN *p)
     }
     if (p->Boot) {
         /* Roadmap question 1696. */
-        if (p->BootSource[0] != '\0' && file_state(p->BootSource) == NTI_PRESENT) {
+        if (held ? p->BootReplace : p->BootSource[0] != '\0' &&
+                                   file_state(p->BootSource) == NTI_PRESENT) {
             say("  rdcuboot.sys: this system was installed from the RDC USB "
                 "driver disk; %s is replaced by this package's, so that the "
                 "drivers it holds for the system's start match the files; "
@@ -2332,7 +2370,7 @@ static int set_defaults_clear(NTW_RUN *r)
     return inst_nt_rec_set_defaults(recText, mw_drop, r);
 }
 
-static int run_install(NTW_RUN *r, NTW_PLAN *p)
+static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
 {
     char path[MAX_PATH + 1];
     char key[NTI_PATH];
@@ -2423,8 +2461,9 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p)
                     say("hidclass.sys: copied (%lu bytes).\n", n);
                 }
             }
-            if (!failed && p->BootSource[0] != '\0' &&
-                file_state(p->BootSource) == NTI_PRESENT &&
+            if (!failed && (held ? p->BootReplace :
+                            p->BootSource[0] != '\0' &&
+                            file_state(p->BootSource) == NTI_PRESENT) &&
                 !boot_replace(r, p, p->BootSource)) {
                 failed = 1;
             }
@@ -2614,8 +2653,19 @@ static int set_delete_one(const char *name)
     return ok;
 }
 
-/* The uninstall's array, given back by ntw_run_body on every way out. */
-static NTW_UN *unHeld;
+typedef struct _NTW_REMOVE {
+    NTW_UN *Entries;
+    char Dir[MAX_PATH + 1];
+    int Count;
+    int Any;
+    int Boot;
+    int AudioHeld;
+} NTW_REMOVE;
+
+struct _NTW_PREPARED {
+    NTW_PLAN *Install;
+    NTW_REMOVE Remove;
+};
 
 /* Both AV keys must be gone before removing their recorded files. */
 static int audio_keys_absent(void)
@@ -2644,42 +2694,38 @@ static int audio_file_name(const char *path)
     return 0;
 }
 
-static int run_uninstall(NTW_RUN *r)
+static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
 {
     NTW_UN *un = NULL;
-    char dir[MAX_PATH + 1];
+    char *dir = p->Dir;
     char drv[MAX_PATH + 1];
     char sys[MAX_PATH + 1];
-    char path[NTI_PATH];
     int count;
     int i;
-    int failed = 0;
     int any = 0;
     int boot;
     int audioHeld = 0;
-    int audioGone;
     int fallback;
-    HKEY k;
 
     {
         char prev[MAX_PATH + 1];
         int carryDir;
-        install_dir(r, dir, sizeof(dir), prev, sizeof(prev), &carryDir);
+        install_dir(r, dir, sizeof(p->Dir), prev, sizeof(prev), &carryDir);
     }
     if (GetSystemDirectoryA(sys, sizeof(sys)) == 0 ||
         !join(drv, sizeof(drv), sys, "drivers")) {
         return INST_EXIT_FAILED;
     }
     count = un_read(dir, &un);
-    unHeld = un;
+    p->Entries = un;
     fallback = count < 0;
     if (fallback) {
         un = (NTW_UN *)calloc(NTW_DEFS * 2 + 2, sizeof(NTW_UN));
         if (un == NULL) {
-            say("Out of memory.\n");
+            reject("Out of memory.\n");
             return INST_EXIT_REFUSED;
         }
-        unHeld = un;
+        p->Entries = un;
         /* Only the other hosted drivers are eligible for the fallback
          * inventory (design records 0024 section 9 and 0097). */
         say("No readable install record in %s. Setup looks for other "
@@ -2716,7 +2762,7 @@ static int run_uninstall(NTW_RUN *r)
     if (boot == NTI_UNREAD) {
         /* Not known whether the system starts through the hosted
          * drivers: nothing is taken away (question 1696). */
-        say("Setup could not read HKLM\\%s, so it cannot tell whether this "
+        reject("Setup could not read HKLM\\%s, so it cannot tell whether this "
             "system starts through rdc-winwdm's host. Nothing has been "
             "changed.\n", NTI_BOOT_KEY);
         return INST_EXIT_REFUSED;
@@ -2725,6 +2771,9 @@ static int run_uninstall(NTW_RUN *r)
     say("The uninstall:\n");
     for (i = 0; i < count; i++) {
         NTW_UN *e = &un[i];
+        if (!reading()) {
+            return INST_EXIT_REFUSED;
+        }
         if (e->Kind == NTI_REC_SET) {
             continue;   /* the machine-wide values, by the table below */
         }
@@ -2777,6 +2826,10 @@ static int run_uninstall(NTW_RUN *r)
             e->Action = inst_nt_file_remove(st, e->Recorded, e->Size, e->Sha,
                                             size, sha, ours);
             if (e->Action == NTI_RM_REMOVE) {
+                if (fr->Reading != NULL) {
+                    e->Size = size;
+                    inst_copy(e->Sha, sha, sizeof(e->Sha));
+                }
                 say("  %s: removed\n", e->Path);
                 any = 1;
             } else if (e->Action == NTI_RM_LEAVE) {
@@ -2802,6 +2855,12 @@ static int run_uninstall(NTW_RUN *r)
             any = 1;
         }
     }
+    if (fr->Reading != NULL && set_recorded(un, count, "RdcUsbCmNet")) {
+        say("  HKLM\\%s\\RdcUsbCmNet: %s\n", INST_MW_KEY,
+            inst_nt_boot_keeps(boot, NTI_REC_SET) ?
+            "the saved value is kept" : "the saved value is deleted");
+        any |= !inst_nt_boot_keeps(boot, NTI_REC_SET);
+    }
     if (!any) {
         say(fallback ? "  no entries found for removal\n" :
                        "  nothing of this package is installed\n");
@@ -2817,21 +2876,41 @@ static int run_uninstall(NTW_RUN *r)
             "them by hand on a system that does not.\n");
     }
     say("\n");
-    if (r->List) {
-        say("/list: nothing was changed.\n");
-        return INST_EXIT_DONE;
-    }
-    if (r->Window) {
-        window_note(1);
-        return INST_EXIT_REFUSED;
-    }
-    if (!any) {
-        return INST_EXIT_DONE;
-    }
-    if (r->Yes) {
-        say("/yes given: continuing without typing REMOVE.\n\n");
-    } else if (!ask_remove()) {
-        return INST_EXIT_REFUSED;
+    p->Count = count;
+    p->Any = any;
+    p->Boot = boot;
+    p->AudioHeld = audioHeld;
+    return -1;
+}
+
+static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
+{
+    NTW_UN *un = p->Entries;
+    int count = p->Count;
+    int boot = p->Boot;
+    const char *dir = p->Dir;
+    char path[NTI_PATH];
+    int failed = 0;
+    int audioGone;
+    int i;
+    HKEY k;
+
+    if (fr->Reading != NULL) {
+        /* A separate program may have replaced a file while Summary was
+         * open. Refuse before removing the hosted keys in that case. */
+        for (i = 0; i < count; i++) {
+            unsigned long size;
+            char sha[65];
+
+            if (un[i].Kind != NTI_REC_KEY && un[i].Kind != NTI_REC_SET &&
+                un[i].Action == NTI_RM_REMOVE &&
+                (!file_hash(un[i].Path, &size, sha) || size != un[i].Size ||
+                 !inst_eq(sha, un[i].Sha))) {
+                say("Setup could not verify %s again. Nothing has been changed.\n",
+                    un[i].Path);
+                return INST_EXIT_REFUSED;
+            }
+        }
     }
     /* The keys first, so that the host takes nothing more at its next
      * start; then the setting values; then the files. */
@@ -2884,7 +2963,7 @@ static int run_uninstall(NTW_RUN *r)
             }
         }
     }
-    if (!failed && !audioHeld && r->Changed) {
+    if (!failed && !p->AudioHeld && r->Changed) {
         if (join(path, sizeof(path), dir, NTI_REC_NAME)) {
             (void)DeleteFileA(path);
         }
@@ -2912,6 +2991,51 @@ static int run_uninstall(NTW_RUN *r)
     return end_code(failed);
 }
 
+static int run_uninstall(NTW_RUN *r)
+{
+    NTW_REMOVE p;
+    int code;
+
+    memset(&p, 0, sizeof(p));
+    code = uninstall_read(r, &p);
+    if (code >= 0) {
+        free(p.Entries);
+        return code;
+    }
+    if (r->List) {
+        say("/list: nothing was changed.\n");
+        code = INST_EXIT_DONE;
+    } else if (r->Window) {
+        window_note(1);
+        code = INST_EXIT_REFUSED;
+    } else if (!p.Any) {
+        code = INST_EXIT_DONE;
+    } else if (!r->Yes && !ask_remove()) {
+        code = INST_EXIT_REFUSED;
+    } else {
+        if (r->Yes) {
+            say("/yes given: continuing without typing REMOVE.\n\n");
+        }
+        code = uninstall_apply(r, &p);
+    }
+    free(p.Entries);
+    return code;
+}
+
+static void install_plan_say(const NTW_PLAN *p, int held)
+{
+    plan_say(p, held);
+    {
+        /* rdc-winwdm's WPA supplicant, whether it is installed (design
+         * record 0069): the line the plan shows, nothing installed. */
+        const char *w = inst_eng_wpa_plan();
+
+        if (w != NULL) {
+            say("%s\n", w);
+        }
+    }
+}
+
 /* The run, its guard given back on every way out. */
 static int ntw_run_body(NTW_RUN *r)
 {
@@ -2922,10 +3046,7 @@ static int ntw_run_body(NTW_RUN *r)
         return INST_EXIT_REFUSED;
     }
     if (r->Uninstall) {
-        code = run_uninstall(r);
-        free(unHeld);
-        unHeld = NULL;
-        return code;
+        return run_uninstall(r);
     }
     p = (NTW_PLAN *)calloc(1, sizeof(NTW_PLAN));
     if (p == NULL) {
@@ -2937,16 +3058,7 @@ static int ntw_run_body(NTW_RUN *r)
         free(p);
         return INST_EXIT_REFUSED;
     }
-    plan_say(p);
-    {
-        /* rdc-winwdm's WPA supplicant, whether it is installed (design
-         * record 0069): the line the plan shows, nothing installed. */
-        const char *w = inst_eng_wpa_plan();
-
-        if (w != NULL) {
-            say("%s\n", w);
-        }
-    }
+    install_plan_say(p, 0);
     if (r->List) {
         say("/list: nothing was changed.\n");
         code = INST_EXIT_DONE;
@@ -2959,27 +3071,39 @@ static int ntw_run_body(NTW_RUN *r)
         if (r->Yes) {
             say("Install the drivers - continuing (/yes).\n\n");
         }
-        code = run_install(r, p);
+        code = run_install(r, p, 0);
     }
     plan_free(p);
     free(p);
     return code;
 }
 
-int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f)
+static int ntw_start(NTW_RUN *r, const NTW_FRONT *f)
 {
-    int code;
-
     fr = f;
     r->Changed = 0;
     say("Windows NT %s with rdc-winwdm (%s).\n\n",
         r->Kind == WWDM_SYS_NT4 ? "4.0" : "3.x",
         r->Found != NULL ? r->Found : "found");
     if (r->Refused) {
-        say("Cannot continue: %s is not taken on this Windows. Nothing has "
+        reject("Cannot continue: %s is not taken on this Windows. Nothing has "
             "been changed.\n", r->RefusedWhy != NULL ? r->RefusedWhy
                                                      : "a switch");
         return INST_EXIT_REFUSED;
+    }
+    return -1;
+}
+
+int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f)
+{
+    int code = ntw_start(r, f);
+
+    if (code >= 0) {
+        return code;
+    }
+    /* The engine already holds this same event except on /list. */
+    if (!r->List) {
+        return ntw_run_body(r);
     }
     if (!guard_take()) {
         return INST_EXIT_REFUSED;
@@ -2988,4 +3112,80 @@ int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f)
     CloseHandle(ntwGuard);
     ntwGuard = NULL;
     return code;
+}
+
+void inst_ntw_discard(NTW_PREPARED *held)
+{
+    if (held != NULL) {
+        if (held->Install != NULL) {
+            plan_free(held->Install);
+            free(held->Install);
+        }
+        free(held->Remove.Entries);
+        free(held);
+    }
+}
+
+int inst_ntw_prepare(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED **held,
+                     NTW_CHOICES_STATE *choices)
+{
+    NTW_PREPARED *p;
+    int code = ntw_start(r, f);
+    int i;
+
+    if (code >= 0 || !reading() || !winusb_check()) {
+        return INST_EXIT_REFUSED;
+    }
+    p = (NTW_PREPARED *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        reject("Out of memory.\n");
+        return INST_EXIT_REFUSED;
+    }
+    *held = p;
+    if (r->Uninstall) {
+        return uninstall_read(r, &p->Remove);
+    }
+    p->Install = (NTW_PLAN *)calloc(1, sizeof(*p->Install));
+    if (p->Install == NULL) {
+        reject("Out of memory.\n");
+        return INST_EXIT_REFUSED;
+    }
+    if (!plan_make(r, p->Install) || !reading()) {
+        return INST_EXIT_REFUSED;
+    }
+    p->Install->BootReplace = p->Install->BootSource[0] != '\0' &&
+                              file_state(p->Install->BootSource) == NTI_PRESENT;
+    install_plan_say(p->Install, 1);
+    for (i = 0; i < NTI_TYPES; i++) {
+        choices->Offered[i] = p->Install->Carried[i];
+        choices->On[i] = p->Install->Boxes[i];
+    }
+    choices->Offered[NTW_C_TB] = p->Install->D[2] != NULL;
+    choices->On[NTW_C_TB] = p->Install->In[2];
+    choices->Offered[NTW_C_NET] = p->Install->NetOffered;
+    choices->On[NTW_C_NET] = p->Install->NetOffered &&
+                             p->Install->In[2] && p->Install->Net;
+    choices->Offered[NTW_C_AUDIO] = p->Install->AudioSet == NTI_PRESENT;
+    choices->On[NTW_C_AUDIO] = p->Install->Audio;
+    return -1;
+}
+
+int inst_ntw_confirm(const NTW_RUN *r, const NTW_FRONT *f,
+                     const NTW_PREPARED *held)
+{
+    fr = f;
+    if (r->Uninstall && !held->Remove.Any) {
+        return INST_EXIT_DONE;
+    }
+    if (r->Uninstall ? ask_remove() : ask_yes("Install the drivers")) {
+        return -1;
+    }
+    return INST_EXIT_REFUSED;
+}
+
+int inst_ntw_apply(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED *held)
+{
+    fr = f;
+    return r->Uninstall ? uninstall_apply(r, &held->Remove) :
+                          run_install(r, held->Install, 1);
 }

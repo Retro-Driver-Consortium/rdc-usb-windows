@@ -6276,3 +6276,116 @@ const char *tr_eject_open_text(int kind)
                "was closed.";
     }
 }
+
+int tr_tree_rows(TR_TREE_NODE *nodes, int count, TR_TREE_ROW *rows)
+{
+    int root = -1;
+    int depth = 0;
+    int used = 0;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        nodes[i].FirstChild = -1;
+    }
+    /* Model nodes need not be contiguous by subtree. Prepending in
+     * reverse index order preserves the old TreeView's sibling order. */
+    for (i = count - 1; i >= 0; i--) {
+        int parent = nodes[i].Parent;
+        int *head = parent < 0 ? &root : &nodes[parent].FirstChild;
+        nodes[i].NextSibling = *head;
+        *head = i;
+    }
+    i = root;
+    while (i >= 0) {
+        rows[used].Node = i;
+        rows[used].Depth = depth;
+        rows[used++].Mark = nodes[i].FirstChild < 0 ? ' ' :
+                            nodes[i].Expanded ? '-' : '+';
+        if (nodes[i].FirstChild >= 0 && nodes[i].Expanded) {
+            i = nodes[i].FirstChild;
+            depth++;
+            continue;
+        }
+        while (i >= 0 && nodes[i].NextSibling < 0) {
+            i = nodes[i].Parent;
+            depth--;
+        }
+        if (i >= 0) {
+            i = nodes[i].NextSibling;
+        }
+    }
+    return used;
+}
+
+int tr_tree_row_for_node(const TR_TREE_ROW *rows, int count, int node)
+{
+    int i;
+    for (i = 0; i < count; i++) {
+        if (rows[i].Node == node) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int tr_tree_restore(const TR_TREE_NODE *nodes, int count, const char *key)
+{
+    int i;
+    if (*key != '\0') {
+        for (i = 0; i < count; i++) {
+            if (strcmp(nodes[i].Key, key) == 0) {
+                return i;
+            }
+        }
+    }
+    return count == 0 ? -1 : 0;
+}
+
+void tr_tree_reveal(TR_TREE_NODE *nodes, int node)
+{
+    while (node >= 0 && nodes[node].Parent >= 0) {
+        node = nodes[node].Parent;
+        nodes[node].Expanded = 1;
+    }
+}
+
+int tr_tree_step(TR_TREE_NODE *nodes, int node, int action)
+{
+    TR_TREE_NODE *n;
+    if (node < 0) {
+        return node;
+    }
+    n = &nodes[node];
+    switch (action) {
+    case TR_TREE_TOGGLE:
+        if (n->FirstChild >= 0) {
+            n->Expanded = !n->Expanded;
+        }
+        break;
+    case TR_TREE_LEFT:
+        if ((!n->Expanded || n->FirstChild < 0) && n->Parent >= 0) {
+            return n->Parent;
+        }
+        n->Expanded = 0;
+        break;
+    case TR_TREE_RIGHT:
+        if (n->Expanded && n->FirstChild >= 0) {
+            return n->FirstChild;
+        }
+        /* Fall through: the first Right opens the branch. */
+    case TR_TREE_EXPAND:
+        if (n->FirstChild >= 0) {
+            n->Expanded = 1;
+        }
+        break;
+    case TR_TREE_COLLAPSE:
+        n->Expanded = 0;
+        break;
+    }
+    return node;
+}
+
+int tr_tree_pane_height(int height, int status_height)
+{
+    return height > status_height ? height - status_height : 0;
+}

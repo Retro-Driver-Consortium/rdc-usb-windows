@@ -234,7 +234,7 @@ int inst_cls_stor_pending(int carried, int outcome, int chosen,
 int inst_cls_stor_put_done(int put);
 
 /* The test set of rdc-usb-function-drivers (design record 0012, section
- * 11.10): the 98 SE UAC1 choice copies its USBDRV folder for testing.
+ * 11.10): the 98 SE test set is copied to its USBDRV folder.
  * INST_TST_DIR identifies the earlier layout for cleanup. */
 #define INST_TST_DIR        "TEST"
 #define INST_TST_COUNT      1

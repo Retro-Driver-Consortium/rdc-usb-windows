@@ -1046,6 +1046,31 @@ int inst_nusb_parent(const char *const *ids, int n, const char *parentId)
     return -1;
 }
 
+/* 98 first edition's own four USB drivers (frameworks.csv, "98 FE", 4.10.0.1998;
+ * design record 0226): NUSB does not install there, so these are the system's
+ * own bytes with no NUSB. */
+#define FE_USBD     "25E843C95221CF5A6A464F2373E7F99F7164A1A451E2E1EE670FF81E1A4A9C59"
+#define FE_USBHUB     "20F095F3E9DCD79BC8E42E2CE9BDAE8E1C8E0BA0F21F6DF860B8D134356D585F"
+#define FE_UHCD     "2199CB6C2930BBE64E5260B16C3B78AFC78759F1064A32A43FED225A96C67FFB"
+#define FE_OPENHCI     "2E672222C6BAEE0E81194795B244BAF6B90D74BB8F144F348157B2ACD31A1B27"
+
+/* The system's own bytes of file i: 98 SE's (the table), or the first
+ * edition's where the input says that is the system. */
+static const char *se_hash(const NUSB_INPUT *in, int i)
+{
+    if (in->Fe) {
+        const char *n = instNusbFile[i].Name;
+
+        if (eq_nocase(n, "USBD.SYS")) return FE_USBD;
+        if (eq_nocase(n, "USBHUB.SYS")) return FE_USBHUB;
+        if (eq_nocase(n, "UHCD.SYS")) return FE_UHCD;
+        if (eq_nocase(n, "OPENHCI.SYS")) return FE_OPENHCI;
+        /* The first edition has no NTMAP.SYS (frameworks.csv). */
+        if (eq_nocase(n, "NTMAP.SYS")) return NUSB_NO;
+    }
+    return instNusbFile[i].Se;
+}
+
 /* 1 when what was read of file i is what want says: NUSB_NO absent,
  * NUSB_ANY bytes that are no profile's (98 SE's own INF, whose bytes this
  * table does not hold; a missing one is not NUSB's doing either), else
@@ -1065,8 +1090,8 @@ static int is(const NUSB_INPUT *in, int i, const char *want)
     if (f->State != NUSB_PRESENT) {
         /* 98 SE's own copy, not yet put in place (SeMayLack). */
         return want[0] == '*' ||
-               (instNusbFile[i].SeMayLack && instNusbFile[i].Se[0] != '*' &&
-                strcmp(want, instNusbFile[i].Se) == 0);
+               (instNusbFile[i].SeMayLack && se_hash(in, i)[0] != '*' &&
+                strcmp(want, se_hash(in, i)) == 0);
     }
     if (want[0] != '*') {
         return strcmp(f->Hash, want) == 0;
@@ -1093,7 +1118,7 @@ static int known(const NUSB_INPUT *in, int i)
             return 1;
         }
     }
-    return is(in, i, instNusbFile[i].Se);
+    return is(in, i, se_hash(in, i));
 }
 
 /* A part against a profile (NUSB_P_NONE: against 98 SE alone). */
@@ -1111,7 +1136,7 @@ static int part_state(const NUSB_INPUT *in, int profile, int part)
         if (in->File[i].State == NUSB_UNREAD) {
             return NUSB_PS_UNREAD;
         }
-        if (!is(in, i, instNusbFile[i].Se)) {
+        if (!is(in, i, se_hash(in, i))) {
             se = 0;
         }
         if (profile == NUSB_P_NONE ||
@@ -1314,7 +1339,7 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
     r->StorByNusb = in->StorNusb > 0 || in->UnitNusb > 0;
 
     for (i = 0; i < NUSB_FILES; i++) {
-        if (!is(in, i, instNusbFile[i].Se)) {
+        if (!is(in, i, se_hash(in, i))) {
             clean = 0;
         }
     }
@@ -1387,7 +1412,7 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
             const NUSB_FILE *t = &instNusbFile[i];
             const NUSB_FILE_IN *f = &in->File[i];
             const char *want = r->Profile != NUSB_P_NONE ?
-                               t->Hash[r->Profile] : t->Se;
+                               t->Hash[r->Profile] : se_hash(in, i);
 
             if (f->State == NUSB_UNREAD) {
                 sprintf(text, "%s: could not be read", t->Name);
@@ -1465,8 +1490,8 @@ int inst_nusb_file_owner(const NUSB_INPUT *in, const char *name)
     if (in->File[i].State == NUSB_UNREAD) {
         return NUSB_FO_UNREAD;
     }
-    if (instNusbFile[i].Se[0] != '\0' && instNusbFile[i].Se[0] != '*' &&
-        strcmp(in->File[i].Hash, instNusbFile[i].Se) == 0) {
+    if (se_hash(in, i)[0] != '\0' && se_hash(in, i)[0] != '*' &&
+        strcmp(in->File[i].Hash, se_hash(in, i)) == 0) {
         return NUSB_FO_SE;
     }
     if (inst_nusb_se_media(i) != NULL &&

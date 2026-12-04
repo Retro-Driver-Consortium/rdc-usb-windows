@@ -212,10 +212,17 @@ try {
         $objs += $o
     }
     $rsp = Join-Path $Dir "link.rsp"
-    $linkArgs = @("/nologo", "/VXD", "/IGNORE:4078,4070", "/NODEFAULTLIB", "/DEF:$Storage\rdcumsbv.def",
+    $linkArgs = @("/nologo", "/VXD", "/NODEFAULTLIB", "/SECTION:LDATA_vxdpn,ERW", "/SECTION:LCONST_vxdpn,ER", "/DEF:$Storage\rdcumsbv.def",
         "/MAP:$Dir\$Name.map", "/OUT:$vxd") + $objs
     [IO.File]::WriteAllText($rsp, (($linkArgs | ForEach-Object { '"' + $_ + '"' }) -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
-    [void](Run "$vc\LINK.EXE" @("@$rsp"))
+    # No linker diagnostic is allowed (record 0223): the definition file's
+    # three classes and the two /SECTION flags leave nothing to suppress.
+    $linkText = Run "$vc\LINK.EXE" @("@$rsp")
+    $linkWarn = @($linkText | Where-Object { $_ -match '(?i)\b(LNK\d+|warning)\b' })
+    if ($linkWarn.Count -gt 0) {
+        $linkWarn | Select-Object -First 10 | ForEach-Object { Write-Host "   $_" }
+        throw "LINK.EXE printed a diagnostic (see $script:log)"
+    }
     foreach ($x in @("$Name.lib", "$Name.exp")) { if (Test-Path -LiteralPath "$Dir\$x") { Remove-Item -LiteralPath "$Dir\$x" -Force } }
     $head = (Run "$vc\LINK.EXE" @("/dump", "/headers", $vxd)) -join "`n"
     if ($head -notmatch "(?m)^File Type: VXD") { throw "${Name}.VXD: not a VxD" }
@@ -227,12 +234,25 @@ try {
     # are PRELOAD NONDISCARDABLE; runtime heap/DMA is additional.
     $objectAt = $le + [BitConverter]::ToInt32($b, $le + 0x40)
     $objectCount = [BitConverter]::ToInt32($b, $le + 0x44)
+    if ($objectCount -lt 1 -or $objectCount -gt 16 -or $objectAt + 24 * $objectCount -gt $b.Length) {
+        throw "${Name}.VXD: invalid LE object table"
+    }
     [long]$locked = 0
     [long]$virtual = 0
     for ($oi = 0; $oi -lt $objectCount; $oi++) {
         $size = [BitConverter]::ToUInt32($b, $objectAt + 24 * $oi)
         $virtual += $size
         $locked += ([long][Math]::Ceiling($size / 4096.0)) * 4096
+    }
+    # The class pin's definition file gives three LE objects: LCODE, LDATA
+    # and LCONST, flags 2045h, 2047h and 2045h (record 0223).
+    if ($objectCount -ne 3) { throw "${Name}.VXD: $objectCount LE objects, expected 3" }
+    $wantFlags = @(0x2045, 0x2047, 0x2045)
+    for ($oi = 0; $oi -lt 3; $oi++) {
+        $flags = [BitConverter]::ToUInt32($b, $objectAt + 24 * $oi + 8)
+        if ($flags -ne $wantFlags[$oi]) {
+            throw ("${Name}.VXD: LE object {0} flags {1:X4}h, expected {2:X4}h" -f ($oi + 1), $flags, $wantFlags[$oi])
+        }
     }
     Check-OwnNameTables $b $le $Name
 } catch {

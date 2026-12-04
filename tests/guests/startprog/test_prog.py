@@ -11,6 +11,8 @@ import struct
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -109,6 +111,34 @@ class Checks(unittest.TestCase):
         self.assertTrue(failed(R.prog_checks("SETUP.EXE", bad, None, "winwdm")))
 
 
+class KeySchedule(unittest.TestCase):
+    def test_due(self):
+        self.assertTrue(R.key_due(10, ["ret"], 10, 5, 0))
+
+    def test_not_yet_due(self):
+        self.assertFalse(R.key_due(9.9, ["ret"], 10, 5, 0))
+
+    def test_all_sent(self):
+        self.assertFalse(R.key_due(60, ["ret"], 10, 5, 1))
+
+    def test_gap(self):
+        self.assertFalse(R.key_due(14.9, ["ret", "tab"], 10, 5, 1))
+        self.assertTrue(R.key_due(15, ["ret", "tab"], 10, 5, 1))
+
+    def test_no_keys(self):
+        self.assertFalse(R.key_due(60, [], 10, 5, 0))
+
+    def test_finished_run_sends_no_due_key(self):
+        run = SimpleNamespace(a=SimpleNamespace(keys="ret", keys_after=0,
+                                                keys_gap=5, timeout=60),
+                              g=SimpleNamespace(q=Mock()), run="fixture", scale=1)
+        with patch.object(R.floppy, "get", return_value=b"DONE") as get_done, \
+                patch.object(R.W, "say"), patch.object(R.time, "sleep"):
+            self.assertEqual(R.ProgNtRun.wait_for_done(run, Mock()), 0)
+        get_done.assert_called_once_with(os.path.join("fixture", "floppy.img"), "DONE.TXT")
+        run.g.q.key.assert_not_called()
+
+
 class Media(unittest.TestCase):
     def test_run_files(self):
         c = R.nt_run_cmd(["SETUP.EXE", "RDCUINST.EXE"], 60, 4)
@@ -116,6 +146,50 @@ class Media(unittest.TestCase):
         self.assertIn("a:\\r2.txt", c)
         self.assertTrue(c.rstrip().endswith("echo DONE > a:\\done.txt"))
         self.assertIn("\"RdcuProg\"=\"A:\\\\RUN.BAT\"", R.W95_SETUP_REG)
+
+    def test_arguments_and_the_winwdm_step(self):
+        progs = ["tools\\rdcuinst\\RDCUINST.EXE|/console /list /nopause", "SETUP.EXE"]
+        c = R.nt_run_cmd(progs, 60, 4, True)
+        self.assertIn("d:\\tools\\rdcuinst\\RDCUINST.EXE /console /list /nopause > a:\\o1.txt", c)
+        self.assertIn("d:\\SETUP.EXE > a:\\o2.txt", c)
+        self.assertLess(c.index("hostctl host register"), c.index("a:\\r1.txt"))
+        self.assertNotIn("hostctl", R.nt_run_cmd(progs, 60, 4))
+        self.assertIn("d:\\tools\\rdcuinst\\RDCUINST.EXE /console", R.w95_run_bat(progs, 60, 4))
+        self.assertEqual(R.split_prog("A.EXE"), ("A.EXE", ""))
+        self.assertEqual(R.split_prog("A.EXE|/x /y"), ("A.EXE", "/x /y"))
+        a = R.w95_setup_autoexec(True)
+        self.assertIn("COPY B:\\WINWDM.386 C:\\WINDOWS\\WINWDM\\WINWDM.386", a)
+        self.assertLess(a.index("COPY B:"), a.index("REGEDIT"))
+        self.assertNotIn("WINWDM", R.w95_setup_autoexec())
+        self.assertIn("\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"", R.W95_WW_REG)
+
+    def test_post_lines_and_the_registration_check(self):
+        post = "copy c:\\x.log a:\\x.txt"
+        c = R.nt_run_cmd(["A.EXE"], 60, 4, False, [post])
+        self.assertLess(c.index("a:\\r1.txt"), c.index(post))
+        self.assertLess(c.index(post), c.index("echo DONE"))
+        b = R.w95_run_bat(["A.EXE"], 60, 4, False, ["dir c: > a:\\d.txt"])
+        self.assertLess(b.index("dir c:"), b.index("echo DONE"))
+        self.assertEqual(R.ww_checks("registered the WDMHOST service\nexit 0 \n")[0][1], R.PASS)
+        self.assertEqual(R.ww_checks("the WDMHOST service is already there and is left as it is\n")[0][1], R.PASS)
+        self.assertEqual(R.ww_checks("exit \n")[0][1], R.FAIL)
+        self.assertEqual(R.ww_checks(None)[0][1], R.FAIL)
+
+    def test_first_release_starts_from_the_startup_folder(self):
+        a = R.w95_setup_autoexec(True, True)
+        self.assertIn("COPY B:\\RDCURUN.BAT C:\\WINDOWS\\STARTM~1\\PROGRAMS\\STARTUP\\RDCURUN.BAT", a)
+        self.assertNotIn("REGEDIT", a)
+        self.assertIn("REGEDIT.EXE", R.w95_setup_autoexec(True, False))
+        self.assertTrue(R.w95_run_bat(["A.EXE"], 60, 4, True).split("\n")[1].startswith("regedit /s a:\\ww.reg"))
+        self.assertNotIn("regedit", R.w95_run_bat(["A.EXE"], 60, 4))
+        self.assertIn("rtm", R.W95_STARTUP_SYSTEMS)
+        self.assertNotIn("osr2", R.W95_STARTUP_SYSTEMS)
+
+    def test_stage_takes_the_file_of_a_program_with_arguments(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as w:
+            open(os.path.join(d, "A.EXE"), "wb").close()
+            staged = R.stage_progs(d, ["A.EXE|/x"], w)
+            self.assertTrue(os.path.isfile(os.path.join(staged, "A.EXE")))
 
     def test_stage_refuses_a_missing_program(self):
         with tempfile.TemporaryDirectory() as d:

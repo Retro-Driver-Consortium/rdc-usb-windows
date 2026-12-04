@@ -338,3 +338,25 @@ reset event. The RC5 98 SE present shutdown splash occurred earlier,
 at initial PnP, and has no lifecycle event receipt. Both Windows 2000
 modes reached the signing helper and returned 999 in both rounds
 before xHCI98 installation or RDC Setup.
+
+## Windows 98 SE upgrade: Insert Disk during Progress
+
+Interactive Setup from the xHCI98 3.6.0.0 snapshot (guestq run x98shots-11): during "Upgrading from xHCI98" Windows showed its Insert Disk box and then a copy dialog for `usbd.sys` on the Windows 98 SE CD-ROM, and asked for `usbd.sys` a second time for the next device install in the same Progress step. Answering with the CD's WIN98 folder let Setup reach Finish. The frames are in the curated set `w98-xhci98-upgrade-fixed`, kept outside the repository.
+
+## Windows 98 SE upgrade: no-copy controller install and missing Windows files
+
+These first readings predate the rebase onto the first-edition usbui.dll rule; the post-rebase readings follow them. Guest readings from the xHCI98 3.6.0.0 snapshot on Windows 98 SE with `/unattended /upgrade` (guestq runs x98u4-normal, x98u4-no-usbd, x98u4-no-usbui, x98u4-nocd, branch wt/x98upg2).
+
+- Normal upgrade (usbd.sys and usbui.dll present): the log reads "unattended: usbd.sys and usbui.dll in place", then "installing ... from C:\RDCUSB\rdcuxhci.inf: nocopy, required files are in place" with helper flags `force quiet nocopy`. No Insert Disk box and no copy dialog appeared; the upgrade finished ("upgrade: check passed"), and the controller shows no problem code on rdcuxhci.sys with its root hub on the RDC driver.
+- usbd.sys missing (renamed before Setup; the CD is not offered): Setup stops before any change, exit 5: "xHCI98 cannot be upgraded here: what Setup needs to put it back, if the upgrade fails, is missing or could not be read", "Nothing was changed". The log names C:\WINDOWS\System32\Drivers\usbd.sys as the missing rollback material. The prompt never arises, so the CD-unavailable case ends in this refusal.
+- usbui.dll missing: not produced in the guest. Windows 98 SE keeps usbui.dll open ("Duplicate file name or file in use" on rename), so that run was a normal upgrade. The no-copy gate for a missing or unreadable usbui.dll is covered by the host cases (test_upg.c, test_ext_eng.c).
+
+xHCI98 3.6.0.0, read from its source: on 9x its first controller install always uses the INF copy directives, so Windows may ask for usbd.sys or usbui.dll; it passes no-copy only for later jobs of the same run after a controller job copied the INF's files or the placement put the driver file in place. Its console steps and readme tell the user to type the CD's WIN98 folder or C:\WINDOWS\OPTIONS\CABS if Windows asks for usbd.sys. It has no upgrade path and no check of the two Windows files before the install.
+
+### After the rebase onto the first-edition usbui.dll rule
+
+Re-read on the rebuilt installer (branch wt/x98upg2 after the rebase; guestq runs x98u5-normal and x98u5-no-usbd, 98 SE, `/unattended /upgrade`). SHA-256 of the staged SETUP.EXE f09b46c884857424aefbaf91f9507c11b49c5f0d5389cb82ebd49fecfed72967, RDCUWIZ.EXE 161d880cfad54764b4eb08ea0b709fdd0ec450b19524997e7fb8c73b1295586c, RDCUINST.EXE ca98ab6c9408dbd969c3c90f83a8a7c74844df5e7379d99a2277646c7a3659bf (full list: x98upg2-exe-sha256-rebased.txt in the evidence folder).
+
+- Normal upgrade: "unattended: usbd.sys and usbui.dll in place", "installing ... from C:\RDCUSB\rdcuxhci.inf: nocopy, required files are in place", `FLAGS force quiet nocopy`, no Insert Disk box, "upgrade: check passed". The device dump reads `3 | status=19886ACE | problem=0 | PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\BUS_00&DEV_03&FUNC_00 | xHCI98 USB 3 Controller (Red Hat QEMU xHCI)` and, below it, `USB\RDCUXHCI_ROOT_HUB\0PCI&VEN_1B36&DEV_000D...` "USB 3 Root Hub (RDC)" with problem=0.
+- usbd.sys missing: unchanged: exit 5, "xHCI98 cannot be upgraded here ... Nothing was changed."
+- Windows 98 first edition was not read: no first-edition xHCI98 upgrade leg exists in the rig. The first-edition usbui.dll rule is covered by the host cases only.

@@ -74,7 +74,7 @@ rdcumsc.sys=1
 
 ; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
 [RdcuMsc]
-CopyFiles=RdcuMsc.Copy
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
 AddReg=RdcuMsc.AddReg
 
 [RdcuMsc.AddReg]

@@ -2,6 +2,10 @@
 
 Status: Agreed (maintainers), taken under the overnight rule.
 
+Scope: Map mode only. Own-IOS, the shipped default, has no `Enum\SCSI`
+descendant, so this fallback is never reached there (see "Scope
+correction" below).
+
 ## Defect and scope
 
 On Windows 98 SE and ME in Map mode, IOS can retain a disk instance
@@ -90,3 +94,33 @@ mapper binding and its `Enum\SCSI` descendant, then detach the disk
 and uninstall. Check for `removed (stale entry)` in the log,
 disappearance of the stale Enum key, preservation of any SCSI
 sibling, and completion without the stale entry causing exit 4.
+
+## NT UAS units
+
+The Windows 2000 uninstall can leave a nonpresent unit under
+`Enum\RDCUUAS` whose service is Windows' `disk`. On NT the installer
+includes nonpresent units of this enumerator at rank 0 and checks
+again after parent removal. It uses global `DIF_REMOVE` only after
+confirming the unit has no live devnode. Present units and units whose
+presence could not be established stay outside this cleanup. The
+98 SE and ME UAS-unit and SCSI procedures above still apply there.
+
+Host cases cover the disk and optical unit IDs, unrelated disk IDs,
+live units, and the configuration manager check. On a Windows 2000
+or XP guest, check the unit instance after uninstall and any
+restart and retry the uninstaller requests.
+
+Guest readings (emulator readings, each a single reading), x98_bridge
+uninstall legs with the x86 installer programs built from this branch
+placed in the 0.1.2.0 package (SETUP.EXE, RDCUFIN.EXE, RDCUINST.EXE,
+RDCUSCR.EXE, RDCUWIZ.EXE; package ZIP SHA-256
+8ea8d27019ce48afd0ce1e8ffccf6a9b82b40dba9904fe11996550f6819fead8, the
+rig's tree hash a1c8b47effcd597511cdac33cbaf877df5cdf8210d9cccdc86e62532d18bd3c2):
+
+- Windows 2000 (2000-present): the uninstall log shows `Removing RDCUUAS\DISK&VEN_QEMU&PROD_QEMU_HARDDISK&REV_2.5+\X98UAS01&0 (not plugged in) ... removed.`
+  after the ranked removals; the Enum dump holds no RDCUUAS unit. The empty
+  enumerator key `Enum\RDCUUAS` and `Enum\Root\LEGACY_RDCUHLPR` stay: Windows'
+  own registry area, left as Windows leaves such parents. Exit 4, then exit 3
+  after the restart and retry, as before.
+- Windows XP (xp-present): PASS, exit 4 then 3, residue none.
+- Windows 98 SE (98se-late): PASS, exit 3, residue none, path unchanged.

@@ -7300,10 +7300,70 @@ static void test_fast_bos_busy(void)
     CHECK(!b && descCalls == 1, "busy BOS suppresses a later string request");
 }
 
+static void test_early_tree(void)
+{
+    TR_TREE_NODE nodes[] = {
+        { "root", -1, 1, -1, -1 },
+        { "hub", 0, 0, -1, -1 },
+        { "other", 0, 0, -1, -1 },
+        { "device", 1, 0, -1, -1 },
+        { "second root", -1, 0, -1, -1 }
+    };
+    TR_TREE_NODE refreshed[] = {
+        { "root", -1, 1, -1, -1 },
+        { "hub", 0, 0, -1, -1 },
+        { "device", 1, 0, -1, -1 },
+        { "other", 0, 0, -1, -1 }
+    };
+    TR_TREE_ROW rows[5];
+    int selected;
+    int count;
+
+    count = tr_tree_rows(nodes, 5, rows);
+    CHECK(count == 4, "only visible nodes are rows");
+    CHECK(rows[0].Depth == 0 && rows[0].Mark == '-', "open root");
+    CHECK(rows[1].Node == 1 && rows[1].Depth == 1 && rows[1].Mark == '+',
+          "closed hub");
+    CHECK(rows[2].Node == 2 && rows[2].Mark == ' ', "leaf has no mark");
+    CHECK(rows[3].Node == 4 && rows[3].Depth == 0, "next root");
+    CHECK(tr_tree_row_for_node(rows, count, 3) == -1, "child is hidden");
+    selected = tr_tree_step(nodes, 1, TR_TREE_RIGHT);
+    CHECK(selected == 1 && nodes[1].Expanded, "right opens closed hub");
+    count = tr_tree_rows(nodes, 5, rows);
+    CHECK(count == 5 && rows[2].Node == 3 && rows[2].Depth == 2 &&
+          rows[3].Node == 2, "open hub's child before its sibling");
+    selected = tr_tree_step(nodes, selected, TR_TREE_RIGHT);
+    CHECK(selected == 3, "right enters open branch");
+    selected = tr_tree_step(nodes, selected, TR_TREE_LEFT);
+    CHECK(selected == 1, "left from leaf selects its parent");
+    selected = tr_tree_step(nodes, selected, TR_TREE_LEFT);
+    CHECK(selected == 1 && !nodes[1].Expanded, "left closes open hub");
+    CHECK(tr_tree_step(nodes, 1, TR_TREE_TOGGLE) == 1 && nodes[1].Expanded,
+          "double click toggles hub");
+    CHECK(tr_tree_step(nodes, 1, TR_TREE_COLLAPSE) == 1 && !nodes[1].Expanded,
+          "minus closes hub");
+    CHECK(tr_tree_step(nodes, 1, TR_TREE_EXPAND) == 1 && nodes[1].Expanded,
+          "plus opens hub");
+
+    selected = tr_tree_restore(refreshed, 4, nodes[3].Key);
+    CHECK(selected == 2, "refresh finds selection by stable key");
+    tr_tree_reveal(refreshed, selected);
+    count = tr_tree_rows(refreshed, 4, rows);
+    CHECK(refreshed[1].Expanded && tr_tree_row_for_node(rows, count, selected) == 2,
+          "refresh reveals the selection at its new row");
+    CHECK(tr_tree_restore(refreshed, 4, "removed") == 0, "removed node falls back to root");
+    CHECK(tr_tree_restore(refreshed, 0, "removed") == -1 &&
+          tr_tree_rows(refreshed, 0, rows) == 0, "empty tree has no selection");
+    CHECK(tr_tree_pane_height(200, 0) == 200, "absent status bar leaves full height");
+    CHECK(tr_tree_pane_height(200, 20) == 180 &&
+          tr_tree_pane_height(10, 20) == 0, "status height never makes a negative pane");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    test_early_tree();
     test_devices();
     test_main_title();
     test_fit();

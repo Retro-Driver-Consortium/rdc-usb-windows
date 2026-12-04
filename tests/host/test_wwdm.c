@@ -323,6 +323,86 @@ static void test_text(void)
     CHECK_STR(m, "winwdm: ? (NT 4.0; k); stopped before any change", "log, an unknown verdict");
 }
 
+static void test_system(void)
+{
+    /* every release: the version triple Windows reports, its id */
+    static const struct { int Nt; unsigned long Major, Minor, Build; int Id; } rel[] = {
+        { 0, 4UL, 0UL, 950UL,  WWDM_ID_95_RTM },
+        { 0, 4UL, 0UL, 1111UL, WWDM_ID_95_OSR2 },
+        { 0, 4UL, 0UL, 1214UL, WWDM_ID_95_OSR2 },
+        { 1, 3UL, 10UL, 528UL, WWDM_ID_NT31 },
+        { 1, 3UL, 50UL, 807UL, WWDM_ID_NT350 },
+        { 1, 3UL, 51UL, 1057UL, WWDM_ID_NT351 },
+        { 1, 4UL, 0UL, 1381UL, WWDM_ID_NT40 }
+    };
+    const unsigned long common = WWO_XHCI | WWO_EHCI | WWO_CM | WWO_USBD | WWO_HID |
+                                 WWO_MSC | WWO_SERIAL | WWO_PRINTER | WWO_AUDIO |
+                                 WWO_USB4NET | WWO_CONSOLE;
+    unsigned i;
+    int id;
+    char line[64];
+
+    for (i = 0; i < sizeof(rel) / sizeof(rel[0]); i++) {
+        unsigned long o = inst_wwdm_offer(rel[i].Id);
+
+        CHECK_EQ(inst_wwdm_system(rel[i].Nt, rel[i].Major, rel[i].Minor, rel[i].Build),
+                 rel[i].Id, "each release is told by its version triple");
+        CHECK(inst_wwdm_kind(rel[i].Nt, rel[i].Major, rel[i].Minor) != WWDM_SYS_NONE,
+              "every release is one inst_wwdm_kind needs rdc-winwdm for");
+        CHECK((o & common) == common,
+              "every release gets every piece of the common set and the console");
+        CHECK(strcmp(inst_wwdm_system_name(rel[i].Id), "none") != 0,
+              "every release has a name");
+        CHECK_EQ((o & WWO_SETUPDISK) != 0UL, rel[i].Nt, "the NT driver disk is for NT alone");
+        CHECK_EQ((o & WWO_WINDOW) != 0UL,
+                 rel[i].Id == WWDM_ID_NT351 || rel[i].Id == WWDM_ID_NT40,
+                 "the Setup window serves NT 3.51 and 4.0 alone");
+        CHECK_EQ(o & ~(common | WWO_SETUPDISK | WWO_WINDOW), 0UL, "no bit outside the table's");
+    }
+    CHECK_EQ(inst_wwdm_system(0, 4UL, 0UL, 0x40000000UL | 950UL), WWDM_ID_95_RTM,
+             "the build is its low word");
+    CHECK_EQ(inst_wwdm_system(0, 4UL, 0UL, 1110UL), WWDM_ID_95_RTM, "the build before OSR2");
+    CHECK_EQ(inst_wwdm_system(0, 4UL, 10UL, 2222UL), WWDM_ID_NONE, "98 SE is none");
+    CHECK_EQ(inst_wwdm_system(0, 4UL, 10UL, 1998UL), WWDM_ID_NONE, "98 is none");
+    CHECK_EQ(inst_wwdm_system(0, 4UL, 90UL, 3000UL), WWDM_ID_NONE, "ME is none");
+    CHECK_EQ(inst_wwdm_system(1, 3UL, 0UL, 100UL), WWDM_ID_NONE, "an NT 3.0 is none");
+    CHECK_EQ(inst_wwdm_system(1, 3UL, 5UL, 807UL), WWDM_ID_NONE, "3.05 is none");
+    CHECK_EQ(inst_wwdm_system(1, 4UL, 1UL, 1381UL), WWDM_ID_NONE, "an NT 4.1 is none");
+    CHECK_EQ(inst_wwdm_system(1, 5UL, 0UL, 2195UL), WWDM_ID_NONE, "2000 is none");
+    CHECK_EQ(inst_wwdm_system(1, 10UL, 0UL, 19045UL), WWDM_ID_NONE, "10 is none");
+
+    CHECK_STR(inst_wwdm_system_name(WWDM_ID_95_OSR2), "Windows 95 OSR2 or later", "name, OSR2");
+    CHECK_STR(inst_wwdm_system_name(WWDM_ID_NT350), "Windows NT 3.5", "name, NT 3.5");
+    CHECK_STR(inst_wwdm_system_name(WWDM_ID_NONE), "none", "name, none");
+    CHECK_STR(inst_wwdm_system_name(99), "none", "name, out of range");
+    CHECK_STR(inst_wwdm_system_name(-1), "none", "name, negative");
+
+    CHECK_EQ(inst_wwdm_offer(WWDM_ID_NONE), 0UL, "nothing offered where none is needed");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_NONE), 0UL, "no limit where none is needed");
+    CHECK_EQ(inst_wwdm_offer(99), 0UL, "nothing offered out of range");
+    CHECK_EQ(inst_wwdm_offer(-1), 0UL, "nothing offered for a negative id");
+    for (id = 1; id < WWDM_ID_COUNT; id++) {
+        CHECK(inst_wwdm_offer(id) != 0UL, "every id of the table has an offer");
+    }
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_NT31), WWL_DISK_LATE, "NT 3.1: the late disk");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_NT350), WWL_DISK_LATE, "NT 3.5: the late disk");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_NT351), 0UL, "NT 3.51: no limit");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_NT40), 0UL, "NT 4.0: no limit");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_95_RTM), WWL_NO_USB_OWN, "95: no USB of its own");
+    CHECK_EQ(inst_wwdm_limits(WWDM_ID_95_OSR2), 0UL, "OSR2: no limit listed");
+
+    inst_wwdm_system_line(WWDM_ID_95_OSR2, line, sizeof(line));
+    CHECK_STR(line, "winwdm: system Windows 95 OSR2 or later", "the log line");
+    inst_wwdm_system_line(WWDM_ID_NONE, line, sizeof(line));
+    CHECK_STR(line, "winwdm: system none", "the log line, none");
+    inst_wwdm_system_line(WWDM_ID_NT40, line, 12);
+    CHECK_STR(line, "winwdm: sys", "the log line cut to the buffer");
+    line[0] = 'x';
+    line[1] = '\0';
+    inst_wwdm_system_line(WWDM_ID_NT40, line, 0);
+    CHECK_STR(line, "x", "a zero buffer is left alone");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -332,6 +412,7 @@ int main(void)
     test_95_path();
     test_verdict();
     test_text();
+    test_system();
     printf("test_wwdm: %d checks, %d failures\n", checks, failures);
     return failures;
     }

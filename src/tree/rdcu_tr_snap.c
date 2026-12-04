@@ -3892,6 +3892,9 @@ static const char *hcd_counter_name(unsigned long i)
     if (i == SNAP_TIMERS_AT + SNAP_TIMERS_WORDS) {
         return "PortNotesSuppressed";
     }
+    if (i == SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 1) {
+        return "Usb2FlapEngagements";
+    }
     return NULL;
 }
 
@@ -4641,6 +4644,8 @@ static const char *tol_hold_text(unsigned long hold)
         return "HELD UNPOWERED, over-current never cleared";
     case 4:
         return "HELD, the device stopped answering";
+    case TR_HOLD_U2LOOP:
+        return "HELD, USB 2 reconnect loop (powered)";
     default:
         return "held, reason ?";
     }
@@ -5350,9 +5355,12 @@ static void print_tol(const unsigned char *hcd, unsigned long hcdBytes,
     if (shown == 0) {
         comp("  (none.)\n");
     } else {
-        comp("  (a powered hold ends at a stable disconnect or a controller "
-             "start, an\n   unpowered one only at a controller start. A hub "
-             "is numbered from 0 by its\n   object in the driver.)\n");
+        comp("  (a USB 2 reconnect pause ends at its deadline, a replug or a\n"
+             "   controller start. Other powered holds end at a stable "
+             "disconnect\n"
+             "   or a controller start, and unpowered holds at a "
+             "controller start.\n"
+             "   A hub is numbered from 0 by its object in the driver.)\n");
     }
 }
 
@@ -7739,13 +7747,13 @@ static int selftest_hcd_bad(void)
 /*
  * `-selftest-counters`: every counter word named through print_hcd, as the
  * dump prints it, over a canned image whose word i holds i + 1 (so every
- * word is nonzero and its value names its place): 0 to 366 and two words
+ * word is nonzero and its value names its place): 0 to 367 and two words
  * past the last block. selftest.cmd compares each printed name and value
  * with the field order of src\xhci_counters.h, so a lookup that the
  * compiler turns into the wrong table or offset fails there (task 36.35's
  * 18-word shift under MSVC 6.0 /O2).
  */
-#define SNAP_COUNTERS_TEST_WORDS    (SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 3UL)
+#define SNAP_COUNTERS_TEST_WORDS    (SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 4UL)
 static int selftest_counters(void)
 {
     static unsigned char image[32 + SNAP_COUNTERS_TEST_WORDS * 4];
@@ -8704,6 +8712,7 @@ static int selftest_tol(void)
     put32(l, 4, 1);
     l[24] = 3;
     l[26] = 1;
+    t[rootAt + 4 * 32 + 26] = TR_HOLD_U2LOOP;
     l = t + hubAt + 15 * 32;
     put32(l, 0, 1);
     put32(l, 8, 1);

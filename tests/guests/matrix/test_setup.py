@@ -205,8 +205,108 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.rig.run_box.call_args_list, [
             call(r'D:\E0SETUP.CMD D'), call(r'E:\E0SETUP.CMD E'),
             call('shutdown -s -f -t 0')])
-        self.assertEqual(serial.call_count, 2)
+        self.assertGreaterEqual(serial.call_count, 2)  # the OK already there is not this attempt's
         self.rig.wait_off.assert_not_called()
+
+    def test_nt_setup_wait_is_not_ended_by_a_fail_line_from_an_earlier_attempt(self):
+        self.rig.p = {'family': 'nt'}
+        self.rig.wait_desktop = Mock()
+        self.rig.setup_watch_class = Mock()
+        self.rig.setup_watch_class.return_value.cancel_fnh.return_value = 'no dialog'
+        self.rig.run_box.side_effect = [True, False]
+        start = self.now
+
+        def lines(*args):
+            # an old FAIL is in the log; this attempt's OK arrives 40 seconds later
+            return ['E0 SETUP FAIL old'] + (['E0 SETUP OK'] if self.now - start >= 40 else [])
+        with patch.object(q, 'serial_lines', side_effect=lines):
+            with self.assertRaisesRegex(RuntimeError, 'shut down command withheld'):
+                self.rig.setup_boot()
+        # one set-up attempt sufficed: the delayed OK was waited for, not discarded
+        self.assertEqual(self.rig.run_box.call_args_list, [call(r'D:\E0SETUP.CMD D'), call('shutdown -s -f -t 0')])
+
+    def test_nt_setup_counts_a_command_that_ran_though_a_later_look_was_withheld(self):
+        self.rig.p = {'family': 'nt'}
+        self.rig.wait_desktop = Mock()
+        self.rig.setup_watch_class = Mock()
+        self.rig.setup_watch_class.return_value.cancel_fnh.return_value = 'no dialog'
+        self.rig.run_box.side_effect = [False, False]
+        said = iter([[], ['E0 SETUP OK']])
+        last = ['E0 SETUP OK']
+        with patch.object(q, 'serial_lines', side_effect=lambda *a: next(said, last)):
+            with self.assertRaisesRegex(RuntimeError, 'shut down command withheld'):
+                self.rig.setup_boot()
+        # one set-up attempt (withheld afterwards, but the set-up spoke), then the shut down command
+        self.assertEqual(self.rig.run_box.call_args_list, [call(r'D:\E0SETUP.CMD D'), call('shutdown -s -f -t 0')])
+
+    def test_winx_setup_waits_for_the_set_up_after_a_withheld_look_and_retries_exit(self):
+        self.rig.a = Mock(guest='8164')
+        self.rig.p = {'family': 'nt'}
+        self.rig.setup_watcher = Mock()
+        self.rig.open_shell_menu = Mock(return_value=True)
+        self.rig.setup_input = Mock(return_value=True)
+        self.rig.answer_consent = Mock(return_value=True)
+        # the line is typed but the last look at the console is withheld; then three `exit` tries fail
+        self.rig.submit_admin_console = Mock(side_effect=[False, False, False, False])
+        spoke = iter([[], [], ['E0 SETUP OK']])
+        with patch.object(q, 'serial_lines', side_effect=lambda *a: next(spoke, ['E0 SETUP OK'])),                 patch.object(screens, 'SHELL_MENU_TEMPLATES', {'8164': 'winx-menu-8164'}),                 patch.object(screens, 'desktop_kind', return_value='desktop-81'),                 patch.object(q, 'send_chord') as keys:
+            self.assertIs(self.rig.elevated_box(r'D:\E0SETUP.CMD D', 'winx'), True)
+        texts = [c.args[0] for c in self.rig.submit_admin_console.call_args_list]
+        self.assertEqual(texts, [r'D:\E0SETUP.CMD D', 'exit', 'exit', 'exit'])
+        # a part-typed `exit` is cleared with Escape before each next try
+        self.assertEqual([c.args[1] for c in keys.call_args_list], ['esc'] * 3)
+        self.assertEqual(self.rig.open_shell_menu.call_count, 1)  # no second attempt over the open console
+
+    def test_vista_start_menu_input_looks_again_while_the_balloon_covers_it(self):
+        watcher = Mock()
+        watcher.capture.side_effect = ['balloon', 'balloon', 'menu']
+        self.rig.send_input = Mock()
+        with patch.object(screens, 'input_match', side_effect=lambda shot, kind: shot == 'menu'):
+            self.assertTrue(self.rig.window_input(watcher, 'start-search-vista', 'a', text=True))
+        self.rig.send_input.assert_called_once()
+        watcher.unrecognised.assert_not_called()
+        # any other kind is looked at once, as before
+        watcher = Mock()
+        watcher.capture.side_effect = ['balloon', 'menu']
+        self.rig.send_input.reset_mock()
+        with patch.object(screens, 'input_match', side_effect=lambda shot, kind: shot == 'menu'):
+            self.assertFalse(self.rig.window_input(watcher, 'run', 'ret'))
+        self.rig.send_input.assert_not_called()
+        watcher.unrecognised.assert_called_once_with('balloon')
+
+    def test_shell_menu_waits_out_a_busy_ring_on_vista_but_not_elsewhere(self):
+        watcher = Mock()
+        watcher.n = 0
+        self.rig.send_input = Mock()
+        self.rig.dismiss_shell = Mock(return_value=False)
+        frames = iter(['ring', 'ring', 'plain'])
+        watcher.capture.side_effect = lambda: next(frames)
+        with patch.object(screens, 'fixed_match', side_effect=lambda shot, kind: shot == 'plain'):
+            self.assertTrue(self.rig.open_shell_menu(watcher, 'desktop-vista', 'start-search-vista', 'meta_l'))
+        self.rig.send_input.assert_called_once_with('meta_l')
+        # a desktop that is not one of those is looked at once
+        watcher = Mock()
+        watcher.n = 0
+        watcher.capture.side_effect = ['ring', 'plain']
+        self.rig.send_input.reset_mock()
+        with patch.object(screens, 'fixed_match', side_effect=lambda shot, kind: shot == 'plain'):
+            self.assertFalse(self.rig.open_shell_menu(watcher, 'desktop-764', 'start-search-7', 'meta_l'))
+        self.rig.send_input.assert_not_called()
+
+    def test_nt_setup_closes_an_error_box_between_attempts(self):
+        self.rig.p = {'family': 'nt'}
+        self.rig.wait_desktop = Mock()
+        self.rig.setup_watch_class = Mock()
+        self.rig.setup_watch_class.return_value.cancel_fnh.return_value = 'no dialog'
+        self.rig.run_box.side_effect = [False, False, False, False, False]
+        with patch.object(q, 'serial_lines', return_value=[]), patch.object(q, 'send_chord') as keys:
+            with self.assertRaisesRegex(RuntimeError, 'did not say OK'):
+                self.rig.setup_boot()
+        # one Escape after each of the four withheld attempts (two letters, two layouts)
+        self.assertEqual([c.args[1] for c in keys.call_args_list], ['esc'] * 4)
+        keys.reset_mock()
+        self.rig.clear_error_box('9x')
+        keys.assert_not_called()
 
     def test_9x_setup_retries_withheld_shutdown_without_waiting_for_poweroff(self):
         self.rig.setup_poller = Mock(return_value=True)

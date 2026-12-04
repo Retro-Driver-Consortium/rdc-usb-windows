@@ -10,11 +10,8 @@ static const char *rdcu_release_refusal(int nt, unsigned long major,
     build &= 0xFFFFUL;
 #ifdef RDCU_SCOPE_98UP
     if ((nt && major < 5) ||
-        (!nt && major == 4 && (minor == 0 || (minor == 10 && build < 2222))))
+        (!nt && major == 4 && (minor == 0 || (minor == 10 && build < 1998))))
         return "This system is supported from release 2";
-#else
-    if (!nt && major == 4 && minor == 10 && build == 1998)
-        return "Windows 98 First Edition (4.10.1998) is planned for release 2.";
 #endif
     return 0;
 }

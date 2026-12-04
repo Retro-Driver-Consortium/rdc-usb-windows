@@ -42,7 +42,8 @@ static const char *const fnHeads[] = { "", "Basic drivers", "Class drivers",
 static const char fnRest[] = "Other manufacturer drivers";
 static int othTier = INST_TIER_CLASS;
 static HWND othList;
-static int allDrawn, classHeadingDrawn, testRowDrawn, restDrawn, mfrDrawn;
+static int allDrawn, classHeadingDrawn, testRowDrawn, midiDrawn, audioDrawn, restDrawn, mfrDrawn;
+static int absentDrawn, restX = -1, absentX = -1;
 static int storageFinal;
 
 #define GetDlgItem(dlg, id) ((HWND)(id))
@@ -75,7 +76,7 @@ void inst_eng_stor_choose(int include)
 }
 
 int inst_eng_fn_count(void) { return INST_FN_COUNT; }
-static int allOffers, engineUas, testAvailable, mfrPresent, restTick;
+static int allOffers, engineUas, audioAvailable, mfrPresent, restTick;
 static int realtekTick;
 static int othBoxH = 12;
 static char mfrLabel[1200];
@@ -89,7 +90,7 @@ void inst_eng_fn_group(int tier, int tick) { (void)tier; (void)tick; }
 void inst_eng_fn_tick(int row, int tick)
 { if (row == INST_FN_REALTEK) realtekTick = tick; }
 int inst_eng_fn_present(int row) { return row == INST_FN_REALTEK && mfrPresent; }
-void inst_eng_fn_rest(int tick) { restTick = tick; }
+void inst_eng_fn_rest(int tick) { restTick = realtekTick = tick; }
 
 void inst_eng_stor_comp_note(char *out, size_t cap) { (void)out; (void)cap; }
 static char storShort[200];
@@ -105,7 +106,7 @@ int inst_eng_fn_can_choose(int row) { return row != INST_FN_UAS || !allOffers; }
 static int deviceNameReads;
 int inst_eng_fn_state(int row, int *tier, int *tick, int *way)
 {
-    if (row == INST_FN_UAC1 && testAvailable) {
+    if (row == INST_FN_AUDIO && audioAvailable) {
         *tier = INST_TIER_CLASS;
         *tick = 0;
         *way = INST_CLS_OUT;
@@ -119,7 +120,7 @@ int inst_eng_fn_state(int row, int *tier, int *tick, int *way)
 }
 
 const char *inst_eng_fn_label(int row)
-{ return row == INST_FN_UAC1 ? "USB Audio 1.0 test (rdcuuac1)" : mfrLabel; }
+{ return row == INST_FN_AUDIO ? "USB Audio and MIDI (UAC 1.0, 2.0 and 3.0)" : mfrLabel; }
 void inst_eng_fn_devices(int row, char *line, size_t cap)
 {
     (void)row;
@@ -141,16 +142,24 @@ static int text_h(HDC dc, const char *text, int w, int *wide)
 static HWND make_px(HWND dlg, const char *cls, const char *text, DWORD style,
                     int x, int y, int w, int h, int id, HFONT font)
 {
-    (void)dlg; (void)cls; (void)text; (void)x; (void)y;
+    (void)dlg; (void)cls; (void)text; (void)y;
     (void)w; (void)h; (void)font;
     drawn += (style & BS_AUTOCHECKBOX) == BS_AUTOCHECKBOX;
     allDrawn += id == IDC_OL_BASE + FN_ALL_BOX && strcmp(text, "Select all") == 0;
     classHeadingDrawn += id == IDC_OL_BASE + 90 + INST_TIER_CLASS &&
                          strcmp(text, "Class drivers") == 0;
     restDrawn += id == IDC_OL_BASE + FN_REST_BOX && strcmp(text, fnRest) == 0;
+    if (id == IDC_OL_BASE + FN_REST_BOX) restX = x;
+    if (id == IDC_OL_BASE + INST_FN_REALTEK && strcmp(text, mfrLabel) == 0) {
+        absentDrawn++;
+        absentX = x;
+    }
     mfrDrawn += id == IDC_OL_BASE + INST_FN_REALTEK &&
                 strstr(text, "Matching reader") != NULL;
-    testRowDrawn += id == IDC_OL_BASE + INST_FN_UAC1 && strstr(text, "rdcuuac1") != NULL;
+    testRowDrawn += id == IDC_OL_BASE + INST_FN_UAC1;
+    midiDrawn += id == IDC_OL_BASE + INST_FN_MIDI;
+    audioDrawn += id == IDC_OL_BASE + INST_FN_AUDIO &&
+                  strcmp(text, "USB Audio and MIDI (UAC 1.0, 2.0 and 3.0)") == 0;
     return (HWND)id;
 }
 
@@ -236,7 +245,6 @@ int main(void)
 {
     TEXTBUF text;
     const char *first;
-    int row;
 
     RdcuHostNoDialogs();
     usbOffered = usbChoice = 1;
@@ -252,34 +260,45 @@ int main(void)
     CHECK(!storChoice && !storageTick && storageWrites == 1,
           "an offered storage box can clear the shared choice");
 
-    row = othlist_id(FN_ALL_BOX);
     othlist_fn_sync();
-    CHECK(!enabled[row] && checked[row] == BST_UNCHECKED,
-          "Select all is disabled when no bulk offer is eligible");
     CHECK(!choice_page_has_rows(INST_TIER_BASIC) &&
           !choice_page_has_rows(INST_TIER_CLASS) &&
           !choice_page_has_rows(INST_TIER_MFR), "all empty driver pages can be skipped");
-    testAvailable = 1;
+    audioAvailable = 1;
     strcpy(mfrLabel, "Realtek storage");
     CHECK(!choice_page_has_rows(INST_TIER_BASIC) &&
           choice_page_has_rows(INST_TIER_CLASS) &&
           choice_page_has_rows(INST_TIER_MFR), "only pages with visible offers appear");
     othlist_choice_rows(NULL, NULL, NULL, 200);
-    CHECK(allDrawn == 1 && classHeadingDrawn == 1 && testRowDrawn == 1 &&
-          !restDrawn && !mfrDrawn, "Class includes the UAC1 test row only on its page");
+    CHECK(!allDrawn && classHeadingDrawn == 1 && audioDrawn == 1 &&
+          !restDrawn && !mfrDrawn,
+          "Class draws the combined Audio and MIDI box");
     othTier = INST_TIER_BASIC;
-    allDrawn = classHeadingDrawn = testRowDrawn = 0;
+    allDrawn = classHeadingDrawn = 0;
     othlist_choice_rows(NULL, NULL, NULL, 200);
     CHECK(!allDrawn && !classHeadingDrawn && !testRowDrawn && !restDrawn,
           "Basic omits the Class and Manufacturer controls");
     othTier = INST_TIER_MFR;
     othlist_choice_rows(NULL, NULL, NULL, 200);
+    CHECK(!testRowDrawn && !midiDrawn && audioDrawn == 1,
+          "no driver page draws the test row or a separate MIDI box");
     othlist_fn_sync();
     CHECK(restDrawn == 1 && !mfrDrawn && !deviceNameReads &&
-          checked[othlist_id(FN_REST_BOX)] == BST_UNCHECKED,
-          "Manufacturer starts with one unticked box for absent devices");
+          absentDrawn == 1 && absentX > restX &&
+          checked[othlist_id(FN_REST_BOX)] == BST_UNCHECKED &&
+          checked[othlist_id(INST_FN_REALTEK)] == BST_UNCHECKED,
+          "Manufacturer lists each absent driver, indented under its unticked header");
     othlist_fn_click(NULL, othlist_id(FN_REST_BOX), FN_REST_BOX);
-    CHECK(restTick, "the remaining Manufacturer choice reaches the engine");
+    CHECK(restTick && realtekTick,
+          "the remaining Manufacturer choice reaches the engine and its child");
+    othlist_fn_sync();
+    CHECK(checked[othlist_id(FN_REST_BOX)] == BST_CHECKED &&
+          checked[othlist_id(INST_FN_REALTEK)] == BST_CHECKED,
+          "the header's tick shows on its children");
+    realtekTick = 0;
+    othlist_fn_sync();
+    CHECK(checked[othlist_id(FN_REST_BOX)] == BST_UNCHECKED,
+          "clearing the only child clears the header");
     mfrPresent = 1;
     restDrawn = 0;
     othlist_choice_rows(NULL, NULL, NULL, 200);
@@ -293,22 +312,14 @@ int main(void)
     CHECK(realtekTick && !restTick, "a named tick leaves the remaining group clear");
     othTier = INST_TIER_CLASS;
     othlist_fn_sync();
-    CHECK(enabled[row] && checked[row] == BST_UNCHECKED,
-          "Select all becomes available with an eligible manufacturer");
     checked[IDC_C_DRIVERS] = BST_CHECKED;
     CHECK(!engineUas, "the UAS choice starts clear");
-    checked[row] = BST_CHECKED;
-    othlist_fn_click(NULL, row, FN_ALL_BOX);
-    othlist_fn_sync();
+    inst_eng_fn_all(1);
     comp_usb_state(NULL);
-    CHECK(allOffers && engineUas && checked[row] == BST_CHECKED,
-          "clicking Select all selects UAS");
-    checked[row] = BST_UNCHECKED;
-    othlist_fn_click(NULL, row, FN_ALL_BOX);
-    othlist_fn_sync();
+    CHECK(allOffers && engineUas, "/allclass still selects UAS through the engine");
+    inst_eng_fn_all(0);
     comp_usb_state(NULL);
-    CHECK(!allOffers && !engineUas && checked[row] == BST_UNCHECKED,
-          "clearing Select all restores the UAS choice");
+    CHECK(!allOffers && !engineUas, "and clearing it restores the UAS choice");
 
     usbChoice = 0;
     text.Buf[0] = '\0';

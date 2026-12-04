@@ -8,6 +8,7 @@
 #       [-Report]
 #
 # With no -Path, check build outputs under out\, including hidden binaries.
+# A 98-up scan skips the full-scope NT 3.1/3.5 installer window and Tree.
 # BOOT download staging uses its own checks and, with the converter build,
 # its own allowlists (design record 0002, section 9.8). A binary beneath
 # a flavour folder (release or qemu) is checked for the nearest enclosing
@@ -344,6 +345,8 @@ function Read-PeImports {
         }
     }
     return @{ Arch = $arch; Imports = $imports; Notes = @();
+              OsMajor = Read-U16 $Bytes ($opt + 40);
+              OsMinor = Read-U16 $Bytes ($opt + 42);
               SubsystemMajor = Read-U16 $Bytes ($opt + 48);
               SubsystemMinor = Read-U16 $Bytes ($opt + 50);
               Subsystem = Read-U16 $Bytes ($opt + 68) }
@@ -927,6 +930,10 @@ if (-not $Report) {
            Args = @{ NotOn = "is not defined by its module on"; NotAny = "is in no row of the table (run scripts\gap\win16exports.py again)" };
            Fail = "a list holds a row its systems do not define, or under another name:"; Ok = "every row defined under its name on each system named" }
     )
+    if ($ReleaseScope -eq "full" -and $BootConverter -eq "") {
+        $maps += @{ Map = "systems-tree-early.list"; Table = "docs\gap-analysis\user-exports.csv"; Args = @{};
+                    Fail = "an early NT list holds a row missing on NT 3.1 or 3.5:"; Ok = "every row exported on NT 3.1 and 3.5" }
+    }
     if ($ReleaseScope -eq "98-up") {
         $maps = @($maps | Where-Object Map -ne "systems-winwdm.list")
         $maps += @{ Map = "systems-user-98-up.list"; Table = "docs\gap-analysis\user-exports.csv"; Args = @{};
@@ -957,6 +964,23 @@ if (-not $Report) {
         $tableLines = [System.IO.File]::ReadAllLines($tableFile)
         $table = @($tableLines | ConvertFrom-Csv)
         $columns = @($tableLines[0] -split ",")
+        if ($m.Map -eq "systems-win16.list" -and $columns -cnotcontains "98 FE") {
+            $fe = Join-Path $ListDir "win16-exports-98fe.csv"
+            if (Test-Path -LiteralPath $fe -PathType Leaf) {
+                $byOrdinal = @{}
+                foreach ($row in $table) { $byOrdinal["$($row.module)!$($row.name)"] = $row }
+                foreach ($row in (Import-Csv -LiteralPath $fe)) {
+                    $key = "$($row.module)!$($row.name)"
+                    if ($byOrdinal.ContainsKey($key)) {
+                        Add-Member -InputObject $byOrdinal[$key] -NotePropertyName "98 FE" -NotePropertyValue $row.'98 FE'
+                    } else {
+                        $byOrdinal[$key] = $row
+                    }
+                }
+                $table = @($byOrdinal.Values)
+                $columns += "98 FE"
+            }
+        }
         if ($m.Map -eq "systems-winwdm.list") {
             # A dependency module, not a native NDIS surface (record 0032).
             $dep = Join-Path $ListDir "wkndis.exports"
@@ -1005,6 +1029,7 @@ if (-not $Report) {
 
 if ($BootConverter -ne "" -and $Path.Count -eq 0) { exit 0 }
 
+$earlyNames = @("rdcutr31.exe", "rdcuwz31.exe")
 if ($Path.Count -eq 0) {
     $outDir = Join-Path $Root "out"
     if (Test-Path -LiteralPath $outDir) {
@@ -1021,6 +1046,7 @@ if ($Path.Count -eq 0) {
         $Path = @(Get-ChildItem -LiteralPath $outDir -Recurse -File -Force |
             Where-Object { $binaryExt -contains $_.Extension.ToLowerInvariant() } |
             Where-Object {
+                if (-not $Report -and $ReleaseScope -eq "98-up" -and $_.Name -in $earlyNames) { return $false }
                 foreach ($prefix in $bootStage) {
                     if ($_.FullName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
                 }
@@ -1077,6 +1103,12 @@ foreach ($bin in $Path) {
         continue
     }
 
+    # The two installer output trees can coexist under out.
+    $imageScope = $ReleaseScope
+    if ([System.IO.Path]::GetFullPath($bin) -match '(^|[\\/])installer-98-up[\\/]') {
+        $imageScope = "98-up"
+    }
+
     $list = Join-Path $ListDir ("{0}-{1}.allow" -f $name, $img.Arch)
     # A binary of rdc-usb-function-drivers is held to that repository's own list
     # (design record 0012, section 11.4), which scripts\build-class.ps1 puts
@@ -1085,11 +1117,31 @@ foreach ($bin in $Path) {
     # <image>.imports for an x86 image, <image>.amd64.imports for an
     # amd64 one (design record 0012, section 11.12). A list here of the same
     # name comes first.
-    if ($ReleaseScope -eq "98-up" -and $BootConverter -eq "" -and $kind -eq "PE" -and
+    if ($BootConverter -eq "" -and $kind -eq "PE" -and
         $img.Arch -eq "x86" -and $name -in @("setup.exe", "rdcuwiz.exe", "rdcuinst.exe", "rdcuscr.exe", "rdcufin.exe")) {
         $subsystem = if ($name -in @("rdcuinst.exe", "rdcuscr.exe")) { 3 } else { 2 }
-        if ($img.Subsystem -ne $subsystem -or $img.SubsystemMajor -ne 4 -or $img.SubsystemMinor -ne 0) {
-            $failures.Add("${bin}: the 98-up x86 installer requires subsystem $subsystem version 4.0.")
+        $major, $minor = if ($imageScope -eq "full" -and $name -in @("setup.exe", "rdcuinst.exe", "rdcuscr.exe")) {
+            3, 10
+        } else {
+            4, 0
+        }
+        if ($img.Subsystem -ne $subsystem -or $img.SubsystemMajor -ne $major -or $img.SubsystemMinor -ne $minor) {
+            $failures.Add("${bin}: the $imageScope x86 installer requires subsystem $subsystem version $major.$minor.")
+        }
+    }
+    if ($BootConverter -eq "" -and $name -eq "rdcutr32.exe" -and
+        ($img.Arch -ne "x86" -or $img.Subsystem -ne 2 -or
+         $img.SubsystemMajor -ne 4 -or $img.SubsystemMinor -ne 0)) {
+        $failures.Add("${bin}: RDCUTR32.EXE requires x86 Windows subsystem version 4.0.")
+    }
+    if ($BootConverter -eq "" -and $name -in $earlyNames) {
+        $earlyName = $name.ToUpperInvariant()
+        if ($imageScope -ne "full") {
+            $failures.Add("${bin}: $earlyName belongs to the full scope.")
+        } elseif ($img.Arch -ne "x86" -or $img.Subsystem -ne 2 -or
+                  $img.SubsystemMajor -ne 3 -or $img.SubsystemMinor -ne 10 -or
+                  $img.OsMajor -ne 3 -or $img.OsMinor -ne 10) {
+            $failures.Add("${bin}: $earlyName requires x86 Windows subsystem and OS version 3.10.")
         }
     }
     $classRows = $null
@@ -1108,7 +1160,7 @@ foreach ($bin in $Path) {
     }
     try {
         $allowed = Read-AllowList $(if ($null -ne $classRows) { $classRows } else { [System.IO.File]::ReadAllLines($list) }) $list $Flavour
-        if ($ReleaseScope -eq "98-up" -and $BootConverter -eq "" -and $img.Arch -eq "x86" -and
+        if ($imageScope -eq "98-up" -and $BootConverter -eq "" -and $img.Arch -eq "x86" -and
             $name -in @("setup.exe", "rdcuwiz.exe", "rdcuinst.exe", "rdcuscr.exe")) {
             $native = Join-Path $ListDir "installer-98-up-x86.allow"
             $allowed.UnionWith((Read-AllowList ([IO.File]::ReadAllLines($native)) $native $Flavour))

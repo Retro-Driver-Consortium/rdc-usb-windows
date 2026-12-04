@@ -1023,8 +1023,8 @@ static VOID cmKeptDestroy(PCM_FILTER filter)
     IoDeleteDevice(filter->Common.Self);
 }
 
-/* The work item's routine: the destruction a release above PASSIVE_LEVEL
- * handed over (K5). Nothing of the child is touched after it. The image
+/* The work item's routine: the destruction cmKeptLast handed over (K5).
+ * Nothing of the child is touched after it. The image
  * stays loaded on 8.1 (DriverEntry clears DriverUnload). PASSIVE_LEVEL. */
 /* IRQL: PASSIVE_LEVEL (a work item queued on DelayedWorkQueue by cmKeptLast).
  * No lock held on entry; takes none itself. */
@@ -1034,10 +1034,13 @@ static VOID cmKeptWork(PDEVICE_OBJECT device, PVOID context)
 static VOID cmKeptWork(PVOID context)
 #endif
 {
+    PCM_FILTER filter = (PCM_FILTER)context;
+
+    CmRegKeptNote(filter, "cm.kept.work", filter->KeptRemoves & 0xFUL);
 #if defined(_M_AMD64)
     UNREFERENCED_PARAMETER(device);
 #endif
-    cmKeptDestroy((PCM_FILTER)context);
+    cmKeptDestroy(filter);
 }
 
 /* The release that left no reference (cmFilterRelease). IRQL: <=
@@ -1051,11 +1054,17 @@ static VOID cmKeptLast(PCM_FILTER filter)
 
     last = CmPortsKeptLast(0, filter->KeptState,
                            (ULONG)(KeGetCurrentIrql() > PASSIVE_LEVEL));
+#if defined(XHCI_FLAVOUR_QEMU) && defined(_M_AMD64)
+    if (CmQemuForceQueuedRelease != 0 && last == CM_KEPT_L_DESTROY) {
+        last = CM_KEPT_L_QUEUE;
+    }
+#endif
     if (last == CM_KEPT_L_DESTROY) {
         cmKeptDestroy(filter);
     } else if (last == CM_KEPT_L_QUEUE) {
         /* The final kept-child release owns the device until deletion.
          * DriverEntry pins the image on this route. See record 0121. */
+        CmRegKeptNote(filter, "cm.kept.queued", filter->KeptRemoves & 0xFUL);
 #if defined(_M_AMD64)
         IoQueueWorkItem(filter->KeptWork, cmKeptWork, DelayedWorkQueue, filter);
 #else

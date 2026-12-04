@@ -106,4 +106,60 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
 void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
                         size_t cap);
 
+/* The system by release (design record 0227). inst_wwdm_kind says whether
+ * rdc-winwdm is needed; this says which release of those systems it is,
+ * from GetVersionEx's major, minor and build (the build's low word): 95 is
+ * 4.00 with build 950 (first release and its service pack 1), or 1111 and
+ * later (OSR2, OSR2.1 and OSR2.5, which report 1111 or more); NT 3.1 is
+ * 3.10, NT 3.5 is 3.50, NT 3.51 is 3.51 and NT 4.0 is 4.00. NT 3.x with
+ * another minor, and any other system, is WWDM_ID_NONE. The build is read
+ * for Windows 95 alone. */
+#define WWDM_ID_NONE     0
+#define WWDM_ID_95_RTM   1   /* 4.00.950, 950A                        */
+#define WWDM_ID_95_OSR2  2   /* 4.00.1111 and later: OSR2 and after   */
+#define WWDM_ID_NT31     3
+#define WWDM_ID_NT350    4
+#define WWDM_ID_NT351    5
+#define WWDM_ID_NT40     6
+#define WWDM_ID_COUNT    7
+
+int inst_wwdm_system(int nt, unsigned long major, unsigned long minor,
+                     unsigned long build);
+
+/* The release's name for a log or a message ("Windows 95 OSR2", ...);
+ * "none" for WWDM_ID_NONE and anything out of range. */
+const char *inst_wwdm_system_name(int id);
+
+/* What the installer offers on a release: the package's pieces, as the
+ * bits below. Each bit is an install the older systems' route already
+ * makes (design records 0057, 0071, 0082 and 0097); the table is the one
+ * place that says which releases get which. 0 for WWDM_ID_NONE. */
+#define WWO_XHCI      0x0001UL /* rdcuxhcw.inf: USB 3 controllers                */
+#define WWO_EHCI      0x0002UL /* rdcuehcw.inf: EHCI, and UHCI and OHCI          */
+#define WWO_CM        0x0004UL /* rdcucmw.inf: Thunderbolt and USB4              */
+#define WWO_USBD      0x0008UL /* rdcuusbd.sys as usbd.sys, where none is there  */
+#define WWO_HID       0x0010UL /* rdcuhdu and hidclass.sys: keyboard, mouse      */
+#define WWO_MSC       0x0020UL /* rdcumsc: USB disks (rdcumsio.pdr on 95)        */
+#define WWO_SERIAL    0x0040UL /* rdcuser: USB serial adapters                   */
+#define WWO_PRINTER   0x0080UL /* rdcuprn: the printer transport                 */
+#define WWO_AUDIO     0x0100UL /* optional USB audio and MIDI                    */
+#define WWO_USB4NET   0x0200UL /* optional USB4 networking, on rdc-winwdm's NDIS */
+#define WWO_SETUPDISK 0x0400UL /* the NT text-mode Setup driver disk             */
+#define WWO_CONSOLE   0x0800UL /* the console and script installer               */
+#define WWO_WINDOW    0x1000UL /* the Setup window serves here (shows the plan) */
+
+/* What a release's install has as a known limit, as bits. */
+#define WWL_DISK_LATE  0x0001UL /* a USB disk that starts after the system gets
+                                 * a drive letter through the storage driver's
+                                 * rescan or native class load; NT 3.1 and 3.5
+                                 * take that from function-drivers record 0091,
+                                 * in a class commit that carries it            */
+#define WWL_NO_USB_OWN 0x0002UL /* the system has no USB support of its own    */
+
+unsigned long inst_wwdm_offer(int id);
+unsigned long inst_wwdm_limits(int id);
+
+/* One log line, "winwdm: system <name>", into out (cap bytes). */
+void inst_wwdm_system_line(int id, char *out, size_t cap);
+
 #endif

@@ -2,6 +2,198 @@
   "about": "The permitted differences of the installer's and the USB Tree's arrival, beyond the rename maps: line rules for the version resources and the manifests (a regular expression on a source line after the maps, and what it becomes); and the code regions of a C file changed by hand, where a renamed literal's length is written as a number beside it (the source lines, pinned by their SHA-1, and the text that arrives, which the maps then take as they take the source). Each with its reason.",
   "regions": [
     {
+      "file": "xhciinst/README.TXT",
+      "lines": [
+        618,
+        618
+      ],
+      "source_sha1": "ef8da82d323194b39da8c5d409b0038c3bd05ee6",
+      "source_first_line": "XhciLinkKeep, XhciSsFlapFallback, XhciResumeKeep, XhciUsb2Bos,",
+      "arrived": "RdcUsbLinkKeep, RdcUsbSsFlapFallback, RdcUsbUsb2FlapGuard,\nRdcUsbUsb2FlapCount, RdcUsbUsb2FlapWindowMs, RdcUsbUsb2FlapBackoffMs,\nRdcUsbResumeKeep, RdcUsbUsb2Bos,",
+      "reason": "List the USB 2 root-port reconnect guard settings.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhciinst/inst_core.c",
+      "lines": [
+        2221,
+        2220
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    { \"RdcUsbUsb2FlapGuard\", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,\n      \"pause a USB 2 root port when its device keeps disconnecting and \"\n      \"connecting\", NULL, 0, { \"off\", \"on\", NULL, NULL } },\n    { \"RdcUsbUsb2FlapCount\", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,\n      \"number of USB 2 connects in the window that starts the pause\", NULL, 0,\n      { NULL, NULL, NULL, NULL }, 3UL, 50UL, 0, 0 },\n    { \"RdcUsbUsb2FlapWindowMs\", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,\n      \"window in milliseconds for counting USB 2 connects\", NULL, 0,\n      { NULL, NULL, NULL, NULL }, 1000UL, 120000UL, 0, 0 },\n    { \"RdcUsbUsb2FlapBackoffMs\", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x0UL,\n      \"pause in milliseconds after repeated USB 2 connects\", NULL, 0,\n      { NULL, NULL, NULL, NULL }, 5000UL, 3600000UL, 0, 0 },",
+      "reason": "Expose the USB 2 reconnect guard and its bounds through Setup.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_log.c",
+      "lines": [
+        534,
+        533
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    case TR_HOLD_U2LOOP:\n        return \"The device on this port kept disconnecting and connecting, \"\n               \"so the port is left alone for a while. Unplug the device \"\n               \"and plug it in again, or wait: the port is tried again when \"\n               \"the pause ends. The pause also ends when the controller \"\n               \"restarts.\";",
+      "reason": "Give the root-only USB 2 reconnect hold its own Tree detail and tray notice.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_log.c",
+      "lines": [
+        552,
+        551
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    case TR_HOLD_U2LOOP:",
+      "reason": "Give the root-only USB 2 reconnect hold its own Tree detail and tray notice.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_log.c",
+      "lines": [
+        572,
+        576
+      ],
+      "source_sha1": "f02f6e8305ca829dfa1e85fea2d42350a0cac605",
+      "source_first_line": "    tail = hold == TR_HOLD_REENUMS",
+      "arrived": "    switch (hold) {\n    case TR_HOLD_U2LOOP:\n        tail = \"is paused: its device kept disconnecting and connecting. \"\n               \"Unplug the device and plug it in again.\";\n        break;\n    case TR_HOLD_REENUMS:\n        tail = \"is on hold after repeated failures. Unplug the device and \"\n               \"plug it in again.\";\n        break;\n    default:\n        tail = \"is switched off after repeated failures. Restart Windows \"\n               \"to turn it on again.\";\n        break;\n    }",
+      "reason": "Give the root-only USB 2 reconnect hold its own Tree detail and tray notice.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_log.h",
+      "lines": [
+        176,
+        175
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "#define TR_HOLD_U2LOOP          5   /* powered root port, USB 2 reconnects    */",
+      "reason": "Name hold byte 5 for the USB 2 root-port reconnect guard.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_log.h",
+      "lines": [
+        225,
+        225
+      ],
+      "source_sha1": "233beb44c985929f766b22a854385fb456d86b7d",
+      "source_first_line": " * controller ...\" with the same advice. NULL as tr_hold_note. */",
+      "arrived": " * controller ...\" with the same advice. NULL for a root-only hold or\n * when the hold has no note. */",
+      "reason": "Name hold byte 5 for the USB 2 root-port reconnect guard.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_set.c",
+      "lines": [
+        76,
+        75
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    { \"RdcUsbUsb2FlapGuard\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },\n    { \"RdcUsbUsb2FlapCount\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_CLAMP, 0, 6UL, 6UL, NULL },\n    { \"RdcUsbUsb2FlapWindowMs\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_CLAMP, 0, 10000UL, 10000UL, NULL },\n    { \"RdcUsbUsb2FlapBackoffMs\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_CLAMP, 0, 60000UL, 60000UL, NULL },",
+      "reason": "Show the USB 2 reconnect guard defaults and effective values on the USB Settings tab.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_snap.c",
+      "lines": [
+        4694,
+        4693
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    case TR_HOLD_U2LOOP:\n        return \"HELD, USB 2 reconnect loop (powered)\";",
+      "reason": "Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_snap.c",
+      "lines": [
+        5403,
+        5405
+      ],
+      "source_sha1": "bebed88dcd025af2b149065b7e74e606fc477dde",
+      "source_first_line": "        comp(\"  (a powered hold ends at a stable disconnect or a controller \"",
+      "arrived": "        comp(\"  (a USB 2 reconnect pause ends at its deadline, a replug or a\\n\"\n             \"   controller start. Other powered holds end at a stable \"\n             \"disconnect\\n\"\n             \"   or a controller start, and unpowered holds at a \"\n             \"controller start.\\n\"\n             \"   A hub is numbered from 0 by its object in the driver.)\\n\");",
+      "reason": "Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/tr_snap.c",
+      "lines": [
+        8756,
+        8755
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    t[rootAt + 4 * 32 + 26] = TR_HOLD_U2LOOP;",
+      "reason": "Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/xhcitr.c",
+      "lines": [
+        19064,
+        19063
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "        uc[0].Hold[2] = TR_HOLD_U2LOOP;",
+      "reason": "Exercise the USB 2 root-only hold in the Tree self-test.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/xhcitr.c",
+      "lines": [
+        19070,
+        19069
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "        ST(hold_root(0, 3) == TR_HOLD_U2LOOP);\n        uc[0].Hold[4] = TR_HOLD_U2LOOP;\n        ST(hold_hub_kinds(0) == 2);",
+      "reason": "Exercise the USB 2 root-only hold in the Tree self-test.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "xhcitr/xhcitr.c",
+      "lines": [
+        19080,
+        19079
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "        tr_text_init(&tt, tb, sizeof(tb));\n        details_note(&tt, tr_hold_note(TR_HOLD_U2LOOP));\n        ST(strstr(tb, \"the port is tried again\") != NULL &&\n           strstr(tb, \"restarts.\") != NULL);",
+      "reason": "Exercise the USB 2 root-only hold in the Tree self-test.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "test/test_trlog.c",
+      "lines": [
+        457,
+        456
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "static void test_usb2_hold(void)\n{\n    static unsigned char buf[XHH_HDR_BYTES + 2];\n    unsigned char holds[2] = { 0 };\n    TR_TOLMAP map;\n    TR_HOLDQ queue;\n    TR_HQENT entry = { 0 };\n    char text[256];\n\n    put32(buf, XHH_O_MAGIC, XHH_MAGIC);\n    put32(buf, XHH_O_VERSION, XHH_VERSION);\n    put32(buf, XHH_O_BYTES, sizeof(buf));\n    put32(buf, XHH_O_ROOT, 2);\n    buf[XHH_HDR_BYTES + 1] = TR_HOLD_U2LOOP;\n    CHECK_EQ(tr_xhh_parse(buf, sizeof(buf), &map, holds, sizeof(holds)), 1,\n             \"USB 2 hold answer parses\");\n    CHECK_EQ(map.RootLocs, 2, \"two root ports\");\n    CHECK_EQ(holds[1], TR_HOLD_U2LOOP, \"USB 2 root hold survives decoding\");\n\n    tr_holdq_init(&queue);\n    CHECK(tr_holdq_observe(&queue, 1, 1, TR_HOLD_U2LOOP),\n          \"USB 2 root hold queues a notice\");\n    CHECK(tr_holdq_next(&queue, &entry), \"USB 2 notice is ready\");\n    CHECK_EQ(entry.Hold, TR_HOLD_U2LOOP, \"notice keeps the root hold kind\");\n    CHECK(!tr_holdq_observe(&queue, 1, 1, TR_HOLD_U2LOOP),\n          \"a continued USB 2 hold queues no duplicate\");\n    CHECK(tr_hold_hub_note(TR_HOLD_U2LOOP) == NULL,\n          \"USB 2 root hold has no hub note\");\n    tr_hold_balloon(TR_HOLD_U2LOOP, 0, 2, \"Controller\", text, sizeof(text));\n    CHECK(strcmp(text, \"Port 2 of Controller is paused: its device kept \"\n                       \"disconnecting and connecting. Unplug the device \"\n                       \"and plug it in again.\") == 0, \"USB 2 balloon text\");\n}\n",
+      "reason": "Exercise USB 2 hold-byte parsing and the queued tray notice.",
+      "set": "usb2-flap"
+    },
+    {
+      "file": "test/test_trlog.c",
+      "lines": [
+        463,
+        462
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "source_first_line": "",
+      "arrived": "    test_usb2_hold();",
+      "reason": "Exercise USB 2 hold-byte parsing and the queued tray notice.",
+      "set": "usb2-flap"
+    },
+    {
       "file": "xhcitr/xhcitr.c",
       "lines": [
         14061,
@@ -21959,9 +22151,9 @@
       ],
       "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
       "source_first_line": "",
-      "arrived": "    /* The word the core appends to its counter block (contract 0.24), after the timers. */\n    if (i == SNAP_TIMERS_AT + SNAP_TIMERS_WORDS) {\n        return \"PortNotesSuppressed\";\n    }",
+      "arrived": "    /* The word the core appends to its counter block (contract 0.24), after the timers. */\n    if (i == SNAP_TIMERS_AT + SNAP_TIMERS_WORDS) {\n        return \"PortNotesSuppressed\";\n    }\n    if (i == SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 1) {\n        return \"Usb2FlapEngagements\";\n    }",
       "set": "0064",
-      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it"
+      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot."
     },
     {
       "file": "xhcitr/tr_snap.c",
@@ -21971,9 +22163,9 @@
       ],
       "source_sha1": "9db359e68ec713bf9447b606fba2c744dbb6a619",
       "source_first_line": " * word is nonzero and its value names its place): 0 to 324 and two words",
-      "arrived": " * word is nonzero and its value names its place): 0 to 366 and two words",
+      "arrived": " * word is nonzero and its value names its place): 0 to 367 and two words",
       "set": "0064",
-      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it Joined with the earlier region(s) it touched: The counter block as the driver now carries it (rdc-usb-core candidate/xhci98, xhci_counters.h: 366 words, its logical timers' lateness at words 326 to 365 by its design record 0034, step 1, xHCI98's 326 words unmoved): the comment's last word"
+      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it Joined with the earlier region(s) it touched: The counter block as the driver now carries it (rdc-usb-core candidate/xhci98, xhci_counters.h: 366 words, its logical timers' lateness at words 326 to 365 by its design record 0034, step 1, xHCI98's 326 words unmoved): the comment's last word Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot."
     },
     {
       "file": "xhcitr/tr_snap.c",
@@ -21983,9 +22175,9 @@
       ],
       "source_sha1": "6dd52fd5ba3b05727ac58951d79488bab461678d",
       "source_first_line": "#define SNAP_COUNTERS_TEST_WORDS    (SNAP_SFIX_AT + SNAP_SFIX_WORDS + 2UL)",
-      "arrived": "#define SNAP_COUNTERS_TEST_WORDS    (SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 3UL)",
+      "arrived": "#define SNAP_COUNTERS_TEST_WORDS    (SNAP_TIMERS_AT + SNAP_TIMERS_WORDS + 4UL)",
       "set": "0064",
-      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it Joined with the earlier region(s) it touched: The counter block as the driver now carries it (rdc-usb-core candidate/xhci98, xhci_counters.h: 366 words, its logical timers' lateness at words 326 to 365 by its design record 0034, step 1, xHCI98's 326 words unmoved): the self-test's words, to two past the last block"
+      "reason": "Batch fix: the snapshot's counter names take the word the core appended to its counter block at contract 0.24, PortNotesSuppressed (word 366), and the self-test of the names covers it Joined with the earlier region(s) it touched: The counter block as the driver now carries it (rdc-usb-core candidate/xhci98, xhci_counters.h: 366 words, its logical timers' lateness at words 326 to 365 by its design record 0034, step 1, xHCI98's 326 words unmoved): the self-test's words, to two past the last block Decode and test the USB 2 root-port reconnect hold and its counter in the snapshot."
     },
     {
       "file": "xhcitr/tr_hcctr.h",
@@ -21995,9 +22187,9 @@
       ],
       "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
       "source_first_line": "",
-      "arrived": "TR_HC(PortNotesSuppressed)",
+      "arrived": "TR_HC(PortNotesSuppressed)\nTR_HC(Usb2FlapEngagements)",
       "set": "0064",
-      "reason": "Batch fix: the Tree's counter names take PortNotesSuppressed, the word the core appended to its counter block at contract 0.24"
+      "reason": "Batch fix: the Tree's counter names take PortNotesSuppressed, the word the core appended to its counter block at contract 0.24 Name the USB 2 reconnect guard engagement counter appended by the core."
     },
     {
       "file": "xhciinst/inst_eng.c",

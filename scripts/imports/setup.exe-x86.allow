@@ -15,12 +15,13 @@
 # InitCommonControls by ordinal, 17.
 #
 # Checked with `check-imports.ps1 -Report` against the image this repository's
-# build makes: it imports exactly these 46 rows: the earlier 50 less the six
+# build makes: the original 46 rows are the earlier 50 less the six
 # names the runtime unit for NT 3.1 supplies, and its SetLastError (design
 # record 0057, section 13), and its ShellExecuteExA, looked up at run time
 # (rdcu_setup.c, which loads and frees SHELL32.DLL for it), replaced by
 # CreateProcessA, the fallback that starts the console or the script
-# installer.
+# installer. The full scope adds eleven rows for bringing the directly started
+# NT 3.x wizard forward. WaitForInputIdle is looked up at run time.
 
 KERNEL32.DLL!CloseHandle   all   xHCI98's row
 KERNEL32.DLL!CreateProcessA   all   ShellExecuteExA's fallback where SHELL32.DLL lacks it (rdcu_setup.c; design record 0057, section 15)
@@ -43,6 +44,7 @@ KERNEL32.DLL!GetProcAddress   all   xHCI98's row
 KERNEL32.DLL!GetStartupInfoA   all   xHCI98's row
 KERNEL32.DLL!GetStdHandle   all   xHCI98's row
 KERNEL32.DLL!GetStringTypeW   all   xHCI98's row
+KERNEL32.DLL!GetTickCount   all   bounds the wizard window search on NT 3.x
 KERNEL32.DLL!GetVersion   all   xHCI98's row
 KERNEL32.DLL!HeapAlloc   all   xHCI98's row
 KERNEL32.DLL!HeapCreate   all   xHCI98's row
@@ -57,14 +59,24 @@ KERNEL32.DLL!SetFilePointer   all   xHCI98's row
 KERNEL32.DLL!SetLastError   all   the runtime unit for NT 3.1 sets the error of a routine it answers for (design record 0057, section 13); every system of systems-user.list exports it
 KERNEL32.DLL!SetHandleCount   all   xHCI98's row
 KERNEL32.DLL!SetStdHandle   all   xHCI98's row
+KERNEL32.DLL!Sleep   all   waits between wizard window searches on NT 3.x
 KERNEL32.DLL!TerminateProcess   all   xHCI98's row
 KERNEL32.DLL!UnhandledExceptionFilter   all   xHCI98's row
 KERNEL32.DLL!VirtualAlloc   all   xHCI98's row
 KERNEL32.DLL!VirtualFree   all   xHCI98's row
 KERNEL32.DLL!WideCharToMultiByte   all   xHCI98's row
 KERNEL32.DLL!WriteFile   all   xHCI98's row
+USER32.DLL!BringWindowToTop   all   raises the directly started wizard on NT 3.x
 USER32.DLL!CreateWindowExA   all   xHCI98's row
+USER32.DLL!EnumWindows   all   finds the directly started wizard on NT 3.x
+USER32.DLL!GetForegroundWindow   all   checks whether the handoff to the wizard holds on NT 3.x
 USER32.DLL!GetSystemMetrics   all   xHCI98's row
+USER32.DLL!GetWindowLongA   all   identifies captioned windows in the wizard process on NT 3.x
+USER32.DLL!GetWindowRect   all   ranks the wizard process's visible windows by area on NT 3.x
+USER32.DLL!GetWindowThreadProcessId   all   matches the wizard window to the new process on NT 3.x
+USER32.DLL!IsIconic   all   checks whether the wizard needs to be restored on NT 3.x
+USER32.DLL!IsWindowVisible   all   finds the visible wizard window on NT 3.x
 USER32.DLL!MessageBoxA   all   xHCI98's row
 USER32.DLL!SetForegroundWindow   all   xHCI98's row
+USER32.DLL!SetWindowPos   all   raises the wizard above the console on NT 3.x
 USER32.DLL!ShowWindow   all   xHCI98's row

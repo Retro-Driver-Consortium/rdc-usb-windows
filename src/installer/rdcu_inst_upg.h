@@ -209,6 +209,25 @@ typedef struct UPG_CTX {
 int inst_upg_theirs(const char *name);
 int inst_upg_ours(const char *name);
 
+/* The Intel port switchover across the upgrade (0.1.3.0): xHCI98 reads its
+ * XhciIntelPortSwitch with the machine-wide key first (Services/USB, any
+ * type there stands) and the controller's driver key only where the
+ * machine-wide value is absent. Where the value in force is the DWORD 1
+ * and Windows Setup is complete (setupDone), the controller's
+ * RdcUsbIntelPortSwitchReady is set to 1 at the upgrade, so the first
+ * Windows session after it does not hold the shared connectors back
+ * (rdcuxhci.inf writes 0 only where the value is absent). devHas, mwHas:
+ * 0 absent, 1 a DWORD, -1 another type; devVal, mwVal: the DWORD. Returns 1
+ * to write Ready 1. */
+int inst_upg_psw_ready(int devHas, unsigned long devVal, int mwHas,
+                       unsigned long mwVal, int setupDone);
+
+/* Mirrors of the driver's Windows PE and image-state words (xhci_psw.c
+ * XhciPswOptionsMinint, XhciPswImageComplete): 1 when the boot options
+ * hold the MININT word; 1 when ImageState is IMAGE_STATE_COMPLETE. */
+int inst_upg_options_minint(const char *text);
+int inst_upg_image_complete(const char *text);
+
 /* The steps in their order, each read first: a target already holding its
  * data, or a value or key absent, is done and gets no entry; a controller
  * neither on xhci98 nor on rdcuxhci stops the stage; every other step is an

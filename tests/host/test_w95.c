@@ -38,6 +38,39 @@ static void test_root(void)
                          "RDCUINST.EXE", out, 6), "a root that does not fit");
 }
 
+static void test_os_name(void)
+{
+    CHECK(strcmp(inst_os_name(0, 4UL, 0UL, 950UL), "Windows 95") == 0,
+          "Windows 95 first-release display name");
+    CHECK(strcmp(inst_os_name(0, 4UL, 0UL, 1111UL), "Windows 95") == 0,
+          "Windows 95 OSR2 display name");
+    CHECK(strcmp(inst_os_name(0, 4UL, 10UL, 1998UL), "Windows 98 First Edition") == 0,
+          "Windows 98 first-edition display name");
+    CHECK(strcmp(inst_os_name(0, 4UL, 10UL, 2222UL), "Windows 98 SE") == 0,
+          "Windows 98 SE display name");
+    CHECK(strcmp(inst_os_name(0, 4UL, 90UL, 3000UL), "Windows ME") == 0,
+          "Windows ME display name");
+    CHECK(strcmp(inst_os_name(1, 4UL, 0UL, 1381UL), "Windows") == 0,
+          "Windows NT 4.0 display name");
+}
+
+static void test_obj_name(void)
+{
+    const char global[] = INST_RUN_GUARD;
+    const char plain[] = "RdcuSetupRun";
+
+    CHECK(strcmp(inst_obj_name(global, 1, 3UL), plain) == 0, "NT 3.1");
+    CHECK(strcmp(inst_obj_name(global, 1, 3UL), plain) == 0, "NT 3.51");
+    CHECK(strcmp(inst_obj_name(global, 1, 4UL), plain) == 0, "NT 4.0");
+    CHECK(inst_obj_name(global, 1, 5UL) == global, "Windows 2000");
+    CHECK(inst_obj_name(global, 1, 5UL) == global, "Windows XP");
+    CHECK(inst_obj_name(global, 1, 6UL) == global, "Windows Vista");
+    CHECK(inst_obj_name(global, 1, 6UL) == global, "Windows 7");
+    CHECK(strcmp(inst_obj_name(global, 0, 5UL), plain) == 0,
+          "non-NT ignores the major version");
+    CHECK(inst_obj_name(plain, 1, 4UL) == plain, "already unqualified");
+}
+
 static void test_names(void)
 {
     CHECK(strcmp(inst_w95_inf(STK_T_XHCI), "rdcuxhcw.inf") == 0, "xHCI's INF");
@@ -54,7 +87,8 @@ static void test_names(void)
           inst_w95_own_name("rdcuhdu.sys") && inst_w95_own_name("hidclass.sys") &&
           inst_w95_own_name("rdcuser.sys") &&
           inst_w95_own_name("rdcunetw.inf") && inst_w95_own_name("rdcunet.sys") &&
-          inst_w95_own_name("rdcumscw.inf") && inst_w95_own_name("rdcumsio.inf") &&
+          inst_w95_own_name("rdcumscw.inf") && inst_w95_own_name("rdcumsiw.inf") &&
+          inst_w95_own_name("rdcumsio.inf") &&
           inst_w95_own_name("rdcumsc.sys") && inst_w95_own_name("RDCUMSIO.PDR"),
           "the package's own names");
     CHECK(!inst_w95_own_name("rdcuxhci.inf") && !inst_w95_own_name("usbd.sys") &&
@@ -101,6 +135,33 @@ static void test_printer(void)
     CHECK(!inst_w95_prn_owned(0, 0, 1, 0, 0), "foreign DLL beside absent key left");
 }
 
+static void test_printer_command(void)
+{
+    static const char exe[] = "C:\\WINDOWS\\RUNDLL32.EXE";
+    static const char dll[] = "C:\\WINDOWS\\SYSTEM\\rdcuprmn.dll";
+    static const char expected[] =
+        "\"C:\\WINDOWS\\RUNDLL32.EXE\" C:\\WINDOWS\\SYSTEM\\rdcuprmn.dll,InstallMonitor";
+    char cmd[128];
+
+    CHECK(inst_w95_prn_cmd(cmd, sizeof(expected), exe, dll) &&
+          strcmp(cmd, expected) == 0, "only the executable is quoted");
+    CHECK(inst_w95_prn_cmd(cmd, sizeof(cmd), "C:\\WIN 95\\RUNDLL32.EXE",
+                           "C:\\WIN95~1\\SYSTEM\\rdcuprmn.dll") &&
+          strcmp(cmd, "\"C:\\WIN 95\\RUNDLL32.EXE\" "
+                      "C:\\WIN95~1\\SYSTEM\\rdcuprmn.dll,InstallMonitor") == 0,
+          "the executable may contain spaces while the DLL uses its alias");
+    CHECK(!inst_w95_prn_cmd(cmd, sizeof(cmd), exe, "C:\\WIN 95\\rdcuprmn.dll"),
+          "space in DLL refused");
+    CHECK(!inst_w95_prn_cmd(cmd, sizeof(cmd), exe, "C:\\WIN,95\\rdcuprmn.dll"),
+          "comma in DLL refused");
+    CHECK(!inst_w95_prn_cmd(cmd, sizeof(cmd), exe, "C:\\WIN\"95\\rdcuprmn.dll"),
+          "quote in DLL refused");
+    CHECK(!inst_w95_prn_cmd(cmd, sizeof(cmd), exe, "C:rdcuprmn.dll"),
+          "drive-relative DLL refused");
+    CHECK(!inst_w95_prn_cmd(cmd, sizeof(expected) - 1, exe, dll),
+          "command buffer must leave room for the terminator");
+}
+
 static void test_class_pair(void)
 {
     CHECK_EQ(inst_w95_class_pair(1, 1), W95_CLS_CARRY, "both there: carried");
@@ -123,7 +184,7 @@ static void test_msc_set(void)
     CHECK_EQ(inst_w95_msc_set(1, 1, 1, 1), W95_CLS_CARRY, "all four: carried");
     CHECK_EQ(inst_w95_msc_set(0, 0, 0, 0), W95_CLS_NONE, "none: none");
     CHECK_EQ(inst_w95_msc_set(1, 1, 1, 0), W95_CLS_PARTIAL, "no port driver file");
-    CHECK_EQ(inst_w95_msc_set(1, 0, 1, 1), W95_CLS_PARTIAL, "no rdcumsio.inf");
+    CHECK_EQ(inst_w95_msc_set(1, 0, 1, 1), W95_CLS_PARTIAL, "no rdcumsiw.inf");
     CHECK_EQ(inst_w95_msc_set(0, 1, 1, 1), W95_CLS_PARTIAL, "no rdcumscw.inf");
     CHECK_EQ(inst_w95_msc_set(1, 1, 0, 1), W95_CLS_PARTIAL, "no image");
     CHECK_EQ(inst_w95_msc_set(1, 1, -1, 1), W95_CLS_PARTIAL, "the image not read");
@@ -717,6 +778,67 @@ static void test_cm(void)
     CHECK(inst_tb_box_default(1, 1, 0, 0, 1) == 1 &&
           inst_tb_box_default(1, 1, 0, 1, 1) == 0,
           "default updates ours and leaves another driver");
+    {
+        static const char x98Up[] = "xhcicm\0";
+        static const char rdcUp[] = "rdcucm\0";
+        static const char other[] = "nhi\0";
+        static const char titan[] = "PCI\\VEN_8086&DEV_15E9&SUBSYS_0000" "\0"
+                                    "PCI\\VEN_8086&DEV_15E9\0";
+        static const char plain[] = "PCI\\VEN_8086&DEV_1E31\0";
+        static const char near_[] = "PCI\\VEN_8086&DEV_15E90\0";
+        static const char barlow[] = "PCI\\VEN_8086&DEV_5782" "\0"
+                                     "PCI\\VEN_8086&DEV_5785\0";
+        static const char portHw[] = "PCI\\VEN_8086&DEV_15EA&CC_0604\0";
+        static const char other2[] = "PCI\\VEN_8086&DEV_1E31\0";
+
+        CHECK(inst_tb_bound("rdcucm", NULL, 0, 1, 0) == INST_TB_BOUND_RDC &&
+              inst_tb_bound("xhcicm", NULL, 0, 1, 0) == INST_TB_BOUND_X98 &&
+              inst_tb_bound("XHCICM", NULL, 0, 1, 0) == INST_TB_BOUND_X98,
+              "a host interface bound to RDC's or xHCI98's connection manager");
+        CHECK(inst_tb_bound("rdcuxhci", NULL, 0, 0, 1) == INST_TB_BOUND_RDC &&
+              inst_tb_bound("xhci98", NULL, 0, 0, 1) == INST_TB_BOUND_X98,
+              "the xHCI of a known host bound to RDC's or xHCI98's driver");
+        CHECK(inst_tb_bound("xhci98", NULL, 0, 0, 0) == INST_TB_BOUND_NONE &&
+              inst_tb_bound("xhcicm", NULL, 0, 0, 0) == INST_TB_BOUND_NONE &&
+              inst_tb_bound("rdcuxhci", NULL, 0, 0, 0) == INST_TB_BOUND_NONE,
+              "an ordinary xHCI or a non-host service is not a Thunderbolt part");
+        CHECK(inst_tb_bound("", x98Up, sizeof(x98Up), 0, 0) == INST_TB_BOUND_X98 &&
+              inst_tb_bound("", rdcUp, sizeof(rdcUp), 0, 0) == INST_TB_BOUND_RDC &&
+              inst_tb_bound("pci", other, sizeof(other), 0, 0) == INST_TB_BOUND_NONE,
+              "a tunnel port's filter names its connection manager");
+        CHECK(inst_tb_xhci_host(barlow, sizeof(barlow)) &&
+              inst_tb_xhci_host("PCI\\VEN_8086&DEV_5785", 22),
+              "the xHCI of a Barlow Ridge host (rdcuxhci.inf's two ids) is found");
+        CHECK(inst_tb_installed_dev(1, 0, "xhci98", NULL, 0, barlow, sizeof(barlow), 0) == 1 &&
+              inst_tb_installed_dev(1, 0, "rdcuxhci", NULL, 0, barlow, sizeof(barlow), 0) == 1 &&
+              inst_tb_installed_dev(1, 0, "xhci98", NULL, 0, other2, sizeof(other2), 0) == 0 &&
+              inst_tb_installed_dev(0, 0, "xhci98", NULL, 0, barlow, sizeof(barlow), 0) == 0,
+              "a present Barlow Ridge xHCI bound to xHCI98 or RDC counts as Thunderbolt installed");
+        CHECK(inst_tb_installed_dev(0, 0, "rdcucm", NULL, 0, other2, sizeof(other2), 1) == 0 &&
+              inst_tb_installed_dev(1, 1, "rdcucm", NULL, 0, other2, sizeof(other2), 1) == 0 &&
+              inst_tb_installed_dev(1, 0, "rdcucm", NULL, 0, other2, sizeof(other2), 1) == 1,
+              "a devnode counts only when present and not a leftover, before its service is read");
+        CHECK(inst_tb_installed_dev(1, 0, "usbhub", rdcUp, sizeof(rdcUp), other2, sizeof(other2), 0) == 0 &&
+              inst_tb_installed_dev(1, 0, "usbhub", x98Up, sizeof(x98Up), other2, sizeof(other2), 0) == 0 &&
+              inst_tb_installed_dev(1, 0, "pci", rdcUp, sizeof(rdcUp), portHw, sizeof(portHw), 0) == 1 &&
+              inst_tb_installed_dev(1, 0, "pci", x98Up, sizeof(x98Up), portHw, sizeof(portHw), 0) == 1 &&
+              inst_tb_installed_dev(0, 0, "pci", rdcUp, sizeof(rdcUp), portHw, sizeof(portHw), 0) == 0,
+              "a connection manager in the filters counts only on a Thunderbolt or USB4 port");
+        CHECK(inst_tb_xhci_host(titan, sizeof(titan)) &&
+              inst_tb_xhci_host("PCI\\VEN_1B21&DEV_2426", 21) &&
+              !inst_tb_xhci_host(plain, sizeof(plain)) &&
+              !inst_tb_xhci_host(near_, sizeof(near_)) &&
+              !inst_tb_xhci_host(NULL, 0),
+              "the xHCI of an Intel Thunderbolt host or the ASM4242 is found by its ids, an ordinary xHCI is not");
+        CHECK(inst_tb_bound("nhi", NULL, 0, 1, 0) == INST_TB_BOUND_NONE &&
+              inst_tb_bound(NULL, NULL, 0, 1, 1) == INST_TB_BOUND_NONE,
+              "Intel's driver and no service are not bound to either");
+        CHECK(inst_tb_box_default(1, 1, 0, 0, inst_tb_bound("xhcicm", NULL, 0,
+                                                            1, 0) != 0) == 1 &&
+              inst_tb_box_default(1, 1, 0, 0, 0) == 0 &&
+              inst_tb_box_default(1, 1, 0, 1, 1) == 0,
+              "the box starts ticked over xHCI98's host interface, not over a free or Intel one");
+    }
     inst_w95_done(STK_T_EHCI, 1, done);
     inst_w95_done(STK_T_XHCI, 1, done);
     CHECK(!inst_w95_nocopy(W95_T_CM, done), "USB copies do not cover CM");
@@ -1209,7 +1331,7 @@ static void test_record(void)
             "rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys",
             "rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys",
             "rdcuserw.inf", "rdcuser.sys", "rdcunetw.inf", "rdcunet.sys",
-            "rdcumscw.inf", "rdcumsio.inf", "rdcumsc.sys", "rdcumsio.pdr",
+            "rdcumscw.inf", "rdcumsiw.inf", "rdcumsc.sys", "rdcumsio.pdr",
             "rdcucmw.inf", "rdcucm.sys"
         };
         int k;
@@ -1259,7 +1381,7 @@ static void test_record(void)
             "rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys",
             "rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys",
             "rdcuserw.inf", "rdcuser.sys", "rdcunetw.inf", "rdcunet.sys",
-            "rdcumscw.inf", "rdcumsio.inf", "rdcumsc.sys", "rdcumsio.pdr",
+            "rdcumscw.inf", "rdcumsiw.inf", "rdcumsc.sys", "rdcumsio.pdr",
             "rdcucmw.inf", "rdcucm.sys"
         };
         static const char *keep[1];
@@ -1354,22 +1476,22 @@ static void test_record_keep(void)
     CHECK(inst_w95_rec_sum(&r, "rdcuxhcw.inf", h0) &&
           inst_w95_rec_sum(&r, "rdcuxhcw.inf", H1) && r.SumCount == 2,
           "two generations of a name");
-    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", -1, NULL, 1, NULL, 0) &&
+    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", -1, NULL, 1, NULL, 0, NULL) &&
           r.SumCount == 2 &&
           inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", h0) &&
           inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", H1),
           "a file that could not be read keeps every hash");
-    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, H1, 0, NULL, 0) &&
+    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, H1, 0, NULL, 0, NULL) &&
           r.SumCount == 2,
           "a listing that did not finish keeps every hash");
-    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 0, NULL, 1, NULL, 0) &&
+    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 0, NULL, 1, NULL, 0, NULL) &&
           r.SumCount == 0,
           "a file gone with the listing complete retires every hash");
     memset(&r, 0, sizeof(r));
     CHECK(inst_w95_rec_sum(&r, "rdcuxhcw.inf", h0) &&
           inst_w95_rec_sum(&r, "rdcuxhcw.inf", H1) && r.SumCount == 2,
           "two generations again");
-    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, H1, 1, NULL, 0) &&
+    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, H1, 1, NULL, 0, NULL) &&
           r.SumCount == 1 && inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", H1) &&
           !inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", h0),
           "the file read as the new hash prunes the older one");
@@ -1379,7 +1501,7 @@ static void test_record_keep(void)
           inst_w95_rec_sum(&r, "rdcuxhcw.inf", H2) && r.SumCount == 3,
           "three generations once more");
     copy[0] = H1;
-    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, h0, 1, copy, 1) &&
+    CHECK(inst_w95_rec_sum_keep(&r, "rdcuxhcw.inf", 1, h0, 1, copy, 1, NULL) &&
           r.SumCount == 2 &&
           inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", h0) &&
           inst_w95_rec_ours_as(&r, "rdcuxhcw.inf", H1) &&
@@ -1393,12 +1515,52 @@ static void test_record_keep(void)
           inst_w95_rec_sum(&r, "rdcuser.sys", H1) && r.SumCount == 2,
           "an image's two generations");
     copy[0] = h0;
-    CHECK(inst_w95_rec_sum_keep(&r, "rdcuser.sys", 0, NULL, 1, copy, 1) &&
+    CHECK(inst_w95_rec_sum_keep(&r, "rdcuser.sys", 0, NULL, 1, copy, 1, NULL) &&
           r.SumCount == 1 && inst_w95_rec_ours_as(&r, "rdcuser.sys", h0),
           "the file set aside as .RD~ keeps its hash while its place is empty");
-    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuser.sys", -1, NULL, 1, NULL, 0) &&
+    CHECK(!inst_w95_rec_sum_keep(&r, "rdcuser.sys", -1, NULL, 1, NULL, 0, NULL) &&
           inst_w95_rec_ours_as(&r, "rdcuser.sys", h0),
           "a .RD~ that could not be read keeps every hash");
+}
+
+static void test_record_keep_staged(void)
+{
+    static const char name[] = "rdcuxhci.sys";
+    static const char h3[] =
+        "3333333333333333333333333333333333333333333333333333333333333333";
+    static const char h4[] =
+        "4444444444444444444444444444444444444444444444444444444444444444";
+    W95_REC r;
+    const char *copies[2];
+
+    memset(&r, 0, sizeof(r));
+    CHECK(inst_w95_rec_sum(&r, name, H1) &&
+          !inst_w95_rec_sum_keep(&r, name, 0, NULL, 1, NULL, 0, H1) &&
+          inst_w95_rec_ours_as(&r, name, H1),
+          "matching SETUPX .TMP keeps ownership before restart");
+    CHECK(!inst_w95_rec_sum_keep(&r, name, 1, H1, 1, NULL, 0, NULL) &&
+          inst_w95_rec_ours_as(&r, name, H1),
+          "promoted image is still owned after restart");
+    CHECK(inst_w95_rec_sum(&r, "rdcuehci.sys", H2) &&
+          inst_w95_rec_sum_keep(&r, name, 0, NULL, 1, NULL, 0, H2) &&
+          !inst_w95_rec_ours_as(&r, name, H1),
+          "foreign .TMP drops the old hash even if its hash belongs to another image");
+    CHECK(inst_w95_rec_sum(&r, name, H1) &&
+          inst_w95_rec_sum_keep(&r, name, 0, NULL, 1, NULL, 0, NULL) &&
+          !inst_w95_rec_ours_as(&r, name, H1),
+          "unreadable .TMP supplies no hash and drops the old hash");
+    copies[0] = H2;
+    copies[1] = h3;
+    CHECK(inst_w95_rec_sum(&r, name, H1) &&
+          inst_w95_rec_sum(&r, name, H2) &&
+          inst_w95_rec_sum(&r, name, h3) &&
+          inst_w95_rec_sum(&r, name, h4) &&
+          !inst_w95_rec_sum_keep(&r, name, 1, H1, 1, copies, 2, h4) &&
+          inst_w95_rec_ours_as(&r, name, H1) &&
+          inst_w95_rec_ours_as(&r, name, H2) &&
+          inst_w95_rec_ours_as(&r, name, h3) &&
+          inst_w95_rec_ours_as(&r, name, h4),
+          "final image, .RD~, .RD$ and matching .TMP keep their own hashes");
 }
 
 /* The record's capacity takes the copies a failed delete can leave (design
@@ -1415,7 +1577,7 @@ static void test_record_capacity(void)
     {
         static const char *const infs[] = {
             "rdcuxhcw.inf", "rdcuehcw.inf", "rdcuhdu.inf", "rdcuserw.inf",
-            "rdcumscw.inf", "rdcumsio.inf", "rdcunetw.inf", "rdcucmw.inf", "rdcuprnw.inf"
+            "rdcumscw.inf", "rdcumsiw.inf", "rdcunetw.inf", "rdcucmw.inf", "rdcuprnw.inf"
         };
         static const char *const imgs[] = {
             "rdcuxhci.sys", "rdcuehci.sys", "rdcuhdu.sys", "hidclass.sys",
@@ -1425,7 +1587,7 @@ static void test_record_capacity(void)
             "rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys",
             "rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys",
             "rdcuserw.inf", "rdcuser.sys", "rdcunetw.inf", "rdcunet.sys",
-            "rdcumscw.inf", "rdcumsio.inf", "rdcumsc.sys", "rdcumsio.pdr",
+            "rdcumscw.inf", "rdcumsiw.inf", "rdcumsc.sys", "rdcumsio.pdr",
             "rdcucmw.inf", "rdcucm.sys", "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll"
         };
 
@@ -1769,8 +1931,11 @@ int main(int argc, char **argv)
     }
     test_net_choice();
     test_root();
+    test_os_name();
+    test_obj_name();
     test_names();
     test_printer();
+    test_printer_command();
     test_class_pair();
     test_msc_set();
     test_switches();
@@ -1787,6 +1952,7 @@ int main(int argc, char **argv)
     test_usbd();
     test_record();
     test_record_keep();
+    test_record_keep_staged();
     test_record_capacity();
     test_record_remove();
     test_count();

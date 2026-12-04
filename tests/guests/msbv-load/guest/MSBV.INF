@@ -1,0 +1,8 @@
+[Version]
+Signature="$CHICAGO$"
+
+[DefaultInstall]
+UpdateInis=ui
+
+[ui]
+system.ini, 386Enh,, "device=C:\WINDOWS\SYSTEM\RDCUMSBV.VXD"

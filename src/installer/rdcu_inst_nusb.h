@@ -93,6 +93,8 @@ typedef struct NUSB_FILE_IN {
 
 typedef struct NUSB_INPUT {
     int Me;             /* read the inbox mapper profile on Windows ME */
+    int Fe;             /* 98 first edition: its own USB drivers are the
+                           system's, with no NUSB (design record 0226)  */
     NUSB_FILE_IN File[NUSB_FILES];
     char InfSeen[NUSB_INF_SEEN][NUSB_INF_NAME];
     int InfSeenKind[NUSB_INF_SEEN];

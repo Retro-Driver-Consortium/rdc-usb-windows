@@ -16,6 +16,8 @@ changed. Where a part of xHCI98 is installed that this package has no
 replacement for, Setup stops, exit 5, and names the part. The xHCI98 upgrade
 proceeds without checking which controller serves the Windows disk.
 
+On Windows 98 SE, Windows may show **Insert Disk** during the first stage and ask for `usbd.sys`; xHCI98's own install asks for the same file. See [When Windows asks for its installation files](install.md#windows-installation-files).
+
 The upgrade runs in two stages with one restart between them.
 
 - Before the restart, Setup copies and stages this package, keeps xHCI98's
@@ -82,6 +84,8 @@ so Windows' own ways back work if the new drivers do not start.
 
 Setup itself also puts xHCI98 back when its check after the restart fails:
 each controller is given xHCI98's driver back from the INF it was bound to,
-its settings restored, and this package removed. Where a rollback cannot be
-read back whole, both packages are kept so that each controller has a
-driver, and the result says so.
+its settings restored, and this package removed. Setup keeps both packages
+if it cannot verify the rollback. On Windows 98 SE and ME, a failed device
+install during stage 1 can leave a controller without a driver. If Setup
+reports that possibility, open **Device Manager**, select the controller and
+use **Update Driver** to install xHCI98 or this package.

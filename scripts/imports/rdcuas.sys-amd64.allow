@@ -49,3 +49,4 @@ ntoskrnl.exe!__C_specific_handler  all
 ntoskrnl.exe!RtlQueryRegistryValues  all
 ntoskrnl.exe!RtlInitUnicodeString  all
 ntoskrnl.exe!ZwSetValueKey  all
+hal.dll!KeStallExecutionProcessor  all

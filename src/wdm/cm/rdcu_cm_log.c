@@ -257,13 +257,15 @@ VOID CmLogNote(PCM_NHI nhi, const char *label, ULONG value)
 
 /*
  * A record of the image's own, with no NHI to hold it (task 50.27, record
- * 21 section 4.5.19: the library's end in cmUnload): "label 0xVALUE" on
+ * 21 section 4.5.19: the library's end in cmUnload, also used before a log
+ * domain is available): "label 0xVALUE" on
  * the qemu flavour's port-0xE9 mirror alone, never to DbgPrint, whose two
  * call sites stay the thread's and the stop's. Nothing on the release
  * flavour. PASSIVE_LEVEL.
  */
 /* IRQL: PASSIVE_LEVEL, as its comment says, called by CmRirqNtEnd
- * (rdcu_cm_rirqnt.c), which its comment places in cmUnload. No lock held or
+ * (rdcu_cm_rirqnt.c) in cmUnload, and by cmChildCreate (rdcu_cm_reenum.c)
+ * before a kept work item when there is no log domain. No lock held or
  * taken: a port write on the qemu flavour, nothing on the release flavour. */
 VOID CmLogImageNote(const char *label, ULONG value)
 {

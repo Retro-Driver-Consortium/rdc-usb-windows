@@ -287,6 +287,10 @@ HKR,,RdcUsbResumeKeep,3,01,00,00,00
 HKR,,RdcUsbResumeKeepBot,3,00,00,00,00
 HKR,,RdcUsbLinkKeep,3,01,00,00,00
 HKR,,RdcUsbSsFlapFallback,3,01,00,00,00
+HKR,,RdcUsbUsb2FlapGuard,3,01,00,00,00
+HKR,,RdcUsbUsb2FlapCount,3,06,00,00,00
+HKR,,RdcUsbUsb2FlapWindowMs,3,10,27,00,00
+HKR,,RdcUsbUsb2FlapBackoffMs,3,60,EA,00,00
 HKR,,RdcUsbXhciEventRingTrbs,3,00,01,00,00
 HKR,,RdcUsbBulkOnlyOwnId,3,01,00,00,00
 HKR,,RdcUsbStagePoolKiB,3,00,08,00,00
@@ -391,6 +395,10 @@ HKR,,RdcUsbUsb2Bos,0x00010003,1
 HKR,,RdcUsbResumeKeep,0x00010003,1
 HKR,,RdcUsbLinkKeep,0x00010003,1
 HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
 HKR,,RdcUsbXhciEventRingTrbs,0x00010003,256
 HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
 HKR,,RdcUsbStagePoolKiB,0x00010003,2048

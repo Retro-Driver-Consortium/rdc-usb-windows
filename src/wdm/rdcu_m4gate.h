@@ -10,8 +10,9 @@
  *     ME, where a 4 runs as 0: no message path, the line or the automatic
  *     choice.
  *   - The library decides whether a kernel is supported. The separate
- *     hosted qualification only controls the unavailable NT 5 PnP map
- *     exception (design record 0009, section 13.1).
+ *     hosted qualification controls the unavailable NT 5 PnP map
+ *     exception (design record 0009, section 13.1) and the legacy
+ *     resource reporter and exclusive claim for strategy 0.
  *
  * DDK-free: part of the pure core. C89. IRQL: any.
  *
@@ -35,9 +36,17 @@
  * lock. */
 ULONG RdcuM4SystemClass(ULONG nt, ULONG wdm60);
 
-/* Map exception only: version found, major 3/4 and all three standard
+/* Hosted qualification: version found, major 3/4 and all three standard
  * names resolved. IRQL: any; pure, no lock. */
 ULONG RdcuM4Hosted(ULONG found, ULONG major, ULONG names);
+
+/* Legacy reporter exposure within the NT 5 dispatch class.
+ * IRQL: any; pure, no lock. */
+ULONG RdcuM4ExposeLegacyReport(ULONG hosted, ULONG systemClass);
+
+/* Effective claim sharing for qualified hosted NT (record 0231, section 6).
+ * IRQL: any; pure, no lock. */
+ULONG RdcuM4ClaimShare(ULONG hosted, ULONG share);
 
 /* Only explicit strategy 1 asserts privacy; IRQL: any, pure, no lock. */
 ULONG RdcuM4PinPrivate(ULONG strategy);

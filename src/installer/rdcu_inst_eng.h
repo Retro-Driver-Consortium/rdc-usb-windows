@@ -156,6 +156,8 @@ int inst_eng_read(void);
 /* The run's guard given back now (record 21 section 7.8.4): for a front
  * end whose own state ended the run after the read. Idempotent. */
 void inst_eng_guard_release(void);
+/* 1 when the Windows 95 route is active in the installer wizard. */
+int inst_eng_w95_window(void);
 
 /* The Thunderbolt question (record 23 section 8.5): the console asks it;
  * the window reads the default and gives the Components page's choice. */
@@ -221,13 +223,14 @@ void inst_eng_cm_xhci_plan(int tbIn, int toolsOnly, int uninstall,
  * position in thousandths now, the open item's creep included; -1 when
  * no run is under way. Any thread. */
 int inst_eng_progress(void);
-/* Record 26 section 5.3.3: the Components page's refusal for the boxes as
- * ticked (Secure Boot read as on), shown with OK alone; NULL to go on. */
+/* The Components page's Secure Boot or x64 boot-driver refusal for the
+ * proposed boxes, shown with OK alone; NULL to go on. */
 const char *inst_eng_comp_refusal(int usb, int tb);
 /* The text of the refusal the last plan made (a gate of record 23 section
  * 5.10 or record 26 section 5.3.3); NULL when it refused for no such
  * reason or did not refuse. */
 const char *inst_eng_plan_refusal(void);
+const char *inst_eng_refusal_text(void);
 
 /* The connection manager alone (record 23 section 4.5; record 26 section
  * 5.3, draft 8): the USB drivers' box, offered (can be unticked) or not,
@@ -371,6 +374,8 @@ const char *inst_eng_tool_dir(void);
 /* 1 when a controller changes (the input warning applies). */
 int inst_eng_controller_changes(void);
 
+int inst_eng_upgrade_pending(void);
+
 /* The confirmation's wording for the plan as it stands. */
 const char *inst_eng_confirm_text(void);
 
@@ -469,6 +474,7 @@ void inst_eng_take_choose(int on);
  * row not offered on this system; way is INST_CLS_*. Reads never reseed. */
 int inst_eng_fn_basic_line(int row, char *line, size_t cap);
 void inst_eng_choice_test(int on);
+void inst_eng_choice_test_os(int nt, int major, int minor, int arch);
 int inst_eng_fn_changes(void);
 int inst_eng_fn_count(void);
 int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap);

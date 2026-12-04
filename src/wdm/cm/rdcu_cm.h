@@ -225,6 +225,10 @@ typedef struct _CM_MEMBER {
 VOID CmCommonInit(PCM_COMMON common);
 BOOLEAN CmDetachOnce(PCM_COMMON common, BOOLEAN wait);
 extern ULONG CmKeptOn;
+#if defined(XHCI_FLAVOUR_QEMU) && defined(_M_AMD64)
+extern ULONG CmQemuForceQueuedRelease;
+VOID CmKeptQemuInit(VOID);
+#endif
 
 /* Counters of the NHI driver's own (record 21 section 8), beside the
  * ring's and the client's, emitted at stop as cm.* lines. */

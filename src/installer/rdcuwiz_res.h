@@ -54,6 +54,8 @@
 #define IDC_BOOT_CD_LABEL       1713
 #define IDC_BOOT_CD_NOTE        1714
 #define IDC_BOOT_CTL_LABEL      1715
+#define IDC_NTW_FIRST           1720
+#define IDC_NTW_LAST            1726
 
 /* The controls. */
 #define IDC_TITLE               1001

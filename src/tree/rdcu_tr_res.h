@@ -90,3 +90,6 @@
 #define IDM_RESTART0            41200   /* 41200..41263: the tray's M2 */
 
 #endif /* TR_RES_H */
+
+#define IDD_FOLDER              108
+#define IDC_FOLDER_PATH         1204

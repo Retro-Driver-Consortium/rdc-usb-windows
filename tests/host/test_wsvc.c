@@ -9,6 +9,8 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "rdcuhost.h"
 #include "rdcu_wsvc_pure.h"
 #include "test_harness.h"
@@ -802,8 +804,14 @@ typedef struct WaitScript {
     int Sync;
     int Decides;
     int Slices;
+    int FreezeAfter;
+    int Caps;
+    int Coarse;
+    RDCU_WSVC_U32 Us;
     RDCU_WSVC_U32 LongestSlice;
 } WAIT_SCRIPT;
+
+static WAIT_SCRIPT *StallScript;
 
 #define SCRIPT_NEVER 0xFFFFFFFFUL
 
@@ -835,11 +843,36 @@ static void scriptSlice(void *ctx, RDCU_WSVC_U32 ms)
     if (ms > w->LongestSlice) {
         w->LongestSlice = ms;
     }
-    w->Now += (w->Short != 0 && ms > w->Short) ? ms - w->Short : ms;
+    if (w->FreezeAfter >= 0 && w->Slices > 420) {
+        printf("frozen event wait exceeded its slice cap\n");
+        exit(1);
+    }
+    if (w->Coarse) {
+        w->Us += 50;
+        w->Now = (w->Us / 16000) * 16;
+    } else if (w->FreezeAfter < 0 || w->Slices <= w->FreezeAfter) {
+        w->Now += (w->Short != 0 && ms > w->Short) ? ms - w->Short : ms;
+    }
+}
+
+/* Host test callback, no lock held. */
+static void scriptCapped(void *ctx)
+{
+    ((WAIT_SCRIPT *)ctx)->Caps++;
+}
+
+static void scriptStall(RDCU_WSVC_U32 us)
+{
+    WAIT_SCRIPT *w = StallScript;
+
+    if (w->Coarse) {
+        w->Us += us;
+        w->Now = (w->Us / 16000) * 16;
+    }
 }
 
 static const RDCU_WSVC_WAIT_OPS scriptOps = {
-    scriptDecide, scriptClock, scriptSlice
+    scriptDecide, scriptClock, scriptSlice, scriptStall, scriptCapped
 };
 
 static void scriptBegin(WAIT_SCRIPT *w, RDCU_WSVC_U32 now, RDCU_WSVC_U32 setAt,
@@ -853,7 +886,10 @@ static void scriptBegin(WAIT_SCRIPT *w, RDCU_WSVC_U32 now, RDCU_WSVC_U32 setAt,
     w->Sync = sync;
     w->Decides = 0;
     w->Slices = 0;
-    w->LongestSlice = 0;
+    w->FreezeAfter = -1;
+    w->Caps = w->Coarse = 0;
+    w->Us = w->LongestSlice = 0;
+    StallScript = w;
 }
 
 /* Issue 0034: an event wait's course answers signalled when the event is
@@ -1154,6 +1190,52 @@ static void test_dbg_sinks(void)
           "the two sinks are distinct bits");
 }
 
+/* Host test, no lock held. */
+static void test_frozen_budget(void)
+{
+    RDCU_WSVC_POLL poll;
+    WAIT_SCRIPT w;
+    int i;
+
+    RdcuWsvcPollBegin(&poll, 5, 17, 16);
+    for (i = 0; i < 71; i++) {
+        CHECK(!RdcuWsvcPollSpent(&poll, 5), "same sample before the cap");
+    }
+    CHECK(!RdcuWsvcPollSpent(&poll, 6), "a changed sample restarts the count");
+    for (i = 1; i < 71; i++) {
+        CHECK(!RdcuWsvcPollSpent(&poll, 6), "the new sample gets a full budget");
+    }
+    CHECK(RdcuWsvcPollSpent(&poll, 6), "72 looks exhaust a 17 ms budget");
+    CHECK(RdcuWsvcPollSpent(&poll, 7), "an exhausted wait stays exhausted");
+    RdcuWsvcPollBegin(&poll, 0, 0xFFFFFFFFUL, 1);
+    CHECK_EQ(poll.Left, 0xFFFFFFFFUL, "large budgets saturate");
+
+    scriptBegin(&w, 100, SCRIPT_NEVER, SCRIPT_NEVER, 0);
+    w.FreezeAfter = 0;
+    CHECK_EQ(RdcuWsvcWaitRun(&scriptOps, &w, 100, 16),
+             RDCU_WSVC_WAIT_TIMED_OUT, "a frozen clock times out");
+    CHECK(w.Slices == 412 && w.Caps == 1, "92 slices plus verification and one cap trace");
+
+    scriptBegin(&w, 100, SCRIPT_NEVER, SCRIPT_NEVER, 0);
+    w.FreezeAfter = 3;
+    w.Short = 15;
+    CHECK_EQ(RdcuWsvcWaitRun(&scriptOps, &w, 100, 16),
+             RDCU_WSVC_WAIT_TIMED_OUT, "a clock that stops also times out");
+    CHECK(w.Slices == 414 && w.Caps == 1, "an advancing sample restarts the count");
+
+    scriptBegin(&w, 100, SCRIPT_NEVER, SCRIPT_NEVER, 0);
+    w.Short = 15;
+    CHECK_EQ(RdcuWsvcWaitRun(&scriptOps, &w, 150, 16),
+             RDCU_WSVC_WAIT_TIMED_OUT, "early slices keep the elapsed deadline");
+    CHECK(w.Slices > 104 && w.Caps == 0, "an advancing clock never trips the cap");
+
+    scriptBegin(&w, 0, 32, SCRIPT_NEVER, 0);
+    w.Coarse = 1;
+    CHECK_EQ(RdcuWsvcWaitRun(&scriptOps, &w, 100, 16),
+             RDCU_WSVC_WAIT_SIGNALLED, "early returns on a coarse clock still see the signal");
+    CHECK(w.Slices > 184 && w.Caps == 0, "early slices cannot exhaust a coarse clock's cap");
+}
+
 /* Model the kernel calls of the live Windows wait bodies. */
 typedef unsigned long ULONG;
 typedef long LONG, NTSTATUS;
@@ -1172,12 +1254,19 @@ typedef struct {
 } HCD_EVENT, *PHCD_EVENT;
 
 typedef struct {
-    HCD_EVENT EnumDetachDone;
-} WAIT_CORE;
+    RDCU_EVENT EnumDetachDone;
+    int Hc;
+    PVOID Host;
+    ULONG ThreadRunning, ThreadStop;
+    ULONG RootHubStarted, EnumTeardownPending, EnumDetachRequested;
+    ULONG Usb2FlapGuard, StopPreserve, ResumeKeepReady;
+    ULONG ResumePortReady, ResumeKeepPending;
+} WAIT_CORE, *PXHCI_CORE;
 
 typedef struct {
-    KEVENT GoneEvent, CancelEvent;
-    ULONG StopWaits, Cancelled;
+    KEVENT GoneEvent, CancelEvent, PowerGate, ThreadExited;
+    PVOID ThreadObject;
+    ULONG StopWaits, Cancelled, PowerGateLeaves, RootHubDetachPending;
     WAIT_CORE *Core;
     int DeferLock;
 } HCD_CONTROLLER, *PHCD_CONTROLLER;
@@ -1209,11 +1298,68 @@ static void KeClearEvent(PKEVENT event)
 #define STATUS_SUCCESS 0L
 #define STATUS_TIMEOUT 0x102L
 #define FALSE 0
+#define NTAPI
+#define STATUS_PENDING 0x103L
+#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5UL)
+#define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016UL)
+#define NotificationEvent 0
+#define IO_NO_INCREMENT 0
+#define IoCopyCurrentIrpStackLocationToNext(irp) ((void)(irp))
+#define UNREFERENCED_PARAMETER(value) ((void)(value))
+#define XHCI_DBG_TEXT(line) CHECK((line) != NULL, "wait traces")
+
+typedef int *PDEVICE_OBJECT;
+typedef struct {
+    struct {
+        NTSTATUS Status;
+        ULONG Information;
+    } IoStatus;
+} IRP, *PIRP;
+
+static NTSTATUS (*StartCompletion)(PDEVICE_OBJECT, PIRP, PVOID);
+static PIRP LowerStart;
+static PVOID StartContext;
+static NTSTATUS CallStatus;
+
+#define HCD_SET_COMPLETION_ALWAYS(irp, fn, ctx) do { \
+    LowerStart = (irp); StartCompletion = (fn); StartContext = (ctx); \
+} while (0)
+
+/* Host test, no lock held. */
+static NTSTATUS IoCallDriver(PDEVICE_OBJECT lower, PIRP irp)
+{
+    CHECK(irp == LowerStart, "lower stack receives the original START");
+    if (CallStatus != STATUS_PENDING) {
+        StartCompletion(lower, LowerStart, StartContext);
+        LowerStart = NULL;
+    }
+    return CallStatus;
+}
+
+/* Host test, no lock held. */
+static void KeInitializeEvent(PKEVENT event, int kind, int state)
+{
+    (void)kind;
+    *event = state;
+}
+
+/* Host test, no lock held. */
+static LONG KeSetEvent(PKEVENT event, int increment, int wait)
+{
+    (void)increment;
+    (void)wait;
+    *event = 1;
+    return 0;
+}
 
 static LONG WaitAnswer;
-static ULONG WaitCalls, WaitDelays, WaitClock;
+static ULONG WaitCalls, WaitDelays, WaitClock, RealUs, StallCalls;
 static PKEVENT LastWait;
-static HCD_CONTROLLER *CancelOnWait;
+static ULONG FreezeWait, WaitCaps;
+static ULONG SignalAtWait, WaitGuard;
+static HCD_CONTROLLER *CancelOnWait, *CancelOnStall;
+static WAIT_CORE *StopOnSignal;
+static ULONG GateTimeouts;
 
 static LONG KeWaitForSingleObject(PKEVENT event, int reason, int mode,
                                   int alertable, PLARGE_INTEGER due)
@@ -1224,11 +1370,32 @@ static LONG KeWaitForSingleObject(PKEVENT event, int reason, int mode,
     (void)due;
     LastWait = event;
     WaitCalls++;
+    if (WaitCalls > WaitGuard) {
+        printf("frozen kernel wait exceeded its poll cap\n");
+        exit(1);
+    }
+    if (WaitCalls == SignalAtWait) {
+        if (StopOnSignal != NULL) {
+            StopOnSignal->ThreadStop = 1;
+        }
+        if (LowerStart != NULL) {
+            CHECK(StartContext == event, "completion event survives the wait");
+            StartCompletion(NULL, LowerStart, StartContext);
+            LowerStart = NULL;
+        }
+        if (event != StartContext) {
+            *event = 0;
+        }
+        return STATUS_SUCCESS;
+    }
+    if (event == StartContext && *event) {
+        return STATUS_SUCCESS;
+    }
     if (CancelOnWait != NULL) {
         CancelOnWait->Cancelled = 1;
     }
     /* Let a baseline with no retry delay reach its existing deadline. */
-    if (WaitCalls > 1) {
+    if (!FreezeWait && WaitCalls > 1) {
         WaitClock += 20;
     }
     return WaitAnswer;
@@ -1241,8 +1408,19 @@ static LONG KeDelayExecutionThread(int mode, int alertable, PLARGE_INTEGER due)
     CHECK(due->HighPart == -1 && due->LowPart == 0UL - 10000UL,
           "retry yields for one relative millisecond");
     WaitDelays++;
-    WaitClock++;
+    if (!FreezeWait) {
+        WaitClock++;
+    }
     return STATUS_SUCCESS;
+}
+
+void RdcuSvcStall(RDCU_U32 us)
+{
+    RealUs += us;
+    StallCalls++;
+    if (CancelOnStall != NULL && StallCalls == 321) {
+        CancelOnStall->Cancelled = 1;
+    }
 }
 
 RDCU_U32 RdcuSvcClockMs(void)
@@ -1255,27 +1433,185 @@ static ULONG hcdWaitEnds(PHCD_CONTROLLER hc)
     return hc->Cancelled;
 }
 
+/* Host test trace, no lock held. */
+RDCU_BOOL RdcuSvcLogLine(const char *line)
+{
+    CHECK(line != NULL, "cap reports a trace");
+    WaitCaps++;
+    return RDCU_TRUE;
+}
+
+/* Host test trace, no lock held. */
+static void XhciLogNote(int *hc, const char *line, ULONG value)
+{
+    (void)hc;
+    (void)value;
+    if (strcmp(line, "gate.power.timeout") == 0) {
+        GateTimeouts++;
+    } else {
+        (void)RdcuSvcLogLine(line);
+    }
+}
+
+typedef int XHCI_LOCK_WORD;
+typedef struct {
+    ULONG Start;
+    ULONG Limit;
+} XHCI_DEADLINE;
+
+#define XHCI_TIMER_LIMIT_MS 0x7FFFFFFFUL
+#define HCD_LEAVE_DETACH 1UL
+#define XHCI_MAX_ROOT_PORTS 32UL
+
+static ULONG DeviceDrops, PdoReleases;
+
+static void XhciControllerLockAcquire(int *lock, XHCI_LOCK_WORD *oldIrql)
+{
+    KeAcquireSpinLock(lock, oldIrql);
+}
+
+static void XhciControllerLockRelease(int *lock, XHCI_LOCK_WORD oldIrql)
+{
+    KeReleaseSpinLock(lock, oldIrql);
+}
+
+static void HcdThreadWake(PHCD_CONTROLLER hc)
+{
+    (void)hc;
+}
+
+static void ObDereferenceObject(PVOID object)
+{
+    (void)object;
+}
+
+static void XhciWaitArm(XHCI_DEADLINE *due, ULONG ms, ULONG step)
+{
+    (void)step;
+    due->Start = WaitClock;
+    due->Limit = ms;
+}
+
+static ULONG XhciDeadlineDue(XHCI_DEADLINE *due)
+{
+    return WaitClock - due->Start >= due->Limit;
+}
+
+static ULONG XhciWaitPollsSpent(XHCI_DEADLINE *due, const char *trace)
+{
+    (void)due;
+    (void)trace;
+    return 0;
+}
+
+void RdcuSvcEventSet(RDCU_HOST *host, RDCU_EVENT *ev)
+{
+    PHCD_CONTROLLER hc = (PHCD_CONTROLLER)host;
+
+    CHECK(hc->Core->Hc == 1 && DeviceDrops == 1,
+          "acknowledgement follows the device drop under the controller lock");
+    ev->Storage[0] = 1;
+}
+
+void RdcuSvcEventReset(RDCU_HOST *host, RDCU_EVENT *ev)
+{
+    (void)host;
+    ev->Storage[0] = 0;
+}
+
+RDCU_U32 RdcuSvcEventWait(RDCU_HOST *host, RDCU_EVENT *ev, RDCU_U32 ms)
+{
+    PHCD_CONTROLLER hc = (PHCD_CONTROLLER)host;
+
+    WaitClock += ms;
+    if (hc->Cancelled) {
+        return RDCU_WAIT_CANCELLED;
+    }
+    return ev->Storage[0] ? RDCU_WAIT_SIGNALLED : RDCU_WAIT_TIMED_OUT;
+}
+
+void RdcuSvcWakeWork(RDCU_HOST *host)
+{
+    (void)host;
+}
+
+RDCU_U32 RdcuSvcAtomicXchg(volatile RDCU_U32 *p, RDCU_U32 value)
+{
+    RDCU_U32 old = *p;
+    *p = value;
+    return old;
+}
+
+static void HcdSuspDelay(RDCU_HOST *host, ULONG ms)
+{
+    (void)host;
+    WaitClock += ms;
+}
+
+static void HcdEnumLeaveRaise(PXHCI_CORE hc, ULONG why)
+{
+    (void)hc;
+    (void)why;
+}
+
+static void HcdEnumLeaveClear(PXHCI_CORE hc, ULONG why)
+{
+    (void)hc;
+    (void)why;
+}
+
+static void hcdU2FlapClear(PXHCI_CORE hc, ULONG port)
+{
+    (void)hc;
+    (void)port;
+}
+
+static void HcdDevicePdoDormantAll(PVOID host)
+{
+    (void)host;
+}
+
+static void hcdDropAll(PXHCI_CORE hc)
+{
+    CHECK(!hc->ThreadRunning && hc->EnumTeardownPending,
+          "devices drop after the join, before the acknowledgement");
+    DeviceDrops++;
+}
+
+static void HcdDevicePdoReleaseAll(PHCD_CONTROLLER hc)
+{
+    CHECK(!hc->Core->EnumTeardownPending && DeviceDrops == 1,
+          "child PDO release follows acknowledged teardown");
+    PdoReleases++;
+}
+
 #include "test_wsvc_wait.inc"
 
 static void reset_live_wait(LONG answer)
 {
     WaitAnswer = answer;
     WaitCalls = WaitDelays = WaitClock = 0;
+    FreezeWait = WaitCaps = SignalAtWait = 0;
+    WaitGuard = 590;
+    RealUs = StallCalls = GateTimeouts = 0;
+    LowerStart = NULL;
+    StartContext = NULL;
     LastWait = NULL;
-    CancelOnWait = NULL;
+    CancelOnWait = CancelOnStall = NULL;
+    StopOnSignal = NULL;
 }
 
 static void test_live_wait(void)
 {
     HCD_EVENT event = {0};
-    WAIT_CORE core = {{0}};
+    WAIT_CORE core = {0};
     HCD_WAIT_CTX ctx;
     HCD_CONTROLLER hc = {0};
     RDCU_HOST *host = (RDCU_HOST *)(PVOID)&hc;
 
     ctx.Hc = &hc;
     hc.Core = &core;
-    ctx.Event = &core.EnumDetachDone;
+    ctx.Event = &event;
     ctx.Event->Kind = RDCU_EVENT_NOTIFICATION;
     ctx.Event->Signalled = 1;
     hc.Cancelled = 1;
@@ -1287,7 +1623,6 @@ static void test_live_wait(void)
     CHECK_EQ(hcdWaitDecide(&ctx), RDCU_WSVC_WAIT_SIGNALLED,
              "the detach notification is visible without cancellation");
 
-    ctx.Event = &event;
     reset_live_wait(-1);
     hcdWaitSlice(&ctx, 10);
     CHECK(WaitCalls == 1 && WaitDelays == 1 && LastWait == &event.Wake,
@@ -1324,12 +1659,129 @@ static void test_live_wait(void)
     CHECK(WaitCalls == 1 && WaitDelays == 1, "an unsatisfied timer wake yields before rechecking");
 }
 
+/* Host test, no lock held. */
+static void test_live_frozen_wait(void)
+{
+    WAIT_CORE core = {0};
+    HCD_CONTROLLER hc = {0};
+    RDCU_HOST *host = (RDCU_HOST *)(PVOID)&hc;
+
+    hc.Core = &core;
+
+    reset_live_wait(-1);
+    FreezeWait = 1;
+    CHECK_EQ(RdcuSvcSleep(host, 25), RDCU_WAIT_ELAPSED, "frozen sleep ends");
+    CHECK(WaitCalls == 388 && WaitDelays == 388 && WaitCaps == 1,
+          "sleep verifies the frozen sample and traces once");
+    CHECK(WaitClock == 0 && RealUs >= 25000,
+          "early kernels returning immediately still sleep for the minimum");
+
+    reset_live_wait(-1);
+    FreezeWait = 1;
+    CancelOnStall = &hc;
+    CHECK_EQ(RdcuSvcSleep(host, 25), RDCU_WAIT_CANCELLED,
+             "cancellation during the fallback ends the sleep");
+    CHECK(StallCalls == 321 && WaitCaps == 1, "fallback checks cancellation");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    FreezeWait = 1;
+    CHECK(!HcdPowerGateWorkerEnter(&hc), "the worker times out on an unsignalled gate");
+    CHECK(WaitCalls == 585 && WaitCaps == 1 && GateTimeouts == 1 &&
+          hc.PowerGateLeaves == 0 && !hc.PowerGate,
+          "timeout verifies the sample and leaves the gate unowned");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    FreezeWait = 1;
+    SignalAtWait = 585;
+    CHECK(HcdPowerGateWorkerEnter(&hc), "the final successful wait owns the gate");
+    CHECK(WaitCalls == 585 && WaitCaps == 0 && hc.PowerGateLeaves == 0,
+          "a late signal wins over the cap");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    SignalAtWait = 255;
+    CHECK(HcdPowerGateWorkerEnter(&hc) && WaitClock > 5000 && WaitCaps == 0,
+          "on an advancing clock the gate may arrive after five seconds");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    SignalAtWait = 1;
+    StopOnSignal = &core;
+    CHECK(!HcdPowerGateWorkerEnter(&hc), "the worker observes stop immediately after acquisition");
+    CHECK(hc.PowerGateLeaves == 1 && hc.PowerGate == 1,
+          "stop after acquisition releases the gate once");
+}
+
+/* Host test, no lock held. */
+static void test_detach_after_join(void)
+{
+    WAIT_CORE core = {0};
+    HCD_CONTROLLER hc = {0};
+
+    hc.Core = &core;
+    core.Host = &hc;
+    core.ThreadRunning = core.RootHubStarted = core.EnumTeardownPending = 1;
+    reset_live_wait(STATUS_SUCCESS);
+    hcdThreadStop(&hc);
+    CHECK(!core.ThreadRunning && core.EnumTeardownPending && !core.EnumDetachDone.Storage[0],
+          "a stopped and joined worker has not acknowledged teardown");
+    hc.Cancelled = 1;
+    CHECK(!hcdRhDetachChildren(&hc) && hc.RootHubDetachPending &&
+          PdoReleases == 0 && DeviceDrops == 0 && core.EnumDetachRequested,
+          "root hub retains its PDOs while the stop is paused before drop");
+
+    HcdEnumDrop(&core);
+    CHECK(core.EnumDetachDone.Storage[0] && !core.EnumTeardownPending &&
+          !core.EnumDetachRequested && PdoReleases == 0,
+          "the core drop acknowledges teardown");
+    CHECK(hcdRhDetachChildren(&hc) && !hc.RootHubDetachPending && PdoReleases == 1,
+          "the root hub releases its PDOs after the acknowledgement");
+}
+
+/* Host test, no lock held. */
+static void test_forwarded_start(void)
+{
+    IRP irp = {{STATUS_SUCCESS, 1}};
+    int lower;
+
+    reset_live_wait(STATUS_SUCCESS);
+    CallStatus = STATUS_SUCCESS;
+    CHECK_EQ(HcdForwardStart(&lower, &irp), STATUS_SUCCESS, "inline START succeeds");
+    CHECK(WaitCalls == 0 && LowerStart == NULL, "inline completion skips the wait");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    CallStatus = STATUS_PENDING;
+    SignalAtWait = 2;
+    CHECK_EQ(HcdForwardStart(&lower, &irp), STATUS_SUCCESS, "pending START succeeds");
+    CHECK(WaitCalls == 2 && LowerStart == NULL, "on-time lower completion wins");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    CallStatus = STATUS_PENDING;
+    WaitGuard = 3010;
+    SignalAtWait = 3005;
+    CHECK_EQ(HcdForwardStart(&lower, &irp), STATUS_SUCCESS,
+             "START succeeds beyond sixty seconds on an advancing clock");
+    CHECK(WaitClock > 60000 && WaitCaps == 0 && LowerStart == NULL,
+          "late START returns the completed IRP");
+
+    reset_live_wait(STATUS_TIMEOUT);
+    CallStatus = STATUS_PENDING;
+    FreezeWait = 1;
+    WaitGuard = 2790;
+    SignalAtWait = 2786;
+    CHECK_EQ(HcdForwardStart(&lower, &irp), STATUS_IO_TIMEOUT,
+             "a lower success after the cap does not start the host");
+    CHECK(WaitCalls == 2786 && WaitCaps == 1 && LowerStart == NULL &&
+          irp.IoStatus.Information == 0, "timeout retains ownership until completion");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_sleep();
     test_live_wait();
+    test_live_frozen_wait();
+    test_detach_after_join();
+    test_forwarded_start();
     test_settings();
     test_lang();
     test_string();
@@ -1349,6 +1801,7 @@ int main(void)
     test_gate();
     test_wait_decide();
     test_wait_run();
+    test_frozen_budget();
     test_pages();
     test_room();
     test_urb_usbd();

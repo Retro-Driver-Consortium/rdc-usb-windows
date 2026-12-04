@@ -261,6 +261,17 @@ python tests\guests\installer\inst_ntw.py selftest --pkg <package> --wwdm-setup 
 python tests\guests\installer\inst_ntw.py leg j1 --base <NT 4.0 SP1 image> --pkg <package> --wwdm-setup <rdc-winwdm DESKTOP\SETUP.EXE> --run <work> --qemu <qemu-system-i386> --port <port>
 ```
 
+For the NT 3.5 (j3) and NT 3.1 (j4) legs in `inst_ntwin31.py`, build the
+registry reader with `RDCU_MSVC6` set to the MSVC 6.0 kit folder. Run the
+host test and copy `REGDMP31.EXE` to the guest package's `tools\rdcuinst`
+folder before starting either mode.
+
+```cmd
+tests\guests\installer\build_regdmp31.cmd out\regdmp31
+python -B tests\guests\installer\test_regdmp31.py out\regdmp31\REGDMP31.EXE
+python -B tests\guests\installer\inst_ntwin31.py selftest --work out\ntwin31-selftest
+```
+
 `<tools>` is the folder `tests\guests\detect\build-rddet.cmd`, `tests\guests\rdcu-nt\build-rdcudev.cmd` and `tests\guests\build-e0cm.cmd` built into. For 98 SE, after `new`, the package is copied into the reading's `medium` folder as `PKG`, `guest\IRUN9.BAT` beside it, and 98 SE's own files (its cabinets extracted) as a folder the setup source path names (`tests/guests/detect/README.md`); then one start that sets the source path and one with the controllers:
 
 ```

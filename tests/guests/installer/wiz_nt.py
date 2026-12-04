@@ -29,6 +29,14 @@ import screens            # noqa: E402
 import inst_run           # noqa: E402
 
 
+class Loose(argparse.Namespace):
+    """inst_run.Install reads many switches this rig never sets: off for every one."""
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--guest', required=True, choices=sorted(run_rdcu.PROFILES))
@@ -43,7 +51,7 @@ def main():
     ap.add_argument('--settle', type=int, default=120, help='seconds let pass at the desktop first')
     ap.add_argument('--drive', default='D', help="the medium's letter in the guest")
     ap.add_argument('--consent', action='store_true')
-    a = ap.parse_args()
+    a = Loose(**vars(ap.parse_args()))
     a.elevate = None
     a.bare_setup = False
     a.two_runs = False

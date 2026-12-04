@@ -13,7 +13,27 @@ class Driver:
     image: str = ""
 
 
-def drivers(leg):
+def shipped(rows, previous):
+    """The rows a previous release ships: a function-driver row whose INF or image its own
+    manifest does not list is not expected to bind (the release decides, not this table)."""
+    if previous is None:
+        return list(rows)
+    names = set(previous.inventory)  # the previous release's own SHA256.TXT
+
+    def listed(path):
+        return not path or path.lower() in names
+
+    # A row is dropped only when the release lists none of its files. One file listed and the other not
+    # is a damaged package: the row stays, so its bind fails where the gate can see it.
+    return [row for row in rows if row.role in ("controller", "bot", "bot-bridge", "uas", "uas-bridge")
+            or any(path and path.lower() in names for path in (row.inf, row.image))]
+
+
+def drivers(leg, previous=None):
+    return shipped(_drivers(leg), previous)
+
+
+def _drivers(leg):
     nine = leg.startswith("98se")
     wide = leg.startswith(("7x64", "10x64"))
     arch = "98-me" if nine else "nt-x64" if wide else "nt-x86"
@@ -54,10 +74,10 @@ def disks(leg):
     return tuple(role for role in ("bot", "uas") if any(row.role == role for row in drivers(leg)))
 
 
-def previous_bindings(leg):
+def previous_bindings(leg, previous=None):
     roles = {"98se-upg": ("serial", "midi", "gamepad"),
              "xp-upg": ("midi", "cdc", "gamepad")}.get(leg, ())
-    return [row for row in drivers(leg) if row.role in roles]
+    return [row for row in drivers(leg, previous) if row.role in roles]
 
 
 def previous_bind_command(leg, row):
@@ -66,8 +86,8 @@ def previous_bind_command(leg, row):
     return f"{verb} {row.instance} @:\\PREV\\{inf}"
 
 
-def replacement_files(leg):
-    roles = drivers(leg)
+def replacement_files(leg, previous=None):
+    roles = drivers(leg, previous)
     if leg == "10x64-restage":
         return (roles[0].image,)
     return tuple(dict.fromkeys(path for row in roles for path in (row.inf, row.image) if path))

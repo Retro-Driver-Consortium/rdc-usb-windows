@@ -1,0 +1,29 @@
+# 0079 - Windows 98 SE and ME, UAS throughput is about 80 MB/s
+
+**State:** Open. Speed follow-up of the 0.1.3.0 UAS freeze fix ([0075](0075-w98me-uas-crystaldiskmark-freeze.md)); work for 0.1.3.0 (maintainers). Real hardware (Windows 98 SE) and emulator.
+
+## What was seen
+
+With the freeze fix in place, a maintainer's real laptop under Windows 98 SE ran CrystalDiskMark on an SM2320 UAS drive (`090C:2320`) without a freeze (86,791 commands, 3.46 GB, no errors) at about 80 MB/s. Windows XP with the same drives and 0.1.2.0 reached 350 MB/s and more. xHCI98 3.6.0.0 on the same laptop and a UAS drive reached about 200 MB/s in ATTO.
+
+## Cause
+
+Read from the code and traces, not yet cured:
+
+- One request is in flight at a time (queue depth 1) on Windows 98 SE and ME.
+- Each request carries at most 63 KiB (64 KiB pieces).
+- Each request costs about 0.8 ms in this driver's path against about 0.33 ms in xHCI98's (maintainers' reading of the traces).
+
+Together these bound the speed near 80 MB/s. The 0.1.3.0 freeze fix kept this shape on purpose, so the speed work follows the fix and does not change its safety argument.
+
+## xHCI98
+
+xHCI98 runs the same drive at about 200 MB/s. It hands one SCSI request at a time to its own mapping layer and has no storage side of its own on Windows 98, so the per-request cost differs.
+
+## Workaround
+
+None needed; the drive works. Bulk-Only mode (`RdcUsbForceBulkOnly` `1`) is not faster.
+
+## Fix
+
+Open, for 0.1.3.0 (maintainers): larger requests where the device allows them, more than one request in flight, and a shorter per-request path. Each change needs a Windows 98 SE and ME reading and a CrystalDiskMark run with no freeze.

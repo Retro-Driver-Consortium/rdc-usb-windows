@@ -114,6 +114,8 @@ def expand(path, required):
             checks.extend(CHECKS["9x"])
         if spec["mode"] == "gone":
             checks.extend(CHECKS["gone"])
+        if spec.get("single"):
+            checks.extend(CHECKS["single"])
         machine = spec["machine"]
         leg = dict(common, id=f"x98-{name}", required=required, os=guest,
                    machine=LEGACY_PLACEMENT.get(machine, machine), args=[name, "candidate"],

@@ -426,7 +426,7 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | 23 | `src/installer/rdcu_inst_eng.c cls_remove_in` |  | `Setup cannot tell whether %s is there: it is kept for the next run.` |
 | 23 | `src/installer/rdcu_inst_cls.c inst_cls_line` |  | `%s: copied, staged and installed (no driver here serves it)` |
 | 23 | `src/installer/rdcu_inst_eng.c cls_stage` |  | `Staged %s as %s. / Installed %s on the devices of %s%s. / %s was not installed on the devices of %s (error 0x%08lX). / %s could not be staged (error 0x%08lX). / %s is not staged: its copy is not in place. / %s is not staged: %s. (this run's copy is not in place / a routine of setupapi.dll or newdev.dll is missing) / The new staged %s (%s) is left: Windows did not uninstall it (error 0x%08lX). / %s is not installed on its devices: the earlier staged %s is kept. / %s was staged as %s, a name Setup does not record: it is not uninstalled by Setup, and nothing is installed from it. / The new staged %s (%s) is left: Setup has no record of it. / HKLM\%s\%s could not be read: %s is not staged.` |
-| 23 | `src/installer/rdcu_inst_eng.c cls_unstage` |  | `Uninstalled the staged %s (%s). / The staged %s (%s) is left: Windows did not uninstall it (error 0x%08lX); a device may be installed from it. / The staged %s (%s) is left: this Windows has no SetupUninstallOEMInf. / The staged %s (%s) would be uninstalled.` |
+| 23 | `src/installer/rdcu_inst_eng.c cls_unstage` |  | `Uninstalled the staged %s (%s). / The staged %s (%s) is left: Windows did not uninstall it (error 0x%08lX); a device may be installed from it. / Removed the staged %s (%s) from the driver store. / The staged %s (%s) is left: its files could not be deleted (error %lu). / The staged %s (%s) is left: %s (a device is installed from it / it is not this package's INF / the devices' drivers could not be read whole). / The staged %s (%s) would be uninstalled.` |
 | 23 | `src/installer/rdcu_inst_eng.c cls_staged_set, cls_unstage_all` |  | `HKLM\%s\%s could not be written (error %ld). / HKLM\%s\%s could not be deleted (error %ld). / HKLM\%s\%s is not a staged copy's name: it is deleted. / HKLM\%s could not be opened (error %ld): its staged copies are left for the next uninstall. / HKLM\%s holds more than %d records: the rest are left for the next uninstall. / A value of HKLM\%s could not be read (error %ld): it is left.` |
 | 0051 | `src/installer/rdcuwiz.rc IDD_COMPONENTS` |  | `Remove what an earlier xHCI98 left on this computer` |
 | 0051 | `src/installer/rdcu_inst_eng.c left_plan_out` |  | `An earlier xHCI98 left %lu item(s) on this computer (listed in the log).` |
@@ -1130,3 +1130,21 @@ For the per-parent UAS plan in [design record 0142](0142-uas-windows-map-mode-se
 | 0142 | `src/installer/rdcu_inst_nusb.c inst_nusb_uas_plan` |  | `Windows Map switching is unavailable in this installer.` |
 | 0142 | `src/installer/rdcu_inst_eng.c uas_map_print_parent` |  | `UAS %s` |
 | 0142 | `src/installer/rdcu_inst_eng.c uas_map_print_parent` |  | `Published Windows Map disk entries read: %u.` |
+| 0233 | `src/installer/rdcuwiz.c wizard_result` |  | `The xHCI98 upgrade was cancelled. No changes were made.` |
+| 0233 | `src/installer/rdcuwiz.c wizard_result` |  | `Setup was cancelled. No changes were made.` |
+| 0233 | `src/installer/rdcuwiz.c wizard_result` |  | `Uninstall was cancelled. No changes were made.` |
+| 0233 | `src/installer/rdcu_inst_eng.c row_text` |  | `Upgrade from xHCI98` |
+| 0233 | `src/installer/rdcu_inst_eng.c upgradeConfirm` |  | `Next shows your choices, then the summary. Install then upgrades xHCI98 and asks you to restart Windows.` |
+| 0233 | `src/installer/rdcu_inst_eng.c upgradeSummary` |  | `Install upgrades xHCI98 and asks you to restart Windows` |
+| 0233 | `src/installer/rdcu_inst_eng.c upgrade_work_text` |  | `Save the changed settings` |
+| 0233 | `src/installer/rdcu_inst_eng.c upgrade_work_text` |  | `Make the other changes listed below` |
+
+## Setup x64 signing wording
+
+The wording in [design record 0239](0239-setup-optional-connection-manager.md)
+is draft. The USB signing note begins "If signature enforcement is on" and
+names test-signing mode where applicable and the startup choice to disable
+enforcement. The connection manager refusal names the signed package and
+boot requirements. The Secure Boot notes and the post-install signing
+diagnostic follow the same rules. The matching README, installation guide
+and release-notes wording is also draft.

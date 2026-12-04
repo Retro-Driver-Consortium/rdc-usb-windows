@@ -9,6 +9,7 @@ import os
 import ntpath
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,7 @@ BUILD_DIR = re.compile(r"^BUILD: (?:Examining|Compiling(?: and Linking)?) (.+?) 
 LOG_TYPES = {".log", ".wrn", ".err"}
 AUDIT_FAIL = "RELEASE AUDIT FAIL "
 SCRIPTS = Path(__file__).resolve().parent
+STAMP = runpy.run_path(str(SCRIPTS / "stamp-pe.py"))
 
 
 def file_hash(path):
@@ -779,7 +781,7 @@ def build_targets(args):
         add(f"mark-{arch}", "build-mark.ps1", program_inputs,
             [f"out/wdm/mark/{arch}"], [f"out/wdm/mark/stage-{arch}"], *core_args, "-Arch", arch, "-IndependentArch")
         add(f"tree-{arch}", "build-tree.ps1", program_inputs, [f"out/tree/{arch}"],
-            [f"out/tree/stage-{arch}"], *core_args, "-Arch", arch, "-IndependentArch")
+            [f"out/tree/stage-{arch}"], *core_args, *scope, "-Arch", arch, "-IndependentArch")
     for arch in ("x86", "amd64", "win16"):
         add(f"installer-{arch}", "build-installer.ps1", program_inputs, [f"{installer}/{arch}"],
             [f"{installer}/stage-{arch}"], *core_args, *scope, "-Arch", arch, "-IndependentArch")
@@ -1010,6 +1012,8 @@ def main():
     audit_input_warnings(build_inputs, env, defaults, root,
                          args.logs / "build-inputs.log", args.dry_run)
     receipts = {}
+    epoch = STAMP["commit_epoch"](root)
+    print(f"PE images are stamped with {epoch} (SOURCE_DATE_EPOCH, else the commit time)", flush=True)
 
     def work(job):
         name, script, inputs, outputs, logs, flags, cwd = job
@@ -1068,6 +1072,15 @@ def main():
         target_defaults = target_kit_defaults(name, defaults)
         result = target_cache(key_inputs, cache, cwd, outputs, log, build,
                               defer_warnings=args.dry_run, defaults=target_defaults)
+        # The linkers write the time of the link into every image. Set it, and the other
+        # build-time fields, from the commit so any build of the commit gives the same bytes
+        # (stamp-pe.py). The cache keeps the images as linked; this runs after it, each time.
+        for relative in outputs:
+            STAMP["stamp"]([cwd / relative], epoch, skip_signed=True)
+        if name == "rdcuqual":
+            # Open Watcom's DOS program carries its compile time as a string (stamp-pe.py).
+            exe = cwd / outputs[0]
+            exe.write_bytes(STAMP["stamp_build_string"](exe.read_bytes(), epoch))
         receipts[name] = require_outputs(cwd, outputs)
         if name.startswith("xhci-"):
             # A standalone retry may restore a complete cache entry over

@@ -8,7 +8,10 @@ typedef DWORD *LPDWORD;
 typedef void *HANDLE;
 typedef void *HKEY;
 typedef void *HWND;
-typedef struct { int unused; } OSVERSIONINFOA;
+typedef struct { DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId; char szCSDVersion[128]; } OSVERSIONINFOA;
+#ifndef VER_PLATFORM_WIN32_NT
+#define VER_PLATFORM_WIN32_NT 2
+#endif
 typedef unsigned int UINT;
 typedef int BOOL;
 #define MAX_PATH 260

@@ -15,11 +15,25 @@ Add/Remove Programs lists the package as `RDC USB 3 drivers <version>`, or as `R
 
 Setup then starts a copy of itself in a new folder of its own under `TEMP`, its name beginning `RDCU`, so that the install folder can be removed. On Windows 2000 to 10 the Setup you started waits for that copy, ends with its exit code and deletes it. On Windows 98 SE and ME it ends at once and the copy stays; the run says so, and you can delete it by hand or with a disk cleanup.
 
-An uninstall that stops at a step keeps Setup, its records and the Add/Remove Programs entry, and the entry then reads `(incomplete: run again)`. Restart Windows if it asked, then run the uninstall again; it continues from there.
+**Draft wording for 0.1.3.0.** On 32-bit Windows 2000 and XP, run
+`INSTALL.BAT /uninstall` once. If Setup asks you to restart to finish the
+removal automatically, restart Windows. Removal continues when Windows
+starts, before anyone logs on. When Setup verifies that the restart is
+owed only for deletion of both the UAS service and its driver file, it
+goes on with the other drivers before the restart. One restart is enough
+when the remaining cleanup needs no restart. The finishing service may
+need a further restart if a device or another part of the removal still
+needs one.
+The Add/Remove Programs entry stays while the removal is pending, and its
+Comments value tells you to restart. On XP, look in the entry's support
+information. If Setup asks you to run the uninstall again, restart Windows
+if needed, then run `INSTALL.BAT /uninstall` and follow the steps it gives.
+
+When Setup stops and asks you to run the uninstall again, it keeps its records and the Add/Remove Programs entry for the retry. The entry can read `(incomplete: run again)`. Restart Windows if Setup asked, then run the uninstall again to continue.
 
 On Windows 2000 to 10, a controller the uninstall could not give back does not stop the run: Setup says which controller and what it runs now, goes on and ends with exit code 2 (failed part-way), and can remove its files and the Add/Remove Programs entry with the rest. It keeps the controller's record. Restart Windows, then run the uninstall again. If the Add/Remove Programs entry has gone, run `INSTALL /uninstall` from the package you installed from: it reads the record and tries the controller again.
 
-When a function driver such as UAS needs a retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
+When a function driver such as UAS needs a manual retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
 
 **Draft wording.** Uninstall removes the Have Disk copies that Setup put in the install folder under USBDRV and withdraws its staged drivers. Where Windows still needs a staged driver, Setup reports the files and records it keeps for a retry.
 

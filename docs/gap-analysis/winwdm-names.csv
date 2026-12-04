@@ -73,7 +73,7 @@ ntoskrnl.exe,ExNotifyCallback,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS
 ntoskrnl.exe,ExQueueWorkItem,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; hidclass.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ExRaiseAccessViolation,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ExRaiseDatatypeMisalignment,98 SE,missing,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,ExRaiseStatus,rdcuwtst.sys; shim; 98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,ExRaiseStatus,rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
 ntoskrnl.exe,ExRegisterCallback,rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ExReinitializeResourceLite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ExReleaseFastMutexUnsafe,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
@@ -264,8 +264,8 @@ ntoskrnl.exe,PoRequestPowerIrp,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.
 ntoskrnl.exe,PoSetPowerState,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
 ntoskrnl.exe,PoStartNextPowerIrp,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; rdcupad.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
 ntoskrnl.exe,PoUnregisterSystemState,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
-ntoskrnl.exe,ProbeForRead,98 SE,missing,missing,missing,ntoskrnl.exe,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
-ntoskrnl.exe,ProbeForWrite,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,ProbeForRead,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
+ntoskrnl.exe,ProbeForWrite,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,PsCreateSystemThread,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuuac1.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,PsGetCurrentProcess,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,missing,missing,ntkern.vxd
 ntoskrnl.exe,PsGetCurrentThread,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
@@ -302,7 +302,7 @@ ntoskrnl.exe,RtlInt64ToUnicodeString,98 SE,missing,missing,missing,WDMHOST.SYS,W
 ntoskrnl.exe,RtlIntegerToUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlMoveMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlQueryRegistryValues,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,RtlRaiseException,98 SE,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,RtlRaiseException,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmm32.vxd(VMM)
 ntoskrnl.exe,RtlRaiseStatus,98 SE,missing,missing,missing,missing,missing,missing,missing,vmm32.vxd(VMM)
 ntoskrnl.exe,RtlSetAllBits,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlSetBits,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
@@ -315,7 +315,7 @@ ntoskrnl.exe,RtlUnicodeStringToAnsiSize,98 SE,missing,missing,missing,ntoskrnl.e
 ntoskrnl.exe,RtlUnicodeStringToAnsiString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlUnicodeStringToInteger,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlUnicodeToMultiByteN,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,RtlUnwind,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
+ntoskrnl.exe,RtlUnwind,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,vmm32.vxd(VMM)
 ntoskrnl.exe,RtlUshortByteSwap,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
 ntoskrnl.exe,RtlWriteRegistryValue,hidclass.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlZeroMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
@@ -360,7 +360,7 @@ ntoskrnl.exe,ZwSetValueKey,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; rdcuuac1.sys;
 ntoskrnl.exe,ZwUnmapViewOfSection,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ZwWaitForSingleObject,rdcuehci.sys; rdcuclwk.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,ZwWriteFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,_abnormal_termination,98 SE,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_abnormal_termination,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_alldiv,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_allmul,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_allrem,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
@@ -370,10 +370,10 @@ ntoskrnl.exe,_aulldiv,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST
 ntoskrnl.exe,_aullrem,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_aullshr,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_except_handler2,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,_except_handler3,rdcuwtst.sys; shim; 98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
-ntoskrnl.exe,_global_unwind2,98 SE,missing,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_except_handler3,rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,missing,missing,missing,ntkern.vxd
+ntoskrnl.exe,_global_unwind2,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_itoa,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,_local_unwind2,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,_local_unwind2,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_purecall,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,missing
 ntoskrnl.exe,_snprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,_snwprintf,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,ntkern.vxd

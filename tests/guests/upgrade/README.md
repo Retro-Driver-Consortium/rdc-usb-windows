@@ -171,7 +171,10 @@ and records each character sent through the USB keyboard.
   flavour refusal when the archived controller marker, the Setup log
   and the serial exit agree.
 - old-drivers-replaced compares the same device instances with the
-  candidate inventory and DriverVer. On 98 SE the final WININIT rename
+  candidate inventory and DriverVer. On Windows 2000 and XP, the bound
+  INF may match the previous package if the packages differ only on
+  that INF's DriverVer line. The image still must match the candidate.
+  On 98 SE the final WININIT rename
   list must have no remaining replacement for the checked images. The
   CDC check uses the package INF and compares the in-box usbser image
   against the previous reading. XP Bulk-Only keeps the in-box image.
@@ -195,13 +198,14 @@ and records each character sent through the USB keyboard.
 - fd-trusted checks Windows 7 test mode and both trusted certificate stores.
 
 For previous and candidate INF readings on 98 SE, the cached bytes
-must equal the shipped INF or the installer's media projection. The
-projection uses the recorded Setup install folder or its guest-recorded
+must equal the shipped INF, the installer's media projection, or the
+UAS or IOS bridge INF with its staging CopyFiles line removed. The
+media projection uses the recorded Setup install folder or its guest-recorded
 short alias, plus the INF's package subfolder. It rewrites field 4
 of the undecorated SourceDisksNames rows. DriverVer and SYS and PDR
 digests are checked against the package. If the Setup log does not
-give a usable install folder, the leg records why INF comparison used
-exact package bytes. A runner failure contradicted by passing raw
+give a usable install folder, the leg records why media projection was
+unavailable. A runner failure contradicted by passing raw
 evidence leaves that check unread. A verified false check fails the leg
 even when other checks are unread, the runner reports a rig error, or
 the shutdown flake evidence is unverified.
@@ -219,3 +223,20 @@ tests/guests/midi/mididev.py. pad_gip.py and pad_xusb.py come from the
 package-set f1 guest fixtures. The installer upgrade rig supplies the
 xHCI98 evaluator and startup-seed method, and the shared guest tools
 supply QMP, profiles and the FAT reader.
+
+## Follow-ups (98se-upg)
+
+- The previous-release bind of the serial (rdcuser9.inf, Class=Ports) and
+  gamepad (rdcupad9.inf, Class=HIDClass) INFs through the probe's SetupDi path
+  (DriverPath, DI_ENUMSINGLEINF, DIF_INSTALLDEVICE) answers error 2 on 98 SE
+  while the system's own Add New Hardware wizard binds both from the same
+  folder (rg37 evidence); SourcePath, the CD source and the source folder are
+  ruled out (rg39). A wizard-driven previous bind is the follow-up; the
+  probe change needs a rebuilt startup seed (the seed receipt pins the probe).
+- The product's upgrade does not rebind these two drivers: for a verified
+  binding it queues the changed rdcuser.sys or rdcupad.sys for replacement at
+  the next start (WININIT.INI rename) and leaves the bound INF in place
+  (rdcu_inst_eng.c, sys_9x_queue). judge.py (the old-drivers-replaced check,
+  about line 173) asks for the candidate's bytes for the bound INF: whether
+  that check should accept the previous bound INF with the candidate image is
+  an open question for the gate's definition.

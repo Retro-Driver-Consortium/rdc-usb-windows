@@ -7,12 +7,17 @@
 # line.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-host-tests.ps1
-#       [-Root <tree>] [-CoreDir <dir>] [-ClassDir <dir>] [-Msvc6 <dir>] [-Suite <name>] [-Rebuild]
+#       [-Root <tree>] [-CoreDir <dir>] [-ClassDir <dir>] [-Msvc6 <dir>] [-Suite <name[,name...]>] [-Rebuild]
+#       [-Jobs <n>] [-TimingLog <file>]
 #       [-CheckStage [-StageDir <dir>] | -CheckIcons]
 #
 # The guest gate self-tests (tests\guests\gate\test_gate.py,
-# tests\guests\stress\test_stress.py and tests\guests\upgrade\test_upgrade.py)
-# run uncached before the core and kit checks.
+# tests\guests\stress\test_stress.py and tests\guests\upgrade\test_upgrade.py),
+# the rig core's screen pin test (tests\guests\rigcore\test_screen_pin.py), its known-dialog
+# catalogue with the screenshot replay corpus (test_catalogue.py: every kept failing screen must still read as
+# recorded), its stuck-leg watcher (test_stuck.py) and raw-log seal (test_rawlog.py), and the
+# PE stamp tool's tests (tests\test-stamp-pe.py) run uncached before the core and
+# kit checks.
 #
 # The suites, in a stage under out\tests\host (scripts\build-programs.psm1,
 # New-ProgramStage, with tests\host beside src\installer, src\tree and
@@ -223,7 +228,9 @@ param(
     [switch]$CheckIcons,
     [string]$StageDir = "",
     [string]$CacheDir = "",
-    [string]$Suite = ""
+    [string]$Suite = "",
+    [int]$Jobs = 0,
+    [string]$TimingLog = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -240,16 +247,59 @@ if ($CheckIcons) {
     & $python -B $iconCheck $Root
     exit $LASTEXITCODE
 }
-if (-not $CheckStage) {
+$gateRuns = @()
+$releaseGateTests = @()
+if (-not $CheckStage -and $Suite -eq "") {
     $releaseGateTests = @(
         "tests\guests\gate\test_gate.py",
         "tests\guests\stress\test_stress.py",
-        "tests\guests\upgrade\test_upgrade.py"
+        "tests\guests\upgrade\test_upgrade.py",
+        "tests\guests\install\test_install.py",
+        "tests\test-release-guest-gates.py",
+        "tests\guests\rigcore\test_screen_pin.py",
+        "tests\guests\screens_nt6_test.py",
+        "tests\guests\rigcore\test_catalogue.py",
+        "tests\guests\rigcore\test_stuck.py",
+        "tests\guests\rigcore\test_rawlog.py",
+        "tests\test-stamp-pe.py"
     )
+}
+function Start-ReleaseGateTests {
+    # The self-tests are independent of each other and of the staging: they start together just before the
+    # staging (after every early exit above, so none is left running), run beside it, and are read in this
+    # order before the first suite runs. They took 4 of the run's 9 minutes one after the other.
     foreach ($test in $releaseGateTests) {
-        & $python -B -I (Join-Path $Root $test)
-        if ($LASTEXITCODE -ne 0) { throw "release gate self-test failed: $test" }
+        $tag = [IO.Path]::GetFileNameWithoutExtension($test) + "-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+        $so = Join-Path ([IO.Path]::GetTempPath()) "rdcu-gate-$tag.out"
+        $se = Join-Path ([IO.Path]::GetTempPath()) "rdcu-gate-$tag.err"
+        # the script path is quoted: Start-Process joins its arguments into one command line
+        $p = Start-Process -FilePath $python -ArgumentList @("-B", "-I", ('"' + (Join-Path $Root $test) + '"')) `
+            -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
+        $null = $p.Handle   # keeps the exit code readable after WaitForExit
+        $script:gateRuns += @{ Test = $test; Process = $p; Out = $so; Err = $se }
     }
+}
+function Stop-ReleaseGateTests {
+    # The self-tests still running are stopped and their output files removed (a failed one, or an early stop).
+    foreach ($g in $script:gateRuns) {
+        if (-not $g.Process.HasExited) { try { $g.Process.Kill() } catch { } }
+        foreach ($f in @($g.Out, $g.Err)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+    }
+    $script:gateRuns = @()
+}
+function Wait-ReleaseGateTests {
+    # Prints each self-test's output in order and stops at the first that failed.
+    foreach ($g in @($script:gateRuns)) {
+        $g.Process.WaitForExit()
+        foreach ($f in @($g.Out, $g.Err)) {
+            if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f | ForEach-Object { Write-Host $_ }; Remove-Item -LiteralPath $f -Force }
+        }
+        if ($g.Process.ExitCode -ne 0) {
+            Stop-ReleaseGateTests
+            throw "release gate self-test failed: $($g.Test)"
+        }
+    }
+    $script:gateRuns = @()
 }
 $CoreDir = Resolve-CoreRoot $Root $CoreDir
 if (-not (Test-Path -LiteralPath $CoreDir -PathType Container)) { Write-Err "no core checkout at $CoreDir (-CoreDir, the root of rdc-usb-core's checkout)"; exit 1 }
@@ -297,9 +347,11 @@ $suites = @(
     @{ Name = "test_silname"; Src = "test_silname.c" },
     @{ Name = "test_x98"; Src = "test_x98.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_x98_inst"; Src = "test_x98_inst.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_unj"; Src = "test_unj.c unjw_adapter_cases.c ..\installer\rdcu_inst_unj.c ..\installer\rdcu_inst_jrn.c"; WindowsHeaders = $true },
     @{ Name = "test_jrn"; Src = "test_jrn.c ..\installer\rdcu_inst_jrn.c" },
     @{ Name = "test_bdk"; Src = "test_bdk.c ..\installer\rdcu_inst_bdk.c" },
-    @{ Name = "test_upg"; Optimize = $true; Src = "test_upg.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
+    # The staged upgrade routes also drive the wizard with a synthetic 98 SE read.
+    @{ Name = "test_upg"; Optimize = $true; Src = "test_upg.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_upgset"; Src = "test_upgset.c ..\installer\rdcu_inst_core.c" },
     # Exercise the MSVC 6 optimizer used by the shipping finish program.
     @{ Name = "test_left"; Optimize = $true; Src = "test_left.c ..\installer\rdcu_inst_left.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_core.c" },
@@ -308,6 +360,8 @@ $suites = @(
     @{ Name = "test_w95pci"; Src = "test_w95pci.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c ..\installer\di\rdcu_di_core.c" },
     @{ Name = "test_ntinst"; Src = "test_ntinst.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_rt31"; Src = "test_rt31.c ..\installer\rdcu_rt31.c" },
+    @{ Name = "test_setup"; Src = "..\installer\rdcu_setup.c"; WindowsHeaders = $true },
+    @{ Name = "test_wiz31"; Src = "test_wiz31.c ..\installer\rdcu_wiz31.c"; WindowsHeaders = $true },
     @{ Name = "test_infours"; Src = "test_infours.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_board"; Src = "/DCM_OSCP_RELEASE test_board.c ..\installer\rdcu_inst_board.c ..\installer\rdcu_inst_core.c ..\include\cm\cm_oscp.c ..\include\cm\cm_oscs.c" },
     @{ Name = "test_help"; Src = "test_help.c ..\installer\rdcu_inst_help.c" },
@@ -325,7 +379,7 @@ $suites = @(
     @{ Name = "test_fnj"; Src = "/Ifakewin test_fnj.c" },
     @{ Name = "test_fnplan"; Src = "test_fnplan.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_cls"; Src = "test_cls.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
+    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_vid"; Src = "test_vid.c ..\installer\rdcu_inst_vid.c" },
@@ -355,6 +409,7 @@ $suites = @(
     @{ Name = "test_pfw"; Src = "test_pfw.c ..\pfw\rdcu_pfw_scan.c ..\pfw\rdcu_pfw_line.c ..\pfw\rdcu_pfw_ids.c ..\pfw\rdcu_pfw_ntdec.c" },
     @{ Name = "test_cm_dma_close"; Src = "/I..\include\cm test_cm_dma_close.c ..\include\cm\rdcu_cm_dmap.c"; Amd64 = $true },
     @{ Name = "test_cm_pdo_lifetime"; Src = "test_cm_pdo_lifetime.c"; Amd64 = $true },
+    @{ Name = "test_cm_kept_work"; Src = "/DXHCI_FLAVOUR_QEMU test_cm_kept_work.c ..\include\cm\cm_ports.c"; Amd64 = $true },
     @{ Name = "test_net_upq"; Src = "/I..\include test_net_upq.c ..\wdm\net\rdcu_net_upq.c" },
     @{ Name = "test_door_desc"; Src = "/I..\include /I..\coreinc /I..\corecom test_door_desc.c"; Amd64 = $true },
     @{ Name = "test_ehci"; Src = "/I..\include /I..\coreinc /I..\corecom ..\corecom\rdcuclock.c ..\corecom\rdcuhcwin.c test_ehci.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c"; Amd64 = $true },
@@ -364,7 +419,7 @@ $suites = @(
     @{ Name = "test_s5hb"; Src = "/I..\include test_s5hb.c ..\wdm\rdcu_s5hb.c" },
     @{ Name = "test_coex"; Src = "test_coex.c ..\wdm\rdcu_coex.c" },
     @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c"; Amd64 = $true },
-    @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c"; WindowsHeaders = $true },
+    @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
     @{ Name = "test_inst_scope"; Src = "/DRDCU_SCOPE_98UP test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
     @{ Name = "test_btm"; Src = "test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
        Resource = @("test_btm.rc", "..\installer\rdcu_inst_btm.h", "..\wdm\txtsetup.oem") },
@@ -416,8 +471,11 @@ $suites = @(
 )
 
 if ($Suite -ne "") {
-    $suites = @($suites | Where-Object { $_.Name -eq $Suite })
-    if ($suites.Count -eq 0) { throw "Unknown host suite: $Suite" }
+    $selected = $Suite -split ","
+    foreach ($name in $selected) {
+        if ($suites.Name -notcontains $name) { throw "Unknown host suite: $name" }
+    }
+    $suites = @($suites | Where-Object { $selected -contains $_.Name })
 }
 
 $stage = Join-Path $Root "out\tests\host"
@@ -432,14 +490,15 @@ if ($CheckStage) {
     if ((Test-Path -LiteralPath $StageDir) -and @(Get-ChildItem -LiteralPath $StageDir -Force).Count -gt 0) { Write-Err "-StageDir $StageDir is not empty: it is emptied, so it must be new or empty"; exit 2 }
     $stage = $StageDir
 }
-try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
+Start-ReleaseGateTests
+try { New-ProgramStage $Root $stage $CoreDir } catch { Stop-ReleaseGateTests; Write-Err "$_"; exit 1 }
 $testDir = Join-Path $stage "test"
 [void](New-Item -ItemType Directory -Path $testDir -Force)
 # Compile the route bodies as they stand, with synthetic Windows inputs.
 & $python (Join-Path $Root "tests\host\stage_ext_routes.py") $Root $testDir $ClassDir
 if ($LASTEXITCODE -ne 0) { throw "installer route staging failed" }
 & python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
-if ($LASTEXITCODE -ne 0) { throw "EHCI route staging failed" }
+if ($LASTEXITCODE -ne 0) { throw "EHCI and wizard upgrade route staging failed" }
 
 # The EHCI PDO fixture uses the same contract as the EHCI driver.
 $ehciPin = @(Get-Content -LiteralPath (Join-Path $Root "src\wdm\ehci\core.commit") |
@@ -816,17 +875,48 @@ if (($drainTags.Count -ne 4) -or !$deferred.Success -or !$isr.Success -or !$dpc.
 
 # Run the xHCI event slice, sleep and timer wait with modelled kernel calls.
 $svcSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_svc.c")).Replace("`r`n", "`n")
+$xhciPnpSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_pnp.c")).Replace("`r`n", "`n")
+$xhciCtlSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_ctl.c")).Replace("`r`n", "`n")
+$xhciRhSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_rh.c")).Replace("`r`n", "`n")
+$coreEnumSource = [IO.File]::ReadAllText((Join-Path $CoreDir "src\xhci\xhci_enumctl.c")).Replace("`r`n", "`n")
+$coreCtlSource = [IO.File]::ReadAllText((Join-Path $CoreDir "src\xhci\xhci_ctl.c")).Replace("`r`n", "`n")
+$coreDetachSlice = [regex]::Match($coreEnumSource, '(?m)^#define HCD_WAIT_SLICE_MS [^\n]+')
+if (!$coreDetachSlice.Success -or
+    $xhciCtlSource -notmatch '(?s)hcdThreadStop\(hc\);.*?proven = RdcuCtlStop\(hc->Ctl,' -or
+    $coreCtlSource -notmatch '(?m)^    HcdEnumDrop\(hc\);$') {
+    throw "xHCI detach: expected the worker join before the core stop and drop"
+}
 $tmrSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_tmr.c")).Replace("`r`n", "`n")
 $sleepTags = [regex]::Matches($svcSource, '(?m)^#define HCD_SLEEP_(?:CLOCK_STEP|PIECE)_MS[^\n]+')
 $tmrWait = [regex]::Match($tmrSource, '(?ms)^        if \(act == XHCI_POLL_TMR_NONE\) \{\n.*?^            (HcdWaitYield\(&t->Event, NULL\);)')
 if ($sleepTags.Count -ne 2 -or !$tmrWait.Success) {
     throw "xHCI waits: expected the sleep constants and idle timer wait"
 }
-$waitSource = $sleepTags.Value -join "`n"
-foreach ($name in @("HcdRelativeMs", "HcdWaitYield", "hcdWaitDecide", "hcdWaitSlice", "RdcuSvcSleep")) {
+$waitSource = (($sleepTags.Value -join "`n") + "`n" +
+    ([regex]::Match([IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd.h")),
+                    '(?m)^#define HCD_PNP_WAIT_SLICE_MS [^\r\n]+')).Value)
+foreach ($name in @("HcdRelativeMs", "HcdWaitYield", "HcdWaitEvent", "HcdWaitEventBounded", "hcdWaitDecide",
+                       "hcdWaitSlice", "RdcuSvcSleep")) {
     $body = [regex]::Match($svcSource, ('(?ms)^(?:static )?\w+ ' + $name + '\([^;\n]+\)\n\{.*?^\}'))
     if (!$body.Success) { throw "xHCI waits: missing $name" }
     $waitSource += "`n" + $body.Value
+}
+foreach ($name in @("hcdSignalOnComplete", "HcdForwardStart")) {
+    $body = [regex]::Match($xhciPnpSource, ('(?ms)^(?:static )?NTSTATUS (?:NTAPI )?' + $name + '\([^;]+?\)\n\{.*?^\}'))
+    if (!$body.Success) { throw "xHCI waits: missing $name" }
+    $waitSource += "`n" + $body.Value
+}
+$waitSource += "`n" + $coreDetachSlice.Value
+foreach ($group in @(
+    @{ Source = $xhciCtlSource; Names = @("HcdPowerGateLeave", "HcdPowerGateWorkerEnter", "hcdThreadStop") },
+    @{ Source = $coreEnumSource; Names = @("hcdEnumTeardownDoneLocked", "hcdEnumDetach", "HcdEnumDetachBounded", "HcdEnumDrop") },
+    @{ Source = $xhciRhSource; Names = @("hcdRhDetachChildren") }
+)) {
+    foreach ($name in $group.Names) {
+        $body = [regex]::Match($group.Source, ('(?ms)^(?:static )?\w+ ' + $name + '\([^;]+?\)\n\{.*?^\}'))
+        if (!$body.Success) { throw "xHCI waits: missing $name" }
+        $waitSource += "`n" + $body.Value
+    }
 }
 $tmrCall = $tmrWait.Groups[1].Value.Replace("&t->Event", "event")
 $waitSource += "`nstatic void hcdTmrWaitCase(PKEVENT event)`n{`n    $tmrCall`n}`n"
@@ -878,14 +968,56 @@ $callers += "static NTSTATUS HubRelations(PRDCU_EHCI_EXT Ext, PIRP Irp)`n{`n" +
     @(($callers -join "`n") -split "`n"), [Text.Encoding]::ASCII)
 
 $ehciOs = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c")).Replace("`r`n", "`n")
-if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close") {
+if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close" -or
+    $suites.Name -contains "test_cm_kept_work") {
     function Get-CmBody([string]$Source, [string]$Name) {
         $body = [regex]::Match($Source, ('(?ms)^\w[^;\n]*\b' + $Name + '\([^;]*?\)\n\{.*?^\}'))
         if (!$body.Success) { throw "CM callers: missing $Name" }
         return $body.Value
     }
     $cmDir = Join-Path $Root "src\wdm\cm"
+}
+if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close") {
     $cmNet = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_net.c")).Replace("`r`n", "`n")
+}
+if ($suites.Name -contains "test_cm_kept_work") {
+    $cmFilt = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_filt.c")).Replace("`r`n", "`n")
+    $cmWork = [regex]::Match($cmFilt,
+        '(?ms)^#if defined\(_M_AMD64\)\nstatic VOID cmKeptWork\([^\n]*\)\n#else\nstatic VOID cmKeptWork\([^\n]*\)\n#endif\n\{.*?^\}')
+    if (!$cmWork.Success) { throw "CM callers: missing cmKeptWork" }
+    $keptBodies = @(
+        Get-CmBody $cmFilt "cmKeptDestroy"
+        $cmWork.Value
+        Get-CmBody $cmFilt "cmKeptLast"
+        Get-CmBody $cmFilt "CmKeptInit"
+    )
+    $cmReenum = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_reenum.c")).Replace("`r`n", "`n")
+    $keptBodies += '#if defined(_M_AMD64) && defined(XHCI_FLAVOUR_QEMU)'
+    $keptBodies += Get-CmBody $cmReenum "CmKeptQemuInit"
+    $keptBodies += Get-CmBody $cmReenum "cmChildCreate"
+    $keptBodies += '#endif'
+    [IO.File]::WriteAllLines((Join-Path $testDir "test_cm_kept_work.inc"),
+        @(($keptBodies -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+
+    # Track the positive QEMU arm through nested architecture and other guards.
+    # Check the test note, registry strings and every reference to the switches.
+    foreach ($file in (Get-ChildItem -LiteralPath $cmDir -File | Where-Object { $_.Extension -in '.c', '.h', '.inf' })) {
+        $guards = New-Object 'System.Collections.Generic.List[bool]'
+        $source = [IO.File]::ReadAllText($file.FullName) -creplace '(?s)/\*.*?\*/|//[^\r\n]*', ''
+        foreach ($line in ($source -split '\r?\n')) {
+            if ($line -cmatch '^\s*#\s*if(?:n?def)?\b') {
+                $guards.Add($line -cmatch '^\s*#\s*if\s+defined\(XHCI_FLAVOUR_QEMU\)(?:\s*&&\s*defined\(_M_AMD64\))?\s*$')
+            } elseif ($line -cmatch '^\s*#\s*(?:else|elif)\b' -and $guards.Count -gt 0) {
+                $guards[$guards.Count - 1] = $false
+            } elseif ($line -cmatch '^\s*#\s*endif\b' -and $guards.Count -gt 0) {
+                $guards.RemoveAt($guards.Count - 1)
+            }
+            if ($line -match 'Qemu(?:ForceQueuedRelease|FailWorkItemAlloc)|CmKeptQemuInit|cm\.kept\.switch' -and
+                !$guards.Contains($true)) {
+                throw "Kept-child test switch outside the QEMU guard in $($file.Name): $line"
+            }
+        }
+    }
 }
 if ($suites.Name -contains "test_cm_dma_close") {
     # Exercise the driver bodies with fake WDM DMA operations and rundown.
@@ -956,6 +1088,167 @@ if ($CheckStage) {
     exit 0
 }
 
+$legs = @()
+foreach ($s in $suites) {
+    $flags = if ($s.ContainsKey("WindowsHeaders") -and $s.WindowsHeaders) { "" } else { "/Za" }
+    if ($s["Optimize"]) { $flags += " /O2" }
+    if (!$s["Amd64Only"]) { $legs += @{ Suite = $s; Name = $s.Name; Tool = "msvc6"; Flags = $flags } }
+    if ($s["Amd64"] -or $s["Amd64Only"]) { $legs += @{ Suite = $s; Name = "$($s.Name)-amd64"; Tool = "wdk71"; Flags = "" } }
+}
+
+# One leg (a suite on one toolchain) is built, run and read in its own runspace, so the independent legs
+# run side by side (-Jobs; 1 is the old one-at-a-time order). A leg writes through Write-Host as it always
+# did; its lines are collected from the runspace's information stream and printed here in leg order, so
+# the output is the same whatever the number of jobs. A leg returns its own failed and skipped counts.
+$legBlock = {
+    param($l, $ctx)
+    $ErrorActionPreference = "Stop"
+    Set-StrictMode -Version 2.0
+    if (-not (Get-Command Test-TestReuse -ErrorAction SilentlyContinue)) {
+        Import-Module $ctx.CommonModule -Force
+        Import-Module $ctx.ProgramsModule -Force
+        . $ctx.CacheScript
+    }
+    $kits = $ctx.Kits
+    $testDir = $ctx.TestDir
+    $cache = $ctx.Cache
+    $python = $ctx.Python
+    $Rebuild = $ctx.Rebuild
+    $hasClassHeaders = $ctx.HasClassHeaders
+    $legRes = [pscustomobject]@{ Name = $l.Name; Failed = $false; Skipped = 0; Seconds = 0.0 }
+    $legWatch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $s = $l.Suite
+        Write-Step "host suite $($l.Name)"
+        if ($s["RequiresClass"] -and !$hasClassHeaders) {
+            Write-Host "SKIP $($l.Name): no function-driver class headers (-ClassDir)"
+            $legRes.Skipped++
+            return $legRes
+        }
+        if ($l.Tool -ne "msvc6") {
+            $why = Test-ToolKit $kits $l.Tool
+            if ($null -ne $why) { Write-Err "$($l.Name): $why"; $legRes.Failed = $true; return $legRes }
+        }
+        $obj = Join-Path $testDir "obj-$($l.Name)"
+        [void](New-Item -ItemType Directory -Path $obj -Force)
+        $cmd = "cl /nologo /W3 /WX $($l.Flags) /DXHCI_HOST_TEST /Fe""$obj\$($l.Name).exe"" /Fo""$obj\\"" $($s.Src)"
+        $cexe = Join-Path $cache "$($l.Name).exe"
+        $toks = @($s.Src -split "\s+" | Where-Object { $_ -ne "" })
+        $resource = $s["Resource"]
+        # A suite with extra resources includes host-test.rc in its own script
+        # so the MSVC 6 link receives both resources in a single .res file.
+        $rc = if ($resource) { $resource[0] } else { "host-test.rc" }
+        $res = Join-Path $obj "$($l.Name).res"
+        $resourceCmd = "rc /fo""$res"" $rc"
+        $cmd += " ""$res"""
+        if ($l.Tool -eq "wdk71") { $cmd += " /link /MANIFEST:NO" }
+        $cc = if ($l.Tool -eq "msvc6") { "$($kits.Msvc6)\VC98\Bin\cl.exe" } else { "$($kits.Wdk)\bin\x86\amd64\cl.exe" }
+        # The compiler runs in a child cmd with the toolchain's own PATH, INCLUDE
+        # and LIB (Invoke-ToolCmd), so its stamp is of that environment.
+        $te = Get-ToolEnvTable $kits $l.Tool
+        $inputs = @($toks | Where-Object { $_ -notlike "/*" }) + @("host-test.rc", "host-test.manifest")
+        if ($resource) { $inputs += $resource }
+        # A stamp lists the stage folder when an include is found nowhere; a running suite may create and remove
+        # files there. Stamps share the lock (read), a run holds it alone (write), so no stamp sees a run's files.
+        $ctx.Lock.EnterReadLock()
+        try {
+            $stamp = Get-TestStamp $cc @($inputs | ForEach-Object { Join-Path $testDir $_ }) `
+                @($toks | Where-Object { $_ -like "/I*" } | ForEach-Object { Join-Path $testDir $_.Substring(2) }) `
+                "$($kits.Msvc6)|$($kits.Wdk)|$resourceCmd|$cmd" -ToolDirs $te.ToolDirs -Environment $te.Vars -WorkDir $testDir
+        } finally {
+            $ctx.Lock.ExitReadLock()
+        }
+        # The cached image's lock, taken by the reuse check, is held through the
+        # build, the run, the move into the cache and the stamp, so the image built
+        # or checked is the one run, and let go on every path, a throw included.
+        try {
+            $buildLog = if ($env:RDCU_RELEASE_BUILD -eq "1") { "$cexe.log" } else { "" }
+            $reuse = Test-TestReuse $cexe $stamp -Log $buildLog -Rebuild:$Rebuild -Hold
+            $r = @{ Code = 0; Output = @() }
+            $since = [DateTime]::UtcNow
+            if (-not $reuse) {
+                $r = Invoke-ToolCmd $kits $l.Tool $testDir $resourceCmd -ScriptDir $obj -TempDir (Join-Path $obj "tmp")
+                $compileOutput = @($r.Output)
+                if ($r.Code -eq 0) {
+                    $r = Invoke-ToolCmd $kits $l.Tool $testDir $cmd -ScriptDir $obj -TempDir (Join-Path $obj "tmp")
+                    $compileOutput += @($r.Output)
+                }
+                if ($buildLog) { [IO.File]::WriteAllLines($buildLog, [string[]]$compileOutput) }
+            }
+            if ($buildLog) { Get-Content -LiteralPath $buildLog | Write-Host }
+            $exe = if ($reuse) { $cexe } else { Join-Path $obj "$($l.Name).exe" }
+            # An image this build did not make (a failed build that could not
+            # replace an older one) is a failed build.
+            if (-not $reuse -and -not (Test-TestBuilt $exe $since $r.Code)) {
+                Write-Err "$($l.Name): does not build: $(Get-FirstError $r.Output)"
+                $legRes.Failed = $true
+                return $legRes
+            }
+            # Check fresh and cached images before either can reach Windows' loader.
+            $manifestCheck = & $python -I -B (Join-Path $ctx.TestsDir "host\check_test_manifest.py") $exe 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Write-Err "$($l.Name): refusing to run: $manifestCheck"
+                $legRes.Failed = $true
+                return $legRes
+            }
+            # Run from the suite's own folder: a suite that reads a file of the
+            # tree (test_silreg, the package's list) names it relative to the stage.
+            $ctx.Lock.EnterWriteLock()
+            try {
+                Push-Location -LiteralPath $testDir
+                try {
+                    $out = & $exe 2>&1 | ForEach-Object { "$_" }
+                    $code = $LASTEXITCODE
+                } finally {
+                    Pop-Location
+                }
+            } finally {
+                $ctx.Lock.ExitWriteLock()
+            }
+            # No image is left under out\: the import check reads every binary
+            # there, and a suite has no list. A built image is moved to
+            # obj\testcache with its stamp, to be run from there when its inputs
+            # are unchanged.
+            if (-not $reuse) {
+                [void](New-Item -ItemType Directory -Path (Split-Path -Parent $cexe) -Force)
+                Move-Item -LiteralPath $exe -Destination $cexe -Force
+                Set-TestStamp $cexe $stamp $since $r.Code -Log $buildLog -Hold
+            }
+        } finally {
+            Exit-TestLock $cexe
+        }
+        $verdict = @($out | Where-Object { $_ -match "\d+ checks, \d+ failures" })
+        $fails = @($out | Where-Object { $_ -match "^\s*FAIL" })
+        foreach ($f in $fails) { Write-Host $f }
+        foreach ($note in @($out | Where-Object { $_ -match "^SKIP |^Pinned UAS INF:" })) {
+            if ($note -match "^SKIP ") { $legRes.Skipped++ }
+            Write-Host $note
+        }
+        if ($verdict.Count -eq 0) {
+            Write-Err "$($l.Name): ran (exit $code) and printed no result line"
+            $legRes.Failed = $true
+        } elseif ($code -ne 0 -or $verdict[-1] -notmatch " 0 failures") {
+            Write-Err "$($l.Name): $($verdict[-1].Trim()) (exit $code)"
+            $legRes.Failed = $true
+        } else {
+            Write-Ok "$($l.Name): $($verdict[-1].Trim())"
+        }
+    } finally {
+        $legRes.Seconds = $legWatch.Elapsed.TotalSeconds
+    }
+    return $legRes
+}
+
+$ctx = @{
+    CommonModule = (Join-Path $scripts "common.psm1"); ProgramsModule = (Join-Path $scripts "build-programs.psm1")
+    CacheScript = (Join-Path $PSScriptRoot "testcache.ps1"); Kits = $kits; TestDir = $testDir; Cache = $cache
+    Python = $python; Rebuild = [bool]$Rebuild; HasClassHeaders = [bool]$hasClassHeaders; TestsDir = $PSScriptRoot
+    Lock = (New-Object System.Threading.ReaderWriterLockSlim)
+}
+if ($Jobs -le 0) {
+    $Jobs = [Math]::Max(2, [Math]::Min(10, [int]([Environment]::ProcessorCount / 3)))
+}
+Wait-ReleaseGateTests
 $failed = 0
 $skipped = 0
 if ($Suite -eq "") {
@@ -972,8 +1265,9 @@ if ($Suite -eq "") {
     }
     try {
         & (Join-Path $Root "tests\host\check_wizard_resources.ps1") $Root
+        & (Join-Path $Root "tests\host\check_wizard_sheet_sizes.ps1") $Root
     } catch {
-        Write-Err "wizard resources fixture: $_"
+        Write-Err "wizard source check: $_"
         $failed = 1
     }
 
@@ -992,118 +1286,76 @@ if ($Suite -eq "") {
     }
 }
 
-$legs = @()
-foreach ($s in $suites) {
-    $flags = if ($s.ContainsKey("WindowsHeaders") -and $s.WindowsHeaders) { "" } else { "/Za" }
-    if ($s["Optimize"]) { $flags += " /O2" }
-    if (!$s["Amd64Only"]) { $legs += @{ Suite = $s; Name = $s.Name; Tool = "msvc6"; Flags = $flags } }
-    if ($s["Amd64"] -or $s["Amd64Only"]) { $legs += @{ Suite = $s; Name = "$($s.Name)-amd64"; Tool = "wdk71"; Flags = "" } }
-}
-foreach ($l in $legs) {
-    $s = $l.Suite
-    Write-Step "host suite $($l.Name)"
-    if ($s["RequiresClass"] -and !$hasClassHeaders) {
-        Write-Host "SKIP $($l.Name): no function-driver class headers (-ClassDir)"
-        $skipped++
-        continue
-    }
-    if ($l.Tool -ne "msvc6") {
-        $why = Test-ToolKit $kits $l.Tool
-        if ($null -ne $why) { Write-Err "$($l.Name): $why"; $failed = 1; continue }
-    }
-    $obj = Join-Path $testDir "obj-$($l.Name)"
-    [void](New-Item -ItemType Directory -Path $obj -Force)
-    $cmd = "cl /nologo /W3 /WX $($l.Flags) /DXHCI_HOST_TEST /Fe$($l.Name).exe /Fo""$obj\\"" $($s.Src)"
-    $cexe = Join-Path $cache "$($l.Name).exe"
-    $toks = @($s.Src -split "\s+" | Where-Object { $_ -ne "" })
-    $resource = $s["Resource"]
-    # A suite with extra resources includes host-test.rc in its own script
-    # so the MSVC 6 link receives both resources in a single .res file.
-    $rc = if ($resource) { $resource[0] } else { "host-test.rc" }
-    $res = Join-Path $obj "$($l.Name).res"
-    $resourceCmd = "rc /fo""$res"" $rc"
-    $cmd += " ""$res"""
-    if ($l.Tool -eq "wdk71") { $cmd += " /link /MANIFEST:NO" }
-    $cc = if ($l.Tool -eq "msvc6") { "$($kits.Msvc6)\VC98\Bin\cl.exe" } else { "$($kits.Wdk)\bin\x86\amd64\cl.exe" }
-    # The compiler runs in a child cmd with the toolchain's own PATH, INCLUDE
-    # and LIB (Invoke-ToolCmd), so its stamp is of that environment.
-    $te = Get-ToolEnvTable $kits $l.Tool
-    $inputs = @($toks | Where-Object { $_ -notlike "/*" }) + @("host-test.rc", "host-test.manifest")
-    if ($resource) { $inputs += $resource }
-    $stamp = Get-TestStamp $cc @($inputs | ForEach-Object { Join-Path $testDir $_ }) `
-        @($toks | Where-Object { $_ -like "/I*" } | ForEach-Object { Join-Path $testDir $_.Substring(2) }) `
-        "$($kits.Msvc6)|$($kits.Wdk)|$resourceCmd|$cmd" -ToolDirs $te.ToolDirs -Environment $te.Vars -WorkDir $testDir
-    # The cached image's lock, taken by the reuse check, is held through the
-    # build, the run, the move into the cache and the stamp, so the image built
-    # or checked is the one run, and let go on every path, a throw included.
-    try {
-        $buildLog = if ($env:RDCU_RELEASE_BUILD -eq "1") { "$cexe.log" } else { "" }
-        $reuse = Test-TestReuse $cexe $stamp -Log $buildLog -Rebuild:$Rebuild -Hold
-        $r = @{ Code = 0; Output = @() }
-        $since = [DateTime]::UtcNow
-        if (-not $reuse) {
-            $r = Invoke-ToolCmd $kits $l.Tool $testDir $resourceCmd
-            $compileOutput = @($r.Output)
-            if ($r.Code -eq 0) {
-                $r = Invoke-ToolCmd $kits $l.Tool $testDir $cmd
-                $compileOutput += @($r.Output)
-            }
-            if ($buildLog) { [IO.File]::WriteAllLines($buildLog, [string[]]$compileOutput) }
-        }
-        if ($buildLog) { Get-Content -LiteralPath $buildLog | Write-Host }
-        $exe = if ($reuse) { $cexe } else { Join-Path $testDir "$($l.Name).exe" }
-        # An image this build did not make (a failed build that could not
-        # replace an older one) is a failed build.
-        if (-not $reuse -and -not (Test-TestBuilt $exe $since $r.Code)) {
-            Write-Err "$($l.Name): does not build: $(Get-FirstError $r.Output)"
-            $failed = 1
-            continue
-        }
-        # Check fresh and cached images before either can reach Windows' loader.
-        $manifestCheck = & $python -I -B (Join-Path $PSScriptRoot "host\check_test_manifest.py") $exe 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err "$($l.Name): refusing to run: $manifestCheck"
-            $failed = 1
-            continue
-        }
-        # Run from the suite's own folder: a suite that reads a file of the
-        # tree (test_silreg, the package's list) names it relative to the stage.
-        Push-Location -LiteralPath $testDir
-        try {
-            $out = & $exe 2>&1 | ForEach-Object { "$_" }
-            $code = $LASTEXITCODE
-        } finally {
-            Pop-Location
-        }
-        # No image is left under out\: the import check reads every binary
-        # there, and a suite has no list. A built image is moved to
-        # obj\testcache with its stamp, to be run from there when its inputs
-        # are unchanged.
-        if (-not $reuse) {
-            [void](New-Item -ItemType Directory -Path (Split-Path -Parent $cexe) -Force)
-            Move-Item -LiteralPath $exe -Destination $cexe -Force
-            Set-TestStamp $cexe $stamp $since $r.Code -Log $buildLog -Hold
-        }
-    } finally {
-        Exit-TestLock $cexe
-    }
-    $verdict = @($out | Where-Object { $_ -match "\d+ checks, \d+ failures" })
-    $fails = @($out | Where-Object { $_ -match "^\s*FAIL" })
-    foreach ($f in $fails) { Write-Host $f }
-    foreach ($note in @($out | Where-Object { $_ -match "^SKIP |^Pinned UAS INF:" })) {
-        if ($note -match "^SKIP ") { $skipped++ }
-        Write-Host $note
-    }
-    if ($verdict.Count -eq 0) {
-        Write-Err "$($l.Name): ran (exit $code) and printed no result line"
-        $failed = 1
-    } elseif ($code -ne 0 -or $verdict[-1] -notmatch " 0 failures") {
-        Write-Err "$($l.Name): $($verdict[-1].Trim()) (exit $code)"
+
+if ($Suite -eq "" -or $Suite -eq "test_m4gate") {
+    . (Join-Path $scripts "altpar.ps1")
+    $resolverScript = Join-Path $Root "tests\test-m4resolve.py"
+    $resolverScratch = Join-Path $testDir "m4resolve"
+    $resolverArgs = @("-B", "-I", $resolverScript, "--msvc6", $kits.Msvc6, "--core", $CoreDir)
+    & $python @resolverArgs --scratch (Join-Path $resolverScratch "original")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "test_m4resolve failed"
         $failed = 1
     } else {
-        Write-Ok "$($l.Name): $($verdict[-1].Trim())"
+        $copies = @("filter-always-on", "filter-always-off", "allow-major-5",
+                    "ignore-names", "ignore-system-class", "always-share",
+                    "never-exclusive", "exclusive-major-5", "ignore-version",
+                    "ignore-affinity", "ignore-active", "ignore-processor",
+                    "flags-always-set", "literal-cap", "bypass-options")
+        $caught = Invoke-AlteredCopies -Items $copies -Jobs $Jobs -WorkDir $resolverScratch -Body {
+            param($copy)
+            & $python @resolverArgs --scratch (Join-Path $resolverScratch $copy) --altered $copy |
+                ForEach-Object { Write-Host $_ }
+            return ($LASTEXITCODE -eq 0)
+        }
+        $count = @($caught | Where-Object { $_ }).Count
+        Write-Host "test_m4resolve altered copies: $count of $($copies.Count) caught"
+        if ($count -ne $copies.Count) { $failed = 1 }
     }
 }
+
+# The legs start after the fixture checks above: those change TMP and the working folder for the process,
+# which a leg's compiler would inherit.
+$wallWatch = [Diagnostics.Stopwatch]::StartNew()
+$pool = [runspacefactory]::CreateRunspacePool(1, $Jobs)
+$pool.Open()
+$handles = @()
+foreach ($l in $legs) {
+    $ps = [powershell]::Create()
+    $ps.RunspacePool = $pool
+    [void]$ps.AddScript($legBlock.ToString()).AddArgument($l).AddArgument($ctx)
+    $handles += @{ Name = $l.Name; PS = $ps; Result = $ps.BeginInvoke() }
+}
+
+$timing = @()
+foreach ($h in $handles) {
+    $leg = $null
+    try {
+        $leg = @($h.PS.EndInvoke($h.Result) | Where-Object { $_ -is [pscustomobject] -and $_.PSObject.Properties["Seconds"] })[-1]
+    } catch {
+        Write-Step "host suite $($h.Name)"
+        Write-Err "$($h.Name): the leg stopped: $($_.Exception.InnerException)"
+        $failed = 1
+    }
+    foreach ($rec in $h.PS.Streams.Information) { Write-Host "$($rec.MessageData)" }
+    foreach ($err in $h.PS.Streams.Error) { Write-Host "ERROR: $($h.Name): $err"; $failed = 1 }
+    if ($null -ne $leg) {
+        if ($leg.Failed) { $failed = 1 }
+        $skipped += $leg.Skipped
+        $timing += ("{0,8:N1}  {1}" -f $leg.Seconds, $leg.Name)
+    }
+    $h.PS.Dispose()
+}
+$pool.Close()
+$pool.Dispose()
+# The per-suite timing log: wall seconds of each leg, and the run's wall time against the legs' sum. It is a
+# separate file; the printed output carries no time, so it is the same on every run.
+$timingLog = if ($TimingLog -ne "") { $TimingLog } else { Join-Path (Split-Path -Parent $stage) "host-timing.txt" }
+$sum = ($timing | ForEach-Object { [double]($_.Substring(0, 8)) } | Measure-Object -Sum).Sum
+$timing = @("jobs $Jobs; legs $($handles.Count); wall $([Math]::Round($wallWatch.Elapsed.TotalSeconds, 1)) s; sum of legs $([Math]::Round($sum, 1)) s") + @($timing | Sort-Object -Descending)
+[IO.File]::WriteAllLines($timingLog, [string[]]$timing, [Text.Encoding]::ASCII)
+Write-Host "timing log: $timingLog"
+
 Write-Host "$skipped host cases skipped."
 if ($failed) { exit 1 }
 exit 0

@@ -96,6 +96,8 @@ echo x>%XL%\P3.ON
 echo R PHASE 2 read>COM1
 call :state boot
 if exist %XC%:\ROUTE.TXT goto route
+if exist %XC%:\DISABLE.TXT goto dis
+if exist %XC%:\FLAP.TXT goto flap
 "%XT%" tree >%XL%\TREE.TXT 2>&1
 call :send tree-boot %XL%\TREE.TXT
 rem The USB Tree's report (its driver log: the interrupt notes intr.* and msg4.*),
@@ -256,6 +258,159 @@ call :send tree-final %XL%\TREE.TXT
 call :snap final
 echo R END>COM1
 goto off
+
+rem ---------------------------------------------------------------- disable
+rem The controller's Device Manager state and a Disable then Enable (run_rdcu.py
+rem --disable-read, DISABLE.TXT on the medium): the controller's and root hub's
+rem status read with nothing attached, with the stick, with the stick and the
+rem keyboard; Disable and Enable with the stick attached (its drive must come
+rem back), then with the keyboard as well. DN_DISABLEABLE is 0x2000 in the
+rem status; a refused Disable names error 3758096945 (0xE0000231).
+:dis
+call :dstate nodev
+echo R WANT plug stick>COM1
+call :stick dstick 300 RAND1.BIN
+call :dstate stick
+call :ddis stick
+echo R WANT plug kbd>COM1
+ping -n 61 127.0.0.1 >NUL 2>&1
+call :dstate stick-kbd
+call :ddis stick-kbd
+if exist %XL%\KBD.ON del %XL%\KBD.ON
+call :kbd dkbd-after
+if exist %XC%:\EHCICTL.TXT call :dehci
+"%XT%" tree >%XL%\TREE.TXT 2>&1
+call :send tree-dis-end %XL%\TREE.TXT
+echo R END disable>COM1
+goto off
+
+rem :dehci - the control: a keyboard on Windows' own EHCI (usb-ehci, 8086:24CD), its
+rem status before and with the keyboard, and a Disable and Enable of it.
+:dehci
+set "XEH=PCI\VEN_8086&DEV_24CD"
+"%XT%" show "%XEH%" >%XL%\SHOW.TXT 2>&1
+call :send dehci-before %XL%\SHOW.TXT
+echo R WANT plug kbd2>COM1
+ping -n 61 127.0.0.1 >NUL 2>&1
+"%XT%" show "%XEH%" >%XL%\SHOW.TXT 2>&1
+call :send dehci-kbd %XL%\SHOW.TXT
+"%XT%" show "USB\ROOT_HUB" >%XL%\SHOW.TXT 2>&1
+call :send dehci-roothub-kbd %XL%\SHOW.TXT
+"%XT%" disable "%XEH%" >%XL%\DIS.TXT 2>&1
+>COM1 echo R EXIT ddisable-ehci %ERRORLEVEL%
+call :send ddisable-ehci %XL%\DIS.TXT
+ping -n 21 127.0.0.1 >NUL 2>&1
+"%XT%" enable "%XEH%" >%XL%\DIS.TXT 2>&1
+ping -n 31 127.0.0.1 >NUL 2>&1
+goto :eof
+
+rem :dstate name - the controller's and the root hub's status and the stack below.
+:dstate
+"%XT%" show "%XHC%" >%XL%\SHOW.TXT 2>&1
+call :send dctrl-%1 %XL%\SHOW.TXT
+"%XT%" show "USB\RDCUXHCI_ROOT_HUB" >%XL%\SHOW.TXT 2>&1
+call :send droothub-%1 %XL%\SHOW.TXT
+"%XT%" tree >%XL%\TREE.TXT 2>&1
+call :send dtree-%1 %XL%\TREE.TXT
+goto :eof
+
+rem :ddis name - Disable then Enable of the controller as Device Manager does
+rem them, the states after each, and the stick's drive read again.
+:ddis
+"%XT%" disable "%XHC%" >%XL%\DIS.TXT 2>&1
+set "XDE=%ERRORLEVEL%"
+>COM1 echo R EXIT ddisable-%1 %XDE%
+call :send ddisable-%1 %XL%\DIS.TXT
+ping -n 21 127.0.0.1 >NUL 2>&1
+call :dstate %1-disabled
+if not "%XDE%"=="0" goto :eof
+"%XT%" enable "%XHC%" >%XL%\DIS.TXT 2>&1
+>COM1 echo R EXIT denable-%1 %ERRORLEVEL%
+call :send denable-%1 %XL%\DIS.TXT
+ping -n 61 127.0.0.1 >NUL 2>&1
+call :dstate %1-enabled
+call :stick dstick-%1-after 300 RAND2.BIN
+goto :eof
+
+rem ---------------------------------------------------------------- flap
+rem A full-speed mouse that reconnects every 0.3 s (run_rdcu.py --flap-read,
+rem FLAP.TXT on the medium; design record 0225): the device tree must stand
+rem still once the core's guard holds the port, the Tree's report and the
+rem driver's log are read twice (the second after the back-off), then a
+rem normal replug on the same port, and a keyboard.
+:flap
+call :state flapboot
+echo R WANT flapstart>COM1
+ping -n 21 127.0.0.1 >NUL 2>&1
+"%XT%" tree >%XL%\TREE1.TXT 2>&1
+set "XE1=%ERRORLEVEL%"
+call :send flap-tree-1 %XL%\TREE1.TXT
+ping -n 6 127.0.0.1 >NUL 2>&1
+"%XT%" tree >%XL%\TREE2.TXT 2>&1
+set "XE2=%ERRORLEVEL%"
+call :send flap-tree-2 %XL%\TREE2.TXT
+fc %XL%\TREE1.TXT %XL%\TREE2.TXT >%XL%\FC.TXT 2>&1
+set "XFE=%ERRORLEVEL%"
+set "XR=FAIL the tree changed during 5 s of the loop"
+if "%XFE%%XE1%%XE2%"=="000" set "XR=PASS"
+>COM1 echo R CHECK flap-tree-steady %XR%
+if exist %XC%:\RTREE.EXE start "" /wait %XC%:\RTREE.EXE /report %XL%\REP.TXT
+if exist %XC%:\RTREE.EXE call :send report-flap-1 %XL%\REP.TXT
+call :fgrep flap-guard-noted usb2.flap.guard %XL%\REP.TXT
+call :fgrep flap-port-on-hold "(on hold)" %XL%\REP.TXT
+rem Past the back-off (60 s by default, from an engagement that a slow guest may reach late): the port is tried again, the guard engages again.
+ping -n 106 127.0.0.1 >NUL 2>&1
+"%XT%" tree >%XL%\TREE3.TXT 2>&1
+call :send flap-tree-3 %XL%\TREE3.TXT
+if exist %XC%:\RTREE.EXE start "" /wait %XC%:\RTREE.EXE /report %XL%\REP.TXT
+if exist %XC%:\RTREE.EXE call :send report-flap-2 %XL%\REP.TXT
+call :fbackoff %XL%\REP.TXT
+echo R WANT flapstop>COM1
+ping -n 11 127.0.0.1 >NUL 2>&1
+call :state flapstop
+rem The control: a real replug on the port that was held, and a keyboard.
+echo R WANT plug mouse>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+echo R WANT move mouse>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+"%XT%" show "USB\VID_" >%XL%\SHOW.TXT 2>&1
+call :send flap-replug-usb %XL%\SHOW.TXT
+call :fgrep flap-replug-enumerated "VID_0627&PID_0001" %XL%\SHOW.TXT
+echo R WANT plug kbd>COM1
+ping -n 31 127.0.0.1 >NUL 2>&1
+call :kbd flap-kbd
+"%XT%" tree >%XL%\TREE.TXT 2>&1
+call :send flap-tree-end %XL%\TREE.TXT
+if exist %XC%:\RTREE.EXE start "" /wait %XC%:\RTREE.EXE /report %XL%\REP.TXT
+if exist %XC%:\RTREE.EXE call :send report-flap-end %XL%\REP.TXT
+echo R END flap>COM1
+goto off
+
+rem :fgrep check text file - R CHECK PASS when the text is in the file.
+:fgrep
+find "%~2" %3 >NUL 2>&1
+if errorlevel 1 (
+    >COM1 echo R CHECK %1 FAIL "%~2" not in %~nx3
+) else (
+    >COM1 echo R CHECK %1 PASS
+)
+goto :eof
+
+rem :fbackoff report - the back-off ended: a release note is in the report, or the
+rem guard engaged again (its note is listed twice per engagement in the report; a
+rem port that is empty at the very moment the back-off ends is released with no
+rem note, and the loop then engages it again).
+:fbackoff
+set "XN=0"
+for /f "tokens=3" %%n in ('find /c "usb2.flap.guard" %1') do set "XN=%%n"
+find "usb2.flap.release" %1 >NUL 2>&1
+if not errorlevel 1 goto fbo-ok
+if %XN% GEQ 4 goto fbo-ok
+>COM1 echo R CHECK flap-backoff-ended FAIL guard notes %XN%, no release note
+goto :eof
+:fbo-ok
+>COM1 echo R CHECK flap-backoff-ended PASS guard notes %XN%
+goto :eof
 
 :renesas
 rem Let the ready controller's worker drain its startup ring.

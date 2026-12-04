@@ -2,4 +2,6 @@
 #include <windows.h>
 #include "../installer/rdcuwiz_res.h"
 #include "host-test.rc"
+/* rdcuwiz.rc's page style macro: the shipping (non-early) text. */
+#define RDCU_PAGE_STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 #include "wizcomponents_dialog.rc"

@@ -175,6 +175,52 @@ static void engine_probe(void)
     free(b);
 }
 
+/* A staged copy on Windows 2000 (no SetupUninstallOEMInf) goes the manual
+ * way, read from rdcu_inst_eng.c as it stands: cls_unstage checks that no
+ * devnode names the copy, then takes it out through other_store_remove
+ * (the .pnf, then the .inf), and says it where one is still named. */
+static void engine_unstage_2000(void)
+{
+    char *b = slurp("../installer/rdcu_inst_eng.c");
+    char *s;
+    char *e;
+
+    CHECK(b != NULL, "rdcu_inst_eng.c read (cls_unstage)");
+    if (b == NULL) {
+        return;
+    }
+    /* The first is the prototype; the second is the definition. */
+    s = strstr(b, "static int cls_unstage(const char *inf");
+    s = s != NULL ? strstr(s + 1, "static int cls_unstage(const char *inf") : NULL;
+    e = s != NULL ? strstr(s, "\n}") : NULL;
+    CHECK(s != NULL && e != NULL, "cls_unstage found");
+    if (s != NULL && e != NULL) {
+        char *n;
+        char *u;
+
+        *e = '\0';
+        n = strstr(s, "if (api.UninstallOem == NULL) {");
+        u = strstr(s, "logonly(\"SetupUninstallOEMInf(");
+        CHECK(n != NULL && u != NULL && n < u,
+              "the 2000 branch comes before the SetupAPI call");
+        CHECK(n != NULL && u != NULL &&
+              strstr(n, "other_inf_named(name, 0)") != NULL &&
+              strstr(n, "other_inf_named(name, 0)") < u &&
+              strstr(n, "other_store_remove(name)") != NULL &&
+              strstr(n, "other_store_remove(name)") < u,
+              "2000: no devnode names the copy, then the manual removal");
+        CHECK(n != NULL && u != NULL &&
+              strstr(n, "devTruncated || !lastScanOk") != NULL &&
+              strstr(n, "cls_store_copy_is_ours(name)") != NULL &&
+              strstr(n, "cls_store_copy_is_ours(name)") < strstr(n, "other_store_remove(name)"),
+              "2000: a whole scan and an INF of this project's are read before the removal");
+        CHECK(n != NULL && u != NULL &&
+              strstr(n, "this Windows has no SetupUninstallOEMInf") == NULL,
+              "2000: the copy is no longer left unconditionally");
+    }
+    free(b);
+}
+
 /* The storage front end's decisions and the engine's wiring to them
  * (design record 0072, section 3): the package's carrying the driver, the
  * gate with the box, the bridge and /nostorage, the copy's answer, and the
@@ -466,10 +512,12 @@ static void test_selection(void)
                 want = inst_fn_for(i, &systems[k]) &&
                        ((instFn[i].Tier == INST_TIER_BASIC && fact == 0) ||
                         instFn[i].Tier == INST_TIER_CLASS);
+                if (i == INST_FN_MIDI) want = inst_fn_for(INST_FN_AUDIO, &systems[k]);
                 CHECK_EQ(state.Tick[i], want, "per-system tier default and evidence");
                 CHECK_EQ(inst_fn_way(&state, &systems[k], i, fact, INST_CLS_STAGE),
-                         want ? fact < 0 ? INST_CLS_UNREAD : fact > 0 ?
-                                INST_CLS_SERVED : INST_CLS_STAGE : INST_CLS_OUT,
+                         want && inst_fn_for(i, &systems[k]) ?
+                         fact < 0 ? INST_CLS_UNREAD : fact > 0 ?
+                         INST_CLS_SERVED : INST_CLS_STAGE : INST_CLS_OUT,
                          "stage plan honors the choice and installed evidence");
             }
             inst_fn_group(&state, &systems[k], INST_TIER_BASIC, 1);
@@ -493,8 +541,10 @@ static void test_selection(void)
                      "Basic UAS default follows system support");
             inst_fn_first(&state, &systems[k], served, installed);
             for (i = 0; i < INST_FN_COUNT; i++) {
-                CHECK_EQ(state.Tick[i], inst_fn_for(i, &systems[k]) && installed[i],
-                         "owned installed set replaces fresh defaults");
+                want = i == INST_FN_AUDIO || i == INST_FN_MIDI ?
+                       inst_fn_for(INST_FN_AUDIO, &systems[k]) :
+                       i != INST_FN_UAC1 && inst_fn_for(i, &systems[k]) && installed[i];
+                CHECK_EQ(state.Tick[i], want, "earlier selections and paired Class default");
             }
         }
     }
@@ -549,8 +599,20 @@ static void test_selection(void)
     CHECK_EQ(inst_fn_bridge(&state, &systems[1], INST_PDR_UAS), INST_PDR_STAGE,
              "UAS bridge independent");
     CHECK_EQ(inst_parse_args(2, bad, &opts, line, sizeof(line)), 0, "parse before system known");
-    CHECK(inst_fn_validate(&opts, &systems[1], NULL, line, sizeof(line)),
-          "the 98 SE test offer can be cleared");
+    CHECK(!inst_fn_validate(&opts, &systems[1], NULL, line, sizeof(line)) &&
+          strstr(line, "test-only"), "the test set cannot be selected or cleared");
+    bad[1] = "/drv:rdcuuac1";
+    CHECK_EQ(inst_parse_args(2, bad, &opts, line, sizeof(line)), 0, "parse test id");
+    CHECK(!inst_fn_validate(&opts, &systems[1], NULL, line, sizeof(line)) &&
+          strstr(line, "test-only"), "98 SE still refuses an explicit test set choice");
+    inst_fn_apply(&state, &systems[1], &opts, NULL);
+    inst_fn_tick(&state, &systems[1], INST_FN_UAC1, 1);
+    inst_fn_group(&state, &systems[1], INST_TIER_TEST, 1);
+    inst_fn_group(&state, &systems[1], INST_TIER_CLASS, 1);
+    inst_fn_all(&state, &systems[1], NULL, 1);
+    CHECK(instFn[INST_FN_UAC1].Tier == INST_TIER_TEST &&
+          !state.Tick[INST_FN_UAC1] && !state.BeforeAll[INST_FN_UAC1],
+          "explicit, group and Select all choices cannot tick the test set");
     bad[1] = "/drv:unknown";
     inst_parse_args(2, bad, &opts, line, sizeof(line));
     CHECK(!inst_fn_validate(&opts, &systems[1], NULL, line, sizeof(line)), "unknown refused");
@@ -575,6 +637,53 @@ static void test_selection(void)
     for (i = 0; i < INST_CLS_COUNT; i++) {
         CHECK(inst_eq(instCls[i].Id, instFn[i].Id) &&
               instCls[i].Tier == instFn[i].Tier, "INF table and selection identities agree");
+    }
+}
+
+static void test_audio_choices(void)
+{
+    INST_ENV env = sys(0, 4, 10, INST_ARCH_X86);
+    INST_FN_STATE state;
+    INST_OPTS opts;
+    int served[INST_FN_COUNT] = { 0 };
+    int installed[INST_FN_COUNT] = { 0 };
+    int blocked[INST_FN_COUNT] = { 0 };
+    char line[160];
+    char *choices[] = { "setup", "/drv:rdcuaud", "/drv:rdcumidi",
+                       "/nodrv:rdcuaud", "/drv:-rdcumidi" };
+    char *args[2];
+    int earlier, choice;
+
+    args[0] = choices[0];
+    blocked[INST_FN_MIDI] = 1;
+    for (earlier = 0; earlier < 4; earlier++) {
+        installed[INST_FN_AUDIO] = earlier & 1;
+        installed[INST_FN_MIDI] = earlier & 2;
+        installed[INST_FN_UAC1] = 1;
+        for (choice = 1; choice < 5; choice++) {
+            int selected = choice <= 2;
+
+            args[1] = choices[choice];
+            inst_fn_first(&state, &env, served, installed);
+            CHECK(state.Tick[INST_FN_AUDIO] == (earlier != 0) &&
+                  state.Tick[INST_FN_MIDI] == (earlier != 0) &&
+                  !state.Tick[INST_FN_UAC1],
+                  "either earlier half starts the pair ticked; neither keeps it clear");
+            CHECK(inst_parse_args(2, args, &opts, line, sizeof(line)) == 0 &&
+                  inst_fn_validate(&opts, &env, blocked, line, sizeof(line)),
+                  "both CLI names control Audio even without MIDI media");
+            inst_fn_apply(&state, &env, &opts, blocked);
+            CHECK(state.Tick[INST_FN_AUDIO] == selected && state.Tick[INST_FN_MIDI] == selected,
+                  "both CLI names select and clear the pair");
+            inst_fn_all(&state, &env, blocked, 1);
+            CHECK(state.Tick[INST_FN_AUDIO] && state.Tick[INST_FN_MIDI] &&
+                  state.BeforeAll[INST_FN_AUDIO] == state.BeforeAll[INST_FN_MIDI],
+                  "Select all snapshots and sets the combined choice");
+            inst_fn_all(&state, &env, blocked, 0);
+            CHECK(state.Tick[INST_FN_AUDIO] == selected && state.Tick[INST_FN_MIDI] == selected &&
+                  !state.BeforeAll[INST_FN_AUDIO] && !state.BeforeAll[INST_FN_MIDI],
+                  "clearing Select all restores the paired choice");
+        }
     }
 }
 
@@ -691,7 +800,7 @@ static void test_9x_addreg(void)
     CHECK(inst_eq(svc, "USB.VXD"), "the driver's image is used instead of its loader");
 }
 
-static void check_description(const char *text)
+static void check_description(const char *text, int lines)
 {
     const unsigned char *p = (const unsigned char *)text;
     CHECK(text != NULL && *text && strlen(text) <= 200,
@@ -699,7 +808,7 @@ static void check_description(const char *text)
     if (p == NULL) { return; }
     while (*p >= 32 && *p <= 126) { p++; }
     CHECK(*p == 0, "the description is plain ASCII");
-    CHECK(inst_text_lines(text, inst_page_cols(284)) <= 2,
+    CHECK(inst_text_lines(text, inst_page_cols(284)) <= (INST_U32)lines,
           "the description leaves room for the blank line and status");
 }
 
@@ -743,7 +852,7 @@ static void test_descriptions(void)
         { "For Windows 98 SE, ME and 2000 through 10.", SE | ME | NT2K | XP_UP },
         { "For Windows 98 SE.", SE },
         { "For Windows 98 SE, ME, 2000 and XP x86.", SE | ME | NT2K | XP86 },
-        { "For Windows 98 SE, ME and 2000 through 10.", SE | ME | NT2K | XP_UP },
+        { "", SE | ME | NT2K | XP_UP },
     };
     int i;
     int j;
@@ -751,9 +860,13 @@ static void test_descriptions(void)
              "every function row has a version check");
     for (i = 0; i < (int)(sizeof(row) / sizeof(row[0])) && i < INST_FN_COUNT; i++) {
         const char *text = inst_fn_description(i);
-        check_description(text);
-        CHECK(text != NULL && strstr(text, row[i].Versions) != NULL,
-              "the description names the checked versions");
+        if (i == INST_FN_UAC1 || i == INST_FN_MIDI) {
+            CHECK(text[0] == '\0', "internal rows have no description");
+        } else {
+            check_description(text, 2);
+            CHECK(text != NULL && strstr(text, row[i].Versions) != NULL,
+                  "the description names the checked versions");
+        }
         for (j = 0; j < (int)(sizeof(systems) / sizeof(systems[0])); j++) {
             const int *v = systems[j];
             INST_ENV env = sys(v[0], v[1], v[2], v[3]);
@@ -761,9 +874,52 @@ static void test_descriptions(void)
                      instFn[i].Id);
         }
     }
-    check_description(instFnAllDescription);
-    for (i = INST_TIER_BASIC; i <= INST_TIER_TEST; i++) {
-        check_description(inst_fn_group_description(i));
+    CHECK(inst_eq(inst_fn_description(INST_FN_AUDIO),
+          "USB audio playback and recording, and USB MIDI, for headsets, "
+          "sound adapters, keyboards and controllers."),
+          "the combined choice has the approved description");
+    CHECK(!inst_fn_group_description(INST_TIER_TEST)[0], "test sets have no group description");
+    check_description(instFnAllDescription, 2);
+    for (i = INST_TIER_BASIC; i <= INST_TIER_MFR; i++) {
+        check_description(inst_fn_group_description(i), 2);
+    }
+}
+
+static int mw_value_covered(const char *name)
+{
+    int i;
+
+    for (i = 0; i < instValueCount; i++) {
+        if (instValues[i].Loc == INST_LOC_MW && inst_eq(instValues[i].Name, name)) {
+            return 1;
+        }
+    }
+    for (i = 0; i < instClassMwValueCount; i++) {
+        if (inst_eq(instClassMwValues[i], name)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_class_mw_values(void)
+{
+    static const struct {
+        const char *Name;
+        const char *Source;
+    } rows[] = {
+#include "class_mw_values.h"
+        { NULL, NULL }
+    };
+    int i;
+
+    CHECK(rows[0].Name != NULL, "the fixture supplies machine-wide AddReg rows");
+    for (i = 0; rows[i].Name != NULL; i++) {
+        int covered = mw_value_covered(rows[i].Name);
+        CHECK(covered, "class INF machine-wide value must be removed on uninstall");
+        if (!covered) {
+            printf("  %s: %s\n", rows[i].Source, rows[i].Name);
+        }
     }
 }
 
@@ -772,6 +928,7 @@ int main(void)
     RdcuHostNoDialogs();
     test_9x_addreg();
     test_selection_regressions();
+    test_class_mw_values();
     test_descriptions();
     CHECK(inst_text_lines(inst_page_text(INST_PT_CLASS), inst_page_cols(284)) <= 3,
           "the Function drivers heading fits three rows");
@@ -1156,7 +1313,9 @@ int main(void)
     CHECK_EQ(inst_cls_enum_more(2UL), INST_CLS_ENUM_ERROR,
              "nor is any other answer");
     test_selection();
+    test_audio_choices();
     engine_probe();
+    engine_unstage_2000();
     test_stor_front();
     test_mfr();
 

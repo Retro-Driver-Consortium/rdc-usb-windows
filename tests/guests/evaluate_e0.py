@@ -141,7 +141,7 @@ def item_kbd(rec, logs, check='kbd', snap='tree-devices'):
     ev = []
     if check not in c:
         return 'not read', ['no %s check reported' % check]
-    held = rec.get('kbd_withheld', {}).get(check)
+    held = (rec.get('kbd_withheld') or {}).get(check)
     if held:
         return 'not read', ['rig: input withheld, no key was sent (%s); no verdict on the keyboard' % held]
     seen = [l for l in rec['lines'] if l.startswith('E0 KBD ')]

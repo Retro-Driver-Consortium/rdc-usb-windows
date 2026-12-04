@@ -201,7 +201,8 @@ void inst_una_source_text(char *out, size_t cap, int usbd, int usbui,
     inst_copy(out, t, cap);
 }
 
-void inst_una_source_late_text(char *out, size_t cap, const char *src)
+void inst_una_source_late_text(char *out, size_t cap, const char *src,
+                               int firstEdition)
 {
     char t[INST_LINE_CHARS * 2];
 
@@ -209,9 +210,11 @@ void inst_una_source_late_text(char *out, size_t cap, const char *src)
         return;
     }
     t[0] = '\0';
-    una_cat(t, sizeof(t), "Cannot continue unattended: Windows' own usbd.sys "
-                          "or usbui.dll is not installed, and Windows' source "
-                          "path ");
+    una_cat(t, sizeof(t), "Cannot continue unattended: Windows' own usbd.sys");
+    if (!firstEdition) {
+        una_cat(t, sizeof(t), " or usbui.dll");
+    }
+    una_cat(t, sizeof(t), " is not installed, and Windows' source path ");
     una_cat(t, sizeof(t), src != NULL ? src : "");
     una_cat(t, sizeof(t), " did not answer within 30 seconds, so Windows could "
                           "ask for the Windows CD, which no one can answer "

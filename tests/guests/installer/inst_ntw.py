@@ -74,6 +74,9 @@ LEGS = {
     # usb-storage are the INF rig's, and qemu_args passes devices only
     "j1": {"system": "nt40", "devices": [d for d in O.LEGS["xhci"]["devices"]
                                          if not d.startswith("-drive:") and not d.startswith("usb-storage")]},
+    # the same controller and keyboard on NT 3.51 (the install guide's NT3 kit; the kit's setup is given as --wwdm-setup)
+    "j2": {"system": "nt351", "devices": [d for d in O.LEGS["xhci"]["devices"]
+                                          if not d.startswith("-drive:") and not d.startswith("usb-storage")]},
 }
 
 TOOL = "%M%\\PKG\\TOOLS\\RDCUINST\\RDCUINST.EXE"
@@ -126,14 +129,26 @@ def folders(name):
             "dir %%SystemRoot%%\\RDCUSB > a:\\%s2.TXT 2>&1" % name]
 
 
+HOST_OVERLAY = False  # set when --wwdm-host gives a newer HOSTCTL.EXE and WDMHOST.SYS
+
+
 def run_cmd(leg, start):
     """RUN.CMD of start 1 or 2."""
     lines = ["@echo off", "echo start > a:\\STARTED.TXT", "set M="]
-    lines += ["if exist %s:\\RDCMED.TAG set M=%s:" % (d, d) for d in "CDEFGHIJ"]
+    # Stop at the first drive that has the tag: NT 3.51 raises a "No Disk" box on the empty drive that follows.
+    lines += ["if \"%%M%%\"==\"\" if exist %s:\\RDCMED.TAG set M=%s:" % (d, d) for d in "DEFGHIJC"]
     lines += ["echo %M%> a:\\MEDIUM.TXT", "if \"%M%\"==\"\" goto end"]
     if start == 1:
         lines += ["echo %SystemRoot%> a:\\SYSROOT.TXT"]
         lines += ["start /w %M%\\WWDM\\SETUP.EXE /S"] + exit_lines("WWSET")
+        if HOST_OVERLAY:
+            # A setup that leaves WDMHOST unregistered (the NT3 kind, and the
+            # older DESKTOP one): the kit's own HOSTCTL registers it, as its
+            # install guide says, from the newer files on the medium.
+            lines += ["if not exist %SystemRoot%\\winwdm\\HOST\\nul md %SystemRoot%\\winwdm\\HOST",
+                      "copy %M%\\WWDM\\HOST\\HOSTCTL.EXE %SystemRoot%\\winwdm\\HOST\\ > nul",
+                      "copy %M%\\WWDM\\HOST\\WDMHOST.SYS %SystemRoot%\\winwdm\\HOST\\ > nul",
+                      "%SystemRoot%\\winwdm\\HOST\\HOSTCTL.EXE host register > a:\\HREG.TXT 2>&1"] + exit_lines("HREG")
         lines += ["dir %SystemRoot%\\winwdm > a:\\WWDIR.TXT",
                   "dir %SystemRoot%\\winwdm\\HOST >> a:\\WWDIR.TXT"]
         lines += export("R0HOST", SVC + "\\WDMHOST") + drivers("D0")
@@ -178,6 +193,12 @@ def media(a, leg, run):
         raise SystemExit("package %s lacks tools\\rdcuinst\\RDCUINST.EXE" % a.pkg)
     shutil.copyfile(src, os.path.join(m, "PKG", "TOOLS", "RDCUINST", "RDCUINST.EXE"))
     hashes["tools\\rdcuinst\\RDCUINST.EXE"] = sha256(src)
+    # the window and the other programs beside it (the window's leg starts RDCUWIZ.EXE from here)
+    srcdir = os.path.dirname(src)
+    for n in sorted(os.listdir(srcdir)):
+        if n.upper() != "RDCUINST.EXE" and os.path.isfile(os.path.join(srcdir, n)):
+            shutil.copyfile(os.path.join(srcdir, n), os.path.join(m, "PKG", "TOOLS", "RDCUINST", n.upper()))
+            hashes["tools\\rdcuinst\\%s" % n.upper()] = sha256(os.path.join(srcdir, n))
     ww = os.path.join(a.pkg, "winwdm")
     need = [i for _, i, _ in IMAGES] + [inf for _, _, inf in IMAGES] + [USBD]
     for n in need:
@@ -191,7 +212,23 @@ def media(a, leg, run):
     if not os.path.isfile(a.wwdm_setup):
         raise SystemExit("no rdc-winwdm setup %s" % a.wwdm_setup)
     shutil.copyfile(a.wwdm_setup, os.path.join(m, "WWDM", "SETUP.EXE"))
+    # the NT3 kit's setup takes its payload from the files beside it (its folder is flat);
+    # the desktop kit's folder holds SETUP.EXE alone, so this adds nothing there
+    kit = os.path.dirname(os.path.abspath(a.wwdm_setup))
+    for n in sorted(os.listdir(kit)):
+        s = os.path.join(kit, n)
+        if os.path.isfile(s) and n.upper() != "SETUP.EXE" and len(os.listdir(kit)) < 64:
+            shutil.copyfile(s, os.path.join(m, "WWDM", n.upper()))
+            hashes["rdc-winwdm kit file %s" % n.upper()] = sha256(s)
     hashes["rdc-winwdm SETUP.EXE"] = sha256(a.wwdm_setup)
+    if getattr(a, "wwdm_host", None):
+        os.makedirs(os.path.join(m, "WWDM", "HOST"))
+        for n in ("HOSTCTL.EXE", "WDMHOST.SYS"):
+            src = os.path.join(a.wwdm_host, n)
+            if not os.path.isfile(src):
+                raise SystemExit("no %s in --wwdm-host %s" % (n, a.wwdm_host))
+            shutil.copyfile(src, os.path.join(m, "WWDM", "HOST", n))
+            hashes["rdc-winwdm host overlay %s" % n] = sha256(src)
     return m, hashes
 
 
@@ -475,6 +512,14 @@ def checks(leg, run):
     c = []
     inf_texts = medium_inf_texts(run)
     hwids = {n: (O.hostctl_id_list(txt) if txt else None) for n, txt in inf_texts.items()}
+    # the connection manager's ids are those of its INF and of its INX (the plan names both files)
+    try:
+        with open(os.path.join(run, "medium", "PKG", "WINWDM", "RDCUCMF.INX"), "rb") as f:
+            inx = f.read().decode("latin-1").replace("\r\n", "\n")
+        if hwids.get("rdcucm") is not None:
+            hwids["rdcucm"] = sorted(set(hwids["rdcucm"]) | set(O.hostctl_id_list(inx)))
+    except OSError:
+        pass
     # rdc-winwdm's own setup
     host0 = O.parse_regfile(s1.get("R0HOST") or "").get(O.HOST_KEY, {})
     c += [("the medium found by its tag", bool((s1.get("MEDIUM") or "").strip())),
@@ -892,6 +937,7 @@ def main():
     s.add_argument("--base", required=True)
     s.add_argument("--pkg", required=True)
     s.add_argument("--wwdm-setup", required=True)
+    s.add_argument("--wwdm-host", help="folder with a newer HOSTCTL.EXE and WDMHOST.SYS, registered after setup")
     s.add_argument("--run", required=True)
     s.add_argument("--qemu", default=shutil.which("qemu-system-i386") or "qemu-system-i386")
     s.add_argument("--port", type=int, default=int(os.environ.get("GUESTQ_PORTBASE") or 4570))
@@ -916,6 +962,8 @@ def main():
     if os.path.exists(run) and os.listdir(run):
         raise SystemExit("%s is not empty: a reading starts from a new folder" % run)
     a.system = LEGS[a.leg]["system"]
+    global HOST_OVERLAY
+    HOST_OVERLAY = bool(a.wwdm_host)
     r = NtwRun(a)
     rc = 2
     try:

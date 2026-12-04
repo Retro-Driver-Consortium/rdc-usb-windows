@@ -54,6 +54,7 @@ after the run marker. The keyboard stays connected throughout leg c.
 | a | Default | Exit 4 and the refusal without the override. The earlier and final settle reasons identify the keyboard. The captured console output and install log name the same device instance. |
 | b | `/allowunsteady` | The same unsteady and device evidence, then the logged override and either success (exit 0 or 3) or the explicit plan-out-of-date stop (exit 4). The evaluator reports which. |
 | c | Default | First settle logs `[settled after ...]`, no flap or override, and success (exit 0 or 3). |
+| d | Default | A reconnect loop at about 0.3 s (one QMP transition every 0.15 s, `--interval`) runs from the run marker to the first-settle marker: at least 10 complete cycles during the run, no gap over a second, then `[settled after ...]`, no unsteady decision and success (exit 0 or 3). It reads design record 0225: the core's guard holds the port, so the tree stands still. The release flavour writes no driver log, so the guard's own notes are read with `rdcu-nt`'s `--flap-read`. |
 
 This rig does not drive the interactive No or Yes question, a pending or
 failed check, cancellation, or a deliberately stale plan. A plan change

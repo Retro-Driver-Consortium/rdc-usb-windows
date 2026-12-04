@@ -134,8 +134,6 @@ static void ver_read(const char *p, NTW_VER *v) { (void)p; memset(v, 0, sizeof(*
 static int ver_ours(const NTW_VER *v, const char *a, const char *b) { (void)v; (void)a; (void)b; return 0; }
 static int delete_later(const char *p) { (void)p; return 0; }
 static int set_delete_one(const char *p) { (void)p; return 1; }
-static void window_note(int n) { (void)n; }
-static int ask_remove(void) { return 1; }
 static int end_code(int f) { return f ? INST_EXIT_FAILED : INST_EXIT_DONE; }
 static int audioAsked;
 static int ask(int k, const char *p, int r, int d, char *b, size_t n)
@@ -148,7 +146,29 @@ static int ask(int k, const char *p, int r, int d, char *b, size_t n)
     (void)r;
     return fx_answer(b, n);
 }
+static NTW_WINDOW window;
+static HANDLE ntwGuard;
+static int guarded, takes, gives, stopRead, installCalls, installResult;
+static int winusb_check(void) { return !foreignKey; }
+const char *inst_eng_wpa_plan(void) { return NULL; }
+static int guard_take(void) { ntwGuard = (HANDLE)1; return 1; }
+
+static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
+{
+    installCalls++;
+    if (held) {
+        CHECK(guarded && p == window.Held->Install,
+              "install receives the confirmed Summary plan under the guard");
+        CHECK(p->Boxes[NTI_T_XHCI] && p->Audio && p->Net && p->In[2] && p->In[5] &&
+              p->In[NTW_AUDIO_FIRST], "edited selections reach install");
+    }
+    r->Changed = installResult != INST_EXIT_FAILED;
+    writes += r->Changed;
+    return installResult;
+}
+
 #include "ext_ntw_body.h"
+#include "ext_ntwf_body.h"
 
 static NTW_RUN run;
 static NTW_PLAN plan;
@@ -157,6 +177,8 @@ static void reset(void)
     fx_reset(); memset(&run, 0, sizeof(run)); memset(&plan, 0, sizeof(plan));
     audioAsked = 0;
     keyCount = valCount = foreignKey = failRegistry = bootKey = failKeyDelete = 0;
+    guarded = takes = gives = stopRead = installCalls = 0;
+    installResult = INST_EXIT_DONE;
     strcpy(recText, NTI_REC_HEAD "\r\n");
     strcpy(plan.Root, "C:\\PKG"); strcpy(plan.Drv, "C:\\WIN\\SYSTEM32\\drivers"); strcpy(plan.Dir, "C:\\INSTALL");
     answers[0] = "1"; answers[1] = "USB\\VID_0403&PID_6001";
@@ -186,7 +208,7 @@ static void boot_upgrade(void)
 
         CHECK(boot_plan_step(&run, &plan), "boot upgrade plan made");
         CHECK(strcmp(plan.BootSource, source) == 0, "NT 3.51 plan selects the full provider");
-        plan_say(&plan);
+        plan_say(&plan, 0);
         CHECK(strstr(output, present ? "is replaced by this package's" :
                                        "its file is left as it is (this package has none)") != NULL,
               "plan says whether the matching boot image is present");
@@ -213,7 +235,6 @@ static void uninstall(int changed)
     CHECK_EQ(run_uninstall(&run), INST_EXIT_DONE, "record uninstall succeeds");
     CHECK_EQ(file_state("C:\\WIN\\SYSTEM32\\drivers\\libusb0.sys"), changed ? 1 : 0, "only unchanged recorded image removed");
     CHECK_EQ(key_there("SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\libusb0"), NTI_ABSENT, "recorded binding removed");
-    free(unHeld); unHeld = NULL;
 }
 
 static void base_receipt_uninstall(int changed)
@@ -347,7 +368,9 @@ static int engine_audio_gate(const INST_OPTS opts, DWORD platform, DWORD major,
     envNow.Major = major;
     envNow.Minor = minor;
 #define out say
+#define refusal_out say
 #include "ext_audio_engine.h"
+#undef refusal_out
 #undef out
     return -1;
 }
@@ -459,14 +482,214 @@ static void audio_uninstall(void)
                  scenario >= KEY_DELETE_FAILED ? NTI_PRESENT :
                  scenario == UNREADABLE_RECORD ? NTI_UNREAD : NTI_ABSENT,
                  "keep record when a key is active or could not be removed");
-        free(unHeld);
-        unHeld = NULL;
+    }
+}
+
+static int window_take(void)
+{
+    CHECK(!guarded, "one guard acquisition for a live preview");
+    takes++;
+    guarded = 1;
+    return 1;
+}
+
+static void window_give(void)
+{
+    CHECK(guarded, "return a live guard once");
+    gives++;
+    guarded = 0;
+}
+
+static int window_reading(void)
+{
+    return !stopRead;
+}
+
+static int window_ask(int kind, const char *text, int retry, int def,
+                      char *answer, size_t cap)
+{
+    if (kind == INST_Q_CONFIRM || kind == INST_Q_REMOVE) {
+        return ask(kind, text, retry, def, answer, cap);
+    }
+    return inst_ntwf_answer(&window, kind, retry, answer, cap);
+}
+
+static void window_begin(int uninstall)
+{
+    static const NTW_FRONT front = { fx_out, fx_out, window_ask, window_reading, NULL };
+    static const int defaults[NTI_TYPES] = { 0, 0, 0, 0 };
+    char found[] = "host path";
+    int before = writes;
+
+    run.Kind = WWDM_SYS_NT3;
+    run.Major = 3;
+    run.Minor = 51;
+    run.Window = 1;
+    run.Uninstall = uninstall;
+    run.Found = found;
+    run.Tick = run.Untick = defaults;
+    CHECK(inst_ntwf_use(&run, 0), "NT 3.51 takes the hosted window route");
+    run.Minor = 50;
+    CHECK(inst_ntwf_use(&run, 0), "NT 3.5 takes the hosted window route");
+    run.Minor = 10;
+    CHECK(inst_ntwf_use(&run, 0), "NT 3.1 takes the hosted window route");
+    run.Minor = 51;
+    CHECK_EQ(inst_ntwf_begin(&window, &run, &front, window_take, window_give),
+             -1, "begin schedules the held plan's read");
+    found[0] = 'X';
+    CHECK(!takes && writes == before && !window.Held, "begin makes no system changes");
+}
+
+static void window_package(void)
+{
+    static char ctlInf[65536], audioInf[2][8192];
+    static char cmInf[16384], filterInf[16384], netInf[16384];
+
+    plan_inf("rdcucmw.inf", cmInf, sizeof(cmInf));
+    plan_inf("rdcucmf.inx", filterInf, sizeof(filterInf));
+    plan_inf("rdcunetw.inf", netInf, sizeof(netInf));
+    fx_add("C:\\PKG\\winwdm\\rdcucm.sys", "fixture image");
+    fx_add("C:\\PKG\\winwdm\\rdcunet.sys", "fixture image");
+    plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
+    plan_inf("rdcuauwn.inf", audioInf[0], sizeof(audioInf[0]));
+    plan_inf("rdcumdwn.inf", audioInf[1], sizeof(audioInf[1]));
+    fx_add("C:\\PKG\\winwdm\\rdcuxhci.sys", "fixture image");
+    fx_add("C:\\PKG\\winwdm\\rdcuaud.sys", "fixture image");
+    fx_add("C:\\PKG\\winwdm\\rdcumidi.sys", "fixture image");
+}
+
+static void window_install(void)
+{
+    int selected[NTW_CHOICES];
+    char answer[8];
+    int scenario;
+
+    for (scenario = 0; scenario < 7; scenario++) {
+        reset();
+        if (scenario != 5) window_package();
+        window_begin(0);
+        stopRead = scenario == 4;
+        CHECK_EQ(inst_ntwf_read(&window), scenario == 4 || scenario == 5 ? INST_EXIT_REFUSED : -1,
+                 "read prepares the hosted plan or releases a stopped read");
+        if (scenario == 4 || scenario == 5) {
+            CHECK(!guarded && gives == 1 && !window.Held,
+                  "cancelled or refused read drops its plan and guard");
+            continue;
+        }
+        CHECK(strstr(output, "(host path)") && strstr(output, "The plan:") &&
+              strstr(output, "[ ] Class: USB audio and MIDI") && !writes,
+              "read emits the plan and owns its begin-time input");
+        CHECK_EQ(inst_ntwf_plan(&window, NULL), -1, "plan is ready for Summary");
+        memcpy(selected, window.Choices.On, sizeof(selected));
+        selected[NTI_T_XHCI] = selected[NTW_C_AUDIO] = selected[NTW_C_NET] = 1;
+        if (scenario == 6) {
+            fx_add("C:\\PKG\\winwdm\\rdcuaud.sys", "missing")->state = NTI_ABSENT;
+            CHECK_EQ(inst_ntwf_plan(&window, selected), INST_EXIT_REFUSED,
+                     "an invalid edit refuses the replacement plan");
+            CHECK(!guarded && takes == 1 && gives == 1 && !window.Held,
+                  "refusal during replan drops the old plan and guard");
+            continue;
+        }
+        output[0] = '\0';
+        CHECK_EQ(inst_ntwf_plan(&window, selected), -1, "edits rebuild the plan");
+        CHECK(strstr(output, "[x] Class: USB audio and MIDI") && takes == 1,
+              "edited Summary text and uninterrupted guard");
+        CHECK(window_ask(INST_Q_NTAUDIO, "", 0, 0, answer, sizeof(answer)) &&
+              !strcmp(answer, "Y"), "ask uses recorded audio choice");
+        CHECK(window_ask(INST_Q_TBNET, "", 0, 1, answer, sizeof(answer)) &&
+              !strcmp(answer, "Y"), "ask uses recorded networking choice");
+        CHECK(window_ask(INST_Q_TB, "", 0, 1, answer, sizeof(answer)) &&
+              !strcmp(answer, "Y"), "ask uses recorded Thunderbolt choice");
+        CHECK(!window_ask(999, "", 0, 0, answer, sizeof(answer)) &&
+              strstr(output, "Summary could not answer"),
+              "unknown questions are visibly declined");
+        if (scenario == 1) {
+            inst_ntwf_end(&window); /* Cancel or close before Install. */
+        } else {
+            answers[0] = scenario == 2 ? "N" : "Y";
+            CHECK_EQ(inst_ntwf_ask(&window), scenario == 2 ? INST_EXIT_REFUSED : -1,
+                     "backend confirmation decides whether apply can start");
+            if (scenario != 2) {
+                CHECK(guarded && !writes, "confirmation keeps the guard through apply");
+                installResult = scenario == 3 ? INST_EXIT_FAILED : INST_EXIT_RESTART;
+                CHECK_EQ(inst_ntwf_run(&window, 0), installResult,
+                         "apply returns the backend's failure or restart status");
+                CHECK_EQ(installCalls, 1, "apply runs once");
+            }
+        }
+        inst_ntwf_end(&window);
+        CHECK(!guarded && gives == 1 && !window.Held, "every exit releases once");
+        CHECK_EQ(inst_ntwf_run(&window, 0), INST_EXIT_REFUSED, "ended plan cannot apply");
+    }
+}
+
+static void window_uninstall(void)
+{
+    static const char key[] = "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\rdcuxhci";
+    static const char file[] = "C:\\WIN\\SYSTEM32\\drivers\\rdcuxhci.sys";
+    char footer[80];
+    char hash[65];
+    FX_FILE *f;
+    HKEY h;
+    int changed;
+
+    inst_sha256((const unsigned char *)"original", 8, hash);
+    for (changed = 0; changed < 2; changed++) {
+        reset();
+        CHECK(rec_add(NTI_REC_KEY, key, 0, NULL) &&
+              rec_add(NTI_REC_FILE, file, 8, hash) && rec_save() &&
+              key_make(HKEY_LOCAL_MACHINE, key, &h), "seed uninstall record");
+        CHECK(inst_nt_rec_footer(footer, sizeof(footer), 2), "seal uninstall record");
+        strcat(recText, footer);
+        f = fx_add("C:\\INSTALL\\" NTI_REC_NAME, "record");
+        f->bytes = recText;
+        f->size = strlen(recText);
+        f = fx_add(file, hash);
+        f->bytes = "original";
+        f->size = 8;
+        window_begin(1);
+        CHECK(inst_ntwf_read(&window) == -1 && inst_ntwf_un_route(&window) == -1 &&
+              strstr(output, "The uninstall:") && strstr(output, file) &&
+              guarded && file_state(file) == NTI_PRESENT, "uninstall holds removal preview");
+        if (changed) fx_add(file, "changed")->bytes = "changed!";
+        answers[0] = "REMOVE";
+        CHECK_EQ(inst_ntwf_ask(&window), -1, "Remove confirms the held uninstall");
+        CHECK_EQ(inst_ntwf_run(&window, 1), changed ? INST_EXIT_REFUSED : INST_EXIT_DONE,
+                 "uninstall applies only its verified preview");
+        CHECK_EQ(file_state(file), changed ? NTI_PRESENT : NTI_ABSENT,
+                 "changed files survive, confirmed files are removed");
+        CHECK(!guarded && gives == 1 && !window.Held, "uninstall releases the guard");
+    }
+}
+
+static void console_routes(void)
+{
+    static const NTW_FRONT front = { fx_out, fx_out, ask, NULL, NULL };
+    static const char expected[] =
+        "Windows NT 4.0 with rdc-winwdm (found).\n\n"
+        "No readable install record in C:\\INSTALL. Setup looks for other "
+        "hosted drivers' keys by name and checks their files. "
+        "Hosted USB audio and MIDI keys and files are left in place.\n"
+        "The uninstall:\n  no entries found for removal\n\n";
+    int unattended;
+
+    for (unattended = 0; unattended < 2; unattended++) {
+        reset();
+        run.Kind = WWDM_SYS_NT4;
+        run.Uninstall = 1;
+        run.Yes = unattended;
+        CHECK(!inst_ntwf_use(&run, unattended), "one-shot route bypasses held preview");
+        CHECK_EQ(inst_ntw_run(&run, &front), INST_EXIT_DONE, "one-shot uninstall exit");
+        if (strcmp(output, expected) != 0) {
+            printf("One-shot transcript:\n%s", output);
+        }
+        CHECK(!strcmp(output, expected) && !writes, "one-shot uninstall output is unchanged");
     }
 }
 
 int main(void)
 {
-    static NTW_FRONT front = { fx_out, fx_out, ask };
+    static NTW_FRONT front = { fx_out, fx_out, ask, NULL, NULL };
     RdcuHostNoDialogs();
     fr = &front;
     boot_upgrade();
@@ -475,5 +698,8 @@ int main(void)
     audio_plans();
     audio_engine();
     audio_uninstall();
+    window_install();
+    window_uninstall();
+    console_routes();
     printf("test_ext_ntw: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

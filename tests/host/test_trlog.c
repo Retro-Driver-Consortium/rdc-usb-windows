@@ -565,6 +565,40 @@ static void test_xhq_fields(void)
     CHECK_EQ(tr_xhq_parse(buf, bytes, &x), 0, "oversized part");
 }
 
+static void test_usb2_hold(void)
+{
+    static unsigned char buf[XHH_HDR_BYTES + 2];
+    unsigned char holds[2] = { 0 };
+    TR_TOLMAP map;
+    TR_HOLDQ queue;
+    TR_HQENT entry = { 0 };
+    char text[256];
+
+    put32(buf, XHH_O_MAGIC, XHH_MAGIC);
+    put32(buf, XHH_O_VERSION, XHH_VERSION);
+    put32(buf, XHH_O_BYTES, sizeof(buf));
+    put32(buf, XHH_O_ROOT, 2);
+    buf[XHH_HDR_BYTES + 1] = TR_HOLD_U2LOOP;
+    CHECK_EQ(tr_xhh_parse(buf, sizeof(buf), &map, holds, sizeof(holds)), 1,
+             "USB 2 hold answer parses");
+    CHECK_EQ(map.RootLocs, 2, "two root ports");
+    CHECK_EQ(holds[1], TR_HOLD_U2LOOP, "USB 2 root hold survives decoding");
+
+    tr_holdq_init(&queue);
+    CHECK(tr_holdq_observe(&queue, 1, 1, TR_HOLD_U2LOOP),
+          "USB 2 root hold queues a notice");
+    CHECK(tr_holdq_next(&queue, &entry), "USB 2 notice is ready");
+    CHECK_EQ(entry.Hold, TR_HOLD_U2LOOP, "notice keeps the root hold kind");
+    CHECK(!tr_holdq_observe(&queue, 1, 1, TR_HOLD_U2LOOP),
+          "a continued USB 2 hold queues no duplicate");
+    CHECK(tr_hold_hub_note(TR_HOLD_U2LOOP) == NULL,
+          "USB 2 root hold has no hub note");
+    tr_hold_balloon(TR_HOLD_U2LOOP, 0, 2, "Controller", text, sizeof(text));
+    CHECK(strcmp(text, "Port 2 of Controller is paused: its device kept "
+                       "disconnecting and connecting. Unplug the device "
+                       "and plug it in again.") == 0, "USB 2 balloon text");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -574,6 +608,7 @@ int main(void)
     test_cm();
     test_request();
     test_window();
+    test_usb2_hold();
     test_counters();
     test_msg4_irq();
 

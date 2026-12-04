@@ -338,6 +338,30 @@ static void test_uas_boot(void)
              "a child on a different port driver is reported");
 }
 
+static void test_uas_removal_rank(void)
+{
+    static const char *const units[] = {
+        "RDCUUAS\\Disk&Ven_QEMU&Prod_QEMU_HARDDISK&Rev_2.5+\\X98UAS01&0",
+        "rdcuuas\\IosDisk\\0001",
+        "RDCUUAS\\IosCdRom\\0002"
+    };
+    static const char *const services[] = { "disk", "rdcuasio", "cdrom" };
+    size_t i;
+
+    for (i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
+        CHECK_EQ(inst_remove_rank_nt(units[i], services[i], 1), 0,
+                 "NT removes a phantom UAS unit at rank zero");
+        CHECK_EQ(inst_remove_rank_nt(units[i], services[i], 0), -1,
+                 "NT leaves a live UAS unit to Plug and Play");
+        CHECK_EQ(inst_remove_rank(units[i], services[i], 0), -1,
+                 "9x leaves the unit to its dedicated removal path");
+    }
+    CHECK_EQ(inst_remove_rank_nt("USBSTOR\\Disk&Ven_QEMU\\0001", "disk", 1), -1,
+             "NT leaves unrelated phantom disks alone");
+    CHECK_EQ(inst_remove_rank_nt("USB\\VID_46F4&PID_0003\\X98UAS01", "rdcuas", 0), 0,
+             "the UAS parent's rank stays the same");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -347,6 +371,7 @@ int main(void)
     test_usb_storage();
     test_usb_binding();
     test_uas_boot();
+    test_uas_removal_rank();
     test_di_nocopy();
     test_psw();
     test_settle_snapshot();

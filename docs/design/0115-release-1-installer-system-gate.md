@@ -60,10 +60,16 @@ reported platform as its other platform reads. An NT version report
 still uses RtlGetVersion when available to avoid the 6.2 cap. Without
 it, an NT report of 6.2 or later remains inexact and the version read
 fails with its size retained.
-On XP and Windows 7, NT 4.0 and Windows 2000 compatibility modes can
-still give mixed NT version numbers through direct GetVersionExA reads
-in the upgrade lock, x64 boot default and EHCI service-pack check,
-which task 11.46 covers in release 2.
+Amendment (maintainers: "Docs only"). Task 11.46 tells users to run Setup
+with compatibility mode off in the README, installation guide,
+troubleshooting page and release notes. The proposed code change would have
+used the NtClose export to identify NT and RtlGetVersion to read its
+version. The upgrade lock, the full-scope x64 boot default and the EHCI
+service-pack check read GetVersionExA directly and stay as they are.
+A single emulator reading on Windows 7 x64 (build 7601) is the reason the
+code change was not taken; it is recorded in
+[the scope test record](../testing/installer-release-1-scope.md#compatibility-modes-on-windows-7-x64).
+It covers Windows 7 x64 only.
 Host fixtures exercise all five gates with the mismatch and with
 genuine legacy and eligible reports. Task 11.30-R also books the mismatch
 reading on XP and either Windows 7 or Windows 10.

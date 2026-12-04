@@ -11,6 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 HERE = Path(__file__).resolve().parent
 SUMS = "SHA256.TXT"
 README = "readme.txt"
+OTHERPKGS = "otherpkgs.txt"
+OTHERPKGS_SOURCE = "docs/using/otherpkgs.txt"
 VERIFY = runpy.run_path(str(HERE / "verify-downloads.py"))
 
 
@@ -94,8 +96,14 @@ def input_files(base, readme, root):
     extra = {README: readme, "LICENSE": root / "LICENSE", "LICENSE-docs.md": root / "LICENSE-docs.md"}
     require(all(path.is_file() and path.stat().st_size for path in extra.values()),
             "Missing or empty root documentation")
+    # The list of the other USB driver packages (task 13.16) rides at the root
+    # when the source tree holds it; make-packages.ps1 -ReleaseZip requires it.
+    other = root / OTHERPKGS_SOURCE
+    if other.is_file():
+        require(other.stat().st_size and other.read_bytes().isascii(), f"{OTHERPKGS} must be ASCII and not empty")
+        extra[OTHERPKGS] = other
     require(not {name.lower() for name in native} & {name.lower() for name in extra},
-            "Base already has a root readme or licenses")
+            "Base already has a root readme, list or licenses")
     data = readme.read_bytes()
     require(data.isascii() and data.endswith(b"\r\n") and
             data.count(b"\n") == data.count(b"\r") == data.count(b"\r\n"),

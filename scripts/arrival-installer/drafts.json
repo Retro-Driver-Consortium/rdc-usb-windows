@@ -2,6 +2,36 @@
   "about": "The sentences design record 0002's change sets wrote in place of what they removed, and those of this project's own guard and boot converter. Hard marks entries originally put to the maintainers first. Read by arrival.py strings into docs/design/notes-installer-tree-strings.md.",
   "drafts": [
     {
+      "set": "usb2-flap",
+      "where": "src/tree/rdcu_tr_log.c tr_hold_note",
+      "text": "The device on this port kept disconnecting and connecting, so the port is left alone for a while. Unplug the device and plug it in again, or wait: the port is tried again when the pause ends. The pause also ends when the controller restarts."
+    },
+    {
+      "set": "usb2-flap",
+      "where": "src/tree/rdcu_tr_log.c tr_hold_balloon",
+      "text": "Port N of <ctrl> is paused: its device kept disconnecting and connecting. Unplug the device and plug it in again."
+    },
+    {
+      "set": "usb2-flap",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "pause a USB 2 root port when its device keeps disconnecting and connecting"
+    },
+    {
+      "set": "usb2-flap",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "number of USB 2 connects in the window that starts the pause"
+    },
+    {
+      "set": "usb2-flap",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "window in milliseconds for counting USB 2 connects"
+    },
+    {
+      "set": "usb2-flap",
+      "where": "src/installer/rdcu_inst_core.c instValues",
+      "text": "pause in milliseconds after repeated USB 2 connects"
+    },
+    {
       "set": "2",
       "where": "src/installer/rdcu_inst_x98.c inst_x98_message",
       "text": "xHCI98 is installed on this computer (found: %s). Uninstall xHCI98 first from Add/Remove Programs, restart Windows, then run this Setup again. Nothing has been changed."

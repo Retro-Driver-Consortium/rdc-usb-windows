@@ -540,6 +540,12 @@ const char *tr_hold_note(int hold)
         return "This port is switched off after repeated failures. It stays "
                "off until the controller restarts: restart Windows, or "
                "disable and enable the controller in Device Manager.";
+    case TR_HOLD_U2LOOP:
+        return "The device on this port kept disconnecting and connecting, "
+               "so the port is left alone for a while. Unplug the device "
+               "and plug it in again, or wait: the port is tried again when "
+               "the pause ends. The pause also ends when the controller "
+               "restarts.";
     default:
         return NULL;
     }
@@ -558,6 +564,7 @@ const char *tr_hold_hub_note(int hold)
                "repeated failures. It stays off until the controller "
                "restarts: restart Windows, or disable and enable the "
                "controller in Device Manager.";
+    case TR_HOLD_U2LOOP:
     default:
         return NULL;
     }
@@ -578,11 +585,20 @@ void tr_hold_balloon(int hold, int hub, TR_U32 port, const char *ctrl,
         tr_sprintf(where, sizeof(where), "Port %lu of %s",
                    (unsigned long)port, name);
     }
-    tail = hold == TR_HOLD_REENUMS
-               ? "is on hold after repeated failures. Unplug the device and "
-                 "plug it in again."
-               : "is switched off after repeated failures. Restart Windows "
-                 "to turn it on again.";
+    switch (hold) {
+    case TR_HOLD_U2LOOP:
+        tail = "is paused: its device kept disconnecting and connecting. "
+               "Unplug the device and plug it in again.";
+        break;
+    case TR_HOLD_REENUMS:
+        tail = "is on hold after repeated failures. Unplug the device and "
+               "plug it in again.";
+        break;
+    default:
+        tail = "is switched off after repeated failures. Restart Windows "
+               "to turn it on again.";
+        break;
+    }
     if (cap > 256) {
         cap = 256;
     }

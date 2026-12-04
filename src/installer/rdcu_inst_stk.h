@@ -76,7 +76,7 @@ typedef struct STK_FACTS {
 typedef struct STK_ENV {
     int Nt;                 /* 1: 2000 to 10; 0: 98 SE and ME           */
     int Win2000;            /* 1: Windows 2000                          */
-    int OwnXhci;            /* 1: 8, 8.1 and 10, which have USBXHCI     */
+    int OwnXhci;            /* 1: native USBXHCI or known Microsoft backport */
     int Is98se;
     /* 98 SE: the classifier's reading (rdcu_inst_nusb.h), so that the two
      * never disagree: whose bytes UHCD.SYS, OPENHCI.SYS and USBEHCI.SYS
@@ -368,7 +368,7 @@ int inst_stk_first(const STK_BOX *b, int arrived, int tickTakesAll, int sw);
 
 /* The system families of record 0015, section 2.1. */
 #define STK_EF_OTHER    0   /* Vista to 10, XP x64, 64-bit Windows: no line */
-#define STK_EF_98       1   /* 98 first edition: Phase 20 (question 175)    */
+#define STK_EF_98       1   /* 98 first edition: offered as 98 SE (0226)    */
 #define STK_EF_98SE     2
 #define STK_EF_ME       3
 #define STK_EF_2000     4
@@ -418,8 +418,8 @@ typedef struct STK_EHCI_SYS {
 /* The answer. */
 #define STK_E_NONE      0   /* no EHCI controller: no line              */
 #define STK_E_NOLINE    1   /* not a system rdcuehci.sys serves: no line */
-#define STK_E_LATER     2   /* 98 first edition: not offered until
-                               Phase 20                                 */
+#define STK_E_LATER     2   /* no longer produced (98 first edition is
+                               offered, design record 0226)             */
 #define STK_E_FREE      3   /* offered, ticked                          */
 #define STK_E_OURS      4   /* offered, ticked: this project's EHCI
                                driver runs one, an update               */

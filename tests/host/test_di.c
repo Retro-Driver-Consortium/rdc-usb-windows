@@ -373,7 +373,8 @@ static void test_system(void)
     CHECK(di_system_supported("4.10.2222"), "98 SE");
     CHECK(di_system_supported("4.10.2222 "), "98 SE with a trailing blank");
     CHECK(di_system_supported(" 4.90.3000"), "ME with a leading blank");
-    CHECK(!di_system_supported("4.10.1998"), "98's first edition");
+    CHECK(di_system_supported("4.10.1998"), "98's first edition");
+    CHECK(!di_system_supported("4.10.1997"), "a build below the first edition");
     CHECK(!di_system_supported("4.10.22220"), "a longer build");
     CHECK(!di_system_supported("4.10.2222.1"), "a further part");
     CHECK(!di_system_supported("4.90.300"), "a shorter build");
@@ -785,7 +786,7 @@ static void test_writer(void)
     CHECK(strcmp(file, "RDCUDI 3.1.0.0\r\nRESULT refused command hwnd\r\nEND 2\r\n") == 0,
           "a command refusal: no JOB line, the reason and what was refused");
     di_out_init(&o);
-    CHECK(strcmp(di_out_refused(&o, "system", "4.10.1998"), "RESULT refused system 4.10.1998\r\n") == 0,
+    CHECK(strcmp(di_out_refused(&o, "system", "4.10.1997"), "RESULT refused system 4.10.1997\r\n") == 0,
           "a system refusal with the build string");
     CHECK(strcmp(di_out_refused(&o, "system", "4.10 A"), "RESULT refused system 4.10_A\r\n") == 0,
           "a build string with a space stays one field");

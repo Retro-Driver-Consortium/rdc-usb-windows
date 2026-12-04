@@ -1307,6 +1307,12 @@ def me_tolerant_checks(sc):
         return q.Screen(screen.w, screen.h, bytes(px))
 
     check('ME gate: the captured desktop matches', sc.run_desktop_match(ref, 'desktop-me'))
+    check('ME gate: the tolerant reading alone also takes the captured desktop', sc.tolerant_match(ref, 'desktop-me'))
+    sc._TOLERANT_REFERENCE.clear()
+    with patch.dict(sc.FIXED_TEMPLATES, {'desktop-kinda': sc.FIXED_TEMPLATES['desktop-me']}),             patch.object(q, 'read_rig_png', return_value=ref):
+        check('ME gate: a kind with a template and a PNG but no tolerant entry has no reference and no diff (no KeyError)',
+              sc.tolerant_reference('desktop-kinda') is None and sc.tolerant_diff(ref, 'desktop-kinda')[0] is False)
+    sc._TOLERANT_REFERENCE.clear()
     bare = sc.tolerant_reference('desktop-me')
     pointer = paint(bare, 560, 300, 12, 19)
     check('ME gate: a pointer elsewhere matches', sc.run_desktop_match(pointer, 'desktop-me'))
@@ -1330,6 +1336,13 @@ def me_tolerant_checks(sc):
     check('ME gate: a dialog-sized change is refused', not sc.run_desktop_match(dialog, 'desktop-me'))
     small_dialog = paint(ref, 250, 200, 60, 40, (192, 192, 192))
     check('ME gate: a 60 by 40 change is refused', not sc.run_desktop_match(small_dialog, 'desktop-me'))
+    # A dialog is never read as taskbar. One that reaches into the ignored
+    # taskbar rows still differs outside them (its title bar and body), and the ignored rows are 25 pixels tall,
+    # less than a dialog's title bar and one row of buttons, so no whole dialog fits in them.
+    straddle = paint(ref, 190, 380, 300, 100, (192, 192, 192))
+    check('ME gate: a dialog clipped by the taskbar rows is refused', not sc.run_desktop_match(straddle, 'desktop-me'))
+    top = sc.TOLERANT_DESKTOPS['desktop-me'][1][-1][3] - sc.TOLERANT_DESKTOPS['desktop-me'][1][-1][1]
+    check('ME gate: the ignored taskbar rows are shorter than any dialog (<= 25 rows)', top <= 25)
     two = paint(paint(bare, 100, 100, 12, 19), 500, 350, 12, 19)
     check('ME gate: two far-apart pointer-sized changes are refused', not sc.run_desktop_match(two, 'desktop-me'))
     check('ME gate: another size is refused', not sc.run_desktop_match(q.Screen(800, 600, bytes(800 * 600 * 3)), 'desktop-me'))

@@ -545,18 +545,6 @@ static NTSTATUS hcdRhPassDown(PHCD_ROOTHUB_FDO fdo, PIRP irp)
     return IoCallDriver(fdo->LowerDevice, irp);
 }
 
-/* IRQL: <= DISPATCH_LEVEL, as any completion routine; sets an event, takes
- * no lock. */
-static NTSTATUS NTAPI hcdRhSignal(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                                  PVOID Context)
-{
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Irp);
-
-    (VOID)KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
-    return STATUS_MORE_PROCESSING_REQUIRED;
-}
-
 /*
  * The first BusRelations answer since a start waits for the devices already
  * connected then: Windows 2000's text-mode Setup starts only what that
@@ -564,8 +552,8 @@ static NTSTATUS NTAPI hcdRhSignal(PDEVICE_OBJECT DeviceObject, PIRP Irp,
  * look enters the controller and leaves it before the sleep, so nothing the
  * controller's remove waits for (RootHubUsers) is held across one, and no
  * lock is; the controller thread it waits for needs nothing this IRP holds.
- * Bounded by the controller's deadline, a relative timer on this stack
- * frame. IRQL: PASSIVE_LEVEL.
+ * The core's elapsed deadline and poll cap live on this stack frame.
+ * IRQL: PASSIVE_LEVEL; no spin lock held across a wait.
  */
 static VOID hcdRhSettle(PHCD_ROOTHUB_FDO fdo, ULONG target)
 {
@@ -589,6 +577,7 @@ static VOID hcdRhSettle(PHCD_ROOTHUB_FDO fdo, ULONG target)
                 armed = HcdEnumSettleArm(hc->Core, &deadline) ? 1UL : 2UL;
             }
             if (armed == 1) {
+                /* Core record 0103 retires a frozen settle as a timeout. */
                 next = HcdEnumSettleStep(hc->Core, target, &deadline, &why);
             } else {
                 why = HCD_SETTLE_DEADLINE;
@@ -651,6 +640,24 @@ NTSTATUS HcdRootHubAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     return STATUS_SUCCESS;
 }
 
+/* IRQL: PASSIVE_LEVEL; root-hub PnP is serialized, no spin lock held.
+ * The caller holds the controller reference across the detach fence.
+ * Only the core's teardown acknowledgement allows PDO release. The
+ * timeout trace can take the controller lock. */
+static ULONG hcdRhDetachChildren(PHCD_CONTROLLER hc)
+{
+    RDCU_STATUS status;
+
+    status = HcdEnumDetachBounded(hc->Core, 5000UL);
+    hc->RootHubDetachPending = (status != RDCU_OK);
+    if (hc->RootHubDetachPending) {
+        XhciLogNote(&hc->Core->Hc, "enum.detach.timeout", (ULONG)status);
+        return 0;
+    }
+    HcdDevicePdoReleaseAll(hc);
+    return 1;
+}
+
 /* IRQL: PASSIVE_LEVEL (a PnP IRP, from hcdDispatchPnp; it waits), no spin
  * lock held on entry or across a wait. The PDO's ControllerLock is taken and
  * released inside, by hcdRhControllerEnter. */
@@ -658,7 +665,6 @@ NTSTATUS HcdRootHubFdoPnp(PHCD_ROOTHUB_FDO fdo, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
     PHCD_CONTROLLER hc;
-    KEVENT done;
     NTSTATUS status;
 
     stack = IoGetCurrentIrpStackLocation(irp);
@@ -668,18 +674,13 @@ NTSTATUS HcdRootHubFdoPnp(PHCD_ROOTHUB_FDO fdo, PIRP irp)
         fdo->Common.PnpState = HCD_PNP_REMOVED;
         hcdRhIoLeave(fdo);
         (VOID)HcdWaitEvent(&fdo->RemoveEvent, 0);
-        /*
-         * The bus is detached before its children are settled: the thread
-         * drops every device and stops creating PDOs (HcdEnumDetach), and
-         * only then is each PDO deleted or orphaned (HcdDevicePdoReleaseAll).
-         * Both run before the IRP goes down, since the PDO below may delete
-         * itself, and its extension with the controller pointer, on the way.
-         */
+        /* If core teardown is pending, the controller keeps the children
+         * through this FDO's removal. Controller removal releases them
+         * after its stop and drop. A new root start retries the fence. */
         hc = hcdRhControllerEnter(fdo);
         HcdDoorRootHubRemove(fdo, hc);
         if (hc != NULL) {
-            HcdEnumDetach(hc->Core);
-            HcdDevicePdoReleaseAll(hc);
+            (VOID)hcdRhDetachChildren(hc);
         }
         hcdRhControllerLeave(hc);
         irp->IoStatus.Status = STATUS_SUCCESS;
@@ -694,14 +695,15 @@ NTSTATUS HcdRootHubFdoPnp(PHCD_ROOTHUB_FDO fdo, PIRP irp)
     }
 
     if (stack->MinorFunction == IRP_MN_START_DEVICE) {
-        KeInitializeEvent(&done, NotificationEvent, FALSE);
-        IoCopyCurrentIrpStackLocationToNext(irp);
-        HCD_SET_COMPLETION_ALWAYS(irp, hcdRhSignal, &done);
-        status = IoCallDriver(fdo->LowerDevice, irp);
-        if (status == STATUS_PENDING) {
-            (VOID)HcdWaitEvent(&done, 0);
+        hc = hcdRhControllerEnter(fdo);
+        if (hc != NULL && hc->RootHubDetachPending && !hcdRhDetachChildren(hc)) {
+            hcdRhControllerLeave(hc);
+            status = HcdCompleteIrp(irp, STATUS_IO_TIMEOUT, 0);
+            hcdRhIoLeave(fdo);
+            return status;
         }
-        status = irp->IoStatus.Status;
+        hcdRhControllerLeave(hc);
+        status = HcdForwardStart(fdo->LowerDevice, irp);
         if (NT_SUCCESS(status)) {
             fdo->Common.PnpState = HCD_PNP_STARTED;
             hc = hcdRhControllerEnter(fdo);

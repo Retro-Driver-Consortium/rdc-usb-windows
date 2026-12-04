@@ -8,6 +8,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import struct
 import subprocess
@@ -165,24 +166,36 @@ class CutTests(unittest.TestCase):
                    "candidate": {"commit": commit, "payload_sha256": "b" * 64}}
         classify = CUT["gate_verdict"]
         self.assertEqual(classify(0, verdict, "stress", commit.upper(), "B" * 64), "PASS")
+        # With a previous release in the evidence the optional native upgrade legs block the release.
+        native = CUT["NATIVE_UPGRADE"]
+        upgrade = dict(verdict, suite="upgrade", previous={"path": "p", "sha256": "e" * 64},
+                       legs=[{"id": leg, "verdict": "PASS"} for leg in native])
+        self.assertEqual(classify(0, upgrade, "upgrade", commit, "b" * 64), "PASS")
+        failed = dict(upgrade, legs=[dict(upgrade["legs"][0], verdict="FAIL")] + upgrade["legs"][1:])
+        self.assertEqual(classify(0, failed, "upgrade", commit, "b" * 64), "FAIL")
+        short = dict(upgrade, legs=upgrade["legs"][1:])
+        self.assertEqual(classify(0, short, "upgrade", commit, "b" * 64), "UNDECIDED")
+        self.assertEqual(classify(0, dict(short, previous=None), "upgrade", commit, "b" * 64), "PASS")
         self.assertEqual(classify(0, verdict, "stress", commit, "c" * 64), "UNDECIDED")
         self.assertEqual(classify(1, verdict, "stress", commit), "FAIL")
         self.assertEqual(classify(1, verdict, "stress", "c" * 40, "d" * 64), "FAIL")
         self.assertEqual(classify(2, dict(verdict, verdict="INCOMPLETE"), "stress", commit), "UNDECIDED")
         self.assertEqual(classify(0, verdict, "stress", "c" * 40), "UNDECIDED")
         self.assertEqual(classify(0, dict(verdict, candidate={"commit": commit}), "stress", commit), "UNDECIDED")
+        # Absent evidence: a dry run keeps its UNDECIDED status; a real cut signs first and
+        # the gates are recorded afterwards, so it is PENDING.
         for dry in (True, False):
             out = self.work / str(dry)
             out.mkdir()
             log = out / "gates.log"
-            if dry:
-                self.assertEqual(CUT["judge"](self.work, out, None, commit, dry, log), "GATES UNDECIDED")
-            else:
-                with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
-                    CUT["judge"](self.work, out, None, commit, dry, log)
+            self.assertEqual(CUT["judge"](self.work, out, None, commit, dry, log),
+                             "GATES UNDECIDED" if dry else "GATES PENDING")
+        self.assertEqual(classify(0, verdict, "stress", commit, "b" * 64, "e" * 64), "UNDECIDED")
+        self.assertEqual(classify(0, verdict, "stress", commit, "b" * 64, "e" * 64), "UNDECIDED")
+        self.assertEqual(classify(1, verdict, "stress", commit, "b" * 64, "e" * 64), "FAIL")
         evidence = self.work / "evidence"
         root = self.work / "candidate"
-        for suite in ("stress", "upgrade"):
+        for suite in CUT["GATE_SUITES"]:
             gate = root / "tests/guests" / suite / "gate.py"
             gate.parent.mkdir(parents=True)
             (evidence / suite).mkdir(parents=True)
@@ -193,19 +206,264 @@ class CutTests(unittest.TestCase):
                             encoding="ascii")
         out = self.work / "with-gates"
         out.mkdir()
-        self.assertEqual(CUT["judge"](root, out, evidence, commit, False, out / "gates.log"), "GATES PASS")
+        # Evidence judged before signing names no signed ZIP: a real cut only needs no failure
+        # from it and stays pending; a dry run and a judgement against a ZIP decide.
+        self.assertEqual(CUT["judge"](root, out, evidence, commit, False, out / "gates.log"), "GATES PENDING")
+        decided = self.work / "decided"
+        decided.mkdir()
+        self.assertEqual(CUT["judge"](root, decided, evidence, commit, True, decided / "gates.log"), "GATES PASS")
+        # Evidence that names no package cannot pass a judgement against a signed ZIP.
+        self.assertEqual(CUT["judge"](root, decided, evidence, commit, True, decided / "g2.log", None, "b" * 64,
+                                      "again"), "GATES UNDECIDED")
+        # Evidence that is there but cannot be judged is not absent.
+        broken = self.work / "broken"
+        broken.mkdir()
+        (self.work / "file-evidence").mkdir()
+        (self.work / "file-evidence" / "stress").write_text("not a folder")
+        with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+            CUT["judge"](root, broken, self.work / "file-evidence", commit, False, broken / "gates.log")
         mismatch = self.work / "mismatch"
         mismatch.mkdir()
         log = mismatch / "gates.log"
         self.assertEqual(CUT["judge"](root, mismatch, evidence, commit, True, log, "c" * 64),
                          "GATES UNDECIDED")
         self.assertIn("Payload SHA-256 mismatch", log.read_text())
+        # Present but stale evidence is never PENDING: a real cut refuses it.
+        stale = self.work / "stale"
+        stale.mkdir()
+        with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+            CUT["judge"](root, stale, evidence, commit, False, stale / "gates.log", "c" * 64)
+        other = self.work / "other-commit"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+            CUT["judge"](root, other, evidence, "c" * 40, False, other / "gates.log")
+        # Evidence for one suite only: the absent suite is pending, the present one decides.
+        (evidence / "upgrade").rename(self.work / "upgrade-away")
+        half = self.work / "half"
+        half.mkdir()
+        self.assertEqual(CUT["judge"](root, half, evidence, commit, False, half / "gates.log"),
+                         "GATES PENDING")
+        half_stale = self.work / "half-stale"
+        half_stale.mkdir()
+        with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+            CUT["judge"](root, half_stale, evidence, commit, False, half_stale / "gates.log", "c" * 64)
+        (self.work / "upgrade-away").rename(evidence / "upgrade")
         gate = root / "tests/guests/stress/gate.py"
         gate.write_text(gate.read_text() + "sys.exit(1)\n", encoding="ascii")
         failed = self.work / "failed"
         failed.mkdir()
         with self.assertRaisesRegex(ValueError, "GATES FAIL"):
             CUT["judge"](root, failed, evidence, commit, True, failed / "gates.log")
+        # A failing suite refuses a real cut as well, whatever the other suite's evidence is.
+        (evidence / "upgrade").rename(self.work / "upgrade-away")
+        failed_real = self.work / "failed-real"
+        failed_real.mkdir()
+        with self.assertRaisesRegex(ValueError, "GATES FAIL"):
+            CUT["judge"](root, failed_real, evidence, commit, False, failed_real / "gates.log")
+
+    def report_state(self, result):
+        out = self.work / ("state-" + result.replace(" ", "-"))
+        (out / "logs").mkdir(parents=True)
+        CUT["step"](out, "gates", lambda log: result)
+        tokens = (out / "CUT-REPORT.txt").read_text(encoding="ascii").split()
+        return " ".join(tokens[1:-2])
+
+    def test_tagged_tooling_check_names_the_gate_script(self):
+        text = (SCRIPTS / "release-cut.py").read_text(encoding="ascii")
+        self.assertIn('"release-cut-gates.ps1"', text[text.index("for leaf in ("):text.index("for leaf in (") + 400])
+        self.assertTrue((SCRIPTS / "release-cut-gates.ps1").is_file())
+
+    def test_pending_status_and_no_waiver(self):
+        self.assertEqual(self.report_state("GATES PENDING"), "WARN (PENDING)")
+        self.assertEqual(self.report_state("GATES UNDECIDED"), "WARN (UNDECIDED)")
+        self.assertEqual(self.report_state("GATES PASS"), "PASS")
+        text = (SCRIPTS / "release-cut.ps1").read_text(encoding="ascii")
+        self.assertNotIn("Waive", text)
+        self.assertNotIn("waive", (SCRIPTS / "release-cut.py").read_text(encoding="ascii").lower())
+        # No gate evidence is needed to sign: the password prompt stays a SecureString.
+        self.assertIn("Read-Host", text)
+        self.assertIn("-AsSecureString", text)
+
+    def gate_repo(self):
+        """A candidate checkout whose gate.py copies the verdict-src.json of its evidence folder."""
+        git = CUT["git"]
+        root = self.work / "source"
+        root.mkdir()
+        git(root, "init", "-q")
+        (root / "releases").mkdir()
+        (root / "releases/README.md").write_bytes(b"# releases\r\n")
+        for suite in CUT["GATE_SUITES"]:
+            gate = root / "tests/guests" / suite / "gate.py"
+            gate.parent.mkdir(parents=True)
+            gate.write_text("import json, sys\nfrom pathlib import Path\n"
+                            "src = json.loads((Path(sys.argv[-1]) / 'verdict-src.json').read_text())\n"
+                            "code = src.pop('exit', 0)\n"
+                            "Path(sys.argv[3], 'verdict.json').write_text(json.dumps(src))\n"
+                            "sys.exit(code)\n", encoding="ascii")
+        git(root, "add", "-A")
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        commit = git(root, "rev-parse", "HEAD")
+        git(root, "checkout", "--quiet", "--detach", commit)
+        return root, commit
+
+    def write_evidence(self, folder, commit, payload, package, verdict="PASS", code=0):
+        for suite in CUT["GATE_SUITES"]:
+            (folder / suite).mkdir(parents=True, exist_ok=True)
+            (folder / suite / "verdict-src.json").write_text(json.dumps(
+                {"schema": 1, "suite": suite, "verdict": verdict, "exit": code,
+                 "candidate": {"commit": commit, "payload_sha256": payload, "sha256": package},
+                 "legs": [{"id": "leg-" + suite, "os": "7x64", "controller": "xhci", "required": True,
+                           "verdict": "PASS", "reason": ""}]}))
+
+    def pending_cut(self, payload):
+        """A finished real cut (gates pending): its output folder, candidate commit and ZIP hash."""
+        version = "1.2.3.4"
+        out = self.work / "out"
+        (out / "logs").mkdir(parents=True)
+        downloads = out / "downloads"
+        downloads.mkdir()
+        archive = downloads / PACK["downloads"](version)[0]
+        root, commit = self.gate_repo()
+        final = out / "verified-final/base"
+        final.mkdir(parents=True)
+        (final / "readme.txt").write_bytes(b"release\r\n")
+        (final / "SHA256.TXT").write_bytes(
+            f"{PACK['zip_digest'](final / 'readme.txt')}  readme.txt\r\n".encode("ascii"))
+        import zipfile
+        with zipfile.ZipFile(archive, "w") as zf:
+            for name in ("readme.txt", "SHA256.TXT"):
+                zf.write(final / name, name)
+        (out / "signing-plan.json").write_text(json.dumps({"Thumbprint": "AB" * 20}), encoding="ascii")
+        meta = {"root": str(root), "version": version, "commit": commit, "scope": "98-up",
+                "pins": {name: "0" * 40 for name in CUT["PIN_FILES"]}, "gates": "GATES PENDING",
+                "sign": "Test", "dry_run": False, "previous": "", "unsigned_payload_sha256": payload,
+                "final_zip_sha256": PACK["zip_digest"](archive)}
+        CUT["save_meta"](out, meta)
+        CUT["record_cut"](out, meta, final, downloads, out / "record.log")
+        return out, commit, PACK["zip_digest"](archive)
+
+    def test_gates_recorded_against_signed_zip(self):
+        payload = "b" * 64
+        out, commit, package = self.pending_cut(payload)
+        pending = (out / "record/release-section.md").read_text(encoding="ascii")
+        self.assertIn("GATES PENDING.", pending)
+        evidence = self.work / "evidence"
+        # The candidate checkout must still be the cut commit and clean before anything is judged.
+        root = Path(CUT["load_meta"](out)["root"])
+        (root / "stray.txt").write_text("x")
+        with self.assertRaisesRegex(ValueError, "dirty checkout"):
+            CUT["record_gates"](out, evidence)
+        (root / "stray.txt").unlink()
+        meta = CUT["load_meta"](out)
+        CUT["save_meta"](out, dict(meta, commit="e" * 40))
+        with self.assertRaisesRegex(ValueError, "wrong commit"):
+            CUT["record_gates"](out, evidence)
+        CUT["save_meta"](out, meta)
+        # Evidence for another ZIP or payload is undecided: the cut stays pending and untouched.
+        for bad in (("f" * 64, package), (payload, "f" * 64)):
+            self.write_evidence(evidence, commit, *bad)
+            with self.assertRaisesRegex(ValueError, "GATES UNDECIDED"):
+                CUT["record_gates"](out, evidence)
+            self.assertEqual(CUT["load_meta"](out)["gates"], "GATES PENDING")
+            self.assertFalse((out / "record-pending").exists())
+        # A failing suite refuses the cut.
+        self.write_evidence(evidence, commit, payload, package, "FAIL", 1)
+        with self.assertRaisesRegex(ValueError, "GATES FAIL"):
+            CUT["record_gates"](out, evidence)
+        self.assertEqual(CUT["load_meta"](out)["gates"], "GATES PENDING")
+        # Evidence for the signed ZIP passes: the record is rewritten and says so.
+        self.write_evidence(evidence, commit, payload, package)
+        CUT["record_gates"](out, evidence)
+        self.assertEqual(CUT["load_meta"](out)["gates"], "GATES PASS")
+        self.assertTrue((out / "record-pending").is_dir())
+        section = (out / "record/release-section.md").read_text(encoding="ascii")
+        self.assertIn(f"Gates passed on the signed download (SHA-256 `{package}`).", section)
+        self.assertNotIn("PENDING", section)
+        self.assertIn("docs/testing/release-install-1.2.3.4.md", section)
+        install = (out / "record/docs/testing/release-install-1.2.3.4.md").read_text(encoding="ascii")
+        self.assertIn(f"SHA-256 `{package}`", install)
+        self.assertIn("| install | leg-install | Windows 7 | x64 |", install)
+        self.assertIn("docs/testing/release-install-1.2.3.4.md", (out / "record/release-record.patch").read_text())
+        self.assertTrue((out / "record/release-record.patch").stat().st_size)
+        report = (out / "CUT-REPORT.txt").read_text(encoding="ascii")
+        self.assertEqual(len(re.findall(r"(?m)^gates-signed-\d+ FAIL ", report)), 1)
+        self.assertEqual(len(re.findall(r"(?m)^gates-signed-\d+ WARN \(UNDECIDED\) ", report)), 2)
+        self.assertRegex(report, r"(?m)^gates-signed-4 PASS ")
+        # The record is written once; a dry-run or unsigned cut has no signed release to gate.
+        with self.assertRaisesRegex(ValueError, "not pending"):
+            CUT["record_gates"](out, evidence)
+        CUT["save_meta"](out, dict(CUT["load_meta"](out), gates="GATES PENDING", sign="None"))
+        with self.assertRaisesRegex(ValueError, "not signed"):
+            CUT["record_gates"](out, evidence)
+        CUT["save_meta"](out, dict(CUT["load_meta"](out), sign="Test"))
+        # A ZIP other than the one the cut verified is refused, whatever the evidence says.
+        (out / "downloads" / PACK["downloads"]("1.2.3.4")[0]).write_bytes(b"another zip")
+        with self.assertRaisesRegex(ValueError, "differs from the one the cut verified"):
+            CUT["record_gates"](out, evidence)
+        CUT["save_meta"](out, dict(CUT["load_meta"](out), dry_run=True))
+        with self.assertRaisesRegex(ValueError, "dry-run"):
+            CUT["record_gates"](out, evidence)
+
+    def test_previous_zip_must_carry_the_snapshots_manifest(self):
+        import zipfile
+        snapshot = self.work / "snap"
+        snapshot.mkdir()
+        (snapshot / "SHA256.TXT").write_bytes(b"aa  one.txt\r\n")
+        good = self.work / "good.zip"
+        with zipfile.ZipFile(good, "w") as zf:
+            zf.writestr("SHA256.TXT", b"aa  one.txt\n")
+        other = self.work / "other.zip"
+        with zipfile.ZipFile(other, "w") as zf:
+            zf.writestr("SHA256.TXT", b"bb  one.txt\n")
+        check = CUT["previous_zip_matches_snapshot"]
+        check({"path": str(good), "sha256": PACK["zip_digest"](good)}, self.work, snapshot)
+        # The manifest the cut pinned wins over whatever the snapshot folder holds now.
+        pinned = CUT["sha256"](b"aa  one.txt\n").hexdigest()
+        (snapshot / "SHA256.TXT").write_bytes(b"changed afterwards\r\n")
+        check({"path": str(good), "sha256": PACK["zip_digest"](good)}, self.work, snapshot, pinned)
+        with self.assertRaisesRegex(ValueError, "manifest is not"):
+            check({"path": str(good), "sha256": PACK["zip_digest"](good)}, self.work, snapshot)
+        (snapshot / "SHA256.TXT").write_bytes(b"aa  one.txt\r\n")
+        with self.assertRaisesRegex(ValueError, "manifest is not"):
+            check({"path": str(other), "sha256": PACK["zip_digest"](other)}, self.work, snapshot)
+        with self.assertRaisesRegex(ValueError, "not available"):
+            check({"path": str(good), "sha256": "0" * 64}, self.work, snapshot)
+
+    def test_tree_must_match_the_signed_zip(self):
+        out, commit, package = self.pending_cut("b" * 64)
+        final = out / "verified-final/base"
+        archive = out / "downloads" / PACK["downloads"]("1.2.3.4")[0]
+        CUT["zip_matches_tree"](archive, final)
+        # A file and its manifest line changed together still differ from the signed ZIP.
+        (final / "readme.txt").write_bytes(b"altered\r\n")
+        (final / "SHA256.TXT").write_bytes(
+            f"{PACK['zip_digest'](final / 'readme.txt')}  readme.txt\r\n".encode("ascii"))
+        with self.assertRaisesRegex(ValueError, "differ from the signed ZIP"):
+            CUT["zip_matches_tree"](archive, final)
+        (final / "extra.txt").write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "differ from the signed ZIP"):
+            CUT["zip_matches_tree"](archive, final)
+
+    def test_evidence_of_a_rehearsal_round_is_refused_whatever_its_files(self):
+        payload = "b" * 64
+        out, commit, package = self.pending_cut(payload)
+        evidence = self.work / "evidence"
+        self.write_evidence(evidence, commit, payload, package)
+        (evidence / "stress" / "gate-inputs.json").write_text(json.dumps({"round": "rh-rel-1234-stress"}))
+        with self.assertRaisesRegex(ValueError, "rehearsal round"):
+            CUT["record_gates"](out, evidence)
+
+    def test_rehearsal_evidence_is_refused_for_a_real_cut(self):
+        payload = "b" * 64
+        out, commit, package = self.pending_cut(payload)
+        evidence = self.work / "evidence"
+        self.write_evidence(evidence, commit, payload, package)
+        (evidence / "install").mkdir(parents=True, exist_ok=True)
+        (evidence / "install" / "REHEARSAL.txt").write_text("x")
+        with self.assertRaisesRegex(ValueError, "rehearsal evidence"):
+            CUT["record_gates"](out, evidence)
+        self.assertEqual(CUT["load_meta"](out)["gates"], "GATES PENDING")
 
     def test_cache_and_warning_audit(self):
         root = self.work / "target"
@@ -968,7 +1226,8 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         verify = PACK["VERIFY"]
         payload = self.work / "payload"
         payload.write_bytes(b"fixture")
-        names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"] | {"boot/readme.txt"}
+        names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf"}
         base = dict.fromkeys(names, payload)
         path = self.work / "rdc-usb-windows-1.2.3.4.zip"
         stamp = date(2024, 1, 2)
@@ -1117,6 +1376,105 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         self.assertFalse(git(root, "status", "--porcelain"))
         self.assertTrue((out / "record/releases/1.2.3.4/readme.txt").is_file())
         self.assertTrue((out / "record/release-record.patch").stat().st_size)
+
+    def test_repack_carries_the_other_packages_list(self):
+        root = self.work / "root"
+        (root / "docs/using").mkdir(parents=True)
+        for name in ("LICENSE", "LICENSE-docs.md"):
+            (root / name).write_bytes(b"licence\r\n")
+        readme = self.work / "readme.txt"
+        readme.write_bytes(b"Fixture\r\n")
+        base = self.work / "base"
+        base.mkdir()
+        (base / "a.bin").write_bytes(b"a")
+        self.assertNotIn("otherpkgs.txt", PACK["input_files"](base, readme, root))
+        listing = root / "docs/using/otherpkgs.txt"
+        listing.write_bytes(b"Format: 1\r\n")
+        self.assertEqual(PACK["input_files"](base, readme, root)["otherpkgs.txt"], listing)
+        listing.write_bytes("caf\u00e9\r\n".encode("utf-8"))
+        with self.assertRaisesRegex(ValueError, "must be ASCII"):
+            PACK["input_files"](base, readme, root)
+        listing.write_bytes(b"Format: 1\r\n")
+        (base / "otherpkgs.txt").write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "Base already has"):
+            PACK["input_files"](base, readme, root)
+
+    def test_make_packages_release_zip_refusals(self):
+        root = self.work / "root"
+        (root / "docs/using").mkdir(parents=True)
+        (root / "src/include").mkdir(parents=True)
+        (root / "src/include/rdcu_version.h").write_text(
+            "".join(f"#define RDCU_VERSION_{part} {value}\n"
+                    for part, value in (("MAJOR", 1), ("MINOR", 2), ("PATCH", 3), ("BUILD", 4))), encoding="ascii")
+        payload = self.work / "payload"
+        payload.mkdir()
+        (payload / "a.bin").write_bytes(b"a")
+        readme = self.work / "readme.txt"
+        readme.write_bytes(b"Fixture\r\n")
+        out = self.work / "out"
+        common = ["-Root", root, "-ReleaseZip", "-Version", "1.2.3.4", "-ReleaseDate", "2024-01-02"]
+        full = ["-Payload", payload, "-Readme", readme, "-ZipOut", out]
+        cases = [
+            (common + ["-Payload", payload, "-Readme", readme], "need -ZipOut"),
+            ([*common[:-1], "2024-1-2"] + full, "is not yyyy-MM-dd"),
+            (common + ["-Readme", readme, "-ZipOut", out], "needs -Payload and -Readme"),
+            (common + ["-Payload", self.work / "absent", "-Readme", readme, "-ZipOut", out], "is not a folder"),
+            (common + full, "otherpkgs.txt is missing from the source tree"),
+        ]
+        (root / "LICENSE").write_bytes(b"x")
+        for args, text in cases:
+            with self.subTest(text=text):
+                result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *args), stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(text, " ".join(result.stdout.split()), result.stdout)
+        (root / "docs/using/otherpkgs.txt").write_bytes(b"Format: 1\r\n")
+        out.mkdir()
+        result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *(common + full)), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("exists; give a new folder", " ".join(result.stdout.split()), result.stdout)
+        out.rmdir()
+        check = ["-Root", root, "-CheckReleaseZip", "-Version", "1.2.3.4", "-ReleaseDate", "2024-01-02", "-ZipOut", out]
+        result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *check), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release zip is missing", " ".join(result.stdout.split()), result.stdout)
+
+    def test_make_packages_check_release_zip_exit_codes(self):
+        root = self.work / "root"
+        (root / "src/include").mkdir(parents=True)
+        (root / "src/include/rdcu_version.h").write_text(
+            "".join(f"#define RDCU_VERSION_{part} {value}\n"
+                    for part, value in (("MAJOR", 1), ("MINOR", 2), ("PATCH", 3), ("BUILD", 4))), encoding="ascii")
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf"}
+        out = self.work / "out"
+        out.mkdir()
+        archive = out / "rdc-usb-windows-1.2.3.4.zip"
+        PACK["write_zip"](archive, dict.fromkeys(names, payload), date(2024, 1, 2))
+        base = ["-Root", root, "-CheckReleaseZip", "-ZipOut", out, "-ReleaseDate", "2024-01-02"]
+
+        def run(*args):
+            result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *base, *args), stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
+            return result.returncode, " ".join(result.stdout.split())
+
+        # The archive's inventory is whole but its readme and programs are not
+        # the release's: the check must say so in its exit code.
+        code, text = run("-Version", "1.2.3.4")
+        self.assertNotEqual(code, 0, text)
+        self.assertIn("fail the version and date check", text)
+        code, text = run("-Version", "1.2.3.5")
+        self.assertNotEqual(code, 0, text)
+        self.assertIn("differs from the source header", text)
+        archive.with_suffix(".zip.sha256").write_bytes(b"0" * 64 + b"  rdc-usb-windows-1.2.3.4.zip\r\n")
+        code, text = run("-Version", "1.2.3.4")
+        self.assertNotEqual(code, 0, text)
+        self.assertIn("does not hold the zip's SHA-256", text)
 
     def test_repack_is_deterministic(self):
         date = CUT["release_day"]("2024-01-02")

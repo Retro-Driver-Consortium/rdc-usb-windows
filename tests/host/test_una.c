@@ -489,9 +489,13 @@ int main(void)
         inst_una_timeout_text(text, sizeof(text), "USB 3 Controller (RDC)");
         CHECK(strncmp(text, "USB 3 Controller (RDC): ", 24) == 0 && strstr(text, "not known") != NULL &&
               strstr(text, "run Setup again") != NULL, "the device's state not known, and what to do");
-        inst_una_source_late_text(text, sizeof(text), "\\\\SRV\\CABS");
+        inst_una_source_late_text(text, sizeof(text), "\\\\SRV\\CABS", 0);
         CHECK(strstr(text, "\\\\SRV\\CABS") != NULL && strstr(text, "30 seconds") != NULL &&
+              strstr(text, "usbd.sys or usbui.dll") != NULL &&
               strstr(text, "Nothing has been changed") != NULL, "the probe's refusal on time");
+        inst_una_source_late_text(text, sizeof(text), "\\\\SRV\\CABS", 1);
+        CHECK(strstr(text, "usbd.sys") != NULL && strstr(text, "usbui.dll") == NULL &&
+              strstr(text, "30 seconds") != NULL, "first edition needs only usbd.sys");
         CHECK_EQ(INST_UNA_PROBE_MS, 30000UL, "the probe bounded at 30 s");
     }
 

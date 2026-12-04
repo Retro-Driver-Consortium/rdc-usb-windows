@@ -189,6 +189,28 @@ static void test_outcomes(void)
     inst_nusb_classify(&in, &r);
     CHECK_EQ(r.Outcome, NUSB_CLEAN, "98 SE without its USB.INF");
 
+    /* 98 first edition (design record 0226): its own four USB drivers are
+     * the system's, with no NUSB; NTMAP.SYS and NTMAP.INF are not on it. */
+    clean(&in);
+    in.Fe = 1;
+    put(&in, "USBD.SYS", "25E843C95221CF5A6A464F2373E7F99F7164A1A451E2E1EE670FF81E1A4A9C59");
+    put(&in, "USBHUB.SYS", "20F095F3E9DCD79BC8E42E2CE9BDAE8E1C8E0BA0F21F6DF860B8D134356D585F");
+    put(&in, "UHCD.SYS", "2199CB6C2930BBE64E5260B16C3B78AFC78759F1064A32A43FED225A96C67FFB");
+    put(&in, "OPENHCI.SYS", "2E672222C6BAEE0E81194795B244BAF6B90D74BB8F144F348157B2ACD31A1B27");
+    put(&in, "NTMAP.SYS", NUSB_NO);
+    put(&in, "NTMAP.INF", NUSB_NO);
+    inst_nusb_classify(&in, &r);
+    CHECK_EQ(r.Outcome, NUSB_CLEAN, "98 first edition alone");
+    /* The first edition has no NTMAP.SYS: a copy with 98 SE's bytes is not
+     * the system's. */
+    put(&in, "NTMAP.SYS", instNusbFile[inst_nusb_index("NTMAP.SYS")].Se);
+    inst_nusb_classify(&in, &r);
+    CHECK(r.Outcome != NUSB_CLEAN, "a stray 98 SE NTMAP.SYS is not the first edition's");
+    put(&in, "NTMAP.SYS", NUSB_NO);
+    in.Fe = 0;
+    inst_nusb_classify(&in, &r);
+    CHECK(r.Outcome != NUSB_CLEAN, "the first edition's bytes are not 98 SE's");
+
     /* A machine that never had a UHCI or OHCI controller: 98 SE has not
      * put its four USB 1.1 drivers in place (read on a 98 SE guest with an
      * xHCI controller alone). That is 98 SE alone, and NUSB 3.3, which
@@ -2603,10 +2625,10 @@ int main(void)
     test_uas_bindings();
     test_uas_oem_binding();
     test_uas_group_plan();
-    CHECK(inst_uas_fix_9x(0, 90, 0, 2, 0) == INST_UASFIX_NONE &&
-          inst_uas_fix_9x(0, 90, 1, 2, 0) == INST_UASFIX_ME_STICK &&
-          inst_uas_fix_9x(0, 10, 1, 2, 0) == INST_UASFIX_NUSB &&
-          inst_uas_fix_9x(0, 90, 1, 2, 1) == INST_UASFIX_NONE,
+    CHECK(inst_uas_fix_9x(0, 90, 0, 0, 2, 0) == INST_UASFIX_NONE &&
+          inst_uas_fix_9x(0, 90, 0, 1, 2, 0) == INST_UASFIX_ME_STICK &&
+          inst_uas_fix_9x(0, 10, 0, 1, 2, 0) == INST_UASFIX_NUSB &&
+          inst_uas_fix_9x(0, 90, 0, 1, 2, 1) == INST_UASFIX_NONE,
           "Code 2 advice needs the mapper binding and a missing mapper binary");
     test_table();
     test_outcomes();

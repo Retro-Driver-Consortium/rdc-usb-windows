@@ -4,9 +4,13 @@
 
 **Roadmap:** tasks 9.8, 9.10 and 9.13; questions 5 and 760. The facts and readings are in `docs/testing/nvment-connection-manager.md`; source read at `dev` `c06d146`.
 
+Record [0219](0219-cm-nvmew9x-noirq.md) extends the 98 SE and ME start
+with no interrupt to `*IOS` and `NVMEW9X.MPD`, assumed polling-capable
+with no version test. The proposals and decisions below describe the earlier work.
+
 ## 1. What was asked
 
-Two parts of `rdcucm.sys` act only for a drive Stor98 runs, which they know by its name. With NVMENT both do nothing. Could they act by the controller's class (`010802h`, NVMe) instead?
+Two parts of `rdcucm.sys` acted only for a drive Stor98 ran, which they knew by its name. With NVMENT both did nothing. Could they act by the controller's class (`010802h`, NVMe) instead?
 
 | Part | Systems | How it knows Stor98 |
 |---|---|---|
@@ -41,6 +45,9 @@ Both readings must be of one entry: an `InfSection` of one with a driver of the 
 `RdcUsbCmWakeOrder` `1` (7 to 10, off by default) acts on the order of power-up whatever runs the drive, and needs no change.
 
 ## 4. The start with no interrupt
+
+This section describes the rule before record 0219 and the evidence for
+NVMENT 3.3. Record 0219 admits NVMEW9X with no version test.
 
 Where a tunnelled function's interrupt line cannot be routed on 98 SE and ME, the part lets the devnode start with none. The rule that names Stor98 (xHCI98's record 28, sections 1.3 and 4, rules 3 and 4) exists because a driver that does not poll would be started and never complete a request.
 

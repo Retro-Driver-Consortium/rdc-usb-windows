@@ -10,15 +10,10 @@
  * an arm from a prior pass. Work runs only on confirmed gate ownership. */
 static VOID hcdInjWorkPass(PHCD_CONTROLLER hc)
 {
-    ULONG missed;
     RDCU_U32 notBefore;
 
     HcdInjExercise(hc);
-    missed = HcdWaitEvent(&hc->PowerGate, HCD_GATE_WAIT_BOUND);
-    if (missed != 0) {
-        XhciLogNote(&hc->Core->Hc, "gate.power.missed", missed);
-    }
-    if (missed == HCD_GATE_WAIT_BOUND) {
+    if (!HcdPowerGateWorkerEnter(hc)) {
         hc->InjWorkDeferred++;
         XhciLogNote(&hc->Core->Hc, "qemu.inj.work.deferred",
                     hc->InjWorkDeferred);

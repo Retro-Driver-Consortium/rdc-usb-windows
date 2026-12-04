@@ -173,6 +173,7 @@ TR_U32 tr_msg4_claimed_irq(const unsigned char *ctr, size_t n);
 #define TR_HOLD_REENUMS         1   /* powered: a replug or a restart ends it */
 #define TR_HOLD_REPOWERS        2   /* unpowered: only a controller start     */
 #define TR_HOLD_OC_WAIT         3   /* unpowered, over-current never cleared  */
+#define TR_HOLD_U2LOOP          5   /* powered root port, USB 2 reconnects    */
 
 #define TR_TOL_HOLD_AT          26UL    /* the hold byte in a location      */
 #define TR_TOL_MAX_LOCS         1024UL
@@ -222,7 +223,8 @@ const char *tr_hold_note(int hold);
 
 /* A hub port's hold, said at the controller (the tool cannot tell which
  * of its hubs the driver's hub number is): "A port of a hub on this
- * controller ..." with the same advice. NULL as tr_hold_note. */
+ * controller ..." with the same advice. NULL for a root-only hold or
+ * when the hold has no note. */
 const char *tr_hold_hub_note(int hold);
 
 /* At a port the tool could not read holds for (the door closed at level

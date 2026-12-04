@@ -13,6 +13,7 @@ from legs_x98 import (PRE_RDC_BOOTS, cold_stop_reason, is_cold_stop, me_bot_cont
                       premise_error, read_checks, rig_health_error, standalone_failed,
                       valid_challenge)
 from package_input import Package, archive_matches, digest, file_sha
+import single_run
 
 LOG_NAME = re.compile(r"[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -161,6 +162,17 @@ def shutdown_evidence_error(root, receipt):
                 return f"{reason} (missing or invalid shutdown artifact screens/{name})"
 
 
+def single_run_check(original, root):
+    """The single-run uninstall's claim (single_run.py): True, False or None (not read)."""
+    def text(name):
+        path = root / "logs" / name
+        return read_text(path) if path.is_file() else ""
+
+    status, _ = single_run.check(original.get("single"), original, text,
+                                 lambda name: (root / "screens" / name).is_file())
+    return status
+
+
 def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
     root = Path(evidence_dir)
     checks = dict.fromkeys(leg["required_checks"])
@@ -203,6 +215,8 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
             raise ValueError("installer evaluator lacks the xHCI98 gate checks")
         evidence = {}
         checks.update(reading(root, definition, engine, evidence))
+        if definition.get("single"):
+            checks["single-run"] = single_run_check(original, root)
         reported = read_checks(original["checks"])
         if fixture_error:
             for key, value in reported.items():
