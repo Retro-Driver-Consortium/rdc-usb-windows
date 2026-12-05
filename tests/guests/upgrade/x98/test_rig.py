@@ -712,7 +712,7 @@ class Runner(unittest.TestCase):
         self.assertRegex(rig.WIN98_USBD_SHA256, r"^[a-f0-9]{64}$")
 
     def test_only_xp_media_gets_the_signing_companion(self):
-        for name in ("xp-present", "2000-present"):
+        for name in ("xp-present", "2000-present", "xp-single-nologon", "2000-single-nologon"):
             with self.subTest(name=name):
                 inputs = Path(self.tmp.name) / (name + "-inputs")
                 self.work = Path(self.tmp.name) / name
@@ -737,6 +737,22 @@ class Runner(unittest.TestCase):
                 with (patch.object(rig.subprocess, "run"),
                       patch.object(rig, "fat_root", return_value={"UAS.TAG", "BOT.TAG", "X98OUT.TAG"})):
                     r.prepare()
+                self.assertEqual((r.media / "NOSHIFT.REG").read_bytes(),
+                                 b"Windows Registry Editor Version 5.00\r\n\r\n"
+                                 b"[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT"
+                                 b"\\CurrentVersion\\Winlogon]\r\n"
+                                 b'"IgnoreShiftOverride"=-\r\n'
+                                 + (b'"AutoAdminLogon"="0"\r\n' if r.guest == "xp" else b""))
+                restore = r.media / "NOLGRST.CMD"
+                if name == "xp-single-nologon":
+                    self.assertEqual(
+                        restore.read_bytes(),
+                        f"@ping -n {rig.XP_AUTOLOGON_RESTORE_DELAY_SECONDS + 1} 127.0.0.1 >nul\r\n"
+                        .encode("ascii")
+                        + b'@reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"'
+                        b" /v AutoAdminLogon /t REG_SZ /d 1 /f\r\n")
+                else:
+                    self.assertFalse(restore.exists())
                 staged = r.media / "XPSIGN.EXE"
                 if r.guest == "xp":
                     self.assertEqual(staged.read_bytes(), companion.read_bytes())
@@ -1246,6 +1262,26 @@ class Runner(unittest.TestCase):
                 finally:
                     r.media.rmdir()
 
+    def test_uninstalled_boot_collects_finish_diagnostics_for_legacy_nt_exit_3(self):
+        diagnostics = ["sleep 480", r"regdump U0JRN.TXT Software\RdcUsb", "log U0RUN.LOG"]
+        for name, code in (("2000-late", 3), ("xp-present", 3), ("xp-present", 0),
+                           ("xp-present", 4), ("98se-present", 3), ("7x64-present", 3),
+                           ("xp-single", 3)):
+            with self.subTest(leg=name, exit_code=code):
+                self.work = Path(tempfile.mkdtemp(dir=self.tmp.name))
+                r = self.reading(name)
+                with (patch.object(r, "boot") as boot, patch.object(r, "signing"),
+                      patch.object(r, "single_run"),
+                      patch.object(r, "status", side_effect=lambda _, out: code if out == "REMOVE.TXT" else 3),
+                      patch.object(rig, "gate_trigger", return_value=False)):
+                    r.read_leg()
+                self.assertEqual(boot.call_args.args[0], "uninstalled")
+                body = boot.call_args.args[1]
+                self.assertEqual([step for step in body if step in diagnostics],
+                                 diagnostics if name in ("2000-late", "xp-present") and code in (3, 4) else [])
+                self.assertFalse(any(step in diagnostics for call in boot.call_args_list[:-1]
+                                     for step in call.args[1]))
+
     def test_nt_uninstall_retries_once_after_restart_before_final_snapshot(self):
         for name in ("xp-present", "7x64-present", "98se-present"):
             with self.subTest(leg=name):
@@ -1287,13 +1323,176 @@ class Runner(unittest.TestCase):
         self.assertIn("log REMOVE3.LOG", boot.call_args_list[-2].args[1])
         r.media.rmdir()
 
+    def single_phases(self, name, first_exit=3, states=None):
+        """The boots a single-run NT leg makes after the first uninstall, with the rig's reads faked."""
+        self.work = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        r = self.reading(name)
+        states = list(states or [None])
+        codes = {"REMOVE.TXT": first_exit, "SETEARLY.TXT": 1, "REINST.TXT": 0,
+                 "NOSHIFT.TXT": 0, "NOLGRST.TXT": 0, "NOLGDEL.TXT": 0}
+        r.result["boots"]["resume1"] = {"power_cut": 60}
+        with (patch.object(r, "boot") as boot, patch.object(r, "signing"),
+              patch.object(r, "idle_boot", return_value=(0, 0)) as idle,
+              patch.object(r, "status", side_effect=lambda _boot, name: codes.get(name, 3)),
+              patch.object(r, "journal_state", side_effect=lambda _name: states.pop(0) if states else None),
+              patch.object(rig, "gate_trigger", return_value=False)):
+            r.read_leg()
+        return r, boot, idle
+
+    def test_single_run_uninstall_makes_no_second_run(self):
+        for name in ("2000-single", "xp-single"):
+            with self.subTest(leg=name):
+                r, boot, _ = self.single_phases(name)
+                phases = [call.args[0] for call in boot.call_args_list]
+                self.assertEqual(phases[-3:], ["final", "resume1", "uninstalled"])
+                self.assertNotIn("remove-retry", phases)
+                self.assertNotIn("uninstall_retry_exit", r.result)
+                final = boot.call_args_list[-3].args[1]
+                self.assertEqual(sum(1 for line in final if line.startswith("exec REMOVE")), 1)
+                self.assertNotIn(r"exec NOSHIFT.TXT regedit /s @:\NOSHIFT.REG", final)
+                resume = boot.call_args_list[-2].args[1]
+                self.assertFalse(any(line.startswith("exec REMOVE") for line in resume))
+                self.assertTrue(resume[0].startswith("regdump R1ERL.TXT"))
+                self.assertIn("regdump R1JRN.TXT Software\\RdcUsb", resume)
+                self.assertEqual(r.result["single"]["first_exit"], 3)
+                self.assertTrue(r.result["single"]["closed"])
+
+    def test_single_run_power_cut_and_no_logon_and_setup_variants(self):
+        r, boot, _ = self.single_phases("xp-single-cut", states=["resuming", None, "resuming"])
+        phases = [call.args[0] for call in boot.call_args_list]
+        self.assertEqual(phases[-4:], ["final", "resume1", "resume2", "uninstalled"])
+        self.assertEqual(boot.call_args_list[-3].kwargs["cut_after"], 60)
+        self.assertIsNone(boot.call_args_list[-2].kwargs["cut_after"])
+        cut = r.result["single"]["resume"][0]
+        self.assertEqual((cut["state"], cut["qemu_alive"], cut["early_state"]), ("power cut", True, "resuming"))
+        for name in ("2000-single-nologon", "xp-single-nologon"):
+            with self.subTest(leg=name):
+                r, boot, idle = self.single_phases(name, states=[None])
+                phases = [call.args[0] for call in boot.call_args_list]
+                self.assertEqual(phases[-3:], ["final", "resume2", "uninstalled"])
+                final, resume = (c.args[1] for c in boot.call_args_list[-3:-1])
+                noshift = r"exec NOSHIFT.TXT regedit /s @:\NOSHIFT.REG"
+                create = (r'exec NOLGRST.TXT schtasks /create /tn RDCURST /sc ONSTART '
+                          r'/ru SYSTEM /tr "cmd.exe /d /c @:\NOLGRST.CMD"')
+                delete = "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f"
+                if r.guest == "xp":
+                    self.assertEqual(final[-2:], [noshift, create])
+                    self.assertEqual(resume[0], delete)
+                    self.assertLess(rig.XP_AUTOLOGON_RESTORE_DELAY_SECONDS, idle.call_args.args[1])
+                else:
+                    self.assertEqual(final[-1], noshift)
+                    self.assertEqual(resume[0], r"regdump R2ERL.TXT Software\RdcUsb")
+                    for c in boot.call_args_list:
+                        self.assertFalse(any("RDCURST" in line for line in c.args[1]))
+                idle.assert_called_once_with("resume1", rig.NO_LOGON_IDLE_SECONDS)
+                self.assertIn(r"regdump R2JRN.TXT Software\RdcUsb", resume)
+                self.assertIn("log R2RUN.LOG", resume)
+                self.assertTrue(r.result["single"]["resume"][0]["state"].startswith("idle"))
+        r, boot, _ = self.single_phases("xp-single-setup")
+        phases = [call.args[0] for call in boot.call_args_list]
+        # The removal is read clean first; the reinstall comes after the "uninstalled" boot.
+        self.assertEqual(phases[-4:], ["final", "resume1", "uninstalled", "reinstall"])
+        self.assertIn(f"exec SETEARLY.TXT {rig.setup_front('xp')} /unattended", boot.call_args_list[-4].args[1])
+        self.assertIn("exec REINST.TXT @:\\XPSIGN.EXE --setup @ --install", boot.call_args_list[-1].args[1])
+        self.assertEqual(r.result["single"]["early_setup_exit"], 1)
+        self.assertEqual(r.result["single"]["reinstall_exit"], 0)
+
+    def test_xp_no_logon_cleans_up_the_task_even_if_uninstall_did_not_arm(self):
+        for exit_code in (0, 4):
+            with self.subTest(exit_code=exit_code):
+                r, boot, idle = self.single_phases("xp-single-nologon", first_exit=exit_code)
+                phases = {c.args[0]: c.args[1] for c in boot.call_args_list}
+                idle.assert_called_once_with("resume1", rig.NO_LOGON_IDLE_SECONDS)
+                self.assertEqual(phases["resume2"][0], "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f")
+                self.assertNotIn("resume3", phases)
+                self.assertEqual(r.result["single"]["first_exit"], exit_code)
+
+    def test_single_run_legs_are_nt5_only_and_carry_the_check(self):
+        for name, leg in self.legs.items():
+            self.assertEqual("single" in leg, name.split("-")[1:2] == ["single"])
+            if "single" in leg:
+                self.assertIn(leg["guest"], ("2000", "xp"))
+        import legs_x98
+        ids = {item["id"]: item for item in legs_x98.expand(rig.HERE / "legs.json", True)}
+        for name in ("2000-single", "xp-single-setup"):
+            self.assertIn("single-run", ids["x98-" + name]["required_checks"])
+        self.assertNotIn("single-run", ids["x98-xp-present"]["required_checks"])
+
+    def test_single_run_check_reads_each_variant_strictly(self):
+        import single_run
+        journal = "Software\\RdcUsb\\Uninstall"
+        result = "Software\\RdcUsb\\UninstallResult"
+        gone = "Software\\RdcUsb\\Uninstall\t\tabsent\t2\n"
+        done = gone + f"{result}\tResult\tsz\tdone\n"
+        files = {"R1JRN.TXT": done, "R1RUN.LOG": "rdcufin: closed\n"}
+        base = {"first_exit": 3, "closed": True}
+
+        def run(single, files=files, shots=(), original=None):
+            return single_run.check(single, original or {}, lambda n: files.get(n, ""), lambda n: n in shots)[0]
+
+        self.assertIs(run(dict(base, variant="plain", resume=[{"boot": "resume1", "state": None}])), True)
+        # A dump that is missing never reads as a closed journal; a result is required; so is the log.
+        plain = dict(base, variant="plain", resume=[{"boot": "resume1", "state": None}])
+        self.assertIs(run(plain, {}), False)
+        self.assertIs(run(plain, dict(files, **{"R1JRN.TXT": gone})), False)
+        self.assertIs(run(plain, dict(files, **{"R1RUN.LOG": ""})), False)
+        self.assertIs(run(plain, dict(files, **{"R1JRN.TXT": f"{journal}\tState\tsz\tpending\n" + done})), False)
+        self.assertIs(run(dict(plain, first_exit=0)), False)
+        self.assertIs(run(plain, original={"uninstall_retry_exit": 3}), False)
+        self.assertIs(run(dict(plain, closed=False)), False)
+        resuming = f"{journal}\tState\tsz\tresuming:1\n{journal}\tAttempts\tsz\t0\n"
+        cut = dict(base, variant="powerloss", resume=[
+            {"boot": "resume1", "state": "power cut", "qemu_alive": True, "early_state": "resuming"},
+            {"boot": "resume2", "state": None, "early_state": "resuming"}])
+        cutfiles = {"R2JRN.TXT": done, "R2RUN.LOG": "x\n", "R1ERL.TXT": resuming}
+        self.assertIs(run(cut, cutfiles), True)
+        self.assertIs(run(dict(cut, resume=[dict(cut["resume"][0], early_state="pending"), cut["resume"][1]]),
+                          dict(cutfiles, **{"R1ERL.TXT": resuming.replace("resuming:1", "pending")})), False)
+        self.assertIs(run(dict(cut, resume=[dict(cut["resume"][0], qemu_alive=False), cut["resume"][1]]),
+                          cutfiles), False)
+        idle = {"boot": "resume1", "state": "idle (no logon)", "shift_errors": 0, "helper_lines": 0}
+        nologon = dict(base, variant="nologon", resume=[idle, {"boot": "resume2", "state": None,
+                                                                "early_state": None}])
+        nfiles = {"R2JRN.TXT": done, "R2RUN.LOG": "x\n", "R2ERL.TXT": done}
+        shot = ("resume1-logon-screen.png",)
+        self.assertIs(run(nologon, nfiles, shot), True)
+        self.assertIs(run(nologon, nfiles, ()), False)
+        # Shift did not stop the autologon: only a finish complete at the first logon-launched step counts.
+        logged_on = dict(nologon, resume=[dict(idle, helper_lines=3), nologon["resume"][1]])
+        self.assertIsNone(run(logged_on, nfiles, shot))
+        self.assertIsNone(run(logged_on, dict(nfiles, **{"R1ERL.TXT": done}), shot))
+        self.assertIsNone(run(logged_on, dict(nfiles, **{"R1ERL.TXT": resuming}), shot))
+        self.assertIs(run(dict(nologon, resume=[dict(idle, shift_errors=2), nologon["resume"][1]]), nfiles, shot),
+                      False)
+        self.assertIs(run(nologon, dict(nfiles, **{"R2ERL.TXT": resuming}), shot), False)
+        setup = dict(base, variant="setup", resume=[{"boot": "resume1", "state": None}],
+                     early_setup_exit=1, reinstall_exit=3)
+        sfiles = dict(files, **{"SETEARLY.LOG": "Restart Windows and let the removal finish before\n",
+                                "RIREG.TXT": "svc\trdcuxhci\n", "RIJRN.TXT": gone})
+        self.assertIs(run(setup, sfiles), True)
+        self.assertIs(run(dict(setup, early_setup_exit=0), sfiles), False)
+        self.assertIs(run(setup, dict(sfiles, **{"SETEARLY.LOG": "installed\n"})), False)
+        self.assertIs(run(setup, dict(sfiles, **{"RIREG.TXT": ""})), False)
+        self.assertIs(run(setup, dict(sfiles, **{"RIJRN.TXT": ""})), False)
+        self.assertIsNone(run(None))
+
+    def test_single_run_judge_wires_the_check(self):
+        import judge_x98
+        root = self.work / "evidence"
+        (root / "logs").mkdir(parents=True)
+        self.assertIsNone(judge_x98.single_run_check({}, root))
+        self.assertIs(judge_x98.single_run_check({"single": {"variant": "plain", "first_exit": 3}}, root), False)
+
     def test_recipe_budget_includes_all_finish_boots_and_shutdown(self):
         self.assertEqual(rig.boot_seconds("98se", ["sleep 35", "exec OUT.TXT installer", "rw BOT A1"]),
                          1500 + 120 + 35 + 420 + 45)
-        for name, leg in self.legs.items():
-            with self.subTest(leg=name):
-                self.work = Path(self.tmp.name) / name
-                self.work.mkdir()
+        cases = [(name, 3 if leg.get("single") else 4) for name, leg in self.legs.items()]
+        cases.extend((name, 3) for name, leg in self.legs.items()
+                     if leg["guest"] in rig.LEGACY_NT and not leg.get("single"))
+        for name, uninstall_exit in cases:
+            with self.subTest(leg=name, exit_code=uninstall_exit):
+                leg = self.legs[name]
+                self.work = Path(tempfile.mkdtemp(dir=self.tmp.name))
                 r = self.reading(name)
                 if r.guest in rig.X64:
                     for path in ("X98/nt-x64/xhci98-test.cer", "PKG/nt-x64/rdcutest.cer",
@@ -1303,17 +1502,23 @@ class Runner(unittest.TestCase):
                         cert.touch()
                 def status(_boot, name):
                     if name == "REMOVE.TXT" and not r.nine:
-                        return 4
-                    return 0 if name == "REMOVE2.TXT" else 3
+                        return uninstall_exit
+                    return 0 if name in ("REMOVE2.TXT", "NOSHIFT.TXT", "NOLGRST.TXT", "NOLGDEL.TXT") else 3
 
+                # A single-run leg takes the most boots when the journal stays open twice.
+                states = iter(["pending", "pending", "pending", "pending", None, None, None, None])
                 with (patch.object(r, "boot") as boot, patch.object(r, "verify_bot_control"),
                       patch.object(r, "status", side_effect=status),
+                      patch.object(r, "idle_boot", return_value=(0, 0)) as idle,
+                      patch.object(r, "journal_state", side_effect=lambda _name: next(states)),
                       patch.object(rig, "gate_trigger", side_effect=[True] * 4 + [False])):
                     r.read_leg()
                 self.assertIn("F5", [c.args[0] for c in boot.call_args_list])
                 seconds = sum(rig.boot_seconds(r.guest, c.args[1]) + (
                     rig.NINE_SHUTDOWN_ALLOWANCE if r.nine else rig.SHUTDOWN_ALLOWANCE)
                               for c in boot.call_args_list)
+                seconds += sum(c.args[1] + rig.BOOT_ALLOWANCE[r.guest] + rig.SHUTDOWN_ALLOWANCE
+                               for c in idle.call_args_list)
                 self.assertGreaterEqual(leg["max_minutes"] * 60 - seconds, 600)
 
     def test_gone_recipe_keeps_console_logs_and_remembers_install_dir(self):

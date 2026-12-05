@@ -1,0 +1,11 @@
+; Machine-wide AddReg rows for the uninstall coverage check.
+[Version]
+Signature="$Windows NT$"
+
+[DefaultInstall]
+AddReg=Uas.Machine.AddReg
+
+[Uas.Machine.AddReg]
+HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasMaxCommands,0x00010003,0
+ hklm , "system\currentcontrolset\services\rdcusb" , "RdcUsbUasFixedTag" , 0x00010003,0
+HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasMaxPieceKB,0x00010003,0

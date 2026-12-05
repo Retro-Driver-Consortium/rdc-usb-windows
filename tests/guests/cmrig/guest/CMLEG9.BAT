@@ -11,6 +11,8 @@ if "%2"=="diag" goto diag
 if "%2"=="copy" goto copy
 if "%2"=="nhidel" goto nhidel
 if "%2"=="image" goto image
+if "%2"=="nvdrv" goto nvdrv
+if "%2"=="nvchk" goto nvchk
 if "%2"=="snap" goto snap
 if "%2"=="snapu" goto snapu
 if "%2"=="off" goto off
@@ -59,6 +61,9 @@ if not exist %windir%\INF\RDCUCM.INF goto cfail
 rem X18: the endpoints' driverless test INF, so PCI.VXD starts them and places their BARs.
 if exist %1:\CM\X18EP.INF copy %1:\CM\X18EP.INF %windir%\INF\X18EP.INF
 if "%3"=="nhidel" if not exist %windir%\INF\X18EP.INF goto cfail
+if exist %1:\CM\NVMEW9X.INF copy %1:\CM\NVMEW9X.INF %windir%\INF\NVMEW9X.INF
+if exist %1:\CM\NVMEW9X.INF copy %1:\CM\NVMEW9X.MPD %windir%\INF\NVMEW9X.MPD
+if exist %1:\CM\NVMEW9X.INF copy %1:\CM\NVMEWVSD.VXD %windir%\INF\NVMEWVSD.VXD
 echo CM INST copy errorlevel 0 >COM1
 rem X18: "copy nhidel" also forgets the NHI devnode (the :nhidel step below).
 if "%3"=="nhidel" call %1:\CMLEG9.BAT %1 nhidel
@@ -67,6 +72,25 @@ goto cdone
 echo CM INST copy errorlevel 1 >COM1
 :cdone
 echo CM COPY END >COM1
+goto end
+:nvdrv
+vol %3: | find "NV34DATA" >NUL
+if errorlevel 1 goto end
+echo CM NVCHK data drive %3 >COM1
+if exist %3:\NVT.BIN del %3:\NVT.BIN
+if exist %3:\NVT2.BIN del %3:\NVT2.BIN
+copy %windir%\SYSTEM\IOSUBSYS\NVMEW9X.MPD %3:\NVT.BIN >NUL
+fc /b %windir%\SYSTEM\IOSUBSYS\NVMEW9X.MPD %3:\NVT.BIN >COM1
+copy %windir%\SYSTEM\IOSUBSYS\NVMEW9X.MPD %3:\NVT2.BIN >NUL
+fc /b %3:\NVT.BIN %3:\NVT2.BIN >COM1
+dir %3: >COM1
+goto end
+:nvchk
+echo CM NVCHK BEGIN %3 >COM1
+for %%d in (C D E F G H I J K L) do vol %%d: >COM1
+for %%d in (E F G H I J K L) do call %1:\CMLEG9.BAT %1 nvdrv %%d
+if exist %windir%\SYSTEM\IOSUBSYS\NVMEW9X.MPD echo CM NVCHK mpd-in-iosubsys >COM1
+echo CM NVCHK END %3 >COM1
 goto end
 :nhidel
 rem X18 only: forget the ASM4242 NHI devnode that a first boot left without a driver (Problem 28;

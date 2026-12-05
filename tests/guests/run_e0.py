@@ -318,8 +318,17 @@ class Reading(object):
         watcher.n = getattr(self, 'setup_shots', 0)
         return watcher
 
+    # Vista's Start menu has the Windows Defender balloon over its search field now and then (it comes
+    # back every minute or so and fades after some seconds): those two kinds look again a few times.
+    BALLOON_KINDS = ('start-search-vista', 'start-search-vista64')
+
     def window_input(self, watcher, kind, key, *, text=False, console=False):
         screen = watcher.capture()
+        for _ in range(6 if kind in self.BALLOON_KINDS else 0):
+            if screens.input_match(screen, kind):
+                break
+            time.sleep(4)
+            screen = watcher.capture()
         if not screens.input_match(screen, kind):
             watcher.unrecognised(screen)
             if ((kind in screens.SHELL_MENU_BOXES or kind == 'desktop-vista64')
@@ -359,6 +368,17 @@ class Reading(object):
         if screen is None:
             self.note('Win+R withheld: screen capture unavailable')
             return False
+        for _ in range(3):
+            # Vista's Activate Windows page or restart box in front: closed by the watcher's handler, then
+            # the screen is read again before any key goes out.
+            if (console or screens.run_desktop_match(screen, kind, console=console)
+                    or not hasattr(watcher, 'nt6_modal') or not watcher.nt6_modal(screen)):
+                break
+            time.sleep(2)
+            screen = watcher.capture()
+            if screen is None:
+                self.note('Win+R withheld: screen capture unavailable')
+                return False
         if not screens.run_desktop_match(screen, kind, console=console):
             watcher.unrecognised(screen)
             self.gate_miss(watcher, screen, kind)
@@ -392,6 +412,12 @@ class Reading(object):
             time.sleep(1)
             screen = watcher.capture()
         matched = screens.fixed_match(screen, desktop)
+        if not matched and desktop in ('desktop-vista', 'desktop-81'):
+            # Vista and 8.1 show a busy ring by the pointer after a dialog is closed, and balloons, for some
+            # seconds on a slow emulated CPU: look a few more times for the desktop before refusing.
+            screen, matched = screens.settled_desktop(
+                watcher.capture, lambda shot: screens.fixed_match(shot, desktop), tries=6, pause=4,
+                sleep=time.sleep)
         if matched:
             self.send_input(shortcut)
         else:
@@ -478,14 +504,28 @@ class Reading(object):
                 if self.answer_consent(consent, 'alt-y') is False:
                     continue
                 time.sleep(20)
-                if not self.submit_admin_console(text):
-                    continue
+                typed = self.submit_admin_console(text)
+                if not typed:
+                    # A look at the console may have been withheld after the line was sent: give the
+                    # set-up a little time to speak before another attempt is made over the open console.
+                    for _ in range(6):
+                        if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                            break
+                        time.sleep(5)
+                    if not any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                        continue
                 t = time.time()
                 while time.time() - t < 60:
                     time.sleep(5)
                     if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
                         time.sleep(2)
-                        self.submit_admin_console('exit')
+                        # The console is left with `exit`; a look that does not match is tried again.
+                        for _ in range(3):
+                            if self.submit_admin_console('exit'):
+                                break
+                            # part of the word may be on the line: Escape clears it before the next try
+                            q.send_chord(self.qmp, 'esc', self.layout)
+                            time.sleep(5)
                         return True
                 self.shot('setup-console-%d' % attempt)
             return False
@@ -635,6 +675,17 @@ class Reading(object):
 
     setup_watch_class = None
 
+    def clear_error_box(self, fam):
+        """Between two set-up attempts on an NT guest: Escape closes the error box a wrong drive letter
+        raises ("The system cannot find the drive specified"), which would block the next attempt."""
+        if fam == '9x':
+            return
+        try:
+            q.send_chord(self.qmp, 'esc', self.layout)
+            time.sleep(2)
+        except Exception as e:
+            self.note('setup: Escape between attempts not sent (%s)' % e)
+
     def setup_boot(self):
         """The poller onto the disk: typed into Start, Run (Vista and 7:
         into the Start menu's search, elevated), then a shut down."""
@@ -660,30 +711,47 @@ class Reading(object):
                 w = watch_class(self.qmp, self.layout, 'xp', self.shots, self.note)
                 w.prefix = 'setup-'
                 self.note('setup: ' + w.cancel_fnh())
+                # A balloon (Windows Defender on Vista, the Action Center on 8.1) may be up for a while on a
+                # slow emulated CPU: look for the plain desktop before the first command is typed.
+                screens.settled_desktop(w.capture, lambda shot: screens.run_desktop_match(
+                    shot, screens.desktop_kind(self.a.guest)), sleep=time.sleep)
             self.shot('setup-desktop')
             ok = False
             layouts = [self.layout] + [l for l in ('qwerty', 'dvorak') if l != self.layout]
             for lay in layouts:
                 self.layout = lay
                 for letter in self.p.get('letters', ('D', 'E')):
+                    said = sum(l.startswith('E0 SETUP OK') for l in q.serial_lines(serial))
+                    spoke = sum(l.startswith('E0 SETUP') for l in q.serial_lines(serial))
                     script = 'E0SETUP.BAT' if fam == '9x' else 'E0SETUP.CMD'
                     command = '%s:\\%s %s' % (letter, script, letter)
                     if self.p.get('elevated'):
                         sent = self.elevated_box(command, self.p['elevated'])
                     else:
                         sent = self.run_box(command)
+                    if sent is False and sum(l.startswith('E0 SETUP OK') for l in q.serial_lines(serial)) > said:
+                        # The command ran (the set-up spoke on COM1) though a later look at the console
+                        # was withheld: the set-up is done.
+                        self.note('setup: command ran on %s: (%s) though a later input was withheld' % (letter, lay))
+                        ok = True
+                        break
                     if sent is False:
                         self.note('setup: command withheld on %s: (%s)' % (letter, lay))
+                        self.clear_error_box(fam)
                         continue
-                    t = time.time()
-                    while time.time() - t < 90:
-                        if any(l.startswith('E0 SETUP') for l in q.serial_lines(serial)):
+                    t = time.monotonic()
+                    while time.monotonic() - t < 90:
+                        # Only a line this attempt brought ends the wait: an earlier FAIL (or OK) already in
+                        # the log is not its answer.
+                        lines = q.serial_lines(serial)
+                        if sum(l.startswith('E0 SETUP') for l in lines) > spoke:
                             break
                         time.sleep(3)
                     if any(l.startswith('E0 SETUP OK') for l in q.serial_lines(serial)):
                         ok = True
                         break
                     self.shot('setup-try-%s-%s' % (lay, letter))
+                    self.clear_error_box(fam)
                 if ok:
                     break
             self.shot('setup-done')
@@ -698,6 +766,11 @@ class Reading(object):
                 command = 'cscript //nologo C:\\E0\\E0OFF.VBS'
             else:
                 command = 'shutdown -s -f -t 0'
+            if fam != '9x':
+                # The window the poller's set-up ran in may still be closing on a slow emulated CPU:
+                # look a few times for the desktop before the shut down command is typed.
+                screens.settled_desktop(w.capture, lambda shot: screens.run_desktop_match(
+                    shot, screens.desktop_kind(self.a.guest)), sleep=time.sleep)
             if self.run_box(command) is False:
                 raise RuntimeError('shut down command withheld after the set-up')
             if not self.wait_off(proc):
@@ -796,6 +869,7 @@ class Reading(object):
             # The rig never pressed a key: no verdict on the keyboard (INCOMPLETE, rig).
             self.__dict__.setdefault('kbd_withheld', {})[check] = 'Win+R withheld on both tries (the screen was not the desktop template)'
             self.note('%s: input withheld by the rig, no key was sent (INCOMPLETE, not a keyboard failure)' % check)
+            return
         self.note('%s: token %s not seen on COM1 after two tries' % (check, token))
 
     def move_mouse(self, check):

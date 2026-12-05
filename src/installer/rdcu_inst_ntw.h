@@ -20,6 +20,8 @@ typedef struct _NTW_FRONT {
     void (*Log)(const char *text);
     int (*Ask)(int kind, const char *text, int retry, int defaultYes,
                char *answer, size_t cap);
+    int (*Reading)(void);   /* window only: continue the read */
+    void (*Refuse)(const char *text);
 } NTW_FRONT;
 
 /* The run as the switches give it, and what it did. */
@@ -50,11 +52,64 @@ typedef struct _NTW_RUN {
     int Defaults;           /* /defaults: an update keeps the INF's values */
     int Major;              /* the OS version, for the value gate          */
     int Minor;
+    int NoThunderbolt;      /* the hosted window's Components page */
     int Changed;            /* out: something was written                 */
 } NTW_RUN;
 
 /* The run: the reads before any change, the plan said, the question, the
  * writes or the uninstall. Returns an INST_EXIT_* code. */
 int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f);
+
+#define NTW_C_TB    NTI_TYPES
+#define NTW_C_NET   (NTI_TYPES + 1)
+#define NTW_C_AUDIO (NTI_TYPES + 2)
+#define NTW_CHOICES (NTI_TYPES + 3)
+
+typedef struct _NTW_CHOICES_STATE {
+    int Offered[NTW_CHOICES];
+    int On[NTW_CHOICES];
+} NTW_CHOICES_STATE;
+
+typedef struct _NTW_PREPARED NTW_PREPARED;
+
+int inst_ntw_prepare(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED **held,
+                     NTW_CHOICES_STATE *choices);
+int inst_ntw_confirm(const NTW_RUN *r, const NTW_FRONT *f,
+                     const NTW_PREPARED *held);
+int inst_ntw_apply(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED *held);
+void inst_ntw_discard(NTW_PREPARED *held);
+
+/* Phases of the hosted window, with the same run guard as the console. */
+typedef struct _NTW_WINDOW {
+    int Active;
+    int Guarded;
+    int Confirmed;
+    int Result;
+    NTW_RUN Run;
+    char Found[512];
+    NTW_FRONT Front;
+    NTW_PREPARED *Held;
+    NTW_CHOICES_STATE Choices;
+    int Tick[NTI_TYPES];
+    int Untick[NTI_TYPES];
+    int (*Take)(void);
+    void (*Give)(void);
+} NTW_WINDOW;
+
+int inst_ntwf_use(const NTW_RUN *r, int unattended);
+int inst_ntwf_begin(NTW_WINDOW *w, const NTW_RUN *r, const NTW_FRONT *f,
+                    int (*take)(void), void (*give)(void));
+int inst_ntwf_read(NTW_WINDOW *w);
+int inst_ntwf_plan(NTW_WINDOW *w, const int *selected);
+int inst_ntwf_un_route(NTW_WINDOW *w);
+int inst_ntwf_ask(NTW_WINDOW *w);
+int inst_ntwf_run(NTW_WINDOW *w, int uninstall);
+int inst_ntwf_answer(const NTW_WINDOW *w, int kind, int retry,
+                      char *answer, size_t cap);
+void inst_ntwf_end(NTW_WINDOW *w);
+
+int inst_eng_ntw_window(void);
+void inst_eng_ntw_choices(NTW_CHOICES_STATE *choices);
+int inst_eng_ntw_choose(const int *choices);
 
 #endif

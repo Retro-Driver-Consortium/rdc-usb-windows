@@ -175,6 +175,10 @@ def make_medium(images, rdcudev, medium, spec, nvment=None, fault=None, x18ep=Fa
     if x18ep:
         with open(os.path.join(medium, 'CM', 'X18EP.INF'), 'wb') as f:
             f.write(X18EP_INF.replace('\n', '\r\n').encode('ascii'))
+    if spec.get('nvdrv'):
+        nvp = os.environ['NV36_PKG']
+        for f in ('nvmew9x.inf', 'NVMEW9X.MPD', 'NVMEWVSD.VXD'):
+            shutil.copy(os.path.join(nvp, '9X', f), os.path.join(medium, 'CM', f.upper()))
     if spec['family'] == 'nt':
         shutil.copy(rdcudev, os.path.join(medium, 'RDCUDEV.EXE'))
     if spec.get('nvme') == 'nvment' and nvment:
@@ -224,8 +228,8 @@ def launch_line(a, spec, tag, medium):
     also makes the guest's overlay and the NVMe disk's on the first call."""
     cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', a.launcher,
            '-Os', spec['os'], '-Dir', a.dir, '-Qmp', str(a.port), '-Tag', tag,
-           '-Usb4', ('none' if (a.leg in X18_FIXTURES and tag == 'a') else spec.get('usb4', 'tb3ar')), '-Enc', spec.get('enc', 'tb3'), '-Xfer', medium, '-DryRun']
-    if a.leg in X18_FIXTURES:
+           '-Usb4', ('none' if ((a.leg in X18_FIXTURES or spec.get('nvdrv')) and tag == 'a') else spec.get('usb4', 'tb3ar')), '-Enc', spec.get('enc', 'tb3'), '-Xfer', medium, '-DryRun']
+    if a.leg in X18_FIXTURES or spec.get('nvdrv') or spec.get('prep'):
         if a.base:
             cmd += ['-Base', a.base]
         if a.cdrom:
@@ -299,6 +303,14 @@ class Reading(object):
         self.scratch = os.path.join(self.dir, 'g.ppm')
         self.notes = []
         self.events = {'case': a.case} if self.spec.get('fault') or self.leg in X18_FIXTURES else {}
+        if self.spec.get('nvdrv'):
+            # What the guest's NVMe driver and the emulator were set up to do
+            # (nv-leg.ps1): the no-interrupt start is only reachable with the
+            # switch ports given no Interrupt Pin, and every NVMEW9X
+            # binding is admitted to it (record 0219).
+            self.events['cold'] = os.environ.get('NV36_COLD') == '1'
+            self.events['nointx'] = os.environ.get('RDC_ASM_NO_INTX') == '1'
+            self.events['mpd'] = os.environ.get('NV36_MPDKIND', 'new')
         self.proc = None
         self.enc = ''
         self.watcher = None
@@ -337,7 +349,7 @@ class Reading(object):
         t = time.time()
         while not q.qmp_up(self.a.port):
             if self.proc.poll() is not None:
-                raise RigFault('QEMU ended at start: ' + q._read(os.path.join(self.dir, 'qemu-%s.out' % tag))[:300])
+                raise RigFault('QEMU ended at start rc=%s: ' % self.proc.returncode + q._read(os.path.join(self.dir, 'qemu-%s.out' % tag))[:300])
             if time.time() - t > 60:
                 self.proc.kill()
                 raise RigFault('QMP did not come up on %d' % self.a.port)
@@ -373,13 +385,15 @@ class Reading(object):
                 return True
         return True
 
-    def wait_serial(self, text, seconds, look=True):
-        """Waits until the serial log holds a line equal to text (the
-        screen looked at every 10 s and the dialogs answered meanwhile)."""
+    def wait_serial(self, text, seconds, look=True, more_than=0):
+        """Waits until the serial log holds more than more_than lines equal
+        to text (the screen looked at every 10 s and the dialogs answered
+        meanwhile). more_than keeps a repeated step (the NVCHK runs) from
+        taking the earlier run's end marker for its own."""
         t = time.time()
         last = 0
         while time.time() - t < seconds:
-            if any(l.strip() == text for l in q._read(self.serial).splitlines()):
+            if sum(1 for l in q._read(self.serial).splitlines() if l.strip() == text) > more_than:
                 return True
             if not self.alive():
                 self.events['crashed'] = True
@@ -486,15 +500,16 @@ class Reading(object):
         90 s, its second); '{L}' in args is the letter. True when its end marker came."""
         for letter in ([self.letter] if self.letter else self.spec['letters']):
             line = '%s:\\%s %s' % (letter, script, args.replace('{L}', letter))
+            before = sum(1 for l in q._read(self.serial).splitlines() if l.strip() == marker_end)
             self.run_box(line, elevated=(self.spec['watch'] == 'nt6' and args.startswith('inst')))
             self.note('typed %s' % line)
-            if self.wait_serial(marker_end, seconds if self.letter else 90, look=True):
+            if self.wait_serial(marker_end, seconds if self.letter else 90, look=True, more_than=before):
                 self.letter = letter
                 return True
             if any(l.startswith('CM ') for l in q._read(self.serial).splitlines()):
                 # It ran (a begin marker came) and is slow: wait for the rest.
                 self.letter = letter
-                return self.wait_serial(marker_end, seconds)
+                return self.wait_serial(marker_end, seconds, more_than=before)
         return False
 
     def tree(self, tag):
@@ -552,6 +567,51 @@ class Reading(object):
             if time.time() - start >= minimum and time.time() - last >= quiet:
                 break
         self.note('plug wizards: %d screens answered in %d s' % (acts - first, time.time() - start))
+
+    def nvchk_steps(self):
+        """The NVCHK step, retried (twice at most) where its end marker did
+        not come. Whether the last attempt ended is recorded for the
+        verdict (events nvchk_ended): an attempt that wrote no marker is a
+        failure, never read as an earlier attempt's output. Each attempt has
+        a token of its own (the script's third argument) that its begin and
+        end lines carry, so a late end marker of an attempt that timed out
+        cannot end the retry's wait, and the judge reads an end only with the
+        token of the begin it judges. When QEMU ends during an attempt the
+        attempt is recorded as not ended and the leg goes on to be judged."""
+        ended = False
+        for i in range(3):
+            token = 'A%d' % (i + 1)
+            try:
+                ended = self.step('CMLEG9.BAT', '{L} nvchk ' + token, 'CM NVCHK END ' + token, 240)
+            except (OSError, q.QmpError, ValueError) as e:
+                if self.alive():
+                    raise
+                self.events['crashed'] = True
+                self.note('QEMU ended during NVCHK attempt %s: %s: %s' % (token, type(e).__name__, e))
+                ended = False
+            if ended or not self.alive():
+                break
+            time.sleep(60)
+        self.events['nvchk_ended'] = bool(ended)
+
+    def read_nvme_bdf(self):
+        """The NVMe function's BDF as the emulator sees it after the guest
+        numbered the buses (the view the driver's records carry)."""
+        found = []
+        try:
+            buses = q.qmp(self.a.port, 'query-pci')
+        except Exception as e:
+            self.note('NVMe BDF not read: %s' % e)
+            return
+        for bus in buses:
+            for dev in pci_devices(bus['devices']):
+                ident = dev.get('id', {})
+                if ident.get('vendor') == 0x1B36 and ident.get('device') == 0x10:
+                    found.append(pci_bdf(dev))
+        if len(found) == 1:
+            self.events['nvme_bdf'] = found[0]
+        else:
+            self.note('NVMe BDF not read: %d candidates' % len(found))
 
     def x18_preflight(self):
         buses = q.qmp(self.a.port, 'query-pci')
@@ -688,7 +748,83 @@ class Reading(object):
                            % (image_level, started))
         self.note('X18 candidate CM image matches and the NHI devnode is started')
 
+    def prep_9x(self):
+        # Bake a q35 98 SE base: let the chipset redetection finish, answering
+        # Yes to every restart (QEMU is told to stop at a reboot).
+        self.start('a')
+        w = self.watcher
+        t = time.time()
+        while self.alive() and time.time() - t < 3000:
+            time.sleep(10)
+            w.look()
+        if self.alive():
+            self.stop()
+        self.note('prep boot a ended after %d s' % (time.time() - t))
+        for n in (2, 3, 4):
+            self.start('b')
+            w = self.watcher
+            t = time.time()
+            quiet = 0
+            last = w.n
+            while self.alive() and time.time() - t < 1500:
+                time.sleep(10)
+                w.look()
+                if w.n != last:
+                    last = w.n
+                    quiet = 0
+                else:
+                    quiet += 10
+                if quiet >= 240 and q.settled(self.a.port, self.scratch):
+                    break
+            self.note('prep boot %d: alive=%s answered=%d after %d s' % (n, self.alive(), w.n, time.time() - t))
+            if self.alive():
+                try:
+                    self.run_box('D:'+chr(92)+'CMLEG9.BAT D off')
+                    self.wait_off(300)
+                except Exception as e:
+                    self.note('off: %s' % e)
+            if w.n == last and quiet >= 240:
+                break
+            self.proc = None
+            # next pass reuses the overlay: launcher tag b
+        self.note('prep done')
+        sh = os.path.join(self.dir, 'disk.qcow2')
+        out = os.environ.get('NV36_PREP_OUT')
+        if out and os.path.exists(sh):
+            subprocess.run([os.environ['NV36_QIMG'], 'convert', '-O', 'qcow2', sh, out], check=True)
+            self.note('prepared base written: ' + out)
+
+    def cold_leg(self):
+        # Power off, then power on with the enclosure already attached.
+        lt = self.letter or 'D'
+        self.run_box(lt+':'+chr(92)+'CMLEG9.BAT '+lt+' off')
+        self.wait_off(300)
+        self.proc = None
+        self.start('d')
+        w = self.watcher
+        w.restart_key = w.question_key = 'alt-n'
+        t = time.time()
+        quiet = 0
+        last = w.n
+        while self.alive() and time.time() - t < 2400:
+            time.sleep(10)
+            w.look()
+            if w.n != last:
+                last = w.n
+                quiet = 0
+            else:
+                quiet += 10
+            if time.time() - t > 300 and quiet >= 150 and q.settled(self.a.port, self.scratch):
+                break
+        self.shot('d-desktop')
+        self.note('cold boot d: %d wizards answered, %d s' % (w.n, time.time() - t))
+        self.nvchk_steps()
+        self.step('CMLEG9.BAT', '{L} snapu cold', 'CM SNAPU cold END', 300)
+        self.shot('d-after-nvchk')
+
     def leg_9x(self):
+        if self.spec.get('prep'):
+            return self.prep_9x()
         x18 = self.leg in X18_FIXTURES
         self.start('a')
         w = self.watcher
@@ -757,11 +893,19 @@ class Reading(object):
             self.plug()
             if x18 and not self.events['plugged']:
                 raise RigFault('X18 enclosure did not plug')
-            if x18 and os.environ.get('RDCU_X18_NOWIZ') != '1':
+            if (x18 or self.spec.get('nvdrv')) and os.environ.get('RDCU_X18_NOWIZ') != '1':
                 self.x18_drive_wizards(90, 1200)
             else:
                 time.sleep(90)
             self.step('CMLEG9.BAT', '{L} snapu plug', 'CM SNAPU plug END', 300)
+            if self.spec.get('nvdrv'):
+                self.shot('c-before-nvchk')
+                self.nvchk_steps()
+                self.shot('c-after-nvchk')
+                if self.spec.get('nvdrv') and os.environ.get('NV36_COLD') == '1':
+                    self.cold_leg()
+                if self.spec.get('nvdrv'):
+                    self.read_nvme_bdf()
             if x18:
                 self.shot('c-after-plug')
             if self.spec.get('replug'):
@@ -855,19 +999,30 @@ class Reading(object):
         self.read_ring = ''
         try:
             (self.leg_nt if self.spec['family'] == 'nt' else self.leg_9x)()
+        except Exception as e:
+            # QEMU ending on its own (during or after NVCHK, or at any step) is a finding of the leg, not a
+            # fault of the rig: what was captured is judged, and the leg fails cleanly. A fault with the
+            # guest still running stays a rig fault.
+            if self.alive():
+                raise
+            self.events['crashed'] = True
+            self.note('QEMU had ended when the leg stopped (%s: %s); judging what was read' % (type(e).__name__, e))
         finally:
             self.stop()
+        if self.spec.get('prep'):
+            return 0
         return self.judge()
 
     def judge(self):
         serial = ''
-        for tag in ('a', 'b', 'c'):
+        for tag in ('a', 'b', 'c', 'd'):
             p = os.path.join(self.dir, 'serial-%s.log' % tag)
             if os.path.exists(p):
-                serial += q._read(p).replace('\r', '') + '\n'
+                serial += 'CM RIG BOOT %s\n' % tag + q._read(p).replace('\r', '') + '\n'
         ring = self.read_ring
         if not ring:
-            for tag in ('c', 'b'):
+            # A cold leg's ring is the cold boot's (tag d) alone: no fallback to the hot boots'.
+            for tag in (('d',) if os.environ.get('NV36_COLD') == '1' and self.spec.get('nvdrv') else ('c', 'b')):
                 p = os.path.join(self.dir, 'debugcon-%s.log' % tag)
                 if os.path.exists(p):
                     ring = q._read(p)

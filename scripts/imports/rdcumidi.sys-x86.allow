@@ -23,6 +23,7 @@ ntoskrnl.exe!IofCompleteRequest  all
 ntoskrnl.exe!KeCancelTimer  all
 ntoskrnl.exe!KeClearEvent  all
 ntoskrnl.exe!KeDelayExecutionThread  all
+ntoskrnl.exe!KeGetCurrentThread  all
 ntoskrnl.exe!KeInitializeDpc  all
 ntoskrnl.exe!KeInitializeEvent  all
 ntoskrnl.exe!KeInitializeMutex  all
@@ -52,3 +53,4 @@ portcls.sys!PcNewPort  all
 portcls.sys!PcNewServiceGroup  all
 portcls.sys!PcRegisterAdapterPowerManagement  all
 portcls.sys!PcRegisterSubdevice  all
+portcls.sys!PcRequestNewPowerState  all

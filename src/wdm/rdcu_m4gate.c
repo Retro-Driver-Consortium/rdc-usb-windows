@@ -30,6 +30,18 @@ ULONG RdcuM4Hosted(ULONG found, ULONG major, ULONG names)
             names == RDCU_M4_NAMES_ALL) ? 1UL : 0UL;
 }
 
+/* IRQL: any; pure, no lock. Only hosted NT needs the legacy fallback. */
+ULONG RdcuM4ExposeLegacyReport(ULONG hosted, ULONG systemClass)
+{
+    return (hosted && systemClass == XHCI_MSG4_SYS_NT5) ? 1UL : 0UL;
+}
+
+/* IRQL: any; pure, no lock. The one-CPU PIC rejects shared claims. */
+ULONG RdcuM4ClaimShare(ULONG hosted, ULONG share)
+{
+    return hosted ? 0UL : share;
+}
+
 /* IRQL: any; pure, no lock. The resource's sharing flag is no evidence. */
 ULONG RdcuM4PinPrivate(ULONG strategy)
 {

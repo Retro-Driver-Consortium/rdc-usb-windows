@@ -117,6 +117,9 @@ def probe_recipe(lines):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
+BS = chr(92)
+
+
 class Redirect(pad_xusb.Pad):
     def __init__(self, port, trace, model):
         self.model = model
@@ -240,10 +243,37 @@ class Reading:
         challenge = secrets.token_bytes(65536)
         (self.work / "challenge.bin").write_bytes(challenge)
         (self.media / "RAND.BIN").write_bytes(challenge)
+        if self.nine and self.cd:
+            # Windows 98 SE keeps its install source in SourcePath; the unattended device install of a
+            # class not yet installed (Ports, HID) reads its Windows files from there. The bind boot sets
+            # it to the CD the rig already answers Insert Disk from.
+            (self.media / "SRC.REG").write_bytes(
+                ("REGEDIT4" + chr(13) + chr(10) + chr(13) + chr(10) +
+                 "[HKEY_LOCAL_MACHINE" + chr(92) + "Software" + chr(92) + "Microsoft" + chr(92) + "Windows" + chr(92) +
+                 "CurrentVersion" + chr(92) + "Setup]" + chr(13) + chr(10) +
+                 '"SourcePath"="F:' + chr(92) + chr(92) + 'WIN98' + chr(92) + chr(92) + '"' + chr(13) + chr(10)).encode("ascii"))
+        if self.nine and self.cd:
+            for number, row in enumerate(previous_bindings(self.leg["id"])):
+                if row.role in ("serial", "gamepad"):
+                    folder = "D:" + chr(92) + "PREV" + chr(92) + row.inf.replace("/", chr(92)).rpartition(chr(92))[0]
+                    (self.media / f"SRC{number}.REG").write_bytes(
+                        ("REGEDIT4" + chr(13) + chr(10) + chr(13) + chr(10) +
+                         "[HKEY_LOCAL_MACHINE" + chr(92) + "Software" + chr(92) + "Microsoft" + chr(92) + "Windows" + chr(92) +
+                         "CurrentVersion" + chr(92) + "Setup]" + chr(13) + chr(10) +
+                         '"SourcePath"="' + folder.replace(chr(92), chr(92) * 2) + chr(92) * 2 + '"' + chr(13) + chr(10)).encode("ascii"))
         (self.work / "keyboard.txt").write_text(self.token + "\n", encoding="ascii")
         for name, label in (("previous", "PREV"), ("candidate", "CAND")):
             with Package(self.work / (name + ".zip")) as package:
                 package.extract(self.media / label)
+        if self.nine and (self.a.inputs / "wizard-control.flag").is_file():
+            merged = self.media / "W"
+            merged.mkdir()
+            for row in previous_bindings(self.leg["id"]):
+                if row.role in ("serial", "gamepad"):
+                    folder = (self.media / "PREV").joinpath(*row.inf.split("/")[:-1])
+                    for source in folder.iterdir():
+                        if source.is_file():
+                            shutil.copyfile(source, merged / source.name)
 
     def qemu_args(self, phase, controller, fixtures):
         hw = self.profile["hw"]
@@ -448,11 +478,31 @@ class Reading:
             watcher.lookxp(screen)
             return
         kind = run_e0.screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
+        if kind == "copy-files" and not self.copy_prompt(screen):
+            # The Copying Files progress window (a white bar, no path field) reads as a copy prompt, and a
+            # folder typed into it is lost (rh-r29: F:\WIN98 went into the progress window, then the real
+            # ks.sys prompt got the wrong E:\WIN98).
+            watcher.clear_9x_history()
+            return
+        if self.wizard_mode and kind == "wizard":
+            if time.monotonic() >= self.wizard_next and self.wizard_folder_ready():
+                self.wizard_walk(watcher)
+            return
         if kind in ("wizard", "insert-disk", "restart") or (
                 kind in ("copy-files", "insert-disk-copy") and watcher.copy_typed < len(watcher.copy_dirs)):
             watcher.look9x(screen)
         else:
             watcher.clear_9x_history()
+
+    @staticmethod
+    def copy_prompt(screen):
+        """Whether the front window is the file prompt (its combo box above the path), not the progress
+        window; the geometry insert_disk_copy_field reads is the same for the Copying Files prompt."""
+        top = run_e0.screens.titlebar(screen)
+        if top is None:
+            return False
+        y, x0, x1 = top
+        return bool(run_e0.screens.insert_disk_copy_field(screen, y, x0, x1))
 
     def send_input(self, frame, value, send, *args):
         # A closed QMP connection can leave the dispatch unacknowledged.
@@ -577,6 +627,7 @@ class Reading:
             attached = not (self.nine and controller)
             watcher = self.watcher(phase) if controller else None
             next_watch = started
+            next_still = started + 300
             log = []
             typed = 0
             self.last_input = None
@@ -621,6 +672,13 @@ class Reading:
                         else:
                             self.watch_dialog(watcher, screen)
                         next_watch = time.monotonic() + 1
+                    if self.nine and controller and time.monotonic() >= next_still:
+                        # A still of the screen every 5 minutes, so a stall is explained (rh-r29 kept none).
+                        next_still = time.monotonic() + 300
+                        try:
+                            self.screenshot(f"{phase}-still{int((time.monotonic() - started) // 60):03d}")
+                        except (OSError, ValueError, q.QmpError):
+                            pass
                     time.sleep(0.2)
                 if not attached:
                     raise RuntimeError(f"{phase}: no SeaBIOS disk handoff for USB attach")
@@ -679,6 +737,60 @@ class Reading:
             recipe.append("pending C")
         self.boot(phase, recipe)
 
+    WIZARD_KEYS = (("k", "ret", 5), ("k", "ret", 5), ("k", "alt-l", 2), ("k", "tab", 2), ("t", "D:" + BS + "W", 2),
+                   ("k", "ret", 8), ("k", "alt-t", 2), ("k", "ret", 8), ("k", "ret", 15))
+    wizard_mode = False
+    wizard_next = 0.0
+    wizard_runs = 0
+
+    def wizard_folder_ready(self):
+        """The medium's W folder holds the previous INFs once the guest has said so (the copies are the recipe's first lines)."""
+        return True
+
+    def wizard_walk(self, watcher):
+        """One device's wizard, from its first page: Next, Next, Specify a location, the folder, Next, Finish."""
+        self.wizard_runs += 1
+        print(f"bind: wizard control: device {self.wizard_runs}, location C:{BS}W", flush=True)
+        for kind, value, wait in self.WIZARD_KEYS:
+            try:
+                front = run_e0.screens.dialog98(q.grab(self.port, watcher.scratch), recognize_restart=True,
+                                                recognize_insert_disk=True)
+            except (OSError, ValueError, q.QmpError):
+                front = None
+            if front is None:
+                # No frame to read: no key goes out (the next wizard screen starts the walk again).
+                print("bind: wizard control: screen unreadable, walk stopped", flush=True)
+                break
+            if front == "restart":
+                # The system's own USB audio install asks for a restart; No, so the run goes on.
+                q.send_chord(self.port, "alt-n", watcher.layout)
+                print("bind: wizard control: restart question answered No", flush=True)
+                time.sleep(3)
+                break
+            if kind == "k":
+                q.send_chord(self.port, value, watcher.layout)
+            else:
+                q.send_text(self.port, value, watcher.layout)
+            time.sleep(wait)
+            try:
+                self.screenshot(f"bind-wiz{self.wizard_runs}-{value.replace(BS, '').replace(':', '')}")
+            except (OSError, ValueError, q.QmpError):
+                pass
+        self.wizard_next = time.monotonic() + 45
+
+    def wizard_control(self, rows):
+        # The previous serial and gamepad INFs and images are in one medium folder, W (made by prepare), so
+        # the walk can start from the first wizard page, before the probe's own recipe runs.
+        recipe = ["sleep 700"]
+        hklm = f"HKEY_LOCAL_MACHINE{BS}System{BS}CurrentControlSet{BS}Services{BS}Class"
+        for tag, key in (("ENUMUSB", f"HKEY_LOCAL_MACHINE{BS}Enum{BS}USB"), ("CLSPORTS", f"{hklm}{BS}Ports"),
+                         ("CLSHID", f"{hklm}{BS}HID"), ("CLSHIDC", f"{hklm}{BS}HIDClass")):
+            recipe += [f"exec {tag}.TXT regedit /e C:{BS}{tag[:8]}.REG {key}", f"save {tag[:8]}.REG C:{BS}{tag[:8]}.REG"]
+        recipe += [f"exec WDRV.TXT command.com /c dir C:{BS}WINDOWS{BS}SYSTEM32{BS}DRIVERS{BS}RDCU*.SYS",
+                   f"save SETUPLOG.TXT C:{BS}WINDOWS{BS}SETUPLOG.TXT", f"save SETUPAPI.LOG C:{BS}WINDOWS{BS}SETUPAPI.LOG"]
+        self.wizard_mode = True
+        self.boot("bind", recipe)
+
     def collect(self, phase, tag):
         recipe = ["sleep 75"]
         recipe += [f"disk {role} {tag}" for role in disks(self.leg["id"])]
@@ -706,11 +818,56 @@ class Reading:
         self.setup("previous")
         if exit_for(serial(self.work, "previous"), "PREV.OUT") not in (0, 3):
             return
-        rows = previous_bindings(self.leg["id"])
+        with Package(self.work / "previous.zip") as previous:
+            # What the previous release ships decides what is expected to bind.
+            rows = previous_bindings(self.leg["id"], previous)
+        if rows and self.nine and (self.a.inputs / "wizard-control.flag").is_file():
+            # Control for the bind errors: the same devices through the system's own Add New Hardware
+            # wizard, pointed at one folder holding the previous INFs and images (no probe bind).
+            self.wizard_control(rows)
+            return
         if rows:
             recipe = ["sleep 60"]
-            for row in rows:
+            if self.nine and self.cd:
+                # What SourcePath was, kept as evidence, and then the CD.
+                recipe += [f"exec SRCP.TXT regedit /e C:{BS}SRCP.REG HKEY_LOCAL_MACHINE{BS}Software{BS}Microsoft{BS}Windows{BS}CurrentVersion{BS}Setup",
+                           f"save SRCP.REG C:{BS}SRCP.REG",
+                           f"exec SRCSET.TXT regedit /s @:{BS}SRC.REG"]
+            for number, row in enumerate(rows):
+                if self.nine and self.cd and row.role in ("serial", "gamepad"):
+                    # rh-r37: the system's own wizard bound both from their folder, the probe from SourcePath
+                    # on the CD failed with 2; the class-less INFs name no source, so their files come from
+                    # SourcePath. Each is bound with SourcePath on its own folder.
+                    recipe.append(f"exec SRCSET{number}.TXT regedit /s @:{BS}SRC{number}.REG")
                 recipe.append(previous_bind_command(self.leg["id"], row))
+                if self.nine and self.cd and row.role in ("serial", "gamepad"):
+                    recipe.append(f"exec SRCSET{number}B.TXT regedit /s @:{BS}SRC.REG")
+            if self.nine:
+                # What the medium shows for each INF and image after the binds, and the set-up logs 98 SE
+                # keeps. media-path and save say nothing when a file is not there, so none of it holds the
+                # recipe up.
+                for number, row in enumerate(rows):
+                    for kind, name in (("INF", row.inf), ("IMG", row.image)):
+                        if name:
+                            recipe.append(f"media-path BIND{kind}{number}.TXT D:{BS}PREV{BS}{name.replace('/', BS)}")
+                # DIF_INSTALLDEVICE answered 2 for the Ports and HID class INFs and not for the Media one:
+                # what each class has on the guest, and the same bind from a copy on C: (media against INF).
+                hklm = f"HKEY_LOCAL_MACHINE{BS}System{BS}CurrentControlSet{BS}Services{BS}Class"
+                recipe += [f"exec DLLS.TXT command.com /c dir C:{BS}WINDOWS{BS}SYSTEM{BS}MSPORTS.DLL C:{BS}WINDOWS{BS}SYSTEM{BS}SERIALUI.DLL C:{BS}WINDOWS{BS}SYSTEM{BS}HID.DLL",
+                           f"exec INFS.TXT command.com /c dir /a C:{BS}WINDOWS{BS}INF{BS}MSPORTS.INF C:{BS}WINDOWS{BS}INF{BS}HID.INF C:{BS}WINDOWS{BS}INF{BS}MACHINE.INF"]
+                for cls in ("Ports", "HIDClass", "Media"):
+                    recipe += [f"exec CLS{cls}.TXT regedit /e C:{BS}CLS{cls[:3]}.REG {hklm}{BS}{cls}",
+                               f"save CLS{cls[:3]}.REG C:{BS}CLS{cls[:3]}.REG"]
+                for number, row in enumerate(rows):
+                    if row.role in ("serial", "gamepad"):
+                        folder = row.inf.replace("/", BS).rpartition(BS)[0]
+                        name = row.inf.replace("/", BS).rpartition(BS)[2]
+                        recipe += [f"exec COPY{number}.TXT command.com /c xcopy @:{BS}PREV{BS}{folder} C:{BS}T{number}{BS} /s /e /y",
+                                   previous_bind_command(self.leg["id"], row).replace(f"@:{BS}PREV{BS}{row.inf.replace('/', BS)}", f"C:{BS}T{number}{BS}{name}")]
+                recipe += [f"save SETUPLOG.TXT C:{BS}WINDOWS{BS}SETUPLOG.TXT",
+                           f"save SETUPLOG2.TXT C:{BS}SETUPLOG.TXT",
+                           f"save SETUPAPI.LOG C:{BS}WINDOWS{BS}SETUPAPI.LOG",
+                           f"save SETUPAPI2.LOG C:{BS}WINDOWS{BS}INF{BS}SETUPAPI.LOG"]
             self.boot("bind", recipe)
         self.collect("baseline", "A")
         with Package(self.work / "previous.zip") as previous, Package(self.work / "candidate.zip") as candidate:

@@ -249,9 +249,17 @@ function Test-ToolCommandList {
 function Invoke-ToolCmd {
     # Runs one command line in a child cmd with the toolchain's environment,
     # in $Dir. Returns @{ Code; Output }.
-    param($Kits, [string]$Tool, [string]$Dir, [string]$Command, [switch]$AlreadyAudited)
-    $cmdFile = Join-Path $Dir ("rdcu-step-{0}.cmd" -f ([guid]::NewGuid().ToString("N").Substring(0, 8)))
+    # -ScriptDir: where the step's temporary .cmd is written, when $Dir must hold only the build's own files
+    # (the host suites run side by side in one $Dir and each keeps its temporary files in its own folder).
+    # -TempDir: the step's TEMP and TMP; the MSVC 6.0 linker and CVTRES keep fixed-name files (lnk1, lnk2, ...) there,
+    # so steps that run at the same time need a folder each.
+    param($Kits, [string]$Tool, [string]$Dir, [string]$Command, [switch]$AlreadyAudited, [string]$ScriptDir = "", [string]$TempDir = "")
+    $cmdFile = Join-Path $(if ($ScriptDir -ne "") { $ScriptDir } else { $Dir }) ("rdcu-step-{0}.cmd" -f ([guid]::NewGuid().ToString("N").Substring(0, 8)))
     $lines = @("@echo off") + (Get-ToolEnv $Kits $Tool) + @("cd /d ""$Dir""")
+    if ($TempDir -ne "") {
+        [void](New-Item -ItemType Directory -Path $TempDir -Force)
+        $lines += @("set ""TEMP=$TempDir""", "set ""TMP=$TempDir""")
+    }
     $level = if ($Tool -eq "watcom") { 4 } else { 3 }
     if (!$AlreadyAudited) { $lines += @(Get-ReleaseCommandCheck ($lines.Count + 2) $level) }
     $lines += $Command

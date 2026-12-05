@@ -11,6 +11,26 @@
 #include "../include/rdcu_version.h"
 #include "rdcuwiz_res.h"
 
+#ifdef RDCU_EARLY_WIZ
+#include "rdcu_wiz31.h"
+#define RDCU_LV_CLASS "LISTBOX"
+#define RDCU_LV_STYLE LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+#define RDCU_PROGRESS_CLASS RDCU31_BAR_CLASS
+#define RDCU_PAGE_STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION | DS_CONTROL
+/* Leave room for the longest choice with the 3.10 dialog metrics. */
+#define RDCU_ADV_WIDTH 328
+#define RDCU_ADV_CHOICE_WIDTH 270
+#define RDCU_WIZ_FILENAME "RDCUWZ31.EXE\0"
+#else
+#define RDCU_LV_CLASS "SysListView32"
+#define RDCU_LV_STYLE LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP
+#define RDCU_PROGRESS_CLASS "msctls_progress32"
+#define RDCU_PAGE_STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+#define RDCU_ADV_WIDTH 320
+#define RDCU_ADV_CHOICE_WIDTH 262
+#define RDCU_WIZ_FILENAME "RDCUWIZ.EXE\0"
+#endif
+
 /* XHCITR's icon: the project's windows show one (owner). */
 IDI_WIZ ICON "../tree/rdcutree.ico"
 
@@ -34,7 +54,7 @@ BEGIN
             VALUE "FileVersion",      XHCI_VER_STR "\0"
             VALUE "InternalName",     "rdcuwiz\0"
             VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
-            VALUE "OriginalFilename", "RDCUWIZ.EXE\0"
+            VALUE "OriginalFilename", RDCU_WIZ_FILENAME
             VALUE "ProductName",      "RDC USB - host controller driver for xHCI\0"
             VALUE "ProductVersion",   XHCI_VER_STR "\0"
         END
@@ -46,7 +66,7 @@ BEGIN
 END
 
 IDD_WELCOME DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Welcome"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -54,15 +74,13 @@ BEGIN
     LTEXT           "", IDC_TEXT, 8, 18, 284, 42
     LTEXT           "", IDC_SYSTEM, 8, 62, 284, 18
     LTEXT           "", IDC_LOG, 8, 81, 284, 10, SS_NOPREFIX
-    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
-                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
-                    WS_TABSTOP, 8, 93, 284, 70
+    CONTROL         "", IDC_LIST, RDCU_LV_CLASS, RDCU_LV_STYLE, 8, 93, 284, 70
     EDITTEXT        IDC_STATUS, 8, 166, 284, 40, ES_MULTILINE | ES_READONLY |
                     ES_AUTOVSCROLL | WS_VSCROLL
 END
 
 IDD_UWELCOME DIALOG 0, 0, 300, 172
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Uninstall"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -77,20 +95,18 @@ BEGIN
 END
 
 IDD_FOUND DIALOG 0, 0, 300, 172
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "What was found"
 FONT 8, "MS Sans Serif"
 BEGIN
     LTEXT           "", IDC_TEXT, 8, 4, 284, 10
-    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
-                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
-                    WS_TABSTOP, 8, 16, 284, 74
+    CONTROL         "", IDC_LIST, RDCU_LV_CLASS, RDCU_LV_STYLE, 8, 16, 284, 74
     EDITTEXT        IDC_DETAIL, 8, 94, 284, 74, ES_MULTILINE | ES_READONLY |
                     ES_AUTOVSCROLL | WS_VSCROLL
 END
 
 IDD_COMPONENTS DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Components"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -118,6 +134,22 @@ BEGIN
     PUSHBUTTON      "&Change folder...", IDC_C_FOLDER, 84, 189, 70, 14
     LTEXT           "", IDC_C_DIRLINE, 160, 191, 132, 10,
                     SS_NOPREFIX | SS_PATHELLIPSIS
+#ifndef RDCU_SCOPE_98UP
+    CONTROL         "", IDC_NTW_FIRST, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 4, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 1, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 20, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 2, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 36, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 3, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 52, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 4, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 68, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 5, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 20, 84, 272, 10
+    CONTROL         "", IDC_NTW_LAST, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 100, 284, 10
+#endif
 END
 
 /* Record 26 section 5.3.5 (task 45.60): what is Thunderbolt's alone,
@@ -125,7 +157,7 @@ END
  * stacked by the Components page's routine; the networking box and its
  * sentence are shown while INST_TBNET_WIRED is 1 (task 45.59). */
 IDD_BOOT DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Boot from USB"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -158,7 +190,7 @@ BEGIN
 END
 
 IDD_TBT DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Thunderbolt and USB4"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -225,7 +257,7 @@ BEGIN
 END
 
 IDD_CHOICES DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Class drivers"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -236,7 +268,7 @@ BEGIN
 END
 
 IDD_BASIC DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Basic drivers"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -247,7 +279,7 @@ BEGIN
 END
 
 IDD_MFR DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Manufacturer drivers"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -265,7 +297,7 @@ BEGIN
 END
 
 IDD_SETTINGS DIALOG 0, 0, 300, 200
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Settings"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -277,7 +309,7 @@ BEGIN
 END
 
 IDD_SUMMARY DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Summary"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -290,7 +322,7 @@ END
  * 6.8; roadmap task 11.33): the plan, shown once when the run upgrades,
  * its Next taking the run on to the install's pages. */
 IDD_UPGRADE DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Upgrade from xHCI98"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -300,12 +332,12 @@ BEGIN
 END
 
 IDD_PROGRESS DIALOG 0, 0, 300, 172
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Progress"
 FONT 8, "MS Sans Serif"
 BEGIN
     LTEXT           "", IDC_TEXT, 8, 4, 284, 10
-    CONTROL         "", IDC_PROGRESSBAR, "msctls_progress32", WS_BORDER,
+    CONTROL         "", IDC_PROGRESSBAR, RDCU_PROGRESS_CLASS, WS_BORDER,
                     8, 16, 284, 10
     LISTBOX         IDC_STEPLIST, 8, 30, 284, 66, LBS_NOINTEGRALHEIGHT |
                     WS_VSCROLL | WS_BORDER
@@ -315,7 +347,7 @@ BEGIN
 END
 
 IDD_STEPS DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Steps left for you"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -327,7 +359,7 @@ BEGIN
 END
 
 IDD_FINISH DIALOG 0, 0, 300, 210
-STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+STYLE RDCU_PAGE_STYLE
 CAPTION "Finish"
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -338,20 +370,18 @@ BEGIN
     AUTORADIOBUTTON "", IDC_F_LATER, 8, 192, 284, 10
 END
 
-IDD_ADVANCED DIALOG 0, 0, 320, 250
+IDD_ADVANCED DIALOG 0, 0, RDCU_ADV_WIDTH, 250
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
       WS_SYSMENU
 CAPTION "Advanced settings"
 FONT 8, "MS Sans Serif"
 BEGIN
     LTEXT           "", IDC_A_HEAD, 8, 6, 304, 18
-    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT |
-                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER |
-                    WS_TABSTOP, 8, 26, 304, 96
+    CONTROL         "", IDC_LIST, RDCU_LV_CLASS, RDCU_LV_STYLE, 8, 26, 304, 96
     EDITTEXT        IDC_A_TEXT, 8, 126, 304, 70, ES_MULTILINE | ES_READONLY |
                     ES_AUTOVSCROLL | WS_VSCROLL
     LTEXT           "Setting:", IDC_A_LABEL, 8, 204, 40, 10
-    COMBOBOX        IDC_A_CHOICE, 50, 202, 262, 90, CBS_DROPDOWNLIST |
+    COMBOBOX        IDC_A_CHOICE, 50, 202, RDCU_ADV_CHOICE_WIDTH, 90, CBS_DROPDOWNLIST |
                     WS_VSCROLL | WS_TABSTOP
     EDITTEXT        IDC_A_EDIT, 50, 202, 80, 13, ES_AUTOHSCROLL | ES_NUMBER |
                     WS_TABSTOP

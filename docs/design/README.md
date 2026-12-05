@@ -139,7 +139,7 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0173](0173-win9x-late-uas-rediscovery.md) | Rediscover an unplugged UAS parent after the xHCI98 upgrade | Agreed | None |
 | [0184](0184-capture-sweetlow-desktop.md) | Capture the SweetLow Windows 98 SE desktop | Captured and adopted | None |
 | [0190](0190-x98sim-98se-image-swap.md) | x98sim Windows 98 SE test image | Agreed for the directed rig correction | X29.2, X29.3 |
-| [0191](0191-uninstall-stale-scsi-disk-entry.md) | Uninstall stale SCSI disk entries | Agreed (maintainers), taken under the overnight rule | None |
+| [0191](0191-uninstall-stale-scsi-disk-entry.md) | Uninstall stale SCSI disk entries (Map mode only) | Agreed (maintainers), taken under the overnight rule | None |
 | [0192](0192-98se-wizard-search-locations.md) | Advance the Windows 98 SE search-locations page | Requested implementation, independent verification pending | None |
 | [0193](0193-verify-shakedown-inputs-and-receipts.md) | Verify guest shakedown inputs and receipts | Proposed | None |
 | [0194](0194-confirm-98se-updated-driver.md) | Confirm the Windows 98 SE updated-driver selection | Proposed | None |
@@ -163,6 +163,23 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0213](0213-live-xdomain-pair.md) | Live XDomain pair readings | Directed rig work | X28.1-X28.6 |
 | [0215](0215-release-gate-rig-errors-and-readings.md) | Keep release gate rig errors and guest readings | Agreed for the directed rig corrections | None |
 | [0218](0218-x98sim-98se-uas-streams.md) | The UAS stream code-10 recovery leg on Windows 98 SE | Directed rig work | X24.1 |
+| [0219](0219-cm-nvmew9x-noirq.md) | NVMEW9X.MPD admitted, assumed polling-capable, to the 98 SE and ME start with no interrupt | Agreed under the maintainers' blanket decision | None |
+| [0223](0223-msbv-own-link-without-ignore.md) | Link the Own boot VxD without /IGNORE | Agreed under the maintainers' blanket decision | None |
+| [0224](0224-cm-work-items-state.md) | Connection manager work items: the state in the tree, and what is read | Agreed under the maintainers' blanket decision | None |
+| [0225](0225-usb2-reconnect-loop-guard-and-disable.md) | The USB 2 reconnect-loop guard, and Disable in Device Manager | Directed by the maintainers for 0.1.3.0 | issue 0050 |
+| [0227](0227-older-systems-installer-map.md) | Windows 95 and NT 3.1 to 4.0: what the installer offers on each release | Proposed | Questions 2110 and 2111 |
+| [0229](0229-cm-kept-qemu.md) | QEMU kept-child fault injection | Directed test-flavour work | None |
+| [0230](0230-journal-context.md) | Keep the upgrade and uninstall journal contexts separate | Directed regression correction | None |
+| [0231](0231-hosted-nt-mode-4-strategy-0.md) | Forced interrupt mode 4, strategy 0, on NT 3.1 to 4.0 under WDMHOST | Proposed | Question 2140 |
+| [0232](0232-older-systems-front-end-start.md) | Windows 95 and NT 3.1 to 4.0: starting the one x86 installer | Proposed | Questions 2150 to 2153 |
+| [0233](0233-setup-upgrade-welcome.md) | Setup Welcome, Cancel and the xHCI98 upgrade plan | Requested correction | None |
+| [0234](0234-x86-helper-restart.md) | Restart after changes to the x86 boot helper | Requested regression correction | None |
+| [0235](0235-bounded-waits-frozen-clock.md) | Bound Windows waits when the sampled host clock stops | Directed hardening paired with rdc-usb-core record 0103 | None |
+| [0237](0237-wizard-worker-failures.md) | Recover from Setup wizard worker failures | Requested regression correction | None |
+| [0238](0238-w95-class-infs-copy-nothing.md) | Windows 95: the class INFs copy nothing | Proposed | None |
+| [0239](0239-setup-optional-connection-manager.md) | Setup selects the optional connection manager from hardware, installation or user choice and reports its x64 refusal where the choice can be changed | Requested regression correction | None |
+| [0240](0240-setup-uninstall-uas-settings.md) | Setup removes machine-wide UAS settings on uninstall | Agreed for issue 0085 | None |
+| [0241](0241-setup-uninstall-bridge-oem-infs.md) | Setup removes Windows 9x storage bridge OEM INFs on uninstall | Agreed for issue 0086 | None |
 
 ## What a record contains
 

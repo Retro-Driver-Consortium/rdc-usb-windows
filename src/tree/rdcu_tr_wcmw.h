@@ -79,6 +79,10 @@ LPITEMIDLIST tr_sh_browse_for_folder(LPBROWSEINFOA info);
 BOOL tr_sh_get_path(LPCITEMIDLIST list, LPSTR path);
 HRESULT tr_sh_get_malloc(LPMALLOC *out);
 #ifndef RDCU_TR_WCMW_SELF
+#ifdef RDCU_TREE_EARLY
+int tr_shell_has_folder_picker(void);
+#endif
+
 #define SHBrowseForFolderA tr_sh_browse_for_folder
 #define SHGetPathFromIDListA tr_sh_get_path
 #define SHGetMalloc tr_sh_get_malloc

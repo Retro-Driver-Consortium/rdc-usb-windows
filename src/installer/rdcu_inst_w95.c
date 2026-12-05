@@ -25,6 +25,28 @@ static int eq_nocase(const char *a, const char *b)
     return *a == '\0' && *b == '\0';
 }
 
+int inst_w95_prn_cmd(char *out, size_t cap, const char *exe,
+                     const char *shortDll)
+{
+    static const char entry[] = ",InstallMonitor";
+    size_t exeLen = strlen(exe);
+    size_t dllLen = strlen(shortDll);
+    int drive = lower((unsigned char)shortDll[0]);
+
+    /* RTM's RUNDLL32 includes any quotes on the DLL in its LoadLibrary
+     * argument. Keep the absolute path as one unquoted token. */
+    if (exeLen == 0 || strchr(exe, '"') != NULL ||
+        dllLen <= 3 || drive < 'a' || drive > 'z' ||
+        shortDll[1] != ':' || shortDll[2] != '\\' ||
+        strpbrk(shortDll, "\" ,\t\r\n") != NULL ||
+        cap < sizeof(entry) + 3 || exeLen > cap - sizeof(entry) - 3 ||
+        dllLen > cap - sizeof(entry) - 3 - exeLen) {
+        return 0;
+    }
+    sprintf(out, "\"%s\" %s%s", exe, shortDll, entry);
+    return 1;
+}
+
 static void copy(char *out, size_t cap, const char *in)
 {
     size_t n;
@@ -1092,7 +1114,8 @@ int inst_w95_own_name(const char *name)
            eq_nocase(name, "rdcuprnw.inf") ||
            eq_nocase(name, "rdcuprn.sys") || eq_nocase(name, "rdcuprmn.dll") ||
            eq_nocase(name, "rdcunetw.inf") || eq_nocase(name, "rdcunet.sys") ||
-           eq_nocase(name, "rdcumscw.inf") || eq_nocase(name, "rdcumsio.inf") ||
+           eq_nocase(name, "rdcumscw.inf") || eq_nocase(name, "rdcumsiw.inf") ||
+           eq_nocase(name, "rdcumsio.inf") ||
            eq_nocase(name, "rdcumsc.sys") || eq_nocase(name, "rdcumsio.pdr");
 }
 
@@ -1560,7 +1583,8 @@ int inst_w95_rec_sum_remove(const W95_REC *r, const char *name,
 
 int inst_w95_rec_sum_keep(W95_REC *r, const char *name, int read,
                           const char *atPlace, int listed,
-                          const char *const copy[], int copyCount)
+                          const char *const copy[], int copyCount,
+                          const char *staged)
 {
     const char *keep[W95_SUM_MAX];
     int keepCount = 0;
@@ -1584,6 +1608,12 @@ int inst_w95_rec_sum_keep(W95_REC *r, const char *name, int read,
     if (read == 1 && atPlace != NULL && hex64(atPlace) &&
         inst_w95_rec_ours_as(r, name, atPlace)) {
         keep[keepCount++] = atPlace;
+    }
+    /* SETUPX's temporary name alone is no evidence of ownership. */
+    if (staged != NULL && hex64(staged) &&
+        (keepCount == 0 || !eq_nocase(atPlace, staged)) &&
+        inst_w95_rec_ours_as(r, name, staged)) {
+        keep[keepCount++] = staged;
     }
     for (i = 0; i < copyCount && keepCount < W95_SUM_MAX; i++) {
         if (!inst_w95_rec_ours_as(r, name, copy[i])) {

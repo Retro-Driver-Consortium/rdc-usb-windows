@@ -183,7 +183,8 @@ int main(void)
     }
 
     CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Setup remembers earlier selections") &&
-          strstr(inst_help_text(INST_HELP_CLASS), "Clear Select all"),
+          strstr(inst_help_text(INST_HELP_CLASS), "Other manufacturer drivers") &&
+          !strstr(inst_help_text(INST_HELP_CLASS), "Select all"),
           "function help explains retained choices");
     CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Basic drivers start selected") &&
           strstr(inst_help_text(INST_HELP_CLASS), "Class drivers start selected") &&
@@ -219,8 +220,9 @@ int main(void)
 
     inst_eng_usage();
     CHECK(strstr(usage, "/list") != NULL, "console usage shows ordinary switches");
-    CHECK(strstr(usage, "/drv:rdcuaud  select USB audio when offered\n") != NULL,
-          "console usage gives Audio a plain switch description");
+    CHECK(strstr(usage, "/drv:rdcuaud or /drv:rdcumidi  select USB audio and MIDI") != NULL &&
+          strstr(usage, "Both ids control the same choice.") != NULL,
+          "console usage explains the two names for the combined choice");
 #ifdef RDCU_SCOPE_98UP
     CHECK(strstr(usage, "/boot") == NULL, "scoped usage omits boot switches");
     CHECK(strstr(usage, "USB boot will be available in release 2.") != NULL,

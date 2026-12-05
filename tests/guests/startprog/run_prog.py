@@ -52,6 +52,7 @@ floppy = W.floppy
 PASS, FAIL, NOT_READ = "PASS", "FAIL", "NOT READ"
 NT_SYSTEMS = ("nt31", "nt35", "nt351", "nt40")
 W95_SYSTEMS = ("osr2", "rtm")
+W95_STARTUP_SYSTEMS = ("rtm",)   # the real-mode REGEDIT of these refuses the DOS 7.1 boot floppy
 WINWDM_MESSAGE = r"needs\s+rdc-winwdm"
 # A dialog or output of the loader refusing a program: what the systems say
 # (NT: "Unable to Locate DLL", "not a valid Windows NT application"; 95: "A
@@ -213,18 +214,45 @@ def prog_checks(prog, report_text, out_text, expect):
 
 # ---------------------------------------------------------------- media
 
-def nt_run_cmd(progs, secs, hold):
+def split_prog(p):
+    """'FILE|ARGUMENTS' -> (FILE, ARGUMENTS); a program with no '|' has none.
+    rdcumsg passes the arguments on, but they travel in a batch file and in the
+    comma-separated --progs list: no comma, and no character the command
+    interpreter reads (| & < > ^ %), may be in them."""
+    f, _, args = p.partition("|")
+    return f, args.strip()
+
+
+def prog_line(i, p, secs, hold):
+    f, args = split_prog(p)
+    return "a:\\rdcumsg.exe a:\\r%d.txt %d:%d d:\\%s%s > a:\\o%d.txt" % (
+        i, secs, hold, f, (" " + args) if args else "", i)
+
+
+def nt_run_cmd(progs, secs, hold, wwhost=False, post=()):
+    """wwhost: rdc-winwdm's host registered first (HOSTCTL host register,
+    which copies WDMHOST.SYS from its own folder, A:, and makes the
+    WDMHOST service); the answer is kept in A:\\WWREG.TXT."""
     lines = ["@echo off"]
+    if wwhost:
+        lines.append("a:\\hostctl host register > a:\\wwreg.txt")
+        lines.append("echo exit %errorlevel% >> a:\\wwreg.txt")
     for i, p in enumerate(progs, 1):
-        lines.append("a:\\rdcumsg.exe a:\\r%d.txt %d:%d d:\\%s > a:\\o%d.txt" % (i, secs, hold, p, i))
+        lines.append(prog_line(i, p, secs, hold))
+    lines += list(post)
     lines.append("echo DONE > a:\\done.txt")
     return "\n".join(lines) + "\n"
 
 
-def w95_run_bat(progs, secs, hold):
+def w95_run_bat(progs, secs, hold, wwreg=False, post=()):
+    """wwreg: the registry file A:\\WW.REG imported by Windows' own REGEDIT first
+    (the first release, whose real-mode REGEDIT refuses the DOS 7.1 boot floppy)."""
     lines = ["@echo off"]
+    if wwreg:
+        lines.append("regedit /s a:\\ww.reg")
     for i, p in enumerate(progs, 1):
-        lines.append("a:\\rdcumsg.exe a:\\r%d.txt %d:%d d:\\%s > a:\\o%d.txt" % (i, secs, hold, p, i))
+        lines.append(prog_line(i, p, secs, hold))
+    lines += list(post)
     lines.append("echo DONE > a:\\done.txt")
     return "\n".join(lines) + "\n"
 
@@ -233,10 +261,24 @@ W95_SETUP_REG = ("REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\
                  "\"RdcuProg\"=\"A:\\\\RUN.BAT\"\n")
 
 
-def w95_setup_autoexec():
-    lines = ["@ECHO OFF", "C:", "ECHO ##SETUP## > COM1",
-             "C:\\WINDOWS\\REGEDIT.EXE /L:C:\\WINDOWS\\SYSTEM.DAT /R:C:\\WINDOWS\\USER.DAT B:\\SETUP.REG",
-             "ECHO ##DONE## > COM1"]
+W95_WW_REG = ("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT]\n"
+              "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"\n")
+
+
+def w95_setup_autoexec(ww=False, startup=False):
+    """startup: the first release. Its real-mode REGEDIT says 'Incorrect MS-DOS
+    version' on the DOS 7.1 boot floppy, so no Run value is written; a batch
+    file in the Startup folder (STARTM~1\\PROGRAMS\\STARTUP) starts A:\\RUN.BAT
+    instead, and RUN.BAT imports the registry file itself."""
+    lines = ["@ECHO OFF", "C:", "ECHO ##SETUP## > COM1"]
+    if ww:
+        # rdc-winwdm's VxD placed; registered by REGEDIT here or, with startup, by RUN.BAT
+        lines += ["MD C:\\WINDOWS\\WINWDM", "COPY B:\\WINWDM.386 C:\\WINDOWS\\WINWDM\\WINWDM.386"]
+    if startup:
+        lines += ["COPY B:\\RDCURUN.BAT C:\\WINDOWS\\STARTM~1\\PROGRAMS\\STARTUP\\RDCURUN.BAT"]
+    else:
+        lines += ["C:\\WINDOWS\\REGEDIT.EXE /L:C:\\WINDOWS\\SYSTEM.DAT /R:C:\\WINDOWS\\USER.DAT B:\\SETUP.REG"]
+    lines += ["ECHO ##DONE## > COM1"]
     return "\n".join(lines) + "\n"
 
 
@@ -248,8 +290,8 @@ def stage_progs(progdir, progs, work):
     is refused: the copy would take in its own destination."""
     d = os.path.join(work, "progs")
     for p in progs:
-        if not os.path.isfile(os.path.join(progdir, p)):
-            raise SystemExit("%s is not a file of %s" % (p, progdir))
+        if not os.path.isfile(os.path.join(progdir, split_prog(p)[0])):
+            raise SystemExit("%s is not a file of %s" % (split_prog(p)[0], progdir))
     top = os.path.normcase(os.path.abspath(progdir))
     run = os.path.normcase(os.path.abspath(work))
     if os.path.splitdrive(top)[0] == os.path.splitdrive(run)[0] and os.path.commonpath([top, run]) == top:
@@ -258,14 +300,23 @@ def stage_progs(progdir, progs, work):
     return d
 
 
-def out_floppy(kind, helper, progs, secs, hold, out, work):
+def out_floppy(kind, helper, progs, secs, hold, out, work, wwdir=None, startup=False, post=()):
     stage = os.path.join(work, "floppy-files")
     os.makedirs(stage, exist_ok=True)
     files = []
     shutil.copyfile(helper, os.path.join(stage, "RDCUMSG.EXE"))
     files.append(os.path.join(stage, "RDCUMSG.EXE"))
     name = "RUN.CMD" if kind == "nt" else "RUN.BAT"
-    text = nt_run_cmd(progs, secs, hold) if kind == "nt" else w95_run_bat(progs, secs, hold)
+    wwreg = bool(wwdir) and startup
+    text = nt_run_cmd(progs, secs, hold, bool(wwdir), post) if kind == "nt" else w95_run_bat(progs, secs, hold, wwreg, post)
+    if wwreg:
+        with open(os.path.join(stage, "WW.REG"), "wb") as f:
+            f.write(W.crlf("REGEDIT4\n\n" + W95_WW_REG))
+        files.append(os.path.join(stage, "WW.REG"))
+    if wwdir and kind == "nt":
+        for n in ("WDMHOST.SYS", "HOSTCTL.EXE"):
+            shutil.copyfile(os.path.join(wwdir, n), os.path.join(stage, n))
+            files.append(os.path.join(stage, n))
     with open(os.path.join(stage, name), "wb") as f:
         f.write(W.crlf(text))
     files.append(os.path.join(stage, name))
@@ -295,6 +346,10 @@ class Shots:
             self.last = h
 
 
+def key_due(elapsed, keys, keys_after, keys_gap, sent):
+    return sent < len(keys) and elapsed >= keys_after + sent * keys_gap
+
+
 class ProgNtRun(W.NtRun):
     def go(self):
         a = self.a
@@ -302,7 +357,7 @@ class ProgNtRun(W.NtRun):
         disk = os.path.join(self.run, "disk.qcow2")
         fl = os.path.join(self.run, "floppy.img")
         progs = a.progs.split(",")
-        out_floppy("nt", a.helper, progs, a.per, a.hold, fl, self.run)
+        out_floppy("nt", a.helper, progs, a.per, a.hold, fl, self.run, a.ww, False, a.post.split("||") if a.post else ())
         d = stage_progs(a.progdir, progs, self.run)
         W.overlay(W.qemu_img_for(a.qemu), a.base, disk)
         W.say(self.run, "overlay on %s" % a.base)
@@ -353,24 +408,9 @@ class ProgNtRun(W.NtRun):
             return 3
         q.type("a:\\run\n")
         shots = Shots(self.g, self.run)
-        t0 = time.time()
-        fl = os.path.join(self.run, "floppy.img")
-        while time.time() - t0 < a.timeout * self.scale:
-            try:
-                floppy.get(fl, "DONE.TXT")
-                break
-            except (KeyError, OSError, ValueError):
-                pass
-            r = self.dead("wait")
-            if r:
-                W.say(self.run, "GUEST STOPPED during the command: " + r)
-                return 3
-            shots.take("run")
-            time.sleep(3)
-        else:
-            W.say(self.run, "TIMEOUT: no DONE.TXT after %d s" % a.timeout)
-            self.shot("timeout")
-            return 2
+        r = self.wait_for_done(shots)
+        if r:
+            return r
         W.say(self.run, "DONE.TXT arrived")
         time.sleep(3)
         shots.take("done")
@@ -384,6 +424,37 @@ class ProgNtRun(W.NtRun):
             return 3
         return 0
 
+    def wait_for_done(self, shots):
+        a, q = self.a, self.g.q
+        t0 = time.time()
+        fl = os.path.join(self.run, "floppy.img")
+        keys = [k for k in a.keys.split(",") if k]
+        sent = 0
+        while time.time() - t0 < a.timeout * self.scale:
+            try:
+                floppy.get(fl, "DONE.TXT")
+                return 0
+            except (KeyError, OSError, ValueError):
+                pass
+            # --keys: one key every --keys-gap seconds from --keys-after, a screen after each,
+            # to walk a wizard's pages without answering the last one
+            if key_due(time.time() - t0, keys, a.keys_after, a.keys_gap, sent):
+                q.key(keys[sent])
+                W.say(self.run, "key %d: %s" % (sent + 1, keys[sent]))
+                time.sleep(2)
+                shots.take("key%02d" % (sent + 1))
+                sent += 1
+                continue
+            r = self.dead("wait")
+            if r:
+                W.say(self.run, "GUEST STOPPED during the command: " + r)
+                return 3
+            shots.take("run")
+            time.sleep(3)
+        W.say(self.run, "TIMEOUT: no DONE.TXT after %d s" % a.timeout)
+        self.shot("timeout")
+        return 2
+
 
 def w95_go(a):
     run = os.path.abspath(a.run)
@@ -394,7 +465,8 @@ def w95_go(a):
     fs = W.Fat12(open(a.boot, "rb").read())
     for n in W.BOOT_DROP:
         fs.delete(n)
-    fs.add("AUTOEXEC.BAT", W.crlf(w95_setup_autoexec()))
+    startup = a.system in W95_STARTUP_SYSTEMS
+    fs.add("AUTOEXEC.BAT", W.crlf(w95_setup_autoexec(bool(a.ww), startup)))
     fs.add("CONFIG.SYS", W.crlf("FILES=30\n"))
     fa = os.path.join(run, "boot-a.img")
     with open(fa, "wb") as f:
@@ -402,11 +474,19 @@ def w95_go(a):
     stage = os.path.join(run, "reg-files")
     os.makedirs(stage, exist_ok=True)
     with open(os.path.join(stage, "SETUP.REG"), "wb") as f:
-        f.write(W.crlf(W95_SETUP_REG))
+        f.write(W.crlf(W95_SETUP_REG + ("\n" + W95_WW_REG if a.ww else "")))
+    bfiles = [os.path.join(stage, "SETUP.REG")]
+    if startup:
+        with open(os.path.join(stage, "RDCURUN.BAT"), "wb") as f:
+            f.write(W.crlf("@echo off\nA:\\RUN.BAT\n"))
+        bfiles.append(os.path.join(stage, "RDCURUN.BAT"))
+    if a.ww:
+        shutil.copyfile(os.path.join(a.ww, "WINWDM.386"), os.path.join(stage, "WINWDM.386"))
+        bfiles.append(os.path.join(stage, "WINWDM.386"))
     fb = os.path.join(run, "data-b.img")
-    floppy.make(fb, [os.path.join(stage, "SETUP.REG")], label="STARTPRG")
+    floppy.make(fb, bfiles, label="STARTPRG")
     fl = os.path.join(run, "floppy.img")
-    out_floppy("w95", a.helper, progs, a.per, a.hold, fl, run)
+    out_floppy("w95", a.helper, progs, a.per, a.hold, fl, run, a.ww, startup, a.post.split("||") if a.post else ())
     d = stage_progs(a.progdir, progs, run)
     W.overlay(W.qemu_img_for(a.qemu), a.base, disk)
     W.say(run, "overlay on %s" % a.base)
@@ -475,8 +555,17 @@ def read(path):
     return open(path, "rb").read().decode("latin-1").replace("\r\n", "\n")
 
 
-def evaluate(run, progs, expect):
+def ww_checks(text):
+    """The NT registration step's answer (A:\\WWREG.TXT, HOSTCTL host register): made, or already there."""
+    ok = text is not None and re.search(r"registered the WDMHOST service|WDMHOST service is already there", text) is not None
+    return [("rdc-winwdm's host registered before the programs (HOSTCTL host register)", PASS if ok else FAIL,
+             (text or "no WWREG.TXT").strip()[:200])]
+
+
+def evaluate(run, progs, expect, ww_nt=False):
     res, kept = [], []
+    if ww_nt:
+        res += ww_checks(read(os.path.join(run, "floppy", "WWREG.TXT")))
     for i, p in enumerate(progs, 1):
         rt = read(os.path.join(run, "floppy", "R%d.TXT" % i))
         ot = read(os.path.join(run, "floppy", "O%d.TXT" % i))
@@ -494,14 +583,16 @@ def verdict(res):
 def finish(a, rc):
     run = os.path.abspath(a.run)
     progs = a.progs.split(",")
-    res, kept = evaluate(run, progs, a.expect) if rc in (0, 1) else ([], [])
+    res, kept = evaluate(run, progs, a.expect, a.op == "nt" and bool(a.ww)) if rc in (0, 1) else ([], [])
     if rc == 0 and (any(v == FAIL for _, v, _ in res) or not res):
         rc = 1
     result = {"kind": a.op, "system": a.system, "base": a.base, "expect": a.expect, "programs": kept,
-              "helper_sha256": W.sha256(a.helper), "harness_exit": rc, "verdict": verdict(res) if res else NOT_READ,
+              "helper_sha256": W.sha256(a.helper),
+              "winwdm_sha256": ({n: W.sha256(os.path.join(a.ww, n)) for n in ("WDMHOST.SYS", "HOSTCTL.EXE", "WINWDM.386")}
+                                if a.ww else None), "harness_exit": rc, "verdict": verdict(res) if res else NOT_READ,
               "checks": [{"what": w, "verdict": v, "detail": d} for w, v, d in res], "exit": rc}
     for p in progs:
-        result.setdefault("program_sha256", {})[p] = W.sha256(os.path.join(a.progdir, p))
+        result.setdefault("program_sha256", {})[split_prog(p)[0]] = W.sha256(os.path.join(a.progdir, split_prog(p)[0]))
     with open(os.path.join(run, "result.json"), "w") as f:
         json.dump(result, f, indent=1)
     for w, v, d in res:
@@ -530,6 +621,14 @@ def main():
         p.add_argument("--qemu", default="qemu-system-i386")
         p.add_argument("--port", type=int, default=0)
         p.add_argument("--per", type=int, default=60, help="seconds the helper gives each program")
+        p.add_argument("--ww", default="", help="folder with rdc-winwdm's WDMHOST.SYS, HOSTCTL.EXE and WINWDM.386: "
+                       "registered in the guest before the programs start")
+        p.add_argument("--post", default="", help="batch lines, '||' between them, run after the programs and "
+                       "before DONE (to copy a log of the guest to A:, whose .TXT files come back)")
+        p.add_argument("--keys", default="", help="NT only: QMP key names, comma separated, sent to the guest while "
+                       "the programs run (a wizard's Next, as 'ret')")
+        p.add_argument("--keys-after", type=int, default=30, help="seconds after the command before the first key")
+        p.add_argument("--keys-gap", type=int, default=8, help="seconds between keys")
         p.add_argument("--hold", type=int, default=4, help="seconds a dialog stays up before it is answered")
         if name == "nt":
             p.add_argument("--timeout", type=int, default=900)

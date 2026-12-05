@@ -222,6 +222,10 @@ HKR,,RdcUsbLinkKeep,0x00010003,1
 ; record 13 section 21): 1, the default, sends it; 0 gives it up after the
 ; same count. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
 HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
 ; The event ring's size (task 47.30; design record 13 sections 11.10 and
 ; 11.10.1): 256 the one-page ring, written by a fresh install from 3.5.0.0
 ; (an update keeps a 1024 an earlier release wrote); any other value the

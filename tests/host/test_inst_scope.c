@@ -11,6 +11,7 @@
 #include "../installer/rdcu_inst_core.h"
 #include "../installer/rdcu_inst_eng.h"
 #include "../installer/rdcu_inst_una.h"
+#include "../installer/rdcu_inst_wwdm.h"
 #include "../installer/di/rdcu_di_core.h"
 #include "../installer/rdcu_release.h"
 #include "rdcu_nodialog.h"
@@ -56,15 +57,16 @@ static LONG WINAPI fake_rtl_version(OSVERSIONINFOW *v)
     return 0;
 }
 
-#ifdef RDCU_SCOPE_98UP
 static OSVERSIONINFOA osv;
+static int gArgc, writes;
+static char **gArgv;
+static char output[16384];
+#ifdef RDCU_SCOPE_98UP
 static int hasNtClose;
 static const char *compatibilityRefusal =
     "Turn off compatibility mode for Setup and run it again.";
 static int compatibilityMessages;
-static int outMirror, gArgc, writes, messages, pauses, consoleInput, consoleOutput, consoleError;
-static char **gArgv;
-static char output[16384];
+static int outMirror, messages, pauses, consoleInput, consoleOutput, consoleError;
 
 static int std_is_console(DWORD handle)
 {
@@ -95,10 +97,15 @@ static void out_flush(void)
 {
 }
 
+#endif
+
 static INST_OPTS opts;
 static struct { int Nt, Arch; DWORD Major, Minor; } envNow;
-static int osKind, instWindow, reads;
-static const char root[] = "fixture";
+static int osKind, instWindow;
+#ifndef RDCU_SCOPE_98UP
+static int w95_begin(void) { return INST_EXIT_REFUSED; }
+static int wwdm_gate(int kind) { (void)kind; return INST_EXIT_REFUSED; }
+#endif
 
 static void out(const char *fmt, ...)
 {
@@ -111,9 +118,17 @@ static void out(const char *fmt, ...)
 
 static int fail(const char *message)
 {
+#ifdef RDCU_SCOPE_98UP
     say(message);
+#else
+    (void)message;
+#endif
     return INST_EXIT_REFUSED;
 }
+
+#ifdef RDCU_SCOPE_98UP
+static int reads;
+static const char root[] = "fixture";
 
 static int locate(void)
 {
@@ -238,7 +253,11 @@ static int fixture_fprintf(FILE *stream, const char *format, ...)
 
 #define CloseHandle fake_close
 #define fprintf fixture_fprintf
+#endif
+#define refusal_out out
 #include "installer_scope_routes.h"
+#undef refusal_out
+#ifdef RDCU_SCOPE_98UP
 #undef fprintf
 #endif
 
@@ -258,9 +277,7 @@ static void choose(DWORD platform, DWORD major, DWORD minor, DWORD build)
     version.dwMajorVersion = major;
     version.dwMinorVersion = minor;
     version.dwBuildNumber = build;
-#ifdef RDCU_SCOPE_98UP
     osv = version;
-#endif
 }
 
 static void check_version_reads(void)
@@ -341,7 +358,7 @@ static void check_refusal_pause(void)
     char *setListValue[] = { "fixture", "/set", "Name", "/list", NULL };
     unsigned i;
 
-    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 1998);
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char *argv[] = { "fixture", cases[i].Arg, cases[i].Value, NULL };
         int argc = cases[i].Value ? 3 : cases[i].Arg ? 2 : 1;
@@ -399,6 +416,8 @@ static void check_snapshot(void)
     }
 }
 
+#endif
+
 static void check_version_gates(void)
 {
     static const struct {
@@ -406,15 +425,17 @@ static void check_version_gates(void)
         const char *Label;
     } accepted[] = {
         {VER_PLATFORM_WIN32_WINDOWS, 4, 10, 2222, "genuine 98 SE passes all five gates"},
+        {VER_PLATFORM_WIN32_WINDOWS, 4, 10, 0x040007CEUL, "genuine 98 First Edition passes all five gates"},
         {VER_PLATFORM_WIN32_WINDOWS, 4, 90, 3000, "genuine Me passes all five gates"},
         {VER_PLATFORM_WIN32_NT, 5, 0, 2195, "genuine 2000 passes all five gates"},
         {VER_PLATFORM_WIN32_NT, 5, 1, 2600, "genuine XP passes all five gates"}
     };
-    static const DWORD genuine[][2] = {{0, 950}, {10, 0x040007CEUL}};
+    unsigned i;
+#ifdef RDCU_SCOPE_98UP
+    static const DWORD genuine[][2] = {{0, 950}};
     static const char *release2 = "This system is supported from release 2\n";
     OSVERSIONINFOA actual;
     int before, engineWrites;
-    unsigned i;
 
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950);
     ntVersion.dwPlatformId = VER_PLATFORM_WIN32_NT;
@@ -457,13 +478,17 @@ static void check_version_gates(void)
               wizard_begin() == INST_EXIT_REFUSED && script_begin() == INST_EXIT_REFUSED &&
               engine_begin() == INST_EXIT_REFUSED && messages == before + 4 &&
               writes == engineWrites && strcmp(output, release2) == 0,
-              i == 0 ? "genuine 95 receives the release 2 refusal" :
-                       "genuine 98 First Edition with no NT export receives the release 2 refusal");
+              "genuine 95 receives the release 2 refusal");
     }
+
+#endif
 
     for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
         hasNtModule = 1;
-        hasNtClose = hasRtlVersion = accepted[i].Platform == VER_PLATFORM_WIN32_NT;
+        hasRtlVersion = accepted[i].Platform == VER_PLATFORM_WIN32_NT;
+#ifdef RDCU_SCOPE_98UP
+        hasNtClose = hasRtlVersion;
+#endif
         choose(accepted[i].Platform, accepted[i].Major, accepted[i].Minor, accepted[i].Build);
         ntVersion.dwPlatformId = accepted[i].Platform;
         ntVersion.dwMajorVersion = accepted[i].Major;
@@ -474,12 +499,15 @@ static void check_version_gates(void)
               engine_begin() == CONTINUE, accepted[i].Label);
     }
 
+#ifdef RDCU_SCOPE_98UP
     choose(VER_PLATFORM_WIN32_NT, 6, 2, 9200);
     hasRtlVersion = 0;
     check(!inst_eng_os_read(&actual) && actual.dwOSVersionInfoSize == sizeof(actual),
           "NT 6.2 without RtlGetVersion is inexact and keeps the version size");
+#endif
 }
 
+#ifdef RDCU_SCOPE_98UP
 static void check_switch(char *arg, const char *message)
 {
     char *argv[] = { "fixture", arg };
@@ -494,7 +522,7 @@ static void check_policy(void)
 {
     static const unsigned long systems[][5] = {
         {0, 4, 0, 950, 1}, {0, 4, 0, 1111, 1},
-        {0, 4, 10, 0x040007CEUL, 1}, {0, 4, 10, 2221, 1},
+        {0, 4, 10, 0x040007CEUL, 0}, {0, 4, 10, 1997, 1},
         {0, 4, 10, 0x040008AEUL, 0}, {0, 4, 90, 3000, 0},
         {1, 3, 10, 511, 1}, {1, 3, 50, 807, 1},
         {1, 3, 51, 1057, 1}, {1, 4, 0, 1381, 1},
@@ -510,8 +538,7 @@ static void check_policy(void)
         check(v[4] ? reason && strcmp(reason, "This system is supported from release 2") == 0
                    : reason == NULL, "98-up version policy");
 #else
-        check(i == 2 ? reason && strstr(reason, "First Edition") != NULL
-                     : reason == NULL, "full version policy");
+        check(reason == NULL, "full version policy");
 #endif
     }
 }
@@ -521,12 +548,26 @@ int main(void)
     RdcuHostNoDialogs();
     check_policy();
     check_version_reads();
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 0x040007CEUL);
+    check(strcmp(package_file_rel("rdcuxhci.inf"), "fe\\rdcuxhci.inf") == 0,
+          "98 first edition selects its xHCI INF even with high build bits");
+    check(strcmp(package_file_rel("rdcuehci.inf"), "rdcuehci.inf") == 0,
+          "98 first edition keeps the ordinary EHCI INF path");
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 1999);
+    check(strcmp(package_file_rel("rdcuxhci.inf"), "rdcuxhci.inf") == 0,
+          "a later 4.10 build uses the original xHCI INF");
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 2222);
+    check(strcmp(package_file_rel("rdcuxhci.inf"), "rdcuxhci.inf") == 0,
+          "98 SE uses the original xHCI INF");
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 90, 3000);
+    check(strcmp(package_file_rel("rdcuxhci.inf"), "rdcuxhci.inf") == 0,
+          "ME uses the original xHCI INF");
+    check(di_system_supported("4.10.1998"), "helper accepts 98 first edition");
 #ifdef RDCU_SCOPE_98UP
     check(!di_system_supported("4.00.950") && !di_system_95("4.00.950"),
           "helper refuses the Windows 95 first release");
     check(!di_system_supported(" 4.00.1111 ") && !di_system_95("4.00.1111"),
           "helper refuses Windows 95 OSR2");
-    check(!di_system_supported("4.10.1998"), "helper refuses 98 First Edition");
     check(di_system_supported("4.10.2222") && di_system_supported("4.90.3000"),
           "helper accepts 98 SE and ME");
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950);
@@ -544,15 +585,14 @@ int main(void)
     check(engine_boot() == INST_EXIT_REFUSED, "boot run refuses NT 4.0");
     check(!boot_nt4_inventory(&version, locate, offers) && !reads,
           "NT 4.0 boot offers stop before reading the package");
-    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 0x040007CEUL);
-    check(setup_begin() == INST_EXIT_REFUSED, "Setup refuses First Edition");
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950);
     {
         char *audio[] = { "setup", "/drv:rdcuaud" };
         char err[160];
 
         check(inst_eng_parse(2, audio, err, sizeof(err)) == 0 &&
               engine_begin() == INST_EXIT_REFUSED && writes == 0,
-              "First Edition refuses the native Audio install before writing");
+              "Windows 95 refuses the native Audio install before writing");
         memset(&opts, 0, sizeof(opts));
     }
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 2222);
@@ -584,8 +624,8 @@ int main(void)
           !strstr(output, "/noaudio"), "scoped console help hides excluded switches");
     check_refusal_pause();
     check_snapshot();
-    check_version_gates();
 #endif
+    check_version_gates();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

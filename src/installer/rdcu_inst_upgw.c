@@ -13,6 +13,7 @@
 #include "rdcu_inst_regstr.h"
 
 #include "rdcu_inst_upgw.h"
+#include "rdcu_inst_core.h"
 #include "rdcu_inst_safew.h"
 #include "rdcu_inst_stk.h"
 
@@ -500,7 +501,8 @@ void inst_upgw_restore_point(int nt, unsigned long major,
 typedef HWND (WINAPI *UPGW_FINDWINDOW)(LPCSTR, LPCSTR);
 typedef BOOL (WINAPI *UPGW_POSTMESSAGE)(HWND, UINT, WPARAM, LPARAM);
 
-void inst_upgw_tree_close(int nt, void (*log)(const char *line))
+void inst_upgw_tree_close(int nt, unsigned long major,
+                          void (*log)(const char *line))
 {
     UPGW_FINDWINDOW findWindow = NULL;
     UPGW_POSTMESSAGE postMessage = NULL;
@@ -512,7 +514,7 @@ void inst_upgw_tree_close(int nt, void (*log)(const char *line))
     /* xHCI98's names (its inst_core.h, INST_TRAY_QUIT_NT, _9X and
      * INST_TRAY_CLASS). */
     ev = OpenEventA(EVENT_MODIFY_STATE, FALSE,
-                    nt ? "Global\\Xhci98TrQuit" : "Xhci98TrQuit");
+                    inst_obj_name("Global\\Xhci98TrQuit", nt, major));
     if (ev != NULL) {
         SetEvent(ev);
         CloseHandle(ev);

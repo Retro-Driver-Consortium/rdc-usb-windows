@@ -7,7 +7,7 @@ from ..pins import repo_bytes
 
 
 SCREEN_SOURCE = Path(__file__).resolve().parents[2] / "screens.py"
-SCREEN_SHA256 = "f8b80c291427c4cf54950a56f85e35569a0411515a370705f73dd03c875fab6b"
+SCREEN_SHA256 = "0b2e5e8ec536c500fd457a2b5fde3c760c4ab1cfddc6bbcf75be262ff648faf9"
 
 
 def _load_screens():

@@ -278,7 +278,8 @@ int main(int argc, char **argv)
     in_job_fn in_job = NULL;
     FILE *log;
     long baseline = 0, answered = 0, position = 0, audio_retry = -1;
-    int setup = argc == 3 && !strcmp(argv[1], "--setup");
+    int install = argc == 4 && !strcmp(argv[1], "--setup") && !strcmp(argv[3], "--install");
+    int setup = (argc == 3 && !strcmp(argv[1], "--setup")) || install;
     PROCESS_INFORMATION child;
     STARTUPINFOA start;
     struct dialog prompt;
@@ -337,7 +338,8 @@ int main(int argc, char **argv)
     if (setup) {
         if (strlen(argv[2]) != 1 || argv[2][0] < 'A' || argv[2][0] > 'Z')
             return 125;
-        sprintf(setup_cmd, "%c:\\PKG\\TOOLS\\RDCUINST\\RDCUWIZ.EXE /unattended /upgrade", argv[2][0]);
+        sprintf(setup_cmd, "%c:\\PKG\\TOOLS\\RDCUINST\\RDCUWIZ.EXE /unattended%s", argv[2][0],
+                install ? "" : " /upgrade");
         command = setup_cmd;
         in_job = (in_job_fn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsProcessInJob");
         job = CreateJobObjectA(NULL, NULL);

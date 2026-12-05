@@ -12,7 +12,6 @@ param(
     [Parameter(Mandatory=$true)][string]$CacheDir,
     [ValidateRange(1, 1024)][int]$Jobs = [Environment]::ProcessorCount,
     [string]$GateEvidence = "",
-    [string]$GatesWaived = "",
     [string]$Previous = "",
     [string]$Readme = "",
     [string]$CoreDir = $env:RDCU_CORE_ROOT,
@@ -69,9 +68,6 @@ if ($WholeCheckSuite) { $prepareArgs += "--whole-check-suite" }
 if ($Tag) { $prepareArgs += "--tag=$Tag" }
 if ($Commit) { $prepareArgs += "--commit=$Commit" }
 if ($Version) { $prepareArgs += "--version=$Version" }
-# A maintainer's recorded waiver of undecided gates: the reason is written into the
-# gates log, the cut report and the release record. A failing gate is never waived.
-if ($GatesWaived) { $prepareArgs += "--gates-waived=$GatesWaived" }
 foreach ($arg in @(
     @("--gate-evidence", $GateEvidence), @("--previous", $Previous),
     @("--readme", $Readme), @("--boot-inputs", $BootInputs)
@@ -86,10 +82,13 @@ $hadReport = $false
 $success = $false
 try {
     if ($Sign -eq "Release") {
+        # Fail before the long build when the key is missing; the password is asked later,
+        # when the checks and the build have passed and signing is the next step.
         $ReleaseKeyDir = Absolute $ReleaseKeyDir
-        $releasePassword = Read-Host "Password for the Windows release key" -AsSecureString
-        if ($null -eq $releasePassword -or $releasePassword.Length -eq 0) { throw "An empty password is refused" }
-        $releasePassword.MakeReadOnly()
+        $keyBase = Join-Path $ReleaseKeyDir "rdc-usb-windows-sha1-test-20000101-to-20391231"
+        foreach ($keyFile in @("$keyBase.pfx", "$keyBase.cer")) {
+            if (-not (Test-Path -LiteralPath $keyFile -PathType Leaf)) { throw "Release key file missing: $keyFile" }
+        }
     }
     # The interpreter receives paths and release metadata only.
     [void][IO.Directory]::CreateDirectory($Out)
@@ -103,6 +102,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Release preparation failed. See $report" }
 
     $metadata = Get-Content -LiteralPath (Join-Path $Out "cut.json") -Raw | ConvertFrom-Json
+    if ($Sign -eq "Release") {
+        # The cut stops here and asks: signing is the maintainers' step.
+        Write-Host "Checks and build passed. Signing is the maintainers' step."
+        $releasePassword = Read-Host "Password for the Windows release key" -AsSecureString
+        if ($null -eq $releasePassword -or $releasePassword.Length -eq 0) { throw "An empty password is refused" }
+        $releasePassword.MakeReadOnly()
+    }
     $log = Join-Path $Out "logs\sign.log"
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $signed = $false

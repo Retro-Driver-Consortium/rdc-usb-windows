@@ -19,14 +19,11 @@ rdcuprn.sys=1
 rdcuprmn.dll=1
 [DestinationDirs]
 RDCUPRN.Copy=10,System32\Drivers
-RDCUPRN.Monitor=10,System
 [RDCUPRN.Copy]
 rdcuprn.sys
-[RDCUPRN.Monitor]
-rdcuprmn.dll
 
 [RDCUPRN]
-CopyFiles=RDCUPRN.Copy,RDCUPRN.Monitor
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
 AddReg=RDCUPRN.AddReg
 [RDCUPRN.AddReg]
 HKR,,DevLoader,,*WDMKIT

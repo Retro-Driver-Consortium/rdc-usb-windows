@@ -3,7 +3,8 @@
 # 19.2 and 25.7), read by scripts/check-imports.ps1 on every run that is
 # not -Report, as systems-user.list is. One line per list: the list's file
 # name, then the systems its program loads on, comma-separated, each a
-# column of docs/gap-analysis/win16-exports.csv as written in its header.
+# column of docs/gap-analysis/win16-exports.csv or the first-edition
+# supplement beside this map (win16-exports-98fe.csv).
 # Every row of the list, whatever its flavours, must be defined by its
 # module on each system named (a row is an ordinal, #n), and the first
 # word of the row's notes, the name the import library that bound it gives
@@ -14,10 +15,10 @@
 #
 # RDCUDI.EXE, the device install helper: Windows 95's first release and
 # OSR2, where design record 0057, step 5, has it install the controllers
-# under rdc-winwdm. 98 SE and ME are not named: their table is not made
-# here.
+# under rdc-winwdm, and Windows 98 first edition (design record 0226).
+# The first-edition supplement comes from win16exports.py --system w98fe.
 #
 # LIST                       SYSTEMS
 
-rdcudi.exe-win16.allow       95 RTM, 95 OSR2
+rdcudi.exe-win16.allow       95 RTM, 95 OSR2, 98 FE
 rdcupg.dll-win16.allow       95 RTM, 95 OSR2

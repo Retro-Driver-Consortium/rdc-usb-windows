@@ -157,6 +157,10 @@
  * given up after the same count (0); absent, or anything but a DWORD 0, is
  * 1. Read at every start. */
 #define HCD_VALUE_SS_FLAP       L"RdcUsbSsFlapFallback"
+#define HCD_VALUE_U2_FLAP_GUARD L"RdcUsbUsb2FlapGuard"
+#define HCD_VALUE_U2_FLAP_COUNT L"RdcUsbUsb2FlapCount"
+#define HCD_VALUE_U2_FLAP_WINDOW L"RdcUsbUsb2FlapWindowMs"
+#define HCD_VALUE_U2_FLAP_BACKOFF L"RdcUsbUsb2FlapBackoffMs"
 /* Task 45.45 (design record 08 section 14): the command-state checker
  * (hcd_strict.c), written by both INFs at 1: only a DWORD 0 turns it off;
  * absent, another number, another type or a failed read is on. Read at
@@ -895,6 +899,23 @@ static VOID hcdReadValues(PHCD_CONTROLLER hc, ULONG readStage)
     status = hcdReadDword(hc, HCD_VALUE_SS_FLAP, &value);
     hc->Core->SsFlapFallback = (NT_SUCCESS(status) && value == 0) ? 0UL : 1UL;
     XhciLogNote(ext, "link.flap.fallback", hc->Core->SsFlapFallback);
+
+    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_GUARD, &value);
+    hc->Core->Usb2FlapGuard = (NT_SUCCESS(status) && value == 0)
+                             ? 0UL : XHCI_USB2_FLAP_GUARD_DEFAULT;
+    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_COUNT, &value);
+    hc->Core->Usb2FlapCount = NT_SUCCESS(status)
+                             ? XhciUsb2FlapClampCount(value)
+                             : XHCI_USB2_FLAP_COUNT_DEFAULT;
+    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_WINDOW, &value);
+    hc->Core->Usb2FlapWindowMs = NT_SUCCESS(status)
+                                ? XhciUsb2FlapClampWindowMs(value)
+                                : XHCI_USB2_FLAP_WINDOW_MS_DEFAULT;
+    status = hcdReadDword(hc, HCD_VALUE_U2_FLAP_BACKOFF, &value);
+    hc->Core->Usb2FlapBackoffMs = NT_SUCCESS(status)
+                                 ? XhciUsb2FlapClampBackoffMs(value)
+                                 : XHCI_USB2_FLAP_BACKOFF_MS_DEFAULT;
+    XhciLogNote(ext, "usb2.flap.enabled", hc->Core->Usb2FlapGuard);
 
     /* Task 38.11: latched in the extension, which this start has zeroed
      * and which no in-place reinitialization zeroes again, so every version
@@ -3967,6 +3988,22 @@ VOID HcdPowerGateEnter(PHCD_CONTROLLER hc)
     }
 }
 
+/* IRQL: PASSIVE_LEVEL; no spin lock or gate held on entry. The worker
+ * can retry admission on its next pass, so it never works unowned.
+ * The timeout trace can take the controller lock. */
+ULONG HcdPowerGateWorkerEnter(PHCD_CONTROLLER hc)
+{
+    if (!HcdWaitEventBounded(&hc->PowerGate, 5000UL, "gate.power.poll.cap")) {
+        XhciLogNote(&hc->Core->Hc, "gate.power.timeout", 0);
+        return 0;
+    }
+    if (hc->Core->ThreadStop) {
+        HcdPowerGateLeave(hc);
+        return 0;
+    }
+    return 1;
+}
+
 /* The release is counted first, while this caller still holds the gate
  * (50.32 (eject wait): the door tells one hold from the next by the count).
  * IRQL: <= DISPATCH_LEVEL. */
@@ -4600,7 +4637,6 @@ static VOID NTAPI hcdThread(PVOID Context)
          * bodies takes it, and every powered state they and the pass read
          * is read under it, so none can pass and then lose to a power-down
          * (batch (b)). */
-        HcdPowerGateEnter(hc);
         /* The contract's work entry (design record 0060, section 4): the
          * request cancels' hardware parts, the core's pre-pass and the
          * enumeration's service, inside the power gate as before, on every
@@ -4610,13 +4646,13 @@ static VOID NTAPI hcdThread(PVOID Context)
          * inside this gate (rdcu_hcd_power.c), so no work entry runs during
          * either (rdcuhost.h, the contexts). Its not-before time is this
          * thread's period. */
-        {
+        if (HcdPowerGateWorkerEnter(hc)) {
             RDCU_U32 notBefore;
 
             notBefore = 0;
             (VOID)RdcuCtlWork(hc->Ctl, &notBefore);
+            HcdPowerGateLeave(hc);
         }
-        HcdPowerGateLeave(hc);
 #endif
         HcdCountersHostTrace(hc);
         /* The continuous sink (26-A.8): whatever the producers recorded
@@ -4633,8 +4669,6 @@ static VOID NTAPI hcdThread(PVOID Context)
     /* The only arming party leaves: the root links' deadline is stopped
      * with it (task 33.3), as its kernel timer was cancelled. */
     XhciDeadlineStop(&hc->Core->LinkRecoverTimer);
-    /* No root hub waits on a thread that is gone (HcdEnumDetach). */
-    RdcuSvcEventSet((RDCU_HOST *)hc, &hc->Core->EnumDetachDone);
 #if defined(_M_IX86)
     /* 98 SE and ME, where the stop joins ThreadExited alone: nothing of the
      * image runs after its signal (record 15 section 4.5.22). Wherever the
@@ -4826,7 +4860,7 @@ static VOID hcdThreadStop(PHCD_CONTROLLER hc)
     /* Task 50.38: the trigger reader, once nothing takes its readings. */
     HcdInjReaderStop(hc);
 #endif
-    /* Detach reads this state if its wait misses the exit signal. */
+    /* Publish the join. RdcuCtlStop acknowledges detach after its drop. */
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     hc->Core->ThreadRunning = 0;
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
@@ -5565,7 +5599,9 @@ static VOID hcdStopBody(PHCD_CONTROLLER hc)
     HcdPowerGateEnter(hc);
     /* The contract's stop (design record 0060, section 4), the gate held
      * as its adapter expects; the controller told gone when the cancel
-     * word says so (a surprise removal), else stopped. */
+     * word says so (a surprise removal), else stopped. HcdEnumDrop
+     * publishes the root-hub teardown acknowledgement after dropping
+     * devices, so the hub can release its PDOs. */
     proven = RdcuCtlStop(hc->Ctl,
                          (hc->CancelGone != 0) ? RDCU_TRUE : RDCU_FALSE)
                  ? 1UL

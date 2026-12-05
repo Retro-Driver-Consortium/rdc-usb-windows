@@ -86,7 +86,7 @@ def check_scoped_tree(root):
             check_scoped_setup(name, path.read_bytes())
 
 
-def extract(archive, target, deny=None, published=False):
+def extract(archive, target, deny=None, published=False, require_fe=True):
     with zipfile.ZipFile(archive) as z:
         entries = {}
         for entry in z.infolist():
@@ -111,6 +111,8 @@ def extract(archive, target, deny=None, published=False):
         if published:
             required |= PUBLISHED_ROOT
         required |= TREE_REQUIRED
+        if require_fe:
+            required.add("98-me/fe/rdcuxhci.inf")
         if not required <= entries.keys():
             raise ValueError(f"Incomplete release base: {sorted(required - entries.keys())}")
         if deny is not None:
@@ -168,7 +170,12 @@ def main():
         deny = re.compile(rule.read_text(encoding="ascii").strip(), re.IGNORECASE)
     a.destination.mkdir(parents=True, exist_ok=False)
     target = a.destination / "base"
-    payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published)
+    # Unversioned build outputs use the current layout. The implicit
+    # published filename is the original 0.1.1.0 download.
+    require_fe = (tuple(map(int, a.version.split("."))) >= (0, 1, 3, 0)
+                  if a.version else not published)
+    payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published,
+                                require_fe=require_fe)
     (target / SUMS).write_bytes(manifest)
     check_tree(target, payload, deny)
 

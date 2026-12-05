@@ -97,7 +97,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/02/2026"
+$script:ClassReleaseDate = "12/04/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -355,7 +355,7 @@ function Test-DriverVerDates {
             $text = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::ASCII)
             if ($ClassInfHashes.Count -gt 0) {
                 $rel = $f.FullName.Substring($prefix).Replace('\', '/')
-                $ref = if ($rel -eq "winwdm/rdcumsio.inf") { "98-me/rdcumsio.inf" } else { $rel }
+                $ref = $rel
                 if ($ClassInfHashes.ContainsKey($ref)) {
                     $remaining.Remove($ref)
                     $pinnedCount++

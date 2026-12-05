@@ -8,12 +8,13 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inf_media import absolute_folder, projected_matches
+from inf_media import LINE_CHARS, SPACE, absolute_folder, projected_matches
 from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
                            image_version, inf_version, package_problem, unchanged_files)
 from profiles import disks, drivers, previous_bindings, replacement_files
 
 OLD = re.compile(r"(?:xhci(?:98|uas|hlpr|msi)\w*|stor98\w*)", re.I)
+DRIVER_VER_VALUE = re.compile(rb"^[ \t]*DriverVer[ \t]*=[ \t]*(.*)", re.I)
 
 
 @dataclass
@@ -153,7 +154,56 @@ def install_folders(root, label, notes):
     return (long_path,)
 
 
-def inf_matches(package, path, got, folders):
+def late_inf(original, section, copy):
+    # late_inf_read scans the first matching section and requires exactly one
+    # CopyFiles directive. Only the physical line is removed from the source.
+    if b"\0" in original:
+        return None
+    rows = original.split(b"\n")
+    inside = False
+    copy_line = None
+    for index, row in enumerate(rows):
+        plain = row.partition(b";")[0][:LINE_CHARS - 1].strip(SPACE).lower()
+        if not inside:
+            header = re.match(rb"\[([^]]*)\]", plain)
+            inside = header is not None and header[1].strip(SPACE) == section
+            continue
+        if plain.startswith(b"["):
+            break
+        key, equals, value = plain.partition(b"=")
+        if equals and key.rstrip(SPACE) == b"copyfiles":
+            if copy_line is not None or value.lstrip(SPACE) != copy:
+                return None
+            copy_line = index
+    if copy_line is None:
+        return None
+    return b"\n".join(rows[:copy_line]) + b"\n" + b"\n".join(rows[copy_line + 1:])
+
+
+def late_uas_bridge_inf(original):
+    return late_inf(original, b"child", b"child.copy")
+
+
+def inf_without_driver_ver_value(data):
+    """Keep all INF bytes except the single [Version] DriverVer value."""
+    rows = data.split(b"\n")
+    in_version = False
+    found = False
+    for index, row in enumerate(rows):
+        plain = row.partition(b";")[0].rstrip(SPACE)
+        header = re.fullmatch(rb"[ \t]*\[([^]]*)\]", plain)
+        if header:
+            in_version = header[1].strip(SPACE).lower() == b"version"
+        value = DRIVER_VER_VALUE.match(plain)
+        if value:
+            if not in_version or found or not value[1] or value[1].endswith(b"\\"):
+                return None
+            rows[index] = row[:value.start(1)] + row[value.end(1):]
+            found = True
+    return b"\n".join(rows) if found else None
+
+
+def inf_matches(package, path, got, folders, *, previous=None):
     if got is None or path not in package.inventory:
         return False
     expected = package.read(path)
@@ -162,15 +212,26 @@ def inf_matches(package, path, got, folders):
                    for folder in folders]
     if path == "98-me/rdcuxhci.inf":
         projections.extend(folders)
-    matches = got == expected or any(projected_matches(expected, got, folder)
-                                     for folder in projections)
-    if not matches:
+    # The 9x offer list stages function drivers in INST_9X_OFFER_DIR.
+    if re.fullmatch(r"usbdrv/(?!bot/|storage/)[^/]+/98-me/(?!readme\.)[^/]+\.inf", path):
+        projections.extend(folder.rstrip(b"\\") + b"\\USBDRV\\98-ME" for folder in folders)
+    matches = (got == expected or
+               any(projected_matches(expected, got, folder) for folder in projections) or
+               (path == "usbdrv/uas/98-me/rdcuasio.inf" and got == late_uas_bridge_inf(expected)) or
+               (path == "usbdrv/uas/98-me/rdcuas.inf" and
+                got == late_inf(expected, b"uas.dev", b"uas.copyfiles")))
+    if matches:
+        version = inf_version(expected)
+        return version is not None and inf_version(got) == version
+    if previous is None or path not in previous.inventory:
         return False
-    version = inf_version(expected)
-    return version is not None and inf_version(got) == version
+    candidate_inf = inf_without_driver_ver_value(expected)
+    return (candidate_inf is not None and
+            candidate_inf == inf_without_driver_ver_value(previous.read(path)) and
+            inf_matches(previous, path, got, folders))
 
 
-def identity(root, package, role, node, folders):
+def identity(root, package, role, node, folders, *, previous=None):
     if not node.started or node.service != role.service:
         return False
     if any(path and path not in package.inventory for path in (role.inf, role.image)):
@@ -179,7 +240,7 @@ def identity(root, package, role, node, folders):
         inf = blob(root, node.inf_blob)
         if not inf:
             return None
-        if not inf_matches(package, role.inf, inf, folders):
+        if not inf_matches(package, role.inf, inf, folders, previous=previous):
             return False
     if role.image:
         expected = package.read(role.image)
@@ -330,7 +391,7 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
         notes = []
     previous_folders = install_folders(root, "PREV", notes) if nine else ()
     candidate_folders = install_folders(root, "CAND", notes) if nine else ()
-    roles = drivers(name)
+    roles = drivers(name, previous)
     if checks is None:
         checks = dict.fromkeys(leg["required_checks"])
     before = snapshot(root, "A")
@@ -404,12 +465,15 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
     if after is None:
         return checks
     final = {r.role: role_nodes(after, r) for r in roles}
+    # Windows 2000 and XP can replace the image in place and retain the bound INF.
+    previous_inf = previous if leg["os"] in ("xp", "2000") else None
     replaced = {}
     for role in roles:
         earlier = {n.instance: n for n in baseline[role.role]}
         current = {n.instance: n for n in final[role.role]}
         replaced[role.role] = (earlier.keys() == current.keys() and
-                               all_read(identity(root, candidate, role, n, candidate_folders)
+                               all_read(identity(root, candidate, role, n, candidate_folders,
+                                                 previous=previous_inf)
                                         for n in current.values()))
         if replaced[role.role] and not role.image:
             # XP's BOT and CDC and Windows 10's UASPStor keep the in-box image.
@@ -422,6 +486,17 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
                     replaced[role.role] = False
                     break
     replacement = all_read(replaced.values())
+    # A role only the candidate ships (the previous release's manifest does not list it) has no baseline
+    # to replace: the candidate's own binding is what is checked, in the final snapshot.
+    present = {r.role for r in roles}
+    for row in previous_bindings(name, candidate):
+        if row.role in present:
+            continue
+        nodes = role_nodes(after, row)
+        fresh = bool(nodes) and all_read(identity(root, candidate, row, n, candidate_folders) for n in nodes)
+        if fresh is not True:
+            notes.append("candidate-only binding not established for " + row.role)
+        replacement = all_read((replacement, fresh))
     if nine:
         replacement = all_read((replacement, consumed(root, roles)))
     if name == "10x64-restage":
@@ -543,7 +618,7 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
             image = drivers(leg["id"])[0].image
             previous_problem = package_problem(previous, image, "previous")
             candidate_problem = package_problem(candidate, image, "candidate")
-            same = unchanged_files(replacement_files(leg["id"]), previous.inventory, candidate.inventory)
+            same = unchanged_files(replacement_files(leg["id"], previous), previous.inventory, candidate.inventory)
             assess(leg, root, previous, candidate, checks, notes)
         error = result.get("rig_error") or previous_problem or candidate_problem
         if candidate_problem and setup_rejected_qemu(root):

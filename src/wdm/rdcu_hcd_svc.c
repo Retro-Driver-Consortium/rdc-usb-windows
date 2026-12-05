@@ -40,7 +40,7 @@ VOID HcdRelativeMs(PLARGE_INTEGER due, ULONG milliseconds)
 /* Wait once so the caller can recheck its clock, cancel or stop state.
  * NTKERN can return immediately with an unsatisfied event. IRQL:
  * PASSIVE_LEVEL, no spin lock held or taken. */
-VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due)
+NTSTATUS HcdWaitYield(PKEVENT event, PLARGE_INTEGER due)
 {
     LARGE_INTEGER retry;
     NTSTATUS status;
@@ -50,6 +50,7 @@ VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due)
         HcdRelativeMs(&retry, 1);
         (VOID)KeDelayExecutionThread(KernelMode, FALSE, &retry);
     }
+    return status;
 }
 
 /*
@@ -70,7 +71,8 @@ VOID HcdWaitYield(PKEVENT event, PLARGE_INTEGER due)
  * unsatisfied returns in a row the wait is abandoned and the caller goes on
  * unowned, as every gate did before its wait was checked, and records it.
  *
- * Returns the number of unsatisfied returns. IRQL: PASSIVE_LEVEL.
+ * Returns the number of unsatisfied returns. IRQL: PASSIVE_LEVEL, no spin
+ * lock held or taken.
  */
 ULONG HcdWaitEvent(PKEVENT event, ULONG bound)
 {
@@ -91,6 +93,33 @@ ULONG HcdWaitEvent(PKEVENT event, ULONG bound)
 }
 
 
+/* IRQL: PASSIVE_LEVEL; no spin lock held or taken. Only a satisfied
+ * wait consumes the signal. The nominal budget detects a stopped clock. */
+ULONG HcdWaitEventBounded(PKEVENT event, ULONG ms, const char *trace)
+{
+    RDCU_WSVC_POLL poll;
+    LARGE_INTEGER due;
+
+    RdcuWsvcPollBegin(&poll, RdcuSvcClockMs(), ms, HCD_PNP_WAIT_SLICE_MS);
+    HcdRelativeMs(&due, HCD_PNP_WAIT_SLICE_MS);
+    for (;;) {
+        if (HcdWaitYield(event, &due) == STATUS_SUCCESS) {
+            return 1;
+        }
+        if (RdcuWsvcPollDue(&poll, RdcuSvcClockMs(), RdcuSvcStall)) {
+            HcdRelativeMs(&due, 0);
+            if (KeWaitForSingleObject(event, Executive, KernelMode, FALSE,
+                                      &due) == STATUS_SUCCESS) {
+                return 1;
+            }
+            (VOID)RdcuSvcLogLine(trace);
+            return 0;
+        }
+    }
+}
+
+
+/* --------------------------------------------------------------------- */
 /* PCI configuration space                                                */
 /* --------------------------------------------------------------------- */
 
@@ -987,14 +1016,24 @@ static VOID hcdWaitSlice(PVOID ctx, RDCU_WSVC_U32 ms)
     HcdWaitYield(&w->Event->Wake, &due);
 }
 
+/* IRQL: PASSIVE_LEVEL; no spin lock held on entry. XhciLogNote takes
+ * the controller lock when recording the cap. */
+static VOID hcdWaitCapped(PVOID ctx)
+{
+    HCD_WAIT_CTX *w;
+
+    w = (HCD_WAIT_CTX *)ctx;
+    XhciLogNote(&w->Hc->Core->Hc, "svc.event.poll.cap", 0);
+}
+
 static const RDCU_WSVC_WAIT_OPS hcdWaitOps = {
-    hcdWaitDecide, hcdWaitClock, hcdWaitSlice
+    hcdWaitDecide, hcdWaitClock, hcdWaitSlice, RdcuSvcStall, hcdWaitCapped
 };
 
 /* Signalled, timed out, or cancelled (rdcuhost.h, "Waits that end early"),
  * decided in one hold before each slice and after the last (hcdWaitDecide).
- * A signalled detach notification survives cancellation. Other waits give
- * cancellation precedence. A cancelled or timed out wait leaves the
+ * Cancellation takes precedence over the event. The core checks detach
+ * acknowledgement even after cancellation. A cancelled or timed out wait leaves the
  * event as it was; the slices wait on the event's
  * wake, at most HCD_WAIT_SLICE_MS each so that the word is read again, the
  * time left measured on the contract's clock (Windows 98 may answer a wait
@@ -1029,7 +1068,7 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *host, RDCU_EVENT *ev, RDCU_U32 ms)
  * below half the clock's range. */
 #define HCD_SLEEP_PIECE_MS (400000UL - HCD_SLEEP_CLOCK_STEP_MS - 1UL)
 
-/* At least `ms`, never reported early (rdcuhost.h): a relative delay may
+/* At least `ms` (rdcuhost.h): a relative delay may
  * end up to a clock tick before its time, so each piece of at most
  * HCD_SLEEP_PIECE_MS is measured on the contract's clock, from a first read
  * that may lag the piece's real start by up to a step and a millisecond,
@@ -1037,17 +1076,23 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *host, RDCU_EVENT *ev, RDCU_U32 ms)
  * the controller's cancel event, or inside the stop and the release its
  * gone event, so that the cancel word ends it at once (design record 0060,
  * section 4): RDCU_WAIT_CANCELLED then, else
- * RDCU_WAIT_ELAPSED. The core's moved enumeration sleeps through it
+ * RDCU_WAIT_ELAPSED. On a verified stopped clock, measure the remainder
+ * with guaranteed short stalls. The core's moved enumeration sleeps through it
  * (rdc-usb-core's xhci_enumctl.c, its record 0050, pair 2). IRQL:
- * PASSIVE_LEVEL, no spin lock held. */
+ * PASSIVE_LEVEL, no spin lock held on entry. The cap trace can take
+ * the controller lock. */
 RDCU_U32 RdcuSvcSleep(RDCU_HOST *host, RDCU_U32 ms)
 {
     PHCD_CONTROLLER hc;
+    RDCU_WSVC_POLL poll;
     LARGE_INTEGER due;
     ULONG piece;
     ULONG start;
+    ULONG now;
     ULONG need;
     ULONG gone;
+    ULONG stalls;
+    int waited;
 
     hc = (PHCD_CONTROLLER)host;
     while (ms != 0) {
@@ -1055,14 +1100,33 @@ RDCU_U32 RdcuSvcSleep(RDCU_HOST *host, RDCU_U32 ms)
         ms -= piece;
         need = piece + HCD_SLEEP_CLOCK_STEP_MS + 1UL;
         start = RdcuSvcClockMs();
+        RdcuWsvcPollBegin(&poll, start, need, need);
+        waited = 0;
         for (;;) {
             if (hcdWaitEnds(hc)) {
                 return RDCU_WAIT_CANCELLED;
             }
-            gone = RdcuSvcClockMs() - start;
+            now = RdcuSvcClockMs();
+            gone = now - start;
             if (gone >= need) {
                 break;
             }
+            if (waited && RdcuWsvcPollDue(&poll, now, RdcuSvcStall)) {
+                XhciLogNote(&hc->Core->Hc, "svc.sleep.poll.cap", need);
+                stalls = (need - gone) * 20UL;
+                while (stalls != 0) {
+                    if (hcdWaitEnds(hc)) {
+                        return RDCU_WAIT_CANCELLED;
+                    }
+                    RdcuSvcStall(50UL);
+                    stalls--;
+                }
+                if (hcdWaitEnds(hc)) {
+                    return RDCU_WAIT_CANCELLED;
+                }
+                break;
+            }
+            waited = 1;
             HcdRelativeMs(&due, need - gone);
             HcdWaitYield(hc->StopWaits ? &hc->GoneEvent : &hc->CancelEvent,
                          &due);

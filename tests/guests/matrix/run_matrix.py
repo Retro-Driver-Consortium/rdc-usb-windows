@@ -994,6 +994,11 @@ def evaluate(d):
     res['remove'] = 'exit %s' % exits.get('cm-remove', '-')
     res['rescan'] = 'exit %s; %s; kbd %s; mouse %s' % (
         exits.get('cm-rescan', '-'), stick('stick-rescan', 'RAND4.BIN'), c('kbd-rescan'), mv('mouse-rescan'))
+    if (os.path.basename(os.path.normpath(d)) in ('8164', '1064pc') and 'FAIL' in res['rescan']
+            and 'reinstall-rescan' not in exits):
+        # 8.1 and 10 carry their own xHCI driver: after a remove and rescan the controller is on it again
+        # (docs/using/troubleshooting.md, issue 0030); Setup /xhci puts this package's driver back.
+        res['rescan'] += ' (8.1 and 10: returns to the inbox USBXHCI, recover with Setup /xhci)'
     th = tree_lines(logs, 'tree-hub')
     hub = find(th, r'VID_0409&PID_55AA')
     hubc = find(th, r'RDCUXHCI_HUB')
@@ -1019,6 +1024,11 @@ def evaluate(d):
     res['props'] = ', '.join(sorted(set(l.split()[3] for l in lines if l.startswith('E0 WANT shot props-')))) or '-'
     res['bind'] = 'hub start %s; reinstall %s (exit %s); cold start %s' % (
         c('bind-boot3'), c('bind-reinstall'), exits.get('reinstall', '-'), c('bind-cold'))
+    if 'reinstall-rescan' in exits:
+        # 8.1 and 10: the return to the inbox USBXHCI after the rescan is expected; the package is put back at once
+        res['bind'] = 'after the rescan: inbox %s, reinstall exit %s, back on rdcuxhci %s; ' % (
+            c('rescan-inbox'), exits.get('reinstall-rescan', '-'),
+            c('bind-reinstall-rescan')) + res['bind']
     res['cold'] = 'kbd %s; stick %s' % (c('ckbd'), stick('stick-cold', 'RAND7.BIN'))
     # The notes as the report's "RDC USB driver log" holds them, at the
     # start of phase 2 and at the cold start; every value seen is listed.

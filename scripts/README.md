@@ -85,8 +85,40 @@ uses the certificate under -ReleaseKeyDir. Test uses -TestPfx and
 -TestPasswordFile, or RDCU_TESTSIGN_PFX and RDCU_TESTSIGN_PASSWORD_FILE.
 A rehearsal takes -Commit <40-hex> -DryRun. It reports failed checks
 and audits, continues through the signing and record steps, and exits 1
-if any step failed. It can finish with undecided gate evidence. Real cuts
-require PASS from both suites for the candidate commit.
+if any step failed. It can finish with undecided gate evidence.
+
+A real cut signs the final cut first and needs no gate evidence: with none
+the gates are recorded as GATES PENDING (the cut report row says WARN
+(PENDING)). Evidence that is given but stale, incomplete or for another
+commit or payload, and any failing suite, still refuse the cut. After the
+guest gates have run on the signed ZIP, scripts\release-cut-gates.ps1
+-Out <Out> -GateEvidence <folder> (release-cut.py record-gates) judges the
+evidence against the cut commit, the unsigned payload hash and the signed
+ZIP's SHA-256. PASS rewrites <Out>\record to say the gates passed on that
+download (the earlier record stays as record-pending); any other result
+exits 1: recut. There is no waiver of gates.
+
+scripts\release-run.ps1 is the one release script (roadmap tasks 13.15,
+13.17 and 13.18). It takes the release-cut.ps1 inputs plus -Site, -Queue and
+-PreviousZip and runs the cut, then scripts\release-guest-gates.ps1 (python
+release-guest-gates.py) on the signed ZIP: the tests\guests stress, upgrade
+and install suites are submitted together through guestq as release-blocking
+rounds, collected, held to every required leg (and, with --previous, to the
+native upgrade legs over the previous release), copied to <Out>\gate-evidence
+and recorded with record-gates. The checks, the shipped-variant build and the
+host suites run in parallel inside the cut; with -Sign Release the cut stops
+after them and asks for the key password, so the maintainers sign. The
+recorded gates add docs/testing/release-install-<version>.md (archive, guest
+Windows version and architecture, install path, result for each install leg)
+to the record patch and link it from the release's section of
+releases\README.md. -DryRun plans the guest suites and queues nothing.
+RELEASE-RUN-REPORT.txt gives each phase's seconds. Fixtures:
+tests\test-release-guest-gates.py and tests\test-release-cut.py.
+
+Every PE image of the shipped build is stamped from the commit's time
+(scripts\stamp-pe.py, run on each target's outputs by build-release.py;
+SOURCE_DATE_EPOCH overrides), so any build of a commit gives the same
+payload. stamp-pe.py --check <folder> reports what a build would change.
 
 The verified rdc-usb-windows-<version>.zip and its SHA-256 sidecar are under
 <Out>\downloads. The proposed release snapshot, README section and patch
@@ -100,7 +132,7 @@ expects a clean Windows checkout and matching core and function-driver pins.
 Its release package inputs are under out\dl and its logs are under
 obj\release-build-*. Use build.ps1 for the developer flavours and rig
 collection. Run the release tooling fixtures with
-python -I -B tests/test-release-cut.py.
+python -I -B tests/test-release-cut.py and tests/test-stamp-pe.py.
 
 ## The DriverVer date
 
@@ -237,7 +269,7 @@ Use `tests/test-release-cut.py` for the targeted toolchain-free fixtures.
 `cut-run.ps1 -DryRun -WindowsDir <release checkout> -CoreDir <core>
 -ClassDir <function drivers> -Out <empty folder> -CacheDir <cache>
 -WorktreeParent <scratch parent> -HeavyLock <slot script>` freezes the three
-local release branches (default `0.1.2.0`). It checks checkout cleanliness,
+local release branches (default `0.1.3.0`). It checks checkout cleanliness,
 pin ancestry and freshness, the function-driver inventory and versions. On a
 version-named branch the header must match the branch version.
 It then runs the installer host tests and the source checks. It runs the
@@ -296,7 +328,7 @@ scan the release outputs without a vendor exclusion inventory.
 A dry run records guest FAIL and UNDECIDED as FAIL and WARN respectively.
 It continues through independent checks and reports the number of failed
 and warning steps. Download checks require the populated package inventory.
-A real cut requires matching gate evidence before signing.
+A real cut signs without gate evidence (GATES PENDING); see above.
 
 ## Release scope
 

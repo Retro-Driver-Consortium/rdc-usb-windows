@@ -19,7 +19,7 @@ The console and the script installer say where it went at the start of the run (
 The file is appended to, never replaced: each run adds its part after the earlier runs'. Every line starts with the time it was written, `[hh:mm:ss.mmm]`. A part starts with a head line naming the program, its version, the date and the time:
 
 ```
-[<time>] ==== rdcuinst 0.1.2.0, <date> <time> ====
+[<time>] ==== rdcuinst 0.1.3.0, <date> <time> ====
 ```
 
 The program is `rdcuinst` for the console installer, `rdcuwiz` for the graphical installer, `rdcuwiz /unattended` for its unattended mode and `rdcuscr` for the script installer. Then come the command line, word by word, every line the run showed, and lines that go to the log alone: what it found on the system, each step it took and its result. The last line is `exit N`, the run's exit code.

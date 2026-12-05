@@ -156,6 +156,78 @@ record of Windows 9x shutdown hangs, and, as the maintainers state, both xHCI98 
 completion pool and the direct shutdown route) being in this driver. The rig keeps
 every boot from Setup on strict, so such a stall still fails the leg and is rerun.
 
+## Readings of the UAS stress lane on Windows ME (emulator)
+
+The lane that stresses the UAS own-IOS path on Windows ME (rdc-usb-function-drivers
+0.1.3.0, issues 0001 and 0002 there; QEMU TCG, `qemu-xhci`, an emulated StoreJet)
+hit the same power-off stall in several runs, and adds the points below. The raw
+captures are kept with that lane (see the evidence list).
+
+- Counts (from the lane's raw logs): eight runs ended in a power-off stall with
+  the batch's `E0 POWEROFF` line printed, the host-captured registers showing
+  ring 0 running, and the guest never switching off: six in the install boot
+  (mdb1, ctp3, ctq1, nqm3, s3me1, mdd2) and two in the later stress ("hubs")
+  boot (ctp2, frz80). Three other install boots (mda1, mda2, mdb2) ended with
+  the serial log stopping at `E0 BOOT 9x`, no power-off line and no register
+  capture; they are unclassified, and so are tpn2r and tpn3 (the same early
+  stop, with the LogE9 trap images). They are not counted as power-off stalls.
+- Rates quoted by the maintainers, not recomputed from the lane's files: about
+  6 stalls in 50 Windows ME install boots, none in about 50 first boots (Windows
+  Setup itself, before any file of this project is installed), and 4 stalls in
+  107 Windows 98 SE runs. No raw count behind these numbers is kept with the
+  lane, and they have not been reconciled with the eight above.
+  The stall is not tied to the 16 KiB piece size, to Bulk-Only or to UAS.
+- Where: ring 0 (CPL 0, IF 1, not halted) at VMM addresses, never in an address
+  range of this project's drivers: EIP C0013973 (ESP C2DC1E04, CS 0028) in
+  mdb1, and C00138C1, C000B61F and C000B595 in other stalls. The same low
+  system range is seen in the lane's silence samples (C000BA9C in ctq4, ctr1
+  and fxp1, which are stress-run silences and not power-off stalls). These are
+  in the same low system range as the addresses above.
+- The two stress-boot stalls (ctp2, frz80) differ from the finding above that
+  the RDC xHCI driver is not bound: in those boots the xHCI driver and the
+  storage or UAS drivers are bound. So the stall is not limited to boots without
+  the xHCI driver bound, and it is still not shown to come from this package.
+- A source read of the storage and UAS drivers (read-only, no runtime evidence)
+  ranks the suspects below. Each needs a timestamped trace before it counts.
+  1. A VMM or NTKERN power transition, or the lower bus, below the class
+     driver (best match to the sampled addresses, no controller named).
+  2. An outstanding USB or IOS completion, or DPC churn, at the shutdown.
+  3. The UAS S5 worker or the executor stalled in Suspend or recovery.
+  4. An IOS pending-unconfigure wait stuck on a volume.
+  5. The synchronous Bulk-Only or CBI transfer cancel tail (a busy loop in
+     `rdcuclsx.c` if a completion is lost).
+- A consequence for any rig that accepts such a stall: an install boot that
+  printed `E0 USBREAD END` and `E0 POWEROFF` and was then stopped by the host
+  is not a clean shutdown for the registry. In the lane's run mdd2 the install
+  batch printed `E0 UASREG DONE` after writing `RdcUsbForceBulkOnly` with
+  `regedit /s`, yet the leg ran with 236990 UAS commands and 0 Bulk-Only
+  commands, against 111702 Bulk-Only and 0 UAS in mdd1 (same package and
+  setting; mdb3 is the same), where the install boot powered off by itself.
+  The most likely reading is that the registry hive was not written to disk
+  before the stop. That is not proven. The rig now counts such an arm as an
+  infrastructure result, not a pass.
+
+### Evidence kept
+
+In `E:/rdc-usb-scratch/uasme/` (`shutdown-REPORT.md`, `runs-detail.txt`,
+`judge-all.txt`) and `E:/rdc-usb-scratch/uasbsod/D/box3/uasbsod-<id>.uasbsod.sj-load-me`:
+`serial-install.log`, `poweroff-regs-install-60.txt` and `-300.txt`, the screens
+and `result.json` of the stalled runs named above (mdb1, mdd2 and the others).
+mdd1 and mdb3 have no `poweroff-regs` files, because their install boots
+powered off; they are the comparison for mdd2.
+
+### Cheap discriminator
+
+On Windows ME, repeat the install boot and power-off 20 times for each of three
+packages, on the same host and with the same rig: (1) the xHCI driver only; (2)
+the xHCI driver plus the storage driver; (3) those plus the UAS driver. The
+first boot of each run, with none of the files, is the control (the maintainers
+report about 50 clean runs of it, not recomputed here). If (1) stalls at about
+the same rate, the stall belongs to the xHCI driver or to Windows ME with a new
+USB controller driver installed; if only (2) or (3) stall, the class drivers
+are involved and the ranking above applies. In every boot, read the registry
+values the batch wrote after the boot and record when they are missing.
+
 ## Not yet known
 
 The system component that is waiting, and why a forced power-off sometimes

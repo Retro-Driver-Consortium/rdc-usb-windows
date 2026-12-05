@@ -46,7 +46,8 @@ def write(path, text):
     path.write_bytes(text.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii"))
 
 
-def make_archive(path, rows, version, include_cert, same_image=False, qemu_image=False, mixed_image=False):
+def make_archive(path, rows, version, include_cert, same_image=False, qemu_image=False,
+                 mixed_image=False, *, inf_overrides=None):
     manifest = []
     files = {}
     if include_cert:
@@ -60,6 +61,8 @@ def make_archive(path, rows, version, include_cert, same_image=False, qemu_image
                         b"VERSION", f"01/01/2000,{version}".encode("ascii"))
             if row.image:
                 files[row.image] = f"synthetic image {row.image} {'1.0.0.0' if same_image else version}".encode("ascii")
+        if inf_overrides:
+            files.update(inf_overrides)
         if qemu_image or mixed_image:
             files[rows[0].image] += b"RDCUXHCI_FLAVOUR_QEMU\0"
         if mixed_image:
@@ -334,6 +337,190 @@ class UpgradeTest(unittest.TestCase):
                      b'2=%Disk%,,,"C:\\RDCUSB"; comment\r\n')
         self.assertTrue(projected_matches(original, projected, b"C:\\RDCUSB"))
         self.assertFalse(projected_matches(original, projected.replace(b",42", b",43"), b"C:\\RDCUSB"))
+
+    def test_flat_9x_function_inf_keeps_package_identity_checks(self):
+        root = self.root / "flat-function"
+        leg = self.legs["98se-uas"]
+        model(root, leg, "projected-short")
+        controller, uas, _ = drivers(leg["id"])
+        logs = root / "logs"
+        node, = judge.role_nodes(judge.snapshot(root, "A"), uas)
+        inf = logs / node.inf_blob.upper()
+        folders = judge.install_folders(root, "PREV", [])
+        with judge.Package(root / "previous.zip") as package:
+            original = package.read(uas.inf)
+            per_class = inf.read_bytes()
+            flat = per_class.replace(b"usbdrv\\uas\\98-me", b"USBDRV\\98-ME")
+            self.assertNotEqual(flat, per_class)
+            for label, data, expected in (
+                    ("package", original, True),
+                    ("per-class", per_class, True),
+                    ("flat", flat, True),
+                    ("wrong folder", flat.replace(b"RDCUSB~1", b"OUTSIDE"), False),
+                    ("wrong version", flat.replace(b"1.0.0.0", b"2.0.0.0"), False),
+                    ("wrong file list", flat.replace(b"RDCUASIO.PDR=1", b"OTHER.PDR=1"), False),
+                    ("edited line", flat.replace(b"UAS disk", b"UAS risk"), False)):
+                with self.subTest(label):
+                    inf.write_bytes(data)
+                    self.assertIs(judge.identity(root, package, uas, node, folders), expected)
+            inf.write_bytes(flat)
+            self.assertFalse(judge.identity(root, package, uas, node, ()))
+            (logs / node.image_blob.upper()).write_bytes(package.read(controller.image))
+            self.assertFalse(judge.identity(root, package, uas, node, folders))
+
+    def test_late_9x_uas_bridge_inf_keeps_package_identity_checks(self):
+        root = self.root / "late-bridge"
+        leg = self.legs["98se-uas"]
+        model(root, leg, "none")
+        _, uas, bridge = drivers(leg["id"])
+        logs = root / "logs"
+        node, = judge.role_nodes(judge.snapshot(root, "A"), bridge)
+        inf = logs / node.inf_blob.upper()
+        folders = judge.install_folders(root, "PREV", [])
+        copy = b"CopyFiles=Child.Copy\r\n"
+        addreg = b"AddReg=Child.AddReg\r\n"
+        child = b"[Child]\r\n"
+        other = b"[Other]\r\n"
+        with judge.Package(root / "previous.zip") as package:
+            original = package.read(bridge.inf) + child + copy + addreg + other + copy
+            image = package.read(bridge.image)
+        late = original.replace(child + copy, child)
+        path = root / "bridge.zip"
+        files = {bridge.inf: original, bridge.image: image, uas.inf: original}
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+            archive.writestr("SHA256.TXT", "".join(f"{digest(data)}  {name}\r\n"
+                                                  for name, data in files.items()))
+        with judge.Package(path) as package:
+            for label, data, expected in (
+                    ("package", original, True),
+                    ("late", late, True),
+                    ("wrong version", late.replace(b"1.0.0.0", b"2.0.0.0"), False),
+                    ("edited line", late.replace(b"UAS disk", b"UAS risk"), False),
+                    ("wrong section", original.replace(other + copy, other), False),
+                    ("second deletion", late.replace(addreg, b""), False),
+                    ("both copy lines deleted", late.replace(other + copy, other), False),
+                    ("also projected", late.replace(b"1=%Disk1%,,,",
+                                                   b'1=%Disk1%,,,"C:\\RDCUSB\\USBDRV\\98-ME"'), False)):
+                with self.subTest(label):
+                    inf.write_bytes(data)
+                    self.assertIs(judge.identity(root, package, bridge, node, folders), expected)
+            self.assertFalse(judge.inf_matches(package, uas.inf, late, folders))
+            inf.write_bytes(late)
+            (logs / node.image_blob.upper()).write_bytes(image + b" different")
+            self.assertFalse(judge.identity(root, package, bridge, node, folders))
+
+    def test_late_9x_uas_bridge_requires_one_copy_directive_in_first_child_section(self):
+        path = drivers("98se-uas")[2].inf
+        version = b"[Version]\r\nDriverVer=01/01/2000,1.0.0.0\r\n"
+        child = b"[ Child ] ; comment\r\n\r\n"
+        copy = b"  CopyFiles = Child.Copy ; comment\r\n"
+        for label, original, cached, expected in (
+                ("formatted directive", child + copy, child, True),
+                ("duplicates", child + copy + copy, child + copy, False),
+                ("second list", child + copy + b"CopyFiles=Other.Copy\r\n",
+                 child + b"CopyFiles=Other.Copy\r\n", False),
+                ("second Child section", child + child + copy, child + child, False)):
+            with self.subTest(label):
+                package = SimpleNamespace(inventory={path}, read=lambda _: version + original)
+                self.assertIs(judge.inf_matches(package, path, version + cached, ()), expected)
+
+    def test_late_9x_uas_inf_keeps_package_identity_checks(self):
+        root = self.root / "late-uas"
+        leg = self.legs["98se-uas"]
+        model(root, leg, "none")
+        rows = drivers(leg["id"])
+        uas = next(row for row in rows if row.role == "uas")
+        logs = root / "logs"
+        node, = judge.role_nodes(judge.snapshot(root, "A"), uas)
+        inf = logs / node.inf_blob.upper()
+        folders = judge.install_folders(root, "PREV", [])
+        section = inf.read_bytes() + b"[ UAS.Dev ] ; comment\r\n"
+        copy = b"  CopyFiles = UAS.CopyFiles ; comment\r\n"
+        addreg = b"AddReg=UAS.AddReg\r\n"
+        original = section + copy + addreg
+        late = section + addreg
+        path = root / "uas.zip"
+        for label, shipped, cached, expected in (
+                ("package", original, original, True),
+                ("no copy", original, late, True),
+                ("wrong deletion", original, section + copy, False),
+                ("wrong version", original, late.replace(b"1.0.0.0", b"2.0.0.0"), False),
+                ("second directive", original + copy, late + copy, False)):
+            with self.subTest(label):
+                make_archive(path, rows, "1.0.0.0", False, inf_overrides={uas.inf: shipped})
+                inf.write_bytes(cached)
+                with judge.Package(path) as package:
+                    self.assertIs(judge.identity(root, package, uas, node, folders), expected)
+
+    def test_in_place_inf_matching_is_limited_to_nt5_replacement(self):
+        for label, leg_id, os_name, replaced, stale_free in (
+                ("xp", "xp-upg", "xp", True, True),
+                ("2000", "xp-upg", "2000", True, True),
+                ("edited candidate", "xp-upg", "xp", False, True),
+                ("changed DriverVer comment", "xp-upg", "xp", False, True),
+                ("changed DriverVer spelling", "xp-upg", "xp", False, True),
+                ("deleted DriverVer", "xp-upg", "xp", False, True),
+                ("duplicated DriverVer", "xp-upg", "xp", False, True),
+                ("DriverVer outside Version", "xp-upg", "xp", False, True),
+                ("unmatched bound INF", "xp-upg", "xp", False, True),
+                ("wrong image hash", "xp-upg", "xp", False, True),
+                ("stale INF", "xp-upg", "xp", True, False),
+                ("Windows 98 SE", "98se-upg", "98se", False, True)):
+            with self.subTest(label):
+                leg = dict(self.legs[leg_id], os=os_name)
+                root = self.root / label
+                model(root, leg, "none")
+                rows = drivers(leg_id)
+                midi = next(row for row in rows if row.role == "midi")
+                logs = root / "logs"
+                before, = judge.role_nodes(judge.snapshot(root, "A"), midi)
+                after, = judge.role_nodes(judge.snapshot(root, "B"), midi)
+                bound = (logs / before.inf_blob.upper()).read_bytes()
+                candidate_path = root / "candidate.zip"
+                candidate_inf = (logs / after.inf_blob.upper()).read_bytes()
+                header, directive = candidate_inf.split(b"\r\n", 1)
+                header += b"\r\n"
+                if label == "edited candidate":
+                    candidate_inf += b"[Manufacturer]\r\n"
+                elif label == "changed DriverVer comment":
+                    candidate_inf = candidate_inf.rstrip(b"\r\n") + b" ; changed\r\n"
+                elif label == "changed DriverVer spelling":
+                    candidate_inf = header + directive.replace(b"DriverVer=", b" \tdriverVER\t=")
+                elif label == "deleted DriverVer":
+                    candidate_inf = header
+                elif label == "duplicated DriverVer":
+                    candidate_inf += directive
+                elif label == "DriverVer outside Version":
+                    section = b"[Manufacturer]\r\n"
+                    bound += section
+                    make_archive(root / "previous.zip", rows, "1.0.0.0", False,
+                                 inf_overrides={midi.inf: bound})
+                    (logs / before.inf_blob.upper()).write_bytes(bound)
+                    candidate_inf = header + section + directive
+                make_archive(candidate_path, rows, "2.0.0.0", False,
+                             inf_overrides={midi.inf: candidate_inf})
+                if label == "unmatched bound INF":
+                    bound = bound.replace(b"1.0.0.0", b"3.0.0.0")
+                (logs / after.inf_blob.upper()).write_bytes(bound)
+                if label == "wrong image hash":
+                    image = logs / after.image_blob.upper()
+                    image.write_bytes(image.read_bytes() + b" different")
+                if label == "stale INF":
+                    snapshot = logs / "BNODE.TXT"
+                    lines = snapshot.read_text(encoding="ascii").splitlines()
+                    fields = next(line.split("\t") for line in lines
+                                  if line.startswith(f"node\t{after.instance}\t"))
+                    fields[1:5] = [after.instance + "-stale", "0", "0", "0"]
+                    lines.insert(-1, "\t".join(fields))
+                    write(snapshot, "\n".join(lines) + "\n")
+                with (judge.Package(root / "previous.zip") as previous,
+                      judge.Package(candidate_path) as candidate):
+                    checks = judge.assess(leg, root, previous, candidate)
+                self.assertIs(checks["previous-installed"], True)
+                self.assertIs(checks["old-drivers-replaced"], replaced)
+                self.assertIs(checks["no-leftover-bindings"], stale_free)
 
     def test_install_folder_log_evidence(self):
         leg = self.legs["98se-uas"]
@@ -1437,6 +1624,76 @@ class UpgradeTest(unittest.TestCase):
                          ["usbdrv/midi/nt-x86/rdcumidi.inf", "usbdrv/cdc/nt-x86/rdcucdc.inf",
                           "usbdrv/gamepad/nt-x86/rdcupadx.inf"])
         self.assertEqual(previous_bindings("7x64-uas"), [])
+
+    def test_expected_binds_come_from_the_previous_releases_own_manifest(self):
+        from package_input import Package
+        rows = drivers("98se-upg")
+        everything = [row.role for row in previous_bindings("98se-upg")]
+        self.assertEqual(everything, ["serial", "midi", "gamepad"])
+        with tempfile.TemporaryDirectory() as tmp:
+            full, short = Path(tmp) / "full.zip", Path(tmp) / "short.zip"
+            make_archive(full, rows, "1.0.0.0", False)
+            make_archive(short, [row for row in rows if row.role not in ("serial", "gamepad")], "1.0.0.0", False)
+            with Package(full) as release:
+                self.assertEqual([row.role for row in previous_bindings("98se-upg", release)], everything)
+            with Package(short) as release:
+                # A release that ships no serial or gamepad INF is not expected to bind them.
+                self.assertEqual([row.role for row in previous_bindings("98se-upg", release)], ["midi"])
+                roles = [row.role for row in drivers("98se-upg", release)]
+                self.assertNotIn("serial", roles)
+                self.assertIn("bot", roles)
+                self.assertIn("controller", roles)
+
+    def test_candidate_only_roles_are_still_checked_in_the_final_snapshot(self):
+        leg = self.legs["98se-upg"]
+        root = self.root / "candidate-only"
+        candidate, _ = model(root, leg, "none")
+        # The previous release ships no gamepad INF: the leg is judged against that package.
+        make_archive(root / "previous.zip", [row for row in drivers("98se-upg") if row.role != "gamepad"],
+                     "1.0.0.0", False)
+        short = file_sha(root / "previous.zip")
+        result = json.loads((root / "result.json").read_text(encoding="ascii"))
+        result["previous_sha256"] = short
+        write(root / "result.json", json.dumps(result))
+        ok = judge.judge_leg(leg, root, candidate, short)
+        self.assertEqual(ok["verdict"], "PASS", ok)
+        real = judge.identity
+
+        def refuse_gamepad(root_, package, row, node, folders, *, previous=None):
+            return False if row.role == "gamepad" else real(root_, package, row, node, folders,
+                                                           previous=previous)
+        with patch.object(judge, "identity", side_effect=refuse_gamepad):
+            bad = judge.judge_leg(leg, root, candidate, short)
+        self.assertEqual(bad["verdict"], "FAIL", bad)
+        self.assertIs(bad["checks"]["old-drivers-replaced"], False)
+
+    def test_unchanged_package_guard_uses_the_rows_the_release_ships(self):
+        from package_input import Package, unchanged_files
+        from profiles import replacement_files
+        rows = [row for row in drivers("98se-upg") if row.role not in ("serial", "gamepad")]
+        with tempfile.TemporaryDirectory() as tmp:
+            one, two = Path(tmp) / "one.zip", Path(tmp) / "two.zip"
+            make_archive(one, rows, "1.0.0.0", False)
+            make_archive(two, rows, "1.0.0.0", False)  # identical, and serial/gamepad are in neither
+            with Package(one) as previous, Package(two) as candidate:
+                full = unchanged_files(replacement_files("98se-upg"), previous.inventory, candidate.inventory)
+                filtered = unchanged_files(replacement_files("98se-upg", previous), previous.inventory,
+                                           candidate.inventory)
+                self.assertEqual(full, ())  # the old list hid the identical files behind the missing rows
+                self.assertTrue(filtered)  # the filtered one reports them unchanged
+
+    def test_a_damaged_previous_row_keeps_its_bind(self):
+        from dataclasses import replace
+        from package_input import Package
+        rows = drivers("98se-upg")
+        with tempfile.TemporaryDirectory() as tmp:
+            damaged = Path(tmp) / "damaged.zip"
+            # serial: the INF is listed, its image is not (a partial package).
+            make_archive(damaged, [replace(row, image="") if row.role == "serial" else row for row in rows],
+                         "1.0.0.0", False)
+            with Package(damaged) as release:
+                self.assertEqual([row.role for row in previous_bindings("98se-upg", release)],
+                                 ["serial", "midi", "gamepad"])
 
     def test_xp_wizard_requires_recognized_layout_and_active_title(self):
         size = (640, 480)

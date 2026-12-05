@@ -12,32 +12,34 @@
 # and ME, the third system of parity it loads on (roadmap question 210).
 # The 64-bit image and the helper do not load on these systems.
 #
-# rdcuehci.sys, x86: 98 Second Edition and ME, the systems its design
-# record 0015 serves among these; 98 first edition has no EHCI driver of
-# this kind and is not named. Empty lists, and a file naming no list, fail.
+# rdcuehci.sys, x86: 98 first edition, Second Edition and ME (design
+# record 0226 adds the first edition, which has no EHCI driver of its own,
+# to record 0015's systems). Empty lists, and a file naming no list, fail.
 #
-# rdcucm.sys, x86: 98 Second Edition and ME, where design record 0017 binds
+# rdcucm.sys, x86: 98 first edition (design record 0226), Second Edition and
+# ME, where design record 0017 binds
 # the connection manager through the driver key's NTMPDriver (its section
 # 2.3); xHCI98's list carries the Windows 98 SE evidence of each row.
 #
-# rdcunet.sys, x86: 98 Second Edition and ME, where NDIS.VXD loads the NDIS
-# 5.0 miniport (design record 0032, sections 2.1 and 9); this table stands
-# where xHCI98's gate read NDIS.VXD's names and its net98-runtime.list.
+# rdcunet.sys, x86: the imports resolve on Windows 98 first edition, Second Edition
+# and ME (design record 0032, sections 2.1 and 9). First-edition NDIS 5
+# miniport registration is pending task 14.4-R.
 #
 # rdcumsc.sys, x86: Windows 98 first edition and Second Edition as
 # named by the FD INF (design record 0072, section 2.2). Release 1
 # installs rdcumsc.sys on 98 SE only when NUSB's storage is not
 # found (install.md step 5; section 3); Me uses its inbox driver
-# (design record 0012, section 11.3). 98 FE is release 2.
+# (design record 0012, section 11.3). 98 FE: design record 0226.
 #
-# rdcuas.sys, x86: Windows 98 Second Edition and ME, where the IOS
+# rdcuas.sys, x86: Windows 98 first edition (design record 0226), Second
+# Edition and ME, where the IOS
 # port driver uses the WDM UAS front end (design record 0214).
 #
 # LIST                       SYSTEMS
 
 rdcuxhci.sys-x86.allow       98 FE, 98 SE, ME
-rdcuehci.sys-x86.allow       98 SE, ME
-rdcucm.sys-x86.allow         98 SE, ME
-rdcunet.sys-x86.allow        98 SE, ME
+rdcuehci.sys-x86.allow       98 FE, 98 SE, ME
+rdcucm.sys-x86.allow         98 FE, 98 SE, ME
+rdcunet.sys-x86.allow        98 FE, 98 SE, ME
 rdcumsc.sys-x86.allow        98 FE, 98 SE
-rdcuas.sys-x86.allow         98 SE, ME
+rdcuas.sys-x86.allow         98 FE, 98 SE, ME

@@ -19,7 +19,9 @@ rights to start.
 Which file
 ----------
 
-  RDCUTR32.EXE     Windows 98 SE, ME, 2000, XP and 32-bit Vista to 10
+On NT 3.1 or NT 3.5, start RDCUTR31.EXE from the full package, and
+on NT 3.51 and later and Windows 95 and later on x86, use RDCUTR32.EXE.
+
   RDCUTR64.EXE   Windows XP x64 and 64-bit Vista to 10
 
 INSTALL.BAT copies the right one to the install directory it asks for

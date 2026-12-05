@@ -55,7 +55,7 @@ MODULES = ['KERNEL32.DLL', 'USER32.DLL', 'GDI32.DLL', 'ADVAPI32.DLL',
            'SHELL32.DLL', 'COMCTL32.DLL', 'COMDLG32.DLL']
 
 SYSTEMS = ['nt31', 'nt35', 'nt351', 'nt40', 'w95rtm', 'w95',
-           'w98se', 'wme', 'w2k', 'xprtm', 'xpsp3']
+           'w98fe', 'w98se', 'wme', 'w2k', 'xprtm', 'xpsp3']
 X64_MEDIA = [
     ('XP x64', 'winxp-pro-sp2-vl-x64.iso', 628168704,
      'ace108a116ed33ddbfd6b7e2c5f21bcef9b3ba777ca9a8052730138341a3d67d'),

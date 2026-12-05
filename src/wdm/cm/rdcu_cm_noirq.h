@@ -13,12 +13,12 @@
  * memory alone and the problem is the 29 PCI.VXD set at the devnode's
  * creation (the memory-only form, record 28 section 12; read on 98 SE,
  * task 44.30), nothing is added and the devnode is reprocessed once a
- * generation. Stor98 (0.4.0.0 or later) then reads pin and a line
- * of 0 or FFh and polls. Since task 48.36 (record 28 section 14) an xHCI
- * controller bound to rdcuxhci.sys, which polls with no interrupt resource,
- * takes the memory-only form too, and that form alone; and the window is
- * held while a bridge below the member, or a function's own driver, is
- * being installed (section 14.3).
+ * generation. Stor98 can poll from 0.4.0.0 onward. An *IOS / NVMEW9X.MPD
+ * binding is assumed to support polling (record 0219). Since task 48.36
+ * (record 28 section 14), an xHCI controller bound to rdcuxhci.sys takes
+ * only the memory-only form and polls when it has no interrupt resource.
+ * The window is held while a bridge below the member, or a function's own
+ * driver, is being installed (section 14.3).
  * This file holds everything of that which reads
  * no OS state: the candidate rules (section 4 rules 1 to 5), the result
  * table, the per-device attempt state and the journal across generations,
@@ -78,7 +78,7 @@
                                            this: credited (record 28 14.6) */
 
 /* The function's kind, from its class code (record 28 section 14). */
-#define CM_NI_KIND_NVME         0UL     /* 010802h, on Stor98              */
+#define CM_NI_KIND_NVME         0UL     /* 010802h, Stor98 or NVMEW9X      */
 #define CM_NI_KIND_XHCI         1UL     /* 0C0330h, on rdcuxhci.sys        */
 
 /* Values of CONFIGMG.H (cm_cfgmg.h cites the lines). */
@@ -116,7 +116,7 @@
 #define CM_NI_W_OFF             1UL     /* RdcUsbCmNoIrqStart 0            */
 #define CM_NI_W_NOT_CONFIG      2UL     /* started, or another problem     */
 #define CM_NI_W_HEADER          3UL     /* class, header, pin, line, I/O   */
-#define CM_NI_W_NOT_STOR98      4UL     /* not the kind's driver           */
+#define CM_NI_W_NOT_STOR98      4UL     /* binding or version not admitted */
 #define CM_NI_W_INTERRUPT       5UL     /* routable, or routed             */
 #define CM_NI_W_CONFIG          6UL     /* the configurations' shape       */
 #define CM_NI_W_LEFTOVER        7UL     /* ... one exactly at SUBOPTIMAL
@@ -191,6 +191,9 @@
 #define CM_NI_BIND_PD_STOR98    0x08UL  /* ... and it is stor98.mpd (NVMe)
                                            or rdcuxhci.sys (xHCI)          */
 #define CM_NI_BIND_OK           0x0FUL
+#define CM_NI_BIND_PD_NVMEW9X   0x10UL  /* ... and it is NVMEW9X.MPD      */
+#define CM_NI_BIND_NVMEW9X      (CM_NI_BIND_DL | CM_NI_BIND_DL_IOS | \
+                                 CM_NI_BIND_PD | CM_NI_BIND_PD_NVMEW9X)
 
 /* CM_NI_RES.Place. */
 #define CM_NI_PLACE_GONE        1UL     /* Dn answers no such devnode      */
@@ -311,6 +314,7 @@ typedef struct _CM_NI_DEV {
     ULONG Line;
     ULONG Irq;              /* CM_NI_IRQ_* used                           */
     ULONG ProbBefore;
+    ULONG Bind;             /* the binding admitted for this attempt      */
     ULONG Source;           /* the configuration whose descriptors are
                                copied                                    */
     ULONG Alt;              /* the configuration this attempt added       */
@@ -327,6 +331,7 @@ typedef struct _CM_NI_DEV {
     ULONG RdAllIrq;         /* ... of them IRQ ones                       */
     ULONG LastStep;         /* the diagnostic's step reached              */
     ULONG LastCr;
+    ULONG LogFailed;        /* ACTIVE to FAILED record owed, 0 for none  */
     ULONG Pin0Gen;          /* a pin-0 function counted for gen + 1       */
     ULONG WalkSeq;          /* the walk it was last met in                */
     ULONG Credit;           /* ms of held time credited to this attempt   */
@@ -520,6 +525,8 @@ VOID CmNiCredit(PCM_NI_MEMBER m, ULONG held, ULONG now);
 #define CM_NI_LOG_CLOSE_HOLD    4UL     /* cm.reenum.9x.noirq.close.hold:
                                            the last hold's source
                                            (CM_NI_HOLD_*), 0 for none      */
+/* ACTIVE to FAILED: BDF 31:16, CM_NI_S_FAILED 15:8, CM_NI_W_* 7:0. */
+#define CM_NI_LOG_FAILED        5UL
 #define CM_NI_CLOSE_UNHELD      1UL     /* 10 s from the opening, no hold  */
 #define CM_NI_CLOSE_AFTER_HOLD  2UL     /* 10 s from the last hold         */
 #define CM_NI_CLOSE_BOUND       3UL     /* CM_NOIRQ_HOLD_MS reached        */
@@ -572,6 +579,7 @@ ULONG CmNiBindFlagsKind(ULONG kind, ULONG dlFound, const char *dl,
 /* The installer's Stor98 Version, a REG_SZ "a.b.c.d": CM_NI_STOR98_OK at
  * 0.4.0.0 or later, CM_NI_STOR98_OLD otherwise or unparsed. */
 ULONG CmNiStor98Version(const char *text, ULONG bytes);
+
 /* A fresh classification of a function's interrupt from reads alone (rule
  * 5): its pin and device, the swizzle of the bridges above it, and the
  * port's 3Ch: CM_NI_IRQ_PORT_NO_LINE, CM_NI_IRQ_UNROUTABLE or

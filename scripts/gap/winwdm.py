@@ -75,6 +75,7 @@ VXD_TABLES = {
     'WkSyncExports': 'kernel/vxd_sync.c',
     'WkSvcExports': 'kernel/wdmsvc.c',
     'WkRtlExports': 'kernel/wdmrtl.c',
+    'WkSehExports': 'kernel/vxd_sehx.c',
     'kernelExports': 'kernel/vxd_loader.c',
 }
 

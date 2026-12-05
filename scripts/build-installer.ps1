@@ -11,6 +11,7 @@
 # The programs, under the names xHCI98 gave them, since theirs are not decided
 # (src\installer\README.md, "Names"):
 #   x86, MSVC 6.0:  RDCUINST.EXE (console), RDCUWIZ.EXE (window, /MT),
+#                   RDCUWZ31.EXE (NT 3.1 and 3.5 window, full scope),
 #                   RDCUSCR.EXE (the script installer, design record 0002,
 #                   section 9.3),
 #                   RDCUFIN.EXE (the upgrade's finishing program, design
@@ -109,10 +110,10 @@ $cmHeaders = @("..\include\cm_status.h", "..\include\rdcu_cm_query.h", "..\inclu
 $w3 = "/nologo /W3 /WX /O2" + $(if ($Defines -ne "") { " /D$Defines" } else { "" })
 if ($ReleaseScope -eq "98-up") { $w3 += " /DRDCU_SCOPE_98UP /Gy" }
 $wlibs = "user32.lib gdi32.lib advapi32.lib comctl32.lib comdlg32.lib shell32.lib"
-$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
+$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_ntwf.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_unj.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
 
 if ($ReleaseScope -eq "98-up") {
-    $common = @($common | Where-Object { $_ -notmatch '^rdcu_inst_(w95w?|wwdmw?|ntw?|wpa)\.c$' })
+    $common = @($common | Where-Object { $_ -notmatch '^rdcu_inst_(w95w?|wwdmw?|ntw?|ntwf|wpa)\.c$' })
 }
 
 function New-InstallerTable {
@@ -122,8 +123,11 @@ function New-InstallerTable {
     $mt = if ($x64) { "/MT" } else { "" }
     $sfx = if ($x64) { "64" } else { "" }
     $rcI = if ($x64) { "/i ""$($kits.Wdk)\inc\api"" " } else { "" }
+    $rcScope = if ($ReleaseScope -eq "98-up") { "/d RDCU_SCOPE_98UP " } else { "" }
     $sub = if ($x64) { "5.02 /MACHINE:X64" } else { "4.0" }
-    $subC = if ($x64) { "CONSOLE,5.02 /MACHINE:X64" } else { "CONSOLE,4.0" }
+    # The NT 3.1 loader refuses subsystem 4.0 before entry.
+    $frontEndVersion = if ($ReleaseScope -eq "full") { "3.10" } else { "4.0" }
+    $subC = if ($x64) { "CONSOLE,5.02 /MACHINE:X64" } else { "CONSOLE,$frontEndVersion" }
     $con = if ($x64) { "RDCUIN64.EXE" } else { "RDCUINST.EXE" }
     $win = if ($x64) { "RDCUWZ64.EXE" } else { "RDCUWIZ.EXE" }
     $scr = if ($x64) { "RDCUSC64.EXE" } else { "RDCUSCR.EXE" }
@@ -174,16 +178,26 @@ function New-InstallerTable {
                @{ Command = "cl $w3 $mt /Fe$fin rdcufin.c $($common -join ' ') $objs advapi32.lib user32.lib /link /SUBSYSTEM:WINDOWS,$sub"
                   Reads = @("rdcufin.c") + $common + $cmHeaders }) },
         @{ Name = $win; Tool = $tool; Dir = "installer"; Output = $win; Held = $held; Units = $winUnits
-           Steps = @(@{ Command = "rc $rcI/fo rdcuwz$sfx.res rdcuwiz.rc"; Reads = @("rdcuwiz.rc", "rdcuwiz.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
+           Steps = @(@{ Command = "rc $rcI$rcScope/fo rdcuwz$sfx.res rdcuwiz.rc"; Reads = @("rdcuwiz.rc", "rdcuwiz.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
                @{ Command = "cl $w3 /MT /Fe$win rdcuwiz.c rdcu_wiz_lay.c $($common -join ' ') rdcu_inst_help.c $objs $rtLink $rtILink rdcuwz$sfx.res $wlibs /link /SUBSYSTEM:WINDOWS,$sub"
                   Reads = @("rdcuwiz.c", "rdcu_wiz_lay.c", "rdcu_inst_help.c") + $common + $rt + $rtI + $cmHeaders }) }
     )
+    if (-not $x64 -and $ReleaseScope -eq "full") {
+        $earlyFlags = "$w3 /MT /DRDCU_EARLY_WIZ"
+        $earlyUnits = @(@{ File = "rdcuwiz.c"; Flags = $earlyFlags }, @{ File = "rdcu_wiz31.c"; Flags = "$w3 /MT" }) +
+            @($winUnits | Select-Object -Skip 1)
+        $t += @{ Name = "RDCUWZ31.EXE"; Tool = $tool; Dir = "installer"; Output = "RDCUWZ31.EXE"; Held = $held; Units = $earlyUnits
+                 Steps = @(@{ Command = "rc /fo rdcuwz31.res rdcuwz31.rc"; Reads = @("rdcuwz31.rc", "rdcuwiz.rc", "rdcu_wiz31.h", "rdcuwiz.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
+                     @{ Command = "cl $earlyFlags /c /Fordcuwz31.obj rdcuwiz.c"; Reads = @("rdcuwiz.c", "rdcu_wiz31.h") },
+                     @{ Command = "cl $w3 /MT /FeRDCUWZ31.EXE rdcuwz31.obj rdcu_wiz31.c rdcu_wiz_lay.c $($common -join ' ') rdcu_inst_help.c $objs $rtLink $rtILink rdcuwz31.res $wlibs /link /SUBSYSTEM:WINDOWS,3.10 /OSVERSION:3.10"
+                        Reads = @("rdcu_wiz31.c", "rdcu_wiz31.h", "rdcu_wiz_lay.c", "rdcu_inst_help.c") + $common + $rt + $rtI + $cmHeaders }) }
+    }
     if (-not $x64) {
         $t += @{ Name = "SETUP.EXE"; Tool = "msvc6"; Dir = "installer"; Output = "SETUP.EXE"; Held = $held
                  Units = @(@("rdcu_setup.c") + $rt | ForEach-Object { @{ File = $_; Flags = $w3 } })
                  Steps = @(
                      @{ Command = "rc /fo rdcu_setup.res rdcu_setup.rc"; Reads = @("rdcu_setup.rc", "rdcu_setup.manifest", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") },
-                     @{ Command = "cl $w3 /FeSETUP.EXE rdcu_setup.c $rtLink rdcu_setup.res user32.lib shell32.lib /link /SUBSYSTEM:WINDOWS,4.0"; Reads = @("rdcu_setup.c") + $rt }) }
+                     @{ Command = "cl $w3 /FeSETUP.EXE rdcu_setup.c $rtLink rdcu_setup.res user32.lib shell32.lib /link /SUBSYSTEM:WINDOWS,$frontEndVersion"; Reads = @("rdcu_setup.c") + $rt }) }
     }
     return $t
 }

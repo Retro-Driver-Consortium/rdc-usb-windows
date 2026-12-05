@@ -100,18 +100,6 @@ static NTSTATUS hcdHubPassDown(PHCD_HUB_FDO fdo, PIRP irp)
     return IoCallDriver(fdo->LowerDevice, irp);
 }
 
-/* IRQL: <= DISPATCH_LEVEL, as any completion routine; sets an event, takes
- * no lock. */
-static NTSTATUS NTAPI hcdHubSignal(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                                   PVOID Context)
-{
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Irp);
-
-    (VOID)KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
-    return STATUS_MORE_PROCESSING_REQUIRED;
-}
-
 /* Whether this FDO is a composite device's. */
 #define hcdIsComposite(fdo) ((fdo)->Common.Kind == HCD_KIND_COMPOSITE_FDO)
 
@@ -227,6 +215,7 @@ static VOID hcdHubSettle(PHCD_HUB_FDO fdo, ULONG target)
                 armed = HcdEnumSettleArm(hc->Core, &deadline) ? 1UL : 2UL;
             }
             if (armed == 1) {
+                /* Core record 0103 retires a frozen settle as a timeout. */
                 next = HcdEnumSettleStep(hc->Core, target, &deadline, &why);
             } else {
                 why = HCD_SETTLE_DEADLINE;
@@ -258,7 +247,6 @@ NTSTATUS HcdHubFdoPnp(PHCD_HUB_FDO fdo, PIRP irp)
     PDEVICE_RELATIONS old;
     PDEVICE_RELATIONS rel;
     POWER_STATE d0;
-    KEVENT done;
     NTSTATUS status;
 
     stack = IoGetCurrentIrpStackLocation(irp);
@@ -307,14 +295,7 @@ NTSTATUS HcdHubFdoPnp(PHCD_HUB_FDO fdo, PIRP irp)
     }
 
     if (stack->MinorFunction == IRP_MN_START_DEVICE) {
-        KeInitializeEvent(&done, NotificationEvent, FALSE);
-        IoCopyCurrentIrpStackLocationToNext(irp);
-        HCD_SET_COMPLETION_ALWAYS(irp, hcdHubSignal, &done);
-        status = IoCallDriver(fdo->LowerDevice, irp);
-        if (status == STATUS_PENDING) {
-            (VOID)HcdWaitEvent(&done, 0);
-        }
-        status = irp->IoStatus.Status;
+        status = HcdForwardStart(fdo->LowerDevice, irp);
         if (NT_SUCCESS(status)) {
             fdo->Common.PnpState = HCD_PNP_STARTED;
             /* A started device is in D0, and says so (the PoSetPowerState

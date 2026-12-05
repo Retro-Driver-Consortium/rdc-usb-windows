@@ -160,6 +160,7 @@ SHELL32.DLL!SHBrowseForFolderA   all   xHCI98's row
 SHELL32.DLL!ShellExecuteA   all   xHCI98's row
 SHELL32.DLL!SHGetMalloc   all   xHCI98's row
 SHELL32.DLL!SHGetPathFromIDListA   all   xHCI98's row
+USER32.DLL!CallNextHookEx   all   Setup Welcome scan keyboard filter
 USER32.DLL!CallWindowProcA   all   xHCI98's row
 USER32.DLL!CheckDlgButton   all   xHCI98's row
 USER32.DLL!CheckRadioButton   all   xHCI98's row
@@ -191,6 +192,7 @@ USER32.DLL!GetWindowRect   all   xHCI98's row
 USER32.DLL!GetWindowTextA   all   xHCI98's row
 USER32.DLL!GetWindowTextLengthA   all   xHCI98's row
 USER32.DLL!IntersectRect   all   xHCI98's row
+USER32.DLL!IsChild   all   Setup Welcome scan keyboard filter
 USER32.DLL!IsDlgButtonChecked   all   xHCI98's row
 USER32.DLL!IsWindowEnabled   all   xHCI98's row
 USER32.DLL!IsWindowVisible   all   xHCI98's row
@@ -210,12 +212,14 @@ USER32.DLL!SetDlgItemTextA   all   xHCI98's row
 USER32.DLL!SetFocus   all   xHCI98's row
 USER32.DLL!SetScrollInfo   all   xHCI98's row
 USER32.DLL!SetTimer   all   xHCI98's row
+USER32.DLL!SetWindowsHookExA   all   Setup Welcome scan keyboard filter
 USER32.DLL!SetWindowLongA   all   xHCI98's row
 USER32.DLL!SetWindowLongPtrA   all   xHCI98's row
 USER32.DLL!SetWindowPos   all   xHCI98's row
 USER32.DLL!SetWindowTextA   all   xHCI98's row
 USER32.DLL!ShowWindow   all   xHCI98's row
 USER32.DLL!SystemParametersInfoA   all   xHCI98's row
+USER32.DLL!UnhookWindowsHookEx   all   Setup Welcome scan keyboard filter
 KERNEL32.DLL!CreatePipe   all   Boot operation dispatch and media verification
 KERNEL32.DLL!GetDiskFreeSpaceA   all   Boot operation dispatch and media verification
 KERNEL32.DLL!GetFileInformationByHandle   all   Boot operation dispatch and media verification

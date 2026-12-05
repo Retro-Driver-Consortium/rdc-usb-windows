@@ -530,6 +530,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
             "98-me/rdcumsc.sys", "USBDRV/uas/98-me/rdcuas.sys", "USBDRV/printer/98-me/rdcuprnm.inf",
             "USBDRV/uas/nt-x86/rdcuas.sys", "USBDRV/cdc/nt-x86/rdcucdc.inf", "USBDRV/cdc/nt-x64/rdcucdc.inf",
             "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf", "98-me/rdcumsio.pdr",
+            "98-me/fe/rdcuxhci.inf",
             "USBDRV/uas/98-me/rdcuasio.pdr", "nt-x86/rdcuxhci.sys", "nt-x86/rdcuxhci.inf",
             "nt-x86/rdcuhlpr.sys", "nt-x64/rdcuxhci.sys", "nt-x64/rdcuxhci.inf",
             "USBDRV/uas/nt-x64/rdcuas.sys", "nt-x86/rdcuflpn.inf", "nt-x64/rdcuflpn.inf",
@@ -1185,10 +1186,36 @@ class Package(unittest.TestCase):
                 staged.append(path)
 
             try:
-                for rel in ("98-me/rdcuxhci.inf", "98-me/rdcuxhci.sys", "98-me/rdcuehci.inf",
+                for rel in ("98-me/rdcuxhci.sys", "98-me/rdcuehci.inf",
                             "98-me/rdcuehci.sys", "nt-x86/rdcuehci.inf", "nt-x86/rdcuehci.sys"):
                     stage(self.pkg / rel, b"[Version]\r\nDriverVer=11/29/2026,0.1.1.0\r\n"
                           if rel.endswith(".inf") else b"fixture")
+                host_inf = (ROOT / "src/wdm/rdcuxhci.inf").read_bytes()
+                host_inf = host_inf.replace(b"@DRIVERVER_DATE@", b"11/29/2026")
+                host_inf = host_inf.replace(b"@RDCU_WINDOWS_VERSION@", b"0.1.1.0")
+                original_inf = self.pkg / "98-me/rdcuxhci.inf"
+                first_edition_inf = self.pkg / "98-me/fe/rdcuxhci.inf"
+                stage(original_inf, host_inf)
+                stage(first_edition_inf, b"")
+                # Stage the generated INF alongside the stamped source in this
+                # preassembled fixture. test-checks.ps1 checks the edit itself.
+                helper = work / "stage-fe-inf.ps1"
+                BOOT["write_text"](helper, r'''
+param($Script, $Original, $Variant)
+$ErrorActionPreference = "Stop"
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+$definition = $ast.Find({param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Get-FirstEditionInf"
+}, $false)
+. ([scriptblock]::Create($definition.Extent.Text))
+$firstEditionInf = "98-me/fe/rdcuxhci.inf"
+$text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
+[IO.File]::WriteAllText($Variant, $text, [Text.Encoding]::ASCII)
+''')
+                ps(helper, self.root / "scripts/make-packages.ps1", original_inf, first_edition_inf)
                 for arch, names in (
                     ("x86", ("SETUP", "RDCUINST", "RDCUWIZ", "RDCUSCR", "RDCUFIN")),
                     ("amd64", ("RDCUIN64", "RDCUWZ64", "RDCUSC64", "RDCUFN64")),
@@ -1231,6 +1258,7 @@ class Package(unittest.TestCase):
                     with zipfile.ZipFile(self.root / "out/dl/rdcu-release.zip") as archive:
                         self.assertFalse(any(name.upper().startswith(("BOOT/", "WINWDM/"))
                                              for name in archive.namelist()))
+                        self.assertNotIn(b"usbui.dll", archive.read("98-me/fe/rdcuxhci.inf").lower())
                     self.assertFalse((self.root / "out/dl/rdcu-release-partial.zip").exists())
                     (native_inputs / "W9X/RDCUMSBV.VXD").write_bytes(b"stale")
                     self.packaging(*build, "-CheckDownloads", "-Release", "-ClassDir", repo)
@@ -1705,6 +1733,28 @@ exit $LASTEXITCODE
         self.assertIn("default choice RDCUXW2K", ps("make-f6-floppy.ps1", *legacy_args, accept=False))
         ps("make-f6-floppy.ps1", *legacy_args, "-CdI386", cd)
         return cd
+
+
+class OwnLinkTests(unittest.TestCase):
+    """The Own boot VxD's link carries no suppression (design record 0223)."""
+
+    def setUp(self):
+        self.script = (ROOT / "scripts/build-msbv-own.ps1").read_text(encoding="ascii")
+
+    def test_no_ignore_flag(self):
+        self.assertNotRegex(self.script, r"(?i)[/-]ignore")
+
+    def test_sections_flags_given(self):
+        self.assertIn('"/SECTION:LDATA_vxdpn,ERW"', self.script)
+        self.assertIn('"/SECTION:LCONST_vxdpn,ER"', self.script)
+
+    def test_linker_output_and_object_flags_checked(self):
+        self.assertIn("LINK.EXE printed a diagnostic", self.script)
+        self.assertIn("$wantFlags = @(0x2045, 0x2047, 0x2045)", self.script)
+
+    def test_pfw_link_has_no_ignore(self):
+        text = (ROOT / "scripts/build-pfw.ps1").read_text(encoding="ascii")
+        self.assertNotRegex(text, r"(?i)[/-]ignore")
 
 
 if __name__ == "__main__":

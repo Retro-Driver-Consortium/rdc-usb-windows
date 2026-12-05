@@ -325,7 +325,7 @@ static int bind_previous(const char *id, const char *inf, int manual)
     char instance[512];
     DWORD i, list_type = manual ? SPDIT_CLASSDRIVER : SPDIT_COMPATDRIVER;
     int bound = 0, failed = 0;
-    char line[120];
+    char line[256];
     if (strlen(inf) >= sizeof(params.DriverPath)) return 0;
     list = SetupDiGetClassDevsA(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
     if (list == INVALID_HANDLE_VALUE) return 0;
@@ -339,7 +339,7 @@ static int bind_previous(const char *id, const char *inf, int manual)
             failed = 1;
             continue;
         }
-        params.Flags |= DI_ENUMSINGLEINF | DI_QUIETINSTALL;
+        params.Flags |= DI_ENUMSINGLEINF;
         /* XP MIDI's decorated INF offers only the manual model. */
         if (manual) params.FlagsEx |= DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
         strcpy(params.DriverPath, inf);
@@ -350,14 +350,38 @@ static int bind_previous(const char *id, const char *inf, int manual)
         }
         ZeroMemory(&driver, sizeof(driver));
         driver.cbSize = sizeof(driver);
-        if (SetupDiEnumDriverInfoA(list, &node, list_type, 0, &driver) &&
-            SetupDiSetSelectedDriverA(list, &node, &driver) &&
-            SetupDiCallClassInstaller(DIF_INSTALLDEVICE, list, &node))
-            ++bound;
-        else {
+        if (!SetupDiEnumDriverInfoA(list, &node, list_type, 0, &driver)) {
+            sprintf(line, "bind step EnumDriverInfo failed %lu", GetLastError());
+            say(line);
             sprintf(line, "bind failed %lu", GetLastError());
             say(line);
             failed = 1;
+        } else {
+            SP_DRVINFO_DETAIL_DATA_A detail;
+            sprintf(line, "bind driver %.100s | %.60s | %.40s", driver.Description, driver.MfgName,
+                    driver.ProviderName);
+            say(line);
+            ZeroMemory(&detail, sizeof(detail));
+            detail.cbSize = sizeof(detail);
+            if (SetupDiGetDriverInfoDetailA(list, &node, &driver, &detail, sizeof(detail), NULL) ||
+                GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+                sprintf(line, "bind inf %.180s", detail.InfFileName);
+                say(line);
+            }
+            if (!SetupDiSetSelectedDriverA(list, &node, &driver)) {
+                sprintf(line, "bind step SetSelectedDriver failed %lu", GetLastError());
+                say(line);
+                sprintf(line, "bind failed %lu", GetLastError());
+                say(line);
+                failed = 1;
+            } else if (!SetupDiCallClassInstaller(DIF_INSTALLDEVICE, list, &node)) {
+                sprintf(line, "bind step DIF_INSTALLDEVICE failed %lu", GetLastError());
+                say(line);
+                sprintf(line, "bind failed %lu", GetLastError());
+                say(line);
+                failed = 1;
+            } else
+                ++bound;
         }
         SetupDiDestroyDriverInfoList(list, &node, list_type);
     }

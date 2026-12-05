@@ -7,6 +7,7 @@ Readings of the connection manager `rdcucm.sys` (`src/wdm/cm`) on usb4-emu's Thu
 | `run_cm.py` | One leg: the medium (the image, its INFs, the guest tool and the leg scripts), the guest started from the q35 launcher's own command line (its `-DryRun`, started as this process's child so that a queue's kill reaches it), the starts of the leg, the host's plug and pull of the enclosure, the record `result.json`. Exit 0 PASS, 2 FAIL or INCOMPLETE, 3 the rig itself failed |
 | `cm_eval.py` | The checks and the verdict, pure: what each leg expects and from which record of the log or line of the guest it is read |
 | `test_cm_eval.py` | The host self-test of the checks, of the INF's two log values, of the medium and of the guest scripts' markers (`python test_cm_eval.py`) |
+| `test_nvchk.py` | The host self-test of the NVCHK attempt tokens (each attempt's begin and end lines carry its own token, so a late end of an earlier attempt neither ends the retry's wait nor ends the step the judge reads) and of a leg whose QEMU ended, which is judged on what was captured and fails cleanly (`python test_nvchk.py`) |
 | `guest/CMLEG.CMD` | The NT legs' steps in the guest: `inst` (the controller by Have Disk, its four switch ports by Update), `instasm` (the same on the ASM4242 host), `tree TAG` (the device tree and the controller's own report on COM1), `off` |
 | `guest/CMLEG9.BAT` | The 98 SE and ME legs' steps: `copy` (the INF and image staged, the INF into the system's INF folder), `snap` (the configuration manager's devnodes on COM1), `snapu TAG` (the same with the tag in its markers), `off` |
 
@@ -29,7 +30,24 @@ Readings of the connection manager `rdcucm.sys` (`src/wdm/cm`) on usb4-emu's Thu
 
 The expected strings are the ones the driver writes: `cm.start`, `cm.plat.facts` and `cm.cfg.ids` in `cmNhiStart` (`src/wdm/cm/rdcu_cm_nhi.c`), `cm.bind`, `cm.driver-ready` and `cm.failed` in the bind, `cm.chain.start` in `CmRegChainNote` (`rdcu_cm_reenum.c`, written when a child filter's start completed with success, `rdcu_cm_filt.c`), `cm.chain.attach` (`rdcu_cm_reenum.c`), `cm.chain.bind` (`rdcu_cm_nhi.c`) and the address records `cm.chain.attach.pdo`, `cm.chain.id.pdo` and `cm.kept.pdo` (level 4 alone); a record is `label=XXXXXXXX` (rdc-usb-core's `XhciLogAppend`). `cm.plat.facts` is `RdcuPlatFacts` (`src/wdm/rdcuplat.h`). The controller is read from `cm.cfg.ids` (the configuration space's id word, `15BF8086`), not from `cm.nhi.vendor` and `cm.nhi.device`, which are 0 on 98 SE and ME: the role is chosen there with no ids read (`cmAddDevice`). A check that an absence holds (no `cm.failed`, no kept child, no filter on 98) is judged only on a capture the ring's own `flush.dropped` and `flush.truncated` say lost nothing; otherwise it is not read. A device tree counts only when read whole: both markers, the tool's own exit code 0, and the controller listed.
 
+For a 98 SE or ME no-interrupt start, `cm.reenum.9x.noirq.timeout` marks an ACTIVE function whose attempt reached its deadline. The value carries its PCI BDF in bits 31:16, FAILED (`06`) in bits 15:8 and TIMEOUT (`0C`) in bits 7:0. Other ACTIVE failures use `cm.reenum.9x.noirq.refused` with the same layout and their own reason.
+
 Three things a leg cannot read, and the verdict does not pretend to. The two gates of 2000 and XP (`CmReadIrqGate`, `CmReadBreqGate`, which read the shared data page) leave no record at this topology (the stage's note says what was seen), so they are not judged, and the only trace is the filter role's records, since the bridge gate is one of `CmRolePlace`'s inputs (`cmAddDevice`, `rdcu_cm_entry.c`). The resident object of 98 SE and ME (`cmResidentCreate`) is unnamed and has no record: only the start of the controller that came after it is read. A leg at log level 2 cannot show that the kept child is absent (its record is an address record, level 4 alone), so only L2 asks it, and only once an address record of another kind (an attach's or an id's) shows that the level took.
+
+A prepared kept child records `cm.kept.made` before attach. On amd64, a
+work-item allocation refusal records `cm.kept.allocfail` before the
+unattached device is deleted. For kept-child destruction, the inline path
+records `cm.kept.final`. The queued path records `cm.kept.queued` before
+submission, then `cm.kept.work` and `cm.kept.final` in the worker.
+For an amd64 QEMU-flavour kept-child run, set the REG_DWORD values under
+`HKLM\System\CurrentControlSet\Services\RdcUsb` before the driver loads.
+`RdcUsbCmQemuForceQueuedRelease=1` exercises that queued sequence at
+PASSIVE_LEVEL. `RdcUsbCmQemuFailWorkItemAlloc=N` exercises
+`cm.kept.allocfail` on the first N new PDO preparations under an active
+tunnel port, before attachment. `cm.kept.switch` precedes the allocation
+decision and reports the force-queue flag in bit 31 and the pending refusal
+count's low 16 bits in bits 15:0. Before a log domain is available the image
+writes the same label and value to port 0xE9 as `cm.kept.switch 0xXXXXXXXX`.
 
 ## The USB4 software-CM legs (issues 17, 18 and 19)
 
@@ -43,10 +61,21 @@ pull the enclosure and plug it in again (issue 18's re-open).
 
 | Leg | System | Expects |
 |---|---|---|
-| x17chain | 98 SE | `cm.profile` 5 (the USB4 software CM); `cm.bridge.numbering` on and found; in the plug phase `cm.brnum.9x.outcome` done (the chain numbered), `cm.brnum.9x.win-outcome` done (every window written), `cm.brnum.9x.irq` done and `cm.brnum.9x.irq-counts` with a function given the line at the plug (the initial assignment); in the re-plug phase a numbering outcome done or re-opened (outcome 12) for the same tunnel port, its windows and its interrupt (written or kept); the ASM2464 switch and the NVMe in the devnodes at the plug, the switch back after the re-plug |
+| x17chain | 98 SE | `cm.hw.profile` 5 (the USB4 software CM; `cm.profile` is 0 on 9x); `cm.bridge.numbering` on and found; in the plug phase `cm.brnum.9x.outcome` done (the chain numbered), `cm.brnum.9x.win-outcome` done (every window written), `cm.brnum.9x.irq` done and `cm.brnum.9x.irq-counts` with a function given the line at the plug (the initial assignment); in the re-plug phase a numbering outcome done or re-opened (outcome 12) for the same tunnel port, its windows and its interrupt (written or kept); the ASM2464 switch and the NVMe in the devnodes at the plug, the switch back after the re-plug |
 | x17w2k | 2000 SP4 x86 (Standard PC) | `cm.profile` 5; the child filter's interrupt addition (`cm.chain.irq` or `cm.chain.irq.filter`), with no refusal/allocation-failure record for that function and a matching `cm.chain.irq.start.stripped` where the start is exercised; the NHI at problem 0 and the NVMe appearing after the plug; over the re-plug, the removal and re-add done, a whole `replug` tree with the chain and the NVMe, and the interrupt added again for that phase's NVMe BDF, with the same refusal and stripping checks |
 | x18place | 98 SE q35 TCG | `--case alignment` checks largest-first placement against the pre-plug tunnel aperture. `budget` and `budget-dsp` check the rounded child window beside a 16 KiB bridge BAR on the USP or DSP. |
 | x18reopen | 98 SE q35 TCG | `--case overlap`, `hide`, `active`, `norestore` or `idswap` selects overlapping retained bus ranges, 600 ms of hidden endpoints, a retained active DSP BAR, a skipped BAR restore or an identity change during decode pause. The cable is pulled and inserted through QMP. |
+
+## The NVMe-driver legs on 98 SE and ME (rdc-nvmewin 3.6)
+
+On the 9x legs the connection manager does not read the controller's ids at AddDevice (`cmAddDevice`, `RdcuPlatIsVmm`), so `cm.profile` is 0 there by design; the profile the configuration read chose is `cm.hw.profile`, and the USB4 legs' `usb4-profile` check reads that on 9x (`cm_eval.u4_checks`). `cm.profile` stays the record read on NT.
+
+| Leg | System | What it reads |
+|---|---|---|
+| prep98, prepme | 98 SE, ME on q35 | Bakes a q35 base: the chipset redetection and its restarts are answered until the guest settles, and the disk is converted to `NV36_PREP_OUT`. No enclosure, no verdict beyond the rig's own |
+| nv98, nvme | 98 SE, ME on q35 | The USB4 software CM leg with the NVMe driver package of `NV36_PKG` (its `9X` folder: `nvmew9x.inf`, `NVMEW9X.MPD`, `NVMEWVSD.VXD`) on the medium. The enclosure is hot-added after the desktop; the guest's `CMLEG9.BAT <letter> nvchk` step (run once, and again where its end marker did not come, twice at most; a step with no end marker fails the leg as `nvchk-step`) lists the volumes, finds the `NV34DATA` drive, copies `NVMEW9X.MPD` to it and compares the copies. With `NV36_COLD=1` the leg then powers the guest off and starts it again (tag `d`) with the enclosure already attached and reads `nvchk` again. The chain checks (they read the ring snapshot a re-plug leg takes) and the accepted stop are not asked; the devnode snapshot checks are; `nvchk-mpd` and `nvchk-data` are read from the last `nvchk` step |
+
+The launcher takes `-Base` (the prepared image) and `-Iso` for these legs, as for the X18 ones. The no-interrupt start itself is only reachable when the function is left unrouted: with `RDC_ASM_NO_INTX=1` in the environment the cmnv130 emulator build gives the switch ports no Interrupt Pin, and `noirq-start` then reads the `cm.reenum.9x.noirq.after` record for both the 3.5 miniport (the build read still carries file version 3.6.0.0) (`NV36_MPDKIND=new`) and an older one (`old`), which record 0219 admits on the assumption that it can poll; a refusal record fails either. With `old`, `nvchk-old-outcome` records whether the data drive appeared (an older miniport may fail to start with Code 10 and give none, or poll and give it) and passes either way; a hang or a blue screen fails the leg by its timeout.
 
 For X18, use the G4 QEMU model and a q35 launcher with an ASM4242 host
 that prints the ASM2464 enclosure as `enc:`. The runner uses its firmware padding and

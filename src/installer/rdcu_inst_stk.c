@@ -760,10 +760,6 @@ void inst_stk_ehci(const STK_CTRL *c, int n, const STK_EHCI_SYS *s,
         r->State = STK_E_NONE;
         return;
     }
-    if (s->Family == STK_EF_98) {
-        r->State = STK_E_LATER;
-        return;
-    }
     if (s->Family == STK_EF_98SE && s->NusbLeft) {
         /* After NUSB's own uninstall the controllers stay set to its
          * deleted USBEHCI.SYS: "could not be read" (roadmap question 68),

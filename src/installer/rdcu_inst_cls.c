@@ -369,7 +369,7 @@ int inst_cls_stor_put_done(int put)
     return put == 1;
 }
 
-/* 98 SE alone: 4.10 (98 first edition is refused before any of this). */
+/* 98 first edition and 98 SE: 4.10. */
 const INST_TST instTst[INST_TST_COUNT] = {
     { "UAC1", "TEST\\UAC1", "USBDRV\\test\\uac1\\98-me", 0, V(4, 10), V(4, 10),
       { "rdcuuac1.inf", "rdcuuac1.sys", "README.TXT" },
@@ -396,7 +396,7 @@ const INST_FN instFn[INST_FN_COUNT] = {
     { "rdcurnds", INST_TIER_CLASS }, { "rdcumsc", INST_TIER_BASIC },
     { "rdcuas", INST_TIER_BASIC }, { "rdcucdcm", INST_TIER_MFR },
     { "hidclass", INST_TIER_BASIC }, { "rdcurtsm", INST_TIER_MFR },
-    { "rdcuvdu", INST_TIER_CLASS }, { "rdcuuac1", INST_TIER_CLASS },
+    { "rdcuvdu", INST_TIER_CLASS }, { "rdcuuac1", INST_TIER_TEST },
     { "rdcupad", INST_TIER_MFR }, { "rdcumidi", INST_TIER_CLASS },
     { "rdcuprn", INST_TIER_CLASS }, { "rdcuser", INST_TIER_CLASS },
     { "rdcuaud", INST_TIER_CLASS }
@@ -434,18 +434,16 @@ static const char *const fnDescriptions[INST_FN_COUNT] = {
     " For Windows 98 SE and ME.",
     "USB Video Class support for webcams, including the RDC camera tool."
     " For Windows 98 SE, ME, 2000 and XP x86.",
-    "USB Audio 1.0 test driver for devices such as USB speakers."
-    " For Windows 98 SE.",
+    "",
     "USB gamepad driver for supported controllers and joysticks."
     " For Windows 98 SE, ME and 2000 through Vista.",
-    "USB MIDI support for keyboards, controllers and synthesizers."
-    " For Windows 98 SE, ME and 2000 through 10.",
+    "",
     "USB printing and a printer port for compatible USB printers."
     " For Windows 98 SE.",
     "USB serial ports for supported USB-to-serial adapters."
     " For Windows 98 SE, ME, 2000 and XP x86.",
-    "USB audio playback and recording for headsets and sound adapters."
-    " For Windows 98 SE, ME and 2000 through 10.",
+    "USB audio playback and recording, and USB MIDI, for headsets, "
+    "sound adapters, keyboards and controllers.",
 };
 
 const char *inst_fn_description(int row)
@@ -463,10 +461,8 @@ const char *inst_fn_group_description(int tier)
         return "Class drivers such as audio, MIDI and video start selected "
                "on a first install.";
     case INST_TIER_MFR:
-        return "Setup names the devices it detects. One box covers the remaining "
-               "manufacturer drivers. These choices start clear on a first install.";
-    case INST_TIER_TEST:
-        return "USB Audio 1.0 test support for devices such as speakers on Windows 98 SE.";
+        return "Setup names the devices it detects. The rest are listed under "
+               "one box. These choices start clear on a first install.";
     default:
         return "";
     }
@@ -580,14 +576,21 @@ static int fn_switch_tier(int row)
 {
     if (row == INST_FN_UAS) return INST_TIER_CLASS;
     if (row == INST_FN_FLOPPY_NT) return INST_TIER_BASIC;
-    if (row == INST_FN_UAC1) return INST_TIER_TEST;
     return instFn[row].Tier;
+}
+
+/* Only Audio participates in selection. MIDI keeps its own install row. */
+static void fn_sync_ticks(INST_FN_STATE *s)
+{
+    s->Tick[INST_FN_UAC1] = s->BeforeAll[INST_FN_UAC1] = 0;
+    s->Tick[INST_FN_MIDI] = s->Tick[INST_FN_AUDIO];
+    s->BeforeAll[INST_FN_MIDI] = s->BeforeAll[INST_FN_AUDIO];
 }
 
 int inst_fn_offer(int row)
 {
     int tier;
-    if (row < 0 || row >= INST_FN_COUNT) return 0;
+    if (row < 0 || row >= INST_FN_COUNT || row == INST_FN_MIDI) return 0;
     tier = fn_switch_tier(row);
     return tier == INST_TIER_CLASS || tier == INST_TIER_MFR;
 }
@@ -597,10 +600,14 @@ void inst_fn_all(INST_FN_STATE *s, const INST_ENV *env, const int *blocked,
 {
     int i;
     if (s->All == tick) {
+        fn_sync_ticks(s);
         return;
     }
     s->All = 0;
     for (i = 0; i < INST_FN_COUNT; i++) {
+        if (i == INST_FN_MIDI || instFn[i].Tier == INST_TIER_TEST) {
+            continue;
+        }
         if (tick && inst_fn_offer(i) && inst_fn_for(i, env) &&
             (blocked == NULL || !blocked[i])) {
             s->All = 1;
@@ -611,6 +618,7 @@ void inst_fn_all(INST_FN_STATE *s, const INST_ENV *env, const int *blocked,
             s->BeforeAll[i] = 0;
         }
     }
+    fn_sync_ticks(s);
 }
 
 void inst_fn_first(INST_FN_STATE *s, const INST_ENV *env, const int *served,
@@ -619,35 +627,48 @@ void inst_fn_first(INST_FN_STATE *s, const INST_ENV *env, const int *served,
     int i;
     memset(s, 0, sizeof(*s));
     for (i = 0; i < INST_FN_COUNT; i++) {
+        if (i == INST_FN_MIDI || instFn[i].Tier == INST_TIER_TEST) {
+            continue;
+        }
         s->Tick[i] = inst_fn_for(i, env) &&
-            (installed != NULL ? installed[i] != 0 :
+            (installed != NULL ?
+             (installed[i] != 0 ||
+              (i == INST_FN_AUDIO && installed[INST_FN_MIDI] != 0)) :
              (instFn[i].Tier == INST_TIER_BASIC && served[i] == 0) ||
              instFn[i].Tier == INST_TIER_CLASS);
     }
+    /* One box: an earlier install that had either half starts it ticked;
+     * one that had neither keeps it clear. */
+    fn_sync_ticks(s);
 }
 
 void inst_fn_tick(INST_FN_STATE *s, const INST_ENV *env, int row, int tick)
 {
-    if (inst_fn_for(row, env) && !s->BeforeAll[row]) {
+    if (row == INST_FN_MIDI) row = INST_FN_AUDIO;
+    if (inst_fn_for(row, env) && instFn[row].Tier != INST_TIER_TEST &&
+        !s->BeforeAll[row]) {
         s->Tick[row] = tick != 0;
     }
+    fn_sync_ticks(s);
 }
 
 void inst_fn_group(INST_FN_STATE *s, const INST_ENV *env, int tier, int tick)
 {
     int i;
     for (i = 0; i < INST_FN_COUNT; i++) {
-        if (instFn[i].Tier == tier) {
+        if (i != INST_FN_MIDI && instFn[i].Tier == tier) {
             inst_fn_tick(s, env, i, tick);
         }
     }
+    fn_sync_ticks(s);
 }
 
 int inst_fn_group_state(const INST_FN_STATE *s, const INST_ENV *env, int tier)
 {
     int i, n = 0, ticks = 0;
     for (i = 0; i < INST_FN_COUNT; i++) {
-        if (instFn[i].Tier == tier && inst_fn_for(i, env)) {
+        if (i != INST_FN_MIDI && instFn[i].Tier != INST_TIER_TEST &&
+            instFn[i].Tier == tier && inst_fn_for(i, env)) {
             n++;
             ticks += s->Tick[i] != 0;
         }
@@ -693,10 +714,13 @@ int inst_fn_validate(INST_OPTS *opts, const INST_ENV *env,
                 break;
             }
         }
-        if (i < INST_FN_COUNT && c->Alias && !c->Tick) {
+        if (i == INST_FN_MIDI) i = INST_FN_AUDIO;
+        if (i < INST_FN_COUNT && instFn[i].Tier != INST_TIER_TEST &&
+            c->Alias && !c->Tick) {
             continue;
         }
-        if (i == INST_FN_COUNT || !inst_fn_for(i, env)) {
+        if (i == INST_FN_COUNT || instFn[i].Tier == INST_TIER_TEST ||
+            !inst_fn_for(i, env)) {
             char text[160];
             sprintf(text, "%s: unknown, test-only or not for this system", c->Id);
             inst_copy(line, text, cap);
@@ -721,7 +745,7 @@ void inst_fn_apply(INST_FN_STATE *s, const INST_ENV *env, const INST_OPTS *opts,
         const INST_CHOICE *c = &opts->Choice[n];
         if (c->Tier != 0) {
             for (i = 0; i < INST_FN_COUNT; i++) {
-                if (fn_switch_tier(i) == c->Tier &&
+                if (i != INST_FN_MIDI && fn_switch_tier(i) == c->Tier &&
                     (!c->Tick || blocked == NULL || !blocked[i])) {
                     inst_fn_tick(s, env, i, c->Tick);
                 }
@@ -737,6 +761,7 @@ void inst_fn_apply(INST_FN_STATE *s, const INST_ENV *env, const INST_OPTS *opts,
     if (opts->AllClass) {
         inst_fn_all(s, env, blocked, 1);
     }
+    fn_sync_ticks(s);
 }
 
 /* The Windows callbacks and the fault-injected host callbacks use this

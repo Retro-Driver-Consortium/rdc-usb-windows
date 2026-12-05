@@ -287,7 +287,8 @@ class NvmeStep(unittest.TestCase):
                          {'L1': 'nvment', 'L2': 'nvment', 'L3': None, 'L4': None, 'L5': 'nvment',
                           'L7': 'nvment', 'L8': 'inbox', 'L9': 'inbox', 'L10': 'inbox', 'L11': None,
                           'L12': 'inbox', 'x17chain': None, 'x17w2k': None,
-                          'x17route': None, 'x18place': None, 'x18reopen': None, 'x21line': None})
+                          'x17route': None, 'x18place': None, 'x18reopen': None, 'x21line': None,
+                          'prep98': None, 'prepme': None, 'nv98': None, 'nvme': None})
 
     def test_medium64_keeps_the_signed_infs(self):
         with tempfile.TemporaryDirectory() as t:
@@ -462,8 +463,8 @@ class U4Legs(unittest.TestCase):
     # The plug phase of the 9x leg: the worker numbered a two-bridge chain
     # behind the tunnel port, wrote its windows and wired its interrupt
     # lines (three functions, three lines newly written).
-    RING9_PLUG = ring(('cm.start', 1), ('cm.plat.facts', E.FACTS_VMM), ('cm.profile', 5),
-                      ('cm.cfg.ids', 0x24251B21), ('cm.bridge.numbering', 0x101),
+    RING9_PLUG = ring(('cm.start', 1), ('cm.plat.facts', E.FACTS_VMM), ('cm.profile', 0),
+                      ('cm.cfg.ids', 0x24251B21), ('cm.hw.profile', 5), ('cm.bridge.numbering', 0x101),
                       ('cm.brnum.9x.outcome', (BDF << 8) | E.BRNUM_DONE),
                       ('cm.brnum.9x.win-outcome', E.BRWIN_DONE),
                       ('cm.brnum.9x.irq', E.BRIRQ_DONE | (0x0B << 8) | (1 << 16)),
@@ -557,9 +558,162 @@ class U4Legs(unittest.TestCase):
         self.assertIs(cs['controller'][1], False)
 
     def test_the_firmware_cm_profile_fails(self):
-        bad = self.RING9_PLUG.replace('cm.profile=00000005', 'cm.profile=00000002')
+        bad = self.RING9_PLUG.replace('cm.hw.profile=00000005', 'cm.hw.profile=00000002')
         cs = by_name(self.checks9(plug=bad))
         self.assertIs(cs['usb4-profile'][1], False)
+
+    def test_9x_reads_the_live_profile_not_the_unread_ids_one(self):
+        # On 9x cm.profile is 0 at AddDevice by design; cm.hw.profile is the
+        # profile the configuration read chose (the nvme36 lane's mismatch).
+        self.assertIn('cm.profile=00000000', self.RING9_PLUG)
+        cs = by_name(self.checks9())
+        self.assertIs(cs['usb4-profile'][1], True)
+        self.assertIn('cm.hw.profile', cs['usb4-profile'][2])
+
+    def test_9x_without_the_live_profile_fails_on_a_whole_capture(self):
+        bad = self.RING9_PLUG.replace('cm.hw.profile=00000005\r\n', '')
+        self.assertNotIn('cm.hw.profile', bad)
+        cs = by_name(self.checks9(plug=bad))
+        self.assertIs(cs['usb4-profile'][1], False)
+
+    NVCHK_OK = ('CM NVCHK BEGIN \nCM NVCHK data drive F \n'
+                'Comparing files C:\\WINDOWS\\SYSTEM\\IOSUBSYS\\NVMEW9X.MPD and F:\\NVT.BIN\n'
+                'FC: no differences encountered\n\n'
+                'Comparing files F:\\NVT.BIN and F:\\NVT2.BIN\nFC: no differences encountered\n'
+                'CM NVCHK mpd-in-iosubsys \nCM NVCHK END \n')
+
+    def checksnv(self, serial, leg='nv98'):
+        return E.checks(leg, self.RING9_PLUG, 'CM COPY BEGIN \nCM INST copy errorlevel 0 \nCM COPY END \n' + serial,
+                        {'plugged': True})
+
+    def test_nv_legs_do_not_ask_the_chain_snapshot_or_the_stop(self):
+        for leg in ('nv98', 'nvme'):
+            cs = by_name(self.checksnv(self.NVCHK_OK, leg))
+            for n in ('chain-numbered', 'chain-windows', 'chain-irq', 'chain-irq-set', 'accepted-stop'):
+                self.assertNotIn(n, cs, leg)
+            self.assertIs(cs['usb4-profile'][1], True)
+            self.assertIs(cs['nvchk-mpd'][1], True)
+            self.assertIs(cs['nvchk-data'][1], True)
+
+    def test_nv_leg_fails_on_a_differing_compare_or_a_missing_mpd(self):
+        bad = self.NVCHK_OK.replace('FC: no differences encountered\n\nComparing', 'FC: ***** differ\n\nComparing', 1)
+        self.assertIs(by_name(self.checksnv(bad))['nvchk-data'][1], False)
+        bad = self.NVCHK_OK.replace('CM NVCHK mpd-in-iosubsys \n', '')
+        self.assertIs(by_name(self.checksnv(bad))['nvchk-mpd'][1], False)
+        self.assertIs(by_name(self.checksnv(''))['nvchk-mpd'][1], False)
+
+    def test_nv_leg_reads_the_last_nvchk_step(self):
+        first = self.NVCHK_OK.replace('CM NVCHK mpd-in-iosubsys \n', '')
+        cs = by_name(self.checksnv(first + self.NVCHK_OK))
+        self.assertIs(cs['nvchk-mpd'][1], True)
+
+    NVBDF = 0x0500
+
+    def noirq(self, recs, **kw):
+        ev = {'plugged': True, 'nointx': True, 'mpd': 'new', 'nvme_bdf': self.NVBDF}
+        ev.update(kw)
+        r = ring(('cm.start', 1), ('cm.hw.profile', 5), *(recs + list(FLUSH)))
+        return by_name(E.checks('nv98', r, self.NVCHK_OK, ev))['noirq-start'][1]
+
+    def rec(self, name, bdf, state, reason=0):
+        return (name, bdf << 16 | state << 8 | reason)
+
+    def test_nv_leg_noirq_admission_of_the_nvme_function(self):
+        after = 'cm.reenum.9x.noirq.after'
+        ref = 'cm.reenum.9x.noirq.refused'
+        for state in (3, 5):
+            self.assertIs(self.noirq([self.rec(after, self.NVBDF, state)]), True)
+            self.assertIs(self.noirq([self.rec(after, self.NVBDF, state)], mpd='old'), True)
+        # another function's admission does not stand for the NVMe's
+        self.assertIsNot(self.noirq([self.rec(after, 0x0600, 5)]), True)
+        self.assertIs(self.noirq([self.rec(ref, self.NVBDF, 2, 4), self.rec(after, 0x0600, 5)]), False)
+        # no record at all, and no BDF read
+        self.assertIs(self.noirq([]), False)
+        self.assertIsNone(self.noirq([self.rec(after, self.NVBDF, 5)], nvme_bdf=None))
+        self.assertNotIn('noirq-start', by_name(E.checks(
+            'nv98', ring(('cm.start', 1), ('cm.hw.profile', 5), *FLUSH), self.NVCHK_OK, {'plugged': True})))
+
+    def test_nv_leg_noirq_a_refusal_of_the_nvme_function_fails_whatever_the_reason(self):
+        ref = 'cm.reenum.9x.noirq.refused'
+        for reason in (3, 4, 5, 7, 15):
+            self.assertIs(self.noirq([self.rec(ref, self.NVBDF, 2, reason)]), False, reason)
+        # a header refusal of another function (a bridge port) is not the NVMe's
+        self.assertIs(self.noirq([self.rec(ref, 0x0400, 2, 3),
+                                  self.rec('cm.reenum.9x.noirq.after', self.NVBDF, 5)]), True)
+
+    def test_nv_leg_noirq_a_refusal_before_or_after_the_admission_fails(self):
+        after = 'cm.reenum.9x.noirq.after'
+        ref = 'cm.reenum.9x.noirq.refused'
+        self.assertIs(self.noirq([self.rec(ref, self.NVBDF, 2, 4), self.rec(after, self.NVBDF, 5)]), False)
+        self.assertIs(self.noirq([self.rec(after, self.NVBDF, 3), self.rec(ref, self.NVBDF, 2, 15)]), False)
+
+    def test_nv_leg_noirq_a_deadline_timeout_of_the_nvme_function_fails(self):
+        tmo = 'cm.reenum.9x.noirq.timeout'
+        after = 'cm.reenum.9x.noirq.after'
+        self.assertIs(self.noirq([self.rec(after, self.NVBDF, 3), self.rec(tmo, self.NVBDF, 6, 12)]), False)
+        self.assertIs(self.noirq([self.rec(tmo, self.NVBDF, 6, 12), self.rec(after, self.NVBDF, 5)]), False)
+        # another function's timeout is not the NVMe's
+        self.assertIs(self.noirq([self.rec(tmo, 0x0600, 6, 12), self.rec(after, self.NVBDF, 5)]), True)
+
+    def test_nv_leg_noirq_a_failed_state_fails(self):
+        self.assertIs(self.noirq([self.rec('cm.reenum.9x.noirq.after', self.NVBDF, 3),
+                                  self.rec('cm.reenum.9x.noirq.after', self.NVBDF, 6, 14)]), False)
+        self.assertIs(self.noirq([self.rec('cm.reenum.9x.noirq.after', self.NVBDF, 6)]), False)
+
+    def test_nv_leg_a_step_that_wrote_no_end_marker_fails(self):
+        r = ring(('cm.start', 1), ('cm.hw.profile', 5), *FLUSH)
+        cs = by_name(E.checks('nv98', r, self.NVCHK_OK, {'plugged': True, 'nvchk_ended': False}))
+        self.assertIs(cs['nvchk-step'][1], False)
+        cs = by_name(E.checks('nv98', r, self.NVCHK_OK, {'plugged': True, 'nvchk_ended': True}))
+        self.assertNotIn('nvchk-step', cs)
+
+    def test_nv_cold_leg_does_not_reuse_the_hot_boots_steps(self):
+        nl = chr(10)
+        hot = 'CM RIG BOOT c' + nl + self.NVCHK_OK
+        ev = {'plugged': True, 'cold': True}
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, hot, ev))
+        self.assertIsNone(cs['nvchk-mpd'][1])
+        both = hot + 'CM RIG BOOT d' + nl + self.NVCHK_OK
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, both, ev))
+        self.assertIs(cs['nvchk-mpd'][1], True)
+        # a cold boot whose NVCHK never ran is not saved by the hot boot's
+        cold_empty = hot + 'CM RIG BOOT d' + nl + 'CM SNAPU cold BEGIN ' + nl
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, cold_empty, ev))
+        self.assertIsNot(cs['nvchk-mpd'][1], True)
+        # the devnode snapshot of a cold leg is the cold one
+        def snap(tag):
+            return nl.join(['CM SNAPU %s BEGIN ' % tag, '"HardWareKey"="PCI\\VEN_1B21&DEV_2463"',
+                            'CM SNAPU %s END ' % tag, ''])
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, both + snap('plug'), ev))
+        self.assertIsNone(cs['bridges-present'][1])
+        hotsnap = hot + snap('cold') + 'CM RIG BOOT d' + nl + self.NVCHK_OK
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, hotsnap, ev))
+        self.assertIsNone(cs['bridges-present'][1])
+        cs = by_name(E.checks('nv98', self.RING9_PLUG, both + snap('cold'), ev))
+        self.assertIs(cs['bridges-present'][1], True)
+
+    def test_nv_leg_with_the_older_miniport_allows_a_drive_or_none(self):
+        no = ring(('cm.start', 1), ('cm.hw.profile', 5), ('cm.reenum.9x.noirq.after', 0x0500 << 16 | 3 << 8), *FLUSH)
+        bare = 'CM NVCHK BEGIN \nCM NVCHK mpd-in-iosubsys \nCM NVCHK END \n'
+        ev = {'plugged': True, 'nointx': True, 'mpd': 'old', 'nvme_bdf': 0x0500}
+        cs = by_name(E.checks('nv98', no, bare, ev))
+        self.assertIs(cs['nvchk-old-outcome'][1], True)
+        self.assertIn('did not appear', cs['nvchk-old-outcome'][2])
+        self.assertNotIn('nvchk-data', cs)
+        cs = by_name(E.checks('nv98', no, self.NVCHK_OK, ev))
+        self.assertIs(cs['nvchk-old-outcome'][1], True)
+        self.assertIn('appeared', cs['nvchk-old-outcome'][2])
+
+    def test_nv_leg_needs_the_last_step_to_end(self):
+        cut = self.NVCHK_OK.replace('CM NVCHK END ' + chr(10), '')
+        cs = by_name(self.checksnv(self.NVCHK_OK + cut))
+        self.assertIsNot(cs['nvchk-mpd'][1], True)
+
+    def test_9x_profile_is_read_from_the_last_start_only(self):
+        old = ring(('cm.start', 1), ('cm.hw.profile', 5), *FLUSH)
+        new = ring(('cm.start', 2), ('cm.profile', 0), *FLUSH)
+        cs = by_name(E.checks('nv98', old + new, self.NVCHK_OK, {'plugged': True}))
+        self.assertIsNot(cs['usb4-profile'][1], True)
 
     def test_numbering_off_fails(self):
         bad = self.RING9_PLUG.replace('cm.bridge.numbering=00000101', 'cm.bridge.numbering=00000000')
@@ -1114,7 +1268,8 @@ class Verdict(unittest.TestCase):
         self.assertIn('L6', E.NOT_QUEUEABLE)
         self.assertNotIn('L6', E.LEGS)
         self.assertEqual(sorted(E.LEGS), ['L1', 'L10', 'L11', 'L12', 'L2', 'L3', 'L4', 'L5', 'L7', 'L8', 'L9',
-                                          'x17chain', 'x17route', 'x17w2k', 'x18place', 'x18reopen', 'x21line'])
+                                          'nv98', 'nvme', 'prep98', 'prepme',
+                                      'x17chain', 'x17route', 'x17w2k', 'x18place', 'x18reopen', 'x21line'])
 
     def test_facts_are_the_records(self):
         # rdcuplat.h: answer in bits 0-7, form in 8-15, selector in 16-31.

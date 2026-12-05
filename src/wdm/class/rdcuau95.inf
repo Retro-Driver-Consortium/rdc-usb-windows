@@ -14,20 +14,12 @@ DriverVer=@DRIVERVER_DATE@,@RDCU_WINDOWS_VERSION@
 %Audio2%=Hosted,USB\Class_01&SubClass_00&Prot_20
 %Audio2%=Hosted,USB\Class_01&SubClass_01&Prot_20
 
-[SourceDisksNames]
-1=%Disk%,,,
 [SourceDisksFiles]
 rdcuaud.sys=1
 
-[DestinationDirs]
-Hosted.Copy=10,System32\Drivers
-
 [Hosted]
-CopyFiles=Hosted.Copy
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
 AddReg=Defaults
-
-[Hosted.Copy]
-rdcuaud.sys
 
 [Defaults]
 HKR,,DevLoader,,*WDMKIT
@@ -42,6 +34,5 @@ HKR,,RdcUsbMidiUmp,0x00000003,00,00,00,00
 
 [Strings]
 Provider="Retro Driver Consortium"
-Disk="Retro Driver Consortium drivers"
 Audio1="USB Audio 1.0 device (RDC)"
 Audio2="USB Audio 2.0 device (RDC)"

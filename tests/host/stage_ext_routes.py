@@ -10,6 +10,31 @@ from unittest.mock import call, patch
 # definition disappears; no second copy of the glue is maintained in tests.
 root, stage, class_dir = map(Path, sys.argv[1:])
 
+
+# Inspect registry rows in every section, including decorated sections.
+def stage_class_mw_values():
+    row = re.compile(
+        r'^\s*("?)HKLM\1\s*,\s*("?)SYSTEM\\CurrentControlSet\\Services\\RdcUsb\2'
+        r'\s*,\s*(?:"([^"]*)"|([^,;"]*?))\s*(?:[,;]|$)', re.I)
+    fixture = root / "tests/host/fixtures/uas-machine-values.inf"
+    paths = [(root, fixture)]
+    paths.extend((root, p) for p in sorted((root / "src/wdm/class").glob("*.inf")))
+    paths.extend((class_dir, p) for p in sorted((class_dir / "releases").rglob("*.inf")))
+    rows = []
+    for base, path in paths:
+        data = path.read_bytes()
+        encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        for number, line in enumerate(data.decode(encoding, errors="surrogateescape").splitlines(), 1):
+            match = row.match(line)
+            if match:
+                name = match[3] if match[3] is not None else match[4]
+                source = f"{path.relative_to(base).as_posix()}:{number}"
+                rows.append(f"    {{ {json.dumps(name)}, {json.dumps(source)} }},\n")
+    (stage / "class_mw_values.h").write_text("".join(rows), encoding="ascii")
+
+
+stage_class_mw_values()
+
 # Use the published package's paths and INF bytes, including pinned offers.
 release = root / "releases/0.1.1.0"
 shipped_9x = stage / "shipped9x"
@@ -24,7 +49,7 @@ for rel in inf_paths:
 
 
 def function(text, route, name):
-    pattern = r'^(?:static )?(?:int |void |size_t |unsigned long |char \*|const char \*|LONG |const W95_INF_NEW \*)' + name + r'\([^{};]*\)\s*\{.*?^\}'
+    pattern = r'^(?:static )?(?:int |void |size_t |unsigned long |char \*|const char \*|LONG |const W95_INF_NEW \*|DWORD WINAPI )' + name + r'\([^{};]*\)\s*\{.*?^\}'
     matches = re.findall(pattern, text, re.M | re.S)
     if len(matches) != 1:
         raise SystemExit('expected one definition: ' + route + ':' + name)
@@ -48,6 +73,7 @@ def nt_boot_steps(text):
     unsigned long n = 0;
     int i;
     int failed = 0;
+    int held = 0;
 
     switch (NTI_ST_IMAGES) {
 ''' + images + '''    }
@@ -64,7 +90,7 @@ for route, names in {
             'ehci_image_compare', 'queued_image_nt', 'auto_restage_ehci', 'ehci_restage_plan',
             'ehci_inf_path', 'ehci_run_nt', 'ehci_run_9x', 'inst_eng_stk_ehci_line',
             'identical_oem', 'copy_oem_retry', 'stage_nt', 'group_in_run', 'stale_group_nt', 'stale_hlpr_nt', 'stale_plan',
-            'flat_join', 'have_disk_entry', 'have_disk_hash', 'flat_find', 'flat_listed3', 'flat_listed', 'flat_offer_listed', 'reg_text3',
+            'flat_join', 'have_disk_entry', 'have_disk_hash', 'flat_find', 'flat_listed3', 'flat_listed', 'flat_offer_listed', 'reg_text3', 'reg_dword3',
             'fn_apply_info', 'fn_apply_driver_date', 'fn_apply_inf_stamp', 'fn_apply_older_inf',
             'fn_apply_stamp_diff', 'fn_apply_inf_nt',
             'fn_apply_inf_list', 'fn_apply_old_inf_9x',
@@ -83,7 +109,7 @@ for route, names in {
             'fn_stage_9x', 'other_store_remove', 'other_unstage', 'other_retire_inf',
             'other_stage_record', 'other_stage_nt', 'other_remove_copies',
             'other_rec_load', 'other_rmdirs', 'other_remove', 'other_uninstall',
-            'fn_scope', 'fn_journal_path',
+            'fn_scope', 'fn_journal_path', 'mw_value_remove', 'mw_values_remove',
             'fn_journal_error', 'fn_value', 'fn_journal_state', 'fn_recover_row', 'fn_prune_key',
             'fn_path_in_dir', 'fn_path_owned', 'fn_decode', 'fn_encode',
             'fn_uas_withdraw_retry', 'vsd_delete_line', 'vsd_entry_r', 'sys_9x_paths', 'sys_9x_entry', 'sys_9x_conflict',
@@ -103,7 +129,7 @@ for route, names in {
             'uas_boot_logon_enabled', 'uas_boot_trigger', 'uas_boot_schedule',
             'pdr_install_row', 'pdr_install', 'stor_front_install',
             'fn_unstage_row', 'fn_unstage_versions', 'fn_prune_row', 'cls_staged_get', 'fn_keep_legacy_storage',
-            'fn_remove_legacy', 'pending_path', 'fn_uas_pending_delete',
+            'fn_remove_legacy', 'pending_path', 'fn_uas_system_image', 'fn_uas_pending_delete',
             'fn_uas_remove_service', 'fn_uas_remove_installed', 'fn_uas_remove_ready',
             'infs_9x', 'placed9x_forget', 'file_remove_9x', 'uas_units_9x',
             'uas_node_9x', 'uas_remove_nodes_9x', 'fn_uas_remove_9x_locked', 'fn_uas_remove_9x',
@@ -111,7 +137,8 @@ for route, names in {
             'fn_uas_service_reusable', 'fn_uas_stage_current', 'fn_uas_current', 'fn_uas_plan_reuse', 'trust_add', 'fn_gamepad_media_hash', 'fn_audio_current', 'fn_gamepad_result', 'fn_gamepad_9x', 'fn_gamepad_pending', 'fn_gamepad_receipt',
             'tag_file', 'fn_media_inf', 'fn_gamepad_store', 'fn_trust_unread', 'fn_catalog_signer', 'fn_trust_compare', 'fn_release_trust_left', 'fn_gamepad_stage_path',
             'fn_gamepad_nt', 'fn_install_row', 'fn_trust_state', 'fn_remove_row', 'fn_remove_release', 'fn_remove_plan', 'fn_remove_owned_uas', 'warn_uninstall',
-            'stor_nusb_detected', 'stor_outcome', 'stor_will_install', 'stor_note', 'stor_print_plan',
+            'stor_first_edition', 'package_file_rel', 'stor_nusb_detected', 'stor_outcome', 'stor_will_install',
+            'stor_note', 'stor_pair_left', 'stor_print_plan',
             'fn_remove_all', 'own_names', 'job_file_for', 'own_remove_in', 'own_remove',
             'fn_planned', 'fn_storage_withdraw', 'fn_available', 'inst_eng_cls_line',
             'inst_eng_fn_label', 'inst_eng_fn_state', 'fn_9x_offer', 'fn_uac1_withdraw', 'inst_eng_fn_line', 'inst_eng_fn_all',
@@ -128,36 +155,41 @@ for route, names in {
             'offer_parent', 'have_disk_parent', 'flat_journal_file', 'flat_delete', 'offer_prune',
             'flat_missing', 'local_committed', 'have_disk_delete', 'flat_remove_list', 'flat_drop_work', 'flat_move_in',
             'have_disk_offer', 'have_disk_rel', 'pkg_src', 'tag_one', 'package_tag', 'flat_inf_copy', 'copy_one', 'flat_tag',
-            'flat_check_one', 'flat_free_one', 'make_flat_copy', 'flat_select',
+            'flat_check_one', 'flat_free_one', 'make_flat_copy', 'flat_select', 'copy_plan_9x',
             'flat_remove', 'have_disk_copy', 'have_disk_remove',
             'cls_remove_in', 'fn_realtek_stage', 'fn_stage_io',
             'inst_eng_fn_count', 'inst_eng_uas_offered',
             'inst_eng_uas_state', 'uas_package', 'uas_inf_arch_ok', 'package_inf_arch_ok',
             'uas_inf_catalog', 'inst_eng_fn_basic_line', 'wininit_pending_line',
-            'wininit_pending', 'cls_unit_copied', 'vid_leave_copy', 'replace_image_nt', 'stale_fix_nt', 'stale_files_nt',
+            'wininit_pending', 'cls_unit_copied', 'vid_leave_copy',
+            'pending_matches_nt', 'hlpr_path', 'hlpr_boot_config', 'hlpr_snapshot',
+            'hlpr_keep_restart', 'hlpr_load_owed', 'hlpr_resume_restart', 'hlpr_observe', 'replace_image_nt', 'stale_fix_nt', 'stale_files_nt',
             'fn_replan', 'fn_read', 'inst_eng_stor_summary', 'group_verdicts', 'package_root', 'check_package',
             'inf_source', 'fn_previous', 'fn_read_image', 'fn_read_io',
             'fn_uas_previous_image', 'inst_eng_resident_plan', 'sys_9x', 'plan_still_holds',
             'fn_clear_intent', 'fn_finish', 'fn_complete_io', 'fn_restore_copy',
             'fn_front_begin', 'fn_front_end', 'fn_recover',
             'fn_remove_image', 'fn_recorded_or_unread',
-            'cls_stage_one', 'cls_stage', 'vid_keep', 'vid_stage', 'wwdm_gate',
+            'cls_stage_one', 'cls_stage', 'vid_keep', 'vid_stage', 'ntw_window_take', 'wwdm_log_system', 'hosted_refusal', 'wwdm_gate',
             'fn_trust_needed', 'fn_trust_add', 'fn_trust_remove', 'fn_remove_receipts', 'cls_install', 'fn_copy_inf', 'fn_media_unused', 'fn_retire_media', 'copies_remove', 'local_remove'],
     'wiz': ['comp_usb_state', 'comp_keep', 'comp_shown', 'othlist_id',
             'othlist_fn_sync', 'othlist_fn_click', 'othlist_choice_box', 'othlist_choice_rows',
             'choice_page_has_rows',
             'summary_driver_choices', 'summary_fn_choices', 'rows_stack', 'st_comp_row'],
-    'ntw': ['absent_err', 'join', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
+    'ntw': ['reject', 'absent_err', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
             'un_read', 'set_recorded',
             'audio_file_ok', 'audio_owned', 'audio_keys_absent', 'audio_file_name',
             'audio_source_state', 'audio_plan', 'plan_make', 'plan_say', 'boot_replace',
-            'run_uninstall'],
-    'w95w': ['join', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
+            'uninstall_read', 'uninstall_apply', 'ask_yes', 'ask_remove',
+            'window_note', 'run_uninstall', 'install_plan_say', 'ntw_run_body',
+            'ntw_start', 'inst_ntw_run', 'inst_ntw_discard', 'inst_ntw_prepare',
+            'inst_ntw_confirm', 'inst_ntw_apply'],
+    'w95w': ['reject', 'join', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
              'remove_copies', 'audio_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
-             'inst_w95_uninstall', 'wu_file_mark', 'wu_files',
+             'uninstall_plan', 'inst_w95_uninstall', 'wu_file_mark', 'wu_files',
              'wu_stop', 'w95_env', 'set_check', 'inst_w95_read',
              'pfw_plan', 'no_work', 'inst_w95_ask', 'put_inf_new', 'record_failed',
              'inst_w95_run'],
@@ -176,8 +208,8 @@ for route, names in {
             raise SystemExit('page_proc must validate settings and open Advanced on its command')
     if route == 'eng':
         chunks.append(re.search(r'^#define INST_PATH_CHARS[ \t]+[0-9]+', text, re.M).group())
-        for name in ['DP_COMPOSED', 'DP_ROOT_OFF', 'DP_OFFER_OFF', 'FN_REALTEK_DIR', 'FN_REALTEK_MEDIA', 'FN_REALTEK_OLD', 'CLS_UNITS', 'INST_PLACED9X_KEY',
-                     'INST_MAX_STALE', 'INST_GROUPS', 'INST_GROUP_S98', 'INST_GROUP_NET',
+        for name in ['DP_COMPOSED', 'DP_ROOT_OFF', 'DP_OFFER_OFF', 'OFFER_FIND_UAC1', 'PK_COPY', 'FN_REALTEK_DIR', 'FN_REALTEK_MEDIA', 'FN_REALTEK_OLD', 'CLS_UNITS', 'INST_PLACED9X_KEY',
+                     'INST_MAX_STALE', 'HLPR_RESTART_KEY', 'INST_GROUPS', 'INST_GROUP_S98', 'INST_GROUP_NET',
                      'INST_VE_UAS_DELETE', 'INST_VE_UAS_DELETE_CONFLICT', 'INST_VE_UNREAD',
                      'INST_VE_UAS_OTHER_DELETE', 'INST_UAS_LOGON_CHECK', 'INST_UAS_LOGON_VALUE',
                      'FN_RECORD_CHARS', 'FN_TRUST_CERT_SHA256',
@@ -212,11 +244,13 @@ for route, names in {
         chunks.append(re.search(r'^static const FN_IMAGE fnImages\[\].*?^\};',
                                 text, re.M | re.S).group())
     if route == 'ntw':
-        for name in ['NTW_VER', 'NTW_DEF', 'NTW_PLAN', 'NTW_UN']:
+        for name in ['NTW_VER', 'NTW_DEF', 'NTW_PLAN', 'NTW_UN', 'NTW_REMOVE']:
             chunks.append(re.search(r'^typedef struct _' + name + r' \{.*?^\} ' + name + r';', text, re.M | re.S).group())
         defs = re.search(r'^static const NTW_DEF ntwDefs\[\].*?^#define NTW_AUDIO_FIRST[^\n]+', text, re.M | re.S).group()
         chunks.insert(2, defs)
-        chunks.append('#define NTW_UN_SPARE 8\nstatic NTW_UN *unHeld;')
+        chunks.append(re.search(r'^struct _NTW_PREPARED \{.*?^\};',
+                                text, re.M | re.S).group())
+        chunks.append('#define NTW_UN_SPARE 8')
     if route == 'w95w':
         chunks.append(re.search(r'^#define W95_PAGE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^static int pfwPresent;.*?^static int nInfNew;',
@@ -230,6 +264,8 @@ for route, names in {
                                         'fn_begin_image', 'fn_copy_io',
                                         'fn_complete_io', 'fn_remove_image'):
             body = body.replace(name + '(', name + '_tx(', 1)
+        if route == 'eng' and name == 'mw_values_remove':
+            body = body.replace('mw_values_remove(', 'mw_values_remove_real(', 1)
         if route == 'eng' and name == 'pdr_install_row':
             body = body.replace('pdr_install_row(', 'pdr_install_real_row(', 1)
         chunks.append(body)
@@ -250,7 +286,7 @@ for route, names in {
         chunks.append('static void restage_plan_runs(DEVREC *d)\n{\n' +
                       plan[start:end] + '}')
         print_plan = function(text, 'eng', 'print_plan')
-        start = print_plan.index('} else if (d->Runs &&\n')
+        start = print_plan.index('} else if (d->Inf >= 0 && d->Runs &&\n')
         end = print_plan.index('        if (d->Action == INST_ACT_ORPHAN)', start)
         chunks.append('static void restage_print_device(const DEVREC *d)\n{\n'
                       '    if (d->Refused) {\n        ' + print_plan[start:end] + '}')
@@ -259,6 +295,15 @@ for route, names in {
         preamble = install.split('    unsigned mask;\n', 1)[1].split('    if (tools_only_run())', 1)[0]
         chunks.append('static int uas_boot_install_preamble(void)\n{\n' +
                       preamble + '    return INST_EXIT_DONE;\n}')
+        # Run the production copy branch with the real mask and journal code.
+        copy_start = install.index('    if (!begin_move())')
+        copy_start = install.index('\n    }\n', copy_start) + len('\n    }\n')
+        copy_end = install.index('    } else {\n        prog_copy_retire();', copy_start)
+        copy_branch = install[copy_start:copy_end]
+        if not re.match(r'\s*mask = flat_copy_mask_9x\(mask\);\s*if \(mask != 0\)', copy_branch):
+            raise SystemExit('run_install_9x must use flat_copy_mask_9x before branching on the copy mask')
+        chunks.append('static int run_install_9x_copy(unsigned mask)\n{\n' +
+                      copy_branch + '    }\n    return INST_EXIT_DONE;\n}')
         # Use the result expression at the normal end of the NT install.
         install = function(text, route, 'run_install_nt').split('\nstopped:', 1)[0]
         finish = install.rsplit('    return ', 1)[1]
@@ -271,13 +316,70 @@ for route, names in {
                        'cd_folder', 'controller_listed', 'steps_9x'))
     (stage / ('ext_' + route + '_body.h')).write_bytes(('\r\n\r\n'.join(chunks) + '\r\n').replace('\r\r\n','\r\n').encode('ascii'))
 
+# The hosted window's coordinator runs against both the engine and NT IO
+# fakes. Its Windows types already come from the fixture.
+ntwf = (root / 'src/installer/rdcu_inst_ntwf.c').read_text(encoding='ascii')
+ntwf = ntwf[ntwf.index('int inst_ntwf_use('):]
+(stage / 'ext_ntwf_body.h').write_bytes(ntwf.replace('\n', '\r\n').encode('ascii'))
+
 eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
+wiz = (root / 'src/installer/rdcuwiz.c').read_text(encoding='ascii')
+w95_window = [function(wiz, 'wiz', 'w95_wiz_ask')]
+w95_window += [function(eng, 'eng', name) for name in
+               ('w95_begin', 'inst_eng_w95_window',
+                'inst_eng_read', 'inst_eng_guard_release', 'inst_eng_plan')]
+(stage / 'ext_eng_w95_window.h').write_bytes(
+    ('\n\n'.join(w95_window) + '\n').replace('\n', '\r\n').encode('ascii'))
+(stage / 'ext_eng_pkg_path.h').write_bytes(
+    (function(eng, 'eng', 'pkg_path') + '\n').replace('\n', '\r\n').encode('ascii'))
+readback_defs = [re.search(r'^#define ' + name + r'[^\n]*', eng, re.M).group()
+                 for name in ('CHANGED_WINDOWS_RESTART', 'CHANGED_HELPER_LOAD',
+                              'INST_PROB_NEED_RESTART', 'UPG_ABSENT', 'UPG_UNREAD')]
+readback_defs += [function(eng, 'eng', name) for name in
+                  ('inf_path_is_ours', 'reached', 'was_changed', 'result_bound',
+                   'result_ok', 'take_restart_ok', 'take_listed', 'take_ok',
+                   'take_check_new', 'tunnel_restart_hint', 'check_results',
+                   'upg_enum_path', 'upg_drv_key', 'upg_binding', 'upg_status',
+                   'upg_started', 'upg_target', 'upg_dev_apply')]
+(stage / 'ext_eng_readback.h').write_bytes(
+    ('\r\n\r\n'.join(part.replace('\n', '\r\n') for part in readback_defs) +
+     '\r\n').encode('ascii'))
+probe_state = re.search(r'^static char unaProbePath.*?^static volatile LONG unaProbeFound;',
+                        eng, re.M | re.S).group()
+(stage / 'ext_eng_una_check.h').write_bytes(
+    ('\n\n'.join([probe_state, function(eng, 'eng', 'una_probe'),
+                     function(eng, 'eng', 'windows_usb_files_9x'),
+                     function(eng, 'eng', 'inst_eng_una_check')]) + '\n')
+    .replace('\n', '\r\n').encode('ascii'))
+ehci_types = [re.search(r'^#define ' + name + r'[^\n]*', eng, re.M).group()
+              for name in ('STK_EHCI_IDS', 'STK_INCLUDES')]
+ehci_types += [re.search(r'typedef struct _' + name + r' \{[^}]+\} ' + name + ';',
+                         eng).group() for name in ('STK_OSVEX', 'STK_INCL')]
+ehci_scan = [function(eng, 'eng', name) for name in
+             ('stk_incl_load', 'stk_incl_free', 'stk_ehci_read')]
+stack_read = function(eng, 'eng', 'stk_read')
+offer = stack_read[stack_read.index('    stk_ehci_read(&stkEhciSys);'):
+                   stack_read.index('    inst_stk_ehci_log(')]
+ehci_scan += ['static void read_ehci_offer(void)\n{\n    int stkMore = 0;\n' + offer + '}']
+(stage / 'ext_eng_ehci_offer.h').write_bytes(
+    ('\n\n'.join(ehci_types + ehci_scan) + '\n').replace('\n', '\r\n').encode('ascii'))
 (stage / 'ext_eng_upgrade_removal.h').write_bytes(
     ('\r\n\r\n'.join(function(eng, 'eng', name).replace('\n', '\r\n')
                     for name in ('upg_entry_add', 'upg_entry_visit', 'upg_entries_read',
                                  'upg_entry_remove')) + '\r\n').encode('ascii'))
 chunks = [function(eng, 'eng', name) for name in
-          ('mk_delete_log', 'inf_unused', 'remove_own_infs', 'finish_remove', 'stop_uninstall', 'run_uninstall_nt')]
+          ('mk_delete_log', 'inf_unused', 'remove_own_infs', 'finish_remove_tray',
+           'finish_remove_machine', 'finish_remove', 'stop_uninstall_manual',
+           'stop_uninstall', 'uas_unit_absent_nt', 'remove_uas_phantoms_nt',
+           'svc_delete_state', 'svc_state', 'fn_uas_deferral', 'unj_uas_boot_gone',
+           'run_uninstall_nt', 'unj_record_stop')]
+# Exercise the real row guards with the same service and file lists.
+sweep_start = eng.index('static const char *const instServices[] = {')
+sweep_end = eng.index('/* Section 9.2 steps 5 and 6.', sweep_start)
+sweep = (eng[sweep_start:sweep_end] +
+         function(eng, 'eng', 'remove_services_and_files'))
+(stage / 'ext_eng_uninstall_sweep.h').write_bytes(
+    (sweep + '\n').replace('\n', '\r\n').encode('ascii'))
 uninstall = function(eng, 'eng', 'run_uninstall_9x_locked')
 confirm = uninstall.index('    if (!go_on())')
 recover = uninstall.index('    if (!recover_controller_inf_9x()', confirm)
@@ -285,6 +387,28 @@ chunks.append('static int uas_boot_uninstall_confirm(void)\n{\n' +
               uninstall[confirm:recover] + '    return INST_EXIT_DONE;\n}')
 (stage / 'ext_eng_uninstall_body.h').write_bytes(
     ('\n\n'.join(chunks) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# Run the Windows-facing uninstall gates under fixture I/O.
+queue_files = re.search(r'^static const char \*const unjDriverFiles\[\] = \{.*?^\};',
+                        eng, re.M | re.S).group()
+chunks = [queue_files, function(eng, 'eng', 'uninstall_hold_end'),
+          function(eng, 'eng', 'uninstall_phases').replace(
+              'uninstall_phases(', 'real_uninstall_phases(')]
+for name in ('unj_path_prefix', 'unj_short_path', 'unj_under', 'unj_system_file',
+             'unj_queue', 'unj_relaunch_launcher', 'unj_machine_close',
+             'un_route_clean', 'take_up_before_setup', 'unj_end_intent', 'unj_interactive'):
+    chunks.append(function(eng, 'eng', name).replace('unj_queue(', 'real_unj_queue('))
+(stage / 'ext_eng_uninstall_regressions.h').write_bytes(
+    ('\n\n'.join(chunks) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+(stage / 'ext_eng_webcam_removal.h').write_bytes(
+    (function(eng, 'eng', 'vid_nodes_remove').replace('vid_nodes_remove(', 'real_vid_nodes_remove(')
+     + '\n').replace('\n', '\r\n').encode('ascii'))
+
+(stage / 'ext_eng_fin_node.h').write_bytes(
+    ('\n\n'.join(function(eng, 'eng', name) for name in
+                 ('find_in_set', 'legacy_node_remove', 'inst_unj_remove_fin_node'))
+     + '\n').replace('\n', '\r\n').encode('ascii'))
 
 # The Tree uninstall uses the real engine routes with fake Win32 operations.
 tree_routes = {

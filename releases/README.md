@@ -1,6 +1,7 @@
 # releases
 
 Before cutting a release, follow [the release gates checklist](../docs/build-and-test.md#the-release-gates).
+Each release's section below links its install legs record: the release download installed in emulator guests before upload (archive, guest Windows version and architecture, install path and result), written by the cut as `docs/testing/release-install-<version>.md`.
 
 USB boot, including Windows Setup driver media and installed-system conversion, is planned for release 2 (roadmap question 2036).
 

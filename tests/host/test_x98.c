@@ -341,6 +341,32 @@ static const FF x98NtFiles[] = {
     { NULL, 0, NULL }
 };
 
+/* Windows 7 report: only the xHCI98 host driver was installed. The
+ * xhci98 bindings remain in Enum when the devnodes report Code 10. */
+#define MATISSE "PCI\\VEN_1022&DEV_149C&SUBSYS_"
+static const FK mixedWin7Keys[] = {
+    { SVC "xhci98", P },
+    { ENUMNT, P }, { ENUMNT "\\PCI", P },
+    { ENUMNT "\\" MATISSE "14861022", P },
+    { ENUMNT "\\" MATISSE "14861022\\0", P },
+    { ENUMNT "\\" MATISSE "148C1022", P },
+    { ENUMNT "\\" MATISSE "148C1022\\1", P },
+    { ENUMNT "\\" MATISSE "FFFF1849", P },
+    { ENUMNT "\\" MATISSE "FFFF1849\\2", P },
+    { NULL, 0 }
+};
+static const FV mixedWin7Vals[] = {
+    { SVC "xhci98", X98_V_IMAGEPATH, "system32\\DRIVERS\\xhci98.sys", P },
+    { ENUMNT "\\" MATISSE "14861022\\0", X98_V_SERVICE, "xhci98", P },
+    { ENUMNT "\\" MATISSE "148C1022\\1", X98_V_SERVICE, "xhci98", P },
+    { ENUMNT "\\" MATISSE "FFFF1849\\2", X98_V_SERVICE, "USBXHCI", P },
+    { NULL, 0, NULL, 0 }
+};
+static const FF mixedWin7Files[] = {
+    { DRV "xhci98.sys", P, NULL }, { DRV "usbxhci.sys", P, NULL },
+    { NULL, 0, NULL }
+};
+
 /* ---- the Thunderbolt part alone, on 10 */
 static const FK tbKeys[] = { { SVC "xhcicm", P }, { NULL, 0 } };
 static const FV tbVals[] = {
@@ -822,6 +848,22 @@ static void table_and_decision(void)
           "rolled back before and a stop's row: the stop");
 }
 
+static void test_98se_upgrade_modes(void)
+{
+    X98_RESULT r;
+
+    run(0, x98NtmpKeys, x98NtmpVals, x98NtmpFiles, &r);
+    facts_upgrade(&r);
+    CHECK(r.Verdict == X98_INSTALLED && inst_x98_decide(&facts, NULL) == X98_D_UPGRADE,
+          "98 SE with a live xHCI98 controller offers the interactive upgrade");
+    facts.Unattended = 1;
+    CHECK(inst_x98_decide(&facts, NULL) == X98_D_SWITCH,
+          "98 SE unattended Setup requires /upgrade");
+    facts.UpgradeSwitch = 1;
+    CHECK(inst_x98_decide(&facts, NULL) == X98_D_UPGRADE,
+          "98 SE unattended Setup accepts /upgrade");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -873,6 +915,12 @@ int main(void)
     CHECK(has(r.Found, "uninstall entry"), "xHCI98 whole: the uninstall entry");
     CHECK(has(r.Found, "install folder"), "xHCI98 whole: its folder");
     CHECK(has(r.Found, "service xhcihlpr"), "a service with no ImagePath: its default image");
+    run(1, mixedWin7Keys, mixedWin7Vals, mixedWin7Files, &r);
+    CHECK(r.Verdict == X98_INSTALLED && r.Parts == X98_P_USB &&
+          has(r.Found, "device on xhci98"),
+          "Windows 7: xhci98 plus USBXHCI detects the USB-only install");
+    CHECK(!has(r.Found, "FFFF1849") && !has(r.Found, "USBXHCI"),
+          "the Windows backport is outside the xHCI98 footprint");
     run(1, tbKeys, tbVals, tbFiles, &r);
     CHECK(r.Verdict == X98_INSTALLED && has(r.Found, "service xhcicm"),
           "the Thunderbolt part alone: installed");
@@ -1076,6 +1124,7 @@ int main(void)
     }
 
     table_and_decision();
+    test_98se_upgrade_modes();
 
     /* The texts (roadmap question 30). */
     run(1, tbKeys, tbVals, tbFiles, &r);

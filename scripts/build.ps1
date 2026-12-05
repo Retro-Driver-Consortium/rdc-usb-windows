@@ -287,7 +287,7 @@ function Invoke-FolderBuild {
         # build clears the shared INF date so Tree uses the compiler clock.
         if ([string]::IsNullOrEmpty($pinnedBuildDate)) { $env:RDCU_DRIVERVER_DATE = $null }
         try {
-            Invoke-Step "build src/tree: RDCUTR32.EXE, x86, and RDCUTR64.EXE, amd64" $step (@("-Root", $Root) + $coreRootArgs)
+            Invoke-Step "build src/tree" $step (@("-Root", $Root) + $coreRootArgs + $scopeArgs)
         } finally {
             $env:RDCU_DRIVERVER_DATE = $buildDate
         }

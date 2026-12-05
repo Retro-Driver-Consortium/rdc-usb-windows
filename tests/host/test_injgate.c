@@ -12,19 +12,16 @@ typedef ULONG RDCU_U32;
 typedef struct _EXTENSION { int Hc; } EXTENSION;
 typedef struct _MODEL {
     void *Ctl;
-    int PowerGate;
     ULONG InjWorkDeferred;
     EXTENSION *Core;
 } MODEL, *PHCD_CONTROLLER;
-
-#define HCD_GATE_WAIT_BOUND 100UL
 
 static MODEL Controller;
 static EXTENSION Ext;
 static unsigned Checks, Failures;
 static unsigned Owned, Armed, ExerciseCalls, Exercises;
 static unsigned Waits, WorkCalls, Releases, Deferrals;
-static ULONG Missed;
+static unsigned GateAvailable;
 
 #define CHECK(expr) do { \
     Checks++; \
@@ -42,28 +39,21 @@ static void HcdInjExercise(PHCD_CONTROLLER hc)
     }
 }
 
-/* IRQL: PASSIVE_LEVEL, no lock held. Models successful waits by their
- * unsatisfied-return count, one fewer than the bound or less. */
-static ULONG HcdWaitEvent(int *gate, ULONG bound)
+/* IRQL: PASSIVE_LEVEL, no lock held. Models the worker's bounded entry. */
+static ULONG HcdPowerGateWorkerEnter(PHCD_CONTROLLER hc)
 {
-    CHECK(gate == &Controller.PowerGate && bound == HCD_GATE_WAIT_BOUND);
-    CHECK(!Owned);
+    CHECK(hc == &Controller && !Owned);
     Waits++;
-    if (Missed < bound) {
-        Owned = 1;
-    }
-    return Missed;
+    Owned = GateAvailable;
+    return Owned;
 }
 
 /* IRQL: PASSIVE_LEVEL, controller and leaf locks released. */
 static void XhciLogNote(int *ext, const char *label, ULONG value)
 {
     CHECK(ext == &Controller.Core->Hc);
-    if (strcmp(label, "qemu.inj.work.deferred") == 0) {
-        CHECK(!Owned && value == ++Deferrals);
-    } else {
-        CHECK(strcmp(label, "gate.power.missed") == 0 && value == Missed);
-    }
+    CHECK(strcmp(label, "qemu.inj.work.deferred") == 0);
+    CHECK(!Owned && value == ++Deferrals);
 }
 
 /* IRQL: PASSIVE_LEVEL, power gate held. Models FIFO arming in Work. */
@@ -90,24 +80,23 @@ int main(void)
 {
     Controller.Ctl = &Controller;
     Controller.Core = &Ext;
-    Missed = HCD_GATE_WAIT_BOUND;
+    GateAvailable = 0;
     hcdInjWorkPass(&Controller);
     CHECK(Waits == 1 && WorkCalls == 0 && Releases == 0 && !Owned);
     CHECK(ExerciseCalls == 1 && Exercises == 0 && !Armed);
     CHECK(Deferrals == 1 && Controller.InjWorkDeferred == 1);
 
-    Missed = HCD_GATE_WAIT_BOUND;
+    GateAvailable = 0;
     hcdInjWorkPass(&Controller);
     CHECK(Waits == 2 && WorkCalls == 0 && Releases == 0 && !Owned);
     CHECK(ExerciseCalls == 2 && Exercises == 0 && !Armed);
     CHECK(Deferrals == 2 && Controller.InjWorkDeferred == 2);
 
-    Missed--;
+    GateAvailable = 1;
     hcdInjWorkPass(&Controller);
     CHECK(Waits == 3 && WorkCalls == 1 && Releases == 1 && !Owned);
     CHECK(ExerciseCalls == 3 && Exercises == 0 && Armed);
 
-    Missed = 0;
     hcdInjWorkPass(&Controller);
     CHECK(Waits == 4 && WorkCalls == 2 && Releases == 2 && !Owned);
     CHECK(ExerciseCalls == 4 && Exercises == 1 && Deferrals == 2);

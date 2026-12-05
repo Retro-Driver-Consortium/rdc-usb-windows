@@ -153,6 +153,10 @@ for leg in ('x21line', 'x17route'):
     LEGS[leg] = dict(LEGS['x17chain'], replug=False, fault=True)
 LEGS['x18place'] = dict(LEGS['x17chain'], replug=False)
 LEGS['x18reopen'] = dict(LEGS['x17chain'])
+LEGS['prep98'] = dict(LEGS['x17chain'], usb4='none', replug=False, prep=True)
+LEGS['prepme'] = dict(LEGS['prep98'], name='ME', os='me')
+LEGS['nvme'] = dict(LEGS['x17chain'], name='ME', os='me', replug=False, nvdrv=True)
+LEGS['nv98'] = dict(LEGS['x17chain'], replug=False, nvdrv=True)
 # L6 (NT 4.0 under rdc-winwdm's WDMHOST.SYS) has no row: no q35 base of NT
 # 4.0 exists and no usb4-emu NHI can be given to such a guest (README.md).
 NOT_QUEUEABLE = {
@@ -455,6 +459,96 @@ def irq_phase(add, prefix, recs, bdf, complete):
         add(prefix + 'stripped', None, 'no added interrupt')
 
 
+def nvchk_checks(add, serial, complete, expect_drive=True, cold=False):
+    """The last NVCHK step of CMLEG9.BAT (the NVMe-driver legs): the
+    miniport NVMEW9X.MPD is in IOSUBSYS, and every file compare (the MPD
+    against its copy on the data drive, and the two copies) found no
+    difference, so the data drive is readable and writable through the
+    stack the connection manager started."""
+    if cold:
+        # A cold leg judges the NVCHK steps of the cold boot (tag d) alone,
+        # never the hot-plug boot's.
+        boot = (serial or '').rfind('CM RIG BOOT d')
+        if boot < 0:
+            add('nvchk-mpd', None, 'no cold boot (tag d) in the serial capture')
+            return
+        serial = serial[boot:]
+    begins = list(re.finditer(r'^CM NVCHK BEGIN[ \t]*(\S*)[ \t]*\r?$', serial or '', re.M))
+    if not begins:
+        add('nvchk-mpd', False if complete else None, 'no CM NVCHK step in the serial capture')
+        return
+    at, token = begins[-1].start(), begins[-1].group(1)
+    last = serial[at:]
+    if token:
+        # An attempt's end line carries its begin line's token: the end of an earlier attempt (it timed out, and
+        # its line came late) is not this one's.
+        ended = re.search(r'^CM NVCHK END[ \t]+' + re.escape(token) + r'[ \t]*\r?$', last, re.M)
+        end_at = ended.start() if ended else -1
+    else:
+        end_at = last.find('CM NVCHK END')
+    if end_at < 0:
+        add('nvchk-mpd', None, 'the last CM NVCHK step did not end in the serial capture')
+        return
+    last = last[:end_at]
+    if 'CM NVCHK mpd-in-iosubsys' not in last:
+        add('nvchk-mpd', False, 'NVMEW9X.MPD is not in IOSUBSYS after the last NVCHK step')
+    else:
+        add('nvchk-mpd', True, 'NVMEW9X.MPD is in IOSUBSYS after the last NVCHK step')
+    if not expect_drive:
+        # The older miniport, admitted to the no-interrupt start on the
+        # assumption that it can poll (record 0219): it may fail to start
+        # (Code 10) so that no data drive appears, or it may poll and the
+        # drive appear. Both are allowed; what is read is recorded, and the
+        # step ending at all (no hang) is the check.
+        found = 'CM NVCHK data drive' in last
+        add('nvchk-old-outcome', True if complete else None,
+            'the data drive %s after the last NVCHK step (the step ended: no hang)'
+            % ('appeared' if found else 'did not appear'))
+        return
+    if 'CM NVCHK data drive' not in last:
+        add('nvchk-data', False if complete else None, 'no NV34DATA drive found by the last NVCHK step')
+        return
+    fcs = re.findall(r'^FC: (.*)$', last, re.M)
+    same = [f for f in fcs if f.startswith('no differences')]
+    add('nvchk-data', len(fcs) >= 2 and len(same) == len(fcs),
+        'the data drive compares: %d of %d found no differences' % (len(same), len(fcs)))
+
+
+def noirq_checks(add, recs, mpd, complete, bdf):
+    """The no-interrupt start of the NVMe function behind the tunnel, in a
+    leg whose emulator gives the switch ports no Interrupt Pin (so the
+    function is left unrouted): the 3.5 miniport and an older one are both
+    admitted (record 0219 assumes every NVMEW9X can poll). The judge reads
+    the records of the NVMe function's own BDF (the emulator's view of it,
+    bdf: (bus << 8) | (device << 3) | function) and no other function's:
+    a cm.reenum.9x.noirq.after record in state ACTIVE or DONE is the
+    admission, and ANY record of that function in state EXCLUDED (whatever
+    the reason, a header one too) or FAILED fails the leg, before or after
+    the admission. The record is (bdf << 16) | (state << 8) | reason
+    (cmWkNiStep, rdcu_cm_cfgwk.c). cm.reenum.9x.noirq.timeout (cmWkNiLogs, written once when an
+    ACTIVE function reaches its deadline) has the same layout with FAILED and the reason TIMEOUT:
+    it fails the leg like any FAILED record of the function. bdf None (not read) is NOT READ."""
+    st_excluded, st_active, st_done, st_failed = 2, 3, 5, 6
+    which = 'older NVMEW9X' if mpd == 'old' else 'NVMEW9X 3.5'
+    if bdf is None:
+        add('noirq-start', None, 'the NVMe function BDF was not read from the emulator')
+        return
+    mine = [(n, v) for (n, v) in recs
+            if n in ('cm.reenum.9x.noirq.after', 'cm.reenum.9x.noirq.refused', 'cm.reenum.9x.noirq.timeout')
+            and v is not None and (v >> 16) & 0xFFFF == bdf]
+    bad = [v for (n, v) in mine if (v >> 8) & 0xFF in (st_excluded, st_failed)]
+    good = [v for (n, v) in mine if n == 'cm.reenum.9x.noirq.after' and (v >> 8) & 0xFF in (st_active, st_done)]
+    if bad:
+        add('noirq-start', False, 'the %s function %04X was refused or failed by the no-interrupt start (%s)'
+            % (which, bdf, hx(bad[-1])))
+    elif good:
+        add('noirq-start', True, 'the %s function %04X was admitted to the no-interrupt start (%s)'
+            % (which, bdf, hx(good[-1])))
+    else:
+        add('noirq-start', False if complete else None,
+            'no cm.reenum.9x.noirq.after for function %04X in the ring' % bdf)
+
+
 def u4_checks(add, spec, recs, serial, ev, complete, plug_recs, replug_recs):
     """The USB4 software-CM legs' checks (x17chain on 98 SE, x17w2k on
     2000's Standard PC HAL). The 9x leg (issues 17 and 18) reads the 9x
@@ -471,12 +565,17 @@ def u4_checks(add, spec, recs, serial, ev, complete, plug_recs, replug_recs):
     def note(label):
         return values(recs, label)
 
-    prof = note('cm.profile')
+    # On Windows 9x the ids are not read at AddDevice (cmAddDevice,
+    # RdcuPlatIsVmm), so cm.profile is 0 by design (CM_PROFILE_UNKNOWN) and
+    # the profile is the one the live configuration read chose, cm.hw.profile
+    # (cmNhiU4Probe, rdcu_cm_nhi.c). The NT legs read cm.profile.
+    label = 'cm.hw.profile' if spec['family'] == '9x' else 'cm.profile'
+    prof = values(last_start(recs) or recs, label) if spec['family'] == '9x' else note(label)
     if not prof:
-        add('usb4-profile', False if complete else None, 'no cm.profile record (want %s)' % hx(PROFILE_USB4))
+        add('usb4-profile', False if complete else None, 'no %s record (want %s)' % (label, hx(PROFILE_USB4)))
     else:
         add('usb4-profile', prof[-1] == PROFILE_USB4,
-            'cm.profile=%s (want %s: the USB4 software CM)' % (hx(prof[-1]), hx(PROFILE_USB4)))
+            '%s=%s (want %s: the USB4 software CM)' % (label, hx(prof[-1]), hx(PROFILE_USB4)))
 
     if spec['family'] == '9x':
         bn = note('cm.bridge.numbering')
@@ -488,63 +587,77 @@ def u4_checks(add, spec, recs, serial, ev, complete, plug_recs, replug_recs):
             add('bridge-numbering', ok,
                 'cm.bridge.numbering=%s (numbering on and found, not refused)' % hx(v))
 
-        # The plug phase: the chain numbered, windowed and given its lines
-        # (issue 17). The target is the tunnel port whose chain was numbered,
-        # from its outcome record's high bits (the BDF the re-open is tied to).
-        target = None
-        if plug_recs is None:
-            add('chain-numbered', None, 'no plug-phase snapshot (the ring was not read before the re-plug)')
-            add('chain-windows', None, 'no plug-phase snapshot')
-            add('chain-irq', None, 'no plug-phase snapshot')
-            add('chain-irq-set', None, 'no plug-phase snapshot')
+        if spec.get('nvdrv'):
+            # The NVMe-driver legs (nv98, nvme, prep): the readings are the
+            # driver's own start and the NVCHK steps, not the bridge chain's
+            # ring snapshot (no re-plug is taken) or the safe-removal stop,
+            # so those are not asked; the devnode snapshot checks still are.
+            target = None
+            if ev.get('nvchk_ended') is False:
+                add('nvchk-step', False, 'the last NVCHK step wrote no end marker (it timed out)')
+            nvchk_checks(add, serial, complete,
+                         not (ev.get('nointx') and ev.get('mpd') == 'old'),
+                         bool(ev.get('cold')))
+            if ev.get('nointx'):
+                noirq_checks(add, recs, ev.get('mpd', 'new'), complete, ev.get('nvme_bdf'))
         else:
-            done = [t for t in brnum_txns(plug_recs) if t['outcome'] == BRNUM_DONE]
-            if not done:
-                add('chain-numbered', False if complete else None,
-                    'no cm.brnum.9x.outcome done in the plug phase'
-                    + ('' if complete else ' (the capture is not known to be whole)'))
-                add('chain-windows', None, 'no numbered chain in the plug phase')
-                add('chain-irq', None, 'no numbered chain in the plug phase')
-                add('chain-irq-set', None, 'no numbered chain in the plug phase')
+            # The plug phase: the chain numbered, windowed and given its lines
+            # (issue 17). The target is the tunnel port whose chain was numbered,
+            # from its outcome record's high bits (the BDF the re-open is tied to).
+            target = None
+            if plug_recs is None:
+                add('chain-numbered', None, 'no plug-phase snapshot (the ring was not read before the re-plug)')
+                add('chain-windows', None, 'no plug-phase snapshot')
+                add('chain-irq', None, 'no plug-phase snapshot')
+                add('chain-irq-set', None, 'no plug-phase snapshot')
             else:
-                t = done[0]
-                target = t['bdf']
-                add('chain-numbered', True,
-                    'the chain behind tunnel port %04X numbered (outcome %s)' % (target, hx(t['outcome'])))
-                win = t['win']
-                if win is None:
-                    add('chain-windows', False if complete else None,
-                        'no cm.brnum.9x.win-outcome after the plug numbering')
+                done = [t for t in brnum_txns(plug_recs) if t['outcome'] == BRNUM_DONE]
+                if not done:
+                    add('chain-numbered', False if complete else None,
+                        'no cm.brnum.9x.outcome done in the plug phase'
+                        + ('' if complete else ' (the capture is not known to be whole)'))
+                    add('chain-windows', None, 'no numbered chain in the plug phase')
+                    add('chain-irq', None, 'no numbered chain in the plug phase')
+                    add('chain-irq-set', None, 'no numbered chain in the plug phase')
                 else:
-                    add('chain-windows', win == BRWIN_DONE,
-                        'cm.brnum.9x.win-outcome=%s (want %s: every window written)' % (hx(win), hx(BRWIN_DONE)))
-                irq = t['irq']
-                if irq is None:
-                    add('chain-irq', False if complete else None,
-                        'no cm.brnum.9x.irq after the plug numbering')
-                else:
-                    add('chain-irq', (irq & 0xFF) == BRIRQ_DONE,
-                        'cm.brnum.9x.irq=%s (outcome %s, want %s: every eligible line written)'
-                        % (hx(irq), hx(irq & 0xFF), hx(BRIRQ_DONE)))
-                counts = t['counts']
-                irqset = (counts >> 8) & 0xFF if counts is not None else 0
-                if counts is None:
-                    add('chain-irq-set', False if complete else None,
-                        'no cm.brnum.9x.irq-counts after the plug numbering')
-                else:
-                    add('chain-irq-set', irqset >= 1,
-                        'cm.brnum.9x.irq-counts=%s (%d function(s) given the line at the plug)'
-                        % (hx(counts), irqset))
+                    t = done[0]
+                    target = t['bdf']
+                    add('chain-numbered', True,
+                        'the chain behind tunnel port %04X numbered (outcome %s)' % (target, hx(t['outcome'])))
+                    win = t['win']
+                    if win is None:
+                        add('chain-windows', False if complete else None,
+                            'no cm.brnum.9x.win-outcome after the plug numbering')
+                    else:
+                        add('chain-windows', win == BRWIN_DONE,
+                            'cm.brnum.9x.win-outcome=%s (want %s: every window written)' % (hx(win), hx(BRWIN_DONE)))
+                    irq = t['irq']
+                    if irq is None:
+                        add('chain-irq', False if complete else None,
+                            'no cm.brnum.9x.irq after the plug numbering')
+                    else:
+                        add('chain-irq', (irq & 0xFF) == BRIRQ_DONE,
+                            'cm.brnum.9x.irq=%s (outcome %s, want %s: every eligible line written)'
+                            % (hx(irq), hx(irq & 0xFF), hx(BRIRQ_DONE)))
+                    counts = t['counts']
+                    irqset = (counts >> 8) & 0xFF if counts is not None else 0
+                    if counts is None:
+                        add('chain-irq-set', False if complete else None,
+                            'no cm.brnum.9x.irq-counts after the plug numbering')
+                    else:
+                        add('chain-irq-set', irqset >= 1,
+                            'cm.brnum.9x.irq-counts=%s (%d function(s) given the line at the plug)'
+                            % (hx(counts), irqset))
 
-        # Issue 18's accepted stop: no drivable safe-removal route on 98 SE.
-        # The driver's filter role does not run there (cmAddDevice,
-        # RdcuPlatIsVmm), so no device answers Removable and the shell's
-        # unplug-or-eject has no entry for the chain; the enclosure is pulled
-        # by the host (device_del) without a guest Safely Remove, and that
-        # half is not read.
-        add('accepted-stop', None,
-            'no drivable safe-removal route on 98 SE (no filter role, no eject entry): '
-            'the enclosure is pulled by the host (device_del) without a guest Safely Remove')
+            # Issue 18's accepted stop: no drivable safe-removal route on 98 SE.
+            # The driver's filter role does not run there (cmAddDevice,
+            # RdcuPlatIsVmm), so no device answers Removable and the shell's
+            # unplug-or-eject has no entry for the chain; the enclosure is pulled
+            # by the host (device_del) without a guest Safely Remove, and that
+            # half is not read.
+            add('accepted-stop', None,
+                'no drivable safe-removal route on 98 SE (no filter role, no eject entry): '
+                'the enclosure is pulled by the host (device_del) without a guest Safely Remove')
 
         if spec['replug']:
             if not ev.get('replugged'):
@@ -605,9 +718,15 @@ def u4_checks(add, spec, recs, serial, ev, complete, plug_recs, replug_recs):
                         else:
                             add('reopen-irq-set', False, 'no line written or kept after the re-open')
 
-        snap = snap_block(serial, 'plug')
+        snap_tag = 'cold' if (spec.get('nvdrv') and ev.get('cold')) else 'plug'
+        snap_serial = serial
+        if snap_tag == 'cold':
+            # Only the cold boot's own serial text (tag d), never the hot boots'.
+            boot = (serial or '').rfind('CM RIG BOOT d')
+            snap_serial = serial[boot:] if boot >= 0 else ''
+        snap = snap_block(snap_serial, snap_tag)
         if snap is None:
-            add('devnodes-read', None, 'no whole "CM SNAPU plug" block was sent')
+            add('devnodes-read', None, 'no whole "CM SNAPU %s" block was sent' % snap_tag)
             add('bridges-present', None, 'no devnode snapshot')
             add('nvme-present', None, 'no devnode snapshot')
         else:

@@ -134,6 +134,8 @@ typedef struct JRN_OPS {
     int (*RemoveOurs)(void *ctx);
     /* What is left and on which device, for the result (may be NULL). */
     void (*Left)(void *ctx, char *buf, size_t cap);
+    /* SetupX can clear a binding before an install finishes. */
+    int RestoreUnbound;
 } JRN_OPS;
 
 typedef struct JRN {

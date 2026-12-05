@@ -31,14 +31,17 @@ def function(source, name):
 engine = read('rdcu_inst_eng')
 (stage / 'inst_usage.h').write_bytes((function(engine, 'inst_eng_usage') + '\n')
                                      .replace('\n', '\r\n').encode('ascii'))
-source = [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M).group()]
+upgrade_text = [re.search(r'^static const char ' + name + r'\[\]\s*=\s*"[^"\n]+";',
+                          engine, re.M)[0]
+                for name in ('upgradeConfirm', 'upgradeSummary')]
+source = upgrade_text + [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M)[0]]
 source += [function(engine, name) for name in (
     'usb_apply', 'inst_eng_usb_choose', 'ehci_in', 'flat_inf_in_plan',
     'stage_plan',
     'confirm_words', 'nothing_pending', 'run_install_nt', 'copy_plan_9x',
     'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'stale_usb_repair_skipped',
     'uas_boot_logon_enabled', 'run_install_9x',
-    'inst_eng_confirm_text', 'inst_eng_summary_head')]
+    'upgrade_work_text', 'inst_eng_confirm_text', 'inst_eng_summary_head')]
 source += [function(read('rdcu_inst_stk'), 'inst_stk_ehci_in')]
 source += [function(read('rdcu_inst_core'), name) for name in (
     'inst_confirm_text', 'inst_summary_head')]
@@ -57,6 +60,11 @@ ntw = read('rdcu_inst_ntw')
 body = function(ntw, 'plan_make')
 start = body.rindex('    for (i = 0; i < NTW_DEFS;', 0, body.index('if (!net_read('))
 end = body.index('    if (!net_read(', start)
+# The held-plan window route (design record 0232) put a reading() check of plan_make
+# between the loop and net_read: it returns a value, so it is not part of the void copy.
+stop = body.find('    if (!reading()) {', start, end)
+if stop != -1:
+    end = stop
 source.append('static void select_ntw(NTW_PLAN *p)\n{\n    int i;\n' +
               body[start:end] + '}')
 body = ntw[ntw.index('case NTI_ST_INFS:'):]
@@ -137,10 +145,12 @@ def between(body, first, last):
 
 begin_body = function(engine, 'inst_eng_begin')
 early = between(begin_body, '    osRead =', '    if ((!opts.List')
-begin = between(begin_body, '    osKind =', '    /* Design record 32 sections 8')
+begin = between(begin_body, '    if (!osRead)', '    /* Design record 32 sections 8')
 boot = between(function(engine, 'inst_eng_boot_run'), '#ifdef RDCU_SCOPE_98UP', '#else')
-setup = between(function(read('rdcu_setup'), 'WinMain'),
-                '    {\n        OSVERSIONINFOA version;', '#ifdef RDCU_SCOPE_98UP\n    tail')
+setup_source = read('rdcu_setup')
+setup = between(function(setup_source, 'setup_run'),
+                '    {\n        OSVERSIONINFOA version;', '            launch = setup_launch')
+setup = setup.replace('api->get_version', 'setup_get_version').replace('fail(api, ', 'fail(')
 script = between(function(read('rdcuscr'), 'main'),
                  '#ifdef RDCU_SCOPE_98UP', '    r = inst_una_wow64_start')
 console_source = read('rdcuinst')
@@ -148,24 +158,113 @@ console = between(function(console_source, 'main'),
                   '#ifdef RDCU_SCOPE_98UP', '    /* INSTALL.BAT')
 wizard = between(function(read('rdcuwiz'), 'WinMain'),
                  '    asked =', '    InitializeCriticalSection(&textLock);')
-routes = ['#include "../installer/rdcu_inst_os.h"']
+routes = ['#include "../installer/rdcu_inst_os.h"',
+          function(engine, 'inst_eng_os_read'), function(engine, 'stor_first_edition'),
+          function(engine, 'package_file_rel'), '#ifdef RDCU_SCOPE_98UP']
 routes += [function(engine, name) for name in (
-    'inst_eng_os_read', 'inst_eng_scope_refusal', 'inst_eng_wpa_plan',
+    'inst_eng_scope_refusal', 'inst_eng_wpa_plan',
     'boot_nt4_inventory', 'inst_eng_parse', 'inst_eng_usage')]
+routes += ['static int engine_boot(void)\n{\n' + boot + '#endif\n}',
+           function(console_source, 'launched_by_explorer'),
+           function(console_source, 'pause_on_refusal'),
+           '#else',
+           function(read('rdcu_inst_nt'), 'inst_nt_audio_os'),
+           function(read('rdcu_inst_wwdm'), 'inst_wwdm_kind'),
+           '#endif']
 routes += [
     'static int engine_begin(void)\n{\n    PFN_ISWOW64 isWow64;\n    BOOL wow = FALSE;\n    int osRead;\n' +
     early + '    writes++;\n' + begin + '    return CONTINUE;\n}',
-    'static int engine_boot(void)\n{\n' + boot + '#endif\n}',
-    'static int setup_begin(void)\n{\n' + setup + '    return CONTINUE;\n}',
-    function(console_source, 'launched_by_explorer'),
-    function(console_source, 'pause_on_refusal'),
+    function(setup_source, 'setup_get_version'),
+    'static int setup_begin(void)\n{\n' + setup + '        }\n    }\n    return CONTINUE;\n}',
     'static int console_begin(int argc, char **argv)\n{\n' + console +
     '    return CONTINUE;\n}',
     'static int script_begin(void)\n{\n' + script + '    return CONTINUE;\n}',
     'static int wizard_begin(void)\n{\n    int asked, stripped;\n' + wizard +
-    '    (void)stripped;\n    return CONTINUE;\n}']
+    '    (void)asked;\n    (void)stripped;\n    return CONTINUE;\n}']
 (stage / 'installer_scope_routes.h').write_bytes(('\n\n'.join(routes) + '\n')
                                                 .replace('\n', '\r\n').encode('ascii'))
+
+# Take the live boot offer and run paths, with file and process operations
+# supplied by the fixture. The source-family lookup is linked from rdcubcp.
+btm = read('rdcu_inst_btm')
+typedefs = between(engine, 'typedef int (*BOOT_CONVERT)', 'static int boot_dispatch')
+launch_type = between(btm, 'typedef int (*BOOT_LAUNCH)', 'static int converter_start')
+boot_routes = [function(engine, 'boot_family'), function(btm, 'inst_btm_offers'),
+               function(engine, 'inst_eng_boot_offers'),
+               launch_type, function(btm, 'converter_start'),
+               function(btm, 'inst_btm_convert'),
+               typedefs, function(engine, 'boot_dispatch'),
+               function(engine, 'inst_eng_boot_run')]
+(stage / 'installer_boot_routes.h').write_bytes(('\n\n'.join(boot_routes) + '\n')
+                                              .replace('\n', '\r\n').encode('ascii'))
+
+# Drive the upgrade decision and the wizard's messages with a fake 9x read.
+# Keep the dispatch arms that normally require the rest of the property sheet.
+wiz = read('rdcuwiz')
+cancel = between(function(wiz, 'page_proc'),
+                 '        case PSN_QUERYCANCEL:', '        case PSN_HELP:')
+next_read = between(function(wiz, 'page_proc'),
+                    '        case PSN_WIZNEXT:', '            if ((page')
+start_read = between(function(wiz, 'sheet_cb'),
+                     '        if (read_on_sheet())',
+                     '    }\n    return 0;')
+done = between(function(wiz, 'sheet_sub'),
+               '        int hosted;', '        return 0;\n    }\n    if (msg == WM_APP_UNSTEADY')
+skip = between(function(wiz, 'page_skipped'),
+               '    case P_UPGRADE:', '    case P_BASIC:')
+box = between(function(wiz, 'comp_fill'),
+              '    CheckDlgButton(dlg, IDC_C_DRIVERS,',
+              '    if (takeHere)')
+una_route = between(function(wiz, 'WinMain'), '    bootCommand =',
+                    '    uninstallMode =')
+read_stack = function(engine, 'stk_read')
+lock_first = between(read_stack, '    if (upgOn) {\n        /* The upgrade',
+                     '    logonly("stack: xHCI box')
+lock_apply = between(read_stack, '    if (upgOn && first == usbInclude)',
+                     '\n    return 1;')
+upgrade_routes = upgrade_text + [function(engine, name) for name in (
+    'refusal_out',
+    'file_starts_readable', 'windows_usb_files_9x', 'upg_install_9x',
+    'is_win7', 'win7_usbxhci', 'ctrl_disabled_left', 'take_candidate',
+    'upg_ctl_walk', 'upg_controllers',
+    'upg_decide', 'upg_move_inf', 'plan_row_inf', 'upg_plan_text', 'row_text',
+    'inst_eng_found',
+    'inst_eng_upgrade_pending', 'upgrade_work_text', 'inst_eng_confirm_text',
+    'inst_eng_summary_head',
+    'inst_eng_usb_state', 'run_guard_give', 'inst_eng_guard_release',
+    'inst_eng_end', 'driver_start_read', 'cm_boot_gate', 'cm_boot_refusal', 'testsigning_note_cm',
+    'usb_signing_note', 'testsigning_note0', 'testsigning_note',
+    'inst_eng_refusal_text', 'inst_eng_plan_refusal', 'stk_gb_stop',
+    'inst_eng_comp_refusal', 'inst_eng_tb_forced', 'inst_eng_tb_choose')]
+upgrade_routes += ['static int cm_plan_signing(void)\n{\n' +
+                   '    int signingFirst = instWindow && is_win7();\n' +
+                   between(function(engine, 'plan_nt'),
+                           '    if (signingFirst) {\n        testsigning_note();', '\n}') + '\n}']
+# Exercise the full scope's hosted apply state, as well as the shared read.
+upgrade_routes += ['#undef RDCU_SCOPE_98UP',
+                   function(wiz, 'job_complete_state'), '#define RDCU_SCOPE_98UP']
+upgrade_routes += [function(wiz, name) for name in (
+    'end_run', 'job_save_completion', 'read_in_progress',
+    'job_post_completion', 'job_saved', 'job_poll', 'buttons', 'welcome_refused',
+    'tb_alone_box', 'first_plan_code', 'welcome_reason', 'welcome_state',
+    'read_on_sheet', 'sheet_keys', 'wizard_result')]
+upgrade_routes += [
+    re.search(r'^static const int installOrder\[\] = \{[^}]+\};', wiz, re.M)[0],
+    'static void read_stack_choice(int first)\n{\n    char line[80];\n' +
+    lock_first + lock_apply + '\n}',
+    'static int notify_page(HWND dlg, INST_OPTS *opts, int code)\n{\n'
+    '    int page = P_WELCOME;\n    switch (code) {\n' +
+    next_read + '        SET_RESULT(dlg, 0);\n        return TRUE;\n' +
+    cancel + '    }\n    return 0;\n}',
+    'static void wizard_start_read(void)\n{\n    int timer = 1;\n' + start_read + '}',
+    'static int done_message(WPARAM wp)\n{\n' + done + '    return 0;\n}',
+    'static int skip_page(int page)\n{\n    switch (page) {\n' +
+    skip + '    }\n    return 0;\n}',
+    'static void draw_xhci(HWND dlg)\n{\n' + box + '}',
+    'static int frontend_route(INST_OPTS *opts, int unattended)\n{\n' +
+    una_route + '    return -1;\n}']
+(stage / 'wizard_upgrade_routes.h').write_bytes(('\n\n'.join(upgrade_routes) + '\n')
+                                               .replace('\n', '\r\n').encode('ascii'))
 
 # Exercise the production descriptor admission and completion with fake I/O.
 ehci = (root / 'src/wdm/ehci/rdcu_ehci_door.c').read_text(encoding='ascii')

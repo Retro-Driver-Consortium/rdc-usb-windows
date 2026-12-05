@@ -45,6 +45,8 @@ typedef struct {
 } DEVREC;
 
 static TEST_OPTS opts;
+/* These routes exercise interactive installation. */
+static int unjUnattended;
 static DEVREC devs[INST_INF_COUNT];
 static int devCount;
 static struct { int Nt; } envNow;
@@ -202,6 +204,10 @@ static int inst_exit_code(int refused, int failed, int restart, int steps)
     return refused * 2 + failed + restart * 4 + steps * 8;
 }
 static int tools_only_run(void) { return 0; }
+#define INST_ARCH_X86 0
+#define INST_MY_ARCH INST_ARCH_X86
+static int haveCm;
+static void hlpr_resume_restart(void) {}
 static const char *run_name(void) { return "Setup"; }
 static int wait_available(unsigned long timeout) { (void)timeout; return 0; }
 static int plan_still_holds(INST_U32 before)
@@ -209,7 +215,14 @@ static int plan_still_holds(INST_U32 before)
     planChecks++;
     return before == 42 && !planChanged;
 }
-static int upg_stage1(void) { return 1; }
+static int failStage1;
+static unsigned stagedForUpgrade;
+
+static int upg_stage1(void)
+{
+    stagedForUpgrade = devicePathWrites ? copied : 0;
+    return !failStage1;
+}
 static int barrier(void) { return 1; }
 static int go_on(void) { return !runCancelled; }
 static int install_inf(int inf, int controllers)
@@ -247,7 +260,7 @@ static int have_disk_copy(void)
     manualCopies++;
     return !manualCopyFails;
 }
-static int inst_eng_fn_changes(void) { return 0; }
+static unsigned flat_copy_mask_9x(unsigned mask) { return mask; }
 static void old_dir_cleanup(int manualCopied) { retireManual = manualCopied; }
 static void arp_write(int mode) { (void)mode; arpWritten++; }
 static void names_reconcile(int mode) { (void)mode; namesUpdated++; }
@@ -457,6 +470,8 @@ static void reset(int nt)
     removed = settingsWritten = uasUpdated = staleFixed = 0;
     toolsInstalled = arpWritten = namesUpdated = managerOpened = 0;
     count = flagFailed = flagSteps = helperRan = 0;
+    failStage1 = 0;
+    stagedForUpgrade = 0;
     manualCopies = manualCopyFails = retireManual = 0;
     firstSettle = 1;
     pendingUas = queueDuringCopy = residentReads = flagRestart = 0;
@@ -778,6 +793,32 @@ static void check_stale_repair(void)
            "9x cancelled install stale USB repair", "report the skipped repair");
 }
 
+static void check_upgrade_headings(void)
+{
+    const char *ordinary =
+        "All devices are up to date and no setting changes. Check "
+        "the copied drivers\nand DevicePath now";
+
+    reset(0);
+    /* The route fixture normally offers and selects EHCI work. */
+    stkEhci.Offered = 0;
+    expect(inst_eq(inst_eng_confirm_text(), ordinary) &&
+           inst_eq(inst_eng_summary_head(0, 0), ordinary),
+           "ordinary 9x plan", "zero installs keeps the ordinary headings");
+    upgOn = 1;
+    expect(inst_eq(inst_eng_confirm_text(), "upgrade\nNext shows your choices, then the summary. "
+                   "Install then upgrades xHCI98 and asks you to restart Windows.") &&
+           inst_eq(inst_eng_summary_head(0, 0),
+                   "Install upgrades xHCI98 and asks you to restart Windows"),
+           "9x upgrade with zero ordinary installs",
+           "the upgrade is work in both the confirmation and Summary");
+    stkEhci.Offered = 1;
+    ehciWindow = 1;
+    expect(strstr(inst_eng_confirm_text(), "Copy the drivers and update DevicePath now") != NULL &&
+           strstr(inst_eng_summary_head(0, 0), "Copy the drivers and update DevicePath now") != NULL,
+           "9x upgrade with EHCI work", "both headings describe ordinary driver work");
+}
+
 int main(void)
 {
     int nt;
@@ -799,6 +840,17 @@ int main(void)
     expect((stage_plan() & INF_BIT(INST_INF_UAS)) != 0,
            "NT xHCI98 upgrade with registry-only UAS",
            "stage rdcuas even with no ordinary device update");
+    reset(0);
+    upgOn = upgUas = uasInclude = failStage1 = queueDuringCopy = 1;
+    infText[INST_INF_UAS] = "rdcuas.inf";
+    infText[INST_INF_CM] = "rdcucm.inf";
+    expect(run_install_9x() != 0 && flagFailed && !helperRan &&
+           !infFailedRun[INST_INF_UAS],
+           "9x upgrade helper failure", "stop before ordinary placement and helper jobs");
+    expect(stagedForUpgrade ==
+           (INF_BIT(INST_INF_XHCI) | INF_BIT(INST_INF_UAS) | INF_BIT(INST_INF_CM)),
+           "9x stage 1", "publish the package sources before upgrade device jobs");
+    check_upgrade_headings();
     check_uas_pending();
     check_stale_repair();
     reset(0);

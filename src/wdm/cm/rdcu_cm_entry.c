@@ -610,6 +610,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
                                        SharedUserData->NtMinorVersion)
                        : 0UL;
         if (CmKeptOn) {
+#if defined(XHCI_FLAVOUR_QEMU) && defined(_M_AMD64)
+            CmKeptQemuInit();
+#endif
             CmZero(&cmFastIo, sizeof(cmFastIo));
             cmFastIo.SizeOfFastIoDispatch = sizeof(cmFastIo);
             cmFastIo.FastIoDetachDevice = cmFastIoDetach;

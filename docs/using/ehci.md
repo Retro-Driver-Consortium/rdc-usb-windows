@@ -6,9 +6,8 @@ The maintainers approved the wording and names inventoried at the revision named
 
 ## Which systems it is installed on
 
-- Windows 98 SE and ME have no EHCI driver of their own. NUSB adds one; a system with NUSB's USB 2.0 part is not one this driver is installed on.
+- Windows 98 first edition, 98 SE and ME have no EHCI driver of their own. NUSB adds one to 98 SE and ME (it does not install on the first edition); a system with NUSB's USB 2.0 part is not one this driver is installed on.
 - Windows 2000 before Service Pack 4 and Windows XP before Service Pack 1 are the versions it is for; Service Pack 4 and Service Pack 1 bring Windows' own EHCI driver.
-- The Windows 98 first edition EHCI offer is planned for release 2.
 - 64-bit Windows is not served: it all has Windows' own EHCI driver.
 - 32-bit Vista and later are not served. `rdcuehci.inf` carries a models section for them that is present and empty, so it matches no controller there. (Design record 0015, sections 2.1, 2.3 and 6.2.)
 
@@ -99,7 +98,7 @@ At a sleep, the controller is suspended with its devices kept and resumed at the
 - It does not wake the computer over USB.
 - It does not make an entry for an empty hub: a hub's entry is there while a device below it is present.
 - It answers the USB Tree's log request alone of the Tree's own controller requests, so an EHCI controller shows its driver log and no other Tree-only state.
-- It is not offered on any other system: Windows 98 first edition, 64-bit Windows, and 32-bit Vista and later.
+- It is not offered on any other system: 64-bit Windows, and 32-bit Vista and later.
 
 The statements in this list are from design record 0015, sections 4, 5.3, 6.1 and 6.2, and `src/wdm/ehci/README.md`, "Limits of this image".
 

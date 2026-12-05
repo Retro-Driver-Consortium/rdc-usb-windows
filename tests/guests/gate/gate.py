@@ -104,8 +104,8 @@ def load_suite(suite_dir):
     suite = (suite_module(hook, "_gate_suite_loader").load_suite(suite_dir)
              if hook.is_file() else read_json(suite_dir / "suite.json"))
     require(isinstance(suite, dict) and type(suite.get("schema")) is int
-            and suite["schema"] == 1 and suite.get("suite") in ("stress", "upgrade"),
-            "suite must name stress or upgrade and use schema 1")
+            and suite["schema"] == 1 and suite.get("suite") in ("stress", "upgrade", "install"),
+            "suite must name stress, upgrade or install and use schema 1")
     flakes = suite.get("flakes")
     require(isinstance(flakes, dict) and all(isinstance(v, str) for v in flakes.values()),
             "flakes must map names to descriptions")
@@ -779,7 +779,7 @@ def main(suite_dir, argv):
 
 if __name__ == "__main__":
     entry = Parser()
-    entry.add_argument("suite", choices=("stress", "upgrade"))
+    entry.add_argument("suite", choices=("stress", "upgrade", "install"))
     entry.add_argument("arguments", nargs=argparse.REMAINDER)
     parsed = entry.parse_args()
     sys.exit(main(Path(__file__).resolve().parents[1] / parsed.suite, parsed.arguments))

@@ -43,6 +43,10 @@
 #include "../include/rdcu_version.h"
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_eng.h"
+#ifndef RDCU_SCOPE_98UP
+#include "rdcu_inst_w95w.h"
+#include "rdcu_inst_ntw.h"
+#endif
 #include "rdcu_inst_btm.h"
 #include "rdcu_inst_cls.h"
 #include "rdcu_inst_board.h"
@@ -51,6 +55,9 @@
 #include "rdcu_inst_unaw.h"
 #include "rdcu_inst_safew.h"
 #include "rdcuwiz_res.h"
+#ifdef RDCU_EARLY_WIZ
+#include "rdcu_wiz31.h"
+#endif
 
 /* MSVC 6.0's headers predate the pointer-sized window longs and declare a
  * dialog procedure returning BOOL; WDK 7.1's take the _PTR forms. */
@@ -100,6 +107,8 @@
 #define SPI_GETWHEELSCROLLLINES 104
 #endif
 
+#define JOB_DONE_TIMER      47
+
 #define JOB_READ            1
 #define JOB_RUN             2
 #define JOB_UNINSTALL       3
@@ -147,12 +156,22 @@ static int gArgc;
 static char **gArgv;
 static INST_OPTS *opts;
 static int uninstallMode;
-static const char *refusal;     /* the window refuses the switches */
+static const char *refusal;     /* the window refuses to start */
 
 static LONG busy;               /* a job runs on the worker thread */
 static LONG cancelAsked;
+static int readPending;         /* the read worker still owes completion */
+static int fallbackJob;         /* completion saved for the sheet's timer */
+static int fallbackHosted;      /* the saved apply disabled Cancel */
+static int readHookFailed;
+static LONG closeWanted;        /* Cancel during the reading: close after it */
+static int cancelledBeforeInstall;
+#ifndef RDCU_SCOPE_98UP
 static int jobNow;              /* the job busy is set for (JOB_*) */
-static int closeWanted;         /* Cancel during the reading: close after it */
+static LONG ntwApplying;        /* ignore close until the apply job's end */
+static int w95AudioChoice;       /* selected in the held plan */
+static LONG w95Applying;         /* ignore close until the apply job's end */
+#endif
 static int readCode = -1;       /* begin and read: -1 went on */
 static int planCode = -1;
 static int planFirst = -1;      /* the reading's own plan, before any page */
@@ -373,11 +392,39 @@ static void wiz_line(void *ctx, const char *text)
     }
 }
 
+#ifndef RDCU_SCOPE_98UP
+static int w95_wiz_ask(const INST_ASK *q, char *answer, size_t cap)
+{
+    const char *choice = NULL;
+
+    if (!q->Retry) {
+        switch (q->Kind) {
+        case INST_Q_TB:      choice = tbChoice ? "Y" : "N"; break;
+        case INST_Q_TBNET:   choice = netChoice ? "Y" : "N"; break;
+        case INST_Q_NTAUDIO: choice = w95AudioChoice ? "Y" : "N"; break;
+        case INST_Q_REMOVE:  choice = "REMOVE"; break;
+        case INST_Q_CONFIRM: choice = "Y"; break;
+        }
+    }
+    if (choice == NULL || strlen(choice) >= cap) {
+        wiz_line(NULL, "Setup has no answer for this question. The run stopped.\n");
+        return 0;
+    }
+    inst_copy(answer, choice, cap);
+    return 1;
+}
+#endif
+
 /* The window answers from its pages or asks a separate run-time
  * question. A question asked again is never answered twice. */
 static int wiz_ask(void *ctx, const INST_ASK *q, char *answer, size_t cap)
 {
     (void)ctx;
+#ifndef RDCU_SCOPE_98UP
+    if (inst_eng_w95_window()) {
+        return w95_wiz_ask(q, answer, cap);
+    }
+#endif
     if (q->Retry) {
         return 0;
     }
@@ -464,6 +511,14 @@ static int wiz_waiting(void *ctx, const INST_WAIT *w)
         InterlockedExchange(&cancelAsked, 0);
         return 0;
     }
+#ifndef RDCU_SCOPE_98UP
+    if (jobNow == JOB_READ && inst_eng_w95_window() && closeWanted) {
+        return 0;
+    }
+    if (jobNow == JOB_READ && inst_eng_ntw_window() && closeWanted) {
+        return 0;
+    }
+#endif
     return cancelAsked ? 0 : 1;
 }
 
@@ -489,12 +544,75 @@ static int tb_first_box(int have, int nhi, int optTb, int intel,
                                installed && !sbRefused);
 }
 
-/* The box with the USB drivers out of the run, not over Intel's driver:
- * on 8 to 10 (notHere) its own state, or ticked where a Thunderbolt or
- * USB4 host is found; elsewhere (/cmonly) ticked. */
-static int tb_alone_box(int notHere, int have, int own, int found)
+/* The caller leaves Intel's driver alone. */
+static int tb_alone_box(int have, int own, int found, int cmRequested)
 {
-    return have && (!notHere || own || found);
+    return have && (own || found || cmRequested);
+}
+
+static int first_plan_code(int code, const char *why, int tbForced)
+{
+    /* Keep the refused plan, but let Welcome reach the box that can
+     * clear this refusal (design record 0239). */
+    return code == INST_EXIT_REFUSED && why == inst_cm_boot_refuse_text() &&
+           !tbForced ? -1 : code;
+}
+
+/* Called under textLock. Controls and closeWanted belong to the sheet. */
+static int job_complete_state(int job)
+{
+    int hosted = 0;
+
+    if (job == JOB_READ) {
+        readPending = 0;
+    }
+#ifndef RDCU_SCOPE_98UP
+    else if (w95Applying) {
+        InterlockedExchange(&w95Applying, 0);
+        hosted = 1;
+    }
+    else if (ntwApplying) {
+        inst_eng_guard_release();
+        InterlockedExchange(&ntwApplying, 0);
+        hosted = 1;
+    }
+#endif
+    InterlockedExchange(&busy, 0);
+    return hosted;
+}
+
+static void job_save_completion(int job)
+{
+    EnterCriticalSection(&textLock);
+    fallbackHosted = job_complete_state(job);
+    fallbackJob = job;
+    LeaveCriticalSection(&textLock);
+}
+
+static int read_in_progress(void)
+{
+    int pending;
+
+    EnterCriticalSection(&textLock);
+    pending = readPending || fallbackJob == JOB_READ;
+    LeaveCriticalSection(&textLock);
+    return pending;
+}
+
+static void job_post_completion(int job)
+{
+    int retry;
+
+    for (retry = 0; ; retry++) {
+        if (PostMessageA(sheet, WM_APP_DONE, (WPARAM)job, 0)) {
+            return;
+        }
+        if (retry == 3) {
+            break;
+        }
+        Sleep(10);
+    }
+    job_save_completion(job);
 }
 
 static unsigned __stdcall job_main(void *arg)
@@ -516,7 +634,44 @@ static unsigned __stdcall job_main(void *arg)
             }
         }
 #endif
-        readCode = inst_eng_begin(gArgc, gArgv);
+        if (!uninstallMode) {
+            readCode = inst_eng_begin(gArgc, gArgv);
+        }
+        if (readHookFailed) {
+            inst_eng_log_text("Welcome: SetWindowsHookExA failed; Cancel is "
+                              "disabled during the device scan.\n");
+        }
+#ifndef RDCU_SCOPE_98UP
+        if (readCode < 0 && inst_eng_w95_window()) {
+            readCode = inst_eng_read();
+            if (readCode < 0 && uninstallMode && !closeWanted) {
+                readCode = inst_eng_un_route();
+            }
+            if (readCode < 0 && !closeWanted) {
+                EnterCriticalSection(&textLock);
+                sink = &planText;
+                LeaveCriticalSection(&textLock);
+                planCode = inst_eng_plan();
+                planFirst = planCode;
+                if (planCode < 0 && !uninstallMode) {
+                    inst_w95_plan_choices(&tbChoice, &netChoice, &w95AudioChoice);
+                }
+            }
+            goto done;
+        }
+        if (readCode < 0 && inst_eng_ntw_window()) {
+            EnterCriticalSection(&textLock);
+            sink = &planText;
+            LeaveCriticalSection(&textLock);
+            readCode = inst_eng_read();
+            if (readCode < 0 && uninstallMode) {
+                readCode = inst_eng_un_route();
+            }
+            planCode = readCode < 0 ? inst_eng_plan() : readCode;
+            planFirst = planCode;
+            goto done;
+        }
+#endif
         if (readCode < 0 && !uninstallMode) {
             readCode = inst_eng_read();
         }
@@ -541,17 +696,12 @@ static unsigned __stdcall job_main(void *arg)
                                  INST_TB_ROUTER_UNLISTED : 0,
                                  opts->Thunderbolt, inst_eng_tb_intel(),
                                  tbInstalled,
-                                 inst_eng_comp_refusal(0, 1) != NULL);
+                                 inst_eng_comp_refusal(0, 1) ==
+                                 inst_cm_sb_refuse_text());
             tbChoice = tbOwn;
             if (!usbChoice && !inst_eng_tb_intel()) {
-                /* Over Intel's Thunderbolt driver the box stays the user's,
-                 * unticked until ticked (record 23 section 8.5.1). With the
-                 * USB drivers out, on 8 to 10 ticked where a host is found
-                 * (owner, record 26 section 5.3.9), else as its
-                 * own state (installed, /thunderbolt); elsewhere (/cmonly)
-                 * ticked, as before. */
-                tbChoice = tb_alone_box(usbNotHere, tbHave, tbOwn,
-                                        inst_eng_tb_found());
+                tbChoice = tb_alone_box(tbHave, tbOwn, inst_eng_tb_found(),
+                                        opts->CmOnly && !usbNotHere);
             }
             if (inst_eng_tb_forced()) {
                 /* Design record 0056, section 8: an upgrade that replaces
@@ -583,8 +733,9 @@ static unsigned __stdcall job_main(void *arg)
             sink = &planText;
             LeaveCriticalSection(&textLock);
             planCode = inst_eng_plan();
-            planFirst = planCode;
-            /* The first plan refused greys Welcome: the run can change
+            planFirst = first_plan_code(planCode, inst_eng_plan_refusal(),
+                                        inst_eng_tb_forced());
+            /* A refusal that greys Welcome means the run can change
              * nothing more, so no other Setup waits on this window. */
             if (!inst_run_guard_keep(readCode, planFirst, 0)) {
                 inst_eng_guard_release();
@@ -656,6 +807,26 @@ static unsigned __stdcall job_main(void *arg)
             end_run(runCode);
             goto done;
         }
+#ifndef RDCU_SCOPE_98UP
+        if (inst_eng_w95_window()) {
+            runCode = inst_eng_ask();
+            if (runCode < 0) {
+                ran = 1;
+                runCode = inst_eng_run();
+            }
+            end_run(runCode);
+            goto done;
+        }
+        if (inst_eng_ntw_window()) {
+            runCode = inst_eng_ask();
+            if (runCode < 0) {
+                ran = 1;
+                runCode = inst_eng_run();
+            }
+            end_run(runCode);
+            goto done;
+        }
+#endif
         inst_copy(opts->To, dirChoice, sizeof(opts->To));
         opts->NoTray = !trayChoice;
         /* Written only when changed from the choice in force (record 23
@@ -690,8 +861,7 @@ static unsigned __stdcall job_main(void *arg)
         end_run(runCode);
     }
 done:
-    InterlockedExchange(&busy, 0);
-    PostMessageA(sheet, WM_APP_DONE, (WPARAM)job, 0);
+    job_post_completion(job);
     return 0;
 }
 
@@ -703,7 +873,9 @@ static int start_job(int job)
     if (InterlockedExchange(&busy, 1) != 0) {
         return 0;
     }
+#ifndef RDCU_SCOPE_98UP
     jobNow = job;
+#endif
     if (job != JOB_READ) {
         /* A Cancel heard before this run is not this run's. */
         InterlockedExchange(&cancelAsked, 0);
@@ -863,6 +1035,27 @@ static int helpDone;            /* the run's end, held while it is open */
 static int helpNested;          /* the readme's message box over it     */
 static WPARAM helpDoneWp;
 
+static int job_saved(void)
+{
+    int job;
+
+    EnterCriticalSection(&textLock);
+    job = fallbackJob;
+    LeaveCriticalSection(&textLock);
+    return job;
+}
+
+/* A saved completion is delivered by the sheet thread even if its queue
+ * could not accept a post from the worker. */
+static void job_poll(void)
+{
+    int job = job_saved();
+
+    if (job != 0 && !helpDone) {
+        SendMessageA(sheet, WM_APP_DONE, (WPARAM)job, 0);
+    }
+}
+
 /* The topic's text into the help window, its lines as the edit control
  * wants them (CR LF) and its caption "Help: <title>". */
 static void help_set(HWND dlg, int topic)
@@ -941,7 +1134,11 @@ static void help_show(HWND owner, int topic)
     helpWnd = NULL;
     if (helpDone) {
         helpDone = 0;
-        PostMessageA(sheet, WM_APP_DONE, helpDoneWp, 0);
+        /* The timer still owns a completion saved by the worker. */
+        if (job_saved() == 0 &&
+            !PostMessageA(sheet, WM_APP_DONE, helpDoneWp, 0)) {
+            job_save_completion((int)helpDoneWp);
+        }
     }
 }
 
@@ -1157,7 +1354,11 @@ static void welcome_texts(HWND dlg)
     /* The connection manager alone: on 8 and 8.1 the install's texts; on a
      * machine with it alone registered the uninstall's (record 26 draft
      * 8). */
-    int cm = uninstallMode ? inst_eng_cm_only_machine() :
+    int cm =
+#ifndef RDCU_SCOPE_98UP
+             inst_eng_w95_window() ? 0 :
+#endif
+             uninstallMode ? inst_eng_cm_only_machine() :
              (is_cm_only_system() && tbHave);
 
     _snprintf(title, sizeof(title) - 1, "%s %s",
@@ -1202,6 +1403,21 @@ static int welcome_refused(void)
     return !bootOffers && !inst_boot_pending_allowed(readCode, planFirst);
 }
 
+static const char *welcome_reason(const char *why, const char *primary,
+                                  const char *secondary)
+{
+    if (why != NULL && why[0] != '\0') {
+        return why;
+    }
+    if (primary != NULL && primary[0] != '\0') {
+        return primary;
+    }
+    if (secondary != NULL && secondary[0] != '\0') {
+        return secondary;
+    }
+    return "Setup cannot continue with this choice; see the log for details.";
+}
+
 static void welcome_state(HWND dlg)
 {
     welcome_texts(dlg);
@@ -1210,8 +1426,22 @@ static void welcome_state(HWND dlg)
         buttons(0);
         return;
     }
-    if (busy) {
+    if (read_in_progress()) {
         SetDlgItemTextA(dlg, IDC_STATUS, inst_page_text(INST_PT_WAIT));
+        buttons(0);
+        return;
+    }
+    if (welcome_refused()) {
+        const char *why = readCode >= 0 ? NULL : inst_eng_plan_refusal();
+        const TEXTBUF *primary = readCode >= 0 ? &readText : &planText;
+        const TEXTBUF *secondary = readCode >= 0 ? &planText : &readText;
+
+        ShowWindow(GetDlgItem(dlg, IDC_LIST), SW_HIDE);
+        EnterCriticalSection(&textLock);
+        set_edit(dlg, IDC_STATUS,
+                 welcome_reason(why != NULL ? why : inst_eng_refusal_text(),
+                                primary->Buf, secondary->Buf));
+        LeaveCriticalSection(&textLock);
         buttons(0);
         return;
     }
@@ -1219,28 +1449,33 @@ static void welcome_state(HWND dlg)
     set_edit(dlg, IDC_STATUS, readText.Buf != NULL ? readText.Buf : "");
     LeaveCriticalSection(&textLock);
     if (!uninstallMode) {
-        /* What was found, on the Welcome page (record 26 section 5.0): the
-         * devices and the plan's text once the reading has ended; a
-         * refusal shows its text alone. */
-        int list = readDone && readCode < 0 && planCode < 0;
+        /* A refusal the user can clear belongs on Components. */
+        int list = readDone && readCode < 0 && planFirst < 0;
+#ifndef RDCU_SCOPE_98UP
+        if (inst_eng_w95_window()) {
+            list = 0;
+        }
+        if (inst_eng_ntw_window()) {
+            list = 0;
+        }
+#endif
         ShowWindow(GetDlgItem(dlg, IDC_LIST), list ? SW_SHOW : SW_HIDE);
         if (list) {
             found_fill(dlg);
             EnterCriticalSection(&textLock);
-            if (planText.Buf != NULL && planText.Buf[0] != '\0') {
+            if ((planCode < 0 ||
+                 (planCode == INST_EXIT_REFUSED &&
+                  inst_eng_plan_refusal() == inst_cm_boot_refuse_text())) &&
+                planText.Buf != NULL && planText.Buf[0] != '\0') {
                 set_edit(dlg, IDC_STATUS, planText.Buf);
             }
             LeaveCriticalSection(&textLock);
         }
     }
-    if (planCode >= 0) {
+    if (planFirst >= 0) {
         EnterCriticalSection(&textLock);
         set_edit(dlg, IDC_STATUS, planText.Buf != NULL ? planText.Buf : "");
         LeaveCriticalSection(&textLock);
-    }
-    if (welcome_refused()) {
-        buttons(0);
-        return;
     }
     if (uninstallMode) {
         buttons(IsDlgButtonChecked(dlg, IDC_U_AGREE) == BST_CHECKED ?
@@ -1944,6 +2179,66 @@ static void comp_dirline(HWND dlg)
     SetDlgItemTextA(dlg, IDC_C_DIRLINE, text);
 }
 
+#ifndef RDCU_SCOPE_98UP
+static void ntw_comp_fill(HWND dlg)
+{
+    NTW_CHOICES_STATE c;
+    HWND child;
+    int i;
+
+    inst_eng_ntw_choices(&c);
+    for (child = GetWindow(dlg, GW_CHILD); child != NULL;
+         child = GetWindow(child, GW_HWNDNEXT)) {
+        int id = GetDlgCtrlID(child);
+
+        if (id < IDC_NTW_FIRST || id > IDC_NTW_LAST) {
+            ShowWindow(child, SW_HIDE);
+        }
+    }
+    for (i = 0; i < NTW_CHOICES; i++) {
+        int id = IDC_NTW_FIRST + i;
+        const char *label = i < NTI_TYPES ? inst_nt_type_name(i) :
+                            i == NTW_C_NET ? inst_page_text(INST_PT_TBNET) :
+                            i == NTW_C_TB ? inst_page_text(INST_PT_TB) :
+                            "USB audio and MIDI";
+
+        SetDlgItemTextA(dlg, id, label);
+        ShowWindow(GetDlgItem(dlg, id), c.Offered[i] ? SW_SHOW : SW_HIDE);
+        CheckDlgButton(dlg, id, c.On[i] ? BST_CHECKED : BST_UNCHECKED);
+    }
+    EnableWindow(GetDlgItem(dlg, IDC_NTW_FIRST + NTW_C_NET), c.On[NTW_C_TB]);
+}
+
+static void ntw_comp_take(HWND dlg)
+{
+    NTW_CHOICES_STATE c;
+    int selected[NTW_CHOICES];
+    int edit = 0;
+    int i;
+
+    inst_eng_ntw_choices(&c);
+    for (i = 0; i < NTW_CHOICES; i++) {
+        selected[i] = IsDlgButtonChecked(dlg, IDC_NTW_FIRST + i) == BST_CHECKED;
+    }
+    if (!selected[NTW_C_TB]) {
+        /* Turning off the parent leaves the installed networking setting
+         * alone. When the parent is selected again, its choice returns. */
+        selected[NTW_C_NET] = c.On[NTW_C_NET];
+    }
+    for (i = 0; i < NTW_CHOICES; i++) {
+        edit |= c.Offered[i] && selected[i] != c.On[i];
+    }
+    if (edit || planCode >= 0) {
+        TEXTBUF *prev = sink;
+
+        tb_clear(&planText);
+        sink = &planText;
+        planCode = inst_eng_ntw_choose(selected);
+        sink = prev;
+    }
+}
+#endif
+
 static void comp_fill(HWND dlg)
 {
     char text[1200];
@@ -2020,6 +2315,7 @@ static void comp_fill(HWND dlg)
     comp_layout(dlg);
 }
 
+#ifndef RDCU_EARLY_WIZ
 static int CALLBACK browse_cb(HWND h, UINT msg, LPARAM lp, LPARAM data)
 {
     (void)lp;
@@ -2055,6 +2351,7 @@ static void comp_browse(HWND dlg)
         m->lpVtbl->Release(m);
     }
 }
+#endif
 
 /* The Change folder dialog (record 26 section 5.0): the folder's edit
  * box, Browse, the 98 SE and ME line; OK stays until the folder passes
@@ -2070,6 +2367,9 @@ static WIZ_DLGRET CALLBACK folder_proc(HWND dlg, UINT msg, WPARAM wp,
     (void)lp;
     switch (msg) {
     case WM_INITDIALOG:
+#ifdef RDCU_EARLY_WIZ
+        ShowWindow(GetDlgItem(dlg, IDC_C_BROWSE), SW_HIDE);
+#endif
         SetDlgItemTextA(dlg, IDC_C_DIR_L, inst_page_text(INST_PT_DIR));
         SetDlgItemTextA(dlg, IDC_C_DIR, dirChoice);
         SetDlgItemTextA(dlg, IDC_C_DIR_T, is_9x() ?
@@ -2078,9 +2378,11 @@ static WIZ_DLGRET CALLBACK folder_proc(HWND dlg, UINT msg, WPARAM wp,
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+#ifndef RDCU_EARLY_WIZ
         case IDC_C_BROWSE:
             comp_browse(dlg);
             return TRUE;
+#endif
         case IDOK:
             GetDlgItemTextA(dlg, IDC_C_DIR, typed, sizeof(typed));
             why = inst_eng_dir_check(typed, checked, sizeof(checked));
@@ -2239,8 +2541,7 @@ static int comp_leave(HWND dlg, int beforeBootPage)
                          IsDlgButtonChecked(dlg, IDC_C_TAKE) == BST_CHECKED);
     why = inst_eng_comp_refusal(usb, tb);
     if (why != NULL) {
-        /* Record 26 section 5.3.3: Secure Boot on refuses these boxes; the
-         * page stays as it was. */
+        /* Keep the page open so the user can change the boxes. */
         MessageBoxA(GetParent(dlg), why, "RDC USB Setup", MB_OK |
                     MB_ICONSTOP);
         return 0;
@@ -2285,7 +2586,9 @@ static const char *const fnHeads[] = { "", "Basic drivers", "Class drivers",
                                        "Manufacturer drivers" };
 static const char fnRest[] = "Other manufacturer drivers";
 static const char fnRestDetail[] =
-    "Stage the remaining manufacturer drivers for this version of Windows.";
+    "Stage the manufacturer drivers for this version of Windows whose "
+    "devices Setup did not find. Tick the drivers you want below, or this "
+    "box for all of them.";
 static int othTier = INST_TIER_CLASS;
 static int choicePos[INST_TIER_MFR + 1];
 static int choiceFocus[INST_TIER_MFR + 1];
@@ -2316,9 +2619,7 @@ static void othlist_detail(int i)
     if (page == NULL) {
         return;
     }
-    if (i == FN_ALL_BOX) {
-        inst_copy(text, instFnAllDescription, sizeof(text));
-    } else if (i == FN_REST_BOX) {
+    if (i == FN_REST_BOX) {
         inst_copy(text, fnRestDetail, sizeof(text));
     } else if (i >= 90) {
         inst_copy(text, inst_fn_group_description(i - 90), sizeof(text));
@@ -2341,10 +2642,6 @@ static void othlist_fn_sync(void)
     int tick;
     int way;
     int rest = 0, restTick = 0, restCan = 0;
-    CheckDlgButton(othList, othlist_id(FN_ALL_BOX),
-                   inst_eng_fn_all_state() ? BST_CHECKED : BST_UNCHECKED);
-    EnableWindow(GetDlgItem(othList, othlist_id(FN_ALL_BOX)),
-                 inst_eng_fn_can_all());
     for (i = 0; i < inst_eng_fn_count(); i++) {
         if (!inst_eng_fn_state(i, &tier, &tick, &way) || tier != othTier) {
             continue;
@@ -2353,10 +2650,9 @@ static void othlist_fn_sync(void)
             rest++;
             restTick += tick;
             restCan |= inst_eng_fn_can_choose(i);
-        } else {
-            CheckDlgButton(othList, othlist_id(i), tick ? BST_CHECKED : BST_UNCHECKED);
-            EnableWindow(GetDlgItem(othList, othlist_id(i)), inst_eng_fn_can_choose(i));
         }
+        CheckDlgButton(othList, othlist_id(i), tick ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(othList, othlist_id(i)), inst_eng_fn_can_choose(i));
     }
     CheckDlgButton(othList, othlist_id(90 + othTier), inst_eng_fn_group_state(othTier));
     EnableWindow(GetDlgItem(othList, othlist_id(90 + othTier)),
@@ -2606,9 +2902,7 @@ static int othlist_wheel_over(WPARAM wp, LPARAM lp)
 
 static void othlist_fn_click(HWND dlg, int id, int i)
 {
-    if (i == FN_ALL_BOX) {
-        inst_eng_fn_all(IsDlgButtonChecked(dlg, id) == BST_CHECKED);
-    } else if (i == FN_REST_BOX) {
+    if (i == FN_REST_BOX) {
         inst_eng_fn_rest(IsDlgButtonChecked(dlg, id) != BST_CHECKED);
     } else if (i >= 90) {
         inst_eng_fn_group(i - 90,
@@ -2724,10 +3018,8 @@ static int othlist_choice_rows(HWND page, HDC dc, HFONT font, int w)
     int i;
     int rest = 0;
 
-    if (othTier == INST_TIER_CLASS) {
-        y = othlist_choice_box(page, dc, font, w, y, FN_ALL_BOX,
-                              "Select all", BS_AUTOCHECKBOX, 2);
-    }
+    /* 0.1.3.0: no Select all. Every page holds one group, whose tri-state
+     * header does it; /allclass stays on the command line. */
     if (othTier != INST_TIER_MFR) {
         y = othlist_choice_box(page, dc, font, w, y, 90 + othTier,
                               fnHeads[othTier], BS_3STATE, 2);
@@ -2758,8 +3050,20 @@ static int othlist_choice_rows(HWND page, HDC dc, HFONT font, int w)
                               tier == INST_TIER_MFR ? 2 : 12);
     }
     if (rest) {
+        /* The drivers with no device present, each its own box under the
+         * tri-state header, labelled by the INF's device description. */
         y = othlist_choice_box(page, dc, font, w, y, FN_REST_BOX,
                               fnRest, BS_3STATE, 2);
+        for (i = 0; i < inst_eng_fn_count(); i++) {
+            int tier, tick, way;
+
+            if (!inst_eng_fn_state(i, &tier, &tick, &way) ||
+                tier != INST_TIER_MFR || inst_eng_fn_present(i)) {
+                continue;
+            }
+            y = othlist_choice_box(page, dc, font, w, y, i,
+                                   inst_eng_fn_label(i), BS_AUTOCHECKBOX, 12);
+        }
     }
     return y;
 }
@@ -4019,7 +4323,9 @@ static WIZ_DLGRET CALLBACK adv_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     HWND lv;
     LVCOLUMNA c;
     LVITEMA it;
+#ifndef RDCU_EARLY_WIZ
     NMHDR *nm;
+#endif
     int i;
 
     switch (msg) {
@@ -4079,6 +4385,7 @@ static WIZ_DLGRET CALLBACK adv_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             adv_show(dlg, 0);
         }
         return TRUE;
+#ifndef RDCU_EARLY_WIZ
     case WM_NOTIFY:
         nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_LIST && nm->code == LVN_ITEMCHANGING) {
@@ -4111,6 +4418,7 @@ static WIZ_DLGRET CALLBACK adv_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         break;
+#endif
     case WM_HELP:
         /* F1: as the Help button (record 26 section 5.10); nothing under
          * a message box of this dialog's, which leaves it disabled. */
@@ -4119,6 +4427,27 @@ static WIZ_DLGRET CALLBACK adv_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         return TRUE;
     case WM_COMMAND:
+#ifdef RDCU_EARLY_WIZ
+        if (LOWORD(wp) == IDC_LIST && HIWORD(wp) == LBN_SELCHANGE) {
+            lv = (HWND)lp;
+            i = (int)SendMessageA(lv, LB_GETCURSEL, 0, 0);
+            if (i >= 0 && i < advItems) {
+                int row = advRowOf[i];
+
+                if (advCur >= 0 && row != advCur && !adv_take(dlg)) {
+                    SendMessageA(lv, LB_SETCURSEL, advItem[advCur], 0);
+                } else if (row >= 0 && row != advCur) {
+                    adv_show(dlg, row);
+                } else if (row < 0) {
+                    advCur = -1;
+                    set_edit(dlg, IDC_A_TEXT, "Select a setting.");
+                    EnableWindow(GetDlgItem(dlg, IDC_A_CHOICE), FALSE);
+                    EnableWindow(GetDlgItem(dlg, IDC_A_EDIT), FALSE);
+                }
+            }
+            return TRUE;
+        }
+#endif
         if (LOWORD(wp) == IDC_A_CHOICE && HIWORD(wp) == CBN_SELCHANGE) {
             adv_take(dlg);
             return TRUE;
@@ -4407,7 +4736,7 @@ static void settings_open(HWND comp, int set)
             continue;
         }
         memset(&p[n], 0, sizeof(p[n]));
-        p[n].dwSize = sizeof(p[n]);
+        p[n].dwSize = PROPSHEETPAGEA_V1_SIZE;
         p[n].dwFlags = PSP_USETITLE | PSP_HASHELP;
         p[n].hInstance = hInst;
         p[n].pszTemplate = MAKEINTRESOURCEA(IDD_SETTINGS);
@@ -4433,7 +4762,8 @@ static void settings_open(HWND comp, int set)
     memcpy(keepVal, choiceVal, sizeof(keepVal));
     memcpy(keepText, choiceText, sizeof(keepText));
     memset(&h, 0, sizeof(h));
-    h.dwSize = sizeof(h);
+    /* Older COMCTL32 requires the version 1 header size. */
+    h.dwSize = PROPSHEETHEADERA_V1_SIZE;
     h.dwFlags = PSH_NOAPPLYNOW | PSH_HASHELP | PSH_USECALLBACK;
     h.pfnCallback = set_sheet_cb;
     h.hwndParent = GetParent(comp);
@@ -4571,6 +4901,20 @@ static void summary_fill(HWND dlg)
     int any = 0;
 
     memset(&t, 0, sizeof(t));
+#ifndef RDCU_SCOPE_98UP
+    if (inst_eng_w95_window()) {
+        SetDlgItemTextA(dlg, IDC_TEXT, inst_page_text(uninstallMode ?
+                        INST_PT_UN_SUMMARY : INST_PT_SUMMARY));
+        set_edit(dlg, IDC_DETAIL, planText.Buf != NULL ? planText.Buf : "");
+        return;
+    }
+    if (inst_eng_ntw_window()) {
+        SetDlgItemTextA(dlg, IDC_TEXT, inst_page_text(uninstallMode ?
+                        INST_PT_UN_SUMMARY : INST_PT_SUMMARY));
+        set_edit(dlg, IDC_DETAIL, planText.Buf != NULL ? planText.Buf : "");
+        return;
+    }
+#endif
     if (opts->Boot.Operation >= INST_BOOT_CONVERT) {
         SetDlgItemTextA(dlg, IDC_TEXT, "Boot from USB");
         if (opts->Boot.Operation == INST_BOOT_CONVERT) {
@@ -5091,15 +5435,26 @@ static void finish_fill(HWND dlg)
         opts->Boot.Operation < INST_BOOT_CONVERT) {
         ShowWindow(GetDlgItem(dlg, IDC_F_NOW), SW_SHOW);
         ShowWindow(GetDlgItem(dlg, IDC_F_LATER), SW_SHOW);
-        /* Steps left: "later" preselected, the page saying do them first. */
+        /* Leave Windows running when there are manual recovery steps. */
         CheckRadioButton(dlg, IDC_F_NOW, IDC_F_LATER,
-                         finalLine == INST_FINAL_UNFINISHED ? IDC_F_LATER
-                                                            : IDC_F_NOW);
+                         finalLine == INST_FINAL_UNFINISHED ||
+                         finalLine == INST_FINAL_UPGRADE_DRIVER ? IDC_F_LATER
+                                                               : IDC_F_NOW);
     } else {
         ShowWindow(GetDlgItem(dlg, IDC_F_NOW), SW_HIDE);
         ShowWindow(GetDlgItem(dlg, IDC_F_LATER), SW_HIDE);
     }
     buttons(PSWIZB_FINISH);
+#ifndef RDCU_SCOPE_98UP
+    if (inst_eng_w95_window()) {
+        EnableWindow(GetDlgItem(sheet, IDCANCEL), TRUE);
+        return;
+    }
+    if (inst_eng_ntw_window()) {
+        EnableWindow(GetDlgItem(sheet, IDCANCEL), TRUE);
+        return;
+    }
+#endif
     EnableWindow(GetDlgItem(sheet, IDCANCEL), FALSE);
 }
 
@@ -5164,6 +5519,14 @@ static int page_skipped(int page)
 {
     int idx[WIZ_ROWS];
 
+#ifndef RDCU_SCOPE_98UP
+    if (inst_eng_w95_window()) {
+        return page != P_WELCOME && page != P_SUMMARY &&
+               page != P_PROGRESS && page != P_FINISH;
+    }
+    if (inst_eng_ntw_window() && (page == P_UPGRADE || page == P_BOOT ||
+                                 page == P_TBT || choice_tier(page))) return 1;
+#endif
     if (bootLegacy && (page == P_UPGRADE || page == P_TBT ||
                        choice_tier(page))) return 1;
     switch (page) {
@@ -5227,6 +5590,12 @@ static int part_step(HWND dlg, int page, int step)
  * of its range). */
 static int page_back(HWND dlg, int page)
 {
+#ifndef RDCU_SCOPE_98UP
+    if (inst_eng_ntw_window() && page == P_COMP) {
+        ntw_comp_take(dlg);
+        return 1;
+    }
+#endif
     if (page == P_TBT) {
         (void)tbt_leave(dlg, 0);
     }
@@ -5270,6 +5639,7 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == PROG_TIMER) {
             progress_bar(dlg);
+            job_poll();
             return TRUE;
         }
         break;
@@ -5280,6 +5650,14 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+#ifndef RDCU_SCOPE_98UP
+        case IDC_NTW_FIRST + NTW_C_TB:
+            if (page == P_COMP && inst_eng_ntw_window() && HIWORD(wp) == BN_CLICKED) {
+                EnableWindow(GetDlgItem(dlg, IDC_NTW_FIRST + NTW_C_NET),
+                             IsDlgButtonChecked(dlg, LOWORD(wp)) == BST_CHECKED);
+            }
+            return TRUE;
+#endif
         case IDC_BOOT_GATE:
             bootGate = IsDlgButtonChecked(dlg, IDC_BOOT_GATE) == BST_CHECKED;
             if (!bootGate) boot_clear();
@@ -5374,6 +5752,11 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 buttons(PSWIZB_BACK | PSWIZB_NEXT);
                 break;
             case P_COMP:
+#ifndef RDCU_SCOPE_98UP
+                if (inst_eng_ntw_window()) {
+                    ntw_comp_fill(dlg);
+                } else
+#endif
                 comp_fill(dlg);
                 buttons(PSWIZB_BACK | PSWIZB_NEXT);
                 break;
@@ -5395,6 +5778,18 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             case P_SUMMARY:
                 summary_fill(dlg);
                 buttons((uninstallMode ? 0 : PSWIZB_BACK) | PSWIZB_NEXT);
+#ifndef RDCU_SCOPE_98UP
+                if (inst_eng_w95_window()) {
+                    if (planCode >= 0) {
+                        buttons(uninstallMode ? 0 : PSWIZB_BACK);
+                    }
+                    next_text(uninstallMode ? "&Remove" : "&Install");
+                    break;
+                }
+                if (inst_eng_ntw_window() && planCode >= 0) {
+                    buttons(uninstallMode ? 0 : PSWIZB_BACK);
+                }
+#endif
                 next_text(uninstallMode ? "&Remove" :
                           opts->Boot.Operation >= INST_BOOT_CONVERT ? "&Continue" : "&Install");
                 break;
@@ -5419,7 +5814,42 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                                         0);
                     progShown = -1;
                     SetTimer(dlg, PROG_TIMER, 500, NULL);
+#ifndef RDCU_SCOPE_98UP
+                    if (inst_eng_w95_window()) {
+                        int job = uninstallMode ? JOB_UNINSTALL : JOB_RUN;
+
+                        w95Applying = 1;
+                        EnableWindow(GetDlgItem(sheet, IDCANCEL), FALSE);
+                        SetDlgItemTextA(dlg, IDC_STATUS, "Wait for Setup to finish. "
+                                       "Cancel and Close are disabled.");
+                        if (!start_job(job)) {
+                            sink = &runText;
+                            runCode = INST_EXIT_REFUSED;
+                            end_run(runCode);
+                            PostMessageA(sheet, WM_APP_DONE, (WPARAM)job, 0);
+                        }
+                        break;
+                    }
+                    if (inst_eng_ntw_window()) {
+                        ntwApplying = 1;
+                        EnableWindow(GetDlgItem(sheet, IDCANCEL), FALSE);
+                        SetDlgItemTextA(dlg, IDC_STATUS, "Wait for Setup to finish. "
+                                       "Cancel and Close are disabled.");
+                    }
+#endif
+#ifndef RDCU_SCOPE_98UP
+                    if (!start_job(uninstallMode ? JOB_UNINSTALL : JOB_RUN) &&
+                        ntwApplying) {
+                        runCode = INST_EXIT_REFUSED;
+                        end_run(runCode);
+                        if (!PostMessageA(sheet, WM_APP_DONE,
+                                          uninstallMode ? JOB_UNINSTALL : JOB_RUN, 0)) {
+                            job_save_completion(uninstallMode ? JOB_UNINSTALL : JOB_RUN);
+                        }
+                    }
+#else
                     start_job(uninstallMode ? JOB_UNINSTALL : JOB_RUN);
+#endif
                 }
                 break;
             case P_STEPS:
@@ -5437,6 +5867,18 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             SET_RESULT(dlg, 0);
             return TRUE;
         case PSN_WIZNEXT:
+            if (read_in_progress() || (page == P_WELCOME && refusal != NULL)) {
+                SET_RESULT(dlg, -1);
+                return TRUE;
+            }
+#ifndef RDCU_SCOPE_98UP
+            if (inst_eng_ntw_window() && page == P_COMP) {
+                ntw_comp_take(dlg);
+                navBack = 0;
+                SET_RESULT(dlg, 0);
+                return TRUE;
+            }
+#endif
             if ((page == P_COMP && !comp_leave(dlg, 1)) ||
                 (page == P_BOOT && !comp_leave(pageWnd[P_COMP], 0)) ||
                 (page == P_TBT && !tbt_leave(dlg, 1)) ||
@@ -5478,10 +5920,26 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             SET_RESULT(dlg, 0);
             return TRUE;
         case PSN_QUERYCANCEL:
-            if (busy && jobNow == JOB_READ) {
+#ifndef RDCU_SCOPE_98UP
+            if (w95Applying) {
+                SET_RESULT(dlg, TRUE);
+                return TRUE;
+            }
+            if (ntwApplying) {
+                SET_RESULT(dlg, TRUE);
+                return TRUE;
+            }
+#endif
+            if (read_in_progress()) {
+                if (readHookFailed) {
+                    /* A default action and an explicit Cancel reach the
+                     * sheet through the same notification. */
+                    SET_RESULT(dlg, TRUE);
+                    return TRUE;
+                }
                 /* No run is under way: the reading ends, then the window
                  * closes (WM_APP_DONE). */
-                closeWanted = 1;
+                InterlockedExchange(&closeWanted, 1);
                 SetDlgItemTextA(dlg, IDC_STATUS, "Setup will close when it "
                                 "has finished looking for devices.");
                 SET_RESULT(dlg, TRUE);
@@ -5501,6 +5959,7 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 SET_RESULT(dlg, TRUE);
                 return TRUE;
             }
+            cancelledBeforeInstall = !ended && !ran;
             SET_RESULT(dlg, FALSE);
             return TRUE;
         case PSN_HELP:
@@ -5560,6 +6019,18 @@ static WNDPROC sheetProc;
 
 static LRESULT CALLBACK sheet_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+#ifndef RDCU_SCOPE_98UP
+    if (w95Applying && (msg == WM_CLOSE ||
+                        (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE) ||
+                        (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL))) {
+        return 0;
+    }
+    if (ntwApplying && (msg == WM_CLOSE ||
+                        (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE) ||
+                        (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL))) {
+        return 0;
+    }
+#endif
     if (msg == WM_MOUSEWHEEL && othlist_wheel_over(wp, lp)) {
         return 0;
     }
@@ -5571,6 +6042,10 @@ static LRESULT CALLBACK sheet_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         /* F1 (record 26 section 5.10): the page's help, as Help gives. */
         sheet_help(h);
         return TRUE;
+    }
+    if (msg == WM_TIMER && wp == JOB_DONE_TIMER) {
+        job_poll();
+        return 0;
     }
     if (msg == WM_APP_DONE && (int)wp != JOB_READ && helpWnd != NULL) {
         /* The run ended under a help window (record 26 section 5.10):
@@ -5584,10 +6059,30 @@ static LRESULT CALLBACK sheet_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     if (msg == WM_APP_DONE) {
+        int hosted;
+
+        EnterCriticalSection(&textLock);
+        if (fallbackJob == (int)wp) {
+            hosted = fallbackHosted;
+            fallbackJob = 0;
+        } else {
+            hosted = job_complete_state((int)wp);
+        }
+        LeaveCriticalSection(&textLock);
         if ((int)wp == JOB_READ) {
             readDone = 1;
-            if (closeWanted) {
-                closeWanted = 0;
+            if (readHookFailed) {
+                EnableWindow(GetDlgItem(sheet, IDCANCEL), TRUE);
+            }
+            if (InterlockedExchange(&closeWanted, 0)) {
+#ifndef RDCU_SCOPE_98UP
+                if (inst_eng_w95_window()) {
+                    inst_eng_guard_release();
+                }
+                if (inst_eng_ntw_window()) {
+                    inst_eng_guard_release();
+                }
+#endif
                 PropSheet_PressButton(sheet, PSBTN_CANCEL);
                 return 0;
             }
@@ -5595,6 +6090,9 @@ static LRESULT CALLBACK sheet_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 welcome_state(pageWnd[P_WELCOME]);
             }
         } else {
+            if (hosted) {
+                EnableWindow(GetDlgItem(sheet, IDCANCEL), TRUE);
+            }
             /* The run ended: the bar's last reading (the end), then on to
              * the steps or the finish by itself. */
             if (pageWnd[P_PROGRESS] != NULL) {
@@ -5630,10 +6128,23 @@ static LRESULT CALLBACK sheet_sub(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return CallWindowProcA(sheetProc, h, msg, wp, lp);
 }
 
+static int read_on_sheet(void)
+{
+#ifndef RDCU_SCOPE_98UP
+    if (uninstallMode && (inst_eng_ntw_window() || inst_eng_w95_window()) &&
+        readCode < 0) {
+        return 1;
+    }
+#endif
+    return !uninstallMode && !bootCommand;
+}
+
 static int CALLBACK sheet_cb(HWND h, UINT msg, LPARAM lp)
 {
     (void)lp;
     if (msg == PSCB_INITIALIZED) {
+        int timer;
+
         sheet = h;
         sheetProc = GET_PROC(h);
         SET_PROC(h, sheet_sub);
@@ -5641,8 +6152,21 @@ static int CALLBACK sheet_cb(HWND h, UINT msg, LPARAM lp)
          * by the sheet (record 26 section 3.1, record 27 section 4.1). */
         inst_eng_owner(h);
         PostMessageA(h, WM_APP_FIT, 0, 0);
-        if (!uninstallMode && !bootCommand) {
-            start_job(JOB_READ);
+        timer = SetTimer(h, JOB_DONE_TIMER, 100, NULL) != 0;
+        if (read_on_sheet()) {
+            /* Publish pending before the worker can complete. */
+            readPending = 1;
+            if (!timer || !start_job(JOB_READ)) {
+                readPending = 0;
+                readCode = planCode = planFirst = INST_EXIT_REFUSED;
+                refusal = "Setup could not start its reading of this computer. "
+                          "Close this window and run Setup again.";
+                if (pageWnd[P_WELCOME] != NULL) {
+                    welcome_state(pageWnd[P_WELCOME]);
+                }
+            } else if (readHookFailed) {
+                EnableWindow(GetDlgItem(sheet, IDCANCEL), FALSE);
+            }
         }
     }
     return 0;
@@ -5660,6 +6184,41 @@ static const int installOrder[] = {
 };
 
 static const int bootOrder[] = { P_PROGRESS, P_STEPS, P_FINISH };
+
+/* On a modal sheet, Return can activate Cancel even with Next disabled.
+ * Filter the key before dialog processing, through JOB_READ's completion
+ * on the sheet thread. Mouse clicks, Escape and the close box still work. */
+static LRESULT CALLBACK sheet_keys(int code, WPARAM wp, LPARAM lp)
+{
+    MSG *key = (MSG *)lp;
+
+    if (code == HC_ACTION && wp == PM_REMOVE &&
+        key->message == WM_KEYDOWN && key->wParam == VK_RETURN &&
+        read_in_progress() &&
+        (key->hwnd == sheet || IsChild(sheet, key->hwnd))) {
+        key->message = WM_NULL;
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static int wizard_result(const INST_OPTS *options)
+{
+    if (!ended) {
+        end_run(readCode >= 0 ? readCode : planCode >= 0 ? planCode
+                                                         : INST_EXIT_REFUSED);
+    }
+    if (cancelledBeforeInstall && options->Boot.Operation < INST_BOOT_CONVERT) {
+        MessageBoxA(NULL, finalLine != INST_FINAL_NO_CHANGES ?
+                    inst_final_text(finalLine) :
+                    uninstallMode ? "Uninstall was cancelled. No changes were made." :
+                    inst_eng_upgrade_pending() ?
+                    "The xHCI98 upgrade was cancelled. No changes were made." :
+                    "Setup was cancelled. No changes were made.",
+                    uninstallMode ? "RDC USB Uninstall" : "RDC USB Setup",
+                    MB_OK | MB_ICONINFORMATION);
+    }
+    return exitCode;
+}
 
 static int run_wizard(void)
 {
@@ -5680,6 +6239,7 @@ static int run_wizard(void)
     PROPSHEETPAGEA pg[P_COUNT];
     HPROPSHEETPAGE hp[P_COUNT];
     PROPSHEETHEADERA h;
+    HHOOK keys = NULL;
     const int *list = bootCommand ? bootOrder : uninstallMode ? uorder : installOrder;
     int n = bootCommand ? 3 : uninstallMode ? 4 :
             (int)(sizeof(installOrder) / sizeof(installOrder[0]));
@@ -5688,7 +6248,7 @@ static int run_wizard(void)
     for (i = 0; i < n; i++) {
         int p = list[i];
         memset(&pg[i], 0, sizeof(pg[i]));
-        pg[i].dwSize = sizeof(pg[i]);
+        pg[i].dwSize = PROPSHEETPAGEA_V1_SIZE;
         pg[i].dwFlags = PSP_USETITLE | PSP_HASHELP;
         pg[i].hInstance = hInst;
         pg[i].pszTemplate = MAKEINTRESOURCEA(uninstallMode && p == P_WELCOME ?
@@ -5698,11 +6258,27 @@ static int run_wizard(void)
         pg[i].lParam = p;
         hp[i] = CreatePropertySheetPageA(&pg[i]);
         if (hp[i] == NULL) {
+#ifdef RDCU_EARLY_WIZ
+            while (i > 0) DestroyPropertySheetPage(hp[--i]);
+#endif
+#ifndef RDCU_SCOPE_98UP
+            if (inst_eng_w95_window()) {
+                while (i > 0) {
+                    DestroyPropertySheetPage(hp[--i]);
+                }
+                end_run(INST_EXIT_REFUSED);
+                return INST_EXIT_REFUSED;
+            }
+            if (inst_eng_ntw_window()) {
+                end_run(INST_EXIT_REFUSED);
+            }
+#endif
             return INST_EXIT_REFUSED;
         }
     }
     memset(&h, 0, sizeof(h));
-    h.dwSize = sizeof(h);
+    /* Older COMCTL32 requires the version 1 header size. */
+    h.dwSize = PROPSHEETHEADERA_V1_SIZE;
     h.dwFlags = PSH_WIZARD | PSH_USECALLBACK | PSH_USEICONID | PSH_HASHELP;
     h.hInstance = hInst;
     h.pszIcon = MAKEINTRESOURCEA(IDI_WIZ);
@@ -5710,14 +6286,16 @@ static int run_wizard(void)
     h.nPages = (UINT)n;
     h.phpage = hp;
     h.pfnCallback = sheet_cb;
-    PropertySheetA(&h);
-    if (!ended) {
-        /* Closed before Install: exit 1 with nothing changed (record 26
-         * section 10). */
-        end_run(readCode >= 0 ? readCode : planCode >= 0 ? planCode
-                                                         : INST_EXIT_REFUSED);
+    if (read_on_sheet()) {
+        keys = SetWindowsHookExA(WH_GETMESSAGE, sheet_keys, NULL,
+                                 GetCurrentThreadId());
+        readHookFailed = keys == NULL;
     }
-    return exitCode;
+    PropertySheetA(&h);
+    if (keys != NULL) {
+        UnhookWindowsHookEx(keys);
+    }
+    return wizard_result(opts);
 }
 
 /* ---- WOW64 (W4) -------------------------------------------------------------- */
@@ -6291,7 +6869,7 @@ static void st_boot_progress(HWND parent)
     HWND savedPage = pageWnd[P_PROGRESS];
     TEXTBUF savedRun = runText;
     TEXTBUF *savedSink = sink;
-    int savedBusy = busy, savedJob = jobNow;
+    int savedBusy = busy;
     LONG savedCancel = cancelAsked;
     INST_BOOT saved = opts->Boot;
     NMHDR notice = {0};
@@ -6315,7 +6893,6 @@ static void st_boot_progress(HWND parent)
        "boot media plan reaches both Progress and the result transcript");
 
     busy = 1;
-    jobNow = JOB_RUN;
     cancelAsked = 0;
     opts->Boot.Operation = INST_BOOT_DISK;
     notice.code = PSN_QUERYCANCEL;
@@ -6326,7 +6903,6 @@ static void st_boot_progress(HWND parent)
 
     opts->Boot = saved;
     cancelAsked = savedCancel;
-    jobNow = savedJob;
     busy = savedBusy;
     sink = savedSink;
     free(runText.Buf);
@@ -6382,7 +6958,18 @@ static void st_boot_layout(HWND parent)
        "Back keeps a visible boot choice and its target");
 
     storShown = trayHere = ehciHere = leftHere = 1;
+#ifdef RDCU_EARLY_WIZ
+    /* Exercise the fallback with a dense note at the 3.10 dialog metrics. */
+    st_comp_words(c, "Windows still needs USBSTOR.INF for some attached storage devices.\r\n"
+                    "The attached storage devices will be listed separately.\r\n"
+                    "The storage drivers are stored for later.\r\n"
+                    "The device may need to be installed separately.\r\n"
+                    "Check the Summary for the current plan.\r\n"
+                    "The installer keeps the existing storage driver.\r\n"
+                    "The current driver is shown beside each device.");
+#else
     st_comp_words(c, "Windows still needs USBSTOR.INF for some attached storage devices.");
+#endif
     SetDlgItemTextA(c, IDC_C_EHCI_T, "Windows has no driver for this controller.");
     comp_layout(c);
     st(!bootOnComp && !page_skipped(P_BOOT), "dense Components uses the fallback");
@@ -7321,13 +7908,11 @@ static void st_tb_installed(HWND parent)
 
     st(tb_first_box(1, 1, 0, 0, 1, 0) && tb_first_box(1, 0, 0, 0, 1, 0),
        "tb installed: the box starts ticked, a controller found or not");
-    /* Record 26 section 5.3.9: the USB drivers out, ticked where a host is
-     * found or by its own state, never with no driver in the package. */
-    st(tb_alone_box(1, 1, 0, 1) && tb_alone_box(1, 1, 1, 0) &&
-       !tb_alone_box(1, 1, 0, 0) && !tb_alone_box(1, 0, 1, 1),
-       "tb alone, 8 to 10: ticked where a host is found or as its own state");
-    st(tb_alone_box(0, 1, 0, 0) && !tb_alone_box(0, 0, 0, 0),
-       "tb alone, 2000 to 7 and 98 SE (/cmonly): ticked, found or not");
+    st(!tb_alone_box(1, 0, 0, 0) && tb_alone_box(1, 0, 1, 0),
+       "CM with USB drivers out: unticked without a host, ticked with one");
+    st(tb_alone_box(1, 1, 0, 0) && tb_alone_box(1, 0, 0, 1) &&
+       !tb_alone_box(0, 1, 1, 1),
+       "CM with USB drivers out: keep installed CM and /cmonly");
     st(!tb_first_box(1, 1, 0, 0, 0, 0) && !tb_first_box(1, 1, 0, 0, 1, 1) &&
        !tb_first_box(1, 1, 0, 1, 1, 0) && !tb_first_box(0, 1, 0, 0, 1, 0),
        "tb installed: unticked when not installed, refused by Secure "
@@ -7435,6 +8020,14 @@ static void st_comp_back(HWND parent)
         planCode = INST_EXIT_REFUSED;
         st(!welcome_refused(), "back: a plan refused for the boxes keeps "
            "Welcome's Next");
+        planFirst = first_plan_code(planCode, inst_cm_boot_refuse_text(), 0);
+        st(!welcome_refused(), "optional x64 CM refusal reaches Components");
+        planFirst = first_plan_code(planCode, inst_cm_boot_refuse_text(), 1);
+        st(welcome_refused() &&
+           welcome_reason(inst_cm_boot_refuse_text(), NULL, NULL) ==
+           inst_cm_boot_refuse_text(), "forced x64 CM refusal stays on Welcome");
+        st(welcome_reason(NULL, NULL, NULL)[0] != '\0',
+           "Welcome has a fallback for a missing refusal reason");
         planFirst = INST_EXIT_REFUSED;
         st(welcome_refused(), "back: the reading's plan refused greys "
            "Welcome's Next");
@@ -7475,6 +8068,108 @@ static void st_comp_back(HWND parent)
     leftChoice = saved[SAVE_LEFT_CHOICE];
 }
 
+/* The Manufacturer page (0.1.3.0): under Other manufacturer drivers one
+ * indented box per driver with no device present, its header tri-state;
+ * and which Windows shows the page at all. */
+static void st_mfr_children(HWND d)
+{
+    static const struct {
+        const char *Name;
+        int Nt, Major, Minor, Arch;
+        int Pad, Cdcm, Realtek;         /* the drivers it lists */
+    } os[] = {
+        { "98 SE", 0, 4, 10, INST_ARCH_X86, 1, 0, 1 },
+        { "ME", 0, 4, 90, INST_ARCH_X86, 1, 0, 1 },
+        { "2000", 1, 5, 0, INST_ARCH_X86, 1, 1, 0 },
+        { "XP", 1, 5, 1, INST_ARCH_X86, 1, 0, 0 },
+        { "XP x64", 1, 5, 2, INST_ARCH_AMD64, 1, 0, 0 },
+        { "Vista", 1, 6, 0, INST_ARCH_X86, 1, 0, 0 },
+        { "Vista x64", 1, 6, 0, INST_ARCH_AMD64, 1, 0, 0 },
+        { "7", 1, 6, 1, INST_ARCH_X86, 0, 0, 0 },
+        { "7 x64", 1, 6, 1, INST_ARCH_AMD64, 0, 0, 0 },
+        { "8.1", 1, 6, 3, INST_ARCH_X86, 0, 0, 0 },
+        { "8.1 x64", 1, 6, 3, INST_ARCH_AMD64, 0, 0, 0 },
+        { "10", 1, 10, 0, INST_ARCH_X86, 0, 0, 0 },
+        { "10 x64", 1, 10, 0, INST_ARCH_AMD64, 0, 0, 0 }
+    };
+    char what[96];
+    int savedUsb = usbChoice;
+    int row, tier, tick, way, i, kids, ticked, miss, extra;
+    HWND b;
+
+    /* The 2000 fixture: the absent rows, listed and indented. */
+    kids = ticked = miss = 0;
+    for (row = 0; row < inst_eng_fn_count(); row++) {
+        if (!inst_eng_fn_state(row, &tier, &tick, &way) ||
+            tier != INST_TIER_MFR || inst_eng_fn_present(row)) {
+            continue;
+        }
+        kids++;
+        b = GetDlgItem(othList, othlist_id(row));
+        miss += b == NULL;
+        ticked += tick;
+    }
+    st(kids == 2 && miss == 0 && ticked == 0,
+       "mfr: 2000 lists rdcupad and rdcucdcm, each its own clear box");
+    b = GetDlgItem(othList, othlist_id(FN_REST_BOX));
+    SendMessageA(othList, WM_COMMAND,
+                 MAKEWPARAM(othlist_id(FN_REST_BOX), BN_CLICKED), (LPARAM)b);
+    ticked = 0;
+    for (row = 0; row < inst_eng_fn_count(); row++) {
+        if (inst_eng_fn_state(row, &tier, &tick, &way) &&
+            tier == INST_TIER_MFR && !inst_eng_fn_present(row)) {
+            ticked += tick &&
+                IsDlgButtonChecked(othList, othlist_id(row)) == BST_CHECKED;
+        }
+    }
+    st(ticked == kids &&
+       IsDlgButtonChecked(othList, othlist_id(FN_REST_BOX)) == BST_CHECKED,
+       "mfr: the header ticks every box under it");
+    b = GetDlgItem(othList, othlist_id(INST_FN_GAMEPAD));
+    CheckDlgButton(othList, othlist_id(INST_FN_GAMEPAD), BST_UNCHECKED);
+    SendMessageA(othList, WM_COMMAND,
+                 MAKEWPARAM(othlist_id(INST_FN_GAMEPAD), BN_CLICKED), (LPARAM)b);
+    st(IsDlgButtonChecked(othList, othlist_id(FN_REST_BOX)) ==
+       BST_INDETERMINATE,
+       "mfr: clearing one box leaves the header mixed");
+    inst_eng_fn_rest(0);
+    /* Every system: the drivers listed, and the page skipped where none. */
+    usbChoice = 1;
+    for (i = 0; i < (int)(sizeof(os) / sizeof(os[0])); i++) {
+        int pad, cdcm, rtk;
+
+        inst_eng_choice_test_os(os[i].Nt, os[i].Major, os[i].Minor, os[i].Arch);
+        pad = inst_eng_fn_state(INST_FN_GAMEPAD, &tier, &tick, &way) &&
+              tier == INST_TIER_MFR;
+        cdcm = inst_eng_fn_state(INST_FN_MFR, &tier, &tick, &way) &&
+               tier == INST_TIER_MFR;
+        rtk = inst_eng_fn_state(INST_FN_REALTEK, &tier, &tick, &way) &&
+              tier == INST_TIER_MFR;
+        extra = 0;
+        for (row = 0; row < inst_eng_fn_count(); row++) {
+            extra += row != INST_FN_GAMEPAD && row != INST_FN_MFR &&
+                     row != INST_FN_REALTEK &&
+                     inst_eng_fn_state(row, &tier, &tick, &way) &&
+                     tier == INST_TIER_MFR;
+        }
+        _snprintf(what, sizeof(what) - 1,
+                  "mfr: %s offers the manufacturer drivers it should",
+                  os[i].Name);
+        what[sizeof(what) - 1] = '\0';
+        st(pad == os[i].Pad && cdcm == os[i].Cdcm && rtk == os[i].Realtek &&
+           !extra, what);
+        _snprintf(what, sizeof(what) - 1,
+                  "mfr: %s %s the Manufacturer page", os[i].Name,
+                  os[i].Pad || os[i].Cdcm || os[i].Realtek ? "shows" :
+                  "skips");
+        what[sizeof(what) - 1] = '\0';
+        st(page_skipped(P_MFR) ==
+           !(os[i].Pad || os[i].Cdcm || os[i].Realtek), what);
+    }
+    usbChoice = savedUsb;
+    inst_eng_choice_test_os(1, 5, 0, INST_ARCH_X86);
+}
+
 static void st_choices(HWND parent)
 {
     HWND d;
@@ -7501,6 +8196,13 @@ static void st_choices(HWND parent)
     }
     st(GetDlgItem(othList, othlist_id(INST_FN_UAS)) == NULL,
        "choices: Class has no UAS row");
+    st(GetDlgItem(othList, othlist_id(INST_FN_AUDIO)) != NULL &&
+       GetDlgItem(othList, othlist_id(INST_FN_MIDI)) == NULL &&
+       GetDlgItem(othList, othlist_id(INST_FN_UAC1)) == NULL,
+       "choices: Class draws one Audio and MIDI box");
+    othlist_detail(INST_FN_AUDIO);
+    st(fits(GetDlgItem(d, IDC_O_DETAIL)),
+       "choices: the combined Audio and MIDI details fit");
     b = GetDlgItem(othList, othlist_id(90 + INST_TIER_CLASS));
     st(b != NULL && inst_eng_fn_group_state(INST_TIER_CLASS) == 1,
        "choices: Class starts selected");
@@ -7536,6 +8238,8 @@ static void st_choices(HWND parent)
     class_fill(d, INST_TIER_CLASS);
     st(othListPos == savedPos && inst_eng_fn_group_state(INST_TIER_CLASS) == 0,
        "choices: Back retains the Class selection and scroll");
+    class_fill(d, INST_TIER_MFR);
+    st_mfr_children(d);
     DestroyWindow(d);
     othList = NULL;
     inst_eng_choice_test(0);
@@ -7636,6 +8340,9 @@ static int selftest(void)
     st(inst_parse_args(2, argv1, &o, err, sizeof(err)) == 0 &&
        inst_window_refusal(&o, 2, argv1) == NULL, "/uninstall is the window's");
     InitCommonControls();
+#ifdef RDCU_EARLY_WIZ
+    st(rdcu31_register_bar(hInst), "early progress bar class registered");
+#endif
     parent = CreateWindowExA(0, "STATIC", "", WS_POPUP, 0, 0, 640, 480, NULL,
                              NULL, hInst, NULL);
     if (parent == NULL) {
@@ -7653,6 +8360,9 @@ static int selftest(void)
         st_tbt(parent);
         st_set_split(parent);
         st_welcome_rows(parent);
+#ifdef RDCU_EARLY_WIZ
+        rdcu31_selftest(hInst, st);
+#endif
         st_comp_layout(parent);
         st_boot_layout(parent);
         st_boot_progress(parent);
@@ -7857,6 +8567,16 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmdLine, int show)
          * the uninstall to a temporary copy before any page is shown. */
         sink = &readText;
         r = inst_eng_begin(gArgc, gArgv);
+#ifndef RDCU_SCOPE_98UP
+        if (r < 0 && inst_eng_w95_window()) {
+            readCode = r;
+            return run_wizard();
+        }
+        if (r < 0 && inst_eng_ntw_window()) {
+            readCode = r;
+            return run_wizard();
+        }
+#endif
         if (r < 0) {
             r = inst_eng_read();
         }

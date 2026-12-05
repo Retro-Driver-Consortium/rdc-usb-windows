@@ -52,10 +52,11 @@ Named today: `rdcuxhci.sys-x86.allow`, `rdcuehci.sys-x86.allow` and `rdcucm.sys-
 
 Named today: `setup.exe-x86.allow`, `rdcuwiz.exe-x86.allow`, `rdcuinst.exe-x86.allow` and `rdcuscr.exe-x86.allow`, for NT 3.51, NT 4.0 SP1, 95 RTM and 95 OSR2, the systems on which every row of theirs is exported; NT 3.5 and NT 3.1 are added by the step that makes each load there (the record's section 5). `rdcutr32.exe-x86.allow`, the USB Tree's, for NT 3.5 as well, its names NT 3.5 lacks bound at run time (design record 0065, section 7).
 
-The x86 installer images keep PE subsystem version 4.0 in 98-up (record
-0115). The import check enforces the subsystem kind and version. The NT
-3.1 export comparisons measure binding only. The recorded NT 3.1 loader
-refuses a console image declaring subsystem 4.0 before entry.
+The full scope links x86 `SETUP.EXE`, `RDCUINST.EXE` and `RDCUSCR.EXE`
+with PE subsystem version 3.10 because the NT 3.1 loader refuses 4.0
+before entry. The 98-up scope keeps 4.0 for these images (record 0115).
+The import check enforces the subsystem kind and version. The NT 3.1
+export comparisons measure binding only.
 
 For a 98-up installer build, `systems-user-98-up.list` maps the
 x86 installer lists to the native 98 SE, ME, 2000, XP and Server 2003

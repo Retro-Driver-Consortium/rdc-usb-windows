@@ -81,3 +81,12 @@ NTNOFPO=1
 !ENDIF
 
 LINKER_FLAGS=-merge:.rdata=.text
+
+#
+# The .pdb's name in the image is the file's alone, whatever folder the build runs in
+# (WDK 7.1's link). Without it the path's length sets the size of the debug record and,
+# with it, where the code lies, so a build in another folder would give other bytes.
+#
+!IF "$(_BUILDARCH)" == "AMD64"
+LINKER_FLAGS=$(LINKER_FLAGS) -PDBALTPATH:%_PDB%
+!ENDIF

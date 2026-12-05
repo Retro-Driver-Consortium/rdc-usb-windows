@@ -1,0 +1,628 @@
+{
+  "suite": "install",
+  "schema": 1,
+  "flakes": {},
+  "legs": [
+    {
+      "id": "me",
+      "required": true,
+      "os": "me",
+      "guest_os": "Windows ME",
+      "guest_arch": "x86",
+      "profile": "me",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "me"
+      ],
+      "bases": [
+        "winme-stock-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci",
+      "base_sha256": "4578c938fb42e9732727039984d4c86ac80d044517e2d1b5afd4a5787749b7b2",
+      "cdrom": [
+        "winme-4.90.3000-oem.iso",
+        "aa7b36e0249e3fe4f100a976a98d2e06f94635cbd6b247610001a4f37ccb67c4"
+      ],
+      "inventory": {
+        "check": "driver-file"
+      }
+    },
+    {
+      "id": "2000sp4",
+      "required": true,
+      "os": "2000",
+      "guest_os": "Windows 2000 SP4",
+      "guest_arch": "x86",
+      "profile": "2000",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "2000sp4"
+      ],
+      "bases": [
+        "win2k-clean.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci, guest signing policy Ignore",
+      "base_sha256": "6c77e4f02bcdd251b25f2551646a62a5db8cd6f0b6173b15f29838037ccf32df",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuinst.exe"
+          ],
+          "c:\\winnt\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys"
+          ],
+          "oem infs": [
+            "oem0.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      },
+      "signing_ignore": true
+    },
+    {
+      "id": "xp-x64",
+      "required": true,
+      "os": "xp64",
+      "guest_os": "Windows XP Professional x64 Edition SP2",
+      "guest_arch": "x64",
+      "profile": "xp64",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-x64"
+      ],
+      "bases": [
+        "winxp64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUIN64, restart and cold boot on rdcuxhci",
+      "base_sha256": "68a3c6049d0407e80db9e7e8f10b7a61d0e8f5ce6206d43be79fe1290a799f13",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuin64.exe"
+          ],
+          "c:\\windows\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys",
+            "rdcuxhci.cat"
+          ],
+          "oem infs": [
+            "oem0.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      }
+    },
+    {
+      "id": "vista-x86",
+      "required": true,
+      "os": "vista",
+      "guest_os": "Windows Vista",
+      "guest_arch": "x86",
+      "profile": "vista",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "vista-x86"
+      ],
+      "bases": [
+        "vista-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci",
+      "base_sha256": "d541695b620f89b5d50c1ad928e468ba3adcb61c06a80d7daaea08ad4ad154e1",
+      "inventory": {
+        "check": "driver-file"
+      }
+    },
+    {
+      "id": "7-x64",
+      "required": true,
+      "os": "764",
+      "guest_os": "Windows 7",
+      "guest_arch": "x64",
+      "profile": "764",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "7-x64"
+      ],
+      "bases": [
+        "win7-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUIN64, restart and cold boot on rdcuxhci",
+      "base_sha256": "c1a2faf9740cfbd0303890435a23e42cf991bbe66851ba27ac72b6cba7d70e9a",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuin64.exe"
+          ],
+          "c:\\windows\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys",
+            "rdcuxhci.cat"
+          ],
+          "oem infs": [
+            "oem0.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      }
+    },
+    {
+      "id": "81-x64",
+      "required": true,
+      "os": "8164",
+      "guest_os": "Windows 8.1",
+      "guest_arch": "x64",
+      "profile": "8164",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "81-x64"
+      ],
+      "bases": [
+        "win81-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "RDCUIN64 /xhci, restart and cold boot on rdcuxhci",
+      "base_sha256": "21286c1aa5a9c38c66253f0ba9cf4d88feaf5563e19f964d206ab00853175bc1",
+      "inventory": {
+        "check": "driver-file"
+      }
+    },
+    {
+      "id": "10-x64",
+      "required": true,
+      "os": "1064pc",
+      "guest_os": "Windows 10",
+      "guest_arch": "x64",
+      "profile": "1064pc",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "10-x64"
+      ],
+      "bases": [
+        "win10-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "usbxhci",
+      "note": "RDCUIN64 default (inbox xHCI kept)",
+      "base_sha256": "6ceaadee93418bb8ddd90b099c45878256403b5c4ae515b087f9c0f971cbe2a5",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuin64.exe"
+          ]
+        },
+        "absent": {
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      }
+    },
+    {
+      "id": "7-x86",
+      "required": false,
+      "os": "7",
+      "guest_os": "Windows 7",
+      "guest_arch": "x86",
+      "profile": "7",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "7-x86"
+      ],
+      "bases": [
+        "win7-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci",
+      "base_sha256": "19411f5c7c81ca22d0e1308c6f3529024ee6c04f9622a7c8d2bc11d84e894436",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuxhci.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      }
+    },
+    {
+      "id": "10-x86",
+      "required": false,
+      "os": "10pc",
+      "guest_os": "Windows 10",
+      "guest_arch": "x86",
+      "profile": "10pc",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "10-x86"
+      ],
+      "bases": [
+        "win10-x86-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "usbxhci",
+      "note": "RDCUINST default (inbox xHCI kept)",
+      "base_sha256": "9e3d91e22089196d542fd4f40f260a89210f97a2d5faf96e255a8c0e38a433ea",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuxhci.inf"
+          ]
+        }
+      }
+    },
+    {
+      "id": "98se-uas",
+      "required": false,
+      "os": "98se",
+      "guest_os": "Windows 98 SE",
+      "guest_arch": "x86",
+      "profile": "a-uas-disk",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-uas"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "fresh-uas"
+      ],
+      "rig": "treefreeze",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST /allclass, cold boot and guarded UAS wizard",
+      "base_sha256": "4fe54dfbb5df04cf8f3968e4a68a8279a503840b9df7f5c424ef1513d6e1c3c9",
+      "cdrom": [
+        "win98se-4.10.2222.iso",
+        "c048c31e414e3fe4fec1cdbba42c62452f7df5e9f3afd62464823de4def7f584"
+      ]
+    },
+    {
+      "id": "me-ctl",
+      "required": false,
+      "os": "me",
+      "guest_os": "Windows ME",
+      "guest_arch": "x86",
+      "profile": "me",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "me-ctl"
+      ],
+      "bases": [
+        "winme-stock-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "xhci98",
+      "note": "xHCI98 INSTALL.BAT control, restart and cold boot",
+      "base_sha256": "4578c938fb42e9732727039984d4c86ac80d044517e2d1b5afd4a5787749b7b2",
+      "explicit_only": true,
+      "cdrom": [
+        "winme-4.90.3000-oem.iso",
+        "aa7b36e0249e3fe4f100a976a98d2e06f94635cbd6b247610001a4f37ccb67c4"
+      ],
+      "inventory": {
+        "check": "driver-file"
+      }
+    },
+    {
+      "id": "2000sp4-ign",
+      "required": false,
+      "os": "2000",
+      "guest_os": "Windows 2000 SP4",
+      "guest_arch": "x86",
+      "profile": "2000",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "2000sp4-ign"
+      ],
+      "bases": [
+        "win2k-clean.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci (signing policy Ignore)",
+      "base_sha256": "6c77e4f02bcdd251b25f2551646a62a5db8cd6f0b6173b15f29838037ccf32df",
+      "explicit_only": true,
+      "signing_ignore": true,
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuxhci.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      }
+    },
+    {
+      "id": "7-x64-matrix",
+      "required": false,
+      "os": "764",
+      "guest_os": "Windows 7",
+      "guest_arch": "x64",
+      "profile": "764",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "7-x64-matrix"
+      ],
+      "bases": [
+        "win7-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "Diagnostic: the matrix rig (remove and rescan) on 7 x64",
+      "inventory": {
+        "check": "driver-file"
+      },
+      "explicit_only": true,
+      "base_sha256": "c1a2faf9740cfbd0303890435a23e42cf991bbe66851ba27ac72b6cba7d70e9a"
+    },
+    {
+      "id": "10-x64-matrix",
+      "required": false,
+      "os": "1064pc",
+      "guest_os": "Windows 10",
+      "guest_arch": "x64",
+      "profile": "1064pc",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "local",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "10-x64-matrix"
+      ],
+      "bases": [
+        "win10-x64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "Diagnostic: the matrix rig (remove and rescan, driver ranking) on 10 x64",
+      "inventory": {
+        "check": "driver-file"
+      },
+      "explicit_only": true,
+      "base_sha256": "6ceaadee93418bb8ddd90b099c45878256403b5c4ae515b087f9c0f971cbe2a5"
+    }
+  ],
+  "shared": [
+    "qemuguest.py",
+    "placement.json",
+    "run_e0.py",
+    "evaluate_e0.py",
+    "screens.py",
+    "screen-templates",
+    "helper_stream.py",
+    "guest",
+    "rig98",
+    "matrix",
+    "installer",
+    "rdcu-nt",
+    "ehci",
+    "usb_qtree.py",
+    "treefreeze"
+  ]
+}

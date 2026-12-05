@@ -485,13 +485,15 @@ int RdcuWsvcWaitDecide(int ended, int sync, RDCU_WSVC_U32 *signalled,
                        int *wakeClear);
 
 /* An event wait's course (rdcuhost.h, RdcuSvcEventWait), the host's kernel
-   parts as three calls: Decide (RdcuWsvcWaitDecide's answer, made in the
+   parts as calls: Decide (RdcuWsvcWaitDecide's answer, made in the
    event's lock), ClockMs (the contract's clock) and Slice (the event's wake
    waited on for at most the milliseconds given, which may end early). The
    decision is made before each slice and after the last; the answer is
    RDCU_WSVC_WAIT_CANCELLED or RDCU_WSVC_WAIT_SIGNALLED as the first decision
    that is not RDCU_WSVC_WAIT_NONE says, else RDCU_WSVC_WAIT_TIMED_OUT once
-   Ms have passed on the clock. Each slice is at most SliceMs, so the cancel
+   Ms have passed on the clock or the poll cap is spent. The optional
+   Capped callback runs once on poll exhaustion. Each slice is at most
+   SliceMs when nonzero, so the cancel
    word is read again at least that often. The answer is never
    RDCU_WSVC_WAIT_NONE: an undecided wait goes on, a decided one ends, so a
    signalled event is answered signalled (issue 0034, where a signal was
@@ -499,10 +501,32 @@ int RdcuWsvcWaitDecide(int ended, int sync, RDCU_WSVC_U32 *signalled,
    the calls are the host's, this one takes no lock. */
 #define RDCU_WSVC_WAIT_TIMED_OUT    3
 
+typedef struct RdcuWsvcPoll {
+    RDCU_WSVC_U32 Limit;
+    RDCU_WSVC_U32 Left;
+    RDCU_WSVC_U32 Sample;
+    RDCU_WSVC_U32 Stalls;
+} RDCU_WSVC_POLL;
+
+/* IRQL: any; caller serializes the budget. StepMs == 0 is a whole wait. */
+void RdcuWsvcPollBegin(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample,
+                       RDCU_WSVC_U32 LimitMs, RDCU_WSVC_U32 StepMs);
+
+/* IRQL: any; caller serializes the budget. Charge one unsuccessful look. */
+int RdcuWsvcPollSpent(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample);
+
+/* IRQL: the stall service's; caller serializes the budget. An
+   unsuccessful look qualifies only after the sample survives 16 ms
+   of guaranteed stalls. The next look rechecks the sample. */
+int RdcuWsvcPollDue(RDCU_WSVC_POLL *Poll, RDCU_WSVC_U32 Sample,
+                   void (*Stall)(RDCU_WSVC_U32 Us));
+
 typedef struct RdcuWsvcWaitOps {
     int (*Decide)(void *Ctx);
     RDCU_WSVC_U32 (*ClockMs)(void *Ctx);
     void (*Slice)(void *Ctx, RDCU_WSVC_U32 Ms);
+    void (*Stall)(RDCU_WSVC_U32 Us);
+    void (*Capped)(void *Ctx);
 } RDCU_WSVC_WAIT_OPS;
 
 int RdcuWsvcWaitRun(const RDCU_WSVC_WAIT_OPS *Ops, void *Ctx,

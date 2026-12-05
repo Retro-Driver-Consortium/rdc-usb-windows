@@ -561,7 +561,9 @@ static int undo_one(JRN *j, unsigned long n)
         return 0;
     }
     if (jrnE.Mark == JRN_M_INTENDED && !same(jrnCur, jrnE.Former) &&
-        !same(jrnCur, jrnE.New)) {
+        !same(jrnCur, jrnE.New) &&
+        !(j->Ops->RestoreUnbound && jrnE.Kind == JRN_K_DEVICE &&
+          same(jrnCur, "-"))) {
         /* Neither the former data nor the new: what happened is not
          * known (section 6.6, "Recovery of an entry left intended"). */
         say(j, "upgrade rollback: neither the former data nor the new: ",
@@ -697,7 +699,7 @@ int inst_jrn_rollback(JRN *j, const char *why)
             /* The read-back waits for the restart: the marker made, the
              * state kept, this package and the trigger kept; the next
              * run after the restart reads the devices back. */
-            say(j, "upgrade rollback: a device put back owes a restart; "
+            say(j, "upgrade rollback: a device reinstall owes a restart; "
                    "read back after it", NULL);
             return JRN_T_REBOOT;
         }

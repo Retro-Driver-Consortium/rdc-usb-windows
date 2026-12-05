@@ -10,6 +10,8 @@
  * refuses, and that the decision names neither direct boot-path probe.
  * This project's own suite. */
 
+#include <stddef.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2261,6 +2263,35 @@ static void test_upgset_scan(void)
                             sizeof(v1)) == 1,
           "the fixture's Tree notice");
 
+    /* args: devHas, devVal, mwHas, mwVal, setupDone. xHCI98 reads
+     * Services/USB first and a value of any type there stands (xhci98
+     * src/hcd_ctl.c hcdReadDwordFrom; src/xhci_regsrc.c XhciRegPick). */
+    CHECK(inst_upg_psw_ready(1, 1UL, 0, 0UL, 1) == 1 &&
+          inst_upg_psw_ready(0, 0UL, 1, 1UL, 1) == 1 &&
+          inst_upg_psw_ready(1, 0UL, 1, 1UL, 1) == 1 &&
+          inst_upg_psw_ready(1, 1UL, 1, 0UL, 1) == 0 &&
+          inst_upg_psw_ready(1, 1UL, 1, 2UL, 1) == 0 &&
+          inst_upg_psw_ready(1, 1UL, -1, 0UL, 1) == 0 &&
+          inst_upg_psw_ready(-1, 0UL, 1, 1UL, 1) == 1 &&
+          inst_upg_psw_ready(-1, 0UL, 0, 0UL, 1) == 0 &&
+          inst_upg_psw_ready(1, 1UL, 0, 0UL, 0) == 0 &&
+          inst_upg_psw_ready(0, 0UL, 0, 0UL, 1) == 0 &&
+          inst_upg_psw_ready(1, 2UL, 0, 0UL, 1) == 0,
+          "xHCI98's port switchover on and Windows Setup done marks the controller ready; the machine-wide value (any type) wins over the driver key");
+    CHECK(inst_upg_options_minint("MININT") == 1 &&
+          inst_upg_options_minint(" /minint ") == 1 &&
+          inst_upg_options_minint("NOEXECUTE=OPTIN\t/MiniNT") == 1 &&
+          inst_upg_options_minint("NOEXECUTE=OPTIN") == 0 &&
+          inst_upg_options_minint("MININT2") == 0 &&
+          inst_upg_options_minint("") == 0 &&
+          inst_upg_options_minint(NULL) == 0,
+          "the boot options' MININT word, read as the driver reads it");
+    CHECK(inst_upg_image_complete("IMAGE_STATE_COMPLETE") == 1 &&
+          inst_upg_image_complete("image_state_complete") == 1 &&
+          inst_upg_image_complete("IMAGE_STATE_UNDEPLOYABLE") == 0 &&
+          inst_upg_image_complete("") == 0 &&
+          inst_upg_image_complete(NULL) == 0,
+          "ImageState complete");
     CHECK(inst_upg_setting_name("XhciInterruptMode", 0) == 1 &&
           inst_upg_setting_name("xhciinterruptmode", 0) == 1 &&
           inst_upg_setting_name("Xhci", 0) == 0 &&
@@ -2572,6 +2603,10 @@ static void test_engine(void)
         probe = strstr(decide, "inst_bdk_has_9x(");
         CHECK(probe == NULL || probe >= end, "98 SE and ME upgrade skips the boot-path probe");
     }
+    CHECK(before(eng, "staticvoidprint_plan(void){",
+                 "intinf=plan_row_inf(d);if(inf<0){continue;}") &&
+          strstr(eng, "inst_plan_row(row,sizeof(row),instInfFile[inf],") != NULL,
+          "the printed plan admits the same unclassified upgrade row as Welcome");
     test_engine_box_line(eng);
     test_engine_removals(eng);
     test_engine_tb(eng);
@@ -2607,6 +2642,1177 @@ static void test_engine(void)
     free(eng);
 }
 
+/* A 98 SE read through the upgrade decision and the sheet's message paths. */
+#define RDCU_SCOPE_98UP
+#define CALLBACK
+typedef void *HWND;
+typedef void *HANDLE;
+typedef unsigned char BYTE;
+typedef struct _OSVERSIONINFOA OSVERSIONINFOA;
+typedef unsigned long DWORD;
+typedef unsigned long WPARAM;
+typedef ptrdiff_t LPARAM;
+typedef long LRESULT;
+typedef struct {
+    HWND hwnd;
+    unsigned message;
+    WPARAM wParam;
+} MSG;
+
+#include "../installer/rdcu_inst_eng.h"
+#include "../installer/rdcu_inst_stk.h"
+#include "../installer/rdcu_inst_parts.h"
+
+enum { P_WELCOME, P_UPGRADE, P_COMP, P_TBT, P_BASIC, P_CLASS, P_MFR,
+       P_SUMMARY, P_PROGRESS, P_STEPS, P_FINISH };
+enum { IDC_STATUS, IDC_LIST, IDC_TEXT, IDC_U_AGREE, IDC_C_DRIVERS };
+#define JOB_READ 1
+#define JOB_RUN 2
+#define PROG_TIMER 46
+#define PSN_QUERYCANCEL 2
+#define PSN_WIZNEXT 3
+#define IDCANCEL 10
+#define PSWIZB_NEXT 1
+#define PSWIZB_FINISH 2
+#define PSBTN_CANCEL 1
+#define PSBTN_NEXT 2
+#define WM_APP_FOCUS 1
+#define WM_APP_DONE 2
+#define WM_NULL 0
+#define WM_KEYDOWN 0x100
+#define VK_RETURN 13
+#define VK_ESCAPE 27
+#define HC_ACTION 0
+#define PM_REMOVE 1
+#define SW_SHOW 1
+#define SW_HIDE 0
+#define BST_CHECKED 1
+#define BST_UNCHECKED 0
+#define MB_OK 0
+#define MB_ICONINFORMATION 0x40
+#define TRUE 1
+#define FALSE 0
+#define HKEY_LOCAL_MACHINE 0
+#define UPG_CTL_MAX 16
+#define INST_PATH_CHARS 520
+
+typedef struct {
+    const char *Id, *Desc, *Service, *VersionText;
+    const char *Provider;
+    INST_U32 Version[4];
+    int VersionState, Controller;
+    unsigned long Problem;
+    int Inf, Action, Runs, Refused, Present, RegOnly, TakeCand, Take;
+} DEVREC;
+typedef struct { const char *Desc, *Id; } STALE9X;
+
+static const char movedId[] = "PCI\\VEN_1234&DEV_0001\\BUS_00";
+static DEVREC devs[3];
+static int devCount;
+static const char *const instInfFile[] = { "rdcuxhci.inf", "rdcuas.inf", "rdcucm.inf" };
+static STALE9X stale9x[1];
+static int stale9xCount;
+static INST_OPTS opts;
+static struct { int Nt, Major, Minor; } envNow;
+static struct { JRN_IO Io; } upgW;
+static X98_RESULT upgFound;
+static X98_REL upgRel;
+static int upgOn, upgUas, upgTb, upgOpened, upgRolledBefore, upgCtlCount;
+static char upgCtlId[UPG_CTL_MAX][INST_ID_CHARS];
+static int upgCtlCm[UPG_CTL_MAX];
+static char upgCtlInf[UPG_CTL_MAX][INST_PATH_CHARS];
+static char upgTarget[UPG_CTL_MAX][JRN_TARGET_CHARS];
+static int upgWalked;
+#define UPG_WALK_MAX 8192
+#define INST_CR_NO_SUCH_DEVINST 0x0000000DUL
+static STK_BOX stkBox[STK_TYPES];
+static int stkRead, stkGbFirst;
+static int haveCm, instUnattended, osKind, usbInclude;
+static int tbInclude, tbNhiPresent, instWindow, stScreens;
+static int cmBootRefused, driverStartConfirmed, pkgSigned, pkgCmSigned;
+static int sbState, hvciState;
+static const char *planRefusal;
+static char refusalText[8192], signingOutput[1024], planOutput[2048];
+static int win7Fixture, secureBootFixture = INST_SB_OFF;
+static const char *startOptions;
+#define INST_MY_ARCH INST_ARCH_AMD64
+
+static int reg_text(int root, const char *key, const char *name,
+                    char *text, size_t cap, void *type)
+{
+    (void)type;
+    if (root != HKEY_LOCAL_MACHINE ||
+        !inst_eq(key, "SYSTEM\\CurrentControlSet\\Control") ||
+        !inst_eq(name, "SystemStartOptions") || startOptions == NULL) {
+        return 0;
+    }
+    inst_copy(text, startOptions, cap);
+    return 1;
+}
+
+static int is_controller(const DEVREC *d) { return d->Controller; }
+static void sb_read(void) { sbState = secureBootFixture; }
+static void sb_say_x64(void) {}
+static void tb_apply(int include) { tbInclude = haveCm && include; }
+static int usbOffered, usbChoice, usbNotHere;
+static int w95Route, ntwRan, flagChanged, relaunched, relaunchWaited;
+static int hlprInstalled, hlprRestart;
+static const char *devLast;
+static char logPath[2];
+static FILE *logFile;
+static void *runGuard;
+static int guardClosed;
+static int upgNeedsDriver;
+
+static HWND sheet, pageWnd[P_FINISH + 1];
+static int sheetWindow, welcomeWindow, upgradeWindow, cancelButton;
+static int readHookFailed, cancelEnabled;
+static int readPending, readDone, closeWanted, cancelledBeforeInstall;
+static int ended, ran, exitCode, finalLine, readCode, planCode, planFirst;
+static int busy, bootOffers, fallbackJob, fallbackHosted, helpDone, ntwApplying, w95Applying;
+static int startFails, postFailures, posts, sleeps;
+static WPARAM postedJob;
+static int uninstallMode, cancelAsked, textLock, bootCommand;
+static const char *refusal;
+typedef struct { const char *Buf; } TEXTBUF;
+static TEXTBUF readText, planText;
+static int sheetButtons, queryResult, cancelPresses, nextPresses, shownBoxes;
+static int shownBeforeGuardRelease, xhciChecked, xhciEnabled, supportedRows;
+static const char *statusText, *boxText, *boxTitle;
+static int plannedSettings;
+
+static char finalText[512];
+
+static void out(const char *fmt, ...)
+{
+    va_list args;
+
+    if (strcmp(fmt, "\n%s\n") == 0) {
+        va_start(args, fmt);
+        inst_copy(finalText, va_arg(args, const char *), sizeof(finalText));
+        va_end(args);
+    } else if (strcmp(fmt, "%s\n") == 0) {
+        va_start(args, fmt);
+        inst_copy(signingOutput, va_arg(args, const char *), sizeof(signingOutput));
+        va_end(args);
+    }
+}
+static void out_text(const char *text) { out("%s", text); }
+static void logonly(const char *fmt, ...) { (void)fmt; }
+static int helperNoCopy, copySeen, helperVerdict, usbdState, usbuiState;
+static int imageReady, placeCalls, placeInf;
+static const char *placeImage;
+static char upgLog[1024];
+
+static void upg_log(const char *s)
+{
+    inst_copy(upgLog, s, sizeof(upgLog));
+}
+static int stor_first_edition(void) { return 0; }
+static int inst_win_path(char *path, size_t cap, const char *name)
+{
+    inst_copy(path, name, cap);
+    return inst_eq(name, "SYSTEM32\\DRIVERS\\usbd.sys");
+}
+static int inst_sys_path(char *path, size_t cap, const char *name)
+{
+    inst_copy(path, name, cap);
+    return inst_eq(name, "usbui.dll");
+}
+#define GENERIC_READ 0x80000000UL
+#define FILE_SHARE_READ 1
+#define OPEN_EXISTING 3
+#define FILE_ATTRIBUTE_NORMAL 0x80
+#define INVALID_HANDLE_VALUE ((HANDLE)-1)
+
+enum { USB_FILE_READABLE, USB_FILE_EMPTY, USB_FILE_READ_FAIL, USB_FILE_MISSING };
+
+static HANDLE CreateFileA(const char *path, DWORD access, DWORD share,
+                          void *security, DWORD how, DWORD attr, HANDLE template)
+{
+    int *state = inst_eq(path, "usbui.dll") ? &usbuiState : &usbdState;
+
+    (void)security;
+    (void)attr;
+    (void)template;
+    CHECK(access == GENERIC_READ && share == FILE_SHARE_READ && how == OPEN_EXISTING,
+          "the Windows file probe opens the existing file for reading");
+    return *state == USB_FILE_MISSING ? INVALID_HANDLE_VALUE : state;
+}
+
+static int ReadFile(HANDLE h, void *buf, DWORD cap, DWORD *got, void *overlapped)
+{
+    int state = *(int *)h;
+
+    (void)overlapped;
+    CHECK(cap == 1, "the Windows file probe requests a byte");
+    *got = 0;
+    if (state == USB_FILE_READ_FAIL) {
+        return 0;
+    }
+    if (state == USB_FILE_READABLE) {
+        *(BYTE *)buf = 'M';
+        *got = 1;
+    }
+    return 1;
+}
+static int sys_9x(int inf, const char *file, int include, const char *later,
+                  int nowOnly)
+{
+    placeCalls++;
+    placeInf = inf;
+    placeImage = file;
+    return include && later == NULL && nowOnly && imageReady;
+}
+static int helper_job(int job, const DEVREC *d, const char *inf, int force,
+                      INST_DI_RESULT *r)
+{
+    (void)job;
+    (void)d;
+    (void)inf;
+    (void)force;
+    (void)r;
+    copySeen = helperNoCopy;
+    return helperVerdict;
+}
+static DWORD fixture_locate(DWORD *dn, const char *id, DWORD flags)
+{
+    (void)id;
+    (void)flags;
+    *dn = 0;
+    return INST_CR_SUCCESS;
+}
+
+static DWORD fixture_child(DWORD *child, DWORD dn, DWORD flags)
+{
+    (void)flags;
+    *child = 1;
+    return dn == 0 ? INST_CR_SUCCESS : INST_CR_NO_SUCH_DEVINST;
+}
+
+static DWORD fixture_sibling(DWORD *next, DWORD dn, DWORD flags)
+{
+    (void)flags;
+    *next = dn + 1;
+    return win7Fixture && dn < 3 ? INST_CR_SUCCESS : INST_CR_NO_SUCH_DEVINST;
+}
+
+static DWORD fixture_id(DWORD dn, char *id, DWORD cap, DWORD flags)
+{
+    (void)flags;
+    inst_copy(id, win7Fixture ? devs[dn - 1].Id : movedId, cap);
+    return INST_CR_SUCCESS;
+}
+
+static struct {
+    DWORD (*Locate)(DWORD *, const char *, DWORD);
+    DWORD (*Child)(DWORD *, DWORD, DWORD);
+    DWORD (*Sibling)(DWORD *, DWORD, DWORD);
+    DWORD (*DeviceId)(DWORD, char *, DWORD, DWORD);
+    int *Status;
+} api = { fixture_locate, fixture_child, fixture_sibling, fixture_id,
+          &win7Fixture };
+
+static int upg_binding(const char *id, char *buf, size_t cap)
+{
+    int i;
+
+    if (!win7Fixture) {
+        inst_copy(buf, UPG_SVC_THEIRS, cap);
+        return JRN_PRESENT;
+    }
+    for (i = 0; i < devCount; i++) {
+        if (inst_eq(id, devs[i].Id)) {
+            inst_copy(buf, devs[i].Service, cap);
+            return JRN_PRESENT;
+        }
+    }
+    return JRN_UNREADABLE;
+}
+static int upg_material(void) { return 1; }
+static int upg_drv_key(const char *id, char *path, size_t cap)
+{
+    (void)id;
+    inst_copy(path, "System\\CurrentControlSet\\Services\\Class\\USB\\0000", cap);
+    return 1;
+}
+static int reg_text3(int root, const char *path, const char *name, char *out, size_t cap)
+{
+    (void)root;
+    (void)path;
+    (void)name;
+    inst_copy(out, win7Fixture ? "oem13.inf" : "xhci98.sys", cap);
+    return 1;
+}
+static void inst_upgw_release(X98_REL *rel, int nt, const char *const *imgs,
+                              unsigned n, void (*log)(const char *))
+{
+    static const unsigned long version[4] = { 3, 6, 0, 0 };
+
+    (void)log;
+    memset(rel, 0, sizeof(*rel));
+    if ((win7Fixture && nt && n == 2) ||
+        (!nt && n == 1 && inst_eq(imgs[0], "xhci98.sys"))) {
+        inst_x98_release_add(rel, X98_PRESENT, version);
+    }
+}
+static int inst_upgw_restart_owed(int nt, void (*log)(const char *))
+{
+    (void)nt;
+    (void)log;
+    return 0;
+}
+static int result_absent(void *ctx, char *buf, size_t cap)
+{
+    (void)ctx;
+    (void)buf;
+    (void)cap;
+    return JRN_ABSENT;
+}
+int inst_part_carried(int part) { (void)part; return 0; }
+static int inbox_boot_left(const DEVREC *d) { (void)d; return 0; }
+static int row_stale(const DEVREC *d) { (void)d; return 0; }
+static int stale_bus_due(void) { return 0; }
+static int ehci_in(void) { return 0; }
+static int stage_plan(void) { return 0; }
+static int planned_runs(void) { return devs[0].Runs + devs[1].Runs; }
+static int values_to_write(void) { return plannedSettings; }
+static int tools_only_run(void) { return 0; }
+static void inventories_release(void) {}
+static void out_flush(void) {}
+static void CloseHandle(void *h) { if (h == runGuard) guardClosed++; }
+static void usb_apply(int first) { usbInclude = first; }
+static void plan(void) {}
+static int ehciRestagePlanned;
+static int refusalSeen[1];
+static void restage_scan_plan(void) {}
+static void restage_trap_plan(void) {}
+static int ehci_restage_plan(void) { return 0; }
+static void print_plan(void)
+{
+    sprintf(planOutput, "%s\nPlan details", signingOutput);
+}
+static void stk_print_plan(void) {}
+static void wpa_plan_out(void) {}
+static void note_refusals(int show) { (void)show; }
+static void PropSheet_SetWizButtons(HWND h, DWORD flags)
+{
+    (void)h;
+    sheetButtons = (int)flags;
+}
+static int done_message(WPARAM wp);
+
+static int PostMessageA(HWND h, unsigned msg, WPARAM wp, LPARAM lp)
+{
+    (void)h;
+    (void)lp;
+    if (msg == WM_APP_DONE) {
+        posts++;
+        if (postFailures > 0) {
+            postFailures--;
+            return 0;
+        }
+        postedJob = wp;
+    }
+    return 1;
+}
+static void Sleep(DWORD ms)
+{
+    CHECK_EQ(ms, 10, "completion retry sleeps briefly");
+    sleeps++;
+}
+static void SendMessageA(HWND h, unsigned msg, WPARAM wp, LPARAM lp)
+{
+    (void)h;
+    (void)lp;
+    if (msg == WM_APP_DONE) {
+        done_message(wp);
+    }
+}
+static void SetDlgItemTextA(HWND dlg, int item, const char *s)
+{
+    (void)dlg;
+    if (item == IDC_STATUS) statusText = s;
+}
+static void set_edit(HWND dlg, int item, const char *s)
+{
+    SetDlgItemTextA(dlg, item, s);
+}
+static void welcome_texts(HWND dlg) { (void)dlg; }
+static void EnterCriticalSection(int *lock) { (void)lock; }
+static void LeaveCriticalSection(int *lock) { (void)lock; }
+static HWND GetDlgItem(HWND dlg, int id)
+{
+    return id == IDCANCEL ? &cancelButton : dlg;
+}
+static void ShowWindow(HWND h, int command) { (void)h; (void)command; }
+static int IsDlgButtonChecked(HWND dlg, int item)
+{
+    (void)dlg;
+    (void)item;
+    return BST_UNCHECKED;
+}
+static void CheckDlgButton(HWND dlg, int item, int state)
+{
+    (void)dlg;
+    (void)item;
+    xhciChecked = state;
+}
+static void EnableWindow(HWND h, int enabled)
+{
+    if (h == &cancelButton) {
+        cancelEnabled = enabled;
+    } else {
+        xhciEnabled = enabled;
+    }
+}
+static int start_job(int job)
+{
+    busy = job == JOB_READ && !startFails;
+    return busy;
+}
+static int IsChild(HWND h, HWND child) { return h == sheet && child == pageWnd[0]; }
+static LRESULT CallNextHookEx(void *hook, int code, WPARAM wp, LPARAM lp)
+{
+    (void)hook;
+    (void)code;
+    (void)wp;
+    (void)lp;
+    return 0;
+}
+static void MessageBoxA(HWND h, const char *text, const char *title, unsigned flags)
+{
+    (void)h;
+    (void)flags;
+    boxTitle = title;
+    shownBoxes++;
+    shownBeforeGuardRelease |= runGuard != NULL;
+    boxText = text;
+}
+static int InterlockedExchange(int *where, int value)
+{
+    int before = *where;
+
+    *where = value;
+    return before;
+}
+#define SET_RESULT(dlg, result) ((void)(dlg), queryResult = (result))
+
+static void found_fill(HWND dlg)
+{
+    INST_FOUND f;
+
+    (void)dlg;
+    supportedRows = 0;
+    while (inst_eng_found(supportedRows, &f)) supportedRows++;
+}
+
+static int notify_page(HWND dlg, INST_OPTS *opts, int code);
+static void PropSheet_PressButton(HWND h, int button)
+{
+    (void)h;
+    if (button == PSBTN_CANCEL) {
+        cancelPresses++;
+        notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+    } else if (button == PSBTN_NEXT) {
+        nextPresses++;
+    }
+}
+static void KillTimer(HWND h, unsigned timer) { (void)h; (void)timer; }
+static void progress_bar(HWND h) { (void)h; }
+
+static int una_run(void);
+
+#include "wizard_upgrade_routes.h"
+
+static int decide_98se_upgrade(void)
+{
+    X98_RESULT found;
+
+    memset(&found, 0, sizeof(found));
+    found.Verdict = X98_INSTALLED;
+    found.Parts = X98_P_USB;
+    inst_copy(found.Found, "xhci98.sys", sizeof(found.Found));
+    return upg_decide(&found);
+}
+
+static int una_run(void)
+{
+    instUnattended = 1;
+    return decide_98se_upgrade();
+}
+
+static void wizard_read_start(int upgrade, int hookFailed)
+{
+    fx_reset();
+    memset(&opts, 0, sizeof(opts));
+    envNow.Nt = 0;
+    instUnattended = 0;
+    upgOn = upgUas = upgTb = upgCtlCount = 0;
+    upgCtlCm[0] = 0;
+    upgOpened = 1;
+    upgW.Io.ResultGet = result_absent;
+    usbInclude = usbChoice = 0;
+    usbOffered = 1;
+    memset(devs, 0, sizeof(devs));
+    devCount = upgrade ? 2 : 1;
+    devs[0].Id = upgrade ? "pci\\ven_1234&dev_0001\\bus_00" : "PCI\\OTHER\\0";
+    devs[0].Desc = "USB controller";
+    devs[0].Service = upgrade ? "xhci98" : "vendor";
+    devs[0].VersionText = upgrade ? "3.6.0.0" : "";
+    devs[0].Action = INST_ACT_FOREIGN;
+    devs[0].Present = 1;
+    devs[1] = devs[0];
+    devs[1].Id = "PCI\\OTHER\\1";
+    devs[1].Service = "vendor";
+    devs[1].VersionText = "";
+
+    runGuard = &guardClosed;
+    guardClosed = 0;
+    sheet = &sheetWindow;
+    pageWnd[P_WELCOME] = &welcomeWindow;
+    pageWnd[P_UPGRADE] = &upgradeWindow;
+    readDone = closeWanted = cancelledBeforeInstall = ended = ran = 0;
+    shownBoxes = shownBeforeGuardRelease = cancelPresses = supportedRows = 0;
+    boxText = boxTitle = NULL;
+    uninstallMode = bootCommand = plannedSettings = 0;
+    readCode = planCode = planFirst = -1;
+    refusal = NULL;
+    readPending = fallbackJob = postedJob = posts = sleeps = postFailures = 0;
+    ntwApplying = nextPresses = 0;
+    upgLog[0] = '\0';
+    readHookFailed = hookFailed;
+    cancelEnabled = 1;
+    wizard_start_read();
+    welcome_state(pageWnd[P_WELCOME]);
+}
+
+static void wizard_read_finish(int upgrade)
+{
+    if (upgrade) {
+        readCode = decide_98se_upgrade();
+    }
+    read_stack_choice(usbInclude);
+    usbChoice = inst_eng_usb_state(&usbOffered, &usbNotHere);
+    busy = 0;
+    done_message(JOB_READ);
+}
+
+static void check_wizard_cancel(int upgrade)
+{
+    const char *expected = upgrade ?
+        "The xHCI98 upgrade was cancelled. No changes were made." :
+        "Setup was cancelled. No changes were made.";
+    int result = wizard_result(&opts);
+
+    CHECK(result == INST_EXIT_REFUSED && shownBoxes == 1 && boxText &&
+          inst_eq(boxText, expected) && inst_eq(boxTitle, "RDC USB Setup"),
+          "the window acknowledges Cancel and exits 1");
+    CHECK(guardClosed == 1 && runGuard == NULL && !shownBeforeGuardRelease,
+          "the window returns the guard before acknowledging Cancel");
+    CHECK(!applyCalls && !puts_ && !fsExists,
+          "Cancel makes no upgrade writes");
+}
+
+static void test_upgrade_window(void)
+{
+    INST_FOUND row;
+    MSG key;
+    char planRow[256];
+    const char *closing;
+
+    wizard_read_start(1, 0);
+    CHECK(frontend_route(&opts, 0) == -1 && !bootCommand,
+          "normal Setup proceeds into the interactive sheet");
+    key.hwnd = pageWnd[P_WELCOME];
+    key.message = WM_KEYDOWN;
+    key.wParam = VK_RETURN;
+    sheet_keys(HC_ACTION, PM_REMOVE, (LPARAM)&key);
+    CHECK(key.message == WM_NULL && !sheetButtons && !closeWanted &&
+          !cancelPresses && !shownBoxes &&
+          inst_eq(statusText, inst_page_text(INST_PT_WAIT)),
+          "Return is swallowed during the Welcome read");
+    key.message = WM_KEYDOWN;
+    key.wParam = VK_ESCAPE;
+    sheet_keys(HC_ACTION, PM_REMOVE, (LPARAM)&key);
+    CHECK(key.message == WM_KEYDOWN, "Escape is still available for Cancel");
+    busy = 0;
+    key.message = WM_KEYDOWN;
+    key.wParam = VK_RETURN;
+    sheet_keys(HC_ACTION, PM_REMOVE, (LPARAM)&key);
+    CHECK(key.message == WM_NULL, "the hook still filters Return before completion is delivered");
+    devs[0].Inf = -1;
+    wizard_read_finish(1);
+    CHECK(readDone && !readPending && sheetButtons == PSWIZB_NEXT &&
+          supportedRows == 2 && !cancelPresses &&
+          installOrder[0] == P_WELCOME && installOrder[1] == P_UPGRADE &&
+          !skip_page(installOrder[1]),
+          "the completed read enables Next and shows Upgrade first");
+    key.message = WM_KEYDOWN;
+    key.wParam = VK_RETURN;
+    sheet_keys(HC_ACTION, PM_REMOVE, (LPARAM)&key);
+    CHECK(key.message == WM_KEYDOWN, "Return works again after the read");
+    {
+        int inf = plan_row_inf(&devs[0]);
+
+        CHECK(inf == INST_INF_XHCI, "the upgrade supplies the missing plan INF");
+        if (inf >= 0) {
+            inst_plan_row(planRow, sizeof(planRow), instInfFile[inf],
+                          devs[0].Service, devs[0].VersionText, row_text(&devs[0], 1));
+            CHECK(strstr(planRow, "rdcuxhci.inf") != NULL &&
+                  strstr(planRow, "Upgrade from xHCI98") != NULL &&
+                  strstr(planRow, "Skip") == NULL,
+                  "the console row names the unclassified upgrade");
+        }
+    }
+    CHECK(inst_eng_found(0, &row) && inst_eq(row.Inf, "rdcuxhci.inf") &&
+          inst_eq(row.Action, "Upgrade from xHCI98") && !row.Runs,
+          "Welcome lists the unclassified upgrade with zero ordinary installs");
+    devs[1].Inf = -1;
+    CHECK(plan_row_inf(&devs[1]) < 0 && !inst_eng_found(1, &row),
+          "both plans omit unrelated unclassified devices");
+    upgCtlCm[0] = 1;
+    CHECK(inst_eng_found(0, &row) && inst_eq(row.Inf, "rdcucm.inf") &&
+          inst_eq(row.Action, "Upgrade from xHCI98"),
+          "an unclassified host interface uses the connection manager INF");
+    upgCtlCm[0] = 0;
+    devs[1].Inf = INST_INF_XHCI;
+    closing = strrchr(inst_eng_confirm_text(), '\n');
+    CHECK(closing &&
+          strcmp(closing + 1, "Next shows your choices, then the summary. Install then upgrades "
+                 "xHCI98 and asks you to restart Windows.") == 0 &&
+          strcmp(inst_eng_summary_head(0, 0),
+                 "Install upgrades xHCI98 and asks you to restart Windows") == 0,
+          "the upgrade page describes Next and the Summary describes Install");
+    CHECK(inst_eng_found(1, &row) && inst_eq(row.Action, "Skip (other driver)") &&
+          inst_eq(row_text(&devs[1], 1), "Skip (other driver)"),
+          "an unrelated foreign controller is left");
+    draw_xhci(pageWnd[P_WELCOME]);
+    CHECK(xhciChecked == BST_CHECKED && !xhciEnabled,
+          "the xHCI box is checked and locked");
+    notify_page(pageWnd[installOrder[1]], &opts, PSN_QUERYCANCEL);
+    CHECK(!queryResult, "Cancel on the upgrade page may close the sheet");
+    check_wizard_cancel(1);
+}
+
+static void test_mixed_upgrade_headings(void)
+{
+    const char *driver = "Copy the drivers and update DevicePath now";
+    const char *writes = "Save the changed settings";
+    const char *confirm;
+    const char *summary;
+    int mask;
+
+    wizard_read_start(1, 0);
+    wizard_read_finish(1);
+    for (mask = 1; mask < 4; mask++) {
+        devs[1].Runs = mask & 1;
+        plannedSettings = (mask & 2) != 0;
+        confirm = inst_eng_confirm_text();
+        summary = inst_eng_summary_head(plannedSettings, 0);
+        CHECK(inst_upg_text_head(confirm) &&
+              strstr(confirm, "Install then upgrades xHCI98 and asks you to restart Windows.") &&
+              inst_starts(summary, "Install upgrades xHCI98 and asks you to restart Windows."),
+              "mixed plans keep the upgrade paragraph and restart sentences");
+        CHECK((strstr(confirm, driver) != NULL) == devs[1].Runs &&
+              (strstr(summary, driver) != NULL) == devs[1].Runs &&
+              (strstr(confirm, writes) != NULL) == plannedSettings &&
+              (strstr(summary, writes) != NULL) == plannedSettings,
+              "mixed headings show each ordinary action the plan calls for");
+    }
+    CHECK(strstr(inst_eng_summary_head(0, 1), writes) == NULL &&
+          strstr(inst_eng_summary_head(0, 1), "Make the other changes listed below") != NULL,
+          "the upgrade Summary uses its own page choices for settings and other work");
+}
+
+static void test_cancel_modes(void)
+{
+    int operation;
+
+    wizard_read_start(0, 0);
+    wizard_read_finish(0);
+    uninstallMode = 1;
+    notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+    CHECK(wizard_result(&opts) == INST_EXIT_REFUSED && shownBoxes == 1 &&
+          inst_eq(boxText, "Uninstall was cancelled. No changes were made.") &&
+          inst_eq(boxTitle, "RDC USB Uninstall") && guardClosed == 1 &&
+          !shownBeforeGuardRelease, "Uninstall acknowledges Cancel in its own words");
+
+    for (operation = INST_BOOT_CONVERT; operation <= INST_BOOT_DISK; operation++) {
+        wizard_read_start(0, 0);
+        wizard_read_finish(0);
+        opts.Boot.Operation = operation;
+        if (operation == INST_BOOT_CONVERT) {
+            CHECK(frontend_route(&opts, 0) == -1 && bootCommand,
+                  "command-line boot conversion enters the boot sheet");
+        }
+        notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+        CHECK(cancelledBeforeInstall && wizard_result(&opts) == INST_EXIT_REFUSED &&
+              !shownBoxes && guardClosed == 1 && runGuard == NULL,
+              "boot work closes without showing a Cancel acknowledgement");
+    }
+}
+
+static void test_cancel_during_read(void)
+{
+    wizard_read_start(1, 0);
+    /* The worker may already have posted completion when Cancel arrives. */
+    busy = 0;
+    notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+    CHECK(queryResult && closeWanted && !cancelPresses && !shownBoxes &&
+          strstr(statusText, "Setup will close") == statusText,
+          "explicit Cancel waits for the read to finish");
+    wizard_read_finish(1);
+    CHECK(!queryResult && cancelPresses == 1 && !closeWanted,
+          "completion closes the window even with Next still disabled");
+    check_wizard_cancel(1);
+}
+
+static void test_read_hook_fallback(void)
+{
+    int i;
+    HWND welcome;
+
+    wizard_read_start(1, 1);
+    welcome = pageWnd[P_WELCOME];
+    for (i = 0; i < 2; i++) {
+        CHECK(readPending && !cancelEnabled && !sheetButtons,
+              "Cancel and Next are disabled while completion is pending");
+        notify_page(welcome, &opts, PSN_QUERYCANCEL);
+        CHECK(queryResult && !closeWanted && !cancelledBeforeInstall,
+              "a fallback Cancel notification cannot queue closing");
+        notify_page(welcome, &opts, PSN_WIZNEXT);
+        CHECK(queryResult == -1, "a fallback Next notification cannot advance");
+        busy = 0;
+    }
+    wizard_read_finish(1);
+    CHECK(cancelEnabled && sheetButtons == PSWIZB_NEXT && !cancelPresses,
+          "completion restores the buttons and leaves the sheet open");
+    notify_page(welcome, &opts, PSN_WIZNEXT);
+    CHECK(!queryResult, "the sheet accepts Next after fallback completion");
+    notify_page(welcome, &opts, PSN_QUERYCANCEL);
+    CHECK(!queryResult, "the sheet accepts Cancel after fallback completion");
+    check_wizard_cancel(1);
+}
+
+static void test_optional_cm(void)
+{
+    int asked, def;
+    int alone = inst_tb_alone(0, 0, 0);
+    HWND welcome;
+
+    wizard_read_start(0, 0);
+    wizard_read_finish(0);
+    welcome = pageWnd[P_WELCOME];
+    envNow.Nt = 1;
+    envNow.Major = 6;
+    envNow.Minor = 1;
+    osKind = INST_OS_FULL;
+    instWindow = stScreens = haveCm = pkgCmSigned = pkgSigned = 1;
+    usbInclude = tbNhiPresent = upgTb = 0;
+
+    CHECK(!inst_tb_decide(1, 0, 1, 0, alone, 0, 0, 0, &asked, &def) &&
+          !asked && !def &&
+          !tb_alone_box(1, 0, 0, 0),
+          "Windows 7 without hardware leaves CM out in both front ends");
+    inst_eng_tb_choose(0);
+    CHECK(cm_plan_signing() < 0 && !inst_eng_plan_refusal() &&
+          !inst_eng_comp_refusal(0, 0),
+          "Win7 x64 without test signing can proceed with CM and USB out");
+
+    tbNhiPresent = 1;
+    CHECK(inst_tb_decide(1, 1, 1, 0, alone, 0, 0, 0, &asked, &def) &&
+          !asked && tb_alone_box(1, 0, 1, 0),
+          "an NHI supplies the CM default in both front ends");
+    inst_eng_tb_choose(1);
+    signingOutput[0] = '\0';
+    planCode = cm_plan_signing();
+    planFirst = first_plan_code(planCode, inst_eng_plan_refusal(), inst_eng_tb_forced());
+    planText.Buf = planOutput;
+    welcome_state(welcome);
+    CHECK(planCode == INST_EXIT_REFUSED && sheetButtons == PSWIZB_NEXT &&
+          statusText && strstr(statusText, inst_cm_boot_refuse_text()) ==
+          statusText && inst_eng_comp_refusal(0, 1) == inst_cm_boot_refuse_text(),
+          "Welcome shows signing information and Next reaches the CM choice");
+    inst_eng_tb_choose(0);
+    CHECK(!inst_eng_comp_refusal(0, 0) && cm_plan_signing() < 0 &&
+          !inst_eng_plan_refusal(),
+          "unticking CM clears the refusal and permits replanning");
+
+    tbNhiPresent = 0;
+    upgTb = 1;
+    inst_eng_tb_choose(0);
+    planCode = cm_plan_signing();
+    planFirst = first_plan_code(planCode, inst_eng_plan_refusal(), inst_eng_tb_forced());
+    welcome_state(welcome);
+    CHECK(tbInclude && planCode == INST_EXIT_REFUSED && !sheetButtons &&
+          statusText == inst_cm_boot_refuse_text(),
+          "forced CM stays in and Welcome puts its reason in the status area");
+    planRefusal = NULL;
+    refusal_out("Cannot continue: details\nSecond line.\n");
+    out("Later diagnostic\n");
+    planText.Buf = "Earlier output\nCannot continue: details\nSecond line.\n"
+                   "Later diagnostic\n";
+    welcome_state(welcome);
+    CHECK(!sheetButtons && inst_eq(statusText, "Cannot continue: details\nSecond line.\n"),
+          "Welcome keeps the full plan refusal when another diagnostic follows");
+    refusalText[0] = '\0';
+    welcome_state(welcome);
+    CHECK(!sheetButtons && statusText == planText.Buf,
+          "Welcome falls back to plan output when no refusal was saved");
+    readCode = INST_EXIT_REFUSED;
+    refusal_out("Another uninstall may still be running.\nClose it and try again.\n");
+    out("Later diagnostic\n");
+    readText.Buf = "Earlier diagnostics\nAnother uninstall may still be running.\n"
+                   "Close it and try again.\nLater diagnostic\n";
+    welcome_state(welcome);
+    CHECK(!sheetButtons && inst_eq(statusText, "Another uninstall may still be running.\n"
+                                              "Close it and try again.\n"),
+          "Welcome keeps the full read refusal without a refusal prefix");
+    refusalText[0] = '\0';
+    welcome_state(welcome);
+    CHECK(!sheetButtons && statusText == readText.Buf,
+          "Welcome falls back to read output when no refusal was saved");
+    stkRead = stkGbFirst = stkBox[STK_T_XHCI].Ours = 1;
+    opts.StkUntick[STK_T_XHCI] = 1;
+    CHECK(stk_gb_stop(0), "/noxhci refuses over an RDC-run controller");
+    welcome_state(welcome);
+    CHECK(!sheetButtons && statusText && statusText == inst_eng_refusal_text() &&
+          strstr(statusText, "the xHCI box is unticked") &&
+          strstr(statusText, "INSTALL.BAT /uninstall"),
+          "Welcome shows the saved xHCI refusal and its uninstall instruction");
+    stkRead = stkGbFirst = stkBox[STK_T_XHCI].Ours = 0;
+    opts.StkUntick[STK_T_XHCI] = 0;
+    readCode = -1;
+    readText.Buf = planText.Buf = NULL;
+    refusalText[0] = '\0';
+    welcome_state(welcome);
+    CHECK(!sheetButtons && statusText && statusText[0],
+          "Welcome shows status text even when a refusal supplies no output");
+
+    CHECK(inst_tb_decide(1, INST_TB_PORT_FOUND, 1, 0, alone, 0, 0, 0, &asked, &def) &&
+          inst_tb_decide(1, 0, 1, 0, alone, 0, 0, 1, &asked, &def) &&
+          inst_tb_decide(1, 0, 1, 1, alone, 0, 0, 0, &asked, &def) &&
+          inst_tb_decide(1, 0, 1, 0, inst_tb_alone(0, 0, 1), 0, 0, 0, &asked, &def),
+          "known ports, installed CM, /thunderbolt and explicit /cmonly retain selection");
+    CHECK(!inst_tb_decide(1, 0, 1, 0, inst_tb_alone(1, 0, 0), 0, 0, 0, &asked, &def) &&
+          inst_tb_decide(1, INST_TB_PORT_FOUND, 1, 0, inst_tb_alone(1, 0, 0),
+                         0, 0, 0, &asked, &def),
+          "Windows 8 through 10 keep their hardware-based CM-only default");
+    instWindow = stScreens = haveCm = upgTb = tbInclude = 0;
+}
+
+static void test_win7_x98_signing(void)
+{
+    static const char *const ids[] = {
+        "PCI\\VEN_1022&DEV_149C&SUBSYS_14861022\\0",
+        "PCI\\VEN_1022&DEV_149C&SUBSYS_148C1022\\1",
+        "PCI\\VEN_1022&DEV_149C&SUBSYS_FFFF1849\\2"
+    };
+    X98_RESULT found;
+    STK_FACTS f;
+    STK_ENV env;
+    STK_CTRL stack[3];
+    const char *note;
+    int asked, def;
+    int i;
+
+    wizard_read_start(0, 0);
+    wizard_read_finish(0);
+    memset(devs, 0, sizeof(devs));
+    devCount = 3;
+    for (i = 0; i < devCount; i++) {
+        devs[i].Id = ids[i];
+        devs[i].Desc = "USB controller";
+        devs[i].VersionText = i < 2 ? "3.6.0.0" : "6.2.9200.22453";
+        devs[i].Inf = -1;
+        devs[i].Service = i < 2 ? "xhci98" : "USBXHCI";
+        devs[i].Problem = i < 2 ? 10 : 0;
+        devs[i].Present = devs[i].Controller = 1;
+    }
+    devs[2].Provider = "Microsoft";
+    devs[2].VersionState = INST_VS_HAVE;
+    CHECK(inst_ver_parse("6.2.9200.22453", devs[2].Version),
+          "reported Microsoft USBXHCI driver version");
+    envNow.Nt = 1;
+    envNow.Major = 6;
+    envNow.Minor = 1;
+    osKind = INST_OS_FULL;
+    win7Fixture = 1;
+
+    memset(&env, 0, sizeof(env));
+    memset(&f, 0, sizeof(f));
+    env.Nt = f.Present = f.StatusRead = f.HasDriver = 1;
+    f.Type = STK_T_XHCI;
+    for (i = 0; i < devCount; i++) {
+        env.OwnXhci = win7_usbxhci(&devs[i]);
+        f.Service = devs[i].Service;
+        f.Problem = devs[i].Problem;
+        f.Status = i < 2 ? 0 : STK_DN_STARTED;
+        inst_stk_classify(&f, &env, &stack[i]);
+    }
+    CHECK(stack[0].State == STK_S_FAILED && stack[1].State == STK_S_FAILED &&
+          stack[0].Problem == 10 && stack[1].Problem == 10,
+          "the two xhci98 bindings are installed but failed to start");
+    CHECK(stack[2].State == STK_S_SERVED && stack[2].Owner == STK_O_WINDOWS,
+          "the running Windows 8 backport is classified as Windows' own");
+    CHECK(!take_candidate(&devs[2]), "Microsoft's backport stays outside takeover");
+    devs[2].Provider = "Other";
+    CHECK(!win7_usbxhci(&devs[2]) && take_candidate(&devs[2]),
+          "USBXHCI alone is insufficient on Windows 7");
+    devs[2].Provider = "Microsoft";
+    devs[2].VersionState = INST_VS_ABSENT;
+    CHECK(!win7_usbxhci(&devs[2]), "Microsoft alone is insufficient on Windows 7");
+    devs[2].VersionState = INST_VS_HAVE;
+
+    memset(&found, 0, sizeof(found));
+    found.Verdict = X98_INSTALLED;
+    found.Parts = X98_P_USB;
+    haveCm = 1;
+    CHECK(upg_decide(&found) < 0 && upgOn && !upgTb &&
+          upgCtlCount == 2 && inst_eq(upgCtlInf[0], "oem13.inf") &&
+          upg_move_inf(ids[0]) == INST_INF_XHCI &&
+          upg_move_inf(ids[1]) == INST_INF_XHCI && upg_move_inf(ids[2]) < 0,
+          "3.6.0.0 upgrade moves both Code 10 bindings and leaves USBXHCI");
+    usbInclude = 1;
+    CHECK(!inst_tb_decide(1, 0, 1, 0, inst_tb_alone(0, usbInclude, 0), 0, 0, 0,
+                         &asked, &def) && !def &&
+          !inst_tb_box_default(1, 0, 0, 0, 0) && !inst_eng_tb_forced(),
+          "the USB-only upgrade without a host leaves CM unticked");
+
+    instWindow = pkgSigned = pkgCmSigned = 1;
+    stScreens = tbInclude = 0;
+    startOptions = "NOEXECUTE=OPTIN SOS";
+    planCode = cm_plan_signing();
+    planFirst = first_plan_code(planCode, inst_eng_plan_refusal(), inst_eng_tb_forced());
+    planText.Buf = planOutput;
+    welcome_state(pageWnd[P_WELCOME]);
+    note = signingOutput;
+    CHECK(strstr(statusText, note) == statusText && strstr(note, "Code 10") == NULL &&
+          strstr(note, "If signature enforcement is on") &&
+          strstr(note, "F8") && strstr(note, "test-signing mode"),
+          "Welcome shows conditional signing advice without diagnosing Code 10");
+    CHECK(strstr(statusText, "\nPlan details") && sheetButtons == PSWIZB_NEXT,
+          "Welcome keeps the plan details below the signing note and allows Next");
+    CHECK(inst_eng_comp_refusal(1, 1) == inst_cm_boot_refuse_text(),
+          "without a qualifying boot option the signed CM remains gated");
+    CHECK(!inst_driver_start_option("DISABLE_INTEGRITY_CHECKS=OFF NOTESTSIGNING") &&
+          !inst_driver_start_option("NOINTEGRITYCHECKSX") &&
+          !inst_driver_start_option(NULL),
+          "only complete boot option words count");
+
+    for (i = 0; i < 4; i++) {
+        static const char *const allowed[] = {
+            "TESTSIGNING", "DISABLE_INTEGRITY_CHECKS", "/nointegritychecks",
+            "DISABLE_INTEGRITY_CHECKS NOEXECUTE=OPTIN HYPERVISORLAUNCHTYPE=OFF SOS"
+        };
+
+        startOptions = allowed[i];
+        tbInclude = 0;
+        signingOutput[0] = '\0';
+        CHECK(cm_plan_signing() < 0 && driverStartConfirmed &&
+              signingOutput[0] == '\0',
+              "each qualifying boot option suppresses the USB signing note");
+        CHECK(!inst_eng_comp_refusal(1, 1) && !inst_eng_comp_refusal(0, 1),
+              "Components accepts each boot option for the signed CM");
+        tbInclude = 1;
+        CHECK(cm_plan_signing() < 0 && !inst_eng_plan_refusal() &&
+              inst_eq(signingOutput, inst_cm_boot_warn_text()),
+              "USB and signed CM are accepted with the boot warning");
+        usbInclude = 0;
+        CHECK(cm_plan_signing() < 0 && !inst_eng_plan_refusal() &&
+              inst_eq(signingOutput, inst_cm_boot_warn_text()),
+              "signed CM alone is accepted with the boot warning");
+        usbInclude = 1;
+    }
+    startOptions = "TESTSIGNING";
+    tbInclude = 0;
+    for (i = -1; i <= 0; i++) {
+        pkgSigned = i;
+        signingOutput[0] = '\0';
+        CHECK(cm_plan_signing() < 0 && !driverStartConfirmed &&
+              strstr(signingOutput, "Test-signing mode") &&
+              strstr(signingOutput, "is not enough"),
+              "TESTSIGNING keeps the warning and result hint for an unconfirmed package");
+    }
+    pkgSigned = 1;
+    startOptions = "DISABLE_INTEGRITY_CHECKS";
+    tbInclude = 1;
+    pkgCmSigned = 0;
+    CHECK(inst_eng_comp_refusal(0, 1) == inst_cm_boot_refuse_text(),
+          "disabled enforcement still requires a test-signed CM package");
+    pkgCmSigned = 1;
+    secureBootFixture = INST_SB_ON;
+    osKind = INST_OS_CMONLY;
+    usbInclude = 0;
+    CHECK(cm_plan_signing() == INST_EXIT_REFUSED && !driverStartConfirmed &&
+          inst_eng_comp_refusal(0, 1) == inst_cm_boot_refuse_text(),
+          "Secure Boot overrides the enforcement-off boot option for CM");
+    tbInclude = 0;
+    usbInclude = 1;
+    signingOutput[0] = '\0';
+    CHECK(cm_plan_signing() < 0 && signingOutput[0] == '\0' &&
+          inst_eng_comp_refusal(1, 0) == inst_usb_sb_refuse_text(),
+          "USB-only Setup defers to the Secure Boot refusal on Components");
+
+    planText.Buf = startOptions = NULL;
+    secureBootFixture = INST_SB_OFF;
+    osKind = INST_OS_FULL;
+    tbInclude = win7Fixture = instWindow = haveCm = 0;
+}
+
+static void test_worker_failures(void)
+{
+    int fail;
+
+    for (fail = 0; fail <= 4; fail++) {
+        wizard_read_start(0, 0);
+        postFailures = fail;
+        job_post_completion(JOB_READ);
+        CHECK_EQ(posts, fail < 4 ? fail + 1 : 4, "completion post attempts");
+        CHECK_EQ(sleeps, fail < 4 ? fail : 3, "sleeps between completion attempts");
+        if (fail == 4) {
+            CHECK(!busy && !readPending && read_in_progress() && !readDone,
+                  "the worker saves completion without changing the page");
+            notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+            CHECK(queryResult && closeWanted, "Cancel waits for saved completion");
+            job_poll();
+            CHECK(readDone && !read_in_progress() && !closeWanted &&
+                  cancelPresses == 1, "saved completion honors Cancel on the sheet");
+            check_wizard_cancel(0);
+        } else {
+            CHECK(postedJob == JOB_READ && !fallbackJob && !readDone,
+                  "a successful post leaves the completion for the sheet");
+            done_message(postedJob);
+            CHECK(readDone && !readPending && sheetButtons == PSWIZB_NEXT,
+                  "normal completion enables Next");
+        }
+    }
+
+    wizard_read_start(0, 0);
+    wizard_read_finish(0);
+    busy = ntwApplying = 1;
+    cancelEnabled = 0;
+    postFailures = 4;
+    job_post_completion(JOB_RUN);
+    CHECK(!busy && !ntwApplying && !cancelEnabled && nextPresses == 0 &&
+          runGuard == NULL && guardClosed == 1,
+          "a failed hosted apply post clears state and gives back the guard");
+    job_poll();
+    job_poll();
+    CHECK(cancelEnabled && nextPresses == 1 && !fallbackJob && guardClosed == 1,
+          "the sheet restores Cancel and advances exactly once after apply");
+
+    startFails = 1;
+    wizard_read_start(0, 0);
+    startFails = 0;
+    CHECK(!busy && !readPending && readCode == INST_EXIT_REFUSED &&
+          planCode == INST_EXIT_REFUSED && planFirst == INST_EXIT_REFUSED,
+          "a failed worker start refuses the read and both plans");
+    CHECK(!sheetButtons && welcome_refused() && statusText != NULL &&
+          inst_eq(statusText, "Setup could not start its reading of this computer. "
+                              "Close this window and run Setup again."),
+          "Welcome shows the startup refusal and keeps Next disabled");
+    notify_page(pageWnd[P_WELCOME], &opts, PSN_WIZNEXT);
+    CHECK(queryResult == -1, "Next cannot advance after a failed worker start");
+    notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+    CHECK(!queryResult, "Cancel can close after the worker fails to start");
+    check_wizard_cancel(0);
+}
+
+static void test_9x_upgrade_copy(void)
+{
+    static const char *const images[] = { "rdcuxhci.sys", "rdcuas.sys", "rdcucm.sys" };
+    int inf;
+
+    for (inf = INST_INF_XHCI; inf <= INST_INF_CM; inf++) {
+        usbdState = usbuiState = inf == INST_INF_XHCI ? USB_FILE_READABLE : USB_FILE_MISSING;
+        imageReady = 1;
+        placeCalls = helperNoCopy = 0;
+        helperVerdict = INST_DI_V_INSTALLED;
+        upgLog[0] = '\0';
+        CHECK(upg_install_9x(&devs[0], instInfFile[inf], inf, images[inf]) == INST_DI_OUT_OK &&
+              placeCalls == 1 && placeInf == inf && inst_eq(placeImage, images[inf]) &&
+              copySeen && !helperNoCopy && strstr(upgLog, "required files are in place"),
+              "each stage 1 job skips copying only for its placed image");
+
+        imageReady = 0;
+        helperNoCopy = 1;
+        upgLog[0] = '\0';
+        CHECK(upg_install_9x(&devs[0], instInfFile[inf], inf, images[inf]) == INST_DI_OUT_OK &&
+              !copySeen && helperNoCopy && strstr(upgLog, "final path"),
+              "an unavailable final image takes the normal INF path and restores the flag");
+    }
+
+    placeCalls = 0;
+    imageReady = 1;
+    usbdState = USB_FILE_READ_FAIL;
+    usbuiState = USB_FILE_READABLE;
+    CHECK(upg_install_9x(&devs[0], instInfFile[0], INST_INF_XHCI, images[0]) == INST_DI_OUT_OK &&
+          !copySeen && !placeCalls && strstr(upgLog, "usbd.sys is missing or unreadable"),
+          "unreadable usbd.sys prevents xHCI placement and nocopy");
+    usbdState = USB_FILE_READABLE;
+    usbuiState = USB_FILE_MISSING;
+    CHECK(upg_install_9x(&devs[0], instInfFile[0], INST_INF_XHCI, images[0]) == INST_DI_OUT_OK &&
+          !copySeen && !placeCalls && strstr(upgLog, "usbui.dll is missing or unreadable"),
+          "missing usbui.dll prevents xHCI placement and nocopy");
+    usbuiState = USB_FILE_EMPTY;
+    CHECK(upg_install_9x(&devs[0], instInfFile[0], INST_INF_XHCI, images[0]) == INST_DI_OUT_OK &&
+          !copySeen && !placeCalls && strstr(upgLog, "usbui.dll is missing or unreadable"),
+          "an empty usbui.dll prevents xHCI placement and nocopy");
+
+    upgLog[0] = '\0';
+    usbuiState = USB_FILE_READABLE;
+    helperNoCopy = 0;
+    helperVerdict = INST_DI_V_FAILED;
+    CHECK(upg_install_9x(&devs[0], instInfFile[0], INST_INF_XHCI, images[0]) == INST_DI_OUT_FAILED &&
+          copySeen && !helperNoCopy && strstr(upgLog, "stage 1 stops for rollback"),
+          "a failed nocopy job returns the failure, logs it and restores the flag");
+}
+
+static void test_ordinary_window(void)
+{
+    INST_FOUND row;
+
+    wizard_read_start(0, 0);
+    wizard_read_finish(0);
+    CHECK(sheetButtons == PSWIZB_NEXT && skip_page(P_UPGRADE) &&
+          inst_eng_found(0, &row) && inst_eq(row.Action, "Skip (other driver)") &&
+          strstr(inst_eng_summary_head(0, 0), "All devices are up to date") != NULL,
+          "without xHCI98, use the ordinary plan and page order");
+    notify_page(pageWnd[P_WELCOME], &opts, PSN_QUERYCANCEL);
+    check_wizard_cancel(0);
+}
+
+static void test_upgrade_final_message(void)
+{
+    int line;
+    const char *shown;
+
+    memset(&opts, 0, sizeof(opts));
+    finalText[0] = '\0';
+    upgNeedsDriver = 1;
+    CHECK(inst_eng_end(INST_EXIT_FAILED, &line) == INST_EXIT_FAILED &&
+          line == INST_FINAL_UPGRADE_DRIVER && !upgNeedsDriver,
+          "an unverified rollback reports the manual recovery outcome at Finish");
+    shown = inst_final_text_shown(line, 0);
+    CHECK(strstr(shown, "controller may be without a driver") &&
+          strstr(shown, "In Device Manager, use Update Driver to install xHCI98 or this package") &&
+          strstr(finalText, shown),
+          "Finish and the console name the same manual recovery step");
+}
+
+static void test_unattended_upgrade_window(void)
+{
+    memset(&opts, 0, sizeof(opts));
+    upgOn = shownBoxes = 0;
+    CHECK(frontend_route(&opts, 1) == INST_EXIT_XHCI98 && !upgOn && !shownBoxes,
+          "unattended window entry refuses xHCI98 without /upgrade or a dialog");
+    opts.Upgrade = 1;
+    CHECK(frontend_route(&opts, 1) == -1 && upgOn && !shownBoxes,
+          "unattended window entry allows /upgrade without a dialog");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -2629,6 +3835,18 @@ int main(void)
     test_uas_upgrade();
     test_uas_reinstall();
     test_engine();
+    test_upgrade_window();
+    test_worker_failures();
+    test_optional_cm();
+    test_win7_x98_signing();
+    test_mixed_upgrade_headings();
+    test_cancel_modes();
+    test_cancel_during_read();
+    test_read_hook_fallback();
+    test_9x_upgrade_copy();
+    test_upgrade_final_message();
+    test_ordinary_window();
+    test_unattended_upgrade_window();
     printf("test_upg: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

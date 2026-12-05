@@ -62,6 +62,31 @@ class Settle(unittest.TestCase):
                     self.assertNotIn('pending_retry', result)
                     self.assertNotIn('setup_retry', result)
 
+    def test_guard_leg_settles_under_a_fast_loop(self):
+        # Leg d: a connect about every 0.3 s through the first settle, which
+        # settles because the core's guard holds the port.
+        for guest in ('xp', '98se'):
+            record, logs = sample(guest, 'c')
+            record['leg'] = 'd'
+            record['flaps'] = [[8 + i * 0.15, 'del' if i % 2 == 0 else 'add'] for i in range(40)]
+            record['first_at'] = 15
+            result = ev.evaluate(record, logs)
+            self.assertTrue(result['pass'], result['errors'])
+            self.assertIn('0.3 s reconnect loop', result['outcome'])
+            # The loop must run during the measured run, not before it.
+            early = dict(record, flaps=[[t - 20, op] for t, op in record['flaps']])
+            self.assertFalse(ev.evaluate(early, logs)['pass'])
+            # And to the marker.
+            short = dict(record, first_at=40)
+            self.assertFalse(ev.evaluate(short, logs)['pass'])
+            record['flaps'] = []
+            self.assertFalse(ev.evaluate(record, logs)['pass'])
+            record['flaps'] = [[8 + i * 0.15, 'del' if i % 2 == 0 else 'add'] for i in range(40)]
+            logs['install-log'] = LAST + ev.REFUSED
+            record['first'] = 'unsteady'
+            record['exit'] = 4
+            self.assertFalse(ev.evaluate(record, logs)['pass'])
+
     def test_stale_plan_after_override(self):
         record, logs = sample('98se', 'b', stale=True)
         result = ev.evaluate(record, logs)

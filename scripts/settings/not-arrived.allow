@@ -9,3 +9,6 @@
 # name | part | reason
 # RdcUsbUasFastReset and RdcUsbUasNoAtaPassThrough have writers in
 # rdcumscw.inf and the pinned rdcuas.inf.
+RdcUsbUasMaxCommands | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall
+RdcUsbUasFixedTag | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall
+RdcUsbUasMaxPieceKB | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall

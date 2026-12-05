@@ -45,7 +45,7 @@ static const char *const imgName[W95_INFS] = { "rdcuxhci.sys", "rdcuehci.sys", "
 /* The class drivers of design record 0071, beside the controllers': the
  * HID minidriver rdcuhdu.sys with its class stand-in hidclass.sys, the
  * serial front end rdcuser.sys, the hosted miniport rdcunet.sys, and the storage front end's set rdcumscw.inf,
- * rdcumsio.inf, rdcumsc.sys and rdcumsio.pdr. Each class INF goes in
+ * rdcumsiw.inf, rdcumsc.sys and rdcumsio.pdr. Each class INF goes in
  * INF\OTHER, each image in SYSTEM32\DRIVERS, and the storage port driver
  * file in SYSTEM\IOSUBSYS, where the I/O Supervisor loads it for a unit's
  * child devnode; a file the class build did not make is not a fault, and
@@ -63,7 +63,7 @@ static int clsHid;              /* hidclass.sys carried                    */
 static char mscInfSrc[2][W95_PATH];
 static char mscImgSrc[W95_PATH];
 static char mscPdrSrc[W95_PATH];
-static const char *const mscInfName[2] = { "rdcumscw.inf", "rdcumsio.inf" };
+static const char *const mscInfName[2] = { "rdcumscw.inf", "rdcumsiw.inf" };
 static const char *const mscImgName = "rdcumsc.sys";
 static const char *const mscPdrName = "rdcumsio.pdr";
 static int mscThere;            /* the storage set carried                */
@@ -104,6 +104,8 @@ static int gbAny;
 
 static W95_REC rec;
 static int recState;                /* uninstall: 1 read, 0 none, -1 bad   */
+static int unPlanHeld;
+static int unByName;                /* uninstall: the record was unavailable */
 
 /* One package INF the Windows 95 route puts in INF\OTHER, and this run's
  * copy of it (design record 0071, section 8): its name, the package's hash
@@ -151,6 +153,18 @@ static void say(const char *fmt, ...)
     ops->Out(buf);
 }
 
+static void reject(const char *fmt, ...)
+{
+    char buf[2048];
+    va_list ap;
+
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    buf[sizeof(buf) - 1] = '\0';
+    (ops->Refuse != NULL ? ops->Refuse : ops->Out)(buf);
+}
+
 static void note(const char *fmt, ...)
 {
     char buf[2048];
@@ -166,6 +180,7 @@ static void note(const char *fmt, ...)
 void inst_w95_start(const INST_W95_OPS *o)
 {
     ops = o;
+    unPlanHeld = 0;
 }
 
 /* ---- small reads --------------------------------------------------------------- */
@@ -527,11 +542,16 @@ static int scan(void)
     e = RegOpenKeyExA(HKEY_DYN_DATA, "Config Manager\\Enum", 0, KEY_READ,
                       &parent);
     if (e != ERROR_SUCCESS) {
-        say("The configuration manager's list of devices could not be read "
+        reject("The configuration manager's list of devices could not be read "
             "(%ld): nothing is\nchanged.\n", (long)e);
         return 0;
     }
     for (i = 0;; i++) {
+        if (ops->Waiting != NULL &&
+            !ops->Waiting(INST_WAIT_POINT, 0, 0, NULL)) {
+            RegCloseKey(parent);
+            return 0;
+        }
         n = sizeof(name);
         e = RegEnumKeyExA(parent, i, name, &n, NULL, NULL, NULL, NULL);
         if (e == ERROR_NO_MORE_ITEMS) {
@@ -579,7 +599,7 @@ static int scan(void)
     }
     RegCloseKey(parent);
     if (bad) {
-        say("%d device entries could not be read: nothing is changed.\n",
+        reject("%d device entries could not be read: nothing is changed.\n",
             bad);
         return 0;
     }
@@ -766,7 +786,7 @@ static int package_read(int quiet)
     if (GetModuleFileNameA(NULL, self, sizeof(self)) == 0 ||
         !inst_w95_root(self, ops->SelfName, root, sizeof(root))) {
         if (!quiet) {
-            say("Cannot continue: Setup must run from the package's "
+            reject("Cannot continue: Setup must run from the package's "
                 "tools\\rdcuinst\\ folder.\n");
         }
         return 0;
@@ -790,7 +810,7 @@ static int package_read(int quiet)
         }
         if (file_state(infSrc[i]) != 1 || file_state(path) != 1) {
             if (!quiet) {
-                say("Cannot continue: the package has no %s\\%s or %s\\%s. "
+                reject("Cannot continue: the package has no %s\\%s or %s\\%s. "
                     "Unzip the whole package.\n", W95_FOLDER, infName[i],
                     W95_FOLDER, imgName[i]);
             }
@@ -799,7 +819,7 @@ static int package_read(int quiet)
         n = GetShortPathNameA(infSrc[i], infShort[i], sizeof(infShort[i]));
         if (n == 0 || n >= sizeof(infShort[i])) {
             if (!quiet) {
-                say("Cannot continue: %s has no short form the helper can "
+                reject("Cannot continue: %s has no short form the helper can "
                     "read.\n", infSrc[i]);
             }
             return 0;
@@ -808,7 +828,7 @@ static int package_read(int quiet)
     join(pageSrc, sizeof(pageSrc), dir, W95_PAGE);
     if (file_state(pageSrc) != 1) {
         if (!quiet) {
-            say("Cannot continue: the package has no %s\\%s. Unzip the "
+            reject("Cannot continue: the package has no %s\\%s. Unzip the "
                 "whole package.\n", W95_FOLDER, W95_PAGE);
         }
         return 0;
@@ -821,7 +841,7 @@ static int package_read(int quiet)
             inst_w95_inf_names((const char *)text, "Cm.Dev", "", 1) < 0) {
             free(text);
             if (!quiet) {
-                say("%s could not be read as an INF: nothing is changed.\n",
+                reject("%s could not be read as an INF: nothing is changed.\n",
                     infSrc[2]);
             }
             return 0;
@@ -846,7 +866,7 @@ static int package_read(int quiet)
                                       file_state(clsImgSrc[i]));
         if (verdict == W95_CLS_PARTIAL) {
             if (!quiet) {
-                say("Cannot continue: the package has one of %s\\%s and "
+                reject("Cannot continue: the package has one of %s\\%s and "
                     "%s\\%s but not the other, or one could not be read. "
                     "Unzip the whole package.\n", W95_FOLDER, clsInfName[i],
                     W95_FOLDER, clsImgName[i]);
@@ -861,7 +881,7 @@ static int package_read(int quiet)
     if (inst_w95_prn_set(file_state(clsInfSrc[3]),
                           file_state(clsImgSrc[3]), file_state(prnMonSrc)) ==
         W95_CLS_PARTIAL) {
-        if (!quiet) say("The printer set is incomplete or unreadable.\n");
+        if (!quiet) reject("The printer set is incomplete or unreadable.\n");
         return 0;
     }
     join(clsExtraSrc, sizeof(clsExtraSrc), dir, clsExtraName);
@@ -869,7 +889,7 @@ static int package_read(int quiet)
     if (!inst_w95_hid_extra(clsInfThere[0] ? W95_CLS_CARRY : W95_CLS_NONE,
                             clsHid)) {
         if (!quiet) {
-            say("Cannot continue: the package has the HID minidriver but no "
+            reject("Cannot continue: the package has the HID minidriver but no "
                 "%s\\%s. Unzip the whole package.\n", W95_FOLDER, clsExtraName);
         }
         return 0;
@@ -890,7 +910,7 @@ static int package_read(int quiet)
                                  file_state(mscPdrSrc));
         if (m == W95_CLS_PARTIAL) {
             if (!quiet) {
-                say("Cannot continue: the package has some but not all of "
+                reject("Cannot continue: the package has some but not all of "
                     "%s\\%s, %s\\%s, %s\\%s and %s\\%s, or one could not be "
                     "read. Unzip the whole package.\n", W95_FOLDER, mscInfName[0],
                     W95_FOLDER, mscInfName[1], W95_FOLDER, mscImgName,
@@ -904,7 +924,7 @@ static int package_read(int quiet)
     join(usbdSrc, sizeof(usbdSrc), dir, W95_USBD_SRC);
     if (file_state(usbdSrc) != 1) {
         if (!quiet) {
-            say("Cannot continue: the package has no %s\\%s. Unzip the "
+            reject("Cannot continue: the package has no %s\\%s. Unzip the "
                 "whole package.\n", W95_FOLDER, W95_USBD_SRC);
         }
         return 0;
@@ -1060,19 +1080,20 @@ static void sum_path(const char *name, char *out, size_t cap)
 /* The record's SUM lines, pruned at the end of a run and again before an
  * update's files are added (design record 0071, section 8): for each name,
  * a hash is kept only while some installed file has those bytes - the file
- * at the name's install place, or, for an INF, a copy SETUPX made under
- * another name in INF\OTHER or INF, the folders the uninstall and the
- * give-back list. A hash held nowhere is retired, so the record does not
+ * at the name's install place, a whole file left by put_file, a staged
+ * controller image, or a SETUPX copy of an INF in INF\OTHER or INF.
+ * A hash held nowhere is retired, so the record does not
  * grow with each update and still names every copy the uninstall is to take
- * away. A hash is retired only on positive evidence of absence: a file that
- * could not be read, or a folder of copies that could not be listed to its
- * end, keeps every hash of the name (inst_w95_rec_sum_keep). */
+ * away. An unreadable install-place file, put_file recovery copy or INF
+ * copy, or an incomplete INF listing, keeps every hash of the name
+ * (inst_w95_rec_sum_keep). */
 static void sums_prune(void)
 {
     char dir[W95_PATH];
     char path[W95_PATH];
     char hash[65];
     char atHash[65];
+    char tmpHash[65];
     char names[W95_SUM_MAX][16];
     char copyHash[W95_SUM_MAX][65];
     const char *copy[W95_SUM_MAX];
@@ -1096,6 +1117,7 @@ static void sums_prune(void)
     }
     for (j = 0; j < n; j++) {
         const char *dot;
+        const char *staged = NULL;
         int isInf;
 
         copyCount = 0;
@@ -1128,6 +1150,15 @@ static void sums_prune(void)
                                   sizeof(copyHash[0]));
                         copy[copyCount] = copyHash[copyCount];
                         copyCount++;
+                    }
+                }
+                /* SETUPX can leave the controller image here until the
+                 * next start. Only readable bytes can tie it to the SUM. */
+                if (_stricmp(names[j], "rdcuxhci.sys") == 0 ||
+                    _stricmp(names[j], "rdcuehci.sys") == 0) {
+                    strcpy(dot, ".TMP");
+                    if (file_state(dir) == 1 && file_hash(dir, tmpHash, NULL)) {
+                        staged = tmpHash;
                     }
                 }
             }
@@ -1181,7 +1212,7 @@ static void sums_prune(void)
             }
         }
         inst_w95_rec_sum_keep(&rec, names[j], read, read == 1 ? atHash : NULL,
-                              listed, copy, copyCount);
+                              listed, copy, copyCount, staged);
     }
 }
 
@@ -1236,7 +1267,11 @@ static void remove_older_infs(void)
                 }
             }
             {
-                const W95_INF_NEW *nw = inf_new(name);
+                /* The Windows 95 storage-unit INF used to share the
+                 * Windows 98 name. Retire its recorded copies only
+                 * after the Windows 95 replacement is installed. */
+                const W95_INF_NEW *nw = inf_new(
+                    _stricmp(name, "rdcumsio.inf") == 0 ? mscInfName[1] : name);
 
                 if (nw == NULL ||
                     !inst_w95_rec_sum_remove(&rec, name, nw->hash, nw->ok,
@@ -1332,7 +1367,7 @@ static int wu_stop(int ini, int cfg, int reg)
         return 1;
     }
     inst_w95_winusb_text(v, ini, cfg, reg, text, sizeof(text));
-    say("%s", text);
+    reject("%s", text);
     return 0;
 }
 
@@ -1357,7 +1392,7 @@ static int set_check(const INST_OPTS *o)
     for (k = 0; k < o->SetCount; k++) {
         const INST_VALUE *v = &instValues[o->SetIndex[k]];
         if (!inst_value_allowed(o->SetIndex[k], &env, o->SetValue[k])) {
-            say("Cannot continue: /set %s=%lu does not apply on Windows 95.\n"
+            reject("Cannot continue: /set %s=%lu does not apply on Windows 95.\n"
                 "Nothing has been changed.\n", v->Name,
                 (unsigned long)o->SetValue[k]);
             return 0;
@@ -1385,7 +1420,7 @@ int inst_w95_read(void)
      * was taken. */
     r = GetWindowsDirectoryA(winDir, sizeof(winDir));
     if (r == 0 || r >= sizeof(winDir)) {
-        say("Cannot continue: the Windows folder could not be read.\n");
+        reject("Cannot continue: the Windows folder could not be read.\n");
         return INST_EXIT_REFUSED;
     }
     if (o->Dir[0] != '\0') {
@@ -1398,11 +1433,11 @@ int inst_w95_read(void)
         }
         join(path, sizeof(path), root, W95_FOLDER);
         if (!audio_read(path)) {
-            say("The USB audio and MIDI set is incomplete or unreadable.\n");
+            reject("The USB audio and MIDI set is incomplete or unreadable.\n");
             return INST_EXIT_REFUSED;
         }
         if (o->Audio && !audioAvailable) {
-            say("/audio: this package has no hosted USB audio and MIDI set.\n");
+            reject("/audio: this package has no hosted USB audio and MIDI set.\n");
             return INST_EXIT_REFUSED;
         }
         if (!ops->PfwRead(root, &pfwPresent)) {
@@ -1422,7 +1457,7 @@ int inst_w95_read(void)
     note("w95: supplement: %s: verdict %d\n", path, v);
     if (v != W95_SUPP_NONE) {
         inst_w95_supp_text(v, path, text, sizeof(text));
-        say("%s", text);
+        reject("%s", text);
         return INST_EXIT_REFUSED;
     }
     /* Question 1434: WINUSB, by SYSTEM.INI and CONFIG.SYS here and by the
@@ -1435,7 +1470,7 @@ int inst_w95_read(void)
     /* usbd.sys (design record 0024, section 8), decided once. */
     usbd_read(usbdSrc, &pkg);
     if (!pkg.VersionRead || !pkg.Ours) {
-        say("Cannot continue: the package's %s\\%s is not this project's "
+        reject("Cannot continue: the package's %s\\%s is not this project's "
             "usbd.sys (its version\nresource could not be read as "
             "such).\n", W95_FOLDER, W95_USBD_SRC);
         return INST_EXIT_REFUSED;
@@ -1467,6 +1502,7 @@ int inst_w95_read(void)
 /* ---- the plan ------------------------------------------------------------------------ */
 
 static int record_read(int take);
+static int uninstall_plan(int take);
 
 /* The driver key SETUPX bound to an owned connection-manager devnode. */
 static int net_key(const W95_CTL *c, REGSAM access, HKEY *key)
@@ -1606,7 +1642,7 @@ int inst_w95_plan_out(void)
     int i;
 
     if (o->Uninstall) {
-        return -1;
+        return ops->Window ? uninstall_plan(0) : -1;
     }
     planned = inst_w95_plan(ctls, nCtl, o->StkTick, o->StkUntick, box,
                             first, &refusal);
@@ -1663,11 +1699,11 @@ int inst_w95_plan_out(void)
     }
     netChoice = net_read();
     if (netChoice < 0) {
-        say("RdcUsbCmNet could not be read. Nothing has been changed.\n");
+        reject("RdcUsbCmNet could not be read. Nothing has been changed.\n");
         return INST_EXIT_REFUSED;
     }
     if (o->TbNet && (!cmThere || !clsInfThere[2])) {
-        say("/tbnet: this package has no Thunderbolt networking driver for "
+        reject("/tbnet: this package has no Thunderbolt networking driver for "
             "this system\n");
         return INST_EXIT_REFUSED;
     }
@@ -1773,12 +1809,12 @@ int inst_w95_plan_out(void)
     }
     say("\n");
     if (refusal != NULL) {
-        say("Cannot continue: %s\n", refusal);
+        reject("Cannot continue: %s\n", refusal);
         return INST_EXIT_REFUSED;
     }
     if ((o->List || o->Yes || o->Thunderbolt) && o->Pfw &&
         (!cmInclude || !pfwPresent)) {
-        say("RDCUPFW is part of the Thunderbolt / USB4 support.\n");
+        reject("RDCUPFW is part of the Thunderbolt / USB4 support.\n");
         return INST_EXIT_REFUSED;
     }
     if (o->List) {
@@ -1793,6 +1829,13 @@ int inst_w95_plan_out(void)
         return INST_EXIT_DONE;
     }
     return -1;
+}
+
+void inst_w95_plan_choices(int *tb, int *net, int *audio)
+{
+    *tb = cmInclude;
+    *net = netChoice;
+    *audio = audioSelected;
 }
 
 static int audio_ask(void)
@@ -2359,10 +2402,21 @@ static int prn_register(void)
     char exe[W95_PATH];
     char cmd[W95_PATH * 2 + 64];
     char dll[W95_PATH];
+    char shortDll[W95_PATH];
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     DWORD code = 1;
+    DWORD len;
     int ok;
+
+    join(exe, sizeof(exe), winDir, "RUNDLL32.EXE");
+    sum_path("rdcuprmn.dll", dll, sizeof(dll));
+    len = GetShortPathNameA(dll, shortDll, sizeof(shortDll));
+    if (len == 0 || len >= sizeof(shortDll) ||
+        !inst_w95_prn_cmd(cmd, sizeof(cmd), exe, shortDll)) {
+        return 0;
+    }
+
     e = RegCreateKeyExA(HKEY_LOCAL_MACHINE, W95_PRN_KEY, 0, NULL, 0,
                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key, NULL);
     if (e != ERROR_SUCCESS) return 0;
@@ -2382,10 +2436,6 @@ static int prn_register(void)
     RegCloseKey(key);
     if (!ok) return 0;
     ops->Changed();
-    join(exe, sizeof(exe), winDir, "RUNDLL32.EXE");
-    sum_path("rdcuprmn.dll", dll, sizeof(dll));
-    _snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\",InstallMonitor", exe, dll);
-    cmd[sizeof(cmd) - 1] = '\0';
     memset(&si, 0, sizeof(si));
     memset(&pi, 0, sizeof(pi));
     si.cb = sizeof(si);
@@ -2706,7 +2756,7 @@ int inst_w95_run(void)
         }
     }
     /* The storage set's INFs (design record 0071), beside the class
-     * drivers', so that a unit's child devnode is matched from rdcumsio.inf
+     * drivers', so that a unit's child devnode is matched from rdcumsiw.inf
      * when it appears. */
     for (i = 0; i < 2; i++) {
         if (!mscThere) {
@@ -3095,25 +3145,14 @@ static void audio_remove(int *failed, int *steps)
     }
 }
 
-int inst_w95_uninstall(void)
+static int uninstall_plan(int take)
 {
-    char dir[W95_PATH];
-    char line[64];
-    char hash[65];
-    char detail[256];
-    W95_USBD_SEEN now;
-    static W95_CTL c;
-    int classOnly;
-    int byName = 0;
-    int failed = 0;
-    int restart = 0;
-    int steps = 0;
-    int verdict;
-    int take;
     int i;
 
     cmModels[0] = '\0';
-    recState = record_read(!ops->Opts->List);
+    unPlanHeld = 0;
+    unByName = 0;
+    recState = record_read(take);
     if (recState <= 0) {
         /* The record lost (question 1330): what this package installed is
          * found by its own names, the controllers by this project's
@@ -3125,7 +3164,7 @@ int inst_w95_uninstall(void)
             W95_REC_NAME, recState == 0 ? "is not there" :
             "could not be read");
         memset(&rec, 0, sizeof(rec));
-        byName = 1;
+        unByName = 1;
         if (!scan()) {
             return INST_EXIT_REFUSED;
         }
@@ -3148,7 +3187,7 @@ int inst_w95_uninstall(void)
     say("  the drivers' images (rdcuxhci.sys, rdcuehci.sys, rdcuhdu.sys, "
         "hidclass.sys, rdcuser.sys, rdcucm.sys, rdcunet.sys and rdcumsc.sys) in %s\\SYSTEM32\\DRIVERS, "
         "and the storage\n  port driver file (rdcumsio.pdr) in "
-        "%s\\SYSTEM\\IOSUBSYS%s\n", winDir, winDir, byName ? "" : ", where they "
+        "%s\\SYSTEM\\IOSUBSYS%s\n", winDir, winDir, unByName ? "" : ", where they "
         "are the\n  bytes of a package installed");
     for (i = 0; i < W95_AUDIO_FILES; i++) {
         if (audio_recorded(audioName[i])) {
@@ -3159,7 +3198,7 @@ int inst_w95_uninstall(void)
     if (rec.Usbd) {
         say("  usbd.sys (%s), where it is still the file this package "
             "put there\n", rec.UsbdPath);
-    } else if (byName) {
+    } else if (unByName) {
         say("  usbd.sys, where its version resource is this project's\n");
     }
     for (i = 0; i < rec.SetCount; i++) {
@@ -3171,6 +3210,39 @@ int inst_w95_uninstall(void)
         say("(/list: nothing will be changed.)\n");
         return INST_EXIT_DONE;
     }
+    unPlanHeld = 1;
+    return -1;
+}
+
+int inst_w95_uninstall(void)
+{
+    char dir[W95_PATH];
+    char line[64];
+    char hash[65];
+    char detail[256];
+    W95_USBD_SEEN now;
+    static W95_CTL c;
+    int classOnly;
+    int byName;
+    int plan;
+    int failed = 0;
+    int restart = 0;
+    int steps = 0;
+    int verdict;
+    int take;
+    int i;
+
+    if (!ops->Window) {
+        plan = uninstall_plan(!ops->Opts->List);
+        if (plan >= 0) {
+            return plan;
+        }
+    }
+    if (!unPlanHeld) {
+        return INST_EXIT_REFUSED;
+    }
+    unPlanHeld = 0;
+    byName = unByName;
     if (ops->Opts->Yes) {
         say("/yes given: continuing without typing REMOVE.\n\n");
     } else if (!ops->Ask(INST_Q_REMOVE, "Remove the drivers?\n  REMOVE  "
@@ -3266,6 +3338,9 @@ int inst_w95_uninstall(void)
     if (!byName) remove_copies(dir, "libusb0.sys", 0, &failed, &steps, "libusb0.sys");
     remove_copies(dir, "rdcuxhci.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcuehci.sys", byName, &failed, &steps, NULL);
+    /* Before a restart SETUPX's image may still carry the staging name. */
+    remove_copies(dir, "rdcuxhci.tmp", 0, &failed, &steps, "rdcuxhci.sys");
+    remove_copies(dir, "rdcuehci.tmp", 0, &failed, &steps, "rdcuehci.sys");
     remove_copies(dir, "rdcuhdu.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "hidclass.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcucm.sys", byName, &failed, &steps, NULL);

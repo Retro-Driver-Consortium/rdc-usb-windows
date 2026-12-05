@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateSet('xp', '98se')][string]$Guest,
     [Parameter(Mandatory = $true, Position = 1)]
-    [ValidateSet('a', 'b', 'c')][string]$Leg,
+    [ValidateSet('a', 'b', 'c', 'd')][string]$Leg,
     [Parameter(Position = 2)][string]$Bases = $env:SETTLE_BASES,
     [Parameter(Position = 3)][string]$Work = $env:SETTLE_WORK,
     [Parameter(Position = 4)][string]$Python = $env:SETTLE_PYTHON,

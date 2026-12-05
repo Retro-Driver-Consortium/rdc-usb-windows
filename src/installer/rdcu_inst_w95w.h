@@ -17,6 +17,7 @@
 typedef struct INST_W95_OPS {
     /* Text for the user, and for the log alone; each a whole text. */
     void (*Out)(const char *text);
+    void (*Refuse)(const char *text);
     void (*Log)(const char *text);
     /* The engine's yes-or-no confirmation of a plan ("Install these
      * drivers"): 1 go on, 0 cancelled (said). /yes is the engine's. */
@@ -26,6 +27,10 @@ typedef struct INST_W95_OPS {
     /* The run's guard (on these systems the 9x event and the helper's
      * marker): 1 taken; 0 refused, said. */
     int (*Guard)(void);
+    /* The window reads a plan before offering Install or Remove. */
+    int Window;
+    /* Optional stop point during the window's read. */
+    int (*Waiting)(int kind, DWORD elapsed, DWORD bound, const char *what);
     /* The helper found beside the program and probed (once per run): 1
      * usable; 0 said why not. */
     int (*HelperReady)(void);
@@ -61,6 +66,8 @@ void inst_w95_start(const INST_W95_OPS *ops);
  * code the run ends with, as the engine's own phases do. */
 int inst_w95_read(void);
 int inst_w95_plan_out(void);
+/* The choices printed in the held install plan. */
+void inst_w95_plan_choices(int *tb, int *net, int *audio);
 int inst_w95_ask(void);
 int inst_w95_run(void);
 int inst_w95_uninstall(void);

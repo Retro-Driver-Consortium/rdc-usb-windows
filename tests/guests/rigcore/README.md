@@ -135,3 +135,27 @@ The replay uses the adapter's readiness, receipt and wizard code.
 It substitutes the guest I/O, checks the expected key sequence and
 ends the cold route at the live binding boundary. A route can use
 identified auxiliary frames to bridge an incomplete capture.
+
+## Known dialogs, the replay corpus, stuck legs, raw logs
+
+- `catalogue.py` is the one list of the screens a leg may meet, per operating system: the idle desktop and each
+  dialog with the key that answers it. Its templates are the pinned fingerprints of `screens.py`. `classify(screen,
+  guest)` says `idle`, `known` (with the action), `boot` (a boot, logo or power-off screen), `blank` or `unknown`.
+  `Watch(guest)` stops a leg when a dialog the catalogue does not know stays on the screen, or when the same
+  unknown screen stays for three looks: the verdict is "unknown dialog" and the leg exits 87 after
+  `stop_leg` has kept the screenshot and written `unknown-dialog.json`. Call it only where a desktop or a known
+  dialog is expected (after the logon), not during a boot or Setup's own screens. A new dialog is added to the
+  catalogue (an entry naming its template) and to the corpus together.
+- `corpus.py` is the screenshot replay corpus: every kept failing screen with what the rig must say about it
+  (`corpus/manifest.json`). `python -B -I corpus.py replay` must pass before a change to a rig, to `screens.py`
+  or to the catalogue goes to a guest; `test_catalogue.py` runs it, and so does `tests/run-host-tests.ps1`.
+  A screen that reads differently on purpose gets its record updated with `corpus.py update ID`. Set
+  `RDC_RIG_CORPUS_INBOX` to a folder and `stop_leg` also leaves each failing screen there, for `corpus.py inbox DIR`
+  to list and `corpus.py add` to keep.
+- `stuckwatch.py` (with `stuck.py`) is the watcher a wrapper starts beside QEMU: no screen change and no progress
+  marker (the sizes and times of the `--progress` files) for `--minutes` stops the leg with `stuck-screen.png`,
+  `stuck-registers.txt` and `stuck.json` (exit 88). `--catalogue GUEST` adds the unknown-dialog stop. `--minutes`
+  must be longer than the longest quiet phase the leg legitimately has.
+- `rawlog.py` seals a leg's raw logs in `RAW.sha256` and records each verdict in `JUDGED.jsonl` with the seal's
+  hash, so a re-judged verdict names the raw logs it rests on. A re-judge calls `require_raw` and refuses to run
+  when the logs are missing or changed.

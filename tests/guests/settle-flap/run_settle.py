@@ -20,6 +20,9 @@ q = e0.q
 KBD = {'driver': 'usb-kbd', 'id': 'settlekbd', 'bus': 'xh.0',
        'port': '1', 'display': 'e0vga'}
 INTERVAL = 2.0
+# Leg d (issue 0050's reconnect loop, record 0225): one transition every
+# 0.15 s, a connect about every 0.3 s as the reported machine's device did.
+FAST_INTERVAL = 0.15
 QMP_TIMEOUT = 10.0
 UNPLUG_TIMEOUT = 30.0
 FLAP_ATTEMPTS = 3
@@ -150,7 +153,8 @@ class Flap(threading.Thread):
             return False
         q.qmp(self.port, 'device_' + op, KBD if adding else {'id': KBD['id']},
               timeout=QMP_TIMEOUT)
-        if adding:
+        if adding or INTERVAL < 1.0:
+            # A USB device is unplugged at once; the fast loop reads nothing back.
             return True
         # device_del acknowledges the request before hot-unplug frees the ID.
         limit = time.monotonic() + UNPLUG_TIMEOUT
@@ -539,7 +543,9 @@ def journal_failures(leg, logs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--guest', choices=('xp', '98se'), required=True)
-    parser.add_argument('--leg', choices=('a', 'b', 'c'), required=True)
+    parser.add_argument('--leg', choices=('a', 'b', 'c', 'd'), required=True)
+    parser.add_argument('--interval', type=float,
+                        help='seconds between QMP transitions (default 2.0; leg d 0.15)')
     for name in ('base', 'package', 'work', 'e0cm', 'qemu'):
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--prime-package', help='earlier XP installer proof package')
@@ -549,6 +555,8 @@ def main():
     parser.add_argument('--layout', choices=('qwerty', 'dvorak'))
     parser.add_argument('--timeout', type=int, help='seconds per install boot (XP 900, 98 SE 1500)')
     args = parser.parse_args()
+    global INTERVAL
+    INTERVAL = args.interval or (FAST_INTERVAL if args.leg == 'd' else INTERVAL)
     if args.guest == '98se' and not args.cdrom:
         parser.error('98 SE needs --cdrom for Windows and HID setup files')
     if bool(args.prime_package) != bool(args.floppy) or (args.floppy and args.guest != 'xp'):
@@ -578,7 +586,7 @@ def main():
     if not args.floppy:
         return settle
     failures = journal_failures(args.leg, reading.logs())
-    if args.leg in 'bc' and exit_code(reading.all_lines(), 'measured') not in ev.SUCCESS:
+    if args.leg in 'bcd' and exit_code(reading.all_lines(), 'measured') not in ev.SUCCESS:
         failures.append('measured install did not complete')
     Path(reading.dir, 'journal-check.json').write_text(
         json.dumps({'pass': not failures, 'failures': failures}, indent=2) + '\n',

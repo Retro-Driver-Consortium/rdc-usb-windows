@@ -2,7 +2,7 @@
 
 Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm-based support are planned for a later release. This page describes the retained development routes for those systems.
 
-The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `winwdm` folder, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); the Setup window is not made to load on NT 3.1 and 3.5, where the console stands in for it.
+The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `winwdm` folder, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
@@ -31,7 +31,7 @@ Only the `winwdm` folder of the package is for these systems ([the package's fol
 | `rdcunetw.inf`, `rdcunet.sys` | USB4 networking through rdc-winwdm's NDIS host |
 | `rdcuusbd.sys` | this project's `usbd.sys`, placed where the Windows has none |
 | `rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys` | the HID minidriver and its HID class stand-in, for a USB keyboard and mouse |
-| `rdcumscw.inf`, `rdcumsio.inf`, `rdcumsc.sys`, `rdcumsio.pdr` | the mass storage driver and its Windows 95 port driver file, for a USB stick or disk |
+| `rdcumscw.inf`, `rdcumsiw.inf`, `rdcumsc.sys`, `rdcumsio.pdr` | the mass storage driver and its Windows 95 port driver file, for a USB stick or disk |
 | `rdcuserw.inf`, `rdcuser.sys` | the serial driver, for a USB serial adapter as a COM port |
 | `rdcuauwn.inf`, `rdcumdwn.inf`, `rdcuaud.sys`, `rdcumidi.sys` | optional USB audio and MIDI for NT 3.1 to 4.0 |
 | `audio95\rdcuau95.inf`, `audio95\rdcumd95.inf` and the two images in `audio95` | optional USB audio and MIDI for Windows 95 |
@@ -65,6 +65,26 @@ subsequently bound controller. `/defaults` keeps the networking choice.
 Setup records the miniport files and
 owned setting for update and uninstall; remove the native translator
 adapter separately using rdc-winwdm's instructions.
+
+## What each Windows gets
+
+Planned for a later release. The same package folder serves all of these Windows; the installer offers the same drivers on each, with the differences below.
+
+| | Windows 95 | NT 3.1 and 3.5 | NT 3.51 and 4.0 |
+|---|---|---|---|
+| USB 3 (xHCI), USB 2 (EHCI), UHCI and OHCI controllers | yes | yes | yes |
+| Thunderbolt and USB4, and USB4 networking | yes | yes | yes |
+| Keyboard and mouse | yes | yes | yes |
+| USB disks | yes | yes | yes |
+| USB serial adapters | yes | yes | yes |
+| USB printers | yes | yes | yes |
+| USB audio and MIDI (optional) | yes | yes | yes |
+| Windows NT text-mode Setup driver disk | no | yes | yes |
+| The Setup window | says to use the console | not made; the console is used | shows the plan; the console installs |
+
+Windows 95's first release (build 950) has no USB support of its own; the install is the same. A Windows 95 that has `NTKERN.VXD` in the Windows folder's `SYSTEM\VMM32`, as with the OSR 2.1 USB supplement, is stopped before any change (see [Stops before any change](#stops-before-any-change)).
+
+USB network adapters (Ethernet and wireless) and USB video are not part of this package on these Windows. On NT 3.1, connect a USB disk before starting Windows: a disk connected later does not get a drive letter there.
 
 ## Installing Windows NT from the driver disk
 
@@ -132,7 +152,7 @@ Use the earlier manual removal steps for an installation made with the driver di
 
 ## Installing on Windows NT 3.1 to 4.0
 
-With rdc-winwdm found, the install is made by the console and the script installer. On NT 3.1 and 3.5 the Setup window is not made, so the console stands in for it; on NT 3.51 and 4.0 the window shows the plan and names `tools\rdcuinst\RDCUINST.EXE`, and changes nothing itself. From a command prompt in the package, run one of these:
+On NT 3.1 and 3.5, `SETUP.EXE` starts `tools\rdcuinst\RDCUWZ31.EXE` for interactive runs and `RDCUSCR.EXE` with `/unattended` or `/yes`. On NT 3.51 and 4.0 the Setup window installs and uninstalls through the hosted route (design record 0232, section 9). To use the console or script installer instead, run one of these from a command prompt in the package:
 
     INSTALL /console
     tools\rdcuinst\RDCUINST.EXE
@@ -188,7 +208,7 @@ With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL
 - With Thunderbolt / USB4 selected, Setup installs RDCUPFW.VXD in the Windows SYSTEM folder and enables it at the next start. Use /thunderbolt /rdcupfw to select it explicitly, or /thunderbolt /nordcupfw to omit or remove it. Setup removes its own copy on uninstall.
 - The optional **USB audio and MIDI** Class row starts unchecked when the package carries the Windows 95 set.
 - A controller another driver runs is left to it unless its box is ticked, as on Windows 98 SE and ME.
-- When it installs, Setup puts the INFs in the Windows folder's `INF\OTHER` - the controllers' and, where the folder carries them, the class drivers' (`rdcuhdu.inf`, `rdcumscw.inf`, `rdcumsio.inf` and `rdcuserw.inf`) with their images (`rdcuhdu.sys`, `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`) in `SYSTEM32\DRIVERS`, and the storage port driver file `rdcumsio.pdr` in `SYSTEM\IOSUBSYS` - and copies `rdcuusbd.sys` as `usbd.sys` where the Windows has none, leaving another maker's file alone.
+- When it installs, Setup puts the INFs in the Windows folder's `INF\OTHER` - the controllers' and, where the folder carries them, the class drivers' (`rdcuhdu.inf`, `rdcumscw.inf`, `rdcumsiw.inf` and `rdcuserw.inf`) with their images (`rdcuhdu.sys`, `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`) in `SYSTEM32\DRIVERS`, and the storage port driver file `rdcumsio.pdr` in `SYSTEM\IOSUBSYS` - and copies `rdcuusbd.sys` as `usbd.sys` where the Windows has none, leaving another maker's file alone.
 - It installs each ticked controller through `RDCUDI.EXE`, the helper that also serves Windows 98 SE and ME, from the INF in `winwdm\`.
 - The switches include `/audio` and `/noaudio` for the optional class row. The other switches are `/uninstall`, `/list`, `/yes`, `/defaults`, `/force`, `/nopause`, `/log`, `/thunderbolt`, `/set` and the four controller switches with their `/no` forms. It does not take `/devices`, `/eject`, `/to` or `/from`; each is refused before any change.
 - It keeps a record of the install, `RDCUW95.REC` in the Windows folder, and asks for a restart where one is needed.

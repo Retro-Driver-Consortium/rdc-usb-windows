@@ -150,19 +150,21 @@ Phase 0 is done when, from a fresh clone, following this document, the build run
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-test.ps1 -Package out\pkg\<flavour> -Pfx <key>.pfx -PasswordFile <key>.pass -Wdk <WDK 7.1 folder>
 ```
 
-`make-packages.ps1` makes the build's download tree (`out\dl\base\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The download", for the full sequence. From 0.1.2.0 the cut produces one release ZIP with a root readme and its SHA-256 sidecar. See [the release directory index](../releases/README.md).
+`make-packages.ps1` makes the build's download tree (`out\dl\base\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The download", for the full sequence. From 0.1.2.0 the cut produces one release ZIP with a root readme and its SHA-256 sidecar. `make-packages.ps1 -ReleaseZip -Payload <signed payload> -Readme <readme.txt> -ZipOut <new folder> -ReleaseDate <yyyy-MM-dd>` makes that ZIP directly, with `readme.txt`, the licenses and `otherpkgs.txt` at its root and a `SHA256.TXT` for all of it, and reads it back; `-CheckReleaseZip` reads an existing one, failing on a missing readme or a stale version or release date (it runs `check-version.ps1 -ReleaseFiles`). The cut makes its download in this way from the signed payload. See [the release directory index](../releases/README.md).
 
 Release signing never uses the password file or the test key; it is a separate step the maintainers take by hand. `tests/test-sign-test.ps1 [-WorkDir <dir>] [-Wdk <WDK 7.1 folder>]` holds the option's cases, on a throwaway key the run makes in a scratch folder of its own: a password file inside the repository, reached through a junction, missing, with a second hard link, a folder, the `.cer`, empty, not one line of ASCII, or longer than 1,024 bytes, each refused; a `.cer` that is a symbolic link to the password file refused, where the run may make one; the key made and opened under the file's password; a wrong password stopping the signing; and, with `-Wdk`, a small image and its catalog signed. In every case the password is absent from the script's output, whole or with its white space taken out, and no certificate of the test subject is left in the current user's `My` or `CA` store.
 
 ### The release gates
 
-Before every release cut, run both suites on the candidate built from the Windows commit being cut. Use the shared guest queue and give each suite a fresh round name and output directory. Use `--place <leg>=box2` to move a selected WHPX-capable leg to the remote WHPX host. See [the site settings](../tests/guests/gate/README.md#site-settings).
+Before every release is uploaded, run the three suites (stress, upgrade and install) on the signed release download of the cut, built from the Windows commit being cut. `scripts\release-guest-gates.ps1` does this in one step and `scripts\release-run.ps1` runs it after the cut (see the release checklist below); the commands that follow are what it runs for each suite. Use the shared guest queue and give each suite a fresh round name and output directory. Use `--place <leg>=box2` to move a selected WHPX-capable leg to the remote WHPX host. See [the site settings](../tests/guests/gate/README.md#site-settings).
 
 ```text
 python -B -I tests/guests/stress/gate.py submit --candidate <candidate.zip> --candidate-commit <windows-commit> --unsigned-payload <unsigned-base-download> --out <stress-out> --site <site.json> --queue <queue> --round <stress-round> --release-blocking
 python -B -I tests/guests/upgrade/gate.py submit --candidate <candidate.zip> --candidate-commit <windows-commit> --unsigned-payload <unsigned-base-download> --out <upgrade-out> --site <site.json> --queue <queue> --round <upgrade-round> --release-blocking
+python -B -I tests/guests/install/gate.py submit --candidate <candidate.zip> --candidate-commit <windows-commit> --unsigned-payload <unsigned-base-download> --out <install-out> --site <site.json> --queue <queue> --round <install-round> --release-blocking
 python -B -I tests/guests/stress/gate.py collect --out <stress-out> --queue <queue>
 python -B -I tests/guests/upgrade/gate.py collect --out <upgrade-out> --queue <queue>
+python -B -I tests/guests/install/gate.py collect --out <install-out> --queue <queue>
 ```
 
 Use `run` with the same submission options to wait and collect in one command. With an unsigned base-download out folder as the candidate, submit and run can compute the payload inventory directly from the folder.
@@ -183,26 +185,21 @@ Use `--legs` to select optional shakedown legs. The native legs
 use the unpublished RDC 0.1.1.0 package as an old-driver control and require
 `--previous <previous.zip>`. The optional `x98-10x64-present` uses the bridge.
 
-Fresh installs on 7 x64 and 10 x64 have separate installer emulator readings
-on earlier test builds. The Windows 10 x64 reading covers default Setup
-keeping inbox USBXHCI and explicit `/xhci` installing the RDC controller.
-Neither suite has a fresh-install leg for those systems, so the two gate
-verdicts do not attest to a fresh install of the cut candidate there.
-See [7 x64 installer readings](testing/installer-first-installs.md) and
-[10 x64 installer readings](testing/installer-first-installs-more-systems.md).
+- The install suite (roadmap task 13.15) installs the signed download fresh on Windows ME, 2000, XP x64, Vista, 7 x64, 8.1 x64 and 10 x64 (the Windows 10 leg keeps the inbox USBXHCI under default Setup), with Windows 98 SE and XP x86 covered by the stress suite. Each leg records the archive and its SHA-256, the guest Windows version and architecture, the install path and the result. After the gates pass the cut writes these rows as `docs/testing/release-install-<version>.md` in its record patch and links it from the release's section of `releases/README.md`. See [the install suite](../tests/guests/install/README.md). Earlier readings: [7 x64 installer readings](testing/installer-first-installs.md) and [10 x64 installer readings](testing/installer-first-installs-more-systems.md).
+- Previous release upgrade legs: with `-PreviousZip <previous release ZIP>` the gate script adds the native upgrade legs (`98se-upg`, `98se-uas`, `xp-upg`, `7x64-uas`, `10x64-restage`) to the upgrade suite and requires each of them to pass. They install the previous release, bind devices, install the candidate over it and check that the old drivers are replaced (roadmap task 13.17).
 
 Read each output's `verdict.json`. The top-level `verdict` is the suite decision, `legs` gives the required flag, checks, flakes and evidence for each leg, and `counts` tallies all leg verdicts. FLAKE-PASS means the leg recorded an allowed flake and all its required checks passed. INCOMPLETE means the evidence is missing or the reading is unfinished or invalid. Rerun the named legs under a new round and keep the original evidence intact. A release verdict must cover every required leg.
 
-Exit codes are 0 for PASS (or success from plan or submit), 1 for a required product check failure, 2 for incomplete required evidence, and 3 for command, input or staging errors that prevent the gate from producing a verdict. A queue or evidence-fetch fault affecting one leg leaves otherwise passing evidence INCOMPLETE. Cut the release only when both suites say PASS and each `candidate.commit` equals the cut commit. Each `candidate.payload_sha256` records the gated build's unsigned payload hash, which the cut compares with its own. The `candidate.sha256` value identifies the package used by the gate. The cut rebuilds that commit and its ZIP may differ from the gated package.
+Exit codes are 0 for PASS (or success from plan or submit), 1 for a required product check failure, 2 for incomplete required evidence, and 3 for command, input or staging errors that prevent the gate from producing a verdict. A queue or evidence-fetch fault affecting one leg leaves otherwise passing evidence INCOMPLETE. Ship the release only when all three suites say PASS on the signed release ZIP and each `candidate.commit` equals the cut commit. Each `candidate.payload_sha256` records the gated build's unsigned payload hash, which `record-gates` compares with the cut's own, and `candidate.sha256` is the SHA-256 of the package the gate used, which it compares with the signed ZIP's. Builds are deterministic: every PE image carries the commit's time in place of the link time (`scripts/stamp-pe.py`, applied by `scripts/build-release.py`), so any build of a commit gives the same payload and a gate on any build of it names the cut's unsigned payload hash.
 
-The scripted cut in roadmap task 13.18 calls both suite entry points offline.
+The scripted cut in roadmap task 13.18 calls the three suite entry points offline.
 
 ```text
 python -I tests/guests/<suite>/gate.py judge --out <judge-out> --evidence <gate-evidence>/<suite>
 ```
 
-For the scripted cut (`scripts\release-cut.ps1`, roadmap task 13.18), copy `<stress-out>/evidence` as `<gate-evidence>/stress/` and `<upgrade-out>/evidence` as `<gate-evidence>/upgrade/`, then pass `-GateEvidence <gate-evidence>`, as in the release checklist below. Each suite's `<suite-out>/evidence` folder contains `gate-inputs.json` with its candidate commit, unsigned payload hash, input hashes and queue states, plus the leg directories with `result.json`, the raw evidence used by the judge, and the wrapper logs.
-Starting with the next release, the guest stress and upgrade suites must both pass before every release. The upgrade suite includes the [xHCI98 to RDC guest legs](../tests/guests/upgrade/x98/README.md).
+For the scripted cut (`scripts\release-cut.ps1`, roadmap task 13.18), `release-guest-gates.ps1` copies each `<suite-out>/evidence` as `<gate-evidence>/<suite>/`. By hand, copy `<stress-out>/evidence` as `<gate-evidence>/stress/`, `<upgrade-out>/evidence` as `<gate-evidence>/upgrade/` and `<install-out>/evidence` as `<gate-evidence>/install/`, then pass the folder to `scripts\release-cut-gates.ps1` after the cut, as in the release checklist below. Each suite's `<suite-out>/evidence` folder contains `gate-inputs.json` with its candidate commit, unsigned payload hash, input hashes and queue states, plus the leg directories with `result.json`, the raw evidence used by the judge, and the wrapper logs.
+The guest stress, upgrade and install suites must all pass on the signed download before every release. The upgrade suite includes the [xHCI98 to RDC guest legs](../tests/guests/upgrade/x98/README.md).
 
 ### Reuse of test programs
 
@@ -246,21 +243,51 @@ No image carries the folder it was built in, or any folder of the machine it was
 
 1. Prepare the approved download readme for the candidate version and
    cut date. Make the candidate commit available through its release tag.
-   Copy `<stress-out>/evidence` as `<gate-evidence>/stress/` and
-   `<upgrade-out>/evidence` as `<gate-evidence>/upgrade/`. Each verdict must
-   identify the same candidate commit.
-2. Set the kit variables for the build host. Run the scripted cut.
+2. Set the kit variables for the build host. Run the one release script
+   from the release tag. It cuts, signs, repacks and verifies the download,
+   then runs the guest suites on the signed ZIP and records them (steps
+   3 and 4 below are its two halves; run them separately only to repeat one).
 
    ~~~powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-cut.ps1 -Tag <tag> -ReleaseDate <yyyy-MM-dd> -Readme <file> -Out <empty-folder> -CacheDir <cache-folder> -Jobs <count> -GateEvidence <gate-evidence> -Sign Release
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-run.ps1 -Tag <tag> -ReleaseDate <yyyy-MM-dd> -Readme <file> -Out <empty-folder> -CacheDir <cache-folder> -Jobs <count> -Site <site.json> -Queue <guestq-folder> -PreviousZip <previous-release.zip> -Sign Release
    ~~~
 
-   The cut prepares detached pinned trees, runs the checks alongside
-   the shipped build, judges the retained evidence offline, signs and
-   verifies the release download. It prompts for the release key password at
-   the start. For a signed rehearsal use -Commit <full-hash> -DryRun
-   -Sign Test and supply the test key and password file.
-3. Read CUT-REPORT.txt in the cut output. Review the generated
+   The cut prepares detached pinned trees and runs, in parallel, the
+   sharded check self-tests, the source checks, the host suites (cached by
+   source hash) and the shipped-variant installer and driver build. Then
+   come the release checks. The script then stops and asks for the release
+   key password: signing is the maintainers' step, and nothing before it
+   needs the key (a missing key file stops the run before the build). It
+   signs, repacks, verifies the download again and fills the release record,
+   writing the gates as `GATES PENDING`. A rehearsal takes
+   `-Commit <full-hash> -DryRun -Sign Test` (or `-Sign None`) with the test
+   key and password file; it plans the guest suites without queueing any
+   guest. `RELEASE-RUN-REPORT.txt` in the output gives the seconds of each
+   phase and `CUT-REPORT.txt` those of each cut step. (`release-cut.ps1`
+   alone is the cut without the guest suites; its `-GateEvidence <folder>`
+   still judges evidence made earlier: a failing suite, or evidence that
+   does not match the cut, refuses the cut.)
+3. Run the three guest gate suites on the signed ZIP
+   (`<Out>\downloads\rdc-usb-windows-<version>.zip`, with
+   `--unsigned-payload` the unsigned base download the cut kept under
+   `src\windows\out\dl\base\release`). `release-run.ps1` does this; by itself:
+
+   ~~~powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-guest-gates.ps1 --out <Out> --site <site.json> --queue <guestq-folder> --previous <previous-release.zip>
+   ~~~
+
+   It submits the stress, upgrade and install suites together (each with
+   its own round, `--release-blocking`), collects them, requires every
+   required leg and every native upgrade leg to pass, copies each suite's
+   evidence to `<Out>\gate-evidence\<suite>` and records them against the
+   cut (`release-cut-gates.ps1` does the last part alone, for evidence made
+   by hand: `-Out <Out> -GateEvidence <gate-evidence>`). Exit 0 means all
+   three suites passed on that exact ZIP (the evidence names the cut commit,
+   the cut's unsigned payload hash and the signed ZIP's SHA-256): the
+   release record is rewritten to say so and carries the install legs record
+   (the earlier one stays as `record-pending`). Any other result means
+   recut; nothing is shipped.
+4. Read CUT-REPORT.txt in the cut output. Review the generated
    record\release-record.patch and the downloaded file inventories.
    Publish the verified ZIPs and their checksums and apply the record
    through the release review.

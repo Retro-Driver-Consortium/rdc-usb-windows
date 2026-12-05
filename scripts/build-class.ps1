@@ -17,7 +17,7 @@
 # Windows 95 and NT 3.1 to 4.0, and its serial front end of its design
 # record 0038, rdcuser.sys, x86 and amd64 (design record 0071; roadmap
 # task 17.1). The storage and serial INFs of this repository for the older
-# systems, src\wdm\class\rdcumscw.inf and rdcuserw.inf, are copied beside
+# systems, src\wdm\class\rdcumscw.inf, rdcumsiw.inf and rdcuserw.inf, are copied beside
 # their x86 images, dated (winwdm\; design record 0071).
 # scripts\make-packages.ps1 carries storage in the family folders it serves
 # and carries the UAS files only when the installer build carries the UAS
@@ -238,17 +238,19 @@ if ($Family -in @("all", "msc")) {
         # This repository's INF of the older systems, beside the x86 image
         # (design record 0071).
         if ($ReleaseScope -eq "full") {
-            $msText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\rdcumscw.inf"), [System.Text.Encoding]::ASCII)
-            [System.IO.File]::WriteAllText((Join-Path $msOut "rdcumscw.inf"), (Set-DriverVerDate $msText $date $Root), [System.Text.Encoding]::ASCII)
+            foreach ($inf in @("rdcumscw.inf", "rdcumsiw.inf")) {
+                $msText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\$inf"), [System.Text.Encoding]::ASCII)
+                [System.IO.File]::WriteAllText((Join-Path $msOut $inf), (Set-DriverVerDate $msText $date $Root), [System.Text.Encoding]::ASCII)
+            }
         }
 
         $msRequired = @("rdcumsc.sys") + $msFiles
-        if ($ReleaseScope -eq "full") { $msRequired += "rdcumscw.inf" }
+        if ($ReleaseScope -eq "full") { $msRequired += @("rdcumscw.inf", "rdcumsiw.inf") }
         foreach ($f in $msRequired) {
             if (-not (Test-Path -LiteralPath (Join-Path $msOut $f) -PathType Leaf)) { Write-Err "out\class\msc\$f was not made"; exit 1 }
         }
         if ($ReleaseScope -eq "full") {
-            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf, of rdc-usb-function-drivers at $expected; in 98-me\ and winwdm\ where the package carries them"
+            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf and rdcumsiw.inf, of rdc-usb-function-drivers at $expected; in 98-me\ and winwdm\ where the package carries them"
         } else {
             Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs, of rdc-usb-function-drivers at $expected"
         }

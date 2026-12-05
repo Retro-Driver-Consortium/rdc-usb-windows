@@ -28,6 +28,7 @@ import run_rdcu
 from baseimg import Fat
 from legs_x98 import CHALLENGE_BYTES, PRE_RDC_BOOTS, cold_stop_reason, valid_challenge
 from qmp_events import watch_shutdown
+import single_run
 from upg_eval import (gate_checks, gate_logged_exit, gate_registry_only, gate_summary,
                       gate_trigger, gate_x98_install_dir, gate_xp_signing_wait)
 
@@ -37,6 +38,8 @@ BOOT_ALLOWANCE = {"98se": 1500, "me": 1200, "2000": 900, "xp": 300,
                   "764": 420, "1064": 540}
 BOOT_MARGIN = 120
 LATE_WIZARD_SECONDS = 300
+NO_LOGON_IDLE_SECONDS = 720
+XP_AUTOLOGON_RESTORE_DELAY_SECONDS = 400
 SHUTDOWN_ALLOWANCE = 135
 NINE_SHUTDOWN_ALLOWANCE = 315
 SHUTDOWN_TAIL_BYTES = 16384
@@ -248,6 +251,8 @@ class Reading:
         self.a, self.guest, self.mode = args, leg["guest"], leg["mode"]
         self.nine = self.guest in NINE
         self.empty_handback = (self.guest, self.mode) in (("me", "present"), ("98se", "gone"))
+        # Single-run uninstall (design record 0002 section 9.13): on Windows 2000 and XP only.
+        self.single = None if self.guest in (*NINE, "764", "1064") else leg.get("single")
         self.storejet = leg.get("uas_fixture") == "storejet"
         self.devices = (*DEVICES[:2], STOREJET, DEVICES[-1]) if self.storejet else DEVICES
         if self.guest in (*NINE, "2000"):
@@ -368,6 +373,21 @@ class Reading:
         if self.guest in LEGACY_NT:
             policy = PNP_SETTINGS + (XP_PNP_SETTINGS if self.guest == "xp" else "")
             (self.media / "QUIETPNP.REG").write_bytes(policy.replace("\n", "\r\n").encode("ascii"))
+            # The XP base can autologon even with Winlogon's Shift override enabled.
+            noshift = ("Windows Registry Editor Version 5.00\n\n"
+                       "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]\n"
+                       '"IgnoreShiftOverride"=-\n')
+            if self.guest == "xp":
+                # Only XP: 2000 honours Shift, and its leg reads the evidence at a logon.
+                noshift += '"AutoAdminLogon"="0"\n'
+            (self.media / "NOSHIFT.REG").write_bytes(noshift.replace("\n", "\r\n").encode("ascii"))
+        if self.guest == "xp" and self.single == "nologon":
+            # Ping sends the first request immediately. Keep the shell syntax
+            # in a batch file on the IDE media, which is also present at resume1.
+            restore = (f"@ping -n {XP_AUTOLOGON_RESTORE_DELAY_SECONDS + 1} 127.0.0.1 >nul\r\n"
+                       r'@reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"'
+                       " /v AutoAdminLogon /t REG_SZ /d 1 /f\r\n")
+            (self.media / "NOLGRST.CMD").write_bytes(restore.encode("ascii"))
 
     def qemu_args(self, tag, xhci, storage):
         args = self.p["hw"] + [
@@ -626,7 +646,7 @@ class Reading:
             stream.last_at = None
         return episode
 
-    def boot(self, tag, body, storage=True, xhci=True):
+    def boot(self, tag, body, storage=True, xhci=True, cut_after=None):
         seconds = boot_seconds(self.guest, body)
         empty_handback = self.empty_handback and tag == "uninstalled"
         firmware_attach = self.nine and xhci and tag not in ("pnp9x", "source") and not empty_handback
@@ -636,14 +656,16 @@ class Reading:
         # opens its wizard; the uninstall refuses until it is finished (Next to Finish).
         wizard_boots = (("pnp9x", "source", "prime", "setup", "remove-retry", "uninstalled") if self.nine
                         else ("pnp2000", "source", "w2k-drives", "remove-retry", "remove-retry2",
-                              "uninstalled"))
+                              "resume1", "resume2", "resume3", "reinstall", "uninstalled"))
         late = self.nine and tag == "late-pnp"
         policy = self.guest == "2000" and tag == "pnp"
         watch = late or policy or xhci and (self.nine or self.guest == "2000") and (
             tag in wizard_boots or empty_handback and self.guest == "98se")
         guard = (Keyguard(self.qmp, self.work / "guard.ppm", self.guest == "2000", copy_dirs,
                           W2K_SIGNING_STEPS if policy else (),
-                          wizard_key="ret" if tag in ("w2k-drives", "remove-retry", "remove-retry2", "uninstalled")
+                          wizard_key="ret" if tag in ("w2k-drives", "remove-retry", "remove-retry2",
+                                                      "resume1", "resume2", "resume3", "reinstall",
+                                                      "uninstalled")
                           else "esc",
                           layout=self.p["layout"], late=late)
                  if watch else None)
@@ -684,6 +706,8 @@ class Reading:
         bootstrap_error = None
         bot_flushed = bot_unmounted = None
         tree_attempted = set()
+        cut_at = None
+        cut_fired = False
         bios = self.logs / f"{tag}-bios.log"
         self.boots.append(tag)
         self.dir = str(self.work)
@@ -701,7 +725,7 @@ class Reading:
 
         def handle(_at, line, *, live=True):
             nonlocal active, poweroff, done_samples, worker_failed, bootstrap_error
-            nonlocal bot_flushed, bot_unmounted, pre_exit_screen
+            nonlocal bot_flushed, bot_unmounted, pre_exit_screen, cut_at
             if BOOTSTRAP_SUCCESS.fullmatch(line.strip()):
                 return
             if not active and line.startswith(("X98 bootstrap ", "X98 exit BOOTSTRP.TXT ")):
@@ -740,6 +764,8 @@ class Reading:
                     except (OSError, q.QmpError, ValueError, RuntimeError) as exc:
                         self.note(f"{tag}: pre-exit screenshot unavailable: {exc}")
                 lines.append(line)
+                if line == begin and cut_after is not None and cut_at is None and live:
+                    cut_at = time.monotonic() + cut_after
                 if line == done:
                     done_samples = len(stream.heartbeats)
                 if tag == "me-bot" and done_samples is None and not poweroff:
@@ -819,6 +845,14 @@ class Reading:
                         continue
                 if bootstrap_error:
                     raise RuntimeError(f"{tag}: {bootstrap_error}")
+                if cut_at is not None and now >= cut_at:
+                    # Power loss: QEMU is stopped with no shutdown (the finally block), the
+                    # guest's caches are lost, the disk overlay keeps what reached it.
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"{tag}: QEMU had already exited when the power cut was due")
+                    cut_fired = True
+                    self.note(f"{tag}: power cut {cut_after} s after the recipe began")
+                    break
                 if done_samples is not None and poweroff:
                     if firmware_attach and "firmware-attach" not in seen:
                         raise RuntimeError(f"{tag}: no SeaBIOS disk handoff for USB attach")
@@ -926,7 +960,7 @@ class Reading:
                 heartbeat = heartbeat_gaps(stream.heartbeats)
                 episodes = self.result["stall_forensics"]["episodes"][first_episode:]
                 liveness = not episodes and not heartbeat["failures"] and (
-                    done_samples is not None and done_samples >= 2)
+                    cut_fired or done_samples is not None and done_samples >= 2)
                 self.result["heartbeat_liveness_ok"] &= liveness
                 boot = dict(lines=lines, helper_boot=active, actions=sorted(seen), storage=storage,
                             heartbeat=heartbeat, heartbeat_liveness_ok=liveness,
@@ -941,6 +975,8 @@ class Reading:
                     boot["shutdown_failure"] = shutdown_failure
                 if cold_stop is not None:
                     boot["cold_stop"] = cold_stop
+                if cut_fired:
+                    boot["power_cut"] = cut_after
                 if recipe_failure is not None:
                     boot["recipe_failure"] = recipe_failure
                 if episodes:
@@ -1100,14 +1136,27 @@ class Reading:
         capture = self.guest == "2000" and self.mode == "late"
         before = self.snapshot("UB") if capture else []
         after = self.snapshot("UR") if capture else []
+        no_logon = []
+        if self.single == "nologon":
+            no_logon.append(r"exec NOSHIFT.TXT regedit /s @:\NOSHIFT.REG")
+            if self.guest == "xp":
+                no_logon.append(r'exec NOLGRST.TXT schtasks /create /tn RDCURST /sc ONSTART '
+                                r'/ru SYSTEM /tr "cmd.exe /d /c @:\NOLGRST.CMD"')
         self.boot("final", ["sleep 75", *actions, *self.snapshot("A0"),
                             *replug, *self.snapshot("A1"), *menus,
                             *self.rw("A1"), f"say screen {session}", "sleep 5",
                             *before, "cwd PKG", f"exec REMOVE.TXT {uninstall}",
-                            "log REMOVE.LOG", *self.setupapi("U"), *after],
+                            "log REMOVE.LOG", *self.setupapi("U"), *after,
+                            *([f"exec SETEARLY.TXT {front} /unattended", "log SETEARLY.LOG"]
+                              if self.single == "setup" else []),
+                            *no_logon],
                    storage=final_storage)
         self.result["uninstall_exit"] = self.status("final", "REMOVE.TXT")
-        if not self.nine and self.result["uninstall_exit"] == 4:
+        if self.guest == "xp" and self.single == "nologon":
+            self.require_success("final", "NOSHIFT.TXT", "NOLGRST.TXT")
+        if self.single:
+            self.single_run(uninstall)
+        elif not self.nine and self.result["uninstall_exit"] == 4:
             # The wizards Windows opens for the removed devices must be finished first (keyguard).
             self.boot("remove-retry", ["sleep 240", "cwd PKG", f"exec REMOVE2.TXT {uninstall}",
                                        "log REMOVE2.LOG", *(self.snapshot("UR2") if capture else [])])
@@ -1121,8 +1170,144 @@ class Reading:
                 self.result["uninstall_retry2_exit"] = self.status("remove-retry2", "REMOVE3.TXT")
         session = self.token + "-uninstalled"
         handback = ["say request attach", "sleep 50"] if self.empty_handback else ["sleep 70"]
-        self.boot("uninstalled", [*handback, *self.snapshot("U0"), f"say screen {session}", "sleep 5"],
+        finish_read = []
+        last_exit = self.result.get("uninstall_retry2_exit",
+                                    self.result.get("uninstall_retry_exit", self.result["uninstall_exit"]))
+        if self.guest in LEGACY_NT and not self.single and last_exit == 3:
+            finish_read = ["sleep 480", r"regdump U0JRN.TXT Software\RdcUsb", "log U0RUN.LOG"]
+        self.boot("uninstalled", [*handback, *finish_read, *self.snapshot("U0"),
+                                  f"say screen {session}", "sleep 5"],
                   storage=not self.empty_handback)
+        if self.single == "setup" and self.result.get("single", {}).get("closed"):
+            self.reinstall()
+
+    # ---- the single-run uninstall (design record 0002 section 9.13) ----------------------
+
+    def resume_body(self, label):
+        """What one start after an armed uninstall records: the logon time, the journal and the
+        result under Software\\RdcUsb, the system folder's resume files, the services and the
+        finisher's own log, after a wait long enough for the service to finish (TCG)."""
+        return [f"regdump {label}ERL.TXT Software\\RdcUsb", f"exec {label}LGN.TXT !echo %date% %time%",
+                "sleep 480",
+                f"regdump {label}JRN.TXT Software\\RdcUsb",
+                f"exec {label}FIL.TXT !dir /b %windir%\\system32\\rdcufin.exe %windir%\\rdcuuni.bot",
+                f"regdump {label}SMG.TXT SYSTEM\\CurrentControlSet\\Control\\Session Manager",
+                f"log {label}RUN.LOG", *self.snapshot(label)]
+
+    def journal_state(self, name):
+        """The uninstall journal's State from a regdump file: None when the journal is absent,
+        'unread' when the dump is empty (a missing dump never reads as an absent journal)."""
+        return single_run.journal_state(self.text(name))
+
+    def idle_boot(self, tag, seconds):
+        """A start at which nobody logs on (Shift held against the autologon), left idle for the
+        finishing service, then powered down: the resume must not depend on a logon."""
+        self.boots.append(tag)
+        self.dir = str(self.work)
+        # A recipe left from the boot before must not run if the autologon is not stopped.
+        session = f"{self.token}-{tag}"
+        for name, steps in (("X98LEG.INI", startup_recipe(self.guest)),
+                            ("X98RUN.INI", [f"say begin {session}", *self.resume_body("R1"),
+                                            f"off done {session}"])):
+            (self.media / name).write_bytes(("\r\n".join(steps) + "\r\n").encode("cp1252"))
+        self.note(f"{tag}: idle start, Shift held, {seconds} s")
+        proc = q.start_qemu(self.a.qemu, self.qemu_args(tag, True, True), self.work, tag, self.qmp,
+                            guest=self.guest)
+        shots = []
+        shift_errors = 0
+        try:
+            try:
+                reply = q.qmp(self.qmp, "send-key", {"keys": [{"type": "qcode", "data": "shift"}],
+                                                      "hold-time": seconds * 1000}, allow_error=True)
+                shift_errors += 1 if isinstance(reply, dict) and "error" in reply else 0
+            except (OSError, q.QmpError, ValueError, RuntimeError):
+                shift_errors += 1
+            end = time.monotonic() + seconds
+            while time.monotonic() < end and proc.poll() is None:
+                try:
+                    reply = q.qmp(self.qmp, "input-send-event", {"events": [
+                        {"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}}]},
+                                  allow_error=True)
+                    shift_errors += 1 if isinstance(reply, dict) and "error" in reply else 0
+                except (OSError, q.QmpError, ValueError, RuntimeError):
+                    shift_errors += 1
+                time.sleep(2)
+                if not shots and time.monotonic() > end - 15:
+                    shots.append(self.shot(tag + "-logon-screen"))
+            if proc.poll() is None:
+                q.qmp(self.qmp, "system_powerdown", allow_error=True)
+                for _ in range(90):
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(2)
+        finally:
+            q.stop_qemu(proc, self.qmp)
+        serial = self.work / f"serial-{tag}.log"
+        helper_lines = sum(1 for line in (serial.read_text(errors="replace").splitlines()
+                                          if serial.is_file() else []) if "X98 " in line)
+        self.result["boots"][tag] = dict(lines=[], helper_boot=False, actions=["idle-no-logon"],
+                                         storage=True, heartbeat={}, heartbeat_liveness_ok=True,
+                                         helper_poweroff=False, helper_shutdown=[], verdict="PASS",
+                                         idle_seconds=seconds, shift_errors=shift_errors,
+                                         helper_lines=helper_lines,
+                                         screens=[tag + "-logon-screen"] if shots else [])
+        return shift_errors, helper_lines
+
+    def single_run(self, uninstall):
+        """After the first uninstall run armed the resume (exit 3): no second run by the user.
+        The service finishes at the next start (or, after a power cut or no logon, at the one
+        after); a Setup run before the restart is refused (variant setup)."""
+        variant = self.single
+        restore_autologon = self.guest == "xp" and variant == "nologon"
+        code = self.result["uninstall_exit"]
+        record = self.result.setdefault("single", {"variant": variant, "first_exit": code,
+                                                    "resume": []})
+        if variant == "setup":
+            record["early_setup_exit"] = self.status("final", "SETEARLY.TXT")
+        # XP still needs the idle boot and task cleanup if uninstall did not arm.
+        if code not in (3, 0) and not restore_autologon:
+            return
+        closed = code == 0 and not restore_autologon
+        for n in (1, 2, 3):
+            if closed:
+                break
+            tag = f"resume{n}"
+            label = f"R{n}"
+            if variant == "nologon" and n == 1:
+                errors, helper = self.idle_boot(tag, NO_LOGON_IDLE_SECONDS) or (0, 0)
+                record["resume"].append({"boot": tag, "state": "idle (no logon)",
+                                         "shift_errors": errors, "helper_lines": helper})
+                continue
+            cut = 60 if variant == "powerloss" and n == 1 else None
+            body = self.resume_body(label)
+            delete_task = restore_autologon and n == 2
+            if delete_task:
+                body.insert(0, "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f")
+            self.boot(tag, body, cut_after=cut)
+            if delete_task:
+                self.require_success(tag, "NOLGDEL.TXT")
+            if cut is not None:
+                record["resume"].append({"boot": tag, "state": "power cut", "cut_after": cut,
+                                         "qemu_alive": self.result["boots"].get(tag, {}).get("power_cut") is not None,
+                                         "early_state": self.journal_state(f"{label}ERL.TXT")})
+                continue
+            state = self.journal_state(f"{label}JRN.TXT")
+            record["resume"].append({"boot": tag, "state": state,
+                                     "early_state": self.journal_state(f"{label}ERL.TXT")})
+            closed = state is None
+            if code != 3:
+                break
+        record["closed"] = closed
+
+    def reinstall(self):
+        """Variant setup, after the removal was read clean: Setup installs again."""
+        front = setup_front(self.guest)
+        # On XP the signing prompts need the rig's answerer, as the first Setup does.
+        command = r"@:\XPSIGN.EXE --setup @ --install" if self.guest == "xp" else f"{front} /unattended"
+        self.boot("reinstall", ["sleep 60", "cwd PKG", f"exec REINST.TXT {command}",
+                                "log REINST.LOG", "sleep 20", *self.snapshot("RI"),
+                                "regdump RIJRN.TXT Software\\RdcUsb"])
+        self.result["single"]["reinstall_exit"] = self.status("reinstall", "REINST.TXT")
 
     def verify_bot_control(self):
         boot = self.result["boots"]["me-bot"]
@@ -1171,6 +1356,12 @@ class Reading:
         self.result["tree_screenshots"] = [role for role in ("disk", "device")
                                            if f"tree-{role}" in actions]
         checks = gate_checks(self.result, self.text)
+        if self.single:
+            status, evidence = single_run.check(
+                self.result.get("single"), self.result, self.text,
+                lambda name: (self.screens / name).is_file())
+            checks["single-run"] = {"status": {True: "PASS", False: "FAIL", None: "NOT-READ"}[status],
+                                    "evidence": evidence}
         self.result["checks"] = checks
         rig_error = self.result.get("uas_fixture_error") or error
         if rig_error:

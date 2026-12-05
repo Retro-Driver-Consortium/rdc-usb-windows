@@ -154,7 +154,10 @@ class Install(unittest.TestCase):
             self.assertIn('call %XC%:\\QINSTALL.CMD >%XL%\\' + log + ' 2>&1', block)
         self.assertIn(':ph1y\nset "XIE=%ERRORLEVEL%"\n>COM1 echo E0 EXIT install %XIE%', text)
         self.assertLess(text.index('E0 CHECK qemu-install FAIL'), text.index('call :legnext'))
-        self.assertIn(':rebindy\n>COM1 echo E0 EXIT reinstall %ERRORLEVEL%', text)
+        self.assertIn(':rebindy\n>COM1 echo E0 EXIT reinstall%1 %ERRORLEVEL%', text)
+        # 8.1 and 10: after the rescan the return to USBXHCI is checked and the package put back before the devices are read
+        self.assertLess(text.index('call :rescanfix\n'), text.index('call :stick stick-rescan'))
+        self.assertIn('call :rebind -rescan', text)
 
 
 if __name__ == '__main__':

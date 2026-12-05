@@ -55,6 +55,28 @@ NTSTATUS HcdForwardAndWait(PHCD_CONTROLLER hc, PIRP irp)
     return status;
 }
 
+/* IRQL: PASSIVE_LEVEL; no spin lock held or taken. Pending START has
+ * a stopped-clock cap. The completion fence keeps the PnP manager's
+ * IRP and the stack event alive until the lower stack returns ownership. */
+NTSTATUS HcdForwardStart(PDEVICE_OBJECT lower, PIRP irp)
+{
+    KEVENT done;
+    NTSTATUS status;
+
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    HCD_SET_COMPLETION_ALWAYS(irp, hcdSignalOnComplete, &done);
+    status = IoCallDriver(lower, irp);
+    if (status == STATUS_PENDING &&
+        !HcdWaitEventBounded(&done, 60000UL, "pnp.start.poll.cap")) {
+        XHCI_DBG_TEXT("hcd: forwarded start timed out");
+        (VOID)HcdWaitEvent(&done, 0);
+        irp->IoStatus.Information = 0;
+        return STATUS_IO_TIMEOUT;
+    }
+    return irp->IoStatus.Status;
+}
+
 /* IRQL: PASSIVE_LEVEL (the PnP manager's start thread). Holds no lock on
  * entry and takes none itself: the power gate (not a spin lock) is entered
  * and left around the poller's grant, and the callees take their own locks
@@ -124,7 +146,7 @@ static NTSTATUS hcdStart(PHCD_CONTROLLER hc, PIRP irp)
      * whoever refuses it, so a door handle still open shows no earlier
      * start's run. */
     HcdPirqStartAttempt(hc);
-    status = HcdForwardAndWait(hc, irp);
+    status = HcdForwardStart(hc->LowerDevice, irp);
     if (!NT_SUCCESS(status)) {
         return HcdCompleteIrp(irp, status, irp->IoStatus.Information);
     }

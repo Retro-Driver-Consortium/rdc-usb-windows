@@ -484,6 +484,10 @@ HKR,,RdcUsbLinkKeep,0x00010003,1
 ; record 13 section 21): 1, the default, sends it; 0 gives it up after the
 ; same count. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
 HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
 ; The event ring's size (task 47.30; design record 13 sections 11.10 and
 ; 11.10.1): 256 the one-page ring, written by a fresh install from 3.5.0.0
 ; (an update keeps a 1024 an earlier release wrote); any other value the
@@ -679,6 +683,10 @@ HKR,,RdcUsbLinkKeep,0x00010003,1
 ; record 13 section 21): 1, the default, sends it; 0 gives it up after the
 ; same count. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
 HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
 ; The event ring's size (task 47.30; design record 13 sections 11.10 and
 ; 11.10.1): 256 the one-page ring, written by a fresh install from 3.5.0.0
 ; (an update keeps a 1024 an earlier release wrote); any other value the
@@ -753,19 +761,17 @@ HKR,,EnumPropPages32
 
 ; --- 32-bit Vista and Windows 7 ---------------------------------------------
 
-; The controller on 32-bit Vista and 7 also gets xhcihlpr.sys, the x86
-; helper (design record 18): a boot-start service that hands
-; IoConnectInterruptEx and ExSetTimerResolution to rdcuxhci.sys, which also
-; loads on Windows 98 and so cannot import them. A boot-start service starts
-; at the next boot, so this section asks for a restart (Reboot; owner)
-; - the only one in this file. An update from 2.3.0.0 or
+; The controller on 32-bit Vista and later also gets rdcuhlpr.sys, the
+; boot-start helper that provides interrupt and timer routines to rdcuxhci.
+; Setup handles the helper's restart (design record 0234), so a same-boot
+; re-enumeration can proceed with the helper already loaded.
+; An update from 2.3.0.0 or
 ; 2.3.1.0 leaves no xhcimsi active beside it (record 18 section 15.7,
 ; decision H3): its service deleted, and its file - loaded and in use -
 ; deleted at the restart (DELFLG_IN_USE1, 0x00010000).
 [Xhci.Dev6.NTx86]
 AddReg=Xhci.AddReg.NT,Xhci.BotKeepStandby.AddReg
 CopyFiles=Xhci.CopyFiles,XhciHlpr.CopyFiles
-Reboot
 
 [Xhci.Dev6.NTx86.HW]
 AddReg=Xhci.Msi.AddReg

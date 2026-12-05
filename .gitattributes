@@ -5,3 +5,9 @@
 
 # Keep the guest rig's captured screen templates byte for byte.
 /tests/guests/screen-templates/*.png -text
+
+# Keep the replay corpus's failing screens byte for byte.
+/tests/guests/rigcore/corpus/*.png -text
+
+# Photographs for the README.
+/images/*.jpg -text

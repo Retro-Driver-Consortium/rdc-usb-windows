@@ -157,6 +157,8 @@ int inst_inf_older_owned(const char *old, const char *package, const char *servi
 /* Whether [Version] names the RDC provider, with string tokens resolved. */
 int inst_inf_provider_is_rdc(const char *text);
 int inst_inf_rdc_driver(const char *text, const char *name, const char *file);
+/* The 9x uninstall sweep also recognizes the two IOS bridge INFs. */
+int inst_inf_is_ours_9x_sweep(const char *text);
 
 /* ---- ids --------------------------------------------------------------------- */
 
@@ -353,16 +355,18 @@ int inst_group_verdict(int anyNewer, int anyUnknown, int binary, int force);
 
 /* 98 SE and ME: a UAS entry at Code 2 (CM_PROB_DEVLOADER_FAILED) while
  * System32\Drivers lacks the USBNTMAP.SYS filter of Uas.MapDev.
- * minor: 10 for 98 SE, 90 for ME. INST_UASFIX_ME_STICK: ME copies the file
+ * minor: 10 for Windows 98, 90 for ME. INST_UASFIX_ME_STICK: ME copies the file
  * from its own cabinets when its first ordinary stick installs, so a stick
  * and then a replug of the disk; INST_UASFIX_NUSB: 98 SE has it only from
- * NUSB's mass-storage component. Anything else: INST_UASFIX_NONE. */
+ * NUSB's mass-storage component. A stale mapper binding on 98 first edition
+ * needs INST_UASFIX_RDC_BRIDGE. Anything else: INST_UASFIX_NONE. */
 #define INST_UASFIX_NONE            0
 #define INST_UASFIX_ME_STICK        1
 #define INST_UASFIX_NUSB            2
+#define INST_UASFIX_RDC_BRIDGE      3
 
-int inst_uas_fix_9x(int nt, INST_U32 minor, int mapper, INST_U32 problem,
-                    int ntmapPresent);
+int inst_uas_fix_9x(int nt, INST_U32 minor, int firstEdition, int mapper,
+                    INST_U32 problem, int ntmapPresent);
 
 /* The XHCI98_FLAVOUR_* markers in an image: their count, and the first's
  * suffix (RELEASE or QEMU; DEBUG in an image from before task 45.45) in
@@ -456,8 +460,9 @@ int inst_filter_drop(const char *in, size_t inBytes, const char *name,
 int inst_cddb_service_gone(const char *service, const char *const *gone,
                            int n);
 
-/* 1 when a SystemStartOptions value holds the word TESTSIGNING. */
-int inst_testsigning(const char *options);
+/* 1 when SystemStartOptions holds TESTSIGNING, DISABLE_INTEGRITY_CHECKS
+ * or NOINTEGRITYCHECKS as a complete word. */
+int inst_driver_start_option(const char *options);
 
 /* The signature note a run prints (record 23 section 5.10, revision 30):
  * none; the x64 test-signing note (Vista and later, x64); or, on a 32-bit
@@ -487,7 +492,7 @@ const char *inst_sig_x86_sb_text(void);
  * of the filter until the mark service sets it back, it is a boot driver.
  * So on 64-bit Vista to 10 (nt, major 6 and later, a kind the tool
  * installs on) the connection manager is installed only with a
- * test-signed package (cmSigned 1) in confirmed test-signing mode (tsOn);
+ * test-signed package (cmSigned 1) and a qualifying boot (startConfirmed);
  * INST_CMBOOT_WARN goes on with the warning, INST_CMBOOT_REFUSE refuses
  * the run, INST_CMBOOT_NONE is every other system (XP x64, the 32-bit
  * systems). Task 44.12 widened it from the connection-manager-alone kind
@@ -496,7 +501,7 @@ const char *inst_sig_x86_sb_text(void);
 #define INST_CMBOOT_WARN    1
 #define INST_CMBOOT_REFUSE  2
 int inst_cm_boot_gate(int arch, int nt, INST_U32 major, int osKind,
-                      int cmSigned, int tsOn);
+                      int cmSigned, int startConfirmed);
 const char *inst_cm_boot_warn_text(void);
 const char *inst_cm_boot_refuse_text(void);
 
@@ -570,9 +575,8 @@ int inst_sb_applies(int nt, int osKind);
  * for INST_SB_UNKNOWN, where the note keeps the sentence naming both
  * cases. */
 const char *inst_sb_text(int arch, int state);
-/* Test-signing mode counts as confirmed only when SystemStartOptions
- * holds TESTSIGNING (tsOption) and Secure Boot is not read as on. */
-int inst_ts_confirmed(int tsOption, int sbState);
+/* A qualifying boot option counts only when Secure Boot is not read as on. */
+int inst_driver_start_confirmed(int startOption, int sbState);
 
 /* Record 26 section 5.3.3 (task 44.25; owner): with Secure Boot
  * read as on, the connection manager on a 32-bit system of the
@@ -763,6 +767,11 @@ INST_U32 inst_fnv1a(INST_U32 h, const unsigned char *buf, size_t len);
 
 extern const INST_VALUE instValues[];
 extern const int instValueCount;
+
+/* Machine-wide values written by pinned class-driver INFs that Setup does
+ * not show. Uninstall removes these by name. */
+extern const char *const instClassMwValues[];
+extern const int instClassMwValueCount;
 
 /* One value line of a REGEDIT4 file, "name"=hex:aa,bb,... (the silent
  * install's SILENT.REG): 1 with the name and the bytes, 0 for anything
@@ -1307,7 +1316,26 @@ int inst_final(int changed, int list, int code, int *line);
  * a change and a run that finished with no restart flagged (0) - "Done. No
  * restart is needed.", 0; otherwise inst_final's. */
 #define INST_FINAL_DONE         3
+#define INST_FINAL_UPGRADE_DRIVER 4
 int inst_final_tools(int changed, int list, int code, int *line);
+enum { INST_HLPR_UNREAD, INST_HLPR_STOPPED, INST_HLPR_RUNNING };
+
+typedef struct INST_HLPR_STATE {
+    int Service;     /* 0 absent, 1 registered, 2 deleting, -1 unread */
+    int BootConfig;  /* 1 correct, 0 incomplete or wrong, -1 unread */
+    int Status;      /* INST_HLPR_ status; transitions are unread here */
+    int Image;       /* 0 absent, 1 present, -1 unread */
+    int HashValid;
+    char Hash[65];
+} INST_HLPR_STATE;
+
+enum { INST_HLPR_UNCHANGED, INST_HLPR_LOAD, INST_HLPR_REPLACE };
+int inst_hlpr_restart(const INST_HLPR_STATE *before,
+                      const INST_HLPR_STATE *after, int replaced,
+                      int installed);
+int inst_hlpr_pending_device(int inf, int bound, unsigned long status,
+                             unsigned long problem);
+int inst_final_hlpr(int changed, int list, int code, int owed, int *line);
 const char *inst_final_text(int line);
 
 /* The window's Finish line: the unfinished one where no Steps page was
@@ -1555,8 +1583,11 @@ int inst_remove_rank(const char *instanceId, const char *service,
  * under its running controller came straight back, the controller
  * reporting it again (run-43-24, the first uninstall on 8.1 and 10),
  * and the controller's own
- * removal takes it with it. 98 SE and ME keep inst_remove_rank's order. */
-int inst_remove_rank_nt(const char *instanceId, const char *service);
+ * removal takes it with it. Rank a UAS unit at 0 only when the caller
+ * selects it for phantom cleanup. 98 SE and ME keep inst_remove_rank's
+ * order. */
+int inst_remove_rank_nt(const char *instanceId, const char *service,
+                        int uasPhantom);
 #define INST_REMOVE_RANK_NT_MAX 6
 
 /* The driver-store check's reading of one source file (record 23 section
@@ -2120,8 +2151,8 @@ int inst_pkg_foreign(const char *rel);
  * A no never removes or updates a Thunderbolt driver already installed: it
  * only leaves this package's out of the copy, the store and the run.
  * cmAlone: the USB drivers are out of the run (the connection manager
- * alone), which includes the component unasked - unless intel: Intel's
- * Thunderbolt driver runs a controller (inst_tb_intel), when it is asked
+ * alone), with the selection rules below. When Intel's Thunderbolt
+ * driver runs a controller (inst_tb_intel), it is asked
  * with no the default (record 23 section 8.5.1; owner: ask,
  * the default leave). installed (record 26 section 5.3.8, task 46.22;
  * owner): the Thunderbolt part is installed now (xhcicm a
@@ -2151,21 +2182,44 @@ int inst_tb_switch_port(INST_U32 vendorDevice);
  * the connection-manager-alone run's unasked yes. */
 int inst_tb_box_default(int haveCm, int nhiPresent, int optThunderbolt,
                         int intel, int installed);
+/* Whose driver a Thunderbolt / USB4 part is bound to (0.1.3.0): the box
+ * starts ticked over a controller xHCI98 (any version) or this package
+ * runs, read from the controller's bound driver, not from files on disk.
+ * service is the devnode's driver service, upper its UpperFilters list
+ * (upperBytes long, a REG_MULTI_SZ), nhi 1 for a host interface (the
+ * connection manager's INF names it), tbXhci 1 for the xHCI function of a
+ * known host. Returns INST_TB_BOUND_NONE, _RDC or _X98. */
+int inst_tb_xhci_host(const char *hw, size_t hwBytes);
+#define INST_TB_BOUND_NONE  0
+#define INST_TB_BOUND_RDC   1
+#define INST_TB_BOUND_X98   2
+int inst_tb_bound(const char *service, const char *upper, size_t upperBytes,
+                  int nhi, int tbXhci);
+/* 1 when one devnode makes the Thunderbolt support "installed now" (0.1.3.0):
+ * it must be present and not a registry leftover, and then be bound to a
+ * connection manager (service rdcucm), or to a Thunderbolt part's driver
+ * (inst_tb_bound); a UpperFilters entry naming a connection manager counts
+ * only on a Thunderbolt / USB4 port (inst_tb_port_known), not on any
+ * devnode that lists it. */
+int inst_tb_installed_dev(int present, int regOnly, const char *service,
+                          const char *upper, size_t upperBytes,
+                          const char *hw, size_t hwBytes, int nhi);
 /* Record 18 section 15.15: the helper xhcihlpr, which xhci98.inf and
  * xhcicm.inf both install on 32-bit NT, is removed by the uninstall only
  * when both xhci98's and xhcicm's services are gone (removed, marked for
  * deletion or absent). */
 int inst_hlpr_removable(int xhciGone, int cmGone);
 /* inst_tb_decide's cmAlone for a run (task 46.22): 0 with the USB drivers
- * in the run; 1 out of it, the component in unasked (2000 to 7, 98 SE,
- * ME, /cmonly or not); INST_TB_ALONE_ASK out of it on 8, 8.1 and 10, with
- * /cmonly too since the owner's decision (record 26 section
- * 5.3.9): asked, Enter (and /yes, /list) for yes where an NHI or a known
- * switch or tunnel port is found and for no where neither is, so N leaves
- * a run of the xHCI98 tools alone. Over Intel's driver either is asked
- * with no the default, as before. optCmOnly no longer changes the answer;
- * it is kept for the callers. */
-#define INST_TB_ALONE_ASK 2
+ * in the run. With them out on Windows 98 SE through 7, /cmonly
+ * includes the CM unasked, and otherwise hardware evidence or an
+ * installed CM is needed for an unasked yes. On 8, 8.1 and 10 it is
+ * asked, including with /cmonly (record 26 section 5.3.9), with yes the
+ * default if an NHI or known switch or tunnel port is found or CM is
+ * installed. Over Intel's driver the default is no unless /thunderbolt
+ * is given. */
+#define INST_TB_ALONE_IF_FOUND  1
+#define INST_TB_ALONE_ASK       2
+#define INST_TB_ALONE_REQUESTED 3
 int inst_tb_alone(int cmOnlySystem, int usbIn, int optCmOnly);
 /* nhiPresent's fourth value (record 26 section 5.3.9; owner):
  * no device xhcicm.inf matches is present, but a switch or tunnel port of
@@ -2224,7 +2278,6 @@ int inst_out_mirror(int outIsConsole, int errIsConsole, int inIsConsole);
  * in another session hears it too), and the Run value that starts it. */
 #define INST_TRAY_CLASS         "RdcuTrTray"
 #define INST_TRAY_QUIT_NT       "Global\\RdcuTrQuit"
-#define INST_TRAY_QUIT_9X       "RdcuTrQuit"
 #define INST_TRAY_RUN_KEY       "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define INST_TRAY_RUN_VALUE     "RDC USB Tree"
 #define INST_TRAY_CLOSE_MS      15000UL
@@ -2670,6 +2723,7 @@ const char *inst_window_refusal(const INST_OPTS *opts, int argc, char **argv);
  * page. */
 #define INST_PT_CLASS           64
 #define INST_PT_STOR_HALF       66
+#define INST_PT_STOR_HALF_FE    67
 
 typedef struct _INST_PAGE_TEXT {
     int Id;
@@ -3152,6 +3206,10 @@ int inst_mk_hold_how(int eventMade, int idleEvent, int idle, int running);
 #define INST_GUARD_ERROR    3   /* not made or not waited for: refused     */
 int inst_run_guard_how(int got, int owner);
 
+/* NT before 5.0 and 9x use unqualified object names. The result points
+ * into name. */
+const char *inst_obj_name(const char *name, int nt, INST_U32 major);
+
 /* A named object's owner (record 21 section 7.8.4): the idle event is
  * trusted with SYSTEM alone (the service makes it), the hold event with
  * SYSTEM or the Administrators (an elevated installer makes it). */
@@ -3390,7 +3448,7 @@ int inst_stor_pair_warn(int pair);
 /* The sentence said with the row (Components, Summary, console) when the
  * INF directories hold USBSTOR.INF without USBNTMAP.INF; fixable 0 (no
  * run of this package completes the pair). */
-const char *inst_stor_half_text(int fixable);
+const char *inst_stor_half_text(int fixable, int firstEdition);
 /* The detection's text: none, some ("not known to be ready"), all, or
  * this installer's. */
 void inst_stor_found_text(char *out, size_t cap,

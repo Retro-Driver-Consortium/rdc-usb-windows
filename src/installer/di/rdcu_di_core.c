@@ -831,16 +831,16 @@ int di_same_inf(const char *atom_text, const char *inf)
  * 4.10.2222, ME 4.90.3000 (record 27 section 1.3); Windows 95 4.00.950
  * (its first release) and 4.00.1111 (OSR2 and OSR 2.5), the strings each
  * release's setup program SUWIN.EXE writes (design record 0057, step 5;
- * question 1326). Nothing else is run on, Windows 98's first edition
- * (4.10.1998) included. The first DI_SYSTEMS_95 entries are Windows 95's.
+ * question 1326), and 98's first edition 4.10.1998 (design record 0226).
+ * Nothing else is run on. The first DI_SYSTEMS_95 entries are Windows 95's.
  */
 #define DI_SYSTEMS_95   2
-#define DI_SYSTEMS      4
+#define DI_SYSTEMS      5
 
 static int di_system_index(const char *version_number)
 {
     static const char *const ok[DI_SYSTEMS] = {
-        "4.00.950", "4.00.1111", "4.10.2222", "4.90.3000"
+        "4.00.950", "4.00.1111", "4.10.2222", "4.90.3000", "4.10.1998"
     };
     int k;
     const char *v = version_number;

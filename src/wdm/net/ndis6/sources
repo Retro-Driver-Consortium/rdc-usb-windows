@@ -68,3 +68,10 @@ C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_RELEASE
 !IF "$(DDK_TARGET_OS)" != "Win7"
 !ERROR rdcunet6.sys builds in WDK 7.1's WIN7 environment alone (NDIS 6.20): DDK_TARGET_OS is "$(DDK_TARGET_OS)".
 !ENDIF
+
+#
+# The .pdb's name in the image is the file's alone, whatever folder the build runs in
+# (WDK 7.1's link). Without it the path's length sets the size of the debug record and,
+# with it, the image's layout, so a build in another folder would give other bytes.
+#
+LINKER_FLAGS=$(LINKER_FLAGS) -PDBALTPATH:%_PDB%

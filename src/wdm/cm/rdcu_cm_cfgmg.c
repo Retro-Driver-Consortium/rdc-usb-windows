@@ -13,8 +13,8 @@
  * straight back to the caller. Each service gets six bytes of its own
  * (eight, for alignment) in one non-paged block, since the VMM rewrites
  * them in place: never in the image, which the loader may share or
- * protect. Every service but Get_Version returns a CONFIGRET in EAX;
- * Get_Version returns its WORD in AX, and only AX is read.
+ * protect. CONFIGMG's Get_Version returns its WORD in AX; its other
+ * services return a CONFIGRET in EAX.
  *
  * THE GUARDS (section 6.1), run by CmCfgmgOpen before any other service:
  * Get_Version's high byte must read 4 (98 SE's 4.0B and ME's 4.90 both
@@ -107,8 +107,7 @@ static const USHORT cmgServices[CMG_T_COUNT] = {
     CMG_SVC_ADD_ID
 };
 
-/* Each thunk's VxD: CONFIGMG's, but for PCI.VXD's two and the VMM's
- * three registry services. */
+/* Each thunk's VxD: CONFIGMG, PCI.VXD or the VMM. */
 /* IRQL: any; pure, no lock. Called by CmCfgmgOpen. */
 static ULONG cmgVxdOf(ULONG which)
 {
@@ -635,16 +634,13 @@ ULONG CmCfgmgSetupReady(PCM_CFGMG cfg, ULONG devnode)
 /* The installer's Stor98 record: HKLM\Software\RdcUsb\Stor98's Version
  * (record 26 section 6.3). The VMM's error codes are Win32's (0 success,
  * 2 not found). */
-static char cmgStorKey[] = "Software\\RdcUsb\\Stor98";
-static char cmgStorValue[] = "Version";
+static const char cmgStorKey[] = "Software\\RdcUsb\\Stor98";
+static const char cmgStorValue[] = "Version";
 
-/* IRQL: PASSIVE_LEVEL, as the file's header says; the call goes into
- * CONFIGMG.VXD, which can block. Called from rdcu_cm_cfgwk.c, on the CONFIGMG
- * worker, not on the connection-manager thread (rdcu_cm_cfgwk.c's header). No
- * lock of its own. The CONFIGMG worker's own call sites were not each read for
- * a held spin lock (not established). */
-ULONG CmCfgmgStor98Version(PCM_CFGMG cfg, char *buffer, PULONG bytes,
-                           PULONG type)
+/* IRQL: PASSIVE_LEVEL on the CONFIGMG worker, with no lock held.
+ * Called by CmCfgmgStor98Version. */
+static ULONG cmgMachineValue(PCM_CFGMG cfg, const char *key, const char *name,
+                             char *buffer, PULONG bytes, PULONG type)
 {
     ULONG hkey;
     ULONG error;
@@ -655,16 +651,23 @@ ULONG CmCfgmgStor98Version(PCM_CFGMG cfg, char *buffer, PULONG bytes,
     }
     hkey = 0;
     error = ((CMG_FN3)cmgThunk(cfg, CMG_T_REG_OPEN))(
-        CMG_HKEY_LOCAL_MACHINE, (ULONG)(ULONG_PTR)cmgStorKey,
+        CMG_HKEY_LOCAL_MACHINE, (ULONG)(ULONG_PTR)key,
         (ULONG)(ULONG_PTR)&hkey);
     if (error != 0) {
         return error;
     }
     error = ((CMG_FN6)cmgThunk(cfg, CMG_T_REG_QUERY))(
-        hkey, (ULONG)(ULONG_PTR)cmgStorValue, 0, (ULONG)(ULONG_PTR)type,
+        hkey, (ULONG)(ULONG_PTR)name, 0, (ULONG)(ULONG_PTR)type,
         (ULONG)(ULONG_PTR)buffer, (ULONG)(ULONG_PTR)bytes);
     (VOID)((CMG_FN1)cmgThunk(cfg, CMG_T_REG_CLOSE))(hkey);
     return error;
+}
+
+/* IRQL: PASSIVE_LEVEL on the CONFIGMG worker, with no lock held. */
+ULONG CmCfgmgStor98Version(PCM_CFGMG cfg, char *buffer, PULONG bytes,
+                           PULONG type)
+{
+    return cmgMachineValue(cfg, cmgStorKey, cmgStorValue, buffer, bytes, type);
 }
 
 /* Record 31 section 5.1: the id appended to the devnode's compatible

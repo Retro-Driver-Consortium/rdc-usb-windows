@@ -358,3 +358,93 @@ void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
     parts[5] = NULL;
     cat(out, cap, parts);
 }
+/* ---- the system by release (design record 0227) ------------------------- */
+
+int inst_wwdm_system(int nt, unsigned long major, unsigned long minor,
+                     unsigned long build)
+{
+    int kind = inst_wwdm_kind(nt, major, minor);
+
+    build &= 0xFFFFUL;
+    switch (kind) {
+    case WWDM_SYS_95:
+        return build >= 1111UL ? WWDM_ID_95_OSR2 : WWDM_ID_95_RTM;
+    case WWDM_SYS_NT3:
+        if (minor == 10UL) {
+            return WWDM_ID_NT31;
+        }
+        if (minor == 50UL) {
+            return WWDM_ID_NT350;
+        }
+        return minor == 51UL ? WWDM_ID_NT351 : WWDM_ID_NONE;
+    case WWDM_SYS_NT4:
+        return minor == 0UL ? WWDM_ID_NT40 : WWDM_ID_NONE;
+    default:
+        return WWDM_ID_NONE;
+    }
+}
+
+const char *inst_wwdm_system_name(int id)
+{
+    switch (id) {
+    case WWDM_ID_95_RTM:   return "Windows 95";
+    case WWDM_ID_95_OSR2:  return "Windows 95 OSR2 or later";
+    case WWDM_ID_NT31:     return "Windows NT 3.1";
+    case WWDM_ID_NT350:    return "Windows NT 3.5";
+    case WWDM_ID_NT351:    return "Windows NT 3.51";
+    case WWDM_ID_NT40:     return "Windows NT 4.0";
+    default:               return "none";
+    }
+}
+
+#define WWO_PIECES (WWO_XHCI | WWO_EHCI | WWO_CM | WWO_USBD | WWO_HID | \
+                    WWO_MSC | WWO_SERIAL | WWO_PRINTER | WWO_AUDIO | \
+                    WWO_USB4NET | WWO_CONSOLE)
+
+unsigned long inst_wwdm_offer(int id)
+{
+    switch (id) {
+    case WWDM_ID_95_RTM:
+    case WWDM_ID_95_OSR2:
+        /* the window does not install here (question 1327): the console */
+        return WWO_PIECES;
+    case WWDM_ID_NT31:
+    case WWDM_ID_NT350:
+        /* the Setup window is not made to load here (record 0057,
+         * section 15): the console stands in for it */
+        return WWO_PIECES | WWO_SETUPDISK;
+    case WWDM_ID_NT351:
+    case WWDM_ID_NT40:
+        return WWO_PIECES | WWO_SETUPDISK | WWO_WINDOW;
+    default:
+        return 0UL;
+    }
+}
+
+unsigned long inst_wwdm_limits(int id)
+{
+    switch (id) {
+    case WWDM_ID_95_RTM:
+        /* 950 and 950A have no USB support of their own at all */
+        return WWL_NO_USB_OWN;
+    case WWDM_ID_NT31:
+    case WWDM_ID_NT350:
+        return WWL_DISK_LATE;
+    default:
+        return 0UL;
+    }
+}
+
+void inst_wwdm_system_line(int id, char *out, size_t cap)
+{
+    const char *parts[3];
+
+    if (cap == 0) {
+        return;
+    }
+    out[0] = '\0';
+    parts[0] = "winwdm: system ";
+    parts[1] = inst_wwdm_system_name(id);
+    parts[2] = NULL;
+    cat(out, cap, parts);
+}

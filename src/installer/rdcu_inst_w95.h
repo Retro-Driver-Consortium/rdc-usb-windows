@@ -312,7 +312,7 @@ int inst_w95_usbd_names(const char *company, const char *internal,
  * systems, the controllers' rdcuxhcw.inf, rdcuehcw.inf, rdcuxhci.sys and
  * rdcuehci.sys, and the class drivers' of design record 0071, rdcuhdu.inf,
  * rdcuserw.inf, rdcuhdu.sys, hidclass.sys and rdcuser.sys, and the storage
- * front end's rdcumscw.inf, rdcumsio.inf, rdcumsc.sys and rdcumsio.pdr;
+ * front end's rdcumscw.inf, rdcumsiw.inf, rdcumsc.sys and rdcumsio.pdr;
  * names no medium read carries (docs\names-to-avoid.md). 1 one of them. */
 int inst_w95_own_name(const char *name);
 
@@ -332,6 +332,11 @@ int inst_w95_own_name(const char *name);
 int inst_w95_class_pair(int inf, int img);
 int inst_w95_prn_set(int inf, int img, int mon);
 int inst_w95_prn_owned(int key, int driver, int file, int owned, int intent);
+/* A command for the warm registration. shortDll is the absolute short
+ * path returned by Windows. 0 if it cannot be used as an unquoted token
+ * or the command does not fit. */
+int inst_w95_prn_cmd(char *out, size_t cap, const char *exe,
+                     const char *shortDll);
 
 /* hidclass.sys beside the HID minidriver (design record 0071): the
  * minidriver's class stand-in must be there where the minidriver's pair is
@@ -342,7 +347,7 @@ int inst_w95_prn_owned(int key, int driver, int file, int owned, int intent);
 int inst_w95_hid_extra(int pair, int extra);
 
 /* The storage set on Windows 95 (design record 0071): rdcumscw.inf and
- * rdcumsio.inf, rdcumsc.sys and rdcumsio.pdr, all four there is carried
+ * rdcumsiw.inf, rdcumsc.sys and rdcumsio.pdr, all four there is carried
  * (W95_CLS_CARRY), all four not there is none (W95_CLS_NONE), anything else
  * is a partial package (W95_CLS_PARTIAL) that stops the run. Each state: 1
  * there, 0 not there, -1 not read. */
@@ -355,7 +360,7 @@ int inst_w95_msc_set(int wInf, int ioInf, int img, int pdr);
  * fifteen files the Windows 95 route installs - the four controllers' INFs
  * and images, the HID minidriver's rdcuhdu.inf and rdcuhdu.sys with its
  * stand-in hidclass.sys, the serial front end's rdcuserw.inf and rdcuser.sys,
- * the storage front end's rdcumscw.inf, rdcumsio.inf, rdcumsc.sys and
+ * the storage front end's rdcumscw.inf, rdcumsiw.inf, rdcumsc.sys and
  * rdcumsio.pdr, and the networking pair rdcunetw.inf and rdcunet.sys -
  * several SUM lines per name allowed, an older generation's
  * kept until its file is replaced or removed (design record 0071, section 8).
@@ -455,15 +460,16 @@ int inst_w95_rec_sum_remove(const W95_REC *r, const char *name,
  * read), and listed 1 every folder of copies was listed to its end and
  * every copy's bytes were read (an INF's copies in INF and INF\OTHER; a
  * name with no copies passes listed 1), with copy[0..copyCount-1] the
- * hashes of copies read. A hash of the name is retired only on positive
- * evidence of absence - read 0 or 1 and listed 1 - and then only to atPlace
- * (where it matches the name's) and copy; where read is -1 or listed is 0
- * every hash of the name stays, so a file that could not be read or a
- * folder that could not be listed never retires the hash of a copy still
- * installed. 1 the record changed, 0 it did not. */
+ * hashes of copies read. staged is the hash of SETUPX's same-stem .TMP
+ * if read, NULL if absent or unreadable. It counts only if recorded for
+ * this name. With read 0 or 1 and listed 1, hashes matching atPlace,
+ * copy or staged stay. With read -1 or listed 0, all hashes for the
+ * name stay so an incomplete read of installed files cannot drop their
+ * ownership. 1 the record changed, 0 it did not. */
 int inst_w95_rec_sum_keep(W95_REC *r, const char *name, int read,
                           const char *atPlace, int listed,
-                          const char *const copy[], int copyCount);
+                          const char *const copy[], int copyCount,
+                          const char *staged);
 
 /* A machine-wide setting value this install wrote (task 19.4): its name
  * added to the record's SET lines, once; 0 when the record is full or the

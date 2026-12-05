@@ -442,3 +442,20 @@ published msi4nt 1.0.0 source is rdc-lib-msi4nt commit
 `9cf07c86a61efe3e4380369954021089bed6934b`. Its header matches
 the date-refresh header in section 13.7, with Git blob
 `a74f601cf5b8be8814275f144b5cd401250cd96a`.
+
+### 13.8 The legacy reporter on hosted NT 3.1 to 4.0 (amends 13.4)
+
+The maintainers chose to make forced mode 4 with strategy 0 work on NT 3.1,
+3.50, 3.51 and 4.0 under WDMHOST (rdc-winwdm roadmap question 671, option A:
+"make it work"). Record 0231 carries the design. In short: the resolver in
+section 13.4 no longer withholds IoReportResourceUsage when the hosted
+qualification of section 13.1 holds (version routine found, major 3 or 4, all
+three standard names resolved) and the HCD's dispatch class is the NT 5 one
+(RdcuM4ExposeLegacyReport tests both); on every other system it still
+withholds it. On a
+qualified host the claim is exclusive, because msi4nt refuses a shared claim
+on the one-processor PIC path. Strategy 1, its privacy assertion and its PCI
+veto are as in sections 13.1 and 13.4. The sentence of 13.4 that strategy 0 on
+NT 3.1 to 4.0 requires IoReportResourceForDetection is superseded, and so is
+the part of 13.4 that keeps strategy 0's claim options as they were: on a
+qualified host the options are the exclusive ones. The rest of 13.4 stands.

@@ -101,7 +101,7 @@ Assert-SelfTest "a DEL is caught" `
 
 function Test-ScreenTemplatePath {
     param([string]$RelativePath)
-    return ($RelativePath -replace '\\', '/') -cmatch '^tests/guests/screen-templates/(start-search-vista(64)?|winx-menu-8164|desktop-(vista64|98se-sl|me))\.png$'
+    return ($RelativePath -replace '\\', '/') -cmatch '^tests/guests/(screen-templates/(start-search-vista(64)?|winx-menu-8164|fnh-vista-800|fnh-vista-idle-800|fnh-vista-dark-800|desktop-vista-balloon-800|desktop-vista-clear-800|desktop-vista-dark-800|activation-vista-800|restart-vista-800|scanfix-vista-800|run-vista-dropdown-800|run-81-dropdown-1024|desktop-81-dither-1024|desktop-81-pointer-1024|desktop-81-toast-pointer-1024|desktop-764-ref-800|desktop-1064pc-ref-1024|desktop-vista-dither-800|desktop-vista-dark-pointer-800|toast-81-1024|desktop-81-clear-1024|desktop-(vista64|98se-sl|me))|rigcore/corpus/[a-z0-9-]+)\.png$'
 }
 
 Assert-SelfTest "captured PNG paths may use slash or backslash" `
@@ -110,13 +110,33 @@ Assert-SelfTest "captured PNG paths may use slash or backslash" `
 Assert-SelfTest "other PNG paths are still checked as text" `
     (-not (Test-ScreenTemplatePath 'tests\guests\screen-templates\other.png'))
 
+# The README's photographs are JPEG assets in images/ (.gitattributes -text).
+function Test-ReadmePhotoPath {
+    param([string]$RelativePath)
+    return ($RelativePath -replace '\\', '/') -cmatch '^images/[a-z0-9-]+\.jpg$'
+}
+
+Assert-SelfTest "README photographs under images/ are not read as text" `
+    ((Test-ReadmePhotoPath 'images/thinkpad-p14s-usb4-nvme.jpg') -and
+     (Test-ReadmePhotoPath 'images\p14s.jpg'))
+Assert-SelfTest "other JPEG paths are still checked as text" `
+    ((-not (Test-ReadmePhotoPath 'docs/images/p14s.jpg')) -and
+     (-not (Test-ReadmePhotoPath 'images/sub/p14s.jpg')))
+
 $files = Get-SourceFiles $Root
 $checked = 0
 $bad = New-Object System.Collections.Generic.List[string]
 foreach ($rel in $files) {
     if (($rel -replace '\\', '/') -match '^releases/[^/]+/.+\.(sys|cat|cer|dll|exe|pdr|vxd|mpd|386)$') { continue }
+    if (Test-ReadmePhotoPath $rel) {
+        $head = [System.IO.File]::ReadAllBytes((Join-Path $Root $rel))
+        if ($head.Length -lt 3 -or $head[0] -ne 0xFF -or $head[1] -ne 0xD8 -or $head[2] -ne 0xFF) {
+            $bad.Add("  ${rel}: missing JPEG signature")
+        }
+        continue
+    }
     $bytes = [System.IO.File]::ReadAllBytes((Join-Path $Root $rel))
-    # The rig's captured screen templates are PNG assets.
+    # The rig's captured screen templates and the replay corpus's screens are PNG assets.
     if (Test-ScreenTemplatePath $rel) {
         if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') {
             $bad.Add("  ${rel}: missing PNG signature")

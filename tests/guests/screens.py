@@ -459,6 +459,7 @@ class Watcher(object):
         return os.path.basename(p)
 
     unmatched = None
+    fnh_escapes = 0
 
     def unrecognised(self, s):
         if s is None:
@@ -829,6 +830,50 @@ class Watcher(object):
 # the first crop locates the dialog and the remaining crops are relative
 # to it. The active caption/decoration is part of the fingerprint.
 WINDOW_TEMPLATES = {
+    'nt6-fnh-idle': (
+        # Vista's Found New Hardware dialog for the USB controller ("Windows needs to install driver
+        # software for your Universal Serial Bus (USB) Controller") while it does not have the focus
+        # (the close button grey): the Windows Defender balloon or a taskbar click took it. Located by
+        # a run of its heading text, hashed over the Cancel button, the heading, the close button and the
+        # left part of the "Ask me again later" row; the glass title bar, which shows the wallpaper,
+        # and the pointer are left out, so the dialog may stand anywhere over any wallpaper. The click
+        # lands where the PS/2 pointer rests (the screen centre), which looknt6 holds to that row.
+        # screen-templates/fnh-vista-idle-800.png (at 165,80) and fnh-vista-dark-800.png (at 165,95)
+        ((20, 43), 'ffffffffffffffffffffebd47232999bd5fffffffffffffffffffffffff1ba7799009fe3',
+         ((385, 313, 58, 28), (17, 38, 425, 45), (417, 10, 26, 15), (18, 182, 150, 56)),
+         '173e1295a18b6a604e98d66a8127f65546115445c543c61e8e109d5f4fe14c52'),
+    ),
+    'nt6-activation': (
+        # Vista's "Activate Windows now" page (an unactivated base past its grace period raises it at the
+        # logon): the heading and the sentence under it, which stand over any wallpaper. The PS/2 pointer
+        # rests at the screen centre, on its "Activate later" row, and a click there closes it.
+        # rh-r30 relgate guest rg30 install vista-x86 screens/ckbd-0.png (window at 85,28)
+        ((147, 88), 'ffebd47232afbaebffffffe39b32999bd5ffffffffffd5c20077d4ba9f9972bcf1',
+         ((45, 70, 200, 40), (45, 138, 330, 40), (547, 509, 66, 22)),
+         '856680d121515f29557a44bb64bc425b22e6f67340c27f3a60055c0f64e1506d'),
+    ),
+    'nt6-scanfix': (
+        # Vista's own "Do you want to scan and fix <volume>?" box for a stick pulled out mid-copy by the rig:
+        # Escape closes it (Continue without scanning). The heading's first words and the second choice.
+        # rh-r44 screens/b2-w046-desktop-mismatch.png (window at 170,124)
+        ((113, 51), 'ffffffffd5c20077d4eafff1ba77afbaebffffebd47232c2d4fff1ba77999bd5ff',
+         ((55, 30, 235, 28), (55, 215, 250, 28)),
+         '0bb0abb985f499c61cfe3bdb327ec1d89d0995ba1f65bf6bb33176f5d7a7b5d1'),
+    ),
+    'nt6-restart': (
+        # Vista's "You must restart your computer to apply these changes" box after a driver install: Escape
+        # is Restart Later. rh-r30 screens/b2-w142-modal-not-recognised.png (window at 210,172)
+        ((261, 49), 'ffffe39b32990077d4eaffffffffffffd5c20032c2d4fffffffff1ba779972bcf1',
+         ((17, 30, 340, 60), (17, 88, 270, 30), (251, 133, 95, 22)),
+         'b6d0405001a19b502ade8e2c1afcccd02d8ba954a6ef094804bef15058b151a4'),
+    ),
+    'nt6-fnh': (
+        # The same dialog with the focus (the close button red): Escape is its Cancel.
+        # screen-templates/fnh-vista-800.png (at 165,80)
+        ((20, 43), 'ffffffffffffffffffffebd47232999bd5fffffffffffffffffffffffff1ba7799009fe3',
+         ((385, 313, 58, 28), (17, 38, 425, 45), (417, 10, 26, 15)),
+         '01935109c5df011cdc66766fef2941e84dc522c822d46d76005446e4ad06cbd2'),
+    ),
     '9x-wizard': (
         # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/setup-w001-wizard.png
         ((144, 9), '0000a80000a80000a8ffffffffffffffffffffffffffffff0000a80000a80000a80000a8',
@@ -876,6 +921,16 @@ WINDOW_TEMPLATES = {
         ((4, 13), 'e5f1fed6e8fd5198ef81b1f07aa9ed75a3e96f9ce56a96e27299e11d59cce6f1feb8c2ce',
          ((0, 0, 59, 17), (8, 96, 43, 17), (365, -1, 33, 17)),
          '0b0d9da7ed49627331b40cee04738155117e84dac37f8f57ffe8f5ef044481ca'),
+        # rh-r45 screens/b3-w007 (screen-templates/run-81-dropdown-1024.png): 8.1's Run box while its path list is open (the
+        # caption goes inactive): the Open label and the OK, Cancel and Browse row only. The window at (10,512).
+        ((156, 169), '0000003585ccededededededededa95f003585ccededededededcc853500005fa9',
+         ((15, 100, 35, 20), (116, 160, 290, 32)),
+         '86d2a804ca4891297de2493161dad3a571f552a1c8d82923f45de54a3427c23c'),
+        # rh-r32 screens/b2-w040 (screen-templates/run-vista-dropdown-800.png): Vista's Run box while its path
+        # list is open (the list has the focus, so the close button is grey): the caption and the Open label only.
+        ((4, 13), 'e5f1fed6e8fd5198ef81b1f07aa9ed75a3e96f9ce56a96e27299e11d59cce6f1feb8c2ce',
+         ((0, 0, 59, 17), (8, 96, 43, 17)),
+         '169b2e409b87b1c9fa8de179a70c08c697927f585c7c3f970c3618db2ed07f5a'),
         # win-next15/readings/xp64-release/screens/kbd-run-1.png
         ((4, 17), 'ffffff0a1883036bfb69a7fef8f9fdf8f8fb085fea066cfcf1f6feffffff8188bf9dc5fd',
          ((0, 0, 62, 22), (7, 87, 37, 12)),
@@ -1076,6 +1131,42 @@ FIXED_TEMPLATES = {
     'desktop-81': ((1024, 768),
         ((0, 0, 1024, 730), (0, 730, 947, 37), (1016, 730, 8, 37), (0, 767, 1024, 1)),
         '72e6e7e41d0eb30d76ad866922bdebcfbd2c1557313ffd697879edfeb1366e42'),
+    # Vista's desktop with the Windows Defender balloon ("Check your antispyware software status") up, which
+    # it stays for minutes on a slow emulated CPU, and the pointer at rest at the screen centre: the whole
+    # picture above the taskbar, balloon and pointer included, the taskbar left of the tray, the bottom
+    # line. fixed_match takes it for the desktop kind 'desktop-vista'.
+    # screen-templates/desktop-vista-balloon-800.png
+    'desktop-vista-balloon': ((800, 600),
+        ((0, 0, 800, 571), (0, 571, 560, 27), (0, 598, 800, 2)),
+        '45378921e985a471a09f2b31eb821a18af2ef8af66e52889cfa055b2012ae59f'),
+    # Vista's desktop with nothing over it but the pointer at rest at the screen centre (the balloon gone):
+    # screen-templates/desktop-vista-clear-800.png. fixed_match takes it for 'desktop-vista' as well.
+    'desktop-vista-clear': ((800, 600),
+        ((0, 0, 800, 571), (0, 571, 560, 27), (0, 598, 800, 2)),
+        '8825d39a148935caaf329d5e301f1d718ecb37c70f44b07fc93b478df2342b07'),
+    # Vista's desktop once it has gone black (an unactivated Vista blacks the wallpaper after its grace
+    # period and writes "This copy of Windows is not genuine" at the lower right), with or without the
+    # Windows Defender balloon: the wallpaper area above the balloon's top edge, the taskbar left of the
+    # tray, the bottom line; the watermark and the balloon band are left out.
+    # screen-templates/desktop-vista-dark-800.png. fixed_match takes it for 'desktop-vista' as well.
+    'desktop-vista-dark': ((800, 600),
+        ((0, 0, 800, 488), (0, 571, 560, 27), (0, 598, 800, 2)),
+        '7a0e7223349cc52607369473ccbc84fe75b74c933c9813e7a17afea3cf72b864'),
+    # The same desktop with the Action Center balloon ("View messages in Action Center") raised over the lower
+    # right: the whole desktop but the balloon's own box (x 575 to 905, y 660 to 730), the taskbar left of
+    # the tray and the bottom line. The two pinned icons (x 60 to 160) are left out: their pixels differ by
+    # one colour step from one boot to the next. It matches the desktop kind only through fixed_match.
+    # screen-templates/toast-81-1024.png
+    'desktop-81-toast': ((1024, 768),
+        ((0, 0, 1024, 660), (0, 660, 575, 70), (905, 660, 119, 70), (0, 730, 60, 37), (160, 730, 400, 37),
+         (0, 767, 1024, 1), (575, 660, 330, 70)),
+        'f8d58e9b24fb36d79c2d56bf14d39e1fafdd238c02f45090a61fb4a0d718f7d7'),
+    # The same without the balloon (screen-templates/desktop-81-clear-1024.png): the balloon's box then
+    # holds the clear desktop. A frame matches only with the balloon or with nothing in that box.
+    'desktop-81-clear': ((1024, 768),
+        ((0, 0, 1024, 660), (0, 660, 575, 70), (905, 660, 119, 70), (0, 730, 60, 37), (160, 730, 400, 37),
+         (0, 767, 1024, 1), (575, 660, 330, 70)),
+        '461f620079b753781ddc31587cb5c14a414b391a2004e95742687e148e7edef9'),
     # Start closes on loss of focus. Match the search-field frame and
     # adjacent controls at the taskbar, leaving room for text and the icon.
     # wininst/WSB2-stage/runs/final.wininst.wsb2-w7-xhci-bot/reading/7/screens/setup-search-dvorak-D.png
@@ -1202,6 +1293,9 @@ def tolerant_reference(kind):
     if kind in _TOLERANT_REFERENCE:
         return _TOLERANT_REFERENCE[kind]
     ref = None
+    if kind not in TOLERANT_DESKTOPS:
+        _TOLERANT_REFERENCE[kind] = None
+        return None
     template = FIXED_TEMPLATES.get(kind)
     try:
         ref = q.read_rig_png(os.path.join(TEMPLATE_DIR, kind + '.png'))
@@ -1266,6 +1360,19 @@ def tolerant_match(s, kind):
     # A pointer is black and white only and no larger than 32 by 32; a title bar, a message box or a balloon is not.
     return count == 0 or (other == 0 and box[2] - box[0] + 1 <= TOLERANT_POINTER[0]
                           and box[3] - box[1] + 1 <= TOLERANT_POINTER[1])
+
+
+def settled_desktop(capture, match, tries=12, pause=5, sleep=time.sleep):
+    """The screen once `match` holds, looking again a few times first: a console window the guest has just
+    been told to close, or a balloon, can still be up on a slow (emulated) CPU. Returns (screen, matched);
+    the last screen when nothing matched in `tries` looks."""
+    screen = capture()
+    for _ in range(tries):
+        if screen is not None and match(screen):
+            return screen, True
+        sleep(pause)
+        screen = capture()
+    return screen, screen is not None and bool(match(screen))
 
 
 def run_desktop_match(s, kind, *, console=False):
@@ -1418,6 +1525,151 @@ def ready_wizard98(s):
 X98SIM_DESKTOPS = False
 
 
+_DESKTOP81_REFERENCE = {}
+
+
+def desktop81_dither_match(s):
+    """8.1's clear desktop, or with the Action Center balloon, when the wallpaper's own dithering differs from
+    the capture by a colour step and a pointer rests anywhere (rh-r36: 165 pixels one step off; rh-r40 and
+    rh-r49: the pointer where the mouse reading left it, with the balloon): every pixel of the template's boxes
+    within 3 per channel of its capture but for two pointer-sized boxes (the capture's pointer and the screen's).
+    A window is far more than that and never matches."""
+    if s is None or (s.w, s.h) != (1024, 768):
+        return False
+    for kind, name in (('desktop-81-clear', 'desktop-81-clear-1024.png'), ('desktop-81-toast', 'toast-81-1024.png')):
+        if kind not in _DESKTOP81_REFERENCE:
+            template = FIXED_TEMPLATES[kind]
+            try:
+                ref = q.read_rig_png(os.path.join(TEMPLATE_DIR, name))
+            except (OSError, ValueError):
+                ref = None
+            if ref is not None and ((ref.w, ref.h) != (1024, 768) or not patch_matches(ref, 0, 0, template[1], template[2])):
+                ref = None
+            _DESKTOP81_REFERENCE[kind] = ref
+        ref = _DESKTOP81_REFERENCE[kind]
+        if ref is None:
+            continue
+        off = []
+        for x0, y0, width, height in FIXED_TEMPLATES[kind][1]:
+            for y in range(y0, y0 + height):
+                a = s.rgb[(y * 1024 + x0) * 3:(y * 1024 + x0 + width) * 3]
+                b = ref.rgb[(y * 1024 + x0) * 3:(y * 1024 + x0 + width) * 3]
+                if a == b:
+                    continue
+                for i in range(width):
+                    if any(abs(a[i * 3 + k] - b[i * 3 + k]) > 3 for k in range(3)):
+                        off.append((x0 + i, y))
+        if len(off) > 800:
+            continue        # two pointers are about 500 pixels; a changed taskbar or a window is more
+        groups = 0
+        while off and groups <= 2:
+            gx, gy = off[0]
+            off = [p for p in off if not (gx <= p[0] < gx + TOLERANT_POINTER[0] and gy <= p[1] < gy + TOLERANT_POINTER[1])]
+            groups += 1
+        if groups <= 2:
+            return True
+    return False
+
+
+_DESKTOP_VISTA_REFERENCE = {}
+
+
+def desktop_vista_dither_match(s):
+    """Vista's clear or dark desktop when its wallpaper dither and the Start orb's glow differ from the capture,
+    and a pointer rests anywhere (rh-r41: 106 wallpaper pixels two steps off and the orb in another state; rh-r48:
+    the pointer where the mouse reading left it): every pixel of the template's boxes within 3 per channel of the
+    reference except the Start orb's box and two pointer-sized boxes. A window or a balloon is far more than that
+    and never matches."""
+    if s is None or (s.w, s.h) != (800, 600):
+        return False
+    for kind, name in (('desktop-vista-clear', 'desktop-vista-clear-800.png'),
+                       ('desktop-vista-dark', 'desktop-vista-dark-800.png')):
+        if kind not in _DESKTOP_VISTA_REFERENCE:
+            template = FIXED_TEMPLATES[kind]
+            try:
+                ref = q.read_rig_png(os.path.join(TEMPLATE_DIR, name))
+            except (OSError, ValueError):
+                ref = None
+            if ref is not None and ((ref.w, ref.h) != (800, 600) or not patch_matches(ref, 0, 0, template[1], template[2])):
+                ref = None
+            _DESKTOP_VISTA_REFERENCE[kind] = ref
+        ref = _DESKTOP_VISTA_REFERENCE[kind]
+        if ref is None:
+            continue
+        off = []
+        for x0, y0, width, height in FIXED_TEMPLATES[kind][1]:
+            for y in range(y0, y0 + height):
+                a = s.rgb[(y * 800 + x0) * 3:(y * 800 + x0 + width) * 3]
+                b = ref.rgb[(y * 800 + x0) * 3:(y * 800 + x0 + width) * 3]
+                if a == b:
+                    continue
+                for i in range(width):
+                    if 8 <= x0 + i < 56 and y >= 560:
+                        continue        # the Start orb
+                    if any(abs(a[i * 3 + k] - b[i * 3 + k]) > 3 for k in range(3)):
+                        off.append((x0 + i, y))
+        # up to two pointer-sized boxes: the capture's own pointer and the screen's
+        if len(off) > 800:
+            continue        # two pointers are about 500 pixels; a changed taskbar or a window is more
+        groups = 0
+        while off and groups <= 2:
+            gx, gy = off[0]
+            off = [p for p in off if not (gx <= p[0] < gx + TOLERANT_POINTER[0] and gy <= p[1] < gy + TOLERANT_POINTER[1])]
+            groups += 1
+        if groups <= 2:
+            return True
+    return False
+
+
+# Desktops read from a capture (screen-templates/<file>) where the exact boxes of FIXED_TEMPLATES never settled:
+# the tray and a notification balloon change from boot to boot. kind: (file, size, ignored boxes: the tray and
+# the balloon's place). Everything else within 3 steps per channel of the capture, but for up to two
+# pointer-sized boxes (the capture's own pointer and the screen's).
+REFERENCE_DESKTOPS = {
+    'desktop-764': ('desktop-764-ref-800.png', (800, 600), ((176, 498, 470, 66), (560, 563, 240, 37))),
+    'desktop-1064pc': ('desktop-1064pc-ref-1024.png', (1024, 768), ((740, 727, 284, 41), (820, 672, 204, 55))),
+}
+_REFERENCE_DESKTOP = {}
+
+
+def reference_desktop_match(s, kind):
+    name, size, ignored = REFERENCE_DESKTOPS[kind]
+    if s is None or (s.w, s.h) != size:
+        return False
+    if kind not in _REFERENCE_DESKTOP:
+        try:
+            ref = q.read_rig_png(os.path.join(TEMPLATE_DIR, name))
+        except (OSError, ValueError):
+            ref = None
+        if ref is not None and (ref.w, ref.h) != size:
+            ref = None
+        _REFERENCE_DESKTOP[kind] = ref
+    ref = _REFERENCE_DESKTOP[kind]
+    if ref is None:
+        return False
+    w, h = size
+    stride = w * 3
+    off = []
+    for y in range(h):
+        a = s.rgb[y * stride:(y + 1) * stride]
+        b = ref.rgb[y * stride:(y + 1) * stride]
+        if a == b:
+            continue
+        for x in range(w):
+            if any(abs(a[x * 3 + k] - b[x * 3 + k]) > 3 for k in range(3)):
+                if any(bx <= x < bx + bw and by <= y < by + bh for bx, by, bw, bh in ignored):
+                    continue
+                off.append((x, y))
+    groups = 0
+    while off:
+        x0, y0 = off[0]
+        off = [p for p in off if not (x0 <= p[0] < x0 + 32 and y0 <= p[1] < y0 + 32)]
+        groups += 1
+        if groups > 2:
+            return False
+    return True
+
+
 def fixed_match(s, kind):
     if kind in CAPTURED_DESKTOPS or kind in SHELL_MENU_BOXES:
         return captured_match(s, kind)
@@ -1427,7 +1679,17 @@ def fixed_match(s, kind):
     if s is None or template is None:
         return False
     size, boxes, digest = template
-    return (s.w, s.h) == size and patch_matches(s, 0, 0, boxes, digest)
+    if (s.w, s.h) == size and patch_matches(s, 0, 0, boxes, digest):
+        return True
+    if kind == 'desktop-81':
+        return (fixed_match(s, 'desktop-81-toast') or fixed_match(s, 'desktop-81-clear')
+                or desktop81_dither_match(s))
+    if kind in REFERENCE_DESKTOPS and reference_desktop_match(s, kind):
+        return True
+    if kind == 'desktop-vista':
+        return (fixed_match(s, 'desktop-vista-balloon') or fixed_match(s, 'desktop-vista-clear')
+                or fixed_match(s, 'desktop-vista-dark') or desktop_vista_dither_match(s))
+    return False
 
 
 def input_match(s, kind):
@@ -1448,6 +1710,13 @@ def modal98(s):
     if s is not None and rig98_plan.is_restart_box(s.px, titlebar(s)):
         return 'restart'
     return None
+
+
+# The "Ask me again later" row of Vista's Found New Hardware box with the pointer on it (left part, as
+# the idle template holds it; the same in the focused and the dark-wallpaper captures): the click that
+# closes a box that takes no Escape lands only on a frame that shows it.
+FNH_HOVER_ROW = (((18, 182, 150, 56),),
+                 '6a05eea0d24565a9fb8d60462f84a30c3b841b53a99c3f10140d903b86674132')
 
 
 class ModalWatcher(Watcher):
@@ -1550,6 +1819,10 @@ class ModalWatcher(Watcher):
         done = 0
         for _ in range(tries):
             s = self.capture()
+            if self.nt6_fnh(s):  # the setup boot names every NT guest 'xp', so the mode is no guide
+                done += 1
+                time.sleep(3)
+                continue
             if not any(window_match(s, kind) is not None
                        for kind in ('xp-fnh', 'xp-fnh-no-driver')):
                 self.unrecognised(s)
@@ -1559,8 +1832,98 @@ class ModalWatcher(Watcher):
             time.sleep(6)
         return 'Found New Hardware Escape attempts: %d' % done
 
+    def nt6_fnh(self, s):
+        """Vista's Found New Hardware box for the controller: close it without installing anything.
+        True when a key or a click went out; the install that follows binds the driver. A box that
+        stays is read again on the next look. Each action is taken on a second look, after which the
+        key or click goes out before the screenshot is written."""
+        if window_match(s, 'nt6-fnh') is not None:
+            # Escape is its Cancel.
+            again = self.capture()
+            if window_match(again, 'nt6-fnh') is None:
+                self.unrecognised(again)
+                return False
+            self.unmatched = None
+            at = window_match(again, 'nt6-fnh')
+            if (self.fnh_escapes >= 2 and at[0] + 18 <= again.w // 2 < at[0] + 437
+                    and at[1] + 182 <= again.h // 2 < at[1] + 238
+                    and patch_matches(again, at[0], at[1], *FNH_HOVER_ROW)):
+                # Escape did not close it twice (the box shows but takes no key): the pointer rests on the
+                # "Ask me again later" row, a click on which closes the box without installing.
+                q.hmp(self.port, 'mouse_button 1')
+                time.sleep(0.3)
+                q.hmp(self.port, 'mouse_button 0')
+                self.fnh_escapes = 0
+                self.log('nt6-fnh: Escape did not close it, Ask me again later clicked at the pointer (%s)'
+                         % self.keep(again, 'nt6-fnh'))
+                time.sleep(3)
+                return True
+            self.fnh_escapes += 1
+            q.send_chord(self.port, 'esc', self.layout)
+            self.log('nt6-fnh: esc (%s)' % self.keep(again, 'nt6-fnh'))
+            time.sleep(3)
+            return True
+        if window_match(s, 'nt6-fnh-idle') is not None:
+            # No focus, so no key reaches it. The PS/2 pointer rests at screen centre, which is on the
+            # dialog's "Ask me again later" row when the dialog is centred (the template holds that row
+            # with the pointer on it): a click needs no focus and closes the box without installing.
+            again = self.capture()
+            idle = window_match(again, 'nt6-fnh-idle')
+            if idle is None or not (idle[0] + 18 <= again.w // 2 < idle[0] + 437
+                                    and idle[1] + 182 <= again.h // 2 < idle[1] + 238):
+                self.unrecognised(again)
+                return False
+            self.unmatched = None
+            q.hmp(self.port, 'mouse_button 1')
+            time.sleep(0.3)
+            q.hmp(self.port, 'mouse_button 0')
+            self.log('nt6-fnh-idle: Ask me again later clicked at the pointer (%s)' % self.keep(again, 'nt6-fnh-idle'))
+            time.sleep(3)
+            return True
+        self.fnh_escapes = 0
+        return False
+
+    def nt6_modal(self, s):
+        """Vista's Activate Windows page (click Activate later at the pointer) and its restart question
+        (Escape, Restart Later), each acted on at a second look of the same window."""
+        for kind in ('nt6-activation', 'nt6-scanfix', 'nt6-restart'):
+            at = window_match(s, kind)
+            if at is None:
+                continue
+            again = self.capture()
+            if window_match(again, kind) != at:
+                self.unrecognised(again)
+                return False
+            self.unmatched = None
+            if kind == 'nt6-activation':
+                if not (at[0] + 45 <= again.w // 2 < at[0] + 483 and at[1] + 252 <= again.h // 2 < at[1] + 297):
+                    self.unrecognised(again)
+                    return False
+                name = self.keep(again, kind)
+                q.hmp(self.port, 'mouse_button 1')
+                time.sleep(0.3)
+                q.hmp(self.port, 'mouse_button 0')
+                self.log('nt6-activation: Activate later clicked at the pointer (%s)' % name)
+            else:
+                name = self.keep(again, kind)
+                q.send_chord(self.port, 'esc', self.layout)
+                self.log('%s: Escape (%s)' % (kind, name))
+            time.sleep(3)
+            return True
+        return False
+
     def looknt6(self, s):
         at = window_match(s, 'unsigned')
+        if at is None and self.nt6_fnh(s):
+            return
+        if at is None and self.nt6_modal(s):
+            return
+        if at is None and (fixed_match(s, 'desktop-81-toast') or fixed_match(s, 'desktop-81-clear')):
+            # 8.1's balloon is over the desktop: the input gate accepts that desktop as it is.
+            if self.unmatched != 'toast':
+                self.unmatched = 'toast'
+                self.log('nt6: Action Center balloon over the desktop (%s)' % self.keep(s, 'toast'))
+            return
         if at is None:
             self.unrecognised(s)
             return

@@ -554,7 +554,12 @@ def decode_sz(data):
 def decode_multi(data):
     """A REG_MULTI_SZ's hex bytes (hex(7), UTF-16LE) as its strings, with no
     empty last one."""
-    out = data.decode("utf-16-le", "replace").split("\0")
+    # NT 4.0's REGEDIT writes the bytes the host stored: HOSTCTL's HardwareIds
+    # are ANSI there (one NUL between strings), NT 5 and later UTF-16LE.
+    if len(data) > 1 and data[1] != 0:
+        out = data.decode("latin-1").split("\0")
+    else:
+        out = data.decode("utf-16-le", "replace").split("\0")
     while out and not out[-1]:
         out.pop()
     return out

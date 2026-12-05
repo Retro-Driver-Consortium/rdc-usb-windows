@@ -200,9 +200,9 @@ static const struct {
       "Basic drivers start selected where Windows needs the driver. "
       "Windows 8 and later use their own UAS driver. Class drivers start "
       "selected on a first install. Manufacturer drivers for devices Setup "
-      "detects appear by name. One box covers the remaining manufacturer drivers. "
-      "Both start clear on a first install.\n\n"
-      "Clear Select all to restore your previous choices. "
+      "detects appear by name. The remaining manufacturer drivers are listed "
+      "under Other manufacturer drivers, one box each; its box ticks or "
+      "clears them all. Both start clear on a first install.\n\n"
       "Setup remembers earlier selections. Focus a box for its description "
       "and status. Scripts can use /basic, /class, /mfr, /drv:<id>, "
       "/nodrv:<id>, /allclass, /uas or /nouas." },

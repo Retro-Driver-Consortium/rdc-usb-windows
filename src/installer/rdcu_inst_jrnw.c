@@ -18,6 +18,8 @@
 
 #include "rdcu_inst_jrnw.h"
 #include "rdcu_inst_safew.h"
+#include "rdcu_inst_unjw.h"
+#include "rdcu_inst_core.h"
 
 #define JRNW_VALUE_MAX  ((JRN_DATA_CHARS - 16) / 2)
 #define JRNW_INI_MAX    65536UL
@@ -43,13 +45,11 @@ static FARPROC nt_proc(const char *dll, const char *name)
     return m != NULL ? GetProcAddress(m, name) : NULL;
 }
 
-static JRNW *jrnw;
-
-static void w_say(const char *a, const char *b)
+static void w_say(void (*log)(const char *), const char *a, const char *b)
 {
     char line[600];
 
-    if (jrnw == NULL || jrnw->Log == NULL) {
+    if (log == NULL) {
         return;
     }
     if (strlen(a) + (b != NULL ? strlen(b) : 0) + 1 > sizeof(line)) {
@@ -59,7 +59,7 @@ static void w_say(const char *a, const char *b)
     if (b != NULL) {
         strcat(line, b);
     }
-    jrnw->Log(line);
+    log(line);
 }
 
 static int absent_error(LONG e)
@@ -68,17 +68,17 @@ static int absent_error(LONG e)
 }
 
 /* RegFlushKey on k (NT) or on HKEY_LOCAL_MACHINE (98 SE and ME). */
-static int flush_key(HKEY k)
+static int flush_key(const JRNW *w, HKEY k)
 {
-    return RegFlushKey(jrnw->Nt ? k : HKEY_LOCAL_MACHINE) == ERROR_SUCCESS;
+    return RegFlushKey(w->Nt ? k : HKEY_LOCAL_MACHINE) == ERROR_SUCCESS;
 }
 
-static int flush_path(const char *path)
+static int flush_path(const JRNW *w, const char *path)
 {
     HKEY k;
     int ok;
 
-    if (!jrnw->Nt) {
+    if (!w->Nt) {
         return RegFlushKey(HKEY_LOCAL_MACHINE) == ERROR_SUCCESS;
     }
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k) !=
@@ -133,8 +133,8 @@ static int sz_get(const char *key, const char *name, char *buf, size_t cap)
     return JRN_PRESENT;
 }
 
-static int sz_put(const char *key, const char *name, const char *text,
-                  int flush)
+static int sz_put(const JRNW *w, const char *key, const char *name,
+                  const char *text, int flush)
 {
     DWORD how;
     HKEY k;
@@ -148,7 +148,7 @@ static int sz_put(const char *key, const char *name, const char *text,
     ok = RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)text,
                         (DWORD)strlen(text) + 1) == ERROR_SUCCESS;
     if (ok && flush) {
-        ok = flush_key(k);
+        ok = flush_key(w, k);
     }
     RegCloseKey(k);
     return ok;
@@ -162,26 +162,28 @@ static int w_get(void *ctx, const char *name, char *buf, size_t cap)
 
 static int w_put(void *ctx, const char *name, const char *text)
 {
-    (void)ctx;
-    return sz_put(JRNW_STORE_KEY, name, text, 0);
+    const JRNW *w = (const JRNW *)ctx;
+
+    return sz_put(w, JRNW_STORE_KEY, name, text, 0);
 }
 
 static int w_flush(void *ctx)
 {
-    (void)ctx;
-    return flush_path(JRNW_STORE_KEY);
+    const JRNW *w = (const JRNW *)ctx;
+
+    return flush_path(w, JRNW_STORE_KEY);
 }
 
 static int w_drop(void *ctx)
 {
+    const JRNW *w = (const JRNW *)ctx;
     LONG e;
 
-    (void)ctx;
     e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, JRNW_STORE_KEY);
     if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    return flush_path("Software\\RdcUsb") || flush_path("Software");
+    return flush_path(w, "Software\\RdcUsb") || flush_path(w, "Software");
 }
 
 /* ---- the registry values a change of stage 1 makes ------------------------- */
@@ -299,7 +301,7 @@ static int value_apply(const char *target, const char *data)
     return e == ERROR_SUCCESS;
 }
 
-static int value_durable(const char *target)
+static int value_durable(const JRNW *w, const char *target)
 {
     char key[JRN_TARGET_CHARS];
     const char *name;
@@ -310,7 +312,7 @@ static int value_durable(const char *target)
     if (!split(target, key, sizeof(key), &name)) {
         return 0;
     }
-    if (!jrnw->Nt) {
+    if (!w->Nt) {
         return RegFlushKey(HKEY_LOCAL_MACHINE) == ERROR_SUCCESS;
     }
     e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k);
@@ -330,38 +332,41 @@ static int value_durable(const char *target)
 static int w_read(void *ctx, int kind, const char *target, char *buf,
                   size_t cap)
 {
-    (void)ctx;
+    const JRNW *w = (const JRNW *)ctx;
+
     if (kind == JRN_K_VALUE) {
         return value_read(target, buf, cap);
     }
-    if (jrnw->Dev.Read == NULL) {
+    if (w->Dev.Read == NULL) {
         return JRN_UNREADABLE;
     }
-    return jrnw->Dev.Read(jrnw->Dev.Ctx, kind, target, buf, cap);
+    return w->Dev.Read(w->Dev.Ctx, kind, target, buf, cap);
 }
 
 static int w_apply(void *ctx, int kind, const char *target, const char *data)
 {
-    (void)ctx;
+    const JRNW *w = (const JRNW *)ctx;
+
     if (kind == JRN_K_VALUE) {
         return value_apply(target, data);
     }
-    if (jrnw->Dev.Apply == NULL) {
+    if (w->Dev.Apply == NULL) {
         return 0;
     }
-    return jrnw->Dev.Apply(jrnw->Dev.Ctx, kind, target, data);
+    return w->Dev.Apply(w->Dev.Ctx, kind, target, data);
 }
 
 static int w_durable(void *ctx, int kind, const char *target)
 {
-    (void)ctx;
+    const JRNW *w = (const JRNW *)ctx;
+
     if (kind == JRN_K_VALUE) {
-        return value_durable(target);
+        return value_durable(w, target);
     }
-    if (jrnw->Dev.Durable == NULL) {
+    if (w->Dev.Durable == NULL) {
         return 0;
     }
-    return jrnw->Dev.Durable(jrnw->Dev.Ctx, kind, target);
+    return w->Dev.Durable(w->Dev.Ctx, kind, target);
 }
 
 /* ---- WININIT.INI on 98 SE and ME ------------------------------------------- */
@@ -382,7 +387,7 @@ static int ini_paths(char *ini, char *rdn, char *rdt)
            inst_win_path(rdt, JRNW_PATH, "WININIT.RDT");
 }
 
-static int ini_recover(void)
+static int ini_recover(void (*log)(const char *))
 {
     char ini[JRNW_PATH];
     char rdn[JRNW_PATH];
@@ -404,12 +409,13 @@ static int ini_recover(void)
     if (!absent_error((LONG)GetLastError())) {
         return 0;
     }
-    w_say("upgrade journal: WININIT.INI put back from WININIT.RDN", NULL);
+    w_say(log, "upgrade journal: WININIT.INI put back from WININIT.RDN", NULL);
     return MoveFileA(rdn, ini) != 0;
 }
 
 /* add 1: the NUL= line for path added; 0: taken out. */
-static int ini_edit(const char *path, int add, int uas)
+static int ini_edit(const char *path, int add, int uas,
+                    void (*log)(const char *))
 {
     static char text[JRNW_INI_MAX];
     static char out[JRNW_INI_MAX];
@@ -423,7 +429,7 @@ static int ini_edit(const char *path, int add, int uas)
     int have = 0;
     DWORD shortLen;
 
-    if (!ini_paths(ini, rdn, rdt) || !ini_recover()) {
+    if (!ini_paths(ini, rdn, rdt) || !ini_recover(log)) {
         return 0;
     }
     shortLen = GetShortPathNameA(path, shortPath, sizeof(shortPath));
@@ -486,38 +492,38 @@ static int ini_edit(const char *path, int add, int uas)
     return MoveFileA(rdn, ini) != 0;
 }
 
-int inst_jrnw_delete_9x(const char *path)
+int inst_jrnw_delete_9x(const char *path, void (*log)(const char *))
 {
-    return ini_edit(path, 1, 0);
+    return ini_edit(path, 1, 0, log);
 }
 
-int inst_jrnw_delete_uas_9x(const char *path)
+int inst_jrnw_delete_uas_9x(const char *path, void (*log)(const char *))
 {
-    return ini_edit(path, 1, 1);
+    return ini_edit(path, 1, 1, log);
 }
 
 /* ---- a file deleted at the next start, and that cancelled ------------------- */
 
 #define JRNW_SESSION "SYSTEM\\CurrentControlSet\\Control\\Session Manager"
 
-static int delete_at_start(const char *path)
+static int delete_at_start(const JRNW *w, const char *path)
 {
-    if (jrnw->Nt) {
+    if (w->Nt) {
         JRNW_MOVEEX moveEx = (JRNW_MOVEEX)nt_proc("kernel32.dll",
                                                   "MoveFileExA");
 
         /* PendingFileRenameOperations, in SYSTEM: flushed with it. */
         return moveEx != NULL &&
                moveEx(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT) &&
-               flush_path(JRNW_SESSION);
+               flush_path(w, JRNW_SESSION);
     }
-    return ini_edit(path, 1, 0);
+    return ini_edit(path, 1, 0, w->Log);
 }
 
 /* A deletion of path queued by an earlier run taken out, every other
  * queued operation kept, so that a program registered again at that path
  * is not deleted at the next start. */
-static int cancel_delete(const char *path)
+static int cancel_delete(const JRNW *w, const char *path)
 {
     static char in[JRNW_INI_MAX];
     static char out[JRNW_INI_MAX];
@@ -528,8 +534,8 @@ static int cancel_delete(const char *path)
     LONG e;
     int ok;
 
-    if (!jrnw->Nt) {
-        return ini_edit(path, 0, 0);
+    if (!w->Nt) {
+        return ini_edit(path, 0, 0, w->Log);
     }
     e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, JRNW_SESSION, 0,
                       KEY_READ | KEY_SET_VALUE, &k);
@@ -562,7 +568,7 @@ static int cancel_delete(const char *path)
     ok = ok && RegFlushKey(k) == ERROR_SUCCESS;
     RegCloseKey(k);
     if (ok) {
-        w_say("upgrade journal: a queued deletion cancelled: ", path);
+        w_say(w->Log, "upgrade journal: a queued deletion cancelled: ", path);
     }
     return ok;
 }
@@ -571,13 +577,13 @@ static int cancel_delete(const char *path)
 
 static int w_marker(void *ctx)
 {
+    const JRNW *w = (const JRNW *)ctx;
     DWORD a;
 
-    (void)ctx;
-    if (!jrnw->Nt && !ini_recover()) {
+    if (!w->Nt && !ini_recover(w->Log)) {
         return JRN_UNREADABLE;
     }
-    a = GetFileAttributesA(jrnw->Marker);
+    a = GetFileAttributesA(w->Marker);
     if (a != INVALID_FILE_ATTRIBUTES) {
         return JRN_PRESENT;
     }
@@ -586,20 +592,21 @@ static int w_marker(void *ctx)
 
 static int w_marker_drop(void *ctx)
 {
-    (void)ctx;
-    return DeleteFileA(jrnw->Marker) ||
+    const JRNW *w = (const JRNW *)ctx;
+
+    return DeleteFileA(w->Marker) ||
            absent_error((LONG)GetLastError());
 }
 
 static int w_marker_make(void *ctx)
 {
+    const JRNW *w = (const JRNW *)ctx;
     static const char line[] = "RDC USB upgrade: deleted at the next start\r\n";
     DWORD put = 0;
     HANDLE h;
     int ok;
 
-    (void)ctx;
-    h = CreateFileA(jrnw->Marker, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+    h = CreateFileA(w->Marker, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         return 0;
@@ -607,9 +614,10 @@ static int w_marker_make(void *ctx)
     ok = WriteFile(h, line, sizeof(line) - 1, &put, NULL) &&
          put == sizeof(line) - 1 && FlushFileBuffers(h);
     CloseHandle(h);
-    if (!ok || !delete_at_start(jrnw->Marker)) {
-        w_say("upgrade journal: the boot marker's deletion not queued: ",
-              jrnw->Marker);
+    if (!ok || !delete_at_start(w, w->Marker)) {
+        w_say(w->Log,
+              "upgrade journal: the boot marker's deletion not queued: ",
+              w->Marker);
         return 0;
     }
     return 1;
@@ -619,13 +627,13 @@ static int w_marker_make(void *ctx)
 
 static int w_trigger(void *ctx)
 {
+    const JRNW *w = (const JRNW *)ctx;
     char buf[JRNW_PATH + 32];
     SC_HANDLE scm;
     SC_HANDLE svc;
     DWORD e;
 
-    (void)ctx;
-    if (!jrnw->Nt) {
+    if (!w->Nt) {
         return sz_get(JRNW_RUNSERVICES, JRNW_RUNSERVICES_VALUE, buf,
                       sizeof(buf));
     }
@@ -650,7 +658,23 @@ static int same_path(const char *a, const char *b)
     return lstrcmpiA(a, b) == 0;
 }
 
-static int w_trigger_set(void *ctx)
+static int unj_queued_delete(const char *path);
+
+static int flush_file(const char *path)
+{
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    int ok;
+
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok;
+}
+
+static int trigger_set(const JRNW *w, int compare)
 {
     char cmd[JRNW_PATH + 32];
     JRNW_CREATESVC createSvc;
@@ -658,28 +682,33 @@ static int w_trigger_set(void *ctx)
     SC_HANDLE svc;
     int ok;
 
-    (void)ctx;
     /* The program first, in the system folder, then what starts it; a
      * deletion of that path an earlier closing queued is cancelled first,
      * or the next start would delete the program its trigger names. */
-    if (!cancel_delete(jrnw->Seen) ||
-        (!same_path(jrnw->Start, jrnw->Seen) && !cancel_delete(jrnw->Start))) {
-        w_say("upgrade journal: a queued deletion not cancelled: ",
-              jrnw->Start);
+    if (!cancel_delete(w, w->Seen) ||
+        (!same_path(w->Start, w->Seen) && !cancel_delete(w, w->Start))) {
+        w_say(w->Log, "upgrade journal: a queued deletion not cancelled: ",
+              w->Start);
         return 0;
     }
-    if (!same_path(jrnw->Source, jrnw->Start) &&
-        !CopyFileA(jrnw->Source, jrnw->Start, FALSE)) {
-        w_say("upgrade journal: the finishing program not copied: ",
-              jrnw->Start);
+    if (!same_path(w->Source, w->Start) &&
+        !CopyFileA(w->Source, w->Start, FALSE)) {
+        w_say(w->Log, "upgrade journal: the finishing program not copied: ",
+              w->Start);
         return 0;
     }
-    if (strlen(jrnw->Seen) + strlen(JRNW_SWITCH) + 4 > sizeof(cmd)) {
+    if (compare &&
+        (unj_queued_delete(w->Seen) != UNJ_ABSENT ||
+         (!same_path(w->Source, w->Start) && !flush_file(w->Start)) ||
+         !inst_unjw_same_file(w->Source, w->Start))) {
         return 0;
     }
-    sprintf(cmd, "\"%s\" %s", jrnw->Seen, JRNW_SWITCH);
-    if (!jrnw->Nt) {
-        return sz_put(JRNW_RUNSERVICES, JRNW_RUNSERVICES_VALUE, cmd, 1);
+    if (strlen(w->Seen) + strlen(JRNW_SWITCH) + 4 > sizeof(cmd)) {
+        return 0;
+    }
+    sprintf(cmd, "\"%s\" %s", w->Seen, JRNW_SWITCH);
+    if (!w->Nt) {
+        return sz_put(w, JRNW_RUNSERVICES, JRNW_RUNSERVICES_VALUE, cmd, 1);
     }
     createSvc = (JRNW_CREATESVC)nt_proc("advapi32.dll", "CreateServiceA");
     scm = createSvc != NULL
@@ -700,11 +729,18 @@ static int w_trigger_set(void *ctx)
         CloseServiceHandle(svc);
     }
     CloseServiceHandle(scm);
-    return ok && flush_path("SYSTEM\\CurrentControlSet\\Services\\"
+    return ok && flush_path(w, "SYSTEM\\CurrentControlSet\\Services\\"
                             JRNW_SERVICE);
 }
 
-static int w_trigger_del(void *ctx)
+static int w_trigger_set(void *ctx)
+{
+    const JRNW *w = (const JRNW *)ctx;
+
+    return trigger_set(w, 0);
+}
+
+static int trigger_del(const JRNW *w, int uninstall)
 {
     JRNW_DELETESVC deleteSvc;
     SC_HANDLE scm;
@@ -713,8 +749,7 @@ static int w_trigger_del(void *ctx)
     LONG e;
     int ok = 1;
 
-    (void)ctx;
-    if (!jrnw->Nt) {
+    if (!w->Nt) {
         e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, JRNW_RUNSERVICES, 0,
                           KEY_SET_VALUE, &k);
         if (e == ERROR_SUCCESS) {
@@ -740,24 +775,52 @@ static int w_trigger_del(void *ctx)
             ok = deleteSvc(svc) ||
                  GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE;
             CloseServiceHandle(svc);
-        } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
+        } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST &&
+                   !(uninstall && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE)) {
             ok = 0;
         }
         CloseServiceHandle(scm);
-        ok = ok && flush_path("SYSTEM\\CurrentControlSet\\Services");
+        ok = ok && flush_path(w, "SYSTEM\\CurrentControlSet\\Services");
+    }
+    /* An orphan service must still have its image until SCM retires it. */
+    if (uninstall) {
+        DWORD attrs;
+
+        if (!ok) {
+            return 0;
+        }
+        inst_unj_remove_fin_node();
+        attrs = GetFileAttributesA(w->Seen);
+        if (attrs == INVALID_FILE_ATTRIBUTES) {
+            if (!absent_error((LONG)GetLastError())) {
+                return 0;
+            }
+        } else if (unj_queued_delete(w->Seen) != UNJ_PRESENT &&
+                   (!delete_at_start(w, w->Seen) ||
+                    unj_queued_delete(w->Seen) != UNJ_PRESENT)) {
+            return 0;
+        }
+        return 1;
     }
     /* A deletion is queued only under the path the system itself names
      * (Seen): under WOW64 this program reaches the file by an alias
      * (Sysnative) that the next start would not find; there the file is
      * deleted now or left. */
-    if (ok && GetFileAttributesA(jrnw->Start) != INVALID_FILE_ATTRIBUTES &&
-        !DeleteFileA(jrnw->Start) &&
-        !(same_path(jrnw->Start, jrnw->Seen) && delete_at_start(jrnw->Seen))) {
+    if (ok && GetFileAttributesA(w->Start) != INVALID_FILE_ATTRIBUTES &&
+        !DeleteFileA(w->Start) &&
+        !(same_path(w->Start, w->Seen) && delete_at_start(w, w->Seen))) {
         /* A program left in the system folder starts nothing: said, not a
          * failure of the trigger's removal. */
-        w_say("upgrade journal: the finishing program left: ", jrnw->Start);
+        w_say(w->Log, "upgrade journal: the finishing program left: ", w->Start);
     }
     return ok;
+}
+
+static int w_trigger_del(void *ctx)
+{
+    const JRNW *w = (const JRNW *)ctx;
+
+    return trigger_del(w, 0);
 }
 
 /* ---- the result ------------------------------------------------------------------ */
@@ -770,26 +833,54 @@ static int w_result_get(void *ctx, char *buf, size_t cap)
 
 static int w_result_put(void *ctx, const char *text)
 {
-    (void)ctx;
-    return sz_put(JRNW_RESULT_KEY, JRNW_RESULT_VALUE, text, 1);
+    const JRNW *w = (const JRNW *)ctx;
+
+    return sz_put(w, JRNW_RESULT_KEY, JRNW_RESULT_VALUE, text, 1);
 }
 
 static int w_result_del(void *ctx)
 {
+    const JRNW *w = (const JRNW *)ctx;
     LONG e;
 
-    (void)ctx;
     e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, JRNW_RESULT_KEY);
     if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND) {
         return 0;
     }
-    return flush_path("Software\\RdcUsb") || flush_path("Software");
+    return flush_path(w, "Software\\RdcUsb") || flush_path(w, "Software");
 }
 
 static void w_log(void *ctx, const char *line)
 {
-    (void)ctx;
-    w_say(line, NULL);
+    const JRNW *w = (const JRNW *)ctx;
+
+    w_say(w->Log, line, NULL);
+}
+
+/* The marker is shared by Setup and the service on Terminal Services. */
+int inst_jrnw_windows_dir(char *out, size_t cap)
+{
+    typedef UINT (WINAPI *GET_WINDOWS_DIR)(LPSTR, UINT);
+    GET_WINDOWS_DIR shared = (GET_WINDOWS_DIR)
+        nt_proc("kernel32.dll", "GetSystemWindowsDirectoryA");
+    UINT n;
+
+    if (shared == NULL) {
+        DWORD version = GetVersion();
+
+        if ((version & 0x80000000UL) == 0 && LOBYTE(LOWORD(version)) >= 5) {
+            return 0;
+        }
+        shared = GetWindowsDirectoryA;
+    }
+    n = shared(out, (UINT)cap);
+    if (n == 0 || n >= cap) {
+        return 0;
+    }
+    while (n > 3 && out[n - 1] == '\\') {
+        out[--n] = '\0';
+    }
+    return 1;
 }
 
 int inst_jrnw_init(JRNW *w, const char *installDir, const char *source,
@@ -800,7 +891,6 @@ int inst_jrnw_init(JRNW *w, const char *installDir, const char *source,
     char seen[JRNW_PATH];
 
     memset(w, 0, sizeof(*w));
-    jrnw = w;
     w->Nt = (GetVersion() & 0x80000000UL) == 0;
     w->Log = log;
     name = strrchr(source, '\\');
@@ -835,5 +925,394 @@ int inst_jrnw_init(JRNW *w, const char *installDir, const char *source,
     w->Io.ResultPut = w_result_put;
     w->Io.ResultDel = w_result_del;
     w->Io.Log = w_log;
+    return 1;
+}
+
+/* ---- single-run uninstall (section 9.13) ---------------------------------- */
+
+#define UNJW_SERVICE_KEY "SYSTEM\\CurrentControlSet\\Services\\" JRNW_SERVICE
+
+typedef BOOL (WINAPI *UNJW_CONFIG)(SC_HANDLE, LPQUERY_SERVICE_CONFIGA,
+                                    DWORD, LPDWORD);
+
+static int key_exists(const char *path)
+{
+    HKEY key;
+    LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key);
+
+    if (e == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return UNJ_PRESENT;
+    }
+    return absent_error(e) ? UNJ_ABSENT : UNJ_UNREADABLE;
+}
+
+int inst_unjw_upgrade(void)
+{
+    return key_exists(JRNW_STORE_KEY);
+}
+
+static int unj_exists(void *ctx)
+{
+    HKEY key;
+    DWORD subkeys, values;
+    LONG e;
+
+    (void)ctx;
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, UNJW_STORE_KEY, 0, KEY_READ, &key);
+    if (e != ERROR_SUCCESS) {
+        return absent_error(e) ? UNJ_ABSENT : UNJ_UNREADABLE;
+    }
+    e = RegQueryInfoKeyA(key, NULL, NULL, NULL, &subkeys, NULL, NULL,
+                         &values, NULL, NULL, NULL, NULL);
+    RegCloseKey(key);
+    if (e != ERROR_SUCCESS) {
+        return UNJ_UNREADABLE;
+    }
+    return subkeys == 0 && values == 0 ? UNJ_EMPTY : UNJ_PRESENT;
+}
+
+static int unj_get(void *ctx, const char *name, char *buf, size_t cap)
+{
+    (void)ctx;
+    return sz_get(UNJW_STORE_KEY, name, buf, cap);
+}
+
+static int unj_put(void *ctx, const char *name, const char *text)
+{
+    const UNJW *w = (const UNJW *)ctx;
+
+    return sz_put(&w->Fin, UNJW_STORE_KEY, name, text, 0);
+}
+
+static int unj_flush(void *ctx)
+{
+    const UNJW *w = (const UNJW *)ctx;
+
+    return flush_path(&w->Fin, UNJW_STORE_KEY) && flush_path(&w->Fin, "Software");
+}
+
+static int unj_drop_key(const UNJW *w, const char *key)
+{
+    LONG e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, key);
+
+    return (e == ERROR_SUCCESS || absent_error(e)) &&
+           flush_path(&w->Fin, "Software") && key_exists(key) == UNJ_ABSENT;
+}
+
+static int unj_drop(void *ctx)
+{
+    return unj_drop_key((const UNJW *)ctx, UNJW_STORE_KEY);
+}
+
+static int unj_result_get(void *ctx, char *buf, size_t cap)
+{
+    (void)ctx;
+    return sz_get(UNJW_RESULT_KEY, "Result", buf, cap);
+}
+
+static int unj_result_put(void *ctx, const char *text)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    char dir[UNJ_PATH];
+    char echo[UNJ_PATH];
+
+    return sz_get(UNJW_STORE_KEY, "Dir", dir, sizeof(dir)) == UNJ_PRESENT &&
+           sz_put(&w->Fin, UNJW_RESULT_KEY, "Dir", dir, 0) &&
+           sz_get(UNJW_RESULT_KEY, "Dir", echo, sizeof(echo)) == UNJ_PRESENT &&
+           strcmp(dir, echo) == 0 &&
+           sz_put(&w->Fin, UNJW_RESULT_KEY, "Result", text, 0);
+}
+
+static int unj_result_del(void *ctx)
+{
+    return unj_drop_key((const UNJW *)ctx, UNJW_RESULT_KEY);
+}
+
+int inst_unjw_last_dir(char *dir, size_t cap)
+{
+    return sz_get(UNJW_RESULT_KEY, "Dir", dir, cap);
+}
+
+int inst_unjw_command(char *command, size_t cap)
+{
+    return sz_get(INST_ARP_KEY, "UninstallString", command, cap);
+}
+
+static int unj_comment_put(void *ctx, const char *text)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    HKEY key;
+    char echo[128];
+    LONG e;
+
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_ARP_KEY, 0, KEY_SET_VALUE, &key);
+    if (e != ERROR_SUCCESS) {
+        return absent_error(e);
+    }
+    e = RegSetValueExA(key, "Comments", 0, REG_SZ, (const BYTE *)text,
+                       (DWORD)strlen(text) + 1);
+    RegCloseKey(key);
+    return e == ERROR_SUCCESS && flush_path(&w->Fin, INST_ARP_KEY) &&
+           sz_get(INST_ARP_KEY, "Comments", echo, sizeof(echo)) == UNJ_PRESENT &&
+           strcmp(echo, text) == 0;
+}
+
+static int unj_comment_clear(void *ctx)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    char echo[128];
+    HKEY key;
+    LONG e;
+
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_ARP_KEY, 0, KEY_SET_VALUE, &key);
+    if (e != ERROR_SUCCESS) {
+        return absent_error(e);
+    }
+    e = RegDeleteValueA(key, "Comments");
+    RegCloseKey(key);
+    return (e == ERROR_SUCCESS || absent_error(e)) && flush_path(&w->Fin, INST_ARP_KEY) &&
+           sz_get(INST_ARP_KEY, "Comments", echo, sizeof(echo)) == UNJ_ABSENT;
+}
+
+static int unj_marker(void *ctx, const char *id)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    char text[UNJ_ID];
+    DWORD got;
+    HANDLE h = CreateFileA(w->Fin.Marker, GENERIC_READ, FILE_SHARE_READ,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    int ok;
+
+    if (h == INVALID_HANDLE_VALUE) {
+        return absent_error((LONG)GetLastError()) ? UNJ_ABSENT : UNJ_UNREADABLE;
+    }
+    ok = ReadFile(h, text, sizeof(text), &got, NULL);
+    CloseHandle(h);
+    if (!ok) {
+        return UNJ_UNREADABLE;
+    }
+    return got == strlen(id) && memcmp(text, id, got) == 0
+               ? UNJ_PRESENT : UNJ_FOREIGN;
+}
+
+static int unj_marker_drop(void *ctx)
+{
+    UNJW *w = (UNJW *)ctx;
+
+    return cancel_delete(&w->Fin, w->Fin.Marker) &&
+           unj_queued_delete(w->Fin.Marker) == UNJ_ABSENT &&
+           w_marker_drop(&w->Fin) &&
+           unj_marker(ctx, "") == UNJ_ABSENT;
+}
+
+static int unj_queued_delete(const char *path)
+{
+    static char in[JRNW_INI_MAX];
+    static char out[JRNW_INI_MAX];
+    DWORD n = sizeof(in) - 2;
+    DWORD type;
+    HKEY key;
+    size_t used;
+    LONG e;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, JRNW_SESSION, 0, KEY_QUERY_VALUE,
+                      &key) != ERROR_SUCCESS) {
+        return UNJ_UNREADABLE;
+    }
+    memset(in, 0, sizeof(in));
+    e = RegQueryValueExA(key, "PendingFileRenameOperations", NULL, &type,
+                         (BYTE *)in, &n);
+    RegCloseKey(key);
+    if (absent_error(e)) {
+        return UNJ_ABSENT;
+    }
+    if (e != ERROR_SUCCESS || type != REG_MULTI_SZ ||
+        !inst_jrn_pending_drop(in, n, path, out, sizeof(out), &used)) {
+        return UNJ_UNREADABLE;
+    }
+    return used + 1 < n ? UNJ_PRESENT : UNJ_ABSENT;
+}
+
+static int unj_marker_make(void *ctx, const char *id)
+{
+    UNJW *w = (UNJW *)ctx;
+    HANDLE h;
+    DWORD put;
+    DWORD len = (DWORD)strlen(id);
+    int ok;
+
+    if (!unj_marker_drop(ctx)) {
+        return 0;
+    }
+    h = CreateFileA(w->Fin.Marker, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    ok = WriteFile(h, id, len, &put, NULL) && put == len && FlushFileBuffers(h);
+    CloseHandle(h);
+    if (ok && delete_at_start(&w->Fin, w->Fin.Marker) &&
+        unj_queued_delete(w->Fin.Marker) == UNJ_PRESENT) {
+        return 1;
+    }
+    /* This attempt created the file. Remove it even if the queue is unreadable. */
+    w_marker_drop(&w->Fin);
+    return 0;
+}
+
+static int unj_config(const UNJW *w)
+{
+    union {
+        QUERY_SERVICE_CONFIGA Align;
+        char Bytes[1024];
+    } config;
+    char command[JRNW_PATH + 32];
+    UNJW_CONFIG query = (UNJW_CONFIG)nt_proc("advapi32.dll", "QueryServiceConfigA");
+    SC_HANDLE scm;
+    SC_HANDLE svc;
+    DWORD n;
+    DWORD e;
+    int ok;
+
+    if (query == NULL) {
+        return UNJ_UNREADABLE;
+    }
+    scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
+    if (scm == NULL) {
+        return UNJ_UNREADABLE;
+    }
+    svc = OpenServiceA(scm, JRNW_SERVICE, SERVICE_QUERY_CONFIG);
+    e = GetLastError();
+    if (svc == NULL) {
+        CloseServiceHandle(scm);
+        return e == ERROR_SERVICE_DOES_NOT_EXIST ||
+               e == ERROR_SERVICE_MARKED_FOR_DELETE ? UNJ_ABSENT : UNJ_UNREADABLE;
+    }
+    sprintf(command, "\"%s\" %s", w->Fin.Seen, JRNW_SWITCH);
+    ok = query(svc, &config.Align, sizeof(config), &n) &&
+         config.Align.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
+         config.Align.dwStartType == SERVICE_AUTO_START &&
+         same_path(config.Align.lpServiceStartName, "LocalSystem") &&
+         same_path(config.Align.lpBinaryPathName, command);
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return ok ? UNJ_PRESENT : UNJ_FOREIGN;
+}
+
+static int unj_trigger(void *ctx, const char *id)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    char stored[UNJ_ID];
+    int config = unj_config(w);
+    int r;
+
+    if (config != UNJ_PRESENT) {
+        return config;
+    }
+    r = sz_get(UNJW_SERVICE_KEY, "UninstallId", stored, sizeof(stored));
+    if (r == UNJ_ABSENT) {
+        return UNJ_NO_ID;
+    }
+    if (r != UNJ_PRESENT || !inst_unjw_same_file(w->Fin.Source, w->Fin.Start)) {
+        return UNJ_UNREADABLE;
+    }
+    return strcmp(stored, id) == 0 ? UNJ_PRESENT : UNJ_FOREIGN;
+}
+
+static int unj_trigger_set(void *ctx, const char *id)
+{
+    const UNJW *w = (const UNJW *)ctx;
+    int config = unj_config(w);
+
+    return config >= UNJ_ABSENT && trigger_set(&w->Fin, 1) &&
+           sz_put(&w->Fin, UNJW_SERVICE_KEY, "UninstallId", id, 1);
+}
+
+static int unj_trigger_del(void *ctx)
+{
+    const UNJW *w = (const UNJW *)ctx;
+
+    return unj_config(w) >= UNJ_ABSENT && trigger_del(&w->Fin, 1);
+}
+
+/* With both journals absent, only retire a service with uninstall identity.
+ * Setup can also retire an older orphan whose image has already gone. */
+int inst_unjw_retire(UNJW *w)
+{
+    char id[UNJ_ID];
+    int r = sz_get(UNJW_SERVICE_KEY, "UninstallId", id, sizeof(id));
+
+    if (r == UNJ_ABSENT) {
+        if (unj_config(w) == UNJ_ABSENT) {
+            inst_unj_remove_fin_node();
+        }
+        return UNJ_ABSENT;
+    }
+    return r == UNJ_PRESENT && id[0] && unj_trigger_del(w) ?
+           UNJ_PRESENT : UNJ_UNREADABLE;
+}
+
+static void unj_log_line(void *ctx, const char *line)
+{
+    const UNJW *w = (const UNJW *)ctx;
+
+    w_say(w->Fin.Log, line, NULL);
+}
+
+int inst_unjw_service_running(void)
+{
+    SC_HANDLE scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE svc;
+    SERVICE_STATUS status;
+    int running = 0;
+
+    if (scm != NULL) {
+        svc = OpenServiceA(scm, JRNW_SERVICE, SERVICE_QUERY_STATUS);
+        if (svc != NULL) {
+            running = QueryServiceStatus(svc, &status) &&
+                      (status.dwCurrentState == SERVICE_RUNNING ||
+                       status.dwCurrentState == SERVICE_START_PENDING);
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+    return running;
+}
+
+int inst_unjw_init(UNJW *w, const char *source, void (*log)(const char *))
+{
+    char win[JRNW_PATH];
+    size_t n;
+
+    if (!inst_jrnw_windows_dir(win, sizeof(win)) ||
+        !inst_jrnw_init(&w->Fin, win, source, log)) {
+        return 0;
+    }
+    n = strlen(win);
+    if (n + sizeof(UNJW_MARKER) + 1 > sizeof(w->Fin.Marker)) {
+        return 0;
+    }
+    sprintf(w->Fin.Marker, "%s%s%s", win, win[n - 1] == '\\' ? "" : "\\",
+            UNJW_MARKER);
+    memset(&w->Io, 0, sizeof(w->Io));
+    w->Io.Ctx = w;
+    w->Io.Exists = unj_exists;
+    w->Io.Get = unj_get;
+    w->Io.Put = unj_put;
+    w->Io.Flush = unj_flush;
+    w->Io.Drop = unj_drop;
+    w->Io.MarkerMake = unj_marker_make;
+    w->Io.MarkerDrop = unj_marker_drop;
+    w->Io.Marker = unj_marker;
+    w->Io.TriggerSet = unj_trigger_set;
+    w->Io.TriggerDel = unj_trigger_del;
+    w->Io.Trigger = unj_trigger;
+    w->Io.ResultGet = unj_result_get;
+    w->Io.ResultPut = unj_result_put;
+    w->Io.ResultDel = unj_result_del;
+    w->Io.CommentPut = unj_comment_put;
+    w->Io.CommentClear = unj_comment_clear;
+    w->Io.Log = unj_log_line;
     return 1;
 }

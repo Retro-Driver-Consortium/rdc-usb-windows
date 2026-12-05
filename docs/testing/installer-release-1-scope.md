@@ -119,3 +119,13 @@ to be read as a switch, and when valid Tool Help snapshots were left
 open. The restored suite passed all 84 checks.
 Task 11.30-R carries the direct and batch launch readings on Windows 98 SE
 and Windows 2000.
+
+## Compatibility modes on Windows 7 x64
+
+A single emulator reading on Windows 7 x64 (build 7601), made for task 11.46: a small test program and the console installer of both package scopes run under each AppCompatFlags Layers entry. Observed:
+
+- Under NT4SP5, WIN2000 and WINXPSP2, GetVersion, GetVersionExA and RtlGetVersion all changed. RtlGetVersion returned 4.0.1381, 5.0.2195 and 5.1.2600.
+- Under WIN98 and WIN95, GetVersionExA reported the Win32 Windows platform (4.10.2222 and 4.0.950), GetVersion set its 9x bit, RtlGetVersion still returned 6.1.7601, and ntdll.dll exported NtClose.
+- The 98-up console printed "Turn off compatibility mode for Setup and run it again." under both 9x layers. Under NT4SP5 it printed "This system is supported from release 2". It printed 5.0.2195 under WIN2000 and 5.1.2600 under WINXPSP2. The full console printed 4.0.1381 under NT4SP5.
+
+The runner did not capture usable exit codes, so only the output text is recorded. Windows XP and Windows 10 x64 were not read.

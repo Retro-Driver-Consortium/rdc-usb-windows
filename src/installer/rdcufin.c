@@ -1,5 +1,6 @@
 /* rdcufin.c - the upgrade's finishing step (design record 0002, sections
- * 6.6 and 6.7; Q35, roadmap question 256; Q44, roadmap question 880):
+ * 6.6 and 6.7; Q35, roadmap question 256; Q44, roadmap question 880),
+ * and the Windows 2000 and XP uninstall's resume (section 9.13):
  * RDCUFIN.EXE, and RDCUFN64.EXE on 64-bit Windows, started before
  * anyone logs on, at every start, by the trigger stage 1 registers: on NT
  * the automatic service rdcufin, as the local system; on 98 SE and ME the
@@ -23,6 +24,7 @@
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_jrn.h"
 #include "rdcu_inst_jrnw.h"
+#include "rdcu_inst_unjw.h"
 
 typedef DWORD (WINAPI *FIN_REGSVCPROC)(DWORD, DWORD);
 
@@ -85,32 +87,73 @@ static void fin_restart(void)
     }
 }
 
+static void fin_wait(unsigned long ms)
+{
+    Sleep(ms);
+}
+
 /* One run: the lock, the journal taken up, the exit code. */
 static int fin_run(void)
 {
     static JRNW w;
     static JRN j;
+    static UNJW unW;
+    static UNJ un;
     JRN_OPS ops;
     JRNW_DEV dev;
     char dir[MAX_PATH];
     char self[MAX_PATH];
+    DWORD version = GetVersion();
+    int poll = inst_unj_supported((version & 0x80000000UL) == 0,
+                                  sizeof(void *) == 4,
+                                  LOBYTE(LOWORD(version)), HIBYTE(LOWORD(version)));
     int t;
     int code;
 
     memset(&ops, 0, sizeof(ops));
     memset(&dev, 0, sizeof(dev));
-    if (GetModuleFileNameA(NULL, self, sizeof(self)) == 0 ||
-        !inst_upg_ops(&ops, &dev, dir, sizeof(dir), fin_log) ||
-        !inst_jrnw_init(&w, dir, self, fin_log)) {
-        fin_log("not started: the engine or the paths not read");
+    if (GetModuleFileNameA(NULL, self, sizeof(self)) == 0) {
         return 5;
     }
-    w.Dev = dev;
-    if (!inst_upg_lock()) {
-        /* A Setup run holds the lock; it takes the journal up itself. */
+    if (!(poll ? inst_unj_lock(inst_upg_lock, fin_wait) : inst_upg_lock())) {
         fin_log("another run holds the lock; left to it");
         return 0;
     }
+    if (!inst_upg_ops(&ops, &dev, dir, sizeof(dir), fin_log)) {
+        fin_log("not started: the engine or the paths not read");
+        inst_upg_unlock();
+        return 5;
+    }
+    if (inst_unj_fin_supported()) {
+        int upgrade = inst_unjw_upgrade();
+
+        if (!inst_unjw_init(&unW, self, fin_log)) {
+            inst_upg_unlock();
+            return 5;
+        }
+        inst_unj_load(&un, &unW.Io);
+        if (inst_unj_owns(&un, upgrade)) {
+            code = inst_unj_fin(&unW, &un);
+            inst_upg_unlock();
+            return code;
+        }
+        if (upgrade == UNJ_ABSENT && un.State == UNJ_NONE) {
+            int retired = inst_unjw_retire(&unW);
+
+            if (retired != UNJ_ABSENT) {
+                inst_upg_unlock();
+                return retired == UNJ_PRESENT ? INST_EXIT_DONE : INST_EXIT_STEPS;
+            }
+        }
+        if (upgrade == UNJ_ABSENT && un.State == UNJ_SPENT) {
+            unW.Io.CommentPut(unW.Io.Ctx, UNJ_MANUAL_COMMENT);
+        }
+    }
+    if (!inst_jrnw_init(&w, dir, self, fin_log)) {
+        inst_upg_unlock();
+        return 5;
+    }
+    w.Dev = dev;
     t = inst_jrn_take_up(&j, &w.Io, &ops, JRN_BY_TRIGGER);
     code = inst_jrn_exit(&j, t);
     inst_upg_unlock();

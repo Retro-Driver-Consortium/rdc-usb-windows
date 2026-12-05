@@ -52,7 +52,8 @@
 #             not rows.
 #
 #   SETUP.EXE and INSTALL.BAT at the root start the installer in
-#   tools\rdcuinst\: RDCUINST.EXE, RDCUWIZ.EXE, RDCUSCR.EXE and RDCUFIN.EXE
+#   tools\rdcuinst\: RDCUWZ31.EXE (full scope), plus
+#             RDCUINST.EXE, RDCUWIZ.EXE, RDCUSCR.EXE and RDCUFIN.EXE
 #             (x86), RDCUIN64.EXE, RDCUWZ64.EXE, RDCUSC64.EXE and RDCUFN64.EXE
 #             (amd64), and RDCUDI.EXE (the 98 SE and ME device install helper).
 #             The source is out\installer for full or out\installer-98-up for
@@ -100,7 +101,8 @@
 #             The installer stages the driver only where the system has no
 #             usbvideo.inf. When built, rdcucam.exe is carried beside the
 #             pair as a standalone program that the installer does not install.
-#   tools\rdcutree\  RDCUTR32.EXE, RDCUTR64.EXE and README.TXT, when the
+#   tools\rdcutree\  RDCUTR32.EXE, RDCUTR64.EXE, RDCUTR31.EXE (full scope)
+#                    and README.TXT, when the
 #             Tree source is present (design record 0002). Setup finds the
 #             image for its architecture here, outside instPkgFiles.
 #   tools\rdcumark\  RDCUMARK.EXE and RDCUMK64.EXE, the safe-removal mark
@@ -194,6 +196,17 @@
 # trees carry the signed bytes and a SHA256.TXT that matches them. The qemu
 # trees are for the guest readings and are not published.
 #
+# -ReleaseZip -Payload <signed payload> -Readme <readme.txt> -ZipOut <new
+# folder> -ReleaseDate <yyyy-MM-dd> [-Version <v>] [-ReleaseScope 98-up|full]
+# makes the release download, rdc-usb-windows-<version>.zip, directly: the
+# payload, the readme, the licenses and the list of other USB driver packages
+# at the root, with a SHA256.TXT that lists them all (scripts\repack-release.py
+# writes it). -CheckReleaseZip reads that archive back: its inventory and
+# hashes, and the version and release date of readme.txt and of the shipped
+# programs (scripts\check-version.ps1 -ReleaseFiles). A missing readme or a
+# stale version or release date fails it. The release cut makes its download
+# with this mode from the signed payload.
+#
 # Exit 0 when every package and download asked for is made; 1 otherwise.
 
 # -ClassCommit selects an explicit development source commit with -ClassDir;
@@ -225,7 +238,19 @@ param(
     # Scoped installer build output. Relative paths are based at -Root.
     [string]$ScopedInstallerOut = "",
     # Accepted for shared 98-up invocations. Packaging ignores this output.
-    [string]$ScopedBootconvOut = ""
+    [string]$ScopedBootconvOut = "",
+    # -ReleaseZip makes rdc-usb-windows-<version>.zip (with its .sha256) in
+    # -ZipOut from the staged, signed payload in -Payload and the release
+    # readme -Readme, then reads the archive back as -CheckReleaseZip does.
+    # -CheckReleaseZip alone reads the archive in -ZipOut. -ReleaseDate is
+    # yyyy-MM-dd; -Version defaults to the source header's.
+    [switch]$ReleaseZip,
+    [switch]$CheckReleaseZip,
+    [string]$Payload = "",
+    [string]$Readme = "",
+    [string]$ZipOut = "",
+    [string]$ReleaseDate = "",
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -247,6 +272,65 @@ if ($null -ne $releaseDay -and ($releaseDay.Year -lt 1980 -or $releaseDay.Year -
 }
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
+if ($ReleaseZip -or $CheckReleaseZip) {
+    function Invoke-ReleaseZipMode {
+        if ($ZipOut -eq "" -or $ReleaseDate -eq "") { Write-Err "-ReleaseZip and -CheckReleaseZip need -ZipOut and -ReleaseDate"; return 1 }
+        $day = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($ReleaseDate, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::None, [ref]$day)) {
+            Write-Err "-ReleaseDate $ReleaseDate is not yyyy-MM-dd"; return 1
+        }
+        if ($day.Year -lt 1980 -or $day.Year -gt 2107) { Write-Err "-ReleaseDate is outside the ZIP date range (1980 through 2107)"; return 1 }
+        $ver = $Version
+        if ($ver -eq "") { try { $ver = Get-WindowsVersion $Root } catch { Write-Err "$_"; return 1 } }
+        if ($ver -notmatch '^[0-9]+(\.[0-9]+){3}$') { Write-Err "-Version $ver has not four numeric components"; return 1 }
+        # The content checks read the source header's version, so the archive's
+        # name must be that version's.
+        try { $headerVersion = Get-WindowsVersion $Root } catch { Write-Err "$_"; return 1 }
+        if ($ver -cne $headerVersion) { Write-Err "-Version $ver differs from the source header's $headerVersion"; return 1 }
+        $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+        $zipDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ZipOut)
+        if ($ReleaseZip) {
+            if ($Payload -eq "" -or $Readme -eq "") { Write-Err "-ReleaseZip needs -Payload and -Readme"; return 1 }
+            if (-not (Test-Path -LiteralPath $Payload -PathType Container)) { Write-Err "-Payload $Payload is not a folder"; return 1 }
+            if (-not (Test-Path -LiteralPath $Readme -PathType Leaf)) { Write-Err "-Readme $Readme is missing"; return 1 }
+            if (-not (Test-Path -LiteralPath (Join-Path $Root "docs/using/otherpkgs.txt") -PathType Leaf)) {
+                Write-Err "docs/using/otherpkgs.txt is missing from the source tree"; return 1
+            }
+            if (Test-Path -LiteralPath $zipDir) { Write-Err "-ZipOut $zipDir exists; give a new folder"; return 1 }
+            & $python -I -B (Join-Path $PSScriptRoot "repack-release.py") pack --base (Resolve-Path -LiteralPath $Payload).Path `
+                --readme (Resolve-Path -LiteralPath $Readme).Path --root $Root --out $zipDir --version $ver --date $ReleaseDate | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Err "the release zip could not be made"; return 1 }
+        }
+        $name = "rdc-usb-windows-$ver.zip"
+        $zipFile = Join-Path $zipDir $name
+        if (-not (Test-Path -LiteralPath $zipFile -PathType Leaf)) { Write-Err "${name}: the release zip is missing from $zipDir"; return 1 }
+        # The sidecar is one "<sha256, lower case>  <name>" line.
+        $sidecar = "$zipFile.sha256"
+        $zipHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf) -or
+            [IO.File]::ReadAllText($sidecar) -cne "$zipHash  $name`r`n") {
+            Write-Err "${name}: $name.sha256 is missing or does not hold the zip's SHA-256"; return 1
+        }
+        $temp = Join-Path ([IO.Path]::GetTempPath()) ("rdcu-zipcheck-" + [guid]::NewGuid().ToString("N"))
+        try {
+            & $python -I -B (Join-Path $PSScriptRoot "verify-downloads.py") $zipDir $temp --version $ver --release-scope $ReleaseScope | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release zip failed its inventory and hash check"; return 1 }
+            $base = Join-Path $temp "base"
+            & (Join-Path $PSScriptRoot "check-version.ps1") -ReleaseFiles -Root $Root -DownloadReadme (Join-Path $base "readme.txt") `
+                -DownloadRoot $base -ReleaseDate $ReleaseDate | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release readme or programs fail the version and date check"; return 1 }
+            if ($ReleaseZip -and -not (Test-Path -LiteralPath (Join-Path $base "otherpkgs.txt") -PathType Leaf)) {
+                Write-Err "${name}: otherpkgs.txt is not at the root"; return 1
+            }
+        } finally {
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+        }
+        Write-Ok "${name}: the zip, its SHA256.TXT, readme $ver released $ReleaseDate checked"
+        return 0
+    }
+    exit (Invoke-ReleaseZipMode)
+}
 if (-not $CheckDownloads) {
     foreach ($fl in $Flavour) {
         foreach ($name in @("rdcu-$fl.zip", "rdcu-$fl-partial.zip")) {
@@ -276,6 +360,50 @@ $families = [ordered]@{
     "98-me"  = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
     "nt-x86" = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuhlpr.sys" = "out:rdcuhlpr.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
     "nt-x64" = @{ Arch = "amd64"; Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys" } }
+}
+
+$firstEditionInf = "98-me/fe/rdcuxhci.inf"
+
+function Get-FirstEditionInf([string]$Text) {
+    # Match complete CRLF lines and require every edit to apply exactly as
+    # expected. Leave all other bytes of the stamped x86 INF in place.
+    $edits = @(
+        @{ Before = @('; The OS supplies usbd.sys - the class drivers above the HCD''s device PDOs',
+                       '; import its helper exports - and usbui.dll, the property-page provider,',
+                       '; through LayoutFile exactly as for the miniport. usbport.sys and usbhub.sys');
+           After = @('; The OS supplies usbd.sys through LayoutFile exactly as for the miniport.',
+                     '; The class drivers above the HCD''s device PDOs import its helper exports.',
+                     '; usbport.sys and usbhub.sys') },
+        @{ Before = @('Xhci.CopyUI=11') },
+        @{ Before = @('[Xhci.CopyUI]', 'usbui.dll,,,16') },
+        @{ Before = @('CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI');
+           After = @('CopyFiles=Xhci.CopyFiles,Xhci.CopyOS'); Count = 2 },
+        @{ Before = @('CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI,XhciHlpr.CopyFiles');
+           After = @('CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,XhciHlpr.CopyFiles'); Count = 2 },
+        @{ Before = @('CopyFiles=Inf.CopyFiles,Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI');
+           After = @('CopyFiles=Inf.CopyFiles,Xhci.CopyFiles,Xhci.CopyOS') },
+        @{ Before = @('HKR,,EnumPropPages32,,"usbui.dll,USBControllerPropPageProvider"') },
+        @{ Before = @('HKR,,EnumPropPages32,,"usbui.dll,USBHubPropPageProvider"') },
+        @{ Before = @('; This section keeps usbui.dll (Xhci.CopyUI), which the 64-bit file''s NT 5.2',
+                       '; section dropped in 3.4.0.0 because the driver store of Vista to 10 reads',
+                       '; that section too and Windows PE has no usbui.dll. Here the NT 5.x path is',
+                       '; the undecorated models section, which the driver store leaves out when');
+           After = @('; The NT 5.x path is the undecorated models section, which the driver',
+                     '; store leaves out when') }
+    )
+    foreach ($edit in $edits) {
+        $pattern = '(?m)^' + [regex]::Escape(($edit.Before -join "`r`n") + "`r`n")
+        $count = if ($edit.ContainsKey('Count')) { $edit['Count'] } else { 1 }
+        if ([regex]::Matches($Text, $pattern).Count -ne $count) {
+            throw "${firstEditionInf}: expected $count occurrence(s) of '$($edit.Before -join ' / ')'"
+        }
+        $replacement = if ($edit.ContainsKey('After')) { ($edit.After -join "`r`n") + "`r`n" } else { '' }
+        $Text = [regex]::Replace($Text, $pattern, $replacement)
+    }
+    if ($Text -match 'usbui\.dll|Xhci\.CopyUI') {
+        throw "${firstEditionInf}: unexpected usbui.dll or Xhci.CopyUI reference"
+    }
+    return $Text
 }
 
 # The files of rdc-usb-function-drivers, by its path at the pinned commit (the
@@ -422,6 +550,9 @@ $treeFiles = [ordered]@{
     "tools/rdcutree/RDCUTR32.EXE" = "out\tree\x86\RDCUTR32.EXE"
     "tools/rdcutree/RDCUTR64.EXE" = "out\tree\amd64\RDCUTR64.EXE"
     "tools/rdcutree/README.TXT"   = "src\tree\README.TXT"
+}
+if ($ReleaseScope -eq "full") {
+    $treeFiles["tools/rdcutree/RDCUTR31.EXE"] = "out\tree\x86\RDCUTR31.EXE"
 }
 # The mark service (design record 0017, section 3.6): carried when its
 # source is in the tree; the images are the same in each flavour.
@@ -989,23 +1120,6 @@ function Update-ScopedInfComments([string]$Path) {
     # Match the pinned comments as a unit before changing any of their bytes.
     # Only the listed lines change. Latin-1 round-trips all other bytes.
     switch (Split-Path -Leaf $Path) {
-        "rdcuasio.inf" {
-            $old = @('; Windows 98 first edition, Second Edition and ME:')
-            $new = @('; Windows 98 SE and ME:')
-        }
-        "rdcuflp9.inf" {
-            $old = @('; Windows 98 first edition and Second Edition (ME has rdcuflpm.inf): binds',
-                     '; the USB mass storage driver of a storage pack on the system to USB floppy',
-                     '; drives that speak UFI (class 08, subclass 04, protocol 00 or 01). The INF',
-                     '; carries no file. It needs USBSTOR.SYS, USBNTMAP.SYS and USBMPHLP.PDR and',
-                     '; the floppy child binding on the system; neither edition of Windows 98',
-                     '; has them of its own, so a storage pack must have put them there. Where',
-                     '; they are absent the device finds no driver file.')
-            $new = @('; On Windows 98 SE this INF binds a storage pack''s USB mass storage driver',
-                     '; to UFI USB floppy drives (class 08, subclass 04, protocol 00 or 01). ME',
-                     '; uses rdcuflpm.inf. The INF carries no files. The storage pack must supply',
-                     '; USBSTOR.SYS, USBNTMAP.SYS, USBMPHLP.PDR and the floppy child binding.')
-        }
         "rdcumsc.inf" {
             $old = @('; The systems are Windows 98 first edition and Second Edition, which have no',
                      '; mass storage driver of their own. ME carries one, and 2000 and later carry',
@@ -1014,34 +1128,15 @@ function Update-ScopedInfComments([string]$Path) {
                      '; NT 3.1 to 4.0 are installed by rdc-winwdm''s installer, with no INF of this',
                      '; repository; no NT and no 64-bit section here, the image being installed on',
                      '; x86 alone (scripts/build-msfe.ps1).')
-            $new = @('; Windows 98 SE lacks a built-in USB mass storage driver. The installer',
-                     '; offers this INF there only when no storage driver is present (task 11.21',
+            $new = @('; Both editions of Windows 98 lack a built-in USB mass storage driver.',
+                     '; Setup offers this INF when no storage driver is present (task 11.21',
                      '; and design record 0029, section 2). This INF installs the x86 driver',
                      '; (scripts/build-msfe.ps1).')
         }
         "rdcumsio.inf" {
             $old = @('; Windows 98 first edition, Second Edition and ME, and Windows 95 under',
                      '; rdc-winwdm''s WINWDM.386')
-            $new = @('; Windows 98 SE and ME')
-        }
-        "rdcuprnm.inf" {
-            $old = @('; listed: 1284.4-only printers are out of scope. Windows 98 first edition',
-                     '; and Second Edition have no usbprint.sys.')
-            $new = @('; listed: 1284.4-only printers are out of scope. Windows 98 SE has no',
-                     '; usbprint.sys.')
-        }
-        "rdcuptpm.inf" {
-            $old = @('; writes. Windows 98 first edition, 98 SE and 2000 have no PTP section in')
-            $new = @('; writes. Windows 98 SE and 2000 have no PTP section in')
-        }
-        "rdcurtsm.inf" {
-            $old = @('; [Models]; the installer offers this file on Windows 98 first edition, 98',
-                     '; SE and ME only,')
-            $new = @('; [Models]; the installer offers this file on Windows 98 SE and ME only,')
-        }
-        "rdcuvdu.inf" {
-            $old = @('; by this repository''s installer on Windows 98 first edition, 98 SE, ME,')
-            $new = @('; by this repository''s installer on Windows 98 SE, ME,')
+            $new = @('; Windows 98 first edition, Second Edition and ME')
         }
         default { return }
     }
@@ -1183,6 +1278,19 @@ function Test-OfferTree([string]$Pkg) {
 
 function Test-NormalTree([string]$Pkg) {
     if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { return }
+    $original = Join-Path $Pkg "98-me/rdcuxhci.inf"
+    $variant = Join-Path $Pkg $firstEditionInf
+    if (Test-Path -LiteralPath $original -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $variant -PathType Leaf)) {
+            throw "missing first edition INF: $firstEditionInf"
+        }
+        $encoding = [Text.Encoding]::GetEncoding(28591)
+        $expected = Get-FirstEditionInf ($encoding.GetString([IO.File]::ReadAllBytes($original)))
+        $actual = $encoding.GetString([IO.File]::ReadAllBytes($variant))
+        if (-not [string]::Equals($actual, $expected, [StringComparison]::Ordinal)) {
+            throw "${firstEditionInf}: differs from the expected first edition INF"
+        }
+    }
     if ($treeCarried) {
         foreach ($rel in $treeFiles.Keys) {
             $source = Join-Path $Root $treeFiles[$rel]
@@ -1230,7 +1338,7 @@ function Test-NormalTree([string]$Pkg) {
                 # Scope limits installation. Preserve the released INF comments.
                 $inf = $inf -replace '(?m);[^\r\n]*', ''
             }
-            if ($inf -match '\b(first edition|Windows 95|rdc-winwdm)\b') {
+            if ($inf -match '\b(Windows 95|Windows NT (?:3\.[015][01]?|4\.0)|rdc-winwdm)\b') {
                 throw "legacy installation text in 98-up INF: $rel ($($Matches[0]))"
             }
         }
@@ -1671,6 +1779,15 @@ foreach ($fl in $Flavour) {
                 Fail "${fam}\${name}: the copy differs from $src"
             }
         }
+        if ($fam -eq "98-me" -and (Test-Path -LiteralPath $xinf -PathType Leaf)) {
+            try {
+                $encoding = [Text.Encoding]::GetEncoding(28591)
+                $text = Get-FirstEditionInf ($encoding.GetString([IO.File]::ReadAllBytes($xinf)))
+                $target = Join-Path $pkg $firstEditionInf
+                New-Item -ItemType Directory -Path (Split-Path -Parent $target) | Out-Null
+                [IO.File]::WriteAllBytes($target, $encoding.GetBytes($text))
+            } catch { Fail "$_" }
+        }
         $rows = @($classFiles) + @($binFiles) + @(Get-ClassReleaseOffers $classReleaseFiles)
         if ($classReleaseFiles.Count -gt 0 -or
             (Test-Path -LiteralPath (Join-Path $Root "out\class\msc\rdcumsc.sys") -PathType Leaf)) {
@@ -1779,7 +1896,7 @@ foreach ($fl in $Flavour) {
                               "rdcuauwn.inf", "rdcuaud.sys", "rdcumdwn.inf", "rdcumidi.sys",
                               "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll",
                               "rdcumscw.inf", "rdcumsc.sys", "rdcuserw.inf",
-                              "rdcuser.sys", "rdcumsio.inf", "rdcumsio.pdr")
+                              "rdcuser.sys", "rdcumsiw.inf", "rdcumsio.pdr")
             foreach ($e in $wwFiles) {
                 if ($e.Contains("Part") -and -not $wwCarried[$e.Part]) { continue }
                 $name = $e.Name
@@ -1867,7 +1984,7 @@ foreach ($fl in $Flavour) {
                 }
                 # The one image this INF names (its own [SourceDisksFiles]
                 # alone: the storage folder also holds the port driver pair's
-                # rdcumsio.inf, which names rdcumsio.pdr).
+                # rdcumsio.inf for the Windows 98 package).
                 $imLines = [System.IO.File]::ReadAllLines($infPath)
                 $im = @()
                 foreach ($sf in @("SourceDisksFiles", "SourceDisksFiles.x86")) {
@@ -1949,51 +2066,42 @@ foreach ($fl in $Flavour) {
                     }
                 }
             }
-            # rdc-usb-function-drivers' storage port driver pair for Windows 95
+            # The storage port driver pair for Windows 95
             # (design record 0071; that repository's record 0034, section 2.16):
-            # rdcumsio.inf, dated by scripts\build-class.ps1, and rdcumsio.pdr
+            # The Windows-owned rdcumsiw.inf and the function drivers' rdcumsio.pdr
             # beside it, both or neither, carried with the storage front end so
             # that a disk's child devnode is bound to the I/O Supervisor there.
             $msioDir = Join-Path $Root "out\class\msc"
-            $msioInf = Join-Path $msioDir "rdcumsio.inf"
+            $msioInf = Join-Path $msioDir "rdcumsiw.inf"
             $msioPdr = Join-Path $msioDir "rdcumsio.pdr"
             $msioInfMade = Test-Path -LiteralPath $msioInf -PathType Leaf
             $msioPdrMade = Test-Path -LiteralPath $msioPdr -PathType Leaf
             if (-not $msioInfMade -and -not $msioPdrMade) {
-                Write-Host "winwdm: rdc-usb-function-drivers' storage port driver pair is not carried: out\class\msc holds no rdcumsio.inf and no rdcumsio.pdr"
+                Write-Host "winwdm: rdc-usb-function-drivers' storage port driver pair is not carried: out\class\msc holds no rdcumsiw.inf and no rdcumsio.pdr"
             } elseif ($msioInfMade -and $msioPdrMade) {
-                foreach ($name in @("rdcumsio.inf", "rdcumsio.pdr")) {
+                foreach ($name in @("rdcumsiw.inf", "rdcumsio.pdr")) {
                     if (-not (Test-ShortName $name)) { Fail "winwdm\${name}: not an 8.3 name"; continue }
                     $to = Join-Path $wwDst $name
                     if (Test-Path -LiteralPath $to) { Fail "winwdm\${name}: the name is in the folder twice"; continue }
-                    if ($name.EndsWith(".inf", [System.StringComparison]::OrdinalIgnoreCase)) {
-                        # rdc-usb-function-drivers' INF keeps its SPDX line and its
-                        # copyright line, as its own packages' INFs do.
-                        $msioText = [System.IO.File]::ReadAllLines((Get-ClassPackageSource "98-me/$name" (Join-Path $msioDir $name)))
-                        if (@($msioText | Where-Object { $_ -match '^\s*;\s*SPDX-License-Identifier:\s*\S' }).Count -eq 0 -or
-                            @($msioText | Where-Object { $_ -match '^\s*;\s*Copyright\b' }).Count -eq 0) {
-                            Fail "winwdm\${name}: out\class\msc\rdcumsio.inf carries no SPDX-License-Identifier line or no Copyright line"
-                            continue
-                        }
-                    }
-                    $source = Get-ClassPackageSource "98-me/$name" (Join-Path $msioDir $name)
+                    $source = if ($name -eq "rdcumsiw.inf") { $msioInf }
+                              else { Get-ClassPackageSource "98-me/$name" $msioPdr }
                     if (Copy-PackageFile $source $to "winwdm\$name" "scripts\build-class.ps1 makes it where the class pin holds the port driver") { $wwStgSer[$name.ToLowerInvariant()] = $msioDir }
                 }
             } else {
-                Fail "winwdm: out\class\msc holds one of rdcumsio.inf and rdcumsio.pdr but not the other"
+                Fail "winwdm: out\class\msc holds one of rdcumsiw.inf and rdcumsio.pdr but not the other"
             }
             # The storage set on Windows 95 is its four files - rdcumscw.inf and
-            # rdcumsc.sys, the front end, and rdcumsio.inf and rdcumsio.pdr, the
+            # rdcumsc.sys, the front end, and rdcumsiw.inf and rdcumsio.pdr, the
             # port driver pair - all four or none (design record 0071; question
             # 1807): the Windows 95 route refuses a partial set, so the packaging
             # refuses it too, and never makes a package Setup then turns away.
-            $mscSet = @("rdcumscw.inf", "rdcumsc.sys", "rdcumsio.inf", "rdcumsio.pdr")
+            $mscSet = @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr")
             $mscCarried = 0
             foreach ($mscName in $mscSet) {
                 if (Test-Path -LiteralPath (Join-Path $wwDst $mscName) -PathType Leaf) { $mscCarried++ }
             }
             if ($mscCarried -ne 0 -and $mscCarried -ne $mscSet.Count) {
-                Fail "winwdm: the storage set is a partial one: rdcumscw.inf, rdcumsc.sys, rdcumsio.inf and rdcumsio.pdr must be all four or none"
+                Fail "winwdm: the storage set is a partial one: rdcumscw.inf, rdcumsc.sys, rdcumsiw.inf and rdcumsio.pdr must be all four or none"
             }
             foreach ($n in (Get-NamedFiles $wwDst "x86")) {
                 if (-not (Test-Path -LiteralPath (Join-Path $wwDst $n) -PathType Leaf)) { Fail "winwdm: its INF names $n, which is not in the folder" }
@@ -2317,6 +2425,9 @@ foreach ($fl in $Flavour) {
     $entries = [ordered]@{
         "SETUP.EXE" = (Join-Path $installerOut "x86\SETUP.EXE")
         "INSTALL.BAT" = (Join-Path $Root "src\installer\INSTALL.BAT")
+    }
+    if ($ReleaseScope -eq "full") {
+        $tools["RDCUWZ31.EXE"] = Join-Path $installerOut "x86\RDCUWZ31.EXE"
     }
     $files = [ordered]@{}
     foreach ($name in $tools.Keys) { $files["tools\rdcuinst\$name"] = $tools[$name] }

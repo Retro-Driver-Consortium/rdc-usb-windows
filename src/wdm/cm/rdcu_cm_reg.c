@@ -219,9 +219,9 @@ static VOID cmQuery(HANDLE key, PCWSTR name, PCM_TAKE take, ULONG text)
 }
 
 #if defined(XHCI_FLAVOUR_QEMU)
-/* A qemu-only test value from the machine-wide key alone (task 50.27's
- * RdcUsbQemuThreadRefCm); 0 when absent or not a REG_DWORD. IRQL:
- * PASSIVE_LEVEL; called by cmThrReference (rdcu_cm_thr.c), no lock held. */
+/* A qemu-only test value from the machine-wide key alone.
+ * Returns 0 when absent or not a REG_DWORD. IRQL: PASSIVE_LEVEL.
+ * Called by cmThrReference and CmKeptQemuInit, no lock held. */
 ULONG CmRegQemuDword(PCWSTR name)
 {
     CM_TAKE take;

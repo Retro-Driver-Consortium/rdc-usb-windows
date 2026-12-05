@@ -57,6 +57,10 @@ For each of the 64 values: the page's range, its default when absent and the num
 | `RdcUsbXhciEventRingTrbs` | `256` to `1024` | `256` | `256` | 256 | 256 | core `xhci_caps.c` `XhciEventRingPick`: absent 256, a DWORD 256 is 256, else 1024; below xHCI 1.0, 256 |
 | `RdcUsbLinkKeep` | `0` to `1` | `1` | `1` | 1 | 1 | `rdcu_hcd_ctl.c` `hcdReadValues`: only 0 off |
 | `RdcUsbSsFlapFallback` | `0` to `1` | `1` | `1` | 1 | 1 | `rdcu_hcd_ctl.c` `hcdReadValues`: only 0 off |
+| `RdcUsbUsb2FlapGuard` | `0` to `1` | `1` | `1` | 1 | 1 | `rdcu_hcd_ctl.c` `hcdReadValues`: only 0 off |
+| `RdcUsbUsb2FlapCount` | `3` to `50` | `6` | `6` | 6 | 6 | `rdcu_hcd_ctl.c` `hcdReadValues`: clamped by the core |
+| `RdcUsbUsb2FlapWindowMs` | `1000` to `120000` | `10000` | `10000` | 10000 | 10000 | `rdcu_hcd_ctl.c` `hcdReadValues`: clamped by the core |
+| `RdcUsbUsb2FlapBackoffMs` | `5000` to `3600000` | `60000` | `60000` | 60000 | 60000 | `rdcu_hcd_ctl.c` `hcdReadValues`: clamped by the core |
 | `RdcUsbXhciCommandCheck` | `0` to `1` | `1` | `1` | 1 | 1 | `rdcu_hcd_ctl.c` `hcdReadValues`: only 0 off |
 | `RdcUsbXhciCommandTimeoutMs` | `1000` to `60000` | `5000` | `5000` | 5000 | 5000 | core `xhci_cmd.c` `XhciCommandTimeoutSet`: 1000 to 60000, else 5000 |
 | `RdcUsbCancelStatus` | `0` to `2` | `1` | `1` | 1 | 1 | core `xhci_pipe.c` `XhciPipeCancelPick`: 0 and 2 as themselves, else 1 |

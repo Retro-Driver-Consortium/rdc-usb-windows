@@ -92,6 +92,16 @@ static int count_of(const char *text, const char *what)
 /* Mentions of the system's Services\USB, as a C string spells it (two
  * backslashes) or plain, not followed by \SilentClasses. The plain form is
  * not counted where it is the tail of the doubled one. */
+static int line_starts_with(const char *text, const char *at, const char *w)
+{
+    const char *ls = at;
+
+    while (ls > text && ls[-1] != '\n') {
+        ls--;
+    }
+    return strncmp(ls, w, strlen(w)) == 0;
+}
+
 static int stray_usb_mentions(const char *text)
 {
     static const char *const forms[2] = { "Services\\\\USB", "Services\\USB" };
@@ -108,6 +118,11 @@ static int stray_usb_mentions(const char *text)
 
             p += fl;
             if (f == 1 && at > text && at[-1] == '\\') {
+                continue;
+            }
+            /* The one named exception: xHCI98's legacy machine key, read
+             * during an xHCI98 upgrade (INST_X98_MW_KEY, eng.c). */
+            if (line_starts_with(text, at, "#define INST_X98_MW_KEY")) {
                 continue;
             }
             if (strncmp(p, list[f], strlen(list[f])) != 0) {
@@ -253,6 +268,16 @@ int main(void)
             free(t);
         }
     }
+    /* The exception is read-only: INST_X98_MW_KEY is used once, in
+     * upg_psw_ready_read, and that function never writes. */
+    CHECK(count_of(eng, "INST_X98_MW_KEY") == 2,
+          "INST_X98_MW_KEY is defined once and used once");
+    fn = function_text(eng, "static int upg_psw_ready_read(");
+    CHECK(fn != NULL && strstr(fn, "INST_X98_MW_KEY") != NULL &&
+          strstr(fn, "RegSetValue") == NULL && strstr(fn, "RegCreateKey") == NULL &&
+          strstr(fn, "RegDeleteValue") == NULL,
+          "xHCI98's legacy machine key is only read, in upg_psw_ready_read");
+    free(fn);
     /* The scripts' and the readmes' sentences name the key a value is set in. */
     for (i = 0; i < sizeof(docs) / sizeof(docs[0]); i++) {
         char *t = slurp(docs[i]);

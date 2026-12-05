@@ -362,6 +362,8 @@ See also the [open coverage list](../testing/untested-release-1.md),
 
 ### Windows 98 SE and ME
 
+- Some UAS drives (seen with an ASMedia `174C:5106` bridge on an Intel 400-series controller) can freeze the system under heavy benchmark loads such as CrystalDiskMark. Workaround: set `RdcUsbForceBulkOnly` to `1` to use Bulk-Only mode for that drive. Fix planned for 0.1.3.0 (issue 0075).
+- An NVMe drive in a Thunderbolt or USB4 enclosure is set up by RDC, but the NVMe driver (`rdc-nvmewin` 3.4) cannot start it (Code 10), and booting with it attached can crash. Support is planned in `rdc-nvmewin` 3.6 (issue 0077).
 - After the uninstall's restart, Windows 98 SE, ME and 2000 find the USB 3 controller again and open their New Hardware wizard; click Next until Finish (Windows then leaves the controller without a driver), then run the uninstall again each time Setup asks for a restart, until it no longer does (Windows 2000 can need up to three runs and two restarts); a run refuses until that wizard is finished.
 - Setup offers only RDC's own storage path for UAS on Windows 98 SE and ME
   in this release. Windows Map mode remains a manual option using Have Disk
@@ -387,6 +389,7 @@ See also the [open coverage list](../testing/untested-release-1.md),
 
 ### Windows ME
 
+- Pulling a USB stick out during a large copy can hang the system after the "Unsafe Removal" message. Use Safely Remove before unplugging. Fix planned for 0.1.3.0 (issue 0076).
 - Plugging and unplugging a USB mouse or other HID device rapidly, over and over, can stop the machine, as under ME's own USB stack.
 - Do not unplug a device while Windows is installing it.
 - Finish copies to a USB disk before standby or hibernation.
@@ -402,6 +405,7 @@ See also the [open coverage list](../testing/untested-release-1.md),
 
 ### Windows 2000, XP and later
 
+- Windows 2000, uninstall: after uninstalling, a staged driver file (`oem*.inf`) and two device entries can remain. They are harmless; Device Manager may show them as unused entries. Fix planned for 0.1.3.0 (issue 0078).
 - After the uninstall's restart, Windows 98 SE, ME and 2000 find the USB 3 controller again and open their New Hardware wizard; click Next until Finish (Windows then leaves the controller without a driver), then run the uninstall again each time Setup asks for a restart, until it no longer does (Windows 2000 can need up to three runs and two restarts); a run refuses until that wizard is finished.
 - Windows 2000, only after an upgrade from xHCI98 has been rolled back: a hidden legacy device entry for the upgrade's finishing step (RDCUFIN) can remain in the registry. It loads nothing.
 - On Windows XP, when the driver signing policy is Warn, staging USB Audio

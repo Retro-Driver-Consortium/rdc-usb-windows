@@ -55,7 +55,10 @@ python tests\guests\rdcu-nt\run_rdcu.py --guest <profile> --base <image> --packa
 QEMU's processes are started by `run_rdcu.py` and ended by it; `pids.txt` lists each one it started.
 
 
-## XP Renesas start probe (18.6-R)
+## Disable and reconnect-loop readings (design record 0225)
+
+- `--disable-read` (`RLEG.CMD`, `:dis`): phase 2 reads the controller's and root hub's status (`DN_DISABLEABLE` is `0x2000`) with nothing attached, with the stick, and with the stick and the keyboard, and does Disable then Enable of the controller with the stick (its drive must come back, a file written before and after reads back) and with the keyboard as well (Windows refuses: error 3758096945). `--ehci-control` with `--device usb-ehci,id=ehc0` gives Windows' own EHCI a keyboard too and reads its status and Disable, the control that shows the refusal is Windows' own.
+- `--flap-read` (`:flap`): a full-speed mouse on root port 2 is deleted and added every 0.15 s from the host (a connect about every 0.3 s); the tree must stand still, the Tree's report (`--tree`, the 64-bit Tree on 64-bit guests) must carry the guard's note and "(on hold)", and after the back-off the release note; then the loop stops and a real replug on the same port and a keyboard must work. `--inf-value RdcUsbUsb2FlapGuard=0` is the guard-off control (a 32-bit guest: the INF's catalog no longer covers it).
 
 Use --renesas norom or --renesas ready with --guest xp and the x86 qemu
 controller built with the [capture fixture](../s5-handback/README.md),

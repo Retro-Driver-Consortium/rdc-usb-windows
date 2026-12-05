@@ -44,6 +44,15 @@ set "XP=%XC%:\PKG\tools\rdcuinst\RDCUINST.EXE"
 rem 64-bit Windows: the installer refuses its 32-bit program there and names
 rem RDCUIN64.EXE, which takes the same switches.
 if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist %XC%:\PKG\tools\rdcuinst\RDCUIN64.EXE set "XP=%XC%:\PKG\tools\rdcuinst\RDCUIN64.EXE"
+rem A 32-bit command processor on 64-bit Windows (Windows 8.1 starts the guest from one) reports x86 and
+rem names the real architecture in PROCESSOR_ARCHITEW6432.
+if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64" if exist %XC%:\PKG\tools\rdcuinst\RDCUIN64.EXE set "XP=%XC%:\PKG\tools\rdcuinst\RDCUIN64.EXE"
+rem XA is the real architecture; bcdedit is 64-bit only, so a 32-bit command processor on 64-bit Windows
+rem reaches it through sysnative.
+set "XA=%PROCESSOR_ARCHITECTURE%"
+if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64" set "XA=AMD64"
+set "XBC=%SystemRoot%\system32\bcdedit.exe"
+if exist %SystemRoot%\sysnative\bcdedit.exe set "XBC=%SystemRoot%\sysnative\bcdedit.exe"
 rem The control reading (README.md, "The control reading"): with X98.TXT on the
 rem medium, xHCI98's own console installer from the medium's X98 folder is run
 rem in place of RDCUINST /yes, its driver is the one looked for, and its test
@@ -59,11 +68,11 @@ if exist %XL%\P5.ON goto ph5
 if exist %XL%\P4.ON goto ph4
 if exist %XL%\P3.ON goto ph3
 if exist %XL%\P2.ON goto ph2
-if /i not "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto ph1
+if /i not "%XA%"=="AMD64" goto ph1
 if exist %XL%\P1S.ON goto ph1
 echo x>%XL%\P1S.ON
 echo E0 PHASE 0 signing>COM1
-if not exist %SystemRoot%\system32\bcdedit.exe (
+if not exist "%XBC%" (
     >COM1 echo E0 NOTE signing no bcdedit: test-signing mode not set
     goto ph1
 )
@@ -72,9 +81,9 @@ set "XE1=%ERRORLEVEL%"
 certutil -addstore -f TrustedPublisher %XCER% >>%XL%\CERT.TXT 2>&1
 >COM1 echo E0 EXIT signing-cert %XE1% %ERRORLEVEL%
 call :send signing-cert %XL%\CERT.TXT
-bcdedit /set testsigning on >%XL%\BCD.TXT 2>&1
+"%XBC%" /set testsigning on >%XL%\BCD.TXT 2>&1
 >COM1 echo E0 EXIT signing-bcdedit %ERRORLEVEL%
-bcdedit /enum {current} >>%XL%\BCD.TXT 2>&1
+"%XBC%" /enum {current} >>%XL%\BCD.TXT 2>&1
 call :send signing-bcdedit %XL%\BCD.TXT
 goto off
 
@@ -145,7 +154,9 @@ rem ---------------------------------------------------------------- phase 2
 :ph2
 echo x>%XL%\P3.ON
 echo E0 PHASE 2 root>COM1
-if exist %SystemRoot%\System32\drivers\%XDRV% (
+set "XDD=%SystemRoot%\System32\drivers"
+if exist %SystemRoot%\sysnative\drivers set "XDD=%SystemRoot%\sysnative\drivers"
+if exist %XDD%\%XDRV% (
     echo E0 CHECK driver-file PASS>COM1
 ) else (
     echo E0 CHECK driver-file FAIL no %XDRV% in System32\drivers>COM1
@@ -208,19 +219,31 @@ call :kbd kbd-enable
 call :mouse mouse-enable
 ping -n 31 127.0.0.1 >NUL 2>&1
 call :snap enabled
+call :regsnap before-remove
 call :cm remove
+call :regsnap after-remove
 ping -n 21 127.0.0.1 >NUL 2>&1
 call :gone stick-removed
 call :snap removed
 call :veto removed
 "%XCM%" rescan >%XL%\CMS.TXT 2>&1
->COM1 echo E0 EXIT cm-rescan %ERRORLEVEL%
+set "XRE=%ERRORLEVEL%"
+call :regsnap after-rescan
+>COM1 echo E0 EXIT cm-rescan %XRE%
 call :send cm-rescan %XL%\CMS.TXT
+call :rescanfix
 call :stick stick-rescan 420 RAND4.BIN
 call :kbd kbd-rescan
 call :mouse mouse-rescan
 ping -n 61 127.0.0.1 >NUL 2>&1
+call :regsnap settled
 call :snap rescanned
+rem The driver ranking of the re-detected controller: setupapi's own lines, Vista and later.
+if exist %SystemRoot%\inf\setupapi.dev.log findstr /i /c:"Rank" /c:"Signer Score" /c:"Selected driver" /c:"Driver Node" /c:"Section start" /c:"rdcuxhci" /c:"usbxhci" %SystemRoot%\inf\setupapi.dev.log >%XL%\SETUPAPI-RANK.TXT 2>&1
+call :send setupapi-rank %XL%\SETUPAPI-RANK.TXT
+rem The whole setupapi log of the boot, for the driver search after the rescan (what a node's absence or a signature
+rem line says is in it).
+call :send setupapi-full %SystemRoot%\inf\setupapi.dev.log
 ping -n 31 127.0.0.1 >NUL 2>&1
 goto off
 
@@ -228,6 +251,9 @@ rem ---------------------------------------------------------------- phase 3
 :ph3
 echo x>%XL%\P4.ON
 echo E0 PHASE 3 hub>COM1
+rem The setupapi log at the start of the next boot: the driver search for the controller the rescan re-detected (the
+rem first log was read right after the rescan and held no install section for it).
+call :send setupapi-boot3 %SystemRoot%\inf\setupapi.dev.log
 call :bind boot3
 if not defined XBOUND call :rebind
 call :snap boot3
@@ -569,17 +595,44 @@ if not errorlevel 1 goto rebind1
 ver | find " 6.3." >NUL
 if errorlevel 1 goto :eof
 :rebind1
->COM1 echo E0 RUN reinstall
+>COM1 echo E0 RUN reinstall%1
 if exist %XC%:\QEMU.TXT goto rebindq
 "%XP%" /yes /xhci /nopause /notray /log %XL%\INSTALL3.LOG >%XL%\INSTALL3.TXT 2>&1 <NUL
 goto rebindy
 :rebindq
 call %XC%:\QINSTALL.CMD >%XL%\INSTALL3.LOG 2>&1
 :rebindy
->COM1 echo E0 EXIT reinstall %ERRORLEVEL%
-call :send reinstall %XL%\INSTALL3.LOG
+>COM1 echo E0 EXIT reinstall%1 %ERRORLEVEL%
+call :send reinstall%1 %XL%\INSTALL3.LOG
 ping -n 61 127.0.0.1 >NUL 2>&1
-call :bind reinstall
+call :bind reinstall%1
+goto :eof
+
+rem :rescanfix - Windows 8.1 and 10 only (documented, issue 0030: not an RDC fault). A remove and rescan of the
+rem controller returns it to Windows' own USBXHCI. The rescan is checked for that (rescan-inbox), then the
+rem package is put back with Setup /xhci (reinstall-rescan, bind-reinstall-rescan), so that the stick, the
+rem keyboard and the mouse are read after the rescan on this project's driver. No fault is counted for the return.
+:rescanfix
+if exist %XC%:\X98.TXT goto :eof
+ver | find " 10." >NUL
+if not errorlevel 1 goto rescanfix1
+ver | find " 6.3." >NUL
+if errorlevel 1 goto :eof
+:rescanfix1
+cscript //nologo %XC%:\E0LIST.VBS >%XL%\BIND.TXT 2>&1
+findstr /c:"VEN_1B36&DEV_000D" %XL%\BIND.TXT | findstr /i /c:"service=usbxhci " >NUL
+if not errorlevel 1 (
+    >COM1 echo E0 CHECK rescan-inbox PASS the controller is on USBXHCI after the rescan, as documented
+    call :rebind -rescan
+    goto :eof
+)
+findstr /c:"VEN_1B36&DEV_000D" %XL%\BIND.TXT | findstr /c:"service=%XSVC% " >NUL
+if not errorlevel 1 (
+    >COM1 echo E0 NOTE rescan-inbox the controller stayed on %XSVC% after the rescan, no reinstall needed
+    goto :eof
+)
+>COM1 echo E0 CHECK rescan-inbox FAIL the controller is on neither USBXHCI nor %XSVC% after the rescan
+call :rebind -rescan
 goto :eof
 
 rem :veto name - Vista and later: the newest Kernel-PnP events of the
@@ -677,7 +730,7 @@ set "XOP=%1"
 if "%1"=="disable-nostick" set "XOP=disable"
 if "%1"=="disable-nohid" set "XOP=disable"
 set "XTOOL=%XCM%"
-if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist "%XT%" set "XTOOL=%XT%"
+if /i "%XA%"=="AMD64" if exist "%XT%" set "XTOOL=%XT%"
 "%XTOOL%" %XOP% "%XHC%" >%XL%\CM.TXT 2>&1
 set "XCMEXIT=%ERRORLEVEL%"
 >COM1 echo E0 EXIT cm-%1 %XCMEXIT%
@@ -749,6 +802,13 @@ if defined XS (
 ) else (
     >COM1 echo E0 NOTE %1 no drive with TESTDATA.BIN
 )
+goto :eof
+
+:regsnap
+rem The controller's Enum key (Service, Driver, ConfigFlags, filters) and the class key it names, at this point
+rem (8.1 and 10 return the controller to the inbox driver after a remove and rescan).
+reg query "HKLM\SYSTEM\CurrentControlSet\Enum\PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01" /s >%XL%\REGSNAP.TXT 2>&1
+call :send regsnap-%1 %XL%\REGSNAP.TXT
 goto :eof
 
 :send

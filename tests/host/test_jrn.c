@@ -43,6 +43,7 @@ typedef struct FIXT {
     int Flushes;
     int FailDurable;
     int FailApplyNew;
+    int ClearDeviceOnApply;
     int ReadOther;                  /* Read gives other data            */
     int GetHeadUnread;
     int ExistsUnread;
@@ -220,6 +221,10 @@ static int f_apply(void *c, int kind, const char *t, const char *data)
         (fx.FailUndo0 && i == 0 && !isupper_text(data))) {
         return 0;
     }
+    if (fx.ClearDeviceOnApply && kind == JRN_K_DEVICE && isupper_text(data)) {
+        strcpy(fx.TVis[i], "-");
+        return 0;
+    }
     if (!isupper_text(data)) {
         fx.UndoApplied = 1;
     }
@@ -367,7 +372,7 @@ static JRN_IO io = {
     f_marker, f_mmake, f_mdrop, f_trig, f_tset, f_tdel, f_rget, f_rput, f_rdel, f_log
 };
 static JRN_OPS ops = {
-    NULL, o_check, o_remove, o_readback, o_flushall, o_ours, o_left
+    NULL, o_check, o_remove, o_readback, o_flushall, o_ours, o_left, 0
 };
 
 static const char *const tnames[3] = { "SYSTEM\\Svc\\xhcihlpr|Start", "PCI\\VEN_1B21&DEV_1142\\4&1",
@@ -1406,11 +1411,47 @@ static void undo_lines(void)
     }
 }
 
+static void unbound_device(void)
+{
+    JRN_ENTRY e;
+    JRN_OPS setupx = ops;
+    int scenario;
+    int outcome;
+
+    setupx.RestoreUnbound = 1;
+    for (scenario = 0; scenario < 4; scenario++) {
+        fresh();
+        targets();
+        fx.DevNoBoot = fx.ClearDeviceOnApply = 1;
+        CHECK(inst_jrn_begin(&j, &io, scenario == 3 ? &ops : &setupx, "u1"),
+              "begin a device install that will clear the binding");
+        entry(&e, 1);
+        CHECK(!inst_jrn_change(&j, &e) && strcmp(fx.TVis[1], "-") == 0,
+              "a failed device install leaves an intended entry and no binding");
+        if (scenario == 1) {
+            strcpy(fx.TVis[1], "other");
+        }
+        fx.UndoRead = scenario == 2 ? 2 : 0;
+        outcome = inst_jrn_rollback(&j, "stage 1 did not complete");
+        if (scenario == 0) {
+            CHECK(outcome == JRN_T_ROLLED && strcmp(fx.TDisk[1], tformer[1]) == 0 &&
+                  fx.OursRemoved && strstr(fx.Log, "upgrade rollback: put back:"),
+                  "SetupX rollback reinstalls and verifies the former binding");
+        } else {
+            CHECK(outcome == JRN_T_RBFAILED && !fx.OursRemoved && fx.Trigger &&
+                  fx.UndoApplied == (scenario == 2) &&
+                  strstr(fx.Log, "upgrade rollback: put back:") == NULL,
+                  "a third binding, failed read-back or non-SetupX empty binding stays open");
+        }
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     undo_lines();
+    unbound_device();
     cases();
     deferred();
     wininit();
