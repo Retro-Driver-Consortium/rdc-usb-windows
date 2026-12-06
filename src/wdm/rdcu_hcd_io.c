@@ -680,10 +680,11 @@ static ULONG hcdUxLimit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev)
 /* A transfer for a request: its page list's room (the pages a piece spans
  * at most: the request's span, held to the piece's room for a request the
  * split cuts), an isochronous URB's packets and their USBD words, all in
- * one block of the pool, zeroed; NULL when the pool refuses. IRQL:
+ * one block of the pool, zeroed. A measured bulk transfer has its stamp
+ * after the page list. NULL when the pool refuses. IRQL:
  * <= DISPATCH_LEVEL; no lock held. */
 static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
-                                ULONG limit)
+                                ULONG limit, int measure)
 {
     PHCD_URB_XFER u;
     PUCHAR b;
@@ -708,6 +709,9 @@ static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
     }
     bytes = (ULONG)sizeof(HCD_URB_XFER) + pages * (ULONG)sizeof(RDCU_DEVADDR) +
             packets * (ULONG)(sizeof(RDCU_ISO_PACKET) + sizeof(RDCU_U32));
+    if (measure) {
+        bytes += sizeof(XHCI_XSTAT_STAMP);
+    }
     u = (PHCD_URB_XFER)HcdPoolAlloc(bytes);
     if (u == NULL) {
         return NULL;
@@ -840,7 +844,9 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
     /* The transfer: a refused allocation completes the URB as the
      * adapter's own refused node would (RDCU_E_NOMEM; question 1409). */
     limit = hcdUxLimit(hc, dev);
-    u = hcdUxAlloc(req, urb, limit);
+    u = hcdUxAlloc(req, urb, limit,
+                   hc->PerfEnabled && pipeType == XHCI_PIPE_XFER_BULK &&
+                   !req->Control && (req->Flags & HCD_IO_ISOCH) == 0);
     usbd = HCD_USBD_NO_MEMORY;
     if (u == NULL) {
         (VOID)InterlockedIncrement((PLONG)&hc->UxAllocFailed);
@@ -922,6 +928,40 @@ static VOID hcdUxIsoCopyOut(PHCD_URB_XFER u, PUCHAR va)
     }
 }
 
+/* Count the bytes copied by hcdUxIsoCopyOut, only when enabled.
+ * IRQL: <= DISPATCH_LEVEL; takes no lock. */
+static ULONG hcdUxIsoCopied(PHCD_URB_XFER u)
+{
+    const RDCU_ISO_PACKET *p;
+    RDCU_WSVC_U32 off;
+    ULONG i, copied;
+
+    copied = 0;
+    for (i = 0; i < u->X.Xfer.PacketCount && i < u->PacketRoom; i++) {
+        p = &u->X.Xfer.Packets[i];
+        if (RdcuWsvcIsoSpan(u->PieceStart, u->Piece, (RDCU_WSVC_U32)p->Offset,
+                            (RDCU_WSVC_U32)p->Actual, &off)) {
+            copied += (ULONG)p->Actual;
+        }
+    }
+    return copied;
+}
+
+/* The byte total is read as a pair under the controller lock. IRQL:
+ * <= DISPATCH_LEVEL, no lock held on entry. */
+static VOID hcdUxBounceBytes(PHCD_CONTROLLER hc, ULONG in, ULONG bytes)
+{
+    KIRQL oldIrql;
+
+    XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
+    if (in) {
+        HcdPerfAdd64(&hc->Perf.InLo, &hc->Perf.InHi, bytes);
+    } else {
+        HcdPerfAdd64(&hc->Perf.OutLo, &hc->Perf.OutHi, bytes);
+    }
+    XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
+}
+
 /* A piece's map given back: its registers flushed and freed, or, for a
  * piece that went by a bounce block, an IN's bytes copied out to the
  * client's buffer. Returns 0 when an IN's copy could not map the client's
@@ -956,6 +996,9 @@ static ULONG hcdUxPieceUndo(PHCD_URB_XFER u, ULONG actual)
          * each packet's received bytes copied at its own offset, those
          * outside the piece not at all. */
         hcdUxIsoCopyOut(u, va);
+        if (hc->PerfEnabled) {
+            hcdUxBounceBytes(hc, 1, hcdUxIsoCopied(u));
+        }
         return 1;
     }
     if (actual > u->Piece) {
@@ -963,6 +1006,9 @@ static ULONG hcdUxPieceUndo(PHCD_URB_XFER u, ULONG actual)
     }
     for (i = 0; i < actual; i++) {
         va[i] = u->Bounce[i];
+    }
+    if (hc->PerfEnabled) {
+        hcdUxBounceBytes(hc, 1, actual);
     }
     return 1;
 }
@@ -1046,6 +1092,29 @@ static HCD_WORK_ROUTINE(hcdUxBounceFreeWork)
 #define HCD_UX_END_DONE     0UL     /* the callback's end                  */
 #define HCD_UX_END_REFUSED  1UL     /* ended before the core had a piece   */
 
+XHCI_C_ASSERT(io_stamp_after_urb, sizeof(HCD_URB_XFER) % 4 == 0);
+XHCI_C_ASSERT(io_stamp_after_pages, sizeof(RDCU_DEVADDR) % 4 == 0);
+
+/* Only measured URBs have room here. No URB outlives a controller start,
+ * and PerfEnabled is set before admission. IRQL: <= DISPATCH_LEVEL;
+ * takes no lock. */
+static XHCI_XSTAT_STAMP *hcdUxStamp(PHCD_URB_XFER u)
+{
+    return (XHCI_XSTAT_STAMP *)(PUCHAR)(u->Pages + u->PageRoom);
+}
+
+/* Account the callback's stamp under the transfer lock that settles the
+ * piece. Only a stamped callback calls this. IRQL: DISPATCH_LEVEL;
+ * XferLock held, no other lock taken. */
+static VOID hcdUxPerfDone(PHCD_URB_XFER u, const XHCI_XSTAT_STAMP *ended)
+{
+    PHCD_CONTROLLER hc;
+
+    hc = u->Controller;
+    HcdPerfInterval(&hc->Perf, hcdUxStamp(u), ended);
+    (VOID)InterlockedIncrement((PLONG)&hc->PerfActivity);
+}
+
 /*
  * The URB's end (section 6.2, the callback's three ends), from its last
  * piece's callback or from a refusal before the core had a piece: its
@@ -1061,7 +1130,8 @@ static HCD_WORK_ROUTINE(hcdUxBounceFreeWork)
  * has already returned the work item. Free the transfer when its
  * references are gone. IRQL: <= DISPATCH_LEVEL; no lock held.
  */
-static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how)
+static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how,
+                     const XHCI_XSTAT_STAMP *ended)
 {
     PHCD_CONTROLLER hc;
     PHCD_USB_DEVICE dev;
@@ -1104,6 +1174,9 @@ static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how)
     bounceBytes = 0;
     bounceLater = 0;
     KeAcquireSpinLock(&hc->XferLock, &oldIrql);
+    if (ended != NULL) {
+        hcdUxPerfDone(u, ended);
+    }
     u->State = HCD_UX_ENDED;
     RemoveEntryList(&u->Link);
     /* A transfer told kept never ends here: its block stays with it for
@@ -1182,7 +1255,7 @@ static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how)
 static VOID hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd)
 {
     (VOID)hcdUxPieceUndo(u, 0);
-    hcdUxEnd(u, usbd, u->Split.Done, HCD_UX_END_REFUSED);
+    hcdUxEnd(u, usbd, u->Split.Done, HCD_UX_END_REFUSED, NULL);
 }
 
 /*
@@ -1215,7 +1288,7 @@ static VOID hcdUxPieceStart(PHCD_URB_XFER u)
     u->State = HCD_UX_MAPPING;
     KeReleaseSpinLock(&hc->XferLock, oldIrql);
     if (latched) {
-        hcdUxEnd(u, HCD_USBD_CANCELED, u->Split.Done, HCD_UX_END_REFUSED);
+        hcdUxEnd(u, HCD_USBD_CANCELED, u->Split.Done, HCD_UX_END_REFUSED, NULL);
         return;
     }
     if (u->Control || u->Isoch || u->Length == 0) {
@@ -1228,7 +1301,7 @@ static VOID hcdUxPieceStart(PHCD_URB_XFER u)
                               &last);
         if (r != 1) {
             hcdUxEnd(u, HCD_USBD_INVALID_PARAMETER, u->Split.Done,
-                     HCD_UX_END_REFUSED);
+                     HCD_UX_END_REFUSED, NULL);
             return;
         }
         u->PieceStart = u->NextStart;
@@ -1328,6 +1401,10 @@ static HCD_WORK_ROUTINE(hcdUxBounceWork)
     }
     KeRaiseIrql(DISPATCH_LEVEL, &raised);
     if (va == NULL) {
+        if (hc->PerfEnabled && (u->Bounce == NULL || pages > u->PageRoom ||
+                               u->Piece > u->BounceBytes)) {
+            (VOID)InterlockedIncrement((PLONG)&hc->Perf.Refused);
+        }
         hcdUxPieceRefused(u, HCD_USBD_NO_MEMORY);
     } else {
         if (u->X.Xfer.Direction == RDCU_DIR_OUT) {
@@ -1343,7 +1420,12 @@ static HCD_WORK_ROUTINE(hcdUxBounceWork)
         u->X.Xfer.PageCount = pages;
         u->X.Xfer.PageOffset = 0;
         u->PieceBounced = 1;
-        (VOID)InterlockedIncrement((PLONG)&hc->UxBounced);
+        if (hc->PerfEnabled) {
+            if (u->X.Xfer.Direction == RDCU_DIR_OUT) {
+                hcdUxBounceBytes(hc, 0, u->Piece);
+            }
+            (VOID)InterlockedIncrement((PLONG)&hc->UxBounced);
+        }
         hcdUxSubmitPiece(u);
     }
     KeLowerIrql(raised);
@@ -1474,6 +1556,11 @@ static VOID hcdUxSubmitPiece(PHCD_URB_XFER u)
                 u->X.Bot.SubmitBytes = XHCI_BOT_CBW_BYTES;
             }
         }
+        if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&
+            !u->Control && !u->Isoch) {
+            (VOID)InterlockedIncrement((PLONG)&hc->PerfActivity);
+            HcdTscStamp(hcdUxStamp(u));
+        }
         status = RdcuXferSubmit(ph, t);
     }
     call = 0;
@@ -1519,6 +1606,8 @@ static VOID hcdUxDone(RDCU_XFER *t)
     RDCU_WSVC_I32 end;
     RDCU_STATUS status;
     KIRQL oldIrql;
+    XHCI_XSTAT_STAMP ended;
+    const XHCI_XSTAT_STAMP *stamp;
     ULONG actual;
     ULONG moved;
     ULONG latched;
@@ -1531,6 +1620,12 @@ static VOID hcdUxDone(RDCU_XFER *t)
         return;
     }
     hc = u->Controller;
+    stamp = NULL;
+    if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&
+        !u->Control && !u->Isoch) {
+        HcdTscStamp(&ended);
+        stamp = &ended;
+    }
     status = t->Status;
     actual = (ULONG)t->Actual;
     usbd = (LONG)RdcuWsvcUrbUsbd((RDCU_WSVC_I32)(ULONG)t->Core[1],
@@ -1563,6 +1658,10 @@ static VOID hcdUxDone(RDCU_XFER *t)
     if (!u->Control && !u->Isoch && u->Length != 0) {
         KeAcquireSpinLock(&hc->XferLock, &oldIrql);
         latched = u->Latched;
+        if (stamp != NULL) {
+            hcdUxPerfDone(u, stamp);
+            stamp = NULL;
+        }
         KeReleaseSpinLock(&hc->XferLock, oldIrql);
         end = RDCU_WSVC_OK;
         r = RdcuWsvcSplitAfter(&u->Split, (int)u->Last,
@@ -1579,7 +1678,7 @@ static VOID hcdUxDone(RDCU_XFER *t)
             usbd = HCD_USBD_CANCELED;
         }
     }
-    hcdUxEnd(u, usbd, moved, HCD_UX_END_DONE);
+    hcdUxEnd(u, usbd, moved, HCD_UX_END_DONE, stamp);
 }
 
 /* ---- The device's gate (section 6.3, the request path's calls) ------- */

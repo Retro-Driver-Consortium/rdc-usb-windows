@@ -89,9 +89,11 @@ The Tree is matched to the driver's present layout, the first change after its a
 
 No offset table is needed for this: the snapshot's header is read as a structure checked by its own `HeaderBytes`, and the HCD region says where each block lies. The extension image the snapshot saves as its `.BIN` is decoded only against an offset table made from the driver's tree, which xHCI98 makes with `scripts/vm-matrix/gen-offsets.ps1` (one `offsetof` per field its `XHCI_DBG_VALUE_CHANGED` print sites name, compiled and run, written to `offsets-hcd.txt`); neither the Tree nor the installer reads one, and nothing of that generator has come.
 
-The files that hold a layout of the driver's, for any later change of it: `rdcu_tr_snap.c` (the header, the region positions, the codes duplicated from `xhci_poll.h`, `xhci_msi.h`, `xhci_hlpr.h` and `xhci_tol.h`, which the core's `test_snap` holds to the driver's), `rdcu_tr_log.h` and `rdcu_tr_log.c` (the schema, the header's size, the query answer's `XHQ_*` from `rdcu_qry.h`), `rdcu_tr_hcctr.h` (the counter block's field order), `rdcu_tr_ctx.c` (the stream contexts and trace regions), `rdcu_tr_cms.c` (the connection manager's snapshot image, `rdcu_cm_snap.h`). The installer holds none.
+The files that hold a layout of the driver's, for any later change of it: `rdcu_tr_snap.c` (the header, the region positions, the codes duplicated from `xhci_poll.h`, `xhci_msi.h`, `xhci_hlpr.h` and `xhci_tol.h`), `rdcu_tr_log.h` and `rdcu_tr_log.c` (the schema, the header's size, the query answer's `XHQ_*` from `rdcu_qry.h`), `rdcu_tr_hcctr.h` (the counter block's field order), `rdcu_tr_ctx.c` (the stream contexts and trace regions), `rdcu_tr_cms.c` (the connection manager's snapshot image, `rdcu_cm_snap.h`). The installer holds none.
 
-Not carried: rdc-usb-core's `test_snap`.
+The core's test_xhci_snap suite checks the HCD region layout. This tree's host `test_snap` checks the Windows performance append and its offsets (design record 0247). Neither suite checks the polling, MSI, helper and tolerance codes duplicated in `rdcu_tr_snap.c`.
+
+References in `rdcu_tr_snap.c` to `test\test_snap.c` refer to xHCI98's original suite. It checks those codes and needs the bus driver's private `xhci98_xfer.h`.
 
 ## Questions for the maintainers
 

@@ -43,9 +43,11 @@ Setup installs on Windows 98 first edition, 98 SE and ME, and on Windows 2000, X
 
 On Windows 8, 8.1 and 10, Setup offers the Thunderbolt / USB4 connection manager. The RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them.
 
+Setup installs on Windows 95 and Windows NT 3.1 to 4.0 only where rdc-winwdm 1.2 is installed ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm 1.2 and where it is found. **Draft wording.**
+
 Setup does not install on:
 
-- Windows 95 and Windows NT 3.1 to 4.0: Setup stops before any change, saying this system is supported from release 2.
+- Windows 95 with the OSR 2.1 USB supplement: Setup stops before any change and leaves the supplement serving every controller.
 - Windows 11 (build 22000 and later): Setup stops before any change, saying the package does not support this Windows.
 
 See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md) for the later-release routes.
@@ -96,7 +98,7 @@ NVMe drives behind Thunderbolt or USB4 need a separate NVMe driver. On Windows 9
 
 **Draft wording.** Setup copies all drivers for this Windows to the install folder. Only the ticked drivers are staged so Windows can install them automatically. For Have Disk or Update Driver, browse to the driver's folder under USBDRV in the install folder. Choose 98-me on Windows 98 SE or ME, nt-x86 on 32-bit NT, or nt-x64 on 64-bit NT. Unticking a driver on a later run keeps its Have Disk files.
 
-- Basic drivers start ticked where Windows needs them. UAS starts ticked on 98 SE, ME, 2000, XP, Vista and 7 when carried. Windows 8 and later use their own UAS driver.
+- Basic drivers start ticked where Windows needs them. UAS starts ticked on 98 SE, ME, 2000, XP, Vista and 7 when carried. Windows 8 and later use their own UAS driver. Where RDC UAS is offered, its initial selection follows the USB 3.0 (xHCI) choice.
 - Class drivers start ticked on a first install. USB audio and USB MIDI are one box, "USB Audio and MIDI (UAC 1.0, 2.0 and 3.0)": ticking it stages both rdcuaud and rdcumidi, so a device that offers only a MIDI interface still binds rdcumidi, and clearing it stages neither. An earlier install that had only one of the two staged starts with the box ticked, and the next run stages both. The USB Audio 1.0 test driver (rdcuuac1) is not offered anywhere: on 98 SE Setup copies it to the USBDRV\test folder in the install folder and never stages or binds it.
 - Manufacturer drivers start unticked on a first install. Setup names the matching devices it detects. The Manufacturer drivers with no device present are listed under Other manufacturer drivers, one box each. Each box carries a generic label for the driver (for the Windows 2000 CDC driver, "USB serial boards (RDC)"), not a caption taken from the INF. The Other manufacturer drivers header box ticks or clears only those boxes, the drivers of absent devices; the drivers of detected devices have their own boxes. The page is not shown on Windows 7 and later, which have none.
 

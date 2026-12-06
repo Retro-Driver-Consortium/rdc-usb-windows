@@ -283,8 +283,9 @@ static void test_text(void)
 
     inst_wwdm_text(WWDM_SYS_NT3, WWDM_NO_KEY, "Services\\WDMHOST", m, sizeof(m));
     CHECK_STR(m, "This Windows needs rdc-winwdm, installed first, and it was not found: "
-                 "Services\\WDMHOST is not in the registry. Install rdc-winwdm from its release "
-                 "archive (SETUP.EXE in its NT3 folder), restart Windows, then run this Setup "
+                 "Services\\WDMHOST is not in the registry. Install rdc-winwdm first "
+                 "(from the releases of github.com/Retro-Driver-Consortium/"
+                 "rdc-winwdm; SETUP.EXE in its NT3 folder), restart Windows, then run this Setup "
                  "again. Nothing has been changed.", "NT 3.x, no key: the NT3 folder");
     inst_wwdm_text(WWDM_SYS_NT4, WWDM_DISABLED, "WDMHOST", m, sizeof(m));
     CHECK(strstr(m, "not found: its service WDMHOST is disabled. ") != NULL, "NT 4.0 disabled");

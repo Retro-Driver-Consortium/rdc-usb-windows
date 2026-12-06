@@ -4,8 +4,7 @@
  *
  * Reached from the engine where design record 0054's check found
  * rdc-winwdm's WDMHOST.SYS on NT 3.1 to 4.0. Before any change: the run's
- * guard, WINUSB's NT driver (question 1193; its earlier service name,
- * question 1319), the package folder winwdm\ and its INFs, the boxes
+ * guard, the package folder nt3-4\ and its INFs, the boxes
  * (design record 0002, section 8.8), Services\<NAME> of each driver
  * (question 1321) and usbd.sys (design record 0024, sections 8 and 9). The
  * plan is said; /list stops there, the window says the console installs
@@ -753,6 +752,7 @@ typedef struct _NTW_PLAN {
     char BootSource[MAX_PATH + 1];  /* replacement in BOOT for this NT      */
 } NTW_PLAN;
 
+#if !defined(RDCU_NOBOOT) && !defined(RDCU_SCOPE_98UP)
 /* A system installed from the NT driver disk (question 1696): whether the
  * boot piece's service is there, and where its file is. 1 there, 0 not,
  * -1 not read. */
@@ -785,6 +785,7 @@ static int boot_read(char *path, size_t cap)
     }
     return 1;
 }
+#endif
 
 static void plan_free(NTW_PLAN *p)
 {
@@ -796,17 +797,21 @@ static void plan_free(NTW_PLAN *p)
     }
 }
 
-/* The package file local's path in winwdm\, by instPkgFiles (question
- * 1263): NULL where the table names none. */
+/* The package file local's path in nt3-4\ or, for a class file, in
+ * USBDRV\<class>\nt3-4\, by instPkgFiles (question 1263): 0
+ * where the table names none. */
 static int pkg_path(const NTW_PLAN *p, const char *local, char *out,
                     size_t cap)
 {
-    const char *rel = inst_pkg_rel(INST_FAM_WW, local);
+    const char *rel = inst_pkg_rel(INST_FAM_NT34, local);
 
     if (rel == NULL) {
         return 0;
     }
-    return join(out, cap, p->Root, inst_family_dir(INST_FAM_WW)) &&
+    if (inst_starts(rel, "USBDRV\\")) {
+        return join(out, cap, p->Root, rel);
+    }
+    return join(out, cap, p->Root, inst_family_dir(INST_FAM_NT34)) &&
            join(out, cap, out, rel);
 }
 
@@ -834,37 +839,6 @@ static int guard_take(void)
         say("Another Setup is running. Let it finish, then run this one "
             "again. Nothing has been changed.\n");
         return 0;
-    }
-    return 1;
-}
-
-/* WINUSB's NT driver under each of its names (questions 1193 and 1319). */
-static int winusb_check(void)
-{
-    static const char *const names[2] = { "winusbnt", "usbnt" };
-    char path[NTI_PATH];
-    char text[512];
-    int i;
-
-    for (i = 0; i < 2; i++) {
-        int key;
-        int start;
-        unsigned long type;
-        unsigned long value;
-        int scm = scm_state(names[i]);
-        int v;
-        if (!join(path, sizeof(path), NTI_SVC_ROOT, names[i])) {
-            return 0;
-        }
-        key_start(path, &key, &start, &type, &value);
-        v = inst_nt_winusb(scm, key, start, type, value);
-        logl("winusb: %s: scm %d, key %d, Start %d (type %lu, %lu): %d\n",
-             names[i], scm, key, start, type, value, v);
-        if (v != NTI_WU_NONE) {
-            inst_nt_winusb_text(names[i], v, text, sizeof(text));
-            reject("%s\n", text);
-            return 0;
-        }
     }
     return 1;
 }
@@ -1165,14 +1139,17 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             "from it.\n");
         return 0;
     }
+    /* winwdm, the folder the older systems' files were in before nt3-4,
+     * is accepted for it so that a script that names it keeps working. */
     if (r->Dir != NULL && r->Dir[0] != '\0' &&
-        !inst_eq(r->Dir, inst_family_dir(INST_FAM_WW)) &&
-        !inst_eq(r->Dir, inst_family_dir(INST_FAM_NT86))) {
+        !inst_eq(r->Dir, inst_family_dir(INST_FAM_NT34)) &&
+        !inst_eq(r->Dir, inst_family_dir(INST_FAM_NT86)) &&
+        !inst_eq(r->Dir, "winwdm")) {
         reject("/dir %s: on this Windows the package's folder is %s.\n", r->Dir,
-            inst_family_dir(INST_FAM_WW));
+            inst_family_dir(INST_FAM_NT34));
         return 0;
     }
-    if (!join(p->Ww, sizeof(p->Ww), p->Root, inst_family_dir(INST_FAM_WW)) ||
+    if (!join(p->Ww, sizeof(p->Ww), p->Root, inst_family_dir(INST_FAM_NT34)) ||
         GetSystemDirectoryA(p->Sys, sizeof(p->Sys)) == 0 ||
         !join(p->Drv, sizeof(p->Drv), p->Sys, "drivers")) {
         reject("Setup could not make its folders' names. Nothing has been "
@@ -1293,12 +1270,11 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
         reject("The package's %s folder holds none of this Windows' INFs "
             "(rdcuxhcw.inf, rdcuehcw.inf, rdcucmw.inf). Unzip the whole "
             "package. Nothing has been changed.\n",
-            inst_family_dir(INST_FAM_WW));
+            inst_family_dir(INST_FAM_NT34));
         return 0;
     }
     /* The boxes (design record 0002, section 8.8): no controller can be
-     * listed here, and the known stack was looked for and is not there
-     * (winusb_check); a type's box starts ticked, ours where this
+     * listed here; a type's box starts ticked, ours where this
      * project's driver for it is installed. */
     for (t = 0; t < NTI_TYPES; t++) {
         STK_BOX b;
@@ -1642,6 +1618,13 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             free(m);
         }
     }
+#if defined(RDCU_NOBOOT) || defined(RDCU_SCOPE_98UP)
+    /* This scope carries no boot piece: neither the driver disk's key nor a
+     * BOOT tree takes part in an ordinary install. */
+    p->Boot = 0;
+    p->BootPath[0] = '\0';
+    p->BootSource[0] = '\0';
+#else
     /* A system installed from the NT driver disk (question 1696). */
     p->Boot = boot_read(p->BootPath, sizeof(p->BootPath));
     if (p->Boot < 0) {
@@ -1655,6 +1638,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     }
     logl("ntinst: %s: %d, the piece's file %s\n", NTI_BOOT_KEY, p->Boot,
          p->BootPath);
+#endif
     return 1;
 }
 
@@ -1663,8 +1647,7 @@ static void plan_say(const NTW_PLAN *p, int held)
     int t;
     int i;
 
-    say("The boxes (no controller can be listed on this Windows; "
-        "WINUSB's NT driver is not installed):\n");
+    say("The boxes (no controller can be listed on this Windows):\n");
     for (t = 0; t < NTI_TYPES; t++) {
         if (!p->Carried[t]) {
             continue;
@@ -3042,9 +3025,6 @@ static int ntw_run_body(NTW_RUN *r)
     NTW_PLAN *p;
     int code;
 
-    if (!winusb_check()) {
-        return INST_EXIT_REFUSED;
-    }
     if (r->Uninstall) {
         return run_uninstall(r);
     }
@@ -3133,7 +3113,7 @@ int inst_ntw_prepare(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED **held,
     int code = ntw_start(r, f);
     int i;
 
-    if (code >= 0 || !reading() || !winusb_check()) {
+    if (code >= 0 || !reading()) {
         return INST_EXIT_REFUSED;
     }
     p = (NTW_PREPARED *)calloc(1, sizeof(*p));

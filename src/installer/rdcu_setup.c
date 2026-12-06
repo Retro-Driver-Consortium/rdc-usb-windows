@@ -28,8 +28,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
+#include "rdcu_scope.h"
 #include "rdcu_release.h"
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 #include "rdcu_inst_os.h"
 #endif
 #include <shellapi.h>
@@ -1054,7 +1055,7 @@ static PFN_SHELLEXECEX setup_find_shell(HMODULE *sh)
 
 static BOOL setup_get_version(OSVERSIONINFOA *version)
 {
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     return rdcu_inst_os_read(version);
 #else
     version->dwOSVersionInfoSize = sizeof(*version);
@@ -1082,13 +1083,15 @@ static int setup_run(const SETUP_API *api, const char *tail)
     SETUP_LAUNCH launch = SETUP_LAUNCH_SHELL;
     const char *name;
     DWORD len;
+    DWORD osPlatform = 0, osMajor = 0, osMinor = 0;
+    int osRead = 0;
     int is64 = 0;
 
     {
         OSVERSIONINFOA version;
 
         if (api->get_version(&version)) {
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
             const char *refusal = rdcu_inst_os_refusal(&version);
 #else
             const char *refusal = rdcu_release_refusal(
@@ -1097,11 +1100,15 @@ static int setup_run(const SETUP_API *api, const char *tail)
                 version.dwBuildNumber & 0xFFFFUL);
 #endif
             if (refusal != NULL) return fail(api, refusal);
-            launch = setup_launch(version.dwPlatformId, version.dwMajorVersion,
-                                  version.dwMinorVersion, tail);
+            osPlatform = version.dwPlatformId;
+            osMajor = version.dwMajorVersion;
+            osMinor = version.dwMinorVersion;
+            osRead = 1;
         }
     }
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
+    /* The system gate comes before /selftest and before the command tail
+     * picks the front end (a scoped Setup reads the tail here). */
     if (tail == NULL) {
         tail = setup_tail(GetCommandLineA());
         if (setup_is_selftest(tail)) {
@@ -1109,6 +1116,9 @@ static int setup_run(const SETUP_API *api, const char *tail)
         }
     }
 #endif
+    if (osRead) {
+        launch = setup_launch(osPlatform, osMajor, osMinor, tail);
+    }
     len = api->get_self_path(self, sizeof(self), &is64);
     name = is64 ? "RDCUWZ64.EXE" : "RDCUWIZ.EXE";
 #ifndef RDCU_SCOPE_98UP
@@ -1412,7 +1422,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmdLine, int show)
     (void)prev;
     (void)cmdLine;
     (void)show;
-#ifndef RDCU_SCOPE_98UP
+#ifndef RDCU_SCOPE_GATE
     tail = setup_tail(GetCommandLineA());
     if (setup_is_selftest(tail)) {
         return selftest();

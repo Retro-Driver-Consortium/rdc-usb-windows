@@ -125,6 +125,10 @@ def run_bridge(name, run, shell):
                 raise ValueError(BLOCKED)
             env = dict(os.environ, RDCU_X98_SITE=str(site_path),
                        RDCU_X98_WORK=str(standalone / "work"))
+            # A gate leg always starts from the base on a fresh overlay (a rerun after a power-off
+            # stall relies on it): a snapshot resume is for a standalone run only.
+            for variable in ("RDCU_X98_RESUME_STORE", "RDCU_X98_RESUME_TAG"):
+                env.pop(variable, None)
             completed = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass",
                                         "-File", str(wrapper), name, "candidate"], env=env)
             result["steps"]["standalone_exit"] = completed.returncode

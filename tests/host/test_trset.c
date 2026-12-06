@@ -1361,7 +1361,7 @@ int main(void)
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev.NTx86", 1UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev5.NTx86", 2UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev6.NTx86", 2UL);
-    test_keepbot_inf("..\\winwdm\\rdcuxhcw.inf", "Xhci.Dev.NT", 1UL);
+    test_keepbot_inf("..\\nt3-4\\rdcuxhcw.inf", "Xhci.Dev.NT", 1UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci-amd64.inf", "Xhci.Dev.NTamd64", 2UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci-amd64.inf", "Xhci.Dev6.NTamd64", 2UL);
 

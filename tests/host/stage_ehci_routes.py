@@ -149,27 +149,30 @@ begin = between(begin_body, '    if (!osRead)', '    /* Design record 32 section
 boot = between(function(engine, 'inst_eng_boot_run'), '#ifdef RDCU_SCOPE_98UP', '#else')
 setup_source = read('rdcu_setup')
 setup = between(function(setup_source, 'setup_run'),
-                '    {\n        OSVERSIONINFOA version;', '            launch = setup_launch')
+                '    {\n        OSVERSIONINFOA version;', '            osPlatform = version.dwPlatformId')
 setup = setup.replace('api->get_version', 'setup_get_version').replace('fail(api, ', 'fail(')
 script = between(function(read('rdcuscr'), 'main'),
-                 '#ifdef RDCU_SCOPE_98UP', '    r = inst_una_wow64_start')
+                 '#ifdef RDCU_SCOPE_GATE', '    r = inst_una_wow64_start')
 console_source = read('rdcuinst')
 console = between(function(console_source, 'main'),
-                  '#ifdef RDCU_SCOPE_98UP', '    /* INSTALL.BAT')
+                  '#ifdef RDCU_SCOPE_GATE', '    /* INSTALL.BAT')
 wizard = between(function(read('rdcuwiz'), 'WinMain'),
                  '    asked =', '    InitializeCriticalSection(&textLock);')
 routes = ['#include "../installer/rdcu_inst_os.h"',
           function(engine, 'inst_eng_os_read'), function(engine, 'stor_first_edition'),
-          function(engine, 'package_file_rel'), '#ifdef RDCU_SCOPE_98UP']
+          function(engine, 'package_file_rel'), '#ifdef RDCU_SCOPE_GATE',
+          function(engine, 'inst_eng_scope_refusal'),
+          function(console_source, 'launched_by_explorer'),
+          function(console_source, 'pause_on_refusal'), '#endif',
+          '#ifdef RDCU_SCOPE_98UP']
 routes += [function(engine, name) for name in (
-    'inst_eng_scope_refusal', 'inst_eng_wpa_plan',
-    'boot_nt4_inventory', 'inst_eng_parse', 'inst_eng_usage')]
+    'inst_eng_wpa_plan', 'boot_nt4_inventory')]
 routes += ['static int engine_boot(void)\n{\n' + boot + '#endif\n}',
-           function(console_source, 'launched_by_explorer'),
-           function(console_source, 'pause_on_refusal'),
            '#else',
            function(read('rdcu_inst_nt'), 'inst_nt_audio_os'),
            function(read('rdcu_inst_wwdm'), 'inst_wwdm_kind'),
+           '#endif', '#ifdef RDCU_NOBOOT',
+           function(engine, 'inst_eng_parse'), function(engine, 'inst_eng_usage'),
            '#endif']
 routes += [
     'static int engine_begin(void)\n{\n    PFN_ISWOW64 isWow64;\n    BOOL wow = FALSE;\n    int osRead;\n' +
@@ -249,7 +252,8 @@ upgrade_routes += [function(wiz, name) for name in (
     'tb_alone_box', 'first_plan_code', 'welcome_reason', 'welcome_state',
     'read_on_sheet', 'sheet_keys', 'wizard_result')]
 upgrade_routes += [
-    re.search(r'^static const int installOrder\[\] = \{[^}]+\};', wiz, re.M)[0],
+    re.search(r'^static const int installOrder\[\] = \{[^}]+\};', wiz, re.M)[0]
+    .replace('RDCU_NOBOOT', 'RDCU_SCOPE_98UP'),
     'static void read_stack_choice(int first)\n{\n    char line[80];\n' +
     lock_first + lock_apply + '\n}',
     'static int notify_page(HWND dlg, INST_OPTS *opts, int code)\n{\n'

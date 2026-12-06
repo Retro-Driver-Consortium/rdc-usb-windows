@@ -1,6 +1,6 @@
 # What each older system carries, and what it does not
 
-Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm-based support are planned for a later release. This page describes the retained support for those systems.
+Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.4.0 on rdc-winwdm 1.2, and on each only what rdc-winwdm supports there; the limits this package inherits from rdc-winwdm 1.2 are in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12). This page describes the support for those systems.
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). The same driver images serve these systems through their respective hosts. This page describes the routes the package offers, their limits, and the feasibility records in [design record 0077](../design/0077-older-systems-parity-rows.md).
 
@@ -12,7 +12,7 @@ These hold for Windows 95 and for NT 3.1, 3.5, 3.51 and 4.0 alike.
 
 **What the package offers.** The xHCI controller driver; the EHCI controller driver, and on NT 3.1 to 4.0 its UHCI and OHCI binding; hubs and SuperSpeed devices; a USB keyboard, a mouse and a stick, USB floppy drive or disk, including a UAS drive served by `rdcumsc.sys` ([USB storage](storage.md)); a USB serial adapter as a COM port; hosted USB network adapters; printer transport and USB4 networking through the routes below; optional hosted USB audio and MIDI; the console installer and the script installer; the settings; the USB Tree and its report; and the shutdown.
 
-**Printing** (records 0077, section 2.4, and 0082). The `winwdm` printer
+**Printing** (records 0077, section 2.4, and 0082). The older systems' printer
 set is `rdcuprnw.inf`, `rdcuprn.sys` and `rdcuprmn.dll`. Windows 95 uses
 the USB Printer Port (RDC) monitor, which offers USB001 and later ports;
 install the printer maker's rendering driver and select its USB port.
@@ -59,8 +59,9 @@ The earlier offers and their limits are in [design record 0083](../design/0083-o
 - **The drivers' rows and logging levels in the USB Tree's Settings window, and each device's driver key in the report** (design record 0065, section 4). On NT 3.1 to 4.0 the Tree does not find the drivers' keys, so the Settings window offers no driver row or logging level there, and the report says "Driver key: not read on this version of Windows." for each device.
 - **Standby and hibernation** (design record 0067, section 6). NT 3.1 to 4.0 have no system sleep, and Windows 95's APM path has no separate hibernation state. Suspend-to-disk depends on the firmware or OEM software. The shutdown is carried, and Windows 95's APM standby and suspend use rdc-winwdm's translation (below). Selective suspend is an xHCI option for USB 2.0 devices whose driver sends an idle request.
 - **Shell balloons** (design record 0065, sections 2 and 6). Where a tray icon is available, the USB Tree supplies its own notices.
-- **The RDCUPFW bridge-window fix** (design record 0077, section 2.9). Windows 95 Setup installs RDCUPFW.VXD from the `winwdm` folder with Thunderbolt / USB4 support. It closes prefetchable PCI bridge windows wholly above 4 GB at the next start. On NT 3.1 to 4.0 the tunnel filter places devices within firmware-reserved windows. Those systems have no RDCUPFW startup repair.
+- **The RDCUPFW bridge-window fix** (design record 0077, section 2.9). Windows 95 Setup installs RDCUPFW.VXD from the `95` folder with Thunderbolt / USB4 support. It closes prefetchable PCI bridge windows wholly above 4 GB at the next start. On NT 3.1 to 4.0 the tunnel filter places devices within firmware-reserved windows. Those systems have no RDCUPFW startup repair.
 - **PCI hot plug of a port no tunnel serves** (design record 0066, sections 4 and 7). Planned for a later release on NT 3.1 to 4.0 and Windows 95.
+- **WINUSB** (design record 0057; maintainers: "Drop the detection"). Setup does not check for WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0. Do not install this package beside it: both drive the USB controllers directly; uninstall it first (**draft wording**).
 
 ## A HID device's polling interval
 
@@ -142,4 +143,5 @@ The first release, OSR2 and OSR 2.5 use the same install route; the OSR 2.1 USB 
   - **The OSR 2.1 USB supplement** (design record 0061, section 4.4): Setup stops before any change and leaves the supplement's own USB drivers serving their controllers.
   - **UHCI and OHCI controllers** (design record 0057, section 12): Windows 95's PCI enumerator gives a controller only its vendor and device ids, and `rdcuehcw.inf` names no UHCI or OHCI vendor and device id, so a UHCI or OHCI controller is left as "Skip (its INF names none of its ids)"; only the EHCI controllers the INF names and the xHCI controllers are installed on Windows 95.
   - **CD or DVD drives** (design record 0071 and [USB storage](storage.md)). The Windows 95 storage port driver supplies disk units. The CD/DVD upper side is available on NT.
+  - **A USB storage device on an xHCI controller (DRAFT wording, not approved)** ([readings](../testing/w95-osr2-hubs-and-network.md)). In the readings on OSR2 with rdc-winwdm 1.2, a USB disk on `rdcuxhci.sys` was seen by the driver but did not become a drive: after the storage driver started, rdc-winwdm made no device for the disk, and no drive letter appeared. A disk on an EHCI hub became a drive. This is recorded as a limit inherited from rdc-winwdm 1.2, whose ownership is not shown.
   - **PCI hot plug behind a tunnel** (design record 0066, section 6). Re-enumeration requires the CONFIGMG guard to pass. Numbering a chain the firmware did not number also requires the `PCI.VXD` guard to pass, and device placement depends on `PCI.VXD`. Windows 95 keeps control of PCI enumeration, so the hosted NT bridge filter does not take over its ports.

@@ -73,6 +73,19 @@ a stall episode, the step can carry STALL-RECOVERED while the run is FAIL.
 The templates index lists the available screen fingerprints.
 
 
+## Power-off stall rerun and snapshot resume
+
+`rerun.py` (roadmap task 11.59) reads a finished Windows ME leg and says
+whether its only failure is the power-off stall of issue 0074, by the register
+signature the issue records; the gates' `run` mode uses it to rerun such a leg
+once and keep both runs (see [the gate README](../gate/README.md)). `resume.py`
+(task 11.61) is the snapshot store of the resume model: after a boot, with its
+QEMU gone, a cold copy of the leg's working folder and the rig's own state is
+kept with a fingerprint of the leg's inputs; a later run restores it and goes on
+with the next boot. The upgrade rig uses it (see
+[its README](../upgrade/x98/README.md)). Their tests are `test_resume.py` and
+the gate tests.
+
 ## Snapshot cache
 
 Select a cache with `SnapshotCache(root, os_image=...)` or set

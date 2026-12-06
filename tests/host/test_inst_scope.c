@@ -61,7 +61,7 @@ static OSVERSIONINFOA osv;
 static int gArgc, writes;
 static char **gArgv;
 static char output[16384];
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 static int hasNtClose;
 static const char *compatibilityRefusal =
     "Turn off compatibility mode for Setup and run it again.";
@@ -103,8 +103,9 @@ static INST_OPTS opts;
 static struct { int Nt, Arch; DWORD Major, Minor; } envNow;
 static int osKind, instWindow;
 #ifndef RDCU_SCOPE_98UP
-static int w95_begin(void) { return INST_EXIT_REFUSED; }
-static int wwdm_gate(int kind) { (void)kind; return INST_EXIT_REFUSED; }
+static int w95Calls, wwdmCalls, wwdmKind;
+static int w95_begin(void) { w95Calls++; return CONTINUE; }
+static int wwdm_gate(int kind) { wwdmCalls++; wwdmKind = kind; return CONTINUE; }
 #endif
 
 static void out(const char *fmt, ...)
@@ -118,7 +119,7 @@ static void out(const char *fmt, ...)
 
 static int fail(const char *message)
 {
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     say(message);
 #else
     (void)message;
@@ -126,7 +127,7 @@ static int fail(const char *message)
     return INST_EXIT_REFUSED;
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 static int reads;
 static const char root[] = "fixture";
 
@@ -208,7 +209,7 @@ static BOOL WINAPI next_process(HANDLE snapshot, LPPROCESSENTRY32 entry)
 static FARPROC fake_proc_address(HMODULE module, LPCSTR name)
 {
     if (module == (HMODULE)1) {
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
         if (hasNtClose && strcmp(name, "NtClose") == 0) {
             return (FARPROC)fake_close;
         }
@@ -216,7 +217,7 @@ static FARPROC fake_proc_address(HMODULE module, LPCSTR name)
         return hasRtlVersion && strcmp(name, "RtlGetVersion") == 0
             ? (FARPROC)fake_rtl_version : NULL;
     }
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     if (hasConsoleList && strcmp(name, "GetConsoleProcessList") == 0) {
         return (FARPROC)list_console;
     }
@@ -242,7 +243,7 @@ static FARPROC fake_proc_address(HMODULE module, LPCSTR name)
 #define GetProcAddress fake_proc_address
 #include "../installer/rdcu_inst_os.h"
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 /* The runner treats real stderr output as an error. */
 static int fixture_fprintf(FILE *stream, const char *format, ...)
 {
@@ -257,7 +258,7 @@ static int fixture_fprintf(FILE *stream, const char *format, ...)
 #define refusal_out out
 #include "installer_scope_routes.h"
 #undef refusal_out
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 #undef fprintf
 #endif
 
@@ -320,7 +321,12 @@ static void check_version_reads(void)
     hasNtModule = hasRtlVersion = 0;
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
+static int refusals(void)
+{
+    return messages + compatibilityMessages;
+}
+
 static void check_refusal_pause(void)
 {
     static const struct {
@@ -359,10 +365,15 @@ static void check_refusal_pause(void)
     unsigned i;
 
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950);
+#ifdef RDCU_SCOPE_NOBOOT
+    /* Nothing refuses Windows 95 here; the refusal that is left is the
+     * compatibility mode's, a 95 report given on NT. */
+    hasNtModule = hasNtClose = 1;
+#endif
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char *argv[] = { "fixture", cases[i].Arg, cases[i].Value, NULL };
         int argc = cases[i].Value ? 3 : cases[i].Arg ? 2 : 1;
-        int before = messages;
+        int before = refusals();
 
         consoleInput = cases[i].ConsoleInput;
         consoleOutput = cases[i].ConsoleOutput;
@@ -373,7 +384,7 @@ static void check_refusal_pause(void)
         hasToolHelp = parentName != NULL;
         pauses = 0;
         check(console_begin(argc, argv) == INST_EXIT_REFUSED &&
-              messages == before + 1 && pauses == cases[i].Pause, cases[i].Label);
+              refusals() == before + 1 && pauses == cases[i].Pause, cases[i].Label);
     }
 
     consoleInput = consoleOutput = consoleError = 1;
@@ -431,9 +442,11 @@ static void check_version_gates(void)
         {VER_PLATFORM_WIN32_NT, 5, 1, 2600, "genuine XP passes all five gates"}
     };
     unsigned i;
+#ifdef RDCU_SCOPE_GATE
 #ifdef RDCU_SCOPE_98UP
     static const DWORD genuine[][2] = {{0, 950}};
     static const char *release2 = "This system is supported from release 2\n";
+#endif
     OSVERSIONINFOA actual;
     int before, engineWrites;
 
@@ -469,6 +482,7 @@ static void check_version_gates(void)
           "NT with a 98 SE report and no RtlGetVersion still refuses");
 
     hasNtClose = 0;
+#ifdef RDCU_SCOPE_98UP
     for (i = 0; i < sizeof(genuine) / sizeof(genuine[0]); i++) {
         hasNtModule = i != 0;
         choose(VER_PLATFORM_WIN32_WINDOWS, 4, genuine[i][0], genuine[i][1]);
@@ -480,13 +494,14 @@ static void check_version_gates(void)
               writes == engineWrites && strcmp(output, release2) == 0,
               "genuine 95 receives the release 2 refusal");
     }
+#endif
 
 #endif
 
     for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
         hasNtModule = 1;
         hasRtlVersion = accepted[i].Platform == VER_PLATFORM_WIN32_NT;
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
         hasNtClose = hasRtlVersion;
 #endif
         choose(accepted[i].Platform, accepted[i].Major, accepted[i].Minor, accepted[i].Build);
@@ -499,7 +514,7 @@ static void check_version_gates(void)
               engine_begin() == CONTINUE, accepted[i].Label);
     }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     choose(VER_PLATFORM_WIN32_NT, 6, 2, 9200);
     hasRtlVersion = 0;
     check(!inst_eng_os_read(&actual) && actual.dwOSVersionInfoSize == sizeof(actual),
@@ -507,7 +522,7 @@ static void check_version_gates(void)
 #endif
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
 static void check_switch(char *arg, const char *message)
 {
     char *argv[] = { "fixture", arg };
@@ -515,6 +530,64 @@ static void check_switch(char *arg, const char *message)
 
     check(inst_eng_parse(2, argv, err, sizeof(err)) != 0 &&
           strstr(err, message) != NULL, arg);
+}
+#endif
+
+#ifdef RDCU_SCOPE_NOBOOT
+/* 0.1.4.0: Windows 95 and NT 3.1 to 4.0 are systems of the scope. Every
+ * entry point lets them through; the engine takes the hosted route, whose
+ * own check (design record 0054) stops where rdc-winwdm is missing. USB boot
+ * stays out, as in release 1. */
+static void check_older(DWORD platform, DWORD major, DWORD minor, DWORD build,
+                        int kind, const char *label)
+{
+    int w95Before = w95Calls, wwdmBefore = wwdmCalls, said = refusals();
+
+    choose(platform, major, minor, build);
+    hasNtModule = platform == VER_PLATFORM_WIN32_NT;
+    hasNtClose = 0;
+    hasRtlVersion = 0;
+    check(setup_begin() == CONTINUE && console_begin(0, NULL) == CONTINUE &&
+          wizard_begin() == CONTINUE && script_begin() == CONTINUE, label);
+    check(engine_begin() == CONTINUE && refusals() == said &&
+          (kind == WWDM_SYS_95 ? (w95Calls == w95Before + 1 &&
+                                  wwdmCalls == wwdmBefore)
+                               : (wwdmCalls == wwdmBefore + 1 &&
+                                  wwdmKind == kind &&
+                                  w95Calls == w95Before)),
+          "the engine takes the hosted route on that system");
+}
+
+static void check_noboot(void)
+{
+    char *audio[] = { "setup", "/audio" };
+    char err[160];
+
+    check_older(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 950, WWDM_SYS_95,
+                "no entry point refuses Windows 95 (first release)");
+    check_older(VER_PLATFORM_WIN32_WINDOWS, 4, 0, 1111, WWDM_SYS_95,
+                "no entry point refuses Windows 95 OSR2");
+    check_older(VER_PLATFORM_WIN32_NT, 3, 10, 511, WWDM_SYS_NT3,
+                "no entry point refuses NT 3.1");
+    check_older(VER_PLATFORM_WIN32_NT, 3, 50, 807, WWDM_SYS_NT3,
+                "no entry point refuses NT 3.5");
+    check_older(VER_PLATFORM_WIN32_NT, 3, 51, 1057, WWDM_SYS_NT3,
+                "no entry point refuses NT 3.51");
+    check_older(VER_PLATFORM_WIN32_NT, 4, 0, 1381, WWDM_SYS_NT4,
+                "no entry point refuses NT 4.0");
+    choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 2222);
+    check(setup_begin() == CONTINUE && engine_begin() == CONTINUE,
+          "98 SE continues");
+    check_switch("/boot:convert", "USB boot will be available in release 2.");
+    check_switch("/boot:disk", "USB boot will be available in release 2.");
+    check_switch("/boot:none", "USB boot will be available in release 2.");
+    check(inst_eng_parse(2, audio, err, sizeof(err)) == 0,
+          "/audio is taken on the older systems");
+    memset(&opts, 0, sizeof(opts));
+    inst_eng_usage();
+    check(strstr(output, "USB boot will be available in release 2.") &&
+          !strstr(output, "/boot:") && strstr(output, "/audio"),
+          "the usage hides USB boot and keeps /audio");
 }
 #endif
 
@@ -622,6 +695,11 @@ int main(void)
     check(strstr(output, "USB boot will be available in release 2.") &&
           !strstr(output, "/boot:") && !strstr(output, "/audio") &&
           !strstr(output, "/noaudio"), "scoped console help hides excluded switches");
+#endif
+#ifdef RDCU_SCOPE_NOBOOT
+    check_noboot();
+#endif
+#ifdef RDCU_SCOPE_GATE
     check_refusal_pause();
     check_snapshot();
 #endif

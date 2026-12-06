@@ -297,3 +297,26 @@ The rest of step 2 after the runtime unit (section 13): the engine's own names a
 - `check-imports.ps1`: each image imports exactly its list's rows, and the five lists are held to `systems-user.list` on the systems named, `NT 3.1` and `NT 3.5` now among them for the three.
 
 Not read in a guest. Whether each fallback behaves on NT 3.1 and 3.5 as written is read in the record's step 6.
+
+## 16. The package folders `95\` and `nt3-4\` (amendment; replaces `winwdm\`)
+
+Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwdm\` is replaced by `95\` and `nt3-4\`, beside `98-me\`, `nt-x86\` and `nt-x64\` (as xHCI98 does, by family), and the class files by `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`. The installer's table, `instPkgFiles`, gives each file a fourth path for `95\` and a fifth for `nt3-4\` (a class file's from the package's root, as `USBDRV` paths are); the engine's family list gains `INST_FAM_95` and `INST_FAM_NT34`.
+
+Where this record names `winwdm\`, it now reads:
+
+- section 6 (the NT 3.1 to 4.0 install), "the INFs of `winwdm\` found through `instPkgFiles`' fourth path": `nt3-4\` and its class folders, through the fifth path; the folder `/dir` accepts there is `nt3-4` (or `nt-x86`);
+- section 9, Q10 ("the INF in the package's `winwdm\` folder so that `SETUPX` copies each image from beside it") and Q12 ("the route reads `winwdm\`"): `95\`, and for a class file `USBDRV\<class>\95\` beside its image;
+- section 10, step 3 ("the package folder `winwdm\` with the images and `rdcuusbd.sys`"): `95\` and `nt3-4\`; and step 4 ("`instPkgFiles` names `winwdm\`'s files by a fourth path"): its fifth path, for `nt3-4\`;
+- section 11 (the install on Windows 95), "the package's `winwdm\` files", "the INF in `winwdm\`" and "the installer's table of package files for `winwdm\`": `95\` and the fourth path; the route reads each file through that path (`rdcu_inst_w95w.c`, `W95_FOLDER`), no longer by a name in one folder.
+
+The older text stays as history.
+
+## 17. No check for WINUSB on NT 3.1 to 4.0 and Windows 95 (amendment; replaces questions 1193 and 1319 for these systems)
+
+Decided (maintainers: "Drop the detection"; roadmap question 2160): the installer no longer looks for WINUSB (USBNT, USBWIN) on NT 3.1 to 4.0 or on Windows 95. Section 6's step 1 reads the run's guard and then the package, with no check of the services `winusbnt`, `usbnt`, `usbwin` or the split drivers' `uw*` services, and the plan's boxes line no longer says that WINUSB's NT driver is not installed. The Windows 95 route reads no `SYSTEM.INI`, `CONFIG.SYS` or driver-key mark of WINUSB. Questions 1193, 1319 and 1434 are history for these systems; section 5's and section 8's mention of the stop reads as removed. The user documents say not to install this package beside WINUSB on these systems: both drive the USB controllers directly; uninstall it first (draft wording). The Windows 98 SE to XP checks and the OSR 2.1 USB supplement's stop (question 1194) stand.
+
+The NT route's `/dir` accepts `winwdm` as an alias of `nt3-4` (section 16), so that a script written for the earlier folder name keeps working. In the noboot and 98-up scopes the route ignores the driver disk's boot key (question 1696): a BOOT tree or that key does not take part in an ordinary install there.
+
+Where this record names the package's HID and network files in `95\` and `nt3-4\`, they are in `USBDRV\hid\<family>\` and `USBDRV\network\<family>\` (maintainers: "Move under USBDRV").
+
+The older text stays as history.

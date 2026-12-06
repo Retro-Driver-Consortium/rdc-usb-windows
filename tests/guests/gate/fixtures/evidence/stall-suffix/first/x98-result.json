@@ -1,0 +1,1 @@
+{"leg": "first", "boots": {"setup": {"verdict": "PASS"}, "late-pnp": {"verdict": "FAIL", "error": "late-pnp: Windows did not shut down cleanly (invalid shutdown receipt)", "shutdown_failure": {"qemu_exit": null, "tails": {}}}}, "rig_error": "late-pnp: Windows did not shut down cleanly"}

@@ -18,11 +18,11 @@
 # record 0038, rdcuser.sys, x86 and amd64 (design record 0071; roadmap
 # task 17.1). The storage and serial INFs of this repository for the older
 # systems, src\wdm\class\rdcumscw.inf, rdcumsiw.inf and rdcuserw.inf, are copied beside
-# their x86 images, dated (winwdm\; design record 0071).
+# their x86 images, dated (95\ and nt3-4\, in USBDRV\<class>\95\ and \nt3-4\; design record 0071).
 # scripts\make-packages.ps1 carries storage in the family folders it serves
 # and carries the UAS files only when the installer build carries the UAS
 # part (INST_CARRIES_UAS, task 11.30). The storage set and the serial pair
-# also go in winwdm\. The stand-in serves the older systems, whose packages
+# also go in the older systems' folders. The stand-in serves the older systems, whose packages
 # are task 25.7's.
 # The class build uses the FD release date at the release pin. It stamps
 # the templates or stages the already-stamped storage INFs from the FD
@@ -104,7 +104,7 @@ param(
     [string]$Ddk98 = "",
     [string]$Wdk = "",
     [string]$CoreDir = "",
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full",
     [ValidateSet("all", "msc", "serial", "printer", "ntav", "hidclass", "video", "hidmini")]
     [string]$Family = "all"
@@ -237,7 +237,7 @@ if ($Family -in @("all", "msc")) {
         }
         # This repository's INF of the older systems, beside the x86 image
         # (design record 0071).
-        if ($ReleaseScope -eq "full") {
+        if ($ReleaseScope -ne "98-up") {
             foreach ($inf in @("rdcumscw.inf", "rdcumsiw.inf")) {
                 $msText = [System.IO.File]::ReadAllText((Join-Path $Root "src\wdm\class\$inf"), [System.Text.Encoding]::ASCII)
                 [System.IO.File]::WriteAllText((Join-Path $msOut $inf), (Set-DriverVerDate $msText $date $Root), [System.Text.Encoding]::ASCII)
@@ -245,12 +245,12 @@ if ($Family -in @("all", "msc")) {
         }
 
         $msRequired = @("rdcumsc.sys") + $msFiles
-        if ($ReleaseScope -eq "full") { $msRequired += @("rdcumscw.inf", "rdcumsiw.inf") }
+        if ($ReleaseScope -ne "98-up") { $msRequired += @("rdcumscw.inf", "rdcumsiw.inf") }
         foreach ($f in $msRequired) {
             if (-not (Test-Path -LiteralPath (Join-Path $msOut $f) -PathType Leaf)) { Write-Err "out\class\msc\$f was not made"; exit 1 }
         }
-        if ($ReleaseScope -eq "full") {
-            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf and rdcumsiw.inf, of rdc-usb-function-drivers at $expected; in 98-me\ and winwdm\ where the package carries them"
+        if ($ReleaseScope -ne "98-up") {
+            Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs and rdcumscw.inf and rdcumsiw.inf, of rdc-usb-function-drivers at $expected; in 98-me\, 95\ and nt3-4\ where the package carries them"
         } else {
             Write-Ok "out\class\msc: rdcumsc.sys x86 and amd64, rdcumsio.pdr, the storage INFs, of rdc-usb-function-drivers at $expected"
         }
@@ -320,9 +320,9 @@ if ($Family -eq "all") {
 # image built by it into obj\class\serial, x86 and amd64, copied to
 # out\class\serial with their import lists, and this repository's
 # src\wdm\class\rdcuserw.inf beside the x86 image, dated as the minidriver's.
-# scripts\make-packages.ps1 carries the x86 pair in winwdm\. A pinned commit
+# scripts\make-packages.ps1 carries the x86 pair in 95\ and nt3-4\. A pinned commit
 # without that script builds none and says so.
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     if ($Family -in @("all", "serial")) {
         $srOut = Join-Path $Root "out\class\serial"
         if (Test-Path -LiteralPath $srOut) { Remove-Item -LiteralPath $srOut -Recurse -Force }

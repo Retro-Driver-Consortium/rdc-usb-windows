@@ -14,8 +14,8 @@ Always:
     those of src/ntboot/rdcukeys.h (question 1761); [Config.rdcuboot]
     RdcUsbLendKeyboard 1 and RdcUsbBootLateWaitS 300.
 With --built (scripts/build-ntboot.ps1's -Out folder) and --winwdm (the
-package's winwdm\\ it was built from):
-  - rdcuboot.sys's RCDATA resources: each carried file of winwdm\\ under its
+package's nt3-4\\ it was built from):
+  - rdcuboot.sys's RCDATA resources: each carried file of nt3-4\\ under its
     stem in upper case, byte for byte, RDCUKEYS the folder's rdcukeys.txt,
     and nothing else; its imports all rows of the list;
   - rdcukeys.txt: every line of the piece's forms (rdcubtp.h), and the wait
@@ -469,28 +469,28 @@ def self_test(allow_text, csv_text, oem_text, header_text):
 
 def main(argv):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--release-scope", choices=("full", "98-up"), default="full")
+    cli.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
     cli.add_argument("--package", type=Path)
     cli.add_argument("--self-test", action="store_true")
     cli.add_argument("--built")
     cli.add_argument("--winwdm")
     cli.add_argument("--disk")
     args = cli.parse_args(argv[1:])
-    if args.release_scope == "98-up":
+    if args.release_scope != "full":
         if args.package is None:
-            cli.error("--release-scope 98-up requires --package")
+            cli.error(f"--release-scope {args.release_scope} requires --package")
         if args.self_test:
-            cli.error("--self-test cannot be combined with --release-scope 98-up --package")
+            cli.error(f"--self-test cannot be combined with --release-scope {args.release_scope} --package")
         verifier = runpy.run_path(str(Path(__file__).with_name("verify-downloads.py")))
         try:
-            verifier["check_scoped_tree"](args.package)
+            verifier["check_scoped_tree"](args.package, args.release_scope)
         except (ValueError, OSError) as error:
             print(f"FAIL: {error}")
             return 1
-        print("OK: no USB boot payload under 98-up")
+        print(f"OK: no USB boot payload under {args.release_scope}")
         return 0
     if args.package is not None:
-        cli.error("--package requires --release-scope 98-up")
+        cli.error("--package requires --release-scope 98-up or noboot")
     test = args.self_test
     built, winwdm, disk = args.built, args.winwdm, args.disk
     if (built is None) != (winwdm is None) and disk is None:

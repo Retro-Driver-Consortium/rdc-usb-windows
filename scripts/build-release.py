@@ -762,7 +762,7 @@ def build_targets(args):
         "-CoreDir", args.ehci, "-Flavour", "release")
     add("pfw-wdm", "build-pfwsys.ps1", ["src/wdm", "src/vxd", "src/include"],
         ["out/wdm/x86/release/pfw"], ["out/wdm/stage/x86-release-pfw"], "-Flavour", "release")
-    installer = "out/installer-98-up" if args.scope == "98-up" else "out/installer"
+    installer = "out/installer" if args.scope == "full" else f"out/installer-{args.scope}"
     program_inputs = ["src/installer", "src/tree", "src/include", "src/wdm", "src/bootconv", "src/ntboot"]
     for arch in ("x86", "amd64"):
         wdm = f"out/wdm/{arch}/release"
@@ -788,12 +788,13 @@ def build_targets(args):
     # The release inventory already supplies storage, UAS and test UAC1.
     # The camera build stages the Windows-owned INF used by the package.
     families = ["video"]
-    if args.scope == "full":
+    if args.scope != "98-up":
         families += ["msc", "serial", "printer", "ntav", "hidclass", "hidmini"]
         add("pages", "build-pages.ps1", ["src/wdm/pages", "src/wdm/rdcu_perf.h"],
             ["out/pages/win16/rdcupg.dll"], ["out/pages/win16"])
         add("usbd", "build-usbd.ps1", ["src/wdm/usbd", "src/include"],
             ["out/usbd/x86"], ["out/usbd/stage"])
+    if args.scope == "full":
         add("bootconv", "build-bootconv.ps1", program_inputs + ["docs/legal-provenance.md"],
             ["obj/bootconv/CONVERT", "obj/bootconv/W9X"], ["obj/bootconv"], *scope)
     for family in families:
@@ -959,7 +960,7 @@ def main():
     for name in ("root", "core", "ehci", "function", "cache", "logs"):
         parser.add_argument(f"--{name}", required=True, type=lambda value: Path(value).resolve())
     parser.add_argument("--jobs", required=True, type=int)
-    parser.add_argument("--scope", required=True, choices=("98-up", "full"))
+    parser.add_argument("--scope", required=True, choices=("98-up", "noboot", "full"))
     parser.add_argument("--boot-inputs", default="")
     parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -994,7 +995,7 @@ def main():
     # The standalone build retains the existing tools-folder fallbacks.
     # Reuse is enabled when the selected kits are explicit and fingerprinted.
     named_kits = ["RDCU_MSVC6", "RDCU_W2KDDK", "RDCU_WDK71", "RDCU_W98DDK", "WATCOM"]
-    if args.scope == "full":
+    if args.scope != "98-up":
         named_kits += ["RDCU_W95DDK", "RDCU_NT4DDK"]
     cache = args.cache / "targets" if all(env.get(name) for name in named_kits) else None
     kits = tool_inputs(root, env) if cache is not None else {}
@@ -1002,7 +1003,7 @@ def main():
     shared_inputs = shared_repo_inputs(root)
     tracked_sources = git_files(root, ["src", "tests"])
     targets = build_targets(args)
-    winwdm = winwdm_import_inputs(args.function, env, root) if args.scope == "full" else {}
+    winwdm = winwdm_import_inputs(args.function, env, root) if args.scope != "98-up" else {}
     names = {job[1] for job in targets} | {"make-packages.ps1"}
     build_inputs = [root / name for name in tracked_sources if name.startswith("src/")]
     build_inputs += target_scripts([SCRIPTS.parent / name for name in script_inputs], names)

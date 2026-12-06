@@ -20,7 +20,7 @@ The 64-bit image has no such limit (it loads on no Windows 98) and asks `MmGetSy
 - **The MSI service**, Vista and later: `IoConnectInterruptEx` and `IoDisconnectInterruptEx`, asked of `MmGetSystemRoutineAddress` with no version test before it, and kept only when both are found and differ. They are not imported, so the image still loads on 2000 and XP.
 - **The routine service** (channel minor 1), 2000 and later: `ZwOpenKey` and `ZwClose` from the helper's imports, and every other name through `MmGetSystemRoutineAddress` (design record 0009, sections 13.1 and 13.2).
 
-The routine lookup runs in the helper, which stays loaded for the boot; the addresses it answers are the kernel's own. The timer and MSI services still hand out the kernel's addresses directly. It creates one device object, `\Device\RdcuHelper`, secured to the system alone (`IoCreateDeviceSecure`, `SDDL_DEVOBJ_SYS_ALL`), opened only by a kernel-mode create with no trailing name; it answers one internal device control (`METHOD_NEITHER`, the block of `xhci_hlpr.h`, channel version 2, whose validation and fill are `XhciHlprAnswer` in `xhci_hlpr.c`), a close and a cleanup. It never pends an IRP, allocates no pool, touches no hardware, starts nothing and has no Unload routine.
+The routine lookup runs in the helper, which stays loaded for the boot. The timer and MSI services hand out the loader's or kernel lookup's addresses directly. The helper creates `\Device\RdcuHelper` with `IoCreateDevice` and `FILE_DEVICE_SECURE_OPEN`. It accepts only a kernel-mode create with no trailing name and checks for kernel mode before reading the internal `METHOD_NEITHER` query. `XhciHlprAnswer` in `xhci_hlpr.c` validates and fills the version 2 channel block. The helper also answers close and cleanup. It never pends an IRP, allocates no pool, touches no hardware, starts nothing and has no Unload routine.
 
 The driver's end: at the resource-requirements filter and at each start on NT (and at the timer thread's look on 2000 and later), `rdcu_hcd_msi86.c` opens `\Device\RdcuHelper` and sends the query; `XhciHlprAccept` judges the answer (the channel, then each service on its own). Without the helper, or with a helper that answers no MSI service, the x86 driver on Vista and later strips the message-signalled configurations from the resources Windows offers and runs on the interrupt line, and the timer stays at the clock tick.
 
@@ -29,6 +29,32 @@ The driver's end: at the resource-requirements filter and at each start on NT (a
 `rdcuxhci.inf` (32-bit) names it in the controller's NT sections and nowhere else: `[Xhci.Dev.NTx86]` (Windows 2000), `[Xhci.Dev5.NTx86]` (XP and later NT 5.x) and `[Xhci.Dev6.NTx86]` (Vista and later, 8.1 and 10 included), each with `XhciHlpr.CopyFiles` in its `CopyFiles` and `AddService=rdcuhlpr,,XhciHlpr.AddService` in its `.Services`. `[XhciHlpr.AddService]`: a kernel driver, boot start (`StartType` 0), `ErrorControl` 1, `%12%\rdcuhlpr.sys`, display name `XhciHlprSvcDesc`. Windows 98 SE and ME never get it; nor does the 64-bit INF. xHCI98's `xhci98.inf` names it in its `[Xhci.Dev.NTx86]` (2000 and XP together) and `[Xhci.Dev6.NTx86]`; the split of 2000 from XP here (maintainers: "Split 2000 from XP in the INF") gave XP the same lines in `[Xhci.Dev5.NTx86]`.
 
 A boot-start service is not started by the install that adds it, so the helper is there from the next start. `[Xhci.Dev6.NTx86]` asks for a restart (`Reboot`) for that reason, MSI being what the helper brings there; 2000 and XP ask for none, and their controller runs as it would without the helper until the next start.
+
+The x86 image can also be hosted by `WDMHOST.SYS` on NT 3.1, 3.5, 3.51
+and 4.0 (record 0242: designed for all four, read in a guest on NT 4.0
+only). When WDMHOST has already created its own `\Device\RdcuHelper`,
+the helper confirms that the existing device and `\Device\WdmHost`
+have the same driver, then completes its load and leaves the host's
+channel in service. An unrelated name collision fails the load.
+
+## Device security
+
+The helper resolves `ZwSetSecurityObject` with
+`MmGetSystemRoutineAddress`. On native NT it uses that routine to apply
+the protected Local System full-access DACL of `SDDL_DEVOBJ_SYS_ALL`
+before making the device ready. If security setup fails after the
+routine was found, the helper deletes the device and fails the load.
+The I/O manager supplies the owner, group and SACL. The helper has no
+class-key security or device-property overrides.
+
+On NT 3.1 to 4.0, WDMHOST's `MmGetSystemRoutineAddress` searches the native
+exports and its compatibility tables and, in the builds read (record 0242), returns no
+`ZwSetSecurityObject`. The export inventories record no native export
+of that routine on these kernels. The helper keeps the default
+device security when the lookup fails and enforces the same create and
+query checks as on native NT. The host's pre-existing channel, when
+present, applies the host's own checks. The helper never looks up or calls
+`RtlGetSaclSecurityDescriptor`. See design record 0242.
 
 ## How it is built
 
@@ -42,7 +68,7 @@ A boot-start service is not started by the install that adds it, so the helper i
 | Image held to the toolchain | `scripts/check-helper-build.ps1`: the build log's `BUILDMSG: _NT_TARGET_VERSION SET TO WINXP`, every library from `lib\wxp\i386` but `lib\crt\i386\safecrtnt.lib`, and the header's subsystem Native 5.00, section alignment 0x80 and a non-zero checksum | `scripts/check-helper-build.ps1`, the same rules, written anew |
 | Imports | `scripts/import-gate/xhcihlpr-imports.allow`, profile `hlprx86`: each row resolved in the export tables of every kernel and HAL of Windows 2000 SP4, XP SP3, Vista SP2 and 7 SP1 x86; `IoConnectInterruptEx` and `IoDisconnectInterruptEx` denied | `scripts/imports/rdcuhlpr.sys-x86.allow`, its rows and their evidence as notes; the export tables are not read here (as for `rdcuxhci.sys`) |
 
-The toolchain differs from the driver's because the helper loads on no Windows 98: none of the reasons that keep the x86 driver on MSVC 6.0 and the Windows 2000 DDK bind it, and WDK 7.1's own headers and `wdmsec.lib` stand where a hand-made import library would. WDK 7.1 has no Windows 2000 environment and, for a target it does not know, builds for Windows 7 without stopping, which no header field shows; hence the log's target line is read, and the subsystem version is stamped 5.00 so that no loader is asked about a later one.
+The toolchain differs from the driver's because the helper does not run on Windows 98. It uses WDK 7.1's own headers and kernel import library. WDK 7.1 has no Windows 2000 environment and builds for Windows 7 if it does not recognise a target. The build checks the log's target line and stamps subsystem version 5.00 for the Windows 2000 loader.
 
 ## Its tests in xHCI98
 

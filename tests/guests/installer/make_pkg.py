@@ -181,7 +181,7 @@ def main():
     ap.add_argument('--out', required=True, help="a build's out folder")
     ap.add_argument('--to', required=True, help='the package folder, which must not exist')
     ap.add_argument('--flavour', default='release', choices=['release', 'qemu'])
-    ap.add_argument('--release-scope', choices=('full', '98-up'), default='full')
+    ap.add_argument('--release-scope', choices=('full', '98-up', 'noboot'), default='full')
     ap.add_argument('--inst-dir', help='installer programs in x86, win16 and amd64 subfolders; proof packages only')
     ap.add_argument('--signed', help="make-package.ps1's folder, for nt-x64; use -UasDir when this installer carries UAS")
     ap.add_argument('--cm', action='store_true',
@@ -246,8 +246,8 @@ def main():
                            ('nt-x86', ('rdcunet.inf', 'rdcunet.sys', 'rdcunet6.sys'))):
             for n in names:
                 plan.append((os.path.join(net, n), fam + '/cm/tbnet/' + n, True))
-    scoped = a.release_scope == '98-up'
-    inst = a.inst_dir or os.path.join(a.out, 'installer-98-up' if scoped else 'installer')
+    scoped = a.release_scope != 'full'
+    inst = a.inst_dir or os.path.join(a.out, 'installer-' + a.release_scope if scoped else 'installer')
     staged = Path(a.out) / 'pkg' / a.flavour
     launcher_text = staged / 'INSTALL.BAT' if scoped else source / 'INSTALL.BAT'
     readme = staged / 'tools/rdcuinst/README.TXT' if scoped else source / 'README.TXT'

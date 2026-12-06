@@ -6,7 +6,8 @@
 
 #include <windows.h>
 #include <string.h>
-#ifdef RDCU_SCOPE_98UP
+#include "rdcu_scope.h"
+#ifdef RDCU_SCOPE_GATE
 #include "rdcu_release.h"
 #endif
 
@@ -54,7 +55,7 @@ static int rdcu_inst_os_read(OSVERSIONINFOA *v)
     return 1;
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 static const char *rdcu_inst_os_refusal(const OSVERSIONINFOA *v)
 {
     if (v->dwPlatformId == VER_PLATFORM_WIN32_WINDOWS) {

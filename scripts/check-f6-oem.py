@@ -314,25 +314,25 @@ def self_test(oem32, oem64):
 
 def main(argv):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--release-scope", choices=("full", "98-up"), default="full")
+    cli.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
     cli.add_argument("--package", type=Path)
     cli.add_argument("--self-test", action="store_true")
     args = cli.parse_args(argv[1:])
-    if args.release_scope == "98-up":
+    if args.release_scope != "full":
         if args.package is None:
-            cli.error("--release-scope 98-up requires --package")
+            cli.error(f"--release-scope {args.release_scope} requires --package")
         if args.self_test:
-            cli.error("--self-test cannot be combined with --release-scope 98-up --package")
+            cli.error(f"--self-test cannot be combined with --release-scope {args.release_scope} --package")
         verifier = runpy.run_path(str(Path(__file__).with_name("verify-downloads.py")))
         try:
-            verifier["check_scoped_tree"](args.package)
+            verifier["check_scoped_tree"](args.package, args.release_scope)
         except (ValueError, OSError) as error:
             print(f"FAIL: {error}")
             return 1
-        print("OK: no USB boot payload under 98-up")
+        print(f"OK: no USB boot payload under {args.release_scope}")
         return 0
     if args.package is not None:
-        cli.error("--package requires --release-scope 98-up")
+        cli.error("--package requires --release-scope 98-up or noboot")
     test = args.self_test
     oem32 = read(OEM32)
     oem64 = read(OEM64)

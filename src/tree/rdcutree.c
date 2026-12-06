@@ -10537,7 +10537,7 @@ static void usb_facts(const WALK *w, int d, int portIsHub, int devClass,
             tr_msz_has_prefix(m->Compat, m->CompatBytes, "USB\\Class_E0")) {
             f->Radio = 1;
         }
-        if (m->IsDisk || (!envNt && tr_usb_ios_disk(m->Hw, m->HwBytes))) {
+        if (m->IsDisk || ((!envNt || tr_wcm_on()) && tr_usb_ios_disk(m->Hw, m->HwBytes))) {
             f->Disks++;
         }
         if (m->IsVolume) {

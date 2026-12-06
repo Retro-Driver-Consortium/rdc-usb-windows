@@ -484,6 +484,13 @@ static void test_fields(void)
     CHECK(!w.N[1].HasCaps && w.N[1].Removable, "fields: no capabilities without bit 1");
 }
 
+static void test_open_cr(void)
+{
+    CHECK_EQ(tr_wcm_open_cr(5UL), 0x33UL, "removal: WDMHOST not opened for write, access denied: CR_ACCESS_DENIED");
+    CHECK_EQ(tr_wcm_open_cr(2UL), 0x13UL, "removal: WDMHOST not there: CR_FAILURE");
+    CHECK_EQ(tr_wcm_open_cr(0UL), 0x13UL, "removal: no error code: CR_FAILURE");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -496,6 +503,7 @@ int main(void)
     test_fields();
     test_nodes();
     test_slots();
+    test_open_cr();
 
     printf("\n%d checks, %d failures\n", checks, failures);
     return failures;

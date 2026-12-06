@@ -88,10 +88,12 @@ static void tb_parts(void)
                  INST_FAM_9X, "RDCUPFW.VXD"), "98-me's row of instPkgFiles");
     CHECK(is_row(inst_part_tb_file(INST_PART_PFW, INST_FAM_NT86, INST_ARCH_X86, 0),
                  INST_FAM_NT86, "RDCUPFW.SYS"), "nt-x86's row of instPkgFiles");
-    CHECK(is(inst_pkg_rel(INST_FAM_WW, "RDCUPFW.VXD"), "RDCUPFW.VXD"),
-          "winwdm stages the Windows 95 VxD");
-    CHECK(inst_pkg_rel(INST_FAM_WW, "RDCUPFW.SYS") == NULL,
-          "winwdm does not stage the NT driver");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "RDCUPFW.VXD"), "RDCUPFW.VXD"),
+          "95 stages the Windows 95 VxD");
+    CHECK(inst_pkg_rel(INST_FAM_NT34, "RDCUPFW.VXD") == NULL &&
+          inst_pkg_rel(INST_FAM_95, "RDCUPFW.SYS") == NULL &&
+          inst_pkg_rel(INST_FAM_NT34, "RDCUPFW.SYS") == NULL,
+          "nt3-4 does not stage the VxD, nor either the NT driver");
     CHECK(inst_pkg_rel(INST_FAM_NT64, "RDCUPFW.VXD") == NULL &&
           inst_pkg_rel(INST_FAM_NT64, "RDCUPFW.SYS") == NULL &&
           inst_pkg_rel(INST_FAM_9X, "RDCUPFW.SYS") == NULL &&
@@ -208,14 +210,25 @@ static void pkg_rows(void)
         }
     }
     CHECK_EQ(twice, 0, "no name of instPkgFiles has two rows");
-    CHECK(is(inst_pkg_rel(INST_FAM_WW, "rdcunetw.inf"), "rdcunetw.inf") &&
-          is(inst_pkg_rel(INST_FAM_WW, "rdcunet.sys"), "rdcunet.sys"),
-          "hosted networking pair is in winwdm");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcunetw.inf"), "USBDRV\\network\\95\\rdcunetw.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcunet.sys"), "USBDRV\\network\\95\\rdcunet.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcunetw.inf"), "USBDRV\\network\\nt3-4\\rdcunetw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcunet.sys"), "USBDRV\\network\\nt3-4\\rdcunet.sys"),
+          "hosted networking pair is in USBDRV\\network\\95 and \\nt3-4");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuhdu.inf"), "USBDRV\\hid\\95\\rdcuhdu.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcuhdu.sys"), "USBDRV\\hid\\95\\rdcuhdu.sys") &&
+          is(inst_pkg_rel(INST_FAM_95, "hidclass.sys"), "USBDRV\\hid\\95\\hidclass.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuhdu.inf"), "USBDRV\\hid\\nt3-4\\rdcuhdu.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuhdu.sys"), "USBDRV\\hid\\nt3-4\\rdcuhdu.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "hidclass.sys"), "USBDRV\\hid\\nt3-4\\hidclass.sys"),
+          "the HID pair and its stand-in are in USBDRV\\hid\\95 and \\nt3-4");
     CHECK(inst_pkg_rel(INST_FAM_9X, "rdcunetw.inf") == NULL &&
           inst_pkg_rel(INST_FAM_NT86, "rdcunetw.inf") == NULL &&
           inst_pkg_rel(INST_FAM_NT64, "rdcunetw.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_WW, "rdcunet.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_WW, "rdcunet6.sys") == NULL,
+          inst_pkg_rel(INST_FAM_95, "rdcunet.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcunet.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_95, "rdcunet6.sys") == NULL &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcunet6.sys") == NULL,
           "hosted form carries only the NDIS 5 image");
     {
         static const struct {
@@ -283,16 +296,103 @@ static void pkg_rows(void)
         CHECK(i == INST_FAM_NT64 ? is(cat, "USBDRV\\uas\\nt-x64\\rdcuas.cat") :
               cat == NULL, "UAS catalog is only in the amd64 offer");
     }
-    CHECK(is(inst_pkg_rel(INST_FAM_WW, "rdcumsiw.inf"), "rdcumsiw.inf") &&
-          inst_pkg_rel(INST_FAM_WW, "rdcumsio.inf") == NULL &&
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcumsiw.inf"),
+             "USBDRV\\storage\\95\\rdcumsiw.inf") &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcumsiw.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_95, "rdcumsio.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcumsio.inf") == NULL &&
           is(inst_pkg_rel(INST_FAM_9X, "rdcumsio.inf"), "rdcumsio.inf") &&
           inst_pkg_rel(INST_FAM_9X, "rdcumsiw.inf") == NULL,
           "each package carries its own storage-unit INF");
     CHECK(is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.sys"), "rdcumsc.sys") &&
-          is(inst_pkg_rel(INST_FAM_WW, "rdcumsc.sys"), "rdcumsc.sys") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcumsc.sys"),
+             "USBDRV\\storage\\95\\rdcumsc.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcumsc.sys"),
+             "USBDRV\\storage\\nt3-4\\rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.inf"), "rdcumsc.inf") &&
           inst_pkg_rel(INST_FAM_NT86, "rdcumsc.sys") == NULL,
-          "the storage front end read in 98-me and winwdm");
+          "the storage front end read in 98-me, 95 and nt3-4");
+}
+
+/* The older systems' folders replace winwdm\ (maintainers: "95\ and nt3-4\
+ * (Recommended)"): a row's fourth path is for Windows 95 and its fifth for NT
+ * 3.1 to 4.0; a class file is in USBDRV\\<class>\\95\\ or \\nt3-4\\, each folder of the
+ * system its path says, and no path names the old folder. */
+static void older_layout(void)
+{
+    int i;
+    int bad = 0;
+    int rows = 0;
+
+    CHECK_EQ(INST_FAM_COUNT, 5, "five family folders: 98-me, nt-x86, nt-x64, 95, nt3-4");
+    CHECK(is(inst_family_dir(INST_FAM_95), "95") &&
+          is(inst_family_dir(INST_FAM_NT34), "nt3-4"),
+          "the older systems' folders are 95 and nt3-4");
+    CHECK(inst_family_of_dir("95") == INST_FAM_95 &&
+          inst_family_of_dir("nt3-4") == INST_FAM_NT34 &&
+          inst_family_of_dir("winwdm") == -1,
+          "a /dir finds 95 and nt3-4, not winwdm");
+    /* A row's two paths: the same image, once for each system. */
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuxhci.sys"), "rdcuxhci.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuxhci.sys"), "rdcuxhci.sys") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcuxhcw.inf"), "rdcuxhcw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuxhcw.inf"), "rdcuxhcw.inf"),
+          "the controller INF and image are in 95 and in nt3-4");
+    CHECK(inst_pkg_rel(INST_FAM_95, "rdcucmf.inx") == NULL &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcucmf.inx"), "rdcucmf.inx"),
+          "the tunnel ports' filter is in nt3-4 alone");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuau95.inf"),
+             "USBDRV\\audio\\95\\rdcuau95.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcumd95.inf"),
+             "USBDRV\\midi\\95\\rdcumd95.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuauwn.inf"),
+             "USBDRV\\audio\\nt3-4\\rdcuauwn.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcumdwn.inf"),
+             "USBDRV\\midi\\nt3-4\\rdcumdwn.inf") &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcuau95.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_95, "rdcuauwn.inf") == NULL,
+          "each system's audio and MIDI INFs are in its own class folders");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuaud.sys"),
+             "USBDRV\\audio\\95\\rdcuaud.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuaud.sys"),
+             "USBDRV\\audio\\nt3-4\\rdcuaud.sys") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcumidi.sys"),
+             "USBDRV\\midi\\95\\rdcumidi.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcumidi.sys"),
+             "USBDRV\\midi\\nt3-4\\rdcumidi.sys"),
+          "a class image has a row of two paths, one in each system's class folder");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuserw.inf"),
+             "USBDRV\\serial\\95\\rdcuserw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcuprmn.dll"),
+             "USBDRV\\printer\\nt3-4\\rdcuprmn.dll"),
+          "the serial and printer files are in the class folders too");
+    for (i = 0; i < instPkgFileCount; i++) {
+        int f;
+
+        for (f = INST_FAM_95; f <= INST_FAM_NT34; f++) {
+            const char *rel = instPkgFiles[i].Fam[f];
+            const char *dir = inst_family_dir(f);
+            size_t n = dir != NULL ? strlen(dir) : 0;
+
+            if (rel == NULL) {
+                continue;
+            }
+            rows++;
+            if (strncmp(rel, "USBDRV\\", 7) == 0) {
+                /* USBDRV\\<class>\\<family folder>\\<file>, from the package's root. */
+                const char *first = strchr(rel + 7, '\\');
+                if (first == NULL || strncmp(first + 1, dir, n) != 0 ||
+                    first[1 + n] != '\\') {
+                    bad++;
+                }
+            } else if (strchr(rel, '\\') != NULL ||
+                       strncmp(rel, "winwdm", 6) == 0) {
+                bad++;      /* a file of the family's own folder, with no path */
+            }
+        }
+    }
+    CHECK_EQ(bad, 0, "each 95 and nt3-4 path is in its own folder or class folder");
+    CHECK(rows > 20, "the table carries the older systems' files");
 }
 
 /* The Windows 95 backend wires the NHI into the same inventory and helper
@@ -322,7 +422,7 @@ static void w95_cm(void)
           strstr(b, "inst_w95_rec_ctl(&rec, ctls[i].Id)") != NULL &&
           strstr(b, "infShort[k], ops->Opts->Force") != NULL,
           "NHI INF, image and controller recorded before binding through helper");
-    CHECK(strstr(b, "join(src, sizeof(src), src, imgName[2])") != NULL &&
+    CHECK(strstr(b, "src95(src, sizeof(src), imgName[2])") != NULL &&
           strstr(b, "join(to, sizeof(to), dir, imgName[2])") != NULL &&
           strstr(b, "remove_copies(dir, \"rdcucm.sys\", byName") != NULL &&
           strstr(b, "sizeof(infName) / sizeof(infName[0])") != NULL,
@@ -335,6 +435,7 @@ int main(void)
     RdcuHostNoDialogs();
     {
     pkg_rows();
+    older_layout();
     w95_cm();
     CHECK_EQ(inst_part_carried(INST_PART_UAS), 1, "the pinned UAS driver is carried");
     CHECK_EQ(inst_part_carried(INST_PARTS), 0, "no such part");

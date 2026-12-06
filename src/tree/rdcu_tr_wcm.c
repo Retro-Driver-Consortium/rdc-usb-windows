@@ -72,6 +72,11 @@ unsigned long tr_wcm_hash(const char *text)
     return h;
 }
 
+unsigned long tr_wcm_open_cr(unsigned long err)
+{
+    return err == 5UL ? 0x33UL : 0x13UL;    /* ERROR_ACCESS_DENIED: CR_ACCESS_DENIED, else CR_FAILURE */
+}
+
 void tr_wcm_reset(TR_WCM *w, int nt)
 {
     TR_WCM_NODE *r = &w->N[0];

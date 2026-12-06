@@ -17,7 +17,7 @@ param(
     [string]$Readme = "",
     [string]$Previous = "",
     [string]$PreviousZip = "",
-    [ValidateSet("98-up", "full")][string]$ReleaseScope = "98-up",
+    [ValidateSet("98-up", "noboot", "full")][string]$ReleaseScope = "98-up",
     [ValidateRange(1, 1024)][int]$Jobs = [Environment]::ProcessorCount,
     [ValidateSet("Release", "Test", "None")][string]$Sign = "Release",
     [string]$ReleaseKeyDir = "D:/OneDrive/git-projects/rdc-admin-release-sign-keys/rdc-usb-windows",

@@ -1056,31 +1056,6 @@ int inst_nt_gb(const NTI_DRV *d, int installed, const int boxes[NTI_TYPES],
 /* The reads before any change                                               */
 /* ======================================================================== */
 
-int inst_nt_winusb(int scm, int key, int start, unsigned long startType,
-                   unsigned long startValue)
-{
-    if (scm == NTI_SCM_UNREAD || key == NTI_UNREAD) {
-        return NTI_WU_UNREAD;
-    }
-    if (scm == NTI_SCM_ACTIVE) {
-        return NTI_WU_THERE;
-    }
-    if (scm != NTI_SCM_ABSENT && scm != NTI_SCM_STOPPED) {
-        return NTI_WU_UNREAD;
-    }
-    if (key == NTI_ABSENT) {
-        return NTI_WU_NONE;
-    }
-    /* The key is there: not there only where its Start is a REG_DWORD 4. */
-    if (start == NTI_UNREAD) {
-        return NTI_WU_UNREAD;
-    }
-    if (start == NTI_PRESENT && startType == 4UL && startValue == 4UL) {
-        return NTI_WU_NONE;
-    }
-    return NTI_WU_THERE;
-}
-
 int inst_nt_svc_clash(int key, int start, unsigned long startType,
                       unsigned long startValue)
 {
@@ -2204,37 +2179,6 @@ int inst_nt_pkg_root(const char *self, char *out, size_t cap)
     memcpy(out, self, dir - t);
     out[dir - t] = '\0';
     return 1;
-}
-
-void inst_nt_winusb_text(const char *service, int verdict, char *out,
-                         size_t cap)
-{
-    const char *a;
-    const char *b;
-
-    if (cap == 0) {
-        return;
-    }
-    if (verdict == NTI_WU_NONE) {
-        a = "winusb: service ";
-        b = " not installed or disabled and stopped; the run goes on";
-    } else if (verdict == NTI_WU_THERE) {
-        a = "WINUSB's NT driver is installed here (its service ";
-        b = "). Uninstall it with its own uninstaller and restart Windows "
-            "first: this package's drivers and WINUSB cannot drive the "
-            "controllers together. Nothing has been changed.";
-    } else {
-        a = "Setup could not read whether WINUSB's NT driver is installed "
-            "(its service ";
-        b = "). Nothing has been changed.";
-    }
-    if (strlen(a) + strlen(service) + strlen(b) >= cap) {
-        out[0] = '\0';
-        return;
-    }
-    strcpy(out, a);
-    strcat(out, service);
-    strcat(out, b);
 }
 
 /* ======================================================================== */

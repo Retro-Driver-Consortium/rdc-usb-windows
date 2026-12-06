@@ -172,10 +172,16 @@ records one passing final-image emulator run on each of Windows 95 OSR2
 and NT 4.0. The Windows 95 run uses the corrected serial-instance
 fixture. Both runs pass the printer-class requests and both bulk directions.
 
-NT 3.1, 3.5 and 3.51 and Windows 95 first-release transport, spooler jobs,
-printed output, and unplug or reconnect (and Windows 95 sleep) during a
-job remain owed. Guest installation, update and uninstall through the
-release installer remain owed. See [the installer host evidence](../testing/older-printer-install-host.md).
+On NT 4.0 one spooler job was read: a printer added on the custom port
+`\\.\USBPRN1` (the local port list in the registry, the spooler restarted)
+with NT 4.0's own "Generic / Text Only" driver and the `RAW` data type, one
+1000-byte job, which the simulated printer received on its bulk OUT endpoint
+byte for byte ([the NT 4.0 readings](../testing/older-nt4-parity-readings.md)).
+NT 3.1, 3.5 and 3.51 and Windows 95 first-release transport, spooler jobs on
+the other systems, printed output, the NT spooler's retry behaviour, and
+unplug or reconnect (and Windows 95 sleep) during a job remain owed. Guest
+installation, update and uninstall through the release installer remain owed.
+See [the installer host evidence](../testing/older-printer-install-host.md).
 
 ### 2.5 HID polling intervals (row 31)
 
@@ -213,8 +219,12 @@ EHCI, UHCI or OHCI extension.
 
 The older installer host suites, INF check and core pipe checks are
 recorded in [older-hid-polling.md](../testing/older-hid-polling.md).
-Guest measurements of the requested bus intervals and report cadence
-remain owed.
+On NT 4.0 the setting was read in the guest for values 2, 3 and 4
+([the NT 4.0 readings](../testing/older-nt4-parity-readings.md)): written
+by the console installer, listed, kept over the restart, taken by the HCD
+(`fastpoll.mode` equal to the value) and removed by the uninstall. Guest
+measurements of the requested bus intervals and report cadence remain owed,
+and so does every other system.
 
 #### hidusbf installer, program and filter
 
@@ -275,7 +285,11 @@ The HCD completed its select-configuration request and the registry export
 read back `bInterval=2` and `LowerFilters=hidusbf` on the corresponding
 hosted keys. This was the seeded value, equivalent to requesting 2 ms on
 a Full-Speed endpoint. The rig did not time reports or log the programmed
-interval. NT 3.1, 3.5 and 3.51 have source checks alone.
+interval. NT 3.1, 3.5 and 3.51 have source checks alone. The attachment is now
+also a rig reading on the 0.1.4.0 package (`inst_ntfilt.py`, a test INF kept in
+`tests/guests/installer/fixtures`): both HID nodes start on `rdcuhdu` with
+`lower:hidusbf`, with the NoPatch image and with the 2khz-4khz and 4khz-8khz
+images, and the HCD reads `RdcUsbFastPollFsLs` 2, 3 and 4 beside them. With the devices made Full-Speed and an eligible interval seeded (16 ms for modes 2 and 3, the code 128 for mode 4), the filter's seeded interval makes the HCD open both interrupt pipes in the fast mode (fastpoll.opened 2 in each; in modes 2 and 3 a High-Speed device, the QEMU default, is never offered fast polling, while mode 4 accepts an eligible descriptor code at any speed, so its earlier zero-open readings came from the seeded interval carrying no code, not from the speed; record in [the NT 4.0 readings](../testing/older-nt4-parity-readings.md)).
 
 **Supplied installer and Setup.** The original INF's default-install
 entry was invoked on both emulators. Neither invocation gave a separate
@@ -329,7 +343,10 @@ The controller log uses its common drain and DbgPrint sink
 call enters the host's debug output. On Windows 95 WINWDM.386 writes
 to the emulator debug port; an independent capture by the DebugView
 application is not established. On the four NT systems the sink is
-WDMHOST.SYS's DbgPrint. The guest capture remains a reading.
+WDMHOST.SYS's DbgPrint. The guest capture was read on NT 4.0 (`RdcUsbLogDebugView`
+0 then 1 across a restart: the host's lines alone, then the controller's own 88 note
+lines beside them; [the NT 4.0 readings](../testing/older-nt4-parity-readings.md));
+Windows 95 and NT 3.1, 3.5 and 3.51 remain unread.
 
 On NT the Tree cannot resolve hosted driver keys, so its per-controller
 settings rows and logging controls are absent. The older installer and

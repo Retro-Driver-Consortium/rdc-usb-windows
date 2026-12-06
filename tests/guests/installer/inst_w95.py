@@ -9,7 +9,7 @@ design record 0057, step 6, on QEMU.
                                 the checks against logs made up for them
 
 --pkg is a package folder as scripts\\make-packages.ps1 makes it (out\\pkg\\
-<flavour>): tools\\rdcuinst\\RDCUINST.EXE and RDCUDI.EXE, and winwdm\\. Only
+<flavour>): tools\\rdcuinst\\RDCUINST.EXE and RDCUDI.EXE, and 95\\ with USBDRV\\<class>\\95\\. Only
 those are carried, with src\\installer\\INSTALL.BAT beside them (--install-bat,
 default the one of this tree). --winwdm is rdc-winwdm's WINWDM.386 (legs that
 have rdc-winwdm). --base is the installed Windows 95 disk, only read: the run
@@ -315,7 +315,15 @@ def media(a, leg, run):
     hashes = {}
     pkgdst = os.path.join(rdc, "PKG")
     dirs = ["PKG"]
-    for sub in ("tools\\rdcuinst", "winwdm"):
+    # The package's 95\ folder and the class folders USBDRV\<class>\95\ (design
+    # record 0053, section 11; maintainers: "95\ and nt3-4\ (Recommended)").
+    subs = ["tools\\rdcuinst", "95"]
+    usbdrv = os.path.join(a.pkg, "USBDRV")
+    if os.path.isdir(usbdrv):
+        for cls in sorted(os.listdir(usbdrv)):
+            if os.path.isdir(os.path.join(usbdrv, cls, "95")):
+                subs.append("USBDRV\\%s\\95" % cls)
+    for sub in subs:
         src = os.path.join(a.pkg, sub)
         if not os.path.isdir(src):
             raise SystemExit("package %s lacks %s" % (a.pkg, sub))
@@ -990,7 +998,7 @@ def selftest(a):
             continue
         fs = ww.Fat12(open(fl, "rb").read())
         ok("%s: AUTOEXEC.BAT read back as written" % leg, fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, [
-            "PKG", "PKG\\TOOLS", "PKG\\TOOLS\\RDCUINST", "PKG\\WINWDM"])))
+            "PKG", "PKG\\TOOLS", "PKG\\TOOLS\\RDCUINST", "PKG\\95"])))
         ok("%s: no JO.SYS on the boot floppy" % leg, "JO.SYS" not in [n.upper() for n in fs.names()])
         go_text = open(os.path.join(m, "RDC", "GO.BAT"), "rb").read()
         ok("%s: GO.BAT ASCII with CRLF" % leg, b"\n" not in go_text.replace(b"\r\n", b""))
@@ -1144,8 +1152,8 @@ def selftest(a):
     # in turn
     ver = blk("1-ver", "Windows 95. [Version 4.00.1111]")
     msg = ("This Windows needs rdc-winwdm, installed first, and it was not found: "
-           "HKLM\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT is not in the registry. Install rdc-winwdm "
-           "from its release archive (SETUP.EXE in its DESKTOP folder), restart Windows, then run this Setup "
+           "HKLM\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT is not in the registry. Install rdc-winwdm first "
+           "(from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE in its DESKTOP folder), restart Windows, then run this Setup "
            "again. Nothing has been changed.")
     wlog = "[02:08:20.220] winwdm: no key (95; HKLM\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT); " \
            "stopped before any change"

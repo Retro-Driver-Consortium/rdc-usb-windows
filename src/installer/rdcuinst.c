@@ -28,7 +28,7 @@
 
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_eng.h"
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 #ifndef _WIN64
 #include <tlhelp32.h>
 #endif
@@ -148,7 +148,7 @@ static int finish(int code)
     return code;
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 #ifndef _WIN64
 /* Where there is no console process list, a direct Explorer launch
  * gives us evidence of a new console; a shell or batch parent does not. */
@@ -244,7 +244,7 @@ int main(int argc, char **argv)
     char err[256];
     int r;
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     {
         const char *message = inst_eng_scope_refusal();
 

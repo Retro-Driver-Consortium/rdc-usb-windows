@@ -21,12 +21,11 @@ static FX_KEY keys[128]; static int keyCount;
 static FX_VAL vals[512]; static int valCount;
 static char recText[16384];
 static const NTW_FRONT *fr;
-static int foreignKey, failRegistry, bootKey, failKeyDelete;
+static int failRegistry, bootKey, failKeyDelete;
 static int key_there(const char *p)
 {
     int i;
     if (strcmp(p, NTI_BOOT_KEY) == 0) return bootKey ? NTI_PRESENT : NTI_ABSENT;
-    if (foreignKey) return NTI_PRESENT;
     for (i = 0; i < keyCount; i++) if (strcmp(keys[i].path, p) == 0) return NTI_PRESENT;
     return NTI_ABSENT;
 }
@@ -149,7 +148,6 @@ static int ask(int k, const char *p, int r, int d, char *b, size_t n)
 static NTW_WINDOW window;
 static HANDLE ntwGuard;
 static int guarded, takes, gives, stopRead, installCalls, installResult;
-static int winusb_check(void) { return !foreignKey; }
 const char *inst_eng_wpa_plan(void) { return NULL; }
 static int guard_take(void) { ntwGuard = (HANDLE)1; return 1; }
 
@@ -170,13 +168,36 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
 #include "ext_ntw_body.h"
 #include "ext_ntwf_body.h"
 
+/* Where the package holds the file name for NT 3.1 to 4.0, by the
+ * installer's table: nt3-4\ or, for a class file, USBDRV\<class>\nt3-4\
+ * (maintainers: "95\ and nt3-4\ (Recommended)"); a name the table does
+ * not hold is in nt3-4\. */
+static void pkg_path_of(const char *name, char *path)
+{
+    const char *rel = inst_pkg_rel(INST_FAM_NT34, name);
+
+    if (rel != NULL && strncmp(rel, "USBDRV\\", 7) == 0) {
+        sprintf(path, "C:\\PKG\\%s", rel);
+    } else {
+        sprintf(path, "C:\\PKG\\nt3-4\\%s", rel != NULL ? rel : name);
+    }
+}
+
+static FX_FILE *fx_pkg(const char *name, const char *bytes)
+{
+    char path[NTI_PATH];
+
+    pkg_path_of(name, path);
+    return fx_add(path, bytes);
+}
+
 static NTW_RUN run;
 static NTW_PLAN plan;
 static void reset(void)
 {
     fx_reset(); memset(&run, 0, sizeof(run)); memset(&plan, 0, sizeof(plan));
     audioAsked = 0;
-    keyCount = valCount = foreignKey = failRegistry = bootKey = failKeyDelete = 0;
+    keyCount = valCount = failRegistry = bootKey = failKeyDelete = 0;
     guarded = takes = gives = stopRead = installCalls = 0;
     installResult = INST_EXIT_DONE;
     strcpy(recText, NTI_REC_HEAD "\r\n");
@@ -199,7 +220,7 @@ static void boot_upgrade(void)
         bootKey = 1;
         fx_add(bootPath, "OLD");
         fx_add("C:\\PKG\\BOOT\\SETUP-NT\\NT31\\RDCUBOOT.SYS", "WRONG");
-        fx_add("C:\\PKG\\winwdm\\rdcuboot.sys", "STALE");
+        fx_pkg("rdcuboot.sys", "STALE");
         if (present) {
             FX_FILE *boot = fx_add(source, hash);
             boot->bytes = (char *)replacement;
@@ -271,11 +292,11 @@ static void plan_inf(const char *name, char *bytes, size_t cap)
     char path[NTI_PATH];
     FILE *in;
     FX_FILE *f;
-    sprintf(path, "..\\winwdm\\%s", name);
+    sprintf(path, "..\\nt3-4\\%s", name);
     in = fopen(path, "rb");
     CHECK(in != NULL, "staged plan INF opens");
     if (in == NULL) return;
-    sprintf(path, "C:\\PKG\\winwdm\\%s", name);
+    pkg_path_of(name, path);
     f = fx_add(path, "fixture INF");
     f->size = fread(bytes, 1, cap - 1, in);
     CHECK(feof(in) && !ferror(in), "read complete plan INF");
@@ -311,13 +332,13 @@ static void audio_plans(void)
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset();
         plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
-        fx_add("C:\\PKG\\winwdm\\rdcuxhci.sys", "fixture image");
+        fx_pkg("rdcuxhci.sys", "fixture image");
         if (cases[i].set != 0)
-            fx_add("C:\\PKG\\winwdm\\rdcuaud.sys", "fixture image");
+            fx_pkg("rdcuaud.sys", "fixture image");
         if (cases[i].set >= 2) {
             plan_inf("rdcuauwn.inf", audioInf[0], sizeof(audioInf[0]));
             plan_inf("rdcumdwn.inf", audioInf[1], sizeof(audioInf[1]));
-            fx_add("C:\\PKG\\winwdm\\rdcumidi.sys", "fixture image")->state =
+            fx_pkg("rdcumidi.sys", "fixture image")->state =
                 cases[i].set == 2 ? NTI_UNREAD : NTI_PRESENT;
         }
         run.Audio = cases[i].audio;
@@ -373,6 +394,28 @@ static int engine_audio_gate(const INST_OPTS opts, DWORD platform, DWORD major,
 #undef refusal_out
 #undef out
     return -1;
+}
+
+/* /dir: nt3-4, nt-x86 and, for a script written before nt3-4 replaced it,
+ * winwdm; any other folder is refused. */
+static void dir_alias(void)
+{
+    static char ctlInf[65536];
+    static const struct { const char *dir; int ok; } cases[] = {
+        { "", 1 }, { "nt3-4", 1 }, { "nt-x86", 1 }, { "winwdm", 1 },
+        { "WINWDM", 1 }, { "95", 0 }, { "winwdm2", 0 }
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset();
+        plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
+        fx_pkg("rdcuxhci.sys", "fixture image");
+        run.Dir = cases[i].dir;
+        CHECK_EQ(plan_make(&run, &plan), cases[i].ok,
+                 "/dir winwdm is the nt3-4 folder's alias; another folder is refused");
+        CHECK_EQ(writes, 0, "the plan makes no changes");
+    }
 }
 
 static void audio_engine(void)
@@ -548,14 +591,14 @@ static void window_package(void)
     plan_inf("rdcucmw.inf", cmInf, sizeof(cmInf));
     plan_inf("rdcucmf.inx", filterInf, sizeof(filterInf));
     plan_inf("rdcunetw.inf", netInf, sizeof(netInf));
-    fx_add("C:\\PKG\\winwdm\\rdcucm.sys", "fixture image");
-    fx_add("C:\\PKG\\winwdm\\rdcunet.sys", "fixture image");
+    fx_pkg("rdcucm.sys", "fixture image");
+    fx_pkg("rdcunet.sys", "fixture image");
     plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
     plan_inf("rdcuauwn.inf", audioInf[0], sizeof(audioInf[0]));
     plan_inf("rdcumdwn.inf", audioInf[1], sizeof(audioInf[1]));
-    fx_add("C:\\PKG\\winwdm\\rdcuxhci.sys", "fixture image");
-    fx_add("C:\\PKG\\winwdm\\rdcuaud.sys", "fixture image");
-    fx_add("C:\\PKG\\winwdm\\rdcumidi.sys", "fixture image");
+    fx_pkg("rdcuxhci.sys", "fixture image");
+    fx_pkg("rdcuaud.sys", "fixture image");
+    fx_pkg("rdcumidi.sys", "fixture image");
 }
 
 static void window_install(void)
@@ -583,7 +626,7 @@ static void window_install(void)
         memcpy(selected, window.Choices.On, sizeof(selected));
         selected[NTI_T_XHCI] = selected[NTW_C_AUDIO] = selected[NTW_C_NET] = 1;
         if (scenario == 6) {
-            fx_add("C:\\PKG\\winwdm\\rdcuaud.sys", "missing")->state = NTI_ABSENT;
+            fx_pkg("rdcuaud.sys", "missing")->state = NTI_ABSENT;
             CHECK_EQ(inst_ntwf_plan(&window, selected), INST_EXIT_REFUSED,
                      "an invalid edit refuses the replacement plan");
             CHECK(!guarded && takes == 1 && gives == 1 && !window.Held,
@@ -696,6 +739,7 @@ int main(void)
     base_receipt_uninstall(0);
     base_receipt_uninstall(1);
     audio_plans();
+    dir_alias();
     audio_engine();
     audio_uninstall();
     window_install();

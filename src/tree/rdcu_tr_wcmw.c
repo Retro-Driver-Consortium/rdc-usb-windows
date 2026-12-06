@@ -19,10 +19,10 @@
 #include "rdcu_tr_wcmw.h"
 
 /* rdc-winwdm's control codes: src/qa/hostctl.c (WH_IOCTL_*, device type
- * FILE_DEVICE_UNKNOWN, METHOD_BUFFERED, FILE_ANY_ACCESS) and
+ * FILE_DEVICE_UNKNOWN, METHOD_BUFFERED, FILE_ANY_ACCESS, but REMOVE FILE_WRITE_ACCESS) and
  * src/include/wk_gate.h (WK_GATE_*). */
 #define WCM_WH_IOCTL_TREE       0x00222410UL    /* function 0x904 */
-#define WCM_WH_IOCTL_REMOVE     0x00222414UL    /* function 0x905 */
+#define WCM_WH_IOCTL_REMOVE     0x0022A414UL    /* function 0x905, FILE_WRITE_ACCESS (hcontrol.h) */
 #define WCM_WK_GATE_VERSION     0x83372800UL
 #define WCM_WK_GATE_OPEN        0x83372804UL
 #define WCM_WK_GATE_NODES       0x83372810UL
@@ -521,9 +521,11 @@ DWORD WINAPI tr_wcm_remove(DWORD dn, ULONG flags)
     }
     if (!wcm95) {
         DWORD io[1];
-        h = wcm_create("\\\\.\\WDMHOST", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        /* WH_IOCTL_REMOVE is FILE_WRITE_ACCESS: the host is opened for writing; an account
+         * that may not write to it gets CR_ACCESS_DENIED (tr_wcm_open_cr) */
+        h = wcm_create("\\\\.\\WDMHOST", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE);
         if (h == INVALID_HANDLE_VALUE) {
-            return WCM_CR_FAILURE;
+            return tr_wcm_open_cr(GetLastError());
         }
         io[0] = (DWORD)number;
         if (!tr_door_ioctl(h, WCM_WH_IOCTL_REMOVE, io, sizeof(io), io,

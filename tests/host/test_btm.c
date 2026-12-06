@@ -67,8 +67,12 @@ static void check_scope(void)
     check(inst_family_of_dir("98-me") == INST_FAM_9X, "98-me folder");
     check(inst_family_of_dir("NT-X86") == INST_FAM_NT86, "nt-x86 folder");
     check(inst_family_of_dir("nt-x64") == INST_FAM_NT64, "nt-x64 folder");
-    check(inst_family_of_dir("winwdm") == (scoped ? -1 : INST_FAM_WW),
-          "WinWDM folder follows the scope");
+    check(inst_family_of_dir("95") == (scoped ? -1 : INST_FAM_95),
+          "95 folder follows the scope");
+    check(inst_family_of_dir("NT3-4") == (scoped ? -1 : INST_FAM_NT34),
+          "nt3-4 folder follows the scope");
+    check(inst_family_of_dir("winwdm") == -1,
+          "the earlier folder name winwdm is no family");
     check(inst_family_of_dir("typo") == -1, "unknown /dir is refused");
     check(inst_family_of_dir(NULL) == -1, "absent /dir is refused");
 

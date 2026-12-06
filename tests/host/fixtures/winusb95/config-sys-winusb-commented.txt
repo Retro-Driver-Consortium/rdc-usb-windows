@@ -1,4 +1,0 @@
-; The WINUSB.SYS lines are comments, so nothing is loaded.
-REM DEVICE=C:\WINDRV\WINUSB.SYS
-; DEVICE=C:\WINDRV\WINUSB.SYS
-DEVICE=C:\WINDOWS\HIMEM.SYS

@@ -55,6 +55,31 @@ SHA-256 values below come from the local `inputs.json` files. The NT package row
 
 `cmdline-b*.txt` records QEMU's `pc` machine, a Pentium CPU, 64 MB and `pci-testdev` at slot 7 for the local NT readings. The Windows 95 command lines record `pc,usb=off`, Pentium, 64 MB, `-icount shift=2` and the same test device. Each run uses an overlay. The saved command lines, QEMU output logs and queue logs do not contain a QEMU version banner or saved QMP version reply. The emulator version of these runs is therefore not established here; the references' QEMU 11.1.0 does not establish it for these runs.
 
+## The NT readings again on rdc-winwdm 1.2's release (0.1.4.0)
+
+Task 25.4's NT half, read once more with rdc-winwdm 1.2 as released: `WDMHOST.SYS` and `HOSTCTL.EXE` taken from the release zip `rdc-winwdm-1.2.zip` (SHA-256 `421d25f88bfe2799c3789b22286992a75463025ea053a0bb5065594f588229ab`), not from a development build. The rig is `tests/guests/ntwdm/wdmold.py` as above; each run is a single emulator reading (QEMU TCG, Pentium, 64 MB, `pci-testdev`, one overlay per run, the four starts of the rig). The test driver was built from the 0.1.4.0 tree by `scripts/build-ntwdm.ps1`; its source and build are as in the earlier readings.
+
+| Binary | SHA-256 |
+|---|---|
+| `RDCUWTST.SYS` | `a7236346d9c855338fb42dcf624fbd8f6b343229386c0c2e58f33f6c0507ecf1` |
+| `RDCUWCTL.EXE` | `17356a35615f0ddb16beb4126be1a63266cf9d0813e304a4ba14700b950d40ea` |
+| `WDMHOST.SYS` (release zip, `HOST\`) | `f5ebe42be0a83415af8382ca79c4463295a4c3ba81bd89c52cbcfeee9a2c08a6` |
+| `HOSTCTL.EXE` (release zip, `HOST\`) | `d190b5cd4ef03a2633f9a84fbfc8cc1fa2b82bc0782ce3a0f0a5aceae910d4d3` |
+
+The bases are those of the table above (same SHA-256 values, read from each run's `inputs.json`).
+
+| System | Queue job id | Exit | Checks |
+|---|---|---|---|
+| NT 3.1 | `win14nt-wtst-nt31-r2` | 1 | 20 pass, `last-device-unload` fails |
+| NT 3.5 | `win14nt-wtst-nt35-r2` | 1 | 20 pass, `last-device-unload` fails |
+| NT 3.51 | `win14nt-wtst-nt351-r2` | 1 | 20 pass, `last-device-unload` fails |
+| NT 4.0 | `win14nt-wtst-nt40-r2` | 1 | 20 pass, `last-device-unload` fails |
+
+- The result is the earlier one, on the release: install, first start, the user-mode log, orderly removal, start after removal, refused and cancelled removal, S5 and D3 at each shutdown, the restart and the starts with the system all pass on the four systems, and the saved request sequences are identical on all four and identical to the order `N` above (`DriverEntry`, `AddDevice`, `QUERY_CAPABILITIES`, `START_DEVICE`, S0, D0, `QUERY_PNP_DEVICE_STATE`, `QUERY_DEVICE_RELATIONS`; start after removal without `DriverEntry`).
+- The one failing check is unchanged: after the last device's orderly removal `WDMHOST.SYS` keeps the image and no `Unload` arrives, where both Windows 98 references unload. This is a limit of rdc-winwdm 1.2 that this project inherits; it is reported to the maintainers of rdc-winwdm for 1.3. Removal without query is NOT READ, as before (`HOSTCTL` has no such command for a PCI root).
+- The host told the four kernels apart in its own log (`host: kernel 3.10`, `3.50`, `3.51` and `4.00` at the first start of NT 3.1, 3.5, 3.51 and 4.0); NT 3.5 was not taken for NT 3.1, and the test driver started and ran its dispatch routines on NT 3.1 and NT 3.5 as on the others.
+- Evidence kept outside the repository (`E:/rdc-usb-scratch/win14-nt/evidence/wtst-<system>-r2`): `inputs.json`, `steps.json`, `result.json`, the command replies, the `debugcon-b*.log` lines and the queue log of each run. The disk overlays were deleted.
+
 ## Request order beside the references
 
 In the sequences below, PnP names mean `IRP_MN_...`; power requests are `IRP_MN_SET_POWER`. `QUERY_DEVICE_RELATIONS` is bus relations (type 0). `N` is this NT order:

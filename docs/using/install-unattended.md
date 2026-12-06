@@ -75,7 +75,7 @@ Use these command forms with `BOOT\CONVERT\RDCUBOOT.EXE` on x86. On x64,
 the launcher starts the native worker for preview and conversion. Use
 `BOOT\CONVERT\X64\RDCUBOOT.EXE` directly with the same switches for any
 operation, including restore. Preview and conversion are refused on
-98 SE and ME. Older NT boot media and rdc-winwdm support are planned for a later release.
+98 SE and ME. Older NT boot media are planned for a later release; Windows 95 and NT 3.1 to 4.0 run on rdc-winwdm 1.2 from 0.1.4.0 ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
 
     RDCUBOOT.EXE /list [/convert] [/controller:<BDF>] [/source:<absolute-zip-1-root>]
     RDCUBOOT.EXE /convert [/yes] [/controller:<BDF>] [/source:<absolute-zip-1-root>]

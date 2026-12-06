@@ -122,3 +122,19 @@ What a reading of Windows 95 OSR2 found (the older systems' INF legs on the UHCI
 - **Checked by** `scripts/check-wwinf.ps1`: a line of a section a Windows 95 form reads (each undecorated install section's `AddReg` sections and `[ClassInstall]`'s), in every INF it reads, with flags beyond the low word fails; and the values compared with the Windows 98 INF's are read on the Windows 95 side as the drivers read them, four bytes of binary as the DWORD they hold, so a value of one byte or of the wrong byte order fails the comparison. Its cases in `tests/test-checks.ps1`.
 
 Not read in a guest when written; the reading is the older systems' INF legs on Windows 95 again.
+
+## 13. The package folders `95\` and `nt3-4\` (amendment; replaces the folder of section 11)
+
+Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwdm\` is replaced by `95\` and `nt3-4\`, beside `98-me\`, `nt-x86\` and `nt-x64\` (as xHCI98 does, by family), and the class files by `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`.
+
+Section 11 names the folder as `out\pkg\<flavour>\winwdm\` ("The folder", question 1259) and, in the sections it holds for the older systems' INFs, images, `rdcuusbd.sys` and the HID minidriver, as that one folder. It now reads:
+
+- `out\pkg\<flavour>\95\` for Windows 95 and `out\pkg\<flavour>\nt3-4\` for NT 3.1 to 4.0: the three INFs, `rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys` and `rdcuusbd.sys` in both, the same x86 bytes; `rdcupg.dll` and `RDCUPFW.VXD` in `95\` alone, `rdcucmf.inx` in `nt3-4\` alone;
+- the class files (storage, serial, printer, audio and MIDI) in `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`, each INF beside its image; the Windows 95 audio INFs, once in `winwdm\audio95\`, in `USBDRV\audio\95\` and `USBDRV\midi\95\`;
+- the installer's table, `instPkgFiles`: a fourth path for `95\` and a fifth for `nt3-4\` in place of the one path of `winwdm\`; the packaging holds each folder to it (each file of either a row, each row there where its part is carried).
+
+The import-list check (section 5 and section 11: each image of this repository carried for these systems has its list in `scripts/imports/systems-winwdm.list`, held to what rdc-winwdm answers) is kept, and applied to both folders and to the class folders: an image in `95\`, `nt3-4\`, `USBDRV\<class>\95\` or `USBDRV\<class>\nt3-4\` that the list does not name stops the packaging, in each place it is carried. The list keeps its name.
+
+The older text stays as history.
+
+Decided (maintainers: "Move under USBDRV"): in section 13's list, the HID minidriver's files and the USB networking files are in the class folders `USBDRV\hid\<family>\` and `USBDRV\network\<family>\`; the controller INFs and images stay in `95\` and `nt3-4\`.

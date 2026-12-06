@@ -5,7 +5,6 @@
 #define W95_PATH MAX_PATH
 #include "ext_w95w_types.h"
 static int failRename, failMidi, confirmed, question;
-static int wuIni, wuCfg, wuOn;
 static const INST_W95_OPS *ops;
 static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
@@ -203,7 +202,25 @@ static int pfw_run_for_uninstall(int mode)
     return INST_EXIT_DONE;
 }
 
-static const char audio_folder[] = "C:\\PKG\\winwdm";
+/* Where the package holds each file for Windows 95 (maintainers: "95\ and
+ * nt3-4\ (Recommended)"), written out here and not by the table: the core
+ * files in 95\, the audio and MIDI files in USBDRV\audio\95\ and
+ * USBDRV\midi\95\. */
+static const char audio_folder[] = "C:\\PKG\\95";
+
+static void at95(char *path, size_t cap, const char *name)
+{
+    static const char *const audio[] = {"rdcuaud.sys", "rdcuau95.inf"};
+    static const char *const midi[] = {"rdcumidi.sys", "rdcumd95.inf"};
+    const char *dir = "C:\\PKG\\95";
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (strcmp(name, audio[i]) == 0) dir = "C:\\PKG\\USBDRV\\audio\\95";
+        if (strcmp(name, midi[i]) == 0) dir = "C:\\PKG\\USBDRV\\midi\\95";
+    }
+    join(path, cap, dir, name);
+}
 static const char wave_image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuaud.sys";
 static const char midi_image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumidi.sys";
 static const char wave_inf[] = "C:\\WIN\\INF\\OTHER\\rdcuau95.inf";
@@ -219,7 +236,7 @@ static FX_FILE *audio_source(int i)
     char path[W95_PATH];
     char hash[65];
 
-    sprintf(path, "%s\\audio95\\%s", audio_folder, audioName[i]);
+    at95(path, sizeof(path), audioName[i]);
     inst_sha256((const unsigned char *)content[i], strlen(content[i]), hash);
     return fx_add(path, hash);
 }
@@ -228,8 +245,15 @@ static void audio_nt_only(void)
 {
     static const char *const present[] = {
         W95_INF_XHCI, "rdcuxhci.sys", W95_INF_EHCI, "rdcuehci.sys",
-        W95_PAGE, W95_USBD_SRC, "rdcuauwn.inf", "rdcuaud.sys",
-        "rdcumdwn.inf", "rdcumidi.sys"
+        W95_PAGE, W95_USBD_SRC
+    };
+    /* The NT audio and MIDI set, in the class folders for nt3-4: not read
+     * by Windows 95. */
+    static const char *const ntOnly[] = {
+        "C:\\PKG\\USBDRV\\audio\\nt3-4\\rdcuauwn.inf",
+        "C:\\PKG\\USBDRV\\audio\\nt3-4\\rdcuaud.sys",
+        "C:\\PKG\\USBDRV\\midi\\nt3-4\\rdcumdwn.inf",
+        "C:\\PKG\\USBDRV\\midi\\nt3-4\\rdcumidi.sys"
     };
     char path[W95_PATH];
     unsigned int i;
@@ -238,11 +262,14 @@ static void audio_nt_only(void)
         join(path, sizeof(path), audio_folder, present[i]);
         fx_add(path, "fixture file");
     }
+    for (i = 0; i < sizeof(ntOnly) / sizeof(ntOnly[0]); i++) {
+        fx_add(ntOnly[i], "fixture file");
+    }
     CHECK(package_read(0), "Windows 95 accepts a package with only NT audio");
     for (i = 0; i < sizeof(clsInfThere) / sizeof(clsInfThere[0]); i++) {
         CHECK(!clsInfThere[i], "NT audio does not enter the Windows 95 class list");
     }
-    CHECK(audio_read(audio_folder) && !audioAvailable && !audioSelected,
+    CHECK(audio_read() && !audioAvailable && !audioSelected,
           "Windows 95 does not offer the NT set");
     CHECK(audio_ask() && !asked && !writes, "NT audio triggers no question or writes");
 }
@@ -259,7 +286,7 @@ static void audio_cases(void)
         for (i = 0; i < W95_AUDIO_FILES; i++) {
             if (mask & (1 << i)) audio_source(i);
         }
-        CHECK_EQ(audio_read(audio_folder), mask == 0 || mask == 15,
+        CHECK_EQ(audio_read(), mask == 0 || mask == 15,
                  "audio95 accepts only an absent or complete payload");
         CHECK_EQ(audioAvailable, mask == 15, "offer only for a complete set");
         CHECK(!audioSelected, "audio defaults off");
@@ -267,18 +294,18 @@ static void audio_cases(void)
 
     for (i = 0; i < W95_AUDIO_FILES; i++) audio_source(i);
     audio_source(2)->state = -1;
-    CHECK(!audio_read(audio_folder), "unreadable INF refuses the set");
+    CHECK(!audio_read(), "unreadable INF refuses the set");
     audio_source(2);
 
     options.Yes = 1;
-    CHECK(audio_read(audio_folder) && audio_ask(), "unattended default");
+    CHECK(audio_read() && audio_ask(), "unattended default");
     CHECK(!audioSelected && !asked, "/yes stays unchecked");
     options.Audio = 1;
-    CHECK(audio_read(audio_folder) && audio_ask() && audioSelected && !asked,
+    CHECK(audio_read() && audio_ask() && audioSelected && !asked,
           "/audio selects without asking");
     options.Audio = options.Yes = 0;
     options.NoAudio = 1;
-    CHECK(audio_read(audio_folder) && audio_ask() && !audioSelected && !asked,
+    CHECK(audio_read() && audio_ask() && !audioSelected && !asked,
           "/noaudio skips without asking");
     options.NoAudio = 0;
     answers[0] = "";
@@ -358,7 +385,7 @@ static void audio_retry(void)
 
     reset();
     for (i = 0; i < W95_AUDIO_FILES; i++) audio_source(i);
-    CHECK(audio_read(audio_folder) && audio_record() && record_write(),
+    CHECK(audio_read() && audio_record() && record_write(),
           "record precedes the first copy");
     failCopy = 1;
     CHECK(!audio_install() && !file_state(temp), "failed copy cleans its temporary file");
@@ -374,7 +401,7 @@ static void audio_retry(void)
     fx_add(copy_inf, audioHash[2]);
     fx_add(audioSrc[0], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     fx_add(audioSrc[2], "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
-    CHECK(audio_read(audio_folder) && audio_record() && record_write(), "record update");
+    CHECK(audio_read() && audio_record() && record_write(), "record update");
     fx_add(backup, oldHash);
     fx_add(temp, audioHash[0]);
     fx_file(wave_image)->state = 0;
@@ -383,7 +410,7 @@ static void audio_retry(void)
     CHECK(inst_w95_rec_ours_as(&rec, audioName[0], oldHash) &&
           inst_w95_rec_ours_as(&rec, audioName[0], audioHash[0]), "keep both recovery hashes");
     options.NoAudio = 1;
-    CHECK(audio_read(audio_folder) && audio_ask() && !audioSelected &&
+    CHECK(audio_read() && audio_ask() && !audioSelected &&
           file_state(backup) && file_state(copy_inf), "skipping update preserves owned files");
     options.NoAudio = 0;
     nInfNew = 0;
@@ -409,7 +436,7 @@ static void audio_route(void)
     reset();
     /* An audio-only choice, with an already usable usbd.sys. */
     for (i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
-        join(path, sizeof(path), audio_folder, required[i]);
+        at95(path, sizeof(path), required[i]);
         inst_sha256((const unsigned char *)required[i], strlen(required[i]), hash);
         fx_add(path, hash);
     }

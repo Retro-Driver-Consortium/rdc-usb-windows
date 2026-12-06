@@ -132,7 +132,7 @@
 # And of the install on NT 3.1 to 4.0 under rdc-winwdm, test_ntinst
 # (src\installer\rdcu_inst_nt.c; design record 0057, section 6), which reads
 # the older systems' INFs rdcuxhcw.inf, rdcuehcw.inf and rdcucmw.inf, staged
-# as winwdm. And of the runtime unit of the x86 programs for NT 3.1, its pure
+# as nt3-4. And of the runtime unit of the x86 programs for NT 3.1, its pure
 # half, test_rt31 (src\installer\rdcu_rt31.c; design record 0057, section 13).
 # And of the 98/ME storage bridge's two copies, their order and their
 # rollback on a file set that fails them on purpose, with the UAS bridge's
@@ -254,6 +254,8 @@ if (-not $CheckStage -and $Suite -eq "") {
         "tests\guests\gate\test_gate.py",
         "tests\guests\stress\test_stress.py",
         "tests\guests\upgrade\test_upgrade.py",
+        "tests\guests\upgrade\x98\test_rig.py",
+        "tests\guests\rigcore\test_resume.py",
         "tests\guests\install\test_install.py",
         "tests\test-release-guest-gates.py",
         "tests\guests\rigcore\test_screen_pin.py",
@@ -361,11 +363,14 @@ $suites = @(
     @{ Name = "test_ntinst"; Src = "test_ntinst.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_rt31"; Src = "test_rt31.c ..\installer\rdcu_rt31.c" },
     @{ Name = "test_setup"; Src = "..\installer\rdcu_setup.c"; WindowsHeaders = $true },
+    @{ Name = "test_setup_noboot"; Src = "/DRDCU_SCOPE_NOBOOT ..\installer\rdcu_setup.c"; WindowsHeaders = $true },
+    @{ Name = "test_setup_98up"; Src = "/DRDCU_SCOPE_98UP ..\installer\rdcu_setup.c"; WindowsHeaders = $true },
     @{ Name = "test_wiz31"; Src = "test_wiz31.c ..\installer\rdcu_wiz31.c"; WindowsHeaders = $true },
     @{ Name = "test_infours"; Src = "test_infours.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_board"; Src = "/DCM_OSCP_RELEASE test_board.c ..\installer\rdcu_inst_board.c ..\installer\rdcu_inst_core.c ..\include\cm\cm_oscp.c ..\include\cm\cm_oscs.c" },
     @{ Name = "test_help"; Src = "test_help.c ..\installer\rdcu_inst_help.c" },
     @{ Name = "test_help_98up"; Src = "/DRDCU_SCOPE_98UP test_help.c ..\installer\rdcu_inst_help.c" },
+    @{ Name = "test_help_noboot"; Src = "/DRDCU_SCOPE_NOBOOT test_help.c ..\installer\rdcu_inst_help.c" },
     @{ Name = "test_trset"; Src = "test_trset.c ..\tree\rdcu_tr_set.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c ..\include\xhci_psw.c ..\include\cm\rdcu_cm_query.c" },
     @{ Name = "test_names"; Src = "test_names.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_nusb"; Src = "test_nusb.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_core.c" },
@@ -392,6 +397,8 @@ $suites = @(
     @{ Name = "test_urbx"; Src = "test_urbx.c ..\include\xhci_pipe.c" },
     @{ Name = "test_isofill"; Src = "test_isofill.c ..\include\xhci_pipe.c" },
     @{ Name = "test_perf"; Src = "test_perf.c" },
+    @{ Name = "test_hcdperf"; Src = "/I..\include test_hcdperf.c" },
+    @{ Name = "test_snap"; Src = "/I..\include test_snap.c ..\include\xhci_snap.c" },
     @{ Name = "test_ledger"; Src = "/I..\include test_ledger.c ..\include\xhci_stage.c" },
     @{ Name = "test_plat"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_plat.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platp"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_platp.c ..\wdm\rdcuplat.c"; Amd64 = $true },
@@ -421,6 +428,7 @@ $suites = @(
     @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c"; Amd64 = $true },
     @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
     @{ Name = "test_inst_scope"; Src = "/DRDCU_SCOPE_98UP test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
+    @{ Name = "test_inst_scope_noboot"; Src = "/DRDCU_SCOPE_NOBOOT test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
     @{ Name = "test_btm"; Src = "test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
        Resource = @("test_btm.rc", "..\installer\rdcu_inst_btm.h", "..\wdm\txtsetup.oem") },
     @{ Name = "test_btm_98up"; Src = "/DRDCU_SCOPE_98UP test_btm.c ..\installer\rdcu_inst_btm.c ..\installer\rdcu_inst_core.c ..\bootconv\rdcubcp.c ..\bootconv\rdcubio.c ..\ntboot\rdcubtp.c"; WindowsHeaders = $true
@@ -585,9 +593,11 @@ foreach ($m in @("rdcu_qry.c", "rdcu_qryb.h", "rdcu_dname.c", "rdcu_dname.h", "r
 # the bus driver's is also what test_platctl reads for its uses of the kernel
 # (design record 0025, section 9.3).
 Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_ctl.c") -Destination (Join-Path $stage "wdm")
-# The bus driver's transfer fill, whose isochronous packet lengths
-# test_isofill reads (rdc-usb-core's design record 0063, question 1374).
-Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_io.c") -Destination (Join-Path $stage "wdm")
+# test_isofill reads the transfer fill's packet lengths (core record 0063,
+# question 1374). test_hcdperf reads the transfer gates and URB layout.
+foreach ($m in @("rdcu_hcd_io.c", "rdcu_hcd.h")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
 # The bus driver's other files that test_platxhci reads for their uses of
 # the kernel, and its DriverEntry for the refusal (design record 0025,
 # section 9.4); rdcu_hcd_io.c is staged above.
@@ -609,9 +619,9 @@ foreach ($m in @("rdcu_ehci_door.c", "rdcu_ehci_pnp.c", "usbdi.c")) {
 $hlprStage = Join-Path $stage "hlpr"
 [void](New-Item -ItemType Directory -Path $hlprStage -Force)
 Copy-Item -LiteralPath (Join-Path $Root "src\wdm\hlpr\rdcu_hlpr_entry.c") -Destination $hlprStage
-# Stage the older systems' INFs for test_ntinst and the three networking
+# Stage the older systems' INFs (nt3-4) for test_ntinst and the three networking
 # INFs for test_trnet_device. A missing file fails the suite by name.
-$wwStage = Join-Path $stage "winwdm"
+$wwStage = Join-Path $stage "nt3-4"
 [void](New-Item -ItemType Directory -Path $wwStage -Force)
 foreach ($p in @("rdcuxhcw.inf", "ehci\rdcuehcw.inf", "cm\rdcucmw.inf",
                  "net\rdcunetw.inf", "net\rdcunet.inf", "net\rdcunet-amd64.inf", "class\rdcuhdu.inf", "class\rdcumscw.inf", "class\rdcuprnw.inf", "class\rdcuserw.inf",
@@ -819,13 +829,6 @@ foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fakewin
 $uasFixture = Join-Path $testDir "fixtures\uasmap"
 [void](New-Item -ItemType Directory -Path $uasFixture -Force)
 Copy-Item -LiteralPath (Join-Path $Root "tests\host\fixtures\uasmap\rdcuas.inf") -Destination $uasFixture
-# The Windows 95 marks of an installed WINUSB, which test_w95 reads from
-# fixtures\winusb95 of its own folder; a file missing fails it by name.
-$fixStage = Join-Path $testDir "fixtures\winusb95"
-[void](New-Item -ItemType Directory -Path $fixStage -Force)
-foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fixtures\winusb95") -File)) {
-    Copy-Item -LiteralPath $f.FullName -Destination $fixStage
-}
 
 # Compile the actual D0 wait with a host model and check both completion
 # paths enter it after the last power-gate operation, which must be Leave.

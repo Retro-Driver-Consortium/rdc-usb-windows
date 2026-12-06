@@ -5,6 +5,7 @@ They do not excuse a controller whose service is 'driver not read'.
 """
 import os
 import re
+import struct
 import sys
 
 import oldinf as O
@@ -14,18 +15,587 @@ import cl_check as C
 
 PASS, FAIL, NOT_READ = O.PASS, O.FAIL, O.NOT_READ
 STICK = C.STICK_HW
+# The old stock image refuses the window on NT 3.1 and 3.5; design record
+# 0232 (question 2150) decided the early image RDCUTR31.EXE shows it there.
+# the titles the Tree's own boxes carry (usb_confirm: "Stop a USB device"; the others the bare name)
+BOX_TITLES = ("Stop a USB device", "RDC USB Tree")
 REFUSAL = "The RDC USB Tree's window needs Windows NT 3.51 or later."
+CAPTION_BYTES = 65536
+# The main window is titled "RDC USB Tree <version>" (TR_MAIN_TITLE); every
+# message box and the tray window carry the bare "RDC USB Tree". The runner
+# writes each caption as one record "<kind>|<length>|<text>" and CR LF, kind T
+# for a top-level window, C for a control, M for a marker, the length four
+# decimal digits counting the text's characters: a control's text that holds
+# line ends or a "T|" cannot make a record of its own.
+MAIN_TITLE = re.compile(r"RDC USB Tree \d+(\.\d+){1,3}")
+CAPTION_RECORD = re.compile(r"([TCM])\|(\d{4})\|")
+PORT_ROW = re.compile(r"^( +)\[Port (\d{1,3})(?:, [^\]]*)?\] ?(.*)$")
+BAR_LINE = re.compile(r"^\s+\|")
+VIDPID_LINE = re.compile(r"^[ |]*VID:PID:[ \t]+([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})[ \t]*$", re.M)
+# the devices each leg's machine puts behind a controller: port and VID:PID
+EXPECT = {
+    "ich9": {"ehci": [(2, "46F4:0001")], "uhci1": [(1, "0627:0001")]},
+    "ohci": {"ohci": [(1, "0627:0001"), (2, "46F4:0001")]},
+}
+LIMIT_VALUES = ("(not reported)", "not read on this version of Windows.")
+TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)")
+SETTINGS_ROW = re.compile(r"^    RdcUsb\w+( \(advanced\))?: [^;\r\n]*; default \S[^\r\n]*$")
 OUTPUTS = ("REPORT.TXT", "DEVICES.TXT", "SETTINGS.TXT", "EXITS.TXT",
-           "GUI1.TXT", "GUI2.TXT", "EJECT.ID", "EJECT.TXT", "AFTER.TXT", "DONE.TXT", "PHASE.TXT", "REPLOG.TXT")
+           "GUI1.TXT", "GUI2.TXT", "EJECT.ID", "EJECT.TXT", "AFTER.TXT", "DONE.TXT", "PHASE.TXT", "REPLOG.TXT",
+           "RUNOK.TXT", "HANDLES.TXT", "VETO.ID", "VETO.TXT", "VETOCAP.TXT", "VETODEV.TXT", "EJCAP.TXT",
+           "REPORT2.TXT", "REPLOG2.TXT", "INST2.TXT", "SWAP.TXT", "REPLUG.TXT", "REPLUGF.TXT",
+           "HOLD.TXT", "GONE.TXT")
+REPLUG_TAG = "rdc nteject replug"
 
 
-def checks(system, leg, files, screens=()):
-    """Files are bytes from this run's medium; screens are host observations.
-    Missing evidence is NOT READ. A supplied but wrong answer is FAIL.
+def decode_captions(raw):
+    """The guest runner writes captions as UTF-16LE after a byte order mark
+    (it asks for wide text). Anything else is read as Windows-1252. At most
+    CAPTION_BYTES are read."""
+    raw = raw[:CAPTION_BYTES]
+    if raw[:2] == b"\xff\xfe":
+        return raw[2:len(raw) & ~1].decode("utf-16-le", "replace")
+    return raw.decode("cp1252", "replace")
+
+
+def caption_records(raw):
+    """([(kind, text)], well formed): the runner's caption records read from
+    the decoded file. A record that does not start with "<T|C|M>|dddd|" or
+    whose text is not followed by CR LF ends the reading: the records before it
+    stand, the file is not well formed. Control characters in a text show as
+    "?"."""
+    if (raw[:2] == b"\xff\xfe" and len(raw) % 2) or len(raw) > CAPTION_BYTES:
+        return [], False
+    if raw[:2] == b"\xff\xfe":
+        # UTF-16LE: lengths count 16-bit units, as the guest runner counts them
+        units = struct.unpack("<%dH" % ((len(raw) - 2) // 2), raw[2:])
+        text = "".join(chr(u) if u < 0xD800 or u > 0xDFFF else "?" for u in units)
+    else:
+        text = raw.decode("cp1252", "replace")
+    recs, pos = [], 0
+    while pos < len(text):
+        m = CAPTION_RECORD.match(text, pos)
+        if not m:
+            return recs, False
+        start = m.end()
+        end = start + int(m.group(2))
+        if text[end:end + 2] != "\r\n":
+            return recs, False
+        body = "".join(c if 32 <= ord(c) < 127 else "?" for c in text[start:end])
+        recs.append((m.group(1), body))
+        pos = end + 2
+    return recs, True
+
+
+def controller_sections(report):
+    """[(pci id, service, lines)] for each controller: from its heading
+    ('    PCI\\... (service) - ...') to the next heading or two-space group."""
+    out, cur = [], None
+    for line in report.replace("\r\n", "\n").split("\n"):
+        m = re.match(r"^    (PCI\\\S+)\s+\((\S+)\)", line)
+        if m:
+            cur = (m.group(1), m.group(2), [])
+            out.append(cur)
+        elif re.match(r"^  \S", line):
+            cur = None
+        elif cur is not None:
+            cur[2].append(line)
+    return out
+
+
+def port_blocks(lines):
+    """[(indent, port, label, body)] for each port row of LINES: the row's
+    text after its heading and the bar lines (the port's details) that follow
+    it up to the first line that is not one. Headings carry a tag ('[Port 2,
+    USB 3]') and a name or '(empty)' as the Tree gives them; nothing here
+    depends on the label."""
+    rows = []
+    for i, line in enumerate(lines):
+        m = PORT_ROW.match(line)
+        if not m:
+            continue
+        body = []
+        for nxt in lines[i + 1:]:
+            if not BAR_LINE.match(nxt):
+                break
+            body.append(nxt)
+        rows.append((len(m.group(1)), int(m.group(2)), m.group(3), "\n".join(body)))
+    return rows
+
+
+def port_fault(port, label, body, top):
+    """Why a port's row and details are not a readable port; '' when they
+    are. An '(empty)' port says no device is connected; a device port says a
+    device is connected and gives its VID:PID; neither says the hub did not
+    report it."""
+    if "did not report this port" in body:
+        return "the hub did not report the port"
+    conn = re.search(r"^[ |]*Connection:[ \t]+(.*?)[ \t]*$", body, re.M)
+    if not conn:
+        return "no connection line"
+    if top:
+        usb = re.search(r"^[ |]*USB port (\S+) on ", body, re.M)
+        if not usb or usb.group(1) != str(port):
+            return "details are for another port"
+    if label.startswith("(empty)"):
+        if conn.group(1) != "no device connected" or VIDPID_LINE.search(body):
+            return "an empty port whose details show a device or another state"
+        return ""
+    if conn.group(1) != "device connected" or not VIDPID_LINE.search(body):
+        return "a device port with no connected device and VID:PID in its details"
+    return ""
+
+
+def hub_faults(lines):
+    """Why a controller section lacks a readable root hub with its subtree
+    and one readable row for each root port; '' when it has them. The root
+    port rows are those at the first row's indent (a hub's ports sit deeper);
+    each one's details are read too."""
+    text = "\n".join(lines)
+    ports = re.search(r"^[ |]*Root ports:[ \t]+(\d{1,3})[ \t]*$", text, re.M)
+    name = re.search(r"^[ |]*Root hub:[ \t]+(\S+)[ \t]*$", text, re.M)
+    sub = re.search(r"^\s+Root hub - (\d{1,3}) ports?\s*$", text, re.M)
+    if not ports or not name or name.group(1).startswith("("):
+        return "root hub name or port count missing"
+    if not sub:
+        return "no root hub subtree"
+    rows = port_blocks(text[sub.end():].split("\n"))
+    if not rows:
+        return "no port rows"
+    top = [r for r in rows if r[0] == rows[0][0]]
+    n = int(ports.group(1))
+    if int(sub.group(1)) != n or [r[1] for r in top] != list(range(1, n + 1)):
+        return "port rows %s do not match %d root ports" % ([r[1] for r in top], n)
+    for _, k, label, body in top:
+        why = port_fault(k, label, body, True)
+        if why:
+            return "port %d: %s" % (k, why)
+    return ""
+
+
+def root_devices(lines):
+    """{root port: VID:PID} of the connected devices on a section's root
+    ports, from the ports' details."""
+    text = "\n".join(lines)
+    sub = re.search(r"^\s+Root hub - (\d+) ports?\s*$", text, re.M)
+    if not sub:
+        return {}
+    rows = port_blocks(text[sub.end():].split("\n"))
+    top = [r for r in rows if rows and r[0] == rows[0][0]]
+    out = {}
+    for _, k, _, body in top:
+        m = VIDPID_LINE.search(body)
+        if m:
+            out[k] = m.group(1).upper()
+    return out
+
+
+def device_blocks(lines):
+    """The text of each connected device's port row and details of a
+    controller section, at any depth."""
+    return ["%s\n%s" % (label, body) for _, _, label, body in port_blocks(lines)
+            if VIDPID_LINE.search(body)]
+
+
+def hosted_key(block, instances=None):
+    """A device block whose driver key the Tree read (the node's own key, as
+    the host forms it: the device id with each backslash a '#', then '#' and
+    the instance id) and whose function driver is rdcumsc: the device a
+    hosted disk class driver serves."""
+    keys = re.findall(r"^[\s|]*Driver key:\s*(.*?)\s*$", block, re.M)
+    drv = re.findall(r"^[\s|]*Driver:\s*(\S+)\s*$", block, re.M)
+    real = [k for k in keys if re.fullmatch(r"USB#VID_46F4&PID_0001#\S+", k) and
+            (instances is None or k.split("#", 2)[2] in instances)]
+    return (bool(real) and drv == ["rdcumsc"] and
+            all(k in real or k in LIMIT_VALUES for k in keys))
+
+
+def key_limit_stated(block):
+    """A device block has at least one 'Driver key:' line and every such
+    line states the NT limit; other text in the block does not count."""
+    values = re.findall(r"^[\s|]*Driver key:\s*(.*?)\s*$", block, re.M)
+    return bool(values) and all(v in LIMIT_VALUES for v in values)
+
+
+def settings_faults(text, nt):
+    """Faults of /set /show output: the heading, then only tab headings,
+    rows and controller sub-rows, ending in a complete line. NT before 5.0
+    has no driver keys (0065 section 4) and offers no controller row."""
+    if not text.endswith("\n"):
+        return "truncated (no final line end)"
+    lines = text.replace("\r\n", "\n").split("\n")[:-1]
+    if not lines or lines[0] != "Settings":
+        return "heading is not 'Settings'"
+    rows = 0
+    tab = False
+    last = None
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        if SETTINGS_ROW.match(line):
+            if nt:
+                return "setting row where NT offers none: " + line.strip()[:40]
+            if not tab:
+                return "setting row under no tab heading: " + line.strip()[:40]
+            rows += 1
+            last = "row"
+        elif re.match(r"^      \S.*: \S", line):
+            if nt:
+                return "controller row where NT offers none: " + line.strip()[:40]
+            if last != "row":
+                return "controller row under no setting: " + line.strip()[:40]
+        elif line.strip() in TAB_HEADINGS and line.startswith("  ") and not line.startswith("   "):
+            tab = True
+            last = None
+        elif re.match(r'^  No setting matches "[^"\r\n]*"\.$', line):
+            last = None
+        elif re.match(r"^  Changed by this RDC USB Tree and waiting for a restart: \w+(, \w+)*$", line):
+            last = None
+        else:
+            return "unrecognised line: " + line.strip()[:40]
+    if not nt and not rows:
+        return "no setting rows"
+    return ""
+
+
+def pick_stick(lst, hw=None):
+    """The rig's stick as the runner's eject_stick picks it: the first entry
+    for it that can be stopped, else the first entry for it."""
+    mine = [e for e in lst["entries"] if e.get("id") and (hw or STICK).upper() in e["id"].upper()]
+    return next((e for e in mine if e["stop"]), mine[0] if mine else None)
+
+
+def footer_faults(lst):
+    """A list's footer must agree with its entries (tr_devices_end): 'No
+    device to stop.' only for an empty list, the 'To stop one' line only for
+    a list with at least one entry."""
+    n = len(lst["entries"])
+    if lst["end"] == "none" and n:
+        return ["'No device to stop.' with %d entr%s listed" % (n, "y" if n == 1 else "ies")]
+    if lst["end"] in ("stop", "stop?") and not n:
+        return ["a stop is offered at the end but no entry is listed"]
+    return []
+
+
+def driver_log_ok(lines):  # (ok, holds the driver's own lines)
+    """A controller section holds its 'Driver log (<driver>)' node with the
+    driver's own lines (the log's heading, the 'oldest first' line and at
+    least one driver line), and not an answer that says the log is unread."""
+    text = chr(10).join(lines)
+    if not re.search(r"^      Driver log \(rdcuehci\)\s*$", text, re.M):
+        return False, False
+    part = text.split("Driver log (rdcuehci)", 1)[1]
+    own = ("The driver's lines, oldest first:" in part and
+           re.search(r"^ +\| usbnt: ", part, re.M) is not None)
+    # the driver's lines are one log for all its controllers: the first
+    # controller's node holds them, the others give the ring's state and say so
+    shared = ("Text ring:" in part and "one log for all its controllers" in part)
+    return ("rdcuehci driver log" in part and (own or shared) and
+            not re.search(r"did not answer|could not be read|cannot be read", part)), own
+
+
+def identical_faults(report):
+    """([faults], count): the rig's stick blocks of a report (VID:PID
+    46F4:0001) must differ in their instance ids and their driver keys."""
+    blocks = [b for s_ in controller_sections(report) for b in device_blocks(s_[2]) if "VID:PID:       46F4:0001" in b]
+    inst = [m.group(1) for b in blocks for m in [re.search(r"Instance ID:\s*(\S+)", b)] if m]
+    keys = [m.group(1) for b in blocks for m in [re.search(r"^[\s|]*Driver key:\s*(USB#\S+)", b, re.M)] if m]
+    faults = []
+    if len(inst) != len(blocks) or len(set(inst)) != len(inst):
+        faults.append("instance ids %s" % inst)
+    if len(keys) != len(blocks) or len(set(keys)) != len(keys):
+        faults.append("driver keys %s" % keys)
+    return faults, len(blocks)
+
+
+def eject_lines(lines, letter):
+    """The driver's own lines for the refusal and the removal (FD record
+    0097, section 6): "rdcumsnp: eject slot N refused at L: status c0000022"
+    for the stick's letter, then, in one removal attempt on the same slot
+    after the last such refusal, the volume's open ("open L: HarddiskD
+    PartitionP status 0", or "status c00000a2" or "c0000022" followed by
+    "open L read-only: HarddiskD PartitionP status 0" of the same
+    partition), "lock L: tries T status 0" (T 1 to 20), "dismount L: status
+    0", "cache flush SRB status 1" (the device's cache written while the
+    volume is locked, before the query succeeds) and "remove SRB status 1"
+    (internal request 3 succeeded), in that order. An attempt ends at a
+    failed open, lock, dismount or cache flush, an unlock, another open of
+    the letter, another SRB status, another refusal, or the slot's close
+    before the SRB: lines of separate attempts do not add up. Returns
+    (refused, removed, detail); the detail says which open the removal had
+    (on a write-protected stick NT 4.0's FAT was read to grant the
+    write-access open of the volume, so either is the driver's)."""
+    if letter is None:
+        return False, False, "no letter for the stick"
+    pre = r"rdcumsnp: eject slot (\d+) "
+    refused, slot, state, removed, how = False, None, 0, False, None
+    opened, part, via = None, None, None
+    for ln in lines:
+        m = re.fullmatch(pre + r"refused at %s: status c0000022\s*" % letter, ln)
+        if m:
+            refused, slot, state, removed, opened = True, m.group(1), 0, False, None
+            continue
+        m = re.fullmatch(pre + r"(.*?)\s*", ln)
+        if slot is None or not m or m.group(1) != slot:
+            continue
+        rest = m.group(2)
+        o = re.fullmatch(r"open %s: (Harddisk\d+ Partition\d+) status (\w+)" % letter, rest)
+        r = re.fullmatch(r"open %s read-only: (Harddisk\d+ Partition\d+) status (\w+)" % letter, rest)
+        if o:
+            state, part = 0, o.group(1)
+            opened = "open" if o.group(2) == "0" else "asked" if o.group(2) in ("c00000a2", "c0000022") else None
+            via = "for writing" if opened == "open" else None
+        elif r:
+            state = 0
+            opened = "open" if opened == "asked" and r.group(1) == part and r.group(2) == "0" else None
+            via = "read-only after the write-access open was refused" if opened == "open" else None
+        elif rest.startswith("open %s" % letter):
+            state, opened = 0, None
+        elif rest.startswith("refused") or rest.startswith("unlock "):
+            state, opened = 0, None
+        elif rest.startswith("lock %s: " % letter):
+            state = 1 if opened == "open" and re.fullmatch(r"lock %s: tries ([1-9]|1\d|20) status 0" % letter, rest) else 0
+            opened = opened if state else None
+        elif rest.startswith("dismount %s: " % letter):
+            state = 2 if state == 1 and rest == "dismount %s: status 0" % letter else 0
+            opened = opened if state else None
+        elif rest.startswith("cache flush SRB status "):
+            state = 3 if state == 2 and rest == "cache flush SRB status 1" else 0
+            opened = opened if state else None
+        elif rest.startswith("remove SRB status "):
+            if state == 3 and rest == "remove SRB status 1":
+                removed, how = True, via
+            state, opened = 0, None
+        elif rest.startswith("close "):
+            state, opened = 0, None
+    if not refused:
+        return False, False, "no line 'eject slot N refused at %s: status c0000022'" % letter
+    return True, removed, "slot %s refused at %s; a removal after it with the volume opened, lock status 0, " \
+        "dismount status 0, cache flush SRB status 1 and remove SRB status 1 in one attempt: %s" % (
+            slot, letter, ("read, the volume opened " + how) if removed else "missing")
+
+
+def disk_rows(add, files, codes, lst, host_tree, debug, claims, missing, replug=None, readonly=False):
+    """The rows of the run with a hosted disk class driver (rdcumsc). The
+    stick is hosted: the host's tree shows its node started by rdcumsc, the
+    report gives its driver key and driver, and the driver's own lines show
+    the disk it made (READONLY: the stick attached write-protected, the
+    runner's write to it refused and the file held its own STICK.TAG, opened
+    for reading). Whether the Tree then offers the removal is read from
+    the report's 'Safely Remove' line and /devices; the steps that follow
+    (the refusal with the drives open, the removal, the list after it) exist
+    only where the list offered the stick, and are held to what ran."""
+    nodes = O.parse_tree(host_tree or "")
+    mine = [n for n in nodes if STICK.upper() in n[4].upper()]
+    hosted = [n for n in mine if n[2] == "started" and n[3] == "rdcumsc"]
+    # the instance ids of the stick's nodes in the host's own tree: the report's driver key ends with one
+    inst = {m.group(1) for ln in (host_tree or "").splitlines() if STICK.upper() in ln.upper()
+            for m in [re.search(r"\[([^\]\s]+)\]", ln)] if m}
+    add("stick hosted by rdcumsc", None if not nodes and not claims else bool(hosted) and len(hosted) == len(mine),
+        "the host's tree before the Tree: " + "; ".join("%s %s %s" % (n[2], n[3], n[4]) for n in mine))
+    lines = debug.splitlines()
+    inst2 = files.get("INST2.TXT", b"").decode("latin-1")
+    add("hosted disk driver installed", None if "INST2.TXT" not in files and not claims else
+        re.search(r"^installed rdcumsc: \S+rdcumsc\.sys\s*$", inst2, re.M) is not None and
+        re.search(r"^INF settings: .* Function 1 for \d+, Function 0 for 0\s*$", inst2, re.M) is not None,
+        "HOSTCTL's answer for rdcumsc")
+    bad = [ln for ln in lines if ln.startswith("rdcumsnp:") and re.search(r"(?i)\bfail|cannot|could not|\berror\b|no disk", ln)]
+    add("hosted disk driver made a disk", None if not debug and not claims else
+        any("DOS letter" in ln for ln in lines if ln.startswith("rdcumsnp:")) and
+        any(ln.startswith("rdcumsnp: Harddisk") for ln in lines) and not bad,
+        "the debug console: rdcumsnp's disk rescan, Harddisk and drive letter lines" + ("; " + bad[0] if bad else ""))
+    handles = files.get("HANDLES.TXT")
+    hm = re.fullmatch(rb"PhysicalDrive1 \d+\r\nPhysicalDrive2 \d+\r\nSTICK ([D-H]|-):\r\nEFILE (\d+)\r\n(?:WPROT (\d+)\r\n)?",
+                      handles or b"")
+    if hm is not None and (hm.group(3) is not None) != readonly:
+        hm = None   # the write probe's line only in the write-protected run
+    letter = hm.group(1).decode("ascii") if hm and hm.group(1) != b"-" else None
+    add("physical drive handles read", None if handles is None and not claims else hm is not None,
+        (handles or b"missing").decode("latin-1").replace("\r\n", "; "))
+    if readonly:
+        # ERROR_WRITE_PROTECT (19): the system refused the write itself
+        add("write to the write-protected stick refused", None if handles is None and not claims else
+            hm is not None and letter is not None and hm.group(3) == b"19",
+            "HANDLES.TXT WPROT: the error of a file created on the stick (19 = write-protected)")
+    stick = pick_stick(lst, STICK)
+    r = files.get("REPORT.TXT", b"").decode("latin-1")
+    r2 = files.get("REPORT2.TXT", b"")
+    add("second report written", None if "REPORT2.TXT" not in files and not claims else
+        re.match(rb"RDC USB Tree [0-9]+(\.[0-9]+){1,3} - report\r\n", r2) is not None and
+        r2.endswith(b"\r\nend of device report\r\n\r\n") and r2.count(b"end of device report") == 1 and b"\0" not in r2 and
+        [x[0] for x in controller_sections(r2.decode("latin-1"))] == [x[0] for x in controller_sections(r)],
+        "REPORT2.TXT: the Tree's header, its one end line and the first report's controllers")
+    blocks = [b for s_ in controller_sections(r) for b in device_blocks(s_[2]) if "VID:PID:       46F4:0001" in b]
+    safe = [re.search(r"Safely Remove:\s*(.*)", b) for b in blocks]
+    safe = [m.group(1).strip() for m in safe if m]
+    offered = stick is not None and stick["stop"]
+    if not r:
+        add("stick's report block", missing(0), "REPORT.TXT missing")
+    else:
+        # the report and the list must agree: offered in both, or a reason in both
+        add("stick's report block", len(blocks) >= 1 and all(hosted_key(b, inst or None) for b in blocks) and len(safe) == len(blocks) and
+            all(re.match(r"can be stopped here( \(Action > Safely Remove\))?$" if offered else r"(not offered|not now) - \S", x) for x in safe),
+            "driver key and driver rdcumsc read; Safely Remove: %s; /devices %s" % ("; ".join(safe), "offers it" if offered else "does not offer it"))
+    twins = [e for e in lst["entries"] if e.get("id") and STICK.upper() in e["id"].upper()]
+    if len(twins) > 1 and readonly:
+        # the write-protected run has one stick: two in the list is not that run
+        add("one stick in the write-protected run", False, "%d entries of the stick's make in the list" % len(twins))
+        return
+    if len(twins) > 1:
+        # two sticks of one make (the identical-devices reading): the runner
+        # asks no removal, as it cannot tell which list entry holds the file
+        for step in ("eject-veto", "devices2", "eject", "after", "replug"):
+            add(step + " not run", step not in codes, "two sticks share the id: no removal is asked")
+        return
+    if not offered:
+        # record 0246: under the host, the stick's disk node (RDCUMS\NtDisk)
+        # makes the stick removable here; a finished run that does not offer
+        # it fails, and the steps after it were not run
+        why = "; ".join(safe)
+        add("stick removal offered", None if "DEVICES.TXT" not in files and not claims else False,
+            "not offered (/devices: %s); report: %s" % (
+                "no entry for the stick" if stick is None else "not now: " + (stick["why"] or ""), why or "no Safely Remove line"))
+        for step in ("eject-veto", "devices2", "eject", "after", "replug"):
+            add(step + " not run", step not in codes, "the list did not offer the stick, so the runner did not run it")
+        for f in ("VETO.TXT", "EJECT.TXT", "VETODEV.TXT", "AFTER.TXT", "REPLUG.TXT", "REPLUGF.TXT", "HOLD.TXT", "GONE.TXT"):
+            if f in files:
+                add(f + " only for an offered stick", False, "on the medium though the list did not offer the stick")
+        return
+    add("stick removal offered", True, "/devices offers %s; report: %s" % (stick["id"], "; ".join(safe)))
+    # offered: the refusal with a file open on the stick's volume, then the removal
+    hdesc = (handles or b"").decode("latin-1").replace("\r\n", "; ")
+    held = hm is not None and letter is not None and hm.group(2) == b"0"
+    add("stick offered with its id", bool(stick["id"]), stick["id"] or "")
+    veto = files.get("VETO.TXT", b"")
+    add("eject-veto id", missing(0) if "VETO.ID" not in files else files["VETO.ID"].decode("latin-1") == stick["id"],
+        "VETO.ID is the id the list gave")
+    add("eject-veto exit", missing(0) if "eject-veto" not in codes else codes["eject-veto"] in ("0", "4"),
+        "%s (a refusal ends 4, a removal that went through 0)" % codes.get("eject-veto", "missing"))
+    add("a file held open on the stick for the veto", held if claims or handles is not None else None,
+        "HANDLES.TXT: %s (the stick's letter is the one whose root holds STICK.TAG)" % hdesc)
+    hold = files.get("HOLD.TXT")
+    hmatch = re.fullmatch(rb"HOLD ([D-H]): (same|differs) (tag|notag)\r\n", hold or b"")
+    kept = hmatch is not None and letter is not None and hmatch.group(1).decode("ascii") == letter and \
+        hmatch.group(2) == b"same" and hmatch.group(3) == b"tag"
+    if held:
+        add("held file intact after the veto", missing(0) if hold is None else kept,
+            "HOLD.TXT %r: read back through its handle, the stick's tag still there" % (hold or b"")[:40])
+    vlist = C.devices_list(files.get("VETODEV.TXT"))
+    still = pick_stick(vlist, STICK)
+    went = b"Windows has stopped" in veto or codes.get("eject-veto") == "0"
+    if went:
+        # the removal went through with a file open on the stick: the driver did not refuse it
+        add("driver veto", False if held else None,
+            "the removal with a file open went through (%s, exit %s)" % (hdesc, codes.get("eject-veto", "missing")))
+    else:
+        # the refusal must be the driver's own: its lock refused at the stick's letter
+        refused, _, ldesc = eject_lines(lines, letter)
+        add("driver veto", missing(0) if "VETO.TXT" not in files or "VETODEV.TXT" not in files else
+            held and kept and codes.get("eject-veto") == "4" and refused and
+            bool(re.search(rb"(?i)refus|in use|could not|cannot|not stopped|veto", veto)) and
+            bool(still and still["stop"] and still["id"] == stick["id"]),
+            "the removal with a file open (%s), exit %s: %r; the list after it offers the stick again: %s; driver: %s" % (
+                hdesc, codes.get("eject-veto", "missing"), veto[:120], bool(still and still["stop"]), ldesc))
+    recs, formed = caption_records(files["VETOCAP.TXT"]) if files.get("VETOCAP.TXT") else ([], False)
+    add("eject-veto confirmation captions", missing(0) if "VETOCAP.TXT" not in files else
+        formed and any(k == "T" and t in BOX_TITLES for k, t in recs),
+        "the confirmation box's own caption, read by the runner (%d record(s))" % len(recs))
+    add("list after the veto", missing(0) if "VETODEV.TXT" not in files else
+        codes.get("devices2") == "0" and not (C.list_faults(vlist, ("stop", "none")) + footer_faults(vlist)) and not vlist["incomplete"],
+        "the list the runner chose the removal's id from")
+    retry = "eject" in codes or "EJECT.TXT" in files
+    again = still if still and still["stop"] else None
+    if retry:
+        add("eject retry id", files.get("EJECT.ID", b"").decode("latin-1") == (again["id"] if again else None) and
+            codes.get("eject") == "0", "EJECT.ID is the id the list after the veto gave; exit %s" % codes.get("eject", "missing"))
+    else:
+        # after a refusal the stick must still be offered and removed with nothing open
+        add("removal with nothing open run", missing(0),
+            "no removal was run after the veto (the list after it offers the stick: %s)" % bool(again))
+        return
+    add("eject output written", None if "EJECT.TXT" not in files and not claims else
+        re.match(rb"Windows has stopped [^\r\n]+[.]\r\n", files.get("EJECT.TXT", b"")) is not None,
+        "the removal with nothing open (tr /eject)")
+    # the removal must be the driver's safe removal: lock, dismount, request 3
+    refused, removed, ldesc = eject_lines(lines, letter)
+    add("driver locked and dismounted the stick's volume", None if not debug and not claims else refused and removed,
+        "the debug console: " + ldesc)
+    ejcap, ok = caption_records(files["EJCAP.TXT"]) if files.get("EJCAP.TXT") else ([], False)
+    add("eject captions", missing(0) if "EJCAP.TXT" not in files else ok and any(k == "T" and t in BOX_TITLES for k, t in ejcap),
+        "the removal's box captions read by the runner (%d record(s))" % len(ejcap))
+    after = files.get("AFTER.TXT")
+    alist = C.devices_list(after)
+    ejected = files.get("EJECT.ID", b"").decode("latin-1")
+    add("stick after eject", missing(0) if after is None else bool(ejected) and not alist["incomplete"] and codes.get("after") == "0" and
+        not (C.list_faults(alist, ("stop", "none")) + footer_faults(alist)) and
+        not [e for e in alist["entries"] if e.get("id") == ejected],
+        "the list after the removal has no entry for the stick that was removed")
+    gonef = files.get("GONE.TXT")
+    gm = re.fullmatch(rb"GONE ([D-H]|-): (yes|no)\r\n", gonef or b"")
+    # the runner's own reading, held to the list after the removal: it ended 0 and names no stick of this make
+    vanished = gm is not None and letter is not None and gm.group(1).decode("ascii") == letter and gm.group(2) == b"yes" and \
+        codes.get("after") == "0" and not alist["incomplete"] and \
+        not [e for e in alist["entries"] if e.get("id") and STICK.upper() in e["id"].upper()]
+    add("stick's volume gone after eject", missing(0) if gonef is None else vanished,
+        "GONE.TXT %r: the stick's STICK.TAG no longer read from its letter" % (gonef or b"")[:30])
+    if codes.get("eject") == "0" and vanished:
+        replug_rows(add, files, codes, replug, claims, missing, readonly)
+    else:
+        add("replug not run", "replug" not in codes and "REPLUGF.TXT" not in files and not replug,
+            "the runner asks for the replug only after a removal that ended 0 with the volume gone")
+
+
+def replug_rows(add, files, codes, replug, claims, missing, readonly=False):
+    """The stick plugged in again after its removal (record 0246): the host's
+    replug.txt says the stick (device stk1) left QEMU's device list and its
+    drive was closed, REPLUG.TAG was added to its image with a nonce while it
+    was out, and the stick came back as stk1r on port 2; the runner then read
+    that file from a drive letter (REPLUGF.TXT) and the list offers the stick
+    again (REPLUG.TXT, step "replug"). READONLY: the drive put back was
+    added write-protected as well (readonly=on)."""
+    rl = (replug or "").splitlines()
+    tag = [ln.split(" ", 1)[1] for ln in rl if re.fullmatch(r"tag [0-9a-f]{8}", ln)]
+    order = ("gone yes", "closed yes", "tag " + (tag[0] if tag else "?"), "back yes")
+    # the record is of this stick: stk1 taken out, stk1r added on OHCI port 2
+    asked = any(x.startswith("device_del stk1 ->") for x in rl) and \
+        any(x.startswith("device_add usb-storage,id=stk1r,") and ",port=2 ->" in x for x in rl) and \
+        (not readonly or any(x.startswith("drive_add 0 if=none,id=st0r,") and ",readonly=on ->" in x for x in rl))
+    host = len(tag) == 1 and asked and all(x in rl for x in order) and \
+        [rl.index(x) for x in order] == sorted(rl.index(x) for x in order) and not any(x.startswith("abort") for x in rl)
+    add("stick taken out and put back", missing(0) if replug is None else host,
+        "the host's replug.txt: " + "; ".join(x for x in rl if not x.startswith(("info ", "drive_", "device_"))))
+    got = files.get("REPLUGF.TXT")
+    read = host and got is not None and \
+        re.fullmatch(rb"TAG [D-H]: " + re.escape(("%s %s" % (REPLUG_TAG, tag[0])).encode("ascii")) + rb"\r\n", got) is not None
+    add("stick read after it was put back", missing(0) if got is None else read,
+        "REPLUGF.TXT %r; the nonce the host wrote: %s" % ((got or b"")[:60], tag[0] if tag else "none"))
+    rlist = C.devices_list(files.get("REPLUG.TXT"))
+    back = pick_stick(rlist, STICK)
+    add("stick offered after it was put back", missing(0) if "REPLUG.TXT" not in files else
+        host and read and codes.get("replug") == "0" and not rlist["incomplete"] and
+        not (C.list_faults(rlist, ("stop", "none")) + footer_faults(rlist)) and bool(back and back["stop"] and back["id"]) and
+        len([e for e in rlist["entries"] if e.get("id") and STICK.upper() in e["id"].upper()]) == 1,
+        "the list after the stick was put back offers it (exit %s), after the host's and the runner's readings" % codes.get("replug", "missing"))
+
+
+def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="", sticks=1, replug=None,
+           readonly=False):
+    """Files are bytes from this run's medium; screens are host observations
+    (confirmed captures); host_tree is HOSTCTL's tree text before the Tree.
+    Missing evidence is NOT READ until the runner claims completion (a DONE.TXT
+    on the medium); after that, anything the run needs that is missing or
+    malformed is a FAIL. A supplied but wrong answer is FAIL.
+
+    DISK is the run with a hosted disk class driver (rdcumsc) installed beside
+    the controller driver (task 19.3-R step d); DEBUG is the debug console's
+    text (the drivers' own lines). In that run the runner also keeps the
+    list before and after a removal, a second report and the handle readings.
     """
     out = []
     nt = system.startswith("nt")
-    report_only = system in ("nt31", "nt35")
+    old_nt = system in ("nt31", "nt35")
+    # the older NT's runs list only the report, except the run with a hosted disk driver
+    report_only = old_nt and not disk
 
     def add(what, ok, detail=""):
         out.append((what, NOT_READ if ok is None else PASS if ok else FAIL, detail))
@@ -33,74 +603,234 @@ def checks(system, leg, files, screens=()):
     def txt(name):
         return files.get(name, b"").decode("latin-1")
 
-    codes = dict(re.findall(r"^(\w+) (-?\d+)\s*$", txt("EXITS.TXT"), re.M))
+    codes = dict(re.findall(r"^([\w-]+) (-?\d+)\r?$", txt("EXITS.TXT"), re.M))
     lines = txt("EXITS.TXT").splitlines()
+    known = ("report", "devices", "settings", "gui1", "gui2", "eject", "after", "eject-veto", "devices2", "report2",
+             "replug")
+    # (a step name may hold a hyphen: the exit lines are read as "<name> <code>")
+    # The runner's own step order (oldtree.c main): report, devices,
+    # settings, then on the 95 leg the eject and its list, then the window
+    # step(s). The log must be one of these or a start of one (a run that
+    # is not done); a reversed, repeated or extra step is not the runner's.
+    order = [ln.split()[0] for ln in lines if ln.split()]
+    seq = ["report"] if report_only else ["report", "devices", "settings"]
+    tail = ["gui1", "gui2"] if system == "nt351" else ["gui1"]
+    allowed = [seq + tail]
+    if disk:
+        offered = pick_stick(C.devices_list(files.get("DEVICES.TXT")), STICK)
+        # the runner's disk_steps: the removal with a file open on the
+        # stick (a refusal read), the list after it, then the removal with
+        # nothing open, its list and the second report, then (after a removal
+        # that ended 0 with the volume gone) the stick plugged in again and
+        # its list; each only where the list before it offered the stick
+        base = seq + ["eject-veto", "devices2"]
+        plain = [seq + ["report2"] + tail]
+        removal = [base + ["report2"] + tail, base + ["eject", "after", "report2"] + tail,
+                   base + ["eject", "after", "report2", "replug"] + tail]
+        if "DEVICES.TXT" not in files:
+            allowed = plain + removal
+        else:
+            allowed = removal if offered and offered["stop"] else plain
+    if not nt and not report_only:
+        # the eject and its list belong to a run whose list offered the stick
+        # (the runner's eject_stick), and only to such a run
+        offered = pick_stick(C.devices_list(files.get("DEVICES.TXT")), STICK)
+        withe = seq + ["eject", "after"] + tail
+        if "DEVICES.TXT" not in files:
+            allowed.append(withe)
+        else:
+            allowed = [withe] if offered and offered["stop"] else allowed
+    in_order = any(order == a[:len(order)] for a in allowed)
     add("exit log format", None if "EXITS.TXT" not in files else
-        bool(lines) and len(lines) == len(codes), "one numeric exit per step")
-    steps = ("report",) if report_only else ("report", "devices", "settings")
-    for step in steps:
-        add(step + " exit", None if step not in codes else codes[step] == "0", codes.get(step, "missing"))
+        in_order and bool(lines) and len(lines) == len(codes) and all(k in known for k in codes) and
+        txt("EXITS.TXT").endswith("\r\n") and txt("EXITS.TXT").count("\n") == txt("EXITS.TXT").count("\r\n") and
+        not (nt and not disk and ("eject" in codes or "after" in codes)), "one numeric exit per known step, each line ended with CR LF")
+    steps = ("report",) if report_only else ("report", "devices", "settings") + (("report2",) if disk else ())
+    gui = ("gui1", "gui2") if system == "nt351" else ("gui1",)
+    mandatory = steps + gui
+    # The runner's last words: "DONE <n>" with n the exit records it wrote.
+    # A run that lost a record or a write says so, or the marker is not valid.
+    # RUN.CMD (NT) and COLLECT.BAT (95) add RUNOK.TXT only when the runner's own exit status was 0.
+    done = files.get("DONE.TXT")
+    claims = done is not None
+
+    def missing(ok):
+        """An answer a finished run must hold: a FAIL once the runner has
+        claimed completion, else not read."""
+        return False if claims else None
+    m = re.fullmatch(rb"DONE (\d{1,6})\r\n", done) if done is not None else None
+    runok = files.get("RUNOK.TXT")
+    exit_ok = (runok is not None and re.fullmatch(rb"RUNOK ?\r\n", runok) is not None)
+    complete = bool(m) and int(m.group(1)) == len(lines) and all(s in codes for s in mandatory) and exit_ok
+    add("runner complete", None if done is None else complete,
+        "DONE marker %r; %d exit records; all of %s needed; runner exit status %s" % (
+            done[:30] if done else b"", len(lines), "/".join(mandatory),
+            "ok" if exit_ok else "not 0 or not written"))
+    needed = ["REPORT.TXT"] + ([] if report_only else ["DEVICES.TXT", "SETTINGS.TXT"]) + [g.upper() + ".TXT" for g in gui]
+    if disk:
+        needed += ["REPORT2.TXT", "HANDLES.TXT", "INST2.TXT"]
+    if claims:
+        gone = [n for n in needed if n not in files]
+        add("output files written", not gone, ("missing after DONE: " + ", ".join(gone)) if gone else "all present")
+    for step in mandatory:
+        # a finished run that lacks a mandatory record is a failure, not a gap
+        add(step + " exit", None if step not in codes and done is None else
+            codes.get(step) == "0", codes.get(step, "missing"))
     r = txt("REPORT.TXT")
-    add("report written", None if "REPORT.TXT" not in files else "RDC USB Tree" in r and "report" in r)
-    # Each controller detail starts here and ends before the next one. Hold
-    # root hub names and PCI ids within that block, not anywhere in the file.
-    blocks = re.split(r"USB host controller \(", r)[1:]
+    first = r.split("\r\n", 1)[0] if "\r\n" in r else r.split("\n", 1)[0]
+    add("report written", None if "REPORT.TXT" not in files else
+        re.fullmatch(r"RDC USB Tree [0-9]+(\.[0-9]+){1,3} - report", first) is not None,
+        "the first line is the Tree's header, 'RDC USB Tree <version> - report'")
+    if "REPORT.TXT" in files and claims:
+        ends = [ln for ln in r.splitlines() if ln.startswith("end of device report")]
+        add("report complete", (r.endswith("\r\nend of device report\r\n\r\n") or r.endswith("\nend of device report\n\n")) and
+            ends == ["end of device report"] and b"\0" not in files["REPORT.TXT"],
+            "the report's last line is 'end of device report' (a whole line), and it ends the report once")
+    sections = controller_sections(r)
     for ctl in O.LEGS[leg]["ctl"]:
         pci = O.CTL[ctl]["pci"]
-        hits = [b for b in blocks if pci.upper() in b.upper()]
-        add(ctl + " service and root hub", None if not r else
-            len(hits) == 1 and hits[0].startswith("rdcuehci)") and
-            re.search(r"Root hub:\s+(?!\(not reported\))\S+", hits[0]) is not None,
-            pci)
+        hits = [s for s in sections if s[0].upper().startswith(pci.upper())]
+        ok = len(hits) == 1 and hits[0][1] == "rdcuehci"
+        why = "" if ok else "%d section(s) for %s" % (len(hits), pci)
+        if ok:
+            why = hub_faults(hits[0][2])
+            ok = not why
+        add(ctl + " service and root hub", None if not r else ok, why or pci)
+    if r:
+        # the devices the leg's machine has, on the controller and port it gave them
+        lacking = []
+        for ctl, want in EXPECT.get(leg, {}).items():
+            pci = O.CTL[ctl]["pci"]
+            hits = [s for s in sections if s[0].upper().startswith(pci.upper())]
+            found = root_devices(hits[0][2]) if len(hits) == 1 else {}
+            lacking += ["%s port %d %s" % (ctl, port, vp) for port, vp in want if found.get(port) != vp]
+        if leg in EXPECT:
+            add("rig devices on their ports", not lacking,
+                ("not found: " + "; ".join(lacking)) if lacking else "each device on its controller's root port")
+        blocks = [b for s in sections for b in device_blocks(s[2])]
+        bad = [b.splitlines()[0].strip() for b in blocks if not key_limit_stated(b) and not (disk and hosted_key(b))] if nt else []
+        if nt:
+            add("device blocks hold the NT driver-key limit", bool(blocks) and not bad,
+                "0065 section 4, each device block; %d block(s)%s" % (len(blocks), "; without it: " + "; ".join(bad) if bad else ""))
     if nt:
-        add("NT driver key limitation stated", None if not r else
-            "Driver key: not read on this version of Windows." in r,
-            "0065 section 4: keys, settings rows and driver levels are unavailable")
         add("NT driver settings rows", None, "the host gives no driver keys; /setlevel is not run")
     if not report_only:
         s = txt("SETTINGS.TXT")
-        # The Tree's /set /show lists "Settings", a group name and, indented,
-        # "<name>: <now>; default <default>" (set_block_raw), not the script
-        # installer's "Name: meaning. Allowed: ..." lines.
-        rows = re.findall(r"^[ \t]+(RdcUsb\w+): [^;\r\n]*; default [^\r\n]*\r?$", s, re.M)
-        add("settings list", None if "SETTINGS.TXT" not in files else
-            s.startswith("Settings") and bool(rows), "%d settings" % len(rows))
+        faults = settings_faults(s, nt) if "SETTINGS.TXT" in files else None
+        rows = [ln for ln in s.splitlines() if SETTINGS_ROW.match(ln)]
+        add("settings list", None if faults is None else not faults, "%d settings%s%s" % (
+            len(rows), "; none offered on NT (0065 section 4)" if nt and not rows else "",
+            "; " + faults if faults else ""))
         d = files.get("DEVICES.TXT")
         lst = C.devices_list(d)
-        faults = C.list_faults(lst, ("stop", "none"))
-        add("devices format", None if d is None else not faults, "; ".join(faults))
-        add("devices whole", None if d is None or lst["incomplete"] else True,
+        dfaults = C.list_faults(lst, ("stop", "none")) + footer_faults(lst)
+        add("devices format", None if d is None else not dfaults, "; ".join(dfaults))
+        add("devices whole", (False if claims else None) if lst["incomplete"] and d is not None else None if d is None else True,
             "the Tree says the walk may be incomplete" if lst["incomplete"] else "")
-        stick = C.find_entry(lst, STICK)
-        add("stick listed with removal reason", None if d is None or (stick is None and lst["incomplete"]) else
-            stick is not None and stick["stop"] is not None and (stick["stop"] or bool(stick["why"])))
-        if stick and not stick["stop"]:
-            add("stick removal", None, "not offered: " + (stick["why"] or "reason missing"))
-            if nt:
-                add("NT stick without hosted disk", "no disk on it" in (stick["why"] or ""),
-                    "0065 section 5; this rig installs no disk class driver")
-        elif stick and not nt:
-            ident = txt("EJECT.ID").strip()
-            add("eject uses list id", None if not ident else ident == stick["id"], ident)
-            add("eject exit", None if "eject" not in codes else codes["eject"] == "0", codes.get("eject", "missing"))
-            after = files.get("AFTER.TXT")
-            alist = C.devices_list(after)
-            again = C.find_entry(alist, STICK)
-            add("stick after eject", None if after is None or alist["incomplete"] else
-                codes.get("after") == "0" and not C.list_faults(alist, ("stop", "none")) and
-                (again is None or not again["stop"]))
-        elif stick and nt:
-            add("NT unexpected offered stick", False, "no disk class driver installed by this rig")
-    gui = ("gui1", "gui2") if system == "nt351" else ("gui1",)
+        if disk:
+            disk_rows(add, files, codes, lst, host_tree, debug, claims, missing, replug, readonly)
+        else:
+            stick = pick_stick(lst, STICK)
+            # A stick no hosted driver started has no node the Tree can find (the
+            # door gives no key, rdcuehci's PnpStarted is false). That is the
+            # known limit only when the host's own tree shows the stick's node
+            # (not the keyboard's) in the no-driver state; otherwise the stick is
+            # missing and that fails.
+            unhosted = stick is None and any(
+                STICK.upper() in n[4].upper() and n[2] == "no-driver" for n in O.parse_tree(host_tree or ""))
+            add("stick listed with removal reason", missing(0) if d is None or (stick is None and lst["incomplete"] and not unhosted) else None if unhosted else
+                stick is not None and stick["stop"] is not None and (stick["stop"] or bool(stick["why"])),
+                "the host tree shows the stick's own node with no driver; the Tree lists none (limit)" if unhosted else
+                "no entry for the stick in the list and none in the host tree" if stick is None else "")
+            if stick and not stick["stop"]:
+                add("stick removal", None, "not offered: " + (stick["why"] or "reason missing"))
+                if nt:
+                    add("NT stick without hosted disk", "no disk on it" in (stick["why"] or ""),
+                        "0065 section 5; this rig installs no disk class driver")
+            elif stick and not nt:
+                # the list offers the stick: its removal and the list after it are
+                # then part of the run, and missing once the runner is done is a FAIL
+                ident = txt("EJECT.ID")
+                add("eject uses list id", missing(0) if not ident else ident == stick["id"], ident)
+                add("eject exit", missing(0) if "eject" not in codes else codes["eject"] == "0", codes.get("eject", "missing"))
+                after = files.get("AFTER.TXT")
+                alist = C.devices_list(after)
+                again = pick_stick(alist, STICK)
+                if after is None:
+                    add("stick after eject", missing(0), "AFTER.TXT missing")
+                else:
+                    add("stick after eject", missing(0) if alist["incomplete"] else
+                        codes.get("after") == "0" and not (C.list_faults(alist, ("stop", "none")) + footer_faults(alist)) and
+                        not [e for e in alist["entries"] if e.get("id") and STICK.upper() in e["id"].upper() and e["stop"]])
+                add("eject confirmation screen", missing(0) if "eject" not in screens else True, "retained before Enter")
+                ej = files.get("EJECT.TXT", b"")
+                add("eject output written", (bool(re.search(rb"[A-Za-z]{3}", ej)) and b"\0" not in ej and
+                                             re.match(rb"Windows has stopped [^\r\n]+[.]\r\n|[^\r\n]+ is stopped already: you can unplug it[.]\r\n", ej) is not None and
+                                             not re.search(rb"(?i)cancel|nothing was stopped|not stopped|could not|not running", ej)) if claims or "EJECT.TXT" in files else None,
+                    "the eject step's output file says Windows stopped the device (tr /eject), and holds no refusal or cancel")
+            elif stick and nt:
+                add("NT unexpected offered stick", False, "no disk class driver installed by this rig")
+            if "EJECT.TXT" in files and not (stick and stick["stop"] and not nt):
+                add("eject output only for an offered stick", False,
+                    "EJECT.TXT is on the medium but the run's list did not offer the stick to a runner that ejects")
     for step in gui:
-        add(step + " screen after 40 seconds", None if step not in screens else True,
-            "screen retained; window contents require a visual reading")
-        add(step + " window contents", None, "read the retained screen")
-        if report_only:
-            text = txt(step.upper() + ".TXT")
-            add("old NT window refusal", None if not text else REFUSAL in text, text.strip())
-        add(step + " process ended", None if step not in codes else codes[step] == ("1" if report_only else "0"),
-            codes.get(step, "missing"))
-    for what in ("identical devices listed apart", "driver log", "icon removal", "driver veto"):
-        add(what, None, "a separate reading of 0065 section 8")
-    return out
+        add(step + " screen after 40 seconds", missing(0) if step not in screens else True,
+            "screen retained (both captures on NT 3.1 and 3.5); window contents require a visual reading")
+        # Captions are read across processes. The main window's own title
+        # ("RDC USB Tree <version>") is the evidence; a message box's bare
+        # "RDC USB Tree" is not. The retained screen is the visual reading.
+        raw = files.get(step.upper() + ".TXT")
+        if claims and step.upper() + ".TXT" in files and not raw:
+            add(step + " captions written", False, "the caption file is empty")
+        recs, formed = caption_records(raw) if raw else ([], True)
+        if raw and not formed:
+            add(step + " captions well formed", missing(0), "a caption record is cut or malformed after %d good record(s)" % len(recs))
+        main = any(kind == "T" and MAIN_TITLE.fullmatch(text) for kind, text in recs)
+        refused = any(REFUSAL in text or "needs Windows NT 3.51" in text for _, text in recs)
+        ok = False if refused else (True if main and step in screens else (False if claims else None))
+        shown = " | ".join(text for _, text in recs[:6])[:80]
+        if old_nt:
+            add("old NT window not refused", ok, "captions: " + shown + "; the window is a visual reading")
+        else:
+            add(step + " window contents", ok,
+                ("main window caption read: " if ok else "read the retained screen; captions: ") + shown)
+    rep = txt("REPORT.TXT")
+    if nt and rep:
+        secs = [x for x in controller_sections(rep) if any(x[0].upper().startswith(O.CTL[c]["pci"].upper()) for c in O.LEGS[leg]["ctl"])]
+        ans = [driver_log_ok(x[2]) for x in secs]
+        bad = [x[0] for x, a in zip(secs, ans) if not a[0]]
+        add("driver log", bool(secs) and not bad and any(a[1] for a in ans),
+            "the report's 'Driver log (rdcuehci)' of each controller: the driver's own lines in one, the shared log named in the others" +
+            ("; not in: " + ", ".join(bad) if bad else ""))
+    else:
+        add("driver log", None, "a separate reading of 0065 section 8")
+    twins = identical_faults(rep) if nt and rep and disk else None
+    seen = len([n for n in O.parse_tree(host_tree or "") if STICK.upper() in n[4].upper()])
+    if disk and rep and twins is not None and twins[1] < max(sticks, seen) and max(sticks, seen) >= 2:
+        add("identical devices listed apart", False, "the run has %d sticks (host tree %d) and the report shows %d" % (sticks, seen, twins[1]))
+    elif twins is None or twins[1] < 2:
+        add("identical devices listed apart", None, "needs two sticks with one device id (the run's --sticks 2)")
+    else:
+        add("identical devices listed apart", not twins[0],
+            "; ".join(twins[0]) or "%d devices with one VID:PID, each with its own instance id and driver key in the report" % twins[1])
+    for what in ("icon removal", "driver veto"):
+        if what in [w for w, _, _ in out]:
+            continue
+        add(what, None, "the Tree offers no removal for the stick here" if disk and "EJECT.TXT" not in files and "VETO.TXT" not in files else "a separate reading of 0065 section 8")
+    return settle(out, claims)
+
+
+# Rows that stay NOT READ after the runner is done: what this rig cannot read
+# on these systems (design record 0065, sections 4, 5 and 8), not missing evidence.
+KNOWN_LIMITS = ("stick removal", "NT driver settings rows", "stick listed with removal reason", "identical devices listed apart",
+                "driver log", "icon removal", "driver veto")
+
+
+def settle(out, claims):
+    """Once the runner has claimed completion, every row still NOT READ that
+    is not one of the known limits is a FAIL: its evidence was required and is
+    missing or unreadable."""
+    if not claims:
+        return out
+    return [(w, FAIL if v == NOT_READ and w not in KNOWN_LIMITS and "REGEDIT" not in d else v, d)
+            for w, v, d in out]

@@ -10,16 +10,16 @@
 #include "bootflow_fixture.h"
 
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures;     printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
-#define VOLUME ((HANDLE)11)
-#define DISK ((HANDLE)12)
-#define INPUT ((HANDLE)13)
-#define OUTPUT ((HANDLE)14)
-#define TOKEN ((HANDLE)15)
-#define SETUPAPI ((HMODULE)16)
-#define TOP ((HKEY)17)
-#define RUN_LOCK ((HANDLE)18)
-#define OTHER_DISK ((HANDLE)19)
-#define WDMHOST ((HANDLE)20)
+#define VOLUME ((HANDLE)0x7A01)
+#define DISK ((HANDLE)0x7A03)
+#define INPUT ((HANDLE)0x7A05)
+#define OUTPUT ((HANDLE)0x7A07)
+#define TOKEN ((HANDLE)0x7A09)
+#define SETUPAPI ((HMODULE)0x7A0B)
+#define TOP ((HKEY)0x7A0D)
+#define RUN_LOCK ((HANDLE)0x7A0F)
+#define OTHER_DISK ((HANDLE)0x7A11)
+#define WDMHOST ((HANDLE)0x7A13)
 #define KEY_COUNT 64
 #define VALUE_COUNT 128
 
@@ -314,7 +314,7 @@ static BOOL WINAPI fakeInstance(HDEVINFO set, PSP_DEVINFO_DATA data, PSTR out, D
 static BOOL WINAPI fakeDestroy(HDEVINFO set) { return set == TOP; }
 
 #ifdef RDCUB_FRONT_W9X
-#define CFGMGR ((HMODULE)20)
+#define CFGMGR ((HMODULE)0x7A13)
 static int usbParent, missingCfgExport, cfgController, cfgFd, cfgFdUnrelated, cfgFdMultiple;
 static const char controller9x[] = "PCI\\VEN_1234&DEV_5678\\BUS_00&DEV_04&FUNC_00";
 
@@ -2974,6 +2974,35 @@ static void checkRunLock(RDCUB_WINDOWS *w)
     w->Family = 0;
 }
 
+/* Real handles are multiples of 4 and these mock values are odd, so a real
+   handle (a lock file, a find handle) can never equal one of them; the
+   earlier small even mocks (12, 16, 20) collided with real handles now and
+   then. Open a spread of real handles and check none matches. */
+static void checkMockHandlesApart(void)
+{
+    HANDLE mocks[10];
+    HANDLE real[64];
+    int i, j, hit = 0, got = 0;
+    mocks[0] = VOLUME; mocks[1] = DISK; mocks[2] = INPUT; mocks[3] = OUTPUT;
+    mocks[4] = TOKEN; mocks[5] = (HANDLE)SETUPAPI; mocks[6] = (HANDLE)TOP;
+    mocks[7] = RUN_LOCK; mocks[8] = OTHER_DISK; mocks[9] = WDMHOST;
+    /* The low bits of the handle's first byte (x86 and amd64 are little-endian). */
+    for (i = 0; i < 10; ++i) {
+        union { HANDLE h; unsigned char b[sizeof(HANDLE)]; } u;
+        u.h = mocks[i];
+        CHECK((u.b[0] & 3) != 0);
+    }
+    for (i = 0; i < 64; ++i) real[i] = CreateMutexA(0, FALSE, 0);
+    for (i = 0; i < 64; ++i) {
+        for (j = 0; j < 10; ++j) if (real[i] == mocks[j]) ++hit;
+        if (real[i]) {
+            ++got;
+            CloseHandle(real[i]);
+        }
+    }
+    CHECK(got == 64 && hit == 0);
+}
+
 int main(void)
 {
     RDCUB_WINDOWS w;
@@ -2983,6 +3012,7 @@ int main(void)
     if (!CreateDirectoryA(win, 0)) return 1;
     memset(&w, 0, sizeof(w));
     strcpy(w.Windows, win);
+    checkMockHandlesApart();
     checkRunLock(&w);
 #ifdef RDCUB_FRONT_W9X
     return check9x(&w);

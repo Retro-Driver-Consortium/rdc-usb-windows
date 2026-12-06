@@ -102,6 +102,8 @@ def devices_list(raw):
     text = b.decode('latin-1').replace('\r\n', '\n')
     res = {'headings': [], 'entries': [], 'end': None, 'incomplete': False, 'wide': [], 'crlf': crlf,
            'stray': []}
+    if b'\0' in b:
+        res['stray'].append('a NUL byte in the list')
     group = None
     cur = None
     part = None
@@ -130,16 +132,16 @@ def devices_list(raw):
         if line.startswith(INCOMPLETE):
             res['incomplete'] = True
             continue
-        if line.startswith('    id=') and cur is not None:
+        if line.startswith('    id=') and cur is not None and cur['id'] is None:
             cur['id'] = line[len('    id='):]
             part = 'id'
             continue
-        if line == '    ' + CAN_STOP and cur is not None and cur['stop'] is None:
+        if line == '    ' + CAN_STOP and cur is not None and cur['id'] is not None and cur['stop'] is None:
             cur['why'] = None
             cur['stop'] = True
             part = 'can'
             continue
-        if line.startswith('    ' + NOT_NOW) and cur is not None and cur['stop'] is None:
+        if line.startswith('    ' + NOT_NOW) and cur is not None and cur['id'] is not None and cur['stop'] is None:
             cur['why'] = line[len('    ' + NOT_NOW):].strip()
             cur['stop'] = False
             part = 'why'
@@ -175,7 +177,7 @@ def list_faults(lst, ends, crlf_read=True):
         why.append('not CR LF')
     if lst['stray']:
         why.append('lines not of the list: %r' % lst['stray'][:3])
-    bad = [x['label'] for x in lst['entries'] if not x['id'] or x['stop'] is None or
+    bad = [x['label'] for x in lst['entries'] if not (x['id'] or '').strip() or x['stop'] is None or
            (x['stop'] is False and not x['why'])]
     if bad:
         why.append('entries not whole: %r' % bad[:3])

@@ -8,7 +8,7 @@
  * "A hosted driver"), written here by the installer in the form rdc-winwdm's
  * HOSTCTL install /inf writes it (its src/qa/hostctl.c: infIds, infModels,
  * infInstall, infAddReg, infFunction, importId), from the older systems'
- * INFs of the package folder winwdm\ (rdcuxhcw.inf, rdcuehcw.inf,
+ * INFs of the package folder nt3-4\ (rdcuxhcw.inf, rdcuehcw.inf,
  * rdcucmw.inf; design record 0053, section 11), each controller type's ids
  * kept or left out by the boxes (design record 0002, section 8.8).
  *
@@ -271,19 +271,6 @@ int inst_nt_audio_keys_gone(int audio, int midi);
 #define NTI_SCM_ACTIVE  2   /* running, starting, stopping, paused ...    */
 #define NTI_SCM_UNREAD  (-1)
 
-/* WINUSB 1.4's NT driver (question 1193, and question 1319 for its
- * earlier service name usbnt), by rdc-winwdm's own rule (its
- * src/host/htree.c, WhWinUsbPresent): present where its driver is loaded
- * (the Service Control Manager's answer other than absent or stopped), its
- * service key cannot be read, or the key is there with a Start other than
- * a REG_DWORD 4. key: the key's read; start: the Start value's read, with
- * its type and number. */
-#define NTI_WU_NONE     0   /* not there: the run goes on                  */
-#define NTI_WU_THERE    1   /* there: the run stops before any change      */
-#define NTI_WU_UNREAD   2   /* not known: the run stops before any change  */
-int inst_nt_winusb(int scm, int key, int start, unsigned long startType,
-                   unsigned long startValue);
-
 /* Services\<NAME> of a hosted driver (question 1321): the installer writes
  * there no ImagePath, Type or Start, so NT's own loader never starts the
  * driver beside the host. A key there whose Start is a REG_DWORD other
@@ -530,11 +517,6 @@ int inst_nt_boot_keeps(int boot, int kind);
  * <root>\tools\rdcuinst (without case). 1 with the root (no trailing
  * backslash) in out, 0 otherwise. */
 int inst_nt_pkg_root(const char *self, char *out, size_t cap);
-
-/* The log's line for a verdict of inst_nt_winusb, and the user's message
- * for a stop. */
-void inst_nt_winusb_text(const char *service, int verdict, char *out,
-                         size_t cap);
 
 /* The keyboard and mouse class drivers' ConnectMultiplePorts (design
  * record 0002, section 8.14; questions 1758 and 1759): NT 3.1 to 4.0's

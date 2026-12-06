@@ -7,7 +7,7 @@ The shared Windows 95 and Windows NT 3.1 to 4.0 INFs for drivers of rdc-usb-func
 - `rdcumsiw.inf`: the Windows 95 storage-unit INF, derived from the shipped rdc-usb-function-drivers' `rdcumsio.inf`. It binds a disk's child devnode to the preinstalled `rdcumsio.pdr` in `SYSTEM\IOSUBSYS`. The shared `rdcumsio.inf` serves the Windows 98 and ME packages.
 - `rdcuserw.inf`: rdc-usb-function-drivers' serial front end, `rdcuser.sys` (its design record 0038), for CDC ACM and the bridges the serial core serves (design record 0071; roadmap task 17.1). The name keeps it apart from that repository's own `rdcuser9.inf` and `rdcuser2.inf` of the Windows 98 and later packages. `scripts/build-class.ps1` puts it beside the x86 image in `out\class\serial`.
 
-`scripts/make-packages.ps1` carries the minidriver and its HID class stand-in, the storage set (its two INFs, its image and its port driver file) and the serial pair, in the older systems' package folder `winwdm\` (design record 0053, section 11; design record 0071). The installer installs what the folder carries on NT 3.1 to 4.0 and Windows 95 (design record 0071, section 8): on NT the images and the hosted drivers' keys as the controllers', `hidclass.sys` beside the minidriver; on Windows 95 the INFs in `INF\OTHER`, the images in `SYSTEM32\DRIVERS` and the storage port driver file in `SYSTEM\IOSUBSYS`. The Windows 95 device installs use those prestaged files. The shared class INFs keep their image copy directive in the NT install section.
+`scripts/make-packages.ps1` carries the minidriver and its HID class stand-in, the storage set (its two INFs, its image and its port driver file) and the serial pair, in the older systems' package folders `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\` (the HID pair in `USBDRV\hid\95\` and `USBDRV\hid\nt3-4\`, maintainers: "Move under USBDRV"; design record 0053, section 11; design record 0071). The installer installs what the folder carries on NT 3.1 to 4.0 and Windows 95 (design record 0071, section 8): on NT the images and the hosted drivers' keys as the controllers', `hidclass.sys` beside the minidriver; on Windows 95 the INFs in `INF\OTHER`, the images in `SYSTEM32\DRIVERS` and the storage port driver file in `SYSTEM\IOSUBSYS`. The Windows 95 device installs use those prestaged files. The shared class INFs keep their image copy directive in the NT install section.
 
 The optional audio and MIDI set follows design record 0097. `rdcuauwn.inf`
 and `rdcumdwn.inf` are NT-only HOSTCTL inputs with an undecorated models
@@ -19,8 +19,9 @@ The Windows 95 pair uses SetupX's undecorated models, `*WDMKIT` and
 
 `build-class.ps1` puts the stamped NT INFs and the checked x86 images,
 `rdcuaud.sys` and `rdcumidi.sys`, in `out\class\ntav`. Packaging puts
-that set in `winwdm\` and puts the Windows 95 INFs with copies of both
-images in `winwdm\audio95\`.
+that set in `USBDRV\audio\nt3-4\` and `USBDRV\midi\nt3-4\` and puts the
+Windows 95 INFs with the image each names in `USBDRV\audio\95\` and
+`USBDRV\midi\95\`.
 
 `rdcuprnw.inf` installs the printer transport on the older systems (record
 0082): rdcuprn.sys on all five systems, rdcuprmn.dll and the printer monitor

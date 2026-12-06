@@ -97,7 +97,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/04/2026"
+$script:ClassReleaseDate = "12/06/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -364,7 +364,7 @@ function Test-DriverVerDates {
                     }
                     continue
                 }
-                if ($rel -like "USBDRV/*" -and $rel -notin @("USBDRV/video/98-me/rdcuvdu.inf", "USBDRV/video/nt-x86/rdcuvdu.inf")) {
+                if ($rel -like "USBDRV/*" -and $rel -notmatch "^USBDRV/[^/]+/(95|nt3-4)/" -and $rel -notin @("USBDRV/video/98-me/rdcuvdu.inf", "USBDRV/video/nt-x86/rdcuvdu.inf")) {
                     $errs.Add("${rel}: no pinned function-driver release INF")
                     continue
                 }

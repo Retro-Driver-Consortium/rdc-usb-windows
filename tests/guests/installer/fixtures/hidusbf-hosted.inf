@@ -1,0 +1,68 @@
+; hidusbf-hosted.inf - a TEST fixture of tests/guests/installer/inst_ntfilt.py, not a product file.
+; It registers SweetLow's hidusbf (the NoPatch NT x86 image of the author's archive, a third-party
+; program kept outside this repository) with rdc-winwdm's WDMHOST.SYS as a lower filter of the QEMU
+; usb-kbd / usb-mouse (vendor 0627, product 0001; the ID is in the sections below), the form of rdcucmf.inx: a service that is not the
+; device's function driver (no 0x2 in AddService) and a .HW section that names it in LowerFilters.
+; HOSTCTL records the model's ID, imports the .HW settings and the host attaches the filter below
+; the function driver (rdc-winwdm design record 0003, section 3). bInterval 2 is the value the
+; reading seeds; the filter reads it and rewrites the select request's endpoint interval.
+
+[Version]
+Signature="$Windows NT$"
+Class=HIDClass
+ClassGUID={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%Provider%
+DriverVer=01/01/2020,1.0.0.0
+
+[Manufacturer]
+%Mfg%=FiltModels,NTx86
+
+[FiltModels]
+%FiltDesc%=Filt.Dev,USB\VID_0627&PID_0001
+
+[FiltModels.NTx86]
+%FiltDesc%=Filt.Dev,USB\VID_0627&PID_0001
+
+[Filt.Dev.NTx86]
+CopyFiles=Filt.CopyFiles
+AddReg=Filt.AddReg
+
+[Filt.Dev.NTx86.HW]
+AddReg=Filt.HW.AddReg
+
+[Filt.Dev.NTx86.Services]
+AddService=hidusbf,,Filt.AddService
+
+; LowerFilters is in the hardware key (the .HW section); bInterval, which hidusbf reads from the device's driver key, is in
+; the install section's AddReg (the driver key), as the author's own procedure places it
+[Filt.HW.AddReg]
+HKR,,LowerFilters,0x00010008,"hidusbf"
+
+[Filt.AddReg]
+HKR,,bInterval,0x00010001,2
+
+[Filt.AddService]
+DisplayName=%FiltSvcDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\hidusbf.sys
+
+[Filt.CopyFiles]
+hidusbf.sys
+
+[DestinationDirs]
+Filt.CopyFiles=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+hidusbf.sys=1
+
+[Strings]
+Provider="test fixture"
+Mfg="test fixture"
+DiskName="hidusbf test medium"
+FiltDesc="hidusbf lower filter (test)"
+FiltSvcDesc="hidusbf lower filter (test)"

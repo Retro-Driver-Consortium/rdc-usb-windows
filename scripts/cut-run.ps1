@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory=$true)][string]$WorktreeParent,
     [Parameter(Mandatory=$true)][string]$HeavyLock,
     [string]$Lane = "release-cut-$PID",
-    [string]$Branch = "0.1.3.0",
+    [string]$Branch = "0.1.4.0",
     [string]$ReleaseDate = (Get-Date -Format "yyyy-MM-dd"),
     [string]$Commit,
     [string]$Readme,

@@ -1038,7 +1038,7 @@ def main():
     start.add_argument("--whole-check-suite", action="store_true")
     start.add_argument("--sign", required=True, choices=("Release", "Test", "None"))
     start.add_argument("--date", type=release_day, required=True)
-    start.add_argument("--scope", choices=("98-up", "full"), required=True)
+    start.add_argument("--scope", choices=("98-up", "noboot", "full"), required=True)
     start.add_argument("--jobs", type=int, required=True)
     end = sub.add_parser("finish")
     end.add_argument("--out", required=True, type=directory)

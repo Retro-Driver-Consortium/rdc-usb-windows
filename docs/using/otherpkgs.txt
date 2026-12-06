@@ -33,8 +33,8 @@ ROW | ms:usbuhci | DRIVER | Windows' own UHCI and OHCI | uhcd.sys and openhci.sy
 ROW | nusb:usb2 | PACKAGE | NUSB's USB 2.0 part | NUSB 3.3 and 3.6's usbehci.sys and USB2.INF on Windows 98 SE | named in Setup
 ROW | nusb:storage | PACKAGE | NUSB's USB storage | NUSB 3.3 and 3.6's storage files on Windows 98 SE | named in Setup
 ROW | xhci98:all | PACKAGE | xHCI98 | xHCI98's drivers and tools, 3.x | named in Setup
-ROW | winusb:nt | PACKAGE | WINUSB 1.4's NT driver | winusbnt, or its earlier name usbnt, on NT 3.1 to 4.0 | named in Setup
-ROW | winusb:w95 | PACKAGE | WINUSB on Windows 95 | winusb.vxd or WINUSB.SYS | named in Setup
+ROW | winusb:nt | PACKAGE | WINUSB 1.4's NT driver | winusbnt, or its earlier name usbnt, or usbwin, on NT 3.1 to 4.0 | not named in Setup
+ROW | winusb:w95 | PACKAGE | WINUSB on Windows 95 | winusb.vxd or WINUSB.SYS | not named in Setup
 ROW | ms:osr21 | PACKAGE | The OSR 2.1 USB supplement | Windows 95's USB supplement, found by NTKERN.VXD | named in Setup
 ROW | rdcdos:w95 | PACKAGE | rdc-usb-dos's Windows 95 driver | the DOS project's driver for Windows 95 | not named in Setup (check pending)
 ROW | vendor:intel | VENDOR | Intel xHCI driver | Intel's USB 3 xHCI driver | not named in Setup
@@ -45,10 +45,10 @@ ROW | vendor:via | VENDOR | VIA xHCI driver | VIA's USB 3 xHCI driver | not name
 ROW | vendor:fresco | VENDOR | Fresco Logic xHCI driver | Fresco Logic's FL1000 family USB 3 driver | not named in Setup
 ROW | free:usb-wdm-free | PACKAGE | usb-wdm-free | function drivers (uac1wdm.sys on 98 SE, uac2wdm.sys on 2000 and XP, and others) that sit above the host controller driver | not named in Setup
 EXCLUDES | rdc:xhci | xhci98:all | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 W8 W8X64 W10 W10X64 | Setup upgrades an installed xHCI98 in place, or stops the run before any change; the two are never installed side by side
-EXCLUDES | rdc:xhci | winusb:nt | NT31 NT35 NT351 NT4 | Setup stops while winusbnt or usbnt is not disabled and stopped, and the drivers take no controller while WINUSB's device is loaded
-EXCLUDES | rdc:ehci | winusb:nt | NT31 NT35 NT351 NT4 | the same stop and the same start check as rdc:xhci
-EXCLUDES | rdc:xhci | winusb:w95 | W95 | Setup stops where SYSTEM.INI, CONFIG.SYS or a controller's driver key names WINUSB; the drivers make no check of their own on Windows 95
-EXCLUDES | rdc:ehci | winusb:w95 | W95 | the same stop
+EXCLUDES | rdc:xhci | winusb:nt | NT31 NT35 NT351 NT4 | not installed beside this package: both drive the controllers directly; Setup does not check for it on these systems (maintainers: "Drop the detection"), and the drivers take no controller while WINUSB's device is loaded
+EXCLUDES | rdc:ehci | winusb:nt | NT31 NT35 NT351 NT4 | the same, and the same start check as rdc:xhci
+EXCLUDES | rdc:xhci | winusb:w95 | W95 | not installed beside this package: both drive the controllers directly; Setup does not check for it (maintainers: "Drop the detection"), and the drivers make no check of their own on Windows 95
+EXCLUDES | rdc:ehci | winusb:w95 | W95 | the same
 EXCLUDES | rdc:xhci | ms:osr21 | W95OSR21 | Setup stops, naming NTKERN.VXD; this package is not installed beside the supplement yet
 EXCLUDES | rdc:ehci | ms:osr21 | W95OSR21 | the same stop
 EXCLUDES | rdc:xhci | rdcdos:w95 | W95 | the two packages are not to be installed together; neither installer checks for the other yet, so do not install both

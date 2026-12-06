@@ -73,11 +73,12 @@ XHCI_C_ASSERT(msgnt_status, MSGIRQ_STATUS_CONFIG_ACCESS == 10 &&
 #define HCD_MSGNT_VETO_SHARED       1UL
 #define HCD_MSGNT_VETO_UNKNOWN      2UL
 
-/* The image's: the library initialised (once, after the look), the
- * resolved IoInvalidateDeviceState, and DriverEntry's registry path the
+/* The image's: the library initialised (once, after the look), its kernel
+ * note, the resolved IoInvalidateDeviceState, and DriverEntry's registry path the
  * upper pool's charges are kept under. Under HcdMsgNtLock. */
 static KEVENT HcdMsgNtLock;
 static ULONG HcdMsgNtReady;
+static ULONG HcdMsgNtKernel;
 typedef VOID (NTAPI *HCD_INVALIDATE_STATE)(PDEVICE_OBJECT pdo);
 static HCD_INVALIDATE_STATE HcdMsgNtInvalidate;
 static UNICODE_STRING HcdMsgNtRegistryPath;
@@ -95,6 +96,7 @@ VOID HcdMsgNtInit(PUNICODE_STRING registryPath)
 
     KeInitializeEvent(&HcdMsgNtLock, SynchronizationEvent, TRUE);
     HcdMsgNtReady = 0;
+    HcdMsgNtKernel = 0;
     HcdMsgNtInvalidate = NULL;
     n = 0;
     if (registryPath != NULL && registryPath->Buffer != NULL) {
@@ -471,10 +473,9 @@ static VOID hcdMsgNtKernelNote(PHCD_CONTROLLER hc)
     ULONG found, major, minor, names;
 
     found = hcdMsgNtKernelNames(&major, &minor, &names);
-    XhciLogNote(&hc->Core->Hc, "msg4.kernel",
-                (found ? 0x80000000UL : 0UL) |
-                    (names << 16) |
-                    ((major & 0xFFUL) << 8) | (minor & 0xFFUL));
+    HcdMsgNtKernel = (found ? 0x80000000UL : 0UL) | (names << 16) |
+                     ((major & 0xFFUL) << 8) | (minor & 0xFFUL);
+    XhciLogNote(&hc->Core->Hc, "msg4.kernel", HcdMsgNtKernel);
 }
 
 /* 1 when initialised: made only once the look has the name routine, so a
@@ -515,6 +516,7 @@ static ULONG hcdMsgNtLibrary(PHCD_CONTROLLER hc)
             }
         }
     }
+    hc->Msg4Kernel = HcdMsgNtKernel;
     (VOID)KeSetEvent(&HcdMsgNtLock, IO_NO_INCREMENT, FALSE);
     return HcdMsgNtReady;
 }
@@ -798,6 +800,7 @@ ULONG HcdMsgNtConnect(PHCD_CONTROLLER hc, ULONG reconnect, PULONG reason)
         XhciLogNote(&hc->Core->Hc, "msg4.vector", info->MessageInfo[0].Vector);
         XhciLogNote(&hc->Core->Hc, "msg4.data", info->MessageInfo[0].MessageData);
         hc->Core->Counters.Msg4Vector = info->MessageInfo[0].Vector;
+        hc->Msg4Data = info->MessageInfo[0].MessageData;
         /* Interrupt Disable as the arm left it: whether the function has
          * the bit, which the absence proof's use at a removal needs
          * (section 4.5.4, the release's step 1). */

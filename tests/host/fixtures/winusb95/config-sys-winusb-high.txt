@@ -1,3 +1,0 @@
-; WINUSB.SYS loaded high, with an option: README.md, line 258.
-DEVICE=C:\WINDOWS\HIMEM.SYS
-DEVICEHIGH=C:\WINDRV\WINUSB.SYS /POLL

@@ -11,6 +11,8 @@
 #ifndef RDCU_INST_CORE_H
 #define RDCU_INST_CORE_H
 
+#include "rdcu_scope.h"
+
 #include <stddef.h>
 #include "di/rdcu_di_core.h"
 
@@ -2087,19 +2089,21 @@ const char *inst_cmf_where(int arch);
 
 /* The three family folders of the download: 98-me (98 SE and ME), nt-x86
  * (32-bit 2000 to 10) and nt-x64 (XP x64 and Server 2003 x64, Vista to 10
- * x64). The fourth, winwdm, is the older systems' folder (Windows 95 and
- * NT 3.1 to 4.0 under rdc-winwdm; design record 0053, section 11; design
- * record 0057, step 4; question 1263): read by their own install routes,
- * never by inst_family. */
+ * x64). The fourth and fifth are the older systems' folders under
+ * rdc-winwdm, 95 (Windows 95) and nt3-4 (NT 3.1 to 4.0), which replace the
+ * one folder of design record 0053, section 11 (maintainers: "95\ and
+ * nt3-4\ (Recommended)"): read by their own install routes, never by
+ * inst_family. */
 #define INST_FAM_9X         0
 #define INST_FAM_NT86       1
 #define INST_FAM_NT64       2
-#define INST_FAM_WW         3
-#define INST_FAM_COUNT      4
+#define INST_FAM_95         3
+#define INST_FAM_NT34       4
+#define INST_FAM_COUNT      5
 
 /* The family of a system: nt 0 on 98 SE and ME (x86 only). */
 int inst_family(int nt, int arch);
-/* Its folder's name, "98-me", "nt-x86", "nt-x64" or "winwdm"; NULL for
+/* Its folder's name, "98-me", "nt-x86", "nt-x64", "95" or "nt3-4"; NULL for
  * another fam. */
 const char *inst_family_dir(int fam);
 /* The family whose folder name is name (without case), or -1. */

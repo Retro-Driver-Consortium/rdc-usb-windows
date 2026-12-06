@@ -55,6 +55,7 @@
 #include "xhci_inj.h"
 #include "xhci_retryctl.h"
 #include "xhci_xstat.h"
+#include "rdcu_hcdperf.h"
 #include "xhci_quirkctl.h"
 #include "xhci_xpipe.h"
 #include "rdcu_xfer.h"
@@ -1374,6 +1375,8 @@ typedef struct _HCD_CONTROLLER {
     PVOID Msg4Info;
     PVOID Msg4SyncObject;
     ULONG Msg4Status;
+    ULONG Msg4Kernel;            /* the library's diagnostic at init */
+    ULONG Msg4Data;              /* the connected message's data word */
     volatile LONG Msg4Ready;
     ULONG Msg4Barred;
     LONG Msg4Lost;
@@ -1752,6 +1755,11 @@ typedef struct _HCD_CONTROLLER {
     LONG XferSeq;
     ULONG UxAllocFailed;    /* a transfer the pool refused                 */
     ULONG UxBounced;        /* a piece that went by a bounce block         */
+    HCD_PERF Perf;
+    ULONG PerfEnabled;
+    volatile LONG PerfActivity;
+    HCD_PERF_CADENCE PerfCadence;
+    ULONG PerfSeq;
     ULONG UxPieces;         /* pieces submitted past a URB's first         */
     LONG UxWorkInFlight;    /* bounce work items queued, interlocked; the
                              * stop's map drain waits them out             */
@@ -2388,6 +2396,8 @@ ULONG HcdMsg4StartRefused(PHCD_CONTROLLER hc);
 /* The connection at the start, from hcdConnect: the quiet step, the
  * seam's connect, the outcome. IRQL: PASSIVE_LEVEL. */
 NTSTATUS HcdMsg4Connect(PHCD_CONTROLLER hc);
+/* The saved NT 5 mode-4 notes after the extension reset. IRQL: PASSIVE_LEVEL. */
+VOID HcdMsg4NoteStart(PHCD_CONTROLLER hc);
 /* Whether a mode-4 connection is live on this controller. IRQL: any. */
 ULONG HcdMsg4Live(PHCD_CONTROLLER hc);
 /* The readiness flag set (and the bar lifted, XHCI_EXT_FLAG_INTERRUPTS

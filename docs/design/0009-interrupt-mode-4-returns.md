@@ -245,6 +245,15 @@ evaluate) reads the version and the three resolver names from this note
 and takes service evidence from the connection and refusal checks; the
 reserved bits are not read as a library class.
 
+The core's start zeroes the extension and its log ring after the
+delivery decision and connection. For effective mode 4 on the NT 5
+system class, the host notes the saved strategy, kernel and status again
+after the zeroing, with the vector and data for a successful connection
+and the line for a successful borrow, and `msg4.shared`, a constant
+marker (0) written after any successful borrow, not a separate reading.
+The hosted rig can then read the message path from the successful
+start's log.
+
 Strategy 1 must be selected explicitly on these older systems: strategy
 0's ISA claim is unavailable and does not fall back to borrowing.
 RdcUsbMsiStrategy defaults to 0 in the INFs. Only its explicit 1 permits

@@ -1,6 +1,6 @@
 # The Windows 95 WINUSB stop
 
-Design record 0061, section 13 (roadmap tasks 19.2 and 25.7; question 1434): the Windows 95 install stops before any change where WINUSB is installed, naming WINUSB and `UNINUSB`. Host readings only; nothing here was read on a Windows 95 system.
+Design record 0061, section 13 (roadmap tasks 19.2 and 25.7; question 1434): the Windows 95 install stops before any change where WINUSB is installed, naming WINUSB and `UNINUSB`. Host readings only; nothing here was read on a Windows 95 system. The stop, its host cases and the fixtures it ran on were removed (question 2160; maintainers: "Drop the detection"); this record is history.
 
 ## What was run
 

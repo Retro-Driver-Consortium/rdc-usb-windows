@@ -741,6 +741,22 @@ def stage_nt(folder, built, inputs, root, makecat, family, full=False):
     check_media(folder, family, root, full=full)
 
 
+class Nt34Inputs:
+    """The package's files for NT 3.1 to 4.0 read by name: nt3-4/ and the
+    class folders USBDRV/<class>/nt3-4/ (the one folder winwdm/ held before
+    them), as the flat inputs folder the provider build is given."""
+
+    def __init__(self, package):
+        self.package = Path(package)
+
+    def __truediv__(self, name):
+        flat = self.package / "nt3-4" / name
+        if flat.exists():
+            return flat
+        found = sorted((self.package / "USBDRV").glob("*/nt3-4/" + name))
+        return found[0] if found else flat
+
+
 def check_provider(folder, hosted, carried, full=False):
     res = nt.resources(nt.pe.Pe(folder / "RDCUBOOT.SYS"))
     wanted = {Path(name).stem.upper(): (hosted / name).read_bytes()
@@ -762,7 +778,7 @@ def check_boot(boot, root, signed, package, flavour="release", frontends=None, i
     require((boot / NT_INVENTORY).read_text(encoding="ascii") == nt_inventory(plan, flavour, native_only),
             "BOOT NTSETUP.TXT differs from the FAT12 capacity of its Setup folders")
     full = boot / NT_CONVERT
-    hosted = package / "winwdm"
+    hosted = Nt34Inputs(package)
     if native_only:
         own_check(inputs / "W9X", inputs / "OWN.JSON", root)
         require(digest(boot / "W9X/RDCUMSBV.VXD") == digest(inputs / "W9X/RDCUMSBV.VXD"),
@@ -852,7 +868,7 @@ def main():
                 "template", "cd", "image", "ehci-provider", "xhci-provider"):
         cli.add_argument("--" + opt, type=lambda s: Path(os.path.abspath(s)))
     cli.add_argument("--frontends", help=argparse.SUPPRESS)
-    cli.add_argument("--release-scope", choices=("full", "98-up"), default="full")
+    cli.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
     cli.add_argument("--family", choices=FAMILIES)
     cli.add_argument("--flavour", type=str.lower, choices=("release", "qemu"), default="release")
     cli.add_argument("--target", choices=("w2k", "xp", "w2003"))
@@ -861,21 +877,22 @@ def main():
     args = cli.parse_args()
     if args.frontends is not None:
         cli.error("--frontends is no longer supported")
-    if args.release_scope == "98-up":
+    if args.release_scope != "full":
+        scope = args.release_scope
         if args.inputs:
-            print("NOTE: --inputs is ignored with --release-scope 98-up.")
+            print(f"NOTE: --inputs is ignored with --release-scope {scope}.")
         if args.command in ("inventory", "images", "preflight"):
             return
         if args.command != "check":
-            cli.error("USB boot media are outside 98-up")
+            cli.error(f"USB boot media are outside {scope}")
         if args.package is None:
             cli.error("check requires --package")
         if args.boot is not None:
             require(not args.boot.exists() and not args.boot.is_symlink(),
-                    f"BOOT path present under 98-up: {args.boot}")
+                    f"BOOT path present under {scope}: {args.boot}")
         verifier = runpy.run_path(str(SCRIPTS / "verify-downloads.py"))
-        verifier["check_scoped_tree"](args.package)
-        print("OK: no USB boot payload under 98-up")
+        verifier["check_scoped_tree"](args.package, scope)
+        print(f"OK: no USB boot payload under {scope}")
         return
 
     required = {

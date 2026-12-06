@@ -180,6 +180,8 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0239](0239-setup-optional-connection-manager.md) | Setup selects the optional connection manager from hardware, installation or user choice and reports its x64 refusal where the choice can be changed | Requested regression correction | None |
 | [0240](0240-setup-uninstall-uas-settings.md) | Setup removes machine-wide UAS settings on uninstall | Agreed for issue 0085 | None |
 | [0241](0241-setup-uninstall-bridge-oem-infs.md) | Setup removes Windows 9x storage bridge OEM INFs on uninstall | Agreed for issue 0086 | None |
+| [0242](0242-hosted-nt-helper.md) | The x86 helper loads under WDMHOST on NT 3.1 to 4.0 (designed for all four, read on NT 4.0 only) | Agreed by the maintainers' decision | None |
+| [0246](0246-tree-nt-removal-of-rdcumsc-disk.md) | The USB Tree offers and runs the removal of a USB disk on Windows NT 3.1 to 4.0 | Proposed | None |
 
 ## What a record contains
 

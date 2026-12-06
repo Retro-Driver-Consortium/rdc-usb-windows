@@ -4,7 +4,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-tree.ps1
 #       [-Root <tree>] [-Arch x86,amd64] [-CoreDir <dir>] [-Msvc6 <dir>] [-Wdk <dir>]
-#       [-ReleaseScope full|98-up] [-OutDir <dir>]
+#       [-ReleaseScope full|98-up|noboot] [-OutDir <dir>]
 #
 # The programs, under the names xHCI98 gave them, since theirs are not decided
 # (src\tree\README.md, "Names"): RDCUTR32.EXE, x86, MSVC 6.0,
@@ -42,7 +42,7 @@ param(
     [string]$Msvc6 = "",
     [string]$Wdk = "",
     [switch]$IndependentArch,
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full",
     [string]$OutDir = ""
 )
@@ -94,7 +94,7 @@ try { New-ProgramStage $Root $stage $CoreDir } catch { Write-Err "$_"; exit 1 }
 & (Join-Path $PSScriptRoot "make-icons.ps1") -OutDir (Join-Path $stage "tree")
 $images = @(foreach ($a in $Arch) {
     @{ Arch = $a; Early = $false }
-    if ($a -eq "x86" -and $ReleaseScope -eq "full") {
+    if ($a -eq "x86" -and $ReleaseScope -ne "98-up") {
         @{ Arch = $a; Early = $true }
     }
 })

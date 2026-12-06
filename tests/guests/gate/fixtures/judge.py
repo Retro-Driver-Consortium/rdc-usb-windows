@@ -14,4 +14,4 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
             verdict = "INCOMPLETE"
     if verdict == "PASS" and flakes:
         verdict = "FLAKE-PASS"
-    return {"verdict": verdict, "checks": checks, "flakes": flakes, "reason": "synthetic"}
+    return {"verdict": verdict, "checks": checks, "flakes": flakes, "reason": result.get("rig_error") or "synthetic"}

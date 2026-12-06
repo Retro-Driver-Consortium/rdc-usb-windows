@@ -28,11 +28,15 @@ contains the pinned release's test-signed driver and `rdcuas.cat`. The Windows 9
 
 Windows 98 SE and ME have no text-mode Setup or integration tool. Use the RDC package's installer from within Windows.
 
-For later releases, the development `winwdm` folder is for Windows 95 and NT 3.1 to 4.0, whose drivers rdc-winwdm loads; nothing of it goes into Setup or install media. Its INFs are not for any other Windows.
+The `95` folder (Windows 95) and the `nt3-4` folder (Windows NT 3.1 to 4.0) are for the systems whose drivers rdc-winwdm loads; nothing of them goes into Setup or install media. Their INFs are not for any other Windows.
 
-On NT 3.51 and NT 4.0 SP1, with rdc-winwdm installed, `tools\rdcuinst\RDCUINST.EXE`, run from a command prompt in the package, installs the drivers from `winwdm` (`/uninstall` removes them, `/list` shows the plan and changes nothing); the installer's window there shows the same plan and names this command. It stops, changing nothing, where WINUSB's NT driver is installed: uninstall that first.
+On NT 3.51 and NT 4.0 SP1, with rdc-winwdm installed, `tools\rdcuinst\RDCUINST.EXE`, run from a command prompt in the package, installs the drivers from `nt3-4` (`/uninstall` removes them, `/list` shows the plan and changes nothing); the installer's window there shows the same plan and names this command. It stops, changing nothing, where WINUSB's NT driver is installed: uninstall that first.
 
-The `winwdm` folder also holds `hidclass.sys`, the HID class stand-in that the installer places; no INF names it.
+The `USBDRV\hid\95` and `USBDRV\hid\nt3-4` folders also hold `hidclass.sys`, the HID class stand-in that the installer places; no INF names it.
+
+## Which drivers are x86 only
+
+The xHCI driver, the connection manager and the networking miniports each have an amd64 INF. The EHCI driver, the helper, `RDCUPFW.SYS` and `rdcuusbd.sys` are x86 only. The folders `95\` and `nt3-4\` hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0.
 
 ## The class INFs
 

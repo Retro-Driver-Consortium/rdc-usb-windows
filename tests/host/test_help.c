@@ -204,7 +204,7 @@ int main(void)
 
     CHECK_EQ(inst_help_topic(INST_HK_BOOT, 0, 0), INST_HELP_BOOT,
              "the Boot from USB page");
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
     CHECK(strcmp(inst_help_text(INST_HELP_BOOT), "USB boot will be available in release 2.") == 0,
           "scoped boot help contains only the release 2 notice");
 #else
@@ -223,7 +223,7 @@ int main(void)
     CHECK(strstr(usage, "/drv:rdcuaud or /drv:rdcumidi  select USB audio and MIDI") != NULL &&
           strstr(usage, "Both ids control the same choice.") != NULL,
           "console usage explains the two names for the combined choice");
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
     CHECK(strstr(usage, "/boot") == NULL, "scoped usage omits boot switches");
     CHECK(strstr(usage, "USB boot will be available in release 2.") != NULL,
           "scoped usage points to release 2");

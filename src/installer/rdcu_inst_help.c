@@ -73,7 +73,7 @@ static const struct {
       "installed again.\n\n"
       "Settings...: the USB settings.\n\n"
       "Change folder...: where the tools and Setup go.\n\n"
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
       "USB boot will be available in release 2."
 #else
       "Boot from USB: both choices start clear. When there is no room, "
@@ -206,7 +206,7 @@ static const struct {
       "Setup remembers earlier selections. Focus a box for its description "
       "and status. Scripts can use /basic, /class, /mfr, /drv:<id>, "
       "/nodrv:<id>, /allclass, /uas or /nouas." },
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
     { INST_HELP_BOOT, "Boot from USB", "USB boot will be available in release 2." }
 #else
     { INST_HELP_BOOT, "Boot from USB",

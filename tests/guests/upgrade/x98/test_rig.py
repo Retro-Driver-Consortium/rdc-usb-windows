@@ -3,6 +3,8 @@ from argparse import Namespace
 from base64 import b64encode
 from concurrent.futures import Future
 from hashlib import sha256
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,7 @@ from threading import Event
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_leg as rig
 from helper_stream import Records
 import seed
@@ -113,6 +116,24 @@ class Wrapper(unittest.TestCase):
                                              " ".join(f'"{arg}"' for arg in args)])
                 self.assertEqual(lines[-1], accel)
                 self.env["X98_TEST_WRAPPER"] = str(self.wrapper)
+
+    def test_snapshot_variables_reach_the_runner(self):
+        self.env["RDCU_X98_SNAP"] = str(self.root / "snaps")
+        status, lines = self.preview("xp-present", "-Placement local")
+        self.assertEqual(status, 0)
+        self.assertIn(f'"--snap-dir" "{self.root / "snaps" / "print"}"', lines[1])
+        self.assertNotIn("--resume-from", lines[1])
+        self.env["RDCU_X98_RESUME_STORE"] = str(self.root / "snaps" / "old")
+        status, lines = self.preview("xp-present", "-Placement local")
+        self.assertNotEqual(status, 0)
+        self.env["RDCU_X98_RESUME_TAG"] = "final"
+        status, lines = self.preview("xp-present", "-Placement local")
+        self.assertEqual(status, 0)
+        self.assertIn(f'"--resume-store" "{self.root / "snaps" / "old"}" "--resume-from" "final"', lines[1])
+        for name in ("RDCU_X98_SNAP", "RDCU_X98_RESUME_STORE", "RDCU_X98_RESUME_TAG"):
+            self.env.pop(name)
+        status, lines = self.preview("xp-present", "-Placement local")
+        self.assertNotIn("--snap-dir", lines[1])
 
     def test_site_previews(self):
         for iso in (self.settings["isos"]["98se"], str(self.stage / "other media" / "98se.iso")):
@@ -1329,7 +1350,8 @@ class Runner(unittest.TestCase):
         r = self.reading(name)
         states = list(states or [None])
         codes = {"REMOVE.TXT": first_exit, "SETEARLY.TXT": 1, "REINST.TXT": 0,
-                 "NOSHIFT.TXT": 0, "NOLGRST.TXT": 0, "NOLGDEL.TXT": 0}
+                 "NOSHIFT.TXT": 0, "NOLGUSR.TXT": 0, "NOLGRST.TXT": 0, "NOLGDEL.TXT": 0,
+                 "NOLGUSD.TXT": 0}
         r.result["boots"]["resume1"] = {"power_cut": 60}
         with (patch.object(r, "boot") as boot, patch.object(r, "signing"),
               patch.object(r, "idle_boot", return_value=(0, 0)) as idle,
@@ -1375,9 +1397,11 @@ class Runner(unittest.TestCase):
                 create = (r'exec NOLGRST.TXT schtasks /create /tn RDCURST /sc ONSTART '
                           r'/ru SYSTEM /tr "cmd.exe /d /c @:\NOLGRST.CMD"')
                 delete = "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f"
+                add = "exec NOLGUSR.TXT net user rdcnolg /add"
+                remove = "exec NOLGUSD.TXT net user rdcnolg /delete"
                 if r.guest == "xp":
-                    self.assertEqual(final[-2:], [noshift, create])
-                    self.assertEqual(resume[0], delete)
+                    self.assertEqual(final[-3:], [noshift, add, create])
+                    self.assertEqual(resume[:2], [delete, remove])
                     self.assertLess(rig.XP_AUTOLOGON_RESTORE_DELAY_SECONDS, idle.call_args.args[1])
                 else:
                     self.assertEqual(final[-1], noshift)
@@ -1403,7 +1427,9 @@ class Runner(unittest.TestCase):
                 r, boot, idle = self.single_phases("xp-single-nologon", first_exit=exit_code)
                 phases = {c.args[0]: c.args[1] for c in boot.call_args_list}
                 idle.assert_called_once_with("resume1", rig.NO_LOGON_IDLE_SECONDS)
-                self.assertEqual(phases["resume2"][0], "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f")
+                self.assertEqual(phases["resume2"][:2],
+                                 ["exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f",
+                                  "exec NOLGUSD.TXT net user rdcnolg /delete"])
                 self.assertNotIn("resume3", phases)
                 self.assertEqual(r.result["single"]["first_exit"], exit_code)
 
@@ -1503,7 +1529,8 @@ class Runner(unittest.TestCase):
                 def status(_boot, name):
                     if name == "REMOVE.TXT" and not r.nine:
                         return uninstall_exit
-                    return 0 if name in ("REMOVE2.TXT", "NOSHIFT.TXT", "NOLGRST.TXT", "NOLGDEL.TXT") else 3
+                    return 0 if name in ("REMOVE2.TXT", "NOSHIFT.TXT", "NOLGUSR.TXT", "NOLGRST.TXT",
+                                         "NOLGDEL.TXT", "NOLGUSD.TXT") else 3
 
                 # A single-run leg takes the most boots when the journal stays open twice.
                 states = iter(["pending", "pending", "pending", "pending", None, None, None, None])
@@ -1894,6 +1921,206 @@ class OfflineSeed(unittest.TestCase):
             self.assertEqual(edit.args, (folder / "BCD", rf"\Objects\{guid}\Elements\16000040",
                                          "setval 1\nElement\nhex:3:00\ncommit"))
             fs.put.assert_called_once_with(folder / "BCD", "/Boot/BCD")
+
+
+class SnapshotResume(unittest.TestCase):
+    """Task 11.61: a clean boot keeps the working folder; a later run resumes after it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.legs = json.loads((rig.HERE / "legs.json").read_text())
+        self.fixtures = self.root / "fixtures"
+        self.fixtures.mkdir()
+        for role in ("uas", "bot", "evidence"):
+            (self.fixtures / (role + ".img")).write_bytes(role.encode())
+        self.snaps = self.root / "snaps"
+
+    def reading(self, name, **extra):
+        work = self.root / f"work{len(list(self.root.glob('work*')))}"
+        work.mkdir()
+        args = Namespace(work=work, port=47000, qemu="qemu-system-x86_64.exe", leg=name, cd=None,
+                         fixtures=self.fixtures, base=self.root / "base.qcow2", **extra)
+        r = rig.Reading(args, self.legs[name])
+        r.watch_lifecycle = Mock(return_value=None)
+        for folder in (r.logs, r.screens, r.media):
+            folder.mkdir()
+        r.result["hashes"] = {"package": {"SETUP.EXE": "aa"}, "xHCI98": {}, "rig": {"X98HB.EXE": "bb"}}
+        r.store = rig.resume.Store(self.snaps, r.resume_inputs({"guest": r.guest, "base_sha256": "cc"}))
+        return r
+
+    def run_boot(self, r, tag, verdict="PASS"):
+        def fake(_tag, _body, _storage, _xhci, _cut):
+            r.result["boots"][tag] = {"verdict": verdict, "lines": [f"X98 exit {tag}.TXT 0"]}
+            (r.work / "disk.qcow2").write_bytes(f"disk after {tag}".encode())
+            (r.logs / f"{tag}.TXT").write_bytes(tag.encode())
+        with patch.object(r, "boot_once", side_effect=fake):
+            r.boot(tag, [])
+
+    def test_clean_boots_are_kept_and_others_are_not(self):
+        r = self.reading("xp-present")
+        for tag, verdict in (("source", "PASS"), ("setup", "FAIL"), ("remove-retry", "PASS"),
+                             ("final", "PASS")):
+            self.run_boot(r, tag, verdict)
+        self.assertEqual([tag for _seq, tag, _folder in r.store.snapshots()], ["source", "final"])
+        self.assertEqual(r.done, ["source", "setup", "remove-retry", "final"])
+
+    def test_resume_restores_the_disk_and_records_and_skips_the_kept_boots(self):
+        first = self.reading("xp-present")
+        first.token = "tokenfromfirstrun"
+        for tag in ("pnp", "source", "setup"):
+            self.run_boot(first, tag)
+        first.x98_dir = ""
+        second = self.reading("xp-present", resume_store=self.snaps, resume_from="setup")
+        inputs = second.resume_inputs({"guest": second.guest, "base_sha256": "cc"})
+        with patch.object(rig.subprocess, "run") as run, patch.object(second, "extract"):
+            second.resume("setup", inputs)
+        rebase = run.call_args.args[0]
+        self.assertEqual(rebase[1:3], ["rebase", "-u"])
+        self.assertEqual(rebase[-2], str((self.root / "base.qcow2").resolve()))
+        self.assertEqual((second.work / "disk.qcow2").read_bytes(), b"disk after setup")
+        self.assertEqual(second.token, "tokenfromfirstrun")
+        self.assertEqual(second.done, ["pnp", "source", "setup"])
+        self.assertEqual(set(second.result["boots"]), {"pnp", "source", "setup"})
+        self.assertEqual(second.result["resumed_from"]["tag"], "setup")
+        with patch.object(second, "boot_once") as boot_once:
+            second.boot("source", [])
+            second.boot("setup", [])
+            boot_once.assert_not_called()
+            second.boot("F1", ["sleep 1"])
+            boot_once.assert_called_once()
+
+    def test_a_cold_stopped_or_forced_boot_is_not_a_stage(self):
+        r = self.reading("xp-present")
+        for extra in ({"cold_stop": {}}, {"shutdown_failure": {}}, {"power_cut": 60}):
+            self.run_boot(r, "source")
+            self.assertEqual(len(r.store.snapshots()), 1)
+            shutil.rmtree(self.snaps)
+            def fake(_tag, _body, _storage, _xhci, _cut, extra=extra):
+                r.result["boots"]["source"] = {"verdict": "PASS", **extra}
+            with patch.object(r, "boot_once", side_effect=fake):
+                r.boot("source", [])
+            self.assertEqual(r.store.snapshots(), [], extra)
+
+    def test_the_wrappers_owner_marker_is_never_copied(self):
+        r = self.reading("xp-present")
+        (r.work / "x98upg.owner").write_text("job", encoding="ascii")
+        self.run_boot(r, "source")
+        record = r.store.load("source")
+        self.assertNotIn("x98upg.owner", record["files"])
+        self.assertIn("disk.qcow2", record["files"])
+
+    def test_a_snapshot_is_made_from_the_inputs_as_they_were_then(self):
+        r = self.reading("xp-present")
+        before = rig.resume.fingerprint(r.store.inputs)
+        r.result["hashes"]["rig"]["installed/RDCUTR32.EXE"] = "dd"
+        self.assertEqual(rig.resume.fingerprint(r.store.inputs), before)
+
+    def test_the_idle_start_looks_at_the_screen_early_and_late(self):
+        r = self.reading("xp-single-nologon")
+        ticks = iter(range(0, 100000, 40))
+        proc = Mock()
+        proc.poll.return_value = None
+        with (patch.object(rig.q, "start_qemu", return_value=proc), patch.object(rig.q, "qmp"),
+              patch.object(rig.q, "stop_qemu"), patch.object(rig.time, "sleep"),
+              patch.object(rig.time, "monotonic", side_effect=lambda: next(ticks)),
+              patch.object(r, "shot", side_effect=lambda name: name) as shot,
+              patch.object(r, "qemu_args", return_value=[])):
+            r.idle_boot("resume1", 720)
+        self.assertEqual([c.args[0] for c in shot.call_args_list],
+                         ["resume1-logon-screen-early", "resume1-logon-screen"])
+        self.assertEqual(r.result["boots"]["resume1"]["screens"],
+                         ["resume1-logon-screen-early", "resume1-logon-screen"])
+
+    def test_the_staged_rig_carries_the_snapshot_library(self):
+        suite = json.loads((rig.HERE.parent / "suite.json").read_text(encoding="ascii"))
+        for name in ("rigcore/__init__.py", "rigcore/resume.py"):
+            self.assertIn(name, suite["shared"])
+            self.assertTrue((rig.GUESTS / name).is_file())
+
+    def test_a_changed_base_stops_a_resume_before_it_starts(self):
+        first = self.reading("xp-present")
+        self.run_boot(first, "source")
+        work = self.root / "resumed"
+        work.mkdir()
+        base = self.root / "base.qcow2"
+        base.write_bytes(b"base")
+        seed_file = self.root / "seed.qcow2"
+        seed_file.write_bytes(b"seed")
+        probe = self.root / "probe86.exe"
+        probe.write_bytes(b"probe")
+        receipt = {"guest": "xp", "base_sha256": "0" * 64,
+                   "seed_sha256": rig.q.sha256_file(seed_file), "probe_sha256": rig.q.sha256_file(probe)}
+        seed_file.with_suffix(".json").write_text(json.dumps(receipt), encoding="ascii")
+        args = Namespace(work=work, port=47000, qemu="q.exe", leg="xp-present", cd=None,
+                         fixtures=self.fixtures, base=base, seed=seed_file, probe=probe,
+                         resume_store=self.snaps, resume_from="source", snap_dir=None)
+        r = rig.Reading(args, self.legs["xp-present"])
+        with patch.object(r, "stage_payload"), patch.object(r, "resume") as resumed:
+            r.result["hashes"] = {"package": {}, "xHCI98": {}, "rig": {}}
+            with self.assertRaisesRegex(ValueError, "base differs from startup seed receipt"):
+                r.prepare()
+            resumed.assert_not_called()
+
+    def test_resume_refuses_other_inputs(self):
+        first = self.reading("xp-present")
+        self.run_boot(first, "source")
+        second = self.reading("xp-present", resume_store=self.snaps, resume_from="source")
+        second.result["hashes"]["package"] = {"SETUP.EXE": "changed"}
+        inputs = second.resume_inputs({"guest": second.guest, "base_sha256": "cc"})
+        with patch.object(rig.subprocess, "run") as run:
+            with self.assertRaisesRegex(rig.resume.ResumeError, "hashes"):
+                second.resume("source", inputs)
+            run.assert_not_called()
+        other_leg = self.reading("xp-late", resume_store=self.snaps, resume_from="source")
+        other_leg.result["hashes"] = first.result["hashes"]
+        with self.assertRaisesRegex(rig.resume.ResumeError, "leg"):
+            other_leg.resume("source", other_leg.resume_inputs({"guest": other_leg.guest,
+                                                               "base_sha256": "cc"}))
+
+    def test_resume_refuses_a_stage_that_was_not_kept(self):
+        first = self.reading("xp-present")
+        self.run_boot(first, "source")
+        second = self.reading("xp-present")
+        inputs = second.resume_inputs({"guest": second.guest, "base_sha256": "cc"})
+        with self.assertRaisesRegex(rig.resume.ResumeError, "no snapshot of stage final"):
+            rig.Reading.resume(second, "final", inputs) if False else self.resume_from(second, "final", inputs)
+
+    def resume_from(self, r, tag, inputs):
+        r.a.resume_store = self.snaps
+        with patch.object(rig.subprocess, "run"), patch.object(r, "extract"):
+            r.resume(tag, inputs)
+
+    def test_a_full_disk_does_not_fail_the_leg(self):
+        r = self.reading("xp-present")
+        with patch.object(r.store, "save", side_effect=OSError("disk full")):
+            self.run_boot(r, "source")
+        self.assertEqual(r.done, ["source"])
+
+    def test_without_a_store_nothing_is_kept(self):
+        r = self.reading("xp-present")
+        r.store = None
+        self.run_boot(r, "source")
+        self.assertFalse(self.snaps.exists())
+
+    def test_command_line_pairs_and_keeps_the_store_outside_the_work_folder(self):
+        base = ["run_leg.py", "xp-present", "--port", "47000", "--qemu", "q.exe"]
+        for flag in ("base", "package", "x98", "probe", "tree", "seed", "fixtures"):
+            base += ["--" + flag, str(self.root)]
+        work = self.root / "w"
+        cases = (([*base, "--work", str(work), "--resume-store", str(self.snaps)], "go together"),
+                 ([*base, "--work", str(work), "--resume-from", "setup"], "go together"),
+                 ([*base, "--work", str(work), "--snap-dir", str(work / "inside")], "outside the work"),
+                 ([*base, "--work", str(work), "--snap-keep", "0"], "at least 1"))
+        for argv, message in cases:
+            with self.subTest(argv=argv[-2:]):
+                err = io.StringIO()
+                with patch.object(sys, "argv", argv), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as caught:
+                        rig.main()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(message, err.getvalue())
 
 
 if __name__ == "__main__":

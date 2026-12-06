@@ -483,3 +483,17 @@ Package fixtures cover both pins, missing members and byte preservation.
 Host tests cover eligibility, choice replay, staging media, recovery
 and withdrawal. The function
 drivers' task 7.2-R and its X4 capture findings F6 and F9 remain open.
+
+### 11.16 The older systems' package folders (amendment; replaces `winwdm\` of sections 11.3, 11.12 and 11.13)
+
+Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwdm\` is replaced by `95\` and `nt3-4\`, beside `98-me\`, `nt-x86\` and `nt-x64\` (as xHCI98 does, by family). `95\` holds what Windows 95 installs from and `nt3-4\` what NT 3.1 to 4.0 installs from; a file both carry has the same x86 bytes in each. The class files for those systems are carried in `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`, each INF beside the image it names, at the paths the installer's table of package files, `instPkgFiles`, gives (a fourth path for `95\`, a fifth for `nt3-4\`). The full and noboot scopes carry both folders; the 98-up scope carries neither. Nothing else moves.
+
+Where this record names `winwdm\`, it now reads:
+
+- section 11.3, "the `cm\`, `cm\tbnet\` and development `winwdm\` layouts are unchanged": the development layout is `95\` and `nt3-4\`;
+- section 11.12, the HID class stand-in that `scripts/make-packages.ps1` puts in `winwdm\`: it is put in `95\` and in `nt3-4\`; and "the separate `winwdm` storage package": the storage files of `USBDRV\storage\95\` (Windows 95) and `USBDRV\storage\nt3-4\` (NT 3.1 to 4.0);
+- section 11.13, the base download's contents, "the family folders with the class files of task 8.9's table, `winwdm\`, `tools\` and the F6 floppy": `95\` and `nt3-4\` in place of `winwdm\`.
+
+The older text stays as history.
+
+Decided (maintainers: "Move under USBDRV"): the HID class stand-in (`rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys`) and the USB networking files (`rdcunetw.inf`, `rdcunet.sys`) that section 11.16 puts in `95\` and `nt3-4\` are in `USBDRV\hid\95\`, `USBDRV\hid\nt3-4\`, `USBDRV\network\95\` and `USBDRV\network\nt3-4\`; the controller INFs and images stay in `95\` and `nt3-4\`.

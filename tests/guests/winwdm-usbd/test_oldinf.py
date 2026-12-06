@@ -45,6 +45,16 @@ def reg_text(name, ident, values):
     return "\r\n".join(out) + "\r\n"
 
 
+def ohci_start_lines(spec):
+    """The core's lines of one OHCI start, before the host's "start device"
+    line: the banner, then the budget when the leg has one (hcohci.c)."""
+    out = ["rdcuehci: usbnt: controller start: registers at fffbff00, 256 bytes of memory",
+           "rdcuehci: usbnt: ohci: 3 ports, revision 10"]
+    if spec.get("outpackets"):
+        out.append("rdcuehci: usbnt: ohci: OUT transfers in parts of at most %d packets" % spec["outpackets"])
+    return out
+
+
 def fake_nt(leg, inf_text, system="nt40"):
     """What a good reading of LEG leaves: the texts nt_checks reads."""
     spec = O.LEGS[leg]
@@ -63,6 +73,8 @@ def fake_nt(leg, inf_text, system="nt40"):
         # WDMHOST's own wording (its testing records' debug consoles): a
         # function node names its role before AddDevice
         log.append("host: node %d function %s AddDevice -> 0" % (n, name))
+        if c == "ohci":
+            log += ohci_start_lines(spec)
         log.append("host: node %d %s start device -> 0" % (n, name))
         n += 1
         tree.append("  %d started %s %s [0] \\Device\\RDCURH%d" % (n, name, ctl["hub"], k))
@@ -71,7 +83,10 @@ def fake_nt(leg, inf_text, system="nt40"):
             tree.append("    %d started (none) USB\\VID_0627&PID_0001\\1 [0] \\Device\\WdmPdo%d" % (n, n))
             n += 1
     # RUN.CMD's restart and eject of node 0, as the host logs them
-    log += ["host: node 0 stop -> 0", "host: node 0 start device -> 0", "host: node 0 remove -> 0"]
+    log += ["host: node 0 stop -> 0"]
+    if spec["ctl"][0] == "ohci":
+        log += ohci_start_lines(spec)
+    log += ["host: node 0 start device -> 0", "host: node 0 remove -> 0"]
     t = {"inst": "\n".join(inst) + "\n", "tree": "\n".join(tree) + "\n", "log": "\n".join(log) + "\n",
          "reg2": None}
     if system == "nt40":
@@ -442,6 +457,215 @@ class NtChecks(unittest.TestCase):
         self.assertTrue(failed(O.nt_checks("ohci", inf, dict(t, reg2=reg), "nt40")))   # still 0
         self.assertTrue(failed(O.nt_checks("ohci", inf, dict(t, reg2=""), "nt40")))
         self.assertEqual(O.verdict(O.nt_checks("ohci", inf, dict(t, reg2=None), "nt40")), O.NOT_READ)
+
+    def test_ohci_budget_logged_at_every_start(self):
+        # QEMU's OHCI stops the controller at the first write of more than 33
+        # packets without the budget (rdc-usb-core record 0009): every start
+        # of the OHCI node the host logs, the first and RUN.CMD's restart,
+        # has the core's banner and the budget line before it
+        what = "every OHCI start with the OUT packet budget 32 (RdcUsbOhciOutPackets)"
+        banner = "rdcuehci: usbnt: ohci: 3 ports, revision 10\n"
+        line = "rdcuehci: usbnt: ohci: OUT transfers in parts of at most 32 packets\n"
+        restart = "host: node 0 stop -> 0\n"
+        for system in ("nt40", "nt351", "nt35", "nt31"):
+            t, inf = self.good("ohci", system)
+            self.assertEqual(t["log"].count(line), 2)
+            res = O.nt_checks("ohci", inf, t, system)
+            self.assertNotIn(what, failed(res))
+            self.assertIn("node 0 start: 1 banner(s), budget ['32']; node 0 start: 1 banner(s), budget ['32']",
+                          [d for w, v, d in res if w == what][0])
+            head, tail = t["log"].split(restart)
+            # the restart with neither its banner nor its budget (a start the
+            # judge used to pass on NT 4.0)
+            bare = dict(t, log=head + restart + tail.replace(banner, "").replace(line, ""))
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, bare, system)))
+            # the restart with its banner and no budget; the first start with none
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, dict(t, log=head + restart + tail.replace(line, "")),
+                                                   system)))
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, dict(t, log=head.replace(line, "") + restart + tail),
+                                                   system)))
+            # every budget line of another value
+            other = dict(t, log=t["log"].replace(line, line.replace(" 32 ", " 16 ")))
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, other, system)))
+            # two budget lines for one banner at the first start
+            dup = dict(t, log=head.replace(line, line + line) + restart + tail)
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, dup, system)))
+            # a console that carries each core line twice ("usbnt: ..." and
+            # "rdcuehci: usbnt: ...", as some readings' debug consoles do)
+            twice = "".join(ln + "\n" + (ln.replace("rdcuehci: usbnt:", "usbnt:") + "\n"
+                                         if ln.startswith("rdcuehci: usbnt:") else "")
+                            for ln in t["log"].split("\n")[:-1])
+            self.assertNotIn(what, failed(O.nt_checks("ohci", inf, dict(t, log=twice), system)))
+            # CR LF lines read the same
+            crlf = dict(t, log=t["log"].replace("\n", "\r\n"))
+            self.assertNotIn(what, failed(O.nt_checks("ohci", inf, crlf, system)))
+            # no OHCI controller node in the tree
+            notree = dict(t, tree="")
+            self.assertIn(what, failed(O.nt_checks("ohci", inf, notree, system)))
+        # a leg with no budget has no such check
+        t, inf = self.good("uhci", "nt351")
+        self.assertFalse([r for r in O.nt_checks("uhci", inf, t, "nt351") if "OUT packet budget" in r[0]])
+
+    def test_nt_inf_bytes_sets_the_budget_on_older_systems(self):
+        import run_oldinf as R
+        raw = read("src", "wdm", "ehci", "rdcuehcw.inf").encode("latin-1")
+        for crlf in (False, True):
+            data = raw.replace(b"\n", b"\r\n") if crlf else raw
+            eol = b"\r\n" if crlf else b"\n"
+            zero = b"HKR,,RdcUsbOhciOutPackets,0x00010003,0" + eol
+            self.assertEqual(data.count(zero), 1)
+            for system in ("nt351", "nt35", "nt31"):
+                got = R.nt_inf_bytes(data, system, "ohci")
+                self.assertEqual(got, data.replace(zero, b"HKR,,RdcUsbOhciOutPackets,0x00010003,32" + eol))
+            # NT 4.0 keeps the package's INF (SETPKT.REG sets the budget)
+            self.assertEqual(R.nt_inf_bytes(data, "nt40", "ohci"), data)
+            # legs with no budget keep it on every system, and so does any
+            # system name that is not one of the older NT systems
+            for leg in ("ich9", "uhci"):
+                for system in R.NT_SYSTEMS:
+                    self.assertEqual(R.nt_inf_bytes(data, system, leg), data)
+            for system in ("osr2", "rtm", ""):
+                self.assertEqual(R.nt_inf_bytes(data, system, "ohci"), data)
+        # a value set by --inf-value (set_inf_values, a 0x00010001 line) is kept
+        for v in ("16", "0"):
+            given = R.set_inf_values(raw.decode("latin-1"), {"RdcUsbOhciOutPackets": v}).encode("latin-1")
+            self.assertEqual(len(R.OUTPACKETS_ANY.findall(given)), 1)
+            self.assertIn(b"HKR,,RdcUsbOhciOutPackets,0x00010001," + v.encode(), given)
+            self.assertEqual(R.nt_inf_bytes(given, "nt351", "ohci"), given)
+        # no line, or two, refuses the floppy
+        with self.assertRaises(SystemExit):
+            R.nt_inf_bytes(raw.replace(b"HKR,,RdcUsbOhciOutPackets,0x00010003,0\n", b""), "nt351", "ohci")
+        with self.assertRaises(SystemExit):
+            R.nt_inf_bytes(raw + b"HKR,,RdcUsbOhciOutPackets,0x00010003,0\n", "nt351", "ohci")
+        # a --inf-value line with no decimal value
+        with self.assertRaises(SystemExit):
+            R.nt_inf_bytes(raw.replace(b"HKR,,RdcUsbOhciOutPackets,0x00010003,0\n",
+                                       b"HKR,,RdcUsbOhciOutPackets,0x00010001,123junk\n"), "nt351", "ohci")
+        # one line in neither form (the default form not at 0, or another flag)
+        for other in (b"HKR,,RdcUsbOhciOutPackets,0x00010003,7\n", b"HKR,,RdcUsbOhciOutPackets,0x00010002,0\n"):
+            with self.assertRaises(SystemExit):
+                R.nt_inf_bytes(raw.replace(b"HKR,,RdcUsbOhciOutPackets,0x00010003,0\n", other), "nt351", "ohci")
+
+    def test_nt_inf_bytes_refuses_other_definitions(self):
+        # HOSTCTL applies the last row it reads: any other row that names the
+        # setting where it reads it refuses the floppy before it is made
+        import run_oldinf as R
+        raw = read("src", "wdm", "ehci", "rdcuehcw.inf").encode("latin-1")
+        row = b"HKR,,RdcUsbOhciOutPackets,0x00010003,0\n"
+        self.assertEqual(raw.count(row), 1)
+        R.outpackets_rows(raw, "ohci")      # the package's own INF is accepted
+        bad = {
+            "indented second row": row + b"   HKR,,RdcUsbOhciOutPackets,0x00010001,0\n",
+            "spaced second row": row + b"HKR, ,RdcUsbOhciOutPackets, 0x00010001, 0\n",
+            "lower-case second row": row + b"hkr,,rdcusbohcioutpackets,0x00010001,0\n",
+            "second canonical row": row + row,
+            "the one row indented": b"  " + row,
+            "the one row in other case": row.replace(b"RdcUsbOhciOutPackets", b"RDCUSBOHCIOUTPACKETS"),
+            "a 95 binary row in an NT section": row + b"HKR,,RdcUsbOhciOutPackets,3,00,00,00,00\n",
+            "a row after a comment-free tab": row + b"\tHKR,,RdcUsbOhciOutPackets,0x00010003,0\n",
+        }
+        for why, rep in bad.items():
+            data = raw.replace(row, rep)
+            self.assertNotEqual(data, raw, why)
+            with self.assertRaises(SystemExit, msg=why):
+                R.nt_inf_bytes(data, "nt351", "ohci")
+        # the same INF with CR LF lines is accepted and rewritten
+        crlf = raw.replace(b"\n", b"\r\n")
+        self.assertIn(b"HKR,,RdcUsbOhciOutPackets,0x00010003,32\r\n", R.nt_inf_bytes(crlf, "nt31", "ohci"))
+        # a comment naming the setting is no row, nor is a comment after the row
+        R.outpackets_rows(raw + b"; RdcUsbOhciOutPackets is a test setting\n", "ohci")
+        R.outpackets_rows(raw.replace(row, b"HKR,,RdcUsbOhciOutPackets,0x00010003,0 ; test setting\n"), "ohci")
+        # NT 4.0 (budget by SETPKT.REG) refuses the same forms and keeps its INF otherwise
+        with self.assertRaises(SystemExit):
+            R.nt_inf_bytes(raw.replace(row, row + row), "nt40", "ohci")
+        self.assertEqual(R.nt_inf_bytes(raw, "nt40", "ohci"), raw)
+
+    def test_floppy_inf_unavailable_without_the_image(self):
+        # a floppy that was not built (its files did not fit) is not reported
+        # by the staged copy's hash
+        import run_oldinf as R
+        inf = read("src", "wdm", "ehci", "rdcuehcw.inf").replace("\n", "\r\n").encode("latin-1")
+        with tempfile.TemporaryDirectory() as d:
+            pkg = os.path.join(d, "pkg")
+            os.makedirs(pkg)
+            for n, data in (("WDMHOST.SYS", os.urandom(1600 * 1024)), ("HOSTCTL.EXE", b"ctl"),
+                            ("rdcuehci.sys", b"img"), ("rdcuehcw.inf", inf)):
+                with open(os.path.join(pkg, n), "wb") as f:
+                    f.write(data)
+            work = os.path.join(d, "run")
+            os.makedirs(work)
+            with self.assertRaisesRegex(ValueError, "files do not fit"):
+                R.nt_floppy(pkg, "nt351", "ohci", "rdcuehcw.inf", "rdcuehci", "rdcuehci.sys",
+                            os.path.join(work, "floppy.img"), work)
+            self.assertTrue(os.path.isfile(os.path.join(work, "floppy-files", "RDCUEHCW.INF")))
+            self.assertFalse(os.path.isfile(os.path.join(work, "floppy.img")))
+            self.assertEqual(R.floppy_inf(work, "rdcuehcw.inf"), {"name": "RDCUEHCW.INF", "sha256": "unavailable"})
+            # an image without the INF
+            R.floppy.make(os.path.join(work, "floppy.img"), [os.path.join(work, "floppy-files", "RUN.CMD")]
+                          if os.path.isfile(os.path.join(work, "floppy-files", "RUN.CMD")) else [], label="OLDINF")
+            self.assertEqual(R.floppy_inf(work, "rdcuehcw.inf")["sha256"], "unavailable")
+            # an image cut short (4 KiB written, then the disk was full), and an empty one
+            good = os.path.join(d, "good.img")
+            R.floppy.make(good, [os.path.join(work, "floppy-files", "RDCUEHCW.INF")], label="OLDINF")
+            with open(good, "rb") as f:
+                whole = f.read()
+            with open(os.path.join(work, "floppy-files", "RDCUEHCW.INF"), "rb") as f:
+                staged = f.read()
+            self.assertEqual(len(whole), 1474560)
+            # cut short anywhere (in the boot sector, empty, one byte short, in the data area)
+            for cut in (len(whole), 4096, 0, len(whole) - 1, 33 * 512 + 1024):
+                with open(os.path.join(work, "floppy.img"), "wb") as f:
+                    f.write(whole[:cut])
+                want = hashlib.sha256(staged).hexdigest() if cut == len(whole) else "unavailable"
+                self.assertEqual(R.floppy_inf(work, "rdcuehcw.inf"), {"name": "RDCUEHCW.INF", "sha256": want})
+            # a whole-size image whose INF chain ends after its first cluster
+            # (FAT12 entry 0xFFF): it reads back short, without an error
+            first = [e[1] for e in R.floppy.entries(good)[1] if e[0].upper() == "RDCUEHCW.INF"][0]
+            self.assertGreater(len(staged), 512)
+            img = bytearray(whole)
+            o = 512 + first * 3 // 2
+            if first & 1:
+                img[o] = (img[o] & 0x0F) | 0xF0
+                img[o + 1] = 0xFF
+            else:
+                img[o] = 0xFF
+                img[o + 1] = (img[o + 1] & 0xF0) | 0x0F
+            with open(os.path.join(work, "floppy.img"), "wb") as f:
+                f.write(bytes(img))
+            self.assertLess(len(R.floppy.get(os.path.join(work, "floppy.img"), "RDCUEHCW.INF")), len(staged))
+            self.assertEqual(R.floppy_inf(work, "rdcuehcw.inf"), {"name": "RDCUEHCW.INF", "sha256": "unavailable"})
+
+    def test_nt_floppy_ohci_budget_per_system(self):
+        import run_oldinf as R
+        inf = read("src", "wdm", "ehci", "rdcuehcw.inf").replace("\n", "\r\n").encode("latin-1")
+        with tempfile.TemporaryDirectory() as d:
+            pkg = os.path.join(d, "pkg")
+            os.makedirs(pkg)
+            for n, data in (("WDMHOST.SYS", b"host"), ("HOSTCTL.EXE", b"ctl"), ("rdcuehci.sys", b"img"),
+                            ("rdcuehcw.inf", inf)):
+                with open(os.path.join(pkg, n), "wb") as f:
+                    f.write(data)
+            for system in R.NT_SYSTEMS:
+                work = os.path.join(d, system)
+                os.makedirs(work)
+                fl = os.path.join(work, "floppy.img")
+                R.nt_floppy(pkg, system, "ohci", "rdcuehcw.inf", "rdcuehci", "rdcuehci.sys", fl, work)
+                on = R.floppy.get(fl, "RDCUEHCW.INF")
+                # result.json's record of the INF the floppy held, read back
+                # from the image
+                self.assertEqual(R.floppy_inf(work, "rdcuehcw.inf"),
+                                 {"name": "RDCUEHCW.INF", "sha256": hashlib.sha256(on).hexdigest()})
+                names = sorted(n for n, _, _, _ in R.floppy.entries(fl)[1])
+                if system == "nt40":
+                    self.assertEqual(on, inf)
+                    self.assertIn("SETPKT.REG", names)
+                else:
+                    self.assertIn(b"\r\nHKR,,RdcUsbOhciOutPackets,0x00010003,32\r\n", on)
+                    self.assertNotIn(b"\r\nHKR,,RdcUsbOhciOutPackets,0x00010003,0\r\n", on)
+                    self.assertNotIn("SETPKT.REG", names)
+                # the package itself is not written
+                with open(os.path.join(pkg, "rdcuehcw.inf"), "rb") as f:
+                    self.assertEqual(f.read(), inf)
 
     def test_ohci_installed_default_corrupt(self):
         # the initial export is before the override, so it must hold the INF's
@@ -1220,7 +1444,17 @@ def selftest_package(a, R):
             want = sorted(["WDMHOST.SYS", "HOSTCTL.EXE", image.upper(), inf.upper(), "RUN.CMD"] +
                           (["SETPKT.REG"] if O.LEGS[leg].get("outpackets") and system == "nt40" else []))
             ok("NT %s %s floppy holds its files" % (leg, system), names == want)
-            same = all(R.floppy.get(fl, n) == open(os.path.join(pkg, src), "rb").read()
+            # the INF as nt_floppy stages it: the OUT packet budget on the
+            # older systems' OHCI leg, else the package's own bytes
+            def pkg_bytes(src):
+                with open(os.path.join(pkg, src), "rb") as f:
+                    return f.read()
+            want_inf = pkg_bytes(inf)
+            if O.LEGS[leg].get("outpackets") and system in R.OUTPACKETS_SYSTEMS:
+                want_inf = R.OUTPACKETS_LINE.sub(lambda m: m.group(1) + b"%d" % O.LEGS[leg]["outpackets"] + m.group(2),
+                                                 want_inf)
+                ok("NT %s %s floppy's INF writes the OUT packet budget" % (leg, system), want_inf != pkg_bytes(inf))
+            same = all(R.floppy.get(fl, n) == (want_inf if n == inf.upper() else pkg_bytes(src))
                        for n, src in (("WDMHOST.SYS", "WDMHOST.SYS"), ("HOSTCTL.EXE", "HOSTCTL.EXE"),
                                       (image.upper(), image), (inf.upper(), inf)))
             ok("NT %s %s floppy's files read back equal" % (leg, system), same)

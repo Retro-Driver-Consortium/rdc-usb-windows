@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     char err[256];
     int r;
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     {
         const char *message = inst_eng_scope_refusal();
 

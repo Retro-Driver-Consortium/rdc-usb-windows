@@ -1,0 +1,10 @@
+(?x)
+# USB boot folders and media, the one thing the noboot scope leaves out of the
+# full package (the older systems under rdc-winwdm are carried). The NT floppy
+# images (RDCUNT4, RDCUNT35, RDCUNT31 and their xHCI variants RDCUNT4X,
+# RDCUN35X, RDCUN31X) and RDCUDISK.SYS are denied outside BOOT as well.
+(^|/)(boot|setup-nt|images|convert|w9x)(/|$)
+| (^|/)(rdcuboot[^/]*\.[^/]+|txtsetup\.oem|ntsetup\.txt|sources\.txt|own\.json|rdcumsbv\.[^/]+|
+    rdcu(2k|xp|2003|x64|-f6-x86|-f6-x64)\.img|(usbd|hidclass|hidparse|usbstor)\.sy_|
+    rdcu(nt4x?|nt35|nt31|n35x|n31x)\.img|rdcudisk\.sys)$
+| ^nt-x86/rdcuxhci\.cat$
