@@ -3,10 +3,11 @@
 # scripts\build-all.cmd, or directly:
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
-#       [-Root <tree>] [-CoreDir <dir>] [-BootInputs <dir>] [-ReleaseScope full|98-up] [-SkipSelfTests]
+#       [-Root <tree>] [-CoreDir <dir>] [-BootInputs <dir>] [-ReleaseScope full|98-up|noboot] [-SkipSelfTests]
 #       [-Rc [-RcPasswordFile <file>] [-RcPfx <file>]]
 #
-# -BootInputs (or RDCU_BOOT_INPUTS) supplies BOOT staging inputs for full scope.
+# -BootInputs (or RDCU_BOOT_INPUTS) supplies BOOT staging inputs for full scope
+# (ignored in the 98-up and noboot scopes).
 # In full scope, absent inputs select developer partial base downloads.
 #
 # -Rc adds the release candidate step (scripts\build-rc.ps1) after the last
@@ -97,7 +98,7 @@ param(
     [string]$RcPasswordFile = "",
     [string]$RcPfx = "",
     [ValidateSet("base")][string]$RcDownload = "base",
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full",
     [switch]$SourceChecksOnly
 )
@@ -218,7 +219,7 @@ $classRoot = if (($fdEnv = Get-FunctionDriversEnvDir)) { $fdEnv } else { Join-Pa
 function Invoke-FolderBuild {
     param($Entry)
     $folder = $Entry.Folder
-    if ($ReleaseScope -eq "98-up" -and $folder -eq "src/bootconv") { return }
+    if ($ReleaseScope -ne "full" -and $folder -eq "src/bootconv") { return }
     Write-Step "build $folder ($($Entry.Toolchain))"
     $content = @(Get-FolderContent $folder)
     if ($content.Count -eq 0) {
@@ -230,7 +231,7 @@ function Invoke-FolderBuild {
         $script:coreRootArgs = @("-CoreDir", (Get-Pinned "src\wdm\core.commit" $coreRoot))
         Invoke-Step "build src/wdm: rdcuxhci.sys, x86 and amd64, and rdcuhlpr.sys, x86; release and qemu" (Join-Path $PSScriptRoot "build-wdm.ps1") (@("-Root", $Root) + $coreRootArgs)
         $script:wdmBuilt = $true
-        if ($ReleaseScope -eq "full") {
+        if ($ReleaseScope -ne "98-up") {
             Invoke-Step "build the Windows 95 property-page provider" (Join-Path $PSScriptRoot "build-pages.ps1") @("-Root", $Root)
         }
         # src\wdm\ehci, rdcuehci.sys (design record 0015), on the core's
@@ -239,7 +240,7 @@ function Invoke-FolderBuild {
         Invoke-Step "build src/wdm/ehci: rdcuehci.sys, x86; release and qemu" (Join-Path $PSScriptRoot "build-ehci.ps1") $ehciArgs
         # src\wdm\usbd, rdcuusbd.sys (design record 0024): the NT 4.0 DDK's
         # build, with each kit's USB headers and libraries read as a check.
-        if ($ReleaseScope -eq "full") {
+        if ($ReleaseScope -ne "98-up") {
             Invoke-Step "build src/wdm/usbd: rdcuusbd.sys, x86" (Join-Path $PSScriptRoot "build-usbd.ps1") @("-Root", $Root)
         }
         return
@@ -311,7 +312,7 @@ Invoke-Step "lists lint (warnings only)" (Join-Path $PSScriptRoot "check-lists.p
 Invoke-PyStep "suites check" (Join-Path $PSScriptRoot "check-suites.py") @("--root", $Root, "--core", $coreRoot)
 Invoke-Step "DriverVer check: the tracked INFs hold the token" (Join-Path $PSScriptRoot "check-driverver.ps1") @("-Root", $Root, "-Source")
 Invoke-Step "release version check" (Join-Path $PSScriptRoot "check-version.ps1") @("-Root", $Root)
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     Invoke-PyStep "F6 check" (Join-Path $PSScriptRoot "check-f6-oem.py")
 }
 Invoke-PyStep "arrival snapshot evidence check" (Join-Path $PSScriptRoot "check-arrival-evidence.py") @("--root", $Root)
@@ -345,7 +346,7 @@ foreach ($entry in $folders) { Invoke-FolderBuild $entry }
 
 # tests\ntwdm, the WDM 1.0 test driver rdcuwtst.sys (task 25.4), where it is
 # in the tree: not a folder under src\, so it has its own step.
-if ($ReleaseScope -eq "full" -and (Test-Path -LiteralPath (Join-Path $Root "tests\ntwdm\rdcuwtst.c") -PathType Leaf)) {
+if ($ReleaseScope -ne "98-up" -and (Test-Path -LiteralPath (Join-Path $Root "tests\ntwdm\rdcuwtst.c") -PathType Leaf)) {
     Invoke-Step "build tests/ntwdm: the WDM 1.0 test driver rdcuwtst.sys and its test program rdcuwctl.exe, x86" (Join-Path $PSScriptRoot "build-ntwdm.ps1") @("-Root", $Root)
 }
 

@@ -2942,7 +2942,8 @@ int tr_node_is_hub(const char *hw, size_t hwBytes, const char *compat,
 int tr_usb_ios_disk(const char *hardwareIds, size_t bytes)
 {
     return tr_msz_has(hardwareIds, bytes, "RDCUMS\\GenDisk") ||
-           tr_msz_has(hardwareIds, bytes, "RDCUUAS\\IosDisk");
+           tr_msz_has(hardwareIds, bytes, "RDCUUAS\\IosDisk") ||
+           tr_msz_has(hardwareIds, bytes, "RDCUMS\\NtDisk");
 }
 
 int tr_usb_rule(const TR_USBF *f, const char **why)

@@ -311,6 +311,7 @@ HKR,,RdcUsbXhciIsochSpuriousSuccess,3,01,00,00,00
 HKR,,RdcUsbXhciAmdSuspendBitClear,3,01,00,00,00
 HKR,,RdcUsbXhciStreamDequeueAvoid,3,01,00,00,00
 HKR,,RdcUsbXhciImodInterval250ns,3,A0,00,00,00
+HKR,,RdcUsbUasPerf,3,00,00,00,00
 
 [RootHub.Dev]
 AddReg=Child.Load,Hub.Page
@@ -419,6 +420,7 @@ HKR,,RdcUsbXhciIsochSpuriousSuccess,0x00010003,1
 HKR,,RdcUsbXhciAmdSuspendBitClear,0x00010003,1
 HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
 HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
+HKR,,RdcUsbUasPerf,0x00010003,0
 HKR,,Controller,1,01
 
 ; RdcUsbResumeKeepBot is 1 under WDMHOST.SYS (WDM 1.10): hcdReadValues

@@ -11,7 +11,8 @@
  * IoDisconnectInterruptEx, which Vista introduced, and not
  * ExSetTimerResolution or MmGetSystemRoutineAddress, which Windows 98's
  * kernel does not export. This driver, installed by the 32-bit Windows 2000
- * to 10 install paths of rdcuxhci.inf alone, finds them and hands
+ * to 10 install paths of rdcuxhci.inf and also loadable under WDMHOST, finds
+ * them and hands
  * their addresses to rdcuxhci.sys through one internal device control on a
  * named device object (xhci_hlpr.h, channel version 2):
  *
@@ -31,11 +32,16 @@
  * ZwOpenKey and ZwClose from the imports and forwards other names to
  * MmGetSystemRoutineAddress. The timer and MSI addresses are the kernel's.
  *
- * It creates one device object, \Device\RdcuHelper, secured to the system
- * alone (IoCreateDeviceSecure, SDDL_DEVOBJ_SYS_ALL), answers a kernel-mode
- * create with no trailing name, a close and a cleanup, and the query; it
- * never pends an IRP, allocates no pool, touches no hardware and starts
- * nothing. It has no Unload routine, so it cannot be unloaded.
+ * It creates \Device\RdcuHelper with FILE_DEVICE_SECURE_OPEN. When
+ * MmGetSystemRoutineAddress finds ZwSetSecurityObject, it sets the
+ * protected Local System DACL of SDDL_DEVOBJ_SYS_ALL. Otherwise it
+ * retains the I/O manager's default security. It accepts only kernel-mode
+ * creates with no trailing name, and only kernel-mode internal queries.
+ * It needs no RtlGetSaclSecurityDescriptor or class-key overrides.
+ * Under WDMHOST on NT 3.1 to 4.0 it leaves the channel with the host
+ * if the host already owns the name (design record 0242).
+ * It never pends an IRP, allocates no pool, touches no hardware and
+ * starts nothing. It has no Unload routine, so it cannot be unloaded.
  *
  * Built with WDK 7.1 for x86, Windows XP target (setenv x86 WXP) at
  * subsystem 5.00, by scripts\build-wdm.ps1; the qemu flavour alone reads
@@ -45,8 +51,7 @@
  * IRQL: DriverEntry and every dispatch routine at PASSIVE_LEVEL.
  */
 
-#include <ntddk.h>
-#include <wdmsec.h>
+#include <ntifs.h>
 #include "xhci_hlpr.h"
 #include "rdcu_version.h"
 #include "rdcuplat.h"
@@ -63,15 +68,11 @@
 static volatile const char XhcihlprFlavourMarker[] = XHCIHLPR_FLAVOUR_NAME;
 static volatile const char XhcihlprVersionString[] = "rdcuhlpr " XHCI_VER_STR;
 
-/* The device's class for IoCreateDeviceSecure, this project's own, new with
- * the device's name, \Device\RdcuHelper, as xHCI98's was new with its own:
- * {58F40CAC-3CF6-438B-A844-8A8C3ABDE429}. It is not xHCI98's GUID, so a
- * class-key override left by an uninstalled xHCI98 never applies to this
- * device (design record 0001, section 6). */
-static const GUID XhcihlprClassGuid = {
-    0x58F40CAC, 0x3CF6, 0x438B,
-    { 0xA8, 0x44, 0x8A, 0x8C, 0x3A, 0xBD, 0xE4, 0x29 }
-};
+typedef NTSTATUS (NTAPI *XHCIHLPR_SET_SECURITY)(
+    HANDLE handle, SECURITY_INFORMATION information,
+    PSECURITY_DESCRIPTOR descriptor);
+typedef BOOLEAN (NTAPI *XHCIHLPR_PS_GET_VERSION)(
+    PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd);
 
 /* The qemu flavour's injection (RdcUsbQemuHlprInject), which makes the load
  * or the answer fail in each of the ways the HCD must survive; 0 in every
@@ -130,10 +131,8 @@ static NTSTATUS xhcihlprComplete(PIRP Irp, NTSTATUS status,
     return status;
 }
 
-/* A kernel-mode open of the device itself, nothing else: the security
- * descriptor (the system alone) is the first line, this the second. The
- * HCD's open is a kernel-mode create, which the access check does not
- * stop; anything else meets the descriptor first. IRP_MJ_CREATE.
+/* The requestor and trailing-name checks also protect the channel when
+ * the device retains the I/O manager's default security. IRP_MJ_CREATE.
  * IRQL: PASSIVE_LEVEL; no lock held. */
 NTSTATUS xhcihlprCreate(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -171,6 +170,9 @@ NTSTATUS xhcihlprInternal(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
+    if (Irp->RequestorMode != KernelMode) {
+        return xhcihlprComplete(Irp, STATUS_ACCESS_DENIED, 0);
+    }
     stack = IoGetCurrentIrpStackLocation(Irp);
     if (stack->Parameters.DeviceIoControl.IoControlCode !=
             XHCI_HLPR_IOCTL_QUERY_V2 ||
@@ -262,15 +264,102 @@ static VOID xhcihlprReadInject(PUNICODE_STRING RegistryPath)
 }
 #endif
 
-/* The helper's load, at boot (a boot-start service): the services decided,
- * the device created, the dispatch routines set. IRQL: PASSIVE_LEVEL, in
- * the system thread that loads drivers; no lock held. */
+/* The D:P(A;;GA;;;SY) default from WDK 7.1 wdmsec.h. A kernel handle
+ * keeps WRITE_DAC private even if entry runs in another process.
+ * IRQL: PASSIVE_LEVEL; no lock held. */
+static NTSTATUS xhcihlprSecureDevice(PDEVICE_OBJECT device,
+                                    XHCIHLPR_SET_SECURITY setSecurity)
+{
+    SECURITY_DESCRIPTOR descriptor;
+    ULONG aclBuffer[(sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) -
+                     sizeof(ULONG) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG)];
+    PACL acl;
+    HANDLE handle;
+    NTSTATUS status;
+    UNICODE_STRING name;
+    XHCIHLPR_PS_GET_VERSION getVersion;
+    ULONG major = 0;
+
+    acl = (PACL)aclBuffer;
+    status = RtlCreateAcl(acl, sizeof(aclBuffer), ACL_REVISION);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    status = RtlAddAccessAllowedAce(acl, ACL_REVISION, GENERIC_ALL,
+                                   SeExports->SeLocalSystemSid);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    status = RtlCreateSecurityDescriptor(&descriptor,
+                                        SECURITY_DESCRIPTOR_REVISION);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    status = RtlSetDaclSecurityDescriptor(&descriptor, TRUE, acl, FALSE);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    RtlInitUnicodeString(&name, L"PsGetVersion");
+    getVersion = (XHCIHLPR_PS_GET_VERSION)MmGetSystemRoutineAddress(&name);
+    if (getVersion != NULL) {
+        (VOID)getVersion(&major, NULL, NULL, NULL);
+    }
+    /* OBJ_KERNEL_HANDLE and PROTECTED_DACL_SECURITY_INFORMATION are
+     * unknown below Windows 2000; a NULL lookup or a major below 5
+     * passes neither. */
+    status = ObOpenObjectByPointer(device, major >= 5 ? OBJ_KERNEL_HANDLE : 0,
+                                  NULL, WRITE_DAC,
+                                  NULL, KernelMode, &handle);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    status = setSecurity(handle, DACL_SECURITY_INFORMATION |
+                         (major >= 5 ? PROTECTED_DACL_SECURITY_INFORMATION : 0),
+                         &descriptor);
+    ZwClose(handle);
+    return status;
+}
+
+/* WDMHOST starts its own channel before it starts hosted drivers. Leave
+ * the name with that provider only when both devices have the same owner.
+ * IRQL: PASSIVE_LEVEL; no lock held by the helper. */
+static BOOLEAN xhcihlprHostOwnsChannel(PUNICODE_STRING channelName)
+{
+    UNICODE_STRING hostName;
+    PFILE_OBJECT hostFile;
+    PFILE_OBJECT channelFile;
+    PDEVICE_OBJECT hostDevice;
+    PDEVICE_OBJECT channelDevice;
+    NTSTATUS status;
+    BOOLEAN sameOwner;
+
+    RtlInitUnicodeString(&hostName, L"\\Device\\WdmHost");
+    status = IoGetDeviceObjectPointer(&hostName, FILE_READ_ATTRIBUTES,
+                                      &hostFile, &hostDevice);
+    if (!NT_SUCCESS(status)) {
+        return FALSE;
+    }
+    status = IoGetDeviceObjectPointer(channelName, FILE_READ_ATTRIBUTES,
+                                      &channelFile, &channelDevice);
+    sameOwner = FALSE;
+    if (NT_SUCCESS(status)) {
+        sameOwner = (BOOLEAN)(hostDevice->DriverObject ==
+                              channelDevice->DriverObject);
+        ObDereferenceObject(channelFile);
+    }
+    ObDereferenceObject(hostFile);
+    return sameOwner;
+}
+
+/* The helper's load: choose services and set dispatch before creating the
+ * device. IRQL: PASSIVE_LEVEL in the loader's thread; no helper lock held. */
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     PVOID connect;
     PVOID disconnect;
+    XHCIHLPR_SET_SECURITY setSecurity;
     NTSTATUS status;
 
     /* The platform's facts first, with no path too (0 and 0; design record
@@ -280,9 +369,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     if (XhcihlprFlavourMarker[0] == 0 || XhcihlprVersionString[0] == 0) {
         return STATUS_UNSUCCESSFUL;
     }
-    /* The helper loads on the NT kernel alone, 2000 to 10 x86 (the INF
-       installs it on no other system). An answer that is not surely NT,
-       or none read, is refused. */
+    /* The helper loads on NT alone: 2000 to 10 x86 via the INF, or hosted
+       on NT 3.1 to 4.0. A platform answer must establish NT. */
     if (!RdcuPlatIsNt()) {
         return STATUS_NOT_SUPPORTED;
     }
@@ -312,19 +400,35 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
      * loader's address of the lookup routine this image already imports. */
     XhcihlprFindRoutine = (PVOID)MmGetSystemRoutineAddress;
 
-    RtlInitUnicodeString(&name, XHCI_HLPR_DEVICE_NAME);
-    status = IoCreateDeviceSecure(DriverObject, 0, &name, FILE_DEVICE_UNKNOWN,
-                                  FILE_DEVICE_SECURE_OPEN, FALSE,
-                                  &SDDL_DEVOBJ_SYS_ALL, &XhcihlprClassGuid,
-                                  &device);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
+    /* WDMHOST's lookup answers from its compatibility table and also
+     * searches the native kernel and HAL exports. A name found in neither
+     * leaves setSecurity NULL, and the old kernels have no other route. */
+    RtlInitUnicodeString(&name, L"ZwSetSecurityObject");
+    setSecurity = (XHCIHLPR_SET_SECURITY)MmGetSystemRoutineAddress(&name);
+
     DriverObject->MajorFunction[IRP_MJ_CREATE] = xhcihlprCreate;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = xhcihlprClose;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = xhcihlprClose;
     DriverObject->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] =
         xhcihlprInternal;
+
+    RtlInitUnicodeString(&name, XHCI_HLPR_DEVICE_NAME);
+    status = IoCreateDevice(DriverObject, 0, &name, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &device);
+    if (status == STATUS_OBJECT_NAME_COLLISION &&
+        xhcihlprHostOwnsChannel(&name)) {
+        return STATUS_SUCCESS;
+    }
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    if (setSecurity != NULL) {
+        status = xhcihlprSecureDevice(device, setSecurity);
+        if (!NT_SUCCESS(status)) {
+            IoDeleteDevice(device);
+            return status;
+        }
+    }
     /* No DriverUnload: the helper stays for the life of the boot. The
      * routines it hands out are the kernel's and need no helper, but a
      * helper that stays makes "the helper answered once" mean "its device

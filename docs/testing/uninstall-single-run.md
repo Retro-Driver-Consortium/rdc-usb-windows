@@ -64,7 +64,7 @@ Each leg is the xHCI98 upgrade reading (`tests/guests/upgrade/x98`), a QEMU gues
 | xp-single | XP SP3 | PASS |
 | xp-single-cut | XP SP3 | PASS |
 | xp-single-setup | XP SP3 | PASS (the reinstall goes through the signing answerer) |
-| xp-single-nologon | XP SP3 | NOT READ: Shift did not stop autologon on this base in three attempts, one with IgnoreShiftOverride removed. The uninstall check passed (exit 3, no residue), but the first logon-launched step did not show a completed finish. The XP leg now sets AutoAdminLogon to 0 before the idle start and schedules a SYSTEM task to restore it during that start so the evidence boot can log on and read the journal. The evidence boot deletes the task. |
+| xp-single-nologon | XP SP3 | NOT READ on the builds above: the base logged on by itself at the idle start. Read on the 0.1.3.0 package after the rig change of task 11.58 ([gate-rig-0140.md](gate-rig-0140.md)): PASS, no logon at the idle start (the leg adds a second account so XP's Welcome screen waits), the journal closed at the evidence start, no residue. The earlier text follows: Shift did not stop autologon on this base in three attempts. |
 | 98se-late | 98 SE | PASS, uninstall unchanged (exit 3, no residue) |
 | me-late | ME | PASS, uninstall unchanged (exit 3, no residue) |
 
@@ -78,7 +78,7 @@ On the UAS path the first run now continues past a proven UAS-only deferral, so 
 
 ## Not read, and owed
 
-- XP no-logon (above).
+- XP no-logon: read afterwards, see [gate-rig-0140.md](gate-rig-0140.md).
 - No leg with no UAS in the package: with no UAS service nothing is deferred and the run is the unarmed path, which the host suites cover (`test_unj`, `test_ext_eng`).
 - The tunnel-port hand-back and a deferred ranked device removal as separate guest legs: the rig has no fixture for them; the gates are covered on the host.
 - Windows XP x64, Vista and later, and 98 SE and ME are not changed by this record.

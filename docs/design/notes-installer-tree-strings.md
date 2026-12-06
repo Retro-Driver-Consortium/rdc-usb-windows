@@ -442,7 +442,7 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | 0051 | `src/installer/README.TXT The window` |  | `/leftovers (the box that removes what an uninstalled xHCI98 left, ticked; never what Windows or NUSB uses; unattended, the one way they are removed)` |
 | 0051 | `src/installer/rdcu_inst_eng.c left_remove` |  | `What the earlier xHCI98 left is too long a list to be read whole: nothing of it was removed (see the log).` |
 | 0051 | `src/installer/rdcu_inst_eng.c left_plan_out` |  | `What an earlier xHCI98 may have left on this computer could not be read (see the log).` |
-| 0054 | `src/installer/rdcu_inst_wwdm.c inst_wwdm_text` |  | `This Windows needs rdc-winwdm, installed first, and it was not found: %s. Install rdc-winwdm from its release archive (SETUP.EXE in its %s folder), restart Windows, then run this Setup again. Nothing has been changed.` |
+| 0054 | `src/installer/rdcu_inst_wwdm.c inst_wwdm_text` |  | `This Windows needs rdc-winwdm, installed first, and it was not found: %s. Install rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE in its %s folder), restart Windows, then run this Setup again. Nothing has been changed.` |
 | 0054 | `src/installer/rdcu_inst_wwdm.c inst_wwdm_text` |  | `%s is not in the registry / its service WDMHOST is disabled / %s names no file / %s is not there` |
 | 0054 | `src/installer/rdcu_inst_wwdm.c inst_wwdm_text` |  | `Setup could not check whether rdc-winwdm is installed: %s could not be read. Nothing has been changed.` |
 | 0054 | `src/installer/rdcu_inst_wwdm.c inst_wwdm_text` |  | `Setup could not check whether rdc-winwdm is installed: %s names its file in a form Setup does not read. Nothing has been changed.` |
@@ -492,11 +492,9 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | 0002 | `src/installer/rdcu_inst_eng.c tray_keys_remove` |  | `RDC USB Tree's settings for this user (HKCU\%s) removed.` |
 | 0002 | `src/installer/rdcu_inst_eng.c tray_keys_remove` |  | `RDC USB Tree's settings for this user (HKCU\%s) could not be removed (error %lu); delete the key with regedit.` |
 | 0002 | `src/installer/rdcu_inst_eng.c tray_remove` |  | `RDC USB Tree may still be running, so its settings for this user are kept. Run INSTALL /uninstall again after a restart to remove them.` |
-| 0057 | `src/installer/rdcu_inst_nt.c inst_nt_winusb_text` |  | `WINUSB's NT driver is installed here (its service %s). Uninstall it with its own uninstaller and restart Windows first: this package's drivers and WINUSB cannot drive the controllers together. Nothing has been changed.` |
-| 0057 | `src/installer/rdcu_inst_nt.c inst_nt_winusb_text` |  | `Setup could not read whether WINUSB's NT driver is installed (its service %s). Nothing has been changed.` |
 | 0057 | `src/installer/rdcu_inst_ntw.c window_note` |  | `On this Windows Setup installs from the command line: run tools\rdcuinst\RDCUINST.EXE from the package in a command prompt. Nothing has been changed.` |
 | 0057 | `src/installer/rdcu_inst_ntw.c plan_make` |  | `HKLM\%s has a Start value other than 4, so Windows' own loader could start %s beside rdc-winwdm's host. Remove that service (or set its Start to 4) first. Nothing has been changed.` |
-| 0057 | `src/installer/rdcu_inst_ntw.c plan_say` |  | `The boxes (no controller can be listed on this Windows; WINUSB's NT driver is not installed): / ticked: installed / unticked: left out / not installed (no box of its controller types is ticked)` |
+| 0057 | `src/installer/rdcu_inst_ntw.c plan_say` |  | `The boxes (no controller can be listed on this Windows): / ticked: installed / unticked: left out / not installed (no box of its controller types is ticked)` |
 | 0057 | `src/installer/rdcu_inst_ntw.c plan_say` |  | `%s: copied to %s; hosted by rdc-winwdm as %s, %d hardware id(s) (%s)` |
 | 0057 | `src/installer/rdcu_inst_ntw.c plan_say` |  | `usbd.sys: copied to %s (this Windows has none) / this package's earlier copy replaced / this package's copy is in place; left as it is / the system has one (%s); left as it is` |
 | 0057 | `src/installer/rdcu_inst_ntw.c end_code` |  | `rdc-winwdm's host is stopped and starts on demand: it loads the drivers when it next starts (HOSTCTL start, or the first program that uses WDMWAVE.DLL).` |
@@ -1148,3 +1146,15 @@ enforcement. The connection manager refusal names the signed package and
 boot requirements. The Secure Boot notes and the post-install signing
 diagnostic follow the same rules. The matching README, installation guide
 and release-notes wording is also draft.
+
+
+## HCD performance wording
+
+Draft wording from [design record 0247](0247-hcd-performance-counters.md):
+the Tree's HCD performance section describes the bulk piece interval from
+submission to the HCD completion callback, including the device's time to
+answer. It reports bounce and core staging activity and says "not in this
+driver" when the snapshot predates those counters or lacks their marker.
+For a disabled snapshot it says "HCD performance counters are off
+(RdcUsbUasPerf absent or 0)." The matching settings and registry report
+wording is draft.

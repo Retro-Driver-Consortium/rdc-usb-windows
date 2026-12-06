@@ -9,3 +9,5 @@ AddReg=Uas.Machine.AddReg
 HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasMaxCommands,0x00010003,0
  hklm , "system\currentcontrolset\services\rdcusb" , "RdcUsbUasFixedTag" , 0x00010003,0
 HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasMaxPieceKB,0x00010003,0
+HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasPerf,0x00000001,00,00,00,00
+HKLM,SYSTEM\CurrentControlSet\Services\RdcUsb,RdcUsbUasMaxRequestKB,0x00010003,64

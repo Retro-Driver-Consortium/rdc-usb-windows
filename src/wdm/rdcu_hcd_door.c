@@ -58,12 +58,43 @@
 #include "rdcu_acpi.h"
 #include "rdcu_verpk.h"
 #include "rdcu_perf.h"
+#include "rdcu_hcdperf_snap.h"
 #include "rdcu_hcd_logx.h"
 #include <wmistr.h>
 
 /* The snapshot carries the port switchover's record word for word. */
 XHCI_C_ASSERT(door_psw_record,
               XHCI_SNAPSHOT_HCD_PSW_COUNT == XHCI_PSW_REC_WORDS);
+
+/* The append begins after the core's entire header. Enabled and Bounced
+ * precede the ULONG-only HCD_PERF. */
+XHCI_C_ASSERT(door_perf_at,
+              HCD_PERF_SNAP_AT == XHCI_SNAPSHOT_HCD_HEAD_WORDS);
+XHCI_C_ASSERT(door_perf_words,
+              sizeof(HCD_PERF) == (HCD_PERF_SNAP_STAGE_BYTES - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_out,
+              XHCI_FIELD_OFFSET(HCD_PERF, OutLo) ==
+                  (HCD_PERF_SNAP_OUT - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_in,
+              XHCI_FIELD_OFFSET(HCD_PERF, InLo) ==
+                  (HCD_PERF_SNAP_IN - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_refused,
+              XHCI_FIELD_OFFSET(HCD_PERF, Refused) ==
+                  (HCD_PERF_SNAP_REFUSED - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_reserved,
+              XHCI_FIELD_OFFSET(HCD_PERF, Reserved) ==
+                  (HCD_PERF_SNAP_MARKER - 2) * sizeof(ULONG) &&
+              HCD_PERF_SNAP_RESERVED == HCD_PERF_SNAP_MARKER + 1 &&
+              HCD_PERF_SNAP_SERVICE == HCD_PERF_SNAP_RESERVED + 2);
+XHCI_C_ASSERT(door_perf_service,
+              XHCI_FIELD_OFFSET(HCD_PERF, Service) ==
+                  (HCD_PERF_SNAP_SERVICE - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_discarded,
+              XHCI_FIELD_OFFSET(HCD_PERF, Discarded) ==
+                  (HCD_PERF_SNAP_DISCARDED - 2) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_crossed,
+              XHCI_FIELD_OFFSET(HCD_PERF, Crossed) ==
+                  (HCD_PERF_SNAP_CROSSED - 2) * sizeof(ULONG));
 
 /* rdcu_perf.h takes the core's speed classes and transfer types. */
 XHCI_C_ASSERT(door_perf_low, RDCU_PERF_BUS_LOW == XHCI_SPEED_LOW);
@@ -1938,7 +1969,8 @@ static VOID hcdDoorQryWord(PHCD_CONTROLLER hc, PUCHAR buf, ULONG word)
  * the window are written under. `gated`: the power gate is held for this
  * window (0: the window is answered busy, and the routing record, which
  * needs both gates, is not copied). Controller lock held, the same as the
- * slots region. IRQL: DISPATCH_LEVEL.
+ * slots region. Takes the transfer and staging locks separately to read
+ * the performance words when enabled. IRQL: DISPATCH_LEVEL.
  */
 static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
                        PUCHAR payload, ULONG capacity, ULONG offset,
@@ -1959,10 +1991,14 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
     ULONG value;
     ULONG i;
     PHCD_PIPE isoPipes[XHCI_SNAPSHOT_HCD_ISOP_COUNT];
-    ULONG isoCount;
+    ULONG isoCount, perfEnabled;
+    HCD_PERF perf;
+    KIRQL xferIrql;
+    ULONG stageLo, stageHi;
+    RDCU_TOKEN token;
 
     ports = hcdDoorPorts(hc);
-    total = XhciSnapHcdWords(ports);
+    total = XhciSnapHcdWords(ports) + HCD_PERF_SNAP_WORDS;
     header->RegionBytes = total * (ULONG)sizeof(ULONG);
     if ((offset & 3UL) != 0) {
         header->Status |= XHCI_SNAPSHOT_S_BAD_REQUEST;
@@ -1978,6 +2014,22 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
         count = capacity / (ULONG)sizeof(ULONG);
         header->Status |= XHCI_SNAPSHOT_S_TRUNCATED;
     }
+    perfEnabled = hc->PerfEnabled;
+    if (perfEnabled &&
+        first < HCD_PERF_SNAP_AT + HCD_PERF_SNAP_STAGE_BYTES &&
+        first + count > HCD_PERF_SNAP_AT + HCD_PERF_SNAP_OUT) {
+        KeAcquireSpinLock(&hc->XferLock, &xferIrql);
+        perf = hc->Perf;
+        KeReleaseSpinLock(&hc->XferLock, xferIrql);
+    }
+    stageLo = stageHi = 0;
+    if (perfEnabled && first < HCD_PERF_SNAP_HEAD_WORDS &&
+        first + count > HCD_PERF_SNAP_AT + HCD_PERF_SNAP_STAGE_BYTES) {
+        token = RdcuSvcStageLock((RDCU_HOST *)hc);
+        stageLo = hc->Core->StageCopyBytesLo;
+        stageHi = hc->Core->StageCopyBytesHi;
+        RdcuSvcStageUnlock((RDCU_HOST *)hc, token);
+    }
     counters = (const ULONG *)&hc->Core->Counters;
     pirq = (const ULONG *)&hc->Pirq;
     /* The clocks' pair as this window is cut, beside the start's, so a
@@ -1990,8 +2042,35 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
     xpipe = (const ULONG *)&hc->Core->Xpipe;
     isoCount = hcdDoorIsoPipes(hc, isoPipes);
     for (i = 0; i < count; i++) {
-        switch (XhciSnapHcdLocate(ports, first + i, &record, &word)) {
+        k = first + i;
+        if (k >= HCD_PERF_SNAP_AT && k < HCD_PERF_SNAP_HEAD_WORDS) {
+            word = k - HCD_PERF_SNAP_AT;
+            if (word == HCD_PERF_SNAP_ENABLED) {
+                value = perfEnabled;
+            } else if (word == HCD_PERF_SNAP_MARKER) {
+                value = HCD_PERF_SNAP_MAGIC;
+            } else if (!perfEnabled || (word >= HCD_PERF_SNAP_RESERVED &&
+                                       word < HCD_PERF_SNAP_SERVICE)) {
+                value = 0;
+            } else if (word == HCD_PERF_SNAP_BOUNCED) {
+                value = hc->UxBounced;
+            } else if (word < HCD_PERF_SNAP_STAGE_BYTES) {
+                value = ((const ULONG *)&perf)[word - 2];
+            } else {
+                value = word == HCD_PERF_SNAP_STAGE_BYTES ? stageLo : stageHi;
+            }
+            hcdPut32(payload, i * 4, value);
+            continue;
+        }
+        switch (XhciSnapHcdLocate(ports, HCD_PERF_SNAP_CORE_INDEX(k),
+                                 &record, &word)) {
         case XHCI_SNAPSHOT_HCD_IN_HEAD:
+            if (word == XHCI_SNAPSHOT_HCD_HEAD_BYTES ||
+                word == XHCI_SNAPSHOT_HCD_PORTS_AT ||
+                word == XHCI_SNAPSHOT_HCD_COUNTERS_AT) {
+                value = HCD_PERF_SNAP_SHIFT_OFFSET(XhciSnapHcdHead(ports, word));
+                break;
+            }
             /* The port switchover's words end the header: its
              * record of this start, written at the start only (PswRec),
              * and its write's status. */

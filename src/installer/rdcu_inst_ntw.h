@@ -41,7 +41,7 @@ typedef struct _NTW_RUN {
     const char *RefusedWhy;
     const int *Tick;        /* /uhci, /ohci, /ehci, /xhci                 */
     const int *Untick;      /* /nouhci ...                                */
-    const char *Dir;        /* /dir: empty, winwdm or nt-x86              */
+    const char *Dir;        /* /dir: empty, nt3-4 or nt-x86              */
     const char *To;         /* /to: the install folder, unasked           */
     /* Task 19.4 (design record 0057, section 14): the /set values to write
      * machine-wide into Services\RdcUsb, as on 98 SE to 10. */

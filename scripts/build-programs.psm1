@@ -85,7 +85,7 @@ function New-ProgramStage {
     # WINUSB's NT driver (test_coex; design record 0061, section 7), and
     # whether the shutdown gives the xHCI controller back to its firmware
     # (test_s5hb; design record 0060, section 18).
-    foreach ($m in @("rdcu_mark_core.c", "rdcu_mark_core.h", "rdcu_silent.c", "rdcu_silent.h", "rdcu_urbx.h", "rdcu_msg4.c", "rdcu_msg4.h", "rdcu_perf.h", "rdcu_ledger.h", "xhci_msi.c", "xhci_msi.h", "xhci_hlpr.c", "xhci_hlpr.h", "rdcuplat.c", "rdcuplat.h", "rdcu_m4gate.c", "rdcu_m4gate.h", "rdcu_ustor.c", "rdcu_ustor.h", "rdcu_coex.c", "rdcu_coex.h", "rdcu_s5hb.c", "rdcu_s5hb.h")) {
+    foreach ($m in @("rdcu_mark_core.c", "rdcu_mark_core.h", "rdcu_silent.c", "rdcu_silent.h", "rdcu_urbx.h", "rdcu_msg4.c", "rdcu_msg4.h", "rdcu_perf.h", "rdcu_hcdperf.h", "rdcu_ledger.h", "xhci_msi.c", "xhci_msi.h", "xhci_hlpr.c", "xhci_hlpr.h", "rdcuplat.c", "rdcuplat.h", "rdcu_m4gate.c", "rdcu_m4gate.h", "rdcu_ustor.c", "rdcu_ustor.h", "rdcu_coex.c", "rdcu_coex.h", "rdcu_s5hb.c", "rdcu_s5hb.h")) {
         $p = Join-Path $Root "src\wdm\$m"
         if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination $wdm }
     }

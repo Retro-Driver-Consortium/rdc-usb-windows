@@ -465,6 +465,9 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                 ("rdc-usb-windows-0.1.1.0.zip", "BOOT/CONVERT/NT/RDCUBOOT.TAG"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/SOURCES.TXT"),
                 ("rdc-usb-windows-0.1.1.0.zip", "winwdm/rdcuxhci.inf"),
+                ("rdc-usb-windows-0.1.1.0.zip", "95/rdcuxhci.inf"),
+                ("rdc-usb-windows-0.1.1.0.zip", "nt3-4/rdcuxhci.inf"),
+                ("rdc-usb-windows-0.1.1.0.zip", "USBDRV/storage/95/rdcumsc.sys"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/NT3.5/driver.inf"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/W95/driver.inf"),
                 ("rdc-usb-windows-0.1.1.0.zip", "tools/WPA/reader.txt"),
@@ -1057,7 +1060,7 @@ class Package(unittest.TestCase):
             shutil.copyfile(ROOT / p, cls.root / p)
         # This synthetic BOOT fixture invents its function-driver bytes.
         BOOT["write_text"](cls.root / "src/wdm/class.commit", "f" * 40 + "\n")
-        hosted = cls.pkg / "winwdm"
+        hosted = cls.pkg / "nt3-4"
         hosted.mkdir(parents=True)
         nt = BOOT["nt"]
         for name in nt.CARRIED:
@@ -1172,8 +1175,8 @@ class Package(unittest.TestCase):
 
     def test_98_up_ignores_boot_inputs(self):
         with BOOT["private_dir"](self.root) as work:
-            hosted = self.pkg / "winwdm"
-            private = work / "winwdm"
+            hosted = self.pkg / "nt3-4"
+            private = work / "nt3-4"
             hosted.rename(private)
             installer = work / "scoped installer"
             native_inputs = work / "inputs"
@@ -1256,7 +1259,7 @@ $text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
                         self.assertIn(f"{option} is ignored", output)
                     self.assertIn("complete name rdcu-<flavour>.zip", output)
                     with zipfile.ZipFile(self.root / "out/dl/rdcu-release.zip") as archive:
-                        self.assertFalse(any(name.upper().startswith(("BOOT/", "WINWDM/"))
+                        self.assertFalse(any(name.upper().startswith(("BOOT/", "WINWDM/", "95/", "NT3-4/"))
                                              for name in archive.namelist()))
                         self.assertNotIn(b"usbui.dll", archive.read("98-me/fe/rdcuxhci.inf").lower())
                     self.assertFalse((self.root / "out/dl/rdcu-release-partial.zip").exists())
@@ -1272,7 +1275,7 @@ $text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
     def test_filtered_provider_refusals(self):
         nt = BOOT["nt"]
         setup = self.boot / "SETUP-NT/NT4"
-        hosted = self.pkg / "winwdm"
+        hosted = self.pkg / "nt3-4"
         built = self.root / "provider/Ehci"
         image = built / "rdcuboot.sys"
         keys = built / "rdcukeys.txt"
@@ -1316,7 +1319,7 @@ $text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
 
     def test_qemu_download_inventory(self):
         package = self.pkg.with_name("qemu")
-        shutil.copytree(self.pkg / "winwdm", package / "winwdm")
+        shutil.copytree(self.pkg / "nt3-4", package / "nt3-4")
         shutil.copytree(self.pkg / "USBDRV", package / "USBDRV")
         for family in ("98-me", "nt-x86", "nt-x64"):
             shutil.copytree(self.pkg / family, package / family,
@@ -1457,7 +1460,7 @@ $text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
         with self.assertRaisesRegex(ValueError, "imports outside"):
             BOOT["imports"](bad_pe, self.root, "x86", True)
         BOOT["write_text"](allow, text)
-        ordinary = self.pkg / "winwdm/rdcuxhci.sys"
+        ordinary = self.pkg / "nt3-4/rdcuxhci.sys"
         saved = ordinary.read_bytes()
         ordinary.write_bytes(b"stale")
         self.assertIn("is not the bytes of its file", self.packaging(*build, accept=False))

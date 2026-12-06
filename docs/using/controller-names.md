@@ -1,6 +1,6 @@
 # Controller names
 
-The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.2 from 0.1.4.0, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm-12).
 
 The names Device Manager shows for the controllers this project's drivers run: the USB 3 controllers `rdcuxhci.sys` serves, by PCI vendor and device id; the Thunderbolt and USB4 host interfaces the connection manager serves; the USB 2.0 controllers `rdcuehci.sys` serves; and, on Windows 95 and NT 3.1 to 4.0, the controllers the older systems' INFs (`rdcuxhcw.inf`, `rdcuehcw.inf` and `rdcucmw.inf`) bind.
 

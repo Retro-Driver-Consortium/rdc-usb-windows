@@ -5,7 +5,7 @@ param(
     [string]$CoreDir = $env:RDCU_CORE_ROOT,
     [string]$ClassDir = $env:RDCU_FUNCTION_DIR,
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
-    [ValidateSet("98-up", "full")][string]$ReleaseScope = "98-up",
+    [ValidateSet("98-up", "noboot", "full")][string]$ReleaseScope = "98-up",
     [Parameter(Mandatory=$true)][string]$CacheDir,
     [ValidateRange(1, 1024)][int]$Jobs = [Environment]::ProcessorCount
 )

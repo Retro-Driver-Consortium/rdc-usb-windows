@@ -4,14 +4,16 @@ Documents for users: installation, settings, release notes and known limitations
 
 - **Draft wording.** [Release notes for 0.1.2.0](release-notes-0.1.2.0.md) cover xHCI storage across standby and the Bulk-Only setting on upgrades.
 
+Setting names use the `RdcUsb` prefix, with area prefixes such as `RdcUsbCm...`, `RdcUsbNet...` and `RdcUsbUas...`.
+
 The wording approvals below apply to the inventory at the revision named in roadmap question 30.
 
 - **Draft wording.** [Installing from Windows Setup and from integrated install media](integration.md) covers the package folders, nLite, NTLite, DISM and the 64-bit test signature. The F6 floppy and BOOT text-mode Setup media are planned for release 2.
 - **Draft wording.** Planned for release 2. [Booting Windows from a USB disk](boot-usb.md) covers Setup driver media, installed-system conversion and recovery.
 - **Draft wording.** Planned for release 2. [Settings of the driver disk's boot piece for Windows NT](settings-ntboot.md) covers boot service settings and the converter's undo record.
 - [Installing with the Setup window](install.md): the graphical installer's pages and choices, the controllers it offers, the settings and log, the checks before any change, and the differences on Windows 98 SE and ME (wording approved).
-- Later release: [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md): rdc-winwdm installed first and found, never bundled, the package's `winwdm` folder, the commands that install there, the stops, and the settings (wording approved).
-- Later release: [What each older system carries, and what it does not](older-systems.md): the features that work on Windows 95 and NT 3.1 to 4.0, and every feature each does not carry, each with its record (wording approved).
+- [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md): rdc-winwdm 1.2 installed first and found, never bundled, the package's `95` and `nt3-4` folders, the commands that install there, the stops, the limits inherited from rdc-winwdm 1.2 (draft), and the settings.
+- [What each older system carries, and what it does not](older-systems.md): the features that work on Windows 95 and NT 3.1 to 4.0, and every feature each does not carry, each with its record (wording approved).
 - [UAS disk without a drive letter on Windows 98 SE or ME](release-notes.md#windows-98-se-and-me): Device Manager recovery steps (draft wording).
 - [USB storage](storage.md): the storage driver on Windows 95 and NT 3.1 to 4.0, and its `RdcUsbStorageMaxTransferKB` setting (wording approved).
 - [USB serial ports](serial-ports.md): the serial driver on Windows 95 and NT 3.1 to 4.0, and its `RdcUsbSerial` settings (wording approved).

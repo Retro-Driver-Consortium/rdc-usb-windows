@@ -683,7 +683,8 @@ static DWORD uasRunType;
 static const char uasRunName[] = "RDC USB disk check";
 
 static const char *const uasMwNames[] = {
-    "RdcUsbUasMaxCommands", "RdcUsbUasFixedTag", "RdcUsbUasMaxPieceKB"
+    "RdcUsbUasMaxCommands", "RdcUsbUasFixedTag", "RdcUsbUasMaxPieceKB",
+    "RdcUsbUasPerf", "RdcUsbUasMaxRequestKB"
 };
 static unsigned uasMwSaved;
 static int uasMwKeyPresent;

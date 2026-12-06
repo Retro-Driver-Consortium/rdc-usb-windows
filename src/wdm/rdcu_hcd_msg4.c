@@ -189,6 +189,8 @@ ULONG HcdMsg4Open(PHCD_CONTROLLER hc)
  */
 VOID HcdMsg4StartReset(PHCD_CONTROLLER hc)
 {
+    hc->Msg4Kernel = 0;
+    hc->Msg4Data = 0;
     hc->Msg4StrayTripped = 0;
     hc->Msg4LookAt = 0;
     hc->Msg4InjectNow = 0;
@@ -339,6 +341,34 @@ NTSTATUS HcdMsg4Connect(PHCD_CONTROLLER hc)
     XhciLogNote(ext, "msg4.status", hc->Msg4Status);
     XhciLogNote(ext, "intr.delivery", hc->PollDelivery);
     return STATUS_SUCCESS;
+}
+
+/* The settings hook follows the reset but precedes the core's signatures,
+ * which XhciLogNote requires. Append to the ring under the same lock.
+ * IRQL: PASSIVE_LEVEL. The caller holds the power gate and no spin lock.
+ * Takes the controller lock and lets it go before returning.
+ */
+VOID HcdMsg4NoteStart(PHCD_CONTROLLER hc)
+{
+    PXHCI_EXTENSION ext;
+    XHCI_LOCK_WORD oldIrql;
+
+    ext = &hc->Core->Hc;
+    XhciControllerLockAcquire(ext, &oldIrql);
+    XhciLogAppend(&ext->Log, "msg4.strategy.read", hc->Msg4StrategyRead, 1);
+    XhciLogAppend(&ext->Log, "msg4.kernel", hc->Msg4Kernel, 1);
+    XhciLogAppend(&ext->Log, "msg4.status", hc->Msg4Status, 1);
+    if (hc->Msg4Status == HCD_MSG4_OK && hc->Msg4Info != NULL) {
+        XhciLogAppend(&ext->Log, "msg4.vector", hc->Core->Counters.Msg4Vector, 1);
+        XhciLogAppend(&ext->Log, "msg4.data", hc->Msg4Data, 1);
+        if (hc->Msg4Claim.Strategy == XHCI_MSG4_STRATEGY_BORROW) {
+            XhciLogAppend(&ext->Log, "msg4.line",
+                          (hc->IntShare << 24) | (hc->IntVector & 0xFFFFFFUL), 1);
+            /* A borrow that connected passed the sharing veto. */
+            XhciLogAppend(&ext->Log, "msg4.shared", 0, 1);
+        }
+    }
+    XhciControllerLockRelease(ext, oldIrql);
 }
 
 /* ------------------------------------------------------------------ */

@@ -1,6 +1,6 @@
 # Controllers this project's drivers take, and those they leave
 
-The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.2 from 0.1.4.0, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm-12).
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
@@ -28,8 +28,8 @@ Where Windows chooses a controller's driver itself, at a device's install, at an
 
 | System | UHCI | OHCI | EHCI | xHCI | What stops the installer |
 |---|---|---|---|---|---|
-| NT 3.1, 3.5, 3.51, 4.0 | This project's, ticked (`rdcuehci.sys`, the UHCI core) | This project's, ticked (`rdcuehci.sys`, the OHCI core) | This project's, ticked (`rdcuehci.sys`, the EHCI core) | This project's, ticked (`rdcuxhci.sys`) | WINUSB 1.4's NT driver (`winusbnt`, or its earlier name `usbnt`), unless its service is disabled and stopped. No controller can be listed on NT, so a third-party stack other than WINUSB's is not seen. |
-| Windows 95, first release, OSR2, OSR 2.5 | This project's, ticked | This project's, ticked | This project's, ticked | This project's, ticked | WINUSB stops it; rdc-usb-dos's Windows 95 driver is to, and is not checked yet (see "What stops the installer") |
+| NT 3.1, 3.5, 3.51, 4.0 | This project's, ticked (`rdcuehci.sys`, the UHCI core) | This project's, ticked (`rdcuehci.sys`, the OHCI core) | This project's, ticked (`rdcuehci.sys`, the EHCI core) | This project's, ticked (`rdcuxhci.sys`) | Nothing is checked: do not install beside WINUSB 1.4's NT driver (USBNT, USBWIN). No controller can be listed on NT, so a third-party stack is not seen. |
+| Windows 95, first release, OSR2, OSR 2.5 | This project's, ticked | This project's, ticked | This project's, ticked | This project's, ticked | Nothing is checked beside WINUSB on Windows 95 (do not install together); rdc-usb-dos's Windows 95 driver is to, and is not checked yet (see "What stops the installer") |
 | Windows 95 with the OSR 2.1 USB supplement | The supplement's `uhcd.sys` | The supplement's `openhci.sys` | Nothing of the supplement's | Nothing | The OSR 2.1 USB supplement |
 | Windows 98 first edition | Its own `uhcd.sys`; kept, no box | Its own `openhci.sys`; kept, no box | This project's, ticked when offered (see "The EHCI box"); the companions keep the system's drivers | This project's, ticked | NUSB does not install on this edition |
 | Windows 98 SE without NUSB's USB 2.0 part (NUSB's storage part alone included), and ME | Kept; no box | Kept; no box | This project's, ticked when offered (see "The EHCI box"); the companions keep the system's drivers | This project's, ticked; a maker's driver kept, the box unticked and the driver named | - |
@@ -93,15 +93,15 @@ On Windows 95 with the OSR 2.1 USB supplement the run stops before any change (s
 
 The installer checks for these stacks before any change. Finding one, it stops and changes nothing.
 
-- **WINUSB on NT 3.1 to 4.0.** WINUSB 1.4's NT driver is found by its service, `winusbnt` or its earlier `usbnt`. Unless the service is disabled and stopped, the installer stops, naming the service, and says to uninstall WINUSB with its own uninstaller and restart Windows first. A service that cannot be read stops the run as well.
 - **The OSR 2.1 USB supplement on Windows 95.** Found by its `NTKERN.VXD`, the installer stops, naming the file, and says that this package's drivers are not installed beside it yet. A file that cannot be read stops the run as well.
-- **WINUSB on Windows 95.** The design (design record 0061, section 5) stops the run where `SYSTEM.INI`'s `[386Enh]` section names `winusb.vxd` on a `device=` line, or `CONFIG.SYS` names `WINUSB.SYS` on a `DEVICE=` line, or a controller's driver key names WINUSB's VxD. The installer looks for these three marks before it changes anything; where one is found, or one cannot be read and none of the others is found, it stops and says so; where WINUSB is found, the message names `UNINUSB`, WINUSB's uninstaller, to run first.
+
+Setup does not check for WINUSB on Windows 95 or on NT 3.1 to 4.0 (maintainers: "Drop the detection"). Do not install this package beside WINUSB (USBNT, USBWIN) on these systems: both drive the USB controllers directly; uninstall it first (**draft wording**).
 
 One stop of the design is not built yet:
 
 - **rdc-usb-dos's Windows 95 driver.** The two packages are not to be installed together (rdc-usb-dos's question 5; task 19.8); neither installer checks for the other yet. Do not install both.
 
-On NT 3.1 to 4.0 no controller can be listed from the system, so the only third-party stack the installer knows there is WINUSB 1.4's NT driver. Another third-party USB stack is not detected.
+On NT 3.1 to 4.0 no controller can be listed from the system, so no third-party stack is detected there, WINUSB 1.4's NT driver included.
 
 ## After the install
 
@@ -121,4 +121,4 @@ Device Manager's own Update Driver is outside these boxes: use the installer. Th
 
 On NT 3.1 to 4.0, `rdcuxhci.sys` and `rdcuehci.sys` take no controller while WINUSB's NT driver is loaded. At every controller start that reaches this check (`rdcuxhci.sys` first refuses a start on a controller already started or whose DMA map was quarantined), on an NT whose version (`CurrentVersion`) is below 5 or cannot be read, the driver opens WINUSB's device, `\Device\WinUsbDev`, and, where that name is not found, its earlier name `\Device\UsbNtDev`. A name not found means WINUSB is absent; any other failure of the open counts as present. Where WINUSB is present the controller's start fails, and the driver's log says why. The check is skipped where `CurrentVersion` is read as 5 or later (Windows 2000 and later).
 
-On Windows 95 the drivers make no such check: the installer's stops are the only guard there, and a WINUSB installed after this package is not noticed. Beside rdc-usb-dos's Windows 95 driver, each driver is to take no controller at its start when it finds the other (rdc-usb-dos's question 5; task 19.8); neither driver makes that check yet.
+On Windows 95 the drivers make no such check: nothing checks for WINUSB there, and a WINUSB installed after this package is not noticed. Beside rdc-usb-dos's Windows 95 driver, each driver is to take no controller at its start when it finds the other (rdc-usb-dos's question 5; task 19.8); neither driver makes that check yet.

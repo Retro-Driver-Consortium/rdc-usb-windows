@@ -169,6 +169,18 @@ NVMENT installed after the installer ran needs no second run where the layer was
 
 **What is tested.** `tests/host/test_nvsd.c` (344 checks): the package row's `winwdm\` path; every line of every note and of the refusal within the console's width (the console's self-test fails a screen the console must wrap; the note for a miniport not read was 81 columns and is broken within it); `inst_nvsd_alone95`, its whole table (24 combinations) and named cases; the switch's text on 95 (none, the switch taken); and the plan of each combination with 95's console taking `/nvsd` as 98 SE's does and 95's window installing nothing. Altered copies: 49 of questions 1610 to 1612's parts, all failing (`testing/rdcunvsd-installer.md`). The engine's 95 part is compiled, not run by a host suite, and the installer itself was not run on 95: the readings put the layer in `IOSUBSYS` by hand, as section 7's did. Not read: 95's first release, OSR 2.5.
 
+### 8.8 The older systems' package folders (amendment; replaces `winwdm\` of sections 8, 8.5 and 8.7)
+
+Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwdm\` is replaced by `95\` and `nt3-4\`, beside `98-me\`, `nt-x86\` and `nt-x64\` (as xHCI98 does, by family); the class files are carried in `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`.
+
+Where this record names `winwdm\`, it now reads:
+
+- section 8, "the layer in the package's `winwdm\` folder" (Windows 95's route): `95\`;
+- section 8.5, "none in the NT or winwdm folders": none in the NT family folders, nor in `nt3-4\` (NT 3.1 to 4.0 has no VxD); section 8.7 puts the layer in `95\`;
+- section 8.7, "The package. `winwdm\RDCUNVSD.VXD`": `95\RDCUNVSD.VXD`, the row of `instPkgFiles` gaining its fourth path, the one of `95\`, and none in the fifth, that of `nt3-4\`; "NT 3.1 to 4.0's install takes the files of `winwdm\` by name": of `nt3-4\` and its class folders, which hold no such file; `nvsd95_read` reads `95\`; and the test's "package row's `winwdm\` path" is the row's `95\` path.
+
+The older text stays as history.
+
 ## 9. Questions
 
 In `docs/roadmap.md`, 770 to 774; each taken as recommended under the maintainers' standing instruction, an independent review pending.

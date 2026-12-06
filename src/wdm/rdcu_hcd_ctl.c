@@ -285,7 +285,7 @@ typedef struct _HCD_REG_TAKE {
 
 /*
  * The query routine for hcdQueryDword: a value is taken only when it is a
- * REG_DWORD of four bytes, or a REG_BINARY of four bytes, little-endian:
+ * REG_DWORD or REG_BINARY of four bytes, little-endian:
  * Windows 95's setup has no DWORD type, so the older systems' INF writes
  * each value there as four bytes of binary (rdcuxhcw.inf; design record
  * 0053, section 11). RTL_QUERY_REGISTRY_DIRECT would instead write a
@@ -427,6 +427,187 @@ static NTSTATUS hcdReadDwordFrom(PHCD_CONTROLLER hc, PCWSTR name,
     }
     *value = (machine == XHCI_REG_TAKEN) ? mValue : dValue;
     return STATUS_SUCCESS;
+}
+
+/* A value on the controller driver key. IRQL: PASSIVE_LEVEL; no spin lock. */
+static NTSTATUS hcdPerfSetValue(HANDLE key, PCWSTR name, ULONG type,
+                                PVOID data, ULONG bytes)
+{
+    UNICODE_STRING value;
+
+    RtlInitUnicodeString(&value, name);
+    return ZwSetValueKey(key, &value, 0, type, data, bytes);
+}
+
+/* Clear a previous start's publication on the controller driver key.
+ * IRQL: PASSIVE_LEVEL; no spin lock. */
+static VOID hcdPerfClearSeq(PHCD_CONTROLLER hc)
+{
+    HANDLE key;
+    ULONG value;
+
+    if (!NT_SUCCESS(IoOpenDeviceRegistryKey(hc->Pdo, PLUGPLAY_REGKEY_DRIVER,
+                                            KEY_READ | KEY_SET_VALUE, &key))) {
+        return;
+    }
+    if (hcdQueryDword(RTL_REGISTRY_HANDLE, (PWSTR)key, L"HcdPerfSeq",
+                     &value) == XHCI_REG_TAKEN && value != 0) {
+        value = 0;
+        (VOID)hcdPerfSetValue(key, L"HcdPerfSeq", REG_DWORD, &value,
+                              sizeof(value));
+    }
+    (VOID)ZwClose(key);
+}
+
+/* Write PerfEnabled once per start, before transfer admission opens and
+ * before launching the publisher. Stop drains transfers and joins the
+ * publisher before another start. The door gate serializes snapshot reads
+ * with start. IRQL: PASSIVE_LEVEL, the door gate held and no spin lock. */
+static VOID hcdPerfStart(PHCD_CONTROLLER hc)
+{
+    ULONG value, i;
+    NTSTATUS status;
+    PUCHAR p;
+
+    value = 0;
+    status = hcdReadDword(hc, L"RdcUsbUasPerf", &value);
+    hc->PerfEnabled = HcdPerfEnabled(NT_SUCCESS(status), value);
+    p = (PUCHAR)&hc->Perf;
+    for (i = 0; i < sizeof(hc->Perf); i++) {
+        p[i] = 0;
+    }
+    hc->UxBounced = 0;
+    hc->PerfActivity = 0;
+    p = (PUCHAR)&hc->PerfCadence;
+    for (i = 0; i < sizeof(hc->PerfCadence); i++) {
+        p[i] = 0;
+    }
+    if (!hc->PerfEnabled) {
+        hcdPerfClearSeq(hc);
+        return;
+    }
+    hc->PerfCadence.LastWrite = RdcuSvcClockMs();
+    if (hc->PerfSeq == 0) {
+        hc->PerfSeq = hc->PerfCadence.LastWrite;
+    }
+}
+
+/* Read the running counters. Takes the controller lock and then XferLock
+ * for the host counters, and the staging lock alone for the staging bytes.
+ * IRQL: PASSIVE_LEVEL, no spin lock on entry. The rate uses XSTAT's start. */
+static VOID hcdPerfRead(PHCD_CONTROLLER hc, HCD_PERF_REPORT *r)
+{
+    const XHCIHC_COUNTERS *c;
+    const XHCI_XPIPE_STATS *p;
+    const XHCI_EXTENSION *ext;
+    LARGE_INTEGER now;
+    RDCU_TOKEN token;
+    KIRQL oldIrql, xferIrql;
+
+    c = &hc->Core->Counters;
+    p = &hc->Core->Xpipe;
+    ext = &hc->Core->Hc;
+    XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
+    KeAcquireSpinLock(&hc->XferLock, &xferIrql);
+    r->Perf = hc->Perf;
+    KeReleaseSpinLock(&hc->XferLock, xferIrql);
+    r->Bounced = hc->UxBounced;
+    r->Mode = c->IntrMode;
+    r->Delivery = c->IntrDelivery;
+    r->Reason = c->IntrReason;
+    r->MsiMessages = c->MsiMessages;
+    r->MsiCapability = c->MsiCapability;
+    r->ImodRequested = ext->ImodRequested;
+    r->ImodInterval = ext->ImodInterval;
+    r->ImodReadback = ext->ImodReadback;
+    r->ImodStatus = ext->ImodStatus;
+    r->Xstat = hc->Core->Xstat;
+    r->Promoted = p->Promoted;
+    r->Pipelined = p->Pipelined;
+    r->Tds = p->Tds;
+    r->BigTds = p->BigTds;
+    r->TdMaxTrbs = p->TdMaxTrbs;
+    r->Td256 = p->Td256;
+    r->Td257 = p->Td257;
+    r->Td512 = p->Td512;
+    r->Td513 = p->Td513;
+    XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
+    token = RdcuSvcStageLock((RDCU_HOST *)hc);
+    r->StageLo = hc->Core->StageCopyBytesLo;
+    r->StageHi = hc->Core->StageCopyBytesHi;
+    RdcuSvcStageUnlock((RDCU_HOST *)hc, token);
+    KeQuerySystemTime(&now);
+    HcdTscRead(&r->Xstat.TscNowLo, &r->Xstat.TscNowHi);
+    r->Xstat.TimeNowLo = now.LowPart;
+    r->Xstat.TimeNowHi = (ULONG)now.HighPart;
+    r->PerMs = HcdPerfPerMs(&r->Xstat);
+}
+
+/* The controller thread is the only publisher until the stop joins it.
+ * Once invalidated, Seq stays zero until a full write succeeds.
+ * IRQL: PASSIVE_LEVEL; the caller
+ * holds no spin lock and none is held across any registry call. */
+static VOID hcdPerfPublish(PHCD_CONTROLLER hc, int stop)
+{
+    HCD_PERF_REPORT report;
+    HANDLE key;
+    NTSTATUS status;
+    ULONG now, value, line, i;
+    int idle;
+    char suffix[7];
+    char text[HCD_PERF_LINE_BYTES];
+    WCHAR name[] = L"HcdPerfLine00";
+    WCHAR wide[HCD_PERF_LINE_BYTES];
+
+    now = RdcuSvcClockMs();
+    idle = HcdPerfObserve(&hc->PerfCadence, now, (ULONG)hc->PerfActivity);
+    if (!HcdPerfDue(&hc->PerfCadence, now, idle, stop)) {
+        return;
+    }
+    status = IoOpenDeviceRegistryKey(hc->Pdo, PLUGPLAY_REGKEY_DRIVER,
+                                     KEY_SET_VALUE, &key);
+    if (!NT_SUCCESS(status)) {
+        HcdPerfFailed(&hc->PerfCadence, RdcuSvcClockMs());
+        return;
+    }
+    value = 0;
+    status = hcdPerfSetValue(key, L"HcdPerfSeq", REG_DWORD, &value,
+                             sizeof(value));
+    if (NT_SUCCESS(status)) {
+        value = HCD_PERF_VERSION;
+        status = hcdPerfSetValue(key, L"HcdPerfVersion", REG_DWORD, &value,
+                                 sizeof(value));
+    }
+    if (NT_SUCCESS(status)) {
+        hcdPerfRead(hc, &report);
+    }
+    for (line = 1; NT_SUCCESS(status) && line <= HCD_PERF_LINES; line++) {
+        (VOID)HcdPerfLineName(line, suffix, sizeof(suffix));
+        name[11] = (WCHAR)suffix[4];
+        name[12] = (WCHAR)suffix[5];
+        HcdPerfLine(&report, line, text, sizeof(text));
+        i = 0;
+        while (text[i] != 0) {
+            wide[i] = (WCHAR)(UCHAR)text[i];
+            i++;
+        }
+        wide[i++] = 0;
+        status = hcdPerfSetValue(key, name, REG_SZ, wide, i * sizeof(WCHAR));
+    }
+    if (NT_SUCCESS(status)) {
+        if (++hc->PerfSeq == 0) {
+            hc->PerfSeq = 1;
+        }
+        status = hcdPerfSetValue(key, L"HcdPerfSeq", REG_DWORD, &hc->PerfSeq,
+                                 sizeof(hc->PerfSeq));
+    }
+    (VOID)ZwClose(key);
+    now = RdcuSvcClockMs();
+    if (NT_SUCCESS(status)) {
+        HcdPerfCommitted(&hc->PerfCadence, now, idle, stop);
+    } else {
+        HcdPerfFailed(&hc->PerfCadence, now);
+    }
 }
 
 /* The same read for hcd_msi86.c's mode cache, from AddDevice and the
@@ -4427,6 +4608,10 @@ void HcdCtlStartSettings(struct _HCD_CONTROLLER *host, const RDCU_START *start)
     ext->InterruptMode = (ULONG)hc->IntMode;
     ext->DnctrlEnables = hc->Core->SuspOn ? XHCI_DNCTRL_FUNCTION_WAKE : 0UL;
     hcdLogDelivery(hc);
+    if (hc->PollInput.EffectiveMode == XHCI_POLL_MODE_MSG4 &&
+        hc->Msg4System == XHCI_MSG4_SYS_NT5) {
+        HcdMsg4NoteStart(hc);
+    }
 }
 
 #if defined(_M_IX86)
@@ -4655,6 +4840,9 @@ static VOID NTAPI hcdThread(PVOID Context)
         }
 #endif
         HcdCountersHostTrace(hc);
+        if (hc->PerfEnabled) {
+            hcdPerfPublish(hc, 0);
+        }
         /* The continuous sink (26-A.8): whatever the producers recorded
          * since the last wake, emitted here at PASSIVE_LEVEL and nowhere
          * nearer a DPC. The shutdown's flush ticket is captured before it
@@ -5287,6 +5475,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     HcdTmrStartReset(hc);
     HcdEnumInit(hc->Core);
     hcdXstatStart(hc);
+    hcdPerfStart(hc);
     /* This attempt's decision starts unknown, so a start refused before
      * hcdSettleDelivery reports none rather than the previous start's in
      * its start-decision record (task 36.15). */
@@ -5546,6 +5735,7 @@ static VOID hcdStopBody(PHCD_CONTROLLER hc)
     PXHCI_EXTENSION ext;
     KIRQL oldIrql;
     ULONG proven;
+    ULONG publish;
 
     XHCI_DBG_TEXT("hcd: stop controller");
     ext = &hc->Core->Hc;
@@ -5574,6 +5764,7 @@ static VOID hcdStopBody(PHCD_CONTROLLER hc)
      * record 0060, section 4; question 1527): its waits end at once; a
      * surprise removal has set "gone" already, which this leaves. */
     RdcuSvcWaitCancel((RDCU_HOST *)hc, RDCU_CANCEL_STOPPING);
+    publish = hc->PerfEnabled && hc->Core->ThreadRunning;
     hcdThreadStop(hc);
     /* From here the stop's and the release's own waits (the core's waits
      * for the controller's halt among them) end for "gone" alone, as the
@@ -5657,6 +5848,9 @@ static VOID hcdStopBody(PHCD_CONTROLLER hc)
     /* The thread's last poll ran before the disable above. */
     XhciCountersPoll(hc->Core);
     HcdCountersHostTrace(hc);
+    if (publish) {
+        hcdPerfPublish(hc, 1);
+    }
     hc->ControllerStarted = 0;
 }
 

@@ -1,0 +1,5 @@
+{
+  "nt40-pic": {"cpus": 1, "cpu": "pentium", "pic": true, "publication": "present"},
+  "nt40-apicup": {"cpus": 1, "cpu": "pentium", "apic": true, "publication": "present"},
+  "nt40-apic": {"cpus": 2, "cpu": "pentium", "apic": true, "publication": "present"}
+}

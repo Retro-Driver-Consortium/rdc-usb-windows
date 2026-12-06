@@ -229,3 +229,35 @@ A QEMU that exited with a code is a failure in every boot, and so is a stall in 
 boot from Setup on. See [issue 0074](../../../../docs/issues/0074-me-post-install-power-off-hang.md);
 xHCI98 treated such hangs as driver defects and has no cold stop for 98 SE or ME (its
 rig quits a Windows 2000 guest without ACPI at "safe to turn off").
+
+A leg that fails only by such a stall after Setup is run once more by the gate's
+`run` mode, on a fresh overlay, with both runs recorded; a second stall fails the
+leg (task 11.59; [the gate README](../../gate/README.md)).
+
+## Snapshot resume
+
+After each clean boot of the main sequence (`pnp9x`, `pnp`, `pnp2000`, `sign`, `source`,
+`me-bot`, `w2k-drives`, `prime`, `setup`, `F1` to `F5`, `late-pnp`, `final`; the
+uninstall's own boots are left out because the reading code between them adds to its
+records) the rig can keep a cold copy of the leg's working folder and its own state, taken
+with the boot's QEMU gone (task 11.61; the model is the ww51 reading rig's phases and
+snapshots, as the shared library `rigcore/resume.py`). A later run resumes from it and
+makes only the boots after it.
+
+- `--snap-dir DIR` keeps the snapshots in DIR (outside `--work`, which the wrapper deletes),
+  the newest `--snap-keep N` (default 3). The wrapper passes it as `DIR\<job id>` when
+  `RDCU_X98_SNAP` is set.
+- `--resume-store DIR --resume-from TAG` (or `latest`) resumes from the snapshots an earlier
+  run kept. The wrapper passes both from `RDCU_X98_RESUME_STORE` and `RDCU_X98_RESUME_TAG`.
+- The snapshot holds the working folder except `medium/PKG`, `medium/X98` and
+  `medium/W98CD` (staged again from the same inputs), and the rig's state: the result
+  record, the boot list, the run token and the xHCI98 install directory. A resume refuses
+  unless a fingerprint of the leg, the package, xHCI98's files, the rig's guest-side tools
+  (the hashes `stage_payload` records), the seed receipt (which carries the base's hash) and
+  the three fixture images is the same; it names what differs. Every copied file is hashed
+  at the save and again at the restore. A boot that did not end PASS, or whose copy failed,
+  keeps no snapshot, and a full disk does not fail the leg.
+- The resumed result carries `resumed_from` (the stage, the snapshot and the boots not run
+  again). The rig's own Python can change between the run and the resume, which is what the
+  resume is for; a change to the guest-side tools or the package cannot.
+

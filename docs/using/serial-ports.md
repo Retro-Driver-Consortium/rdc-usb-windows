@@ -1,6 +1,6 @@
 # USB serial ports
 
-The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.2 from 0.1.4.0, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm-12).
 
 `rdcuser.sys`, rdc-usb-function-drivers' serial front end, gives USB serial adapters (CDC-ACM devices, and FTDI, Prolific PL2303 and Silicon Labs CP210x bridges) as COM ports on Windows 95 and Windows NT 3.1 to 4.0, where rdc-winwdm loads it (`WINWDM.386` on Windows 95, `WDMHOST.SYS` on NT). It is installed by this package's `winwdm` folder ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); the installation file `rdcuserw.inf` binds the CDC-ACM class id and the bridges' hardware ids.
 

@@ -145,9 +145,22 @@ int main(int argc, char **argv)
     site(code, "if(!RdcuPlatIsNt()){returnSTATUS_NOT_SUPPORTED;}",
          "the NT kernel, or the load is refused");
 
-    /* The MSI pair asked of the lookup, with no version test before it. */
-    CHECK_EQ(count_of(code, "MmGetSystemRoutineAddress(&name);"), 2,
-             "the pair asked of the lookup, no version test before");
+    /* The MSI pair and ZwSetSecurityObject (design record 0242) asked of the
+       lookup, with no version test before them. */
+    CHECK_EQ(facts != NULL ? count_of(facts, "MmGetSystemRoutineAddress(&name);") : 0, 3,
+             "the pair and the security routine asked of the lookup, no version test before");
+    site(code, "RtlInitUnicodeString(&name,L\"ZwSetSecurityObject\");setSecurity=(XHCIHLPR_SET_SECURITY)MmGetSystemRoutineAddress(&name);",
+         "ZwSetSecurityObject looked for, not imported");
+    CHECK_EQ(count_of(code, "RtlGetSaclSecurityDescriptor"), 0,
+             "RtlGetSaclSecurityDescriptor neither imported nor used");
+    /* The kernel-handle flag and the protected-DACL bit are Windows 2000
+       ones: both passed only for a major of 5 or more (design record 0242). */
+    site(code, "ObOpenObjectByPointer(device,major>=5?OBJ_KERNEL_HANDLE:0,",
+         "the kernel-handle flag only for a major of 5 or more");
+    site(code, "DACL_SECURITY_INFORMATION|(major>=5?PROTECTED_DACL_SECURITY_INFORMATION:0),",
+         "the protected-DACL bit only for a major of 5 or more");
+    CHECK_EQ(count_of(code, "PROTECTED_DACL_SECURITY_INFORMATION"), 1,
+             "the protected-DACL bit passed at that one site");
     site(code, "RtlInitUnicodeString(&name,L\"IoConnectInterruptEx\");connect=MmGetSystemRoutineAddress(&name);",
          "IoConnectInterruptEx looked for");
     site(code, "RtlInitUnicodeString(&name,L\"IoDisconnectInterruptEx\");disconnect=MmGetSystemRoutineAddress(&name);",

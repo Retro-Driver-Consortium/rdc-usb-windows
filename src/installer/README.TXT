@@ -42,7 +42,7 @@ On Windows 95 the drivers run under rdc-winwdm, which you install first;
 Setup looks for it and installs nothing where it is missing. Run INSTALL
 /console from the top of the package (the window says so and changes
 nothing). Setup stops, changing nothing, where Windows 95's USB supplement
-is installed. Otherwise it puts the INFs of the package's winwdm folder in
+is installed. Otherwise it puts the INFs of the package's 95 folder in
 the INF\OTHER folder of Windows, copies usbd.sys where Windows has none,
 and installs each USB controller whose box is ticked through Windows' own
 device installer with the helper RDCUDI.EXE. A controller another driver

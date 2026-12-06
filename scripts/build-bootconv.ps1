@@ -113,6 +113,9 @@ foreach ($t in $targets) {
                             "rdcu_inst_nusb.c", "rdcu_inst_nusb.h")) {
             Copy-Item -LiteralPath (Join-Path $Root "src\installer\$name") -Destination $installer
         }
+        # rdcu_inst_core.h includes di/rdcu_di_core.h (types only; the device-install job code is not linked here).
+        [void](New-Item -ItemType Directory -Path (Join-Path $installer "di") -Force)
+        Copy-Item -LiteralPath (Join-Path $Root "src\installer\di\rdcu_di_core.h") -Destination (Join-Path $installer "di")
         # The shared installer classifier uses the initialized C runtime.
         $entry = ""
         $bdkDefine = "/DRDCUB_BDK_READER /Gy"

@@ -15,6 +15,10 @@ import tempfile
 import time
 import zipfile
 
+GUESTS = Path(__file__).resolve().parents[1]
+if str(GUESTS) not in sys.path:
+    sys.path.insert(0, str(GUESTS))
+from rigcore import rerun
 
 EXIT = {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}
 ACTIVE = ("inbox", "deferred", "running")
@@ -450,7 +454,7 @@ def reserve_round(suite_dir, config, args, plan):
         raise GateError(f"round marker already exists: {marker}. Use a new round name.") from exc
 
 
-def submit(suite_dir, suite, args):
+def submit(suite_dir, suite, args, guard=None):
     queue_ready(args.queue)
     require(QUEUE_NAME.fullmatch(args.round), "invalid round name")
     require(QUEUE_NAME.fullmatch(args.owner), "invalid owner name")
@@ -473,6 +477,8 @@ def submit(suite_dir, suite, args):
         require(len(zip_hashes) <= 1, "staged candidate ZIP hashes differ across machines")
         if zip_hashes and Path(plan["candidate"]["path"]).is_dir():
             plan["candidate"]["zip_sha256"] = zip_hashes.pop()
+        if guard is not None:
+            guard(plan)
         jobs = []
         submitted = {}
         for leg in runnable:
@@ -645,12 +651,17 @@ def write_verdict(suite_dir, suite, out, evidence, metadata):
         legs.append({**result, "id": lid, "required": leg["required"], "os": leg.get("os"),
                      "controller": leg.get("controller"), "evidence": str(directory),
                      "queue_state": queue_info.get("queue_state"), "exit": queue_info.get("exit")})
+    report = {key: metadata[key] for key in ("schema", "suite", "candidate", "previous", "round")}
+    return emit_verdict(suite, out, report, legs)
+
+
+def emit_verdict(suite, out, report, legs, extra=None):
     verdict = suite_verdict(legs)
     counts = {key: sum(leg["verdict"] == value for leg in legs) for key, value in
               (("pass", "PASS"), ("fail", "FAIL"), ("incomplete", "INCOMPLETE"),
                ("flakes", "FLAKE-PASS"))}
-    report = {key: metadata[key] for key in ("schema", "suite", "candidate", "previous", "round")}
-    write_json(out / "verdict.json", {**report, "verdict": verdict, "legs": legs, "counts": counts})
+    write_json(out / "verdict.json", {**report, "verdict": verdict, "legs": legs, "counts": counts,
+                                      **(extra or {})})
     lines = [f'{leg["id"]} {leg["verdict"]} {" ".join(leg["reason"].split())}'.rstrip()
              for leg in legs]
     lines.append(f'{suite["suite"]} {verdict}')
@@ -661,6 +672,14 @@ def write_verdict(suite_dir, suite, out, evidence, metadata):
 
 
 def collect(suite_dir, suite, args, receipt=None):
+    """Collect the round; when it was followed by a rerun round, collect that too and merge."""
+    code = collect_round(suite_dir, suite, args, receipt)
+    if (args.out / "rerun" / "submitted.json").is_file():
+        return merge_rerun(suite_dir, suite, args)
+    return code
+
+
+def collect_round(suite_dir, suite, args, receipt=None):
     queue_ready(args.queue)
     receipt = receipt if receipt is not None else read_json(args.out / "submitted.json")
     require(receipt["suite"] == suite["suite"], "submitted round is for a different suite")
@@ -702,6 +721,103 @@ def offline_metadata(suite, args):
             **inputs(args, legs)}
 
 
+IDENTITY = ("sha256", "zip_sha256", "commit", "payload_sha256")
+RESULT_KEYS = ("schema", "suite", "candidate", "previous", "round")
+
+
+def same_inputs(first, second, keys=IDENTITY):
+    """True when two receipts name the same candidate and previous archives."""
+    for name in ("candidate", "previous"):
+        one, two = first.get(name), second.get(name)
+        if (one is None) != (two is None):
+            return False
+        if one is not None and any(one.get(key) != two.get(key) for key in keys):
+            return False
+    return True
+
+
+def rerun_stalled(suite_dir, suite, args, receipt):
+    """Run each leg whose only failure is an ME power-off stall (issue 0074) once more.
+
+    The rerun is a second round, "<round>-r2", of only those legs: new queue jobs, so fresh
+    stages and overlays, on the same placements and the same inputs. Both runs stay in the
+    leg's record (attempts) and a second stall fails the leg (rigcore.rerun, roadmap task
+    11.59). Returns the exit code of the final verdict, or None when no leg qualified."""
+    first = read_json(args.out / "verdict.json")
+    definitions = {leg["id"]: leg for leg in suite["legs"]}
+    stalled = [leg["id"] for leg in first["legs"]
+               if leg["id"] in receipt["jobs"] and leg["id"] in definitions
+               and rerun.is_stall_only(definitions[leg["id"]], leg, leg["evidence"])]
+    if not stalled:
+        return None
+    second = argparse.Namespace(**vars(args))
+    second.out = args.out / "rerun"
+    second.round = f"{args.round}-r2"
+    second.legs = ",".join(stalled)
+    placed = {leg["id"]: leg["machine"] for leg in receipt["legs"] if leg["id"] in stalled}
+    second.place = placed
+    print(f"gate: power-off stall (issue {rerun.ISSUE}) in {', '.join(stalled)}; rerun round {second.round}")
+    try:
+        # Before anything is queued: a candidate or previous archive changed since the first
+        # round would let the rerun pass for bytes the first round never read.
+        planned = inputs(second, [definitions[lid] for lid in stalled])
+        require(same_inputs(receipt, planned, ("sha256", "commit", "payload_sha256")),
+                "the candidate or previous archive changed since the first round")
+        # Checked again on the staged inputs, before the batch is queued.
+        receipt2 = submit(suite_dir, suite, second, lambda plan: require(
+            same_inputs(receipt, plan), "the rerun round staged other inputs than the first"))
+        wait_for_jobs(second, receipt2)
+    except (GateError, OSError, ValueError, KeyError) as exc:
+        note = " ".join(f"rerun not made: {exc}".split())
+        print(f"gate: {note}", file=sys.stderr)
+        # A receipt left by a failed submit must not be merged by a later collect.
+        left = second.out / "submitted.json"
+        if left.is_file():
+            left.replace(second.out / "submitted.failed.json")
+        legs = [{**leg, "reason": f'{leg["reason"]} ({note})'} if leg["id"] in stalled else leg
+                for leg in first["legs"]]
+        return emit_verdict(suite, args.out, {key: first[key] for key in RESULT_KEYS}, legs)
+    return merge_rerun(suite_dir, suite, args)
+
+
+def merge_rerun(suite_dir, suite, args):
+    """Collect the rerun round kept under <out>/rerun and merge it into the first verdict.
+
+    The first round's verdict is the one collect just wrote from the first receipt; the
+    merged verdict replaces it, so collecting again gives the same merged verdict."""
+    receipt = read_json(args.out / "submitted.json")
+    first = read_json(args.out / "verdict.json")
+    second = argparse.Namespace(**vars(args))
+    second.out = args.out / "rerun"
+    receipt2 = read_json(second.out / "submitted.json")
+    definitions = {leg["id"]: leg for leg in suite["legs"]}
+    if (receipt2.get("round") != f"{receipt.get('round')}-r2" or receipt2.get("suite") != receipt["suite"]
+            or not set(receipt2["jobs"]) <= set(receipt["jobs"])):
+        raise GateError("the rerun receipt does not belong to this round")
+    if not same_inputs(receipt, receipt2):
+        note = "rerun not used: it staged other inputs than the first round"
+        print(f"gate: {note}", file=sys.stderr)
+        legs = [{**leg, "reason": f'{leg["reason"]} ({note})'} if leg["id"] in receipt2["jobs"] else leg
+                for leg in first["legs"]]
+        return emit_verdict(suite, args.out, {key: first[key] for key in RESULT_KEYS}, legs)
+    collect_round(suite_dir, suite, second, receipt2)
+    again = {leg["id"]: leg for leg in read_json(second.out / "verdict.json")["legs"]}
+    legs = []
+    for leg in first["legs"]:
+        # The first run is judged again from its evidence: it must still be a stall and nothing else.
+        if leg["id"] in receipt2["jobs"] and rerun.is_stall_only(
+                definitions[leg["id"]], leg, leg["evidence"]):
+            result = again[leg["id"]]
+            stall = rerun.is_stall_only(definitions[leg["id"]], result, result["evidence"])
+            merged = rerun.merge(leg, result, True, stall)
+            leg = {**leg, **merged, "id": leg["id"], "required": leg["required"],
+                   "first_evidence": leg["evidence"]}
+        legs.append(leg)
+    print("gate: final verdict after the rerun")
+    return emit_verdict(suite, args.out, {key: first[key] for key in RESULT_KEYS}, legs,
+                        {"reruns": {lid: receipt2["round"] for lid in receipt2["jobs"]}})
+
+
 def wait_for_jobs(args, receipt):
     deadline = time.monotonic() + args.max_hours * 3600
     while any(job_state(args.queue, job["id"])[0] in (*ACTIVE, "missing")
@@ -741,6 +857,8 @@ def parser():
             options.add_argument("--release-blocking", action="store_true")
         if mode == "run":
             options.add_argument("--max-hours", type=float, default=12)
+            options.add_argument("--no-rerun", dest="rerun", action="store_false",
+                                 help="do not rerun a leg once after an ME power-off stall (issue 0074)")
         if mode == "judge":
             options.add_argument("--evidence", type=lambda value: Path(value).resolve(), required=True)
     return command
@@ -769,7 +887,11 @@ def main(suite_dir, argv):
             receipt = submit(suite_dir, suite, args)
             if args.mode == "run":
                 wait_for_jobs(args, receipt)
-                return collect(suite_dir, suite, args, receipt)
+                code = collect(suite_dir, suite, args, receipt)
+                if args.rerun:
+                    final = rerun_stalled(suite_dir, suite, args, receipt)
+                    return code if final is None else final
+                return code
     except BaseException as exc:
         message = " ".join(str(exc).split())
         print(f"gate: {type(exc).__name__}: {message}".rstrip(), file=sys.stderr)

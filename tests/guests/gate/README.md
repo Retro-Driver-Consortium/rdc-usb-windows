@@ -29,7 +29,24 @@ All modes take `--out <dir>`.
 | `submit` | Takes the plan options plus `--candidate-commit <40-hex-commit>`, `--unsigned-payload <zip-or-folder>` (optional for an unsigned base-download folder candidate), `--site <json>`, `--queue <dir>` and `--round <name>`. Optional flags are `--owner` (default `relgates`), `--priority` (default 5), and `--release-blocking`. Stages the inputs, dry-runs the whole batch through guestq, submits it and keeps `submitted.json`. |
 | `collect` | Takes `--queue <dir>`. Reads the receipt and the queue, copies the evidence and writes `verdict.json` and `verdict.txt`. Repeat collection as jobs finish. |
 | `judge` | Takes `--evidence <dir>`. Retain the collected `gate-inputs.json` and each leg folder with its `result.json`, raw evidence and wrapper log. For standalone fixtures, supply `--candidate` and any needed `--previous`, or use an output directory with an existing plan. |
-| `run` | Takes the submit options and optional `--max-hours` (default 12). Submits, polls at intervals of at most 60 seconds and collects when the jobs finish or the wait expires. |
+| `run` | Takes the submit options and optional `--max-hours` (default 12). Submits, polls at intervals of at most 60 seconds and collects when the jobs finish or the wait expires, then reruns a stalled Windows ME leg once (below). `--no-rerun` turns the rerun off. |
+
+A Windows ME leg whose only failure is the power-off stall of
+[issue 0074](../../../docs/issues/0074-me-post-install-power-off-hang.md)
+is run once more by `run` mode (roadmap task 11.59, `rigcore/rerun.py`). The
+leg qualifies when its guest is Windows ME, its verdict is INCOMPLETE, no check
+is False, no flake is recorded, its rig error is exactly "<boot>: Windows did
+not shut down cleanly" and every register dump it kept
+(`*shutdown-*registers*.txt`) shows the stall: EBX `c2920074`, ring 0, not
+halted, EIP in the low system code (`c0000000` to `c00fffff`) and in
+`c0013000` to `c0013fff` at one sample at least. The rerun is a second round,
+`<round>-r2`, of those legs only: new queue jobs, so a new stage and fresh
+overlays, with the evidence under `<out>/rerun`. `verdict.json` then carries,
+for each rerun leg, `attempts` (both runs, each with its verdict, reason,
+evidence folder and whether it was a stall) and `first_evidence`, and a
+`reruns` map; the suite verdict is worked out again from the final leg
+verdicts. A second stall fails the leg. A rerun that cannot be submitted
+leaves the first verdict and says why in the leg's reason.
 
 Use a fresh round name and output directory for each submission. The
 output directory holds the submission lock. Before staging any leg,

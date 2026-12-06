@@ -8,8 +8,9 @@
  * supplement's check (question 1194), the controllers and usbd.sys read;
  * then the package's INFs put in the Windows folder's INF\OTHER, usbd.sys
  * placed (design record 0024, sections 8 and 9), and RDCUDI.EXE's install
- * job on each ticked controller from the INF in the package's winwdm\
- * folder, so that SETUPX copies the image from beside it (question 1192);
+ * job on each ticked controller from the INF in the package's 95\
+ * folder (or USBDRV\<class>\95\), so that SETUPX copies the image from
+ * beside it (question 1192);
  * the record written first and after each change, each controller in it
  * before its job. The uninstall: the helper's remove job on each
  * controller the record names that this project's driver still runs, the
@@ -198,6 +199,32 @@ static void join(char *out, size_t cap, const char *a, const char *b)
     } else {
         out[0] = '\0';
     }
+}
+
+/* The package-relative path of the file name for Windows 95 (maintainers:
+ * "95\ and nt3-4\ (Recommended)"): the row of instPkgFiles for the 95
+ * family, a class file's USBDRV\<class>\95\ path as it stands and any
+ * other under 95\; a name the table does not hold, under 95\. The result
+ * stays valid for the next few calls (messages name several). */
+static const char *rel95(const char *name)
+{
+    static char ring[8][W95_PATH];
+    static unsigned next;
+    const char *rel = inst_pkg_rel(INST_FAM_95, name);
+    char *out = ring[next++ & 7];
+
+    if (rel != NULL && inst_starts(rel, "USBDRV\\")) {
+        join(out, W95_PATH, "", rel);
+    } else {
+        join(out, W95_PATH, W95_FOLDER, rel != NULL ? rel : name);
+    }
+    return out;
+}
+
+/* The full path of the file name in the package. */
+static void src95(char *out, size_t cap, const char *name)
+{
+    join(out, cap, root, rel95(name));
 }
 
 static int absent(DWORD e)
@@ -472,8 +499,8 @@ static int ctl_read(W95_CTL *c, int *classOnly)
         c->Facts.KeyGone = 1;
         return 1;
     }
-    /* The mark of WINUSB (inst_w95_wu_reg): the value whole, whatever the
-     * image below is; a read that fails stops the run. */
+    /* The value whole, whatever the image below is; a read that fails
+     * stops the run. */
     if (w95_reg_text(k, "DevLoader", loader, sizeof(loader)) < 0) {
         RegCloseKey(k);
         return -1;
@@ -516,13 +543,6 @@ static int ctl_read(W95_CTL *c, int *classOnly)
  * its ids give and the programming interface the helper reads (question
  * 1333). 1 read whole; 0 said. */
 static int types_read(const int pending[W95_MAX_CTLS]);
-
-/* The first two marks of WINUSB (question 1434), read by inst_w95_read
- * before scan; the third is read with the controllers. */
-static int wuIni;
-static int wuCfg;
-static int wuOn;                /* the install's read, not the uninstall's */
-static int wu_stop(int ini, int cfg, int reg);
 
 static int scan(void)
 {
@@ -602,25 +622,6 @@ static int scan(void)
         reject("%d device entries could not be read: nothing is changed.\n",
             bad);
         return 0;
-    }
-    /* The third mark of WINUSB, before the helper is started or an INF
-     * read: a controller's driver key (inst_w95_wu_regmark), with the
-     * other two (question 1434). */
-    if (wuOn) {
-        int reg = 0;
-        int k;
-
-        for (k = 0; k < nCtl; k++) {
-            int m = inst_w95_wu_regmark(ctls[k].Facts.HasDriver,
-                                        ctls[k].Facts.KeyGone,
-                                        ctls[k].DevLoader);
-            if (m > 0 || (m < 0 && reg == 0)) {
-                reg = m;
-            }
-        }
-        if (!wu_stop(wuIni, wuCfg, reg)) {
-            return 0;
-        }
     }
     return types_read(pending);
 }
@@ -745,20 +746,19 @@ static int types_read(const int pending[W95_MAX_CTLS])
 
 /* ---- the read ---------------------------------------------------------------------- */
 
-/* The 95 files alone determine availability. An older NT-only package
- * has no audio95 payload. Read every file before offering the choice. */
-static int audio_read(const char *folder)
+/* The 95 files alone determine availability (USBDRV\audio\95\ and
+ * USBDRV\midi\95\). An older NT-only package has no such payload. Read
+ * every file before offering the choice. */
+static int audio_read(void)
 {
-    char dir[W95_PATH];
     int count = 0;
     int i;
 
     audioAvailable = audioSelected = 0;
-    join(dir, sizeof(dir), folder, "audio95");
     for (i = 0; i < W95_AUDIO_FILES; i++) {
         int state;
 
-        join(audioSrc[i], sizeof(audioSrc[i]), dir, audioName[i]);
+        src95(audioSrc[i], sizeof(audioSrc[i]), audioName[i]);
         state = file_state(audioSrc[i]);
         if (state < 0 || (state == 1 && !file_hash(audioSrc[i], audioHash[i], NULL))) {
             return 0;
@@ -773,8 +773,9 @@ static int audio_read(const char *folder)
     return 1;
 }
 
-/* The package's winwdm\ folder and its files; quiet (the uninstall, which
- * needs no package) says nothing of what is missing. 1 whole. */
+/* The package's 95\ folder, its class folders USBDRV\<class>\95\ and their
+ * files; quiet (the uninstall, which needs no package) says nothing of what
+ * is missing. 1 whole. */
 static int package_read(int quiet)
 {
     char self[W95_PATH];
@@ -798,8 +799,8 @@ static int package_read(int quiet)
     cmModels[0] = '\0';
     cmThere = 0;
     for (i = 0; i < W95_INFS; i++) {
-        join(infSrc[i], sizeof(infSrc[i]), dir, infName[i]);
-        join(path, sizeof(path), dir, imgName[i]);
+        src95(infSrc[i], sizeof(infSrc[i]), infName[i]);
+        src95(path, sizeof(path), imgName[i]);
         if (i == 2) {
             int pair = inst_w95_class_pair(file_state(infSrc[i]),
                                            file_state(path));
@@ -810,9 +811,9 @@ static int package_read(int quiet)
         }
         if (file_state(infSrc[i]) != 1 || file_state(path) != 1) {
             if (!quiet) {
-                reject("Cannot continue: the package has no %s\\%s or %s\\%s. "
-                    "Unzip the whole package.\n", W95_FOLDER, infName[i],
-                    W95_FOLDER, imgName[i]);
+                reject("Cannot continue: the package has no %s or %s. "
+                    "Unzip the whole package.\n", rel95(infName[i]),
+                    rel95(imgName[i]));
             }
             return 0;
         }
@@ -825,11 +826,11 @@ static int package_read(int quiet)
             return 0;
         }
     }
-    join(pageSrc, sizeof(pageSrc), dir, W95_PAGE);
+    src95(pageSrc, sizeof(pageSrc), W95_PAGE);
     if (file_state(pageSrc) != 1) {
         if (!quiet) {
-            reject("Cannot continue: the package has no %s\\%s. Unzip the "
-                "whole package.\n", W95_FOLDER, W95_PAGE);
+            reject("Cannot continue: the package has no %s. Unzip the "
+                "whole package.\n", rel95(W95_PAGE));
         }
         return 0;
     }
@@ -860,16 +861,16 @@ static int package_read(int quiet)
     for (i = 0; i < 4; i++) {
         int verdict;
 
-        join(clsInfSrc[i], sizeof(clsInfSrc[i]), dir, clsInfName[i]);
-        join(clsImgSrc[i], sizeof(clsImgSrc[i]), dir, clsImgName[i]);
+        src95(clsInfSrc[i], sizeof(clsInfSrc[i]), clsInfName[i]);
+        src95(clsImgSrc[i], sizeof(clsImgSrc[i]), clsImgName[i]);
         verdict = inst_w95_class_pair(file_state(clsInfSrc[i]),
                                       file_state(clsImgSrc[i]));
         if (verdict == W95_CLS_PARTIAL) {
             if (!quiet) {
-                reject("Cannot continue: the package has one of %s\\%s and "
-                    "%s\\%s but not the other, or one could not be read. "
-                    "Unzip the whole package.\n", W95_FOLDER, clsInfName[i],
-                    W95_FOLDER, clsImgName[i]);
+                reject("Cannot continue: the package has one of %s and "
+                    "%s but not the other, or one could not be read. "
+                    "Unzip the whole package.\n", rel95(clsInfName[i]),
+                    rel95(clsImgName[i]));
             }
             return 0;
         }
@@ -877,20 +878,20 @@ static int package_read(int quiet)
         note("w95: class %s: %s\n", clsInfName[i],
              clsInfThere[i] ? "carried" : "not carried");
     }
-    join(prnMonSrc, sizeof(prnMonSrc), dir, "rdcuprmn.dll");
+    src95(prnMonSrc, sizeof(prnMonSrc), "rdcuprmn.dll");
     if (inst_w95_prn_set(file_state(clsInfSrc[3]),
                           file_state(clsImgSrc[3]), file_state(prnMonSrc)) ==
         W95_CLS_PARTIAL) {
         if (!quiet) reject("The printer set is incomplete or unreadable.\n");
         return 0;
     }
-    join(clsExtraSrc, sizeof(clsExtraSrc), dir, clsExtraName);
+    src95(clsExtraSrc, sizeof(clsExtraSrc), clsExtraName);
     clsHid = file_state(clsExtraSrc) == 1;
     if (!inst_w95_hid_extra(clsInfThere[0] ? W95_CLS_CARRY : W95_CLS_NONE,
                             clsHid)) {
         if (!quiet) {
             reject("Cannot continue: the package has the HID minidriver but no "
-                "%s\\%s. Unzip the whole package.\n", W95_FOLDER, clsExtraName);
+                "%s. Unzip the whole package.\n", rel95(clsExtraName));
         }
         return 0;
     }
@@ -899,10 +900,10 @@ static int package_read(int quiet)
      * make leaves the set out, but some of the four alone, or one that could
      * not be read, is a package fault that stops the run before any change. */
     for (i = 0; i < 2; i++) {
-        join(mscInfSrc[i], sizeof(mscInfSrc[i]), dir, mscInfName[i]);
+        src95(mscInfSrc[i], sizeof(mscInfSrc[i]), mscInfName[i]);
     }
-    join(mscImgSrc, sizeof(mscImgSrc), dir, mscImgName);
-    join(mscPdrSrc, sizeof(mscPdrSrc), dir, mscPdrName);
+    src95(mscImgSrc, sizeof(mscImgSrc), mscImgName);
+    src95(mscPdrSrc, sizeof(mscPdrSrc), mscPdrName);
     {
         int m = inst_w95_msc_set(file_state(mscInfSrc[0]),
                                  file_state(mscInfSrc[1]),
@@ -911,21 +912,21 @@ static int package_read(int quiet)
         if (m == W95_CLS_PARTIAL) {
             if (!quiet) {
                 reject("Cannot continue: the package has some but not all of "
-                    "%s\\%s, %s\\%s, %s\\%s and %s\\%s, or one could not be "
-                    "read. Unzip the whole package.\n", W95_FOLDER, mscInfName[0],
-                    W95_FOLDER, mscInfName[1], W95_FOLDER, mscImgName,
-                    W95_FOLDER, mscPdrName);
+                    "%s, %s, %s and %s, or one could not be "
+                    "read. Unzip the whole package.\n", rel95(mscInfName[0]),
+                    rel95(mscInfName[1]), rel95(mscImgName),
+                    rel95(mscPdrName));
             }
             return 0;
         }
         mscThere = m == W95_CLS_CARRY;
         note("w95: storage set: %s\n", mscThere ? "carried" : "not carried");
     }
-    join(usbdSrc, sizeof(usbdSrc), dir, W95_USBD_SRC);
+    src95(usbdSrc, sizeof(usbdSrc), W95_USBD_SRC);
     if (file_state(usbdSrc) != 1) {
         if (!quiet) {
-            reject("Cannot continue: the package has no %s\\%s. Unzip the "
-                "whole package.\n", W95_FOLDER, W95_USBD_SRC);
+            reject("Cannot continue: the package has no %s. Unzip the "
+                "whole package.\n", rel95(W95_USBD_SRC));
         }
         return 0;
     }
@@ -964,8 +965,7 @@ static int package_sums(int skipXhci)
         if ((i == 0 && skipXhci) || (i == 2 && !cmInclude)) {
             continue;
         }
-        join(img, sizeof(img), root, W95_FOLDER);
-        join(img, sizeof(img), img, imgName[i]);
+        src95(img, sizeof(img), imgName[i]);
         if (!file_hash(infSrc[i], hash, NULL)) {
             say("%s could not be read: nothing is changed.\n", infSrc[i]);
             return 0;
@@ -1299,78 +1299,6 @@ static void remove_older_infs(void)
     }
 }
 
-/* One text file's mark (design record 0061, section 5): rule's answer, 1 or
- * 0; -1 where it could not be read. A file that is not there is 0 where
- * missingOk (CONFIG.SYS, which a system may have none of) and -1 otherwise
- * (SYSTEM.INI of a Windows folder). */
-static int wu_file_mark(const char *path, int missingOk,
-                        int (*rule)(const char *, size_t))
-{
-    unsigned char *b;
-    DWORD n;
-    int s = file_state(path);
-    int r;
-
-    if (s == 0) {
-        return missingOk ? 0 : -1;
-    }
-    if (s < 0) {
-        return -1;
-    }
-    b = file_bytes(path, &n);
-    if (b == NULL) {
-        return -1;
-    }
-    r = rule((const char *)b, (size_t)n);
-    free(b);
-    return r;
-}
-
-/* WINUSB's marks in SYSTEM.INI and CONFIG.SYS (each 1, 0 or -1 not read).
- * The boot drive's CONFIG.SYS is taken to be the Windows drive's, and C:\'s
- * as well where that is another drive. */
-static void wu_files(int *ini, int *cfg)
-{
-    char path[W95_PATH];
-    int c2;
-
-    join(path, sizeof(path), winDir, "SYSTEM.INI");
-    *ini = wu_file_mark(path, 0, inst_w95_wu_ini);
-    note("w95: WINUSB: %s: mark %d\n", path, *ini);
-    path[0] = winDir[0];
-    path[1] = ':';
-    path[2] = '\\';
-    path[3] = '\0';
-    join(path, sizeof(path), path, "CONFIG.SYS");
-    *cfg = wu_file_mark(path, 1, inst_w95_wu_cfg);
-    note("w95: WINUSB: %s: mark %d\n", path, *cfg);
-    if (_strnicmp(path, "C:\\", 3) != 0) {
-        c2 = wu_file_mark("C:\\CONFIG.SYS", 1, inst_w95_wu_cfg);
-        note("w95: WINUSB: C:\\CONFIG.SYS: mark %d\n", c2);
-        if (c2 > 0 || (c2 < 0 && *cfg <= 0)) {
-            *cfg = c2;
-        }
-    }
-}
-
-/* Stops the run, before any change, where WINUSB is installed or a mark
- * could not be read (question 1434). 1 go on; 0 said. reg: the
- * controllers' mark, 0 while they are not read yet. */
-static int wu_stop(int ini, int cfg, int reg)
-{
-    char text[1024];
-    int v = inst_w95_winusb(ini, cfg, reg);
-
-    note("w95: WINUSB: verdict %d (SYSTEM.INI %d, CONFIG.SYS %d, driver "
-         "keys %d)\n", v, ini, cfg, reg);
-    if (v == W95_WU_ABSENT) {
-        return 1;
-    }
-    inst_w95_winusb_text(v, ini, cfg, reg, text, sizeof(text));
-    reject("%s", text);
-    return 0;
-}
-
 /* The value gate's env for Windows 95 (task 19.4; record 0066, section 11). */
 static void w95_env(INST_ENV *e)
 {
@@ -1424,15 +1352,14 @@ int inst_w95_read(void)
         return INST_EXIT_REFUSED;
     }
     if (o->Dir[0] != '\0') {
-        note("w95: /dir %s is not used: the route reads %s\\\n", o->Dir,
-             W95_FOLDER);
+        note("w95: /dir %s is not used: the route reads %s\\ and the class "
+             "folders' 95\\\n", o->Dir, W95_FOLDER);
     }
     if (!o->Uninstall) {
         if (!package_read(0)) {
             return INST_EXIT_REFUSED;
         }
-        join(path, sizeof(path), root, W95_FOLDER);
-        if (!audio_read(path)) {
+        if (!audio_read()) {
             reject("The USB audio and MIDI set is incomplete or unreadable.\n");
             return INST_EXIT_REFUSED;
         }
@@ -1460,19 +1387,12 @@ int inst_w95_read(void)
         reject("%s", text);
         return INST_EXIT_REFUSED;
     }
-    /* Question 1434: WINUSB, by SYSTEM.INI and CONFIG.SYS here and by the
-     * controllers' driver keys once they are read below; a mark found, or
-     * a read that failed, stops the run before any change. */
-    wu_files(&wuIni, &wuCfg);
-    if (!wu_stop(wuIni, wuCfg, 0)) {
-        return INST_EXIT_REFUSED;
-    }
     /* usbd.sys (design record 0024, section 8), decided once. */
     usbd_read(usbdSrc, &pkg);
     if (!pkg.VersionRead || !pkg.Ours) {
-        reject("Cannot continue: the package's %s\\%s is not this project's "
+        reject("Cannot continue: the package's %s is not this project's "
             "usbd.sys (its version\nresource could not be read as "
-            "such).\n", W95_FOLDER, W95_USBD_SRC);
+            "such).\n", rel95(W95_USBD_SRC));
         return INST_EXIT_REFUSED;
     }
     memcpy(usbdPkgVer, pkg.Version, sizeof(usbdPkgVer));
@@ -1490,9 +1410,7 @@ int inst_w95_read(void)
              (unsigned long)usbdSeen[i].Version[3]);
     }
     usbdHow = inst_w95_usbd(usbdSeen, usbdPkgVer, &usbdWhere);
-    wuOn = 1;
     v = scan();
-    wuOn = 0;
     if (!v) {
         return INST_EXIT_REFUSED;
     }
@@ -2886,8 +2804,7 @@ int inst_w95_run(void)
     }
     if (cmInclude) {
         char src[W95_PATH];
-        join(src, sizeof(src), root, W95_FOLDER);
-        join(src, sizeof(src), src, imgName[2]);
+        src95(src, sizeof(src), imgName[2]);
         join(to, sizeof(to), dir, imgName[2]);
         if (put_file(src, to)) {
             ops->Changed();

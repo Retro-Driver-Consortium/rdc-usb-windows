@@ -2064,9 +2064,11 @@ static void test_usb_ios_disk(void)
     static const char uas[] = "other\0RDCUUAS\\IOSDISK\0";
     static const char cds[] = "RDCUMS\\GenCdRom\0RDCUUAS\\IosCdRom\0";
     static const char other[] = "RDCUUAS\\IosDiskOther\0";
+    static const char nt[] = "rdcums\\ntdisk\0";
 
     CHECK(tr_usb_ios_disk(bot, sizeof(bot)), "9x: BOT IOS disk ID");
     CHECK(tr_usb_ios_disk(uas, sizeof(uas)), "9x: UAS IOS disk ID after another ID");
+    CHECK(tr_usb_ios_disk(nt, sizeof(nt)), "NT: the raw disk node of rdcumsc under the host");
     CHECK(!tr_usb_ios_disk(cds, sizeof(cds)), "9x: both IOS CD IDs excluded");
     CHECK(!tr_usb_ios_disk(other, sizeof(other)), "9x: an IOS disk ID prefix is insufficient");
     CHECK(!tr_usb_ios_disk(uas, sizeof(uas) - 3), "9x: truncated IOS disk ID");

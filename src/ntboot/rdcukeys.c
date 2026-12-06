@@ -1,7 +1,7 @@
 /*
  * rdcukeys.c - the key list of rdcuboot.sys and the [Config.wdmhost]
  * section of the NT 3.1 to 4.0 driver disk's txtsetup.oem, made at build
- * time from the package's winwdm\ INFs by the installer's own INF reader
+ * time from the package's nt3-4\ INFs by the installer's own INF reader
  * (design record 0068, section 3.1, item 2, and section 3.2): a program of
  * the build host, built by scripts\build-ntboot.ps1 with
  * src\installer\rdcu_inst_nt.c.
@@ -370,7 +370,7 @@ int main(int argc, char **argv)
         return 1;
     }
     keys.Text[0] = cfg.Text[0] = 0;
-    put(&keys, "; rdcuboot.sys's key list, made by rdcukeys from the package's winwdm\\ INFs\r\n");
+    put(&keys, "; rdcuboot.sys's key list, made by rdcukeys from the package's nt3-4\\ INFs\r\n");
     for (i = 3; i < argc; i += 4) {
         NTI_INF inf;
         size_t len = 0;

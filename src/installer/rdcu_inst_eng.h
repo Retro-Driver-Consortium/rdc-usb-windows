@@ -252,7 +252,7 @@ int inst_eng_uas_state(void);
 int inst_eng_uas_offered(void);
 int inst_eng_cm_only_machine(void);
 int inst_eng_os_read(OSVERSIONINFOA *v);
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 const char *inst_eng_scope_refusal(void);
 #endif
 

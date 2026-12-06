@@ -246,6 +246,19 @@ try {
                 '--qemu', $qemu, '--port', "$port")
     if (-not $siteFile -and $definition.cd) { $cd = "$bases\$($definition.cd)" }
     if ($cd) { $invoke += @('--cd', $cd) }
+    # Snapshot-resume (task 11.61): RDCU_X98_SNAP names a folder that keeps a snapshot of the leg's
+    # working folder after each clean boot (outside the run folder, which is deleted at the end);
+    # RDCU_X98_RESUME_STORE and RDCU_X98_RESUME_TAG resume from the snapshots an earlier run kept.
+    if ($env:RDCU_X98_SNAP) {
+        $invoke += @('--snap-dir', (Join-Path ([IO.Path]::GetFullPath($env:RDCU_X98_SNAP)) $id))
+    }
+    if ($env:RDCU_X98_RESUME_STORE -or $env:RDCU_X98_RESUME_TAG) {
+        if (-not $env:RDCU_X98_RESUME_STORE -or -not $env:RDCU_X98_RESUME_TAG) {
+            throw 'RDCU_X98_RESUME_STORE and RDCU_X98_RESUME_TAG go together'
+        }
+        $invoke += @('--resume-store', [IO.Path]::GetFullPath($env:RDCU_X98_RESUME_STORE),
+                     '--resume-from', $env:RDCU_X98_RESUME_TAG)
+    }
     $queuedPlacement = if ($gatePlacement -and "x98-$Leg" -cin $site.placement_overrides) {
         $gatePlacement
     } else { $definition.machine }

@@ -9,7 +9,7 @@ leg) of design record 0057, section 6 and step 6 (roadmap task 19.2), on QEMU.
                                 the checks against texts made up for it
 
 --pkg is a package folder as scripts\\make-packages.ps1 makes it (out\\pkg\\
-<flavour>): tools\\rdcuinst\\RDCUINST.EXE and winwdm\\ (the images, the INFs
+<flavour>): tools\\rdcuinst\\RDCUINST.EXE and nt3-4\\ with USBDRV\\<class>\\nt3-4\\ (the images, the INFs
 and rdcuusbd.sys). --wwdm-setup is rdc-winwdm's own setup for the system,
 DESKTOP\\SETUP.EXE of its release on NT 4.0 (its README.md). --base is the
 installed system's disk, only read: the run works on a qcow2 overlay in --run,
@@ -18,7 +18,7 @@ deleted at the end.
 The medium is a folder of --run, given to the guest as a FAT16 disk on IDE 1
 (QEMU's vvfat, the guest's writes to it kept apart and thrown away, as
 tests/guests/nt/ntvm.py's srcdir is): RDCMED.TAG, which RUN.CMD looks for on
-the drive letters C to J, PKG\\ (the package's tools\\rdcuinst and winwdm) and
+the drive letters C to J, PKG\\ (the package's tools\\rdcuinst and nt3-4) and
 WWDM\\SETUP.EXE. A floppy carries RUN.CMD and takes back what each step left,
 as tests/guests/winwdm-usbd/run_wwusbd.py's NT legs do: log on, a command
 prompt, A:\\RUN typed, DONE.TXT waited for, the guest shut down from the logon
@@ -63,7 +63,7 @@ import run_wwusbd as W  # noqa: E402  (Guest, NtRun, overlay, say, crlf, floppy)
 floppy = W.floppy
 
 # The drivers the NT route installs (src/installer/rdcu_inst_ntw.c, ntwDefs)
-# and the package's usbd.sys, by their names in winwdm\.
+# and the package's usbd.sys, by their names in nt3-4\.
 IMAGES = [("rdcuxhci", "rdcuxhci.sys", "rdcuxhcw.inf"), ("rdcuehci", "rdcuehci.sys", "rdcuehcw.inf"),
           ("rdcucm", "rdcucm.sys", "rdcucmw.inf")]
 USBD = "rdcuusbd.sys"
@@ -160,9 +160,9 @@ def run_cmd(leg, start):
                   "find /i \"[%s\\rdcu\" C:\\S2.REG > a:\\K2.TXT" % SVC]
         lines += ["echo FC> a:\\FC2.TXT"]
         for _, image, _ in IMAGES:
-            lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\%s %%M%%\\PKG\\WINWDM\\%s >> a:\\FC2.TXT"
+            lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\%s %%M%%\\PKG\\NT3-4\\%s >> a:\\FC2.TXT"
                          % (image, image.upper()))
-        lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\usbd.sys %%M%%\\PKG\\WINWDM\\%s >> a:\\FC2.TXT"
+        lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\usbd.sys %%M%%\\PKG\\NT3-4\\%s >> a:\\FC2.TXT"
                      % USBD.upper())
         lines += ["%s start > a:\\START.TXT" % HOSTCTL,
                   "%s hold NUL 20 > nul" % HOSTCTL,
@@ -184,7 +184,7 @@ def media(a, leg, run):
     m = os.path.join(run, "medium")
     hashes = {}
     os.makedirs(os.path.join(m, "PKG", "TOOLS", "RDCUINST"))
-    os.makedirs(os.path.join(m, "PKG", "WINWDM"))
+    os.makedirs(os.path.join(m, "PKG", "NT3-4"))
     os.makedirs(os.path.join(m, "WWDM"))
     with open(os.path.join(m, "RDCMED.TAG"), "wb") as f:
         f.write(W.crlf("medium of tests/guests/installer/inst_ntw.py, leg %s\n" % leg))
@@ -199,16 +199,29 @@ def media(a, leg, run):
         if n.upper() != "RDCUINST.EXE" and os.path.isfile(os.path.join(srcdir, n)):
             shutil.copyfile(os.path.join(srcdir, n), os.path.join(m, "PKG", "TOOLS", "RDCUINST", n.upper()))
             hashes["tools\\rdcuinst\\%s" % n.upper()] = sha256(os.path.join(srcdir, n))
-    ww = os.path.join(a.pkg, "winwdm")
+    ww = os.path.join(a.pkg, "nt3-4")
     need = [i for _, i, _ in IMAGES] + [inf for _, _, inf in IMAGES] + [USBD]
     for n in need:
         if not os.path.isfile(os.path.join(ww, n)):
-            raise SystemExit("package %s lacks winwdm\\%s" % (a.pkg, n))
+            raise SystemExit("package %s lacks nt3-4\\%s" % (a.pkg, n))
     for n in sorted(os.listdir(ww)):
         s = os.path.join(ww, n)
         if os.path.isfile(s):
-            shutil.copyfile(s, os.path.join(m, "PKG", "WINWDM", n.upper()))
-            hashes["winwdm\\%s" % n] = sha256(s)
+            shutil.copyfile(s, os.path.join(m, "PKG", "NT3-4", n.upper()))
+            hashes["nt3-4\\%s" % n] = sha256(s)
+    # the class files for NT 3.1 to 4.0: USBDRV\<class>\nt3-4\ (the installer finds them there)
+    usbdrv = os.path.join(a.pkg, "USBDRV")
+    if os.path.isdir(usbdrv):
+        for cls in sorted(os.listdir(usbdrv)):
+            csrc = os.path.join(usbdrv, cls, "nt3-4")
+            if not os.path.isdir(csrc):
+                continue
+            cdst = os.path.join(m, "PKG", "USBDRV", cls.upper(), "NT3-4")
+            os.makedirs(cdst)
+            for n in sorted(os.listdir(csrc)):
+                if os.path.isfile(os.path.join(csrc, n)):
+                    shutil.copyfile(os.path.join(csrc, n), os.path.join(cdst, n.upper()))
+                    hashes["USBDRV\\%s\\nt3-4\\%s" % (cls, n)] = sha256(os.path.join(csrc, n))
     if not os.path.isfile(a.wwdm_setup):
         raise SystemExit("no rdc-winwdm setup %s" % a.wwdm_setup)
     shutil.copyfile(a.wwdm_setup, os.path.join(m, "WWDM", "SETUP.EXE"))
@@ -441,7 +454,7 @@ def medium_inf_texts(run):
     folder, None where the medium or the INF is missing."""
     out = {}
     for name, _, inf in IMAGES:
-        p = os.path.join(run, "medium", "PKG", "WINWDM", inf.upper())
+        p = os.path.join(run, "medium", "PKG", "NT3-4", inf.upper())
         try:
             with open(p, "rb") as f:
                 out[name] = f.read().decode("latin-1").replace("\r\n", "\n")
@@ -514,7 +527,7 @@ def checks(leg, run):
     hwids = {n: (O.hostctl_id_list(txt) if txt else None) for n, txt in inf_texts.items()}
     # the connection manager's ids are those of its INF and of its INX (the plan names both files)
     try:
-        with open(os.path.join(run, "medium", "PKG", "WINWDM", "RDCUCMF.INX"), "rb") as f:
+        with open(os.path.join(run, "medium", "PKG", "NT3-4", "RDCUCMF.INX"), "rb") as f:
             inx = f.read().decode("latin-1").replace("\r\n", "\n")
         if hwids.get("rdcucm") is not None:
             hwids["rdcucm"] = sorted(set(hwids["rdcucm"]) | set(O.hostctl_id_list(inx)))
@@ -769,8 +782,8 @@ def selftest(a):
     m, hashes = media(a, "j1", run)
     ok("the medium holds its tag, RDCUINST.EXE, the package's images and rdc-winwdm's setup",
        all(os.path.isfile(os.path.join(m, *p.split("\\"))) for p in
-           ["RDCMED.TAG", "PKG\\TOOLS\\RDCUINST\\RDCUINST.EXE", "PKG\\WINWDM\\RDCUXHCI.SYS",
-            "PKG\\WINWDM\\RDCUUSBD.SYS", "WWDM\\SETUP.EXE"]))
+           ["RDCMED.TAG", "PKG\\TOOLS\\RDCUINST\\RDCUINST.EXE", "PKG\\NT3-4\\RDCUXHCI.SYS",
+            "PKG\\NT3-4\\RDCUUSBD.SYS", "WWDM\\SETUP.EXE"]))
     for start in (1, 2):
         fl = make_floppy("j1", start, run)
         text = floppy.get(fl, "RUN.CMD")
@@ -800,7 +813,7 @@ def selftest(a):
         r = os.path.join(work, "check")
         if os.path.exists(r):
             shutil.rmtree(r)
-        md = os.path.join(r, "medium", "PKG", "WINWDM")
+        md = os.path.join(r, "medium", "PKG", "NT3-4")
         os.makedirs(md)
         for name, _, inf in IMAGES:
             with open(os.path.join(md, inf.upper()), "wb") as fh:

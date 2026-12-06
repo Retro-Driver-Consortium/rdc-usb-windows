@@ -100,13 +100,14 @@ def check(single, original, text, screen_exists):
                 return False, "no logon at the idle start, but the journal was not shown closed after it"
             detail.append("closed with no logon at all")
         else:
-            # The autologon ran in spite of Shift (it does not stop the autologon on these bases):
-            # the leg cannot show a finish with no logon. NOT READ, with what was seen.
+            # A logon happened at the idle start (the XP base logs its sole blank-password account
+            # on by itself; the leg adds a second account for this start, task 11.58): the leg
+            # cannot show a finish with no logon. NOT READ, with what was seen.
             early = parse_dump(text("R1ERL.TXT"))
             done_early = (early is not None and early["journal"] is None
                           and bool((early["result"] or {}).get("Result")))
-            return None, ("NOT READ: Shift does not stop the autologon on this base, so a logon happened "
-                          f"at the idle start; the finish was {'complete' if done_early else 'not complete'} "
+            return None, ("NOT READ: a logon happened at the idle start; "
+                          f"the finish was {'complete' if done_early else 'not complete'} "
                           "when the first logon-launched step looked")
     elif variant == "setup":
         log = text("SETEARLY.LOG")

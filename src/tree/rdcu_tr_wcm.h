@@ -136,6 +136,12 @@ int tr_wcm_key_is(const TR_WCM *w, int i, const char *key);
 /* The one node key is a form of, -1 when none is or more than one is. */
 int tr_wcm_key_owner(const TR_WCM *w, const char *key);
 
+/* The configuration manager's answer for a removal when WDMHOST cannot be
+ * opened for it (err the open's GetLastError): CR_ACCESS_DENIED for
+ * ERROR_ACCESS_DENIED, the account may not write to the host, so the Tree
+ * says to run it as an administrator; CR_FAILURE otherwise. */
+unsigned long tr_wcm_open_cr(unsigned long err);
+
 /* Node i's compatible ids as a multi-string into out (both NULs within
  * cap); returns the bytes written, 0 when it has none. */
 size_t tr_wcm_compat(const TR_WCM *w, int i, char *out, size_t cap);

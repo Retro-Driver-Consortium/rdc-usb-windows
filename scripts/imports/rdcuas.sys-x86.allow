@@ -1,5 +1,6 @@
 # Function-driver pin ed39bc44, scripts/imports/rdcuas.imports.
 hal.dll!KeGetCurrentIrql  all
+hal.dll!KeQueryPerformanceCounter  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 hal.dll!KeStallExecutionProcessor  all
 hal.dll!KfAcquireSpinLock  all
 hal.dll!KfReleaseSpinLock  all
@@ -56,6 +57,8 @@ ntoskrnl.exe!PsCreateSystemThread  all
 ntoskrnl.exe!PsTerminateSystemThread  all
 ntoskrnl.exe!RtlUnwind  all
 ntoskrnl.exe!ZwClose  all
+ntoskrnl.exe!ZwCreateKey  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
+ntoskrnl.exe!ZwOpenKey  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 ntoskrnl.exe!ZwQueryValueKey  all
 ntoskrnl.exe!ZwSetValueKey  all
 ntoskrnl.exe!ZwWaitForSingleObject  all

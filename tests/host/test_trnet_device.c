@@ -130,9 +130,9 @@ static void test_device(void)
 int main(void)
 {
     RdcuHostNoDialogs();
-    test_inf("../winwdm/rdcunet.inf");
-    test_inf("../winwdm/rdcunet-amd64.inf");
-    test_inf("../winwdm/rdcunetw.inf");
+    test_inf("../nt3-4/rdcunet.inf");
+    test_inf("../nt3-4/rdcunet-amd64.inf");
+    test_inf("../nt3-4/rdcunetw.inf");
     test_device();
     printf("test_trnet_device: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -327,8 +327,9 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
     parts[1] = pre;
     parts[2] = w;
     parts[3] = why;
-    parts[4] = ". Install rdc-winwdm from its release archive (SETUP.EXE "
-               "in its ";
+    parts[4] = ". Install rdc-winwdm first (from the releases of "
+               "github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE in "
+               "its ";
     parts[5] = setup_folder(kind);
     parts[6] = " folder), restart Windows, then run this Setup again. "
                "Nothing has been changed.";

@@ -8,9 +8,8 @@
 # WDK 7.1, x86, Windows XP target - `setenv <WDK> fre|chk x86 WXP no_oacr` -
 # and nothing else: rdcuxhci.sys for x86 stays on MSVC 6 and the Windows
 # 2000 DDK, which it needs because it also loads on Windows 98. The helper
-# loads on no Windows 98, so none of those reasons bind it, and the kit's
-# own headers and libraries (wdmsec.lib for IoCreateDeviceSecure) stand
-# where a hand-made import library would. WDK 7.1 has no Windows 2000
+# loads on no Windows 98, so none of those reasons bind it. It uses the
+# kit's own headers and kernel import library. WDK 7.1 has no Windows 2000
 # environment: WXP is the oldest it has, and an unknown target value would
 # build for Windows 7 without a word. Its libraries are lib\wxp\i386, and
 # the image is stamped subsystem 5.00 below so no loader is asked about a
@@ -19,9 +18,7 @@
 # build log's target line and the image's header, and
 # scripts\check-imports.ps1 against scripts\imports\rdcuhlpr.sys-x86.allow.
 #
-# The /GS cookie stays on, the kit's default: the wdmsec.lib members that
-# IoCreateDeviceSecure brings may be compiled with cookie checks, so the
-# image initialises the cookie through GsDriverEntry.
+# The /GS cookie stays on, the kit's default. GsDriverEntry initialises it.
 #
 # xhci_hlpr.c is the channel's pure half, shared with rdcuxhci.sys and
 # rdc-usb-core's host suite (test/test_msi.c there), and taken from
@@ -41,8 +38,6 @@ SUBSYSTEM_VERSION=5.00
 INCLUDES=$(DDK_INC_PATH)
 
 C_DEFINES=$(C_DEFINES) -DXHCI_HLPR_HELPER
-
-TARGETLIBS=$(DDK_LIB_PATH)\wdmsec.lib
 
 SOURCES=rdcu_hlpr_entry.c      \
         xhci_hlpr.c       \

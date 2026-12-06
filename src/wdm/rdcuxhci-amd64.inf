@@ -267,6 +267,7 @@ HKR,,RdcUsbXhciAmdSuspendBitClear,0x00010003,1
 ; same form: 0 off, 1 the listed controllers (8086:1E31), 2 every one.
 HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
 HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
+HKR,,RdcUsbUasPerf,0x00010003,0
 HKR,,EnumPropPages32,,"usbui.dll,USBControllerPropPageProvider"
 HKR,,Controller,1,01
 

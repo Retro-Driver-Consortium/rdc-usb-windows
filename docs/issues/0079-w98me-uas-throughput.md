@@ -1,10 +1,12 @@
 # 0079 - Windows 98 SE and ME, UAS throughput is about 80 MB/s
 
-**State:** Open. Speed follow-up of the 0.1.3.0 UAS freeze fix ([0075](0075-w98me-uas-crystaldiskmark-freeze.md)); work for 0.1.3.0 (maintainers). Real hardware (Windows 98 SE) and emulator.
+**State:** Open. Speed follow-up of the 0.1.3.0 UAS freeze fix ([0075](0075-w98me-uas-crystaldiskmark-freeze.md)); asked for 0.1.4.0 (maintainers: "Do note in the roadmap for next release to solve slow UAS on Win 98. Only got 90MB/s on Win 98"; roadmap task 5.9), then moved to the next release: 0.1.4.0 ships with it as a known limit (maintainers: "Ship with 5.9 as a known limit"). Real hardware (Windows 98 SE) and emulator.
 
 ## What was seen
 
 With the freeze fix in place, a maintainer's real laptop under Windows 98 SE ran CrystalDiskMark on an SM2320 UAS drive (`090C:2320`) without a freeze (86,791 commands, 3.46 GB, no errors) at about 80 MB/s. Windows XP with the same drives and 0.1.2.0 reached 350 MB/s and more. xHCI98 3.6.0.0 on the same laptop and a UAS drive reached about 200 MB/s in ATTO.
+
+The maintainers read about 90 MB/s on Windows 98 with 0.1.3.0.
 
 ## Cause
 
@@ -18,7 +20,7 @@ Together these bound the speed near 80 MB/s. The 0.1.3.0 freeze fix kept this sh
 
 ## xHCI98
 
-xHCI98 runs the same drive at about 200 MB/s. It hands one SCSI request at a time to its own mapping layer and has no storage side of its own on Windows 98, so the per-request cost differs.
+xHCI98 runs the same drive at about 200 MB/s and more, and is the reference for the fix (maintainers: "To reference xhci98 as well as it can get 200+MB/s"). It hands one SCSI request at a time to its own mapping layer and has no storage side of its own on Windows 98, so the per-request cost differs.
 
 ## Workaround
 
@@ -26,4 +28,4 @@ None needed; the drive works. Bulk-Only mode (`RdcUsbForceBulkOnly` `1`) is not 
 
 ## Fix
 
-Open, for 0.1.3.0 (maintainers): larger requests where the device allows them, more than one request in flight, and a shorter per-request path. Each change needs a Windows 98 SE and ME reading and a CrystalDiskMark run with no freeze.
+Open, for the next release (maintainers: "Ship with 5.9 as a known limit"; roadmap task 5.9): larger requests where the device allows them, more than one request in flight, and a shorter per-request path. Each change needs a Windows 98 SE and ME reading and a CrystalDiskMark run with no freeze.

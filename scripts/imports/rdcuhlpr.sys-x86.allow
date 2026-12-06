@@ -1,85 +1,32 @@
-# The import list of rdcuhlpr.sys, the x86 helper (src/wdm/hlpr/README.md;
-# AGENTS.md, "The rules that define this repository"), read by
-# scripts/check-imports.ps1 for the image scripts/build-wdm.ps1 builds with
-# WDK 7.1 for x86, Windows XP target, subsystem 5.00; release and qemu
-# flavours.
-#
-# Derived from xHCI98 3.6.0.0,
-# scripts/import-gate/xhcihlpr-imports.allow. Every row of its [imports]
-# section is carried: the pair, and its FLAVORS column as FLAVOURS (`all`,
-# or `qemu` for the test build). Its notes are kept as evidence, less their
-# citations of xHCI98's own tasks and records.
-#
-# The evidence xHCI98's list gives each row, `w2k-export; xp-x86-export;
-# nt6-x86-export`: the pair is in the export table of every kernel and HAL
-# of Windows 2000 SP4, Windows XP SP3 x86, Windows Vista SP2 x86 and
-# Windows 7 SP1 x86 its gate read (its hlprx86 profile, every one of the
-# four sets required; its Vista and 7 sets hold the non-PAE ntoskrnl.exe
-# alone, ntkrnlpa.exe owed there). No Windows 98 evidence is asked, because
-# the INF installs the helper on no Windows 98 or ME path. This check reads
-# no export table; the notes say what xHCI98's gate found.
-#
-# Three groups, as xHCI98 has them. The helper's own calls. The /GS support
-# (GsDriverEntry and BufferOverflowK.lib, the kit's default), which adds
-# KeTickCount and KeBugCheckEx. And the pairs WDK 7.1's wxp\i386 wdmsec.lib
-# brings with IoCreateDeviceSecure (the named device secured to the system
-# alone), which xHCI98 listed from the first link's `link /dump /imports`
-# of each flavour rather than admitting them by name in advance, and marks
-# `optional` because they are that library object's choice and not this
-# source's.
-#
-# Not carried as rows: xHCI98's REQUIREMENT column (`required` or
-# `optional`: this check does not fail on a row the image does not use) and
-# its [deny] section, since a name not listed here fails already. The
-# denied names, for the record, with xHCI98's reason:
-#   IoConnectInterruptEx     Vista and later: a static import stops the
-#                            helper loading on Windows 2000 and XP; the
-#                            helper asks MmGetSystemRoutineAddress on NT 6
-#   IoDisconnectInterruptEx  the same
+# Imports of rdcuhlpr.sys, the x86 helper, built with WDK 7.1 for XP.
+# Checked by scripts/check-imports.ps1 for release and qemu.
+# NT 4.0 evidence: docs/gap-analysis/usbnt-exports.csv and calls.csv.
+# The two NT 4.0 exceptions below were already allowed and are bound by
+# WDMHOST on NT 3.1 to 4.0. See design record 0242.
 #
 # MODULE!SYMBOL   FLAVOURS   notes
 
-# --- The helper's own calls ---
-ntoskrnl.exe!ExSetTimerResolution           all    w2k-export; xp-x86-export; nt6-x86-export; required; the timer service - its address handed to rdcuxhci.sys, never called here
-ntoskrnl.exe!MmGetSystemRoutineAddress      all    w2k-export; xp-x86-export; nt6-x86-export; required; the MSI service's pair on Vista and later, and the routine service; wdmsec.lib calls it too
-ntoskrnl.exe!IofCompleteRequest             all    w2k-export; xp-x86-export; nt6-x86-export; required; every IRP completed at once
-ntoskrnl.exe!RtlInitUnicodeString           all    w2k-export; xp-x86-export; nt6-x86-export; required; the device name and the routines' names
-ntoskrnl.exe!RtlQueryRegistryValues         qemu   w2k-export; xp-x86-export; nt6-x86-export; required; RdcUsbQemuHlprInject, the qemu flavour only
-ntoskrnl.exe!RtlAssert                      qemu   w2k-export; xp-x86-export; nt6-x86-export; required; WDK 7.1 checked-header ASSERTs only
+ntoskrnl.exe!ExSetTimerResolution           all    WDMHOST on older NT; address handed to rdcuxhci.sys
+ntoskrnl.exe!MmGetSystemRoutineAddress      all    WDMHOST on older NT; optional services and routine channel
+ntoskrnl.exe!IofCompleteRequest             all    every IRP completed at once; WDMHOST on NT 3.1
+ntoskrnl.exe!RtlInitUnicodeString           all    device and routine names
+ntoskrnl.exe!RtlQueryRegistryValues         qemu   RdcUsbQemuHlprInject
+ntoskrnl.exe!RtlAssert                      qemu   WDK 7.1 checked-header ASSERTs
+ntoskrnl.exe!ZwOpenKey                      all    routine channel
+ntoskrnl.exe!ZwClose                        all    routine channel and security handle
 
-# --- /GS (GsDriverEntry and BufferOverflowK.lib, the kit's default) ---
-ntoskrnl.exe!KeTickCount                    all    w2k-export; xp-x86-export; nt6-x86-export; required; the cookie's seed (a data import)
-ntoskrnl.exe!KeBugCheckEx                   all    w2k-export; xp-x86-export; nt6-x86-export; required; __report_gsfailure only, bugcheck 0xF7
+# /GS support
+ntoskrnl.exe!KeTickCount                    all    cookie seed; WDMHOST on NT 3.1
+ntoskrnl.exe!KeBugCheckEx                   all    __report_gsfailure
 
-# --- wdmsec.lib's IoCreateDeviceSecure (the wxp\i386 copy) ---
-ntoskrnl.exe!IoCreateDevice                 all    w2k-export; xp-x86-export; nt6-x86-export; required; called by IoCreateDeviceSecure
-ntoskrnl.exe!IoIsWdmVersionAvailable        all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib's version test of its own; DriverEntry no longer calls it (the platform answer, design record 0025, section 9, stage 6)
-ntoskrnl.exe!IoDeleteDevice                 all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, its failure path
-ntoskrnl.exe!IoDeviceObjectType             all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib (a data import)
-ntoskrnl.exe!ObOpenObjectByPointer          all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!ZwSetSecurityObject            all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!ZwClose                        all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!ZwOpenKey                      all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, the class key's override
-ntoskrnl.exe!ZwCreateKey                    all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, the same
-ntoskrnl.exe!ZwQueryValueKey                all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, the same
-ntoskrnl.exe!ZwSetValueKey                  all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, the same
-ntoskrnl.exe!SeCaptureSecurityDescriptor    all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!SeExports                      all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib (a data import)
-ntoskrnl.exe!RtlCreateSecurityDescriptor    all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlSetDaclSecurityDescriptor   all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlGetDaclSecurityDescriptor   all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlGetSaclSecurityDescriptor   all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlGetGroupSecurityDescriptor  all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlGetOwnerSecurityDescriptor  all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlLengthSecurityDescriptor    all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlAbsoluteToSelfRelativeSD    all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlAddAccessAllowedAce         all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlLengthSid                   all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!RtlFreeUnicodeString           all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!ExAllocatePoolWithTag          all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib's own pool (the helper allocates none)
-ntoskrnl.exe!ExFreePoolWithTag              all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib's own pool
-ntoskrnl.exe!_snwprintf                     all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib, the class key's name
-ntoskrnl.exe!_wcsnicmp                      all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!wcschr                         all    w2k-export; xp-x86-export; nt6-x86-export; optional; wdmsec.lib
-ntoskrnl.exe!memcpy                         all    w2k-export; xp-x86-export; nt6-x86-export; optional; the checked flavours' structure copies
-ntoskrnl.exe!memset                         all    w2k-export; xp-x86-export; nt6-x86-export; optional; the checked flavours' structure fills
+# Device creation and security
+ntoskrnl.exe!IoCreateDevice                 all    named helper device
+ntoskrnl.exe!IoDeleteDevice                 all    security setup failure
+ntoskrnl.exe!IoGetDeviceObjectPointer       all    identify WDMHOST's pre-existing channel
+ntoskrnl.exe!ObfDereferenceObject           all    release file references; WDMHOST on NT 3.1
+ntoskrnl.exe!ObOpenObjectByPointer          all    kernel handle for WRITE_DAC
+ntoskrnl.exe!SeExports                      all    Local System SID
+ntoskrnl.exe!RtlCreateAcl                   all    device DACL
+ntoskrnl.exe!RtlAddAccessAllowedAce         all    Local System ACE
+ntoskrnl.exe!RtlCreateSecurityDescriptor    all    device security descriptor
+ntoskrnl.exe!RtlSetDaclSecurityDescriptor   all    attach DACL to descriptor

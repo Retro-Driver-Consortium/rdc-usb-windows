@@ -176,6 +176,8 @@
   "shared": [
     "qemuguest.py",
     "placement.json",
+    "rigcore/__init__.py",
+    "rigcore/resume.py",
     "helper_stream.py",
     "run_e0.py",
     "screens.py",

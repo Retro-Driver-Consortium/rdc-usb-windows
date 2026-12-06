@@ -75,6 +75,9 @@ typedef struct _HCD_URB_XFER {
     RDCU_WSVC_XFER_LIFE Life;
     struct { struct { RDCU_STATUS Status; } Xfer; } X;
 } HCD_URB_XFER, *PHCD_URB_XFER;
+typedef struct { ULONG Lo; ULONG Hi; ULONG Cpu; } XHCI_XSTAT_STAMP;
+static const XHCI_XSTAT_STAMP *PerfStamp;
+static ULONG PerfDones;
 
 static DEVICE_OBJECT Fdo;
 static HCD_CONTROLLER Host;
@@ -242,8 +245,17 @@ static ULONG HcdIoRefuseLater(PHCD_DEVICE_PDO pdo, PIRP irp, PURB urb, LONG usbd
     return 0;
 }
 
-static void hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how);
+static void hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how,
+                     const XHCI_XSTAT_STAMP *ended);
 static void hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd);
+
+/* Record 0247: a stamped callback's end accounts its interval under the
+ * transfer lock; a refusal (no stamp) does not. */
+static void hcdUxPerfDone(PHCD_URB_XFER u, const XHCI_XSTAT_STAMP *ended)
+{
+    CHECK(u == &Transfer && ended != NULL && ended == PerfStamp && Locked);
+    PerfDones++;
+}
 
 /* Reaching this worker is the end of the queue test. DMA disposal uses the
  * actual driver worker extracted below. */
@@ -271,7 +283,7 @@ static void XHCI_DBG_TEXT(const char *message)
 
 static void hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd)
 {
-    hcdUxEnd(u, usbd, 0, HCD_UX_END_REFUSED);
+    hcdUxEnd(u, usbd, 0, HCD_UX_END_REFUSED, NULL);
 }
 
 static void RunWorker(void)
@@ -338,7 +350,9 @@ static void CheckDeferred(void)
     Transfer.Bounce = Buffer;
     Transfer.BounceBytes = sizeof(Buffer);
     Irql = DISPATCH_LEVEL;
-    hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE);
+    PerfDones = 0;
+    hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE, NULL);
+    CHECK(!PerfDones);
     CHECK(Completions == 1 && !Pdo.UrbsPending && !Slot.Urbs && !Device.Refs);
     CHECK(Transfer.Life.Ended && Transfer.Life.Refs == 1 && !TransferFrees);
     CHECK(Queues == 3 && QueuedRoutine == hcdUxBounceFreeWork && !DmaFrees);
@@ -359,7 +373,15 @@ static void CheckInlineFree(void)
     RunWorker();
     Transfer.Bounce = Buffer;
     Transfer.BounceBytes = sizeof(Buffer);
-    hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE);
+    {
+        static const XHCI_XSTAT_STAMP stamp = {1, 0, 0};
+
+        PerfStamp = &stamp;
+        PerfDones = 0;
+        hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE, &stamp);
+        CHECK(PerfDones == 1);
+        PerfStamp = NULL;
+    }
     CHECK(DmaFrees == 1 && TransferFrees == 1 && !Transfer.Bounce);
     CHECK(Completions == 1 && !Pdo.UrbsPending && !Slot.Urbs && !Device.Refs);
     CHECK(Queues == 1 && !QueuedItem && !Host.UxWorkInFlight && !Traces);
@@ -405,7 +427,7 @@ static void CheckKeptWork(KIRQL endIrql)
     CHECK(Frees == 2 && !Mapping.Work && Other.Work == &Items[2]);
     CHECK(Transfer.Bounce == Buffer && !DmaFrees && !TransferFrees && !Locked);
     Irql = endIrql;
-    hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE);
+    hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE, NULL);
     CHECK(Allocations == 3 && Completions == 1 && !DmaFrees);
     CHECK(Traces == EXPECTED_KEPT_TRACES && !Queues && !Host.UxWorkInFlight);
     CHECK(!Transfer.Work && TransferFrees == 1 && Transfer.Bounce == Buffer && Frees == 2);

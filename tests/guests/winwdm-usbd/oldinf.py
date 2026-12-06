@@ -4,7 +4,7 @@ test_oldinf.py is the host test). Python 3, standard library only; no QEMU,
 no guest.
 
 Design record 0053, section 11 (the INFs rdcuxhcw.inf, rdcuehcw.inf and
-rdcucmw.inf of the folder out\\pkg\\<flavour>\\winwdm\\), design record 0052,
+rdcucmw.inf of the folders out\\pkg\\<flavour>\\95\\ and nt3-4\\), design record 0052,
 section 9.2 and design record 0057, step 3. rdc-winwdm's HOSTCTL reads such an
 INF on Windows NT 3.1 to 4.0 (its src/qa/hostctl.c: infIds, infModels,
 infInstall, infValue, infAddReg, infFunction, importId, importInf); this
@@ -604,6 +604,41 @@ def parse_tree(text):
     return out
 
 
+def ohci_budget_check(log, nodes, want):
+    """The OHCI OUT packet budget at every start of an OHCI controller node.
+    The host logs "host: node N [NAME ]start device -> S" after the driver's
+    start; the core logs "ohci: N ports, revision R" then, with a budget,
+    "ohci: OUT transfers in parts of at most N packets" in that start
+    (rdc-usb-core hcohci.c, OhciStartUp). Each successful start of a node
+    the tree shows as an OHCI controller (the first start and the restart
+    RUN.CMD asks) owns the log from that node's previous AddDevice, stop or
+    start line up to its start line; that part holds at least one banner,
+    as many budget lines as banners (a console may carry each line twice),
+    and every budget line of the value WANT. NODES is parse_tree's list.
+    Returns one (what, verdict, detail)."""
+    what = "every OHCI start with the OUT packet budget %d (RdcUsbOhciOutPackets)" % want
+    ctl = [n[1] for n in nodes if n[0] == 0 and n[4].upper().startswith(CTL["ohci"]["pci"])]
+    if not ctl:
+        return (what, FAIL, "no OHCI controller node in the tree")
+    bound = re.compile(r"^host: node (\d+) .*?(AddDevice|start device|stop) -> (\S+)\r?$")
+    lines = log.replace("\r\n", "\n").split("\n")
+    since, starts = {}, []
+    for i, ln in enumerate(lines):
+        m = bound.match(ln)
+        if not m or int(m.group(1)) not in ctl:
+            continue
+        node, kind, status = int(m.group(1)), m.group(2), m.group(3)
+        if kind == "start device" and status == "0":
+            part = "\n".join(lines[since.get(node, 0):i])
+            banners = len(re.findall(r"ohci: \d+ ports, revision", part))
+            budgets = re.findall(r"ohci: OUT transfers in parts of at most (\d+) packets$", part, re.M)
+            starts.append((node, banners, budgets))
+        since[node] = i + 1
+    good = bool(starts) and all(b > 0 and len(g) == b and all(v == str(want) for v in g) for _, b, g in starts)
+    return (what, PASS if good else FAIL,
+            "; ".join("node %d start: %d banner(s), budget %s" % s for s in starts) or "no start of an OHCI node")
+
+
 def tree_under(nodes, i):
     """The nodes below nodes[i]: those after it that are indented deeper, up
     to the next node at its depth or less."""
@@ -731,6 +766,12 @@ def nt_checks(leg, inf_text, texts, system="nt40"):
     order = re.findall(r"^host: %s matches PCI (\d+:[0-9a-f]+\.\d+)" % name, log, re.M)
     add("the host matched %d controller(s) to %s" % (len(spec["ctl"]), name), len(order) == len(spec["ctl"]),
         "matched %s" % order)
+    # the leg's OUT packet budget in force at the controller's start, on every
+    # system (NT 4.0 by SETPKT.REG, the older ones by the floppy's INF):
+    # without it QEMU's OHCI stops the controller at the first write of more
+    # than 33 packets (rdc-usb-core record 0009)
+    if spec.get("outpackets"):
+        res.append(ohci_budget_check(log, parse_tree(tree), spec["outpackets"]))
     # the host writes "node N function NAME", "node N upper filter NAME" or
     # "node N NAME" before AddDevice, and "node N (raw)" or "node N NAME"
     # before start device: the rest of the line is read, not one word of it

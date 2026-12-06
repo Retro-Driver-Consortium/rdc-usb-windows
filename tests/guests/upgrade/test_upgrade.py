@@ -2244,6 +2244,8 @@ class UpgradeTest(unittest.TestCase):
                         self.assertEqual(env["RDCU_X98_SITE"], str(site_file))
                         self.assertEqual(env["GUESTQ_ID"], job)
                         self.assertEqual(env["GUESTQ_MACHINE"], site["queue_machine"])
+                        self.assertNotIn("RDCU_X98_RESUME_STORE", env)
+                        self.assertNotIn("RDCU_X98_RESUME_TAG", env)
                         keep = work.parent / "results" / job
                         (work.parent / "logs").mkdir()
                         write(work.parent / "logs" / (job + ".log"), "fixture\n")
@@ -2343,7 +2345,8 @@ class UpgradeTest(unittest.TestCase):
                     run.mkdir()
                     with patch.object(x98_bridge, "HERE", suite), \
                             patch.object(x98_bridge, "stage_assets"), \
-                            patch.dict(os.environ, {"GUESTQ_ID": job, "GUESTQ_MACHINE": "remote-worker"}), \
+                            patch.dict(os.environ, {"GUESTQ_ID": job, "GUESTQ_MACHINE": "remote-worker",
+                                                    "RDCU_X98_RESUME_STORE": "old", "RDCU_X98_RESUME_TAG": "final"}), \
                             patch.object(x98_bridge.subprocess, "run", side_effect=standalone):
                         self.assertEqual(x98_bridge.run_bridge(name, run, "unused"), gate_exit)
                     self.assertTrue((run / "x98-result.json").is_file())

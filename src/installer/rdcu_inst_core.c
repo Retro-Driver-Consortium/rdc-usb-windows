@@ -3285,7 +3285,9 @@ const int instValueCount = (int)(sizeof(instValues) / sizeof(instValues[0]));
 const char *const instClassMwValues[] = {
     "RdcUsbUasMaxCommands",
     "RdcUsbUasFixedTag",
-    "RdcUsbUasMaxPieceKB"
+    "RdcUsbUasMaxPieceKB",
+    "RdcUsbUasPerf",
+    "RdcUsbUasMaxRequestKB"
 };
 
 const int instClassMwValueCount =
@@ -4408,7 +4410,7 @@ int inst_boot_path(const char *s)
            s[1] == ':' && s[2] == '\\' && !strpbrk(s + 3, "\":<>|?*/");
 }
 
-#ifndef RDCU_SCOPE_98UP
+#ifndef RDCU_NOBOOT
 static int boot_path_arg(char *dest, const char *s)
 {
     if (*dest || !inst_boot_path(s)) return 0;
@@ -4432,7 +4434,7 @@ int inst_boot_pending_allowed(int read, int plan)
     return read < 0 && plan < 0;
 }
 
-#ifndef RDCU_SCOPE_98UP
+#ifndef RDCU_NOBOOT
 static int boot_parse(const char *a, INST_BOOT *b)
 {
     int i;
@@ -4506,7 +4508,7 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
     err[0] = '\0';
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
         if ((*a == '/' || *a == '-') &&
             (inst_starts(a + 1, "boot") || inst_eq(a + 1, "w9x") ||
              inst_eq(a + 1, "convert") || inst_eq(a + 1, "restore") ||
@@ -7551,7 +7553,8 @@ const char *inst_family_dir(int fam)
     case INST_FAM_NT86: return "nt-x86";
     case INST_FAM_NT64: return "nt-x64";
 #ifndef RDCU_SCOPE_98UP
-    case INST_FAM_WW:   return "winwdm";
+    case INST_FAM_95:   return "95";
+    case INST_FAM_NT34: return "nt3-4";
 #endif
     default:            return NULL;
     }
@@ -7576,60 +7579,71 @@ int inst_family_of_dir(const char *name)
 /* Record 36 section 6.2's table. Local names are 3.3.0.0's flavour
  * directories' (x86 filter in nt\ with its own xhcicm.sys, x64 filter at
  * the root); the download's paths are 3.4.0.0's family folders. The
- * fourth path is winwdm\'s, the files NT 3.1 to 4.0's install copies
- * (design record 0057, section 6; question 1263); a row without one has
- * none there. */
+ * fourth path is 95\'s, Windows 95's, and the fifth nt3-4\'s, NT 3.1 to
+ * 4.0's, which replace the one folder winwdm\ held (design record 0053,
+ * section 11; design record 0057, section 6; question 1263; maintainers:
+ * "95\ and nt3-4\ (Recommended)"). A class file carried for them is in
+ * USBDRV\<class>\95\ or USBDRV\<class>\nt3-4\, a path from the package's
+ * root, as the other families' USBDRV paths are; a row without a fourth or
+ * fifth path has none there. */
 const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuxhci.inf",   { "rdcuxhci.inf", "rdcuxhci.inf", "rdcuxhci.inf" } },
     { "rdcuxhci.sys",   { "rdcuxhci.sys", "rdcuxhci.sys", "rdcuxhci.sys",
-                          "rdcuxhci.sys" } },
-    { "rdcuxhcw.inf",   { NULL, NULL, NULL, "rdcuxhcw.inf" } },
-    { "rdcuehcw.inf",   { NULL, NULL, NULL, "rdcuehcw.inf" } },
-    { "rdcuehci.sys",   { NULL, NULL, NULL, "rdcuehci.sys" } },
-    { "rdcucmw.inf",    { NULL, NULL, NULL, "rdcucmw.inf" } },
+                          "rdcuxhci.sys", "rdcuxhci.sys" } },
+    { "rdcuxhcw.inf",   { NULL, NULL, NULL, "rdcuxhcw.inf", "rdcuxhcw.inf" } },
+    { "rdcuehcw.inf",   { NULL, NULL, NULL, "rdcuehcw.inf", "rdcuehcw.inf" } },
+    { "rdcuehci.sys",   { NULL, NULL, NULL, "rdcuehci.sys", "rdcuehci.sys" } },
+    { "rdcucmw.inf",    { NULL, NULL, NULL, "rdcucmw.inf", "rdcucmw.inf" } },
     /* Design record 0066, section 5.7: the tunnel ports' filter for
-     * HOSTCTL on NT 3.1 to 4.0, under a name Windows 95 never reads. */
-    { "rdcucmf.inx",    { NULL, NULL, NULL, "rdcucmf.inx" } },
-    { "rdcuusbd.sys",   { NULL, NULL, NULL, "rdcuusbd.sys" } },
+     * HOSTCTL on NT 3.1 to 4.0, under a name Windows 95 never reads, so
+     * in nt3-4\ alone. */
+    { "rdcucmf.inx",    { NULL, NULL, NULL, NULL, "rdcucmf.inx" } },
+    { "rdcuusbd.sys",   { NULL, NULL, NULL, "rdcuusbd.sys", "rdcuusbd.sys" } },
     /* Design record 0071; roadmap tasks 25.5 and 17.1: rdc-usb-function-drivers'
      * HID minidriver and its HID class stand-in, the storage front end with
-     * its port driver pair and the serial front end, in winwdm\ for Windows
-     * 95 and NT 3.1 to 4.0, where the older systems' install of design
-     * record 0057 copies them. */
-    { "rdcuhdu.inf",  { NULL, NULL, NULL, "rdcuhdu.inf" } },
-    { "rdcuhdu.sys",  { NULL, NULL, NULL, "rdcuhdu.sys" } },
-    { "hidclass.sys", { NULL, NULL, NULL, "hidclass.sys" } },
-    { "rdcumscw.inf", { NULL, NULL, NULL, "rdcumscw.inf" } },
-    { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, NULL } },
-    { "rdcumsiw.inf", { NULL, NULL, NULL, "rdcumsiw.inf" } },
-    { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "rdcumsio.pdr" } },
-    { "rdcunetw.inf", { NULL, NULL, NULL, "rdcunetw.inf" } },
-    { "rdcuauwn.inf", { NULL, NULL, NULL, "rdcuauwn.inf" } },
-    { "rdcumdwn.inf", { NULL, NULL, NULL, "rdcumdwn.inf" } },
-    { "rdcumidi.sys", { "USBDRV\\midi\\98-me\\rdcumidi.sys", "USBDRV\\midi\\nt-x86\\rdcumidi.sys", "USBDRV\\midi\\nt-x64\\rdcumidi.sys", "rdcumidi.sys" } },
-    { "rdcuprnw.inf", { NULL, NULL, NULL, "rdcuprnw.inf" } },
-    { "rdcuprn.sys", { "USBDRV\\printer\\98-me\\rdcuprn.sys", NULL, NULL, "rdcuprn.sys" } },
-    { "rdcuprmn.dll", { "USBDRV\\printer\\98-me\\rdcuprmn.dll", NULL, NULL, "rdcuprmn.dll" } },
-    { "rdcuserw.inf", { NULL, NULL, NULL, "rdcuserw.inf" } },
-    { "rdcuser.sys",  { "USBDRV\\serial\\98-me\\rdcuser.sys", "USBDRV\\serial\\nt-x86\\rdcuser.sys", NULL, "rdcuser.sys" } },
+     * its port driver pair and the serial front end, for Windows 95 and
+     * NT 3.1 to 4.0, where the older systems' install of design record 0057
+     * copies them, each in USBDRV\<class>\95\ or \nt3-4\ (the HID and the
+     * hosted networking files too: maintainers: "Move under USBDRV"). The
+     * port driver pair is Windows 95's alone. */
+    { "rdcuhdu.inf",  { NULL, NULL, NULL, "USBDRV\\hid\\95\\rdcuhdu.inf", "USBDRV\\hid\\nt3-4\\rdcuhdu.inf" } },
+    { "rdcuhdu.sys",  { NULL, NULL, NULL, "USBDRV\\hid\\95\\rdcuhdu.sys", "USBDRV\\hid\\nt3-4\\rdcuhdu.sys" } },
+    { "hidclass.sys", { NULL, NULL, NULL, "USBDRV\\hid\\95\\hidclass.sys", "USBDRV\\hid\\nt3-4\\hidclass.sys" } },
+    { "rdcumscw.inf", { NULL, NULL, NULL, "USBDRV\\storage\\95\\rdcumscw.inf", "USBDRV\\storage\\nt3-4\\rdcumscw.inf" } },
+    { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, NULL, NULL } },
+    { "rdcumsiw.inf", { NULL, NULL, NULL, "USBDRV\\storage\\95\\rdcumsiw.inf", NULL } },
+    { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "USBDRV\\storage\\95\\rdcumsio.pdr", NULL } },
+    { "rdcunetw.inf", { NULL, NULL, NULL, "USBDRV\\network\\95\\rdcunetw.inf", "USBDRV\\network\\nt3-4\\rdcunetw.inf" } },
+    /* Hosted audio and MIDI (design record 0097): the NT INFs and the
+     * Windows 95 INFs, each with its class's image. */
+    { "rdcuauwn.inf", { NULL, NULL, NULL, NULL, "USBDRV\\audio\\nt3-4\\rdcuauwn.inf" } },
+    { "rdcumdwn.inf", { NULL, NULL, NULL, NULL, "USBDRV\\midi\\nt3-4\\rdcumdwn.inf" } },
+    { "rdcuau95.inf", { NULL, NULL, NULL, "USBDRV\\audio\\95\\rdcuau95.inf", NULL } },
+    { "rdcumd95.inf", { NULL, NULL, NULL, "USBDRV\\midi\\95\\rdcumd95.inf", NULL } },
+    { "rdcumidi.sys", { "USBDRV\\midi\\98-me\\rdcumidi.sys", "USBDRV\\midi\\nt-x86\\rdcumidi.sys", "USBDRV\\midi\\nt-x64\\rdcumidi.sys", "USBDRV\\midi\\95\\rdcumidi.sys", "USBDRV\\midi\\nt3-4\\rdcumidi.sys" } },
+    { "rdcuprnw.inf", { NULL, NULL, NULL, "USBDRV\\printer\\95\\rdcuprnw.inf", "USBDRV\\printer\\nt3-4\\rdcuprnw.inf" } },
+    { "rdcuprn.sys", { "USBDRV\\printer\\98-me\\rdcuprn.sys", NULL, NULL, "USBDRV\\printer\\95\\rdcuprn.sys", "USBDRV\\printer\\nt3-4\\rdcuprn.sys" } },
+    { "rdcuprmn.dll", { "USBDRV\\printer\\98-me\\rdcuprmn.dll", NULL, NULL, "USBDRV\\printer\\95\\rdcuprmn.dll", "USBDRV\\printer\\nt3-4\\rdcuprmn.dll" } },
+    { "rdcuserw.inf", { NULL, NULL, NULL, "USBDRV\\serial\\95\\rdcuserw.inf", "USBDRV\\serial\\nt3-4\\rdcuserw.inf" } },
+    { "rdcuser.sys",  { "USBDRV\\serial\\98-me\\rdcuser.sys", "USBDRV\\serial\\nt-x86\\rdcuser.sys", NULL, "USBDRV\\serial\\95\\rdcuser.sys", "USBDRV\\serial\\nt3-4\\rdcuser.sys" } },
     { "rdcuxhci.cat",   { NULL, NULL, "rdcuxhci.cat" } },
     { "rdcuhlpr.sys", { NULL, "rdcuhlpr.sys", NULL } },
     /* Design record 0072, section 2.2: the storage front end, carried in
      * 98-me\ and read at the package check (nusbHaveDriver); its image
-     * also in winwdm\ (design record 0071), one row for both, since
-     * inst_pkg_rel reads the first row of a name. */
+     * also in USBDRV\storage\95\ and \nt3-4\ (design record 0071), one
+     * row for all, since inst_pkg_rel reads the first row of a name. */
     { "rdcumsc.inf",  { "rdcumsc.inf",  NULL, NULL } },
-    { "rdcumsc.sys",  { "rdcumsc.sys",  NULL, NULL, "rdcumsc.sys" } },
+    { "rdcumsc.sys",  { "rdcumsc.sys",  NULL, NULL, "USBDRV\\storage\\95\\rdcumsc.sys", "USBDRV\\storage\\nt3-4\\rdcumsc.sys" } },
     { "RdcUsb-test.cer", { NULL, NULL, "RdcUsb-test.cer" } },
     { "rdcucm.inf",   { "cm\\rdcucm.inf", "cm\\rdcucm.inf", "cm\\rdcucm.inf" } },
     { "rdcucm.sys",   { "cm\\rdcucm.sys", "cm\\rdcucm.sys", "cm\\rdcucm.sys",
-                        "rdcucm.sys" } },
+                        "rdcucm.sys", "rdcucm.sys" } },
     { "rdcucm.cat",   { NULL, NULL, "cm\\rdcucm.cat" } },
     { "nt\\rdcucmf.inf", { NULL, "cm\\rdcucmf.inx", NULL } },
     { "nt\\rdcucm.sys",  { NULL, "cm\\rdcucm.sys", NULL } },
     { "rdcucmf.inf",  { NULL, NULL, "cm\\rdcucmf.inx" } },
     { "rdcucmf.cat",  { NULL, NULL, "cm\\rdcucmf.cat" } },
-    { "RDCUPFW.VXD",  { "cm\\RDCUPFW.VXD", NULL, NULL, "RDCUPFW.VXD" } },
+    { "RDCUPFW.VXD",  { "cm\\RDCUPFW.VXD", NULL, NULL, "RDCUPFW.VXD", NULL } },
     { "RDCUPFW.SYS",  { NULL, "cm\\RDCUPFW.SYS", NULL } },
     /* USBDRV paths are relative to the package root. */
     { "rdcuas.inf", { "USBDRV\\uas\\98-me\\rdcuas.inf", "USBDRV\\uas\\nt-x86\\rdcuas.inf", "USBDRV\\uas\\nt-x64\\rdcuas.inf" } },
@@ -7658,7 +7672,7 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcurtsm.inf", { "USBDRV\\storage\\98-me\\rdcurtsm.inf", NULL, NULL } },
     { "USBDRV\\storage\\98-me\\rdcumsc.sys", { "USBDRV\\storage\\98-me\\rdcumsc.sys", NULL, NULL } },
     { "rdcuaud.inf", { "USBDRV\\audio\\98-me\\rdcuaud.inf", "USBDRV\\audio\\nt-x86\\rdcuaud.inf", "USBDRV\\audio\\nt-x64\\rdcuaud.inf" } },
-    { "rdcuaud.sys", { "USBDRV\\audio\\98-me\\rdcuaud.sys", "USBDRV\\audio\\nt-x86\\rdcuaud.sys", "USBDRV\\audio\\nt-x64\\rdcuaud.sys", "rdcuaud.sys" } },
+    { "rdcuaud.sys", { "USBDRV\\audio\\98-me\\rdcuaud.sys", "USBDRV\\audio\\nt-x86\\rdcuaud.sys", "USBDRV\\audio\\nt-x64\\rdcuaud.sys", "USBDRV\\audio\\95\\rdcuaud.sys", "USBDRV\\audio\\nt3-4\\rdcuaud.sys" } },
     { "rdcuaud.cat", { NULL, NULL, "USBDRV\\audio\\nt-x64\\rdcuaud.cat" } },
     { "rdcuvdu.inf", { "USBDRV\\video\\98-me\\rdcuvdu.inf", "USBDRV\\video\\nt-x86\\rdcuvdu.inf", NULL } },
     { "rdcuvdu.sys", { "USBDRV\\video\\98-me\\rdcuvdu.sys", "USBDRV\\video\\nt-x86\\rdcuvdu.sys", NULL } },
@@ -7672,7 +7686,8 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcunet.inf",  { "cm\\tbnet\\rdcunet.inf", "cm\\tbnet\\rdcunet.inf",
                         "cm\\tbnet\\rdcunet.inf" } },
     { "rdcunet.sys",  { "cm\\tbnet\\rdcunet.sys", "cm\\tbnet\\rdcunet.sys",
-                        "cm\\tbnet\\rdcunet.sys", "rdcunet.sys" } },
+                        "cm\\tbnet\\rdcunet.sys", "USBDRV\\network\\95\\rdcunet.sys",
+                        "USBDRV\\network\\nt3-4\\rdcunet.sys" } },
     { "rdcunet6.sys", { NULL, "cm\\tbnet\\rdcunet6.sys",
                         "cm\\tbnet\\rdcunet6.sys" } },
     { "rdcunet.cat",  { NULL, NULL, "cm\\tbnet\\rdcunet.cat" } }
@@ -7690,7 +7705,7 @@ const char *inst_pkg_rel(int fam, const char *local)
     for (i = 0; i < instPkgFileCount; i++) {
         if (inst_eq(instPkgFiles[i].Local, local)) {
 #ifdef RDCU_SCOPE_98UP
-            if (fam == INST_FAM_WW) return NULL;
+            if (fam == INST_FAM_95 || fam == INST_FAM_NT34) return NULL;
 #endif
             return instPkgFiles[i].Fam[fam];
         }

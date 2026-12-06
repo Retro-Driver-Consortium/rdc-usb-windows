@@ -178,6 +178,8 @@ foreach ($file in $files) {
             if ($file -eq "tests/guests/fdset/FDOWN.INF") { continue }
             # A guest-upgrade fixture stands for an older shipped media INF, not a stamped source.
             if ($file -eq "tests/guests/upgrade/fixtures/9x-media.inf") { continue }
+            # A hosted fixture of a third-party INF is not a stamped source of ours.
+            if ($file -eq "tests/guests/installer/fixtures/hidusbf-hosted.inf") { continue }
             if ($source -notmatch '(?mi)^[ \t]*DriverVer[ \t]*=') { continue }
             $hasVersionSource = $true
             Require-One $file $source '(?mi)^[ \t]*DriverVer[ \t]*=([^;\r\n]*)' "$script:DriverVerToken,$script:WindowsVersionToken"

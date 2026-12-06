@@ -8,7 +8,8 @@
 #       [-Report]
 #
 # With no -Path, check build outputs under out\, including hidden binaries.
-# A 98-up scan skips the full-scope NT 3.1/3.5 installer window and Tree.
+# A 98-up scan skips the NT 3.1/3.5 installer window and Tree of the full and
+# noboot scopes; a noboot scan holds the installer to the full scope's lists.
 # BOOT download staging uses its own checks and, with the converter build,
 # its own allowlists (design record 0002, section 9.8). A binary beneath
 # a flavour folder (release or qemu) is checked for the nearest enclosing
@@ -96,7 +97,7 @@ param(
 
     # Print each image's imports and check nothing.
     [switch]$Report,
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full"
 )
 
@@ -930,7 +931,7 @@ if (-not $Report) {
            Args = @{ NotOn = "is not defined by its module on"; NotAny = "is in no row of the table (run scripts\gap\win16exports.py again)" };
            Fail = "a list holds a row its systems do not define, or under another name:"; Ok = "every row defined under its name on each system named" }
     )
-    if ($ReleaseScope -eq "full" -and $BootConverter -eq "") {
+    if ($ReleaseScope -ne "98-up" -and $BootConverter -eq "") {
         $maps += @{ Map = "systems-tree-early.list"; Table = "docs\gap-analysis\user-exports.csv"; Args = @{};
                     Fail = "an early NT list holds a row missing on NT 3.1 or 3.5:"; Ok = "every row exported on NT 3.1 and 3.5" }
     }
@@ -1107,6 +1108,8 @@ foreach ($bin in $Path) {
     $imageScope = $ReleaseScope
     if ([System.IO.Path]::GetFullPath($bin) -match '(^|[\\/])installer-98-up[\\/]') {
         $imageScope = "98-up"
+    } elseif ([System.IO.Path]::GetFullPath($bin) -match '(^|[\\/])installer-noboot[\\/]') {
+        $imageScope = "noboot"
     }
 
     $list = Join-Path $ListDir ("{0}-{1}.allow" -f $name, $img.Arch)
@@ -1120,7 +1123,7 @@ foreach ($bin in $Path) {
     if ($BootConverter -eq "" -and $kind -eq "PE" -and
         $img.Arch -eq "x86" -and $name -in @("setup.exe", "rdcuwiz.exe", "rdcuinst.exe", "rdcuscr.exe", "rdcufin.exe")) {
         $subsystem = if ($name -in @("rdcuinst.exe", "rdcuscr.exe")) { 3 } else { 2 }
-        $major, $minor = if ($imageScope -eq "full" -and $name -in @("setup.exe", "rdcuinst.exe", "rdcuscr.exe")) {
+        $major, $minor = if ($imageScope -ne "98-up" -and $name -in @("setup.exe", "rdcuinst.exe", "rdcuscr.exe")) {
             3, 10
         } else {
             4, 0
@@ -1136,8 +1139,8 @@ foreach ($bin in $Path) {
     }
     if ($BootConverter -eq "" -and $name -in $earlyNames) {
         $earlyName = $name.ToUpperInvariant()
-        if ($imageScope -ne "full") {
-            $failures.Add("${bin}: $earlyName belongs to the full scope.")
+        if ($imageScope -eq "98-up") {
+            $failures.Add("${bin}: $earlyName belongs to the full and noboot scopes.")
         } elseif ($img.Arch -ne "x86" -or $img.Subsystem -ne 2 -or
                   $img.SubsystemMajor -ne 3 -or $img.SubsystemMinor -ne 10 -or
                   $img.OsMajor -ne 3 -or $img.OsMinor -ne 10) {

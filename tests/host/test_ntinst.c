@@ -5,9 +5,9 @@
  * keys it gives each hosted driver, the boxes' filter (among the fixtures
  * one ticked and one unticked type sharing rdcuehci.sys, the unticked
  * type's controller ids absent from HardwareIds and from AddReg), the
- * reads before any change (WINUSB's NT driver, Services\<NAME>), the end's
+ * reads before any change (Services\<NAME>), the end's
  * restart, usbd.sys, the install's record and the uninstall's rule; and
- * the repository's own older systems' INFs, staged as winwdm. This
+ * the repository's own older systems' INFs, staged as nt3-4. This
  * project's own suite.
  *
  * C89, built by tests/run-host-tests.ps1. */
@@ -21,9 +21,9 @@
 #include "../installer/rdcu_inst_core.h"
 
 #ifdef _WIN32
-#define WW_DIR "..\\winwdm\\"
+#define WW_DIR "..\\nt3-4\\"
 #else
-#define WW_DIR "../winwdm/"
+#define WW_DIR "../nt3-4/"
 #endif
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -577,8 +577,12 @@ static void test_audio(void)
     }
     for (i = 0; i < NTI_AUDIO_FILES; i++) {
         const char *native = inst_pkg_rel(INST_FAM_9X, files[i]);
-        CHECK(inst_pkg_rel(INST_FAM_WW, files[i]) != NULL,
-              "audio file carried in winwdm");
+        /* The images are in both folders, an INF in the folder of its own
+         * system: the NT ones, rdcuauwn.inf and rdcumdwn.inf, in nt3-4. */
+        CHECK(inst_pkg_rel(INST_FAM_NT34, files[i]) != NULL &&
+              (inst_pkg_rel(INST_FAM_95, files[i]) != NULL) ==
+              (strstr(files[i], ".sys") != NULL),
+              "audio file carried for nt3-4, its image for 95 too");
         if (inst_eq(files[i], "rdcumidi.sys")) {
             CHECK(native != NULL &&
                   inst_eq(native, "USBDRV\\midi\\98-me\\rdcumidi.sys"),
@@ -1025,30 +1029,6 @@ static void test_gb(void)
 
 static void test_reads(void)
 {
-    char t[512];
-
-    /* Question 1193's fixtures: never installed; Start 4 with the driver
-     * still running. */
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_ABSENT, NTI_ABSENT, NTI_ABSENT, 0, 0), NTI_WU_NONE,
-             "WINUSB never installed: the run goes on");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_ACTIVE, NTI_PRESENT, NTI_PRESENT, 4, 4), NTI_WU_THERE,
-             "Start 4 with the driver still running: stop");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_STOPPED, NTI_PRESENT, NTI_PRESENT, 4, 4), NTI_WU_NONE,
-             "disabled and stopped: the run goes on");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_STOPPED, NTI_PRESENT, NTI_PRESENT, 4, 3), NTI_WU_THERE,
-             "stopped with Start 3: there");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_STOPPED, NTI_PRESENT, NTI_ABSENT, 0, 0), NTI_WU_THERE,
-             "a key with no Start: there");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_STOPPED, NTI_PRESENT, NTI_PRESENT, 1, 4), NTI_WU_THERE,
-             "a Start that is not a REG_DWORD: there");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_ABSENT, NTI_UNREAD, NTI_ABSENT, 0, 0), NTI_WU_UNREAD,
-             "a key that cannot be read: stop");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_UNREAD, NTI_ABSENT, NTI_ABSENT, 0, 0), NTI_WU_UNREAD,
-             "the Service Control Manager's answer not read: stop");
-    CHECK_EQ(inst_nt_winusb(NTI_SCM_STOPPED, NTI_PRESENT, NTI_UNREAD, 0, 0), NTI_WU_UNREAD,
-             "Start not read: stop");
-    inst_nt_winusb_text("winusbnt", NTI_WU_THERE, t, sizeof(t));
-    CHECK(strstr(t, "winusbnt") != NULL && strstr(t, "Nothing has been changed.") != NULL, "the stop names the service");
     /* Services\<NAME> (question 1321). */
     CHECK_EQ(inst_nt_svc_clash(NTI_ABSENT, NTI_ABSENT, 0, 0), 0, "no key: no clash");
     CHECK_EQ(inst_nt_svc_clash(NTI_PRESENT, NTI_ABSENT, 0, 0), 0, "settings only: no clash");

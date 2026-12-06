@@ -359,7 +359,14 @@
         "block": "files-install",
         "sections": {
           "c:\\rdcusb": [
-            "rdcuxhci.inf"
+            "rdcuinst.exe"
+          ],
+          "c:\\windows\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys"
+          ],
+          "oem infs": [
+            "oem0.inf"
           ],
           "drivers": [
             "rdcuxhci.sys"
@@ -402,7 +409,12 @@
         "block": "files-install",
         "sections": {
           "c:\\rdcusb": [
-            "rdcuxhci.inf"
+            "rdcuinst.exe"
+          ]
+        },
+        "absent": {
+          "drivers": [
+            "rdcuxhci.sys"
           ]
         }
       }

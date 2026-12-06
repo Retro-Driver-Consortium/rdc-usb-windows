@@ -132,7 +132,7 @@ Which absences are absences rather than failed reads, for step 3's code: a missi
 
 ## 8. The fixtures
 
-`tests/host/fixtures/winusb95/` holds sample `SYSTEM.INI`, `CONFIG.SYS` and `REGEDIT4` registry exports for the marks, for the absence of each, and for the shapes that must not count, each named and expected in its `README.md`. They are samples cut from these facts, not exports from an installed Windows 95.
+The samples once kept in `tests/host/fixtures/winusb95/` (`SYSTEM.INI`, `CONFIG.SYS` and `REGEDIT4` registry exports for the marks) are removed with the installer's check (question 2160, maintainers: "Drop the detection"); the facts above stand as a record of what WINUSB writes.
 
 ## Not read
 

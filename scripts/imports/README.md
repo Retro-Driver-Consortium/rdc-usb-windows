@@ -54,7 +54,9 @@ Named today: `setup.exe-x86.allow`, `rdcuwiz.exe-x86.allow`, `rdcuinst.exe-x86.a
 
 The full scope links x86 `SETUP.EXE`, `RDCUINST.EXE` and `RDCUSCR.EXE`
 with PE subsystem version 3.10 because the NT 3.1 loader refuses 4.0
-before entry. The 98-up scope keeps 4.0 for these images (record 0115).
+before entry. The noboot scope (the older systems carried, no USB boot)
+does the same and is held to the full scope's lists. The 98-up scope keeps
+4.0 for these images (record 0115).
 The import check enforces the subsystem kind and version. The NT 3.1
 export comparisons measure binding only.
 

@@ -6,7 +6,7 @@
  * WINWDM.386, which takes a devnode whose software key names DevLoader
  * *WDMKIT (design record 0053, section 3). The installer, once design
  * record 0054's check has found rdc-winwdm, puts the older systems' INFs of
- * the package's winwdm\ folder where Windows 95 looks for an INF, places
+ * the package's 95\ folder (and USBDRV\<class>\95\) where Windows 95 looks for an INF, places
  * rdcuusbd.sys as usbd.sys where the system has none (design record 0024,
  * sections 8 and 9), and has the Win16 helper RDCUDI.EXE install each
  * ticked controller from those INFs through SETUPX.DLL, as on 98 SE
@@ -33,8 +33,9 @@
 #include "rdcu_inst_stk.h"
 
 /* The package's folder for these systems and its files (design record
- * 0053, section 11; scripts\make-packages.ps1, winwdm\). */
-#define W95_FOLDER      "winwdm"
+ * 0053, section 11; scripts\make-packages.ps1, 95\; the class files are in
+ * USBDRV\<class>\95\, by instPkgFiles). */
+#define W95_FOLDER      "95"
 #define W95_INF_XHCI    "rdcuxhcw.inf"
 #define W95_INF_EHCI    "rdcuehcw.inf"
 #define W95_INF_CM      "rdcucmw.inf"
@@ -64,7 +65,7 @@ const char *inst_w95_ours(int type);
 
 /* The switches the Windows 95 route takes (question 1331): /uninstall,
  * /list, /yes, /defaults, /force, /nopause, /log, /dir (read, not used:
- * the route reads winwdm\), the console's word and the four boxes'
+ * the route reads 95\), the console's word and the four boxes'
  * switches (with /usb, which /xhci sets). NULL when every switch given is
  * one of these, else the refusal's text. */
 const char *inst_w95_switches(const INST_OPTS *o);
@@ -81,54 +82,6 @@ int inst_w95_supp(int ntkern);
 /* The user's text for a verdict, path the file looked for. */
 void inst_w95_supp_text(int verdict, const char *path, char *out, size_t cap);
 
-/* ---- design record 0061, section 5; question 1434: WINUSB installed ---------- */
-
-/* WINUSB on Windows 95 is a Plug and Play VxD, loaded by a SYSTEM.INI line,
- * perhaps with its DOS driver in CONFIG.SYS, and named by a controller's
- * driver key (docs\gap-analysis\winusb-95-install.md, the three marks; the
- * samples are in tests\host\fixtures\winusb95\). Present when any one of the
- * three marks is read; absent when all three were read and none is; a read
- * that fails stops the run, as the supplement's check does. */
-
-/* SYSTEM.INI's text (bytes long): 1 when a "device=" line of the [386Enh]
- * section names winusb.vxd, by its base name without case (a path allowed),
- * else 0. A commented line, another section's line and other VxDs
- * (WIN4G.VXD) are not the mark. -1 where no mark was found and a line was
- * longer than the 511 characters read: the rest of it was not read. */
-int inst_w95_wu_ini(const char *text, size_t bytes);
-
-/* CONFIG.SYS's text (bytes long): 1 when a DEVICE= or DEVICEHIGH= line
- * names WINUSB.SYS, by its base name without case, its options (and a /L:
- * or SIZE= token before the path) ignored, else 0. A REM or ';' line is not
- * a CONFIG.SYS line. -1 as for SYSTEM.INI's reader, a line cut short and no
- * mark found. */
-int inst_w95_wu_cfg(const char *text, size_t bytes);
-
-/* A controller's driver key's DevLoader value (HKLM\System\CurrentControl
- * Set\Services\Class\<Driver>, the Driver its Enum key names): 1 when it is
- * WINUSB.VXD without case, else 0 ("" none, "*NTKERN" Windows' own). */
-int inst_w95_wu_reg(const char *devLoader);
-
-/* The mark of one controller: 0 where it has no Driver value (nothing
- * serves it, as on 98 SE and ME); -1 where the driver key its Driver value
- * names could not be opened (a failed read, not an absence); else
- * inst_w95_wu_reg over the key's DevLoader. */
-int inst_w95_wu_regmark(int hasDriver, int keyGone, const char *devLoader);
-
-#define W95_WU_ABSENT   0   /* all three read, none is the mark          */
-#define W95_WU_PRESENT  1   /* WINUSB is installed: the run stops        */
-#define W95_WU_UNREAD   2   /* a read failed and no mark was found: stops */
-
-/* The verdict from the three marks, each 1 present, 0 absent, -1 not read:
- * present when any one is 1 (a failed read elsewhere changes nothing), else
- * unread when any is -1, else absent. */
-int inst_w95_winusb(int ini, int cfg, int reg);
-/* The user's text for a verdict; ini, cfg and reg as given to
- * inst_w95_winusb say where it was found or which read failed. It names
- * WINUSB and its uninstaller, UNINUSB, and says nothing has been changed. */
-void inst_w95_winusb_text(int verdict, int ini, int cfg, int reg, char *out,
-                          size_t cap);
-
 /* ---- the controllers --------------------------------------------------------- */
 
 #define W95_DESC_CHARS  128
@@ -141,7 +94,7 @@ typedef struct W95_CTL {
     char Id[INST_ID_CHARS];
     char Desc[W95_DESC_CHARS];
     char DevLoader[STK_NAME_CHARS]; /* the driver key's DevLoader, ""
-                                       none (inst_w95_wu_reg)           */
+                                       none                             */
     char Service[STK_NAME_CHARS];   /* the driver key's NTMPDriver without
                                        its extension, else its DevLoader;
                                        "" none                          */

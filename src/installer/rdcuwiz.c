@@ -6176,7 +6176,7 @@ static int CALLBACK sheet_cb(HWND h, UINT msg, LPARAM lp)
 
 static const int installOrder[] = {
     P_WELCOME, P_UPGRADE, P_COMP,
-#ifndef RDCU_SCOPE_98UP
+#ifndef RDCU_NOBOOT
     P_BOOT,
 #endif
     P_TBT, P_BASIC, P_CLASS, P_MFR,
@@ -6925,7 +6925,7 @@ static void st_boot_layout(HWND parent)
 
     st(c != NULL && b != NULL, "boot layout creates both pages");
     if (!c || !b) goto done;
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
     st(installOrder[2] == P_COMP && installOrder[3] == P_TBT,
        "the scoped wizard omits the fallback page");
     comp_layout(c);
@@ -8506,7 +8506,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmdLine, int show)
      * taken out before the engine reads the switches. */
     asked = inst_una_cmd_on(gArgc, gArgv);
     stripped = inst_una_strip(&gArgc, gArgv);
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     {
         const char *message = inst_eng_scope_refusal();
 

@@ -158,6 +158,7 @@ void __cpuid(int info[4], int leaf);
 #include "../include/rdcu_version.h"
 #include "rdcu_tr_log.h"
 #include "../include/rdcu_qry.h"
+#include "../include/rdcu_hcdperf_snap.h"
 #include "rdcu_tr_net.h"
 #include "rdcu_tr_cmsw.h"
 #include "rdcu_tr_reg.h"
@@ -5777,6 +5778,25 @@ static double xs_us(unsigned long lo, unsigned long hi, double perUs)
     return ((double)hi * 4294967296.0 + (double)lo) / perUs;
 }
 
+/* Counts per microsecond from XSTAT's two (count, system time) pairs. */
+static double xs_clock(const unsigned char *s, double *dTime)
+{
+    double dTsc;
+
+#define XW(i) get32(s, (i) * 4)
+    dTsc = (double)XW(SNAP_XS_TSC_NOW + 1) * 4294967296.0 +
+           (double)XW(SNAP_XS_TSC_NOW) -
+           ((double)XW(SNAP_XS_TSC_START + 1) * 4294967296.0 +
+            (double)XW(SNAP_XS_TSC_START));
+    *dTime = (double)XW(SNAP_XS_TIME_NOW + 1) * 4294967296.0 +
+            (double)XW(SNAP_XS_TIME_NOW) -
+            ((double)XW(SNAP_XS_TIME_START + 1) * 4294967296.0 +
+             (double)XW(SNAP_XS_TIME_START));
+    return (*dTime >= 10000000.0 && dTsc > 0.0)
+                ? dTsc / (*dTime / 10.0) : 0.0;
+#undef XW
+}
+
 /* One measured interval: count, mean and longest. */
 static void xs_time(const char *name, const unsigned char *p,
                     unsigned long at, double perUs)
@@ -6100,7 +6120,6 @@ static void print_xstat(const unsigned char *hcd, unsigned long hcdBytes)
     unsigned long recWords;
     unsigned long r;
     unsigned long v;
-    double dTsc;
     double dTime;
     double perUs;
     const unsigned char *s;
@@ -6143,17 +6162,7 @@ static void print_xstat(const unsigned char *hcd, unsigned long hcdBytes)
     }
     s = hcd + SNAP_XSTAT_AT * 4;
 #define XW(i) get32(s, (i) * 4)
-    /* Counts per microsecond, from the two (count, system time) pairs. */
-    dTsc = (double)XW(SNAP_XS_TSC_NOW + 1) * 4294967296.0 +
-           (double)XW(SNAP_XS_TSC_NOW) -
-           ((double)XW(SNAP_XS_TSC_START + 1) * 4294967296.0 +
-            (double)XW(SNAP_XS_TSC_START));
-    dTime = (double)XW(SNAP_XS_TIME_NOW + 1) * 4294967296.0 +
-            (double)XW(SNAP_XS_TIME_NOW) -
-            ((double)XW(SNAP_XS_TIME_START + 1) * 4294967296.0 +
-             (double)XW(SNAP_XS_TIME_START));
-    perUs = (dTime >= 10000000.0 && dTsc > 0.0) ? dTsc / (dTime / 10.0)
-                                                : 0.0;
+    perUs = xs_clock(s, &dTime);
 
     /* Task 50.30: the heading built in parts and fitted (cl_end). */
     cl_add("\ntransfer size (task 36.21, since the controller's start");
@@ -7689,6 +7698,58 @@ static void print_isop(const unsigned char *image, unsigned long bytes)
  * so no reader believes a header another refused. `ext` is NULL when the
  * extension image is short or not the driver's size.
  */
+static const unsigned char *hcdperf_words(const unsigned char *hcd,
+                                          unsigned long bytes)
+{
+    unsigned long headBytes;
+
+    if (bytes < 8 || get32(hcd, 0) != SNAP_HCD_VERSION) {
+        return NULL;
+    }
+    headBytes = get32(hcd, 4);
+    if (headBytes < HCD_PERF_SNAP_HEAD_WORDS * 4 || headBytes > bytes ||
+        get32(hcd, (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_MARKER) * 4) !=
+            HCD_PERF_SNAP_MAGIC) {
+        return NULL;
+    }
+    return hcd + HCD_PERF_SNAP_AT * 4;
+}
+
+static void print_hcdperf(const unsigned char *hcd, unsigned long bytes)
+{
+    const unsigned char *p;
+    double dTime;
+
+    p = hcdperf_words(hcd, bytes);
+    if (p == NULL) {
+        comp("\nHCD performance counters: not in this driver.\n");
+        return;
+    }
+#define HP(i) get32(p, (i) * 4)
+    if (HP(HCD_PERF_SNAP_ENABLED) == 0) {
+        comp("\nHCD performance counters are off (RdcUsbUasPerf absent or 0).\n");
+        return;
+    }
+    comp("\nHCD performance counters (since controller start):\n");
+    comp_fit(4, "  Bounce pieces %lu, OUT bytes %.0f, IN bytes %.0f, "
+                 "refused for want of a block %lu\n",
+             HP(HCD_PERF_SNAP_BOUNCED),
+             xs_us(HP(HCD_PERF_SNAP_OUT), HP(HCD_PERF_SNAP_OUT + 1), 1.0),
+             xs_us(HP(HCD_PERF_SNAP_IN), HP(HCD_PERF_SNAP_IN + 1), 1.0),
+             HP(HCD_PERF_SNAP_REFUSED));
+    comp_fit(4, "  Core staging bytes %.0f\n",
+             xs_us(HP(HCD_PERF_SNAP_STAGE_BYTES),
+                   HP(HCD_PERF_SNAP_STAGE_BYTES + 1), 1.0));
+    comp_fit(4, "  From submission to the HCD completion callback, including "
+                 "the device's time to answer, core chunks, doorbell, "
+                 "controller and interrupt/DPC delay:\n");
+    xs_time("Bulk piece service", p, HCD_PERF_SNAP_SERVICE,
+            xs_clock(hcd + SNAP_XSTAT_AT * 4, &dTime));
+    comp("  Discarded %lu, crossed processors %lu\n",
+         HP(HCD_PERF_SNAP_DISCARDED), HP(HCD_PERF_SNAP_CROSSED));
+#undef HP
+}
+
 static void print_xpipe(const unsigned char *hcd, unsigned long hcdBytes);
 
 static void print_hcd_sections(const unsigned char *hcd, unsigned long bytes,
@@ -7705,6 +7766,7 @@ static void print_hcd_sections(const unsigned char *hcd, unsigned long bytes,
     print_pirq(hcd, bytes);
     /* 36.21's transfer-size readings, from the header alone. */
     print_xstat(hcd, bytes);
+    print_hcdperf(hcd, bytes);
     /* 36.9: the event delivery, from the counters and the extension words
      * the header places. */
     print_intr(hcd, bytes, ext, extBytes);
@@ -7945,6 +8007,89 @@ static int selftest_quirks(void)
     return 0;
 }
 #undef SNAP_QK
+
+/* -selftest-hcdperf: marked, unmarked, off, older and short headers. */
+static int selftest_hcdperf(void)
+{
+    static unsigned char hcd[HCD_PERF_SNAP_HEAD_WORDS * 4];
+    unsigned char *p;
+    const unsigned char *decoded;
+    static const char off[] =
+        "\nHCD performance counters are off (RdcUsbUasPerf absent or 0).\n";
+    char report[sizeof(off)];
+    char dir[MAX_PATH], path[MAX_PATH];
+    DWORD len;
+    size_t got;
+    int extra;
+
+    memset(hcd, 0, sizeof(hcd));
+    put32(hcd, 0, SNAP_HCD_VERSION);
+    put32(hcd, 4, HCD_PERF_SNAP_AT * 4);
+    print_hcdperf(hcd, sizeof(hcd));
+    if (hcdperf_words(hcd, sizeof(hcd)) != NULL) {
+        return 1;
+    }
+    p = hcd + HCD_PERF_SNAP_AT * 4;
+    put32(p, HCD_PERF_SNAP_MARKER * 4, HCD_PERF_SNAP_MAGIC);
+    put32(hcd, 4, sizeof(hcd));
+    print_hcdperf(hcd, sizeof(hcd) - 1);
+    if (hcdperf_words(hcd, sizeof(hcd) - 1) != NULL) {
+        return 1;
+    }
+    put32(p, HCD_PERF_SNAP_MARKER * 4, 0);
+    put32(p, HCD_PERF_SNAP_ENABLED * 4, 1);
+    print_hcdperf(hcd, sizeof(hcd));
+    if (hcdperf_words(hcd, sizeof(hcd)) != NULL) {
+        printf("HCD performance counters: unmarked header accepted.\n");
+        return 1;
+    }
+    put32(p, HCD_PERF_SNAP_MARKER * 4, HCD_PERF_SNAP_MAGIC);
+    put32(p, HCD_PERF_SNAP_BOUNCED * 4, 42);
+    put32(p, HCD_PERF_SNAP_OUT * 4, 4096);
+    put32(p, (HCD_PERF_SNAP_OUT + 1) * 4, 1);
+    put32(p, HCD_PERF_SNAP_IN * 4, 512);
+    put32(p, HCD_PERF_SNAP_REFUSED * 4, 3);
+    put32(p, HCD_PERF_SNAP_SERVICE * 4, 2);
+    put32(p, (HCD_PERF_SNAP_SERVICE + 1) * 4, 900);
+    put32(p, (HCD_PERF_SNAP_SERVICE + 3) * 4, 500);
+    put32(p, HCD_PERF_SNAP_DISCARDED * 4, 5);
+    put32(p, HCD_PERF_SNAP_CROSSED * 4, 6);
+    put32(p, HCD_PERF_SNAP_STAGE_BYTES * 4, 65536);
+    put32(hcd, (SNAP_XSTAT_AT + SNAP_XS_TIME_NOW) * 4, 10000000);
+    put32(hcd, (SNAP_XSTAT_AT + SNAP_XS_TSC_NOW) * 4, 100000000);
+    print_hcdperf(hcd, sizeof(hcd));
+    decoded = hcdperf_words(hcd, sizeof(hcd));
+    if (decoded != p || get32(decoded, HCD_PERF_SNAP_BOUNCED * 4) != 42 ||
+        get32(decoded, HCD_PERF_SNAP_CROSSED * 4) != 6) {
+        return 1;
+    }
+    put32(p, HCD_PERF_SNAP_ENABLED * 4, 0);
+    /* Keep the nonzero fixture readings to catch a report that prints them. */
+    len = GetTempPathA(sizeof(dir), dir);
+    if (len == 0 || len >= sizeof(dir) ||
+        GetTempFileNameA(dir, "hpf", 0, path) == 0) {
+        return 1;
+    }
+    companion = fopen(path, "w+");
+    if (companion == NULL) {
+        DeleteFileA(path);
+        return 1;
+    }
+    print_hcdperf(hcd, sizeof(hcd));
+    rewind(companion);
+    got = fread(report, 1, sizeof(report) - 1, companion);
+    report[got] = 0;
+    extra = fgetc(companion);
+    fclose(companion);
+    companion = NULL;
+    DeleteFileA(path);
+    if (got != sizeof(off) - 1 || strcmp(report, off) != 0 || extra != EOF) {
+        printf("HCD performance counters: unexpected off report.\n");
+        return 1;
+    }
+    fputs(report, stdout);
+    return 0;
+}
 
 /*
  * `-selftest-xstat`: task 36.21's decode over canned HCD headers: a
@@ -14197,6 +14342,8 @@ int tr_snap_main(int argc, char **argv)
             return selftest_timer();
         } else if (strcmp(argv[i], "-selftest-quirks") == 0) {
             return selftest_quirks();
+        } else if (strcmp(argv[i], "-selftest-hcdperf") == 0) {
+            return selftest_hcdperf();
         } else if (strcmp(argv[i], "-selftest-xstat") == 0) {
             return selftest_xstat();
         } else if (strcmp(argv[i], "-selftest-sysinfo") == 0) {

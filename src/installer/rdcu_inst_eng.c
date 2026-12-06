@@ -32256,7 +32256,7 @@ void inst_eng_usage(void)
 "  /list         show what Setup would do; change nothing\n"
 "  /yes          ask nothing; keep every setting /set does not name\n"
 "  /defaults     ask no choice or setting questions; keep settings\n"
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_NOBOOT
 "  USB boot will be available in release 2.\n"
 #else
 "  /boot:convert [/bootctl:<BDF>] [/list or /yes]\n"
@@ -33729,7 +33729,7 @@ int inst_eng_os_read(OSVERSIONINFOA *v)
     return rdcu_inst_os_read(v);
 }
 
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
 const char *inst_eng_scope_refusal(void)
 {
     OSVERSIONINFOA version;
@@ -34003,7 +34003,7 @@ static int w95_helper_stopped(void)
 
 static int w95_pfw_read(const char *packageRoot, int *present)
 {
-    pkgFam = INST_FAM_WW;
+    pkgFam = INST_FAM_95;
     join(pkgDir, sizeof(pkgDir), packageRoot, inst_family_dir(pkgFam));
     if (!vxd_check_package(&pfwDesc)) {
         return 0;
@@ -34101,7 +34101,7 @@ int inst_eng_begin(int argc, char **argv)
     /* The version first: the log's place depends on the system (record 23
      * section 7.5.1, revision 57); a reading that fails is said below. */
     osRead = inst_eng_os_read(&osv);
-#ifdef RDCU_SCOPE_98UP
+#ifdef RDCU_SCOPE_GATE
     if (osRead) {
         const char *refusal = rdcu_inst_os_refusal(&osv);
         if (refusal) {
@@ -36280,10 +36280,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "8d5f1928a1ab5ebd0e67bc41d515332792377572331785dc1705691b6823db5f"
-#define FN_TRUST_PAD_CAT_SHA256 "6338084aba4161ffbc76bdd5e88ff924390ea1f1b22d60713ad6cbe1b7283c6a"
-#define FN_TRUST_MIDI_CAT_SHA256 "4816e23c48017581b20c4a025cf058add40f89925125041c1ba6155075b5eee2"
-#define FN_TRUST_AUDIO_CAT_SHA256 "ad5ae928059760df6f73f1a4a2213e198b755003dcad75805185758555d61a74"
+#define FN_TRUST_UAS_CAT_SHA256 "42bc7de9b1b499e85990aa8c580f5b4572423dfecc29c52f4d6b8bad2912a66d"
+#define FN_TRUST_PAD_CAT_SHA256 "12c0b8cd53431a424958278e504ef1f96dfe56aebdc1f974fa53b8c291ba0f15"
+#define FN_TRUST_MIDI_CAT_SHA256 "2461f8f5d81533cc042e4294f453a777c39c3f51d89c71de1d82bf207052683d"
+#define FN_TRUST_AUDIO_CAT_SHA256 "1006e5de051a32a30c4e8882702247b02783b781f92e1b2f5d106f5d9efc1933"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */

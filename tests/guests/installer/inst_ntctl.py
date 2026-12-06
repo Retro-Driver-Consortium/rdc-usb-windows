@@ -1,6 +1,6 @@
 """More legs of the console installer on Windows NT 3.51 and 4.0 under rdc-winwdm
 (task 19.2-R; design record 0232, section 10, step 1), on QEMU: other controllers
-and the two stops.
+and the stop without rdc-winwdm.
 
   inst_ntctl.py leg LEG [the arguments of inst_ntwin.py leg, --no-window --regdmp31 as needed]
   inst_ntctl.py selftest --work DIR
@@ -11,8 +11,6 @@ LEG is one of:
   c3  NT 3.51, the ICH9 set and a keyboard
   s0  NT 4.0, rdc-winwdm not installed: `/list` and `/yes` stop with the message that
       names where to get it, and change nothing (the drivers folder and the host's key)
-  s1  NT 4.0, rdc-winwdm installed and registered and WINUSB's NT driver present (a
-      `winusbnt` service key with Start 3): `/list` and `/yes` stop, and change nothing
 
 The c legs are inst_ntw.py's j1 and j2 with the controllers of their machine: each
 must be started on rdcuehci in HOSTCTL's tree with a root hub, and a device
@@ -46,13 +44,8 @@ N.LEGS["c1"] = {"system": "nt40", "devices": _DEVS("ich9")}
 N.LEGS["c2"] = {"system": "nt40", "devices": _DEVS("ohci")}
 N.LEGS["c3"] = {"system": "nt351", "devices": _DEVS("ich9")}
 N.LEGS["s0"] = {"system": "nt40", "devices": _DEVS("xhci")}
-N.LEGS["s1"] = {"system": "nt40", "devices": _DEVS("xhci")}
 
 XHCI_ONLY = ("rdcuxhci's AddReg", "HOSTCTL tree:", "after the restart no node on rdcuxhci")
-
-WUSB_REG = ("REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\winusbnt]\n"
-            "\"Type\"=dword:00000001\n\"Start\"=dword:00000003\n\"ErrorControl\"=dword:00000001\n")
-
 
 def controller_checks(leg, t):
     """Each controller of KINDS[leg] started on rdcuehci in HOSTCTL's tree with its root hub, a
@@ -98,13 +91,6 @@ def stop_run_cmd(leg, start):
     lines += ["if \"%%M%%\"==\"\" if exist %s:\\RDCMED.TAG set M=%s:" % (d, d) for d in "DEFGHIJC"]
     lines += ["echo %M%> a:\\MEDIUM.TXT", "if \"%M%\"==\"\" goto end",
               "echo %SystemRoot%> a:\\SYSROOT.TXT"]
-    if leg == "s1":
-        lines += ["start /w %M%\\WWDM\\SETUP.EXE /S"] + N.exit_lines("WWSET")
-        lines += ["if not exist %SystemRoot%\\winwdm\\HOST\\nul md %SystemRoot%\\winwdm\\HOST",
-                  "copy %M%\\WWDM\\HOST\\HOSTCTL.EXE %SystemRoot%\\winwdm\\HOST\\ > nul",
-                  "copy %M%\\WWDM\\HOST\\WDMHOST.SYS %SystemRoot%\\winwdm\\HOST\\ > nul",
-                  "%SystemRoot%\\winwdm\\HOST\\HOSTCTL.EXE host register > a:\\HREG.TXT 2>&1"] + N.exit_lines("HREG")
-        lines += ["start /w regedit /s %M%\\WUSB.REG"] + N.exit_lines("WUREG")
     lines += N.drivers("D0") + N.export("R0HOST", N.SVC + "\\WDMHOST")
     lines += N.tool_lines("LIST", "/list")
     lines += N.tool_lines("INST", "/yes")
@@ -118,20 +104,12 @@ def stop_checks(leg, run):
     t = N.texts_of(run)
     s1 = t[1]
     c = [("the medium found by its tag", bool((s1.get("MEDIUM") or "").strip()))]
-    if leg == "s1":
-        c += [("rdc-winwdm's setup made Services\\WDMHOST",
-               O.HOST_KEY in O.parse_regfile(s1.get("R0HOST") or "")),
-              ("WINUSB's winusbnt key was imported", N.code(s1, "WUREG") == 0)]
     for what, name in (("/list", "LIST"), ("/yes", "INST")):
         text = (s1.get(name) or "") + "\n" + (s1.get(name + "LOG") or "")
         c.append(("%s exit 1 (stopped)" % what, N.code(s1, name) == 1))
-        if leg == "s0":
-            c.append(("%s says rdc-winwdm is needed and was not found, nothing changed" % what,
-                      N._has(text, r"needs rdc-winwdm, installed first, and it was not found") and
-                      N._has(text, r"Nothing has been changed")))
-        else:
-            c.append(("%s names WINUSB's NT driver and stops, nothing changed" % what,
-                      N._has(text, r"winusb") and N._has(text, r"(no changes|nothing has been changed)")))
+        c.append(("%s says rdc-winwdm is needed and was not found, nothing changed" % what,
+                  N._has(text, r"needs rdc-winwdm, installed first, and it was not found") and
+                  N._has(text, r"Nothing has been changed")))
     c += [("the drivers folder's files the same before and after",
            bool(N.dir_entries(s1.get("D0"))) and N.dir_entries(s1.get("D0")) == N.dir_entries(s1.get("D2"))),
           ("no image of the package in System32\\drivers",
@@ -144,15 +122,6 @@ def stop_checks(leg, run):
 
 
 ORIG_CHECKS = N.checks
-ORIG_MEDIA = N.media
-
-
-def media_with_wusb(a, leg, run):
-    """inst_ntw's medium, with WUSB.REG (WINUSB's NT driver's service key) beside the tag."""
-    m, hashes = ORIG_MEDIA(a, leg, run)
-    with open(os.path.join(m, "WUSB.REG"), "wb") as f:
-        f.write(W.crlf(WUSB_REG))
-    return m, hashes
 
 
 def selftest(work):
@@ -164,10 +133,7 @@ def selftest(work):
         if not ok:
             fails += 1
     s0 = stop_run_cmd("s0", 1)
-    s1 = stop_run_cmd("s1", 1)
     check("s0 runs /list and /yes with no setup", "/list" in s0 and "RDCUINST.EXE /yes" in s0 and "SETUP.EXE" not in s0)
-    check("s1 installs rdc-winwdm, imports WINUSB's key, then /list and /yes",
-          s1.index("SETUP.EXE /S") < s1.index("WUSB.REG") < s1.index("/list") < s1.index("RDCUINST.EXE /yes"))
     check("s legs read the drivers folder before and after", "D0.TXT" in s0 and "D2.TXT" in s0)
     check("the ICH9 leg serves four controllers", len(KINDS["c1"]) == 4 and len(N.LEGS["c1"]["devices"]) == 5)
     check("the OHCI leg's machine has an OHCI and a keyboard", N.LEGS["c2"]["devices"][0].startswith("pci-ohci"))
@@ -183,9 +149,8 @@ def main():
     leg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "leg" else ""
     if leg in KINDS:
         N.checks = controller_leg_checks
-    elif leg in ("s0", "s1"):
+    elif leg == "s0":
         N.checks = stop_checks
-        N.media = media_with_wusb
         NW._RUN_CMD = stop_run_cmd
         N.run_cmd = stop_run_cmd
     return NW.main()

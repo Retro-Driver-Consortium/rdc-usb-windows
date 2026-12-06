@@ -85,7 +85,7 @@ param(
     # Base is the only set. Keep -Download as a compatibility selector.
     [ValidateSet("base")][string]$Download = "base",
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full"
 )
 
@@ -284,7 +284,7 @@ function Copy-TreeAll {
 $requiredKits = @(@("MSVC 6.0", (Join-Path $Msvc "VC98\BIN\CL.EXE")),
                   @("Windows 2000 DDK", (Join-Path $W2kDdk "libfre\i386\usbd.lib")),
                   @("WDK 7.1", (Join-Path $Wdk "bin\x86\amd64\cl.exe")))
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     $requiredKits += ,@("NT 4.0 DDK", (Join-Path $Nt4Ddk "lib\i386\free\USER32.LIB"))
 }
 foreach ($k in $requiredKits) {
@@ -292,7 +292,7 @@ foreach ($k in $requiredKits) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $outRoot "pkg\release") -PathType Container)) { Stop-Rc "out\pkg\release is not there: run scripts\build.ps1 first" }
 $prerequisites = @("pkg\qemu")
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     $pending = Join-Path $outRoot "usbd\x86\rdcuusbd.pending"
     if (Test-Path -LiteralPath $pending) { Stop-Rc "USBD output has a pending rebuild ($pending); rebuild before collecting the candidate" }
     $prerequisites += "usbd\x86\rdcuusbd.sys"
@@ -322,7 +322,7 @@ if ($partialBase) {
         if (-not (Test-Path -LiteralPath $partial -PathType Leaf)) { Stop-MissingZip $partial }
     }
 }
-if ($ReleaseScope -eq "98-up" -or $partialBase) { Test-RcDownloads }
+if ($ReleaseScope -ne "full" -or $partialBase) { Test-RcDownloads }
 
 # 1. The rig programs.
 $testDir = Join-Path $outRoot "test"
@@ -331,17 +331,17 @@ foreach ($d in @("winwdm-usbd", "e0cm", "rdcumsg", "rdcudev")) {
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
 }
 $guests = Join-Path $Root "tests\guests"
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     Invoke-Cmd "rig program: rdcuusbt.sys and rdcuabst.sys" (Join-Path $guests "winwdm-usbd\build-rdcuusbt.cmd") @($Msvc, $W2kDdk, (Join-Path $testDir "winwdm-usbd"))
 }
 Invoke-Cmd "rig program: E0CM.EXE" (Join-Path $guests "build-e0cm.cmd") @($Msvc, (Join-Path $testDir "e0cm"))
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     Invoke-Cmd "rig program: RDCUMSG.EXE" (Join-Path $guests "startprog\build-rdcumsg.cmd") @($Msvc, $Nt4Ddk, (Join-Path $testDir "rdcumsg"))
 }
 Invoke-Cmd "rig program: RDCUDEV.EXE, x86 and amd64" (Join-Path $guests "rdcu-nt\build-rdcudev.cmd") @($Msvc, $Wdk, (Join-Path $testDir "rdcudev"))
 $rigFiles = @("e0cm\E0CM.EXE", "rdcudev\x86\RDCUDEV.EXE", "rdcudev\amd64\RDCUDEV.EXE")
 $rigDirs = @("e0cm")
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     $rigFiles += @("winwdm-usbd\rdcuusbt.sys", "winwdm-usbd\rdcuabst.sys", "rdcumsg\RDCUMSG.EXE")
     $rigDirs += @("winwdm-usbd", "rdcumsg")
 }
@@ -356,7 +356,7 @@ New-Item -ItemType Directory -Path $Out | Out-Null
 $Out = (Resolve-Path -LiteralPath $Out).Path
 Copy-Tree (Join-Path $outRoot "pkg\release") (Join-Path $Out "release")
 Copy-Tree (Join-Path $outRoot "pkg\qemu") (Join-Path $Out "qemu")
-if ($ReleaseScope -eq "full") {
+if ($ReleaseScope -ne "98-up") {
     Copy-Tree (Join-Path $outRoot "usbd\x86") (Join-Path $Out "usbd\x86")
 }
 Copy-Tree (Join-Path $testDir "rdcudev") (Join-Path $Out "tool")
@@ -429,7 +429,7 @@ foreach ($f in (Get-ChildItem -LiteralPath $Out -Recurse -File | Where-Object { 
 }
 $lines = @($lines | Sort-Object { $_.Split("`t")[0] } -CaseSensitive)
 $head = @("rc manifest: name, size, SHA-256", "signed: $signed", "files: $($lines.Count)")
-if ($ReleaseScope -eq "98-up") { $head += "release scope: $ReleaseScope" }
+if ($ReleaseScope -ne "full") { $head += "release scope: $ReleaseScope" }
 [System.IO.File]::WriteAllText($manifest, ((@($head) + $lines) -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
 Write-Ok "out\rc holds $($lines.Count) files, signed: $signed; manifest $manifest"
 exit 0

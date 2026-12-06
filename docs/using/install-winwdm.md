@@ -1,44 +1,46 @@
 # Installing on Windows 95 and NT 3.1 to 4.0
 
-Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm-based support are planned for a later release. This page describes the retained development routes for those systems.
+Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.4.0, on rdc-winwdm 1.2, and on each only what rdc-winwdm supports there. This page describes how to install this package on those systems. The limits this package inherits from rdc-winwdm 1.2 are in [the limits below](#limits-inherited-from-rdc-winwdm-12).
 
-The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `winwdm` folder, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
+The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `95` and `nt3-4` folders, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
 ## rdc-winwdm prerequisite for the ordinary installer
 
-The three driver images in the `winwdm` folder are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm separately before running the ordinary installer.
+The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.2 separately before running the ordinary installer; this package neither bundles nor installs it.
 
 Before it changes anything, Setup looks for the host rdc-winwdm installs:
 
 - On Windows NT 3.1 to 4.0, its service `WDMHOST`, with a `Start` of 0 to 3, and the file its `ImagePath` names.
 - On Windows 95, its `WDMKIT` entry (the VxD `WINWDM.386`) and the file its `StaticVxD` names.
 
-Where the host is not found, Setup says so, says where to get rdc-winwdm (the `SETUP.EXE` in the `NT3` folder of its release on NT 3.1 to 3.51, in the `DESKTOP` folder on Windows 95 and NT 4.0), installs no driver and changes nothing. Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
+Where the host is not found, Setup stops: it installs no driver and changes nothing, names rdc-winwdm as what to install first and where it is found (the releases of the Retro-Driver-Consortium rdc-winwdm repository on GitHub; the `SETUP.EXE` in its `NT3` folder on NT 3.1 to 3.51, in its `DESKTOP` folder on Windows 95 and NT 4.0). **Draft wording**: the message's words are for the maintainers to approve. Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
 
 The separate Windows NT Setup disk below carries the pinned rdc-winwdm host.
 
-## The package's winwdm folder
+## The package's 95 and nt3-4 folders
 
-Only the `winwdm` folder of the package is for these systems ([the package's folders](integration.md)). It holds:
+The package carries one folder for each of these families beside `98-me`, `nt-x86` and `nt-x64` (maintainers: "95\ and nt3-4\ (Recommended)"): `95` for Windows 95 and `nt3-4` for Windows NT 3.1 to 4.0 ([the package's folders](integration.md)). The two hold the same x86 images where a file is in both. The offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
 
-| File | What it is |
-|---|---|
-| `rdcuxhcw.inf`, `rdcuxhci.sys` | the USB 3 (xHCI) controller driver |
-| `rdcuehcw.inf`, `rdcuehci.sys` | the USB 2.0 (EHCI) controller driver; on NT 3.1 to 4.0 its INF also binds UHCI and OHCI controllers |
-| `rdcucmw.inf`, `rdcucm.sys` | Thunderbolt and USB4, when the package carries the connection manager |
-| `rdcunetw.inf`, `rdcunet.sys` | USB4 networking through rdc-winwdm's NDIS host |
-| `rdcuusbd.sys` | this project's `usbd.sys`, placed where the Windows has none |
-| `rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys` | the HID minidriver and its HID class stand-in, for a USB keyboard and mouse |
-| `rdcumscw.inf`, `rdcumsiw.inf`, `rdcumsc.sys`, `rdcumsio.pdr` | the mass storage driver and its Windows 95 port driver file, for a USB stick or disk |
-| `rdcuserw.inf`, `rdcuser.sys` | the serial driver, for a USB serial adapter as a COM port |
-| `rdcuauwn.inf`, `rdcumdwn.inf`, `rdcuaud.sys`, `rdcumidi.sys` | optional USB audio and MIDI for NT 3.1 to 4.0 |
-| `audio95\rdcuau95.inf`, `audio95\rdcumd95.inf` and the two images in `audio95` | optional USB audio and MIDI for Windows 95 |
+| File | Folder | What it is |
+|---|---|---|
+| `rdcuxhcw.inf`, `rdcuxhci.sys` | `95`, `nt3-4` | the USB 3 (xHCI) controller driver |
+| `rdcuehcw.inf`, `rdcuehci.sys` | `95`, `nt3-4` | the USB 2.0 (EHCI) controller driver; on NT 3.1 to 4.0 its INF also binds UHCI and OHCI controllers |
+| `rdcucmw.inf`, `rdcucm.sys` | `95`, `nt3-4` | Thunderbolt and USB4, when the package carries the connection manager |
+| `rdcunetw.inf`, `rdcunet.sys` | `USBDRV\network\95`, `USBDRV\network\nt3-4` | USB4 networking through rdc-winwdm's NDIS host |
+| `rdcuusbd.sys` | `95`, `nt3-4` | this project's `usbd.sys`, placed where the Windows has none |
+| `rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys` | `USBDRV\hid\95`, `USBDRV\hid\nt3-4` | the HID minidriver and its HID class stand-in, for a USB keyboard and mouse |
+| `rdcupg.dll`, `RDCUPFW.VXD` | `95` | the property-page provider and the safe-removal part, for Windows 95 Setup |
+| `rdcucmf.inx` | `nt3-4` | the tunnel ports' filter for HOSTCTL on NT 3.1 to 4.0 |
+| `rdcumscw.inf`, `rdcumsc.sys` | `USBDRV\storage\95`, `USBDRV\storage\nt3-4` | the mass storage driver, for a USB stick or disk |
+| `rdcumsiw.inf`, `rdcumsio.pdr` | `USBDRV\storage\95` | the Windows 95 INF and port driver file of the storage driver |
+| `rdcuserw.inf`, `rdcuser.sys` | `USBDRV\serial\95`, `USBDRV\serial\nt3-4` | the serial driver, for a USB serial adapter as a COM port |
+| `rdcuprnw.inf`, `rdcuprn.sys`, `rdcuprmn.dll` | `USBDRV\printer\95`, `USBDRV\printer\nt3-4` | the USB printer driver |
+| `rdcuauwn.inf`, `rdcumdwn.inf`, `rdcuaud.sys`, `rdcumidi.sys` | `USBDRV\audio\nt3-4`, `USBDRV\midi\nt3-4` | optional USB audio and MIDI for NT 3.1 to 4.0 |
+| `rdcuau95.inf`, `rdcumd95.inf`, `rdcuaud.sys`, `rdcumidi.sys` | `USBDRV\audio\95`, `USBDRV\midi\95` | optional USB audio and MIDI for Windows 95 |
 
 The class drivers (`rdcuhdu`, `rdcumsc` and `rdcuser` with `hidclass.sys`) are carried when the class-drivers build has made them. These INFs serve Windows 95 and NT 3.1 to 4.0 under rdc-winwdm.
-
-The folder also carries RDCUPFW.VXD for Windows 95 Setup.
 
 On Windows 95, Setup installs a controller only where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids; the plan shows a controller whose INF names none of its ids as "Skip (its INF names none of its ids)".
 
@@ -65,6 +67,25 @@ subsequently bound controller. `/defaults` keeps the networking choice.
 Setup records the miniport files and
 owned setting for update and uninstall; remove the native translator
 adapter separately using rdc-winwdm's instructions.
+
+## Limits inherited from rdc-winwdm 1.2
+
+This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2; 0.1.4.0 does not wait for a later rdc-winwdm. **Draft wording** for the maintainers.
+
+- **Windows 95 retail is open.** The stop before `Init_Complete` that rdc-winwdm's issue 0001 records is answered on Windows 95 OSR2 by one emulator reading; on the first release it is open. Issues 0002 to 0004 (Windows 95 OSR2 and the first release, on an emulator) are open too.
+- **WDM levels.** By default rdc-winwdm reports WDM 1.0 on Windows 95 and WDM 1.10 on NT 3.1 to 4.0; WDM 1.20 is reported only where the user chooses approximate WDM 1.20 in rdc-winwdm's Setup. Some drivers need that option to load. Full WDM 6.0 compatibility is open: which drivers load depends on the services rdc-winwdm has implemented.
+- **The Windows 95 gateway is limited.** `METHOD_NEITHER` and overlapped controls are refused, `ReadFile` and `WriteFile` do not reach a hosted driver, a buffer is at most 256 KB, at most 8 controls run at once and a control not completed in 30 seconds is cancelled.
+- **Audio.** The class modules `PORTCLS.SYS` and `KS.SYS` on native NT leave open the PortCls wave and topology ports and adapter registration, and hardware playback on NT before WDM; hosted PortCls on Windows 95 needs the loader's second stage that rdc-winwdm lists. Use USB audio and MIDI only where rdc-winwdm's own pages say it works.
+- **Cameras and capture.** Hosted KS provides AVStream capture only for selected x86 Windows XP minidrivers on NT, and the Windows 95 images refuse the video operations of rdc-winwdm's kit.
+- **Wireless networking.** rdc-winwdm's WPA and WPA2 supplicant does WPA-PSK and WPA2-PSK, besides open and WEP networks: no WPA-Enterprise and no WPA3-only network. Where CryptoAPI is absent (NT 3.x and Windows 95 without it) its random values come from a fallback that credits no entropy, which the maintainers accepted so that WPA and WPA2 work there at all.
+- **Large pings on Windows 95 OSR2.** With a hosted CDC-ECM adapter, one or more requests in a burst of 100 pings with 8000-byte payloads can time out before the adapter is unplugged and reconnected.
+- **Suspend on Windows 95.** Normal APM suspend can stall under an emulator with an APM BIOS and emulated VGA, with or without rdc-winwdm (rdc-winwdm's issue 0003).
+- **WINUSB and hosted drivers together.** Installing, enabling or starting WINUSB while hosted drivers drive controllers can give a controller to both stacks. Do not install this package beside WINUSB (USBNT, USBWIN): both drive the USB controllers directly; uninstall it first (**draft wording**). Setup does not check for it on these systems.
+- **Drivers stay loaded on NT 3.1 to 4.0.** After the last device on a controller is removed, rdc-winwdm 1.2 keeps the driver image loaded instead of unloading it; the next plug starts it again without reloading. This is rdc-winwdm 1.2's behaviour, inherited, and does not affect use.
+- **NT 3.5 and NT 3.51 stop in the boot loader after a start in which a driver left a volatile registry key under `Services` (draft wording).** The loader of these two systems cannot start when the SYSTEM registry file records a volatile subkey of the `Services` key: it stops before the kernel, at "OS Loader" with a page fault, on the next start after the one that made the key; Last Known Good does not help, as it runs after the loader. It is not a limit on the size of the registry file (files of up to 16 MB start). The cause in 0.1.4.0's earlier readings was the hosted storage driver `rdcumsc.sys` of the older function-driver release, which made the volatile key `Services\RdcUsbDiskClassAlias`; the `rdcumsc.sys` that 0.1.4.0 ships makes that key under `HKLM\HARDWARE`, which the loader never reads, so a fresh 0.1.4.0 install does not trigger the stop. A system on which a package with the older `rdcumsc.sys` was installed and started once may already hold the volatile count in its SYSTEM file and stop at its next start; install 0.1.4.0 before the older driver runs (before the first start in which it loads a disk class), or repair the file offline (rdc-winwdm's test record `nt35-volatile-services-key.md` shows the count that is to be zero). Any other driver that makes a volatile key under `Services` stops these two systems the same way. Windows NT 3.1 and NT 4.0 are not affected.
+- **The OSR 2.1 USB supplement.** On Windows 95 with the OSR 2.1 USB supplement Setup stops before any change and leaves the supplement serving every controller ([controller coexistence](controller-coexistence.md)).
+
+Where a limit above is an open issue of rdc-winwdm, it stays open there; this package does not work around it.
 
 ## What each Windows gets
 
@@ -209,12 +230,12 @@ With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL
 - The optional **USB audio and MIDI** Class row starts unchecked when the package carries the Windows 95 set.
 - A controller another driver runs is left to it unless its box is ticked, as on Windows 98 SE and ME.
 - When it installs, Setup puts the INFs in the Windows folder's `INF\OTHER` - the controllers' and, where the folder carries them, the class drivers' (`rdcuhdu.inf`, `rdcumscw.inf`, `rdcumsiw.inf` and `rdcuserw.inf`) with their images (`rdcuhdu.sys`, `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`) in `SYSTEM32\DRIVERS`, and the storage port driver file `rdcumsio.pdr` in `SYSTEM\IOSUBSYS` - and copies `rdcuusbd.sys` as `usbd.sys` where the Windows has none, leaving another maker's file alone.
-- It installs each ticked controller through `RDCUDI.EXE`, the helper that also serves Windows 98 SE and ME, from the INF in `winwdm\`.
+- It installs each ticked controller through `RDCUDI.EXE`, the helper that also serves Windows 98 SE and ME, from the INF in `95\`.
 - The switches include `/audio` and `/noaudio` for the optional class row. The other switches are `/uninstall`, `/list`, `/yes`, `/defaults`, `/force`, `/nopause`, `/log`, `/thunderbolt`, `/set` and the four controller switches with their `/no` forms. It does not take `/devices`, `/eject`, `/to` or `/from`; each is refused before any change.
 - It keeps a record of the install, `RDCUW95.REC` in the Windows folder, and asks for a restart where one is needed.
 - `/uninstall` removes the controllers the record names, the INFs Setup placed, the images and this project's `usbd.sys`; Windows finds each controller again at its next start.
 
-The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `winwdm` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record.
+The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record.
 
 ### USB audio and MIDI on Windows 95
 
@@ -240,10 +261,8 @@ Setup stops, says what it found and changes nothing where:
 - rdc-winwdm is missing, or a key or file of it cannot be read (above);
 - a read of the system fails, or another Setup is running;
 - Windows 95 has the OSR 2.1 USB supplement, found by `NTKERN.VXD` in the Windows folder's `SYSTEM\VMM32`: the message says the supplement is installed and this package's drivers are not installed beside it yet. The supplement's own USB drivers keep working;
-- NT 3.1 to 4.0 has WINUSB's NT driver installed, under its service `winusbnt` or its earlier name `usbnt`: the message says to uninstall WINUSB first;
-- Windows 95 has WINUSB installed, found by `winusb.vxd` on a `device=` line of `SYSTEM.INI`'s `[386Enh]` section, `WINUSB.SYS` on a `DEVICE=` or `DEVICEHIGH=` line of `CONFIG.SYS`, or `WINUSB.VXD` as the loader a controller's driver key names: the message names where it was found and says to remove WINUSB with `UNINUSB`, its uninstaller, then run Setup again. Where one of those could not be read and none of the others found WINUSB, Setup stops as well and says which.
 
-The Windows 95 drivers check nothing at their start, so a WINUSB installed after this package is not noticed ([what stops the installer](controller-coexistence.md#what-stops-the-installer)).
+Setup does not check for WINUSB on these systems: do not install this package beside WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0, as both drive the USB controllers directly; uninstall it first (**draft wording**). A WINUSB installed after this package is not noticed either ([what stops the installer](controller-coexistence.md#what-stops-the-installer)).
 
 ## Settings
 
@@ -260,7 +279,7 @@ Where each value lives on Windows 95 and NT 3.1 to 4.0, and the installer's `/se
 ## Other documents
 
 - [Installing with the Setup window](install.md): the graphical installer's pages and choices on Windows 98 SE to 10.
-- [Installing from Windows Setup and from integrated install media](integration.md): the package's folders, including `winwdm`.
+- [Installing from Windows Setup and from integrated install media](integration.md): the package's folders, including `95` and `nt3-4`.
 - [Controllers this project's drivers take, and those they leave](controller-coexistence.md): the controllers Setup offers here and the stacks that stop it.
 - [Settings of the USB 3 controller driver](settings.md): every `RdcUsb` setting, its range and default.
 - [The install log](install-log.md): where each front end writes its log and what it holds.

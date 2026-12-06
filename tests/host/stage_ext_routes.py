@@ -62,6 +62,9 @@ def nt_boot_steps(text):
     plan = function(text, 'ntw', 'plan_make')
     install = function(text, 'ntw', 'run_install')
     plan = plan[plan.index('    p->Boot = boot_read('):]
+    # The scopes that carry no boot piece take the other branch of an #if
+    # around this part; the full scope's is what is exercised here.
+    plan = plan.replace('#endif\n', '', 1)
     images = install[install.index('        case NTI_ST_IMAGES:'):
                      install.index('        case NTI_ST_USBD:')]
     return [
@@ -184,13 +187,13 @@ for route, names in {
             'window_note', 'run_uninstall', 'install_plan_say', 'ntw_run_body',
             'ntw_start', 'inst_ntw_run', 'inst_ntw_discard', 'inst_ntw_prepare',
             'inst_ntw_confirm', 'inst_ntw_apply'],
-    'w95w': ['reject', 'join', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
+    'w95w': ['reject', 'join', 'rel95', 'src95', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
              'remove_copies', 'audio_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
-             'uninstall_plan', 'inst_w95_uninstall', 'wu_file_mark', 'wu_files',
-             'wu_stop', 'w95_env', 'set_check', 'inst_w95_read',
+             'uninstall_plan', 'inst_w95_uninstall',
+             'w95_env', 'set_check', 'inst_w95_read',
              'pfw_plan', 'no_work', 'inst_w95_ask', 'put_inf_new', 'record_failed',
              'inst_w95_run'],
 }.items():

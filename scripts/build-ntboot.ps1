@@ -1,13 +1,14 @@
 # build-ntboot.ps1 - the build of src\ntboot: rdcuboot.sys, the boot piece of
 # NT 3.1 to 4.0's driver disk under rdc-winwdm (design record 0068, sections
-# 3.1 and 6; roadmap task 19.5), from a package's winwdm\ folder:
+# 3.1 and 6; roadmap task 19.5), from a package's nt3-4\ folder and its USBDRV\<class>\nt3-4\ class folders (staged flat by
+# make-packages.ps1, the -Winwdm folder):
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ntboot.ps1
-#       -Winwdm <out\pkg\<flavour>\winwdm> -Out <folder>
+#       -Winwdm <flat folder of the package's nt3-4\ files> -Out <folder>
 #       [-Root <tree>] [-Msvc <dir>] [-Ddk <dir>]
 #       [-ProviderSet Full|Ehci|Xhci]
 #
-# Called by scripts\make-packages.ps1 for each flavour once winwdm\ holds the
+# Called by scripts\make-packages.ps1 for each flavour once nt3-4\ holds the
 # hosted images and their INFs, so that the images the piece carries are the
 # bytes of that folder by construction. Into -Out it writes rdcuboot.sys,
 # txtsetup.oem and rdcuboot.tag (src\ntboot's), and rdcukeys.txt, the key
@@ -18,7 +19,7 @@
 # 1. The key list's generator, src\ntboot\rdcukeys.c with the installer's
 #    INF reader src\installer\rdcu_inst_nt.c, built for the build host with
 #    MSVC 6.0 (cl /W3 /WX /Za, its own C run time), as the host suites are
-#    (tests\run-host-tests.ps1), and run on the INFs of winwdm\: rdcuxhcw.inf
+#    (tests\run-host-tests.ps1), and run on the INFs of nt3-4\: rdcuxhcw.inf
 #    (rdcuxhci, xhci), rdcuehcw.inf (rdcuehci, ehci) and rdcuhdu.inf (rdcuhdu,
 #    child), rdcumscw.inf (rdcumsc, child) and rdcuserw.inf (rdcuser, child),
 #    selected by -ProviderSet. Full requires the xHCI INF and image and
@@ -28,7 +29,7 @@
 #    src\ntboot\txtsetup.oem's own, line for line (question 1761: the wait
 #    values alone).
 # 2. The resource script, rdcuboot.rc, written in the stage: one RCDATA per
-#    file selected by -ProviderSet from winwdm\ (rdcuxhci.sys,
+#    file selected by -ProviderSet from nt3-4\ (rdcuxhci.sys,
 #    rdcuehci.sys, rdcuhdu.sys, hidclass.sys, rdcumsc.sys and rdcuser.sys),
 #    named by its stem in upper case, as rdcubtp.c's RdcubResName names a
 #    file the host asks for, and RDCUKEYS, the key list.
@@ -63,7 +64,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 if ($Msvc -eq "") { $Msvc = if ($env:RDCU_MSVC6) { $env:RDCU_MSVC6 } else { Join-Path $Root "tools\MSVC600" } }
 if ($Ddk -eq "") { $Ddk = if ($env:RDCU_NT4DDK) { $env:RDCU_NT4DDK } else { Join-Path $Root "tools\nt4ddk" } }
 
-if (-not (Test-Path -LiteralPath $Winwdm -PathType Container)) { Write-Err "no winwdm\ folder at $Winwdm"; exit 1 }
+if (-not (Test-Path -LiteralPath $Winwdm -PathType Container)) { Write-Err "no folder of the package's nt3-4\ files at $Winwdm"; exit 1 }
 $Winwdm = (Resolve-Path -LiteralPath $Winwdm).Path
 if (-not (Test-Path -LiteralPath (Join-Path $Msvc "VC98\BIN\CL.EXE"))) { Write-Err "no MSVC 6.0 at $Msvc (VC98\BIN\CL.EXE; -Msvc or RDCU_MSVC6)"; exit 1 }
 if (-not (Test-Path -LiteralPath (Join-Path $Ddk "bin\i386\free\BUILD.EXE")) -or
@@ -105,7 +106,7 @@ foreach ($d in $drivers) {
     $both = (Test-Path -LiteralPath $img -PathType Leaf) -and (Test-Path -LiteralPath $inf -PathType Leaf)
     if (-not $both) {
         if ($d.Must -or $ProviderSet -ne "Full") { Write-Err "$Winwdm holds no $($d.Image) with $($d.Inf), which the piece must carry"; exit 1 }
-        Write-Host "  $($d.Name): not in winwdm\, its keys not listed"
+        Write-Host "  $($d.Name): not in nt3-4\, its keys not listed"
         continue
     }
     $genArgs += @($d.Name, $d.Image, $inf, $d.Kind)

@@ -10,6 +10,9 @@ BASE = "rdcu-release.zip"
 PUBLISHED_BASE = "rdc-usb-windows-0.1.1.0.zip"
 PUBLISHED_ROOT = {"readme.txt", "license", "license-docs.md"}
 SUMS = "SHA256.TXT"
+# The scope the scoped checks name in their messages: 98-up or noboot.
+SCOPE = "98-up"
+DENY_FILES = {"98-up": "release-scope-deny.txt", "noboot": "release-scope-deny-noboot.txt"}
 TREE_REQUIRED = {
     "tools/rdcutree/rdcutr32.exe", "tools/rdcutree/rdcutr64.exe",
     "tools/rdcutree/readme.txt",
@@ -63,19 +66,21 @@ def check_scope(names, deny):
     if deny is not None:
         for name in sorted(names):
             if deny.search(name):
-                raise ValueError(f"Legacy payload under 98-up: {name}")
+                raise ValueError(f"Legacy payload under {SCOPE}: {name}")
 
 
 def check_scoped_setup(name, data):
     # The root launcher and the USB boot front end share the basename.
     if b"\\BOOT\\W9X\\SETUP.EXE" in data:
-        raise ValueError(f"Legacy payload under 98-up: {name} (9x USB boot front end)")
+        raise ValueError(f"Legacy payload under {SCOPE}: {name} (9x USB boot front end)")
 
 
-def check_scoped_tree(root):
+def check_scoped_tree(root, scope="98-up"):
+    global SCOPE
+    SCOPE = scope
     if not root.is_dir():
         raise ValueError(f"Package directory is missing: {root}")
-    deny = re.compile(Path(__file__).with_name("release-scope-deny.txt").read_text(
+    deny = re.compile(Path(__file__).with_name(DENY_FILES[scope]).read_text(
         encoding="ascii").strip(), re.IGNORECASE)
     paths = {path.relative_to(root).as_posix(): path for path in root.rglob("*")}
     for name in paths:
@@ -125,8 +130,14 @@ def extract(archive, target, deny=None, published=False, require_fe=True):
             tools = ("rdcudi", "rdcuwiz", "rdcuscr", "rdcufin",
                      "rdcuin64", "rdcuwz64", "rdcusc64", "rdcufn64")
             required.update(f"tools/rdcuinst/{name}.exe" for name in tools)
+            if SCOPE == "noboot":
+                required.add("tools/rdcuinst/rdcuwz31.exe")
+                for family in ("95", "nt3-4"):
+                    required.update(f"{family}/{name}" for name in (
+                        "rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf",
+                        "rdcuehci.sys", "rdcuusbd.sys"))
             if not required <= entries.keys():
-                raise ValueError(f"Incomplete 98-up base: {sorted(required - entries.keys())}")
+                raise ValueError(f"Incomplete {SCOPE} base: {sorted(required - entries.keys())}")
         for key, entry in entries.items():
             path = target / entry.filename
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +165,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path)
     p.add_argument("destination", type=Path, help="New extraction directory")
-    p.add_argument("--release-scope", choices=("full", "98-up"), default="full")
+    p.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
     p.add_argument("--version", help="Read the published download of this version")
     a = p.parse_args()
     if a.version and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", a.version):
@@ -165,8 +176,11 @@ def main():
     published = bool(a.version) or (a.out / PUBLISHED_BASE).is_file()
     base_zip = f"rdc-usb-windows-{a.version}.zip" if a.version else (PUBLISHED_BASE if published else BASE)
     deny = None
-    if a.release_scope == "98-up" or (published and not a.version):
-        rule = Path(__file__).with_name("release-scope-deny.txt")
+    global SCOPE
+    if a.release_scope != "full":
+        SCOPE = a.release_scope
+    if a.release_scope != "full" or (published and not a.version):
+        rule = Path(__file__).with_name(DENY_FILES[SCOPE])
         deny = re.compile(rule.read_text(encoding="ascii").strip(), re.IGNORECASE)
     a.destination.mkdir(parents=True, exist_ok=False)
     target = a.destination / "base"

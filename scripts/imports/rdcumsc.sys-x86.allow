@@ -11,6 +11,7 @@
 # MODULE!SYMBOL   FLAVOURS   notes
 
 hal.dll!KeGetCurrentIrql                    all
+hal.dll!KeQueryPerformanceCounter  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 hal.dll!KeStallExecutionProcessor           all
 hal.dll!KfAcquireSpinLock                   all
 hal.dll!KfReleaseSpinLock                   all
@@ -21,9 +22,11 @@ ntoskrnl.exe!ExQueueWorkItem                all  Queues the 9x boot shutdown dra
 ntoskrnl.exe!ExfInterlockedInsertTailList   all
 ntoskrnl.exe!ExfInterlockedRemoveHeadList   all
 ntoskrnl.exe!InterlockedDecrement           all
+ntoskrnl.exe!InterlockedExchange  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 ntoskrnl.exe!InterlockedIncrement           all
 ntoskrnl.exe!IoAttachDeviceToDeviceStack    all
 ntoskrnl.exe!IoBuildDeviceIoControlRequest  all
+ntoskrnl.exe!IoBuildSynchronousFsdRequest  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 ntoskrnl.exe!IoCancelIrp                    all
 ntoskrnl.exe!IoCreateDevice                 all
 ntoskrnl.exe!IoCreateSymbolicLink           all
@@ -32,6 +35,7 @@ ntoskrnl.exe!IoDeleteSymbolicLink           all
 ntoskrnl.exe!IoDetachDevice                 all
 ntoskrnl.exe!IoGetDeviceObjectPointer       all
 ntoskrnl.exe!IoGetDeviceProperty            all
+ntoskrnl.exe!IoGetRelatedDeviceObject  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 ntoskrnl.exe!IoInitializeIrp                all
 ntoskrnl.exe!IoInvalidateDeviceRelations    all
 ntoskrnl.exe!IoIsWdmVersionAvailable        all
@@ -67,6 +71,7 @@ ntoskrnl.exe!RtlQueryRegistryValues         all
 # Lines 12 (98 FE), 24 (98 SE), 36 (ME). Input paths and hashes in testing record 0214.
 ntoskrnl.exe!RtlUnwind                     all  x86 SEH for native NT DOS-link discovery (FD record 0029 section 11.9, b924ffb5). Direct VMM32.VXD (VMM) registration, ordinal 5 on 98 FE, 98 SE and ME.
 ntoskrnl.exe!ZwClose                        all
+ntoskrnl.exe!ZwCreateFile  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 ntoskrnl.exe!ZwCreateKey                    all  Creates the volatile NT disk-class alias service key (FD record 0029 section 11.3, 2053802a)
 ntoskrnl.exe!ZwDeleteKey                    all  Cleans up the alias service key after a failed or deferred load (FD record 0029 section 11.3, 2053802a)
 ntoskrnl.exe!ZwLoadDriver                   all

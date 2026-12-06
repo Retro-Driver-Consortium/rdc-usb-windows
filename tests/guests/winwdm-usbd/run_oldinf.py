@@ -17,7 +17,7 @@ says (oldinf.py).
 
 --pkg is a folder holding WDMHOST.SYS, HOSTCTL.EXE and WINWDM.386 (rdc-winwdm's
 build) and the INF named by --inf with the image it installs
-(out\\pkg\\<flavour>\\winwdm\\: rdcuxhcw.inf and rdcuxhci.sys, or rdcuehcw.inf
+(out\\pkg\\<flavour>\\95\\ or nt3-4\\: rdcuxhcw.inf and rdcuxhci.sys, or rdcuehcw.inf
 and rdcuehci.sys). For Windows 95 it also holds every file its Windows 95
 install sections copy.
 It is used as a package folder: nothing is written to it.
@@ -31,6 +31,7 @@ files in place of the usbd.sys test drivers; README.md says what each leg
 proves.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -92,7 +93,8 @@ def nt_run_cmd(system, leg, inf, name, image):
     tree and the log, the registry export of each distinct controller class
     id's key (NT 4.0 only: NT 3.51's REGEDIT has no /E), and, on the leg
     whose INF sets RdcUsbOhciOutPackets, a second export after a registry
-    file sets it."""
+    file sets it (NT 4.0; on the older systems the floppy's INF sets it,
+    nt_inf_bytes)."""
     spec = O.LEGS[leg]
     cls_ids = O.leg_cls_ids(leg)
     lines = ["@echo off",
@@ -127,6 +129,74 @@ def nt_setpkt_reg(name, leg):
             % (WRITE_REG, name, first, spec["outpackets"]))
 
 
+# the older systems whose floppy INF carries the budget (nt_inf_bytes)
+OUTPACKETS_SYSTEMS = ("nt351", "nt35", "nt31")
+OUTPACKETS_LINE = re.compile(rb"(?im)^(HKR,,RdcUsbOhciOutPackets,0x00010003,)0(\r?)$")
+# any DWORD line of the setting, as the package writes it (0x00010003) or as
+# --inf-value sets it (0x00010001, set_inf_values)
+OUTPACKETS_ANY = re.compile(rb"(?im)^HKR,,RdcUsbOhciOutPackets,0x000100[0-9a-f]{2},")
+OUTPACKETS_GIVEN = re.compile(rb"(?im)^HKR,,RdcUsbOhciOutPackets,0x00010001,\d+\r?$")
+
+
+OUTPACKETS_95 = re.compile(rb"^HKR,,RdcUsbOhciOutPackets,[13],[0-9A-Fa-f]{2},[0-9A-Fa-f]{2},"
+                           rb"[0-9A-Fa-f]{2},[0-9A-Fa-f]{2}$")
+OUTPACKETS_NT = re.compile(rb"^HKR,,RdcUsbOhciOutPackets,(0x00010003,0|0x00010001,\d+)$")
+
+
+def outpackets_rows(data, leg):
+    """Every row of the INF that names RdcUsbOhciOutPackets (case, spacing
+    and indentation aside; comments after ';' left out) is either the one
+    DWORD row the rewrite reads, written exactly as the package (or
+    --inf-value) writes it, or a Windows 95 binary row in a section whose
+    name says 95. Anything else, a second NT row above all (HOSTCTL applies
+    the last row it reads), refuses the floppy."""
+    section, nt = b"", 0
+    for raw in data.split(b"\n"):
+        line = raw.split(b";", 1)[0].strip()
+        m = re.match(rb"^\[([^\]]+)\]$", line)
+        if m:
+            section = m.group(1).strip().lower()
+            continue
+        if b"rdcusbohcioutpackets" not in line.lower():
+            continue
+        # the row as written before any comment: no indentation, no spacing
+        pre = raw.split(b";", 1)[0].rstrip(b" \t\r")
+        if b"95" in section and OUTPACKETS_95.match(line) and pre == line:
+            continue
+        if OUTPACKETS_NT.match(line) and pre == line and b"95" not in section:
+            nt += 1
+            continue
+        raise SystemExit("%s: the INF defines RdcUsbOhciOutPackets in an unexpected form: %r" % (leg, raw.strip()))
+    if nt != 1:
+        raise SystemExit("%s: the INF has %d RdcUsbOhciOutPackets DWORD rows, not one" % (leg, nt))
+
+
+def nt_inf_bytes(data, system, leg):
+    """The INF as the floppy holds it. On a leg with an OUT packet budget
+    (the test setting RdcUsbOhciOutPackets, rdc-usb-core record 0009: QEMU's
+    OHCI stops the controller, "Too many endpoint descriptors in loop", on
+    an OUT transfer of more than 33 packets in one pass) on NT 3.51, 3.5 and
+    3.1, whose REGEDIT imports no registry file, the INF's own settings line
+    at the package's default 0 writes the budget instead, and HOSTCTL /inf
+    puts it in the host's key before the start. A value a run set with
+    --inf-value (a 0x00010001 line) is kept as given. NT 4.0, any other
+    system and every other leg keep the INF as it is (NT 4.0 sets the budget
+    with SETPKT.REG after the install). The INF must hold exactly one DWORD
+    line of that setting, else no floppy is made."""
+    n = O.LEGS[leg].get("outpackets")
+    if n:
+        outpackets_rows(data, leg)      # on every system of the leg
+    if not n or system not in OUTPACKETS_SYSTEMS:
+        return data
+    if len(OUTPACKETS_ANY.findall(data)) != 1:
+        raise SystemExit("%s: the INF has not one RdcUsbOhciOutPackets DWORD line" % leg)
+    if OUTPACKETS_GIVEN.search(data):
+        return data
+    if not OUTPACKETS_LINE.search(data):
+        raise SystemExit("%s: the INF's RdcUsbOhciOutPackets line is neither the default 0 nor --inf-value's" % leg)
+    return OUTPACKETS_LINE.sub(lambda m: m.group(1) + str(n).encode("ascii") + m.group(2), data)
+
+
 def nt_floppy(pkg, system, leg, inf, name, image, out, work):
     stage = os.path.join(work, "floppy-files")
     os.makedirs(stage, exist_ok=True)
@@ -135,6 +205,11 @@ def nt_floppy(pkg, system, leg, inf, name, image, out, work):
         dst = os.path.join(stage, n.upper())
         shutil.copyfile(os.path.join(pkg, n), dst)
         files.append(dst)
+    dst = os.path.join(stage, inf.upper())
+    with open(dst, "rb") as f:
+        data = f.read()
+    with open(dst, "wb") as f:
+        f.write(nt_inf_bytes(data, system, leg))
     with open(os.path.join(stage, "RUN.CMD"), "wb") as f:
         f.write(W.crlf(nt_run_cmd(system, leg, inf, name, image)))
     files.append(os.path.join(stage, "RUN.CMD"))
@@ -197,7 +272,9 @@ class OldNtRun(W.NtRun):
         getattr(a, "nt_media", nt_floppy)(a.pkg, a.system, a.leg, a.inf, a.name, a.image, fl, self.run)
         W.overlay(W.qemu_img_for(a.qemu), a.base, disk)
         W.say(self.run, "overlay on %s" % a.base)
-        self.g = W.Guest(a.qemu, nt_qemu_args(a.system, disk, fl, self.run, a.leg)
+        # a leg with two media starts with the first one (a.first_floppy)
+        first = os.path.join(self.run, getattr(a, "first_floppy", "") or "floppy.img")
+        self.g = W.Guest(a.qemu, nt_qemu_args(a.system, disk, first, self.run, a.leg)
                          + getattr(a, "extra_machine", []), self.run, a.port, "nt")
         rc = 2
         try:
@@ -207,7 +284,7 @@ class OldNtRun(W.NtRun):
             W.say(self.run, "QEMU ended")
             self.collect(fl)
             for f in (disk, os.path.join(self.run, "vram.bin"), os.path.join(self.run, "settle.ppm"),
-                      os.path.join(self.run, "stick.img")):
+                      os.path.join(self.run, "stick.img"), os.path.join(self.run, "stick2.img")):
                 try:
                     os.remove(f)
                 except OSError:
@@ -298,6 +375,30 @@ def refusal_checks(notes, mode):
     return out
 
 
+def floppy_inf(run, inf):
+    """The INF the NT floppy held and its SHA-256 (it differs from the
+    package's where the budget was written on it), read back from the built
+    image (floppy.img in the run folder). Where no image was built (the
+    floppy's files did not fit, or the run stopped before), or the image has
+    no such file, or the image cannot be read (a write cut short by a full
+    disk), the hash is "unavailable": the staged copy in floppy-files is not
+    taken for the floppy's, and result.json is written all the same."""
+    image = os.path.join(run, "floppy.img")
+    name = str(inf).upper()
+    try:
+        # a whole 1.44 MB image only: a write cut short in the data area
+        # would read back as a shorter file without an error
+        if os.path.getsize(image) != floppy.SECTOR * floppy.SECTORS:
+            raise ValueError("not a whole floppy image")
+        size = [e[2] for e in floppy.entries(image)[1] if e[0].upper() == name]
+        data = floppy.get(image, name)
+        if size != [len(data)]:
+            raise ValueError("the file reads back short")
+    except Exception:   # any failure to read it back (a missing, partly written or bad image)
+        data = None
+    return {"name": name, "sha256": hashlib.sha256(data).hexdigest() if data is not None else "unavailable"}
+
+
 def finish(kind, a, rc, hashes, inf_text):
     run = os.path.abspath(a.run)
     res = []
@@ -321,7 +422,8 @@ def finish(kind, a, rc, hashes, inf_text):
               "base_sha256": W.sha256(a.base) if a.hash_base else "not read", "package": hashes,
               "harness_exit": rc, "verdict": O.verdict(res) if res else "NOT READ",
               "checks": [{"what": w, "verdict": v, "detail": d} for w, v, d in res], "exit": rc,
-              "inf_values": getattr(a, "inf_value", None) or [], "observed": observed}
+              "inf_values": getattr(a, "inf_value", None) or [], "observed": observed,
+              "floppy_inf": floppy_inf(run, a.inf) if kind == "nt" else None}
     with open(os.path.join(run, "result.json"), "w") as f:
         json.dump(result, f, indent=1)
     for w, v, d in res:

@@ -584,16 +584,6 @@
     },
     {
       "set": "0057",
-      "where": "src/installer/rdcu_inst_nt.c inst_nt_winusb_text",
-      "text": "WINUSB's NT driver is installed here (its service %s). Uninstall it with its own uninstaller and restart Windows first: this package's drivers and WINUSB cannot drive the controllers together. Nothing has been changed."
-    },
-    {
-      "set": "0057",
-      "where": "src/installer/rdcu_inst_nt.c inst_nt_winusb_text",
-      "text": "Setup could not read whether WINUSB's NT driver is installed (its service %s). Nothing has been changed."
-    },
-    {
-      "set": "0057",
       "where": "src/installer/rdcu_inst_ntw.c window_note",
       "text": "On this Windows Setup installs from the command line: run tools\\rdcuinst\\RDCUINST.EXE from the package in a command prompt. Nothing has been changed."
     },
@@ -605,7 +595,7 @@
     {
       "set": "0057",
       "where": "src/installer/rdcu_inst_ntw.c plan_say",
-      "text": "The boxes (no controller can be listed on this Windows; WINUSB's NT driver is not installed): / ticked: installed / unticked: left out / not installed (no box of its controller types is ticked)"
+      "text": "The boxes (no controller can be listed on this Windows): / ticked: installed / unticked: left out / not installed (no box of its controller types is ticked)"
     },
     {
       "set": "0057",

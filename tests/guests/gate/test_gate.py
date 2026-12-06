@@ -22,6 +22,7 @@ SPEC = importlib.util.spec_from_file_location("engine", ENGINE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 FIXTURES = HERE / "fixtures"
+rerun = gate.rerun
 
 
 class GateTest(unittest.TestCase):
@@ -667,9 +668,238 @@ class GateTest(unittest.TestCase):
             gate.wait_for_jobs(args, receipt)
             self.assertEqual([call.args[0] for call in sleep.call_args_list], [60, 60])
 
+    def finish_leg(self, receipt, lid, scenario):
+        """A stalled leg ends as the rig's INCOMPLETE does: a failed queue job, exit 4."""
+        if scenario.startswith("stall"):
+            self.finish(receipt, lid, "failed", "failed", 4, scenario)
+        else:
+            self.finish(receipt, lid, "done", "done", 0, scenario)
+
+    def stall_verdict(self, **fields):
+        return {"verdict": "INCOMPLETE", "checks": {"step": None}, "flakes": [],
+                "reason": "late-pnp: Windows did not shut down cleanly",
+                "queue_state": "failed", "exit": 4, **fields}
+
+    def test_rerun_recognises_only_the_me_stall_signature(self):
+        me = {"id": "first", "os": "me"}
+        evidence = FIXTURES / "evidence"
+        self.assertTrue(rerun.is_stall_only(me, self.stall_verdict(), evidence / "stall" / "first"))
+        for scenario in ("stall-ebx", "stall-halted", "stall-address", "stall-message",
+                         "stall-check", "stall-suffix", "stall-otherboot", "stall-noboot",
+                         "stall-qemuexit", "stall-boterror", "stall-noreceipt", "stall-sameboot"):
+            with self.subTest(scenario=scenario):
+                folder = evidence / scenario / "first"
+                reason = gate.read_json(folder / "result.json")["rig_error"]
+                self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(reason=reason), folder))
+        stalled = evidence / "stall" / "first"
+        # The judge says stall but the rig's own error says another failure.
+        self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(),
+                                             evidence / "stall-message" / "first"))
+        self.assertFalse(rerun.is_stall_only({"os": "98se"}, self.stall_verdict(), stalled))
+        self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(verdict="FAIL"), stalled))
+        self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(flakes=["FLAKE-0031"]), stalled))
+        # The wrapper and the queue must agree it was the rig's own INCOMPLETE exit.
+        for fields in ({"exit": 0}, {"exit": 1}, {"exit": None}, {"queue_state": "done"},
+                       {"queue_state": "timeout"}):
+            self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(**fields), stalled), fields)
+        for reason in ("late-pnp: Windows did not shut down cleanly (invalid shutdown receipt)",
+                       "final: Windows did not shut down cleanly", "synthetic", None):
+            self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(reason=reason), stalled))
+        self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(checks={"step": False}), stalled))
+        self.assertFalse(rerun.is_stall_only(me, self.stall_verdict(), self.root / "missing"))
+
+    def rerun_round(self, first_scenario, second_scenario, os_name="me", extra=(), before=None):
+        """Run round r1 with a stall in the first leg, then rerun_stalled with a second round."""
+        self.queue()
+        self.catalog(lambda suite: suite["legs"][0].update(os=os_name))
+        self.expect(0, "submit", *self.submit_args("r1"))
+        receipt = gate.read_json(self.out / "submitted.json")
+        self.finish_leg(receipt, "first", first_scenario)
+        self.finish(receipt, "second", "done", "done", 0, "pass")
+        self.finish(receipt, "optional", "done", "done", 0, "pass")
+        self.invoke("collect", "--queue", self.queue_dir)
+        args = gate.parser().parse_args(["run", "--out", str(self.out),
+                                         *map(str, self.submit_args("r1")), "--max-hours", "0", *extra])
+        rounds = []
+
+        def finish_rerun(rargs, receipt2):
+            rounds.append((rargs.round, sorted(receipt2["jobs"])))
+            for lid in receipt2["jobs"]:
+                self.finish_leg(receipt2, lid, second_scenario)
+
+        suite = gate.load_suite(self.suite)
+        if before:
+            before()
+        with patch.object(gate, "wait_for_jobs", side_effect=finish_rerun):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = gate.rerun_stalled(self.suite, suite, args, receipt)
+        return code, rounds, receipt
+
+    def test_rerun_once_after_a_stall_and_pass(self):
+        code, rounds, receipt = self.rerun_round("stall", "pass")
+        self.assertEqual(rounds, [("r1-r2", ["first"])])
+        verdict = gate.read_json(self.out / "verdict.json")
+        first = verdict["legs"][0]
+        self.assertEqual(first["verdict"], "PASS")
+        self.assertEqual([a["run"] for a in first["attempts"]], [1, 2])
+        self.assertEqual([a["stall"] for a in first["attempts"]], [True, False])
+        self.assertEqual([a["verdict"] for a in first["attempts"]], ["INCOMPLETE", "PASS"])
+        self.assertTrue(first["attempts"][0]["evidence"].endswith("first"))
+        self.assertNotEqual(first["attempts"][0]["evidence"], first["attempts"][1]["evidence"])
+        self.assertIn("issue 0074", first["reason"])
+        self.assertEqual(verdict["reruns"], {"first": "r1-r2"})
+        self.assertEqual(verdict["verdict"], "PASS")
+        self.assertEqual(code, 0)
+        # The rerun is a new queue job on its own stage: a fresh overlay.
+        again = gate.read_json(self.out / "rerun" / "submitted.json")
+        self.assertNotEqual(again["jobs"]["first"]["id"], receipt["jobs"]["first"]["id"])
+        self.assertNotEqual(again["jobs"]["first"]["stage"]["path"],
+                            receipt["jobs"]["first"]["stage"]["path"])
+        self.assertIn("r1-r2", again["jobs"]["first"]["id"])
+
+    def test_collect_again_keeps_the_merged_verdict(self):
+        self.rerun_round("stall", "pass")
+        status, _ = self.invoke("collect", "--queue", self.queue_dir)
+        self.assertEqual(status, 0)
+        verdict = gate.read_json(self.out / "verdict.json")
+        self.assertEqual(verdict["legs"][0]["verdict"], "PASS")
+        self.assertEqual(len(verdict["legs"][0]["attempts"]), 2)
+        self.assertEqual(verdict["reruns"], {"first": "r1-r2"})
+
+    def test_rerun_ignores_place_overrides_of_other_legs(self):
+        code, rounds, _ = self.rerun_round("stall", "pass", extra=("--place", "optional=local"))
+        self.assertEqual(rounds, [("r1-r2", ["first"])])
+        self.assertEqual(code, 0)
+
+    def test_no_rerun_when_the_candidate_changed_between_rounds(self):
+        def change():
+            with zipfile.ZipFile(self.candidate, "w") as archive:
+                archive.writestr("driver.sys", b"another driver")
+        code, rounds, _ = self.rerun_round("stall", "pass", before=change)
+        self.assertEqual(rounds, [])
+        self.assertFalse((self.out / "rerun" / "submitted.json").exists())
+        verdict = gate.read_json(self.out / "verdict.json")
+        self.assertEqual(verdict["legs"][0]["verdict"], "INCOMPLETE")
+        self.assertIn("changed since the first round", verdict["legs"][0]["reason"])
+        self.assertNotIn("reruns", verdict)
+
+    def test_a_changed_input_is_stopped_before_anything_is_queued(self):
+        real = gate.inputs
+        calls = []
+
+        def inputs(args, legs):
+            result = real(args, legs)
+            calls.append(1)
+            if len(calls) > 1:
+                result = {**result, "candidate": {**result["candidate"], "commit": "b" * 40}}
+            return result
+
+        self.queue()
+        self.catalog(lambda suite: suite["legs"][0].update(os="me"))
+        self.expect(0, "submit", *self.submit_args("r1"))
+        receipt = gate.read_json(self.out / "submitted.json")
+        self.finish_leg(receipt, "first", "stall")
+        self.finish_leg(receipt, "second", "pass")
+        self.finish_leg(receipt, "optional", "pass")
+        self.invoke("collect", "--queue", self.queue_dir)
+        args = gate.parser().parse_args(["run", "--out", str(self.out),
+                                         *map(str, self.submit_args("r1")), "--max-hours", "0"])
+        before = sorted(p.name for p in (self.queue_dir / "inbox").glob("*"))
+        # The first call is the preflight, the later ones are submit's own planning pass.
+        with patch.object(gate, "inputs", side_effect=inputs):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                gate.rerun_stalled(self.suite, gate.load_suite(self.suite), args, receipt)
+        self.assertEqual(sorted(p.name for p in (self.queue_dir / "inbox").glob("*")), before)
+        self.assertFalse((self.out / "rerun" / "submitted.json").exists())
+        verdict = gate.read_json(self.out / "verdict.json")
+        self.assertEqual(verdict["legs"][0]["verdict"], "INCOMPLETE")
+        self.assertIn("staged other inputs", verdict["legs"][0]["reason"])
+
+    def test_the_merge_judges_the_first_run_again(self):
+        self.rerun_round("stall", "pass")
+        evidence = Path(gate.read_json(self.out / "verdict.json")["legs"][0]["first_evidence"])
+        result = gate.read_json(evidence / "result.json")
+        result["checks"] = {"step": False}
+        gate.write_json(evidence / "result.json", result)
+        status, _ = self.invoke("collect", "--queue", self.queue_dir)
+        verdict = gate.read_json(self.out / "verdict.json")
+        self.assertEqual(verdict["legs"][0]["verdict"], "FAIL")
+        self.assertNotIn("attempts", verdict["legs"][0])
+
+    def test_a_rerun_receipt_of_another_round_is_refused(self):
+        self.rerun_round("stall", "pass")
+        path = self.out / "rerun" / "submitted.json"
+        receipt = gate.read_json(path)
+        receipt["round"] = "elsewhere-r2"
+        gate.write_json(path, receipt)
+        status, output = self.invoke("collect", "--queue", self.queue_dir)
+        self.assertEqual(status, 3, output)
+        self.assertIn("does not belong to this round", output)
+
+    def test_a_receipt_left_by_a_failed_rerun_submit_is_not_merged_later(self):
+        self.queue()
+        self.catalog(lambda suite: suite["legs"][0].update(os="me"))
+        self.expect(0, "submit", *self.submit_args("r1"))
+        receipt = gate.read_json(self.out / "submitted.json")
+        self.finish_leg(receipt, "first", "stall")
+        self.finish_leg(receipt, "second", "pass")
+        self.finish_leg(receipt, "optional", "pass")
+        self.invoke("collect", "--queue", self.queue_dir)
+        args = gate.parser().parse_args(["run", "--out", str(self.out),
+                                         *map(str, self.submit_args("r1")), "--max-hours", "0"])
+        real = gate.checked
+
+        def failing(command):
+            if "--from" in command and "--dry-run" not in command and "r1-r2" in command:
+                raise gate.GateError("synthetic queue refusal")
+            return real(command)
+
+        with patch.object(gate, "checked", side_effect=failing):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                gate.rerun_stalled(self.suite, gate.load_suite(self.suite), args, receipt)
+        self.assertFalse((self.out / "rerun" / "submitted.json").exists())
+        self.assertTrue((self.out / "rerun" / "submitted.failed.json").is_file())
+        status, _ = self.invoke("collect", "--queue", self.queue_dir)
+        verdict = gate.read_json(self.out / "verdict.json")
+        self.assertEqual(verdict["legs"][0]["verdict"], "INCOMPLETE")
+        self.assertNotIn("attempts", verdict["legs"][0])
+
+    def test_second_stall_fails_the_leg(self):
+        code, rounds, _ = self.rerun_round("stall", "stall")
+        self.assertEqual(len(rounds), 1)
+        verdict = gate.read_json(self.out / "verdict.json")
+        first = verdict["legs"][0]
+        self.assertEqual(first["verdict"], "FAIL")
+        self.assertEqual([a["stall"] for a in first["attempts"]], [True, True])
+        self.assertIn("stall again", first["reason"])
+        self.assertEqual((verdict["verdict"], code), ("FAIL", 1))
+
+    def test_no_rerun_without_the_signature_or_for_another_guest(self):
+        for scenario, os_name in (("stall-ebx", "me"), ("stall-check", "me"), ("stall", "xp")):
+            with self.subTest(scenario=scenario, os=os_name):
+                self.setUp()
+                code, rounds, _ = self.rerun_round(scenario, "pass", os_name)
+                self.assertIsNone(code)
+                self.assertEqual(rounds, [])
+                self.assertFalse((self.out / "rerun").exists())
+
     def test_mutations(self):
         original = ENGINE.read_text(encoding="ascii")
         mutations = (
+            ('            merged = rerun.merge(leg, result, True, stall)',
+             '            merged = rerun.merge(leg, result, True, False)', "test_second_stall_fails_the_leg"),
+            ('{"reruns": {lid: receipt2["round"] for lid in receipt2["jobs"]}}', '{"reruns": {}}',
+             "test_rerun_once_after_a_stall_and_pass"),
+            ('            same_inputs(receipt, plan), "the rerun round staged other inputs than the first"))',
+             '            True, "x"))', "test_a_changed_input_is_stopped_before_anything_is_queued"),
+            ('    if (args.out / "rerun" / "submitted.json").is_file():', '    if False:',
+             "test_collect_again_keeps_the_merged_verdict"),
+            ('    second.place = placed', '    pass', "test_rerun_ignores_place_overrides_of_other_legs"),
+            ('            left.replace(second.out / "submitted.failed.json")', '            pass',
+             "test_a_receipt_left_by_a_failed_rerun_submit_is_not_merged_later"),
+            ('        require(same_inputs(receipt, planned, ("sha256", "commit", "payload_sha256")),',
+             '        require(True or same_inputs(receipt, planned, ("sha256", "commit", "payload_sha256")),',
+             "test_no_rerun_when_the_candidate_changed_between_rounds"),
             ('    if "FAIL" in required:', '    if False:', "test_verdict_matrix"),
             (' for leg in legs if leg["required"]', ' for leg in legs', "test_verdict_matrix"),
             ('        return "INCOMPLETE"\n    return "PASS"',
@@ -691,14 +921,50 @@ class GateTest(unittest.TestCase):
              '            return {**result, "verdict": "INCOMPLETE", "reason": "FLAKE-PASS has no flakes"}\n',
              '', "test_judge_contract"),
         )
+        rerun_mutations = (
+            ('item["ebx"] == SIGNATURE_EBX and ', '', "test_rerun_recognises_only_the_me_stall_signature"),
+            ('    if boots[tag].get("error") not in (None, message):', '    if False:',
+             "test_rerun_recognises_only_the_me_stall_signature"),
+            ('result.get("rig_error") != message', 'False',
+             "test_rerun_recognises_only_the_me_stall_signature"),
+            ('f"{tag}-shutdown-*-registers.txt"', 'f"*-shutdown-*-registers.txt"',
+             "test_rerun_recognises_only_the_me_stall_signature"),
+            (' and item["hlt"] == 0', '', "test_rerun_recognises_only_the_me_stall_signature"),
+            ('            and any(SITE_CODE[0] <= item["eip"] <= SITE_CODE[1] for item in parsed))',
+             '            and True)', "test_rerun_recognises_only_the_me_stall_signature"),
+            ('STALL_ERROR.fullmatch(message)', 'STALL_ERROR.match(message)',
+             "test_rerun_recognises_only_the_me_stall_signature"),
+            ('    if leg.get("os") != "me" or verdict.get("verdict") != "INCOMPLETE":',
+             '    if verdict.get("verdict") != "INCOMPLETE":',
+             "test_no_rerun_without_the_signature_or_for_another_guest"),
+            ('    if second_stall:\n        merged["verdict"] = "FAIL"',
+             '    if False:\n        merged["verdict"] = "FAIL"',
+             "test_second_stall_fails_the_leg"),
+        )
         mutant = self.root / "gate" / "gate.py"
         mutant.parent.mkdir()
         for shared in ("placement.json", "qemuguest.py"):
             shutil.copyfile(HERE.parent / shared, self.root / shared)
+        (self.root / "rigcore").mkdir()
+        for shared in ("__init__.py", "rerun.py"):
+            shutil.copyfile(HERE.parent / "rigcore" / shared, self.root / "rigcore" / shared)
         for old, new, case in mutations:
             with self.subTest(mutation=old):
                 self.assertEqual(original.count(old), 1)
                 mutant.write_text(original.replace(old, new), encoding="ascii")
+                result = subprocess.run(
+                    [sys.executable, "-B", "-I", str(Path(__file__).resolve()), "--engine",
+                     str(mutant), f"GateTest.{case}"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"FAIL: {case}", result.stderr)
+        mutant.write_text(original, encoding="ascii")
+        shared = (HERE.parent / "rigcore" / "rerun.py").read_text(encoding="ascii")
+        for old, new, case in rerun_mutations:
+            with self.subTest(rerun_mutation=old):
+                self.assertEqual(shared.count(old), 1)
+                (self.root / "rigcore" / "rerun.py").write_text(shared.replace(old, new), encoding="ascii")
                 result = subprocess.run(
                     [sys.executable, "-B", "-I", str(Path(__file__).resolve()), "--engine",
                      str(mutant), f"GateTest.{case}"],

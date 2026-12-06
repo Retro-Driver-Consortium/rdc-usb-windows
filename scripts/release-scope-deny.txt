@@ -1,7 +1,10 @@
 (?x)
-# Legacy package families and their OS-only directories or filenames.
+# Legacy package families and their OS-only directories or filenames: the
+# older systems' folders 95\ and nt3-4\, and their class folders
+# USBDRV\<class>\95\ and \nt3-4\, by the name of the folder (winwdm\, the
+# earlier name of both, stays denied).
 (^|/)(
-    winwdm | wdmhost | win95[a-z0-9_-]* | w95[a-z0-9_-]* |
+    winwdm | 95 | nt3-4 | wdmhost | win95[a-z0-9_-]* | w95[a-z0-9_-]* |
     windows[ _-]?95 | 95(rtm|osr[0-9])? | audio95 |
     (windows|win|w)?98[ _-]?(fe|first[ _-]?edition)([ _-]?only)? |
     4[._-]10[._-]1998 |

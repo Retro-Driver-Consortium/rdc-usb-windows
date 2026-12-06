@@ -6,7 +6,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 #       [-Root <tree>] [-Arch x86,amd64] [-CoreDir <dir>]
 #       [-Msvc6 <dir>] [-Wdk <dir>] [-Watcom <dir>] [-Ddk98 <dir>]
-#       [-Defines <D>] [-Out <dir>] [-ReleaseScope full|98-up]
+#       [-Defines <D>] [-Out <dir>] [-ReleaseScope full|98-up|noboot]
 #
 # The programs, under the names xHCI98 gave them, since theirs are not decided
 # (src\installer\README.md, "Names"):
@@ -25,7 +25,7 @@
 # host suites compile them; for RDCUDI.EXE -bt=windows -ml -zW -zu -s -wx
 # -we -zq -oas, linked as system windows against setupx.lib.
 #
-# Outputs and staging go under out\installer or out\installer-98-up,
+# Outputs and staging go under out\installer, out\installer-98-up or out\installer-noboot,
 # with images under the architecture folders (win16 for RDCUDI.EXE).
 # -Out selects an absolute or repository-relative folder. A proof build
 # without an explicit -Out uses out\installer-proof.
@@ -69,7 +69,7 @@ param(
     [string]$Out = "",
     # The programs to build, by their names; all of them when none is named.
     [string[]]$Programs = @(),
-    [ValidateSet("full", "98-up")]
+    [ValidateSet("full", "98-up", "noboot")]
     [string]$ReleaseScope = "full",
     [switch]$IndependentArch
 )
@@ -89,7 +89,7 @@ $CoreDir = (Resolve-Path -LiteralPath $CoreDir).Path
 $kits = Get-Kits $Root $Msvc6 $Wdk $Watcom $Ddk98
 # A proof build (a define given) that names no -Out goes to its own folder,
 # never the package's out\installer (design record 0002, section 8.15).
-if ($Out -eq "") { $Out = if ($Defines -ne "") { "out\installer-proof" } elseif ($ReleaseScope -eq "98-up") { "out\installer-98-up" } else { "out\installer" } }
+if ($Out -eq "") { $Out = if ($Defines -ne "") { "out\installer-proof" } elseif ($ReleaseScope -eq "98-up") { "out\installer-98-up" } elseif ($ReleaseScope -eq "noboot") { "out\installer-noboot" } else { "out\installer" } }
 $outPath = if ([IO.Path]::IsPathRooted($Out)) { [IO.Path]::GetFullPath($Out) } else { Join-Path $Root $Out }
 
 # Why each file a program reads may be absent (src\installer\README.md).
@@ -109,6 +109,7 @@ $cmHeaders = @("..\include\cm_status.h", "..\include\rdcu_cm_query.h", "..\inclu
 
 $w3 = "/nologo /W3 /WX /O2" + $(if ($Defines -ne "") { " /D$Defines" } else { "" })
 if ($ReleaseScope -eq "98-up") { $w3 += " /DRDCU_SCOPE_98UP /Gy" }
+if ($ReleaseScope -eq "noboot") { $w3 += " /DRDCU_SCOPE_NOBOOT" }
 $wlibs = "user32.lib gdi32.lib advapi32.lib comctl32.lib comdlg32.lib shell32.lib"
 $common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_ntwf.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_unj.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
 
@@ -126,7 +127,7 @@ function New-InstallerTable {
     $rcScope = if ($ReleaseScope -eq "98-up") { "/d RDCU_SCOPE_98UP " } else { "" }
     $sub = if ($x64) { "5.02 /MACHINE:X64" } else { "4.0" }
     # The NT 3.1 loader refuses subsystem 4.0 before entry.
-    $frontEndVersion = if ($ReleaseScope -eq "full") { "3.10" } else { "4.0" }
+    $frontEndVersion = if ($ReleaseScope -ne "98-up") { "3.10" } else { "4.0" }
     $subC = if ($x64) { "CONSOLE,5.02 /MACHINE:X64" } else { "CONSOLE,$frontEndVersion" }
     $con = if ($x64) { "RDCUIN64.EXE" } else { "RDCUINST.EXE" }
     $win = if ($x64) { "RDCUWZ64.EXE" } else { "RDCUWIZ.EXE" }
@@ -182,7 +183,7 @@ function New-InstallerTable {
                @{ Command = "cl $w3 /MT /Fe$win rdcuwiz.c rdcu_wiz_lay.c $($common -join ' ') rdcu_inst_help.c $objs $rtLink $rtILink rdcuwz$sfx.res $wlibs /link /SUBSYSTEM:WINDOWS,$sub"
                   Reads = @("rdcuwiz.c", "rdcu_wiz_lay.c", "rdcu_inst_help.c") + $common + $rt + $rtI + $cmHeaders }) }
     )
-    if (-not $x64 -and $ReleaseScope -eq "full") {
+    if (-not $x64 -and $ReleaseScope -ne "98-up") {
         $earlyFlags = "$w3 /MT /DRDCU_EARLY_WIZ"
         $earlyUnits = @(@{ File = "rdcuwiz.c"; Flags = $earlyFlags }, @{ File = "rdcu_wiz31.c"; Flags = "$w3 /MT" }) +
             @($winUnits | Select-Object -Skip 1)

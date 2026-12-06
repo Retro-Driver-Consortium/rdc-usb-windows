@@ -20,6 +20,7 @@ GUESTS = HERE.parents[1]
 sys.path[:0] = [str(GUESTS), str(GUESTS / "installer"), str(GUESTS / "rdcu-nt"),
                 str(GUESTS / "bases"), str(HERE.parent)]
 import qemuguest as q
+from rigcore import resume
 from helper_stream import Dispatch, HEARTBEAT, Reader, Records, STALL_S
 from keyguard import Keyguard, ocr
 from screens import blue_message
@@ -40,10 +41,27 @@ BOOT_MARGIN = 120
 LATE_WIZARD_SECONDS = 300
 NO_LOGON_IDLE_SECONDS = 720
 XP_AUTOLOGON_RESTORE_DELAY_SECONDS = 400
+# Task 11.58. The XP base has one account, "test", with a blank password. XP's Welcome screen
+# logs such a sole account on without a click, whatever AutoAdminLogon is: reading the guest,
+# AutoAdminLogon 0 survived every start and the desktop still came up, and with this second
+# account added the Welcome screen waited for a click (guest reading, 480 s idle start). The
+# nologon leg adds the account at its last boot and deletes it at the evidence start.
+NO_LOGON_ACCOUNT = "rdcnolg"
+# The idle start's first look at the screen, seconds after the start (the second is at its end).
+IDLE_EARLY_LOOK_SECONDS = 150
 SHUTDOWN_ALLOWANCE = 135
 NINE_SHUTDOWN_ALLOWANCE = 315
 SHUTDOWN_TAIL_BYTES = 16384
 BIOS_HANDOFF = b"Booting from 0000:7c00"
+# Snapshot-resume (task 11.61): the boots after which the leg's working folder is kept. Every
+# one comes before the uninstall's own boots, whose later reading code adds to its records
+# and so is not run twice; the folders left out are rebuilt from the same inputs at a resume.
+# Raise it when the boots of the main sequence change in a way an old snapshot cannot continue.
+RESUME_SCHEMA = 1
+RESUME_BOOTS = ("pnp9x", "pnp", "pnp2000", "sign", "source", "me-bot", "w2k-drives", "prime",
+                "setup", "F1", "F2", "F3", "F4", "F5", "late-pnp", "final")
+# x98upg.owner is the wrapper's ownership marker, held open for the whole run: never copied.
+SNAPSHOT_SKIP = ("medium/PKG", "medium/X98", "medium/W98CD", "x98upg.owner")
 NINE_ATTACH_DELAY = 10
 WIN98_USBD_SHA256 = "0118db141d3fd7a51c72ab71d575939794fe5985caf76d7570a352c00af6f56a"
 DEVICES = (
@@ -249,6 +267,7 @@ def fat_root(image):
 class Reading:
     def __init__(self, args, leg):
         self.a, self.guest, self.mode = args, leg["guest"], leg["mode"]
+        self.spec = dict(leg)
         self.nine = self.guest in NINE
         self.empty_handback = (self.guest, self.mode) in (("me", "present"), ("98se", "gone"))
         # Single-run uninstall (design record 0002 section 9.13): on Windows 2000 and XP only.
@@ -275,6 +294,9 @@ class Reading:
         self.disk = self.work / "disk.qcow2"
         self.token = secrets.token_hex(8)
         self.boots = []
+        self.done = []
+        self.resumed = frozenset()
+        self.store = None
         self.x98_dir = ""
         self.artifacts = {}
         self.result = {"stall_forensics": {"episodes": []}, "heartbeat_liveness_ok": True,
@@ -351,11 +373,19 @@ class Reading:
         receipt = json.loads(a.seed.with_suffix(".json").read_text())
         if receipt.get("guest") != self.guest:
             raise ValueError("seed guest differs")
+        inputs = self.resume_inputs(receipt)
+        if getattr(a, "snap_dir", None):
+            self.store = resume.Store(a.snap_dir, inputs, getattr(a, "snap_keep", 3))
+        # The base, seed and probe are read against the receipt on a resume too: the restored
+        # overlay is put back on this base, so a changed base must stop the run here.
         for field, path in (("base", a.base), ("seed", a.seed), ("probe", a.probe)):
             sha = q.sha256_file(path)
             if receipt.get(field + "_sha256") != sha:
                 raise ValueError(f"{field} differs from startup seed receipt: {path}")
             self.result[field + "_sha256"] = sha
+        if getattr(a, "resume_from", None):
+            self.resume(a.resume_from, inputs)
+            return
         shutil.copyfile(a.seed, self.disk)
         subprocess.run([self.qimg, "rebase", "-u", "-f", "qcow2", "-F", "qcow2",
                         "-b", str(a.base.resolve()), str(self.disk)], check=True)
@@ -373,7 +403,8 @@ class Reading:
         if self.guest in LEGACY_NT:
             policy = PNP_SETTINGS + (XP_PNP_SETTINGS if self.guest == "xp" else "")
             (self.media / "QUIETPNP.REG").write_bytes(policy.replace("\n", "\r\n").encode("ascii"))
-            # The XP base can autologon even with Winlogon's Shift override enabled.
+            # Shift does not stop the XP base's logon (task 11.58): its Welcome screen logs the
+            # only account on by itself, and AutoAdminLogon is not what does it; see NO_LOGON_ACCOUNT.
             noshift = ("Windows Registry Editor Version 5.00\n\n"
                        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]\n"
                        '"IgnoreShiftOverride"=-\n')
@@ -388,6 +419,58 @@ class Reading:
                        r'@reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"'
                        " /v AutoAdminLogon /t REG_SZ /d 1 /f\r\n")
             (self.media / "NOLGRST.CMD").write_bytes(restore.encode("ascii"))
+
+    def resume_inputs(self, receipt):
+        """What a snapshot must have been made from for this run to go on from it: the leg, the
+        package, xHCI98's files and the rig's guest-side tools (all hashed by stage_payload), the
+        seed receipt (which carries the base's hash) and the three fixture images."""
+        fixtures = {name: q.sha256_file(self.a.fixtures / name)
+                    for name in ("uas.img", "bot.img", "evidence.img")}
+        cd = getattr(self.a, "cd", None)
+        return {"schema": RESUME_SCHEMA, "spec": self.spec,
+                "leg": self.a.leg, "guest": self.guest, "mode": self.mode, "single": self.single,
+                "hashes": self.result["hashes"], "receipt": receipt, "fixtures": fixtures,
+                "cd": q.sha256_file(cd) if cd else None}
+
+    def resume(self, tag, inputs):
+        """Go on from the snapshot of a boot an earlier run kept (the ww51 rig's model: the
+        working folder as it was when that boot's QEMU had exited). The boots up to it are not
+        run again; their records and the guest's disk come from the snapshot."""
+        old = resume.Store(self.a.resume_store, inputs)
+        record = old.load(None if tag == "latest" else tag)
+        state = old.restore(record, self.work)
+        subprocess.run([self.qimg, "rebase", "-u", "-f", "qcow2", "-F", "qcow2",
+                        "-b", str(self.a.base.resolve()), str(self.disk)], check=True)
+        self.result = state["result"]
+        self.boots = state["boots"]
+        self.x98_dir = state["x98_dir"]
+        self.token = state["token"]
+        self.done = list(state["done"])
+        self.resumed = frozenset(self.done)
+        self.challenge = self.media / "RAND.BIN"
+        self.extract()
+        self.result["resumed_from"] = {"tag": record["tag"], "snapshot": Path(record["folder"]).name,
+                                       "fingerprint": record["fingerprint"],
+                                       "boots_kept": list(self.done)}
+        self.note(f"resumed from the snapshot of boot {record['tag']} "
+                  f"({', '.join(self.done)} are not run again)")
+
+    def checkpoint(self, tag):
+        """Keep the working folder after a clean boot, for a later run to resume from."""
+        boot = self.result["boots"].get(tag, {})
+        # A boot that ended in a stall, cold stop or forced stop is not a stage to resume after.
+        if (self.store is None or tag not in RESUME_BOOTS or boot.get("verdict") != "PASS"
+                or "cold_stop" in boot or "shutdown_failure" in boot or "power_cut" in boot):
+            return
+        state = {"result": self.result, "boots": self.boots, "x98_dir": self.x98_dir,
+                 "token": self.token, "done": self.done}
+        try:
+            self.store.save(tag, self.work, state, SNAPSHOT_SKIP)
+        except OSError as exc:
+            # A full disk must not fail a leg that is otherwise reading.
+            self.note(f"{tag}: snapshot not kept: {exc}")
+        else:
+            self.note(f"{tag}: snapshot kept")
 
     def qemu_args(self, tag, xhci, storage):
         args = self.p["hw"] + [
@@ -647,6 +730,14 @@ class Reading:
         return episode
 
     def boot(self, tag, body, storage=True, xhci=True, cut_after=None):
+        if tag in self.resumed:
+            self.note(f"{tag}: kept from the resumed snapshot, not run again")
+            return
+        self.boot_once(tag, body, storage, xhci, cut_after)
+        self.done.append(tag)
+        self.checkpoint(tag)
+
+    def boot_once(self, tag, body, storage=True, xhci=True, cut_after=None):
         seconds = boot_seconds(self.guest, body)
         empty_handback = self.empty_handback and tag == "uninstalled"
         firmware_attach = self.nine and xhci and tag not in ("pnp9x", "source") and not empty_handback
@@ -1140,6 +1231,7 @@ class Reading:
         if self.single == "nologon":
             no_logon.append(r"exec NOSHIFT.TXT regedit /s @:\NOSHIFT.REG")
             if self.guest == "xp":
+                no_logon.append(f"exec NOLGUSR.TXT net user {NO_LOGON_ACCOUNT} /add")
                 no_logon.append(r'exec NOLGRST.TXT schtasks /create /tn RDCURST /sc ONSTART '
                                 r'/ru SYSTEM /tr "cmd.exe /d /c @:\NOLGRST.CMD"')
         self.boot("final", ["sleep 75", *actions, *self.snapshot("A0"),
@@ -1153,7 +1245,7 @@ class Reading:
                    storage=final_storage)
         self.result["uninstall_exit"] = self.status("final", "REMOVE.TXT")
         if self.guest == "xp" and self.single == "nologon":
-            self.require_success("final", "NOSHIFT.TXT", "NOLGRST.TXT")
+            self.require_success("final", "NOSHIFT.TXT", "NOLGUSR.TXT", "NOLGRST.TXT")
         if self.single:
             self.single_run(uninstall)
         elif not self.nine and self.result["uninstall_exit"] == 4:
@@ -1214,7 +1306,9 @@ class Reading:
         proc = q.start_qemu(self.a.qemu, self.qemu_args(tag, True, True), self.work, tag, self.qmp,
                             guest=self.guest)
         shots = []
+        early = []
         shift_errors = 0
+        started = time.monotonic()
         try:
             try:
                 reply = q.qmp(self.qmp, "send-key", {"keys": [{"type": "qcode", "data": "shift"}],
@@ -1232,6 +1326,10 @@ class Reading:
                 except (OSError, q.QmpError, ValueError, RuntimeError):
                     shift_errors += 1
                 time.sleep(2)
+                # A look once the start has settled (the finishing service may restart the guest
+                # before the last look), so the screen the leg waited at is on record.
+                if not early and time.monotonic() > started + IDLE_EARLY_LOOK_SECONDS and seconds > 2 * IDLE_EARLY_LOOK_SECONDS:
+                    early.append(self.shot(tag + "-logon-screen-early"))
                 if not shots and time.monotonic() > end - 15:
                     shots.append(self.shot(tag + "-logon-screen"))
             if proc.poll() is None:
@@ -1250,7 +1348,8 @@ class Reading:
                                          helper_poweroff=False, helper_shutdown=[], verdict="PASS",
                                          idle_seconds=seconds, shift_errors=shift_errors,
                                          helper_lines=helper_lines,
-                                         screens=[tag + "-logon-screen"] if shots else [])
+                                         screens=[*([tag + "-logon-screen-early"] if early else []),
+                                                  *([tag + "-logon-screen"] if shots else [])])
         return shift_errors, helper_lines
 
     def single_run(self, uninstall):
@@ -1282,10 +1381,11 @@ class Reading:
             body = self.resume_body(label)
             delete_task = restore_autologon and n == 2
             if delete_task:
-                body.insert(0, "exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f")
+                body[:0] = ["exec NOLGDEL.TXT schtasks /delete /tn RDCURST /f",
+                            f"exec NOLGUSD.TXT net user {NO_LOGON_ACCOUNT} /delete"]
             self.boot(tag, body, cut_after=cut)
             if delete_task:
-                self.require_success(tag, "NOLGDEL.TXT")
+                self.require_success(tag, "NOLGDEL.TXT", "NOLGUSD.TXT")
             if cut is not None:
                 record["resume"].append({"boot": tag, "state": "power cut", "cut_after": cut,
                                          "qemu_alive": self.result["boots"].get(tag, {}).get("power_cut") is not None,
@@ -1382,7 +1482,18 @@ def main():
         p.add_argument("--" + flag, type=Path, required=flag != "cd")
     p.add_argument("--qemu", required=True)
     p.add_argument("--port", type=int, required=True)
+    p.add_argument("--snap-dir", type=Path, help="keep a snapshot of the working folder after each clean boot")
+    p.add_argument("--snap-keep", type=int, default=3, help="snapshots kept (default 3)")
+    p.add_argument("--resume-store", type=Path, help="the snapshot folder of an earlier run")
+    p.add_argument("--resume-from", help="boot tag to resume after, or latest")
     a = p.parse_args()
+    if bool(a.resume_store) != bool(a.resume_from):
+        p.error("--resume-store and --resume-from go together")
+    if a.snap_keep < 1:
+        p.error("--snap-keep must be at least 1")
+    if a.snap_dir and (a.work.resolve() in (a.snap_dir.resolve(), *a.snap_dir.resolve().parents)
+                       or a.snap_dir.resolve() in a.work.resolve().parents):
+        p.error("--snap-dir must lie outside the work folder")
     legs = json.loads((HERE / "legs.json").read_text())
     leg = legs.get(a.leg)
     if leg is None or not os.environ.get("GUESTQ_ID") or not os.environ.get("GUESTQ_MACHINE"):
