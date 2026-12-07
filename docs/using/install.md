@@ -151,6 +151,8 @@ Only the settings you change are saved, for all controllers, under `HKLM\System\
 
 Each driver's installation file writes its defaults into each controller's own key where a value is missing, so a value you set is not written over.
 
+The UAS request size on Windows 98 and ME, `RdcUsbUasMaxRequestKB`, is a number under `HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide value for every UAS drive (a drive's own value, where one is set, wins over it); the UAS driver's installation file writes it as 64, on Windows 98 and ME as four bytes of binary, and the USB Tree writes a `DWORD` when you change it. Setup does not show it: change it in the RDC USB Tree's settings window, RDC USB Settings ([The USB Tree](usb-tree.md), "The settings window"). It takes effect when the drive is plugged in again or Windows restarts.
+
 On Windows 98 SE and ME Setup adds the shared function-driver folder and then the install folder to `DevicePath` (`HKLM\Software\Microsoft\Windows\CurrentVersion`), as space allows. The hardware wizard searches those folders.
 
 Every value, its key, range and default is in [Settings of the USB 3 controller driver](settings.md).
@@ -215,8 +217,8 @@ In Device Manager, open the device's driver update wizard. Choose **Have Disk** 
 
 **Draft wording.** After the first Have Disk install of the RDC USB 3 driver on 32-bit Windows Vista or later, restart Windows to load the boot helper, even if Device Manager does not ask.
 
-- For a controller or basic driver, use `98-me`, `nt-x86` or `nt-x64` in the extracted package. For USB 3 on Windows 8, 8.1 and 10, use Windows' own driver.
-- For an offered driver, use its exact `USBDRV\<kind>\<family>` folder. For example, for UAS on 32-bit Windows 7 use `USBDRV\uas\nt-x86\rdcuas.inf`, or for a supported Realtek card reader on Windows 98 SE or ME use `USBDRV\storage\98-me\rdcurtsm.inf`. Under the install directory, use the driver's `USBDRV\<kind>\<family>` folder for Have Disk. On Windows 98 SE and ME, the hardware wizard can also search the shared `USBDRV\98-ME` folder for ordinary drivers staged by Setup.
+- For a controller or basic driver, use `98-me`, `nt-x86` or `nt-x64` in the extracted package. The UAS driver is there too: for UAS on 32-bit Windows 7 use `nt-x86\rdcuas.inf`. For USB 3 on Windows 8, 8.1 and 10, use Windows' own driver.
+- For an offered driver, use its exact `USBDRV\<kind>\<family>` folder. For example, for a supported Realtek card reader on Windows 98 SE or ME use `USBDRV\storage\98-me\rdcurtsm.inf`. Under the install directory, use the driver's `USBDRV\<kind>\<family>` folder for Have Disk. On Windows 98 SE and ME, the hardware wizard can also search the shared `USBDRV\98-ME` folder for ordinary drivers staged by Setup.
 
 See [The class INFs](integration.md#the-class-infs) for the folders for floppy, printer, PTP, CDC and RNDIS.
 

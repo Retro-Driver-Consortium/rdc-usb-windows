@@ -150,10 +150,28 @@ def catalog_stamp(path):
     return [data[start:end] for tag, start, end in DER(data, *ctl) if tag in (0x17, 0x18)]
 
 
+def pinned_x64():
+    """nt-x64 .sys and .cat files of the pinned function-driver release, by package path."""
+    rows = {}
+    for line in (HERE / "class-release-files.sha256").read_text(encoding="ascii").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].lower().startswith("nt-x64/") and parts[1].lower().endswith((".sys", ".cat")):
+            rows[parts[1].lower()] = parts[0].lower()
+    return rows
+
+
 def verify_catalogs(base, receipt, day):
     plan = json.loads(receipt.read_text(encoding="ascii"))
     actual = {path.relative_to(base).as_posix().lower() for path in (base / "nt-x64").rglob("*")
               if path.suffix.lower() in {".sys", ".cat"}}
+    # The pinned function-driver files in nt-x64 (the UAS driver beside the
+    # controller drivers) keep their own release's signatures: they are not in
+    # this signing plan, so they are checked against their pinned hashes instead.
+    for name, digest in pinned_x64().items():
+        if name in actual:
+            require(sha256((base / name).read_bytes()).hexdigest() == digest,
+                    f"{base / name}: differs from the pinned function-driver file")
+            actual.discard(name)
     expected = set(name.lower() for name in plan["Images"])
     expected.update(row["Path"].lower() for row in plan["Catalogs"])
     require(expected and expected == actual, f"{base}: unexpected signed Windows x64 inventory")

@@ -7,7 +7,7 @@
 #
 #   Get-AlterJobs N         the number of workers: N when it is 1 or more,
 #                           else the default, half the processors, at least 1
-#                           and at most 4
+#                           and at most 8
 #   Invoke-AlteredCopies -Items <copies> -Jobs N -WorkDir <folder> -Body { param($mu) ... }
 #                           runs the body once for each copy and returns what
 #                           each run returned, in the order of the copies
@@ -109,10 +109,10 @@ function Complete-AltParProgram {
 }
 
 function Get-AlterJobs {
-    param([int]$Requested = 0)
+    param([int]$Requested = 0, [int]$Processors = [Environment]::ProcessorCount)
     if ($Requested -ge 1) { return $Requested }
-    $n = [int][Math]::Floor([Environment]::ProcessorCount / 2)
-    return [Math]::Max(1, [Math]::Min(4, $n))
+    $n = [int][Math]::Floor($Processors / 2)
+    return [Math]::Max(1, [Math]::Min(8, $n))
 }
 
 # The names of the variables a new runspace has of its own (automatic

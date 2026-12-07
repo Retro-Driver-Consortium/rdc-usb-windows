@@ -30,8 +30,9 @@
     rdcu(usbd\.sys|pg\.dll|prmn\.dll|(hdu|aud|midi|prn|ser)\.sys|
          (xhcw|ehcw|cmw|netw|hdu|mscw|serw|prnw|auwn|mdwn|au95|md95)\.inf)
 )$
-# Release 1 offers are carried under USBDRV, by kind and family.
+# Release 1 offers are carried under USBDRV, by kind and family; the UAS set
+# is in the family folders (design record 0072, section 2.2).
 | ^98-me/rdcuflpn\.inf$
 | (^|/)rdcumidm\.inf$
 | ^test/98-me/uac1/
-| ^(98-me|nt-x86|nt-x64)/(video/|rdcu(as(io)?|flp[9m]|prnm|ptpm|cdcm?|rnds|rtsm|vdu|view|cam|uac1)\.)
+| ^(98-me|nt-x86|nt-x64)/(video/|rdcu(flp[9m]|prnm|ptpm|cdcm?|rnds|rtsm|vdu|view|cam|uac1)\.)

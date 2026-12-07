@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """check-irql.py - the IRQL and lock tag gap of src/wdm's rdcu_hcd_*.c files
-(design record 0060, step W1; task 2.10).
+(design record 0060, step W1; task 2.10), of src/wdm/rdcu_usbid.c, and of
+UsbdiQueryId, the one function of rdcuehci.sys's usbdi.c that calls it (design
+record 0251; the file's other functions are not checked, not yet tagged).
 
 Every function definition in the arriving files of src/wdm must carry, in the
 comment above it, an IRQL tag and a lock statement (AGENTS.md: "Every
@@ -28,7 +30,8 @@ look back, so a comment above such a line is not the function's own. With
 --list, the names of the functions with a gap are printed, each with the
 line of its definition, as well as the counts; a gap is counted for each
 definition, so two definitions of one name (in the branches of a
-conditional) are two. Exit 0 when no definition has a gap, 1 otherwise.
+conditional) are two. Exit 0 when no definition has a gap and every file and scoped function is
+there, 1 otherwise.
 
 Python 3, standard library only.
 """
@@ -407,8 +410,21 @@ def self_test():
     return 0
 
 
+# Files read for some functions only: the path under the root and the
+# names whose gaps count.
+SCOPED = [
+    (os.path.join("src", "wdm", "ehci", "usbdi.c"), ("UsbdiQueryId",)),
+]
+
+
 def globs(root):
-    return sorted(glob.glob(os.path.join(root, "src", "wdm", "rdcu_hcd_*.c")))
+    files = sorted(glob.glob(os.path.join(root, "src", "wdm", "rdcu_hcd_*.c")))
+    files.append(os.path.join(root, "src", "wdm", "rdcu_usbid.c"))
+    return files
+
+
+def scoped(root):
+    return [(os.path.join(root, rel), names) for rel, names in SCOPED]
 
 
 def main(argv):
@@ -433,16 +449,33 @@ def main(argv):
     if only_cases:
         return 0
     files = globs(root)
-    if not files:
+    if not glob.glob(os.path.join(root, "src", "wdm", "rdcu_hcd_*.c")):
         print("check-irql: no rdcu_hcd_*.c under %s" % root)
         return 1
+    work = [(p, None) for p in files] + scoped(root)
     total_f = total_i = total_l = 0
     bad = 0
-    for path in files:
+    errors = 0
+    read = 0
+    for path, names in work:
+        if not os.path.isfile(path):
+            print("check-irql: %s is missing" % os.path.relpath(path, root))
+            errors += 1
+            continue
+        read += 1
         with open(path, "rb") as f:
             data = f.read()
         text = data.decode("ascii", "replace")
         defs, no_irql, no_lock = analyze(text)
+        if names is not None:
+            found = [d for d in defs if d[0] in names]
+            if len(set(d[0] for d in found)) != len(names):
+                print("check-irql: %s: not every one of %s is defined" %
+                      (os.path.relpath(path, root), ", ".join(names)))
+                errors += 1
+            defs = found
+            no_irql = [g for g in no_irql if g[0] in names]
+            no_lock = [g for g in no_lock if g[0] in names]
         rel = os.path.relpath(path, root)
         gap = set(no_irql) | set(no_lock)
         total_f += len(defs)
@@ -456,9 +489,9 @@ def main(argv):
             for n, ln in sorted(gap, key=lambda g: (g[1], g[0])):
                 print("  %s (line %d)" % (n, ln))
     print("check-irql: %d files, %d functions, %d without an IRQL tag, %d without "
-          "a lock statement, %d gaps" %
-          (len(files), total_f, total_i, total_l, bad))
-    return 1 if bad else 0
+          "a lock statement, %d gaps, %d errors" %
+          (read, total_f, total_i, total_l, bad, errors))
+    return 1 if bad or errors else 0
 
 
 if __name__ == "__main__":

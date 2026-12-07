@@ -175,7 +175,8 @@ rem host's x-link-fault); the link keep's readdress is read from the trace.
 :xs-xl7keep
 set "XUA=nt-x86"
 if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" set "XUA=nt-x64"
-set "XINF=%XC%:\PKG\USBDRV\uas\%XUA%\rdcuas.inf"
+set "XINF=%XC%:\PKG\%XUA%\rdcuas.inf"
+if not exist "%XINF%" set "XINF=%XC%:\PKG\USBDRV\uas\%XUA%\rdcuas.inf"
 cscript //nologo "%XC%:\XUAS.VBS" stage "%XINF%" "%XT%" >%XL%\UASSTAGE.TXT 2>&1
 set "XSTAGE=%ERRORLEVEL%"
 >COM1 echo E0 EXIT %XLN%-stage %XSTAGE%
@@ -287,7 +288,9 @@ set "XTREE=%XC%:\PKG\tools\rdcutree\RDCUTR32.EXE"
 if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" set "XUA=nt-x64"
 if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist %XC%:\PKG\tools\rdcutree\RDCUTR64.EXE set "XTREE=%XC%:\PKG\tools\rdcutree\RDCUTR64.EXE"
 ping -n 31 127.0.0.1 >NUL 2>&1
-"%XT%" update %XC%:\PKG\USBDRV\uas\%XUA%\rdcuas.inf "USB\Class_08&SubClass_06&Prot_62" >%XL%\UAS.TXT 2>&1
+set "XINF=%XC%:\PKG\%XUA%\rdcuas.inf"
+if not exist "%XINF%" set "XINF=%XC%:\PKG\USBDRV\uas\%XUA%\rdcuas.inf"
+"%XT%" update "%XINF%" "USB\Class_08&SubClass_06&Prot_62" >%XL%\UAS.TXT 2>&1
 set "XUPDATE=%ERRORLEVEL%"
 >COM1 echo E0 EXIT %XLN%-update %XUPDATE%
 call :send %XLN%-update %XL%\UAS.TXT

@@ -140,6 +140,10 @@ $own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdcu_version.h"))
 # src\wdm (design record 0020, section 3.1).
 $own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_dname.c"))
 $own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_dname.h"))
+# A whole CDC device's compatible-id triple, the pure half rdcuxhci.sys shares,
+# built by path from src\wdm (design record 0251).
+$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_usbid.c"))
+$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_usbid.h"))
 # Which kernel, asked by fact: the helper and its DriverEntry macro, built
 # by path from src\wdm (design record 0025, sections 3 and 9.3).
 $own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcuplat.c"))

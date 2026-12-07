@@ -97,7 +97,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/06/2026"
+$script:ClassReleaseDate = "12/07/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -121,7 +121,7 @@ function Test-InstallerClassTrustPins {
     param([string]$Source, [hashtable]$Files)
     $pins = [ordered]@{
         FN_TRUST_CERT_SHA256 = "USBDRV/rdc-usb-function-drivers.cer"
-        FN_TRUST_UAS_CAT_SHA256 = "USBDRV/uas/nt-x64/rdcuas.cat"
+        FN_TRUST_UAS_CAT_SHA256 = "nt-x64/rdcuas.cat"
         FN_TRUST_PAD_CAT_SHA256 = "USBDRV/gamepad/nt-x64/rdcupad.cat"
         FN_TRUST_MIDI_CAT_SHA256 = "USBDRV/midi/nt-x64/rdcumidi.cat"
     }
@@ -198,7 +198,7 @@ function Get-PackageUasPart {
 
 function Remove-ClassReleaseUas {
     param([hashtable]$Files)
-    foreach ($rel in @($Files.Keys | Where-Object { $_ -like "USBDRV/uas/*" })) {
+    foreach ($rel in @($Files.Keys | Where-Object { $Files[$_].Source -like "uas/*" })) {
         $Files.Remove($rel)
     }
 }
@@ -291,6 +291,9 @@ function Test-ClassDownloadInventory {
                 Get-ClassReleaseCertificatePath $Files
                 break
             }
+            # The UAS set is in the family folders (design record 0072,
+            # section 2.2), as the Bulk-Only set and the NT floppy INF are.
+            '^uas/((?:98-me|nt-x86|nt-x64)/[^/]+)$' { $Matches[1]; break }
             '^(?:storage/98-me/(?!rdcurtsm\.inf$)|floppy/nt-x(?:86|64)/)(.+)$' {
                 $source -replace '^[^/]+/', ''
                 if ($source -ceq "storage/98-me/rdcumsc.sys") { "USBDRV/$source" }

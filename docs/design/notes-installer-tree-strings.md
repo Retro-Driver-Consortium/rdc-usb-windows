@@ -380,7 +380,7 @@ The names that come from xHCI98 and were left as xHCI98's by the pattern above, 
 
 The sentences design record 0002's change sets wrote in place of what they removed, and those of this project's own files (the guard and the boot converter's refusal messages), listed by hand in `scripts/arrival-installer/drafts.json`. Task 8.13 supersedes the former test-set report line. Hard marks entries originally put to the maintainers first. 708 rows.
 
-Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037.
+Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers.
 
 | Set | Where | Hard | Text |
 |---|---|---|---|
@@ -1035,6 +1035,18 @@ Tab, arrows, Space and the scrolling keys work as on Function drivers. Back and 
 | 0082 | `src/installer/rdcu_inst_w95w.c` |  | `rdcuprmn.dll: put in %s\SYSTEM and register USB Printer Port (RDC)` |
 | 0082 | `src/installer/rdcu_inst_w95w.c` |  | `The printer monitor could not be installed whole.` |
 | 0082 | `src/installer/rdcu_inst_w95w.c` |  | `The printer monitor registration is unowned or unreadable: left.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_prepare_9x` |  | `(/list) USB Printer Port (RDC) would be unregistered.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_prepare_9x` |  | `USB Printer Port (RDC) or %s cannot be read.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_prepare_9x` |  | `USB Printer Port (RDC) has subkeys: it and %s are kept.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_prepare_9x` |  | `USB Printer Port (RDC) or %s is not this package's: left.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_remove_9x` |  | `USB Printer Port (RDC) and %s are kept for the next uninstall.` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_remove_9x` |  | `USB Printer Port (RDC) could not be unregistered (error %ld).` |
+| 0250 | `src/installer/rdcu_inst_eng.c prnmon_remove_9x` |  | `Unregistered USB Printer Port (RDC).` |
+| 0250 | `src/installer/rdcu_inst_eng.c run_uninstall_9x_locked` |  | `the printer monitor could not be checked.` |
+| 0250 | `src/installer/rdcu_inst_w95w.c inst_w95_uninstall` |  | `USB Printer Port (RDC) has subkeys: it and rdcuprmn.dll are kept.` |
+| 0250 | `src/installer/rdcu_inst_w95w.c inst_w95_uninstall` |  | `USB Printer Port (RDC) or rdcuprmn.dll is not this package's: left.` |
+| 0250 | `src/installer/rdcu_inst_w95w.c inst_w95_uninstall` |  | `USB Printer Port (RDC) or rdcuprmn.dll cannot be read: nothing is changed.` |
+| 0250 | `src/installer/rdcu_inst_w95w.c inst_w95_uninstall` |  | `The install's record %s\%s could not be taken up: nothing further is changed.` |
 | 0110 | `src/installer/rdcu_inst_core.c inst_parse_args (98-up boot and converter-only switches)` |  | `USB boot will be available in release 2. Unsupported switch:` |
 | 0110 | `src/installer/rdcu_inst_eng.c inst_eng_usage; src/installer/rdcu_inst_help.c; src/installer/INSTALL.BAT` |  | `USB boot will be available in release 2.` |
 | release-1-scope | `src/installer/rdcu_release.h rdcu_release_refusal` |  | `Windows 98 First Edition (4.10.1998) is planned for release 2.` |
@@ -1158,3 +1170,15 @@ driver" when the snapshot predates those counters or lacks their marker.
 For a disabled snapshot it says "HCD performance counters are off
 (RdcUsbUasPerf absent or 0)." The matching settings and registry report
 wording is draft.
+
+## UAS request size wording
+
+Draft wording from [design record 0249](0249-uas-request-size-in-settings.md):
+the RDC USB Settings row `RdcUsbUasMaxRequestKB`, its header "Advanced:
+every UAS drive", its meaning "the largest disk request, in KiB, that the
+UAS driver takes from Windows in one piece; the controller, the drive and
+its pipes can make it smaller", its note "any other value is read as 64. A
+drive's own value, where one is set, wins over this one. Takes effect when
+the drive is plugged in again or Windows restarts.", the choice text "the
+default" for 64, and the matching paragraphs of the installation guide,
+the settings page and the USB Tree page.

@@ -530,13 +530,15 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
 
         native = {
             "SETUP.EXE", "INSTALL.BAT", "98-me/rdcuehci.sys", "nt-x86/rdcuehci.sys",
-            "98-me/rdcumsc.sys", "USBDRV/uas/98-me/rdcuas.sys", "USBDRV/printer/98-me/rdcuprnm.inf",
-            "USBDRV/uas/nt-x86/rdcuas.sys", "USBDRV/cdc/nt-x86/rdcucdc.inf", "USBDRV/cdc/nt-x64/rdcucdc.inf",
+            "98-me/rdcumsc.sys", "98-me/rdcuas.sys", "USBDRV/printer/98-me/rdcuprnm.inf",
+            "nt-x86/rdcuas.sys", "USBDRV/cdc/nt-x86/rdcucdc.inf", "USBDRV/cdc/nt-x64/rdcucdc.inf",
             "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf", "98-me/rdcumsio.pdr",
             "98-me/fe/rdcuxhci.inf",
-            "USBDRV/uas/98-me/rdcuasio.pdr", "nt-x86/rdcuxhci.sys", "nt-x86/rdcuxhci.inf",
+            "98-me/rdcuasio.pdr", "nt-x86/rdcuxhci.sys", "nt-x86/rdcuxhci.inf",
             "nt-x86/rdcuhlpr.sys", "nt-x64/rdcuxhci.sys", "nt-x64/rdcuxhci.inf",
-            "USBDRV/uas/nt-x64/rdcuas.sys", "nt-x86/rdcuflpn.inf", "nt-x64/rdcuflpn.inf",
+            "nt-x64/rdcuas.sys", "nt-x86/rdcuflpn.inf", "nt-x64/rdcuflpn.inf",
+            "98-me/rdcuas.inf", "98-me/rdcuasio.inf", "nt-x86/rdcuas.inf",
+            "nt-x64/rdcuas.inf", "nt-x64/rdcuas.cat",
         }
         native.update(f"tools/rdcuinst/{name}.exe" for name in
                       ("rdcuinst", "rdcudi", "rdcuwiz", "rdcuscr", "rdcufin",
@@ -578,6 +580,10 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                     self.assertIn(message, result.stderr)
 
             base_files.update({name: b"fixture" for name in ("readme.txt", "LICENSE", "LICENSE-docs.md")})
+            # The published 0.1.1.0 download has the UAS set under USBDRV/uas/.
+            uas_family = runpy.run_path(str(verifier))["UAS_FAMILY"]
+            base_files = {("USBDRV/uas/" + name if name.lower() in uas_family else name): data
+                          for name, data in base_files.items()}
             published_base = root / "rdc-usb-windows-0.1.1.0.zip"
             archive(published_base, base_files)
             result = verify("published")
@@ -595,9 +601,9 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                     candidate = root / name
                     archive(candidate, without_tree | {"BOOT/README.TXT": b"fixture"})
                     with self.assertRaisesRegex(ValueError, "tools/rdcutree/"):
-                        extract(candidate, root / (name + "-out"), published=True)
+                        extract(candidate, root / (name + "-out"), published=True, uas_family=False)
                     archive(candidate, base_files | {"BOOT/README.TXT": b"fixture"})
-                    extract(candidate, root / (name + "-out"), published=True)
+                    extract(candidate, root / (name + "-out"), published=True, uas_family=False)
 
     def test_oems(self):
         make, check = BOOT["make_oem"], BOOT["check_f6_oem"]
@@ -810,11 +816,11 @@ class UasPackage(unittest.TestCase):
             ps(*args, "-DownloadsOnly")
             ps(*args, "-CheckDownloads")
 
-            bad = "USBDRV/uas/98-me/rdcuasio.pdr"
-            (pkg / bad).parent.mkdir(parents=True)
+            bad = "98-me/rdcuasio.pdr"
+            (pkg / bad).parent.mkdir(parents=True, exist_ok=True)
             (pkg / bad).touch()
             dl = root / "out/dl/base/release"
-            (dl / bad).parent.mkdir(parents=True)
+            (dl / bad).parent.mkdir(parents=True, exist_ok=True)
             (dl / bad).touch()
             sums = dl / "SHA256.TXT"
             sums.write_bytes("".join(f"{BOOT['digest'](dl / name)}  {name}\r\n"
@@ -859,12 +865,12 @@ class UasPackage(unittest.TestCase):
 
             uas = root / "out/basic/uas"
             expected = {
-                "USBDRV/uas/98-me/rdcuas.inf": uas / "rdcuas.inf",
-                "USBDRV/uas/98-me/rdcuas.sys": uas / "rdcuas.sys",
-                "USBDRV/uas/98-me/rdcuasio.inf": uas / "rdcuasio.inf",
-                "USBDRV/uas/98-me/rdcuasio.pdr": uas / "rdcuasio.pdr",
-                "USBDRV/uas/nt-x86/rdcuas.inf": uas / "rdcuas.inf",
-                "USBDRV/uas/nt-x86/rdcuas.sys": uas / "rdcuas.sys",
+                "98-me/rdcuas.inf": uas / "rdcuas.inf",
+                "98-me/rdcuas.sys": uas / "rdcuas.sys",
+                "98-me/rdcuasio.inf": uas / "rdcuasio.inf",
+                "98-me/rdcuasio.pdr": uas / "rdcuasio.pdr",
+                "nt-x86/rdcuas.inf": uas / "rdcuas.inf",
+                "nt-x86/rdcuas.sys": uas / "rdcuas.sys",
             }
             signed = ["--signed", str(root / "signed")]
             for label, carries_uas, options in (("signed", 1, signed),
@@ -880,7 +886,7 @@ class UasPackage(unittest.TestCase):
                     wanted = expected.copy() if carries_uas else {}
                     if label == "signed":
                         for name in ("rdcuas.inf", "rdcuas.sys", "rdcuas.cat"):
-                            wanted[f"USBDRV/uas/nt-x64/{name}"] = root / "signed/amd64" / name
+                            wanted[f"nt-x64/{name}"] = root / "signed/amd64" / name
                     actual = {p.relative_to(package).as_posix(): p.read_bytes()
                               for p in package.rglob("rdcuas*") if p.is_file()}
                     self.assertEqual(actual, {rel: src.read_bytes() for rel, src in wanted.items()})
@@ -1094,14 +1100,14 @@ class Package(unittest.TestCase):
         (cls.pkg / "98-me").mkdir()
         notice = "; SPDX-License-Identifier: GPL-2.0-or-later\n; Copyright (c) fixture\n"
         for family in ("98-me", "nt-x86", "nt-x64"):
-            offer = cls.pkg / "USBDRV/uas" / family
-            offer.mkdir(parents=True)
+            offer = cls.pkg / family
+            offer.mkdir(parents=True, exist_ok=True)
             catalog = "CatalogFile.NTamd64=rdcuas.cat\n" if family == "nt-x64" else ""
             signature = 'Signature="$Chicago$"\n' if family == "98-me" else ""
             BOOT["write_text"](offer / "rdcuas.inf", notice + "[Version]\n" +
                                signature + catalog + "[SourceDisksFiles]\nrdcuas.sys=1\n")
             (offer / "rdcuas.sys").write_bytes(b"rdcuas.sys")
-        offer_9x = cls.pkg / "USBDRV/uas/98-me"
+        offer_9x = cls.pkg / "98-me"
         BOOT["write_text"](offer_9x / "rdcuasio.inf", notice + '[Version]\nSignature="$Chicago$"\n'
                            "[SourceDisksFiles]\nrdcuasio.pdr=1\n")
         (offer_9x / "rdcuasio.pdr").write_bytes(b"rdcuasio.pdr")
@@ -1599,9 +1605,10 @@ exit $LASTEXITCODE
             try:
                 output = ps(wrapper, *args, "-Package", self.pkg.name + "\\",
                             cwd=self.pkg.parent)
-                self.assertIn(r"USBDRV\uas\nt-x64\rdcuas.sys", output)
-                self.assertTrue((self.pkg / "USBDRV/uas/nt-x64/rdcuas.cat").is_file())
-                self.assertFalse((self.pkg / "nt-x64/rdcuas.cat").exists())
+                self.assertIn(r"nt-x64\rdcuas.sys", output)
+                self.assertNotIn(r"USBDRV\uas", output)
+                self.assertTrue((self.pkg / "nt-x64/rdcuas.cat").is_file())
+                self.assertFalse((self.pkg / "USBDRV/uas").exists())
                 self.assertEqual(alias.read_bytes(), b"stale image")
             finally:
                 alias.unlink()

@@ -27,7 +27,10 @@ param(
     [switch]$Keep,
     [switch]$DownloadsOnly,
     [string]$Shard = "",
-    [switch]$CaseInventory
+    [switch]$CaseInventory,
+    # The most processes a case may start beside this one: 1 runs the builds on several processes at one process
+    # (the release cut gives the shards one and runs the cases that use several processes in a phase of their own, -Shard 5/100 with two workers).
+    [int]$Workers = 2
 )
 
 $ErrorActionPreference = "Stop"
@@ -109,7 +112,7 @@ if (-not (Test-Path -LiteralPath $probeDir)) {
     $probeMade = $true
 }
 
-$buildFiles = @("build-all.cmd", "build.ps1", "common.psm1", "check-text.ps1", "check-lists.ps1", "check-suites.py", "check-f6-oem.py", "check-imports.ps1",
+$buildFiles = @("build-all.cmd", "build.ps1", "stepsched.ps1", "common.psm1", "check-text.ps1", "check-lists.ps1", "check-suites.py", "check-f6-oem.py", "check-imports.ps1",
                 "check-settings.ps1", "check-names.ps1", "names\kept.allow", "check-platform.ps1", "check-paths.ps1", "pe-paths.py", "paths\kept.allow", "check-keys.ps1",
                 "check-arrival-sha.ps1", "refresh-arrival-sha.ps1", "arrival-sha.psm1", "check-wwinf.ps1", "check-driverver.ps1", "driverver.ps1", "check-version.ps1",
                 "check-ehci-inf.ps1", "check-video-inf.ps1", "release-command.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
@@ -254,7 +257,9 @@ function Invoke-Script {
         $env:RDCU_CORE_DIR = $null
         # The build scripts run native tools and children whose stderr a hosted
         # runspace turns into terminating errors under their own preference, so
-        # they keep a process of their own.
+        # they keep a process of their own. A build runs its steps one after
+        # another here, as these cases were written for, unless a case names -Jobs.
+        if ($Script -eq "build.ps1" -and "-Jobs" -notin $Arguments) { $Arguments = @("-Jobs", "1") + $Arguments }
         if ($env:RDCU_CHECKS_CHILD -eq "1" -or $Script -match '^(build|rc-fixture)') {
             $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Fixture @Arguments
             return @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
@@ -1107,6 +1112,29 @@ Test-Case "a failing host test of the core stops the build before any folder is 
 $fx = New-Fixture "core-tests-absent"
 Test-Case "a tree with no core checkout says the core's host tests did not run" (Invoke-Build $fx) "pass" @("the core's host tests did not run", "BUILD PASSED")
 
+# The build on several processes (-Jobs, scripts\stepsched.ps1) writes the log of the build run
+# one step after another, with the same exit code, whether it passes or stops at a step.
+$fx = New-Fixture "jobs-pass"
+$coreArg = Write-CoreTests "jobs-pass-core" 0
+$one = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-CoreDir", $coreArg, "-Jobs", "1")
+$many = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-CoreDir", $coreArg, "-Jobs", "$Workers")
+Test-Case "a build on two processes passes as the build on one does" $many "pass" @("== text check", "stand-in test-usb.ps1 ran, exit 0, RDCU_REBUILD=1", "BUILD PASSED")
+Test-Fact "the log of a build on two processes holds the literal steps of a serial one" ($many.Output.Contains("== text check`nOK: text check: ") -and $many.Output.Contains("`n`n== lists check`nOK: lists check: ") -and $many.Output.Contains("`nBUILD PASSED"))
+Test-Fact "a build on two processes writes the log of the build on one" (($one.Code -eq $many.Code) -and ($one.Output -eq $many.Output))
+$fx = New-Fixture "jobs-fail"
+$coreArg = Write-CoreTests "jobs-fail-core" 1
+$one = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-CoreDir", $coreArg, "-Jobs", "1")
+$many = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-CoreDir", $coreArg, "-Jobs", "$Workers")
+Test-Case "a build on two processes stops at the step the build on one stops at, writing nothing after it" $many "fail" `
+    @("stand-in test-usb.ps1 ran, exit 1", "failed (exit 1). The build stops here.") @("== build src/vxd", $importStep, "BUILD PASSED")
+Test-Fact "a failing build on two processes gives the log and the exit code of the build on one" (($one.Code -eq $many.Code) -and ($one.Output -eq $many.Output))
+$fx = New-Fixture "jobs-text"
+Write-Binary (Join-Path $fx "scripts\planted.txt") ([byte[]](0x61, 0xE9, 0x0D, 0x0A))
+$one = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-Jobs", "1")
+$many = Invoke-Script $fx "build.ps1" @("-SkipSelfTests", "-Jobs", "$Workers")
+Test-Case "a fault in a source check stops a build on two processes before any folder is built" $many "fail" @("planted.txt") @("== build src/vxd", "BUILD PASSED")
+Test-Fact "a fault in a source check gives the log and the exit code of the build on one, on two processes" (($one.Code -eq $many.Code) -and ($one.Output -eq $many.Output))
+
 }
 if (Select-CheckGroup 5) {
 # ---- the core's pin (task 0.6) ------------------------------------------------------
@@ -1219,6 +1247,8 @@ Write-Text (Join-Path $fx "src/include/rdculogx.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/include/rdculvl.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcu_dname.c") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcu_dname.h") @("/* fixture */")
+Write-Text (Join-Path $fx "src/wdm/rdcu_usbid.c") @("/* fixture */")
+Write-Text (Join-Path $fx "src/wdm/rdcu_usbid.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplat.c") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplat.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplatp.h") @("/* fixture */")
@@ -2133,8 +2163,8 @@ $uasCancelImports = @("IoAcquireCancelSpinLock", "IoReleaseCancelSpinLock")
 $uasX86Imports = @{ Module = "ntoskrnl.exe"; Names = @("ExQueueWorkItem", "InterlockedExchange") + $uasCancelImports }
 $uasAmd64Imports = @{ Module = "ntoskrnl.exe"; Names = $uasCancelImports }
 Write-Binary (Join-Path $fx "out/dl/base/release/98-me/rdcumsc.sys") (New-PeFixture "x86" @($storageImports))
-Write-Binary (Join-Path $fx "out/dl/base/release/USBDRV/uas/98-me/rdcuas.sys") (New-PeFixture "x86" @($uasX86Imports))
-Write-Binary (Join-Path $fx "out/dl/base/release/USBDRV/uas/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($uasAmd64Imports))
+Write-Binary (Join-Path $fx "out/dl/base/release/98-me/rdcuas.sys") (New-PeFixture "x86" @($uasX86Imports))
+Write-Binary (Join-Path $fx "out/dl/base/release/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($uasAmd64Imports))
 $storageUasTable = "docs/gap-analysis/wdm9x.csv"
 $storageUasExports = Get-Content -LiteralPath (Join-Path $repo $storageUasTable)
 Write-Text (Join-Path $fx $storageUasTable) $storageUasExports
@@ -3117,30 +3147,46 @@ foreach ($scope in @("98-up", "full")) {
     $verifyTree = Join-Path $verifyInput "payload"
     [void](New-Item -ItemType Directory -Path $verifyInput)
     Copy-Item -LiteralPath $scopeDownload -Destination $verifyTree -Recurse -Force
-    foreach ($name in @("readme.txt", "license", "license-docs.md")) {
+    foreach ($name in @("readme.txt", "license", "license-docs.md", "integrate.txt")) {
         Write-Text (Join-Path $verifyTree $name) @("fixture")
     }
     if ($scope -eq "full") {
         Write-Text (Join-Path $verifyTree "boot/readme.txt") @("fixture")
     }
-    $verifyZip = Join-Path $verifyInput "rdc-usb-windows-0.1.3.0.zip"
+    # The pinned UAS catalog of nt-x64 is part of a 0.1.5.0 download (the
+    # verifier's UAS_FAMILY); the unsigned fixture build makes none.
+    $uasCat = Join-Path $verifyTree "nt-x64/rdcuas.cat"
+    if (-not (Test-Path -LiteralPath $uasCat)) { Write-Text $uasCat @("fixture") }
+    $verifyZip = Join-Path $verifyInput "rdc-usb-windows-0.1.5.0.zip"
     Write-VerifierZip $verifyTree $verifyZip
     # Case count: 2
     Test-Case "$scope verifier accepts the ZIP with the first edition INF" `
-        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "complete") "0.1.3.0" $scope) "pass"
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "complete") "0.1.5.0" $scope) "pass"
 
     Remove-Item -LiteralPath (Join-Path $verifyTree "98-me/fe/rdcuxhci.inf")
     Remove-Item -LiteralPath $verifyZip
     Write-VerifierZip $verifyTree $verifyZip
     # Case count: 2
     Test-Case "$scope verifier rejects a ZIP and manifest missing the first edition INF" `
-        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "incomplete") "0.1.3.0" $scope) "fail" `
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "incomplete") "0.1.5.0" $scope) "fail" `
         @("Incomplete release base", "98-me/fe/rdcuxhci.inf")
+    # The earlier downloads keep the UAS set under usbdrv/uas/ (verifier,
+    # UAS_EARLIER); fixture trees of that layout are rebuilt from this one.
     foreach ($oldVersion in @("0.1.1.0", "0.1.2.0")) {
-        Copy-Item -LiteralPath $verifyZip -Destination (Join-Path $verifyInput "rdc-usb-windows-$oldVersion.zip")
+        $oldInput = Join-Path $runDir "verify-old-$scope-$oldVersion"
+        $oldTree = Join-Path $oldInput "payload"
+        [void](New-Item -ItemType Directory -Path $oldInput)
+        Copy-Item -LiteralPath $verifyTree -Destination $oldTree -Recurse -Force
+        foreach ($uas in @(Get-ChildItem -LiteralPath $oldTree -Recurse -File | Where-Object { $_.Name -like "rdcuas*" })) {
+            $rel = $uas.FullName.Substring($oldTree.Length + 1).Replace('\', '/')
+            $dest = Join-Path $oldTree ("usbdrv/uas/" + $rel)
+            [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest))
+            Move-Item -LiteralPath $uas.FullName -Destination $dest
+        }
+        Write-VerifierZip $oldTree (Join-Path $oldInput "rdc-usb-windows-$oldVersion.zip")
         # Case count: 4
         Test-Case "$scope verifier accepts the $oldVersion layout without the variant" `
-            (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "old-$oldVersion") $oldVersion $scope) "pass"
+            (Invoke-DownloadVerifier $oldInput (Join-Path $oldInput "old-$oldVersion") $oldVersion $scope) "pass"
     }
 }
 $scopeTreeSums = @(Get-Content -LiteralPath (Join-Path $scopeDownload "SHA256.TXT") |
@@ -3248,7 +3294,6 @@ Test-Fact "98-up INSTALL.BAT omits boot instructions" `
     ($scopeBat.Contains('USB boot will be available in release 2.') -and $scopeBat -notmatch '/boot:|nt31|F6 floppy|@SCOPE:')
 foreach ($case in $scopeInfs) {
     $targets = switch ($case.Name) {
-        'rdcuasio' { 'USBDRV/uas/98-me' }
         'rdcuflp9' { 'USBDRV/floppy/98-me' }
         'rdcuprnm' { 'USBDRV/printer/98-me' }
         'rdcuptpm' { 'USBDRV/ptp/98-me' }
@@ -3431,32 +3476,40 @@ $ufx = New-PkgFixture "pkg-with-uas" ($infHead + @("[SourceDisksFiles.amd64]", "
 $partsRel = "src\installer\rdcu_inst_parts.c"
 Copy-Item -LiteralPath (Join-Path $repo $partsRel) -Destination (Join-Path $ufx $partsRel)
 Test-Case "a build that carries UAS stages the driver and the 98/ME bridge" (Invoke-Packages $ufx) "pass" `
-    @("USBDRV\uas\98-me\rdcuas.sys", "USBDRV\uas\98-me\rdcuas.inf", "USBDRV\uas\98-me\rdcuasio.pdr", "USBDRV\uas\98-me\rdcuasio.inf",
-      "USBDRV\uas\nt-x86\rdcuas.sys", "USBDRV\uas\nt-x86\rdcuas.inf", "USBDRV\uas\nt-x64\rdcuas.sys", "USBDRV\uas\nt-x64\rdcuas.inf",
+    @("98-me\rdcuas.sys", "98-me\rdcuas.inf", "98-me\rdcuasio.pdr", "98-me\rdcuasio.inf",
+      "nt-x86\rdcuas.sys", "nt-x86\rdcuas.inf", "nt-x64\rdcuas.sys", "nt-x64\rdcuas.inf",
       "out\basic\uas\rdcuas.sys, basic set", "out\basic\uas\amd64\rdcuas.sys, basic set",
       "out\basic\uas\rdcuas.inf, basic set", "out\basic\uas\rdcuasio.pdr, basic set",
       "out\basic\uas\rdcuasio.inf, basic set")
 $checkUasDownload = @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")
 $r = Invoke-Script $ufx "make-packages.ps1" $checkUasDownload
 Test-Case "the carried UAS download passes its own check" $r "pass" @("SHA256.TXT and zip checked")
-$ntUas = Join-Path $ufx "out\pkg\release\USBDRV\uas\nt-x86"
+$ntUas = Join-Path $ufx "out\pkg\release\nt-x86"
 foreach ($name in @("rdcuas.inf", "rdcuas.sys")) {
     Move-Item -LiteralPath (Join-Path $ntUas $name) -Destination (Join-Path $ufx $name)
 }
 $r = Invoke-Script $ufx "make-packages.ps1" $checkUasDownload
-Test-Case "the download check names a missing carried UAS pair" $r "fail" @("missing UAS part file for this installer build: USBDRV/uas/nt-x86/rdcuas.sys")
+Test-Case "the download check names a missing carried UAS pair" $r "fail" @("missing UAS part file for this installer build: nt-x86/rdcuas.sys")
 foreach ($name in @("rdcuas.inf", "rdcuas.sys")) {
     Move-Item -LiteralPath (Join-Path $ufx $name) -Destination (Join-Path $ntUas $name)
 }
-Remove-Item -LiteralPath (Join-Path $ufx "out\pkg\release\USBDRV\uas\98-me\rdcuasio.pdr")
+# The UAS set is in the family folders (design record 0072, section 2.2): a
+# copy left in the earlier USBDRV\uas\ folder is refused.
+$oldUas = Join-Path $ufx "out\pkg\release\USBDRV\uas\98-me"
+New-Item -ItemType Directory -Path $oldUas | Out-Null
+Copy-Item -LiteralPath (Join-Path $ufx "out\pkg\release\98-me\rdcuas.inf") -Destination $oldUas
 $r = Invoke-Script $ufx "make-packages.ps1" $checkUasDownload
-Test-Case "the download check names a missing carried UAS bridge" $r "fail" @("missing UAS part file for this installer build: USBDRV/uas/98-me/rdcuasio.pdr")
+Test-Case "the download check refuses the UAS set in the earlier USBDRV folder" $r "fail" @("unexpected UAS part file for this installer build: USBDRV/uas/98-me/rdcuas.inf")
+Remove-Item -LiteralPath (Join-Path $ufx "out\pkg\release\USBDRV\uas") -Recurse
+Remove-Item -LiteralPath (Join-Path $ufx "out\pkg\release\98-me\rdcuasio.pdr")
+$r = Invoke-Script $ufx "make-packages.ps1" $checkUasDownload
+Test-Case "the download check names a missing carried UAS bridge" $r "fail" @("missing UAS part file for this installer build: 98-me/rdcuasio.pdr")
 Test-Case "a download from an enabled installer package requires the staged UAS bridge" `
     (Invoke-Script $ufx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-DownloadsOnly")) "fail" `
-    @("missing UAS part file for this installer build: USBDRV/uas/98-me/rdcuasio.pdr")
+    @("missing UAS part file for this installer build: 98-me/rdcuasio.pdr")
 Remove-Item -LiteralPath (Join-Path $ufx "out\basic\uas\amd64\rdcuas.sys")
 Test-Case "a build that carries UAS requires its amd64 image" (Invoke-Packages $ufx) "fail" `
-    @("USBDRV\uas\nt-x64\rdcuas.sys: its source")
+    @("nt-x64\rdcuas.sys: its source")
 }
 if (Select-CheckGroup 13) {
 Test-Fact "the test set's files are in no family folder" `
@@ -3812,7 +3865,7 @@ $trustSource = [IO.File]::ReadAllText((Join-Path $repo "src/installer/rdcu_inst_
 $trustFiles = Get-ClassReleaseFiles $script:ClassReleasePin
 Test-Fact "installer certificate and catalog digests match the release inventory" `
     (@(Test-InstallerClassTrustPins $trustSource $trustFiles).Count -eq 0)
-$trustCatalogs = @("USBDRV/uas/nt-x64/rdcuas.cat", "USBDRV/gamepad/nt-x64/rdcupad.cat",
+$trustCatalogs = @("nt-x64/rdcuas.cat", "USBDRV/gamepad/nt-x64/rdcupad.cat",
     "USBDRV/midi/nt-x64/rdcumidi.cat", "USBDRV/audio/nt-x64/rdcuaud.cat")
 foreach ($rel in @($cerDest) + ($trustCatalogs | Where-Object { $trustFiles.ContainsKey($_) })) {
     $drift = $trustFiles.Clone()
@@ -3882,7 +3935,9 @@ foreach ($rel in @("LICENSE", "LICENSE-docs.md", "MANIFEST.md", "README.md", "RE
 [void](Invoke-FixtureGit $pinRepo @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "release fixture"))
 $fixturePin = (Invoke-FixtureGit $pinRepo @("rev-parse", "HEAD")).Trim()
 foreach ($rel in @($pad, $audio, "uas/nt-x64/rdcuas.inf", "uas/nt-x64/rdcuas.sys", "uas/nt-x64/rdcuas.cat")) {
-    Write-Text (Join-Path $payload "USBDRV/$rel") @($fixtureFiles[$rel])
+    # The UAS set is in the family folder (design record 0072, section 2.2).
+    $dest = if ($rel -like "uas/*") { $rel.Substring(4) } else { "USBDRV/$rel" }
+    Write-Text (Join-Path $payload $dest) @($fixtureFiles[$rel])
 }
 foreach ($family in @("98-me", "nt-x86")) {
     Write-Text (Join-Path $payload "USBDRV/video/$family/rdcucam.exe") @($fixtureFiles["tools/rdcucam.exe"])
@@ -3931,14 +3986,113 @@ try {
     }
     Write-Text (Join-Path $signPackage "nt-x64/rdcuxhci.inf") @("[Version]")
     Write-Text (Join-Path $signPackage "nt-x64/rdcuxhci.sys") @("fixture host driver")
-    $signUas = Join-Path $signPackage "USBDRV/uas/nt-x64"
+    $signUas = Join-Path $signPackage "nt-x64"
     Write-Text (Join-Path $signUas "rdcuas.inf") @("[Version]", "CatalogFile=rdcuas.cat")
     Write-Text (Join-Path $signUas "rdcuas.cat") @("catalog from earlier development signing")
     $signOutput = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $inventoryFixture "scripts/sign-test.ps1") `
         -Package $signPackage -Wdk $fakeWdk -Pfx $fakeKey -PasswordFile $fakePasswordFile
     Test-Case "development signing plans an existing catalog again with a different pin" `
         @{ Code = $LASTEXITCODE; Output = (@($signOutput) -join "`n") } "fail" @(
-            "rdcuas.inf: USBDRV\uas\nt-x64\rdcuas.cat over rdcuas.inf", "could not be opened")
+            "rdcuas.inf: nt-x64\rdcuas.cat over rdcuas.inf", "could not be opened")
+
+    # The pinned signed UAS set in nt-x64\ beside rdcuxhci.inf keeps its
+    # function-driver signature: the plan leaves it out, and holds it to the
+    # pinned bytes (design record 0072, section 2.2).
+    $pinnedSign = Join-Path $inventoryFixture "sign-pinned"
+    $pinnedScripts = Join-Path $pinnedSign "scripts"
+    New-Item -ItemType Directory -Path $pinnedScripts | Out-Null
+    foreach ($script in @("sign-test.ps1", "driverver.ps1", "common.psm1")) {
+        Copy-Item -LiteralPath (Join-Path $inventoryFixture "scripts/$script") -Destination (Join-Path $pinnedScripts $script)
+    }
+    Write-Text (Join-Path $pinnedSign "src/wdm/class.commit") @($fixturePin)
+    $pinnedPackage = Join-Path $pinnedSign "pkg"
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuxhci.inf") @("[Version]", "CatalogFile=rdcuxhci.cat")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuxhci.sys") @("fixture host driver")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.inf") @("[Version]", "CatalogFile.NTamd64=rdcuas.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.sys") @("pinned UAS image")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.cat") @("pinned UAS catalog")
+    Write-Text (Join-Path $pinnedPackage "USBDRV/$cerSource") @("pinned certificate")
+    $pinnedRows = @("# Pin $fixturePin, releases/MANIFEST.md.")
+    foreach ($rel in @("nt-x64/rdcuas.inf", "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat", "USBDRV/$cerSource")) {
+        $hash = (Get-FileHash -LiteralPath (Join-Path $pinnedPackage $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $source = if ($rel -like "USBDRV/*") { $cerSource } else { "uas/$rel" }
+        $pinnedRows += "$hash  $rel  $source"
+    }
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") $pinnedRows
+    $signOutput = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pinnedScripts "sign-test.ps1") `
+        -Package $pinnedPackage -Wdk $fakeWdk -Pfx $fakeKey -PasswordFile $fakePasswordFile
+    Test-Case "test signing leaves the pinned UAS set in nt-x64 out of its plan" `
+        @{ Code = $LASTEXITCODE; Output = (@($signOutput) -join "`n") } "fail" @(
+            "rdcuxhci.inf: nt-x64\rdcuxhci.cat over rdcuxhci.inf", "could not be opened") @(
+            "rdcuas.inf: nt-x64\rdcuas.cat", "rdcuas.inf names", "rdcuas.cat is named by no INF")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.sys") @("re-signed UAS image")
+    # The refusal is a terminating error, written to stderr: read it as text.
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $signOutput = @(& $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pinnedScripts "sign-test.ps1") `
+            -Package $pinnedPackage -Wdk $fakeWdk -Pfx $fakeKey -PasswordFile $fakePasswordFile 2>&1 | ForEach-Object { "$_" })
+    } finally { $ErrorActionPreference = $savedPreference }
+    Test-Case "test signing refuses a changed pinned UAS image in nt-x64" `
+        @{ Code = $LASTEXITCODE; Output = (@($signOutput) -join "`n") } "fail" @(
+            "nt-x64/rdcuas.sys: bytes differ from the pinned function-driver release file") @("could not be opened")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.sys") @("pinned UAS image")
+    function Invoke-PinnedSign {
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $out = @(& $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pinnedScripts "sign-test.ps1") `
+                -Package $pinnedPackage -Wdk $fakeWdk -Pfx $fakeKey -PasswordFile $fakePasswordFile 2>&1 | ForEach-Object { "$_" })
+        } finally { $ErrorActionPreference = $savedPreference }
+        return @{ Code = $LASTEXITCODE; Output = ($out -join "`n") }
+    }
+    # Another INF of nt-x64 may neither make the pinned catalog nor cover a
+    # pinned file.
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf") @("[Version]", "CatalogFile=rdcuas.cat")
+    Test-Case "test signing refuses an INF that names the pinned UAS catalog" (Invoke-PinnedSign) "fail" @(
+        "rdcuoth.inf names the catalog rdcuas.cat, a pinned function-driver file this signing must not write") @("could not be opened")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf") @("[Version]", "CatalogFile=rdcuoth.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
+    Test-Case "test signing refuses an INF whose catalog covers the pinned UAS image" (Invoke-PinnedSign) "fail" @(
+        "rdcuoth.inf names rdcuas.sys in [SourceDisksFiles], a pinned function-driver file this signing must not cover") @("could not be opened")
+    Remove-Item -LiteralPath (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf")
+    # The inventory holds all three rows or none.
+    $fullRows = [IO.File]::ReadAllLines((Join-Path $pinnedScripts "class-release-files.sha256"))
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") @($fullRows | Where-Object { $_ -notlike "*  nt-x64/rdcuas.cat  *" })
+    Test-Case "test signing refuses a pinned UAS inventory without its catalog row" (Invoke-PinnedSign) "fail" @(
+        "The pinned UAS inventory lacks the row nt-x64/rdcuas.cat") @("could not be opened")
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") @($fullRows | Where-Object { $_ -notlike "*  nt-x64/rdcuas.*" })
+    Test-Case "test signing refuses UAS files in nt-x64 that the pinned inventory does not name" (Invoke-PinnedSign) "fail" @(
+        "The pinned UAS inventory lacks the row nt-x64/rdcuas.inf") @("could not be opened")
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") $fullRows
+    # A package whose installer carries UAS must carry the whole pinned set.
+    Write-Text (Join-Path $pinnedSign "src/installer/rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 1")
+    foreach ($name in @("rdcuas.inf", "rdcuas.sys", "rdcuas.cat")) { Remove-Item -LiteralPath (Join-Path $pinnedPackage "nt-x64/$name") }
+    Test-Case "test signing refuses a UAS package without the pinned set" (Invoke-PinnedSign) "fail" @(
+        "nt-x64/rdcuas.cat: missing pinned function-driver release file") @("could not be opened")
+    # Losing the rows and the files together still fails while UAS is carried.
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") @($fullRows | Where-Object { $_ -notlike "*  nt-x64/rdcuas.*" })
+    Test-Case "test signing refuses a UAS package with neither the pinned rows nor the set" (Invoke-PinnedSign) "fail" @(
+        "The pinned UAS inventory lacks the row nt-x64/rdcuas.inf") @("could not be opened")
+    # A package whose installer does not carry UAS and that holds none of it
+    # needs no UAS rows.
+    Write-Text (Join-Path $pinnedSign "src/installer/rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 0")
+    Test-Case "test signing needs no UAS rows for a package without UAS" (Invoke-PinnedSign) "fail" @(
+        "could not be opened") @("lacks the row")
+    # The UAS set's paths stay reserved in every plan: another INF may not
+    # make rdcuas.cat there even when the package carries no UAS.
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf") @("[Version]", "CatalogFile=rdcuas.cat")
+    Test-Case "test signing reserves the UAS catalog in a package without UAS" (Invoke-PinnedSign) "fail" @(
+        "rdcuoth.inf names the catalog rdcuas.cat, a pinned function-driver file this signing must not write") @("could not be opened")
+    Remove-Item -LiteralPath (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf")
+    Write-Text (Join-Path $pinnedSign "src/installer/rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 1")
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") $fullRows
+    # A copy of the set left in the earlier USBDRV folder is refused.
+    foreach ($name in @("rdcuas.inf", "rdcuas.sys", "rdcuas.cat")) {
+        Write-Text (Join-Path $pinnedPackage "nt-x64/$name") @($(if ($name -eq "rdcuas.inf") { "[Version]" } elseif ($name -eq "rdcuas.sys") { "pinned UAS image" } else { "pinned UAS catalog" }))
+    }
+    Write-Text (Join-Path $pinnedPackage "USBDRV/uas/nt-x64/rdcuas.sys") @("pinned UAS image")
+    Test-Case "test signing refuses a UAS set left in USBDRV/uas/nt-x64" (Invoke-PinnedSign) "fail" @(
+        "UAS files outside nt-x64's pinned set: USBDRV/uas/nt-x64/rdcuas.sys") @("could not be opened")
 } finally {
     $env:RDCU_DRIVERVER_DATE = $priorCut
 }
@@ -3974,7 +4128,7 @@ try {
 
 Write-Text (Join-Path $inventoryFixture "src/installer/rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 0")
 $uasFilesInPayload = @{}
-foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $payload "USBDRV/uas/nt-x64") -File)) {
+foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $payload "nt-x64") -File -Filter "rdcuas.*")) {
     $uasFilesInPayload[$file.FullName] = [IO.File]::ReadAllBytes($file.FullName)
     Remove-Item -LiteralPath $file.FullName
 }
@@ -3996,7 +4150,7 @@ foreach ($rel in $unmappedPaths) {
     Remove-Item -LiteralPath (Join-Path $pinRepo "releases/$rel")
 }
 
-foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x86/rdcucam.exe", "USBDRV/uas/nt-x64/rdcuas.cat")) {
+foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x86/rdcucam.exe", "nt-x64/rdcuas.cat")) {
     $path = Join-Path $payload $rel
     $bytes = [IO.File]::ReadAllBytes($path)
     Remove-Item -LiteralPath $path
@@ -4009,8 +4163,8 @@ foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x8
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'missing pinned function-driver release file')
     [IO.File]::WriteAllBytes($path, $bytes)
 }
-foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/uas/nt-x64/rdcuas.inf",
-                       "USBDRV/uas/nt-x64/rdcuas.sys", "USBDRV/uas/nt-x64/rdcuas.cat")) {
+foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "nt-x64/rdcuas.inf",
+                       "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat")) {
     $path = Join-Path $payload $rel
     $bytes = [IO.File]::ReadAllBytes($path)
     Write-Text $path @("altered")
@@ -4462,7 +4616,7 @@ Test-Case "a class driver's amd64 image with no amd64 list stops the build; the 
 $fx = New-Fixture "imports-basic-uas"
 $uasDir = Join-Path $fx "out/basic/uas"
 Write-Binary (Join-Path $uasDir "rdcuas.sys") (New-PeFixture "x86" @($ntos))
-Write-Binary (Join-Path $fx "out/pkg/release/USBDRV/uas/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($ntos))
+Write-Binary (Join-Path $fx "out/pkg/release/nt-x64/rdcuas.sys") (New-PeFixture "amd64" @($ntos))
 $uasImports = @("ntoskrnl.exe!IoCreateDevice", "ntoskrnl.exe!KeBugCheckEx")
 Write-Text (Join-Path $uasDir "rdcuas.imports") $uasImports
 Write-Text (Join-Path $uasDir "rdcuas.amd64.imports") $uasImports
@@ -5010,12 +5164,20 @@ if (Select-CheckGroup 26) {
 # RDCUQUAL from a stand-in core: a git repository holding the field guide,
 # its head pinned by src\wdm\core.commit, its build output beside.
 function New-QualCore {
-    param([string]$Fixture)
+    # $Bat: "lf" commits rdcuqual\QUALREP.BAT with LF line ends, as the core's
+    # blob holds it; "none" commits no QUALREP.BAT; "empty" commits one of no bytes.
+    param([string]$Fixture, [string]$Bat = "lf")
     $core = "$Fixture-core"
     Write-Text (Join-Path $core "rdcuqual\hardware-testing.md") @("# field guide (fixture)")
+    $batPath = Join-Path $core "rdcuqual\QUALREP.BAT"
+    if ($Bat -eq "lf") { [System.IO.File]::WriteAllBytes($batPath, [System.Text.Encoding]::ASCII.GetBytes("@echo off`nRDCUQUAL --probe-only --no-page --log-stamp --done-flag QUALREP.FLG`npause`n")) }
+    elseif ($Bat -eq "empty") { [System.IO.File]::WriteAllBytes($batPath, [byte[]]@()) }
+    elseif ($Bat -eq "dir") { Write-Text (Join-Path $batPath "inner.txt") @("not a batch file") }
     Write-Text (Join-Path $core "rdcuqual\main.c") @("/* fixture */")
     Write-Text (Join-Path $core "src\xhci\xhci_pirq.h") @("/* fixture */")
     [void](Invoke-FixtureGit $core @("init", "-q"))
+    # The blob keeps LF, as the core's does; no CRLF conversion warning.
+    [void](Invoke-FixtureGit $core @("config", "core.autocrlf", "false"))
     [void](Invoke-FixtureGit $core @("add", "-A"))
     [void](Invoke-FixtureGit $core @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-q", "-m", "fixture"))
     Write-Text (Join-Path $Fixture "src\wdm\core.commit") @("# fixture", (Invoke-FixtureGit $core @("rev-parse", "HEAD")).Trim())
@@ -5027,6 +5189,12 @@ $core = New-QualCore $fx
 $r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
 Test-Case "RDCUQUAL and its field guide go to tools\rdcuqual once the core carries the guide" $r "pass" `
     @("tools\rdcuqual\RDCUQUAL.EXE", "tools\rdcuqual\RDCUQUAL.TXT", ", tools\rdcuqual") @("tools\rdcuqual is not made")
+Test-Case "QUALREP.BAT of the pinned commit goes to tools\rdcuqual" $r "pass" `
+    @("tools\rdcuqual\QUALREP.BAT  ") @("tools\rdcuqual is not made", "QUALREP.BAT: rdc-usb-core")
+$qualBatPkg = Join-Path $fx "out\pkg\release\tools\rdcuqual\QUALREP.BAT"
+$qualBatText = if (Test-Path -LiteralPath $qualBatPkg -PathType Leaf) { [System.IO.File]::ReadAllText($qualBatPkg, [System.Text.Encoding]::ASCII) } else { "" }
+Test-Fact "the package's QUALREP.BAT has DOS CRLF line ends only and the guide's command line" `
+    (($qualBatText -replace "`r`n", "") -notmatch "[`r`n]" -and $qualBatText.Contains("RDCUQUAL --probe-only --no-page --log-stamp --done-flag QUALREP.FLG`r`n"))
 Write-Text (Join-Path $core "rdcuqual\main.c") @("/* changed */")
 $r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
 Test-Case "a core whose rdcuqual\ has changed from its pin stops the packaging" $r "fail" @("tools\rdcuqual: rdc-usb-core has 1 changed file(s) among the inputs of RDCUQUAL")
@@ -5051,7 +5219,35 @@ $core = New-QualCore $fx
 Remove-Item -LiteralPath (Join-Path $core "rdcuqual\hardware-testing.md")
 $r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
 Test-Case "a core whose working tree lacks the guide its pinned commit holds stops the packaging" $r "fail" `
-    @("tools\rdcuqual\RDCUQUAL.EXE: the package does not hold it", "tools\rdcuqual\RDCUQUAL.TXT: the package does not hold it")
+    @("tools\rdcuqual\RDCUQUAL.EXE: the package does not hold it", "tools\rdcuqual\RDCUQUAL.TXT: the package does not hold it", "tools\rdcuqual\QUALREP.BAT: the package does not hold it")
+$fx = New-PkgFixture "pkg-qual-nobat" $x64Plain
+$core = New-QualCore $fx "none"
+$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
+Test-Case "a pinned core that holds the guide but not QUALREP.BAT stops the packaging" $r "fail" `
+    @("tools\rdcuqual\QUALREP.BAT: rdc-usb-core at", "holds rdcuqual\hardware-testing.md but not rdcuqual/QUALREP.BAT")
+$fx = New-PkgFixture "pkg-qual-dirbat" $x64Plain
+$core = New-QualCore $fx "dir"
+$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
+Test-Case "a pinned core with a directory at rdcuqual/QUALREP.BAT stops the packaging" $r "fail" `
+    @("is not one regular file")
+$fx = New-PkgFixture "pkg-qual-slash" $x64Plain
+$core = New-QualCore $fx
+$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", ($core + "\"))
+Test-Case "a -CoreDir with a trailing backslash still gives the package QUALREP.BAT" $r "pass" `
+    @("tools\rdcuqual\QUALREP.BAT  ") @("QUALREP.BAT: rdc-usb-core")
+$fx = New-PkgFixture "pkg-qual-relative" $x64Plain
+$core = New-QualCore $fx
+# PowerShell's location is the fixture's parent while the process directory is the
+# repository, so a relative -CoreDir is right only against the location.
+$relOut = & $powershell -NoProfile -ExecutionPolicy Bypass -Command ("Set-Location -LiteralPath '" + (Split-Path -Parent $core) + "'; [System.Environment]::CurrentDirectory = '" + $repo + "'; & '" + (Join-Path $fx "scripts\make-packages.ps1") + "' -Root '" + $fx + "' -Flavour release -NoFloppy -ClassDir '" + $fx + "-class' -CoreDir '.\" + (Split-Path -Leaf $core) + "'; exit `$LASTEXITCODE")
+$r = @{ Code = $LASTEXITCODE; Output = (@($relOut) -join "`n") }
+Test-Case "a relative -CoreDir read after the location moved still gives the package QUALREP.BAT" $r "pass" `
+    @("tools\rdcuqual\QUALREP.BAT  ") @("QUALREP.BAT: rdc-usb-core")
+$fx = New-PkgFixture "pkg-qual-emptybat" $x64Plain
+$core = New-QualCore $fx "empty"
+$r = Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CoreDir", $core)
+Test-Case "a pinned core whose QUALREP.BAT is empty stops the packaging" $r "fail" `
+    @("tools\rdcuqual\QUALREP.BAT: rdcuqual/QUALREP.BAT at", "is empty")
 $fx = New-PkgFixture "pkg-qual-nocommit" $x64Plain
 $core = New-QualCore $fx
 Remove-Item -LiteralPath (Join-Path $core "rdcuqual\hardware-testing.md")
@@ -5153,6 +5349,10 @@ try {
 }
 Test-Case "the reuse of a test program behaves as its cases expect, RDCU_REBUILD=1 inherited (tests\test-testcache.ps1)" `
     @{ Code = $tcCode; Output = (@($out) -join "`n") } "pass" @("cases, 0 failed")
+# The scheduler of the build on several processes (scripts\stepsched.ps1): its cases, on stand-in steps.
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "tests\test-stepsched.ps1") -WorkDir $runDir -Workers ([Math]::Max(1, $Workers * 3)) 2>&1
+Test-Case "the step scheduler behaves as its cases expect (tests\test-stepsched.ps1)" `
+    @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "pass" @("cases, 0 failed")
 # The host suites' compiler runs in a child cmd with the toolchain's own environment
 # (Invoke-ToolCmd), and tests\run-host-tests.ps1 stamps that environment: the variables
 # the child's lines set, %PATH% expanded, and the toolchain's folders on its PATH.
@@ -6124,6 +6324,17 @@ Test-Case "amd64 in a 98-me offer fails" (Invoke-98MeCheck) "fail" @("audio.sys"
 Write-Binary (Join-Path $audio "audio.sys") (New-PeFixture -Arch x86)
 Write-Text (Join-Path $printer "printer.inf") @("[Version]", 'Signature="$Windows NT$"', "[Strings]", 'Signature="$Chicago$"')
 Test-Case "NT-only INF in a 98-me offer fails" (Invoke-98MeCheck) "fail" @("printer.inf", "9x Signature in [Version]")
+Write-Text (Join-Path $printer "printer.inf") @("[Version]", 'Signature="$Chicago$" ; package signature')
+
+# The UAS set in 98-me is staged into the shared offer folder too (design
+# record 0072, section 2.4): held to the same rules there.
+Write-Binary (Join-Path $offerPkg "98-me/rdcuas.sys") (New-PeFixture -Arch amd64)
+Test-Case "amd64 UAS image in 98-me fails" (Invoke-98MeCheck) "fail" @("98-me", "rdcuas.sys", "PE machine 0x8664")
+Write-Binary (Join-Path $offerPkg "98-me/rdcuas.sys") (New-PeFixture -Arch x86)
+Write-Text (Join-Path $printer "RDCUAS.SYS") @("same name as the UAS image")
+Test-Case "an offer named as a 98-me UAS file collides" (Invoke-98MeCheck) "fail" @("duplicate basename", "rdcuas.sys", "RDCUAS.SYS")
+Remove-Item -LiteralPath (Join-Path $printer "RDCUAS.SYS")
+Test-Case "the 98-me UAS image counts with the offers" (Invoke-98MeCheck -RequireOffers) "pass" @("3 file(s), 2 PE image(s), 1 INF(s)")
 }
 
 # ---- result ------------------------------------------------------------------------

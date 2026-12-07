@@ -34,6 +34,9 @@ Restart Windows. If the key is still absent after the restart, delete
 
 ## For the next release
 
+Design record [0250](../design/0250-uninstall-removes-printer-monitor.md)
+answers the points below; its guest readings are owed.
+
 A first correction was tried in 0.1.4.0 and not shipped. Review of it left
 these design points open:
 

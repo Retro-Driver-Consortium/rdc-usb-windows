@@ -85,6 +85,36 @@ def nt_boot_steps(text):
     ]
 
 
+PRNMON_NAMES = {'prnmon_hex', 'prnmon_receipt_9x', 'prnmon_read_9x', 'prnmon_plan_9x',
+                'prnmon_prepare_9x', 'prnmon_remove_9x', 'prn_subkeys', 'prn_plan'}
+
+
+def prnmon_feature(text):
+    return '#define PRNMON_KEY' in text or 'static int prn_plan(void)' in text
+
+
+def check_prnmon_inventory(core_text):
+    # Every released 98-me rdcuprmn.dll and the pinned function-driver one
+    # must be in the installer's trusted inventory (design record 0250).
+    want = set()
+    for sums in sorted((root / 'releases').glob('*/SHA256.TXT')):
+        for line in sums.read_text(encoding='ascii', errors='replace').splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].lower() == 'usbdrv/printer/98-me/rdcuprmn.dll':
+                want.add(parts[0].lower())
+    pin = root / 'scripts/class-release-files.sha256'
+    if pin.exists():
+        for line in pin.read_text(encoding='ascii').splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].lower() == 'usbdrv/printer/98-me/rdcuprmn.dll':
+                want.add(parts[0].lower())
+    table = re.search(r'instPrnmonShipped\[\] = \{(.*?)\};', core_text, re.S)
+    have = set(h.lower() for h in re.findall(r'"([0-9A-Fa-f]{64})"', table.group(1))) if table else set()
+    missing = sorted(want - have)
+    if not want or missing:
+        raise SystemExit('instPrnmonShipped lacks a shipped 98-me rdcuprmn.dll: ' + ', '.join(missing))
+
+
 for route, names in {
     'eng': ['group_of_inf', 'group_binary', 'auto_restage_bound', 'pending_image_nt', 'restage_image_pending', 'auto_restage_needed', 'restage_requested',
             'auto_restage_target', 'restage_trap_ready', 'restage_manual_advice', 'restage_trap_plan', 'restage_settle',
@@ -105,6 +135,8 @@ for route, names in {
             'fn_stage_image_nt', 'fn_image_package_nt', 'fn_image_binding_nt',
             'fn_image_store_collision_nt', 'fn_rebind_image_nt', 'fn_preview_image_nt', 'fn_apply_image_nt', 'fn_apply_image_9x', 'fn_apply_image',
             'flat_media_inf', 'flat_inf_bytes', 'flat_file_matches',
+            'local_dir', 'prnmon_hex', 'prnmon_receipt_9x', 'prnmon_read_9x', 'prnmon_plan_9x',
+            'prnmon_prepare_9x', 'prnmon_remove_9x',
             'fn_apply_flat_file', 'fn_apply_monitor_9x', 'fn_apply_storage_9x',
             'fn_apply_storage_restart', 'fn_apply_storage_pending', 'fn_apply_storage_finish',
             'fn_apply_pending_nt', 'fn_apply_pending_9x',
@@ -190,6 +222,8 @@ for route, names in {
     'w95w': ['reject', 'join', 'rel95', 'src95', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
+             'absent', 'w95_reg_text', 'prn_key', 'prn_subkeys', 'prn_owned', 'prn_plan', 'prn_unregister',
+             'record_read_at', 'record_read', 'record_take_up',
              'remove_copies', 'audio_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
              'uninstall_plan', 'inst_w95_uninstall',
@@ -217,7 +251,10 @@ for route, names in {
                      'INST_VE_UAS_OTHER_DELETE', 'INST_UAS_LOGON_CHECK', 'INST_UAS_LOGON_VALUE',
                      'FN_RECORD_CHARS', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
-                     'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256']:
+                     'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256',
+                     'PRNMON_KEY', 'PRNMON_DLL']:
+            if name.startswith('PRNMON') and not prnmon_feature(text):
+                continue
             chunks.append(re.search(r'^#define ' + name + r'[^\n]*', text, re.M).group())
         chunks.append(re.search(r'^static const struct \{[^}]+\} fnTrustRows\[\].*?^\};',
                                 text, re.M | re.S).group())
@@ -240,7 +277,9 @@ for route, names in {
                                 text, re.M | re.S).group())
         chunks.append(re.search(r'^enum \{\n    INF_REFRESH_PRUNE,.*?^\};',
                                 text, re.M | re.S).group())
-        for name in ['OTHREC', 'FNCTX', 'WIPEND', 'UN9X', 'VSD_DELETE', 'LATE_INF', 'CONTROLLER_INF_JOURNAL', 'STALE_USB_9X', 'STALE_USB_SCAN', 'FN_IMAGE', 'FN_BIND_9X', 'FN_SIGNER']:
+        for name in ['OTHREC', 'FNCTX', 'WIPEND', 'UN9X', 'VSD_DELETE', 'LATE_INF', 'CONTROLLER_INF_JOURNAL', 'STALE_USB_9X', 'STALE_USB_SCAN', 'FN_IMAGE', 'FN_BIND_9X', 'FN_SIGNER', 'PRNMON']:
+            if name == 'PRNMON' and not prnmon_feature(text):
+                continue
             chunks.append(re.search(r'^typedef struct _' + name +
                                     r' \{.*?^\} ' + name + r';',
                                     text, re.M | re.S).group())
@@ -256,17 +295,41 @@ for route, names in {
         chunks.append('#define NTW_UN_SPARE 8')
     if route == 'w95w':
         chunks.append(re.search(r'^#define W95_PAGE[^\n]+', text, re.M).group())
+        chunks.append(re.search(r'^#define W95_PRN_KEY[^\n]+', text, re.M).group())
+        held = re.search(r'^static unsigned char recBytes\[.*?^static DWORD recBytesLen;', text, re.M | re.S)
+        if held:
+            chunks.append(held.group())
+        proved = re.search(r'^static char prnProved\[.*?^static char prnProvedHash\[65\];',
+                           text, re.M | re.S)
+        if proved:
+            chunks.append(proved.group())
+        source = re.search(r'^static int recFrom;.*?^static DWORD recFromLen;', text, re.M | re.S)
+        if source is None:
+            source = re.search(r'^static int recFrom;[^\n]*', text, re.M)
+        if source:
+            chunks.append(source.group())
+            chunks.append('#define W95_HAS_RECFROM 1')
         chunks.append(re.search(r'^static int pfwPresent;.*?^static int nInfNew;',
                                 text, re.M | re.S).group())
     # Types precede fixture declarations; bodies follow them.
     (stage / ('ext_' + route + '_types.h')).write_bytes(('\r\n'.join(chunks) + '\r\n').encode('ascii'))
     chunks = []
+    if route == 'eng' and prnmon_feature(text):
+        check_prnmon_inventory((root / 'src/installer/rdcu_inst_core.c').read_text(encoding='ascii'))
     for name in names:
+        if name in PRNMON_NAMES and not prnmon_feature(text):
+            continue
+        if name == 'record_take_up' and 'static int record_take_up(' not in text:
+            continue
         body = function(text, route, name)
         if route == 'eng' and name in ('fn_value', 'fn_record', 'fn_begin_io',
                                         'fn_begin_image', 'fn_copy_io',
                                         'fn_complete_io', 'fn_remove_image'):
             body = body.replace(name + '(', name + '_tx(', 1)
+        if route == 'w95w' and name in ('record_read_at', 'record_read', 'record_take_up'):
+            # The real record reader beside the fixture's (record 0250).
+            body = body.replace('record_read_at(', 'real_record_read_at(')
+            body = body.replace('record_read(int take)', 'real_record_read(int take)', 1)
         if route == 'eng' and name == 'mw_values_remove':
             body = body.replace('mw_values_remove(', 'mw_values_remove_real(', 1)
         if route == 'eng' and name == 'pdr_install_row':
@@ -334,7 +397,8 @@ w95_window += [function(eng, 'eng', name) for name in
 (stage / 'ext_eng_w95_window.h').write_bytes(
     ('\n\n'.join(w95_window) + '\n').replace('\n', '\r\n').encode('ascii'))
 (stage / 'ext_eng_pkg_path.h').write_bytes(
-    (function(eng, 'eng', 'pkg_path') + '\n').replace('\n', '\r\n').encode('ascii'))
+    (function(eng, 'eng', 'pkg_join') + '\n\n' + function(eng, 'eng', 'pkg_path') +
+     '\n').replace('\n', '\r\n').encode('ascii'))
 readback_defs = [re.search(r'^#define ' + name + r'[^\n]*', eng, re.M).group()
                  for name in ('CHANGED_WINDOWS_RESTART', 'CHANGED_HELPER_LOAD',
                               'INST_PROB_NEED_RESTART', 'UPG_ABSENT', 'UPG_UNREAD')]
@@ -390,6 +454,11 @@ chunks.append('static int uas_boot_uninstall_confirm(void)\n{\n' +
               uninstall[confirm:recover] + '    return INST_EXIT_DONE;\n}')
 (stage / 'ext_eng_uninstall_body.h').write_bytes(
     ('\n\n'.join(chunks) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# The whole 98 SE and ME uninstall under fixture I/O (design record 0250).
+(stage / 'ext_eng_uninstall9x.h').write_bytes(
+    (uninstall.replace('run_uninstall_9x_locked(', 'real_run_uninstall_9x_locked(', 1)
+     + '\n').replace('\n', '\r\n').encode('ascii'))
 
 # Run the Windows-facing uninstall gates under fixture I/O.
 queue_files = re.search(r'^static const char \*const unjDriverFiles\[\] = \{.*?^\};',

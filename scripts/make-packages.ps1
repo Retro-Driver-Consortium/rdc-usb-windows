@@ -129,7 +129,11 @@
 #             controller (roadmap task 13.6), from that checkout's own build
 #             (its scripts\build-rdcuqual.ps1, out\rdcuqual-build\rdcuqual\
 #             rdcuqual.exe), with its field guide, rdcuqual\hardware-testing.md,
-#             as RDCUQUAL.TXT, from the commit src\wdm\core.commit names
+#             as RDCUQUAL.TXT, and its field-report batch file,
+#             rdcuqual\QUALREP.BAT, read from the pinned commit itself (git
+#             show; written with DOS CRLF line ends, the commit holding it
+#             with LF) and required once the commit holds the guide, from the
+#             commit src\wdm\core.commit names
 #             (-CoreDir, else RDCU_CORE_ROOT, else ..\rdc-usb-core; rdcuqual\,
 #             the four files of src\ its build copies and that build script
 #             held to the commit, unchanged in the working tree). Only once
@@ -304,6 +308,10 @@ if ($ReleaseZip -or $CheckReleaseZip) {
             if (-not (Test-Path -LiteralPath (Join-Path $Root "docs/using/otherpkgs.txt") -PathType Leaf)) {
                 Write-Err "docs/using/otherpkgs.txt is missing from the source tree"; return 1
             }
+            if ([version]$ver -ge [version]"0.1.5.0" -and
+                -not (Test-Path -LiteralPath (Join-Path $Root "docs/using/integrate.txt") -PathType Leaf)) {
+                Write-Err "docs/using/integrate.txt is missing from the source tree"; return 1
+            }
             if (Test-Path -LiteralPath $zipDir) { Write-Err "-ZipOut $zipDir exists; give a new folder"; return 1 }
             & $python -I -B (Join-Path $PSScriptRoot "repack-release.py") pack --base (Resolve-Path -LiteralPath $Payload).Path `
                 --readme (Resolve-Path -LiteralPath $Readme).Path --root $Root --out $zipDir --version $ver --date $ReleaseDate | Out-Host
@@ -329,6 +337,10 @@ if ($ReleaseZip -or $CheckReleaseZip) {
             if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release readme or programs fail the version and date check"; return 1 }
             if ($ReleaseZip -and -not (Test-Path -LiteralPath (Join-Path $base "otherpkgs.txt") -PathType Leaf)) {
                 Write-Err "${name}: otherpkgs.txt is not at the root"; return 1
+            }
+            if ($ReleaseZip -and [version]$ver -ge [version]"0.1.5.0" -and
+                -not (Test-Path -LiteralPath (Join-Path $base "INTEGRATE.TXT") -PathType Leaf)) {
+                Write-Err "${name}: INTEGRATE.TXT is not at the root"; return 1
             }
         } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
@@ -439,14 +451,21 @@ $classFiles = @(
 # UAS files follow the installer's build declaration (record 0002,
 # section 9.1). The 98/ME bridge serves the UAS driver (record 0063,
 # section 7), so it follows the same declaration. These files are in the
-# basic set (maintainers, design record 0144).
+# basic set (maintainers, design record 0144). They go to the family
+# folders beside rdcuxhci.inf, as the Bulk-Only set does in 98-me\
+# (design record 0072, section 2.2; maintainers: the UAS driver placed
+# together with the HCD folders), with no USBDRV\uas\ folder; the amd64
+# catalog of the pinned release goes to nt-x64\ with them. The installer's
+# table keeps USBDRV\uas\<family>\ as the install folder's names for them
+# (inst_pkg_src_rel; Get-PkgTable reads the table so).
 $uasFiles = @(
-    @{ Kind = "uas"; Name = "rdcuas.sys";   Families = @("98-me", "nt-x86"); Sub = ""; Set = "basic" }
-    @{ Kind = "uas"; Name = "rdcuas.sys";   Families = @("nt-x64"); Sub = "amd64"; Set = "basic" }
-    @{ Kind = "uas"; Name = "rdcuas.inf";   Families = @("98-me", "nt-x86", "nt-x64"); Sub = ""; Set = "basic" }
-    @{ Kind = "uas"; Name = "rdcuasio.pdr"; Families = @("98-me"); Sub = ""; Set = "basic" }
-    @{ Kind = "uas"; Name = "rdcuasio.inf"; Families = @("98-me"); Sub = ""; Set = "basic" }
+    @{ Uas = $true; Name = "rdcuas.sys";   Families = @("98-me", "nt-x86"); Sub = ""; Set = "basic" }
+    @{ Uas = $true; Name = "rdcuas.sys";   Families = @("nt-x64"); Sub = "amd64"; Set = "basic" }
+    @{ Uas = $true; Name = "rdcuas.inf";   Families = @("98-me", "nt-x86", "nt-x64"); Sub = ""; Set = "basic" }
+    @{ Uas = $true; Name = "rdcuasio.pdr"; Families = @("98-me"); Sub = ""; Set = "basic" }
+    @{ Uas = $true; Name = "rdcuasio.inf"; Families = @("98-me"); Sub = ""; Set = "basic" }
 )
+$uasCatalogRel = "nt-x64/rdcuas.cat"
 
 # The test set's files (design record 0012, section 11.10), of set "test" of
 # that repository's record 0015, from scripts\build-class.ps1's output,
@@ -580,6 +599,43 @@ $markFiles = [ordered]@{
 $CoreDir = Resolve-CoreRoot $Root $CoreDir
 $qualGuideRel = "rdcuqual\hardware-testing.md"
 $qualExeRel = "out\rdcuqual-build\rdcuqual\rdcuqual.exe"
+$qualBatRel = "rdcuqual/QUALREP.BAT"
+
+# The bytes of one file of a commit of a repository, or $null when git cannot
+# give them. Read from the commit, not from a working tree.
+function Get-CommitFileBytes([string]$Repo, [string]$Commit, [string]$RelPath) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    # The repository is the working directory, not a quoted -C argument: a
+    # trailing backslash in it would escape the closing quote.
+    # Resolved first: a relative path is read against PowerShell's location,
+    # which the process's own directory need not follow.
+    $psi.WorkingDirectory = (Resolve-Path -LiteralPath $Repo).ProviderPath
+    $psi.Arguments = "show ${Commit}:$RelPath"
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $ms = New-Object System.IO.MemoryStream
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardOutput.BaseStream.CopyTo($ms)
+        $proc.WaitForExit()
+        [void]$errTask.Result
+        if ($proc.ExitCode -ne 0) { return $null }
+        return ,$ms.ToArray()
+    } catch { return $null }
+}
+
+# Every LF becomes CR LF, so a batch file held with LF reaches DOS as DOS text.
+function ConvertTo-CrlfBytes([byte[]]$Bytes) {
+    $out = New-Object System.IO.MemoryStream
+    for ($i = 0; $i -lt $Bytes.Length; $i++) {
+        if ($Bytes[$i] -eq 10 -and ($i -eq 0 -or $Bytes[$i - 1] -ne 13)) { $out.WriteByte(13) }
+        $out.WriteByte($Bytes[$i])
+    }
+    return ,$out.ToArray()
+}
 
 $failed = 0
 function Fail([string]$Message) { Write-Err $Message; $script:failed++ }
@@ -595,6 +651,17 @@ function Copy-PackageFile {
         return $false
     }
     return $true
+}
+
+function ConvertTo-DownloadRel([string]$Rel) {
+    # Where a path of the installer's table is in the download, as the
+    # installer reads it (inst_pkg_src_rel, src\installer\rdcu_inst_core.c,
+    # which gives <family>\<file> from the package root): a
+    # USBDRV\uas\<family>\<file> path becomes <file>, relative to the family
+    # folder as the table's other family paths are (design record 0072,
+    # section 2.2).
+    if ($Rel -match '^USBDRV\\uas\\[^\\]+\\(.+)$') { return $Matches[1] }
+    return $Rel
 }
 
 function Get-PkgTable {
@@ -617,7 +684,7 @@ function Get-PkgTable {
         $fam = @()
         foreach ($g in 2..6) {
             $v = $r.Groups[$g].Value
-            $fam += $(if ($v -eq "NULL" -or $v -eq "") { $null } else { $v.Substring(1, $v.Length - 2).Replace('\\', '\') })
+            $fam += $(if ($v -eq "NULL" -or $v -eq "") { $null } else { ConvertTo-DownloadRel ($v.Substring(1, $v.Length - 2).Replace('\\', '\')) })
         }
         foreach ($p in (@($r.Groups[1].Value) + $fam)) {
             if ($p -and (Test-BootOnlyName $p)) { throw "instPkgFiles holds boot-only path $p" }
@@ -1282,8 +1349,6 @@ function Test-OfferTree([string]$Pkg) {
         }
         if ($row.Name -notin @("README.TXT", "rdcumsc.sys")) { $offered[$row.Name] = $true }
     }
-    $allowed["USBDRV/uas/nt-x64/rdcuas.cat"] = $true
-    $offered["rdcuas.cat"] = $true
 
     # A development source pin can lack the released sets that this
     # installer's table knows how to use when supplied by the release.
@@ -1407,14 +1472,14 @@ function Test-NormalTree([string]$Pkg) {
     $uasPaths = @{}
     foreach ($e in $uasFiles) {
         foreach ($fam in $e.Families) {
-            $rel = "USBDRV/$($e.Kind)/$fam/$($e.Name)"
+            $rel = "$fam/$($e.Name)"
             $uasPaths[$rel] = $true
             if ($carriesUas -and -not (Test-Path -LiteralPath (Join-Path $Pkg $rel) -PathType Leaf)) {
                 throw "missing UAS part file for this installer build: $rel"
             }
         }
     }
-    $uasPaths["USBDRV/uas/nt-x64/rdcuas.cat"] = $true
+    $uasPaths[$uasCatalogRel] = $true
     $uasNames = @($uasFiles | ForEach-Object { $_.Name }) + @("rdcuas.cat")
     $releaseFaults = @(Test-ClassReleaseFiles $Pkg $classReleaseFiles)
     if ($releaseFaults.Count -gt 0) { throw ($releaseFaults -join "`r`n") }
@@ -1914,7 +1979,7 @@ foreach ($fl in $Flavour) {
             if (Test-Path -LiteralPath $to) { Fail "${rel}: the name is in the folder twice"; continue }
             $from = if ($e.ContainsKey("Source")) { $e.Source }
                     elseif ($e["Kind"] -eq "video") { "out\class\video\$name" }
-                    elseif ($e["Kind"] -eq "uas") { Join-Path (Join-Path "out\basic\uas" $e.Sub) $name }
+                    elseif ($e["Uas"]) { Join-Path (Join-Path "out\basic\uas" $e.Sub) $name }
                     else { Join-Path (Join-Path "out\class\$($e.Driver)" $e.Sub) $name }
             $src = if ($e.ContainsKey("Source")) { Join-Path $ClassDir $from } else { Join-Path $Root $from }
             $src = Get-ClassPackageSource $rel $src
@@ -1978,10 +2043,10 @@ foreach ($fl in $Flavour) {
         }
     }
     # UAS, gamepad, MIDI and audio retain their pinned x64 signatures.
-    # Their shared certificate belongs to USBDRV, outside the family folders.
+    # Their shared certificate belongs to USBDRV, outside the family folders;
+    # the UAS catalog is in nt-x64\ beside rdcuas.inf.
     $releaseExtras = @(Get-ClassReleaseCertificatePath $classReleaseFiles)
-    $uasCatalog = "USBDRV/uas/nt-x64/rdcuas.cat"
-    if ($classReleaseFiles.ContainsKey($uasCatalog)) { $releaseExtras += $uasCatalog }
+    if ($classReleaseFiles.ContainsKey($uasCatalogRel)) { $releaseExtras += $uasCatalogRel }
     foreach ($rel in $releaseExtras) {
         $to = Join-Path $pkg $rel
         New-Item -ItemType Directory -Path (Split-Path -Parent $to) -Force | Out-Null
@@ -2498,11 +2563,37 @@ foreach ($fl in $Flavour) {
                     $f = Get-Item -LiteralPath $to
                     Write-Host ("  tools\rdcuqual\{0}  {1} bytes  {2}  rdc-usb-core at {3}" -f $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $pin)
                 }
+                # QUALREP.BAT, the field-report batch file the guide tells a user
+                # to run, from the pinned commit; a pin that holds the guide
+                # without it, or with it empty, stops the packaging.
+                $batTree = @()
+                $batRc = 0
+                try {
+                    $batTree = @(& git -C $CoreDir ls-tree $pin -- $qualBatRel 2>$null)
+                    $batRc = $LASTEXITCODE
+                } catch { $batRc = 128 }
+                if ($batRc -ne 0) {
+                    Fail "tools\rdcuqual\QUALREP.BAT: git could not read $pin in rdc-usb-core at $CoreDir (exit $batRc), so whether it holds $qualBatRel is not known"
+                } elseif ($batTree.Count -eq 0) {
+                    Fail "tools\rdcuqual\QUALREP.BAT: rdc-usb-core at $pin holds $qualGuideRel but not $qualBatRel"
+                } elseif ($batTree.Count -ne 1 -or "$($batTree[0])" -notmatch "^100(644|755) blob ") {
+                    Fail "tools\rdcuqual\QUALREP.BAT: $qualBatRel at $pin in rdc-usb-core is not one regular file"
+                } else {
+                    $batBytes = Get-CommitFileBytes $CoreDir $pin $qualBatRel
+                    if ($null -eq $batBytes -or $batBytes.Length -eq 0) {
+                        Fail "tools\rdcuqual\QUALREP.BAT: $qualBatRel at $pin in rdc-usb-core is empty (or git could not read it)"
+                    } else {
+                        $batTo = Join-Path $dst "QUALREP.BAT"
+                        [System.IO.File]::WriteAllBytes($batTo, (ConvertTo-CrlfBytes $batBytes))
+                        $f = Get-Item -LiteralPath $batTo
+                        Write-Host ("  tools\rdcuqual\{0}  {1} bytes  {2}  rdc-usb-core at {3}" -f $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $pin)
+                    }
+                }
             }
         }
     }
     # A core at the pin that holds the field guide always gives a package its
-    # RDCUQUAL.EXE and RDCUQUAL.TXT (roadmap task 13.6): the files are held
+    # RDCUQUAL.EXE, RDCUQUAL.TXT and QUALREP.BAT (roadmap task 13.6): the files are held
     # to the package itself, so a copy that was skipped or left empty is a
     # fault and not the "is not made" line above. Which core holds the guide
     # is read from the pinned commit, not from the working tree.
@@ -2529,7 +2620,7 @@ foreach ($fl in $Flavour) {
         }
     }
     if ($qualRequired -ne "") {
-        foreach ($qualName in @("RDCUQUAL.EXE", "RDCUQUAL.TXT")) {
+        foreach ($qualName in @("RDCUQUAL.EXE", "RDCUQUAL.TXT", "QUALREP.BAT")) {
             $qualPlace = Join-Path $pkg "tools\rdcuqual\$qualName"
             if (-not (Test-Path -LiteralPath $qualPlace -PathType Leaf) -or (Get-Item -LiteralPath $qualPlace).Length -eq 0) {
                 Fail "tools\rdcuqual\${qualName}: the package does not hold it (or it is empty), though rdc-usb-core at $qualRequired holds $qualGuideRel"

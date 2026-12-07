@@ -491,10 +491,10 @@ End Sub
 Function UasBound()
     Dim id, pdr
     id = InstanceId("USB", "SDUAS", "rdcuas")
-    UasBound = (id <> "" And CandidateDriver("RDCUAS", "USBDRV\UAS\" & family))
+    UasBound = (id <> "" And CandidateDriver("RDCUAS", family))
     If UasBound And guest = "98se" Then
         pdr = fso.GetSpecialFolder(0).Path & "\SYSTEM\IOSUBSYS\RDCUASIO.PDR"
-        UasBound = SameFile(medium & "PKG\USBDRV\UAS\98-ME\RDCUASIO.PDR", pdr)
+        UasBound = SameFile(medium & "PKG\98-ME\RDCUASIO.PDR", pdr)
         If UasBound Then Say "UAS BRIDGE MATCH rdcuasio.pdr"
     End If
     If UasBound Then Say "UAS BOUND rdcuas " & id

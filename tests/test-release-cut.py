@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -31,6 +32,219 @@ class CutTests(unittest.TestCase):
         self.temp = TemporaryDirectory(dir=WORK)
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
+
+    def test_worker_budget_peak(self):
+        import threading
+        import time
+        for total in (1, 2, 5, 16, 64):
+            for extra_core in (False, True):
+                budget = CUT["worker_budget"](total, extra_core)
+                names = ["shipped-build", "source-checks", "check-self-tests", "scheduler-fixtures", "windows-host", "core-host"]
+                if extra_core:
+                    names.append("ehci-core-host")
+                weights = budget["weights"]
+                self.assertTrue(all(1 <= weights[name] <= total for name in names))
+                lock = threading.Lock()
+                state = {"now": 0, "peak": 0}
+
+                def work(job):
+                    with lock:
+                        state["now"] += weights[job[0]]
+                        state["peak"] = max(state["peak"], state["now"])
+                    time.sleep(0.05)
+                    with lock:
+                        state["now"] -= weights[job[0]]
+
+                CUT["run_weighted"]([(name, None, None) for name in names], weights, total, work, lambda *_: None)
+                self.assertLessEqual(state["peak"], total, (total, extra_core, weights))
+                if total >= 64:
+                    # a large budget runs the jobs together and the shares add up to the budget at most
+                    self.assertLessEqual(sum(weights[name] for name in names), total)
+
+    def test_scheduler_fixtures_have_logs_of_their_own_and_stay_in_their_share(self):
+        import threading
+        import time
+        runner = CUT["run_scheduler_fixtures"]
+        root = self.work / "root"
+        (root / "tests").mkdir(parents=True)
+        (root / "tests/test-stepsched.ps1").write_text("x", encoding="ascii")
+        seen = []
+
+        def fake(rc_second):
+            def run(argv, cwd, log, env):
+                seen.append((list(map(str, argv)), Path(log)))
+                Path(log).write_text(f"log of {Path(log).stem}\n", encoding="ascii")
+                return rc_second if len(seen) == 2 else 0
+            return run
+
+        out = self.work / "cut"
+        (out / "logs").mkdir(parents=True)
+        log = out / "logs/scheduler-fixtures.log"
+        runner(root, out, log, {}, 6, run=fake(0))
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(len({str(entry[1]) for entry in seen}), 2, "each command has a log of its own")
+        for argv, part in seen:
+            self.assertEqual(part.read_text(encoding="ascii"), f"log of {part.stem}\n")
+        first, second = seen[0][0], seen[1][0]
+        self.assertEqual(first[first.index("-Workers") + 1], "6")
+        self.assertTrue(any(a.endswith("test-stepsched.ps1") for a in first))
+        self.assertEqual(second[second.index("-Shard") + 1], "5/100")
+        self.assertEqual(second[second.index("-Workers") + 1], "2")
+        report = (out / "CUT-REPORT.txt").read_text(encoding="ascii")
+        for _, part in seen:
+            self.assertIn(str(part), report)
+            self.assertIn(str(part), log.read_text(encoding="utf-8"))
+        self.assertEqual(report.count("PASS"), 2)
+        # One worker (a budget of one): both commands are given one, and an output folder with a letter outside ASCII works.
+        seen.clear()
+        odd = self.work / ("caf" + chr(0xe9))
+        (odd / "logs").mkdir(parents=True)
+        runner(root, odd, odd / "logs/scheduler-fixtures-index.log", {}, 1, run=fake(0))
+        self.assertEqual([a[a.index("-Workers") + 1] for a, _ in seen], ["1", "1"])
+        self.assertIn(str(seen[0][1]), (odd / "logs/scheduler-fixtures-index.log").read_text(encoding="utf-8"))
+        seen.clear()
+        # A failing second command is reported with its own log, and the first one's stays whole.
+        seen.clear()
+        with self.assertRaisesRegex(ValueError, "scheduler-fixtures-checks exited 1, see .*scheduler-fixtures-checks.log"):
+            runner(root, out, log, {}, 6, run=fake(1))
+        self.assertEqual(seen[0][1].read_text(encoding="ascii"), "log of scheduler-fixtures-stepsched\n")
+        self.assertEqual(seen[1][1].read_text(encoding="ascii"), "log of scheduler-fixtures-checks\n")
+        self.assertIn("FAIL", [row.split()[1] for row in (out / "CUT-REPORT.txt").read_text(encoding="ascii").splitlines()
+                               if row.startswith("scheduler-fixtures-checks")])
+        # The processes the commands are given never add up to more than the budget the job is weighed in.
+        for total in (1, 2, 5, 6, 16):
+            budget = CUT["worker_budget"](total, False)
+            names = ["shipped-build", "source-checks", "check-self-tests", "scheduler-fixtures", "windows-host", "core-host"]
+            lock = threading.Lock()
+            state = {"now": 0, "peak": 0}
+
+            rendezvous = threading.Barrier(2, timeout=10)
+            met = []
+
+            def hold(count, meet=False):
+                with lock:
+                    state["now"] += count
+                    state["peak"] = max(state["peak"], state["now"])
+                try:
+                    if meet:
+                        # Both jobs are counted as active before they wait for each other, and both waits must succeed.
+                        try:
+                            rendezvous.wait()
+                            met.append(True)
+                        except threading.BrokenBarrierError:
+                            met.append(False)
+                    time.sleep(0.05)
+                finally:
+                    with lock:
+                        state["now"] -= count
+
+            first = []
+
+            def observed(argv, cwd, log, env):
+                count = int(argv[list(map(str, argv)).index("-Workers") + 1])
+                # Where the budget has room for another job beside the fixtures, one is running at the same time.
+                hold(count, meet=total >= 7 and not first)
+                first.append(True)
+                return 0
+
+            def work(job):
+                if job[0] == "scheduler-fixtures":
+                    scratch = self.work / f"fixtures-{total}"
+                    (scratch / "logs").mkdir(parents=True, exist_ok=True)
+                    runner(root, scratch, scratch / "logs/f.log", {}, budget["weights"]["scheduler-fixtures"], run=observed)
+                else:
+                    hold(budget["weights"][job[0]], meet=total >= 7 and job[0] == "source-checks")
+
+            CUT["run_weighted"]([(name, None, None) for name in names], budget["weights"], total, work, lambda *_: None)
+            self.assertLessEqual(state["peak"], total, (total, budget["weights"]))
+            if total >= 7:
+                self.assertEqual(met, [True, True], (total, met))
+                self.assertGreaterEqual(state["peak"], budget["weights"]["scheduler-fixtures"] + budget["weights"]["source-checks"], total)
+
+    def test_setenv_targets_share_a_lock_by_kit(self):
+        import threading
+        import time
+        guard = BUILD["setenv_guard"]
+        kits = BUILD["required_kits"]
+        # the target matrix: which kits each target's setenv.bat touches
+        matrix = {"xhci-x86": {"RDCU_WDK71", "RDCU_W2KDDK"}, "cm-x86": {"RDCU_WDK71", "RDCU_W2KDDK"},
+                  "network-x86": {"RDCU_WDK71", "RDCU_W2KDDK"}, "xhci-amd64": {"RDCU_WDK71"},
+                  "cm-amd64": {"RDCU_WDK71"}, "network-amd64": {"RDCU_WDK71"}, "ehci": {"RDCU_W2KDDK"},
+                  "pfw-wdm": {"RDCU_W2KDDK"}, "class-msc": {"RDCU_W2KDDK", "RDCU_WDK71"},
+                  "tree-x86": set(), "installer-x86": set(), "usbd": set(), "vxd": set(), "pages": set()}
+        for name, expected in matrix.items():
+            self.assertEqual(set(kits(name)), expected, name)
+        # first use: kit folders with no dirs file yet, named by the environment
+        env = {"RDCU_W2KDDK": str(self.work / "w2k"), "RDCU_WDK71": str(self.work / "wdk")}
+        (self.work / "wdk").mkdir()
+        (self.work / "w2k").mkdir()
+        state = {"in": {}, "peak": {}}
+        lock = threading.Lock()
+
+        def hold(name):
+            with guard(name, env, self.work):
+                with lock:
+                    for kit in kits(name):
+                        state["in"][kit] = state["in"].get(kit, 0) + 1
+                        state["peak"][kit] = max(state["peak"].get(kit, 0), state["in"][kit])
+                time.sleep(0.05)
+                with lock:
+                    for kit in kits(name):
+                        state["in"][kit] -= 1
+
+        names = [name for name, expected in matrix.items() if expected]
+        for _ in range(3):
+            threads = [threading.Thread(target=hold, args=(name,)) for name in names]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(state["peak"], {"RDCU_WDK71": 1, "RDCU_W2KDDK": 1})
+        # targets that name no kit are not held up, and the keys are taken in one order
+        self.assertEqual(BUILD["kit_lock_keys"]("tree-x86", env, self.work), [])
+        self.assertEqual(BUILD["kit_lock_keys"]("xhci-x86", env, self.work), sorted(BUILD["kit_lock_keys"]("xhci-x86", env, self.work)))
+        state["peak"] = {}
+        none = [threading.Thread(target=hold, args=(name,)) for name in ("tree-x86", "usbd", "vxd")]
+        for thread in none:
+            thread.start()
+        for thread in none:
+            thread.join()
+        self.assertEqual(state["peak"], {})
+
+    def test_a_report_that_fails_does_not_strand_the_dispatcher(self):
+        import threading
+        calls = []
+
+        def report(job, error, seconds):
+            calls.append(job[0])
+            raise OSError("the log cannot be written")
+
+        outcome = {}
+
+        def run():
+            try:
+                CUT["run_weighted"]([("a",), ("b",)], {}, 1, lambda job: None, report)
+            except ValueError as caught:
+                outcome["error"] = caught
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertIn("error", outcome)
+        self.assertEqual(calls, ["a"])
+
+    def test_weighted_run_stops_after_a_failure(self):
+        ran = []
+
+        def work(job):
+            ran.append(job[0])
+            if job[0] == "b":
+                raise ValueError("bad")
+
+        with self.assertRaises(ValueError):
+            CUT["run_weighted"]([("a",), ("b",), ("c",), ("d",)], {}, 1, work, lambda *_: None)
+        self.assertEqual(ran, ["a", "b"])
 
     def test_arguments_and_step_failure(self):
         common = ["-Out", self.work / "out", "-CacheDir", self.work / "cache",
@@ -340,6 +554,8 @@ class CutTests(unittest.TestCase):
                 "sign": "Test", "dry_run": False, "previous": "", "unsigned_payload_sha256": payload,
                 "final_zip_sha256": PACK["zip_digest"](archive)}
         CUT["save_meta"](out, meta)
+        # A finished signed cut passed its signed download check.
+        CUT["report"](out, "signed-fd-check", True, 1.0, out / "signed-fd-check.log")
         CUT["record_cut"](out, meta, final, downloads, out / "record.log")
         return out, commit, PACK["zip_digest"](archive)
 
@@ -1222,13 +1438,84 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             with self.assertRaisesRegex(ValueError, "Base payload is missing"):
                 PACK["input_files"](base, readme, root)
 
+    def with_guide(self, files, data=b"Guide\r\nSecond line\r\n"):
+        """Fixture members, with INTEGRATE.TXT (when named) a real text file."""
+        guide = self.work / "guide-fixture.txt"
+        guide.write_bytes(data)
+        return {name: guide if name.lower() == "integrate.txt" else path for name, path in files.items()}
+
+    def test_verify_refuses_a_guide_that_is_not_ascii_crlf(self):
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        path = self.work / "rdc-usb-windows-1.2.3.4.zip"
+
+        def run(label, data):
+            if path.exists():
+                path.unlink()
+            PACK["write_zip"](path, self.with_guide(dict.fromkeys(names, payload), data), date(2024, 1, 2))
+            return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "verify-downloads.py",
+                                   self.work, self.work / label, "--version", "1.2.3.4"],
+                                  capture_output=True, text=True)
+
+        self.assertEqual(run("good", b"Guide\r\nSecond line\r\n").returncode, 0)
+        for label, data in (("nul", b"Guide\x00\r\n"), ("ff", b"Guide \xff\r\n"), ("lf", b"Guide\r\nbare\n"), ("cr", b"Guide\rmore\r\n"),
+                            ("noeol", b"Guide")):
+            with self.subTest(label):
+                result = run(label, data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("INTEGRATE.TXT must be ASCII with CRLF", result.stderr)
+
+    def test_older_versions_need_no_guide(self):
+        root = self.work / "root"
+        (root / "docs/using").mkdir(parents=True)
+        for name in ("LICENSE", "LICENSE-docs.md"):
+            (root / name).write_bytes(b"licence\r\n")
+        readme = self.work / "readme.txt"
+        readme.write_bytes(b"Fixture\r\n")
+        base = self.work / "base"
+        base.mkdir()
+        (base / "a.bin").write_bytes(b"a")
+        files = PACK["input_files"](base, readme, root, "0.1.4.0")
+        self.assertNotIn("INTEGRATE.TXT", files)
+        (root / "docs/using/integrate.txt").write_bytes(b"Guide\r\n")
+        self.assertNotIn("INTEGRATE.TXT", PACK["input_files"](base, readme, root, "0.1.4.0"))
+        self.assertIn("INTEGRATE.TXT", PACK["input_files"](base, readme, root, "0.1.5.0"))
+        (root / "docs/using/integrate.txt").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing or empty root documentation"):
+            PACK["input_files"](base, readme, root, "0.1.5.0")
+
+    def test_make_packages_older_version_needs_no_guide_source(self):
+        root = self.work / "root"
+        (root / "docs/using").mkdir(parents=True)
+        (root / "src/include").mkdir(parents=True)
+        (root / "src/include/rdcu_version.h").write_text(
+            "".join(f"#define RDCU_VERSION_{part} {value}\n"
+                    for part, value in (("MAJOR", 0), ("MINOR", 1), ("PATCH", 4), ("BUILD", 0))), encoding="ascii")
+        (root / "docs/using/otherpkgs.txt").write_bytes(b"Format: 1\r\n")
+        payload = self.work / "payload"
+        payload.mkdir()
+        (payload / "a.bin").write_bytes(b"a")
+        readme = self.work / "readme.txt"
+        readme.write_bytes(b"Fixture\r\n")
+        out = self.work / "out"
+        out.mkdir()
+        result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", "-Root", root, "-ReleaseZip", "-Version", "0.1.4.0",
+                                   "-ReleaseDate", "2024-01-02", "-Payload", payload, "-Readme", readme, "-ZipOut", out),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        text = " ".join(result.stdout.split())
+        self.assertNotIn("integrate.txt is missing", text)
+        self.assertIn("exists; give a new folder", text)
+
     def test_verify_refuses_extdrv_and_retired_archive(self):
         verify = PACK["VERIFY"]
         payload = self.work / "payload"
         payload.write_bytes(b"fixture")
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
-        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf"}
-        base = dict.fromkeys(names, payload)
+        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        base = self.with_guide(dict.fromkeys(names, payload))
         path = self.work / "rdc-usb-windows-1.2.3.4.zip"
         stamp = date(2024, 1, 2)
 
@@ -1257,6 +1544,78 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                 result = run(f"vendor-{index}")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("EXTDRV is forbidden", result.stderr)
+
+    def test_verify_selects_the_uas_layout_by_version(self):
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        current = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+        current |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        stamp = date(2024, 1, 2)
+
+        def run(version, names, label):
+            path = self.work / f"rdc-usb-windows-{version}.zip"
+            if path.exists():
+                path.unlink()
+            PACK["write_zip"](path, self.with_guide(dict.fromkeys(names, payload)), stamp)
+            return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "verify-downloads.py",
+                                   self.work, self.work / label, "--version", version],
+                                  capture_output=True, text=True)
+
+        # The published downloads, as their recorded inventories list them,
+        # keep USBDRV/uas/ and pass with the scope their version implies.
+        # Only these four take the 98-up scope by default; later versions read full.
+        self.assertEqual(verify["PUBLISHED_98UP"], {"0.1.1.0", "0.1.2.0", "0.1.3.0", "0.1.4.0"})
+        for version in sorted(verify["PUBLISHED_98UP"]):
+            with self.subTest(published=version):
+                recorded = (SCRIPTS.parent / "releases" / version / "SHA256.TXT").read_text(encoding="ascii")
+                names = {line.split("  ", 1)[1] for line in recorded.splitlines() if line.strip()}
+                self.assertTrue(any(name.lower().startswith("usbdrv/uas/") for name in names))
+                result = run(version, names, "published-" + version)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        historical = names
+        result = run("0.1.4.0", historical | {"nt-x64/rdcuas.cat"}, "historical-relocated")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("UAS files outside usbdrv/uas/", result.stderr)
+        # 0.1.5.0 is read in the full scope: its boot/readme.txt would be refused in 98-up.
+        result = run("0.1.5.0", current, "current")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = run("0.1.5.0", current - {"integrate.txt"}, "no-integrate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("integrate.txt", result.stderr)
+        for missing in sorted(verify["UAS_FAMILY"]):
+            with self.subTest(missing=missing):
+                result = run("0.1.5.0", current - {missing}, "missing-" + missing.replace("/", "-"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(missing, result.stderr)
+        for stray in ("usbdrv/uas/nt-x64/rdcuas.cat", "usbdrv/uas/readme.txt", "nt-x86/rdcuas.cat",
+                      "nt-x64/rdcuasio.inf"):
+            with self.subTest(stray=stray):
+                result = run("0.1.5.0", current | {stray}, "stray-" + stray.replace("/", "-"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UAS files outside the family folders", result.stderr)
+                self.assertIn(stray, result.stderr)
+
+    def test_signed_cut_records_only_after_the_signed_fd_check(self):
+        out = self.work / "signed-fd"
+        out.mkdir()
+        signed, unsigned = {"sign": "Release"}, {"sign": "None"}
+        CUT["require_signed_fd"](out, unsigned)
+        with self.assertRaisesRegex(ValueError, "has not passed signed-fd-check"):
+            CUT["require_signed_fd"](out, signed)
+        (out / "CUT-REPORT.txt").write_text("signed-fd-check FAIL 1.0s log\r\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "has not passed signed-fd-check"):
+            CUT["require_signed_fd"](out, signed)
+        (out / "CUT-REPORT.txt").write_text("signed-fd-check PASS 1.0s log\r\n", encoding="ascii")
+        CUT["require_signed_fd"](out, signed)
+        source = (SCRIPTS / "release-cut.py").read_text(encoding="ascii")
+        finish = source[source.index("def finish_cut("):source.index("GUEST_NAMES = ")]
+        self.assertLess(finish.index('run("signed-fd-check", signed_fd)'), finish.index('run("record", record)'))
+        self.assertIn('"--check-signed", archive, out', finish)
+        record = finish[finish.index("    def record(log):"):]
+        self.assertIn("require_signed_fd(out, meta)", record[:record.index("run(\"record\", record)")])
+        gates = source[source.index("def record_gates("):]
+        self.assertIn("require_signed_fd(out, meta)", gates[:gates.index("\ndef ")])
 
     def test_audit_refuses_extdrv(self):
         audit = runpy.run_path(str(SCRIPTS / "audit-release.py"))
@@ -1371,8 +1730,10 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             (downloads / download).write_bytes(b"zip fixture")
         meta = {"root": str(root), "version": "1.2.3.4", "commit": commit, "scope": "98-up",
                 "pins": {name: "0" * 40 for name in CUT["PIN_FILES"]}, "gates": "GATES PASS",
-                "sign": "None", "dry_run": False, "previous": ""}
+                "sign": "None", "dry_run": False, "previous": "", "scope_strip_reason": "fixture exception"}
         CUT["record_cut"](out, meta, snapshot, downloads, out / "record.log")
+        self.assertIn("strips folders by exception: fixture exception",
+                      (out / "record/release-section.md").read_text(encoding="ascii"))
         self.assertFalse(git(root, "status", "--porcelain"))
         self.assertTrue((out / "record/releases/1.2.3.4/readme.txt").is_file())
         self.assertTrue((out / "record/release-record.patch").stat().st_size)
@@ -1387,6 +1748,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         base = self.work / "base"
         base.mkdir()
         (base / "a.bin").write_bytes(b"a")
+        (root / "docs/using/integrate.txt").write_bytes(b"Integrate\r\n")
         self.assertNotIn("otherpkgs.txt", PACK["input_files"](base, readme, root))
         listing = root / "docs/using/otherpkgs.txt"
         listing.write_bytes(b"Format: 1\r\n")
@@ -1429,6 +1791,11 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(text, " ".join(result.stdout.split()), result.stdout)
         (root / "docs/using/otherpkgs.txt").write_bytes(b"Format: 1\r\n")
+        result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *(common + full)), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("docs/using/integrate.txt is missing from the source tree", " ".join(result.stdout.split()), result.stdout)
+        (root / "docs/using/integrate.txt").write_bytes(b"Integrate\r\n")
         out.mkdir()
         result = subprocess.run(PS(SCRIPTS / "make-packages.ps1", *(common + full)), stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True)
@@ -1451,11 +1818,11 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         payload = self.work / "payload"
         payload.write_bytes(b"fixture")
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
-        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf"}
+        names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
         out = self.work / "out"
         out.mkdir()
         archive = out / "rdc-usb-windows-1.2.3.4.zip"
-        PACK["write_zip"](archive, dict.fromkeys(names, payload), date(2024, 1, 2))
+        PACK["write_zip"](archive, self.with_guide(dict.fromkeys(names, payload)), date(2024, 1, 2))
         base = ["-Root", root, "-CheckReleaseZip", "-ZipOut", out, "-ReleaseDate", "2024-01-02"]
 
         def run(*args):
@@ -1494,6 +1861,319 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             with ZipFile(a / name) as archive:
                 self.assertTrue(all(entry.create_system == 0 and entry.external_attr == 0
                                     for entry in archive.infolist()))
+
+
+    def scope_texts(self, scope, text):
+        return CUT["check_scope_texts"]([("readme.txt", text)], SCRIPTS, scope)
+
+    def test_scope_refuses_readme_naming_stripped_folder(self):
+        text = "Windows 98 and later.\n\nThe package folders are 98-me\\ and 95\\ (see Install).\n"
+        with self.assertRaisesRegex(ValueError, r"names 95\\, which this scope strips"):
+            self.scope_texts("98-up", text)
+        with self.assertRaisesRegex(ValueError, r"nt3-4\\"):
+            self.scope_texts("98-up", "Run USBDRV\\<class>\\nt3-4\\ files.\n")
+        # A path on Windows media is no package folder.
+        self.scope_texts("98-up", "Delete <media>\\boot\\bcd and efi\\microsoft\\boot\\bcd.\n")
+
+    def test_scope_refuses_claim_of_stripped_system_family(self):
+        text = "  - Windows 95 (retail and OSR2) and Windows NT 3.1, 3.5 and 4.0.\n  - Windows 98.\n"
+        with self.assertRaisesRegex(ValueError, "claims Windows 95"):
+            self.scope_texts("98-up", text)
+        with self.assertRaisesRegex(ValueError, "claims Windows NT 3.1 to 4.0"):
+            self.scope_texts("98-up", text)
+        self.scope_texts("98-up", "Windows 95 is not supported by this download.\n")
+
+    def test_full_scope_passes_the_same_text(self):
+        text = ("  - Windows 95 and Windows NT 4.0 from the 95\\ and nt3-4\\ folders.\n"
+                "USB boot: run BOOT\\CONVERT\\RDCUBOOT.EXE.\n")
+        self.assertIn("agree with scope full", self.scope_texts("full", text))
+        self.scope_texts("noboot", "Windows 95 from the 95\\ folder.\n")
+
+    def test_noboot_scope_refuses_boot_text(self):
+        with self.assertRaisesRegex(ValueError, r"names BOOT\\CONVERT\\RDCUBOOT.EXE"):
+            self.scope_texts("noboot", "Run BOOT\\CONVERT\\RDCUBOOT.EXE to convert.\n")
+        with self.assertRaisesRegex(ValueError, "claims USB boot"):
+            self.scope_texts("noboot", "You can boot Windows from a USB boot disk.\n")
+        self.scope_texts("noboot", "USB system-disk boot is outside this release.\n")
+
+    def test_scope_guard_from_0150(self):
+        guard = CUT["check_scope_guard"]
+        make = lambda scope, allow=False, reason="": argparse.Namespace(
+            scope=scope, allow_scope_strip=allow, scope_strip_reason=reason)
+        self.assertEqual(guard("0.1.5.0", make("noboot")), "")
+        for scope in ("98-up", "full"):
+            with self.assertRaisesRegex(ValueError, "cut with scope noboot"):
+                guard("0.1.5.0", make(scope))
+        with self.assertRaisesRegex(ValueError, "cut with scope noboot"):
+            guard("0.1.5.0", make("98-up", True))
+        with self.assertRaisesRegex(ValueError, "cut with scope noboot"):
+            guard("0.1.6.0", make("98-up", False, "why"))
+        self.assertEqual(guard("0.1.5.0", make("98-up", True, "rehearsal")), "rehearsal")
+        self.assertEqual(guard("0.1.4.0", make("98-up")), "")
+        self.assertEqual(guard("0.1.1.0", make("noboot")), "")
+
+    def test_shipped_package_texts_under_their_own_scope(self):
+        # Every published download was cut 98-up; each text of it (USBDRV and INSTALL.BAT
+        # included) is read under that scope. 0.1.3.0's readme and tool texts claim
+        # Windows 95 and NT 3.1 to 4.0 although the download strips them: a real defect
+        # of that readme, kept as an expected failure, not excused by the rule.
+        for version, fails in (("0.1.2.0", False), ("0.1.3.0", True), ("0.1.4.0", True)):
+            texts = CUT["package_texts"](SCRIPTS.parent / "releases" / version)
+            self.assertTrue(any(name == "INSTALL.BAT" for name, _ in texts))
+            if fails:
+                with self.assertRaisesRegex(ValueError, "disagrees with release scope 98-up"):
+                    CUT["check_scope_texts"](texts, SCRIPTS, "98-up")
+            else:
+                self.assertIn("agree with scope 98-up", CUT["check_scope_texts"](texts, SCRIPTS, "98-up"))
+            self.assertIn("agree with scope noboot", CUT["check_scope_texts"](texts, SCRIPTS, "noboot"))
+
+    def test_shipped_deferral_wording_passes_noboot_and_98_up(self):
+        for text in ("rem USB boot will be available in release 2.\n",
+                     "USB boot is not in this release.\n", "USB boot is release 2.\n",
+                     "USB boot and Windows 3.x are outside this release.\n",
+                     "Start the computer from a USB stick after the next boot.\n",
+                     "Secure Boot may keep it from loading; edit BOOT.INI for USB disks.\n"):
+            self.scope_texts("noboot", text)
+            self.scope_texts("98-up", text)
+
+    def test_deferral_clears_its_sentence_a_known_limit(self):
+        # Known limit of the tripwire: a sentence that defers one family and claims
+        # another passes. Documented in scripts/README.md.
+        self.scope_texts("98-up", "USB boot is for release 2, but this release supports Windows 95.\n")
+        # The line of the 0.1.2.0 readme.
+        self.scope_texts("98-up", "Windows 95, NT 3.1 to 4.0 and USB boot are outside this release.\n")
+        with self.assertRaisesRegex(ValueError, "claims Windows 95"):
+            self.scope_texts("98-up", "This release supports Windows 95. USB boot is for release 2.\n")
+
+    def test_usb_boot_claim_in_either_order(self):
+        with self.assertRaisesRegex(ValueError, "claims USB boot"):
+            self.scope_texts("noboot", "To boot Windows from USB, run Setup.\n")
+        with self.assertRaisesRegex(ValueError, "claims USB boot"):
+            self.scope_texts("noboot", "Setup makes a USB boot stick.\n")
+
+    def test_forward_slashes_and_trailing_punctuation(self):
+        for text in ("Open the 95/ folder.\n", "Open the 95\\.\n", "See nt3-4/readme.txt, then go on.\n",
+                     "Run (BOOT\\CONVERT\\RDCUBOOT.EXE).\n"):
+            with self.assertRaisesRegex(ValueError, "which this scope strips"):
+                self.scope_texts("98-up", text)
+        with self.assertRaisesRegex(ValueError, "which this scope strips"):
+            self.scope_texts("noboot", "Run (BOOT/CONVERT/RDCUBOOT.EXE).\n")
+
+    def test_usbdrv_texts_are_scanned(self):
+        tree = self.work / "pkg"
+        (tree / "USBDRV/audio/98-me").mkdir(parents=True)
+        (tree / "USBDRV/audio/98-me/README.TXT").write_text("Works on Windows 95 too.\r\n", encoding="ascii")
+        (tree / "readme.txt").write_text("Windows 98.\r\n", encoding="ascii")
+        texts = CUT["package_texts"](tree)
+        self.assertIn("USBDRV/audio/98-me/README.TXT", [name for name, _ in texts])
+        with self.assertRaisesRegex(ValueError, r"USBDRV/audio/98-me/README.TXT: claims Windows 95"):
+            CUT["check_scope_texts"](texts, SCRIPTS, "98-up")
+
+    def test_output_check_scans_the_staged_texts(self):
+        staged = self.work / "signed-base"
+        (staged / "tools").mkdir(parents=True)
+        (staged / "tools/README.TXT").write_text("Folder 95\\ holds Windows 95 files.\r\n", encoding="ascii")
+        meta = {key: str(self.work / key) for key in ("root", "tooling", "core", "ehci", "function", "readme")}
+        meta.update(dry_run=True, scope="98-up", tooling=str(SCRIPTS))
+        names = []
+
+        def step(out, name, action, *, keep_going):
+            log = self.work / (name + ".log")
+            log.touch()
+            names.append(name)
+            if name == "package-text-scope":
+                with self.assertRaisesRegex(ValueError, "disagrees with release scope 98-up"):
+                    action(log)
+
+        with patch.dict(CUT["check_outputs"].__globals__, step=step, check_version=Mock(),
+                        checked_payload=Mock(), expected_unsigned=Mock(return_value={}), command=Mock()):
+            CUT["check_outputs"](self.work, meta, {}, staged, self.work / "baseline")
+        self.assertIn("package-text-scope", names)
+
+    def prepare_fixture(self, version, readme_text, integrate=(SCRIPTS.parent / "docs/using/integrate.txt").read_bytes(),
+                        **options):
+        git = CUT["git"]
+        root = self.work / "repo"
+        (root / "src/include").mkdir(parents=True)
+        (root / "releases").mkdir()
+        (root / "releases/.gitkeep").write_bytes(b"")
+        (root / "docs/using").mkdir(parents=True)
+        if integrate:
+            (root / "docs/using/integrate.txt").write_bytes(integrate)
+        major, minor, patch_, build = version.split(".")
+        header = "".join(f"#define RDCU_VERSION_{name} {value}\r\n" for name, value in
+                         (("MAJOR", major), ("MINOR", minor), ("PATCH", patch_), ("BUILD", build)))
+        (root / "src/include/rdcu_version.h").write_bytes(header.encode("ascii"))
+        git(root, "init", "-q")
+        git(root, "add", "-A")
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+        readme = self.work / "approved-readme.txt"
+        readme.write_bytes(readme_text.encode("ascii"))
+        out = self.work / "out"
+        (out / "logs").mkdir(parents=True)
+        values = dict(out=out, launcher=root, tag="", commit=git(root, "rev-parse", "HEAD"), version="",
+                      previous=None, dry_run=True, sign="None", readme=readme, scope="noboot",
+                      allow_scope_strip=False, scope_strip_reason="", date=date(2024, 1, 2))
+        values.update(options)
+        try:
+            CUT["prepare"](argparse.Namespace(**values))
+        except (ValueError, OSError):
+            pass  # the fixture has no pins; the steps before them are what is read
+        rows = (out / "CUT-REPORT.txt").read_text(encoding="ascii").splitlines()
+        return {row.split()[0]: row.split()[1] for row in rows}
+
+    def test_prepare_runs_the_scope_gates(self):
+        clean = "Windows 98 and later.\r\n"
+        rows = self.prepare_fixture("0.1.5.0", clean)
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "PASS"))
+
+    def test_prepare_refuses_wrong_scope_for_0150(self):
+        shutil_rmtree = __import__("shutil").rmtree
+        rows = self.prepare_fixture("0.1.5.0", "Windows 98 and later.\r\n", scope="98-up")
+        self.assertEqual(rows["scope-guard"], "FAIL")
+        shutil_rmtree(self.work / "repo", ignore_errors=True)
+        shutil_rmtree(self.work / "out", ignore_errors=True)
+        rows = self.prepare_fixture("0.1.5.0", "Windows 98 and later.\r\n", scope="98-up",
+                                    allow_scope_strip=True, scope_strip_reason="rehearsal")
+        self.assertEqual(rows["scope-guard"], "PASS")
+
+    def test_prepare_refuses_readme_the_scope_contradicts(self):
+        rows = self.prepare_fixture("0.1.5.0", "Run BOOT\\CONVERT\\RDCUBOOT.EXE for USB boot.\r\n")
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "FAIL"))
+
+    def test_prepare_reads_integrate_txt_under_the_scope(self):
+        clean = "Windows 98 and later.\r\n"
+        rows = self.prepare_fixture("0.1.5.0", clean, integrate=b"Run BOOT\\CONVERT\\RDCUBOOT.EXE for USB boot.\r\n")
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "FAIL"))
+        self.assertIn("INTEGRATE.TXT", (self.work / "out/logs/readme-scope.log").read_text(encoding="ascii"))
+        shutil.rmtree(self.work / "repo", ignore_errors=True)
+        shutil.rmtree(self.work / "out", ignore_errors=True)
+        rows = self.prepare_fixture("0.1.5.0", clean, integrate=b"")
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "FAIL"))
+
+    def test_shipped_integrate_txt_agrees_with_noboot(self):
+        source = SCRIPTS.parent / "docs/using/integrate.txt"
+        data = source.read_bytes()
+        self.assertTrue(data.isascii() and data.endswith(b"\r\n") and data.count(b"\n") == data.count(b"\r\n"))
+        self.assertLessEqual(max(len(line) for line in data.decode("ascii").split("\r\n")), 76)
+        self.assertIn("agree with scope noboot",
+                      CUT["check_scope_texts"]([("INTEGRATE.TXT", data.decode("ascii"))], SCRIPTS, "noboot"))
+
+    def test_shipped_integrate_txt_content(self):
+        # Each statement the gate asked for, and the text with that statement taken out must fail it.
+        source = (SCRIPTS.parent / "docs/using/integrate.txt").read_text(encoding="ascii")
+
+        def problems(text):
+            flat = " ".join(text.split())
+            want = (("F8 step", r"On Vista or 7 x64, press F8 at each start of the installed Windows, Setup's own "
+                                r"restarts included, and choose Disable Driver Signature Enforcement"),
+                    ("EHCI restriction", r"Add rdcuehci\.inf \(nt-x86 only\) only for Windows 2000 before Service "
+                                         r"Pack 4 or XP before Service Pack 1"),
+                    ("Vista in the WIM step", r"Windows Vista .{0,90}to 10, put rdcuxhci\.inf in install\.wim and in "
+                                              r"both images of the media's boot\.wim"),
+                    ("TXTSETUP.OEM notice", r"carries no TXTSETUP\.OEM"),
+                    ("signing and F8 agree", r"only in test-signing mode or on a start with signature enforcement "
+                                             r"disabled by F8"))
+            return [name for name, pattern in want if not re.search(pattern, flat)]
+
+        self.assertEqual(problems(source), [])
+        cuts = (("F8 step", "press F8"), ("EHCI restriction", "Service Pack 4"),
+                ("Vista in the WIM step", "Windows Vista"), ("TXTSETUP.OEM notice", "TXTSETUP.OEM"),
+                ("signing and F8 agree", "disabled by F8"))
+        for name, needle in cuts:
+            with self.subTest(name):
+                self.assertIn(needle, " ".join(source.split()))
+                self.assertIn(name, problems(" ".join(source.split()).replace(needle, "X")))
+        self.assertNotIn("Vista too", source)
+
+    def test_integrate_txt_is_required_in_the_release_zip(self):
+        root = self.work / "root"
+        (root / "docs/using").mkdir(parents=True)
+        for name in ("LICENSE", "LICENSE-docs.md"):
+            (root / name).write_bytes(b"licence\r\n")
+        readme = self.work / "readme.txt"
+        readme.write_bytes(b"Fixture\r\n")
+        base = self.work / "base"
+        base.mkdir()
+        (base / "a.bin").write_bytes(b"a")
+        with self.assertRaisesRegex(ValueError, "Missing or empty root documentation"):
+            PACK["input_files"](base, readme, root)
+        source = root / "docs/using/integrate.txt"
+        source.write_bytes(b"One\r\nTwo\n")
+        with self.assertRaisesRegex(ValueError, "ASCII and CRLF"):
+            PACK["input_files"](base, readme, root)
+        source.write_bytes(b"One\r\n")
+        self.assertEqual(PACK["input_files"](base, readme, root)["INTEGRATE.TXT"], source)
+        (base / "Integrate.txt").write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "Base already has"):
+            PACK["input_files"](base, readme, root)
+        # verify-downloads: a 0.1.5.0 download without INTEGRATE.TXT is incomplete (see the uas layout test).
+
+    def test_published_versions_are_not_bound_to_a_scope(self):
+        rows = self.prepare_fixture("0.1.4.0", "Windows 98 and later.\r\n", scope="98-up")
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "PASS"))
+
+    def test_wrapper_passes_a_quoted_reason_in_the_environment(self):
+        launcher = self.work / "scripts"
+        launcher.mkdir()
+        for name in ("release-cut.ps1", "release-signing.ps1"):
+            (launcher / name).write_bytes((SCRIPTS / name).read_bytes())
+        (launcher / "release-cut.py").write_text(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "out = Path(sys.argv[sys.argv.index('--out') + 1])\n"
+            "(out / 'seen.json').write_text(json.dumps({'argv': sys.argv, "
+            "'reason': os.environ.get('RDCU_SCOPE_STRIP_REASON'), "
+            "'marker': os.environ.get('RDCU_SCOPE_STRIP_FROM_WRAPPER')}))\nsys.exit(1)\n", encoding="ascii")
+        reason = 'say "no" and \'maybe\''
+        out = self.work / "out"
+        # A stray value of the user's own is put back after the cut, and none is left behind.
+        driver = self.work / "driver.ps1"
+        driver.write_text(
+            "param($Cut, $Out, $Cache, $Reason)\r\n$env:RDCU_SCOPE_STRIP_REASON = 'mine'\r\n"
+            "try { & $Cut -Out $Out -CacheDir $Cache -ReleaseDate 2024-01-02 -DryRun -Commit ('a' * 40) "
+            "-AllowScopeStrip -ScopeStripReason $Reason } catch { }\r\n"
+            "Write-Output ('AFTER:' + $env:RDCU_SCOPE_STRIP_REASON + ':' + "
+            "[string]$env:RDCU_SCOPE_STRIP_FROM_WRAPPER)\r\n", encoding="ascii", newline="")
+        result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
+                                 str(launcher / "release-cut.ps1"), str(out), str(self.work / "cache"), reason],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertIn("AFTER:mine:", result.stdout)
+        seen = json.loads((out / "seen.json").read_text(encoding="ascii"))
+        self.assertEqual((seen["reason"], seen["marker"]), (reason, "1"))
+        self.assertIn("--allow-scope-strip", seen["argv"])
+        self.assertFalse(any("maybe" in arg for arg in seen["argv"]))
+        for wrapper_name in ("release-run.ps1", "release-cut.ps1"):
+            text = (SCRIPTS / wrapper_name).read_text(encoding="ascii")
+            self.assertIn("AllowScopeStrip", text)
+            self.assertIn("ScopeStripReason", text)
+
+    def test_environment_reason_is_taken_only_from_the_wrapper(self):
+        base = ["release-cut.py", "prepare", "--out", str(self.work), "--launcher", str(self.work),
+                "--core", str(self.work), "--function", str(self.work), "--cache", str(self.work),
+                "--sign", "None", "--date", "2024-01-02", "--scope", "98-up", "--jobs", "1"]
+
+        def read(extra, environment):
+            seen = []
+            with patch.dict(CUT["main"].__globals__, prepare_cut=seen.append),                     patch.object(sys, "argv", base + extra),                     patch.dict(os.environ, environment):
+                CUT["main"]()
+            return seen[0].scope_strip_reason
+
+        stray = {"RDCU_SCOPE_STRIP_REASON": "stray"}
+        marked = dict(stray, RDCU_SCOPE_STRIP_FROM_WRAPPER="1")
+        self.assertEqual(read(["--allow-scope-strip"], marked), "stray")
+        self.assertEqual(read(["--allow-scope-strip"], stray), "")
+        self.assertEqual(read([], marked), "")
+        self.assertEqual(read(["--allow-scope-strip", "--scope-strip-reason", "own"], marked), "own")
+
+    def test_published_0140_readme_disagrees_with_98_up(self):
+        text = (SCRIPTS.parent / "releases/0.1.4.0/readme.txt").read_text(encoding="ascii")
+        with self.assertRaises(ValueError) as caught:
+            self.scope_texts("98-up", text)
+        message = str(caught.exception)
+        for part in ("names 95\\", "names nt3-4\\", "claims Windows 95", "claims Windows NT 3.1 to 4.0"):
+            self.assertIn(part, message)
+        self.scope_texts("full", text)
 
 
 if __name__ == "__main__":

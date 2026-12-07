@@ -110,7 +110,7 @@ foreach ($t in $targets) {
         [void](New-Item -ItemType Directory -Path $installer -Force)
         foreach ($name in @("rdcu_inst_bdk.c", "rdcu_inst_bdk.h", "rdcu_inst_bdkw.c", "rdcu_inst_bdkw.h",
                             "rdcu_inst_core.c", "rdcu_inst_core.h", "rdcu_inst_board.h",
-                            "rdcu_inst_nusb.c", "rdcu_inst_nusb.h")) {
+                            "rdcu_inst_nusb.c", "rdcu_inst_nusb.h", "rdcu_scope.h")) {
             Copy-Item -LiteralPath (Join-Path $Root "src\installer\$name") -Destination $installer
         }
         # rdcu_inst_core.h includes di/rdcu_di_core.h (types only; the device-install job code is not linked here).

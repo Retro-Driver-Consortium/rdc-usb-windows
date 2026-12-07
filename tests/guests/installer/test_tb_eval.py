@@ -1088,7 +1088,7 @@ class Switches(unittest.TestCase):
             with open(os.path.join(to, 'PACKAGE.TXT')) as f:
                 self.assertIn('nt-x86/cm/tbnet/rdcunet6.sys', f.read())
             for name in ('rdcuas.inf', 'rdcuas.sys', 'rdcuas.cat'):
-                with open(os.path.join(to, 'USBDRV', 'uas', 'nt-x64', name), 'rb') as f:
+                with open(os.path.join(to, 'nt-x64', name), 'rb') as f:
                     self.assertEqual(f.read(), ('signed ' + name).encode('ascii'))
 
     def test_tb_9x_refusal(self):

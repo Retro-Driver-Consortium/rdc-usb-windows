@@ -159,6 +159,9 @@
 # And this repository's suites of two more units that had none: test_qry
 # (src\wdm\rdcu_qry.c, rdcu_qryb.h, the query answer builder: every framing
 # branch of XhciQryAnswer over each buffer tier, the read-backs and *info)
+# test_usbid (src\wdm\rdcu_usbid.c, a whole CDC device's compatible-id
+# triple on the NT family, and rdcu_hcd_pdo.c's and usbdi.c's use of it, read
+# from the stage; design record 0251)
 # and test_dname (src\wdm\rdcu_dname.c, the controller's \DosDevices name
 # bitmap: claim, claim-down, release, held, a full bitmap, its wraparound,
 # and the probe's and the delete's statuses).
@@ -471,6 +474,7 @@ $suites = @(
     @{ Name = "test_cfgpure"; Src = "/I..\wdm /I..\include test_cfgpure.c ..\wdm\rdcu_hcd_cfgpure.c ..\include\xhci_pipe.c"; Amd64 = $true },
     @{ Name = "test_qry"; Src = "/I..\include test_qry.c ..\wdm\rdcu_qry.c" },
     @{ Name = "test_dname"; Src = "/I..\include test_dname.c ..\wdm\rdcu_dname.c" },
+    @{ Name = "test_usbid"; Src = "/I..\include test_usbid.c ..\wdm\rdcu_usbid.c" },
     @{ Name = "test_usbdx"; Src = "/I..\include test_usbdx.c ..\wdm\rdcu_usbdx.c" },
     @{ Name = "test_lgx"; Src = "/DRDCU_ON_CONTRACT /I..\wdm /I..\include /I..\coreinc /I..\corecom test_lgx.c ..\wdm\rdcu_lgx.c ..\corecom\usblogx.c ..\corecom\usblogw.c" },
     @{ Name = "test_sext"; Src = "/I..\wdm /I..\include /I..\coreinc test_sext.c ..\wdm\rdcu_sext.c"; Amd64 = $true },
@@ -585,7 +589,7 @@ foreach ($m in @("rdcu_acpi.c", "rdcu_acpib.h", "rdcu_hcd_csvc.c", "rdcu_hcd_enu
 # client contract's pure halves, which test_qry, test_dname and test_usbdx
 # link (src\wdm\rdcu_qry.c, rdcu_dname.c and rdcu_usbdx.c): their rdcu_qry.h
 # and the core's xhci_types.h are on the suites' /I..\include.
-foreach ($m in @("rdcu_qry.c", "rdcu_qryb.h", "rdcu_dname.c", "rdcu_dname.h", "rdcu_usbdx.c", "rdcu_usbdx.h")) {
+foreach ($m in @("rdcu_qry.c", "rdcu_qryb.h", "rdcu_dname.c", "rdcu_dname.h", "rdcu_usbdx.c", "rdcu_usbdx.h", "rdcu_usbid.c", "rdcu_usbid.h")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
 }
 # The sources test_mwkey reads for the name of the machine-wide key, as they stand:

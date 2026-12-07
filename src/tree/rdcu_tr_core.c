@@ -5048,17 +5048,28 @@ const char *tr_level_text(TR_U32 level)
     return NULL;
 }
 
-void tr_rv_from_query(int status, TR_U32 type, TR_U32 bytes, TR_U32 value,
-                      TR_RVAL *out)
+int tr_setting_dword(TR_U32 type, TR_U32 bytes, const unsigned char *data,
+                     TR_U32 *value)
+{
+    /* REG_BINARY (3) and REG_DWORD (4) carry the same little-endian bytes. */
+    if ((type != 3 && type != 4) || bytes != 4 || data == NULL) {
+        return 0;
+    }
+    *value = (TR_U32)data[0] | ((TR_U32)data[1] << 8) |
+             ((TR_U32)data[2] << 16) | ((TR_U32)data[3] << 24);
+    return 1;
+}
+
+void tr_rv_from_query(int status, TR_U32 type, TR_U32 bytes,
+                      const unsigned char *data, TR_RVAL *out)
 {
     out->Value = 0;
     switch (status) {
     case TR_Q_OK:
         if (type == 0 && bytes == 0) {
             out->State = TR_RV_ABSENT;
-        } else if (type == 4 && bytes == 4) {
+        } else if (tr_setting_dword(type, bytes, data, &out->Value)) {
             out->State = TR_RV_DWORD;
-            out->Value = value;
         } else {
             out->State = TR_RV_OTHER;
         }

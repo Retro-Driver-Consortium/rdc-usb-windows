@@ -66,9 +66,9 @@ def preflight(root, leg, args, result):
     needed = ['SETUP.EXE', 'TOOLS/RDCUINST/RDCUINST.EXE', 'TOOLS/RDCUTREE/RDCUTR32.EXE',
               f'{family}/{controller}.sys', f'{family}/{controller}.inf']
     if leg['controller'] == 'xhci':
-        needed += [f'USBDRV/uas/{family}/rdcuas.{suffix}' for suffix in ('inf', 'sys')]
+        needed += [f'{family}/rdcuas.{suffix}' for suffix in ('inf', 'sys')]
         if family == '98-me':
-            needed += [f'USBDRV/uas/{family}/rdcuasio.{suffix}' for suffix in ('inf', 'pdr')]
+            needed += [f'{family}/rdcuasio.{suffix}' for suffix in ('inf', 'pdr')]
     for name in needed:
         if not (root / name).is_file() or not (root / name).stat().st_size:
             raise ValueError('candidate is missing ' + name)

@@ -550,13 +550,52 @@ if (-not $BootX64) {
             ForEach-Object { $_.FullName })
     }
 }
-# The function-driver release supplies already signed Have Disk sets.
+# The function-driver release supplies already signed Have Disk sets, and
+# the signed UAS set that sits in nt-x64\ beside rdcuxhci.inf (design record
+# 0072, section 2.2): its files keep their pinned bytes and signature, and
+# are left out of the folder's signing plan.
+$pinnedHere = @{}
+$pinnedFamily = @()
+$uasProtect = @{}
 if (-not $BootX64) {
     $fdCert = Get-ClassReleaseCertificatePath $fdFiles -AllowMissing
     $presigned = @($fdFiles.Keys | Where-Object {
-        $_ -match '^USBDRV/(audio|gamepad|midi|uas)/nt-x64/[^/]+\.cat$' -and
+        $_ -match '^USBDRV/(audio|gamepad|midi)/nt-x64/[^/]+\.cat$' -and
         (Test-Path -LiteralPath (Join-Path $Package (Split-Path -Parent $_)) -PathType Container)
     } | ForEach-Object { Split-Path -Parent $_ })
+    # The pinned UAS set (design record 0072, section 2.4). Whether the
+    # package must carry it is read first: the installer's declaration, or
+    # any of the set in the package. A pinned release that must carry it
+    # names all three files, each mapped from the release's uas/nt-x64/
+    # file, and the package holds all three as pinned.
+    $uasSet = @("nt-x64/rdcuas.inf", "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat")
+    $uasRows = @($fdFiles.Keys | Where-Object { $_ -in $uasSet -or $fdFiles[$_].Source -like "uas/nt-x64/*" })
+    $present = @($uasSet | Where-Object { Test-Path -LiteralPath (Join-Path $Package $_) -PathType Leaf })
+    $carries = $true
+    try { $carries = Get-PackageUasPart (Split-Path -Parent $PSScriptRoot) } catch { $carries = $true }
+    # The signing walks nt-x64 and USBDRV: a UAS file there is one of the
+    # three, nowhere else (the earlier USBDRV/uas/nt-x64 included).
+    $strayUas = @(@($dir, (Join-Path $Package "USBDRV")) | Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Force -Filter "rdcuas*" } |
+        ForEach-Object { $_.FullName.Substring($Package.Length + 1).Replace([char]92, [char]47) } |
+        Where-Object { $_ -notin $uasSet })
+    if ($strayUas.Count -gt 0) { throw "UAS files outside nt-x64's pinned set: $($strayUas -join ', ')" }
+    $pinnedFamily = @()
+    if ($fdFiles.Count -gt 0 -and ($carries -or $present.Count -gt 0 -or $uasRows.Count -gt 0)) {
+        foreach ($rel in $uasSet) {
+            if (-not $fdFiles.ContainsKey($rel) -or $fdFiles[$rel].Source -cne "uas/$rel") {
+                throw "The pinned UAS inventory lacks the row $rel (from releases/uas/$rel)"
+            }
+        }
+        $elsewhere = @($uasRows | Where-Object { $_ -notin $uasSet -and $fdFiles[$_].Source -like "uas/nt-x64/*" })
+        if ($elsewhere.Count -gt 0) {
+            throw "The pinned UAS inventory maps a release file of uas/nt-x64/ elsewhere: $($elsewhere -join ', ')"
+        }
+        if ($carries -or $present.Count -gt 0) { $pinnedFamily = $uasSet }
+    }
+    # Whatever the package carries and the inventory names, no INF of this
+    # plan may make or cover a file of the UAS set's paths.
+    foreach ($rel in $uasSet) { $uasProtect[[IO.Path]::GetFullPath((Join-Path $Package $rel)).ToLowerInvariant()] = $true }
     foreach ($kind in @("audio", "gamepad", "midi")) {
         $path = Join-Path $Package "USBDRV\$kind\nt-x64"
         if ($path -in $folders -and
@@ -564,10 +603,11 @@ if (-not $BootX64) {
             throw "No pinned signature inventory for USBDRV\$kind\nt-x64"
         }
     }
-    if ($presigned.Count -gt 0 -and $fdCert -and
+    if (($presigned.Count -gt 0 -or $pinnedFamily.Count -gt 0) -and $fdCert -and
         (Test-Path -LiteralPath (Join-Path $Package $fdCert) -PathType Leaf)) {
         foreach ($rel in @($fdFiles.Keys)) {
-            if ($rel -ne $fdCert -and (Split-Path -Parent $rel).Replace('\', '/') -notin
+            if ($rel -ne $fdCert -and $pinnedFamily -notcontains $rel -and
+                (Split-Path -Parent $rel).Replace('\', '/') -notin
                 @($presigned | ForEach-Object { $_.Replace('\', '/') })) {
                 $fdFiles.Remove($rel)
             }
@@ -576,12 +616,15 @@ if (-not $BootX64) {
         if ($faults.Count -gt 0) { throw ($faults -join "`r`n") }
         $skip = @($presigned | ForEach-Object { Join-Path $Package $_ })
         $folders = @($folders | Where-Object { $_ -notin $skip })
-    } elseif ($presigned.Count -gt 0) {
+        foreach ($rel in $pinnedFamily) { $pinnedHere[[IO.Path]::GetFullPath((Join-Path $Package $rel)).ToLowerInvariant()] = $true }
+    } elseif ($presigned.Count -gt 0 -or $pinnedFamily.Count -gt 0) {
         throw "The pinned x64 function-driver sets require their shared certificate"
     } elseif ($Release -and @($folders | Where-Object {
-        $_.Replace([char]92, [char]47) -match '/USBDRV/(audio|gamepad|midi|uas)/nt-x64$' -and
+        $_.Replace([char]92, [char]47) -match '/USBDRV/(audio|gamepad|midi)/nt-x64$' -and
         @(Get-ChildItem -LiteralPath $_ -Filter '*.cat' -File).Count -gt 0
     }).Count -gt 0) {
+        throw "Signed x64 function-driver sets require their pinned inventory"
+    } elseif ($Release -and (Test-Path -LiteralPath (Join-Path $dir "rdcuas.cat") -PathType Leaf)) {
         throw "Signed x64 function-driver sets require their pinned inventory"
     }
 }
@@ -590,8 +633,11 @@ if ($CutPlan) {
         $_ -eq $dir -or $_.StartsWith("$dir\", [StringComparison]::OrdinalIgnoreCase)
     })
 }
+$protectedNames = @{}
+foreach ($k in @($pinnedHere.Keys) + @($uasProtect.Keys)) { $protectedNames[$k] = $true }
 foreach ($fd in $folders) {
-    $here = @(Get-ChildItem -LiteralPath $fd -File -Force | Sort-Object Name)
+    $here = @(Get-ChildItem -LiteralPath $fd -File -Force | Sort-Object Name |
+        Where-Object { -not $pinnedHere.ContainsKey([IO.Path]::GetFullPath($_.FullName).ToLowerInvariant()) })
     $images += @($here | Where-Object { $_.Extension -ieq ".sys" } | ForEach-Object { $_.FullName })
     $cats = @{}
     foreach ($inf in @($here | Where-Object { @(".inf", ".inx") -contains $_.Extension.ToLowerInvariant() })) {
@@ -610,6 +656,13 @@ foreach ($fd in $folders) {
         if ($cat -notmatch '^[A-Za-z0-9_\-]+\.cat$') { $problems += "$rel names the catalog '$cat', which is not a plain .cat file name in its folder"; continue }
         if ($cats.ContainsKey($cat.ToLowerInvariant())) { $problems += "$rel and $($cats[$cat.ToLowerInvariant()]) both name the catalog $cat"; continue }
         $cats[$cat.ToLowerInvariant()] = $rel
+        # The UAS INF of a package without the pinned set signs its own files
+        # (a development pin); any other INF keeps off the UAS set's paths.
+        $ownUas = $fd -eq $dir -and $inf.Name -ieq "rdcuas.inf"
+        if (-not $ownUas -and $protectedNames.ContainsKey([IO.Path]::GetFullPath((Join-Path $fd $cat)).ToLowerInvariant())) {
+            $problems += "$rel names the catalog $cat, a pinned function-driver file this signing must not write"
+            continue
+        }
         foreach ($s in @("SourceDisksNames", "SourceDisksNames.amd64")) {
             foreach ($l in (Get-IniSection $lines $s)) {
                 $kv = @($l -split "=", 2)
@@ -629,6 +682,10 @@ foreach ($fd in $folders) {
                 }
                 if ($name -eq "" -or $name -match '[\\/:]') { $problems += "$rel names '$name' in [$s], which is not a file name"; continue }
                 if (-not (Test-Path -LiteralPath (Join-Path $fd $name) -PathType Leaf)) { $problems += "$rel names $name in [$s], which is not in its folder"; continue }
+                if (-not $ownUas -and $protectedNames.ContainsKey([IO.Path]::GetFullPath((Join-Path $fd $name)).ToLowerInvariant())) {
+                    $problems += "$rel names $name in [$s], a pinned function-driver file this signing must not cover"
+                    continue
+                }
                 if ($members -notcontains $name) { $members += $name }
             }
         }
@@ -740,6 +797,14 @@ try {
         Invoke-Sign $catalog
     }
     if (-not $BootX64) { Export-Certificate -Cert $cert -FilePath (Join-Path $dir "rdcutest.cer") -Type CERT | Out-Null }
+    # The pinned function-driver files are as the release has them after
+    # signing too.
+    if ($pinnedFamily.Count -gt 0) {
+        $after = @{}
+        foreach ($rel in $pinnedFamily) { $after[$rel] = $fdFiles[$rel] }
+        $faults = @(Test-ClassReleaseFiles $Package $after)
+        if ($faults.Count -gt 0) { throw "after signing: $($faults -join '; ')" }
+    }
     foreach ($f in (@($images) + @($plan | ForEach-Object { Join-Path $_.Dir $_.Cat }))) {
         $s = Get-AuthenticodeSignature -LiteralPath $f
         if ($null -eq $s.SignerCertificate -or $s.SignerCertificate.Thumbprint -ne $thumb) { throw "$(Get-Rel $f) carries no signature by $thumb" }

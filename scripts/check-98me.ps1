@@ -1,8 +1,11 @@
 # check-98me.ps1 - check the Windows 98 SE and ME function-driver offers in
 # a staged package (design records 0002 section 9.11 and 0137).
 # Scan direct files in USBDRV\<kind>\98-me and USBDRV\test\<offer>\98-me,
-# including the separately staged Realtek storage offer. Setup skips
-# README files and copies the basic top-level 98-me family separately.
+# including the separately staged Realtek storage offer, and the UAS set in
+# 98-me\ (rdcuas.inf, rdcuas.sys, rdcuasio.inf, rdcuasio.pdr), which Setup
+# stages into the same shared offer folder (design record 0072, section
+# 2.4). Setup skips README files and copies the rest of the basic
+# top-level 98-me family separately.
 # Setup refuses repeated basenames regardless of case or file contents.
 # Require i386 (0x014C) for every PE image and $Chicago$ or $Windows 95$ in
 # each INF's [Version] Signature. The package legitimately shares some
@@ -54,12 +57,25 @@ $files = 0
 $images = 0
 $infs = 0
 $failed = $false
+$candidates = @()
 if (Test-Path -LiteralPath $offers -PathType Container) {
     foreach ($file in (Get-ChildItem -LiteralPath $offers -File -Recurse -Force | Sort-Object FullName)) {
         $rel = $file.FullName.Substring($offers.Length + 1)
         if ($rel -notmatch '^(?:test\\[^\\]+|(?!test\\)[^\\]+)\\98-me\\[^\\]+$' -or
             $file.Name -match '^README(?:\.|$)') { continue }
-        $rel = "USBDRV\$rel"
+        $candidates += @{ File = $file; Rel = "USBDRV\$rel" }
+    }
+}
+foreach ($name in @("rdcuas.inf", "rdcuas.sys", "rdcuasio.inf", "rdcuasio.pdr")) {
+    $path = Join-Path $pkg.FullName "98-me\$name"
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $candidates += @{ File = (Get-Item -LiteralPath $path -Force); Rel = "98-me\$name" }
+    }
+}
+if ($candidates.Count -gt 0) {
+    foreach ($candidate in $candidates) {
+        $file = $candidate.File
+        $rel = $candidate.Rel
         $files++
         if ($names.ContainsKey($file.Name)) {
             Write-Host "ERROR: 98-ME offer duplicate basename: $rel and $($names[$file.Name])"

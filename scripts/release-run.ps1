@@ -26,6 +26,8 @@ param(
     [string]$CoreDir = $env:RDCU_CORE_ROOT,
     [string]$ClassDir = $env:RDCU_FUNCTION_DIR,
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
+    [switch]$AllowScopeStrip,
+    [string]$ScopeStripReason = "",
     [string]$Owner = "relgates",
     [double]$MaxHours = 12,
     [string[]]$Place = @()
@@ -44,6 +46,8 @@ $cutArgs = @{ ReleaseDate = $ReleaseDate; Out = $Out; CacheDir = $CacheDir; Jobs
 if ($Tag) { $cutArgs.Tag = $Tag }
 if ($Commit) { $cutArgs.Commit = $Commit }
 if ($DryRun) { $cutArgs.DryRun = $true }
+if ($AllowScopeStrip) { $cutArgs.AllowScopeStrip = $true }
+if ($ScopeStripReason) { $cutArgs.ScopeStripReason = $ScopeStripReason }
 foreach ($pair in @(@("Readme", $Readme), @("Previous", $Previous), @("TestPfx", $TestPfx),
         @("TestPasswordFile", $TestPasswordFile), @("CoreDir", $CoreDir), @("ClassDir", $ClassDir),
         @("BootInputs", $BootInputs))) {

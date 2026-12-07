@@ -2131,6 +2131,13 @@ const char *inst_hvci_text(int state, int cmInRun)
  * ring, any other DWORD the larger. */
 static const INST_U32 instEventRingPicks[] = { 256UL, 1024UL };
 
+/* RdcUsbUasMaxRequestKB's picks (design record 0249; rdc-usb-function-
+ * drivers' record 0089, UasRequestKB): the five sizes the UAS driver
+ * takes, any other value read as 64. */
+static const INST_U32 instUasRequestPicks[] = {
+    64UL, 128UL, 256UL, 512UL, 1024UL
+};
+
 const INST_VALUE instValues[] = {
     /* The meanings and choices are the release notes' and
      * docs\using\tuning.md's; the question prints each choice on its own
@@ -3266,6 +3273,21 @@ const INST_VALUE instValues[] = {
       { "no", "yes", NULL, NULL, NULL },
       0UL, 0UL, 0, 0UL, INST_LOC_DRIVE, 0UL,
       INST_G_UAS, INST_VK_DWORD, 0 },
+    /* Design record 0249: the UAS driver's request size on 98 SE and ME,
+     * written by the pinned rdcuas.inf in Services\RdcUsb alone (64) and
+     * read at each start of a drive, a drive's own key first. The USB
+     * Tree's alone (INST_LOC_UAS_MW); the meaning is the one 0.1.4.0
+     * shipped. */
+    { "RdcUsbUasMaxRequestKB", INST_INF_UAS, INST_APPLY_9X_XHCI, 0x0UL, 0x0UL,
+      "the largest disk request, in KiB, that the UAS driver takes from "
+      "Windows in one piece; the controller, the drive and its pipes can "
+      "make it smaller",
+      "any other value is read as 64. A drive's own value, where one is "
+      "set, wins over this one. Takes effect when the drive is plugged in "
+      "again or Windows restarts.", 0,
+      { "the default", NULL, NULL, NULL, NULL },
+      64UL, 1024UL, 0, 64UL, INST_LOC_UAS_MW, 0UL,
+      INST_G_UASMW, INST_VK_DWORD, 0, instUasRequestPicks, 5 },
     { "RdcUsbMarkLogBytes", INST_INF_CM, INST_APPLY_MARK, 0x0UL, 0x0UL,
       "the largest size, in bytes, of the safe-removal mark service's"
       " log",
@@ -7645,7 +7667,9 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcucmf.cat",  { NULL, NULL, "cm\\rdcucmf.cat" } },
     { "RDCUPFW.VXD",  { "cm\\RDCUPFW.VXD", NULL, NULL, "RDCUPFW.VXD", NULL } },
     { "RDCUPFW.SYS",  { NULL, "cm\\RDCUPFW.SYS", NULL } },
-    /* USBDRV paths are relative to the package root. */
+    /* USBDRV paths are relative to the package root. The UAS rows name
+     * the install folder's offer paths; the download keeps the set in the
+     * family folder (inst_pkg_src_rel). */
     { "rdcuas.inf", { "USBDRV\\uas\\98-me\\rdcuas.inf", "USBDRV\\uas\\nt-x86\\rdcuas.inf", "USBDRV\\uas\\nt-x64\\rdcuas.inf" } },
     { "rdcuas.sys", { "USBDRV\\uas\\98-me\\rdcuas.sys", "USBDRV\\uas\\nt-x86\\rdcuas.sys", "USBDRV\\uas\\nt-x64\\rdcuas.sys" } },
     { "rdcuas.cat", { NULL, NULL, "USBDRV\\uas\\nt-x64\\rdcuas.cat" } },
@@ -7754,6 +7778,17 @@ const char *inst_pkg_local_rel(int fam, const char *local)
     const char *rel = inst_pkg_rel(fam, local);
     return fam == INST_FAM_9X && rel != NULL && inst_pkg_offer_file(rel) ?
            rel : local;
+}
+
+const char *inst_pkg_src_rel(const char *rel)
+{
+    static const char prefix[] = INST_UAS_OFFER_PREFIX;
+
+    if (rel != NULL && inst_starts(rel, prefix) &&
+        strchr(rel + sizeof(prefix) - 1, '\\') != NULL) {
+        return rel + sizeof(prefix) - 1;
+    }
+    return rel;
 }
 
 /* README files stay in the extracted download. */
@@ -9951,6 +9986,66 @@ const char *inst_place9x_dir(const char *file)
 {
     return file != NULL && inst_eq(file, "rdcunet.sys") ? "SYSTEM" :
                                                           "SYSTEM32\\DRIVERS";
+}
+
+/* The SHA-256 of every Windows 98 and ME rdcuprmn.dll a release shipped
+ * (releases/<version>/SHA256.TXT, USBDRV/printer/98-me/rdcuprmn.dll) and
+ * of the pinned function-driver release (scripts/class-release-files.sha256).
+ * The host staging fails when a row there is missing here. */
+static const char *const instPrnmonShipped[] = {
+    "45f2894cb3ccf85cb39475cecff1f855bb35208386ea0096bc1f3fe0022c5e52",
+    "a3f5c374167b2ef87cde0a88197c6cb93954a675ed139c66f2dcb80660ddca95",
+    "20d817a2dde385eb6fe727e1faff6c1b4b2445918b6d5f59f21e1a7f179733d6",
+    "8b464205fd08646f60f6d9dc1b736838a992fda7d82e9506ec109369772ae6bb",
+    "6696f39b0f9cd203ff19a6305b466339e8084db69d7debec8746f91db420a212"
+};
+
+int inst_prnmon_shipped(const char *hash)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(instPrnmonShipped) / sizeof(instPrnmonShipped[0]); i++) {
+        if (hash != NULL && inst_eq(hash, instPrnmonShipped[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A registration naming another DLL, or a DLL whose bytes no receipt
+ * proves, is someone else's and is left. A missing DLL takes the key only
+ * when the receipt proves the registration. Windows 9x's RegDeleteKey
+ * also deletes subkeys, so a key with any keeps everything for a retry. */
+int inst_prnmon_plan(int key, int driver, int subkeys, int dll, int receipt,
+                     int match)
+{
+    int ours;
+
+    if (key < 0 || dll < 0 || receipt < 0 ||
+        (key == 1 && (driver < 0 || subkeys < 0))) {
+        return INST_PM_STOP;
+    }
+    ours = dll == 1 && receipt == 1 && match == 1;
+    if (key == 1 && driver != 1) {
+        /* A DLL proved ours keeps its receipt for a later uninstall. */
+        return INST_PM_KEEP | (ours ? 0 : INST_PM_FORGET);
+    }
+    if (key == 1) {
+        if (subkeys != 0) {
+            return INST_PM_HELD;
+        }
+        if (ours) {
+            return INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET;
+        }
+        if (dll == 0 && receipt == 1) {
+            return INST_PM_KEY | INST_PM_FORGET;
+        }
+        return INST_PM_KEEP | INST_PM_FORGET;
+    }
+    if (ours) {
+        return INST_PM_DLL | INST_PM_FORGET;
+    }
+    return (dll == 1 ? INST_PM_KEEP : 0) | INST_PM_FORGET;
 }
 
 void inst_prog_init(INST_PROG *p)

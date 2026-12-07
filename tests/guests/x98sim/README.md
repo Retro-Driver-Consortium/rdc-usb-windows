@@ -410,7 +410,8 @@ The leg runs with `x-slot-strict=on` from power-on.
   carries a serial, built from 27842 and the device path
   (usb_desc_create_serial).
 - Trigger:
-  - The guest copies `USBDRV\uas\<arch>\rdcuas.inf` and its companion
+  - The guest copies `<arch>\rdcuas.inf` (`USBDRV\uas\<arch>\` before
+    0.1.5.0) and its companion
     files to a local directory and adds it to Windows DevicePath before
     the host attaches the UAS device. It waits for the present USB
     devnode at 4.1 and records the instance, hardware and compatible
@@ -656,7 +657,7 @@ the UAS class driver is `src/class/uas` ("uas/"). They are not the commit in
   copy is a read that no cache has seen. No matrix stick is plugged.
   The host log records the initial image's SHA-256 before guest I/O.
 - The guest puts the package's `rdcuas.sys` on the drive with RDCUDEV
-  update of `USBDRV\uas\<arch>\rdcuas.inf` on
+  update of `<arch>\rdcuas.inf` (`USBDRV\uas\<arch>\` before 0.1.5.0) on
   `USB\Class_08&SubClass_06&Prot_62`, then reads and writes the drive
   (`<leg>-before`).
 - The host arms the leg's switches at `arm`. For the data hold it sets
@@ -828,7 +829,7 @@ were checked against the driver source with file:line.
 ### Systems
 
 - XP SP3 and 7 x64 run every G2 leg. On 7 x64 the guest uses
-  `USBDRV\uas\nt-x64` and `RDCUTR64.EXE`. The host log records the
+  `nt-x64\rdcuas.inf` and `RDCUTR64.EXE`. The host log records the
   Tree executable's SHA-256.
 - S98 runs the code-10 ring-pointer leg g241r10 through the UAS parent and IOS child. See "S98 on Windows 98 SE".
 
@@ -965,7 +966,7 @@ screens. Raw serial includes installer, binding and WININIT evidence.
 g241r10 on 98 SE. The model has no StoreJet on the command line (xHCI98
 found that a USB device on the command line hangs SeaBIOS in SMM; a
 hot-added UAS device also needs `attached` set). XG2D9.BAT places the test
-package's `USBDRV\uas\98-me` parent and IOS child files as 0.1.2.0 Setup
+package's `98-me` (before 0.1.5.0 `USBDRV\uas\98-me`) parent and IOS child files as 0.1.2.0 Setup
 does (INF in the Windows INF folder, `rdcuas.sys` in `SYSTEM32\DRIVERS`,
 `RDCUASIO.PDR` in `SYSTEM\IOSUBSYS`), asks the host to attach the StoreJet,
 and E0STICK.BAT finds the drive by TESTDATA.BIN, writes and compares. The

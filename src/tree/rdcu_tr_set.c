@@ -119,6 +119,10 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_NONZERO, 0, 0UL, 0UL, NULL },
     { "RdcUsbUasFastReset", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
       TRS_EFF_NONZERO, 0, 0UL, 0UL, NULL },
+    /* Design record 0249: read at each start of a drive, so a drive
+     * plugged in again takes it; one of the five picks, else 64. */
+    { "RdcUsbUasMaxRequestKB", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
+      TRS_EFF_RANGE, 0, 64UL, 64UL, NULL },
     { "RdcUsbMsiStrategy", TRS_TAB_USB, A, TRS_AP_CTRL, 1,
       TRS_EFF_ASIS, 0, 0UL, 0UL, NULL },
     { "RdcUsbMsiIsaIrq", TRS_TAB_USB, A, TRS_AP_CTRL, 1,
@@ -396,6 +400,9 @@ int trs_loc(const TRS_ROW *r)
     if (v != NULL && v->Loc == INST_LOC_CTRL) {
         return TRS_LOC_CTRL;
     }
+    if (v != NULL && v->Loc == INST_LOC_UAS_MW) {
+        return TRS_LOC_MACHINE;
+    }
     return TRS_LOC_DRIVER;
 }
 
@@ -451,6 +458,11 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
     if (v->Loc == INST_LOC_DRIVE) {
         return e->UasDrives > 0 ? TRS_SHOW : TRS_HIDE;
     }
+    if (v->Loc == INST_LOC_UAS_MW && inst_env_older(&e->Inst)) {
+        /* Design record 0249: Windows 95 and NT 3.1 to 4.0 run no
+         * rdcuas.sys; their UAS path reads no machine-wide UAS value. */
+        return TRS_HIDE;
+    }
     if (v->Loc == INST_LOC_CTRL) {
         /* Task 50.34: the first-session check runs on 2000 and later
          * alone, and only on a controller the switchover applies to. */
@@ -484,6 +496,11 @@ const char *trs_only(const TRS_ROW *r, const TRS_ENV *e)
     }
     (void)e;
     v = trs_value(r);
+    if (v != NULL && v->Loc == INST_LOC_UAS_MW) {
+        /* Design record 0249: read on every Windows 98, First Edition
+         * included, and ME. */
+        return "Windows 98 and ME only";
+    }
     return inst_def_only(v);
 }
 
@@ -983,10 +1000,8 @@ void trs_raw_from_query(int q, unsigned long type, unsigned long n,
     } else if (q == TRS_Q_MORE_DATA) {
         v->State = TRS_RAW_OTHER;
     } else if (q == TRS_Q_OK) {
-        if (type == TRS_REG_DWORD && n == 4) {
+        if (tr_setting_dword(type, n, data, &v->Value)) {
             v->State = TRS_RAW_DWORD;
-            v->Value = (INST_U32)data[0] | ((INST_U32)data[1] << 8) |
-                       ((INST_U32)data[2] << 16) | ((INST_U32)data[3] << 24);
         } else {
             v->State = TRS_RAW_OTHER;
             if (type == TRS_REG_SZ) {
@@ -1001,6 +1016,164 @@ void trs_raw_from_query(int q, unsigned long type, unsigned long n,
             }
         }
     }
+}
+
+/* The rows whose every consumer reads a four-byte REG_BINARY as it reads a
+ * REG_DWORD (design record 0252 lists each group with its reader): the
+ * xHCI driver's hcdTakeDword, the EHCI driver's EhciTakeDword, the
+ * connection manager's cmTakeDword (numeric rows), the UAS function
+ * drivers' UasReadFieldSetting and the page's log level reader. Any row
+ * not here takes a REG_DWORD only, and a text row is never promoted. */
+static const char *const trsBinaryRows[] = {
+    "RdcUsbIntelPortSwitch",
+    "RdcUsbIntelIrqRoute",
+    "RdcUsbIntelNoRouteIrq",
+    "RdcUsbInterruptMode",
+    "RdcUsbForceBulkOnly",
+    "RdcUsbSilentInstall",
+    "RdcUsbSelectiveSuspend",
+    "RdcUsbLinkKeep",
+    "RdcUsbSsFlapFallback",
+    "RdcUsbUsb2FlapGuard",
+    "RdcUsbUsb2FlapCount",
+    "RdcUsbUsb2FlapWindowMs",
+    "RdcUsbUsb2FlapBackoffMs",
+    "RdcUsbResumeKeep",
+    "RdcUsbResumeKeepBot",
+    "RdcUsbUsb2Bos",
+    "RdcUsbXhciImodInterval250ns",
+    "RdcUsbLogDebugView",
+    "RdcUsbPollIdleMs",
+    "RdcUsbPollActiveMs",
+    "RdcUsbPollFineTimer",
+    "RdcUsbBulkOnlyOwnId",
+    "RdcUsbFastPollFsLs",
+    "RdcUsbMaxTransferKB",
+    "RdcUsbWideMap",
+    "RdcUsbFirstEnumWaitMs",
+    "RdcUsbFirstEnumPortMs",
+    "RdcUsbUasNoAtaPassThrough",
+    "RdcUsbUasFastReset",
+    "RdcUsbUasMaxRequestKB",
+    "RdcUsbMsiStrategy",
+    "RdcUsbMsiIsaIrq",
+    "RdcUsbMsiShare",
+    "RdcUsbMsiPools",
+    "RdcUsbMsiInputFirst",
+    "RdcUsbMsiInputLast",
+    "RdcUsbMsiInputBudget",
+    "RdcUsbDmaStaging",
+    "RdcUsbStagePoolKiB",
+    "RdcUsbXhciEventRingTrbs",
+    "RdcUsbTolerance",
+    "RdcUsbDeviceIsolation",
+    "RdcUsbXhciCommandCheck",
+    "RdcUsbCancelStatus",
+    "RdcUsbUnplugComplete",
+    "RdcUsbFailedRetrySec",
+    "RdcUsbXhciStreamDequeueRepair",
+    "RdcUsbXhciAccept096",
+    "RdcUsbAcpiTables",
+    "RdcUsbIntervalCap",
+    "RdcUsbXhciAvgTrbEsit",
+    "RdcUsbUsb2HubSpeedFallback",
+    "RdcUsbXhciMsiAvoid",
+    "RdcUsbXhciStreamsOff",
+    "RdcUsbXhciResumeReinit",
+    "RdcUsbXhciIntelShutdownToEhci",
+    "RdcUsbXhciShutdownReset",
+    "RdcUsbXhciSuspendHaltDelay",
+    "RdcUsbXhciSuspendHaltTimeout",
+    "RdcUsbXhciAsmediaFlowControl",
+    "RdcUsbXhciTiIntervalCap",
+    "RdcUsbXhciStuckLinkReset",
+    "RdcUsbXhciStreamRingPad",
+    "RdcUsbXhciControlLinkNoOp",
+    "RdcUsbXhciIsochSpuriousSuccess",
+    "RdcUsbXhciAmdSuspendBitClear",
+    "RdcUsbXhciStreamDequeueAvoid",
+    "RdcUsbIntelPortSwitchSetup",
+    "RdcUsbLogVerbosity",
+    "RdcUsbCmMode",
+    "RdcUsbCmApprove",
+    "RdcUsbCmSafeEject",
+    "RdcUsbCmRingInterrupt",
+    "RdcUsbCmReenum",
+    "RdcUsbCmUsb3Tunnel",
+    "RdcUsbCmLaneBonding",
+    "RdcUsbCmPreOsCleanup",
+    "RdcUsbCmUsb4V2",
+    "RdcUsbCmPollIdleMs",
+    "RdcUsbCmCmdTimeoutMs",
+    "RdcUsbCmApproveTimeoutMs",
+    "RdcUsbCmLogDebugView",
+    "RdcUsbCmBridgeNumbering",
+    "RdcUsbCmNoIrqStart",
+    "RdcUsbCmAsm4242Structural",
+    "RdcUsbCmAsm4242Reads",
+    "RdcUsbCmNetPollMs",
+    "RdcUsbCmNetRxFrames",
+    "RdcUsbCmNetTxFrames",
+    "RdcUsbCmNetE2E",
+    "RdcUsbCmNetInterrupt",
+    "RdcUsbCmInferAtStart",
+    "RdcUsbCmAsm4242Handover",
+    "RdcUsbCmGen4LinkRecovery",
+    "RdcUsbCmSleepEntry",
+    "RdcUsbCmWakePowerUp",
+    "RdcUsbCmWakeOrder",
+    "RdcUsbCmLinkState",
+    "RdcUsbCmAsmediaPcie7Credits",
+    "RdcUsbCmLogVerbosity",
+};
+
+int trs_row_binary_ok(const TRS_ROW *r)
+{
+    size_t k;
+
+    if (r == NULL) {
+        return 0;
+    }
+    for (k = 0; k < sizeof(trsBinaryRows) / sizeof(trsBinaryRows[0]); k++) {
+        if (strcmp(r->Name, trsBinaryRows[k]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int trs_stage_same(const TRS_ROW *r, int same, const char *canon)
+{
+    /* Turning silent install on also merges the SilentClasses list, which
+     * Apply does even where the switch already reads 1 (Setup's order), and
+     * a stored binary 1 now reads as 1: an explicit On stays staged, so the
+     * list is repaired; the switch's own write is still skipped when it
+     * holds the number. */
+    if (r != NULL && strcmp(r->Name, "RdcUsbSilentInstall") == 0 &&
+        canon != NULL && strcmp(canon, "1") == 0) {
+        return 0;
+    }
+    return same;
+}
+
+int trs_raw_holds(const TRS_RAW *m, unsigned long v)
+{
+    return m != NULL && m->State == TRS_RAW_DWORD && m->Value == (INST_U32)v;
+}
+
+void trs_raw_from_query_row(const TRS_ROW *r, int q, unsigned long type,
+                            unsigned long n, const unsigned char *data,
+                            TRS_RAW *v)
+{
+    if (q == TRS_Q_OK && type == TRS_REG_BINARY && !trs_row_binary_ok(r)) {
+        /* A consumer that takes only a REG_DWORD: the binary is not its
+         * number (design record 0252). */
+        trs_raw_from_query(q, type, n, data, v);
+        v->State = TRS_RAW_OTHER;
+        v->Value = 0;
+        return;
+    }
+    trs_raw_from_query(q, type, n, data, v);
 }
 
 static int trs_raw_same(const TRS_RAW *a, const TRS_RAW *b)
@@ -1111,7 +1284,9 @@ void trs_sum_add(TRS_SUM *s, const TRS_ROW *r, int nt)
     int ap = trs_apply(r, nt);
 
     if (ap == TRS_AP_REPLUG) {
-        if (trs_loc(r) == TRS_LOC_DEVICE) {
+        /* A drive's own value, and the UAS values every drive reads at
+         * its start (design record 0249), are named as they are. */
+        if (trs_loc(r) == TRS_LOC_DEVICE || trs_loc(r) == TRS_LOC_MACHINE) {
             s->Replug |= TRS_REPLUG_DRIVE;
             if (strstr(s->DriveNames, r->Name) == NULL &&
                 strlen(s->DriveNames) + strlen(r->Name) + 6 <

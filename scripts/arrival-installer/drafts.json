@@ -3138,6 +3138,66 @@
       "text": "The printer monitor registration is unowned or unreadable: left."
     },
     {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_prepare_9x",
+      "text": "(/list) USB Printer Port (RDC) would be unregistered."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_prepare_9x",
+      "text": "USB Printer Port (RDC) or %s cannot be read."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_prepare_9x",
+      "text": "USB Printer Port (RDC) has subkeys: it and %s are kept."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_prepare_9x",
+      "text": "USB Printer Port (RDC) or %s is not this package's: left."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_remove_9x",
+      "text": "USB Printer Port (RDC) and %s are kept for the next uninstall."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_remove_9x",
+      "text": "USB Printer Port (RDC) could not be unregistered (error %ld)."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c prnmon_remove_9x",
+      "text": "Unregistered USB Printer Port (RDC)."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_eng.c run_uninstall_9x_locked",
+      "text": "the printer monitor could not be checked."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "USB Printer Port (RDC) has subkeys: it and rdcuprmn.dll are kept."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "USB Printer Port (RDC) or rdcuprmn.dll is not this package's: left."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "USB Printer Port (RDC) or rdcuprmn.dll cannot be read: nothing is changed."
+    },
+    {
+      "set": "0250",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_uninstall",
+      "text": "The install's record %s\\%s could not be taken up: nothing further is changed."
+    },
+    {
       "set": "0110",
       "where": "src/installer/rdcu_inst_core.c inst_parse_args (98-up boot and converter-only switches)",
       "text": "USB boot will be available in release 2. Unsupported switch:"
@@ -4301,7 +4361,17 @@
       "set": "0159",
       "where": "src/installer/rdcu_inst_eng.c fn_rebind_image_nt",
       "text": "%s: Use Device Manager's Update Driver with the package folder."
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/rdcu_inst_eng.c steps_9x",
+      "text": "If the local UAS INF is missing, use the 98-ME folder of the extracted download."
+    },
+    {
+      "set": "0072",
+      "where": "src/installer/README.TXT",
+      "text": "If the local INFs are missing, use the 98-ME folder of the extracted download. Keep the device that holds the Windows drive."
     }
   ],
-  "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037."
+  "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers."
 }

@@ -430,10 +430,82 @@ static void w95_cm(void)
     free(b);
 }
 
+/* A table path's place in the download, from the package root. */
+static int download_path(const char *rel, const char *dir, char *out, size_t cap)
+{
+    const char *src = inst_pkg_src_rel(rel);
+
+    if (src == NULL || strlen(dir) + strlen(src) + 2 > cap) {
+        return 0;
+    }
+    if (inst_starts(src, "USBDRV\\") || src != rel) {
+        strcpy(out, src);
+    } else {
+        sprintf(out, "%s\\%s", dir, src);
+    }
+    return 1;
+}
+
+/* Design record 0072, section 2.2: the download keeps the UAS set in each
+ * family folder beside rdcuxhci.inf, while the table keeps its USBDRV\uas
+ * names for the install folder. No other row of a family comes to a UAS
+ * file's download path, and no USBDRV\uas path is left in the download. */
+static void uas_download_layout(void)
+{
+    static const char *const uasNames[] = {
+        "rdcuas.inf", "rdcuas.sys", "rdcuas.cat", "rdcuasio.inf", "rdcuasio.pdr"
+    };
+    int fam, i, j, k;
+
+    CHECK(is(inst_pkg_src_rel("USBDRV\\uas\\nt-x64\\rdcuas.cat"), "nt-x64\\rdcuas.cat") &&
+          is(inst_pkg_src_rel("usbdrv\\UAS\\98-me\\rdcuasio.pdr"), "98-me\\rdcuasio.pdr"),
+          "a UAS table path is the family folder's in the download");
+    CHECK(is(inst_pkg_src_rel("USBDRV\\gamepad\\98-me\\rdcupad.sys"),
+             "USBDRV\\gamepad\\98-me\\rdcupad.sys") &&
+          is(inst_pkg_src_rel("USBDRV\\uasx\\98-me\\a.inf"), "USBDRV\\uasx\\98-me\\a.inf") &&
+          is(inst_pkg_src_rel("USBDRV\\uas\\rdcuas.inf"), "USBDRV\\uas\\rdcuas.inf") &&
+          is(inst_pkg_src_rel("rdcuxhci.inf"), "rdcuxhci.inf") &&
+          inst_pkg_src_rel(NULL) == NULL,
+          "other paths, and a UAS path without a family folder, stay as they are");
+    for (fam = INST_FAM_9X; fam <= INST_FAM_NT64; fam++) {
+        const char *dir = inst_family_dir(fam);
+        for (k = 0; k < (int)(sizeof(uasNames) / sizeof(uasNames[0])); k++) {
+            const char *rel = inst_pkg_rel(fam, uasNames[k]);
+            const char *src = inst_pkg_src_rel(rel);
+            if (rel == NULL) {
+                continue;
+            }
+            CHECK(inst_starts(rel, INST_UAS_OFFER_PREFIX) && src != NULL &&
+                  strlen(src) == strlen(dir) + 1 + strlen(uasNames[k]) &&
+                  inst_eqn(src, dir, strlen(dir)) && src[strlen(dir)] == '\\' &&
+                  inst_eq(src + strlen(dir) + 1, uasNames[k]),
+                  "each UAS row is in its own family folder in the download");
+        }
+        for (i = 0; i < instPkgFileCount; i++) {
+            char wa[128];
+            if (!download_path(instPkgFiles[i].Fam[fam], dir, wa, sizeof(wa))) {
+                continue;
+            }
+            CHECK(!inst_starts(wa, INST_UAS_OFFER_PREFIX),
+                  "no download path is under USBDRV\\uas");
+            if (!inst_starts(instPkgFiles[i].Fam[fam], INST_UAS_OFFER_PREFIX)) {
+                continue;
+            }
+            for (j = 0; j < instPkgFileCount; j++) {
+                char wb[128];
+                if (j != i && download_path(instPkgFiles[j].Fam[fam], dir, wb, sizeof(wb))) {
+                    CHECK(!inst_eq(wa, wb), "no other package file has a UAS file's download path");
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    uas_download_layout();
     pkg_rows();
     older_layout();
     w95_cm();

@@ -2038,6 +2038,10 @@ static int record_write(void)
     return ok;
 }
 
+/* The bytes record_read_at last parsed (record 0250's take-up). */
+static unsigned char recBytes[W95_REC_BYTES];
+static DWORD recBytesLen;
+
 /* One name's record read into rec: 1 read whole, 0 not there, -1 there
  * and not of its form. */
 static int record_read_at(const char *path)
@@ -2057,6 +2061,8 @@ static int record_read_at(const char *path)
         memset(&rec, 0, sizeof(rec));
         return -1;
     }
+    memcpy(recBytes, b, n);
+    recBytesLen = n;
     free(b);
     return 1;
 }
@@ -2068,6 +2074,10 @@ static int record_read_at(const char *path)
  * under the record's name and read; one there and not of its form is -1.
  * With take 0 (/list, which holds no guard and changes nothing) the one
  * found is read where it is and nothing is renamed or deleted. */
+static int recFrom;                  /* record_read(0): 0 REC, 1 RE$, 2 RE~ */
+static unsigned char recFromBytes[W95_REC_BYTES];   /* its bytes as parsed */
+static DWORD recFromLen;
+
 static int record_read(int take)
 {
     char path[W95_PATH];
@@ -2076,12 +2086,16 @@ static int record_read(int take)
     int r;
 
     record_paths(path, tmp, bak);
+    recFrom = 0;
     r = record_read_at(path);
     if (r != 0) {
         return r;
     }
     if (record_read_at(tmp) > 0) {
         if (!take) {
+            recFrom = 1;
+            memcpy(recFromBytes, recBytes, recBytesLen);
+            recFromLen = recBytesLen;
             return 1;
         }
         if (MoveFileA(tmp, path)) {
@@ -2092,6 +2106,9 @@ static int record_read(int take)
     }
     if (record_read_at(bak) > 0) {
         if (!take) {
+            recFrom = 2;
+            memcpy(recFromBytes, recBytes, recBytesLen);
+            recFromLen = recBytesLen;
             return 1;
         }
         if (MoveFileA(bak, path)) {
@@ -2101,6 +2118,33 @@ static int record_read(int take)
     }
     memset(&rec, 0, sizeof(rec));
     return (file_state(tmp) != 0 || file_state(bak) != 0) ? -1 : 0;
+}
+
+/* Record 0250: the uninstall takes up exactly the record its read-only
+ * planning parsed (recFrom), by one rename, after the confirmation and
+ * the monitor's readings; the file is read again just before and must
+ * still hold the same bytes. The parsed record stays in rec; the earlier
+ * names go with the final record cleanup. 1 done or nothing to do. */
+static int record_take_up(void)
+{
+    char path[W95_PATH];
+    char tmp[W95_PATH];
+    char bak[W95_PATH];
+    const char *from;
+    unsigned char *b;
+    DWORD n = 0;
+    int same;
+
+    if (recFrom == 0) return 1;
+    record_paths(path, tmp, bak);
+    from = recFrom == 1 ? tmp : bak;
+    b = file_state(from) == 1 ? file_bytes(from, &n) : NULL;
+    same = b != NULL && n == recFromLen && memcmp(b, recFromBytes, n) == 0;
+    free(b);
+    if (!same || !MoveFileA(from, path)) return 0;
+    note("w95: record taken up from %s\n", from);
+    recFrom = 0;
+    return 1;
 }
 
 static int record_failed(void)
@@ -2274,11 +2318,27 @@ static int prn_key(int *driver)
     if (!*driver) {
         DWORD size = sizeof(text);
         DWORD type;
-        if (RegQueryValueExA(key, "Driver", NULL, &type, (BYTE *)text, &size) ==
-            ERROR_FILE_NOT_FOUND) *driver = 2;
+        e = RegQueryValueExA(key, "Driver", NULL, &type, (BYTE *)text, &size);
+        /* Record 0250: only a value that was read can be another's. */
+        *driver = e == ERROR_FILE_NOT_FOUND ? 2 :
+                  e == ERROR_SUCCESS || e == ERROR_MORE_DATA ? 0 : -1;
     }
     RegCloseKey(key);
     return 1;
+}
+
+/* 1 the monitor key has subkeys, 0 none or no key, -1 unreadable. */
+static int prn_subkeys(void)
+{
+    HKEY key;
+    DWORD n;
+    LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, W95_PRN_KEY, 0, KEY_READ, &key);
+    if (absent(e)) return 0;
+    if (e != ERROR_SUCCESS) return -1;
+    e = RegQueryInfoKeyA(key, NULL, NULL, NULL, &n, NULL, NULL, NULL, NULL,
+                         NULL, NULL, NULL);
+    RegCloseKey(key);
+    return e != ERROR_SUCCESS ? -1 : n != 0;
 }
 
 static int prn_owned(void)
@@ -2366,26 +2426,77 @@ static int prn_register(void)
     return code == 0;
 }
 
-/* Delete the owned registration before its DLL: a failed key deletion
- * leaves the DLL and its recorded bytes for a later uninstall. */
-static int prn_unregister(void)
+/* Record 0250: the monitor's readings and plan. Only an install record
+ * that was read is a receipt; an unreadable one stops wherever a key or DLL
+ * is there, and the package's bytes (the record-lost fallback) prove
+ * nothing. Read-only. */
+static char prnProved[W95_PATH];     /* the file prn_plan read as the DLL */
+static char prnProvedHash[65];
+
+static int prn_plan(void)
 {
     int driver;
-    int key = prn_key(&driver);
+    int key;
+    int sub = 0;
+    int file;
+    int owned = 0;
+    char path[W95_PATH];
+    char hash[65];
+    sum_path("rdcuprmn.dll", path, sizeof(path));
+    key = prn_key(&driver);
+    if (key == 1) {
+        sub = prn_subkeys();
+        if (driver == 2 && rec.Printer && recState > 0) driver = 1;
+    }
+    file = file_state(path);
+    if (file == 0) {
+        /* A stopped replacement can leave only the recorded rename-aside;
+         * it is read as the DLL, and restored only once proved. */
+        strcpy(strrchr(path, '.'), ".RD~");
+        file = file_state(path);
+    }
+    if (file == 1 && !file_hash(path, hash, NULL)) file = -1;
+    inst_copy(prnProved, file == 1 ? path : "", sizeof(prnProved));
+    inst_copy(prnProvedHash, file == 1 ? hash : "", sizeof(prnProvedHash));
+    if (key == 0 && file == 0) return INST_PM_FORGET;
+    if (recState < 0) return INST_PM_STOP;
+    if (recState > 0 && file == 1)
+        owned = inst_w95_rec_ours_as(&rec, "rdcuprmn.dll", hash);
+    return inst_prnmon_plan(key, driver, sub, file,
+                            recState > 0 && (rec.Printer || owned), owned);
+}
+
+/* Delete the owned registration before its DLL, the plan read again just
+ * before: a failed key deletion leaves the DLL and its recorded bytes for a
+ * later uninstall. A proved rename-aside is restored first so the caller
+ * removes it by its recorded bytes. INST_PM_DLL asks the caller to remove
+ * the DLL; INST_PM_STOP or INST_PM_HELD (a failed step is INST_PM_STOP)
+ * keeps the record. */
+static int prn_unregister(void)
+{
+    int plan = prn_plan();
     char path[W95_PATH];
     char bak[W95_PATH];
     sum_path("rdcuprmn.dll", path, sizeof(path));
     inst_copy(bak, path, sizeof(bak));
     strcpy(strrchr(bak, '.'), ".RD~");
-    if (file_state(path) == 0 && file_state(bak) != 0) {
-        if (!prn_owned() || !MoveFileA(bak, path)) return 0;
+    if (plan & (INST_PM_STOP | INST_PM_HELD)) return plan;
+    /* Only the rename-aside the plan proved is restored, its bytes read
+     * again just before against the record. */
+    if ((plan & INST_PM_DLL) && _stricmp(prnProved, bak) == 0) {
+        char hash[65];
+        if (file_state(path) != 0 || !file_hash(bak, hash, NULL) ||
+            _stricmp(hash, prnProvedHash) != 0 ||
+            !inst_w95_rec_ours_as(&rec, "rdcuprmn.dll", hash) ||
+            !MoveFileA(bak, path)) return INST_PM_STOP;
         ops->Changed();
     }
-    if (key == 0) return 1;
-    if (!prn_owned()) return 0;
-    if (RegDeleteKeyA(HKEY_LOCAL_MACHINE, W95_PRN_KEY) != ERROR_SUCCESS) return 0;
-    ops->Changed();
-    return 1;
+    if (plan & INST_PM_KEY) {
+        LONG e = RegDeleteKeyA(HKEY_LOCAL_MACHINE, W95_PRN_KEY);
+        if (e != ERROR_SUCCESS && !absent((DWORD)e)) return INST_PM_STOP;
+        ops->Changed();
+    }
+    return plan;
 }
 
 static int w95_set_delete(const char *name);
@@ -3147,10 +3258,11 @@ int inst_w95_uninstall(void)
     int steps = 0;
     int verdict;
     int take;
+    int prn;
     int i;
 
     if (!ops->Window) {
-        plan = uninstall_plan(!ops->Opts->List);
+        plan = uninstall_plan(0);
         if (plan >= 0) {
             return plan;
         }
@@ -3169,6 +3281,21 @@ int inst_w95_uninstall(void)
                strcmp(line, "REMOVE") != 0) {
         say("Cancelled: nothing was changed.\n");
         return INST_EXIT_REFUSED;
+    }
+    /* 0. The printer monitor's readings, before anything changes. */
+    prn = prn_plan();
+    if (prn & INST_PM_STOP) {
+        say("USB Printer Port (RDC) or rdcuprmn.dll cannot be read: nothing is "
+            "changed.\n");
+        return INST_EXIT_FAILED;
+    }
+    /* The record a stopped write left under another name is taken up only
+     * now, after the confirmation and the monitor's readings (record
+     * 0250); planning read it where it was. */
+    if (recState > 0 && !record_take_up()) {
+        say("The install's record %s\\%s could not be taken up: nothing "
+            "further is changed.\n", winDir, W95_REC_NAME);
+        return INST_EXIT_FAILED;
     }
     /* 1. Each controller this package installed and this project's driver
      * still runs, through the helper: so that Windows finds it again at
@@ -3271,11 +3398,18 @@ int inst_w95_uninstall(void)
     /* A lost record never grants ownership of these DLLs by name. */
     join(dir, sizeof(dir), winDir, "SYSTEM");
     remove_copies(dir, "rdcupg.dll", 0, &failed, &steps, "rdcupg.dll");
-    if (prn_unregister()) {
+    prn = prn_unregister();
+    if (prn & INST_PM_DLL) {
         remove_copies(dir, "rdcuprmn.dll", 0, &failed, &steps, "rdcuprmn.dll");
-    } else {
+    }
+    if (prn & INST_PM_HELD) {
+        say("USB Printer Port (RDC) has subkeys: it and rdcuprmn.dll are kept.\n");
+        failed++;
+    } else if (prn & INST_PM_STOP) {
         say("The printer monitor registration is unowned or unreadable: left.\n");
         failed++;
+    } else if (prn & INST_PM_KEEP) {
+        say("USB Printer Port (RDC) or rdcuprmn.dll is not this package's: left.\n");
     }
     /* 3. usbd.sys (design record 0024, section 9; question 687): the
      * recorded place, or, the record lost, SYSTEM32\DRIVERS and SYSTEM. */
@@ -3339,7 +3473,8 @@ int inst_w95_uninstall(void)
      * names (record_write's) first and its own last; kept otherwise for
      * the next uninstall. */
     join(dir, sizeof(dir), winDir, W95_REC_NAME);
-    if (failed == 0 && steps == 0) {
+    /* A receipt the monitor plan keeps keeps the record (record 0250). */
+    if (failed == 0 && steps == 0 && (prn & INST_PM_FORGET)) {
         char names[3][W95_PATH];
         int n;
         record_paths(names[2], names[0], names[1]);

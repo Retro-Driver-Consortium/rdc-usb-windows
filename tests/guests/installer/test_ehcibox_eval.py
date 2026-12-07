@@ -1412,7 +1412,7 @@ class RigChecks(unittest.TestCase):
             for name, payload in uas_files.items():
                 families = ('98-me', 'nt-x86') if name in ('rdcuas.sys', 'rdcuas.inf') else ('98-me',)
                 for fam in families:
-                    rel = f'USBDRV/uas/{fam}/{name}'
+                    rel = f'{fam}/{name}'
                     self.assertEqual((uas_dest / rel).read_bytes(), payload)
                     self.assertIn('%s  %s' % (hashlib.sha256(payload).hexdigest(), rel), manifest)
             missing_dest = d / 'package-uas-incomplete'

@@ -35,6 +35,9 @@ $catalogs = @{
     'nt-x64/cm/tbnet/rdcunet.cat' = @('rdcunet.inf', 'rdcunet.sys', 'rdcunet6.sys')
 }
 $baseZips = @('rdcu-release.zip', 'rdcu-qemu.zip')
+$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|(?:.*/)?rdc-usb-function-drivers\.cer$)'
+# The guards name protected paths; they sign nothing.
+if (@($protectedFdHashes.Keys | Where-Object { $_ -clike 'USBDRV/rdc-usb-function-drivers.cer' }).Count -ne 1) { throw 'One shared certificate' }
 # CRLF checkout of the inventory from Windows build commit bcf186819e0f.
 if ($fdInventoryHash -cne 'A8D7E9447E91450F9E2DF7125526EF6ED3654D04422287511EC40EDAE20A9321') {
     throw 'Unexpected function-driver inventory hash'
@@ -45,11 +48,35 @@ if ($inputs.Count -ne 3 -or $expectedFileEntries -ne 1302 -or $expectedOwnedInfs
 }
 $expectedSummary = ('1057 external hashes verified, 0 finding(s)') -f $inputs.Count
 if ($summary[0] -cne $expectedSummary) { throw 'Unexpected summary' }
-Confirm-PreservedFd $tree
-Confirm-PreservedFd $tree
+function Confirm-PreservedFd([string]$Tree) {
+    $actual = @(Get-RelativeFiles $Tree | Where-Object { $_ -match $protectedFdPath })
+    if ($actual.Count -ne $protectedFdHashes.Count -or
+        @(Compare-Object @($protectedFdHashes.Keys) $actual -CaseSensitive).Count -ne 0) {
+        throw "Unexpected protected FD files in $Tree"
+    }
+    foreach ($member in $actual) {
+        if ((Get-Sha256 (Join-Path $Tree $member)) -cne $protectedFdHashes[$member]) {
+            throw "Pinned FD file differs in $Tree for $member"
+        }
+    }
+}
+foreach ($name in $inputs.Keys) {
+    if ($name -in $baseZips) { Confirm-PreservedFd $tree }
+}
+Invoke-Sign $file
+foreach ($name in $baseZips) {
+    Confirm-PreservedFd $tree
+}
 $env:RDCU_DRIVERVER_DATE = '11/30/2026'
 $releaseDay = [datetime]::new(2026, 11, 30)
 """
+
+PROTECTED_LINE = next(line for line in SIGN_TEMPLATE.splitlines() if line.startswith("$protectedFdPath = "))
+
+
+def package_path(name):
+    # The UAS set is in the family folder (design record 0072, section 2.2).
+    return name[len("uas/"):] if name.startswith("uas/") else "USBDRV/" + name
 
 
 class CutRunTests(unittest.TestCase):
@@ -99,7 +126,7 @@ class CutRunTests(unittest.TestCase):
             digest = sha256(data).hexdigest()
             self.put(fd, f"releases/{name}", data)
             manifest += f"| `{name}` | {len(data)} | `{digest}` |\n"
-            rows.append(f"{digest}  USBDRV/{name}  {name}\n")
+            rows.append(f"{digest}  {package_path(name)}  {name}\n")
         self.put(fd, "releases/MANIFEST.md", manifest)
         pin = self.save(fd, "class release")
         self.put(windows, RUN["INVENTORY"], f"# Pin {pin}, releases/MANIFEST.md.\n"
@@ -143,7 +170,7 @@ class CutRunTests(unittest.TestCase):
         archive = downloads / name
         with ZipFile(archive, "w") as zipped:
             for path, data in entries.items():
-                zipped.writestr(f"USBDRV/{path}", data)
+                zipped.writestr(package_path(path), data)
         archive.with_suffix(".zip.sha256").write_bytes(CUT["PACK"]["manifest"](
             {name: CUT["PACK"]["zip_digest"](archive)}))
         templates = {"shape": SIGN_TEMPLATE.encode("ascii")}
@@ -160,6 +187,92 @@ class CutRunTests(unittest.TestCase):
                 self.assertIn("windows'' copy", text)
                 self.assertIn("$expectedFileEntries -ne 18 -or $expectedOwnedInfs -ne 4", text)
                 self.assertTrue(copy.with_suffix(".ps1.diff").is_file())
+        # The copy protects the UAS set at its package path and signs none of it.
+        earlier = SIGN_TEMPLATE.replace("(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\\.(?:inf|sys|cat)$|",
+                                        "(?:audio|gamepad|midi|uas)/nt-x64/|")
+        def listing(line):
+            return SIGN_TEMPLATE.replace("$baseZips = @(", line + "\n$baseZips = @(")
+        for label, template, message in (
+                ("earlier", earlier, "must hold this guard line once"),
+                ("commented-pattern", SIGN_TEMPLATE.replace("$protectedFdPath = '", "# $protectedFdPath = '"),
+                 "must hold this guard line once"),
+                ("dead-pattern", SIGN_TEMPLATE.replace("$protectedFdPath = '^", "if ($false) { $protectedFdPath = '^")
+                 .replace("cer$)'\n", "cer$)' }\n"), "must hold this guard line once"),
+                ("twice-pattern", SIGN_TEMPLATE.replace("$baseZips = @(", PROTECTED_LINE + "\n$baseZips = @("),
+                 "must hold this guard line once"),
+                ("unused-pattern", SIGN_TEMPLATE.replace("$_ -match $protectedFdPath", "$_ -match $other"),
+                 "must hold Confirm-PreservedFd once"),
+                ("weakened-function", SIGN_TEMPLATE.replace('throw "Pinned FD file differs', '# throw "Pinned FD file differs'),
+                 "must hold Confirm-PreservedFd once"),
+                ("commented-calls", SIGN_TEMPLATE.replace("    Confirm-PreservedFd $tree\n", "    # Confirm-PreservedFd $tree\n"),
+                 "must hold this guard line once"),
+                ("dead-calls", SIGN_TEMPLATE.replace("    if ($name -in $baseZips) { Confirm-PreservedFd $tree }",
+                                                     "    if ($false) { Confirm-PreservedFd $tree }"),
+                 "must hold this guard line once"),
+                ("extra-call", SIGN_TEMPLATE.replace("Invoke-Sign $file\n", "Invoke-Sign $file\nif ($false) { Confirm-PreservedFd $tree }\n"),
+                 "only at its two guard lines"),
+                ("member-line", listing("$catalogs['nt-x64/extra.cat'] = @(\n    'rdcuas.inf'\n)"),
+                 "names a UAS file outside"),
+                ("case-image", listing("$Images += @('USBDRV/midi/nt-x64/rdcumidi.sys')"),
+                 "lists a protected function-driver file"),
+                ("dotted-member", listing("$CATALOGS['nt-x64/extra.cat'] = @('../USBDRV/./gamepad/nt-x64/rdcupad.sys')"),
+                 "lists a protected function-driver file"),
+                ("continued-member", listing("$CATALOGS['nt-x64/nested/second.cat'] = `\n    @('../../USBDRV/./gamepad/nt-x64/rdcupad.sys')"),
+                 "lists a protected function-driver file"),
+                ("spaced-backtick", listing("$catalogs['nt-x64/extra.cat'] = @() ` \n$images += @(\n    'USBDRV/gamepad/nt-x64/rdcupad.sys'\n)"),
+                 "lists a protected function-driver file"),
+                ("comment-backtick", listing("$catalogs['nt-x64/extra.cat'] = @() # see below `\n$images += @(\n    'USBDRV/gamepad/nt-x64/rdcupad.sys'\n)"),
+                 "lists a protected function-driver file"),
+                ("trailing-space-call", SIGN_TEMPLATE.replace("    Confirm-PreservedFd $tree\n", "    Confirm-PreservedFd $tree \n"),
+                 "must hold this guard line once"),
+                ("cased-extra-call", SIGN_TEMPLATE.replace("Invoke-Sign $file\n", "Invoke-Sign $file\nif ($false) { confirm-preservedfd $tree }\n"),
+                 "only at its two guard lines"),
+                ("listed",listing("$images = @(\n    'nt-x64/rdcuas.sys'\n)"), "names a UAS file outside"),
+                ("inline", listing("$images = @('nt-x64/rdcuas.inf')"), "names a UAS file outside"),
+                ("quoted", listing('$images += @("USBDRV\\gamepad\\nt-x64\\rdcupad.sys")'),
+                 "lists a protected function-driver file"),
+                ("image", listing("$images = @(\n    'nt-x64/rdcuxhci.sys',\n    'USBDRV/midi/nt-x64/rdcumidi.sys'\n)"),
+                 "lists a protected function-driver file"),
+                ("member", listing("$catalogs['USBDRV/audio/nt-x64/rdcuaud.cat'] = @('rdcuaud.inf')"),
+                 "lists a protected function-driver file")):
+            with self.subTest(refused=label):
+                self.assertNotEqual(template, SIGN_TEMPLATE)
+                copy = self.put(self.work, label + ".ps1", template.encode("ascii"))
+                result = subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py", copy, cut],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(copy.read_bytes(), template.encode("ascii"))
+        # Members on the lines after their catalog key are in its folder.
+        signing_list = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))["signing_list"]
+        self.assertEqual(signing_list("$catalogs = [ordered]@{\n    'nt-x64/a.cat' = @(\n        'a.inf',\n"
+                                      "        'a.sys'\n    )\n}\nif ($_ -clike 'USBDRV/x.cer') { }\n"),
+                         ["nt-x64/a.cat", "nt-x64/a.inf", "nt-x64/a.sys"])
+        # A backtick followed by a space continues nothing, so a standalone array after it is not listed.
+        self.assertEqual(signing_list("$images = @('nt-x64/a.sys') ` \n@('USBDRV/gamepad/nt-x64/rdcupad.sys')\n"),
+                         ["nt-x64/a.sys"])
+        # The signed download keeps every pinned function-driver file.
+        def check_signed(members, label):
+            signed = self.work / f"signed-{label}.zip"
+            with ZipFile(signed, "w") as zipped:
+                for path, data in members.items():
+                    zipped.writestr(path, data)
+            return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py",
+                                   "--check-signed", signed, cut], capture_output=True, text=True)
+        pinned = {package_path(path): data for path, data in entries.items()}
+        result = check_signed(pinned, "exact")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for label, members, message in (
+                ("resigned", dict(pinned, **{"nt-x64/rdcuas.cat": b"re-signed"}), "changed a pinned"),
+                ("missing", {k: v for k, v in pinned.items() if k != "nt-x64/rdcuas.sys"}, "missing ['nt-x64/rdcuas.sys']"),
+                ("inf-missing", {k: v for k, v in pinned.items() if k != "nt-x64/rdcuas.inf"}, "missing ['nt-x64/rdcuas.inf']"),
+                ("inf-changed", dict(pinned, **{"nt-x64/rdcuas.inf": b"edited"}), "changed a pinned"),
+                ("misplaced", dict(pinned, **{"nt-x86/rdcuas.cat": b"uas cat"}), "outside the family folders"),
+                ("earlier", dict(pinned, **{"USBDRV/uas/nt-x64/rdcuas.cat": b"uas cat"}), "outside the family folders")):
+            with self.subTest(signed=label):
+                result = check_signed(members, label)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_bump_records_old_pins_and_checks_written_pins(self):
         (windows, core, fd), candidate, old_core, old_fd = self.cut_inputs()

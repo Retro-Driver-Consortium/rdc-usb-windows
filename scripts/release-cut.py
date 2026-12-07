@@ -24,6 +24,105 @@ HEX40 = re.compile(r"[0-9a-fA-F]{40}")
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 PIN_FILES = {"core": "core", "ehci": "ehci/core", "function": "class"}
 
+SCOPE_DENY_FILES = {"98-up": "release-scope-deny.txt", "noboot": "release-scope-deny-noboot.txt"}
+# The scope each release is cut with, from the version named on up (maintainers):
+# 0.1.5.0 carries the 95 and nt3-4 folders but no USB boot. A later release
+# adds its row (full, when USB boot lands). Earlier releases are not bound.
+EXPECTED_SCOPE = (((0, 1, 5, 0), "noboot"),)
+WORD = r"[\w.<>-]"
+FOLDER_TOKEN = re.compile(rf"(?<!{WORD})({WORD}+(?:[\\/]{WORD}+)*[\\/]?)")
+# What a package text may say of a family of systems; the folders that carry
+# each family are asked of the deny list itself (probe path), never listed here.
+FAMILY_CLAIMS = (
+    ("Windows 95", "95/x", re.compile(r"\bWin(?:dows )?95\b", re.I)),
+    ("Windows NT 3.1 to 4.0", "nt3-4/x", re.compile(r"\bNT 3\.\d+|\bNT 4(?:\.0)?\b", re.I)),
+    # USB and boot in one clause, within two words of each other, in either order
+    # ("USB boot", "To boot Windows from USB"); Secure Boot and BOOT.INI are no claim.
+    ("USB boot", "boot/x", re.compile(
+        r"\bUSB\b(?:\W+[\w-]+){0,2}?\W+(?<!secure )boot(?:s|ing|ed)?\b(?!\.ini)|"
+        r"(?<!secure )\bboot(?:s|ing|ed)?\b(?!\.ini)(?:\W+[\w-]+){0,2}?\W+USB\b", re.I)),
+)
+# A sentence with one of these phrases defers or denies what it names and is no claim.
+# A sentence that mixes a deferral with a claim ("USB boot is for release 2, but this
+# release supports Windows 95.") passes: a known limit of this tripwire.
+DEFERRED = re.compile(r"outside this release|release 2|later release|next release|will be available|"
+                      r"not (?:supported|included|carried|offered|part|available|shipped|in)\b|"
+                      r"no longer|retired|dropped|not for", re.I)
+
+
+def scope_deny(scripts, scope):
+    """The compiled deny list of a scope, read from the file the packaging reads; None for full."""
+    if scope == "full":
+        return None
+    return re.compile((Path(scripts) / SCOPE_DENY_FILES[scope]).read_text(encoding="ascii").strip(),
+                      re.IGNORECASE)
+
+
+def readme_scope_problems(name, text, deny):
+    """Folders and system claims in a package text that the scope's deny list strips."""
+    problems = []
+    if deny is None:
+        return problems
+    seen = set()
+    for token in FOLDER_TOKEN.findall(text):
+        token = token.rstrip(".,;:-")
+        if "\\" not in token and "/" not in token:
+            continue
+        # A path on Windows media (<media>\boot\bcd, efi\...) is no package folder.
+        if token.startswith("<") or token.lower().startswith(("efi\\", "efi/")):
+            continue
+        path = re.sub(r"<[^>]*>", "x", token).replace("\\", "/")
+        if path not in seen and deny.search(path):
+            seen.add(path)
+            problems.append(f"{name}: names {token}, which this scope strips")
+    lines = [re.sub(r"(?i)^\s*(?:rem|::)\s+", "", line) for line in text.replace("\r\n", "\n").split("\n")]
+    sentences = [part for block in re.split(r"\n\s*\n|\n\s*-\s", "\n".join(lines))
+                 for part in re.split(r"(?<=[.;])\s+", " ".join(block.split()))]
+    for family, probe, claim in FAMILY_CLAIMS:
+        if deny.search(probe):
+            hit = next((sentence for sentence in sentences
+                        if claim.search(sentence) and not DEFERRED.search(sentence)), None)
+            if hit:
+                problems.append(f"{name}: claims {family}, whose folders this scope strips: {hit[:100]}")
+    return problems
+
+
+def package_texts(tree):
+    """(name, text) of every text file of a package tree, USBDRV included."""
+    tree = Path(tree)
+    return [(path.relative_to(tree).as_posix(), path.read_text(encoding="ascii", errors="replace"))
+            for path in sorted(tree.rglob("*"))
+            if path.is_file() and path.suffix.lower() in (".txt", ".bat", ".cmd", ".md")]
+
+
+def check_scope_texts(texts, scripts, scope):
+    """Fail naming every folder or claim in the package texts that the scope strips."""
+    deny = scope_deny(scripts, scope)
+    problems = [problem for name, text in texts for problem in readme_scope_problems(name, text, deny)]
+    require(not problems, f"The package text disagrees with release scope {scope}: " + "; ".join(problems))
+    return f"{len(texts)} package text(s) agree with scope {scope}.\n"
+
+
+def expected_scope(version):
+    """The scope a version is to be cut with, or None where no row binds it."""
+    number = tuple(map(int, version.split(".")))
+    rows = [scope for first, scope in EXPECTED_SCOPE if number >= first]
+    return rows[-1] if rows else None
+
+
+def check_scope_guard(version, args):
+    """A cut with another scope than the version's own is an exception, with a reason on record."""
+    expected = expected_scope(version)
+    if expected is None or args.scope == expected:
+        return ""
+    reason = (getattr(args, "scope_strip_reason", "") or "").strip()
+    require(getattr(args, "allow_scope_strip", False) and reason,
+            f"Version {version} is cut with scope {expected}: scope {args.scope} differs "
+            "and needs --allow-scope-strip with --scope-strip-reason")
+    require(reason.isascii(), "The scope strip reason must be ASCII")
+    return reason
+
+
 
 def require(condition, message):
     if not condition:
@@ -316,8 +415,23 @@ def prepare(args):
     previous = previous_snapshot(args, root, version)
     require(args.dry_run or not (root / "releases" / version / "SHA256.TXT").is_file(),
             f"Version {version} already has a published snapshot")
+    strip_reason = step(out, "scope-guard", lambda log: check_scope_guard(version, args),
+                        keep_going=args.dry_run) or ""
     readme = step(out, "release-readme", lambda log: readme_for(args, root, version, previous),
                   keep_going=args.dry_run)
+
+    def readme_scope(log):
+        text = Path(readme or out / "readme.txt").read_text(encoding="ascii")
+        texts = [("readme.txt", text)]
+        # From the first version with a scope (0.1.5.0) the download carries INTEGRATE.TXT, which the repack
+        # adds from the source tree; it is read under the same scope.
+        if expected_scope(version):
+            integrate = root / "docs/using/integrate.txt"
+            require(integrate.is_file(), f"{integrate}: the download's INTEGRATE.TXT source is missing")
+            texts.append(("INTEGRATE.TXT", integrate.read_text(encoding="ascii")))
+        log.write_text(check_scope_texts(texts, tooling, args.scope), encoding="ascii")
+
+    step(out, "readme-scope", readme_scope, keep_going=args.dry_run)
     pins = {name: read_pin(root, name) for name in PIN_FILES}
     sources = {"core": args.core, "ehci": args.core, "function": args.function}
     copies = {}
@@ -331,13 +445,18 @@ def prepare(args):
             "previous": str(previous) if previous else "",
             "previous_manifest": sha256((previous / "SHA256.TXT").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
             if previous else "", "readme": str(readme or out / "readme.txt"),
-            "date": args.date.isoformat(), "scope": args.scope, "pins": pins, "sign": args.sign,
+            "date": args.date.isoformat(), "scope": args.scope, "scope_strip_reason": strip_reason, "pins": pins, "sign": args.sign,
             "dry_run": args.dry_run, **{name: str(path) for name, path in copies.items()}}
     return meta
 
 
 def paths(meta):
     return (Path(meta[key]) for key in ("root", "tooling", "core", "ehci", "function"))
+
+
+def workers_argument(script):
+    """-Workers 1 for a self-test script that takes an allowance (a candidate before it does has none)."""
+    return ["-Workers", "1"] if "[int]$Workers" in Path(script).read_text(encoding="ascii") else []
 
 
 def check_shard_groups(script):
@@ -383,7 +502,7 @@ def run_check_shards(root, script, work, log, env, jobs):
 
     def run(index):
         command(PS(script, "-WorkDir", work / f"fixtures-{index + 1}", "-Shard",
-                   f"{index + 1}/{count}"), root, outputs[index], env)
+                   f"{index + 1}/{count}", *workers_argument(script)), root, outputs[index], env)
 
     try:
         BUILD["run_batch"](range(count), run, count, lambda *_: None, keep_going=True)
@@ -395,6 +514,96 @@ def run_check_shards(root, script, work, log, env, jobs):
     total = verify_check_shards([BUILD["log_text"](path) for path in outputs], expected)
     with log.open("a", encoding="ascii") as stream:
         stream.write(f"All {total} cases passed across {count} shards.\n")
+
+
+def worker_budget(total, extra_core):
+    """One budget of `total` workers for the cut: each job's share, and its weight against the budget.
+
+    A job's weight is the most workers it can have at once: the build's own pool, the host suites'
+    pool (passed to the runner), the check shards (each with one scheduler worker beside it), and one
+    for each of the other jobs. A job heavier than the budget runs alone."""
+    total = max(1, total)
+    singles = 4 if extra_core else 3
+    build = max(1, total // 3)
+    host = max(1, total // 4)
+    shards = max(1, total - build - host - singles - 6)
+    weights = {"shipped-build": build, "source-checks": 1, "check-self-tests": shards, "scheduler-fixtures": 6,
+               "windows-host": host, "core-host": 1, "ehci-core-host": 1}
+    return {"build": build, "host": host, "shards": shards,
+            "weights": {name: min(total, weight) for name, weight in weights.items()}}
+
+
+def run_weighted(jobs, weights, total, work, report, keep_going=False):
+    """Run jobs so that the weights of those running never add up to more than `total`.
+
+    Jobs start in order; a failure stops starting more unless keep_going. Raises ValueError if any failed."""
+    import threading
+    condition = threading.Condition()
+    state = {"used": 0, "failed": False}
+    errors = []
+
+    def one(job, weight):
+        started = time.monotonic()
+        error = None
+        try:
+            work(job)
+        except BaseException as caught:  # reported below, with the job
+            error = caught
+        try:
+            report(job, error, time.monotonic() - started)
+        except BaseException as caught:  # a report that cannot be written fails the job too
+            error = error or caught
+        finally:
+            with condition:
+                state["used"] -= weight
+                if error is not None:
+                    state["failed"] = True
+                    errors.append(error)
+                condition.notify_all()
+
+    threads = []
+    for job in jobs:
+        weight = min(total, max(1, weights.get(job[0], 1)))
+        with condition:
+            while state["used"] + weight > total:
+                condition.wait()
+            if state["failed"] and not keep_going:
+                break
+            state["used"] += weight
+        thread = threading.Thread(target=one, args=(job, weight))
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        thread.join()
+    if errors:
+        raise ValueError("One or more parallel steps failed")
+
+
+def run_scheduler_fixtures(root, out, log, env, workers, run=None):
+    """The checks that need several processes of their own, each command with a log of its own.
+
+    The commands use at most `workers` processes at once (the weight of the job in the budget), and
+    their logs are named in the job's log and in the report."""
+    run = run or RUN
+    if not (root / "tests/test-stepsched.ps1").is_file():
+        log.write_text("The tree has no scheduler self-test.\n", encoding="ascii")
+        return
+    commands = (
+        ("scheduler-fixtures-stepsched",
+         PS(root / "tests/test-stepsched.ps1", "-WorkDir", out / "check-fixtures-sched", "-Workers", str(workers))),
+        ("scheduler-fixtures-checks",
+         PS(root / "tests/test-checks.ps1", "-WorkDir", out / "check-fixtures-jobs", "-Shard", "5/100",
+            "-Workers", str(min(2, workers)))))
+    log.write_text("".join(f"{name}: {out / 'logs' / (name + '.log')}\n" for name, _ in commands), encoding="utf-8")
+    failures = []
+    for name, argv in commands:
+        part = out / "logs" / f"{name}.log"
+        started = time.monotonic()
+        rc = run(argv, root, part, env)
+        report(out, name, rc == 0, time.monotonic() - started, part)
+        if rc != 0:
+            failures.append(f"{name} exited {rc}, see {part}")
+    require(not failures, "; ".join(failures))
 
 
 def prepare_cut(args):
@@ -428,9 +637,10 @@ def prepare_cut(args):
         log.write_text(f"Verified {len(defaults)} exact kit defaults.\n", encoding="ascii")
 
     run("kit-defaults", record_kit_defaults)
-    other_jobs = 4 if ehci != core else 3
-    build_jobs = max(1, args.jobs // 3)
-    shard_jobs = max(1, args.jobs - build_jobs - other_jobs)
+    budget = worker_budget(args.jobs, ehci != core)
+    build_jobs = budget["build"]
+    shard_jobs = budget["shards"]
+    host_jobs = budget["host"]
     build = [sys.executable, "-I", "-B", scripts / "build-release.py", "--root", root, "--core", core,
              "--ehci", ehci, "--function", fd, "--scope", args.scope,
              "--cache", args.cache, "--jobs", str(build_jobs), "--logs", out / "logs/build"]
@@ -438,10 +648,11 @@ def prepare_cut(args):
         build += ["--dry-run"]
     if args.boot_inputs:
         build += ["--boot-inputs", args.boot_inputs]
-    source = PS(scripts / "build.ps1", "-SourceChecksOnly", "-Root", root, "-CoreDir", core,
+    # One process: the cut already runs its jobs side by side, and counts this one as one.
+    source = PS(scripts / "build.ps1", "-SourceChecksOnly", "-Jobs", "1", "-Root", root, "-CoreDir", core,
                 "-ReleaseScope", args.scope)
     jobs = [("shipped-build", build, root), ("source-checks", source, root),
-            ("check-self-tests", None, root), ("windows-host", None, root),
+            ("check-self-tests", None, root), ("scheduler-fixtures", None, root), ("windows-host", None, root),
             ("core-host", None, core)]
     if ehci != core:
         jobs.append(("ehci-core-host", None, ehci))
@@ -452,6 +663,13 @@ def prepare_cut(args):
         if argv is not None:
             command(argv, repo, log, env)
             return
+        if name == "scheduler-fixtures":
+            # The checks that need several processes of their own run here, on the workers this job is
+            # weighed for; the shards run with one.
+            check_env = dict(env)
+            check_env.pop("RDCU_RELEASE_BUILD")
+            run_scheduler_fixtures(root, out, log, check_env, budget["weights"]["scheduler-fixtures"])
+            return
         if name == "check-self-tests":
             # The fixtures exercise developer entry points and use stand-in tools.
             check_env = dict(env)
@@ -461,7 +679,7 @@ def prepare_cut(args):
                 run_check_shards(root, candidate, out / "check-fixtures", log, check_env, shard_jobs)
             else:
                 # Pre-tooling candidates keep their own cases and run as a whole.
-                command(PS(candidate, "-WorkDir", out / "check-fixtures"), root, log, check_env)
+                command(PS(candidate, "-WorkDir", out / "check-fixtures", *workers_argument(candidate)), root, log, check_env)
             return
         windows = name == "windows-host"
         host_cache = args.cache / "host"
@@ -476,7 +694,8 @@ def prepare_cut(args):
             if windows:
                 host = repo
                 argv = PS(scripts.parent / "tests/run-host-tests.ps1", "-Root", host,
-                          "-CoreDir", core, "-ClassDir", fd, "-CacheDir", host_cache / key)
+                          "-CoreDir", core, "-ClassDir", fd, "-CacheDir", host_cache / key,
+                          "-Jobs", str(host_jobs))
                 evidence = (host_cache / key / "testcache",)
             else:
                 host = host_cache / key
@@ -501,8 +720,8 @@ def prepare_cut(args):
         report(out, job[0], not error, seconds, log)
 
     try:
-        BUILD["run_batch"](jobs, run_job, min(args.jobs, len(jobs)), job_report,
-                           keep_going=args.dry_run)
+        run_weighted(jobs, budget["weights"], max(1, args.jobs), run_job, job_report,
+                     keep_going=args.dry_run)
     except ValueError:
         if not args.dry_run:
             raise
@@ -605,6 +824,11 @@ def check_outputs(out, meta, env, staged, baseline):
                  out / "verified-unsigned", "--release-scope", meta["scope"]], root, log, env)
 
     run("verify-unsigned-downloads", verify_unsigned)
+
+    def staged_texts(log):
+        log.write_text(check_scope_texts(package_texts(staged), scripts, meta["scope"]), encoding="ascii")
+
+    run("package-text-scope", staged_texts)
     check_version(out, meta, staged, Path(meta["readme"]), env, "unsigned-version")
     run("audit-unsigned-payload", lambda log: command(audit_args(meta, staged) +
          ["--unsigned-zip", baseline / "rdcu-release.zip"], root, log, env))
@@ -760,9 +984,22 @@ def finish_cut(out):
 
     run("final-warning-audit", final_warnings)
 
+    # The signed download keeps every pinned function-driver file, the UAS set
+    # in nt-x64/ and the shared certificate included (design record 0072,
+    # section 2.4): the authoritative check, whatever the signing script did.
+    def signed_fd(log):
+        archive = dest / PACK["downloads"](meta["version"])[0]
+        require_files(archive)
+        command([sys.executable, "-I", "-B", scripts / "fill-sign-win.py", "--check-signed", archive, out],
+                root, log)
+
+    if meta["sign"] != "None":
+        run("signed-fd-check", signed_fd)
+
     def record(log):
         archive = dest / PACK["downloads"](meta["version"])[0]
         require_files(*(dest / name for name in PACK["downloads"](meta["version"])))
+        require_signed_fd(out, meta)
         record_cut(out, meta, final_payload(), dest, log)
         # record-gates holds the gates to exactly this ZIP.
         meta["final_zip_sha256"] = PACK["zip_digest"](archive)
@@ -831,6 +1068,8 @@ def record_cut(out, meta, snapshot, downloads, log, folder="record"):
              f"[releases/{version}/]({version}/) holds the exact files from the base download.", "",
              f"- Release source (rdc-usb-windows) is commit `{meta['commit']}`.",
              f"- Release scope is `{meta['scope']}`."]
+    if meta.get("scope_strip_reason"):
+        lines.append(f"- Scope {meta['scope']} strips folders by exception: {meta['scope_strip_reason']}")
     for name, label in (("core", "rdc-usb-core (xHCI)"), ("ehci", "rdc-usb-core (EHCI)"),
                         ("function", "rdc-usb-function-drivers")):
         lines.append(f"- {label} is pinned at `{meta['pins'][name]}`.")
@@ -926,6 +1165,16 @@ def previous_zip_matches_snapshot(previous, evidence_upgrade, snapshot, pinned=N
             f"the one of the snapshot {snapshot.name} the cut compared with")
 
 
+def require_signed_fd(out, meta):
+    """A signed cut is recorded, and its gates recorded, only after its signed
+    download passed the pinned function-driver check (signed-fd-check)."""
+    if meta["sign"] == "None":
+        return
+    report = (out / "CUT-REPORT.txt").read_text(encoding="ascii") if (out / "CUT-REPORT.txt").is_file() else ""
+    require(re.search(r"(?m)^signed-fd-check PASS ", report),
+            "The signed download has not passed signed-fd-check: no release record is written")
+
+
 def record_gates(out, evidence):
     """Record the guest gates against the signed ZIP of a finished real cut.
 
@@ -947,6 +1196,7 @@ def record_gates(out, evidence):
     require(not meta["dry_run"], "A dry-run cut has no signed release to gate")
     require(meta["gates"] == "GATES PENDING", f"The cut's gates are {meta['gates']}, not pending")
     require(meta["sign"] != "None", "The cut was not signed: there is no signed ZIP to gate")
+    require_signed_fd(out, meta)
     require((out / "record").is_dir(), "The cut has no release record to update")
     root = Path(meta["root"])
     # The gate scripts are judged from the candidate checkout: it must be the cut commit, untouched.
@@ -1040,12 +1290,18 @@ def main():
     start.add_argument("--date", type=release_day, required=True)
     start.add_argument("--scope", choices=("98-up", "noboot", "full"), required=True)
     start.add_argument("--jobs", type=int, required=True)
+    start.add_argument("--allow-scope-strip", action="store_true")
+    start.add_argument("--scope-strip-reason", default="")
     end = sub.add_parser("finish")
     end.add_argument("--out", required=True, type=directory)
     gates = sub.add_parser("record-gates")
     gates.add_argument("--out", required=True, type=directory)
     gates.add_argument("--gate-evidence", required=True, type=directory)
     args = parser.parse_args()
+    if (args.mode == "prepare" and args.allow_scope_strip and not args.scope_strip_reason
+            and os.environ.get("RDCU_SCOPE_STRIP_FROM_WRAPPER") == "1"):
+        # The wrapper passes the reason in the environment, quotes intact; no other run reads it.
+        args.scope_strip_reason = os.environ.get("RDCU_SCOPE_STRIP_REASON", "")
     if args.mode == "prepare":
         prepare_cut(args)
     elif args.mode == "record-gates":

@@ -1,0 +1,269 @@
+name: Bug report
+description: Something does not work, or the machine crashes
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. These are hobby drivers for operating systems
+        that left support long ago, so bugs are expected - what makes a
+        report useful is being able to tell your machine apart from everybody
+        else's.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 95 (first release)
+        - Windows 95 OSR2
+        - Windows NT 3.1
+        - Windows NT 3.5
+        - Windows NT 3.51
+        - Windows NT 4.0
+        - Windows 98 first edition
+        - Windows 98 SE
+        - Windows ME
+        - Windows 2000 SP4
+        - Windows 2000, earlier than SP4
+        - Windows XP, 32-bit
+        - Windows XP x64
+        - Windows Server 2003
+        - Windows Vista, 32-bit
+        - Windows Vista, 64-bit
+        - Windows 7, 32-bit
+        - Windows 7, 64-bit
+        - Windows 8 or 8.1, 32-bit
+        - Windows 8 or 8.1, 64-bit
+        - Windows 10, 32-bit
+        - Windows 10, 64-bit
+        - Windows Server 2016, 2019 or 2022
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: RDC USB for Windows version
+      description: The version of the release you downloaded - it is at the top of its readme.txt, and Setup's title shows it. The RDC USB Tree's report begins with the Tree's own version, so give the download's version from readme.txt.
+      placeholder: "the four-part number from readme.txt, e.g. 0.1.4.0"
+    validations:
+      required: true
+
+  - type: input
+    id: winwdm
+    attributes:
+      label: rdc-winwdm version (Windows 95 and Windows NT 3.1 to 4.0 only)
+      description: Those systems run the drivers on rdc-winwdm, which you install first. Say which version, and which WDM option you chose in its Setup if you changed it. Leave this blank on other systems.
+      placeholder: "e.g. 1.2"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: folder
+    attributes:
+      label: Which folder of the download the drivers came from
+      description: >-
+        SETUP.EXE picks the folder for your Windows. 98-me holds drivers for
+        Windows 98 SE and ME. 98-me\fe holds the Windows 98 first edition
+        xHCI INF. nt-x86 serves 32-bit Windows 2000, XP, Server 2003, Vista,
+        7, 8, 8.1 and 10. nt-x64 serves XP x64, Server 2003 x64 and 64-bit
+        Vista to 10. Windows Server 2016, 2019 and 2022 use the 64-bit
+        Windows 10 drivers in nt-x64. The 95 and nt3-4 folders hold the
+        drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0.
+      options:
+        - SETUP.EXE chose it
+        - 98-me
+        - 98-me\fe (Windows 98 first edition)
+        - nt-x86
+        - nt-x64
+        - "95"
+        - nt3-4
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How the drivers got there
+      options:
+        - A fresh install with SETUP.EXE, no earlier RDC USB or xHCI98 driver on this Windows
+        - An update with SETUP.EXE over an earlier RDC USB release
+        - Upgraded an installed xHCI98 (Setup asks first; unattended and script installs need /upgrade)
+        - Installed on Windows 98 SE with NUSB already present
+        - Installed over another maker's USB 3 or Thunderbolt driver (name it below)
+        - Unattended install (RDCUSCR.EXE or /unattended)
+        - Console installer (INSTALL /console)
+        - Installed by hand from Device Manager, where available
+        - Part of an nLite, NTLite or DISM integrated install
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: machine
+    attributes:
+      label: Machine make and model
+      description: As specific as you can - the USB controller follows the machine. Name any other maker's USB driver that was on the machine before.
+      placeholder: "ThinkPad E460 / Dell OptiPlex 7040 / self-built, B650M board"
+    validations:
+      required: true
+
+  - type: input
+    id: controller
+    attributes:
+      label: USB controller (PCI vendor:device)
+      description: Device Manager shows it on the controller's Details page where available, and the RDC USB Tree report lists it. RDCUQUAL prints it too. Leave it blank if you do not know it.
+      placeholder: "8086:9D2F"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: What the problem is about
+      options:
+        - Setup or the installer
+        - The USB 3 controller driver (rdcuxhci.sys)
+        - The USB 2.0 controller driver (rdcuehci.sys)
+        - Thunderbolt or USB4 (rdcucm.sys)
+        - A class or manufacturer's driver offered by Setup (USBDRV)
+        - The RDC USB Tree
+        - Uninstall
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: |
+        What you did, what you expected, and what the machine did instead. If a
+        specific device is involved, say what it is, what speed it should run at
+        (SuperSpeed, High, Full or Low), whether it is plugged into the machine
+        directly or through a hub (and which hub), and whether it sits behind a
+        Thunderbolt or USB4 dock or enclosure. For a Setup problem, say which
+        page or message it stopped on. If Device Manager shows a problem code
+        on the controller or the device, give it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Step by step, from a fresh boot if you can. Say whether it happens every time or only sometimes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or photos
+      description: |
+        Drag images in here. **A photo of the screen taken with a phone is fine and is
+        often the only thing possible** - a machine that has crashed cannot take a
+        screenshot. Useful shots: the crash or blue screen in full, Setup's
+        message, the device's Properties page in Device Manager (including any
+        error code), and the device tree with the RDC USB controller expanded
+        (View, Devices by connection).
+    validations:
+      required: false
+
+  - type: textarea
+    id: tree-report
+    attributes:
+      label: RDC USB Tree report and snapshot
+      description: |
+        **Privacy first: GitHub issues are public.** The report holds the
+        device tree with every detail, so it can contain USB serial numbers
+        and device identifiers, the drivers' logs, the PCI configuration, the
+        drivers' settings, and the values of each USB device's driver keys,
+        including those of the entries Windows made below it. The report
+        names the Windows version and can include processor and BIOS details
+        from the snapshot. It leaves out registry value data when the name
+        matches its filter for keys, passwords, licences, network names or
+        other sensitive names. Sensitive data under other names or embedded
+        in other data can still appear. Read the report before uploading it.
+        Attach the .txt report. Share raw snapshot files only if a
+        maintainer asks. Put them in a .zip file for upload to GitHub.
+
+        If the machine keeps running, the Tree's report is the most useful
+        thing you can send.
+
+        The download's tools\rdcutree folder contains RDCUTR32.EXE for
+        32-bit Windows, RDCUTR64.EXE for 64-bit Windows, and RDCUTR31.EXE
+        for Windows NT 3.1 and 3.5. Setup offers to start the Tree at login
+        where that option is available. If you can, save one report before
+        the problem happens and one after, under two names.
+
+        On Windows NT 3.1 to 4.0 skip the logging-level step. The report
+        says "Driver key: not read on this version of Windows." for each
+        device. On NT 3.1 and 3.5 use the command prompt instructions below.
+
+        Where the Tree window is available:
+
+            View > Logging level...   (set the drivers to 2, diagnostic,
+                                       and restart Windows when it asks)
+            (make the problem happen)
+            File > Save Report...     (Ctrl+S)
+            File > Save Snapshot...   (if a maintainer asks for it)
+
+        If the tray icon is present, its "Quick save (report + snapshot)"
+        saves both without prompting and says where it put the files.
+
+        From a command prompt, RDCUTR32 /report FILE.TXT writes the text
+        report. If a maintainer asks for a snapshot, RDCUTR32 /snapshot
+        writes its files in the current directory. Use RDCUTR31 on
+        Windows NT 3.1 and 3.5, or RDCUTR64 on 64-bit Windows.
+
+        The log cannot capture a crash; for a crash, the photo above is what
+        helps.
+    validations:
+      required: false
+
+  - type: textarea
+    id: install-log
+    attributes:
+      label: Setup log (RDCUINST.LOG)
+      description: |
+        For any problem with an install, update, upgrade or uninstall, attach
+        the log Setup wrote. Without /log it is RDCUINST.LOG at the root of the
+        drive Windows is on; on Windows 98 SE and ME it is in the temp folder
+        instead if that file cannot be written. Graphical Setup shows the path
+        on its first page as "Log file:", and the console and script
+        installers print "Log:". The file is appended to by each run that
+        writes a log, so attach the whole file.
+    validations:
+      required: false
+
+  - type: textarea
+    id: rdcuqual
+    attributes:
+      label: RDCUQUAL report (optional)
+      description: |
+        RDCUQUAL is a DOS program that checks the machine's USB host
+        controllers. If a maintainer asks for it, or the controller is not
+        found at all, boot directly into MS-DOS 7.1. Leave EMM386, V86
+        monitors and paging memory managers unloaded. HIMEM.SYS is allowed
+        and may be needed. Copy RDCUQUAL.EXE and QUALREP.BAT from the
+        download's tools\rdcuqual folder to writable storage off the
+        controller being tested, then change to that directory and run:
+
+            QUALREP
+
+        If your download has no QUALREP.BAT (downloads up to 0.1.4.0), copy
+        RDCUQUAL.EXE alone and run:
+
+            RDCUQUAL --probe-only --no-page --log-stamp
+
+        It is a read-only run: no PCI configuration write, no controller taken.
+        It writes a new log in the current directory, named from the DOS date
+        and time. If the run prints "Log written:", attach the named file. The
+        field guide, RDCUQUAL.TXT, is in the same folder.
+    validations:
+      required: false

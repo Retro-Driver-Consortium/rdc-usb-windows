@@ -182,6 +182,11 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0241](0241-setup-uninstall-bridge-oem-infs.md) | Setup removes Windows 9x storage bridge OEM INFs on uninstall | Agreed for issue 0086 | None |
 | [0242](0242-hosted-nt-helper.md) | The x86 helper loads under WDMHOST on NT 3.1 to 4.0 (designed for all four, read on NT 4.0 only) | Agreed by the maintainers' decision | None |
 | [0246](0246-tree-nt-removal-of-rdcumsc-disk.md) | The USB Tree offers and runs the removal of a USB disk on Windows NT 3.1 to 4.0 | Proposed | None |
+| [0248](0248-parallel-build-steps.md) | The build runs independent steps at the same time | Proposed | 0.2 |
+| [0249](0249-uas-request-size-in-settings.md) | The UAS request size, `RdcUsbUasMaxRequestKB`, in RDC USB Settings | Proposed | None |
+| [0250](0250-uninstall-removes-printer-monitor.md) | Uninstall removes the owned RDC printer monitor on Windows 95, 98 and Me | Proposed for issue 0087 | None |
+| [0251](0251-whole-device-compatible-ids.md) | A whole CDC device's compatible ids from its first interface on the NT family, as Windows' hub gave QEMU's `usb-net` on 2000 and XP, in `rdcuxhci.sys` and `rdcuehci.sys`; amends 0016 | Proposed | None |
+| [0252](0252-tree-binary-settings.md) | USB Tree reads four-byte binary settings | Agreed | None |
 
 ## What a record contains
 

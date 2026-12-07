@@ -11,6 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 HERE = Path(__file__).resolve().parent
 SUMS = "SHA256.TXT"
 README = "readme.txt"
+INTEGRATE = "INTEGRATE.TXT"
+INTEGRATE_SOURCE = "docs/using/integrate.txt"
 OTHERPKGS = "otherpkgs.txt"
 OTHERPKGS_SOURCE = "docs/using/otherpkgs.txt"
 VERIFY = runpy.run_path(str(HERE / "verify-downloads.py"))
@@ -89,13 +91,22 @@ def verify_zip(path, files, day):
     print(f"{path.name}: {path.stat().st_size} bytes, {len(files)} files, SHA-256 {digest}")
 
 
-def input_files(base, readme, root):
+def integrate_wanted(version):
+    """INTEGRATE.TXT rides in the download from the version verify-downloads names; no version means the current rule."""
+    return version is None or tuple(map(int, version.split("."))) >= VERIFY["INTEGRATE_FROM"]
+
+
+def input_files(base, readme, root, version=None):
     native = tree(base)
     require(native and all(path.stat().st_size for path in native.values()),
             "Base payload is missing or contains empty files")
     extra = {README: readme, "LICENSE": root / "LICENSE", "LICENSE-docs.md": root / "LICENSE-docs.md"}
+    if integrate_wanted(version):
+        extra[INTEGRATE] = root / INTEGRATE_SOURCE
     require(all(path.is_file() and path.stat().st_size for path in extra.values()),
-            "Missing or empty root documentation")
+            f"Missing or empty root documentation (the readme, the licenses and {INTEGRATE_SOURCE})")
+    if INTEGRATE in extra:
+        require(VERIFY["ascii_crlf"](extra[INTEGRATE].read_bytes()), f"{INTEGRATE} must use ASCII and CRLF")
     # The list of the other USB driver packages (task 13.16) rides at the root
     # when the source tree holds it; make-packages.ps1 -ReleaseZip requires it.
     other = root / OTHERPKGS_SOURCE
@@ -140,7 +151,7 @@ def main():
     parser.add_argument("--date", required=True, type=date.fromisoformat)
     args = parser.parse_args()
     try:
-        files = input_files(args.base, args.readme, args.root)
+        files = input_files(args.base, args.readme, args.root, args.version)
         if args.mode == "pack":
             repack(args.out, args.version, args.date, files)
         else:
