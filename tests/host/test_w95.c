@@ -135,6 +135,62 @@ static void test_printer(void)
     CHECK(!inst_w95_prn_owned(0, 0, 1, 0, 0), "foreign DLL beside absent key left");
 }
 
+#ifdef INST_PM_KEY
+/* Record 0250: the monitor plan shared by the 95 and 98 to ME uninstalls.
+ * Arguments: key, driver, subkeys, dll, receipt, match. */
+static void test_prnmon_plan(void)
+{
+    const int all = INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET;
+
+    CHECK(inst_prnmon_plan(1, 1, 0, 1, 1, 1) == all,
+          "owned key and DLL are both removed, the receipt last");
+    CHECK(inst_prnmon_plan(-1, 0, 0, 1, 1, 1) == INST_PM_STOP &&
+          inst_prnmon_plan(1, -1, 0, 1, 1, 1) == INST_PM_STOP &&
+          inst_prnmon_plan(1, 1, -1, 1, 1, 1) == INST_PM_STOP &&
+          inst_prnmon_plan(1, 1, 0, -1, 1, 0) == INST_PM_STOP &&
+          inst_prnmon_plan(1, 1, 0, 1, -1, 0) == INST_PM_STOP &&
+          inst_prnmon_plan(0, 0, 0, -1, 1, 0) == INST_PM_STOP &&
+          inst_prnmon_plan(0, 0, 0, 1, -1, 0) == INST_PM_STOP,
+          "any unreadable reading changes nothing");
+    CHECK(inst_prnmon_plan(0, -1, -1, 0, 0, 0) == INST_PM_FORGET,
+          "Driver and subkeys are not read without a key");
+    CHECK(inst_prnmon_plan(1, 1, 1, 1, 1, 1) == INST_PM_HELD &&
+          inst_prnmon_plan(1, 1, 1, 0, 1, 0) == INST_PM_HELD,
+          "subkeys keep key, DLL and receipt");
+    CHECK(inst_prnmon_plan(1, 0, 0, 1, 1, 1) == INST_PM_KEEP &&
+          inst_prnmon_plan(1, 2, 0, 1, 1, 1) == INST_PM_KEEP &&
+          inst_prnmon_plan(1, 0, 0, 1, 1, 0) == (INST_PM_KEEP | INST_PM_FORGET) &&
+          inst_prnmon_plan(1, 0, 1, 0, 0, 0) == (INST_PM_KEEP | INST_PM_FORGET),
+          "a registration naming another DLL, or none, is left with any DLL");
+    CHECK(inst_prnmon_plan(1, 1, 0, 1, 1, 0) == (INST_PM_KEEP | INST_PM_FORGET) &&
+          inst_prnmon_plan(1, 1, 0, 1, 0, 0) == (INST_PM_KEEP | INST_PM_FORGET),
+          "DLL bytes no receipt proves are left with the registration");
+    CHECK(inst_prnmon_plan(1, 1, 0, 0, 1, 0) == (INST_PM_KEY | INST_PM_FORGET),
+          "a missing DLL takes the key with the receipt's proof");
+    CHECK(inst_prnmon_plan(1, 1, 0, 0, 0, 0) == (INST_PM_KEEP | INST_PM_FORGET),
+          "a missing DLL without proof leaves the key");
+    CHECK(inst_prnmon_plan(0, 0, 0, 1, 1, 1) == (INST_PM_DLL | INST_PM_FORGET),
+          "after the restart the receipt alone removes the DLL");
+    CHECK(inst_prnmon_plan(0, 0, 0, 1, 1, 0) == (INST_PM_KEEP | INST_PM_FORGET) &&
+          inst_prnmon_plan(0, 0, 0, 1, 0, 0) == (INST_PM_KEEP | INST_PM_FORGET),
+          "a DLL beside no key is left unless the receipt proves it");
+    CHECK(inst_prnmon_plan(0, 0, 0, 0, 1, 0) == INST_PM_FORGET &&
+          inst_prnmon_plan(0, 0, 0, 0, 0, 0) == INST_PM_FORGET,
+          "nothing left: only the receipt goes");
+}
+
+/* Record 0250: the trusted inventory of shipped 98 and ME monitors. */
+static void test_prnmon_shipped(void)
+{
+    CHECK(inst_prnmon_shipped("8b464205fd08646f60f6d9dc1b736838a992fda7d82e9506ec109369772ae6bb") &&
+          inst_prnmon_shipped("45F2894CB3CCF85CB39475CECFF1F855BB35208386EA0096BC1F3FE0022C5E52"),
+          "released monitor bytes are in the inventory, any case");
+    CHECK(!inst_prnmon_shipped("8b464205fd08646f60f6d9dc1b736838a992fda7d82e9506ec109369772ae6ba") &&
+          !inst_prnmon_shipped("") && !inst_prnmon_shipped(NULL),
+          "other bytes are not");
+}
+#endif
+
 static void test_printer_command(void)
 {
     static const char exe[] = "C:\\WINDOWS\\RUNDLL32.EXE";
@@ -1654,6 +1710,10 @@ int main(void)
     test_names();
     test_printer();
     test_printer_command();
+#ifdef INST_PM_KEY
+    test_prnmon_plan();
+    test_prnmon_shipped();
+#endif
     test_class_pair();
     test_msc_set();
     test_switches();

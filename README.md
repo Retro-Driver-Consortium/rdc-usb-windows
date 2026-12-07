@@ -1,13 +1,13 @@
 # rdc-usb-windows
 
-Release 1 (0.1.4.0)
+Release 0.1.5.0
 
 rdc-usb-windows provides the Retro Driver Consortium's USB host controller drivers for Windows, with an installer and tools: xHCI (USB 3.x), EHCI (USB 2.0), and a connection manager for Thunderbolt 3 and USB4.
 
 Supported:
 
 - Windows 98 first edition, 98 SE, ME, 2000, XP, Server 2003, Vista, 7, 8, 8.1 and 10 (x86 and x64 where the system has both). On the first edition the drivers cover ordinary USB and EHCI; its limits are in [the installation guide](docs/using/install.md#windows-98-first-edition).
-- Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0, from 0.1.4.0, on rdc-winwdm, which you install first. The drivers work there as far as rdc-winwdm supports each system; the [limits](#windows-95-and-windows-nt-31-to-40) are below.
+- Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0, from 0.1.5.0, on rdc-winwdm, which you install first. The drivers work there as far as rdc-winwdm supports each system; the [limits](#windows-95-and-windows-nt-31-to-40) are below.
 - SuperSpeed and SuperSpeedPlus devices and hubs, and USB 2.0 and 1.1 devices and hubs, through xHCI.
 - USB 2.0 through EHCI on systems that have no EHCI driver of their own.
 - Thunderbolt 2 and 3 and USB4 docks, enclosures and NVMe drives, through the connection manager.
@@ -33,9 +33,10 @@ The class drivers live in rdc-usb-function-drivers; the package includes selecte
 
 | Windows | Controller drivers and connection manager |
 |---|---|
-| 98 first edition | `rdcuxhci.sys`, `rdcuehci.sys`, with the RDC mass storage drivers |
-| 98 SE, ME | `rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys` |
+| 98 first edition, 98 SE, ME | `rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys`; the first edition takes the INF in `98-me\fe` because it lacks `usbui.dll`, and gets the RDC mass storage drivers because it has none of its own |
 | 2000 SP4, XP SP3, XP x64 SP2, Server 2003 | `rdcuxhci.sys`, `rdcucm.sys` |
+| 2000 before SP4, XP first release | `rdcuxhci.sys`, `rdcuehci.sys` (Windows has no USB 2.0 driver there), `rdcucm.sys` |
+| XP SP1 and SP2, XP x64 and Server 2003 before the listed service pack, Vista before SP2, 7 before SP1 | `rdcuxhci.sys`, `rdcucm.sys`; 64-bit Vista and 7 need [test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
 | Vista SP2, 7 SP1 | `rdcuxhci.sys`, `rdcucm.sys`; 64-bit needs [test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
 | 8, 8.1, 10 below build 22000 | `rdcucm.sys` and optional `rdcuxhci.sys`; Windows keeps its own USB 3 driver unless you tick the USB drivers; x64 needs Secure Boot off and test-signing mode |
 | 95, NT 3.1 to 4.0 | On rdc-winwdm; see [below](#windows-95-and-windows-nt-31-to-40) |
@@ -97,7 +98,7 @@ On Vista and 7, F8 "Disable Driver Signature Enforcement" loads the drivers for 
 
 ### Installing from Windows 2000, XP or Server 2003 Setup
 
-The F6 floppy for text-mode Setup and the Recovery Console is planned for release 2. For installation media with nLite, NTLite or DISM, see the [integration guide](docs/using/integration.md).
+The F6 floppy for text-mode Setup and the Recovery Console is planned for a later release. For installation media with nLite, NTLite or DISM, see the [integration guide](docs/using/integration.md).
 
 ## Settings
 
@@ -109,7 +110,7 @@ The easiest way to change settings is the [RDC USB Tree](docs/using/usb-tree.md)
 
 ## Windows 95 and Windows NT 3.1 to 4.0
 
-Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.4.0. These systems have no WDM of their own, so this package's drivers run on rdc-winwdm 1.2, which provides WDM to them. Install rdc-winwdm first and restart, then run this package's Setup; where rdc-winwdm is missing, Setup stops before any change and says where to find it. [Installing on Windows 95 and NT 3.1 to 4.0](docs/using/install-winwdm.md)
+Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.5.0. These systems have no WDM of their own, so this package's drivers run on rdc-winwdm, which provides WDM to them. Install rdc-winwdm first and restart, then run this package's Setup; where rdc-winwdm is missing, Setup stops before any change and says where to find it. [Installing on Windows 95 and NT 3.1 to 4.0](docs/using/install-winwdm.md)
 
 The same x86 driver images as the Windows 98 SE and ME package's run there, from the `95` and `nt3-4` folders, with the RDC USB Tree, Safely Remove of USB disks and Thunderbolt and USB4 networking. What works on each system is what rdc-winwdm supports there; the full list of limits is on [the install page](docs/using/install-winwdm.md#limits-inherited-from-rdc-winwdm-12):
 
@@ -144,7 +145,7 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 
 The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues) and [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues).
 
-- 98 first edition: ordinary USB and EHCI only; USB boot is release 2.
+- 98 first edition: ordinary USB and EHCI only; USB boot is for a later release.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 - 64-bit Vista to 10: keep test-signing mode on while the drivers are installed.
 - Windows 95 and NT 3.1 to 4.0: the limits of rdc-winwdm on each system; [list](#windows-95-and-windows-nt-31-to-40).
@@ -155,9 +156,9 @@ Code arrives core by core (maintainers: "Any order, core by core"). Improvements
 
 This README says what the software does and carries no testing status.
 
-- [Release 1 roadmap](docs/roadmap.md): the phases and tasks with their state.
-- [Later roadmap](docs/roadmap-release-2.md): release 2 plans USB boot, including USB system-disk support for Windows 98 first edition.
-- Windows 95 and NT 3.1 to 4.0: from 0.1.4.0 on rdc-winwdm. [Install page](docs/using/install-winwdm.md)
+- [Roadmap](docs/roadmap.md): the phases and tasks with their state.
+- [Later roadmap](docs/roadmap-release-2.md): a later release plans USB boot, including USB system-disk support for Windows 98 first edition.
+- Windows 95 and NT 3.1 to 4.0: from 0.1.5.0 on rdc-winwdm. [Install page](docs/using/install-winwdm.md)
 
 ## Building
 
@@ -176,7 +177,7 @@ Put the kits in the git-ignored `tools/` directory; [the toolchain inventory](to
 scripts\build-all.cmd -ReleaseScope 98-up
 ```
 
-`-ReleaseScope 98-up` is the release 1 scope. The wrapper stops at the first failure. Full procedure: [Build and test](docs/build-and-test.md) and the [script index](scripts/README.md).
+0.1.5.0 is cut with `-ReleaseScope noboot`. The wrapper stops at the first failure. Full procedure: [Build and test](docs/build-and-test.md) and the [script index](scripts/README.md).
 
 ## Repository layout
 
@@ -214,7 +215,7 @@ This project is developed with substantial help from AI coding agents. The maint
 
 ## Licence
 
-Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
+Copyright (c) 2026 Retro Driver Consortium.
 
 The copyright line covers this repository's own code and documents (maintainers: "Retro Driver Consortium"). Documents carried from xHCI98 keep xHCI98's copyright line. [LICENSE-docs.md](LICENSE-docs.md)
 

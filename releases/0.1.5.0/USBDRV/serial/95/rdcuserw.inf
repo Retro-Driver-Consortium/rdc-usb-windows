@@ -1,0 +1,132 @@
+; rdcuserw.inf - rdcuser.sys, rdc-usb-function-drivers' serial front end (its
+; design record 0038), on Windows 95 and Windows NT 3.1 to 4.0 under
+; rdc-winwdm, as COM ports: the NT 3.1 to 4.0 upper side in the x86 image,
+; and the VCOMM side on Windows 95 (that repository's scripts\build-srfe.ps1).
+; The name, rdcuserw.inf, keeps this file apart from rdc-usb-function-drivers'
+; own serial INFs (rdcuser9.inf and rdcuser2.inf), which the Windows 98 and
+; later packages carry (design record 0053, section 11, the "w" of
+; rdcuxhcw.inf beside rdcuxhci.inf).
+;
+; The older systems' form (design record 0053, question 1108, (a)): one INF
+; for the driver, its undecorated models section alone, read by HOSTCTL on
+; NT (the ids of that section, the .NT install section and its .Services) and
+; by Windows 95's setup, which gives the devnode to WINWDM.386 through
+; DevLoader *WDMKIT and NTMPDriver (rdc-winwdm design record 0004, section
+; 3.9). No decorated models section: no system newer than these is to read
+; this file.
+;
+; The ids: the CDC ACM compatible id this project's hub drivers give an
+; interface of class 02, subclass 02 (src\wdm\ehci\usbdi.c, ClassIds;
+; src\wdm\rdcu_hcd_pdo.c, BusQueryCompatibleIDs), which serves every CDC ACM
+; board the serial core serves; and the hardware ids of the bridges the core
+; serves that do not report that class, the FTDI, Prolific PL2303 and
+; Silicon Labs CP210x rows of that repository's rdcuser9.inf. The composite
+; bridges among them - the FT4232H and the CP2105 and CP2108 - expose
+; several vendor-class interfaces, which the hub drivers split into
+; functions whose hardware ids carry &MI_nn (src\wdm\ehci\usbdi.c, VidPid),
+; so each of their interfaces has a row here beside the bare VID/PID id. The
+; manual model of rdcuser9.inf is not listed: no route on these systems
+; offers a manual selection, and scripts\check-wwinf.ps1 allows only USB ids
+; in a class driver's INF.
+;
+; It writes the driver's settings at their defaults, never over a value
+; already there: RdcUsbSerialMinPort 3, RdcUsbSerialRxTransfers 8 and
+; RdcUsbSerialRxSize 4096 on both systems, and RdcUsbSerialVcomm 1 on
+; Windows 95, which gives the ports to VCOMM there (that repository's
+; record 0013, section 7.1); Windows NT ignores RdcUsbSerialVcomm, so the
+; .NT section does not write it. docs\using\serial-ports.md documents them.
+;
+; ASCII only, CRLF line endings. scripts\build-class.ps1 writes the DriverVer
+; date in place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=Ports
+ClassGUID={4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/07/2026,0.1.5.0
+
+[DestinationDirs]
+RDCUSER.Copy=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rdcuser.sys=1
+
+[Manufacturer]
+%Mfg%=SerModels
+
+[SerModels]
+%Generic%=RDCUSER,USB\Class_02&SubClass_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_03
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6014
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6015
+%Pl2303%=RDCUSER,USB\VID_067B&PID_2303
+%Pl2303%=RDCUSER,USB\VID_067B&PID_2304
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23A3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23B3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23C3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23D3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23E3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23F3
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70&MI_00
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70&MI_01
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_00
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_01
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_02
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_03
+
+; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
+[RDCUSER]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=RDCUSER.AddReg
+
+[RDCUSER.Copy]
+rdcuser.sys
+
+[RDCUSER.AddReg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuser.sys
+HKR,,RdcUsbSerialMinPort,0x00000003,03,00,00,00
+HKR,,RdcUsbSerialRxTransfers,0x00000003,08,00,00,00
+HKR,,RdcUsbSerialRxSize,0x00000003,00,10,00,00
+HKR,,RdcUsbSerialVcomm,0x00000003,01,00,00,00
+
+; NT 3.1 to 4.0: HOSTCTL takes the .NT section and its service, the
+; function driver of the device (0x2).
+[RDCUSER.NT]
+CopyFiles=RDCUSER.Copy
+AddReg=RDCUSER.AddReg.NT
+
+[RDCUSER.AddReg.NT]
+HKR,,RdcUsbSerialMinPort,0x00010003,3
+HKR,,RdcUsbSerialRxTransfers,0x00010003,8
+HKR,,RdcUsbSerialRxSize,0x00010003,4096
+
+[RDCUSER.NT.Services]
+AddService=rdcuser,0x00000002,RDCUSER.Service
+
+[RDCUSER.Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcuser.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="Retro Driver Consortium drivers"
+Generic="USB serial port (CDC-ACM) (RDC)"
+Ftdi="FTDI USB serial (RDC)"
+Pl2303="Prolific PL2303 USB serial (RDC)"
+Cp210x="Silicon Labs CP210x USB serial (RDC)"
+ServiceDesc="USB serial driver (RDC)"

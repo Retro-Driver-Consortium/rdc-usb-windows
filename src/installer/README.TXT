@@ -638,7 +638,7 @@ to clear verified stale bindings.
 4. If the disk still has no letter, check that it has an MBR and a
    FAT16 or FAT32 partition.
 
-If the local INFs are missing, use USBDRV\UAS\98-ME in the extracted
+If the local INFs are missing, use the 98-ME folder of the extracted
 download. Keep the device that holds the Windows drive.
 
 On Windows 98 SE with a USB 2.0 (EHCI) controller, the first write to a

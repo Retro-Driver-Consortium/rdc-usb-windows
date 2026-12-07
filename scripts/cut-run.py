@@ -27,7 +27,7 @@ INSTALLER_SOURCE = "src/installer/rdcu_inst_eng.c"
 INSTALLER_ARRIVAL = "src/installer/ARRIVAL.tsv"
 INSTALLER_CLASS_TRUST = {
     "FN_TRUST_CERT_SHA256": "usbdrv/rdc-usb-function-drivers.cer",
-    "FN_TRUST_UAS_CAT_SHA256": "usbdrv/uas/nt-x64/rdcuas.cat",
+    "FN_TRUST_UAS_CAT_SHA256": "nt-x64/rdcuas.cat",
     "FN_TRUST_PAD_CAT_SHA256": "usbdrv/gamepad/nt-x64/rdcupad.cat",
     "FN_TRUST_MIDI_CAT_SHA256": "usbdrv/midi/nt-x64/rdcumidi.cat",
     "FN_TRUST_AUDIO_CAT_SHA256": "usbdrv/audio/nt-x64/rdcuaud.cat",

@@ -4,21 +4,26 @@
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
+The download carries a plain-text form of this guide, `INTEGRATE.TXT`, at its root (source: `docs/using/integrate.txt`). Keep the two in step. The download of 0.1.5.0 is cut with the scope `noboot`: it carries no `TXTSETUP.OEM`, no driver disk for text-mode Setup and no `BOOT` folder, so the sections below on the F6 floppy, on `BOOT\SETUP-NT` and on text-mode integration describe builds that carry them and are not for that download. In it, integrate the INFs as Plug and Play drivers.
+
 ## Which folder
 
 Choose the family that matches the target Windows. The controller and basic drivers are in the family folder at the package root. Offered drivers are in `USBDRV\<kind>\<family>\`, where each folder is a complete Have Disk set. The included function-driver files are from rdc-usb-function-drivers 0.1.1.0.
 
 | Folder | Windows | Holds |
 |---|---|---|
-| `98-me` | 98 SE, ME | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuehci.inf`, `rdcuehci.sys`; the storage driver `rdcumsc.inf`/`rdcumsc.sys` and bridge `rdcumsio.inf`/`rdcumsio.pdr` |
-| `nt-x86` | 32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuhlpr.sys`, `rdcuehci.inf`, `rdcuehci.sys` and the Basic floppy INF `rdcuflpn.inf` |
-| `nt-x64` | XP x64, Server 2003 x64, 64-bit Vista to 10 | `rdcuxhci.inf`, `rdcuxhci.sys` and the Basic floppy INF `rdcuflpn.inf`; when test-signed, `rdcuxhci.cat` and `rdcutest.cer` |
+| `95` | 95 | The drivers rdc-winwdm loads (`rdcuxhcw.inf`, `rdcuxhci.sys`, `rdcuehcw.inf`, `rdcuehci.sys`, `rdcuusbd.sys`, and the connection manager); no integration route |
+| `nt3-4` | NT 3.1 to 4.0 | The same set for rdc-winwdm; no integration route |
+| `98-me` | 98 SE, ME (`98-me\fe`: 98 first edition) | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuehci.inf`, `rdcuehci.sys`; the storage driver `rdcumsc.inf`/`rdcumsc.sys` and bridge `rdcumsio.inf`/`rdcumsio.pdr`; the UAS driver `rdcuas.inf`/`rdcuas.sys` and bridge `rdcuasio.inf`/`rdcuasio.pdr` |
+| `nt-x86` | 32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuhlpr.sys`, `rdcuehci.inf`, `rdcuehci.sys`, the UAS driver `rdcuas.inf`/`rdcuas.sys` and the Basic floppy INF `rdcuflpn.inf` |
+| `nt-x64` | XP x64, Server 2003 x64, 64-bit Vista to 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, the UAS driver `rdcuas.inf`/`rdcuas.sys` with its catalog `rdcuas.cat`, and the Basic floppy INF `rdcuflpn.inf`; when test-signed, `rdcuxhci.cat` and `rdcutest.cer` |
 
 When the installer build carries UAS (`INST_CARRIES_UAS`, task 11.30),
-select `rdcuas.inf` in `USBDRV\uas\nt-x86\` for a 32-bit NT image or in
-`USBDRV\uas\nt-x64\` for a 64-bit NT image. The 64-bit folder also
-contains the pinned release's test-signed driver and `rdcuas.cat`. The Windows 98 SE and ME set is in
-`USBDRV\uas\98-me\`, with its bridge (`rdcuasio.inf` and `rdcuasio.pdr`).
+select `rdcuas.inf` in the family folder, `nt-x86\` for a 32-bit NT image or
+`nt-x64\` for a 64-bit NT image. The 64-bit folder holds the pinned release's
+test-signed driver and `rdcuas.cat`, signed by rdc-usb-function-drivers'
+certificate, beside `rdcuxhci.inf` and its own catalog. The Windows 98 SE and ME set is in
+`98-me\`, with its bridge (`rdcuasio.inf` and `rdcuasio.pdr`).
 
 **Draft wording.** When included, `rdcuvdu.inf`, `rdcuvdu.sys` and the standalone viewer `RDCUCAM.EXE` are in `USBDRV\video\98-me\` and `USBDRV\video\nt-x86\`. Run the viewer directly from the matching folder without installation to preview the camera or take snapshots.
 
@@ -55,13 +60,13 @@ The INF-only packages bind drivers Windows already has, or that a storage pack h
 
 For the NT rows that use `<family>`, choose `nt-x86` or `nt-x64` to match the image. The Realtek card reader set for Windows 98 SE and ME is in `USBDRV\storage\98-me\`. Select `rdcurtsm.inf` there and keep the accompanying `rdcumsc.sys` in the same folder.
 
-When slipstreaming, select the applicable controller and Basic INFs in the root family folder and the applicable class and UAS INFs in their `USBDRV\<kind>\<family>\` folders. Add them as Plug and Play drivers. On Windows 98 SE and ME, use Device Manager after Windows Setup and browse to the same driver folder.
+When slipstreaming, select the applicable controller, Basic and UAS INFs in the root family folder and the applicable class INFs in their `USBDRV\<kind>\<family>\` folders. Add them as Plug and Play drivers. On Windows 98 SE and ME, use Device Manager after Windows Setup and browse to the same driver folder.
 
 USB Audio, when supplied by the function-drivers pin, is in
 `USBDRV\audio\<family>\`. Use `rdcuaud.inf` and keep the image beside it,
 with the function drivers' catalog in the x64 folder.
 
-The connection manager and Thunderbolt networking are in the family folder's `cm\` and `cm\tbnet\`. The installer and tools are in `tools\`. The manual USB audio test set is in `USBDRV\test\uac1\98-me\`.
+The connection manager and Thunderbolt networking are in the family folder's `cm\` and `cm\tbnet\`. `cm\rdcucmf.inx` is the connection manager's filter for the tunnel ports; it is named `.inx` so that a search of the folder never offers it for a bridge, and is not for integration. The installer and tools are in `tools\`. The manual USB audio test set is in `USBDRV\test\uac1\98-me\`.
 
 ## The F6 floppy
 
@@ -91,7 +96,8 @@ The Recovery Console, started from the CD, takes the floppy the same way (F6, th
 
 **Draft wording.** For release 1, copy the Windows CD with nLite and choose
 Drivers among the tasks. Add the controller and applicable EHCI INF from the
-root family folder as Plug and Play drivers. Add any applicable class or UAS INF
+root family folder as Plug and Play drivers, with the UAS INF from the same
+folder where it applies. Add any applicable class INF
 from its `USBDRV\<kind>\<family>\` folder as a Plug and Play driver. Write
 the image and start Setup from it.
 
@@ -103,7 +109,7 @@ nLite copies the CD to a folder, adds drivers to it and writes a new CD image. F
 1. Copy the Windows CD with nLite and choose Drivers among the tasks.
 2. On the Drivers page choose Insert, then Single driver, and pick `RDCUXHCI.INF` in the selected Setup folder.
 3. nLite reads `TXTSETUP.OEM` beside the INF. Choose the text-mode driver and the controller option for your media. For the locally assembled full 32-bit folder, choose "RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD)".
-4. Add the applicable EHCI and Basic INFs from the root family folder and the applicable class and UAS INFs from `USBDRV\<kind>\<family>\` as Plug and Play drivers.
+4. Add the applicable EHCI, Basic and UAS INFs from the root family folder and the applicable class INFs from `USBDRV\<kind>\<family>\` as Plug and Play drivers.
 5. Write the image and start Setup from it.
 
 See [Booting Windows from a USB disk](boot-usb.md) for media choices and installed-system conversion.
@@ -148,7 +154,7 @@ applicable filters and the Add/Remove Programs entry.
 1. Load the image (`install.wim`, and `boot.wim` for Setup itself) in NTLite.
 2. On the Drivers page choose Add, and pick `rdcuxhci.inf` in `nt-x86` or `nt-x64`, as the image is 32-bit or 64-bit; add it to each edition of `install.wim` wanted.
 3. Add it to `boot.wim` as well, to both its images (Windows PE and Setup), where a USB keyboard, mouse or stick on the USB 3 controller is needed during Setup itself; a machine whose Setup already serves the controller needs none there.
-4. Add the applicable class and UAS INFs to the intended images from `USBDRV\<kind>\nt-x86\` or `USBDRV\<kind>\nt-x64\`, matching the image.
+4. Add the applicable UAS INF from `nt-x86\` or `nt-x64\` and class INFs from `USBDRV\<kind>\nt-x86\` or `USBDRV\<kind>\nt-x64\` to the intended images, matching the image.
 5. Apply, and write the image.
 
 Windows 8, 8.1 and 10 have a USB 3 driver of their own: on those, integrate the driver only where it is wanted in place of Windows' own (below).
@@ -164,7 +170,7 @@ dism /Image:C:\work\mount /Add-Driver /Driver:C:\pkg\nt-x86\rdcuxhci.inf /ForceU
 dism /Unmount-Wim /MountDir:C:\work\mount /Commit
 ```
 
-Use the index of the edition you install and repeat for each; `nt-x64` for a 64-bit image. Repeat the Add-Driver step with the full path to each applicable class or UAS INF under `USBDRV\<kind>\<family>\`, for example `/Driver:C:\pkg\USBDRV\uas\nt-x86\rdcuas.inf` for a 32-bit Windows 7 image. Do the same for `boot.wim`, whose index 1 is Windows PE and index 2 is Setup, where the driver is needed during Setup. `/ForceUnsigned` is needed: the 32-bit package is unsigned, and the 64-bit package carries a test signature, which DISM does not take as a signature without it.
+Use the index of the edition you install and repeat for each; `nt-x64` for a 64-bit image. Repeat the Add-Driver step with the full path to the UAS INF in the family folder and to each applicable class INF under `USBDRV\<kind>\<family>\`, for example `/Driver:C:\pkg\nt-x86\rdcuas.inf` for a 32-bit Windows 7 image. Do the same for `boot.wim`, whose index 1 is Windows PE and index 2 is Setup, where the driver is needed during Setup. `/ForceUnsigned` is needed: the 32-bit package is unsigned, and the 64-bit package carries a test signature, which DISM does not take as a signature without it.
 
 ## 64-bit Windows Vista to 10: the test signature
 

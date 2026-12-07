@@ -14,7 +14,9 @@
  *
  * The ids: USB\VID_vvvv&PID_pppp with USB\VID_vvvv&PID_pppp&REV_rrrr ahead
  * of it, and the USB\Class_ compatible ids from the device descriptor
- * or, when bDeviceClass is 0 and there is one interface, from it. The
+ * or, when bDeviceClass is 0 and there is one interface, from it - or, for
+ * a device of class 02 on the NT family, from its first interface, as
+ * Windows' hub names it there (rdcu_usbid.h; design record 0251). The
  * instance id is the device's serial number string when it has a usable one
  * (HcdDeviceReadSerial, XhciFuncSerialId), with UniqueID TRUE, as usbhub
  * answers - so a device moved to another port keeps its devnode - and
@@ -81,6 +83,7 @@
 #include "xhci_hw.h"
 #include "xhci_dbg.h"
 #include "rdcu_ustor.h"
+#include "rdcu_usbid.h"
 
 static LONG hcdDevicePdoSerial;
 
@@ -416,6 +419,7 @@ static NTSTATUS hcdDeviceQueryId(PHCD_DEVICE_PDO pdo, PIRP irp,
     ULONG cls;
     ULONG sub;
     ULONG prot;
+    UCHAR cdc[3];
     PWCHAR out;
     const WCHAR *prefix;
 
@@ -476,6 +480,15 @@ static NTSTATUS hcdDeviceQueryId(PHCD_DEVICE_PDO pdo, PIRP irp,
 
     case BusQueryCompatibleIDs:
         hcdClassTriple(pdo, &cls, &sub, &prot);
+        /* A CDC device on the NT family: its first interface's triple, as
+         * Windows' hub gives it (rdcu_usbid.h; design record 0251). */
+        if (RdcuUsbIdCdc(RdcuPlatIsNt() ? 1UL : 0UL, pdo->DeviceDesc,
+                         pdo->Config, pdo->ConfigLength, cdc) ==
+            RDCU_USBID_CDC) {
+            cls = cdc[0];
+            sub = cdc[1];
+            prot = cdc[2];
+        }
         hcdPut(buf, &n, L"USB\\Class_");
         hcdPutHex(buf, &n, cls, 2);
         hcdPut(buf, &n, L"&SubClass_");

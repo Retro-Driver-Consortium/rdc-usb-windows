@@ -21,9 +21,39 @@ REQUIRED = {
     "setup.exe", "install.bat", "tools/rdcuinst/rdcuinst.exe",
     "98-me/rdcuehci.sys", "nt-x86/rdcuehci.sys",
     "nt-x86/rdcuflpn.inf", "nt-x64/rdcuflpn.inf",
-    "98-me/rdcumsc.sys", "usbdrv/uas/98-me/rdcuas.sys", "usbdrv/printer/98-me/rdcuprnm.inf",
-    "usbdrv/uas/nt-x86/rdcuas.sys", "usbdrv/cdc/nt-x86/rdcucdc.inf", "usbdrv/cdc/nt-x64/rdcucdc.inf",
+    "98-me/rdcumsc.sys", "usbdrv/printer/98-me/rdcuprnm.inf",
+    "usbdrv/cdc/nt-x86/rdcucdc.inf", "usbdrv/cdc/nt-x64/rdcucdc.inf",
 }
+# The UAS set: from 0.1.5.0 in the family folders, all nine members (design
+# record 0072, section 2.2); before, under usbdrv/uas/, of which the earlier
+# check required the two x86 images.
+UAS_FAMILY = {
+    "98-me/rdcuas.inf", "98-me/rdcuas.sys", "98-me/rdcuasio.inf", "98-me/rdcuasio.pdr",
+    "nt-x86/rdcuas.inf", "nt-x86/rdcuas.sys",
+    "nt-x64/rdcuas.inf", "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat",
+}
+UAS_FAMILY_FROM = (0, 1, 5, 0)
+# INTEGRATE.TXT rides at the root of every download from 0.1.5.0 on.
+INTEGRATE_FROM = (0, 1, 5, 0)
+# The published downloads of the 98-up scope, which carry no boot/: read by
+# version without a scope, they are read in it.
+PUBLISHED_98UP = {"0.1.1.0", "0.1.2.0", "0.1.3.0", "0.1.4.0"}
+UAS_EARLIER = {"usbdrv/uas/98-me/rdcuas.sys", "usbdrv/uas/nt-x86/rdcuas.sys"}
+REQUIRED |= UAS_FAMILY
+
+
+def check_uas_layout(names, uas_family):
+    """The UAS members in the place the archive's version puts them."""
+    if not uas_family:
+        stray = sorted(name for name in names if PurePosixPath(name).name.startswith("rdcuas")
+                       and not name.startswith("usbdrv/uas/"))
+        if stray:
+            raise ValueError(f"UAS files outside usbdrv/uas/ in an earlier download: {stray}")
+        return
+    stray = sorted(name for name in names if name.startswith("usbdrv/uas/") or
+                   (PurePosixPath(name).name.startswith("rdcuas") and name not in UAS_FAMILY))
+    if stray:
+        raise ValueError(f"UAS files outside the family folders: {stray}")
 
 
 def digest(stream):
@@ -91,7 +121,14 @@ def check_scoped_tree(root, scope="98-up"):
             check_scoped_setup(name, path.read_bytes())
 
 
-def extract(archive, target, deny=None, published=False, require_fe=True):
+def ascii_crlf(data):
+    """Plain text of a download root: ASCII, every line ended by CR LF, no bare CR or LF."""
+    return (data.isascii() and not data.translate(None, b"\t\r\n").translate(None, bytes(range(32, 127)))
+            and data.endswith(b"\r\n")
+            and data.count(b"\n") == data.count(b"\r") == data.count(b"\r\n"))
+
+
+def extract(archive, target, deny=None, published=False, require_fe=True, uas_family=True, integrate=False):
     with zipfile.ZipFile(archive) as z:
         entries = {}
         for entry in z.infolist():
@@ -113,20 +150,29 @@ def extract(archive, target, deny=None, published=False, require_fe=True):
         if empty:
             raise ValueError(f"Empty release entries: {sorted(empty)}")
         required = REQUIRED | ({"boot/readme.txt"} if deny is None else set())
+        if not uas_family:
+            required = (required - UAS_FAMILY) | UAS_EARLIER
         if published:
             required |= PUBLISHED_ROOT
         required |= TREE_REQUIRED
+        if integrate:
+            required.add("integrate.txt")
         if require_fe:
             required.add("98-me/fe/rdcuxhci.inf")
         if not required <= entries.keys():
             raise ValueError(f"Incomplete release base: {sorted(required - entries.keys())}")
+        check_uas_layout(entries, uas_family)
+        if integrate and not ascii_crlf(z.read(entries["integrate.txt"])):
+            raise ValueError("INTEGRATE.TXT must be ASCII with CRLF line endings")
         if deny is not None:
             required = {
                 "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf",
-                "98-me/rdcumsio.pdr", "usbdrv/uas/98-me/rdcuasio.pdr",
+                "98-me/rdcumsio.pdr",
                 "nt-x86/rdcuxhci.sys", "nt-x86/rdcuxhci.inf", "nt-x86/rdcuhlpr.sys",
-                "nt-x64/rdcuxhci.sys", "nt-x64/rdcuxhci.inf", "usbdrv/uas/nt-x64/rdcuas.sys",
+                "nt-x64/rdcuxhci.sys", "nt-x64/rdcuxhci.inf",
             }
+            required |= ({"98-me/rdcuasio.pdr", "nt-x64/rdcuas.sys"} if uas_family else
+                         {"usbdrv/uas/98-me/rdcuasio.pdr", "usbdrv/uas/nt-x64/rdcuas.sys"})
             tools = ("rdcudi", "rdcuwiz", "rdcuscr", "rdcufin",
                      "rdcuin64", "rdcuwz64", "rdcusc64", "rdcufn64")
             required.update(f"tools/rdcuinst/{name}.exe" for name in tools)
@@ -165,11 +211,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path)
     p.add_argument("destination", type=Path, help="New extraction directory")
-    p.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
+    p.add_argument("--release-scope", choices=("full", "98-up", "noboot"),
+                   help="Default: 98-up for the published versions 0.1.1.0 to 0.1.4.0 "
+                        "(those downloads carry no boot/), else full")
     p.add_argument("--version", help="Read the published download of this version")
     a = p.parse_args()
     if a.version and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", a.version):
         p.error("--version must have four numeric components")
+    if a.release_scope is None:
+        a.release_scope = "98-up" if a.version in PUBLISHED_98UP else "full"
     for path in a.out.iterdir():
         if path.is_file() and path.name.lower().endswith(("-external.zip", "-external.zip.sha256")):
             p.exit(1, f"FAIL: unexpected external download: {path.name}\n")
@@ -188,8 +238,11 @@ def main():
     # published filename is the original 0.1.1.0 download.
     require_fe = (tuple(map(int, a.version.split("."))) >= (0, 1, 3, 0)
                   if a.version else not published)
+    uas_family = (tuple(map(int, a.version.split("."))) >= UAS_FAMILY_FROM
+                  if a.version else not published)
+    integrate = bool(a.version) and tuple(map(int, a.version.split("."))) >= INTEGRATE_FROM
     payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published,
-                                require_fe=require_fe)
+                                require_fe=require_fe, uas_family=uas_family, integrate=integrate)
     (target / SUMS).write_bytes(manifest)
     check_tree(target, payload, deny)
 

@@ -4,7 +4,27 @@ These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13
 
 Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
 
-See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, and the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed since.
+See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since.
+
+## Changes in 0.1.5.0
+
+**Draft wording for 0.1.5.0.** See also the [0.1.5.0 release notes](release-notes-0.1.5.0.md). The download is cut with the scope `noboot`: it carries `95\` and `nt3-4\`, and Windows 95 and NT 3.1 to 4.0 are supported as in 0.1.4.0. Booting Windows from a USB disk is not in this release; it comes in a later release.
+
+- **USB printer monitor, uninstall.** On Windows 95, 98 first edition, 98 SE and ME, uninstall removes the "USB Printer Port (RDC)" registration and `rdcuprmn.dll` when Setup can show both are this package's, and leaves in place anything it cannot show is this package's (issue 0087, design record 0250).
+- **RDC USB Settings.** The row for `RdcUsbUasMaxRequestKB`, the UAS request ceiling on Windows 98 SE and ME, is shown and set in the window. Every registry setting the drivers and tools read was audited against its INF default, type, range and Settings row.
+- **Compatible ids on the NT family.** A device that is one whole CDC device takes the compatible ids of its first interface, as Windows' hub names it. Windows 98, ME and systems the driver cannot identify keep the ids they had. `rdcuehci.sys` reports `USB\COMPOSITE` on the NT family only for a device of a single configuration (design record 0251).
+- **Where UAS is in the download.** The UAS driver is in `98-me\`, `nt-x86\` and `nt-x64\`, beside the controller drivers. There is no `USBDRV\uas` in the download; `USBDRV\uas\<family>` is only the install folder's Have Disk copy.
+- **INTEGRATE.TXT** at the root of the download says which folder is for which Windows, how to add the drivers with nLite, NTLite and DISM, and what to run after an integrated install.
+- **Field report.** `tools\rdcuqual\QUALREP.BAT` is the field-report batch file for the RDCUQUAL probe. The bug report form on GitHub asks for the Windows version, download folder, install route, controller, USB Tree report, Setup log and the probe's output.
+- **Release cut.** The cut checks the readme and package texts against the release scope, so a text cannot name a folder or claim a system the scope leaves out (here, USB boot).
+- The function drivers are those of rdc-usb-function-drivers 0.1.5.0 (pin 70f45ec2): on Windows 98 SE and ME the UAS driver turns each finished piece inline and removes one deferred hop per piece, measured in the emulator at 0 to about 16 percent more throughput, of the order of the run-to-run spread, with no hardware times yet; CDC serial ports bind by the ACM protocol, so an RNDIS control interface is not given to a serial driver; the RNDIS INF is unchanged apart from its version stamp.
+
+### Known limits
+
+- **Windows 98 SE and ME, UAS throughput.** UAS throughput remains a known limit in 0.1.5.0. Earlier Windows 98 SE runs reached about 80 to 90 MB/s. xHCI98 reached about 200 MB/s on the same laptop and drive. The gap is not closed by this release. See [issue 0079](../issues/0079-w98me-uas-throughput.md).
+- **Windows 95 after restart.** See [issue 0082](../issues/0082-w95-osr2-restart-driver-disk-prompts.md) and the [0.1.4.0 known issues](release-notes-0.1.4.0.md#known-issues).
+- On Windows 2000, a single-configuration CDC ACM board with an interface association is named composite by `rdcuehci.sys` where Windows' own hub keeps it whole; recorded, not changed (design record 0251).
+- The limits rdc-winwdm 1.2 lists for Windows 95 and NT 3.1 to 4.0, named in the [0.1.4.0 notes](release-notes-0.1.4.0.md).
 
 ## Changes in 0.1.4.0
 
@@ -116,9 +136,9 @@ The maintainers approved the wording and download names inventoried at the revis
 
 Extract either download into its own folder. Both have `readme.txt`, `LICENSE`, `LICENSE-docs.md` and `SHA256.TXT` at the root.
 
-The controller and basic drivers are in `98-me\`, `nt-x86\` or `nt-x64\`, with the basic drivers beside `rdcuxhci.inf` and the connection manager under `cm\`. Setup installs a basic driver by default when Windows has no driver for that function.
+The controller and basic drivers are in `95\`, `nt3-4\`, `98-me\`, `nt-x86\` or `nt-x64\`, with the basic drivers and the UAS driver beside `rdcuxhci.inf` (UAS in `98-me\`, `nt-x86\` and `nt-x64\`) and the connection manager under `cm\`. `INTEGRATE.TXT` at the root says which folder is for which Windows. Setup installs a basic driver by default when Windows has no driver for that function.
 
-Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kind>\<family>\`. Each folder is a complete Have Disk set. UAS is an offered class driver in `USBDRV\uas\<family>\` when carried. Its box starts ticked on applicable systems when you choose the USB 3 (xHCI) driver on the earlier page. Otherwise it starts unticked, and Setup greys it out when the build omits UAS. The other offered drivers start unticked. The webcam driver and its viewer, when included, are under `USBDRV\video\`. The manual USB audio test set is under `USBDRV\test\uac1\98-me\`.
+Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kind>\<family>\`. Each folder is a complete Have Disk set. UAS is carried beside the controller drivers, not under `USBDRV\`; `USBDRV\uas\<family>\` is only the install folder's Have Disk copy. Its box starts ticked on applicable systems when you choose the USB 3 (xHCI) driver on the earlier page. Otherwise it starts unticked, and Setup greys it out when the build omits UAS. The other offered drivers start unticked. The webcam driver and its viewer, when included, are under `USBDRV\video\`. The manual USB audio test set is under `USBDRV\test\uac1\98-me\`.
 
 ## Before you install
 
@@ -176,7 +196,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
   2. For the `RDCUUAS\IosDisk` child, use the hardware wizard or Update Driver with `rdcuasio.inf` from the same folder. Restart again.
   3. If the disk still has no letter, check that it has an MBR and a FAT16 or FAT32 partition.
 
-  If the local INFs are missing, use `USBDRV\UAS\98-ME` in the extracted download. Keep the device that holds the Windows drive. See [issue 0064](../issues/0064-w98se-uas-driver-staging.md).
+  If the local INFs are missing, use the `98-me\` folder of the extracted download. Keep the device that holds the Windows drive. See [issue 0064](../issues/0064-w98se-uas-driver-staging.md).
 
 ### Windows 98 SE
 

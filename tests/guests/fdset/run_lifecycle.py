@@ -428,16 +428,16 @@ def main(argv=None):
             setattr(a, arg, str(path.resolve()))
     if not Path(a.qemu).with_name('qemu-img.exe').is_file() and not shutil.which('qemu-img'):
         parser.error('qemu-img is missing')
-    rel = 'USBDRV/uas/' + family(a.guest) + '/rdcuas.sys'
-    catalog = a.package / 'USBDRV/uas/nt-x64/rdcuas.cat'
+    rel = family(a.guest) + '/rdcuas.sys'
+    catalog = a.package / 'nt-x64/rdcuas.cat'
     try:
         build = fresh.verify_package(a.package, a.package_manifest, a.package_manifest_sha256)
         if q.sha256_file(a.base) != BASE_HASHES[a.guest]:
             raise ValueError('base hash differs from the staging record')
         hashes = [q.sha256_file(a.package / rel)]
-        required = ['USBDRV/uas/' + family(a.guest) + '/rdcuas.inf']
+        required = [family(a.guest) + '/rdcuas.inf']
         if a.guest in WIN9X:
-            required += ['USBDRV/uas/98-me/' + name for name in ('rdcuasio.inf', 'rdcuasio.pdr')]
+            required += ['98-me/' + name for name in ('rdcuasio.inf', 'rdcuasio.pdr')]
             if a.guest == '98se':
                 required += ['98-me/' + name for name in
                              ('rdcumsc.inf', 'rdcumsc.sys', 'rdcumsio.inf', 'rdcumsio.pdr')]

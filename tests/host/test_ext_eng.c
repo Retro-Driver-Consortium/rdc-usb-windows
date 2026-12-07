@@ -541,8 +541,22 @@ static int find9x, failPlacedDelete, unreadUasSelection;
 static const char unaCabsGlob[] = "\\\\SERVER\\WIN98\\*.CAB";
 static int unaFixtureCabs, unaFixtureTimeout, unaFixtureStarts;
 static DWORD unaFixtureWait;
+/* The USB Printer Port (RDC) monitor and its receipt (record 0250). */
+#define PRN_KEY_PATH "System\\CurrentControlSet\\Control\\Print\\Monitors\\USB Printer Port (RDC)"
+#define PRN_DLL_NAME "rdcuprmn.dll"
+static int prnFixture, prnDeletes, prnReceiptWrites, prnLocked, prnSwapOnDelete;
+static LONG prnKeyOpen, prnDriverQuery, prnInfo, prnDelete;
+static LONG prnReceiptQuery, prnReceiptSet, prnForget, prnPlacedOpen;
+static const char *prnDriver;
+static DWORD prnSubkeys;
+static char prnReceipt[80];
+static HKEY prnKey = (HKEY)&prnSubkeys, prnPlacedKey = (HKEY)prnReceipt;
+static const char prnDll[] = "C:\\WIN\\SYSTEM\\rdcuprmn.dll";
 static int delete_file(const char *path)
 {
+    if (prnLocked && inst_eq(path, prnDll)) {
+        return 0;
+    }
     if (imageLocked && inst_eq(path, "C:\\WIN\\System32\\drivers\\rdcuas.sys")) {
         return 0;
     }
@@ -704,6 +718,16 @@ static unsigned uas_mw_bit(const char *name)
 
 static LONG RegDeleteValueA(HKEY key, const char *name)
 {
+    if (key == prnPlacedKey && inst_eq(name, PRN_DLL_NAME)) {
+        if (prnForget != ERROR_SUCCESS) {
+            return prnForget;
+        }
+        if (!prnReceipt[0]) {
+            return ERROR_FILE_NOT_FOUND;
+        }
+        prnReceipt[0] = '\0';
+        return ERROR_SUCCESS;
+    }
     if (key == uasMwKey) {
         unsigned bit = uas_mw_bit(name);
         if ((uasMwSaved & bit) == 0) {
@@ -780,6 +804,17 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
 
     (void)z;
     (void)access;
+    if (inst_eq(key, PRN_KEY_PATH) && (prnFixture || monitorDriver == NULL)) {
+        if (!prnFixture || prnKeyOpen != ERROR_SUCCESS) {
+            return prnFixture ? prnKeyOpen : ERROR_FILE_NOT_FOUND;
+        }
+        *outKey = prnKey;
+        return ERROR_SUCCESS;
+    }
+    if (inst_eq(key, INST_PLACED9X_KEY)) {
+        *outKey = prnPlacedKey;
+        return prnPlacedOpen;
+    }
     if (h == HKEY_LOCAL_MACHINE && inst_eq(key, INST_MW_KEY)) {
         if (!uasMwKeyPresent) {
             return ERROR_FILE_NOT_FOUND;
@@ -981,6 +1016,25 @@ static LONG RegQueryInfoKeyA(HKEY key, char *cls, DWORD *clsLen, DWORD *reserved
 {
     (void)cls; (void)clsLen; (void)reserved; (void)maxSubkey; (void)maxClass;
     (void)maxName; (void)maxValue; (void)security; (void)writeTime;
+    if (key == prnPlacedKey) {
+        if (subkeys != NULL) {
+            *subkeys = 0;
+        }
+        if (values != NULL) {
+            *values = prnReceipt[0] != '\0' || prnReceiptQuery != ERROR_SUCCESS;
+        }
+        return ERROR_SUCCESS;
+    }
+    if (key == prnKey) {
+        if (prnInfo != ERROR_SUCCESS) {
+            return prnInfo;
+        }
+        *subkeys = prnSubkeys;
+        if (values != NULL) {
+            *values = 2;
+        }
+        return ERROR_SUCCESS;
+    }
     if (key == uasMwKey) {
         unsigned i;
         *subkeys = *values = 0;
@@ -1041,6 +1095,24 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
                              DWORD *type, BYTE *data, DWORD *bytes)
 {
     (void)reserved;
+    if (key == prnKey && inst_eq(name, "Driver")) {
+        if (prnDriverQuery != ERROR_SUCCESS) {
+            return prnDriverQuery;
+        }
+        return prnDriver == NULL ? ERROR_FILE_NOT_FOUND :
+               mock_reg_query(prnDriver, (DWORD)strlen(prnDriver) + 1,
+                              REG_EXPAND_SZ, type, data, bytes);
+    }
+    if (key == prnPlacedKey) {
+        if (!inst_eq(name, PRN_DLL_NAME)) {
+            return ERROR_FILE_NOT_FOUND;
+        }
+        if (prnReceiptQuery != ERROR_SUCCESS) {
+            return prnReceiptQuery;
+        }
+        return prnReceipt[0] ? mock_reg_text(prnReceipt, type, data, bytes) :
+                               ERROR_FILE_NOT_FOUND;
+    }
     if (key == uasMwKey) {
         DWORD value = 0;
         if ((uasMwSaved & uas_mw_bit(name)) == 0) {
@@ -1242,6 +1314,24 @@ static LONG RegEnumKeyExA(HKEY key, DWORD index, char *name, DWORD *len,
 static LONG RegDeleteKeyA(HKEY root, const char *key)
 {
     (void)root;
+    if (inst_eq(key, INST_PLACED9X_KEY)) {
+        CHECK(!prnReceipt[0] && prnReceiptQuery == ERROR_SUCCESS,
+              "the placement key goes only when empty");
+        return ERROR_SUCCESS;
+    }
+    if (inst_eq(key, PRN_KEY_PATH)) {
+        CHECK(prnFixture && prnSubkeys == 0 && prnKeyOpen == ERROR_SUCCESS,
+              "only a monitor key without subkeys is deleted");
+        prnDeletes++;
+        if (prnDelete != ERROR_SUCCESS) {
+            return prnDelete;
+        }
+        prnKeyOpen = ERROR_FILE_NOT_FOUND;
+        if (prnSwapOnDelete && fx_file(prnDll) != NULL) {
+            strcpy(fx_file(prnDll)->sha, oldHash);
+        }
+        return ERROR_SUCCESS;
+    }
     if (root == HKEY_LOCAL_MACHINE && inst_eq(key, INST_MW_KEY)) {
         CHECK(uasMwKeyPresent && !uasMwSaved, "remove only the empty machine key");
         uasMwKeyPresent = 0;
@@ -1295,6 +1385,16 @@ static LONG RegDeleteKeyA(HKEY root, const char *key)
 static LONG RegSetValueExA(HKEY h, const char *n, DWORD z, DWORD t, const BYTE *b, DWORD count)
 {
     (void)z;
+    if (h == prnPlacedKey && inst_eq(n, PRN_DLL_NAME)) {
+        CHECK(count > 0 && t == REG_SZ && b[count - 1] == 0,
+              "the monitor receipt is one REG_SZ hash");
+        prnReceiptWrites++;
+        if (prnReceiptSet != ERROR_SUCCESS) {
+            return prnReceiptSet;
+        }
+        inst_copy(prnReceipt, (const char *)b, sizeof(prnReceipt));
+        return ERROR_SUCCESS;
+    }
     if (h == hlprRestartKey) {
         DWORD *value = inst_eq(n, "Load") ? &hlprLoadValue : &hlprReplaceValue;
         CHECK(t == REG_DWORD && count == sizeof(*value),
@@ -3023,6 +3123,10 @@ static LONG RegCreateKeyExA(HKEY k, const char *path, DWORD r, char *cls, DWORD 
                             DWORD access, void *sa, HKEY *outKey, DWORD *disp)
 {
     (void)k; (void)r; (void)cls; (void)sa; (void)disp;
+    if (inst_eq(path, INST_PLACED9X_KEY)) {
+        *outKey = prnPlacedKey;
+        return ERROR_SUCCESS;
+    }
     if (inst_eq(path, hlprRestartPath)) {
         CHECK(opt == REG_OPTION_VOLATILE && access == KEY_SET_VALUE,
               "helper restart values expire at boot");
@@ -3191,6 +3295,7 @@ static int devicepath_update(const char *dir)
     return 0;
 }
 static int legacy_dir(char *p, size_t n);
+static int placed9x_forget(const char *fn);
 static void local_remove(const char *p);
 static int fn_remove_needed(int row);
 static int cls_unit_copied(int u, int k);
@@ -4372,6 +4477,13 @@ static void reset(int nt)
     padNtMpDriver = padInfSection = classFixtureDescription = NULL;
     padImagePath = "System32\\Drivers\\rdcupad.sys";
     applyImagePath = monitorDriver = NULL;
+    prnFixture = prnDeletes = prnReceiptWrites = prnLocked = prnSwapOnDelete = 0;
+    prnKeyOpen = ERROR_FILE_NOT_FOUND;
+    prnDriverQuery = prnInfo = prnDelete = ERROR_SUCCESS;
+    prnReceiptQuery = prnReceiptSet = prnForget = prnPlacedOpen = ERROR_SUCCESS;
+    prnDriver = NULL;
+    prnSubkeys = 0;
+    prnReceipt[0] = '\0';
     applyQueuedNt[0] = applyQueued9x[0] = '\0';
     frontLocked = frontUndoFails = frontQueueFails = frontQueueRecovery = storageFixture = 0;
     videoFixture = videoBinds = videoStages = 0;
@@ -7508,6 +7620,404 @@ static void test_unverified_printer_monitor(void)
     }
 }
 
+/* Record 0250: the 98 FE, SE and ME uninstall of the RDC monitor. */
+static const char prnStaged[] = "C:\\RDC\\USBDRV\\98-ME\\rdcuprmn.dll";
+static const char prnJournal[] = "C:\\RDC\\RDCUINST.LST";
+static const char prnSide[] = "C:\\WIN\\SYSTEM\\rdcuprmn.IN$";
+/* The 0.1.4.0 release's 98-me rdcuprmn.dll, in the trusted inventory. */
+static const char prnShipped[] =
+    "8B464205FD08646F60F6D9DC1B736838A992FDA7D82E9506EC109369772AE6BB";
+
+static void prn_setup(const char *dllHash)
+{
+    reset(0);
+    prnFixture = 1;
+    prnKeyOpen = ERROR_SUCCESS;
+    prnDriver = "rdcuprmn.dll";
+    if (dllHash != NULL) {
+        fx_add(prnDll, dllHash);
+    }
+}
+
+static int prn_untouched(const char *dllHash)
+{
+    return prnDeletes == 0 && prnKeyOpen == ERROR_SUCCESS &&
+           file_state(prnDll) == (dllHash != NULL) &&
+           (dllHash == NULL || inst_eq(fx_file(prnDll)->sha, dllHash));
+}
+
+/* The whole 98 SE and ME uninstall over recorders for its other steps:
+ * fx9Changes counts each step that changes the system. */
+static int fx9Changes, fx9Stopped;
+static int fx9_yes(void) { return 1; }
+static int fx9_change(void) { fx9Changes += !opts.List; return 1; }
+static int fx9_change_list(int list) { fx9Changes += !list; return 1; }
+static int fx9_rename(char *what, size_t cap) { (void)cap; what[0] = '\0'; return 0; }
+static int fx9_orphan(int remove) { fx9Changes += remove && !opts.List; return 0; }
+static int fx9_trigger(const char *command) { (void)command; fx9Changes += !opts.List; return 1; }
+static int fx9_dp(const char *update) { (void)update; fx9Changes += !opts.List; return 1; }
+static int fx9_infs(int list, void *a, void *b) { (void)a; (void)b; fx9Changes += !list; return 1; }
+static int fx9_pfw(int mode) { (void)mode; fx9Changes += !opts.List; return 1; }
+static void fx9_files(int list) { fx9Changes += !list; }
+static int fx9_none(int row) { (void)row; return 0; }
+static int fx9_pdr_row(const INST_PDR *r, int list) { (void)r; fx9Changes += !list; return 1; }
+static void fx9_pdr(int list) { fx9Changes += !list; }
+static int fx9_front(int list) { (void)list; return 1; }
+static void fx9_front_sys(int list) { fx9Changes += !list; }
+static int fx9_names(int remove) { fx9Changes += remove; return 1; }
+static void fx9_finish(int how) { (void)how; fx9Changes += !opts.List; }
+static int fx9_stop(const char *why)
+{
+    fx9Stopped = 1;
+    out("stopped: %s\n", why);
+    return INST_EXIT_FAILED;
+}
+#define warn_uninstall fx9_yes
+#define sys_9x_withdraw fx9_change
+#define rename_pending_9x fx9_rename
+#define tmp_orphan_9x fx9_orphan
+#define remove_9x_devnodes fx9_change
+#define uas_boot_trigger fx9_trigger
+#define recover_controller_inf_9x fx9_yes
+#define recover_uas_inf_9x fx9_yes
+#define devicepath_update fx9_dp
+#define copies_remove_all fx9_change
+#define infs_9x fx9_infs
+#define pfw_run fx9_pfw
+#define files_9x fx9_files
+#define fn_recorded_or_unread fx9_none
+#define pdr_remove_row fx9_pdr_row
+#define pdr_remove fx9_pdr
+#define stor_front_inf fx9_front
+#define stor_front_sys fx9_front_sys
+#define other_uninstall fx9_yes
+#define names_reconcile fx9_names
+#define stale_usb_prune fx9_yes
+#define finish_remove fx9_finish
+#define stop_uninstall fx9_stop
+#include "ext_eng_uninstall9x.h"
+#undef warn_uninstall
+#undef sys_9x_withdraw
+#undef rename_pending_9x
+#undef tmp_orphan_9x
+#undef remove_9x_devnodes
+#undef uas_boot_trigger
+#undef recover_controller_inf_9x
+#undef recover_uas_inf_9x
+#undef devicepath_update
+#undef copies_remove_all
+#undef infs_9x
+#undef pfw_run
+#undef files_9x
+#undef fn_recorded_or_unread
+#undef pdr_remove_row
+#undef pdr_remove
+#undef stor_front_inf
+#undef stor_front_sys
+#undef other_uninstall
+#undef names_reconcile
+#undef stale_usb_prune
+#undef finish_remove
+#undef stop_uninstall
+
+static int prn_run_9x(void)
+{
+    fx9Changes = fx9Stopped = 0;
+    flagFailed = flagSteps = flagRestart = 0;
+    return real_run_uninstall_9x_locked();
+}
+
+/* Through the uninstall's entry point, on any revision of it. */
+static void test_printer_monitor_entry_9x(void)
+{
+    /* Owned and loaded: the run unregisters it; the spooler holds the DLL,
+     * so the run after the restart removes it. */
+    prn_setup(prnShipped);
+    prnLocked = 1;
+    prn_run_9x();
+    CHECK(prnKeyOpen == ERROR_FILE_NOT_FOUND && file_state(prnDll) == 1 && flagRestart,
+          "uninstall unregisters the loaded RDC monitor and asks for a restart");
+    prnLocked = 0;
+    prn_run_9x();
+    CHECK(prnKeyOpen == ERROR_FILE_NOT_FOUND && file_state(prnDll) == 0 && !flagSteps,
+          "the uninstall after the restart removes the RDC monitor DLL");
+
+    /* An unreadable reading changes nothing at all. */
+    prn_setup(prnShipped);
+    prnDriverQuery = ERROR_ACCESS_DENIED;
+    prn_run_9x();
+    CHECK(fx9Stopped && fx9Changes == 0 && prn_untouched(prnShipped),
+          "an unreadable monitor reading stops the uninstall before any change");
+
+    /* Foreign bytes at the RDC name, a staged copy of the same bytes listed
+     * in the installed folder: the DLL and its registration stay. */
+    prn_setup(oldHash);
+    release_text(prnJournal, "USBDRV\\98-ME\\rdcuprmn.dll\r\nEND\r\n", oldHash);
+    fx_add(prnStaged, oldHash);
+    prn_run_9x();
+    CHECK(prn_untouched(oldHash) && !fx9Stopped,
+          "foreign bytes are kept even when the staged copy matches them");
+
+    /* A foreign registration and its DLL stay. */
+    prn_setup(oldHash);
+    prnDriver = "foreign.dll";
+    prn_run_9x();
+    CHECK(prn_untouched(oldHash) && !fx9Stopped && !flagSteps,
+          "a foreign monitor and its DLL are preserved");
+
+    /* Subkeys hold the key; once they are gone, a later run removes the
+     * monitor with no receipt and no staged copy. */
+    prn_setup(prnShipped);
+    prnSubkeys = 1;
+    prn_run_9x();
+    CHECK(prn_untouched(prnShipped) && flagSteps,
+          "a monitor key with subkeys is kept with its DLL");
+    prnSubkeys = 0;
+    prn_run_9x();
+    CHECK(prnKeyOpen == ERROR_FILE_NOT_FOUND && file_state(prnDll) == 0 && !flagSteps,
+          "the held monitor is removed once its subkeys are gone");
+
+    /* /list changes nothing. */
+    prn_setup(prnShipped);
+    opts.List = 1;
+    prn_run_9x();
+    opts.List = 0;
+    CHECK(prn_untouched(prnShipped) && fx9Changes == 0 && !fx9Stopped,
+          "/list leaves the monitor and everything else in place");
+
+    /* A receipt for bytes no release shipped (an earlier build could
+     * write one) proves nothing, the DLL there or gone. */
+    prn_setup(newHash);
+    strcpy(prnReceipt, newHash);
+    prn_run_9x();
+    CHECK(prn_untouched(newHash) && !fx9Stopped,
+          "an unlisted receipt does not remove its DLL or registration");
+    prn_setup(NULL);
+    strcpy(prnReceipt, newHash);
+    prn_run_9x();
+    CHECK(prn_untouched(NULL) && !fx9Stopped,
+          "an unlisted receipt does not remove a registration whose DLL is gone");
+
+    /* A shipped receipt with the DLL held by the spooler: the receipt
+     * survives the first run and goes with the DLL. */
+    prn_setup(prnShipped);
+    strcpy(prnReceipt, prnShipped);
+    prnLocked = 1;
+    prn_run_9x();
+    CHECK(prnKeyOpen == ERROR_FILE_NOT_FOUND && file_state(prnDll) == 1 &&
+          inst_eq(prnReceipt, prnShipped) && flagRestart,
+          "the receipt survives while the spooler holds the DLL");
+    prnLocked = 0;
+    prn_run_9x();
+    CHECK(file_state(prnDll) == 0 && !prnReceipt[0] && !flagSteps,
+          "the run after the restart removes the DLL and its receipt");
+}
+
+#ifdef PRNMON_KEY
+static void test_printer_monitor_uninstall_9x(void)
+{
+    static const char *const foreign[] = {
+        "foreign.dll",
+        "rdcuprmn.dll, a Driver value that is too long for the registry read buffer"
+    };
+    int i;
+
+    /* Owned by the trusted inventory: no receipt or staged copy needed. */
+    prn_setup(prnShipped);
+    CHECK(prnmon_prepare_9x(1) && prn_untouched(prnShipped) &&
+          strstr(output, "(/list) USB Printer Port (RDC) would be unregistered.") &&
+          strstr(output, "(/list) C:\\WIN\\SYSTEM\\rdcuprmn.dll would be removed."),
+          "the preview names the owned monitor and its DLL and changes nothing");
+    CHECK(prnmon_prepare_9x(0) && prnReceiptWrites == 0 && prn_untouched(prnShipped) &&
+          !flagFailed, "the preflight only reads");
+    CHECK(prnmon_remove_9x() && prnDeletes == 1 && prnKeyOpen == ERROR_FILE_NOT_FOUND &&
+          file_state(prnDll) == 0 && !flagSteps && !flagRestart && !flagFailed,
+          "uninstall removes the shipped monitor's registration and DLL");
+
+    /* A receipt proves nothing for bytes outside the inventory. */
+    prn_setup(newHash);
+    strcpy(prnReceipt, newHash);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prn_untouched(newHash) &&
+          !flagSteps, "an unlisted receipt leaves its DLL and registration");
+    prn_setup(NULL);
+    strcpy(prnReceipt, newHash);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prn_untouched(NULL) &&
+          !flagSteps, "an unlisted receipt leaves a registration whose DLL is gone");
+
+    /* The DLL is replaced after the plan read it: the final reading keeps
+     * the replacement and the receipt. */
+    prn_setup(prnShipped);
+    strcpy(prnReceipt, prnShipped);
+    prnSwapOnDelete = 1;
+    CHECK(!prnmon_remove_9x() && flagSteps && prnKeyOpen == ERROR_FILE_NOT_FOUND &&
+          file_state(prnDll) == 1 && inst_eq(fx_file(prnDll)->sha, oldHash) &&
+          inst_eq(prnReceipt, prnShipped),
+          "a DLL replaced after the plan read it is kept with the receipt");
+
+    /* The DLL changed after Setup wrote its receipt. */
+    prn_setup(oldHash);
+    strcpy(prnReceipt, newHash);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prn_untouched(oldHash) &&
+          !flagSteps, "a DLL replaced after its receipt is left");
+
+    for (i = 0; i < 2; i++) {
+        prn_setup(prnShipped);
+        prnDriver = foreign[i];
+        CHECK(prnmon_prepare_9x(0) && !flagFailed && prnReceiptWrites == 0 &&
+              strstr(output, "is not this package's: left."),
+              "a foreign monitor registration is reported and left");
+        CHECK(prnmon_remove_9x() && prn_untouched(prnShipped) && !flagSteps,
+              "uninstall preserves a foreign monitor and the DLL beside it");
+    }
+
+    /* A foreign registration beside a DLL the receipt proves keeps it. */
+    prn_setup(prnShipped);
+    prnDriver = "foreign.dll";
+    strcpy(prnReceipt, prnShipped);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prn_untouched(prnShipped) &&
+          inst_eq(prnReceipt, prnShipped) && !flagSteps,
+          "a proved DLL beside a foreign registration keeps its receipt");
+
+    /* Foreign bytes under the RDC registration, with or without a matching
+     * staged copy in the installed folder. */
+    for (i = 0; i < 2; i++) {
+        prn_setup(oldHash);
+        if (i == 1) {
+            release_text(prnJournal, "USBDRV\\98-ME\\rdcuprmn.dll\r\nEND\r\n", oldHash);
+            fx_add(prnStaged, oldHash);
+        }
+        CHECK(prnmon_prepare_9x(0) && prnReceiptWrites == 0 && prnmon_remove_9x() &&
+              prn_untouched(oldHash) && !flagSteps,
+              "foreign bytes under the RDC registration are left");
+    }
+
+    /* Unreadable evidence: key, Driver, subkey count, DLL, receipt,
+     * malformed receipt, receipt key. */
+    for (i = 0; i < 7; i++) {
+        prn_setup(prnShipped);
+        if (i == 0) {
+            prnKeyOpen = ERROR_ACCESS_DENIED;
+        } else if (i == 1) {
+            prnDriverQuery = ERROR_ACCESS_DENIED;
+        } else if (i == 2) {
+            prnInfo = ERROR_ACCESS_DENIED;
+        } else if (i == 3) {
+            fx_file(prnDll)->state = -1;
+        } else if (i == 4) {
+            prnReceiptQuery = ERROR_ACCESS_DENIED;
+        } else if (i == 5) {
+            strcpy(prnReceipt, "not a hash");
+        } else {
+            prnPlacedOpen = ERROR_ACCESS_DENIED;
+        }
+        CHECK(!prnmon_prepare_9x(1) && !flagFailed,
+              "the preview says an unreadable reading and fails nothing");
+        CHECK(!prnmon_prepare_9x(0) && flagFailed && prnReceiptWrites == 0 &&
+              prnDeletes == 0 && strstr(output, "cannot be read"),
+              "an unreadable monitor reading stops the uninstall");
+        flagFailed = 0;
+        CHECK(!prnmon_remove_9x() && flagSteps && prnDeletes == 0 &&
+              file_state(prnDll) == (i == 3 ? -1 : 1) &&
+              (i != 5 || inst_eq(prnReceipt, "not a hash")),
+              "a retry keeps the monitor, the DLL and the evidence");
+    }
+
+    /* Subkeys: 9x RegDeleteKey would take them, so all is kept. */
+    prn_setup(prnShipped);
+    prnSubkeys = 1;
+    CHECK(prnmon_prepare_9x(0) && strstr(output, "has subkeys: it and rdcuprmn.dll are kept."),
+          "subkeys are said");
+    CHECK(!prnmon_remove_9x() && flagSteps && prn_untouched(prnShipped),
+          "a monitor key with subkeys keeps the key and the DLL");
+    prn_setup(prnShipped);
+    prnSubkeys = 1;
+    strcpy(prnReceipt, prnShipped);
+    CHECK(prnmon_prepare_9x(0) && !prnmon_remove_9x() && flagSteps &&
+          prn_untouched(prnShipped) && inst_eq(prnReceipt, prnShipped),
+          "a held key keeps the receipt that proves its DLL");
+
+    /* The spooler holds the DLL; the run after the restart removes it. */
+    prn_setup(prnShipped);
+    strcpy(prnReceipt, prnShipped);
+    prnLocked = 1;
+    CHECK(!prnmon_remove_9x() && prnKeyOpen == ERROR_FILE_NOT_FOUND &&
+          file_state(prnDll) == 1 && inst_eq(prnReceipt, prnShipped) && flagRestart &&
+          flagSteps && strstr(output, "is still in use: restart Windows, then run the uninstall again"),
+          "a DLL the spooler holds keeps its receipt for the run after the restart");
+    prnLocked = flagRestart = flagSteps = 0;
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && file_state(prnDll) == 0 &&
+          !prnReceipt[0] && prnDeletes == 1 && !flagSteps,
+          "after the restart the retained receipt removes the DLL");
+
+    /* A failed key deletion keeps the DLL and the receipt. */
+    prn_setup(prnShipped);
+    strcpy(prnReceipt, prnShipped);
+    prnDelete = ERROR_ACCESS_DENIED;
+    CHECK(!prnmon_remove_9x() && flagSteps && file_state(prnDll) == 1 &&
+          inst_eq(prnReceipt, prnShipped),
+          "a failed key deletion keeps the DLL and the receipt");
+
+    /* A missing DLL takes the key only with the receipt's proof. */
+    prn_setup(NULL);
+    strcpy(prnReceipt, prnShipped);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prnDeletes == 1 &&
+          !prnReceipt[0] && !flagSteps,
+          "a receipt proves a registration whose DLL is gone");
+    prn_setup(NULL);
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && prn_untouched(NULL) && !flagSteps,
+          "an unproved registration without its DLL is left");
+
+    /* The receipt cannot be forgotten: the uninstall is not finished. */
+    prn_setup(prnShipped);
+    strcpy(prnReceipt, prnShipped);
+    prnForget = ERROR_ACCESS_DENIED;
+    CHECK(!prnmon_remove_9x() && flagSteps && file_state(prnDll) == 0,
+          "a receipt that cannot be deleted leaves a step");
+
+    /* Nothing there: nothing said, nothing kept. */
+    reset(0);
+    prnFixture = 1;
+    CHECK(prnmon_prepare_9x(0) && prnmon_remove_9x() && !flagSteps && !flagFailed &&
+          !strstr(output, "USB Printer Port (RDC)"),
+          "no monitor and no DLL is a clean uninstall");
+}
+
+/* Record 0250: the refresh saves a receipt only for bytes a release
+ * shipped, after verifying or queuing them. */
+static void test_printer_monitor_receipt(void)
+{
+    int i;
+
+    for (i = 0; i < 5; i++) {
+        const char *bytes = i == 3 ? newHash : prnShipped;
+        int r;
+        reset(0);
+        strcpy(root, "C:\\PKG");
+        strcpy(srcDir, "C:\\RDC");
+        release_text("C:\\RDC\\RDCUINST.LST",
+                     "USBDRV\\98-ME\\rdcuprmn.dll\r\nEND\r\n", newHash);
+        fx_add("C:\\RDC\\USBDRV\\98-ME\\rdcuprmn.dll", bytes);
+        fx_add("C:\\PKG\\USBDRV\\printer\\98-me\\rdcuprmn.dll", bytes);
+        fx_add(prnDll, i == 1 ? oldHash : bytes);
+        residentFixture = 1;
+        monitorDriver = i == 2 ? "foreign.dll" : "rdcuprmn.dll";
+        prnReceiptSet = i == 4 ? ERROR_ACCESS_DENIED : ERROR_SUCCESS;
+        r = fn_apply_monitor_9x(prnDll);
+        CHECK(i == 2 ? r == -1 && flagFailed && prnReceiptWrites == 0 :
+              i >= 3 ? r == 1 && !flagFailed && !prnReceipt[0] &&
+                       prnReceiptWrites == (i == 4) &&
+                       strstr(output, "no monitor receipt saved") :
+              r == (i == 1 ? -1 : 1) && flagRestart == (i == 1) && !flagFailed &&
+              inst_eq(prnReceipt, prnShipped) && file_state(prnSide) == (i == 1),
+              i == 0 ? "a verified shipped monitor gets its receipt" :
+              i == 1 ? "a queued shipped replacement records the queued bytes" :
+              i == 2 ? "a foreign registration gets no receipt" :
+              i == 3 ? "bytes no release shipped get no receipt" :
+                       "an unsaved refresh receipt is logged");
+    }
+}
+#endif
+
 static void test_storage_image_restart(void)
 {
     static const char image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys";
@@ -8074,7 +8584,7 @@ static void test_shared_devicepath(void)
         for (i = 0; i < instPkgFileCount; i++) {
             const char *rel = instPkgFiles[i].Fam[INST_FAM_9X];
             if (rel != NULL) {
-                join(path, sizeof(path), inst_starts(rel, "USBDRV\\") ? root : pkgDir, rel);
+                pkg_join(path, sizeof(path), rel);
                 release_text(path, inf, oldHash);
             }
         }
@@ -8544,8 +9054,7 @@ static void test_copy_all(void)
                 packageRel = rel;
             }
             if (packageRel != NULL) {
-                join(source, sizeof(source), inst_starts(packageRel, "USBDRV\\") ?
-                     root : pkgDir, packageRel);
+                pkg_join(source, sizeof(source), packageRel);
                 release_text(source, raw, oldHash);
             }
         }
@@ -8927,7 +9436,7 @@ static void test_uas_manual_steps(void)
         { "D:\\Program Files\\RDC USB", 0 },
         { "D:\\PROGRA~1\\RDCUSB~1", 1 }
     };
-    static const char extracted[] = "USBDRV\\UAS\\98-ME\n  in the extracted download.";
+    static const char extracted[] = "use the 98-ME folder\n  of the extracted download.";
     char folder[INST_PATH_CHARS];
     char list[INST_PATH_CHARS], inf[INST_PATH_CHARS], prompt[INST_PATH_CHARS];
     DEVREC *d = &devs[0];
@@ -9748,7 +10257,10 @@ static void package_fixture(const char *family, int nt, int arch, char *uasInf)
         if (rel == NULL) {
             continue;
         }
-        join(path, sizeof(path), inst_starts(rel, "USBDRV\\") ? pkgDir : dir, rel);
+        /* The download keeps the UAS set in the family folder. */
+        join(path, sizeof(path), i == INST_INF_UAS ? dir :
+             inst_starts(rel, "USBDRV\\") ? pkgDir : dir,
+             i == INST_INF_UAS ? "rdcuas.inf" : rel);
         f = fx_add(path, oldHash);
         f->bytes = i == INST_INF_UAS ? uasInf :
                    arch == INST_ARCH_AMD64 ? ordinaryAmd64 : ordinaryX86;
@@ -9762,14 +10274,14 @@ static void package_fixture(const char *family, int nt, int arch, char *uasInf)
         image[0x41] = 'E';
         image[0x44] = (char)(INST_PE_MINE & 0xff);
         image[0x45] = (char)(INST_PE_MINE >> 8);
-        join(path, sizeof(path), pkgDir, inst_pkg_rel(fam, "rdcuas.sys"));
+        join(path, sizeof(path), dir, "rdcuas.sys");
         f = fx_add(path, oldHash);
         f->bytes = image;
         f->size = sizeof(image) - 1;
         if (!nt) {
-            join(path, sizeof(path), pkgDir, inst_pkg_rel(fam, "rdcuasio.inf"));
+            join(path, sizeof(path), dir, "rdcuasio.inf");
             fx_add(path, oldHash);
-            join(path, sizeof(path), pkgDir, inst_pkg_rel(fam, "rdcuasio.pdr"));
+            join(path, sizeof(path), dir, "rdcuasio.pdr");
             fx_add(path, oldHash);
         }
     }
@@ -9792,12 +10304,69 @@ static void package_fixture(const char *family, int nt, int arch, char *uasInf)
     }
 }
 
+/* Design record 0072, section 2.2: Setup reads the UAS set from the family
+ * folder of the download, beside rdcuxhci.inf, and keeps the install
+ * folder's USBDRV names, so a system set up from an earlier download, whose
+ * set was in USBDRV\uas\<family>\, has the same local files and journals. */
+static void test_uas_download_layout(void)
+{
+    static const struct { int Fam; int Nt; const char *Dir; } fams[] = {
+        { INST_FAM_9X, 0, "C:\\PKG\\98-me" },
+        { INST_FAM_NT86, 1, "C:\\PKG\\nt-x86" },
+        { INST_FAM_NT64, 1, "C:\\PKG\\nt-x64" }
+    };
+    static const char *const names[] = {
+        "rdcuas.inf", "rdcuas.sys", "rdcuas.cat", "rdcuasio.inf", "rdcuasio.pdr"
+    };
+    char path[INST_PATH_CHARS], want[INST_PATH_CHARS], staged[INST_PATH_CHARS];
+    int i, k;
+
+    for (i = 0; i < 3; i++) {
+        reset(fams[i].Nt);
+        strcpy(root, "C:\\PKG");
+        pkgFam = fams[i].Fam;
+        strcpy(pkgDir, fams[i].Dir);
+        for (k = 0; k < 5; k++) {
+            if (inst_pkg_rel(pkgFam, names[k]) == NULL) {
+                CHECK(!pkg_path(names[k], path, sizeof(path)),
+                      "a UAS file the family does not carry has no path");
+                continue;
+            }
+            join(want, sizeof(want), fams[i].Dir, names[k]);
+            CHECK(pkg_path(names[k], path, sizeof(path)) && strcmp(path, want) == 0,
+                  "the UAS set is read from the family folder of the download");
+        }
+        CHECK(pkg_path("rdcuxhci.inf", path, sizeof(path)) &&
+              strcmp(path, fams[i].Nt ? (i == 2 ? "C:\\PKG\\nt-x64\\rdcuxhci.inf" :
+                                         "C:\\PKG\\nt-x86\\rdcuxhci.inf") :
+                     "C:\\PKG\\98-me\\rdcuxhci.inf") == 0,
+              "the controller INF stays in the family folder");
+    }
+    pkgFam = INST_FAM_9X;
+    strcpy(pkgDir, "C:\\PKG\\98-me");
+    CHECK(pkg_path("rdcupad9.inf", path, sizeof(path)) &&
+          strcmp(path, "C:\\PKG\\USBDRV\\gamepad\\98-me\\rdcupad9.inf") == 0,
+          "the other offers stay under USBDRV in the download");
+    CHECK(strcmp(inst_pkg_local_rel(INST_FAM_9X, "rdcuas.inf"),
+                 "USBDRV\\uas\\98-me\\rdcuas.inf") == 0 &&
+          strcmp(inst_pkg_stage_rel(inst_pkg_local_rel(INST_FAM_9X, "rdcuasio.pdr"),
+                                    staged, sizeof(staged)),
+                 "USBDRV\\98-ME\\rdcuasio.pdr") == 0,
+          "the 98 SE and ME install folder keeps the shared offer folder");
+    pkg_src("USBDRV\\uas\\98-me\\rdcuasio.pdr", path, sizeof(path));
+    CHECK(strcmp(path, "C:\\PKG\\98-me\\rdcuasio.pdr") == 0,
+          "the 98 SE and ME offer copy reads the bridge from the family folder");
+    pkg_src("USBDRV\\gamepad\\98-me\\rdcupad9.inf", path, sizeof(path));
+    CHECK(strcmp(path, "C:\\PKG\\USBDRV\\gamepad\\98-me\\rdcupad9.inf") == 0,
+          "the offer copy reads other offers from USBDRV");
+}
+
 static void test_pinned_uas_package(void)
 {
 #if HAVE_PINNED_UAS
     static const char *const families[] = { "98-me", "nt-x86", "nt-x64" };
-    static const char catPath[] = "C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.cat";
-    static const char infPath[] = "C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.inf";
+    static const char catPath[] = "C:\\PKG\\nt-x64\\rdcuas.cat";
+    static const char infPath[] = "C:\\PKG\\nt-x64\\rdcuas.inf";
     char edited[sizeof(pinnedUas)];
     int i;
     for (i = 0; i < 3; i++) {
@@ -10308,7 +10877,7 @@ static int restage_fixture_store(const char *oem, void *alt, const char *locale,
 static void test_vista_signed_uas_reuse(void)
 {
 #if HAVE_PINNED_UAS_RELEASE
-    static const char media[] = "C:\\PKG\\USBDRV\\uas\\nt-x64";
+    static const char media[] = "C:\\PKG\\nt-x64";
     char inf[INST_PATH_CHARS], sys[INST_PATH_CHARS], cat[INST_PATH_CHARS], hash[65];
 
     reset(1);
@@ -12292,11 +12861,11 @@ static void test_auto_restage(void)
                      "[Version]\r\nProvider=Another Vendor\r\n"
                      "[Install.Services]\r\nAddService=rdcuas,2,Service\r\n" :
                      trapped || scenario == STORE_MATCH ? uasInf : oldInf, infHash);
-        release_text("C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.inf", uasInf, infHash);
+        release_text("C:\\PKG\\nt-x64\\rdcuas.inf", uasInf, infHash);
         release_text("C:\\STORE\\rdcuas.inf", uasInf, infHash);
         release_text("C:\\LOCAL\\rdcuas.inf", uasInf, infHash);
-        fx_add("C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.sys", sysHash);
-        fx_add("C:\\PKG\\USBDRV\\uas\\nt-x64\\rdcuas.cat", catHash);
+        fx_add("C:\\PKG\\nt-x64\\rdcuas.sys", sysHash);
+        fx_add("C:\\PKG\\nt-x64\\rdcuas.cat", catHash);
         fx_add("C:\\STORE\\rdcuas.sys",
                scenario == STORE_MATCH || scenario == STORE_CAT_ONLY ? sysHash : oldHash);
         fx_add("C:\\STORE\\rdcuas.cat", scenario == STORE_CAT_ONLY ? oldHash : catHash);
@@ -14120,8 +14689,8 @@ static void test_late_uas(void)
 
             CHECK(pkg_path("rdcuas.inf", source, sizeof(source)), "locate 9x UAS media");
             refresh_text(source, parent);
-            refresh_text("C:\\PKG\\USBDRV\\uas\\98-me\\rdcuasio.inf", child);
-            refresh_text("C:\\PKG\\USBDRV\\uas\\98-me\\rdcuasio.pdr", "PDR");
+            refresh_text("C:\\PKG\\98-me\\rdcuasio.inf", child);
+            refresh_text("C:\\PKG\\98-me\\rdcuasio.pdr", "PDR");
             join(dir, sizeof(dir), toolDir, "USBDRV\\98-ME");
             CHECK(inst_9x_inf_media(parent, dir, projected, sizeof(projected)) != 0 &&
                   strcmp(parent, projected) != 0, "project the private UAS INF");
@@ -14405,6 +14974,11 @@ int main(void)
     test_release_image_class_models();
     test_function_image_9x();
     test_unverified_printer_monitor();
+    test_printer_monitor_entry_9x();
+#ifdef PRNMON_KEY
+    test_printer_monitor_uninstall_9x();
+    test_printer_monitor_receipt();
+#endif
     test_storage_image_restart();
     test_storage_front_preflight();
     test_release_uninstall();
@@ -14437,6 +15011,7 @@ int main(void)
     test_audio_migrate_stage(1);
     test_install_result();
     test_uas_package_and_choice();
+    test_uas_download_layout();
     test_pinned_uas_package();
     test_uas_group_verdict();
     test_uas_install_row();

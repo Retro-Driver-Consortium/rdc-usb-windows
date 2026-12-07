@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from hashlib import sha256
 import json
@@ -13,6 +14,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import threading
 from tempfile import TemporaryDirectory
 import time
 
@@ -658,6 +660,56 @@ def audit_warnings(log, defaults=()):
         raise ValueError(f"{log}: {len(warnings)} warning(s), first: {warnings[0]}")
 
 
+_SETENV_LOCKS = {}
+_SETENV_GUARD = threading.Lock()
+
+
+def required_kits(name):
+    """The kits whose setenv.bat a target runs, as the environment names that give their folders.
+
+    Each rewrites files in its kit the first time (the Windows 2000 DDK on every run, WDK 7.1 when its root has
+    no dirs file), so two targets that name one kit must not run together."""
+    arch = name.rsplit("-", 1)[-1]
+    family = name.split("-")[0]
+    kits = []
+    if family in ("xhci", "cm", "network"):
+        kits.append("RDCU_WDK71")
+        if arch == "x86":
+            kits.append("RDCU_W2KDDK")
+    elif name in ("ehci", "pfw-wdm"):
+        kits.append("RDCU_W2KDDK")
+    elif name.startswith("class-"):
+        kits += ["RDCU_W2KDDK", "RDCU_WDK71"]
+    return kits
+
+
+def kit_lock_keys(name, env, root):
+    """The canonical folders of the kits a target needs, in the order every target takes them."""
+    default = {"RDCU_W2KDDK": "tools/ntddk", "RDCU_WDK71": "tools/WinDDK71"}
+    keys = set()
+    for kit in required_kits(name):
+        folder = Path(env[kit]) if env.get(kit) else Path(root) / default[kit]
+        keys.add(os.path.normcase(os.path.realpath(folder)))
+    return sorted(keys)
+
+
+@contextmanager
+def setenv_guard(name, env, root):
+    """Hold the lock of every kit the target runs setenv.bat on, taken in one stable order."""
+    keys = kit_lock_keys(name, env, root)
+    with _SETENV_GUARD:
+        locks = [_SETENV_LOCKS.setdefault(key, threading.Lock()) for key in keys]
+    held = []
+    try:
+        for lock in locks:
+            lock.acquire()
+            held.append(lock)
+        yield
+    finally:
+        for lock in reversed(held):
+            lock.release()
+
+
 def run_logged(command, cwd, log, env=None):
     with log.open("wb") as output:
         return subprocess.run(command, cwd=cwd, env=env, stdout=output,
@@ -1032,7 +1084,7 @@ def main():
                 shutil.rmtree(old)
             elif old.exists():
                 old.unlink()
-        def build():
+        def build_unlocked():
             temp = args.logs / (name + "-tmp")
             temp.mkdir()
             child_env = dict(env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
@@ -1070,6 +1122,9 @@ def main():
                         stream.write(f"\n--- {sidecar} ---\n{log_text(sidecar)}\n")
             if rc:
                 raise ValueError(f"exit {rc}, see {log}")
+        def build():
+            with setenv_guard(name, env, root):
+                build_unlocked()
         target_defaults = target_kit_defaults(name, defaults)
         result = target_cache(key_inputs, cache, cwd, outputs, log, build,
                               defer_warnings=args.dry_run, defaults=target_defaults)

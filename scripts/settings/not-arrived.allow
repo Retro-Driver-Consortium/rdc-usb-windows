@@ -12,4 +12,4 @@
 RdcUsbUasMaxCommands | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall
 RdcUsbUasFixedTag | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall
 RdcUsbUasMaxPieceKB | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0087), which this tree does not hold; the installer names it only to remove it on uninstall
-RdcUsbUasMaxRequestKB | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0089), which this tree does not hold; the installer names it only to remove it on uninstall
+RdcUsbUasMaxRequestKB | UAS | written by the pinned rdcuas.inf (rdc-usb-function-drivers, design record 0089), which this tree does not hold; the installer names it only to remove it on uninstall, and the USB Tree shows and sets it in Services\RdcUsb (design record 0249)

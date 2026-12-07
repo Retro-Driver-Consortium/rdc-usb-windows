@@ -5,6 +5,8 @@ param(
     [string]$Commit = "",
     [switch]$DryRun,
     [switch]$WholeCheckSuite,
+    [switch]$AllowScopeStrip,
+    [string]$ScopeStripReason = "",
     [string]$Version = "",
     [Parameter(Mandatory=$true)][string]$ReleaseDate,
     [ValidateSet("98-up", "noboot", "full")][string]$ReleaseScope = "98-up",
@@ -65,6 +67,7 @@ $prepareArgs = @("prepare", "--out", $Out, "--launcher", $launcher, "--core", (A
     "--date", $ReleaseDate, "--scope", $ReleaseScope, "--jobs", "$Jobs", "--sign", $Sign)
 if ($DryRun) { $prepareArgs += "--dry-run" }
 if ($WholeCheckSuite) { $prepareArgs += "--whole-check-suite" }
+if ($AllowScopeStrip) { $prepareArgs += "--allow-scope-strip" }
 if ($Tag) { $prepareArgs += "--tag=$Tag" }
 if ($Commit) { $prepareArgs += "--commit=$Commit" }
 if ($Version) { $prepareArgs += "--version=$Version" }
@@ -98,7 +101,20 @@ try {
     $report = Join-Path $Out "CUT-REPORT.txt"
     [IO.File]::WriteAllText($report, "", [Text.Encoding]::ASCII)
     $hadReport = $true
-    & $python -I -B $cut @prepareArgs
+    # The reason travels in the environment, so quotes in it survive the PS 5.1 argument
+    # split; both variables are put back as they were, whatever the cut does.
+    $savedReason = $env:RDCU_SCOPE_STRIP_REASON
+    $savedMarker = $env:RDCU_SCOPE_STRIP_FROM_WRAPPER
+    try {
+        if ($AllowScopeStrip) {
+            $env:RDCU_SCOPE_STRIP_REASON = $ScopeStripReason
+            $env:RDCU_SCOPE_STRIP_FROM_WRAPPER = "1"
+        }
+        & $python -I -B $cut @prepareArgs
+    } finally {
+        $env:RDCU_SCOPE_STRIP_REASON = $savedReason
+        $env:RDCU_SCOPE_STRIP_FROM_WRAPPER = $savedMarker
+    }
     if ($LASTEXITCODE -ne 0) { throw "Release preparation failed. See $report" }
 
     $metadata = Get-Content -LiteralPath (Join-Path $Out "cut.json") -Raw | ConvertFrom-Json

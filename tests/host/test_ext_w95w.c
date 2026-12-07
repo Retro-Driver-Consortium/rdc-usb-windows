@@ -2,6 +2,7 @@
 #include "rdcu_nodialog.h"
 #include "ext_route_fixture.h"
 #include "../installer/rdcu_inst_w95w.h"
+#include "../installer/rdcu_inst_regstr.h"
 #define W95_PATH MAX_PATH
 #include "ext_w95w_types.h"
 static int failRename, failMidi, confirmed, question;
@@ -10,7 +11,17 @@ static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
 static char record[W95_REC_BYTES];
 static const char hosted_id[] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
-static int file_hash(const char *p, char *h, DWORD *n) { return fx_hash(p, n, h); }
+/* hashSwap: after the first hash of that file its bytes change (record 0250). */
+static const char *hashSwapPath, *hashSwapTo;
+static int file_hash(const char *p, char *h, DWORD *n)
+{
+    int r = fx_hash(p, n, h);
+    if (r && hashSwapPath != NULL && strcmp(p, hashSwapPath) == 0) {
+        strcpy(fx_file(p)->sha, hashSwapTo);
+        hashSwapPath = NULL;
+    }
+    return r;
+}
 static int ctl_read(W95_CTL *c, int *classOnly)
 {
     *classOnly = 0; c->Facts.HasDriver = bound;
@@ -49,8 +60,19 @@ static int record_write(void)
     if (failSave) return 0;
     saved = inst_w95_rec_text(&rec, record, sizeof(record)); return saved;
 }
+static int recUnread, recFiles, recMoveFails, recMoveNoBytes;
+static const char *recMoveFailFrom;
+static int real_record_read(int take);
 static int record_read(int repair)
-{ (void)repair; memset(&rec, 0, sizeof(rec)); return inst_w95_rec_parse(record, &rec) ? 1 : 0; }
+{
+    if (recFiles) return real_record_read(repair);
+#ifdef W95_HAS_RECFROM
+    recFrom = 0;    /* the fixture's record is always under its own name */
+#endif
+    memset(&rec, 0, sizeof(rec));
+    if (recUnread) return -1;
+    return inst_w95_rec_parse(record, &rec) ? 1 : 0;
+}
 static int put_file(const char *src, const char *to)
 {
     char h[65]; CHECK(saved, "record saved before image copy");
@@ -86,6 +108,16 @@ static int fx_move(const char *src, const char *to)
     FX_FILE *f = fx_file(src);
     if (!f || f->state != 1 || file_state(to) != 0) return 0;
     if (failRename && strstr(src, ".RD$")) return 0;
+    if (recFiles) {
+        FX_FILE *d;
+        if (recMoveFails || (recMoveFailFrom != NULL && strcmp(src, recMoveFailFrom) == 0))
+            return 0;
+        d = fx_add(to, f->sha);
+        d->bytes = recMoveNoBytes ? NULL : f->bytes;
+        d->size = recMoveNoBytes ? 0 : f->size;
+        f->state = 0;
+        return 1;
+    }
     if (strstr(to, "rdcuau95.inf") || strstr(to, "rdcumd95.inf")) {
         CHECK(file_state("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuaud.sys") == 1 &&
               file_state("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumidi.sys") == 1,
@@ -107,7 +139,21 @@ static void fx_seterror(DWORD e) { attrError = e; }
 #define SetFileAttributesA fx_setattr
 static int scan(void) { nCtl = 0; return 1; }
 static int record_full(void) { return 0; }
-#define file_bytes file_read
+/* recSwap: after the first read of that record file its bytes change. */
+static const char *recSwapPath;
+static char *recSwapTo;
+static unsigned char *fx_rec_bytes(const char *p, unsigned long *n)
+{
+    unsigned char *b = file_read(p, n);
+    if (b != NULL && recSwapPath != NULL && strcmp(p, recSwapPath) == 0) {
+        FX_FILE *f = fx_file(p);
+        f->bytes = recSwapTo;
+        f->size = (unsigned long)strlen(recSwapTo);
+        recSwapPath = NULL;
+    }
+    return b;
+}
+#define file_bytes fx_rec_bytes
 #define note say
 static DWORD fx_module(HANDLE h, char *p, DWORD n)
 {
@@ -135,9 +181,8 @@ static void usbd_read(const char *p, W95_USBD_SEEN *s)
     s->State = file_state(p);
     s->VersionRead = s->Ours = s->State == 1;
 }
-/* These paths have no printer monitor, network, changed settings or
- * controllers to give back. Fail if the route unexpectedly reaches them. */
-static int prn_owned(void) { CHECK(0, "unexpected printer check"); return 0; }
+/* These paths have no network, changed settings or controllers to give
+ * back, and register no printer monitor. Fail if the route reaches them. */
 static int prn_register(void) { CHECK(0, "unexpected printer registration"); return 0; }
 static int set_defaults_clear(void) { CHECK(0, "unexpected defaults"); return 0; }
 static int set_write(const INST_OPTS *o)
@@ -183,12 +228,76 @@ static HANDLE fx_first(const char *p, WIN32_FIND_DATAA *fd)
 #define FindFirstFileA fx_first
 #define FindNextFileA fx_next
 #define FindClose fx_handle
-/* The fixture has no registered printer monitor. */
-static int prn_unregister(void) { return 1; }
+/* Record 0250: the monitor key, absent unless a case sets it. */
+#ifndef REG_BINARY
+#define REG_BINARY 3
+#endif
+#ifndef KEY_QUERY_VALUE
+#define KEY_QUERY_VALUE 1
+#endif
+#ifndef KEY_READ
+#define KEY_READ 0x00020019UL
+#endif
+static LONG prnOpen, prnQuery, prnInfo, prnDelete;
+static const char *prnDriver;
+static DWORD prnSub;
+static int prnDeletes;
+static HKEY prnKey = (HKEY)&prnSub;
+static LONG fx_reg_open(HKEY h, const char *k, DWORD z, DWORD a, HKEY *out)
+{
+    (void)z; (void)a;
+    CHECK(h == HKEY_LOCAL_MACHINE && strcmp(k, W95_PRN_KEY) == 0,
+          "only the monitor key is opened");
+    if (prnOpen == ERROR_SUCCESS) *out = prnKey;
+    return prnOpen;
+}
+static LONG fx_reg_query(HKEY k, const char *n, DWORD *r, DWORD *type, BYTE *b, DWORD *size)
+{
+    DWORD need;
+    (void)r;
+    CHECK(k == prnKey && strcmp(n, "Driver") == 0, "only the Driver value is read");
+    if (prnQuery != ERROR_SUCCESS) return prnQuery;
+    if (prnDriver == NULL) return ERROR_FILE_NOT_FOUND;
+    need = (DWORD)strlen(prnDriver) + 1;
+    if (type != NULL) *type = REG_SZ;
+    if (*size < need) { *size = need; return ERROR_MORE_DATA; }
+    memcpy(b, prnDriver, need);
+    *size = need;
+    return ERROR_SUCCESS;
+}
+static LONG fx_reg_info(HKEY k, char *c, DWORD *cl, DWORD *r, DWORD *sub, DWORD *ms,
+                        DWORD *mc, DWORD *v, DWORD *mv, DWORD *mvl, DWORD *sd, void *ft)
+{
+    (void)c; (void)cl; (void)r; (void)ms; (void)mc; (void)v; (void)mv; (void)mvl;
+    (void)sd; (void)ft;
+    CHECK(k == prnKey, "only the monitor key is counted");
+    if (prnInfo != ERROR_SUCCESS) return prnInfo;
+    *sub = prnSub;
+    return ERROR_SUCCESS;
+}
+static LONG fx_reg_delete(HKEY h, const char *k)
+{
+    CHECK(h == HKEY_LOCAL_MACHINE && strcmp(k, W95_PRN_KEY) == 0 && prnSub == 0 &&
+          prnOpen == ERROR_SUCCESS, "only a monitor key without subkeys is deleted");
+    prnDeletes++;
+    if (prnDelete == ERROR_FILE_NOT_FOUND) prnOpen = ERROR_FILE_NOT_FOUND;
+    if (prnDelete != ERROR_SUCCESS) return prnDelete;
+    prnOpen = ERROR_FILE_NOT_FOUND;
+    return ERROR_SUCCESS;
+}
+static LONG fx_reg_close(HKEY k) { (void)k; return ERROR_SUCCESS; }
+#define RegOpenKeyExA fx_reg_open
+#define RegQueryValueExA fx_reg_query
+#define RegQueryInfoKeyA fx_reg_info
+#define RegDeleteKeyA fx_reg_delete
+#define RegCloseKey fx_reg_close
 #include "ext_w95w_body.h"
 static void reset(void)
 {
     fx_reset(); memset(&rec, 0, sizeof(rec)); memset(&options, 0, sizeof(options));
+    prnOpen = ERROR_FILE_NOT_FOUND; prnQuery = prnInfo = prnDelete = ERROR_SUCCESS;
+    prnDriver = NULL; prnSub = 0; prnDeletes = 0;
+    recUnread = recFiles = recMoveFails = recMoveNoBytes = 0; recMoveFailFrom = recSwapPath = NULL;
     bound = helperCalls = changed = wrongLoader = 0;
     nInfNew = failRename = confirmed = question = 0;
     ctlState = 1; record[0] = 0; helperVerdict = INST_DI_V_INSTALLED;
@@ -535,6 +644,294 @@ static void hosted_receipt_uninstall(void)
     }
 }
 
+/* Record 0250: the Windows 95 uninstall's monitor plan over the real
+ * registry and record reads. */
+static const char prnDll95[] = "C:\\WIN\\SYSTEM\\rdcuprmn.dll";
+
+#ifdef INST_PM_KEY
+static void printer_monitor_95_plan(void)
+{
+    struct {
+        LONG Open, Query, Info, Delete;
+        const char *Driver;
+        DWORD Sub;
+        int Intent, File, Recorded, Plan, Deleted, Record;
+        const char *What;
+    } c[] = {
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 1, 1,
+          INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET, 1, 1, "owned key and DLL go" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 1, 1, 1, 1, INST_PM_HELD, 0, 1,
+          "subkeys keep the key, the DLL and the record" },
+        { 0, 0, 0, 0, "foreign.dll", 0, 1, 1, 1, INST_PM_KEEP, 0, 1,
+          "a foreign registration is left, a recorded DLL with its record" },
+        { 0, 0, 0, 0, "foreign.dll", 0, 1, 1, 0, INST_PM_KEEP | INST_PM_FORGET, 0, 1,
+          "a foreign registration and an unrecorded DLL are left" },
+        { 0, 0, 0, ERROR_FILE_NOT_FOUND, "rdcuprmn.dll", 0, 1, 1, 1,
+          INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET, 1, 1,
+          "a key already gone at deletion is no failure" },
+        { 0, ERROR_ACCESS_DENIED, 0, 0, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_STOP, 0, 1,
+          "an unreadable Driver value changes nothing" },
+        { 0, 0, ERROR_ACCESS_DENIED, 0, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_STOP, 0, 1,
+          "an unreadable subkey count changes nothing" },
+        { ERROR_ACCESS_DENIED, 0, 0, 0, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_STOP, 0, 1,
+          "an unreadable key changes nothing" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 0, 0, INST_PM_KEY | INST_PM_FORGET, 1, 1,
+          "the PRN intent proves a registration whose DLL is gone" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 0, 0, 0, INST_PM_KEEP | INST_PM_FORGET, 0, 1,
+          "no proof, no DLL: the key is left" },
+        { 0, 0, 0, 0, NULL, 0, 1, 1, 1, INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET, 1, 1,
+          "a stopped registration with its intent finishes" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 1, 0, INST_PM_KEEP | INST_PM_FORGET, 0, 1,
+          "unrecorded DLL bytes are left with the registration" },
+        { ERROR_FILE_NOT_FOUND, 0, 0, 0, NULL, 0, 1, 1, 1, INST_PM_DLL | INST_PM_FORGET, 0, 1,
+          "a recorded DLL beside no key goes" },
+        { ERROR_FILE_NOT_FOUND, 0, 0, 0, NULL, 0, 0, 1, 0, INST_PM_KEEP | INST_PM_FORGET, 0, 1,
+          "a foreign DLL beside no key is left" },
+        { 0, 0, 0, ERROR_ACCESS_DENIED, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_STOP, 1, 1,
+          "a failed key deletion keeps the DLL" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_KEEP | INST_PM_FORGET, 0, 0,
+          "the record lost, the package's bytes prove nothing" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 0, 0, INST_PM_KEEP | INST_PM_FORGET, 0, 0,
+          "the record lost, no intent proves a registration whose DLL is gone" },
+        { 0, 0, 0, 0, "rdcuprmn.dll", 0, 1, 1, 1, INST_PM_STOP, 0, -1,
+          "an unreadable record stops beside a key and DLL" },
+        { ERROR_FILE_NOT_FOUND, 0, 0, 0, NULL, 0, 1, 0, 0, INST_PM_FORGET, 0, -1,
+          "an unreadable record with no monitor is no stop" }
+    };
+    char hash[65], other[65];
+    size_t i;
+
+    inst_sha256((const unsigned char *)"monitor", 7, hash);
+    inst_sha256((const unsigned char *)"other", 5, other);
+    for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        reset();
+        prnOpen = c[i].Open; prnQuery = c[i].Query; prnInfo = c[i].Info;
+        prnDelete = c[i].Delete; prnDriver = c[i].Driver; prnSub = c[i].Sub;
+        rec.Printer = c[i].Intent;
+        recState = c[i].Record;
+        if (c[i].File) fx_add(prnDll95, c[i].Recorded ? hash : other);
+        CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash), "seed the record");
+        /* prn_unregister takes only the key; the caller removes the DLL. */
+        CHECK(prn_unregister() == c[i].Plan && prnDeletes == c[i].Deleted &&
+              (prnOpen == ERROR_SUCCESS) ==
+              (c[i].Open == ERROR_SUCCESS && !(c[i].Plan & INST_PM_KEY)) &&
+              file_state(prnDll95) == c[i].File, c[i].What);
+    }
+
+    /* A recorded rename-aside is restored and planned as the DLL; foreign
+     * bytes there are left where they are; one that changes after the plan
+     * proved it is not moved. */
+    for (i = 0; i < 3; i++) {
+        static const char bak[] = "C:\\WIN\\SYSTEM\\rdcuprmn.RD~";
+        reset();
+        prnOpen = ERROR_SUCCESS;
+        prnDriver = "rdcuprmn.dll";
+        rec.Printer = 1;
+        recState = 1;
+        fx_add(bak, i == 1 ? other : hash);
+        if (i == 2) {
+            hashSwapPath = bak;
+            hashSwapTo = other;
+        }
+        CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash), "seed the record");
+        CHECK(i == 0 ? prn_unregister() == (INST_PM_KEY | INST_PM_DLL | INST_PM_FORGET) &&
+                       file_state(prnDll95) == 1 && file_state(bak) == 0 :
+              i == 1 ? prn_unregister() == (INST_PM_KEEP | INST_PM_FORGET) &&
+                       file_state(prnDll95) == 0 && file_state(bak) == 1 && prnDeletes == 0 :
+                       prn_unregister() == INST_PM_STOP && file_state(prnDll95) == 0 &&
+                       file_state(bak) == 1 && prnDeletes == 0,
+              i == 0 ? "a recorded rename-aside is restored for removal" :
+              i == 1 ? "a foreign rename-aside is left" :
+                       "a rename-aside changed after the plan proved it is not moved");
+        hashSwapPath = NULL;
+    }
+}
+#endif
+
+/* Through the uninstall's entry point, on any revision of it. */
+static void printer_monitor_95_entry(void)
+{
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcuprnw.inf";
+    char hash[65], other[65];
+    int i;
+
+    inst_sha256((const unsigned char *)"monitor", 7, hash);
+    inst_sha256((const unsigned char *)"other", 5, other);
+
+    /* A foreign registration beside the recorded DLL: the uninstall finishes
+     * and keeps the record; once the foreign key is gone, the next uninstall
+     * removes the DLL by the record. */
+    reset();
+    prnOpen = ERROR_SUCCESS;
+    prnDriver = "foreign.dll";
+    fx_add(prnDll95, hash);
+    CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash) && record_write(),
+          "seed the monitor's record");
+    options.Yes = 1;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE,
+             "a foreign monitor does not fail the uninstall");
+    CHECK(file_state(prnDll95) == 1 && prnDeletes == 0 &&
+          strstr(output, "is kept for the next uninstall") != NULL,
+          "the recorded DLL beside a foreign registration keeps the record");
+    prnOpen = ERROR_FILE_NOT_FOUND;
+    output[0] = '\0';
+    options.Yes = 1;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE, "the second uninstall finishes");
+    CHECK(file_state(prnDll95) == 0, "the second uninstall removes the recorded DLL");
+
+    /* A foreign monitor and foreign bytes stay; the uninstall finishes. */
+    reset();
+    prnOpen = ERROR_SUCCESS;
+    prnDriver = "foreign.dll";
+    fx_add(prnDll95, other);
+    CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash) && record_write(),
+          "seed a record without the monitor's bytes");
+    options.Yes = 1;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE,
+             "a foreign monitor with foreign bytes does not fail the uninstall");
+    CHECK(file_state(prnDll95) == 1 && prnDeletes == 0,
+          "a foreign monitor and its DLL are preserved");
+
+    /* An unreadable Driver value: nothing changes, not even a controller. */
+    reset();
+    bound = 1;
+    prnOpen = ERROR_SUCCESS;
+    prnQuery = ERROR_ACCESS_DENIED;
+    fx_add(prnDll95, hash);
+    CHECK(inst_w95_rec_ctl(&rec, hosted_id) &&
+          inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash) && record_write(),
+          "seed a controller and the monitor");
+    options.Yes = 1;
+    helperVerdict = INST_DI_V_REMOVED;
+    CHECK(inst_w95_uninstall() != INST_EXIT_DONE && helperCalls == 0 && changed == 0 &&
+          prnDeletes == 0 && file_state(prnDll95) == 1 && bound,
+          "an unreadable monitor reading stops the uninstall before any change");
+
+    /* An unreadable install record beside a monitor: nothing changes. */
+    reset();
+    recUnread = 1;
+    prnOpen = ERROR_SUCCESS;
+    prnDriver = "rdcuprmn.dll";
+    fx_add(prnDll95, hash);
+    fx_add(inf, hash);
+    options.Yes = 1;
+    CHECK(inst_w95_uninstall() != INST_EXIT_DONE && prnDeletes == 0 && changed == 0 &&
+          file_state(prnDll95) == 1 && file_state(inf) == 1,
+          "an unreadable record beside a monitor stops the uninstall before any change");
+
+    /* Only the rename-aside of a stopped replacement is left, the record
+     * unreadable: it is a reading too, and nothing changes. */
+    reset();
+    recUnread = 1;
+    fx_add("C:\\WIN\\SYSTEM\\rdcuprmn.RD~", hash);
+    fx_add(inf, hash);
+    options.Yes = 1;
+    CHECK(inst_w95_uninstall() != INST_EXIT_DONE && changed == 0 &&
+          file_state("C:\\WIN\\SYSTEM\\rdcuprmn.RD~") == 1 && file_state(inf) == 1,
+          "an unreadable record beside a rename-aside stops the uninstall");
+
+    /* A record a stopped write left as RDCUW95.TMP is read where it is
+     * while planning; an unreadable monitor stops before it is taken up,
+     * and with the monitor gone the uninstall takes it up after the
+     * confirmation. */
+    for (i = 0; i < 7; i++) {
+        static char text[W95_REC_BYTES], earlier[W95_REC_BYTES];
+        static const char tmp[] = "C:\\WIN\\RDCUW95.TMP";
+        static const char bakPath[] = "C:\\WIN\\RDCUW95.BAK";
+        static const char recPath[] = "C:\\WIN\\RDCUW95.REC";
+        FX_FILE *f;
+        reset();
+        recFiles = 1;
+        if (i == 0) {
+            prnOpen = ERROR_SUCCESS;
+            prnQuery = ERROR_ACCESS_DENIED;
+            fx_add(prnDll95, hash);
+        }
+        CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash) &&
+              inst_w95_rec_text(&rec, text, sizeof(text)), "write the record text");
+        f = fx_add(tmp, hash);
+        f->bytes = text;
+        f->size = (unsigned long)strlen(text);
+        if (i == 3 || i == 5) {
+            /* An earlier, different record beside it, or for i 5 the text
+             * the RE$ file holds once planning has read it. */
+            CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", other) &&
+                  inst_w95_rec_text(&rec, earlier, sizeof(earlier)), "write the earlier record");
+            if (i == 3) {
+                f = fx_add(bakPath, other);
+                f->bytes = earlier;
+                f->size = (unsigned long)strlen(earlier);
+                recMoveFailFrom = tmp;
+            } else {
+                recSwapPath = tmp;
+                recSwapTo = earlier;
+            }
+        }
+        if (i == 6) {
+            /* The same record with its line endings changed after planning. */
+            char *s = text, *d = earlier;
+            for (; *s; s++) {
+                if (*s != '\r') *d++ = *s;
+            }
+            *d = '\0';
+            if (strcmp(text, earlier) == 0) {
+                for (s = text, d = earlier; *s; s++) {
+                    if (*s == '\n') *d++ = '\r';
+                    *d++ = *s;
+                }
+                *d = '\0';
+            }
+            recSwapPath = tmp;
+            recSwapTo = earlier;
+        }
+        options.Yes = 1;
+        recMoveFails = i == 2;
+        recMoveNoBytes = i == 4;
+        if (i == 0) {
+            CHECK(inst_w95_uninstall() != INST_EXIT_DONE && changed == 0 &&
+                  file_state(tmp) == 1 && file_state(recPath) == 0,
+                  "an unreadable monitor stops before the stopped record is taken up");
+        } else if (i == 1) {
+            CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(tmp) == 0 &&
+                  strstr(output, "record taken up from") != NULL,
+                  "the stopped record is taken up after the confirmation");
+        } else if (i == 2) {
+            CHECK(inst_w95_uninstall() == INST_EXIT_FAILED && changed == 0 &&
+                  file_state(tmp) == 1 && file_state(recPath) == 0 &&
+                  strstr(output, "could not be taken up") != NULL,
+                  "a record that cannot be taken up stops the uninstall unchanged");
+        } else if (i == 3) {
+            CHECK(inst_w95_uninstall() == INST_EXIT_FAILED && changed == 0 &&
+                  file_state(tmp) == 1 && file_state(bakPath) == 1 &&
+                  file_state(recPath) == 0,
+                  "a failed take-up never falls back to an earlier record");
+        } else if (i == 4) {
+            CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(tmp) == 0 &&
+                  strstr(output, "record taken up from") != NULL,
+                  "a done take-up is not undone by a failed read of the new name");
+        } else {
+            CHECK(inst_w95_uninstall() == INST_EXIT_FAILED && changed == 0 &&
+                  file_state(tmp) == 1 && file_state(recPath) == 0,
+                  i == 5 ? "a record file changed since planning is not taken up" :
+                           "a record file whose line endings changed is not taken up");
+        }
+    }
+
+    /* A key with subkeys keeps the record for the next uninstall. */
+    reset();
+    prnOpen = ERROR_SUCCESS;
+    prnDriver = "rdcuprmn.dll";
+    prnSub = 1;
+    rec.Printer = 1;
+    fx_add(prnDll95, hash);
+    CHECK(inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash) && record_write(),
+          "seed the owned monitor's record");
+    options.Yes = 1;
+    CHECK(inst_w95_uninstall() != INST_EXIT_DONE && file_state(prnDll95) == 1 &&
+          prnDeletes == 0 && strstr(output, "is kept for the next uninstall") != NULL,
+          "subkeys keep the key, the DLL and the record");
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
@@ -549,6 +946,10 @@ int main(void)
     audio_cases();
     audio_retry();
     audio_route();
+#ifdef INST_PM_KEY
+    printer_monitor_95_plan();
+#endif
+    printer_monitor_95_entry();
     printf("test_ext_w95w: %d checks, %d failures\n", checks, failures); return failures != 0;
 }
 

@@ -685,8 +685,20 @@ const char *inst_hvci_text(int state, int cmInRun);
                                    XhciIntelPortSwitchReady): the xHCI98
                                    USB Tree's alone, Setup never writes
                                    one */
-/* A value Setup never shows, writes or removes: the Tree's alone. */
-#define INST_LOC_TREE_ONLY(l) ((l) == INST_LOC_DRIVE || (l) == INST_LOC_CTRL)
+#define INST_LOC_UAS_MW     5   /* Services\RdcUsb alone, a value the UAS
+                                   driver reads from a drive's own key
+                                   first and then from there, never from
+                                   a controller's key (design record 0249:
+                                   RdcUsbUasMaxRequestKB): the USB Tree's
+                                   alone; Setup neither shows nor writes
+                                   it, and its uninstall removes it by
+                                   instClassMwValues[] */
+/* A value Setup never shows, asks, lists or writes: the Tree's alone.
+ * Setup's uninstall removes none of them from instValues[] (it removes
+ * INST_LOC_MW rows there); the INST_LOC_UAS_MW value is removed by
+ * instClassMwValues[] (design record 0240). */
+#define INST_LOC_TREE_ONLY(l) ((l) == INST_LOC_DRIVE || (l) == INST_LOC_CTRL || \
+                               (l) == INST_LOC_UAS_MW)
 
 /* A value's kind (task 49.38): a DWORD, or a string (XhciCmTunnelBridge). */
 #define INST_VK_DWORD       0
@@ -706,6 +718,7 @@ const char *inst_hvci_text(int state, int cmInRun);
 #define INST_G_NET  "Advanced: Thunderbolt networking"
 #define INST_G_U4   "Advanced: USB4 and the ASM4242"
 #define INST_G_UAS  "Advanced: one UAS drive (the drive under Applies to)"
+#define INST_G_UASMW "Advanced: every UAS drive"
 #define INST_MK_PARAMS_KEY  "SYSTEM\\CurrentControlSet\\Services\\rdcumark\\Parameters"
 
 /* The values a choice list names (0 to 4: XhciFastPollFsLs's 4). */
@@ -2135,6 +2148,13 @@ const char *inst_pkg_stage_rel(const char *rel, char *staged, size_t cap);
 int inst_pkg_offer_devicepath(const char *list, const char *dir,
                               const char *file, int add, char *out, size_t cap);
 const char *inst_pkg_local_rel(int fam, const char *local);
+/* Where a table path is in the extracted download, from the package root:
+ * a USBDRV\uas\<family>\ path is the family folder's, <family>\, where the
+ * UAS set sits beside rdcuxhci.inf (design record 0072, section 2.2); the
+ * table keeps its USBDRV\uas\ names for the install folder's copies,
+ * journals and offers. Any other path is returned as it is. */
+#define INST_UAS_OFFER_PREFIX "USBDRV\\uas\\"
+const char *inst_pkg_src_rel(const char *rel);
 /* 1 when a family folder holding a file of this path (relative to it, any
  * case) is not this release's layout: a stor98w9.inf, an nt\ file, or a
  * filter INF under its installed name (record 36 section 6.4). */
@@ -2906,6 +2926,27 @@ int inst_resident_queued(int tmpExists, int tmpIsPkg, int dstIsPkg,
  * the INF's dirid 11 (record 35 section 9.5), SYSTEM32\DRIVERS for the
  * others. */
 const char *inst_place9x_dir(const char *file);
+
+/* The uninstall's plan for the "USB Printer Port (RDC)" monitor and
+ * rdcuprmn.dll on Windows 95, 98 and ME (design record 0250, section 3).
+ * key: the monitor key 1 present, 0 absent, -1 unreadable. driver: its
+ * Driver value 1 names rdcuprmn.dll, 0 another value, 2 no value, -1
+ * unreadable. subkeys: 1 the key has subkeys, 0 none, -1 unreadable.
+ * dll: SYSTEM\rdcuprmn.dll 1 present and hashed, 0 absent, -1 unreadable.
+ * receipt: 1 a receipt proves the registration was this package's, 0
+ * none, -1 unreadable. match: 1 the DLL's bytes are the receipt's. Only
+ * key, dll and receipt are read when the key is absent. */
+#define INST_PM_KEY     0x01 /* delete the monitor key                   */
+#define INST_PM_DLL     0x02 /* delete rdcuprmn.dll                      */
+#define INST_PM_FORGET  0x04 /* the receipt goes once the rest is done   */
+#define INST_PM_KEEP    0x08 /* a key or DLL not proved ours is left     */
+#define INST_PM_HELD    0x10 /* subkeys: key, DLL and receipt are kept   */
+#define INST_PM_STOP    0x20 /* a reading failed: change nothing         */
+int inst_prnmon_plan(int key, int driver, int subkeys, int dll, int receipt,
+                     int match);
+/* 1 when hash (64 hex digits, any case) is a released Windows 98 and ME
+ * rdcuprmn.dll's: the trusted inventory record 0250 section 2 names. */
+int inst_prnmon_shipped(const char *hash);
 
 /* SHA-256 of len bytes, as 64 upper-case hex digits and a NUL. */
 void inst_sha256(const unsigned char *data, size_t len, char *hex65);

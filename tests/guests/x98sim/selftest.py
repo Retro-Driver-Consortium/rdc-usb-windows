@@ -1750,7 +1750,7 @@ with tempfile.TemporaryDirectory() as work:
 # The 98 SE UAS stream leg (g241r10): StoreJet hot-added, UAS files and reads on the medium.
 with tempfile.TemporaryDirectory() as work:
     pkg = os.path.join(work, 'qemu')
-    uas = os.path.join(pkg, 'USBDRV', 'uas', '98-me')
+    uas = os.path.join(pkg, '98-me')
     os.makedirs(uas)
     os.makedirs(os.path.join(pkg, 'tools', 'rdcutree'))
     for name in R.UAS_9X_FILES:

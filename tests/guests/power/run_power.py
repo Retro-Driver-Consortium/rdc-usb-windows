@@ -845,8 +845,8 @@ def one(a):
         if a.guest != '7' or a.standby != 'keep' or not a.prun or not os.path.isfile(a.prun):
             raise SystemExit('--uas requires --guest 7 --standby keep and a built --prun EXE')
         for name in ('rdcuas.inf', 'rdcuas.sys'):
-            if not os.path.isfile(os.path.join(a.package, 'USBDRV', 'uas', 'nt-x86', name)):
-                raise SystemExit('missing USBDRV/uas/nt-x86/' + name + ' in --package')
+            if not os.path.isfile(os.path.join(a.package, 'nt-x86', name)):
+                raise SystemExit('missing nt-x86/' + name + ' in --package')
     elif a.expect_uas:
         raise SystemExit('--expect-uas requires --uas')
     r = Power(a)

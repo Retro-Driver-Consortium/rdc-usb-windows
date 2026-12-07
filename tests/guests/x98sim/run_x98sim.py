@@ -599,7 +599,11 @@ class X98Sim(r98.X98Reg):
         """The test package's 98 SE UAS parent and IOS child files and its
         USB Tree, on the medium: the guest places them as 0.1.2.0 Setup does
         (INF search folder and driver destinations) before the drive arrives."""
-        src = os.path.join(self.test_package, 'USBDRV', 'uas', '98-me')
+        # The UAS set is in the family folder from 0.1.5.0 (design record
+        # 0072, section 2.2); an earlier package has it under USBDRV/uas/.
+        src = os.path.join(self.test_package, '98-me')
+        if not os.path.isfile(os.path.join(src, 'rdcuas.inf')):
+            src = os.path.join(self.test_package, 'USBDRV', 'uas', '98-me')
         dst = os.path.join(m, 'UAS98')
         os.makedirs(dst, exist_ok=True)
         for name in UAS_9X_FILES:

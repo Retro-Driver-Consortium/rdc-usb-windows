@@ -88,7 +88,7 @@ python tests\guests\power\run_power.py summary --work <folder>
 - `--uas on|off` attaches a separate FAT16 disk with the SCSI removable
   bit set or clear. It is a High Speed disk on root port 4. Enabling
   SuperSpeed ports would shift the USB 2.0 trace numbers for the keyboard,
-  mouse and BOT stick. The package must contain `USBDRV/uas/nt-x86` with
+  mouse and BOT stick. The package must contain, in `nt-x86`,
   `rdcuas.inf` and `rdcuas.sys`. Before sleeping, the guest requires a
   working `rdcuas` binding for `USB\VID_46F4&PID_0003\UAS0001` and a
   mounted volume containing the fixture files.

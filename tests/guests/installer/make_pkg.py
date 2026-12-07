@@ -32,9 +32,9 @@ INF and images of one build.
 
   when the installer build carries the UAS part (INST_CARRIES_UAS, task
   11.30), from out\\basic\\uas:
-  USBDRV\\uas\\98-me\\  rdcuas.inf, rdcuas.sys (x86), rdcuasio.inf, rdcuasio.pdr
-  USBDRV\\uas\\nt-x86\\ rdcuas.inf, rdcuas.sys (x86)
-  USBDRV\\uas\\nt-x64\\ with --signed: rdcuas.inf, rdcuas.sys, rdcuas.cat (amd64)
+  98-me\\   rdcuas.inf, rdcuas.sys (x86), rdcuasio.inf, rdcuasio.pdr
+  nt-x86\\  rdcuas.inf, rdcuas.sys (x86)
+  nt-x64\\  with --signed: rdcuas.inf, rdcuas.sys, rdcuas.cat (amd64)
 
   with --cm, the connection manager's parts as scripts\\make-packages.ps1
   lays them out (design record 0017, section 7.2), from the same build:
@@ -270,12 +270,14 @@ def main():
             for n in ('rdcuehci.inf', 'rdcuehci.sys'):
                 plan.append((os.path.join(a.out, 'ehci', 'x86', a.flavour, n), fam + '/' + n, True))
     if carries_uas:
+        # The UAS set is in the family folders, beside rdcuxhci.inf (design
+        # record 0072, section 2.2).
         uas = Path(a.out) / 'basic' / 'uas'
         for fam in ('98-me', 'nt-x86'):
-            plan += [(uas / 'rdcuas.sys', 'USBDRV/uas/' + fam + '/rdcuas.sys', True),
-                     (uas / 'rdcuas.inf', 'USBDRV/uas/' + fam + '/rdcuas.inf', True)]
+            plan += [(uas / 'rdcuas.sys', fam + '/rdcuas.sys', True),
+                     (uas / 'rdcuas.inf', fam + '/rdcuas.inf', True)]
         for n in ('rdcuasio.pdr', 'rdcuasio.inf'):
-            plan.append((uas / n, 'USBDRV/uas/98-me/' + n, True))
+            plan.append((uas / n, '98-me/' + n, True))
     plan += [(os.path.join(inst, 'x86', 'SETUP.EXE'), 'SETUP.EXE', True),
              (launcher_text, 'INSTALL.BAT', True),
              (readme, 'tools/rdcuinst/README.TXT', True)]
@@ -291,7 +293,7 @@ def main():
             plan.append((os.path.join(a.signed, 'amd64', n), 'nt-x64/' + n, True))
         if carries_uas:
             for n in ('rdcuas.inf', 'rdcuas.sys', 'rdcuas.cat'):
-                plan.append((os.path.join(a.signed, 'amd64', n), 'USBDRV/uas/nt-x64/' + n, True))
+                plan.append((os.path.join(a.signed, 'amd64', n), 'nt-x64/' + n, True))
         plan.append((os.path.join(a.signed, 'rdcutest.cer'), 'rdcutest.cer', True))
     kinds = {'rdcuflp9.inf': 'floppy', 'rdcuflpm.inf': 'floppy',
              'rdcuprnm.inf': 'printer',

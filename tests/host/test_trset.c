@@ -137,6 +137,8 @@ static void test_table(void)
                 want = TRS_LOC_DEVICE;
             } else if (v->Loc == INST_LOC_CTRL) {
                 want = TRS_LOC_CTRL;
+            } else if (v->Loc == INST_LOC_UAS_MW) {
+                want = TRS_LOC_MACHINE;
             }
             CHECK_EQ(trs_loc(r), want, "the row's place");
             CHECK_EQ(trs_scoped(r),
@@ -1107,6 +1109,15 @@ static void test_texts(void)
     trs_raw_from_query(TRS_Q_OK, TRS_REG_DWORD, 4, d, &raw);
     CHECK_EQ(raw.State, TRS_RAW_DWORD, "a DWORD");
     CHECK_EQ(raw.Value, 2UL, "its value, little endian");
+    d[0] = 1;
+    d[4] = 0;
+    trs_raw_from_query(TRS_Q_OK, 3, 4, d, &raw);
+    CHECK(raw.State == TRS_RAW_DWORD && raw.Value == 1,
+          "a 4-byte REG_BINARY is a DWORD");
+    trs_raw_from_query(TRS_Q_OK, 3, 3, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "a 3-byte REG_BINARY is other");
+    trs_raw_from_query(TRS_Q_OK, 3, 5, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "a 5-byte REG_BINARY is other");
     trs_raw_from_query(TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
     CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
     trs_raw_from_query(TRS_Q_OK, TRS_REG_NONE, 0, NULL, &raw);
@@ -1343,11 +1354,314 @@ static void test_usb2_flap_settings(void)
     }
 }
 
+/* Design record 0249: RdcUsbUasMaxRequestKB, the UAS driver's request size
+ * on 98 SE and ME, in the Settings window: one value in Services\RdcUsb,
+ * its five sizes, any other value read as 64 (as rdc-usb-function-drivers
+ * 0.1.4.0 reads it), greyed elsewhere, and never Setup's. */
+static void test_uas_request(void)
+{
+    static const INST_U32 picks[] = { 64UL, 128UL, 256UL, 512UL, 1024UL };
+    const TRS_ROW *r = trs_row_find("RdcUsbUasMaxRequestKB");
+    const INST_VALUE *v;
+    TRS_ENV se;
+    TRS_ENV me;
+    TRS_ENV xp;
+    TRS_ENV none;
+    TRS_RAW raw;
+    INST_U32 vals[32];
+    unsigned char d[4];
+    char out[160];
+    const char *why;
+    int how;
+    int n;
+    int i;
+    int k;
+
+    CHECK(r != NULL, "the request size has a row");
+    if (r == NULL) {
+        return;
+    }
+    v = trs_value(r);
+    CHECK(v != NULL, "the row is a value of Setup's table");
+    if (v == NULL) {
+        return;
+    }
+    CHECK_EQ(r->Tab, TRS_TAB_USB, "on the USB tab");
+    CHECK_EQ(r->View, TRS_VIEW_ADV, "an advanced row");
+    CHECK_EQ(r->Apply, TRS_AP_REPLUG, "read when the drive starts");
+    CHECK_EQ(trs_apply(r, 0), TRS_AP_REPLUG,
+             "98 SE and ME: plugged in again, not only a restart");
+    CHECK_EQ(r->Effect, TRS_EFF_RANGE, "picks, else the default");
+    CHECK_EQ(trs_absent_def(r), 64UL, "64 when none is set");
+    CHECK_EQ(trs_install_def(r), 64UL, "64 as rdcuas.inf writes it");
+    CHECK_EQ(v->Loc, INST_LOC_UAS_MW, "Services\\RdcUsb alone");
+    CHECK(INST_LOC_TREE_ONLY(v->Loc), "the Tree's alone, not Setup's");
+    CHECK_EQ(v->Apply, INST_APPLY_9X_XHCI, "98 SE and ME with xHCI");
+    CHECK_EQ(trs_loc(r), TRS_LOC_MACHINE, "the machine key's place");
+    CHECK_EQ(trs_scoped(r), 0, "no Applies to: one value for every drive");
+    for (k = 0, i = 0; i < trs_row_count(); i++) {
+        if (trs_loc(trs_row_at(i)) == TRS_LOC_MACHINE) {
+            k++;
+        }
+    }
+    CHECK_EQ(k, 1, "the machine place is the UAS request size's alone, "
+                   "so its summary path names no other row");
+    CHECK(v->Group != NULL && strcmp(v->Group, INST_G_UASMW) == 0,
+          "under its own header");
+    CHECK(strlen(r->Name) <= (size_t)TRS_NAME_MAX, "the heading holds it");
+
+    /* Setup's uninstall still removes it by name (record 0240), and
+     * Setup's /set does not take it. */
+    for (k = 0, i = 0; i < instClassMwValueCount; i++) {
+        if (inst_eq(instClassMwValues[i], r->Name)) {
+            k = 1;
+        }
+    }
+    CHECK(k, "the uninstall's list keeps it");
+    {
+        int idx = -1;
+        INST_U32 val = 0;
+        CHECK_EQ(inst_value_set("RdcUsbUasMaxRequestKB=128", &idx, &val), 0,
+                 "Setup's /set refuses it");
+    }
+    {
+        /* Setup's /list names no Tree-only value, this one included,
+         * found by name or by every value. */
+        static char list[65536];
+        INST_ENV nine;
+        memset(&nine, 0, sizeof(nine));
+        nine.Major = 4UL;
+        nine.Minor = 10UL;
+        nine.Arch = INST_ARCH_X86;
+        nine.AnyXhci = 1;
+        (void)inst_settings_list("", &nine, NULL, list, sizeof(list));
+        CHECK(strstr(list, "RdcUsbUasMaxRequestKB") == NULL,
+              "Setup's /list leaves it out");
+        CHECK(strstr(list, "RdcUsbForceBulkOnly") != NULL,
+              "Setup's /list still lists the others");
+        (void)inst_settings_list("UasMaxRequest", &nine, NULL, list,
+                                 sizeof(list));
+        CHECK(strstr(list, "RdcUsbUasMaxRequestKB") == NULL,
+              "nor when it is searched for");
+    }
+
+    memset(&se, 0, sizeof(se));
+    se.Inst.Nt = 0;
+    se.Inst.Major = 4UL;
+    se.Inst.Minor = 10UL;
+    se.Inst.Arch = INST_ARCH_X86;
+    se.Inst.AnyXhci = 1;
+    me = se;
+    me.Inst.Minor = 90UL;
+    none = se;
+    none.Inst.AnyXhci = 0;
+    env_nt(&xp);
+    xp.Inst.Major = 5UL;
+    xp.Inst.Minor = 1UL;
+
+    CHECK_EQ(trs_state(r, &se), TRS_SHOW, "98 SE: shown");
+    CHECK_EQ(trs_state(r, &me), TRS_SHOW, "ME: shown");
+    CHECK_EQ(trs_state(r, &xp), TRS_GREY, "XP: greyed, another system's");
+    CHECK_EQ(trs_state(r, &none), TRS_HIDE, "no xHCI controller: not shown");
+    {
+        /* Windows 98 First Edition is 4.10 too: the driver reads the value
+         * on its own route on every Windows 98 (design record 0249). */
+        TRS_ENV fe = se;
+        TRS_ENV w95 = se;
+        TRS_ENV nt4;
+        fe.Inst.Minor = 10UL;
+        CHECK_EQ(trs_state(r, &fe), TRS_SHOW, "98 First Edition: shown");
+        w95.Inst.Minor = 0UL;
+        CHECK_EQ(trs_state(r, &w95), TRS_HIDE,
+                 "Windows 95: not shown, no rdcuas.sys there");
+        CHECK(!trs_parse(r, &w95, "128", out, sizeof(out), &why),
+              "not written on Windows 95");
+        nt4 = xp;
+        nt4.Inst.Major = 4UL;
+        nt4.Inst.Minor = 0UL;
+        CHECK_EQ(trs_state(r, &nt4), TRS_HIDE,
+                 "NT 4.0: not shown, no rdcuas.sys there");
+    }
+    {
+        /* The summary names the request size alone, never
+         * RdcUsbForceBulkOnly (TRS_REPLUG_FORCE). */
+        TRS_SUM sum;
+        char said[1024];
+        trs_sum_init(&sum);
+        trs_sum_add(&sum, r, 0);
+        trs_sum_text(&sum, 0, said, sizeof(said));
+        CHECK(strstr(said, "RdcUsbUasMaxRequestKB takes effect when the "
+                           "drive is plugged in again.") != NULL,
+              "the replug summary names the request size");
+        CHECK(strstr(said, "RdcUsbForceBulkOnly") == NULL,
+              "and not RdcUsbForceBulkOnly");
+        CHECK_EQ(sum.Restart, 0, "no restart asked of 98 for it");
+        CHECK((sum.Replug & TRS_REPLUG_FORCE) == 0, "no Bulk-Only flag");
+        trs_sum_add(&sum, trs_row_find("RdcUsbUasFastReset"), 0);
+        trs_sum_text(&sum, 0, said, sizeof(said));
+        CHECK(strstr(said, "RdcUsbUasMaxRequestKB and RdcUsbUasFastReset "
+                           "take effect") != NULL,
+              "named with a drive's own value");
+    }
+    CHECK(trs_only(r, &xp) != NULL &&
+          strcmp(trs_only(r, &xp), "Windows 98 and ME only") == 0,
+          "a greyed row says whose it is: every Windows 98 and ME");
+    CHECK(trs_only(trs_row_find("RdcUsbSilentInstall"), &xp) != NULL &&
+          strcmp(trs_only(trs_row_find("RdcUsbSilentInstall"), &xp),
+                 "Windows 98 SE and ME only") == 0,
+          "the other 98 rows keep their words");
+    CHECK_EQ(trs_listed(r, &se, 0, ""), 0, "hidden without the box");
+    CHECK_EQ(trs_listed(r, &se, 1, ""), 1, "listed with the box");
+    CHECK_EQ(trs_listed(r, &se, 0, "request"), 1, "Find reaches it");
+
+    CHECK_EQ(trs_is_range(r), 0, "a list of picks, not a number box");
+    n = trs_choices(r, &se, 0, vals, 32);
+    CHECK_EQ(n, 5, "five sizes offered");
+    for (i = 0; i < n && i < 5; i++) {
+        CHECK_EQ(vals[i], picks[i], "the sizes in order");
+    }
+    trs_value_text(r, 64UL, out, sizeof(out));
+    CHECK(strcmp(out, "64 - the default") == 0, "64 named the default");
+    trs_value_text(r, 512UL, out, sizeof(out));
+    CHECK(strcmp(out, "512") == 0, "a size as itself");
+
+    for (i = 0; i < 5; i++) {
+        char text[16];
+        sprintf(text, "%lu", (unsigned long)picks[i]);
+        CHECK(trs_parse(r, &se, text, out, sizeof(out), &why) &&
+              strcmp(out, text) == 0, "each size is taken");
+        CHECK_EQ(trs_effective(r, 1, picks[i], TRS_NO_HOLD, &how), picks[i],
+                 "each size as set");
+        CHECK_EQ(how, TRS_HOW_AS_SET, "as set");
+    }
+    CHECK(trs_parse(r, &se, "default", out, sizeof(out), &why) &&
+          strcmp(out, "64") == 0, "default is 64");
+    CHECK(!trs_parse(r, &se, "100", out, sizeof(out), &why),
+          "a size the driver does not take is refused");
+    CHECK(!trs_parse(r, &se, "2048", out, sizeof(out), &why),
+          "above the largest is refused");
+    CHECK(!trs_parse(r, &se, "0", out, sizeof(out), &why), "0 is refused");
+    CHECK(!trs_parse(r, &xp, "128", out, sizeof(out), &why),
+          "not written on XP, where nothing reads it");
+    CHECK(!trs_parse(r, &none, "128", out, sizeof(out), &why),
+          "not written with no xHCI controller");
+    CHECK_EQ(trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how), 64UL,
+             "0 reads as 64");
+    CHECK_EQ(how, TRS_HOW_DEFAULT, "0 is the default");
+    CHECK_EQ(trs_effective(r, 1, 100UL, TRS_NO_HOLD, &how), 64UL,
+             "100 reads as 64");
+    CHECK_EQ(trs_effective(r, 1, 2048UL, TRS_NO_HOLD, &how), 64UL,
+             "2048 reads as 64");
+    CHECK_EQ(how, TRS_HOW_DEFAULT, "a size it does not take is the default");
+    CHECK_EQ(trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how), 64UL,
+             "none set reads as 64");
+
+    /* The 98 SE and ME INF writes it as four bytes of REG_BINARY, which
+     * the driver reads as the number. */
+    d[0] = 0x00;
+    d[1] = 0x01;
+    d[2] = 0x00;
+    d[3] = 0x00;
+    trs_raw_from_query_row(r, TRS_Q_OK, TRS_REG_BINARY, 4, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_DWORD, "four binary bytes are a number");
+    CHECK_EQ(raw.Value, 256UL, "little endian");
+    trs_raw_from_query_row(r, TRS_Q_OK, TRS_REG_BINARY, 3, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "three binary bytes are not");
+    trs_raw_from_query_row(r, TRS_Q_OK, TRS_REG_DWORD, 4, d, &raw);
+    CHECK_EQ(raw.Value, 256UL, "a DWORD as before");
+    CHECK(trs_row_find("RdcUsbForceBulkOnly") != NULL,
+          "another row to read with");
+    trs_raw_from_query_row(trs_row_find("RdcUsbForceBulkOnly"), TRS_Q_OK,
+                           TRS_REG_BINARY, 4, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_DWORD,
+             "another xHCI row's four binary bytes are a number too");
+    trs_raw_from_query_row(NULL, TRS_Q_OK, TRS_REG_BINARY, 4, d, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_OTHER, "no row, no binary number");
+    {
+        /* Rows whose consumer takes only a REG_DWORD (design record
+         * 0252): the binary is another type, so Apply writes a DWORD and
+         * the read-back after that write is a DWORD. */
+        static const char *const only[] = {
+            "RdcUsbIntelPortSwitchReady", "RdcUsbPfwNhiLine",
+            "RdcUsbMarkRestart", "RdcUsbMarkLogBytes",
+            "RdcUsbCmBridgeReq", "RdcUsbCmTunnelBridge"
+        };
+        const TRS_ROW *x = trs_row_find("RdcUsbForceBulkOnly");
+        unsigned char one[4];
+        TRS_RAW w;
+        size_t k;
+        int dwonly = 0;
+
+        one[0] = 1;
+        one[1] = 0;
+        one[2] = 0;
+        one[3] = 0;
+        trs_raw_from_query_row(x, TRS_Q_OK, TRS_REG_BINARY, 4, one, &raw);
+        CHECK(trs_row_binary_ok(x), "an xHCI row takes binary");
+        CHECK(trs_raw_holds(&raw, 1UL),
+              "an equal binary value skips the write on an xHCI row");
+        for (k = 0; k < sizeof(only) / sizeof(only[0]); k++) {
+            const TRS_ROW *o = trs_row_find(only[k]);
+
+            CHECK(o != NULL, "the DWORD-only row exists");
+            if (o == NULL) {
+                continue;
+            }
+            CHECK(!trs_row_binary_ok(o), "the row takes a DWORD only");
+            trs_raw_from_query_row(o, TRS_Q_OK, TRS_REG_BINARY, 4, one, &w);
+            CHECK_EQ(w.State, TRS_RAW_OTHER, "its binary is another type");
+            CHECK(!trs_raw_holds(&w, 1UL),
+                  "the same bytes force a write on a DWORD-only row");
+            if (strcmp(only[k], "RdcUsbCmTunnelBridge") != 0) {
+                /* (the text row's own read-back is its text, not a number) */
+                trs_raw_from_query_row(o, TRS_Q_OK, TRS_REG_DWORD, 4, one,
+                                       &w);
+                CHECK(trs_raw_holds(&w, 1UL),
+                      "a DWORD reads back as the number");
+            }
+            trs_raw_from_query_row(o, TRS_Q_OK, TRS_REG_BINARY, 4, one, &w);
+            CHECK(!trs_raw_holds(&w, 1UL), "a binary never verifies a write");
+        }
+        /* The allow list is every row of the table but those six: a row
+         * added later takes a DWORD only until it is listed with its
+         * consumer. */
+        for (k = 0; k < (size_t)trs_row_count(); k++) {
+            const TRS_ROW *o = trs_row_at((int)k);
+            size_t j;
+            int listed = 0;
+
+            for (j = 0; j < sizeof(only) / sizeof(only[0]); j++) {
+                if (strcmp(o->Name, only[j]) == 0) {
+                    listed = 1;
+                }
+            }
+            CHECK(trs_row_binary_ok(o) == !listed,
+                  "a row takes binary unless it is one of the six");
+            if (!trs_row_binary_ok(o)) {
+                dwonly++;
+            }
+        }
+        CHECK(trs_stage_same(trs_row_find("RdcUsbSilentInstall"), 1, "0"),
+              "an Off that already holds is dropped");
+        CHECK(!trs_stage_same(trs_row_find("RdcUsbSilentInstall"), 1, "1"),
+              "an explicit On stays staged, so the list is repaired");
+        CHECK(trs_stage_same(trs_row_find("RdcUsbForceBulkOnly"), 1, "1"),
+              "another row's equal value is dropped");
+        CHECK(!trs_stage_same(trs_row_find("RdcUsbForceBulkOnly"), 0, "1"),
+              "a different value stays staged");
+        CHECK_EQ(dwonly, 6, "five DWORD-only rows and one text row are not promoted");
+        CHECK_EQ(trs_row_count(), 106, "the table's rows are the 106 read");
+    }
+    trs_raw_from_query_row(r, TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
+    CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_table();
+    test_uas_request();
     test_state();
     test_values();
     test_force_older();

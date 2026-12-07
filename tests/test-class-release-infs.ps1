@@ -13,7 +13,7 @@ if ($manifest.Count -ne 32) { throw "Expected 32 pinned release INF references, 
 $root = Join-Path (Resolve-Path -LiteralPath $WorkDir).Path ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
-    $rel = "USBDRV/uas/nt-x64/rdcuas.inf"
+    $rel = "USBDRV/gamepad/nt-x64/rdcupadx.inf"
     $inf = Join-Path $root $rel
     New-Item -ItemType Directory -Path (Split-Path $inf) | Out-Null
     $expected = "[Version]`r`nDriverVer=11/30/2026,0.1.1.0`r`n"
@@ -45,7 +45,7 @@ try {
     $extra = Join-Path (Split-Path $inf) "unknown.inf"
     [IO.File]::WriteAllText($extra, $expected, [Text.Encoding]::ASCII)
     Check-Result "Unrecognized offered INF fails" "no pinned function-driver release INF"
-    $sysRel = "USBDRV/uas/nt-x64/rdcuas.sys"
+    $sysRel = "USBDRV/gamepad/nt-x64/rdcupad.sys"
     $sys = Join-Path $root $sysRel
     [IO.File]::WriteAllBytes($sys, [byte[]]@(0, 128, 255))
     $release = @{ $sysRel = @{ Hash = (Get-FileHash -LiteralPath $sys).Hash } }

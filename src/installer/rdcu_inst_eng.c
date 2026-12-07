@@ -710,6 +710,8 @@ static int fn_apply_image(int row, const char *inf, const char *oem);
 static int fn_apply_storage_9x(const char *source, const char *target, int put);
 static int fn_apply_pending_nt(void);
 static int fn_apply_pending_9x(const char *win, char *what, size_t cap);
+static int prnmon_prepare_9x(int list);
+static int prnmon_remove_9x(void);
 static const char *inf_only_name(int row);
 static int inf_only_clear_9x(int row);
 static void inf_only_sweep_9x(int row);
@@ -765,6 +767,7 @@ static void wpa_plan_out(void);
 static int other_uninstall(void);
 static void pkg_src(const char *rel, char *path, size_t cap);
 static int pkg_path(const char *local, char *path, size_t cap);
+static void pkg_join(char *path, size_t cap, const char *pr);
 static int fn_remove_row(int row);
 static int fn_remove_needed(int row);
 static int stale_plan(int list);
@@ -5202,7 +5205,7 @@ static int check_package(void)
         const char *pr0 = package_file_rel(instPkgFiles[i].Fam[pkgFam]);
         pkgHave[i] = 0;
         if (pr0 != NULL) {
-            join(path, sizeof(path), inst_starts(pr0, "USBDRV\\") ? root : pkgDir, pr0);
+            pkg_join(path, sizeof(path), pr0);
             pkgHave[i] = (unsigned char)file_exists(path, NULL);
         }
     }
@@ -5283,7 +5286,7 @@ static int check_package(void)
             }
             return refuse("This folder has no place for ", infRel[k]);
         }
-        join(path, sizeof(path), inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+        pkg_join(path, sizeof(path), pr);
         infText[k] = read_file(path, NULL);
         if (k == INST_INF_CM || k == INST_INF_CMF) {
             cmFiles += infText[k] != NULL;
@@ -5527,7 +5530,7 @@ static int check_package(void)
     for (i = 0; i < instPkgFileCount; i++) {
         const char *pr = instPkgFiles[i].Fam[pkgFam];
         if (pr != NULL && !pkgHave[i]) {
-            join(path, sizeof(path), inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+            pkg_join(path, sizeof(path), pr);
             pkgHave[i] = (unsigned char)file_exists(path, NULL);
         }
     }
@@ -8857,7 +8860,7 @@ static int package_files(PKG_EACH each, void *ctx)
                 continue;
             }
         }
-        join(path, sizeof(path), inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+        pkg_join(path, sizeof(path), pr);
         if (GetFileAttributesA(path) == 0xFFFFFFFFUL) {
             DWORD e = GetLastError();
             /* A file present when the package check passed, an INF it
@@ -15939,8 +15942,8 @@ static int steps_9x(const char *dir)
             flat_join(media, sizeof(media), dir,
                       inst_pkg_local_rel(pkgFam, infRel[d->Inf]));
             if (file_state(media) == 0) {
-                out("  If the local UAS INF is missing, use USBDRV\\UAS\\98-ME\n"
-                    "  in the extracted download.\n");
+                out("  If the local UAS INF is missing, use the 98-ME folder\n"
+                    "  of the extracted download.\n");
             }
             leaf = strrchr(media, '\\');
             if (leaf != NULL) {
@@ -23450,6 +23453,11 @@ static int run_uninstall_9x_locked(void)
         GetWindowsDirectoryA(win, sizeof(win)) == 0) {
         return INST_EXIT_REFUSED;
     }
+    /* Before the first change: the printer monitor's readings (design
+     * record 0250); an unreadable one leaves everything in place. */
+    if (!opts.List && !prnmon_prepare_9x(0)) {
+        return stop_uninstall("the printer monitor could not be checked.");
+    }
     /* A replacement of rdcuas.sys or xhcicm.sys an install queued is
      * withdrawn first (record 26 section 5.0, draft 69): the guard below
      * then stops only for lines of others. */
@@ -23481,6 +23489,7 @@ static int run_uninstall_9x_locked(void)
         infs_9x(1, NULL, NULL);
         out("The driver files:\n");
         files_9x(1);
+        prnmon_prepare_9x(1);
         /* The journal previews the storage files for a recorded selection. */
         if (!fn_recorded_or_unread(INST_FN_STORAGE) && stor_front_inf(1)) {
             pdr_remove(1);
@@ -23555,6 +23564,7 @@ static int run_uninstall_9x_locked(void)
          * section 7). */
         pdr_remove_row(&instPdr[INST_PDR_UAS], 0);
     }
+    (void)prnmon_remove_9x();
     {
         /* Files still in use keep their placement values for a retry
          * unless Setup already queued their deletion. */
@@ -29357,7 +29367,7 @@ static void pkg_src(const char *rel, char *path, size_t cap)
             if (pr != NULL && have_disk_offer(local, pr)) {
                 const char *manual = have_disk_rel(local, pr);
                 if (manual != NULL && inst_eq(manual, rel)) {
-                    join(path, cap, inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+                    pkg_join(path, cap, pr);
                     return;
                 }
             }
@@ -29366,7 +29376,7 @@ static void pkg_src(const char *rel, char *path, size_t cap)
         return;
     }
     if (inst_pkg_offer_file(rel)) {
-        join(path, cap, root, rel);
+        join(path, cap, root, inst_pkg_src_rel(rel));
     } else if (!pkg_path(rel, path, cap)) {
         join(path, cap, pkgDir, rel);
     }
@@ -29392,6 +29402,18 @@ static void pkg_mark(const char *name)
     }
 }
 
+/* A table path's file in the extracted download: a USBDRV path from the
+ * package root, at the place inst_pkg_src_rel gives (the UAS set in the
+ * family folder), any other path in this run's family folder. */
+static void pkg_join(char *path, size_t cap, const char *pr)
+{
+    if (inst_starts(pr, "USBDRV\\")) {
+        join(path, cap, root, inst_pkg_src_rel(pr));
+    } else {
+        join(path, cap, pkgDir, pr);
+    }
+}
+
 /* A local name's file in this run's family folder (record 36 section
  * 6.2): 1 with its path, 0 when the family does not carry it. */
 static int pkg_path(const char *local, char *path, size_t cap)
@@ -29402,7 +29424,7 @@ static int pkg_path(const char *local, char *path, size_t cap)
         path[0] = '\0';
         return 0;
     }
-    join(path, cap, inst_starts(pr, "USBDRV\\") ? root : pkgDir, pr);
+    pkg_join(path, cap, pr);
     return 1;
 }
 
@@ -36280,10 +36302,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "42bc7de9b1b499e85990aa8c580f5b4572423dfecc29c52f4d6b8bad2912a66d"
-#define FN_TRUST_PAD_CAT_SHA256 "12c0b8cd53431a424958278e504ef1f96dfe56aebdc1f974fa53b8c291ba0f15"
-#define FN_TRUST_MIDI_CAT_SHA256 "2461f8f5d81533cc042e4294f453a777c39c3f51d89c71de1d82bf207052683d"
-#define FN_TRUST_AUDIO_CAT_SHA256 "1006e5de051a32a30c4e8882702247b02783b781f92e1b2f5d106f5d9efc1933"
+#define FN_TRUST_UAS_CAT_SHA256 "7f4e17f3a85efd929fb01c312be6d74829a6ca3f33ea67f75e04a84ca7a94e61"
+#define FN_TRUST_PAD_CAT_SHA256 "381ae6f41bc269b6dcf09452e0d452e72a4a7ffd8c22cc8cb5619216cdfaeb3f"
+#define FN_TRUST_MIDI_CAT_SHA256 "6b7ddeab632d40b57f88fe786502769a078a5b591789d261b318bc2eb142e09c"
+#define FN_TRUST_AUDIO_CAT_SHA256 "016aab552a42963fcb6098edd9ca60fd1f2f63aadf6e035359e88bb995db481f"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -41158,6 +41180,211 @@ static int fn_apply_flat_file(const char *rel, char *source)
     return flat_file_matches(rel, source, 1);
 }
 
+/* ---- the USB Printer Port (RDC) monitor's removal (design record 0250) -- */
+
+#define PRNMON_KEY "System\\CurrentControlSet\\Control\\Print\\Monitors\\USB Printer Port (RDC)"
+#define PRNMON_DLL "rdcuprmn.dll"
+
+typedef struct _PRNMON {
+    char Path[INST_PATH_CHARS];
+    char Hash[65];
+    char Receipt[65];
+    int Key;
+    int Driver;
+    int Subkeys;
+    int Dll;
+    int Have;
+    int Match;
+    int Shipped;
+} PRNMON;
+
+static int prnmon_hex(const char *hash)
+{
+    return strlen(hash) == 64 && strspn(hash, "0123456789ABCDEFabcdef") == 64;
+}
+
+/* The receipt (record 0250 section 2): the SHA-256 of the monitor bytes
+ * Setup verified or queued at SYSTEM\rdcuprmn.dll beside a registration
+ * naming it, flushed and read back. 1 saved. */
+static int prnmon_receipt_9x(const char *hash)
+{
+    HKEY k;
+    LONG r, status;
+    const char *operation;
+    char back[65];
+
+    if (!prnmon_hex(hash)) {
+        return 0;
+    }
+    r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_PLACED9X_KEY, 0, NULL, 0,
+                        KEY_SET_VALUE, NULL, &k, NULL);
+    if (r != ERROR_SUCCESS) {
+        return 0;
+    }
+    r = RegSetValueExA(k, PRNMON_DLL, 0, REG_SZ, (const BYTE *)hash,
+                       (DWORD)strlen(hash) + 1);
+    RegCloseKey(k);
+    if (r != ERROR_SUCCESS || RegFlushKey(HKEY_LOCAL_MACHINE) != ERROR_SUCCESS ||
+        fn_journal_read(INST_PLACED9X_KEY, PRNMON_DLL, back, sizeof(back),
+                        &status, &operation) != 1 || !inst_eq(back, hash)) {
+        return 0;
+    }
+    logonly("placed9x: recorded %s %s\n", PRNMON_DLL, hash);
+    return 1;
+}
+
+/* The readings inst_prnmon_plan takes. A Driver value too long for the
+ * buffer, or not a string, cannot name rdcuprmn.dll: another value. */
+static void prnmon_read_9x(PRNMON *m)
+{
+    char win[INST_PATH_CHARS], text[64];
+    const char *operation;
+    DWORD type, n, subkeys;
+    LONG r, status;
+    HKEY k;
+    UINT w;
+    int have;
+
+    memset(m, 0, sizeof(*m));
+    w = GetWindowsDirectoryA(win, sizeof(win));
+    if (w == 0 || w >= sizeof(win)) {
+        m->Dll = -1;
+    } else {
+        join(m->Path, sizeof(m->Path), win, "SYSTEM\\" PRNMON_DLL);
+        m->Dll = other_hash(m->Path, m->Hash);
+    }
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, PRNMON_KEY, 0, KEY_READ, &k);
+    if (r != ERROR_SUCCESS) {
+        m->Key = fn_journal_missing_key(r) ? 0 : -1;
+    } else {
+        m->Key = 1;
+        n = sizeof(text);
+        r = RegQueryValueExA(k, "Driver", NULL, &type, (LPBYTE)text, &n);
+        if (r == ERROR_FILE_NOT_FOUND) {
+            m->Driver = 2;
+        } else if (r == ERROR_MORE_DATA) {
+            m->Driver = 0;
+        } else if (r != ERROR_SUCCESS) {
+            m->Driver = -1;
+        } else {
+            m->Driver = (type == REG_SZ || type == REG_EXPAND_SZ) &&
+                        inst_reg_terminate(text, n, sizeof(text)) &&
+                        inst_eq(text, PRNMON_DLL);
+        }
+        r = RegQueryInfoKeyA(k, NULL, NULL, NULL, &subkeys, NULL, NULL, NULL,
+                             NULL, NULL, NULL, NULL);
+        m->Subkeys = r != ERROR_SUCCESS ? -1 : subkeys != 0;
+        RegCloseKey(k);
+    }
+    have = fn_journal_read(INST_PLACED9X_KEY, PRNMON_DLL, m->Receipt,
+                           sizeof(m->Receipt), &status, &operation);
+    m->Have = have == 1 && !prnmon_hex(m->Receipt) ? -1 : have;
+    m->Match = m->Dll == 1 && m->Have == 1 && inst_eq(m->Hash, m->Receipt);
+    m->Shipped = m->Dll == 1 && inst_prnmon_shipped(m->Hash);
+}
+
+/* Bytes a release shipped prove the DLL as a receipt does (record 0250
+ * section 2). A receipt is proof only for shipped bytes, since an earlier
+ * build could write one for any bytes; an unreadable or malformed receipt
+ * still stops. */
+static int prnmon_plan_9x(const PRNMON *m)
+{
+    int listed = m->Have == 1 && inst_prnmon_shipped(m->Receipt);
+    int receipt = m->Have < 0 ? -1 : listed || m->Shipped;
+
+    return inst_prnmon_plan(m->Key, m->Driver, m->Subkeys, m->Dll, receipt,
+                            (m->Match && listed) || m->Shipped);
+}
+
+/* The preflight, read-only, before the uninstall changes anything: an
+ * unreadable reading stops it. 1 go on, 0 stop (said). /list only says
+ * what would happen. */
+static int prnmon_prepare_9x(int list)
+{
+    PRNMON m;
+    int plan;
+
+    prnmon_read_9x(&m);
+    plan = prnmon_plan_9x(&m);
+    logonly("printer monitor: key %d driver %d subkeys %d dll %d receipt %d "
+            "match %d shipped %d plan %02X\n", m.Key, m.Driver, m.Subkeys, m.Dll,
+            m.Have, m.Match, m.Shipped, (unsigned)plan);
+    if (list) {
+        if (plan & INST_PM_KEY) {
+            out("(/list) USB Printer Port (RDC) would be unregistered.\n");
+        }
+        if (plan & INST_PM_DLL) {
+            out("(/list) %s would be removed.\n", m.Path);
+        }
+    }
+    if (plan & INST_PM_STOP) {
+        out("USB Printer Port (RDC) or %s cannot be read.\n", PRNMON_DLL);
+        flagFailed |= !list;
+        return 0;
+    }
+    if (plan & INST_PM_HELD) {
+        out("USB Printer Port (RDC) has subkeys: it and %s are kept.\n", PRNMON_DLL);
+    } else if (plan & INST_PM_KEEP) {
+        out("USB Printer Port (RDC) or %s is not this package's: left.\n", PRNMON_DLL);
+    }
+    return 1;
+}
+
+/* The key before the DLL, the receipt last, each read again just before:
+ * a step that fails keeps the rest and the receipt for the next uninstall.
+ * A DLL the spooler still holds goes on the run after the restart, the key
+ * already gone so the spooler does not load it again. 1 done or left as
+ * another's, 0 kept. */
+static int prnmon_remove_9x(void)
+{
+    PRNMON m;
+    char now[65];
+    LONG r;
+    int plan;
+
+    prnmon_read_9x(&m);
+    plan = prnmon_plan_9x(&m);
+    if (plan & (INST_PM_STOP | INST_PM_HELD)) {
+        out("USB Printer Port (RDC) and %s are kept for the next uninstall.\n",
+            PRNMON_DLL);
+        flagSteps = 1;
+        return 0;
+    }
+    if (plan & INST_PM_KEY) {
+        r = RegDeleteKeyA(HKEY_LOCAL_MACHINE, PRNMON_KEY);
+        if (r != ERROR_SUCCESS && !fn_journal_missing_key(r)) {
+            out("USB Printer Port (RDC) could not be unregistered (error %ld).\n",
+                (long)r);
+            flagSteps = 1;
+            return 0;
+        }
+        flagChanged = 1;
+        out("Unregistered USB Printer Port (RDC).\n");
+    }
+    if (plan & INST_PM_DLL) {
+        if (other_hash(m.Path, now) != 1 || !inst_eq(now, m.Hash)) {
+            out("USB Printer Port (RDC) and %s are kept for the next uninstall.\n",
+                PRNMON_DLL);
+            flagSteps = 1;
+            return 0;
+        }
+        if (!delete_file(m.Path)) {
+            out("%s is still in use: restart Windows, then run %s again to\n"
+                "delete it.\n", m.Path, "the uninstall");
+            flagRestart = 1;
+            flagSteps = 1;
+            return 0;
+        }
+        flagChanged = 1;
+        out("Deleted %s.\n", m.Path);
+    }
+    if ((plan & INST_PM_FORGET) && !placed9x_forget(PRNMON_DLL)) {
+        flagSteps = 1;
+        return 0;
+    }
+    return 1;
+}
+
 static int fn_apply_monitor_9x(const char *dst)
 {
     static const char monitor[] = "rdcuprmn.dll";
@@ -41177,7 +41404,16 @@ static int fn_apply_monitor_9x(const char *dst)
         !fn_apply_flat_file(inst_pkg_rel(INST_FAM_9X, monitor), source)) {
         return fn_apply_result(monitor, 0);
     }
-    return fn_apply_result(monitor, fn_apply_queue_9x(source, dst, NULL));
+    r = fn_apply_queue_9x(source, dst, NULL);
+    if (r == 1 || r == 2) {
+        /* Only bytes a release shipped earn a receipt (record 0250). */
+        char hash[65];
+        if (other_hash(source, hash) != 1 || !inst_prnmon_shipped(hash) ||
+            !prnmon_receipt_9x(hash)) {
+            logonly("%s: no monitor receipt saved.\n", monitor);
+        }
+    }
+    return fn_apply_result(monitor, r);
 }
 
 static int fn_apply_image_9x(int row, const char *inf)

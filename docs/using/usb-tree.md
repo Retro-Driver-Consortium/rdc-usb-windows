@@ -157,6 +157,7 @@ These settings are not written by that rule:
 2. `RdcUsbMarkRestart` and `RdcUsbMarkLogBytes`: the safe-removal mark service's own key, `HKLM\System\CurrentControlSet\Services\rdcumark\Parameters`; they apply to the service, not to one controller.
 3. `RdcUsbUasNoAtaPassThrough` and `RdcUsbUasFastReset`: one UAS drive's own key; "Applies to:" lists the drives instead, every one or the one you pick.
 4. `RdcUsbIntelPortSwitchReady`: one Intel controller's own driver key. It is never machine-wide, and "Applies to:" names the controller, or every controller it applies to.
+5. `RdcUsbUasMaxRequestKB` (Windows 98 and ME): the UAS request size, one value for every UAS drive, always in the machine-wide key `HKLM\System\CurrentControlSet\Services\RdcUsb`, under the heading "Advanced: every UAS drive". It offers 64, 128, 256, 512 and 1024 KiB; a drive's own value, where one is set, wins over it.
 
 Select a setting to read what it does and pick its value. The row then shows the new value and a *. "Default" puts the value the install writes back. Apply saves every change at once; Close without Apply saves nothing. Most settings take effect when the driver next starts; after Apply the tool says which, and offers to restart Windows now. Until Windows restarts, the window lists the changes made.
 

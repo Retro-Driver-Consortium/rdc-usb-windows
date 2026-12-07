@@ -2723,30 +2723,45 @@ static void test_levels(void)
      * type; the device's own is shown as not in force. */
     {
         TR_RVAL m;
-        /* A query's answer as the drivers read it: a zero-length REG_NONE
-         * is absent, a REG_NONE with data and a REG_QWORD are another
-         * type, a REG_DWORD of four bytes the DWORD. */
-        tr_rv_from_query(TR_Q_OK, 0, 0, 0, &m);
+        static const unsigned char one[5] = { 1, 0, 0, 0, 0 };
+        static const unsigned char dword[4] = { 3, 0, 0, 0 };
+        static const unsigned char wide[4] = { 0x78, 0x56, 0x34, 0x92 };
+        static const unsigned char text[4] = { 'o', 'f', 'f', 0 };
+        tr_rv_from_query(TR_Q_OK, 0, 0, NULL, &m);
         CHECK(m.State == TR_RV_ABSENT, "query: zero-length REG_NONE is absent");
-        tr_rv_from_query(TR_Q_OK, 0, 4, 0, &m);
+        tr_rv_from_query(TR_Q_OK, 0, 4, dword, &m);
         CHECK(m.State == TR_RV_OTHER, "query: REG_NONE with data is another type");
-        tr_rv_from_query(TR_Q_OK, 11, 4, 0, &m);
+        tr_rv_from_query(TR_Q_OK, 11, 4, dword, &m);
         CHECK(m.State == TR_RV_OTHER, "query: a short REG_QWORD is another type");
-        tr_rv_from_query(TR_Q_OK, 4, 4, 3, &m);
+        tr_rv_from_query(TR_Q_OK, 4, 4, dword, &m);
         CHECK(m.State == TR_RV_DWORD && m.Value == 3, "query: a DWORD");
-        tr_rv_from_query(TR_Q_OK, 4, 2, 3, &m);
+        tr_rv_from_query(TR_Q_OK, 3, 4, one, &m);
+        CHECK(m.State == TR_RV_DWORD && m.Value == 1,
+              "query: a 4-byte REG_BINARY is a DWORD");
+        tr_rv_from_query(TR_Q_OK, 3, 4, wide, &m);
+        CHECK(m.State == TR_RV_DWORD && m.Value == 0x92345678UL,
+              "query: REG_BINARY bytes are little endian");
+        tr_rv_from_query(TR_Q_OK, 3, 3, one, &m);
+        CHECK(m.State == TR_RV_OTHER, "query: a 3-byte REG_BINARY is other");
+        tr_rv_from_query(TR_Q_OK, 3, 5, one, &m);
+        CHECK(m.State == TR_RV_OTHER, "query: a 5-byte REG_BINARY is other");
+        tr_rv_from_query(TR_Q_MORE_DATA, 3, 5, one, &m);
+        CHECK(m.State == TR_RV_OTHER, "query: REG_BINARY exceeding the buffer is other");
+        tr_rv_from_query(TR_Q_OK, 1, 4, text, &m);
+        CHECK(m.State == TR_RV_OTHER, "query: a 4-byte REG_SZ is other");
+        tr_rv_from_query(TR_Q_OK, 4, 2, dword, &m);
         CHECK(m.State == TR_RV_OTHER, "query: a 2-byte REG_DWORD is another type");
-        tr_rv_from_query(TR_Q_NOT_FOUND, 0, 0, 0, &m);
+        tr_rv_from_query(TR_Q_NOT_FOUND, 0, 0, NULL, &m);
         CHECK(m.State == TR_RV_ABSENT, "query: not found");
-        tr_rv_from_query(TR_Q_MORE_DATA, 1, 40, 0, &m);
+        tr_rv_from_query(TR_Q_MORE_DATA, 1, 40, NULL, &m);
         CHECK(m.State == TR_RV_OTHER, "query: too long is another type");
-        tr_rv_from_query(TR_Q_ERROR, 4, 4, 3, &m);
+        tr_rv_from_query(TR_Q_ERROR, 4, 4, dword, &m);
         CHECK(m.State == TR_RV_UNREAD, "query: another error is not read");
         /* A zero-length REG_NONE machine-wide leaves the device's level in
          * force, so a Set writes the device's key (lv_set: State absent). */
         cur.State = TR_RV_DWORD;
         cur.Value = 2;
-        tr_rv_from_query(TR_Q_OK, 0, 0, 0, &m);
+        tr_rv_from_query(TR_Q_OK, 0, 0, NULL, &m);
         tr_level_pick(&m, &cur, &l);
         CHECK(l.From == TR_LV_FROM_DEVICE && l.Level == 2,
               "query: a zero-length REG_NONE machine-wide does not override");

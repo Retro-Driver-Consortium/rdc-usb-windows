@@ -834,18 +834,18 @@ static int lv_is_device(const DNODE *d, int driver)
            inst_starts(d->Id, "PCI\\") && tr_driver_key_ok(d->Driver);
 }
 
-static void lv_value(HKEY k, const char *name, TR_RVAL *v)
+static void read_setting_dword(HKEY k, const char *name, TR_RVAL *v)
 {
     DWORD type = 0;
-    DWORD value = 0;
-    DWORD n = sizeof(value);
-    LONG r = RegQueryValueExA(k, name, NULL, &type, (LPBYTE)&value, &n);
+    BYTE data[4];
+    DWORD n = sizeof(data);
+    LONG r = RegQueryValueExA(k, name, NULL, &type, data, &n);
 
     tr_rv_from_query(r == ERROR_SUCCESS ? TR_Q_OK
                      : r == ERROR_FILE_NOT_FOUND ? TR_Q_NOT_FOUND
                      : r == ERROR_MORE_DATA ? TR_Q_MORE_DATA
                                             : TR_Q_ERROR,
-                     (TR_U32)type, (TR_U32)n, (TR_U32)value, v);
+                     (TR_U32)type, (TR_U32)n, data, v);
 }
 
 /* A driver's level value in the machine-wide key (task 42-A.17): absent
@@ -862,7 +862,7 @@ static void lv_machine(int driver, TR_RVAL *m)
     if (r == ERROR_FILE_NOT_FOUND) {
         m->State = TR_RV_ABSENT;
     } else if (r == ERROR_SUCCESS) {
-        lv_value(k, tr_level_value_name(driver), m);
+        read_setting_dword(k, tr_level_value_name(driver), m);
         RegCloseKey(k);
     }
 }
@@ -881,7 +881,7 @@ static void lv_read(int dn, int driver, TR_LEVEL *l)
     driver_key_path(&gw.N[dn], path, sizeof(path));
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &k) ==
         ERROR_SUCCESS) {
-        lv_value(k, tr_level_value_name(driver), &cur);
+        read_setting_dword(k, tr_level_value_name(driver), &cur);
         RegCloseKey(k);
     }
     lv_machine(driver, &m);
@@ -7161,8 +7161,11 @@ static void set_raw(const char *path, const char *name, TRS_RAW *v)
     }
     r = RegQueryValueExA(k, name, NULL, &type, data, &n);
     RegCloseKey(k);
-    /* The pure half (tr_set.c): a zero-length REG_NONE is absent. */
-    trs_raw_from_query(r == ERROR_SUCCESS ? TRS_Q_OK
+    /* The pure half (tr_set.c): a zero-length REG_NONE is absent; a
+     * four-byte REG_BINARY is the number on the rows whose consumers read
+     * it so, and another type on the rest (design record 0252). */
+    trs_raw_from_query_row(trs_row_find(name),
+                       r == ERROR_SUCCESS ? TRS_Q_OK
                        : r == ERROR_FILE_NOT_FOUND ? TRS_Q_NOT_FOUND
                        : r == ERROR_MORE_DATA ? TRS_Q_MORE_DATA
                                               : TRS_Q_ERROR,
@@ -7172,6 +7175,9 @@ static void set_raw(const char *path, const char *name, TRS_RAW *v)
 /* The key a fixed-place row lives in. */
 static const char *set_fixed_key(const TRS_ROW *r)
 {
+    if (trs_loc(r) == TRS_LOC_MACHINE) {
+        return TR_LV_MACHINE_KEY;   /* design record 0249 */
+    }
     return trs_loc(r) == TRS_LOC_PFW ? INST_PFW_VXD_KEY : INST_MK_PARAMS_KEY;
 }
 
@@ -7270,8 +7276,7 @@ static int set_raw_is(const TRS_ROW *r, const TRS_RAW *m, const char *canon)
                (tr_eq(m->Text, canon) ||
                 (inst_bdf_auto(m->Text) && inst_bdf_auto(canon)));
     }
-    return m->State == TRS_RAW_DWORD &&
-           m->Value == (INST_U32)strtoul(canon, NULL, 10);
+    return trs_raw_holds(m, strtoul(canon, NULL, 10));
 }
 
 typedef DWORD (WINAPI *PFN_CM_LISTSIZEX)(PULONG, PCSTR, ULONG);
@@ -7873,9 +7878,7 @@ static int set_write_dev(const DNODE *dn, const char *name, DWORD v)
     HKEY k;
     HANDLE token;
     SET_TP2 prev;
-    DWORD back = 0;
-    DWORD t = 0;
-    DWORD n = sizeof(back);
+    TR_RVAL back;
     DWORD disp = 0;
     LONG r;
     int e;
@@ -7924,11 +7927,11 @@ static int set_write_dev(const DNODE *dn, const char *name, DWORD v)
         r = SET_DEV_NOKEY;
     } else if (r == ERROR_SUCCESS) {
         r = RegSetValueExA(k, name, 0, REG_DWORD, (const BYTE *)&v, sizeof(v));
-        if (r == ERROR_SUCCESS &&
-            (RegQueryValueExA(k, name, NULL, &t, (LPBYTE)&back, &n) !=
-                 ERROR_SUCCESS ||
-             t != REG_DWORD || back != v)) {
-            r = -1;
+        if (r == ERROR_SUCCESS) {
+            read_setting_dword(k, name, &back);
+            if (back.State != TR_RV_DWORD || back.Value != v) {
+                r = -1;
+            }
         }
         RegCloseKey(k);
     }
@@ -8181,7 +8184,11 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
             DWORD v = (DWORD)strtoul(canon[i], NULL, 10);
             set_raw(set_fixed_key(r), r->Name, &m);
             if (!(m.State == TRS_RAW_DWORD && m.Value == (INST_U32)v)) {
-                int e = set_write_dword(set_fixed_key(r), r->Name, v, 0);
+                /* Services\RdcUsb is made where it is missing (design
+                 * record 0249); the filter's and the service's own keys
+                 * are their installs'. */
+                int e = set_write_dword(set_fixed_key(r), r->Name, v,
+                                        trs_loc(r) == TRS_LOC_MACHINE);
                 if (e == -1) {
                     changed = 1;
                 }
@@ -8943,7 +8950,7 @@ static int set_stage(HWND dlg, const TRS_ROW *r, const char *value)
         }
     }
     k = set_stg_find(r, scope);
-    if (same) {
+    if (trs_stage_same(r, same, canon)) {
         if (k >= 0) {
             setStg[k] = setStg[--setStgN];
         }

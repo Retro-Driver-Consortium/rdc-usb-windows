@@ -73,6 +73,9 @@
 #define TRS_LOC_CTRL        5   /* one Intel xhci98 controller's own driver
                                    key, never the machine-wide one (task
                                    50.34: XhciIntelPortSwitchReady)        */
+#define TRS_LOC_MACHINE     6   /* Services\RdcUsb alone, one value for
+                                   every UAS drive (design record 0249:
+                                   RdcUsbUasMaxRequestKB)                 */
 
 /* The longest row name: Settings' heading makes room for every row's
  * (task 50.39); test_trset holds the table to it. */
@@ -224,8 +227,28 @@ typedef struct _TRS_RAW {
 #define TRS_REG_NONE        0UL
 #define TRS_REG_SZ          1UL
 #define TRS_REG_DWORD       4UL
+#define TRS_REG_BINARY      3UL
 void trs_raw_from_query(int q, unsigned long type, unsigned long n,
                         const unsigned char *data, TRS_RAW *v);
+/* Whether every consumer of row r reads a four-byte REG_BINARY as the
+ * number: an allow list of the numeric rows (design record 0252); every
+ * other numeric row takes a REG_DWORD only and a text row is never
+ * promoted (its own value stays text). NULL: no. */
+int trs_row_binary_ok(const TRS_ROW *r);
+/* Whether a reading already is the number v, as a DWORD (Apply skips the
+ * write then). */
+int trs_raw_holds(const TRS_RAW *m, unsigned long v);
+/* Whether a selection that reads as already set is dropped from the staged
+ * changes: not an explicit On of RdcUsbSilentInstall, whose Apply also
+ * repairs the SilentClasses list (design record 0252). */
+int trs_stage_same(const TRS_ROW *r, int same, const char *canon);
+/* The same for row r's value (NULL: no Tree row, so no binary number): a four-byte
+ * REG_BINARY is the number it holds, little-endian, where
+ * trs_row_binary_ok says so, as the 98 SE and ME INF writes it; for the
+ * other rows it stays another type, so Apply writes the row's own format. */
+void trs_raw_from_query_row(const TRS_ROW *r, int q, unsigned long type,
+                            unsigned long n, const unsigned char *data,
+                            TRS_RAW *v);
 
 /* The Now column of a driver-key row from the machine-wide reading and
  * each device's own (n of them): the machine-wide value when there, else

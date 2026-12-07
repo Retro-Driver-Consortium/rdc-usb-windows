@@ -206,7 +206,8 @@ payload bytes the same. This changes the PE build's content hash without
 adding a version resource. For x64, use `scripts/sign-test.ps1` and a
 throwaway test key on a separate release copy. Keep the public certificate
 in `nt-x64`. Copy the signed result twice and remove or truncate only
-`USBDRV/uas/nt-x64/rdcuas.cat` in the negative variants. The readouts identify
+`nt-x64/rdcuas.cat` in the negative variants (the UAS set is in the family
+folders from 0.1.5.0). The readouts identify
 the pinned installer and both UAS image hashes.
 
 Keep the complete serial transcripts, unmatched or missing evidence,

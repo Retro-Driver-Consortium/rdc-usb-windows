@@ -29,6 +29,7 @@ INCLUDES=$(BASEDIR)\inc;$(BASEDIR)\inc\ddk
 SOURCES=rdcu_ehci_pnp.c  \
         rdcu_ehci_door.c \
         rdcu_dname.c     \
+        rdcu_usbid.c     \
         rdcuplat.c       \
         rdcu_coex.c      \
         rdcu_coexk.c     \

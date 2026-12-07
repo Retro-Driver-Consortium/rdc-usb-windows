@@ -173,6 +173,7 @@ SOURCES=xhci_mem.c    \
         usblogw.c     \
         rdcu_wsvc_pure.c \
         rdcu_hcd_cfgpure.c \
+        rdcu_usbid.c  \
         rdcuxhci.rc
 
 #

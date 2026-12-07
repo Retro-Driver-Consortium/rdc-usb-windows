@@ -12,7 +12,7 @@ Step 10 of design record 0017, section 12 (roadmap task 9.14), with task 13.6's 
 | `nt-x86\cm\` | `rdcucm.inf`, `rdcucm.sys`, `rdcucmf.inx`, `rdcuhlpr.sys`, `RDCUPFW.SYS` | `out\wdm\x86\<flavour>\cm\`, `out\wdm\x86\<flavour>\`, `out\wdm\x86\<flavour>\pfw\` |
 | `nt-x64\cm\` | `rdcucm.inf`, `rdcucm.sys`, `rdcucmf.inx` | `out\wdm\amd64\<flavour>\cm\` |
 | `tools\rdcumark\` | `RDCUMARK.EXE`, `RDCUMK64.EXE`, `README.TXT` | `out\wdm\mark\<arch>\`, `src\wdm\mark\README.TXT` |
-| `tools\rdcuqual\` | `RDCUQUAL.EXE`, `RDCUQUAL.TXT` | the core at `src\wdm\core.commit`, only once it holds `rdcuqual\hardware-testing.md` (questions 1183 and 1184) |
+| `tools\rdcuqual\` | `RDCUQUAL.EXE`, `RDCUQUAL.TXT`, `QUALREP.BAT` | the core at `src\wdm\core.commit`, only once it holds `rdcuqual\hardware-testing.md` (questions 1183 and 1184); `QUALREP.BAT` is read from that commit with `git show` and written with CRLF line ends |
 
 `nt-x86\cm\rdcuhlpr.sys` is the one file added to record 0017, section 7.2's list (question 1181). Each `cm\` folder is held to its INFs (every file their `[SourceDisksFiles]` sections name, the `.inx` included; 98 SE and ME read no helper) and to `instPkgFiles`, read from `src\installer\rdcu_inst_core.c`: every file of the folder a row for its family but that helper, every row of the family under `cm\` in the folder but `cm\tbnet\` and the catalogs, which must be the ones the folder's INFs name; a catalog an INF names must also be a row. `scripts/build.ps1` passes the pinned core to it and builds RDCUQUAL with the core's `scripts\build-rdcuqual.ps1` only when that core holds the field guide. `src\wdm\mark\README.TXT` was submitted under question 707 (wording approved in roadmap question 30; `legal-provenance.md`).
 

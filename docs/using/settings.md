@@ -389,6 +389,12 @@ Three more UAS values are machine-wide, in `HKLM\SYSTEM\CurrentControlSet\Servic
 | `RdcUsbUasFixedTag` | `1` uses tag 1 for every normal command, which forces depth one | `0` | `rdcuas.inf` |
 | `RdcUsbUasMaxPieceKB` | Caps each command piece where the driver uses its own IOS path. The cap is 4 to 64 KiB, with a default of 64 KiB when set to `0` | `0` | `rdcuas.inf` |
 
+A fourth, `RdcUsbUasMaxRequestKB`, is a `DWORD` in the same key, `HKLM\System\CurrentControlSet\Services\RdcUsb`; `rdcuas.inf` writes it as 64 when it installs, never over a value already there (on Windows 98 and ME as four bytes of `REG_BINARY`, which the driver reads the same way). It is read on Windows 98 (either edition) and ME alone, where the driver serves the disk itself rather than through Microsoft's mapper, each time a UAS drive starts; a drive's own key overrides it. The RDC USB Tree shows and sets it in RDC USB Settings, on the "USB" tab with "Show advanced settings", for every drive at once ([The USB Tree](usb-tree.md)); Setup does not show it, and the uninstall deletes it.
+
+| Value | What it sets | Values | Default | Written by |
+|---|---|---|---|---|
+| `RdcUsbUasMaxRequestKB` | The largest disk request, in KiB, the UAS driver takes from Windows in one piece; the controller, the drive and its pipes can make it smaller. Any other value is read as 64. It takes effect when the drive is plugged in again or Windows restarts | `64`, `128`, `256`, `512`, `1024` | `64` | `rdcuas.inf`; the USB Tree |
+
 **Not carried.** Stor98's settings (`XhciStorTakeFirmware` among them) have no name here: Stor98 is not coming (`roadmap.md`, "The goal", the deliberate narrowings). `DefaultRcvWindow`, which xHCI98's tuning document discusses for networking speed on 98 SE and ME, is Windows' own setting, not this project's.
 
 ## HID polling intervals

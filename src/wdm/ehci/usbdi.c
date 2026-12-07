@@ -21,6 +21,7 @@
 #include "rdcu_ehci_usbdi.h"
 #include "xhci_func.h"
 #include "xhci_xport.h"
+#include "rdcu_usbid.h"
 
 #define UD_TAG          0x44555355      /* 'USUD' */
 #define UD_PIPES        32
@@ -2781,6 +2782,8 @@ static BOOLEAN XportIds(UD_FUNC *F, ULONG Which, WCHAR *Buf, ULONG Chars, WCHAR 
     return TRUE;
 }
 
+/* a devnode's device, hardware, compatible or instance id. IRQL: PASSIVE_LEVEL (IRP_MN_QUERY_ID); the
+   caller holds no lock, and it takes none */
 NTSTATUS UsbdiQueryId(UD_FUNC *F, PIRP Irp, BUS_QUERY_ID_TYPE Type)
 {
     WCHAR buf[600], *p = buf;
@@ -2821,12 +2824,24 @@ NTSTATUS UsbdiQueryId(UD_FUNC *F, PIRP Irp, BUS_QUERY_ID_TYPE Type)
         p = VidPid(F, p, FALSE) + 1;
         break;
     case BusQueryCompatibleIDs:
-        if (Composite(F)) {
+        /* on the NT family only a device of one configuration is composite to Windows (rdcu_usbid.h;
+           design record 0251); 98 SE, ME and an unsure system as before */
+        if (RdcuUsbIdCompositeIds(RdcuPlatIsNt() ? 1UL : 0UL, Composite(F) ? 1UL : 0UL, F->DevDesc[17])) {
             /* what Windows' hub gives a composite device: the device class, then usbccgp splits it
                (Windows XP; a class driver for the first interface must not take the whole device) */
             p = ClassIds(p, "USB\\DevClass_", F->DevDesc[4], F->DevDesc[5], F->DevDesc[6]);
             p = WStr(p, "USB\\COMPOSITE") + 1;
         } else {
+            UCHAR t[3];
+
+            /* a CDC device on the NT family: its first interface's triple, as Windows' hub gives it
+               (rdcu_usbid.h; design record 0251); every other device its base class */
+            if (F->Whole && RdcuUsbIdCdc(RdcuPlatIsNt() ? 1UL : 0UL, F->DevDesc, F->Cfg, F->CfgLen, t) ==
+                                RDCU_USBID_CDC) {
+                c = t[0];
+                s = t[1];
+                pr = t[2];
+            }
             p = ClassIds(p, "USB\\Class_", c, s, pr);
         }
         break;

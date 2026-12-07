@@ -168,6 +168,8 @@ Replaced for release 1 by design record 0002, section 9.7 (the maintainers' late
 
 **Release 1 layout (task 8.13, question 2038).** Q5 now uses an option (c)-style `USBDRV\` tree. The earlier mapping below records option (a).
 
+From 0.1.5.0 the three `USBDRV\uas\` rows of the table below no longer describe the download: the UAS driver, its bridge and `rdcuas.cat` are in the family folders beside `rdcuxhci.inf` (maintainers: "I would like the UAS driver, instead of being placed in USBDRV in the release, to be placed together with the HCD folders."; design record 0072, sections 2.2 and 2.4). The rows stay as the layout of 0.1.1.0 to 0.1.4.0 and as the names Setup keeps for the copies under the install folder.
+
 Basic drivers stay flat in `98-me\`, `nt-x86\` or `nt-x64\`, beside `rdcuxhci.inf`. In `98-me\` this includes the Bulk-Only driver and bridge (`rdcumsc.inf`, `rdcumsc.sys`, `rdcumsio.inf`, `rdcumsio.pdr` and `RDCUMSBT.TXT` when carried). The NT Basic set includes `rdcuflpn.inf` in both NT family folders. The `cm\`, `cm\tbnet\` and development `winwdm\` layouts are unchanged.
 
 | Package folder | Offered or test files |

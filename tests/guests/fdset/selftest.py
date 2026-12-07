@@ -1833,7 +1833,7 @@ class LifecyclePreflightTests(unittest.TestCase):
         return path
 
     def package(self, name, family, catalog=None, image=b'old', omit=''):
-        uas = 'USBDRV/uas/' + family
+        uas = family
         files = {uas + '/rdcuas.sys': image, uas + '/rdcuas.inf': b'inf'}
         if family == 'nt-x64':
             for leaf in ('rdcutest.cer', 'rdcuxhci.cat', 'cm/rdcucm.cat',
@@ -1877,7 +1877,7 @@ class LifecyclePreflightTests(unittest.TestCase):
                 self.check(guest + '-cat-missing', present, 'still has rdcuas.cat')
                 self.check(guest + '-cat-empty', present, 'has nonempty rdcuas.cat')
                 self.check(guest + '-cat-present', empty, 'has empty rdcuas.cat')
-        package = self.package('incomplete', 'nt-x64', catalog=b'catalog', omit='USBDRV/uas/nt-x64/rdcuas.inf')
+        package = self.package('incomplete', 'nt-x64', catalog=b'catalog', omit='nt-x64/rdcuas.inf')
         self.check('764-cat-present', package, 'rdcuas.inf')
         self.check('764-cat-present', [*present, '--dev', str(self.root / 'missing.exe')], 'missing input')
 
@@ -1896,7 +1896,7 @@ class LifecyclePreflightTests(unittest.TestCase):
         manifest = self.root / 'release.json'
         data = json.loads(manifest.read_text('ascii'))
         for leaf in ('rdcuasio.inf', 'rdcuasio.pdr'):
-            name = 'USBDRV/uas/98-me/' + leaf
+            name = '98-me/' + leaf
             data['files'][name] = rig.q.sha256_file(self.write('release/' + name, b'fixture'))
         manifest.write_text(json.dumps(data), encoding='ascii')
         package[-1] = rig.q.sha256_file(manifest)

@@ -54,6 +54,10 @@ foreach ($f in @("sign-test.ps1", "common.psm1", "check-keys.ps1", "driverver.ps
 }
 New-Item -ItemType Directory -Path (Join-Path $fx "src\wdm") | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo "src\wdm\class.commit") -Destination (Join-Path $fx "src\wdm\class.commit")
+# The stand-in package carries no UAS set, which the signing reads from the
+# installer's declaration (design record 0072, section 2.4): this one declares none.
+New-Item -ItemType Directory -Path (Join-Path $fx "src\installer") | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $fx "src\installer\rdcu_inst_parts.c"), "#define INST_CARRIES_UAS    0`r`n")
 $sign = Join-Path $fx "scripts\sign-test.ps1"
 
 function New-Password {

@@ -64,8 +64,8 @@ MODEL = 'QEMU HARDDISK'
 PAYLOAD = {
     'rdcutr32.exe': TREE, 'rdcuinst.exe': INSTALLER,
     'rdcuxhci.sys': '98-me/rdcuxhci.sys', 'rdcumsc.sys': '98-me/rdcumsc.sys',
-    'rdcumsio.pdr': '98-me/rdcumsio.pdr', 'rdcuas.sys': 'USBDRV/uas/98-me/rdcuas.sys',
-    'rdcuasio.pdr': 'USBDRV/uas/98-me/rdcuasio.pdr',
+    'rdcumsio.pdr': '98-me/rdcumsio.pdr', 'rdcuas.sys': '98-me/rdcuas.sys',
+    'rdcuasio.pdr': '98-me/rdcuasio.pdr',
 }
 CLASS = {'bot': ('rdcumsc.sys', 'rdcumsio.pdr'), 'uas': ('rdcuas.sys', 'rdcuasio.pdr'),
          's1': ('rdcumsc.sys', 'rdcumsio.pdr'), 's2': ('rdcumsc.sys', 'rdcumsio.pdr'),

@@ -1667,8 +1667,8 @@ const char *tr_level_text(TR_U32 level);
 
 /* One registry value as read. */
 #define TR_RV_ABSENT            0   /* the key has no such value           */
-#define TR_RV_DWORD             1   /* a 4-byte REG_DWORD, in Value         */
-#define TR_RV_OTHER             2   /* there, but not a 4-byte REG_DWORD    */
+#define TR_RV_DWORD             1   /* a 4-byte DWORD or binary, in Value  */
+#define TR_RV_OTHER             2   /* there, but of another type or size  */
 #define TR_RV_UNREAD            3   /* the key or the value did not read    */
 
 typedef struct _TR_RVAL {
@@ -1676,17 +1676,21 @@ typedef struct _TR_RVAL {
     TR_U32 Value;
 } TR_RVAL;
 
+/* Decode a setting's DWORD or the four binary bytes used by Windows 95
+ * INFs. The drivers accept either type on every system. */
+int tr_setting_dword(TR_U32 type, TR_U32 bytes, const unsigned char *data,
+                     TR_U32 *value);
+
 /* One RegQueryValueEx answer for a 4-byte buffer as a reading, by the
- * drivers' rule (src/xhci_regsrc.h): not found is absent, and so is a
- * zero-length REG_NONE (type 0); a 4-byte REG_DWORD (type 4) is the DWORD;
- * any other stored type, or a value too long for the buffer, is another
- * type; any other error is not read. */
+ * drivers' rule: not found and a zero-length REG_NONE are absent.
+ * A successful DWORD or binary read of exactly four bytes is a DWORD.
+ * Other types, sizes and ERROR_MORE_DATA are other. Other errors are unread. */
 #define TR_Q_OK                 0   /* ERROR_SUCCESS                       */
 #define TR_Q_NOT_FOUND          1   /* ERROR_FILE_NOT_FOUND                */
 #define TR_Q_MORE_DATA          2   /* ERROR_MORE_DATA                     */
 #define TR_Q_ERROR              3   /* anything else                       */
-void tr_rv_from_query(int status, TR_U32 type, TR_U32 bytes, TR_U32 value,
-                      TR_RVAL *out);
+void tr_rv_from_query(int status, TR_U32 type, TR_U32 bytes,
+                      const unsigned char *data, TR_RVAL *out);
 
 /* Where a device's level was taken from. */
 #define TR_LV_FROM_NONE         0   /* neither key has the value            */

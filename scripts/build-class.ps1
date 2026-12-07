@@ -262,7 +262,7 @@ if ($Family -in @("all", "msc")) {
 # the x86 bridge in obj\basic\uas.
 # Stage them in out\basic\uas with the INFs from the pinned UAS source
 # folder, stamped with the build's DriverVer date. scripts\make-packages.ps1
-# carries rdcuas.sys and rdcuas.inf under USBDRV\uas\ in 98-me, nt-x86
+# carries rdcuas.sys and rdcuas.inf in the family folders 98-me, nt-x86
 # and nt-x64, and the bridge only in 98-me, when the installer build carries
 # the UAS part (INST_CARRIES_UAS, task 11.30). A pin without the script builds none.
 if ($Family -eq "all") {

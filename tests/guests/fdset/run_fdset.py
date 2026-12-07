@@ -621,7 +621,7 @@ def main():
         ap.error('qemu-img is missing next to QEMU and on PATH')
     required = [INSTALLER]
     family = '98-me' if a.guest == '98se' else 'nt-x86'
-    required += [f'USBDRV/uas/{family}/{name}' for name in ('rdcuas.inf', 'rdcuas.sys')]
+    required += [f'{family}/{name}' for name in ('rdcuas.inf', 'rdcuas.sys')]
     if a.guest == '98se':
         if not a.cdrom or not a.fdwiz:
             ap.error('98 SE legs require the 98 SE CD and FDWIZ.EXE')
@@ -629,7 +629,7 @@ def main():
         required += ['98-me/' + name for name in
                      ('rdcumsc.inf', 'rdcumsc.sys',
                       'rdcumsio.inf', 'rdcumsio.pdr')]
-        required += ['USBDRV/uas/98-me/' + name for name in ('rdcuasio.inf', 'rdcuasio.pdr')]
+        required += ['98-me/' + name for name in ('rdcuasio.inf', 'rdcuasio.pdr')]
     if a.kind in ('own', 'none'):
         required.append('nt-x86/rdcuflpn.inf')
     for name in required:

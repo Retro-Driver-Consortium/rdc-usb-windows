@@ -1,0 +1,29 @@
+; rdcumd95.inf - Windows 95 hosted USB hardware (record 0097).
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/07/2026,0.1.5.0
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Midi%=Hosted,USB\Class_01&SubClass_03&Prot_00
+
+[SourceDisksFiles]
+rdcumidi.sys=1
+
+[Hosted]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=Defaults
+
+[Defaults]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcumidi.sys
+HKR,,RdcUsbMidiUmp,0x00000003,00,00,00,00
+
+[Strings]
+Provider="Retro Driver Consortium"
+Midi="USB MIDI device (RDC)"
