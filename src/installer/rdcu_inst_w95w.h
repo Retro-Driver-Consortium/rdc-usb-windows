@@ -35,10 +35,12 @@ typedef struct INST_W95_OPS {
      * usable; 0 said why not. */
     int (*HelperReady)(void);
     /* One helper job (INST_DI_INSTALL or INST_DI_REMOVE) on the devnode
-     * id: the verdict (INST_DI_V_*), its detail copied to detail. */
+     * id: the verdict (INST_DI_V_*), its detail copied to detail. classId:
+     * for an install on the class route, the class-code model its CLASSID
+     * line names (design record 0257); NULL otherwise. */
     int (*HelperJob)(int job, const char *id, const char *desc,
-                     const char *inf, int force, int nocopy, char *detail,
-                     size_t cap);
+                     const char *inf, const char *classId, int force,
+                     int nocopy, char *detail, size_t cap);
     /* The helper's pciread job on the devnode id (question 1333), after
      * HelperReady: the verdict (W95_DI_V_READ with *config the double
      * word at offset 08h of its PCI configuration space, 0 otherwise),

@@ -142,7 +142,15 @@ def run_bridge(name, run, shell):
                             if line.startswith("Blocked: "):
                                 raise ValueError(line.rstrip())
                 raise ValueError(f"x98leg.ps1 exit {completed.returncode} produced no matching result.json")
-            result["checks"].update(read_checks(original["checks"]))
+            # A check the leg does not require, left unread, decides nothing; a failed one
+            # still fails, except on issue 0089's legs, which the runner and the offline
+            # replay judge by their required checks alone.
+            definition = json.loads((HERE / "x98" / "legs.json").read_text(encoding="ascii"))[name]
+            own = definition.get("streams_off") or definition.get("force_rollback_fail")
+            result["checks"].update({check: value for check, value in
+                                     read_checks(original["checks"]).items()
+                                     if check in leg["required_checks"]
+                                     or (value is not None and not own)})
             if not original.get("uas_fixture_error"):
                 error = premise_error(leg, result["checks"])
             result["flakes"] = original.get("flakes", [])

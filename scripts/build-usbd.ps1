@@ -19,8 +19,8 @@
 #     usbdi.h of that kit spells it in a comment only, so it is defined here);
 #   - the image: section and file alignment, subsystem and its version,
 #     relocations, no section both writable and not the discardable ones the
-#     linker makes, the export directory's name, exactly the twelve names of
-#     the record's section 3.1, each export's address the routine's (from the
+#     linker makes, the export directory's name, exactly the sixteen names of
+#     the record's sections 3.1 and 3.4, each export's address the routine's (from the
 #     map), and its argument bytes those of each kit's x86 usbd.lib;
 #   - the version resource: file version's major number 0 (question 685), and
 #     the three strings the installer is to know the file by.
@@ -185,12 +185,15 @@ $cl = "cl -nologo -c -W3 -WX -Gz -Gy -Zp8 -O1 -Gs99999 -GX- -Zl -D_X86_=1 -Di386
 # lib reads the .def alone: given the object it takes the decorated and the
 # undecorated name of one routine for one export.
 # The staged link name matches the export file. Publication uses rdcuusbd.sys.
+# The Windows 2000 DDK's ntoskrnl.lib, after the NT 4.0 DDK's, gives the one
+# name that kit lacks, IoOpenDeviceRegistryKey, which rdc-winwdm's hosts
+# answer (design record 0024, section 6); the import list holds the rest.
 $built = Invoke-Stage "image" @(
     "$cl -Fordcu_usbd.obj rdcu_usbd.c",
     "$cl -Fordcu_usbd_drv.obj rdcu_usbd_drv.c",
     "rc -l 409 ""-i$Msvc\VC98\INCLUDE"" -fordcu_usbd.res rdcu_usbd.rc",
     "lib -nologo -machine:ix86 -def:rdcu_usbd.def -out:rdcu_usbd.lib",
-    "link -nologo -machine:ix86 -driver -nodefaultlib -release -incremental:no -opt:ref -align:0x200 -subsystem:native,3.10 -osversion:4.00 -base:0x10000 -entry:DriverEntry@8 -map:rdcu_usbd.map -out:usbd.sys rdcu_usbd.exp rdcu_usbd.obj rdcu_usbd_drv.obj rdcu_usbd.res ""$Ddk\lib\i386\free\ntoskrnl.lib"""
+    "link -nologo -machine:ix86 -driver -nodefaultlib -release -incremental:no -opt:ref -align:0x200 -subsystem:native,3.10 -osversion:4.00 -base:0x10000 -entry:DriverEntry@8 -map:rdcu_usbd.map -out:usbd.sys rdcu_usbd.exp rdcu_usbd.obj rdcu_usbd_drv.obj rdcu_usbd.res ""$Ddk\lib\i386\free\ntoskrnl.lib"" ""$W2kDdk\libfre\i386\ntoskrnl.lib"""
 )
 $made = Join-Path $stage "usbd.sys"
 if (-not $built -or -not (Test-Path -LiteralPath $made)) {
@@ -259,7 +262,9 @@ $routines = @(
     @("USBD_CreateConfigurationRequestEx", 8, $true), @("USBD_Debug_LogEntry", 16, $false),
     @("USBD_GetInterfaceLength", 8, $false), @("USBD_GetUSBDIVersion", 4, $false),
     @("USBD_ParseConfigurationDescriptor", 12, $false), @("USBD_ParseConfigurationDescriptorEx", 28, $true),
-    @("USBD_ParseDescriptors", 16, $true))
+    @("USBD_ParseDescriptors", 16, $true),
+    @("USBD_QueryBusTime", 8, $false), @("USBD_GetRegistryKeyValue", 20, $false),
+    @("USBD_GetPdoRegistryParameter", 20, $false), @("USBD_ValidateConfigurationDescriptor", 20, $false))
 $want = @{}
 foreach ($r in $routines) {
     $d = "_$($r[0])@$($r[1])"
@@ -289,7 +294,7 @@ foreach ($n in @($got.Keys | Sort-Object)) { if (-not ($want.Keys -ccontains $n)
 # client links: __imp__NAME@N, and no other N. USBD_Debug_LogEntry is in no
 # library after XP's; a library that lacks a routine is passed over for it,
 # and each routine must be in one at least.
-$libs = @($w98Lib, (Join-Path $W2kDdk "libfre\i386\usbd.lib"), (Join-Path $Wdk "lib\wxp\i386\usbd.lib"))
+$libs = @($w98Lib, (Join-Path $W2kDdk "libfre\i386\usbd.lib"), (Join-Path $Wdk "lib\wxp\i386\usbd.lib"), (Join-Path $Wdk "lib\win7\i386\usbd.lib"))
 $text = @()
 foreach ($l in $libs) { $text += [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($l)) }
 foreach ($r in $routines) {

@@ -51,7 +51,13 @@ import floppy  # noqa: E402  (tests/guests/nt/floppy.py)
 
 PACKAGE = ["WDMHOST.SYS", "HOSTCTL.EXE", "WINWDM.386", "rdcuxhci.sys", "rdcuxhci.inf",
            "rdcuusbd.sys", "rdcuusbt.sys", "rdcuabst.sys"]
-NT_LEGS = ("file", "none", "absent")
+# four: rdcuusb4.sys, which also calls Windows 7's four names (design record
+# 0024, section 3.4), over this project's usbd.sys file.
+NT_LEGS = ("file", "none", "absent", "four")
+NT_DRIVER = {"file": "rdcuusbt", "none": "rdcuusbt", "absent": "rdcuabst", "four": "rdcuusb4"}
+# The lines rdcuusb4.sys writes, each PASS when the answer is Windows 7's.
+FOUR_LINES = ["QueryBusTime", "ValidateConfigurationDescriptor good", "ValidateConfigurationDescriptor short",
+              "ValidateConfigurationDescriptor twice", "GetRegistryKeyValue", "GetPdoRegistryParameter"]
 W95_LEGS = ("drivers", "none", "system")
 XHCI = "PCI\\VEN_1B36&DEV_000D"
 TESTDEV = "PCI\\VEN_1B36&DEV_0005"
@@ -227,23 +233,28 @@ class Fat12:
 
 # ---------------------------------------------------------------- media
 
-def check_package(pkg):
-    """The package's files present; returns {name: sha256}."""
-    missing = [n for n in PACKAGE if not os.path.isfile(os.path.join(pkg, n))]
+def check_package(pkg, leg=None):
+    """The package's files present; returns {name: sha256}. rdcuusb4.sys,
+    built only with WDK 7.1, is wanted by the four leg alone."""
+    names = PACKAGE + (["rdcuusb4.sys"] if leg == "four" else [])
+    missing = [n for n in names if not os.path.isfile(os.path.join(pkg, n))]
     if missing:
         raise SystemExit("package %s lacks %s" % (pkg, ", ".join(missing)))
-    return {n: sha256(os.path.join(pkg, n)) for n in PACKAGE}
+    return {n: sha256(os.path.join(pkg, n)) for n in names}
 
 
 def nt_run_cmd(leg):
-    driver = "rdcuabst" if leg == "absent" else "rdcuusbt"
+    driver = NT_DRIVER[leg]
     lines = [
         "@echo off",
         "a:\\hostctl install rdcuxhci a:\\rdcuxhci.sys /inf a:\\rdcuxhci.inf > a:\\inst.txt",
         "a:\\hostctl install %s a:\\%s.sys \"%s\" >> a:\\inst.txt" % (driver, driver, TESTDEV),
     ]
-    if leg in ("file", "absent"):
+    if leg != "none":
         lines.append("copy a:\\usbd.sys %SystemRoot%\\system32\\drivers\\usbd.sys > a:\\copy.txt")
+    if leg == "four":
+        # The file installed is the package's: compared byte for byte (FCMP.TXT).
+        lines.append("fc /b a:\\usbd.sys %SystemRoot%\\system32\\drivers\\usbd.sys > a:\\fcmp.txt")
     lines += [
         "dir %SystemRoot%\\system32\\drivers\\usbd.sys > a:\\usbdir.txt",
         "a:\\hostctl start > a:\\start.txt",
@@ -257,14 +268,14 @@ def nt_run_cmd(leg):
 
 def nt_floppy(pkg, leg, out, work):
     """The NT leg's floppy: the host, HOSTCTL, the drivers, RUN.CMD."""
-    driver = "rdcuabst.sys" if leg == "absent" else "rdcuusbt.sys"
+    driver = NT_DRIVER[leg] + ".sys"
     stage = os.path.join(work, "floppy-files")
     os.makedirs(stage, exist_ok=True)
     files = []
     for n in ("WDMHOST.SYS", "HOSTCTL.EXE", "rdcuxhci.sys", "rdcuxhci.inf", driver):
         shutil.copyfile(os.path.join(pkg, n), os.path.join(stage, n.upper()))
         files.append(os.path.join(stage, n.upper()))
-    if leg in ("file", "absent"):
+    if leg != "none":
         shutil.copyfile(os.path.join(pkg, "rdcuusbd.sys"), os.path.join(stage, "USBD.SYS"))
         files.append(os.path.join(stage, "USBD.SYS"))
     with open(os.path.join(stage, "RUN.CMD"), "wb") as f:
@@ -390,12 +401,12 @@ def _order(text, first, second):
 
 def nt_checks(leg, log):
     """[(what, passed)] over the debug console text of an NT leg."""
-    d = "rdcuabst" if leg == "absent" else "rdcuusbt"
+    d = NT_DRIVER[leg]
     c = [("the controller started: host: node N rdcuxhci start device -> 0",
           _has(log, r"^host: node \d+ rdcuxhci start device -> 0$")),
          ("the test driver's image looked for: host: loading %s from" % d,
           _has(log, r"^host: loading %s from " % d))]
-    if leg == "file":
+    if leg in ("file", "four"):
         c += [("usbd.sys mapped from its file: host: mapped usbd.sys at", _has(log, r"^host: mapped usbd\.sys at ")),
               ("%s mapped: host: mapped %s.sys at" % (d, d), _has(log, r"^host: mapped %s\.sys at " % d)),
               ("no name of usbd.sys unresolved", not _has(log, r"unresolved usbd\.sys!")),
@@ -405,6 +416,12 @@ def nt_checks(leg, log):
                _has(log, r"^%s: CalculateUsbBandwidth PASS %s" % (d, RDCU_BANDWIDTH))),
               ("the test device started: host: node N %s start device -> 0" % d,
                _has(log, r"^host: node \d+ %s start device -> 0$" % d))]
+        if leg == "four":
+            c += [("%s answered as Windows 7's usbd.sys: %s: %s PASS" % (w, d, w), _has(log, r"^%s: %s PASS " % (d, w)))
+                  for w in FOUR_LINES]
+            c += [("the driver key's value written first: %s: driver key written 00000000" % d,
+                   _has(log, r"^%s: driver key written 00000000$" % d)),
+                  ("no FAIL line of %s" % d, not _has(log, r"^%s: .* FAIL\b" % d))]
     elif leg == "none":
         c += [("no usbd.sys file, the table answers: host: %s.sys: no usbd.sys file; the host's own routines answer" % d,
                _has(log, r"^host: %s\.sys: no usbd\.sys file; the host's own routines answer$" % d)),
@@ -456,6 +473,25 @@ def w95_checks(leg, log):
               ("an outcome: the test device started with both routines answered, or usbd.sys refused with its "
                "reason after it was read and the test device not started", (started and answered) or refused)]
     return c
+
+
+def installed_same(text):
+    """fc /b's answer for two equal files, and no other line of a difference."""
+    return bool(re.search(r"no differences encountered", text, re.I)) and not re.search(r"^[0-9A-Fa-f]{8}: ", text, re.M)
+
+
+def evaluate_run(kind, leg, log, run):
+    """evaluate() and, for NT's four leg, the floppy's FCMP.TXT of the run
+    folder: the same checks live (finish) and again (check)."""
+    ev = evaluate(kind, leg, log)
+    if kind == "nt" and leg == "four":
+        fcmp = os.path.join(run, "floppy", "FCMP.TXT")
+        text = open(fcmp, "rb").read().decode("latin-1") if os.path.exists(fcmp) else ""
+        same = installed_same(text)
+        ev["checks"].append({"what": "the usbd.sys installed is the package's, byte for byte (fc /b: no differences)",
+                             "passed": same})
+        ev["passed"] = ev["passed"] and same
+    return ev
 
 
 def evaluate(kind, leg, log):
@@ -800,7 +836,7 @@ def finish(kind, a, rc, hashes, logname):
     p = os.path.join(run, logname)
     if os.path.exists(p):
         log = open(p, "rb").read().decode("latin-1").replace("\r\n", "\n")
-    ev = evaluate(kind, a.leg, log)
+    ev = evaluate_run(kind, a.leg, log, run)
     result = {"kind": kind, "leg": a.leg, "system": getattr(a, "system", "w95"), "base": a.base,
               "base_sha256": sha256(a.base) if a.hash_base else "not read",
               "package": hashes, "harness_exit": rc}
@@ -827,7 +863,7 @@ def selftest(a):
 
     work = os.path.abspath(a.work)
     os.makedirs(work, exist_ok=True)
-    check_package(a.pkg)
+    check_package(a.pkg, "four")
     imp = pe_imports(os.path.join(a.pkg, "rdcuusbt.sys"))
     names = [n.lstrip("_").split("@")[0] for n in imp.get("USBD.SYS", [])]
     ok("rdcuusbt.sys imports usbd.sys's USBD_CalculateUsbBandwidth and USBD_ParseConfigurationDescriptorEx",
@@ -836,7 +872,12 @@ def selftest(a):
     imp2 = pe_imports(os.path.join(a.pkg, "rdcuabst.sys"))
     ok("rdcuabst.sys imports absent.sys!RdcuAbsent and usbd.sys",
        imp2.get("ABSENT.SYS") == ["RdcuAbsent"] and "USBD.SYS" in imp2)
-    for n, extra in (("rdcuusbt.sys", {}), ("rdcuabst.sys", {"ABSENT.SYS": ["RdcuAbsent"]})):
+    four = {"NTOSKRNL.EXE": sorted(UT_KERNEL + ["IoOpenDeviceRegistryKey", "RtlInitUnicodeString", "ZwClose",
+                                                 "ZwOpenKey", "ZwSetValueKey"]),
+            "USBD.SYS": sorted(["USBD_CalculateUsbBandwidth", "_USBD_ParseConfigurationDescriptorEx@28",
+                                "USBD_QueryBusTime", "USBD_ValidateConfigurationDescriptor",
+                                "USBD_GetRegistryKeyValue", "USBD_GetPdoRegistryParameter"])}
+    for n, extra in (("rdcuusbt.sys", {}), ("rdcuabst.sys", {"ABSENT.SYS": ["RdcuAbsent"]}), ("rdcuusb4.sys", four)):
         want = {"NTOSKRNL.EXE": sorted(UT_KERNEL), "HAL.DLL": ["WRITE_PORT_UCHAR"],
                 "USBD.SYS": ["USBD_CalculateUsbBandwidth", "_USBD_ParseConfigurationDescriptorEx@28"]}
         want.update(extra)
@@ -850,7 +891,7 @@ def selftest(a):
         nt_floppy(a.pkg, leg, fl, os.path.join(work, "nt-" + leg))
         names = sorted(n for n, _, _, _ in floppy.entries(fl)[1])
         want = sorted(["WDMHOST.SYS", "HOSTCTL.EXE", "RDCUXHCI.SYS", "RDCUXHCI.INF", "RUN.CMD",
-                       "RDCUABST.SYS" if leg == "absent" else "RDCUUSBT.SYS"] +
+                       NT_DRIVER[leg].upper() + ".SYS"] +
                       (["USBD.SYS"] if leg != "none" else []))
         ok("NT %s floppy holds %s" % (leg, " ".join(want)), names == want)
         same = all(floppy.get(fl, n) == open(os.path.join(a.pkg, src), "rb").read()
@@ -898,6 +939,19 @@ def selftest(a):
                     "rdcuusbt: CalculateUsbBandwidth PASS 000000c4\n"
                     "host: mapped rdcuusbt.sys at 80410000 (8192 bytes, alignment 1000/200)\n"
                     "host: node 3 rdcuusbt start device -> 0\n",
+        "four": s + "host: loading rdcuusb4 from \\SystemRoot\\System32\\drivers\\rdcuusb4.sys\n"
+                    "host: mapped USBD.SYS at 80400000 (8192 bytes, alignment 1000/200)\n"
+                    "rdcuusb4: DriverEntry 00000000\nrdcuusb4: ParseConfigurationDescriptorEx PASS 00000009\n"
+                    "rdcuusb4: CalculateUsbBandwidth PASS 000000c4\n"
+                    "rdcuusb4: QueryBusTime PASS c00000bb\n"
+                    "rdcuusb4: ValidateConfigurationDescriptor good PASS 00000000\n"
+                    "rdcuusb4: ValidateConfigurationDescriptor short PASS c0003000\n"
+                    "rdcuusb4: ValidateConfigurationDescriptor twice PASS c0100009\n"
+                    "rdcuusb4: GetRegistryKeyValue PASS 00000000\n"
+                    "host: mapped rdcuusb4.sys at 80410000 (8192 bytes, alignment 1000/200)\n"
+                    "rdcuusb4: driver key written 00000000\n"
+                    "rdcuusb4: GetPdoRegistryParameter PASS 00000000\n"
+                    "host: node 3 rdcuusb4 start device -> 0\n",
         "none": s + "host: loading rdcuusbt from \\SystemRoot\\System32\\drivers\\rdcuusbt.sys\n"
                     "host: rdcuusbt.sys: no USBD.SYS file; the host's own routines answer\n"
                     "host: rdcuusbt.sys: unresolved USBD.SYS!USBD_CalculateUsbBandwidth\n",
@@ -931,12 +985,34 @@ def selftest(a):
                     caught += 1
             # Lines whose loss no check notices: the driver's DriverEntry line
             # (no check needs it) and, on the absent leg, none.
-            spare = sum(1 for l in lines if l.startswith("rdcuusbt: DriverEntry"))
+            spare = sum(1 for l in lines if re.match(r"rdcuusb[t4]: DriverEntry", l))
             ok("%s %s: each needed line taken away fails it (%d of %d)" % (kind, leg, caught, len(lines) - spare),
                caught == len(lines) - spare)
     ok("nt none: a DriverEntry line fails it", not evaluate("nt", "none", nt_logs["none"] + "rdcuusbt: DriverEntry 0\n")["passed"])
     ok("nt file: an unresolved usbd.sys name fails it",
        not evaluate("nt", "file", nt_logs["file"] + "host: rdcuusbt.sys: unresolved USBD.SYS!X\n")["passed"])
+    ok("nt four: a failed write of the driver key's value fails it",
+       not evaluate("nt", "four", nt_logs["four"].replace("driver key written 00000000", "driver key written c0000022"))["passed"])
+    ok("nt four: an added FAIL line fails it",
+       not evaluate("nt", "four", nt_logs["four"] + "rdcuusb4: GetPdoRegistryParameter FAIL c0000034\n")["passed"])
+    ok("nt four: fc /b's answer for equal files passes", installed_same("Comparing files A:\\usbd.sys and C:\\X\\USBD.SYS\r\nFC: no differences encountered\r\n"))
+    replay = os.path.join(work, "replay-four")
+    os.makedirs(os.path.join(replay, "floppy"), exist_ok=True)
+    fcmp = os.path.join(replay, "floppy", "FCMP.TXT")
+    if os.path.exists(fcmp):
+        os.remove(fcmp)
+    ok("nt four: a run folder with no FCMP.TXT fails, live and again",
+       not evaluate_run("nt", "four", nt_logs["four"], replay)["passed"])
+    with open(fcmp, "wb") as f:
+        f.write(b"Comparing files A:\\usbd.sys and C:\\X\\USBD.SYS\r\n00000010: 4D 5A\r\n")
+    ok("nt four: a run folder whose FCMP.TXT shows a difference fails",
+       not evaluate_run("nt", "four", nt_logs["four"], replay)["passed"])
+    with open(fcmp, "wb") as f:
+        f.write(b"Comparing files A:\\usbd.sys and C:\\X\\USBD.SYS\r\nFC: no differences encountered\r\n")
+    ok("nt four: a run folder whose FCMP.TXT finds no difference passes",
+       evaluate_run("nt", "four", nt_logs["four"], replay)["passed"])
+    ok("nt four: a difference or no answer fails", not installed_same("") and
+       not installed_same("Comparing files a and b\r\n00000010: 4D 5A\r\nFC: no differences encountered\r\n"))
     ok("nt file: another bandwidth value fails it",
        not evaluate("nt", "file", nt_logs["file"].replace("PASS 000000c4", "PASS 000000c5"))["passed"])
     ok("nt absent: the two lines in the other order fail it",
@@ -990,7 +1066,7 @@ def main():
     if a.op == "check":
         name = "debugcon.log" if a.kind == "nt" else "run-debugcon.log"
         text = open(os.path.join(a.dir, name), "rb").read().decode("latin-1").replace("\r\n", "\n")
-        ev = evaluate(a.kind, a.leg, text)
+        ev = evaluate_run(a.kind, a.leg, text, a.dir)
         for x in ev["checks"]:
             print("%s  %s" % ("PASS" if x["passed"] else "FAIL", x["what"]))
         return 0 if ev["passed"] else 1
@@ -999,7 +1075,7 @@ def main():
     if os.path.exists(a.run) and os.listdir(a.run):
         raise SystemExit("run folder %s is not empty" % a.run)
     os.makedirs(a.run, exist_ok=True)
-    hashes = check_package(a.pkg)
+    hashes = check_package(a.pkg, a.leg)
     say(a.run, "leg %s %s, port %d, package %s" % (a.op, a.leg, a.port, a.pkg))
     try:
         if a.op == "nt":

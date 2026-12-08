@@ -1535,6 +1535,21 @@ VOID CmReadBreqGate(VOID);
  * on NT 3.x is not known, design record 0025, section 5). */
 extern ULONG CmOldNt;
 VOID CmReadOldNt(VOID);
+/* 1 when DriverEntry's registry path is the form rdc-winwdm's NT 3.1 to
+ * 4.0 host gives a driver it hosts (RdcuCoexHostedPath), else 0: NT 3.1
+ * to 4.0 where CurrentVersion cannot be read yet (a boot start). Read by
+ * CmPageVersion alone; CmOldNt keeps its own meaning. Written once by
+ * DriverEntry with CmReadOldNt, read after. */
+extern ULONG CmHostedNt;
+/* The kernel's shared data page's version, the one way this image reads
+ * the page (design record 0025, section 5): 1 with *major and *minor set
+ * on the NT kernel by fact (RdcuPlatIsNt) when CmOldNt is 0; else 0 and
+ * 0.0, the page not touched: Windows 95 under WINWDM.386, 98 and ME have
+ * no such page, whatever WDM level their host answers (rdc-winwdm's 6.00
+ * option answers 6.0 there), and NT 3.1 to 4.0's is not read (CmOldNt or
+ * CmHostedNt). Valid after CmReadOldNt and CmHostedNt are written. IRQL: any (two reads of the page); takes no lock, any may
+ * be held. */
+ULONG CmPageVersion(PULONG major, PULONG minor);
 
 /* rdcu_cm_hp.c, design record 0066, sections 5.2 to 5.5: the hot plug
  * host of the domain's tunnel ports on NT 3.1 to 4.0 (CmOldNt). Every

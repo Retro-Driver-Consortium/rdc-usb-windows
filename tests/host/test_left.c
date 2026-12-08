@@ -1351,6 +1351,130 @@ static void test_unread(void)
     CHECK(!mutated("Uninstall\\xhci98"), "and the entry not asked to go");
 }
 
+/* xHCI98's Tree at login turned off before Setup ran (design record 0002,
+ * section 6.4): msconfig's copy of the Run value (2000 to 7), the start-up
+ * approval (8 and 10) and the Run- value (98 SE and ME), each planned and
+ * removed whether the Tree's program is there or gone, by the upgrade's
+ * plan and the leftover offer alike. */
+#define OFFK "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\" \
+             "xHCI98 USB Tree"
+#define APPK "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\" \
+             "StartupApproved\\Run"
+#define OFF9 "Software\\Microsoft\\Windows\\CurrentVersion\\Run-"
+
+static void msconfig_copy(const char *command)
+{
+    val(OFFK, "key", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run");
+    val(OFFK, "item", "XHCITR64");
+    val(OFFK, "hkey", "HKLM");
+    val(OFFK, "command", command);
+    val(OFFK, "inimapping", "0");
+}
+
+static void test_tree_off(void)
+{
+    int pass;
+
+    for (pass = 0; pass < 4; pass++) {
+        /* 0: the program there, the upgrade's plan; 1: gone, the upgrade's
+         * plan; 2 and 3: the same, the leftover offer. */
+        reset(1);
+        msconfig_copy("\"C:\\XHCI98\\XHCITR64.EXE\" /tray");
+        if ((pass & 1) == 0) {
+            file("C:\\XHCI98\\XHCITR64.EXE", "MZ");
+        }
+        setio();
+        if (pass < 2) {
+            inst_left_plan_upgrade(&io, &plan);
+        } else {
+            inst_left_plan(&io, X98_NONE, &plan);
+        }
+        CHECK(in_plan(LEFT_RUNOFF, OFFK, ""), "msconfig's copy planned");
+        CHECK_EQ(kind_count(LEFT_RUN), 0, "no Run value planned");
+        CHECK_EQ(plan.Unread, 0, "everything read");
+        do_run(0);
+        CHECK(!has_key(OFFK), "msconfig's copy removed, its values with it");
+        CHECK_EQ(res.Failed + res.Unread, 0, "nothing failed");
+        CHECK(strstr(F.Log, "turned-off Run value") != NULL, "and logged");
+    }
+
+    /* 8 and 10: the approval beside xHCI98's Run value goes after it, and
+     * alone. */
+    reset(1);
+    val(RUNK, "xHCI98 USB Tree", "\"C:\\XHCI98\\XHCITR64.EXE\" /tray");
+    val(APPK, "xHCI98 USB Tree", "\003\n");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(in_plan(LEFT_RUN, RUNK, "xHCI98 USB Tree") &&
+          in_plan(LEFT_RUN, APPK, "xHCI98 USB Tree"),
+          "the Run value and its approval planned");
+    do_run(0);
+    CHECK(!has_val(RUNK, "xHCI98 USB Tree") &&
+          !has_val(APPK, "xHCI98 USB Tree"), "both removed");
+    reset(1);
+    val(APPK, "xHCI98 USB Tree", "\002\n");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(in_plan(LEFT_RUN, APPK, "xHCI98 USB Tree"), "an approval alone");
+    do_run(0);
+    CHECK(!has_val(APPK, "xHCI98 USB Tree"), "removed");
+
+    /* Left: this project's Tree under xHCI98's name, another program, and
+     * the approval of a Run value that stays. */
+    reset(1);
+    msconfig_copy("C:\\RDCUSB\\RDCUTR64.EXE /tray");
+    val(RUNK, "xHCI98 USB Tree", "C:\\RDCUSB\\RDCUTR64.EXE /tray");
+    val(APPK, "xHCI98 USB Tree", "\002\n");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(kind_count(LEFT_RUNOFF) + kind_count(LEFT_RUN), 0,
+             "this project's Tree, turned off or not, and its approval left");
+    reset(1);
+    msconfig_copy("C:\\Tools\\other.exe");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(kind_count(LEFT_RUNOFF), 0, "another program's copy left");
+    /* A copy that changed between the plan and the run is kept. */
+    reset(1);
+    msconfig_copy("C:\\XHCI98\\XHCITR.EXE /tray");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(in_plan(LEFT_RUNOFF, OFFK, ""), "planned");
+    strcpy(F.Vals[find_val(OFFK, "command")].Text, "C:\\Tools\\other.exe");
+    do_run(0);
+    CHECK(has_key(OFFK), "a copy no longer xHCI98's at the run is kept");
+    /* Unreadable: counted, not planned. */
+    reset(1);
+    msconfig_copy("C:\\XHCI98\\XHCITR.EXE /tray");
+    bad(OFFK "|command");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(plan.Unread >= 1 && kind_count(LEFT_RUNOFF) == 0,
+          "an unreadable copy counted and left");
+    /* Not on 98 SE and ME, whose msconfig keeps no such key. */
+    reset(0);
+    msconfig_copy("C:\\XHCI98\\XHCITR.EXE /tray");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(kind_count(LEFT_RUNOFF), 0, "98 SE and ME: no msconfig key read");
+
+    /* 98 SE and ME: msconfig's Run- value. */
+    reset(0);
+    val(OFF9, "xHCI98 USB Tree", "C:\\XHCI98\\XHCITR.EXE /tray");
+    val(OFF9, "Other", "C:\\Tools\\other.exe");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK(in_plan(LEFT_RUN, OFF9, "xHCI98 USB Tree"), "the Run- value planned");
+    do_run(0);
+    CHECK(!has_val(OFF9, "xHCI98 USB Tree") && has_val(OFF9, "Other"),
+          "removed, the other turned-off value kept");
+    reset(1);
+    val(OFF9, "xHCI98 USB Tree", "C:\\XHCI98\\XHCITR.EXE /tray");
+    setio();
+    inst_left_plan_upgrade(&io, &plan);
+    CHECK_EQ(kind_count(LEFT_RUN), 0, "NT: no Run- value read");
+}
+
 static void test_foreign_values(void)
 {
     /* Someone else's Run value under another name, and under xHCI98's name
@@ -1459,6 +1583,37 @@ static void test_infs(void)
     file("C:\\WINDOWS\\INF\\oem4.inf", "[Version]\r\nProvider = \"Yeo Kheng Meng\"\r\n[S.Services]\r\nAddService = stor98, 2, x\r\n");
     do_plan(X98_NONE);
     CHECK_EQ(kind_count(LEFT_INF), 0, "provider and service must both be xHCI98's");
+
+    /* Before a UAS drive is re-enumerated (design record 0056, section 11):
+     * every INF of xHCI98's counted, the one a device names among them. */
+    reset(1);
+    file("C:\\WINDOWS\\INF\\oem3.inf", XINF);
+    file("C:\\WINDOWS\\INF\\oem6.inf", XINF);
+    strcpy(F.InfUse[F.NInfUse++], "oem6.inf");
+    setio();
+    CHECK_EQ(inst_left_x98_infs(&io), 2, "both of xHCI98's INFs counted, in use or not");
+    reset(1);
+    file("C:\\WINDOWS\\INF\\oem4.inf", "[Version]\r\nProvider = \"Yeo Kheng Meng\"\r\n[S.Services]\r\nAddService = stor98, 2, x\r\n");
+    setio();
+    CHECK_EQ(inst_left_x98_infs(&io), 0, "none of xHCI98's: none counted");
+    reset(1);
+    file("C:\\WINDOWS\\INF\\xhciuas.inf", XINF);
+    setio();
+    CHECK_EQ(inst_left_x98_infs(&io), 1, "an INF by xHCI98's own name counted too");
+    reset(1);
+    file("C:\\WINDOWS\\INF\\oem3.inf", XINF);
+    file("C:\\WINDOWS\\INF\\oem4.inf", "[Version]\r\nProvider = \"Other\"\r\n[S.Services]\r\nAddService = other, 2, x\r\n");
+    setio();
+    CHECK(inst_left_inf_is_x98(&io, "C:\\WINDOWS\\INF\\oem3.inf") == 1 &&
+          inst_left_inf_is_x98(&io, "C:\\WINDOWS\\INF\\oem4.inf") == 0 &&
+          inst_left_inf_is_x98(&io, "C:\\WINDOWS\\INF\\oem9.inf") == 0,
+          "an INF read as xHCI98's only when it is; another's or none: not");
+    reset(1);
+    file("C:\\WINDOWS\\INF\\oem3.inf", XINF);
+    bad("C:\\WINDOWS\\INF\\oem8.inf");
+    file("C:\\WINDOWS\\INF\\oem8.inf", XINF);
+    setio();
+    CHECK_EQ(inst_left_x98_infs(&io), -1, "an INF not read: not known");
 }
 
 static void test_list_only_and_full(void)
@@ -2844,6 +2999,7 @@ int main(void)
     test_folders_refused();
     test_unread();
     test_foreign_values();
+    test_tree_off();
     test_services();
     test_failures_and_pending();
     test_infs();

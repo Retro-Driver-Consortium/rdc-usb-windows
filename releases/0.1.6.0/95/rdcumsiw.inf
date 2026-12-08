@@ -1,0 +1,44 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
+; Windows 95 storage-unit bindings from rdc-usb-function-drivers'
+; shipped rdcumsio.inf (SHA-256 below), with the Windows DriverVer.
+; d3dde15657df7a79fb398f79f7cdeecd631bc5cc89892cd21068bdb6614ef52c
+; The installer already placed the front end in SYSTEM32\DRIVERS
+; and the port driver in SYSTEM\IOSUBSYS.
+[Version]
+Signature="$CHICAGO$"
+Class=Storage
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+[ClassInstall]
+AddReg=Class.AddReg
+
+[Class.AddReg]
+HKR,,,,%ClassName%
+HKR,,Icon,,-9
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Disk%=Child,RDCUMS\GenDisk
+%CdRom%=NoDriver,RDCUMS\GenCdRom
+
+; No DevLoader, no PortDriver, no file: the device is installed and left
+; without a driver.
+[NoDriver]
+
+[Child]
+AddReg=Child.AddReg
+
+[Child.AddReg]
+HKR,,DevLoader,,*IOS
+HKR,,PortDriver,,RDCUMSIO.PDR
+HKR,,PreloadDrivers,,""
+
+[Strings]
+Provider="Retro Driver Consortium"
+ClassName="Storage device"
+Disk="USB disk (RDC)"
+CdRom="USB CD or DVD drive (RDC)"

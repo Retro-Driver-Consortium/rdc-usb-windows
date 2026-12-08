@@ -19,7 +19,7 @@ Code has arrived in every source folder the layout below names. `src/wdm` holds 
 | Path | Holds |
 |---|---|
 | `src/include` | Interfaces shared between the drivers and the user-mode programs |
-| `src/vxd` | VxD: Windows 98 SE and ME. The Windows 95 host, `RDCUHCD.VXD`, was retired (roadmap question 493, task 25.9); `src/vxd/pfw` serves Windows 98 SE and ME |
+| `src/vxd` | VxD: Windows 95, 98 SE and ME. The Windows 95 host, `RDCUHCD.VXD`, was retired (roadmap question 493, task 25.9); `src/vxd/pfw` serves Windows 95, 98 SE and ME |
 | `src/wdm` | WDM: Windows 98 to 10; `src/wdm/class` holds the INFs that install rdc-usb-function-drivers' drivers on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm |
 | `src/installer` | The installer |
 | `src/bootconv` | The installed-system USB boot converter |

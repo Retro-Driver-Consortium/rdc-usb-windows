@@ -187,6 +187,9 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0250](0250-uninstall-removes-printer-monitor.md) | Uninstall removes the owned RDC printer monitor on Windows 95, 98 and Me | Proposed for issue 0087 | None |
 | [0251](0251-whole-device-compatible-ids.md) | A whole CDC device's compatible ids from its first interface on the NT family, as Windows' hub gave QEMU's `usb-net` on 2000 and XP, in `rdcuxhci.sys` and `rdcuehci.sys`; amends 0016 | Proposed | None |
 | [0252](0252-tree-binary-settings.md) | USB Tree reads four-byte binary settings | Agreed | None |
+| [0255](0255-tree-ehci-settings.md) | RDC USB Settings rows for the USB 2.0 and 1.1 controller driver, `rdcuehci`; amends 0252 | Proposed | 18.9 |
+| [0256](0256-tree-xhci-version.md) | The USB Tree shows each xHCI controller's version (HCIVERSION, both values where the test build's override differs), from the counter block it already reads; another driver's controller says not known | Proposed | None |
+| [0257](0257-w95-class-route.md) | UHCI and OHCI controllers on the first release of Windows 95: the helper installs a controller `pciread` typed by its type's class-code model, from the INF's class list, where no model names its ids; amends 0057 | Proposed | 18.8 |
 
 ## What a record contains
 

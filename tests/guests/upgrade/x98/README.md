@@ -15,6 +15,9 @@ and 2000. The title guard saves evidence before each key.
 | 2000-present, 2000-late | 2000 SP4 | box3, TCG |
 | xp-present, xp-late | XP SP3 | Local WHPX |
 | 7x64-present, 7x64-late | 7 SP1 x64 | Local WHPX |
+| 7x64-present-nostreams | 7 SP1 x64, every controller streamless (`RdcUsbXhciStreamsOff` `2` machine-wide before RDC Setup, as the ASM1042 is by its quirk), the StoreJet UAS fixture with its Bulk-Only alternate, attached across the finishing start (issue 0089) | Local WHPX |
+| 7x64-present-rbfail | 7 SP1 x64; after stage 1 a critical device entry naming `xhcicm` fails the finish's check, and xHCI98's controller INF deleted from the driver store fails every device restore (issue 0089): the Tree's value and the uninstall entry must stay removed | Local WHPX |
+| 7x64-present-uasredo | 7 SP1 x64; after stage 1 the UAS drive's device key names a filter service that does not exist (written by SYSTEM), so rdcuas does not start on it at the finish (issue 0089, the maintainers' decision refining Q2258): the controllers kept with no rollback, the drive's node removed and reinstalled by Windows after xHCI98's removals and working, the result naming it, and the Tree and uninstall entry gone | Local WHPX |
 | 10x64-present, 10x64-late | 10 x64 | Local WHPX |
 
 These are the requested systems supported by xHCI98's installer.

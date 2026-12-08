@@ -13,13 +13,15 @@
 # lacks one refuses to load it before any call.
 #
 # Checked with `check-imports.ps1 -Report` against the image scripts/build-installer.ps1
-# builds: it imports exactly these 26 rows. Not carried, since the image does not
-# import it: KERNEL!#113 (__AHSHIFT).
+# builds: it imports exactly these 28 rows. Not carried, since the image does not
+# import it: KERNEL!#113 (__AHSHIFT). SETUPX!#301 is this repository's own row,
+# not xHCI98's: the install job's class route (design record 0257).
 
 SETUPX!#406   all   DIGETCLASSDEVSEX
 SETUPX!#351   all   DiGetINFClass
 SETUPX!#303   all   DICREATEDEVICEINFO
 SETUPX!#300   all   DIBUILDCOMPATDRVLIST
+SETUPX!#301   all   DIBUILDCLASSDRVLIST
 SETUPX!#412   all   DIBUILDDRIVERINDEX
 SETUPX!#308   all   DICALLCLASSINSTALLER
 SETUPX!#305   all   DIDESTROYDEVICEINFOLIST

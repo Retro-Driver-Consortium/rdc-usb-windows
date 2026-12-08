@@ -130,7 +130,7 @@ Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwd
 Section 11 names the folder as `out\pkg\<flavour>\winwdm\` ("The folder", question 1259) and, in the sections it holds for the older systems' INFs, images, `rdcuusbd.sys` and the HID minidriver, as that one folder. It now reads:
 
 - `out\pkg\<flavour>\95\` for Windows 95 and `out\pkg\<flavour>\nt3-4\` for NT 3.1 to 4.0: the three INFs, `rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys` and `rdcuusbd.sys` in both, the same x86 bytes; `rdcupg.dll` and `RDCUPFW.VXD` in `95\` alone, `rdcucmf.inx` in `nt3-4\` alone;
-- the class files (storage, serial, printer, audio and MIDI) in `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`, each INF beside its image; the Windows 95 audio INFs, once in `winwdm\audio95\`, in `USBDRV\audio\95\` and `USBDRV\midi\95\`;
+- the class files (storage, serial, printer, audio and MIDI) in `USBDRV\<class>\95\` and `USBDRV\<class>\nt3-4\`, each INF beside its image; the Windows 95 audio INFs, once in `winwdm\audio95\`, in `USBDRV\audio\95\` and `USBDRV\midi\95\`; from 0.1.6.0 on, the storage files are in `95\` and `nt3-4\` themselves (design record 0072, section 2.5);
 - the installer's table, `instPkgFiles`: a fourth path for `95\` and a fifth for `nt3-4\` in place of the one path of `winwdm\`; the packaging holds each folder to it (each file of either a row, each row there where its part is carried).
 
 The import-list check (section 5 and section 11: each image of this repository carried for these systems has its list in `scripts/imports/systems-winwdm.list`, held to what rdc-winwdm answers) is kept, and applied to both folders and to the class folders: an image in `95\`, `nt3-4\`, `USBDRV\<class>\95\` or `USBDRV\<class>\nt3-4\` that the list does not name stops the packaging, in each place it is carried. The list keeps its name.
@@ -138,3 +138,11 @@ The import-list check (section 5 and section 11: each image of this repository c
 The older text stays as history.
 
 Decided (maintainers: "Move under USBDRV"): in section 13's list, the HID minidriver's files and the USB networking files are in the class folders `USBDRV\hid\<family>\` and `USBDRV\network\<family>\`; the controller INFs and images stay in `95\` and `nt3-4\`.
+
+## 14. The connection manager and Thunderbolt networking in `95\cm\` and `nt3-4\cm\` (amendment; roadmap task 18.10)
+
+Decided (maintainers: "Align in next release", asked whether `95\cm\`, `95\cm\tbnet\`, `nt3-4\cm\` and `nt3-4\cm\tbnet\` should replace the current places): from the release after 0.1.5.0, the connection manager (`rdcucmw.inf`, `rdcucm.sys`, and `rdcucmf.inx` for NT 3.1 to 4.0 alone) is in `95\cm\` and `nt3-4\cm\`, and Thunderbolt networking (`rdcunetw.inf`, `rdcunet.sys`) in `95\cm\tbnet\` and `nt3-4\cm\tbnet\`, as `98-me\`, `nt-x86\` and `nt-x64\` carry them in `cm\` and `cm\tbnet\`. The networking pair is Thunderbolt networking, not a USB class driver, so the "Move under USBDRV" decision no longer covers it; the HID files stay in `USBDRV\hid\<family>\`. The installer's table, `instPkgFiles`, names the files by these paths (`cm\...` and `cm\tbnet\...` under its fourth path, for Windows 95, and its fifth, for NT 3.1 to 4.0; `rdcucmf.inx` under the fifth alone), and the Windows 95 and NT 3.1 to 4.0 routes read them through it; each INF stays beside the image it names.
+
+Where section 13 lists `rdcucm.sys` and `rdcucmw.inf` in both folders and `rdcucmf.inx` in `nt3-4\` alone, and its "Move under USBDRV" decision puts the USB networking files in `USBDRV\network\<family>\`, they are in the places above; the import-list check applies to the images there as to the rest.
+
+The older text stays as history.

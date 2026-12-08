@@ -615,6 +615,7 @@ static int scan(void)
         }
         /* A class-only one waits for its type (question 1333). */
         pending[nCtl] = c.Facts.Type == STK_T_NONE;
+        c.ClassOnly = classOnly;
         ctls[nCtl++] = c;
     }
     RegCloseKey(parent);
@@ -717,9 +718,8 @@ static int types_read(const int pending[W95_MAX_CTLS])
         }
         k = inst_w95_slot(c->Facts.Type);
         c->Model = ops->Opts->Uninstall ? 0 :
-                   inst_w95_inf_names((const char *)inf[k],
-                                      inst_w95_inf_section(c->Facts.Type),
-                                      c->Ids, c->IdsBytes);
+                   inst_w95_model((const char *)inf[k], c->Facts.Type,
+                                  c->ClassOnly, c->Ids, c->IdsBytes);
         if (c->Model < 0) {
             say("%s could not be read as an INF: nothing is changed.\n",
                 infSrc[k]);
@@ -2222,8 +2222,8 @@ static int gb_run(int failed, int restart, int steps, int allOk)
             say("%s: giving back ...\n",
                 ctls[i].Desc[0] ? ctls[i].Desc : ctls[i].Id);
             detail[0] = '\0';
-            verdict = ops->HelperJob(INST_DI_REMOVE, c.Id, "", NULL, 0, 0,
-                                     detail, sizeof(detail));
+            verdict = ops->HelperJob(INST_DI_REMOVE, c.Id, "", NULL, NULL, 0,
+                                     0, detail, sizeof(detail));
             say("  %s%s%s\n", inst_di_verdict_text(verdict),
                 detail[0] ? ": " : "", detail);
             if (verdict == INST_DI_V_REMOVED ||
@@ -2959,8 +2959,14 @@ int inst_w95_run(void)
         say("%s: installing from %s ...\n",
             ctls[i].Desc[0] ? ctls[i].Desc : ctls[i].Id, infName[k]);
         detail[0] = '\0';
+        /* Model 2: the class route, its class-code model named to the
+         * helper (design record 0257). */
         verdict = ops->HelperJob(INST_DI_INSTALL, ctls[i].Id, ctls[i].Desc,
-                                 infShort[k], ops->Opts->Force,
+                                 infShort[k],
+                                 ctls[i].Model == 2 ?
+                                     inst_w95_class_id(ctls[i].Ctrl.Type) :
+                                     NULL,
+                                 ops->Opts->Force,
                                  inst_w95_nocopy(ctls[i].Ctrl.Type, done),
                                  detail, sizeof(detail));
         say("  %s%s%s\n", inst_di_verdict_text(verdict),
@@ -3336,8 +3342,8 @@ int inst_w95_uninstall(void)
         }
         say("%s: removing ...\n", c.Id);
         detail[0] = '\0';
-        verdict = ops->HelperJob(INST_DI_REMOVE, c.Id, "", NULL, 0, 0, detail,
-                                 sizeof(detail));
+        verdict = ops->HelperJob(INST_DI_REMOVE, c.Id, "", NULL, NULL, 0, 0,
+                                 detail, sizeof(detail));
         say("  %s%s%s\n", inst_di_verdict_text(verdict),
             detail[0] ? ": " : "", detail);
         if (verdict == INST_DI_V_REMOVED ||

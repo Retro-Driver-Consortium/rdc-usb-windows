@@ -498,6 +498,8 @@ static int close_journal(JRN *j, const char *outcome)
     return 1;
 }
 
+static int late_remove_again(JRN *j);
+
 /* The spent journal's closing: the result written (once), then the trigger
  * removed; the journal kept. */
 static int spent_close(JRN *j)
@@ -507,18 +509,53 @@ static int spent_close(JRN *j)
     char id[JRN_ID_CHARS];
     char left[JRN_LINE_CHARS / 2];
     int r = io->ResultGet(io->Ctx, t, sizeof(t));
+    int out = 1;
+    int moved = 0;
+    int ran = 0;
 
+    /* Spent short of a rollback that read back whole: xHCI98's
+     * registrations stay out while this package may run the hardware
+     * (design record 0056, section 10). Rolled back is read back once more:
+     * the last attempt may have been cut before its failed read-back was
+     * written. */
+    if (j->State != JRN_S_ROLLED || j->Ops == NULL ||
+        j->Ops->ReadBack == NULL || !j->Ops->ReadBack(j->Ops->Ctx)) {
+        if (j->State == JRN_S_ROLLED) {
+            /* Written before the net changes anything: a start after a cut
+             * inside it finds the journal no longer rolled back, and runs
+             * the net again whatever its read-back. */
+            j->State = JRN_S_RBFAILED;
+            if (!head_put(j)) {
+                return JRN_T_UNREAD;
+            }
+            moved = 1;          /* a result written before is stale */
+        }
+        out = late_remove_again(j);
+        ran = 1;
+    }
     if (r == JRN_UNREADABLE) {
         return JRN_T_UNREAD;
     }
-    if (r != JRN_PRESENT || !inst_jrn_result_id(t, id, sizeof(id)) ||
-        strcmp(id, j->Id) != 0) {
+    /* Written again when it is not this journal's, or names another state
+     * (a run cut after the state changed and before the result did). */
+    if (moved || r != JRN_PRESENT || !inst_jrn_result_id(t, id, sizeof(id)) ||
+        strcmp(id, j->Id) != 0 ||
+        strstr(t, inst_jrn_state_name(j->State)) == NULL ||
+        (out && strstr(t, "not taken out yet") != NULL) ||
+        (ran && !out && strstr(t, "not taken out yet") == NULL)) {
         left[0] = '\0';
         if (j->Ops != NULL && j->Ops->Left != NULL) {
             j->Ops->Left(j->Ops->Ctx, left, sizeof(left));
         }
         sprintf(t, "%s;stopped after %d attempts; state %s", j->Id,
                 JRN_ATTEMPTS, inst_jrn_state_name(j->State));
+        /* What the safety net did, said before what is left. */
+        if (ran && (!out || j->State == JRN_S_ROLLING ||
+                    j->State == JRN_S_RBFAILED)) {
+            strcat(t, out ? "; xHCI98's Tree and uninstall entry removed" :
+                            "; xHCI98's Tree or uninstall entry not taken "
+                            "out yet; tried again at the next start");
+        }
         if (left[0] != '\0' && strlen(t) + strlen(left) + 9 < sizeof(t)) {
             strcat(t, "; left: ");
             strcat(t, left);
@@ -527,6 +564,15 @@ static int spent_close(JRN *j)
             return JRN_T_UNREAD;
         }
         say(j, "upgrade: ", strchr(t, ';') + 1);
+    }
+    if (!out) {
+        /* A registration of xHCI98's not taken out: the trigger kept, so
+         * that the next start tries the safety net again (the state, no
+         * longer rolled back, written above). */
+        say(j, "upgrade journal: the attempts are spent; xHCI98's "
+               "registrations not all taken out; tried again at the next "
+               "start", NULL);
+        return JRN_T_LEFT;
     }
     if (!io->TriggerDel(io->Ctx)) {
         return JRN_T_UNREAD;
@@ -542,9 +588,36 @@ static int same(const char *a, const char *b)
     return strcmp(a, b) == 0;
 }
 
+/* jrnE, read now as jrnCur, a key (kind other) that is still xHCI98's
+ * by JRN_OPS.Theirs (none: every key is), late entries only: one this
+ * package may have put
+ * back only in part, written one value at a time. 1 so; 0 a value, or a
+ * key written since by someone else. */
+static int is_late(JRN *j)
+{
+    return j->Ops != NULL && j->Ops->Late != NULL &&
+           j->Ops->Late(j->Ops->Ctx, jrnE.Kind, jrnE.Target);
+}
+
+static int key_theirs(JRN *j)
+{
+    if (!is_late(j)) {
+        return 0;
+    }
+    /* No JRN_OPS.Theirs: a key is xHCI98's, a value written since is
+     * not. */
+    if (j->Ops->Theirs == NULL) {
+        return jrnE.Kind == JRN_K_OTHER;
+    }
+    return j->Ops->Theirs(j->Ops->Ctx, jrnE.Kind, jrnE.Target, jrnCur);
+}
+
 /* One entry undone, read back, made durable, then marked undone. 1 done;
  * 0 not. */
-static int undo_one(JRN *j, unsigned long n)
+/* recheck: an entry marked undone is read again and put back if it does not
+ * read as before (a late entry the safety net took out again, the run cut
+ * before its mark was written). */
+static int undo_one(JRN *j, unsigned long n, int recheck)
 {
     const JRN_IO *io = j->Io;
 
@@ -552,7 +625,7 @@ static int undo_one(JRN *j, unsigned long n)
         say(j, "upgrade rollback: an entry not read", NULL);
         return 0;
     }
-    if (jrnE.Mark == JRN_M_UNDONE) {
+    if (jrnE.Mark == JRN_M_UNDONE && !recheck) {
         return 1;
     }
     if (io->Read(io->Ctx, jrnE.Kind, jrnE.Target, jrnCur, sizeof(jrnCur)) !=
@@ -560,8 +633,21 @@ static int undo_one(JRN *j, unsigned long n)
         say(j, "upgrade rollback: not read: ", jrnE.Target);
         return 0;
     }
+    if (is_late(j) &&
+        (jrnE.Mark == JRN_M_UNDONE || jrnE.Kind == JRN_K_OTHER) &&
+        !same(jrnCur, jrnE.Former) && !same(jrnCur, jrnE.New) &&
+        !key_theirs(j)) {
+        /* A value put back before, and since written by someone else
+         * (neither xHCI98's registration nor taken out), or a key another
+         * program wrote since (JRN_OPS.Theirs), whatever its mark: left as
+         * it is. A key of xHCI98's, put back only in part, is put back
+         * whole. */
+        say(j, "upgrade rollback: changed since it was put back; left: ",
+            jrnE.Target);
+        return 1;
+    }
     if (jrnE.Mark == JRN_M_INTENDED && !same(jrnCur, jrnE.Former) &&
-        !same(jrnCur, jrnE.New) &&
+        !same(jrnCur, jrnE.New) && !key_theirs(j) &&
         !(j->Ops->RestoreUnbound && jrnE.Kind == JRN_K_DEVICE &&
           same(jrnCur, "-"))) {
         /* Neither the former data nor the new: what happened is not
@@ -634,14 +720,145 @@ static int undo_one(JRN *j, unsigned long n)
 }
 
 /* The flag b stays: a device put back with a restart owed is read back
- * only after that restart, whichever way the run ended. */
+ * only after that restart, whichever way the run ended. The failed state is
+ * written before the safety net runs: a run cut inside the net leaves a
+ * journal no longer rolled back, which the next run, or the spent closing,
+ * takes up with the net again (design record 0056, section 10). */
 static int rb_failed(JRN *j)
 {
+    int was = j->State;
+    int put;
+
     j->State = JRN_S_RBFAILED;
-    if (!head_put(j)) {
+    put = head_put(j);
+    /* A rolled-back journal whose failed state was not written keeps its
+     * registrations as they are: on the disk it still says rolled back,
+     * and a start that reads it so must find them put back. */
+    if (put || was != JRN_S_ROLLED) {
+        late_remove_again(j);
+    }
+    if (!put) {
         return JRN_T_UNREAD;
     }
     return JRN_T_RBFAILED;
+}
+
+/* 1 when entry n is one JRN_OPS.Late names, 0 when not, -1 not read. */
+static int late_at(JRN *j, unsigned long n)
+{
+    static JRN_ENTRY e;
+
+    if (j->Ops == NULL || j->Ops->Late == NULL) {
+        return 0;
+    }
+    if (!entry_get(j, n, &e)) {
+        return -1;
+    }
+    return j->Ops->Late(j->Ops->Ctx, e.Kind, e.Target) ? 1 : 0;
+}
+
+/* The safety net (design record 0056, section 10; the maintainers: "Devices
+ * first + safety net"): a rollback that stops before every device is back
+ * on xHCI98 takes out again each registration of xHCI98's it had put back
+ * (an earlier attempt's, or an earlier build's, which put them back first),
+ * so that xHCI98's Tree and uninstall entry are never registered over this
+ * package's drivers. Each entry is marked done again, so the next attempt
+ * puts it back at its turn. Every one is tried; a failure is said. 1 every
+ * one out, or left as written since by someone else; 0 not. */
+static int late_remove_again(JRN *j)
+{
+    const JRN_IO *io = j->Io;
+    unsigned long n;
+    int was;
+    int ok = 1;
+    int l;
+
+    /* Every late entry, whatever its mark: one put back by an attempt cut
+     * before its mark was written still reads as done. */
+    for (n = 1; n <= j->Entries; n++) {
+        l = late_at(j, n);
+        if (l == 0) {
+            continue;
+        }
+        if (l < 0 || !entry_get(j, n, &jrnE)) {
+            say(j, "upgrade rollback: an entry not read", NULL);
+            ok = 0;
+            continue;
+        }
+        if (io->Read(io->Ctx, jrnE.Kind, jrnE.Target, jrnCur,
+                     sizeof(jrnCur)) != JRN_PRESENT) {
+            say(j, "upgrade rollback: not taken out again: ", jrnE.Target);
+            ok = 0;
+            continue;
+        }
+        was = !same(jrnCur, jrnE.New);
+        if (was && !same(jrnCur, jrnE.Former) && !key_theirs(j)) {
+            /* A value that reads as neither xHCI98's registration as it was
+             * nor taken out: written since by someone else, left as it is.
+             * A key (xHCI98's uninstall entry, msconfig's copy of its Tree)
+             * is taken out whatever it holds: it may be one this package
+             * put back only in part, and its name is xHCI98's alone. */
+            say(j, "upgrade rollback: not taken out again, changed since: ",
+                jrnE.Target);
+            continue;
+        }
+        if (was &&
+            (io->Apply(io->Ctx, jrnE.Kind, jrnE.Target, jrnE.New) == 0 ||
+             io->Read(io->Ctx, jrnE.Kind, jrnE.Target, jrnCur,
+                      sizeof(jrnCur)) != JRN_PRESENT ||
+             !same(jrnCur, jrnE.New))) {
+            say(j, "upgrade rollback: not taken out again: ", jrnE.Target);
+            ok = 0;
+            continue;
+        }
+        /* Durable every time, an entry already out included: an earlier
+         * net in this boot may have taken it out and failed to flush. */
+        if (!io->Durable(io->Ctx, jrnE.Kind, jrnE.Target)) {
+            say(j, "upgrade rollback: not taken out again: ", jrnE.Target);
+            ok = 0;
+            continue;
+        }
+        if (jrnE.Mark == JRN_M_DONE) {
+            continue;               /* out, and marked so */
+        }
+        jrnE.Mark = JRN_M_DONE;
+        if (!entry_put(j, n, &jrnE)) {
+            say(j, "upgrade rollback: not taken out again: ", jrnE.Target);
+            ok = 0;
+            continue;
+        }
+        if (was) {
+            say(j, "upgrade rollback: taken out again, the drivers not all "
+                   "back: ", jrnE.Target);
+        }
+    }
+    /* xHCI98's Tree value at login where no entry names it (absent at
+     * stage 1, written again since). */
+    if (j->Ops != NULL && j->Ops->Sweep != NULL &&
+        !j->Ops->Sweep(j->Ops->Ctx)) {
+        ok = 0;
+    }
+    return ok;
+}
+
+/* One pass over the entries, last first: late 0 every entry Late does not
+ * name, late 1 those it does. 1 every one put back, 0 not. */
+static int undo_pass(JRN *j, int late)
+{
+    unsigned long n;
+    int l;
+
+    for (n = j->Entries; n >= 1; n--) {
+        l = late_at(j, n);
+        if (l < 0) {
+            say(j, "upgrade rollback: an entry not read", NULL);
+            return 0;
+        }
+        if (l == late && !undo_one(j, n, late)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 int inst_jrn_rollback(JRN *j, const char *why)
@@ -650,7 +867,6 @@ int inst_jrn_rollback(JRN *j, const char *why)
     const JRN_OPS *ops = j->Ops;
     char reason[JRN_LINE_CHARS / 2];
     char out[JRN_LINE_CHARS];
-    unsigned long n;
     int r;
 
     if (why != NULL) {
@@ -677,10 +893,10 @@ int inst_jrn_rollback(JRN *j, const char *why)
         }
         jrnOwe = 0;
         jrnMade = 0;
-        for (n = j->Entries; n >= 1; n--) {
-            if (!undo_one(j, n)) {
-                return rb_failed(j);
-            }
+        /* The devices and every setting first; xHCI98's registrations
+         * after the read-back below. */
+        if (!undo_pass(j, 0)) {
+            return rb_failed(j);
         }
         if (jrnMade && !jrnOwe) {
             /* Every reinstall of this run answered without a restart flag:
@@ -701,6 +917,7 @@ int inst_jrn_rollback(JRN *j, const char *why)
              * run after the restart reads the devices back. */
             say(j, "upgrade rollback: a device reinstall owes a restart; "
                    "read back after it", NULL);
+            late_remove_again(j);
             return JRN_T_REBOOT;
         }
     }
@@ -710,6 +927,14 @@ int inst_jrn_rollback(JRN *j, const char *why)
     if (!ops->ReadBack(ops->Ctx)) {
         say(j, "upgrade rollback: a device did not read back on xHCI98",
             NULL);
+        return rb_failed(j);
+    }
+    /* Every device back on xHCI98: its registrations now (record 0056,
+     * section 10). */
+    /* Every time, rolled back already included: a late entry taken out
+     * again by a cut attempt that left the state rolled back is put back
+     * here (undo_one's recheck). */
+    if (!undo_pass(j, 1)) {
         return rb_failed(j);
     }
     if (!ops->FlushAll(ops->Ctx)) {
@@ -751,6 +976,8 @@ int inst_jrn_rollback(JRN *j, const char *why)
 
 static int removals(JRN *j)
 {
+    char done[JRN_LINE_CHARS - JRN_ID_CHARS - 2];
+    char said[JRN_LINE_CHARS - JRN_ID_CHARS - 2];
     int r = j->Ops->Remove(j->Ops->Ctx);
 
     if (r == JRN_REMOVE_RESTART) {
@@ -774,11 +1001,22 @@ static int removals(JRN *j)
     }
     /* The result points at the log, where stage 1's changed-settings list is
      * (design record 0002, section 6.5; roadmap question 1483). */
-    if (!close_journal(j, r == 2 ? "done; a file is left for the next start; "
-                                   "the log lists any xHCI98 settings that "
-                                   "were changed"
-                                 : "done; the log lists any xHCI98 settings "
-                                   "that were changed")) {
+    copy(done, sizeof(done), r == 2 ? "done; a file is left for the next "
+                                      "start; the log lists any xHCI98 "
+                                      "settings that were changed"
+                                    : "done; the log lists any xHCI98 "
+                                      "settings that were changed");
+    said[0] = '\0';
+    if (j->Ops->Said != NULL && strlen(done) + 3 < sizeof(done)) {
+        /* Only as much as fits after the done text: what does not fit is
+         * left out whole by the caller, the rest said. */
+        j->Ops->Said(j->Ops->Ctx, said, sizeof(done) - strlen(done) - 2);
+    }
+    if (said[0] != '\0' && strlen(done) + strlen(said) + 3 <= sizeof(done)) {
+        strcat(done, "; ");
+        strcat(done, said);
+    }
+    if (!close_journal(j, done)) {
         return JRN_T_UNREAD;
     }
     return JRN_T_DONE;

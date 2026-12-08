@@ -888,6 +888,21 @@ static void lv_read(int dn, int driver, TR_LEVEL *l)
     tr_level_pick(&m, &cur, l);
 }
 
+/* Whether the walk in gw holds a device of driver d whose driver key the
+ * Tree reads (design record 0255: the Action menu's Settings... for an
+ * rdcuehci node, before lv_collect has run). */
+static int lv_any_device(int d)
+{
+    int i;
+
+    for (i = 0; i < gw.Count; i++) {
+        if (lv_is_device(&gw.N[i], d)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Every device's level, from the walk in gw. */
 static void lv_collect(void)
 {
@@ -5334,6 +5349,39 @@ static void psw_details(TR_TEXT *t, const UCTRL *c)
     }
 }
 
+/* Task 12.10 (design record 0256): controller c's xHCI version, from its
+ * query's counter block (read once a refresh, as res_msg4_irq reads it)
+ * where rdcuxhci runs it. For an xHCI controller another driver runs
+ * (PCI class 0C0330 in its ids) the Tree has no read of the register of
+ * its own, so the line says the version is not known; for any other
+ * controller there is no line. */
+static void details_hci_version(TR_TEXT *t, int c)
+{
+    UCTRL *u = &uc[c];
+    char line[200];
+    DWORD err;
+
+    if (u->Ours) {
+        if (u->XqState == 0) {
+            u->XqState = hcd_query(c, &u->Xq, &u->X, &err) == 1 ? 1 : -1;
+        }
+        tr_hci_version_text(u->XqState == 1,
+                            u->XqState == 1 ? u->X.Ctr : NULL,
+                            u->XqState == 1 ? u->X.CtrBytes : 0, line,
+                            sizeof(line));
+    } else if (u->Dn >= 0 &&
+               (inst_msz_has_class(gw.N[u->Dn].Hw, gw.N[u->Dn].HwBytes,
+                                   "0C0330") ||
+                inst_msz_has_class(gw.N[u->Dn].Compat,
+                                   gw.N[u->Dn].CompatBytes, "0C0330"))) {
+        tr_hci_other_text(tr_ctrl_driver(0, gw.N[u->Dn].Service), line,
+                          sizeof(line));
+    } else {
+        return;
+    }
+    tr_printf(t, "  Specification: %s\n", line);
+}
+
 static void details_of(TR_TEXT *t, int i, int fetch)
 {
     const TNODE *n = &tn[i];
@@ -5420,6 +5468,7 @@ static void details_of(TR_TEXT *t, int i, int fetch)
         if (c->Behind[0]) {
             tr_printf(t, "\001  Location:      %s\n", c->Behind);
         }
+        details_hci_version(t, n->A);
         if (c->Ours) {
             int kinds;
             lv_details(t, c->Dn, TR_LV_XHCI98);
@@ -7104,12 +7153,19 @@ static TRS_ENV setEnv;
 static const TRS_ROW *setPend[SET_PEND_MAX];
 static int setPendN;
 
+/* A driver tab's driver (TR_LV_*): design record 0255 adds rdcuehci's. */
+static int set_tab_driver(int tab)
+{
+    return tab == TRS_TAB_CM ? TR_LV_XHCICM
+         : tab == TRS_TAB_EHCI ? TR_LV_EHCI : TR_LV_XHCI98;
+}
+
 static int set_driver_of(const TRS_ROW *r)
 {
     if (trs_loc(r) == TRS_LOC_DEVICE) {
         return SET_UAS;
     }
-    return r->Tab == TRS_TAB_CM ? TR_LV_XHCICM : TR_LV_XHCI98;
+    return set_tab_driver(r->Tab);
 }
 
 static int set_ids_have(const char *multi, DWORD bytes, const char *prefix)
@@ -7237,11 +7293,14 @@ static int set_dev_takes(const TRS_ROW *r, int d, int k)
     return dn_psw_applies(&gw.N[lvDev[d][k].Dn]);
 }
 
-/* The machine-wide reading of a driver-key row; a controller's own row
- * has none and the machine-wide key is not read for it (task 50.34). */
+/* The machine-wide reading of a driver-key row that wins over the
+ * devices' own; a controller's own row has none and the machine-wide key
+ * is not read for it (task 50.34), and neither has an rdcuehci row, whose
+ * driver reads its driver key first (design record 0255): its
+ * machine-wide value is only a fallback, read by set_read_driver. */
 static void set_raw_machine(const TRS_ROW *r, TRS_RAW *m)
 {
-    if (trs_loc(r) == TRS_LOC_CTRL) {
+    if (trs_loc(r) == TRS_LOC_CTRL || r->Tab == TRS_TAB_EHCI) {
         memset(m, 0, sizeof(*m));
         m->State = TRS_RAW_ABSENT;
         return;
@@ -7284,6 +7343,25 @@ typedef DWORD (WINAPI *PFN_CM_LISTX)(PCSTR, PCHAR, ULONG, ULONG);
 
 /* ---- the system as the rows see it ---------------------------------------- */
 
+/* Design record 0255: the types (1 UHCI, 2 OHCI, 4 EHCI) of the rdcuehci
+ * controllers a change addresses: the one with instance id on, or every
+ * one where on is empty. lvDev as lv_collect last filled it. */
+static unsigned long set_ehci_types(const char *on)
+{
+    unsigned long m = 0UL;
+    int k;
+
+    for (k = 0; k < lvCount[TR_LV_EHCI]; k++) {
+        const DNODE *n = &gw.N[lvDev[TR_LV_EHCI][k].Dn];
+        if (on != NULL && on[0] != '\0' && !tr_eq(n->Id, on)) {
+            continue;
+        }
+        m |= trs_ehci_type_bits(n->Hw, n->HwBytes, n->Compat,
+                                n->CompatBytes);
+    }
+    return m;
+}
+
 static void set_env(TRS_ENV *e)
 {
     int k;
@@ -7311,6 +7389,8 @@ static void set_env(TRS_ENV *e)
     lv_collect();
     e->Inst.AnyXhci = lvCount[TR_LV_XHCI98] > 0;
     e->Inst.CmNhi = lvCount[TR_LV_XHCICM] > 0;
+    e->AnyEhci = lvCount[TR_LV_EHCI] > 0;   /* design record 0255 */
+    e->EhciTypes = set_ehci_types(NULL);
     for (k = 0; k < lvCount[TR_LV_XHCI98]; k++) {
         INST_U32 vd;
         if (dn_psw_applies(&gw.N[lvDev[TR_LV_XHCI98][k].Dn])) {
@@ -7489,9 +7569,13 @@ static int set_scope_of(int driver, const char *on)
 }
 
 /* A driver-key row's readings for a scope: the machine-wide one, and each
- * device's own (one device, or every one). */
+ * device's own (one device, or every one). now: each device's reading is
+ * the value in force for it, an rdcuehci row's machine-wide fallback taken
+ * where the device's key holds no number (design record 0255); 0 the
+ * device keys as they are, for staging and writing, so that a value given
+ * a controller is written to its key even where it equals the fallback. */
 static int set_read_driver(const TRS_ROW *r, int scope, TRS_RAW *m,
-                           TRS_RAW *own, int cap)
+                           TRS_RAW *own, int cap, int now)
 {
     int d = set_driver_of(r);
     int k;
@@ -7515,6 +7599,29 @@ static int set_read_driver(const TRS_ROW *r, int scope, TRS_RAW *m,
             driver_key_path(&gw.N[lvDev[d][k].Dn], path, sizeof(path));
         }
         set_raw(path, r->Name, &own[n++]);
+    }
+    if (now && r->Tab == TRS_TAB_EHCI && !tr_eq(r->Name, "RdcUsbLogVerbosity")) {
+        /* Design record 0255: rdcuehci reads its values from the
+         * controller's driver key first, the machine-wide key only where
+         * that holds no number (rdcu_ehci_os.c, RdcuEhciOsReadConfig; its
+         * logging level the other way round, as rdcuxhci): each device's
+         * reading is the value in force for it, and the machine-wide one
+         * (m stays absent, set_raw_machine) neither wins nor is written. */
+        TRS_RAW fb;
+        set_raw(TR_LV_MACHINE_KEY, r->Name, &fb);
+        for (k = 0; k < n; k++) {
+            /* Only a key read and found to hold no number takes the
+             * fallback; a key or a fallback that could not be read leaves
+             * the reading unread, not another value. */
+            if (own[k].State != TRS_RAW_ABSENT && own[k].State != TRS_RAW_OTHER) {
+                continue;
+            }
+            if (fb.State == TRS_RAW_DWORD) {
+                own[k] = fb;
+            } else if (fb.State == TRS_RAW_UNREAD) {
+                own[k].State = TRS_RAW_UNREAD;
+            }
+        }
     }
     return n;
 }
@@ -7542,7 +7649,7 @@ static void set_held(const TRS_ROW *r, int scope, int n, INST_U32 *held)
         n = 1;
     }
     if (h != NULL) {
-        hn = set_read_driver(h, scope, &m, own, TR_MAX_CTRL);
+        hn = set_read_driver(h, scope, &m, own, TR_MAX_CTRL, 1);
         if (m.State == TRS_RAW_DWORD) {
             all = trs_effective(h, 1, m.Value, TRS_NO_HOLD, &how);
             wide = 1;
@@ -7582,7 +7689,7 @@ static void set_now(const TRS_ROW *r, int scope, char *out, size_t cap)
         trs_raw_text(r, &m, out, cap);
         return;
     }
-    n = set_read_driver(r, scope, &m, own, TR_MAX_CTRL);
+    n = set_read_driver(r, scope, &m, own, TR_MAX_CTRL, 1);
     if (n == 0 && trs_loc(r) == TRS_LOC_CTRL) {
         tr_copy(out, "(the port switchover does not apply to this "
                      "controller)", cap);
@@ -7619,7 +7726,8 @@ static void set_change_text(const TRS_ROW *r, const char *value, char *out,
 static const char *set_tab_name(int tab)
 {
     return tab == TRS_TAB_USB ? "USB (rdcuxhci)"
-                              : "Thunderbolt / USB4 (rdcucm)";
+         : tab == TRS_TAB_EHCI ? "USB 2.0 and 1.1 (rdcuehci)"
+                               : "Thunderbolt / USB4 (rdcucm)";
 }
 
 /* Every row the window lists, with its value now, its default and, where
@@ -7659,7 +7767,7 @@ static void set_block_raw(TR_TEXT *t)
                 strstr(now, "not the same") != NULL) {
                 TRS_RAW m;
                 int d = set_driver_of(r);
-                int n = set_read_driver(r, -1, &m, own, TR_MAX_CTRL);
+                int n = set_read_driver(r, -1, &m, own, TR_MAX_CTRL, 1);
                 set_held(r, -1, n, held);
                 for (k = 0; k < n && k < lvCount[d]; k++) {
                     trs_now_text_held(r, &m, &own[k], 1, held[k], now,
@@ -7677,7 +7785,11 @@ static void set_block_raw(TR_TEXT *t)
         tr_put(t, "  Changed by this RDC USB Tree and waiting for a "
                   "restart:");
         for (i = 0; i < setPendN; i++) {
-            tr_printf(t, "%s %s", i == 0 ? "" : ",", setPend[i]->Name);
+            /* rdcuehci's row of a shared name by its ehci: key (design
+             * record 0255). */
+            char key[TRS_NAME_CHARS];
+            trs_row_key(setPend[i], key, sizeof(key));
+            tr_printf(t, "%s %s", i == 0 ? "" : ",", key);
         }
         tr_put(t, "\n");
     }
@@ -7984,7 +8096,7 @@ static int set_write_driver(TR_TEXT *t, const TRS_ROW *r, int scope,
     int e;
     int failed = 0;
 
-    n = set_read_driver(r, scope, &m, own, TR_MAX_CTRL);
+    n = set_read_driver(r, scope, &m, own, TR_MAX_CTRL, 0);
     if (scope < 0 && (m.State == TRS_RAW_DWORD || m.State == TRS_RAW_OTHER)) {
         if (set_raw_is(r, &m, canon)) {
             return 0;
@@ -8032,7 +8144,9 @@ static int set_write_driver(TR_TEXT *t, const TRS_ROW *r, int scope,
             *changed = 1;
         }
         if (e != 0) {
-            tr_sprintf(what, sizeof(what), "%s for %s", r->Name, dn_name(dn));
+            char key[TRS_NAME_CHARS];
+            trs_row_key(r, key, sizeof(key));
+            tr_sprintf(what, sizeof(what), "%s for %s", key, dn_name(dn));
             set_say_error(t, what, e);
             failed = 1;
         } else {
@@ -8046,6 +8160,10 @@ static int set_write_driver(TR_TEXT *t, const TRS_ROW *r, int scope,
  * with the refusal in t. /set checks first, so that a refused change prints
  * its refusal alone, with no value's note before it (TRSETWARN.1). rows,
  * canon and scopes for set_apply's writes. gw is walked by the caller. */
+/* set_check routes a plain shared name only while this is set: the
+ * command line's first check in run_set (design record 0255). */
+static int setRouteNames;
+
 static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                      const TRS_ROW **rows, char (*canon)[TRS_VAL_CHARS],
                      int *scopes)
@@ -8066,15 +8184,30 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
     set_env(&setEnv);
     for (i = 0; i < n; i++) {
         const TRS_ROW *r = trs_row_find(c[i].Name);
+        char rkey[TRS_NAME_CHARS];
+        /* Design record 0255: a name both the USB and the rdcuehci tab
+         * have, typed on the command line (setRouteNames), is rdcuehci's
+         * where no controller runs rdcuxhci and one runs rdcuehci, or where
+         * /on names an rdcuehci controller; run_set then gives the change
+         * its row's key. A change the window made names its row by its key
+         * already and is never routed: one whose driver's controllers are
+         * gone is refused below. */
+        if (setRouteNames) {
+            r = trs_route_name(r, setEnv.Inst.AnyXhci, setEnv.AnyEhci,
+                               set_scope_of(TR_LV_EHCI, c[i].On) >= 0,
+                               set_scope_of(TR_LV_XHCI98, c[i].On) >= 0);
+        }
         rows[i] = r;
         if (r == NULL) {
             tr_printf(t, "%s is not a setting the RDC USB Tree changes; "
                          "see tuning.md. Nothing was changed.", c[i].Name);
             return INST_EXIT_REFUSED;
         }
+        /* refusals name the row as /set takes it (ehci: for a twin) */
+        trs_row_key(r, rkey, sizeof(rkey));
         if (!trs_parse(r, &setEnv, c[i].Value, canon[i], sizeof(canon[i]),
                        &why)) {
-            tr_printf(t, "%s=%s: %s. Nothing was changed.", r->Name,
+            tr_printf(t, "%s=%s: %s. Nothing was changed.", rkey,
                      c[i].Value, why);
             return INST_EXIT_REFUSED;
         }
@@ -8083,7 +8216,7 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
             TRS_RAW m;
             if (!set_drvlike(r)) {
                 tr_printf(t, "%s is one value for the whole computer: it "
-                             "takes no /on. Nothing was changed.", r->Name);
+                             "takes no /on. Nothing was changed.", rkey);
                 return INST_EXIT_REFUSED;
             }
             scopes[i] = set_scope_of(set_driver_of(r), c[i].On);
@@ -8092,13 +8225,13 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                              "Nothing was changed.", c[i].On,
                          set_driver_of(r) == SET_UAS ? "UAS drives"
                                                      : "controllers",
-                         r->Name);
+                         rkey);
                 return INST_EXIT_REFUSED;
             }
             if (!set_dev_takes(r, set_driver_of(r), scopes[i])) {
                 tr_printf(t, "The port switchover does not apply to %s, so "
                              "its driver never reads %s. Nothing was "
-                             "changed.", c[i].On, r->Name);
+                             "changed.", c[i].On, rkey);
                 return INST_EXIT_REFUSED;
             }
             if (c[i].Drv[0] != '\0' &&
@@ -8117,7 +8250,7 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                 tr_printf(t, "%s is set machine-wide (Services\\RdcUsb), which "
                              "every controller uses: to give one controller "
                              "its own value, delete the machine-wide value "
-                             "first. Nothing was changed.", r->Name);
+                             "first. Nothing was changed.", rkey);
                 return INST_EXIT_REFUSED;
             }
         } else if (set_drvlike(r)) {
@@ -8127,7 +8260,7 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                 tr_printf(t, "No %s here takes %s. Nothing was changed.",
                          set_driver_of(r) == SET_UAS ? "UAS drive"
                                                      : "controller",
-                         r->Name);
+                         rkey);
                 return INST_EXIT_REFUSED;
             }
             /* Every controller's own key: only from a whole reading. */
@@ -8136,14 +8269,14 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                 m.State != TRS_RAW_OTHER) {
                 tr_printf(t, "The device list could not be read whole, so "
                              "%s cannot be set for every controller. "
-                             "Nothing was changed.", r->Name);
+                             "Nothing was changed.", rkey);
                 return INST_EXIT_REFUSED;
             }
         }
         for (j = 0; j < i; j++) {
             if (rows[j] == r && scopes[j] == scopes[i]) {
                 tr_printf(t, "%s is given twice. Nothing was changed.",
-                         r->Name);
+                         rkey);
                 return INST_EXIT_REFUSED;
             }
         }
@@ -8178,6 +8311,10 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
         const TRS_ROW *r = rows[i];
         int changed = 0;
         int bad = 0;
+        char key[TRS_NAME_CHARS];
+        /* the result names the row as /set takes it: ehci: on the
+         * rdcuehci tab's twin of a shared name (design record 0255) */
+        trs_row_key(r, key, sizeof(key));
         set_change_text(r, canon[i], vt, sizeof(vt));
         if (!set_drvlike(r)) {
             TRS_RAW m;
@@ -8238,13 +8375,13 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
             wrote = 1;
             trs_sum_add(sum, r, envNt);
             if (scopes[i] >= 0) {
-                tr_printf(&t, "%s set to %s for %s.\n", r->Name, vt,
+                tr_printf(&t, "%s set to %s for %s.\n", key, vt,
                           dn_name(&gw.N[lvDev[set_driver_of(r)][scopes[i]].Dn]));
             } else {
-                tr_printf(&t, "%s set to %s.\n", r->Name, vt);
+                tr_printf(&t, "%s set to %s.\n", key, vt);
             }
         } else {
-            tr_printf(&t, "%s stays %s: it already is.\n", r->Name, vt);
+            tr_printf(&t, "%s stays %s: it already is.\n", key, vt);
         }
     }
     if (!wrote && !failed) {
@@ -8324,6 +8461,9 @@ static int set_tab_shown(int tab)
     }
     if (tab == TRS_TAB_USB) {
         return lvCount[TR_LV_XHCI98] > 0;
+    }
+    if (tab == TRS_TAB_EHCI) {
+        return lvCount[TR_LV_EHCI] > 0;     /* design record 0255 */
     }
     return tab == TRS_TAB_CM && lvCount[TR_LV_XHCICM] > 0;
 }
@@ -8448,7 +8588,9 @@ static void set_head(HWND dlg)
     } else if (setPendN > 0) {
         tr_put(&t, "Changed, waiting for a restart:");
         for (i = 0; i < setPendN; i++) {
-            tr_printf(&t, "%s %s", i == 0 ? "" : ",", setPend[i]->Name);
+            char key[TRS_NAME_CHARS];
+            trs_row_key(setPend[i], key, sizeof(key));
+            tr_printf(&t, "%s %s", i == 0 ? "" : ",", key);
         }
         tr_put(&t, ".");
     } else if (!inst_has_text("", setFind)) {
@@ -8466,7 +8608,7 @@ static void set_head(HWND dlg)
 static void set_fill_scope(HWND dlg)
 {
     HWND cb = GetDlgItem(dlg, IDC_S_SCOPE);
-    int d = setTab == TRS_TAB_CM ? TR_LV_XHCICM : TR_LV_XHCI98;
+    int d = set_tab_driver(setTab);
     int k;
     char text[300];
 
@@ -8820,7 +8962,7 @@ static void set_fill_choice(HWND dlg)
             static TRS_RAW own[TR_MAX_CTRL];
             int cnt = set_drvlike(r)
                           ? set_read_driver(r, set_row_scope(r), &m, own,
-                                            TR_MAX_CTRL)
+                                            TR_MAX_CTRL, 1)
                           : 0;
             if (!set_drvlike(r)) {
                 set_raw(set_fixed_key(r), r->Name, &m);
@@ -8876,8 +9018,14 @@ static void set_fill_choice(HWND dlg)
                 int same = 1;
                 int q;
                 if (set_drvlike(r)) {
+                    /* An rdcuehci row preselects what the controller keys
+                     * hold, never the machine-wide fallback (record 0255):
+                     * where a key holds no number nothing is preselected,
+                     * so choosing the fallback's value is a selection that
+                     * stages a write to the keys. */
                     cnt = set_read_driver(r, set_row_scope(r), &m, own2,
-                                          TR_MAX_CTRL);
+                                          TR_MAX_CTRL,
+                                          r->Tab != TRS_TAB_EHCI);
                 } else {
                     set_raw(set_fixed_key(r), r->Name, &m);
                 }
@@ -8934,7 +9082,7 @@ static int set_stage(HWND dlg, const TRS_ROW *r, const char *value)
         static TRS_RAW own[TR_MAX_CTRL];
         int cnt = 0;
         if (set_drvlike(r)) {
-            cnt = set_read_driver(r, scope, &m, own, TR_MAX_CTRL);
+            cnt = set_read_driver(r, scope, &m, own, TR_MAX_CTRL, 0);
         } else {
             set_raw(set_fixed_key(r), r->Name, &m);
         }
@@ -9104,6 +9252,22 @@ static void set_apply_window(HWND dlg)
         return;
     }
     for (i = 0; i < setStgN; i++) {
+        unsigned long types = set_ehci_types(setStg[i].On);
+        if (trs_disable_hits(setStg[i].R, setStg[i].Value, types)) {
+            /* design record 0255: the caution /set gives, asked first */
+            char t[800];
+            trs_disable_text(setStg[i].Value, types, t, sizeof(t));
+            tr_copy(t + strlen(t), "\n\nApply this change?",
+                    sizeof(t) - strlen(t));
+            if (MessageBoxA(dlg, t, "RdcUsbDisableControllers",
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) !=
+                    IDYES) {
+                setStg[i] = setStg[--setStgN];
+                set_fill_list(dlg);
+                set_fill_choice(dlg);
+                return;
+            }
+        }
         if (trs_a5_confirm(setStg[i].R, &setEnv, setStg[i].Value)) {
             char t[800];
             trs_a5_text(t, sizeof(t));
@@ -9139,7 +9303,9 @@ static void set_apply_window(HWND dlg)
     }
     memset(ch, 0, sizeof(ch));
     for (i = 0; i < setStgN; i++) {
-        tr_copy(ch[i].Name, setStg[i].R->Name, sizeof(ch[i].Name));
+        /* Design record 0255: the rdcuehci tab's row of a name the USB
+         * tab has too goes by its "ehci:" name. */
+        trs_row_key(setStg[i].R, ch[i].Name, sizeof(ch[i].Name));
         tr_copy(ch[i].Value, setStg[i].Value, sizeof(ch[i].Value));
         tr_copy(ch[i].On, setStg[i].On, sizeof(ch[i].On));
     }
@@ -9338,7 +9504,9 @@ static void set_fill_tabs(HWND dlg)
     for (t = 0; t < TRS_TABS; t++) {
         if (set_tab_shown(t)) {
             set_add_tab(tab, n++, t,
-                        t == TRS_TAB_USB ? "USB" : "Thunderbolt / USB4");
+                        t == TRS_TAB_USB ? "USB"
+                        : t == TRS_TAB_EHCI ? "USB 2.0 and 1.1"
+                                            : "Thunderbolt / USB4");
         }
     }
     /* The tool's own settings, for this user (owner). */
@@ -9465,8 +9633,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         setScope = setFocusScope;
         tr_copy(setScopeId,
                 setScope >= 0
-                    ? gw.N[lvDev[setTab == TRS_TAB_CM ? TR_LV_XHCICM
-                                                      : TR_LV_XHCI98]
+                    ? gw.N[lvDev[set_tab_driver(setTab)]
                               [setScope].Dn].Id
                     : "",
                 sizeof(setScopeId));
@@ -9573,9 +9740,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 setScope = (int)SendDlgItemMessageA(dlg, IDC_S_SCOPE,
                                                     CB_GETCURSEL, 0, 0) - 1;
                 tr_copy(setScopeId, setScope >= 0
-                                        ? gw.N[lvDev[setTab == TRS_TAB_CM
-                                                         ? TR_LV_XHCICM
-                                                         : TR_LV_XHCI98]
+                                        ? gw.N[lvDev[set_tab_driver(setTab)]
                                                     [setScope].Dn].Id
                                         : "",
                         sizeof(setScopeId));
@@ -9626,8 +9791,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             set_fill_choice(dlg);
             return TRUE;
         case IDC_S_LEVEL:
-            level_dialog(dlg, setTab == TRS_TAB_CM ? TR_LV_XHCICM
-                                                   : TR_LV_XHCI98);
+            level_dialog(dlg, set_tab_driver(setTab));
             set_env(&setEnv);
             set_show_tab(dlg);
             return TRUE;
@@ -9696,7 +9860,7 @@ static void settings_dialog(HWND owner, int tab, int dn)
             }
         }
     } else if (tab >= 0 && dn >= 0) {
-        d = tab == TRS_TAB_CM ? TR_LV_XHCICM : TR_LV_XHCI98;
+        d = set_tab_driver(tab);
         for (k = 0; k < lvCount[d]; k++) {
             if (lvDev[d][k].Dn == dn && lvCount[d] > 1) {
                 setFocusScope = k;
@@ -9806,16 +9970,38 @@ static int run_set(void)
          * one prints its refusal alone (TRSETWARN.1); set_apply checks
          * again as it writes. */
         tr_text_init(&t, msg, opts.Result ? TR_RES_BYTES - 256 : sizeof(msg));
-        if (set_check(ch, n, &t, rows, canon, scopes) != 0) {
+        setRouteNames = 1;
+        code = set_check(ch, n, &t, rows, canon, scopes);
+        setRouteNames = 0;
+        if (code != 0) {
             if (opts.Result && elev_child_answer(INST_EXIT_REFUSED, msg)) {
                 return INST_EXIT_REFUSED;
             }
             say(msg, 1);
             return INST_EXIT_REFUSED;
         }
+        /* Each change by its row's key from here on (design record 0255):
+         * set_apply checks again without routing. */
         for (i = 0; i < n; i++) {
-            int note = trs_set_note(trs_row_find(ch[i].Name), &setEnv,
-                                    ch[i].Value);
+            trs_row_key(rows[i], ch[i].Name, sizeof(ch[i].Name));
+        }
+        for (i = 0; i < n; i++) {
+            int note;
+            /* the types of the controllers this change is for: /on's one,
+             * or every rdcuehci controller (design record 0255) */
+            setEnv.EhciTypes = set_ehci_types(ch[i].On);
+            note = trs_set_note(rows[i], &setEnv, ch[i].Value);
+            setEnv.EhciTypes = set_ehci_types(NULL);
+            if (note == TRS_NOTE_DISABLE) {
+                char dt[600];
+                trs_disable_text(canon[i], set_ehci_types(ch[i].On), dt,
+                                 sizeof(dt));
+                say(dt, 1);
+                if (!opts.SetYes) {
+                    say("To set it anyway, add /yes. Nothing was changed.", 1);
+                    return INST_EXIT_REFUSED;
+                }
+            }
             if (note == TRS_NOTE_A5) {
                 char at[800];
                 trs_a5_text(at, sizeof(at));
@@ -15020,18 +15206,15 @@ static int command(HWND w, UINT id)
     case IDM_SETTINGS: {
         int sel = tree_selected();
         int lvd = lv_driver_of_node(sel);
-        /* rdcuehci has no row in the Settings window: it opens as from
-         * the View menu (design record 0064, section 9.3). */
-        if (lvd == TR_LV_EHCI) {
-            lvd = -1;
-            sel = -1;
-        }
+        /* An rdcuehci controller opens its own tab (design record 0255;
+         * while rdcuehci had no rows it opened as from the View menu). */
         if (lvd < 0 && sel >= 0 && set_uas_node(sel)) {
             settings_dialog(w, TRS_TAB_USB, tn[sel].Dn);
             return 1;
         }
         settings_dialog(w, lvd < 0 ? -1 : lvd == TR_LV_XHCICM ? TRS_TAB_CM
-                                                             : TRS_TAB_USB,
+                                    : lvd == TR_LV_EHCI ? TRS_TAB_EHCI
+                                                        : TRS_TAB_USB,
                         lvd >= 0 && sel >= 0 ? tn[sel].Dn : -1);
         return 1;
     }
@@ -15100,7 +15283,9 @@ static void tree_context(HWND w, POINT p)
             AppendMenuA(action, MF_SEPARATOR, 0, NULL);
             AppendMenuA(action, MF_STRING, IDM_LEVEL,
                         "Logging le&vel...");
-            if (lvd != TR_LV_EHCI) {
+            /* rdcuehci's own tab where its controllers' driver keys are
+             * found (design record 0255; not on NT 3.5 to 4.0). */
+            if (lvd != TR_LV_EHCI || lv_any_device(TR_LV_EHCI)) {
                 AppendMenuA(action, MF_STRING, IDM_SETTINGS,
                             "Setti&ngs...");
             }
@@ -19373,7 +19558,21 @@ static int run_selftest(void)
     ST(trs_row_find("RdcUsbIntelPortSwitch") != NULL &&
        trs_value(trs_row_find("RdcUsbIntelPortSwitch")) ==
            &instValues[inst_value_find("RdcUsbIntelPortSwitch")]);
-    ST(trs_row_count() == instValueCount);
+    {
+        /* Setup's rows each once, and the rdcuehci tab's own eight (design
+         * record 0255: seven listed, its logging row kept out) */
+        int q;
+        int nu = 0;
+        int ne = 0;
+        for (q = 0; q < trs_row_count(); q++) {
+            if (trs_row_at(q)->Tab == TRS_TAB_EHCI) {
+                ne++;
+            } else {
+                nu++;
+            }
+        }
+        ST(nu == instValueCount && ne == 8);
+    }
     argv1[1] = "/tray";
     ST(tr_parse_args(2, argv1, &o, err, sizeof(err)) == 0 && o.Tray);
     {

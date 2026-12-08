@@ -1,0 +1,250 @@
+; rdcucmw.inf - rdcucm.sys, the Thunderbolt and USB4 connection manager, on
+; Windows 95 and Windows NT 3.1 to 4.0 under rdc-winwdm (design record 0053,
+; section 11; roadmap questions 1108 and 1258 to 1262). Windows 98 SE to 10
+; read rdcucm.inf.
+;
+; The older systems' form (design record 0053, question 1108, (a)), as
+; src\wdm\class\rdcuhdu.inf has it: its undecorated models section alone,
+; read by HOSTCTL on NT (the ids of that section, the .NT install section
+; and its .Services, as rdc-winwdm's hostctl.c reads them: infModels,
+; infInstall, infFunction) and by Windows 95's setup, which gives the
+; devnode to WINWDM.386 through DevLoader *WDMKIT and NTMPDriver (rdc-winwdm
+; design record 0004, section 3.9). It binds the NHI alone, as rdcucm.inf
+; does; the tunnel ports' filter rdcucmf.inf has no form here.
+;
+; The models are rdcucm.inf's undecorated ones, the same ids and names
+; (question 1260): rdcucm.inf names each Thunderbolt host by its id, its
+; class line taking USB4 hosts alone.
+; The values are the ones rdcucm.inf writes on Windows 98 SE and ME (the
+; undecorated section, read on Windows 95) and on Windows 2000 (the .NT
+; section, read by HOSTCTL), at the same defaults (question 1261).
+; scripts\check-wwinf.ps1 holds the form, and the ids and values to
+; rdcucm.inf's. Not the helper rdcuhlpr.sys (question 1262): the driver
+; takes its paths for a system without it, as on Windows 98 SE and ME.
+;
+; HOSTCTL takes every PCI vendor id, USB vendor id and USB class id spelled
+; anywhere in the file, comments included, as a hardware id: no id is
+; spelled outside the models section.
+;
+; ASCII only, CRLF line endings. scripts\make-packages.ps1 writes the
+; DriverVer date in place of the placeholder (an INF needs a date; none is
+; tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+[Manufacturer]
+%Mfg%=CmModels
+
+[CmModels]
+%Tb3ArDesc%=Cm.Dev,PCI\VEN_8086&DEV_15BF
+%Tb2FrDesc%=Cm.Dev,PCI\VEN_8086&DEV_156A
+%Tb2FrDesc%=Cm.Dev,PCI\VEN_8086&DEV_156C
+%Tb3ArDesc%=Cm.Dev,PCI\VEN_8086&DEV_1575
+%Tb3ArDesc%=Cm.Dev,PCI\VEN_8086&DEV_1577
+%Tb3ArDesc%=Cm.Dev,PCI\VEN_8086&DEV_15D2
+%Tb3ArDesc%=Cm.Dev,PCI\VEN_8086&DEV_15D9
+%Tb3TrDesc%=Cm.Dev,PCI\VEN_8086&DEV_15E8
+%Tb3TrDesc%=Cm.Dev,PCI\VEN_8086&DEV_15EB
+%U4MrDesc%=Cm.Dev,PCI\VEN_8086&DEV_1134
+%U4MrDesc%=Cm.Dev,PCI\VEN_8086&DEV_1137
+%Tb3IlDesc%=Cm.Dev,PCI\VEN_8086&DEV_8A17
+%Tb3IlDesc%=Cm.Dev,PCI\VEN_8086&DEV_8A0D
+%U4TlDesc%=Cm.Dev,PCI\VEN_8086&DEV_9A1B
+%U4TlDesc%=Cm.Dev,PCI\VEN_8086&DEV_9A1D
+%U4TlDesc%=Cm.Dev,PCI\VEN_8086&DEV_9A1F
+%U4TlDesc%=Cm.Dev,PCI\VEN_8086&DEV_9A21
+%U4AdDesc%=Cm.Dev,PCI\VEN_8086&DEV_463E
+%U4AdDesc%=Cm.Dev,PCI\VEN_8086&DEV_466D
+%U4RlDesc%=Cm.Dev,PCI\VEN_8086&DEV_A73E
+%U4RlDesc%=Cm.Dev,PCI\VEN_8086&DEV_A76D
+%U4MlDesc%=Cm.Dev,PCI\VEN_8086&DEV_7EB2
+%U4MlDesc%=Cm.Dev,PCI\VEN_8086&DEV_7EC2
+%U4MlDesc%=Cm.Dev,PCI\VEN_8086&DEV_7EC3
+%U4LnDesc%=Cm.Dev,PCI\VEN_8086&DEV_A833
+%U4LnDesc%=Cm.Dev,PCI\VEN_8086&DEV_A834
+%U4PlDesc%=Cm.Dev,PCI\VEN_8086&DEV_E333
+%U4PlDesc%=Cm.Dev,PCI\VEN_8086&DEV_E334
+%U4PlDesc%=Cm.Dev,PCI\VEN_8086&DEV_E433
+%U4PlDesc%=Cm.Dev,PCI\VEN_8086&DEV_E434
+%U4WlDesc%=Cm.Dev,PCI\VEN_8086&DEV_4D33
+%U4BrDesc%=Cm.Dev,PCI\VEN_8086&DEV_5781
+%U4BrDesc%=Cm.Dev,PCI\VEN_8086&DEV_5784
+%U4PsDesc%=Cm.Dev,PCI\VEN_1022&DEV_1668
+%U4PsDesc%=Cm.Dev,PCI\VEN_1022&DEV_1669
+%U4RbDesc%=Cm.Dev,PCI\VEN_1022&DEV_162E
+%U4RbDesc%=Cm.Dev,PCI\VEN_1022&DEV_162F
+%U4PhDesc%=Cm.Dev,PCI\VEN_1022&DEV_15C4
+%U4PhDesc%=Cm.Dev,PCI\VEN_1022&DEV_15C5
+%U4SxDesc%=Cm.Dev,PCI\VEN_1022&DEV_151C
+%U4SxDesc%=Cm.Dev,PCI\VEN_1022&DEV_151D
+%U4ShDesc%=Cm.Dev,PCI\VEN_1022&DEV_158D
+%U4ShDesc%=Cm.Dev,PCI\VEN_1022&DEV_158E
+%U4KrDesc%=Cm.Dev,PCI\VEN_1022&DEV_1120
+%U4KrDesc%=Cm.Dev,PCI\VEN_1022&DEV_1121
+%U4K2Desc%=Cm.Dev,PCI\VEN_1022&DEV_113B
+%U4K2Desc%=Cm.Dev,PCI\VEN_1022&DEV_113C
+%U4AsDesc%=Cm.Dev,PCI\VEN_1B21&DEV_2425
+%U4Desc%=Cm.Dev,PCI\CC_0C0340
+
+[SourceDisksNames]
+1=%DiskName%,rdcucm.sys,,
+
+[SourceDisksFiles]
+rdcucm.sys=1
+
+[DestinationDirs]
+DefaultDestDir=10
+Cm.CopyFiles=10,System32\Drivers
+
+; --- Windows 95 -------------------------------------------------------------
+
+; WINWDM.386 loads the image NTMPDriver names, from SYSTEM32\DRIVERS, then
+; SYSTEM (rdc-winwdm's vxd_pnp.c).
+[Cm.Dev]
+AddReg=Cm.Load,Cm.Values95,Cm.Values9x
+CopyFiles=Cm.CopyFiles
+
+[Cm.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcucm.sys
+
+; --- Windows NT 3.1 to 4.0 --------------------------------------------------
+
+; HOSTCTL takes these before the undecorated sections and records their
+; values for each id; it runs neither CopyFiles nor the service section,
+; which name the image as Windows 2000's do.
+[Cm.Dev.NT]
+AddReg=Cm.Values,Cm.ValuesNt,Cm.ValuesNt5
+CopyFiles=Cm.CopyFiles
+
+[Cm.Dev.NT.Services]
+AddService=rdcucm,0x00000002,Cm.AddService
+
+; --- Shared: rdcucm.inf's values, each at the driver's default --------------
+
+[Cm.Values]
+HKR,,RdcUsbCmMode,0x00010003,1
+HKR,,RdcUsbCmApprove,0x00010003,1
+HKR,,RdcUsbCmReenum,0x00010003,1
+HKR,,RdcUsbCmPollIdleMs,0x00010003,200
+HKR,,RdcUsbCmCmdTimeoutMs,0x00010003,5000
+HKR,,RdcUsbCmApproveTimeoutMs,0x00010003,10000
+HKR,,RdcUsbCmSafeEject,0x00010003,1
+HKR,,RdcUsbCmLogVerbosity,0x00010003,1
+HKR,,RdcUsbCmUsb3Tunnel,0x00010003,1
+HKR,,RdcUsbCmLaneBonding,0x00010003,1
+HKR,,RdcUsbCmPreOsCleanup,0x00010003,0
+HKR,,RdcUsbCmLogDebugView,0x00010003,0
+HKR,,RdcUsbCmNet,0x00010003,0
+HKR,,RdcUsbCmNetPollMs,0x00010003,1
+HKR,,RdcUsbCmNetRxFrames,0x00010003,128
+HKR,,RdcUsbCmNetTxFrames,0x00010003,128
+HKR,,RdcUsbCmNetE2E,0x00010003,1
+HKR,,RdcUsbCmNetInterrupt,0x00010003,1
+HKR,,RdcUsbCmInferAtStart,0x00010003,0
+HKR,,RdcUsbCmTunnelBridge,0x00000002,"auto"
+HKR,,RdcUsbCmAsmediaPcie7Credits,0x00010003,0
+HKR,,RdcUsbCmUsb4V2,0x00010003,1
+HKR,,RdcUsbCmGen4LinkRecovery,0x00010003,1
+HKR,,RdcUsbCmSleepEntry,0x00010003,1
+HKR,,RdcUsbCmWakePowerUp,0x00010003,1
+HKR,,RdcUsbCmWakeOrder,0x00010003,0
+HKR,,RdcUsbCmLinkState,0x00010003,0
+HKR,,RdcUsbCmAsm4242Handover,0x00010003,1
+HKR,,RdcUsbCmAsm4242Structural,0x00010003,0
+HKR,,RdcUsbCmRingInterrupt,0x00010003,0
+
+; [Cm.Values] as Windows 95 reads it, for [Cm.Dev].
+; Windows 95's setup has no DWORD type: it would write 0x00010003,1 as
+; one byte of binary. Each value is written there as four bytes of binary,
+; little-endian, flags 3 (binary and FLG_ADDREG_NOCLOBBER), which the
+; driver reads as the DWORD; scripts\check-wwinf.ps1 holds every value
+; of a Windows 95 section to that form.
+[Cm.Values95]
+HKR,,RdcUsbCmMode,3,01,00,00,00
+HKR,,RdcUsbCmApprove,3,01,00,00,00
+HKR,,RdcUsbCmReenum,3,01,00,00,00
+HKR,,RdcUsbCmPollIdleMs,3,C8,00,00,00
+HKR,,RdcUsbCmCmdTimeoutMs,3,88,13,00,00
+HKR,,RdcUsbCmApproveTimeoutMs,3,10,27,00,00
+HKR,,RdcUsbCmSafeEject,3,01,00,00,00
+HKR,,RdcUsbCmLogVerbosity,3,01,00,00,00
+HKR,,RdcUsbCmUsb3Tunnel,3,01,00,00,00
+HKR,,RdcUsbCmLaneBonding,3,01,00,00,00
+HKR,,RdcUsbCmPreOsCleanup,3,00,00,00,00
+HKR,,RdcUsbCmLogDebugView,3,00,00,00,00
+HKR,,RdcUsbCmNet,3,00,00,00,00
+HKR,,RdcUsbCmNetPollMs,3,01,00,00,00
+HKR,,RdcUsbCmNetRxFrames,3,80,00,00,00
+HKR,,RdcUsbCmNetTxFrames,3,80,00,00,00
+HKR,,RdcUsbCmNetE2E,3,01,00,00,00
+HKR,,RdcUsbCmNetInterrupt,3,01,00,00,00
+HKR,,RdcUsbCmInferAtStart,3,00,00,00,00
+HKR,,RdcUsbCmTunnelBridge,0x00000002,"auto"
+HKR,,RdcUsbCmAsmediaPcie7Credits,3,00,00,00,00
+HKR,,RdcUsbCmUsb4V2,3,01,00,00,00
+HKR,,RdcUsbCmGen4LinkRecovery,3,01,00,00,00
+HKR,,RdcUsbCmSleepEntry,3,01,00,00,00
+HKR,,RdcUsbCmWakePowerUp,3,01,00,00,00
+HKR,,RdcUsbCmWakeOrder,3,00,00,00,00
+HKR,,RdcUsbCmLinkState,3,00,00,00,00
+HKR,,RdcUsbCmAsm4242Handover,3,01,00,00,00
+HKR,,RdcUsbCmAsm4242Structural,3,00,00,00,00
+HKR,,RdcUsbCmRingInterrupt,3,00,00,00,00
+
+; Read on Windows 2000 to 10 alone there; the NT path's here.
+[Cm.ValuesNt]
+HKR,,RdcUsbCmAsm4242Reads,0x00010003,0
+
+; Read on Windows 2000 and XP alone there; the NT path's here.
+[Cm.ValuesNt5]
+HKR,,RdcUsbCmBridgeReq,0x00010003,1
+
+; Read on Windows 98 SE and ME alone there; the Windows 95 path's here.
+[Cm.Values9x]
+HKR,,RdcUsbCmBridgeNumbering,3,01,00,00,00
+HKR,,RdcUsbCmNoIrqStart,3,01,00,00,00
+
+[Cm.AddService]
+DisplayName=%CmSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcucm.sys
+
+[Cm.CopyFiles]
+rdcucm.sys
+
+; rdcucm.inf's names, approved by the maintainers (roadmap question 30).
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+Tb3ArDesc="TB3 Controller (Intel Alpine Ridge) (RDC)"
+Tb2FrDesc="TB2 Controller (Intel Falcon Ridge) (RDC)"
+Tb3TrDesc="TB3 Controller (Intel Titan Ridge) (RDC)"
+U4MrDesc="USB4 Router (Intel Maple Ridge) (RDC)"
+Tb3IlDesc="TB3 Controller (Intel Ice Lake) (RDC)"
+U4TlDesc="USB4 Router (Intel Tiger Lake) (RDC)"
+U4AdDesc="USB4 Router (Intel Alder Lake) (RDC)"
+U4RlDesc="USB4 Router (Intel Raptor Lake) (RDC)"
+U4MlDesc="USB4 Router (Intel Meteor Lake) (RDC)"
+U4LnDesc="USB4 Router (Intel Lunar Lake) (RDC)"
+U4PlDesc="USB4 Router (Intel Panther Lake) (RDC)"
+U4WlDesc="USB4 Router (Intel Wildcat Lake) (RDC)"
+U4BrDesc="USB4 Router (Intel Barlow Ridge) (RDC)"
+U4PsDesc="USB4 Router (AMD Pink Sardine) (RDC)"
+U4RbDesc="USB4 Router (AMD Rembrandt) (RDC)"
+U4PhDesc="USB4 Router (AMD Phoenix) (RDC)"
+U4SxDesc="USB4 Router (AMD Strix) (RDC)"
+U4ShDesc="USB4 Router (AMD Strix Halo) (RDC)"
+U4KrDesc="USB4 Router (AMD Krackan) (RDC)"
+U4K2Desc="USB4 Router (AMD Krackan2) (RDC)"
+U4AsDesc="USB4 Router (ASMedia ASM4242) (RDC)"
+U4Desc="USB4 Router (RDC)"
+CmSvcDesc="Thunderbolt and USB4 Connection Manager (RDC)"

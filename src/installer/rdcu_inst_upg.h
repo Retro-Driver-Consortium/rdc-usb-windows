@@ -179,6 +179,11 @@ int inst_upg_inf_files(const char *inf, const char *section,
 #define UPG_R_FILTERS       5   /* a filter list, xHCI98's filters taken
                                    out of it as read now (section 8)       */
 #define UPG_R_UAS          6   /* a UAS parent: xhciuas to rdcuas     */
+#define UPG_R_TREEOFF       7   /* a turned-off copy of the Tree's Run
+                                   value (a value, or a key's copy with
+                                   its command): deleted only when it
+                                   starts xHCI98's Tree; absent or another
+                                   program's left (record 0002, 6.13)    */
 
 typedef struct UPG_STEP {
     int Rule;                       /* UPG_R_*                             */
@@ -208,6 +213,63 @@ typedef struct UPG_CTX {
  * case. */
 int inst_upg_theirs(const char *name);
 int inst_upg_ours(const char *name);
+
+/* The finish's check of a UAS parent stage 1 moved to rdcuas (design
+ * record 0056, section 10; the maintainers: "Accept, log, no rollback"):
+ * one sample of it. binding is its Enum key's Service as read (NULL: not
+ * read; "-": none); state UPG_DEV_STARTED, UPG_DEV_NOT_STARTED (present,
+ * not started, or a problem code), UPG_DEV_ABSENT or UPG_DEV_UNREAD; last
+ * is 1 at the last sample of the check's bound. On rdcuas and started, or
+ * absent (its binding read or not): passed. A UAS drive never rolls the
+ * upgrade back (the maintainers' decision refining Q2258): at the last
+ * sample, one still on xHCI98's xhciuas, one on rdcuas that did not start
+ * (a problem code), or one not read, is to be reinstalled by Windows after
+ * xHCI98's removals (UPG_UAS_REINSTALL); anything else (on another driver,
+ * Bulk-Only's among them, or none) is accepted. The caller logs the
+ * binding, the status and the problem code. Before the last sample: the
+ * caller waits and samples again. */
+#define UPG_DEV_STARTED      1
+#define UPG_DEV_NOT_STARTED  0
+#define UPG_DEV_ABSENT       (-1)
+#define UPG_DEV_UNREAD       (-2)
+#define UPG_UAS_PASSED       1
+#define UPG_UAS_WAIT         0
+#define UPG_UAS_REINSTALL    (-1)
+#define UPG_UAS_ACCEPTED     2
+int inst_upg_uas_sample(const char *binding, int state, int last);
+
+/* The UAS drives to be reinstalled by Windows (the maintainers' decision
+ * refining Q2258; design record 0056, section 11), kept in the journal's
+ * store as one text: entries "<mark>|<device id>|<parent id>;". Marks:
+ * UPG_REDO_NOTED (the check found it), UPG_REDO_REMOVED (its device node
+ * is about to be removed), UPG_REDO_GONE (removed, or found gone; the
+ * parent re-enumerated once xHCI98's removals end), UPG_REDO_WORKS (Windows installed it again and it
+ * started), UPG_REDO_REPLUG (it has no working driver: unplug and plug in
+ * again). */
+#define UPG_REDO_CHARS      32768   /* 30 drives at the longest ids */
+#define UPG_REDO_NOTED      'n'
+#define UPG_REDO_REMOVED    'x'
+#define UPG_REDO_WORKS      'w'
+#define UPG_REDO_REPLUG     'u'
+#define UPG_REDO_STARTED    's'     /* started on its own since: said nothing */
+#define UPG_REDO_GONE       'r'     /* its node removed (or found gone)    */
+/* id added as noted, unless there already: 1 done or there; 0 no room or
+ * not a usable id (empty, or holding '|' or ';'). */
+int inst_upg_redo_add(char *list, size_t cap, const char *id);
+/* Entry i (from 0): 1 and its mark, id and parent; 0 no such entry; -1 an
+ * entry not well formed or too long for the buffers. */
+int inst_upg_redo_get(const char *list, unsigned i, char *mark, char *id,
+                      size_t idCap, char *parent, size_t parentCap);
+/* id's entry given mark and parent (NULL: kept): 1 done; 0 no such entry,
+ * no room, or a parent that is not usable. */
+int inst_upg_redo_set(char *list, size_t cap, const char *id, char mark,
+                      const char *parent);
+/* What the finish's result says of the list: "UAS drive <id> reinstalled
+ * by Windows" for each that works, "UAS drive <id> has no working driver:
+ * unplug it and plug it in again" for each that does not, joined by "; ",
+ * as far as cap allows (an entry that does not fit is left out whole).
+ * Noted or removed entries say nothing. 1 something said; 0 nothing. */
+int inst_upg_redo_said(const char *list, char *buf, size_t cap);
 
 /* The Intel port switchover across the upgrade (0.1.3.0): xHCI98 reads its
  * XhciIntelPortSwitch with the machine-wide key first (Services/USB, any
@@ -241,10 +303,39 @@ int inst_upg_stage1(JRN *j, const UPG_STEP *steps, unsigned count,
 /* Stage 1's steps 8 and 9 by xHCI98's names (record 0056, sections 2.3 and
  * 8), in their order: the starts of xhcihlpr, xhcimsi, xhcipfw and xhcipff
  * (NT), DevicePath and XHCIPFW.VXD's StaticVxD value (98 SE and ME), the
- * Tree's value at login, the uninstall entry. They are
+ * Tree's value at login, then the copies of it that a turned-off entry
+ * leaves (the UPG_TREE_ names below), the uninstall entry. They are
  * here, outside the arrival's maps, so that the names stay xHCI98's. The
  * count written (at most cap). */
-#define UPG_TAIL_MAX    8
+#define UPG_TAIL_MAX    10
+/* Where a turned-off start at login of xHCI98's Tree is kept (design record
+ * 0002, section 6.4; design record 0056, section 2.5, step 9). msconfig of
+ * 2000 to 7 moves the Run value into a key of its own store named after
+ * the value (UPG_TREE_OFF_NT). Task Manager of 8 and 10 leaves the Run
+ * value where it is and records the state in StartupApproved
+ * (UPG_TREE_APPROVED, the value named as the Run value). msconfig of 98 SE
+ * and ME moves the value into the key Run- (UPG_TREE_OFF_9X). Each is taken
+ * by xHCI98's value name, as the Run value is. */
+#define UPG_TREE_NAME       "xHCI98 USB Tree"
+#define UPG_TREE_OFF_NT \
+    "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\" UPG_TREE_NAME
+#define UPG_TREE_APPROVED \
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved" \
+    "\\Run"
+#define UPG_TREE_OFF_9X     "Software\\Microsoft\\Windows\\CurrentVersion\\Run-"
+
+/* 1 when a journal entry is one of step 9's registrations of xHCI98's (the
+ * Tree's value at login, its turned-off copies, the uninstall entry): the
+ * rollback puts them back last and takes them out again when it stops
+ * short (JRN_OPS.Late; design record 0056, section 10). */
+int inst_upg_late_target(int kind, const char *target);
+
+/* inst_upg_tail_steps's steps of one part, in their order: late 1 step 9's
+ * registrations (inst_upg_late_target), which stage 1 takes before any
+ * device is moved, so that a rollback that cannot put a device back always
+ * has their entries to take out again; late 0 the rest, after the devices
+ * (design record 0056, section 10). The count written (at most cap). */
+unsigned inst_upg_tail_part(int nt, int late, UPG_STEP *steps, unsigned cap);
 unsigned inst_upg_tail_steps(int nt, UPG_STEP *steps, unsigned cap);
 
 /* ---- stage 1's steps 4 to 6 (record 0056, section 8) ---------------------- */

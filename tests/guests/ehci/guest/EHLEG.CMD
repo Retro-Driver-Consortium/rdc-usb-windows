@@ -85,6 +85,64 @@ rem The driver's log door (IOCTL_RDCU_LOGX): the combined export of the
 rem first controller's log, read through its own name.
 "%XT%" logx RDCUEHC0 >%XL%\LOGX.TXT 2>&1
 call :send logx-read %XL%\LOGX.TXT
+rem Design record 0255, where the medium holds RDCUTR32.EXE: the USB Tree's
+rem settings listed, two of rdcuehci's values set in its controller's
+rem driver key, listed again and put back as its INF wrote them. The
+rem shared name goes by its ehci: key here; the Windows 95 rig sets it
+rem by its plain name, which /set takes as rdcuehci's with no rdcuxhci.
+if not exist %XC%:\RDCUTR32.EXE goto kbdgo
+rem The EHCI's driver key, as RDCUDEV's "driver =" line names it, sent
+rem first: the host matches each class reading's rdcuehci key to it, and
+rem the fallback phase below takes a value out of that key.
+set "XDK="
+"%XT%" show "%XHW%" >%XL%\TDRV.TXT 2>&1
+rem the first "driver = {class}\NNNN" line alone: RDCUDEV also prints a
+rem "driver key HKLM\...:" heading, whose first word is "driver" too
+for /f "usebackq tokens=1,* delims== " %%a in ("%XL%\TDRV.TXT") do if /i "%%a"=="driver" if not defined XDK set "XDK=%%b"
+rem a class key name begins with its class's brace; anything else is not one
+if defined XDK if not "%XDK:~0,1%"=="{" set "XDK="
+>>%XL%\TDRV.TXT echo driver key [%XDK%]
+call :send tree-drv %XL%\TDRV.TXT
+rem Known machine-wide values, the INF's, so that each reading shows that key
+rem read whole and unchanged, and that it does not stop a controller's own.
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb" /v RdcUsbVendorConfig /t REG_DWORD /d 1 /f >%XL%\TSEED.TXT 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb" /v RdcUsbForceBulkOnly /t REG_DWORD /d 0 /f >>%XL%\TSEED.TXT 2>&1
+call :send tree-seed %XL%\TSEED.TXT
+%XC%:\RDCUTR32.EXE /set /show >%XL%\TSET1.TXT 2>&1
+>COM1 echo EH EXIT tree-show1 %ERRORLEVEL%
+call :send tree-set1 %XL%\TSET1.TXT
+call :treereg 1
+%XC%:\RDCUTR32.EXE /set RdcUsbVendorConfig=0 ehci:RdcUsbForceBulkOnly=1 >%XL%\TSETW.TXT 2>&1
+>COM1 echo EH EXIT tree-set %ERRORLEVEL%
+call :send tree-setw %XL%\TSETW.TXT
+%XC%:\RDCUTR32.EXE /set /show >%XL%\TSET2.TXT 2>&1
+>COM1 echo EH EXIT tree-show2 %ERRORLEVEL%
+call :send tree-set2 %XL%\TSET2.TXT
+call :treereg 2
+%XC%:\RDCUTR32.EXE /set RdcUsbVendorConfig=1 ehci:RdcUsbForceBulkOnly=0 >%XL%\TSETB.TXT 2>&1
+>COM1 echo EH EXIT tree-setback %ERRORLEVEL%
+call :send tree-setb %XL%\TSETB.TXT
+%XC%:\RDCUTR32.EXE /set /show >%XL%\TSET3.TXT 2>&1
+>COM1 echo EH EXIT tree-show3 %ERRORLEVEL%
+call :send tree-set3 %XL%\TSET3.TXT
+call :treereg 3
+rem The fallback: RdcUsbVendorConfig taken out of the EHCI's driver key
+rem (XDK, read above) and 0 set machine-wide, not the absent default 1,
+rem so the list must show the machine-wide number; then that same 0 set
+rem for every controller is written to the driver key.
+reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Class\%XDK%" /v RdcUsbVendorConfig /f >%XL%\TFB.TXT 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb" /v RdcUsbVendorConfig /t REG_DWORD /d 0 /f >>%XL%\TFB.TXT 2>&1
+>>%XL%\TFB.TXT echo driver key [%XDK%]
+call :send tree-fb %XL%\TFB.TXT
+call :treereg 4
+%XC%:\RDCUTR32.EXE /set /show >%XL%\TSET4.TXT 2>&1
+>COM1 echo EH EXIT tree-show4 %ERRORLEVEL%
+call :send tree-set4 %XL%\TSET4.TXT
+%XC%:\RDCUTR32.EXE /set RdcUsbVendorConfig=0 >%XL%\TSETF.TXT 2>&1
+>COM1 echo EH EXIT tree-setfb %ERRORLEVEL%
+call :send tree-setf %XL%\TSETF.TXT
+call :treereg 5
+:kbdgo
 rem The token is typed through the USB keyboard alone (EHKBD.CMD), which
 rem the companion's driver serves; its arriving is the keyboard read.
 if exist %XL%\KBD.ON del %XL%\KBD.ON
@@ -152,6 +210,17 @@ goto end
 :uasdisk
 "%XT%" havedisk %XC%:\PKG\RDCUAS.INF "%~1" >%XL%\UASINST.TXT 2>&1
 set "XE=%ERRORLEVEL%"
+goto :eof
+
+rem :treereg n - design record 0255: the USB class's driver keys and the
+rem machine-wide key read with REG.EXE, apart from the Tree.
+:treereg
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}" /s >%XL%\TREG%1.TXT 2>&1
+>COM1 echo EH EXIT tree-regq%1 %ERRORLEVEL%
+call :send tree-reg%1 %XL%\TREG%1.TXT
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb" >%XL%\TMW%1.TXT 2>&1
+>COM1 echo EH EXIT tree-mwq%1 %ERRORLEVEL%
+call :send tree-mw%1 %XL%\TMW%1.TXT
 goto :eof
 
 rem :send name file - a file on COM1 between EH LOG-BEGIN and EH LOG-END.

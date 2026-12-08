@@ -22,7 +22,7 @@
 #define PENDING 0x00000103UL    /* STATUS_PENDING, a success code */
 #define BUSY    0x80000011UL    /* STATUS_DEVICE_BUSY, a warning */
 
-static unsigned short wide[32];
+static unsigned short wide[128];
 
 /* `s` as UTF-16 in wide[]; the byte count with (`zero` 1) or without its
  * terminating zero. */
@@ -30,7 +30,7 @@ static unsigned long widen(const char *s, int zero)
 {
     unsigned long n = 0;
 
-    while (s[n] != 0 && n < 31) {
+    while (s[n] != 0 && n < 127) {
         wide[n] = (unsigned short)(unsigned char)s[n];
         n++;
     }
@@ -144,6 +144,267 @@ static void test_ask(void)
                  "every major below 16 against 2000's");
     }
     CHECK(RDCU_COEX_MAJOR_NOT_ASKED == 5, "the floor is 2000's major");
+}
+
+/* NT 3.1 to 4.0 by CurrentVersion (RdcuCoexOldNt). */
+static void test_oldnt(void)
+{
+    unsigned long m;
+
+    CHECK_EQ(RdcuCoexOldNt(1, 1, 3), 1, "NT 3.x: old");
+    CHECK_EQ(RdcuCoexOldNt(1, 1, 4), 1, "NT 4.0: old");
+    CHECK_EQ(RdcuCoexOldNt(1, 1, 5), 0, "2000 and XP: not old");
+    CHECK_EQ(RdcuCoexOldNt(1, 1, 6), 0, "Vista to 10 (6.3 on 10): not old");
+    CHECK_EQ(RdcuCoexOldNt(1, 0, 0), 0,
+             "NT, the version not read (a boot driver): not old");
+    CHECK_EQ(RdcuCoexOldNt(1, 0, 4), 0, "not read, whatever the major says");
+    CHECK_EQ(RdcuCoexOldNt(0, 1, 4), 0, "VMM: not old NT");
+    CHECK_EQ(RdcuCoexOldNt(2, 2, 3), 1, "any non-zero is NT and read");
+    for (m = 0; m < 16; m++) {
+        CHECK_EQ(RdcuCoexOldNt(1, 1, m), (m == 3 || m == 4) ? 1U : 0U,
+                 "every major below 16: 3 and 4 alone");
+    }
+}
+
+/* The host's path form (RdcuCoexHostedPath). */
+static unsigned int hosted(const char *s)
+{
+    unsigned long bytes = widen(s, 0);
+
+    return RdcuCoexHostedPath(wide, bytes);
+}
+
+static void test_hosted(void)
+{
+    unsigned long bytes;
+
+    CHECK_EQ(hosted("\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 1,
+             "WDMHOST's hosted driver");
+    CHECK_EQ(hosted("\\registry\\machine\\system\\currentcontrolset"
+                    "\\services\\wdmhost\\drivers\\rdcucm"), 1,
+             "any case");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\ControlSet001"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 1,
+             "a numbered control set");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\controlset012"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 1,
+             "a numbered control set, any case");
+    CHECK_EQ(hosted("\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet"
+                    "\\Services\\rdcuxhci"), 0,
+             "the system's own loader (2000 and later, boot start too)");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\ControlSet001"
+                    "\\Services\\rdcuxhci"), 0,
+             "the system's own loader, a numbered set");
+    /* Outside the host's form. */
+    CHECK_EQ(hosted("\\Other\\Services\\Unrelated\\Drivers\\rdcuxhci"
+                    "\\Extra"), 0, "another root and a part after");
+    CHECK_EQ(hosted("\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "no registry root");
+    CHECK_EQ(hosted("\\Registry\\Machine\\Software\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "another hive");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\ControlSet01"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "two digits");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\ControlSet0001"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "four digits");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\ControlSetA01"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "a letter for a digit");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\Select"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci"), 0,
+             "another key for the set");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci\\Extra"), 0,
+             "a part after the service");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\rdcuxhci\\"), 0,
+             "a backslash after the service");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\"), 0,
+             "no service after Drivers");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\\\Drivers\\x"), 0, "no host name");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Drivers\\\\x"), 0,
+             "an empty service name after Drivers");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST\\Params\\x"), 0,
+             "another key under the host");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\A\\B\\Drivers\\x"), 0,
+             "two parts for the host");
+    CHECK_EQ(hosted("\\Registry\\Machine\\System\\CurrentControlSet"
+                    "\\Services\\WDMHOST"), 0, "the host's own key");
+    CHECK_EQ(hosted("System\\CurrentControlSet\\Services\\Class\\USB\\0000"),
+             0, "98's and WINWDM.386's driver key: no Drivers");
+    CHECK_EQ(hosted(""), 0, "empty");
+    CHECK_EQ(RdcuCoexHostedPath(0, 20), 0, "no path");
+    /* The length bounds the text, in whole characters. */
+    bytes = widen("\\Registry\\Machine\\System\\CurrentControlSet"
+                  "\\Services\\WDMHOST\\Drivers\\rdcuxhci", 0);
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes), 1, "whole");
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes - 16UL), 0,
+             "cut before the service's name");
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes - 14UL), 1,
+             "cut inside the service's name: a shorter name");
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes + 1UL), 0,
+             "an odd length, one byte over");
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes - 1UL), 0,
+             "an odd length, one byte short");
+    CHECK_EQ(RdcuCoexHostedPath(wide, 0), 0, "no length");
+    /* A NUL inside the counted text ends no part: not the form. */
+    wide[bytes / 2UL - 3UL] = 0;
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes), 0, "a NUL in the service");
+    bytes = widen("\\Registry\\Machine\\System\\CurrentControlSet"
+                  "\\Services\\WDMHOST\\Drivers\\rdcuxhci", 0);
+    wide[55] = 0;
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes), 0, "a NUL in the host");
+    bytes = widen("\\Registry\\Machine\\System\\ControlSet001"
+                  "\\Services\\WDMHOST\\Drivers\\rdcuxhci", 0);
+    wide[37] = 0;
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes), 0, "a NUL in the set's digits");
+    /* The counted text alone is read: a terminating zero counted is a
+     * NUL in the service. */
+    bytes = widen("\\Registry\\Machine\\System\\CurrentControlSet"
+                  "\\Services\\WDMHOST\\Drivers\\rdcuxhci", 1);
+    CHECK_EQ(RdcuCoexHostedPath(wide, bytes), 0,
+             "the terminating zero counted");
+}
+
+/* NT 3.1 to 4.0 by either fact (RdcuCoexLegacyNt), and the NT 6 answer
+ * the three gates of rdcuxhci.sys take from it (RdcuCoexNt6). */
+static const char hostedPath[] =
+    "\\Registry\\Machine\\System\\ControlSet001"
+    "\\Services\\WDMHOST\\Drivers\\rdcuxhci";
+static const char nativePath[] =
+    "\\Registry\\Machine\\System\\ControlSet001\\Services\\rdcuxhci";
+
+static unsigned int legacy(unsigned int nt, unsigned int have,
+                           unsigned long major, const char *path)
+{
+    unsigned long bytes = widen(path, 0);
+
+    return RdcuCoexLegacyNt(nt, have, major, wide, bytes);
+}
+
+static void test_legacy(void)
+{
+    unsigned int wdm60;
+    unsigned int old;
+
+    CHECK_EQ(legacy(1, 0, 0, hostedPath), 1,
+             "hosted boot, CurrentVersion unreadable: legacy by the path");
+    CHECK_EQ(legacy(1, 1, 4, nativePath), 1, "NT 4.0 by CurrentVersion");
+    CHECK_EQ(legacy(1, 1, 3, hostedPath), 1, "NT 3.x hosted, both facts");
+    CHECK_EQ(legacy(1, 0, 0, nativePath), 0,
+             "native boot of 2000 and later, CurrentVersion unreadable");
+    CHECK_EQ(legacy(1, 1, 5, nativePath), 0, "2000 and XP");
+    CHECK_EQ(legacy(1, 1, 6, nativePath), 0, "Vista and later");
+    CHECK_EQ(legacy(0, 1, 4, hostedPath), 0, "VMM: never legacy NT");
+    CHECK_EQ(RdcuCoexLegacyNt(1, 0, 0, 0, 0), 0, "no path, no version");
+    /* The three gates: MSI (hcdMsiNt6), the mode-4 class
+     * (HcdMsg4SystemClass) and the Vista WMI block (hcdWmiOn). */
+    for (wdm60 = 0; wdm60 < 2; wdm60++) {
+        for (old = 0; old < 2; old++) {
+            CHECK_EQ(RdcuCoexNt6(0, wdm60, old), 0,
+                     "VMM: never NT 6, at any level");
+            CHECK_EQ(RdcuCoexNt6(1, wdm60, old), (wdm60 && !old) ? 1U : 0U,
+                     "NT: NT 6 on 6.0 answered and not legacy");
+        }
+    }
+    CHECK_EQ(RdcuCoexNt6(1, 1, legacy(1, 0, 0, hostedPath)), 0,
+             "hosted NT under the 6.00 option: the legacy path");
+    CHECK_EQ(RdcuCoexNt6(1, 1, legacy(1, 1, 4, nativePath)), 0,
+             "NT 4.0 by CurrentVersion under the 6.00 option: legacy");
+    CHECK_EQ(RdcuCoexNt6(1, 1, legacy(1, 0, 0, nativePath)), 1,
+             "native Vista and later at boot: NT 6, as before");
+    CHECK_EQ(RdcuCoexNt6(1, 1, legacy(1, 1, 6, nativePath)), 1,
+             "native Vista and later: NT 6, as before");
+    CHECK_EQ(RdcuCoexNt6(1, 0, legacy(1, 1, 5, nativePath)), 0,
+             "native 2000 and XP: not NT 6, as before");
+}
+
+/* An address no Windows process has mapped (the first 64 KB are never
+ * given): a read of it faults, so a call that must not read the page and
+ * does ends the test. */
+#define TRAP ((const volatile unsigned long *)0x100)
+
+static unsigned long pageMajor;
+static unsigned long pageMinor;
+
+/* The kernel's shared data page's version (RdcuCoexPageVersion): read on
+ * the NT kernel by fact alone, never where the page is not, whatever WDM
+ * level a host answers (rdc-winwdm's 6.00 option on Windows 95: the read
+ * of 0xFFDF026C faulted, bug check 0x1E). */
+static void test_page(void)
+{
+    unsigned long major;
+    unsigned long minor;
+    unsigned int got;
+
+    /* Windows 95 under WINWDM.386, 98 and ME, or facts that disagree:
+     * not read, at any level. */
+    major = 77;
+    minor = 77;
+    got = RdcuCoexPageVersion(0, 0, TRAP, TRAP, &major, &minor);
+    CHECK_EQ(got, 0, "VMM: not read");
+    CHECK(major == 0 && minor == 0, "VMM: 0.0");
+    got = RdcuCoexPageVersion(0, 1, TRAP, TRAP, &major, &minor);
+    CHECK_EQ(got, 0, "VMM, old: not read");
+    /* NT 3.1 to 4.0 under WDMHOST.SYS: not read. */
+    pageMajor = 4;
+    pageMinor = 0;
+    major = 77;
+    minor = 77;
+    got = RdcuCoexPageVersion(1, RdcuCoexOldNt(1, 1, 4), TRAP, TRAP,
+                              &major, &minor);
+    CHECK_EQ(got, 0, "NT 4.0 hosted: not read");
+    CHECK(major == 0 && minor == 0, "NT 4.0 hosted: 0.0");
+    got = RdcuCoexPageVersion(1, RdcuCoexOldNt(1, 1, 3), TRAP, TRAP,
+                              &major, &minor);
+    CHECK_EQ(got, 0, "NT 3.x hosted: not read");
+    /* 2000 and later: read, both words. */
+    pageMajor = 5;
+    pageMinor = 1;
+    got = RdcuCoexPageVersion(1, RdcuCoexOldNt(1, 1, 5), &pageMajor,
+                              &pageMinor, &major, &minor);
+    CHECK_EQ(got, 1, "XP: read");
+    CHECK(major == 5 && minor == 1, "XP: 5.1");
+    pageMajor = 10;
+    pageMinor = 0;
+    got = RdcuCoexPageVersion(1, RdcuCoexOldNt(1, 1, 6), &pageMajor,
+                              &pageMinor, &major, &minor);
+    CHECK_EQ(got, 1, "10 (CurrentVersion 6.3): read");
+    CHECK(major == 10 && minor == 0, "10: the page's 10.0");
+    pageMajor = 6;
+    pageMinor = 2;
+    got = RdcuCoexPageVersion(1, RdcuCoexOldNt(1, 0, 0), &pageMajor,
+                              &pageMinor, &major, &minor);
+    CHECK_EQ(got, 1, "a boot driver, no CurrentVersion yet: read");
+    CHECK(major == 6 && minor == 2, "8: 6.2");
+    /* A boot start through the production classification, CurrentVersion
+     * unreadable: under the host (a numbered control set) the page is not
+     * touched; the system's own loader's path reads it. */
+    major = 77;
+    minor = 77;
+    got = RdcuCoexPageVersion(1, legacy(1, 0, 0, hostedPath), TRAP, TRAP,
+                              &major, &minor);
+    CHECK(got == 0 && major == 0 && minor == 0,
+          "NT 3.1 to 4.0 hosted at boot: not read");
+    pageMajor = 6;
+    pageMinor = 3;
+    got = RdcuCoexPageVersion(1, legacy(1, 0, 0, nativePath), &pageMajor,
+                              &pageMinor, &major, &minor);
+    CHECK(got == 1 && major == 6 && minor == 3,
+          "native boot, the same set: read");
+    /* No address: not read. */
+    got = RdcuCoexPageVersion(1, 0, 0, &pageMinor, &major, &minor);
+    CHECK(got == 0 && major == 0 && minor == 0, "no major field: 0");
+    got = RdcuCoexPageVersion(1, 0, &pageMajor, 0, &major, &minor);
+    CHECK(got == 0 && major == 0 && minor == 0, "no minor field: 0");
 }
 
 /* One open's answer. */
@@ -305,6 +566,10 @@ int main(void)
     {
     test_major();
     test_ask();
+    test_oldnt();
+    test_hosted();
+    test_legacy();
+    test_page();
     test_open();
     test_verdict();
     test_takes();

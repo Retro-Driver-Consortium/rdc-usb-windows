@@ -575,19 +575,59 @@ static int cancel_delete(const JRNW *w, const char *path)
 
 /* ---- the boot marker ---------------------------------------------------------- */
 
+static const char jrnwMarkerLine[] =
+    "RDC USB upgrade: deleted at the next start; queued first\r\n";
+/* The line an earlier build wrote before it queued the deletion. */
+static const char jrnwMarkerOld[] =
+    "RDC USB upgrade: deleted at the next start\r\n";
+
 static int w_marker(void *ctx)
 {
     const JRNW *w = (const JRNW *)ctx;
+    char got[sizeof(jrnwMarkerLine)];
+    DWORD n = 0;
     DWORD a;
+    HANDLE h;
+    int whole;
 
     if (!w->Nt && !ini_recover(w->Log)) {
         return JRN_UNREADABLE;
     }
     a = GetFileAttributesA(w->Marker);
-    if (a != INVALID_FILE_ATTRIBUTES) {
+    if (a == INVALID_FILE_ATTRIBUTES) {
+        return absent_error((LONG)GetLastError()) ? JRN_ABSENT :
+                                                    JRN_UNREADABLE;
+    }
+    /* Its line is written only after its deletion at the start is queued:
+     * a marker without it was cut before that (nothing it guards was done
+     * yet) and is taken back, so that it cannot hold the journal for
+     * good. */
+    h = CreateFileA(w->Marker, GENERIC_READ, FILE_SHARE_READ, NULL,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return JRN_UNREADABLE;
+    }
+    if (!ReadFile(h, got, sizeof(got) - 1, &n, NULL)) {
+        CloseHandle(h);
+        return JRN_UNREADABLE;
+    }
+    whole = n == sizeof(jrnwMarkerLine) - 1 &&
+            memcmp(got, jrnwMarkerLine, n) == 0;
+    CloseHandle(h);
+    if (whole) {
         return JRN_PRESENT;
     }
-    return absent_error((LONG)GetLastError()) ? JRN_ABSENT : JRN_UNREADABLE;
+    if (n == sizeof(jrnwMarkerOld) - 1 &&
+        memcmp(got, jrnwMarkerOld, n) == 0) {
+        /* An earlier build's marker, whose deletion may never have been
+         * queued: its deletion queued (again) at every reading, the file
+         * left whole as it is, so that the next restart takes it away
+         * whatever happened before. */
+        return delete_at_start(w, w->Marker) ? JRN_PRESENT : JRN_UNREADABLE;
+    }
+    w_say(w->Log, "upgrade journal: a boot marker made in part taken back: ",
+          w->Marker);
+    return DeleteFileA(w->Marker) ? JRN_ABSENT : JRN_UNREADABLE;
 }
 
 static int w_marker_drop(void *ctx)
@@ -601,26 +641,42 @@ static int w_marker_drop(void *ctx)
 static int w_marker_make(void *ctx)
 {
     const JRNW *w = (const JRNW *)ctx;
-    static const char line[] = "RDC USB upgrade: deleted at the next start\r\n";
     DWORD put = 0;
     HANDLE h;
     int ok;
 
+    /* A whole marker there already is kept as it is: made again, it would
+     * be empty for a moment, and a cut then would take it back. */
+    switch (w_marker(ctx)) {
+    case JRN_PRESENT:
+        return 1;
+    case JRN_ABSENT:
+        break;
+    default:
+        /* There and not read: never made again over it (it may guard a
+         * restart still owed); the caller waits. */
+        return 0;
+    }
+    /* Made empty, its deletion at the start queued, then its line written
+     * and flushed: a marker without its line is one made in part
+     * (w_marker). */
     h = CreateFileA(w->Marker, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         return 0;
     }
-    ok = WriteFile(h, line, sizeof(line) - 1, &put, NULL) &&
-         put == sizeof(line) - 1 && FlushFileBuffers(h);
-    CloseHandle(h);
-    if (!ok || !delete_at_start(w, w->Marker)) {
+    if (!FlushFileBuffers(h) || !delete_at_start(w, w->Marker)) {
+        CloseHandle(h);
         w_say(w->Log,
               "upgrade journal: the boot marker's deletion not queued: ",
               w->Marker);
         return 0;
     }
-    return 1;
+    ok = WriteFile(h, jrnwMarkerLine, sizeof(jrnwMarkerLine) - 1, &put,
+                   NULL) &&
+         put == sizeof(jrnwMarkerLine) - 1 && FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok;
 }
 
 /* ---- the trigger --------------------------------------------------------------- */

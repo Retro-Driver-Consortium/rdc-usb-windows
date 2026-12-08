@@ -485,6 +485,8 @@ static VOID cmNvTurnOn(VOID)
     NTSTATUS status;
     PSTOR98LS_TABLE table;
     KIRQL irql;
+    ULONG pageMajor;
+    ULONG pageMinor;
 
     /* The OS and architecture pairs gate G3 qualified: Windows 2000 (x86:
      * WDM 1.10, not 1.20), XP x64 (amd64: below WDM 6.0, Vista), and 98 SE
@@ -515,15 +517,13 @@ static VOID cmNvTurnOn(VOID)
         cmNvSystem = CmNvlinkSystem9x(cmNvVmmVersion());
     }
 #endif
-    if (cmNvNt && !CmOldNt) {
+    if (cmNvNt && CmPageVersion(&pageMajor, &pageMinor)) {
         /* The page is not read on NT 3.1 to 4.0, the system left unknown
-         * (design record 0066, section 5.1). */
+         * (design record 0066, section 5.1; CmPageVersion). */
 #if defined(_WIN64)
-        cmNvSystem = CmNvlinkSystemNt(SharedUserData->NtMajorVersion,
-                                      SharedUserData->NtMinorVersion, TRUE);
+        cmNvSystem = CmNvlinkSystemNt(pageMajor, pageMinor, TRUE);
 #else
-        cmNvSystem = CmNvlinkSystemNt(SharedUserData->NtMajorVersion,
-                                      SharedUserData->NtMinorVersion, FALSE);
+        cmNvSystem = CmNvlinkSystemNt(pageMajor, pageMinor, FALSE);
 #endif
     }
     table = (PSTOR98LS_TABLE)CmAlloc(sizeof(STOR98LS_TABLE));

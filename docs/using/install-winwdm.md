@@ -8,7 +8,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 
 ## rdc-winwdm prerequisite for the ordinary installer
 
-The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.2 separately before running the ordinary installer; this package neither bundles nor installs it.
+The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.2 or 1.3 separately before running the ordinary installer (maintainers: "Work with 1.2 and 1.3"); this package neither bundles nor installs it.
 
 Before it changes anything, Setup looks for the host rdc-winwdm installs:
 
@@ -21,20 +21,20 @@ The separate Windows NT Setup disk below carries the pinned rdc-winwdm host.
 
 ## The package's 95 and nt3-4 folders
 
-The package carries one folder for each of these families beside `98-me`, `nt-x86` and `nt-x64` (maintainers: "95\ and nt3-4\ (Recommended)"): `95` for Windows 95 and `nt3-4` for Windows NT 3.1 to 4.0 ([the package's folders](integration.md)). The two hold the same x86 images where a file is in both. The offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
+The package carries one folder for each of these families beside `98-me`, `nt-x86` and `nt-x64` (maintainers: "95\ and nt3-4\ (Recommended)"): `95` for Windows 95 and `nt3-4` for Windows NT 3.1 to 4.0 ([the package's folders](integration.md)). The two hold the same x86 images where a file is in both. The storage driver, which is also the UAS driver on these systems, is beside the controller drivers, as in `98-me`; the other offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
 
 | File | Folder | What it is |
 |---|---|---|
 | `rdcuxhcw.inf`, `rdcuxhci.sys` | `95`, `nt3-4` | the USB 3 (xHCI) controller driver |
-| `rdcuehcw.inf`, `rdcuehci.sys` | `95`, `nt3-4` | the USB 2.0 (EHCI) controller driver; on NT 3.1 to 4.0 its INF also binds UHCI and OHCI controllers |
-| `rdcucmw.inf`, `rdcucm.sys` | `95`, `nt3-4` | Thunderbolt and USB4, when the package carries the connection manager |
-| `rdcunetw.inf`, `rdcunet.sys` | `USBDRV\network\95`, `USBDRV\network\nt3-4` | USB4 networking through rdc-winwdm's NDIS host |
+| `rdcuehcw.inf`, `rdcuehci.sys` | `95`, `nt3-4` | the USB 2.0 (EHCI) controller driver; its INF also binds UHCI and OHCI controllers on NT 3.1 to 4.0 and on Windows 95 (**draft wording**) |
+| `rdcucmw.inf`, `rdcucm.sys` | `95\cm`, `nt3-4\cm` | Thunderbolt and USB4, when the package carries the connection manager |
+| `rdcunetw.inf`, `rdcunet.sys` | `95\cm\tbnet`, `nt3-4\cm\tbnet` | USB4 networking through rdc-winwdm's NDIS host |
 | `rdcuusbd.sys` | `95`, `nt3-4` | this project's `usbd.sys`, placed where the Windows has none |
 | `rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys` | `USBDRV\hid\95`, `USBDRV\hid\nt3-4` | the HID minidriver and its HID class stand-in, for a USB keyboard and mouse |
 | `rdcupg.dll`, `RDCUPFW.VXD` | `95` | the property-page provider and the safe-removal part, for Windows 95 Setup |
-| `rdcucmf.inx` | `nt3-4` | the tunnel ports' filter for HOSTCTL on NT 3.1 to 4.0 |
-| `rdcumscw.inf`, `rdcumsc.sys` | `USBDRV\storage\95`, `USBDRV\storage\nt3-4` | the mass storage driver, for a USB stick or disk |
-| `rdcumsiw.inf`, `rdcumsio.pdr` | `USBDRV\storage\95` | the Windows 95 INF and port driver file of the storage driver |
+| `rdcucmf.inx` | `nt3-4\cm` | the tunnel ports' filter for HOSTCTL on NT 3.1 to 4.0 |
+| `rdcumscw.inf`, `rdcumsc.sys` | `95`, `nt3-4` | the mass storage driver, for a USB stick or disk; it also runs a UAS drive through UAS, and through Bulk-Only where UAS cannot run |
+| `rdcumsiw.inf`, `rdcumsio.pdr` | `95` | the Windows 95 INF and port driver file of the storage driver |
 | `rdcuserw.inf`, `rdcuser.sys` | `USBDRV\serial\95`, `USBDRV\serial\nt3-4` | the serial driver, for a USB serial adapter as a COM port |
 | `rdcuprnw.inf`, `rdcuprn.sys`, `rdcuprmn.dll` | `USBDRV\printer\95`, `USBDRV\printer\nt3-4` | the USB printer driver |
 | `rdcuauwn.inf`, `rdcumdwn.inf`, `rdcuaud.sys`, `rdcumidi.sys` | `USBDRV\audio\nt3-4`, `USBDRV\midi\nt3-4` | optional USB audio and MIDI for NT 3.1 to 4.0 |
@@ -42,7 +42,7 @@ The package carries one folder for each of these families beside `98-me`, `nt-x8
 
 The class drivers (`rdcuhdu`, `rdcumsc` and `rdcuser` with `hidclass.sys`) are carried when the class-drivers build has made them. These INFs serve Windows 95 and NT 3.1 to 4.0 under rdc-winwdm.
 
-On Windows 95, Setup installs a controller only where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids; the plan shows a controller whose INF names none of its ids as "Skip (its INF names none of its ids)".
+On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids (design record 0257; **draft wording**). The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
 
 For USB4 networking, install rdc-winwdm with its optional NDIS component
 first. Follow rdc-winwdm's `docs/using/ndis.md`: on NT, add the translator
@@ -70,7 +70,7 @@ adapter separately using rdc-winwdm's instructions.
 
 ## Limits inherited from rdc-winwdm 1.2
 
-This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2; 0.1.4.0 does not wait for a later rdc-winwdm. **Draft wording** for the maintainers.
+This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2, with the connection manager layout also read on a test kit of a later rdc-winwdm; this release does not wait for a later rdc-winwdm. **Draft wording** for the maintainers.
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that rdc-winwdm's issue 0001 records is answered on Windows 95 OSR2 by one emulator reading; on the first release it is open. Issues 0002 to 0004 (Windows 95 OSR2 and the first release, on an emulator) are open too.
 - **WDM levels.** By default rdc-winwdm reports WDM 1.0 on Windows 95 and WDM 1.10 on NT 3.1 to 4.0; WDM 1.20 is reported only where the user chooses approximate WDM 1.20 in rdc-winwdm's Setup. Some drivers need that option to load. Full WDM 6.0 compatibility is open: which drivers load depends on the services rdc-winwdm has implemented.
@@ -235,7 +235,7 @@ With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL
 - It keeps a record of the install, `RDCUW95.REC` in the Windows folder, and asks for a restart where one is needed.
 - `/uninstall` removes the controllers the record names, the INFs Setup placed, the images and this project's `usbd.sys`; Windows finds each controller again at its next start.
 
-The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record.
+The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model (design record 0257; **draft wording**).
 
 ### USB audio and MIDI on Windows 95
 

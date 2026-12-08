@@ -162,6 +162,9 @@ class Rig(object):
                 shutil.copy(os.path.join(pkg, f), os.path.join(m, 'PKG', f))
         for path in uas:
             shutil.copy(path, os.path.join(m, 'PKG', os.path.basename(path)))
+        if self.a.tree:
+            # Design record 0255: the USB Tree, whose settings the read start lists and sets.
+            shutil.copy(self.a.tree, os.path.join(m, 'RDCUTR32.EXE'))
         rnd = random.Random()
         with open(os.path.join(m, 'RDATA', 'RAND.BIN'), 'wb') as f:
             f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
@@ -176,6 +179,9 @@ class Rig(object):
         self.pkg = {}
         for f in sorted(os.listdir(os.path.join(m, 'PKG'))):
             self.pkg[f] = q.sha256_file(os.path.join(m, 'PKG', f))
+        if self.a.tree:
+            # the Tree that was read, as the Windows 95 runner names it
+            self.pkg['tree:RDCUTR32.EXE'] = q.sha256_file(os.path.join(m, 'RDCUTR32.EXE'))
         self.note('medium %s; stick %s (FAT16, TESTDATA.BIN); package %s' % (m, self.stick, self.pkg))
 
     def qemu_args(self, tag):
@@ -557,6 +563,7 @@ class Rig(object):
             'profile': self.a.guest,
             'device': self.a.device,
             'flavour': self.a.flavour,
+            'tree': bool(self.a.tree),
             'base': os.path.basename(self.a.base),
             'boots': self.boots,
             'package_files': self.pkg,
@@ -644,6 +651,7 @@ def main():
     o.add_argument('--device', choices=('stick', 'uas'), default='stick')
     o.add_argument('--uas-pkg')
     o.add_argument('--flavour', choices=('qemu', 'release'), default='qemu')
+    o.add_argument('--tree', help='RDCUTR32.EXE: the read start lists and sets the settings (design record 0255)')
     c = sub.add_parser('check')
     c.add_argument('--dir', required=True)
     a = ap.parse_args()

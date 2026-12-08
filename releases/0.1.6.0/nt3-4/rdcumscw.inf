@@ -1,0 +1,117 @@
+; rdcumscw.inf - rdcumsc.sys, rdc-usb-function-drivers' storage front end (its
+; design record 0029), on Windows 95 and Windows NT 3.1 to 4.0 under
+; rdc-winwdm, for the USB mass storage interfaces this project's host
+; controller drivers present there. On NT 3.1 to 4.0 the x86 image carries
+; the virtual SCSI port; on Windows 95 it carries the I/O Supervisor side,
+; whose port driver file rdcumsio.pdr is installed beside it (that
+; repository's scripts\build-msfe.ps1; its record 0034, section 2.16). The
+; name, rdcumscw.inf, keeps this file apart from rdc-usb-function-drivers' own
+; rdcumsc.inf, which the Windows 98 first edition and Second Edition packages
+; carry (design record 0053, section 11, the "w" of rdcuxhcw.inf beside
+; rdcuxhci.inf).
+;
+; The older systems' form (design record 0053, question 1108, (a)): one INF
+; for the driver, its undecorated models section alone, read by HOSTCTL on
+; NT (the ids of that section, the .NT install section and its .Services) and
+; by Windows 95's setup, which gives the devnode to WINWDM.386 through
+; DevLoader *WDMKIT and NTMPDriver (rdc-winwdm design record 0004, section
+; 3.9). No decorated models section: no system newer than these is to read
+; this file.
+;
+; The id is the class id this project's hub drivers give a mass storage
+; interface (src\wdm\ehci\usbdi.c, ClassIds; src\wdm\rdcu_hcd_pdo.c,
+; BusQueryCompatibleIDs): the bare class 08 id, which the hub gives for
+; every interface of that class whatever its subclass and protocol
+; (XhciFuncCompatCount keeps it for class 08), as the bare class 03 id
+; serves the HID minidriver. The front end's own match (that repository's
+; src\basic\storage\rdcumsco.c, RdcuMsMatch) refuses a protocol other than
+; Bulk-Only's and CBI's, so the one id above covers every interface of class
+; 08 and the front end serves the ones it is made for. A function the bus
+; presents as UAS (its compatible ids carry Prot_62, given when the bus
+; chooses UAS) is served by the front end's UAS path, the UAS engine as its
+; third transport (that repository's design record 0057); the bus's
+; RdcUsbForceBulkOnly decides which form a drive that offers both takes.
+;
+; The Realtek card readers use the same install sections, following
+; rdc-usb-function-drivers at 99b59379, src/manufacturer/inf/rdcurtsm.inf.
+; Their vendor-specific interfaces are reached by the three models below.
+;
+; It writes the settings the front end reads, each at its default and never
+; over a value already there: RdcUsbStorageMaxTransferKB (0 lets the core
+; choose the transfer by the device's speed), and the UAS engine's two,
+; RdcUsbUasNoAtaPassThrough and RdcUsbUasFastReset, 0 (record 0057, section
+; 6); that repository's docs\using\storage.md and uas.md document them. The
+; USB class's key is made by rdcuxhcw.inf, the controller's INF, so no
+; [ClassInstall] here.
+;
+; ASCII only, CRLF line endings. scripts\build-class.ps1 writes the DriverVer
+; date in place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+[DestinationDirs]
+RdcuMsc.Copy=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rdcumsc.sys=1
+
+[Manufacturer]
+%Mfg%=MscModels
+
+[MscModels]
+%MscDesc%=RdcuMsc,USB\Class_08
+%RtsxRdr%=RdcuMsc,USB\VID_0BDA&PID_0129
+%RtsxRdr%=RdcuMsc,USB\VID_0BDA&PID_0139
+%RtsxRdr%=RdcuMsc,USB\VID_0BDA&PID_0140
+
+; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
+[RdcuMsc]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=RdcuMsc.AddReg
+
+[RdcuMsc.AddReg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcumsc.sys
+HKR,,RdcUsbStorageMaxTransferKB,0x00000003,00,00,00,00
+HKR,,RdcUsbUasNoAtaPassThrough,0x00000003,00,00,00,00
+HKR,,RdcUsbUasFastReset,0x00000003,00,00,00,00
+
+; NT 3.1 to 4.0: HOSTCTL takes the .NT section and its service, the
+; function driver of the device (0x2).
+[RdcuMsc.NT]
+CopyFiles=RdcuMsc.Copy
+AddReg=RdcuMsc.AddReg.NT
+
+[RdcuMsc.Copy]
+rdcumsc.sys
+
+[RdcuMsc.AddReg.NT]
+HKR,,RdcUsbStorageMaxTransferKB,0x00010003,0
+HKR,,RdcUsbUasNoAtaPassThrough,0x00010003,0
+HKR,,RdcUsbUasFastReset,0x00010003,0
+
+[RdcuMsc.NT.Services]
+AddService=rdcumsc,0x00000002,RdcuMsc.Service
+
+[RdcuMsc.Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcumsc.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="Retro Driver Consortium drivers"
+MscDesc="USB mass storage (RDC)"
+ServiceDesc="USB mass storage driver (RDC)"
+RtsxRdr="Realtek USB card reader (RDC)"

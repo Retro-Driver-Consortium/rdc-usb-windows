@@ -106,25 +106,79 @@ def captions(*lines):
     return b"\xff\xfe" + "".join("%s|%04d|%s\r\n" % (x[0], len(x) - 2, x[2:]) for x in lines).encode("utf-16-le")
 
 
+# /set /show on Windows 95 with rdcuehci's controllers (design record 0255),
+# its rows as the Tree fits them to 79 columns: a row whose value column is
+# past half the width goes on at its own indent, another at the value's.
+EHCI_ROWS_TEXT = (
+    "  USB 2.0 and 1.1 (rdcuehci)\n"
+    "    RdcUsbForceBulkOnly: {fbo}; default 1 (Bulk-Only)\n"
+    "    RdcUsbBulkOnlyOwnId (advanced): 1 (on); default 1 (on)\n"
+    "    RdcUsbVendorConfig (advanced): {vc};\n"
+    "    default 1 (choose the vendor-specific one)\n"
+    "    RdcUsbUsb3Hubs (advanced): 1 (its SuperSpeed part too); default 1 (its\n"
+    "                               SuperSpeed part too)\n"
+    "    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports);\n"
+    "                                 default 0 (one translator for all its ports)\n"
+    "    RdcUsbDisableControllers (advanced): 0; default 0\n"
+    "    RdcUsbOhciOutPackets (advanced): 0; default 0\n")
+EHCI_SET1 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="1 (choose the vendor-specific one)")
+EHCI_SET2 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="1 (Bulk-Only)", vc="0 (keep the first configuration)")
+EHCI_SET4 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="0 (keep the first configuration)")
+
+
+def ehci_reg(vc, fbo, t=3, n=1, mwvc=1):
+    """The runner's reg_dump file for n controllers of rdcuehci and a root
+    hub; vc None: VendorConfig absent from the controller keys."""
+    v = "-" if vc is None else "%d:%d" % (t, vc)
+    return ("".join("key %04d desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=%s RdcUsbForceBulkOnly=%d:%d\r\n"
+                    % (10 + i, v, t, fbo) for i in range(n)) +
+            "key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=-\r\n"
+            "machine; RdcUsbVendorConfig=4:%d RdcUsbForceBulkOnly=4:0\r\nend\r\n" % mwvc)
+
+
 def fixture(system="nt40", leg="ich9", offered=False):
     report = report_text(leg)
     reason = "can be stopped now" if offered else "not now: no disk on it"
     devices = (T.C.HEAD_USB + "\n  QEMU USB stick\n    id=USB\\" + T.STICK + "\\1\n    " + reason +
                "\n\n" + T.C.END_STOP + "\n")
     codes = "report 0\ndevices 0\nsettings 0\ngui1 0\n"
+    if not system.startswith("nt"):
+        codes = codes.replace("gui1 0", "setehci 3\nsettings2 0\nsetback 3\nsettings3 0\nsettings4 0\nsetfb 3\nseton 3\ngui1 0")
     if system == "nt351":
         codes += "gui2 0\n"
     if system in ("nt31", "nt35"):
         codes = "report 0\ngui1 0\n"
     done = "DONE %d\r\n" % len(codes.splitlines())
     files = {"RUNOK.TXT": b"RUNOK \r\n", "REPORT.TXT": b(report), "DEVICES.TXT": b(devices),
-             "SETTINGS.TXT": b("Settings\n\n" if system.startswith("nt") else
-                               "Settings\n\n  USB (rdcuxhci)\n    RdcUsbLogDebugView: 0; default 0\n"),
+             "SETTINGS.TXT": b("Settings\n\n" if system.startswith("nt") else EHCI_SET1),
              "EXITS.TXT": b(codes), "GUI1.TXT": captions("T|RDC USB Tree 0.1.4.0", "C|ok"), "DONE.TXT": done.encode()}
     if system in ("nt31", "nt35"):
         del files["DEVICES.TXT"], files["SETTINGS.TXT"]
     if system == "nt351":
         files["GUI2.TXT"] = captions("T|RDC USB Tree 0.1.4.0", "C|ok")
+    if not system.startswith("nt"):
+        files["TSET2.TXT"] = b(EHCI_SET2)
+        files["TSET3.TXT"] = b(EHCI_SET1)
+        files["REG0.TXT"] = b"SEED 0\r\n"
+        nc = len(R.O.LEGS[leg]["ctl"])
+        files["REG1.TXT"] = ehci_reg(1, 0, 3, nc).encode("ascii")
+        files["REG2.TXT"] = ehci_reg(0, 1, 4, nc).encode("ascii")
+        files["REG3.TXT"] = ehci_reg(1, 0, 4, nc).encode("ascii")
+        files["REGF.TXT"] = b"FALLBACK 0\r\n"
+        files["REG4.TXT"] = ehci_reg(None, 0, 4, nc, 0).encode("ascii")
+        files["TSET4.TXT"] = b(EHCI_SET4)
+        files["SETFB.TXT"] = b("Windows must restart.\n")
+        files["REG5.TXT"] = ehci_reg(0, 0, 4, nc, 0).encode("ascii")
+        files["SETEHCI.TXT"] = files["SETBACK.TXT"] = b("Windows must restart.\n")
+        # the scoped write: key 0010 by its instance id, the first of the leg's
+        files["ON.TXT"] = (b"".join(b"map %04d PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_%02d\r\n"
+                                    % (10 + i, i) for i in range(nc)) +
+                           b"on 0010 PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_00\r\n")
+        files["SETON.TXT"] = b("ehci:RdcUsbForceBulkOnly set to 1 (Bulk-Only) for USB Open Host Controller (RDC).\n"
+                               "Restart Windows for this to take effect: ehci:RdcUsbForceBulkOnly.\n")
+        files["REG6.TXT"] = files["REG5.TXT"].replace(
+            b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:0",
+            b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:1")
     return files
 
 
@@ -178,7 +232,7 @@ class Checks(unittest.TestCase):
         f.update({"EJECT.TXT": b"Windows has stopped QEMU USB stick.\r\n", "EJECT.ID": b("USB\\" + T.STICK + "\\1"),
                   "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        f["DONE.TXT"] = b"DONE 6\r\n"
+        f["DONE.TXT"] = b"DONE 13\r\n"
         self.assertEqual([], self.failed(f, "osr2"))
         f["EJECT.ID"] = b("USB\\OTHER\\1")
         self.assertTrue(self.failed(f, "osr2"))
@@ -232,14 +286,14 @@ class Checks(unittest.TestCase):
         g.update({"EJECT.TXT": b"Windows has stopped QEMU USB stick.\r\n", "EJECT.ID": b(sid),
                   "AFTER.TXT": b(T.C.HEAD_USB + "\n  QEMU USB stick\n    id=" + sid + "\n    can be stopped now\n\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 0\nafter 0\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         self.assertIn("stick after eject", self.failed(g, "osr2"))
 
     def test_eject_text_that_says_cancelled_fails(self):
         g = fixture("osr2", offered=True)
         g.update({"EJECT.ID": b("USB\\" + T.STICK + "\\1"), "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 0\nafter 0\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         for text in (b"Cancelled; nothing was stopped.", b"Nothing was stopped.", b"Stopped, then cancelled"):
             g["EJECT.TXT"] = text
             self.assertIn("eject output written", self.failed(g, "osr2"), text)
@@ -248,7 +302,7 @@ class Checks(unittest.TestCase):
         # eject steps in a run whose list did not offer the stick
         g = fixture("osr2")
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 9\nafter 9\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         self.assertIn("exit log format", self.failed(g, "osr2"))
         # a tab after an exit code, and a doubled CR in the report header
         f = fixture()
@@ -274,7 +328,7 @@ class Checks(unittest.TestCase):
         g.update({"EJECT.ID": b(sid), "EJECT.TXT": b"Windows has stopped QEMU USB stick.\r\n",
                   "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 0\nafter 0\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         self.assertEqual([], self.failed(g, "osr2"))
         # the Tree's own failure text is not a stop
         h = dict(g, **{"EJECT.TXT": b"The stop could not be started."})
@@ -305,7 +359,7 @@ class Checks(unittest.TestCase):
         g.update({"EJECT.ID": b(sid), "EJECT.TXT": b"Windows has stopped ",
                   "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 0\nafter 0\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         self.assertIn("eject output written", self.failed(g, "osr2"))
         # a NUL in a label
         lst = T.C.devices_list(b(T.C.HEAD_USB + "\n  QEMU US\0B stick\n    id=" + sid + "\n    can be stopped now\n\n" + T.C.END_STOP + "\n"))
@@ -317,7 +371,7 @@ class Checks(unittest.TestCase):
         g.update({"EJECT.ID": b(sid), "EJECT.TXT": b("Windows has stopped QEMU USB stick.\n"),
                   "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b("eject 0\nafter 0\ngui1 0"))
-        g["DONE.TXT"] = b("DONE 6\n")
+        g["DONE.TXT"] = b("DONE 13\n")
         self.assertEqual([], self.failed(g, "osr2"))
         h = dict(g, **{"EJECT.TXT": b("garbage Windows has stopped junk.\ntruncated")})
         self.assertIn("eject output written", self.failed(h, "osr2"))
@@ -459,8 +513,178 @@ class Checks(unittest.TestCase):
         self.assertNotEqual("", T.settings_faults("Settings\r\n  USB (rdcuxhci)\r\n    RdcUsbLogDebugView: 0; default \r\n", False))
         self.assertEqual("", T.settings_faults("Settings\r\n  Thunderbolt / USB4 (rdcucm)\r\n" + row.replace("\n", "\r\n"), False))
 
+    def test_ehci_tab_on_windows_95(self):
+        # design record 0255: every row, the INF's values, two set and read back
+        name = "rdcuehci settings tab"
+        f = fixture("osr2")
+        self.assertEqual("", T.settings_faults(f["SETTINGS.TXT"].decode("ascii"), False))
+        self.assertEqual([], self.failed(f, "osr2"))
+        self.assertIn(T.PASS, [v for w, v, _ in T.checks("osr2", "ich9", f) if w == name])
+        bad = [("TSET2.TXT", f["SETTINGS.TXT"]),
+               ("SETTINGS.TXT", f["TSET2.TXT"]),
+               ("SETTINGS.TXT", f["SETTINGS.TXT"].replace(b"    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n", b"")),
+               ("SETTINGS.TXT", f["SETTINGS.TXT"].replace(b"USB 2.0 and 1.1 (rdcuehci)", b"USB (rdcuxhci)")),
+               ("EXITS.TXT", f["EXITS.TXT"].replace(b"setehci 3", b"setehci 1")),
+               ("EXITS.TXT", f["EXITS.TXT"].replace(b"setback 3", b"setback 1")),
+               ("SETTINGS.TXT", f["SETTINGS.TXT"] + b"    RdcUsbLogVerbosity: 1 (the log); default 1 (the log)\r\n"),
+               ("TSET3.TXT", f["TSET2.TXT"]),
+               ("TSET2.TXT", f["TSET2.TXT"].replace(b"    RdcUsbUsb3Hubs (advanced)", b"    RdcUsbUsb3HubsX (advanced)")),
+               ("SETTINGS.TXT", f["SETTINGS.TXT"].replace(b"0 (UAS where supported)", b"absent (UAS where supported)")),
+               ("TSET4.TXT", f["TSET3.TXT"]),
+               ("EXITS.TXT", f["EXITS.TXT"].replace(b"setfb 3", b"setfb 1")),
+               ("TSET2.TXT", f["TSET2.TXT"].replace(b"  USB 2.0 and 1.1 (rdcuehci)\r\n",
+                                                     b"  USB 2.0 and 1.1 (rdcuehci)\r\n    RdcUsbForceBulkOnly: 0 (UAS where supported); default 1 (Bulk-Only)\r\n"))]
+        for key, data in bad:
+            g = dict(f)
+            g[key] = data
+            self.assertIn(name, self.failed(g, "osr2"), key)
+        for gone in ("TSET2.TXT", "TSET3.TXT"):
+            g = dict(f)
+            del g[gone]
+            self.assertIn(name, self.failed(g, "osr2"), gone)
+        # NT runs and the hosted-disk run carry no such steps
+        self.assertNotIn(name, [w for w, _, _ in T.checks("nt40", "ich9", fixture())])
+
+    def test_ehci_driver_keys_on_windows_95(self):
+        # design record 0255: the registry read apart from the Tree
+        name = "rdcuehci settings in the driver keys"
+        f = fixture("osr2")
+        self.assertIn(T.PASS, [v for w, v, _ in T.checks("osr2", "ich9", f) if w == name])
+        bad = [("REG2.TXT", f["REG1.TXT"]),
+               ("REG3.TXT", f["REG2.TXT"]),
+               ("REG1.TXT", ehci_reg(1, 1, 3, len(R.O.LEGS["ich9"]["ctl"])).encode("ascii")),
+               ("REG1.TXT", ehci_reg(1, 0, 3, len(R.O.LEGS["ich9"]["ctl"]) - 1).encode("ascii")),
+               ("REG2.TXT", f["REG2.TXT"].replace(b"end\r\n", b"")),
+               ("REG2.TXT", f["REG2.TXT"].replace(b"RdcUsbVendorConfig=4:1 RdcUsbForceBulkOnly=4:0\r\nend",
+                                                   b"RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:1\r\nend")),
+               ("REG0.TXT", b"SEED failed\r\n"),
+               ("REGF.TXT", b"FALLBACK failed 5\r\n"),
+               ("REG2.TXT", f["REG2.TXT"].replace(b"=4:", b"=3:").replace(b"machine; RdcUsbVendorConfig=3:1 RdcUsbForceBulkOnly=3:0",
+                                                                              b"machine; RdcUsbVendorConfig=4:1 RdcUsbForceBulkOnly=4:0")),
+               ("REG4.TXT", f["REG3.TXT"]),
+               ("REG5.TXT", f["REG4.TXT"]),
+               ("REG4.TXT", f["REG4.TXT"].replace(b"RdcUsbVendorConfig=- RdcUsbForceBulkOnly=4:0", b"RdcUsbVendorConfig=3:big RdcUsbForceBulkOnly=4:0")),
+               ("REG4.TXT", f["REG4.TXT"].replace(b"RdcUsbVendorConfig=- RdcUsbForceBulkOnly=4:0", b"RdcUsbVendorConfig=err5 RdcUsbForceBulkOnly=4:0")),
+               ("REG5.TXT", f["REG5.TXT"].replace(b"RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:0\r\nkey 0001",
+                                                   b"RdcUsbVendorConfig=3:0 RdcUsbForceBulkOnly=4:0\r\nkey 0001")),
+               ("REG2.TXT", f["REG2.TXT"].replace(b"machine;", b"error open 0002 5\r\nmachine;")),
+               ("REG1.TXT", f["REG1.TXT"].replace(b"machine;", b"error enum 2 1018\r\nmachine;")),
+               ("REG2.TXT", f["REG2.TXT"].replace(b"RdcUsbVendorConfig=4:0", b"RdcUsbVendorConfig=-", 1)),
+               ("REG1.TXT", f["REG1.TXT"].replace(b"key 0010", b"key 0002"))]
+        g = dict(f)
+        for n in ("REG1.TXT", "REG2.TXT", "REG3.TXT"):
+            g[n] = f[n].replace(b"machine; RdcUsbVendorConfig=4:1 RdcUsbForceBulkOnly=4:0", b"machine; nokey")
+        self.assertIn(name, self.failed(g, "osr2"))
+        for key, data in bad:
+            g = dict(f)
+            g[key] = data
+            self.assertIn(name, self.failed(g, "osr2"), (key, data))
+        # a controller line given twice, a wrong one first; a value twice in
+        # a line; the machine line twice
+        for bad2 in (b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:1 RdcUsbForceBulkOnly=4:0\r\n" + f["REG2.TXT"],
+                     f["REG2.TXT"].replace(b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0",
+                                           b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:1 RdcUsbVendorConfig=4:0"),
+                     f["REG2.TXT"].replace(b"machine;", b"machine; RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:0\r\nmachine;")):
+            g = dict(f)
+            g["REG2.TXT"] = bad2
+            self.assertNotEqual(bad2, f["REG2.TXT"])
+            self.assertIn(name, self.failed(g, "osr2"), bad2[:80])
+        g = dict(f)
+        g["REG2.TXT"] = f["REG2.TXT"].replace(b"key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=-",
+                                              b"key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=4:1")
+        self.assertNotEqual(g["REG2.TXT"], f["REG2.TXT"])
+        self.assertIn(name, self.failed(g, "osr2"))
+        g = dict(f)
+        del g["REG3.TXT"]
+        self.assertIn(name, self.failed(g, "osr2"))
+        # every listing is held to the list's form, not only the first
+        g = dict(f)
+        g["TSET3.TXT"] = f["TSET3.TXT"][:-2]
+        self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
+        # a controller's line contradicting its row
+        g = dict(f)
+        g["TSET2.TXT"] = f["TSET2.TXT"].replace(b"\r\n    RdcUsbBulkOnlyOwnId",
+                                                b"\r\n      USB Open Host Controller (RDC): 0 (UAS where supported)\r\n    RdcUsbBulkOnlyOwnId", 1)
+        self.assertNotEqual(g["TSET2.TXT"], f["TSET2.TXT"])
+        self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
+        # the right leading number, text saying another value is in force
+        g = dict(f)
+        g["TSET4.TXT"] = f["TSET4.TXT"].replace(b"0 (keep the first configuration)", b"0 (the driver uses 1)")
+        self.assertNotEqual(g["TSET4.TXT"], f["TSET4.TXT"])
+        self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
+        # a USB-tab row under the rdcuehci tab's heading
+        g = dict(f)
+        g["TSET2.TXT"] = f["TSET2.TXT"] + b"    RdcUsbDeviceIsolation (advanced): 0; default 0\r\n"
+        self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
+        self.assertNotIn(name, [w for w, _, _ in T.checks("nt40", "ich9", fixture())])
+        # design record 0255: the scoped write by the shared name
+        on = "rdcuehci scoped write by the shared name"
+        for leg in ("ich9", "ohci"):
+            self.assertIn(T.PASS, [v for w, v, _ in T.checks("osr2", leg, fixture("osr2", leg)) if w == on])
+        f = fixture("osr2")
+        r6 = f["REG6.TXT"]
+        other = r6.replace(b"key 0011 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:0",
+                           b"key 0011 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:1")
+        self.assertNotEqual(other, r6)
+        bad = [("REG6.TXT", f["REG5.TXT"]),                       # nothing written
+               ("REG6.TXT", other),                               # another controller written too
+               ("REG6.TXT", r6.replace(b"RdcUsbForceBulkOnly=4:1", b"RdcUsbForceBulkOnly=3:1")),
+               ("REG6.TXT", r6.replace(b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:0",
+                                       b"key 0010 desc=USB Open Host Controller (RDC); RdcUsbVendorConfig=4:1")),
+               ("REG6.TXT", r6.replace(b"machine; RdcUsbVendorConfig=4:0", b"machine; RdcUsbVendorConfig=4:1")),
+               ("REG6.TXT", r6.replace(b"end\r\n", b"")),
+               ("REG6.TXT", r6.replace(b"machine;", b"error open 0002 5\r\nmachine;")),
+               ("ON.TXT", b"on failed 2\r\n"),
+               ("REG6.TXT", r6.replace(b"key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=-",
+                                       b"key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=4:1")),
+               ("ON.TXT", f["ON.TXT"].replace(b"on 0010", b"on 0001")),
+               ("ON.TXT", f["ON.TXT"].replace(b"on 0010 PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\BUS_00&DEV_1D&FUNC_00",
+                                              b"on 0010 PCI\\VEN_8086&DEV_7020\\BUS_00&DEV_01&FUNC_02")),
+               ("ON.TXT", f["ON.TXT"].replace(b"map 0011 ", b"map 0999 ")),
+               ("ON.TXT", f["ON.TXT"].replace(b"map 0011 ", b"map 0010 ")),
+               ("ON.TXT", f["ON.TXT"].replace(b"map 0011 ", b"mop 0011 ")),
+               ("SETON.TXT", f["SETON.TXT"].replace(b"ehci:RdcUsbForceBulkOnly set", b"RdcUsbForceBulkOnly set")),
+               ("SETON.TXT", f["SETON.TXT"].replace(b" for USB Open Host Controller (RDC).", b".")),
+               ("SETON.TXT", f["SETON.TXT"].replace(b"1 (Bulk-Only)", b"1 (UAS where supported)")),
+               ("SETON.TXT", f["SETON.TXT"].replace(b" for USB Open Host Controller (RDC).", b" for USB 2.0 Enhanced Host Controller (RDC).")),
+               ("EXITS.TXT", f["EXITS.TXT"].replace(b"seton 3", b"seton 1"))]
+        for key, data in bad:
+            g = dict(f)
+            g[key] = data
+            self.assertIn(on, self.failed(g, "osr2"), (key, data))
+        g = dict(f)
+        del g["REG6.TXT"]
+        self.assertIn(on, self.failed(g, "osr2"))
+        # the Tree's 79-column wrap: the result goes on on the next line,
+        # for each of the three descriptions the rdcuehci INF gives
+        for desc in (b"USB Open Host Controller (RDC)", b"USB Universal Host Controller (RDC)",
+                     b"USB 2.0 Enhanced Host Controller (RDC)"):
+            g = dict(f)
+            for n in ("REG5.TXT", "REG6.TXT"):
+                g[n] = f[n].replace(b"key 0010 desc=USB Open Host Controller (RDC);", b"key 0010 desc=" + desc + b";")
+            line = b"ehci:RdcUsbForceBulkOnly set to 1 (Bulk-Only) for " + desc + b"."
+            cut = line.rfind(b" ", 0, 79)
+            g["SETON.TXT"] = line[:cut] + b"\r\n    " + line[cut + 1:] + b"\r\nRestart Windows for this to take effect:\r\n    ehci:RdcUsbForceBulkOnly.\r\n"
+            self.assertNotIn(on, self.failed(g, "osr2"), desc)
+            h = dict(g)
+            h["SETON.TXT"] = g["SETON.TXT"].replace(b"ehci:RdcUsbForceBulkOnly set", b"RdcUsbForceBulkOnly set")
+            self.assertIn(on, self.failed(h, "osr2"), desc)
+            # the scoped line whole, and the USB tab's row set beside it
+            h["SETON.TXT"] = g["SETON.TXT"] + b"RdcUsbForceBulkOnly set to 1 (Bulk-Only).\r\n"
+            self.assertIn(on, self.failed(h, "osr2"), desc)
+            self.assertEqual("the scoped write's result names the USB tab's row",
+                             T.ehci_on_faults(g["ON.TXT"].decode(), g["REG5.TXT"].decode(), g["REG6.TXT"].decode(),
+                                              h["SETON.TXT"].decode(), "3", 4))
+
     def test_runner_source_counts_records_and_checks_its_writes(self):
         src = open(os.path.join(R.I.HERE, "oldtree.c"), encoding="ascii").read()
+        self.assertIn('run("setehci", "/set RdcUsbVendorConfig=0 RdcUsbForceBulkOnly=1"', src)
+        for out in ("A:\\\\TSET2.TXT", "A:\\\\TSET3.TXT", "A:\\\\REG1.TXT", "A:\\\\REG2.TXT", "A:\\\\REG3.TXT"):
+            self.assertIn(out, src)
+        # each output an 8.3 name, as the FAT12 reader looks them up
+        for name in T.OUTPUTS:
+            stem, _, ext = name.partition(".")
+            self.assertTrue(len(stem) <= 8 and len(ext) <= 3, name)
         self.assertIn("if (put(exits, line)) ++records;", src)
         self.assertIn("FlushFileBuffers(h)", src)
         self.assertIn("wsprintfA(line, \"DONE %d\\r\\n\", records)", src)
@@ -503,7 +727,7 @@ class RunnerDoneChecks(unittest.TestCase):
         g = fixture("osr2", offered=True)
         g.update({"EJECT.TXT": b"\x01\x02\x03", "EJECT.ID": b("USB\\" + T.STICK + "\\1"), "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        g["DONE.TXT"] = b"DONE 6\r\n"
+        g["DONE.TXT"] = b"DONE 13\r\n"
         self.assertIn("eject output written", self.failed(g, "osr2"))
         g["EJECT.TXT"] = b"Windows has stopped QEMU USB stick.\r\n"
         self.assertEqual([], self.failed(g, "osr2"))
@@ -526,7 +750,7 @@ class RunnerDoneChecks(unittest.TestCase):
         g = fixture("osr2", offered=True)
         g.update({"EJECT.TXT": b"\0\0", "EJECT.ID": b("USB\\" + T.STICK + "\\1"), "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        g["DONE.TXT"] = b"DONE 6\r\n"
+        g["DONE.TXT"] = b"DONE 13\r\n"
         self.assertIn("eject output written", self.failed(g, "osr2"))
 
     def test_window_footer_and_eject_evidence_are_required_after_done(self):
@@ -539,7 +763,7 @@ class RunnerDoneChecks(unittest.TestCase):
         g = fixture("osr2", offered=True)
         g.update({"EJECT.TXT": b"", "EJECT.ID": b("USB\\" + T.STICK + "\\1"), "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        g["DONE.TXT"] = b"DONE 6\r\n"
+        g["DONE.TXT"] = b"DONE 13\r\n"
         self.assertIn("eject output written", self.failed(g, "osr2"))
         f = fixture()
         f["DONE.TXT"] = b"DONE 99999999999999999999999\r\n"
@@ -569,7 +793,7 @@ class RunnerDoneChecks(unittest.TestCase):
         g = fixture("osr2", offered=True)
         g.update({"EJECT.ID": b("USB\\" + T.STICK + "\\1"), "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.INCOMPLETE + "\n" + T.C.END_NONE + "\n")})
         g["EXITS.TXT"] = g["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        g["DONE.TXT"] = b"DONE 6\r\n"
+        g["DONE.TXT"] = b"DONE 13\r\n"
         self.assertIn("stick after eject", self.failed(g, "osr2"))
         self.assertIn("eject output written", self.failed(g, "osr2"))
 
@@ -708,7 +932,7 @@ class RunnerDoneChecksMore(unittest.TestCase):
     def test_offered_eject_is_mandatory_after_done(self):
         f = fixture("osr2", offered=True)
         f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"gui1 0", b"eject 0\r\nafter 0\r\ngui1 0")
-        f["DONE.TXT"] = b"DONE 6\r\n"
+        f["DONE.TXT"] = b"DONE 13\r\n"
         self.assertEqual([], self.failed(dict(f, **{"EJECT.TXT": b"Windows has stopped QEMU USB stick.\r\n", "EJECT.ID": b("USB\\" + T.STICK + "\\1"),
                                                     "AFTER.TXT": b(T.C.HEAD_USB + "\n" + T.C.END_NONE + "\n")}), "osr2"))
         g = dict(f)

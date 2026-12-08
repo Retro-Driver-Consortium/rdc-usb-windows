@@ -1,7 +1,9 @@
 # Using the drivers
 
-Documents for users: installation, settings, release notes and known limitations. See [Release notes](release-notes.md#the-systems) for the release 1 systems. Windows 98 first edition is supported for ordinary USB and EHCI; booting it from a USB system disk is planned for release 2. Windows 95, Windows NT 3.1 to 4.0 and support through rdc-winwdm are planned for a later release.
+Documents for users: installation, settings, release notes and known limitations. See [Release notes](release-notes.md#the-systems) for the release 1 systems. Windows 98 first edition is supported for ordinary USB and EHCI; booting it from a USB system disk is planned for release 2. Windows 95 and Windows NT 3.1 to 4.0 use rdc-winwdm, which you install first.
 
+- **Draft wording.** [Download readme for 0.1.6.0](readme-0.1.6.0.txt)
+- [Release notes for 0.1.6.0](release-notes-0.1.6.0.md) cover changes since 0.1.5.0 and the known limits.
 - **Draft wording.** [Release notes for 0.1.2.0](release-notes-0.1.2.0.md) cover xHCI storage across standby and the Bulk-Only setting on upgrades.
 
 Setting names use the `RdcUsb` prefix, with area prefixes such as `RdcUsbCm...`, `RdcUsbNet...` and `RdcUsbUas...`.

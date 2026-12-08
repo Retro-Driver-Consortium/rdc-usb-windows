@@ -4,7 +4,7 @@
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
-The download carries a plain-text form of this guide, `INTEGRATE.TXT`, at its root (source: `docs/using/integrate.txt`). Keep the two in step. The download of 0.1.5.0 is cut with the scope `noboot`: it carries no `TXTSETUP.OEM`, no driver disk for text-mode Setup and no `BOOT` folder, so the sections below on the F6 floppy, on `BOOT\SETUP-NT` and on text-mode integration describe builds that carry them and are not for that download. In it, integrate the INFs as Plug and Play drivers.
+The download carries a plain-text form of this guide, `INTEGRATE.TXT`, at its root (source: `docs/using/integrate.txt`). Keep the two in step. From 0.1.5.0 the download is cut with the scope `noboot`: it carries no `TXTSETUP.OEM`, no driver disk for text-mode Setup and no `BOOT` folder, so the sections below on the F6 floppy, on `BOOT\SETUP-NT` and on text-mode integration describe builds that carry them and are not for that download. In it, integrate the INFs as Plug and Play drivers.
 
 ## Which folder
 
@@ -37,11 +37,11 @@ The `95` folder (Windows 95) and the `nt3-4` folder (Windows NT 3.1 to 4.0) are 
 
 On NT 3.51 and NT 4.0 SP1, with rdc-winwdm installed, `tools\rdcuinst\RDCUINST.EXE`, run from a command prompt in the package, installs the drivers from `nt3-4` (`/uninstall` removes them, `/list` shows the plan and changes nothing); the installer's window there shows the same plan and names this command. It stops, changing nothing, where WINUSB's NT driver is installed: uninstall that first.
 
-The `USBDRV\hid\95` and `USBDRV\hid\nt3-4` folders also hold `hidclass.sys`, the HID class stand-in that the installer places; no INF names it.
+The `95` and `nt3-4` folders also hold the storage driver, `rdcumscw.inf` and `rdcumsc.sys` (in `95` with its port driver pair `rdcumsiw.inf` and `rdcumsio.pdr`), which is also the UAS driver on these systems. The `USBDRV\hid\95` and `USBDRV\hid\nt3-4` folders also hold `hidclass.sys`, the HID class stand-in that the installer places; no INF names it.
 
 ## Which drivers are x86 only
 
-The xHCI driver, the connection manager and the networking miniports each have an amd64 INF. The EHCI driver, the helper, `RDCUPFW.SYS` and `rdcuusbd.sys` are x86 only. The folders `95\` and `nt3-4\` hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0.
+The xHCI driver, the connection manager and the networking miniports each have an amd64 INF. The EHCI driver, the helper, `RDCUPFW.SYS` and `rdcuusbd.sys` are x86 only. The folders `95\` and `nt3-4\` hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0; in each, as in the other family folders, the connection manager is in `cm\` and Thunderbolt networking in `cm\tbnet\`.
 
 ## The class INFs
 

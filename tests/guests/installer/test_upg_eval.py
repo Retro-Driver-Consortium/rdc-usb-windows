@@ -1413,5 +1413,210 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual(self.check('no-stale-inf'), 'NOT-READ')
 
 
+class RollbackOut(unittest.TestCase):
+    """Issue 0089: the forced-failure leg's own check."""
+
+    ARP_OUT = 'Software\\x\t\tabsent\t2\n'
+    ARP_DENIED = 'Software\\x\t\tabsent\t5\n'
+    ARP_IN = 'Software\\x\tDisplayName\tsz\txHCI98\n'
+    FAIL = ("finish: upgrade: check: a filter list names one of xHCI98's filters, or was not read\n"
+            'finish: upgrade rollback: apply failed: PCI\\VEN_1B21&DEV_1042\\0\n'
+            'finish: upgrade: stopped after 3 attempts; state rollback failed\n')
+    RUN ='run\tHKLM\tSoftware\\Run\txHCI98 USB Tree\t"C:\\XHCI98\\XHCITR64.EXE" /tray\n'
+    REG = 'read\trun\t1\nread\tprocess\t1\n'
+
+    def judge(self, logs):
+        return U._gate_rollback_out({'force_rollback_fail': True}, lambda n: logs.get(n, ''))
+
+    def whole(self, **over):
+        logs = {'F1SETUP.LOG': self.FAIL, 'F1ARP.TXT': self.ARP_OUT, 'A0ARP.TXT': self.ARP_OUT,
+                'F1REG.TXT': self.REG, 'A0REG.TXT': self.REG}
+        logs.update(over)
+        return self.judge({k: v for k, v in logs.items() if v is not None})
+
+    def test_out(self):
+        status, _ = self.whole()
+        self.assertIs(status, True)
+        status, detail = self.whole(**{'A0REG.TXT': None})
+        self.assertIsNone(status, 'a start whose Run values were not read decides nothing')
+        self.assertIn("'A0'", detail)
+
+    def test_boots_from_snapshots(self):
+        # A start with a registry snapshot and no Setup log is still read.
+        status, detail = self.whole(**{'F2REG.TXT': self.REG + self.RUN, 'F2ARP.TXT': self.ARP_OUT})
+        self.assertIs(status, False)
+        self.assertIn("'F2'", detail)
+        status, detail = self.whole(**{'F2REG.TXT': self.REG})
+        self.assertIsNone(status, 'its uninstall key not read')
+        self.assertIn("'F2'", detail)
+
+    def test_not_spent(self):
+        status, detail = self.whole(**{'F1SETUP.LOG': self.FAIL.rsplit('finish: upgrade: stopped', 1)[0]})
+        self.assertIsNone(status, 'the attempts not spent: nothing decided')
+        self.assertIn('not spent', detail)
+
+    def test_start_missing_whole(self):
+        logs = {'F1SETUP.LOG': self.FAIL, 'F1ARP.TXT': self.ARP_OUT, 'A0ARP.TXT': self.ARP_OUT,
+                'F1REG.TXT': self.REG, 'A0REG.TXT': self.REG}
+        status, detail = U._gate_rollback_out({'force_rollback_fail': True, 'boots': {'F1': {}, 'F2': {}}},
+                                              lambda n: logs.get(n, ''))
+        self.assertIsNone(status, 'a start the receipt lists, with nothing read')
+        self.assertIn("'F2'", detail)
+
+    def test_start_without_snapshot(self):
+        status, detail = self.whole(**{'F2SETUP.LOG': self.FAIL, 'F2ARP.TXT': self.ARP_IN})
+        self.assertIs(status, False, 'a start with the uninstall entry back, its snapshot missing')
+        status, detail = self.whole(**{'F2SETUP.LOG': self.FAIL, 'F2ARP.TXT': self.ARP_OUT})
+        self.assertIsNone(status, 'its Run values not read')
+        self.assertIn("'F2'", detail)
+
+    def test_process_unread(self):
+        status, detail = self.whole(**{'F1REG.TXT': 'read\trun\t1\nread\tprocess\t0\n'})
+        self.assertIsNone(status, 'a start whose process list was not read decides nothing')
+        self.assertIn("'F1'", detail)
+
+    def test_tree_running(self):
+        status, _ = self.whole(**{'F1REG.TXT': self.REG + 'process\tC:\\XHCI98\\XHCITR64.EXE\n'})
+        self.assertIs(status, False, 'the Tree running at a start')
+
+    def test_back(self):
+        status, _ = self.whole(**{'A0ARP.TXT': self.ARP_IN})
+        self.assertIs(status, False)
+        status, _ = self.whole(**{'A0REG.TXT': self.REG + self.RUN})
+        self.assertIs(status, False)
+
+    def test_arp_errors(self):
+        status, detail = self.whole(**{'A0ARP.TXT': self.ARP_DENIED})
+        self.assertIsNone(status, 'a key not opened for another reason is not read')
+        self.assertIn("'A0'", detail)
+        self.assertEqual(U._gate_arp_state(self.ARP_OUT), 'absent')
+        self.assertEqual(U._gate_arp_state(self.ARP_IN), 'present')
+        self.assertIsNone(U._gate_arp_state(''))
+        self.assertIsNone(U._gate_arp_state(self.ARP_IN + 'Software\\x\\y\t\tabsent\t5\n'))
+
+    def test_premise(self):
+        status, detail = self.whole(**{'F1SETUP.LOG': 'finish: upgrade: check passed\n'})
+        self.assertIsNone(status)
+        self.assertIn('premise not reached', detail)
+        other = ("finish: upgrade: check: a service of xHCI98's is running, or not read\n"
+                 'finish: upgrade rollback: apply failed: PCI\\VEN_1B21\n')
+        status, _ = self.whole(**{'F1SETUP.LOG': other})
+        self.assertIsNone(status, 'another check failing is not the premise')
+        status, _ = self.whole(**{'F1SETUP.LOG': self.FAIL.replace('PCI\\VEN', 'Software\\VEN')})
+        self.assertIsNone(status, 'a restore failing on a value, not the controller')
+        status, _ = self.judge({'F1SETUP.LOG': self.FAIL, 'F1ARP.TXT': self.ARP_OUT})
+        self.assertIsNone(status, 'no start read by its registry snapshot')
+
+
+class StreamsOffOwner(unittest.TestCase):
+    """Issue 0089, streams off: the drive's Bulk-Only identity and its USBSTOR disk."""
+
+    BOT = 'usb\\vid_174c&pid_5106\\x98uas01&bot'
+    DISK = 'usbstor\\disk&ven_storejet&prod_transcend&rev_0\\x98uas01&0'
+    SCSI = 'scsi\\disk&ven_storejet&prod_transcend\\1&0'
+
+    def owner(self, disk, expected):
+        branch = {self.BOT: ((), True, ''), disk: ((self.BOT,), True, '')}
+        devs = {self.BOT: {'binding': 'C:\\Windows\\system32\\drivers\\USBSTOR.SYS'},
+                disk: {'binding': 'C:\\Windows\\system32\\drivers\\disk.sys'}}
+        return U._gate_uas_owner('A1', 'read\tenum\t1\n', {'x': 1}, branch, [self.BOT], devs,
+                                 expected, False)[0]
+
+    def test_usbstor_disk(self):
+        self.assertIs(self.owner(self.DISK, 'usbstor'), True)
+        self.assertIs(self.owner(self.DISK, 'rdcuas'), False, 'a USBSTOR disk is not a UAS disk')
+        branch = {self.BOT: ((), True, ''), self.SCSI: ((self.BOT,), True, '')}
+        self.assertEqual(U._gate_uas_disks(branch, [self.BOT], False, True), [])
+        self.assertEqual(U._gate_uas_disks(branch, [self.BOT], False), [self.SCSI])
+
+
+class UasRedo(unittest.TestCase):
+    """Issue 0089, the maintainers' decision refining Q2258: the drive reinstalled."""
+
+    ARP_OUT = 'Software\\x\t\tabsent\t2\n'
+    ARP_IN = 'Software\\x\tDisplayName\tsz\txHCI98\n'
+    NOTED = ('finish: upgrade: check: UAS parent USB\\VID_46F4&PID_0003\\X98UAS01 not working '
+             'on rdcuas: binding rdcuas, state 0, status 0x01806400, problem 39; Windows '
+             "installs it again after xHCI98's removals, no rollback\n")
+    REMOVED = ('finish: upgrade: UAS drive USB\\VID_46F4&PID_0003\\X98UAS01: device node removed; '
+               'parent USB\\ROOT_HUB30\\4&1&0\n')
+    READY = ("finish: upgrade: UAS drives ready: the xhciuas service gone, no INF of xHCI98's left\n"
+             'finish: upgrade: UAS drive USB\\VID_46F4&PID_0003\\X98UAS01: USB\\ROOT_HUB30\\4&1&0 '
+             're-enumerated: 0x00000000\n')
+    AGAIN = 'finish: upgrade: UAS drive USB\\VID_46F4&PID_0003\\X98UAS01 reinstalled by Windows\n'
+    DONE = ('finish: upgrade: done; the log lists any xHCI98 settings that were changed; UAS drive '
+            'USB\\VID_46F4&PID_0003\\X98UAS01 reinstalled by Windows\n')
+    REG = 'read\trun\t1\nread\tprocess\t1\n'
+
+    def judge(self, **over):
+        logs = {'F1SETUP.LOG': self.NOTED + self.REMOVED + self.READY + self.AGAIN + self.DONE,
+                'F1REG.TXT': self.REG, 'F1ARP.TXT': self.ARP_OUT, 'A0ARP.TXT': self.ARP_OUT,
+                'A0REG.TXT': self.REG}
+        logs.update(over)
+        logs = {k: v for k, v in logs.items() if v is not None}
+        return U._gate_uas_redo({'force_uas_fail': True}, lambda n: logs.get(n, ''))
+
+    def test_reinstalled(self):
+        status, _ = self.judge()
+        self.assertIs(status, True)
+
+    def test_premise(self):
+        status, detail = self.judge(**{'F1SETUP.LOG': self.REMOVED + self.AGAIN + self.DONE})
+        self.assertIsNone(status)
+        self.assertIn('premise not reached', detail)
+        status, _ = self.judge(**{'F1SETUP.LOG': self.NOTED.replace('problem 39', 'problem 0')
+                                  + self.REMOVED + self.AGAIN + self.DONE})
+        self.assertIsNone(status, 'no problem code: not the forced failure')
+        status, _ = self.judge(**{'F1REG.TXT': None})
+        self.assertIsNone(status, 'no start read by its registry snapshot')
+
+    def test_failures(self):
+        rolled = 'finish: upgrade journal: rolling back;0;r;x\n'
+        for logs, why in (
+                ({'F1SETUP.LOG': self.NOTED + rolled + self.REMOVED + self.AGAIN + self.DONE},
+                 'a rollback'),
+                ({'F1SETUP.LOG': self.NOTED + self.REMOVED + self.DONE}, 'not reinstalled'),
+                ({'F1SETUP.LOG': self.NOTED + self.AGAIN + self.DONE}, 'no node removed'),
+                ({'F1SETUP.LOG': self.NOTED + self.REMOVED + self.AGAIN}, 'not in the result'),
+                ({'A0ARP.TXT': self.ARP_IN}, 'the uninstall entry back')):
+            status, _ = self.judge(**logs)
+            self.assertIs(status, False, why)
+
+    def test_ready_and_reenumerated(self):
+        for ready, why in (('', 'no readiness or re-enumeration'),
+                           (self.READY.replace('0x00000000', '0x0000000D'), 're-enumeration failed'),
+                           (self.READY.split('\n', 1)[1], 'not ready')):
+            status, _ = self.judge(**{'F1SETUP.LOG': self.NOTED + self.REMOVED + ready + self.AGAIN
+                                      + self.DONE})
+            self.assertIs(status, False, why)
+
+    def test_same_drive_in_order(self):
+        other = lambda text: text.replace('X98UAS01', 'OTHER01')
+        status, _ = self.judge(**{'F1SETUP.LOG': self.NOTED + other(self.REMOVED + self.AGAIN
+                                                                    + self.DONE)})
+        self.assertIs(status, False, 'another drive removed and reinstalled')
+        status, _ = self.judge(**{'F1SETUP.LOG': self.REMOVED + self.AGAIN + self.NOTED + self.DONE})
+        self.assertIs(status, False, 'removed and reinstalled before the check noted it')
+        early = self.NOTED + self.READY + self.REMOVED + self.AGAIN + self.DONE
+        status, _ = self.judge(**{'F1SETUP.LOG': early, 'F2SETUP.LOG': early,
+                                  'F2REG.TXT': self.REG, 'F2ARP.TXT': self.ARP_OUT})
+        self.assertIs(status, False, 'ready before the removal, in two copies of the log')
+
+    def test_tree_at_a0(self):
+        status, _ = self.judge(**{'A0REG.TXT': self.REG + 'process\tC:\\XHCI98\\XHCITR64.EXE\n'})
+        self.assertIs(status, False, 'the Tree running at the first start after')
+
+    def test_tree_back_at_a_start(self):
+        run = 'run\tHKLM\tSoftware\\Run\txHCI98 USB Tree\t"C:\\XHCI98\\XHCITR64.EXE" /tray\n'
+        status, detail = self.judge(**{'F1REG.TXT': self.REG + run})
+        self.assertIs(status, False, 'the Tree registered at the finish')
+        self.assertIn("Tree at ['F1']", detail)
+
+    def test_unread(self):
+        status, detail = self.judge(**{'A0ARP.TXT': None})
+        self.assertIsNone(status)
+        self.assertIn("'A0'", detail)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

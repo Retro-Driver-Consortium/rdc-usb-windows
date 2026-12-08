@@ -160,6 +160,36 @@ TR_U32 tr_hc_count(void);
 #define TR_HCW_MSG4_LOST        282UL
 TR_U32 tr_msg4_claimed_irq(const unsigned char *ctr, size_t n);
 
+/* Task 12.10 (design record 0256): the xHCI interface version of a
+ * controller rdcuxhci runs, for its details' "Specification:" line. Read
+ * from the counter block (n bytes) of the query's answer, the words of
+ * task 38.11 that the snapshot's "controller version" section reads:
+ * HciVersions, bits 15:0 the HCIVERSION register as read and 31:16 the
+ * version the driver decoded (they differ where the test build's
+ * RdcUsbQemuHciVersion stood in for the register); HciVersionPolicy, bit
+ * 20 that override applied and bit 21 the versions read. The words are
+ * XHCIHC_COUNTERS', held to it by test_trlog. answered 0 when the query
+ * did not answer; a block of 0 bytes is the logging level Off, which
+ * serves no counters. The text, without its label, into out. */
+#define TR_HCW_HCI_VERSIONS     173UL
+#define TR_HCW_HCI_POLICY       175UL
+#define TR_HCI_POLICY_OVERRIDE  0x00100000UL
+#define TR_HCI_POLICY_READ      0x00200000UL
+void tr_hci_version_text(int answered, const unsigned char *ctr, size_t n,
+                         char *out, size_t cap);
+
+/* An HCIVERSION value (xHCI 1.2, section 5.3.2: binary-coded decimal,
+ * major in 15:8, minor in 7:0) as "1.00": 1. 0 where out is NULL or cap 0
+ * (nothing written), and, with out emptied, where v is above FFFFh, a
+ * digit is not decimal or cap has no room for the whole text and its end
+ * (5 bytes, 6 for a major of two digits). */
+int tr_hci_bcd(TR_U32 v, char *out, size_t cap);
+
+/* The same line for an xHCI controller another driver runs (driver its
+ * name as the row shows it): the Tree has no way of its own to read the
+ * register there, so the version is said to be not known. */
+void tr_hci_other_text(const char *driver, char *out, size_t cap);
+
 /* ---- xhci98.sys: a held port (roadmap-usb4 task 49.43) -----------------
  *
  * The driver's tolerance holds a root or hub port after repeated failures

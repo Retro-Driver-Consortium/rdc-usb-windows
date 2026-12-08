@@ -3714,10 +3714,10 @@ static int confirm(const char *what) { (void)what; return 1; }
 static int w95_helper_ready(void) { return 1; }
 static int w95_helper_stopped(void) { return 0; }
 static int w95_helper_job(int job, const char *id, const char *desc,
-                          const char *inf, int force, int nocopy,
-                          char *detail, size_t cap)
+                          const char *inf, const char *classId, int force,
+                          int nocopy, char *detail, size_t cap)
 {
-    (void)job; (void)id; (void)desc; (void)inf; (void)force; (void)nocopy;
+    (void)job; (void)id; (void)desc; (void)inf; (void)classId; (void)force; (void)nocopy;
     (void)detail; (void)cap;
     return 0;
 }
@@ -3904,6 +3904,9 @@ static const struct {
 #define api removalApi
 #define upg_started removal_started
 #define inst_upg_x98_uas_child removal_uas_child
+/* Issue 0089: set only around a UAS drive's reinstall (record 0056, section
+ * 11); never here. */
+static int upgRedoForce;
 #include "ext_eng_upgrade_removal.h"
 #undef inst_upg_x98_uas_child
 #undef upg_started

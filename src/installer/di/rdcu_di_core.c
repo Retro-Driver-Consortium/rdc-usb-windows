@@ -470,6 +470,7 @@ static void di_cmd_clear(DI_CMD *cmd)
     cmd->devid[0] = '\0';
     cmd->inf[0] = '\0';
     cmd->section[0] = '\0';
+    cmd->classid[0] = '\0';
     cmd->flags = 0;
     cmd->why = "";
 }
@@ -565,6 +566,10 @@ static int di_line_is(const DI_TOK *t, int n, const char *key, int words)
  *                                 (design record 0057, question 1333)
  *   INF <inf path>                install
  *   SECTION <install section>    install, optional
+ *   CLASSID <hardware id>        install, optional, not with SECTION: the
+ *                                 model the class route takes when the
+ *                                 compatible list is empty, on Windows 95
+ *                                 (design record 0257)
  *   FLAGS <flag> [<flag> [<flag>]]  install, optional: force, quiet,
  *                                 nocopy (each at most once)
  *   END
@@ -688,6 +693,18 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
         }
         p = di_line(p, t, DI_MAX_TOKENS, &n);
     }
+    if (cmd->job == DI_JOB_INSTALL && n >= 1 && di_tok_is(&t[0], "CLASSID")) {
+        /* The class route selects by the node's hardware id alone, so a job
+         * naming a section with it is refused (design record 0257). */
+        if (n != 2 || cmd->section[0] != '\0' ||
+            !di_copy(cmd->classid, sizeof cmd->classid, t[1].p, t[1].n)) {
+            cmd->classid[0] = '\0';
+            cmd->job = DI_JOB_NONE;
+            cmd->why = "classid";
+            return DI_PARSE_COMMAND;
+        }
+        p = di_line(p, t, DI_MAX_TOKENS, &n);
+    }
     if (cmd->job == DI_JOB_INSTALL && n >= 1 && di_tok_is(&t[0], "FLAGS")) {
         if (n < 2 || n > 4) {
             cmd->job = DI_JOB_NONE;
@@ -804,6 +821,14 @@ int di_inf_dir(const char *inf, char *out, unsigned size)
 int di_section_match(const char *requested, const char *actual)
 {
     return requested[0] != '\0' && actual != 0 && di_ieq(requested, actual);
+}
+
+int di_class_node(const char *classid, const char *hwid,
+                  const char *atom_text, const char *inf)
+{
+    return classid != 0 && classid[0] != '\0' && hwid != 0 &&
+           atom_text != 0 && inf != 0 && di_ieq(classid, hwid) &&
+           di_same_inf(atom_text, inf);
 }
 
 /*

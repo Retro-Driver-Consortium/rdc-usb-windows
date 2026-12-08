@@ -133,7 +133,7 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     KeQuerySystemTime(&now);
     HcdImageTimeLow = now.LowPart;
     HcdImageTimeHigh = (ULONG)now.HighPart;
-    HcdPoolInit();
+    HcdPoolInit(RegistryPath);
     /* The boot ledger of the DMA memory controllers could name
      * (rdcu_hcd_dma.c), before any controller is added: one for the image,
      * since a controller removed and found again is a new FDO. */

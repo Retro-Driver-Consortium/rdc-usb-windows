@@ -42,7 +42,9 @@
 #define LEFT_MAX    700     /* items of one plan; more stops the plan   */
 
 /* The kinds of leftover, in the order they are removed. */
-#define LEFT_RUN        1   /* xHCI98's Tree at login (Run value)       */
+#define LEFT_RUN        1   /* xHCI98's Tree at login (Run value), its
+                               turned-off copy in Run- (98 SE and ME)
+                               and its start-up approval (8 and 10)    */
 #define LEFT_DEVPATH    2   /* 98 SE and ME: a folder named by
                                DevicePath                               */
 #define LEFT_CDDB_FILT  3   /* xhcicm in a CriticalDeviceDatabase entry's
@@ -62,6 +64,10 @@
 #define LEFT_RECVAL     13  /* a value of Software\xhci98               */
 #define LEFT_RECKEY     14  /* a subkey of Software\xhci98              */
 #define LEFT_RECROOT    15  /* Software\xhci98 itself, once empty       */
+#define LEFT_RUNOFF     16  /* msconfig's copy of xHCI98's turned-off
+                               Run value, a key of its store (2000 to
+                               7); last by its number, as nothing reads
+                               it                                       */
 
 /* What one removal came to. */
 #define LEFT_GONE       1   /* removed, or already gone                 */
@@ -174,6 +180,15 @@ void inst_left_plan(const LEFT_IO *io, int verdict, LEFT_PLAN *plan);
  * the plan is made without the guard's verdict. Called by the upgrade's
  * removals alone, never by a Setup run's offer. */
 void inst_left_plan_upgrade(const LEFT_IO *io, LEFT_PLAN *plan);
+
+/* How many of xHCI98's INFs the INF folder still holds (oem*.inf, in use or
+ * not), each named in the log; -1 when the folder or an INF was not read.
+ * Before a UAS drive is re-enumerated (design record 0056, section 11). */
+int inst_left_x98_infs(const LEFT_IO *io);
+
+/* The INF at path is xHCI98's (as the leftover plan reads one): 1 so; 0
+ * not, or absent; -1 not read. */
+int inst_left_inf_is_x98(const LEFT_IO *io, const char *path);
 
 /* A line a person reads: what was found, or "" when nothing. */
 void inst_left_summary(const LEFT_PLAN *plan, char *buf, size_t cap);

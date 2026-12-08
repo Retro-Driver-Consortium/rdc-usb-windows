@@ -2548,5 +2548,41 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(exc.exception.code, 2)
 
 
+class Issue0089Legs(unittest.TestCase):
+    """Issue 0089's legs carry their flags and their own checks through the runner's
+    verdict, the gate's leg list and the offline replay."""
+
+    def test_required_checks(self):
+        import legs_x98
+        legs = {leg["id"]: leg for leg in legs_x98.expand(HERE / "x98" / "legs.json", True)}
+        self.assertEqual(legs["x98-7x64-present-rbfail"]["required_checks"],
+                         list(legs_x98.FORCE_RB_CHECKS))
+        nostreams = legs["x98-7x64-present-nostreams"]["required_checks"]
+        self.assertNotIn("tree-eject", nostreams)
+        self.assertIn("uas-bound", nostreams)
+        self.assertIn("tree-eject", legs["x98-7x64-present"]["required_checks"])
+        self.assertEqual(legs["x98-7x64-present-uasredo"]["required_checks"],
+                         legs["x98-7x64-present"]["required_checks"] + ["uas-reinstalled"])
+
+    def test_replay_carries_flags(self):
+        definitions = json.loads((HERE / "x98" / "legs.json").read_text(encoding="ascii"))
+        for name, key in (("7x64-present-nostreams", "streams_off"),
+                          ("7x64-present-rbfail", "force_rollback_fail"),
+                          ("7x64-present-uasredo", "force_uas_fail"),
+                          ("7x64-present", None)):
+            seen = {}
+
+            def gate_checks(rec, log, seen=seen):
+                seen.update(rec)
+                return {}
+
+            engine = SimpleNamespace(gate_checks=gate_checks, gate_trigger=lambda text: None,
+                                     gate_xp_signing_wait=lambda *a: False)
+            with tempfile.TemporaryDirectory() as tmp:
+                judge_x98.reading(Path(tmp), definitions[name], engine)
+            for flag in ("streams_off", "force_rollback_fail", "force_uas_fail"):
+                self.assertIs(seen.get(flag, False), flag == key, (name, flag))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

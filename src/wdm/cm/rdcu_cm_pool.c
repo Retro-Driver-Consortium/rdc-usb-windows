@@ -44,8 +44,10 @@
  * NT 6.2 on, so Driver Verifier's code integrity checks, and the memory
  * integrity they test for, find no executable pool (roadmap-usb4 task
  * 45.63); NonPagedPool, the only nonpaged type they have, on Windows 98,
- * ME and 2000 to 7. The kernel's shared data page is read on Vista and
- * later alone: Windows 98 and ME have no such page, and what it holds on
+ * ME and 2000 to 7. The kernel's shared data page is read where WDM 6.0 is
+ * answered, and there only through CmPageVersion: on the NT kernel by fact
+ * and not on NT 3.1 to 4.0. Windows 95, 98 and ME have no such page, and
+ * rdc-winwdm's 6.00 option answers WDM 6.0 there too; what it holds on
  * NT 3.x is not known (design record 0025, section 5).
  */
 #define CM_POOL_NX ((POOL_TYPE)512)
@@ -54,8 +56,8 @@ static POOL_TYPE CmPoolNonPaged = NonPagedPool;
 
 /* DriverEntry, before the first allocation. PASSIVE_LEVEL. */
 /* IRQL: PASSIVE_LEVEL; no lock; writes CmPoolNonPaged once. Its one caller
- * is DriverEntry (rdcu_cm_entry.c), before the first allocation, with
- * nothing held. */
+ * is DriverEntry (rdcu_cm_entry.c), after CmReadOldNt and before the first
+ * allocation, with nothing held. */
 VOID CmPoolInit(VOID)
 {
     ULONG major;
@@ -64,8 +66,9 @@ VOID CmPoolInit(VOID)
     if (!IoIsWdmVersionAvailable(6, 0)) {
         return;
     }
-    major = SharedUserData->NtMajorVersion;
-    minor = SharedUserData->NtMinorVersion;
+    if (!CmPageVersion(&major, &minor)) {
+        return;
+    }
     if (major > 6 || (major == 6 && minor >= 2)) {
         CmPoolNonPaged = CM_POOL_NX;
     }

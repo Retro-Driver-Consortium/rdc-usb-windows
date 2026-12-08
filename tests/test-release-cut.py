@@ -1450,6 +1450,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         payload.write_bytes(b"fixture")
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        names |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
         path = self.work / "rdc-usb-windows-1.2.3.4.zip"
 
         def run(label, data):
@@ -1515,6 +1516,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         payload.write_bytes(b"fixture")
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        names |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
         base = self.with_guide(dict.fromkeys(names, payload))
         path = self.work / "rdc-usb-windows-1.2.3.4.zip"
         stamp = date(2024, 1, 2)
@@ -1551,6 +1553,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         payload.write_bytes(b"fixture")
         current = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         current |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        current |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
         stamp = date(2024, 1, 2)
 
         def run(version, names, label):
@@ -1819,6 +1822,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         payload.write_bytes(b"fixture")
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
+        names |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
         out = self.work / "out"
         out.mkdir()
         archive = out / "rdc-usb-windows-1.2.3.4.zip"

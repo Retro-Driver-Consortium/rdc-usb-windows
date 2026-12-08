@@ -8,6 +8,7 @@
 
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_upg.h"
+#include "rdcu_inst_x98.h"
 
 /* ---- small helpers --------------------------------------------------------- */
 
@@ -1078,6 +1079,32 @@ int inst_upg_stage1(JRN *j, const UPG_STEP *steps, unsigned count,
             }
             strcpy(upgE.New, s->New != NULL ? s->New : UPG_UAS_OURS);
             break;
+        case UPG_R_TREEOFF: {
+            static char cmd[JRN_DATA_CHARS / 2];
+            static unsigned char raw[JRN_DATA_CHARS / 2];
+            unsigned long vt = 0;
+            size_t vn = 0;
+            int own = 0;
+
+            if (strcmp(upgCur, "-") == 0) {
+                continue;               /* absent */
+            }
+            if (s->Kind == JRN_K_OTHER) {
+                own = inst_upg_copy_text(upgCur, "command", cmd,
+                                         sizeof(cmd)) == 1 &&
+                      inst_x98_run_is_theirs(cmd);
+            } else if (inst_upg_value_bytes(upgCur, &vt, raw, sizeof(raw) - 1,
+                                            &vn) &&
+                       (vt == 1 || vt == 2)) {
+                raw[vn] = 0;
+                own = inst_x98_run_is_theirs((const char *)raw);
+            }
+            if (!own) {
+                continue;               /* not xHCI98's: left */
+            }
+            strcpy(upgE.New, "-");
+            break;
+        }
         case UPG_R_SET:
             if (s->New == NULL || strlen(s->New) >= sizeof(upgE.New)) {
                 why_set(why, cap, "no data for: ", s->Target);
@@ -1250,15 +1277,72 @@ unsigned inst_upg_tail_steps(int nt, UPG_STEP *steps, unsigned cap)
                 "System\\CurrentControlSet\\Services\\VxD\\XHCIPFW|StaticVxD",
                 "-");
     }
-    /* Step 9: the Tree's value at login, the uninstall entry. */
+    /* Step 9: the Tree's value at login, the copies a turned-off entry
+     * leaves of it (an absent one is skipped, a deleted one restored by
+     * the rollback as it was), the uninstall entry. */
     UPG_ADD(UPG_R_SET, JRN_K_VALUE,
             "Software\\Microsoft\\Windows\\CurrentVersion\\Run|"
-            "xHCI98 USB Tree", "-");
+            UPG_TREE_NAME, "-");
+    if (nt) {
+        UPG_ADD(UPG_R_SET, JRN_K_VALUE, UPG_TREE_APPROVED "|" UPG_TREE_NAME,
+                "-");
+        UPG_ADD(UPG_R_TREEOFF, JRN_K_OTHER, "key|" UPG_TREE_OFF_NT, "-");
+    } else {
+        UPG_ADD(UPG_R_TREEOFF, JRN_K_VALUE, UPG_TREE_OFF_9X "|" UPG_TREE_NAME,
+                "-");
+    }
     UPG_ADD(UPG_R_SET, JRN_K_OTHER,
             "key|Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
             "xhci98", "-");
 #undef UPG_ADD
     return n;
+}
+
+int inst_upg_late_target(int kind, const char *target)
+{
+    UPG_STEP s[UPG_TAIL_MAX];
+    unsigned n;
+    unsigned i;
+    int nt;
+
+    if (target == NULL) {
+        return 0;
+    }
+    /* Step 9's entries of either family: the steps from the Tree's Run
+     * value on. */
+    for (nt = 0; nt <= 1; nt++) {
+        n = inst_upg_tail_steps(nt, s, UPG_TAIL_MAX);
+        for (i = 0; i < n; i++) {
+            if (strcmp(s[i].Target, "Software\\Microsoft\\Windows\\"
+                                    "CurrentVersion\\Run|" UPG_TREE_NAME)
+                    == 0) {
+                break;
+            }
+        }
+        for (; i < n; i++) {
+            if (s[i].Kind == kind && eq_i(s[i].Target, target)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+unsigned inst_upg_tail_part(int nt, int late, UPG_STEP *steps, unsigned cap)
+{
+    UPG_STEP all[UPG_TAIL_MAX];
+    unsigned n = inst_upg_tail_steps(nt, all, UPG_TAIL_MAX);
+    unsigned i;
+    unsigned k = 0;
+
+    for (i = 0; i < n; i++) {
+        if (!inst_upg_late_target(all[i].Kind, all[i].Target) == !late) {
+            if (k < cap) {
+                steps[k++] = all[i];
+            }
+        }
+    }
+    return k;
 }
 
 int inst_upg_theirs(const char *name)
@@ -1271,6 +1355,234 @@ int inst_upg_ours(const char *name)
 {
     return name != NULL && (eq_i(name, UPG_SVC_OURS) ||
                             eq_i(name, UPG_CM_OURS));
+}
+
+int inst_upg_uas_sample(const char *binding, int state, int last)
+{
+    /* Absent: nothing of it runs, on either stack, whatever its key reads. */
+    if (state == UPG_DEV_ABSENT) {
+        return UPG_UAS_PASSED;
+    }
+    if (binding != NULL && state == UPG_DEV_STARTED &&
+        eq_i(binding, UPG_UAS_OURS)) {
+        return UPG_UAS_PASSED;
+    }
+    if (!last) {
+        return UPG_UAS_WAIT;
+    }
+    /* A UAS drive is never a reason to give every controller back to
+     * xHCI98 (the maintainers' decision refining Q2258): one still on
+     * xhciuas, one on rdcuas that did not start, or one not read, is
+     * reinstalled by Windows after xHCI98's removals (design record 0056,
+     * section 11). */
+    if (binding == NULL || state == UPG_DEV_UNREAD ||
+        eq_i(binding, UPG_UAS_THEIRS) || eq_i(binding, UPG_UAS_OURS)) {
+        return UPG_UAS_REINSTALL;
+    }
+    return UPG_UAS_ACCEPTED;
+}
+
+/* ---- the UAS drives Windows reinstalls (record 0056, section 11) ---------- */
+
+#define UPG_REDO_ID 512             /* an id or a parent, at most  */
+
+static int redo_usable(const char *s)
+{
+    return strchr(s, '|') == NULL && strchr(s, ';') == NULL;
+}
+
+/* Where entry i starts in list and how long it is (its ';' included); 0
+ * none. */
+static const char *redo_at(const char *list, unsigned i, size_t *len)
+{
+    const char *p = list;
+    const char *end;
+
+    for (;;) {
+        if (*p == '\0') {
+            return NULL;
+        }
+        end = strchr(p, ';');
+        if (end == NULL) {
+            *len = strlen(p);
+            return i == 0 ? p : NULL;
+        }
+        if (i == 0) {
+            *len = (size_t)(end - p) + 1;
+            return p;
+        }
+        i--;
+        p = end + 1;
+    }
+}
+
+int inst_upg_redo_get(const char *list, unsigned i, char *mark, char *id,
+                      size_t idCap, char *parent, size_t parentCap)
+{
+    size_t len;
+    const char *p = redo_at(list, i, &len);
+    const char *a;
+    const char *b;
+
+    if (p == NULL) {
+        return 0;
+    }
+    if (len < 4 || p[len - 1] != ';' || p[1] != '|') {
+        return -1;
+    }
+    a = p + 2;
+    b = memchr(a, '|', len - 2);
+    if (b == NULL || b == a || (size_t)(b - a) >= idCap ||
+        (size_t)(p + len - 1 - (b + 1)) >= parentCap) {
+        return -1;
+    }
+    *mark = p[0];
+    memcpy(id, a, (size_t)(b - a));
+    id[b - a] = '\0';
+    memcpy(parent, b + 1, (size_t)(p + len - 1 - (b + 1)));
+    parent[p + len - 1 - (b + 1)] = '\0';
+    return 1;
+}
+
+static int redo_find(const char *list, const char *id, unsigned *at)
+{
+    char mark;
+    char got[UPG_REDO_ID];
+    char parent[UPG_REDO_ID];
+    unsigned i;
+    int r;
+
+    for (i = 0; (r = inst_upg_redo_get(list, i, &mark, got, sizeof(got),
+                                       parent, sizeof(parent))) != 0; i++) {
+        if (r == 1 && eq_i(got, id)) {
+            *at = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int inst_upg_redo_add(char *list, size_t cap, const char *id)
+{
+    unsigned at;
+    size_t used = strlen(list);
+
+    if (id[0] == '\0' || !redo_usable(id) || strlen(id) >= UPG_REDO_ID) {
+        return 0;
+    }
+    if (redo_find(list, id, &at)) {
+        return 1;
+    }
+    if (used + strlen(id) + 5 > cap) {
+        return 0;
+    }
+    sprintf(list + used, "%c|%s|;", UPG_REDO_NOTED, id);
+    return 1;
+}
+
+int inst_upg_redo_set(char *list, size_t cap, const char *id, char mark,
+                      const char *parent)
+{
+    char out[UPG_REDO_CHARS];
+    char m;
+    char got[UPG_REDO_ID];
+    char par[UPG_REDO_ID];
+    unsigned at;
+    unsigned i;
+    size_t used = 0;
+    size_t need;
+    int r;
+
+    if (!redo_find(list, id, &at) ||
+        (parent != NULL &&
+         (!redo_usable(parent) || strlen(parent) >= UPG_REDO_ID))) {
+        return 0;
+    }
+    out[0] = '\0';
+    for (i = 0; (r = inst_upg_redo_get(list, i, &m, got, sizeof(got), par,
+                                       sizeof(par))) != 0; i++) {
+        if (r < 0) {
+            return 0;
+        }
+        if (i == at) {
+            m = mark;
+            if (parent != NULL) {
+                strcpy(par, parent);
+            }
+        }
+        need = strlen(got) + strlen(par) + 4;
+        if (used + need + 1 > sizeof(out) || used + need + 1 > cap) {
+            return 0;
+        }
+        sprintf(out + used, "%c|%s|%s;", m, got, par);
+        used += need;
+    }
+    strcpy(list, out);
+    return 1;
+}
+
+int inst_upg_redo_said(const char *list, char *buf, size_t cap)
+{
+    static const char note[] = "a UAS drive has no working driver: unplug "
+                               "it and plug it in again (see the log)";
+    char m;
+    char id[UPG_REDO_ID];
+    char parent[UPG_REDO_ID];
+    char one[UPG_REDO_ID + 80];
+    unsigned i;
+    size_t room = cap;
+    int replugs = 0;
+    int omitted = 0;
+    int pass;
+    int r;
+
+    if (cap == 0) {
+        return 0;
+    }
+    buf[0] = '\0';
+    for (i = 0; (r = inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                                       sizeof(parent))) != 0; i++) {
+        if (r > 0 && m == UPG_REDO_REPLUG) {
+            replugs++;
+        }
+    }
+    /* Room kept for the short notice, so that a drive to unplug and plug
+     * in again is never left unsaid. */
+    if (replugs > 0 && cap > sizeof(note) + 2) {
+        room = cap - sizeof(note) - 2;
+    }
+    /* The drives to unplug first, then those reinstalled. */
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; (r = inst_upg_redo_get(list, i, &m, id, sizeof(id),
+                                           parent, sizeof(parent))) != 0;
+             i++) {
+            if (r < 0 ||
+                m != (pass == 0 ? UPG_REDO_REPLUG : UPG_REDO_WORKS)) {
+                continue;
+            }
+            sprintf(one, m == UPG_REDO_WORKS ?
+                             "UAS drive %s reinstalled by Windows" :
+                             "UAS drive %s has no working driver: unplug "
+                             "it and plug it in again", id);
+            if (strlen(buf) + strlen(one) + (buf[0] != '\0' ? 2 : 0) + 1 >
+                    room) {
+                omitted |= m == UPG_REDO_REPLUG;
+                continue;
+            }
+            if (buf[0] != '\0') {
+                strcat(buf, "; ");
+            }
+            strcat(buf, one);
+        }
+    }
+    if (omitted &&
+        strlen(buf) + sizeof(note) + (buf[0] != '\0' ? 2 : 0) <= cap) {
+        if (buf[0] != '\0') {
+            strcat(buf, "; ");
+        }
+        strcat(buf, note);
+    }
+    return buf[0] != '\0';
 }
 
 /* ---- stage 1's steps 4 to 6 (record 0056, section 8) ---------------------- */

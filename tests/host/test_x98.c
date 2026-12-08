@@ -502,6 +502,51 @@ static const FV unRunVals[] = {
     { NULL, 0, NULL, 0 }
 };
 
+/* xHCI98's Tree at login turned off (design record 0002, section 6.2): the
+ * copy msconfig keeps on 2000 to 7, the Run- value of 98 SE and ME's
+ * msconfig, the start-up approval of 8 and 10. */
+#define OFFNT "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\" \
+              "xHCI98 USB Tree"
+#define OFF9X "Software\\Microsoft\\Windows\\CurrentVersion\\Run-"
+#define APPRV "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\" \
+              "StartupApproved\\Run"
+static const FK offKeys[] = {
+    { OFFNT, P }, { OFF9X, P }, { APPRV, P }, { NULL, 0 }
+};
+static const FK offRunKeys[] = {
+    { RUN, P }, { APPRV, P }, { NULL, 0 }
+};
+static const FV offNtVals[] = {
+    { OFFNT, X98_V_TRAYCMD, "\"C:\\XHCI98\\XHCITR64.EXE\" /tray", P },
+    { NULL, 0, NULL, 0 }
+};
+static const FF offFiles[] = {
+    { "C:\\XHCI98\\XHCITR64.EXE", P, NULL }, { "C:\\XHCI98\\XHCITR.EXE", P, NULL },
+    { NULL, 0, NULL }
+};
+static const FV off9xVals[] = {
+    { OFF9X, X98_V_TRAYRUN, "C:\\XHCI98\\XHCITR.EXE /tray", P },
+    { NULL, 0, NULL, 0 }
+};
+static const FV offOursVals[] = {
+    { OFFNT, X98_V_TRAYCMD, "C:\\RDCUSB\\RDCUTR64.EXE /tray", P },
+    { NULL, 0, NULL, 0 }
+};
+static const FV offUnVals[] = {
+    { OFFNT, X98_V_TRAYCMD, "", U },
+    { APPRV, X98_V_TRAYAPPROVED, "", U },
+    { NULL, 0, NULL, 0 }
+};
+static const FV apprVals[] = {
+    { APPRV, X98_V_TRAYAPPROVED, "030000000000000000000000", P },
+    { NULL, 0, NULL, 0 }
+};
+static const FV apprRunVals[] = {
+    { RUN, X98_V_TRAYRUN, "\"C:\\XHCI98\\XHCITR64.EXE\" /tray", P },
+    { APPRV, X98_V_TRAYAPPROVED, "030000000000000000000000", P },
+    { NULL, 0, NULL, 0 }
+};
+
 /* The removal's fixture: the value's text and state, and whether a delete
  * was asked for and succeeds. Ownership as the engine decides it
  * (rdcu_inst_eng.c tray_own_exe): the Tree's file name in one of this
@@ -1057,6 +1102,41 @@ int main(void)
     run(1, runKeys, unRunVals, NULL, &r);
     CHECK(r.Verdict == X98_UNREAD && has(r.Unread, RUN),
           "the Run value under xHCI98's name unreadable: unread");
+
+    /* Turned off, its program there or gone: a leftover, never evidence. */
+    run(1, offKeys, offNtVals, offFiles, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 1 && r.Found[0] == '\0' &&
+          has(fix.Log, "USB Tree at login, turned off"),
+          "msconfig's copy alone, its program there: a leftover, not installed");
+    run(1, offKeys, offNtVals, NULL, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 1,
+          "msconfig's copy alone, its program gone: a leftover");
+    run(0, offKeys, off9xVals, offFiles, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 1 &&
+          has(fix.Log, "USB Tree at login, turned off"),
+          "98 SE and ME: the Run- value alone: a leftover, not installed");
+    run(1, offKeys, off9xVals, offFiles, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 0,
+          "NT: no Run- value read");
+    run(0, offKeys, offNtVals, offFiles, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 0,
+          "98 SE and ME: no msconfig key read");
+    run(1, offKeys, offOursVals, NULL, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 0 &&
+          has(fix.Log, "not xHCI98's Tree, left"),
+          "this project's Tree turned off under xHCI98's name: no leftover");
+    run(1, offKeys, offUnVals, NULL, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 0 &&
+          has(fix.Log, "not read (a leftover at most)"),
+          "a turned-off copy not read: said, decides nothing");
+    run(1, offKeys, apprVals, NULL, &r);
+    CHECK(r.Verdict == X98_NONE && r.Leftovers == 1 &&
+          has(fix.Log, "its start-up approval"),
+          "8 and 10: the start-up approval alone: a leftover");
+    run(1, offRunKeys, apprRunVals, offFiles, &r);
+    CHECK(r.Verdict == X98_INSTALLED && r.Leftovers == 0,
+          "8 and 10: the approval beside the live Run value: installed, as "
+          "the Run value says, the approval no leftover of its own");
 
     /* Its removal: the install, /notray and the uninstall each call the
      * same clear (rdcu_inst_eng.c tray_install and tray_remove). */

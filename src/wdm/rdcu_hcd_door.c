@@ -50,6 +50,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_coex.h"
 #include "hcd_svc.h"
 #include "xhci_adapt.h"
 #include "xhci_hw.h"
@@ -513,7 +514,16 @@ VOID HcdDoorInit(VOID)
                       ? L"RDCUXHC" : L"HCD";
     hcdNameAlias = XhciDnameAlias(hcdNameNt,
                                   IoIsWdmVersionAvailable(6, 0) ? 1UL : 0UL);
-    hcdWmiOn = IoIsWdmVersionAvailable(6, 0) ? 1UL : 0UL;
+    /* Vista's and 7's usbui.dll reads the block: on the NT kernel alone,
+     * not NT 3.1 to 4.0 (HcdPoolLegacyNt, written before this by
+     * DriverEntry), since rdc-winwdm's 6.00 option answers WDM 6.0 on
+     * Windows 95, 98, ME and NT 3.1 to 4.0 too (design record 0025,
+     * section 5). */
+    hcdWmiOn = RdcuCoexNt6(RdcuPlatIsNt() ? 1U : 0U,
+                           IoIsWdmVersionAvailable(6, 0) ? 1U : 0U,
+                           HcdPoolLegacyNt() ? 1U : 0U)
+                   ? 1UL
+                   : 0UL;
 }
 
 /* IRQL: <= DISPATCH_LEVEL on entry (its one caller, hcdNameMake, runs at

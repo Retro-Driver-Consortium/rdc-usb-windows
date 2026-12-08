@@ -165,6 +165,7 @@ void di_sys_install(DI_RUN *run, const DI_CMD *cmd, HWND hwnd)
     LPDRIVER_NODE dn;
     ATOM atom = 0;
     int ldd_saved = 0;
+    int classRoute = 0;
     unsigned long flags;
     RETERR err;
 
@@ -239,7 +240,42 @@ void di_sys_install(DI_RUN *run, const DI_CMD *cmd, HWND hwnd)
         di_fail(run, err);
         goto cleanup;
     }
-    if (lpdi->lpCompatDrvList == NULL) {
+    if (lpdi->lpCompatDrvList == NULL && cmd->classid[0] != '\0' &&
+        run->win95) {
+        /*
+         * Design record 0257: the class route. Windows 95's PCI enumerator
+         * gives a USB controller its vendor and device ids and PCI\CC_0C03
+         * alone, which no class-code model of the INF matches; the
+         * installer, having read the controller's programming interface
+         * (pciread), names the model of its type in the CLASSID line. The
+         * class list of this INF alone (DI_ENUMSINGLEINF holds for
+         * DiBuildClassDrvList too, the DEVICE_INFO block) is built and the
+         * node whose hardware id is that model's taken; the rest of the
+         * install is the compatible route's. Windows 95 alone: on 98 and
+         * ME the line is not acted on, and an empty list stays no-match.
+         */
+        err = DiBuildClassDrvList(lpdi);
+        di_call(run, "DiBuildClassDrvList", cmd->classid, err);
+        if (err != OK) {
+            di_fail(run, err);
+            goto cleanup;
+        }
+        for (dn = lpdi->lpClassDrvList; dn != NULL; dn = dn->lpNextDN) {
+            infname[0] = '\0';
+            GlobalGetAtomName(dn->atInfFileName, infname, sizeof infname);
+            if (di_class_node(cmd->classid, dn->lpszHardwareID, infname,
+                              cmd->inf)) {
+                break;
+            }
+        }
+        if (dn == NULL) {
+            di_ids(run, lpdi);
+            di_emit(run, di_out_result(&run->out, DI_V_NO_MATCH, 0));
+            goto cleanup;
+        }
+        lpdi->lpSelectedDriver = dn;
+        classRoute = 1;
+    } else if (lpdi->lpCompatDrvList == NULL) {
         di_ids(run, lpdi);
         di_emit(run, di_out_result(&run->out, DI_V_NO_MATCH, 0));
         goto cleanup;
@@ -254,7 +290,9 @@ void di_sys_install(DI_RUN *run, const DI_CMD *cmd, HWND hwnd)
      * DiBuildCompatDrvList on either system. No match ends the job before
      * the selected driver is read or the class installer is called.
      */
-    if (cmd->section[0] != '\0') {
+    if (classRoute) {
+        err = OK;
+    } else if (cmd->section[0] != '\0') {
         LPDRIVER_NODE node;
 
         for (node = lpdi->lpCompatDrvList; node != NULL; node = node->lpNextDN) {

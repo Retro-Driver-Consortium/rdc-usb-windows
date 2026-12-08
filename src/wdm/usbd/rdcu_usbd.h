@@ -119,10 +119,56 @@ typedef struct RU_VERSION {
  * item 5): the declared Pipes[0] of a last interface with no endpoint. */
 #define RU_RESERVE_BYTES      ((RU_U32)sizeof(RU_PIPE))
 
+/* The answers of the four routines Windows 7's usbd.sys added to the client
+ * set (design record 0024, section 3.4): NTSTATUS values of ntstatus.h and
+ * USBD_STATUS values of WDK 7.1's usb.h (rdcu_usbd_kit.c holds the latter). */
+#define RU_STATUS_SUCCESS                 0x00000000UL
+#define RU_STATUS_INVALID_PARAMETER       0xC000000DUL
+#define RU_STATUS_INTEGER_OVERFLOW        0xC0000095UL
+#define RU_STATUS_NOT_SUPPORTED           0xC00000BBUL
+#define RU_USBD_INSUFFICIENT_RESOURCES    0xC0001000UL
+#define RU_USBD_BUFFER_TOO_SMALL          0xC0003000UL
+#define RU_USBD_BAD_DESCRIPTOR            0xC0100000UL
+#define RU_USBD_BAD_DESCRIPTOR_BLEN       0xC0100001UL
+#define RU_USBD_BAD_DESCRIPTOR_TYPE       0xC0100002UL
+#define RU_USBD_BAD_INTERFACE_DESCRIPTOR  0xC0100003UL
+#define RU_USBD_BAD_ENDPOINT_DESCRIPTOR   0xC0100004UL
+#define RU_USBD_BAD_IAD                   0xC0100005UL
+#define RU_USBD_BAD_CONFIG_DESC_LENGTH    0xC0100006UL
+#define RU_USBD_BAD_NUMBER_OF_INTERFACES  0xC0100007UL
+#define RU_USBD_BAD_NUMBER_OF_ENDPOINTS   0xC0100008UL
+#define RU_USBD_BAD_ENDPOINT_ADDRESS      0xC0100009UL
+
+/* USB 2.0 ECN, Interface Association Descriptor: its type. */
+#define RU_TYPE_ENDPOINT          0x05
+#define RU_TYPE_IAD               0x0B
+
+/* wdm.h: PLUGPLAY_REGKEY_DRIVER, STANDARD_RIGHTS_ALL; KeyValueFullInformation
+ * and the offset of DataOffset in KEY_VALUE_FULL_INFORMATION (TitleIndex,
+ * Type, DataOffset, DataLength, NameLength, Name). */
+#define RU_REGKEY_DRIVER          2
+#define RU_STANDARD_RIGHTS_ALL    0x001F0000UL
+#define RU_FULL_INFO_DATA_OFFSET  8
+#define RU_FULL_INFO_BYTES        0x18
+
 /* Nonpaged memory, from the system or from the host test.
  * IRQL: <= DISPATCH_LEVEL; no lock needed, the caller may hold one. */
 void *RdcuUsbdAlloc(RU_U32 bytes);
 void RdcuUsbdFree(void *p);
+
+/* The kernel calls the registry routines make (rdcu_usbd_drv.c in the image,
+ * the host suite's own in the suite). IRQL: PASSIVE_LEVEL; no lock held.
+ *   RdcuUsbdAllocPaged: paged memory, freed with RdcuUsbdFree.
+ *   RdcuUsbdQueryFull: RtlInitUnicodeString of Name, then ZwQueryValueKey
+ *     of KeyValueFullInformation into Buffer; its NTSTATUS.
+ *   RdcuUsbdOpenDriverKey: IoOpenDeviceRegistryKey(Pdo,
+ *     PLUGPLAY_REGKEY_DRIVER, STANDARD_RIGHTS_ALL); its NTSTATUS.
+ *   RdcuUsbdCloseKey: ZwClose. */
+void *RdcuUsbdAllocPaged(RU_U32 bytes);
+RU_U32 RdcuUsbdQueryFull(void *Handle, RU_U16 *Name, void *Buffer,
+                         RU_U32 Length, RU_U32 *ResultLength);
+RU_U32 RdcuUsbdOpenDriverKey(void *Pdo, void **Handle);
+void RdcuUsbdCloseKey(void *Handle);
 
 /* The exports. IRQL and locks: at each function in rdcu_usbd.c. */
 void *RU_API USBD_ParseDescriptors(void *DescriptorBuffer, RU_U32 TotalLength,
@@ -144,5 +190,22 @@ RU_U32 RU_API USBD_CalculateUsbBandwidth(RU_U32 MaxPacketSize, RU_U8 EndpointTyp
                                          RU_U8 LowSpeed);
 void RU_API USBD_Debug_LogEntry(char *Name, RU_U32 Info1, RU_U32 Info2,
                                 RU_U32 Info3);
+
+/* Windows 7's four (design record 0024, section 3.4); the prototypes of WDK
+ * 7.1's usbdlib.h, and for USBD_GetRegistryKeyValue, which no kit header
+ * declares, the five arguments Windows 7's usbd.sys takes. */
+RU_U32 RU_API USBD_QueryBusTime(void *RootHubPdo, RU_U32 *CurrentFrame);
+RU_U32 RU_API USBD_GetRegistryKeyValue(void *Handle, RU_U16 *KeyNameString,
+                                       RU_U32 KeyNameStringLength, void *Data,
+                                       RU_U32 DataLength);
+RU_U32 RU_API USBD_GetPdoRegistryParameter(void *PhysicalDeviceObject,
+                                           void *Parameter,
+                                           RU_U32 ParameterLength,
+                                           RU_U16 *KeyName,
+                                           RU_U32 KeyNameLength);
+RU_U32 RU_API USBD_ValidateConfigurationDescriptor(void *ConfigDesc,
+                                                   RU_U32 BufferLength,
+                                                   RU_U16 Level,
+                                                   RU_U8 **Offset, RU_U32 Tag);
 
 #endif /* RDCU_USBD_H */

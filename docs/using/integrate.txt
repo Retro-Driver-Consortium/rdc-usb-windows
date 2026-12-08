@@ -18,7 +18,11 @@ WHICH FOLDER
 
 The folders 95\ and nt3-4\ hold the drivers that rdc-winwdm loads; nothing
 of them goes into Setup or install media, and their INFs are for no other
-Windows.
+Windows. Each holds the storage driver (rdcumscw.inf and rdcumsc.sys, and
+in 95\ its port driver pair), which is also the UAS driver there, beside
+the controller drivers. In each, as in the other family folders, the
+Thunderbolt 3 / USB4 connection manager is in cm\ and Thunderbolt
+networking in cm\tbnet\.
 
 nt-x86\ and nt-x64\ each hold, at their root, the xHCI controller driver
 (rdcuxhci.inf), the UAS driver (rdcuas.inf, with rdcuas.cat in nt-x64\)

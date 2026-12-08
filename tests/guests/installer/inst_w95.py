@@ -72,17 +72,27 @@ XHCI = "PCI\\VEN_1B36&DEV_000D"
 CONTROLLERS = {
     "xhci": ["-device", "qemu-xhci,id=hc,addr=0x5,p2=4,p3=4"],
     "ehci": ["-device", "ich9-usb-ehci1,id=hc,addr=0x1d.7,multifunction=on",
-             "-device", "piix3-usb-uhci,masterbus=hc.0,firstport=0,addr=0x1d.0,multifunction=on",
-             "-device", "piix3-usb-uhci,masterbus=hc.0,firstport=2,addr=0x1d.1",
-             "-device", "piix3-usb-uhci,masterbus=hc.0,firstport=4,addr=0x1d.2"],
+             "-device", "ich9-usb-uhci1,masterbus=hc.0,firstport=0,addr=0x1d.0,multifunction=on",
+             "-device", "ich9-usb-uhci2,masterbus=hc.0,firstport=2,addr=0x1d.1",
+             "-device", "ich9-usb-uhci3,masterbus=hc.0,firstport=4,addr=0x1d.2"],
     "ohci": ["-device", "pci-ohci,id=hc,addr=0x5"],
+    "uhci": ["-device", "piix3-usb-uhci,id=hc,addr=0x5"],
 }
 
 # The PCI ids QEMU gives each leg's controllers (the first is the one the
 # restart's check looks for): qemu-xhci 1B36:000D; ich9-usb-ehci1 8086:293A
-# and piix3-usb-uhci 8086:7020; pci-ohci 106B:003F.
-CONTROLLER_IDS = {"xhci": ["VEN_1B36&DEV_000D"], "ehci": ["VEN_8086&DEV_293A", "VEN_8086&DEV_7020"],
-                  "ohci": ["VEN_106B&DEV_003F"]}
+# and its companions ich9-usb-uhci1 to 3 8086:2934 to 2936 (QEMU's
+# piix3-usb-uhci takes no masterbus); piix3-usb-uhci alone 8086:7020;
+# pci-ohci 106B:003F.
+CONTROLLER_IDS = {"xhci": ["VEN_1B36&DEV_000D"], "ehci": ["VEN_8086&DEV_293A", "VEN_8086&DEV_2934"],
+                  "ohci": ["VEN_106B&DEV_003F"], "uhci": ["VEN_8086&DEV_7020"]}
+
+# Design record 0257: the class route's model per controller type, the id
+# the install job's CLASSID line names on the first release.
+CLASS_IDS = {"ohci": "PCI\\\\CC_0C0310", "uhci": "PCI\\\\CC_0C0300"}
+# and the description rdcuehcw.inf gives that model, which the helper's
+# DRIVER line names for the node it selected
+CLASS_DESCS = {"ohci": "USB Open Host Controller (RDC)", "uhci": "USB Universal Host Controller (RDC)"}
 
 # Each leg: the base (as the wrapper names it), rdc-winwdm or not, the
 # controller, and the steps of each Windows start (GUESTJOBS of the lane).
@@ -110,6 +120,19 @@ LEGS = {
     # of Services\RdcUsb in SETUP.REG and exports that key in every start.
     "w1": {"base": "osr2", "winwdm": False, "hc": "xhci", "starts": [["install"]]},
     "m2": {"base": "osr2", "winwdm": True, "hc": "xhci", "starts": [["install"], []], "mode4": True},
+    # Roadmap task 18.10: the install with Thunderbolt and its networking
+    # chosen, read from 95\cm\ and 95\cm\tbnet\, then the uninstall.
+    "t1": {"base": "rtm", "winwdm": True, "hc": "xhci",
+           "starts": [["tbinstall"], [], ["uninstall"], []]},
+    # Roadmap task 18.8 (design record 0257): a UHCI alone on the first
+    # release (r6 is its OHCI), and OSR2's OHCI, whose ids carry
+    # PCI\CC_0C0310 (the 0.1.5.0 reading): its Update Device Driver Wizard
+    # answered with Enter wherever the rig's look recognises it (its first,
+    # Next and Cancel page; later pages are not recognised) in every start, the
+    # restart's included, so that the devices behind the controller are
+    # installed.
+    "r12": {"base": "rtm", "winwdm": True, "hc": "uhci", "starts": [["install"], []]},
+    "r15": {"base": "osr2", "winwdm": True, "hc": "ohci", "starts": [["install"], []], "wizard": "ret"},
 }
 
 # The key both values of leg m2 are read from first (rdcu_hcd_ctl.c,
@@ -120,6 +143,7 @@ RDCUSB_KEY = "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\RdcUsb"
 
 TOOL = "TOOLS\\RDCUINST\\RDCUINST.EXE"
 SWITCHES = {"list": "/list /nopause", "install": "/yes /nopause",
+            "tbinstall": "/thunderbolt /tbnet /yes /nopause",
             "uninstall": "/uninstall /yes /nopause"}
 BOOT_DROP = ["JO.SYS", "AUTOEXEC.BAT", "CONFIG.SYS"]
 # The standard VGA with an id, so that the USB keyboard can be bound to its
@@ -306,6 +330,37 @@ def autoexec(leg, dirs):
     return "\n".join(lines) + "\n"
 
 
+def medium_subs(pkg):
+    """The package folders the medium carries: tools\\rdcuinst, 95\\, the
+    connection manager's 95\\cm\\ and Thunderbolt networking's 95\\cm\\tbnet\\
+    (roadmap task 18.10) where the package has them, and the class folders
+    USBDRV\\<class>\\95\\ (design record 0053, section 11; maintainers: "95\\
+    and nt3-4\\ (Recommended)")."""
+    subs = ["tools\\rdcuinst", "95"]
+    for sub in ("95\\cm", "95\\cm\\tbnet"):
+        if os.path.isdir(os.path.join(pkg, sub)):
+            subs.append(sub)
+    usbdrv = os.path.join(pkg, "USBDRV")
+    if os.path.isdir(usbdrv):
+        for cls in sorted(os.listdir(usbdrv)):
+            if os.path.isdir(os.path.join(usbdrv, cls, "95")):
+                subs.append("USBDRV\\%s\\95" % cls)
+    return subs
+
+
+def medium_dirs(subs):
+    """The medium's folders under RDC, each once, parents first: what the
+    set-up start makes on C:\\RDC (autoexec)."""
+    dirs = ["PKG"]
+    for sub in subs:
+        parts = sub.upper().split("\\")
+        for i in range(len(parts)):
+            p = "PKG\\" + "\\".join(parts[:i + 1])
+            if p not in dirs:
+                dirs.append(p)
+    return dirs
+
+
 def media(a, leg, run):
     """The medium folder (D: in the set-up start) and the boot floppy copy.
     Returns (medium, floppy, {name: sha256})."""
@@ -314,26 +369,14 @@ def media(a, leg, run):
     os.makedirs(rdc)
     hashes = {}
     pkgdst = os.path.join(rdc, "PKG")
-    dirs = ["PKG"]
-    # The package's 95\ folder and the class folders USBDRV\<class>\95\ (design
-    # record 0053, section 11; maintainers: "95\ and nt3-4\ (Recommended)").
-    subs = ["tools\\rdcuinst", "95"]
-    usbdrv = os.path.join(a.pkg, "USBDRV")
-    if os.path.isdir(usbdrv):
-        for cls in sorted(os.listdir(usbdrv)):
-            if os.path.isdir(os.path.join(usbdrv, cls, "95")):
-                subs.append("USBDRV\\%s\\95" % cls)
+    subs = medium_subs(a.pkg)
+    dirs = medium_dirs(subs)
     for sub in subs:
         src = os.path.join(a.pkg, sub)
         if not os.path.isdir(src):
             raise SystemExit("package %s lacks %s" % (a.pkg, sub))
         dst = os.path.join(pkgdst, sub.upper())
         os.makedirs(dst)
-        parts = sub.upper().split("\\")
-        for i in range(len(parts)):
-            p = "PKG\\" + "\\".join(parts[:i + 1])
-            if p not in dirs:
-                dirs.append(p)
         for f in sorted(os.listdir(src)):
             s = os.path.join(src, f)
             if os.path.isfile(s):
@@ -475,12 +518,13 @@ def is_wizard(w, h, rgb, marks=None):
     return all(region_hash(w, rgb, rows, xs) == want for (rows, xs), want in (marks or WIZ_MARKS).items())
 
 
-def answer_box(g, run, label, serial):
+def answer_box(g, run, label, serial, wizard="esc"):
     """Windows 95's own New Hardware Found box for a controller with no
     driver holds a start before the Run key's GO.BAT. Where the screen holds
     it (is_box) and GO.BAT has not begun, it is answered as a user without a
     driver for it does: Alt+D ("Do not install a driver"), Enter. OSR2's
-    Update Device Driver Wizard in its place (is_wizard) is cancelled: Esc.
+    Update Device Driver Wizard in its place (is_wizard) is cancelled (Esc),
+    or stepped through with Enter where the leg says so (wizard "ret").
     Every look, each key sent and any failure is in host.log, the screen
     kept."""
     if b"RD START" in open(serial, "rb").read():
@@ -514,9 +558,9 @@ def answer_box(g, run, label, serial):
                % (label, os.path.basename(shot)))
         keys = ("alt-d", "ret")
     else:
-        ww.say(run, "%s: the Update Device Driver Wizard on the screen (%s): key Esc (Cancel)"
-               % (label, os.path.basename(shot)))
-        keys = ("esc",)
+        ww.say(run, "%s: the Update Device Driver Wizard on the screen (%s): key %s"
+               % (label, os.path.basename(shot), "Enter (Next)" if wizard == "ret" else "Esc (Cancel)"))
+        keys = (wizard,)
     for k in keys:
         try:
             g.q.key(k, 1)
@@ -530,7 +574,8 @@ def boot(a, run, label, args, limit, done, shots=True, answer=False):
     """One start; ends at done(serial) and the guest's own power-off (or
     120 s after done), or at limit. Returns 'done', 'stopped' or 'limit'.
     With answer, from 150 s into the start and at most once a minute,
-    answer_box."""
+    answer_box (answer the key for OSR2's wizard, "esc" or "ret", or True
+    for "esc")."""
     serial = os.path.join(run, "%s-serial.log" % label)
     debug = os.path.join(run, "%s-debugcon.log" % label)
     for f in (serial, debug):
@@ -560,7 +605,7 @@ def boot(a, run, label, args, limit, done, shots=True, answer=False):
                     pass
             if answer and seen is None and time.time() >= next_try:
                 next_try = time.time() + 60
-                answer_box(g, run, label, serial)
+                answer_box(g, run, label, serial, answer if isinstance(answer, str) else "esc")
             if shots and int(time.time() - t0) // 60 > n:
                 n += 1
                 g.shot(os.path.join(run, "%s-%03d.png" % (label, n)))
@@ -608,9 +653,11 @@ def go(a):
             mark = ("RD START %d end" % n).encode()
             # no answer in a start after an install: a box there (the
             # root hub's, say) is what the reading is to show
-            after_install = n > 1 and "install" in LEGS[leg]["starts"][n - 2]
+            after_install = n > 1 and any(s in ("install", "tbinstall") for s in LEGS[leg]["starts"][n - 2]) \
+                and "wizard" not in LEGS[leg]
             r = boot(a, run, "start%d" % n, drive + ["-boot", "c"] + devs, a.seconds,
-                     lambda s, mark=mark: mark in s, answer=not after_install)
+                     lambda s, mark=mark: mark in s,
+                     answer=False if after_install else LEGS[leg].get("wizard", "esc"))
             if r == "stopped":
                 ww.say(run, "start %d: QEMU ended before the end line" % n)
                 return 3, hashes
@@ -771,12 +818,108 @@ def text_of(b, n, step):
     return "\n".join(t for t in (b.get("%d-%s-text" % (n, step)), b.get("%d-%s-log" % (n, step))) if t)
 
 
+def ctl_line(vendev, kind, model):
+    """The route's controller line of the log (rdcu_inst_w95w.c,
+    types_read) for a controller of those PCI ids, its type and model."""
+    return LOGLINE + r"w95: controller PCI\\%s\\\S*: %s, .*, model %d\s*$" % (vendev, kind, model)
+
+
+def job_id(part):
+    """The devnode id, upper case, of an install job of rdcuehcw.inf, from
+    its "JOB install <id> <inf>" line (the INF by its file name, whatever
+    its folder); None for another job or a job of another INF."""
+    m = re.match(r"JOB install (\S+) (\S.*?)\s*$", part, re.M)
+    if not m or re.split(r"[\\/]", m.group(2))[-1].upper() != "RDCUEHCW.INF":
+        return None
+    return m.group(1).upper()
+
+
+def class_jobs(t, hc):
+    """The devnode ids of the helper's install jobs of rdcuehcw.inf in t
+    (each from its "JOB install <id> <inf>" line to the next JOB line) that
+    hold a successful CALL DiBuildCompatDrvList and, after it (the helper
+    builds the class list only where the compatible list came back empty),
+    a successful CALL DiBuildClassDrvList of the type hc's class-code
+    model, and a DRIVER line selecting that model's node (its description),
+    upper case."""
+    found = set()
+    parts = re.split(LOGLINE + r"(?=JOB )", t or "", flags=re.M)
+    for part in parts:
+        m = job_id(part)
+        if m and re.search(LOGLINE + r"CALL DiBuildCompatDrvList 0\s*$[\s\S]*" + LOGLINE +
+                           r"CALL DiBuildClassDrvList %s 0\s*$" % CLASS_IDS[hc], part, re.M) and \
+                re.search(LOGLINE + r'DRIVER RDCUEHCW\.INF Ehci\.Dev "%s"' % re.escape(CLASS_DESCS[hc]),
+                          part, re.M | re.I) and \
+                re.search(RESULT_INSTALLED, part, re.M) and not re.search(LOGLINE + r"RESULT (?!installed)", part, re.M):
+            found.add(m)
+    return found
+
+
+def compat_jobs(t, desc):
+    """The devnode ids of the helper's install jobs of rdcuehcw.inf in t that took Windows'
+    own match: a successful CALL DiBuildCompatDrvList, the DRIVER line of
+    rdcuehcw.inf's model of that description, a successful result, and no
+    class list built; upper case."""
+    found = set()
+    for part in re.split(LOGLINE + r"(?=JOB )", t or "", flags=re.M):
+        m = job_id(part)
+        if m and re.search(LOGLINE + r"CALL DiBuildCompatDrvList 0\s*$", part, re.M) and \
+                re.search(LOGLINE + r'DRIVER RDCUEHCW\.INF Ehci\.Dev "%s"' % re.escape(desc), part, re.M | re.I) and \
+                re.search(RESULT_INSTALLED, part, re.M) and not re.search(LOGLINE + r"RESULT (?!installed)", part, re.M) and \
+                "DiBuildClassDrvList" not in part:
+            found.add(m)
+    return found
+
+
+def route_checks(leg, t):
+    """Design record 0257 over an install start's console text and log t:
+    which route each leg's controllers took. On the first release a
+    controller pciread typed is installed by its type's class-code model
+    (model 2, the helper's CALL DiBuildClassDrvList line naming it); OSR2
+    gives the class code with its interface, Windows' own match (model 1)
+    and no class route."""
+    if leg == "r5":
+        # each of the three UHCI companions, by its own devnode id: its line
+        # model 2, and its own install job on the class route
+        ids = set(m.upper() for m in re.findall(
+            LOGLINE + r"w95: controller (PCI\\VEN_8086&DEV_293[456]\\\S*): UHCI, .*, model 2\s*$", t or "", re.M))
+        all_uhci = set(m.upper() for m in re.findall(
+            LOGLINE + r"w95: controller (PCI\\VEN_8086&DEV_293[456]\\\S*): ", t or "", re.M))
+        devs = set(re.search(r"DEV_(293[456])", i).group(1) for i in ids)
+        ehci = set(m.upper() for m in re.findall(
+            LOGLINE + r"w95: controller (PCI\\VEN_8086&DEV_293A\\\S*): EHCI, .*, model 1\s*$", t or "", re.M))
+        return [("the EHCI's own job took Windows' own match (no class list)",
+                 len(ehci) == 1 and compat_jobs(t, "USB 2.0 Enhanced Host Controller (RDC)") >= ehci),
+                ("the route: the EHCI model 1, the three UHCI companions (2934, 2935, 2936) each model 2",
+                 _has(t, ctl_line("VEN_8086&DEV_293A", "EHCI", 1)) and len(ids) == 3 and ids == all_uhci and
+                 devs == {"2934", "2935", "2936"}),
+                ("the helper took the class route with the UHCI model in each companion's job",
+                 len(ids) == 3 and class_jobs(t, "uhci") == ids)]
+    if leg in ("r6", "r12"):
+        hc = LEGS[leg]["hc"]
+        ids = set(m.upper() for m in re.findall(
+            LOGLINE + r"w95: controller (PCI\\%s\\\S*): %s, .*, model 2\s*$" % (CONTROLLER_IDS[hc][0], hc.upper()),
+            t or "", re.M))
+        return [("the route: the controller typed by pciread, model 2", len(ids) == 1),
+                ("the helper took the class route with the type's model in its job",
+                 len(ids) == 1 and class_jobs(t, hc) == ids),
+                ("its row: Install", _has(t, r"\bInstall\s*$"))]
+    if leg == "r15":
+        ohci = set(m.upper() for m in re.findall(
+            LOGLINE + r"w95: controller (PCI\\VEN_106B&DEV_003F\\\S*): OHCI, .*, model 1\s*$", t or "", re.M))
+        return [("the route: the OHCI named by its ids, model 1", len(ohci) == 1),
+                ("its own job took Windows' own match", len(ohci) == 1 and
+                 compat_jobs(t, "USB Open Host Controller (RDC)") == ohci),
+                ("no class route", not _has(t, r"DiBuildClassDrvList"))]
+    return []
+
+
 def served(dbg, pci, cls, hc):
     """A start: a devnode of the leg's controller (its PCI ids, CONTROLLER_IDS)
     started on WINWDM.386 by the debug console, its Enum entry's Driver value
     in that start's export, and that driver key holding DevLoader *WDMKIT and
     this project's image for the type as NTMPDriver."""
-    image = {"xhci": "rdcuxhci.sys", "ehci": "rdcuehci.sys", "ohci": "rdcuehci.sys"}[hc]
+    image = {"xhci": "rdcuxhci.sys", "ehci": "rdcuehci.sys", "ohci": "rdcuehci.sys", "uhci": "rdcuehci.sys"}[hc]
     want = CONTROLLER_IDS[hc][0]
     enum = {k.upper(): v for k, v in reg_keys(pci)}
     drivers = {k.upper(): v for k, v in reg_keys(cls)}
@@ -845,7 +988,7 @@ def checks(leg, run):
                _has(text_of(b, 1, "list"), r"\bInstall\s*$"))] + nothing
         if leg == "r2":
             c.append(("the helper's probe: probed", _has(text_of(b, 1, "list"), r"\bprobed\b")))
-    elif leg in ("r3", "r5", "r6"):
+    elif leg in ("r3", "r5", "r6", "r12", "r15"):
         c += [("install exit 3", exit_of(allser, 1, "install") == 3),
               ("the helper's job installed", _has(text_of(b, 1, "install"), RESULT_INSTALLED)),
               ("the INF in INF\\OTHER", _has(b.get("1-other"), PKG_INF)),
@@ -858,6 +1001,9 @@ def checks(leg, run):
             ctl = [l.upper() for l in re.findall(r"^CTL\s+(\S+)", b.get("1-rec") or "", re.M)]
             c.append(("the record names the EHCI and a UHCI by their ids",
                       all(any(i in l for l in ctl) for i in CONTROLLER_IDS["ehci"])))
+        if leg == "r15":
+            c.append(("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111")))
+        c += route_checks(leg, text_of(b, 1, "install"))
     elif leg in ("r4", "r7", "r10"):
         c += [("install exit 3", exit_of(allser, 1, "install") == 3),
               ("after the restart (start 2) a controller started on WINWDM.386 with this project's image",
@@ -875,6 +1021,35 @@ def checks(leg, run):
                   ("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111"))]
         if leg == "r10":
             c.append(("the record deleted before the uninstall", "RD STEP 3 delrec" in serial[3]))
+    elif leg == "t1":
+        tb_inf = r"^RDCU(CMW|NETW)\s+INF"
+        tb_sys = r"^RDCU(CM|NET)\s+SYS"
+        med = os.path.join(run, "medium", "RDC", "PKG", "95")
+        c += [("the medium holds the connection manager in 95\\CM and networking in 95\\CM\\TBNET, "
+               "none of it loose or in USBDRV\\NETWORK",
+               all(os.path.isfile(os.path.join(med, *p)) for p in
+                   (("CM", "RDCUCMW.INF"), ("CM", "RDCUCM.SYS"), ("CM", "TBNET", "RDCUNETW.INF"),
+                    ("CM", "TBNET", "RDCUNET.SYS"))) and
+               not any(os.path.isfile(os.path.join(med, n)) for n in
+                       ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUNETW.INF", "RDCUNET.SYS", "RDCUCMF.INX",
+                        os.path.join("CM", "RDCUCMF.INX"))) and
+               not os.path.isdir(os.path.join(run, "medium", "RDC", "PKG", "USBDRV", "NETWORK"))),
+              ("install exit 0 or 3", exit_of(allser, 1, "tbinstall") in (0, 3)),
+              ("the plan ticks Thunderbolt networking",
+               _has(text_of(b, 1, "tbinstall"), r"\[x\] Thunderbolt networking")),
+              ("rdcucmw.inf and rdcunetw.inf in INF\\OTHER (start 1)",
+               _has(b.get("1-other"), r"^RDCUCMW\s+INF") and _has(b.get("1-other"), r"^RDCUNETW\s+INF")),
+              ("rdcucm.sys and rdcunet.sys in SYSTEM32\\DRIVERS (start 1)",
+               _has(b.get("1-drivers"), r"^RDCUCM\s+SYS") and _has(b.get("1-drivers"), r"^RDCUNET\s+SYS")),
+              ("the record sums rdcucmw.inf and rdcunetw.inf",
+               _has(b.get("1-rec"), r"^SUM\s+rdcucmw\.inf\b") and _has(b.get("1-rec"), r"^SUM\s+rdcunetw\.inf\b")),
+              ("after the restart (start 2) a controller started on WINWDM.386 with this project's image",
+               served(dbg[2], b.get("2-pci"), b.get("2-cls"), hc)),
+              ("uninstall exit 0 or 3", exit_of(allser, 3, "uninstall") in (0, 3)),
+              ("no connection manager or networking INF left in INF\\OTHER (start 4)", lacks(b, "4-other", tb_inf)),
+              ("no connection manager or networking image left in SYSTEM32\\DRIVERS (start 4)",
+               lacks(b, "4-drivers", tb_sys)),
+              ("no package INF left in INF\\OTHER (start 4)", lacks(b, "4-other", PKG_INF))]
     elif leg == "r8":
         c += [("install exit 1", exit_of(allser, 1, "install") == 1),
               ("SYSTEM\\VMM32\\NTKERN.VXD named",
@@ -997,8 +1172,8 @@ def selftest(a):
             shutil.rmtree(run)
             continue
         fs = ww.Fat12(open(fl, "rb").read())
-        ok("%s: AUTOEXEC.BAT read back as written" % leg, fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, [
-            "PKG", "PKG\\TOOLS", "PKG\\TOOLS\\RDCUINST", "PKG\\95"])))
+        ok("%s: AUTOEXEC.BAT read back as written" % leg,
+           fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, medium_dirs(medium_subs(a.pkg)))))
         ok("%s: no JO.SYS on the boot floppy" % leg, "JO.SYS" not in [n.upper() for n in fs.names()])
         go_text = open(os.path.join(m, "RDC", "GO.BAT"), "rb").read()
         ok("%s: GO.BAT ASCII with CRLF" % leg, b"\n" not in go_text.replace(b"\r\n", b""))
@@ -1054,6 +1229,104 @@ def selftest(a):
     ok("the remove result: To be removed, not removed or a failed job does not",
        not _has("To be removed (Windows 95):\r\nthe driver was not removed\r\nRESULT failed X 0\r\n",
                 RESULT_REMOVED))
+    # design record 0257: the routes' lines
+    o = "PCI\\VEN_106B&DEV_003F\\BUS_00&DEV_05&FUNC_00"
+    r6 = ("[02:08:20.220] w95: controller %s: OHCI, state 4, owner 0, driver -, status 0x00000620, "
+          "problem 28, model 2\r\n[02:08:21.000] JOB install %s C:\\RDC\\PKG\\95\\RDCUEHCW.INF\r\n"
+          "[02:08:21.000] CALL DiBuildCompatDrvList 0\r\n"
+          "[02:08:21.000] CALL DiBuildClassDrvList PCI\\CC_0C0310 0\r\n"
+          "[02:08:21.000] DRIVER RDCUEHCW.INF Ehci.Dev \"USB Open Host Controller (RDC)\" rank 0 date -\r\n"
+          "[02:08:22.000] RESULT installed\r\n"
+          "  PCI Card                       Install\r\n" % (o, o))
+    ok("r6: the class route's lines pass", all(p for _, p in route_checks("r6", r6)))
+    for old, new, what in (("model 2", "model 0", "model 0"), ("model 2", "model 1", "model 1"),
+                           ("PCI\\CC_0C0310 0", "PCI\\CC_0C0300 0", "the UHCI model"),
+                           ("PCI\\CC_0C0310 0", "PCI\\CC_0C0310 1", "the call failed"),
+                           ("Install\r\n", "Skip (its INF names none of its ids)\r\n", "a Skip row"),
+                           ("OHCI, state", "UHCI, state", "another type")):
+        ok("r6: %s fails" % what, not all(p for _, p in route_checks("r6", r6.replace(old, new))))
+    u = r6.replace("106B&DEV_003F", "8086&DEV_7020").replace("OHCI", "UHCI").replace("0C0310", "0C0300") \
+          .replace("Open Host", "Universal Host")
+    ok("r6: the UHCI node selected for the OHCI fails",
+       not all(p for _, p in route_checks("r6", r6.replace("Open Host", "Universal Host"))))
+    ok("r12: the UHCI's class route passes", all(p for _, p in route_checks("r12", u)))
+    ok("r6: the call in another devnode's job fails",
+       not all(p for _, p in route_checks("r6", r6.replace("JOB install %s" % o, "JOB install PCI\\X\\Y"))))
+    ok("r12: the OHCI's lines fail", not all(p for _, p in route_checks("r12", r6)))
+    c0 = "[02:08:21.000] CALL DiBuildCompatDrvList 0\r\n"
+    ok("r6: a job of another INF fails",
+       not all(p for _, p in route_checks("r6", r6.replace("95\\RDCUEHCW.INF\r\n", "95\\OTHER.INF\r\n"))))
+    ok("r6: a class list with no compatible list built first fails",
+       c0 in r6 and not all(p for _, p in route_checks("r6", r6.replace(c0, ""))))
+    ok("r6: the compatible list built after the class list fails",
+       not all(p for _, p in route_checks("r6", r6.replace(c0, "").replace("[02:08:21.000] DRIVER",
+                                                                         c0 + "[02:08:21.000] DRIVER"))))
+    ok("r6: the compatible list's call failing fails",
+       not all(p for _, p in route_checks("r6", r6.replace("CompatDrvList 0\r\n", "CompatDrvList 1\r\n"))))
+    u5 = "PCI\\VEN_8086&DEV_293%d\\BUS_00&DEV_1D&FUNC_00"
+    r5 = ("w95: controller PCI\\VEN_8086&DEV_293A\\BUS_00&DEV_1D&FUNC_07: EHCI, state 4, model 1\r\n"
+          "JOB install PCI\\VEN_8086&DEV_293A\\BUS_00&DEV_1D&FUNC_07 C:\\RDC\\PKG\\95\\RDCUEHCW.INF\r\n"
+          "CALL DiBuildCompatDrvList 0\r\n"
+          "DRIVER RDCUEHCW.INF Ehci.Dev \"USB 2.0 Enhanced Host Controller (RDC)\" rank 0 date -\r\n"
+          "RESULT installed\r\n" +
+          "".join(("w95: controller " + u5 + ": UHCI, state 4, model 2\r\n") % k for k in (4, 5, 6)) +
+          "".join(("JOB install " + u5 + " C:\\RDC\\PKG\\95\\RDCUEHCW.INF\r\n"
+                   "CALL DiBuildCompatDrvList 0\r\n"
+                   "CALL DiBuildClassDrvList PCI\\CC_0C0300 0\r\n"
+                   "DRIVER RDCUEHCW.INF Ehci.Dev \"USB Universal Host Controller (RDC)\" rank 0 date -\r\n"
+                   "RESULT installed\r\n") % k for k in (4, 5, 6)))
+    ok("r5: one controller's line three times fails",
+       not all(p for _, p in route_checks("r5", r5.replace("DEV_2935\\BUS_00&DEV_1D&FUNC_00: UHCI",
+                                                           "DEV_2934\\BUS_00&DEV_1D&FUNC_00: UHCI")
+                                                  .replace("DEV_2936\\BUS_00&DEV_1D&FUNC_00: UHCI",
+                                                           "DEV_2934\\BUS_00&DEV_1D&FUNC_00: UHCI"))))
+    # three distinct controllers and jobs, all of one device id: only the
+    # device-id check catches it
+    one = r5
+    for k, f in ((5, "1"), (6, "2")):
+        one = one.replace("DEV_293%d\\BUS_00&DEV_1D&FUNC_00" % k, "DEV_2934\\BUS_00&DEV_1D&FUNC_0%s" % f)
+    ok("r5: three companions of one device id fail", not all(p for _, p in route_checks("r5", one)))
+    ok("r5: one controller's job three times fails",
+       not all(p for _, p in route_checks("r5", r5.replace("DEV_2935\\BUS_00&DEV_1D&FUNC_00 C:",
+                                                           "DEV_2934\\BUS_00&DEV_1D&FUNC_00 C:")
+                                                  .replace("DEV_2936\\BUS_00&DEV_1D&FUNC_00 C:",
+                                                           "DEV_2934\\BUS_00&DEV_1D&FUNC_00 C:"))))
+    ok("r5: the EHCI's job on the class list fails",
+       not all(p for _, p in route_checks("r5", r5.replace(
+           "CALL DiBuildCompatDrvList 0\r\n", "CALL DiBuildCompatDrvList 0\r\nCALL DiBuildClassDrvList PCI\\CC_0C0320 0\r\n", 1))))
+    ok("r5: a companion's job failing after its call fails",
+       not all(p for _, p in route_checks("r5", r5.replace("RESULT installed\r\n", "RESULT failed X 1\r\n", 1))))
+    ok("r5: another INF's node fails",
+       not all(p for _, p in route_checks("r5", r5.replace("DRIVER RDCUEHCW.INF", "DRIVER OTHER.INF", 1))))
+    ok("r5: EHCI by its ids, UHCI by the class route passes", all(p for _, p in route_checks("r5", r5)))
+    ok("r5: the EHCI's job of another INF fails",
+       not all(p for _, p in route_checks("r5", r5.replace("FUNC_07 C:\\RDC\\PKG\\95\\RDCUEHCW.INF",
+                                                           "FUNC_07 C:\\RDC\\PKG\\95\\OTHER.INF"))))
+    ok("r5: a companion's job of another INF fails",
+       not all(p for _, p in route_checks("r5", r5.replace("FUNC_00 C:\\RDC\\PKG\\95\\RDCUEHCW.INF",
+                                                           "FUNC_00 C:\\RDC\\PKG\\95\\OTHER.INF", 1))))
+    ok("r5: a companion's class list with no compatible list built first fails",
+       not all(p for _, p in route_checks("r5", r5.replace(
+           "CALL DiBuildCompatDrvList 0\r\nCALL DiBuildClassDrvList", "CALL DiBuildClassDrvList", 1))))
+    ok("r5: one companion of three on model 0 fails",
+       not all(p for _, p in route_checks("r5", r5.replace("DEV_2935\\BUS_00&DEV_1D&FUNC_00: UHCI, state 4, model 2",
+                                                            "DEV_2935\\BUS_00&DEV_1D&FUNC_00: UHCI, state 4, model 0"))))
+    ok("r5: two class route jobs for three companions fail",
+       not all(p for _, p in route_checks("r5", r5.replace("CALL DiBuildClassDrvList PCI\\CC_0C0300 0\r\n", "", 1))))
+    ok("r5: an EHCI on the class route fails",
+       not all(p for _, p in route_checks("r5", r5.replace("EHCI, state 4, model 1", "EHCI, state 4, model 2"))))
+    r15 = ("w95: controller %s: OHCI, state 4, owner 0, driver -, status 0x00000620, problem 28, model 1\r\n"
+           "JOB install %s C:\\RDC\\PKG\\95\\RDCUEHCW.INF\r\nCALL DiBuildCompatDrvList 0\r\n"
+           "DRIVER RDCUEHCW.INF Ehci.Dev \"USB Open Host Controller (RDC)\" rank 1 date -\r\n"
+           "RESULT installed-restart\r\n" % (o, o))
+    ok("r15: OSR2's OHCI by its ids passes", all(p for _, p in route_checks("r15", r15)))
+    ok("r15: no job for the OHCI fails",
+       not all(p for _, p in route_checks("r15", r15.split("JOB install")[0])))
+    ok("r15: its job failing fails",
+       not all(p for _, p in route_checks("r15", r15.replace("RESULT installed-restart", "RESULT failed X 1"))))
+    ok("r15: a class route on OSR2 fails",
+       not all(p for _, p in route_checks("r15", r15 + "CALL DiBuildClassDrvList PCI\\CC_0C0310 0\r\n")))
+    ok("route_checks: no checks for other legs", route_checks("r3", r6) == [])
     c, f, _ = ev("r11", good)
     ok("r11 made-up logs: every check passes", all(p for _, p in c))
     stamped = good

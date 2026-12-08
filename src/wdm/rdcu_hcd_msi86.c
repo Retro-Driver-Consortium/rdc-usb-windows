@@ -25,8 +25,10 @@
  *   - The qemu flavour's checksummed trace.
  *
  * Nothing here runs below NT 6 but the timer's look, the mode cache and the
- * NT 5 filter: every other entry tests IoIsWdmVersionAvailable(6, 0)
- * first, and Windows 98 and ME pass the filter IRP down untouched.
+ * NT 5 filter: every other entry tests IoIsWdmVersionAvailable(6, 0) on the
+ * NT kernel, not NT 3.1 to 4.0, first (hcdMsiNt6), and Windows 95, 98 and
+ * ME pass the filter IRP down untouched, whatever level their host
+ * answers.
  * HcdHlprTimerRoutine runs on Windows 2000 and later only, from the timer
  * thread (never on 98 or ME).
  *
@@ -42,6 +44,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_coex.h"
 #include "rdcu_version.h"
 #include "xhci_dbg.h"
 #include "xhci_hw.h"
@@ -107,11 +110,21 @@ XHCI_C_ASSERT(msi_info_count,
 XHCI_C_ASSERT(msi_info_entries,
               FIELD_OFFSET(HCD_IO_MESSAGE_INFO, MessageInfo) == 8);
 
-/* IRQL: PASSIVE_LEVEL (every caller is in a PnP, start or timer-thread
- * context). Takes no lock, and no caller holds a spin lock. */
+/* NT 6: WDM 6.0 answered on the NT kernel by fact (rdcuplat.h), not on
+ * NT 3.1 to 4.0 (HcdPoolLegacyNt; RdcuCoexNt6). The level alone is not
+ * enough: rdc-winwdm's 6.00 option answers WDM 6.0 on Windows 95, 98 and
+ * ME too, whose filter IRP is passed down untouched and which have no
+ * message-signalled interrupts, and on NT 3.1 to 4.0, whose host connects
+ * a line alone (design record 0025, section 5). IRQL: PASSIVE_LEVEL (every
+ * caller is in a PnP, start or timer-thread context). Takes no lock, and
+ * no caller holds a spin lock. */
 static ULONG hcdMsiNt6(VOID)
 {
-    return IoIsWdmVersionAvailable(6, 0) ? 1UL : 0UL;
+    return RdcuCoexNt6(RdcuPlatIsNt() ? 1U : 0U,
+                       IoIsWdmVersionAvailable(6, 0) ? 1U : 0U,
+                       HcdPoolLegacyNt() ? 1U : 0U)
+               ? 1UL
+               : 0UL;
 }
 
 /* Windows 2000 and later: an NT kernel, the platform answer (rdcuplat.h;

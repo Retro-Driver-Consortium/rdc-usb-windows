@@ -116,6 +116,13 @@ static const char *const x98Infs[] = {
 #define X98_ARP_KEY \
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xhci98"
 #define X98_RUN_KEY     "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+/* rdcu_inst_upg.h's UPG_TREE_OFF_NT, UPG_TREE_APPROVED, UPG_TREE_OFF_9X. */
+#define X98_TREE_OFF_NT \
+    "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\xHCI98 USB Tree"
+#define X98_TREE_APPROVED \
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved" \
+    "\\Run"
+#define X98_TREE_OFF_9X "Software\\Microsoft\\Windows\\CurrentVersion\\Run-"
 #define X98_FOLDER      "XHCI98"
 
 /* Enough for any system's device tree; a tree larger stops as unread. */
@@ -851,6 +858,50 @@ static int record_program(X98_RUN *x, const char *key, int value,
     return 0;
 }
 
+/* The turned-off copies of the Tree's start at login (design record 0002,
+ * section 6.2): msconfig's copy of the Run value (2000 to 7: a key of its
+ * store named after the value, the program in its command; 98 SE and ME:
+ * the value moved to Run-), and on 8 and 10 the start-up approval Task
+ * Manager keeps beside a Run value. None starts anything, so none is
+ * evidence that xHCI98 is installed, whatever its program: each is a
+ * leftover, logged, when it is xHCI98's (its program XHCITR.EXE or
+ * XHCITR64.EXE; the approval when no Run value of that name is left), and
+ * one that cannot be read is said and decides nothing. runThere: the Run
+ * value is there, or was not read. */
+static void check_tree_off(X98_RUN *x, int runThere)
+{
+    const X98_IO *io = x->Io;
+    char path[X98_PATH];
+    const char *key = io->Nt ? X98_TREE_OFF_NT : X98_TREE_OFF_9X;
+    const char *b;
+    int r;
+
+    r = io->Value(io->Ctx, key, io->Nt ? X98_V_TRAYCMD : X98_V_TRAYRUN,
+                  x->Text, sizeof(x->Text));
+    if (r == X98_UNREADABLE) {
+        log_line(x, "xhci98: not read (a leftover at most): ", key, NULL);
+    } else if (r == X98_PRESENT) {
+        b = full_path(io, x->Text, path, sizeof(path)) ? base_name(path)
+                                                       : "";
+        if (eq_i(b, "XHCITR.EXE") || eq_i(b, "XHCITR64.EXE")) {
+            leftover(x, "USB Tree at login, turned off", NULL);
+        } else {
+            log_line(x, "xhci98: not xHCI98's Tree, left: ", key, NULL);
+        }
+    }
+    if (!io->Nt) {
+        return;
+    }
+    r = io->Value(io->Ctx, X98_TREE_APPROVED, X98_V_TRAYAPPROVED, x->Text,
+                  sizeof(x->Text));
+    if (r == X98_UNREADABLE) {
+        log_line(x, "xhci98: not read (a leftover at most): ",
+                 X98_TREE_APPROVED, NULL);
+    } else if (r == X98_PRESENT && !runThere) {
+        leftover(x, "USB Tree at login, its start-up approval", NULL);
+    }
+}
+
 static void check_records(X98_RUN *x)
 {
     const X98_IO *io = x->Io;
@@ -887,6 +938,8 @@ static void check_records(X98_RUN *x)
                            "USB Tree at login");
         }
     }
+    /* r: the Run value's read, or its key's when that is not there. */
+    check_tree_off(x, r != X98_ABSENT);
 
     /* The record of its folder (INST_DIR_KEY, INST_DIR_VALUE). */
     r = io->Key(io->Ctx, X98_DIR_KEY);
@@ -1142,6 +1195,22 @@ int inst_x98_run_is_ours(const char *text)
     }
     b = base_name(path);
     return eq_i(b, "RDCUTR32.EXE") || eq_i(b, "RDCUTR64.EXE");
+}
+
+int inst_x98_run_is_theirs(const char *text)
+{
+    X98_IO io;
+    char path[X98_PATH];
+    const char *b;
+
+    memset(&io, 0, sizeof(io));
+    io.Windir = "C:\\WINDOWS";
+    io.SysDrive = "C:";
+    if (text == NULL || !full_path(&io, text, path, sizeof(path))) {
+        return 0;
+    }
+    b = base_name(path);
+    return eq_i(b, "XHCITR.EXE") || eq_i(b, "XHCITR64.EXE");
 }
 
 int inst_x98_old_run_clear(const X98_RUNIO *io, int listOnly, char *path,

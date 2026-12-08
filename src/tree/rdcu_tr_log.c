@@ -424,6 +424,127 @@ TR_U32 tr_msg4_claimed_irq(const unsigned char *ctr, size_t n)
 }
 
 /* ======================================================================== */
+/* The controller's xHCI version (task 12.10, design record 0256)           */
+/* ======================================================================== */
+
+int tr_hci_bcd(TR_U32 v, char *out, size_t cap)
+{
+    int k;
+
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (v > 0xFFFFUL) {
+        return 0;
+    }
+    for (k = 0; k < 4; k++) {
+        if (((v >> (4 * k)) & 0xFUL) > 9) {
+            return 0;
+        }
+    }
+    /* "9.99" or "99.99" and its end: nothing written that would be cut. */
+    if (cap < (size_t)((v >> 8) > 9 ? 6 : 5)) {
+        return 0;
+    }
+    tr_sprintf(out, cap, "%lX.%02lX", (unsigned long)(v >> 8),
+               (unsigned long)(v & 0xFFUL));
+    return 1;
+}
+
+/* One version as a reader is told it: "xHCI 1.00"; all ones as the
+ * register's answer of a controller that is not decoding; a value that is
+ * not binary-coded decimal by its digits, never as a version. */
+static void trlHciOne(TR_U32 v, char *out, size_t cap)
+{
+    char d[16];
+
+    if (v == 0xFFFFUL) {
+        tr_copy(out, "FFFFh, not decoding", cap);
+    } else if (tr_hci_bcd(v, d, sizeof(d))) {
+        tr_sprintf(out, cap, "xHCI %s", d);
+    } else {
+        tr_sprintf(out, cap, "%04lXh, not a version number",
+                   (unsigned long)v);
+    }
+}
+
+void tr_hci_version_text(int answered, const unsigned char *ctr, size_t n,
+                         char *out, size_t cap)
+{
+    TR_U32 versions;
+    TR_U32 policy;
+    TR_U32 reg;
+    TR_U32 eff;
+    char a[48];
+    char b[48];
+
+    if (!answered) {
+        tr_copy(out, "xHCI; version not known (the driver did not answer)",
+                cap);
+        return;
+    }
+    /* The query's counter part is 0 bytes below level 1 (rdcu_qry.h,
+     * XHQ_O_CTR_BYTES), and no other answer leaves it empty. */
+    if (ctr == NULL || n == 0) {
+        tr_copy(out, "xHCI; version not known while the driver's logging "
+                     "level is Off", cap);
+        return;
+    }
+    if (n < (TR_HCW_HCI_POLICY + 1) * 4) {
+        tr_copy(out, "xHCI; version not known (this rdcuxhci.sys does not "
+                     "report it)", cap);
+        return;
+    }
+    versions = trlGet(ctr, TR_HCW_HCI_VERSIONS * 4);
+    policy = trlGet(ctr, TR_HCW_HCI_POLICY * 4);
+    /* The policy word is all ones where the start refused before it read
+     * its settings; bit 21 alone says the versions were read, since a
+     * register that answered all ones leaves the versions all ones too. */
+    if (policy == 0xFFFFFFFFUL || (policy & TR_HCI_POLICY_READ) == 0) {
+        tr_copy(out, "xHCI; version not read (the controller's start ended "
+                     "before it)", cap);
+        return;
+    }
+    reg = versions & 0xFFFFUL;
+    eff = (versions >> 16) & 0xFFFFUL;
+    if (eff == 0xFFFFUL) {
+        tr_copy(out, "xHCI; version not known (HCIVERSION reads FFFFh: the "
+                     "controller is not decoding)", cap);
+        return;
+    }
+    trlHciOne(eff, a, sizeof(a));
+    if ((policy & TR_HCI_POLICY_OVERRIDE) == 0 && reg == eff &&
+        !tr_hci_bcd(eff, b, sizeof(b))) {
+        tr_sprintf(out, cap, "xHCI; version not known (HCIVERSION reads %s)",
+                   a);
+        return;
+    }
+    if ((policy & TR_HCI_POLICY_OVERRIDE) != 0) {
+        trlHciOne(reg, b, sizeof(b));
+        tr_sprintf(out, cap, "%s (set by RdcUsbQemuHciVersion; the "
+                             "controller reports %s)", a, b);
+    } else if (reg != eff) {
+        tr_sprintf(out, cap, "%s (the register reads %04lXh)", a,
+                   (unsigned long)reg);
+    } else {
+        tr_copy(out, a, cap);
+    }
+}
+
+void tr_hci_other_text(const char *driver, char *out, size_t cap)
+{
+    if (driver == NULL || driver[0] == '\0' ||
+        strcmp(driver, "driver not read") == 0) {
+        tr_copy(out, "xHCI; version not known (only rdcuxhci reports it to "
+                     "this tool)", cap);
+        return;
+    }
+    tr_sprintf(out, cap, "xHCI; version not known (%s does not report it "
+                         "to this tool)", driver);
+}
+
+/* ======================================================================== */
 /* xhci98.sys: a held port (task 49.43)                                      */
 /* ======================================================================== */
 

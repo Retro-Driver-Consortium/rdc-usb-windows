@@ -238,6 +238,118 @@ class InstallerBuild(unittest.TestCase):
             self.assertFalse((work / output).exists())
 
 
+class CmLayout(unittest.TestCase):
+    """Roadmap task 18.10: the connection manager and Thunderbolt networking
+    of 95/ and nt3-4/ in cm/ and cm/tbnet/ from 0.1.6.0 on, the earlier
+    places for the earlier downloads (verify-downloads.py check_cm_layout)."""
+
+    def test_cm_layout(self):
+        v = runpy.run_path(str(ROOT / "scripts/verify-downloads.py"))
+        check, cm, net = v["check_cm_layout"], v["CM_OLDER"], v["NET_OLDER"]
+        cm_old, net_old = v["CM_EARLIER"], v["NET_EARLIER"]
+        base = {f"{family}/{name}" for family in ("95", "nt3-4") for name in v["OLDER_BASE"]}
+        native = {"98-me/cm/rdcucm.sys"}
+        native_net = native | {"98-me/cm/tbnet/rdcunet.sys"}
+        check(base, True)
+        check(base | cm, True)
+        check(base | cm | net, True)
+        check(base | cm_old | net_old, False)
+        check(base | cm_old | net_old, None)
+        check(base | cm_old | net_old | native_net, None, older=True)
+        check(base | cm | net, None)
+        check(base | native, True)
+        check(base | cm | net | native_net, True, older=True)
+        # The PCI port filter alone is no connection manager (carried on its own).
+        check(base | {"98-me/cm/rdcupfw.vxd", "nt-x86/cm/rdcupfw.sys"}, True, older=True)
+        for names, folder, message in (
+            (base | cm | {"95/rdcucm.sys"}, True, "earlier places"),
+            (base | cm | {"usbdrv/network/nt3-4/rdcunetw.inf"}, True, "earlier places"),
+            (base | (cm - {"nt3-4/cm/rdcucmf.inx"}), True, "Incomplete connection manager"),
+            (base | cm | (net - {"95/cm/tbnet/rdcunet.sys"}), True, "Incomplete Thunderbolt networking"),
+            (base | net, True, "without the connection manager"),
+            (base | cm | {"95/cm/extra.sys"}, True, "Unexpected"),
+            (base | cm | {"95/cm/rdcucmf.inx"}, True, "Unexpected"),
+            (base | cm, False, "earlier download"),
+            (base | cm | cm_old, None, "Both layouts"),
+            (base | net_old, None, "without the connection manager"),
+            (base | (cm_old - {"95/rdcucmw.inf"}), None, "Incomplete connection manager"),
+            (base | cm_old | (net_old - {"usbdrv/network/nt3-4/rdcunet.sys"}), None,
+             "Incomplete Thunderbolt networking"),
+            (base | cm_old | {"95/rdcucmf.inx"}, None, "Unexpected"),
+            (base | native, True, "not whole for 95"),
+            (base | native, None, "not whole for 95"),
+            (base | cm | native_net, True, "Thunderbolt networking is carried"),
+            (base | cm_old | native_net, None, "Thunderbolt networking is carried"),
+            (native_net, True, "Incomplete Windows 95 and NT 3.1 to 4.0 base"),
+            (base | cm | (native - {"98-me/cm/rdcucm.sys"}) | {"98-me/cm/rdcucm.inf", "nt-x86/cm/tbnet/rdcunet.inf"},
+             True, "Thunderbolt networking is carried"),
+            (base | {"nt-x64/cm/rdcucmf.inx"}, True, "connection manager is carried"),
+            (base | {"nt-x64/cm/rdcucm.cat"}, True, "connection manager is carried"),
+            ((base - {"nt3-4/rdcuehci.sys"}) | cm, True, "Incomplete Windows 95 and NT 3.1 to 4.0 base"),
+        ):
+            with self.subTest(message=message, names=sorted(names - base)):
+                with self.assertRaisesRegex(ValueError, message):
+                    check(names, folder, older=True)
+
+    def test_storage_layout(self):
+        # Design record 0072, section 2.5 (task 18.7): the storage set of 95/
+        # and nt3-4/ in the family folders from 0.1.6.0 on, in
+        # usbdrv/storage/<95|nt3-4>/ in 0.1.5.0 (check_storage_layout).
+        v = runpy.run_path(str(ROOT / "scripts/verify-downloads.py"))
+        check = v["check_storage_layout"]
+        new95, new34 = v["STORAGE_OLDER"]
+        old95, old34 = v["STORAGE_EARLIER"]
+        other = {"95/rdcuxhci.sys", "98-me/rdcumsc.sys", "usbdrv/storage/98-me/rdcumsc.sys"}
+        check(other, True)
+        check(other | new95 | new34, True)
+        check(other | new95 | new34, None)
+        check(other | old95 | old34, False)
+        check(other | old95 | old34, None)
+        for names, folder, message in (
+            (other | (new95 - {"95/rdcumsio.pdr"}) | new34, True, "Incomplete storage set"),
+            (other | new95 | (new34 - {"nt3-4/rdcumsc.sys"}), True, "Incomplete storage set"),
+            (other | new95 | new34 | {"nt3-4/rdcumsiw.inf"}, True, "Unexpected storage files"),
+            (other | {"95/backup/" + n.split("/")[-1] for n in new95}, True, "Unexpected storage files"),
+            (other | new95 | new34 | {"usbdrv/storage/95/rdcumsc.sys"}, True, "earlier places"),
+            (other | new95 | new34, False, "earlier download"),
+            (other | {"backup/" + n for n in new95} | new34, True, "Unexpected storage files"),
+            (other | {"backup/95/rdcumscw.inf"} | old95 | old34, None, "Both layouts"),
+            (other | new95 | new34 | {"backup/rdcumscw.inf"}, True, "Unexpected storage files"),
+            (other | new95 | new34 | {"95/RDCUMSIW.INF"}, True, "Unexpected storage files"),
+            (other | old95 | old34 | {"backup/95/rdcumscw.inf"}, False, "earlier download"),
+            (other | new95 | old34, None, "Both layouts"),
+            (other | (old95 - {"usbdrv/storage/95/rdcumsiw.inf"}), None, "Incomplete storage set"),
+            (other | old95 | old34 | {"usbdrv/storage/95/extra.sys"}, None, "Unexpected storage files"),
+        ):
+            with self.subTest(message=message, names=sorted(names - other)):
+                with self.assertRaisesRegex(ValueError, message):
+                    check(names, folder)
+
+    def test_cli_scope_reaches_the_layout_check(self):
+        # The command line's scope, not the module default, decides whether
+        # the 95 and nt3-4 sets are required (a full or noboot release).
+        v = runpy.run_path(str(ROOT / "scripts/verify-downloads.py"))
+        main = v["main"]
+        seen = []
+
+        def stub(*args, **kw):
+            seen.append(kw)
+            raise RuntimeError("stop")
+
+        main.__globals__["extract"] = stub
+        with BOOT["private_dir"](WORK) as root:
+            for scope, version, want in (("full", None, True), ("noboot", None, True),
+                                         ("98-up", None, False), ("noboot", "0.1.5.0", True),
+                                         ("full", "0.1.4.0", False)):
+                out = root / ("out-" + scope + str(version))
+                out.mkdir()
+                argv = ["verify-downloads.py", str(out), str(root / ("dest-" + scope + str(version))),
+                        "--release-scope", scope] + (["--version", version] if version else [])
+                with patch.object(sys, "argv", argv), self.assertRaises(RuntimeError):
+                    main()
+                self.assertEqual(seen[-1]["older"], want, (scope, version))
+
+
 class Structure(unittest.TestCase):
     def test_preflight_requires_nonempty_inf_source(self):
         with BOOT["private_dir"](WORK) as root:
@@ -492,6 +604,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                 ("tools/RDCUMSBV.INF", b"legacy"),
                 ("tools/amd64/RDCUBOOT64.EXE", b"legacy"),
                 ("tools/SETUP.EXE", b"legacy"),
+                ("backup/rdcumsiw.inf", b"legacy"),
                 ("SETUP.EXE", b"MZ\0\\BOOT\\W9X\\SETUP.EXE\0"),
             )
             for name, data in scoped_leaks:

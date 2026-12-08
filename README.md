@@ -1,25 +1,32 @@
 # rdc-usb-windows
 
-Release 0.1.5.0
+rdc-usb-windows provides the Retro Driver Consortium's USB host controller drivers for xHCI (USB 3.x) and EHCI (USB 2.0) controllers, and a connection manager for Thunderbolt 3 and USB4, with an installer and tools, on Windows 98 first edition, 98 SE, ME, 2000, XP, Server 2003, Vista, 7, 8, 8.1 and 10 (x86/x64, where the system has both). On the first edition the drivers cover ordinary USB and EHCI; its limits are in [the installation guide](docs/using/install.md#windows-98-first-edition).
 
-rdc-usb-windows provides the Retro Driver Consortium's USB host controller drivers for Windows, with an installer and tools: xHCI (USB 3.x), EHCI (USB 2.0), and a connection manager for Thunderbolt 3 and USB4.
+Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm, which you install first; the drivers work there as far as rdc-winwdm supports each system, and the [limits](#windows-95-and-windows-nt-31-to-40) are below. Windows 11 is not supported: Setup stops before it changes anything.
+
+Thunderbolt 3 and USB4 docks, enclosures and NVMe drives work through the connection manager: [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4).
 
 Supported:
 
-- Windows 98 first edition, 98 SE, ME, 2000, XP, Server 2003, Vista, 7, 8, 8.1 and 10 (x86 and x64 where the system has both). On the first edition the drivers cover ordinary USB and EHCI; its limits are in [the installation guide](docs/using/install.md#windows-98-first-edition).
-- Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0, from 0.1.5.0, on rdc-winwdm, which you install first. The drivers work there as far as rdc-winwdm supports each system; the [limits](#windows-95-and-windows-nt-31-to-40) are below.
-- SuperSpeed and SuperSpeedPlus devices and hubs, and USB 2.0 and 1.1 devices and hubs, through xHCI.
-- USB 2.0 through EHCI on systems that have no EHCI driver of their own.
-- Thunderbolt 2 and 3 and USB4 docks, enclosures and NVMe drives, through the connection manager.
-- Class and manufacturers' drivers from rdc-usb-function-drivers: storage, UAS, HID, audio and more.
+- SuperSpeed devices and hubs:
+  - USB 3.2 Gen 1, 5 Gbit/s
+  - SuperSpeedPlus: USB 3.2 Gen 2 and Gen 1x2 (10 Gbit/s), and Gen 2x2 (20 Gbit/s)
+- USB 2.0 and 1.1 (High, Full and Low Speed) devices and hubs
+- USB 2.0 through EHCI where the system has no EHCI driver of its own
+- UAS (USB Attached SCSI) storage
+- Thunderbolt 2 and 3 and USB4 docks, enclosures and NVMe drives, through the connection manager
 
-Windows 11 is not supported: Setup stops before it changes anything.
+Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in rdc-usb-function-drivers; the package includes selected files from it. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
+
+It is built to the xHCI specification. The controllers it names by vendor and PCI ID are in [Controller names](docs/using/controller-names.md), and which controllers each driver takes is in [Controller coexistence](docs/using/controller-coexistence.md).
+
+This is a community project with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
+
+**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
 *A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hubs and a mouse.*
-
-**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Status](#status) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ## Motivation
 
@@ -150,16 +157,6 @@ The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems 
 - 64-bit Vista to 10: keep test-signing mode on while the drivers are installed.
 - Windows 95 and NT 3.1 to 4.0: the limits of rdc-winwdm on each system; [list](#windows-95-and-windows-nt-31-to-40).
 
-## Status
-
-Code arrives core by core (maintainers: "Any order, core by core"). Improvements follow the code they improve. The maintainers approved the project's wording and driver names listed in roadmap question 30 and its approval record.
-
-This README says what the software does and carries no testing status.
-
-- [Roadmap](docs/roadmap.md): the phases and tasks with their state.
-- [Later roadmap](docs/roadmap-release-2.md): a later release plans USB boot, including USB system-disk support for Windows 98 first edition.
-- Windows 95 and NT 3.1 to 4.0: from 0.1.5.0 on rdc-winwdm. [Install page](docs/using/install-winwdm.md)
-
 ## Building
 
 The drivers use C without C++ or the C runtime, built on Windows with each system's toolchain. The scripts need Windows PowerShell 5.1, git and Python 3.
@@ -177,7 +174,7 @@ Put the kits in the git-ignored `tools/` directory; [the toolchain inventory](to
 scripts\build-all.cmd -ReleaseScope 98-up
 ```
 
-0.1.5.0 is cut with `-ReleaseScope noboot`. The wrapper stops at the first failure. Full procedure: [Build and test](docs/build-and-test.md) and the [script index](scripts/README.md).
+0.1.5.0 and later are cut with `-ReleaseScope noboot`. The wrapper stops at the first failure. Full procedure: [Build and test](docs/build-and-test.md) and the [script index](scripts/README.md).
 
 ## Repository layout
 
@@ -185,7 +182,7 @@ scripts\build-all.cmd -ReleaseScope 98-up
 |---|---|
 | `src/include` | Interfaces shared between the drivers and user-mode programs |
 | `src/wdm` | WDM for Windows 98 to 10, and for 95 and NT 3.1 to 4.0 under rdc-winwdm: xHCI, `ehci`, `hlpr`, `cm`, `net`, `pfw`, `mark`, `usbd` and `class` (INFs for rdc-usb-function-drivers' drivers on 95 and NT 3.1 to 4.0) |
-| `src/vxd` | `RDCUPFW.VXD` for 98 SE and ME |
+| `src/vxd` | `RDCUPFW.VXD` for 95, 98 SE and ME |
 | `src/bootconv`, `src/ntboot` | USB boot pieces for later releases |
 | `src/installer`, `src/tree` | The installers and the RDC USB Tree |
 | `tests/` | Host programs, emulator rigs, the QEMU fixture, the WDM 1.0 test driver and the `usbd.sys` mutation run |
@@ -193,7 +190,7 @@ scripts\build-all.cmd -ReleaseScope 98-up
 | [releases/](releases/README.md) | Published releases by version |
 | `docs/` | User documents, architecture, roadmaps, design records, issues, build and test, test records and provenance |
 | `external/`, `tools/` | Reference mirrors and toolchains, git-ignored except a README |
-| `AGENTS.md` | Maintainer and AI agent guide |
+| `AGENTS.md` | Contributor and AI agent guide |
 
 ## Documentation
 
@@ -206,7 +203,7 @@ Start with the [documentation index](docs/README.md).
 
 ## AI usage
 
-This project is developed with substantial help from AI coding agents. The maintainers direct the work and approve what goes in. [AGENTS.md](AGENTS.md)
+This project is developed with substantial help from AI coding agents. Its developers direct the work and approve what goes in. [AGENTS.md](AGENTS.md)
 
 ## Credits
 
@@ -217,10 +214,10 @@ This project is developed with substantial help from AI coding agents. The maint
 
 Copyright (c) 2026 Retro Driver Consortium.
 
-The copyright line covers this repository's own code and documents (maintainers: "Retro Driver Consortium"). Documents carried from xHCI98 keep xHCI98's copyright line. [LICENSE-docs.md](LICENSE-docs.md)
+The copyright line covers this repository's own code and documents. Documents carried from xHCI98 keep xHCI98's copyright line. [LICENSE-docs.md](LICENSE-docs.md)
 
-- The code is licensed under the GNU General Public License version 2 or (at your option) any later version (maintainers: "GPL-2.0-or-later", SPDX-License-Identifier: GPL-2.0-or-later). [LICENSE](LICENSE)
-- The documentation is licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0) (maintainers: "Keep CC BY 4.0 for docs"). [LICENSE-docs.md](LICENSE-docs.md)
+- The code is licensed under the GNU General Public License version 2 or (at your option) any later version (SPDX-License-Identifier: GPL-2.0-or-later). [LICENSE](LICENSE)
+- The documentation is licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0). [LICENSE-docs.md](LICENSE-docs.md)
 
 ### Third-party work used
 

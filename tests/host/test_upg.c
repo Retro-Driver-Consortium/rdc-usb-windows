@@ -689,7 +689,7 @@ static void test_names(void)
     unsigned n;
 
     n = inst_upg_tail_steps(1, s, UPG_TAIL_MAX);
-    CHECK_EQ(n, 6, "NT: six steps");
+    CHECK_EQ(n, 8, "NT: eight steps");
     CHECK(strcmp(s[0].Target,
                  "SYSTEM\\CurrentControlSet\\Services\\xhcihlpr|Start") == 0 &&
           strcmp(s[0].New, "4:04000000") == 0, "the helper's start first");
@@ -707,12 +707,32 @@ static void test_names(void)
                               "\\Run|xHCI98 USB Tree") == 0 &&
           strcmp(s[4].New, "-") == 0 && s[4].Kind == JRN_K_VALUE,
           "the Tree's value deleted");
-    CHECK(s[5].Kind == JRN_K_OTHER && strcmp(s[5].New, "-") == 0 &&
-          inst_upg_key_target(s[5].Target, &p) &&
+    CHECK(s[5].Rule == UPG_R_SET && s[5].Kind == JRN_K_VALUE &&
+          strcmp(s[5].Target, "Software\\Microsoft\\Windows\\CurrentVersion"
+                              "\\Explorer\\StartupApproved\\Run|"
+                              "xHCI98 USB Tree") == 0 &&
+          strcmp(s[5].New, "-") == 0,
+          "then its start-up approval (8 and 10)");
+    CHECK(s[6].Rule == UPG_R_TREEOFF && s[6].Kind == JRN_K_OTHER &&
+          strcmp(s[6].New, "-") == 0 &&
+          inst_upg_key_target(s[6].Target, &p) &&
+          strcmp(p, "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\"
+                    "startupreg\\xHCI98 USB Tree") == 0,
+          "then msconfig's copy of it turned off, deleted whole (2000 to 7)");
+    CHECK(s[7].Kind == JRN_K_OTHER && strcmp(s[7].New, "-") == 0 &&
+          inst_upg_key_target(s[7].Target, &p) &&
           strcmp(p, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
                     "\\xhci98") == 0, "the uninstall entry deleted whole");
     n = inst_upg_tail_steps(0, s, UPG_TAIL_MAX);
-    CHECK_EQ(n, 4, "98 SE and ME: four steps");
+    CHECK_EQ(n, 5, "98 SE and ME: five steps");
+    CHECK(strcmp(s[2].Target, "Software\\Microsoft\\Windows\\CurrentVersion"
+                              "\\Run|xHCI98 USB Tree") == 0 &&
+          s[3].Rule == UPG_R_TREEOFF && s[3].Kind == JRN_K_VALUE &&
+          strcmp(s[3].Target, "Software\\Microsoft\\Windows\\CurrentVersion"
+                              "\\Run-|xHCI98 USB Tree") == 0 &&
+          strcmp(s[3].New, "-") == 0 && s[4].Kind == JRN_K_OTHER,
+          "98 SE and ME: the Run value, its copy msconfig turned off in Run-, "
+          "then the uninstall entry");
     CHECK(s[0].Rule == UPG_R_DEVICEPATH && strcmp(s[0].Target,
           "Software\\Microsoft\\Windows\\CurrentVersion|DevicePath") == 0,
           "DevicePath first");
@@ -722,6 +742,21 @@ static void test_names(void)
           strcmp(s[1].New, "-") == 0,
           "then XHCIPFW.VXD's StaticVxD value taken out");
     CHECK_EQ(inst_upg_tail_steps(1, s, 2), 2, "cap kept");
+    /* The two parts stage 1 takes apart (record 0056, section 10). */
+    n = inst_upg_tail_part(1, 1, s, UPG_TAIL_MAX);
+    CHECK(n == 4 && strstr(s[0].Target, "\\Run|xHCI98 USB Tree") != NULL &&
+          strstr(s[3].Target, "Uninstall\\xhci98") != NULL,
+          "NT: step 9's four registrations, the Run value first");
+    n = inst_upg_tail_part(1, 0, s, UPG_TAIL_MAX);
+    CHECK(n == 4 && strstr(s[0].Target, "xhcihlpr|Start") != NULL &&
+          strstr(s[3].Target, "xhcipff|Start") != NULL,
+          "NT: the rest, step 8's four starts");
+    n = inst_upg_tail_part(0, 1, s, UPG_TAIL_MAX);
+    CHECK_EQ(n, 3, "98 SE and ME: the Run value, Run- and the uninstall entry");
+    n = inst_upg_tail_part(0, 0, s, UPG_TAIL_MAX);
+    CHECK(n == 2 && s[0].Rule == UPG_R_DEVICEPATH,
+          "98 SE and ME: DevicePath and the static VxD");
+    CHECK_EQ(inst_upg_tail_part(1, 1, s, 1), 1, "a part's cap kept");
     CHECK(!inst_upg_key_target("Software\\x|y", &p), "a value's target");
     CHECK(!inst_upg_key_target("key|", &p), "an empty key");
     n = inst_upg_copy_keys(keys, UPG_COPY_KEYS_MAX);
@@ -1048,9 +1083,284 @@ static void test_uas_reinstall(void)
     }
 }
 
+/* Stage 1's step 9 with xHCI98's Tree turned off before Setup ran (the
+ * Run value gone): msconfig's copy (2000 to 7) and the start-up approval (8
+ * and 10) on NT, the Run- value on 98 SE and ME, each deleted under a
+ * journal entry and put back as it was by the rollback. */
+#define OFFK  "key|SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\" \
+              "xHCI98 USB Tree"
+#define APPRV "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\" \
+              "StartupApproved\\Run|xHCI98 USB Tree"
+#define OFF9X "Software\\Microsoft\\Windows\\CurrentVersion\\Run-|" \
+              "xHCI98 USB Tree"
+/* msconfig's copy as the journal keeps a key (inst_upg_copy_add): key, item,
+ * hkey, command and inimapping as REG_SZ ("4:hkey=1:484b4c4d00;" is
+ * "HKLM"), and one of 7's DWORDs of the time it was turned off. */
+#define OFFCOPY "7:command=1:22433a5c5848434939385c58484349545236342e45584522" \
+                "202f7472617900;4:hkey=1:484b4c4d00;" \
+                "10:inimapping=1:3000;4:item=1:585843495452363400;" \
+                "3:key=1:534f4654574152455c4d6963726f736f66745c57696e646f" \
+                "77735c43757272656e7456657273696f6e5c52756e00;" \
+                "6:SECOND=4:00000000;"
+
+/* The finish's check of a moved UAS parent (design record 0056, section
+ * 10; the maintainers: "Accept, log, no rollback"), and the entries the
+ * rollback puts back last ("Devices first + safety net"). */
+/* The UAS drives Windows reinstalls (the maintainers' decision refining
+ * Q2258; design record 0056, section 11): the list kept in the journal's
+ * store and what the result says of it. */
+static void test_uas_redo(void)
+{
+    static const char d1[] = "USB\\VID_0781&PID_55A9\\0101";
+    static const char d2[] = "USB\\VID_174C&PID_5106\\X98UAS01";
+    static const char hub[] = "USB\\ROOT_HUB30\\4&1&0";
+    char list[UPG_REDO_CHARS];
+    char small[16];
+    char id[128];
+    char parent[128];
+    char said[300];
+    char m;
+
+    list[0] = '\0';
+    CHECK(inst_upg_redo_add(list, sizeof(list), d1), "a drive noted");
+    CHECK(inst_upg_redo_add(list, sizeof(list), d1) &&
+          strcmp(list, "n|USB\\VID_0781&PID_55A9\\0101|;") == 0,
+          "noted once, whatever the number of checks");
+    CHECK(inst_upg_redo_add(list, sizeof(list), d2), "a second drive noted");
+    CHECK(!inst_upg_redo_add(list, sizeof(list), "") &&
+          !inst_upg_redo_add(list, sizeof(list), "A|B") &&
+          !inst_upg_redo_add(list, sizeof(list), "A;B"),
+          "an id that is empty or holds a separator refused");
+    {
+        static char longId[600];
+
+        memset(longId, 'A', 512);
+        longId[512] = '\0';
+        CHECK(!inst_upg_redo_add(list, sizeof(list), longId) &&
+              strstr(list, "AAAA") == NULL,
+              "an id of 512 characters or more refused");
+    }
+    small[0] = '\0';
+    CHECK(!inst_upg_redo_add(small, sizeof(small), d1) && small[0] == '\0',
+          "no room: refused, the list unchanged");
+    CHECK(inst_upg_redo_get(list, 1, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == 1 &&
+          m == UPG_REDO_NOTED && strcmp(id, d2) == 0 && parent[0] == '\0',
+          "the second entry read back");
+    CHECK(inst_upg_redo_get(list, 2, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == 0, "no third entry");
+    CHECK(inst_upg_redo_get(list, 0, &m, id, 4, parent, sizeof(parent)) == -1,
+          "an id too long for its buffer: not read");
+    CHECK(inst_upg_redo_get("n|x;", 0, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == -1 &&
+          inst_upg_redo_get("n||p;", 0, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == -1 &&
+          inst_upg_redo_get("n|x|p", 0, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == -1,
+          "an entry not well formed: not read");
+    CHECK(inst_upg_redo_set(list, sizeof(list), d2, UPG_REDO_REMOVED, hub) &&
+          inst_upg_redo_get(list, 1, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == 1 &&
+          m == UPG_REDO_REMOVED && strcmp(parent, hub) == 0,
+          "removed, with its parent kept");
+    CHECK(inst_upg_redo_get(list, 0, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == 1 &&
+          m == UPG_REDO_NOTED && strcmp(id, d1) == 0,
+          "the other entry kept as it was");
+    CHECK(inst_upg_redo_set(list, sizeof(list), d2, UPG_REDO_WORKS, NULL) &&
+          inst_upg_redo_get(list, 1, &m, id, sizeof(id), parent,
+                            sizeof(parent)) == 1 &&
+          m == UPG_REDO_WORKS && strcmp(parent, hub) == 0,
+          "a mark set with the parent kept");
+    CHECK(!inst_upg_redo_set(list, sizeof(list), "USB\\OTHER", UPG_REDO_WORKS,
+                             NULL), "an id not listed: not set");
+    CHECK(!inst_upg_redo_set(list, sizeof(list), d1, UPG_REDO_REMOVED, "a;b"),
+          "a parent holding a separator: not set");
+    CHECK(inst_upg_redo_said(list, said, sizeof(said)) &&
+          strcmp(said, "UAS drive USB\\VID_174C&PID_5106\\X98UAS01 "
+                       "reinstalled by Windows") == 0,
+          "a drive that works said; one only noted says nothing");
+    CHECK(inst_upg_redo_set(list, sizeof(list), d1, UPG_REDO_REPLUG, NULL) &&
+          inst_upg_redo_said(list, said, sizeof(said)) &&
+          strcmp(said, "UAS drive USB\\VID_0781&PID_55A9\\0101 has no working "
+                       "driver: unplug it and plug it in again; UAS drive "
+                       "USB\\VID_174C&PID_5106\\X98UAS01 reinstalled by "
+                       "Windows") == 0,
+          "both said, in the list's order");
+    CHECK(inst_upg_redo_said(list, said, 70) &&
+          strcmp(said, "UAS drive USB\\VID_174C&PID_5106\\X98UAS01 "
+                       "reinstalled by Windows") == 0,
+          "an entry that does not fit left out whole");
+    CHECK(!inst_upg_redo_said("", said, sizeof(said)) && said[0] == '\0',
+          "an empty list says nothing");
+    {
+        char longList[UPG_REDO_CHARS];
+        char longId[200];
+
+        memset(longId, 'A', sizeof(longId) - 1);
+        memcpy(longId, "USB\\", 4);
+        longId[sizeof(longId) - 1] = '\0';
+        longList[0] = '\0';
+        CHECK(inst_upg_redo_add(longList, sizeof(longList), longId) &&
+              inst_upg_redo_set(longList, sizeof(longList), longId,
+                                UPG_REDO_REPLUG, NULL) &&
+              inst_upg_redo_said(longList, said, 200) &&
+              strstr(said, "a UAS drive has no working driver: unplug it and "
+                           "plug it in again (see the log)") != NULL,
+              "a drive to unplug whose id does not fit: the short notice");
+    }
+}
+
+static void test_uas_check_and_late(void)
+{
+    static const char *const late[] = {
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Run|xHCI98 USB Tree",
+        APPRV, OFF9X, OFFK, ARP
+    };
+    unsigned i;
+
+    CHECK_EQ(inst_upg_uas_sample("rdcuas", UPG_DEV_STARTED, 0), UPG_UAS_PASSED,
+             "on rdcuas and started: passed");
+    CHECK_EQ(inst_upg_uas_sample("RDCUAS", UPG_DEV_ABSENT, 0), UPG_UAS_PASSED,
+             "absent: passed");
+    CHECK_EQ(inst_upg_uas_sample(NULL, UPG_DEV_ABSENT, 1), UPG_UAS_PASSED,
+             "absent with its Enum key not read: passed");
+    CHECK_EQ(inst_upg_uas_sample("rdcuas", UPG_DEV_NOT_STARTED, 0), UPG_UAS_WAIT,
+             "on rdcuas, still enumerating: sampled again");
+    CHECK_EQ(inst_upg_uas_sample("rdcuas", UPG_DEV_NOT_STARTED, 1),
+             UPG_UAS_REINSTALL,
+             "on rdcuas, not started at the bound (a problem code): "
+             "reinstalled by Windows, no rollback");
+    CHECK_EQ(inst_upg_uas_sample("USBSTOR", UPG_DEV_STARTED, 1),
+             UPG_UAS_ACCEPTED, "started on Bulk-Only: accepted");
+    CHECK_EQ(inst_upg_uas_sample("USBSTOR", UPG_DEV_STARTED, 0), UPG_UAS_WAIT,
+             "started on Bulk-Only before the bound: sampled again");
+    CHECK_EQ(inst_upg_uas_sample("-", UPG_DEV_NOT_STARTED, 1), UPG_UAS_ACCEPTED,
+             "no driver, no longer on xhciuas: accepted");
+    CHECK_EQ(inst_upg_uas_sample("xhciuas", UPG_DEV_STARTED, 1),
+             UPG_UAS_REINSTALL,
+             "still on xHCI98's xhciuas: reinstalled by Windows, no rollback");
+    CHECK_EQ(inst_upg_uas_sample("XHCIUAS", UPG_DEV_NOT_STARTED, 1),
+             UPG_UAS_REINSTALL, "on xhciuas and not started: the same");
+    CHECK_EQ(inst_upg_uas_sample("xhciuas", UPG_DEV_STARTED, 0), UPG_UAS_WAIT,
+             "on xhciuas before the bound: sampled again");
+    CHECK_EQ(inst_upg_uas_sample(NULL, UPG_DEV_STARTED, 1), UPG_UAS_REINSTALL,
+             "the binding not read: reinstalled, no rollback");
+    CHECK_EQ(inst_upg_uas_sample("rdcuas", UPG_DEV_UNREAD, 1),
+             UPG_UAS_REINSTALL, "the state not read: reinstalled, no rollback");
+
+    for (i = 0; i < sizeof(late) / sizeof(late[0]); i++) {
+        CHECK(inst_upg_late_target(strncmp(late[i], "key|", 4) == 0 ?
+                                   JRN_K_OTHER : JRN_K_VALUE, late[i]),
+              "step 9's registration put back last");
+    }
+    CHECK(!inst_upg_late_target(JRN_K_VALUE, HLPR) &&
+          !inst_upg_late_target(JRN_K_VALUE, DPATH) &&
+          !inst_upg_late_target(JRN_K_DEVICE, DEV_A) &&
+          !inst_upg_late_target(JRN_K_VALUE, ARP) &&
+          !inst_upg_late_target(JRN_K_VALUE, NULL),
+          "the devices and the other settings are not");
+}
+
+static void test_stage1_tree_off(void)
+{
+    UPG_STEP s[UPG_TAIL_MAX];
+    UPG_CTX ctx;
+    JRN_ENTRY e;
+    char why[200];
+    unsigned changed = 99;
+    unsigned n;
+    int nt;
+
+    ctx.Windir = "C:\\WINDOWS";
+    ctx.X98Dir = NULL;
+    for (nt = 1; nt >= 0; nt--) {
+        stage_fixture();
+        ft_set(JRN_K_VALUE, RUNV, "-");
+        ft_set(JRN_K_OTHER, ARP, "-");
+        if (nt) {
+            ft_set(JRN_K_OTHER, OFFK, OFFCOPY);
+            ft_set(JRN_K_VALUE, APPRV, "3:030000000000000000000000");
+        } else {
+            ft_set(JRN_K_VALUE, OFF9X, "1:433a5c5848434939385c5848434954522e455845202f7472617900");
+        }
+        fops.ReadBack = f_ok;
+        fops.FlushAll = f_ok;
+        fops.RemoveOurs = f_ok;
+        n = inst_upg_tail_steps(nt, s, UPG_TAIL_MAX);
+        CHECK(inst_jrn_begin(&jr, &fio, &fops, nt ? "off-nt" : "off-9x"),
+              "opened");
+        CHECK(inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+              "step 9 with the Run value gone");
+        if (nt) {
+            CHECK_EQ(changed, 3, "NT: the helper, the approval, the copy");
+            CHECK(entry(2, &e) && strcmp(e.Target, APPRV) == 0 &&
+                  e.Kind == JRN_K_VALUE &&
+                  strcmp(e.Former, "3:030000000000000000000000") == 0 &&
+                  strcmp(e.New, "-") == 0 && e.Mark == JRN_M_DONE,
+                  "E2: the start-up approval deleted, its bytes kept");
+            CHECK(entry(3, &e) && strcmp(e.Target, OFFK) == 0 &&
+                  e.Kind == JRN_K_OTHER && strcmp(e.Former, OFFCOPY) == 0 &&
+                  strcmp(e.New, "-") == 0 && e.Mark == JRN_M_DONE,
+                  "E3: msconfig's copy deleted, kept whole");
+            CHECK(strcmp(ft_find(JRN_K_OTHER, OFFK)->Data, "-") == 0 &&
+                  strcmp(ft_find(JRN_K_VALUE, APPRV)->Data, "-") == 0,
+                  "both gone after stage 1");
+        } else {
+            CHECK_EQ(changed, 1, "98 SE and ME: the Run- value");
+            CHECK(entry(1, &e) && strcmp(e.Target, OFF9X) == 0 &&
+                  strcmp(e.Former, "1:433a5c5848434939385c5848434954522e455845202f7472617900") == 0 &&
+                  strcmp(e.New, "-") == 0, "E1: the Run- value deleted");
+            CHECK(strcmp(ft_find(JRN_K_VALUE, OFF9X)->Data, "-") == 0,
+                  "gone after stage 1");
+        }
+        CHECK_EQ(inst_jrn_rollback(&jr, "turned-off Tree fixture"),
+                 JRN_T_ROLLED, "rolled back");
+        if (nt) {
+            CHECK(strcmp(ft_find(JRN_K_OTHER, OFFK)->Data, OFFCOPY) == 0 &&
+                  strcmp(ft_find(JRN_K_VALUE, APPRV)->Data,
+                         "3:030000000000000000000000") == 0,
+                  "the rollback put both back as they were");
+        } else {
+            CHECK(strcmp(ft_find(JRN_K_VALUE, OFF9X)->Data,
+                         "1:433a5c5848434939385c5848434954522e455845202f7472617900") == 0,
+                  "the rollback put the Run- value back");
+        }
+        CHECK(strcmp(ft_find(JRN_K_VALUE, RUNV)->Data, "-") == 0,
+              "and made no Run value");
+    }
+
+    /* A copy under xHCI98's name that starts this project's Tree, or a
+     * copy with no command, is not xHCI98's: left, no entry. */
+    for (nt = 1; nt >= 0; nt--) {
+        stage_fixture();
+        ft_set(JRN_K_VALUE, RUNV, "-");
+        ft_set(JRN_K_OTHER, ARP, "-");
+        if (nt) {
+            ft_set(JRN_K_OTHER, OFFK, "4:hkey=1:484b4c4d00;");
+        } else {
+            ft_set(JRN_K_VALUE, OFF9X,
+                   "1:433a5c5244435553425c52444355545236342e455845202f7472617900");
+        }
+        n = inst_upg_tail_steps(nt, s, UPG_TAIL_MAX);
+        CHECK(inst_jrn_begin(&jr, &fio, &fops, nt ? "own-nt" : "own-9x"),
+              "opened");
+        CHECK(inst_upg_stage1(&jr, s, n, &ctx, &changed, why, sizeof(why)),
+              "step 9 with a copy that is not xHCI98's");
+        CHECK_EQ(changed, nt ? 1 : 0, nt ? "NT: the helper's start alone"
+                                         : "98 SE and ME: no entry");
+        CHECK(nt ? strcmp(ft_find(JRN_K_OTHER, OFFK)->Data,
+                          "4:hkey=1:484b4c4d00;") == 0
+                 : strcmp(ft_find(JRN_K_VALUE, OFF9X)->Data,
+                          "1:433a5c5244435553425c52444355545236342e455845202f7472617900")
+                       == 0,
+              "the copy left as it was");
+    }
+}
+
 static void test_stage1(void)
 {
-    UPG_STEP s[8];
+    UPG_STEP s[12];
     UPG_CTX ctx;
     JRN_ENTRY e;
     char why[200];
@@ -1069,8 +1379,8 @@ static void test_stage1(void)
     s[n].Kind = JRN_K_DEVICE;
     s[n].Target = DEV_B;
     s[n++].New = NULL;
-    n += inst_upg_tail_steps(1, s + n, 8 - n);
-    CHECK_EQ(n, 8, "eight steps");
+    n += inst_upg_tail_steps(1, s + n, 12 - n);
+    CHECK_EQ(n, 10, "ten steps");
 
     /* Nothing is written before the journal is open. */
     stage_fixture();
@@ -1605,7 +1915,7 @@ static void test_engine_removals(const char *eng)
     char *s = body_of(eng, "staticintupg_remove_steps(void)");
     char *l = body_of(eng, "staticvoidupg_legacy_remove(void)");
     char *o = body_of(eng, "staticintupg_op_remove(void*ctx)");
-    char *f = body_of(eng, "staticvoidupg_op_left(void*ctx,char*buf,"
+    char *f = body_of(eng, "staticvoidupg_op_left_base(char*buf,"
                            "size_tcap)");
     char *g = body_of(eng, "staticvoidupg_log(constchar*line)");
     char *r = body_of(eng, "staticintupg_entries_read(void)");
@@ -1653,9 +1963,21 @@ static void test_engine_removals(const char *eng)
                               "r=upg_remove_steps();") &&
           before(o, "r=upg_remove_steps();", "front.Log=saved;"),
           "the removals' lines reach the finishing program's log");
-    CHECK(o != NULL && before(o, "r=upg_remove_steps();upgRmCounted=1;",
+    CHECK(o != NULL && before(o, "r=0;}}}upgRmCounted=1;",
                               "upg_ours_put(UPG_RM_LEFT,t)"),
           "the removals' counts kept after every attempt");
+    /* A UAS drive to reinstall (record 0056, section 11): its node removed
+     * before xHCI98's removals, its parent re-enumerated only once they
+     * ended. */
+    CHECK(o != NULL && before(o, "r=upg_redo_remove();if(r==1){"
+                                 "r=upg_remove_steps();",
+                              "if(r!=0&&r!=JRN_REMOVE_RESTART){"
+                              "if(upg_redo_ready()){if(!upg_redo_reenum()){"
+                              "r=0;}}else{"),
+          "a drive's node removed before xHCI98's removals, re-enumerated "
+          "after they ended and only once xhciuas and its INFs are gone, "
+          "else the removals tried again; an outcome not kept leaves them "
+          "left");
     CHECK(f != NULL && before(f, "if(upgRmCounted){upg_rm_text(buf,cap);"
                                  "return;}",
                               "if(upg_ours_get(UPG_RM_LEFT,t,sizeof(t))==1){"
@@ -1687,6 +2009,8 @@ static void test_engine_tb(const char *eng)
     const char *c = NULL;
     const char *d = NULL;
     const char *e = NULL;
+    const char *late = NULL;
+    const char *tc = NULL;
     const char *rep = NULL;
     const char *rret = NULL;
     const char *chk = strstr(eng, "staticintupg_op_check(void*ctx){");
@@ -1702,7 +2026,8 @@ static void test_engine_tb(const char *eng)
         b = strstr(st, "!inst_upgw_service_stop(UPG_MARK_SVC,upg_log)");
         c = strstr(st, "if(!upg_filter_sweep()){");
         d = strstr(st, "steps[n].Rule=upgCtlCm[i]?UPG_R_HOSTIF:UPG_R_DEVICE;");
-        e = strstr(st, "n=inst_upg_tail_steps(envNow.Nt,steps,UPG_TAIL_MAX);");
+        e = strstr(st, "n=inst_upg_tail_part(envNow.Nt,0,steps,UPG_TAIL_MAX);");
+        late = strstr(st, "n=inst_upg_tail_part(envNow.Nt,1,steps,");
         rep = strstr(st, "if(!upg_settings_report()){");
         rret = rep != NULL ? strstr(rep, "return0;}") : NULL;
     }
@@ -1710,6 +2035,11 @@ static void test_engine_tb(const char *eng)
           a < b && b < c && c < d && d < e,
           "stage 1: the mark service's start, its stop, the filter lists, "
           "the devices, then the starts of step 8");
+    tc = st != NULL ? strstr(st, "inst_upgw_tree_close(envNow.Nt,envNow.Major,"
+                                 "upg_log);") : NULL;
+    CHECK(late != NULL && a != NULL && tc != NULL && late < a && tc < late,
+          "step 9's registrations, after the Tree is asked to quit, before "
+          "any device changes (record 0056, section 10)");
     /* The changed-settings list (record 0002, section 6.5): asked for in
      * stage 1 before step 4's first change, its failure ending the upgrade
      * there, and its answer the log's: the pure gate over the list's
@@ -2592,6 +2922,22 @@ static void test_engine(void)
     }
     test_finish_wiring(eng);
     test_engine_drv_key(eng);
+    /* The journal's I/O given to the engine before every take-up, the
+     * finishing program's included: a UAS drive's removal makes the boot
+     * marker through it (design record 0056, section 11). */
+    {
+        char *fin = slurp_squeezed("../installer/rdcufin.c");
+
+        CHECK(fin != NULL &&
+              strstr(fin, "inst_upg_io(&w.Io);t=inst_jrn_take_up(&j,&w.Io,")
+                  != NULL,
+              "the finishing program gives the engine its journal I/O first");
+        CHECK(strstr(eng, "inst_upg_io(&upgW.Io);t=inst_jrn_take_up(&upgJ,"
+                          "&upgW.Io,") != NULL &&
+              strstr(eng, "upgW.Io.Marker") == NULL,
+              "Setup gives it too; the removal uses only what it was given");
+        free(fin);
+    }
     decide = strstr(eng, "staticintupg_decide(");
     end = decide == NULL ? NULL : strstr(decide, "staticconstchar*upg_plan_text(");
     CHECK(end != NULL, "the upgrade decision found in the engine");
@@ -3832,6 +4178,9 @@ int main(void)
     test_names();
     test_tb_steps();
     test_stage1();
+    test_stage1_tree_off();
+    test_uas_check_and_late();
+    test_uas_redo();
     test_uas_upgrade();
     test_uas_reinstall();
     test_engine();

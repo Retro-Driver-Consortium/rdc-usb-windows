@@ -42,6 +42,10 @@
 #define X98_V_UNINSTALLSTRING   9   /* text                             */
 #define X98_V_INSTALLDIR        10  /* text                             */
 #define X98_V_TRAYRUN           11  /* text: xHCI98's Tree at login     */
+#define X98_V_TRAYCMD           12  /* text: the command of msconfig's
+                                       copy of a turned-off Run value   */
+#define X98_V_TRAYAPPROVED      13  /* binary, read as hex: the Tree's
+                                       start-up approval (8 and 10)     */
 
 /* The text a value reads as: REG_SZ and REG_EXPAND_SZ as stored (not
  * expanded), each entry of a REG_MULTI_SZ or of a REG_BINARY list ended by
@@ -210,6 +214,12 @@ int inst_x98_is_file(const char *path);
  * (design record 0002, section 6.2). The name alone is not ownership: the
  * removal below also asks whether the path is this install's own Tree. */
 int inst_x98_run_is_ours(const char *text);
+
+/* 1 when the program a Run value's text starts, read as
+ * inst_x98_run_is_ours reads it, has the file name of xHCI98's Tree,
+ * XHCITR.EXE or XHCITR64.EXE (a turned-off copy is xHCI98's by it; design
+ * record 0002, section 6.13). */
+int inst_x98_run_is_theirs(const char *text);
 
 /* The Run value under xHCI98's name (X98_V_TRAYRUN), cleared when it
  * starts this install's own Tree: the install, /notray and the uninstall

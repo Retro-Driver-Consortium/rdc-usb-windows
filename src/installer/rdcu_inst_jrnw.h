@@ -81,6 +81,11 @@ void inst_upg_unlock(void);
 int inst_upg_ops(JRN_OPS *ops, JRNW_DEV *dev, char *installDir, size_t cap,
                  void (*log)(const char *line));
 
+/* The journal's I/O the engine's steps use for the boot marker around a
+ * UAS drive's removal (design record 0056, section 11); given before the
+ * journal is taken up. */
+void inst_upg_io(const JRN_IO *io);
+
 /* Append a deletion to WININIT.INI with the installer's run guard held. */
 int inst_jrnw_delete_9x(const char *path, void (*log)(const char *));
 int inst_jrnw_delete_uas_9x(const char *path, void (*log)(const char *));

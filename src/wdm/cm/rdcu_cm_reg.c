@@ -275,6 +275,7 @@ static NTSTATUS NTAPI cmTakeHal(PWSTR ValueName, ULONG ValueType,
 /* ---- NT below 5 (design record 0066, section 5.1) ---- */
 
 ULONG CmOldNt;
+ULONG CmHostedNt;
 
 /* IRQL: PASSIVE_LEVEL (RtlQueryRegistryValues, inside RdcuCoexNtMajor);
  * called once by DriverEntry, no lock held. */
@@ -292,6 +293,24 @@ VOID CmReadOldNt(VOID)
     CmOldNt = (ULONG)CmHpOldNt(1U, have, major);
 }
 
+/* IRQL: any (two reads of the page, or none); no lock taken, any may be
+ * held (rdcu_cm.h). */
+ULONG CmPageVersion(PULONG major, PULONG minor)
+{
+    unsigned long a;
+    unsigned long b;
+    unsigned int got;
+
+    got = RdcuCoexPageVersion(
+        RdcuPlatIsNt() ? 1U : 0U, (CmOldNt || CmHostedNt) ? 1U : 0U,
+        (const volatile unsigned long *)&SharedUserData->NtMajorVersion,
+        (const volatile unsigned long *)&SharedUserData->NtMinorVersion,
+        &a, &b);
+    *major = (ULONG)a;
+    *minor = (ULONG)b;
+    return (ULONG)got;
+}
+
 /* ---- The bridge requirements' gate (design record 33 section 4.4) ---- */
 
 ULONG CmBreqGate;
@@ -300,16 +319,19 @@ ULONG CmBreqGate;
  * PASSIVE_LEVEL by DriverEntry, no lock held. */
 VOID CmReadBreqGate(VOID)
 {
+    ULONG major;
+    ULONG minor;
+
     CmBreqGate = 0;
     /* NT 3.1 to 4.0: the page is not read, the gate stays 0 (design
-     * record 0066, section 5.1). */
-    if (CmOldNt) {
+     * record 0066, section 5.1; CmPageVersion). */
+    if (!CmPageVersion(&major, &minor)) {
         return;
     }
-    if (SharedUserData->NtMajorVersion == 5) {
+    if (major == 5) {
         /* The minor version plus one: 1 on 2000, 2 on XP, 3 on XP x64 and
          * Server 2003. */
-        CmBreqGate = SharedUserData->NtMinorVersion + 1UL;
+        CmBreqGate = minor + 1UL;
     }
 }
 
@@ -319,15 +341,16 @@ VOID CmReadIrqGate(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE table[2];
     ULONG std;
+    ULONG major;
+    ULONG minor;
 
     CmIrqGate = 0;
     /* NT 3.1 to 4.0: the page is not read, the gate stays 0 (design
-     * record 0066, section 5.1). */
-    if (CmOldNt) {
+     * record 0066, section 5.1; CmPageVersion). */
+    if (!CmPageVersion(&major, &minor)) {
         return;
     }
-    if (SharedUserData->NtMajorVersion != 5 ||
-        SharedUserData->NtMinorVersion != 0) {
+    if (major != 5 || minor != 0) {
         return;
     }
     std = 0;

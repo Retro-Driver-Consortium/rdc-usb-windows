@@ -45,6 +45,15 @@
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xhci98"
 #define L_RUN_KEY   "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define L_RUN_NAME  "xHCI98 USB Tree"
+/* The copies a turned-off start at login leaves (rdcu_inst_upg.h,
+ * UPG_TREE_OFF_NT, UPG_TREE_APPROVED and UPG_TREE_OFF_9X). */
+#define L_OFF_NT \
+    "SOFTWARE\\Microsoft\\Shared Tools\\MSConfig\\startupreg\\xHCI98 USB Tree"
+#define L_OFF_CMD   "command"
+#define L_APPROVED \
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved" \
+    "\\Run"
+#define L_OFF_9X    "Software\\Microsoft\\Windows\\CurrentVersion\\Run-"
 #define L_DEV_KEY   "Software\\Microsoft\\Windows\\CurrentVersion"
 #define L_DEV_NAME  "DevicePath"
 #define L_FOLDER    "XHCI98"
@@ -544,23 +553,66 @@ static int xhci_tree_value(const char *text)
 static char lText[L_TEXT];
 static char lInfText[L_LIST_MAX + 1];
 
+/* A command line under xHCI98's Run value name: 1 xHCI98's Tree, 0 not
+ * (this project's Tree, or another program: said). */
+static int run_theirs(const LEFT_IO *io, const char *text, const char *where)
+{
+    if (inst_x98_run_is_ours(text)) {
+        log_line(io, "xhci98: not a leftover: this project's Tree under "
+                 "xHCI98's name: ", where, NULL);
+        return 0;
+    }
+    if (!xhci_tree_value(text)) {
+        log_line(io, "xhci98: not xHCI98's Tree under its name, left: ",
+                 where, NULL);
+        return 0;
+    }
+    return 1;
+}
+
 static void plan_run(const LEFT_IO *io, LEFT_PLAN *p)
 {
     int r = io->Value(io->Ctx, L_RUN_KEY, L_RUN_NAME, lText, sizeof(lText));
+    int runGone = r == X98_ABSENT;
 
     if (r == X98_UNREADABLE) {
         unread(io, p, L_RUN_KEY);
-    } else if (r == X98_PRESENT) {
-        if (inst_x98_run_is_ours(lText)) {
-            log_line(io, "xhci98: not a leftover: this project's Tree under "
-                     "xHCI98's name: ", L_RUN_NAME, NULL);
-        } else if (xhci_tree_value(lText)) {
-            add(io, p, LEFT_RUN, L_RUN_KEY, L_RUN_NAME,
-                "xHCI98's Tree at login ");
-        } else {
-            log_line(io, "xhci98: not xHCI98's Tree under its name, left: ",
-                     L_RUN_NAME, NULL);
+    } else if (r == X98_PRESENT && run_theirs(io, lText, L_RUN_NAME)) {
+        add(io, p, LEFT_RUN, L_RUN_KEY, L_RUN_NAME,
+            "xHCI98's Tree at login ");
+        runGone = 1;
+    }
+    /* Its turned-off copies (design record 0002, section 6.4): xHCI98's by
+     * the program they name, as the Run value is, whether that program is
+     * there or not, as none of them starts it. */
+    if (!io->Nt) {
+        r = io->Value(io->Ctx, L_OFF_9X, L_RUN_NAME, lText, sizeof(lText));
+        if (r == X98_UNREADABLE) {
+            unread(io, p, L_OFF_9X);
+        } else if (r == X98_PRESENT && run_theirs(io, lText, L_OFF_9X)) {
+            add(io, p, LEFT_RUN, L_OFF_9X, L_RUN_NAME,
+                "xHCI98's Tree at login, turned off ");
         }
+        return;
+    }
+    r = io->Value(io->Ctx, L_OFF_NT, L_OFF_CMD, lText, sizeof(lText));
+    if (r == X98_UNREADABLE) {
+        unread(io, p, L_OFF_NT);
+    } else if (r == X98_PRESENT && run_theirs(io, lText, L_OFF_NT)) {
+        add(io, p, LEFT_RUNOFF, L_OFF_NT, "",
+            "xHCI98's Tree at login, turned off ");
+    } else if (r == X98_ABSENT && io->Key(io->Ctx, L_OFF_NT) != X98_ABSENT) {
+        log_line(io, "xhci98: not xHCI98's Tree under its name (no command), "
+                 "left: ", L_OFF_NT, NULL);
+    }
+    /* The approval goes with a Run value of xHCI98's, or alone; one beside
+     * a Run value that stays is left with it. */
+    r = io->Value(io->Ctx, L_APPROVED, L_RUN_NAME, lText, sizeof(lText));
+    if (r == X98_UNREADABLE) {
+        unread(io, p, L_APPROVED);
+    } else if (r == X98_PRESENT && runGone) {
+        add(io, p, LEFT_RUN, L_APPROVED, L_RUN_NAME,
+            "xHCI98's Tree at login, its start-up approval ");
     }
 }
 
@@ -1175,6 +1227,85 @@ static void inf_one(void *arg, const char *name)
     } else {
         add(io, s->P, LEFT_INF, s->Dir, name, "staged INF ");
     }
+}
+
+typedef struct L_COUNT {
+    const LEFT_IO *Io;
+    const char *Dir;
+    int N;
+    int Unread;
+} L_COUNT;
+
+static void inf_count_one(void *arg, const char *name)
+{
+    L_COUNT *c = (L_COUNT *)arg;
+    char path[LEFT_PATH];
+    int r;
+
+    if (!cat(path, sizeof(path), c->Dir, "\\", name)) {
+        c->Unread++;
+        return;
+    }
+    r = c->Io->Text(c->Io->Ctx, path, lInfText, sizeof(lInfText));
+    if (r == X98_ABSENT) {
+        return;
+    }
+    if (r != X98_PRESENT) {
+        c->Unread++;
+        return;
+    }
+    if (inf_is_ours(lInfText)) {
+        log_line(c->Io, "xhci98: still there: ", path, NULL);
+        c->N++;
+    }
+}
+
+int inst_left_inf_is_x98(const LEFT_IO *io, const char *path)
+{
+    int r = io->Text(io->Ctx, path, lInfText, sizeof(lInfText));
+
+    if (r == X98_ABSENT) {
+        return 0;
+    }
+    if (r != X98_PRESENT) {
+        return -1;
+    }
+    return inf_is_ours(lInfText) ? 1 : 0;
+}
+
+int inst_left_x98_infs(const LEFT_IO *io)
+{
+    char dir[LEFT_PATH];
+    L_COUNT c;
+    size_t i;
+
+    if (!cat(dir, sizeof(dir), io->Windir, "\\INF", NULL)) {
+        return -1;
+    }
+    c.Io = io;
+    c.Dir = dir;
+    c.N = 0;
+    c.Unread = 0;
+    if (io->Each(io->Ctx, dir, "oem*.inf", inf_count_one, &c) ==
+            X98_UNREADABLE || c.Unread != 0) {
+        return -1;
+    }
+    /* The names the leftover plan reads too (xhciuas.inf and the rest). */
+    for (i = 0; i < L_INF_COUNT; i++) {
+        inf_count_one(&c, lInf[i]);
+    }
+    if (c.Unread != 0) {
+        return -1;
+    }
+    /* 98 SE and ME keep a device's INF under INF\OTHER as well. */
+    if (!io->Nt) {
+        if (!cat(dir, sizeof(dir), io->Windir, "\\INF\\OTHER", NULL) ||
+            io->Each(io->Ctx, dir, "*.inf", inf_count_one, &c) ==
+                X98_UNREADABLE || c.Unread != 0) {
+            return -1;
+        }
+    }
+    return c.N;
 }
 
 static void plan_infs(const LEFT_IO *io, LEFT_PLAN *p)
@@ -2291,7 +2422,12 @@ static int item_ok(const LEFT_IO *io, const LEFT_ITEM *it)
 
     switch (it->Kind) {
     case LEFT_RUN:
-        return eq_i(it->Path, L_RUN_KEY) && eq_i(it->Name, L_RUN_NAME);
+        return (eq_i(it->Path, L_RUN_KEY) ||
+                (!io->Nt && eq_i(it->Path, L_OFF_9X)) ||
+                (io->Nt && eq_i(it->Path, L_APPROVED))) &&
+               eq_i(it->Name, L_RUN_NAME);
+    case LEFT_RUNOFF:
+        return io->Nt && eq_i(it->Path, L_OFF_NT) && it->Name[0] == '\0';
     case LEFT_DEVPATH:
         return !io->Nt && owned_dir(io, it->Path);
     case LEFT_CDDB_KEY:
@@ -2522,21 +2658,55 @@ static void run_item(L_RUN *x, LEFT_ITEM *it)
         return;
     }
     switch (it->Kind) {
-    case LEFT_RUN:
+    case LEFT_RUN: {
+        /* The approval holds no command: it goes once no Run value of
+         * that name is left (the Run value's item runs first). */
+        int approval = eq_i(it->Path, L_APPROVED);
+        /* The Run value by its name, as before; a copy by its key. */
+        const char *what = eq_i(it->Path, L_RUN_KEY) ? it->Name : it->Path;
+
         r = io->Value(io->Ctx, it->Path, it->Name, lText, sizeof(lText));
         if (r == X98_ABSENT) {
             it->Done = LEFT_GONE;
         } else if (r != X98_PRESENT) {
-            kept_unread(x, "not read: ", it->Name);
-        } else if (inst_x98_run_is_ours(lText) || !xhci_tree_value(lText)) {
-            kept(x, "not xHCI98's Tree: ", it->Name);
+            kept_unread(x, "not read: ", what);
+        } else if (approval ?
+                   io->Value(io->Ctx, L_RUN_KEY, L_RUN_NAME, lText,
+                             sizeof(lText)) != X98_ABSENT :
+                   inst_x98_run_is_ours(lText) || !xhci_tree_value(lText)) {
+            kept(x, approval ? "its Run value is still there: "
+                             : "not xHCI98's Tree: ", what);
         } else if (!io->DelValue(io->Ctx, it->Path, it->Name) ||
                    io->Value(io->Ctx, it->Path, it->Name, lText,
                              sizeof(lText)) != X98_ABSENT) {
-            failed(x, "Run value ", it->Name);
+            failed(x, "Run value ", what);
         } else {
             it->Done = LEFT_GONE;
-            removed(x, "Run value ", it->Name);
+            removed(x, "Run value ", what);
+        }
+        break;
+    }
+
+    case LEFT_RUNOFF:
+        /* msconfig's copy: a key of values only (key, item, hkey,
+         * command, inimapping, the date it was turned off); DelKey
+         * refuses one with a subkey. */
+        r = io->Key(io->Ctx, it->Path);
+        if (r == X98_ABSENT) {
+            it->Done = LEFT_GONE;
+        } else if (r != X98_PRESENT ||
+                   (r = io->Value(io->Ctx, it->Path, L_OFF_CMD, lText,
+                                  sizeof(lText))) == X98_UNREADABLE) {
+            kept_unread(x, "not read: ", it->Path);
+        } else if (r != X98_PRESENT || inst_x98_run_is_ours(lText) ||
+                   !xhci_tree_value(lText)) {
+            kept(x, "not xHCI98's Tree: ", it->Path);
+        } else if (!io->DelKey(io->Ctx, it->Path) ||
+                   io->Key(io->Ctx, it->Path) != X98_ABSENT) {
+            failed(x, "turned-off Run value ", it->Path);
+        } else {
+            it->Done = LEFT_GONE;
+            removed(x, "turned-off Run value ", it->Path);
         }
         break;
 

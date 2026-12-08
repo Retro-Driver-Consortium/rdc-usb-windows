@@ -84,6 +84,10 @@ def reading(root, definition, engine, evidence=None):
                 rec["tree_reads"].append(match[1])
     if definition.get("uas_fixture"):
         rec["uas_fixture"] = definition["uas_fixture"]
+    # Issue 0089's legs: judged for their own outcomes, as the runner judges them.
+    for key in ("streams_off", "force_rollback_fail", "force_uas_fail"):
+        if definition.get(key):
+            rec[key] = True
     rec["boots"] = {tag: {"actions": [name for name in ("attach", "replug")
                                        if f"{tag}: QMP {name} completed" in host_lines]}
                     for tag in ("final", "late-pnp")}
@@ -215,6 +219,10 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
             raise ValueError("installer evaluator lacks the xHCI98 gate checks")
         evidence = {}
         checks.update(reading(root, definition, engine, evidence))
+        if definition.get("force_rollback_fail") or definition.get("streams_off"):
+            # Issue 0089's legs are decided by their own checks only (FORCE_RB_CHECKS,
+            # STREAMS_OFF_UNJUDGED in legs_x98.py), as the runner decides them.
+            checks = {name: checks.get(name) for name in leg["required_checks"]}
         if definition.get("single"):
             checks["single-run"] = single_run_check(original, root)
         reported = read_checks(original["checks"])

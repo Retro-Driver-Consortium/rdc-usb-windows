@@ -9369,10 +9369,17 @@ static VOID cmWpuService(PCM_NHI nhi)
         return;
     }
 #if CM_WPU_R2_BUILT
-    if (SharedUserData->NtMajorVersion >= 6) {
-        cmWpuR2Start(nhi);
-    } else if (cmWpuR2 == 0 && InterlockedIncrement(&cmWpuR2Claim) == 1) {
-        cmWpuR2 = 3;
+    {
+        /* The page through CmPageVersion (design record 0025, section 5). */
+        ULONG pageMajor;
+        ULONG pageMinor;
+
+        if (CmPageVersion(&pageMajor, &pageMinor) && pageMajor >= 6) {
+            cmWpuR2Start(nhi);
+        } else if (cmWpuR2 == 0 &&
+                   InterlockedIncrement(&cmWpuR2Claim) == 1) {
+            cmWpuR2 = 3;
+        }
     }
     /* Quiet: no sleep or stop received since the last release, and that
      * release (if any) older than the window: R2 may open disks. A queue
@@ -9536,12 +9543,15 @@ BOOLEAN CmPrOn(VOID)
  * call it. */
 /* IRQL: any by its own code and its callees. Called by cmPrTargetLocked.
  * Every call is made with cmRegLock held, by its caller or that caller's own
- * callers (cmPrTargetLocked). */
+ * callers (cmPrTargetLocked). The page through CmPageVersion: 0.0, not 7,
+ * where it is not read. */
 static BOOLEAN cmPrOs(VOID)
 {
-    return (BOOLEAN)(SharedUserData->NtMajorVersion > 6 ||
-                     (SharedUserData->NtMajorVersion == 6 &&
-                      SharedUserData->NtMinorVersion >= 1));
+    ULONG major;
+    ULONG minor;
+
+    (VOID)CmPageVersion(&major, &minor);
+    return (BOOLEAN)(major > 6 || (major == 6 && minor >= 1));
 }
 
 /* The tick count's low part, and a span in ticks (no 64-bit arithmetic:
