@@ -1,10 +1,8 @@
 # rdc-usb-windows
 
-rdc-usb-windows provides the Retro Driver Consortium's USB host controller drivers for xHCI (USB 3.x) and EHCI (USB 2.0) controllers, and a connection manager for Thunderbolt 3 and USB4, with an installer and tools, on Windows 98 first edition, 98 SE, ME, 2000, XP, Server 2003, Vista, 7, 8, 8.1 and 10 (x86/x64, where the system has both). On the first edition the drivers cover ordinary USB and EHCI; its limits are in [the installation guide](docs/using/install.md#windows-98-first-edition).
+rdc-usb-windows is a USB host controller driver (HCD) for UHCI/OHCI (USB 1.x), EHCI (USB 2.0), xHCI (USB 3.x) controllers for Win 95/98/ME, NT 3.1/3.5/3.51/4, 2000/XP/Vista/7. TB/USB4 available for Win 8/10.
 
-Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm, which you install first; the drivers work there as far as rdc-winwdm supports each system, and the [limits](#windows-95-and-windows-nt-31-to-40) are below. Windows 11 is not supported: Setup stops before it changes anything.
-
-Thunderbolt 3 and USB4 docks, enclosures and NVMe drives work through the connection manager: [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4).
+Windows 95 RTM and OSR2 and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported via rdc-winwdm, which you install first.
 
 Supported:
 
@@ -18,23 +16,17 @@ Supported:
 
 Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in rdc-usb-function-drivers; the package includes selected files from it. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
 
-It is built to the xHCI specification. The controllers it names by vendor and PCI ID are in [Controller names](docs/using/controller-names.md), and which controllers each driver takes is in [Controller coexistence](docs/using/controller-coexistence.md).
-
 This is a community project with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
 
 **Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
-*A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hubs and a mouse.*
+*A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hub, camera USB Audio and a mouse.*
 
 ## Motivation
 
-The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb](https://github.com/ages2001/WINusb).
-
-Each driver supplies Windows services such as memory, locks, timers, PCI access and interrupts to the controller cores and presents the result through that system's own driver model. The controller logic lives in rdc-usb-core, which this repository embeds.
-
-The class drivers live in rdc-usb-function-drivers; the package includes selected files from the commit pinned in `src/wdm/class.commit`. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
+The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb](https://github.com/ages2001/WINUSB).
 
 ## Which Windows and which controllers
 
@@ -118,15 +110,6 @@ The easiest way to change settings is the [RDC USB Tree](docs/using/usb-tree.md)
 ## Windows 95 and Windows NT 3.1 to 4.0
 
 Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.5.0. These systems have no WDM of their own, so this package's drivers run on rdc-winwdm, which provides WDM to them. Install rdc-winwdm first and restart, then run this package's Setup; where rdc-winwdm is missing, Setup stops before any change and says where to find it. [Installing on Windows 95 and NT 3.1 to 4.0](docs/using/install-winwdm.md)
-
-The same x86 driver images as the Windows 98 SE and ME package's run there, from the `95` and `nt3-4` folders, with the RDC USB Tree, Safely Remove of USB disks and Thunderbolt and USB4 networking. What works on each system is what rdc-winwdm supports there; the full list of limits is on [the install page](docs/using/install-winwdm.md#limits-inherited-from-rdc-winwdm-12):
-
-- Which drivers load depends on the WDM services rdc-winwdm implements on that system. Some drivers need rdc-winwdm's approximate WDM 1.20 option.
-- The Windows 95 gateway refuses `METHOD_NEITHER` and overlapped controls, does not pass `ReadFile` and `WriteFile` to a hosted driver, and limits a buffer to 256 KB, 8 controls and 30 seconds.
-- Audio, camera capture and wireless go as far as rdc-winwdm's PortCls ports and AVStream support; wireless supports WPA-PSK and WPA2-PSK only. USB Ethernet adapters need their own driver.
-- After a restart on Windows 95, Windows can ask for a driver again for a USB device or the USB 3 root hub: [issue 0082](docs/issues/0082-w95-osr2-restart-driver-disk-prompts.md).
-- Do not install this package beside WINUSB on these systems; uninstall it first. Setup does not check for it. On Windows 95 with the OSR 2.1 USB supplement, Setup stops before any change.
-- USB boot is not part of this release.
 
 ## The package
 
