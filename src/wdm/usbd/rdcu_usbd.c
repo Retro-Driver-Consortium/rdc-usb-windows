@@ -350,3 +350,302 @@ void RU_API USBD_Debug_LogEntry(char *Name, RU_U32 Info1, RU_U32 Info2,
     (void)Info2;
     (void)Info3;
 }
+
+/*
+ * Windows 7's four (design record 0024, section 3.4). Each answers as
+ * Windows 7's x86 usbd.sys answers, its quirks kept and named there: the
+ * record's table is what Windows 7's own file did under the host comparison
+ * of section 11.1, and tests/host/usbd_w7_vectors.h holds the cases, the same
+ * file as rdc-winwdm's (its record 0089, section 3b), which must stay
+ * identical.
+ */
+
+/*
+ * Windows 7's file answers STATUS_NOT_SUPPORTED and leaves CurrentFrame as
+ * it was; so does this one.
+ *
+ * IRQL: any; no lock held or needed.
+ */
+RU_U32 RU_API USBD_QueryBusTime(void *RootHubPdo, RU_U32 *CurrentFrame)
+{
+    (void)RootHubPdo;
+    (void)CurrentFrame;
+    return RU_STATUS_NOT_SUPPORTED;
+}
+
+/*
+ * The value KeyNameString names under Handle: KeyValueFullInformation into a
+ * paged buffer of 0x18 + KeyNameStringLength + DataLength bytes, then
+ * DataLength bytes from the information's DataOffset into Data, whatever the
+ * value's own length. Kept from Windows 7: a sum that wraps answers
+ * STATUS_INTEGER_OVERFLOW; a buffer the pool refuses answers STATUS_SUCCESS
+ * with Data untouched; the query's status is tested as a signed number, so
+ * success and an informational status copy, a warning or an error does not.
+ *
+ * IRQL: PASSIVE_LEVEL; no lock held.
+ */
+RU_U32 RU_API USBD_GetRegistryKeyValue(void *Handle, RU_U16 *KeyNameString,
+                                       RU_U32 KeyNameStringLength, void *Data,
+                                       RU_U32 DataLength)
+{
+    RU_U32 bytes = RU_FULL_INFO_BYTES + KeyNameStringLength;
+    RU_U32 got = 0;
+    RU_U32 status;
+    RU_U32 from;
+    RU_U32 i;
+    RU_U8 *info;
+
+    if (bytes < KeyNameStringLength) {
+        return RU_STATUS_INTEGER_OVERFLOW;
+    }
+    if (bytes + DataLength < bytes) {
+        return RU_STATUS_INTEGER_OVERFLOW;
+    }
+    bytes += DataLength;
+    info = (RU_U8 *)RdcuUsbdAllocPaged(bytes);
+    if (info == NULL) {
+        return RU_STATUS_SUCCESS;
+    }
+    status = RdcuUsbdQueryFull(Handle, KeyNameString, info, bytes, &got);
+    if ((RU_S32)status >= 0) {
+        from = (RU_U32)info[RU_FULL_INFO_DATA_OFFSET] |
+               ((RU_U32)info[RU_FULL_INFO_DATA_OFFSET + 1] << 8) |
+               ((RU_U32)info[RU_FULL_INFO_DATA_OFFSET + 2] << 16) |
+               ((RU_U32)info[RU_FULL_INFO_DATA_OFFSET + 3] << 24);
+        for (i = 0; i < DataLength; i++) {
+            ((RU_U8 *)Data)[i] = info[from + i];
+        }
+    }
+    RdcuUsbdFree(info);
+    return status;
+}
+
+/*
+ * The value KeyName names under the device's driver key (Windows 7 opens
+ * PLUGPLAY_REGKEY_DRIVER, not the device key): the open's status where it
+ * fails, else USBD_GetRegistryKeyValue's.
+ *
+ * IRQL: PASSIVE_LEVEL; no lock held.
+ */
+RU_U32 RU_API USBD_GetPdoRegistryParameter(void *PhysicalDeviceObject,
+                                           void *Parameter,
+                                           RU_U32 ParameterLength,
+                                           RU_U16 *KeyName,
+                                           RU_U32 KeyNameLength)
+{
+    void *key = NULL;
+    RU_U32 status = RdcuUsbdOpenDriverKey(PhysicalDeviceObject, &key);
+
+    if ((RU_S32)status < 0) {
+        return status;
+    }
+    status = USBD_GetRegistryKeyValue(key, KeyName, KeyNameLength, Parameter,
+                                      ParameterLength);
+    RdcuUsbdCloseKey(key);
+    return status;
+}
+
+/* What the walk of levels 2 and 3 keeps of the interface it is in: 0x204
+ * bytes from the pool, as Windows 7's file takes. */
+typedef struct RU_VSTATE {
+    RU_U8 Number;               /* the interface number now */
+    RU_U8 Alternate;            /* its alternate setting now */
+    RU_U8 AlternateSeen[256];   /* the settings of that number seen */
+    RU_U8 EndpointSeen[256];    /* the endpoint addresses of the setting */
+    RU_U8 EndpointsWanted;      /* bNumEndpoints of the setting */
+    RU_U8 EndpointsSeen;        /* its endpoints counted, modulo 256 */
+} RU_VSTATE;
+
+/* IRQL: any; no lock held or needed. */
+static void ruZero(RU_U8 *p, RU_U32 n)
+{
+    while (n-- != 0) {
+        *p++ = 0;
+    }
+}
+
+/*
+ * The descriptors after the configuration's own, levels 2 and 3. *at is the
+ * byte a failure names. Kept from Windows 7 (record 0024, section 3.4): the
+ * walk ends at a bLength of 0; the endpoint count of the last interface is
+ * never held to its bNumEndpoints; an interface association's bLength must
+ * be 8 at level 2 too.
+ *
+ * IRQL: <= DISPATCH_LEVEL, the descriptor resident; no lock held or needed.
+ */
+static RU_U32 ruValidateWalk(RU_U8 *cfg, RU_U16 level, RU_VSTATE *s,
+                             RU_U8 *numberSeen, RU_U8 **at)
+{
+    RU_U8 *end = cfg + ruTotal(cfg);
+    RU_U8 *p = cfg + RU_CONFIGURATION_BYTES;
+    int first = 1;
+    RU_U32 interfaces = 0;
+    RU_U8 len;
+    RU_U8 number;
+    RU_U8 alternate;
+
+    while (p < end) {
+        *at = p;
+        if ((RU_UPTR)(end - p) < 2) {
+            return RU_USBD_BAD_DESCRIPTOR;
+        }
+        len = p[0];
+        if ((RU_UPTR)len > (RU_UPTR)(end - p)) {
+            return RU_USBD_BAD_DESCRIPTOR_BLEN;
+        }
+        if (p[1] == RU_TYPE_INTERFACE) {
+            if (len < RU_INTERFACE_BYTES ||
+                (len != RU_INTERFACE_BYTES && level >= 3)) {
+                return RU_USBD_BAD_DESCRIPTOR_BLEN;
+            }
+            number = p[RU_IF_NUMBER];
+            alternate = p[RU_IF_ALTERNATE];
+            if (first) {
+                if (alternate != 0) {
+                    *at = p + RU_IF_ALTERNATE;
+                    return RU_USBD_BAD_INTERFACE_DESCRIPTOR;
+                }
+                interfaces++;
+                s->Number = number;
+                s->Alternate = 0;
+                s->AlternateSeen[0] = 1;
+                first = 0;
+                s->EndpointsWanted = p[RU_IF_ENDPOINTS];
+                s->EndpointsSeen = 0;
+                numberSeen[number] = 1;
+            } else {
+                if (number == s->Number) {
+                    /* Another setting of the interface now. */
+                    if (s->AlternateSeen[alternate] == 1 ||
+                        (s->Alternate >= alternate && level >= 3)) {
+                        *at = p + RU_IF_ALTERNATE;
+                        return RU_USBD_BAD_INTERFACE_DESCRIPTOR;
+                    }
+                } else {
+                    /* A number seen before, or, at level 3, one lower than
+                     * the interface now. */
+                    if (numberSeen[number] == 1 ||
+                        (s->Number > number && level >= 3)) {
+                        *at = p + RU_IF_NUMBER;
+                        return RU_USBD_BAD_INTERFACE_DESCRIPTOR;
+                    }
+                    if (alternate != 0) {
+                        *at = p + RU_IF_ALTERNATE;
+                        return RU_USBD_BAD_INTERFACE_DESCRIPTOR;
+                    }
+                    interfaces++;
+                    numberSeen[number] = 1;
+                    s->Number = number;
+                    ruZero(s->AlternateSeen, sizeof(s->AlternateSeen));
+                }
+                /* The setting before this one, held to its bNumEndpoints. */
+                if (s->EndpointsSeen != s->EndpointsWanted && level >= 3) {
+                    return RU_USBD_BAD_NUMBER_OF_ENDPOINTS;
+                }
+                ruZero(s->EndpointSeen, sizeof(s->EndpointSeen));
+                s->EndpointsSeen = 0;
+                s->EndpointsWanted = p[RU_IF_ENDPOINTS];
+                s->AlternateSeen[alternate] = 1;
+                s->Alternate = alternate;
+            }
+        } else if (p[1] == RU_TYPE_ENDPOINT) {
+            if (len < 7 || (len != 7 && level >= 3)) {
+                return RU_USBD_BAD_DESCRIPTOR_BLEN;
+            }
+            if (first) {
+                return RU_USBD_BAD_ENDPOINT_DESCRIPTOR;
+            }
+            if (s->EndpointSeen[p[2]] != 0) {
+                *at = p + 2;
+                return RU_USBD_BAD_ENDPOINT_ADDRESS;
+            }
+            s->EndpointSeen[p[2]] = 1;
+            s->EndpointsSeen++;
+        } else if (p[1] == RU_TYPE_IAD) {
+            /* bFirstInterface (2) and bInterfaceCount (3). */
+            if (len != 8 || (RU_U32)p[2] + (RU_U32)p[3] > 0x100 ||
+                p[3] > cfg[4] || p[3] == 0) {
+                return RU_USBD_BAD_IAD;
+            }
+        }
+        if (len == 0) {
+            break;
+        }
+        p += len;
+    }
+    if ((RU_U16)interfaces != (RU_U16)cfg[4]) {
+        *at = cfg;
+        return RU_USBD_BAD_NUMBER_OF_INTERFACES;
+    }
+    return RU_STATUS_SUCCESS;
+}
+
+/*
+ * A configuration descriptor checked at Level (WDK 7.1's usbdlib.h: 1 the
+ * header, 2 the walk, 3 the walk with the lengths, endpoint counts and order
+ * of the USB specification). On a failure *Offset is the byte that failed,
+ * on success NULL. Kept from Windows 7 (record 0024, section 3.4): a NULL
+ * ConfigDesc or Offset answers STATUS_INVALID_PARAMETER, and a BufferLength
+ * under 9 USBD_STATUS_BUFFER_TOO_SMALL, both with *Offset not written; level
+ * 0 is level 1; a configuration with no interface is not walked; Tag is
+ * Windows 7's pool tag, and the pool here takes none (NT 3.1 has no tagged
+ * allocation).
+ *
+ * IRQL: <= DISPATCH_LEVEL, the descriptor resident; no lock held or needed.
+ */
+RU_U32 RU_API USBD_ValidateConfigurationDescriptor(void *ConfigDesc,
+                                                   RU_U32 BufferLength,
+                                                   RU_U16 Level,
+                                                   RU_U8 **Offset, RU_U32 Tag)
+{
+    RU_U8 *cfg = (RU_U8 *)ConfigDesc;
+    RU_U8 *at = cfg;
+    RU_U8 *numberSeen;
+    RU_VSTATE *s;
+    RU_U32 total;
+    RU_U32 status;
+
+    (void)Tag;
+    if (cfg == NULL || Offset == NULL) {
+        return RU_STATUS_INVALID_PARAMETER;
+    }
+    if (BufferLength < RU_CONFIGURATION_BYTES) {
+        return RU_USBD_BUFFER_TOO_SMALL;
+    }
+    if (cfg[0] < RU_CONFIGURATION_BYTES) {
+        *Offset = cfg;
+        return RU_USBD_BAD_DESCRIPTOR_BLEN;
+    }
+    if (cfg[1] != RU_TYPE_CONFIGURATION) {
+        *Offset = cfg + 1;
+        return RU_USBD_BAD_DESCRIPTOR_TYPE;
+    }
+    total = ruTotal(cfg);
+    if (total > BufferLength ||
+        total < ((RU_U32)cfg[4] + 1) * RU_CONFIGURATION_BYTES) {
+        *Offset = cfg + RU_CFG_TOTAL_LENGTH;
+        return RU_USBD_BAD_CONFIG_DESC_LENGTH;
+    }
+    if (Level <= 1 || cfg[4] == 0) {
+        *Offset = NULL;
+        return RU_STATUS_SUCCESS;
+    }
+    s = (RU_VSTATE *)RdcuUsbdAlloc((RU_U32)sizeof(RU_VSTATE));
+    if (s == NULL) {
+        *Offset = cfg;
+        return RU_USBD_INSUFFICIENT_RESOURCES;
+    }
+    numberSeen = (RU_U8 *)RdcuUsbdAlloc(256);
+    if (numberSeen == NULL) {
+        RdcuUsbdFree(s);
+        *Offset = cfg;
+        return RU_USBD_INSUFFICIENT_RESOURCES;
+    }
+    ruZero((RU_U8 *)s, (RU_U32)sizeof(RU_VSTATE));
+    ruZero(numberSeen, 256);
+    status = ruValidateWalk(cfg, Level, s, numberSeen, &at);
+    RdcuUsbdFree(s);
+    RdcuUsbdFree(numberSeen);
+    *Offset = (RU_S32)status < 0 ? at : NULL;
+    return status;
+}

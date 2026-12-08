@@ -481,6 +481,242 @@ static void disk_steps(void)
     run("report2", "/report A:\\REPORT2.TXT", "A:\\REPLOG2.TXT", 0, NULL);
 }
 
+/* Design record 0255: one value as the registry holds it, " Name=t:v"
+ * (t the type, v the four bytes as a number, or "lenN" for another
+ * length), " Name=t:big" for one longer than the buffer, " Name=-" where it
+ * is absent (ERROR_FILE_NOT_FOUND alone), " Name=errN" for a failed read. */
+static void reg_value(HANDLE h, HKEY k, const char *name)
+{
+    BYTE data[16];
+    DWORD type = 0, n = sizeof(data);
+    char line[96];
+    LONG r;
+    clear(data, sizeof(data));
+    r = RegQueryValueExA(k, name, NULL, &type, data, &n);
+    if (r == ERROR_MORE_DATA) {
+        wsprintfA(line, " %s=%lu:big", name, type);
+    } else if (r == ERROR_FILE_NOT_FOUND) {
+        wsprintfA(line, " %s=-", name);
+    } else if (r != ERROR_SUCCESS) {
+        wsprintfA(line, " %s=err%ld", name, r);
+    } else if (n == 4 && (type == REG_DWORD || type == REG_BINARY)) {
+        wsprintfA(line, " %s=%lu:%lu", name, type,
+                  (DWORD)data[0] | ((DWORD)data[1] << 8) |
+                  ((DWORD)data[2] << 16) | ((DWORD)data[3] << 24));
+    } else {
+        wsprintfA(line, " %s=%lu:len%lu", name, type, n);
+    }
+    put(h, line);
+}
+
+/* Design record 0255: known machine-wide values, the INF's, put in
+ * Services\\RdcUsb before the first reading, so that each reading shows
+ * the machine-wide key read whole and unchanged, and that a machine-wide
+ * value does not stop the controllers' own from being set. "SEED 0" or the
+ * failing step to REG0.TXT. */
+static void reg_seed(void)
+{
+    HANDLE h = file("A:\\REG0.TXT");
+    HKEY k;
+    DWORD one = 1, zero = 0, disp = 0;
+    LONG r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\RdcUsb",
+                             0, NULL, 0, KEY_SET_VALUE, NULL, &k, &disp);
+    if (r == ERROR_SUCCESS) {
+        r = RegSetValueExA(k, "RdcUsbVendorConfig", 0, REG_DWORD, (const BYTE *)&one, 4);
+        if (r == ERROR_SUCCESS)
+            r = RegSetValueExA(k, "RdcUsbForceBulkOnly", 0, REG_DWORD, (const BYTE *)&zero, 4);
+        RegCloseKey(k);
+    }
+    if (h == INVALID_HANDLE_VALUE) { ++ioerr; return; }
+    put(h, r == ERROR_SUCCESS ? "SEED 0\r\n" : "SEED failed\r\n");
+    CloseHandle(h);
+}
+
+/* Design record 0255: the fallback phase. RdcUsbVendorConfig deleted from
+ * every PCI controller's rdcuehci driver key of the USB class (pci_key;
+ * the root hubs' keys are left as they are) and set machine-wide to 0,
+ * not the absent default 1, so that the list must show the machine-wide
+ * number; "FALLBACK 0" or the failing step to REGF.TXT. */
+/* 1 where some PCI device in Enum\PCI names USB class key SUB ("USB\SUB")
+ * as its Driver: a controller's key, not a root hub's. */
+static int pci_key(const char *sub)
+{
+    HKEY pci, dev, inst;
+    char dn[160], in[160], got[80], want[80];
+    DWORD i, j, n;
+    int found = 0;
+    wsprintfA(want, "USB\\%s", sub);
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum\\PCI", 0, KEY_READ, &pci) != ERROR_SUCCESS) return 0;
+    for (i = 0; !found && RegEnumKeyA(pci, i, dn, sizeof(dn)) == ERROR_SUCCESS; i++) {
+        if (RegOpenKeyExA(pci, dn, 0, KEY_READ, &dev) != ERROR_SUCCESS) continue;
+        for (j = 0; !found && RegEnumKeyA(dev, j, in, sizeof(in)) == ERROR_SUCCESS; j++) {
+            if (RegOpenKeyExA(dev, in, 0, KEY_READ, &inst) != ERROR_SUCCESS) continue;
+            clear(got, sizeof(got));
+            n = sizeof(got) - 1;
+            RegQueryValueExA(inst, "Driver", NULL, NULL, (BYTE *)got, &n);
+            RegCloseKey(inst);
+            if (lstrcmpiA(got, want) == 0) found = 1;
+        }
+        RegCloseKey(dev);
+    }
+    RegCloseKey(pci);
+    return found;
+}
+
+static void reg_fallback(void)
+{
+    HANDLE h = file("A:\\REGF.TXT");
+    HKEY cls = NULL, k;
+    char sub[64], drv[64], line[96];
+    DWORD i, n, zero = 0;
+    LONG r, bad = 0;
+    if (h == INVALID_HANDLE_VALUE) { ++ioerr; return; }
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\USB",
+                      0, KEY_READ, &cls);
+    if (r != ERROR_SUCCESS) { bad = r; cls = NULL; }
+    for (i = 0; !bad && (r = RegEnumKeyA(cls, i, sub, sizeof(sub))) == ERROR_SUCCESS; i++) {
+        if ((r = RegOpenKeyExA(cls, sub, 0, KEY_READ | KEY_SET_VALUE, &k)) != ERROR_SUCCESS) {
+            bad = r;
+            break;
+        }
+        clear(drv, sizeof(drv));
+        n = sizeof(drv) - 1;
+        RegQueryValueExA(k, "NTMPDriver", NULL, NULL, (BYTE *)drv, &n);
+        /* the controllers' keys alone; a root hub's is left as it is */
+        if (lstrcmpiA(drv, "rdcuehci.sys") == 0 && pci_key(sub)) {
+            r = RegDeleteValueA(k, "RdcUsbVendorConfig");
+            if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) bad = r;
+        }
+        RegCloseKey(k);
+    }
+    if (!bad && r != ERROR_NO_MORE_ITEMS) bad = r;
+    if (cls) RegCloseKey(cls);
+    if (!bad) {
+        r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\RdcUsb",
+                            0, NULL, 0, KEY_SET_VALUE, NULL, &k, &n);
+        if (r == ERROR_SUCCESS) {
+            r = RegSetValueExA(k, "RdcUsbVendorConfig", 0, REG_DWORD, (const BYTE *)&zero, 4);
+            RegCloseKey(k);
+        }
+        if (r != ERROR_SUCCESS) bad = r;
+    }
+    if (bad) wsprintfA(line, "FALLBACK failed %ld\r\n", bad);
+    else lstrcpyA(line, "FALLBACK 0\r\n");
+    put(h, line);
+    CloseHandle(h);
+}
+
+/* Design record 0255 on Windows 95: the two values the run sets, read
+ * from the registry apart from the Tree: in each driver key of the USB
+ * class whose NTMPDriver is rdcuehci.sys ("key NNNN desc=<DriverDesc>"),
+ * and machine-wide ("machine"); "end" last. */
+static void reg_dump(const char *name)
+{
+    static const char *const vals[] = { "RdcUsbVendorConfig", "RdcUsbForceBulkOnly" };
+    HANDLE h = file(name);
+    HKEY cls, k;
+    char sub[64], drv[64], desc[128], line[256];
+    DWORD i, n, j;
+    LONG r;
+    if (h == INVALID_HANDLE_VALUE) { ++ioerr; return; }
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\USB",
+                      0, KEY_READ, &cls);
+    if (r != ERROR_SUCCESS) {
+        wsprintfA(line, "error open class %ld\r\n", r);
+        put(h, line);
+    } else {
+        /* every subkey read, the walk's end ERROR_NO_MORE_ITEMS alone: any
+         * other outcome is written as an error, which the judge fails */
+        for (i = 0; (r = RegEnumKeyA(cls, i, sub, sizeof(sub))) == ERROR_SUCCESS; i++) {
+            if ((r = RegOpenKeyExA(cls, sub, 0, KEY_READ, &k)) != ERROR_SUCCESS) {
+                wsprintfA(line, "error open %s %ld\r\n", sub, r);
+                put(h, line);
+                continue;
+            }
+            clear(drv, sizeof(drv));
+            clear(desc, sizeof(desc));
+            n = sizeof(drv) - 1;
+            RegQueryValueExA(k, "NTMPDriver", NULL, NULL, (BYTE *)drv, &n);
+            n = sizeof(desc) - 1;
+            RegQueryValueExA(k, "DriverDesc", NULL, NULL, (BYTE *)desc, &n);
+            if (lstrcmpiA(drv, "rdcuehci.sys") == 0) {
+                wsprintfA(line, "key %s desc=%s;", sub, desc);
+                put(h, line);
+                for (j = 0; j < 2; j++) reg_value(h, k, vals[j]);
+                put(h, "\r\n");
+            }
+            RegCloseKey(k);
+        }
+        if (r != ERROR_NO_MORE_ITEMS) {
+            wsprintfA(line, "error enum %lu %ld\r\n", i, r);
+            put(h, line);
+        }
+        RegCloseKey(cls);
+    }
+    put(h, "machine;");
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\RdcUsb",
+                      0, KEY_READ, &k) == ERROR_SUCCESS) {
+        for (j = 0; j < 2; j++) reg_value(h, k, vals[j]);
+        RegCloseKey(k);
+    } else {
+        put(h, " nokey");
+    }
+    put(h, "\r\nend\r\n");
+    CloseHandle(h);
+}
+
+/* Design record 0255: the controller a scoped /set names, and the map the
+ * host checks every registry reading against. Each PCI device in
+ * Enum\PCI whose Driver value ("USB\NNNN") names a driver key of the USB
+ * class whose NTMPDriver is rdcuehci.sys: "map <NNNN> <instance id>" to
+ * ON.TXT; the first of them is the one the scoped write names, its id to
+ * id and "on <NNNN> <id>" last; "on failed <error>" where none is found
+ * (id empty). A root hub's key is never taken: its device is not under
+ * Enum\PCI. */
+static void pick_on(char *id)
+{
+    HANDLE h = file("A:\\ON.TXT");
+    HKEY pci = NULL, dev, inst, k;
+    char dn[160], in[160], got[80], first[80], path[128], drv[64], line[600];
+    DWORD i, j, n;
+    LONG r;
+    id[0] = '\0';
+    first[0] = '\0';
+    if (h == INVALID_HANDLE_VALUE) { ++ioerr; return; }
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum\\PCI", 0, KEY_READ, &pci);
+    for (i = 0; r == ERROR_SUCCESS &&
+                RegEnumKeyA(pci, i, dn, sizeof(dn)) == ERROR_SUCCESS; i++) {
+        if (RegOpenKeyExA(pci, dn, 0, KEY_READ, &dev) != ERROR_SUCCESS) continue;
+        for (j = 0; RegEnumKeyA(dev, j, in, sizeof(in)) == ERROR_SUCCESS; j++) {
+            if (RegOpenKeyExA(dev, in, 0, KEY_READ, &inst) != ERROR_SUCCESS) continue;
+            clear(got, sizeof(got));
+            n = sizeof(got) - 1;
+            RegQueryValueExA(inst, "Driver", NULL, NULL, (BYTE *)got, &n);
+            RegCloseKey(inst);
+            if (lstrlenA(got) != 8 || !prefix(got, "USB\\")) continue;
+            wsprintfA(path, "System\\CurrentControlSet\\Services\\Class\\%s", got);
+            if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+            clear(drv, sizeof(drv));
+            n = sizeof(drv) - 1;
+            RegQueryValueExA(k, "NTMPDriver", NULL, NULL, (BYTE *)drv, &n);
+            RegCloseKey(k);
+            if (lstrcmpiA(drv, "rdcuehci.sys") != 0) continue;
+            wsprintfA(line, "map %s PCI\\%s\\%s\r\n", got + 4, dn, in);
+            put(h, line);
+            if (!id[0]) {
+                wsprintfA(id, "PCI\\%s\\%s", dn, in);
+                lstrcpyA(first, got + 4);
+            }
+        }
+        RegCloseKey(dev);
+    }
+    if (pci) RegCloseKey(pci);
+    if (id[0]) wsprintfA(line, "on %s %s\r\n", first, id);
+    else wsprintfA(line, "on failed %ld\r\n", r);
+    put(h, line);
+    CloseHandle(h);
+}
+
 /* The medium's file NAME holds exactly WANT (read back after the writes). */
 static int verify(const char *name, const char *want)
 {
@@ -506,6 +742,7 @@ void __cdecl entry(void)
     int disk = find(cmd, " disk") != NULL;
     HANDLE h;
     char line[40];
+    char onid[400], onargs[512];
     int had;
     wide = nt;
     ro = disk && find(cmd, " disk ro") != NULL;
@@ -526,6 +763,38 @@ void __cdecl entry(void)
     if (!old || disk) {
         run("devices", "/devices", "A:\\DEVICES.TXT", 0, NULL);
         run("settings", "/set /show", "A:\\SETTINGS.TXT", 0, NULL);
+        if (!nt && !disk) {
+            /* Design record 0255: on Windows 95 the Settings' rdcuehci
+             * tab, two values set in the controllers' driver keys (each
+             * read at a controller's next start), listed again, then put
+             * back as the INF wrote them. */
+            reg_seed();
+            reg_dump("A:\\REG1.TXT");
+            run("setehci", "/set RdcUsbVendorConfig=0 RdcUsbForceBulkOnly=1",
+                "A:\\SETEHCI.TXT", 0, NULL);
+            run("settings2", "/set /show", "A:\\TSET2.TXT", 0, NULL);
+            reg_dump("A:\\REG2.TXT");
+            run("setback", "/set RdcUsbVendorConfig=1 RdcUsbForceBulkOnly=0",
+                "A:\\SETBACK.TXT", 0, NULL);
+            run("settings3", "/set /show", "A:\\TSET3.TXT", 0, NULL);
+            reg_dump("A:\\REG3.TXT");
+            /* the fallback: a controller key with no number shows the
+             * machine-wide one, and setting that same number writes it to
+             * each controller's key */
+            reg_fallback();
+            reg_dump("A:\\REG4.TXT");
+            run("settings4", "/set /show", "A:\\TSET4.TXT", 0, NULL);
+            run("setfb", "/set RdcUsbVendorConfig=0", "A:\\SETFB.TXT", 0, NULL);
+            reg_dump("A:\\REG5.TXT");
+            /* a scoped write by the plain shared name: /on one rdcuehci
+             * controller; its key changes, every other key stays */
+            pick_on(onid);
+            if (onid[0]) {
+                wsprintfA(onargs, "/set RdcUsbForceBulkOnly=1 /on %s", onid);
+                run("seton", onargs, "A:\\SETON.TXT", 0, NULL);
+                reg_dump("A:\\REG6.TXT");
+            }
+        }
         if (disk) disk_steps();
         else if (!nt) eject_stick();
     }

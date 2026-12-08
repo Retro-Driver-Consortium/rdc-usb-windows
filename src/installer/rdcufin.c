@@ -154,6 +154,7 @@ static int fin_run(void)
         return 5;
     }
     w.Dev = dev;
+    inst_upg_io(&w.Io);
     t = inst_jrn_take_up(&j, &w.Io, &ops, JRN_BY_TRIGGER);
     code = inst_jrn_exit(&j, t);
     inst_upg_unlock();

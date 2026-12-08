@@ -377,13 +377,18 @@ Settings
 --------
 
 View > Settings... (or a right click on a USB controller driven by
-rdcuxhci or on a Thunderbolt or USB4 controller, or the icon's menu) shows
+rdcuxhci or rdcuehci or on a Thunderbolt or USB4 controller, or the icon's
+menu) shows
 the drivers' settings in the registry and changes them: the ones Setup
 offers, with the same meanings, choices and defaults, and a few more.
 Each tab is shown only where its driver is installed:
 
   USB                  the RDC USB driver's settings
   Thunderbolt / USB4   the Thunderbolt and USB4 driver's (rdcucm)
+  USB 2.0 and 1.1      the USB 2.0 controller driver's (rdcuehci; on
+                       Windows 95 and NT 3.1 to 4.0 it also runs USB 1.1
+                       controllers; not shown on NT 3.1 to 4.0) (draft
+                       wording)
   RDC USB Tree         this tool's own settings, for you alone, each in
                        force at once: Start at login, Warn when a device
                        is removed unexpectedly (2000 and later), Warn
@@ -424,7 +429,15 @@ the value is written where the drivers read it: into the machine-wide
 key, HKLM\System\CurrentControlSet\Services\RdcUsb, where a value is set
 there (it wins for every controller), else into each controller's own
 driver key. One controller's own value can be set only while no
-machine-wide value is set.
+machine-wide value is set. On the USB 2.0 and 1.1 tab (draft wording)
+each value is written into the controllers' own driver keys alone, which
+rdcuehci reads first; a machine-wide value is only shown where a
+controller's key holds no usable number, and never stops a controller's
+own value from being set. Its values, RdcUsbForceBulkOnly and
+RdcUsbBulkOnlyOwnId included, take effect at the controller's next start.
+RdcUsbDisableControllers there asks first where it would leave alone a
+type of the controllers it is set for: their devices stop working, and
+Windows does not start if it starts from a disk on one of them.
 
 Changing RdcUsbIntelPortSwitch asks first. Turned on, the shared
 connectors can move to rdcuxhci at a later start of the driver, and a
@@ -465,8 +478,8 @@ Most settings take effect when the driver next starts. After Apply the
 tool says which, and offers to restart Windows now (save your work first:
 every USB device stops while Windows restarts). For some, disabling and
 enabling the controller in Device Manager applies them too, and the tool
-says so; it never does that itself. RdcUsbForceBulkOnly and
-RdcUsbBulkOnlyOwnId take effect when a drive is plugged in again. Until
+says so; it never does that itself. On the USB tab RdcUsbForceBulkOnly
+and RdcUsbBulkOnlyOwnId take effect when a drive is plugged in again. Until
 Windows restarts the window lists the changes made, with Restart now....
 
 On Windows 98 SE and ME, and for an administrator, Apply writes at once.

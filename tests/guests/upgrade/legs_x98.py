@@ -95,6 +95,14 @@ def premise_error(leg, checks):
         return "xHCI98 premise not established"
 
 
+# Issue 0089: the forced-failure leg judges only its premises and the registrations
+# staying out; the runner, the gate and the offline replay share this list.
+FORCE_RB_CHECKS = ("setup-exit", "x98-before", "x98-tree-gone", "rollback-registrations-out")
+# Issue 0089's streams-off leg: the Tree's eject reading looks for the drive's UAS
+# instance, which streams off replaces with its Bulk-Only one; recorded, not judged.
+STREAMS_OFF_UNJUDGED = ("tree-eject",)
+
+
 def expand(path, required):
     common = dict(controller="xhci", kind="windows", wrapper="x98_bridge.ps1",
                   judge="judge_x98.py", needs=["candidate"], explicit_only=not required)
@@ -116,6 +124,15 @@ def expand(path, required):
             checks.extend(CHECKS["gone"])
         if spec.get("single"):
             checks.extend(CHECKS["single"])
+        if spec.get("force_rollback_fail"):
+            # Issue 0089: the rollback is made to fail; only the registrations staying out
+            # and the premises are judged.
+            checks = list(FORCE_RB_CHECKS)
+        if spec.get("streams_off"):
+            checks = [name for name in checks if name not in STREAMS_OFF_UNJUDGED]
+        if spec.get("force_uas_fail"):
+            # Issue 0089: the drive that did not start is reinstalled by Windows, no rollback.
+            checks = [*checks, "uas-reinstalled"]
         machine = spec["machine"]
         leg = dict(common, id=f"x98-{name}", required=required, os=guest,
                    machine=LEGACY_PLACEMENT.get(machine, machine), args=[name, "candidate"],

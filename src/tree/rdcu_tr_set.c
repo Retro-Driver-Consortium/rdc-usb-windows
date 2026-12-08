@@ -288,6 +288,31 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_ASIS, 0, 0UL, 0UL, NULL },
     { "RdcUsbCmLogVerbosity", TRS_TAB_CM, O, TRS_AP_NHI, 1,
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL,
+      "set in the Logging level dialog (owner)" },
+
+    /* Design record 0255: rdcuehci, the USB 2.0 and 1.1 controller driver,
+     * each value read from the controller's driver key first, where its
+     * INFs write it (rdcu_ehci_os.c, RdcuEhciOsReadConfig), and read again
+     * at each controller's start; the core's readers give each row's
+     * effect (rdc-usb-core usbenum.c, usbhub.c, hcohci.c). */
+    /* The two transport values: absent is 1 each (RdcuEhciOsStartSettings),
+     * the INFs write 0 and 1; each controller takes them at its start. */
+    { "RdcUsbForceBulkOnly", TRS_TAB_EHCI, C, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 0, 1UL, 0UL, NULL },
+    { "RdcUsbBulkOnlyOwnId", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
+    { "RdcUsbVendorConfig", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
+    { "RdcUsbUsb3Hubs", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
+    { "RdcUsbHubMultiTt", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_ONE, 0, 0UL, 0UL, NULL },
+    { "RdcUsbDisableControllers", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_BITS, 0, 0UL, 0UL, NULL },
+    { "RdcUsbOhciOutPackets", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_OHCIOUT, 0, 0UL, 0UL, NULL },
+    { "RdcUsbLogVerbosity", TRS_TAB_EHCI, O, TRS_AP_CTRL, 0,
+      TRS_EFF_LIST, 0x7UL, 1UL, 1UL,
       "set in the Logging level dialog (owner)" }
 };
 
@@ -309,13 +334,57 @@ const TRS_ROW *trs_row_at(int i)
 
 const TRS_ROW *trs_row_find(const char *name)
 {
+    size_t pl = strlen(TRS_EHCI_PREFIX);
+    int ehci = 0;
     int i;
 
     if (name == NULL) {
         return NULL;
     }
+    if (strlen(name) > pl && inst_eqn(name, TRS_EHCI_PREFIX, pl)) {
+        name += pl;
+        ehci = 1;
+    }
     for (i = 0; i < TRS_ROWS; i++) {
-        if (inst_eq(trsRows[i].Name, name)) {
+        if (inst_eq(trsRows[i].Name, name) &&
+            (!ehci || trsRows[i].Tab == TRS_TAB_EHCI)) {
+            return &trsRows[i];
+        }
+    }
+    return NULL;
+}
+
+void trs_row_key(const TRS_ROW *r, char *out, size_t cap)
+{
+    if (cap == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (r == NULL) {
+        return;
+    }
+    if (trs_row_find(r->Name) != r) {
+        /* An earlier row has the name: the rdcuehci tab's twin. */
+        if (strlen(TRS_EHCI_PREFIX) + strlen(r->Name) < cap) {
+            strcpy(out, TRS_EHCI_PREFIX);
+            strcat(out, r->Name);
+        }
+        return;
+    }
+    if (strlen(r->Name) < cap) {
+        strcpy(out, r->Name);
+    }
+}
+
+const TRS_ROW *trs_row_ehci_twin(const TRS_ROW *r)
+{
+    int i;
+
+    if (r == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < TRS_ROWS; i++) {
+        if (trsRows[i].Tab == TRS_TAB_EHCI && inst_eq(trsRows[i].Name, r->Name)) {
             return &trsRows[i];
         }
     }
@@ -370,6 +439,60 @@ int trs_listed(const TRS_ROW *r, const TRS_ENV *e, int adv, const char *text)
     return trs_matches(r, text);
 }
 
+/* Design record 0255: the values rdcuehci alone reads, which Setup neither
+ * asks nor writes (its INFs write them in each controller's driver key),
+ * defined here for the rdcuehci tab's rows, in instValues' form. Their
+ * texts are drafts (notes-user-wording-drafts.md). The tab's two transport
+ * rows have their own definitions too, Setup's but for when they apply
+ * (rdcuehci takes them at a controller's start); its logging row takes
+ * Setup's. */
+static const INST_VALUE trsEhciValues[] = {
+    { "RdcUsbForceBulkOnly", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "use Bulk-Only instead of UAS for disks that support both",
+      "applies at the controller's next start. UAS-only disks stay on UAS. "
+      "With RdcUsbBulkOnlyOwnId 0, an installed disk keeps its driver until it "
+      "is uninstalled in Device Manager and plugged in again.", 0,
+      { "UAS where supported", "Bulk-Only", NULL, NULL } },
+    { "RdcUsbBulkOnlyOwnId", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "give a disk used as Bulk-Only its own Device Manager entry, apart "
+      "from its UAS entry",
+      "applies at the controller's next start.", 0,
+      { "no: one entry everywhere", "yes", NULL, NULL } },
+    { "RdcUsbVendorConfig", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "choose a device's vendor-specific configuration where its first is a "
+      "CDC network one (ECM or NCM) and it has another",
+      "applies when a device is plugged in after the controller's next "
+      "start.", 0,
+      { "keep the first configuration", "choose the vendor-specific one",
+        NULL, NULL, NULL } },
+    { "RdcUsbUsb3Hubs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "use a USB 3 hub's SuperSpeed part (behind a USB 2.0 controller a USB 3 "
+      "hub works as a USB 2 hub either way)", NULL, 0,
+      { "its USB 2 part only", "its SuperSpeed part too", NULL, NULL,
+        NULL } },
+    { "RdcUsbHubMultiTt", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
+      "run a USB 2.0 hub that has a transaction translator for each port "
+      "with a translator for each port", NULL, 0,
+      { "one translator for all its ports", "a translator for each port",
+        NULL, NULL, NULL } },
+    { "RdcUsbDisableControllers", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL,
+      0x0UL,
+      "controller types this driver leaves alone, added together: 1 UHCI, "
+      "2 OHCI, 4 EHCI, 8 xHCI",
+      "a controller type left alone has no driver here: its devices stop "
+      "working at the controller's next start.", 0,
+      { NULL, NULL, NULL, NULL, NULL }, 0UL, 15UL, 0, 0UL },
+    { "RdcUsbOhciOutPackets", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL,
+      0x0UL,
+      "a test setting: on an OHCI controller, the most packets an OUT "
+      "transfer is queued in at once (0: no limit)",
+      "leave it as the INF writes it unless a test asks for another value.",
+      0, { NULL, NULL, NULL, NULL, NULL }, 0UL, 255UL, 0, 0UL, INST_LOC_MW,
+      0UL, NULL, INST_VK_DWORD, 0xFFFFFFF9UL }
+};
+#define TRS_EHCI_VALUES \
+    ((int)(sizeof(trsEhciValues) / sizeof(trsEhciValues[0])))
+
 const INST_VALUE *trs_value(const TRS_ROW *r)
 {
     int i;
@@ -377,8 +500,18 @@ const INST_VALUE *trs_value(const TRS_ROW *r)
     if (r == NULL) {
         return NULL;
     }
+    /* An rdcuehci row takes the Tree's own definition where there is one
+     * (design record 0255), else Setup's. */
+    for (i = 0; r->Tab == TRS_TAB_EHCI && i < TRS_EHCI_VALUES; i++) {
+        if (inst_eq(trsEhciValues[i].Name, r->Name)) {
+            return &trsEhciValues[i];
+        }
+    }
     i = inst_value_find(r->Name);
-    return i >= 0 ? &instValues[i] : NULL;
+    if (i >= 0) {
+        return &instValues[i];
+    }
+    return NULL;
 }
 
 int trs_loc(const TRS_ROW *r)
@@ -442,6 +575,12 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
     v = trs_value(r);
     if (v == NULL) {
         return TRS_HIDE;
+    }
+    if (r->Tab == TRS_TAB_EHCI) {
+        /* Design record 0255: where a controller runs rdcuehci, on every
+         * system that driver serves; Setup's rules for the USB tab's rows
+         * of the same names are rdcuxhci's. */
+        return e->AnyEhci ? TRS_SHOW : TRS_HIDE;
     }
     if (v->Loc == INST_LOC_PFW) {
         if (e->Inst.Nt) {
@@ -870,6 +1009,18 @@ INST_U32 trs_effective(const TRS_ROW *r, int found, INST_U32 v,
             e = r->AbsentDef;
         }
         break;
+    case TRS_EFF_BITS:
+        /* Design record 0255: rdcuehci's RdcUsbDisableControllers, each
+         * bit a controller type (rdcu_ehci_pnp.c, RdcuEhciTypeDisabled). */
+        break;
+    case TRS_EFF_OHCIOUT:
+        /* Design record 0255: the core runs an OHCI OUT transfer in parts
+         * of at least 3 packets (rdc-usb-core hcohci.c). */
+        if (v == 1UL || v == 2UL) {
+            *how = TRS_HOW_HELD;
+            e = 3UL;
+        }
+        break;
     case TRS_EFF_LOW:
         if (x != NULL && v < x->Lo) {
             *how = TRS_HOW_HELD;
@@ -1125,6 +1276,14 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbCmLinkState",
     "RdcUsbCmAsmediaPcie7Credits",
     "RdcUsbCmLogVerbosity",
+    /* Design record 0255: rdcuehci's own rows, read by its EhciTakeDword
+     * (rdcu_ehci_os.c), which takes a REG_DWORD or a four-byte REG_BINARY,
+     * as its rows above of the USB tab's names. */
+    "RdcUsbVendorConfig",
+    "RdcUsbUsb3Hubs",
+    "RdcUsbHubMultiTt",
+    "RdcUsbDisableControllers",
+    "RdcUsbOhciOutPackets",
 };
 
 int trs_row_binary_ok(const TRS_ROW *r)
@@ -1303,13 +1462,31 @@ void trs_sum_add(TRS_SUM *s, const TRS_ROW *r, int nt)
                          : TRS_REPLUG_FORCE;
         return;
     }
-    if (strstr(s->Names, r->Name) == NULL) {
+    {
+        /* Named by its key, so that the rdcuehci tab's twin of a shared
+         * name reads ehci:Name (design record 0255); a name already in
+         * the list is matched whole, never as a part of another. */
+        char key[TRS_NAME_CHARS];
+        const char *p = s->Names;
+        size_t kl;
+        int have = 0;
+
+        trs_row_key(r, key, sizeof(key));
+        kl = strlen(key);
+        while (kl > 0 && (p = strstr(p, key)) != NULL) {
+            if ((p == s->Names || p[-1] == ' ') &&
+                (p[kl] == '\0' || p[kl] == ',')) {
+                have = 1;
+                break;
+            }
+            p += kl;
+        }
         len = strlen(s->Names);
-        if (len + strlen(r->Name) + 3 < sizeof(s->Names)) {
+        if (!have && kl > 0 && len + kl + 3 < sizeof(s->Names)) {
             if (len > 0) {
                 strcat(s->Names, ", ");
             }
-            strcat(s->Names, r->Name);
+            strcat(s->Names, key);
         }
     }
     s->Restart = 1;
@@ -1671,8 +1848,125 @@ int trs_set_note(const TRS_ROW *r, const TRS_ENV *e, const char *value)
     if (trs_a5_confirm(r, e, value)) {
         return TRS_NOTE_A5;
     }
+    if (trs_disable_hits(r, canon, e->EhciTypes)) {
+        return TRS_NOTE_DISABLE;
+    }
     return inst_eq(r->Name, "RdcUsbIntelPortSwitch") ? TRS_NOTE_PSW
                                                    : TRS_NOTE_NONE;
+}
+
+unsigned long trs_ehci_type_bits(const char *hw, size_t hwBytes,
+                                 const char *compat, size_t compatBytes)
+{
+    static const char *const cls[3] = { "0C0300", "0C0310", "0C0320" };
+    unsigned long m = 0UL;
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if ((hw != NULL && inst_msz_has_class(hw, hwBytes, cls[i])) ||
+            (compat != NULL &&
+             inst_msz_has_class(compat, compatBytes, cls[i]))) {
+            m |= 1UL << i;
+        }
+    }
+    /* No class read: any of the three rdcuehci drives, so that a caution
+     * is never left out for want of a class id. */
+    return m != 0UL ? m : 0x7UL;
+}
+
+/* The mask a RdcUsbDisableControllers value gives: decimal, or hex after
+ * 0x, never octal; where it is not a whole number, every type (so that
+ * the caution is given and names them all, never passed over). */
+static unsigned long trs_disable_mask(const char *value)
+{
+    const char *p = value;
+    char *end;
+    unsigned long v;
+    int base = 10;
+
+    if (p == NULL) {
+        return 0x7UL;
+    }
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        p += 2;
+        base = 16;
+    }
+    if (*p < '0' || (*p > '9' && base == 10) ||
+        (base == 16 && !((*p >= '0' && *p <= '9') ||
+                         (*p >= 'a' && *p <= 'f') ||
+                         (*p >= 'A' && *p <= 'F')))) {
+        return 0x7UL;
+    }
+    v = strtoul(p, &end, base);
+    return *end == '\0' ? v : 0x7UL;
+}
+
+int trs_disable_hits(const TRS_ROW *r, const char *value,
+                     unsigned long types)
+{
+    if (r == NULL || value == NULL || r->Tab != TRS_TAB_EHCI ||
+        !inst_eq(r->Name, "RdcUsbDisableControllers")) {
+        return 0;
+    }
+    return (trs_disable_mask(value) & types & 0x7UL) != 0UL;
+}
+
+void trs_disable_text(const char *value, unsigned long types, char *out,
+                      size_t cap)
+{
+    static const char *const names[3] = { "UHCI", "OHCI", "EHCI" };
+    char kinds[40];
+    unsigned long hit = trs_disable_mask(value) & types & 0x7UL;
+    int i;
+    int n = 0;
+    int k = 0;
+
+    if (cap == 0) {
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        n += (hit >> i) & 1UL ? 1 : 0;
+    }
+    kinds[0] = '\0';
+    for (i = 0; i < 3; i++) {
+        if (((hit >> i) & 1UL) == 0UL) {
+            continue;
+        }
+        k++;
+        if (k > 1) {
+            tr_copy(kinds + strlen(kinds), k == n ? " and " : ", ",
+                    sizeof(kinds) - strlen(kinds));
+        }
+        tr_copy(kinds + strlen(kinds), names[i],
+                sizeof(kinds) - strlen(kinds));
+    }
+    tr_sprintf(out, cap, "RdcUsbDisableControllers %s: rdcuehci leaves "
+               "the %s controllers this change is for alone from their next "
+               "start. "
+               "The devices on them stop working, a USB keyboard or mouse "
+               "included, and Windows does not start if it starts from a "
+               "disk on one of them. To keep them working, set "
+               "RdcUsbDisableControllers back to 0 before Windows or the "
+               "controllers start again.",
+               value != NULL ? value : "", kinds[0] ? kinds : "USB");
+}
+
+const TRS_ROW *trs_route_name(const TRS_ROW *r, int anyXhci, int anyEhci,
+                              int onEhci, int onXhci)
+{
+    const TRS_ROW *twin;
+
+    if (r == NULL || r->Tab != TRS_TAB_USB) {
+        return r;
+    }
+    twin = trs_row_ehci_twin(r);
+    if (twin == NULL) {
+        return r;
+    }
+    if ((!anyXhci && anyEhci) || (onEhci && !onXhci)) {
+        return twin;
+    }
+    return r;
 }
 
 const char *trs_tray_item(int i)

@@ -229,6 +229,8 @@ The INF goes in `INF\OTHER`, the image in `SYSTEM32\DRIVERS`, with the
 same hashes, replacement cleanup and uninstall record as the controllers.
 The NT bridge filter `rdcucmf.inx` is never staged on Windows 95.
 
+Where the package puts them now: `winwdm\` gave way to `95\` and `nt3-4\` (design record 0053, section 13), and the connection manager's files are in `95\cm\` and `nt3-4\cm\` (roadmap task 18.10; design record 0053, section 14).
+
 The common connection-manager `/set` rows (`INST_APPLY_CM`) are accepted
 as on NT 3.1 to 4.0; the other applicability classes keep their existing
 limits. Recorded settings survive updates and `/defaults` and uninstall

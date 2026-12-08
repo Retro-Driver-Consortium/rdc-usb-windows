@@ -296,3 +296,18 @@ section 9.13 gives the restart message.
 ## Setup wizard read startup (design record 0237)
 
 - "Setup could not start its reading of this computer. Close this window and run Setup again."
+
+## RDC USB Settings, the rdcuehci tab (design record 0255)
+
+- "USB 2.0 and 1.1" (the tab) and "USB 2.0 and 1.1 (rdcuehci)" (its name in `/set /show` and the report)
+- `RdcUsbForceBulkOnly` on that tab: "applies at the controller's next start. UAS-only disks stay on UAS. With RdcUsbBulkOnlyOwnId 0, an installed disk keeps its driver until it is uninstalled in Device Manager and plugged in again." (Setup's note but its first sentence)
+- `RdcUsbBulkOnlyOwnId` on that tab: "applies at the controller's next start."; "no: one entry everywhere", "yes"
+- `RdcUsbVendorConfig`: "choose a device's vendor-specific configuration where its first is a CDC network one (ECM or NCM) and it has another"; "applies when a device is plugged in after the controller's next start."; "keep the first configuration", "choose the vendor-specific one"
+- `RdcUsbUsb3Hubs`: "use a USB 3 hub's SuperSpeed part (behind a USB 2.0 controller a USB 3 hub works as a USB 2 hub either way)"; "its USB 2 part only", "its SuperSpeed part too"
+- `RdcUsbHubMultiTt`: "run a USB 2.0 hub that has a transaction translator for each port with a translator for each port"; "one translator for all its ports", "a translator for each port"
+- `RdcUsbDisableControllers`: "controller types this driver leaves alone, added together: 1 UHCI, 2 OHCI, 4 EHCI, 8 xHCI"; "a controller type left alone has no driver here: its devices stop working at the controller's next start."
+- `RdcUsbOhciOutPackets`: "a test setting: on an OHCI controller, the most packets an OUT transfer is queued in at once (0: no limit)"; "leave it as the INF writes it unless a test asks for another value."
+- The `RdcUsbDisableControllers` caution (the window asks it before Apply, with "Apply this change?"; `/set` prints it and refuses without `/yes`, adding "To set it anyway, add /yes. Nothing was changed."): "RdcUsbDisableControllers <value>: rdcuehci leaves the <UHCI, OHCI and EHCI> controllers this change is for alone from their next start. The devices on them stop working, a USB keyboard or mouse included, and Windows does not start if it starts from a disk on one of them. To keep them working, set RdcUsbDisableControllers back to 0 before Windows or the controllers start again."
+- `src/tree/README.TXT`, the Settings section: the "USB 2.0 and 1.1" tab's line, the paragraph on where its values are written and when they take effect, and the `RdcUsbDisableControllers` caution
+- `/set`'s result lines and restart summary name the tab's shared rows by their key, as "ehci:RdcUsbForceBulkOnly set to 1 (Bulk-Only) for <controller>."
+- `docs/using/usb-tree.md`, the tab list's item 3, and the paragraph on the tab in `docs/using/settings.md` and `docs/using/settings-ehci.md`

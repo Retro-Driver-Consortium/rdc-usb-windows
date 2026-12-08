@@ -2827,7 +2827,13 @@ VOID HcdCfgFlushPdoDeferred(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                             struct _HCD_DEVICE_PDO *pdo);
 
 /* hcd_pool.c */
-VOID HcdPoolInit(VOID);
+VOID HcdPoolInit(PUNICODE_STRING RegistryPath);
+ULONG HcdPoolPageVersion(PULONG major, PULONG minor);
+/* 1 on NT 3.1 to 4.0 by CurrentVersion or by the NT host's registry path
+ * (RdcuCoexLegacyNt), as HcdPoolInit found it at DriverEntry, whatever WDM
+ * level is answered; 0 on Windows 95, 98, ME and 2000 and later. The NT 6
+ * gates (RdcuCoexNt6) read it. IRQL: any; takes no lock. */
+ULONG HcdPoolLegacyNt(VOID);
 PVOID HcdPoolAlloc(ULONG bytes);
 PVOID HcdPoolAllocRequirements(ULONG bytes);
 VOID HcdPoolFree(PVOID p);

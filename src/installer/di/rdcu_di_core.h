@@ -28,6 +28,7 @@
 #define DI_PATH_MAX         255
 #define DI_VERSION_MAX      31
 #define DI_SECTION_MAX      63
+#define DI_CLASSID_MAX      63
 #define DI_LINE_MAX         1024
 
 /*
@@ -73,6 +74,9 @@ typedef struct _DI_CMD {
     char devid[DI_DEVID_MAX + 1];
     char inf[DI_PATH_MAX + 1];
     char section[DI_SECTION_MAX + 1];
+    char classid[DI_CLASSID_MAX + 1];  /* the CLASSID line: the model's
+                                          hardware id of the class route
+                                          (design record 0257); "" none */
     unsigned flags;
     const char *why;
 } DI_CMD;
@@ -89,6 +93,14 @@ int di_enumerator(const char *devid, char *out, unsigned size);
 int di_subkey_matches(const char *subkey, const char *devid);
 int di_inf_dir(const char *inf, char *out, unsigned size);
 int di_section_match(const char *requested, const char *actual);
+/*
+ * Design record 0257: the class route's node. 1 when a node of the class
+ * list (DiBuildClassDrvList over the job's INF alone) is the model the
+ * CLASSID line names: its hardware id that id, compared without case, and
+ * its INF the job's (di_same_inf). A NULL or empty id is no match.
+ */
+int di_class_node(const char *classid, const char *hwid,
+                  const char *atom_text, const char *inf);
 int di_same_inf(const char *atom_text, const char *inf);
 const char *di_basename(const char *path);
 int di_system_supported(const char *version_number);

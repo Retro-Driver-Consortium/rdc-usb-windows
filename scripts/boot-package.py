@@ -742,9 +742,11 @@ def stage_nt(folder, built, inputs, root, makecat, family, full=False):
 
 
 class Nt34Inputs:
-    """The package's files for NT 3.1 to 4.0 read by name: nt3-4/ and the
-    class folders USBDRV/<class>/nt3-4/ (the one folder winwdm/ held before
-    them), as the flat inputs folder the provider build is given."""
+    """The package's files for NT 3.1 to 4.0 read by name: nt3-4/, its
+    connection manager folders nt3-4/cm/ and nt3-4/cm/tbnet/ (roadmap task
+    18.10) and the class folders USBDRV/<class>/nt3-4/ (the one folder
+    winwdm/ held before them), as the flat inputs folder the provider build
+    is given."""
 
     def __init__(self, package):
         self.package = Path(package)
@@ -753,6 +755,10 @@ class Nt34Inputs:
         flat = self.package / "nt3-4" / name
         if flat.exists():
             return flat
+        for sub in ("cm", "cm/tbnet"):
+            placed = self.package / "nt3-4" / sub / name
+            if placed.exists():
+                return placed
         found = sorted((self.package / "USBDRV").glob("*/nt3-4/" + name))
         return found[0] if found else flat
 

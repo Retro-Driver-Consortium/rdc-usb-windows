@@ -606,7 +606,9 @@ def main():
             p.add_argument("--boot", required=True)
             p.add_argument("--keys", required=True)
             p.add_argument("--seconds", type=int, default=1800)
-            p.add_argument("--collect", type=int, default=1200)
+            # design record 0255's settings steps (seven Tree runs and five
+            # registry readings more) lengthen the collect start under TCG
+            p.add_argument("--collect", type=int, default=2700)
             p.add_argument("--shot", type=int, default=40)
     a = ap.parse_args()
     if a.op == "selftest":

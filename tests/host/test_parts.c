@@ -210,11 +210,19 @@ static void pkg_rows(void)
         }
     }
     CHECK_EQ(twice, 0, "no name of instPkgFiles has two rows");
-    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcunetw.inf"), "USBDRV\\network\\95\\rdcunetw.inf") &&
-          is(inst_pkg_rel(INST_FAM_95, "rdcunet.sys"), "USBDRV\\network\\95\\rdcunet.sys") &&
-          is(inst_pkg_rel(INST_FAM_NT34, "rdcunetw.inf"), "USBDRV\\network\\nt3-4\\rdcunetw.inf") &&
-          is(inst_pkg_rel(INST_FAM_NT34, "rdcunet.sys"), "USBDRV\\network\\nt3-4\\rdcunet.sys"),
-          "hosted networking pair is in USBDRV\\network\\95 and \\nt3-4");
+    /* Roadmap task 18.10 (maintainers: "Align in next release"): the
+     * connection manager in 95\cm\ and nt3-4\cm\, Thunderbolt networking
+     * in their cm\tbnet\, as the other families carry them. */
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcunetw.inf"), "cm\\tbnet\\rdcunetw.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcunet.sys"), "cm\\tbnet\\rdcunet.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcunetw.inf"), "cm\\tbnet\\rdcunetw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcunet.sys"), "cm\\tbnet\\rdcunet.sys"),
+          "hosted networking pair is in 95\\cm\\tbnet and nt3-4\\cm\\tbnet");
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcucmw.inf"), "cm\\rdcucmw.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcucm.sys"), "cm\\rdcucm.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcucmw.inf"), "cm\\rdcucmw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcucm.sys"), "cm\\rdcucm.sys"),
+          "hosted connection manager is in 95\\cm and nt3-4\\cm");
     CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuhdu.inf"), "USBDRV\\hid\\95\\rdcuhdu.inf") &&
           is(inst_pkg_rel(INST_FAM_95, "rdcuhdu.sys"), "USBDRV\\hid\\95\\rdcuhdu.sys") &&
           is(inst_pkg_rel(INST_FAM_95, "hidclass.sys"), "USBDRV\\hid\\95\\hidclass.sys") &&
@@ -297,7 +305,7 @@ static void pkg_rows(void)
               cat == NULL, "UAS catalog is only in the amd64 offer");
     }
     CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcumsiw.inf"),
-             "USBDRV\\storage\\95\\rdcumsiw.inf") &&
+             "rdcumsiw.inf") &&
           inst_pkg_rel(INST_FAM_NT34, "rdcumsiw.inf") == NULL &&
           inst_pkg_rel(INST_FAM_95, "rdcumsio.inf") == NULL &&
           inst_pkg_rel(INST_FAM_NT34, "rdcumsio.inf") == NULL &&
@@ -306,12 +314,30 @@ static void pkg_rows(void)
           "each package carries its own storage-unit INF");
     CHECK(is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.sys"), "rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_95, "rdcumsc.sys"),
-             "USBDRV\\storage\\95\\rdcumsc.sys") &&
+             "rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_NT34, "rdcumsc.sys"),
-             "USBDRV\\storage\\nt3-4\\rdcumsc.sys") &&
+             "rdcumsc.sys") &&
           is(inst_pkg_rel(INST_FAM_9X, "rdcumsc.inf"), "rdcumsc.inf") &&
           inst_pkg_rel(INST_FAM_NT86, "rdcumsc.sys") == NULL,
           "the storage front end read in 98-me, 95 and nt3-4");
+    /* Record 0072, section 2.5 (task 18.7): the storage set, the UAS driver
+     * of Windows 95 and NT 3.1 to 4.0, sits in 95\ and nt3-4\ beside the
+     * controller drivers, none of it under USBDRV. */
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcumscw.inf"), "rdcumscw.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcumscw.inf"), "rdcumscw.inf") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcumsio.pdr"), "rdcumsio.pdr") &&
+          inst_pkg_rel(INST_FAM_NT34, "rdcumsio.pdr") == NULL,
+          "the storage set of 95 and nt3-4 in their family folders");
+    CHECK(inst_pkg_rel(INST_FAM_NT86, "rdcumscw.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_NT64, "rdcumscw.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_9X, "rdcumscw.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_NT86, "rdcumsiw.inf") == NULL &&
+          inst_pkg_rel(INST_FAM_NT64, "rdcumsiw.inf") == NULL &&
+          is(inst_pkg_rel(INST_FAM_9X, "rdcumsio.pdr"), "rdcumsio.pdr") &&
+          inst_pkg_rel(INST_FAM_NT86, "rdcumsio.pdr") == NULL &&
+          inst_pkg_rel(INST_FAM_NT64, "rdcumsio.pdr") == NULL &&
+          inst_pkg_rel(INST_FAM_NT64, "rdcumsc.sys") == NULL,
+          "the move leaves the 98-me, nt-x86 and nt-x64 columns as they were");
 }
 
 /* The older systems' folders replace winwdm\ (maintainers: "95\ and nt3-4\
@@ -339,7 +365,7 @@ static void older_layout(void)
           is(inst_pkg_rel(INST_FAM_NT34, "rdcuxhcw.inf"), "rdcuxhcw.inf"),
           "the controller INF and image are in 95 and in nt3-4");
     CHECK(inst_pkg_rel(INST_FAM_95, "rdcucmf.inx") == NULL &&
-          is(inst_pkg_rel(INST_FAM_NT34, "rdcucmf.inx"), "rdcucmf.inx"),
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcucmf.inx"), "cm\\rdcucmf.inx"),
           "the tunnel ports' filter is in nt3-4 alone");
     CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcuau95.inf"),
              "USBDRV\\audio\\95\\rdcuau95.inf") &&
@@ -385,13 +411,23 @@ static void older_layout(void)
                     first[1 + n] != '\\') {
                     bad++;
                 }
+            } else if (strncmp(rel, "cm\\tbnet\\", 9) == 0) {
+                /* Thunderbolt networking in the family's cm\tbnet\ (roadmap
+                 * task 18.10): its files alone. */
+                if (strchr(rel + 9, '\\') != NULL ||
+                    strncmp(rel + 9, "rdcunet", 7) != 0) bad++;
+            } else if (strncmp(rel, "cm\\", 3) == 0) {
+                /* The connection manager in the family's cm\: its files
+                 * alone. */
+                if (strchr(rel + 3, '\\') != NULL ||
+                    strncmp(rel + 3, "rdcucm", 6) != 0) bad++;
             } else if (strchr(rel, '\\') != NULL ||
                        strncmp(rel, "winwdm", 6) == 0) {
                 bad++;      /* a file of the family's own folder, with no path */
             }
         }
     }
-    CHECK_EQ(bad, 0, "each 95 and nt3-4 path is in its own folder or class folder");
+    CHECK_EQ(bad, 0, "each 95 and nt3-4 path is in its own folder, its cm\\ or cm\\tbnet\\, or a class folder");
     CHECK(rows > 20, "the table carries the older systems' files");
 }
 
@@ -420,7 +456,9 @@ static void w95_cm(void)
           strstr(b, "inst_w95_rec_sum(&rec, imgName[i], hash)") != NULL &&
           strstr(b, "put_inf_new(infName[i], infSrc[i], to)") != NULL &&
           strstr(b, "inst_w95_rec_ctl(&rec, ctls[i].Id)") != NULL &&
-          strstr(b, "infShort[k], ops->Opts->Force") != NULL,
+          strstr(b, "infShort[k],") != NULL &&
+          strstr(b, "inst_w95_class_id(ctls[i].Ctrl.Type)") != NULL &&
+          strstr(b, "ops->Opts->Force,") != NULL,
           "NHI INF, image and controller recorded before binding through helper");
     CHECK(strstr(b, "src95(src, sizeof(src), imgName[2])") != NULL &&
           strstr(b, "join(to, sizeof(to), dir, imgName[2])") != NULL &&

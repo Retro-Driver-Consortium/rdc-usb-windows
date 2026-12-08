@@ -67,6 +67,28 @@ floppy = W.floppy
 IMAGES = [("rdcuxhci", "rdcuxhci.sys", "rdcuxhcw.inf"), ("rdcuehci", "rdcuehci.sys", "rdcuehcw.inf"),
           ("rdcucm", "rdcucm.sys", "rdcucmw.inf")]
 USBD = "rdcuusbd.sys"
+# nt3-4\ and its connection manager folders (roadmap task 18.10): "" is
+# nt3-4\ itself, then cm\ and cm\tbnet\.
+NT34_SUBS = ("", "cm", "cm\\tbnet")
+
+
+def nt34_sub(pkg, name):
+    """The folder under nt3-4\\ ("", "cm" or "cm\\tbnet") that holds NAME in
+    the package PKG, None where none does."""
+    for sub in NT34_SUBS:
+        if os.path.isfile(os.path.join(pkg, "nt3-4", sub, name)):
+            return sub
+    return None
+
+
+def medium_nt34(run, name):
+    """NAME's path on a run folder's medium: PKG\\NT3-4\\, or its CM\\ or
+    CM\\TBNET\\ where the package put it there."""
+    for sub in NT34_SUBS:
+        p = os.path.join(run, "medium", "PKG", "NT3-4", sub.upper(), name.upper())
+        if os.path.isfile(p):
+            return p
+    return os.path.join(run, "medium", "PKG", "NT3-4", name.upper())
 XHCI_CTL = O.CTL["xhci"]
 
 LEGS = {
@@ -78,6 +100,9 @@ LEGS = {
     "j2": {"system": "nt351", "devices": [d for d in O.LEGS["xhci"]["devices"]
                                           if not d.startswith("-drive:") and not d.startswith("usb-storage")]},
 }
+# Roadmap task 18.10: j1 with Thunderbolt and its networking chosen
+# (/thunderbolt /tbnet /yes), the package's nt3-4\cm\ and nt3-4\cm\tbnet\.
+LEGS["j1t"] = dict(LEGS["j1"], tbnet=True)
 
 TOOL = "%M%\\PKG\\TOOLS\\RDCUINST\\RDCUINST.EXE"
 # rdc-winwdm's desktop setup puts the driver host's files in the kit folder's HOST folder (its desktop.nsi)
@@ -154,16 +179,23 @@ def run_cmd(leg, start):
         lines += export("R0HOST", SVC + "\\WDMHOST") + drivers("D0")
         lines += tool_lines("LIST", "/list")
         lines += export("R1HOST", SVC + "\\WDMHOST") + drivers("D1")
-        lines += tool_lines("INST", "/yes")
+        lines += tool_lines("INST", "/thunderbolt /tbnet /yes" if LEGS[leg].get("tbnet") else "/yes")
         lines += export("R2HOST", SVC + "\\WDMHOST") + export("R2SW", SW) + drivers("D2") + folders("I2")
         lines += ["start /w regedit /e C:\\S2.REG \"%s\"" % SVC,
                   "find /i \"[%s\\rdcu\" C:\\S2.REG > a:\\K2.TXT" % SVC]
         lines += ["echo FC> a:\\FC2.TXT"]
         for _, image, _ in IMAGES:
-            lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\%s %%M%%\\PKG\\NT3-4\\%s >> a:\\FC2.TXT"
-                         % (image, image.upper()))
+            # the image where the package put it: nt3-4\, or its cm\ (roadmap task 18.10)
+            for sub in NT34_SUBS:
+                at = "%%M%%\\PKG\\NT3-4\\%s%s" % (sub.upper() + "\\" if sub else "", image.upper())
+                lines.append("if exist %s fc /b %%SystemRoot%%\\system32\\drivers\\%s %s >> a:\\FC2.TXT"
+                             % (at, image, at))
         lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\usbd.sys %%M%%\\PKG\\NT3-4\\%s >> a:\\FC2.TXT"
                      % USBD.upper())
+        if LEGS[leg].get("tbnet"):
+            at = "%M%\\PKG\\NT3-4\\CM\\TBNET\\RDCUNET.SYS"
+            lines.append("if exist %s fc /b %%SystemRoot%%\\system32\\drivers\\rdcunet.sys %s >> a:\\FC2.TXT"
+                         % (at, at))
         lines += ["%s start > a:\\START.TXT" % HOSTCTL,
                   "%s hold NUL 20 > nul" % HOSTCTL,
                   "%s tree > a:\\TREE.TXT" % HOSTCTL,
@@ -201,14 +233,23 @@ def media(a, leg, run):
             hashes["tools\\rdcuinst\\%s" % n.upper()] = sha256(os.path.join(srcdir, n))
     ww = os.path.join(a.pkg, "nt3-4")
     need = [i for _, i, _ in IMAGES] + [inf for _, _, inf in IMAGES] + [USBD]
+    if LEGS[leg].get("tbnet"):
+        need += ["rdcunetw.inf", "rdcunet.sys"]
     for n in need:
-        if not os.path.isfile(os.path.join(ww, n)):
+        if nt34_sub(a.pkg, n) is None:
             raise SystemExit("package %s lacks nt3-4\\%s" % (a.pkg, n))
-    for n in sorted(os.listdir(ww)):
-        s = os.path.join(ww, n)
-        if os.path.isfile(s):
-            shutil.copyfile(s, os.path.join(m, "PKG", "NT3-4", n.upper()))
-            hashes["nt3-4\\%s" % n] = sha256(s)
+    # nt3-4\ with its connection manager folders cm\ and cm\tbnet\ (roadmap task 18.10)
+    for sub in NT34_SUBS:
+        sdir = os.path.join(ww, sub)
+        if not os.path.isdir(sdir):
+            continue
+        ddir = os.path.join(m, "PKG", "NT3-4", sub.upper())
+        os.makedirs(ddir, exist_ok=True)
+        for n in sorted(os.listdir(sdir)):
+            s = os.path.join(sdir, n)
+            if os.path.isfile(s):
+                shutil.copyfile(s, os.path.join(ddir, n.upper()))
+                hashes[("nt3-4\\%s\\%s" % (sub, n)).replace("\\\\", "\\")] = sha256(s)
     # the class files for NT 3.1 to 4.0: USBDRV\<class>\nt3-4\ (the installer finds them there)
     usbdrv = os.path.join(a.pkg, "USBDRV")
     if os.path.isdir(usbdrv):
@@ -454,7 +495,7 @@ def medium_inf_texts(run):
     folder, None where the medium or the INF is missing."""
     out = {}
     for name, _, inf in IMAGES:
-        p = os.path.join(run, "medium", "PKG", "NT3-4", inf.upper())
+        p = medium_nt34(run, inf)
         try:
             with open(p, "rb") as f:
                 out[name] = f.read().decode("latin-1").replace("\r\n", "\n")
@@ -527,7 +568,7 @@ def checks(leg, run):
     hwids = {n: (O.hostctl_id_list(txt) if txt else None) for n, txt in inf_texts.items()}
     # the connection manager's ids are those of its INF and of its INX (the plan names both files)
     try:
-        with open(os.path.join(run, "medium", "PKG", "NT3-4", "RDCUCMF.INX"), "rb") as f:
+        with open(medium_nt34(run, "RDCUCMF.INX"), "rb") as f:
             inx = f.read().decode("latin-1").replace("\r\n", "\n")
         if hwids.get("rdcucm") is not None:
             hwids["rdcucm"] = sorted(set(hwids["rdcucm"]) | set(O.hostctl_id_list(inx)))
@@ -563,8 +604,10 @@ def checks(leg, run):
     for name, image, _ in IMAGES:
         c.append(("%s in System32\\drivers" % image, listed(s1.get("D2"), image)))
     c += [("usbd.sys in System32\\drivers", listed(s1.get("D2"), "usbd.sys")),
-          ("each image and usbd.sys the same bytes as the package's (FC, 4 of 4)",
-           len(re.findall(r"FC: no differences encountered", s1.get("FC2") or "", re.I)) == 4)]
+          ("each image and usbd.sys the same bytes as the package's (FC, %d of %d)"
+           % ((5, 5) if LEGS[leg].get("tbnet") else (4, 4)),
+           len(re.findall(r"FC: no differences encountered", s1.get("FC2") or "", re.I)) ==
+           (5 if LEGS[leg].get("tbnet") else 4))]
     for name, image, _ in IMAGES:
         v = top.get(name.upper(), {})
         ip = v.get("ImagePath")
@@ -626,6 +669,26 @@ def checks(leg, run):
            code(s2, "START4") == 0 and code(s2, "TREE4") == 0),
           ("after the restart no node on rdcuxhci", s2.get("TREE4") is not None and code(s2, "TREE4") == 0 and
            not any(n[3] == "rdcuxhci" for n in tree4))]
+    if LEGS[leg].get("tbnet"):
+        # Roadmap task 18.10: networking chosen, read from nt3-4\cm\tbnet\.
+        nt34 = os.path.join(run, "medium", "PKG", "NT3-4")
+        c += [("the medium holds the connection manager in NT3-4\\CM and networking in NT3-4\\CM\\TBNET, "
+               "none of it loose or in USBDRV\\NETWORK",
+               all(os.path.isfile(os.path.join(nt34, *p)) for p in
+                   (("CM", "RDCUCMW.INF"), ("CM", "RDCUCM.SYS"), ("CM", "RDCUCMF.INX"),
+                    ("CM", "TBNET", "RDCUNETW.INF"), ("CM", "TBNET", "RDCUNET.SYS"))) and
+               not any(os.path.isfile(os.path.join(nt34, n)) for n in
+                       ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUCMF.INX", "RDCUNETW.INF", "RDCUNET.SYS")) and
+               not os.path.isdir(os.path.join(run, "medium", "PKG", "USBDRV", "NETWORK"))),
+              ("/thunderbolt /tbnet: the plan ticks Thunderbolt networking",
+               _has(inst, r"\[x\] Thunderbolt networking")),
+              ("rdcunet.sys in System32\\drivers", listed(s1.get("D2"), "rdcunet.sys")),
+              ("Drivers\\rdcunet installed", "RDCUNET" in top),
+              ("rdcunet.sys the same bytes as the package's (FC)",
+               len(re.findall(r"FC: no differences encountered", s1.get("FC2") or "", re.I)) == 5),
+              ("Drivers\\rdcunet gone after the uninstall", "RDCUNET" not in top3),
+              ("after the restart no rdcunet.sys in System32\\drivers",
+               dir_read(s2.get("D4")) and not listed(s2["D4"], "rdcunet.sys"))]
     return c, t
 
 

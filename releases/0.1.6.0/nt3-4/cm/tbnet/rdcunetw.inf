@@ -1,0 +1,51 @@
+; Hosted NDIS 5 miniport, design record 0032, section 15.
+; Install rdc-winwdm's NDIS component first; follow its translator guide.
+[Version]
+Signature="$CHICAGO$"
+Class=Net
+ClassGUID={4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+[Manufacturer]
+%Mfg%=NetModels
+
+[NetModels]
+%NetDesc%=Net.Dev,RDCUCM\TBNET
+
+[SourceDisksNames]
+1=%DiskName%,rdcunet.sys,,
+[SourceDisksFiles]
+rdcunet.sys=1
+[DestinationDirs]
+Net.CopyFiles=10,System32\Drivers
+
+[Net.Dev]
+AddReg=Net.Load,Net.Values
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+[Net.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcunet.sys
+
+[Net.Dev.NT]
+AddReg=Net.Values
+CopyFiles=Net.CopyFiles
+[Net.Dev.NT.Services]
+AddService=rdcunet,0x00000002,Net.Service
+[Net.Service]
+DisplayName=%NetDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcunet.sys
+
+[Net.Values]
+HKR,,RdcUsbNetMtu,0x00000002,"1500"
+[Net.CopyFiles]
+rdcunet.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+NetDesc="Thunderbolt Networking (RDC)"

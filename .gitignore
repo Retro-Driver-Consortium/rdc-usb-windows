@@ -41,3 +41,6 @@ __pycache__/
 !/releases/0.1.1.0/**/*.exe
 !/releases/0.1.1.0/**/*.sys
 !/releases/0.1.1.0/**/*.vxd
+
+# The maintainers' reference files (vendor drivers, packages, captures): never tracked.
+/temp/

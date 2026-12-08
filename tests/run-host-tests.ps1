@@ -604,8 +604,9 @@ foreach ($m in @("rdcu_hcd_io.c", "rdcu_hcd.h")) {
 }
 # The bus driver's other files that test_platxhci reads for their uses of
 # the kernel, and its DriverEntry for the refusal (design record 0025,
-# section 9.4); rdcu_hcd_io.c is staged above.
-foreach ($m in @("rdcu_hcd_door.c", "rdcu_hcd_entry.c", "rdcu_hcd_hubfdo.c", "rdcu_hcd_inj.c", "rdcu_hcd_msi86.c", "rdcu_hcd_pdo.c", "rdcu_hcd_stage.c", "rdcu_hcd_susp.c", "rdcu_hcd_tmr.c")) {
+# section 9.4), and the NT 3.1 to 4.0 fact of the NT 6 gates (issue 0088);
+# rdcu_hcd_io.c is staged above.
+foreach ($m in @("rdcu_hcd_door.c", "rdcu_hcd_entry.c", "rdcu_hcd_hubfdo.c", "rdcu_hcd_inj.c", "rdcu_hcd_msi86.c", "rdcu_hcd_msg4.c", "rdcu_hcd_pdo.c", "rdcu_hcd_pool.c", "rdcu_hcd_stage.c", "rdcu_hcd_susp.c", "rdcu_hcd_tmr.c")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
 }
 Copy-Item -LiteralPath (Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c") -Destination (Join-Path $stage "wdm")

@@ -15,6 +15,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_coex.h"
 #include "xhci_hw.h"
 #include "rdcu_verpk.h"
 #include "rdcu_m4gate.h"
@@ -59,13 +60,20 @@ static VOID hcdMsg4LockLeave(VOID)
 /* The platform answer, not WDM 1.10 (design record 0025): Windows 95
  * under WINWDM.386 answers 1.0 and is VMM, NT 3.1 to 4.0 under
  * WDMHOST.SYS answer 1.10, or 1.0 when lowered, and are NT (design record
- * 0009, section 13). IRQL: PASSIVE_LEVEL.
+ * 0009, section 13). NT 6 by RdcuCoexNt6: NT 3.1 to 4.0 under the host's
+ * 6.00 option stay NT 5 here, as they are without it (design record 0025,
+ * section 5). IRQL: PASSIVE_LEVEL.
  * Takes no lock.
  */
 ULONG HcdMsg4SystemClass(VOID)
 {
-    return RdcuM4SystemClass(RdcuPlatIsNt() ? 1UL : 0UL,
-                             IoIsWdmVersionAvailable(6, 0) ? 1UL : 0UL);
+    return RdcuM4SystemClass(
+        RdcuPlatIsNt() ? 1UL : 0UL,
+        RdcuCoexNt6(RdcuPlatIsNt() ? 1U : 0U,
+                    IoIsWdmVersionAvailable(6, 0) ? 1U : 0U,
+                    HcdPoolLegacyNt() ? 1U : 0U)
+            ? 1UL
+            : 0UL);
 }
 
 /* A connection, or on NT 5 a claim the query-stop's release left without

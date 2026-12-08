@@ -300,6 +300,8 @@ resolved as the dependency module ndis.sys by rdc-winwdm's loader. Unknown
 names, ordinals and other modules still fail. Export availability is no
 claim that a miniport or adapter starts.
 
+Where the package puts them now: `winwdm\` gave way to `95\` and `nt3-4\` (design record 0053, section 13), and the pair is in `95\cm\tbnet\` and `nt3-4\cm\tbnet\` (roadmap task 18.10; design record 0053, section 14).
+
 When networking is selected, the NT hosted-driver table installs rdcunet
 beside rdcucm, copying the
 image to System32\drivers and retaining the INF in the install folder.

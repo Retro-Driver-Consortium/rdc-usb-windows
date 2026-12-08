@@ -1,0 +1,50 @@
+; rdcuprnw.inf - printer transport on the older systems (record 0082).
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+[Manufacturer]
+%Provider%=Models
+[Models]
+%Bidi%=RDCUPRN,USB\Class_07&SubClass_01&Prot_02
+%Uni%=RDCUPRN,USB\Class_07&SubClass_01&Prot_01
+
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+rdcuprn.sys=1
+rdcuprmn.dll=1
+[DestinationDirs]
+RDCUPRN.Copy=10,System32\Drivers
+[RDCUPRN.Copy]
+rdcuprn.sys
+
+[RDCUPRN]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=RDCUPRN.AddReg
+[RDCUPRN.AddReg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuprn.sys
+HKLM,"System\CurrentControlSet\Control\Print\Monitors\%Monitor%",Driver,,rdcuprmn.dll
+HKLM,"System\CurrentControlSet\Control\Print\Monitors\%Monitor%",RdcUsbPrinterResetOnCancel,0x00000003,00,00,00,00
+
+[RDCUPRN.NT]
+CopyFiles=RDCUPRN.Copy
+[RDCUPRN.NT.Services]
+AddService=rdcuprn,0x00000002,RDCUPRN.Service
+[RDCUPRN.Service]
+DisplayName=%Uni%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcuprn.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium drivers"
+Monitor="USB Printer Port (RDC)"
+Bidi="USB printing support (bidirectional) (RDC)"
+Uni="USB printing support (RDC)"

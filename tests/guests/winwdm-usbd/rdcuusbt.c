@@ -21,7 +21,15 @@
  * so that the host's table alone cannot link it (design record 0024 of
  * rdc-winwdm, sections 3.1 and 5). Built with RDCU_UT_ABSENT it is
  * rdcuabst.sys and imports RdcuAbsent of absent.sys as well, a module no
- * system has, for the log of a dependency not found.
+ * system has, for the log of a dependency not found. Built with RDCU_UT_FOUR
+ * it is rdcuusb4.sys and also calls Windows 7's four (design record 0024,
+ * section 3.4): USBD_QueryBusTime, USBD_ValidateConfigurationDescriptor
+ * (a good descriptor, a short one, an endpoint address twice) and
+ * USBD_GetRegistryKeyValue in DriverEntry, over a value it writes under its
+ * own service key, and USBD_GetPdoRegistryParameter in AddDevice, over a
+ * value it writes under the device's driver key, each answer held to what
+ * Windows 7's usbd.sys answers. NT only: the service key it writes is
+ * NT's registry path.
  *
  * Each line it writes goes to I/O port 0xE9, QEMU's isa-debugcon, where
  * rdc-winwdm writes its own log; the rig reads them from there. On a
@@ -44,6 +52,16 @@
 #ifdef RDCU_UT_ABSENT
 #define UT_NAME "rdcuabst"
 DECLSPEC_IMPORT ULONG __cdecl RdcuAbsent(VOID);
+#elif defined(RDCU_UT_FOUR)
+#define UT_NAME "rdcuusb4"
+/* Not declared by the Windows 2000 DDK's usbdlib.h; WDK 7.1's usbd.lib has
+ * them as _USBD_ValidateConfigurationDescriptor@20 and
+ * _USBD_GetRegistryKeyValue@20 (the latter in no kit header). */
+DECLSPEC_IMPORT NTSTATUS USBD_ValidateConfigurationDescriptor(PUSB_CONFIGURATION_DESCRIPTOR ConfigDesc,
+    ULONG BufferLength, USHORT Level, PUCHAR *Offset, ULONG Tag);
+DECLSPEC_IMPORT NTSTATUS USBD_GetRegistryKeyValue(HANDLE Handle, PWSTR KeyNameString, ULONG KeyNameStringLength,
+    PVOID Data, ULONG DataLength);
+static WCHAR utProbe[] = L"RdcuProbe";
 #else
 #define UT_NAME "rdcuusbt"
 #endif
@@ -63,6 +81,18 @@ static const UCHAR utConfiguration[] = {
     9, 4, 0, 0, 1, 3, 1, 1, 0,
     7, 5, 0x81, 3, 8, 0, 10
 };
+
+#ifdef RDCU_UT_FOUR
+/* The same configuration with a second endpoint of address 0x81: Windows 7's
+ * usbd.sys answers USBD_STATUS_BAD_ENDPOINT_ADDRESS at the second address,
+ * byte 27. */
+static const UCHAR utTwice[] = {
+    9, 2, 32, 0, 1, 1, 0, 0xA0, 50,
+    9, 4, 0, 0, 2, 3, 1, 1, 0,
+    7, 5, 0x81, 3, 8, 0, 10,
+    7, 5, 0x81, 3, 8, 0, 10
+};
+#endif
 
 /* Writes text to port 0xE9. Any IRQL; no lock. */
 static VOID UtPut(const char *text)
@@ -94,6 +124,76 @@ static VOID UtLine(const char *what, ULONG value)
     UtHex(value);
     UtPut("\r\n");
 }
+
+#ifdef RDCU_UT_FOUR
+/* One line PASS or FAIL for what, with value. Any IRQL; no lock. */
+static VOID UtCheck(const char *what, int pass, ULONG value)
+{
+    UtPut(UT_NAME ": ");
+    UtPut(what);
+    UtPut(pass ? " PASS " : " FAIL ");
+    UtHex(value);
+    UtPut("\r\n");
+}
+
+/* Writes RdcuProbe = value under key. PASSIVE_LEVEL; no lock. */
+static NTSTATUS UtSetProbe(HANDLE key, ULONG value)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, utProbe);
+    return ZwSetValueKey(key, &name, 0, REG_DWORD, &value, sizeof(value));
+}
+
+/* Windows 7's three that need no device. PASSIVE_LEVEL; no lock. */
+static VOID UtFour(PUNICODE_STRING path)
+{
+    ULONG frame = 0x5A5A5A5A, value = 0;
+    PUCHAR offset = (PUCHAR)&frame;
+    NTSTATUS status;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+
+    status = USBD_QueryBusTime(NULL, &frame);
+    UtCheck("QueryBusTime", status == (NTSTATUS)0xC00000BBL && frame == 0x5A5A5A5A, (ULONG)status);
+    status = USBD_ValidateConfigurationDescriptor((PUSB_CONFIGURATION_DESCRIPTOR)utConfiguration,
+                                                  sizeof(utConfiguration), 3, &offset, 0);
+    UtCheck("ValidateConfigurationDescriptor good", status == 0 && offset == NULL, (ULONG)status);
+    offset = (PUCHAR)&frame;
+    status = USBD_ValidateConfigurationDescriptor((PUSB_CONFIGURATION_DESCRIPTOR)utConfiguration, 8, 3, &offset, 0);
+    UtCheck("ValidateConfigurationDescriptor short", status == (NTSTATUS)0xC0003000L && offset == (PUCHAR)&frame,
+            (ULONG)status);
+    offset = NULL;
+    status = USBD_ValidateConfigurationDescriptor((PUSB_CONFIGURATION_DESCRIPTOR)utTwice, sizeof(utTwice), 2,
+                                                  &offset, 0);
+    UtCheck("ValidateConfigurationDescriptor twice", status == (NTSTATUS)0xC0100009L && offset == utTwice + 27,
+            (ULONG)status);
+    InitializeObjectAttributes(&attributes, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwOpenKey(&key, KEY_ALL_ACCESS, &attributes);
+    if (NT_SUCCESS(status)) {
+        status = UtSetProbe(key, 0x12345678);
+        if (NT_SUCCESS(status)) {
+            status = USBD_GetRegistryKeyValue(key, utProbe, sizeof(utProbe), &value, sizeof(value));
+        }
+        ZwClose(key);
+    }
+    UtCheck("GetRegistryKeyValue", status == 0 && value == 0x12345678, (ULONG)status);
+}
+
+/* Windows 7's fourth, over the device's driver key. PASSIVE_LEVEL; no lock. */
+static VOID UtPdo(PDEVICE_OBJECT pdo)
+{
+    ULONG value = 0;
+    HANDLE key;
+    NTSTATUS status = IoOpenDeviceRegistryKey(pdo, PLUGPLAY_REGKEY_DRIVER, KEY_ALL_ACCESS, &key);
+    if (NT_SUCCESS(status)) {
+        status = UtSetProbe(key, 0x0B0C0D0E);
+        ZwClose(key);
+    }
+    UtLine("driver key written", (ULONG)status);
+    status = USBD_GetPdoRegistryParameter(pdo, &value, sizeof(value), utProbe, sizeof(utProbe));
+    UtCheck("GetPdoRegistryParameter", status == 0 && value == 0x0B0C0D0E, (ULONG)status);
+}
+#endif
 
 /* Completion of a request sent down synchronously: the waiter is woken and
  * the request kept. Called at DISPATCH_LEVEL or below; no lock. */
@@ -184,6 +284,9 @@ static NTSTATUS UtAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     UT_EXTENSION *x;
     NTSTATUS status = IoCreateDevice(driver, sizeof(UT_EXTENSION), NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device);
     UtLine("AddDevice", (ULONG)status);
+#ifdef RDCU_UT_FOUR
+    UtPdo(pdo);
+#endif
     if (!NT_SUCCESS(status)) return status;
     x = (UT_EXTENSION *)device->DeviceExtension;
     x->Lower = IoAttachDeviceToDeviceStack(device, pdo);
@@ -210,7 +313,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     PUSB_CONFIGURATION_DESCRIPTOR c = (PUSB_CONFIGURATION_DESCRIPTOR)utConfiguration;
     PUSB_INTERFACE_DESCRIPTOR i;
     ULONG bits, m;
+#ifndef RDCU_UT_FOUR
     UNREFERENCED_PARAMETER(path);
+#endif
     UtLine("DriverEntry", 0);
     i = USBD_ParseConfigurationDescriptorEx(c, c, -1, -1, 3, -1, -1);
     UtLine(i == (PUSB_INTERFACE_DESCRIPTOR)(utConfiguration + 9) ? "ParseConfigurationDescriptorEx PASS" : "ParseConfigurationDescriptorEx FAIL",
@@ -219,6 +324,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     UtLine(bits ? "CalculateUsbBandwidth PASS" : "CalculateUsbBandwidth FAIL", bits);
 #ifdef RDCU_UT_ABSENT
     UtLine("RdcuAbsent", RdcuAbsent());
+#endif
+#ifdef RDCU_UT_FOUR
+    UtFour(path);
 #endif
     for (m = 0; m <= IRP_MJ_MAXIMUM_FUNCTION; ++m) driver->MajorFunction[m] = UtPass;
     driver->MajorFunction[IRP_MJ_PNP] = UtPnp;

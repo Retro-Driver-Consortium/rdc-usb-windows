@@ -9,10 +9,11 @@ row is promoted only when every consumer of it reads binary so, and every
 other row takes a REG_DWORD only. A text row is never promoted. Where the
 rule applies it covers log levels, the Settings window, the /set /show
 listing and setter read-back, including machine-wide values. Settings
-rows remain xHCI-only. Registry writes and text settings keep their
+rows remained xHCI-only here; design record 0255 adds `rdcuehci.sys`'s
+rows, below. Registry writes and text settings keep their
 existing formats (a changed number is always written as a REG_DWORD).
 
-**Allowed rows (100), each with its consumers**, all read in this
+**Allowed rows (100, and 5 from design record 0255), each with its consumers**, all read in this
 repository's sources and the pinned function-driver source:
 
 - The xHCI rows (`RdcUsbIntel*` except the Ready row, `RdcUsbInterruptMode`,
@@ -38,6 +39,12 @@ repository's sources and the pinned function-driver source:
   source `FdReadOne` (`rdcuasfd.c`), which reads them from the device
   key and takes `REG_DWORD` and `REG_BINARY`. `RdcUsbUasMaxRequestKB`:
   `UasReadFieldSetting` (`rdcuasbw.c`), both types.
+- Design record 0255: `rdcuehci.sys`'s own rows on the Settings
+  window's "USB 2.0 and 1.1" tab, `RdcUsbVendorConfig`,
+  `RdcUsbUsb3Hubs`, `RdcUsbHubMultiTt`, `RdcUsbDisableControllers` and
+  `RdcUsbOhciOutPackets`: `EhciTakeDword` (`rdcu_ehci_os.c`), both
+  types. That tab's `RdcUsbForceBulkOnly`, `RdcUsbBulkOnlyOwnId` and
+  `RdcUsbLogVerbosity` are the names above.
 
 One row keeps its staging rule: an explicit On of `RdcUsbSilentInstall`
 stays staged even where the switch reads 1 (`trs_stage_same`), because

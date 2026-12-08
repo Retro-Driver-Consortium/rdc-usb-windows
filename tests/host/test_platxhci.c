@@ -148,6 +148,8 @@ static void test_door(void)
          "door: the 9x form of the extended answer under VMM alone");
     CHECK_EQ(count_of(code, "IoIsWdmVersionAvailable(6,0)"), 2,
              "door: the alias and WMI still on (6, 0)");
+    site(code, "hcdWmiOn=RdcuCoexNt6(RdcuPlatIsNt()?1U:0U,IoIsWdmVersionAvailable(6,0)?1U:0U,HcdPoolLegacyNt()?1U:0U)?1UL:0UL;",
+         "door: WMI on the NT kernel alone, not NT 3.1 to 4.0 (issue 0088)");
     free(code);
 }
 
@@ -212,8 +214,33 @@ static void test_msi86(void)
     none_left(code, "msi86: no (1, 0x10)");
     site(code, "staticULONGhcdMsiNt(VOID){returnRdcuPlatIsNt()?1UL:0UL;}",
          "msi86: the NT 5 filter and the helper on NT alone");
-    site(code, "staticULONGhcdMsiNt6(VOID){returnIoIsWdmVersionAvailable(6,0)?1UL:0UL;}",
-         "msi86: Vista and later still on (6, 0)");
+    site(code, "staticULONGhcdMsiNt6(VOID){returnRdcuCoexNt6(RdcuPlatIsNt()?1U:0U,IoIsWdmVersionAvailable(6,0)?1U:0U,HcdPoolLegacyNt()?1U:0U)?1UL:0UL;}",
+         "msi86: Vista and later on (6, 0), on the NT kernel alone, not NT 3.1 to 4.0 (issue 0088)");
+    free(code);
+}
+
+static void test_legacy(void)
+{
+    char *code = load("rdcu_hcd_msg4.c");
+    const char *fact;
+    const char *level;
+
+    if (code != NULL) {
+        site(code, "returnRdcuM4SystemClass(RdcuPlatIsNt()?1UL:0UL,RdcuCoexNt6(RdcuPlatIsNt()?1U:0U,IoIsWdmVersionAvailable(6,0)?1U:0U,HcdPoolLegacyNt()?1U:0U)?1UL:0UL);",
+             "msg4: NT 3.1 to 4.0 stay NT 5 under a 6.0 answer (issue 0088)");
+        free(code);
+    }
+    code = load("rdcu_hcd_pool.c");
+    if (code == NULL) {
+        return;
+    }
+    /* The fact is cached before, and apart from, the level and the page. */
+    fact = strstr(code, "hcdPoolLegacyNt=(ULONG)RdcuCoexLegacyNt(");
+    level = strstr(code, "if(!IoIsWdmVersionAvailable(6,0)){return;}");
+    CHECK(fact != NULL && level != NULL && fact < level,
+          "pool: the legacy fact cached before the level is asked");
+    site(code, "nt,(unsignedint)hcdPoolLegacyNt,",
+         "pool: the page read under the cached fact");
     free(code);
 }
 
@@ -308,9 +335,13 @@ static void test_entry(void)
     held = strstr(code, "HcdDriverObject=DriverObject;");
     CHECK(refuse != NULL && held != NULL && refuse < held,
           "entry: the refusal before the driver object is kept");
-    held = strstr(code, "HcdPoolInit();");
+    held = strstr(code, "HcdPoolInit(RegistryPath);");
     CHECK(refuse != NULL && held != NULL && refuse < held,
           "entry: the refusal before the pool is set up");
+    /* hcdWmiOn reads the NT 3.1 to 4.0 fact HcdPoolInit caches. */
+    refuse = strstr(code, "HcdDoorInit();");
+    CHECK(held != NULL && refuse != NULL && held < refuse,
+          "entry: the pool's legacy fact before the door's WMI choice");
     free(code);
 }
 
@@ -323,6 +354,7 @@ int main(void)
     test_inj();
     test_io();
     test_msi86();
+    test_legacy();
     test_pdo();
     test_stage();
     test_susp();

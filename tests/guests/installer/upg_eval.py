@@ -137,8 +137,11 @@ def _gate_native_ios_disk(did):
     return did.startswith('esdi\\') and '\\rdcuuas&iosdisk&' in did
 
 
-def _gate_uas_disks(branch, uas, nine):
+def _gate_uas_disks(branch, uas, nine, usbstor=False):
     prefix = ('rdcuuas\\iosdisk\\', 'xhciuas\\disk&') if nine else ('rdcuuas\\disk&', 'scsi\\disk&')
+    if usbstor and not nine:
+        # Issue 0089, streams off: the drive's Bulk-Only identity under Windows' USBSTOR.
+        prefix = ('usbstor\\disk&',)
     return [d for d, (parents, _, _) in branch.items()
             if d.startswith(prefix) and any(parent in uas for parent in parents)]
 
@@ -384,7 +387,7 @@ def _gate_tree_menu(log, screenshots, targets):
 def _gate_uas_owner(tag, text, tree, branch, uas, devs, expected, nine):
     if not tree or not expected or not _gate_read(text, 'enum'):
         return None, f'{tag} tree, expected service or Enum was not read'
-    disks = _gate_uas_disks(branch, uas, nine)
+    disks = _gate_uas_disks(branch, uas, nine, expected == 'usbstor')
     ids = uas + disks
     actual = [(d, devs.get(d, {}).get('binding', 'no Enum row')) for d in ids]
     detail = f'{tag} expected {expected}, device and disk bindings {actual}'
@@ -440,6 +443,108 @@ def _gate_uninstall_detail(registry, tree, tree_read):
             f'PS/2 registry IDs: {ps2_registry}\nPS/2 live tree:\n{ps2_text}')
 
 
+def _gate_arp_state(text):
+    """'absent' when the regdump of xHCI98's uninstall key says the key is not there
+    (error 2), 'present' when it lists values, None when not read or another error."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    errors = [line.split('	') for line in lines if len(line.split('	')) == 4
+              and line.split('	')[1:3] == ['', 'absent']]
+    if len(errors) == len(lines) == 1:
+        return 'absent' if errors[0][3].strip() == '2' else None
+    return None if errors else 'present'
+
+
+def _gate_finish_boots(log, rec=None):
+    """The starts after Setup that left any reading (registry, Setup log or uninstall key),
+    and those the run's receipt lists as booted: each is judged, and one whose registry
+    snapshot is missing reads as unread."""
+    ran = set((rec or {}).get('boots') or ())
+    return [b for b in ('F1', 'F2', 'F3', 'F4', 'F5')
+            if b in ran or any(log(b + name) for name in ('REG.TXT', 'SETUP.LOG', 'ARP.TXT'))]
+
+
+def _gate_rollback_out(rec, log):
+    """Issue 0089: the finish's check failed and a device restore failed; xHCI98's Tree
+    value and its uninstall entry must still be out at every start after it."""
+    boots = _gate_finish_boots(log, rec)
+    finish = '\n'.join(log(b + 'SETUP.LOG') for b in boots)
+    if not boots:
+        return None, 'no start after Setup read'
+    failed_check = "upgrade: check: a filter list names one of xHCI98's" in finish
+    failed_restore = re.search(r'upgrade rollback: apply failed: PCI\\', finish) is not None
+    arp = [(b, _gate_arp_state(log(b + 'ARP.TXT'))) for b in (*boots, 'A0')]
+    unread = [b for b, state in arp if state is None]
+    present = [b for b, state in arp if state == 'present']
+    regs = [(b, log(b + 'REG.TXT')) for b in (*boots, 'A0')]
+    unread += [b for b, text in regs if not _gate_read(text, 'run', 'process')]
+    # Its Tree registered, or running, at any start: a Tree back for one start counts.
+    run = [b for b, text in regs if _gate_tree_run(text) or _gate_process(text)]
+    detail = (f'starts {boots}, check failed {failed_check}, controller restore failed '
+              f'{failed_restore}, uninstall entry present at {present}, not read at {unread}, '
+              f'Tree value at {run}')
+    if not (failed_check and failed_restore):
+        return None, 'premise not reached: ' + detail
+    # The attempts spent: the rollback's last word, after which nothing retries it.
+    if not re.search(r'upgrade: stopped after \d+ attempts; state rollback failed', finish):
+        return None, 'the attempts not spent: ' + detail
+    if present or run:
+        return False, detail
+    if unread:
+        return None, detail
+    return True, detail
+
+
+_GATE_UAS_FIXTURE = 'USB\\VID_46F4&PID_0003\\X98UAS01'
+
+
+def _gate_uas_redo(rec, log):
+    """Issue 0089, the maintainers' decision refining Q2258: a UAS drive that did not start
+    on rdcuas at the finish is reinstalled by Windows, the controllers kept, never rolled
+    back; xHCI98's uninstall entry gone at every start after it."""
+    boots = _gate_finish_boots(log, rec)
+    if not boots:
+        return None, 'no start after Setup read'
+    # Each start's copy is a snapshot of the same append-only log: the order is judged in the
+    # latest one alone, so that a line of an earlier copy cannot stand in for it.
+    finish = next((log(b + 'SETUP.LOG') for b in reversed(boots) if log(b + 'SETUP.LOG')), '')
+    # The fixture's drive, by its own id, through each step in order.
+    drive = re.escape(_GATE_UAS_FIXTURE)
+    steps = [rf'upgrade: check: UAS parent {drive} not working on rdcuas: binding rdcuas, '
+             r'state 0, status 0x[0-9A-F]{8}, problem [1-9]',
+             rf'upgrade: UAS drive {drive}: device node removed',
+             r"upgrade: UAS drives ready: the xhciuas service gone, no INF of xHCI98's left",
+             rf'upgrade: UAS drive {drive}: \S+ re-enumerated: 0x00000000',
+             rf'upgrade: UAS drive {drive} reinstalled by Windows',
+             rf'upgrade: done; .*UAS drive {drive} reinstalled by Windows']
+    found, at = [], 0
+    for step in steps:
+        match = re.compile(step, re.I).search(finish, at)
+        found.append(match is not None)
+        if match:
+            at = match.end()
+    noted, removed, ready, reenumerated, reinstalled, said = found
+    rolled = 'upgrade journal: rolling back' in finish or 'upgrade rollback:' in finish
+    arp = [(b, _gate_arp_state(log(b + 'ARP.TXT'))) for b in (*boots, 'A0')]
+    unread = [b for b, state in arp if state is None]
+    present = [b for b, state in arp if state == 'present']
+    unread += [b for b in (*boots, 'A0') if not _gate_read(log(b + 'REG.TXT'), 'run', 'process')]
+    tree = [b for b in (*boots, 'A0') if _gate_tree_run(log(b + 'REG.TXT')) or
+            _gate_process(log(b + 'REG.TXT'))]
+    detail = (f'starts {boots}, in order: drive noted not started {noted}, node removed {removed}, '
+              f'ready {ready}, parent re-enumerated {reenumerated}, reinstalled {reinstalled}, said in the result {said}, rolled back {rolled}, '
+              f'uninstall entry present at {present}, Tree at {tree}, not read at {unread}')
+    if not noted:
+        return None, 'premise not reached: ' + detail
+    if rolled or present or tree or not (removed and ready and reenumerated and reinstalled
+                                         and said):
+        return False, detail
+    if unread:
+        return None, detail
+    return True, detail
+
+
 def gate_checks(rec, log):
     """Read the release gate logs. A missing prerequisite cannot pass a check."""
     checks = {}
@@ -461,6 +566,12 @@ def gate_checks(rec, log):
     uas_prefix = _GATE_STOREJET if rec.get('uas_fixture') == 'storejet' else _GATE_UAS
     uas_before = (rec.get('uas_before') or '').lower()
     uas_after = (rec.get('uas_after') or '').lower()
+    # Issue 0089: every controller streamless. The drive's Bulk-Only identity
+    # (its serial with "&BOT") is Windows' USBSTOR's; UAS transport there is
+    # the failure.
+    streams_off = bool(rec.get('streams_off'))
+    if streams_off:
+        uas_after = 'usbstor'
     trace = rec.get('uas_trace')
     if trace and 'usb_uas_command ' not in trace:
         trace = None
@@ -534,7 +645,7 @@ def gate_checks(rec, log):
             bad.append('upgrade trigger still present')
         if bad:
             add('rebound', False, ', '.join(bad))
-        elif unread or not trace:
+        elif unread or (not trace and not streams_off):
             add('rebound', None, f'unread devnode status {unread}, UAS trace {trace}')
         else:
             add('rebound', True, f'A0/A1 live devnodes {len(first_branch)}/{len(branch)}, '
@@ -551,8 +662,10 @@ def gate_checks(rec, log):
         protocols = set(re.findall(r'&prot_(50|62)\b', ids))
         transport.append('UAS' if protocols == {'62'} else 'BOT' if protocols == {'50'} else 'unread')
     statuses = [status for status, _ in owners]
-    passed = (False if False in statuses or 'BOT' in transport else
-              None if None in statuses or not trace or 'unread' in transport else True)
+    wrong = 'UAS' if streams_off else 'BOT'
+    passed = (False if False in statuses or wrong in transport else
+              None if None in statuses or (not trace and not streams_off) or 'unread' in transport
+              else True)
     add('uas-bound', passed, '; '.join(detail for _, detail in owners)
         + f'; A0/A1 transport {transport}, trace {trace}')
 
@@ -596,6 +709,11 @@ def gate_checks(rec, log):
         run, process = _gate_tree_run(final), _gate_process(final)
         add('x98-tree-gone', not (run or process), f'XHCITR Run/RunServices {run}, process {process}')
 
+    if rec.get('force_rollback_fail'):
+        add('rollback-registrations-out', *_gate_rollback_out(rec, log))
+    if rec.get('force_uas_fail'):
+        add('uas-reinstalled', *_gate_uas_redo(rec, log))
+
     u_code = rec.get('uninstall_exit')
     if u_code is None:
         lines = final_boot.get('lines') or ()
@@ -622,7 +740,7 @@ def gate_checks(rec, log):
     if rec.get('tree_eject_reading'):
         # Older results may have the capture receipts only in the boot record.
         screenshots = rec.get('tree_screenshots', [r for r in ('disk', 'device') if 'tree-' + r in actions])
-        targets = {'device': uas, 'disk': _gate_uas_disks(branch, uas, nine)}
+        targets = {'device': uas, 'disk': _gate_uas_disks(branch, uas, nine, streams_off)}
         status, menus = _gate_tree_menu(log, screenshots or (), targets)
         add('tree-eject', status, menus)
 

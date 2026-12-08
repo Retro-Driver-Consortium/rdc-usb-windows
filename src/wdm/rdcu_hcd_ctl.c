@@ -1023,12 +1023,18 @@ static VOID hcdReadValues(PHCD_CONTROLLER hc, ULONG readStage)
                     (IoIsWdmVersionAvailable(1, 0x20) ? 2UL : 0UL) |
                     (IoIsWdmVersionAvailable(6, 0) ? 4UL : 0UL));
 #if defined(XHCI_FLAVOUR_QEMU)
-    /* What the shared page says of the version, on Vista and later
-     * alone (design record 0025, section 5). */
-    if (RdcuPlatIsNt() && IoIsWdmVersionAvailable(6, 0)) {
-        XhciLogNote(ext, "plat.page",
-                    (SharedUserData->NtMajorVersion << 16) |
-                        (SharedUserData->NtMinorVersion & 0xFFFFUL));
+    /* What the shared page says of the version, where WDM 6.0 is
+     * answered and the page was read (HcdPoolInit: the NT kernel by fact,
+     * not NT 3.1 to 4.0; design record 0025, section 5). */
+    {
+        ULONG pageMajor;
+        ULONG pageMinor;
+
+        if (IoIsWdmVersionAvailable(6, 0) &&
+            HcdPoolPageVersion(&pageMajor, &pageMinor)) {
+            XhciLogNote(ext, "plat.page",
+                        (pageMajor << 16) | (pageMinor & 0xFFFFUL));
+        }
     }
 #endif
 

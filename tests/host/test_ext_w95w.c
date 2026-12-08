@@ -45,10 +45,12 @@ static int pfw_read(const char *pkg, int *present)
 static int ready(void) { return 1; }
 static int stopped(void) { return 0; }
 static void change(void) { changed++; }
-static int job(int j, const char *id, const char *d, const char *inf, int force, int nocopy, char *detail, size_t cap)
+static int job(int j, const char *id, const char *d, const char *inf, const char *classId, int force,
+               int nocopy, char *detail, size_t cap)
 {
     (void)d; (void)force; (void)detail; (void)cap;
     CHECK(saved, "record saved before helper job");
+    CHECK(classId == NULL, "a remove job names no class-code model");
     (void)inf; (void)nocopy;
     CHECK(j == INST_DI_REMOVE && strcmp(id, hosted_id) == 0,
           "the helper only removes the recorded hosted binding");

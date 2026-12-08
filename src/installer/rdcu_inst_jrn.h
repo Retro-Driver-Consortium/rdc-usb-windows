@@ -136,6 +136,25 @@ typedef struct JRN_OPS {
     void (*Left)(void *ctx, char *buf, size_t cap);
     /* SetupX can clear a binding before an install finishes. */
     int RestoreUnbound;
+    /* 1 when an entry is one the rollback puts back last, only once every
+     * other entry is back and every device read back (ReadBack), and
+     * removes again whenever a rollback stops short of that: xHCI98's
+     * registrations, its Tree at login and its uninstall entry, which
+     * must never be there while this package runs the hardware (design
+     * record 0056, section 10; the maintainers: "Devices first + safety
+     * net"). May be NULL: none is. */
+    int (*Late)(void *ctx, int kind, const char *target);
+    /* What the removals' done result adds after its own text (the UAS
+     * drives Windows reinstalled; design record 0056, section 11): buf
+     * left empty when nothing. May be NULL. */
+    void (*Said)(void *ctx, char *buf, size_t cap);
+    /* A late key's data as read now still xHCI98's (1) or another
+     * program's (0): the safety net and the late recheck leave another's.
+     * May be NULL: every key is xHCI98's. */
+    int (*Theirs)(void *ctx, int kind, const char *target, const char *data);
+    /* The safety net's last step: registrations of xHCI98's no entry
+     * names taken out; 1 none left, 0 one left. May be NULL. */
+    int (*Sweep)(void *ctx);
 } JRN_OPS;
 
 typedef struct JRN {

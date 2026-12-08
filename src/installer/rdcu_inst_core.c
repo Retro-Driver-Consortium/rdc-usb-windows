@@ -7606,8 +7606,9 @@ int inst_family_of_dir(const char *name)
  * section 11; design record 0057, section 6; question 1263; maintainers:
  * "95\ and nt3-4\ (Recommended)"). A class file carried for them is in
  * USBDRV\<class>\95\ or USBDRV\<class>\nt3-4\, a path from the package's
- * root, as the other families' USBDRV paths are; a row without a fourth or
- * fifth path has none there. */
+ * root, as the other families' USBDRV paths are, except the storage set,
+ * in 95\ and nt3-4\ themselves (design record 0072, section 2.5); a row
+ * without a fourth or fifth path has none there. */
 const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuxhci.inf",   { "rdcuxhci.inf", "rdcuxhci.inf", "rdcuxhci.inf" } },
     { "rdcuxhci.sys",   { "rdcuxhci.sys", "rdcuxhci.sys", "rdcuxhci.sys",
@@ -7615,27 +7616,37 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuxhcw.inf",   { NULL, NULL, NULL, "rdcuxhcw.inf", "rdcuxhcw.inf" } },
     { "rdcuehcw.inf",   { NULL, NULL, NULL, "rdcuehcw.inf", "rdcuehcw.inf" } },
     { "rdcuehci.sys",   { NULL, NULL, NULL, "rdcuehci.sys", "rdcuehci.sys" } },
-    { "rdcucmw.inf",    { NULL, NULL, NULL, "rdcucmw.inf", "rdcucmw.inf" } },
+    /* The connection manager in 95\cm\ and nt3-4\cm\, as the other
+     * families carry it in cm\ (roadmap task 18.10; maintainers: "Align in
+     * next release"). */
+    { "rdcucmw.inf",    { NULL, NULL, NULL, "cm\\rdcucmw.inf", "cm\\rdcucmw.inf" } },
     /* Design record 0066, section 5.7: the tunnel ports' filter for
      * HOSTCTL on NT 3.1 to 4.0, under a name Windows 95 never reads, so
-     * in nt3-4\ alone. */
-    { "rdcucmf.inx",    { NULL, NULL, NULL, NULL, "rdcucmf.inx" } },
+     * in nt3-4\cm\ alone. */
+    { "rdcucmf.inx",    { NULL, NULL, NULL, NULL, "cm\\rdcucmf.inx" } },
     { "rdcuusbd.sys",   { NULL, NULL, NULL, "rdcuusbd.sys", "rdcuusbd.sys" } },
     /* Design record 0071; roadmap tasks 25.5 and 17.1: rdc-usb-function-drivers'
      * HID minidriver and its HID class stand-in, the storage front end with
      * its port driver pair and the serial front end, for Windows 95 and
      * NT 3.1 to 4.0, where the older systems' install of design record 0057
-     * copies them, each in USBDRV\<class>\95\ or \nt3-4\ (the HID and the
-     * hosted networking files too: maintainers: "Move under USBDRV"). The
-     * port driver pair is Windows 95's alone. */
+     * copies them, each in USBDRV\<class>\95\ or \nt3-4\, the storage set in
+     * 95\ and nt3-4\ themselves (record 0072, section 2.5) (the HID files
+     * too: maintainers: "Move under USBDRV"). The port driver pair is
+     * Windows 95's alone. Thunderbolt networking, which that decision put
+     * in USBDRV\network\, is in cm\tbnet\ beside the connection manager
+     * (roadmap task 18.10; maintainers: "Align in next release"). */
     { "rdcuhdu.inf",  { NULL, NULL, NULL, "USBDRV\\hid\\95\\rdcuhdu.inf", "USBDRV\\hid\\nt3-4\\rdcuhdu.inf" } },
     { "rdcuhdu.sys",  { NULL, NULL, NULL, "USBDRV\\hid\\95\\rdcuhdu.sys", "USBDRV\\hid\\nt3-4\\rdcuhdu.sys" } },
     { "hidclass.sys", { NULL, NULL, NULL, "USBDRV\\hid\\95\\hidclass.sys", "USBDRV\\hid\\nt3-4\\hidclass.sys" } },
-    { "rdcumscw.inf", { NULL, NULL, NULL, "USBDRV\\storage\\95\\rdcumscw.inf", "USBDRV\\storage\\nt3-4\\rdcumscw.inf" } },
+    /* Design record 0072, section 2.5: the storage set, which is also the
+     * UAS driver on Windows 95 and NT 3.1 to 4.0 (rdc-usb-function-drivers
+     * record 0057), in 95\ and nt3-4\ beside the controller drivers, as
+     * 98-me\ carries it; roadmap task 18.7. */
+    { "rdcumscw.inf", { NULL, NULL, NULL, "rdcumscw.inf", "rdcumscw.inf" } },
     { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, NULL, NULL } },
-    { "rdcumsiw.inf", { NULL, NULL, NULL, "USBDRV\\storage\\95\\rdcumsiw.inf", NULL } },
-    { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "USBDRV\\storage\\95\\rdcumsio.pdr", NULL } },
-    { "rdcunetw.inf", { NULL, NULL, NULL, "USBDRV\\network\\95\\rdcunetw.inf", "USBDRV\\network\\nt3-4\\rdcunetw.inf" } },
+    { "rdcumsiw.inf", { NULL, NULL, NULL, "rdcumsiw.inf", NULL } },
+    { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "rdcumsio.pdr", NULL } },
+    { "rdcunetw.inf", { NULL, NULL, NULL, "cm\\tbnet\\rdcunetw.inf", "cm\\tbnet\\rdcunetw.inf" } },
     /* Hosted audio and MIDI (design record 0097): the NT INFs and the
      * Windows 95 INFs, each with its class's image. */
     { "rdcuauwn.inf", { NULL, NULL, NULL, NULL, "USBDRV\\audio\\nt3-4\\rdcuauwn.inf" } },
@@ -7652,14 +7663,15 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuhlpr.sys", { NULL, "rdcuhlpr.sys", NULL } },
     /* Design record 0072, section 2.2: the storage front end, carried in
      * 98-me\ and read at the package check (nusbHaveDriver); its image
-     * also in USBDRV\storage\95\ and \nt3-4\ (design record 0071), one
-     * row for all, since inst_pkg_rel reads the first row of a name. */
+     * also in 95\ and nt3-4\ (design record 0071; record 0072, section
+     * 2.5), one row for all, since inst_pkg_rel reads the first row of a
+     * name. */
     { "rdcumsc.inf",  { "rdcumsc.inf",  NULL, NULL } },
-    { "rdcumsc.sys",  { "rdcumsc.sys",  NULL, NULL, "USBDRV\\storage\\95\\rdcumsc.sys", "USBDRV\\storage\\nt3-4\\rdcumsc.sys" } },
+    { "rdcumsc.sys",  { "rdcumsc.sys",  NULL, NULL, "rdcumsc.sys", "rdcumsc.sys" } },
     { "RdcUsb-test.cer", { NULL, NULL, "RdcUsb-test.cer" } },
     { "rdcucm.inf",   { "cm\\rdcucm.inf", "cm\\rdcucm.inf", "cm\\rdcucm.inf" } },
     { "rdcucm.sys",   { "cm\\rdcucm.sys", "cm\\rdcucm.sys", "cm\\rdcucm.sys",
-                        "rdcucm.sys", "rdcucm.sys" } },
+                        "cm\\rdcucm.sys", "cm\\rdcucm.sys" } },
     { "rdcucm.cat",   { NULL, NULL, "cm\\rdcucm.cat" } },
     { "nt\\rdcucmf.inf", { NULL, "cm\\rdcucmf.inx", NULL } },
     { "nt\\rdcucm.sys",  { NULL, "cm\\rdcucm.sys", NULL } },
@@ -7705,13 +7717,13 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuuac1.sys", { "USBDRV\\test\\uac1\\98-me\\rdcuuac1.sys", NULL, NULL } },
     { "USBDRV\\test\\uac1\\98-me\\README.TXT", { "USBDRV\\test\\uac1\\98-me\\README.TXT", NULL, NULL } },
     /* Thunderbolt networking (record 35 section 9.5): cm\tbnet\ in the
-     * download, the copy's root locally; 98 SE and ME install xhcinet.sys
-     * alone. */
+     * download, 95\cm\tbnet\ and nt3-4\cm\tbnet\ included, the copy's
+     * root locally; 98 SE and ME install xhcinet.sys alone. */
     { "rdcunet.inf",  { "cm\\tbnet\\rdcunet.inf", "cm\\tbnet\\rdcunet.inf",
                         "cm\\tbnet\\rdcunet.inf" } },
     { "rdcunet.sys",  { "cm\\tbnet\\rdcunet.sys", "cm\\tbnet\\rdcunet.sys",
-                        "cm\\tbnet\\rdcunet.sys", "USBDRV\\network\\95\\rdcunet.sys",
-                        "USBDRV\\network\\nt3-4\\rdcunet.sys" } },
+                        "cm\\tbnet\\rdcunet.sys", "cm\\tbnet\\rdcunet.sys",
+                        "cm\\tbnet\\rdcunet.sys" } },
     { "rdcunet6.sys", { NULL, "cm\\tbnet\\rdcunet6.sys",
                         "cm\\tbnet\\rdcunet6.sys" } },
     { "rdcunet.cat",  { NULL, NULL, "cm\\tbnet\\rdcunet.cat" } }

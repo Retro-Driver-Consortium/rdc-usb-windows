@@ -8,9 +8,9 @@ No driver of this repository imports `usbd.sys` (design record 0024, section 1: 
 
 | File | What it does |
 |---|---|
-| `rdcuusbt.c` | The test driver. A WDM function driver with nothing to drive, for QEMU's `pci-testdev` (`PCI\VEN_1B36&DEV_0005`): in `DriverEntry` it calls `USBD_ParseConfigurationDescriptorEx` on a configuration descriptor of its own and `USBD_CalculateUsbBandwidth` for an 8-byte full-speed interrupt endpoint, the second a routine the NT host's own table does not give (rdc-winwdm `src/host/hksusb.c`, `WhUsbdExports`), and writes each answer to I/O port 0xE9; its Plug and Play requests are passed down, `START_DEVICE` logged. Built with `RDCU_UT_ABSENT` it is `rdcuabst.sys`, which also imports `RdcuAbsent` of `absent.sys`, a module no system has |
+| `rdcuusbt.c` | The test driver. A WDM function driver with nothing to drive, for QEMU's `pci-testdev` (`PCI\VEN_1B36&DEV_0005`): in `DriverEntry` it calls `USBD_ParseConfigurationDescriptorEx` on a configuration descriptor of its own and `USBD_CalculateUsbBandwidth` for an 8-byte full-speed interrupt endpoint, the second a routine the NT host's own table does not give (rdc-winwdm `src/host/hksusb.c`, `WhUsbdExports`), and writes each answer to I/O port 0xE9; its Plug and Play requests are passed down, `START_DEVICE` logged. Built with `RDCU_UT_ABSENT` it is `rdcuabst.sys`, which also imports `RdcuAbsent` of `absent.sys`, a module no system has. Built with `RDCU_UT_FOUR` it is `rdcuusb4.sys`, which also calls Windows 7's four names (design record 0024, section 3.4) and writes a PASS or FAIL line for each; for NT's leg `four` only |
 | `absent.def` | The exports of `absent.sys`, from which the build makes the import library `rdcuabst.sys` links with |
-| `build-rdcuusbt.cmd` | Builds both images with Visual C++ 6.0 and the Windows 2000 DDK (`wdm.h`, `usbdlib.h`, `ntoskrnl.lib`, `hal.lib`, `usbd.lib`) |
+| `build-rdcuusbt.cmd` | Builds both images with Visual C++ 6.0 and the Windows 2000 DDK (`wdm.h`, `usbdlib.h`, `ntoskrnl.lib`, `hal.lib`, `usbd.lib`); given WDK 7.1 as a fourth argument, `rdcuusb4.sys` as well, through that kit's `win7` `usbd.lib` |
 | `run_wwusbd.py` | One reading on one guest (below); `check` evaluates a run folder again; `selftest` checks the rig on the host with no guest |
 | `oldinf.py` | The older systems' INF reading and the checks of what a guest showed (the section after the legs). It repeats in Python what rdc-winwdm's `HOSTCTL` makes of an INF on NT (`src/qa/hostctl.c`: `infIds`, `infModels`, `infInstall`, `infValue`, `infAddReg`, `infFunction`, `importId`), and parses the registry exports the two systems write |
 | `run_msi.py`, `legs.json` | Hosted mode 4 with explicit strategy 1 on NT 4.0 under `WDMHOST.SYS` (task 25.3-R, design record 0009 section 13.1): `--leg nt40-pic` (one processor, Standard PC HAL base `nt40std`; the vector must be 30h plus the IRQ) and `--leg nt40-apicup` (one processor, the APIC uniprocessor HAL of `nt40`; the vector must be 50h or above and equal the line) read the strategy 1 connection, the delivery, the teardown and the publication, and pass only when each of the two controller starts (the first and the restart) shows its own strategy, mode 4 read and delivery to its end, non-zero kernel diagnostic with the version and the three resolver names, connection and interrupt entries, each teardown (the restart's and the eject's) shows its own clean disconnect, the host log holds the eject's steps in order and ends with the controller's removal, and the state read after the restart is a complete observer result newer than the first (docs/testing/older-nt-0140-readings.md, sixth and seventh passes); `nt40-apic` (two processors, the MPS multiprocessor HAL and kernel) runs on the base that `mkmpsbase.py` writes from the NT 4.0 base and the CD's I386 files, on the host with mtools under WSL, no guest. `--pkg` is a folder `s1pkg` with `common` (`rdcuxhci.sys` of the qemu flavour, `rdcuhlpr.sys`, `MSIOBS.EXE`, `rdcuxhcw.inf`) and `new` (`WDMHOST.SYS`, `HOSTCTL.EXE`) |
@@ -27,7 +27,7 @@ No driver of this repository imports `usbd.sys` (design record 0024, section 1: 
 
 ## The legs
 
-**NT** (`run_wwusbd.py nt --system nt40|nt351|nt35|nt31 --leg file|none|absent`). The machine is `ntvm.py`'s for the system, with `qemu-xhci` at 00:05.0 and `pci-testdev` at 00:07.0, the debug console on port 0xE9 written to `debugcon.log`. A copy-on-write overlay is made over the installed disk (`--base`, only read). The floppy holds the host, `HOSTCTL.EXE`, the drivers and `RUN.CMD`. The rig logs on as Administrator, opens a command prompt and types `A:\RUN`, the steps of rdc-winwdm's own readings of the host (its `docs/testing/wdmhost-bus-drivers.md`): `HOSTCTL install rdcuxhci` with its INF, `HOSTCTL install` of the test driver for `PCI\VEN_1B36&DEV_0005`, `usbd.sys` copied into `System32\Drivers` (legs `file` and `absent`: `rdcuusbd.sys` under that name), `HOSTCTL start`, 20 seconds, `HOSTCTL tree` and `HOSTCTL log` to the floppy. When `DONE.TXT` is on the floppy the guest is shut down from the logon box. The checks, on the debug console:
+**NT** (`run_wwusbd.py nt --system nt40|nt351|nt35|nt31 --leg file|none|absent|four`; `four` runs `rdcuusb4.sys` over the file, its package holding that image too, and adds to `file`'s checks each of the driver's six `PASS` lines, its write of the driver key's value, no `FAIL` line of it, and `fc /b` of the installed `usbd.sys` against the package's, `FCMP.TXT` on the floppy, finding no difference). The self-test wants `rdcuusb4.sys` in the package and holds its imports too. The machine is `ntvm.py`'s for the system, with `qemu-xhci` at 00:05.0 and `pci-testdev` at 00:07.0, the debug console on port 0xE9 written to `debugcon.log`. A copy-on-write overlay is made over the installed disk (`--base`, only read). The floppy holds the host, `HOSTCTL.EXE`, the drivers and `RUN.CMD`. The rig logs on as Administrator, opens a command prompt and types `A:\RUN`, the steps of rdc-winwdm's own readings of the host (its `docs/testing/wdmhost-bus-drivers.md`): `HOSTCTL install rdcuxhci` with its INF, `HOSTCTL install` of the test driver for `PCI\VEN_1B36&DEV_0005`, `usbd.sys` copied into `System32\Drivers` (legs `file` and `absent`: `rdcuusbd.sys` under that name), `HOSTCTL start`, 20 seconds, `HOSTCTL tree` and `HOSTCTL log` to the floppy. When `DONE.TXT` is on the floppy the guest is shut down from the logon box. The checks, on the debug console:
 
 - every leg: `host: node N rdcuxhci start device -> 0`; `host: loading` of the test driver;
 - `file`: `host: mapped usbd.sys at`, no name of `usbd.sys` unresolved, no table answer, both routines answered (the bandwidth 0xC4, as `rdcuusbd.sys` computes it), `host: node N rdcuusbt start device -> 0`;
@@ -102,7 +102,25 @@ python tests\guests\winwdm-usbd\run_oldtree.py w95 --system osr2 --leg ich9 --ba
 ```
 
 The NT 4.0, NT 3.51 and OSR2 legs run `/report A:\REPORT.TXT`,
-`/devices` and `/set /show`, saving their text and exit codes. On OSR2,
+`/devices` and `/set /show`, saving their text and exit codes. On OSR2
+the runner then sets two of `rdcuehci`'s values with
+`/set RdcUsbVendorConfig=0 RdcUsbForceBulkOnly=1` (`SETEHCI.TXT`), lists
+the settings again (`TSET2.TXT`), puts both back (`SETBACK.TXT`)
+and lists them a third time (`TSET3.TXT`); the check "rdcuehci
+settings tab" asks for the "USB 2.0 and 1.1 (rdcuehci)" tab with its
+seven listed rows in each list, the two values as numbers (1 and 0 as
+the INF wrote them, 0 and 1 as set, 1 and 0 again), and exits of 0, 3 or
+4 from the set and the put-back; and "rdcuehci settings in the driver
+keys" reads the two values from each rdcuehci controller's driver key
+apart from the Tree (`REG1.TXT` to `REG3.TXT`, written by the runner
+before the set, after it and after the put-back) and asks for the same
+numbers, a `DWORD` after each write, and the machine-wide key as the
+runner seeded it (`REG0.TXT`). Then the fallback phase (`REGF.TXT`):
+`RdcUsbVendorConfig` deleted from the controller keys and set to 0
+machine-wide (`REG4.TXT`); the list (`TSET4.TXT`) must show 0; `/set
+RdcUsbVendorConfig=0` (`SETFB.TXT`) must write 0 into each controller
+key (`REG5.TXT`) (design record
+0255, task 18.9). On OSR2,
 the runner selects only the stick's entry, identified by QEMU's
 `VID_46F4&PID_0001`, and only if that entry says it can be stopped now;
 it then runs `/eject "id=<that entry's id>"` and `/devices` again. Otherwise
@@ -168,7 +186,7 @@ starts no guest and does not claim a guest reading.
 ## Running it
 
 ```
-tests\guests\winwdm-usbd\build-rdcuusbt.cmd <MSVC 6.0 folder> <Windows 2000 DDK folder> <output folder>
+tests\guests\winwdm-usbd\build-rdcuusbt.cmd <MSVC 6.0 folder> <Windows 2000 DDK folder> <output folder> <WDK 7.1 folder>
 python tests\guests\winwdm-usbd\run_wwusbd.py selftest --pkg <package> --boot <boot floppy> --work <folder>
 python tests\guests\winwdm-usbd\run_wwusbd.py nt --system nt40 --leg file --base <disk> --pkg <package> --run <folder> --qemu <qemu-system-i386>
 python tests\guests\winwdm-usbd\run_wwusbd.py w95 --leg drivers --base <disk> --boot <boot floppy> --pkg <package> --run <folder> --qemu <qemu-system-i386>

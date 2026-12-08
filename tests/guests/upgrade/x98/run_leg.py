@@ -27,7 +27,8 @@ from screens import blue_message
 import run_e0
 import run_rdcu
 from baseimg import Fat
-from legs_x98 import CHALLENGE_BYTES, PRE_RDC_BOOTS, cold_stop_reason, valid_challenge
+from legs_x98 import (CHALLENGE_BYTES, FORCE_RB_CHECKS, PRE_RDC_BOOTS, STREAMS_OFF_UNJUDGED,
+                      cold_stop_reason, valid_challenge)
 from qmp_events import watch_shutdown
 import single_run
 from upg_eval import (gate_checks, gate_logged_exit, gate_registry_only, gate_summary,
@@ -76,6 +77,39 @@ DEVICES = (
 STOREJET = dict(driver="usb-uas-storejet", id="uas", bus="xh.0", port="2",
                 drive="uasfile", serial="X98UAS01")
 USB_NAMES = ("uas", "bot")
+STREAMS_OFF = (r'exec STRMOFF.TXT reg add "HKLM\System\CurrentControlSet\Services\RdcUsb" '
+               r'/v RdcUsbXhciStreamsOff /t REG_DWORD /d 2 /f')
+FAKE_FILTER = (r'exec FAKEFLT.TXT reg add "HKLM\SYSTEM\CurrentControlSet\Control'
+               r'\CriticalDeviceDatabase\rdcu_x98_check_fail" /v LowerFilters /t REG_MULTI_SZ '
+               r'/d xhcicm /f')
+# Every staged INF naming xHCI98's controller service, deleted with its driver store package.
+DELINF_CMD = (r'@for /f "delims=" %%i in (' + "'" + r'findstr /m /i /c:"AddService=xhci98," '
+              r'%windir%\inf\oem*.inf' + "'" + r') do @pnputil -f -d %%~nxi' + "\n"
+              r'@dir /b %windir%\inf\oem*.inf' + "\n"
+              # The premise read, not assumed: none is left, or the step fails.
+              r'@findstr /m /i /c:"AddService=xhci98," %windir%\inf\oem*.inf && exit /b 1'
+              + "\n" + r'@exit /b 0' + "\n")
+X98_ARP = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\xhci98"
+# Issue 0089 (the maintainers' decision refining Q2258): after stage 1, the UAS drive's
+# device key names a filter service that does not exist, so that rdcuas does not start
+# on it at the finish. The Enum key is written by SYSTEM (a one-time scheduled task); the
+# premise is read back. The finish must reinstall the drive, never roll back.
+UAS_KEY = r"SYSTEM\CurrentControlSet\Enum\USB\VID_46F4&PID_0003\X98UAS01"
+UASFAIL_REG = ("Windows Registry Editor Version 5.00\n\n"
+               f"[HKEY_LOCAL_MACHINE\\{UAS_KEY}]\n"
+               '"LowerFilters"=hex(7):' +
+               ",".join(f"{b:02x}" for b in "rdcunone\0\0".encode("utf-16-le")) + "\n")
+UASFAIL_CMD = (  # The drive's key must exist and name rdcuas before the write: regedit
+               # would create a missing key, and the premise would read as met.
+               f'@reg query "HKLM\\{UAS_KEY}" /v Service | findstr /i /r "REG_SZ *rdcuas"'
+               ' || exit /b 1\n'
+               '@schtasks /create /f /tn rdcuuasfail /ru SYSTEM /sc once /st 23:59 '
+               '/tr "regedit /s %~dp0UASFAIL.REG"\n'
+               "@schtasks /run /tn rdcuuasfail\n"
+               "@ping -n 31 127.0.0.1 >nul\n"
+               "@schtasks /delete /f /tn rdcuuasfail\n"
+               f'@reg query "HKLM\\{UAS_KEY}" /v LowerFilters\n'
+               "@exit /b %errorlevel%\n")
 LEGACY_NT = ("2000", "xp")
 W2K_SIGNING_STEPS = (
     ("System Properties", "ctrl-tab"), ("System Properties", "ctrl-tab"),
@@ -273,6 +307,16 @@ class Reading:
         # Single-run uninstall (design record 0002 section 9.13): on Windows 2000 and XP only.
         self.single = None if self.guest in (*NINE, "764", "1064") else leg.get("single")
         self.storejet = leg.get("uas_fixture") == "storejet"
+        # Issue 0089: RdcUsbXhciStreamsOff 2 machine-wide before RDC Setup, so every controller
+        # is streamless as the ASMedia ASM1042 is by its quirk, and a UAS drive with a
+        # Bulk-Only alternate stays attached across the finishing start.
+        self.streams_off = bool(leg.get("streams_off"))
+        # Issue 0089: after RDC Setup's stage 1 and before the restart, a critical device entry
+        # naming xHCI98's filter makes the finish's check fail at every start, and xHCI98's
+        # controller INF deleted from the driver store makes every device restore fail, as in
+        # the user's log. The Tree's value and the uninstall entry must stay removed.
+        self.force_rb = bool(leg.get("force_rollback_fail"))
+        self.force_uas = bool(leg.get("force_uas_fail"))
         self.devices = (*DEVICES[:2], STOREJET, DEVICES[-1]) if self.storejet else DEVICES
         if self.guest in (*NINE, "2000"):
             # The matrix binds the USB keyboard to the VGA console.
@@ -308,6 +352,12 @@ class Reading:
             self.result["uas_fixture"] = "storejet"
         if "uas_reason" in leg:
             self.result["uas_reason"] = leg["uas_reason"]
+        if self.streams_off:
+            self.result["streams_off"] = True
+        if self.force_rb:
+            self.result["force_rollback_fail"] = True
+        if self.force_uas:
+            self.result["force_uas_fail"] = True
 
     def note(self, text):
         print(text, flush=True)
@@ -394,6 +444,11 @@ class Reading:
             shutil.copyfile(a.fixtures / target.name, target)
             if marker not in fat_root(target):
                 raise ValueError(f"missing {role} fixture marker")
+        if self.force_rb:
+            (self.media / "DELINF.CMD").write_bytes(DELINF_CMD.replace("\n", "\r\n").encode("ascii"))
+        if self.force_uas:
+            (self.media / "UASFAIL.CMD").write_bytes(UASFAIL_CMD.replace("\n", "\r\n").encode("ascii"))
+            (self.media / "UASFAIL.REG").write_bytes(UASFAIL_REG.replace("\n", "\r\n").encode("ascii"))
         # A different challenge for each run. Distinct names keep each
         # boot's disk proof available when the next boot starts.
         self.challenge = self.media / "RAND.BIN"
@@ -1161,6 +1216,8 @@ class Reading:
         if self.guest == "2000":
             self.boot("w2k-drives", ["sleep 120", *self.snapshot("W0")])
         pre = ["sleep 75", *self.snapshot("P0"), *self.rw("P0")]
+        if self.streams_off:
+            pre.append(STREAMS_OFF)
         front = setup_front(self.guest)
         command = (r"@:\XPSIGN.EXE --setup @" if self.guest == "xp"
                    else f"{front} {setup_args(self.mode, self.guest)}")
@@ -1172,7 +1229,12 @@ class Reading:
         if self.guest == "xp":
             setup += [f"say screen-end {self.token}-setup",
                       r"exec PNPSET.TXT !type %windir%\setupapi.log"]
-        setup += ["log SETUP.LOG", *self.setupapi("S"), "sleep 20", *self.snapshot("S1")]
+        setup += ["log SETUP.LOG", *self.setupapi("S")]
+        if self.force_rb:
+            setup += [FAKE_FILTER, r"exec DELINF.TXT cmd.exe /d /c @:\DELINF.CMD"]
+        if self.force_uas:
+            setup.append(r"exec UASFAIL.TXT cmd.exe /d /c @:\UASFAIL.CMD")
+        setup += ["sleep 20", *self.snapshot("S1")]
         if self.mode == "present":
             self.boot("setup", pre + setup)
         else:
@@ -1192,6 +1254,12 @@ class Reading:
             prompts = re.findall(r"(?m)^XP signing subject: ([^\r\n]+)\r?\nXP signing click sent",
                                  self.text("SETUP.TXT"))
             self.result["xp_setup_prompt_answers"] = prompts
+        if self.streams_off:
+            self.require_success("setup", "STRMOFF.TXT")
+        if self.force_rb:
+            self.require_success("setup", "FAKEFLT.TXT", "DELINF.TXT")
+        if self.force_uas:
+            self.require_success("setup", "UASFAIL.TXT")
         setup_exit = self.status("setup", "SETUP.TXT")
         if self.guest == "xp" and gate_xp_signing_wait(
                 setup_exit, self.text("SETUP.TXT"), self.text("SETUP.LOG")):
@@ -1200,7 +1268,9 @@ class Reading:
         self.result["setup_exit"] = setup_exit
         for n in range(1, 6):
             tag = f"F{n}"
-            self.boot(tag, ["sleep 80", *self.snapshot(tag), f"log {tag}SETUP.LOG"],
+            self.boot(tag, ["sleep 80", *self.snapshot(tag), f"log {tag}SETUP.LOG",
+                            *([f"regdump {tag}ARP.TXT {X98_ARP}"]
+                              if self.force_rb or self.force_uas else [])],
                       storage=self.mode == "present")
             trigger = gate_trigger(self.text(tag + "REG.TXT"))
             self.result["finish"] = {"boot": tag, "trigger": trigger}
@@ -1235,6 +1305,8 @@ class Reading:
                 no_logon.append(r'exec NOLGRST.TXT schtasks /create /tn RDCURST /sc ONSTART '
                                 r'/ru SYSTEM /tr "cmd.exe /d /c @:\NOLGRST.CMD"')
         self.boot("final", ["sleep 75", *actions, *self.snapshot("A0"),
+                            *([f"regdump A0ARP.TXT {X98_ARP}"]
+                              if self.force_rb or self.force_uas else []),
                             *replug, *self.snapshot("A1"), *menus,
                             *self.rw("A1"), f"say screen {session}", "sleep 5",
                             *before, "cwd PKG", f"exec REMOVE.TXT {uninstall}",
@@ -1466,7 +1538,14 @@ class Reading:
         rig_error = self.result.get("uas_fixture_error") or error
         if rig_error:
             self.result["rig_error"] = str(rig_error)
-        statuses = {check["status"] for check in checks.values()}
+        # Issue 0089: the forced-failure leg is decided by its own checks only; the others
+        # stay recorded.
+        decide = ({name: checks.get(name, {"status": "NOT-READ"}) for name in FORCE_RB_CHECKS}
+                  if self.force_rb else checks)
+        if self.streams_off:
+            decide = {name: check for name, check in decide.items()
+                      if name not in STREAMS_OFF_UNJUDGED}
+        statuses = {check["status"] for check in decide.values()}
         self.result["verdict"] = (
             "RIG" if rig_error else "FAIL" if not self.result.get("heartbeat_liveness_ok", True)
             or self.result.get("stall_forensics", {}).get("episodes") or "FAIL" in statuses

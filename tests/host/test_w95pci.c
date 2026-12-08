@@ -323,12 +323,142 @@ static void test_results(void)
           "read's number is none of the engine's verdicts (13 the timeout)");
 }
 
+/* Design record 0257: the class route's install job, written by the route
+ * and read back by the helper, and the helper's choice of the class
+ * list's node. */
+static void test_class_job(void)
+{
+    static const char *ohci = "PCI\\VEN_106B&DEV_003F\\BUS_00&DEV_05&FUNC_00";
+    static const char *inf = "C:\\RDC\\PKG\\95\\RDCUEHCW.INF";
+    char text[INST_DI_JOB_BYTES + 1];
+    char plain[INST_DI_JOB_BYTES + 1];
+    char path[128];
+    char tail[256];
+    char longId[66];
+    DI_CMD c;
+
+    CHECK(inst_di_jobpath(path, sizeof(path), "C:\\WINDOWS") &&
+          inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                 "PCI\\CC_0C0310", 0, 1, 0) &&
+          inst_di_cmdline(tail, sizeof(tail), V, path),
+          "the route writes a class route install job");
+    CHECK(strcmp(text, "RDCUDI-JOB 1\r\nJOB install\r\nRESULT " RES
+                 "\r\nHWND 7\r\nDEVICE PCI\\VEN_106B&DEV_003F\\BUS_00&DEV_05"
+                 "&FUNC_00\r\nINF C:\\RDC\\PKG\\95\\RDCUEHCW.INF\r\n"
+                 "CLASSID PCI\\CC_0C0310\r\nFLAGS quiet\r\nEND\r\n") == 0,
+          "its CLASSID line after INF, before FLAGS");
+    memset(&c, 0, sizeof(c));
+    CHECK(di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+          c.job == DI_JOB_INSTALL && strcmp(c.devid, ohci) == 0 &&
+          strcmp(c.inf, inf) == 0 && strcmp(c.classid, "PCI\\CC_0C0310") == 0 &&
+          c.section[0] == '\0' && c.flags == DI_FLAG_QUIET,
+          "read back by the helper, the class id kept");
+    CHECK(inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                 "PCI\\CC_0C0300", 1, 1, 1) &&
+          strstr(text, "CLASSID PCI\\CC_0C0300\r\nFLAGS force quiet nocopy\r\n"
+                 "END\r\n") != NULL &&
+          di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+          strcmp(c.classid, "PCI\\CC_0C0300") == 0 &&
+          c.flags == (DI_FLAG_FORCE | DI_FLAG_QUIET | DI_FLAG_NOCOPY),
+          "with every flag");
+    /* The engine's own install job is unchanged and carries none. */
+    CHECK(inst_di_jobfile_section(plain, sizeof(plain), INST_DI_INSTALL, RES,
+                                  7UL, ohci, inf, NULL, 0, 1, 0) &&
+          strstr(plain, "CLASSID") == NULL &&
+          di_parse(tail, plain, V, &c) == DI_PARSE_OK && c.classid[0] == '\0',
+          "an install job without the line: no class id");
+    CHECK(!inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                  NULL, 0, 1, 0) &&
+          !inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                  "", 0, 1, 0) &&
+          !inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                  "PCI\\CC 0C0310", 0, 1, 0) &&
+          !inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                  "PCI\\CC_0C0310\t", 0, 1, 0),
+          "no class id, an empty one, a space or a control character: no job");
+    memset(longId, 'A', 64);
+    longId[64] = '\0';
+    CHECK(!inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                  longId, 0, 1, 0), "a class id of 64: no job");
+    longId[63] = '\0';
+    CHECK(inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci, inf,
+                                 longId, 0, 1, 0) &&
+          di_parse(tail, text, V, &c) == DI_PARSE_OK &&
+          strcmp(c.classid, longId) == 0, "63 written and read");
+    CHECK(!inst_w95_class_jobfile(text, sizeof(text), RES, 7UL, ohci,
+                                  "C:\\RDC\\RDCUEHCW.TXT", "PCI\\CC_0C0310",
+                                  0, 1, 0), "an INF path the engine refuses: no job");
+    CHECK(!inst_w95_class_jobfile(text, 40, RES, 7UL, ohci, inf,
+                                  "PCI\\CC_0C0310", 0, 1, 0) && text[0] == '\0',
+          "a buffer too small: no job, empty");
+
+    /* The helper's strict reading of the line. */
+    {
+        static const char head[] = "RDCUDI-JOB 1\r\nJOB install\r\nRESULT " RES
+            "\r\nHWND 0\r\nDEVICE PCI\\VEN_106B&DEV_003F\\X\r\nINF " "C:\\A\\B.INF\r\n";
+        static const char *const bad[] = {
+            "CLASSID\r\nEND\r\n",
+            "CLASSID PCI\\CC_0C0310 X\r\nEND\r\n",
+            "FLAGS quiet\r\nCLASSID PCI\\CC_0C0310\r\nEND\r\n",
+            "CLASSID PCI\\CC_0C0310\r\nCLASSID PCI\\CC_0C0300\r\nEND\r\n",
+            "CLASSID PCI\\CC_0C0310\r\nSECTION Ehci.Dev\r\nEND\r\n",
+            "CLASSID " "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "\r\nEND\r\n"
+        };
+        char job[512];
+        unsigned i;
+
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            strcpy(job, head);
+            strcat(job, bad[i]);
+            memset(&c, 0, sizeof(c));
+            CHECK(di_parse(tail, job, V, &c) == DI_PARSE_COMMAND &&
+                  c.job == DI_JOB_NONE, bad[i]);
+        }
+        strcpy(job, "RDCUDI-JOB 1\r\nJOB remove\r\nRESULT " RES "\r\nHWND 0\r\n"
+               "DEVICE PCI\\VEN_106B&DEV_003F\\X\r\nCLASSID PCI\\CC_0C0310\r\n"
+               "END\r\n");
+        CHECK(di_parse(tail, job, V, &c) == DI_PARSE_COMMAND,
+              "a remove job takes no CLASSID line");
+        strcpy(job, head);
+        strcat(job, "SECTION Ehci.Dev\r\nCLASSID PCI\\CC_0C0310\r\nEND\r\n");
+        CHECK(di_parse(tail, job, V, &c) == DI_PARSE_COMMAND &&
+              c.job == DI_JOB_NONE && c.classid[0] == '\0' &&
+              strcmp(c.why, "classid") == 0,
+              "SECTION and CLASSID together: refused, the class route names no section");
+    }
+
+    /* The class list's node: its hardware id the class id, its INF the
+     * job's. */
+    CHECK(di_class_node("PCI\\CC_0C0310", "PCI\\CC_0C0310",
+                        "C:\\RDC\\PKG\\95\\RDCUEHCW.INF", inf),
+          "the OHCI model of the job's INF");
+    CHECK(di_class_node("PCI\\CC_0C0310", "pci\\cc_0c0310", "RDCUEHCW.INF", inf),
+          "without case, a bare INF name");
+    CHECK(!di_class_node("PCI\\CC_0C0310", "PCI\\CC_0C0300",
+                         "C:\\RDC\\PKG\\95\\RDCUEHCW.INF", inf),
+          "the UHCI model is not the OHCI one");
+    CHECK(!di_class_node("PCI\\CC_0C0310", "PCI\\CC_0C031",
+                         "C:\\RDC\\PKG\\95\\RDCUEHCW.INF", inf), "a prefix is not it");
+    CHECK(!di_class_node("PCI\\CC_0C0310", "PCI\\CC_0C0310",
+                         "C:\\WINDOWS\\INF\\OTHER\\X.INF", inf), "another INF's node");
+    CHECK(!di_class_node("PCI\\CC_0C0310", "PCI\\CC_0C0310", "", inf),
+          "a node with no INF name");
+    CHECK(!di_class_node("PCI\\CC_0C0310", NULL,
+                         "C:\\RDC\\PKG\\95\\RDCUEHCW.INF", inf),
+          "a node with no hardware id");
+    CHECK(!di_class_node("", "", "C:\\RDC\\PKG\\95\\RDCUEHCW.INF", inf) &&
+          !di_class_node(NULL, "PCI\\CC_0C0310", "RDCUEHCW.INF", inf),
+          "no class id: no node");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_job();
     test_results();
+    test_class_job();
     printf("test_w95pci: %d checks, %d failures\n", checks, failures);
     return failures;
     }

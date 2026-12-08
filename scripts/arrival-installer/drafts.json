@@ -4371,6 +4371,71 @@
       "set": "0072",
       "where": "src/installer/README.TXT",
       "text": "If the local INFs are missing, use the 98-ME folder of the extracted download. Keep the device that holds the Windows drive."
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcutree.c details_hci_version",
+      "text": "Specification:"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI 0.96 (set by RdcUsbQemuHciVersion; the controller reports xHCI 1.00)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI 1.00 (the register reads 0110h)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not known (HCIVERSION reads FFFFh: the controller is not decoding)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c trlHciOne",
+      "text": "FFFFh, not decoding"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c trlHciOne",
+      "text": "01A0h, not a version number"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not known (HCIVERSION reads 01A0h, not a version number)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not read (the controller's start ended before it)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not known while the driver's logging level is Off"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not known (this rdcuxhci.sys does not report it)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_version_text",
+      "text": "xHCI; version not known (the driver did not answer)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_other_text",
+      "text": "xHCI; version not known (USBXHCI does not report it to this tool)"
+    },
+    {
+      "set": "0256",
+      "where": "src/tree/rdcu_tr_log.c tr_hci_other_text",
+      "text": "xHCI; version not known (only rdcuxhci reports it to this tool)"
     }
   ],
   "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers."

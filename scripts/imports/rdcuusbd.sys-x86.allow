@@ -8,3 +8,13 @@
 # systems-9x.list: on Windows 95 the names are rdc-winwdm's, not the system's.
 ntoskrnl.exe!ExAllocatePool                all      nt31 nt35 nt351 nt40 exports (wdm98se.csv); the untagged form, NT 3.1 having no ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool                    all      nt31 nt35 nt351 nt40 exports (wdm98se.csv)
+# The registry routines of Windows 7's four (docs/design/0024-usbd-sys.md,
+# section 3.4). ZwQueryValueKey, RtlInitUnicodeString and ZwClose are
+# exported by NT 3.1 to 4.0; IoOpenDeviceRegistryKey by none of them, and
+# answered on NT 3.1 to 4.0 by WDMHOST.SYS and on Windows 95 by WINWDM.386
+# (docs/gap-analysis/winwdm-names.csv), so NT's own loader no longer loads
+# the file (section 6).
+ntoskrnl.exe!ZwQueryValueKey               all      nt31 nt35 nt351 nt40 exports (winwdm-names.csv); USBD_GetRegistryKeyValue
+ntoskrnl.exe!RtlInitUnicodeString          all      nt31 nt35 nt351 nt40 exports (winwdm-names.csv); USBD_GetRegistryKeyValue
+ntoskrnl.exe!ZwClose                       all      nt31 nt35 nt351 nt40 exports (winwdm-names.csv); USBD_GetPdoRegistryParameter
+ntoskrnl.exe!IoOpenDeviceRegistryKey       all      WDMHOST.SYS and WINWDM.386 answer it (winwdm-names.csv); USBD_GetPdoRegistryParameter

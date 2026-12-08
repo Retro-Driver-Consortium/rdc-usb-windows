@@ -12,3 +12,7 @@ EXPORTS
     _USBD_ParseConfigurationDescriptorEx@28=USBD_ParseConfigurationDescriptorEx@28
     USBD_ParseDescriptors=USBD_ParseDescriptors@16
     _USBD_ParseDescriptors@16=USBD_ParseDescriptors@16
+    USBD_QueryBusTime=USBD_QueryBusTime@8
+    USBD_GetRegistryKeyValue=USBD_GetRegistryKeyValue@20
+    USBD_GetPdoRegistryParameter=USBD_GetPdoRegistryParameter@20
+    USBD_ValidateConfigurationDescriptor=USBD_ValidateConfigurationDescriptor@20

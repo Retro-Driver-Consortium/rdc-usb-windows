@@ -1,8 +1,8 @@
 # Thunderbolt and USB4 devices
 
-The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run under rdc-winwdm.
 
-`rdcucm.sys` is the Thunderbolt and USB4 connection manager. It brings the devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 98 SE, ME and Windows 2000 to 10 (x86 and x64). It is the function driver of each Thunderbolt or USB4 host interface, the upper filter of each tunnel bridge on 2000 to 10, and the child filter of a device behind an active tunnel. A fifth INF, `rdcucmw.inf`, packaged in `winwdm\`, installs it on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form. Every `RdcUsb` value named below is on the settings page.
+`rdcucm.sys` is the Thunderbolt and USB4 connection manager. It brings the devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 98 SE, ME and Windows 2000 to 10 (x86 and x64). It is the function driver of each Thunderbolt or USB4 host interface, the upper filter of each tunnel bridge on 2000 to 10, and the child filter of a device behind an active tunnel. A fifth INF, `rdcucmw.inf`, packaged in `95\cm\` and `nt3-4\cm\`, installs it on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form. Every `RdcUsb` value named below is on the settings page.
 
 ## Which computers and controllers are served
 

@@ -1,11 +1,13 @@
 @echo off
-rem build-rdcuusbt.cmd <MSVC 6.0 folder> <Windows 2000 DDK folder> <output folder>
+rem build-rdcuusbt.cmd <MSVC 6.0 folder> <Windows 2000 DDK folder> <output folder> [<WDK 7.1 folder>]
 rem Builds rdcuusbt.c twice with Visual C++ 6.0 (the folder that holds VC98
 rem and Common, docs/build-and-test.md) and the Windows 2000 DDK's wdm.h,
 rem usbdlib.h and import libraries: <output>\rdcuusbt.sys, which imports
 rem usbd.sys, and <output>\rdcuabst.sys, which imports absent.sys's
 rem RdcuAbsent as well, through an import library made here from absent.def.
-rem Neither image is tracked.
+rem Given WDK 7.1 too, it also builds <output>\rdcuusb4.sys (RDCU_UT_FOUR),
+rem which imports Windows 7's four names of usbd.sys through WDK 7.1's
+rem lib\win7\i386\usbd.lib. No image is tracked.
 setlocal
 if "%~3"=="" goto usage
 set "VC=%~1"
@@ -31,7 +33,16 @@ cl %CFLAGS% /DRDCU_UT_ABSENT /Fo"%OUT%\rdcuabst.obj" "%HERE%rdcuusbt.c"
 if errorlevel 1 exit /b 1
 link %LFLAGS% /out:"%OUT%\rdcuabst.sys" "%OUT%\rdcuabst.obj" %LIBS% "%OUT%\absent.lib"
 if errorlevel 1 exit /b 1
+if "%~4"=="" exit /b 0
+if not exist "%~4\lib\win7\i386\usbd.lib" goto nowdk
+cl %CFLAGS% /DRDCU_UT_FOUR /Fo"%OUT%\rdcuusb4.obj" "%HERE%rdcuusbt.c"
+if errorlevel 1 exit /b 1
+link %LFLAGS% /out:"%OUT%\rdcuusb4.sys" "%OUT%\rdcuusb4.obj" %LIBS% "%~4\lib\win7\i386\usbd.lib"
+if errorlevel 1 exit /b 1
 exit /b 0
+:nowdk
+echo no lib\win7\i386\usbd.lib under %~4
+exit /b 1
 :novc
 echo no VC98\BIN\CL.EXE under %VC%
 exit /b 1
@@ -39,5 +50,5 @@ exit /b 1
 echo no libfre\i386\usbd.lib under %DDK%
 exit /b 1
 :usage
-echo usage: build-rdcuusbt.cmd msvc6-folder w2k-ddk-folder output-folder
+echo usage: build-rdcuusbt.cmd msvc6-folder w2k-ddk-folder output-folder [wdk71-folder]
 exit /b 1

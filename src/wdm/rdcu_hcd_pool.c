@@ -19,6 +19,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_coexk.h"
 
 /* 'RdcH' in a pool dump on Windows 2000: the bytes are stored low first. */
 #define HCD_POOL_TAG 0x48636452UL
@@ -31,30 +32,83 @@ static LONG HcdPoolOutstanding;
  * NT 6.2 on, so Driver Verifier's code integrity checks, and the memory
  * integrity they test for, find no executable pool; NonPagedPool, the
  * only nonpaged type they have, on Windows 98, ME and 2000 to 7. The
- * kernel's shared data page is read on Vista and later alone: VMM has no
- * such page, and under the NT driver host it held 4.0 on NT 4.0 and 0.0 on
- * NT 3.51 (docs/testing/platform-stage1.md; design record 0025, section 5).
+ * kernel's shared data page is read where WDM 6.0 is answered, and there
+ * only on the NT kernel by fact and not on NT 3.1 to 4.0 by CurrentVersion
+ * (RdcuCoexPageVersion; design record 0025, section 5): VMM has no such
+ * page, and rdc-winwdm's 6.00 option answers WDM 6.0 on Windows 95, 98 and
+ * ME too, where a read of it faulted; under the NT driver host it held 4.0
+ * on NT 4.0 and 0.0 on NT 3.51 (docs/testing/platform-stage1.md).
  */
 #define HCD_POOL_NX ((POOL_TYPE)512)
 
 static POOL_TYPE HcdPoolNonPaged = NonPagedPool;
 
-/* DriverEntry, before the first allocation: the nonpaged pool type from
- * the system's version, once. IRQL: PASSIVE_LEVEL; takes no lock, since
- * nothing else of the driver runs yet. */
-VOID HcdPoolInit(VOID)
-{
-    ULONG major;
-    ULONG minor;
+/* The page's version as HcdPoolInit read it, for the log
+ * (HcdPoolPageVersion); hcdPoolPageRead 0 when it was not read. Written
+ * once by DriverEntry, read after. */
+static ULONG hcdPoolPageRead;
+static ULONG hcdPoolPageMajor;
+static ULONG hcdPoolPageMinor;
 
+/* 1 on NT 3.1 to 4.0 by either fact (RdcuCoexLegacyNt), whatever WDM
+ * level is answered (HcdPoolLegacyNt). Written once by DriverEntry, read
+ * after. */
+static ULONG hcdPoolLegacyNt;
+
+/* DriverEntry, before the first allocation, after RdcuPlatInit: NT 3.1 to
+ * 4.0 told once, by its CurrentVersion or, where that cannot be read yet
+ * (a boot start), by the registry path the NT host gives the driver it
+ * hosts (RdcuCoexLegacyNt); then the nonpaged pool type from the system's
+ * version, once. IRQL: PASSIVE_LEVEL (the registry, inside
+ * RdcuCoexNtMajor); takes no lock, since nothing else of the driver runs
+ * yet. */
+VOID HcdPoolInit(PUNICODE_STRING RegistryPath)
+{
+    unsigned long reg;
+    unsigned long major;
+    unsigned long minor;
+    unsigned int nt;
+    unsigned int have;
+
+    nt = RdcuPlatIsNt() ? 1U : 0U;
+    reg = 0;
+    have = nt ? RdcuCoexNtMajor(&reg) : 0U;
+    hcdPoolLegacyNt = (ULONG)RdcuCoexLegacyNt(
+        nt, have, reg,
+        RegistryPath != NULL ? (const unsigned short *)RegistryPath->Buffer
+                             : (const unsigned short *)0,
+        RegistryPath != NULL ? (unsigned long)RegistryPath->Length : 0UL);
     if (!IoIsWdmVersionAvailable(6, 0)) {
         return;
     }
-    major = SharedUserData->NtMajorVersion;
-    minor = SharedUserData->NtMinorVersion;
+    if (!RdcuCoexPageVersion(
+            nt, (unsigned int)hcdPoolLegacyNt,
+            (const volatile unsigned long *)&SharedUserData->NtMajorVersion,
+            (const volatile unsigned long *)&SharedUserData->NtMinorVersion,
+            &major, &minor)) {
+        return;
+    }
+    hcdPoolPageMajor = major;
+    hcdPoolPageMinor = minor;
+    hcdPoolPageRead = 1;
     if (major > 6 || (major == 6 && minor >= 2)) {
         HcdPoolNonPaged = HCD_POOL_NX;
     }
+}
+
+/* IRQL: any; takes no lock, a read of a word written at DriverEntry. */
+ULONG HcdPoolLegacyNt(VOID)
+{
+    return hcdPoolLegacyNt;
+}
+
+/* 1 with the shared page's version when HcdPoolInit read it, else 0 and
+ * 0.0. IRQL: any; takes no lock, a read of words written at DriverEntry. */
+ULONG HcdPoolPageVersion(PULONG major, PULONG minor)
+{
+    *major = hcdPoolPageMajor;
+    *minor = hcdPoolPageMinor;
+    return hcdPoolPageRead;
 }
 
 /* The driver's own allocations: nonpaged, tagged 'RdcH', counted, NULL

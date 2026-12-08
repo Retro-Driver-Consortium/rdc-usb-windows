@@ -12,7 +12,7 @@ WDM: Windows 98 to 10.
 
 `core.commit` pins rdc-usb-core for the build of this folder; `class.commit` pins rdc-usb-function-drivers for the files of that repository the packages carry beside this folder's (roadmap tasks 8.8 and 8.9; design record 0012, section 11.2): today its INF-only packages and the test set's `uac1`, later its WDM class binaries with their INFs; `scripts/build-class.ps1` also builds the other class images the pinned commit makes: the storage front end, which no package carries yet, and the HID class stand-in, which `95\` and `nt3-4\` carry (design record 0012, section 11.12). `scripts/make-packages.ps1` checks that checkout against it.
 
-`class` holds the INFs that install drivers of rdc-usb-function-drivers on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form (design record 0053, question 1108): today `rdcuhdu.inf`, the HID minidriver's (`class/README.md`; roadmap questions 1206 to 1210). This repository's own images have theirs beside their Windows 98 INFs, `rdcuxhcw.inf` here, `ehci/rdcuehcw.inf` and `cm/rdcucmw.inf` (design record 0053, section 11; roadmap questions 1258 to 1263), packaged in `95\` and `nt3-4\`.
+`class` holds the INFs that install drivers of rdc-usb-function-drivers on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form (design record 0053, question 1108): today `rdcuhdu.inf`, the HID minidriver's (`class/README.md`; roadmap questions 1206 to 1210). This repository's own images have theirs beside their Windows 98 INFs, `rdcuxhcw.inf` here, `ehci/rdcuehcw.inf` and `cm/rdcucmw.inf` (design record 0053, section 11; roadmap questions 1258 to 1263), packaged in `95\` and `nt3-4\`, `rdcucmw.inf` in their `cm\` (roadmap task 18.10).
 
 ## Another project's file
 

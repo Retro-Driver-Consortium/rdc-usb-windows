@@ -1101,6 +1101,170 @@ class Screens(unittest.TestCase):
         self.assertEqual(logged, [])
 
 
+TREE_ROWS_TEXT = (
+    'Settings\r\n'
+    '  USB 2.0 and 1.1 (rdcuehci)\r\n'
+    '    RdcUsbForceBulkOnly: {fbo}; default 1 (Bulk-Only)\r\n'
+    '    RdcUsbBulkOnlyOwnId (advanced): 1 (on); default 1 (on)\r\n'
+    '    RdcUsbVendorConfig (advanced): {vc};\r\n'
+    '    default 1 (choose the vendor-specific one)\r\n'
+    '    RdcUsbUsb3Hubs (advanced): 1 (its SuperSpeed part too); default 1 (its\r\n'
+    '                               SuperSpeed part too)\r\n'
+    '    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports); default 0\r\n'
+    '    RdcUsbDisableControllers (advanced): 0; default 0\r\n'
+    '    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n')
+TREE_ONE = TREE_ROWS_TEXT.format(fbo='0 (UAS where supported)', vc='1 (choose the vendor-specific one)')
+TREE_TWO = TREE_ROWS_TEXT.format(fbo='1 (Bulk-Only)', vc='0 (keep the first configuration)')
+
+
+def reg_text(vc, fbo, kind='REG_DWORD'):
+    """REG.EXE QUERY /s of the USB class on XP: rdcuehci's EHCI and Windows'
+    own UHCI companion; vc None: VendorConfig absent."""
+    v = (lambda n: '0x%x' % n) if kind == 'REG_DWORD' else (lambda n: '%02X000000' % n)
+    if vc is None:
+        return reg_text(0, fbo, kind).replace('    RdcUsbVendorConfig\t%s\t%s\r\n' % (kind, v(0)), '')
+    return ('\r\n! REG.EXE VERSION 3.0\r\n\r\n'
+            'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\r\n'
+            '    Class\tREG_SZ\tUSB\r\n\r\n'
+            'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\\0000\r\n'
+            '    DriverDesc\tREG_SZ\tIntel(r) 82801I USB Universal Host Controller - 2934\r\n\r\n'
+            'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\\0003\r\n'
+            '    DriverDesc\tREG_SZ\tUSB 2.0 Enhanced Host Controller (RDC)\r\n'
+            '    RdcUsbVendorConfig\t%s\t%s\r\n'
+            '    RdcUsbForceBulkOnly\t%s\t%s\r\n' % (kind, v(vc), kind, v(fbo)))
+
+
+MW = ('\r\n! REG.EXE VERSION 3.0\r\n\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\RdcUsb\r\n'
+      '    RdcUsbVendorConfig\tREG_DWORD\t0x1\r\n    RdcUsbForceBulkOnly\tREG_DWORD\t0x0\r\n')
+MW0 = MW.replace('RdcUsbVendorConfig\tREG_DWORD\t0x1', 'RdcUsbVendorConfig\tREG_DWORD\t0x0')
+DENIED = '\r\nERROR: Access is denied.\r\n'
+# RDCUDEV show of the EHCI: the "driver =" line, then its driver key heading
+DRV = ('device PCI\\VEN_8086&DEV_293A&SUBSYS_11001AF4&REV_03\\3&13C0B0C5&0&EF\r\n'
+       '  driver = {36FC9E60-C465-11CF-8056-444553540000}\\0003\r\n'
+       '  driver key HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{36FC9E60-C465-11CF-8056-444553540000}\\0003:\r\n'
+       'driver key [{36FC9E60-C465-11CF-8056-444553540000}\\0003]\r\n')
+MWHEAD = 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\RdcUsb\r\n'
+
+
+TREE_FOUR = TREE_ROWS_TEXT.format(fbo='0 (UAS where supported)', vc='0 (keep the first configuration)')
+
+
+def tree_rec(one=TREE_ONE, two=TREE_TWO, three=TREE_ONE, four=TREE_FOUR, code=3, back=3, fb=3,
+             shows=(0, 0, 0, 0), regs=None, mws=(MW, MW, MW, MW0, MW0), qcodes=None, drv=DRV):
+    qcodes = qcodes or {}
+    rec = good_rec()
+    rec['tree'] = True
+    lines = (rec['lines'][:4] +
+             ['EH EXIT tree-show1 %d' % shows[0], 'EH EXIT tree-set %d' % code,
+              'EH EXIT tree-show2 %d' % shows[1], 'EH EXIT tree-setback %d' % back,
+              'EH EXIT tree-show3 %d' % shows[2], 'EH EXIT tree-show4 %d' % shows[3],
+              'EH EXIT tree-setfb %d' % fb] +
+             ['EH EXIT tree-%sq%d %d' % (q, k, qcodes.get((q, k), 0)) for k in range(1, 6) for q in ('reg', 'mw')] +
+             rec['lines'][4:])
+    with_lines(rec, lines)
+    regs = regs or (reg_text(1, 0, 'REG_BINARY'), reg_text(0, 1), reg_text(1, 0), reg_text(None, 0),
+                    reg_text(0, 0))
+    logs = {'tree-set1': one, 'tree-set2': two, 'tree-set3': three, 'tree-set4': four}
+    if drv is not None:
+        logs['tree-drv'] = drv
+    for k in range(5):
+        logs['tree-reg%d' % (k + 1)] = regs[k]
+        logs['tree-mw%d' % (k + 1)] = mws[k]
+    return with_logs(rec, **logs)
+
+
+class TreeSettings(unittest.TestCase):
+    """Design record 0255: the Tree's rdcuehci tab on 2000 and XP."""
+
+    def test_registry_passes_and_altered_copies_fail(self):
+        res = E.evaluate(tree_rec())
+        self.assertTrue(res['tree-registry']['ok'], res['tree-registry'])
+        good = (reg_text(1, 0), reg_text(0, 1), reg_text(1, 0), reg_text(None, 0), reg_text(0, 0))
+
+        def regs(k, text):
+            out = list(good)
+            out[k] = text
+            return tuple(out)
+        bad = (regs(1, reg_text(1, 0)), regs(2, reg_text(0, 1)), regs(0, reg_text(1, 1)),
+               regs(1, reg_text(0, 1).replace('0003', '0004')),
+               regs(1, reg_text(0, 1).replace('RdcUsbVendorConfig', 'X')), regs(0, ''),
+               regs(1, reg_text(0, 1, 'REG_BINARY')), regs(2, reg_text(1, 0, 'REG_BINARY')),
+               regs(3, reg_text(1, 0)), regs(4, reg_text(None, 0)), regs(4, reg_text(0, 0, 'REG_BINARY')),
+               regs(1, reg_text(0, 1) + '\r\nERROR: Access is denied.\r\n'),
+               # the override left in the key under another case, where the
+               # fallback phase wants it absent; a name twice in two cases
+               regs(3, reg_text(None, 0) + '    rdcusbvendorconfig\tREG_DWORD\t0x0\r\n'),
+               regs(2, reg_text(1, 0) + '    RDCUSBVENDORCONFIG\tREG_DWORD\t0x1\r\n'),
+               # a write to the UHCI companion's key as well
+               regs(1, reg_text(0, 1).replace('Universal Host Controller - 2934\r\n',
+                                              'Universal Host Controller - 2934\r\n    RdcUsbForceBulkOnly\tREG_DWORD\t0x1\r\n')),
+               # the EHCI's key twice, a wrong reading first
+               regs(1, reg_text(1, 0) + reg_text(0, 1).split('\r\n\r\n', 2)[2]))
+        recs = [tree_rec(regs=r) for r in bad]
+        recs += [tree_rec(mws=('', '', '', '', '')), tree_rec(mws=(DENIED,) * 5),
+                 tree_rec(mws=(MW, MW, MW, MW, MW)), tree_rec(mws=(MW, MW0, MW, MW0, MW0)),
+                 tree_rec(mws=(MW, MW + DENIED, MW, MW0, MW0)),
+                 tree_rec(mws=(MW, MW.replace('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\RdcUsb\r\n', ''), MW, MW0, MW0)),
+                 tree_rec(qcodes={('mw', 2): 1}), tree_rec(qcodes={('reg', 5): 1})]
+        # the machine-wide values under another key's heading, the RdcUsb
+        # heading left empty; under a subkey's heading; the heading twice
+        moved = MW.replace(MWHEAD, MWHEAD + '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Other\r\n')
+        sub = MW.replace(MWHEAD, MWHEAD + '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\RdcUsb\\Enum\r\n')
+        twice = MW + '\r\n' + MWHEAD
+        recs += [tree_rec(mws=(moved, MW, MW, MW0, MW0)), tree_rec(mws=(MW, sub, MW, MW0, MW0)),
+                 tree_rec(mws=(MW, MW, twice, MW0, MW0))]
+        # the class key holding the values is not the EHCI's driver key
+        recs += [tree_rec(drv=None), tree_rec(drv='  driver = (none)\r\n'),
+                 tree_rec(drv=DRV.replace('\\0003\r\n', '\\0004\r\n'))]
+        for rec in recs:
+            self.assertFalse(E.evaluate(rec)['tree-registry']['ok'])
+        for rec in (tree_rec(four=TREE_ONE), tree_rec(fb=1), tree_rec(shows=(0, 0, 0, 1)),
+                    tree_rec(two=TREE_TWO.replace('  USB 2.0 and 1.1 (rdcuehci)\r\n',
+                                                  '  USB 2.0 and 1.1 (rdcuehci)\r\n'
+                                                  '    RdcUsbForceBulkOnly: 0 (UAS where supported); default 1 (Bulk-Only)\r\n'))):
+            self.assertFalse(E.evaluate(rec)['tree-settings']['ok'])
+
+    def test_listing_form(self):
+        self.assertFalse(E.evaluate(tree_rec(three='garbage\r\n' + TREE_ONE))['tree-settings']['ok'])
+        self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE + '    some garbage here\r\n'))['tree-settings']['ok'])
+        self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE + '    RdcUsbLogVerbosity: 1 (the\r\n'))['tree-settings']['ok'])
+        self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE[:-2]))['tree-settings']['ok'])
+        self.assertNotEqual('', E.tree_list_faults('Settings\r\n    RdcUsbUsb3Hubs (advanced): 1; default 1\r\n'))
+        self.assertEqual('', E.tree_list_faults(TREE_ONE))
+
+    def test_wrapped_rows_are_joined(self):
+        rows = E.tree_tab_rows(TREE_ONE)
+        self.assertEqual(set(rows), set(E.TREE_ROWS))
+        self.assertIn('choose the vendor-specific one', rows['RdcUsbVendorConfig'])
+        self.assertEqual(rows['RdcUsbUsb3Hubs'], '1 (its SuperSpeed part too)')
+
+    def test_passes(self):
+        res = E.evaluate(tree_rec())
+        self.assertTrue(res['tree-settings']['ok'], res['tree-settings'])
+        self.assertEqual(E.verdict(res), 0)
+        self.assertNotIn('tree-settings', E.evaluate(good_rec()))
+
+    def test_altered_copies_fail(self):
+        for rec in (tree_rec(one=''), tree_rec(two=TREE_ONE), tree_rec(code=1),
+                    tree_rec(one=TREE_ONE.replace('    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n', '')),
+                    tree_rec(one=TREE_ONE.replace('USB 2.0 and 1.1 (rdcuehci)', 'USB (rdcuxhci)')),
+                    tree_rec(one=TREE_TWO), tree_rec(three=TREE_TWO), tree_rec(back=1),
+                    tree_rec(shows=(0, 1, 0, 0)), tree_rec(shows=(0, 0, 2, 0)),
+                    tree_rec(two=TREE_TWO.replace('    RdcUsbUsb3Hubs (advanced)', '    RdcUsbUsb3HubsX (advanced)')),
+                    tree_rec(one=TREE_ONE.replace('0 (UAS where supported)',
+                                                  'absent (the driver uses 1 (Bulk-Only)) UAS where supported')),
+                    tree_rec(one=TREE_ONE + '    RdcUsbLogVerbosity: 1 (the log); default 1 (the log)\r\n'),
+                    # a controller's line contradicting its row
+                    tree_rec(two=TREE_TWO.replace('    RdcUsbForceBulkOnly: 1 (Bulk-Only); default',
+                                                  '    RdcUsbForceBulkOnly: 1 (Bulk-Only); default', 1)
+                             .replace('    RdcUsbBulkOnlyOwnId', '      USB 2.0 Enhanced Host Controller (RDC): 0 (UAS where supported)\r\n    RdcUsbBulkOnlyOwnId', 1)),
+                    # the right leading number, text saying another value is in force
+                    tree_rec(four=TREE_FOUR.replace('0 (keep the first configuration)', '0 (the driver uses 1)')),
+                    tree_rec(two=TREE_TWO.replace('1 (Bulk-Only)', '1 (UAS where supported)')),
+                    tree_rec(two=TREE_TWO + '    RdcUsbDeviceIsolation (advanced): 0; default 0\r\n')):
+            self.assertFalse(E.evaluate(rec)['tree-settings']['ok'])
+
+
 class Scripts(unittest.TestCase):
     """The guest scripts carry the labels and paths the host and this
     evaluator read, and are ASCII (the repository's rule)."""
@@ -1116,7 +1280,9 @@ class Scripts(unittest.TestCase):
                   'EH EXIT uas-havedisk', 'PKG\\RDCUAS.INF', 'uas-snap', 'EHUAS0001',
                   'EH CHECK kbd', 'EH CHECK stick-write', 'EH CHECK stick-read',
                   'EH LOG-BEGIN', 'EH LOG-END', 'EH END', 'EH POWEROFF', 'EH WANT kbd',
-                  'PKG\\RDCUEHCI.INF', 'RDATA\\RAND.BIN', 'EHSTICK.BIN', 'USB\\RDCUEHCI_ROOT_HUB'):
+                  'PKG\\RDCUEHCI.INF', 'RDATA\\RAND.BIN', 'EHSTICK.BIN', 'USB\\RDCUEHCI_ROOT_HUB',
+                  'EH EXIT tree-set ', 'tree-set1', 'tree-set2', 'tree-set3', 'EH EXIT tree-show3', 'tree-reg', 'tree-mw',
+                  'tree-set4', 'EH EXIT tree-setfb', 'reg delete', 'call :treereg 5', 'call :send tree-drv', 'RdcUsbVendorConfig=0 ehci:RdcUsbForceBulkOnly=1'):
             self.assertIn(s, t)
         k = self.read(os.path.join('guest', 'EHKBD.CMD'))
         self.assertIn('KBD.ON', k)

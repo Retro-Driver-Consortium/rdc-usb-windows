@@ -1,0 +1,127 @@
+rdc-usb-windows: adding the drivers to a Windows setup
+======================================================
+
+This is the plain-text form of docs/using/integration.md in the source
+repository, which has the full commands.
+
+WHICH FOLDER
+
+  98-me\    Windows 98 SE and ME (98-me\fe\: Windows 98 first edition).
+            No integration route: install with SETUP.EXE, or point the
+            hardware wizard at this folder.
+  95\       Windows 95. No integration route: install rdc-winwdm first,
+            then run SETUP.EXE from within Windows.
+  nt3-4\    Windows NT 3.1 to 4.0. No integration route: install
+            rdc-winwdm first, then run SETUP.EXE from within Windows.
+  nt-x86\   32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10
+  nt-x64\   Windows XP x64, Server 2003 x64 and 64-bit Vista to 10
+
+The folders 95\ and nt3-4\ hold the drivers that rdc-winwdm loads; nothing
+of them goes into Setup or install media, and their INFs are for no other
+Windows. Each holds the storage driver (rdcumscw.inf and rdcumsc.sys, and
+in 95\ its port driver pair), which is also the UAS driver there, beside
+the controller drivers. In each, as in the other family folders, the
+Thunderbolt 3 / USB4 connection manager is in cm\ and Thunderbolt
+networking in cm\tbnet\.
+
+nt-x86\ and nt-x64\ each hold, at their root, the xHCI controller driver
+(rdcuxhci.inf), the UAS driver (rdcuas.inf, with rdcuas.cat in nt-x64\)
+and the floppy driver INF (rdcuflpn.inf); nt-x86\ also holds the USB 2.0
+(EHCI) driver (rdcuehci.inf). The Thunderbolt 3 / USB4 connection manager
+is in cm\ and Thunderbolt networking in cm\tbnet\. The other USB drivers
+are in USBDRV\<kind>\<family>\, where <family> is the folder above.
+
+NLITE, NTLITE AND DISM
+
+Add the INFs you want as Plug and Play drivers: the controller, EHCI and
+UAS INFs from the family folder (nt-x86\ or nt-x64\), and any class INF
+from its USBDRV\<kind>\<family>\ folder:
+
+  nLite          Windows 2000, XP and Server 2003. Choose Drivers among
+                 the tasks, insert rdcuxhci.inf, then the UAS and other
+                 INFs wanted, each as a Plug and Play driver. Add
+                 rdcuehci.inf (nt-x86 only) only for Windows 2000 before
+                 Service Pack 4 or XP before Service Pack 1: later
+                 service packs have Windows' own USB 2.0 driver, which
+                 this one must not replace. Write the image and start
+                 Setup from it.
+  NTLite         Windows 7 to 10. On the Drivers page add rdcuxhci.inf
+                 from nt-x86\ or nt-x64\, to each edition of install.wim
+                 wanted.
+  DISM           dism /Image:<mounted image> /Add-Driver
+                 /Driver:<folder>\rdcuxhci.inf /ForceUnsigned
+                 Repeat for rdcuas.inf and each class INF wanted. Use
+                 /ForceUnsigned: the 32-bit drivers are unsigned and the
+                 64-bit ones carry a test signature that DISM does not
+                 take as a signature without it.
+
+Where the image is Windows Vista (placement only: the recipes above are for
+Windows 7 to 10) to 10, put rdcuxhci.inf in install.wim and in both images
+of the media's boot.wim too (index 1 is Windows PE, index 2 is Setup),
+where a USB 3 controller is to serve a keyboard, mouse or stick during
+Setup itself; the other INFs go to the images that need them. Windows 8,
+8.1 and 10 have a USB 3 driver of their own: integrate ours only where it
+is wanted in place of Windows' own.
+
+An integrated Plug and Play driver loads when Windows configures the
+controller. On 64-bit Vista to 10 that needs test signing, below.
+
+TEST SIGNING, 64-BIT
+
+The nt-x64\ controller drivers carry this project's test signature
+(readme.txt, section 2), which 64-bit Vista to 10 load only in
+test-signing mode (or on a start with enforcement disabled by F8), with
+nt-x64\rdcutest.cer trusted. XP x64 and Server 2003 x64 need neither. Put
+the certificate in the Local Computer Root and TrustedPublisher stores of
+each Windows PE image that gets the driver (docs/using/integration.md,
+"x64 WinPE test signing for NTLite and DISM"), turn Secure Boot off on the
+test computer, and set test signing on in the medium's boot configuration:
+
+  bcdedit /store "<medium>\boot\bcd" /set {default} testsigning on
+
+The installed Windows needs test signing too. On Vista or 7 x64, press F8
+at each start of the installed Windows, Setup's own restarts included, and
+choose Disable Driver Signature Enforcement, until test signing is on as
+below. Windows 8, 8.1 and 10 start with their own USB 3 driver.
+
+Use the medium's efi\microsoft\boot\bcd on UEFI. On the installed Windows
+run, from an administrator command prompt in the unpacked download:
+
+  certutil -addstore Root nt-x64\rdcutest.cer
+  certutil -addstore TrustedPublisher nt-x64\rdcutest.cer
+  bcdedit /set testsigning on
+
+The 64-bit UAS, gamepad, MIDI and audio drivers are signed by
+rdc-usb-function-drivers; trust their certificate the same way:
+
+  certutil -addstore Root USBDRV\rdc-usb-function-drivers.cer
+  certutil -addstore TrustedPublisher USBDRV\rdc-usb-function-drivers.cer
+
+Restart; bcdedit /enum {current} then shows "testsigning Yes". The driver
+loads only in test-signing mode or on a start with signature enforcement
+disabled by F8; until then it is installed but not loaded. If BitLocker
+protects the system drive, suspend it before changing the setting.
+
+TEXT-MODE SETUP (F6)
+
+This download carries no TXTSETUP.OEM and no driver disk for text-mode
+Setup, so the F6 key and a floppy offer nothing from it. Windows 2000, XP
+and Server 2003 take the drivers as Plug and Play drivers (nLite, above),
+or from SETUP.EXE after Windows is installed. Windows 98 SE and ME have no
+text-mode Setup.
+
+AFTER AN INTEGRATED INSTALL, RUN SETUP.EXE
+
+Run SETUP.EXE from the download in the installed Windows. It adds what an
+integration leaves out: the RDC USB Tree, the applicable filters and the
+entry in Add/Remove Programs.
+
+WHAT TO LEAVE OUT
+
+Leave cm\ out to leave out the Thunderbolt 3 / USB4 connection manager
+and its networking; leave out cm\tbnet\ only, keeping the rest of cm\, to
+leave out just the networking.
+Leave out any USBDRV\<kind>\ folder whose class of device you do not
+need. Do not integrate or rename the .inx file in cm\: it is not
+named .inf on purpose, so that a search of the folder never offers it for
+a bridge.

@@ -277,6 +277,22 @@ const char *inst_w95_inf_section(int type)
     }
 }
 
+const char *inst_w95_class_id(int type)
+{
+    switch (type) {
+    case STK_T_UHCI:
+        return "PCI\\CC_0C0300";
+    case STK_T_OHCI:
+        return "PCI\\CC_0C0310";
+    case STK_T_EHCI:
+        return "PCI\\CC_0C0320";
+    case STK_T_XHCI:
+        return "PCI\\CC_0C0330";
+    default:
+        return NULL;
+    }
+}
+
 /* ---- the INF's models (question 1333) ------------------------------------------ */
 
 /* One line of the INF text at p into line (at most cap - 1 characters,
@@ -401,10 +417,12 @@ static const char *inf_section(const char *inf, const char *name)
 }
 
 /* 1 a line of models section models names one of ids for section; 0 none;
- * -1 the section is not there or a line of it was too long to read. */
+ * -1 the section is not there or a line of it was too long to read. With
+ * first, only a line's first id, its hardware id (the node's
+ * lpszHardwareID, design record 0257), is compared. */
 static int inf_models_name(const char *inf, const char *models,
                            const char *section, const char *ids,
-                           size_t idsBytes)
+                           size_t idsBytes, int first)
 {
     char line[512];
     char head[128];
@@ -430,13 +448,16 @@ static int inf_models_name(const char *inf, const char *models,
             if (field[0] != '\0' && inst_msz_has(ids, idsBytes, field)) {
                 return 1;
             }
+            if (first) {
+                break;
+            }
         }
     }
     return cut ? -1 : 0;
 }
 
-int inst_w95_inf_names(const char *inf, const char *section,
-                       const char *ids, size_t idsBytes)
+static int inf_names(const char *inf, const char *section, const char *ids,
+                     size_t idsBytes, int first)
 {
     char line[512];
     char head[128];
@@ -468,12 +489,40 @@ int inst_w95_inf_names(const char *inf, const char *section,
             return -1;
         }
         any = 1;
-        r = inf_models_name(inf, models, section, ids, idsBytes);
+        r = inf_models_name(inf, models, section, ids, idsBytes, first);
         if (r != 0) {
             return r;
         }
     }
     return (cut || !any) ? -1 : 0;
+}
+
+int inst_w95_inf_names(const char *inf, const char *section,
+                       const char *ids, size_t idsBytes)
+{
+    return inf_names(inf, section, ids, idsBytes, 0);
+}
+
+int inst_w95_model(const char *inf, int type, int classOnly,
+                   const char *ids, size_t idsBytes)
+{
+    char one[32];
+    const char *section = inst_w95_inf_section(type);
+    const char *cls = inst_w95_class_id(type);
+    int r;
+
+    r = inst_w95_inf_names(inf, section, ids, idsBytes);
+    if (r != 0 || !classOnly || cls == NULL) {
+        return r;
+    }
+    /* Design record 0257: the class-code model, which Windows 95's own
+     * matching cannot reach by the ids its PCI enumerator gives. */
+    memset(one, 0, sizeof(one));
+    strcpy(one, cls);
+    /* As the model's hardware id, its line's first id: the helper selects
+     * the class list's node by its lpszHardwareID. */
+    r = inf_names(inf, section, one, strlen(one) + 2, 1);
+    return r == 1 ? 2 : r;
 }
 
 void inst_w95_classify(W95_CTL *c)
@@ -573,7 +622,7 @@ int inst_w95_plan(W95_CTL *c, int n, const int tick[STK_TYPES],
         if (t < 0 || t >= STK_TYPES || !first[t] ||
             c[i].Ctrl.State == STK_S_ABSENT ||
             c[i].Ctrl.State == STK_S_UNREAD || disabled_left(&c[i]) ||
-            c[i].Model != 1) {
+            (c[i].Model != 1 && c[i].Model != 2)) {
             continue;
         }
         c[i].Install = 1;
@@ -647,9 +696,10 @@ const char *inst_w95_row(const W95_CTL *c, const int first[STK_TYPES])
                c->Ctrl.Owner == STK_O_OURS ? "Leave (the RDC driver stays)" :
                "Leave (another driver runs it)";
     }
-    if (c->Model != 1) {
+    if (c->Model != 1 && c->Model != 2) {
         /* Question 1333: Windows 95 installs it from its INF only by an
-         * id a model names. */
+         * id a model names, or, typed by pciread, by its class-code model
+         * (design record 0257). */
         return "Skip (its INF names none of its ids)";
     }
     return "Skip";
@@ -1474,6 +1524,54 @@ int inst_w95_pci_jobfile(char *out, size_t cap, const char *result,
         return 0;
     }
     memcpy(out, t, strlen(t) + 1);
+    return 1;
+}
+
+int inst_w95_class_jobfile(char *out, size_t cap, const char *result,
+                           unsigned long hwnd, const char *devId,
+                           const char *inf, const char *classId, int force,
+                           int quiet, int nocopy)
+{
+    char t[INST_DI_JOB_BYTES + 128];
+    char line[96];
+    const char *at;
+    const char *p;
+    size_t head;
+
+    if (cap > 0) {
+        out[0] = '\0';
+    }
+    if (classId == NULL || classId[0] == '\0' || strlen(classId) > 63) {
+        return 0;
+    }
+    for (p = classId; *p != '\0'; p++) {
+        if ((unsigned char)*p <= ' ' || (unsigned char)*p >= 0x7F) {
+            return 0;
+        }
+    }
+    if (!inst_di_jobfile_section(t, sizeof(t), INST_DI_INSTALL, result, hwnd,
+                                 devId, inf, NULL, force, quiet, nocopy)) {
+        return 0;
+    }
+    /* After the INF line: the engine's install job has DEVICE, then INF,
+     * each a line of its own, and SECTION is not written here. */
+    at = strstr(t, "\r\nINF ");
+    if (at == NULL) {
+        return 0;
+    }
+    at = strstr(at + 2, "\r\n");
+    if (at == NULL) {
+        return 0;
+    }
+    head = (size_t)(at + 2 - t);
+    sprintf(line, "CLASSID %s\r\n", classId);
+    if (strlen(t) + strlen(line) > INST_DI_JOB_BYTES ||
+        strlen(t) + strlen(line) + 1 > cap) {
+        return 0;
+    }
+    memcpy(out, t, head);
+    memcpy(out + head, line, strlen(line));
+    strcpy(out + head + strlen(line), t + head);
     return 1;
 }
 

@@ -76,6 +76,7 @@ def main():
     hcd = (root / "src/wdm/rdcu_hcd_msi86.c").read_text()
     msgnt = (root / "src/wdm/rdcu_hcd_msgnt.c").read_text()
     msg4 = (root / "src/wdm/rdcu_hcd_msg4.c").read_text()
+    coex = (root / "src/wdm/rdcu_coex.c").read_text()
     gate = (root / "src/wdm/rdcu_m4gate.c").read_text()
     library = (root / "src/wdm/msi4nt.h").read_text()
     core_msg4 = (core / "src/xhci/xhci_msg4.c").read_text()
@@ -106,12 +107,14 @@ def main():
 #define NULLPTR ((void *)0)
 typedef struct { unsigned short Length; WCHAR *Buffer; } UNICODE_STRING;
 typedef UNICODE_STRING *PUNICODE_STRING;
-static int nt = 1, wdm60, checks, failures;
+static int nt = 1, wdm60, legacyNt, checks, failures;
 static int versionFound = 1;
 static ULONG hostMajor = 3, hostNames = RDCU_M4_NAMES_ALL;
 static int RdcuPlatIsNt(void) { return nt; }
 static int IoIsWdmVersionAvailable(int major, int minor)
 { return major == 6 && minor == 0 && wdm60; }
+/* HcdPoolInit's cached NT 3.1 to 4.0 fact (rdcu_hcd_pool.c). */
+static ULONG HcdPoolLegacyNt(void) { return (ULONG)legacyNt; }
 typedef BOOLEAN (NTAPI *HCD_PS_GET_VERSION)(PULONG, PULONG, PULONG, PUNICODE_STRING);
 static BOOLEAN NTAPI hostVersion(PULONG major, PULONG minor, PULONG build,
                                  PUNICODE_STRING csd)
@@ -158,6 +161,7 @@ static PVOID (NTAPI *HcdMsiFindPtr)(PUNICODE_STRING);
         source += function(helper, marker) + "\n"
     source += function(hcd, "PVOID HcdMsiResolve(") + "\n"
     source += units["gate"] + "\n"
+    source += function(coex, "unsigned int RdcuCoexNt6(") + "\n"
     source += function(msg4, "ULONG HcdMsg4SystemClass(") + "\n"
     source += function(msgnt, "static ULONG hcdMsgNtKernelNames(") + "\n"
     source += function(msgnt, "static ULONG hcdMsgNtHosted(") + "\n"
@@ -316,6 +320,16 @@ int main(void)
  versionFound = 1;
  wdm60 = 1;
  LEGACY("wrong-class", NULLPTR);
+ /* NT 3.1 to 4.0 under the host's 6.00 option: the cached legacy fact
+    keeps the NT 5 class, so the hosted path stays (issue 0088). */
+ legacyNt = 1;
+ NAMED_CHECK("hosted-600-class", HcdMsg4SystemClass() == XHCI_MSG4_SYS_NT5);
+ LEGACY("hosted-600", (PVOID)23);
+ hostMajor = 4;
+ LEGACY("hosted-600-nt4", (PVOID)23);
+ hostMajor = 3;
+ legacyNt = 0;
+ NAMED_CHECK("native-600-class", HcdMsg4SystemClass() == XHCI_MSG4_SYS_NT6);
  wdm60 = 0;
  hostMajor = 5;
  CHECK(hcdMsgNtResolve(NULLPTR, L"IoReportResourceForDetection") == (PVOID)23);

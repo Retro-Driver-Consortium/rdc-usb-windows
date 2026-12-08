@@ -28,7 +28,7 @@
     rdcun(t(31|35|4)|31x|35x|t4x)\.img |
     rdcudisk\.sys | winwdm\.386 | wkndis\.sys | hidclass\.sys | stream\.sys |
     rdcu(usbd\.sys|pg\.dll|prmn\.dll|(hdu|aud|midi|prn|ser)\.sys|
-         (xhcw|ehcw|cmw|netw|hdu|mscw|serw|prnw|auwn|mdwn|au95|md95)\.inf)
+         (xhcw|ehcw|cmw|netw|hdu|mscw|msiw|serw|prnw|auwn|mdwn|au95|md95)\.inf)
 )$
 # Release 1 offers are carried under USBDRV, by kind and family; the UAS set
 # is in the family folders (design record 0072, section 2.2).

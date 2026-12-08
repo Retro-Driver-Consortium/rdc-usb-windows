@@ -1,0 +1,42 @@
+# UHCI and OHCI controllers on the first release of Windows 95: readings of the class route
+
+Roadmap task 18.8 (maintainers: "list as known limitation" for 0.1.5.0, "then add to roadmap to have fixed in next release"), design record 0257. On the first release Setup now installs a controller whose type the helper's `pciread` read and whose ids no model of its INF names by its type's class-code model, which `RDCUDI.EXE` selects from the INF's class list (the job's `CLASSID` line). These are emulator readings on QEMU: a single reading per leg and kit, except `r6` and `r12`, each read twice on 1.2 and `r6` twice on the v1.3 kit (the second runs gave the same install results and the same debug-console evidence of the restart, nothing more). Lines this record calls read by hand are read from the run's logs, not held by the rig's checks.
+
+## What was run
+
+- **Package:** a 0.1.5.0 release candidate download (`rdc-usb-windows-0.1.5.0.zip` of the candidate round, SHA-256 `be181cab98f722b77de1bc6cd4c60fa4c919b23e1be9ce095f9cf68486c39779`; not the published archive), re-laid out as task 18.10 places the connection manager (`95\cm\`, `95\cm\tbnet\`), with this change's `RDCUINST.EXE` and `RDCUDI.EXE` built from source (unsigned; noboot scope; `scripts/build-installer.ps1`). Its INF is the published one (`95\rdcuehcw.inf` `59113d81df0e07fb41a4a336ab413162ff1729780710970261752f64def3c7ec`, as `releases/0.1.5.0/SHA256.TXT`); its `95\rdcuehci.sys` is the candidate's, `8feffd892fac43f802385df363b73d429180eb172d07dd2150fc8e1a385d2a8f`, not the published `6ce368ad9f1f02dc589580302b375022a378cb839d3f2b27710801477e2f8b4b`. This change touches the installer programs alone; the driver image only serves the restart's start of the controller.
+
+| Build | `RDCUINST.EXE` | `RDCUDI.EXE` | Legs |
+|---|---|---|---|
+| A, at `796412b7f` | `4aeceef1ea7b2bca6d0bf203cdcfe75dd18177faea683a562e5bc3d4089f7e3e` | `e3590d9e239c2409dd35de364ab2e35198b31bb89be3cab339b5717f84440e42` | the first runs of `r6`, `r12`, `r15` |
+| B, at `d1b793d6f` | `a137c465410be03e3e1f436c3b390f19b681e0d5dd9d4c0d672ae4396035dad7` | `aa5fb16f908524b044499d7866c2f90c80900b177a82628aed9651e774e63820` | `r5`, and the second runs of `r6` and `r12` |
+
+  Build B differs from A in the helper only by the guard that acts on `CLASSID` on Windows 95 alone (none of these legs runs 98 or ME) and in the route only by where `ClassOnly` is read, the same value. After B, `d9820dce2` made model 2 take only a model's first id (its hardware id), and the parser refuse `CLASSID` with `SECTION`: in these legs the INF's class-code models have the class code as their only id and the route writes no `SECTION`, so neither changes what they ran. The host checks below are of the branch's head; a build of it (noboot) exited 0 and its `RDCUDI.EXE` passed the import check, but was not read in a guest.
+- **rdc-winwdm:** the published 1.2 (`WINWDM.386` `6fab3ddf82a68b520bd73a1de91d02ba9d19fb51a581c3eddcf5b68bc39d0044`), and the unsigned v1.3 test kit built at rdc-winwdm commit `89fda3a2` (its `WINWDM.386` `b5cc48cb88edbb7987b6284f49258abf2309f54ab3651ab79766007af3913b35`), registered by the rig.
+- **Rig:** `tests/guests/installer/inst_w95.py`: `RDCUINST.EXE /yes` in start 1, then the restart (start 2). Legs `r6` (first release, `pci-ohci` 106B:003F), the new `r12` (first release, `piix3-usb-uhci` 8086:7020 alone), `r5` (first release, `ich9-usb-ehci1` 8086:293A with its companions `ich9-usb-uhci1` to `3`, 8086:2934 to 2936; the leg's earlier `piix3-usb-uhci` companions take no `masterbus` on the QEMU used, and QEMU did not start, so the rig was changed), and the new `r15` (OSR2, `pci-ohci`), each with a USB keyboard and stick behind the controller. The route's lines are checked by `route_checks`, `class_jobs` and `compat_jobs`: the controller line's model, and in that controller's own helper job `CALL DiBuildClassDrvList <class id> 0` (or, for Windows' own match, `CALL DiBuildCompatDrvList 0` and no class list), the `DRIVER` line of `rdcuehcw.inf` naming the model's description, and a successful result. The counts below are of these checks as they now stand, run again over each run's logs (`inst_w95.py check`); the runs' own logs carry the checks of the rig as it was when they ran.
+- **Machines:** QEMU TCG on the second and third machines, one copy-on-write overlay per reading. Bases: Windows 95 first release (`win95-rtm-first.img`) and OSR2 (`dos-win95-osr2.img`).
+
+## What was observed
+
+| Leg | System, controller | rdc-winwdm | Start 1: the install | Start 2: the restart |
+|---|---|---|---|---|
+| `r6` | first release, OHCI | 1.2 | `pciread` `CONFIG 00000008 0C031000`; route line `OHCI ... model 2`, row "Install"; the helper's job `CALL DiBuildClassDrvList PCI\CC_0C0310 0`, `DRIVER RDCUEHCW.INF Ehci.Dev "USB Open Host Controller (RDC)" rank 0`, `RESULT installed`; exit 3; the INF in `INF\OTHER`, `usbd.sys` in place, the record's CTL, INF, SUM and USBD lines (11 of 11 start-1 checks) | read by hand: `WINWDM PnP: PCI\VEN_106B&DEV_003F\...: START_DEVICE 00000000` on the debug console; then Windows' New Hardware Found box for "USB Root Hub (RDC)" (issue 0082), which the rig did not answer in this run, so `GO.BAT` did not run and the start's exports were not read |
+| `r12` | first release, UHCI | 1.2 | the same with `UHCI ... model 2`, `PCI\CC_0C0300`, "USB Universal Host Controller (RDC)" (11 of 11) | read by hand: `START_DEVICE 00000000` for 8086:7020; the root hub box as in `r6` |
+| `r6` | first release, OHCI | v1.3 kit `89fda3a2` | as on 1.2 (11 of 11) | as on 1.2 |
+| `r5` | first release, ICH9 EHCI and three UHCI | 1.2 | the three UHCI `model 2`, each with its own class route job (`PCI\CC_0C0300`, "USB Universal Host Controller (RDC)"); the EHCI `model 1`, Windows' own match by 8086:293A ("USB 2.0 Enhanced Host Controller (RDC)") | PASS, 15 of 15 (the rig's restart check holds the EHCI); read by hand: all four controllers `START_DEVICE 00000000`; the restart's `Enum\PCI` export of 8086:2934: `HardwareID` and `CompatibleIDs` (`PCI\CC_0C03`) as the enumerator gave them, `Driver` `USB\0000`, `Class` `USB`, `DeviceDesc` "USB Universal Host Controller (RDC)"; the EHCI's driver key `DevLoader` `*WDMKIT`, `NTMPDriver` `rdcuehci.sys` (the rig's restart check) |
+| `r15` | OSR2, OHCI | 1.2 | the ids carry `PCI\CC_0C0310`; route line `OHCI ... model 1`, no `DiBuildClassDrvList` line: Windows' own match, as in 0.1.5.0; installed, exit 3 (12 of 12) | not read: the start stopped at "Windows was not properly shut down ... Press any key to run ScanDisk" before Windows, which the rig does not answer (OSR2's leg `r7` stopped the same way in the 0.1.5.0 readings) |
+| `r15` | OSR2, OHCI | v1.3 kit `89fda3a2` | as on 1.2 (12 of 12) | not read, as on 1.2 |
+
+The 0.1.5.0 reading of `r6` on the same base, for comparison: `CompatibleIDs` `PCI\CC_0C03`, `pciread` `0C031000`, route line `model 0`, row "Skip (its INF names none of its ids)", exit 0 with nothing installed.
+
+Second runs of `r6` (1.2 and v1.3) and `r12` (1.2), build B, with the rig set to answer the restart's box (Alt+D, Enter): start 1 as above (11 of 11 each), the controller `START_DEVICE 00000000` again in start 2; the rig's look did not recognise the root hub's box (its fingerprint is that of the controller's box; the hub's box has "Driver from disk provided by hardware manufacturer" chosen), so no key was sent and the start's exports were again not read. The setting was taken out of the rig again. So on `r6` and `r12` the restart is read from the debug console alone; the restart's registry reading of a class route install is `r5`'s.
+
+## What stays
+
+On the first release no driver is bound to the root hub after the restart (issue 0082, "the first release's root hub box"), whichever route installed the controller, so the keyboard and stick behind it are not served there; this change does not alter that. No stick was read or written on these legs.
+
+## Host checks
+
+- `tests/run-host-tests.ps1`, every suite: exit 0 after the fixes (`test_w95` 742 checks, `test_w95pci` 72, `test_ext_w95w` 438, `test_ext_eng` 12077, `test_parts` 539, `test_di` 313, `test_dijob` 304, each with 0 failures).
+- `scripts/check-imports.ps1` on the built `RDCUDI.EXE`: 28 imports, each in its list; every row of `rdcudi.exe-win16.allow` defined on 95 RTM, 95 OSR2 and 98 FE under its name (`SETUPX!#301` `DIBUILDCLASSDRVLIST`).
+- `scripts/check-text.ps1`, `check-lists.ps1`, `check-paths.ps1`, `check-arrival-sha.ps1`: OK. `inst_w95.py selftest`: 0 failures.

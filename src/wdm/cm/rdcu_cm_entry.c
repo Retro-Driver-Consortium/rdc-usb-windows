@@ -15,6 +15,7 @@
 
 #include "rdcu_cm.h"
 #include "../rdcu_version.h"
+#include "../rdcu_coex.h"
 #include "rdcu_cm_nvlink.h"
 #include "cm_ports.h"
 #include "cm_oscp.h"
@@ -535,6 +536,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     NTSTATUS status;
     ULONG i;
+    ULONG pageMajor;
+    ULONG pageMinor;
 
     /* The kernel by fact, first (design record 0025, section 3). Every
      * question of this image's about the kernel has a branch that one
@@ -551,6 +554,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     /* NT 3.1 to 4.0 by fact, before anything that reads the shared data
      * page (design record 0066, section 5.1). */
     CmReadOldNt();
+    /* And by the host's registry path, which a boot start has before
+     * CurrentVersion (design record 0025, section 5). */
+    CmHostedNt = (RegistryPath != NULL &&
+                  RdcuCoexHostedPath(
+                      (const unsigned short *)RegistryPath->Buffer,
+                      RegistryPath->Length))
+                     ? 1UL
+                     : 0UL;
     /* Read once, so the linker keeps both strings in the image. */
     if (CmFlavourMarker[0] == 0 || CmVersionString[0] == 0) {
         return STATUS_UNSUCCESSFUL;
@@ -603,11 +614,12 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
          * alone, its callback through this table only, and the image
          * resident for the boot, so no callback or work item of a kept
          * child runs in an unloaded image. The shared data page is read
-         * on Vista and later alone (design record 0025, section 5): 8.1
-         * is among them, and what the page holds on NT 3.x is not known. */
-        CmKeptOn = IoIsWdmVersionAvailable(6, 0)
-                       ? CmPortsKeptOs(SharedUserData->NtMajorVersion,
-                                       SharedUserData->NtMinorVersion)
+         * where WDM 6.0 is answered, 8.1 among them, through CmPageVersion
+         * alone (design record 0025, section 5): not on NT 3.1 to 4.0,
+         * whose host may answer 6.0 too and whose page is not known. */
+        CmKeptOn = (IoIsWdmVersionAvailable(6, 0) &&
+                    CmPageVersion(&pageMajor, &pageMinor))
+                       ? CmPortsKeptOs(pageMajor, pageMinor)
                        : 0UL;
         if (CmKeptOn) {
 #if defined(XHCI_FLAVOUR_QEMU) && defined(_M_AMD64)

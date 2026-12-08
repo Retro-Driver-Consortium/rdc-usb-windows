@@ -4,7 +4,8 @@ test_oldinf.py is the host test). Python 3, standard library only; no QEMU,
 no guest.
 
 Design record 0053, section 11 (the INFs rdcuxhcw.inf, rdcuehcw.inf and
-rdcucmw.inf of the folders out\\pkg\\<flavour>\\95\\ and nt3-4\\), design record 0052,
+rdcucmw.inf of the folders out\\pkg\\<flavour>\\95\\ and nt3-4\\, rdcucmw.inf in their cm\\ since
+roadmap task 18.10), design record 0052,
 section 9.2 and design record 0057, step 3. rdc-winwdm's HOSTCTL reads such an
 INF on Windows NT 3.1 to 4.0 (its src/qa/hostctl.c: infIds, infModels,
 infInstall, infValue, infAddReg, infFunction, importId, importInf); this

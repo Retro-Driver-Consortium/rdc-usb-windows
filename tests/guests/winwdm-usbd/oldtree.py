@@ -38,13 +38,20 @@ EXPECT = {
     "ohci": {"ohci": [(1, "0627:0001"), (2, "46F4:0001")]},
 }
 LIMIT_VALUES = ("(not reported)", "not read on this version of Windows.")
-TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)")
+TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)", "USB 2.0 and 1.1 (rdcuehci)")
+EHCI_TAB = "USB 2.0 and 1.1 (rdcuehci)"
+EHCI_ROWS = ("RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig", "RdcUsbUsb3Hubs",
+             "RdcUsbHubMultiTt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets")
+ROW_START = re.compile(r"^    RdcUsb\w+( \(advanced\))?: ")
+# the runner's Windows 95 settings steps (design record 0255)
+EHCI_STEPS = ["setehci", "settings2", "setback", "settings3", "settings4", "setfb", "seton"]
 SETTINGS_ROW = re.compile(r"^    RdcUsb\w+( \(advanced\))?: [^;\r\n]*; default \S[^\r\n]*$")
 OUTPUTS = ("REPORT.TXT", "DEVICES.TXT", "SETTINGS.TXT", "EXITS.TXT",
            "GUI1.TXT", "GUI2.TXT", "EJECT.ID", "EJECT.TXT", "AFTER.TXT", "DONE.TXT", "PHASE.TXT", "REPLOG.TXT",
            "RUNOK.TXT", "HANDLES.TXT", "VETO.ID", "VETO.TXT", "VETOCAP.TXT", "VETODEV.TXT", "EJCAP.TXT",
            "REPORT2.TXT", "REPLOG2.TXT", "INST2.TXT", "SWAP.TXT", "REPLUG.TXT", "REPLUGF.TXT",
-           "HOLD.TXT", "GONE.TXT")
+           "HOLD.TXT", "GONE.TXT", "SETEHCI.TXT", "TSET2.TXT", "SETBACK.TXT", "TSET3.TXT", "REG0.TXT", "REG1.TXT", "REG2.TXT", "REG3.TXT",
+           "REGF.TXT", "REG4.TXT", "TSET4.TXT", "SETFB.TXT", "REG5.TXT", "ON.TXT", "SETON.TXT", "REG6.TXT")
 REPLUG_TAG = "rdc nteject replug"
 
 
@@ -87,12 +94,19 @@ def caption_records(raw):
     return recs, True
 
 
+INSTANCE_LINE = re.compile(r"^\s+\|\s+Instance ID:\s+(PCI\\\S+)\s*$")
+
+
 def controller_sections(report):
     """[(pci id, service, lines)] for each controller: from its heading
-    ('    PCI\\... (service) - ...') to the next heading or two-space group."""
+    ('    <name>  (service) - ...', its first detail line "USB host
+    controller (") to the next heading or two-space group. The Tree names
+    a controller by its Device Manager description where it read one (on
+    Windows 95 it does) and by its hardware id otherwise: the id is the
+    section's "Instance ID:" line, or the heading where that is a PCI id."""
     out, cur = [], None
     for line in report.replace("\r\n", "\n").split("\n"):
-        m = re.match(r"^    (PCI\\\S+)\s+\((\S+)\)", line)
+        m = re.match(r"^    (\S.*?)  \((\S+)\)(?: - .*)?$", line)
         if m:
             cur = (m.group(1), m.group(2), [])
             out.append(cur)
@@ -100,7 +114,16 @@ def controller_sections(report):
             cur = None
         elif cur is not None:
             cur[2].append(line)
-    return out
+    secs = []
+    for name, service, lines in out:
+        first = next((ln for ln in lines if ln.strip()), "")
+        if not re.match(r"^\s+\| USB host controller \(", first):
+            continue
+        inst = [m.group(1) for m in (INSTANCE_LINE.match(ln) for ln in lines) if m]
+        pci = inst[0] if inst else name if re.match(r"^PCI\\\S+$", name) else None
+        if pci is not None:
+            secs.append((pci, service, lines))
+    return secs
 
 
 def port_blocks(lines):
@@ -217,13 +240,316 @@ def key_limit_stated(block):
     return bool(values) and all(v in LIMIT_VALUES for v in values)
 
 
+def joined_lines(text):
+    """/set /show's lines with the Tree's wraps undone (tr_fit_text, 79
+    columns): a line goes on at its value's column, or at its own indent
+    where that column is past half the width. A line after a row or a
+    controller's line that is neither a row (4 spaces and a name), a
+    controller's line (6 spaces), a heading (2) nor blank continues it, and
+    only where it would not have fitted on the line before (79 columns)."""
+    out = []
+    cont = False
+    prev = ""
+    for line in text.replace("\r\n", "\n").split("\n"):
+        lead = len(line) - len(line.lstrip(" "))
+        new = not line.strip() or lead in (0, 2, 6) or (lead == 4 and ROW_START.match(line))
+        if cont and not new and len(prev) + 1 + len(line.strip()) > 79:
+            out[-1] = out[-1] + " " + line.strip()
+            prev = line
+            continue
+        out.append(line)
+        prev = line
+        # a line that is no row and no controller's line (a refused
+        # continuation among them) is never one to go on
+        cont = bool(ROW_START.match(line)) or (lead == 6 and bool(line.strip()) and new)
+    return out
+
+
+def tab_rows(text, tab=EHCI_TAB, dups=None, details=None):
+    """Rows under one tab's heading: name -> the value shown; a name met
+    twice under the tab is added to dups, and a row followed by a
+    controller's line (6 spaces; the Tree adds them only where the
+    controllers differ) to details."""
+    rows = {}
+    inside = False
+    last = None
+    for line in joined_lines(text or ""):
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            inside = line.strip() == tab
+            last = None
+            continue
+        m = re.match(r"^    (RdcUsb\w+)(?: \(advanced\))?: (.*?); default ", line)
+        if inside and m:
+            if m.group(1) in rows and dups is not None:
+                dups.append(m.group(1))
+            rows[m.group(1)] = m.group(2)
+            last = m.group(1)
+        elif inside and last and line.startswith("      ") and line.strip() and details is not None:
+            details.append(last)
+    return rows
+
+
+# The two watched rows' choices as the Tree names them (trsEhciValues and
+# the rdcuehci tab's transport rows): a row's value must be its number with
+# exactly its choice's text, "N - text" or "N (text)", so that a line whose
+# text says another value is in force is not taken for the number.
+WATCHED_CHOICES = {("RdcUsbVendorConfig", 0): "keep the first configuration",
+                   ("RdcUsbVendorConfig", 1): "choose the vendor-specific one",
+                   ("RdcUsbForceBulkOnly", 0): "UAS where supported",
+                   ("RdcUsbForceBulkOnly", 1): "Bulk-Only"}
+
+
+def watched_number(name, now):
+    """The number a watched row shows, only where its text is exactly that
+    number's choice; None otherwise."""
+    m = re.match(r"^(\d+)(?: - (.*)| \((.*)\))$", (now or "").strip())
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n if WATCHED_CHOICES.get((name, n)) == (m.group(2) or m.group(3)) else None
+
+
+def row_number(now):
+    """The number a row shows as its value now ("1 - on", "1 (on)", "8"), or
+    None for any other text (absent, not a number, not the same on every
+    controller, a machine-wide note)."""
+    m = re.match(r"^(\d+)(?: |$)", now or "")
+    return int(m.group(1)) if m and "machine-wide" not in now else None
+
+
+# The two values the lists show: before (the INF's), after the set, after
+# the put-back, and in the fallback phase (VendorConfig gone from the
+# controller keys, 0 machine-wide: the list shows the machine-wide 0).
+EHCI_WANT = ({"RdcUsbVendorConfig": 1, "RdcUsbForceBulkOnly": 0},
+             {"RdcUsbVendorConfig": 0, "RdcUsbForceBulkOnly": 1},
+             {"RdcUsbVendorConfig": 1, "RdcUsbForceBulkOnly": 0},
+             {"RdcUsbVendorConfig": 0, "RdcUsbForceBulkOnly": 0})
+EHCI_LISTS = ("SETTINGS.TXT", "TSET2.TXT", "TSET3.TXT", "TSET4.TXT")
+
+
+CTL_DESCS = ("USB Universal Host Controller (RDC)", "USB Open Host Controller (RDC)",
+             "USB 2.0 Enhanced Host Controller (RDC)")
+
+
+def reg_dump(text):
+    """The runner's reg_dump file: ({key: {name: (type, value) or None}} of
+    rdcuehci's controller driver keys, the machine line's text), or None
+    when it is not whole (no "end" line)."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    if "end" not in lines:
+        return None
+    keys = {}
+    machine = None
+    # a key line, a value within it or the machine line given twice is not
+    # one reading: the file counts as not whole
+    seen = [m.group(1) for m in (re.match(r"^key (\S+) ", ln) for ln in lines) if m]
+    if len(seen) != len(set(seen)) or sum(ln.startswith("machine;") for ln in lines) > 1:
+        return None
+    for ln in lines:
+        if ln.startswith("key ") or ln.startswith("machine;"):
+            names = re.findall(r" (RdcUsb\w+)=", ln)
+            if len(names) != len(set(names)):
+                return None
+    for ln in lines:
+        m = re.match(r"^key (\S+) desc=([^;]*);(.*)$", ln)
+        if m and m.group(2) in CTL_DESCS:
+            vals = {}
+            for name, val in re.findall(r" (RdcUsb\w+)=(\S+)", m.group(3)):
+                # (type, number); None only for "-", the value absent; any
+                # other token (t:big, t:lenN, errN) kept as text, which no
+                # check takes for a number or for absence
+                v = re.match(r"^(\d+):(\d+)$", val)
+                vals[name] = (int(v.group(1)), int(v.group(2))) if v else None if val == "-" else val
+            keys[m.group(1)] = vals
+        elif ln.startswith("machine;"):
+            machine = ln
+    return keys, machine
+
+
+# Each registry reading: the two values in every controller key (types
+# allowed: 3 binary or 4 DWORD in the INF's baseline, 4 after a write;
+# None: absent) and the machine line.
+SEEDED = "machine; RdcUsbVendorConfig=4:1 RdcUsbForceBulkOnly=4:0"
+FALLBACK = "machine; RdcUsbVendorConfig=4:0 RdcUsbForceBulkOnly=4:0"
+EHCI_REGS = (("REG1.TXT", {"RdcUsbVendorConfig": 1, "RdcUsbForceBulkOnly": 0}, (3, 4), SEEDED),
+             ("REG2.TXT", {"RdcUsbVendorConfig": 0, "RdcUsbForceBulkOnly": 1}, (4,), SEEDED),
+             ("REG3.TXT", {"RdcUsbVendorConfig": 1, "RdcUsbForceBulkOnly": 0}, (4,), SEEDED),
+             ("REG4.TXT", {"RdcUsbVendorConfig": None, "RdcUsbForceBulkOnly": 0}, (4,), FALLBACK),
+             ("REG5.TXT", {"RdcUsbVendorConfig": 0, "RdcUsbForceBulkOnly": 0}, (4,), FALLBACK))
+
+
+def reg_others(text):
+    """The runner's reg_dump file: {key: the rest of its line} of every
+    rdcuehci driver key that is not a controller's (the root hubs'), whose
+    values no step may change."""
+    out = {}
+    for ln in (text or "").replace("\r\n", "\n").split("\n"):
+        m = re.match(r"^key (\S+) desc=([^;]*);(.*)$", ln)
+        if m and m.group(2) not in CTL_DESCS:
+            out[m.group(1)] = m.group(2) + ";" + m.group(3)
+    return out
+
+
+def ehci_reg_faults(dumps, want_keys=None, mapping=None):
+    """Design record 0255: the two values in every rdcuehci controller's
+    driver key, read apart from the Tree before (the INF's 1 and 0), after
+    the set (0 and 1), after the put-back (1 and 0), with VendorConfig gone
+    and the machine-wide 0 (absent), and after setting that 0 for every
+    controller (0 in each key); a value a write made is a DWORD; the
+    machine-wide key as seeded, then as the fallback phase set it. "" when
+    so."""
+    read = [reg_dump(t) for t in dumps]
+    if any(r is None for r in read):
+        return "a registry reading is not whole"
+    errs = [ln for t in dumps for ln in (t or "").splitlines() if ln.startswith("error")]
+    if errs:
+        return "a registry step failed: " + errs[0][:60]
+    if not read[0][0]:
+        return "no rdcuehci controller key in the registry reading"
+    if want_keys is not None and len(read[0][0]) != want_keys:
+        return "%d rdcuehci controller keys, the leg has %d controllers" % (len(read[0][0]), want_keys)
+    if mapping is not None and set(read[0][0]) != set(mapping):
+        return "the rdcuehci controller keys %s are not the PCI controllers' (%s)" % (
+            ",".join(sorted(read[0][0])), ",".join(sorted(mapping)))
+    for (keys, machine), (name, want, types, mw), text in zip(read, EHCI_REGS, dumps):
+        if set(keys) != set(read[0][0]):
+            return "%s: other controller keys" % name
+        if reg_others(text) != reg_others(dumps[0]):
+            return "%s: a root hub's rdcuehci key changed (%s, was %s)" % (name, reg_others(text), reg_others(dumps[0]))
+        if machine != mw:
+            return "%s: the machine-wide key read as %s, not %s" % (name, machine, mw)
+        for key, vals in sorted(keys.items()):
+            for n, v in want.items():
+                got = vals.get(n)
+                if v is None:
+                    if n not in vals or got is not None:
+                        return "%s: key %s %s %s, not absent" % (name, key, n, got)
+                elif not isinstance(got, tuple) or got[0] not in types or got[1] != v:
+                    return "%s: key %s %s %s, not %d (type %s)" % (name, key, n, got, v, "/".join(map(str, types)))
+    return ""
+
+
+ON_LINE = re.compile(r"^on (\d{4}) (PCI\\\S+)$")
+MAP_LINE = re.compile(r"^map (\d{4}) (PCI\\\S+)$")
+
+
+def on_map(text):
+    """ON.TXT: ({driver key: PCI instance id} of every PCI controller whose
+    driver key is rdcuehci's, the runner's "map" lines, or None where a key
+    or an id is there twice, a line is of no known form, or the file does
+    not end with one "on" line; the "on" match)."""
+    lines = [ln for ln in (text or "").replace("\r\n", "\n").split("\n") if ln.strip()]
+    mapping, ids = {}, set()
+    for ln in lines[:-1]:
+        m = MAP_LINE.match(ln)
+        if not m or m.group(1) in mapping or m.group(2).upper() in ids:
+            return None, None
+        mapping[m.group(1)] = m.group(2)
+        ids.add(m.group(2).upper())
+    on = ON_LINE.match(lines[-1]) if lines else None
+    return (mapping if on else None), on
+
+
+def ehci_on_faults(on, before, after, result, code, want_keys=None):
+    """Design record 0255: the scoped write. The runner named one rdcuehci
+    controller (ON.TXT: its driver key and instance id) and ran /set
+    RdcUsbForceBulkOnly=1 /on <id> by the plain shared name, with no
+    rdcuxhci controller: the Tree took it as the rdcuehci tab's row (its
+    result names ehci:RdcUsbForceBulkOnly set for one controller), ended 0,
+    3 or 4, and the registry read apart from the Tree after it (REG6.TXT)
+    holds 1 in that key alone, every other key as before it (REG5.TXT) and
+    the machine-wide key unchanged. "" when so."""
+    mapping, m = on_map(on)
+    if not m or not mapping:
+        return "no controller named for the scoped write (ON.TXT %r)" % (on or "")[:40]
+    key = m.group(1)
+    if mapping.get(key, "").upper() != m.group(2).upper():
+        return "ON.TXT: the named key %s and id %s are not a pair of its map" % (key, m.group(2))
+    if set(mapping) != set(reg_dump(before)[0] if reg_dump(before) else ()):
+        return "ON.TXT: its map's keys are not the rdcuehci controller keys of REG5.TXT"
+    if code not in ("0", "3", "4"):
+        return "seton exit %s" % code
+    d = re.search(r"^key %s desc=([^;\r\n]*);" % key, before or "", re.M)
+    desc = d.group(1) if d else None
+    # the Tree wraps its console text at 79 columns (say, tr_wrap): the
+    # result is read with its line ends and indents folded to single spaces
+    flat = " ".join((result or "").split())
+    if not desc or not re.search(r"\behci:RdcUsbForceBulkOnly set to 1 (?:- Bulk-Only|\(Bulk-Only\)) for %s\.(?: |$)"
+                                 % re.escape(" ".join(desc.split())), flat):
+        return "the scoped write's result does not name ehci:RdcUsbForceBulkOnly set for the named controller (%s)" % desc
+    if re.search(r"(?<!ehci:)\bRdcUsbForceBulkOnly ", flat):
+        return "the scoped write's result names the USB tab's row"
+    b, a = reg_dump(before), reg_dump(after)
+    if b is None or a is None:
+        return "a registry reading is not whole"
+    errs = [ln for ln in (after or "").splitlines() if ln.startswith("error")]
+    if errs:
+        return "a registry step failed: " + errs[0][:60]
+    if set(a[0]) != set(b[0]):
+        return "REG6.TXT: other controller keys"
+    if want_keys is not None and len(a[0]) != want_keys:
+        return "REG6.TXT: %d rdcuehci controller keys, the leg has %d controllers" % (len(a[0]), want_keys)
+    if key not in a[0]:
+        return "REG6.TXT: the named key %s is not an rdcuehci controller's" % key
+    if a[1] != b[1]:
+        return "REG6.TXT: the machine-wide key read as %s, not %s" % (a[1], b[1])
+    if reg_others(after) != reg_others(before):
+        return "REG6.TXT: a root hub's rdcuehci key changed (%s, was %s)" % (reg_others(after), reg_others(before))
+    for k, vals in sorted(a[0].items()):
+        if k == key:
+            want = dict(b[0][k])
+            want["RdcUsbForceBulkOnly"] = (4, 1)
+            if vals != want:
+                return "REG6.TXT: the named key %s holds %s, not %s" % (k, vals, want)
+        elif vals != b[0][k]:
+            return "REG6.TXT: key %s changed (%s, was %s)" % (k, vals, b[0][k])
+    return ""
+
+
+def ehci_tab_faults(listings, codes):
+    """Design record 0255 on Windows 95: each list (before, after the set,
+    after the put-back, in the fallback phase) has the list's form and holds
+    every listed rdcuehci row once (not the logging level, which the
+    Logging level window sets), the two values as numbers (EHCI_WANT); the
+    set, the put-back and the fallback's set ended 0, 3 or 4. "" when so."""
+    for name, text, want in zip(EHCI_LISTS, listings, EHCI_WANT):
+        fault = settings_faults(text, False)
+        if fault:
+            return "%s: %s" % (name, fault)
+        dups = []
+        details = []
+        rows = tab_rows(text, EHCI_TAB, dups, details)
+        split = [n for n in want if n in details]
+        if split:
+            return "%s: %s listed with a line for each controller (the rig sets every one alike)" % (name, split[0])
+        if not rows:
+            return "%s: no '%s' tab" % (name, EHCI_TAB)
+        if dups:
+            return "%s: %s listed twice" % (name, dups[0])
+        lacking = [n for n in EHCI_ROWS if n not in rows]
+        if lacking:
+            return "%s: rows missing: %s" % (name, ", ".join(lacking))
+        if "RdcUsbLogVerbosity" in rows:
+            return "%s: RdcUsbLogVerbosity listed (the Logging level window sets it)" % name
+        extra = [n for n in rows if n not in EHCI_ROWS]
+        if extra:
+            return "%s: rows not rdcuehci's listed under its tab: %s" % (name, ", ".join(extra))
+        got = dict((n, watched_number(n, rows[n])) for n in want)
+        if got != want:
+            return "%s: %s" % (name, "; ".join("%s %s" % (n, rows[n]) for n in sorted(want)))
+    for step in ("setehci", "setback", "setfb"):
+        if codes.get(step) not in ("0", "3", "4"):
+            return "%s exit %s" % (step, codes.get(step))
+    return ""
+
+
 def settings_faults(text, nt):
     """Faults of /set /show output: the heading, then only tab headings,
     rows and controller sub-rows, ending in a complete line. NT before 5.0
     has no driver keys (0065 section 4) and offers no controller row."""
     if not text.endswith("\n"):
         return "truncated (no final line end)"
-    lines = text.replace("\r\n", "\n").split("\n")[:-1]
+    lines = joined_lines(text)[:-1]
     if not lines or lines[0] != "Settings":
         return "heading is not 'Settings'"
     rows = 0
@@ -249,7 +575,7 @@ def settings_faults(text, nt):
             last = None
         elif re.match(r'^  No setting matches "[^"\r\n]*"\.$', line):
             last = None
-        elif re.match(r"^  Changed by this RDC USB Tree and waiting for a restart: \w+(, \w+)*$", line):
+        elif re.match(r"^  Changed by this RDC USB Tree and waiting for a restart: (ehci:)?\w+(, (ehci:)?\w+)*$", line):
             last = None
         else:
             return "unrecognised line: " + line.strip()[:40]
@@ -606,7 +932,7 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     codes = dict(re.findall(r"^([\w-]+) (-?\d+)\r?$", txt("EXITS.TXT"), re.M))
     lines = txt("EXITS.TXT").splitlines()
     known = ("report", "devices", "settings", "gui1", "gui2", "eject", "after", "eject-veto", "devices2", "report2",
-             "replug")
+             "replug") + tuple(EHCI_STEPS)
     # (a step name may hold a hyphen: the exit lines are read as "<name> <code>")
     # The runner's own step order (oldtree.c main): report, devices,
     # settings, then on the 95 leg the eject and its list, then the window
@@ -614,6 +940,9 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     # is not done); a reversed, repeated or extra step is not the runner's.
     order = [ln.split()[0] for ln in lines if ln.split()]
     seq = ["report"] if report_only else ["report", "devices", "settings"]
+    # Windows 95 without the hosted disk driver: the runner's settings steps
+    # after the list (design record 0255)
+    seq += EHCI_STEPS if not nt and not disk else []
     tail = ["gui1", "gui2"] if system == "nt351" else ["gui1"]
     allowed = [seq + tail]
     if disk:
@@ -647,7 +976,7 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
         not (nt and not disk and ("eject" in codes or "after" in codes)), "one numeric exit per known step, each line ended with CR LF")
     steps = ("report",) if report_only else ("report", "devices", "settings") + (("report2",) if disk else ())
     gui = ("gui1", "gui2") if system == "nt351" else ("gui1",)
-    mandatory = steps + gui
+    mandatory = steps + gui + (("settings2", "settings3", "settings4") if not nt and not disk else ())
     # The runner's last words: "DONE <n>" with n the exit records it wrote.
     # A run that lost a record or a write says so, or the marker is not valid.
     # RUN.CMD (NT) and COLLECT.BAT (95) add RUNOK.TXT only when the runner's own exit status was 0.
@@ -717,10 +1046,38 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     if not report_only:
         s = txt("SETTINGS.TXT")
         faults = settings_faults(s, nt) if "SETTINGS.TXT" in files else None
-        rows = [ln for ln in s.splitlines() if SETTINGS_ROW.match(ln)]
+        rows = [ln for ln in joined_lines(s) if SETTINGS_ROW.match(ln)]
         add("settings list", None if faults is None else not faults, "%d settings%s%s" % (
             len(rows), "; none offered on NT (0065 section 4)" if nt and not rows else "",
             "; " + faults if faults else ""))
+        if not nt and not disk:
+            ready = all(n in files for n in EHCI_LISTS) and all(c in codes for c in ("setehci", "setback", "setfb"))
+            ef = ehci_tab_faults([txt(n) for n in EHCI_LISTS], codes) if ready else None
+            add("rdcuehci settings tab", missing(0) if ef is None else not ef,
+                "design record 0255: four lists, every listed row once, two values as the INF wrote them, as set, as put back, the fallback's 0; set exit %s, put back exit %s, fallback set exit %s%s" % (
+                    codes.get("setehci", "missing"), codes.get("setback", "missing"), codes.get("setfb", "missing"), "; " + ef if ef else ""))
+            regs = tuple(r[0] for r in EHCI_REGS)
+            omap = on_map(txt("ON.TXT"))[0] if "ON.TXT" in files else None
+            rf = (("ON.TXT holds no map of the PCI controllers' driver keys" if not omap else
+                   ehci_reg_faults([txt(n) for n in regs], len(O.LEGS[leg]["ctl"]), omap))
+                  if all(n in files for n in regs) else None)
+            if rf == "" and txt("REG0.TXT").strip() != "SEED 0":
+                rf = "the machine-wide values were not seeded (REG0.TXT %r)" % txt("REG0.TXT")[:20]
+            if rf == "" and txt("REGF.TXT").strip() != "FALLBACK 0":
+                rf = "the fallback phase was not set up (REGF.TXT %r)" % txt("REGF.TXT")[:24]
+            add("rdcuehci settings in the driver keys", missing(0) if rf is None else not rf,
+                "design record 0255: the two values read from each rdcuehci controller's driver key apart from the Tree, "
+                "before, after the set, after the put-back, in the fallback phase and after its set; a written value a DWORD; the machine-wide key as seeded (1 and 0), then the fallback's 0" +
+                ("; " + rf if rf else ""))
+            ready = all(n in files for n in ("ON.TXT", "REG5.TXT")) and (
+                not on_map(txt("ON.TXT"))[1] or all(n in files for n in ("SETON.TXT", "REG6.TXT")))
+            of = ehci_on_faults(txt("ON.TXT"), txt("REG5.TXT"), txt("REG6.TXT"), txt("SETON.TXT"),
+                                codes.get("seton"), len(O.LEGS[leg]["ctl"])) if ready else None
+            on = on_map(txt("ON.TXT"))[1]
+            add("rdcuehci scoped write by the shared name", missing(0) if of is None else not of,
+                "design record 0255: /set RdcUsbForceBulkOnly=1 /on one rdcuehci controller%s, taken as ehci:RdcUsbForceBulkOnly; "
+                "its driver key 1, every other key and the machine-wide key as before; seton exit %s%s" % (
+                    " (key %s)" % on.group(1) if on else "", codes.get("seton", "missing"), "; " + of if of else ""))
         d = files.get("DEVICES.TXT")
         lst = C.devices_list(d)
         dfaults = C.list_faults(lst, ("stop", "none")) + footer_faults(lst)

@@ -1,0 +1,94 @@
+; rdcuhdu.inf - rdcuhdu.sys, rdc-usb-function-drivers' HID minidriver (its
+; design record 0036), on Windows 95 and Windows NT 3.1 to 4.0 under
+; rdc-winwdm, for the USB HID interfaces this project's host controller
+; drivers present there. The HID class above it is rdc-usb-function-drivers'
+; stand-in, hidclass.sys (its design record 0023), which this file does not
+; copy: where that file goes is the installer's (that record, section 2.5).
+;
+; The older systems' form (design record 0053, question 1108, (a); roadmap
+; question 1206): one INF for the driver, its undecorated models section
+; alone, read by HOSTCTL on NT (the ids of that section, the .NT install
+; section and its .Services, as hostctl.c's infModels, infInstall and
+; infFunction read them) and by Windows 95's setup, which gives the devnode
+; to WINWDM.386 through DevLoader *WDMKIT and NTMPDriver (rdc-winwdm design
+; record 0004, section 3.9). No decorated models section: no system newer
+; than these is to read this file, and it never goes into a package folder
+; for Windows 98 or later, whose own HID class serves these ids
+; (scripts\check-wwinf.ps1 holds the first; no package carries this file
+; yet, roadmap question 1206).
+;
+; The ids are the interface class ids this project's hub drivers give a HID
+; interface (src\wdm\ehci\usbdi.c, ClassIds; src\wdm\rdcu_hcd_pdo.c), the
+; minidriver serving any HID interface, boot or not (record 0036, section
+; 2.1). The image's name (rdc-usb-function-drivers question 690)
+; is approved for this repository (roadmap question 30). It is written in
+; this file alone, and scripts\build-class.ps1 reads it from here.
+;
+; ASCII only, CRLF line endings. The build writes the DriverVer date in
+; place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=HIDClass
+ClassGUID={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%Provider%
+DriverVer=12/08/2026,0.1.6.0
+
+; The HID class's key, for a Windows 95 that has none (inferred for the
+; first release and OSR2 without the USB supplement; not read).
+[ClassInstall]
+AddReg=HidClassReg
+
+[HidClassReg]
+HKR,,,,%ClassName%
+
+[DestinationDirs]
+HidMini.Copy=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rdcuhdu.sys=1
+
+[Manufacturer]
+%Mfg%=HidMiniModels
+
+[HidMiniModels]
+%HidDesc%=HidMini,USB\Class_03&SubClass_01
+%HidDesc%=HidMini,USB\Class_03
+
+; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
+[HidMini]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=HidMini.AddReg
+
+[HidMini.Copy]
+rdcuhdu.sys
+
+[HidMini.AddReg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuhdu.sys
+
+; NT 3.1 to 4.0: HOSTCTL takes the .NT section and its service, the
+; function driver of the device (0x2).
+[HidMini.NT]
+CopyFiles=HidMini.Copy
+
+[HidMini.NT.Services]
+AddService=rdcuhdu,0x00000002,HidMini.Service
+
+[HidMini.Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcuhdu.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="Retro Driver Consortium drivers"
+ClassName="Human Interface Devices"
+HidDesc="USB Human Interface Device (RDC)"
+ServiceDesc="USB HID minidriver (RDC)"

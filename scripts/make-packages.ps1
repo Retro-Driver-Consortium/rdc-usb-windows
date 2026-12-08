@@ -42,8 +42,12 @@
 #             being a complete class driver. A file in both is the same
 #             bytes in each; rdcupg.dll, RDCUPFW.VXD, the storage port driver
 #             pair and the Windows 95 audio and MIDI INFs are in 95\ alone,
-#             rdcucmf.inx and the NT audio and MIDI INFs in nt3-4\ alone. The
-#             class files (storage, serial, printer, audio, MIDI) are in
+#             the NT audio and MIDI INFs in nt3-4\ alone (rdcucmf.inx in
+#             nt3-4\cm\ alone, below). The storage set (rdcumscw.inf,
+#             rdcumsc.sys, and on 95\ the port driver pair), the UAS driver
+#             of these systems, is in 95\ and nt3-4\ beside the controller
+#             drivers (design record 0072, section 2.5). The other class
+#             files (serial, printer, audio, MIDI) are in
 #             USBDRV\<class>\95\ and USBDRV\<class>\nt3-4\, each INF beside
 #             its image. HOSTCTL and Windows 95's setup read the same INF, and
 #             no system newer than these reads any of them, so none goes in
@@ -57,6 +61,12 @@
 #             (design record 0057, section 6; question 1263), and the folders
 #             are held to it: each such file a row, each row there where its
 #             part is carried; rdc-usb-function-drivers' files are not rows.
+#             The connection manager (rdcucmw.inf, rdcucm.sys, and rdcucmf.inx
+#             on NT alone) is in 95\cm\ and nt3-4\cm\, and Thunderbolt
+#             networking (rdcunetw.inf, rdcunet.sys) in 95\cm\tbnet\ and
+#             nt3-4\cm\tbnet\, as the other families carry them in cm\ and
+#             cm\tbnet\ (roadmap task 18.10; maintainers: "Align in next
+#             release").
 #
 #   SETUP.EXE and INSTALL.BAT at the root start the installer in
 #   tools\rdcuinst\: RDCUWZ31.EXE (full and noboot scopes), plus
@@ -733,13 +743,18 @@ function Get-OlderPlaces {
     }
     if ($null -ne $script:olderTableError) { return @() }
     $only95 = @("rdcupg.dll", "RDCUPFW.VXD", "rdcumsiw.inf", "rdcumsio.pdr", "rdcuau95.inf", "rdcumd95.inf")
-    $onlyNt = @("rdcucmf.inx", "rdcuauwn.inf", "rdcumdwn.inf")
-    # The HID pair with its stand-in and the hosted networking pair are class
-    # files (maintainers: "Move under USBDRV"): USBDRV\hid\ and USBDRV\network\.
+    $onlyNt = @("rdcuauwn.inf", "rdcumdwn.inf")
+    # The HID pair with its stand-in are class files (maintainers: "Move under
+    # USBDRV"): USBDRV\hid\. The connection manager is in cm\ and Thunderbolt
+    # networking in cm\tbnet\ (roadmap task 18.10; maintainers: "Align in
+    # next release").
     $hidNames = @("rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys")
+    $cmNames = @("rdcucmw.inf", "rdcucm.sys")
     $netNames = @("rdcunetw.inf", "rdcunet.sys")
     if ($hidNames -contains $Name) { return @("USBDRV\hid\95\$Name", "USBDRV\hid\nt3-4\$Name") }
-    if ($netNames -contains $Name) { return @("USBDRV\network\95\$Name", "USBDRV\network\nt3-4\$Name") }
+    if ($cmNames -contains $Name) { return @("95\cm\$Name", "nt3-4\cm\$Name") }
+    if ($Name -ieq "rdcucmf.inx") { return @("nt3-4\cm\$Name") }
+    if ($netNames -contains $Name) { return @("95\cm\tbnet\$Name", "nt3-4\cm\tbnet\$Name") }
     if ($only95 -contains $Name) { return @("95\$Name") }
     if ($onlyNt -contains $Name) { return @("nt3-4\$Name") }
     return @("95\$Name", "nt3-4\$Name")
@@ -1376,8 +1391,8 @@ function Test-OfferTree([string]$Pkg) {
         }
     } elseif ($null -eq $table -and $ReleaseScope -ne "98-up") {
         # A tree without the installer's source: the places Get-OlderPlaces
-        # gives the HID and the hosted networking files.
-        foreach ($n in @("rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys", "rdcunetw.inf", "rdcunet.sys")) {
+        # gives the HID files.
+        foreach ($n in @("rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys")) {
             foreach ($p in @(Get-OlderPlaces $n)) {
                 if ($p -like 'USBDRV\*') { $olderOffers[$p.Replace('\', '/')] = $true }
             }
@@ -1442,6 +1457,81 @@ function Test-OfferTree([string]$Pkg) {
 
 function Test-NormalTree([string]$Pkg) {
     if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { return }
+    # Roadmap task 18.10 (maintainers: "Align in next release"): the
+    # connection manager in 95\cm\ and nt3-4\cm\ and Thunderbolt networking
+    # in their cm\tbnet\, each set whole where its part is carried, and
+    # nothing of either in its earlier places.
+    if ($ReleaseScope -ne "98-up" -or (Test-Path -LiteralPath (Join-Path $Pkg "95") -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $Pkg "nt3-4") -PathType Container)) {
+        foreach ($rel in @("95\rdcucmw.inf", "95\rdcucm.sys", "nt3-4\rdcucmw.inf", "nt3-4\rdcucm.sys",
+                           "nt3-4\rdcucmf.inx", "95\rdcucmf.inx", "95\rdcunetw.inf", "95\rdcunet.sys", "nt3-4\rdcunetw.inf",
+                           "nt3-4\rdcunet.sys", "USBDRV\network\95", "USBDRV\network\nt3-4")) {
+            if (Test-Path -LiteralPath (Join-Path $Pkg $rel)) { throw "${rel}: the connection manager and Thunderbolt networking are in 95\cm\ and nt3-4\cm\ (task 18.10), not here" }
+        }
+        $cmSet = @("95\cm\rdcucmw.inf", "95\cm\rdcucm.sys", "nt3-4\cm\rdcucmw.inf", "nt3-4\cm\rdcucm.sys", "nt3-4\cm\rdcucmf.inx")
+        $netSet = @("95\cm\tbnet\rdcunetw.inf", "95\cm\tbnet\rdcunet.sys", "nt3-4\cm\tbnet\rdcunetw.inf", "nt3-4\cm\tbnet\rdcunet.sys")
+        foreach ($set in @(@{ Files = $cmSet; Want = [bool]$wwCarried["cm"] }, @{ Files = $netSet; Want = [bool]($wwCarried["cm"] -and $wwCarried["net"]) })) {
+            foreach ($rel in $set.Files) {
+                $there = Test-Path -LiteralPath (Join-Path $Pkg $rel) -PathType Leaf
+                if ($set.Want -and -not $there) { throw "${rel}: missing; its part is carried" }
+                if (-not $set.Want -and $there) { throw "${rel}: in the package, but its part is not carried" }
+            }
+        }
+        # Nothing else in those folders (rdcucmf.inx is NT's alone).
+        $cmAll = @($cmSet + $netSet)
+        foreach ($fam in @("95", "nt3-4")) {
+            $cmDir = Join-Path $Pkg "$fam\cm"
+            if (-not (Test-Path -LiteralPath $cmDir -PathType Container)) { continue }
+            $cmDir = (Resolve-Path -LiteralPath $cmDir).Path.TrimEnd('\')
+            foreach ($f in @(Get-ChildItem -LiteralPath $cmDir -Recurse -File -Force)) {
+                $rel = "$fam\cm\" + $f.FullName.Substring($cmDir.Length).TrimStart('\')
+                if ($cmAll -notcontains $rel) { throw "${rel}: not a file of the connection manager or Thunderbolt networking for this folder" }
+            }
+        }
+        # Design record 0072, section 2.5 (task 18.7): the storage set, also
+        # the UAS driver of these systems, in 95\ and nt3-4\ themselves, whole
+        # or absent in each - on 95\ its four files (design record 0071,
+        # question 1807), on nt3-4\ the INF and the image, the port driver
+        # pair being Windows 95's alone - and nothing of it in its earlier
+        # USBDRV\storage\95\ or \nt3-4\.
+        foreach ($rel in @("USBDRV\storage\95", "USBDRV\storage\nt3-4")) {
+            if (Test-Path -LiteralPath (Join-Path $Pkg $rel)) { throw "${rel}: the storage set of Windows 95 and NT 3.1 to 4.0 is in 95\ and nt3-4\ (design record 0072, section 2.5), not here" }
+        }
+        foreach ($set in @(@{ Fam = "95"; Files = @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr") },
+                           @{ Fam = "nt3-4"; Files = @("rdcumscw.inf", "rdcumsc.sys") })) {
+            $have = @($set.Files | Where-Object { Test-Path -LiteralPath (Join-Path $Pkg "$($set.Fam)\$_") -PathType Leaf })
+            if ($have.Count -ne 0 -and $have.Count -ne $set.Files.Count) {
+                throw "$($set.Fam)\: the storage set is a partial one: $($set.Files -join ', ') must be all or none (missing $(@($set.Files | Where-Object { $have -notcontains $_ }) -join ', '))"
+            }
+        }
+        foreach ($name in @("rdcumsiw.inf", "rdcumsio.pdr")) {
+            if (Test-Path -LiteralPath (Join-Path $Pkg "nt3-4\$name")) { throw "nt3-4\${name}: the storage port driver pair is Windows 95's alone" }
+        }
+        # Setup and the NT route read the set at the folder's root alone, so a
+        # member in a folder below it is refused.
+        foreach ($fam in @("95", "nt3-4")) {
+            $famDir = Join-Path $Pkg $fam
+            if (-not (Test-Path -LiteralPath $famDir -PathType Container)) { continue }
+            $famDir = (Resolve-Path -LiteralPath $famDir).Path.TrimEnd('\')
+            foreach ($f in @(Get-ChildItem -LiteralPath $famDir -Recurse -File -Force | Sort-Object FullName)) {
+                if (@("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr") -contains $f.Name -and
+                    $f.DirectoryName.TrimEnd('\') -ne $famDir) {
+                    throw "$fam\$($f.FullName.Substring($famDir.Length).TrimStart('\')): a file of the storage set outside $fam\'s root, where the installer reads it"
+                }
+            }
+        }
+        # The set's two INFs are these systems' alone (98 to 10 carry
+        # rdcumsc.sys and rdcumsio.pdr under other INFs), so either anywhere
+        # else in the package is a set out of its place.
+        $pkgRoot = (Resolve-Path -LiteralPath $Pkg).Path.TrimEnd('\')
+        foreach ($f in @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File -Force | Sort-Object FullName)) {
+            if (@("rdcumscw.inf", "rdcumsiw.inf") -notcontains $f.Name) { continue }
+            $rel = $f.FullName.Substring($pkgRoot.Length).TrimStart('\')
+            if (@("95\rdcumscw.inf", "95\rdcumsiw.inf", "nt3-4\rdcumscw.inf") -notcontains $rel) {
+                throw "${rel}: an INF of the storage set of Windows 95 and NT 3.1 to 4.0 outside its place (95\rdcumscw.inf, 95\rdcumsiw.inf, nt3-4\rdcumscw.inf)"
+            }
+        }
+    }
     $original = Join-Path $Pkg "98-me/rdcuxhci.inf"
     $variant = Join-Path $Pkg $firstEditionInf
     if (Test-Path -LiteralPath $original -PathType Leaf) {
@@ -1607,6 +1697,17 @@ function New-BootTree([string]$Pkg, [string]$Boot, [string]$Flavour) {
     $powershell = (Get-Process -Id $PID).Path
     try {
         if (-not (Copy-TreeVerified (Join-Path $Pkg "nt3-4") $hosted "BOOT provider inputs")) { throw "cannot stage provider inputs" }
+        # The connection manager is in nt3-4\cm\ and Thunderbolt networking in
+        # nt3-4\cm\tbnet\ (roadmap task 18.10); the provider build reads them
+        # beside the rest, flat.
+        $hostedCm = Join-Path $hosted "cm"
+        if (Test-Path -LiteralPath $hostedCm -PathType Container) {
+            foreach ($cf in @(Get-ChildItem -LiteralPath $hostedCm -File -Recurse)) {
+                if (Test-Path -LiteralPath (Join-Path $hosted $cf.Name)) { throw "BOOT provider inputs: $($cf.Name) is in nt3-4 and in $($cf.DirectoryName)" }
+                Copy-Item -LiteralPath $cf.FullName -Destination $hosted
+            }
+            Remove-Item -LiteralPath $hostedCm -Recurse -Force
+        }
         # The class files carried for NT 3.1 to 4.0 are in USBDRV\<class>\nt3-4\;
         # the provider build reads them beside the rest.
         foreach ($classDir in @(Get-ChildItem -LiteralPath (Join-Path $Pkg "USBDRV") -Directory -ErrorAction SilentlyContinue |

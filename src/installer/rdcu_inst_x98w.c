@@ -52,6 +52,16 @@ static int w_text(DWORD type, const BYTE *b, DWORD n, int value, char *buf,
         sprintf(buf, "%lu", (unsigned long)*(const DWORD *)b);
         return X98_PRESENT;
     }
+    if (value == X98_V_TRAYAPPROVED) {
+        if (type != REG_BINARY || 2 * (size_t)n + 1 > cap) {
+            return X98_UNREADABLE;
+        }
+        for (i = 0; i < n; i++) {
+            sprintf(buf + 2 * i, "%02x", (unsigned)b[i]);
+        }
+        buf[2 * n] = '\0';
+        return X98_PRESENT;
+    }
     if (!(type == REG_SZ || type == REG_EXPAND_SZ ||
           (list && (type == REG_MULTI_SZ || type == REG_BINARY)))) {
         return X98_UNREADABLE;
@@ -129,7 +139,11 @@ static int w_value(void *ctx, const char *path, int value, char *buf,
         e = RegQueryValueExA(k, "InstallDir", NULL, &type, b, &n);
         break;
     case X98_V_TRAYRUN:
+    case X98_V_TRAYAPPROVED:
         e = RegQueryValueExA(k, "xHCI98 USB Tree", NULL, &type, b, &n);
+        break;
+    case X98_V_TRAYCMD:
+        e = RegQueryValueExA(k, "command", NULL, &type, b, &n);
         break;
     default:
         e = ERROR_INVALID_PARAMETER;

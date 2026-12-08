@@ -104,9 +104,13 @@ typedef struct W95_CTL {
     char Ids[W95_IDS_BYTES];        /* its HardwareID then CompatibleIDs
                                        items, one multi-string          */
     size_t IdsBytes;
-    int Model;                      /* inst_w95_inf_names over its type's
+    int Model;                      /* inst_w95_model over its type's
                                        INF: 1 a model names one of Ids,
-                                       0 none                           */
+                                       2 the class route (design record
+                                       0257), 0 none                    */
+    int ClassOnly;                  /* its type read by pciread (question
+                                       1333): its ids gave PCI\CC_0C03
+                                       alone                            */
 } W95_CTL;
 
 /* The controller type from a devnode's ids: inst_stk_type over its
@@ -149,6 +153,22 @@ int inst_w95_inf_names(const char *inf, const char *section,
  * "Ehci.Dev" or "Cm.Dev"; NULL for none. */
 const char *inst_w95_inf_section(int type);
 
+/* Design record 0257: the class-code id of a USB controller type, the
+ * hardware id of its class-code model ("PCI\CC_0C0300", "PCI\CC_0C0310",
+ * "PCI\CC_0C0320", "PCI\CC_0C0330"); NULL for any other type. */
+const char *inst_w95_class_id(int type);
+
+/* How a controller's INF installs it (W95_CTL.Model): 1 a model names one
+ * of its ids for its type's section (inst_w95_inf_names), as Windows 95's
+ * own matching takes it; else, for a controller whose type pciread gave
+ * (classOnly), 2 where a model has its type's class-code id
+ * (inst_w95_class_id) as its first id, its hardware id, for that section:
+ * the class route, whose install
+ * job names that id in its CLASSID line (design record 0257); else 0.
+ * -1 the INF could not be read as one (inst_w95_inf_names). */
+int inst_w95_model(const char *inf, int type, int classOnly,
+                   const char *ids, size_t idsBytes);
+
 /* inst_stk_classify on these systems (STK_ENV with Nt 0 and nothing of 98
  * SE's), with this project's own service for the type (inst_w95_ours,
  * rdcuehci serving UHCI and OHCI too) read as ours. */
@@ -163,7 +183,8 @@ void inst_w95_classify(W95_CTL *c);
  * inst_stk_switch as ticked or unticked so); then each controller is
  * installed where its type's box is ticked, it is present and read, the
  * user has not disabled it (inst_stk_disabled_left), and its type's INF
- * names one of its ids (Model 1, question 1333). Returns the
+ * names one of its ids (Model 1, question 1333) or its class-code id
+ * after pciread typed it (Model 2, design record 0257). Returns the
  * number of installs; *refusal a switch's refusal (inst_stk_switch), or
  * NULL. */
 int inst_w95_plan(W95_CTL *c, int n, const int tick[STK_TYPES],
@@ -476,6 +497,17 @@ int inst_w95_un_files_go(int failed, int steps);
  * the whole at most INST_DI_JOB_BYTES. 1 with the text in out. */
 int inst_w95_pci_jobfile(char *out, size_t cap, const char *result,
                          unsigned long hwnd, const char *devId);
+
+/* Design record 0257: the install job of a controller on the class route,
+ * the engine's install job (inst_di_jobfile_section, no SECTION line) with
+ * the line "CLASSID <classId>" after its INF line, before FLAGS: RDCUDI.EXE
+ * then takes, where the compatible list is empty, the node of the INF's
+ * class list whose hardware id is classId. The id at most 63 characters
+ * with no space or control character. 1 with the text in out. */
+int inst_w95_class_jobfile(char *out, size_t cap, const char *result,
+                           unsigned long hwnd, const char *devId,
+                           const char *inf, const char *classId, int force,
+                           int quiet, int nocopy);
 
 /* Its result file read: the first line "RDCUDI <version>" equal to the
  * installer's, "JOB pciread <devId>", one RESULT line, and END with the

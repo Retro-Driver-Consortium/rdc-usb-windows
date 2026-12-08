@@ -359,14 +359,18 @@ static NTSTATUS cmChildCapabilities(PCM_FILTER child, PIRP irp)
  * 4.10); 10 keeps the class model and gets no id. The version is the
  * kernel's shared data page's (NtMajorVersion, NtMinorVersion: 6.3 on 8.1,
  * 10.0 on 10), since IoIsWdmVersionAvailable does not tell 8 from 8.1 and
- * no import is added. PASSIVE_LEVEL.
+ * no import is added; read through CmPageVersion, which leaves it 0.0 (no
+ * id) where the kernel is not surely NT's or is NT 3.1 to 4.0. PASSIVE_LEVEL.
  */
-/* IRQL: any; reads the kernel's shared data page, no lock. Called at
- * PASSIVE_LEVEL by cmChildIds. */
+/* IRQL: any; reads the kernel's shared data page (CmPageVersion), no lock.
+ * Called at PASSIVE_LEVEL by cmChildIds. */
 static BOOLEAN cmChildTagOs(VOID)
 {
-    return (BOOLEAN)CmPortsTagOs(SharedUserData->NtMajorVersion,
-                                 SharedUserData->NtMinorVersion);
+    ULONG major;
+    ULONG minor;
+
+    (VOID)CmPageVersion(&major, &minor);
+    return (BOOLEAN)CmPortsTagOs(major, minor);
 }
 
 /*

@@ -61,6 +61,8 @@ typedef struct FIXT {
     char Log[12000];
     int FailRemovalMarker;          /* removal has already queued a boot */
     int FailUndo0;                  /* putting t0 back fails             */
+    int FailUndo1;                  /* putting t1 (the device) back fails */
+    int FailAnyAt;                  /* any write to target i - 1 fails   */
     int DevNoBoot;                  /* a device install owes no restart  */
     int Removes;
     int OursDefer;                  /* RemoveOurs answers 3 (a Setup run) */
@@ -218,7 +220,9 @@ static int f_apply(void *c, int kind, const char *t, const char *data)
     (void)c;
     tick();
     if (i < 0 || (fx.FailApplyNew && isupper_text(data)) ||
-        (fx.FailUndo0 && i == 0 && !isupper_text(data))) {
+        (fx.FailAnyAt == i + 1) ||
+        (fx.FailUndo0 && i == 0 && !isupper_text(data)) ||
+        (fx.FailUndo1 && i == 1 && !isupper_text(data))) {
         return 0;
     }
     if (fx.ClearDeviceOnApply && kind == JRN_K_DEVICE && isupper_text(data)) {
@@ -1411,6 +1415,590 @@ static void undo_lines(void)
     }
 }
 
+/* xHCI98's registrations put back last, only once every device reads back
+ * on xHCI98, and taken out again when a rollback stops short (design
+ * record 0056, section 10; the maintainers: "Devices first + safety net";
+ * issue 0089). The fixture's Run value, t2, is the late entry. */
+static int late_run(void *c, int kind, const char *target)
+{
+    (void)c;
+    return kind == JRN_K_VALUE && strcmp(target, tnames[2]) == 0;
+}
+
+/* The same entry journalled as a key (kind other), as the uninstall entry
+ * and msconfig's copy are. */
+static int late_key(void *c, int kind, const char *target)
+{
+    (void)c;
+    return kind == JRN_K_OTHER && strcmp(target, tnames[2]) == 0;
+}
+
+/* JRN_OPS.Theirs for the fixture: data another program wrote starts
+ * "other". */
+static int theirs_fx(void *c, int kind, const char *target, const char *data)
+{
+    (void)c;
+    (void)kind;
+    (void)target;
+    return strncmp(data, "other", 5) != 0;
+}
+
+/* JRN_OPS.Sweep for the fixture: counts its calls; fails while
+ * sweepFail is set. */
+static int sweepCalls;
+static int sweepFail;
+
+static int sweep_fx(void *c)
+{
+    (void)c;
+    sweepCalls++;
+    return !sweepFail;
+}
+
+/* Where the log says what, NULL when it does not. */
+static const char *log_at(const char *what)
+{
+    return strstr(fx.Log, what);
+}
+
+static void late_registrations(void)
+{
+    JRN_OPS late = ops;
+    int t;
+
+    late.Late = late_run;
+
+    /* A device that is not put back: the Run value stays taken out. */
+    fresh();
+    targets();
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun with the late entry");
+    j.Ops = &late;
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    fx.Log[0] = '\0';
+    fx.FailUndo1 = 1;
+    t = inst_jrn_rollback(&j, "the check after the restart failed");
+    CHECK(t == JRN_T_RBFAILED, "the device not put back: rollback failed");
+    CHECK(strcmp(fx.TVis[2], tnew[2]) == 0 && strcmp(fx.TDisk[2], tnew[2]) == 0,
+          "xHCI98's Tree value never put back over this package's drivers");
+    CHECK(strstr(fx.Log, "put back: Software\\Run") == NULL,
+          "and not put back first, as the reverse order did");
+
+    /* The safety net: a Run value an earlier attempt put back first (the
+     * earlier order, no late entry) is taken out again. */
+    fresh();
+    targets();
+    CHECK(stage1(), "stage 1 under the earlier order");
+    fx.FailUndo1 = 1;
+    CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_RBFAILED &&
+          strcmp(fx.TVis[2], tformer[2]) == 0,
+          "the earlier order: the Run value put back before the device failed");
+    j.Ops = &late;
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_RBFAILED && strcmp(fx.TVis[2], tnew[2]) == 0 &&
+          strcmp(fx.TDisk[2], tnew[2]) == 0 &&
+          strstr(fx.Log, "taken out again") != NULL,
+          "the next attempt takes it out again, durably, and says so");
+    fx.FailUndo1 = 0;
+    fx.DevNoBoot = 1;
+    fx.DevBoot = 0;
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_ROLLED && all_targets(tformer) && fx.OursRemoved,
+          "once the device is back: everything put back, rolled back");
+
+    /* The safety net cut by a power loss before each of its calls: the
+     * next starts still end with everything put back. */
+    {
+        long k;
+        int done = 0;
+        int tries;
+
+        for (k = 1; !done && k < 200; k++) {
+            fresh();
+            targets();
+            CHECK(stage1(), "stage 1 under the earlier order");
+            fx.FailUndo1 = 1;
+            (void)inst_jrn_rollback(&j, "fixture");
+            j.Ops = &late;
+            fx.Calls = 0;
+            fx.CrashAt = k;
+            if (setjmp(crash) == 0) {
+                (void)inst_jrn_rollback(&j, NULL);
+                done = 1;
+            }
+            fx.CrashAt = 0;
+            boot();
+            fx.FailUndo1 = 0;
+            fx.DevNoBoot = 1;
+            t = JRN_T_NONE;
+            for (tries = 0; tries < 3 && t != JRN_T_ROLLED; tries++) {
+                fx.DevBoot = 0;
+                t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+            }
+            CHECK(t == JRN_T_ROLLED && all_targets(tformer),
+                  "the safety net cut at any call: put back whole later");
+        }
+        CHECK(done, "the safety net ran to its end within the sweep");
+    }
+
+    /* The safety net leaves a registration someone wrote since: only
+     * xHCI98's own, as journalled, is taken out again. */
+    fresh();
+    targets();
+    CHECK(stage1(), "stage 1 under the earlier order");
+    fx.FailUndo1 = 1;
+    CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_RBFAILED &&
+          strcmp(fx.TVis[2], tformer[2]) == 0,
+          "the earlier order: the Run value put back first");
+    strcpy(fx.TVis[2], "other");
+    strcpy(fx.TDisk[2], "other");
+    j.Ops = &late;
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_RBFAILED && strcmp(fx.TVis[2], "other") == 0 &&
+          strcmp(fx.TDisk[2], "other") == 0 &&
+          log_at("not taken out again, changed since: ") != NULL &&
+          log_at("taken out again, the drivers") == NULL,
+          "a replacement registration is left as it is, and said");
+    fx.FailUndo1 = 0;
+
+    /* Rolled back, then the last attempt's read-back fails and is cut at
+     * any call: the spent closing still leaves the Run value taken out. */
+    {
+        long k;
+        int done = 0;
+        int tries;
+
+        for (k = 1; !done && k < 200; k++) {
+            fresh();
+            targets();
+            fx.DevNoBoot = 1;
+            fx.OursDefer = 1;
+            CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+            {
+                JRN_ENTRY e;
+                int i;
+
+                for (i = 0; i < 3; i++) {
+                    entry(&e, i);
+                    CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+                }
+            }
+            CHECK(inst_jrn_commit(&j), "committed");
+            CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_DEFER,
+                  "rolled back, removal deferred");
+            for (tries = 1; tries < JRN_ATTEMPTS; tries++) {
+                CHECK(inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER) ==
+                          JRN_T_DEFER, "an attempt that defers the removal");
+            }
+            fx.ReadBack = 0;
+            fx.Calls = 0;
+            fx.CrashAt = k;
+            if (setjmp(crash) == 0) {
+                t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+                done = 1;
+            }
+            fx.CrashAt = 0;
+            if (!done) {
+                boot();
+                t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+                if (t != JRN_T_SPENT) {
+                    /* Cut before this attempt was charged: it runs whole. */
+                    CHECK(t == JRN_T_RBFAILED, "the last attempt run again");
+                    t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+                }
+            } else {
+                CHECK(t == JRN_T_RBFAILED, "the last attempt's read-back failed");
+                t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+            }
+            CHECK(t == JRN_T_SPENT && strcmp(fx.TVis[2], tnew[2]) == 0 &&
+                  strcmp(fx.TDisk[2], tnew[2]) == 0,
+                  "the last attempt cut at any call: spent, the Run value out");
+        }
+        CHECK(done, "the last attempt ran to its end within the sweep");
+    }
+
+    /* The safety net failing at the spent closing: the trigger kept, so
+     * the next start tries it again; once it takes the Run value out, the
+     * journal closes spent. */
+    fresh();
+    targets();
+    CHECK(stage1(), "stage 1 under the earlier order");
+    fx.FailUndo1 = 1;
+    CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_RBFAILED &&
+          strcmp(fx.TVis[2], tformer[2]) == 0,
+          "the earlier order: the Run value put back first");
+    fx.FailAnyAt = 3;
+    t = JRN_T_NONE;
+    {
+        int tries;
+
+        for (tries = 0; tries < 6 && t != JRN_T_LEFT; tries++) {
+            boot();
+            fx.Log[0] = '\0';
+            t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+        }
+    }
+    CHECK(t == JRN_T_LEFT && fx.Trigger &&
+          strcmp(fx.TVis[2], tformer[2]) == 0 &&
+          log_at("registrations not all taken out") != NULL,
+          "spent with the Run value not taken out: the trigger kept");
+    CHECK(strstr(fx.Result, "not taken out yet; tried again at the next start")
+              != NULL, "and the result says so");
+    fx.FailAnyAt = 0;
+    boot();
+    t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_SPENT && !fx.Trigger &&
+          strcmp(fx.TVis[2], tnew[2]) == 0 && strcmp(fx.TDisk[2], tnew[2]) == 0,
+          "the next start takes it out, then closes spent");
+    CHECK(strstr(fx.Result, "Tree and uninstall entry removed") != NULL &&
+          strstr(fx.Result, "not taken out yet") == NULL,
+          "the result written again: the registrations removed");
+    fx.FailUndo1 = 0;
+
+    /* The safety net's sweep (a Tree value no entry names) failing at
+     * the spent closing: the trigger kept and the result says so; once it
+     * succeeds, the journal closes spent. */
+    {
+        JRN_OPS sw = late;
+        int tries;
+
+        sw.Sweep = sweep_fx;
+        fresh();
+        targets();
+        CHECK(stage1(), "stage 1 under the earlier order");
+        fx.FailUndo1 = 1;
+        CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_RBFAILED &&
+              strcmp(fx.TVis[2], tformer[2]) == 0,
+              "the earlier order: the Run value put back first");
+        sweepCalls = 0;
+        sweepFail = 1;
+        t = JRN_T_NONE;
+        for (tries = 0; tries < 6 && t != JRN_T_LEFT; tries++) {
+            boot();
+            fx.Log[0] = '\0';
+            t = inst_jrn_take_up(&j, &io, &sw, JRN_BY_TRIGGER);
+        }
+        CHECK(t == JRN_T_LEFT && fx.Trigger && sweepCalls > 0 &&
+              strcmp(fx.TVis[2], tnew[2]) == 0,
+              "the sweep failing: the trigger kept, the Run value out");
+        CHECK(strstr(fx.Result, "not taken out yet; tried again at the next "
+                                "start") != NULL,
+              "and the result says so");
+        sweepFail = 0;
+        sweepCalls = 0;
+        boot();
+        t = inst_jrn_take_up(&j, &io, &sw, JRN_BY_TRIGGER);
+        CHECK(t == JRN_T_SPENT && !fx.Trigger && sweepCalls == 1 &&
+              strstr(fx.Result, "Tree and uninstall entry removed") != NULL,
+              "the sweep succeeding: closed spent, the result written again");
+        fx.FailUndo1 = 0;
+    }
+
+    /* Rolled back, this package's removal deferred, then the Run value
+     * written by someone else: the next attempt leaves it. */
+    fresh();
+    targets();
+    fx.DevNoBoot = 1;
+    fx.OursDefer = 1;
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_DEFER, "rolled back, deferred");
+    strcpy(fx.TVis[2], "other");
+    strcpy(fx.TDisk[2], "other");
+    fx.OursDefer = 0;
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_ROLLED && strcmp(fx.TVis[2], "other") == 0 &&
+          log_at("changed since it was put back; left: ") != NULL,
+          "a registration written since the rollback is left as it is");
+
+    /* A key (the uninstall entry) put back only in part by an earlier
+     * attempt reads as neither its former nor its new data: the safety net
+     * takes it out all the same; a value would be left. */
+    {
+        JRN_OPS lk = ops;
+        JRN_ENTRY e;
+        int i;
+
+        lk.Late = late_key;
+        fresh();
+        targets();
+        CHECK(inst_jrn_begin(&j, &io, &ops, "u1"), "begun under the earlier order");
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            if (i == 2) {
+                e.Kind = JRN_K_OTHER;
+            }
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+        CHECK(inst_jrn_commit(&j), "committed");
+        fx.FailUndo1 = 1;
+        CHECK(inst_jrn_rollback(&j, "fixture") == JRN_T_RBFAILED &&
+              strcmp(fx.TVis[2], tformer[2]) == 0,
+              "the earlier order: the key put back first");
+        strcpy(fx.TVis[2], "partial");
+        strcpy(fx.TDisk[2], "partial");
+        j.Ops = &lk;
+        fx.Log[0] = '\0';
+        t = inst_jrn_rollback(&j, NULL);
+        CHECK(t == JRN_T_RBFAILED && strcmp(fx.TVis[2], tnew[2]) == 0 &&
+              strcmp(fx.TDisk[2], tnew[2]) == 0 &&
+              log_at("taken out again, the drivers") != NULL,
+              "a key put back in part is taken out again whole");
+
+        /* The same key, written since by another program (Theirs says
+         * so): left as it is. */
+        fresh();
+        targets();
+        CHECK(inst_jrn_begin(&j, &io, &ops, "u1"), "begun under the earlier order");
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            if (i == 2) {
+                e.Kind = JRN_K_OTHER;
+            }
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+        CHECK(inst_jrn_commit(&j), "committed");
+        fx.FailUndo1 = 1;
+        (void)inst_jrn_rollback(&j, "fixture");
+        strcpy(fx.TVis[2], "other program");
+        strcpy(fx.TDisk[2], "other program");
+        lk.Theirs = theirs_fx;
+        j.Ops = &lk;
+        fx.Log[0] = 0;
+        t = inst_jrn_rollback(&j, NULL);
+        CHECK(t == JRN_T_RBFAILED && strcmp(fx.TVis[2], "other program") == 0 &&
+              log_at("changed since: ") != NULL,
+              "a key another program wrote since is left");
+        fx.FailUndo1 = 0;
+
+        /* A whole rollback, the key deleted by stage 1 and since written
+         * by another program: left as it is. */
+        fresh();
+        targets();
+        fx.DevNoBoot = 1;
+        CHECK(inst_jrn_begin(&j, &io, &lk, "u1"), "begun");
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            if (i == 2) {
+                e.Kind = JRN_K_OTHER;
+            }
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+        CHECK(inst_jrn_commit(&j), "committed");
+        strcpy(fx.TVis[2], "other program");
+        strcpy(fx.TDisk[2], "other program");
+        fx.Log[0] = 0;
+        t = inst_jrn_rollback(&j, "fixture");
+        CHECK(t == JRN_T_ROLLED && strcmp(fx.TVis[2], "other program") == 0 &&
+              strcmp(fx.TVis[1], tformer[1]) == 0,
+              "a rollback leaves a key another program wrote, the rest put back");
+    }
+
+    /* Devices first, the registration after the read-back. */
+    fresh();
+    targets();
+    fx.DevNoBoot = 1;
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    fx.Log[0] = '\0';
+    fx.ReadBack = 0;
+    t = inst_jrn_rollback(&j, "fixture");
+    CHECK(t == JRN_T_RBFAILED && strcmp(fx.TVis[1], tformer[1]) == 0 &&
+          strcmp(fx.TVis[2], tnew[2]) == 0,
+          "a device not reading back on xHCI98: the Run value stays out");
+    fx.ReadBack = 1;
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_ROLLED && all_targets(tformer),
+          "read back: the Run value put back, rolled back");
+
+    /* A device put back with a restart owed: the Run value waits for the
+     * read-back after the restart. */
+    fresh();
+    targets();
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, "fixture");
+    CHECK(t == JRN_T_REBOOT && strcmp(fx.TVis[1], tformer[1]) == 0 &&
+          strcmp(fx.TVis[2], tnew[2]) == 0,
+          "the device back with a restart owed: the Run value still out");
+    boot();
+    fx.Log[0] = '\0';
+    t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_ROLLED && all_targets(tformer) &&
+          log_at("put back: Software\\Run") != NULL &&
+          log_at("put back: PCI") == NULL,
+          "after the restart: read back, then the Run value put back alone");
+
+    /* A late entry put back with its mark not yet written (power lost),
+     * then a start whose read-back fails: the safety net takes it out
+     * again though its mark still says done. */
+    {
+        long k;
+        int seen = 0;
+
+        for (k = 1; k < 120; k++) {
+            fresh();
+            targets();
+            fx.DevNoBoot = 1;
+            CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+            {
+                JRN_ENTRY e;
+                int i;
+
+                for (i = 0; i < 3; i++) {
+                    entry(&e, i);
+                    CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+                }
+            }
+            CHECK(inst_jrn_commit(&j), "committed");
+            fx.Calls = 0;
+            fx.CrashAt = k;
+            if (setjmp(crash) == 0) {
+                (void)inst_jrn_rollback(&j, "fixture");
+                fx.CrashAt = 0;
+                break;
+            }
+            fx.CrashAt = 0;
+            boot();
+            if (strcmp(fx.TDisk[2], tformer[2]) != 0) {
+                continue;       /* the Run value not put back before the cut */
+            }
+            seen = 1;
+            fx.ReadBack = 0;
+            t = inst_jrn_take_up(&j, &io, &late, JRN_BY_TRIGGER);
+            /* A cut after the journal was closed leaves nothing to take
+             * up: the rollback had ended whole. */
+            CHECK((t == JRN_T_RBFAILED && strcmp(fx.TVis[2], tnew[2]) == 0) ||
+                  ((t == JRN_T_CLOSED || t == JRN_T_NONE) &&
+                   all_targets(tformer)),
+                  "put back, cut, then a read-back that fails: taken out again");
+        }
+        CHECK(seen, "a cut after the Run value was put back was made");
+    }
+
+    /* Rolled back, this package's removal left to the next start, then the
+     * Run value found taken out (a cut safety net): the next read-back puts
+     * it back before the journal closes. */
+    fresh();
+    targets();
+    fx.DevNoBoot = 1;
+    fx.OursDefer = 1;
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    t = inst_jrn_rollback(&j, "fixture");
+    CHECK(t == JRN_T_DEFER && all_targets(tformer), "rolled back, removal deferred");
+    strcpy(fx.TVis[2], tnew[2]);
+    strcpy(fx.TDisk[2], tnew[2]);
+    fx.OursDefer = 0;
+    t = inst_jrn_rollback(&j, NULL);
+    CHECK(t == JRN_T_ROLLED && all_targets(tformer),
+          "rolled back state: the Run value put back again before closing");
+
+    /* In one run: the device, then the service's start, then the Run
+     * value, though the Run value was journalled last and the start
+     * first. */
+    fresh();
+    targets();
+    fx.DevNoBoot = 1;
+    CHECK(inst_jrn_begin(&j, &io, &late, "u1"), "begun");
+    {
+        JRN_ENTRY e;
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            entry(&e, i);
+            CHECK(inst_jrn_change(&j, &e), "stage 1's change");
+        }
+    }
+    CHECK(inst_jrn_commit(&j), "committed");
+    fx.Log[0] = '\0';
+    t = inst_jrn_rollback(&j, "fixture");
+    CHECK(t == JRN_T_ROLLED && all_targets(tformer) &&
+          log_at("put back: PCI") != NULL &&
+          log_at("put back: SYSTEM") != NULL &&
+          log_at("put back: Software\\Run") != NULL &&
+          log_at("put back: PCI") < log_at("put back: SYSTEM") &&
+          log_at("put back: SYSTEM") < log_at("put back: Software\\Run"),
+          "one run: every other entry in reverse order, the Run value last");
+}
+
+/* The removals' done result names the UAS drives Windows reinstalled
+ * (design record 0056, section 11). */
+static void said_drives(void *c, char *buf, size_t cap)
+{
+    (void)c;
+    if (cap > 40) {
+        strcpy(buf, "UAS drive X reinstalled by Windows");
+    }
+}
+
+static void said_result(void)
+{
+    JRN_OPS said = ops;
+    int t;
+
+    said.Said = said_drives;
+    fresh();
+    targets();
+    CHECK(stage1(), "stage 1");
+    boot();
+    t = inst_jrn_take_up(&j, &io, &said, JRN_BY_TRIGGER);
+    CHECK(t == JRN_T_DONE &&
+          strcmp(fx.Result, "u1;done; the log lists any xHCI98 settings that "
+                            "were changed; UAS drive X reinstalled by "
+                            "Windows") == 0,
+          "the done result names the drive Windows reinstalled");
+}
+
 static void unbound_device(void)
 {
     JRN_ENTRY e;
@@ -1451,6 +2039,8 @@ int main(void)
     RdcuHostNoDialogs();
     {
     undo_lines();
+    late_registrations();
+    said_result();
     unbound_device();
     cases();
     deferred();
@@ -1460,6 +2050,11 @@ int main(void)
     sweep_finish();
     sweep_rollback();
     sweep_twice();
+    /* The same interruptions with the Run value put back last. */
+    ops.Late = late_run;
+    sweep_rollback();
+    sweep_twice();
+    ops.Late = NULL;
     printf("test_jrn: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

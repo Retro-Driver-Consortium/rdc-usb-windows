@@ -725,6 +725,134 @@ static void t_random(void)
     CHECK(ok, "ten thousand runs, seed 0x0024A5C3");
 }
 
+/* ---- Windows 7's four (record 0024, section 3.4) --------------------- */
+
+#include "usbd_w7_vectors.h"
+
+#define KEY ((void *)0x4B4559)
+#define PDO ((void *)0x9D0)
+static const USBDV_REG *reg_now;
+static int q_calls, opens, closes, bad_args;
+static RU_U32 q_len;
+
+void *RdcuUsbdAllocPaged(RU_U32 bytes)
+{
+    return RdcuUsbdAlloc(bytes);
+}
+
+RU_U32 RdcuUsbdQueryFull(void *Handle, RU_U16 *Name, void *Buffer,
+                         RU_U32 Length, RU_U32 *ResultLength)
+{
+    static const char want[] = "RdcuProbe";
+    unsigned long got = 0;
+    RU_U32 status;
+    int i;
+    for (i = 0; i < (int)sizeof(want); i++) {
+        if (Name == NULL || Name[i] != (RU_U16)(unsigned char)want[i]) {
+            bad_args++;
+            break;
+        }
+    }
+    if (Handle != KEY) {
+        bad_args++;
+    }
+    q_calls++;
+    q_len = Length;
+    status = (RU_U32)usbdv_query(reg_now, (unsigned char *)Buffer, Length, &got);
+    *ResultLength = (RU_U32)got;
+    return status;
+}
+
+RU_U32 RdcuUsbdOpenDriverKey(void *Pdo, void **Handle)
+{
+    opens++;
+    if (Pdo != PDO) {
+        bad_args++;
+    }
+    if (reg_now->Pdo == 2) {
+        return 0xC0000034UL;
+    }
+    *Handle = KEY;
+    return RU_STATUS_SUCCESS;
+}
+
+void RdcuUsbdCloseKey(void *Handle)
+{
+    closes++;
+    if (Handle != KEY) {
+        bad_args++;
+    }
+}
+
+/* Every Validate case of the shared file, the descriptor's last byte at the
+ * guard, so that a read past the buffer stops the suite. */
+static void t_w7_validate(void)
+{
+    int i, bad = 0;
+    for (i = 0; i < USBDV_VALIDATE_COUNT; i++) {
+        const USBDV_VALIDATE *v = &usbdv_validate[i];
+        RU_U8 *b = put(usbdv_bytes + v->First, v->Count);
+        RU_U8 *sentinel = (RU_U8 *)&bad;
+        RU_U8 *off = sentinel;
+        RU_U32 st;
+        long at;
+        pool_reset(v->FailAlloc);
+        st = USBD_ValidateConfigurationDescriptor((v->Flags & 1) ? NULL : b,
+                                                  v->BufferLength, v->Level,
+                                                  (v->Flags & 2) ? NULL : &off,
+                                                  0x31337);
+        at = off == sentinel ? -2 : off == NULL ? -1 : (long)(off - b);
+        if (st != (RU_U32)v->Status || at != v->Offset || pool_live != 0) {
+            printf("  Validate case %d: 0x%08lX at %ld, Windows 7 0x%08lX at %ld\n", i,
+                   (unsigned long)st, at, (unsigned long)v->Status, v->Offset);
+            bad++;
+        }
+    }
+    CHECK_EQ(bad, 0, "Validate answers as Windows 7's usbd.sys on every shared case");
+}
+
+static void t_w7_registry(void)
+{
+    static RU_U16 name[] = { 'R', 'd', 'c', 'u', 'P', 'r', 'o', 'b', 'e', 0 };
+    int i, bad = 0;
+    for (i = 0; i < USBDV_REG_COUNT; i++) {
+        const USBDV_REG *r = &usbdv_reg[i];
+        RU_U8 data[24];
+        RU_U32 st;
+        reg_now = r;
+        q_calls = opens = closes = bad_args = 0;
+        q_len = 0;
+        memset(data, 0xCC, sizeof(data));
+        pool_reset(r->FailAlloc);
+        if (r->Pdo != 0) {
+            st = USBD_GetPdoRegistryParameter(PDO, data, (RU_U32)r->DataLength, name,
+                                              (RU_U32)r->KeyNameLength);
+        } else {
+            st = USBD_GetRegistryKeyValue(KEY, name, (RU_U32)r->KeyNameLength, data,
+                                          (RU_U32)r->DataLength);
+        }
+        if (st != (RU_U32)r->Status || q_len != r->QueryLength ||
+            q_calls != (int)r->QueryCalls || memcmp(data, r->Data, sizeof(data)) != 0 ||
+            bad_args != 0 || pool_live != 0 || opens != (r->Pdo != 0) ||
+            closes != (r->Pdo == 1)) {
+            printf("  registry case %d: 0x%08lX, Windows 7 0x%08lX\n", i,
+                   (unsigned long)st, (unsigned long)r->Status);
+            bad++;
+        }
+    }
+    CHECK_EQ(bad, 0, "the registry routines answer as Windows 7's usbd.sys on every shared case");
+}
+
+static void t_w7_bustime(void)
+{
+    RU_U32 frame = 0x5A5A5A5AUL;
+    CHECK_EQ(USBD_QueryBusTime(PDO, &frame), RU_STATUS_NOT_SUPPORTED,
+             "QueryBusTime answers STATUS_NOT_SUPPORTED, as Windows 7's");
+    CHECK_EQ(frame, 0x5A5A5A5AUL, "QueryBusTime leaves CurrentFrame as it was");
+    CHECK_EQ(USBD_QueryBusTime(NULL, NULL), RU_STATUS_NOT_SUPPORTED,
+             "QueryBusTime with NULL arguments too");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -737,6 +865,9 @@ int main(void)
     t_create();
     t_rest();
     t_random();
+    t_w7_validate();
+    t_w7_registry();
+    t_w7_bustime();
     CHECK_EQ(pool_live, 0, "no pool block left");
     printf("test_usbd: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -493,9 +493,17 @@ Decided (maintainers: "95\ and nt3-4\ (Recommended)"): the package folder `winwd
 Where this record names `winwdm\`, it now reads:
 
 - section 11.3, "the `cm\`, `cm\tbnet\` and development `winwdm\` layouts are unchanged": the development layout is `95\` and `nt3-4\`;
-- section 11.12, the HID class stand-in that `scripts/make-packages.ps1` puts in `winwdm\`: it is put in `95\` and in `nt3-4\`; and "the separate `winwdm` storage package": the storage files of `USBDRV\storage\95\` (Windows 95) and `USBDRV\storage\nt3-4\` (NT 3.1 to 4.0);
+- section 11.12, the HID class stand-in that `scripts/make-packages.ps1` puts in `winwdm\`: it is put in `95\` and in `nt3-4\`; and "the separate `winwdm` storage package": the storage files of `USBDRV\storage\95\` (Windows 95) and `USBDRV\storage\nt3-4\` (NT 3.1 to 4.0), the 0.1.5.0 layout; from 0.1.6.0 on, `95\` and `nt3-4\` themselves (design record 0072, section 2.5);
 - section 11.13, the base download's contents, "the family folders with the class files of task 8.9's table, `winwdm\`, `tools\` and the F6 floppy": `95\` and `nt3-4\` in place of `winwdm\`.
 
 The older text stays as history.
 
 Decided (maintainers: "Move under USBDRV"): the HID class stand-in (`rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys`) and the USB networking files (`rdcunetw.inf`, `rdcunet.sys`) that section 11.16 puts in `95\` and `nt3-4\` are in `USBDRV\hid\95\`, `USBDRV\hid\nt3-4\`, `USBDRV\network\95\` and `USBDRV\network\nt3-4\`; the controller INFs and images stay in `95\` and `nt3-4\`.
+
+### 11.17 The connection manager and Thunderbolt networking in `95\cm\` and `nt3-4\cm\` (amendment; roadmap task 18.10)
+
+Decided (maintainers: "Align in next release", asked whether `95\cm\`, `95\cm\tbnet\`, `nt3-4\cm\` and `nt3-4\cm\tbnet\` should replace the current places): from the release after 0.1.5.0, the connection manager (`rdcucmw.inf`, `rdcucm.sys`, and `rdcucmf.inx` for NT 3.1 to 4.0 alone) is in `95\cm\` and `nt3-4\cm\`, and Thunderbolt networking (`rdcunetw.inf`, `rdcunet.sys`) in `95\cm\tbnet\` and `nt3-4\cm\tbnet\`, as `98-me\`, `nt-x86\` and `nt-x64\` carry them in `cm\` and `cm\tbnet\`. The networking pair is Thunderbolt networking, not a USB class driver, so the "Move under USBDRV" decision no longer covers it; the HID files stay in `USBDRV\hid\<family>\`. The installer's table, `instPkgFiles`, names the files by these paths (`cm\...` and `cm\tbnet\...` under its fourth path, for Windows 95, and its fifth, for NT 3.1 to 4.0; `rdcucmf.inx` under the fifth alone), and the Windows 95 and NT 3.1 to 4.0 routes read them through it; each INF stays beside the image it names.
+
+Where section 11.16 and its "Move under USBDRV" decision put `rdcunetw.inf` and `rdcunet.sys` in `USBDRV\network\95\` and `USBDRV\network\nt3-4\`, and the connection manager's files in `95\` and `nt3-4\`, they are in the places above.
+
+The older text stays as history.

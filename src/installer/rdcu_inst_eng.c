@@ -16499,6 +16499,10 @@ static int helper_pending_check(void)
 /* The double word of the last pciread job read (W95_DI_V_READ). */
 #ifndef RDCU_SCOPE_98UP
 static INST_U32 helperPciConfig;
+/* Windows 95's class route (design record 0257): the class-code model the
+ * next install job names in its CLASSID line, set by w95_helper_job for
+ * that job alone; NULL otherwise. */
+static const char *helperClassId;
 #endif
 
 static int helper_job_section(int job, const DEVREC *d, const char *inf,
@@ -16540,6 +16544,10 @@ static int helper_job_section(int job, const DEVREC *d, const char *inf,
     if (!(job == W95_DI_PCIREAD ?
               inst_w95_pci_jobfile(jobText, sizeof(jobText), helperResult,
                                    owner, id) :
+          job == INST_DI_INSTALL && helperClassId != NULL ?
+              inst_w95_class_jobfile(jobText, sizeof(jobText), helperResult,
+                                     owner, id, inf, helperClassId, force, 1,
+                                     helperNoCopy) :
 #else
     if (!(
 #endif
@@ -33967,8 +33975,8 @@ static int w95_helper_ready(void)
 }
 
 static int w95_helper_job(int job, const char *id, const char *desc,
-                          const char *inf, int force, int nocopy,
-                          char *detail, size_t cap)
+                          const char *inf, const char *classId, int force,
+                          int nocopy, char *detail, size_t cap)
 {
     static DEVREC d;
     INST_DI_RESULT r;
@@ -33986,7 +33994,9 @@ static int w95_helper_job(int job, const char *id, const char *desc,
     inst_copy(d.Id, id, sizeof(d.Id));
     inst_copy(d.Desc, desc != NULL ? desc : "", sizeof(d.Desc));
     helperNoCopy = nocopy;
+    helperClassId = classId;
     v = helper_job(job, &d, inf, force, &r);
+    helperClassId = NULL;
     helperNoCopy = 0;
     inst_copy(detail, r.Detail, cap);
     return v;
@@ -45453,6 +45463,42 @@ static int upg_kept_kind(const char *id)
 /* The devices beneath dn into list (their device ids): kept 1 the hubs and
  * input devices with a driver, started; kept 0 every device started. 0
  * when the tree was not read whole. */
+static int upg_store_get(const char *name, char *buf, DWORD cap);
+
+/* 1 when id is a UAS parent stage 1 moved (by the journal's device
+ * entries, read here with buffers of its own: the walk that asks keeps its
+ * list in upgText2), with the INF stage 1 recorded for it (its target's
+ * part after '|') in inf when inf is not NULL; 0 not, or not read. */
+static int upg_moved_uas_inf(const char *id, char *inf, size_t cap)
+{
+    static JRN_ENTRY e;
+    static char text[JRN_TEXT_CHARS];
+    char name[16];
+    size_t n = strlen(id);
+    unsigned long k;
+
+    for (k = 1; k <= 9999UL; k++) {
+        sprintf(name, "E%04lu", k);
+        if (upg_store_get(name, text, sizeof(text)) != JRN_PRESENT ||
+            !inst_jrn_decode(text, &e)) {
+            return 0;
+        }
+        if (e.Kind == JRN_K_DEVICE && inst_eq(e.Former, UPG_UAS_THEIRS) &&
+            _strnicmp(e.Target, id, n) == 0 && e.Target[n] == '|') {
+            if (inf != NULL) {
+                inst_copy(inf, e.Target + n + 1, cap);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int upg_moved_uas(const char *id)
+{
+    return upg_moved_uas_inf(id, NULL, 0);
+}
+
 static int upg_below(DWORD dn, int kept, char *list, size_t cap, int depth)
 {
     char id[INST_ID_CHARS];
@@ -45480,7 +45526,17 @@ static int upg_below(DWORD dn, int kept, char *list, size_t cap, int depth)
         }
         s = upg_started(id);
         if (s == UPG_UNREAD) {
-            return 0;
+            /* A UAS drive's state is never a reason to roll the
+             * controllers back (record 0056, section 11): one not read is
+             * taken as not started; the finish reinstalls it. */
+            if (upg_moved_uas(id) ||
+                (upg_binding(id, part, sizeof(part)) == JRN_PRESENT &&
+                 (inst_eq(part, UPG_UAS_OURS) ||
+                  inst_eq(part, UPG_UAS_THEIRS)))) {
+                s = 0;
+            } else {
+                return 0;
+            }
         }
         k = kept ? upg_kept_kind(id) : 1;
         if (s == 1 && k < 0) {
@@ -45956,6 +46012,15 @@ static int upg_material_file(void *ctx, const char *path)
     return ok;
 }
 
+/* The INF a rollback could not put a device back from (the result's
+ * words, upg_op_left), kept in the journal's store too, so that a start
+ * that finds the attempts spent, and tries no device, says it. A draft
+ * name. */
+static char upgMaterialGone[INST_PATH_CHARS];
+#define UPG_MAT_GONE    "MaterialGone"
+static int upg_ours_get(const char *name, char *buf, size_t cap);
+static int upg_ours_put(const char *name, const char *text);
+
 static int upg_material_files(const char *id, const char *inf, int keep)
 {
     char prefix[INST_ID_CHARS + 8];
@@ -45974,8 +46039,21 @@ static int upg_material_files(const char *id, const char *inf, int keep)
         upg_log("upgrade: rollback material: saved install section not read");
         return 0;
     }
-    return inst_upgw_material_ex(inf, sec, ext, envNow.Nt, upg_log,
-                                 upg_material_file, &keep) == 1;
+    if (inst_upgw_material_ex(inf, sec, ext, envNow.Nt, upg_log,
+                              upg_material_file, &keep) == 1) {
+        if (upgMaterialGone[0] == '\0') {
+            (void)upg_ours_put(UPG_MAT_GONE, "");
+        }
+        return 1;
+    }
+    /* Said in the result: xHCI98 cannot be put back from this INF, which
+     * is gone or no longer xHCI98's (issue 0089). */
+    inst_copy(upgMaterialGone, inf, sizeof(upgMaterialGone));
+    if (!upg_ours_put(UPG_MAT_GONE, inf)) {
+        upg_log("upgrade: rollback material: its loss not kept in the "
+                "journal");
+    }
+    return 0;
 }
 
 /* The original Enum link matters if the device is absent during undo:
@@ -46537,29 +46615,681 @@ static void upg_ready_log(void *ctx, const char *line)
     upg_log(line);
 }
 
+/* ---- the UAS drives Windows reinstalls (record 0056, section 11) ---------- */
+
+/* The maintainers' decision refining Q2258: a UAS drive that, at the
+ * finish's check, is still on xhciuas, or on rdcuas and not started, never
+ * rolls the upgrade back. Its device node is removed, xHCI98's removals run
+ * (its xhciuas service and INF among them), and only then its parent is
+ * re-enumerated, so that Windows installs a driver for it afresh and cannot
+ * pick xhciuas again. The drives are kept in the journal's store (a draft
+ * name), so that a run cut at any point goes on from where it was. */
+#define UPG_REDO        "UasReinstall"
+
+static int upg_entry_remove(const char *id, int legacy);
+static int upgRedoForce;        /* upg_entry_remove: a started node too    */
+static const JRN_IO *upgRedoIo; /* the journal's I/O (inst_upg_io)        */
+
+/* This run's latest list, kept also where the store's write failed, so
+ * that the result and what is left say what this run did (empty: none
+ * written in this run; reset in upg_ops_fill). */
+static char upgRedoMem[UPG_REDO_CHARS];
+
+static int upg_redo_read(char *list, size_t cap)
+{
+    int r;
+
+    if (upgRedoMem[0] != '\0') {
+        inst_copy(list, upgRedoMem, cap);
+        return 1;
+    }
+    r = upg_ours_get(UPG_REDO, list, cap);
+    if (r < 0) {
+        upg_log("upgrade: the UAS drives to reinstall not read");
+        list[0] = '\0';
+        return 0;
+    }
+    return 1;
+}
+
+/* 1 kept; 0 not (said). */
+static int upg_redo_put(const char *list)
+{
+    inst_copy(upgRedoMem, list, sizeof(upgRedoMem));
+    if (!upg_ours_put(UPG_REDO, list)) {
+        upg_log("upgrade: the UAS drives to reinstall not kept in the "
+                "journal");
+        return 0;
+    }
+    return 1;
+}
+
+/* A drive noted (once), so that the removals reinstall it: 1 kept or
+ * there; 0 not (said). */
+static int upg_redo_note(const char *id)
+{
+    char list[UPG_REDO_CHARS];
+    char got[INST_ID_CHARS];
+    char parent[INST_ID_CHARS];
+    char m;
+    unsigned i;
+
+    if (!upg_redo_read(list, sizeof(list))) {
+        return 0;
+    }
+    /* A drive marked started that reads as one of the two cases again is
+     * noted again, so that the removals reach it. */
+    for (i = 0; inst_upg_redo_get(list, i, &m, got, sizeof(got), parent,
+                                  sizeof(parent)) != 0; i++) {
+        if (inst_upg_redo_get(list, i, &m, got, sizeof(got), parent,
+                              sizeof(parent)) == 1 &&
+            m == UPG_REDO_STARTED && inst_eq(got, id)) {
+            if (!inst_upg_redo_set(list, sizeof(list), id, UPG_REDO_NOTED,
+                                   NULL)) {
+                return 0;
+            }
+            return upg_redo_put(list);
+        }
+    }
+    if (!inst_upg_redo_add(list, sizeof(list), id)) {
+        logonly("upgrade: UAS parent %s not noted to reinstall (no room)\n",
+                id);
+        return 0;
+    }
+    return upg_redo_put(list);
+}
+
+/* One drive's binding, status and problem code, in the log. */
+static void upg_redo_said(const char *id, const char *when)
+{
+    char binding[64];
+    ULONG st = 0;
+    ULONG pr = 0;
+    int s;
+
+    if (upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT) {
+        strcpy(binding, "(not read)");
+    }
+    s = upg_status(id, &st, &pr);
+    logonly("upgrade: UAS drive %s %s: binding %s, state %d, status "
+            "0x%08lX, problem %lu\n", id, when, binding, s, (unsigned long)st,
+            (unsigned long)pr);
+}
+
+/* The parent's device id: 1 read; 0 not. */
+static int upg_redo_parent(const char *id, char *parent, size_t cap)
+{
+    char dev[INST_ID_CHARS];
+    DWORD dn;
+    DWORD up;
+
+    parent[0] = '\0';
+    if (api.Locate == NULL || api.Parent == NULL || api.DeviceId == NULL ||
+        cap < 2) {
+        return 0;
+    }
+    inst_copy(dev, id, sizeof(dev));
+    if (api.Locate(&dn, dev, 0) != INST_CR_SUCCESS ||
+        api.Parent(&up, dn, 0) != INST_CR_SUCCESS ||
+        api.DeviceId(up, parent, (ULONG)cap, 0) != INST_CR_SUCCESS) {
+        parent[0] = '\0';
+        return 0;
+    }
+    parent[cap - 1] = '\0';
+    return 1;
+}
+
+/* upg_each_device's visit: a moved UAS parent, present, still on xhciuas
+ * or on rdcuas and not started, noted (once). 1 noted or nothing to note;
+ * 0 not kept (no room, or the list not read or written). */
+static int upg_redo_scan_one(const char *id, const JRN_ENTRY *e)
+{
+    char binding[64];
+    ULONG st;
+    ULONG pr;
+    int s;
+
+    /* Its binding cleared by stage 1 (absent then) included: read as it
+     * is now. */
+    if (!inst_eq(e->Former, UPG_UAS_THEIRS)) {
+        return 1;
+    }
+    s = upg_status(id, &st, &pr);
+    if (s == UPG_ABSENT) {
+        return 1;
+    }
+    if (upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT) {
+        /* Present and its binding not read: noted, so that the removals
+         * wait for a reading. */
+        return upg_redo_note(id);
+    }
+    /* On xhciuas, on rdcuas and not started, or on rdcuas with its state
+     * not read (noted, so that the removals wait for a reading). */
+    if (inst_eq(binding, UPG_UAS_THEIRS) ||
+        (inst_eq(binding, UPG_UAS_OURS) && (s == 0 || s == UPG_UNREAD))) {
+        return upg_redo_note(id);
+    }
+    return 1;
+}
+
+static LEFT_IO upgLeftIo;
+
+/* The INF a drive on xhciuas was installed from (its driver key's InfPath,
+ * an oem*.inf), forced out of the driver store; said either way. */
+static int upg_redo_drop_inf(const char *id, const char *binding)
+{
+    char key[INST_PATH_CHARS];
+    char inf[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS * 2];
+    int ok;
+    int r;
+
+    /* On xhciuas: the INF its driver key names. On rdcuas: the one stage
+     * 1 recorded for it (the rollback's material), which Windows could
+     * choose for it at a restart. */
+    if (!(binding != NULL && inst_eq(binding, UPG_UAS_THEIRS) &&
+          upg_drv_key(id, key, sizeof(key)) == 1 &&
+          reg_text3(HKEY_LOCAL_MACHINE, key, "InfPath", inf,
+                    sizeof(inf)) > 0 &&
+          _strnicmp(inf, "oem", 3) == 0) &&
+        (!upg_moved_uas_inf(id, inf, sizeof(inf)) ||
+         _strnicmp(inf, "oem", 3) != 0)) {
+        logonly("upgrade: UAS drive %s: its xHCI98 INF not read\n", id);
+        return 0;
+    }
+    /* Only an INF that is xHCI98's now: a name Windows gave to another
+     * package since is never forced out (issue 0089 saw one reused). */
+    if (!inst_leftw_io(&upgLeftIo, upg_log) ||
+        strlen(upgLeftIo.Windir) + strlen(inf) + 6 > sizeof(path)) {
+        logonly("upgrade: UAS drive %s: the INF folder not read (%s)\n", id,
+                inf);
+        return 0;
+    }
+    sprintf(path, "%s\\INF\\%s", upgLeftIo.Windir, inf);
+    r = inst_left_inf_is_x98(&upgLeftIo, path);
+    if (r != 1) {
+        logonly("upgrade: UAS drive %s: %s %s\n", id, path,
+                r == 0 ? "is not xHCI98's, or is gone: nothing to take out" :
+                         "not read");
+        return r == 0;
+    }
+    ok = api.UninstallOem != NULL &&
+         api.UninstallOem(inf, INST_SUOI_FORCEDELETE, NULL);
+    logonly("upgrade: UAS drive %s: xHCI98's INF %s %s\n", id, inf,
+            ok ? "taken out of the driver store" : "not taken out");
+    return ok;
+}
+
+/* A mark set and kept: 1; 0 not kept (said). */
+static int upg_redo_mark(char *list, size_t cap, const char *id, char mark,
+                         const char *parent)
+{
+    if (!inst_upg_redo_set(list, cap, id, mark, parent)) {
+        logonly("upgrade: UAS drive %s: its state not recorded\n", id);
+        return 0;
+    }
+    return upg_redo_put(list);
+}
+
+/* Before xHCI98's removals: each drive noted, or whose removal was meant
+ * or made by a run cut before its parent was re-enumerated, that is
+ * present and still on xhciuas or on rdcuas and not started, has its
+ * device node removed (the intent recorded first, the removal after). 1 go
+ * on; 0 the removals wait (a list not read or not kept); JRN_REMOVE_RESTART
+ * a removal owes a restart. */
+static int upg_redo_remove(void)
+{
+    char list[UPG_REDO_CHARS];
+    char id[INST_ID_CHARS];
+    char parent[INST_ID_CHARS];
+    char binding[64];
+    char m;
+    ULONG st;
+    ULONG pr;
+    unsigned i;
+    int s;
+    int ok;
+    int owe = 0;
+
+    /* Each moved UAS parent read again here, so that one whose note the
+     * check could not keep is not lost. */
+    if (!upg_each_device(upg_redo_scan_one)) {
+        upg_log("upgrade: the UAS drives not read or not kept; the removals "
+                "wait");
+        return 0;
+    }
+    if (!upg_redo_read(list, sizeof(list))) {
+        return 0;
+    }
+    for (i = 0; inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                                  sizeof(parent)) != 0; i++) {
+        if (inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                              sizeof(parent)) < 0) {
+            upg_log("upgrade: a UAS drive to reinstall not read; the "
+                    "removals wait");
+            return 0;
+        }
+        if (m != UPG_REDO_NOTED && m != UPG_REDO_REMOVED &&
+            m != UPG_REDO_GONE) {
+            continue;
+        }
+        upg_redo_said(id, "before its reinstall");
+        s = upg_status(id, &st, &pr);
+        if (s == UPG_ABSENT) {
+            /* Unplugged, or its node already gone: its parent, or the
+             * whole tree, is re-enumerated after the removals. */
+            if (m != UPG_REDO_GONE &&
+                !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE, NULL)) {
+                return 0;
+            }
+            continue;
+        }
+        if (upg_binding(id, binding, sizeof(binding)) == JRN_PRESENT &&
+            s == 1 && !inst_eq(binding, UPG_UAS_THEIRS)) {
+            if (m == UPG_REDO_GONE || m == UPG_REDO_REMOVED) {
+                /* Removed by this package (or about to be, the run cut
+                 * between its intent and its outcome), and started again
+                 * (Windows installed it at a start, or after a cut
+                 * re-enumeration): its parent re-enumerated as planned,
+                 * its outcome read then. A drive that started on its own
+                 * after a cut before its removal is then said as
+                 * reinstalled; it works either way. */
+                if (m == UPG_REDO_REMOVED &&
+                    !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE,
+                                   NULL)) {
+                    return 0;
+                }
+                continue;
+            }
+            /* Started on a driver of its own since the check, or after a
+             * removal only meant: nothing removed, nothing said. */
+            logonly("upgrade: UAS drive %s started on %s since the check: "
+                    "left\n", id, binding);
+            if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_STARTED,
+                               NULL)) {
+                return 0;
+            }
+            continue;
+        }
+        /* Only the two cases the maintainers named are removed: still on
+         * xhciuas, or on rdcuas and not started. On another driver, or not
+         * read: left (one this package removed already is re-enumerated
+         * all the same). */
+        if (s == UPG_UNREAD ||
+            upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT ||
+            !(inst_eq(binding, UPG_UAS_THEIRS) ||
+              (inst_eq(binding, UPG_UAS_OURS) && s == 0))) {
+            if (s == UPG_UNREAD ||
+                upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT) {
+                /* Not read: neither removed nor taken as started; the
+                 * removals wait, and read it again at the next start. */
+                logonly("upgrade: UAS drive %s: its binding or state not "
+                        "read; the removals wait\n", id);
+                return owe ? JRN_REMOVE_RESTART : 0;
+            }
+            logonly("upgrade: UAS drive %s: state %d, not on xhciuas nor "
+                    "on rdcuas and not started: not removed\n", id, s);
+            if (m == UPG_REDO_GONE || m == UPG_REDO_REMOVED) {
+                if (m == UPG_REDO_REMOVED &&
+                    !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE,
+                                   NULL)) {
+                    return 0;
+                }
+            } else if (!upg_redo_mark(list, sizeof(list), id,
+                                      UPG_REDO_STARTED, NULL)) {
+                return 0;
+            }
+            continue;
+        }
+        if (m == UPG_REDO_GONE) {
+            /* Removed once already and back on a driver that does not
+             * work (Windows chose xhciuas again at a restart, its INF still
+             * there): not removed again, so that xHCI98's removals can go
+             * on; said, to be unplugged and plugged in again. */
+            logonly("upgrade: UAS drive %s: back without a working driver "
+                    "after its removal; not removed again\n", id);
+            if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_REPLUG,
+                               NULL)) {
+                return 0;
+            }
+            continue;
+        }
+        if (m == UPG_REDO_NOTED || parent[0] == '\0') {
+            upg_redo_parent(id, parent, sizeof(parent));
+        }
+        /* The intent recorded before the node goes; a run cut before the
+         * removal is recorded reads the drive again. */
+        if (!inst_upg_redo_set(list, sizeof(list), id, UPG_REDO_REMOVED,
+                               parent) &&
+            !inst_upg_redo_set(list, sizeof(list), id, UPG_REDO_REMOVED,
+                               "")) {
+            logonly("upgrade: UAS drive %s: its removal not recorded; not "
+                    "removed\n", id);
+            if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_REPLUG,
+                               NULL)) {
+                return 0;
+            }
+            continue;
+        }
+        if (!upg_redo_put(list)) {
+            logonly("upgrade: UAS drive %s: its removal not recorded; not "
+                    "removed; the removals wait\n", id);
+            return 0;
+        }
+        /* The restart taken as owed before the removal, and taken back
+         * only where Windows answers without one: a run cut after a
+         * removal that owes a restart goes on only after it. */
+        if (upgRedoIo == NULL || !upgRedoIo->MarkerMake(upgRedoIo->Ctx)) {
+            /* A marker made in part is taken back when it is next read
+             * (it has no line); one there already is left as it is. */
+            upg_log("upgrade: the boot marker not made; the removals wait");
+            return 0;
+        }
+        /* xHCI98's UAS INF the drive was installed from taken out of the
+         * driver store first, so that Windows cannot choose xhciuas for it
+         * again, at a restart the removal may owe either.
+         * No rollback follows a checked journal (section 11). */
+        if (!upg_redo_drop_inf(id, binding)) {
+            /* Not removed while Windows could still choose xhciuas for it
+             * at a restart the removal may owe: said, to be unplugged and
+             * plugged in again; xHCI98's removals go on as before. */
+            upg_redo_said(id, "left, its xHCI98 INF not taken out");
+            if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_REPLUG,
+                               NULL)) {
+                /* The marker made above stays: the restart is owed. */
+                return JRN_REMOVE_RESTART;
+            }
+            if (!owe && !upgRedoIo->MarkerDrop(upgRedoIo->Ctx)) {
+                owe = 1;        /* not taken back: the restart stays */
+            }
+            continue;
+        }
+        upgRedoForce = 1;
+        ok = upg_entry_remove(id, 0);
+        upgRedoForce = 0;
+        if (ok && !flagRestart) {
+            HKEY ek;
+
+            /* Removed only when the configuration manager says the node is
+             * no more (a node not found in a list is not proof), and the
+             * device tree's keys made durable before "gone" is kept;
+             * otherwise the restart is taken as owed. */
+            if (upg_status(id, &st, &pr) != UPG_ABSENT) {
+                logonly("upgrade: UAS drive %s: still there after its "
+                        "removal\n", id);
+                ok = 0;
+            } else if (!envNow.Nt) {
+                /* 98 SE and ME: the registry is written at shutdown. */
+            } else if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                                     "SYSTEM\\CurrentControlSet\\Enum", 0,
+                                     KEY_READ, &ek) != ERROR_SUCCESS) {
+                flagRestart = 1;
+            } else {
+                if (RegFlushKey(ek) != ERROR_SUCCESS) {
+                    flagRestart = 1;
+                }
+                RegCloseKey(ek);
+            }
+        }
+        logonly("upgrade: UAS drive %s: device node %s%s; parent %s\n", id,
+                ok ? "removed" : "not removed",
+                flagRestart ? " at the restart" : "",
+                parent[0] != '\0' ? parent : "(not read: the whole tree)");
+        if (!ok && !flagRestart) {
+            upg_redo_said(id, "after its removal failed");
+        }
+        /* The outcome kept before the marker is taken back: removed (now
+         * or at the restart), or still there on the driver it had, said,
+         * to be unplugged and plugged in again, never re-enumerated as if
+         * reinstalled. Not kept: the marker stays, and the restart with
+         * it. */
+        if (!upg_redo_mark(list, sizeof(list), id,
+                           (char)(ok || flagRestart ? UPG_REDO_GONE :
+                                                      UPG_REDO_REPLUG),
+                           NULL)) {
+            return JRN_REMOVE_RESTART;
+        }
+        if (flagRestart) {
+            /* The other drives go on in this pass: one restart for all. */
+            owe = 1;
+            flagRestart = 0;
+        } else if (!owe && !upgRedoIo->MarkerDrop(upgRedoIo->Ctx)) {
+            upg_log("upgrade: the boot marker not taken back; restart "
+                    "Windows");
+            owe = 1;
+        }
+    }
+    if (owe) {
+        flagRestart = 1;
+        return JRN_REMOVE_RESTART;
+    }
+    return 1;
+}
+
+/* Before any drive is re-enumerated: 1 when none waits for it, or when
+ * xhciuas's service is gone (or marked for deletion, so it cannot start)
+ * and the INF folder holds no INF of xHCI98's, so that Windows cannot pick
+ * xhciuas again; 0 not (said). */
+static LEFT_IO upgLeftIo;
+static int upg_redo_ready(void)
+{
+    char list[UPG_REDO_CHARS];
+    char id[INST_ID_CHARS];
+    char parent[INST_ID_CHARS];
+    char m;
+    unsigned i;
+    int waits = 0;
+    int infs;
+    int svc;
+
+    if (!upg_redo_read(list, sizeof(list))) {
+        return 0;
+    }
+    for (i = 0; inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                                  sizeof(parent)) == 1; i++) {
+        if (m == UPG_REDO_REMOVED || m == UPG_REDO_GONE) {
+            waits = 1;
+        }
+    }
+    if (!waits) {
+        return 1;
+    }
+    svc = envNow.Nt ? upg_svc_gone(UPG_UAS_THEIRS) : 1;
+    infs = inst_leftw_io(&upgLeftIo, upg_log) ? inst_left_x98_infs(&upgLeftIo)
+                                              : -1;
+    if (svc != 1 || infs != 0) {
+        logonly("upgrade: UAS drives wait: the xhciuas service %s, %d of "
+                "xHCI98's INFs left (-1: not read); tried again\n",
+                svc == 1 ? "gone" : svc == 0 ? "still there" : "not read",
+                infs);
+        return 0;
+    }
+    logonly("upgrade: UAS drives ready: the xhciuas service gone, no INF of "
+            "xHCI98's left\n");
+    return 1;
+}
+
+/* After xHCI98's removals ended: each drive removed has its parent (or the
+ * whole tree) re-enumerated, then is sampled until it starts or the bound
+ * passes; its binding, status and problem code said after. */
+static int upg_redo_reenum(void)
+{
+    char list[UPG_REDO_CHARS];
+    char id[INST_ID_CHARS];
+    char parent[INST_ID_CHARS];
+    char binding[64];
+    char bot[INST_ID_CHARS + 8];
+    int viaBot;
+    char m;
+    DWORD dn;
+    DWORD cr;
+    ULONG st;
+    ULONG pr;
+    unsigned i;
+    int t;
+    int s;
+
+    if (!upg_redo_read(list, sizeof(list))) {
+        return 0;
+    }
+    for (i = 0; inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                                  sizeof(parent)) != 0; i++) {
+        if (inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                              sizeof(parent)) < 0 ||
+            m != UPG_REDO_GONE) {
+            continue;
+        }
+        cr = 0xFFFFFFFFUL;
+        if (api.Locate != NULL && api.Reenum != NULL) {
+            if (parent[0] == '\0' ||
+                api.Locate(&dn, parent, 0) != INST_CR_SUCCESS) {
+                cr = api.Locate(&dn, NULL, 0);
+            } else {
+                cr = INST_CR_SUCCESS;
+            }
+            if (cr == INST_CR_SUCCESS) {
+                cr = api.Reenum(dn, 0x1UL /* CM_REENUMERATE_SYNCHRONOUS */);
+            }
+        }
+        logonly("upgrade: UAS drive %s: %s re-enumerated: 0x%08lX\n", id,
+                parent[0] != '\0' ? parent : "the whole tree",
+                (unsigned long)cr);
+        /* Works: started, on a driver that is not xhciuas. */
+        viaBot = 0;
+        s = UPG_UNREAD;
+        for (t = 0; t < UPG_SETTLE_S; t++) {
+            if (api.WaitInstall != NULL) {
+                api.WaitInstall(1000UL);
+            }
+            s = upg_status(id, &st, &pr);
+            if (s == 1 &&
+                (upg_binding(id, binding, sizeof(binding)) != JRN_PRESENT ||
+                 inst_eq(binding, UPG_UAS_THEIRS))) {
+                s = 0;
+            }
+            /* Streamless, this package's hub reports the drive under its
+             * Bulk-Only identity, its instance id with "&BOT" (issue
+             * 0089): started there on a driver other than xhciuas, it
+             * works. */
+            if (s != 1 && strlen(id) + 5 < sizeof(bot)) {
+                strcpy(bot, id);
+                strcat(bot, "&BOT");
+                if (upg_status(bot, &st, &pr) == 1 &&
+                    upg_binding(bot, binding, sizeof(binding)) ==
+                        JRN_PRESENT &&
+                    !inst_eq(binding, UPG_UAS_THEIRS)) {
+                    s = 1;
+                    viaBot = 1;
+                }
+            }
+            if (s == 1) {
+                break;
+            }
+            Sleep(1000);
+        }
+        upg_redo_said(id, "after its reinstall");
+        if (viaBot) {
+            upg_redo_said(bot, "after its reinstall, its Bulk-Only identity");
+        }
+        /* The outcome kept, or the removals answer left and the trigger
+         * stays, so that it is read again. */
+        if (!upg_redo_mark(list, sizeof(list), id,
+                           (char)(s == 1 ? UPG_REDO_WORKS : UPG_REDO_REPLUG),
+                           NULL)) {
+            return 0;
+        }
+        logonly("upgrade: UAS drive %s %s\n", id,
+                s == 1 ? "reinstalled by Windows" :
+                         "has no working driver: unplug it and plug it in "
+                         "again");
+    }
+    return 1;
+}
+
+/* JRN_OPS.Said: the drives, for the done result. */
+static void upg_op_said(void *ctx, char *buf, size_t cap)
+{
+    char list[UPG_REDO_CHARS];
+
+    (void)ctx;
+    buf[0] = '\0';
+    if (upg_redo_read(list, sizeof(list))) {
+        inst_upg_redo_said(list, buf, cap);
+    }
+}
+
 static int upg_uas_check(const char *id, int cleared, int undo)
 {
     char binding[64];
-    int status;
+    ULONG st = 0;
+    ULONG pr = 0;
+    int read;
+    int status = UPG_UNREAD;
     int t;
+    int r;
 
+    binding[0] = '\0';
     for (t = 0; t < UPG_SETTLE_S; t++) {
-        if (upg_binding(id, binding, sizeof(binding)) == JRN_PRESENT) {
-            if (cleared && strcmp(binding, "-") == 0) {
-                /* SetupX can still offer its driver search at logon. */
+        read = upg_binding(id, binding, sizeof(binding)) == JRN_PRESENT;
+        if (!read) {
+            binding[0] = '\0';
+        }
+        if (read && cleared && strcmp(binding, "-") == 0) {
+            /* SetupX can still offer its driver search at logon. */
+            return 1;
+        }
+        status = upg_status(id, &st, &pr);
+        if (undo) {
+            if (read && (status == UPG_ABSENT || status == 1) &&
+                inst_eq(binding, UPG_UAS_THEIRS) && upg_drv_same(id) &&
+                upg_version_now_ok(id)) {
                 return 1;
             }
-            status = upg_started(id);
-            if ((status == UPG_ABSENT || status == 1) &&
-                inst_eq(binding, undo ? UPG_UAS_THEIRS : UPG_UAS_OURS) &&
-                (!undo || (upg_drv_same(id) && upg_version_now_ok(id)))) {
+        } else {
+            /* The maintainers' "Accept, log, no rollback" (design record
+             * 0056, section 10). */
+            r = inst_upg_uas_sample(read ? binding : NULL,
+                                    status == 1 ? UPG_DEV_STARTED :
+                                    status == 0 ? UPG_DEV_NOT_STARTED :
+                                    status == UPG_ABSENT ? UPG_DEV_ABSENT :
+                                    UPG_DEV_UNREAD,
+                                    t + 1 == UPG_SETTLE_S);
+            if (r == UPG_UAS_PASSED) {
+                logonly("upgrade: check: UAS parent %s passed: binding %s, "
+                        "state %d, status 0x%08lX, problem %lu\n", id,
+                        binding[0] != '\0' ? binding : "(not read)", status,
+                        (unsigned long)st, (unsigned long)pr);
+                return 1;
+            }
+            if (r == UPG_UAS_ACCEPTED) {
+                logonly("upgrade: check: UAS parent %s accepted, not started "
+                        "on %s: binding %s, state %d, status 0x%08lX, "
+                        "problem %lu\n", id, UPG_UAS_OURS,
+                        binding[0] != '\0' ? binding : "(none)", status,
+                        (unsigned long)st, (unsigned long)pr);
+                return 1;
+            }
+            if (r == UPG_UAS_REINSTALL) {
+                /* The maintainers' decision refining Q2258: reinstalled
+                 * by Windows after xHCI98's removals, no rollback. */
+                logonly("upgrade: check: UAS parent %s not working on %s: "
+                        "binding %s, state %d, status 0x%08lX, problem %lu; "
+                        "noted, no rollback; the removals read it again "
+                        "and have Windows reinstall it if it is on xhciuas, "
+                        "or on rdcuas and not started\n", id, UPG_UAS_OURS,
+                        binding[0] != '\0' ? binding : "(not read)", status,
+                        (unsigned long)st, (unsigned long)pr);
+                upg_redo_note(id);
                 return 1;
             }
         }
         Sleep(1000);
     }
-    logonly("upgrade: UAS parent %s did not read back on %s\n", id,
-            undo ? UPG_UAS_THEIRS : UPG_UAS_OURS);
+    logonly("upgrade: UAS parent %s did not read back on %s: binding %s, "
+            "state %d, status 0x%08lX, problem %lu\n", id,
+            undo ? UPG_UAS_THEIRS : UPG_UAS_OURS,
+            binding[0] != '\0' ? binding : "(not read)", status,
+            (unsigned long)st, (unsigned long)pr);
     return 0;
 }
 
@@ -46797,7 +47527,7 @@ static int upg_entry_remove(const char *id, int legacy)
     int unit = inst_upg_x98_uas_child(id);
     int ok;
 
-    if (!legacy && (envNow.Nt || !unit)) {
+    if (!legacy && !upgRedoForce && (envNow.Nt || !unit)) {
         int s = upg_started(id);
 
         if (s == 1 || s == UPG_UNREAD) {
@@ -47383,7 +48113,23 @@ static int upg_op_remove(void *ctx)
     if (upgFinLog != NULL) {
         front.Log = upg_fin_line;
     }
-    r = upg_remove_steps();
+    /* A UAS drive to reinstall (record 0056, section 11): its node removed
+     * before xHCI98's removals, its parent re-enumerated only once they
+     * ended, xhciuas's service and INF gone. */
+    r = upg_redo_remove();
+    if (r == 1) {
+        r = upg_remove_steps();
+        if (r != 0 && r != JRN_REMOVE_RESTART) {
+            if (upg_redo_ready()) {
+                if (!upg_redo_reenum()) {
+                    r = 0;
+                }
+            } else {
+                /* A drive waits; the removals are tried again. */
+                r = 0;
+            }
+        }
+    }
     upgRmCounted = 1;
     upg_rm_text(t, sizeof(t));
     if (!upg_ours_put(UPG_RM_LEFT, t)) {
@@ -47785,13 +48531,25 @@ static int upg_op_remove_ours(void *ctx)
     return r;
 }
 
-static void upg_op_left(void *ctx, char *buf, size_t cap)
+static void upg_op_left_base(char *buf, size_t cap)
 {
     char t[200];
 
-    (void)ctx;
     if (upgOursLeft) {
         inst_copy(buf, "this package's own removal (see the log)", cap);
+        return;
+    }
+    if (upgMaterialGone[0] == '\0' &&
+        upg_ours_get(UPG_MAT_GONE, t, sizeof(t)) == 1) {
+        inst_copy(upgMaterialGone, t, sizeof(upgMaterialGone));
+    }
+    if (upgMaterialGone[0] != '\0' && cap > 0) {
+        /* Draft wording (issue 0089). */
+        _snprintf(buf, cap - 1, "xHCI98 cannot be put back: its INF %s, "
+                  "or a file it names, is missing, changed or not read; the "
+                  "USB devices not put back stay on RDC USB (see the log)",
+                  upgMaterialGone);
+        buf[cap - 1] = '\0';
         return;
     }
     if (upgRmCounted) {
@@ -47809,6 +48567,127 @@ static void upg_op_left(void *ctx, char *buf, size_t cap)
     inst_copy(buf, "no counts of the removals (see the log)", cap);
 }
 
+/* JRN_OPS.Left: what is left, then each UAS drive whose reinstall did not
+ * end, to be unplugged and plugged in again (record 0056, section 11). */
+static void upg_op_left(void *ctx, char *buf, size_t cap)
+{
+    char list[UPG_REDO_CHARS];
+    char id[INST_ID_CHARS];
+    char parent[INST_ID_CHARS];
+    char drives[300];
+    char m;
+    unsigned i;
+    size_t n;
+
+    (void)ctx;
+    upg_op_left_base(buf, cap);
+    if (cap == 0 || !upg_redo_read(list, sizeof(list)) || list[0] == '\0') {
+        return;
+    }
+    for (i = 0; inst_upg_redo_get(list, i, &m, id, sizeof(id), parent,
+                                  sizeof(parent)) == 1; i++) {
+        if (m == UPG_REDO_NOTED || m == UPG_REDO_REMOVED ||
+            m == UPG_REDO_GONE) {
+            inst_upg_redo_set(list, sizeof(list), id, UPG_REDO_REPLUG, NULL);
+        }
+    }
+    n = strlen(buf);
+    if (n + 3 < cap && inst_upg_redo_said(list, drives,
+                                          sizeof(drives) < cap - n - 2 ?
+                                          sizeof(drives) : cap - n - 2)) {
+        if (n > 0) {
+            strcat(buf, "; ");
+        }
+        strcat(buf, drives);
+    }
+}
+
+/* The registrations put back last (design record 0056, section 10). */
+static int upg_op_late(void *ctx, int kind, const char *target)
+{
+    (void)ctx;
+    return inst_upg_late_target(kind, target);
+}
+
+/* JRN_OPS.Theirs: a late entry's data as read now still xHCI98's. The
+ * Run value (and 98 SE and ME's Run-) while it starts xHCI98's Tree; the
+ * start-up approval and the uninstall entry always, by their names;
+ * msconfig's copy while it has no command yet, or its command starts
+ * xHCI98's Tree (a command that cannot be read is not known to be). */
+static int upg_op_theirs(void *ctx, int kind, const char *target,
+                         const char *data)
+{
+    char cmd[INST_PATH_CHARS];
+    const char *bar = strchr(target, '|');
+    int r;
+
+    (void)ctx;
+    if (kind == JRN_K_VALUE) {
+        if (bar == NULL || !inst_eq(bar + 1, UPG_TREE_NAME) ||
+            _strnicmp(target, UPG_TREE_APPROVED,
+                      strlen(UPG_TREE_APPROVED)) == 0) {
+            return 1;
+        }
+        /* The value's data as journalled: its type letter, ':', then
+         * the text. */
+        if (strlen(data) < 2 || data[1] != ':') {
+            return 0;
+        }
+        return inst_x98_run_is_theirs(data + 2);
+    }
+    if (strcmp(target, "key|" UPG_TREE_OFF_NT) != 0) {
+        return 1;
+    }
+    r = inst_upg_copy_text(data, "command", cmd, sizeof(cmd));
+    if (r == 0) {
+        return 1;               /* no command yet: put back in part */
+    }
+    return r > 0 && inst_x98_run_is_theirs(cmd);
+}
+
+/* JRN_OPS.Sweep: the safety net's last step. xHCI98's Tree value at login
+ * (HKLM Run, "xHCI98 USB Tree") that starts its Tree is taken out even
+ * where no journal entry names it (absent at stage 1, written again
+ * since). 1 none left; 0 one left (said). */
+static int upg_op_sweep(void *ctx)
+{
+    static const char run[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    char cmd[INST_PATH_CHARS];
+    HKEY k;
+    LONG e;
+    int r;
+
+    (void)ctx;
+    r = reg_text3(HKEY_LOCAL_MACHINE, run, UPG_TREE_NAME, cmd, sizeof(cmd));
+    if (r == 0) {
+        return 1;
+    }
+    if (r < 0) {
+        upg_log("upgrade rollback: xHCI98's Tree value not read");
+        return 0;
+    }
+    if (!inst_x98_run_is_theirs(cmd)) {
+        return 1;               /* another program's, by that name */
+    }
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, run, 0, KEY_SET_VALUE | KEY_READ,
+                      &k);
+    if (e != ERROR_SUCCESS) {
+        upg_log("upgrade rollback: xHCI98's Tree value not taken out");
+        return 0;
+    }
+    e = RegDeleteValueA(k, UPG_TREE_NAME);
+    if ((e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND) ||
+        RegFlushKey(k) != ERROR_SUCCESS) {
+        RegCloseKey(k);
+        upg_log("upgrade rollback: xHCI98's Tree value not taken out");
+        return 0;
+    }
+    RegCloseKey(k);
+    upg_log("upgrade rollback: xHCI98's Tree value, not in the journal, "
+            "taken out, the drivers not all back");
+    return 1;
+}
+
 static void upg_ops_fill(JRN_OPS *ops, JRNW_DEV *dev)
 {
     memset(ops, 0, sizeof(*ops));
@@ -47819,6 +48698,14 @@ static void upg_ops_fill(JRN_OPS *ops, JRNW_DEV *dev)
     ops->RemoveOurs = upg_op_remove_ours;
     ops->Left = upg_op_left;
     ops->RestoreUnbound = !envNow.Nt;
+    ops->Late = upg_op_late;
+    ops->Said = upg_op_said;
+    ops->Theirs = upg_op_theirs;
+    ops->Sweep = upg_op_sweep;
+    /* Each run's own (a rollback stops at the first device it cannot put
+     * back, so one set names that run's cause). */
+    upgMaterialGone[0] = 0;
+    upgRedoMem[0] = 0;
     memset(dev, 0, sizeof(*dev));
     dev->Read = upg_dev_read;
     dev->Apply = upg_dev_apply;
@@ -47896,6 +48783,7 @@ static int upg_take_up(void)
         upgW.Io.ResultDel(upgW.Io.Ctx);
         return -1;
     }
+    inst_upg_io(&upgW.Io);
     t = inst_jrn_take_up(&upgJ, &upgW.Io, &upgOps, JRN_BY_SETUP);
     if (t == JRN_T_NONE) {
         return -1;
@@ -47911,6 +48799,17 @@ static int upg_take_up(void)
         code = inst_jrn_exit(&upgJ, t);
         refusal_out("An upgrade from xHCI98 stopped after three attempts (%s); see "
             "the log.\n", inst_jrn_state_name(upgJ.State));
+        /* What is left, as the result says it (issue 0089): the material
+         * gone among it. */
+        {
+            char left[400];
+
+            left[0] = '\0';
+            upg_op_left(NULL, left, sizeof(left));
+            if (left[0] != '\0') {
+                refusal_out("Left: %s.\n", left);
+            }
+        }
         if (inst_upg_offer_here(instWindow, opts.Yes, instUnattended)) {
             char ans[16];
 
@@ -48524,6 +49423,18 @@ static int upg_stage1(void)
             "(see the log).\n");
         return 0;
     }
+    /* Step 9's registrations before any device changes (design record
+     * 0056, section 10): xHCI98's Tree asked to quit, then its value at
+     * login, its turned-off copies and the uninstall entry taken out, so
+     * that a rollback that cannot put a device back has their entries to
+     * take out again. */
+    inst_upgw_tree_close(envNow.Nt, envNow.Major, upg_log);
+    n = inst_upg_tail_part(envNow.Nt, 1, steps, UPG_CTL_MAX + UPG_TAIL_MAX);
+    if (!inst_upg_stage1(&upgJ, steps, n, NULL, &changed, why,
+                         sizeof(why))) {
+        out("The upgrade stopped: %s\n", why);
+        return 0;
+    }
     /* Steps 4 to 6 (record 0056, section 8): the mark service kept from
      * starting and stopped; then every filter list naming one of xHCI98's
      * filters (the marks, the bridges' and the root buses') without it,
@@ -48561,8 +49472,8 @@ static int upg_stage1(void)
         out("The upgrade stopped: %s\n", why);
         return 0;
     }
-    /* Step 5's host interfaces with step 7's controllers, then step 8 and
-     * 9 (xHCI98's Tree asked to quit first). */
+    /* Step 5's host interfaces with step 7's controllers, then step 8
+     * (step 9's registrations went first, above). */
     n = 0;
     for (i = 0; i < upgCtlCount; i++) {
         steps[n].Rule = upgCtlCm[i] ? UPG_R_HOSTIF : UPG_R_DEVICE;
@@ -48576,8 +49487,7 @@ static int upg_stage1(void)
         out("The upgrade stopped: %s\n", why);
         return 0;
     }
-    inst_upgw_tree_close(envNow.Nt, envNow.Major, upg_log);
-    n = inst_upg_tail_steps(envNow.Nt, steps, UPG_TAIL_MAX);
+    n = inst_upg_tail_part(envNow.Nt, 0, steps, UPG_TAIL_MAX);
     ctx.Windir = NULL;
     ctx.X98Dir = NULL;
     if (inst_jrnw_windows_dir(key, sizeof(key))) {
@@ -48849,6 +49759,11 @@ int inst_uas_finish_9x(unsigned long nonce, void (*log)(const char *line))
     }
     inst_upg_unlock();
     return 0;
+}
+
+void inst_upg_io(const JRN_IO *io)
+{
+    upgRedoIo = io;
 }
 
 int inst_upg_ops(JRN_OPS *ops, JRNW_DEV *dev, char *installDir, size_t cap,

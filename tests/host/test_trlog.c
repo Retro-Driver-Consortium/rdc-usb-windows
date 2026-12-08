@@ -599,6 +599,161 @@ static void test_usb2_hold(void)
                        "and plug it in again.") == 0, "USB 2 balloon text");
 }
 
+/* ---- the controller's xHCI version (task 12.10, design record 0256) ---- */
+
+static char hv[200];
+
+static const char *hci_line(int answered, const XHCIHC_COUNTERS *c,
+                            size_t n)
+{
+    tr_hci_version_text(answered, (const unsigned char *)c, n, hv,
+                        sizeof(hv));
+    return hv;
+}
+
+/* A start that read the register: reg as read, eff decoded, override
+ * whether RdcUsbQemuHciVersion stood in. */
+static void hci_block(XHCIHC_COUNTERS *c, ULONG reg, ULONG eff, int override)
+{
+    memset(c, 0, sizeof(*c));
+    c->HciVersions = (reg & 0xFFFFUL) | ((eff & 0xFFFFUL) << 16);
+    c->HciAccept096Value = 0xFFFFFFFFUL;
+    c->HciVersionPolicy = 0x0096UL | (2UL << 16) | TR_HCI_POLICY_READ |
+                          (override ? TR_HCI_POLICY_OVERRIDE : 0UL);
+}
+
+static void test_hci_version(void)
+{
+    static XHCIHC_COUNTERS c;
+    char d[16];
+    size_t whole = sizeof(c);
+
+    CHECK_EQ(TR_HCW_HCI_VERSIONS * 4, offsetof(XHCIHC_COUNTERS, HciVersions),
+             "hv: HciVersions' word");
+    CHECK_EQ(TR_HCW_HCI_POLICY * 4,
+             offsetof(XHCIHC_COUNTERS, HciVersionPolicy), "hv: the policy's");
+    /* The Tree's own numbers held to the values the snapshot's "controller
+     * version" section uses (rdcu_tr_snap.c, SNAP_VERSION_AT and its two
+     * bits) and rdc-usb-core's XHCI_VERSION_POLICY_OVERRIDE and _READ
+     * give; those definitions are not linked here. */
+    CHECK_EQ(TR_HCW_HCI_VERSIONS, 173, "hv: word 173");
+    CHECK_EQ(TR_HCW_HCI_POLICY, 175, "hv: word 175");
+    CHECK_EQ(TR_HCI_POLICY_OVERRIDE, 1UL << 20, "hv: bit 20");
+    CHECK_EQ(TR_HCI_POLICY_READ, 1UL << 21, "hv: bit 21");
+
+    /* The digits, binary-coded decimal. */
+    CHECK(tr_hci_bcd(0x0096UL, d, sizeof(d)) && strcmp(d, "0.96") == 0,
+          "hv: 0096h is 0.96");
+    CHECK(tr_hci_bcd(0x0100UL, d, sizeof(d)) && strcmp(d, "1.00") == 0,
+          "hv: 0100h is 1.00");
+    CHECK(tr_hci_bcd(0x0110UL, d, sizeof(d)) && strcmp(d, "1.10") == 0,
+          "hv: 0110h is 1.10");
+    CHECK(tr_hci_bcd(0x0120UL, d, sizeof(d)) && strcmp(d, "1.20") == 0,
+          "hv: 0120h is 1.20");
+    CHECK(!tr_hci_bcd(0x01A0UL, d, sizeof(d)) && d[0] == '\0',
+          "hv: a digit past 9 is no version");
+    CHECK(!tr_hci_bcd(0xFFFFUL, d, sizeof(d)), "hv: FFFFh is no version");
+    CHECK(!tr_hci_bcd(0x10000UL, d, sizeof(d)), "hv: past 16 bits");
+    CHECK(!tr_hci_bcd(0x0100UL, NULL, sizeof(d)), "hv: no buffer");
+    CHECK(!tr_hci_bcd(0x0100UL, d, 0), "hv: no room");
+    CHECK(!tr_hci_bcd(0x0100UL, d, 4) && d[0] == '\0',
+          "hv: one byte too short");
+    CHECK(tr_hci_bcd(0x0100UL, d, 5) && strcmp(d, "1.00") == 0,
+          "hv: room just enough");
+    CHECK(!tr_hci_bcd(0x1000UL, d, 5) && d[0] == '\0',
+          "hv: two major digits, one byte too short");
+    CHECK(tr_hci_bcd(0x1000UL, d, 6) && strcmp(d, "10.00") == 0,
+          "hv: two major digits");
+
+    /* Each version a controller reports. */
+    hci_block(&c, 0x0096UL, 0x0096UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole), "xHCI 0.96") == 0, "hv: 0.96");
+    hci_block(&c, 0x0100UL, 0x0100UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole), "xHCI 1.00") == 0, "hv: 1.00");
+    hci_block(&c, 0x0110UL, 0x0110UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole), "xHCI 1.10") == 0, "hv: 1.10");
+    hci_block(&c, 0x0120UL, 0x0120UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole), "xHCI 1.20") == 0, "hv: 1.20");
+
+    /* The test build's override: both, the decoded one first. */
+    hci_block(&c, 0x0100UL, 0x0096UL, 1);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI 0.96 (set by RdcUsbQemuHciVersion; the controller "
+                 "reports xHCI 1.00)") == 0, "hv: the override");
+    /* A difference with no override recorded is said too. */
+    hci_block(&c, 0x0110UL, 0x0100UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI 1.00 (the register reads 0110h)") == 0,
+          "hv: a difference, no override");
+    /* Not decoding: FFFFh, never "xHCI FF.FF". */
+    hci_block(&c, 0xFFFFUL, 0xFFFFUL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI; version not known (HCIVERSION reads FFFFh: the "
+                 "controller is not decoding)") == 0, "hv: FFFFh");
+    c.HciVersions = 0xFFFFFFFFUL;
+    c.HciVersionPolicy = 0xFFFFFFFFUL;
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI; version not read (the controller's start ended "
+                 "before it)") == 0, "hv: refused before the settings");
+    hci_block(&c, 0x0100UL, 0x0100UL, 0);
+    c.HciVersionPolicy &= ~TR_HCI_POLICY_READ;
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI; version not read (the controller's start ended "
+                 "before it)") == 0, "hv: refused before step 0c");
+    hci_block(&c, 0x01A0UL, 0x01A0UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI; version not known (HCIVERSION reads 01A0h, not a "
+                 "version number)") == 0, "hv: the register not BCD");
+    hci_block(&c, 0x0100UL, 0x01A0UL, 0);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "01A0h, not a version number (the register reads 0100h)")
+          == 0, "hv: a decoded value not BCD");
+    hci_block(&c, 0x0100UL, 0x01A0UL, 1);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "01A0h, not a version number (set by RdcUsbQemuHciVersion; "
+                 "the controller reports xHCI 1.00)") == 0,
+          "hv: an override not BCD");
+    hci_block(&c, 0xFFFFUL, 0x0096UL, 1);
+    CHECK(strcmp(hci_line(1, &c, whole),
+                 "xHCI 0.96 (set by RdcUsbQemuHciVersion; the controller "
+                 "reports FFFFh, not decoding)") == 0,
+          "hv: an override over all ones");
+
+    /* What the answer did not carry. */
+    hci_block(&c, 0x0100UL, 0x0100UL, 0);
+    CHECK(strcmp(hci_line(1, &c, (TR_HCW_HCI_POLICY + 1) * 4),
+                 "xHCI 1.00") == 0, "hv: a block just long enough");
+    CHECK(strcmp(hci_line(1, &c, TR_HCW_HCI_POLICY * 4),
+                 "xHCI; version not known (this rdcuxhci.sys does not "
+                 "report it)") == 0, "hv: a block one word short");
+    CHECK(strcmp(hci_line(1, &c, TR_HCW_HCI_VERSIONS * 4),
+                 "xHCI; version not known (this rdcuxhci.sys does not "
+                 "report it)") == 0, "hv: a driver before 38.11");
+    CHECK(strcmp(hci_line(1, &c, 0),
+                 "xHCI; version not known while the driver's logging level "
+                 "is Off") == 0, "hv: level Off");
+    CHECK(strcmp(hci_line(1, NULL, whole),
+                 "xHCI; version not known while the driver's logging level "
+                 "is Off") == 0, "hv: no block");
+    CHECK(strcmp(hci_line(0, &c, whole),
+                 "xHCI; version not known (the driver did not answer)") == 0,
+          "hv: no answer");
+
+    /* Another driver's controller. */
+    tr_hci_other_text("USBXHCI", hv, sizeof(hv));
+    CHECK(strcmp(hv, "xHCI; version not known (USBXHCI does not report it "
+                     "to this tool)") == 0, "hv: usbxhci");
+    tr_hci_other_text("xhci98", hv, sizeof(hv));
+    CHECK(strcmp(hv, "xHCI; version not known (xhci98 does not report it "
+                     "to this tool)") == 0, "hv: xhci98");
+    tr_hci_other_text("driver not read", hv, sizeof(hv));
+    CHECK(strcmp(hv, "xHCI; version not known (only rdcuxhci reports it to "
+                     "this tool)") == 0, "hv: no driver read");
+    tr_hci_other_text(NULL, hv, sizeof(hv));
+    CHECK(strcmp(hv, "xHCI; version not known (only rdcuxhci reports it to "
+                     "this tool)") == 0, "hv: none");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -611,6 +766,7 @@ int main(void)
     test_usb2_hold();
     test_counters();
     test_msg4_irq();
+    test_hci_version();
 
     printf("\n%d checks, %d failures\n", checks, failures);
     return failures;

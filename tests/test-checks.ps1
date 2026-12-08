@@ -3152,6 +3152,13 @@ foreach ($scope in @("98-up", "full")) {
     }
     if ($scope -eq "full") {
         Write-Text (Join-Path $verifyTree "boot/readme.txt") @("fixture")
+        # A full download carries Windows 95 and NT 3.1 to 4.0 (the
+        # verifier's OLDER_BASE); the 98-up fixture build makes neither.
+        foreach ($family in @("95", "nt3-4")) {
+            foreach ($name in @("rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys", "rdcuusbd.sys")) {
+                Write-Text (Join-Path $verifyTree "$family/$name") @("fixture")
+            }
+        }
     }
     # The pinned UAS catalog of nt-x64 is part of a 0.1.5.0 download (the
     # verifier's UAS_FAMILY); the unsigned fixture build makes none.
@@ -3434,14 +3441,15 @@ Test-Case "noboot accepts the carried older systems in its downloads check" `
 $nobootDeny = [IO.File]::ReadAllText((Join-Path $repo "scripts/release-scope-deny-noboot.txt"))
 Test-Fact "noboot permits the 95 payload" ("95/rdcuxhci.inf" -notmatch $nobootDeny)
 Test-Fact "noboot permits the nt3-4 payload" ("nt3-4/rdcuxhci.inf" -notmatch $nobootDeny)
-Test-Fact "noboot permits a class file for Windows 95 and NT 3.1 to 4.0" (("USBDRV/storage/95/rdcumsc.sys" -notmatch $nobootDeny) -and ("USBDRV/serial/nt3-4/rdcuser.sys" -notmatch $nobootDeny))
+Test-Fact "noboot permits a class file for Windows 95 and NT 3.1 to 4.0" (("USBDRV/printer/95/rdcuprn.sys" -notmatch $nobootDeny) -and ("USBDRV/serial/nt3-4/rdcuser.sys" -notmatch $nobootDeny))
+Test-Fact "noboot permits the storage set in 95 and nt3-4 (record 0072, section 2.5)" (("95/rdcumsc.sys" -notmatch $nobootDeny) -and ("95/rdcumsio.pdr" -notmatch $nobootDeny) -and ("nt3-4/rdcumscw.inf" -notmatch $nobootDeny))
 Test-Fact "noboot rejects BOOT payload" ("BOOT/SETUP-NT/NT4X/TXTSETUP.OEM" -match $nobootDeny)
 # The six NT floppy images and RDCUDISK.SYS are boot media wherever they are.
 foreach ($bootName in @("RDCUNT4.IMG", "RDCUNT35.IMG", "RDCUNT31.IMG", "RDCUNT4X.IMG", "RDCUN35X.IMG", "RDCUN31X.IMG", "RDCUDISK.SYS")) {
     # Case count: 7
     Test-Fact "noboot rejects $bootName outside BOOT" (("tools/rdcuinst/$bootName" -match "(?i)$nobootDeny") -and ($bootName -match "(?i)$nobootDeny"))
 }
-Test-Fact "noboot still permits the carried older systems' files beside those names" (("95/rdcuxhcw.inf" -notmatch "(?i)$nobootDeny") -and ("USBDRV/hid/95/hidclass.sys" -notmatch "(?i)$nobootDeny") -and ("USBDRV/network/nt3-4/rdcunet.sys" -notmatch "(?i)$nobootDeny"))
+Test-Fact "noboot still permits the carried older systems' files beside those names" (("95/rdcuxhcw.inf" -notmatch "(?i)$nobootDeny") -and ("USBDRV/hid/95/hidclass.sys" -notmatch "(?i)$nobootDeny") -and ("nt3-4/cm/tbnet/rdcunet.sys" -notmatch "(?i)$nobootDeny"))
 $nobootImage = Join-Path $nobootDownload "tools/rdcuinst/RDCUNT4X.IMG"
 Write-Text $nobootImage @("an NT floppy image")
 Write-TreeSums $nobootDownload
@@ -3843,8 +3851,9 @@ foreach ($rel in @("USBDRV/audio/98-me/rdcuaud.sys", "USBDRV/audio/nt-x86/rdcuau
 foreach ($rel in @("winwdm/rdcumidi.sys", "98-me/rdcuprn.sys", "USBDRV/serial/nt-x64/rdcuser.sys",
                    "nt-x86/rdcuaud.sys", "USBDRV/audio/nt-arm64/rdcuaud.sys",
                    "95/rdcuxhci.inf", "nt3-4/rdcuxhci.inf", "USBDRV/storage/95/rdcumsc.sys",
-                   "USBDRV/serial/nt3-4/rdcuser.sys", "USBDRV/midi/95/rdcumd95.inf")) {
-    # Case count: 10
+                   "USBDRV/serial/nt3-4/rdcuser.sys", "USBDRV/midi/95/rdcumd95.inf",
+                   "backup/rdcumsiw.inf")) {
+    # Case count: 11
     Test-Fact "98-up rejects misplaced legacy payload $rel" ($rel -match $releaseScopeDeny)
 }
 
@@ -4647,7 +4656,7 @@ $fx = New-PkgFixture "pkg-ww-clean" $x64Plain
 Test-Case "95\ and nt3-4\ are made with the two INFs, dated, and the two images; the HID minidriver said not carried" (Invoke-Packages $fx) "pass" `
     @("95\rdcuxhcw.inf", "95\rdcuxhci.sys", "95\rdcuehcw.inf", "95\rdcuehci.sys", "95\rdcupg.dll",
       "nt3-4\rdcuxhcw.inf", "nt3-4\rdcuxhci.sys", "nt3-4\rdcuehcw.inf", "nt3-4\rdcuehci.sys", "out\pkg\release: 98-me, nt-x86, nt-x64, 95, nt3-4,",
-      "HID minidriver is not carried", "HID class stand-in is not carried") @("winwdm\", "95\rdcucmw.inf", "nt3-4\rdcucmw.inf", "nt3-4\rdcupg.dll", "95\rdcucmf.inx", "95\rdcuusbd.sys")
+      "HID minidriver is not carried", "HID class stand-in is not carried") @("winwdm\", "95\rdcucmw.inf", "nt3-4\rdcucmw.inf", "95\cm\rdcucmw.inf", "nt3-4\cm\rdcucmw.inf", "nt3-4\rdcupg.dll", "95\rdcucmf.inx", "95\rdcuusbd.sys")
 Test-Fact "the old folder winwdm\ is not made, nor its staging left in the package" `
     (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\winwdm")) -and -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\older-stage")))
 # A file's SHA-256, or a text no hash equals where the file is not there,
@@ -4665,7 +4674,9 @@ foreach ($wwFam in @("95", "nt3-4")) {
 Test-Fact "95\rdcupg.dll is in 95\ alone" `
     ((Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcupg.dll") -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcupg.dll")))
 Test-Fact "no older systems' INF is in another family's folder" `
-    (@(Get-ChildItem -LiteralPath (Join-Path $fx "out\pkg\release") -Recurse -File | Where-Object { $_.Name -in @("rdcuxhcw.inf", "rdcuehcw.inf", "rdcucmw.inf") -and $_.Directory.Name -notin @("95", "nt3-4") }).Count -eq 0)
+    (@(Get-ChildItem -LiteralPath (Join-Path $fx "out\pkg\release") -Recurse -File | Where-Object {
+        ($_.Name -in @("rdcuxhcw.inf", "rdcuehcw.inf") -and $_.Directory.Name -notin @("95", "nt3-4")) -or
+        ($_.Name -ieq "rdcucmw.inf" -and ($_.Directory.Name -ne "cm" -or $_.Directory.Parent.Name -notin @("95", "nt3-4"))) }).Count -eq 0)
 $fx = New-PkgFixture "pkg-ww-usbd" $x64Plain
 Write-Text (Join-Path $fx "src\wdm\usbd\rdcu_usbd.c") @("/* fixture */")
 Test-Case "with src\wdm\usbd in the tree and no rdcuusbd.sys built, the packaging stops" (Invoke-Packages $fx) "fail" @("95\rdcuusbd.sys: its source")
@@ -4975,19 +4986,32 @@ $r = Invoke-Packages $fx
 Test-Case "the cm\ folders, tools\rdcumark and the table check: a clean fixture" $r "pass" `
     @("98-me\cm\RDCUPFW.VXD", "nt-x86\cm\rdcucmf.inx", "nt-x86\cm\rdcuhlpr.sys", "nt-x86\cm\RDCUPFW.SYS", "nt-x64\cm\rdcucmf.inx",
       "tools\rdcumark\RDCUMK64.EXE", "tools\rdcumark\README.TXT", "held to instPkgFiles: 12 distinct path(s) of the families' rows under cm\", "tools\rdcuqual is not made",
-      "95\rdcucmw.inf", "95\rdcucm.sys", "nt3-4\rdcucmw.inf", "nt3-4\rdcucm.sys", "nt3-4\rdcucmf.inx", "95\RDCUPFW.VXD", $winwdmTableSummary)
+      "95\cm\rdcucmw.inf", "95\cm\rdcucm.sys", "nt3-4\cm\rdcucmw.inf", "nt3-4\cm\rdcucm.sys", "nt3-4\cm\rdcucmf.inx", "95\RDCUPFW.VXD", $winwdmTableSummary)
 foreach ($ww in @("95", "nt3-4")) {
     # Case count: 2
-    Test-Fact "$ww\rdcucm.sys is the same bytes as 98-me\cm\rdcucm.sys" `
-        ((Get-FixtureHash (Join-Path $fx "out\pkg\release\$ww\rdcucm.sys")) -eq (Get-FixtureHash (Join-Path $fx "out\pkg\release\98-me\cm\rdcucm.sys")))
+    Test-Fact "$ww\cm\rdcucm.sys is the same bytes as 98-me\cm\rdcucm.sys" `
+        ((Get-FixtureHash (Join-Path $fx "out\pkg\release\$ww\cm\rdcucm.sys")) -eq (Get-FixtureHash (Join-Path $fx "out\pkg\release\98-me\cm\rdcucm.sys")))
 }
+# Roadmap task 18.10 (maintainers: "Align in next release"): nothing of the
+# connection manager is left loose in 95\ or nt3-4\.
+Test-Fact "the connection manager is in 95\cm\ and nt3-4\cm\, not loose in 95\ or nt3-4\" `
+    (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcucmw.inf")) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcucm.sys")) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcucmw.inf")) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcucm.sys")) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcucmf.inx")))
+Test-Fact "rdcucmw.inf is in 95\cm\ and nt3-4\cm\ alone" `
+    (@(Get-ChildItem -LiteralPath (Join-Path $fx "out\pkg\release") -Recurse -File -Filter "rdcucmw.inf" | Where-Object {
+        $_.Directory.Name -ne "cm" -or $_.Directory.Parent.Name -notin @("95", "nt3-4") }).Count -eq 0 -and
+     @(Get-ChildItem -LiteralPath (Join-Path $fx "out\pkg\release") -Recurse -File -Filter "rdcucmw.inf").Count -eq 2)
 Test-Fact "95 stages the Windows 95 VxD from the same build as 98-me"  `
     ((Get-FixtureHash (Join-Path $fx "out\pkg\release\95\RDCUPFW.VXD")) -eq (Get-FixtureHash (Join-Path $fx "out\pkg\release\98-me\cm\RDCUPFW.VXD")))
 # The table says where each file goes (instPkgFiles, the fourth path for 95\
 # and the fifth for nt3-4\): the filter INX and the NT-only files in nt3-4\
 # alone, the VxD in 95\ alone, nothing of either in the old winwdm\.
-Test-Fact "the table's two paths: rdcucmf.inx is in nt3-4\ alone and RDCUPFW.VXD in 95\ alone" `
-    ((Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcucmf.inx") -PathType Leaf) -and
+Test-Fact "the table's two paths: rdcucmf.inx is in nt3-4\cm\ alone and RDCUPFW.VXD in 95\ alone" `
+    ((Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\cm\rdcucmf.inx") -PathType Leaf) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\cm\rdcucmf.inx")) -and
      -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcucmf.inx")) -and
      (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\RDCUPFW.VXD") -PathType Leaf) -and
      -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\RDCUPFW.VXD")))
@@ -5056,6 +5080,71 @@ Test-Fact "the Windows 95 audio INFs are not in nt3-4\ nor the NT ones in 95\" `
 Write-Text $avMapT @("# fixture", "rdcuxhci.sys-x86.allow  NT 4.0 SP1", "rdcuehci.sys-x86.allow  NT 4.0 SP1", "rdcucm.sys-x86.allow  NT 4.0 SP1", "rdcumsc.sys-x86.allow  NT 4.0 SP1", "rdcumidi.sys-x86.allow  NT 4.0 SP1")
 Test-Case "an image in USBDRV\<class>\95\ and \nt3-4\ without its import list stops the packaging, for both folders" (Invoke-Packages $fx) "fail" `
     @("USBDRV\audio\95\rdcuaud.sys: scripts\imports\systems-winwdm.list names no rdcuaud.sys-x86.allow", "USBDRV\audio\nt3-4\rdcuaud.sys: scripts\imports\systems-winwdm.list names no rdcuaud.sys-x86.allow")
+# With the installer's own table, the storage set (the UAS driver of these
+# systems, design record 0072, section 2.5; task 18.7) goes to 95\ and
+# nt3-4\ themselves, beside the controller drivers, and nothing of it to
+# USBDRV\storage\95\ or \nt3-4\.
+$fx = New-PkgFixture "pkg-ww-msc-table" $x64Plain
+Add-PkgCm $fx
+$mscDirT = Join-Path $fx "out\class\msc"
+Write-Text (Join-Path $mscDirT "rdcumscw.inf") @("[Version]", "[SourceDisksFiles]", "rdcumsc.sys=1")
+Write-Binary (Join-Path $mscDirT "rdcumsc.sys") (New-PeFixture "x86" @($ntos))
+Write-Text (Join-Path $mscDirT "rdcumsiw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
+Write-Text (Join-Path $mscDirT "rdcumsio.pdr") @("storage port driver file")
+Write-Text (Join-Path $fx "docs\gap-analysis\winwdm-names.csv") @("module,name,NT 4.0 SP1", "ntoskrnl.exe,IoCreateDevice,ntoskrnl.exe", "ntoskrnl.exe,KeBugCheckEx,ntoskrnl.exe")
+$mscListT = @("# fixture", "rdcuxhci.sys-x86.allow  NT 4.0 SP1", "rdcuehci.sys-x86.allow  NT 4.0 SP1", "rdcucm.sys-x86.allow  NT 4.0 SP1", "rdcumsc.sys-x86.allow  NT 4.0 SP1")
+Write-Text (Join-Path $fx "scripts\imports\systems-winwdm.list") $mscListT
+foreach ($row in ($mscListT | Where-Object { $_ -match "^\S+\.allow " })) {
+    Write-Text (Join-Path $fx ("scripts\imports\" + ($row -split "\s+", 2)[0])) @("ntoskrnl.exe!IoCreateDevice all", "ntoskrnl.exe!KeBugCheckEx all")
+}
+Test-Case "with the table, the storage set goes to 95\ and nt3-4\ beside the controller drivers (the port driver pair to 95\ alone)" (Invoke-Packages $fx) "pass" `
+    @("95\rdcumscw.inf", "95\rdcumsc.sys", "95\rdcumsiw.inf", "95\rdcumsio.pdr", "nt3-4\rdcumscw.inf", "nt3-4\rdcumsc.sys", $winwdmTableSummary) `
+    @("USBDRV\storage\95", "USBDRV\storage\nt3-4", "nt3-4\rdcumsiw.inf", "nt3-4\rdcumsio.pdr", "no row of instPkgFiles")
+Test-Fact "with the table, no USBDRV\storage\95\ or \nt3-4\ folder is made" `
+    (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\USBDRV\storage\95")) -and
+     -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\USBDRV\storage\nt3-4")) -and
+     (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcumsio.pdr") -PathType Leaf) -and
+     (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\nt3-4\rdcumsc.sys") -PathType Leaf))
+# The download check holds the staged package to the same places: a storage
+# file left in USBDRV\storage\95\, or a set made partial after staging,
+# stops it.
+$mscOld = Join-Path $fx "out\pkg\release\USBDRV\storage\95"
+New-Item -ItemType Directory -Path $mscOld -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcumsc.sys") -Destination (Join-Path $mscOld "rdcumsc.sys")
+Test-Case "the download check refuses a storage file in USBDRV\storage\95\" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CheckDownloads")) "fail" `
+    @("USBDRV\storage\95: the storage set of Windows 95 and NT 3.1 to 4.0 is in 95\ and nt3-4\")
+Remove-Item -LiteralPath $mscOld -Recurse -Force
+$msc95 = Join-Path $fx "out\pkg\release\95"
+$mscSub = Join-Path $msc95 "backup"
+New-Item -ItemType Directory -Path $mscSub -Force | Out-Null
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr")) { Move-Item -LiteralPath (Join-Path $msc95 $name) -Destination $mscSub }
+Test-Case "the download check refuses the whole storage set moved below 95\ (Setup reads it at the root)" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CheckDownloads")) "fail" `
+    @("95\backup\rdcumsc.sys: a file of the storage set outside 95\'s root")
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr")) { Move-Item -LiteralPath (Join-Path $mscSub $name) -Destination $msc95 }
+Remove-Item -LiteralPath $mscSub -Recurse -Force
+$msc34 = Join-Path $fx "out\pkg\release\nt3-4"
+$mscSub = Join-Path $msc34 "backup"
+New-Item -ItemType Directory -Path $mscSub -Force | Out-Null
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys")) { Move-Item -LiteralPath (Join-Path $msc34 $name) -Destination $mscSub }
+Test-Case "the download check refuses the storage set moved below nt3-4\" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CheckDownloads")) "fail" `
+    @("nt3-4\backup\rdcumsc.sys: a file of the storage set outside nt3-4\'s root")
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys")) { Move-Item -LiteralPath (Join-Path $mscSub $name) -Destination $msc34 }
+Remove-Item -LiteralPath $mscSub -Recurse -Force
+$mscSub = Join-Path $fx "out\pkg\release\backup\95"
+New-Item -ItemType Directory -Path $mscSub -Force | Out-Null
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr")) { Move-Item -LiteralPath (Join-Path $msc95 $name) -Destination $mscSub }
+Test-Case "the download check refuses the four Windows 95 files of the storage set moved to backup\95\" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CheckDownloads")) "fail" `
+    @("backup\95\rdcumscw.inf: an INF of the storage set of Windows 95 and NT 3.1 to 4.0 outside its place")
+foreach ($name in @("rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr")) { Move-Item -LiteralPath (Join-Path $mscSub $name) -Destination $msc95 }
+Remove-Item -LiteralPath (Join-Path $fx "out\pkg\release\backup") -Recurse -Force
+Remove-Item -LiteralPath (Join-Path $fx "out\pkg\release\95\rdcumsio.pdr")
+Test-Case "the download check refuses a storage set made partial after staging (95\rdcumsiw.inf without rdcumsio.pdr)" `
+    (Invoke-Script $fx "make-packages.ps1" @("-Flavour", "release", "-NoFloppy", "-ClassDir", "$fx-class", "-CheckDownloads")) "fail" `
+    @("95\: the storage set is a partial one", "missing rdcumsio.pdr")
 $fx = New-PkgFixture "pkg-ww-rowmissing" $x64Plain
 Add-PkgCm $fx
 Write-Text (Join-Path $fx "src\wdm\usbd\rdcu_usbd.c") @("/* fixture */")
@@ -5143,22 +5232,25 @@ Test-Case "src\wdm\net without the connection manager stops the packaging" (Invo
 $fx = New-PkgFixture "pkg-net-hosted" $x64Plain
 Add-PkgCm $fx
 Add-PkgNet $fx
-Test-Case "the hosted networking pair goes to USBDRV\network\95 and USBDRV\network\nt3-4" (Invoke-Packages $fx) "pass" `
-    @("USBDRV\network\95\rdcunetw.inf", "USBDRV\network\95\rdcunet.sys", "USBDRV\network\nt3-4\rdcunetw.inf", "USBDRV\network\nt3-4\rdcunet.sys")
+Test-Case "the hosted networking pair goes to 95\cm\tbnet and nt3-4\cm\tbnet" (Invoke-Packages $fx) "pass" `
+    @("95\cm\tbnet\rdcunetw.inf", "95\cm\tbnet\rdcunet.sys", "nt3-4\cm\tbnet\rdcunetw.inf", "nt3-4\cm\tbnet\rdcunet.sys") @("USBDRV\network\95", "USBDRV\network\nt3-4")
 foreach ($netFam in @("95", "nt3-4")) {
     # Case count: 2
     Test-Fact "hosted miniport in $netFam is the native x86 image" `
-        ((Get-FixtureHash (Join-Path $fx "out\pkg\release\USBDRV\network\$netFam\rdcunet.sys")) -eq (Get-FixtureHash (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys")))
+        ((Get-FixtureHash (Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunet.sys")) -eq (Get-FixtureHash (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys")))
     # Case count: 2
     Test-Fact "hosted INF in $netFam has a stamped DriverVer and no NDIS 6 image" `
-        (-not [System.IO.File]::ReadAllText((Join-Path $fx "out\pkg\release\USBDRV\network\$netFam\rdcunetw.inf")).Contains("@DRIVERVER_DATE@") -and
-         -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\USBDRV\network\$netFam\rdcunet6.sys")))
+        (-not [System.IO.File]::ReadAllText((Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunetw.inf")).Contains("@DRIVERVER_DATE@") -and
+         -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunet6.sys")))
+    # Case count: 2
+    Test-Fact "no USBDRV\network\$netFam folder is made" `
+        (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\USBDRV\network\$netFam")))
 }
 Remove-Item -LiteralPath (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys")
-Test-Case "hosted networking without its image stops packaging" (Invoke-Packages $fx) "fail" @("USBDRV\network\95\rdcunet.sys: its source")
+Test-Case "hosted networking without its image stops packaging" (Invoke-Packages $fx) "fail" @("95\cm\tbnet\rdcunet.sys: its source")
 Write-Text (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys") @("x86 ndis5 image")
 Remove-Item -LiteralPath (Join-Path $fx "src\wdm\net\rdcunetw.inf")
-Test-Case "hosted networking without its INF stops packaging" (Invoke-Packages $fx) "fail" @("USBDRV\network\95\rdcunetw.inf: its source")
+Test-Case "hosted networking without its INF stops packaging" (Invoke-Packages $fx) "fail" @("95\cm\tbnet\rdcunetw.inf: its source")
 }
 if (Select-CheckGroup 26) {
 # RDCUQUAL from a stand-in core: a git repository holding the field guide,

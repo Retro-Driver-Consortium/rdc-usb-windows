@@ -23,8 +23,14 @@
 #define TRS_TAB_USB         0
 #define TRS_TAB_CM          1
 /* 2 was Stor98's (design record 0002, section 4.1); the tabs are
- * internal, so the count follows. */
-#define TRS_TABS            2
+ * internal, so the count follows. Design record 0255: the USB 2.0 and 1.1
+ * controller driver's, rdcuehci's, its rows read and written in each of
+ * its controllers' driver keys. */
+#define TRS_TAB_EHCI        2
+#define TRS_TABS            3
+/* Design record 0255: an rdcuehci row's name in a request or on /set where
+ * the USB tab has a row of the same name ("ehci:RdcUsbForceBulkOnly"). */
+#define TRS_EHCI_PREFIX     "ehci:"
 
 /* A row's view: not shown, shown without "Show advanced settings", or
  * only with it. */
@@ -60,6 +66,10 @@
                                    AbsentDef, 256 (xhci_init.c)           */
 #define TRS_EFF_SHARE       10  /* XhciMsiShare: 0 is 1, above Hi is Hi,
                                    0xFFFFFFFF the default (xhci_msg4.c)   */
+#define TRS_EFF_OHCIOUT     12  /* RdcUsbOhciOutPackets: 1 and 2 are 3 (the
+                                   core's least), others as they are      */
+#define TRS_EFF_BITS        13  /* a bitmask the driver tests bit by bit:
+                                   every value as it is, 0xFFFFFFFF too   */
 
 /* Where a row's value lives. */
 #define TRS_LOC_DRIVER      0   /* each device's driver key, and the
@@ -110,6 +120,12 @@ typedef struct _TRS_ENV {
     int UasDrives;          /* present UAS drives (task 49.38)            */
     int PswXhci;            /* xhci98 controllers the port switchover can
                                apply to (task 50.34; trs_ready_applies)  */
+    int AnyEhci;            /* a controller rdcuehci drives (design record
+                               0255): the USB 2.0 and 1.1 tab's rows      */
+    unsigned long EhciTypes; /* the types, as RdcUsbDisableControllers
+                               counts them (1 UHCI, 2 OHCI, 4 EHCI), of
+                               the rdcuehci controllers a change addresses
+                               (trs_ehci_type_bits; design record 0255)   */
 } TRS_ENV;
 
 /* The settings search (task 49.38): 1 when text is empty or found, without
@@ -135,11 +151,19 @@ INST_U32 trs_install_def(const TRS_ROW *r);
 
 int trs_row_count(void);
 const TRS_ROW *trs_row_at(int i);
-/* By name, without case. */
+/* By name, without case: the first row of that name (the USB tab's where
+ * the rdcuehci tab has one too), or with TRS_EHCI_PREFIX the rdcuehci
+ * tab's (design record 0255). */
 const TRS_ROW *trs_row_find(const char *name);
+/* The name a request or /set gives row r: its own, or with
+ * TRS_EHCI_PREFIX where an earlier row has the same name. */
+void trs_row_key(const TRS_ROW *r, char *out, size_t cap);
+/* The rdcuehci tab's row of r's name, or NULL (design record 0255). */
+const TRS_ROW *trs_row_ehci_twin(const TRS_ROW *r);
 
-/* The row's definition: Setup's instValues[] row (task 49.38: every
- * one). */
+/* The row's definition: Setup's instValues[] row (task 49.38), or for
+ * the five values rdcuehci alone reads the Tree's own row (design record
+ * 0255). */
 const INST_VALUE *trs_value(const TRS_ROW *r);
 
 
@@ -391,7 +415,30 @@ void trs_a5_text(char *out, size_t cap);
 #define TRS_NOTE_NONE       0
 #define TRS_NOTE_A5         1
 #define TRS_NOTE_PSW        2
+#define TRS_NOTE_DISABLE    3   /* trs_disable_hits: /set wants /yes */
 int trs_set_note(const TRS_ROW *r, const TRS_ENV *e, const char *value);
+/* Design record 0255: the RdcUsbDisableControllers bits (1 UHCI, 2 OHCI,
+ * 4 EHCI) a controller answers to by its PCI class in its hardware or
+ * compatible ids; all three where neither names a class (the first
+ * Windows 95 release gives a controller VEN and DEV ids alone). */
+unsigned long trs_ehci_type_bits(const char *hw, size_t hwBytes,
+                                 const char *compat, size_t compatBytes);
+/* 1 when r is rdcuehci's RdcUsbDisableControllers and value, as trs_parse
+ * takes it, leaves alone a controller type among types (e->EhciTypes):
+ * those controllers' devices stop at their next start, a disk Windows
+ * starts from included. The window asks first; /set wants /yes. */
+int trs_disable_hits(const TRS_ROW *r, const char *value,
+                     unsigned long types);
+/* The caution for trs_disable_hits, naming the types left alone. */
+void trs_disable_text(const char *value, unsigned long types, char *out,
+                      size_t cap);
+/* Design record 0255: the row a command line's plain name sets. A name
+ * the USB and the rdcuehci tab share (r the USB tab's row) is rdcuehci's
+ * where no controller runs rdcuxhci and one runs rdcuehci, or where /on
+ * names an rdcuehci controller (onEhci) and no rdcuxhci one (onXhci);
+ * any other row is returned as it is. */
+const TRS_ROW *trs_route_name(const TRS_ROW *r, int anyXhci, int anyEhci,
+                              int onEhci, int onXhci);
 
 /* The icon's right-click menu, item i in order (the owner):
  * its text, "-" for a separator, NULL past the end. */

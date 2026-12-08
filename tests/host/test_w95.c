@@ -470,6 +470,154 @@ static void test_inf_names(void)
           inst_w95_inf_section(STK_T_NONE) == NULL, "each type's section");
 }
 
+/* The package's INF of that name, as tests/run-host-tests.ps1 stages it
+ * beside the suite (..\nt3-4\, the same file 95\ carries); NULL not read. */
+#ifdef _WIN32
+#define W95_INF_DIR "..\\nt3-4\\"
+#else
+#define W95_INF_DIR "../nt3-4/"
+#endif
+static char *read_inf(const char *name)
+{
+    static char text[3][65536];
+    static int next;
+    char path[256];
+    FILE *f;
+    size_t n;
+    char *t = text[next++ % 3];
+
+    strcpy(path, W95_INF_DIR);
+    strcat(path, name);
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    n = fread(t, 1, sizeof(text[0]) - 1, f);
+    fclose(f);
+    t[n] = '\0';
+    return t;
+}
+
+/* Design record 0257: the class route. Windows 95's first release gives a
+ * controller its vendor and device ids and PCI\CC_0C03 alone; a controller
+ * pciread typed is installed by its type's class-code model where no model
+ * names its ids. */
+static void test_class_route(void)
+{
+    static const char inf[] =
+        "[Manufacturer]\r\n%Mfg%=EhciModels\r\n"
+        "[EhciModels]\r\n"
+        "%UhciDesc%=Ehci.Dev,PCI\\CC_0C0300\r\n"
+        "%OhciDesc%=Ehci.Dev,PCI\\CC_0C0310\r\n"
+        "%EhciDesc%=Ehci.Dev,PCI\\CC_0C0320\r\n"
+        "%EhciDesc%=Ehci.Dev,PCI\\VEN_8086&DEV_293A\r\n"
+        "%RootHubDesc%=RootHub.Dev,PCI\\CC_0C0330\r\n";
+    static const char noOhci[] =
+        "[Manufacturer]\r\n%Mfg%=EhciModels\r\n"
+        "[EhciModels]\r\n%UhciDesc%=Ehci.Dev,PCI\\CC_0C0300\r\n";
+    /* QEMU's pci-ohci on the first release (the 0.1.4.0 reading); the ICH9
+     * EHCI and the PIIX3 UHCI. */
+    static const char ohci[] = "PCI\\VEN_106B&DEV_003F&SUBSYS_11001AF4&REV_00\0"
+                               "PCI\\VEN_106B&DEV_003F\0PCI\\CC_0C03\0";
+    static const char ich9[] = "PCI\\VEN_8086&DEV_293A\0PCI\\CC_0C03\0";
+    static const char uhci[] = "PCI\\VEN_8086&DEV_7020\0PCI\\CC_0C03\0";
+    static const char xhci[] = "PCI\\VEN_1B36&DEV_000D\0PCI\\CC_0C03\0";
+    static const char xhci2[] = "PCI\\VEN_1234&DEV_ABCD\0PCI\\CC_0C03\0";
+    static const char osr2[] = "PCI\\VEN_106B&DEV_003F\0PCI\\CC_0C0310\0";
+    W95_CTL c[3];
+    STK_BOX b[STK_TYPES];
+    int first[STK_TYPES];
+    int tick[STK_TYPES];
+    int untick[STK_TYPES];
+    const char *why;
+    char *real;
+    int n;
+
+    CHECK(strcmp(inst_w95_class_id(STK_T_UHCI), "PCI\\CC_0C0300") == 0 &&
+          strcmp(inst_w95_class_id(STK_T_OHCI), "PCI\\CC_0C0310") == 0 &&
+          strcmp(inst_w95_class_id(STK_T_EHCI), "PCI\\CC_0C0320") == 0 &&
+          strcmp(inst_w95_class_id(STK_T_XHCI), "PCI\\CC_0C0330") == 0 &&
+          inst_w95_class_id(STK_T_NONE) == NULL &&
+          inst_w95_class_id(W95_T_CM) == NULL, "each type's class-code id");
+
+    CHECK(inst_w95_model(inf, STK_T_OHCI, 1, ohci, sizeof(ohci)) == 2,
+          "the first release's OHCI, typed by pciread: the class route");
+    CHECK(inst_w95_model(inf, STK_T_UHCI, 1, uhci, sizeof(uhci)) == 2,
+          "a UHCI likewise");
+    CHECK(inst_w95_model(inf, STK_T_EHCI, 1, ich9, sizeof(ich9)) == 1,
+          "an EHCI a model names by its ids: Windows 95's own match, not the class route");
+    CHECK(inst_w95_model(inf, STK_T_OHCI, 0, ohci, sizeof(ohci)) == 0,
+          "not typed by pciread: no class route");
+    CHECK(inst_w95_model(inf, STK_T_OHCI, 0, osr2, sizeof(osr2)) == 1,
+          "a class code with its interface among the ids: named (OSR2's form)");
+    CHECK(inst_w95_model(noOhci, STK_T_OHCI, 1, ohci, sizeof(ohci)) == 0,
+          "an INF with no OHCI model: none");
+    CHECK(inst_w95_model("[Manufacturer]\r\n%M%=X\r\n[X]\r\n"
+                         "%O%=Ehci.Dev,PCI\\VEN_1234&DEV_0001,PCI\\CC_0C0310\r\n",
+                         STK_T_OHCI, 1, ohci, sizeof(ohci)) == 0,
+          "the class code as a model's second id only: no class route "
+          "(the helper takes the node's hardware id, the first)");
+    CHECK(inst_w95_model(inf, STK_T_XHCI, 1, xhci, sizeof(xhci)) == 0,
+          "a class-code id under another section (a root hub's) is not the controller's");
+    CHECK(inst_w95_model(inf, W95_T_CM, 1, ohci, sizeof(ohci)) == 0,
+          "no class-code id for the connection manager: none");
+    CHECK(inst_w95_model("[Manufacturer]\r\n%M%=Gone\r\n", STK_T_OHCI, 1, ohci,
+                         sizeof(ohci)) == -1, "an INF not read: -1");
+
+    /* The package's INFs as they stand. */
+    real = read_inf("rdcuehcw.inf");
+    CHECK(real != NULL, "rdcuehcw.inf read");
+    if (real != NULL) {
+        CHECK(inst_w95_model(real, STK_T_OHCI, 1, ohci, sizeof(ohci)) == 2,
+              "rdcuehcw.inf: QEMU's pci-ohci on the first release, the class route");
+        CHECK(inst_w95_model(real, STK_T_UHCI, 1, uhci, sizeof(uhci)) == 2,
+              "rdcuehcw.inf: the PIIX3 UHCI, the class route");
+        CHECK(inst_w95_model(real, STK_T_EHCI, 1, ich9, sizeof(ich9)) == 1,
+              "rdcuehcw.inf: the ICH9 EHCI by its ids (question 1380)");
+        CHECK(inst_w95_model(real, STK_T_EHCI, 1, uhci, sizeof(uhci)) == 2,
+              "rdcuehcw.inf: an EHCI it does not name, the class route");
+    }
+    real = read_inf("rdcuxhcw.inf");
+    CHECK(real != NULL, "rdcuxhcw.inf read");
+    if (real != NULL) {
+        CHECK(inst_w95_model(real, STK_T_XHCI, 1, xhci, sizeof(xhci)) == 1,
+              "rdcuxhcw.inf: qemu-xhci by its ids");
+        CHECK(inst_w95_model(real, STK_T_XHCI, 1, xhci2, sizeof(xhci2)) == 2,
+              "rdcuxhcw.inf: an xHCI it does not name, the class route");
+    }
+
+    /* The plan and the rows: Model 2 installs as Model 1 does. */
+    memset(tick, 0, sizeof(tick));
+    memset(untick, 0, sizeof(untick));
+    c[0] = ctl("O1", STK_T_OHCI, 1, 1, 0, 0, 0, "", 1);
+    c[0].Model = 2;
+    c[0].ClassOnly = 1;
+    c[1] = ctl("U1", STK_T_UHCI, 1, 1, 0, 0, 0, "", 1);
+    c[1].Model = 0;
+    c[2] = ctl("E1", STK_T_EHCI, 1, 1, 0, 0, 0, "", 1);
+    n = inst_w95_plan(c, 3, tick, untick, b, first, &why);
+    CHECK(why == NULL && n == 2 && c[0].Install && !c[1].Install &&
+          c[2].Install, "the class route installed beside a named one; no model, not");
+    CHECK(strcmp(inst_w95_row(&c[0], first), "Install") == 0 &&
+          strcmp(inst_w95_row(&c[1], first),
+                 "Skip (its INF names none of its ids)") == 0,
+          "rows: Install on the class route; Skip with no model");
+    untick[STK_T_OHCI] = 1;
+    n = inst_w95_plan(c, 3, tick, untick, b, first, &why);
+    CHECK(n == 0 && !c[0].Install, "/noohci: the class route is left too");
+    untick[STK_T_OHCI] = 0;
+    c[0] = ctl("O2", STK_T_OHCI, 1, 1, 0, 0, 1, "rdcuehci", 1);
+    c[0].Model = 2;
+    n = inst_w95_plan(c, 1, tick, untick, b, first, &why);
+    CHECK(n == 1 && c[0].Install &&
+          strcmp(inst_w95_row(&c[0], first), "Update") == 0,
+          "ours on the class route: updated");
+    c[0] = ctl("C1", W95_T_CM, 1, 1, 0, 0, 0, "", 1);
+    c[0].Model = 2;
+    n = inst_w95_cm_plan(c, 1, 1, &b[0]);
+    CHECK(n == 0 && !c[0].Install, "the connection manager takes no class route");
+}
+
 static void test_classify(void)
 {
     W95_CTL c;
@@ -1721,6 +1869,7 @@ int main(void)
     test_type();
     test_class_only();
     test_inf_names();
+    test_class_route();
     test_classify();
     test_cm();
     test_plan();

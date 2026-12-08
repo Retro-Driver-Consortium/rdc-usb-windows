@@ -39,7 +39,43 @@ INTEGRATE_FROM = (0, 1, 5, 0)
 # version without a scope, they are read in it.
 PUBLISHED_98UP = {"0.1.1.0", "0.1.2.0", "0.1.3.0", "0.1.4.0"}
 UAS_EARLIER = {"usbdrv/uas/98-me/rdcuas.sys", "usbdrv/uas/nt-x86/rdcuas.sys"}
+# Roadmap task 18.10 (maintainers: "Align in next release"): from 0.1.6.0 on,
+# the connection manager is in 95/cm/ and nt3-4/cm/ and Thunderbolt
+# networking in their cm/tbnet/; 0.1.5.0 had them loose and in
+# usbdrv/network/<95|nt3-4>/.
+CM_FOLDER_FROM = (0, 1, 6, 0)
+CM_OLDER = {"95/cm/rdcucmw.inf", "95/cm/rdcucm.sys",
+            "nt3-4/cm/rdcucmw.inf", "nt3-4/cm/rdcucm.sys", "nt3-4/cm/rdcucmf.inx"}
+NET_OLDER = {"95/cm/tbnet/rdcunetw.inf", "95/cm/tbnet/rdcunet.sys",
+             "nt3-4/cm/tbnet/rdcunetw.inf", "nt3-4/cm/tbnet/rdcunet.sys"}
+# The base files of 95/ and nt3-4/ in a download whose scope carries them.
+OLDER_BASE = ("rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys", "rdcuusbd.sys")
+# The same as package paths, for the fixtures that stand for a full download.
+OLDER_REQUIRED = {f"{family}/{name}" for family in ("95", "nt3-4") for name in OLDER_BASE}
+# The older families are carried from 0.1.5.0 on.
+OLDER_FROM = (0, 1, 5, 0)
+# 0.1.5.0's places (the published download).
+CM_EARLIER = {"95/rdcucmw.inf", "95/rdcucm.sys",
+              "nt3-4/rdcucmw.inf", "nt3-4/rdcucm.sys", "nt3-4/rdcucmf.inx"}
+NET_EARLIER = {"usbdrv/network/95/rdcunetw.inf", "usbdrv/network/95/rdcunet.sys",
+               "usbdrv/network/nt3-4/rdcunetw.inf", "usbdrv/network/nt3-4/rdcunet.sys"}
+CM_LOOSE = {"95/rdcucmw.inf", "95/rdcucm.sys",
+            "nt3-4/rdcucmw.inf", "nt3-4/rdcucm.sys", "nt3-4/rdcucmf.inx", "95/rdcucmf.inx",
+            "95/rdcunetw.inf", "95/rdcunet.sys", "nt3-4/rdcunetw.inf", "nt3-4/rdcunet.sys"}
 REQUIRED |= UAS_FAMILY
+# Design record 0072, section 2.5 (roadmap task 18.7): from 0.1.6.0 on, the
+# storage set of Windows 95 and NT 3.1 to 4.0, also their UAS driver, is in
+# 95/ and nt3-4/ themselves; 0.1.5.0 had it in usbdrv/storage/<95|nt3-4>/.
+STORAGE_FAMILY_FROM = (0, 1, 6, 0)
+STORAGE_NAMES = {"rdcumscw.inf", "rdcumsc.sys", "rdcumsiw.inf", "rdcumsio.pdr"}
+# The set's two INFs are for these systems alone (98 to 10 carry rdcumsc.sys
+# and rdcumsio.pdr under other INFs), so either name anywhere else is a set
+# out of its place.
+STORAGE_OWN = {"rdcumscw.inf", "rdcumsiw.inf"}
+STORAGE_OLDER = ({f"95/{name}" for name in STORAGE_NAMES},
+                 {"nt3-4/rdcumscw.inf", "nt3-4/rdcumsc.sys"})
+STORAGE_EARLIER = ({f"usbdrv/storage/95/{name}" for name in STORAGE_NAMES},
+                   {"usbdrv/storage/nt3-4/rdcumscw.inf", "usbdrv/storage/nt3-4/rdcumsc.sys"})
 
 
 def check_uas_layout(names, uas_family):
@@ -54,6 +90,98 @@ def check_uas_layout(names, uas_family):
                    (PurePosixPath(name).name.startswith("rdcuas") and name not in UAS_FAMILY))
     if stray:
         raise ValueError(f"UAS files outside the family folders: {stray}")
+
+
+def check_cm_layout(names, cm_folder, older=False):
+    """The connection manager and Thunderbolt networking of 95/ and nt3-4/
+    in the place the archive's version puts them. cm_folder True (0.1.6.0
+    on, and unversioned build outputs): 95/cm/ and 95/cm/tbnet/ (with
+    nt3-4's); False (published earlier versions): loose in 95/ and nt3-4/
+    and in usbdrv/network/<95|nt3-4>/; None (0.1.5.0, published, or a
+    candidate whose source still names it): either layout, never both. In
+    the layout read, each set whole or absent, nothing else in its folders,
+    networking only with the connection manager; with older (the scope
+    carries 95/ and nt3-4/), a set the other families carry (their
+    cm/rdcucm.sys, their cm/tbnet/rdcunet.sys) is there too."""
+    if older:
+        missing = sorted(f"{family}/{name}" for family in ("95", "nt3-4") for name in OLDER_BASE
+                         if f"{family}/{name}" not in names)
+        if missing:
+            raise ValueError(f"Incomplete Windows 95 and NT 3.1 to 4.0 base: {missing}")
+    placed = sorted(name for name in names if name.startswith(("95/cm/", "nt3-4/cm/")))
+    old = sorted(name for name in names
+                 if name in CM_LOOSE or name.startswith(("usbdrv/network/95/", "usbdrv/network/nt3-4/")))
+    if cm_folder is None:
+        if placed and old:
+            raise ValueError(f"Both layouts of the connection manager in one download: {placed + old}")
+        cm_folder = not old
+    if cm_folder:
+        if old:
+            raise ValueError(f"Connection manager or networking files in their earlier places: {old}")
+        cm_set, net_set, found = CM_OLDER, NET_OLDER, placed
+    else:
+        if placed:
+            raise ValueError(f"cm/ folders in 95/ or nt3-4/ of an earlier download: {placed}")
+        cm_set, net_set, found = CM_EARLIER, NET_EARLIER, old
+    stray = sorted(set(found) - cm_set - net_set)
+    if stray:
+        raise ValueError(f"Unexpected connection manager or networking files for 95 and NT 3.1 to 4.0: {stray}")
+    for group, label in ((cm_set, "connection manager"), (net_set, "Thunderbolt networking")):
+        have = group & names
+        if have and have != group:
+            raise ValueError(f"Incomplete {label} in 95/ and nt3-4/: {sorted(group - have)}")
+    if (net_set & names) and not (cm_set & names):
+        raise ValueError("Thunderbolt networking in 95/ and nt3-4/ without the connection manager")
+    if older:
+        # A part is carried for 98 to 10 where any file of its own is there:
+        # the connection manager's rdcucm and rdcucmf files in cm/ (not the
+        # PCI port filter RDCUPFW, which is carried on its own), and any
+        # file of cm/tbnet/.
+        native = {"cm": any(n.startswith(f"{fam}/cm/rdcucm") and "/" not in n[len(f"{fam}/cm/"):]
+                            for n in names for fam in ("98-me", "nt-x86", "nt-x64")),
+                  "net": any(n.startswith(f"{fam}/cm/tbnet/")
+                             for n in names for fam in ("98-me", "nt-x86", "nt-x64"))}
+        for group, part, label in ((cm_set, "cm", "connection manager"),
+                                   (net_set, "net", "Thunderbolt networking")):
+            if native[part] and not group <= names:
+                raise ValueError(f"The {label} is carried for 98 to 10 but not whole for 95 and NT 3.1 to 4.0: "
+                                 f"{sorted(group - names)}")
+
+
+def check_storage_layout(names, storage_family):
+    """The storage set of 95/ and nt3-4/ in the place the archive's version
+    puts them. storage_family True (0.1.6.0 on, and unversioned build
+    outputs): 95/ and nt3-4/ themselves; False (published earlier versions):
+    usbdrv/storage/95/ and usbdrv/storage/nt3-4/; None (0.1.5.0, published,
+    or a candidate whose source still names it): either layout, never both.
+    In the layout read, each family's set whole or absent (on 95 its four
+    files, on nt3-4 the INF and the image), a member nowhere else under 95/
+    or nt3-4/, the set's own INFs nowhere else in the archive, and nothing
+    else in usbdrv/storage/95/ or usbdrv/storage/nt3-4/."""
+    def member(name):
+        return PurePosixPath(name).name.lower() in STORAGE_NAMES
+    old = sorted(n for n in names if n.startswith(("usbdrv/storage/95/", "usbdrv/storage/nt3-4/")))
+    placed = sorted(n for n in names if n not in old and
+                    ((n.startswith(("95/", "nt3-4/")) and member(n)) or PurePosixPath(n).name.lower() in STORAGE_OWN))
+    if storage_family is None:
+        if placed and old:
+            raise ValueError(f"Both layouts of the storage set in one download: {placed + old}")
+        storage_family = not old
+    if storage_family:
+        if old:
+            raise ValueError(f"Storage files of 95 and NT 3.1 to 4.0 in their earlier places: {old}")
+        sets, found = STORAGE_OLDER, placed
+    else:
+        if placed:
+            raise ValueError(f"Storage files outside usbdrv/storage/<95|nt3-4>/ in an earlier download: {placed}")
+        sets, found = STORAGE_EARLIER, old
+    stray = sorted(set(found) - sets[0] - sets[1])
+    if stray:
+        raise ValueError(f"Unexpected storage files for 95 and NT 3.1 to 4.0: {stray}")
+    for group in sets:
+        have = group & names
+        if have and have != group:
+            raise ValueError(f"Incomplete storage set for 95 and NT 3.1 to 4.0: {sorted(group - have)}")
 
 
 def digest(stream):
@@ -128,7 +256,8 @@ def ascii_crlf(data):
             and data.count(b"\n") == data.count(b"\r") == data.count(b"\r\n"))
 
 
-def extract(archive, target, deny=None, published=False, require_fe=True, uas_family=True, integrate=False):
+def extract(archive, target, deny=None, published=False, require_fe=True, uas_family=True, integrate=False,
+            cm_folder=True, older=False, storage_family=True):
     with zipfile.ZipFile(archive) as z:
         entries = {}
         for entry in z.infolist():
@@ -162,6 +291,11 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
         if not required <= entries.keys():
             raise ValueError(f"Incomplete release base: {sorted(required - entries.keys())}")
         check_uas_layout(entries, uas_family)
+        # older: the scope carries Windows 95 and NT 3.1 to 4.0 (full and
+        # noboot, from 0.1.5.0 on): their base files are required, and the
+        # connection manager's and networking's sets with them.
+        check_cm_layout(set(entries.keys()), cm_folder, older=older)
+        check_storage_layout(set(entries.keys()), storage_family)
         if integrate and not ascii_crlf(z.read(entries["integrate.txt"])):
             raise ValueError("INTEGRATE.TXT must be ASCII with CRLF line endings")
         if deny is not None:
@@ -179,9 +313,7 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
             if SCOPE == "noboot":
                 required.add("tools/rdcuinst/rdcuwz31.exe")
                 for family in ("95", "nt3-4"):
-                    required.update(f"{family}/{name}" for name in (
-                        "rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf",
-                        "rdcuehci.sys", "rdcuusbd.sys"))
+                    required.update(f"{family}/{name}" for name in OLDER_BASE)
             if not required <= entries.keys():
                 raise ValueError(f"Incomplete {SCOPE} base: {sorted(required - entries.keys())}")
         for key, entry in entries.items():
@@ -241,8 +373,19 @@ def main():
     uas_family = (tuple(map(int, a.version.split("."))) >= UAS_FAMILY_FROM
                   if a.version else not published)
     integrate = bool(a.version) and tuple(map(int, a.version.split("."))) >= INTEGRATE_FROM
+    # A version before 0.1.6.0 is the published 0.1.5.0 or a candidate whose
+    # source still names it: either layout, whole (check_cm_layout).
+    cm_folder = ((True if tuple(map(int, a.version.split("."))) >= CM_FOLDER_FROM else None)
+                 if a.version else not published)
+    # Before 0.1.6.0, either storage layout, whole (check_storage_layout).
+    storage_family = ((True if tuple(map(int, a.version.split("."))) >= STORAGE_FAMILY_FROM else None)
+                      if a.version else not published)
     payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published,
-                                require_fe=require_fe, uas_family=uas_family, integrate=integrate)
+                                require_fe=require_fe, uas_family=uas_family, integrate=integrate,
+                                cm_folder=cm_folder, storage_family=storage_family,
+                                older=(a.release_scope in ("full", "noboot") and
+                                       (tuple(map(int, a.version.split("."))) >= OLDER_FROM if a.version
+                                        else not published)))
     (target / SUMS).write_bytes(manifest)
     check_tree(target, payload, deny)
 

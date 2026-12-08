@@ -99,7 +99,7 @@ static void test_table(void)
         CHECK(r->Apply >= 0 && r->Apply <= TRS_AP_NHI,
               "a way a change applies");
         CHECK(r->Cycle == 0 || r->Cycle == 1, "a cycle flag");
-        CHECK(r->Effect >= 0 && r->Effect <= TRS_EFF_RING,
+        CHECK(r->Effect >= 0 && r->Effect <= TRS_EFF_BITS,
               "an effect the driver has");
 
         v = trs_value(r);
@@ -110,9 +110,19 @@ static void test_table(void)
             CHECK(v != NULL, "a listed row is a value Setup holds");
         }
 
-        /* A repeated name would answer twice, the second never reached. */
+        /* A repeated name would answer twice, the second never reached:
+         * a name is unique within its tab, and a name of the rdcuehci tab
+         * the USB tab has too is reached by its "ehci:" key (design
+         * record 0255). */
         for (k = 0; k < i; k++) {
-            CHECK(strcmp(trs_row_at(k)->Name, r->Name) != 0, "a unique name");
+            CHECK(strcmp(trs_row_at(k)->Name, r->Name) != 0 ||
+                  (r->Tab == TRS_TAB_EHCI && trs_row_at(k)->Tab == TRS_TAB_USB),
+                  "a unique name");
+        }
+        {
+            char key[TRS_NAME_CHARS];
+            trs_row_key(r, key, sizeof(key));
+            CHECK(trs_row_find(key) == r, "each row reached by its key");
         }
 
         /* Within a tab the common rows come first. */
@@ -256,6 +266,221 @@ static void test_table(void)
 }
 
 /* ---- the system rules and the rows' answers ------------------------------- */
+
+/* Design record 0255: the rdcuehci tab's rows, shown where a controller
+ * runs rdcuehci, on 95 and NT 4.0 as on 2000 and later, with no rdcuxhci
+ * controller too; its rows of the USB tab's names reached by "ehci:". */
+static void test_ehci_tab(void)
+{
+    static const char *const want[] = {
+        "RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig",
+        "RdcUsbUsb3Hubs", "RdcUsbHubMultiTt", "RdcUsbDisableControllers",
+        "RdcUsbOhciOutPackets"
+    };
+    TRS_ENV e;
+    TRS_ENV none;
+    TRS_ENV w95;
+    const TRS_ROW *r;
+    unsigned int i;
+    int shown = 0;
+    INST_U32 v;
+    char canon[TRS_VAL_CHARS];
+    const char *why;
+
+    memset(&e, 0, sizeof(e));
+    e.Inst.Nt = 1;
+    e.Inst.Major = 5UL;
+    e.Inst.Minor = 1UL;
+    e.Inst.Arch = INST_ARCH_X86;
+    e.AnyEhci = 1;              /* an EHCI-only XP machine */
+    none = e;
+    none.AnyEhci = 0;
+    w95 = e;
+    w95.Inst.Nt = 0;
+    w95.Inst.Major = 4UL;
+    w95.Inst.Minor = 0UL;
+
+    for (i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        char key[TRS_NAME_CHARS];
+        tr_copy(key, TRS_EHCI_PREFIX, sizeof(key));
+        tr_copy(key + strlen(key), want[i], sizeof(key) - strlen(key));
+        r = trs_row_find(key);
+        CHECK(r != NULL && r->Tab == TRS_TAB_EHCI, "an rdcuehci row by its ehci: key");
+        CHECK(r != NULL && trs_value(r) != NULL, "an rdcuehci row has its definition");
+        CHECK(r != NULL && trs_state(r, &e) == TRS_SHOW, "shown with an rdcuehci controller alone");
+        CHECK(r != NULL && trs_state(r, &w95) == TRS_SHOW, "shown on Windows 95 too");
+        CHECK(r != NULL && trs_state(r, &none) == TRS_HIDE, "hidden without an rdcuehci controller");
+        CHECK(r != NULL && trs_row_binary_ok(r), "a four-byte binary is its number (record 0252)");
+        CHECK(r != NULL && r->Cycle == 1, "taken at the controller's start: a cycle applies it too");
+        shown += r != NULL && trs_state(r, &e) == TRS_SHOW;
+    }
+    CHECK_EQ(shown, 7, "seven rdcuehci rows");
+    /* The USB tab's row of a shared name stays rdcuxhci's: hidden with no
+     * rdcuxhci controller, its plain name the USB tab's. */
+    r = trs_row_find("RdcUsbForceBulkOnly");
+    CHECK(r != NULL && r->Tab == TRS_TAB_USB, "the plain name is the USB tab's row");
+    CHECK(r != NULL && trs_state(r, &e) == TRS_HIDE, "the USB tab's row hidden with no rdcuxhci");
+    CHECK(trs_row_ehci_twin(r) == trs_row_find(TRS_EHCI_PREFIX "RdcUsbForceBulkOnly"),
+          "its twin is the rdcuehci tab's row");
+    CHECK(trs_row_ehci_twin(trs_row_find("RdcUsbInterruptMode")) == NULL,
+          "an rdcuxhci-only row has no twin");
+    r = trs_row_find("RdcUsbVendorConfig");
+    {
+        char key[TRS_NAME_CHARS];
+        key[0] = '\0';
+        if (r != NULL) {
+            trs_row_key(r, key, sizeof(key));
+        }
+        CHECK(r != NULL && r->Tab == TRS_TAB_EHCI && strcmp(key, "RdcUsbVendorConfig") == 0,
+              "an rdcuehci-only name goes plain");
+    }
+    r = trs_row_find(TRS_EHCI_PREFIX "RdcUsbLogVerbosity");
+    CHECK(r != NULL && r->View == TRS_VIEW_OUT, "its logging level set in the Logging level dialog");
+    /* Values: the effects the core gives, the ranges offered. */
+    r = trs_row_find("RdcUsbOhciOutPackets");
+    {
+        int how = 0;
+        CHECK(r != NULL && trs_effective(r, 1, 1UL, TRS_NO_HOLD, &how) == 3UL && how == TRS_HOW_HELD,
+              "OhciOutPackets 1 is read as 3");
+        CHECK(r != NULL && trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how) == 3UL && how == TRS_HOW_HELD,
+              "OhciOutPackets 2 is read as 3");
+        CHECK(r != NULL && trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how) == 0UL,
+              "OhciOutPackets 0 is no limit");
+        CHECK(r != NULL && trs_effective(r, 1, 8UL, TRS_NO_HOLD, &how) == 8UL,
+              "OhciOutPackets 8 is 8");
+    }
+    r = trs_row_find("RdcUsbDisableControllers");
+    {
+        int how = 0;
+        CHECK(r != NULL && trs_effective(r, 1, 0xFFFFFFFFUL, TRS_NO_HOLD, &how) == 0xFFFFFFFFUL &&
+              how == TRS_HOW_AS_SET, "DisableControllers 0xFFFFFFFF is every bit, not the default");
+        CHECK(r != NULL && trs_effective(r, 1, 4UL, TRS_NO_HOLD, &how) == 4UL, "DisableControllers 4 is 4");
+    }
+    r = trs_row_find(TRS_EHCI_PREFIX "RdcUsbForceBulkOnly");
+    CHECK(r != NULL && r->AbsentDef == 1UL && r->InstallDef == 0UL && r->Apply == TRS_AP_CTRL,
+          "rdcuehci's ForceBulkOnly: absent 1, the INF's 0, at the controller's start");
+    CHECK(r != NULL && trs_value(r) != trs_value(trs_row_find("RdcUsbForceBulkOnly")),
+          "rdcuehci's ForceBulkOnly has its own definition");
+    r = trs_row_find(TRS_EHCI_PREFIX "RdcUsbBulkOnlyOwnId");
+    CHECK(r != NULL && r->AbsentDef == 1UL && r->InstallDef == 1UL && r->Apply == TRS_AP_CTRL,
+          "rdcuehci's BulkOnlyOwnId: absent 1, the INF's 1, at the controller's start");
+    CHECK(r != NULL && trs_value(r) != trs_value(trs_row_find("RdcUsbBulkOnlyOwnId")),
+          "rdcuehci's BulkOnlyOwnId has its own definition");
+    r = trs_row_find("RdcUsbHubMultiTt");
+    {
+        int how = 0;
+        v = trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how);
+        CHECK_EQ(v, 0UL, "HubMultiTt: only 1 is on");
+        v = trs_effective(r, 1, 1UL, TRS_NO_HOLD, &how);
+        CHECK_EQ(v, 1UL, "HubMultiTt 1 is on");
+        r = trs_row_find("RdcUsbUsb3Hubs");
+        v = trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how);
+        CHECK_EQ(v, 1UL, "Usb3Hubs absent is 1");
+    }
+    r = trs_row_find("RdcUsbOhciOutPackets");
+    CHECK(trs_parse(r, &e, "0", canon, sizeof(canon), &why), "OhciOutPackets 0 (no limit) taken");
+    CHECK(!trs_parse(r, &e, "2", canon, sizeof(canon), &why), "OhciOutPackets 2 refused (the core makes it 3)");
+    CHECK(trs_parse(r, &e, "33", canon, sizeof(canon), &why), "OhciOutPackets 33 taken");
+    CHECK(!trs_parse(r, &e, "256", canon, sizeof(canon), &why), "OhciOutPackets above 255 refused");
+    r = trs_row_find("RdcUsbDisableControllers");
+    CHECK(trs_parse(r, &e, "4", canon, sizeof(canon), &why), "DisableControllers 4 taken");
+    CHECK(!trs_parse(r, &e, "16", canon, sizeof(canon), &why), "DisableControllers 16 refused");
+}
+
+/* Design record 0255: a command line's plain shared name routed to the
+ * rdcuehci tab's twin only with no rdcuxhci controller, or with /on naming
+ * an rdcuehci controller; RdcUsbDisableControllers asks first where it
+ * leaves alone a type of the controllers it is for; results and the
+ * restart summary name the twin by its ehci: key. */
+static int count_of(const char *hay, const char *word);
+
+static void test_ehci_route_disable(void)
+{
+    static const char ehciHw[] = "PCI\\VEN_8086&DEV_293A&CC_0C0320\0";
+    static const char uhciCompat[] = "PCI\\VEN_8086&DEV_2934\0PCI\\CC_0C0300\0";
+    static const char ohciHw[] = "PCI\\VEN_106B&DEV_003F&CC_0C0310\0";
+    static const char bareHw[] = "PCI\\VEN_8086&DEV_7020\0";
+    const TRS_ROW *usb = trs_row_find("RdcUsbForceBulkOnly");
+    const TRS_ROW *twin = trs_row_find(TRS_EHCI_PREFIX "RdcUsbForceBulkOnly");
+    const TRS_ROW *only = trs_row_find("RdcUsbInterruptMode");
+    const TRS_ROW *dis = trs_row_find("RdcUsbDisableControllers");
+    const TRS_ROW *vc = trs_row_find("RdcUsbVendorConfig");
+    TRS_ENV e;
+    TRS_SUM s;
+    char out[600];
+    char key[TRS_NAME_CHARS];
+
+    CHECK(usb != NULL && twin != NULL && usb != twin && only != NULL &&
+          dis != NULL && vc != NULL, "the rows routed and asked about");
+    if (usb == NULL || twin == NULL || only == NULL || dis == NULL ||
+        vc == NULL) {
+        return;
+    }
+    /* both drivers present */
+    CHECK(trs_route_name(usb, 1, 1, 0, 0) == usb, "both drivers, no /on: the USB tab's");
+    CHECK(trs_route_name(usb, 1, 1, 1, 0) == twin, "both drivers, /on an rdcuehci controller: rdcuehci's");
+    CHECK(trs_route_name(usb, 1, 1, 0, 1) == usb, "both drivers, /on an rdcuxhci controller: the USB tab's");
+    /* one driver */
+    CHECK(trs_route_name(usb, 0, 1, 0, 0) == twin, "rdcuehci alone: rdcuehci's");
+    CHECK(trs_route_name(usb, 0, 1, 1, 0) == twin, "rdcuehci alone, /on its controller: rdcuehci's");
+    CHECK(trs_route_name(usb, 1, 0, 0, 0) == usb, "rdcuxhci alone: the USB tab's");
+    CHECK(trs_route_name(usb, 0, 0, 0, 0) == usb, "neither: the USB tab's");
+    /* rows that are never routed */
+    CHECK(trs_route_name(twin, 1, 1, 0, 1) == twin, "an ehci: key stays rdcuehci's");
+    CHECK(trs_route_name(only, 0, 1, 1, 0) == only, "an rdcuxhci-only name is not routed");
+    CHECK(trs_route_name(vc, 1, 1, 0, 0) == vc, "an rdcuehci-only name stays its own");
+    CHECK(trs_route_name(NULL, 0, 1, 1, 0) == NULL, "no row");
+
+    /* the types a controller answers to */
+    CHECK_EQ(trs_ehci_type_bits(ehciHw, sizeof(ehciHw), NULL, 0), 4UL, "EHCI by its hardware id");
+    CHECK_EQ(trs_ehci_type_bits(bareHw, sizeof(bareHw), uhciCompat, sizeof(uhciCompat)), 1UL,
+             "UHCI by its compatible id");
+    CHECK_EQ(trs_ehci_type_bits(ohciHw, sizeof(ohciHw), NULL, 0), 2UL, "OHCI");
+    CHECK_EQ(trs_ehci_type_bits(bareHw, sizeof(bareHw), NULL, 0), 7UL,
+             "no class read: any of the three (95's VEN/DEV ids)");
+
+    /* the caution */
+    CHECK(trs_disable_hits(dis, "4", 4UL), "4 leaves the EHCI alone");
+    CHECK(!trs_disable_hits(dis, "4", 1UL | 2UL), "4 with UHCI and OHCI alone: no caution");
+    CHECK(trs_disable_hits(dis, "3", 1UL | 4UL), "3 hits a UHCI");
+    CHECK(!trs_disable_hits(dis, "8", 7UL), "8 (xHCI): rdcuehci runs none");
+    CHECK(!trs_disable_hits(dis, "0", 7UL), "0 leaves nothing alone");
+    CHECK(!trs_disable_hits(dis, "4", 0UL), "no controller addressed");
+    CHECK(!trs_disable_hits(vc, "4", 7UL), "another row");
+    CHECK(trs_disable_hits(dis, "010", 2UL), "010 is decimal 10, not octal 8: hits the OHCI");
+    CHECK(!trs_disable_hits(dis, "09", 2UL | 4UL), "09 is decimal 9 (UHCI and xHCI): no caution for OHCI and EHCI");
+    CHECK(trs_disable_hits(dis, "09", 1UL), "09 hits a UHCI");
+    CHECK(trs_disable_hits(dis, "0x4", 4UL), "hex after 0x");
+    CHECK(trs_disable_hits(dis, "zz", 1UL), "not a number: asked about");
+    trs_disable_text("zz", 2UL, out, sizeof(out));
+    CHECK(strstr(out, "OHCI controllers") != NULL, "not a number: the caution names the types addressed");
+    memset(&e, 0, sizeof(e));
+    e.Inst.Nt = 1;
+    e.Inst.Major = 5UL;
+    e.Inst.Minor = 1UL;
+    e.Inst.Arch = INST_ARCH_X86;
+    e.AnyEhci = 1;
+    e.EhciTypes = 4UL;
+    CHECK_EQ(trs_set_note(dis, &e, "4"), TRS_NOTE_DISABLE, "/set's note: wants /yes");
+    CHECK_EQ(trs_set_note(dis, &e, "1"), TRS_NOTE_NONE, "a type not addressed: no note");
+    CHECK_EQ(trs_set_note(dis, &e, "16"), TRS_NOTE_NONE, "a refused value has no note");
+    trs_disable_text("5", 1UL | 4UL, out, sizeof(out));
+    CHECK(strstr(out, "UHCI and EHCI controllers") != NULL, "the caution names the types hit");
+    CHECK(strstr(out, "Windows does not start") != NULL, "the caution names the start disk");
+    trs_disable_text("7", 7UL, out, sizeof(out));
+    CHECK(strstr(out, "UHCI, OHCI and EHCI controllers") != NULL, "three types listed");
+
+    /* the twin named by its key in the restart summary */
+    trs_row_key(twin, key, sizeof(key));
+    CHECK(strcmp(key, TRS_EHCI_PREFIX "RdcUsbForceBulkOnly") == 0, "the twin's key");
+    trs_sum_init(&s);
+    trs_sum_add(&s, twin, 1);
+    CHECK(strstr(s.Names, TRS_EHCI_PREFIX "RdcUsbForceBulkOnly") != NULL,
+          "the summary names the twin by its key");
+    trs_sum_add(&s, trs_row_find(TRS_EHCI_PREFIX "RdcUsbBulkOnlyOwnId"), 1);
+    trs_sum_add(&s, twin, 1);
+    CHECK_EQ(count_of(s.Names, "RdcUsbForceBulkOnly"), 1, "named once");
+}
 
 static void test_state(void)
 {
@@ -1650,7 +1875,9 @@ static void test_uas_request(void)
         CHECK(!trs_stage_same(trs_row_find("RdcUsbForceBulkOnly"), 0, "1"),
               "a different value stays staged");
         CHECK_EQ(dwonly, 6, "five DWORD-only rows and one text row are not promoted");
-        CHECK_EQ(trs_row_count(), 106, "the table's rows are the 106 read");
+        /* Record 0252's 106, and design record 0255's eight of rdcuehci's
+         * tab, each read by its EhciTakeDword in either type. */
+        CHECK_EQ(trs_row_count(), 114, "the table's rows are the 114 read");
     }
     trs_raw_from_query_row(r, TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
     CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
@@ -1661,6 +1888,8 @@ int main(void)
     RdcuHostNoDialogs();
     {
     test_table();
+    test_ehci_tab();
+    test_ehci_route_disable();
     test_uas_request();
     test_state();
     test_values();

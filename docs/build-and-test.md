@@ -101,7 +101,7 @@ Each folder's build calls:
 
 The entry point is `scripts/build-all.cmd`, which runs `scripts/build.ps1`: the checks' self-tests, the text, lists, arrival evidence, installer guard, arrival manifest, platform and settings checks, rdc-usb-core's host tests, the VxD, WDM, installer and USB Tree builds, plus `src/bootconv` in full scope, the class drivers' binaries, RDCUQUAL, the packages, then the import, names, path and key checks, and stops at the first failure. A folder that holds anything beside its README and has no build step stops the build. `scripts/README.md` describes the scripts; `scripts/build.ps1` defines their order.
 
-Run the whole build in the scope of the release: `noboot` for 0.1.5.0 (98-up for a release 1 cut).
+Run the whole build in the scope of the release: `noboot` from 0.1.5.0 on (98-up for a release 1 cut).
 
 ```powershell
 scripts\build-all.cmd -CoreDir <core-checkout> -ReleaseScope noboot
@@ -275,7 +275,7 @@ No image carries the folder it was built in, or any folder of the machine it was
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-run.ps1 -Tag <tag> -ReleaseDate <yyyy-MM-dd> -Readme <file> -Out <empty-folder> -CacheDir <cache-folder> -Jobs <count> -ReleaseScope noboot -Site <site.json> -Queue <guestq-folder> -PreviousZip <previous-release.zip> -Sign Release
    ~~~
 
-   0.1.5.0 is cut with `-ReleaseScope noboot` (the `95\` and `nt3-4\` folders, no USB boot). The cut refuses another scope for 0.1.5.0 and later unless `-AllowScopeStrip -ScopeStripReason <text>` is also given; the reason is recorded in the release README section. The cut also refuses a readme or package text (USBDRV texts included) that names a folder or claims a system family the scope strips.
+   0.1.5.0 and later are cut with `-ReleaseScope noboot` (the `95\` and `nt3-4\` folders, no USB boot). The cut refuses another scope for 0.1.5.0 and later unless `-AllowScopeStrip -ScopeStripReason <text>` is also given; the reason is recorded in the release README section. The cut also refuses a readme or package text (USBDRV texts included) that names a folder or claims a system family the scope strips.
 
    The cut prepares detached pinned trees and runs, in parallel, the
    sharded check self-tests, the source checks, the host suites (cached by
