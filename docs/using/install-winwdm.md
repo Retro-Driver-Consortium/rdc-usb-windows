@@ -1,6 +1,6 @@
 # Installing on Windows 95 and NT 3.1 to 4.0
 
-Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.4.0, on rdc-winwdm 1.2, and on each only what rdc-winwdm supports there. This page describes how to install this package on those systems. The limits this package inherits from rdc-winwdm 1.2 are in [the limits below](#limits-inherited-from-rdc-winwdm-12).
+Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.5.0, on rdc-winwdm 1.2 or 1.3, and on each only what rdc-winwdm supports there. This page describes how to install this package on those systems. The limits this package inherits from rdc-winwdm 1.2 are in [the limits below](#limits-inherited-from-rdc-winwdm-12).
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `95` and `nt3-4` folders, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
 
@@ -89,7 +89,7 @@ Where a limit above is an open issue of rdc-winwdm, it stays open there; this pa
 
 ## What each Windows gets
 
-Planned for a later release. The same package folder serves all of these Windows; the installer offers the same drivers on each, with the differences below.
+The same package folder serves all of these Windows; the installer offers the same drivers on each, with the differences below.
 
 | | Windows 95 | NT 3.1 and 3.5 | NT 3.51 and 4.0 |
 |---|---|---|---|

@@ -14,6 +14,7 @@
  */
 
 #include "rdcunet.h"
+#include "rdcuplat.h"
 
 #define NET_NEXT(p) (*(PNDIS_PACKET *)&(p)->MiniportReserved[0])
 #if NET_DEFER
@@ -392,7 +393,7 @@ NDIS_STATUS NetUpInit(PNET_ADAPTER a)
     a->UpRing = NULL;
     a->UpRingSize = 0;
     NetUpqInit(&a->Upq, NULL, 0);
-    a->Defer = IoIsWdmVersionAvailable(1, 0x10) ? 0UL : 1UL;
+    a->Defer = (RdcuPlatIsNt() && IoIsWdmVersionAvailable(1, 0x10)) ? 0UL : 1UL;
     if (!a->Defer) {
         return NDIS_STATUS_SUCCESS;
     }

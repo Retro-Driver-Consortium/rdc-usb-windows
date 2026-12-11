@@ -244,6 +244,7 @@ class HandWatch(rm.Watch):
             s = q.grab(self.port, self.scratch)
         except Exception:
             return False
+        self.check_fatal_exception(s)
         if screens.dialog98(s) != 'wizard':
             return False
         h.wizard_done = True
@@ -327,6 +328,7 @@ class Hand(rm.Matrix):
             return None, 'unknown'
         if s is None:
             return None, 'unknown'
+        self.watcher.check_fatal_exception(s)
         return screens.titlebar(s), screens.dialog98(s)
 
     def walk(self, w, steps, what, stop_at=()):
@@ -344,6 +346,7 @@ class Hand(rm.Matrix):
         underline shows, so the link is inferred)."""
         self.note('%s: walking the wizard by keys' % what)
         s = q.grab(self.qmp, os.path.join(self.dir, 'g.ppm'))
+        w.check_fatal_exception(s)
         self.walks[what] = {'dialog': screens.dialog98(s), 'steps': []}
         self.shot('hand-%s-0' % what)
         for i, (kind, val, wait) in enumerate(steps, 1):
@@ -498,6 +501,8 @@ class Hand(rm.Matrix):
             action = l.split()[-1]
             try:
                 self.update_by_hand(action)
+            except run_e0.screens.GuestFault:
+                raise
             except Exception as e:
                 self.note('%s stopped: %s' % (action, e))
             return

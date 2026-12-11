@@ -14,8 +14,13 @@ class SetupGuest:
         scratch = os.path.join(self.dir, 'keyguard.ppm')
         xp = self.a.guest == 'xp'
         identify = keyguard.xp_setup_window if xp else keyguard.active_title
+        check_fault = None
+        if self.a.guest in ('98se', 'me'):
+            watcher = Watcher(self.qmp, self.layout, '9x', self.shots, self.note)
+            watcher.prefix = 'run-box-'
+            check_fault = watcher.check_fatal_exception
         t = time.time()
-        while not keyguard.shell_ready(self.qmp, scratch, xp=xp):
+        while not keyguard.shell_ready(self.qmp, scratch, xp=xp, check_fault=check_fault):
             if time.time() - t > 30:
                 self.shot('runbox-not-ready')
                 raise keyguard.Unconfirmed('RIG: Run box for %r: a window or dialog holds the focus; '
@@ -26,7 +31,8 @@ class SetupGuest:
         try:
             keyguard.require(self.qmp, scratch, 'Run', what, wait=15, log=self.note, identify=identify)
         except keyguard.Unconfirmed:
-            if self.a.guest != '98se' or not keyguard.shell_ready(self.qmp, scratch, xp=False, retry_98=True):
+            if self.a.guest != '98se' or not keyguard.shell_ready(
+                    self.qmp, scratch, xp=False, retry_98=True, check_fault=check_fault):
                 raise
             self.note('keyguard: verified 98 SE desktop after Run did not open; retrying Win+R once')
             q.send_chord(self.qmp, 'meta_l-r', self.layout)

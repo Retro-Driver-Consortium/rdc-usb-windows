@@ -4320,7 +4320,7 @@ NTSTATUS HcdPdoBusInformation(PIRP irp, ULONG function)
 {
     PPNP_BUS_INFORMATION info;
 
-    if (function && !IoIsWdmVersionAvailable(1, 0x20)) {
+    if (function && !(RdcuPlatIsNt() && IoIsWdmVersionAvailable(1, 0x20))) {
         return HcdCompleteIrp(irp, irp->IoStatus.Status,
                               irp->IoStatus.Information);
     }

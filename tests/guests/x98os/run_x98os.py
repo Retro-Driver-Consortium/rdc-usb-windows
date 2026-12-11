@@ -445,14 +445,20 @@ def main():
         rm.check_package(a.package)
     rig = OsLegs(a)
     rig.prepare()
+    fault = None
     try:
         rig.setup_boot()
         rig.leg()
+    except rm.run_e0.screens.GuestFault as exc:
+        fault = exc
     except Exception as exc:
         rig.host_errors.append('%s: %s' % (rig.current or 'setup', exc))
         rig.note('stopped: ' + str(exc))
     finally:
         rig.finish()
+    if fault is not None:
+        rig.note(str(fault))
+        return 1
     return check(rig.dir)
 
 

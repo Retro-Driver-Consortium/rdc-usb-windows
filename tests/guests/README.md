@@ -62,6 +62,18 @@ The power rig requires the Win32 helper.
 
 A run writes `<work>/<profile>/`: the overlay, the medium, the stick image, `serial-<start>.log` (COM1 of each start), `host.log`, `screens/`, `logs/` (each log the guest sent, by name), `result.json`, and `summary.txt` once evaluated. Nothing of it is tracked.
 
+The result's `usbd_prompt` describes the most recent observed 98 SE
+usbd.sys source prompt. `none` means no prompt was observed, `seen` means
+there is no pending submission or confirmed answer, `typed` means a path
+was submitted and its outcome is unconfirmed, `answered` means a follow-on
+screen confirmed progress after submitting a path, and `skipped` means
+the watcher sent Skip File. `usbd_copy_events` lists observations and
+actions in order across starts. Before phase 1 runs the installer, the
+E0 and matrix legs check for `USBD.SYS` in `%windir%\SYSTEM` and
+`%windir%\SYSTEM32\DRIVERS`. `usbd_existed_before_prompt` records `yes` if
+either file exists, `no` if both are absent, or `unknown` if the COM1 line
+is missing.
+
 A run takes about 25 minutes (ME) to about an hour (Vista, 7) under TCG.
 
 ## What the guests may read from the registry
@@ -75,8 +87,9 @@ Guest scripts read only named registry values (WScript's `RegRead`, as `matrix/g
 | `run_e0.py` | The run: overlay, medium, starts, the host's side of the protocol, the record |
 | `evaluate_e0.py` | Reads a run's folder and says what each item of E0 showed |
 | `qemuguest.py` | QMP, keys (with the US Dvorak map of xHCI98's NT images), screen dumps (PPM read, PNG written), QEMU's start and stop, the serial log, the stick's FAT read back |
-| `screens.py` | The dialogs the host recognises on the screen and the keys that answer them. On 98 SE and ME a dialog is an active title bar with a window frame above it and a grey face (at least 35 per cent of a grid under it) below it, so a desktop painted navy and a console window, whose sampled grey share is below that threshold, are none and get no key; the text-mode messages ("Disk Write Error ... Press any key", 720 by 400) are answered with Escape at the second look in a row that shows the same message, the cursor cell masked |
+| `screens.py` | The dialogs the host recognises on the screen and the keys that answer them. On 98 SE and ME a dialog is an active title bar with a window frame above it and a grey face (at least 35 per cent of a grid under it) below it, so a desktop painted navy and a console window, whose sampled grey share is below that threshold, are none and get no key; the text-mode messages ("Disk Write Error ... Press any key", 720 by 400) are answered with Escape at the second look in a row that shows the same message, the cursor cell masked; the 98 SE and ME exception messages ("A fatal exception", "An exception", ME's "An error has occurred") are not answered with Escape: the frame is kept, Enter is sent once and the reading stops with GUEST-FAULT <code> <segment:offset> (record 0258) |
 | `screens_selftest.py` | Host checks of `screens.py` on made-up screens (`--altered`: altered copies of `screens.py`, each of which must fail them); no guest |
+| `screens_9x_fault_test.py` | Host replay of the 98 SE and ME fatal and non-fatal exception captures and the matrix failure path |
 | `build-e0cm.cmd` | Builds `E0CM.EXE` with Visual C++ 6.0 |
 | `build-w32hb.ps1` | Builds `E0HELP.EXE` with Visual C++ 6.0 and can run `test-helper-pump.c` against a throttled sink |
 | `guest/rig2/` | Win32 helper source and guest setup files for the `--e0help` medium |

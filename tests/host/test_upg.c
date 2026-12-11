@@ -8,6 +8,8 @@
  * every use of upg_drv_key takes only its answer 1 for a path, and that an
  * upgrade's line for the USB drivers' box names no switch the upgrade
  * refuses, and that the decision names neither direct boot-path probe.
+ * The removal and rollback sweep bodies also run against fake devices,
+ * a durable redo list and an in-memory Run key.
  * This project's own suite. */
 
 #include <stddef.h>
@@ -1196,6 +1198,7 @@ static void test_uas_redo(void)
     {
         char longList[UPG_REDO_CHARS];
         char longId[200];
+        char shortSaid[200];
 
         memset(longId, 'A', sizeof(longId) - 1);
         memcpy(longId, "USB\\", 4);
@@ -1204,10 +1207,10 @@ static void test_uas_redo(void)
         CHECK(inst_upg_redo_add(longList, sizeof(longList), longId) &&
               inst_upg_redo_set(longList, sizeof(longList), longId,
                                 UPG_REDO_REPLUG, NULL) &&
-              inst_upg_redo_said(longList, said, 200) &&
-              strstr(said, "a UAS drive has no working driver: unplug it and "
+              inst_upg_redo_said(longList, shortSaid, sizeof(shortSaid)) &&
+              strstr(shortSaid, "a UAS drive has no working driver: unplug it and "
                            "plug it in again (see the log)") != NULL,
-              "a drive to unplug whose id does not fit: the short notice");
+              "the per-drive result exceeds the output buffer: the short notice");
     }
 }
 
@@ -4159,6 +4162,359 @@ static void test_unattended_upgrade_window(void)
           "unattended window entry allows /upgrade without a dialog");
 }
 
+
+/* The device tree and durable redo list at the engine boundary. */
+#define UPG_ABSENT (-1)
+#define UPG_UNREAD (-2)
+
+static const char *const redoIds[] = { "USB\\FIRST", "USB\\SECOND" };
+static char redoList[UPG_REDO_CHARS];
+static int redoState[2], redoRemoves[2];
+static int redoWrites, redoRestart, redoMarker, flagRestart, upgRedoForce;
+static int redoRemoveAnswer, redoStatusDrive;
+static const JRN_IO *upgRedoIo;
+
+static int upg_redo_read(char *list, size_t cap)
+{
+    if (strlen(redoList) >= cap) {
+        return 0;
+    }
+    strcpy(list, redoList);
+    return 1;
+}
+
+static int upg_redo_put(const char *list)
+{
+    strcpy(redoList, list);
+    redoWrites++;
+    return 1;
+}
+
+static int upg_each_device(int (*scan)(const char *, const JRN_ENTRY *))
+{
+    static JRN_ENTRY e;
+
+    strcpy(e.Former, UPG_UAS_THEIRS);
+    return scan(redoIds[0], &e) && scan(redoIds[1], &e);
+}
+
+static int redo_drive_index(const char *id)
+{
+    unsigned i;
+
+    for (i = 0; id != NULL && i < sizeof(redoIds) / sizeof(redoIds[0]); i++) {
+        if (inst_eq(id, redoIds[i])) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int upg_status(const char *id, unsigned long *status,
+                      unsigned long *problem)
+{
+    redoStatusDrive = redo_drive_index(id);
+    CHECK(redoStatusDrive >= 0, "redo status receives a known drive ID");
+    *status = *problem = 0;
+    return redoStatusDrive >= 0 ? redoState[redoStatusDrive] : UPG_UNREAD;
+}
+
+static void upg_redo_said(const char *id, const char *when)
+{
+    (void)id;
+    (void)when;
+}
+
+static int upg_redo_parent(const char *id, char *parent, size_t cap)
+{
+    (void)id;
+    inst_copy(parent, "USB\\HUB", cap);
+    return 1;
+}
+
+static int upg_redo_drop_inf(const char *id, const char *binding)
+{
+    int i = redo_drive_index(id);
+    int current = i >= 0 && i == redoStatusDrive;
+
+    CHECK(current, "redo INF drop receives the drive whose status was read");
+    return current && binding != NULL && inst_eq(binding, UPG_UAS_THEIRS);
+}
+
+static int upg_entry_remove(const char *id, int legacy)
+{
+    int i = redo_drive_index(id);
+    int current = i >= 0 && i == redoStatusDrive;
+
+    CHECK(current, "redo entry removal receives the drive whose status was read");
+    CHECK_EQ(legacy, 0, "redo entry removal uses the forced non-legacy path");
+    if (!current || legacy != 0 || !upgRedoForce || !redoMarker) {
+        return 0;
+    }
+    redoRemoves[i]++;
+    flagRestart = i == 0 && redoRestart;
+    if (!flagRestart) {
+        redoState[i] = UPG_ABSENT;
+    }
+    return 1;
+}
+
+static int redo_marker_read(void *ctx)
+{
+    (void)ctx;
+    return redoMarker ? JRN_PRESENT : JRN_ABSENT;
+}
+
+static int redo_marker_make(void *ctx)
+{
+    (void)ctx;
+    redoMarker = 1;
+    return 1;
+}
+
+static int redo_marker_drop(void *ctx)
+{
+    (void)ctx;
+    redoMarker = 0;
+    return 1;
+}
+
+/* Only the in-memory Run value can be opened, read or deleted. */
+#define ERROR_SUCCESS 0L
+#define ERROR_FILE_NOT_FOUND 2L
+#define ERROR_ACCESS_DENIED 5L
+#define ERROR_NOT_ENOUGH_MEMORY 8L
+#define ERROR_MORE_DATA 234L
+#define REG_SZ 1UL
+#define REG_EXPAND_SZ 2UL
+#define REG_BINARY 3UL
+#define KEY_READ 0x20019UL
+#define KEY_SET_VALUE 2UL
+typedef HANDLE HKEY;
+typedef unsigned long ULONG;
+typedef long LONG;
+typedef BYTE *LPBYTE;
+
+static LONG sweepOpenError, sweepSizeError, sweepDataError;
+static DWORD sweepType, sweepBytes, sweepBytesRead;
+static char sweepCommand[INST_PATH_CHARS * 2];
+static int sweepQueries, sweepDeletes, sweepHandles, sweepFlushes;
+
+static LONG RegOpenKeyExA(HKEY root, const char *path, DWORD options,
+                          DWORD access, HKEY *key)
+{
+    (void)options;
+    if (root != HKEY_LOCAL_MACHINE ||
+        !inst_eq(path, "Software\\Microsoft\\Windows\\CurrentVersion\\Run") ||
+        (access != KEY_READ && access != (KEY_READ | KEY_SET_VALUE))) {
+        return ERROR_ACCESS_DENIED;
+    }
+    if (sweepOpenError != ERROR_SUCCESS) {
+        return sweepOpenError;
+    }
+    sweepHandles++;
+    *key = &sweepHandles;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
+                             DWORD *type, LPBYTE data, DWORD *bytes)
+{
+    (void)reserved;
+    if (key != &sweepHandles || !inst_eq(name, "xHCI98 USB Tree")) {
+        return ERROR_ACCESS_DENIED;
+    }
+    sweepQueries++;
+    *type = sweepType;
+    if (data == NULL) {
+        *bytes = sweepBytes;
+        return sweepSizeError;
+    }
+    if (sweepDataError != ERROR_SUCCESS) {
+        return sweepDataError;
+    }
+    if (*bytes < sweepBytes) {
+        *bytes = sweepBytes;
+        return ERROR_MORE_DATA;
+    }
+    memcpy(data, sweepCommand, sweepBytes);
+    *bytes = sweepBytesRead = sweepBytes;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegCloseKey(HKEY key)
+{
+    if (key != &sweepHandles) {
+        return ERROR_ACCESS_DENIED;
+    }
+    sweepHandles--;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegFlushKey(HKEY key)
+{
+    if (key != &sweepHandles) {
+        return ERROR_ACCESS_DENIED;
+    }
+    sweepFlushes++;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegDeleteValueA(HKEY key, const char *name)
+{
+    if (key != &sweepHandles || !inst_eq(name, "xHCI98 USB Tree")) {
+        return ERROR_ACCESS_DENIED;
+    }
+    sweepDeletes++;
+    sweepSizeError = ERROR_FILE_NOT_FOUND;
+    return ERROR_SUCCESS;
+}
+
+#include "../installer/rdcu_inst_regstr.h"
+#include "upg_removal_routes.inc"
+
+static int redo_remove(void *ctx)
+{
+    (void)ctx;
+    redoRemoveAnswer = upg_redo_remove();
+    return redoRemoveAnswer;
+}
+
+static void redo_fixture(int restart)
+{
+    fx_reset();
+    fx_io();
+    fio.Marker = redo_marker_read;
+    fio.MarkerMake = redo_marker_make;
+    fio.MarkerDrop = redo_marker_drop;
+    fops.Check = f_ok;
+    fops.Remove = redo_remove;
+    upgRedoIo = &fio;
+    redoList[0] = '\0';
+    redoWrites = redoMarker = flagRestart = upgRedoForce = 0;
+    redoRemoveAnswer = redoStatusDrive = -1;
+    redoRestart = restart;
+    redoState[0] = redoState[1] = 0;
+    redoRemoves[0] = redoRemoves[1] = 0;
+    envNow.Nt = 0;
+    win7Fixture = 1;
+    devCount = 2;
+    devs[0].Id = redoIds[0];
+    devs[1].Id = redoIds[1];
+    devs[0].Service = devs[1].Service = UPG_UAS_THEIRS;
+}
+
+static void test_removal_routes(void)
+{
+    JRN resumed;
+    int restart;
+
+    for (restart = 0; restart <= 1; restart++) {
+        redo_fixture(restart);
+        redoState[1] = UPG_UNREAD;
+        CHECK(inst_jrn_begin(&jr, &fio, &fops, "redo-wait") &&
+              inst_jrn_commit(&jr), "commit journal before UAS removals");
+        redoMarker = 0; /* The boot after stage 1. */
+        CHECK_EQ(inst_jrn_take_up(&jr, &fio, &fops, JRN_BY_TRIGGER),
+                 restart ? JRN_T_RESTART : JRN_T_LEFT,
+                 "later unread drive keeps an earlier restart owed or waits");
+        CHECK(redoRemoveAnswer == (restart ? JRN_REMOVE_RESTART : 0) &&
+              flagRestart == restart && redoMarker == restart &&
+              redoRemoves[0] == 1 && redoRemoves[1] == 0 &&
+              jr.State == JRN_S_CHECKED,
+              "later failure preserves the restart answer and checked journal");
+        if (restart) {
+            CHECK(inst_jrn_take_up(&resumed, &fio, &fops, JRN_BY_SETUP) ==
+                      JRN_T_RESTART && redoRemoves[0] == 1 &&
+                  redoRemoves[1] == 0,
+                  "same boot waits with the earlier drive already removed");
+        }
+        redoMarker = flagRestart = 0; /* Windows starts again. */
+        /* On the restart path Windows may have rebound the first drive. */
+        redoState[0] = restart ? 0 : UPG_ABSENT;
+        redoState[1] = 0;
+        CHECK(inst_jrn_take_up(&resumed, &fio, &fops, JRN_BY_TRIGGER) ==
+                  JRN_T_DONE && redoRemoveAnswer == 1 && !redoMarker &&
+              !flagRestart && redoRemoves[0] == 1 && redoRemoves[1] == 1,
+              "next boot resumes at the pending drive without another restart");
+    }
+
+    redo_fixture(0);
+    strcpy(redoList, "n|USB\\BROKEN;");
+    CHECK_EQ(upg_redo_note(redoIds[0]), 0, "a malformed redo entry refuses a note");
+    CHECK(upg_redo_remove() == 0 && redoWrites == 0 && !redoMarker &&
+          redoRemoves[0] == 0 && redoRemoves[1] == 0 &&
+          strcmp(redoList, "n|USB\\BROKEN;") == 0 &&
+          strstr(upgLog, "drives not read or not kept") != NULL,
+          "a malformed note makes the scan stop before removals");
+    win7Fixture = 0;
+}
+
+static void test_rollback_sweep(void)
+{
+    const char tree[] = "\"C:\\Program Files\\XHCITR64.EXE\" ";
+    const char other[] = "\"C:\\Program Files\\OtherTree.exe\" /startup";
+    static const struct {
+        DWORD Type;
+        const char *Check;
+    } otherCases[] = {
+        { REG_SZ, "REG_SZ with another command is read and kept" },
+        { REG_EXPAND_SZ, "REG_EXPAND_SZ with another command is read and kept" }
+    };
+    LONG errors[] = { ERROR_ACCESS_DENIED, ERROR_MORE_DATA };
+    unsigned i;
+
+    sweepOpenError = ERROR_FILE_NOT_FOUND;
+    CHECK(upg_op_sweep(NULL) == 1 && sweepQueries == 0 && sweepDeletes == 0,
+          "absent Run key needs no sweep");
+    sweepOpenError = ERROR_SUCCESS;
+    sweepSizeError = ERROR_FILE_NOT_FOUND;
+    CHECK(upg_op_sweep(NULL) == 1 && sweepQueries == 1 && sweepDeletes == 0 &&
+          sweepHandles == 0, "absent Run value needs no sweep");
+
+    /* Deliberately omit the NUL some registry writers leave out. */
+    memset(sweepCommand, 'x', sizeof(sweepCommand));
+    memcpy(sweepCommand, tree, strlen(tree));
+    sweepBytes = sizeof(sweepCommand);
+    sweepSizeError = ERROR_SUCCESS;
+    sweepType = REG_BINARY;
+    sweepQueries = 0;
+    CHECK(upg_op_sweep(NULL) == 1 && sweepQueries == 1 && sweepDeletes == 0 &&
+          sweepHandles == 0, "non-string Run value is left without a data read");
+
+    sweepType = REG_EXPAND_SZ;
+    sweepQueries = 0;
+    CHECK(upg_op_sweep(NULL) == 1 && sweepQueries == 2 &&
+          sweepBytesRead == sweepBytes && sweepDeletes == 1 &&
+          sweepFlushes == 1 && sweepHandles == 0,
+          "long Run string is read whole and xHCI98's value removed durably");
+
+    for (i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        sweepType = REG_SZ;
+        sweepSizeError = ERROR_SUCCESS;
+        sweepDataError = errors[i];
+        sweepQueries = sweepDeletes = sweepFlushes = 0;
+        CHECK(upg_op_sweep(NULL) == 0 && sweepQueries == 2 &&
+              sweepDeletes == 0 && sweepHandles == 0 &&
+              sweepSizeError == ERROR_SUCCESS,
+              "Run data read error leaves the rollback sweep pending");
+    }
+
+    memcpy(sweepCommand, other, sizeof(other));
+    sweepBytes = sizeof(other);
+    sweepDataError = ERROR_SUCCESS;
+    for (i = 0; i < sizeof(otherCases) / sizeof(otherCases[0]); i++) {
+        sweepType = otherCases[i].Type;
+        sweepSizeError = ERROR_SUCCESS;
+        sweepQueries = sweepDeletes = sweepFlushes = 0;
+        sweepBytesRead = 0;
+        CHECK(upg_op_sweep(NULL) == 1 && sweepQueries == 2 &&
+              sweepBytesRead == sweepBytes && sweepDeletes == 0 &&
+              sweepFlushes == 0 && sweepHandles == 0 &&
+              sweepSizeError == ERROR_SUCCESS, otherCases[i].Check);
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -4181,6 +4537,8 @@ int main(void)
     test_stage1_tree_off();
     test_uas_check_and_late();
     test_uas_redo();
+    test_removal_routes();
+    test_rollback_sweep();
     test_uas_upgrade();
     test_uas_reinstall();
     test_engine();

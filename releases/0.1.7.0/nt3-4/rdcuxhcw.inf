@@ -1,0 +1,576 @@
+; rdcuxhcw.inf - rdcuxhci.sys, the xHCI driver, on Windows 95 and Windows NT
+; 3.1 to 4.0 under rdc-winwdm (design record 0053, section 11; roadmap
+; questions 1108 and 1258 to 1262). Windows 98 SE to 10 read rdcuxhci.inf.
+;
+; The older systems' form (design record 0053, question 1108, (a)), as
+; src\wdm\class\rdcuhdu.inf has it: its undecorated models section alone,
+; read by HOSTCTL on NT (the ids of that section, the .NT install sections
+; and their .Services, as rdc-winwdm's hostctl.c reads them: infModels,
+; infInstall, infFunction) and by Windows 95's setup, which gives each
+; devnode to WINWDM.386 through DevLoader *WDMKIT and NTMPDriver (rdc-winwdm
+; design record 0004, section 3.9). Four roles from one image, as
+; rdcuxhci.inf installs them: the controller, its root hub, an external hub
+; and a composite device, each child by this project's own id; the
+; children's sections copy nothing, since their devnodes exist only under a
+; running rdcuxhci.sys.
+;
+; The models are rdcuxhci.inf's undecorated ones, the same ids and names
+; (question 1260). The values are the ones rdcuxhci.inf writes on Windows
+; 98 SE and ME (the undecorated sections, read on Windows 95) and on
+; Windows 2000 (the .NT sections, read by HOSTCTL), at the same defaults:
+; WINWDM.386 answers the WDM version 1.0 and WDMHOST.SYS 1.10, so the
+; driver takes its Windows 98 paths on 95 and its Windows 2000 paths on NT
+; (design record 0053, section 3, row 1; question 1261).
+; scripts\check-wwinf.ps1 holds the form, and the ids and values to
+; rdcuxhci.inf's. Windows 95 has the provider of record 0095. No file of the system's (no
+; LayoutFile), and not the helper rdcuhlpr.sys (question 1262).
+;
+; HOSTCTL takes every PCI vendor id, USB vendor id and USB class id spelled
+; anywhere in the file, comments included, as a hardware id: no id is
+; spelled outside the models section.
+;
+; ASCII only, CRLF line endings. scripts\make-packages.ps1 writes the
+; DriverVer date in place of the placeholder (an INF needs a date; none is
+; tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+DriverVer=12/11/2026,0.1.7.0
+
+; The USB class's key, for a Windows 95 that has none (inferred for the
+; first release and OSR2 without the USB supplement; not read).
+[ClassInstall]
+AddReg=UsbClass.AddReg
+
+[UsbClass.AddReg]
+HKR,,,,%ClassName%
+
+[Manufacturer]
+%Mfg%=XhciModels
+
+[XhciModels]
+%XhciDesc%=Xhci.Dev,PCI\CC_0C0330
+%XAMDNavi10Desc%=Xhci.Dev,PCI\VEN_1002&DEV_7316
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1118
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_111C
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_111E
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1128
+%XAMDKrackan2USB2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1135
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1138
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1139
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_113A
+%XAMDArielDesc%=Xhci.Dev,PCI\VEN_1022&DEV_13ED
+%XAMDArielDesc%=Xhci.Dev,PCI\VEN_1022&DEV_13EE
+%XAMDFamily17hDesc%=Xhci.Dev,PCI\VEN_1022&DEV_145C
+%XAMDZeppelinDesc%=Xhci.Dev,PCI\VEN_1022&DEV_145F
+%XAMDStarshipDesc%=Xhci.Dev,PCI\VEN_1022&DEV_148C
+%XAMDMatisseDesc%=Xhci.Dev,PCI\VEN_1022&DEV_149C
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151A
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151B
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151E
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151F
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1587
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1588
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1589
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_158B
+%XAMDRaphaelDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15B6
+%XAMDRaphaelDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15B7
+%XAMDRaphaelUSB2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15B8
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15BB
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15C2
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15C3
+%XAMDFireFlightDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D4
+%XAMDFireFlightDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D5
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D6
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D7
+%XAMDRavenDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15E0
+%XAMDRavenDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15E1
+%XAMDRaven2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15E5
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161A
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161B
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161C
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161D
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161E
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161F
+%XAMDRenoirCezanneDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1639
+%XAMDVanGoghDesc%=Xhci.Dev,PCI\VEN_1022&DEV_163A
+%XAMDVanGoghDesc%=Xhci.Dev,PCI\VEN_1022&DEV_163B
+%XAMDX370Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43B9
+%XAMDX399Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43BA
+%XAMD300SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43BB
+%XAMDA320Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43BC
+%XAMD400SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43D5
+%XAMDA520Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43EC
+%XAMD500SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43EE
+%XAMD600SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43F7
+%XAMDA620Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43FA
+%XAMD800SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43FC
+%XAMD800SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43FD
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7812
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7814
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7914
+%XNECuPD720200Desc%=Xhci.Dev,PCI\VEN_1033&DEV_0194
+%XTITUSB73x0Desc%=Xhci.Dev,PCI\VEN_104C&DEV_8241
+%XNVIDIATU102Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AD6
+%XNVIDIATU104Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AD8
+%XNVIDIATU106Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1ADA
+%XNVIDIATU116Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AEC
+%XVIAVL800VL801Desc%=Xhci.Dev,PCI\VEN_1106&DEV_3432
+%XVIAVL805VL806Desc%=Xhci.Dev,PCI\VEN_1106&DEV_3483
+%XVMwareUSB3xHCIDesc%=Xhci.Dev,PCI\VEN_15AD&DEV_0778
+%XVMwareUSB3xHCIDesc%=Xhci.Dev,PCI\VEN_15AD&DEV_0779
+%XRenesasuPD720201Desc%=Xhci.Dev,PCI\VEN_1912&DEV_0014
+%XRenesasuPD720202Desc%=Xhci.Dev,PCI\VEN_1912&DEV_0015
+%XASMediaASM1040Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1040
+%XASMediaASM1041Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1041
+%XASMediaASM1042Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1042
+%XASMediaASM1042ADesc%=Xhci.Dev,PCI\VEN_1B21&DEV_1142
+%XASMediaASM1142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1242
+%XASMediaASM1143Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1343
+%XASMediaASM2142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_2142
+%XASMediaASM4242Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_2426
+%XASMediaASM3042Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3042
+%XASMediaASM3142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3142
+%XASMediaASM3241Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3241
+%XASMediaASM3242Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3242
+%XRedHatQEMUxHCIDesc%=Xhci.Dev,PCI\VEN_1B36&DEV_000D
+%XEtronEJ168Desc%=Xhci.Dev,PCI\VEN_1B6F&DEV_7023
+%XEtronEJ188EJ198Desc%=Xhci.Dev,PCI\VEN_1B6F&DEV_7052
+%XFrescoLogicFL1000Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1000
+%XFrescoLogicFL1009Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1009
+%XFrescoLogicFL1100Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1100
+%XFrescoLogicFL1400Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1400
+%XZhaoxinZX100Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9202
+%XZhaoxinZX200Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9203
+%XZhaoxinKX6000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9204
+%XZhaoxinKH40000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9205
+%XZhaoxinKH50000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9207
+%XIntel400SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_02ED
+%XIntel400SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_06ED
+%XIntelBroxtonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0AA8
+%XIntelGoshenRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0B27
+%XIntelBayTrailDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0F35
+%XIntelMapleRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1135
+%XIntelMapleRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1138
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15B5
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15B6
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15C1
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15D4
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15DB
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15E9
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15EC
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15F0
+%XIntelDenvertonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_19D0
+%XIntelBroxtonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1AA8
+%XIntel7SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1E31
+%XIntelCherryviewDesc%=Xhci.Dev,PCI\VEN_8086&DEV_22B5
+%XIntelPentiumSilverDesc%=Xhci.Dev,PCI\VEN_8086&DEV_31A8
+%XIntelIceLakeLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_34ED
+%XIntel500SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_43ED
+%XIntelAlderLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_461E
+%XIntelAlderLakeNDesc%=Xhci.Dev,PCI\VEN_8086&DEV_464E
+%XIntelElkhartLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_4B7D
+%XIntelJasperLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_4DED
+%XIntelAlderLakePCHDesc%=Xhci.Dev,PCI\VEN_8086&DEV_51ED
+%XIntelAlderLakeNDesc%=Xhci.Dev,PCI\VEN_8086&DEV_54ED
+%XIntelBarlowRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5782
+%XIntelBarlowRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5785
+%XIntelApolloLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5AA8
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_777D
+%XIntel700SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7A60
+%XIntel600SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7AE0
+%XIntelMeteorLakePDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7E7D
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_7EC0
+%XIntel800SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7F6E
+%XIntelIceLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8A13
+%XIntel8SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8C31
+%XIntel9SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8CB1
+%XIntelC610X99Desc%=Xhci.Dev,PCI\VEN_8086&DEV_8D31
+%XIntelTigerLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9A13
+%XIntelTigerLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9A17
+%XIntel8SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9C31
+%XIntel9SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9CB1
+%XIntel100SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9D2F
+%XIntel300SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9DED
+%XIntel500SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A0ED
+%XIntel100SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A12F
+%XIntelC620SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A1AF
+%XIntelC620SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A22F
+%XIntel200SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A2AF
+%XIntel300SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A36D
+%XIntel400SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A3AF
+%XIntelRaptorLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A71E
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_A831
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_A87D
+%RootHubDesc%=RootHub.Dev,USB\RDCUXHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUXHCI_HUB
+%Hub30Desc%=Hub.Dev,USB\RDCUXHCI_HUB30
+%CompositeDesc%=Comp.Dev,USB\RDCUXHCI_COMPOSITE
+
+[SourceDisksNames]
+1=%DiskName%,rdcuxhci.sys,,
+
+[SourceDisksFiles]
+rdcuxhci.sys=1
+rdcupg.dll=1
+
+[DestinationDirs]
+DefaultDestDir=10
+Xhci.CopyFiles=10,System32\Drivers
+Pages.CopyFiles=11
+
+; --- Windows 95 -------------------------------------------------------------
+
+; WINWDM.386 loads the image NTMPDriver names, from SYSTEM32\DRIVERS, then
+; SYSTEM (rdc-winwdm's vxd_pnp.c).
+[Xhci.Dev]
+AddReg=Xhci.Load,Xhci.AddReg,Controller.Page
+CopyFiles=Xhci.CopyFiles,Pages.CopyFiles
+
+[Xhci.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuxhci.sys
+
+; rdcuxhci.inf's [Xhci.AddReg] values, as Windows 98 SE and ME get them.
+; Windows 95's setup has no DWORD type: it would write 0x00010003,1 as
+; one byte of binary. Each value is written there as four bytes of binary,
+; little-endian, flags 3 (binary and FLG_ADDREG_NOCLOBBER), which the
+; driver reads as the DWORD; scripts\check-wwinf.ps1 holds every value
+; of a Windows 95 section to that form. RdcUsbForceBulkOnly is 0 here and in
+; [Xhci.AddReg.NT], as rdcuxhci.inf writes it: UAS is served on Windows 95
+; and NT 3.1 to 4.0 by rdcumsc.sys (function-drivers record 0057;
+; design record 0079, section 8).
+[Xhci.AddReg]
+HKR,,RdcUsbLogVerbosity,3,01,00,00,00
+HKR,,RdcUsbLogDebugView,3,00,00,00,00
+HKR,,RdcUsbForceBulkOnly,3,00,00,00,00
+HKR,,RdcUsbFastPollFsLs,3,00,00,00,00
+HKR,,RdcUsbFirstEnumWaitMs,3,88,13,00,00
+HKR,,RdcUsbFirstEnumPortMs,3,D0,07,00,00
+HKR,,RdcUsbIntelPortSwitchSetup,3,00,00,00,00
+HKR,,RdcUsbIntelPortSwitch,3,01,00,00,00
+HKR,,RdcUsbIntelIrqRoute,3,01,00,00,00
+HKR,,RdcUsbIntelNoRouteIrq,3,01,00,00,00
+HKR,,RdcUsbTolerance,3,01,00,00,00
+HKR,,RdcUsbIntervalCap,3,01,00,00,00
+HKR,,RdcUsbXhciAvgTrbEsit,3,00,00,00,00
+HKR,,RdcUsbMaxTransferKB,3,00,04,00,00
+HKR,,RdcUsbInterruptMode,3,00,00,00,00
+HKR,,RdcUsbMsiStrategy,3,00,00,00,00
+HKR,,RdcUsbMsiIsaIrq,3,00,00,00,00
+HKR,,RdcUsbMsiShare,3,08,00,00,00
+HKR,,RdcUsbMsiPools,3,00,00,00,00
+HKR,,RdcUsbMsiInputFirst,3,00,00,00,00
+HKR,,RdcUsbMsiInputLast,3,00,00,00,00
+HKR,,RdcUsbMsiInputBudget,3,00,00,00,00
+HKR,,RdcUsbPollIdleMs,3,32,00,00,00
+HKR,,RdcUsbPollActiveMs,3,01,00,00,00
+HKR,,RdcUsbPollFineTimer,3,00,00,00,00
+HKR,,RdcUsbWideMap,3,00,00,00,00
+HKR,,RdcUsbSelectiveSuspend,3,00,00,00,00
+HKR,,RdcUsbSilentInstall,3,00,00,00,00
+HKR,,RdcUsbUsb2HubSpeedFallback,3,01,00,00,00
+HKR,,RdcUsbXhciAccept096,3,01,00,00,00
+HKR,,RdcUsbXhciCommandCheck,3,01,00,00,00
+HKR,,RdcUsbXhciCommandTimeoutMs,3,88,13,00,00
+HKR,,RdcUsbCancelStatus,3,01,00,00,00
+HKR,,RdcUsbDeviceIsolation,3,01,00,00,00
+HKR,,RdcUsbUnplugComplete,3,01,00,00,00
+HKR,,RdcUsbFailedRetrySec,3,05,00,00,00
+HKR,,RdcUsbXhciStreamDequeueRepair,3,01,00,00,00
+HKR,,RdcUsbAcpiTables,3,01,00,00,00
+HKR,,RdcUsbUsb2Bos,3,01,00,00,00
+HKR,,RdcUsbResumeKeep,3,01,00,00,00
+HKR,,RdcUsbResumeKeepBot,3,00,00,00,00
+HKR,,RdcUsbLinkKeep,3,01,00,00,00
+HKR,,RdcUsbSsFlapFallback,3,01,00,00,00
+HKR,,RdcUsbUsb2FlapGuard,3,01,00,00,00
+HKR,,RdcUsbUsb2FlapCount,3,06,00,00,00
+HKR,,RdcUsbUsb2FlapWindowMs,3,10,27,00,00
+HKR,,RdcUsbUsb2FlapBackoffMs,3,60,EA,00,00
+HKR,,RdcUsbXhciEventRingTrbs,3,00,01,00,00
+HKR,,RdcUsbBulkOnlyOwnId,3,01,00,00,00
+HKR,,RdcUsbStagePoolKiB,3,00,08,00,00
+HKR,,RdcUsbDmaStaging,3,00,00,00,00
+HKR,,RdcUsbXhciMsiAvoid,3,01,00,00,00
+HKR,,RdcUsbXhciStreamsOff,3,01,00,00,00
+HKR,,RdcUsbXhciResumeReinit,3,01,00,00,00
+HKR,,RdcUsbXhciIntelShutdownToEhci,3,01,00,00,00
+HKR,,RdcUsbXhciShutdownReset,3,00,00,00,00
+HKR,,RdcUsbXhciSuspendHaltDelay,3,01,00,00,00
+HKR,,RdcUsbXhciSuspendHaltTimeout,3,01,00,00,00
+HKR,,RdcUsbXhciAsmediaFlowControl,3,01,00,00,00
+HKR,,RdcUsbXhciTiIntervalCap,3,01,00,00,00
+HKR,,RdcUsbXhciStuckLinkReset,3,01,00,00,00
+HKR,,RdcUsbXhciStreamRingPad,3,01,00,00,00
+HKR,,RdcUsbXhciControlLinkNoOp,3,01,00,00,00
+HKR,,RdcUsbXhciIsochSpuriousSuccess,3,01,00,00,00
+HKR,,RdcUsbXhciAmdSuspendBitClear,3,01,00,00,00
+HKR,,RdcUsbXhciStreamDequeueAvoid,3,01,00,00,00
+HKR,,RdcUsbXhciImodInterval250ns,3,A0,00,00,00
+HKR,,RdcUsbUasPerf,3,00,00,00,00
+
+[RootHub.Dev]
+AddReg=Child.Load,Hub.Page
+
+[Hub.Dev]
+AddReg=Child.Load,Hub.Page
+
+[Comp.Dev]
+AddReg=Child.Load
+DelReg=Composite.Page.DelReg
+
+[Child.Load]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuxhci.sys
+
+[Controller.Page]
+HKR,,EnumPropPages,,"rdcupg.dll,ControllerPage"
+
+[Hub.Page]
+HKR,,EnumPropPages,,"rdcupg.dll,HubPage"
+
+[Composite.Page.DelReg]
+HKR,,EnumPropPages
+
+[Pages.CopyFiles]
+rdcupg.dll
+
+; --- Windows NT 3.1 to 4.0 --------------------------------------------------
+
+; HOSTCTL takes these before the undecorated sections and records their
+; values for each id; it runs neither CopyFiles nor the service section,
+; which name the image as Windows 2000's do.
+[Xhci.Dev.NT]
+AddReg=Xhci.AddReg.NT,Xhci.BotKeep.AddReg
+CopyFiles=Xhci.CopyFiles
+
+[Xhci.Dev.NT.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+; rdcuxhci.inf's [Xhci.AddReg.NT] values, as Windows 2000 gets them.
+[Xhci.AddReg.NT]
+HKR,,RdcUsbLogVerbosity,0x00010003,1
+HKR,,RdcUsbLogDebugView,0x00010003,0
+HKR,,RdcUsbForceBulkOnly,0x00010003,0
+HKR,,RdcUsbFastPollFsLs,0x00010003,0
+HKR,,RdcUsbFirstEnumWaitMs,0x00010003,5000
+HKR,,RdcUsbFirstEnumPortMs,0x00010003,2000
+HKR,,RdcUsbIntelPortSwitchSetup,0x00010003,0
+HKR,,RdcUsbIntelPortSwitchReady,0x00010003,0
+HKR,,RdcUsbIntelPortSwitch,0x00010003,1
+HKR,,RdcUsbIntelIrqRoute,0x00010003,1
+HKR,,RdcUsbIntelNoRouteIrq,0x00010003,1
+HKR,,RdcUsbTolerance,0x00010003,1
+HKR,,RdcUsbIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciAvgTrbEsit,0x00010003,0
+HKR,,RdcUsbMaxTransferKB,0x00010003,1024
+HKR,,RdcUsbInterruptMode,0x00010003,0
+HKR,,RdcUsbMsiStrategy,0x00010003,0
+HKR,,RdcUsbMsiIsaIrq,0x00010003,0
+HKR,,RdcUsbMsiShare,0x00010003,8
+HKR,,RdcUsbMsiPools,0x00010003,0
+HKR,,RdcUsbMsiInputFirst,0x00010003,0
+HKR,,RdcUsbMsiInputLast,0x00010003,0
+HKR,,RdcUsbMsiInputBudget,0x00010003,0
+HKR,,RdcUsbPollIdleMs,0x00010003,50
+HKR,,RdcUsbPollActiveMs,0x00010003,1
+HKR,,RdcUsbPollFineTimer,0x00010003,0
+HKR,,RdcUsbWideMap,0x00010003,0
+HKR,,RdcUsbSelectiveSuspend,0x00010003,0
+HKR,,RdcUsbSilentInstall,0x00010003,0
+HKR,,RdcUsbUsb2HubSpeedFallback,0x00010003,1
+HKR,,RdcUsbXhciAccept096,0x00010003,1
+HKR,,RdcUsbXhciCommandCheck,0x00010003,1
+HKR,,RdcUsbXhciCommandTimeoutMs,0x00010003,5000
+HKR,,RdcUsbCancelStatus,0x00010003,1
+HKR,,RdcUsbDeviceIsolation,0x00010003,1
+HKR,,RdcUsbUnplugComplete,0x00010003,1
+HKR,,RdcUsbFailedRetrySec,0x00010003,5
+HKR,,RdcUsbXhciStreamDequeueRepair,0x00010003,1
+HKR,,RdcUsbAcpiTables,0x00010003,1
+HKR,,RdcUsbUsb2Bos,0x00010003,1
+HKR,,RdcUsbResumeKeep,0x00010003,1
+HKR,,RdcUsbLinkKeep,0x00010003,1
+HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
+HKR,,RdcUsbXhciEventRingTrbs,0x00010003,256
+HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+HKR,,RdcUsbStagePoolKiB,0x00010003,2048
+HKR,,RdcUsbDmaStaging,0x00010003,0
+HKR,,RdcUsbXhciMsiAvoid,0x00010003,1
+HKR,,RdcUsbXhciStreamsOff,0x00010003,1
+HKR,,RdcUsbXhciResumeReinit,0x00010003,1
+HKR,,RdcUsbXhciIntelShutdownToEhci,0x00010003,1
+HKR,,RdcUsbXhciShutdownReset,0x00010003,0
+HKR,,RdcUsbXhciSuspendHaltDelay,0x00010003,1
+HKR,,RdcUsbXhciSuspendHaltTimeout,0x00010003,1
+HKR,,RdcUsbXhciAsmediaFlowControl,0x00010003,1
+HKR,,RdcUsbXhciTiIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciStuckLinkReset,0x00010003,1
+HKR,,RdcUsbXhciStreamRingPad,0x00010003,1
+HKR,,RdcUsbXhciControlLinkNoOp,0x00010003,1
+HKR,,RdcUsbXhciIsochSpuriousSuccess,0x00010003,1
+HKR,,RdcUsbXhciAmdSuspendBitClear,0x00010003,1
+HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
+HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
+HKR,,RdcUsbUasPerf,0x00010003,0
+HKR,,Controller,1,01
+
+; RdcUsbResumeKeepBot is 1 under WDMHOST.SYS (WDM 1.10): hcdReadValues
+; selects the Windows 2000 policy for XhciBotKeepDefault (record 0128).
+; See also rdcuxhci.inf's [Xhci.BotKeep2000.AddReg].
+[Xhci.BotKeep.AddReg]
+HKR,,RdcUsbResumeKeepBot,0x00010003,1
+
+[RootHub.Dev.NT]
+
+[RootHub.Dev.NT.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Hub.Dev.NT]
+
+[Hub.Dev.NT.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Comp.Dev.NT]
+
+[Comp.Dev.NT.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Xhci.AddService]
+DisplayName=%XhciSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcuxhci.sys
+
+[Xhci.CopyFiles]
+rdcuxhci.sys,,rdcuxhci.tmp
+
+; rdcuxhci.inf's names, and the class's name for a Windows 95 that has
+; none, approved by the maintainers (roadmap question 30).
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+XhciDesc="USB 3 Controller (RDC)"
+XAMDNavi10Desc="USB 3 Controller (AMD Navi 10) (RDC)"
+XAMDKrackanDesc="USB 3 Controller (AMD Krackan) (RDC)"
+XAMDKrackan2USB2Desc="USB 3 Controller (AMD Krackan2 USB 2) (RDC)"
+XAMDKrackan2Desc="USB 3 Controller (AMD Krackan2) (RDC)"
+XAMDArielDesc="USB 3 Controller (AMD Ariel) (RDC)"
+XAMDFamily17hDesc="USB 3 Controller (AMD Family 17h) (RDC)"
+XAMDZeppelinDesc="USB 3 Controller (AMD Zeppelin) (RDC)"
+XAMDStarshipDesc="USB 3 Controller (AMD Starship) (RDC)"
+XAMDMatisseDesc="USB 3 Controller (AMD Matisse) (RDC)"
+XAMDStrixDesc="USB 3 Controller (AMD Strix) (RDC)"
+XAMDStrixHaloDesc="USB 3 Controller (AMD Strix Halo) (RDC)"
+XAMDRaphaelDesc="USB 3 Controller (AMD Raphael) (RDC)"
+XAMDRaphaelUSB2Desc="USB 3 Controller (AMD Raphael USB 2) (RDC)"
+XAMDPhoenix2Desc="USB 3 Controller (AMD Phoenix2) (RDC)"
+XAMDFireFlightDesc="USB 3 Controller (AMD FireFlight) (RDC)"
+XAMDRembrandtDesc="USB 3 Controller (AMD Rembrandt) (RDC)"
+XAMDRavenDesc="USB 3 Controller (AMD Raven) (RDC)"
+XAMDRaven2Desc="USB 3 Controller (AMD Raven2) (RDC)"
+XAMDRenoirCezanneDesc="USB 3 Controller (AMD Renoir/Cezanne) (RDC)"
+XAMDVanGoghDesc="USB 3 Controller (AMD Van Gogh) (RDC)"
+XAMDX370Desc="USB 3 Controller (AMD X370) (RDC)"
+XAMDX399Desc="USB 3 Controller (AMD X399) (RDC)"
+XAMD300SeriesDesc="USB 3 Controller (AMD 300 Series) (RDC)"
+XAMDA320Desc="USB 3 Controller (AMD A320) (RDC)"
+XAMD400SeriesDesc="USB 3 Controller (AMD 400 Series) (RDC)"
+XAMDA520Desc="USB 3 Controller (AMD A520) (RDC)"
+XAMD500SeriesDesc="USB 3 Controller (AMD 500 Series) (RDC)"
+XAMD600SeriesDesc="USB 3 Controller (AMD 600 Series) (RDC)"
+XAMDA620Desc="USB 3 Controller (AMD A620) (RDC)"
+XAMD800SeriesDesc="USB 3 Controller (AMD 800 Series) (RDC)"
+XAMDFCHDesc="USB 3 Controller (AMD FCH) (RDC)"
+XNECuPD720200Desc="USB 3 Controller (NEC uPD720200) (RDC)"
+XTITUSB73x0Desc="USB 3 Controller (TI TUSB73x0) (RDC)"
+XNVIDIATU102Desc="USB 3 Controller (NVIDIA TU102) (RDC)"
+XNVIDIATU104Desc="USB 3 Controller (NVIDIA TU104) (RDC)"
+XNVIDIATU106Desc="USB 3 Controller (NVIDIA TU106) (RDC)"
+XNVIDIATU116Desc="USB 3 Controller (NVIDIA TU116) (RDC)"
+XVIAVL800VL801Desc="USB 3 Controller (VIA VL800/VL801) (RDC)"
+XVIAVL805VL806Desc="USB 3 Controller (VIA VL805/VL806) (RDC)"
+XVMwareUSB3xHCIDesc="USB 3 Controller (VMware USB3 xHCI) (RDC)"
+XRenesasuPD720201Desc="USB 3 Controller (Renesas uPD720201) (RDC)"
+XRenesasuPD720202Desc="USB 3 Controller (Renesas uPD720202) (RDC)"
+XASMediaASM1040Desc="USB 3 Controller (ASMedia ASM1040) (RDC)"
+XASMediaASM1041Desc="USB 3 Controller (ASMedia ASM1041) (RDC)"
+XASMediaASM1042Desc="USB 3 Controller (ASMedia ASM1042) (RDC)"
+XASMediaASM1042ADesc="USB 3 Controller (ASMedia ASM1042A) (RDC)"
+XASMediaASM1142Desc="USB 3 Controller (ASMedia ASM1142) (RDC)"
+XASMediaASM1143Desc="USB 3 Controller (ASMedia ASM1143) (RDC)"
+XASMediaASM2142Desc="USB 3 Controller (ASMedia ASM2142) (RDC)"
+XASMediaASM4242Desc="USB 3 Controller (ASMedia ASM4242) (RDC)"
+XASMediaASM3042Desc="USB 3 Controller (ASMedia ASM3042) (RDC)"
+XASMediaASM3142Desc="USB 3 Controller (ASMedia ASM3142) (RDC)"
+XASMediaASM3241Desc="USB 3 Controller (ASMedia ASM3241) (RDC)"
+XASMediaASM3242Desc="USB 3 Controller (ASMedia ASM3242) (RDC)"
+XRedHatQEMUxHCIDesc="USB 3 Controller (Red Hat QEMU xHCI) (RDC)"
+XEtronEJ168Desc="USB 3 Controller (Etron EJ168) (RDC)"
+XEtronEJ188EJ198Desc="USB 3 Controller (Etron EJ188/EJ198) (RDC)"
+XFrescoLogicFL1000Desc="USB 3 Controller (Fresco Logic FL1000) (RDC)"
+XFrescoLogicFL1009Desc="USB 3 Controller (Fresco Logic FL1009) (RDC)"
+XFrescoLogicFL1100Desc="USB 3 Controller (Fresco Logic FL1100) (RDC)"
+XFrescoLogicFL1400Desc="USB 3 Controller (Fresco Logic FL1400) (RDC)"
+XZhaoxinZX100Desc="USB 3 Controller (Zhaoxin ZX-100) (RDC)"
+XZhaoxinZX200Desc="USB 3 Controller (Zhaoxin ZX-200) (RDC)"
+XZhaoxinKX6000Desc="USB 3 Controller (Zhaoxin KX-6000) (RDC)"
+XZhaoxinKH40000Desc="USB 3 Controller (Zhaoxin KH-40000) (RDC)"
+XZhaoxinKH50000Desc="USB 3 Controller (Zhaoxin KH-50000) (RDC)"
+XIntel400SeriesLPDesc="USB 3 Controller (Intel 400 Series LP) (RDC)"
+XIntel400SeriesDesc="USB 3 Controller (Intel 400 Series) (RDC)"
+XIntelBroxtonDesc="USB 3 Controller (Intel Broxton) (RDC)"
+XIntelGoshenRidgeDesc="USB 3 Controller (Intel Goshen Ridge) (RDC)"
+XIntelBayTrailDesc="USB 3 Controller (Intel Bay Trail) (RDC)"
+XIntelMapleRidgeDesc="USB 3 Controller (Intel Maple Ridge) (RDC)"
+XIntelAlpineRidgeDesc="USB 3 Controller (Intel Alpine Ridge) (RDC)"
+XIntelTitanRidgeDesc="USB 3 Controller (Intel Titan Ridge) (RDC)"
+XIntelDenvertonDesc="USB 3 Controller (Intel Denverton) (RDC)"
+XIntel7SeriesDesc="USB 3 Controller (Intel 7 Series) (RDC)"
+XIntelCherryviewDesc="USB 3 Controller (Intel Cherryview) (RDC)"
+XIntelPentiumSilverDesc="USB 3 Controller (Intel Pentium Silver) (RDC)"
+XIntelIceLakeLPDesc="USB 3 Controller (Intel Ice Lake-LP) (RDC)"
+XIntel500SeriesDesc="USB 3 Controller (Intel 500 Series) (RDC)"
+XIntelAlderLakeDesc="USB 3 Controller (Intel Alder Lake) (RDC)"
+XIntelAlderLakeNDesc="USB 3 Controller (Intel Alder Lake-N) (RDC)"
+XIntelElkhartLakeDesc="USB 3 Controller (Intel Elkhart Lake) (RDC)"
+XIntelJasperLakeDesc="USB 3 Controller (Intel Jasper Lake) (RDC)"
+XIntelAlderLakePCHDesc="USB 3 Controller (Intel Alder Lake PCH) (RDC)"
+XIntelBarlowRidgeDesc="USB 3 Controller (Intel Barlow Ridge) (RDC)"
+XIntelApolloLakeDesc="USB 3 Controller (Intel Apollo Lake) (RDC)"
+XIntelCoreUltra200Desc="USB 3 Controller (Intel Core Ultra 200) (RDC)"
+XIntel700SeriesDesc="USB 3 Controller (Intel 700 Series) (RDC)"
+XIntel600SeriesDesc="USB 3 Controller (Intel 600 Series) (RDC)"
+XIntelMeteorLakePDesc="USB 3 Controller (Intel Meteor Lake-P) (RDC)"
+XIntel800SeriesDesc="USB 3 Controller (Intel 800 Series) (RDC)"
+XIntelIceLakeDesc="USB 3 Controller (Intel Ice Lake) (RDC)"
+XIntel8SeriesDesc="USB 3 Controller (Intel 8 Series) (RDC)"
+XIntel9SeriesDesc="USB 3 Controller (Intel 9 Series) (RDC)"
+XIntelC610X99Desc="USB 3 Controller (Intel C610/X99) (RDC)"
+XIntelTigerLakeDesc="USB 3 Controller (Intel Tiger Lake) (RDC)"
+XIntel8SeriesLPDesc="USB 3 Controller (Intel 8 Series LP) (RDC)"
+XIntel9SeriesLPDesc="USB 3 Controller (Intel 9 Series LP) (RDC)"
+XIntel100SeriesLPDesc="USB 3 Controller (Intel 100 Series LP) (RDC)"
+XIntel300SeriesLPDesc="USB 3 Controller (Intel 300 Series LP) (RDC)"
+XIntel500SeriesLPDesc="USB 3 Controller (Intel 500 Series LP) (RDC)"
+XIntel100SeriesDesc="USB 3 Controller (Intel 100 Series) (RDC)"
+XIntelC620SeriesDesc="USB 3 Controller (Intel C620 Series) (RDC)"
+XIntel200SeriesDesc="USB 3 Controller (Intel 200 Series) (RDC)"
+XIntel300SeriesDesc="USB 3 Controller (Intel 300 Series) (RDC)"
+XIntelRaptorLakeDesc="USB 3 Controller (Intel Raptor Lake) (RDC)"
+RootHubDesc="USB 3 Root Hub (RDC)"
+HubDesc="USB Hub (RDC)"
+Hub30Desc="USB 3 Hub (RDC)"
+CompositeDesc="USB Composite Device (RDC)"
+XhciSvcDesc="USB 3 Controller Driver (RDC)"
+ClassName="Universal Serial Bus controllers"

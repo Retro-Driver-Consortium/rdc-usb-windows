@@ -5,6 +5,7 @@
 ## New systems
 
 - **Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0.** The package's WDM drivers run on these systems on rdc-winwdm 1.2, which you install first (this package neither bundles nor installs it), and on each only what rdc-winwdm supports there. Setup no longer stops on these systems where rdc-winwdm is installed; where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm and where it is found. With the OSR 2.1 USB supplement on Windows 95 Setup still stops before any change. The package has two new folders for them, `95` and `nt3-4`, in place of `winwdm`. See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md).
+- **Correction.** The 0.1.4.0 download did not carry the `95` and `nt3-4` folders; Windows 95 and NT 3.1 to 4.0 are supported from 0.1.5.0.
 - The limits rdc-winwdm 1.2 lists for these systems are this package's too ([the list](install-winwdm.md#limits-inherited-from-rdc-winwdm-12)). Do not install this package beside WINUSB (USBNT, USBWIN) on them: both drive the USB controllers directly; uninstall it first. Setup no longer checks for WINUSB there.
 
 ## Changes

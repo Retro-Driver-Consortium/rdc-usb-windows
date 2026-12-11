@@ -508,7 +508,9 @@ def _gate_uas_redo(rec, log):
         return None, 'no start after Setup read'
     # Each start's copy is a snapshot of the same append-only log: the order is judged in the
     # latest one alone, so that a line of an earlier copy cannot stand in for it.
-    finish = next((log(b + 'SETUP.LOG') for b in reversed(boots) if log(b + 'SETUP.LOG')), '')
+    finish = log(boots[-1] + 'SETUP.LOG')
+    if not finish.strip():
+        return None, f'{boots[-1]} SETUP.LOG unread'
     # The fixture's drive, by its own id, through each step in order.
     drive = re.escape(_GATE_UAS_FIXTURE)
     steps = [rf'upgrade: check: UAS parent {drive} not working on rdcuas: binding rdcuas, '

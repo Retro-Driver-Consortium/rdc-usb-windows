@@ -1004,6 +1004,7 @@ class Reading(SetupGuest, e0.Reading):
 
     def benchmark(self, state, watcher, now):
         screen = q.grab(self.qmp, watcher.scratch)
+        watcher.check_fatal_exception(screen)
         benchmark = state['cdm']
         benchmark.poll(screen, now, e0.screens)
         if benchmark.failed:

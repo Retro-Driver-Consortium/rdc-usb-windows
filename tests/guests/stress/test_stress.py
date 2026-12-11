@@ -1967,7 +1967,8 @@ class StressTests(unittest.TestCase):
     def test_escape_insert_disk_requires_its_own_caption(self):
         import guarded
         watcher = guarded.Watcher(9100, 'qwerty', '9x', '.', lambda _: None)
-        with (patch.object(q, 'grab', return_value=object()), patch.object(q, 'send_chord') as send,
+        frame = q.Screen(1, 1, b'\0\0\0')
+        with (patch.object(q, 'grab', return_value=frame), patch.object(q, 'send_chord') as send,
               patch.object(guarded.screens, 'dialog98', return_value='insert-disk'),
               patch.object(watcher, 'confirm', return_value='Insert Disk') as confirm,
               patch.object(watcher, 'keep'), patch.object(guarded.time, 'sleep')):
@@ -1983,7 +1984,8 @@ class StressTests(unittest.TestCase):
                 ('box', 'Insert Disk', True),
                 ('box', 'System Settings Change', False),
                 ('insert-disk', 'New Hardware Found', False)):
-            with (self.subTest(kind=kind, caption=caption), patch.object(q, 'grab', return_value=object()),
+            frame = q.Screen(1, 1, b'\0\0\0')
+            with (self.subTest(kind=kind, caption=caption), patch.object(q, 'grab', return_value=frame),
                   patch.object(q, 'send_chord') as send, patch.object(watcher, 'keep'),
                   patch.object(watcher, 'unconfirmed'), patch.object(run_stress.keyguard, '_armed', {}),
                   patch.object(guarded.screens, 'dialog98', return_value=kind),

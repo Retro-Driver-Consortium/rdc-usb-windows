@@ -4,7 +4,26 @@ These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13
 
 Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
 
-See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0.
+See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0, and the [0.1.7.0 release notes](release-notes-0.1.7.0.md) for what changed since 0.1.6.0.
+
+## Changes in 0.1.7.0
+
+See also the [0.1.7.0 release notes](release-notes-0.1.7.0.md).
+
+- Both controller drivers build against rdc-usb-core 0.1.5.0 (pin `e2e4f52f`, host contract 0.40). The xHCI image carries the call sites for the core's optional port routing hook (0.39) in start, stop, resume and shutdown; Windows leaves the hook unbound and continues to use its existing Intel port routing code. It does not use the optional Bus Master Enable grant (0.40).
+- **Function drivers.** This release bundles the function drivers of rdc-usb-function-drivers 0.1.6.0 (pin `254e12b4`). On Windows 98 SE and ME, the worker-thread joins of the shared host, the storage power worker and the UAS front end wait on the thread object only where the kernel is NT and reports WDM 1.10 or later, and otherwise keep their exit-event joins. This removes the controller disable and removal faults read on 98 SE and ME. The video stream's thread ends through a tail call on Windows 9x, and the HID minidriver sets its platform answer before it picks a join. No other driver changes.
+
+### Known limits
+
+- **Windows 98 SE, unplugging a USB disk during a write (approved wording).**
+  With RDC USB storage (`rdcumsc.sys`), unplugging a USB disk while Windows
+  is still writing to it, as during a large copy, can end in a fatal
+  exception 0E in the I/O Supervisor and lose data on the disk. Let copies
+  finish, then select the disk in the USB Tree window and choose Action >
+  Safely Remove, or run `RDCUTR32 /eject "id=<instance id>"` with the id
+  from `RDCUTR32 /devices`, and unplug once its drive letter is gone. A fix
+  is planned for the next function-driver release. See
+  rdc-usb-function-drivers, `docs/issues/0004-98se-storage-pull-during-write.md`.
 
 ## Changes in 0.1.6.0
 
@@ -32,7 +51,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 
 ## Changes in 0.1.5.0
 
-**Draft wording for 0.1.5.0.** See also the [0.1.5.0 release notes](release-notes-0.1.5.0.md). The download is cut with the scope `noboot`: it carries `95\` and `nt3-4\`, and Windows 95 and NT 3.1 to 4.0 are supported as in 0.1.4.0. Booting Windows from a USB disk is not in this release; it comes in a later release.
+**Draft wording for 0.1.5.0.** See also the [0.1.5.0 release notes](release-notes-0.1.5.0.md). The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\` for the first time (the 0.1.4.0 download left them out by mistake, although its notes described them), and Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2 from this release. Booting Windows from a USB disk is not in this release; it comes in a later release.
 
 - **USB printer monitor, uninstall.** On Windows 95, 98 first edition, 98 SE and ME, uninstall removes the "USB Printer Port (RDC)" registration and `rdcuprmn.dll` when Setup can show both are this package's, and leaves in place anything it cannot show is this package's (issue 0087, design record 0250).
 - **RDC USB Settings.** The row for `RdcUsbUasMaxRequestKB`, the UAS request ceiling on Windows 98 SE and ME, is shown and set in the window. Every registry setting the drivers and tools read was audited against its INF default, type, range and Settings row.
@@ -55,6 +74,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 **Draft wording for 0.1.4.0.** See also the [0.1.4.0 release notes](release-notes-0.1.4.0.md).
 
 - Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2, which you install first, and on each only what rdc-winwdm supports there. Setup no longer stops on these systems where rdc-winwdm is installed. Where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm and where it is found. With the OSR 2.1 USB supplement on Windows 95 Setup still stops before any change. See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md).
+- **Correction.** The 0.1.4.0 download did not carry the `95` and `nt3-4` folders; Windows 95 and NT 3.1 to 4.0 are supported from 0.1.5.0.
 - The limits rdc-winwdm 1.2 lists for these systems are this package's too; they are listed in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12) and in the README.
 - The package's older-systems folder `winwdm` is replaced by `95` and `nt3-4`, beside `98-me`, `nt-x86` and `nt-x64`; the offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
 - Setup no longer checks for WINUSB on Windows 95 and NT 3.1 to 4.0: do not install this package beside WINUSB (USBNT, USBWIN) there, as both drive the USB controllers directly; uninstall it first (**draft wording**).
@@ -66,7 +86,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 - **USB printers.** The printer driver rejects read responses that report more bytes than requested.
 - **UAS on Windows 98 SE and ME.** `RdcUsbUasMaxRequestKB` sets the disk request ceiling to 64, 128, 256, 512 or 1024 KiB. The default is 64 KiB. The driver copies each deferred piece once and skips routine I/O Supervisor callback and submit messages.
 - **Write-protected drives.** The mass-storage driver treats a write-protection response to a cache flush as success only if no write to the drive has succeeded since the previous flush.
-- The function drivers are those of rdc-usb-function-drivers 0.1.4.0 (pin 40dff0cd). rdc-usb-core is at its `main` (pin d3d0edf6), which changes none of the files this package builds.
+- The function drivers are those of rdc-usb-function-drivers 0.1.4.0 (pin 40dff0cd).
 
 ### Known limits
 
@@ -90,8 +110,6 @@ The Add/Remove Programs entry's Comments value shows the pending removal or asks
 See [Uninstall](uninstall.md).
 
 ## This release
-
-Release date: 2026-11-30
 
 The internal baseline brings together rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers.
 
@@ -233,7 +251,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 - Stop playback and recording before unplugging a USB audio device; with two USB audio devices connected, close the recording program before unplugging or disabling the one it records from.
 - A device that holds a shared IRQ with no working driver makes Windows crawl or freeze once this driver uses that IRQ: give the device a driver or remove it, or set `RdcUsbInterruptMode` `2` (polling).
 - Finish the Add New Hardware wizard before unplugging the device it is for.
-- Unplugging a USB disk while Windows is writing to it can, after its "Disk Write Error" message, leave Windows 98 SE not responding or restarting, and a disk plugged in again may not be asked for: finish copies before unplugging a disk. The cause is not established (issue 0002).
+- Unplugging a USB disk while Windows is writing to it can, after its "Disk Write Error" message, leave Windows 98 SE or Windows Me not responding or restarting, and a disk plugged in again may not be asked for: finish copies before unplugging a disk. The cause is not established (issue 0002).
 - Remove USB disks that were attached at start before Stand by.
 - A keyboard's media keys other than volume and mute need the keyboard maker's software.
 - With `RdcUsbDmaStaging` `1`, the computer can stop responding for minutes at the end of long copies.

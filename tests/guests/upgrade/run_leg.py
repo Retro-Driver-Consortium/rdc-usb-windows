@@ -477,32 +477,20 @@ class Reading:
         if not self.nine:
             watcher.lookxp(screen)
             return
-        kind = run_e0.screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
-        if kind == "copy-files" and not self.copy_prompt(screen):
-            # The Copying Files progress window (a white bar, no path field) reads as a copy prompt, and a
-            # folder typed into it is lost (rh-r29: F:\WIN98 went into the progress window, then the real
-            # ks.sys prompt got the wrong E:\WIN98).
-            watcher.clear_9x_history()
-            return
+        watcher.check_fatal_exception(screen)
+        kind = run_e0.screens.legacy_dialog98(screen)
+        watcher.observe_copy_prompt(screen, kind, count=False)
         if self.wizard_mode and kind == "wizard":
             if time.monotonic() >= self.wizard_next and self.wizard_folder_ready():
                 self.wizard_walk(watcher)
             return
         if kind in ("wizard", "insert-disk", "restart") or (
-                kind in ("copy-files", "insert-disk-copy") and watcher.copy_typed < len(watcher.copy_dirs)):
+                kind in run_e0.screens.COPY_DIALOG_KINDS
+                and watcher.copy_prompt is not None
+                and watcher.copy_typed < len(watcher.copy_paths(kind))):
             watcher.look9x(screen)
         else:
             watcher.clear_9x_history()
-
-    @staticmethod
-    def copy_prompt(screen):
-        """Whether the front window is the file prompt (its combo box above the path), not the progress
-        window; the geometry insert_disk_copy_field reads is the same for the Copying Files prompt."""
-        top = run_e0.screens.titlebar(screen)
-        if top is None:
-            return False
-        y, x0, x1 = top
-        return bool(run_e0.screens.insert_disk_copy_field(screen, y, x0, x1))
 
     def send_input(self, frame, value, send, *args):
         # A closed QMP connection can leave the dispatch unacknowledged.
@@ -753,8 +741,9 @@ class Reading:
         print(f"bind: wizard control: device {self.wizard_runs}, location C:{BS}W", flush=True)
         for kind, value, wait in self.WIZARD_KEYS:
             try:
-                front = run_e0.screens.dialog98(q.grab(self.port, watcher.scratch), recognize_restart=True,
-                                                recognize_insert_disk=True)
+                screen = q.grab(self.port, watcher.scratch)
+                watcher.check_fatal_exception(screen)
+                front = run_e0.screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
             except (OSError, ValueError, q.QmpError):
                 front = None
             if front is None:

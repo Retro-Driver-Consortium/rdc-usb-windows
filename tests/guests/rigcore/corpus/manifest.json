@@ -170,6 +170,19 @@
  },
  {
   "expect": {
+   "action": "esc",
+   "name": "fnh-page",
+   "state": "known",
+   "stops": false
+  },
+  "file": "uw0170-xp-fnh-pointer.png",
+  "guest": "xp",
+  "id": "uw0170-xp-fnh-pointer",
+  "sha256": "00a0b34acdcad2b0365689100acc0ef4fa181826fb6ef7af7ac230b6d3f4d26e",
+  "source": "xp-r5 b2-w043: Found New Hardware wizard page with the pointer on the page"
+ },
+ {
+  "expect": {
    "action": "",
    "name": "dark-screen",
    "state": "boot",

@@ -2,6 +2,28 @@
   "about": "The permitted differences of the arrival of src/wdm (design record 0001, section 7): code changes beyond the rename maps, each with its reason. A region replaces source lines (1-based, inclusive, pinned by the SHA-1 of their LF text) before the maps are applied; a line rule rewrites a non-comment line of an INF, .rc or build file after the maps, in an INF optionally only within the section it names. arrival.py applies both in make and in check; rdc-usb-core's strip_compare.py does not read this file yet. Since design record 0017 the connection manager's files in src/wdm/cm too: the Stor98 channel's removal (change 8), the includes of the headers src/include holds, and the line rules of its INFs, version resource and sources. And RDCUPFW.VXD's files in src/vxd/pfw (its step 6): the DDB name.",
   "regions": [
     {
+      "file": "src/hcd_msgnt.c",
+      "lines": [
+        394,
+        398
+      ],
+      "source_sha1": "4bab61710b241f59e0e87c28c4131417b0fcc4bf",
+      "source_first_line": "                host.Size = sizeof(host);",
+      "arrived": "                RtlZeroMemory(&host, sizeof(host));\n                host.Size = sizeof(host);\n                host.HostContext = NULL;\n                host.Resolve = hcdMsgNtResolve;\n                host.Allocate = hcdMsgNtAlloc;\n                host.Free = hcdMsgNtFree;\n                host.Platform = RdcuPlatIsNt() ? MSGIRQ_PLATFORM_NT :\n                    (RdcuPlatIsVmm() ? MSGIRQ_PLATFORM_VMM : MSGIRQ_PLATFORM_UNKNOWN);",
+      "reason": "Design record 0009, section 13.9: zero the host table and pass the platform to the mirrored msi4nt header."
+    },
+    {
+      "file": "src/cm/cm_rirqnt.c",
+      "lines": [
+        201,
+        205
+      ],
+      "source_sha1": "0f5b7f05b37ac2e327003b77f12c617b0925cf17",
+      "source_first_line": "        host.Size = sizeof(host);",
+      "arrived": "        RtlZeroMemory(&host, sizeof(host));\n        host.Size = sizeof(host);\n        host.HostContext = NULL;\n        host.Resolve = cmRirqNtResolve;\n        host.Allocate = cmRirqNtAlloc;\n        host.Free = cmRirqNtFree;\n        host.Platform = RdcuPlatIsNt() ? MSGIRQ_PLATFORM_NT :\n            (RdcuPlatIsVmm() ? MSGIRQ_PLATFORM_VMM : MSGIRQ_PLATFORM_UNKNOWN);",
+      "reason": "Design record 0009, section 13.9: zero the host table and pass the platform to the mirrored msi4nt header."
+    },
+    {
       "file": "src/hcd_ctl.c",
       "lines": [
         155,

@@ -281,7 +281,7 @@ ok(fnh_page(changed_strip) == 'xp-fnh-next' and
 class FakeReading(object):
     qmp = 1
     layout = 'qwerty'
-    dir = str(fixtures)
+    dir = shots = str(fixtures)
     a = SimpleNamespace(guest='xp')
     run_box = SetupGuest.run_box
     signing_ignore = SetupGuest.signing_ignore

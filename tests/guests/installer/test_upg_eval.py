@@ -1602,6 +1602,15 @@ class UasRedo(unittest.TestCase):
                                   'F2REG.TXT': self.REG, 'F2ARP.TXT': self.ARP_OUT})
         self.assertIs(status, False, 'ready before the removal, in two copies of the log')
 
+    def test_last_start_log_unread(self):
+        for missing in (None, '', '   '):
+            with self.subTest(log=missing):
+                status, detail = self.judge(**{'F2REG.TXT': self.REG,
+                                               'F2ARP.TXT': self.ARP_OUT,
+                                               'F2SETUP.LOG': missing})
+                self.assertIsNone(status)
+                self.assertIn('F2 SETUP.LOG unread', detail)
+
     def test_tree_at_a0(self):
         status, _ = self.judge(**{'A0REG.TXT': self.REG + 'process\tC:\\XHCI98\\XHCITR64.EXE\n'})
         self.assertIs(status, False, 'the Tree running at the first start after')

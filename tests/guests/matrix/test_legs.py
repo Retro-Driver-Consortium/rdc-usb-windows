@@ -900,6 +900,14 @@ class AudioOn98(unittest.TestCase):
         finally:
             shutil.rmtree(t)
 
+    def test_summary_reports_both_certificate_store_exits(self):
+        phase0 = 'E0 PHASE 0 signing'
+        self.assertEqual(self.summary({'lines': [phase0]})['signing_cert'],
+                         'no certificate result reported')
+        res = self.summary({'lines': [phase0, 'E0 EXIT signing-cert 0 1']})
+        self.assertEqual(res['signing_cert'], 'store exits (Root, TrustedPublisher) 0 1')
+        self.assertNotIn('signing_cert', self.summary({'lines': []}))
+
     def test_summary_says_not_plugged(self):
         for skipped, audio, hub in ((['audio', 'haudio'], 'not plugged (docs/issues/0019)', 'audio not plugged'),
                                     ([], 'not in tree', 'audio -')):

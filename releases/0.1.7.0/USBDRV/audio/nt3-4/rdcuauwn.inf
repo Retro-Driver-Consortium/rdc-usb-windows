@@ -1,0 +1,44 @@
+; rdcuauwn.inf - WDMHOST input on older NT (record 0097).
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/11/2026,0.1.7.0
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Audio1%=Hosted,USB\Class_01&SubClass_01&Prot_00
+%Audio2%=Hosted,USB\Class_01&SubClass_00&Prot_20
+%Audio2%=Hosted,USB\Class_01&SubClass_01&Prot_20
+
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+rdcuaud.sys=1
+
+[Hosted.NT]
+AddReg=Defaults
+
+[Hosted.NT.Services]
+AddService=rdcuaud,0x00000002,Service
+
+[Service]
+ServiceBinary=%12%\rdcuaud.sys
+
+[Defaults]
+HKR,,RdcUsbAudioQueueMs,0x00010003,32
+HKR,,RdcUsbAudioFeedbackLoss,0x00010003,0
+HKR,,RdcUsbAudioQueueGrow,0x00010003,0
+HKR,,RdcUsbAudioAltHoldMs,0x00010003,200
+HKR,,RdcUsbAudioAltReleaseMs,0x00010003,2000
+HKR,,RdcUsbAudioUac3,0x00010003,0
+HKR,,RdcUsbMidiUmp,0x00010003,0
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium drivers"
+Audio1="USB Audio 1.0 device (RDC)"
+Audio2="USB Audio 2.0 device (RDC)"

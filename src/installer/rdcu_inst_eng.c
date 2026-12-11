@@ -36312,10 +36312,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "7f4e17f3a85efd929fb01c312be6d74829a6ca3f33ea67f75e04a84ca7a94e61"
-#define FN_TRUST_PAD_CAT_SHA256 "381ae6f41bc269b6dcf09452e0d452e72a4a7ffd8c22cc8cb5619216cdfaeb3f"
-#define FN_TRUST_MIDI_CAT_SHA256 "6b7ddeab632d40b57f88fe786502769a078a5b591789d261b318bc2eb142e09c"
-#define FN_TRUST_AUDIO_CAT_SHA256 "016aab552a42963fcb6098edd9ca60fd1f2f63aadf6e035359e88bb995db481f"
+#define FN_TRUST_UAS_CAT_SHA256 "6e09a762c84d8a3a66e1c65841026a3b6b72d236be0b3434a9bb425df73d121e"
+#define FN_TRUST_PAD_CAT_SHA256 "0f7427d28f7afb1abfec70e8e2037209455b59e71c02830794bb85e7f89b232b"
+#define FN_TRUST_MIDI_CAT_SHA256 "6630992c0c337a20d43c7beb1e177e804d4bf4275ea5520c1fe11557670827c6"
+#define FN_TRUST_AUDIO_CAT_SHA256 "a806899d8620353c65ad697baa79ea3e65603a86b02eaeaf9f092729dad53c13"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -46673,17 +46673,19 @@ static int upg_redo_note(const char *id)
     char parent[INST_ID_CHARS];
     char m;
     unsigned i;
+    int r;
 
     if (!upg_redo_read(list, sizeof(list))) {
         return 0;
     }
     /* A drive marked started that reads as one of the two cases again is
      * noted again, so that the removals reach it. */
-    for (i = 0; inst_upg_redo_get(list, i, &m, got, sizeof(got), parent,
-                                  sizeof(parent)) != 0; i++) {
-        if (inst_upg_redo_get(list, i, &m, got, sizeof(got), parent,
-                              sizeof(parent)) == 1 &&
-            m == UPG_REDO_STARTED && inst_eq(got, id)) {
+    for (i = 0; (r = inst_upg_redo_get(list, i, &m, got, sizeof(got),
+                                       parent, sizeof(parent))) != 0; i++) {
+        if (r < 0) {
+            return 0;
+        }
+        if (m == UPG_REDO_STARTED && inst_eq(got, id)) {
             if (!inst_upg_redo_set(list, sizeof(list), id, UPG_REDO_NOTED,
                                    NULL)) {
                 return 0;
@@ -46867,7 +46869,7 @@ static int upg_redo_remove(void)
                               sizeof(parent)) < 0) {
             upg_log("upgrade: a UAS drive to reinstall not read; the "
                     "removals wait");
-            return 0;
+            goto wait;
         }
         if (m != UPG_REDO_NOTED && m != UPG_REDO_REMOVED &&
             m != UPG_REDO_GONE) {
@@ -46880,7 +46882,7 @@ static int upg_redo_remove(void)
              * whole tree, is re-enumerated after the removals. */
             if (m != UPG_REDO_GONE &&
                 !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE, NULL)) {
-                return 0;
+                goto wait;
             }
             continue;
         }
@@ -46897,7 +46899,7 @@ static int upg_redo_remove(void)
                 if (m == UPG_REDO_REMOVED &&
                     !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE,
                                    NULL)) {
-                    return 0;
+                    goto wait;
                 }
                 continue;
             }
@@ -46907,7 +46909,7 @@ static int upg_redo_remove(void)
                     "left\n", id, binding);
             if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_STARTED,
                                NULL)) {
-                return 0;
+                goto wait;
             }
             continue;
         }
@@ -46925,7 +46927,7 @@ static int upg_redo_remove(void)
                  * removals wait, and read it again at the next start. */
                 logonly("upgrade: UAS drive %s: its binding or state not "
                         "read; the removals wait\n", id);
-                return owe ? JRN_REMOVE_RESTART : 0;
+                goto wait;
             }
             logonly("upgrade: UAS drive %s: state %d, not on xhciuas nor "
                     "on rdcuas and not started: not removed\n", id, s);
@@ -46933,11 +46935,11 @@ static int upg_redo_remove(void)
                 if (m == UPG_REDO_REMOVED &&
                     !upg_redo_mark(list, sizeof(list), id, UPG_REDO_GONE,
                                    NULL)) {
-                    return 0;
+                    goto wait;
                 }
             } else if (!upg_redo_mark(list, sizeof(list), id,
                                       UPG_REDO_STARTED, NULL)) {
-                return 0;
+                goto wait;
             }
             continue;
         }
@@ -46950,7 +46952,7 @@ static int upg_redo_remove(void)
                     "after its removal; not removed again\n", id);
             if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_REPLUG,
                                NULL)) {
-                return 0;
+                goto wait;
             }
             continue;
         }
@@ -46967,14 +46969,14 @@ static int upg_redo_remove(void)
                     "removed\n", id);
             if (!upg_redo_mark(list, sizeof(list), id, UPG_REDO_REPLUG,
                                NULL)) {
-                return 0;
+                goto wait;
             }
             continue;
         }
         if (!upg_redo_put(list)) {
             logonly("upgrade: UAS drive %s: its removal not recorded; not "
                     "removed; the removals wait\n", id);
-            return 0;
+            goto wait;
         }
         /* The restart taken as owed before the removal, and taken back
          * only where Windows answers without one: a run cut after a
@@ -46983,7 +46985,7 @@ static int upg_redo_remove(void)
             /* A marker made in part is taken back when it is next read
              * (it has no line); one there already is left as it is. */
             upg_log("upgrade: the boot marker not made; the removals wait");
-            return 0;
+            goto wait;
         }
         /* xHCI98's UAS INF the drive was installed from taken out of the
          * driver store first, so that Windows cannot choose xhciuas for it
@@ -47059,11 +47061,16 @@ static int upg_redo_remove(void)
             owe = 1;
         }
     }
-    if (owe) {
-        flagRestart = 1;
-        return JRN_REMOVE_RESTART;
+    if (!owe) {
+        return 1;
     }
-    return 1;
+
+wait:
+    if (!owe) {
+        return 0;
+    }
+    flagRestart = 1;
+    return JRN_REMOVE_RESTART;
 }
 
 /* Before any drive is re-enumerated: 1 when none waits for it, or when
@@ -48652,22 +48659,57 @@ static int upg_op_theirs(void *ctx, int kind, const char *target,
 static int upg_op_sweep(void *ctx)
 {
     static const char run[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    char cmd[INST_PATH_CHARS];
+    char small[INST_PATH_CHARS];
+    char *cmd = small;
+    DWORD type = 0;
+    DWORD bytes = 0;
+    DWORD cap = sizeof(small);
     HKEY k;
     LONG e;
-    int r;
+    int theirs = 0;
 
     (void)ctx;
-    r = reg_text3(HKEY_LOCAL_MACHINE, run, UPG_TREE_NAME, cmd, sizeof(cmd));
-    if (r == 0) {
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, run, 0, KEY_READ, &k);
+    if (e == ERROR_FILE_NOT_FOUND) {
         return 1;
     }
-    if (r < 0) {
+    if (e != ERROR_SUCCESS) {
         upg_log("upgrade rollback: xHCI98's Tree value not read");
         return 0;
     }
-    if (!inst_x98_run_is_theirs(cmd)) {
-        return 1;               /* another program's, by that name */
+    e = RegQueryValueExA(k, UPG_TREE_NAME, NULL, &type, NULL, &bytes);
+    if (e == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        /* The buffer for a path may be too small for its arguments. The
+         * program name still determines whether the command is ours. */
+        if (bytes >= cap) {
+            cmd = bytes == (DWORD)-1 ? NULL : (char *)malloc(bytes + 1);
+            cap = bytes + 1;
+        }
+        if (cmd == NULL) {
+            e = ERROR_NOT_ENOUGH_MEMORY;
+        } else {
+            bytes = cap - 1;
+            e = RegQueryValueExA(k, UPG_TREE_NAME, NULL, &type,
+                                 (LPBYTE)cmd, &bytes);
+            if (e == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+                if (inst_reg_terminate(cmd, bytes, cap)) {
+                    theirs = inst_x98_run_is_theirs(cmd);
+                } else {
+                    e = ERROR_MORE_DATA;
+                }
+            }
+        }
+    }
+    RegCloseKey(k);
+    if (cmd != small) {
+        free(cmd);
+    }
+    if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND) {
+        upg_log("upgrade rollback: xHCI98's Tree value not read");
+        return 0;
+    }
+    if (!theirs) {
+        return 1;
     }
     e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, run, 0, KEY_SET_VALUE | KEY_READ,
                       &k);

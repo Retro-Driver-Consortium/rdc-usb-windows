@@ -1,6 +1,7 @@
 """Host checks for the 9x setup reboot and poller handoff."""
 
 import os
+from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock, call, patch
@@ -185,7 +186,7 @@ class Setup(unittest.TestCase):
     def test_setup_screen_dismisses_only_a_recognized_stale_run(self):
         run = self.screen('run')
         watcher = self.rig.setup_watcher()
-        with patch.object(q, 'grab', side_effect=[run, self.screen()]), \
+        with patch.object(q, 'grab', side_effect=[run, self.screen(), self.screen()]), \
                 patch.object(screens, 'window_match', side_effect=lambda frame, kind:
                              (0, 0) if frame is run and kind == 'run' else None), \
                 patch.object(q, 'send_chord') as keys:
@@ -417,6 +418,438 @@ class Setup(unittest.TestCase):
                         self.rig.setup_boot()
         self.rig.run_box.assert_not_called()
         self.rig.setup_exit.assert_not_called()
+
+
+class CorepinSetup(unittest.TestCase):
+    fixtures = Path(__file__).resolve().parents[1] / 'rigcore' / 'corpus'
+
+    def frame(self, name, rig=6):
+        return q.read_rig_png(self.fixtures / ('rig%d-%s.png' % (rig, name)))
+
+    def rig(self, guest):
+        rig = object.__new__(matrix.Matrix)
+        rig.a = Mock(guest=guest)
+        rig.p = matrix.run_e0.PROFILES[guest]
+        rig.qmp, rig.layout, rig.dir, rig.shots = 1234, rig.p['layout'], 'WORK', 'SHOTS'
+        rig.note, rig.send_input = Mock(), Mock()
+        return rig
+
+    def open_setup(self, rig, frames):
+        watcher = rig.setup_watcher()
+        watcher.capture = Mock(side_effect=frames)
+        watcher.keep = Mock(return_value='screen.png')
+        with patch.object(matrix.time, 'sleep'):
+            opened = rig.open_setup_run(watcher)
+        return opened
+
+    def changed(self, frame, x, y):
+        pixels = bytearray(frame.rgb)
+        pixels[(y * frame.w + x) * 3] ^= 1
+        return q.Screen(frame.w, frame.h, bytes(pixels))
+
+    def test_xp_wait_finds_clear_desktop_and_setup_can_take_persistent_balloon(self):
+        for guest, x, y in (('xp', 800, 700), ('xp64', 1000, 730)):
+            with self.subTest(guest=guest):
+                balloon = self.frame(guest + '-balloon')
+                clear = self.frame('xp-kbd' if guest == 'xp' else 'xp64-clear')
+                kind = screens.desktop_kind(guest)
+                match = lambda screen: screens.run_desktop_match(screen, kind)
+                self.assertTrue(match(clear))
+                def setup_ready(screen):
+                    return match(screen) or screens.setup_run_variant(screen, kind, allow_balloon=False)
+
+                self.assertEqual(screens.settled_desktop(
+                    Mock(side_effect=[balloon, clear]), setup_ready, tries=1, sleep=Mock()), (clear, True))
+                pause = Mock()
+                self.assertEqual(screens.settled_desktop(
+                    Mock(return_value=balloon), setup_ready, sleep=pause), (balloon, False))
+                self.assertEqual(pause.call_args_list, [call(5)] * 12)
+                rig = self.rig(guest)
+                self.assertTrue(self.open_setup(rig, [balloon]))
+                self.assertTrue(self.open_setup(rig, [clear]))
+                self.assertEqual(rig.send_input.call_args_list,
+                                 [call('meta_l-r', console=False)] * 2)
+                self.assertFalse(match(balloon))
+                rig.send_input.reset_mock()
+                self.assertFalse(self.open_setup(rig, [self.changed(balloon, x, y)]))
+                rig.send_input.assert_not_called()
+
+    def test_xp_plain_template_matches_a_clear_setup_archive(self):
+        self.assertTrue(screens.run_desktop_match(self.frame('xp-setup-clear'), 'desktop-xp'))
+
+    def test_xp_setup_rejects_the_found_new_hardware_wizard(self):
+        rig = self.rig('xp')
+        self.assertFalse(self.open_setup(rig, [self.frame('xp-wizard')]))
+        rig.send_input.assert_not_called()
+
+    def test_xp_clear_desktop_with_usb_tray_is_also_accepted_during_setup(self):
+        clear = self.frame('xp-clear')
+        self.assertTrue(screens.run_desktop_match(clear, 'desktop-xp'))
+        self.assertTrue(screens.setup_run_variant(clear, 'desktop-xp', allow_balloon=False))
+        rig = self.rig('xp')
+        self.assertTrue(self.open_setup(rig, [clear]))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+
+    def test_keyboard_run_opens_on_the_captured_xp_usb_desktops(self):
+        captures = {'xp': ('b2-w010', 'b2-w042', 'b2-w068', 'b3-w017'),
+                    'xp64': ('b2-w007',)}
+        for guest, names in captures.items():
+            rig = self.rig(guest)
+            for name in names:
+                with self.subTest(guest=guest, capture=name):
+                    frame = self.frame(guest + '-' + name, rig=8)
+                    watcher = Mock()
+                    watcher.capture.return_value = frame
+                    self.assertTrue(rig.open_run(watcher))
+                    rig.send_input.assert_called_once_with('meta_l-r', console=False)
+                    rig.send_input.reset_mock()
+
+    def test_xp64_usb_desktop_accepts_one_relocated_pointer(self):
+        kind = 'desktop-xp64'
+        original = self.frame('xp64-b2-w007', rig=8)
+        wallpaper = screens.tolerant_reference(kind)
+        for left, top in ((277, 120), (1215, 764)):
+            with self.subTest(hotspot=(left, top)):
+                moved = bytearray(wallpaper.rgb)
+                doubled = bytearray(original.rgb)
+                for dx, dy, factor in screens.XP_ARROW_PIXELS:
+                    x, y = left + dx, top + dy
+                    start = (y * wallpaper.w + x) * 3
+                    colour = (b'\xff' * 3 if factor is None else
+                              bytes((channel * factor + 127) // 255 for channel in wallpaper.px(x, y)))
+                    moved[start:start + 3] = doubled[start:start + 3] = colour
+                self.assertTrue(screens.run_desktop_match(q.Screen(1280, 800, bytes(moved)), kind))
+                self.assertFalse(screens.run_desktop_match(q.Screen(1280, 800, bytes(doubled)), kind))
+
+    def test_keyboard_run_refuses_xp_usb_desktops_with_windows_or_changed_pixels(self):
+        captures = (('xp', 'b2-w010', 512, 384, 903, 751),
+                    ('xp64', 'b2-w007', 640, 400, 1159, 783))
+        for guest, name, x, y, keyboard_x, keyboard_y in captures:
+            kind = screens.desktop_kind(guest)
+            frame = self.frame(guest + '-' + name, rig=8)
+            rig = self.rig(guest)
+            pixels = bytearray(frame.rgb)
+            for row in range(frame.h - 220, frame.h - 40):
+                start = (row * frame.w + 14) * 3
+                colour = (0, 60, 200) if row < frame.h - 198 else (236, 233, 216)
+                pixels[start:start + 380 * 3] = bytes(colour) * 380
+            rejected = {
+                'altered pointer': self.changed(frame, x, y),
+                'wallpaper by pointer': self.changed(frame, x - 1, y),
+                'keyboard indicator': self.changed(frame, keyboard_x, keyboard_y),
+                'taskbar': self.changed(frame, 200, frame.h - 10),
+                'Run window area': q.Screen(frame.w, frame.h, bytes(pixels)),
+                'balloon': self.frame(guest + '-balloon'),
+            }
+            if guest == 'xp':
+                rejected['wizard'] = self.frame('xp-wizard')
+            else:
+                rejected.update({name: self.frame('xp64-' + name, rig=8)
+                                 for name in ('b2-w037', 'b2-w047')})
+            for label, altered in rejected.items():
+                with self.subTest(guest=guest, case=label):
+                    self.assertFalse(screens.run_desktop_match(altered, kind))
+                    watcher = Mock()
+                    watcher.capture.return_value = altered
+                    watcher.nt6_modal.return_value = False
+                    self.assertFalse(rig.open_run(watcher))
+                    rig.send_input.assert_not_called()
+
+    def test_2000_defers_restart_then_opens_run_over_active_explorer(self):
+        rig = self.rig('2000')
+        prompt, explorer = self.frame('2000-restart'), self.frame('2000-explorer')
+        self.assertFalse(screens.setup_run_variant(prompt, 'desktop-2000'))
+        self.assertFalse(screens.run_desktop_match(explorer, 'desktop-2000'))
+        self.assertTrue(self.open_setup(rig, [prompt, prompt, explorer]))
+        self.assertEqual(rig.send_input.call_args_list, [call('alt-n'), call('meta_l-r', console=False)])
+
+    def test_2000_withholds_keys_on_a_changed_prompt_and_run_on_a_persistent_prompt(self):
+        rig = self.rig('2000')
+        prompt = self.frame('2000-restart')
+        decoy = self.changed(prompt, 440, 350)
+        wizard = self.frame('2000-wizard')
+        self.assertFalse(self.open_setup(rig, [wizard]))
+        self.assertFalse(self.open_setup(rig, [decoy]))
+        self.assertFalse(self.open_setup(rig, [prompt, decoy]))
+        self.assertFalse(self.open_setup(rig, [prompt, wizard]))
+        rig.send_input.assert_not_called()
+        self.assertFalse(self.open_setup(rig, [prompt] * 6))
+        rig.send_input.assert_called_once_with('alt-n')
+
+    def test_2000_d_not_accessible_waits_and_reads_a_clear_desktop_before_run(self):
+        rig = self.rig('2000')
+        prompt = q.read_rig_png(self.fixtures / 'rig7-2000-d-not-accessible.png')
+        desktop = q.read_rig_png(self.fixtures / '2000-desktop.png')
+        watcher = rig.setup_watcher()
+        steps = Mock()
+        watcher.capture = steps.capture
+        watcher.capture.side_effect = [prompt, desktop]
+        watcher.keep = Mock(return_value='screen.png')
+        rig.send_input = steps.key
+        with patch.object(matrix.time, 'sleep', steps.wait):
+            self.assertTrue(rig.open_setup_run(watcher))
+        self.assertEqual(steps.mock_calls, [
+            call.capture(), call.key('ret'), call.wait(3), call.capture(),
+            call.key('meta_l-r', console=False)])
+
+    def test_2000_d_not_accessible_requires_exact_setup_match(self):
+        rig = self.rig('2000')
+        prompt = q.read_rig_png(self.fixtures / 'rig7-2000-d-not-accessible.png')
+        watcher = rig.setup_watcher()
+        watcher.capture = Mock(return_value=prompt)
+        watcher.keep = Mock(return_value='screen.png')
+        self.assertFalse(rig.open_run(watcher))
+        self.assertFalse(rig.open_run(watcher, setup=True, console=True))
+        self.assertFalse(self.open_setup(rig, [self.changed(prompt, 355, 285)]))
+        self.assertFalse(self.open_setup(rig, [self.changed(prompt, 365, 347)]))
+        self.assertFalse(self.open_setup(rig, [self.changed(prompt, 150, 200)]))
+        rig.send_input.assert_not_called()
+        self.assertFalse(self.open_setup(rig, [prompt, self.frame('2000-wizard')]))
+        rig.send_input.assert_called_once_with('ret')
+
+    def test_2000_d_not_accessible_caps_dismissals_across_run_attempts(self):
+        rig = self.rig('2000')
+        prompt = q.read_rig_png(self.fixtures / 'rig7-2000-d-not-accessible.png')
+        self.assertFalse(self.open_setup(rig, [prompt] * 4))
+        self.assertFalse(self.open_setup(rig, [prompt]))
+        self.assertEqual(rig.send_input.call_args_list, [call('ret')] * 3)
+        with patch.object(q, 'grab', return_value=prompt), patch.object(q, 'send_chord') as chord:
+            rig.clear_error_box(rig.p['family'])
+            chord.assert_not_called()
+
+    def test_2000_explorer_must_be_active_and_run_dialog_must_open_before_typing(self):
+        rig = self.rig('2000')
+        explorer = self.frame('2000-explorer')
+        self.assertFalse(self.open_setup(rig, [self.changed(explorer, 200, 123)]))
+        rig.send_input.assert_not_called()
+        with patch.object(q, 'grab', return_value=explorer), patch.object(q, 'write_png'), \
+                patch.object(matrix.time, 'sleep'):
+            self.assertFalse(rig.run_box(r'D:\E0SETUP.CMD D'))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+
+    def test_98se_setup_readiness_and_run_accept_the_extra_icon_in_its_box(self):
+        rig = self.rig('98se')
+        watcher = Mock()
+        desktop = self.frame('98se-icon')
+        self.assertTrue(screens.run_desktop_match(desktop, 'desktop-98se'))
+        self.assertTrue(screens.run_desktop_match(desktop, 'desktop-98se', console=True))
+        with patch.object(q, 'grab', return_value=desktop):
+            self.assertEqual(rig.setup_screen(watcher), 'desktop')
+            watcher.look9x.assert_not_called()
+            self.assertFalse(screens.setup_run_variant(desktop, 'desktop-98se-sl'))
+        self.assertTrue(self.open_setup(rig, [desktop]))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+        rig.send_input.reset_mock()
+        changed_icon = self.changed(desktop, 530, 75)
+        with patch.object(q, 'grab', return_value=changed_icon):
+            self.assertEqual(rig.setup_screen(watcher), 'desktop')
+        self.assertTrue(self.open_setup(rig, [changed_icon]))
+        self.assertTrue(screens.run_desktop_match(changed_icon, 'desktop-98se', console=True))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+        rig.send_input.reset_mock()
+        for screen, expected in ((self.frame('98se-wizard'), 'wizard'),
+                                 (self.changed(desktop, 507, 75), 'other'),
+                                 (self.changed(desktop, 400, 300), 'other')):
+            with patch.object(q, 'grab', return_value=screen):
+                self.assertEqual(rig.setup_screen(watcher), expected)
+            self.assertFalse(self.open_setup(rig, [screen]))
+        rig.send_input.assert_not_called()
+
+
+    def test_rig9_ordinary_desktops_open_run(self):
+        names = ('98se-b2-w008', '98se-b4-w006', '98se-focus-tray', '98se-recycle-selected',
+                 '98se-rtl-setup', '98se-blue', '2000-focus', 'xp-b2-w009', 'xp-b2-w038')
+        frames = [(name.split('-')[0], name, self.frame(name, rig=9)) for name in names]
+        frames.append(('xp64', 'xp64-b2-w007', self.frame('xp64-b2-w007', rig=8)))
+        for guest, name, frame in frames:
+            with self.subTest(frame=name):
+                rig = self.rig(guest)
+                self.assertTrue(self.open_setup(rig, [frame]))
+                watcher = Mock()
+                watcher.capture.return_value = frame
+                self.assertTrue(rig.open_run(watcher, console=True))
+                self.assertEqual(rig.send_input.call_args_list, [
+                    call('meta_l-r', console=False), call('meta_l-r', console=True)])
+
+    def test_rig10_2000_wider_tray_opens_run(self):
+        rig = self.rig('2000')
+        for name in ('2000-b2-w024', '2000-b2-w040'):
+            with self.subTest(frame=name):
+                frame = self.frame(name, rig=10)
+                watcher = Mock()
+                watcher.capture.return_value = frame
+                self.assertTrue(rig.open_run(watcher, console=True))
+                rig.send_input.assert_called_once_with('meta_l-r', console=True)
+                rig.send_input.reset_mock()
+                watcher.capture.return_value = self.changed(frame, 702, 585)
+                self.assertFalse(rig.open_run(watcher, console=True))
+                rig.send_input.assert_not_called()
+
+    def test_rig10_2000_restart_is_dismissed_only_by_the_ps2_gate(self):
+        rig = self.rig('2000')
+        prompt = self.frame('2000-b4-w007', rig=10)
+        desktop = self.frame('2000-b2-w040', rig=10)
+        watcher = Mock()
+        watcher.nt6_modal.return_value = False
+        watcher.capture.return_value = prompt
+        self.assertFalse(rig.open_run(watcher, console=True))
+        rig.send_input.assert_not_called()
+        with patch.object(matrix.time, 'sleep'):
+            watcher.capture.side_effect = [prompt, self.changed(prompt, 448, 351)]
+            self.assertFalse(rig.open_run(watcher))
+            rig.send_input.assert_not_called()
+            for _ in range(3):
+                watcher.capture.side_effect = [prompt, prompt, desktop]
+                self.assertTrue(rig.open_run(watcher))
+            watcher.capture.side_effect = [prompt]
+            self.assertFalse(rig.open_run(watcher))
+        self.assertEqual(rig.send_input.call_args_list,
+                         [call('alt-n'), call('meta_l-r', console=False)] * 3)
+
+    def test_rig10_2000_keyboard_keeps_win_r_on_usb_after_deferring_restart(self):
+        rig = self.rig('2000')
+        prompt = self.frame('2000-b4-w007', rig=10)
+        desktop = self.frame('2000-b2-w040', rig=10)
+        rig.watcher = Mock()
+        rig.watcher.capture.side_effect = [prompt, prompt, desktop, desktop]
+        rig.tokens, rig.serial = {}, 'SERIAL'
+        rig.shot, rig.submit_kbd_run = Mock(), Mock(return_value=True)
+        with patch.object(matrix.time, 'sleep'), patch.object(q, 'serial_lines',
+                side_effect=lambda _: ['E0 KBD ' + rig.tokens['kbd']]):
+            rig.type_kbd('kbd', 'E')
+        self.assertEqual(rig.send_input.call_args_list, [call('alt-n'), call('meta_l-r', console=True)])
+        rig.submit_kbd_run.assert_called_once_with(r'E:\E0KBD.CMD ' + rig.tokens['kbd'], 'kbd', 1)
+
+    def test_rig10_xp64_wrong_volume_still_withholds_run(self):
+        rig = self.rig('xp64')
+        frame = self.frame('xp64-b2-w035', rig=10)
+        watcher = Mock()
+        watcher.capture.return_value = frame
+        watcher.nt6_modal.return_value = False
+        for console in (False, True):
+            self.assertFalse(rig.open_run(watcher, console=console))
+        rig.send_input.assert_not_called()
+
+    def test_rig9_windows_2000_accepts_one_moved_pointer(self):
+        frame = self.frame('2000-focus', rig=9)
+        background = bytes(frame.px(390, 299)) * 17
+        moved = bytearray(frame.rgb)
+        doubled = bytearray(frame.rgb)
+        for y in range(25):
+            old = ((299 + y) * frame.w + 400) * 3
+            new = ((220 + y) * frame.w + 510) * 3
+            patch = frame.rgb[old:old + 51]
+            moved[old:old + 51] = background
+            moved[new:new + 51] = doubled[new:new + 51] = patch
+        self.assertTrue(screens.run_desktop_match(q.Screen(800, 600, bytes(moved)), 'desktop-2000'))
+        self.assertFalse(screens.run_desktop_match(q.Screen(800, 600, bytes(doubled)), 'desktop-2000'))
+
+    def test_rig9_luna_tray_accepts_changes_at_both_ends(self):
+        for guest, name, round_number, left in (
+                ('xp', 'xp-b2-w009', 9, 932), ('xp64', 'xp64-b2-w007', 8, 1188)):
+            with self.subTest(guest=guest):
+                frame = self.frame(name, rig=round_number)
+                kind = screens.desktop_kind(guest)
+                y = frame.h - 14
+                self.assertTrue(screens.run_desktop_match(self.changed(frame, left, y), kind))
+                self.assertTrue(screens.run_desktop_match(self.changed(frame, frame.w - 1, y), kind))
+                self.assertFalse(screens.run_desktop_match(self.changed(frame, left - 1, y), kind))
+
+    def test_rig9_half_repaint_and_wrong_volume_withhold_run(self):
+        for guest, name in (('98se', '98se-half-repaint'), ('xp64', 'xp64-wrong-volume')):
+            with self.subTest(frame=name):
+                frame = self.frame(name, rig=9)
+                rig = self.rig(guest)
+                self.assertFalse(self.open_setup(rig, [frame]))
+                watcher = Mock()
+                watcher.capture.return_value = frame
+                self.assertFalse(rig.open_run(watcher, console=True))
+                rig.send_input.assert_not_called()
+
+    def test_rig9_refuses_dialog_taskbar_button_and_missing_icon(self):
+        cases = (
+            ('98se', '98se-focus-tray', 9, 455),
+            ('98se', '98se-b2-w008', 9, 455),
+            ('2000', '2000-focus', 9, 576),
+            ('xp', 'xp-b2-w009', 9, 743),
+            ('xp64', 'xp64-b2-w007', 8, 775),
+        )
+        for guest, name, round_number, bar_y in cases:
+            frame = self.frame(name, rig=round_number)
+
+            def overlay(*rectangles):
+                pixels = bytearray(frame.rgb)
+                for x, y, width, height, colour in rectangles:
+                    for row in range(y, y + height):
+                        start = (row * frame.w + x) * 3
+                        pixels[start:start + width * 3] = bytes(colour) * width
+                return q.Screen(frame.w, frame.h, bytes(pixels))
+
+            altered = {
+                'small dialog': overlay((300, 120, 64, 42, (192, 192, 192)),
+                                        (302, 122, 60, 12, (0, 0, 128)),
+                                        (322, 145, 20, 10, (232, 232, 232))),
+                'taskbar button': overlay((180, bar_y, 104, 20, (232, 232, 232)),
+                                          (181, bar_y + 1, 102, 18, (152, 152, 152)),
+                                          (188, bar_y + 8, 62, 2, (0, 0, 0))),
+                'missing icon graphic': overlay((21, 2, 32, 32, frame.px(54, 30))),
+                'missing icon label': overlay((3, 39, 69, 13, frame.px(74, 45))),
+            }
+            if name == '98se-b2-w008':
+                altered['dialog over nusb icon'] = overlay((510, 64, 60, 42, (192, 192, 192)),
+                                                          (512, 66, 56, 12, (0, 0, 128)))
+            for label, screen in altered.items():
+                with self.subTest(guest=guest, case=label):
+                    rig = self.rig(guest)
+                    self.assertFalse(self.open_setup(rig, [screen]))
+                    watcher = Mock()
+                    watcher.capture.return_value = screen
+                    self.assertFalse(rig.open_run(watcher, console=True))
+                    rig.send_input.assert_not_called()
+
+    def test_rig9_matrix_setup_waits_for_a_repaint(self):
+        rig = self.rig('98se')
+        repaint = self.frame('98se-half-repaint', rig=9)
+        ready = self.frame('98se-focus-tray', rig=9)
+        watcher = Mock()
+        with patch.object(q, 'grab', side_effect=[repaint, ready]), patch.object(matrix.time, 'sleep') as wait:
+            self.assertEqual(rig.setup_screen(watcher), 'desktop')
+        wait.assert_called_once_with(2)
+        watcher.look9x.assert_not_called()
+        with patch.object(q, 'grab', return_value=repaint), patch.object(matrix.time, 'sleep'):
+            self.assertEqual(rig.setup_screen(watcher), 'other')
+        rig.send_input.assert_not_called()
+
+    def test_rig9_e0_setup_and_shutdown_wait_for_a_repaint(self):
+        rig = self.rig('98se')
+        repaint = self.frame('98se-half-repaint', rig=9)
+        ready = self.frame('98se-focus-tray', rig=9)
+        rig.start, rig.shot, rig.wait_off = Mock(), Mock(), Mock(return_value=True)
+        rig.setup_watch_class = Mock()
+        watcher = rig.setup_watch_class.return_value
+        watcher.escape98.return_value = False
+        watcher.capture.side_effect = [repaint, ready, repaint, ready]
+        now = 0
+        commands = []
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def run(command):
+            commands.append((command, watcher.capture.call_count))
+            return True
+
+        rig.run_box = run
+        with patch.object(q, 'serial_lines', side_effect=lambda *a:
+                          ['E0 SETUP OK 9x'] if commands else []), \
+                patch.object(q, 'settled', return_value=True), patch.object(q, 'stop_qemu'), \
+                patch.object(matrix.time, 'time', side_effect=lambda: now), \
+                patch.object(matrix.time, 'monotonic', side_effect=lambda: now), \
+                patch.object(matrix.time, 'sleep', side_effect=sleep):
+            matrix.run_e0.Reading.setup_boot(rig)
+        self.assertEqual(commands, [(r'D:\E0SETUP.BAT D', 2),
+                                    ('rundll32.exe shell32.dll,SHExitWindowsEx 5', 4)])
 
 
 if __name__ == '__main__':

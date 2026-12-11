@@ -85,13 +85,13 @@ Read at `af914fa`: 87 uses of `IoIsWdmVersionAvailable` in 35 files under `src/w
 | `rdcu_hcd_msi86.c` 114 | (1, 0x10) | a | the NT 5 filter, the helper | right | taken for 2000; the helper is not there and its absence is handled | `RdcuPlatIsNt` |
 | `rdcu_hcd_pdo.c` 1968 | (1, 0x10) | a | a device's text is kept in an ANSI devnode | right | right | `RdcuPlatIsVmm` |
 | `rdcu_hcd_pdo.c` 2244, 2415, 3303 | (1, 0x10) | a | the 9x Plug and Play manager's order: the carry, the late delete, the ghost start | NTKERN's order assumed of WINWDM's; not read | right | `RdcuPlatIsVmm` |
-| `rdcu_hcd_pdo.c` 3750 | (1, 0x20) | b | XP and later, where a function answers its bus information | no answer | no answer, as 2000 | as 825; no client there asks |
+| `rdcu_hcd_pdo.c` 3750 | (1, 0x20) | b | XP and later, where a function answers its bus information | no answer | no answer, as 2000 | as 825; no client there asks (amended in section 9.5) |
 | `rdcu_hcd_pool.c` 48 | (1, 0x10) | b | NT 6.2 and later, by the shared page | right, the page not read | the page read: `rdcuxhci.sys` started on all four (rdc-winwdm `docs/testing/wdmhost-bus-drivers.md`), what the field holds on NT 3.x not read | (6, 0) before the page |
 | `rdcu_hcd_stage.c` 537 | (1, 0x10) | a | staging's NT rules | right | right | `RdcuPlatIsNt` |
 | `rdcu_hcd_susp.c` 619, 702, 4073, 4230 | (1, 0x10) | a | as 4407 and 4531, the suspend workers | right | right; lowered as there | `RdcuPlatIsVmm`, `RdcuPlatIsNt` |
 | `rdcu_hcd_tmr.c` 365 | (1, 0x10) | c | `ExSetTimerResolution` is there | right | the look fails and says so | the routine looked for, behind `RdcuPlatIsNt` |
 | `rdcu_hcd_tmr.c` 380 | (6, 0) | b | Vista and later: the helper is asked at the start | none | none | stays, (6, 0) |
-| `rdcu_hcd_urb.c` 2101 | (6, 0) | b | the USBDI version to report | 0x500 | 0x500 | stays, (6, 0) |
+| `rdcu_hcd_urb.c` 2101 | (6, 0) | b | the USBDI version to report | 0x500 | 0x500 | stays, (6, 0) (amended in section 9.5) |
 | `ehci/rdcu_ehci_pnp.c` 1915 | (1, 0x10) | a | as `rdcu_hcd_ctl.c` 789 | right | ours above, 2000's taken | `RdcuPlatIsNt` |
 | `ehci/usbdi.c` 2460 | (1, 0x10) | a | as `rdcu_hcd_pdo.c` 3303 | as there | right | `RdcuPlatIsNt` |
 | `hlpr/rdcu_hlpr_entry.c` 254 | (1, 0x10) | a | the NT kernel, or the load is refused | not loaded | not loaded | `RdcuPlatIsNt` |
@@ -273,9 +273,36 @@ On every system read (section 3; `docs/testing/platform-stage1.md`) the answer w
 
 **Tested** by the host suite `test_platxhci` (new: each converted site read from the source as it stands, the side it asks, no use of (1, 0x10) left in those files, each thread's end and join paired, and `DriverEntry`'s refusal right after the facts and before the driver object is kept), with altered copies, and `test_platctl` as before (`docs/testing/platform-stage23.md`). Under the roadmap's split the task ticks on this code; the readings of stages 2 to 6 are task 2.12-R: for `rdcuxhci.sys` stage 1's matrix (98 SE, ME, 2000, XP, 7 and 10 x86, NT 4.0 and NT 3.51 under `WDMHOST.SYS`) with a stop and a remove, and on Windows 95 under `WINWDM.386`; for `rdcuehci.sys` 98 SE, ME, 2000 and XP; for `rdcucm.sys` its own matrix; for `rdcuhlpr.sys` 2000, XP, 7 and 10 x86. Not read yet in a guest.
 
+### 9.5 `rdcunet.sys`, two xHCI answers and the msi4nt platform handoff
+
+`rdcunet.sys` calls `RDCU_PLAT_INIT_PATH` first in `DriverEntry` and asks `RdcuPlatIsNt` before (1, 0x10) for the worker's reference and join, its end and the deferred upcalls; it does not refuse an unsure answer, which takes the 98 paths. `HcdPdoBusInformation` and the USBDI version ask `RdcuPlatIsNt` before (1, 0x20) and (6, 0). On NT each keeps its level; under VMM a raised level changes nothing (issue 0023).
+
+Both consumers of the mirrored msi4nt 1.1.1 header, `rdcuxhci.sys`
+and `rdcucm.sys`, zero `MSGIRQ_HOST` before filling it. They pass
+`MSGIRQ_PLATFORM_NT` when `RdcuPlatIsNt` answers true,
+`MSGIRQ_PLATFORM_VMM` when `RdcuPlatIsVmm` answers true, and
+`MSGIRQ_PLATFORM_UNKNOWN` otherwise (record 0009, section 13.9).
+The header rejects explicit VMM before probing WDM. For unknown
+platform on x86 it first checks the code selector and confirms
+ProductOptions after the WDM 1.10 service check. Explicit NT still
+requires WDM 1.10 and skips ProductOptions. The two verbatim allowlist
+entries in the mirror are (1, 0x10) in `MsgIrqpWdm110` and (6, 0) in
+`MsgIrqpSystem`, one call each.
+
 ## 10. How it is tested
 
-`docs/testing/platform-answer.md`. Not read: any system; the two facts under `WINWDM.386` and `WDMHOST.SYS` in a guest, and on Vista and later x86; `DriverEntry`'s path for a boot-start driver on 2000 and later, which is the I/O manager's and begins with `\REGISTRY\` as documented.
+The build-host checks and the CONFIGMG emulator comparison are recorded
+in [the platform test record](../testing/platform-answer.md#raised-wdm-levels-on-the-98-family). The comparison on
+Windows 98 SE and ME with a level-publishing supplement found that the
+function-drivers join fix carries the cure of the two faults in that
+rig. The rdc-usb-windows change in `c6b5ba857` neither cures them nor
+is needed for them there. Task 2.12-R still owes the NDIS 5 worker and
+deferred upcall readings and the two xHCI client replies.
+
+Still unread in this record are the two facts under `WINWDM.386` and
+`WDMHOST.SYS` in a guest and on Vista and later x86, and
+`DriverEntry`'s path for a boot-start driver on 2000 and later, which
+is the I/O manager's and begins with `\REGISTRY\` as documented.
 
 ## 11. Questions
 

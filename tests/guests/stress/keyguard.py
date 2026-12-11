@@ -348,12 +348,14 @@ def _run_retry_desktop_98(s):
         or _screens.patch_matches(s, 0, 0, boxes, selected))
 
 
-def shell_ready(port, scratch, xp=None, *, retry_98=False):
+def shell_ready(port, scratch, xp=None, *, retry_98=False, check_fault=None):
     """Check for a clear shell or genuine Run dialog and arm only Win+R."""
     try:
         s = _q.grab(port, scratch)
     except Exception:
         return False
+    if check_fault is not None:
+        check_fault(s)
     if xp is None:
         xp = xp_screen(s)
 

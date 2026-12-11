@@ -815,6 +815,11 @@ class Reading:
                           else "esc",
                           layout=self.p["layout"], late=late)
                  if watch else None)
+        check_fault = None
+        if guard and self.nine:
+            fatal_watcher = run_e0.screens.Watcher(self.qmp, self.p["layout"], "9x", self.screens, self.note)
+            fatal_watcher.prefix = tag + "-"
+            check_fault = fatal_watcher.check_fatal_exception
         wizard_actions = []
 
         def wizard_note(text):
@@ -1060,7 +1065,8 @@ class Reading:
                         and (not setup_started or self.guest == "98se")
                         and (not policy or f"X98 policy {session}" in lines)):
                     try:
-                        guard.answer(keep_dialog, wizard_note, disk_only=setup_started)
+                        guard.answer(keep_dialog, wizard_note, disk_only=setup_started,
+                                     check_fault=check_fault)
                     except (OSError, q.QmpError, ValueError):
                         pass
                 time.sleep(1)

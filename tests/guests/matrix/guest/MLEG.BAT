@@ -29,6 +29,11 @@ call %XC%:\E0EXIT.BAT list-before
 call %XC%:\E0SEND.BAT list-before C:\E0\LIST1.TXT
 %XC%:\E0CM.EXE tree>C:\E0\TREE0.TXT
 call %XC%:\E0SEND.BAT tree-before C:\E0\TREE0.TXT
+set XUSBD=no
+if exist "%windir%\SYSTEM\USBD.SYS" set XUSBD=yes
+if exist "%windir%\SYSTEM32\DRIVERS\USBD.SYS" set XUSBD=yes
+echo E0 USBD BEFORE %XUSBD%>COM1
+set XUSBD=
 echo E0 RUN install>COM1
 if exist %XC%:\X98.TXT goto ph1x
 %XC%:\PKG\TOOLS\RDCUINST\RDCUINST.EXE /yes /nopause /notray /log C:\E0\INSTALL.LOG>C:\E0\INSTALL.TXT

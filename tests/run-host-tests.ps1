@@ -594,9 +594,11 @@ foreach ($m in @("rdcu_qry.c", "rdcu_qryb.h", "rdcu_dname.c", "rdcu_dname.h", "r
 }
 # The sources test_mwkey reads for the name of the machine-wide key, as they stand:
 # the bus driver's and the EHCI driver's (the connection manager's is staged above);
-# the bus driver's is also what test_platctl reads for its uses of the kernel
-# (design record 0025, section 9.3).
-Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_ctl.c") -Destination (Join-Path $stage "wdm")
+# test_platctl reads the bus driver and NDIS 5 selectors as they stand
+# (design record 0025, section 9.3, and issue 0023).
+foreach ($m in @("rdcu_hcd_ctl.c", "rdcu_hcd_urb.c", "net\ndis5\rdcu_n5_main.c", "net\ndis5\rdcu_n5_data.c")) {
+    Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
+}
 # test_isofill reads the transfer fill's packet lengths (core record 0063,
 # question 1374). test_hcdperf reads the transfer gates and URB layout.
 foreach ($m in @("rdcu_hcd_io.c", "rdcu_hcd.h")) {
@@ -977,13 +979,18 @@ $callers += "static NTSTATUS HubRelations(PRDCU_EHCI_EXT Ext, PIRP Irp)`n{`n" +
 
 $ehciOs = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c")).Replace("`r`n", "`n")
 if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close" -or
-    $suites.Name -contains "test_cm_kept_work") {
+    $suites.Name -contains "test_cm_kept_work" -or $suites.Name -contains "test_coex") {
     function Get-CmBody([string]$Source, [string]$Name) {
         $body = [regex]::Match($Source, ('(?ms)^\w[^;\n]*\b' + $Name + '\([^;]*?\)\n\{.*?^\}'))
         if (!$body.Success) { throw "CM callers: missing $Name" }
         return $body.Value
     }
     $cmDir = Join-Path $Root "src\wdm\cm"
+}
+if ($suites.Name -contains "test_coex") {
+    $cmReg = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_reg.c")).Replace("`r`n", "`n")
+    [IO.File]::WriteAllLines((Join-Path $testDir "test_coex_cm_page.inc"),
+        @((Get-CmBody $cmReg "CmPageVersion") -split "`n"), [Text.Encoding]::ASCII)
 }
 if ($suites.Name -contains "test_cm_pdo_lifetime" -or $suites.Name -contains "test_cm_dma_close") {
     $cmNet = [IO.File]::ReadAllText((Join-Path $cmDir "rdcu_cm_net.c")).Replace("`r`n", "`n")

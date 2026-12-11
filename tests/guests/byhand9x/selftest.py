@@ -179,6 +179,9 @@ class FakeWatch(object):
     def __init__(self):
         self.looks = 0
 
+    def check_fatal_exception(self, screen):
+        assert screen is None
+
     def look(self):
         self.looks += 1
 

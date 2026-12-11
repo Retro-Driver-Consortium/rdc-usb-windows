@@ -1812,6 +1812,7 @@ static void late_registrations(void)
         CHECK(t == JRN_T_ROLLED && strcmp(fx.TVis[2], "other program") == 0 &&
               strcmp(fx.TVis[1], tformer[1]) == 0,
               "a rollback leaves a key another program wrote, the rest put back");
+        j.Ops = &ops;
     }
 
     /* Devices first, the registration after the read-back. */

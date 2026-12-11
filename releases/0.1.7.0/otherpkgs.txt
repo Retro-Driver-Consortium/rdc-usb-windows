@@ -1,0 +1,75 @@
+# otherpkgs.txt - the other USB driver packages that exclude or coexist with RDC USB
+#
+# The one maintained list of them. It is documentation: the installer does not
+# read it. Setup reads each controller's bound driver from the system (the
+# service on NT, NTMPDriver on 98 SE and ME) and names only the stacks marked
+# "named in Setup" below; any other maker's driver is shown as "another driver"
+# and kept unless the user ticks the box. docs/using/controller-coexistence.md
+# gives the rules, and scripts/check-otherpkgs.ps1 holds this file to it.
+# This file is also at the root of the release download.
+#
+#   ROW      | <id> | <kind> | <name> | <what it is> | <named in Setup, or not named>
+#   EXCLUDES | <rdc id> | <id> | <systems> | <why>
+#   COEXISTS | <rdc id> | <id> | <systems> | <why>
+#
+# EXCLUDES: this package does not install with it, or does not take the
+# controller it serves; Setup stops before any change, or withholds the box.
+# COEXISTS: both stay on the system, one controller to one driver; the other
+# driver is kept by default and this package's driver takes a controller only
+# where the user ticks its box.
+#
+# RDC ids: rdc:xhci is rdcuxhci.sys; rdc:ehci is rdcuehci.sys (it also serves
+# UHCI and OHCI on NT 3.1 to 4.0 and Windows 95).
+#
+# System codes: W95 (Windows 95, first release, OSR2, OSR 2.5), W95OSR21 (95
+# with the OSR 2.1 USB supplement), NT31 NT35 NT351 NT4, W98SE, WME, W2K (2000
+# before SP4), W2KSP4, WXPRTM (XP's first release), WXP (XP SP1 to SP3), WXP64,
+# W2003, W2003X64, WVISTA, WVISTA64, W7, W7X64, W8 (8 and 8.1), W8X64, W10, W10X64.
+
+Format: 1
+ROW | ms:usbxhci | DRIVER | Windows' own USBXHCI | usbxhci.sys, Windows' xHCI driver | named in Setup
+ROW | ms:usbehci | DRIVER | Windows' own USBEHCI | usbehci.sys, Windows' EHCI driver (from 2000 SP4 and XP SP1) | named in Setup
+ROW | ms:usbuhci | DRIVER | Windows' own UHCI and OHCI | uhcd.sys and openhci.sys (98 SE, ME, 2000), usbuhci.sys and usbohci.sys (XP and later) | named in Setup
+ROW | nusb:usb2 | PACKAGE | NUSB's USB 2.0 part | NUSB 3.3 and 3.6's usbehci.sys and USB2.INF on Windows 98 SE | named in Setup
+ROW | nusb:storage | PACKAGE | NUSB's USB storage | NUSB 3.3 and 3.6's storage files on Windows 98 SE | named in Setup
+ROW | xhci98:all | PACKAGE | xHCI98 | xHCI98's drivers and tools, 3.x | named in Setup
+ROW | winusb:nt | PACKAGE | WINUSB 1.4's NT driver | winusbnt, or its earlier name usbnt, or usbwin, on NT 3.1 to 4.0 | not named in Setup
+ROW | winusb:w95 | PACKAGE | WINUSB on Windows 95 | winusb.vxd or WINUSB.SYS | not named in Setup
+ROW | ms:osr21 | PACKAGE | The OSR 2.1 USB supplement | Windows 95's USB supplement, found by NTKERN.VXD | named in Setup
+ROW | rdcdos:w95 | PACKAGE | rdc-usb-dos's Windows 95 driver | the DOS project's driver for Windows 95 | not named in Setup (check pending)
+ROW | vendor:intel | VENDOR | Intel xHCI driver | Intel's USB 3 xHCI driver | not named in Setup
+ROW | vendor:amd | VENDOR | AMD xHCI driver | AMD's USB 3 xHCI driver | not named in Setup
+ROW | vendor:renesas | VENDOR | Renesas xHCI driver | Renesas (NEC) uPD720200 family USB 3 driver | not named in Setup
+ROW | vendor:asmedia | VENDOR | ASMedia xHCI driver | ASMedia's USB 3 xHCI driver | not named in Setup
+ROW | vendor:via | VENDOR | VIA xHCI driver | VIA's USB 3 xHCI driver | not named in Setup
+ROW | vendor:fresco | VENDOR | Fresco Logic xHCI driver | Fresco Logic's FL1000 family USB 3 driver | not named in Setup
+ROW | free:usb-wdm-free | PACKAGE | usb-wdm-free | function drivers (uac1wdm.sys on 98 SE, uac2wdm.sys on 2000 and XP, and others) that sit above the host controller driver | not named in Setup
+EXCLUDES | rdc:xhci | xhci98:all | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 W8 W8X64 W10 W10X64 | Setup upgrades an installed xHCI98 in place, or stops the run before any change; the two are never installed side by side
+EXCLUDES | rdc:xhci | winusb:nt | NT31 NT35 NT351 NT4 | not installed beside this package: both drive the controllers directly; Setup does not check for it on these systems (maintainers: "Drop the detection"), and the drivers take no controller while WINUSB's device is loaded
+EXCLUDES | rdc:ehci | winusb:nt | NT31 NT35 NT351 NT4 | the same, and the same start check as rdc:xhci
+EXCLUDES | rdc:xhci | winusb:w95 | W95 | not installed beside this package: both drive the controllers directly; Setup does not check for it (maintainers: "Drop the detection"), and the drivers make no check of their own on Windows 95
+EXCLUDES | rdc:ehci | winusb:w95 | W95 | the same
+EXCLUDES | rdc:xhci | ms:osr21 | W95OSR21 | Setup stops, naming NTKERN.VXD; this package is not installed beside the supplement yet
+EXCLUDES | rdc:ehci | ms:osr21 | W95OSR21 | the same stop
+EXCLUDES | rdc:xhci | rdcdos:w95 | W95 | the two packages are not to be installed together; neither installer checks for the other yet, so do not install both
+EXCLUDES | rdc:ehci | rdcdos:w95 | W95 | the same
+EXCLUDES | rdc:ehci | ms:usbehci | W2KSP4 WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 W8 W8X64 W10 W10X64 | Windows' own EHCI driver serves the controller and Setup offers no EHCI box (on 64-bit Windows, Vista and later there is no EHCI line at all); where a service pack gave Windows its own driver (2000 SP4, XP SP1 to SP3), Setup hands RDC EHCI controllers back to it on a later normal run
+EXCLUDES | rdc:ehci | nusb:usb2 | W98SE | NUSB's usbehci.sys serves the EHCI controllers; Setup withholds the EHCI box, and after NUSB's own uninstall it reports that it could not read the stack
+COEXISTS | rdc:xhci | nusb:usb2 | W98SE | NUSB does not serve xHCI; the xHCI box is offered as without NUSB
+COEXISTS | rdc:xhci | nusb:storage | W98SE | Setup keeps a complete NUSB storage installation, offers no storage choice and ignores /storage and /nostorage
+COEXISTS | rdc:ehci | ms:usbuhci | W98SE WME W2K WXPRTM | the UHCI and OHCI companions of an EHCI controller keep Windows' drivers; the INF binds EHCI alone, and the driver routes each full- or low-speed device to its companion
+COEXISTS | rdc:xhci | ms:usbehci | W2KSP4 WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 W8 W8X64 W10 W10X64 | a different controller type; each controller keeps one driver
+COEXISTS | rdc:xhci | ms:usbxhci | W8 W8X64 W10 W10X64 | Windows' USBXHCI is kept and its box unticked; ticked, this package takes its controllers except one with the Windows disk behind it
+COEXISTS | rdc:xhci | vendor:intel | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | a maker's driver is kept: the xHCI box starts unticked and names the driver, or, where some controllers have no other driver, starts ticked with a count; Setup reads the bound driver and has no list of makers
+COEXISTS | rdc:xhci | vendor:amd | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | the same
+COEXISTS | rdc:xhci | vendor:renesas | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | the same
+COEXISTS | rdc:xhci | vendor:asmedia | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | the same
+COEXISTS | rdc:xhci | vendor:via | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | the same
+COEXISTS | rdc:xhci | vendor:fresco | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 | the same
+COEXISTS | rdc:xhci | vendor:intel | W8 W8X64 W10 W10X64 | another maker's driver is taken only where the takeover is chosen as well as the xHCI box
+COEXISTS | rdc:xhci | vendor:amd | W8 W8X64 W10 W10X64 | the same
+COEXISTS | rdc:xhci | vendor:renesas | W8 W8X64 W10 W10X64 | the same
+COEXISTS | rdc:xhci | vendor:asmedia | W8 W8X64 W10 W10X64 | the same
+COEXISTS | rdc:xhci | vendor:via | W8 W8X64 W10 W10X64 | the same
+COEXISTS | rdc:xhci | vendor:fresco | W8 W8X64 W10 W10X64 | the same
+COEXISTS | rdc:xhci | free:usb-wdm-free | W98SE W2K WXP | the function drivers sit above the host controller driver; uac1wdm.sys (98 SE) and uac2wdm.sys (2000, XP) were read with this package's drivers in docs/issues

@@ -34,6 +34,11 @@ call %XC%:\E0SEND.BAT list-before C:\E0\LIST1.TXT
 call %XC%:\E0SEND.BAT tree-before C:\E0\TREE0.TXT
 %XC%:
 cd \PKG
+set XUSBD=no
+if exist "%windir%\SYSTEM\USBD.SYS" set XUSBD=yes
+if exist "%windir%\SYSTEM32\DRIVERS\USBD.SYS" set XUSBD=yes
+echo E0 USBD BEFORE %XUSBD%>COM1
+set XUSBD=
 call INSTALL.BAT /console /yes /nopause /log C:\E0\INSTALL.LOG
 call %XC%:\E0EXIT.BAT install
 C:

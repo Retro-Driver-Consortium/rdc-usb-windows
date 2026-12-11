@@ -209,7 +209,8 @@ def checks(sc):
     keys, _ = watch(sc, [box(NAVY)] * 2, question_key='alt-n')
     check('box: the configured question key is still used', keys == ['alt-n'])
 
-    def insert_disk(width, height, field_x=None, field_width=0, lower_width=None, list_box=False):
+    def insert_disk(width, height, field_x=None, field_width=0, lower_width=None, list_box=False,
+                    mark_title=True):
         # Recreate the frame, title and combo-box rows from the 98 SE
         # captures without tracking Windows screenshots.
         c = desktop(TEALDESK)
@@ -217,7 +218,8 @@ def checks(sc):
         window(c, x, y, width, height)
         c.rect(x - 2, y, x - 1, y + height, WHITE)
         c.rect(x + width + 1, y, x + width + 2, y + height, (135, 136, 143))
-        c.rect(x + 5, y + 5, x + 64, y + 12, WHITE)
+        if mark_title:
+            c.rect(x + 5, y + 5, x + 64, y + 12, WHITE)
         if field_x is not None:
             end = field_x + field_width
             c.rect(field_x, y + 166, end, y + 167, WHITE)
@@ -237,7 +239,7 @@ def checks(sc):
     list_box = insert_disk(375, 197, 97, 192, list_box=True)
     title_hash = sc.rig98_plan.region_hash(disk.px, 36, 35, sc.INSERT_DISK_REGION)
     with patch.object(sc, 'INSERT_DISK_TITLE', title_hash):
-        copy = copy_files(TEALDESK)
+        copy = insert_disk(375, 197, 97, 192, mark_title=False)
         for description, prompt in (('OK-only', disk), ('background field', behind),
                                     ('short second row', incomplete), ('list box', list_box)):
             keys, lines = watch(sc, [prompt, prompt, copy, copy], question_key='alt-n',
@@ -399,7 +401,7 @@ def altered():
             p = os.path.join(d, 'screens_alt%d.py' % i)
             with open(p, 'wb') as f:
                 f.write(made.encode('ascii'))
-            r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'screens_selftest.py'),
+            r = subprocess.run([sys.executable, '-B', '-I', os.path.join(HERE, 'screens_selftest.py'),
                                 '--screens', p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if r.returncode == 0:
                 print('FAIL altered copy %d passed: %s' % (i, what))

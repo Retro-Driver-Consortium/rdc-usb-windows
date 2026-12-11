@@ -119,6 +119,7 @@ class Watcher(screens.Watcher):
             return self.lookxp(s)
 
     def look9x(self, s):
+        self.check_fatal_exception(s)
         if screens.blue_message(s):
             # The system's own text-mode message: the blinking cursor keeps
             # two looks from being identical, so the digest test below
@@ -365,6 +366,7 @@ class Watcher(screens.Watcher):
         s = self.grab_dialog('9x wizard Escape', retry=True)
         if s is None:
             return False
+        self.check_fatal_exception(s)
         kind = screens.dialog98(s, recognize_insert_disk=True)
         if kind not in ('wizard', 'insert-disk', 'box'):
             return False

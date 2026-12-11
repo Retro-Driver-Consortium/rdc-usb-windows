@@ -27,11 +27,12 @@ with the count of
 [`docs/provenance/ehci-permitted-differences.json`](../../docs/provenance/ehci-permitted-differences.json).
 
 The separately pinned msi4nt header, `src/wdm/msi4nt.h`, remains verbatim
-with CRLF endings. The local evidence check also holds its working file to
-its recorded source blob and SHA-256 and checks that four local records
-agree with the release commit constant. Upstream release identity requires
-a separate check. The published commit and hashes are recorded
-under "Exceptions" in [the provenance record](../../docs/legal-provenance.md).
+with CRLF endings. The local evidence check holds the working file to
+its recorded source blob and LF and CRLF SHA-256 hashes. The live manifest,
+the origin in the WDM arrival plan and the provenance exceptions row
+agree with the expected upstream commit. Verify the upstream branch pin
+separately. The pin and hashes are recorded under "Exceptions" in
+[the provenance record](../../docs/legal-provenance.md).
 
 The source ranges of the controller logic moved into rdc-usb-core are
 recorded in that repository. The Windows adaptations are recorded in

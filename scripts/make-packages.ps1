@@ -1477,15 +1477,19 @@ function Test-NormalTree([string]$Pkg) {
                 if (-not $set.Want -and $there) { throw "${rel}: in the package, but its part is not carried" }
             }
         }
-        # Nothing else in those folders (rdcucmf.inx is NT's alone).
+        # The cm folders hold only their payload, and each payload basename
+        # has a single place within its system folder.
         $cmAll = @($cmSet + $netSet)
+        $cmNames = @($cmAll | ForEach-Object { Split-Path -Leaf $_ } | Select-Object -Unique)
         foreach ($fam in @("95", "nt3-4")) {
-            $cmDir = Join-Path $Pkg "$fam\cm"
-            if (-not (Test-Path -LiteralPath $cmDir -PathType Container)) { continue }
-            $cmDir = (Resolve-Path -LiteralPath $cmDir).Path.TrimEnd('\')
-            foreach ($f in @(Get-ChildItem -LiteralPath $cmDir -Recurse -File -Force)) {
-                $rel = "$fam\cm\" + $f.FullName.Substring($cmDir.Length).TrimStart('\')
-                if ($cmAll -notcontains $rel) { throw "${rel}: not a file of the connection manager or Thunderbolt networking for this folder" }
+            $famDir = Join-Path $Pkg $fam
+            if (-not (Test-Path -LiteralPath $famDir -PathType Container)) { continue }
+            $famDir = (Resolve-Path -LiteralPath $famDir).Path.TrimEnd('\')
+            foreach ($f in @(Get-ChildItem -LiteralPath $famDir -Recurse -File -Force)) {
+                $rel = "$fam\" + $f.FullName.Substring($famDir.Length).TrimStart('\')
+                if (($rel -like "$fam\cm\*" -or $cmNames -contains $f.Name) -and $cmAll -notcontains $rel) {
+                    throw "${rel}: not a file of the connection manager or Thunderbolt networking for this folder"
+                }
             }
         }
         # Design record 0072, section 2.5 (task 18.7): the storage set, also
@@ -1526,7 +1530,10 @@ function Test-NormalTree([string]$Pkg) {
         $pkgRoot = (Resolve-Path -LiteralPath $Pkg).Path.TrimEnd('\')
         foreach ($f in @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File -Force | Sort-Object FullName)) {
             if (@("rdcumscw.inf", "rdcumsiw.inf") -notcontains $f.Name) { continue }
-            $rel = $f.FullName.Substring($pkgRoot.Length).TrimStart('\')
+            if (-not $f.FullName.StartsWith($pkgRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw "$($f.FullName): outside the package root $pkgRoot"
+            }
+            $rel = $f.FullName.Substring($pkgRoot.Length + 1)
             if (@("95\rdcumscw.inf", "95\rdcumsiw.inf", "nt3-4\rdcumscw.inf") -notcontains $rel) {
                 throw "${rel}: an INF of the storage set of Windows 95 and NT 3.1 to 4.0 outside its place (95\rdcumscw.inf, 95\rdcumsiw.inf, nt3-4\rdcumscw.inf)"
             }

@@ -1,6 +1,6 @@
 # Settings of the USB 3 controller driver
 
-The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are planned for a later release.
+The Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm routes described here are supported from 0.1.5.0 ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
 
 Every registry setting the USB 3 controller driver, `rdcuxhci.sys`, reads: where it is, its range and default, and what it does. The USB 2.0 controller driver, `rdcuehci.sys`, reads seven of its own, listed in "The USB 2.0 controller driver's settings" below; the connection manager's, the PCI port filter's, the safe-removal mark service's, the UAS driver's and USB4 networking's follow it.
 

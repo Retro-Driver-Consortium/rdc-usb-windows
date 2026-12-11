@@ -167,6 +167,8 @@ class Rig(object):
     def look(self):
         try:
             self.w.look()
+        except screens.GuestFault:
+            raise
         except Exception as e:
             self.note('look failed: %s' % e)
 
@@ -427,6 +429,8 @@ class Rig(object):
             time.sleep(3)
         try:
             use = self.use_start()
+        except screens.GuestFault:
+            raise
         except Exception as e:
             self.note('use start failed: %s' % e)
             use = 'failed'
@@ -608,6 +612,9 @@ def main():
     rig = Rig(a)
     try:
         return rig.reading()
+    except screens.GuestFault as e:
+        rig.note(str(e))
+        return 1
     finally:
         if rig.owns and rig.alive():
             q.qmp(a.port, 'quit', allow_error=True)

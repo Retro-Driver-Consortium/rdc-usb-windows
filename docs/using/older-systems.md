@@ -1,6 +1,6 @@
 # What each older system carries, and what it does not
 
-Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.4.0 on rdc-winwdm 1.2, and on each only what rdc-winwdm supports there; the limits this package inherits from rdc-winwdm 1.2 are in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12). This page describes the support for those systems.
+Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.5.0 on rdc-winwdm 1.2 or 1.3, and on each only what rdc-winwdm supports there; the limits this package inherits from rdc-winwdm 1.2 are in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12). This page describes the support for those systems.
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). The same driver images serve these systems through their respective hosts. This page describes the routes the package offers, their limits, and the feasibility records in [design record 0077](../design/0077-older-systems-parity-rows.md).
 

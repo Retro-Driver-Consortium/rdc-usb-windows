@@ -468,3 +468,25 @@ veto are as in sections 13.1 and 13.4. The sentence of 13.4 that strategy 0 on
 NT 3.1 to 4.0 requires IoReportResourceForDetection is superseded, and so is
 the part of 13.4 that keeps strategy 0's claim options as they were: on a
 qualified host the options are the exclusive ones. The rest of 13.4 stands.
+
+### 13.9 The msi4nt 1.1.1 mirror and platform handoff
+
+The mirror takes `src/include/msi4nt.h` from rdc-lib-msi4nt commit
+`5f2dc4f6f6919c8a1cfd89cfb242707d3b88aead` on the msi4nt
+`1.1.0` branch. The header is msi4nt 1.1.1, Git blob
+`253856c7a653ec2e4549ea113ad303fbf5b7a2ee`, copied byte for byte in CRLF
+checkout form. The LF and CRLF SHA-256 values are in
+`docs/legal-provenance.md`.
+
+The xHCI and connection manager callers zero their `MSGIRQ_HOST` tables
+and supply the saved platform answer (record 0025, section 9.5). The
+header recognises the explicit NT and VMM magic values. Other values
+select its unknown-platform fallback. The hosted initialization entry
+point, the explicit interrupt routes and the caller-owned claims of
+sections 13.4 and 13.8 still apply.
+
+Check both header hashes, the platform allowlist and the arrival
+records. Run the platform and MSI host suites and build xHCI and the
+connection manager on x86 and amd64 with import checks. Record the
+results in `docs/testing/msi4nt-final-header.md`. Controller guest
+readings remain under 25.3-R.

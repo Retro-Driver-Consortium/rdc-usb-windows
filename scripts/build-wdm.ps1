@@ -557,6 +557,11 @@ function Build-Network {
         $top += @(Get-Item -LiteralPath $p)
     }
     foreach ($f in $top) { Copy-Item -LiteralPath $f.FullName -Destination $nstage }
+    if ($sub -eq "ndis5") {
+        foreach ($n in @("rdcuplat.c", "rdcuplat.h", "rdcuplatp.h")) {
+            Copy-Item -LiteralPath (Join-Path $wdm $n) -Destination $ndir
+        }
+    }
     $nseen = @{}
     foreach ($n in @("net_frame.c", "net_frame.h")) {
         $p = Join-Path $coreUsb4 $n

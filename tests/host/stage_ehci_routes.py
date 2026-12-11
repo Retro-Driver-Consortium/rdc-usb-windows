@@ -29,6 +29,12 @@ def function(source, name):
 
 
 engine = read('rdcu_inst_eng')
+removal_routes = [function(engine, name) for name in (
+    'upg_redo_note', 'upg_redo_scan_one', 'upg_redo_mark', 'upg_redo_remove',
+    'upg_op_sweep')]
+(stage / 'upg_removal_routes.inc').write_bytes(
+    ('\n'.join(removal_routes).replace('\n', '\r\n')
+     + '\r\n').encode('ascii'))
 (stage / 'inst_usage.h').write_bytes((function(engine, 'inst_eng_usage') + '\n')
                                      .replace('\n', '\r\n').encode('ascii'))
 upgrade_text = [re.search(r'^static const char ' + name + r'\[\]\s*=\s*"[^"\n]+";',

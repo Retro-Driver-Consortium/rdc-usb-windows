@@ -503,11 +503,14 @@ static ULONG hcdMsgNtLibrary(PHCD_CONTROLLER hc)
                 XhciLogNote(&hc->Core->Hc, "msg4.init", 0xFFFFFFFEUL);
             } else {
                 HcdMsgNtInvalidate = (HCD_INVALIDATE_STATE)invalidate;
+                RtlZeroMemory(&host, sizeof(host));
                 host.Size = sizeof(host);
                 host.HostContext = NULL;
                 host.Resolve = hcdMsgNtResolve;
                 host.Allocate = hcdMsgNtAlloc;
                 host.Free = hcdMsgNtFree;
+                host.Platform = RdcuPlatIsNt() ? MSGIRQ_PLATFORM_NT :
+                    (RdcuPlatIsVmm() ? MSGIRQ_PLATFORM_VMM : MSGIRQ_PLATFORM_UNKNOWN);
                 status = MsgIrqInitialize(&host);
                 hcdMsgNtKernelNote(hc);
                 XhciLogNote(&hc->Core->Hc, "msg4.init", status);

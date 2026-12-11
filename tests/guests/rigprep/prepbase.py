@@ -133,7 +133,7 @@ def build(a):
             shutil.copy(GUESTS / "guest" / "E0OFF.VBS", m)     # 2000's switch-off (it has no shutdown.exe)
             self.medium = m
 
-        def open_run(self, watcher, *, console=False):
+        def open_run(self, watcher, *, console=False, setup=False):
             """Win+R on a desktop the shared catalogue calls idle, or on one it does not know that shows no
             dialog. The inherited gate wants the exact pixels of one captured desktop and withheld the key for
             an XP desktop that differed only in its tray icons (a language bar, a new-hardware icon)."""
@@ -142,6 +142,8 @@ def build(a):
             if screen is None:
                 self.note("Win+R withheld: screen capture unavailable")
                 return False
+            if self.p["family"] == "9x":
+                watcher.check_fatal_exception(screen)
             v = catalogue.classify(screen, self.a.guest)
             if v.state == "idle" or (v.state == "unknown" and not catalogue.dialog_present(screen)):
                 self.send_input("meta_l-r", console=console)

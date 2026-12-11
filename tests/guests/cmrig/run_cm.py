@@ -403,6 +403,8 @@ class Reading(object):
                 last = time.time()
                 try:
                     self.watcher.look()
+                except screens.GuestFault:
+                    raise
                 except Exception as e:
                     self.note('screen look failed: %s' % e)
             time.sleep(2)
@@ -723,6 +725,7 @@ class Reading(object):
         deadline = time.monotonic() + 120
         while self.alive() and time.monotonic() < deadline:
             screen = q.grab(self.a.port, self.watcher.scratch)
+            self.watcher.check_fatal_exception(screen)
             dialog = screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
             if dialog in ('wizard', 'box'):
                 self.watcher.escape98()
@@ -730,6 +733,7 @@ class Reading(object):
                 self.watcher.look9x(screen)
             elif dialog == 'other' and q.settled(self.a.port, self.scratch):
                 screen = q.grab(self.a.port, self.watcher.scratch)
+                self.watcher.check_fatal_exception(screen)
                 if screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True) == 'other':
                     return
             time.sleep(5)
@@ -999,6 +1003,8 @@ class Reading(object):
         self.read_ring = ''
         try:
             (self.leg_nt if self.spec['family'] == 'nt' else self.leg_9x)()
+        except screens.GuestFault:
+            raise
         except Exception as e:
             # QEMU ending on its own (during or after NVCHK, or at any step) is a finding of the leg, not a
             # fault of the rig: what was captured is judged, and the leg fails cleanly. A fault with the
@@ -1091,6 +1097,9 @@ def main(argv=None):
     code = 3
     try:
         code = r.run()
+    except screens.GuestFault as e:
+        r.note(str(e))
+        code = 1
     except RigFault as e:
         r.note('rig fault: %s' % e)
     except Exception as e:

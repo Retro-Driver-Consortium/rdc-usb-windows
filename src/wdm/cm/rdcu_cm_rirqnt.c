@@ -236,11 +236,14 @@ ULONG CmRirqNtInit(PCM_NHI nhi)
 
     CmRirqGateEnter(nhi);
     if (!cmRirqNtReady) {
+        RtlZeroMemory(&host, sizeof(host));
         host.Size = sizeof(host);
         host.HostContext = NULL;
         host.Resolve = cmRirqNtResolve;
         host.Allocate = cmRirqNtAlloc;
         host.Free = cmRirqNtFree;
+        host.Platform = RdcuPlatIsNt() ? MSGIRQ_PLATFORM_NT :
+            (RdcuPlatIsVmm() ? MSGIRQ_PLATFORM_VMM : MSGIRQ_PLATFORM_UNKNOWN);
         cmRirqNtInitStatus = MsgIrqInitialize(&host);
         /* Once: the library marks itself done before it resolves, so a
          * second call would not run it again (record 15 section 4.5.11
