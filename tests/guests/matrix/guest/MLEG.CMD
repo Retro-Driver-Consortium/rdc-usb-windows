@@ -27,16 +27,18 @@ rem            every value a leg sets) and arms it in C:\E0\LEGARM.TXT; the
 rem            start after runs it, marks it done (C:\E0\LD-<name>.ON) and
 rem            arms the next. END when none is left. With E0DATA\LEGSONLY.ON
 rem            phases 2 to 4 are left out: phase 1 arms the first leg.
-rem On 64-bit Windows a start comes before phase 1, once: the package's test
-rem certificate (PKG\rdcutest.cer) added to Root and TrustedPublisher and
-rem test-signing mode set on (bcdedit), as tests/guests/rdcu-nt/guest/
-rem RSETUP.CMD does, so that the install meets a system that loads the
-rem test-signed driver; and the controller's disable, enable and remove are
+rem Phase 0 adds the package's test certificate to Root and TrustedPublisher.
+rem NT 5.x proceeds directly to phase 1. On later 64-bit Windows phase 0
+rem also sets test-signing mode with bcdedit and switches off before phase 1.
+rem On 64-bit Windows the controller's disable, enable and remove are
 rem made with the medium's 64-bit RDCUDEV.EXE (a 32-bit program's are
 rem refused there: tests/guests/rdcu-nt/build-rdcudev.cmd).
 setlocal EnableExtensions
 set "XC=%~1"
 set "XL=C:\E0"
+set "XNT5="
+ver | find " 5." >NUL
+if not errorlevel 1 set "XNT5=1"
 set "XCM=%XC%:\E0CM.EXE"
 set "XT=%XC%:\RDCUDEV.EXE"
 set "XHC=PCI\VEN_1B36&DEV_000D"
@@ -68,14 +70,16 @@ if exist %XL%\P5.ON goto ph5
 if exist %XL%\P4.ON goto ph4
 if exist %XL%\P3.ON goto ph3
 if exist %XL%\P2.ON goto ph2
-if /i not "%XA%"=="AMD64" goto ph1
+if /i "%XA%"=="AMD64" goto signing
+if not defined XNT5 goto ph1
+if exist %XC%:\X98.TXT goto signing
+if not exist "%XCER%" goto ph1
+:signing
 if exist %XL%\P1S.ON goto ph1
 echo x>%XL%\P1S.ON
 echo E0 PHASE 0 signing>COM1
-if not exist "%XBC%" (
-    >COM1 echo E0 NOTE signing no bcdedit: test-signing mode not set
-    goto ph1
-)
+if defined XNT5 goto signing_nt5
+if not exist "%XBC%" goto signing_nt5
 certutil -addstore -f Root %XCER% >%XL%\CERT.TXT 2>&1
 set "XE1=%ERRORLEVEL%"
 certutil -addstore -f TrustedPublisher %XCER% >>%XL%\CERT.TXT 2>&1
@@ -86,6 +90,11 @@ call :send signing-cert %XL%\CERT.TXT
 "%XBC%" /enum {current} >>%XL%\BCD.TXT 2>&1
 call :send signing-bcdedit %XL%\BCD.TXT
 goto off
+
+:signing_nt5
+if /i "%XA%"=="AMD64" >COM1 echo E0 NOTE signing no bcdedit: test-signing mode not set
+call :signing_cert_nt5
+goto ph1
 
 :ph1
 echo x>%XL%\P2.ON
@@ -238,13 +247,14 @@ call :mouse mouse-rescan
 ping -n 61 127.0.0.1 >NUL 2>&1
 call :regsnap settled
 call :snap rescanned
-rem The driver ranking of the re-detected controller: setupapi's own lines, Vista and later.
-if exist %SystemRoot%\inf\setupapi.dev.log findstr /i /c:"Rank" /c:"Signer Score" /c:"Selected driver" /c:"Driver Node" /c:"Section start" /c:"rdcuxhci" /c:"usbxhci" %SystemRoot%\inf\setupapi.dev.log >%XL%\SETUPAPI-RANK.TXT 2>&1
-call :send setupapi-rank %XL%\SETUPAPI-RANK.TXT
-rem The whole setupapi log of the boot, for the driver search after the rescan (what a node's absence or a signature
-rem line says is in it).
-call :send setupapi-full %SystemRoot%\inf\setupapi.dev.log
+rem The driver ranking and search after rescan, Vista and later.
+if not defined XNT5 (
+    if exist %SystemRoot%\inf\setupapi.dev.log findstr /i /c:"Rank" /c:"Signer Score" /c:"Selected driver" /c:"Driver Node" /c:"Section start" /c:"rdcuxhci" /c:"usbxhci" %SystemRoot%\inf\setupapi.dev.log >%XL%\SETUPAPI-RANK.TXT 2>&1
+    call :send setupapi-rank %XL%\SETUPAPI-RANK.TXT
+    call :send setupapi-full %SystemRoot%\inf\setupapi.dev.log
+)
 ping -n 31 127.0.0.1 >NUL 2>&1
+if defined XNT5 call :nt5-evidence boot2 setupapi-full
 goto off
 
 rem ---------------------------------------------------------------- phase 3
@@ -253,7 +263,11 @@ echo x>%XL%\P4.ON
 echo E0 PHASE 3 hub>COM1
 rem The setupapi log at the start of the next boot: the driver search for the controller the rescan re-detected (the
 rem first log was read right after the rescan and held no install section for it).
-call :send setupapi-boot3 %SystemRoot%\inf\setupapi.dev.log
+if defined XNT5 (
+    call :nt5-evidence boot3 setupapi-boot3
+) else (
+    call :send setupapi-boot3 %SystemRoot%\inf\setupapi.dev.log
+)
 call :bind boot3
 if not defined XBOUND call :rebind
 call :snap boot3
@@ -809,6 +823,69 @@ rem The controller's Enum key (Service, Driver, ConfigFlags, filters) and the cl
 rem (8.1 and 10 return the controller to the inbox driver after a remove and rescan).
 reg query "HKLM\SYSTEM\CurrentControlSet\Enum\PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01" /s >%XL%\REGSNAP.TXT 2>&1
 call :send regsnap-%1 %XL%\REGSNAP.TXT
+goto :eof
+
+:nt5-evidence
+dir /b /a-d "%SystemRoot%\inf\oem*.inf" >%XL%\OEMINF.TXT 2>&1
+dir /b /a-d /s "%SystemRoot%\system32\CatRoot2" >%XL%\CATROOT2.TXT 2>&1
+if exist "%SystemRoot%\system32\reg.exe" (
+    reg query "HKLM\SOFTWARE\Microsoft\Driver Signing" /v Policy >%XL%\DRVSIGN.TXT 2>&1
+) else (
+    rem Windows 2000 has no inbox reg.exe.
+    cscript //nologo "%XC%:\E0LIST.VBS" signing >%XL%\DRVSIGN.TXT 2>&1
+)
+call :send oem-inf-%1 %XL%\OEMINF.TXT
+call :send catroot2-%1 %XL%\CATROOT2.TXT
+call :send driver-signing-%1 %XL%\DRVSIGN.TXT
+call :send %2 "%SystemRoot%\setupapi.log"
+if exist "%SystemRoot%\setupapi.app.log" call :send setupapi-app-%1 "%SystemRoot%\setupapi.app.log"
+goto :eof
+
+:signing_cert_nt5
+rem XP x64 has no Sysnative. The native logon script must start this shell.
+if defined PROCESSOR_ARCHITEW6432 (
+    >%XL%\CERT.TXT echo Certificate import requires a native command shell.
+    set "XE1=1"
+    set "XE2=1"
+    goto signing_cert_report
+)
+if not exist "%XCER%" (
+    >%XL%\CERT.TXT echo Selected test certificate is missing: "%XCER%"
+    set "XE1=1"
+    set "XE2=1"
+    goto signing_cert_report
+)
+if exist "%SystemRoot%\system32\certutil.exe" (
+    call :signing_cert_util
+    goto signing_cert_report
+)
+set "XREG=%XC%:\E0DATA\CERT.REG"
+if not exist "%XREG%" (
+    >%XL%\CERT.TXT echo Staged certificate registry file is missing.
+    set "XE1=1"
+    set "XE2=1"
+    goto signing_cert_report
+)
+>%XL%\CERT.TXT echo Importing "%XREG%" with native regedit.
+start "" /wait "%SystemRoot%\regedit.exe" /s "%XREG%" >>%XL%\CERT.TXT 2>&1
+>>%XL%\CERT.TXT echo START /WAIT status %ERRORLEVEL%
+rem MCERT.VBS determines the result for each store.
+"%SystemRoot%\system32\cscript.exe" //nologo "%XC%:\MCERT.VBS" "%XREG%" Root >>%XL%\CERT.TXT 2>&1
+set "XE1=%ERRORLEVEL%"
+"%SystemRoot%\system32\cscript.exe" //nologo "%XC%:\MCERT.VBS" "%XREG%" TrustedPublisher >>%XL%\CERT.TXT 2>&1
+set "XE2=%ERRORLEVEL%"
+goto signing_cert_report
+
+:signing_cert_util
+"%SystemRoot%\system32\certutil.exe" -addstore -f Root "%XCER%" >%XL%\CERT.TXT 2>&1
+set "XE1=%ERRORLEVEL%"
+"%SystemRoot%\system32\certutil.exe" -addstore -f TrustedPublisher "%XCER%" >>%XL%\CERT.TXT 2>&1
+set "XE2=%ERRORLEVEL%"
+goto :eof
+
+:signing_cert_report
+>COM1 echo E0 EXIT signing-cert %XE1% %XE2%
+call :send signing-cert %XL%\CERT.TXT
 goto :eof
 
 :send

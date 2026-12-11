@@ -2218,7 +2218,8 @@ NTSTATUS HcdUrbQueryInterface(PHCD_DEVICE_PDO pdo, PIRP irp)
         XHCI_DBG_TEXT("hcd: USBDI interface refused, no context slot");
         return HcdCompleteIrp(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
     }
-    hcdUsbdiVersion = IoIsWdmVersionAvailable(6, 0) ? 0x600UL : 0x500UL;
+    hcdUsbdiVersion = (RdcuPlatIsNt() && IoIsWdmVersionAvailable(6, 0))
+                          ? 0x600UL : 0x500UL;
 
     out->Size = (USHORT)need;
     out->Version = (USHORT)version;

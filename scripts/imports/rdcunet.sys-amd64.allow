@@ -16,7 +16,7 @@
 # MODULE!SYMBOL   FLAVOURS   notes
 
 ntoskrnl.exe!KeDelayExecutionThread        all      nt52-amd64-export
-ntoskrnl.exe!IoIsWdmVersionAvailable       all      nt52-amd64-export
+ntoskrnl.exe!IoIsWdmVersionAvailable       all      nt52-amd64-export; thread-object join on NT with WDM 1.10 or later
 ntoskrnl.exe!KeBugCheckEx                  all      nt52-amd64-export; /GS __report_gsfailure only, bugcheck 0xF7 (as xhci98-imports-amd64.allow)
 ntoskrnl.exe!ObfDereferenceObject          all      nt52-amd64-export
 ntoskrnl.exe!ObReferenceObjectByHandle     all      nt52-amd64-export

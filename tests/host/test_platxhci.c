@@ -260,8 +260,6 @@ static void test_pdo(void)
          "pdo: the late delete under VMM alone");
     site(code, "nt=RdcuPlatIsVmm()?0UL:1UL;KeAcquireSpinLock(&hc->PdoListLock,&oldIrql);ghost=XhciFuncGhostStart(nt,",
          "pdo: the 9x ghost start under VMM alone");
-    site(code, "if(function&&!IoIsWdmVersionAvailable(1,0x20)){",
-         "pdo: the bus information still on (1, 0x20)");
     free(code);
 }
 

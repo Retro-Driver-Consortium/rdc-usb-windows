@@ -1,0 +1,127 @@
+; rdcuvdu.inf - rdcuvdu.sys, rdc-usb-function-drivers' USB Video Class camera
+; driver (its design record 0044; the image built there, its step 5), staged
+; by this repository's installer on Windows 98 first edition, 98 SE, ME,
+; 2000 and XP before SP2, and only where the system has no usbvideo.inf
+; (record 0044, section 2; its question 837): the systems whose images carry
+; no USB Video Class driver of Windows' own. XP SP2 and later, and every x64
+; system, have Windows' usbvideo.sys, which this driver never replaces: the
+; installer does not offer it there, and its next run on a system that has
+; gained usbvideo.inf removes the copy it staged (this repository's design
+; record 0062).
+;
+; The ids (record 0044, section 2): the video function of an interface
+; association (Class_0E&SubClass_03&Prot_00), and the VideoControl interface
+; (Class_0E&SubClass_01&Prot_00 and &Prot_01); not USB\Class_0E alone (it
+; would also bind a streaming interface a hub split off on its own), not the
+; device class of an interface association, and no camera's vendor and
+; product. They rank above usbvideo.inf's USB\CLASS_0E, which is why the
+; installer stages this driver only where usbvideo.inf is absent.
+;
+; The rest, as the Windows 98 DDK's capture INFs (src\videocap\bt829\BT829.INF
+; and src\videocap\usbintel\USBINTEL.INF) and usb-wdm-free's uac1 INF: setup
+; class MEDIA; ks.inf and kscaptur.inf included, their KS.Registration and
+; KSCAPTUR.Registration (with the .NT form on 2000 and XP); the device
+; interfaces KSCATEGORY_VIDEO and KSCATEGORY_CAPTURE with ksproxy.ax's class
+; id; DevLoader *NTKERN and NTMPDriver on 98 and ME, a demand-start kernel
+; service on 2000 and XP. It writes no setting.
+;
+; On 98 and ME the KS registrations leave STREAM.SYS unqueued. Setup takes
+; it from Windows media through layout.inf, as for USBD.SYS in rdcuehci.inf.
+; Setup needs all three layouts to find the KS capture files kscaptur.inf
+; queues because vfwwdm.drv is in layout2.inf and kstvtune.ax, ksxbar.ax
+; and kswdmcap.ax are in layout1.inf.
+;
+; ASCII only, CRLF line endings. The build writes the DriverVer date in
+; place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+LayoutFile=layout.inf,layout1.inf,layout2.inf
+Class=MEDIA
+ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=12/11/2026,0.1.7.0
+
+[DestinationDirs]
+Driver.Copy=10,System32\Drivers
+Driver.CopyOS=10,System32\Drivers
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+rdcuvdu.sys=1
+
+[Manufacturer]
+%Provider%=Models
+
+[Models]
+%Dev%=Driver,USB\Class_0E&SubClass_03&Prot_00
+%Dev%=Driver,USB\Class_0E&SubClass_01&Prot_00
+%Dev%=Driver,USB\Class_0E&SubClass_01&Prot_01
+
+; Windows 98 and ME: the stream class's minidriver, loaded by *NTKERN.
+[Driver]
+Include=ks.inf,kscaptur.inf
+Needs=KS.Registration,KSCAPTUR.Registration
+CopyFiles=Driver.Copy,Driver.CopyOS
+AddReg=Driver.AddReg
+
+; Windows 2000 and XP: the same, with the .NT form of the registration,
+; and a demand-start kernel service.
+[Driver.NT]
+Include=ks.inf,kscaptur.inf
+Needs=KS.Registration,KSCAPTUR.Registration.NT
+CopyFiles=Driver.Copy
+AddReg=Driver.AddReg
+
+[Driver.Copy]
+rdcuvdu.sys
+
+; COPYFLG_NO_OVERWRITE keeps an existing Windows file.
+[Driver.CopyOS]
+stream.sys,,,16
+
+[Driver.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuvdu.sys
+
+[Driver.NT.Services]
+AddService=rdcuvdu,0x00000002,Driver.Service
+
+[Driver.Service]
+DisplayName=%Dev%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcuvdu.sys
+
+[Driver.Interfaces]
+AddInterface=%KSCATEGORY_VIDEO%,GLOBAL,Video.Interface
+AddInterface=%KSCATEGORY_CAPTURE%,GLOBAL,Capture.Interface
+
+[Driver.NT.Interfaces]
+AddInterface=%KSCATEGORY_VIDEO%,GLOBAL,Video.Interface
+AddInterface=%KSCATEGORY_CAPTURE%,GLOBAL,Capture.Interface
+
+[Video.Interface]
+AddReg=Video.Interface.Reg
+
+[Capture.Interface]
+AddReg=Capture.Interface.Reg
+
+[Video.Interface.Reg]
+HKR,,CLSID,,%Proxy%
+HKR,,FriendlyName,,%Dev%
+
+[Capture.Interface.Reg]
+HKR,,CLSID,,%Proxy%
+HKR,,FriendlyName,,%Dev%
+
+[Strings]
+Provider="Retro Driver Consortium"
+Disk="Retro Driver Consortium USB Video Class camera driver"
+Dev="USB Video Class camera (RDC)"
+KSCATEGORY_VIDEO="{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_CAPTURE="{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+Proxy="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"

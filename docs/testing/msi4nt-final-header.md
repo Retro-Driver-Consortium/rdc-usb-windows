@@ -205,3 +205,31 @@ in the debug source checksum for that header. The stored checksums equal
 the MD5 of each CRLF header. The header diff contains only the Last edited
 comment and MSI4NT_DATE changes. All 800 artifacts match after accounting
 for those fields. This was a build-host reading.
+
+## msi4nt 1.1.1 platform handoff
+
+The msi4nt `1.1.0` branch contains commit
+`5f2dc4f6f6919c8a1cfd89cfb242707d3b88aead`, which supplies the header
+(design record 0009, section 13.9). Git
+resolves its `src/include/msi4nt.h` to blob
+`253856c7a653ec2e4549ea113ad303fbf5b7a2ee`. Its CRLF checkout matches the Git
+object after LF-to-CRLF conversion. The CRLF SHA-256 is
+`ba66013ebd515f0907b3e273d723b108aaccf8de8dc99819173f1561ecae332d`.
+
+The mirrored header has one (1, 0x10) call in `MsgIrqpWdm110` and one
+(6, 0) call in `MsgIrqpSystem`. Both hosted callers fill the zeroed
+table with their platform answer.
+
+The build host compiled rdcuxhci.sys and rdcucm.sys for x86 and amd64
+in the release and QEMU flavours, against core commit
+`d3d0edf6ee32174c917945015434dc88ed1f86a0`. All eight staged
+headers had the mirror's CRLF SHA-256. Import checks passed for
+those images and the x86 helper, five images per flavour.
+
+The platform check found 31 WDM-version calls, all listed. The arrival
+checks passed for 313 live rows in 14 manifests and 397 historical Git
+objects. The platform host suites (`test_plat`, `test_platp`,
+`test_platctl` and `test_platxhci`) and MSI host suites (`test_msi`,
+`test_msg4` and `test_m4gate`) passed. The mode-4 resolver ran 63
+checks with zero failures and caught all 15 altered copies.
+Controller guest readings remain under 25.3-R.

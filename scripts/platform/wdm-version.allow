@@ -15,17 +15,17 @@ src/wdm/cm/rdcu_cm_oscnt.c | (1,0x20) | 1 | which | 2000 alone, where RtlGetVers
 src/wdm/cm/rdcu_cm_oscnt.c | (1,0x30) | 1 | which | Server 2003 and later
 src/wdm/cm/rdcu_cm_pool.c | (6,0) | 1 | which | Vista and later, before the shared page is read for NT 6.2
 src/wdm/cm/rdcu_cm_rirqos.c | (6,0) | 1 | which | Vista and later
-src/wdm/msi4nt.h | (1,0x10) | 3 | verbatim | msi4nt's own (MsgIrqpSystem and both WDM ProductOptions paths)
+src/wdm/msi4nt.h | (1,0x10) | 1 | verbatim | msi4nt's own (MsgIrqpWdm110)
 src/wdm/msi4nt.h | (6,0) | 1 | verbatim | msi4nt's own (MsgIrqpSystem)
-src/wdm/net/ndis5/rdcu_n5_data.c | (1,0x10) | 1 | platform | the data path's Defer, 0 on NT and 1 on 98 SE and ME, as arrived (design record 0032)
-src/wdm/net/ndis5/rdcu_n5_main.c | (1,0x10) | 2 | platform | the halt's worker end, on 98 SE and ME alone, and the retry of the thread reference, on NT alone, as arrived (design record 0032)
+src/wdm/net/ndis5/rdcu_n5_data.c | (1,0x10) | 1 | which | direct upcalls on NT with WDM 1.10 or later
+src/wdm/net/ndis5/rdcu_n5_main.c | (1,0x10) | 2 | which | NT with WDM 1.10 or later uses a thread reference; the event join pairs with the chained end
 src/wdm/rdcu_hcd_ctl.c | (1,0x10) | 1 | platform | the log's note of the levels (design record 0025, section 6)
 src/wdm/rdcu_hcd_ctl.c | (1,0x20) | 3 | which | 2000 told from XP; the log's note of the levels
 src/wdm/rdcu_hcd_ctl.c | (6,0) | 6 | which | Vista and later; the log's note of the levels; the shared page's note
 src/wdm/rdcu_hcd_door.c | (6,0) | 2 | which | Vista and later: no alias, WMI
 src/wdm/rdcu_hcd_msg4.c | (6,0) | 1 | which | Vista and later, after the platform answer (design record 0009, section 13)
 src/wdm/rdcu_hcd_msi86.c | (6,0) | 1 | which | Vista and later: the system's own MSI
-src/wdm/rdcu_hcd_pdo.c | (1,0x20) | 1 | which | 2000 told from XP: the function's bus information
+src/wdm/rdcu_hcd_pdo.c | (1,0x20) | 1 | which | the function PDO returns bus information on NT with WDM 1.20 or later
 src/wdm/rdcu_hcd_pool.c | (6,0) | 1 | which | Vista and later, before the shared page is read for NT 6.2
 src/wdm/rdcu_hcd_tmr.c | (6,0) | 1 | which | Vista and later: the helper is asked at once
-src/wdm/rdcu_hcd_urb.c | (6,0) | 1 | which | Vista and later: the USBDI version
+src/wdm/rdcu_hcd_urb.c | (6,0) | 1 | which | NT with WDM 6.0 or later advertises USBDI 0x600

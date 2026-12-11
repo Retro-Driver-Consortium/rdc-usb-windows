@@ -7,7 +7,8 @@
  * one use of WDM 1.10 left, the log's note of the levels (section 6); and
  * the controller thread's end and join paired (question 1334): the chained
  * end wherever the start took no reference of the thread's object, so the
- * stop's wait on the event alone always has it behind it.
+ * stop's wait on the event alone always has it behind it. Also holds the
+ * NDIS 5 and xHCI selectors fixed for a raised level on 9x (issue 0023).
  *
  * The text is read with comments, spaces, tabs, CRs and LFs taken out, so
  * a check does not depend on how a line is broken or commented. C89, the
@@ -134,6 +135,46 @@ static void test_door_irql(void)
     free(code);
 }
 
+static void test_raised_level(void)
+{
+    static const struct {
+        const char *file;
+        const char *expression;
+        const char *description;
+    } cases[] = {
+        { "../wdm/rdcu_n5_main.c",
+          "RDCU_PLAT_INIT_PATH(path);if(netFlavourMarker[0]==0||",
+          "NDIS 5 reads the loader's path before registration" },
+        { "../wdm/rdcu_n5_main.c",
+          "if(!(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10))){netWorkerEnd9x(a);}",
+          "NDIS 5 chains the worker end on the event-join path" },
+        { "../wdm/rdcu_n5_main.c",
+          "if(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10)){failed=netRefThread(",
+          "NDIS 5 references the worker object only on the NT join path" },
+        { "../wdm/rdcu_n5_data.c",
+          "a->Defer=(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10))?0UL:1UL;",
+          "NDIS 5 defers upcalls on 9x and when unsure" },
+        { "../wdm/rdcu_hcd_pdo.c",
+          "if(function&&!(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x20))){"
+          "returnHcdCompleteIrp(irp,irp->IoStatus.Status,irp->IoStatus.Information);}",
+          "xHCI leaves the function PDO bus information IRP as received on 9x" },
+        { "../wdm/rdcu_hcd_urb.c",
+          "hcdUsbdiVersion=(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(6,0))?0x600UL:0x500UL;",
+          "xHCI reports USBDI 0x500 on 9x" }
+    };
+    unsigned int i;
+    char *code;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        code = slurp_code(cases[i].file);
+        CHECK(code != NULL, cases[i].file);
+        if (code != NULL) {
+            site(code, cases[i].expression, cases[i].description);
+            free(code);
+        }
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -189,6 +230,7 @@ int main(void)
 
     free(code);
     test_door_irql();
+    test_raised_level();
     printf("test_platctl: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

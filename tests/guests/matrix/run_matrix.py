@@ -37,11 +37,14 @@ the E0LEG names selected by the logon bootstrap.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import random
 import re
 import shutil
+import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -122,6 +125,33 @@ DEVICES = {
 BIG_MIB = 32
 FIXTURE_EXIT = 3
 PENDING_INSTALL_CHECK = 'E0 CHECK fixture-pending-install FAIL'
+
+
+def stage_signing_certificate(medium):
+    """Make the NT 5.x fallback from the public certificate on this medium."""
+    cert = os.path.join(medium, 'PKG', 'rdcutest.cer')
+    if os.path.isfile(os.path.join(medium, 'X98.TXT')):
+        cert = os.path.join(medium, 'X98', 'nt-x64', 'xhci98-test.cer')
+    if not os.path.isfile(cert):
+        return
+    with open(cert, 'rb') as f:
+        der = f.read()
+    pem = der.removeprefix(b'\xef\xbb\xbf').strip()
+    if pem.startswith(b'-----BEGIN CERTIFICATE-----'):
+        der = ssl.PEM_cert_to_DER_cert(pem.decode('ascii'))
+    thumbprint = hashlib.sha1(der).digest()
+    # CryptoAPI serialized certificate properties (design record 0259).
+    blob = b''.join(struct.pack('<III', prop, 1, len(data)) + data
+                    for prop, data in ((3, thumbprint), (0x20, der)))
+    lines = [','.join('%02x' % byte for byte in blob[i:i + 24])
+             for i in range(0, len(blob), 24)]
+    value = '"Blob"=hex:' + ',\\\r\n  '.join(lines)
+    key = r'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\SystemCertificates'
+    with open(os.path.join(medium, 'E0DATA', 'CERT.REG'), 'w', encoding='ascii', newline='') as f:
+        f.write('REGEDIT4\r\n\r\n')
+        for store in ('Root', 'TrustedPublisher'):
+            f.write('[%s\\%s\\Certificates\\%s]\r\n%s\r\n\r\n'
+                    % (key, store, thumbprint.hex().upper(), value))
 
 
 def dev_args(name, stick_node):
@@ -384,6 +414,11 @@ class Matrix(run_e0.Reading):
         self.disk = os.path.join(self.dir, 'disk.qcow2')
         q.new_overlay(self.qimg, self.a.base, fmt, self.disk)
         self.note('overlay over %s (%s)' % (os.path.basename(self.a.base), fmt))
+        if helper and self.a.guest == 'xp64':
+            # The Win32 helper would launch a WOW64 cmd.exe. XP x64 has
+            # no Sysnative alias to recover the native certificate tools.
+            self.note('XP x64: using native script logon bootstrap for machine certificate stores')
+            helper = None
         m = os.path.join(self.dir, 'medium')
         os.makedirs(os.path.join(m, 'E0DATA'))
         self.stage_guest(m, helper, matrix=True)
@@ -400,6 +435,8 @@ class Matrix(run_e0.Reading):
             with open(os.path.join(m, 'X98.TXT'), 'w') as f:
                 f.write('x\r\n')
             self.note('control reading: xHCI98 from %s in place of this project\'s driver' % self.a.xhci98)
+        if self.p['family'] == 'nt':
+            stage_signing_certificate(m)
         self.stage_uac1(m)
         rnd = random.Random()
         with open(os.path.join(m, 'E0DATA', 'RAND.BIN'), 'wb') as f:
@@ -487,9 +524,24 @@ class Matrix(run_e0.Reading):
 
     def setup_screen(self, watcher):
         screens = run_e0.screens
-        screen = q.grab(self.qmp, os.path.join(self.dir, 'g.ppm'))
-        if screens.fixed_match(screen, screens.desktop_kind(self.a.guest)):
-            return 'desktop'
+        scratch = os.path.join(self.dir, 'g.ppm')
+        kind = screens.desktop_kind(self.a.guest)
+        if kind == 'desktop-98se':
+            # Capture again if the desktop is between repaints. Let known
+            # setup windows reach their handlers on the first look.
+            def ready(shot):
+                return screens.run_desktop_match(shot, kind)
+
+            screen, _ = screens.settled_desktop(
+                lambda: q.grab(self.qmp, scratch),
+                lambda shot: ready(shot) or screens.input_match(shot, 'run') or screens.modal98(shot),
+                tries=1, pause=2, sleep=time.sleep)
+            if ready(screen):
+                return 'desktop'
+        else:
+            screen = q.grab(self.qmp, scratch)
+            if screens.fixed_match(screen, kind):
+                return 'desktop'
         if self.dismiss_shell(screen, 'run'):
             return 'run'
         kind = screens.modal98(screen)
@@ -575,6 +627,7 @@ class Matrix(run_e0.Reading):
         try:
             w = run_e0.screens.ModalWatcher(self.qmp, self.layout, '9x', self.shots, self.note)
             w.prefix = tag + '-'
+            self.track_usbd(w)
             w.question_key = getattr(self, 'setup_question_key', 'ret')
             w.restart_key = getattr(self, 'setup_restart_key', 'ret')
             w.copy_dirs = self.copy_dirs()
@@ -761,6 +814,7 @@ class Matrix(run_e0.Reading):
         if l.startswith(pending):
             name = w.prefix + 'pending-install'
             screen = self.shot(name)
+            w.check_fatal_exception(screen)
             baseline = self.post_rescan_source_turns
             if (baseline is not None and w.source_prompt_turns - baseline >= 2
                     and run_e0.screens.dialog98(screen, recognize_insert_disk=True) == 'insert-disk-copy'):
@@ -789,14 +843,15 @@ class Matrix(run_e0.Reading):
     def finish(self):
         p = os.path.join(self.dir, 'result.json')
         # The record before this run's (an again start's): read before
-        # run_e0's finish writes over it, so that the earlier starts'
-        # keyboard tokens, mouse readings and attempts are kept.
-        prev = {}
-        try:
-            with open(p) as f:
-                prev = json.load(f)
-        except Exception:
-            pass
+        # run_e0's finish writes over it. Keep that snapshot for retries
+        # so this attempt is merged into the earlier starts only once.
+        if not hasattr(self, '_previous_result'):
+            try:
+                with open(p) as f:
+                    self._previous_result = json.load(f)
+            except (OSError, ValueError):
+                self._previous_result = {}
+        prev = self._previous_result
         super().finish()
         try:
             with open(p) as f:
@@ -814,6 +869,13 @@ class Matrix(run_e0.Reading):
         rec['kbd_withheld'] = held
         rec['gate_misses'] = list(prev.get('gate_misses') or []) + list(rec.get('gate_misses') or [])
         rec['not_plugged'] = sorted(set(prev.get('not_plugged') or []) | set(rec.get('not_plugged') or []))
+        rec['usbd_copy_events'] = (list(prev.get('usbd_copy_events') or [])
+                                   + list(rec.get('usbd_copy_events') or []))
+        rec['copy_skips'] = list(prev.get('copy_skips') or []) + list(rec.get('copy_skips') or [])
+        if rec.get('usbd_prompt', 'none') == 'none':
+            rec['usbd_prompt'] = prev.get('usbd_prompt', 'none')
+        if rec.get('usbd_existed_before_prompt', 'unknown') == 'unknown':
+            rec['usbd_existed_before_prompt'] = prev.get('usbd_existed_before_prompt', 'unknown')
         attempts = list(prev.get('attempts') or [])
         if not attempts and prev:
             attempts.append({'kind': 'one', 'boots': prev.get('boots'), 'seconds': prev.get('seconds'),
@@ -944,6 +1006,13 @@ def evaluate(d):
         return '%s/%s %s' % (c(k + '-write'), c(k + '-read'), host(n))
 
     res = {}
+    cert_prefix = 'E0 EXIT signing-cert '
+    cert_exit = next((line[len(cert_prefix):] for line in reversed(lines)
+                      if line.startswith(cert_prefix)), None)
+    if cert_exit is not None:
+        res['signing_cert'] = 'store exits (Root, TrustedPublisher) %s' % cert_exit
+    elif 'E0 PHASE 0 signing' in lines:
+        res['signing_cert'] = 'no certificate result reported'
     res['install'] = 'exit %s' % exits.get('install', '-')
     t = tree_lines(logs, 'tree-start')
     ctl = find(t, r'VEN_1B36&DEV_000D')
@@ -1136,6 +1205,8 @@ def summary(work):
         text.append('== %s (%s, %s s): %s' % (name, rec.get('system'), rec.get('seconds'), res.get('end')))
         if res.get('fixture_failure'):
             text.append('  Fixture failure: ' + res['fixture_failure'])
+        if 'signing_cert' in res:
+            text.append('  Test certificate: ' + res['signing_cert'])
         for k, title in ITEMS:
             text.append('  %-58s %s' % (title, res.get(k, '-')))
         for k, v in (res.get('legs') or {}).items():
@@ -1199,14 +1270,20 @@ def one(a):
     r.prepare()
     ok = False
     pending_install_stop = False
+    fault = None
     try:
         r.setup_boot()
         ok = r.leg()
+    except run_e0.screens.GuestFault as e:
+        fault = e
     except Exception as e:
         pending_install_stop = isinstance(e, PendingInstall)
         r.note('stopped: %s' % e)
     finally:
         r.finish()
+    if fault is not None:
+        r.note(str(fault))
+        return 1
     return verdict(r, ok, pending_install_stop)
 
 
@@ -1240,28 +1317,33 @@ def again(a):
     w = r.make_watcher(mode)
     w.prefix = tag + '-'
     r.watcher = w
+    if mode == '9x':
+        r.track_usbd(w)
     seen = 0
     booted = False
+    w.watch_black = False
     t = time.time()
     last = 0
     pending_install_stop = False
+    fault = None
     try:
         while proc.poll() is None:
             lines = q.serial_lines(r.serial)
             for l in lines[seen:]:
-                r.on_line(l, w)
                 if l.startswith('E0 BOOT'):
                     booted = True
+                    w.watch_black = True
+                r.on_line(l, w)
             seen = len(lines)
+            if any(l.startswith('E0 POWEROFF') for l in lines):
+                r.wait_off(proc)
+                break
             if time.time() - last > 8:
                 w.look()
                 last = time.time()
             if not booted and time.time() - t > 1500:
                 r.shot('%s-noboot' % tag)
                 r.note('%s: no BOOT line in 1500 s' % tag)
-                break
-            if any(l.startswith('E0 POWEROFF') for l in lines):
-                r.wait_off(proc)
                 break
             if time.time() - t > a.deadline:
                 # The evidence before QEMU is ended: the screen and what
@@ -1270,6 +1352,8 @@ def again(a):
                 r.note('%s: %d s deadline; last guest lines: %s' % (tag, a.deadline, ' / '.join(lines[-5:])))
                 break
             time.sleep(2)
+    except run_e0.screens.GuestFault as e:
+        fault = e
     except PendingInstall as e:
         pending_install_stop = True
         r.note('stopped: %s' % e)
@@ -1279,6 +1363,9 @@ def again(a):
         q.stop_qemu(proc, r.qmp)
         r.note('again: start %s ended (exit %s)' % (tag, proc.returncode))
         r.finish()
+    if fault is not None:
+        r.note(str(fault))
+        return 1
     return verdict(r, r.ended(), pending_install_stop)
 
 

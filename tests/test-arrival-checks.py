@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -16,7 +17,9 @@ CATALOG = "docs/provenance/source-files.tsv"
 HEADER = (REPO / CATALOG).read_text(encoding="ascii").splitlines()[0]
 PINS = runpy.run_path(str(REPO / "scripts" / "check-arrival-evidence.py"))
 MSI4NT = PINS["MSI4NT_HEADER"]
-RELEASE = PINS["MSI4NT_RELEASE"]
+FIRST_ARRIVAL_COMMIT = "9cf07c86a61efe3e4380369954021089bed6934b"
+FIRST_ARRIVAL_BLOB = "a74f601cf5b8be8814275f144b5cd401250cd96a"
+PIN = PINS["MSI4NT_PIN"]
 UNPUBLISHED = PINS["MSI4NT_UNPUBLISHED"]
 MANIFEST = PINS["WDM_MANIFEST"]
 ARRIVAL = PINS["WDM_ARRIVAL"]
@@ -24,6 +27,12 @@ LEGAL = PINS["LEGAL"]
 
 
 class ArrivalChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.first_arrival = subprocess.check_output(
+            ["git", "-C", str(REPO), "cat-file", "blob", FIRST_ARRIVAL_BLOB],
+            env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+
     def setUp(self):
         work = tempfile.TemporaryDirectory(dir=WORK)
         self.addCleanup(work.cleanup)
@@ -33,6 +42,7 @@ class ArrivalChecks(unittest.TestCase):
         self.git("init", "-q")
         self.source_blob = self.git("hash-object", "--stdin", data=self.source)
         self.windows_blob = self.git("hash-object", "-w", "--stdin", data=self.windows)
+        self.git("hash-object", "-w", "--stdin", data=self.first_arrival)
         self.write(MSI4NT, self.windows.replace(b"\n", b"\r\n"))
         self.write_pins()
         self.write_region_counts()
@@ -68,20 +78,35 @@ class ArrivalChecks(unittest.TestCase):
 
     def write_pins(self, stale=None):
         def commit(path):
-            return UNPUBLISHED[2] if path == stale else RELEASE
+            return UNPUBLISHED[2] if path == stale else PIN
 
         self.msi4nt_row = self.row(
+            destination=MSI4NT, status="superseded", source_snapshot="",
+            upstream_url="https://example.invalid/msi4nt", upstream_commit=FIRST_ARRIVAL_COMMIT,
+            upstream_path="src/include/msi4nt.h", upstream_blob_sha1=FIRST_ARRIVAL_BLOB,
+            windows_blob_sha1=FIRST_ARRIVAL_BLOB,
+            raw_upstream_sha256=hashlib.sha256(self.first_arrival).hexdigest(),
+            first_windows_sha256_crlf=hashlib.sha256(
+                self.first_arrival.replace(b"\n", b"\r\n")).hexdigest())
+        crlf_sha = hashlib.sha256(self.windows.replace(b"\n", b"\r\n")).hexdigest()
+        self.msi4nt_live_row = self.row(
             destination=MSI4NT, source_snapshot="", upstream_url="https://example.invalid/msi4nt",
             upstream_commit=commit(CATALOG), upstream_path="src/include/msi4nt.h",
-            upstream_blob_sha1=self.windows_blob,
-            raw_upstream_sha256=hashlib.sha256(self.windows).hexdigest())
-        self.write(MANIFEST, ("file_here\tsource_path\tsource_snapshot_or_commit\tchanged_on_arrival\r\n"
-                              f"{MSI4NT}\tsrc/include/msi4nt.h\t{commit(MANIFEST)}\tverbatim\r\n").encode("ascii"))
+            upstream_blob_sha1=self.windows_blob, windows_blob_sha1=self.windows_blob,
+            raw_upstream_sha256=hashlib.sha256(self.windows).hexdigest(),
+            first_windows_sha256_crlf=crlf_sha)
+        self.write(MANIFEST, (
+            "file_here\tsource_path\tsource_snapshot_or_commit\tsource_blob_sha1\tsha256_here\tchanged_on_arrival\r\n"
+            f"{MSI4NT}\tsrc/include/msi4nt.h\t{commit(MANIFEST)}\t{self.windows_blob}\t{crlf_sha}\tverbatim\r\n"
+        ).encode("ascii"))
         self.write(ARRIVAL, json.dumps({
             "dest": "src",
-            "files": [{"dest": "wdm/msi4nt.h", "origin": {"commit": commit(ARRIVAL)}}],
+            "files": [{"dest": "wdm/msi4nt.h", "origin": {
+                "commit": commit(ARRIVAL), "blob": self.windows_blob,
+                "sha256_lf": hashlib.sha256(self.windows).hexdigest(), "sha256_crlf": crlf_sha,
+            }}],
         }).encode("ascii"))
-        self.write(LEGAL, f"| `{MSI4NT}` | msi4nt 1.0.0, commit `{commit(LEGAL)}` |\r\n".encode("ascii"))
+        self.write(LEGAL, f"| `{MSI4NT}` | msi4nt 1.1.1, commit `{commit(LEGAL)}` |\r\n".encode("ascii"))
 
     def write_region_counts(self, notice="permitted code changes: 2 region(s)", *,
                             tree_notice="permitted code changes: 1 region(s)",
@@ -117,7 +142,10 @@ class ArrivalChecks(unittest.TestCase):
             capture_output=True, text=True, check=False)
 
     def evidence(self, *rows):
-        self.write(CATALOG, "\r\n".join((HEADER, self.msi4nt_row, *rows, "")).encode("ascii"))
+        rows = (self.msi4nt_live_row, *rows)
+        if self.msi4nt_row:
+            rows = (self.msi4nt_row, *rows)
+        self.write(CATALOG, "\r\n".join((HEADER, *rows, "")).encode("ascii"))
         return self.run_check("check-arrival-evidence.py")
 
     def check_result(self, result, code, message):
@@ -125,12 +153,12 @@ class ArrivalChecks(unittest.TestCase):
         self.assertIn(message, result.stdout)
 
     def test_adapted_arrival_without_source_object_or_live_copy(self):
-        self.check_result(self.evidence(self.row()), 0, "2 Windows Git objects, 0 findings")
+        self.check_result(self.evidence(self.row()), 0, "3 Windows Git objects, 0 findings")
 
     def test_missing_windows_object(self):
         result = self.evidence(self.row(windows_blob_sha1="0" * 40), self.row())
         self.check_result(result, 1, "first-arrival object is missing")
-        self.assertIn("3 Windows Git objects, 1 findings", result.stdout)
+        self.assertIn("4 Windows Git objects, 1 findings", result.stdout)
 
     def test_bad_windows_sha256(self):
         result = self.evidence(self.row(first_windows_sha256_crlf="0" * 64))
@@ -157,12 +185,30 @@ class ArrivalChecks(unittest.TestCase):
         self.write(path, b"changed\r\n")
         self.check_result(self.evidence(row), 1, "working file differs from its source pins")
 
-    def test_msi4nt_release_commit_in_each_record(self):
+    def test_msi4nt_requires_original_catalog_row(self):
+        self.check_result(self.evidence(), 0, "0 findings")
+        original = self.msi4nt_row
+        for label, row in (
+                ("commit", original.replace(FIRST_ARRIVAL_COMMIT, "1" * 40)),
+                ("upstream blob", original.replace(FIRST_ARRIVAL_BLOB, "1" * 40, 1)),
+                ("status", original.replace("\tsuperseded\t", "\tretired\t")),
+                ("missing", "")):
+            with self.subTest(label=label):
+                self.msi4nt_row = row
+                self.check_result(self.evidence(self.row()), 1,
+                                  f"{CATALOG}: expected one superseded {MSI4NT} first-arrival row")
+
+    def test_msi4nt_mirror_uses_live_hashes(self):
+        self.check_result(self.evidence(), 0, "0 findings")
+        self.write(MSI4NT, self.windows)
+        self.check_result(self.evidence(), 1, "working file differs from its source pins")
+
+    def test_msi4nt_pin_in_each_record(self):
         self.check_result(self.evidence(), 0, "0 findings")
         for record in (CATALOG, MANIFEST, ARRIVAL, LEGAL):
             with self.subTest(record=record):
                 self.write_pins(stale=record)
-                self.check_result(self.evidence(), 1, f"{record}: expected one {MSI4NT} pin at {RELEASE}")
+                self.check_result(self.evidence(), 1, f"{record}: expected one {MSI4NT} pin at {PIN}")
 
     def test_permitted_region_counts(self):
         self.check_result(self.evidence(), 0, "0 findings")
@@ -214,10 +260,10 @@ class ArrivalChecks(unittest.TestCase):
                           "src/installer/ARRIVAL.tsv: src/installer/rdcu_setup.manifest: "
                           "expected 1 permitted line change(s), recorded none")
 
-    def test_msi4nt_release_is_not_unpublished(self):
+    def test_msi4nt_pin_is_not_a_superseded_unpublished_commit(self):
         check = PINS["check"]
-        with patch.dict(check.__globals__, MSI4NT_UNPUBLISHED=(*UNPUBLISHED, RELEASE)):
-            with self.assertRaisesRegex(ValueError, "MSI4NT_RELEASE is listed in MSI4NT_UNPUBLISHED"):
+        with patch.dict(check.__globals__, MSI4NT_UNPUBLISHED=(*UNPUBLISHED, PIN)):
+            with self.assertRaisesRegex(ValueError, "MSI4NT_PIN is listed in MSI4NT_UNPUBLISHED"):
                 check(self.root)
 
     def test_msi4nt_publication_labels(self):
@@ -226,7 +272,7 @@ class ArrivalChecks(unittest.TestCase):
             (f"Earlier retake at unpublished development commit `{sample}`.\r\n", 0),
             (f"Commit `{prior}` was not published.\r\n", 0),
             (f"Commit `{prior}` was never published as the release.\r\n", 0),
-            (f"The published commit `{RELEASE}` has the same header as `{refresh}`.\r\n", 0),
+            (f"The published commit `{FIRST_ARRIVAL_COMMIT}` has the same header as `{refresh}`.\r\n", 0),
             (f"### Source pin (unpublished development commit)\r\n\r\nmsi4nt at commit `{refresh}`.\r\n", 0),
         )
         for prose, code in cases:
@@ -238,7 +284,7 @@ class ArrivalChecks(unittest.TestCase):
                 (f"Retake at published commit\r\n`{commit[:7]}`.\r\n", commit[:7]),
                 (f"### Published source pin\r\n\r\nmsi4nt at commit `{commit}`.\r\n", commit),
                 (f"Commit `{commit}` is the release commit.\r\n", commit),
-                (f"Published development commits `{RELEASE}` and `{commit[:8]}`.\r\n", commit[:8]),
+                (f"Published development commits `{FIRST_ARRIVAL_COMMIT}` and `{commit[:8]}`.\r\n", commit[:8]),
                 (f"Commit `{commit[:8]}` was published.\r\n", commit[:8]),
             )
             for prose, claim in forms:

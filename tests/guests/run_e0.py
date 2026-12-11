@@ -359,8 +359,45 @@ class Reading(object):
         self.note('dismissed stale ' + kind)
         return True
 
-    def open_run(self, watcher, *, console=False):
+    SETUP_2000_MEDIA_PROMPT = 'corepin-2000-d-not-accessible'
+    SETUP_2000_MEDIA_LIMIT = 3
+    setup_2000_media_dismissals = 0
+
+    RESTART_2000_PROMPT = 'corepin-2000-restart'
+    RESTART_2000_LIMIT = 3
+    restart_2000_dismissals = 0
+
+    def defer_2000_restart(self, watcher, screen, ready):
+        if (self.restart_2000_dismissals >= self.RESTART_2000_LIMIT
+                or not screens.fixed_match(screen, self.RESTART_2000_PROMPT)):
+            return screen
+        screen = watcher.capture()
+        if not screens.fixed_match(screen, self.RESTART_2000_PROMPT):
+            watcher.unrecognised(screen)
+            self.note('Win+R withheld: Windows 2000 restart prompt changed before confirmation')
+            return None
+        name = watcher.keep(screen, 'restart-deferred')
+        self.send_input('alt-n')
+        self.restart_2000_dismissals += 1
+        self.note('deferred Windows 2000 restart (%s)' % name)
+        screen, _ = screens.settled_desktop(watcher.capture, ready, tries=3, pause=2, sleep=time.sleep)
+        if (screen is not None and not ready(screen)
+                and screens.window_match(screen, 'w2k-explorer-d') is not None):
+            # The D: folder window is under the prompt, at a place the desktop gate does not know: closed.
+            name = watcher.keep(screen, 'explorer-closed')
+            self.send_input('alt-f4')
+            self.note('closed the D: folder window (%s)' % name)
+            screen, _ = screens.settled_desktop(watcher.capture, ready, tries=3, pause=2, sleep=time.sleep)
+        return screen
+
+    def open_run(self, watcher, *, console=False, setup=False):
         kind = screens.desktop_kind(self.a.guest)
+        setup = setup and not console
+
+        def ready(screen):
+            return (screens.run_desktop_match(screen, kind, console=console)
+                    or (setup and screens.setup_run_variant(screen, kind)))
+
         screen = watcher.capture()
         if screen is not None and self.dismiss_shell(screen, 'run', console=console):
             time.sleep(1)
@@ -368,10 +405,23 @@ class Reading(object):
         if screen is None:
             self.note('Win+R withheld: screen capture unavailable')
             return False
+        if not console and kind == 'desktop-2000':
+            screen = self.defer_2000_restart(watcher, screen, ready)
+            if screen is None:
+                return False
+        if setup and kind == 'desktop-2000':
+            while (self.setup_2000_media_dismissals < self.SETUP_2000_MEDIA_LIMIT
+                   and screens.fixed_match(screen, self.SETUP_2000_MEDIA_PROMPT)):
+                name = watcher.keep(screen, 'setup-media-dismissed')
+                self.send_input('ret')
+                self.setup_2000_media_dismissals += 1
+                self.note('setup: dismissed Windows 2000 D: not accessible (%s)' % name)
+                time.sleep(3)
+                screen = watcher.capture()
         for _ in range(3):
             # Vista's Activate Windows page or restart box in front: closed by the watcher's handler, then
             # the screen is read again before any key goes out.
-            if (console or screens.run_desktop_match(screen, kind, console=console)
+            if (console or ready(screen)
                     or not hasattr(watcher, 'nt6_modal') or not watcher.nt6_modal(screen)):
                 break
             time.sleep(2)
@@ -379,7 +429,7 @@ class Reading(object):
             if screen is None:
                 self.note('Win+R withheld: screen capture unavailable')
                 return False
-        if not screens.run_desktop_match(screen, kind, console=console):
+        if not ready(screen):
             watcher.unrecognised(screen)
             self.gate_miss(watcher, screen, kind)
             reason = 'no matching ' + kind + ' template'
@@ -387,6 +437,10 @@ class Reading(object):
                 reason += ' (missing or invalid PNG)'
             self.note('Win+R withheld: ' + reason)
             return False
+        if setup and not screens.run_desktop_match(screen, kind, console=console):
+            balloon = screens.SETUP_BALLOONS.get(kind)
+            tag = 'setup-balloon' if balloon and screens.fixed_match(screen, balloon) else 'setup-variant'
+            self.note('Win+R over a setup-only screen: %s (%s)' % (tag, watcher.keep(screen, tag)))
         self.send_input('meta_l-r', console=console)
         return True
 
@@ -428,7 +482,7 @@ class Reading(object):
         return matched
 
     def open_setup_run(self, watcher):
-        opened = self.open_run(watcher)
+        opened = self.open_run(watcher, setup=True)
         self.setup_shots = watcher.n
         return opened
 
@@ -681,6 +735,13 @@ class Reading(object):
         if fam == '9x':
             return
         try:
+            if (self.setup_2000_media_dismissals >= self.SETUP_2000_MEDIA_LIMIT
+                    or self.restart_2000_dismissals >= self.RESTART_2000_LIMIT):
+                # The alternate drive letter also goes through the Run gate.
+                screen = self.setup_watcher().capture()
+                if (screen is None or screens.fixed_match(screen, self.SETUP_2000_MEDIA_PROMPT)
+                        or screens.fixed_match(screen, self.RESTART_2000_PROMPT)):
+                    return
             q.send_chord(self.qmp, 'esc', self.layout)
             time.sleep(2)
         except Exception as e:
@@ -689,16 +750,20 @@ class Reading(object):
     def setup_boot(self):
         """The poller onto the disk: typed into Start, Run (Vista and 7:
         into the Start menu's search, elevated), then a shut down."""
+        self.setup_2000_media_dismissals = 0
+        self.restart_2000_dismissals = 0
         proc = self.start('setup')
         serial = os.path.join(self.dir, 'serial-setup.log')
         try:
             fam = self.p['family']
+            kind = screens.desktop_kind(self.a.guest)
             watch_class = self.setup_watch_class or screens.Watcher
             if fam == '9x':
                 # The Add New Hardware wizard for the controller, which has
                 # no driver yet, comes at every start: escaped.
                 w = watch_class(self.qmp, self.layout, '9x', self.shots, self.note)
                 w.prefix = 'setup-'
+                self.track_usbd(w)
                 t = time.time()
                 while time.time() - t < 300:
                     time.sleep(10)
@@ -706,15 +771,21 @@ class Reading(object):
                         continue
                     if time.time() - t > 120 and q.settled(self.qmp, os.path.join(self.dir, 'g.ppm')):
                         break
+                if kind == 'desktop-98se':
+                    screens.settled_desktop(w.capture, lambda shot: screens.run_desktop_match(shot, kind),
+                                            sleep=time.sleep)
             else:
                 self.wait_desktop(proc, 120 if self.p.get('watch') != 'nt6' else 240, 900)
                 w = watch_class(self.qmp, self.layout, 'xp', self.shots, self.note)
                 w.prefix = 'setup-'
                 self.note('setup: ' + w.cancel_fnh())
-                # A balloon (Windows Defender on Vista, the Action Center on 8.1) may be up for a while on a
-                # slow emulated CPU: look for the plain desktop before the first command is typed.
-                screens.settled_desktop(w.capture, lambda shot: screens.run_desktop_match(
-                    shot, screens.desktop_kind(self.a.guest)), sleep=time.sleep)
+                # Give notification balloons time to clear before the first command. A known Windows 2000
+                # prompt needs a key at the Run gate, so there is no benefit in waiting for it to clear.
+                screens.settled_desktop(w.capture, lambda shot: (
+                    screens.run_desktop_match(shot, kind)
+                    or screens.setup_run_variant(shot, kind, allow_balloon=False)
+                    or (kind == 'desktop-2000' and screens.fixed_match(shot, 'corepin-2000-restart'))),
+                    sleep=time.sleep)
             self.shot('setup-desktop')
             ok = False
             layouts = [self.layout] + [l for l in ('qwerty', 'dvorak') if l != self.layout]
@@ -766,11 +837,12 @@ class Reading(object):
                 command = 'cscript //nologo C:\\E0\\E0OFF.VBS'
             else:
                 command = 'shutdown -s -f -t 0'
-            if fam != '9x':
+            if fam != '9x' or kind == 'desktop-98se':
                 # The window the poller's set-up ran in may still be closing on a slow emulated CPU:
                 # look a few times for the desktop before the shut down command is typed.
-                screens.settled_desktop(w.capture, lambda shot: screens.run_desktop_match(
-                    shot, screens.desktop_kind(self.a.guest)), sleep=time.sleep)
+                screens.settled_desktop(w.capture, lambda shot: (
+                    screens.run_desktop_match(shot, kind) or screens.setup_run_variant(shot, kind)),
+                    sleep=time.sleep)
             if self.run_box(command) is False:
                 raise RuntimeError('shut down command withheld after the set-up')
             if not self.wait_off(proc):
@@ -838,7 +910,11 @@ class Reading(object):
             while quiet < 2 and time.time() - t < 600:
                 time.sleep(8)
                 try:
-                    d = screens.dialog98(q.grab(self.qmp, os.path.join(self.dir, 'g.ppm')))
+                    screen = q.grab(self.qmp, os.path.join(self.dir, 'g.ppm'))
+                    self.watcher.check_fatal_exception(screen)
+                    d = screens.dialog98(screen)
+                except screens.GuestFault:
+                    raise
                 except Exception:
                     d = 'unknown'
                 if d in ('wizard', 'copy-files', 'box'):
@@ -848,6 +924,10 @@ class Reading(object):
                     quiet += 1
         time.sleep(5)
         before = self.shot('%s-0' % check)
+        if self.a.guest == '2000':
+            # PS/2 handles the modal before the USB-only proof begins.
+            self.defer_2000_restart(self.watcher, self.watcher.capture(),
+                                    lambda shot: screens.run_desktop_match(shot, 'desktop-2000'))
         sent_any = False
         sent_before = getattr(self, 'sent_inputs', 0)
         for attempt in (1, 2):
@@ -904,6 +984,7 @@ class Reading(object):
         for k in range(1, getattr(self, 'max_boots', 8) + 1):
             tag = 'b%d' % k
             self.serial = os.path.join(self.dir, 'serial-%s.log' % tag)
+            self.restart_2000_dismissals = 0
             proc = self.start(tag)
             if make_watcher is None:
                 w = screens.Watcher(self.qmp, self.layout, mode, self.shots, self.note)
@@ -915,17 +996,20 @@ class Reading(object):
                 # Asked for in turn when a copy asks for files: the
                 # package's install folder, then Windows' own files.
                 w.copy_dirs = self.copy_dirs_9x()
+                self.track_usbd(w)
             seen = 0
             booted = phase2 = False
+            w.watch_black = False
             t = time.time()
             last_look = 0
             try:
                 while proc.poll() is None:
                     lines = q.serial_lines(self.serial)
                     for l in lines[seen:]:
-                        self.on_line(l, w)
                         if l.startswith('E0 BOOT'):
                             booted = True
+                            w.watch_black = True
+                        self.on_line(l, w)
                         if l.startswith('E0 PHASE 2'):
                             phase2 = True
                     seen = len(lines)
@@ -1064,6 +1148,24 @@ class Reading(object):
         return [r'C:\RDCUSB', r'C:\XHCI98', r'C:\RDCUUAC1', r'C:\WINDOWS\SYSTEM32\DRIVERS',
                 r'C:\WINDOWS\SYSTEM', self.source_path(), r'C:\WINDOWS\OPTIONS\CABS']
 
+    def track_usbd(self, watcher):
+        watcher.watch_usbd = True
+        watchers = self.__dict__.setdefault('usbd_watchers', [])
+        if all(tracked is not watcher for tracked in watchers):
+            watchers.append(watcher)
+
+    def usbd_record(self, lines):
+        prefix = 'E0 USBD BEFORE '
+        existed = next((line[len(prefix):] for line in lines
+                        if line in (prefix + 'yes', prefix + 'no')), 'unknown')
+        prompt, events = 'none', []
+        for watcher in getattr(self, 'usbd_watchers', ()):
+            if watcher.usbd_prompt != 'none':
+                prompt = watcher.usbd_prompt
+                events.extend(watcher.usbd_copy_events)
+        return {'usbd_existed_before_prompt': existed,
+                'usbd_prompt': prompt, 'usbd_copy_events': events}
+
     def audio_record(self):
         """What the record says of the audio device's driver: the driver
         the reading staged for it (None where it staged none) and each
@@ -1117,6 +1219,9 @@ class Reading(object):
         if hasattr(self, 'e0help_sha256'):
             rec['e0help_sha256'] = self.e0help_sha256
         rec.update(self.audio_record())
+        rec.update(self.usbd_record(rec['lines']))
+        rec['copy_skips'] = [line for watcher in getattr(self, 'usbd_watchers', ())
+                             for line in watcher.copy_skips]
         with open(os.path.join(self.dir, 'result.json'), 'w') as f:
             json.dump(rec, f, indent=1)
         self.note('record written: %s' % os.path.join(self.dir, 'result.json'))
@@ -1144,13 +1249,19 @@ def main():
     stacks = open(os.path.join(r.dir, 'stacks.txt'), 'w')
     faulthandler.dump_traceback_later(900, repeat=True, file=stacks)
     ok = False
+    fault = None
     try:
         r.setup_boot()
         ok = r.leg()
+    except screens.GuestFault as e:
+        fault = e
     except Exception as e:
         r.note('stopped: %s' % e)
     finally:
         r.finish()
+    if fault is not None:
+        r.note(str(fault))
+        return 1
     r.note('reading %s' % ('ended (E0 END seen)' if ok else 'did not reach its end'))
     return 0 if ok else 1
 

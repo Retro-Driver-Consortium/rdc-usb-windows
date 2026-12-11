@@ -19,6 +19,7 @@ out/
 *.log
 *.wrn
 *.err
+*fault-ram.bin
 
 # Local reference material and toolchains: never tracked
 external/*

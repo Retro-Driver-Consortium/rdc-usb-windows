@@ -1,7 +1,7 @@
 """Verify snapshot evidence using the Windows repository's own Git objects.
 
-The msi4nt pin check compares four local records with the release constant.
-Upstream release identity requires a separate check.
+The msi4nt check compares the catalog's live row, the manifest, the arrival record and the legal row with the pin, requires the historical catalog row and verifies the live mirror.
+Upstream branch identity requires a separate check.
 """
 
 import argparse
@@ -17,7 +17,9 @@ import subprocess
 
 TABLE = "docs/provenance/source-files.tsv"
 MSI4NT_HEADER = "src/wdm/msi4nt.h"
-MSI4NT_RELEASE = "9cf07c86a61efe3e4380369954021089bed6934b"
+MSI4NT_FIRST_ARRIVAL_COMMIT = "9cf07c86a61efe3e4380369954021089bed6934b"
+MSI4NT_FIRST_ARRIVAL_BLOB = "a74f601cf5b8be8814275f144b5cd401250cd96a"
+MSI4NT_PIN = "5f2dc4f6f6919c8a1cfd89cfb242707d3b88aead"
 MSI4NT_UNPUBLISHED = (
     "19f96a148b5dd2e3104569ea6056e425ee246be3",
     "ae42369270d85565ea6025da57eeb5837485a82d",
@@ -91,22 +93,38 @@ def read_table(root):
 
 def check_msi4nt_pins(root, rows):
     with (root / WDM_MANIFEST).open(encoding="ascii", newline="") as manifest:
-        arrival_rows = list(csv.DictReader(manifest, delimiter="\t", quoting=csv.QUOTE_NONE))
+        manifest_rows = [row for row in csv.DictReader(manifest, delimiter="\t", quoting=csv.QUOTE_NONE)
+                         if row["file_here"] == MSI4NT_HEADER]
     arrival = json.loads((root / WDM_ARRIVAL).read_text(encoding="ascii"))
+    origins = [row["origin"] for row in arrival["files"]
+               if arrival["dest"] + "/" + row["dest"] == MSI4NT_HEADER]
     legal_rows = (root / LEGAL).read_text(encoding="ascii").splitlines()
     pins = {
         TABLE: [row["upstream_commit"] for row in rows
                 if row["destination"] == MSI4NT_HEADER and row["status"] == "live"],
-        WDM_MANIFEST: [row["source_snapshot_or_commit"] for row in arrival_rows
-                       if row["file_here"] == MSI4NT_HEADER],
-        WDM_ARRIVAL: [row["origin"]["commit"] for row in arrival["files"]
-                      if arrival["dest"] + "/" + row["dest"] == MSI4NT_HEADER],
+        WDM_MANIFEST: [row["source_snapshot_or_commit"] for row in manifest_rows],
+        WDM_ARRIVAL: [origin["commit"] for origin in origins],
         LEGAL: [match[1] if match else None for match in (
             COMMIT_REFERENCE.search(line.split("|")[2].replace("`", ""))
             for line in legal_rows if line.startswith(f"| `{MSI4NT_HEADER}` |"))],
     }
-    return [f"{source}: expected one {MSI4NT_HEADER} pin at {MSI4NT_RELEASE}"
-            for source, commits in pins.items() if commits != [MSI4NT_RELEASE]]
+    findings = [f"{source}: expected one {MSI4NT_HEADER} pin at {MSI4NT_PIN}"
+                for source, commits in pins.items() if commits != [MSI4NT_PIN]]
+    if findings:
+        return findings
+
+    origin, = origins
+    manifest_row, = manifest_rows
+    current = (root / MSI4NT_HEADER).read_bytes()
+    current_lf = current.replace(b"\r\n", b"\n")
+    if (git_blob(current_lf) != origin["blob"] or
+            hashlib.sha256(current_lf).hexdigest() != origin["sha256_lf"] or
+            hashlib.sha256(current).hexdigest() != origin["sha256_crlf"]):
+        findings.append(f"{MSI4NT_HEADER}: working file differs from its source pins")
+    if (manifest_row["source_blob_sha1"] != origin["blob"] or
+            manifest_row["sha256_here"] != origin["sha256_crlf"]):
+        findings.append(f"{WDM_MANIFEST}: {MSI4NT_HEADER} blob or checkout hash differs from its origin")
+    return findings
 
 
 def check_msi4nt_publication(root):
@@ -205,14 +223,20 @@ def check_ehci_region_count(root):
 
 
 def check(root):
-    if MSI4NT_RELEASE in MSI4NT_UNPUBLISHED:
-        raise ValueError("MSI4NT_RELEASE is listed in MSI4NT_UNPUBLISHED")
+    if MSI4NT_PIN in MSI4NT_UNPUBLISHED:
+        raise ValueError("MSI4NT_PIN is listed in MSI4NT_UNPUBLISHED")
     rows = read_table(root)
     objects = "".join(f'{row["windows_blob_sha1"]}\n' for row in rows)
     data = io.BytesIO(subprocess.check_output(
         ["git", "-C", str(root), "cat-file", "--batch"],
         input=objects.encode("ascii"), env=dict(os.environ, GIT_NO_LAZY_FETCH="1")))
     findings = []
+    first_arrival = [(row["status"], row["windows_blob_sha1"], row["upstream_blob_sha1"])
+                     for row in rows if row["destination"] == MSI4NT_HEADER
+                     and row["upstream_commit"] == MSI4NT_FIRST_ARRIVAL_COMMIT]
+    if first_arrival != [("superseded", MSI4NT_FIRST_ARRIVAL_BLOB, MSI4NT_FIRST_ARRIVAL_BLOB)]:
+        findings.append(f"{TABLE}: expected one superseded {MSI4NT_HEADER} first-arrival row")
+
     for row in rows:
         path = row["destination"]
         header = data.readline().decode("ascii").split()

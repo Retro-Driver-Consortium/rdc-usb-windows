@@ -133,9 +133,14 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 
 ## Known limitations
 
-The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues) and [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues).
+The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues), [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues), [0.1.5.0](docs/using/release-notes-0.1.5.0.md#known-issues), [0.1.6.0](docs/using/release-notes-0.1.6.0.md#known-limits) and [0.1.7.0](docs/using/release-notes-0.1.7.0.md#known-limits).
 
 - 98 first edition: ordinary USB and EHCI only; USB boot is for a later release.
+- 98 SE with RDC USB storage: unplugging a disk while
+  Windows is still writing to it can end in a blue screen and lost data.
+  Let copies finish, stop the disk in the USB Tree (Action > Safely Remove,
+  or `RDCUTR32 /eject "id=<instance id>"`), and unplug once its drive
+  letter is gone.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 - 64-bit Vista to 10: keep test-signing mode on while the drivers are installed.
 - Windows 95 and NT 3.1 to 4.0: the limits of rdc-winwdm on each system; [list](#windows-95-and-windows-nt-31-to-40).

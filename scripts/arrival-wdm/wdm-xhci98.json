@@ -170,14 +170,16 @@
     {
       "source": "src/include/msi4nt.h",
       "dest": "wdm/msi4nt.h",
-      "record": "design record 0009, sections 13.4 to 13.7; roadmap questions 78, 79, 94, 270 and 1890; tasks 6.1 and 25.3",
+      "record": "design record 0009, sections 13.4 to 13.9; roadmap questions 78, 79, 94, 270 and 1890; tasks 6.1 and 25.3",
       "verbatim": true,
       "origin": {
         "repository": "https://github.com/Retro-Driver-Consortium/rdc-lib-msi4nt",
         "path": "src/include/msi4nt.h",
-        "commit": "9cf07c86a61efe3e4380369954021089bed6934b",
-        "blob": "a74f601cf5b8be8814275f144b5cd401250cd96a",
-        "sha256_crlf": "4a81e085b92340781a28fb13566fa4b9169738775b26d5fce6bb4c988abc9114"
+        "branch": "1.1.0",
+        "commit": "5f2dc4f6f6919c8a1cfd89cfb242707d3b88aead",
+        "blob": "253856c7a653ec2e4549ea113ad303fbf5b7a2ee",
+        "sha256_lf": "cc61a6e9c62034104fbed5ce1b19b6ca58849ff7cf0a6451a1eb18c835363269",
+        "sha256_crlf": "ba66013ebd515f0907b3e273d723b108aaccf8de8dc99819173f1561ecae332d"
       }
     },
     {

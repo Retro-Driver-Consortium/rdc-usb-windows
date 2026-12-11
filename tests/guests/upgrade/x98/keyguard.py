@@ -197,11 +197,13 @@ class Keyguard:
             self.setup_attempts = iter(dict.fromkeys(filter(None, (*loose, self.setup_cd))))
         return next(self.setup_attempts, None)
 
-    def answer(self, keep, note, disk_only=False):
+    def answer(self, keep, note, disk_only=False, check_fault=None):
         if time.monotonic() < self.next_poll:
             return
         self.next_poll = time.monotonic() + 4
         screen = q.grab(self.port, self.scratch)
+        if check_fault is not None:
+            check_fault(screen)
         title = active_title(screen, self.nt)
         if disk_only and title not in ("Insert Disk", "Copying Files..."):
             self.last = None

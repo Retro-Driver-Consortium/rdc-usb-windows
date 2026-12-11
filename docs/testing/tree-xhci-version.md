@@ -22,7 +22,7 @@ Design record [0256](../design/0256-tree-xhci-version.md), section 5; roadmap ta
   | `files/TS1.T0` | `75cd39aec7c93c397474718a85871d3b1c1fe373891856c51216cbd7a01f6f02` |
   | `files/OUTDISK.TAG` | `53559e4566652cbce53f3cba52704971c385230da0a2f7c8994ec2551ed5ac61` |
 
-  The earlier `rel0160-owed-tree-door98-a2` through `-a6` attempts gave no reading. The installer exited 1 and the report failed to start in `-a2` through `-a4`, the setup desktop failed to become ready in `-a5`, and the second keyboard check failed in `-a6`, with no report file fetched.
+  The earlier `rel0160-owed-tree-door98-a2` through `-a6` attempts gave no reading. The installer exited 1 and the report failed to start in `-a2` through `-a4`, the setup desktop failed to become ready in `-a5`, and the rig withheld keyboard input at the second keyboard check in `-a6`, with no report file fetched.
 
 The plain line was read on XP and 98 SE, each in a single emulator reading. Task 12.10-R stays open for the `RdcUsbQemuHciVersion` 0x96 text. The XP driver did not apply the override, and no rig sets the value on 98 SE. Tree readings on Windows 98 first edition, Me and 95 were not made.
 

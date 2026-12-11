@@ -180,6 +180,11 @@ def classify(screen, guest):
         except (KeyError, ValueError, OSError):
             continue
     if group == "9x":
+        fault = s.fatal_exception98(screen)
+        if fault is not None:
+            code, address = fault
+            return Verdict("known", "fatal-exception", "stop", digest, stop=True,
+                           reason="FATAL-EXCEPTION %s at %s" % (code, address))
         # The rigs' own reading of 98 SE and ME dialogs: a title bar over a grey face, told apart by its width
         # and a white edit field (screens.dialog98), and the system's blue text-mode message.
         kind = s.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)

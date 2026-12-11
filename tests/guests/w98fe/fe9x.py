@@ -86,6 +86,14 @@ def e9ify(text):
     return CRLF.join(out)
 
 
+def job_text(text):
+    """Mark a rebooting job before Windows can terminate its command shell."""
+    text = re.sub(r'(?im)^(?=[ \t]*rundll32(?:\.exe)?[ \t]+'
+                  r'shell32\.dll,SHExitWindowsEx[ \t]+2[ \t]*\r?$)',
+                  'echo RD JOBEND>COM1' + CRLF, text)
+    return e9ify(text)
+
+
 RDGO = CRLF.join(['@echo off',
                   'echo RD BOOT>COM1',
                   'if exist D:' + BS + 'WAIT.BAT call D:' + BS + 'WAIT.BAT',
@@ -351,7 +359,7 @@ def boot(a):
     m = os.path.join(d, 'medium')
     if a.job:
         with open(a.job, 'rb') as src:
-            body = e9ify(src.read().decode('latin1'))
+            body = job_text(src.read().decode('latin1'))
         # The job runs minimized (START /MIN /W), so that its console does not
         # sit over the hardware wizards the watcher answers and take their keys.
         with open(os.path.join(m, 'REAL.BAT'), 'wb') as dst:

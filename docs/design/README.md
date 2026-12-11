@@ -190,6 +190,9 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0255](0255-tree-ehci-settings.md) | RDC USB Settings rows for the USB 2.0 and 1.1 controller driver, `rdcuehci`; amends 0252 | Proposed | 18.9 |
 | [0256](0256-tree-xhci-version.md) | The USB Tree shows each xHCI controller's version (HCIVERSION, both values where the test build's override differs), from the counter block it already reads; another driver's controller says not known | Proposed | None |
 | [0257](0257-w95-class-route.md) | UHCI and OHCI controllers on the first release of Windows 95: the helper installs a controller `pciread` typed by its type's class-code model, from the INF's class list, where no model names its ids; amends 0057 | Proposed | 18.8 |
+| [0258](0258-9x-fatal-exception.md) | Stop a guest reading on a Windows 9x fatal exception | Agreed | None |
+| [0259](0259-9x-rig-black-screen-and-keyboard-gate.md) | Detect stalled black screens and recognise the 98 SE poller desktop | Agreed | None |
+| [0260](0260-9x-fault-registers.md) | Capture QEMU CPU state on a Windows 9x exception | Agreed | None |
 
 ## What a record contains
 

@@ -54,7 +54,7 @@ The first readings above did not run hosted NT 3.1 to 4.0 under the 6.00 option,
 
 The rdc-winwdm side is an unsigned work build of its v1.3 line at commit `89fda3a2`, taken from a build folder, not from a release: `WDMHOST.SYS` `a11ed028ba8256499d58231367348fdd288bd8f13341ab312d9750bf197d1f8b`, `HOSTCTL.EXE` `caafded71aac77037bb1dca9101579d5252cb12739ed36693fcb78127b1bdd0a`, `WINWDM.386` `277fe4de5c4c58ce731c10ed7912a944566a928c793931b631e74d5f3b00b642`, `WKW600T.SYS` (rdc-winwdm's probe that imports the 6.00 table and prints one line per check) `6f5a3567edbfedd9cbd8535adee68956ea52412e8f6fd88dd6333c7d232e2652`, and the 98-family supplement used in the readings below, `WKW120.VXD` `a98442b41140bf20d28189e8a245b39e0cf9c9e9dfe6d24de90ecb49248ed23f`, `WKW120.SYS` `cfa658fd52c37f35767a3ff6c290804406fab0cd5c2943dfd2e718b58ec5e790`, `WKW1209.SYS` `41b215f058e63708be843391a93e1ee0b4a16a00d8d5d629bf906b0ac6e31f99` and its detector images (the `WKD*.SYS` files).
 
-The rigs are scratch drivers over this repository's rigs, kept with the guest queue's results and not tracked: for NT, `tests/guests/winwdm-usbd/run_wwusbd.py`'s machine and keys (`nt600.py`); for Windows 95, its Windows 95 machine (`w95_600.py`); and for 98 SE and ME, the exit matrix of `tests/guests/matrix9x` with the supplement staged the way `tests/guests/msi/run.py`'s family rows stage it (`run9x.py`). The logs of the NT and Windows 95 readings, with each file's SHA-256, are the guest queue's `rel0160-owed-*` jobs of the tables below.
+The rigs are scratch drivers over this repository's rigs, kept with the guest queue's results and not tracked: for NT, `tests/guests/winwdm-usbd/run_wwusbd.py`'s machine and keys (`nt600.py`); for Windows 95, its Windows 95 machine (`w95_600.py`); and for 98 SE and ME, the exit matrix of `tests/guests/matrix9x` with the supplement initially staged as in the earlier family rows of `tests/guests/msi/run.py` (`run9x.py`). The logs of the NT and Windows 95 readings, with each file's SHA-256, are the guest queue's `rel0160-owed-*` jobs of the tables below.
 
 ### Hosted NT 3.1 to 4.0: a boot start under the 6.00 option
 
@@ -143,6 +143,14 @@ The rest of the matrix after the rescan was not read in these controls. The 98 S
 The separate Windows 98 SE USB Tree reading, `rel0160-owed-tree-door98-a7` (second machine), exited 0. Controller, root hub, service and stick passed, and install exited 3 as expected. `REP1.TXT` (SHA-256 `8110178aa6f97fd968edf826b677cdd3548721fe86cf9ce42b8f4d8502030624`) shows `Specification: xHCI 1.00` for the controller and `0.1.5.0 running` in the driver version line.
 
 No product claim is made for the WKW120 supplement on 98 SE and ME. The default package without it survived disable, remove and rescan on this rig (ME's disable returned CR 40). The level the supplement answers was not read by a probe on the 98 family.
+
+The [later CONFIGMG emulator comparison](platform-answer.md#raised-wdm-levels-on-the-98-family) used the
+level-publishing supplement and reproduced both fault addresses.
+The combined kit and the function-drivers join fix with the old
+rdc-usb-windows part passed disable, enable, remove and rescan on both
+guests. The rdc-usb-windows change in `c6b5ba857` with the old
+function drivers faulted as the control did. The function-drivers
+join fix carries the cure of these two faults in that rig.
 
 ## What these readings do not show
 

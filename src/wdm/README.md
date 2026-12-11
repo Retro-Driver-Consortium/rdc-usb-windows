@@ -16,7 +16,7 @@ WDM: Windows 98 to 10.
 
 ## Another project's file
 
-`msi4nt.h` is msi4nt's header, msi4nt 1.0.0 (https://github.com/Retro-Driver-Consortium/rdc-lib-msi4nt, commit `9cf07c86a61efe3e4380369954021089bed6934b`, roadmap questions 94, 270 and 1890; a later copy than the one xHCI98 3.6.0.0 tracks), under MPL-2.0 as its first line says, carried with its bytes unchanged but for CRLF line endings and never edited here; `rdcu_hcd_msgnt.c` compiles it once, for interrupt mode 4 on Windows 2000 and XP (design record 0009, section 4; its source in `docs/legal-provenance.md`). A newer copy comes from that repository with its pins moved and recorded in design record 0009, section 4, or a record of its own.
+`msi4nt.h` is msi4nt's header, msi4nt 1.1.1 (the msi4nt `1.1.0` branch, design record 0009, section 13.9), under MPL-2.0 as its first line says, carried with its bytes unchanged but for CRLF line endings and never edited here; `rdcu_hcd_msgnt.c` compiles it once, for interrupt mode 4 on Windows 2000 and XP (design record 0009, section 4; its source in `docs/legal-provenance.md`). A newer copy comes from that repository with its pins moved and recorded in design record 0009, section 4, or a record of its own.
 
 ## Controller logic moved to rdc-usb-core
 

@@ -4,7 +4,7 @@
 
 ## Scope
 
-The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\`, and Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2 as in 0.1.4.0. Booting Windows from a USB disk is not in this release; it comes in a later release.
+The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\` for the first time (the 0.1.4.0 download left them out by mistake, although its notes described them), and Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2 from this release. Booting Windows from a USB disk is not in this release; it comes in a later release.
 
 ## Where things are in the download
 

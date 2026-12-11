@@ -1270,6 +1270,36 @@ class UpgradeTest(unittest.TestCase):
         send_text.assert_called_once_with(47000, r"F:\WIN98", watcher.layout)
         self.assertEqual(watcher.copy_typed, 1)
 
+    def test_98se_upgrade_requires_an_observed_copy_prompt(self):
+        reading = run_leg.Reading(SimpleNamespace(work=self.root, port=47000),
+                                  self.legs["98se-upg"], dict(qemu="unused"), {})
+        watcher = reading.watcher("bind")
+        frame = self.bind_frame("shake7-bind-copy-files")
+        with patch.object(watcher, "observe_copy_prompt"), patch.object(watcher, "copy_paths") as paths, \
+                patch.object(watcher, "look9x") as look, patch.object(watcher, "clear_9x_history") as clear:
+            reading.watch_dialog(watcher, frame)
+        paths.assert_not_called()
+        look.assert_not_called()
+        clear.assert_called_once_with()
+
+    def test_98se_upgrade_uses_the_current_prompt_folder_limit(self):
+        reading = run_leg.Reading(SimpleNamespace(work=self.root, port=47000),
+                                  self.legs["98se-upg"], dict(qemu="unused"), {})
+        watcher = reading.watcher("bind")
+        watcher.setup_media_dir = r"E:\WIN98"
+        watcher.copy_dirs = [r"C:\CABS"]
+        corpus = HERE.parent / "rigcore" / "corpus"
+        ks = run_leg.q.read_rig_png(corpus / "smokerig-r2-ks-source.png")
+        package = run_leg.q.read_rig_png(corpus / "smokerig-r2-package-source.png")
+        with patch_guest_input() as inputs, patch.object(run_leg.time, "sleep"):
+            for screen in (ks,) * 8 + (package,) * 6:
+                reading.watch_dialog(watcher, screen)
+        self.assertEqual(inputs["send_text"].call_args_list, [
+            call(47000, folder, watcher.layout)
+            for folder in (r"E:\WIN98", r"C:\CABS", r"C:\CABS")
+        ])
+        self.assertNotIn(call(47000, "alt-s", watcher.layout), inputs["send_chord"].call_args_list)
+
     def boot_bind_frames(self, fixture, stops_after_input, send_error=None):
         reading = run_leg.Reading(SimpleNamespace(work=self.root, port=47000),
                                   self.legs["98se-upg"], dict(qemu="unused"), {})

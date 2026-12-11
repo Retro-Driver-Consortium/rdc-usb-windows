@@ -1,6 +1,79 @@
 # Architecture
 
-How the code is divided, what each part owns, and the interfaces between the parts. It states the intent and what is known so far; it is to be completed by the design records in `docs/design/`, each of which brings the part it designs into line here.
+(Draft wording for the maintainers.)
+
+How the code of rdc-usb-windows is divided, what each part owns, and the interfaces between the parts, as the repository stands at 0.1.7.0 and as the roadmaps plan it after that. The first part, "The overview at 0.1.7.0", is a plain account for contributors and maintainers; each claim names the document it rests on. The parts from "One set of WDM client drivers for every system" on are the earlier design intent for the shim and the upper side; they are kept as written, and where the overview and they differ, the overview and the design records it cites hold.
+
+## The overview at 0.1.7.0
+
+### Purpose and scope
+
+rdc-usb-windows holds the operating-system side of the USB host controller drivers for Windows, with their installer and tools. The controller logic is not here: it is in rdc-usb-core, which this repository builds against (`AGENTS.md`, "Purpose" and "The rules that define this repository"). A driver here supplies services to the core and presents the result to its operating system. A fix about how a controller behaves goes to rdc-usb-core.
+
+The project began from xHCI98 and WINusb (`README.md`, "Motivation"; `docs/arrival-plan.md`). The measure of its first goal is feature parity with xHCI98 3.6.0.0 (`docs/roadmap.md`, "What parity means"). DOS and Windows 1 to 3 are not here: rdc-usb-dos carries them, and the class and device drivers are rdc-usb-function-drivers' (`AGENTS.md`, "Purpose").
+
+Each release is one download, `rdc-usb-windows-<version>.zip`, cut with the scope `noboot` from 0.1.5.0 on, so USB boot pieces are in the tree but not in the download (`README.md`, "Downloads"; `docs/build-and-test.md`, "Release scope"; `releases/README.md`). 0.1.7.0 changes little in the drivers: it takes rdc-usb-core 0.1.5.0 and adds a known limit for Windows 98 SE storage (approved wording) (`docs/using/release-notes.md`, "Changes in 0.1.7.0"); most of its other commits are guest test rig work (design records 0258 to 0260).
+
+### Systems covered
+
+| Family | Drivers and route | Source |
+|---|---|---|
+| Windows 98 first edition, 98 SE, ME | WDM drivers on the system's own NTKERN: `rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys`; the first edition takes the INF in `98-me\fe` and ordinary USB and EHCI only | `README.md`, "Which Windows and which controllers"; design record 0226 |
+| Windows 2000, XP, Server 2003 (x86 and x64) | `rdcuxhci.sys`, `rdcucm.sys`; `rdcuehci.sys` only where Windows has no USB 2.0 driver (2000 before SP4, XP first release) | `README.md`; `docs/using/ehci.md` |
+| Vista, 7 | `rdcuxhci.sys`, `rdcucm.sys`; 64-bit in test-signing mode | `README.md` |
+| 8, 8.1, 10 below build 22000 | `rdcucm.sys` for Thunderbolt and USB4; `rdcuxhci.sys` offered but not supported; Windows 11 not supported | `README.md`; `docs/using/release-notes.md` |
+| Windows 95 (first release and OSR2), NT 3.1, 3.5, 3.51, 4.0 | The same WDM images on rdc-winwdm, installed first; the package's `95\` and `nt3-4\` folders | `docs/using/install-winwdm.md`; `docs/using/older-systems.md` |
+
+Windows 95 and NT 3.1 to 4.0 on rdc-winwdm (1.2 or 1.3) are supported from 0.1.5.0. They were planned for 0.1.4.0, but that download, cut with the scope `98-up`, left out the `95\` and `nt3-4\` folders by mistake (`releases/README.md`, "Release 0.1.4.0" and "Release 0.1.5.0"; `docs/roadmap.md`, the release scope). Windows 3.x in 386 enhanced mode is not served here: rdc-usb-dos carries it (roadmap question 141; `AGENTS.md`, "Purpose").
+
+### The controller drivers and their relation to rdc-usb-core
+
+There are two controller drivers. `rdcuxhci.sys` is the xHCI (USB 3) driver in `src/wdm`; `rdcuehci.sys` is in `src/wdm/ehci` (`src/wdm/README.md`; `src/wdm/ehci/README.md`). `rdcuehci.sys` is the function driver of each EHCI controller it is installed on and the bus driver of everything behind it, on rdc-usb-core's EHCI core. The same image also carries the core's UHCI and OHCI cores, which is how those controller types are served on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm (`src/wdm/ehci/README.md`; design records 0015 and 0052). On Windows 98 SE to 10 no UHCI or OHCI driver of this project is installed: Windows' own stay (`docs/roadmap.md`, Phase 21, "The first release"). There is no separate OHCI or UHCI driver file in the tree.
+
+Each driver is built against a pinned commit of rdc-usb-core, named in `src/wdm/core.commit` for the xHCI image and `src/wdm/ehci/core.commit` for the EHCI image; the build stops when the core checkout is not that commit unless the files it builds from are the same (the comments in those files; `scripts/build-wdm.ps1`). At 0.1.7.0 both name rdc-usb-core 0.1.5.0, commit `e2e4f52f`, host contract 0.40. The xHCI image carries the call sites of the core's optional port routing hook (0.39) in start, stop, resume and shutdown; Windows leaves the hook unbound and keeps its existing Intel port routing code, and the driver does not use the optional Bus Master Enable grant (0.40) (`docs/using/release-notes.md`, "Changes in 0.1.7.0"). The core talks to the driver through its host contract, `rdcuhost.h`, whose services the driver implements on the kernel (`src/wdm/ehci/README.md`, `rdcu_ehci_os.c`; design records 0001, 0018 and 0025). Two more images sit beside the xHCI driver: `rdcuhlpr.sys`, an x86 helper the 32-bit INF installs on Windows 2000 and later; it gives the one x86 `rdcuxhci.sys`, which may import nothing Windows 98 lacks, the kernel routines for message-signalled interrupts on Vista and later and the finer timer (`src/wdm/README.md`), and `rdcucm.sys`, the Thunderbolt and USB4 connection manager, with its USB4 networking miniports (`src/wdm/cm`, `src/wdm/net`; design record 0017). `rdcuusbd.sys` supplies the `usbd.sys` descriptor routines that Windows 95 and NT 3.1 to 4.0 lack (`src/wdm/usbd/README.md`; design record 0024). `RDCUPFW.VXD` (Windows 95, 98 SE, ME) and `RDCUPFW.SYS` (x86 2000 to 10) close each PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges (`src/vxd/pfw`, `src/wdm/pfw`). The mark service `rdcumark` (`RDCUMARK.EXE`, `RDCUMK64.EXE`, a Win32 service on 2000 to 10) keeps the connection manager's child filter on a tunnelled device across a rebuild of its stack (`src/wdm/mark`; design record 0017).
+
+### rdc-winwdm, WDMHOST and the VxDs on the 9x family
+
+Windows 98 first edition and later load a WDM driver as it is. Windows 95 and NT 3.1 to 4.0 do not have WDM, so the user installs rdc-winwdm first: `WDMHOST.SYS` hosts the drivers on NT 3.1 to 4.0 and `WINWDM.386` on Windows 95. Setup stops before any change where it is missing and names it; it is never bundled (`README.md`, "Windows 95 and Windows NT 3.1 to 4.0"; `docs/roadmap.md`, questions 491 and 493; design records 0053 and 0054, section 1). The earlier hosts of this repository, `rdcuusb.sys` and `RDCUHCD.VXD`, were retired (roadmap questions 491 and 493, task 25.9). What remains of VxD code here is `RDCUPFW.VXD` for Windows 95, 98 SE and ME and the optional storage VxD source in `src/vxd/msbv` (`AGENTS.md`, "Repository layout"; roadmap task 8.10). On Windows 9x the class and device drivers still meet VxD interfaces, the I/O supervisor for storage and VCOMM for serial, from inside one WDM binary (the section "The upper side on Windows 98 itself" below).
+
+### The hub, bus and PDO model
+
+Each controller driver is a bus driver. The controller's function device object makes a root hub physical device object whose id is `USB\RDCUXHCI_ROOT_HUB`, with no compatible id, so that only this driver's own INF binds it and `usbhub.sys` never comes back on top; the driver then attaches a second role over it as the root hub's function driver. Every enumerated device gets a PDO, a child of the root hub wherever it sits in the topology, created when its port reaches Present and reported through the root hub's bus relations. An external hub is a PDO the driver's INF binds (`USB\RDCUXHCI_HUB` and `USB\RDCUXHCI_HUB30`), with a third role over it that presents the PDOs behind it; a composite device has a fourth role. Device ids follow `usbhub`'s: `USB\VID_vvvv&PID_pppp` with the revision form ahead of it, the class ids, an instance id from the serial number where there is one and otherwise from the port and route string (`src/wdm/rdcu_hcd_rh.c`, `rdcu_hcd_hubfdo.c` and `rdcu_hcd_pdo.c` file headers; design records 0001 and 0251). Device drivers above it, here and in rdc-usb-function-drivers, reach the bus through the USB request interface; the interface is Windows' for URBs, with this project's own extension for streams (design record 0011; `docs/testing/streams-extension.md`; the section "Streams, and where the UAS driver lives" below).
+
+### Class and function drivers bundled from rdc-usb-function-drivers
+
+The class and manufacturers' drivers (storage, UAS, HID, audio and others) are rdc-usb-function-drivers' work, and the package carries selected files from it (`README.md`; `AGENTS.md`, "Purpose"). `src/wdm/class.commit` pins the commit of that repository whose released files the package takes, read from its flat `releases/` tree and checked against `scripts/class-release-files.sha256`; at 0.1.7.0 it names `70f45ec2`, the same pin as 0.1.6.0 (the comments in `src/wdm/class.commit`; `docs/using/release-notes.md`, "Changes in 0.1.6.0"; design record 0113 for the version and file match rule). `src/wdm/class` holds this repository's INFs that install those drivers on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form (`src/wdm/class/README.md`; design record 0053). The package puts the offered drivers under `USBDRV\` by kind and Windows family, each folder a complete Have Disk set, and puts the UAS and storage drivers beside the controller drivers (`README.md`, "The package"; `docs/using/release-notes.md`, "Changes in 0.1.5.0" and "Changes in 0.1.6.0"; design record 0072). The 0.1.7.0 known limit on Windows 98 SE storage, an unplug during a write, is a function-driver defect whose fix is planned for the next function-driver release (`docs/using/release-notes.md`, "Known limits" of 0.1.7.0).
+
+### The installers
+
+The installer has one engine and several front ends (`src/installer/README.md`, "Form" and the file table; design record 0002). `SETUP.EXE` at the package root starts the window `RDCUWIZ.EXE` (`RDCUWZ64.EXE` on 64-bit Windows); `RDCUINST.EXE` (`RDCUIN64.EXE` on 64-bit Windows) is the console front end and `RDCUSCR.EXE` (`RDCUSC64.EXE`) the script installer; `INSTALL.BAT` is the batch entry. The window's unattended mode is `/unattended`. A Win16 helper, `RDCUDI.EXE`, installs devices on Windows 98 SE and ME and on Windows 95 (`src/installer/README.md`; `docs/using/install.md`; `docs/using/install-unattended.md`). The window shows what it will do for each controller before it changes anything and offers a driver only where no other stack serves the controller (`docs/using/controller-coexistence.md`; design record 0061). The INFs are `rdcuxhci.inf`, `rdcuxhcw.inf` and their 64-bit forms in `src/wdm`, `rdcuehci.inf` and `rdcuehcw.inf` in `src/wdm/ehci`, and the connection manager's, networking and class INFs beside their images; the build stamps each INF's `DriverVer` and checks it (`AGENTS.md`, "How work is done"; `scripts/check-driverver.ps1`; `docs/design/0113-release-version.md`). Window and console text are the maintainers' wording; new strings are drafts until approved (`AGENTS.md`).
+
+### The USB Tree and diagnostics
+
+The USB Tree is `RDCUTR32.EXE`, with `RDCUTR64.EXE` for 64-bit Windows and `RDCUTR31.EXE` for NT 3.1 and 3.5 (`src/tree`; `docs/using/usb-tree.md`). It lists every controller with its hubs, ports and devices, ejects a device safely, runs from the notification area, changes the driver settings in its Settings window and writes the report and the snapshot used in a problem report. It has a one-shot command line (`docs/using/tree-command-line.md`), for example `/devices` and `/eject`. The drivers' logs go to the debugger at a settable level, and the installer writes an install log (`docs/testing/driver-log-levels-debugview.md`; `docs/using/install-log.md`; `docs/testing/log-export-door.md`). `RDCUQUAL` and its field-report batch file `QUALREP.BAT` gather what a bug report needs (`docs/using/release-notes.md`, "Changes in 0.1.5.0"). Known problems by system are in `docs/using/troubleshooting.md` and `docs/issues/`.
+
+### Build and test
+
+Each operating-system folder builds with that system's own toolchain and may import only what that system provides, with an explicit list for each binary checked in the build (`AGENTS.md`; `docs/build-and-test.md`, "The rule"). Windows 32-bit WDM builds use MSVC 6.0 and the Windows 2000 DDK, the helper, NDIS 6 and 64-bit images use WDK 7.1, `rdcuusbd.sys` the NT 4.0 DDK, and the VxDs Open Watcom 2 and the Windows 98 SE DDK (`README.md`, "Building"). The checks are PowerShell and Python scripts in `scripts/`: the text rule, the import lists, the settings, IRQL, names and the roadmap lists among them, with self-tests in `tests/` (`docs/build-and-test.md`, "The checks"; `tests/README.md`).
+
+Tests run on two levels. Host suites in `tests/host` run on the build host. Driver tests run in QEMU guests, and on real machines where the maintainers choose to take them; the test plan names the systems, images and cases (`docs/build-and-test.md`, "How tests are run"; `docs/testing/test-plan.md`). The guest rig is under `tests/guests`; its latest records stop a reading on a Windows 9x exception screen or a stalled black screen and capture the CPU state there (design records 0258 to 0260); what was read is in `docs/testing/`. A reading on an emulator is called an emulator reading, and a single reading is called single; an emulator reading may close a task, including one that asks for a real machine, and a reading on a real machine is extra evidence (`AGENTS.md`, "How work is done"). Before a release is uploaded, the stress, upgrade and install suites must pass on the signed download (`docs/build-and-test.md`, "The release gates"). What was run and what was observed is in `docs/testing/`, and what is still owed is in `docs/testing/untested-release-1.md` and `docs/testing/untested-later-releases.md`.
+
+### After 0.1.7.0
+
+What the documents say is planned later, not built or not yet in a download:
+
+- **A fix for the 98 SE storage unplug.** Planned for the next function-driver release (`docs/using/release-notes.md`, "Changes in 0.1.7.0").
+- **UAS throughput on 98 SE and ME.** A known limit with its work moved to the next release (`docs/roadmap.md`, task 5.9; `docs/issues/0079-w98me-uas-throughput.md`).
+- **USB boot.** Windows Setup driver media and the F6 floppy, the installed-system converter, recovery, and booting 98 first edition, SE and ME from a USB disk are planned for release 2 and sit in the tree as `src/bootconv` and `src/ntboot` (`docs/using/boot-usb.md`; `docs/using/integration.md`; `docs/using/settings-ntboot.md`; `docs/testing/untested-later-releases.md`, "USB boot in release 2"). The boot media for older NT under rdc-winwdm are for a later release (`docs/using/boot-usb.md`).
+- **Older systems.** PCI hot plug of a port no tunnel serves on NT 3.1 to 4.0 and Windows 95 (`docs/using/older-systems.md`); and the readings owed there, listed in `docs/testing/untested-later-releases.md`.
+- **Improvements over xHCI98.** Phase 22 of `docs/roadmap-release-2.md` holds each as a numbered design record agreed before its code; none is listed yet.
+- **Release 2 and later tasks and the readings owed** are in `docs/roadmap-release-2.md`; the open questions are in `docs/roadmap.md`.
+
+Facts of this part not confirmed from this repository alone: the later direction of rdc-winwdm and of rdc-usb-function-drivers, which those repositories' roadmaps own.
+
+## Earlier design intent: the shim and the upper side
+
+The sections below are kept as first written.
 
 ## One set of WDM client drivers for every system
 
@@ -12,7 +85,7 @@ The drivers for devices (storage, keyboard and mouse, audio, network and the res
 
 Three repositories share this work. This one, rdc-usb-windows, holds the WDM host controller drivers, which rdc-winwdm (`WDMHOST.SYS` on Windows NT 3.1 to 4.0, `WINWDM.386` on Windows 95) loads on the older systems, that being the shim below the device drivers; it knows no device kind, with one exception: USB4 networking, which depends on the connection manager and stays with the TB/USB4 host side. rdc-usb-function-drivers holds the device drivers, the code they share, their upper sides and the stand-ins for class framework files (below). rdc-usb-dos holds the monolithic drivers.
 
-This is the intent. No shim is designed yet; each one starts as a record in `docs/design/`.
+This is the intent as first written. The shim below the drivers is now rdc-winwdm's (above); a change in what this repository asks of it starts as a record in `docs/design/`.
 
 ### What a WDM client driver needs
 

@@ -33,8 +33,9 @@ static LONG HcdPoolOutstanding;
  * integrity they test for, find no executable pool; NonPagedPool, the
  * only nonpaged type they have, on Windows 98, ME and 2000 to 7. The
  * kernel's shared data page is read where WDM 6.0 is answered, and there
- * only on the NT kernel by fact and not on NT 3.1 to 4.0 by CurrentVersion
- * (RdcuCoexPageVersion; design record 0025, section 5): VMM has no such
+ * only on the NT kernel by fact. CurrentVersion and the hosted driver's
+ * registry path both rule out NT 3.1 to 4.0 (RdcuCoexPageVersion; design
+ * record 0025, section 5). VMM has no such
  * page, and rdc-winwdm's 6.00 option answers WDM 6.0 on Windows 95, 98 and
  * ME too, where a read of it faulted; under the NT driver host it held 4.0
  * on NT 4.0 and 0.0 on NT 3.51 (docs/testing/platform-stage1.md).

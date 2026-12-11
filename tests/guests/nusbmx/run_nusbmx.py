@@ -281,6 +281,7 @@ class NusbWatch(run_matrix.Watch):
                 name = self.keep(screen, 'poller-crash')
                 raise RuntimeError('E0POLL illegal-operation dialog (%s)' % name)
         if self.waiting_for_key:
+            self.check_fatal_exception(screen)
             return
         if self.composite_setup and screen is not None and self.composite_wizard(screen, title):
             return
@@ -671,6 +672,9 @@ def main():
     try:
         r.setup_boot()
         r.leg()
+    except run_matrix.run_e0.screens.GuestFault as exc:
+        r.note(str(exc))
+        return 1
     except Exception as exc:
         r.note('stopped: %s' % exc)
     finally:

@@ -101,7 +101,7 @@ Assert-SelfTest "a DEL is caught" `
 
 function Test-ScreenTemplatePath {
     param([string]$RelativePath)
-    return ($RelativePath -replace '\\', '/') -cmatch '^tests/guests/(screen-templates/(start-search-vista(64)?|winx-menu-8164|fnh-vista-800|fnh-vista-idle-800|fnh-vista-dark-800|desktop-vista-balloon-800|desktop-vista-clear-800|desktop-vista-dark-800|activation-vista-800|restart-vista-800|scanfix-vista-800|run-vista-dropdown-800|run-81-dropdown-1024|desktop-81-dither-1024|desktop-81-pointer-1024|desktop-81-toast-pointer-1024|desktop-764-ref-800|desktop-1064pc-ref-1024|desktop-vista-dither-800|desktop-vista-dark-pointer-800|toast-81-1024|desktop-81-clear-1024|desktop-(vista64|98se-sl|me))|rigcore/corpus/[a-z0-9-]+)\.png$'
+    return ($RelativePath -replace '\\', '/') -cmatch '^tests/guests/(screen-templates/((fatal|nonfatal|titled)-exception-(98se|me)|copying-files-(98se|usbd-98se|e1g60i32-me)|insert-copy-98se|ctrl-me2-last|desktop-98se-poller-(tray|focused|rescan|im4)|windows-protection-error|start-search-vista(64)?|winx-menu-8164|fnh-vista-800|fnh-vista-idle-800|fnh-vista-dark-800|desktop-vista-balloon-800|desktop-vista-clear-800|desktop-vista-dark-800|activation-vista-800|restart-vista-800|scanfix-vista-800|run-vista-dropdown-800|run-81-dropdown-1024|desktop-81-dither-1024|desktop-81-pointer-1024|desktop-81-toast-pointer-1024|desktop-764-ref-800|desktop-1064pc-ref-1024|desktop-vista-dither-800|desktop-vista-dark-pointer-800|toast-81-1024|desktop-81-clear-1024|desktop-(vista64|98se-sl|me))|rigcore/corpus/[a-z0-9-]+)\.png$'
 }
 
 Assert-SelfTest "captured PNG paths may use slash or backslash" `

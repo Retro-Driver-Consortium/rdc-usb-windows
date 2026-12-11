@@ -50,6 +50,7 @@ SOURCES=..\net_frame.c \
         rdcu_n5_cm.c        \
         rdcu_n5_data.c      \
         rdcu_n5_main.c      \
+        rdcuplat.c          \
         rdcunet.rc
 
 # The deferred upcalls' queues of 98 SE and ME (record 35 section 7.8):

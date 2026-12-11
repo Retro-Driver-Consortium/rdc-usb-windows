@@ -4,6 +4,17 @@
 ' name and its instance id. "E0LIST.VBS os": the system as it reports
 ' itself (Win32_OperatingSystem). Windows 2000 to 7.
 Dim svc, e, s
+If WScript.Arguments.Count > 0 Then
+    If WScript.Arguments(0) = "signing" Then
+        Dim policy
+        policy = CreateObject("WScript.Shell").RegRead("HKLM\SOFTWARE\Microsoft\Driver Signing\Policy")
+        For Each e In policy
+            s = s & Right("0" & Hex(e), 2)
+        Next
+        WScript.Echo "Policy REG_BINARY " & s
+        WScript.Quit 0
+    End If
+End If
 Set svc = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
 If WScript.Arguments.Count > 0 Then
     For Each e In svc.ExecQuery("select * from Win32_OperatingSystem")

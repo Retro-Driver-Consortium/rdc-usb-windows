@@ -123,7 +123,10 @@ def check_cm_layout(names, cm_folder, older=False):
         if placed:
             raise ValueError(f"cm/ folders in 95/ or nt3-4/ of an earlier download: {placed}")
         cm_set, net_set, found = CM_EARLIER, NET_EARLIER, old
-    stray = sorted(set(found) - cm_set - net_set)
+    payload = {PurePosixPath(name).name for name in CM_OLDER | NET_OLDER}
+    in_family = {name for name in names if name.startswith(("95/", "nt3-4/"))
+                 and PurePosixPath(name).name in payload}
+    stray = sorted((set(found) | in_family) - cm_set - net_set)
     if stray:
         raise ValueError(f"Unexpected connection manager or networking files for 95 and NT 3.1 to 4.0: {stray}")
     for group, label in ((cm_set, "connection manager"), (net_set, "Thunderbolt networking")):

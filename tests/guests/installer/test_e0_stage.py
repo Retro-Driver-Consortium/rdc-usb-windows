@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import old_tbnet
@@ -66,8 +66,31 @@ class StageHelper(unittest.TestCase):
               patch.object(e0, 'audio_record', return_value={}),
               patch.object(run_e0.q, 'fat_read_file', return_value=None),
               patch.object(run_e0.q, 'qemu_version', return_value='qemu')):
+            result_path = Path(e0.dir) / 'result.json'
             e0.finish()
-        self.assertEqual(json.loads((Path(e0.dir) / 'result.json').read_text())['e0help_sha256'], self.digest)
+            rec = json.loads(result_path.read_text())
+            self.assertEqual(rec['e0help_sha256'], self.digest)
+            self.assertEqual(rec['usbd_prompt'], 'none')
+            self.assertEqual(rec['usbd_existed_before_prompt'], 'unknown')
+            self.assertEqual(rec['usbd_copy_events'], [])
+
+            for state, events in (
+                    ('answered', ['seen', r'typed C:\SYS', r'accepted C:\SYS']),
+                    ('skipped', ['seen', 'skipped']),
+                    ('none', [])):
+                watcher = Mock(usbd_prompt=state, usbd_copy_events=events)
+                e0.track_usbd(watcher)
+                e0.track_usbd(watcher)
+                self.assertTrue(watcher.watch_usbd)
+            e0.finish()
+            rec = json.loads(result_path.read_text())
+            self.assertEqual(rec['usbd_prompt'], 'skipped')
+            self.assertEqual(rec['usbd_existed_before_prompt'], 'unknown')
+            self.assertEqual(rec['usbd_copy_events'],
+                             ['seen', r'typed C:\SYS', r'accepted C:\SYS', 'seen', 'skipped'])
+            e0.finish()
+            self.assertEqual(json.loads(result_path.read_text())['usbd_copy_events'],
+                             rec['usbd_copy_events'])
         self.assertEqual((Path(e0.medium) / 'E0HELP.EXE').read_bytes(), self.data)
 
         work = self.work / 'fe'
@@ -81,6 +104,18 @@ class StageHelper(unittest.TestCase):
                            '--e0cm', str(self.e0cm)])):
             self.assertEqual(old_tbnet.main(), 0)
         self.assertEqual(json.loads((work / 'result.json').read_text())['e0help_sha256'], self.digest)
+
+    def test_usbd_presence_is_read_from_the_preinstall_serial_line(self):
+        reader = object.__new__(run_e0.Reading)
+        reader.dir = self.work
+        reader.boots = ['setup', 'boot1', 'boot2']
+        for state in ('yes', 'no'):
+            with self.subTest(state=state):
+                (self.work / 'serial-boot1.log').write_bytes(
+                    ('E0 PHASE 1 install\r\nE0 USBD BEFORE %s \t\r\r\n' % state).encode('ascii'))
+                (self.work / 'serial-boot2.log').write_bytes(b'E0 PHASE 2 read\r\n')
+                rec = reader.usbd_record(reader.all_lines())
+                self.assertEqual(rec['usbd_existed_before_prompt'], state)
 
     def test_wrong_hash_is_refused_from_either_location(self):
         for fe in (False, True):

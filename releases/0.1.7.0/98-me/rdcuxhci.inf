@@ -1,0 +1,995 @@
+; rdcuxhci.inf - the successor xHCI host controller driver, the 32-bit package
+;
+; rdcuxhci.sys is a monolithic bus driver (design record 13): it replaces
+; usbport.sys, the hub driver and the composite parent, so this file installs
+; it in TWO roles from one binary - as the function driver of the PCI xHCI
+; controller, and as the function driver of the root hub the controller
+; creates under a project-owned hardware id, never USB\ROOT_HUB, which the
+; OS's own usbhub.sys claims on every NT target (roadmap-hcd.md, decisions
+; table). Device PDOs are children of that root hub, or of the external hub
+; they sit behind, which the bus presents as a third role of the same binary
+; under USB\RDCUXHCI_HUB or USB\RDCUXHCI_HUB30 (task 33.4); a composite device's
+; function PDOs are children of its composite parent, a fourth role under
+; USB\RDCUXHCI_COMPOSITE (task 36.43).
+;
+; Since 2.4.0.0 (task 38.8; design record 13 section 10.13) the four ids are
+; under USB\, as a device id's first component names its enumerator; they
+; were XHCI98\ROOT_HUB, XHCI98\HUB, XHCI98\HUB30 and XHCI98\COMPOSITE. This
+; file names only the new ones (a clean move): an update gives each root
+; hub, hub and composite device a new devnode, and the old ones stay
+; non-present and do no harm. XHCIINST's uninstall removes them on NT with
+; the rest. XHCICLN.EXE, which could remove them alone, was dropped in
+; 3.3.0.0.
+; src\xhci_hub.h spells the four once, and the gate ties these lines to it
+; (HCD-IDSRC) and refuses any other USB\XHCI98_ id here (HCD-USBRES).
+;
+; Written as task 25.8's scaffold INF and stageable since 26-A.1 removed the
+; scaffold marker from the image; the root hub's id is the one task 25.4
+; chose (design record 13, section 8). Its first install was task 26-V.0's.
+;
+; The install-path rules are the ones the miniport's INF carried until
+; 1.2.0.0, and scripts\inf-gate\check-inf.ps1 enforces them: Windows 98 SE and ME read the undecorated
+; sections and load the driver through *NTKERN/NTMPDriver; Windows 2000 and
+; 32-bit XP the .NTx86 sections, as a kernel service; 32-bit Vista and
+; Windows 7 the NT 6.x models section, which fetches no OS file: it copies
+; the driver and its x86 helper xhcihlpr.sys, and deletes the 2.3.x
+; helper's xhcimsi.sys.
+;
+; ASCII only, CRLF line endings.
+;
+; The OS supplies usbd.sys - the class drivers above the HCD's device PDOs
+; import its helper exports - and usbui.dll, the property-page provider,
+; through LayoutFile exactly as for the miniport. usbport.sys and usbhub.sys
+; are NOT fetched: the HCD replaces both.
+
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Provider%
+LayoutFile=layout.inf
+; The build stamps the version from src/include/rdcu_version.h.
+DriverVer=12/11/2026,0.1.7.0
+
+[Manufacturer]
+; Windows 2000 and XP split (maintainers: "Split 2000 from XP in the INF"):
+; Windows 2000 reads a Manufacturer entry as %strkey%=models-section-name,
+; with no decoration (Windows 2000 DDK, d_setup.chm, "INF Manufacturer
+; Section"), so it takes the undecorated XhciModels; XP and later 32-bit NT
+; 5.x take XhciModels.NTx86.5.1, and Vista and later XhciModels.NTx86.6.0,
+; the highest decoration that matches. The decorated form is the one this
+; file already gave NT 6.x; the WDK 7.1's own documentation of it is not
+; among the kits in xHCI98\tools. The two NT 5.x paths install the same
+; sections but for RdcUsbResumeKeepBot: 1 on 2000, 2 on XP and later,
+; the driver's default on each (design record 0128).
+%Mfg%=XhciModels,NTx86.5.1,NTx86.6.0
+
+[XhciModels]
+%XhciDesc%=Xhci.Dev,PCI\CC_0C0330
+; The controllers of the installer's name table (rdcu_inst_core.c,
+; instXhciNames), each under its product's name, so that 98 SE's and
+; ME's Properties title, which shows this string and not the installer's
+; FriendlyName, names the product too. Each product string stays within
+; 46 characters; these hardware-id lines stay out of the NT 6.x section.
+%XAMDNavi10Desc%=Xhci.Dev,PCI\VEN_1002&DEV_7316
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1118
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_111C
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_111E
+%XAMDKrackanDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1128
+%XAMDKrackan2USB2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1135
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1138
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_1139
+%XAMDKrackan2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_113A
+%XAMDArielDesc%=Xhci.Dev,PCI\VEN_1022&DEV_13ED
+%XAMDArielDesc%=Xhci.Dev,PCI\VEN_1022&DEV_13EE
+%XAMDFamily17hDesc%=Xhci.Dev,PCI\VEN_1022&DEV_145C
+%XAMDZeppelinDesc%=Xhci.Dev,PCI\VEN_1022&DEV_145F
+%XAMDStarshipDesc%=Xhci.Dev,PCI\VEN_1022&DEV_148C
+%XAMDMatisseDesc%=Xhci.Dev,PCI\VEN_1022&DEV_149C
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151A
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151B
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151E
+%XAMDStrixDesc%=Xhci.Dev,PCI\VEN_1022&DEV_151F
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1587
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1588
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1589
+%XAMDStrixHaloDesc%=Xhci.Dev,PCI\VEN_1022&DEV_158B
+%XAMDRaphaelDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15B6
+%XAMDRaphaelDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15B7
+%XAMDRaphaelUSB2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15B8
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15BB
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15C2
+%XAMDPhoenix2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15C3
+%XAMDFireFlightDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D4
+%XAMDFireFlightDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D5
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D6
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15D7
+%XAMDRavenDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15E0
+%XAMDRavenDesc%=Xhci.Dev,PCI\VEN_1022&DEV_15E1
+%XAMDRaven2Desc%=Xhci.Dev,PCI\VEN_1022&DEV_15E5
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161A
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161B
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161C
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161D
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161E
+%XAMDRembrandtDesc%=Xhci.Dev,PCI\VEN_1022&DEV_161F
+%XAMDRenoirCezanneDesc%=Xhci.Dev,PCI\VEN_1022&DEV_1639
+%XAMDVanGoghDesc%=Xhci.Dev,PCI\VEN_1022&DEV_163A
+%XAMDVanGoghDesc%=Xhci.Dev,PCI\VEN_1022&DEV_163B
+%XAMDX370Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43B9
+%XAMDX399Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43BA
+%XAMD300SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43BB
+%XAMDA320Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43BC
+%XAMD400SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43D5
+%XAMDA520Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43EC
+%XAMD500SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43EE
+%XAMD600SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43F7
+%XAMDA620Desc%=Xhci.Dev,PCI\VEN_1022&DEV_43FA
+%XAMD800SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43FC
+%XAMD800SeriesDesc%=Xhci.Dev,PCI\VEN_1022&DEV_43FD
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7812
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7814
+%XAMDFCHDesc%=Xhci.Dev,PCI\VEN_1022&DEV_7914
+%XNECuPD720200Desc%=Xhci.Dev,PCI\VEN_1033&DEV_0194
+%XTITUSB73x0Desc%=Xhci.Dev,PCI\VEN_104C&DEV_8241
+%XNVIDIATU102Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AD6
+%XNVIDIATU104Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AD8
+%XNVIDIATU106Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1ADA
+%XNVIDIATU116Desc%=Xhci.Dev,PCI\VEN_10DE&DEV_1AEC
+%XVIAVL800VL801Desc%=Xhci.Dev,PCI\VEN_1106&DEV_3432
+%XVIAVL805VL806Desc%=Xhci.Dev,PCI\VEN_1106&DEV_3483
+%XVMwareUSB3xHCIDesc%=Xhci.Dev,PCI\VEN_15AD&DEV_0778
+%XVMwareUSB3xHCIDesc%=Xhci.Dev,PCI\VEN_15AD&DEV_0779
+%XRenesasuPD720201Desc%=Xhci.Dev,PCI\VEN_1912&DEV_0014
+%XRenesasuPD720202Desc%=Xhci.Dev,PCI\VEN_1912&DEV_0015
+%XASMediaASM1040Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1040
+%XASMediaASM1041Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1041
+%XASMediaASM1042Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1042
+%XASMediaASM1042ADesc%=Xhci.Dev,PCI\VEN_1B21&DEV_1142
+%XASMediaASM1142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1242
+%XASMediaASM1143Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_1343
+%XASMediaASM2142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_2142
+%XASMediaASM4242Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_2426
+%XASMediaASM3042Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3042
+%XASMediaASM3142Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3142
+%XASMediaASM3241Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3241
+%XASMediaASM3242Desc%=Xhci.Dev,PCI\VEN_1B21&DEV_3242
+%XRedHatQEMUxHCIDesc%=Xhci.Dev,PCI\VEN_1B36&DEV_000D
+%XEtronEJ168Desc%=Xhci.Dev,PCI\VEN_1B6F&DEV_7023
+%XEtronEJ188EJ198Desc%=Xhci.Dev,PCI\VEN_1B6F&DEV_7052
+%XFrescoLogicFL1000Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1000
+%XFrescoLogicFL1009Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1009
+%XFrescoLogicFL1100Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1100
+%XFrescoLogicFL1400Desc%=Xhci.Dev,PCI\VEN_1B73&DEV_1400
+%XZhaoxinZX100Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9202
+%XZhaoxinZX200Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9203
+%XZhaoxinKX6000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9204
+%XZhaoxinKH40000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9205
+%XZhaoxinKH50000Desc%=Xhci.Dev,PCI\VEN_1D17&DEV_9207
+%XIntel400SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_02ED
+%XIntel400SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_06ED
+%XIntelBroxtonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0AA8
+%XIntelGoshenRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0B27
+%XIntelBayTrailDesc%=Xhci.Dev,PCI\VEN_8086&DEV_0F35
+%XIntelMapleRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1135
+%XIntelMapleRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1138
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15B5
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15B6
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15C1
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15D4
+%XIntelAlpineRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15DB
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15E9
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15EC
+%XIntelTitanRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_15F0
+%XIntelDenvertonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_19D0
+%XIntelBroxtonDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1AA8
+%XIntel7SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_1E31
+%XIntelCherryviewDesc%=Xhci.Dev,PCI\VEN_8086&DEV_22B5
+%XIntelPentiumSilverDesc%=Xhci.Dev,PCI\VEN_8086&DEV_31A8
+%XIntelIceLakeLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_34ED
+%XIntel500SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_43ED
+%XIntelAlderLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_461E
+%XIntelAlderLakeNDesc%=Xhci.Dev,PCI\VEN_8086&DEV_464E
+%XIntelElkhartLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_4B7D
+%XIntelJasperLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_4DED
+%XIntelAlderLakePCHDesc%=Xhci.Dev,PCI\VEN_8086&DEV_51ED
+%XIntelAlderLakeNDesc%=Xhci.Dev,PCI\VEN_8086&DEV_54ED
+%XIntelBarlowRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5782
+%XIntelBarlowRidgeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5785
+%XIntelApolloLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_5AA8
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_777D
+%XIntel700SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7A60
+%XIntel600SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7AE0
+%XIntelMeteorLakePDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7E7D
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_7EC0
+%XIntel800SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_7F6E
+%XIntelIceLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8A13
+%XIntel8SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8C31
+%XIntel9SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_8CB1
+%XIntelC610X99Desc%=Xhci.Dev,PCI\VEN_8086&DEV_8D31
+%XIntelTigerLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9A13
+%XIntelTigerLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9A17
+%XIntel8SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9C31
+%XIntel9SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9CB1
+%XIntel100SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9D2F
+%XIntel300SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_9DED
+%XIntel500SeriesLPDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A0ED
+%XIntel100SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A12F
+%XIntelC620SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A1AF
+%XIntelC620SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A22F
+%XIntel200SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A2AF
+%XIntel300SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A36D
+%XIntel400SeriesDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A3AF
+%XIntelRaptorLakeDesc%=Xhci.Dev,PCI\VEN_8086&DEV_A71E
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_A831
+%XIntelCoreUltra200Desc%=Xhci.Dev,PCI\VEN_8086&DEV_A87D
+%RootHubDesc%=RootHub.Dev,USB\RDCUXHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUXHCI_HUB
+%Hub30Desc%=Hub.Dev,USB\RDCUXHCI_HUB30
+%CompositeDesc%=Comp.Dev,USB\RDCUXHCI_COMPOSITE
+
+
+; XP and later 32-bit NT 5.x: every entry of [XhciModels], the controller
+; through Xhci.Dev5, the root hub, hubs and composite parent through the
+; same install sections as on 2000.
+[XhciModels.NTx86.5.1]
+%XhciDesc%=Xhci.Dev5,PCI\CC_0C0330
+%XAMDNavi10Desc%=Xhci.Dev5,PCI\VEN_1002&DEV_7316
+%XAMDKrackanDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1118
+%XAMDKrackanDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_111C
+%XAMDKrackanDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_111E
+%XAMDKrackanDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1128
+%XAMDKrackan2USB2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_1135
+%XAMDKrackan2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_1138
+%XAMDKrackan2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_1139
+%XAMDKrackan2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_113A
+%XAMDArielDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_13ED
+%XAMDArielDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_13EE
+%XAMDFamily17hDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_145C
+%XAMDZeppelinDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_145F
+%XAMDStarshipDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_148C
+%XAMDMatisseDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_149C
+%XAMDStrixDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_151A
+%XAMDStrixDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_151B
+%XAMDStrixDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_151E
+%XAMDStrixDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_151F
+%XAMDStrixHaloDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1587
+%XAMDStrixHaloDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1588
+%XAMDStrixHaloDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1589
+%XAMDStrixHaloDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_158B
+%XAMDRaphaelDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15B6
+%XAMDRaphaelDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15B7
+%XAMDRaphaelUSB2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_15B8
+%XAMDPhoenix2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_15BB
+%XAMDPhoenix2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_15C2
+%XAMDPhoenix2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_15C3
+%XAMDFireFlightDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15D4
+%XAMDFireFlightDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15D5
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15D6
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15D7
+%XAMDRavenDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15E0
+%XAMDRavenDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_15E1
+%XAMDRaven2Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_15E5
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161A
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161B
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161C
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161D
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161E
+%XAMDRembrandtDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_161F
+%XAMDRenoirCezanneDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_1639
+%XAMDVanGoghDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_163A
+%XAMDVanGoghDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_163B
+%XAMDX370Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_43B9
+%XAMDX399Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_43BA
+%XAMD300SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43BB
+%XAMDA320Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_43BC
+%XAMD400SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43D5
+%XAMDA520Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_43EC
+%XAMD500SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43EE
+%XAMD600SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43F7
+%XAMDA620Desc%=Xhci.Dev5,PCI\VEN_1022&DEV_43FA
+%XAMD800SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43FC
+%XAMD800SeriesDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_43FD
+%XAMDFCHDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_7812
+%XAMDFCHDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_7814
+%XAMDFCHDesc%=Xhci.Dev5,PCI\VEN_1022&DEV_7914
+%XNECuPD720200Desc%=Xhci.Dev5,PCI\VEN_1033&DEV_0194
+%XTITUSB73x0Desc%=Xhci.Dev5,PCI\VEN_104C&DEV_8241
+%XNVIDIATU102Desc%=Xhci.Dev5,PCI\VEN_10DE&DEV_1AD6
+%XNVIDIATU104Desc%=Xhci.Dev5,PCI\VEN_10DE&DEV_1AD8
+%XNVIDIATU106Desc%=Xhci.Dev5,PCI\VEN_10DE&DEV_1ADA
+%XNVIDIATU116Desc%=Xhci.Dev5,PCI\VEN_10DE&DEV_1AEC
+%XVIAVL800VL801Desc%=Xhci.Dev5,PCI\VEN_1106&DEV_3432
+%XVIAVL805VL806Desc%=Xhci.Dev5,PCI\VEN_1106&DEV_3483
+%XVMwareUSB3xHCIDesc%=Xhci.Dev5,PCI\VEN_15AD&DEV_0778
+%XVMwareUSB3xHCIDesc%=Xhci.Dev5,PCI\VEN_15AD&DEV_0779
+%XRenesasuPD720201Desc%=Xhci.Dev5,PCI\VEN_1912&DEV_0014
+%XRenesasuPD720202Desc%=Xhci.Dev5,PCI\VEN_1912&DEV_0015
+%XASMediaASM1040Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1040
+%XASMediaASM1041Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1041
+%XASMediaASM1042Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1042
+%XASMediaASM1042ADesc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1142
+%XASMediaASM1142Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1242
+%XASMediaASM1143Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_1343
+%XASMediaASM2142Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_2142
+%XASMediaASM4242Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_2426
+%XASMediaASM3042Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_3042
+%XASMediaASM3142Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_3142
+%XASMediaASM3241Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_3241
+%XASMediaASM3242Desc%=Xhci.Dev5,PCI\VEN_1B21&DEV_3242
+%XRedHatQEMUxHCIDesc%=Xhci.Dev5,PCI\VEN_1B36&DEV_000D
+%XEtronEJ168Desc%=Xhci.Dev5,PCI\VEN_1B6F&DEV_7023
+%XEtronEJ188EJ198Desc%=Xhci.Dev5,PCI\VEN_1B6F&DEV_7052
+%XFrescoLogicFL1000Desc%=Xhci.Dev5,PCI\VEN_1B73&DEV_1000
+%XFrescoLogicFL1009Desc%=Xhci.Dev5,PCI\VEN_1B73&DEV_1009
+%XFrescoLogicFL1100Desc%=Xhci.Dev5,PCI\VEN_1B73&DEV_1100
+%XFrescoLogicFL1400Desc%=Xhci.Dev5,PCI\VEN_1B73&DEV_1400
+%XZhaoxinZX100Desc%=Xhci.Dev5,PCI\VEN_1D17&DEV_9202
+%XZhaoxinZX200Desc%=Xhci.Dev5,PCI\VEN_1D17&DEV_9203
+%XZhaoxinKX6000Desc%=Xhci.Dev5,PCI\VEN_1D17&DEV_9204
+%XZhaoxinKH40000Desc%=Xhci.Dev5,PCI\VEN_1D17&DEV_9205
+%XZhaoxinKH50000Desc%=Xhci.Dev5,PCI\VEN_1D17&DEV_9207
+%XIntel400SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_02ED
+%XIntel400SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_06ED
+%XIntelBroxtonDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_0AA8
+%XIntelGoshenRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_0B27
+%XIntelBayTrailDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_0F35
+%XIntelMapleRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_1135
+%XIntelMapleRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_1138
+%XIntelAlpineRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15B5
+%XIntelAlpineRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15B6
+%XIntelAlpineRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15C1
+%XIntelAlpineRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15D4
+%XIntelAlpineRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15DB
+%XIntelTitanRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15E9
+%XIntelTitanRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15EC
+%XIntelTitanRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_15F0
+%XIntelDenvertonDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_19D0
+%XIntelBroxtonDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_1AA8
+%XIntel7SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_1E31
+%XIntelCherryviewDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_22B5
+%XIntelPentiumSilverDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_31A8
+%XIntelIceLakeLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_34ED
+%XIntel500SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_43ED
+%XIntelAlderLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_461E
+%XIntelAlderLakeNDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_464E
+%XIntelElkhartLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_4B7D
+%XIntelJasperLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_4DED
+%XIntelAlderLakePCHDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_51ED
+%XIntelAlderLakeNDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_54ED
+%XIntelBarlowRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_5782
+%XIntelBarlowRidgeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_5785
+%XIntelApolloLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_5AA8
+%XIntelCoreUltra200Desc%=Xhci.Dev5,PCI\VEN_8086&DEV_777D
+%XIntel700SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_7A60
+%XIntel600SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_7AE0
+%XIntelMeteorLakePDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_7E7D
+%XIntelCoreUltra200Desc%=Xhci.Dev5,PCI\VEN_8086&DEV_7EC0
+%XIntel800SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_7F6E
+%XIntelIceLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_8A13
+%XIntel8SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_8C31
+%XIntel9SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_8CB1
+%XIntelC610X99Desc%=Xhci.Dev5,PCI\VEN_8086&DEV_8D31
+%XIntelTigerLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9A13
+%XIntelTigerLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9A17
+%XIntel8SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9C31
+%XIntel9SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9CB1
+%XIntel100SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9D2F
+%XIntel300SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_9DED
+%XIntel500SeriesLPDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A0ED
+%XIntel100SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A12F
+%XIntelC620SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A1AF
+%XIntelC620SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A22F
+%XIntel200SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A2AF
+%XIntel300SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A36D
+%XIntel400SeriesDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A3AF
+%XIntelRaptorLakeDesc%=Xhci.Dev5,PCI\VEN_8086&DEV_A71E
+%XIntelCoreUltra200Desc%=Xhci.Dev5,PCI\VEN_8086&DEV_A831
+%XIntelCoreUltra200Desc%=Xhci.Dev5,PCI\VEN_8086&DEV_A87D
+%RootHubDesc%=RootHub.Dev,USB\RDCUXHCI_ROOT_HUB
+%HubDesc%=Hub.Dev,USB\RDCUXHCI_HUB
+%Hub30Desc%=Hub.Dev,USB\RDCUXHCI_HUB30
+%CompositeDesc%=Comp.Dev,USB\RDCUXHCI_COMPOSITE
+
+[XhciModels.NTx86.6.0]
+%XhciDesc%=Xhci.Dev6,PCI\CC_0C0330
+%RootHubDesc%=RootHub.Dev6,USB\RDCUXHCI_ROOT_HUB
+%HubDesc%=Hub.Dev6,USB\RDCUXHCI_HUB
+%Hub30Desc%=Hub.Dev6,USB\RDCUXHCI_HUB30
+%CompositeDesc%=Comp.Dev6,USB\RDCUXHCI_COMPOSITE
+
+[SourceDisksNames]
+1=%DiskName%,rdcuxhci.sys,,
+
+[SourceDisksFiles]
+rdcuxhci.sys=1
+rdcuhlpr.sys=1
+rdcuxhci.inf=1
+
+[DestinationDirs]
+DefaultDestDir=10
+Xhci.CopyFiles=10,System32\Drivers
+XhciHlpr.CopyFiles=10,System32\Drivers
+Xhci.CopyOS=10,System32\Drivers
+Xhci.CopyUI=11
+Inf.CopyFiles=17
+
+; --- Windows 98 SE and ME ---------------------------------------------------
+
+[Xhci.Dev]
+AddReg=Xhci.AddReg
+CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI
+
+[Xhci.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuxhci.sys
+HKR,,EnumPropPages,,"sysclass.dll,USBControllerPropPage"
+HKR,,RdcUsbLogVerbosity,0x00010003,1
+HKR,,RdcUsbLogDebugView,0x00010003,0
+HKR,,RdcUsbForceBulkOnly,0x00010003,0
+HKR,,RdcUsbFastPollFsLs,0x00010003,0
+HKR,,RdcUsbFirstEnumWaitMs,0x00010003,5000
+HKR,,RdcUsbFirstEnumPortMs,0x00010003,2000
+; The Intel port switchover (design record 16 section 21, task 50.34):
+; on in every section, held by the driver on 2000 and later while
+; Windows Setup runs; XhciIntelPortSwitchSetup 0 automatic, 1 bypass,
+; 2 always hold.
+HKR,,RdcUsbIntelPortSwitchSetup,0x00010003,0
+HKR,,RdcUsbIntelPortSwitch,0x00010003,1
+HKR,,RdcUsbIntelIrqRoute,0x00010003,1
+HKR,,RdcUsbIntelNoRouteIrq,0x00010003,1
+HKR,,RdcUsbTolerance,0x00010003,1
+HKR,,RdcUsbIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciAvgTrbEsit,0x00010003,0
+HKR,,RdcUsbMaxTransferKB,0x00010003,1024
+HKR,,RdcUsbInterruptMode,0x00010003,0
+HKR,,RdcUsbMsiStrategy,0x00010003,0
+HKR,,RdcUsbMsiIsaIrq,0x00010003,0
+HKR,,RdcUsbMsiShare,0x00010003,8
+HKR,,RdcUsbMsiPools,0x00010003,0
+HKR,,RdcUsbMsiInputFirst,0x00010003,0
+HKR,,RdcUsbMsiInputLast,0x00010003,0
+HKR,,RdcUsbMsiInputBudget,0x00010003,0
+HKR,,RdcUsbPollIdleMs,0x00010003,50
+HKR,,RdcUsbPollActiveMs,0x00010003,1
+HKR,,RdcUsbPollFineTimer,0x00010003,0
+HKR,,RdcUsbWideMap,0x00010003,0
+HKR,,RdcUsbSelectiveSuspend,0x00010003,0
+HKR,,RdcUsbSilentInstall,0x00010003,0
+HKR,,RdcUsbUsb2HubSpeedFallback,0x00010003,1
+HKR,,RdcUsbXhciAccept096,0x00010003,1
+HKR,,RdcUsbXhciCommandCheck,0x00010003,1
+HKR,,RdcUsbXhciCommandTimeoutMs,0x00010003,5000
+HKR,,RdcUsbCancelStatus,0x00010003,1
+HKR,,RdcUsbDeviceIsolation,0x00010003,1
+HKR,,RdcUsbUnplugComplete,0x00010003,1
+HKR,,RdcUsbFailedRetrySec,0x00010003,5
+HKR,,RdcUsbXhciStreamDequeueRepair,0x00010003,1
+HKR,,RdcUsbAcpiTables,0x00010003,1
+; The BOS read at High and Full Speed (design record 13 section 8.4.1), a
+; device kept across a resume's re-initialization (task 45.23) and across
+; its SuperSpeed link's recovery (task 45.41): on is each one's default
+; (absent, or anything but a DWORD 0, is on; src\hcd_ctl.c), written since
+; task 45.50 so that every value is in the key, ready to change.
+; RdcUsbResumeKeepBot (task 49.34, design record 20 section 4.3.4, M18;
+; maintainers: "INF writes the other") is written here at 0, the default
+; on 98 SE and ME (no Bulk-Only drive kept), so that it is in the key,
+; ready to change. The NT paths write it from sections of their own
+; (Xhci.BotKeep2000.AddReg, Xhci.BotKeepStandby.AddReg).
+HKR,,RdcUsbUsb2Bos,0x00010003,1
+HKR,,RdcUsbResumeKeep,0x00010003,1
+HKR,,RdcUsbResumeKeepBot,0x00010003,0
+HKR,,RdcUsbLinkKeep,0x00010003,1
+; A SuperSpeed link that keeps failing sent to USB 2.0 (issue 29, design
+; record 13 section 21): 1, the default, sends it; 0 gives it up after the
+; same count. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
+HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
+; The event ring's size (task 47.30; design record 13 sections 11.10 and
+; 11.10.1): 256 the one-page ring, written by a fresh install from 3.5.0.0
+; (an update keeps a 1024 an earlier release wrote); any other value the
+; larger ring. Absent is 256; a controller below xHCI 1.0 always uses 256.
+HKR,,RdcUsbXhciEventRingTrbs,0x00010003,256
+; The Bulk-Only form's own instance id (roadmap-usb4 UASBOT.1; design record
+; 13 section 10.7): 1 gives a drive that offers UAS too a devnode of its own
+; where the bus offers it as Bulk-Only; 0 the one devnode of the releases
+; before. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
+HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+; The staging pool's budget in KiB (task 48.33; design record 13 section
+; 11.11.1), from 256 to 16384: every transfer's data passes through
+; buffers of the driver's own. Absent reads as 2048 (src\hcd_ctl.c).
+HKR,,RdcUsbStagePoolKiB,0x00010003,2048
+; Every transfer's data staged through buffers of the driver's own (task
+; 48.33; design record 13 section 11.11): 1; 0, the default, maps the
+; programs' own buffers for the controller, as 3.4.2.0 did. Absent reads
+; as 0, any other DWORD as 1 (src\hcd_ctl.c).
+HKR,,RdcUsbDmaStaging,0x00010003,0
+; Linux's xHCI controller quirks (roadmap-hcd task 38.10; design record 20
+; section 6.1): 0 off, 1 Linux's listed controllers, 2 every controller
+; where the record offers it. Absent reads as the default written here.
+HKR,,RdcUsbXhciMsiAvoid,0x00010003,1
+HKR,,RdcUsbXhciStreamsOff,0x00010003,1
+HKR,,RdcUsbXhciResumeReinit,0x00010003,1
+HKR,,RdcUsbXhciIntelShutdownToEhci,0x00010003,1
+HKR,,RdcUsbXhciShutdownReset,0x00010003,0
+HKR,,RdcUsbXhciSuspendHaltDelay,0x00010003,1
+HKR,,RdcUsbXhciSuspendHaltTimeout,0x00010003,1
+HKR,,RdcUsbXhciAsmediaFlowControl,0x00010003,1
+HKR,,RdcUsbXhciTiIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciStuckLinkReset,0x00010003,1
+HKR,,RdcUsbXhciStreamRingPad,0x00010003,1
+HKR,,RdcUsbXhciControlLinkNoOp,0x00010003,1
+HKR,,RdcUsbXhciIsochSpuriousSuccess,0x00010003,1
+HKR,,RdcUsbXhciAmdSuspendBitClear,0x00010003,1
+; A controller whose stream Set TR Dequeue moves another stream (task 50.20;
+; design record 17 section 4.12.10), a value of this driver's own in the
+; same form: 0 off, 1 the listed controllers (8086:1E31), 2 every one.
+HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
+HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
+HKR,,RdcUsbUasPerf,0x00010003,0
+
+[RootHub.Dev]
+AddReg=RootHub.AddReg
+; The root hub copies NOTHING since 2.4.0.0 (task 38.8, decision D3), on any
+; path: the devnode exists only under a running rdcuxhci.sys, and after an
+; update it is a new devnode at the start where the new binary already runs,
+; so a copy here would replace the running file from wherever the update came
+; from. The gate holds it with the hubs' rule (HCD-HUBCOPY).
+
+[RootHub.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuxhci.sys
+; The root hub's Power tab, as Windows 98 SE's, ME's and NUSB's own INFs register it
+; for their root hubs (design record 13, section 8).
+HKR,,EnumPropPages,,"sysclass.dll,USBHubPropPage"
+
+; An external hub (task 33.4; design record 13, section 10.11): the bus
+; serves it and presents it as a devnode under USB\RDCUXHCI_HUB or
+; USB\RDCUXHCI_HUB30,
+; bound to rdcuxhci.sys again. Its sections copy NOTHING: the devnode exists
+; only under a running rdcuxhci.sys, so the binary is on disk and loaded, and
+; a hub plugged in long after the install must not send the setup engine
+; looking for the original media. The gate holds that (HCD-HUBCOPY).
+[Hub.Dev]
+AddReg=Hub.AddReg
+
+[Hub.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuxhci.sys
+HKR,,EnumPropPages,,"sysclass.dll,USBHubPropPage"
+
+; A composite device (task 36.43; design record 13, section 10.12): the bus
+; splits it and presents its functions beneath a devnode of its own under
+; USB\RDCUXHCI_COMPOSITE, bound to rdcuxhci.sys again. Like a hub's, its sections
+; copy NOTHING (HCD-HUBCOPY) and, a composite not being a hub, register no
+; property page (HCD-COMPPAGE).
+[Comp.Dev]
+AddReg=Comp.AddReg
+
+[Comp.AddReg]
+HKR,,DevLoader,,*NTKERN
+HKR,,NTMPDriver,,rdcuxhci.sys
+
+; --- Windows 2000 and 32-bit XP ---------------------------------------------
+
+; The controller on Windows 2000 and 32-bit XP also gets xhcihlpr.sys, the
+; x86 helper (design record 18 section 15), for its timer service: a
+; boot-start service that hands ExSetTimerResolution to rdcuxhci.sys, which
+; also loads on Windows 98 and so cannot import it. No Reboot here (owner,
+; decision H2): setup asks for a restart only by its own rules,
+; and a polled controller with XhciPollFineTimer 1 (0, off, by default)
+; keeps the clock tick until the next boot, when the helper is there. No
+; .HW section (no MSI below NT 6) and no DelService (xhcimsi was never
+; installed on these systems).
+; This section keeps usbui.dll (Xhci.CopyUI), which the 64-bit file's NT 5.2
+; section dropped in 3.4.0.0 because the driver store of Vista to 10 reads
+; that section too and Windows PE has no usbui.dll. Here the NT 5.x path is
+; the undecorated models section, which the driver store leaves out when
+; NTx86.6.0 matches, so DISM takes this file into a 32-bit boot.wim as it
+; stands (design record 11, decision 13 revised: 7 SP1 x86
+; boot.wim and install.wim, 10 22H2 x86 boot.wim).
+[Xhci.Dev.NTx86]
+AddReg=Xhci.AddReg.NT,Xhci.BotKeep2000.AddReg
+CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI,XhciHlpr.CopyFiles
+
+[Xhci.Dev.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+AddService=rdcuhlpr,,XhciHlpr.AddService
+
+; XP and later NT 5.x write 2 for RdcUsbResumeKeepBot. No
+; .HW section, as on 2000 (Windows 2000 DDK, d_setup.chm, "INF DDInstall
+; Section": the .ntx86, .ntx86.Services and .ntx86.HW sections of one
+; install name).
+[Xhci.Dev5.NTx86]
+AddReg=Xhci.AddReg.NT,Xhci.BotKeepStandby.AddReg
+CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI,XhciHlpr.CopyFiles
+
+[Xhci.Dev5.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+AddService=rdcuhlpr,,XhciHlpr.AddService
+
+; RdcUsbResumeKeepBot on each NT path (task 49.34, design record 20
+; section 4.3.4): 1, a Bulk-Only drive kept after a hibernation, on
+; Windows 2000; 2 for standby on XP and later (record 0128).
+; Written where missing.
+[Xhci.BotKeep2000.AddReg]
+HKR,,RdcUsbResumeKeepBot,0x00010003,1
+
+[Xhci.BotKeepStandby.AddReg]
+HKR,,RdcUsbResumeKeepBot,0x00010003,2
+
+[Xhci.AddReg.NT]
+HKR,,RdcUsbLogVerbosity,0x00010003,1
+HKR,,RdcUsbLogDebugView,0x00010003,0
+HKR,,RdcUsbForceBulkOnly,0x00010003,0
+HKR,,RdcUsbFastPollFsLs,0x00010003,0
+HKR,,RdcUsbFirstEnumWaitMs,0x00010003,5000
+HKR,,RdcUsbFirstEnumPortMs,0x00010003,2000
+; The Intel port switchover (design record 16 section 21, task 50.34):
+; on in every section, held by the driver on 2000 and later while
+; Windows Setup runs; XhciIntelPortSwitchSetup 0 automatic, 1 bypass,
+; 2 always hold.
+; XhciIntelPortSwitchReady is the first-session check's own note, 0
+; until the driver sets it; 98 SE and ME have no such check.
+HKR,,RdcUsbIntelPortSwitchSetup,0x00010003,0
+HKR,,RdcUsbIntelPortSwitchReady,0x00010003,0
+HKR,,RdcUsbIntelPortSwitch,0x00010003,1
+HKR,,RdcUsbIntelIrqRoute,0x00010003,1
+HKR,,RdcUsbIntelNoRouteIrq,0x00010003,1
+HKR,,RdcUsbTolerance,0x00010003,1
+HKR,,RdcUsbIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciAvgTrbEsit,0x00010003,0
+HKR,,RdcUsbMaxTransferKB,0x00010003,1024
+HKR,,RdcUsbInterruptMode,0x00010003,0
+HKR,,RdcUsbMsiStrategy,0x00010003,0
+HKR,,RdcUsbMsiIsaIrq,0x00010003,0
+HKR,,RdcUsbMsiShare,0x00010003,8
+HKR,,RdcUsbMsiPools,0x00010003,0
+HKR,,RdcUsbMsiInputFirst,0x00010003,0
+HKR,,RdcUsbMsiInputLast,0x00010003,0
+HKR,,RdcUsbMsiInputBudget,0x00010003,0
+HKR,,RdcUsbPollIdleMs,0x00010003,50
+HKR,,RdcUsbPollActiveMs,0x00010003,1
+HKR,,RdcUsbPollFineTimer,0x00010003,0
+HKR,,RdcUsbWideMap,0x00010003,0
+HKR,,RdcUsbSelectiveSuspend,0x00010003,0
+HKR,,RdcUsbSilentInstall,0x00010003,0
+HKR,,RdcUsbUsb2HubSpeedFallback,0x00010003,1
+HKR,,RdcUsbXhciAccept096,0x00010003,1
+HKR,,RdcUsbXhciCommandCheck,0x00010003,1
+HKR,,RdcUsbXhciCommandTimeoutMs,0x00010003,5000
+HKR,,RdcUsbCancelStatus,0x00010003,1
+HKR,,RdcUsbDeviceIsolation,0x00010003,1
+HKR,,RdcUsbUnplugComplete,0x00010003,1
+HKR,,RdcUsbFailedRetrySec,0x00010003,5
+HKR,,RdcUsbXhciStreamDequeueRepair,0x00010003,1
+HKR,,RdcUsbAcpiTables,0x00010003,1
+; The BOS read at High and Full Speed (design record 13 section 8.4.1), a
+; device kept across a resume's re-initialization (task 45.23) and across
+; its SuperSpeed link's recovery (task 45.41): on is each one's default
+; (absent, or anything but a DWORD 0, is on; src\hcd_ctl.c), written since
+; task 45.50 so that every value is in the key, ready to change.
+; RdcUsbResumeKeepBot (task 49.34, design record 20 section 4.3.4, M18)
+; is not written in this section, which 2000, XP and later share: its
+; default is not the same on every NT, so each controller install section
+; adds it (Xhci.BotKeep2000.AddReg on 2000, Xhci.BotKeepStandby.AddReg on XP
+; and later; design record 0128).
+HKR,,RdcUsbUsb2Bos,0x00010003,1
+HKR,,RdcUsbResumeKeep,0x00010003,1
+HKR,,RdcUsbLinkKeep,0x00010003,1
+; A SuperSpeed link that keeps failing sent to USB 2.0 (issue 29, design
+; record 13 section 21): 1, the default, sends it; 0 gives it up after the
+; same count. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
+HKR,,RdcUsbSsFlapFallback,0x00010003,1
+HKR,,RdcUsbUsb2FlapGuard,0x00010003,1
+HKR,,RdcUsbUsb2FlapCount,0x00010003,6
+HKR,,RdcUsbUsb2FlapWindowMs,0x00010003,10000
+HKR,,RdcUsbUsb2FlapBackoffMs,0x00010003,60000
+; The event ring's size (task 47.30; design record 13 sections 11.10 and
+; 11.10.1): 256 the one-page ring, written by a fresh install from 3.5.0.0
+; (an update keeps a 1024 an earlier release wrote); any other value the
+; larger ring. Absent is 256; a controller below xHCI 1.0 always uses 256.
+HKR,,RdcUsbXhciEventRingTrbs,0x00010003,256
+; The Bulk-Only form's own instance id (roadmap-usb4 UASBOT.1; design record
+; 13 section 10.7): 1 gives a drive that offers UAS too a devnode of its own
+; where the bus offers it as Bulk-Only; 0 the one devnode of the releases
+; before. Absent, or anything but a DWORD 0, is 1 (src\hcd_ctl.c).
+HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+; The staging pool's budget in KiB (task 48.33; design record 13 section
+; 11.11.1), from 256 to 16384: every transfer's data passes through
+; buffers of the driver's own. Absent reads as 2048 (src\hcd_ctl.c).
+HKR,,RdcUsbStagePoolKiB,0x00010003,2048
+; Every transfer's data staged through buffers of the driver's own (task
+; 48.33; design record 13 section 11.11): 1; 0, the default, maps the
+; programs' own buffers for the controller, as 3.4.2.0 did. Absent reads
+; as 0, any other DWORD as 1 (src\hcd_ctl.c).
+HKR,,RdcUsbDmaStaging,0x00010003,0
+; Linux's xHCI controller quirks (roadmap-hcd task 38.10; design record 20
+; section 6.1): 0 off, 1 Linux's listed controllers, 2 every controller
+; where the record offers it. Absent reads as the default written here.
+HKR,,RdcUsbXhciMsiAvoid,0x00010003,1
+HKR,,RdcUsbXhciStreamsOff,0x00010003,1
+HKR,,RdcUsbXhciResumeReinit,0x00010003,1
+HKR,,RdcUsbXhciIntelShutdownToEhci,0x00010003,1
+HKR,,RdcUsbXhciShutdownReset,0x00010003,0
+HKR,,RdcUsbXhciSuspendHaltDelay,0x00010003,1
+HKR,,RdcUsbXhciSuspendHaltTimeout,0x00010003,1
+HKR,,RdcUsbXhciAsmediaFlowControl,0x00010003,1
+HKR,,RdcUsbXhciTiIntervalCap,0x00010003,1
+HKR,,RdcUsbXhciStuckLinkReset,0x00010003,1
+HKR,,RdcUsbXhciStreamRingPad,0x00010003,1
+HKR,,RdcUsbXhciControlLinkNoOp,0x00010003,1
+HKR,,RdcUsbXhciIsochSpuriousSuccess,0x00010003,1
+HKR,,RdcUsbXhciAmdSuspendBitClear,0x00010003,1
+; A controller whose stream Set TR Dequeue moves another stream (task 50.20;
+; design record 17 section 4.12.10), a value of this driver's own in the
+; same form: 0 off, 1 the listed controllers (8086:1E31), 2 every one.
+HKR,,RdcUsbXhciStreamDequeueAvoid,0x00010003,1
+HKR,,RdcUsbXhciImodInterval250ns,0x00010003,160
+HKR,,RdcUsbUasPerf,0x00010003,0
+HKR,,EnumPropPages32,,"usbui.dll,USBControllerPropPageProvider"
+HKR,,Controller,1,01
+
+[RootHub.Dev.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[RootHub.Dev.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+; The root hub's Power tab on every NT target: the provider each NT usb.inf
+; registers for its own root hubs (design record 13, section 8).
+[RootHub.AddReg.NT]
+HKR,,EnumPropPages32,,"usbui.dll,USBHubPropPageProvider"
+
+[Hub.Dev.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[Hub.Dev.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+; As XP's own usb.inf installs its composite parent: the hub page an
+; earlier driver may have left on the devnode's key goes.
+[Comp.Dev.NTx86]
+DelReg=Comp.DelReg.NT
+
+[Comp.Dev.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Comp.DelReg.NT]
+HKR,,EnumPropPages32
+
+; --- 32-bit Vista and Windows 7 ---------------------------------------------
+
+; The controller on 32-bit Vista and later also gets rdcuhlpr.sys, the
+; boot-start helper that provides interrupt and timer routines to rdcuxhci.
+; Setup handles the helper's restart (design record 0234), so a same-boot
+; re-enumeration can proceed with the helper already loaded.
+; An update from 2.3.0.0 or
+; 2.3.1.0 leaves no xhcimsi active beside it (record 18 section 15.7,
+; decision H3): its service deleted, and its file - loaded and in use -
+; deleted at the restart (DELFLG_IN_USE1, 0x00010000).
+[Xhci.Dev6.NTx86]
+AddReg=Xhci.AddReg.NT,Xhci.BotKeepStandby.AddReg
+CopyFiles=Xhci.CopyFiles,XhciHlpr.CopyFiles
+
+[Xhci.Dev6.NTx86.HW]
+AddReg=Xhci.Msi.AddReg
+
+[Xhci.Dev6.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+AddService=rdcuhlpr,,XhciHlpr.AddService
+
+[RootHub.Dev6.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[RootHub.Dev6.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+; GUID_USB_WMI_DEVICE_PERF_INFO, the block each device PDO answers on Vista
+; and later for the controller's Advanced tab (design record 0014, section
+; 2.5): read for users, full for administrators, the descriptor Windows 7's
+; own usbport.inf gives it. A [DDInstall.WMI] section, which Windows Server
+; 2003 and later process themselves; only this NT 6.x section carries it.
+[RootHub.Dev6.NTx86.WMI]
+WMIInterface={66C1AA3C-499F-49a0-A9A5-61E2359F6407},,RootHub.WmiPerf.Security
+
+[RootHub.WmiPerf.Security]
+Security="O:BAG:BAD:(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;NS)(A;;GA;;;SY)(A;;GR;;;BU)"
+
+[Hub.Dev6.NTx86]
+AddReg=RootHub.AddReg.NT
+
+[Hub.Dev6.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Comp.Dev6.NTx86]
+DelReg=Comp.DelReg.NT
+
+[Comp.Dev6.NTx86.Services]
+AddService=rdcuxhci,0x00000002,Xhci.AddService
+
+[Xhci.AddService]
+DisplayName=%XhciSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcuxhci.sys
+LoadOrderGroup=Base
+
+[Xhci.CopyFiles]
+rdcuxhci.sys,,rdcuxhci.tmp
+
+[XhciHlpr.AddService]
+DisplayName=%XhciHlprSvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=0                         ; SERVICE_BOOT_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\rdcuhlpr.sys
+
+; COPYFLG_NO_VERSION_DIALOG (0x20): a newer helper already in place - from
+; a later package's xhci98.inf or xhcicm.inf, which installs the same
+; service and file on 32-bit NT (design record 18 section 15.15) - is kept.
+[XhciHlpr.CopyFiles]
+rdcuhlpr.sys,,rdcuhlpr.tmp,0x00000020
+
+; The 2.3.x helper's file, deleted at the restart (record 18 section 15.7).
+
+; Message-signalled interrupts on Vista and 7 (design record 15 section
+; 4.3, task 36.15): one message asked for in the controller's hardware key.
+; NOCLOBBER keeps a user's MSISupported 0 - the way to force the line besides
+; XhciInterruptMode 1 - across an update; the driver, not this limit, holds
+; the delivery to Interrupter 0's one message.
+[Xhci.Msi.AddReg]
+HKR,"Interrupt Management",,0x00000010
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",,0x00000010
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",MSISupported,0x00010003,1
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",MessageNumberLimit,0x00010003,1
+
+[Xhci.CopyOS]
+usbd.sys,,,16
+
+[Xhci.CopyUI]
+usbui.dll,,,16
+
+[Inf.CopyFiles]
+rdcuxhci.inf
+
+[DefaultInstall]
+CopyFiles=Inf.CopyFiles,Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI
+
+; The right-click sections are deliberately driver-only: they copy the
+; driver and the OS files it names, and nothing else. xhcihlpr.sys is
+; left to [Xhci.Dev.NTx86] and [Xhci.Dev6.NTx86], the device install that
+; also adds its boot-start service; copied here it would be a file no
+; service names.
+[DefaultInstall.NTx86]
+CopyFiles=Xhci.CopyFiles,Xhci.CopyOS,Xhci.CopyUI
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="RDC USB Driver Disk"
+; XhciDesc is the one plain name of the class line. In the NT 6.x
+; section no hardware-id line may join it (it would outrank Windows' own
+; usbxhci on 8 to 10): there the installer names each controller its
+; table knows (USB 3 Controller (Renesas uPD720202) (RDC)) through its
+; FriendlyName. The section 98 SE, ME, 2000 and XP read carries the
+; table's ids, each with the name below, so that the Properties title
+; names the product too.
+XhciDesc="USB 3 Controller (RDC)"
+XAMDNavi10Desc="USB 3 Controller (AMD Navi 10) (RDC)"
+XAMDKrackanDesc="USB 3 Controller (AMD Krackan) (RDC)"
+XAMDKrackan2USB2Desc="USB 3 Controller (AMD Krackan2 USB 2) (RDC)"
+XAMDKrackan2Desc="USB 3 Controller (AMD Krackan2) (RDC)"
+XAMDArielDesc="USB 3 Controller (AMD Ariel) (RDC)"
+XAMDFamily17hDesc="USB 3 Controller (AMD Family 17h) (RDC)"
+XAMDZeppelinDesc="USB 3 Controller (AMD Zeppelin) (RDC)"
+XAMDStarshipDesc="USB 3 Controller (AMD Starship) (RDC)"
+XAMDMatisseDesc="USB 3 Controller (AMD Matisse) (RDC)"
+XAMDStrixDesc="USB 3 Controller (AMD Strix) (RDC)"
+XAMDStrixHaloDesc="USB 3 Controller (AMD Strix Halo) (RDC)"
+XAMDRaphaelDesc="USB 3 Controller (AMD Raphael) (RDC)"
+XAMDRaphaelUSB2Desc="USB 3 Controller (AMD Raphael USB 2) (RDC)"
+XAMDPhoenix2Desc="USB 3 Controller (AMD Phoenix2) (RDC)"
+XAMDFireFlightDesc="USB 3 Controller (AMD FireFlight) (RDC)"
+XAMDRembrandtDesc="USB 3 Controller (AMD Rembrandt) (RDC)"
+XAMDRavenDesc="USB 3 Controller (AMD Raven) (RDC)"
+XAMDRaven2Desc="USB 3 Controller (AMD Raven2) (RDC)"
+XAMDRenoirCezanneDesc="USB 3 Controller (AMD Renoir/Cezanne) (RDC)"
+XAMDVanGoghDesc="USB 3 Controller (AMD Van Gogh) (RDC)"
+XAMDX370Desc="USB 3 Controller (AMD X370) (RDC)"
+XAMDX399Desc="USB 3 Controller (AMD X399) (RDC)"
+XAMD300SeriesDesc="USB 3 Controller (AMD 300 Series) (RDC)"
+XAMDA320Desc="USB 3 Controller (AMD A320) (RDC)"
+XAMD400SeriesDesc="USB 3 Controller (AMD 400 Series) (RDC)"
+XAMDA520Desc="USB 3 Controller (AMD A520) (RDC)"
+XAMD500SeriesDesc="USB 3 Controller (AMD 500 Series) (RDC)"
+XAMD600SeriesDesc="USB 3 Controller (AMD 600 Series) (RDC)"
+XAMDA620Desc="USB 3 Controller (AMD A620) (RDC)"
+XAMD800SeriesDesc="USB 3 Controller (AMD 800 Series) (RDC)"
+XAMDFCHDesc="USB 3 Controller (AMD FCH) (RDC)"
+XNECuPD720200Desc="USB 3 Controller (NEC uPD720200) (RDC)"
+XTITUSB73x0Desc="USB 3 Controller (TI TUSB73x0) (RDC)"
+XNVIDIATU102Desc="USB 3 Controller (NVIDIA TU102) (RDC)"
+XNVIDIATU104Desc="USB 3 Controller (NVIDIA TU104) (RDC)"
+XNVIDIATU106Desc="USB 3 Controller (NVIDIA TU106) (RDC)"
+XNVIDIATU116Desc="USB 3 Controller (NVIDIA TU116) (RDC)"
+XVIAVL800VL801Desc="USB 3 Controller (VIA VL800/VL801) (RDC)"
+XVIAVL805VL806Desc="USB 3 Controller (VIA VL805/VL806) (RDC)"
+XVMwareUSB3xHCIDesc="USB 3 Controller (VMware USB3 xHCI) (RDC)"
+XRenesasuPD720201Desc="USB 3 Controller (Renesas uPD720201) (RDC)"
+XRenesasuPD720202Desc="USB 3 Controller (Renesas uPD720202) (RDC)"
+XASMediaASM1040Desc="USB 3 Controller (ASMedia ASM1040) (RDC)"
+XASMediaASM1041Desc="USB 3 Controller (ASMedia ASM1041) (RDC)"
+XASMediaASM1042Desc="USB 3 Controller (ASMedia ASM1042) (RDC)"
+XASMediaASM1042ADesc="USB 3 Controller (ASMedia ASM1042A) (RDC)"
+XASMediaASM1142Desc="USB 3 Controller (ASMedia ASM1142) (RDC)"
+XASMediaASM1143Desc="USB 3 Controller (ASMedia ASM1143) (RDC)"
+XASMediaASM2142Desc="USB 3 Controller (ASMedia ASM2142) (RDC)"
+XASMediaASM4242Desc="USB 3 Controller (ASMedia ASM4242) (RDC)"
+XASMediaASM3042Desc="USB 3 Controller (ASMedia ASM3042) (RDC)"
+XASMediaASM3142Desc="USB 3 Controller (ASMedia ASM3142) (RDC)"
+XASMediaASM3241Desc="USB 3 Controller (ASMedia ASM3241) (RDC)"
+XASMediaASM3242Desc="USB 3 Controller (ASMedia ASM3242) (RDC)"
+XRedHatQEMUxHCIDesc="USB 3 Controller (Red Hat QEMU xHCI) (RDC)"
+XEtronEJ168Desc="USB 3 Controller (Etron EJ168) (RDC)"
+XEtronEJ188EJ198Desc="USB 3 Controller (Etron EJ188/EJ198) (RDC)"
+XFrescoLogicFL1000Desc="USB 3 Controller (Fresco Logic FL1000) (RDC)"
+XFrescoLogicFL1009Desc="USB 3 Controller (Fresco Logic FL1009) (RDC)"
+XFrescoLogicFL1100Desc="USB 3 Controller (Fresco Logic FL1100) (RDC)"
+XFrescoLogicFL1400Desc="USB 3 Controller (Fresco Logic FL1400) (RDC)"
+XZhaoxinZX100Desc="USB 3 Controller (Zhaoxin ZX-100) (RDC)"
+XZhaoxinZX200Desc="USB 3 Controller (Zhaoxin ZX-200) (RDC)"
+XZhaoxinKX6000Desc="USB 3 Controller (Zhaoxin KX-6000) (RDC)"
+XZhaoxinKH40000Desc="USB 3 Controller (Zhaoxin KH-40000) (RDC)"
+XZhaoxinKH50000Desc="USB 3 Controller (Zhaoxin KH-50000) (RDC)"
+XIntel400SeriesLPDesc="USB 3 Controller (Intel 400 Series LP) (RDC)"
+XIntel400SeriesDesc="USB 3 Controller (Intel 400 Series) (RDC)"
+XIntelBroxtonDesc="USB 3 Controller (Intel Broxton) (RDC)"
+XIntelGoshenRidgeDesc="USB 3 Controller (Intel Goshen Ridge) (RDC)"
+XIntelBayTrailDesc="USB 3 Controller (Intel Bay Trail) (RDC)"
+XIntelMapleRidgeDesc="USB 3 Controller (Intel Maple Ridge) (RDC)"
+XIntelAlpineRidgeDesc="USB 3 Controller (Intel Alpine Ridge) (RDC)"
+XIntelTitanRidgeDesc="USB 3 Controller (Intel Titan Ridge) (RDC)"
+XIntelDenvertonDesc="USB 3 Controller (Intel Denverton) (RDC)"
+XIntel7SeriesDesc="USB 3 Controller (Intel 7 Series) (RDC)"
+XIntelCherryviewDesc="USB 3 Controller (Intel Cherryview) (RDC)"
+XIntelPentiumSilverDesc="USB 3 Controller (Intel Pentium Silver) (RDC)"
+XIntelIceLakeLPDesc="USB 3 Controller (Intel Ice Lake-LP) (RDC)"
+XIntel500SeriesDesc="USB 3 Controller (Intel 500 Series) (RDC)"
+XIntelAlderLakeDesc="USB 3 Controller (Intel Alder Lake) (RDC)"
+XIntelAlderLakeNDesc="USB 3 Controller (Intel Alder Lake-N) (RDC)"
+XIntelElkhartLakeDesc="USB 3 Controller (Intel Elkhart Lake) (RDC)"
+XIntelJasperLakeDesc="USB 3 Controller (Intel Jasper Lake) (RDC)"
+XIntelAlderLakePCHDesc="USB 3 Controller (Intel Alder Lake PCH) (RDC)"
+XIntelBarlowRidgeDesc="USB 3 Controller (Intel Barlow Ridge) (RDC)"
+XIntelApolloLakeDesc="USB 3 Controller (Intel Apollo Lake) (RDC)"
+XIntelCoreUltra200Desc="USB 3 Controller (Intel Core Ultra 200) (RDC)"
+XIntel700SeriesDesc="USB 3 Controller (Intel 700 Series) (RDC)"
+XIntel600SeriesDesc="USB 3 Controller (Intel 600 Series) (RDC)"
+XIntelMeteorLakePDesc="USB 3 Controller (Intel Meteor Lake-P) (RDC)"
+XIntel800SeriesDesc="USB 3 Controller (Intel 800 Series) (RDC)"
+XIntelIceLakeDesc="USB 3 Controller (Intel Ice Lake) (RDC)"
+XIntel8SeriesDesc="USB 3 Controller (Intel 8 Series) (RDC)"
+XIntel9SeriesDesc="USB 3 Controller (Intel 9 Series) (RDC)"
+XIntelC610X99Desc="USB 3 Controller (Intel C610/X99) (RDC)"
+XIntelTigerLakeDesc="USB 3 Controller (Intel Tiger Lake) (RDC)"
+XIntel8SeriesLPDesc="USB 3 Controller (Intel 8 Series LP) (RDC)"
+XIntel9SeriesLPDesc="USB 3 Controller (Intel 9 Series LP) (RDC)"
+XIntel100SeriesLPDesc="USB 3 Controller (Intel 100 Series LP) (RDC)"
+XIntel300SeriesLPDesc="USB 3 Controller (Intel 300 Series LP) (RDC)"
+XIntel500SeriesLPDesc="USB 3 Controller (Intel 500 Series LP) (RDC)"
+XIntel100SeriesDesc="USB 3 Controller (Intel 100 Series) (RDC)"
+XIntelC620SeriesDesc="USB 3 Controller (Intel C620 Series) (RDC)"
+XIntel200SeriesDesc="USB 3 Controller (Intel 200 Series) (RDC)"
+XIntel300SeriesDesc="USB 3 Controller (Intel 300 Series) (RDC)"
+XIntelRaptorLakeDesc="USB 3 Controller (Intel Raptor Lake) (RDC)"
+RootHubDesc="USB 3 Root Hub (RDC)"
+HubDesc="USB Hub (RDC)"
+Hub30Desc="USB 3 Hub (RDC)"
+CompositeDesc="USB Composite Device (RDC)"
+XhciSvcDesc="USB 3 Controller Driver (RDC)"
+XhciHlprSvcDesc="USB 3 helper for 32-bit Windows 2000 to 10 (RDC)"

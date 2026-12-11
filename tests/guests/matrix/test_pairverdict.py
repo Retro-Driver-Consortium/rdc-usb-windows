@@ -400,6 +400,62 @@ class GuestScripts(unittest.TestCase):
         self.assertIn(r'set "XCER=%XC%:\PKG\rdcutest.cer"', t)
         self.assertIn(r'set "XCER=%XC%:\X98\nt-x64\xhci98-test.cer"', t)
 
+    def test_nt5_signing_imports_the_certificate_before_install(self):
+        t = self.text('MLEG.CMD')
+        phase0 = t[t.index('if /i "%XA%"=="AMD64" goto signing'):t.index('\n:ph1\n')]
+        self.assertIn('if not defined XNT5 goto ph1\n'
+                      r'if exist %XC%:\X98.TXT goto signing' + '\n'
+                      'if not exist "%XCER%" goto ph1\n', phase0)
+        self.assertIn('if defined XNT5 goto signing_nt5\nif not exist "%XBC%" goto signing_nt5\n', phase0)
+        bcdedit, nt5 = phase0.split('\n:signing_nt5\n')
+        self.assertIn(r'"%XBC%" /set testsigning on >%XL%\BCD.TXT 2>&1', bcdedit)
+        self.assertTrue(bcdedit.endswith('goto off\n'))
+        self.assertTrue(nt5.endswith('call :signing_cert_nt5\ngoto ph1\n'))
+
+        helper, certutil = t.split('\n:signing_cert_nt5\n')[1].split('\n:signing_cert_util\n')
+        self.assertLess(helper.index('if defined PROCESSOR_ARCHITEW6432'),
+                        helper.index(r'if exist "%SystemRoot%\system32\certutil.exe"'))
+        missing, tools = helper.split('if not exist "%XCER%" (\n', 1)[1].split('\n)\n', 1)
+        self.assertIn(r'>%XL%\CERT.TXT echo Selected test certificate is missing: "%XCER%"', missing)
+        self.assertIn('    set "XE1=1"\n    set "XE2=1"\n    goto signing_cert_report', missing)
+        self.assertIn('    call :signing_cert_util\n    goto signing_cert_report\n', tools)
+        self.assertIn(r'set "XREG=%XC%:\E0DATA\CERT.REG"', helper)
+        self.assertIn(r'start "" /wait "%SystemRoot%\regedit.exe" /s "%XREG%" >>%XL%\CERT.TXT 2>&1' + '\n'
+                      r'>>%XL%\CERT.TXT echo START /WAIT status %ERRORLEVEL%', helper)
+        for store in ('Root', 'TrustedPublisher'):
+            self.assertIn(r'"%SystemRoot%\system32\cscript.exe" //nologo "%XC%:\MCERT.VBS" "%XREG%" ' + store,
+                          helper)
+            self.assertIn(r'"%SystemRoot%\system32\certutil.exe" -addstore -f ' + store + ' "%XCER%"',
+                          certutil)
+        self.assertIn(r'>COM1 echo E0 EXIT signing-cert %XE1% %XE2%' + '\n'
+                      r'call :send signing-cert %XL%\CERT.TXT', certutil)
+
+    def test_nt5_driver_evidence_brackets_the_reboot(self):
+        t = self.text('MLEG.CMD')
+        self.assertIn('ver | find " 5." >NUL\nif not errorlevel 1 set "XNT5=1"', t)
+        phase2 = t[t.index('\n:ph2\n'):t.index('\n:ph3\n')]
+        phase3 = t[t.index('\n:ph3\n'):t.index('\n:ph4\n')]
+        self.assertIn('if defined XNT5 call :nt5-evidence boot2 setupapi-full\ngoto off', phase2)
+        self.assertIn('if not defined XNT5 (', phase2)
+        self.assertIn(r'call :send setupapi-full %SystemRoot%\inf\setupapi.dev.log', phase2)
+        self.assertIn(
+            'if defined XNT5 (\n    call :nt5-evidence boot3 setupapi-boot3\n) else (\n'
+            r'    call :send setupapi-boot3 %SystemRoot%\inf\setupapi.dev.log' '\n)\ncall :bind boot3',
+            phase3)
+
+        capture = t[t.index('\n:nt5-evidence\n'):t.index('\n:send\n')]
+        for command in (
+                r'call :send %2 "%SystemRoot%\setupapi.log"',
+                r'if exist "%SystemRoot%\setupapi.app.log" call :send setupapi-app-%1 "%SystemRoot%\setupapi.app.log"',
+                r'dir /b /a-d "%SystemRoot%\inf\oem*.inf" >%XL%\OEMINF.TXT 2>&1',
+                r'dir /b /a-d /s "%SystemRoot%\system32\CatRoot2" >%XL%\CATROOT2.TXT 2>&1',
+                r'reg query "HKLM\SOFTWARE\Microsoft\Driver Signing" /v Policy >%XL%\DRVSIGN.TXT 2>&1',
+                r'cscript //nologo "%XC%:\E0LIST.VBS" signing >%XL%\DRVSIGN.TXT 2>&1',
+                r'call :send oem-inf-%1 %XL%\OEMINF.TXT',
+                r'call :send catroot2-%1 %XL%\CATROOT2.TXT',
+                r'call :send driver-signing-%1 %XL%\DRVSIGN.TXT'):
+            self.assertIn(command, capture)
+
     def test_no_bare_rdcu_names_left_in_the_checks(self):
         t = self.text('MLEG.CMD')
         self.assertNotIn('findstr /c:"service=rdcuxhci "', t)

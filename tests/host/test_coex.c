@@ -407,6 +407,40 @@ static void test_page(void)
     CHECK(got == 0 && major == 0 && minor == 0, "no minor field: 0");
 }
 
+/* The production connection-manager wrapper, with the page supplied by
+ * the fixture rather than the kernel. */
+typedef unsigned long ULONG;
+typedef ULONG *PULONG;
+
+static ULONG CmOldNt;
+static ULONG CmHostedNt;
+static int cmIsNt;
+
+#define SharedUserData ((CM_TEST_PAGE *)TRAP)
+typedef struct {
+    ULONG NtMajorVersion;
+    ULONG NtMinorVersion;
+} CM_TEST_PAGE;
+
+static int RdcuPlatIsNt(void)
+{
+    return cmIsNt;
+}
+
+#include "test_coex_cm_page.inc"
+
+static void test_cm_page(void)
+{
+    ULONG major = 77, minor = 77;
+
+    cmIsNt = 1;
+    CmOldNt = 0;
+    CmHostedNt = 1;
+    CHECK_EQ(CmPageVersion(&major, &minor), 0,
+             "CM: hosted boot with no CurrentVersion leaves the page unread");
+    CHECK(major == 0 && minor == 0, "CM: hosted boot returns 0.0");
+}
+
 /* One open's answer. */
 static void test_open(void)
 {
@@ -570,6 +604,7 @@ int main(void)
     test_hosted();
     test_legacy();
     test_page();
+    test_cm_page();
     test_open();
     test_verdict();
     test_takes();

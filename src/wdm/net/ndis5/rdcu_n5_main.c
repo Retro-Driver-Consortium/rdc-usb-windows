@@ -8,6 +8,8 @@
 
 #include "rdcunet.h"
 #include "../../rdcu_version.h"
+#include "rdcuplat.h"
+#include "rdcuplatp.h"
 
 #if defined(XHCI_FLAVOUR_QEMU)
 #define NET_FLAVOUR_NAME "RDCUXHCI_FLAVOUR_QEMU"
@@ -383,7 +385,7 @@ static VOID netWorker(PVOID ctx)
 #if defined(_M_IX86)
     /* 98 SE and ME, where the halt joins WorkExited alone: nothing of the
      * image runs after its signal (record 35 section 19). */
-    if (!IoIsWdmVersionAvailable(1, 0x10)) {
+    if (!(RdcuPlatIsNt() && IoIsWdmVersionAvailable(1, 0x10))) {
         netWorkerEnd9x(a);
     }
 #endif
@@ -509,7 +511,7 @@ static NDIS_STATUS netStartWorker(PNET_ADAPTER a, ULONG inject)
      * event, set before PsTerminateSystemThread, to wait on); the exit
      * event on Windows 98 and ME, where a wait on a thread object faults
      * (win98-wdm.md). */
-    if (IoIsWdmVersionAvailable(1, 0x10)) {
+    if (RdcuPlatIsNt() && IoIsWdmVersionAvailable(1, 0x10)) {
         failed = netRefThread(a, h, &a->WorkThread, inject);
         if (failed != 0) {
             NetCmLog(a, "net.thread.ref.retry", failed);
@@ -1008,6 +1010,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     NDIS_MINIPORT_CHARACTERISTICS chars;
     NDIS_STATUS status;
 
+    /* A missing or unusual 9x path can leave the platform unsure. Only
+     * a positive NT answer permits the thread-object wait or direct upcalls. */
+    RDCU_PLAT_INIT_PATH(path);
     if (netFlavourMarker[0] == 0 || netVersionString[0] == 0) {
         return STATUS_UNSUCCESSFUL;
     }

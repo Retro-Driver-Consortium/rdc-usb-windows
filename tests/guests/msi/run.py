@@ -33,6 +33,49 @@ def family_stage(a, s):
         package=str(Path(a.pkg) / 'family'), settings_file='settings-files/MSI.REG'), indent=2) + '\n')
 
 
+def stage_family_supplement(medium, supplement):
+    files = {p.name.upper() for p in supplement.iterdir() if p.is_file()}
+    core = {'WKW120.VXD', 'WKW120.SYS', 'WKW1209.SYS'}
+    if not core <= files or not any(n.startswith('WKD') and n.endswith('.SYS') for n in files):
+        raise ValueError('missing WDM supplement or detector images')
+    shutil.copytree(supplement, medium / 'WDM120')
+    H.write(medium / 'MSI120.REG',
+        'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WKW120]\n'
+        '"StaticVxD"="C:\\\\WINDOWS\\\\SYSTEM\\\\WKW120\\\\WKW120.VXD"\n')
+    # COMMAND.COM's wildcard copy can return without placing any files.
+    # Verify every file before applying either registry file.
+    H.write(medium / 'MSI120.VBS', r"""Option Explicit
+Dim fso, dest, files, item, target, wanted, marker
+Set fso = CreateObject("Scripting.FileSystemObject")
+dest = "C:\WINDOWS\SYSTEM\WKW120"
+If Not fso.FolderExists(dest) Then fso.CreateFolder dest
+Set files = fso.GetFolder(WScript.Arguments(0)).Files
+If files.Count <> CInt(WScript.Arguments(1)) Then WScript.Quit 1
+For Each item In files
+    target = fso.BuildPath(dest, item.Name)
+    wanted = item.Size
+    If fso.FileExists(target) Then
+        If fso.GetFile(target).Size <> wanted Then item.Copy target, True
+    Else
+        item.Copy target, True
+    End If
+    If fso.GetFile(target).Size <> wanted Then WScript.Quit 1
+Next
+Set marker = fso.CreateTextFile("C:\E0\MSIVFY.OK", True)
+marker.Close
+""")
+    H.write(medium / 'MSI120.BAT',
+        '@echo off\nif not exist C:\\E0\\NUL md C:\\E0\n'
+        'if exist C:\\E0\\MSIVFY.OK del C:\\E0\\MSIVFY.OK\n'
+        'if exist C:\\E0\\MSIVFY.OK goto failed\n'
+        f'start /w cscript //nologo %XC%:\\MSI120.VBS %XC%:\\WDM120 {len(files)}\n'
+        'if not exist C:\\E0\\MSIVFY.OK goto failed\n'
+        'start /w regedit /s %XC%:\\MSI120.REG\n'
+        'start /w regedit /s %XC%:\\MSI.REG\n'
+        'echo E0 CHECK msi120-staged PASS>COM1\ngoto done\n'
+        ':failed\necho E0 CHECK msi120-staged FAIL>COM1\n:done\n')
+
+
 def family_run(a, s):
     sys.path.insert(0, str(GUESTS / 'matrix'))
     sys.path.insert(0, str(GUESTS / 'matrix9x'))
@@ -57,21 +100,10 @@ def family_run(a, s):
                 anchor = 'set XC=%1' if name.endswith('.BAT') else 'set "XC=%~1"'
                 if anchor not in text:
                     raise ValueError('family script lacks drive anchor: ' + name)
-                text = text.replace(anchor, anchor + '\nregedit /s %XC%:\\MSI.REG' + ('\ncall %XC%:\\MSI120.BAT' if nine else ''), 1)
-                H.write(p, text)
+                stage = 'call %XC%:\\MSI120.BAT' if nine else 'regedit /s %XC%:\\MSI.REG'
+                H.write(p, text.replace(anchor, anchor + '\n' + stage, 1))
             if nine:
-                supplement = Path(a.pkg) / 'wdm120'
-                if not list(supplement.glob('WKD*.SYS')):
-                    raise ValueError('missing WDM detector images')
-                shutil.copytree(supplement, medium / 'WDM120')
-                H.write(medium / 'MSI120.REG',
-                    'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WKW120]\n'
-                    '\"StaticVxD\"=\"C:\\\\WINDOWS\\\\SYSTEM\\\\WKW120\\\\WKW120.VXD\"\n')
-                H.write(medium / 'MSI120.BAT',
-                    '@echo off\nif exist C:\\E0\\MSIW120.ON goto done\n'
-                    'md C:\\WINDOWS\\SYSTEM\\WKW120\n'
-                    'copy %XC%:\\WDM120\\*.* C:\\WINDOWS\\SYSTEM\\WKW120\\ > C:\\E0\\MSICOPY.TXT\n'
-                    'regedit /s %XC%:\\MSI120.REG\necho x>C:\\E0\\MSIW120.ON\n:done\n')
+                stage_family_supplement(medium, Path(a.pkg) / 'wdm120')
             # Every start uses this row's processor count; a prepared HAL
             # base is selected by the wrapper rather than silently swapping it.
             self.p = dict(self.p, hw=list(self.p['hw']))
