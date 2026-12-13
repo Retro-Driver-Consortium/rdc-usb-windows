@@ -1,27 +1,33 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="952" viewBox="0 0 1000 952" role="img" aria-label="rdc-usb-windows architecture by system" aria-describedby="architecture-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="992" viewBox="0 0 1000 992" role="img" aria-label="rdc-usb-windows architecture by system" aria-describedby="architecture-desc">
 <desc id="architecture-desc">
 Setup, RDC USB Tree and the safe-removal mark service sit above four system columns.
-Windows 98 to 10 loads WDM drivers itself. Windows NT 3.1 to 4.0 and Windows 95
-use rdc-winwdm, installed first, with WDMHOST.SYS on NT and WINWDM.386 on 95.
-Client drivers share source and are built for each family. Their upper sides
-come from rdc-usb-function-drivers.
+Windows 98 to 10 loads WDM drivers itself; Windows 11 is not supported.
+Windows NT 3.1 to 4.0 and Windows 95 use rdc-winwdm, installed first, with
+WDMHOST.SYS on NT and WINWDM.386 on 95. Client drivers share source and are
+built for each family. Their upper sides come from rdc-usb-function-drivers.
 
 The three Windows columns share the x86 images of rdcuxhci.sys, rdcuehci.sys and
-rdcucm.sys where offered. The xHCI and EHCI drivers serve their root hubs and
-the hubs behind them. rdcucm.sys manages Thunderbolt and USB4 connections.
-On Windows 8, 8.1 and 10, Thunderbolt and USB4 are supported. The optional
-rdcuxhci.sys is unsupported there. Windows keeps its own USB 3 driver by default.
+rdcucm.sys where offered; x64 images of rdcuxhci.sys, rdcucm.sys and the
+networking miniports serve XP x64 to 64-bit 10. The xHCI and EHCI drivers serve
+their root hubs and the hubs behind them. rdcucm.sys manages Thunderbolt and
+USB4 connections. On Windows 8, 8.1 and 10, Thunderbolt and USB4 are supported.
+The optional rdcuxhci.sys is unsupported there. Windows keeps its own USB 3
+driver by default.
 
 rdcuusbd.sys provides usbd.sys on NT 3.1 to 4.0 and Windows 95 where needed.
 rdcuhlpr.sys serves x86 Windows 2000 to 10. RDCUPFW.VXD serves 95, 98 SE and
-ME, and RDCUPFW.SYS serves x86 Windows 2000 to 10. The rdcunet6.sys
-USB4 networking miniport serves Windows 8, 8.1 and 10.
+ME, and RDCUPFW.SYS serves x86 Windows 2000 to 10. The rdcunet.sys NDIS 5
+USB4 networking miniport serves 95 to 7, and rdcunet6.sys (NDIS 6.20)
+serves Windows 8, 8.1 and 10.
 
 rdc-usb-dos provides monolithic drivers for DOS and Windows 1 to 3.x,
 plus a separate Windows 95 driver. Its drivers and the RDC Windows host
 drivers share controller logic from rdc-usb-core. The Windows builds use
 the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
+
+The USB boot pieces, src/bootconv, src/ntboot and src/vxd/msbv, are in the
+tree but not in the download; they are planned for a later release.
 </desc>
 <style>
 .box { fill: #ffffff; stroke: #17212c; stroke-width: 1.4; }
@@ -41,28 +47,31 @@ the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
 .ah { fill: #17212c; }
 .colrule { stroke: #b7c2cd; stroke-width: 1; stroke-dasharray: 2 5; }
 </style>
-<rect x="0" y="0" width="1000" height="952" fill="#ffffff"/>
+<rect x="0" y="0" width="1000" height="992" fill="#ffffff"/>
 <defs>
 <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
 <path class="ah" d="M0 0 L10 5 L0 10 z"/>
 </marker>
 </defs>
 <!-- row 0: the programs of this repository -->
-<rect class="box" x="20" y="12" width="300" height="78" rx="3"/>
+<rect class="box" x="20" y="12" width="300" height="96" rx="3"/>
 <text class="tb" x="170" y="31" text-anchor="middle">Setup</text>
-<text class="tc" x="170" y="48" text-anchor="middle">SETUP.EXE, RDCUWIZ.EXE, RDCUSCR.EXE</text>
-<text class="tm" x="170" y="65" text-anchor="middle">src/installer installs the drivers</text>
-<text class="tm" x="170" y="80" text-anchor="middle">95 and NT 3.1 to 4.0 need rdc-winwdm first</text>
-<rect class="box" x="330" y="12" width="340" height="78" rx="3"/>
+<text class="tc" x="170" y="48" text-anchor="middle">SETUP.EXE, RDCUWIZ.EXE, RDCUWZ31.EXE</text>
+<text class="tc" x="170" y="63" text-anchor="middle">RDCUINST.EXE, RDCUSCR.EXE, RDCUFIN.EXE</text>
+<text class="tm" x="170" y="80" text-anchor="middle">src/installer; RDCUDI.EXE on 9x; x64 forms</text>
+<text class="tm" x="170" y="96" text-anchor="middle">95 and NT 3.1 to 4.0 need rdc-winwdm first</text>
+<rect class="box" x="330" y="12" width="340" height="96" rx="3"/>
 <text class="tb" x="500" y="31" text-anchor="middle">RDC USB Tree</text>
 <text class="tc" x="500" y="48" text-anchor="middle">RDCUTR31.EXE, RDCUTR32.EXE, RDCUTR64.EXE</text>
 <text class="tm" x="500" y="65" text-anchor="middle">src/tree: shows controllers, hubs and devices;</text>
 <text class="tm" x="500" y="80" text-anchor="middle">reads the drivers, writes the RdcUsb settings</text>
-<rect class="box" x="680" y="12" width="300" height="78" rx="3"/>
+<text class="tm" x="500" y="96" text-anchor="middle">tools\ also carries RDCUQUAL, from rdc-usb-core</text>
+<rect class="box" x="680" y="12" width="300" height="96" rx="3"/>
 <text class="tb" x="830" y="31" text-anchor="middle">Safe-removal mark service</text>
 <text class="tc" x="830" y="48" text-anchor="middle">RDCUMARK.EXE, RDCUMK64.EXE</text>
 <text class="tm" x="830" y="65" text-anchor="middle">src/wdm/mark: on 2000 to 10, keeps the</text>
 <text class="tm" x="830" y="80" text-anchor="middle">rdcucm.sys filter on a device behind a tunnel</text>
+<g transform="translate(0,18)">
 <!-- column separators -->
 <line class="colrule" x1="260" y1="100" x2="260" y2="246"/>
 <line class="colrule" x1="500" y1="100" x2="500" y2="246"/>
@@ -104,8 +113,8 @@ the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
 <!-- row 3: client drivers -->
 <rect class="shared" x="30" y="258" width="700" height="84" rx="3"/>
 <text class="tb" x="380" y="280" text-anchor="middle">One set of WDM 1.0 client drivers (rdc-usb-function-drivers)</text>
-<text class="t" x="380" y="298" text-anchor="middle">Storage, UAS, keyboard, mouse, serial and audio drivers are built from shared source for each family</text>
-<text class="tm" x="380" y="316" text-anchor="middle">The package carries them in USBDRV\ and the system folders.</text>
+<text class="t" x="380" y="298" text-anchor="middle">Storage and UAS, HID, serial, printer, audio, MIDI, video, network and more, from shared source</text>
+<text class="tm" x="380" y="316" text-anchor="middle">The package carries them in USBDRV\; storage and UAS sit beside the controller drivers.</text>
 <text class="tm" x="380" y="331" text-anchor="middle">src/wdm/class.commit pins the drivers. src/wdm/class holds the INFs for NT 3.1 to 4.0 and 95.</text>
 <rect class="box" x="750" y="258" width="220" height="96" rx="3"/>
 <text class="tb" x="860" y="280" text-anchor="middle">Monolithic drivers</text>
@@ -141,8 +150,8 @@ the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
 <text class="tm" x="845" y="430" text-anchor="middle">Plug and Play VxD</text>
 <text class="tm" x="845" y="445" text-anchor="middle">Never paired with 95 WDM</text>
 <text class="tm" x="758" y="486">Windows 3.x enhanced mode</text>
-<text class="tm" x="758" y="501">uses the rdc-usb-dos Phase 7</text>
-<text class="tm" x="758" y="516">driver (question 495)</text>
+<text class="tm" x="758" y="501">uses rdc-usb-dos's own</text>
+<text class="tm" x="758" y="516">enhanced mode driver</text>
 <!-- USB request arrows row3 -> row5 -->
 <line class="arrow" x1="232" y1="342" x2="232" y2="462" marker-end="url(#ah)"/>
 <text class="tm" x="226" y="460" text-anchor="end">URBs</text>
@@ -180,10 +189,11 @@ the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
 <rect class="box" x="470" y="580" width="248" height="60" rx="3"/>
 <text class="tc" x="594" y="598" text-anchor="middle">rdcunet.sys, rdcunet6.sys</text>
 <text class="tm" x="594" y="615" text-anchor="middle">USB4 networking via rdcucm.sys</text>
-<text class="tm" x="594" y="631" text-anchor="middle">NDIS 5, or NDIS 6 on 8, 8.1 and 10</text>
-<text class="tm" x="380" y="660" text-anchor="middle">On 98 to 10 Windows' own UHCI and OHCI drivers stay, and rdcuehci.sys is offered only</text>
-<text class="tm" x="380" y="676" text-anchor="middle">where the system has no EHCI driver of its own (98, ME, 2000 before SP4, XP as first released)</text>
-<text class="tm" x="380" y="692" text-anchor="middle">On 8, 8.1 and 10, rdcuxhci.sys is an unsupported option. Windows keeps its own USB 3 driver by default.</text>
+<text class="tm" x="594" y="631" text-anchor="middle">NDIS 5 on 95 to 7, NDIS 6.20 on 8 to 10</text>
+<text class="tm" x="380" y="656" text-anchor="middle">On 98 to 10 Windows' own UHCI and OHCI drivers stay, and rdcuehci.sys is offered only</text>
+<text class="tm" x="380" y="671" text-anchor="middle">where the system has no EHCI driver of its own (98, ME, 2000 before SP4, XP as first released)</text>
+<text class="tm" x="380" y="686" text-anchor="middle">x64 builds of rdcuxhci.sys, rdcucm.sys and the networking miniports serve XP x64 to 64-bit 10</text>
+<text class="tm" x="380" y="701" text-anchor="middle">On 8, 8.1 and 10, rdcuxhci.sys is an unsupported option. Windows 11 is not supported.</text>
 <!-- arrows to core -->
 <path class="arrow" d="M121 570 V575 M295 570 V575"/>
 <path class="arrow" d="M469 570 V575 H36 V734" marker-end="url(#ah)"/>
@@ -202,11 +212,14 @@ the pins in src/wdm/core.commit and src/wdm/ehci/core.commit.
 <text class="tm" x="508" y="864">registers</text>
 <rect class="hw" x="30" y="874" width="940" height="38" rx="3"/>
 <text class="t" x="500" y="898" text-anchor="middle">USB host controllers and the devices on them</text>
+<!-- in the tree, not in the download -->
+<text class="tm" x="500" y="932" text-anchor="middle">In the tree but not in the download: the USB boot pieces (src/bootconv, src/ntboot, src/vxd/msbv), planned for a later release</text>
 <!-- legend -->
-<rect class="shared" x="30" y="926" width="16" height="12" rx="2"/>
-<text class="tm" x="52" y="937">written once, shared</text>
-<rect class="shim" x="210" y="926" width="16" height="12" rx="2"/>
-<text class="tm" x="232" y="937">upper side (rdc-usb-function-drivers)</text>
-<rect class="host" x="480" y="926" width="16" height="12" rx="2"/>
-<text class="tm" x="502" y="937">rdc-winwdm, the maintainers' own, installed by the user first</text>
+<rect class="shared" x="30" y="948" width="16" height="12" rx="2"/>
+<text class="tm" x="52" y="959">written once, shared</text>
+<rect class="shim" x="210" y="948" width="16" height="12" rx="2"/>
+<text class="tm" x="232" y="959">upper side (rdc-usb-function-drivers)</text>
+<rect class="host" x="480" y="948" width="16" height="12" rx="2"/>
+<text class="tm" x="502" y="959">rdc-winwdm, the maintainers' own, installed by the user first</text>
+</g>
 </svg>

@@ -18,11 +18,17 @@ Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in rdc
 
 This is a community project with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
 
-**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
+**Contents:** [Architecture](#architecture) - [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
 *A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hub, camera USB Audio and a mouse.*
+
+## Architecture
+
+![rdc-usb-windows architecture](docs/architecture.svg)
+
+How the drivers, Setup and the tools fit together on each Windows, and what comes from rdc-winwdm, rdc-usb-function-drivers and rdc-usb-core: [Architecture](docs/architecture.md).
 
 ## Motivation
 
