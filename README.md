@@ -1,8 +1,13 @@
 # rdc-usb-windows
 
-rdc-usb-windows is a USB host controller driver (HCD) for UHCI/OHCI (USB 1.x), EHCI (USB 2.0), xHCI (USB 3.x) controllers for Win 95/98/ME, NT 3.1/3.5/3.51/4, 2000/XP/Vista/7. TB/USB4 available for Win 8/10.
+rdc-usb-windows is a USB host controller driver (HCD) for UHCI/OHCI (USB 1.x), EHCI (USB 2.0), xHCI (USB 3.x) controllers for 
 
-Windows 95 RTM and OSR2 and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported via rdc-winwdm, which you install first.
+* Win 95/98/ME
+* NT 3.1/3.5/3.51/4
+* 2000/XP/Vista/7
+* TB/USB4 available for Win 8/10.
+
+Windows 95 RTM and OSR2 and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported via [rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm).
 
 Supported:
 
@@ -14,19 +19,19 @@ Supported:
 - UAS (USB Attached SCSI) storage
 - Thunderbolt 2 and 3 and USB4 docks, enclosures and NVMe drives, through the connection manager
 
-Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in [rdc-usb-function-drivers](https://github.com/Retro-Driver-Consortium/rdc-usb-function-drivers); the package includes selected files from it. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
+Class and manufacturers' drivers (storage, UAS, HID, audio and more) are provided which have are stored in [rdc-usb-function-drivers](https://github.com/Retro-Driver-Consortium/rdc-usb-function-drivers)
 
-This is a community project with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
+DOS and Windows 1 to 3 will be covered by a future rdc-usb-dos.
 
 **Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
-*A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hub, camera USB Audio and a mouse.*
+*A ThinkPad P14s on Windows 98 SE with RDC USB stack. An NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port with USB 3.0 hub, storage, webcam, USB Audio and a mouse.*
 
 ## Motivation
 
-The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb](https://github.com/ages2001/WINUSB).
+The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/) and [WINUSB](https://github.com/ages2001/WINUSB).
 
 ## Which Windows and which controllers
 
@@ -62,7 +67,7 @@ The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb
 
 ### Downloads
 
-Each release is one download, `rdc-usb-windows-<version>.zip`. Use the folder for your Windows from [The package](#the-package). What changed: the [release notes](docs/using/release-notes.md).
+Each release is one download, `rdc-usb-windows-<version>.zip`.
 
 ### Requirements
 
@@ -75,7 +80,7 @@ Each release is one download, `rdc-usb-windows-<version>.zip`. Use the folder fo
 
 ### Install with SETUP.EXE
 
-1. On Windows 95 and Windows NT 3.1 to 4.0 only: install rdc-winwdm first, from the releases of [github.com/Retro-Driver-Consortium/rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm), and restart.
+1. On Windows 95 and Windows NT 3.1 to 4.0 only, install rdc-winwdm first, from the releases of [github.com/Retro-Driver-Consortium/rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm), and restart.
 2. Unzip the whole package.
 3. Double-click `SETUP.EXE` at the top (on 2000 and XP as an administrator, on Vista and later answer Yes when Windows asks).
 4. Choose what to install. Press F1 for help on any page. Nothing changes until you click Install on the Summary page.
@@ -136,17 +141,10 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 
 ## Known limitations
 
-The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues), [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues), [0.1.5.0](docs/using/release-notes-0.1.5.0.md#known-issues), [0.1.6.0](docs/using/release-notes-0.1.6.0.md#known-limits), [0.1.7.0](docs/using/release-notes-0.1.7.0.md#known-limits) and [0.1.8.0](docs/using/release-notes-0.1.8.0.md#known-limits).
-
-- 98 first edition: USB boot is for a later release.
-- 98 SE with RDC USB storage: unplugging a disk while
-  Windows is still writing to it can end in a blue screen and lost data.
-  Let copies finish, stop the disk in the USB Tree (Action > Safely Remove,
-  or `RDCUTR32 /eject "id=<instance id>"`), and unplug once its drive
-  letter is gone.
+- Win 9x with RDC USB storage: unplugging a disk while Windows is still writing to it can end in a blue screen and lost data.
+- USB4 networking: it does not work on Windows 95 or Windows 98 first edition yet.
+- NT 3.1 to 3.51, USB disk at startup: a USB disk attached while Windows starts does not get a drive letter. Plug the disk in after Windows has started. On NT 3.1, a disk unplugged and plugged in again gets no drive letter; restart Windows without the disk attached, then plug it in.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
-- 64-bit Vista to 10: keep test-signing mode on while the drivers are installed.
-- Windows 95 and NT 3.1 to 4.0: the limits of rdc-winwdm on each system; [list](#windows-95-and-windows-nt-31-to-40).
 
 ## Architecture
 
@@ -156,7 +154,7 @@ How the drivers, Setup and the tools fit together on each Windows, and what come
 
 ## Building
 
-The drivers use C without C++ or the C runtime, built on Windows with each system's toolchain. The scripts need Windows PowerShell 5.1, git and Python 3.
+The drivers are built on Windows with each system's toolchain. The scripts need Windows PowerShell 5.1, git and Python 3.
 
 | Target | Toolchain |
 |---|---|
