@@ -56,6 +56,7 @@ import qemuguest as q      # noqa: E402
 import run_e0              # noqa: E402
 import evaluate_e0 as EV   # noqa: E402
 import legs as L           # noqa: E402
+from rigcore import tree_report  # noqa: E402
 
 E0_GUEST = run_e0.GUEST_DIR
 M_GUEST = os.path.join(HERE, 'guest')
@@ -452,6 +453,9 @@ class Matrix(run_e0.Reading):
         self.prepare_install(m)
         self.prepare_legs(m)
         self.medium = m
+        if getattr(self.a, 'uas_copy', False):
+            from install import uas_copy
+            uas_copy.prepare(self, 'E0DATA')
         self.stick = os.path.join(self.dir, 'stick.qcow2')
         q.make_fat_image(self.qimg, src, self.stick)
         self.pkg = {}
@@ -466,6 +470,9 @@ class Matrix(run_e0.Reading):
     def qemu_args(self, tag):
         a = super().qemu_args(tag)
         a[a.index('-name') + 1] = 'mx-' + self.a.guest
+        if getattr(self.a, 'uas_copy', False) and self.cold_hub:
+            index = a.index('qemu-xhci,id=xh,p2=4,p3=0')
+            a[index] = 'qemu-xhci,id=xh,p2=4,p3=4'
         leg = self.cur_leg
         if leg and leg['kind'] == 'audio':
             # What reaches usb-audio's output, in the format it takes,
@@ -801,6 +808,10 @@ class Matrix(run_e0.Reading):
         self.note('unplugged %s: %s' % (what, q.hmp(self.qmp, 'info usb').strip().replace('\r\n', ' / ')))
 
     def on_line(self, l, w):
+        if getattr(self.a, 'uas_copy', False) and l == 'E0 WANT install-uas':
+            from install import uas_copy
+            uas_copy.attach(self)
+            return
         cd = re.fullmatch(r'E0 CD ([D-M])', l)
         if cd and self.cd_source and self.cd_drive is None:
             # A later drive can hold a copy of the same CABs.
@@ -903,6 +914,9 @@ class Matrix(run_e0.Reading):
                     'qemu_args': self.qemu_args('<tag>'), 'legs': self.plan,
                     'leg_boots': self.leg_boots(),
                     'ct_segments': dict(prev.get('ct_segments') or {}, **self.ct_segments)})
+        if getattr(self.a, 'uas_copy', False):
+            from install import uas_copy
+            rec['uas_copy'] = uas_copy.readback(self)
         failure = self.fixture_failure or fixture_failure(prev)
         if failure:
             rec['fixture_failure'] = failure
@@ -1107,6 +1121,7 @@ def evaluate(d):
         if r is None:
             nt.append('%s: no report' % k)
             continue
+        r = tree_report.xhci_log_text(r)
         v = ['%s=%s' % (n, ','.join(sorted(set(re.findall(r'\b' + n.replace('.', r'\.') + r'=([0-9A-Fa-f]{8})\b', r)))) or '-')
              for n in ('plat.facts', 'plat.wdm')]
         nt.append('%s (exit %s): %s' % (k, exits.get('report-' + k, '-'), ' '.join(v)))
@@ -1499,6 +1514,7 @@ def main():
     o.add_argument('--layout', choices=('qwerty', 'dvorak'))
     o.add_argument('--xhci98', help="the control reading: xHCI98's release folder (INSTALL.BAT at its top)")
     add_leg_args(o)
+    o.add_argument('--uas-copy', action='store_true', help='install-gate SuperSpeed copy on Windows Me')
     al = sub.add_parser('all')
     al.add_argument('--bases', required=True)
     al.add_argument('--package', required=True)

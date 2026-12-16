@@ -35,6 +35,8 @@
 # Edition and ME, where the IOS
 # port driver uses the WDM UAS front end (design record 0214).
 #
+# rdcun95.sys, x86: Windows 95 and the 98 FE fallback (record 0267).
+#
 # LIST                       SYSTEMS
 
 rdcuxhci.sys-x86.allow       98 FE, 98 SE, ME
@@ -43,3 +45,4 @@ rdcucm.sys-x86.allow         98 FE, 98 SE, ME
 rdcunet.sys-x86.allow        98 FE, 98 SE, ME
 rdcumsc.sys-x86.allow        98 FE, 98 SE
 rdcuas.sys-x86.allow         98 FE, 98 SE, ME
+rdcun95.sys-x86.allow       95 RTM, 95 OSR2, 95 + USB supplement, 95 OSR2.5, 98 FE

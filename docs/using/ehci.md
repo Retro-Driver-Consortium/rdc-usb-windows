@@ -28,7 +28,7 @@ For the controller, `rdcuehci.inf` matches `PCI\CC_0C0320` alone: the class code
 
 Where Windows' own INF names that class code (Windows 2000 SP4, Windows XP SP1 and later), Windows' driver wins every ranking: a controller found again, an unforced update and the Update Driver wizard's search all take it. On Windows 98 SE a ranking exists, but no tie-break by date or version is established; the installer does not rely on it: where NUSB's USB 2.0 part is present, nothing of this project's is offered or staged. (Design record 0015, section 6.2; `docs/design/notes-driver-ranking.md`.)
 
-**Draft wording.** The F6 floppy and its EHCI option are planned for release 2. Run the installer from within Windows. (Design record 0015, section 7.4.)
+The F6 floppy and its EHCI option are planned for release 2. Run the installer from within Windows. (Design record 0015, section 7.4.)
 
 Do not install it by hand on a system that has an EHCI driver of its own: where one is present, the installer offers nothing for EHCI, and Windows' own stack is the one to use.
 
@@ -68,9 +68,9 @@ Device Manager's view by connection is the tree Windows' own stack builds: the c
 
 The USB Tree walks the controller as it walks any controller: its root hub, each hub and each device under them, with the names matched by the controller's driver key. On Windows 98 SE and ME it opens the controller by `\\.\HCD<n>`; on Windows 2000 and XP by the alias `\\.\HCD<m>` or by the host controller interface. Under each controller this driver runs, whatever its type, the Tree shows a "Driver log (rdcuehci)" item: the driver's log, read through its log request (`IOCTL_RDCU_LOGX`), with the controller's type, PCI ID and state. The log is one for all the driver's controllers, so its lines are shown under the first and the others' items say so. The Tree's other requests (its query, holds, recovery state, firmware tables and snapshot) go only to a controller whose service is `rdcuxhci`. This driver refuses them, so an EHCI controller shows the connection tree, its driver log and what the pages read, and no other Tree-only state. The Tree does not scan `\\.\RDCUEHC<k>`; on Windows 2000 or XP a machine with more than ten USB host controllers is reached through the host controller interface. (Design record 0020, section 8; `src/wdm/ehci/rdcu_ehci_door.c`.)
 
-## Polling, not interrupts
+## Interrupts and polling
 
-The driver polls its controllers: it connects no interrupt, on any system, and it reads no `RdcUsbUseInterrupts`, so no setting gives it an interrupt. A value of that name has no effect on it. It checks each controller every 10 ms and its ports and hubs every 100 ms. The setting is documented in [Settings of the USB 2.0 controller driver](settings-ehci.md); the image's limits are in `src/wdm/ehci/README.md`, "Limits of this image".
+The installation writes `RdcUsbInterruptMode` as `0`. `rdcuehci.sys` offers three values. `0` is automatic and uses the default for the controller type. `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable. `2` polls every controller. The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`. With the default, EHCI uses its interrupt line when available on Windows 95, 98 SE, ME, 2000, XP and NT 3.1 to 4.0. UHCI and OHCI use polling on every system. Polling continues alongside the line as a backup. See [Settings of the USB 2.0 controller driver](settings-ehci.md).
 
 ## The driver's log
 
@@ -105,6 +105,13 @@ The statements in this list are from design record 0015, sections 4, 5.3, 6.1 an
 ## If a device is not found
 
 1. In Device Manager, find the controller, "USB 2.0 Enhanced Host Controller (RDC)". A controller that is disabled or shows a problem serves no device; enable it, or restart Windows if the device stays away (design record 0015, sections 3.1 and 5.3).
+   On Windows 95, 98 SE and Me, the driver takes over the USB 2 controller
+   only after Windows has finished starting. Until then, devices on the
+   USB 2 ports are served by the computer's USB 1 controllers where it has
+   them, and the USB 2 root hub and its devices appear once the take-over
+   has run. If the computer goes to sleep before that, the take-over is
+   cancelled: after wake, disable and enable the controller in Device
+   Manager, or restart Windows.
 2. Look under the companion controller as well as under the EHCI controller. A full- or low-speed device on a root port is handed to a companion where one exists, and Windows' own driver names it there; devices behind a high-speed hub remain under EHCI. A device that was attached at the install or at the driver's start was unplugged and plugged back once; unplug and plug it again if it did not return (design record 0015, section 5.2).
 3. On a controller with no companions, a full- or low-speed device on a root port is not served. Put a USB 2.0 hub on the controller, or use a port of a controller that has companions (design record 0015, section 4).
 4. On Windows ME, a read from a USB disk can wait and not end, and disabling the controller with a USB disk mounted can stop the system (`docs/issues/0016-me-usb-ehci-stick-read-not-queued.md`; `docs/issues/0020-me-hang-at-controller-disable-stick-mounted.md`). Unplug USB disks before disabling the controller, and restart Windows after a read that does not end.

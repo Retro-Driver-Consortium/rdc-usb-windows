@@ -41,6 +41,10 @@ SHOW_FIELD = re.compile(r'^(description|friendly name|manufacturer|service|locat
 CONTROLLER_START = re.compile(r'controller start: registers at ([0-9A-Fa-f]{8}), (\d+) bytes(?: of (memory|ports))?')
 FOUND = re.compile(r'found (UHCI|OHCI|EHCI) at ([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2})\.(\d) \(([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})\)')
 STARTED = re.compile(r'([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2})\.(\d) \(([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})\): started, (\d+) ports')
+INTERRUPT_LIVE = re.compile(r'^(?:usbnt: )?00:1d\.7: interrupt live\r?$', re.M)
+INTERRUPT_COUNTS = re.compile(
+    r'^(?:usbnt: )?interrupts: (\d+) claims, \d+ declines, \d+ DPC queues; '
+    r'DPC polls: (\d+) by interrupt, \d+ by timer, \d+ by release, \d+ gate misses\r?$', re.M)
 NO_FUNCTION = 'no UHCI, OHCI or EHCI function has its registers at'
 CHECK_LINE = re.compile(r'^EH CHECK (\S+) (PASS|FAIL)(?: (.*))?$')
 EXIT_LINE = re.compile(r'^EH EXIT (\S+) (-?\d+)$')
@@ -454,6 +458,29 @@ def evaluate(rec):
         put('logdoor', bool(m) and int(m.group(1)) > 0 and m.group(2) == '0',
             m.group(0) if m else (lx.strip().splitlines() or ['?'])[-1][:120])
 
+    if rec.get('poll_only'):
+        setting = checks.get('poll-setting')
+        written = bool(setting and setting[0] == 'PASS')
+        polled = 'polled: RdcUsbInterruptMode' in lx
+        put('polled-fallback', written and polled,
+            'guest wrote the driver-key DWORD and the controller log confirmed polling' if written and polled
+            else 'missing successful registry write or controller poll reason')
+    elif flavour == 'release':
+        put('interrupt-live', None, 'not read: the release flavour writes no log')
+    else:
+        boot = rec.get('read_boot')
+        text = (debugs.get(boot) or '') if boot else ''
+        live = bool(INTERRUPT_LIVE.search(text))
+        # The ICH9 rig starts only the EHCI under rdcuehci, as ehci-log
+        # checks above. The watch prints driver-wide counts.
+        delivered = any(int(m.group(1)) > 0 and int(m.group(2)) > 0
+                        for m in INTERRUPT_COUNTS.finditer(text))
+        put('interrupt-live', live and delivered, '%s: %s; %s' % (
+            boot or 'no read boot',
+            '00:1d.7 interrupt live' if live else 'missing 00:1d.7 interrupt live',
+            'positive claims and interrupt DPC polls' if delivered
+            else 'no count sample with positive claims and interrupt DPC polls'))
+
     # 9. Design record 0255: the USB Tree's rdcuehci tab, read where the
     # rig put the Tree on the medium (--tree).
     if rec.get('tree'):
@@ -466,7 +493,7 @@ def evaluate(rec):
 
 TREE_TAB = 'USB 2.0 and 1.1 (rdcuehci)'
 TREE_ROWS = ('RdcUsbForceBulkOnly', 'RdcUsbBulkOnlyOwnId', 'RdcUsbVendorConfig', 'RdcUsbUsb3Hubs',
-             'RdcUsbHubMultiTt', 'RdcUsbDisableControllers', 'RdcUsbOhciOutPackets')
+             'RdcUsbHubMultiTt', 'RdcUsbDisableControllers', 'RdcUsbOhciOutPackets', 'RdcUsbInterruptMode')
 # RdcUsbLogVerbosity is the tab's row too, but out of the list (TRS_VIEW_OUT): the Logging level window sets it.
 
 
@@ -777,11 +804,12 @@ def tree_settings(logs, exits):
 
 
 def verdict(res):
-    """0 every check passed, 2 the reading ended and a check failed or was
-    not read, 1 it did not reach its end."""
+    """0 every required check passed, 2 the reading ended and a required
+    check failed or was not read, 1 it did not reach its end."""
     if not res.get('ended', {}).get('ok'):
         return 1
-    return 0 if all(c['ok'] for c in res.values()) else 2
+    return 0 if all(c['ok'] for n, c in res.items()
+                    if not (n == 'interrupt-live' and c['ok'] is None)) else 2
 
 
 def summary(res):

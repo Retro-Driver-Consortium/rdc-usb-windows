@@ -136,6 +136,8 @@ if ($dirty.Count -gt 0) {
 $own = @(Get-ChildItem -LiteralPath $ehci -File | Where-Object {
         $_.Extension -in @(".c", ".h", ".rc") -or $_.Name -in @("sources", "makefile") })
 $own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdcu_version.h"))
+# The start-failure record's layout and builder (design record 0261).
+$own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdcu_sfr.h"))
 # The controller's \DosDevices names, their pure half, built by path from
 # src\wdm (design record 0020, section 3.1).
 $own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_dname.c"))

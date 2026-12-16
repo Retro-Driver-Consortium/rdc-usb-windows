@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inf_media import LINE_CHARS, SPACE, absolute_folder, projected_matches
 from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
                            image_version, inf_version, package_problem, unchanged_files)
-from profiles import disks, drivers, previous_bindings, replacement_files
+from profiles import disks, drivers, previous_bindings, release_path, replacement_files
 
 OLD = re.compile(r"(?:xhci(?:98|uas|hlpr|msi)\w*|stor98\w*)", re.I)
 DRIVER_VER_VALUE = re.compile(rb"^[ \t]*DriverVer[ \t]*=[ \t]*(.*)", re.I)
@@ -213,22 +213,30 @@ def inf_matches(package, path, got, folders, *, previous=None):
     if path == "98-me/rdcuxhci.inf":
         projections.extend(folders)
     # The 9x offer list stages function drivers in INST_9X_OFFER_DIR.
-    if re.fullmatch(r"usbdrv/(?!bot/|storage/)[^/]+/98-me/(?!readme\.)[^/]+\.inf", path):
+    family_path = path.removeprefix("usbdrv/uas/")
+    uas_9x = family_path in ("98-me/rdcuas.inf", "98-me/rdcuasio.inf")
+    if uas_9x or re.fullmatch(r"usbdrv/(?!bot/|storage/)[^/]+/98-me/(?!readme\.)[^/]+\.inf", path):
         projections.extend(folder.rstrip(b"\\") + b"\\USBDRV\\98-ME" for folder in folders)
+    if uas_9x and path == family_path:
+        # Setup's per-kind UAS offer is USBDRV\uas\98-me even for files from 98-me in the ZIP.
+        projections.extend(folder.rstrip(b"\\") + b"\\USBDRV\\uas\\98-me" for folder in folders)
     matches = (got == expected or
                any(projected_matches(expected, got, folder) for folder in projections) or
-               (path == "usbdrv/uas/98-me/rdcuasio.inf" and got == late_uas_bridge_inf(expected)) or
-               (path == "usbdrv/uas/98-me/rdcuas.inf" and
+               (family_path == "98-me/rdcuasio.inf" and got == late_uas_bridge_inf(expected)) or
+               (family_path == "98-me/rdcuas.inf" and
                 got == late_inf(expected, b"uas.dev", b"uas.copyfiles")))
     if matches:
         version = inf_version(expected)
         return version is not None and inf_version(got) == version
-    if previous is None or path not in previous.inventory:
+    if previous is None:
+        return False
+    old_path = release_path(path, previous.inventory)
+    if old_path not in previous.inventory:
         return False
     candidate_inf = inf_without_driver_ver_value(expected)
     return (candidate_inf is not None and
-            candidate_inf == inf_without_driver_ver_value(previous.read(path)) and
-            inf_matches(previous, path, got, folders))
+            candidate_inf == inf_without_driver_ver_value(previous.read(old_path)) and
+            inf_matches(previous, old_path, got, folders))
 
 
 def identity(root, package, role, node, folders, *, previous=None):
@@ -357,7 +365,8 @@ def stale_free(root, previous, candidate, roles, nodes, folders):
                 unread = True
             elif not inf_matches(candidate, role.inf, got, folders):
                 return False
-            if role.image and previous.inventory.get(role.image) != candidate.inventory.get(role.image):
+            old_image = release_path(role.image, previous.inventory)
+            if role.image and previous.inventory.get(old_image) != candidate.inventory.get(role.image):
                 image = blob(root, node.image_blob)
                 if not image:
                     unread = True
@@ -464,11 +473,14 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
     after = snapshot(root, "B")
     if after is None:
         return checks
-    final = {r.role: role_nodes(after, r) for r in roles}
+    candidate_roles = {row.role: row for row in drivers(name, candidate)}
+    # Keep the row even when the candidate omits it, so identity fails on its missing files.
+    final_roles = [candidate_roles.get(row.role, row) for row in roles]
+    final = {r.role: role_nodes(after, r) for r in final_roles}
     # Windows 2000 and XP can replace the image in place and retain the bound INF.
     previous_inf = previous if leg["os"] in ("xp", "2000") else None
     replaced = {}
-    for role in roles:
+    for role in final_roles:
         earlier = {n.instance: n for n in baseline[role.role]}
         current = {n.instance: n for n in final[role.role]}
         replaced[role.role] = (earlier.keys() == current.keys() and
@@ -498,14 +510,14 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
             notes.append("candidate-only binding not established for " + row.role)
         replacement = all_read((replacement, fresh))
     if nine:
-        replacement = all_read((replacement, consumed(root, roles)))
+        replacement = all_read((replacement, consumed(root, final_roles)))
     if name == "10x64-restage":
         probe = root / "logs" / "BNOUS.TXT"
         no_rdc_uas = None if not probe.is_file() else read_text(probe).strip() == "0 0"
         checks["inbox-uas-retained"] = all_read((replaced["uas"], no_rdc_uas, not any(
             node.service == "rdcuas" for node in after.values())))
     checks["old-drivers-replaced"] = replacement
-    checks["no-leftover-bindings"] = stale_free(root, previous, candidate, roles, after, candidate_folders)
+    checks["no-leftover-bindings"] = stale_free(root, previous, candidate, final_roles, after, candidate_folders)
     if "uas-driver-replaced" in checks:
         checks["uas-driver-replaced"] = replaced["uas"]
     if "uas-bridge-replaced" in checks:

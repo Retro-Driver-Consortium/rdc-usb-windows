@@ -111,10 +111,10 @@ $w3 = "/nologo /W3 /WX /O2" + $(if ($Defines -ne "") { " /D$Defines" } else { ""
 if ($ReleaseScope -eq "98-up") { $w3 += " /DRDCU_SCOPE_98UP /Gy" }
 if ($ReleaseScope -eq "noboot") { $w3 += " /DRDCU_SCOPE_NOBOOT" }
 $wlibs = "user32.lib gdi32.lib advapi32.lib comctl32.lib comdlg32.lib shell32.lib"
-$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_ntwf.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_wpa.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_unj.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
+$common = @("rdcu_inst_eng.c", "rdcu_inst_silent.c", "rdcu_inst_core.c", "rdcu_inst_bootp.c", "rdcu_inst_bdk.c", "rdcu_inst_bdkw.c", "rdcu_inst_btm.c", "..\bootconv\rdcubcp.c", "..\bootconv\rdcubio.c", "..\ntboot\rdcubtp.c", "rdcu_inst_ej9x.c", "rdcu_inst_x98.c", "rdcu_inst_x98w.c", "rdcu_inst_left.c", "rdcu_inst_leftw.c", "rdcu_inst_wwdm.c", "rdcu_inst_wwdmw.c", "rdcu_inst_w95.c", "rdcu_inst_w95w.c", "rdcu_inst_nt.c", "rdcu_inst_ntw.c", "rdcu_inst_ntwf.c", "rdcu_inst_nusb.c", "rdcu_inst_stk.c", "rdcu_inst_cls.c", "rdcu_inst_vid.c", "rdcu_inst_pdr.c", "rdcu_inst_ext.c", "rdcu_inst_parts.c", "rdcu_inst_safe.c", "rdcu_inst_safew.c", "rdcu_inst_una.c", "rdcu_inst_unaw.c", "rdcu_inst_jrn.c", "rdcu_inst_jrnw.c", "rdcu_inst_unj.c", "rdcu_inst_upg.c", "rdcu_inst_upgw.c", "rdcu_inst_trkey.c", "rdcu_inst_trkeyw.c")
 
 if ($ReleaseScope -eq "98-up") {
-    $common = @($common | Where-Object { $_ -notmatch '^rdcu_inst_(w95w?|wwdmw?|ntw?|ntwf|wpa)\.c$' })
+    $common = @($common | Where-Object { $_ -notmatch '^rdcu_inst_(w95w?|wwdmw?|ntw?|ntwf)\.c$' })
 }
 
 function New-InstallerTable {

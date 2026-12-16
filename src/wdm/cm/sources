@@ -157,8 +157,8 @@ SOURCES=cm_vals.c      \
 # marker check and packaging refusals apply to this binary: release and
 # qemu (debug was retired with task 45.45, design record 08 section 14). The
 # qemu flavour is a checked build and carries cm_log.c's port-0xE9 mirror of
-# the log emission (decision D12), whose WRITE_PORT_UCHAR import is a qemu
-# row, and the DebugView sink forced on (cm_log.c, #if DBG).
+# the log emission (decision D12), using OUT directly on x86, and forces
+# the DebugView sink on (cm_log.c, #if DBG).
 #
 # NTNOFPO: the release flavour keeps frame pointers on the MSVC 6.0 x86
 # build (/Oy- and FPO=0; the Windows 2000 DDK's i386mk.inc reads it after

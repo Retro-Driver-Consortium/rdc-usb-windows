@@ -354,6 +354,10 @@ Add-PlanStep "P" "arrival manifest check" { Invoke-Step "arrival manifest check"
 Add-PlanStep "P" "platform check" { Invoke-Step "platform check" (Join-Path $PSScriptRoot "check-platform.ps1") @("-Root", $Root) }
 Add-PlanStep "P" "settings check" { Invoke-Step "settings check" (Join-Path $PSScriptRoot "check-settings.ps1") (@("-Root", $Root) + $coreArgs) }
 
+if ($SourceChecksOnly) {
+    Add-PlanStep "P" "native NDIS check" { Invoke-Step "native NDIS check" (Join-Path $PSScriptRoot "check-no-winwdm-ndis.ps1") @("-Root", $Root) }
+}
+
 if (-not $SourceChecksOnly) {
     # rdc-usb-core's host tests (task 0.6), run from the core checkout this build
     # is routed to, every test built again (RDCU_REBUILD, as the core's own build
@@ -407,12 +411,12 @@ if (-not $SourceChecksOnly) {
         # The place each folder's toolchain is called from, into out\<folder>\.
         if ($folder -eq "src/wdm") {
             $script:WdmPinned = $true
-            Add-PlanStep "P" "build src/wdm: rdcuxhci.sys, x86 and amd64, and rdcuhlpr.sys, x86; release and qemu" {
+            Add-PlanStep "P" "build src/wdm: rdcuxhci.sys, x86 and amd64, rdcuhlpr.sys, x86, and networking; release and qemu" {
                 param($d)
                 Write-FolderHeader $d
                 $c = Get-Pinned "src\wdm\core.commit" $coreRoot -Say
                 if ($script:PinFailed) { $script:StepRc = 1; return }
-                Invoke-Step "build src/wdm: rdcuxhci.sys, x86 and amd64, and rdcuhlpr.sys, x86; release and qemu" (Join-Path $PSScriptRoot "build-wdm.ps1") @("-Root", $Root, "-CoreDir", $c)
+                Invoke-Step "build src/wdm: rdcuxhci.sys, x86 and amd64, rdcuhlpr.sys, x86, and networking; release and qemu" (Join-Path $PSScriptRoot "build-wdm.ps1") @("-Root", $Root, "-CoreDir", $c)
             } -Env $dated -Weight 80 -Data $data -Lock "w2kddk;wdk71"
             if ($ReleaseScope -ne "98-up") {
                 Add-PlanStep "P" "build the Windows 95 property-page provider" {
@@ -596,6 +600,7 @@ if (-not $SourceChecksOnly) {
         $afterBuilds = "P"
     }
     Add-PlanStep "P" "names check" { Invoke-Step "names check" (Join-Path $PSScriptRoot "check-names.ps1") @("-Root", $Root) } -Env $dated
+    Add-PlanStep "P" "native NDIS check" { Invoke-Step "native NDIS check" (Join-Path $PSScriptRoot "check-no-winwdm-ndis.ps1") @("-Root", $Root) } -Env $dated
     Add-PlanStep "P" "path check" {
         $later = Get-LaterCoreArgs
         if ($script:PinFailed) { $script:StepRc = 1; return }

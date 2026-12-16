@@ -57,3 +57,12 @@ None new. Question 485 (rdc-winwdm) is decided; its two wordings are entered in 
 ## 7. Order of work
 
 1. This record. 2. The pure unit and its host suite. 3. The engine's read and the plan's and the Summary's line. 4. The build and the import check. The line needs no guest reading beyond the installer's own (it reads two well-known marks and writes nothing), so none is planned here.
+
+## 8. Removal before release
+
+The maintainers removed the installer line before release because rdc-winwdm
+v1.4 removes its WPA supplicant. The line and its marker checks are no longer
+built. The other plan and Summary entries keep their order and numbering.
+
+Verify the Windows 95 and NT installer routes, the rdc-winwdm detection and
+the wizard with the targeted host suites.

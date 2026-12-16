@@ -282,8 +282,36 @@ typedef struct _CM_COUNTERS {
     ULONG LcGo2Sx;          /* record 22 11.1.7: the ICL row's GO2SX sent  */
 } CM_COUNTERS;
 
+/* Nonpaged for the lifetime of the FDO. Log readers can hold a spin
+ * lock, and the query object drops its references before this is freed. */
+typedef struct _CM_NHI_STORAGE {
+    /* LogLock guards the ring and head. LogEmit is the drain's own
+     * scratch, used by the thread or by PnP after the thread has ended. */
+    XHCI_LOG Log;
+    UCHAR LogHead[CM_LOG_HEAD_BYTES];
+    UCHAR LogEmit[XHCI_LOG_RING_BYTES];
+
+    /* Protocol state and the thread's action workspace. */
+    TBT_ICM Icm;
+    TBT_U4CM U4;
+    TBT_U4_ACTION U4Batch[TBT_U4_ACTION_QUEUE];
+    /* The status record for the install tool's viewer (cm_statos.c,
+     * design record 24 section 3). */
+    CM_STATUS_PUB StatusPub;
+
+    /* The thread builds these answers before publishing them. */
+    UCHAR QueryExt[CM_ST_MAX_ROUTERS * CM_Q_EXT_BYTES];
+    UCHAR QueryBuf[CM_Q_BUILD_MAX];
+    UCHAR QueryLast[CM_Q_BUILD_MAX];    /* for content generation     */
+    UCHAR MarksBuf[CM_QM_MAX_BYTES];    /* the marks answer, thread-owned */
+    UCHAR NetQBuf[CM_QN_MAX_BYTES];     /* the networking answer, the same
+                                           (record 35 section 17)       */
+    UCHAR QueryCtr[CM_QL_CTR_MAX];
+} CM_NHI_STORAGE, *PCM_NHI_STORAGE;
+
 typedef struct _CM_NHI {
     CM_COMMON Common;
+    PCM_NHI_STORAGE Big;
     /* What the matched NHI's ids say (CmClassifyIds) and the profile
      * they choose (CmProfileFor), at AddDevice. Both zero where the ids
      * are not read (Windows 98 SE and ME). The start reads the ids from
@@ -346,7 +374,6 @@ typedef struct _CM_NHI {
     /* Guards Log: the connection-manager thread appends beside the PnP
      * and power paths. */
     KSPIN_LOCK LogLock;
-    XHCI_LOG Log;
     /* Task 46.13 (record 21 section 8.2), under LogLock: the last stamp's
      * clock and the bytes since its start (CM_LOG_STAMP_FORCE after a
      * drain); the head of the first connection, armed at the first
@@ -356,7 +383,6 @@ typedef struct _CM_NHI {
     ULONG LogHeadArmed;
     ULONG LogHeadFull;
     ULONG LogHeadBytes;
-    UCHAR LogHead[CM_LOG_HEAD_BYTES];
 
     /* The NHI as configuration space names it, read at start. */
     ULONG Vendor;
@@ -389,7 +415,6 @@ typedef struct _CM_NHI {
     ULONG ClockMs;          /* the millisecond clock TBT_HOST.NowMs reads */
     ULONG StepUs;           /* cmClockUs at the host waits' last step     */
     TBT_RING Ring;
-    TBT_ICM Icm;
     /* The common buffer's size: the ICM's ten-entry rings, or the USB4
      * profile's sixteen (cm_pool.c). */
     ULONG DmaBytes;
@@ -403,7 +428,6 @@ typedef struct _CM_NHI {
      * next drain to take the learning baseline again after a path proven
      * closed. U4Batch is one drain's actions, off the stack. */
     ULONG U4On;
-    TBT_U4CM U4;
     TBT_U4_CONFIG U4Cfg;
     /* Record 22 section 9.4: the earlier instance's record, taken from its
      * slot at the start with the ids it was written under. */
@@ -459,7 +483,6 @@ typedef struct _CM_NHI {
         ULONG ClosedGen;
     } U4Infer;
     ULONG U4BatchCount;
-    TBT_U4_ACTION U4Batch[TBT_U4_ACTION_QUEUE];
     /* Per USB4 port, the connection generation whose PCIe path the
      * statement upcall saw proven closed (bit n-1 of U4ClosedValid for
      * port n): a TUNNEL_UP of that generation still queued is stale. */
@@ -652,9 +675,6 @@ typedef struct _CM_NHI {
      * 45.22). */
     CM_RIRQ_DRV Rirq;
 
-    /* The status record for the install tool's viewer (cm_statos.c,
-     * design record 24 section 3). */
-    CM_STATUS_PUB StatusPub;
     /* The 9x bus numbering's last attempt (record 21 section 6.1.1),
      * copied in by the CONFIGMG worker and written by the thread to the
      * hardware key's RdcUsbCmBridgeDiag (REG_BINARY, CM_BRDIAG_WORDS
@@ -681,8 +701,7 @@ typedef struct _CM_NHI {
     /* The query device (cm_qryos.c, design record 25 section 4): set and
      * cleared by the PnP path alone, cleared only once the thread has
      * ended; the epoch, location and instance id taken at its creation;
-     * QueryBuf and QueryExt the thread's own, the answer it builds before
-     * publishing it into the device's extension. */
+     * the thread builds answers in Big before publishing them. */
     PDEVICE_OBJECT QueryDev;
     ULONG QueryIndex;
     ULONG QueryUnlinked;
@@ -691,18 +710,11 @@ typedef struct _CM_NHI {
     ULONG QueryBdf;
     ULONG QueryIdBytes;
     char QueryId[CM_Q_ID_MAX];
-    UCHAR QueryExt[CM_ST_MAX_ROUTERS * CM_Q_EXT_BYTES];
-    UCHAR QueryBuf[CM_Q_BUILD_MAX];
-    ULONG QueryLastBytes;   /* the answer last published, for its content */
-    UCHAR QueryLast[CM_Q_BUILD_MAX];    /* generation                    */
-    UCHAR MarksBuf[CM_QM_MAX_BYTES];    /* the marks answer, thread-owned */
-    UCHAR NetQBuf[CM_QN_MAX_BYTES];     /* the networking answer, the same
-                                           (record 35 section 17)       */
+    ULONG QueryLastBytes;   /* length of Big->QueryLast */
     /* The counters' text for the log answer (record 25 section 4.5), the
      * thread's own, built after each pass and published with the answer. */
     ULONG QueryCtrBytes;
     ULONG QueryCtrCut;
-    UCHAR QueryCtr[CM_QL_CTR_MAX];
     /* The firmware tables this start's handover discovery kept (task
      * 46.21, cm_oscos.c; record 32 section 12.8.14): the body of the
      * query device's CM_QA_IOCTL answer and its state, set on the start's
@@ -714,11 +726,8 @@ typedef struct _CM_NHI {
     ULONG QaState;          /* CM_QA_S_*; 0 nothing looked for            */
     ULONG QaOutcome;
     ULONG QaFlags;
-    /* Log.BytesDropped at the last drain for emission (cm_log.c), under
-     * LogLock; and the ring as that drain took it, the emitter's own (one
-     * emitter at a time: the thread, or the PnP path once it has ended). */
+    /* Log.BytesDropped at the last drain for emission, under LogLock. */
     ULONG LogDroppedEmitted;
-    UCHAR LogEmit[XHCI_LOG_RING_BYTES];
     /* The 9x eject asked of this driver and the 9x statement decision
      * (cm_ejectos.c, task 43.18): this start's share; the transactions
      * themselves are that file's image-static records. */
@@ -1083,6 +1092,14 @@ typedef struct _CM_FILTER {
                                under cmRegLock (the location rule)         */
     ULONG PrBusValid;
 } CM_FILTER, *PCM_FILTER;
+
+/* IoCreateDevice records the object plus extension size in a USHORT. */
+XHCI_C_ASSERT(cm_nhi_extension_fits, sizeof(CM_NHI) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
+XHCI_C_ASSERT(cm_common_extension_fits, sizeof(CM_COMMON) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
+XHCI_C_ASSERT(cm_filter_extension_fits, sizeof(CM_FILTER) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
+XHCI_C_ASSERT(cm_member_extension_fits, sizeof(CM_MEMBER) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
+XHCI_C_ASSERT(cm_netpdo_extension_fits, sizeof(CM_NETPDO) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
+XHCI_C_ASSERT(cm_query_extension_fits, sizeof(CM_QUERY_DEV) + sizeof(DEVICE_OBJECT) <= 0xFFFFUL);
 
 /*
  * The wake power-up (design record 21 section 6.3.1, task 49.46). The
@@ -1541,6 +1558,13 @@ VOID CmReadOldNt(VOID);
  * CmPageVersion alone; CmOldNt keeps its own meaning. Written once by
  * DriverEntry with CmReadOldNt, read after. */
 extern ULONG CmHostedNt;
+/* Fixed in DriverEntry. */
+extern BOOLEAN CmVmmHosted;
+extern BOOLEAN CmWin98Fe;
+#if defined(_X86_)
+ULONG CmVmmVersion(VOID);
+BOOLEAN CmVmmHasHost(VOID);
+#endif
 /* The kernel's shared data page's version, the one way this image reads
  * the page (design record 0025, section 5): 1 with *major and *minor set
  * on the NT kernel by fact (RdcuPlatIsNt) when CmOldNt is 0; else 0 and
@@ -1666,9 +1690,17 @@ VOID CmDmaCommonFree(PCM_NHI nhi, ULONG bytes, ULONG pa, PVOID va);
 
 /* cm_net.c (design record 35 sections 5 and 6, task 45.59). */
 VOID CmNetInit(PCM_NHI nhi);
+VOID CmNetOrdinalInit(VOID);
+VOID CmNetOrdinalTake(PCM_NHI nhi);
+VOID CmNetOrdinalRelease(PCM_NHI nhi);
+/* PASSIVE_LEVEL, NHI thread only, no lock held at entry. */
+BOOLEAN CmNetMboxActive(PCM_NHI nhi);
+VOID CmNetMboxWork(PCM_NHI nhi);
+VOID CmNetMboxStop(PCM_NHI nhi);
 VOID CmNetBindOps(PCM_NHI nhi, BOOLEAN fw);
 VOID CmNetPass(PCM_NHI nhi);
-VOID CmNetAck(PCM_NHI nhi);
+ULONG CmNetApplyRequest(PCM_NHI nhi);
+VOID CmNetAck(PCM_NHI nhi, ULONG request);
 VOID CmNetStopWork(PCM_NHI nhi);
 VOID CmNetMemFree(PCM_NHI nhi);
 /* The ring interrupt's DPC, on a claim while the data ring's cause is

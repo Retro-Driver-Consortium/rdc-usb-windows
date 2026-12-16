@@ -38,11 +38,17 @@ KERNEL32.DLL!CreateEventA   all
 KERNEL32.DLL!CreateFileA   all
 KERNEL32.DLL!CreateFileMappingA   all
 KERNEL32.DLL!CreateMutexA   all
+KERNEL32.DLL!CreatePipe       all   Collection output pipe self-test
+KERNEL32.DLL!PeekNamedPipe   all   Drain the self-test pipe before closing it
+KERNEL32.DLL!DuplicateHandle all   Snapshot cancellation owns its own handle
+KERNEL32.DLL!InterlockedExchange all   Transfer the published snapshot handle
 KERNEL32.DLL!CreateProcessA   all
 KERNEL32.DLL!CreateThread   all
 KERNEL32.DLL!DeleteFileA   all
 KERNEL32.DLL!DeviceIoControl   all
 KERNEL32.DLL!EnterCriticalSection   all
+KERNEL32.DLL!FindClose   all   Fixed diagnostics destination tags
+KERNEL32.DLL!FindFirstFileA   all   Fixed diagnostics destination tags
 KERNEL32.DLL!ExitProcess   all
 KERNEL32.DLL!FlushFileBuffers   all
 KERNEL32.DLL!FreeLibrary   all
@@ -110,6 +116,8 @@ KERNEL32.DLL!RtlUnwind   all
 KERNEL32.DLL!SetEndOfFile   all
 KERNEL32.DLL!SetEnvironmentVariableA   all
 KERNEL32.DLL!SetErrorMode   all
+KERNEL32.DLL!OpenProcess      all   Inherit the collector process handle
+KERNEL32.DLL!WaitForMultipleObjects all   Watch the collector and its stop event
 KERNEL32.DLL!SetEvent   all
 KERNEL32.DLL!SetFilePointer   all
 KERNEL32.DLL!SetHandleCount   all

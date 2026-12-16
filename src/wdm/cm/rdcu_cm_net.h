@@ -53,6 +53,8 @@
 #define CM_NET_RES_WAIT_MS      1000UL  /* a reservation held: logged after */
 #define CM_NET_ACK_MS           5000UL  /* Open and Close: the thread's pass */
 #define CM_NET_CB_WAIT_MS       5000UL  /* Close: a callback running, logged */
+#define CM_NET_MBOX_RETRY_MS 250UL
+#define CM_NET_MBOX_REPORT_LIMIT 21UL /* initial request and 20 retries */
 #define CM_NET_REF_WAIT_MS      2000UL  /* a removal: the interface's holds  */
 
 struct _CM_NHI;
@@ -60,11 +62,15 @@ struct _CM_NHI;
 /* The network PDO's extension. */
 typedef struct _CM_NETPDO {
     CM_COMMON Common;       /* Kind CM_KIND_NETPDO; Pdo and Lower NULL     */
-    KSPIN_LOCK Lock;        /* guards Gate, RemoveComplete and RemoveEpoch */
+    KSPIN_LOCK Lock;        /* guards Gate and the PDO start/remove state */
     CM_NETR_GATE Gate;      /* the way to the NHI (struct _CM_NHI *),      */
                             /* closed by whichever removal unlinks it      */
     LONG Refs;              /* interface holds, interlocked outside Lock  */
+    BOOLEAN ReportAck;     /* PnP reached the native PDO (Lock)        */
     ULONG Started;
+    BOOLEAN Stopped;        /* PnP revoked admission since START (Lock) */
+    BOOLEAN SurpriseRemoved; /* surprise removal until REMOVE/START (Lock) */
+    BOOLEAN InterfaceOpen;  /* successful Open awaiting its Close (Net.Lock) */
     ULONG RemoveReceived;
     ULONG RemoveComplete;   /* later-answer REMOVE completed (Lock)      */
     ULONG RemoveEpoch;      /* START invalidates the REMOVE mark (Lock)   */
@@ -73,6 +79,8 @@ typedef struct _CM_NETPDO {
     ULONG Retired;          /* left out of a later one (PdoLock)           */
     LONG DeleteClaim;       /* the first to raise it to 1 deletes          */
     ULONG Deleted;
+    ULONG LinkIndex;
+    LONG LinkLive;          /* interlocked ownership of the DOS link */
 } CM_NETPDO, *PCM_NETPDO;
 
 /* Counters, emitted at the NHI's stop as cm.net.* lines. */
@@ -113,8 +121,9 @@ typedef struct _CM_NET {
      * deleted with it held. */
     BOOLEAN FinalRemove;    /* fixed before the NHI is attached           */
     KSPIN_LOCK PdoLock;
+    ULONG PdoMaking;        /* reserves the current slot during name changes */
     PDEVICE_OBJECT Pdo;     /* the network PDO, NULL before the first      */
-    ULONG Report;           /* this start reports it                       */
+    ULONG Report;           /* this start wants the PDO reported          */
     PDEVICE_OBJECT Retired; /* left out of an answer, its removal not yet
                                come: never reported again, and no fresh
                                PDO made until it is gone                   */
@@ -123,12 +132,30 @@ typedef struct _CM_NET {
                                gate is closed and idle; the NHI's removal
                                waits for 0                                 */
     KSPIN_LOCK Lock;
+    ULONG Ordinal;          /* allocated for the lifetime of the NHI */
+    struct _CM_NHI *OrdinalNext; /* active NHIs in ordinal order */
+    struct _RDCU_MBOX_SLOT *Mailbox; /* NHI thread writes under PdoLock */
+    struct _RDCU_MBOX_SLOT *MailboxWait; /* revoked; waiting for release or transfer */
+    struct _RDCU_MBOX_SLOT *MailboxSlot; /* cached for this NHI */
+    BOOLEAN MailboxLookedUp; /* completed lookup, including absence */
+    BOOLEAN MailboxLookupPending; /* NHI thread retries thunk allocation */
+    BOOLEAN MailboxAllocLogged; /* NHI thread only */
+    BOOLEAN MailboxBusyLogged; /* NHI thread only */
+    ULONG MailboxLookupTick; /* last failed allocation */
+    ULONG MailboxReportTick; /* last enumeration request */
+    ULONG MailboxReportAttempts; /* NHI thread, per publication */
 
     /* The client (under Lock). */
     ULONG Opened;
+    BOOLEAN Opening;        /* Open owns its publication through the apply check */
+    PCM_NETPDO SessionPdo;   /* owns the session through the last drain */
+    ULONG SessionGeneration; /* advances when the session is revoked */
+    ULONG CloseOwner;       /* owner before revocation */
+    ULONG CloseUsers;       /* no new Open while any close is draining */
     XHCI_CM_NET_CALLBACKS Cb;
     PVOID ClientContext;
     ULONG MaxFrame;
+    ULONG TxDonePending;    /* reserve's reaps, delivered by the DPC */
     LONG CbActive;          /* callbacks running                           */
 
     /* Which connection manager this start's operations were given to
@@ -140,8 +167,11 @@ typedef struct _CM_NET {
      * acknowledgement. Applied is reset at each activation. */
     volatile ULONG Wanted;
     volatile ULONG WantedStns;
-    ULONG Applied;
+    ULONG Applied;          /* last completed engine request (Lock) */
     ULONG AppliedStns;
+    BOOLEAN ApplyingOpen;   /* the worker sampled and is applying Open (Lock) */
+    ULONG ApplyRequest;     /* requests and completed passes under Lock */
+    ULONG ApplyDone;
     KEVENT Ack;
 
     /* The service (under Lock but where noted). */

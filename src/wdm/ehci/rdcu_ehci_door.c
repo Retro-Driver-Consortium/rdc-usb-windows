@@ -294,15 +294,12 @@ static void DoorNameDelete(ULONG *Taken, const WCHAR *Name, ULONG Index, BOOLEAN
     }
 }
 
-/* The controller's names, its interface and SymbolicName at every
-   successful start, each name made once and kept to the remove (a disable
-   on 98 is a stop with no remove); the door opened (sections 3.1 and 7.1).
-   IRQL: PASSIVE_LEVEL; no lock held. */
-void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext)
+/* Each controller name is made once and kept to the remove (a disable
+   on 98 is a stop with no remove). IRQL: PASSIVE_LEVEL; no lock held. */
+static void DoorCtrlNames(PRDCU_EHCI_EXT Ext)
 {
     WCHAR target[40];
     WCHAR door[40];
-    KIRQL irql;
 
     if (!Ext->LinkMade &&
         RdcuEhciDoorFormat((RDCU_EHCI_U16 *)target, 40, "\\Device\\", "RDCUEHC", Ext->FdoSerial) != 0) {
@@ -317,7 +314,15 @@ void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext)
         Ext->AliasMade = DoorNameMake(DoorAliasTaken, TRUE, "HCD", door, Ext->AliasName, &chars,
                                       &Ext->AliasIndex);
     }
-    DoorIfaceOn(Ext->Pdo, &DoorGuidHostController, Ext);
+}
+
+/* Publish SymbolicName and open the named door so the Tree can read the
+   log even after a failed start. IRQL: PASSIVE_LEVEL; no lock held
+   (the door lock is taken). */
+static void DoorCtrlOpen(PRDCU_EHCI_EXT Ext)
+{
+    KIRQL irql;
+
     if (Ext->LinkMade) {
         DoorSymbolicName(Ext->Pdo, Ext->LinkName, Ext->LinkChars);
     }
@@ -327,6 +332,24 @@ void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext)
     KeAcquireSpinLock(&Ext->DoorLock, &irql);
     RdcuEhciGateOpen(&Ext->Gate);
     KeReleaseSpinLock(&Ext->DoorLock, irql);
+}
+
+/* A successful start also exposes the host controller interface
+   (sections 3.1 and 7.1). IRQL: PASSIVE_LEVEL; no lock held. */
+void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext)
+{
+    DoorCtrlNames(Ext);
+    DoorIfaceOn(Ext->Pdo, &DoorGuidHostController, Ext);
+    DoorCtrlOpen(Ext);
+}
+
+/* Windows 98 SE and ME keep the FDO after a failed start. The Tree
+   needs the door for the log, while there is no controller to expose
+   through the interface. IRQL: PASSIVE_LEVEL; no lock held. */
+void RdcuEhciDoorCtrlFailed(PRDCU_EHCI_EXT Ext)
+{
+    DoorCtrlNames(Ext);
+    DoorCtrlOpen(Ext);
 }
 
 /* A stop or a surprise removal: the interface off; the names stay. IRQL:

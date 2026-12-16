@@ -7707,7 +7707,8 @@ static const unsigned char *hcdperf_words(const unsigned char *hcd,
         return NULL;
     }
     headBytes = get32(hcd, 4);
-    if (headBytes < HCD_PERF_SNAP_HEAD_WORDS * 4 || headBytes > bytes ||
+    if (headBytes < (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_V1_WORDS) * 4 ||
+        headBytes > bytes ||
         get32(hcd, (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_MARKER) * 4) !=
             HCD_PERF_SNAP_MAGIC) {
         return NULL;
@@ -7715,10 +7716,55 @@ static const unsigned char *hcdperf_words(const unsigned char *hcd,
     return hcd + HCD_PERF_SNAP_AT * 4;
 }
 
+static void print_hcdperf_timing(const unsigned char *p, double perUs)
+{
+    static const char *const iu[] = {
+        "Command candidate", "Status candidate", "Data OUT", "Data IN"
+    };
+    static const char *const edge[] = {
+        "Dispatch to map", "Map to core submit", "Core submit to callback",
+        "Callback to IoCompleteRequest", "Dispatch to IoCompleteRequest"
+    };
+    unsigned long i, j, n, ticks;
+    double sum;
+
+#define HP(i) get32(p, (i) * 4)
+    comp("\nBulk URB timing:\n");
+    for (i = 0; i < HCD_PERF_SNAP_IU_COUNT; i++) {
+        comp("  %s\n", iu[i]);
+        for (j = 0; j < HCD_PERF_SNAP_EDGES; j++) {
+            xs_time(edge[j], p, HCD_PERF_SNAP_TIMING + i * HCD_PERF_SNAP_IU_WORDS +
+                    j * HCD_PERF_SNAP_TIME_WORDS, perUs);
+        }
+    }
+    comp("  Bulk DMA grants: inline %lu, deferred %lu\n",
+         HP(HCD_PERF_SNAP_INLINE), HP(HCD_PERF_SNAP_DEFERRED));
+    xs_time("Deferred request to execute", p, HCD_PERF_SNAP_MAP, perUs);
+    xs_time("ISR to DPC", p, HCD_PERF_SNAP_ISR, perUs);
+    n = HP(HCD_PERF_SNAP_EVENTS);
+    sum = xs_us(HP(HCD_PERF_SNAP_EVENTS + 1), HP(HCD_PERF_SNAP_EVENTS + 2), 1.0);
+    comp_fit(4, "  Transfer events per ISR DPC: %lu runs, %.0f events, "
+                 "mean %.1f, longest drain %lu\n",
+             n, sum, n ? sum / (double)n : 0.0, HP(HCD_PERF_SNAP_EVENTS + 3));
+    comp("  MapDoneDpc runs %lu\n", HP(HCD_PERF_SNAP_MAP_DPCS));
+    ticks = HP(HCD_PERF_SNAP_STAMP_TICKS);
+    comp("  Stamp estimate (%lu samples): ",
+         HP(HCD_PERF_SNAP_STAMP_READS));
+    if (perUs > 0.0) {
+        comp("%.3f us\n", (double)ticks / perUs);
+    } else {
+        comp("%lu TSC counts\n", ticks);
+    }
+    comp_fit(4, "  CPUID serializes before RDTSC and can cause a VM exit. "
+                 "Discarded %lu, crossed processors %lu\n",
+             HP(HCD_PERF_SNAP_BAD), HP(HCD_PERF_SNAP_MIGRATED));
+#undef HP
+}
+
 static void print_hcdperf(const unsigned char *hcd, unsigned long bytes)
 {
     const unsigned char *p;
-    double dTime;
+    double dTime, perUs;
 
     p = hcdperf_words(hcd, bytes);
     if (p == NULL) {
@@ -7743,10 +7789,14 @@ static void print_hcdperf(const unsigned char *hcd, unsigned long bytes)
     comp_fit(4, "  From submission to the HCD completion callback, including "
                  "the device's time to answer, core chunks, doorbell, "
                  "controller and interrupt/DPC delay:\n");
-    xs_time("Bulk piece service", p, HCD_PERF_SNAP_SERVICE,
-            xs_clock(hcd + SNAP_XSTAT_AT * 4, &dTime));
+    perUs = xs_clock(hcd + SNAP_XSTAT_AT * 4, &dTime);
+    xs_time("Bulk piece service", p, HCD_PERF_SNAP_SERVICE, perUs);
     comp("  Discarded %lu, crossed processors %lu\n",
          HP(HCD_PERF_SNAP_DISCARDED), HP(HCD_PERF_SNAP_CROSSED));
+    if (get32(hcd, 4) >= HCD_PERF_SNAP_HEAD_WORDS * 4 &&
+        HP(HCD_PERF_SNAP_VERSION) == HCD_PERF_SNAP_VERSION_2) {
+        print_hcdperf_timing(p, perUs);
+    }
 #undef HP
 }
 
@@ -8008,19 +8058,43 @@ static int selftest_quirks(void)
 }
 #undef SNAP_QK
 
-/* -selftest-hcdperf: marked, unmarked, off, older and short headers. */
+static int capture_hcdperf(const unsigned char *hcd, unsigned long bytes,
+                           char *report, size_t cap)
+{
+    char dir[MAX_PATH], path[MAX_PATH];
+    DWORD len;
+    size_t got;
+    int complete;
+
+    len = GetTempPathA(sizeof(dir), dir);
+    if (len == 0 || len >= sizeof(dir) ||
+        GetTempFileNameA(dir, "hpf", 0, path) == 0) {
+        return 0;
+    }
+    companion = fopen(path, "w+");
+    if (companion == NULL) {
+        DeleteFileA(path);
+        return 0;
+    }
+    print_hcdperf(hcd, bytes);
+    rewind(companion);
+    got = fread(report, 1, cap - 1, companion);
+    report[got] = 0;
+    complete = fgetc(companion) == EOF && !ferror(companion);
+    fclose(companion);
+    companion = NULL;
+    DeleteFileA(path);
+    return complete;
+}
+
+/* -selftest-hcdperf: marked, unmarked, off, v1 and v2 headers. */
 static int selftest_hcdperf(void)
 {
     static unsigned char hcd[HCD_PERF_SNAP_HEAD_WORDS * 4];
     unsigned char *p;
-    const unsigned char *decoded;
     static const char off[] =
         "\nHCD performance counters are off (RdcUsbUasPerf absent or 0).\n";
-    char report[sizeof(off)];
-    char dir[MAX_PATH], path[MAX_PATH];
-    DWORD len;
-    size_t got;
-    int extra;
+    char report[4096];
 
     memset(hcd, 0, sizeof(hcd));
     put32(hcd, 0, SNAP_HCD_VERSION);
@@ -8055,35 +8129,54 @@ static int selftest_hcdperf(void)
     put32(p, HCD_PERF_SNAP_DISCARDED * 4, 5);
     put32(p, HCD_PERF_SNAP_CROSSED * 4, 6);
     put32(p, HCD_PERF_SNAP_STAGE_BYTES * 4, 65536);
+    put32(p, HCD_PERF_SNAP_VERSION * 4, HCD_PERF_SNAP_VERSION_2);
+    put32(p, HCD_PERF_SNAP_TIMING * 4, 2);
+    put32(p, (HCD_PERF_SNAP_TIMING + 1) * 4, 1200);
+    put32(p, (HCD_PERF_SNAP_TIMING + 3) * 4, 700);
+    put32(p, HCD_PERF_SNAP_INLINE * 4, 17);
+    put32(p, HCD_PERF_SNAP_DEFERRED * 4, 3);
+    put32(p, HCD_PERF_SNAP_EVENTS * 4, 2);
+    put32(p, (HCD_PERF_SNAP_EVENTS + 1) * 4, 6);
+    put32(p, (HCD_PERF_SNAP_EVENTS + 3) * 4, 4);
+    put32(p, HCD_PERF_SNAP_STAMP_READS * 4, 64);
+    put32(p, HCD_PERF_SNAP_STAMP_TICKS * 4, 200);
     put32(hcd, (SNAP_XSTAT_AT + SNAP_XS_TIME_NOW) * 4, 10000000);
     put32(hcd, (SNAP_XSTAT_AT + SNAP_XS_TSC_NOW) * 4, 100000000);
-    print_hcdperf(hcd, sizeof(hcd));
-    decoded = hcdperf_words(hcd, sizeof(hcd));
-    if (decoded != p || get32(decoded, HCD_PERF_SNAP_BOUNCED * 4) != 42 ||
-        get32(decoded, HCD_PERF_SNAP_CROSSED * 4) != 6) {
+
+    /* Keep the v2 words in the image to test the advertised head length. */
+    put32(hcd, 4, (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_V1_WORDS) * 4);
+    if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
+        strstr(report, "Bounce pieces 42") == NULL ||
+        strstr(report, "Discarded 5, crossed processors 6") == NULL ||
+        strstr(report, "Bulk URB timing:") != NULL) {
+        printf("HCD performance counters: unexpected v1 report.\n");
         return 1;
     }
+    fputs(report, stdout);
+
+    put32(hcd, 4, sizeof(hcd));
+    put32(p, HCD_PERF_SNAP_VERSION * 4, 0);
+    if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
+        strstr(report, "Bulk URB timing:") != NULL) {
+        printf("HCD performance counters: unversioned timing block accepted.\n");
+        return 1;
+    }
+    put32(p, HCD_PERF_SNAP_VERSION * 4, HCD_PERF_SNAP_VERSION_2);
+    if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
+        strstr(report, "Bulk URB timing:\n  Command candidate\n"
+                       "  Dispatch to map             2, mean 6.0 us, longest 7.0 us\n") == NULL ||
+        strstr(report, "Bulk DMA grants: inline 17, deferred 3") == NULL ||
+        strstr(report, "Transfer events per ISR DPC: 2 runs, 6 events") == NULL ||
+        strstr(report, "mean 3.0, longest drain 4") == NULL ||
+        strstr(report, "Stamp estimate (64 samples): 2.000 us") == NULL) {
+        printf("HCD performance counters: unexpected v2 report.\n");
+        return 1;
+    }
+    fputs(report, stdout);
+
     put32(p, HCD_PERF_SNAP_ENABLED * 4, 0);
-    /* Keep the nonzero fixture readings to catch a report that prints them. */
-    len = GetTempPathA(sizeof(dir), dir);
-    if (len == 0 || len >= sizeof(dir) ||
-        GetTempFileNameA(dir, "hpf", 0, path) == 0) {
-        return 1;
-    }
-    companion = fopen(path, "w+");
-    if (companion == NULL) {
-        DeleteFileA(path);
-        return 1;
-    }
-    print_hcdperf(hcd, sizeof(hcd));
-    rewind(companion);
-    got = fread(report, 1, sizeof(report) - 1, companion);
-    report[got] = 0;
-    extra = fgetc(companion);
-    fclose(companion);
-    companion = NULL;
-    DeleteFileA(path);
-    if (got != sizeof(off) - 1 || strcmp(report, off) != 0 || extra != EOF) {
+    if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
+        strcmp(report, off) != 0) {
         printf("HCD performance counters: unexpected off report.\n");
         return 1;
     }

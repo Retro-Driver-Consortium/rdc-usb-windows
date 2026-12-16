@@ -48,10 +48,10 @@ STOP_GAP = 5
 UNMATCHED_DIALOG_LIMIT = 20
 
 
-def devices(controller, behind_hub=True):
+def devices(controller, behind_hub=True, ich9=False):
     xhci = controller == 'xhci'
     hub = ('usb3-hub,id=h3' if xhci else 'usb-hub,id=h2')
-    keyboard = '5.1' if xhci else '1.1'
+    keyboard = '3' if ich9 else ('5.1' if xhci else '1.1')
     specs = {
         'HUB': (f'{hub},bus=xh.0,port=1,tt=single,ports=4,container-id={CONTAINER}',),
         'KBD': (f'usb-kbd,id=kbd,bus=xh.0,port={keyboard},usb_version=1,display=e0vga',),
@@ -142,7 +142,7 @@ class Reading(SetupGuest, e0.Reading):
             self.qimg = args.settings['qemu_img']
         self.sticks = {}
         self.result = result
-        self.spec = devices(args.sleg, not args.uas_root)
+        self.spec = devices(args.sleg, not args.uas_root, getattr(args, 'ich9', False))
         self.receipts = self.root / 'host-evidence.jsonl'
         self.tag = 'setup'
         self.load_origin = None
@@ -222,6 +222,10 @@ class Reading(SetupGuest, e0.Reading):
         ctl = 'usb-ehci,id=xh' if self.a.sleg == 'ehci' else 'qemu-xhci,id=xh,p2=4,p3=4'
         if measured and self.a.sleg == 'xhci':
             ctl += ',x-split-ports=on'
+        if getattr(self.a, 'ich9', False):
+            ctl = 'ich9-usb-ehci1,id=xh,addr=1d.7,multifunction=on'
+            for i in range(3):
+                args += ['-device', f'ich9-usb-uhci{i+1},masterbus=xh.0,firstport={2*i},addr=1d.{i},multifunction=on']
         args[args.index(INSTALL_CONTROLLER)] = ctl
         settings = self.a.settings
         bios = settings.get('qemu_bios')
@@ -248,6 +252,8 @@ class Reading(SetupGuest, e0.Reading):
                           'usb_uas_scsi_complete', 'scsi_req_parsed_lba'):
                 args += ['-trace', event]
             args += ['-D', str(self.root / f'uas-trace-{tag}.log')]
+        elif measured and self.a.leg in ('98se-ehci', '98se-xhci', 'xp-ehci', 'xp-xhci'):
+            args += q.msd_trace_args(self.root, tag)
         if measured:
             args += ['-qmp', f'tcp:127.0.0.1:{self.qmp + 2},server=on,wait=off']
             for dev, image in self.sticks.items():
@@ -470,6 +476,10 @@ class Reading(SetupGuest, e0.Reading):
         self.plugged.remove(dev)
         self.evidence('unplug', device=dev, serial_index=serial_index, **self.load_time())
 
+    def load_timeout(self, step):
+        if step in (8, 9) and getattr(self.a, 'leg_row', {}).get('load_minutes'):
+            self.evidence('load-timeout', step=step)
+
     def capture(self, tag):
         origin = time.monotonic()
         self.load_origin = origin if self.a.leg in ('98se-load', '98se-load-clean') else None
@@ -541,9 +551,10 @@ class Reading(SetupGuest, e0.Reading):
                     raise RuntimeError('Guest did not reach the stress worker')
                 if (self.a.old and state['step'] in (2, 3, 8, 9) and now >= next_look
                         and (not state['keys'] or key_due)
-                        and self.disk_error(watcher, state['step'])):
+                        and self.disk_error(watcher, state['step'], state.get('forced_detached', False))):
                     return False
-                if state['step'] and now - state['began'] > STEP_LIMITS[state['step']]:
+                if state['step'] and now - state['began'] > step_limit(self.a, state['step']):
+                    self.load_timeout(state['step'])
                     screenshot = self.shot('step-timeout')
                     if self.xp_stop(state['step'], watcher.scratch, proc, first=screenshot):
                         return False
@@ -662,6 +673,7 @@ class Reading(SetupGuest, e0.Reading):
         if recovered:
             self.evidence('helper-stall-recovered', **episode)
             return True
+        self.load_timeout(step)
         if diagnostic_error is not None:
             raise diagnostic_error
         if classification == 'FREEZE':
@@ -912,22 +924,34 @@ class Reading(SetupGuest, e0.Reading):
         self.evidence('tree-timeout', mode=mode, screenshot='screens/step-timeout.png')
         return True
 
-    def disk_error(self, watcher, step):
+    def disk_error(self, watcher, step, forced_detached=False):
         screen = q.grab(self.qmp, watcher.scratch)
         stamp = self.load_time()
         if not dialogs.disk_write_error(screen):
             return False
         if stamp and self.load_boundary is None:
             self.load_boundary = stamp['elapsed_s']
-        name = f'disk-write-error-{step}.png'
+        name = f'disk-write-error-{step}-{time.monotonic_ns()}.png' if forced_detached else f'disk-write-error-{step}.png'
         q.write_png(Path(self.shots, name), screen)
         try:
             drive = dialogs.disk_write_letter(screen, lambda crop: cdm_watch.ocr(q, crop, watcher.scratch))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
             drive = None
-        self.evidence('disk-error', step=step, screenshot='screens/' + name,
-                      drive=drive, message='Disk Write Error; no key sent', **stamp)
-        return True
+        fields = dict(step=step, screenshot='screens/' + name, drive=drive, **stamp)
+        self.evidence('disk-error', **fields)
+        if not forced_detached:
+            return True
+        # The archived 98 SE text-mode screen says "Press any key to continue"
+        # and has no buttons. Use Escape as the matrix rig does.
+        key = 'esc'
+        keyguard.arm_verified(self.qmp, 'Disk Write Error after forced UAS detach', key,
+                              watcher.scratch, dialogs.disk_write_error)
+        try:
+            q.send_chord(self.qmp, key)
+        except keyguard.Unconfirmed:
+            return False
+        self.evidence('disk-error-dismissed', **fields)
+        return False
 
     def handle(self, line, state, watcher, serial_index=None, received_at=None):
         if line.startswith('E0 TREE DIALOG RIG '):
@@ -947,7 +971,10 @@ class Reading(SetupGuest, e0.Reading):
             watcher.walk = None
             self.add('HUB')
             self.add('KBD')
-            for command in ('info usb', 'info qtree'):
+            commands = ['info usb', 'info qtree']
+            if getattr(self.a, 'ich9', False):
+                commands.append('info pci')
+            for command in commands:
                 raw = q.hmp(self.qmp, command, timeout=8)
                 (self.root / (command.replace(' ', '-') + '.txt')).write_text(raw, encoding='utf-8')
             state['ready'] = time.monotonic()
@@ -971,7 +998,11 @@ class Reading(SetupGuest, e0.Reading):
             state['cycle'] = {'buf': 1, 'nb': 2}.get(words[2])
         elif words[:2] == ['UASLOAD', 'END']:
             state['cycle'] = None
+        elif words == ['PULL', 'BEGIN', 'UAS'] and self.a.leg == '98se-load' and state['step'] == 8:
+            state['forcing_pull'] = True
         elif words[:2] == ['ASK', 'PLUG']:
+            if words[2] == 'UAS' and state.pop('forced_detached', False):
+                self.evidence('forced-replug', serial_index=serial_index, **self.load_time())
             if self.a.old and state['step'] in (2, 3, 8, 9):
                 self.evidence('storage-ask', step=state['step'], serial_index=serial_index,
                               frame_index=watcher.n)
@@ -986,7 +1017,12 @@ class Reading(SetupGuest, e0.Reading):
                         or state['sent'].get('safe-remove') != 'answered'):
                     raise RuntimeError('UAS detach withheld without verified Safely Remove')
             for dev in remove:
+                forced = dev == 'UAS' and state.pop('forcing_pull', False)
+                if forced and dev not in self.plugged:
+                    raise RuntimeError('UAS absent at the forced detach request')
                 self.remove(dev, serial_index)
+                if forced:
+                    state['forced_detached'] = True
         elif words[:2] == ['ASK', 'KEYS']:
             state['keys'] = words[2]
             state['sent'] = {}
@@ -1095,6 +1131,13 @@ class Reading(SetupGuest, e0.Reading):
         sent[name] = 'answered'
 
 
+def step_limit(args, step):
+    if step in (8, 9) and getattr(args, 'load', False):
+        # Leave room for TCG, CDM, the last pass and storage recovery.
+        return STEP_LIMITS[step] + args.leg_row['load_minutes'] * 60 * (3 if args.old else 2)
+    return STEP_LIMITS[step]
+
+
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('leg')
@@ -1114,12 +1157,20 @@ def options():
 def configure(args, leg):
     site = read_json(args.stage / 'site.json')
     args.settings = site['machines'][args.machine] if 'machines' in site else site
+    args.ich9 = os.environ.get('RDCU_STRESS_ICH9') == '1'
+    if args.ich9 and args.leg != '98se-ehci':
+        raise ValueError('RDCU_STRESS_ICH9 requires 98se-ehci')
     args.guest = leg['os']
     args.old = args.guest == '98se'
     args.sleg = leg['controller']
     args.leg_row = leg
     args.variant = leg.get('variant')
     args.load = args.leg.endswith('-load') or args.variant == 'clean-load'
+    if args.load:
+        minutes = leg.get('load_minutes')
+        factor = 3 if args.old else 2
+        if type(minutes) is not int or minutes < 30 or leg['max_minutes'] < 110 + 2 * minutes * factor:
+            raise ValueError('load_minutes must be an integer >= 30 with room in max_minutes')
     args.crash_dump = leg.get('crash_dump')
     args.layout = None
     overridden = args.leg in args.settings.get('placement_overrides', [])

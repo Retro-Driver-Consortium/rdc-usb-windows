@@ -570,6 +570,24 @@ def frame(name):
     return read_png(base64.b64decode((PPM / (name + '.png.b64')).read_bytes()), q.Screen)
 
 
+def timed_pass(pass_number=1, seconds=1800):
+    return [f'E0 SD LOAD PASS BEGIN {pass_number}',
+            'E0 SD UASLOAD END buf errors=0 verify=0 MBps_w=1',
+            'E0 SD UASLOAD END nb errors=0 verify=0 MBps_w=1',
+            'E0 SD LOADRC 0', f'E0 SD LOAD PASS END {pass_number} {seconds}']
+
+
+def load_receipt_times(lines, seconds):
+    return list(itertools.accumulate(seconds if line.startswith('E0 SD LOAD PASS END ') else 1
+                                     for line in lines))
+
+
+def write_load_receipts(root, lines, seconds=1800):
+    receipts = zip(load_receipt_times(lines, seconds), lines)
+    text(root, 'helper-stress.timed.tsv', ''.join(f'{at}\t{line.rstrip()}\n'
+                                                 for at, line in receipts if line.strip()))
+
+
 def emit(root, case):
     leg = LEGS[case['leg']]
     xhci = leg['controller'] == 'xhci'
@@ -791,7 +809,8 @@ class StressTests(unittest.TestCase):
             result['removal_dirty'] = {}
             text(root, 'result.json', json.dumps(result))
             lines = ['E0 SD CONTROLLER MATCH rdcuxhci']
-            host = (root / 'host-evidence.jsonl').read_text()
+            host = ''.join(row + '\n' for row in (root / 'host-evidence.jsonl').read_text().splitlines()
+                           if json.loads(row).get('device') != 'UAS')
             for step, name, dev, speed in ((8, 'uas-load', 'UAS', 5000), (9, 'bot-load', 'LOADBOT', 480)):
                 lines.append(f'E0 SD STEP {step} BEGIN {name}')
                 if step == 8:
@@ -799,10 +818,26 @@ class StressTests(unittest.TestCase):
                 lines += [f'E0 SD ASK PLUG {dev}', 'E0 SD CDM EXIT 0']
                 if step == 8:
                     lines += ['E0 SD UAS BRIDGE MATCH rdcuasio.pdr', CLEAN_EJECT[0]]
-                lines += ['E0 SD COMPARE LOAD 3145728 2097152 OK', f'E0 SD RESULT {step} PASS sample']
+                lines += timed_pass() + ['E0 SD COMPARE LOAD 3145728 2097152 OK']
                 if step == 8:
-                    lines.append('E0 SD DIRTY UAS detach value=0')
-                lines += [f'E0 SD ASK UNPLUG {dev}', f'E0 SD GONE {dev} 0s', f'E0 SD STEP {step} END']
+                    lines += ['E0 SD PULL BEGIN UAS', 'E0 SD DIRTY UAS detach value=0']
+                    at = len(lines)
+                    lines += ['E0 SD ASK UNPLUG UAS', 'E0 SD PULL GONE UAS',
+                              'E0 SD PULL INTERRUPTED UAS', 'E0 SD ASK PLUG UAS',
+                              'E0 SD UAS BRIDGE MATCH rdcuasio.pdr', CLEAN_EJECT[0],
+                              'E0 SD COMPARE REPLUG 3145728 2097152 OK']
+                    asked = load_receipt_times(lines, 1800)[at]
+                    pull_rows = [dict(event='unplug-start', device='UAS', serial_index=at, elapsed_s=asked + 0.1),
+                                 dict(event='unplug', device='UAS', serial_index=at, elapsed_s=asked + 1),
+                                 dict(event='disk-error', step=8, elapsed_s=asked + 2,
+                                      screenshot='screens/popup.png'),
+                                 dict(event='forced-replug', serial_index=at + 3, elapsed_s=asked + 3),
+                                 dict(event='plug', device=dev, line='Device 0.0, Port 1.3, Speed 5000 Mb/s')]
+                    q.write_png(root / 'screens' / 'popup.png', frame('shake2-disk-write'))
+                    host += ''.join(json.dumps(dict(boot='stress', **row)) + '\n' for row in pull_rows)
+                else:
+                    lines += [f'E0 SD ASK UNPLUG {dev}', f'E0 SD GONE {dev} 0s']
+                lines += [f'E0 SD RESULT {step} PASS sample', f'E0 SD STEP {step} END']
                 port = judge.PORTS['xhci'][dev]
                 for row in (
                     dict(event='plug', device=dev, line=f'Device 0.0, Port {port}, Speed {speed} Mb/s'),
@@ -812,19 +847,55 @@ class StressTests(unittest.TestCase):
                     host += json.dumps(dict(boot='stress', **row)) + '\n'
             lines += ['E0 SD ALLDONE', 'E0 POWEROFF']
             text(root, 'serial-stress.log', '\n'.join(lines) + '\n')
-            text(root, 'helper-stress.timed.tsv', ''.join(f'{i}\t{line}\n' for i, line in enumerate(lines)))
+            write_load_receipts(root, lines)
             text(root, 'host-evidence.jsonl', host)
             outcome = judge.judge_leg(leg, root, CANDIDATE, None)
             self.assertEqual('PASS', outcome['verdict'], outcome)
             self.assertEqual({'value': 0}, outcome['removal_dirty']['before_detach'])
             self.assertIn('required checks verified | VFAT Dirty Data', outcome['reason'])
+            self.assertTrue(outcome['removal_dirty']['post_detach_disk_error'])
+            write_load_receipts(root, lines, seconds=60)
+            skewed = judge.judge_leg(leg, root, CANDIDATE, None)
+            self.assertEqual('FAIL', skewed['verdict'], skewed)
+            self.assertIs(skewed['checks']['uas-load'], False)
+            self.assertIs(skewed['checks']['bot-load'], False)
+            for bad in ('E0 SD COMPARE REPLUG 3145728 2097152 OK', 'E0 SD PULL INTERRUPTED UAS'):
+                missing = [line for line in lines if line != bad]
+                text(root, 'serial-stress.log', '\n'.join(missing) + '\n')
+                write_load_receipts(root, missing)
+                self.assertEqual('FAIL', judge.judge_leg(leg, root, CANDIDATE, None)['verdict'])
+            stopped = lines[:lines.index('E0 SD PULL GONE UAS')]
+            text(root, 'serial-stress.log', '\n'.join(stopped) + '\n')
+            write_load_receipts(root, stopped)
+            outcome = judge.judge_leg(leg, root, CANDIDATE, None)
+            self.assertEqual('FAIL', outcome['verdict'])
+            self.assertIn('forced removal or recovery did not complete', outcome['reason'])
+
+    def test_duration_requires_all_passes_and_post_load_compare(self):
+        compare = ['E0 SD COMPARE LOAD 3145728 2097152 OK']
+        one = timed_pass(1, 900)
+        two = timed_pass(2, 1800)
+        times = [0, 200, 400, 800, 900, 901, 1100, 1400, 1700, 1800, 1810]
+        self.assertTrue(judge.load_duration(one + two + compare, 30, times))
+        self.assertTrue(judge.load_duration(one + two + compare, 30, [at * 0.9 for at in times]))
+        self.assertFalse(judge.load_duration(one + two + compare, 30, list(range(11))))
+        self.assertIsNone(judge.load_duration(one + two + compare, 30, None))
+        self.assertFalse(judge.load_duration(one + two + compare, 31, times))
+        self.assertFalse(judge.load_duration(one + compare, 30, times[:6]))
+        self.assertFalse(judge.load_duration(one + two[:2] + two[3:] + compare, 30, times[:10]))
+        self.assertFalse(judge.load_duration(one + two, 30, times[:10]))
+        self.assertFalse(judge.load_duration(one + compare + two, 30, times))
 
     def test_guest_config_samples_only_the_forced_load(self):
-        args = SimpleNamespace(sleg='xhci', load=True, guest='98se', leg='98se-load', variant=None)
+        args = SimpleNamespace(sleg='xhci', load=True, guest='98se', leg='98se-load', variant=None,
+                               leg_row=LEGS['98se-load'])
         self.assertEqual('sample-dirty-uas', guest_stage.sd_config(args)[5])
         self.assertIsNone(guest_stage.dirty_tool({}))
         args.leg, args.variant = '98se-load-clean', 'clean-load'
         self.assertEqual('safe-remove-uas', guest_stage.sd_config(args)[5])
+        self.assertEqual('1800', guest_stage.sd_config(args)[-1])
+        args.leg_row = dict(args.leg_row, load_minutes=45)
+        self.assertEqual('2700', guest_stage.sd_config(args)[-1])
 
     def test_clean_uas_eject_gates_qemu_unplug(self):
         request = CLEAN_EJECT[-1]
@@ -850,46 +921,108 @@ class StressTests(unittest.TestCase):
                 remove.assert_called_once_with('UAS', 42)
 
     def test_clean_load_judge_requires_the_eject_proof(self):
-        for leg_id in ('98se-load', '98se-load-clean'):
-            with self.subTest(leg=leg_id), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                leg = emit(root, dict(leg=leg_id))
-                serial = root / 'serial-stress.log'
-                head = serial.read_text().split('E0 SD ALLDONE', 1)[0].splitlines()
-                host = root / 'host-evidence.jsonl'
-                initial = host.read_text()
-                q.write_png(root / 'screens' / 'popup.png', frame('shake2-disk-write'))
-                order = CLEAN_EJECT if leg_id.endswith('-clean') else CLEAN_EJECT[:3] + CLEAN_EJECT[-1:]
+        leg_id = '98se-load-clean'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            leg = emit(root, dict(leg=leg_id))
+            serial = root / 'serial-stress.log'
+            head = serial.read_text().split('E0 SD ALLDONE', 1)[0].splitlines()
+            host = root / 'host-evidence.jsonl'
+            initial = host.read_text()
+            q.write_png(root / 'screens' / 'popup.png', frame('shake2-disk-write'))
+            order = CLEAN_EJECT
 
-                def replay(receipts, *, confirmed=True, detached=True, popup=False):
-                    lines = head + [
-                        'E0 SD STEP 8 BEGIN uas-load', 'E0 SD ASK PLUG UAS',
-                        'E0 SD UAS BRIDGE MATCH rdcuasio.pdr', 'E0 SD CDM EXIT 0',
-                    ] + receipts + ['E0 SD GONE UAS 0s', 'E0 SD RESULT 8 PASS sample',
-                                    'E0 SD STEP 8 END', 'E0 SD ALLDONE', 'E0 POWEROFF']
-                    serial.write_text('\n'.join(lines) + '\n', encoding='ascii')
-                    rows = [dict(event='benchmark', step=8, report=dict(
-                        finished=True, result=dict(values=[1] * 6, screenshot='receipt.png')))]
-                    if confirmed:
-                        rows.append(dict(event='dialog', step=8, name='safe-remove', key='ret',
-                                         command='8-eject-UAS', screenshot='screens/receipt.png'))
-                    if detached:
-                        e0 = [line for line in lines if line.startswith('E0 ')]
-                        index = len(e0) - 1 - e0[::-1].index(CLEAN_EJECT[-1])
-                        rows.append(dict(event='unplug', device='UAS', serial_index=index))
-                    if popup:
-                        rows.append(dict(event='disk-error', step=8, screenshot='screens/popup.png'))
-                    host.write_text(initial + ''.join(json.dumps(dict(boot='stress', **row)) + '\n'
-                                                     for row in rows), encoding='ascii')
-                    return judge.judge_leg(leg, root, CANDIDATE, None)['checks']['uas-load']
+            def replay(receipts, *, confirmed=True, detached=True, popup=False):
+                lines = head + [
+                    'E0 SD STEP 8 BEGIN uas-load', 'E0 SD ASK PLUG UAS',
+                    'E0 SD UAS BRIDGE MATCH rdcuasio.pdr', 'E0 SD CDM EXIT 0',
+                ] + timed_pass() + receipts + ['E0 SD GONE UAS 0s', 'E0 SD RESULT 8 PASS sample',
+                                'E0 SD STEP 8 END', 'E0 SD ALLDONE', 'E0 POWEROFF']
+                serial.write_text('\n'.join(lines) + '\n', encoding='ascii')
+                write_load_receipts(root, lines)
+                rows = [dict(event='benchmark', step=8, report=dict(
+                    finished=True, result=dict(values=[1] * 6, screenshot='receipt.png')))]
+                if confirmed:
+                    rows.append(dict(event='dialog', step=8, name='safe-remove', key='ret',
+                                     command='8-eject-UAS', screenshot='screens/receipt.png'))
+                if detached:
+                    e0 = [line for line in lines if line.startswith('E0 ')]
+                    index = len(e0) - 1 - e0[::-1].index(CLEAN_EJECT[-1])
+                    rows.append(dict(event='unplug', device='UAS', serial_index=index))
+                if popup:
+                    rows.append(dict(event='disk-error', step=8, screenshot='screens/popup.png'))
+                host.write_text(initial + ''.join(json.dumps(dict(boot='stress', **row)) + '\n'
+                                                 for row in rows), encoding='ascii')
+                return judge.judge_leg(leg, root, CANDIDATE, None)['checks']['uas-load']
 
-                self.assertIs(replay(order), True)
-                self.assertIs(replay(order, popup=True), False)
-                if leg_id.endswith('-clean'):
-                    self.assertIsNone(replay(order, confirmed=False))
-                    self.assertIsNone(replay(order, detached=False))
-                    self.assertIsNone(replay(order[:-2] + order[-2:][::-1]))
-                    self.assertIsNone(replay(order[:-2] + ['E0 SD EJECT GONE UAS G', order[-1]]))
+            self.assertIs(replay(order), True)
+            self.assertIs(replay(order, popup=True), False)
+            self.assertIsNone(replay(order, confirmed=False))
+            self.assertIsNone(replay(order, detached=False))
+            self.assertIsNone(replay(order[:-2] + order[-2:][::-1]))
+            self.assertIsNone(replay(order[:-2] + ['E0 SD EJECT GONE UAS G', order[-1]]))
+
+    def test_load_deadline_and_unrecovered_hang_fail(self):
+        for leg_id in ('98se-load', '98se-load-clean', 'xp-load'):
+            for hung, step, check in ((False, 8, 'uas-load'), (True, 9, 'bot-load')):
+                with self.subTest(leg=leg_id, hung=hung), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    leg = emit(root, dict(leg=leg_id))
+                    reading = runner(root, leg_id)
+                    reading.a.guest = leg['os']
+                    reading.a.old = leg['os'] == '98se'
+                    marker = f'E0 SD STEP {step} BEGIN {check}'
+                    text(root, 'serial-stress.log', 'E0 SD CONTROLLER MATCH rdcuxhci\n' + marker + '\n')
+                    proc = SimpleNamespace(poll=lambda: None)
+                    with patch.object(reading, 'xp_stop', return_value=False):
+                        if hung:
+                            stream = SimpleNamespace(resume_at=lambda: None)
+                            with (patch.object(reading, 'diagnose_stall', return_value=('UNKNOWN', 'silent')),
+                                  patch.object(run_stress, 'STALL_RECOVERY_S', 0),
+                                  self.assertRaisesRegex(RuntimeError, 'helper silent')):
+                                reading.capture_stall('stress', dict(step=step, cycle=None), stream,
+                                                      (monotonic() - 31, None), proc, monotonic())
+                        else:
+                            def advance(handle, **kwargs):
+                                handle(monotonic(), 'E0 SD START')
+                                handle(monotonic(), marker)
+
+                            watcher = SimpleNamespace(scratch='unused.ppm')
+                            with (patch.object(run_stress, 'Dispatch') as dispatch,
+                                  patch.object(run_stress, 'Reader'),
+                                  patch.object(reading, 'start', return_value=proc),
+                                  patch.object(reading, 'watcher', return_value=watcher),
+                                  patch.object(reading, 'disk_error', return_value=False),
+                                  patch.object(reading, 'shot', return_value=None),
+                                  patch.object(reading, 'load_tail'),
+                                  patch.object(q, 'stop_qemu'),
+                                  patch.object(run_stress, 'ShutdownEvents'),
+                                  patch.object(run_stress, 'step_limit', return_value=-1)):
+                                dispatch.return_value.advance.side_effect = advance
+                                with self.assertRaisesRegex(RuntimeError, f'Stress step {step} timed out'):
+                                    reading.capture('stress')
+                    self.assertIn(dict(event='load-timeout', boot='stress', step=step),
+                                  judge.rows(reading.receipts))
+                    result = judge.judge_leg(leg, root, CANDIDATE, None)
+                    self.assertEqual('FAIL', result['verdict'], result)
+                    self.assertIs(result['checks'][check], False)
+                    self.assertIn(f'{check} timed out', result['reason'])
+
+    def test_forced_detach_acknowledges_text_mode_disk_error_with_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reading = runner(Path(directory), '98se-load')
+            watcher = SimpleNamespace(scratch='unused.ppm')
+            with (patch.object(q, 'grab', return_value=frame('shake2-disk-write')),
+                  patch.object(run_stress.cdm_watch, 'ocr', return_value=[]),
+                  patch.object(keyguard, 'arm_verified') as arm,
+                  patch.object(q, 'send_chord') as send):
+                self.assertTrue(reading.disk_error(watcher, 8))
+                arm.assert_not_called()
+                send.assert_not_called()
+                self.assertFalse(reading.disk_error(watcher, 8, forced_detached=True))
+            arm.assert_called_once_with(reading.qmp, 'Disk Write Error after forced UAS detach', 'esc',
+                                        watcher.scratch, dialogs.disk_write_error)
+            send.assert_called_once_with(reading.qmp, 'esc')
 
     def test_load_tail_keeps_driver_rows_on_the_teardown_clock(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1409,8 +1542,9 @@ class StressTests(unittest.TestCase):
                 evidence.write(json.dumps(receipt) + '\n')
 
             def replay(lines):
-                text(root, 'serial-stress.log', 'E0 SD CONTROLLER MATCH rdcuxhci\n'
-                     + '\n'.join(lines) + '\n')
+                lines = ['E0 SD CONTROLLER MATCH rdcuxhci'] + lines
+                text(root, 'serial-stress.log', '\n'.join(lines) + '\n')
+                write_load_receipts(root, lines)
                 return judge.judge_leg(leg, root, CANDIDATE, None)
 
             old_outcome = replay(saved)
@@ -1421,9 +1555,7 @@ class StressTests(unittest.TestCase):
             passed = [line for line in measured if not line.startswith(
                 ('E0 SD XPLOAD ', 'E0 SD UASLOAD FAIL ', 'E0 SD LOADRC ', 'E0 SD RESULT 9 '))]
             detach = passed.index('E0 SD ASK UNPLUG LOADBOT')
-            passed[detach:detach] = [
-                'E0 SD LOADRC 0', 'E0 SD UASLOAD END buf errors=0 verify=0 MBps_w=1',
-                'E0 SD UASLOAD END nb errors=0 verify=0 MBps_w=1',
+            passed[detach:detach] = timed_pass() + [
                 'E0 SD COMPARE LOAD 3145728 2097152 OK', 'E0 SD RESULT 9 PASS post-load copy compared',
             ]
             passing_check = replay(passed)['checks']['bot-load']
@@ -1460,6 +1592,45 @@ class StressTests(unittest.TestCase):
                     if rig:
                         self.assertIn(rig, outcome['reason'])
 
+    def test_bot_timing_trace_is_scoped_to_measured_boots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for leg in ('98se-ehci', '98se-xhci', 'xp-ehci', 'xp-xhci'):
+                with self.subTest(leg=leg):
+                    guest, controller = leg.split('-')
+                    args = SimpleNamespace(guest=guest, leg=leg, sleg=controller, old=guest == '98se',
+                                           layout=None, qemu='qemu-system-x86_64.exe', port=9300,
+                                           work=root, scratch=root, settings={}, uas_root=False, cdrom=None)
+                    reading = run_stress.Reading(args, {})
+                    reading.disk = str(root / 'disk.qcow2')
+                    measured = reading.qemu_args('stress-repeat')
+                    traces = [measured[i + 1] for i, arg in enumerate(measured) if arg == '-trace']
+                    self.assertEqual(['usb_msd_cmd_submit', 'usb_msd_data_in', 'usb_msd_data_out',
+                                      'usb_msd_send_status', 'usb_msd_cmd_complete'], traces)
+                    self.assertEqual(1, measured.count('-msg'))
+                    self.assertEqual('timestamp=on', measured[measured.index('-msg') + 1])
+                    self.assertEqual(1, measured.count('-D'))
+                    self.assertEqual(str(root / 'msd-trace-stress-repeat.log'),
+                                     measured[measured.index('-D') + 1])
+                    for option in ('-trace', '-msg', '-D'):
+                        self.assertNotIn(option, reading.qemu_args('install'))
+
+    def test_ich9_ehci_places_a_full_speed_keyboard_on_a_companion_port(self):
+        root = Path('plan-only')
+        args = SimpleNamespace(guest='98se', leg='98se-ehci', sleg='ehci', old=True,
+                               layout=None, qemu='qemu', port=9300, work=root, scratch=root,
+                               settings={}, uas_root=False, cdrom=None, ich9=True)
+        reading = run_stress.Reading(args, {})
+        reading.disk = 'disk.qcow2'
+        command = reading.qemu_args('stress')
+        self.assertIn('ich9-usb-ehci1,id=xh,addr=1d.7,multifunction=on', command)
+        for i in range(3):
+            self.assertIn(f'ich9-usb-uhci{i+1},masterbus=xh.0,firstport={2*i},addr=1d.{i},multifunction=on',
+                          command)
+        self.assertIn('bus=xh.0,port=3,usb_version=1', reading.spec['KBD'][0])
+        self.assertIn('bus=xh.0,port=1.2', reading.spec['S1'][0])
+        self.assertIn('usb_msd_cmd_complete', command)
+
     def test_xp_load_capture_is_scoped_to_its_measurement_boot(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1474,13 +1645,13 @@ class StressTests(unittest.TestCase):
             self.assertEqual(['usb_msd_cmd_*', 'usb_msd_send_status', 'usb_msd_reset',
                               'usb_msd_maxlun', 'usb_msd_fatal_error', 'usb_xhci_port_*',
                               'usb_hub_*'], traces)
+            self.assertEqual(1, measured.count('-D'))
             self.assertEqual(str(root / 'xp-load-trace-stress.log'), measured[measured.index('-D') + 1])
             install = reading.qemu_args('install')
             self.assertNotIn('-trace', install)
             self.assertEqual(2, install.count('-serial'))
             self.assertIn('null', install)
             args.leg = 'xp-xhci'
-            self.assertNotIn('-trace', reading.qemu_args('stress'))
             self.assertEqual(1, reading.qemu_args('stress').count('-serial'))
             line = 'E0 SD XPLOAD driver_hash RDCUXHCI.SYS sha256=' + CANDIDATE
             text(root, 'serial-stress.log', line + '\nE0 SD RESULT 9 FAIL\n')
@@ -2229,7 +2400,7 @@ class Screens:
 
 
 class XpDumpTests(unittest.TestCase):
-    def test_release_plan_requires_the_clean_load_and_keeps_forced_load_explicit(self):
+    def test_release_plan_requires_all_three_load_legs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             candidate = root / "candidate"
@@ -2244,16 +2415,15 @@ class XpDumpTests(unittest.TestCase):
             plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
             self.assertIsNone(plan["previous"])
             self.assertEqual(plan["legs"], [leg for leg in LEGS.values() if not leg.get("explicit_only")])
-            self.assertNotIn('98se-load', [leg['id'] for leg in plan['legs']])
             self.assertEqual([leg["id"] for leg in plan["legs"] if leg["required"]],
-                             ["98se-xhci", "98se-ehci", "98se-load-clean", "xp-xhci", "xp-ehci"])
+                             ["98se-xhci", "98se-ehci", "98se-load", "98se-load-clean", "xp-xhci", "xp-ehci", "xp-load"])
             pair = root / 'pair'
             result = subprocess.run([*command, '--out', str(pair), '--legs', '98se-load,98se-load-clean'],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             planned = json.loads((pair / 'plan.json').read_text())['legs']
             self.assertEqual(planned, [LEGS['98se-load'], LEGS['98se-load-clean']])
-            self.assertEqual([leg['required'] for leg in planned], [False, True])
+            self.assertEqual([leg['required'] for leg in planned], [True, True])
 
     def test_suite_declares_three_optional_xp_ehci_variants(self):
         for lid, variant in (('xp-ehci-dump', 'dump'), ('xp-ehci-verifier', 'verifier'),

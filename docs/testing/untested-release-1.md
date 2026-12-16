@@ -104,6 +104,8 @@ Task 11.45-R owes Windows 98 SE and XP x86 guest readings that Select all stages
 
 ### USB4 networking
 
+- The upgrade from 0.1.7.0 installed with /thunderbolt /tbnet on Windows 95 OSR2 and NT 4.0 has no guest reading for hosted miniport retirement (task 18.10-R, design record 0032).
+
 - USB4 networking was not tried: two computers joined by one cable were not connected, and the E1 and E2 readings were not made on Windows 98 SE, ME, XP SP3, XP x64, Vista x86, 7 x86 and 7 x64, or 10 x86 and x64, the 64-bit ones with the signed package (task 10.1; design record 0032, steps 5 and 6; legs `e1-98se`, `e1-me`, `e1-xp`, `e1-xp64`, `e1-vista`, `e1-w7`, `e1-w7x64`, `e1-w10x86`, `e1-w10x64`).
 
 ### The installer
@@ -157,6 +159,7 @@ Task 11.45-R owes Windows 98 SE and XP x86 guest readings that Select all stages
 - The Tree's own `/set` and `/setlevel` were read for logging on Windows 98 SE, 2000 and XP. Their effects remain unverified on ME, Vista and 7. The release-candidate `cli` scenario of `treewin` has yet to run. Command-line report and snapshot coverage is listed under task 12.5 above. The x64 programs and the Thunderbolt and USB4 device cases also remain unread. The full list-and-eject case remains unread on Windows 2000 (the run timed out after the device-list dialog step), 98 SE and ME (the 98 SE and ME readings covered eject by instance ID only) (task 12.7, [USB Tree guest readings](tree-guest-readings.md)).
 - Windows' own controller driver was read in single emulator runs on Windows XP, 2000 and ME. The 98 SE run with NUSB showed Windows' UHCI controller in the tree but omitted it and its root hub from the report. The repeat without NUSB and a maker's driver remain unread (task 12.8, [USB Tree guest readings](tree-guest-readings.md)).
 - Restarting a controller on Vista and later, with the administrator question the Tree asks there, was not tried (task 12.3).
+- The failed-start record and an earlier diagnostics file were read on XP and 98 SE in emulators (task 12.11-R). The automatic report at login was removed before 0.1.8.0 (design record 0262, section 8). The unified `/report <file>` reading on XP and 98 SE is owed. Not read in release 1: Windows Me, 2000, Server 2003, Windows 95 and NT 4.0 under rdc-winwdm, XP x64 and `RDCUTR64.EXE` (the field report's system), Vista and later, File > Save Report from the window, rdcuehci's own failed start (the rigs use the xHCI controller), and a real machine.
 
 ### The USB 2.0 driver
 

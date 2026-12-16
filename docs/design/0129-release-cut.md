@@ -81,6 +81,21 @@ links or junctions. The dry-run fixture supplies a read-only loose-object
 file, and fixture repositories set their own Git line-ending policy so the
 warning audit applies to their output as usual.
 
+## Draft markers in release text
+
+The maintainers' N1 instruction keeps draft statuses in
+`docs/design/notes-user-wording-drafts.md` and removes the inline markers from
+user documentation. Existing wording approvals still apply.
+
+The cut checks the source user documents and the selected download readme
+during preparation. After staging, it checks the package tree's text files
+as well, including carried files, generated text and installers' input
+files. Each occurrence of the draft marker fails the check regardless of
+case. The check skips the design directory.
+
+The host fixture runs the check on clean and marked documents, demonstrates
+that a marker in the design directory passes, and checks the working tree.
+
 ## Verification
 
 Superseded for 0.1.2.0 and later (maintainers): the release has one download, rdc-usb-windows-<version>.zip, with the existing base payload and root readme.txt. The release excludes EXTDRV and uses no external driver pin. The two-download layout below records 0.1.1.0. See [design record 0137](0137-single-release-download.md).

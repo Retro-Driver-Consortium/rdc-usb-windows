@@ -139,6 +139,9 @@ def load_suite(suite_dir):
         require(strings(needs) and set(needs) in ({"candidate"}, {"candidate", "previous"}),
                 f"{lid}: invalid needs")
         require(type(leg.get("explicit_only", False)) is bool, f"{lid}: invalid explicit_only")
+        require(type(leg.get("when_previous", False)) is bool
+                and (not leg.get("when_previous") or "previous" in needs),
+                f"{lid}: when_previous requires a previous input")
         require(type(leg.get("placeholder", False)) is bool, f"{lid}: invalid placeholder")
         if leg.get("placeholder"):
             require(isinstance(leg.get("reason"), str) and leg["reason"].strip(),
@@ -155,6 +158,15 @@ def load_suite(suite_dir):
             require(strings(leg.get(field)), f"{lid}: {field} must be a list of strings")
         require(relative(suite_dir, leg.get("wrapper")).is_file(), f"{lid}: missing wrapper")
         relative(suite_dir, leg.get("judge", "judge.py"))
+    by_id = {leg["id"]: leg for leg in legs}
+    for leg in legs:
+        if "placement_from" in leg:
+            source = leg["placement_from"]
+            require(isinstance(source, str) and source in by_id, f'{leg["id"]}: unknown placement source')
+            base = by_id[source]
+            require(not base.get("placeholder") and "placement_from" not in base
+                    and all(leg.get(key) == base.get(key) for key in ("os", "kind", "machine")),
+                    f'{leg["id"]}: incompatible placement source {source}')
     return suite
 
 
@@ -232,9 +244,10 @@ def inputs(args, legs):
     return {"candidate": candidate, "previous": previous}
 
 
-def selected_legs(suite, arg):
+def selected_legs(suite, arg, previous=None):
     if arg is None:
-        return [leg for leg in suite["legs"] if not leg.get("explicit_only")]
+        return [leg for leg in suite["legs"] if not leg.get("explicit_only")
+                and (previous or not leg.get("when_previous"))]
     ids = arg.split(",")
     known = {leg["id"] for leg in suite["legs"]}
     require(len(set(ids)) == len(ids) and set(ids) <= known,
@@ -270,11 +283,12 @@ def site_configs(path):
 
 
 def make_plan(suite, args, configs=None):
-    legs = selected_legs(suite, args.legs)
+    legs = selected_legs(suite, args.legs, args.previous)
     selected = {leg["id"]: leg for leg in legs}
+    sources = {leg.get("placement_from") for leg in legs}
     for lid in args.place:
-        require(lid in selected, f"--place: {lid} is not a selected leg")
-        require(not selected[lid].get("placeholder"), f"--place: {lid} is a placeholder")
+        require(lid in selected or lid in sources, f"--place: {lid} is not a selected leg or placement source")
+        require(not selected.get(lid, {}).get("placeholder"), f"--place: {lid} is a placeholder")
     fallback = (configs is not None and configs.get("remote-tcg") is None
                 and isinstance(configs.get("box2"), dict))
     tcg_only = q.placement_policy()["tcg_only_guests"]
@@ -282,8 +296,9 @@ def make_plan(suite, args, configs=None):
         if leg.get("placeholder"):
             continue
         lid = leg["id"]
-        placement = args.place.get(lid, leg["machine"])
-        if (fallback and lid not in args.place and placement == "remote-tcg"
+        override = args.place.get(lid, args.place.get(leg.get("placement_from")))
+        placement = override or leg["machine"]
+        if (fallback and override is None and placement == "remote-tcg"
                 and leg["kind"] == "windows" and leg["os"] in tcg_only):
             placement = "box2"
         config = configs.get(placement) if configs is not None else None
@@ -342,6 +357,14 @@ def copy_source(source, destination):
         shutil.copy2(source, destination)
 
 
+def stage_suite_sources(suite_dir, suite, stage):
+    copy_source(suite_dir, stage / "suite")
+    (stage / "guests").mkdir()
+    for entry in suite.get("shared", []):
+        source = relative(suite_dir.parent, entry)
+        copy_source(source, relative(stage / "guests", entry))
+
+
 def stage_inputs(stage, plan):
     folder = stage / "inputs"
     folder.mkdir()
@@ -396,11 +419,7 @@ def stage_machine(suite_dir, suite, args, plan, machine, config):
         stage.mkdir(parents=True)
     except FileExistsError as exc:
         raise GateError(f"stage already exists: {stage}. Use a new round name.") from exc
-    copy_source(suite_dir, stage / "suite")
-    (stage / "guests").mkdir()
-    for entry in suite.get("shared", []):
-        source = relative(suite_dir.parent, entry)
-        copy_source(source, relative(stage / "guests", entry))
+    stage_suite_sources(suite_dir, suite, stage)
     zip_sha = stage_inputs(stage, plan)
     (stage / "runs").mkdir()
     site = {key: value for key, value in config.items()
@@ -648,7 +667,8 @@ def write_verdict(suite_dir, suite, out, evidence, metadata):
             result = judge_leg(suite_dir, leg, directory, metadata, queue_info, judges)
         else:
             result = incomplete("leg was not selected")
-        legs.append({**result, "id": lid, "required": leg["required"], "os": leg.get("os"),
+        required = leg["required"] and (metadata["previous"] is not None or not leg.get("when_previous"))
+        legs.append({**result, "id": lid, "required": required, "os": leg.get("os"),
                      "controller": leg.get("controller"), "evidence": str(directory),
                      "queue_state": queue_info.get("queue_state"), "exit": queue_info.get("exit")})
     report = {key: metadata[key] for key in ("schema", "suite", "candidate", "previous", "round")}

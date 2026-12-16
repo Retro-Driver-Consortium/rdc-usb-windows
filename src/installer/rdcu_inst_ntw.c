@@ -138,8 +138,12 @@ static int scm_state(const char *name)
     if (!QueryServiceStatus(s, &st)) {
         r = NTI_SCM_UNREAD;
     } else {
-        r = st.dwCurrentState == SERVICE_STOPPED ? NTI_SCM_STOPPED
-                                                 : NTI_SCM_ACTIVE;
+        if (st.dwCurrentState == SERVICE_RUNNING) {
+            r = NTI_SCM_RUNNING;
+        } else {
+            r = st.dwCurrentState == SERVICE_STOPPED ? NTI_SCM_STOPPED
+                                                     : NTI_SCM_ACTIVE;
+        }
     }
     logl("ntinst: service %s: state %lu (%d)\n", name,
          (unsigned long)st.dwCurrentState, r);
@@ -482,7 +486,7 @@ static int read_back(HKEY k, const char *name, DWORD type, const void *data,
  * two values read back. The machine-wide /set values live in Services\RdcUsb,
  * which this does not touch, so they survive an update; the run re-applies
  * the recorded ones after the keys (task 19.4). */
-static int write_driver(const NTI_DRV *d)
+static int write_driver(NTW_RUN *r, const NTI_DRV *d)
 {
     char path[NTI_PATH];
     char image[NTI_PATH];
@@ -503,6 +507,7 @@ static int write_driver(const NTI_DRV *d)
         free(ids);
         return 0;
     }
+    r->HostChanged = 1;
     if (!key_delete_tree(k, "AddReg")) {
         ok = 0;
     }
@@ -704,12 +709,15 @@ static const NTW_DEF ntwDefs[] = {
     { "rdcucm",   "rdcucm.sys",   "rdcucmw.inf", "rdcucmf.inx", NTI_T_HOST, NULL },
     { "rdcuhdu",  "rdcuhdu.sys",  "rdcuhdu.inf",  NULL, NTI_T_CHILD, "hidclass.sys" },
     { "rdcumsc",  "rdcumsc.sys",  "rdcumscw.inf", NULL, NTI_T_CHILD, NULL },
-    { "rdcunet", "rdcunet.sys", "rdcunetw.inf", NULL, NTI_T_CHILD, NULL },
     { "rdcuser",  "rdcuser.sys",  "rdcuserw.inf", NULL, NTI_T_CHILD, NULL },
     { "rdcuprn", "rdcuprn.sys", "rdcuprnw.inf", NULL, NTI_T_CHILD, NULL },
     { "rdcuaud", "rdcuaud.sys", "rdcuauwn.inf", NULL, NTI_T_CHILD, NULL },
     { "rdcumidi", "rdcumidi.sys", "rdcumdwn.inf", NULL, NTI_T_CHILD, NULL }
 };
+/* Only used to remove the hosted miniport installed by earlier Setup. */
+static const NTW_DEF retiredNet =
+    { "rdcunet", "rdcunet.sys", "rdcunetw.inf", NULL, NTI_T_CHILD, NULL };
+
 #define NTW_DEFS ((int)(sizeof(ntwDefs) / sizeof(ntwDefs[0])))
 #define NTW_CTLS 3
 #define NTW_AUDIO_FIRST (NTW_DEFS - NTI_AUDIO_FILES / 2)
@@ -727,9 +735,9 @@ typedef struct _NTW_PLAN {
     char Dir[MAX_PATH + 1];         /* the install folder                 */
     char Prev[MAX_PATH + 1];        /* the folder registered before, or "" */
     NTI_DRV *D[NTW_DEFS];           /* the drivers carried                */
-    int Net;                        /* selected hosted networking         */
-    int NetWas;
-    int NetOffered;
+    const char *NetImage;
+    const char *NetInf;
+    INST_TBNET Net;
     int AudioSet;
     int Audio;
     int In[NTW_DEFS];               /* in this run                        */
@@ -813,6 +821,119 @@ static int pkg_path(const NTW_PLAN *p, const char *local, char *out,
     }
     return join(out, cap, p->Root, inst_family_dir(INST_FAM_NT34)) &&
            join(out, cap, out, rel);
+}
+
+/* A saved machine-wide value takes precedence over the hosted CM's
+ * Parameters. The native NT mode uses the same DWORD as the old adapter. */
+static int net_current(const char *path)
+{
+    HKEY k;
+    DWORD type = 0;
+    DWORD value = 0;
+    DWORD n = sizeof(value);
+    LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &k);
+
+    if (e != ERROR_SUCCESS) {
+        return absent_err(e) ? -1 : 0;
+    }
+    e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, (BYTE *)&value, &n);
+    RegCloseKey(k);
+    if (absent_err(e)) {
+        return -1;
+    }
+    return e == ERROR_SUCCESS && type == REG_DWORD && n == sizeof(value) &&
+           value == 1;
+}
+
+static void host_start_reject(void)
+{
+    reject("/tbnet requires an enabled rdc-winwdm host with a readable Start value.\n");
+}
+
+static int host_start_action(unsigned long prior, int enable,
+                             unsigned long *value)
+{
+    int key;
+    int start;
+    unsigned long type;
+
+    key_start(NTI_HOST_KEY, &key, &start, &type, value);
+    return inst_nt_host_start(key == NTI_UNREAD ? NTI_UNREAD : start,
+                              type, *value, prior, enable);
+}
+
+static int net_plan(const NTW_RUN *r, NTW_PLAN *p)
+{
+    char src[MAX_PATH + 1];
+    int image;
+    int inf;
+    int carried;
+    int cm;
+    int cmInstalled;
+    int sw = r->TbNet ? 1 : r->NoTbNet ? 0 : -1;
+    int inForce;
+    int mw;
+    int answer = -1;
+    int legacy = key_there(NTI_HOST_KEY "\\Drivers\\rdcunet") == NTI_PRESENT;
+
+    p->NetImage = r->Major == 3 && r->Minor == 10 ? "rdcun31.sys" : "rdcunet.sys";
+    p->NetInf = r->Major == 3 && r->Minor == 10 ? "nt31\\oemsetup.inf" : "oemsetup.inf";
+    image = pkg_path(p, p->NetImage, src, sizeof(src)) ? file_state(src) : NTI_ABSENT;
+    inf = pkg_path(p, p->NetInf, src, sizeof(src)) ? file_state(src) : NTI_ABSENT;
+    cmInstalled = key_there(NTI_HOST_KEY "\\Drivers\\rdcucm") == NTI_PRESENT;
+    cm = p->In[2] || cmInstalled;
+    carried = image == NTI_PRESENT && inf == NTI_PRESENT;
+    if (image != inf || image == NTI_UNREAD || inf == NTI_UNREAD) {
+        reject("The Thunderbolt network package is incomplete or unreadable. Nothing has been changed.\n");
+        return 0;
+    }
+    if (r->TbNet && !carried) {
+        reject("/tbnet: this package has no Thunderbolt networking driver for this system.\n");
+        return 0;
+    }
+    if (r->TbNet) {
+        if (r->NoThunderbolt && !cmInstalled) {
+            reject("/tbnet requires /thunderbolt or an installed connection manager.\n");
+            return 0;
+        }
+        if (!p->In[2]) {
+            reject("/tbnet requires the connection manager from this package.\n");
+            return 0;
+        }
+    }
+    carried = cm && (carried || r->NoTbNet);
+    mw = net_current(INST_MW_KEY);
+    inForce = mw;
+    if (inForce < 0) {
+        inForce = net_current(NTI_HOST_KEY "\\Drivers\\rdcucm\\Parameters");
+    }
+    inst_tbnet_decide(INST_TBNET_WIRED, carried, sw, inForce, answer, 0, 1, &p->Net);
+    if (p->Net.Enabled && sw < 0 && !r->Yes && !r->List && !r->Window) {
+        char question[256];
+        char line[16];
+
+        inst_yesno_question(question, sizeof(question), "Install Thunderbolt networking?",
+                            "turn it on", "leave it off", p->Net.First);
+        do {
+            if (!fr->Ask(INST_Q_TBNET, question, 0, p->Net.First, line, sizeof(line))) {
+                return 0;
+            }
+            answer = inst_tb_answer(line, p->Net.First);
+        } while (answer < 0);
+        inst_tbnet_decide(INST_TBNET_WIRED, carried, sw, inForce, answer, 0, 1, &p->Net);
+    }
+    if (p->Net.Value == 1) {
+        unsigned long value;
+
+        if (host_start_action(0, 1, &value) == NTI_HOST_REFUSE) {
+            host_start_reject();
+            return 0;
+        }
+    }
+    if (p->Net.Value && (legacy || mw < 0)) {
+        p->Net.Write = 1;  /* Rebuilding the CM key can replace its Parameters. */
+    }
+    return 1;
 }
 
 static int guard_take(void)
@@ -920,108 +1041,6 @@ static int set_check(const NTW_RUN *r)
         }
     }
     return 1;
-}
-
-#define NTW_NET_PARAMS NTI_HOST_KEY "\\Drivers\\rdcucm\\Parameters"
-
-/* The persisted choice is outside AddReg, which an update rebuilds. */
-static int net_read(int *value)
-{
-    static const char *const paths[] = { INST_MW_KEY, NTW_NET_PARAMS };
-    int i;
-    *value = 0;
-    for (i = 0; i < 2; i++) {
-        HKEY k;
-        DWORD type = 0, bytes = 4, v = 0;
-        LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, paths[i], 0, KEY_QUERY_VALUE, &k);
-        if (absent_err(e)) continue;
-        if (e != ERROR_SUCCESS) return 0;
-        e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, (BYTE *)&v, &bytes);
-        RegCloseKey(k);
-        if (absent_err(e)) continue;
-        if (e != ERROR_SUCCESS || type != REG_DWORD || bytes != 4) return 0;
-        *value = v == 1;
-        return 1;
-    }
-    return 1;
-}
-
-static int net_write(NTW_RUN *r, int value)
-{
-    HKEY k;
-    DWORD v = value ? 1 : 0;
-    int ok;
-    char driver[NTI_PATH];
-    int state;
-    inst_nt_drv_key("rdcucm", driver, sizeof(driver));
-    state = key_there(driver);
-    if (state == NTI_UNREAD) return 0;
-    ok = 1;
-    if (state == NTI_PRESENT) {
-        if (!key_make(HKEY_LOCAL_MACHINE, NTW_NET_PARAMS, &k)) return 0;
-        ok = RegSetValueExA(k, "RdcUsbCmNet", 0, REG_DWORD,
-                            (BYTE *)&v, 4) == ERROR_SUCCESS &&
-             read_back(k, "RdcUsbCmNet", REG_DWORD, &v, 4);
-        RegCloseKey(k);
-        if (ok) {
-            char root[NTI_PATH];
-            HKEY ids;
-            LONG e;
-            inst_nt_drv_key("rdcucm", root, sizeof(root));
-            join(root, sizeof(root), root, "AddReg");
-            e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, root, 0, KEY_ALL_ACCESS, &ids);
-            if (e == ERROR_SUCCESS) {
-                DWORD index = 0;
-                for (;;) {
-                    char id[NTI_ID + 16];
-                    DWORD n = sizeof(id);
-                    e = RegEnumKeyExA(ids, index++, id, &n, NULL, NULL, NULL, NULL);
-                    if (e == ERROR_NO_MORE_ITEMS) break;
-                    if (e != ERROR_SUCCESS) { ok = 0; break; }
-                    if (RegOpenKeyExA(ids, id, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) {
-                        ok = 0;
-                        break;
-                    }
-                    {
-                        DWORD function = 0, type = 0, bytes = 4;
-                        e = RegQueryValueExA(k, "Function", NULL, &type,
-                                             (BYTE *)&function, &bytes);
-                        RegCloseKey(k);
-                        if (e != ERROR_SUCCESS || type != REG_DWORD || bytes != 4 ||
-                            function != 1) continue;
-                    }
-                    if (!join(id, sizeof(id), id, "Driver") || !key_make(ids, id, &k)) {
-                        ok = 0;
-                        break;
-                    }
-                    if (RegSetValueExA(k, "RdcUsbCmNet", 0, REG_DWORD, (BYTE *)&v, 4) !=
-                        ERROR_SUCCESS || !read_back(k, "RdcUsbCmNet", REG_DWORD, &v, 4)) ok = 0;
-                    RegCloseKey(k);
-                }
-                RegCloseKey(ids);
-            } else if (!absent_err(e)) ok = 0;
-        }
-    }
-    if (ok) {
-        LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0,
-                               KEY_QUERY_VALUE | KEY_SET_VALUE, &k);
-        if (e == ERROR_SUCCESS) {
-            DWORD type = 0, bytes = 0;
-            e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, NULL, &bytes);
-            if (e == ERROR_SUCCESS) {
-                char path[NTI_PATH];
-                if (!inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)) ||
-                    inst_nt_rec_set_put(recText, sizeof(recText), path,
-                        REG_DWORD, 4, (BYTE *)&v, rec_save_cb, NULL) != 1 ||
-                    RegSetValueExA(k, "RdcUsbCmNet", 0, REG_DWORD,
-                        (BYTE *)&v, 4) != ERROR_SUCCESS ||
-                    !read_back(k, "RdcUsbCmNet", REG_DWORD, &v, 4)) ok = 0;
-            } else if (!absent_err(e)) ok = 0;
-            RegCloseKey(k);
-        } else if (!absent_err(e)) ok = 0;
-    }
-    if (ok) r->Changed = 1;
-    return ok;
 }
 
 /* The reads before any change, and the plan. 1 go on; 0 stopped (said). */
@@ -1191,15 +1210,6 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             continue;
         }
         st = file_state(path);
-        if (st == NTI_ABSENT && i == 5) {
-            char image[NTI_PATH];
-            if (!pkg_path(p, ntwDefs[i].Image, image, sizeof(image)) ||
-                file_state(image) != NTI_ABSENT) {
-                reject("The package is incomplete: %s is missing. Unzip the whole "
-                    "package. Nothing has been changed.\n", path);
-                return 0;
-            }
-        }
         if (st == NTI_ABSENT) {
             logl("ntinst: %s: not in the package\n", path);
             continue;
@@ -1313,42 +1323,12 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     if (!reading()) {
         return 0;
     }
-    if (!net_read(&p->NetWas)) {
-        reject("RdcUsbCmNet could not be read. Nothing has been changed.\n");
-        return 0;
-    }
-    p->NetOffered = p->D[2] != NULL && p->D[5] != NULL;
-    p->Net = r->TbNet ? 1 : r->NoTbNet ? 0 : p->NetWas;
-    if (fr->Reading != NULL && !p->NetOffered) {
-        p->Net = 0;
-    }
-    if (r->NoThunderbolt) {
+    if (r->NoThunderbolt && !r->TbNet) {
         p->In[2] = 0;
-        p->Net = 0;
     }
-    if (r->TbNet && (p->D[2] == NULL || p->D[5] == NULL)) {
-        reject("/tbnet: this package has no Thunderbolt networking driver for "
-            "this system\n");
+    if (!net_plan(r, p)) {
         return 0;
     }
-    p->In[5] = p->In[5] && p->Net;
-    if (!r->List && !r->Window && !r->Yes && !r->TbNet && !r->NoTbNet &&
-        p->D[2] != NULL && p->D[5] != NULL) {
-        char text[1024];
-        char answer[16];
-        int v;
-        inst_yesno_question(text, sizeof(text), "Install Thunderbolt networking?",
-                            "turn it on", "leave it off", p->Net);
-        do {
-            if (!fr->Ask(INST_Q_TBNET, text, 0, p->Net, answer, sizeof(answer))) {
-                return 0;
-            }
-            v = inst_tb_answer(answer, p->Net);
-        } while (v < 0);
-        p->Net = v;
-        p->In[5] = p->D[5] != NULL && v;
-    }
-    say("  [%c] Thunderbolt networking\n", p->Net ? 'x' : ' ');
     if (p->AudioSet == NTI_PRESENT) {
         if (!r->List && !r->Window && !r->Yes && !r->Audio && !r->NoAudio) {
             char text[1024];
@@ -1577,7 +1557,8 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             return 0;
         }
         if (m != NULL) {
-            const char *dst[NTW_DEFS * 3 + 3];
+            const char *dst[NTW_DEFS * 3 + 6];
+            char netMedia[MAX_PATH + 1];
             int c = 0;
             for (i = 0; i < NTW_DEFS; i++) {
                 if (p->In[i]) {
@@ -1590,6 +1571,9 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             if (p->Hid) {
                 dst[c++] = "hidclass.sys";
             }
+            if (p->Net.Value) {
+                dst[c++] = p->NetImage;
+            }
             /* The images are in System32\drivers; both INFs and the
              * record are in the install folder. */
             {
@@ -1601,6 +1585,14 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
                             dst[c++] = ntwDefs[i].Inf2;
                         }
                     }
+                }
+                if (p->Net.Value) {
+                    if (!join(netMedia, sizeof(netMedia), "tbnet", p->NetImage)) {
+                        free(m);
+                        return 0;
+                    }
+                    dst[c++] = netMedia;
+                    dst[c++] = "tbnet\\oemsetup.inf";
                 }
                 dst[c++] = NTI_REC_NAME;
                 for (i = 0; i < c; i++) {
@@ -1655,6 +1647,10 @@ static void plan_say(const NTW_PLAN *p, int held)
         say("  %s: %s\n", inst_nt_type_name(t),
             p->Boxes[t] ? "ticked: installed" : "unticked: left out");
     }
+    if (p->Net.Enabled) {
+        say("  [%c] Thunderbolt networking (/tbnet or /notbnet)\n",
+            p->Net.Value ? 'x' : ' ');
+    }
     if (p->AudioSet == NTI_PRESENT) {
         say("  [%c] Class: USB audio and MIDI (/audio or /noaudio)\n",
             p->Audio ? 'x' : ' ');
@@ -1700,8 +1696,8 @@ static void plan_say(const NTW_PLAN *p, int held)
             ntwDefs[i].Inf2 != NULL ? ntwDefs[i].Inf2 : "");
     }
     if (p->Audio) {
-        say("  In the rdc-winwdm kit's HOST folder, run HOSTCTL wave install "
-            "and HOSTCTL midi install for WinMM programs.\n");
+        say("  From the rdc-winwdm kit (nt3-4\\host\\ in 1.4, HOST\\ in earlier kits), "
+            "run HOSTCTL wave install and HOSTCTL midi install for WinMM programs.\n");
     }
     if (p->Hid) {
         say("  hidclass.sys: copied to %s (the HID class stand-in)\n",
@@ -1819,7 +1815,7 @@ static int delete_later(const char *path)
     return 1;
 }
 
-static int end_code(int failed)
+static int end_code(int failed, int tbNet, int hostChanged)
 {
     int key;
     int start;
@@ -1831,6 +1827,12 @@ static int end_code(int failed)
         return INST_EXIT_FAILED;
     }
     key_start(NTI_HOST_KEY, &key, &start, &type, &value);
+    /* A running host has already read its registrations. Only a repeat
+     * with no writes affecting the hosted install can skip the restart. */
+    if (!ntwDeferred && tbNet && !hostChanged && scm == NTI_SCM_RUNNING &&
+        start == NTI_PRESENT && type == REG_DWORD && value == 1UL) {
+        return INST_EXIT_DONE;
+    }
     if (ntwDeferred || inst_nt_restart(scm, start, type, value)) {
         return INST_EXIT_RESTART;
     }
@@ -1866,9 +1868,11 @@ static int un_read(const char *dir, NTW_UN **out)
 
     *out = NULL;
     if (!join(path, sizeof(path), dir, NTI_REC_NAME)) {
+        recText[0] = '\0';
         return -1;
     }
     b = file_read(path, &n);
+    recText[0] = '\0';
     if (b == NULL) {
         return -1;
     }
@@ -1884,6 +1888,18 @@ static int un_read(const char *dir, NTW_UN **out)
     if (u == NULL) {
         free(b);
         return -1;
+    }
+    if (inst_nt_host_prior((const char *)b) != 0) {
+        const char *footer = strstr((const char *)b, "\r\nend|");
+        size_t len = (size_t)(footer + 2 - (const char *)b);
+
+        if (len >= sizeof(recText)) {
+            free(u);
+            free(b);
+            return -1;
+        }
+        memcpy(recText, b, len);
+        recText[len] = '\0';
     }
     next = strchr((char *)b, '\n');
     for (line = next != NULL ? next + 1 : NULL; line != NULL; line = next) {
@@ -2008,6 +2024,7 @@ static int gb_file(NTW_RUN *r, const char *path)
             "the install.\n", path);
     } else if (act == NTI_RM_REMOVE) {
         r->Changed = 1;
+        r->HostChanged = 1;
         if (!DeleteFileA(path)) {
             DWORD err = GetLastError();
             if (!delete_later(path)) {
@@ -2033,34 +2050,35 @@ static int gb_file(NTW_RUN *r, const char *path)
  * what makes the plan of a later run see the driver installed: so that a
  * run stopped before the key's deletion is taken up by the next Setup run;
  * the record saved. 1 done. */
-static int gb_out(NTW_RUN *r, const NTW_PLAN *p, int i)
+static int gb_out(NTW_RUN *r, const NTW_PLAN *p, const NTW_DEF *def)
 {
     char key[NTI_PATH];
     char path[MAX_PATH + 1];
     int there;
 
-    if (!inst_nt_drv_key(ntwDefs[i].Name, key, sizeof(key))) {
+    if (!inst_nt_drv_key(def->Name, key, sizeof(key))) {
         return 0;
     }
-    if (!join(path, sizeof(path), p->Drv, ntwDefs[i].Image) ||
-        !gb_file(r, path)) {
+    if ((def != &retiredNet || !p->Net.Value ||
+         !inst_eq(p->NetImage, def->Image)) &&
+        (!join(path, sizeof(path), p->Drv, def->Image) || !gb_file(r, path))) {
         return 0;
     }
-    if (join(path, sizeof(path), p->Dir, ntwDefs[i].Inf) && !gb_file(r, path)) {
+    if (join(path, sizeof(path), p->Dir, def->Inf) && !gb_file(r, path)) {
         return 0;
     }
     if (p->Prev[0] != '\0' && !inst_eq(p->Prev, p->Dir) &&
-        join(path, sizeof(path), p->Prev, ntwDefs[i].Inf) &&
+        join(path, sizeof(path), p->Prev, def->Inf) &&
         !gb_file(r, path)) {
         return 0;
     }
-    if (ntwDefs[i].Inf2 != NULL) {
-        if (join(path, sizeof(path), p->Dir, ntwDefs[i].Inf2) &&
+    if (def->Inf2 != NULL) {
+        if (join(path, sizeof(path), p->Dir, def->Inf2) &&
             !gb_file(r, path)) {
             return 0;
         }
         if (p->Prev[0] != '\0' && !inst_eq(p->Prev, p->Dir) &&
-            join(path, sizeof(path), p->Prev, ntwDefs[i].Inf2) &&
+            join(path, sizeof(path), p->Prev, def->Inf2) &&
             !gb_file(r, path)) {
             return 0;
         }
@@ -2072,11 +2090,13 @@ static int gb_out(NTW_RUN *r, const NTW_PLAN *p, int i)
     }
     if (there == NTI_PRESENT) {
         r->Changed = 1;
+        r->HostChanged = 1;
         if (!key_delete_tree(HKEY_LOCAL_MACHINE, key)) {
             say("HKLM\\%s: could not be removed.\n", key);
             return 0;
         }
-        say("HKLM\\%s: removed (its controllers given back).\n", key);
+        say(def == &retiredNet ? "HKLM\\%s: removed.\n" :
+            "HKLM\\%s: removed (its controllers given back).\n", key);
     }
     rec_drop(key);
     return rec_save();
@@ -2161,6 +2181,7 @@ static int boot_replace(NTW_RUN *r, const NTW_PLAN *p, const char *src)
         return 0;
     }
     r->Changed = 1;
+    r->HostChanged = 1;
     ok = put_file(dir, slash + 1, "rdcuboot.tmp", b, n);
     free(b);
     if (ok) {
@@ -2260,6 +2281,7 @@ static int set_write(NTW_RUN *r)
             continue;
         }
         r->Changed = 1;
+        r->HostChanged = 1;
         say("%s set for all controllers (it takes effect when the drivers "
             "next start).\n", v->Name);
     }
@@ -2318,6 +2340,7 @@ static int set_reapply(NTW_RUN *r)
             continue;
         }
         r->Changed = 1;
+        r->HostChanged = 1;
         say("%s set for all controllers (it takes effect when the drivers "
             "next start).\n", instValues[idx].Name);
     }
@@ -2340,6 +2363,7 @@ static int mw_drop(void *ctx, const char *name)
         return 0;
     }
     r->Changed = 1;
+    r->HostChanged = 1;
     return 1;
 }
 
@@ -2351,6 +2375,400 @@ static int mw_drop(void *ctx, const char *name)
 static int set_defaults_clear(NTW_RUN *r)
 {
     return inst_nt_rec_set_defaults(recText, mw_drop, r);
+}
+
+static int delete_retired_net_value(NTW_RUN *r, HKEY parent, const char *path)
+{
+    HKEY k;
+    LONG e = RegOpenKeyExA(parent, path, 0, KEY_SET_VALUE, &k);
+
+    if (e == ERROR_SUCCESS) {
+        e = RegDeleteValueA(k, "RdcUsbCmNet");
+        RegCloseKey(k);
+        if (e == ERROR_SUCCESS) {
+            r->Changed = 1;
+            r->HostChanged = 1;
+        }
+    }
+    if (e != ERROR_SUCCESS && !absent_err(e)) {
+        say("%s: the retired networking setting could not be deleted (error %ld).\n",
+            path, (long)e);
+        return 0;
+    }
+    return 1;
+}
+
+static int native_net_recorded(void)
+{
+    const char *line = recText;
+    const char *end;
+    static const char suffix[] = "\\tbnet\\oemsetup.inf";
+
+    /* Setup carries forward absolute paths from previous install folders. */
+    while ((end = strchr(line, '\n')) != NULL) {
+        if (inst_starts(line, "inf|")) {
+            const char *pathEnd = strchr(line + 4, '|');
+
+            if (pathEnd != NULL && pathEnd < end &&
+                (size_t)(pathEnd - (line + 4)) >= sizeof(suffix) - 1 &&
+                inst_eqn(pathEnd - (sizeof(suffix) - 1), suffix, sizeof(suffix) - 1)) {
+                return 1;
+            }
+        }
+        line = end + 1;
+    }
+    return 0;
+}
+
+static int retire_net(NTW_RUN *r, const NTW_PLAN *p)
+{
+    char path[NTI_PATH];
+    HKEY ids;
+    LONG e;
+    int kind;
+    unsigned long size;
+    char sha[65];
+
+    /* Detach the old host before touching the shared image name. Never
+     * restore this key from a failed or interrupted native install. */
+    if (!inst_nt_drv_key(retiredNet.Name, path, sizeof(path))) {
+        return 0;
+    }
+    kind = key_there(path);
+    if (kind == NTI_UNREAD) {
+        return 0;
+    }
+    if (kind == NTI_PRESENT) {
+        if (!key_delete_tree(HKEY_LOCAL_MACHINE, path)) {
+            return 0;
+        }
+        r->Changed = 1;
+        r->HostChanged = 1;
+        say("HKLM\\%s: removed.\n", path);
+    }
+    if (native_net_recorded()) {
+        return 1;
+    }
+    if (kind != NTI_PRESENT && !rec_find(path, &kind, &size, sha)) {
+        char valuePath[NTI_PATH];
+
+        /* Early installers could record the setting without recording
+         * a hosted binding. */
+        if (!inst_nt_set_key("RdcUsbCmNet", valuePath, sizeof(valuePath)) ||
+            !rec_find(valuePath, &kind, &size, sha) || kind != NTI_REC_SET) {
+            return 1;
+        }
+    }
+    if (p->Net.Value) {
+        return gb_out(r, p, &retiredNet);
+    }
+    if (!delete_retired_net_value(r, HKEY_LOCAL_MACHINE,
+            NTI_HOST_KEY "\\Drivers\\rdcucm\\Parameters")) {
+        return 0;
+    }
+    /* Clear the saved values even when the CM binding is left in place. */
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+        NTI_HOST_KEY "\\Drivers\\rdcucm\\AddReg", 0, KEY_READ, &ids);
+    if (e == ERROR_SUCCESS) {
+        DWORD index = 0;
+        for (;;) {
+            char id[NTI_ID + 16];
+            DWORD n = sizeof(id);
+
+            e = RegEnumKeyExA(ids, index++, id, &n, NULL, NULL, NULL, NULL);
+            if (e == ERROR_NO_MORE_ITEMS) {
+                break;
+            }
+            if (e != ERROR_SUCCESS || !join(path, sizeof(path), id, "Driver") ||
+                !delete_retired_net_value(r, ids, path)) {
+                RegCloseKey(ids);
+                return 0;
+            }
+        }
+        RegCloseKey(ids);
+    } else if (!absent_err(e)) {
+        return 0;
+    }
+    if (inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)) &&
+        rec_find(path, &kind, &size, sha) && kind == NTI_REC_SET) {
+        if (!set_delete_one("RdcUsbCmNet")) {
+            return 0;
+        }
+        r->Changed = 1;
+        r->HostChanged = 1;
+        rec_drop(path);
+    }
+    return gb_out(r, p, &retiredNet);
+}
+
+/* Skip a replacement only when Setup already owns these exact bytes and
+ * the destination still matches the package. */
+static int net_stage_file(NTW_RUN *r, const char *src, const char *dir,
+                          const char *name, const char *tmp, int kind)
+{
+    char path[MAX_PATH + 1];
+    char sha[65];
+    char actualSha[65];
+    unsigned long size;
+    unsigned long actualSize;
+    int recordedKind;
+
+    if (join(path, sizeof(path), dir, name) &&
+        rec_find(path, &recordedKind, &size, sha) && recordedKind == kind &&
+        file_hash(src, &actualSize, actualSha) &&
+        size == actualSize && inst_eq(sha, actualSha) &&
+        file_hash(path, &actualSize, actualSha) &&
+        size == actualSize && inst_eq(sha, actualSha)) {
+        return 1;
+    }
+    if (!install_file(src, dir, name, tmp, kind, &size, sha)) {
+        return 0;
+    }
+    r->HostChanged = 1;
+    return 1;
+}
+
+static int net_stage(NTW_RUN *r, const NTW_PLAN *p)
+{
+    char src[MAX_PATH + 1];
+    char media[MAX_PATH + 1];
+
+    if (key_there(NTI_HOST_KEY "\\Drivers\\rdcunet") != NTI_ABSENT) {
+        say("The hosted Thunderbolt network driver key must be removed before staging.\n");
+        return 0;
+    }
+    /* Record the staged OEMSETUP.INF before replacing the shared
+     * system image, so a retry can distinguish the native install. */
+    if (!join(media, sizeof(media), p->Dir, "tbnet") ||
+        (!CreateDirectoryA(media, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) ||
+        !pkg_path(p, p->NetInf, src, sizeof(src)) ||
+        !net_stage_file(r, src, media, "oemsetup.inf", "rdcuinf.tmp", NTI_REC_INF) ||
+        !pkg_path(p, p->NetImage, src, sizeof(src)) ||
+        !net_stage_file(r, src, media, p->NetImage, "rdcunet.tmp", NTI_REC_FILE) ||
+        !net_stage_file(r, src, p->Drv, p->NetImage, "rdcunet.tmp", NTI_REC_FILE)) {
+        say("The Thunderbolt network adapter files could not be staged. Run Setup again.\n");
+        return 0;
+    }
+    say("Add the Thunderbolt network adapter in Network, Adapters, Add, Have Disk.\n"
+        "Use %s.\n", media);
+    return 1;
+}
+
+typedef struct _NTW_NET_UNDO {
+    HKEY Key;
+    DWORD Type;
+    DWORD Size;
+    BYTE Data[NTI_VALUE];
+    int Present;
+    int Written;
+} NTW_NET_UNDO;
+
+static int net_commit(NTW_RUN *r, const NTW_PLAN *p, NTW_NET_UNDO *undo)
+{
+    char path[NTI_PATH];
+    DWORD value = (DWORD)p->Net.Value;
+    HKEY k;
+    LONG e;
+
+    if (!p->Net.Write) {
+        return 1;
+    }
+    e = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &k, NULL);
+    if (e == ERROR_SUCCESS) {
+        undo->Key = k;
+        undo->Size = sizeof(undo->Data);
+        e = RegQueryValueExA(undo->Key, "RdcUsbCmNet", NULL, &undo->Type,
+                            undo->Data, &undo->Size);
+        undo->Present = e == ERROR_SUCCESS;
+    }
+    if (e != ERROR_SUCCESS && !(undo->Key != NULL && absent_err(e))) {
+        say("RdcUsbCmNet could not be saved (error %ld).\n", (long)e);
+        return 0;
+    }
+    if (!inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)) ||
+        inst_nt_rec_set_put(recText, sizeof(recText), path, REG_DWORD,
+                            sizeof(value), (const BYTE *)&value,
+                            rec_save_cb, NULL) != 1) {
+        return 0;
+    }
+    if (value == 1 && undo->Present && undo->Type == REG_DWORD &&
+        undo->Size == sizeof(value) && memcmp(undo->Data, &value, sizeof(value)) == 0) {
+        return 1;
+    }
+    e = RegSetValueExA(undo->Key, "RdcUsbCmNet", 0, REG_DWORD,
+                       (const BYTE *)&value, sizeof(value));
+    if (e != ERROR_SUCCESS) {
+        say("RdcUsbCmNet could not be saved (error %ld).\n", (long)e);
+        return 0;
+    }
+    undo->Written = 1;
+    r->Changed = 1;
+    r->HostChanged = 1;
+    return 1;
+}
+
+static int net_restore(const NTW_NET_UNDO *undo)
+{
+    LONG e;
+
+    if (!undo->Written) {
+        return 1;
+    }
+    if (undo->Present) {
+        e = RegSetValueExA(undo->Key, "RdcUsbCmNet", 0, undo->Type, undo->Data, undo->Size);
+    } else {
+        e = RegDeleteValueA(undo->Key, "RdcUsbCmNet");
+        if (absent_err(e)) {
+            return 1;
+        }
+    }
+    if (e != ERROR_SUCCESS) {
+        say("RdcUsbCmNet could not be saved (error %ld).\n", (long)e);
+        return 0;
+    }
+    return 1;
+}
+
+/* Check again on the open key so a change made while saving the record
+ * is kept. Rollback after a successful write also covers failed readback. */
+static int host_start_write(DWORD value, DWORD expected, int *written)
+{
+    HKEY k;
+    int ok;
+
+    *written = 0;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, NTI_HOST_KEY, 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS) {
+        return 0;
+    }
+    if (read_back(k, "Start", REG_DWORD, (const BYTE *)&expected, sizeof(expected)) &&
+        RegSetValueExA(k, "Start", 0, REG_DWORD, (const BYTE *)&value,
+                       sizeof(value)) == ERROR_SUCCESS) {
+        *written = 1;
+    }
+    ok = *written &&
+         read_back(k, "Start", REG_DWORD, (const BYTE *)&value, sizeof(value));
+    RegCloseKey(k);
+    return ok;
+}
+
+static int host_start_release(NTW_RUN *r, int *written)
+{
+    unsigned long prior = inst_nt_host_prior(recText);
+    unsigned long value;
+    int action;
+    DWORD system = 1;
+
+    *written = 0;
+    if (prior == 0) {
+        return 1;
+    }
+    action = host_start_action(prior, 0, &value);
+    if (action == NTI_HOST_REFUSE ||
+        (action == NTI_HOST_RESTORE &&
+         !host_start_write((DWORD)prior, system, written) &&
+         host_start_action(prior, 0, &value) != NTI_HOST_NONE)) {
+        say("Setup could not restore the rdc-winwdm host's Start value. Run Setup again.\n");
+        return 0;
+    }
+    if (*written) {
+        /* Draft wording for the maintainers (record 0267). */
+        say(prior == 3 ?
+            "Setup set the rdc-winwdm host back to demand start.\n" :
+            "Setup set the rdc-winwdm host back to automatic start.\n");
+        r->HostChanged = 1;
+    }
+    rec_drop(NTI_HOST_START_PATH);
+    r->Changed = 1;
+    return 1;
+}
+
+static int net_finish(NTW_RUN *r, const NTW_PLAN *p, int failed)
+{
+    int enable = p->Net.Value == 1;
+    int release = r->NoTbNet || (p->Net.Write && p->Net.Value == 0);
+    int promoted = 0;
+    int released = 0;
+    int added = 0;
+    int action = NTI_HOST_NONE;
+    unsigned long prior = inst_nt_host_prior(recText);
+    DWORD before = 0;
+    char *record = NULL;
+    NTW_NET_UNDO undo;
+
+    memset(&undo, 0, sizeof(undo));
+    if (!failed && enable && !net_stage(r, p)) {
+        failed = 1;
+    }
+    if (!failed && enable) {
+        unsigned long value;
+
+        action = host_start_action(prior, 1, &value);
+        if (action == NTI_HOST_REFUSE) {
+            host_start_reject();
+            failed = 1;
+        }
+        before = (DWORD)value;
+    }
+    if (!failed && action == NTI_HOST_PROMOTE) {
+        if (prior == 0) {
+            added = inst_nt_rec_set_put(recText, sizeof(recText),
+                        NTI_HOST_START_PATH, REG_DWORD, sizeof(before),
+                        (const BYTE *)&before, rec_save_cb, NULL) == 1;
+        }
+        if ((!added && prior == 0) ||
+            !host_start_write(1, before, &promoted)) {
+            say("Setup could not set the rdc-winwdm host to start with Windows. Run Setup again.\n");
+            failed = 1;
+        }
+    }
+    if (!failed && (p->Net.Write || release)) {
+        /* Keep the earlier setting row without losing the staged file rows
+         * or the saved Start that a failed rollback may still need. */
+        record = (char *)malloc(strlen(recText) + 1);
+        if (record == NULL) {
+            say("Out of memory.\n");
+            failed = 1;
+        } else {
+            strcpy(record, recText);
+        }
+    }
+    if (!failed && (!net_commit(r, p, &undo) ||
+                    (release && !host_start_release(r, &released)))) {
+        failed = 1;
+    }
+    if (!failed && !rec_save()) {
+        say("%s: the install's record could not be written.\n", recPath);
+        failed = 1;
+    }
+    if (failed) {
+        int restored;
+
+        /* Put Start back before re-enabling, and put networking back
+         * before undoing a promotion. */
+        if (released && !host_start_write(1, (DWORD)prior, &restored)) {
+            say("Setup could not set the rdc-winwdm host to start with Windows. Run Setup again.\n");
+        } else if (net_restore(&undo)) {
+            if (record != NULL) {
+                strcpy(recText, record);
+            }
+            if (promoted && !host_start_write(before, 1, &restored)) {
+                say("Setup could not restore the rdc-winwdm host's Start value. Run Setup again.\n");
+            } else if (added) {
+                rec_drop(NTI_HOST_START_PATH);
+            }
+        }
+        if (!rec_save()) {
+            say("%s: the install's record could not be written.\n", recPath);
+        }
+    }
+    if (undo.Key != NULL) {
+        RegCloseKey(undo.Key);
+    }
+    free(record);
+    r->HostChanged |= promoted | released;
+    return end_code(failed, enable, r->HostChanged);
 }
 
 static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
@@ -2367,6 +2785,14 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
     HKEY k;
     LONG e;
 
+    if (p->Net.Value == 1) {
+        unsigned long value;
+
+        if (host_start_action(0, 1, &value) == NTI_HOST_REFUSE) {
+            host_start_reject();
+            return INST_EXIT_REFUSED;
+        }
+    }
     /* In inst_nt_install_steps' order (question 1322): the record saved in
      * the new folder before InstallDir names it, and the earlier folder's
      * record kept, so that no stop leaves InstallDir naming a folder whose
@@ -2396,6 +2822,11 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
             }
             break;
         case NTI_ST_INSTALLDIR:
+            /* Keep the previous folder discoverable if retirement fails. */
+            if (!retire_net(r, p)) {
+                say("The retired Thunderbolt networking driver could not be removed whole; run Setup again.\n");
+                return INST_EXIT_FAILED;
+            }
             if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_DIR_KEY, 0, NULL,
                                 REG_OPTION_NON_VOLATILE,
                                 KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &k,
@@ -2430,6 +2861,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
                         p->Drv);
                     failed = 1;
                 } else {
+                    r->HostChanged = 1;
                     say("%s\\%s: copied (%lu bytes).\n", p->Drv,
                         ntwDefs[i].Image, n);
                 }
@@ -2441,6 +2873,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
                     say("hidclass.sys: could not be copied to %s.\n", p->Drv);
                     failed = 1;
                 } else {
+                    r->HostChanged = 1;
                     say("hidclass.sys: copied (%lu bytes).\n", n);
                 }
             }
@@ -2459,6 +2892,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
                     say("usbd.sys: could not be copied to %s.\n", p->Drv);
                     failed = 1;
                 } else {
+                    r->HostChanged = 1;
                     say("usbd.sys: installed (%lu bytes, SHA-256 %s).\n", n,
                         sha);
                 }
@@ -2475,12 +2909,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
                     failed = 1;
                     break;
                 }
-                if (i == 2 && !inst_nt_net_values(p->D[i], p->Net)) {
-                    failed = 1;
-                    break;
-                }
-                if (!write_driver(p->D[i]) ||
-                    (i == 2 && !net_write(r, p->Net))) {
+                if (!write_driver(r, p->D[i])) {
                     say("HKLM\\%s: could not be written whole.\n", key);
                     failed = 1;
                 } else {
@@ -2539,17 +2968,9 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
      * that stay are written, so that a stop leaves the controllers those
      * serve as they were. */
     for (i = 0; i < NTW_DEFS && !failed; i++) {
-        if (p->Gb[i] == NTI_GB_OUT && !gb_out(r, p, i)) {
+        if (p->Gb[i] == NTI_GB_OUT && !gb_out(r, p, &ntwDefs[i])) {
             say("%s: could not be taken out whole; run Setup again, or "
                 "/uninstall.\n", ntwDefs[i].Image);
-            failed = 1;
-        }
-    }
-    if (!failed && r->NoTbNet && !p->In[2]) {
-        if (!inst_nt_drv_key("rdcucm", key, sizeof(key)) ||
-            (key_there(key) != NTI_ABSENT &&
-             (!rec_add(NTI_REC_KEY, key, 0UL, NULL) || !rec_save())) ||
-            !net_write(r, 0)) {
             failed = 1;
         }
     }
@@ -2567,11 +2988,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
     if (!failed && !set_write(r)) {
         failed = 1;
     }
-    if (count == 0 || !rec_save()) {
-        say("%s: the install's record could not be written.\n", recPath);
-        failed = 1;
-    }
-    return end_code(failed);
+    return net_finish(r, p, failed || count == 0);
 }
 
 /* Whether the record the uninstall read holds a set| entry for the
@@ -2677,6 +3094,83 @@ static int audio_file_name(const char *path)
     return 0;
 }
 
+static int network_adapter_configured(void)
+{
+    HKEY cards;
+    DWORD i;
+    int state = NTI_ABSENT;
+    LONG e;
+
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkCards",
+            0, KEY_READ, &cards);
+    if (e != ERROR_SUCCESS) {
+        return absent_err(e) ? NTI_ABSENT : NTI_UNREAD;
+    }
+    for (i = 0;; i++) {
+        char name[256];
+        char service[257];
+        DWORD n = sizeof(name);
+        DWORD size = sizeof(service);
+        DWORD type = 0;
+        HKEY card;
+
+        e = RegEnumKeyExA(cards, i, name, &n, NULL, NULL, NULL, NULL);
+        if (e == ERROR_NO_MORE_ITEMS) {
+            break;
+        }
+        if (e != ERROR_SUCCESS) {
+            state = NTI_UNREAD;
+            break;
+        }
+        e = RegOpenKeyExA(cards, name, 0, KEY_QUERY_VALUE, &card);
+        if (e != ERROR_SUCCESS) {
+            if (!absent_err(e)) {
+                state = NTI_UNREAD;
+            }
+            continue;
+        }
+        e = RegQueryValueExA(card, "ServiceName", NULL, &type, (BYTE *)service, &size);
+        RegCloseKey(card);
+        if (e == ERROR_SUCCESS && type == REG_SZ) {
+            if (!inst_reg_terminate(service, size, sizeof(service))) {
+                state = NTI_UNREAD;
+            } else if (inst_starts(service, "rdcunet")) {
+                state = NTI_PRESENT;
+                break;
+            }
+        } else if (e != ERROR_SUCCESS && !absent_err(e)) {
+            state = NTI_UNREAD;
+        }
+    }
+    RegCloseKey(cards);
+    return state;
+}
+
+/* The applet can change its cards while Setup waits for confirmation. */
+static int network_uninstall_allowed(const NTW_RUN *r, int preview)
+{
+    static const char configured[] =
+        "The Thunderbolt network adapter is still configured. Remove it in "
+        "the Network applet's Adapters list.\n";
+    int state;
+
+    if (r->Force && !preview) {
+        return 1;
+    }
+    state = network_adapter_configured();
+    if (state == NTI_PRESENT) {
+        if (r->Force) {
+            say("%s", configured);
+        } else {
+            reject("%s", configured);
+        }
+    } else if (state == NTI_UNREAD && !r->Force) {
+        reject("Setup could not check the Network applet's adapter list.\n");
+    }
+    return r->Force || state == NTI_ABSENT;
+}
+
 static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
 {
     NTW_UN *un = NULL;
@@ -2698,6 +3192,9 @@ static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
     if (GetSystemDirectoryA(sys, sizeof(sys)) == 0 ||
         !join(drv, sizeof(drv), sys, "drivers")) {
         return INST_EXIT_FAILED;
+    }
+    if (!network_uninstall_allowed(r, 1)) {
+        return INST_EXIT_REFUSED;
     }
     count = un_read(dir, &un);
     p->Entries = un;
@@ -2838,12 +3335,14 @@ static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
             any = 1;
         }
     }
-    if (fr->Reading != NULL && set_recorded(un, count, "RdcUsbCmNet")) {
+    if (set_recorded(un, count, "RdcUsbCmNet")) {
         say("  HKLM\\%s\\RdcUsbCmNet: %s\n", INST_MW_KEY,
             inst_nt_boot_keeps(boot, NTI_REC_SET) ?
             "the saved value is kept" : "the saved value is deleted");
         any |= !inst_nt_boot_keeps(boot, NTI_REC_SET);
     }
+    /* A reserved set row can be the only remaining uninstall work. */
+    any |= inst_nt_host_prior(recText) != 0;
     if (!any) {
         say(fallback ? "  no entries found for removal\n" :
                        "  nothing of this package is installed\n");
@@ -2894,6 +3393,9 @@ static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
                 return INST_EXIT_REFUSED;
             }
         }
+    }
+    if (!network_uninstall_allowed(r, 0)) {
+        return INST_EXIT_REFUSED;
     }
     /* The keys first, so that the host takes nothing more at its next
      * start; then the setting values; then the files. */
@@ -2946,6 +3448,17 @@ static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
             }
         }
     }
+    if (!failed && inst_nt_host_prior(recText) != 0) {
+        int written;
+
+        inst_copy(recDir, dir, sizeof(recDir));
+        if (!host_start_release(r, &written)) {
+            failed = 1;
+        } else if (!rec_save()) {
+            say("%s: the install's record could not be written.\n", NTI_REC_NAME);
+            failed = 1;
+        }
+    }
     if (!failed && !p->AudioHeld && r->Changed) {
         if (join(path, sizeof(path), dir, NTI_REC_NAME)) {
             (void)DeleteFileA(path);
@@ -2971,7 +3484,7 @@ static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
             RegCloseKey(k);
         }
     }
-    return end_code(failed);
+    return end_code(failed, 0, r->HostChanged);
 }
 
 static int run_uninstall(NTW_RUN *r)
@@ -3005,20 +3518,6 @@ static int run_uninstall(NTW_RUN *r)
     return code;
 }
 
-static void install_plan_say(const NTW_PLAN *p, int held)
-{
-    plan_say(p, held);
-    {
-        /* rdc-winwdm's WPA supplicant, whether it is installed (design
-         * record 0069): the line the plan shows, nothing installed. */
-        const char *w = inst_eng_wpa_plan();
-
-        if (w != NULL) {
-            say("%s\n", w);
-        }
-    }
-}
-
 /* The run, its guard given back on every way out. */
 static int ntw_run_body(NTW_RUN *r)
 {
@@ -3038,7 +3537,7 @@ static int ntw_run_body(NTW_RUN *r)
         free(p);
         return INST_EXIT_REFUSED;
     }
-    install_plan_say(p, 0);
+    plan_say(p, 0);
     if (r->List) {
         say("/list: nothing was changed.\n");
         code = INST_EXIT_DONE;
@@ -3062,6 +3561,7 @@ static int ntw_start(NTW_RUN *r, const NTW_FRONT *f)
 {
     fr = f;
     r->Changed = 0;
+    r->HostChanged = 0;
     say("Windows NT %s with rdc-winwdm (%s).\n\n",
         r->Kind == WWDM_SYS_NT4 ? "4.0" : "3.x",
         r->Found != NULL ? r->Found : "found");
@@ -3135,18 +3635,17 @@ int inst_ntw_prepare(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED **held,
     }
     p->Install->BootReplace = p->Install->BootSource[0] != '\0' &&
                               file_state(p->Install->BootSource) == NTI_PRESENT;
-    install_plan_say(p->Install, 1);
+    plan_say(p->Install, 1);
     for (i = 0; i < NTI_TYPES; i++) {
         choices->Offered[i] = p->Install->Carried[i];
         choices->On[i] = p->Install->Boxes[i];
     }
     choices->Offered[NTW_C_TB] = p->Install->D[2] != NULL;
     choices->On[NTW_C_TB] = p->Install->In[2];
-    choices->Offered[NTW_C_NET] = p->Install->NetOffered;
-    choices->On[NTW_C_NET] = p->Install->NetOffered &&
-                             p->Install->In[2] && p->Install->Net;
     choices->Offered[NTW_C_AUDIO] = p->Install->AudioSet == NTI_PRESENT;
     choices->On[NTW_C_AUDIO] = p->Install->Audio;
+    choices->Offered[NTW_C_NET] = p->Install->Net.Enabled;
+    choices->On[NTW_C_NET] = p->Install->Net.Value != 0;
     return -1;
 }
 

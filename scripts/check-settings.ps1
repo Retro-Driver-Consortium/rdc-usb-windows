@@ -59,6 +59,8 @@
 # installation file writing it). In a
 # .reg file, a value
 # line under HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb writes it.
+# The NT NDIS 3.0 miniport's OEMSETUP.INF writes a DWORD through a value
+# list passed to AddValueList for the adapter's Parameters key.
 # Registry names are matched without case, as the registry matches them;
 # [Strings] is substituted.
 # An AddReg write under HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Printer Port (RDC)
@@ -69,7 +71,8 @@
 # Adapted in part from xHCI98 (https://github.com/yeokm1/xhci98), scripts/inf-gate/check-inf.ps1; see docs/legal-provenance.md.
 #
 # What is documented is taken from docs\using\: the name written out whole,
-# with its case, in any .md or .txt file there.
+# with its case, in any .md or .txt file there. The native NT QEMU
+# startup outputs are checked against their named docs/testing/ page.
 #
 # Not covered yet: settings kept in INI files or in an options string, as the
 # WINusb code keeps them (roadmap task 1.4); that reader arrives with it.
@@ -94,6 +97,8 @@ $machineKey = "SYSTEM\CurrentControlSet\Services\RdcUsb"
 # W95_PRN_KEY in rdcu_inst_w95w.c.
 $printerMonitorKey = "SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Printer Port (RDC)"
 $exemptionRel = "scripts/settings/exemptions.allow"
+# Output-only diagnostic names used by the native NT boot rig (record 0267).
+$ntInitRecords = 'RdcUsbQemu(?:(?:Svc)?LastInit(?:Status|Exit|StartMs|EndMs|WaitSec|Count|TableMs|MacMs|Open)|LastInitWriteStatus|Drv(?:EntryCount|RegStatus|WrapperNull)|InitEnterCount)'
 # The test build's values (AGENTS.md: RdcUsbQemu... for the test build's
 # values), and the macro that makes the test build: src\wdm\sources defines
 # it for the qemu flavour alone.
@@ -1830,7 +1835,7 @@ function Get-InfWrites {
     # settings from), MonitorNames (writes to the print monitor's key on 9x)
     # and Elsewhere (writes outside the driver's keys, for diagnostics).
     # Errors describe unreadable flags or an unrecognized Signature.
-    param([string]$Text, [switch]$MsbvSettings)
+    param([string]$Text, [switch]$MsbvSettings, [switch]$NtNetSettings, [switch]$Nt31NetSettings)
     $sections = @{}
     $display = @{}
     $current = $null
@@ -1848,6 +1853,39 @@ function Get-InfWrites {
             continue
         }
         if ($null -ne $current) { $sections[$current] += $line }
+    }
+
+    if ($NtNetSettings -or $Nt31NetSettings) {
+        # The two OEMSETUP scripts pass a named DWORD value list to
+        # UTILITY.INF with the adapter's Parameters key in InstallOption.
+        $constantSection = if ($Nt31NetSettings) { "constants" } else { "fileconstants" }
+        $listName = if ($Nt31NetSettings) { "CardParameterValues" } else { "WaitValueList" }
+        $constants = @($sections[$constantSection])
+        $install = @($sections["installoption"])
+        $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $callPattern = '^Shell\s+\$\(UtilityInf\),\s*AddValueList,\s*\$\(CardParameters\),\s*\$\(' + $listName + '\)$'
+        $calls = @($install | Where-Object { $_ -match $callPattern })
+
+        # NT 3.1 continues its list with ",+" between rows.
+        $joined = ($constants -join [char]10) -replace ',\+\n', ','
+        $lists = @($joined -split '\n' | Where-Object { $_ -match "^$listName\s*=" })
+        if ($calls.Count -eq 1 -and $lists.Count -eq 1 -and
+            $install -match ('^read-syms\s+' + $constantSection + '$') -and
+            $constants -match '^UtilityInf\s*=\s*"UTILITY\.INF"$' -and
+            $constants -match '^NoTitle\s*=\s*0$' -and
+            $lists[0] -match ('^' + $listName + '\s*=\s*\{\s*\{(.*)\}\s*\}$')) {
+            foreach ($row in ($Matches[1] -split '\}\s*,\s*\{')) {
+                if ($row -match '^\s*([A-Za-z0-9_]+)\s*,\s*\$\(NoTitle\)\s*,\s*\$\(!REG_VT_DWORD\)\s*,\s*\$\(([A-Za-z0-9_]+)\)\s*$') {
+                    $name = $Matches[1]
+                    $valuePattern = '^' + $Matches[2] + '\s*=\s*'
+                    $values = @($constants | Where-Object { $_ -match $valuePattern })
+                    if ($values.Count -eq 1 -and $values[0] -match ($valuePattern + '\d+$')) {
+                        [void]$names.Add($name)
+                    }
+                }
+            }
+        }
+        return @{ Paths = @(@{ Target = "x86"; Os = $null; Label = "[InstallOption] on x86"; Names = $names; MonitorNames = @(); Elsewhere = @{} }); Errors = @() }
     }
 
     $strings = @{}
@@ -2137,7 +2175,10 @@ function Read-Exemptions {
         } elseif ($kind -ceq "test-build") {
             $f = @($line -split '\s*\|\s*', 5)
             if ($f.Count -ne 5) { $errors += "${at}: a test-build row is 'test-build | folder | value | docs page | reason'"; continue }
-            $row = @{ Kind = $kind; Folder = $f[1]; Name = $f[2]; Key = $null; Source = $null; Docs = $f[3]; Reason = $f[4]; Targets = $null; Line = $n }
+            $scope = $f[1] -csplit ':', 2
+            $buildSubdir = if ($scope.Count -eq 2) { $scope[1] } else { $null }
+            if ($null -ne $buildSubdir -and $buildSubdir -cnotmatch '^[A-Za-z0-9_-]+$') { $errors += "$($at): the test-build scope must name one build subfolder"; continue }
+            $row = @{ Kind = $kind; Folder = $scope[0]; BuildSubdir = $buildSubdir; Name = $f[2]; Key = $null; Source = $null; Docs = $f[3]; Reason = $f[4]; Targets = $null; Line = $n }
             # Only the test build's own names: the area part of the name says
             # the value is the test build's (AGENTS.md), and nothing else may
             # be exempted this way.
@@ -2163,7 +2204,10 @@ function Read-Exemptions {
         }
         if ($row.Folder -cnotmatch '^src(/[A-Za-z0-9_.-]+)+$') { $errors += "${at}: the folder '$($row.Folder)' is not a folder under src/, written with forward slashes"; continue }
         if ((Get-NameClass $row.Name) -ne "name") { $errors += "${at}: '$($row.Name)' is not a setting name ($prefix and the rest)"; continue }
-        if ($row.Docs -cnotmatch '^docs/using/[A-Za-z0-9_./-]+\.(md|txt)$') { $errors += "${at}: the docs page '$($row.Docs)' is not a .md or .txt file under docs/using/"; continue }
+        $row.TestDoc = ($kind -ceq "self-written" -and $row.Folder -ceq "src/wdm/net/ndisn" -and
+                        $row.Name -cmatch "^$ntInitRecords$" -and
+                        $row.Docs -cmatch '^docs/testing/[A-Za-z0-9_-]+\.(md|txt)$')
+        if (-not $row.TestDoc -and $row.Docs -cnotmatch '^docs/using/[A-Za-z0-9_./-]+\.(md|txt)$') { $errors += "${at}: the docs page '$($row.Docs)' is not a .md or .txt file under docs/using/"; continue }
         if ($row.Reason -eq "") { $errors += "${at}: every row gives its reason"; continue }
         $k = "$($row.Folder.ToLowerInvariant())|$($row.Name.ToLowerInvariant())"
         if ($byKey.ContainsKey($k)) { $errors += "${at}: $($row.Name) in $($row.Folder) is listed twice (line $($byKey[$k].Line))"; continue }
@@ -2397,6 +2441,24 @@ $w = Get-InfWrites ("[Version]`r`nSignature=`"`$Chicago`$`"`r`n[Manufacturer]`r`
 $osText = (@($w.Paths | ForEach-Object { "$($_.Target) $($_.Os)=" + (@($_.Names) -join "+") }) -join ",")
 Assert-SelfTest "an empty models section is no way of installing: the Windows that take it are not held to the values ($osText)" `
     ($osText -ceq "9x =RdcUsbOld,x86 Windows 2000=RdcUsbOld,x86 NT 5.1 and later=RdcUsbOld")
+$nt31NetInf = @'
+[Constants]
+UtilityInf = "UTILITY.INF"
+NoTitle = 0
+WaitSecondsValue = 30
+OtherValue = 0
+CardParameterValues = {{RdcUsbWait,$(NoTitle),$(!REG_VT_DWORD),$(WaitSecondsValue)},+
+                       {RdcUsbOther,$(NoTitle),$(!REG_VT_DWORD),$(OtherValue)}}
+[InstallOption]
+read-syms Constants
+Shell $(UtilityInf), AddValueList, $(CardParameters), $(CardParameterValues)
+'@
+$w = Get-InfWrites $nt31NetInf -Nt31NetSettings
+Assert-SelfTest "NT 3.1 OEMSETUP reads continued Parameters DWORD rows" `
+    ((@($w.Paths[0].Names | Sort-Object) -join ",") -ceq "RdcUsbOther,RdcUsbWait")
+$w = Get-InfWrites ($nt31NetInf.Replace('$(CardParameters)', '$(CardEntry)')) -Nt31NetSettings
+Assert-SelfTest "NT 3.1 OEMSETUP values outside Parameters do not supply settings" `
+    ($w.Paths[0].Names.Count -eq 0)
 $msbvInf = "[Version]`r`nSignature=`"`$Chicago`$`"`r`n[Msbv.Settings]`r`nAddReg=Msbv.Reg`r`n[Msbv.Reg]`r`n" +
     "HKLM,System\CurrentControlSet\Services\VxD\RDCUMSBV,StaticVxD,0,RDCUMSBV.VXD`r`n" +
     "HKLM,System\CurrentControlSet\Services\VxD\RDCUMSBV,Start,1,00`r`n" +
@@ -2427,6 +2489,13 @@ foreach ($bad in @("self-written | src/wdm | RdcUsbA | driver | src/wdm/a.c | do
                    "program-written | src/wdm | RdcUsbA | src/tree/a.c | docs/using/s.md", "program-written | src/wdm | RdcUsbA | tree/a.c | docs/using/s.md | r", "program-written | src/wdm | RdcUsbA | src/tree/a.txt | docs/using/s.md | r",
                    "other-driver | src/wdm/cm | RdcUsbA | src/wdm | docs/using/s.md", "other-driver | src/wdm/cm | RdcUsbA | src/wdm/cm | docs/using/s.md | r", "other-driver | src/wdm/cm | RdcUsbA | src\wdm | docs/using/s.md | r")) {
     Assert-SelfTest "the exemption list reader refuses '$bad'" ((Read-Exemptions @($bad) "t").Errors.Count -eq 1)
+}
+$ntTestDoc = "self-written | src/wdm/net/ndisn | RdcUsbQemuLastInitStatus | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/startup.md | startup record"
+$e = Read-Exemptions @($ntTestDoc) "t"
+Assert-SelfTest "a native NT startup output can name its test documentation" ($e.Errors.Count -eq 0 -and $e.Rows[0].TestDoc)
+foreach ($bad in @($ntTestDoc.Replace("RdcUsbQemuLastInitStatus", "RdcUsbNetWaitSeconds"),
+                   $ntTestDoc.Replace("docs/testing/startup.md", "docs/testing/../startup.md"))) {
+    Assert-SelfTest "the test documentation exception refuses '$bad'" ((Read-Exemptions @($bad) "t").Errors.Count -eq 1)
 }
 $e = Read-Exemptions @("test-build | src/wdm/cm | RdcUsbCmQemuA | docs/using/s.md | the test build's alone") "t"
 Assert-SelfTest "the exemption list reader reads a test-build name with an area part" ($e.Errors.Count -eq 0 -and $e.Rows.Count -eq 1)
@@ -2559,7 +2628,9 @@ foreach ($rel in $files) {
             $d = Get-DriverEntry $dir
             if ($ext -eq ".inf") {
                 $w = Get-InfWrites ([System.IO.File]::ReadAllText($full)) `
-                    -MsbvSettings:($lower -eq "src/vxd/msbv/rdcumsbv.inf")
+                    -MsbvSettings:($lower -eq "src/vxd/msbv/rdcumsbv.inf") `
+                    -NtNetSettings:($lower -eq "src/wdm/net/ndisn/oemsetup.inf") `
+                    -Nt31NetSettings:($lower -eq "src/wdm/net/ndisn/oemsetup31.inf")
                 foreach ($p in $w.Paths) { $p.Inf = $rel; $d.Paths += $p }
                 $d.Infs += $rel
                 foreach ($e in $w.Errors) { $failures.Add("${rel}: $e") }
@@ -2886,7 +2957,7 @@ foreach ($r in $reads) {
             }
         }
     }
-    if (-not (Test-Documented $docs $r.Name)) {
+    if (($null -eq $row -or -not $row.TestDoc) -and -not (Test-Documented $docs $r.Name)) {
         $failures.Add("$($r.Name), read at $at, is not documented in docs\using\.")
     }
 }
@@ -2900,6 +2971,12 @@ foreach ($row in $ex.Rows) {
         continue
     }
     $page = $row.Docs.ToLowerInvariant()
+    if ($row.TestDoc -and -not $docFiles.ContainsKey($page)) {
+        $full = Join-Path $Root $row.Docs
+        if (Test-Path -LiteralPath $full -PathType Leaf) {
+            $docFiles[$page] = [System.IO.File]::ReadAllText($full)
+        }
+    }
     if (-not $docFiles.ContainsKey($page)) { $failures.Add("${at}: its docs page $($row.Docs) does not exist.") }
     elseif (-not (Test-Documented $docFiles[$page] $row.Name)) { $failures.Add("${at}: its docs page $($row.Docs) does not document $($row.Name).") }
     if ($row.Kind -eq "test-build") {
@@ -2913,7 +2990,16 @@ foreach ($row in $ex.Rows) {
         if ($mine.Count -eq 0) { $failures.Add("${at}: $($row.Name) reaches no registry read the check follows, so that it is read in the test build alone cannot be shown.") }
         foreach ($m in @($mine | Where-Object { -not $_.Qemu })) { $failures.Add("${at}: $($row.Name) is read at $($m.File) line $($m.Line) by a way that does not pass through code compiled in the qemu flavour alone (a QEMU flavour conditional), so the release build can read it too.") }
         foreach ($s in @($spellings | Where-Object { $_.Name -ieq $row.Name -and -not $_.Qemu -and (Get-DriverDir $_.File) -eq $folder })) { $failures.Add("${at}: $($row.Name) is spelt at $($s.File) line $($s.Line) outside code compiled in the qemu flavour alone, and is not handed whole to a reader the check follows, so it could be read where the check cannot see.") }
-        $flavour = Test-FlavourSources $Root $row.Folder
+        $buildFolder = $row.Folder
+        if ($null -ne $row.BuildSubdir) {
+            $buildFolder = "$folder/$($row.BuildSubdir)"
+            foreach ($r in @($reads | Where-Object { $_.Name -ieq $row.Name -and (Get-DriverDir $_.File) -eq $folder })) {
+                if (-not $r.File.StartsWith("$buildFolder/", [StringComparison]::OrdinalIgnoreCase)) {
+                    $failures.Add("$($at): $($row.Name) is used at $($r.File) line $($r.Line), outside $buildFolder.")
+                }
+            }
+        }
+        $flavour = Test-FlavourSources $Root $buildFolder
         if ($null -ne $flavour) { $failures.Add("${at}: $flavour") }
         if ($markerDefined) { $failures.Add("${at}: a C source or header defines a QEMU flavour macro, so code under it is not the qemu flavour's alone.") }
     }
@@ -2928,6 +3014,11 @@ foreach ($row in $ex.Rows) {
     }
     if ($row.Kind -eq "self-written") {
         $src = @($writes | Where-Object { $_.File -ieq $row.Source -and $_.Name -ieq $row.Name })
+        if ($row.Name -cmatch "^$ntInitRecords$") {
+            foreach ($m in @($src | Where-Object { -not $_.Qemu })) {
+                $failures.Add("${at}: $($row.Name) is written outside the QEMU flavour at $($m.File) line $($m.Line).")
+            }
+        }
         if ($src.Count -eq 0) {
             $failures.Add("${at}: $($row.Source) does not write $($row.Name): no call there hands that name to a registry write function (ZwSetValueKey and the others), directly or through a function of the driver's own. A value the driver does not write itself is written by its installation file.")
         }

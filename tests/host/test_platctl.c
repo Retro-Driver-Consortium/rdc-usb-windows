@@ -151,8 +151,55 @@ static void test_raised_level(void)
         { "../wdm/rdcu_n5_main.c",
           "if(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10)){failed=netRefThread(",
           "NDIS 5 references the worker object only on the NT join path" },
+        { "../wdm/rdcu_n5_main.c",
+          "vmmVersion=RdcuN5VmmVersion();RdcuRead9xVersion(&version,vmmVersion);"
+          "serial=RdcuPlatIs98Fe(version.Major,version.Minor,version.Build,vmmVersion);",
+          "NDIS 5 feeds the VMM version to the FE selector" },
+        { "../wdm/rdcu_n5_main.c",
+          "attributes=RdcuN5Attributes(serial,attributes);#endif"
+          "#ifdefined(NDIS51_MINIPORT)attributes|=NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK;"
+          "#endif#ifNET_DEFERa->Serialized=!(attributes&NDIS_ATTRIBUTE_DESERIALIZE);#endif"
+          "NdisMSetAttributesEx(handle,a,0,attributes,NdisInterfaceInternal);"
+          "netEarlyTrace(\"net.init.attrs\",attributes);"
+          "#ifNET_DEFERif(NetUpInit(a)!=NDIS_STATUS_SUCCESS){",
+          "NDIS 5 passes the selected attributes and keeps deferred upcall setup" },
+        { "../wdm/rdcu_n5_main.c",
+          "#ifdefined(_M_IX86)&&defined(XHCI_FLAVOUR_QEMU)"
+          "staticVOIDnetEarlyTraceValues(constchar*label,constULONG*values,UINTcount){",
+          "NDIS 5 uses the port trace only in QEMU x86" },
+        { "../wdm/rdcu_n5_main.c",
+          "VOIDnetEarlyTrace(constchar*label,ULONGvalue){netEarlyTraceValues(label,&value,1);}"
+          "#else#definenetEarlyTrace(label,value)((VOID)0)#endif",
+          "NDIS 5 uses a no-op trace in other builds" },
+        { "../wdm/rdcu_n5_main.c",
+          "netEarlyTrace(\"net.entry\",0);RDCU_PLAT_INIT_PATH(path);",
+          "NDIS 5 traces entry before classifying the platform" },
+        { "../wdm/rdcu_n5_main.c",
+          "netEarlyTrace(\"net.reg.ver\",(chars.MajorNdisVersion<<8)|chars.MinorNdisVersion);"
+          "netEarlyTrace(\"net.reg.size\",sizeof(chars));"
+          "status=NdisMRegisterMiniport(netWrapper,&chars,sizeof(chars));"
+          "netEarlyTrace(\"net.reg.status\",(ULONG)status);",
+          "NDIS 5 traces the characteristics and raw registration result" },
+        { "../wdm/rdcu_n5_main.c",
+          "netEarlyTrace(\"net.init.enter\",mediaCount);*openError=NDIS_STATUS_SUCCESS;",
+          "NDIS 5 traces Initialize entry before processing media" },
+        { "../wdm/rdcu_n5_main.c",
+          "NdisMGetDeviceProperty(handle,&pdo,&fdo,&lower,NULL,NULL);"
+          "netEarlyTrace(\"net.dev.pdo\",(ULONG)pdo);netEarlyTrace(\"net.dev.fdo\",(ULONG)fdo);"
+          "netEarlyTrace(\"net.dev.lower\",(ULONG)lower);if(lower==NULL){",
+          "NDIS 5 traces all three device pointers before checking the lower device" },
+        { "../wdm/rdcu_n5_main.c",
+          "if(!NetCmIfMacWait(&a->Cm,&info)){netEarlyTrace(\"net.mac.timeout\",NET_CMIF_MAC_WAIT_MS);",
+          "NDIS 5 traces MAC timeout on the port before using the CM log" },
+        { "../wdm/rdcu_n5_main.c",
+          "a->Filter=v;NET_TRACE_EVENT(\"net.dp.filter.set\",v);",
+          "NDIS 5 logs the programmed packet filter in QEMU x86" },
+        { "../wdm/rdcu_n5_cm.c",
+          "status=a->Cm.Open(a->Cm.Header.Context,&cb,a,&cfg);"
+          "NET_TRACE_EVENT(\"net.cm.open.status\",status);",
+          "NDIS 5 traces the raw CM Open result in QEMU x86" },
         { "../wdm/rdcu_n5_data.c",
-          "a->Defer=(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10))?0UL:1UL;",
+          "a->Defer=(!a->Serialized&&RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x10))?0UL:1UL;",
           "NDIS 5 defers upcalls on 9x and when unsure" },
         { "../wdm/rdcu_hcd_pdo.c",
           "if(function&&!(RdcuPlatIsNt()&&IoIsWdmVersionAvailable(1,0x20))){"
@@ -172,6 +219,150 @@ static void test_raised_level(void)
             site(code, cases[i].expression, cases[i].description);
             free(code);
         }
+    }
+}
+
+/* A C name equal to an x86 register name is read by MSVC's inline assembler as
+   the register: a local called ch made the QEMU trace write CH, zero, to port
+   0xE9, so every trace line came out as NUL bytes on 98 SE and ME. In sources
+   with inline assembly, register names belong in assembly or its declarations.
+   A C declaration, parameter or use could be mistaken for a register. */
+static int register_word(const char *w, size_t n)
+{
+    static const char *const names[] = {
+        "al", "ah", "bl", "bh", "cl", "ch", "dl", "dh", "ax", "bx", "cx", "dx",
+        "si", "di", "bp", "sp", "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp",
+        "esp", "cs", "ds", "es", "fs", "gs", "ss", NULL
+    };
+    int i;
+
+    for (i = 0; names[i] != NULL; i++) {
+        if (strlen(names[i]) == n && strncmp(names[i], w, n) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int word_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Register-named words outside inline assembly, skipping comments and
+   literals. Returns -1 when the file cannot be read. */
+static int stray_register_words(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    char *t;
+    long n;
+    long i;
+    int depth = 0;
+    int line_asm = 0;
+    int found = 0;
+
+    if (fp == NULL) {
+        return -1;
+    }
+    fseek(fp, 0L, SEEK_END);
+    n = ftell(fp);
+    fseek(fp, 0L, SEEK_SET);
+    t = (char *)malloc((size_t)n + 1);
+    if (t == NULL) {
+        fclose(fp);
+        return -1;
+    }
+    n = (long)fread(t, 1, (size_t)n, fp);
+    t[n] = '\0';
+    fclose(fp);
+    for (i = 0; i < n;) {
+        if (t[i] == '/' && i + 1 < n && t[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(t[i] == '*' && t[i + 1] == '/')) {
+                i++;
+            }
+            i += 2;
+        } else if (t[i] == '/' && i + 1 < n && t[i + 1] == '/') {
+            while (i < n && t[i] != '\n') {
+                i++;
+            }
+        } else if (t[i] == '#' && n - i >= 12 &&
+                   strncmp(t + i, "#pragma aux ", 12) == 0) {
+            /* Watcom names registers in the calling convention pragma. */
+            i += 12;
+            while (i < n) {
+                if (t[i] == '\\' && i + 1 < n && t[i + 1] == '\n') {
+                    i += 2;
+                } else if (t[i] == '\\' && i + 2 < n &&
+                           t[i + 1] == '\r' && t[i + 2] == '\n') {
+                    i += 3;
+                } else if (t[i] == '\n') {
+                    break;
+                } else {
+                    i++;
+                }
+            }
+        } else if (t[i] == '"' || t[i] == '\'') {
+            char quote = t[i++];
+
+            while (i < n && t[i] != quote) {
+                if (t[i] == '\\') {
+                    i++;
+                }
+                i++;
+            }
+            i++;
+        } else if (t[i] == '\n') {
+            line_asm = 0;
+            i++;
+        } else if (word_char(t[i])) {
+            long w0 = i;
+
+            while (i < n && word_char(t[i])) {
+                i++;
+            }
+            if (i - w0 == 5 && strncmp(t + w0, "__asm", 5) == 0) {
+                long k = i;
+
+                while (k < n && (t[k] == ' ' || t[k] == '\t' || t[k] == '\r' || t[k] == '\n')) {
+                    k++;
+                }
+                if (k < n && t[k] == '{') {
+                    depth++;
+                    i = k + 1;
+                } else {
+                    line_asm = 1;
+                }
+            } else if (depth == 0 && !line_asm && register_word(t + w0, (size_t)(i - w0))) {
+                found++;
+            }
+        } else {
+            if (t[i] == '}' && depth > 0) {
+                depth--;
+            }
+            i++;
+        }
+    }
+    free(t);
+    return found;
+}
+
+static void test_asm_register_names(void)
+{
+    static const char *const files[] = {
+        "../wdm/rdcu_n5_main.c", "../wdm/rdcu_n5_cm.c", "../wdm/rdcu_n5_data.c",
+        "../wdm/net/ndisn/rdcu_95_vmm.c", "../wdm/cm/rdcu_cm_net.c",
+        "../pfw/rdcu_pfw.c", NULL
+    };
+    int f;
+    int stray;
+
+    for (f = 0; files[f] != NULL; f++) {
+        stray = stray_register_words(files[f]);
+        if (stray > 0) {
+            printf("%s: %d register-named words outside inline assembly\n", files[f], stray);
+        }
+        CHECK(stray == 0, files[f]);
     }
 }
 
@@ -231,6 +422,7 @@ int main(void)
     free(code);
     test_door_irql();
     test_raised_level();
+    test_asm_register_names();
     printf("test_platctl: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

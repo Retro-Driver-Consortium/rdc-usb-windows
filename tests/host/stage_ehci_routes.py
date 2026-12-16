@@ -64,13 +64,8 @@ source.append('static int stage_nt(unsigned mask)\n{\n    int k;\n' +
 # selections in the same form as the packages, and mock file writes.
 ntw = read('rdcu_inst_ntw')
 body = function(ntw, 'plan_make')
-start = body.rindex('    for (i = 0; i < NTW_DEFS;', 0, body.index('if (!net_read('))
-end = body.index('    if (!net_read(', start)
-# The held-plan window route (design record 0232) put a reading() check of plan_make
-# between the loop and net_read: it returns a value, so it is not part of the void copy.
-stop = body.find('    if (!reading()) {', start, end)
-if stop != -1:
-    end = stop
+end = body.index('    if (!reading()) {', body.index('p->In[i] = inst_nt_drv_in'))
+start = body.rindex('    for (i = 0; i < NTW_DEFS;', 0, end)
 source.append('static void select_ntw(NTW_PLAN *p)\n{\n    int i;\n' +
               body[start:end] + '}')
 body = ntw[ntw.index('case NTI_ST_INFS:'):]
@@ -132,13 +127,19 @@ iso = [function(usbdi, name) for name in (
     'static void PumpIso(UD_FUNC *F, UD_PIPE *P, PLIST_ENTRY Done);\n\n' +
     '\n\n'.join(iso) + '\n').replace('\n', '\r\n').encode('ascii'))
 
-# Compile the actual PCI write service against the suite's WDM fixtures.
+# Compile the PCI write service and wake repair against the suite's WDM fixtures.
 pci = (root / 'src/wdm/ehci/rdcu_ehci_os.c').read_text(encoding='ascii')
 request = re.search(r'(?ms)^#define EHCI_PCI_WAIT_MS .*?^} EHCI_PCI_WRITE;', pci).group()
-writes = [request] + [function(pci, name) for name in (
+warn = re.search(r'(?m)^#define LOG_WARN [^\n]+$', pci)[0]
+writes = [warn, request] + [function(pci, name) for name in (
     'PciWriteRelease', 'PciWriteDone', 'PciWriteWait', 'PciWrite9x',
     'PciWrite', 'RdcuSvcPciWrite', 'RdcuEhciCfgWrite', 'BusMasterRead',
     'RdcuSvcBusMasterOff')]
+pnp = (root / 'src/wdm/ehci/rdcu_ehci_pnp.c').read_text(encoding='ascii')
+writes += [re.search(r'(?ms)^#define EHCI_PCI_BUS_MASTER .*?^} EHCI_POWER_HEADER;', pnp).group()]
+pure = (root / 'src/wdm/ehci/rdcu_ehci_pure.c').read_text(encoding='ascii')
+writes += [function(pure, name) for name in ('RdcuEhciHeaderBar', 'RdcuEhciHeaderCheckKind')]
+writes += [function(pnp, name) for name in ('PowerHeader', 'ReadPowerHeader', 'HeaderOk')]
 (stage / 'ehci_pci_write.h').write_bytes(
     ('\n\n'.join(writes) + '\n').replace('\n', '\r\n').encode('ascii'))
 
@@ -171,8 +172,7 @@ routes = ['#include "../installer/rdcu_inst_os.h"',
           function(console_source, 'launched_by_explorer'),
           function(console_source, 'pause_on_refusal'), '#endif',
           '#ifdef RDCU_SCOPE_98UP']
-routes += [function(engine, name) for name in (
-    'inst_eng_wpa_plan', 'boot_nt4_inventory')]
+routes += [function(engine, 'boot_nt4_inventory')]
 routes += ['static int engine_boot(void)\n{\n' + boot + '#endif\n}',
            '#else',
            function(read('rdcu_inst_nt'), 'inst_nt_audio_os'),
@@ -342,3 +342,83 @@ job = [function(tree, name) for name in (
     'quit_all', 'tray_eject_exit_blocks')]
 (stage / 'tree_eject_routes.h').write_bytes(
     ('\n\n'.join(job) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+
+# The start-failure routes with synchronous PnP, registry, and core fixtures.
+pnp = (root / 'src/wdm/ehci/rdcu_ehci_pnp.c').read_text(encoding='ascii')
+door = (root / 'src/wdm/ehci/rdcu_ehci_door.c').read_text(encoding='ascii')
+pure = (root / 'src/wdm/ehci/rdcu_ehci_pure.c').read_text(encoding='ascii')
+pure_h = (root / 'src/wdm/ehci/rdcu_ehci_pure.h').read_text(encoding='ascii')
+types = re.findall(r'^typedef unsigned (?:long|char) +RDCU_EHCI_U(?:8|32);$', pure_h, re.M)
+types += [re.search(r'^typedef .*\(\*RDCU_EHCI_READ32\).*;$', pure_h, re.M)[0]]
+types += [re.search(r'(?ms)^typedef struct _' + name + r' \{.*?^} ' + name + ';', pure_h)[0]
+          for name in ('RDCU_EHCI_RES', 'RDCU_EHCI_GATE')]
+types += [re.search(r'^#define ' + name + r' +[^\n]*', pure_h, re.M)[0]
+          for name in ('RDCU_EHCI_HC_UHCI', 'RDCU_EHCI_HC_OHCI', 'RDCU_EHCI_HC_EHCI',
+                       'RDCU_EHCI_HB_START_FAILED', 'RDCU_EHCI_PICK_OK', 'RDCU_EHCI_PICK_NONE',
+                       'RDCU_EHCI_PICK_HIGH', 'RDCU_EHCI_PICK_PORT_XLATE', 'RDCU_EHCI_PICK_PORT_RANGE',
+                       'RDCU_EHCI_PORT_LAST', 'RDCU_EHCI_INT_LATCHED', 'RDCU_EHCI_INT_SHARE_SHARED')]
+(stage / 'ehci_start_failure_types.h').write_bytes(
+    ('\n\n'.join(types) + '\n').replace('\n', '\r\n').encode('ascii'))
+start_routes = [between(pci, 'typedef struct _EHCI_SFR_READ', "/* The start-failure record's first bytes")]
+start_routes += [re.search(r'^#define EHCI_SFR_VALUE .*$', pci, re.M)[0],
+                 re.search(r'^#define CM_RESOURCE_INTERRUPT_MESSAGE .*$', pnp, re.M)[0]]
+start_routes += [function(pci, name) for name in (
+    'EhciTakeSfr', 'EhciSfrResources', 'RdcuEhciOsStartRecord')]
+start_routes += [function(pure, name) for name in (
+    'RdcuEhciTypeDisabled', 'RdcuEhciGateOpen', 'RdcuEhciPickWindow',
+    'RdcuEhciOhciRevisionOk', 'RdcuEhciOhciPortsOk', 'RdcuEhciCapsOk', 'RdcuEhciProbeWindow',
+    'RdcuEhciIrqParameters')]
+start_routes += [function(door, name) for name in (
+    'DoorCtrlOpen', 'RdcuEhciDoorCtrlFailed')]
+start_routes += [function(pnp, name) for name in (
+    'ExtWindow', 'WindowRead', 'WindowProbe', 'CoreAdd', 'StartRes', 'StartInterrupt',
+    'StartInterruptGrant', 'FdoStartFailed')]
+# The rest of FdoStart prepares power and publishes the running controller.
+# Stop at that boundary after exercising the real early failure routes.
+start_routes += [re.search(r'^#define EHCI_START_RES_MAX .*$', pnp, re.M)[0]]
+start_routes += [function(pnp, 'FdoStart').split('    /* On VMM, power dispatch')[0]
+                 .replace('    ULONG initState;\n    BOOLEAN wait;\n', '') +
+                 '    CoreLeave();\n    return STATUS_SUCCESS;\n}']
+(stage / 'ehci_start_failure.h').write_bytes(
+    ('\n\n'.join(start_routes) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# Read the live controller door's early completion before the IOCTL handlers.
+hcd_door = (root / 'src/wdm/rdcu_hcd_door.c').read_text(encoding='ascii')
+gate = between(function(hcd_door, 'HcdDoorControllerIoctl'),
+               '    if (buf == NULL &&', '    switch (')
+hcd_routes = [re.search(r'^#define HCD_IOCTL_HCD_DRIVERKEY .*$', hcd_door, re.M)[0],
+              function(hcd_door, 'hcdDoorStartRefuses'),
+              'static NTSTATUS hcd_start_gate(PHCD_CONTROLLER hc, PIRP irp, '
+              'PIO_STACK_LOCATION stack, void *buf, ULONG inLen, ULONG outLen)\n'
+              '{\n' + gate + '    return STATUS_SUCCESS;\n}']
+(stage / 'hcd_start_gate.h').write_bytes(
+    ('\n\n'.join(hcd_routes) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+
+# Exercise the NDIS 5 worker and data upcall routing with a mock NDIS.
+ndis5 = root / 'src/wdm/net/ndis5'
+n5data = (ndis5 / 'rdcu_n5_data.c').read_text(encoding='ascii')
+n5main = (ndis5 / 'rdcu_n5_main.c').read_text(encoding='ascii')
+n5_upcalls = [function(n5data, name) for name in (
+    'netSendUp', 'netIndicateUp', 'netUpLink', 'netUpSet',
+    'netUpKick', 'NetUpMedia', 'NetUpPowerDone', 'netUpRx', 'netUpDone',
+    'netUpReset', 'netUpcalls', 'netUpWait', 'netUpQuiesce',
+    'NetUpSleep', 'NetUpQuiet', 'NetUpWake', 'NetUpStop', 'netSendDone', 'netTxEnd',
+    'netResetDone', 'NetCbReceive', 'NetCbLinkChange')]
+n5_upcalls += [function(n5main, name) for name in (
+    'netRetryReady', 'netTakeWork', 'netRetryOpen', 'netPowerOpen', 'netWorker')]
+(stage / 'n5_upcalls.inc').write_bytes(
+    ('\n\n'.join(n5_upcalls) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# The startup tests use the real CM open/close glue and frame assembly.
+n5cm = (ndis5 / 'rdcu_n5_cm.c').read_text(encoding='ascii')
+n5_open = [function(n5cm, name) for name in ('NetCmOpen', 'NetCmClose', 'NetCmLog')]
+n5_open += [function(n5data, name) for name in (
+    'netUpSet', 'netUpKick', 'NetUpMedia', 'NetUpPowerDone', 'netUpRx',
+    'netUpcalls', 'NetCbReceive', 'NetCbLinkChange')]
+n5_open += [function(n5main, name) for name in (
+    'netOpenInitial', 'netRetryReady', 'netTakeWork', 'netRetryOpen',
+    'netPowerOpen', 'netStopWorker', 'netHalt')]
+(stage / 'test_n5_open.inc').write_bytes(
+    ('\n\n'.join(n5_open) + '\n').replace('\n', '\r\n').encode('ascii'))

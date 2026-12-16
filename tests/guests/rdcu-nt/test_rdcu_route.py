@@ -1,10 +1,11 @@
-"""Host fixtures for Intel model traces and distinct route action brackets."""
+"""Host fixtures for route readings and the screen watcher."""
 
 from pathlib import Path
 import tempfile
 import unittest
 
 import run_rdcu as r
+from screens_selftest import BLACK, TEALDESK, WHITE, Canvas, copy_files, window, wizard
 
 
 PARTNER = b"usb_xhci_psw XUSB2PR=0x00000003\nusb_ehci_mux port 0 -> partner\n"
@@ -68,6 +69,19 @@ class RouteAction(unittest.TestCase):
             self.assertFalse(r.check_route_action(reading, 'remove')['checks']['removed'])
             reading.state['ctrl-route-after'] = 'RDCUDEV: no present device starts with PCI address'
             self.assertTrue(all(r.check_route_action(reading, 'remove')['checks'].values()))
+
+
+class WindowsMeDialogs(unittest.TestCase):
+    def test_console_with_white_toolbar_field(self):
+        canvas = Canvas(640, 480, TEALDESK)
+        window(canvas, 30, 26, 404, 270)
+        canvas.rect(32, 70, 432, 294, BLACK)
+        canvas.rect(60, 54, 220, 68, WHITE)
+        self.assertEqual(r.screens.dialog98(canvas.screen()), 'other')
+
+    def test_copy_files_and_wizard(self):
+        self.assertEqual(r.screens.dialog98(copy_files(TEALDESK)), 'copy-files')
+        self.assertEqual(r.screens.dialog98(wizard(TEALDESK)), 'wizard')
 
 
 if __name__ == '__main__':

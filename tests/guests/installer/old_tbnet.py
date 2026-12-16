@@ -1,7 +1,6 @@
-"""Older-system E1 attempts (record 0032 section 11.3, task 19.1).
+"""Historical Windows 98 first edition E1 attempt (record 0032 section 11.3).
 
-NT uses the existing HOSTCTL harness. First edition uses its own setup
-engine after manual staging, bypassing the release installer's refusal.
+First edition uses its own setup engine after manual staging, bypassing the release installer's refusal.
 No peer, traffic, or successful driver start is inferred from staging.
 --stage-only writes media and command lines without a guest or overlay.
 """
@@ -9,14 +8,12 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent / 'winwdm-usbd'), str(HERE.parent)]
-import run_wwusbd as W
+sys.path.insert(0, str(HERE.parent))
 
 USB4 = [
     'usb4-tunnel-port,id=tbrp,bus=pcie.0,addr=0x8.0,chassis=1,slot=1,usb4-dvsec=off',
@@ -26,109 +23,8 @@ USB4 = [
     'usb4-tb3-dsp,id=tbd2,bus=tbusp,addr=2.0,chassis=4,slot=2',
     'usb4-host,id=u4,bus=tbd0,addr=0.0,tunnel-port=tp0,profile=tb3-alpine-ridge,xhci=tbxhci',
     'usb4-tb3-xhci,id=tbxhci,bus=tbd2,addr=0.0']
-NT_FILES = ['WDMHOST.SYS', 'HOSTCTL.EXE', 'WKNDIS.SYS', 'WKNDIS3.SYS',
-            'WKNDIS31.SYS', 'OEMSETUP.INF', 'rdcucmw.inf', 'rdcucm.sys',
-            'rdcunet.inf', 'rdcunet.sys']
-
-
 def write(path, text):
     Path(path).write_bytes(text.replace('\r\n', '\n').replace('\n', '\r\n').encode('ascii'))
-
-
-def nt_media(a):
-    stage = Path(a.run) / 'media'
-    stage.mkdir(parents=True, exist_ok=False)
-    for name in NT_FILES:
-        shutil.copyfile(Path(a.pkg) / name, stage / name.upper())
-    # HOSTCTL imports Cm.Values into each NHI's driver key before host start.
-    # Enable the child only in this run's media; keep the package unchanged.
-    cm_inf = stage / 'RDCUCMW.INF'
-    cm_text = cm_inf.read_text(encoding='ascii')
-    net_off = 'HKR,,RdcUsbCmNet,0x00010003,0'
-    if cm_text.splitlines().count(net_off) != 1:
-        raise RuntimeError('expected one Cm.Values network default in rdcucmw.inf')
-    write(cm_inf, cm_text.replace(net_off, 'HKR,,RdcUsbCmNet,0x00010003,1'))
-    lines = ['@echo off',
-             'copy a:\\WKNDIS.SYS %SystemRoot%\\system32\\drivers\\WKNDIS.SYS > a:\\COPY.TXT',
-             'md %SystemRoot%\\WINWDM', 'md %SystemRoot%\\WINWDM\\NDIS']
-    for n in ('WKNDIS3.SYS', 'WKNDIS31.SYS', 'OEMSETUP.INF'):
-        lines.append('copy a:\\%s %%SystemRoot%%\\WINWDM\\NDIS\\%s >> a:\\COPY.TXT' % (n, n))
-    # NT 3.1-3.51 cmd has no errorlevel variable; test the exit status.
-    for name, inf in [('rdcucm', 'rdcucmw'), ('rdcunet', 'rdcunet')]:
-        lines += ['a:\\hostctl install %s a:\\%s.sys /inf a:\\%s.inf > a:\\%s.TXT' %
-                  (name, name, inf, 'CMINST' if name == 'rdcucm' else 'NETINST'),
-                  'if errorlevel 1 echo 1 > a:\\%s.TXT' % ('CMRC' if name == 'rdcucm' else 'NETRC'),
-                  'if not errorlevel 1 echo 0 > a:\\%s.TXT' % ('CMRC' if name == 'rdcucm' else 'NETRC')]
-    lines += ['type a:\\NETINST.TXT > a:\\IDS.TXT',
-              'dir %SystemRoot%\\system32\\drivers\\rdcu*.sys > a:\\FILES.TXT',
-              'a:\\hostctl start > a:\\START.TXT',
-              'if errorlevel 1 echo 1 > a:\\STARTRC.TXT',
-              'if not errorlevel 1 echo 0 > a:\\STARTRC.TXT',
-              'a:\\hostctl hold NUL 30 > nul',
-              'a:\\hostctl tree > a:\\TREE.TXT', 'a:\\hostctl log > a:\\LOG.TXT',
-              'echo DONE > a:\\DONE.TXT']
-    write(stage / 'RUN.CMD', '\n'.join(lines) + '\n')
-    fl = str(Path(a.run) / 'floppy.img')
-    W.floppy.make(fl, [str(x) for x in stage.iterdir()], label='TBNETE1')
-    return fl
-
-
-def nt_qemu_args(a, fl):
-    disk = str(Path(a.run) / 'disk.qcow2')
-    # USB4 needs MSI-X, so retain the local APIC, including on NT 3.51.
-    # The msi rig also runs its installed NT 3.51 base on pentium.
-    cpu = 'pentium3' if a.system == 'nt40' else 'pentium'
-    # nt35b was installed on pc with IDE 0 (nt35b/textsetup.log).
-    # Preserve its PIIX IDE PCI location and remove the competing AHCI.
-    machine = 'q35,sata=off' if a.system == 'nt35' else 'q35'
-    slot = '0x1.1' if a.system == 'nt35' else '0x1e'
-    args = ['-machine', machine, '-accel', 'tcg', '-cpu', cpu, '-m', '256',
-            '-display', 'none', '-vga', 'std', '-nic', 'none', '-L', a.firmware,
-            '-rtc', 'base=localtime', '-action', 'reboot=shutdown', '-no-shutdown',
-            '-serial', 'file:' + str(Path(a.run) / 'com1.log'),
-            '-debugcon', 'file:' + str(Path(a.run) / 'debugcon.log'),
-            '-global', 'isa-debugcon.iobase=0xe9',
-            '-drive', 'if=none,id=hd0,format=qcow2,file=' + disk,
-            '-device', 'piix3-ide,id=pide,bus=pcie.0,addr=' + slot,
-            '-device', 'ide-hd,drive=hd0,bus=pide.0,unit=0,bootindex=0',
-            '-drive', 'if=floppy,index=0,format=raw,file=' + fl, '-boot', 'strict=on']
-    if a.system == 'nt351':
-        args += ['-icount', 'shift=auto,sleep=on']
-    for d in USB4:
-        args += ['-device', d]
-    return args
-
-
-class NtE1(W.NtRun):
-    def go(self):
-        a = self.a
-        fl = nt_media(a)
-        disk = str(Path(a.run) / 'disk.qcow2')
-        W.overlay(a.qemu_img, a.base, disk)
-        args = nt_qemu_args(a, fl)
-        self.g = W.Guest(a.qemu, args, self.run, a.port, 'nt')
-        try:
-            return self.steps()
-        finally:
-            self.g.quit()
-            self.collect(fl)
-
-
-def nt_checks(a):
-    def read(n):
-        p = Path(a.run) / 'floppy' / n
-        return p.read_text(errors='replace') if p.exists() else ''
-    checks = []
-    for stem, service in [('CM', 'rdcucm'), ('NET', 'rdcunet')]:
-        text = read(stem + 'INST.TXT')
-        checks += [(stem + '-install-exit', read(stem + 'RC.TXT').strip() == '0'),
-                   (stem + '-registered', 'installed ' + service + ':' in text.lower()),
-                   (stem + '-inf-imported', bool(re.search(r'INF settings: [1-9]\d* value\(s\) for [1-9]', text))),
-                   (stem + '-file', service + '.sys' in read('FILES.TXT').lower())]
-    checks.append(('network-id', 'RDCUCM\\TBNET' in read('IDS.TXT').upper()))
-    checks.append(('network-pdo', 'RDCUCM\\TBNET' in read('TREE.TXT').upper()))
-    checks.append(('ndis-host-runs', bool(re.search(r'host: rdcunet DriverEntry -> 0(?:\s|$)', read('LOG.TXT'), re.I))))
-    return checks
 
 
 FE_BAT = r'''@echo off
@@ -266,7 +162,7 @@ def write_commands(a, commands):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--system', choices=['nt31', 'nt35', 'nt351', 'nt40', '98fe'], required=True)
+    ap.add_argument('--system', choices=['98fe'], required=True)
     for k in ('pkg', 'run', 'base', 'qemu', 'qemu-img', 'firmware'):
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--port', type=int, required=True)
@@ -278,31 +174,15 @@ def main():
     if run.exists():
         ap.error('run folder exists')
     result = {}
-    if a.system == '98fe':
-        if not a.e0cm:
-            ap.error('--e0cm required for 98fe')
-        if a.stage_only:
-            fe_run(a)
-            return 0
-        checks, run, digest = fe_run(a)
-        if digest is not None:
-            result['e0help_sha256'] = digest
-        rc = 0 if all(v for _, v in checks) else 1
-    else:
-        run.mkdir(parents=True)
-        if a.stage_only:
-            fl = nt_media(a)
-            args = nt_qemu_args(a, fl) + ['-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % a.port]
-            write_commands(a, [('nt', args)])
-            return 0
-        try:
-            rc = NtE1(a).go()
-        except Exception as e:
-            write(run / 'error.txt', str(e) + '\n')
-            rc = 2
-        checks = nt_checks(a)
-        if rc == 0 and not all(v for _, v in checks):
-            rc = 1
+    if not a.e0cm:
+        ap.error('--e0cm required for 98fe')
+    if a.stage_only:
+        fe_run(a)
+        return 0
+    checks, run, digest = fe_run(a)
+    if digest is not None:
+        result['e0help_sha256'] = digest
+    rc = 0 if all(v for _, v in checks) else 1
     result.update(system=a.system, reading='E1 emulator attempt', checks=checks, exit=rc,
                   scope='INF acceptance and staging; no peer or traffic reading')
     write(run / 'result.json', json.dumps(result, indent=2) + '\n')

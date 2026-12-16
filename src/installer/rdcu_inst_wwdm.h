@@ -143,7 +143,6 @@ const char *inst_wwdm_system_name(int id);
 #define WWO_SERIAL    0x0040UL /* rdcuser: USB serial adapters                   */
 #define WWO_PRINTER   0x0080UL /* rdcuprn: the printer transport                 */
 #define WWO_AUDIO     0x0100UL /* optional USB audio and MIDI                    */
-#define WWO_USB4NET   0x0200UL /* optional USB4 networking, on rdc-winwdm's NDIS */
 #define WWO_SETUPDISK 0x0400UL /* the NT text-mode Setup driver disk             */
 #define WWO_CONSOLE   0x0800UL /* the console and script installer               */
 #define WWO_WINDOW    0x1000UL /* the Setup window serves here (shows the plan) */

@@ -909,10 +909,29 @@ def rep(*notes, uas=None, fails=(), log_status=None, lost=0):
     return '\n'.join(t) + '\n'
 
 
+def unified_report(log, tree=''):
+    return ('RDC USB Tree 0.1.8.0 - report\r\nMade by: /report\r\n\r\n'
+            'USB host controllers (1)\r\n========================\r\n'
+            'Controller 1 of 1: QEMU xHCI\r\n' + log.replace('\n', '\r\n') +
+            "Setup's log\r\n===========\r\nThe device tree\r\n===============\r\n"
+            '      Driver log (rdcuxhci)\r\n'
+            '          | The driver log is in the USB host controllers part above.\r\n' +
+            tree.replace('\n', '\r\n') + 'End of the report.\r\n')
+
+
 ctr = lambda **kw: series(95, 400, **kw)
 for name, cc in (('g221ring', 0x03), ('g222hi', 0x03), ('g241s34', 0x22), ('g241s10', 0x0A)):
     good = dict(report=rep('tol.stream.halt=000103%02X' % cc), samples=ctr(xh__stream_orphan_events=step(110)))
     check(name + ' pass', verdict(name, g2ctx(name, **good)), 'PASS')
+    nested = '      Driver log (rdcuxhci)\n' + ''.join(
+        '          | ' + line + '\n' for line in good['report'].splitlines())
+    check(name + ' legacy nested log', verdict(name, g2ctx(name, **dict(good, report=nested))), 'PASS')
+    unified = unified_report(good['report'].replace('RDC USB driver log', 'rdcuxhci driver log'))
+    check(name + ' unified log', verdict(name, g2ctx(name, **dict(good, report=unified))), 'PASS')
+    check(name + ' incomplete unified report', verdict(name, g2ctx(name, **dict(
+        good, report=unified.replace('End of the report.', 'End of the report. Incomplete: device tree.')))), 'RIG')
+    check(name + ' tree text is not log evidence', verdict(name, g2ctx(name, **dict(
+        good, report=unified_report(rep('xfer.error=00000003'), good['report'])))), 'FAIL')
     check(name + ' fail: cycled', verdict(name, g2ctx(name, lines=[(120, line('cycled', '00000401'))], **good)),
           'FAIL')
     check(name + ' fail: controller reset', verdict(name, g2ctx(name, lines=[(120, line('reset_req'))], **good)),
@@ -1518,6 +1537,11 @@ with open(os.path.join(HERE, 'guest', 'XSIM.CMD'), encoding='ascii') as f:
 check('guest reports a failed mid probe before leaving',
       'if not defined XS goto xs-g2-rebind-failed' in fast_steps.split('call :xsw arm', 1)[0]
       and ':xs-g2-rebind-failed\n>COM1 echo E0 RIG' in fast_steps)
+with open(os.path.join(HERE, 'guest', 'XSIM.CMD'), encoding='ascii') as f:
+    xsim_text = f.read()
+check('report waits end on the end line, not on a readable file',
+      all('findstr /b /c:"End of the report." %XL%\\' + n + '.TXT' in xsim_text for n in ('XSREP', 'G2REP'))
+      and 'type %XL%\\XSREP.TXT' not in xsim_text and 'type %XL%\\G2REP.TXT' not in xsim_text)
 check('guest observes disappearance before asking for replug',
       fast_steps.index('call :xsw unplug') < fast_steps.index('call :gone') < fast_steps.index('call :xsw replug'))
 check('replug script waits for the removal event',

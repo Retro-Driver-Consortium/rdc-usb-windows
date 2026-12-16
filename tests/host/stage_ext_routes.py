@@ -65,9 +65,20 @@ def nt_boot_steps(text):
     # The scopes that carry no boot piece take the other branch of an #if
     # around this part; the full scope's is what is exercised here.
     plan = plan.replace('#endif\n', '', 1)
+    install_dir = install[install.index('        case NTI_ST_INSTALLDIR:'):
+                          install.index('        case NTI_ST_IMAGES:')]
     images = install[install.index('        case NTI_ST_IMAGES:'):
                      install.index('        case NTI_ST_USBD:')]
     return [
+        '''static int install_dir_step(NTW_RUN *r, NTW_PLAN *p)
+{
+    HKEY k;
+    LONG e;
+
+    switch (NTI_ST_INSTALLDIR) {
+''' + install_dir + '''    }
+    return INST_EXIT_DONE;
+}''',
         'static int boot_plan_step(const NTW_RUN *r, NTW_PLAN *p)\n{\n' + plan,
         '''static int boot_install_images(NTW_RUN *r, NTW_PLAN *p)
 {
@@ -200,36 +211,50 @@ for route, names in {
             'pending_matches_nt', 'hlpr_path', 'hlpr_boot_config', 'hlpr_snapshot',
             'hlpr_keep_restart', 'hlpr_load_owed', 'hlpr_resume_restart', 'hlpr_observe', 'replace_image_nt', 'stale_fix_nt', 'stale_files_nt',
             'fn_replan', 'fn_read', 'inst_eng_stor_summary', 'group_verdicts', 'package_root', 'check_package',
+            'net_nhi', 'net_in_force', 'net_nhi_count', 'net_decide', 'net_set',
+            'tb_apply', 'tb_decide', 'tb_question',
             'inf_source', 'fn_previous', 'fn_read_image', 'fn_read_io',
             'fn_uas_previous_image', 'inst_eng_resident_plan', 'sys_9x', 'plan_still_holds',
             'fn_clear_intent', 'fn_finish', 'fn_complete_io', 'fn_restore_copy',
             'fn_front_begin', 'fn_front_end', 'fn_recover',
             'fn_remove_image', 'fn_recorded_or_unread',
-            'cls_stage_one', 'cls_stage', 'vid_keep', 'vid_stage', 'ntw_window_take', 'wwdm_log_system', 'hosted_refusal', 'wwdm_gate',
+            'cls_stage_one', 'cls_stage', 'vid_keep', 'vid_stage', 'ntw_window_take', 'wwdm_log_system', 'hosted_refusal', 'wwdm_gate', 'inst_eng_parse',
             'fn_trust_needed', 'fn_trust_add', 'fn_trust_remove', 'fn_remove_receipts', 'cls_install', 'fn_copy_inf', 'fn_media_unused', 'fn_retire_media', 'copies_remove', 'local_remove'],
     'wiz': ['comp_usb_state', 'comp_keep', 'comp_shown', 'othlist_id',
             'othlist_fn_sync', 'othlist_fn_click', 'othlist_choice_box', 'othlist_choice_rows',
             'choice_page_has_rows',
             'summary_driver_choices', 'summary_fn_choices', 'rows_stack', 'st_comp_row'],
-    'ntw': ['reject', 'absent_err', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
+    'ntw': ['reject', 'absent_err', 'key_start', 'end_code', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
             'un_read', 'set_recorded',
             'audio_file_ok', 'audio_owned', 'audio_keys_absent', 'audio_file_name',
-            'audio_source_state', 'audio_plan', 'plan_make', 'plan_say', 'boot_replace',
+            'audio_source_state', 'audio_plan', 'net_current', 'host_start_reject', 'host_start_action', 'net_plan', 'plan_make', 'plan_say', 'boot_replace', 'rec_drop', 'gb_file', 'gb_out',
+            'set_delete_one', 'delete_retired_net_value', 'native_net_recorded', 'retire_net', 'net_stage_file', 'net_stage', 'net_commit', 'net_restore',
+            'host_start_write', 'host_start_release', 'net_finish',
+            'network_adapter_configured',
+            'network_uninstall_allowed',
             'uninstall_read', 'uninstall_apply', 'ask_yes', 'ask_remove',
-            'window_note', 'run_uninstall', 'install_plan_say', 'ntw_run_body',
+            'window_note', 'run_uninstall', 'ntw_run_body',
             'ntw_start', 'inst_ntw_run', 'inst_ntw_discard', 'inst_ntw_prepare',
             'inst_ntw_confirm', 'inst_ntw_apply'],
     'w95w': ['reject', 'join', 'rel95', 'src95', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
-             'absent', 'w95_reg_text', 'prn_key', 'prn_subkeys', 'prn_owned', 'prn_plan', 'prn_unregister',
+             'absent', 'w95_reg_text', 'ctl_read', 'prn_key', 'prn_subkeys', 'prn_owned', 'prn_plan', 'prn_unregister',
              'record_read_at', 'record_read', 'record_take_up',
-             'remove_copies', 'audio_recorded',
+             'remove_copies', 'native_net_recorded', 'retired_net_recorded',
+             'w95_read_back', 'net_value', 'net_machine_mode', 'net_write_mode',
+             'net_binding', 'net_enum_bindings', 'net_driver_modes', 'net_removal_ready',
+             'w95_set_delete', 'set_defaults_clear',
+             'net_reference_used',
+             'net_binding_used', 'net_remove_key', 'remove_net_protocol', 'remove_net_protocols',
+             'remove_net_nodes', 'remove_retired_net', 'audio_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
              'uninstall_plan', 'inst_w95_uninstall',
              'w95_env', 'set_check', 'inst_w95_read',
-             'pfw_plan', 'no_work', 'inst_w95_ask', 'put_inf_new', 'record_failed',
-             'inst_w95_run'],
+             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only',
+             'net_cm_available', 'net_cm_required', 'net_plan95',
+             'inst_w95_plan_out', 'inst_w95_ask', 'put_inf_new', 'record_failed',
+             'native_net_stage', 'native_net_commit', 'inst_w95_run'],
 }.items():
     source = 'rdcuwiz.c' if route == 'wiz' else 'rdcu_inst_' + route + '.c'
     text = (root / 'src/installer' / source).read_text(encoding='ascii')
@@ -286,7 +311,7 @@ for route, names in {
         chunks.append(re.search(r'^static const FN_IMAGE fnImages\[\].*?^\};',
                                 text, re.M | re.S).group())
     if route == 'ntw':
-        for name in ['NTW_VER', 'NTW_DEF', 'NTW_PLAN', 'NTW_UN', 'NTW_REMOVE']:
+        for name in ['NTW_VER', 'NTW_DEF', 'NTW_PLAN', 'NTW_UN', 'NTW_REMOVE', 'NTW_NET_UNDO']:
             chunks.append(re.search(r'^typedef struct _' + name + r' \{.*?^\} ' + name + r';', text, re.M | re.S).group())
         defs = re.search(r'^static const NTW_DEF ntwDefs\[\].*?^#define NTW_AUDIO_FIRST[^\n]+', text, re.M | re.S).group()
         chunks.insert(2, defs)
@@ -294,8 +319,12 @@ for route, names in {
                                 text, re.M | re.S).group())
         chunks.append('#define NTW_UN_SPARE 8')
     if route == 'w95w':
+        chunks.extend(re.findall(r'^static const char retiredNet[^\n]+', text, re.M))
+        chunks.append(re.search(r'^#define RETIRED_NET_VALUE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^#define W95_PAGE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^#define W95_PRN_KEY[^\n]+', text, re.M).group())
+        chunks.append(re.search(r'^typedef enum _W95_NET_OP \{.*?^\} W95_NET_OP;',
+                                text, re.M | re.S).group())
         held = re.search(r'^static unsigned char recBytes\[.*?^static DWORD recBytesLen;', text, re.M | re.S)
         if held:
             chunks.append(held.group())
@@ -326,6 +355,8 @@ for route, names in {
                                         'fn_begin_image', 'fn_copy_io',
                                         'fn_complete_io', 'fn_remove_image'):
             body = body.replace(name + '(', name + '_tx(', 1)
+        if route == 'w95w' and name == 'ctl_read':
+            body = body.replace('ctl_read(', 'real_ctl_read(', 1)
         if route == 'w95w' and name in ('record_read_at', 'record_read', 'record_take_up'):
             # The real record reader beside the fixture's (record 0250).
             body = body.replace('record_read_at(', 'real_record_read_at(')
@@ -341,6 +372,8 @@ for route, names in {
             chunks.append(re.search(r'^static const char uasInf9x\[\].*?;',
                                     text, re.M).group())
     if route == 'eng':
+        wwdm = (root / 'src/installer/rdcu_inst_wwdm.c').read_text(encoding='ascii')
+        chunks.insert(0, function(wwdm, 'wwdm', 'inst_wwdm_kind'))
         journal = (root / 'src/installer/rdcu_inst_fnj.h').read_text(encoding='ascii')
         chunks.insert(0, function(journal, 'fnj', 'fn_journal_missing_key'))
         chunks.insert(1, function(journal, 'fnj', 'fn_journal_read'))
@@ -392,7 +425,7 @@ eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
 wiz = (root / 'src/installer/rdcuwiz.c').read_text(encoding='ascii')
 w95_window = [function(wiz, 'wiz', 'w95_wiz_ask')]
 w95_window += [function(eng, 'eng', name) for name in
-               ('w95_begin', 'inst_eng_w95_window',
+               ('w95_pfw_mailbox_ready', 'w95_pfw_run', 'w95_begin', 'inst_eng_w95_window',
                 'inst_eng_read', 'inst_eng_guard_release', 'inst_eng_plan')]
 (stage / 'ext_eng_w95_window.h').write_bytes(
     ('\n\n'.join(w95_window) + '\n').replace('\n', '\r\n').encode('ascii'))

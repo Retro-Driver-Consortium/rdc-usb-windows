@@ -479,6 +479,12 @@ def main():
           (result['sleep-and-wake'], row['bot_old_handle'], row['uas_old_handle']), (True, 'LOST', 'LOST'))
     check('grid PRUN signed NTSTATUS', (row['prun_at_wake'], row['prun']), ('alive', 'exit 0xC0000006'))
     check('grid driver ring', row['driver_log'], grid_logs['wake-ring'].splitlines())
+    unified_ring = ("USB host controllers (1)\r\nresume.keep.port=0000040B\r\npnp.pdo=00041700\r\n"
+                    "Setup's log\r\nresume.keep.port=00000003\r\n")
+    check('grid unified driver ring',
+          rp.standby_grid(a, grid_rec, dict(grid_logs, **{'wake-ring': unified_ring}), s3,
+                          ['usb_xhci_reset'])[1]['driver_log'],
+          grid_logs['wake-ring'].splitlines())
     check('grid default rejects a value that was not deleted',
           rp.standby_grid(a, grid_rec, dict(grid_logs, **{'standby-settings': grid_logs['standby-settings'] +
                                                          '\nRdcUsbResumeKeepBot REG_SZ override'}),
@@ -567,7 +573,8 @@ def main():
           text.index('call :uasfresh') < text.index('call :prunstop')
           < text.index('mark s3-done') < text.index('call :wakereport'), True)
     check('PLEG.CMD report timeout kills Tree',
-          'if %XRW% GEQ 30 goto wakereporttimeout' in text and
+          'if %XRW% GEQ 120 goto wakereporttimeout' in text and
+          'findstr /b /c:"End of the report." %XL%\\WAKEREP.TXT' in text.replace('\r','') and
           ':wakereporttimeout\ntaskkill /f /im RDCUTR32.EXE' in text, True)
     check('XP QXL is installed on phase 1 before the RDC package',
           text.index('goto ph2') < text.index('call :xpqxl') < text.index('E0MLEG.CMD %XC%')

@@ -2,6 +2,201 @@
   "about": "The sentences design record 0002's change sets wrote in place of what they removed, and those of this project's own guard and boot converter. Hard marks entries originally put to the maintainers first. Read by arrival.py strings into docs/design/notes-installer-tree-strings.md.",
   "drafts": [
     {
+      "set": "w95-wizard-note",
+      "where": "docs/using/older-systems.md; docs/using/readme-0.1.8.0.txt",
+      "text": "On Windows 95 OSR2, Windows may open the Update Device Driver Wizard for the USB controller before you run Setup."
+    },
+    {
+      "set": "w95-wizard-note",
+      "where": "docs/using/older-systems.md; docs/using/readme-0.1.8.0.txt",
+      "text": "Choose Next and Finish to complete the wizard."
+    },
+    {
+      "set": "w95-wizard-note",
+      "where": "docs/using/older-systems.md; docs/using/readme-0.1.8.0.txt",
+      "text": "If you cancel the wizard, Setup has no controller to install and its plan says \"none found\"."
+    },
+    {
+      "set": "w95-wizard-note",
+      "where": "src/installer/README.TXT",
+      "text": "On Windows 95 OSR2, choose Next and Finish if the Update Device Driver Wizard opens for the USB controller before Setup, since cancelling it leaves Setup with no controller to install."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_eng.c console help",
+      "text": "/tbnet on Windows 98 SE and later, with /thunderbolt or /cmonly: turn Thunderbolt networking on without asking"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_eng.c console help",
+      "text": "/notbnet on Windows 98 SE and later, turn Thunderbolt networking off"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_ntw.c delete_retired_net_value",
+      "text": "%s: the retired networking setting could not be deleted (error %ld)."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_ntw.c run_install",
+      "text": "The retired Thunderbolt networking driver could not be removed whole; run Setup again."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_core.c inst_parse_args_for_system; src/installer/rdcu_inst_eng.c wwdm_gate; src/installer/rdcu_inst_w95.c inst_w95_switches; docs/using/install-winwdm.md, older-systems.md, integration.md, integrate.txt, settings.md, thunderbolt-usb4.md and readme-0.1.8.0.txt",
+      "text": "USB4 networking requires Windows 98 SE or later."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/release-notes-0.1.8.0.md and docs/using/release-notes.md",
+      "text": "USB4 networking. USB4 and Thunderbolt networking is no longer offered on Windows 95 and Windows NT 3.1 to 4.0, because rdc-winwdm 1.4 no longer has an NDIS host; it needs Windows 98 SE or later."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md; docs/using/readme-0.1.8.0.txt; docs/design/0032-usb4-networking-arrival.md",
+      "text": "On Windows NT 3.1 to 4.0, Setup removes the earlier miniport files, Drivers\\rdcunet and RdcUsbCmNet on upgrade."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md; docs/using/readme-0.1.8.0.txt; docs/design/0032-usb4-networking-arrival.md",
+      "text": "On Windows 95, Setup removes the earlier miniport files, the hosted adapter's entry and RdcUsbCmNet on upgrade."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md; docs/using/readme-0.1.8.0.txt; docs/design/0032-usb4-networking-arrival.md",
+      "text": "If rdc-winwdm's translator adapter was added to Network settings for USB4 networking, remove it in Network settings before moving to rdc-winwdm 1.4, following the network guide in the rdc-winwdm 1.3 kit (docs\\using\\ndis.md)."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md; docs/using/readme-0.1.8.0.txt; docs/design/0032-usb4-networking-arrival.md",
+      "text": "On Windows 95, also remove in Network settings any network protocols that were bound to the old USB4 network adapter."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md",
+      "text": "Thunderbolt and USB4 connection manager"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md",
+      "text": "From nt3-4\\host\\ in the 1.4 kit or HOST\\ in earlier kits, run HOSTCTL wave install for audio and HOSTCTL midi install for MIDI."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/install-winwdm.md",
+      "text": "The kit has HOSTCTL.EXE in 95\\ in 1.4 and HOST\\ in earlier kits."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/integrate.txt",
+      "text": "The Thunderbolt 3 / USB4 connection manager is in cm\\."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/integration.md",
+      "text": "The folders 95\\ and nt3-4\\ hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0; in each, the connection manager is in cm\\."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/older-systems.md",
+      "text": "The xHCI controller driver; the EHCI controller driver with its UHCI and OHCI binding (on the first release of Windows 95 since 0.1.6.0); hubs and SuperSpeed devices; a USB keyboard, a mouse and a stick, USB floppy drive or disk, including a UAS drive served by `rdcumsc.sys` ([USB storage](storage.md)); a USB serial adapter as a COM port; printer transport; the Thunderbolt and USB4 connection manager; optional hosted USB audio and MIDI; the console installer and the script installer; the settings; the USB Tree and its report; and the shutdown."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/older-systems.md",
+      "text": "On Windows 95 the Setup window installs and uninstalls: Welcome, Summary (the plan, with an Install button), Progress and Finish, with the restart left to you at Finish; it offers no component choice, so the Thunderbolt and audio answers are the plan's own, and `INSTALL /console` still offers the questions (design record 0232, section 9)."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/readme-0.1.8.0.txt",
+      "text": "When you tick support for Thunderbolt and USB4, the next page has its options."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/readme-0.1.8.0.txt",
+      "text": "On Windows 98 SE and later those options include Thunderbolt networking."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/readme-0.1.8.0.txt",
+      "text": "In each Windows family folder, cm\\ holds the connection manager."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/readme-0.1.8.0.txt",
+      "text": "On Windows 98 SE and later, cm\\tbnet\\ holds its networking drivers."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/release-notes.md; docs/using/release-notes-0.1.8.0.md",
+      "text": "Setup no longer shows the rdc-winwdm WPA supplicant line because rdc-winwdm 1.4 no longer has a WPA supplicant."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/release-notes.md",
+      "text": "Bulk transfer timing counts with `RdcUsbUasPerf` on (no times yet, issue 0093); Save Report now holds everything for a problem report (records 0261 and 0262)."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/release-notes-0.1.8.0.md",
+      "text": "File > Collect Diagnostics and `RDCUTR32 /collect <file>` are removed, and the quick save's `REPORT.TXT` is this report."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "docs/using/settings.md",
+      "text": "The six `RdcUsbCmNet...` values control networking: the connection manager reads them and its INF writes them, `RdcUsbCmNet` at `0`, so that nothing of networking runs until the installer's networking choice sets it."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/usb-tree.md",
+      "text": "**When there is no keyboard or mouse.** If the affected controller serves your keyboard and mouse, use a PS/2 keyboard or a keyboard on another controller. In the Tree, use File > Save Report (Ctrl+S), or run `RDCUTR32 /report <file>` from a command line."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/README.TXT",
+      "text": "RDCUPFW where the system supports it, whether PCIe devices connect automatically (RdcUsbCmApprove), and, on Windows 98 SE and later, Thunderbolt networking."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/README.TXT",
+      "text": "/tbnet and /notbnet (Thunderbolt networking ticked or unticked, on Windows 98 SE and later; /tbnet only with /thunderbolt or /cmonly)"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/README.TXT",
+      "text": "INSTALL /console /thunderbolt /tbnet on Windows 98 SE and later, turns Thunderbolt networking on without asking: network with another computer over a TB / USB4 cable, the network adapter there after restart; without /tbnet the console asks, Enter and /yes for N on a new install and for the choice in force on an update"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/README.TXT",
+      "text": "INSTALL /console /notbnet on Windows 98 SE and later, turns it off (the adapter is removed after restart); the driver stays installed"
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_ntw.c gb_out",
+      "text": "HKLM\\%s: removed."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_ntw.c plan_say",
+      "text": "From the rdc-winwdm kit (nt3-4\\host\\ in 1.4, HOST\\ in earlier kits), run HOSTCTL wave install and HOSTCTL midi install for WinMM programs."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "See the kit's hosted WinMM instructions for availability."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
+      "text": "The kit has HOSTCTL.EXE in 95\\ in 1.4 and HOST\\ in earlier kits."
+    },
+    {
+      "set": "wwdm-usb4net-drop",
+      "where": "src/installer/rdcu_inst_w95w.c remove_retired_net",
+      "text": "The retired Thunderbolt networking adapter could not be removed; run Setup again."
+    },
+    {
       "set": "usb2-flap",
       "where": "src/tree/rdcu_tr_log.c tr_hold_note",
       "text": "The device on this port kept disconnecting and connecting, so the port is left alone for a while. Unplug the device and plug it in again, or wait: the port is tried again when the pause ends. The pause also ends when the controller restarts."
@@ -686,11 +881,6 @@
       "set": "28",
       "where": "src/installer/rdcu_inst_eng.c stk_read",
       "text": "stack: EHCI box acts beside Windows' own companions (%s, %s)."
-    },
-    {
-      "set": "0069",
-      "where": "src/installer/rdcu_inst_wpa.c inst_wpa_line (the plan's and the Summary's line)",
-      "text": "WPA supplicant (rdc-winwdm): installed / WPA supplicant (rdc-winwdm): not installed; offered by rdc-winwdm's setup"
     },
     {
       "set": "0072",
@@ -1900,7 +2090,7 @@
     {
       "set": "32",
       "where": "src/installer/rdcu_inst_w95w.c inst_w95_plan_out",
-      "text": "USB audio and MIDI use rdc-winwdm's Windows 95 WinMM driver. See the kit's hosted WinMM instructions for availability."
+      "text": "USB audio and MIDI use rdc-winwdm's Windows 95 WinMM driver. See the kit's hosted WinMM instructions for availability. The kit has HOSTCTL.EXE in 95\\ in 1.4 and HOST\\ in earlier kits."
     },
     {
       "set": "32",
@@ -1985,7 +2175,7 @@
     {
       "set": "32",
       "where": "src/installer/rdcu_inst_ntw.c plan_say",
-      "text": "In the rdc-winwdm kit's HOST folder, run HOSTCTL wave install and HOSTCTL midi install for WinMM programs."
+      "text": "From the rdc-winwdm kit (nt3-4\\host\\ in 1.4, HOST\\ in earlier kits), run HOSTCTL wave install and HOSTCTL midi install for WinMM programs."
     },
     {
       "set": "32",
@@ -4436,7 +4626,587 @@
       "set": "0256",
       "where": "src/tree/rdcu_tr_log.c tr_hci_other_text",
       "text": "xHCI; version not known (only rdcuxhci reports it to this tool)"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c down_node_add",
+      "text": "not started (Code 10)"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c down_node_add",
+      "text": "not started"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "rdcuxhci has not started this controller."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "rdcuehci has not started this controller."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "Start failure: not recorded (a driver from before the record, or no start reached the driver)."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "The log cannot be read while the controller is not started: on Windows 2000 and later, Windows removes the driver from a controller whose start failed. The record above is kept in the controller's driver key."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "The log cannot be read while the controller is not started: the rdc-winwdm host removes the device from a controller whose start failed. The record above is kept in the controller's driver key."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "No door was found for this controller (an older driver, or it did not make its names)."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "rdcuxhci driver log"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "rdcuehci driver log"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c details_of",
+      "text": "USB host controller (rdcuxhci), not started"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c details_of",
+      "text": "USB host controller (rdcuehci), not started"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Start failure: none; the last start succeeded."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Start failure:"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "a step this tool does not know"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "  Status:        0x%08lX"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the controller was already started, or its map pump was quarantined"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        WINUSB's NT driver check, verdict 0x00000000"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        initialisation step 7, code 3"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        code %ld"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        window check 2"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Registers:     memory at 00000000F7F00000h, 65536 bytes"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Registers:     I/O ports at E000h, 32 bytes"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Registers:     I/O ports at %08lX%08lXh, %lu bytes"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Registers:     none given"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Interrupt:     line, level 11, vector 147"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Interrupt:     none given"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Driver:        rdcuxhci 0.1.8.0 (test build)"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "unknown"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Failed starts: 2 in a row"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "Windows' bus driver refused to start the controller"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the driver refused the start before it used the controller"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "Windows gave the controller no resources"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "Windows gave the controller no register window the driver can use"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "Windows gave the controller no interrupt the driver can use"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the interrupt delivery the settings ask for was refused"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the controller's registers could not be mapped"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "no DMA memory could be had for the controller"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the controller's interrupt could not be connected"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the BIOS did not hand the controller over"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the controller did not halt or reset"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the controller's capabilities or version were refused"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "the controller's initialisation failed"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_step_words",
+      "text": "another step of the start failed"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "the controller's thread was not started"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "interrupt mode 4's first interrupt did not come"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "the test build's RdcUsbQemuStartFailLate"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "more controllers than the driver serves"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "the driver was busy and the start timed out"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "the controller's PCI function was not found"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c trsAt",
+      "text": "no memory for the controller's state"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        neither memory nor ports were given"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the memory window is at 0 or above 4 GB"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the ports are not translated to themselves"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the ports lie outside 1 to FFFFh"
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Interrupt:     message-signalled, 8 messages, vector 177"
+    },
+    {
+      "set": "0261",
+      "where": "docs/using/settings.md RdcUsbStartFailure",
+      "text": "the register window and the interrupt Windows gave the controller, where the driver had read those grants"
+    },
+    {
+      "set": "0261",
+      "where": "docs/using/usb-tree.md",
+      "text": "On Windows 2000 and later, the record is what is shown when a Plug and Play start fails and Windows removes the driver, while a controller that the RDC USB 2.0 driver could not start in CoreAdd stays started in Windows and its door can serve the driver's shared log."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "Windows 5.1, <date> <time>, 3 minutes since Windows started"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "(98/ME)"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "USB host controllers (5)"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "No USB host controller was found."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "The devices could not be read."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "Controller 1 of 5: USB 3 Controller"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "Start failure: not read on this version of Windows."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "Start failure: not recorded."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "Driver log: not read by this tool (another driver's controller, or one the tool could not open)."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c details_log",
+      "text": "The driver log is in the USB host controllers part above."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c details_log",
+      "text": "The driver log is not in the USB host controllers part above."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c log_down col_controllers",
+      "text": "This record may be from an earlier start."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_setup_logs",
+      "text": "Setup's log"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "C:\\RDCUINST.LOG, 1024 bytes"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "C:\\RDCUINST.LOG, 300000 bytes; its start is left out, the last 256 KB follow"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "C:\\RDCUINST.LOG, 0x100000000 bytes; its start is left out, the last 256 KB follow"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "C:\\RDCUINST.LOG could not be opened (error 5)."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "Not read: out of memory."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_setup_logs",
+      "text": "No RDCUINST.LOG was found where Setup writes it. A log Setup wrote elsewhere with /log is not looked for."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/usb-tree.md",
+      "text": "The report"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_core.c tr_parse_args",
+      "text": "/devices, /eject, /restart, /setlevel, /set, /report, /acpi and /selftest are each used alone."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_core.c tr_parse_args",
+      "text": "Unknown switch X. Use: RDCUTR32 [/tray] [/devices] [/eject id=<instance id>] [/restart id=<instance id>] [/setlevel rdcuxhci=<0-2> rdcuehci=<0-2> rdcucm=<0-2>] [/set Name=Value ... [/on <instance id>] [/yes]] [/set /show] [/report <file>] [/acpi <folder>], or RDCUTR32 /snapshot, /dump or /probe (RDCUTR32 /snapshot /? for their help)."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/troubleshooting.md, docs/using/tree-command-line.md",
+      "text": "Setup's log is copied in full as written, up to 256 KB. For a longer log, the file includes its last 256 KB. Read the report before sharing it."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/troubleshooting.md",
+      "text": "To report such a problem, use File > Save Report (Ctrl+S) or run `RDCUTR32 /report <file>` from a command line."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/troubleshooting.md, docs/using/usb-tree.md",
+      "text": "If the affected controller serves your keyboard and mouse, use a PS/2 keyboard or a keyboard on another controller."
+    },
+    {
+      "set": "0262-report",
+      "where": "docs/using/usb-tree.md",
+      "text": "In the Tree, use File > Save Report (Ctrl+S), or run `RDCUTR32 /report <file>` from a command line."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "This controller is disabled (Code 22)."
+    },
+    {
+      "set": "0261",
+      "where": "src/tree/rdcutree.c log_down",
+      "text": "The log cannot be read while the controller is disabled."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_controllers",
+      "text": "The devices could not be fully read."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "C:\\RDCUINST.LOG: the log's size could not be read."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "The log could not be positioned for reading."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "The log shrank while it was being copied."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_one_log",
+      "text": "The log could not be read."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_setup_logs",
+      "text": "A location for Setup's log could not be determined."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_lgx.c tr_lgx_shared_text",
+      "text": "They are shown under an earlier controller."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "RDC USB Tree 0.1.8.0 - report"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "Made by: File > Save Report"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "Made by: /report"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_collect",
+      "text": "The device tree"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c write_report_to",
+      "text": "3 USB devices, 1 Thunderbolt/USB4 device"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_lgx.c tr_col_end",
+      "text": "End of the report."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_lgx.c tr_col_end",
+      "text": "End of the report. Incomplete: head, USB host controllers, Setup log, device tree, end."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_run",
+      "text": "The report was written to %s."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_run",
+      "text": "The report could not be written to %s."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_run",
+      "text": "The report in %s is not whole: one or more parts are incomplete."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colStartFailed",
+      "text": "The report could not be collected: the worker could not be started."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colTimedOut",
+      "text": "The report is not whole: the collection did not end in 10 minutes."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colSetupQuit",
+      "text": "The report is not whole: Setup asked the Tree to close."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colWaitFailed",
+      "text": "The report is not whole: the collection could not be waited for."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colLogUnverified",
+      "text": "The report cannot be written to %s because the Tree could not verify that it is a separate file from the Setup logs."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c qs_thread",
+      "text": "REPORT.TXT    the report: the USB host controllers, Setup's log, the device tree and the snapshot's text (saved)"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c save_report_dialog",
+      "text": "rdcutr32-report.txt"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c colLogCollision",
+      "text": "The report cannot be written to %s because it is a Setup log."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcu_tr_core.c tr_parse_args",
+      "text": "Unknown switch %s. Use: RDCUTR32 [/tray] [/devices] [/eject id=<instance id>] [/restart id=<instance id>] [/setlevel rdcuxhci=<0-2> rdcuehci=<0-2> rdcucm=<0-2>] [/set Name=Value ... [/on <instance id>] [/yes]] [/set /show] [/report <file>] [/acpi <folder>], or RDCUTR32 /snapshot, /dump or /probe (RDCUTR32 /snapshot /? for their help)."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/README.TXT File menu",
+      "text": "File > Save Report...    writes one report to a file you pick, for a problem report: the USB host controllers' details and drivers' logs, Setup's log, the whole tree with every detail, and the driver's snapshot"
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/README.TXT command line",
+      "text": "RDCUTR32 /report <file>        writes the report to <file> and exits: every USB host controller's state, resources, start-failure record and log, RDCUINST.LOG, the tree with every detail, PCI configuration and the snapshot's text, ending \"End of the report.\""
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/README.TXT command line",
+      "text": "Setup's log is copied in full as written, up to 256 KB. For a longer log, the file includes its last 256 KB. Read the report before sharing it."
+    },
+    {
+      "set": "0262-report",
+      "where": "src/tree/rdcutree.c col_head",
+      "text": "Limits: this is the 32-bit RDC USB Tree on 64-bit Windows without RDCUTR64.EXE beside it; it reads the 32-bit view of HKLM\\Software, does not show the devices' resources, and Eject may fail."
     }
   ],
-  "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers."
+  "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers. Every sentence of sets 0261 and 0262 was approved as drafted by the maintainers. The sentences of set 0262-report (the one report, design record 0262 sections 7 and 8) were approved as drafted by the maintainers. The sentences of set wwdm-usb4net-drop (USB4 networking dropped on Windows 95 and NT 3.1 to 4.0, the WPA supplicant line removal, the HOSTCTL folder hints) were approved by the maintainers with one change: the translator adapter sentence ends with following the network guide in the rdc-winwdm 1.3 kit (docs\\using\\ndis.md). The sentences of set w95-wizard-note (the Windows 95 controller wizard: finish it, do not cancel) were approved as drafted by the maintainers."
 }

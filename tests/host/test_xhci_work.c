@@ -8,6 +8,7 @@
 #include "rdcutypes.h"
 #include "rdcuhost.h"
 #include "rdcu_wsvc_pure.h"
+#include "../wdm/rdcu_hcdperf.h"
 
 typedef LONG *PLONG;
 typedef LONG NTSTATUS;
@@ -18,7 +19,7 @@ typedef struct _LIST_ENTRY {
 } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct { int Id; } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct { struct { NTSTATUS Status; ULONG Information; } IoStatus; } IRP, *PIRP;
-typedef struct { struct { LONG Status; } UrbHeader; } URB, *PURB;
+typedef struct { struct { LONG Status; ULONG Function; } UrbHeader; } URB, *PURB;
 
 #define CHECK(p) do { Checks++; if (!(p)) { \
     Failures++; printf("FAIL line %d: %s\n", __LINE__, #p); \
@@ -30,6 +31,8 @@ typedef struct { struct { LONG Status; } UrbHeader; } URB, *PURB;
 #define IO_NO_INCREMENT 0
 #define HCD_USBD_DEVICE_GONE (-1)
 #define HCD_USBD_NO_MEMORY (-2)
+#define URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER 9
+#define URB_FUNCTION_CONTROL_TRANSFER 8
 #define XHCI_PARK_KIND_DRAIN 1
 #define HCD_UX_CORE 1
 #define HCD_UX_MAPPING 2
@@ -55,7 +58,9 @@ typedef struct {
     TEST_CORE *Core;
     KSPIN_LOCK XferLock;
     LIST_ENTRY Xfers;
-    ULONG MapQuarantined;
+    ULONG MapQuarantined, MapInCall, MapsSynchronous, MapsDeferred;
+    ULONG PerfEnabled;
+    HCD_PERF_STAGES PerfStages;
     LONG UxWorkInFlight, UrbsCompleted;
 } HCD_CONTROLLER, *PHCD_CONTROLLER;
 typedef struct { LONG Refs; } HCD_USB_DEVICE, *PHCD_USB_DEVICE;
@@ -63,7 +68,7 @@ typedef struct { LONG UrbsPending; } HCD_DEVICE_PDO, *PHCD_DEVICE_PDO;
 typedef struct { LONG Urbs; } TEST_SLOT;
 typedef struct _HCD_URB_XFER {
     HCD_WORK_ITEM Work;
-    ULONG Signature, State, BounceBytes, Isoch, OwnMdl;
+    ULONG Signature, State, BounceBytes, Isoch, OwnMdl, PieceStart;
     PHCD_CONTROLLER Controller;
     PHCD_USB_DEVICE Device;
     PHCD_DEVICE_PDO Pdo;
@@ -75,9 +80,10 @@ typedef struct _HCD_URB_XFER {
     RDCU_WSVC_XFER_LIFE Life;
     struct { struct { RDCU_STATUS Status; } Xfer; } X;
 } HCD_URB_XFER, *PHCD_URB_XFER;
-typedef struct { ULONG Lo; ULONG Hi; ULONG Cpu; } XHCI_XSTAT_STAMP;
+#define HCD_IO_UX_MEASURED(u) ((u)->Controller->PerfEnabled)
+static HCD_PERF_URB Timing;
 static const XHCI_XSTAT_STAMP *PerfStamp;
-static ULONG PerfDones;
+static ULONG PerfDones, PerfReads, StampCalls;
 
 static DEVICE_OBJECT Fdo;
 static HCD_CONTROLLER Host;
@@ -257,6 +263,21 @@ static void hcdUxPerfDone(PHCD_URB_XFER u, const XHCI_XSTAT_STAMP *ended)
     PerfDones++;
 }
 
+static HCD_PERF_URB *HcdIoUxPerf(PHCD_URB_XFER u)
+{
+    CHECK(u == &Transfer && Locked == (u->State == HCD_UX_ENDED));
+    PerfReads++;
+    return &Timing;
+}
+
+static void HcdTscStamp(XHCI_XSTAT_STAMP *s)
+{
+    CHECK(!Locked && !Completions);
+    StampCalls++;
+    s->Lo = 8;
+    s->Hi = s->Cpu = 0;
+}
+
 /* Reaching this worker is the end of the queue test. DMA disposal uses the
  * actual driver worker extracted below. */
 static HCD_WORK_ROUTINE(hcdUxBounceWork)
@@ -280,6 +301,26 @@ static void XHCI_DBG_TEXT(const char *message)
 #endif
 
 #include "xhci_work_bodies.h"
+
+static void run_map_grant(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
+{
+    ULONG synchronous;
+    KIRQL oldIrql;
+    HCD_PERF_URB *perf;
+    XHCI_XSTAT_STAMP executed;
+
+#include "xhci_work_map.inc"
+}
+
+static ULONG run_dispatch_stamp(PHCD_CONTROLLER hc, PURB urb)
+{
+    ULONG function;
+    XHCI_XSTAT_STAMP entered;
+    const XHCI_XSTAT_STAMP *dispatch;
+
+#include "xhci_work_dispatch.inc"
+    return dispatch != NULL ? dispatch->Lo : 0;
+}
 
 static void hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd)
 {
@@ -325,9 +366,58 @@ static void Reset(void)
     Locked = AllocationFails = 0;
     Allocations = Frees = Queues = Traces = 0;
     DmaFrees = TransferFrees = Completions = Refusals = 0;
+    PerfReads = StampCalls = 0;
     QueuedItem = NULL;
     QueuedRoutine = NULL;
     QueuedContext = NULL;
+}
+
+static void CheckMapGrants(void)
+{
+    Reset();
+    memset(&Timing, 0, sizeof(Timing));
+    Timing.MapRequest.Lo = 3;
+    Host.MapInCall = 1;
+    run_map_grant(&Host, &Transfer);
+    CHECK(Host.MapsSynchronous == 1 && Host.MapsDeferred == 0);
+    CHECK(Host.PerfStages.MapsInline == 0 && StampCalls == 0);
+    CHECK(Timing.Map.Lo == 0);
+
+    Host.PerfEnabled = 1;
+    run_map_grant(&Host, &Transfer);
+    CHECK(Host.PerfStages.MapsInline == 1 && Host.PerfStages.MapsDeferred == 0);
+    CHECK(Host.PerfStages.DeferredMap.Count == 0);
+    CHECK(Timing.Map.Lo == 8 && StampCalls == 1);
+
+    Host.MapInCall = 0;
+    Transfer.PieceStart = 1;
+    Timing.Map.Lo = 7;
+    run_map_grant(&Host, &Transfer);
+    CHECK(Host.MapsSynchronous == 2 && Host.MapsDeferred == 1);
+    CHECK(Host.PerfStages.MapsInline == 1 && Host.PerfStages.MapsDeferred == 1);
+    CHECK(Host.PerfStages.DeferredMap.Count == 1 && Host.PerfStages.DeferredMap.Max == 5);
+    CHECK(Timing.Map.Lo == 7 && StampCalls == 2);
+}
+
+static void CheckDispatchStamp(void)
+{
+    Reset();
+    Urb.UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
+    CHECK(run_dispatch_stamp(NULL, &Urb) == 0);
+    CHECK(run_dispatch_stamp(&Host, &Urb) == 0 && StampCalls == 0);
+    Host.PerfEnabled = 1;
+    CHECK(run_dispatch_stamp(&Host, &Urb) == 8 && StampCalls == 1);
+    Urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
+    CHECK(run_dispatch_stamp(&Host, &Urb) == 0 && StampCalls == 1);
+}
+
+static void CheckMeasuredRefusal(void)
+{
+    Reset();
+    Host.PerfEnabled = 1;
+    hcdUxPieceRefused(&Transfer, HCD_USBD_NO_MEMORY);
+    CHECK(Refusals == 1 && TransferFrees == 1);
+    CHECK(PerfReads == 0 && StampCalls == 0);
 }
 
 static void CheckDeferred(void)
@@ -378,8 +468,15 @@ static void CheckInlineFree(void)
 
         PerfStamp = &stamp;
         PerfDones = 0;
+        Host.PerfEnabled = 1;
+        memset(&Timing, 0, sizeof(Timing));
+        Timing.Dispatch = stamp;
+        Timing.Callback.Lo = 3;
         hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE, &stamp);
         CHECK(PerfDones == 1);
+        CHECK(Host.PerfStages.Urb[0].Total.Count == 1);
+        CHECK(Host.PerfStages.Urb[0].Total.Max == 7);
+        CHECK(Host.PerfStages.Urb[0].CallbackComplete.Max == 5);
         PerfStamp = NULL;
     }
     CHECK(DmaFrees == 1 && TransferFrees == 1 && !Transfer.Bounce);
@@ -438,6 +535,9 @@ static void CheckKeptWork(KIRQL endIrql)
 
 int main(void)
 {
+    CheckMapGrants();
+    CheckDispatchStamp();
+    CheckMeasuredRefusal();
     CheckDeferred();
     CheckInlineFree();
 #if defined(_M_AMD64)

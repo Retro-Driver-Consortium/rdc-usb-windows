@@ -95,7 +95,7 @@ The installer checks for these stacks before any change. Finding one, it stops a
 
 - **The OSR 2.1 USB supplement on Windows 95.** Found by its `NTKERN.VXD`, the installer stops, naming the file, and says that this package's drivers are not installed beside it yet. A file that cannot be read stops the run as well.
 
-Setup does not check for WINUSB on Windows 95 or on NT 3.1 to 4.0 (maintainers: "Drop the detection"). Do not install this package beside WINUSB (USBNT, USBWIN) on these systems: both drive the USB controllers directly; uninstall it first (**draft wording**).
+Setup does not check for WINUSB on Windows 95 or on NT 3.1 to 4.0 (maintainers: "Drop the detection"). Do not install this package beside WINUSB (USBNT, USBWIN) on these systems: both drive the USB controllers directly; uninstall it first.
 
 One stop of the design is not built yet:
 

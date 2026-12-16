@@ -224,9 +224,6 @@ static ULONG cmNvCfgWrite(PVOID context, ULONG bdf, ULONG offset,
 }
 
 static BOOLEAN cmNvEmulator(ULONG bridge);
-#if defined(_X86_)
-static ULONG cmNvVmmVersion(VOID);
-#endif
 
 /* Reads `bridge` until it reads `want` (XHCI_TBT_PORT_*) or `budgetMs`
  * pass; returns the last verdict, and in `*emulator` whether the bridge
@@ -514,7 +511,7 @@ static VOID cmNvTurnOn(VOID)
     cmNvSystem = CM_NVLINK_SYS_UNKNOWN;
 #if defined(_X86_)
     if (!cmNvNt) {
-        cmNvSystem = CmNvlinkSystem9x(cmNvVmmVersion());
+        cmNvSystem = CmNvlinkSystem9x(CmVmmVersion());
     }
 #endif
     if (cmNvNt && CmPageVersion(&pageMajor, &pageMinor)) {
@@ -671,8 +668,7 @@ typedef ULONG (__cdecl *CM_NV_FN6)(ULONG a, ULONG b, ULONG c, ULONG d,
                                    ULONG e, ULONG f);
 
 /* IRQL: any; no lock, no DDK call; writes only the buffer it is given.
- * Called by cmNvVmmVersion, cmNvWriteRecord and cmNvDeleteProof, each with
- * no spin lock held. */
+ * Callers including CmVmmVersion and CmVmmHasHost hold no spin lock. */
 static VOID cmNvThunk(PUCHAR t, ULONG service)
 {
     t[0] = 0xCD;
@@ -689,11 +685,11 @@ static VOID cmNvThunk(PUCHAR t, ULONG service)
  * major version, AL the minor, from a thunk of its own; 0 when no thunk
  * could be made. A register service, reached by the same jump dynalink as
  * the registry services, so its AX comes back as the call's value. */
-/* IRQL: PASSIVE_LEVEL (the VMM service by the INT 20h dynalink, from the
- * NHI's thread, a passive thread of the system VM, as the file's header
- * says; CmAlloc and CmFree). Called only by cmNvTurnOn, with no lock held.
+/* IRQL: PASSIVE_LEVEL (the VMM service by the INT 20h dynalink, from a
+ * passive thread of the system VM; CmAlloc and CmFree). Called by
+ * cmNvTurnOn and cmRead9xPlatform on VMM, with no lock held.
  */
-static ULONG cmNvVmmVersion(VOID)
+ULONG CmVmmVersion(VOID)
 {
     PUCHAR t;
     ULONG v;
@@ -706,6 +702,38 @@ static ULONG cmNvVmmVersion(VOID)
     v = ((CM_NV_FN0)t)() & 0xFFFFUL;
     CmFree(t);
     return v;
+}
+
+/* IRQL: PASSIVE_LEVEL in DriverEntry on VMM 4.0 or later, no lock.
+ * Get_DDB (Windows 98 DDK VMM.INC, service 146h) takes EAX=0 and the
+ * eight-character name in EDI, returning the DDB in ECX. WDMKIT is
+ * the rdc-winwdm devloader's VxD name (its design record 0004). */
+BOOLEAN CmVmmHasHost(VOID)
+{
+    static const char name[] = "WDMKIT  ";
+    PUCHAR thunk;
+    PVOID ddb;
+
+    thunk = (PUCHAR)CmAlloc(8);
+    if (thunk == NULL) {
+        return FALSE;
+    }
+    cmNvThunk(thunk, 0x0146UL);
+    __asm {
+        push ebx
+        push esi
+        push edi
+        xor eax, eax
+        xor ecx, ecx
+        mov edi, offset name
+        call dword ptr [thunk]
+        mov ddb, ecx
+        pop edi
+        pop esi
+        pop ebx
+    }
+    CmFree(thunk);
+    return (BOOLEAN)(ddb != NULL);
 }
 
 /* The proof key's query handler, all four slots (R3a). */
@@ -2195,11 +2223,11 @@ static BOOLEAN cmNvOtherPortLive(PCM_NHI nhi, ULONG port, ULONG k)
     const TBT_U4_PORT *p;
     ULONG q;
 
-    for (q = 1; q <= nhi->U4.PortCount && q <= XHCI_TBT_MAX_PORTS; q++) {
+    for (q = 1; q <= nhi->Big->U4.PortCount && q <= XHCI_TBT_MAX_PORTS; q++) {
         if (q == port) {
             continue;
         }
-        p = TbtU4Port(&nhi->U4, q);
+        p = TbtU4Port(&nhi->Big->U4, q);
         if (p != NULL && p->Pcie.Up &&
             XhciTbtPortMember(&nhi->Reenum.Topo, &nhi->Binds, q) == k) {
             return TRUE;
@@ -2351,7 +2379,7 @@ VOID CmNvlinkService(PCM_NHI nhi)
             }
         }
         if (entries != 0) {
-            TbtU4PresenceSample(&nhi->U4, port, u->Gen[port], issued,
+            TbtU4PresenceSample(&nhi->Big->U4, port, u->Gen[port], issued,
                                 matched);
         }
     }

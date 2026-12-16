@@ -1900,7 +1900,7 @@ BOOLEAN CmRegIsoBind(PCM_FILTER child)
         child->IsoUpMask = 0;
         for (port = 1; port <= TBT_U4_MAX_PORTS; port++) {
             child->IsoGens[port - 1] = 0;
-            if (TbtU4PortPcieGen(&dom->U4, port, &gen)) {
+            if (TbtU4PortPcieGen(&dom->Big->U4, port, &gen)) {
                 child->IsoGens[port - 1] = gen;
                 child->IsoUpMask |= 1UL << (port - 1);
             }
@@ -1973,7 +1973,7 @@ ULONG CmRegIsoAsk(PCM_FILTER child)
             gen = child->IsoGens[port - 1];
             in.Isolated =
                 ((child->IsoUpMask & (1UL << (port - 1))) != 0 &&
-                 TbtU4PortIsolated(&dom->U4, port, gen))
+                 TbtU4PortIsolated(&dom->Big->U4, port, gen))
                     ? 1UL
                     : 0UL;
         } else {
@@ -4219,7 +4219,7 @@ VOID CmReenumConfirm(PCM_NHI nhi, const UCHAR *v, ULONG bytes)
     /* The kids' generations now (record 34 section 3.12 item 6), read on
      * this thread, which alone changes them. */
     for (i = 0; i < CM_CHAIN_KIDS; i++) {
-        kd = nhi->U4On ? TbtU4Kid(&nhi->U4, i + 1UL) : NULL;
+        kd = nhi->U4On ? TbtU4Kid(&nhi->Big->U4, i + 1UL) : NULL;
         kgens[i] = (kd != NULL && kd->Used) ? kd->Generation : 0;
     }
     KeAcquireSpinLock(&cmRegLock, &irql);
@@ -6545,8 +6545,8 @@ VOID CmReenumSuspend(PCM_NHI nhi)
      * every device the client's table can hold re-announced and approved
      * (a dock plugged during the sleep can add several): the bound logged
      * below, a diagnostic (no power IRP is retained, task 43.24h). */
-    profile = nhi->Icm.Profile;
-    resume.ReadyMs = nhi->Icm.CmdTimeoutMs;
+    profile = nhi->Big->Icm.Profile;
+    resume.ReadyMs = nhi->Big->Icm.CmdTimeoutMs;
     resume.ReadyRetries = 0;
     if (profile != NULL) {
         if (profile->ReadyTimeoutMs != 0) {
@@ -6558,9 +6558,9 @@ VOID CmReenumSuspend(PCM_NHI nhi)
     resume.HostPollMs = TBT_ICM_HOSTPOLL_TIMEOUT_MS;
     resume.ReconcileMs = TBT_ICM_RECONCILE_MAX_MS;
     resume.Devices = TBT_ICM_MAX_DEVICES;
-    resume.CmdMs = nhi->Icm.CmdTimeoutMs;
-    resume.ApproveMs = nhi->Icm.ApproveTimeoutMs;
-    resume.Retries = nhi->Icm.Retries;
+    resume.CmdMs = nhi->Big->Icm.CmdTimeoutMs;
+    resume.ApproveMs = nhi->Big->Icm.ApproveTimeoutMs;
+    resume.Retries = nhi->Big->Icm.Retries;
     /* The client's own bound and the five-minute cap are logged as
      * diagnostics (cm_ports.h): no power IRP waits on them (task 43.24h,
      * record 21 section 6.3). */
@@ -6780,7 +6780,7 @@ static VOID cmResumeWk(PCM_NHI nhi, BOOLEAN ok)
                     m < XHCI_TBT_MAX_TUNNELS;
              m++) {
             port = CmNhiMemberPort(nhi, m);
-            if (port != 0 && TbtU4PortResumeSame(&nhi->U4, port)) {
+            if (port != 0 && TbtU4PortResumeSame(&nhi->Big->U4, port)) {
                 same |= 1UL << m;
             }
         }

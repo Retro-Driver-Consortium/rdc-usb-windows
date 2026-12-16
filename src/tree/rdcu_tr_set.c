@@ -311,6 +311,8 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_BITS, 0, 0UL, 0UL, NULL },
     { "RdcUsbOhciOutPackets", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
       TRS_EFF_OHCIOUT, 0, 0UL, 0UL, NULL },
+    { "RdcUsbInterruptMode", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_LIST, 0x7UL, 0UL, 0UL, NULL },
     { "RdcUsbLogVerbosity", TRS_TAB_EHCI, O, TRS_AP_CTRL, 0,
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL,
       "set in the Logging level dialog (owner)" }
@@ -488,7 +490,13 @@ static const INST_VALUE trsEhciValues[] = {
       "transfer is queued in at once (0: no limit)",
       "leave it as the INF writes it unless a test asks for another value.",
       0, { NULL, NULL, NULL, NULL, NULL }, 0UL, 255UL, 0, 0UL, INST_LOC_MW,
-      0UL, NULL, INST_VK_DWORD, 0xFFFFFFF9UL }
+      0UL, NULL, INST_VK_DWORD, 0xFFFFFFF9UL },
+    { "RdcUsbInterruptMode", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x7UL,
+      "how the controller reports finished transfers",
+      "applies at the controller's next start: disable and enable the "
+      "controller, or restart Windows.", 0,
+      { "automatic (the default for the controller type)",
+        "the interrupt line", "polling only", NULL, NULL } }
 };
 #define TRS_EHCI_VALUES \
     ((int)(sizeof(trsEhciValues) / sizeof(trsEhciValues[0])))
@@ -703,7 +711,7 @@ int trs_choices(const TRS_ROW *r, const TRS_ENV *e, int adv, INST_U32 *vals,
     if (inst_eq(r->Name, "RdcUsbCmMode") && !adv) {
         mask &= 0x3UL;
     }
-    if (inst_eq(r->Name, "RdcUsbInterruptMode") && !adv) {
+    if (r->Tab == TRS_TAB_USB && inst_eq(r->Name, "RdcUsbInterruptMode") && !adv) {
         mask &= ~0x10UL;    /* mode 4: with "Show advanced settings" */
     }
     for (k = 0; k < 32UL && n < cap; k++) {
@@ -939,7 +947,8 @@ INST_U32 trs_effective(const TRS_ROW *r, int found, INST_U32 v,
     switch (r->Effect) {
     case TRS_EFF_LIST:
         if (v > 31UL || (r->Accept & (1UL << v)) == 0 ||
-            (trsNine && ((v == 4UL && inst_eq(r->Name, "RdcUsbInterruptMode")) ||
+            (trsNine && ((v == 4UL && r->Tab == TRS_TAB_USB &&
+                          inst_eq(r->Name, "RdcUsbInterruptMode")) ||
                          (v == 2UL &&
                           inst_eq(r->Name, "RdcUsbCmRingInterrupt"))))) {
             /* 98 SE and ME: mode 4 runs as 0 and the ring interrupt's 2
@@ -1278,7 +1287,8 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbCmLogVerbosity",
     /* Design record 0255: rdcuehci's own rows, read by its EhciTakeDword
      * (rdcu_ehci_os.c), which takes a REG_DWORD or a four-byte REG_BINARY,
-     * as its rows above of the USB tab's names. */
+     * as its rows above of the USB tab's names (including
+     * RdcUsbInterruptMode). */
     "RdcUsbVendorConfig",
     "RdcUsbUsb3Hubs",
     "RdcUsbHubMultiTt",

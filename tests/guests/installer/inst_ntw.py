@@ -2,9 +2,9 @@
 leg) of design record 0057, section 6 and step 6 (roadmap task 19.2), on QEMU.
 
   inst_ntw.py leg LEG --base IMG --pkg DIR --wwdm-setup FILE --run DIR
-                  [--qemu EXE] [--port N] [--timeout S] [--hash-base]
+                  [--prev-pkg DIR] [--qemu EXE] [--port N] [--timeout S] [--hash-base]
   inst_ntw.py check LEG DIR     the checks again over a run folder
-  inst_ntw.py selftest --pkg DIR --wwdm-setup FILE --work DIR
+  inst_ntw.py selftest --pkg DIR --wwdm-setup FILE --work DIR [--prev-pkg DIR]
                                 host only: the leg's media made and read back,
                                 the checks against texts made up for it
 
@@ -22,7 +22,7 @@ the drive letters C to J, PKG\\ (the package's tools\\rdcuinst and nt3-4) and
 WWDM\\SETUP.EXE. A floppy carries RUN.CMD and takes back what each step left,
 as tests/guests/winwdm-usbd/run_wwusbd.py's NT legs do: log on, a command
 prompt, A:\\RUN typed, DONE.TXT waited for, the guest shut down from the logon
-box (its NtRun). Each leg is two starts on the same overlay, each with its own
+box (its NtRun). All starts share the same overlay, each with its own
 RUN.CMD; the floppy's text files of start N are kept in floppyN\\.
 
 Leg j1 (the lane's job 1; NT 4.0 SP1, qemu-xhci with a keyboard on port 1,
@@ -42,6 +42,15 @@ keyboard, as tests/guests/winwdm-usbd/oldinf.py binds it):
   start 2: what the restart left (no image, no usbd.sys, no record, no Drivers
            key) and HOSTCTL start and tree (no node on rdcuxhci).
 Typing on the keyboard is not read (no keyboard class is hosted there).
+
+Leg tb1 checks the native /tbnet install on NT 4.0, exporting WDMHOST's
+Start before install, after install, and after uninstall across a restart.
+
+Leg uj1 upgrades NT 4.0 from --prev-pkg. Pass the unpacked earlier release,
+including its tools and nt3-4\\cm\\tbnet binaries. It installs the old
+package with /thunderbolt /tbnet in C:\\RDCUSB, restarts, then installs the
+candidate in C:\\RDCNEW. The last start reads both folders, the drivers
+and settings, and the HOSTCTL tree.
 
 The exit code: 0 every check passed, 1 a check failed, 2 the run did not
 finish (no DONE.TXT, a harness error), 3 the guest stopped (a blue screen).
@@ -68,12 +77,12 @@ IMAGES = [("rdcuxhci", "rdcuxhci.sys", "rdcuxhcw.inf"), ("rdcuehci", "rdcuehci.s
           ("rdcucm", "rdcucm.sys", "rdcucmw.inf")]
 USBD = "rdcuusbd.sys"
 # nt3-4\ and its connection manager folders (roadmap task 18.10): "" is
-# nt3-4\ itself, then cm\ and cm\tbnet\.
-NT34_SUBS = ("", "cm", "cm\\tbnet")
+# nt3-4\ itself, then cm\.
+NT34_SUBS = ("", "cm")
 
 
 def nt34_sub(pkg, name):
-    """The folder under nt3-4\\ ("", "cm" or "cm\\tbnet") that holds NAME in
+    """The folder under nt3-4\\ ("" or "cm") that holds NAME in
     the package PKG, None where none does."""
     for sub in NT34_SUBS:
         if os.path.isfile(os.path.join(pkg, "nt3-4", sub, name)):
@@ -82,8 +91,7 @@ def nt34_sub(pkg, name):
 
 
 def medium_nt34(run, name):
-    """NAME's path on a run folder's medium: PKG\\NT3-4\\, or its CM\\ or
-    CM\\TBNET\\ where the package put it there."""
+    """NAME's path on a run folder's medium, under NT3-4 or its CM folder."""
     for sub in NT34_SUBS:
         p = os.path.join(run, "medium", "PKG", "NT3-4", sub.upper(), name.upper())
         if os.path.isfile(p):
@@ -100,15 +108,19 @@ LEGS = {
     "j2": {"system": "nt351", "devices": [d for d in O.LEGS["xhci"]["devices"]
                                           if not d.startswith("-drive:") and not d.startswith("usb-storage")]},
 }
-# Roadmap task 18.10: j1 with Thunderbolt and its networking chosen
-# (/thunderbolt /tbnet /yes), the package's nt3-4\cm\ and nt3-4\cm\tbnet\.
-LEGS["j1t"] = dict(LEGS["j1"], tbnet=True)
+LEGS["j1t"] = dict(LEGS["j1"], thunderbolt=True)
+LEGS["tb1"] = dict(LEGS["j1"])
+LEGS["uj1"] = dict(LEGS["j1"], starts=3)
 
 TOOL = "%M%\\PKG\\TOOLS\\RDCUINST\\RDCUINST.EXE"
-# rdc-winwdm's desktop setup puts the driver host's files in the kit folder's HOST folder (its desktop.nsi)
+# The legacy rdc-winwdm desktop setup used by this rig installs the host
+# files under %SystemRoot%\winwdm\HOST (its desktop.nsi).
 HOSTCTL = "%SystemRoot%\\winwdm\\HOST\\HOSTCTL.EXE"
 SVC = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services"
 SW = "HKEY_LOCAL_MACHINE\\SOFTWARE\\RdcUsb"
+RDCUSB_KEY = SVC + "\\RdcUsb"
+OLD_DIR = r"C:\RDCUSB"
+NEW_DIR = r"C:\RDCNEW"
 
 
 def sha256(path):
@@ -131,8 +143,9 @@ def exit_lines(name):
             ["if errorlevel %d echo %d > a:\\%sX.TXT" % (n, n, name) for n in range(1, 10)])
 
 
-def tool_lines(name, switches):
-    return (["%s %s /nopause /log C:\\%s.LOG > a:\\%s.TXT" % (TOOL, switches, name, name)] + exit_lines(name) +
+def tool_lines(name, switches, package="PKG"):
+    tool = TOOL.replace("\\PKG\\", "\\" + package + "\\")
+    return (["%s %s /nopause /log C:\\%s.LOG > a:\\%s.TXT" % (tool, switches, name, name)] + exit_lines(name) +
             ["if exist C:\\%s.LOG copy C:\\%s.LOG a:\\%sLOG.TXT > nul" % (name, name, name)])
 
 
@@ -158,7 +171,7 @@ HOST_OVERLAY = False  # set when --wwdm-host gives a newer HOSTCTL.EXE and WDMHO
 
 
 def run_cmd(leg, start):
-    """RUN.CMD of start 1 or 2."""
+    """RUN.CMD for one start on the overlay."""
     lines = ["@echo off", "echo start > a:\\STARTED.TXT", "set M="]
     # Stop at the first drive that has the tag: NT 3.51 raises a "No Disk" box on the empty drive that follows.
     lines += ["if \"%%M%%\"==\"\" if exist %s:\\RDCMED.TAG set M=%s:" % (d, d) for d in "DEFGHIJC"]
@@ -176,10 +189,20 @@ def run_cmd(leg, start):
                       "%SystemRoot%\\winwdm\\HOST\\HOSTCTL.EXE host register > a:\\HREG.TXT 2>&1"] + exit_lines("HREG")
         lines += ["dir %SystemRoot%\\winwdm > a:\\WWDIR.TXT",
                   "dir %SystemRoot%\\winwdm\\HOST >> a:\\WWDIR.TXT"]
+        if leg == "uj1":
+            lines += [r"start /w regedit /s A:\NET.REG"]
+            lines += tool_lines("INST", "/thunderbolt /tbnet /yes /to " + OLD_DIR, package="PREV")
+            lines += [":end", "echo DONE > a:\\DONE.TXT"]
+            return "\n".join(lines) + "\n"
         lines += export("R0HOST", SVC + "\\WDMHOST") + drivers("D0")
+        if leg == "tb1":
+            lines += tool_lines("INST", "/thunderbolt /tbnet /yes")
+            lines += export("R2HOST", SVC + "\\WDMHOST")
+            lines += [":end", "echo DONE > a:\\DONE.TXT"]
+            return "\n".join(lines) + "\n"
         lines += tool_lines("LIST", "/list")
         lines += export("R1HOST", SVC + "\\WDMHOST") + drivers("D1")
-        lines += tool_lines("INST", "/thunderbolt /tbnet /yes" if LEGS[leg].get("tbnet") else "/yes")
+        lines += tool_lines("INST", "/thunderbolt /yes" if LEGS[leg].get("thunderbolt") else "/yes")
         lines += export("R2HOST", SVC + "\\WDMHOST") + export("R2SW", SW) + drivers("D2") + folders("I2")
         lines += ["start /w regedit /e C:\\S2.REG \"%s\"" % SVC,
                   "find /i \"[%s\\rdcu\" C:\\S2.REG > a:\\K2.TXT" % SVC]
@@ -192,16 +215,25 @@ def run_cmd(leg, start):
                              % (at, image, at))
         lines.append("fc /b %%SystemRoot%%\\system32\\drivers\\usbd.sys %%M%%\\PKG\\NT3-4\\%s >> a:\\FC2.TXT"
                      % USBD.upper())
-        if LEGS[leg].get("tbnet"):
-            at = "%M%\\PKG\\NT3-4\\CM\\TBNET\\RDCUNET.SYS"
-            lines.append("if exist %s fc /b %%SystemRoot%%\\system32\\drivers\\rdcunet.sys %s >> a:\\FC2.TXT"
-                         % (at, at))
         lines += ["%s start > a:\\START.TXT" % HOSTCTL,
                   "%s hold NUL 20 > nul" % HOSTCTL,
                   "%s tree > a:\\TREE.TXT" % HOSTCTL,
                   "%s log > a:\\HLOG.TXT" % HOSTCTL]
         lines += tool_lines("UNIN", "/uninstall /yes")
         lines += export("R3HOST", SVC + "\\WDMHOST") + export("R3SW", SW) + drivers("D3") + folders("I3")
+    elif leg == "tb1":
+        lines += tool_lines("UNIN", "/uninstall /yes")
+        lines += export("R3HOST", SVC + "\\WDMHOST")
+    elif leg == "uj1":
+        lines += export("SERVICES", SVC) + export("RDCUSB", SW) + drivers("DRIVERS")
+        lines += ["dir %s > a:\\OLD.TXT 2>&1" % OLD_DIR,
+                  "dir %s > a:\\NEW.TXT 2>&1" % NEW_DIR]
+        if start == 2:
+            lines += tool_lines("UPG", "/yes /to " + NEW_DIR)
+        else:
+            lines += ["%s start > a:\\START4.TXT" % HOSTCTL] + exit_lines("START4")
+            lines += ["%s hold NUL 15 > nul" % HOSTCTL,
+                      "%s tree > a:\\TREE4.TXT" % HOSTCTL] + exit_lines("TREE4")
     else:
         lines += export("R4HOST", SVC + "\\WDMHOST") + export("R4SW", SW) + drivers("D4") + folders("I4")
         lines += ["%s start > a:\\START4.TXT" % HOSTCTL] + exit_lines("START4")
@@ -211,39 +243,47 @@ def run_cmd(leg, start):
     return "\n".join(lines) + "\n"
 
 
-def media(a, leg, run):
-    """The medium folder and {name: sha256} of what it carries."""
-    m = os.path.join(run, "medium")
+def stage_package(pkg, dst, previous=False, native=False):
     hashes = {}
-    os.makedirs(os.path.join(m, "PKG", "TOOLS", "RDCUINST"))
-    os.makedirs(os.path.join(m, "PKG", "NT3-4"))
-    os.makedirs(os.path.join(m, "WWDM"))
-    with open(os.path.join(m, "RDCMED.TAG"), "wb") as f:
-        f.write(W.crlf("medium of tests/guests/installer/inst_ntw.py, leg %s\n" % leg))
-    src = os.path.join(a.pkg, "tools", "rdcuinst", "RDCUINST.EXE")
+    os.makedirs(os.path.join(dst, "TOOLS", "RDCUINST"))
+    os.makedirs(os.path.join(dst, "NT3-4"))
+    src = os.path.join(pkg, "tools", "rdcuinst", "RDCUINST.EXE")
     if not os.path.isfile(src):
-        raise SystemExit("package %s lacks tools\\rdcuinst\\RDCUINST.EXE" % a.pkg)
-    shutil.copyfile(src, os.path.join(m, "PKG", "TOOLS", "RDCUINST", "RDCUINST.EXE"))
+        raise SystemExit("package %s lacks tools\\rdcuinst\\RDCUINST.EXE" % pkg)
+    shutil.copyfile(src, os.path.join(dst, "TOOLS", "RDCUINST", "RDCUINST.EXE"))
     hashes["tools\\rdcuinst\\RDCUINST.EXE"] = sha256(src)
     # the window and the other programs beside it (the window's leg starts RDCUWIZ.EXE from here)
     srcdir = os.path.dirname(src)
     for n in sorted(os.listdir(srcdir)):
         if n.upper() != "RDCUINST.EXE" and os.path.isfile(os.path.join(srcdir, n)):
-            shutil.copyfile(os.path.join(srcdir, n), os.path.join(m, "PKG", "TOOLS", "RDCUINST", n.upper()))
+            shutil.copyfile(os.path.join(srcdir, n), os.path.join(dst, "TOOLS", "RDCUINST", n.upper()))
             hashes["tools\\rdcuinst\\%s" % n.upper()] = sha256(os.path.join(srcdir, n))
-    ww = os.path.join(a.pkg, "nt3-4")
+    ww = os.path.join(pkg, "nt3-4")
     need = [i for _, i, _ in IMAGES] + [inf for _, _, inf in IMAGES] + [USBD]
-    if LEGS[leg].get("tbnet"):
-        need += ["rdcunetw.inf", "rdcunet.sys"]
     for n in need:
-        if nt34_sub(a.pkg, n) is None:
-            raise SystemExit("package %s lacks nt3-4\\%s" % (a.pkg, n))
-    # nt3-4\ with its connection manager folders cm\ and cm\tbnet\ (roadmap task 18.10)
-    for sub in NT34_SUBS:
+        if nt34_sub(pkg, n) is None:
+            raise SystemExit("package %s lacks nt3-4\\%s" % (pkg, n))
+    # nt3-4\ with its connection manager folder cm\ (roadmap task 18.10)
+    subs = list(NT34_SUBS)
+    if native:
+        sub = os.path.join("cm", "tbnet")
+        for name in ("oemsetup.inf", "rdcunet.sys"):
+            path = os.path.join(ww, sub, name)
+            if not os.path.isfile(path):
+                raise SystemExit("tb1 needs %s" % path)
+        subs.append(sub)
+    if previous:
+        sub = os.path.join("cm", "tbnet")
+        for name in ("rdcunetw.inf", "rdcunet.sys"):
+            path = os.path.join(ww, sub, name)
+            if not os.path.isfile(path):
+                raise SystemExit("--prev-pkg lacks %s (use the unpacked earlier release with binaries)" % path)
+        subs.append(sub)
+    for sub in subs:
         sdir = os.path.join(ww, sub)
         if not os.path.isdir(sdir):
             continue
-        ddir = os.path.join(m, "PKG", "NT3-4", sub.upper())
+        ddir = os.path.join(dst, "NT3-4", sub.upper())
         os.makedirs(ddir, exist_ok=True)
         for n in sorted(os.listdir(sdir)):
             s = os.path.join(sdir, n)
@@ -251,18 +291,35 @@ def media(a, leg, run):
                 shutil.copyfile(s, os.path.join(ddir, n.upper()))
                 hashes[("nt3-4\\%s\\%s" % (sub, n)).replace("\\\\", "\\")] = sha256(s)
     # the class files for NT 3.1 to 4.0: USBDRV\<class>\nt3-4\ (the installer finds them there)
-    usbdrv = os.path.join(a.pkg, "USBDRV")
+    usbdrv = os.path.join(pkg, "USBDRV")
     if os.path.isdir(usbdrv):
         for cls in sorted(os.listdir(usbdrv)):
             csrc = os.path.join(usbdrv, cls, "nt3-4")
             if not os.path.isdir(csrc):
                 continue
-            cdst = os.path.join(m, "PKG", "USBDRV", cls.upper(), "NT3-4")
+            cdst = os.path.join(dst, "USBDRV", cls.upper(), "NT3-4")
             os.makedirs(cdst)
             for n in sorted(os.listdir(csrc)):
                 if os.path.isfile(os.path.join(csrc, n)):
                     shutil.copyfile(os.path.join(csrc, n), os.path.join(cdst, n.upper()))
                     hashes["USBDRV\\%s\\nt3-4\\%s" % (cls, n)] = sha256(os.path.join(csrc, n))
+    return hashes
+
+
+def media(a, leg, run):
+    """The medium folder and {name: sha256} of what it carries."""
+    m = os.path.join(run, "medium")
+    hashes = {}
+    os.makedirs(os.path.join(m, "WWDM"))
+    with open(os.path.join(m, "RDCMED.TAG"), "wb") as f:
+        f.write(W.crlf("medium of tests/guests/installer/inst_ntw.py, leg %s\n" % leg))
+    hashes.update(stage_package(a.pkg, os.path.join(m, "PKG"), native=leg == "tb1"))
+    if leg == "uj1":
+        prev = getattr(a, "prev_pkg", None)
+        if not prev:
+            raise SystemExit("uj1 needs --prev-pkg DIR (unpacked earlier release with binaries)")
+        hashes.update(("PREV\\" + name, digest) for name, digest in
+                      stage_package(prev, os.path.join(m, "PREV"), previous=True).items())
     if not os.path.isfile(a.wwdm_setup):
         raise SystemExit("no rdc-winwdm setup %s" % a.wwdm_setup)
     shutil.copyfile(a.wwdm_setup, os.path.join(m, "WWDM", "SETUP.EXE"))
@@ -293,7 +350,14 @@ def make_floppy(leg, start, run):
     with open(p, "wb") as f:
         f.write(W.crlf(run_cmd(leg, start)))
     fl = os.path.join(run, "floppy.img")
-    floppy.make(fl, [p], label="RDCNTW")
+    files = [p]
+    if leg == "uj1" and start == 1:
+        # Old Setup records a machine-wide value when it already exists.
+        net_reg = os.path.join(stage, "NET.REG")
+        with open(net_reg, "wb") as f:
+            f.write(W.crlf('REGEDIT4\n\n[%s]\n"RdcUsbCmNet"=dword:00000001\n' % RDCUSB_KEY))
+        files.append(net_reg)
+    floppy.make(fl, files, label="RDCNTW")
     return fl
 
 
@@ -322,7 +386,7 @@ def qemu_args(leg, disk, fl, medium, run, start):
 
 
 class NtwRun(W.NtRun):
-    """Two starts of run_wwusbd's NT steps on one overlay."""
+    """Run run_wwusbd's NT steps on one overlay."""
 
     def go(self):
         a = self.a
@@ -333,7 +397,7 @@ class NtwRun(W.NtRun):
         W.say(self.run, "leg %s: overlay on %s" % (a.leg, a.base))
         rc = 2
         try:
-            for start in (1, 2):
+            for start in range(1, LEGS[a.leg].get("starts", 2) + 1):
                 fl = make_floppy(a.leg, start, self.run)
                 self.g = W.Guest(a.qemu, qemu_args(a.leg, disk, fl, medium, self.run, start), self.run, a.port,
                                  "nt%d" % start)
@@ -368,11 +432,10 @@ class NtwRun(W.NtRun):
 
 # ---------------------------------------------------------------- reading the texts
 
-def texts_of(run):
-    """{'1': {NAME: text}, '2': {...}} of the floppies' text files, and the
-    debug consoles as '1-debug' and '2-debug'."""
+def texts_of(run, starts=2):
+    """The NAMED floppy text files by start and each start's debug console."""
     t = {}
-    for start in (1, 2):
+    for start in range(1, starts + 1):
         d = os.path.join(run, "floppy%d" % start)
         t[start] = {}
         if os.path.isdir(d):
@@ -559,10 +622,76 @@ def xhci_addreg_ok(xa, want):
     return ok and set(bot) == set(want)
 
 
+def upgrade_checks(t):
+    s1, before, after = (t[n] for n in (1, 2, 3))
+    old_top, old_sub = driver_keys(before.get("SERVICES"))
+    new_top, new_sub = driver_keys(after.get("SERVICES"))
+
+    def net_setting(values):
+        return next((v for n, v in values.items() if n.upper() == "RDCUSBCMNET"), None)
+
+    def cm_settings(subs):
+        return {key: net_setting(v) for key, v in subs.get("RDCUCM", [])}
+
+    old_cm = cm_settings(old_sub)
+    new_cm = cm_settings(new_sub)
+    old_services = O.parse_regfile(before.get("SERVICES") or "")
+    new_services = O.parse_regfile(after.get("SERVICES") or "")
+    setup_path = O.parse_regfile(after.get("RDCUSB") or "").get(SW.upper(), {}).get("InstallDir")
+    tree = O.parse_tree(after.get("TREE4") or "")
+    return [
+        ("all three starts ran to their end", all("DONE" in (t[n].get("DONE") or "") for n in (1, 2, 3))),
+        ("previous rdc-winwdm Setup and RDC Setup ran",
+         code(s1, "WWSET") == 0 and code(s1, "INST") in (0, 3)),
+        ("before upgrade: miniport image, INF and driver key installed",
+         listed(before.get("DRIVERS"), "rdcunet.sys") and listed(before.get("OLD"), "rdcunetw.inf")
+         and "RDCUNET" in old_top),
+        ("before upgrade: the RdcUsbCmNet Parameters, AddReg and machine-wide values were enabled",
+         O.HOST_KEY in old_services and old_cm.get("PARAMETERS") == ("dword", 1) and
+         net_setting(old_services.get(RDCUSB_KEY.upper(), {})) == ("dword", 1) and
+         any(key.startswith("ADDREG\\") and key.endswith("\\DRIVER") and val == ("dword", 1)
+             for key, val in old_cm.items())),
+        ("candidate Setup succeeded", code(before, "UPG") in (0, 3)),
+        ("after restart: rdcunet.sys gone from System32\\drivers",
+         dir_read(after.get("DRIVERS")) and not listed(after.get("DRIVERS"), "rdcunet.sys")),
+        ("after restart: rdcunetw.inf gone from previous and current install folders",
+         setup_path is not None and setup_path[0] == "sz" and setup_path[1].upper() == NEW_DIR and
+         folders_read([after.get("OLD"), after.get("NEW")]) and listed(after.get("NEW"), "rdcuwwnt.txt") and
+         not any(listed(after.get(folder), "rdcunetw.inf") for folder in ("OLD", "NEW"))),
+        ("after restart: Drivers\\rdcunet key gone",
+         O.HOST_KEY in new_services and "RDCUNET" not in new_top and "RDCUNET" not in new_sub),
+        ("after restart: networking is off: RdcUsbCmNet absent or 0 in rdcucm Parameters, AddReg Driver keys "
+         "and the machine-wide key",
+         O.HOST_KEY in new_services and
+         not any(val == ("dword", 1) for key, val in new_cm.items()
+                 if key == "PARAMETERS" or re.fullmatch(r"ADDREG\\[^\\]+\\DRIVER", key)) and
+         net_setting(new_services.get(RDCUSB_KEY.upper(), {})) != ("dword", 1)),
+        ("after restart: rdcucm still installed",
+         "RDCUCM" in new_top and listed(after.get("DRIVERS"), "rdcucm.sys")),
+        ("after restart: HOSTCTL tree shows the xHCI controller started on rdcuxhci",
+         code(after, "START4") == 0 and code(after, "TREE4") == 0 and
+         any(n[4].upper().startswith(XHCI_CTL["pci"]) and n[2:4] == ("started", "rdcuxhci")
+             for n in tree)),
+    ]
+
+
 def checks(leg, run):
     """[(what, passed)] over a run folder."""
-    t = texts_of(run)
+    t = texts_of(run, LEGS[leg].get("starts", 2))
+    if leg == "uj1":
+        return upgrade_checks(t), t
     s1, s2 = t[1], t[2]
+    if leg == "tb1":
+        starts = [O.parse_regfile(t[n].get(name) or "").get(O.HOST_KEY, {}).get("Start")
+                  for n, name in ((1, "R0HOST"), (1, "R2HOST"), (2, "R3HOST"))]
+        return [
+            ("both starts ran to their end", all("DONE" in (s.get("DONE") or "") for s in (s1, s2))),
+            ("rdc-winwdm setup left WDMHOST at demand start", starts[0] == ("dword", 3)),
+            ("/tbnet requests a restart", code(s1, "INST") == 3),
+            ("/tbnet sets WDMHOST to system start", starts[1] == ("dword", 1)),
+            ("/uninstall succeeds", code(s2, "UNIN") in (0, 3)),
+            ("/uninstall restores the prior demand start", starts[2] == starts[0] == ("dword", 3)),
+        ], t
     c = []
     inf_texts = medium_inf_texts(run)
     hwids = {n: (O.hostctl_id_list(txt) if txt else None) for n, txt in inf_texts.items()}
@@ -604,10 +733,9 @@ def checks(leg, run):
     for name, image, _ in IMAGES:
         c.append(("%s in System32\\drivers" % image, listed(s1.get("D2"), image)))
     c += [("usbd.sys in System32\\drivers", listed(s1.get("D2"), "usbd.sys")),
-          ("each image and usbd.sys the same bytes as the package's (FC, %d of %d)"
-           % ((5, 5) if LEGS[leg].get("tbnet") else (4, 4)),
+          ("each image and usbd.sys the same bytes as the package's (FC, 4 of 4)",
            len(re.findall(r"FC: no differences encountered", s1.get("FC2") or "", re.I)) ==
-           (5 if LEGS[leg].get("tbnet") else 4))]
+           4)]
     for name, image, _ in IMAGES:
         v = top.get(name.upper(), {})
         ip = v.get("ImagePath")
@@ -669,26 +797,14 @@ def checks(leg, run):
            code(s2, "START4") == 0 and code(s2, "TREE4") == 0),
           ("after the restart no node on rdcuxhci", s2.get("TREE4") is not None and code(s2, "TREE4") == 0 and
            not any(n[3] == "rdcuxhci" for n in tree4))]
-    if LEGS[leg].get("tbnet"):
-        # Roadmap task 18.10: networking chosen, read from nt3-4\cm\tbnet\.
+    if LEGS[leg].get("thunderbolt"):
         nt34 = os.path.join(run, "medium", "PKG", "NT3-4")
-        c += [("the medium holds the connection manager in NT3-4\\CM and networking in NT3-4\\CM\\TBNET, "
-               "none of it loose or in USBDRV\\NETWORK",
-               all(os.path.isfile(os.path.join(nt34, *p)) for p in
-                   (("CM", "RDCUCMW.INF"), ("CM", "RDCUCM.SYS"), ("CM", "RDCUCMF.INX"),
-                    ("CM", "TBNET", "RDCUNETW.INF"), ("CM", "TBNET", "RDCUNET.SYS"))) and
-               not any(os.path.isfile(os.path.join(nt34, n)) for n in
-                       ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUCMF.INX", "RDCUNETW.INF", "RDCUNET.SYS")) and
-               not os.path.isdir(os.path.join(run, "medium", "PKG", "USBDRV", "NETWORK"))),
-              ("/thunderbolt /tbnet: the plan ticks Thunderbolt networking",
-               _has(inst, r"\[x\] Thunderbolt networking")),
-              ("rdcunet.sys in System32\\drivers", listed(s1.get("D2"), "rdcunet.sys")),
-              ("Drivers\\rdcunet installed", "RDCUNET" in top),
-              ("rdcunet.sys the same bytes as the package's (FC)",
-               len(re.findall(r"FC: no differences encountered", s1.get("FC2") or "", re.I)) == 5),
-              ("Drivers\\rdcunet gone after the uninstall", "RDCUNET" not in top3),
-              ("after the restart no rdcunet.sys in System32\\drivers",
-               dir_read(s2.get("D4")) and not listed(s2["D4"], "rdcunet.sys"))]
+        c += [("the medium holds the connection manager in NT3-4\\CM",
+               all(os.path.isfile(os.path.join(nt34, "CM", n)) and
+                   not os.path.isfile(os.path.join(nt34, n))
+                   for n in ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUCMF.INX"))),
+              ("the plan omits Thunderbolt networking", bool(inst) and
+               not _has(inst, r"Thunderbolt networking"))]
     return c, t
 
 
@@ -871,6 +987,31 @@ def selftest(a):
     ok("start 1: the uninstall's exit code read with no SET before the reads (SET clears ERRORLEVEL in a .CMD)",
        not any(l.lower().startswith("set ") for l in after) and after[-1].startswith("if errorlevel 9 echo 9 > a:\\UNINX.TXT"))
     shutil.rmtree(run)
+    if a.prev_pkg:
+        run = os.path.join(work, "uj1")
+        m, _ = media(a, "uj1", run)
+        ok("uj1: previous networking and both Setup executables staged with their own bytes",
+           all(sha256(os.path.join(m, tree, *path.upper().split("/"))) ==
+               sha256(os.path.join(pkg, *path.split("/")))
+               for tree, pkg, path in (
+                   ("PREV", a.prev_pkg, "nt3-4/cm/tbnet/rdcunet.sys"),
+                   ("PREV", a.prev_pkg, "nt3-4/cm/tbnet/rdcunetw.inf"),
+                   ("PREV", a.prev_pkg, "tools/rdcuinst/RDCUINST.EXE"),
+                   ("PKG", a.pkg, "tools/rdcuinst/RDCUINST.EXE"))))
+        for start, command in (
+                (1, r"\PREV\TOOLS\RDCUINST\RDCUINST.EXE /thunderbolt /tbnet /yes"),
+                (2, r"\PKG\TOOLS\RDCUINST\RDCUINST.EXE /yes /to " + NEW_DIR),
+                (3, r"\HOSTCTL.EXE tree")):
+            fl = make_floppy("uj1", start, run)
+            text = floppy.get(fl, "RUN.CMD")
+            if start == 1:
+                ok("uj1: machine-wide value fixture read back", b'"RdcUsbCmNet"=dword:00000001' in
+                   floppy.get(fl, "NET.REG"))
+            ok("uj1: start %d RUN.CMD read back with its command" % start,
+               text == W.crlf(run_cmd("uj1", start)) and command.encode("ascii") in text)
+        shutil.rmtree(run)
+    else:
+        print("SKIP  uj1: pass --prev-pkg to read back the upgrade medium")
 
     def ev(s1, s2):
         r = os.path.join(work, "check")
@@ -1012,6 +1153,7 @@ def main():
     s.add_argument("leg", choices=sorted(LEGS))
     s.add_argument("--base", required=True)
     s.add_argument("--pkg", required=True)
+    s.add_argument("--prev-pkg", help="unpacked earlier release with binaries (required for uj1)")
     s.add_argument("--wwdm-setup", required=True)
     s.add_argument("--wwdm-host", help="folder with a newer HOSTCTL.EXE and WDMHOST.SYS, registered after setup")
     s.add_argument("--run", required=True)
@@ -1021,6 +1163,7 @@ def main():
     s.add_argument("--hash-base", action="store_true")
     s = sub.add_parser("selftest")
     s.add_argument("--pkg", required=True)
+    s.add_argument("--prev-pkg", help="unpacked earlier release with binaries (required for uj1)")
     s.add_argument("--wwdm-setup", required=True)
     s.add_argument("--work", required=True)
     s = sub.add_parser("check")

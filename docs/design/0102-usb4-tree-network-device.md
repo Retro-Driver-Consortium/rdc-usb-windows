@@ -33,3 +33,18 @@ Draft wording, with the details columns aligned by the formatter:
 
 The name and hardware ID are the NetDesc and model ID in rdcunet.inf,
 rdcunet-amd64.inf and rdcunetw.inf.
+
+## Amendment for rdc-winwdm 1.4
+
+The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
+networking route before release. rdc-winwdm 1.4 has no NDIS host. The
+hosted miniport INF and package parts described here are retired.
+USB4 networking requires Windows 98 SE or later. The connection manager
+still serves Windows 95 and Windows NT 3.1 to 4.0.
+
+Setup removes the old miniport files on upgrade using the installed
+file records and the existing ownership checks. The hosted connection
+manager settings that enabled the miniport are retired. Verify that
+the older Setup routes no longer offer networking, that an upgrade
+removes the recorded files, and that the native routes still carry
+and offer the miniport.

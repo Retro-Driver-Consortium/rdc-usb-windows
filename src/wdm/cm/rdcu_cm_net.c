@@ -45,7 +45,68 @@ static const GUID cmNetGuid = XHCI_CM_NET_GUID_INIT;
 static const WCHAR cmNetId[] = L"RDCUCM\\TBNET";
 static const WCHAR cmNetInstance[] = L"0";
 static const WCHAR cmNetText[] = L"Thunderbolt networking";
+/* Opened carries the owner of the active session under Net.Lock. */
+enum { CM_NET_OPEN_INTERFACE = 1, CM_NET_OPEN_MAILBOX };
+
 static LONG cmNetSerial;
+static KSPIN_LOCK cmNetOrdinalLock;
+static PCM_NHI cmNetOrdinals;
+
+#define CM_NET_NO_ORDINAL 0xFFFFFFFFUL
+
+/* IRQL: PASSIVE_LEVEL, DriverEntry before AddDevice; no lock held. */
+VOID CmNetOrdinalInit(VOID)
+{
+    KeInitializeSpinLock(&cmNetOrdinalLock);
+    cmNetOrdinals = NULL;
+}
+
+/* IRQL: any; no lock taken. The platform facts are fixed at DriverEntry. */
+static BOOLEAN cmNetHosted(VOID)
+{
+    return (BOOLEAN)(RdcuPlatIsNt() && CmHostedNt != 0);
+}
+
+/* IRQL: PASSIVE_LEVEL, AddDevice; takes only the ordinal lock. */
+VOID CmNetOrdinalTake(PCM_NHI nhi)
+{
+    KIRQL irql;
+    ULONG i;
+    PCM_NHI *link;
+
+    nhi->Net.Ordinal = CM_NET_NO_ORDINAL;
+    if (!cmNetHosted() && !RdcuPlatIsVmm()) {
+        return;
+    }
+    KeAcquireSpinLock(&cmNetOrdinalLock, &irql);
+    link = &cmNetOrdinals;
+    i = 0;
+    while (*link != NULL && (*link)->Net.Ordinal == i) {
+        link = &(*link)->Net.OrdinalNext;
+        i++;
+    }
+    nhi->Net.Ordinal = i;
+    nhi->Net.OrdinalNext = *link;
+    *link = nhi;
+    KeReleaseSpinLock(&cmNetOrdinalLock, irql);
+}
+
+/* IRQL: PASSIVE_LEVEL, final NHI remove after PDO unlink and thread exit;
+ * takes only the ordinal lock. */
+VOID CmNetOrdinalRelease(PCM_NHI nhi)
+{
+    KIRQL irql;
+    PCM_NHI *link;
+
+    if (nhi->Net.Ordinal == CM_NET_NO_ORDINAL) {
+        return;
+    }
+    KeAcquireSpinLock(&cmNetOrdinalLock, &irql);
+    for (link = &cmNetOrdinals; *link != nhi; link = &(*link)->Net.OrdinalNext) {
+    }
+    *link = nhi->Net.OrdinalNext;
+    KeReleaseSpinLock(&cmNetOrdinalLock, irql);
+}
 
 /* ---------------------------------------------------------------------- */
 /* Helpers                                                                */
@@ -196,9 +257,8 @@ static BOOLEAN cmNetCbEnter(PCM_NET net, XHCI_CM_NET_CALLBACKS *cb, PVOID *ctx)
     return TRUE;
 }
 
-/* IRQL: any (an interlocked decrement); no lock taken. Called after the
- * callback, with no lock held, by cmNetServicePass, cmNetLink and
- * CmNetQueryFill. */
+/* IRQL: any (an interlocked decrement); no lock taken. Callback callers
+ * hold no lock. cmNetBeginClose holds net->Lock to cancel a queued callback. */
 static VOID cmNetCbLeave(PCM_NET net)
 {
     (VOID)InterlockedDecrement(&net->CbActive);
@@ -222,6 +282,9 @@ static VOID cmNetServicePass(PCM_NHI nhi)
     XHCI_CM_NET_CALLBACKS cb;
     PVOID ctx;
     BOOLEAN deliver;
+    XHCI_CM_NET_CALLBACKS txCb;
+    PVOID txCtx;
+    ULONG pending;
     ULONG head;
     ULONG n;
     ULONG k;
@@ -248,6 +311,14 @@ static VOID cmNetServicePass(PCM_NHI nhi)
     reaped = CmNetrTxReap(&net->Tx);
     net->Counters.TxReaped += reaped;
     deliver = (BOOLEAN)(net->Up && cmNetCbEnter(net, &cb, &ctx));
+    pending = net->TxDonePending;
+    net->TxDonePending = 0;
+    if (pending != 0) {
+        txCb = net->Cb;
+        txCtx = net->ClientContext;
+    } else if (reaped != 0 && !cmNetCbEnter(net, &txCb, &txCtx)) {
+        reaped = 0;
+    }
     KeReleaseSpinLock(&net->Lock, irql);
 
     /* A completed descriptor is the host interface's no more until it is
@@ -272,10 +343,11 @@ static VOID cmNetServicePass(PCM_NHI nhi)
             cb.Receive(ctx, net->RxBufVa[slot], len, flags);
         }
     }
+    if (pending != 0 || reaped != 0) {
+        txCb.TxDone(txCtx, pending + reaped);
+        cmNetCbLeave(net);
+    }
     if (deliver) {
-        if (reaped != 0 && cb.TxDone != NULL) {
-            cb.TxDone(ctx, reaped);
-        }
         cmNetCbLeave(net);
     }
     if (n == 0) {
@@ -334,9 +406,8 @@ static VOID NTAPI cmNetServiceDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 
 /* The kick: the service's share raised before it is queued, lowered again
  * when it was queued already (the queued run sees the frames). */
-/* IRQL: <= DISPATCH_LEVEL (KeInsertQueueDpc); takes no lock. All three
- * callers (CmNetIrqKick, cmNetTimerDpc, cmNetRingsUp) hold net->Lock at
- * the call. */
+/* IRQL: <= DISPATCH_LEVEL (KeInsertQueueDpc); takes no lock. All
+ * callers hold net->Lock at the call. */
 static VOID cmNetKick(PCM_NET net)
 {
     net->Counters.Kicks++;
@@ -663,7 +734,7 @@ static VOID cmNetLinkRate(PCM_NHI nhi, ULONG port, PULONG mbps, PULONG lanes)
     if (nhi->Net.Fw) {
         return;
     }
-    p = TbtU4Port(&nhi->U4, port);
+    p = TbtU4Port(&nhi->Big->U4, port);
     if (p == NULL || !p->LinkSeen || p->LinkGeneration != p->Generation) {
         return;
     }
@@ -730,6 +801,16 @@ static VOID cmNetResWait(PCM_NHI nhi)
     }
 }
 
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. The timer
+ * DPC and a retained mailbox table can both outlive NHI teardown. */
+static VOID cmNetPin(PCM_NET net)
+{
+    if (!net->Pinned) {
+        ObReferenceObject(CmDriverObject);
+        net->Pinned = 1;
+    }
+}
+
 /* IRQL: PASSIVE_LEVEL, on the connection-manager thread (the file header;
  * it sleeps and waits). Takes net->Lock in short sections and holds it
  * across no callback, log or sleep. A lock held by the engine that calls
@@ -754,16 +835,10 @@ static VOID cmNetLink(PVOID context, ULONG port, BOOLEAN up, const UCHAR *peerMa
     if (up) {
         /* `port` is the software connection manager's port, or the
          * firmware connection manager's peer record's slot + 1. */
-        peer = net->Fw ? TbtIcmPeer(&nhi->Icm, port - 1) : TbtU4Peer(&nhi->U4, port);
+        peer = net->Fw ? TbtIcmPeer(&nhi->Big->Icm, port - 1) : TbtU4Peer(&nhi->Big->U4, port);
         stns = peer != NULL ? peer->RemoteInfo.Prtcstns : 0;
         cmNetLinkRate(nhi, port, &mbps, &lanes);
-        if (!net->Pinned) {
-            /* Record 35 section 5.4: the image pinned at the first arming
-             * of a poll timer, never released, so a removal that sees
-             * InFlight at 0 cannot unload code a DPC is returning through. */
-            ObReferenceObject(CmDriverObject);
-            net->Pinned = 1;
-        }
+        cmNetPin(net);
         KeAcquireSpinLock(&net->Lock, &irql);
         net->Generation++;
         net->Up = 1;
@@ -819,8 +894,11 @@ static VOID cmNetLink(PVOID context, ULONG port, BOOLEAN up, const UCHAR *peerMa
             KeReleaseSpinLock(&net->Lock, irql);
             break;
         }
-        net->Counters.TxReaped += CmNetrTxReap(&net->Tx);
+        /* Keep the reap and its completion together on the service DPC. */
         i = CmNetrTxUsed(&net->Tx);
+        if (i != 0 && !net->Closing) {
+            cmNetKick(net);
+        }
         KeReleaseSpinLock(&net->Lock, irql);
         if (i == 0) {
             break;
@@ -976,31 +1054,67 @@ static BOOLEAN cmNetDsn(PCM_NHI nhi, PULONG lo, PULONG hi)
     return FALSE;
 }
 
+/* IRQL: PASSIVE_LEVEL. Called by CmNetBindOps with no lock held. */
+static VOID cmNetStartSerial(PCM_NHI nhi, PULONG lo, PULONG hi)
+{
+    LARGE_INTEGER now;
+    LARGE_INTEGER ticks;
+    ULONGLONG address;
+    ULONG low;
+    ULONG high;
+
+    KeQuerySystemTime(&now);
+    KeQueryTickCount(&ticks);
+    address = (ULONG_PTR)nhi;
+    low = now.LowPart ^ ticks.LowPart ^ (ULONG)address;
+    high = (ULONG)now.HighPart ^ (ULONG)ticks.HighPart ^ nhi->LiveIds ^
+           (ULONG)(address >> 32);
+
+    /* Mix across both words with 32-bit multiplies to keep the x86
+     * build independent of a 64-bit multiply helper. */
+    low ^= high;
+    low *= 0x85EBCA6BUL;
+    low ^= low >> 13;
+    high ^= low;
+    high *= 0xC2B2AE35UL;
+    high ^= high >> 16;
+    low ^= high;
+    if ((low == 0 && high == 0) ||
+        (low == 0xFFFFFFFFUL && high == 0xFFFFFFFFUL)) {
+        low ^= 1UL;
+    }
+    *lo = low;
+    *hi = high;
+}
+
 /* At the activation of a connection manager, after its init and before
  * its start: the operations given to the engine (cmU4Activate's
  * TbtU4SetNet, `fw` FALSE; the firmware connection manager's TbtIcmSetNet
  * and the NHI's serial, `fw` TRUE), the client's wish to apply again.
  * PASSIVE_LEVEL.
- * Takes no lock; called by cmU4Activate and cmStartActivate
- * (rdcu_cm_nhi.c), on the thread with no lock held. */
+ * Takes net->Lock to reset Applied for the new engine. Called by
+ * cmU4Activate and cmStartActivate on the thread with no lock held. */
 VOID CmNetBindOps(PCM_NHI nhi, BOOLEAN fw)
 {
     TBT_U4_NET ops;
     TBT_ICM_NET iops;
+    KIRQL irql;
     ULONG lo;
     ULONG hi;
 
+    KeAcquireSpinLock(&nhi->Net.Lock, &irql);
     nhi->Net.Applied = 0;
     nhi->Net.AppliedStns = 0;
+    KeReleaseSpinLock(&nhi->Net.Lock, irql);
     nhi->Net.Fw = fw ? 1UL : 0UL;
     /* This start's identity: a router whose UUID read unusable gets a new
      * one at each start (tbtU4XdIdentity), and its MAC with it. */
     nhi->Net.MacValid = 0;
     if (nhi->Values.Value[CM_VAL_NET] == 0) {
         if (fw) {
-            TbtIcmSetNet(&nhi->Icm, NULL);
+            TbtIcmSetNet(&nhi->Big->Icm, NULL);
         } else {
-            TbtU4SetNet(&nhi->U4, NULL);
+            TbtU4SetNet(&nhi->Big->U4, NULL);
         }
         return;
     }
@@ -1009,12 +1123,14 @@ VOID CmNetBindOps(PCM_NHI nhi, BOOLEAN fw)
         iops.RingsUp = cmNetRingsUp;
         iops.RingsDown = cmNetRingsDown;
         iops.Link = cmNetLink;
-        TbtIcmSetNet(&nhi->Icm, &iops);
+        TbtIcmSetNet(&nhi->Big->Icm, &iops);
         if (cmNetDsn(nhi, &lo, &hi)) {
-            TbtIcmSetNetSerial(&nhi->Icm, lo, hi);
+            TbtIcmSetNetSerial(&nhi->Big->Icm, lo, hi);
             CmLogNote(nhi, "cm.net.dsn", hi);
         } else {
-            CmLogNote(nhi, "cm.net.dsn.none", 0);
+            cmNetStartSerial(nhi, &lo, &hi);
+            TbtIcmSetNetSerial(&nhi->Big->Icm, lo, hi);
+            CmLogNote(nhi, "cm.net.dsn.time", hi);
         }
         return;
     }
@@ -1022,7 +1138,7 @@ VOID CmNetBindOps(PCM_NHI nhi, BOOLEAN fw)
     ops.RingsUp = cmNetRingsUp;
     ops.RingsDown = cmNetRingsDown;
     ops.Link = cmNetLink;
-    TbtU4SetNet(&nhi->U4, &ops);
+    TbtU4SetNet(&nhi->Big->U4, &ops);
 }
 
 /* On the thread, with a connection manager running: this domain's MAC
@@ -1045,8 +1161,8 @@ VOID CmNetPass(PCM_NHI nhi)
     if (nhi->Values.Value[CM_VAL_NET] == 0) {
         return;
     }
-    if (!net->MacValid && (net->Fw ? TbtIcmNetIdentity(&nhi->Icm, mac)
-                                   : TbtU4NetIdentity(&nhi->U4, mac))) {
+    if (!net->MacValid && (net->Fw ? TbtIcmNetIdentity(&nhi->Big->Icm, mac)
+                                   : TbtU4NetIdentity(&nhi->Big->U4, mac))) {
         KeAcquireSpinLock(&net->Lock, &irql);
         for (i = 0; i < 6; i++) {
             net->Mac[i] = mac[i];
@@ -1060,24 +1176,48 @@ VOID CmNetPass(PCM_NHI nhi)
     KeAcquireSpinLock(&net->Lock, &irql);
     wanted = net->Wanted;
     stns = net->WantedStns;
-    KeReleaseSpinLock(&net->Lock, irql);
-    if (wanted != net->Applied || (wanted && stns != net->AppliedStns)) {
-        net->Applied = wanted;
-        net->AppliedStns = stns;
-        CmLogNote(nhi, "cm.net.wanted", (wanted << 16) | stns);
-        if (net->Fw) {
-            TbtIcmNetWanted(&nhi->Icm, (BOOLEAN)(wanted != 0), stns);
-        } else {
-            TbtU4NetWanted(&nhi->U4, (BOOLEAN)(wanted != 0), stns);
-        }
+    if (wanted == net->Applied && (!wanted || stns == net->AppliedStns)) {
+        KeReleaseSpinLock(&net->Lock, irql);
+        return;
     }
+    net->ApplyingOpen = (BOOLEAN)(wanted != 0);
+    KeReleaseSpinLock(&net->Lock, irql);
+    CmLogNote(nhi, "cm.net.wanted", (wanted << 16) | stns);
+    if (net->Fw) {
+        TbtIcmNetWanted(&nhi->Big->Icm, (BOOLEAN)(wanted != 0), stns);
+    } else {
+        TbtU4NetWanted(&nhi->Big->U4, (BOOLEAN)(wanted != 0), stns);
+    }
+    KeAcquireSpinLock(&net->Lock, &irql);
+    net->Applied = wanted;
+    net->AppliedStns = stns;
+    net->ApplyingOpen = FALSE;
+    KeReleaseSpinLock(&net->Lock, irql);
 }
 
-/* IRQL: <= DISPATCH_LEVEL (KeSetEvent with Wait FALSE); no lock. Called by
- * CmNhiNetWork on the thread. */
-VOID CmNetAck(PCM_NHI nhi)
+/* IRQL: <= DISPATCH_LEVEL. Takes net->Lock with no locks held at entry.
+ * CmNhiNetWork samples the request before it can read Wanted. */
+ULONG CmNetApplyRequest(PCM_NHI nhi)
 {
+    KIRQL irql;
+    ULONG request;
+
+    KeAcquireSpinLock(&nhi->Net.Lock, &irql);
+    request = nhi->Net.ApplyRequest;
+    KeReleaseSpinLock(&nhi->Net.Lock, irql);
+    return request;
+}
+
+/* IRQL: <= DISPATCH_LEVEL. Takes net->Lock with no locks held at entry.
+ * CmNhiNetWork acknowledges only requests present before its pass. */
+VOID CmNetAck(PCM_NHI nhi, ULONG request)
+{
+    KIRQL irql;
+
+    KeAcquireSpinLock(&nhi->Net.Lock, &irql);
+    nhi->Net.ApplyDone = request;
     (VOID)KeSetEvent(&nhi->Net.Ack, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&nhi->Net.Lock, irql);
 }
 
 /* The stop, on the thread after the unbind (whose TbtU4Stop ended every
@@ -1086,10 +1226,11 @@ VOID CmNetAck(PCM_NHI nhi)
  * the adapter where a ring may still write it. */
 /* IRQL: PASSIVE_LEVEL, on the thread (its one caller is CmNhiStopWork,
  * which holds no lock at the call); takes no lock itself except inside
- * cmNetRundown. */
+ * cmNetRundown and when recording completed teardown. */
 VOID CmNetStopWork(PCM_NHI nhi)
 {
     PCM_NET net;
+    KIRQL irql;
 
     net = &nhi->Net;
     if (net->RingsOn) {
@@ -1107,6 +1248,12 @@ VOID CmNetStopWork(PCM_NHI nhi)
         } else {
             CmNetMemFree(nhi);
         }
+    }
+    if (!net->MemMayRun) {
+        KeAcquireSpinLock(&net->Lock, &irql);
+        net->Applied = 0;
+        net->AppliedStns = 0;
+        KeReleaseSpinLock(&net->Lock, irql);
     }
 }
 
@@ -1247,21 +1394,21 @@ ULONG CmNetQueryFill(PCM_NHI nhi)
     fwLink = 0;
     if (in.Cm == CM_ST_CM_ICM) {
         for (i = 0; i < TBT_ICM_MAX_XD && n < CM_QN_MAX_LINKS; i++) {
-            if (!nhi->Icm.Xd[i].Used) {
+            if (!nhi->Big->Icm.Xd[i].Used) {
                 continue;
             }
             if (net->Port == i + 1) {
-                fwLink = nhi->Icm.Xd[i].Addr.Link;
+                fwLink = nhi->Big->Icm.Xd[i].Addr.Link;
             }
-            cmNetQLink(nhi, &nhi->Icm.Xd[i].Peer, nhi->Icm.Xd[i].Addr.Link, i + 1,
+            cmNetQLink(nhi, &nhi->Big->Icm.Xd[i].Peer, nhi->Big->Icm.Xd[i].Addr.Link, i + 1,
                        CM_QN_LF_FIRMWARE |
-                       (nhi->Icm.Xd[i].Adopted ? CM_QN_LF_UNANNOUNCED : 0UL),
+                       (nhi->Big->Icm.Xd[i].Adopted ? CM_QN_LF_UNANNOUNCED : 0UL),
                        &links[n]);
             n++;
         }
     } else if (in.Cm == CM_ST_CM_USB4) {
         for (i = 1; i <= TBT_U4_MAX_PORTS && n < CM_QN_MAX_LINKS; i++) {
-            peer = TbtU4Peer(&nhi->U4, i);
+            peer = TbtU4Peer(&nhi->Big->U4, i);
             if (peer == NULL) {
                 continue;
             }
@@ -1350,7 +1497,7 @@ ULONG CmNetQueryFill(PCM_NHI nhi)
         in.ClientWords = (const ULONG *)&st;
         in.ClientWordCount = st.Size / sizeof(ULONG);
     }
-    return CmNetQueryBuild(nhi->NetQBuf, sizeof(nhi->NetQBuf), &in);
+    return CmNetQueryBuild(nhi->Big->NetQBuf, sizeof(nhi->Big->NetQBuf), &in);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1398,29 +1545,82 @@ static VOID cmNetDeref(PVOID context)
 
 /* Open's and Close's wish given to the thread and its pass waited for (at
  * most 5 s; with no thread, the next start applies it). */
-/* IRQL: PASSIVE_LEVEL (it waits up to 5 s in CmWaitEventMs); takes no
- * lock. Its callers, cmNetOpen and cmNetClose, call it with net->Lock
- * released, inside the PDO's gate. */
-static VOID cmNetApply(PCM_NHI nhi)
+/* IRQL: PASSIVE_LEVEL (waits in CmWaitEventMs); no lock held at entry.
+ * Takes net->Lock around the request and completion sequence. Mailbox
+ * requests on the NHI thread apply directly instead of waiting on it. */
+static VOID cmNetApply(PCM_NHI nhi, BOOLEAN onThread)
 {
-    KeClearEvent(&nhi->Net.Ack);
+    PCM_NET net = &nhi->Net;
+    KIRQL irql;
+    ULONG request;
+    ULONG start;
+    BOOLEAN done;
+
+    if (onThread) {
+        CmNhiNetWork(nhi);
+        return;
+    }
+    KeAcquireSpinLock(&net->Lock, &irql);
+    request = ++net->ApplyRequest;
+    KeReleaseSpinLock(&net->Lock, irql);
     if (!CmThrQueue(nhi, CM_WORK_NET, NULL)) {
         return;
     }
-    (VOID)CmWaitEventMs(&nhi->Net.Ack, CM_NET_ACK_MS);
+    start = cmNetTick();
+    for (;;) {
+        KeAcquireSpinLock(&net->Lock, &irql);
+        done = (BOOLEAN)((LONG)(net->ApplyDone - request) >= 0);
+        if (!done) {
+            KeClearEvent(&net->Ack);
+        }
+        KeReleaseSpinLock(&net->Lock, irql);
+        if (done || cmNetSinceMs(start) >= CM_NET_ACK_MS) {
+            return;
+        }
+        /* Another waiter can clear the shared event. Recheck the
+         * sequence even if this wait did not see the signal. */
+        (VOID)CmWaitEventMs(&net->Ack, 50);
+    }
 }
 
-/* IRQL: PASSIVE_LEVEL (the file header; it waits in cmNetApply). Takes
- * net->Lock for the field copy and holds it across no log, wait or call.
- * Called by the network driver through the interface; a lock the caller
- * holds is not established here (it can be no spin lock, as this waits). */
-static LONG NTAPI cmNetOpen(PVOID context, const XHCI_CM_NET_CALLBACKS *callbacks,
-                            PVOID clientContext, const XHCI_CM_NET_CONFIG *config)
+/* IRQL: <= DISPATCH_LEVEL. Caller holds the parent's PdoLock and PDO Lock. */
+static BOOLEAN cmNetPdoCurrent(PCM_NHI nhi, PCM_NETPDO pdo)
+{
+    return (BOOLEAN)(nhi->Net.Pdo == pdo->Common.Self &&
+                     !pdo->Deleted && !pdo->Retired);
+}
+
+/* IRQL: PASSIVE_LEVEL. No locks held. Waits after revocation has disabled
+ * callback admission and whilst the caller still holds the session slot. */
+static VOID cmNetWaitCallbacks(PCM_NHI nhi)
+{
+    PCM_NET net = &nhi->Net;
+    ULONG waited = cmNetTick();
+    BOOLEAN logged = FALSE;
+
+    while (net->CbActive != 0) {
+        if (!logged && cmNetSinceMs(waited) >= CM_NET_CB_WAIT_MS) {
+            logged = TRUE;
+            CmLogNote(nhi, "cm.net.close.busy", (ULONG)net->CbActive);
+        }
+        cmNetSleepMs(1);
+    }
+}
+
+/* IRQL: PASSIVE_LEVEL (waits for apply and, on revoke, for callbacks).
+ * Takes PdoLock, the PDO Lock, then net->Lock to publish against PnP,
+ * and net->Lock alone to confirm the publication after apply.
+ * Called from the interface and the mailbox worker without a spin lock. */
+static LONG cmNetOpenImpl(PVOID context, const XHCI_CM_NET_CALLBACKS *callbacks,
+                          PVOID clientContext, const XHCI_CM_NET_CONFIG *config,
+                          BOOLEAN onThread)
 {
     PCM_NETPDO pdo;
     PCM_NHI nhi;
     PCM_NET net;
-    KIRQL irql;
+    KIRQL irql, pdoIrql, netIrql;
+    ULONG state = 0;
+    ULONG sessionGeneration = 0;
     LONG rc;
 
     pdo = (PCM_NETPDO)context;
@@ -1433,15 +1633,41 @@ static LONG NTAPI cmNetOpen(PVOID context, const XHCI_CM_NET_CALLBACKS *callback
     }
     nhi = cmNetEnter(pdo);
     if (nhi == NULL) {
+#if defined(XHCI_FLAVOUR_QEMU)
+        CmLogImageNote("cm.net.open.st", 1);
+#endif
         return XHCI_CM_NET_E_STATE;
     }
     net = &nhi->Net;
     rc = XHCI_CM_NET_OK;
-    KeAcquireSpinLock(&net->Lock, &irql);
-    if (!pdo->Started) {
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+    KeAcquireSpinLock(&net->Lock, &netIrql);
+    if (!cmNetPdoCurrent(nhi, pdo) || pdo->RemoveReceived ||
+        pdo->Stopped || pdo->SurpriseRemoved) {
+        state = onThread ? 2 : 4;
+    } else if (onThread) {
+        if (nhi->Values.Value[CM_VAL_NET] != 2 || nhi->Stage != CM_STAGE_ACTIVE ||
+            nhi->PnpStopPending) {
+            state = 2;
+        }
+    } else if (!pdo->Started) {
+        if (!CmWin98Fe || nhi->Values.Value[CM_VAL_NET] != 1) {
+            state = 3;
+        } else if (!pdo->Reported || !net->Report ||
+                   nhi->Stage != CM_STAGE_ACTIVE || nhi->PnpStopPending) {
+            state = 4;
+        }
+    }
+    if (state != 0) {
         rc = XHCI_CM_NET_E_STATE;
-    } else if (net->Opened || net->CbActive != 0) {
+    } else if (net->Opened) {
         rc = XHCI_CM_NET_E_BUSY;
+    } else if (net->Opening || net->SessionPdo != NULL || net->Applied ||
+               net->ApplyingOpen || net->CbActive != 0 || pdo->InterfaceOpen) {
+        /* Retry after the preceding session's engine close and client
+         * Close. A work acknowledgement can arrive without an engine pass. */
+        rc = XHCI_CM_NET_E_STATE;
     } else {
         /* Field by field: a driver from before task 48.18 passes the three
          * callbacks alone, and Stats is taken only where its Size covers
@@ -1454,74 +1680,149 @@ static LONG NTAPI cmNetOpen(PVOID context, const XHCI_CM_NET_CALLBACKS *callback
                             ? callbacks->Stats : NULL;
         net->ClientContext = clientContext;
         net->MaxFrame = config->MaxFrame;
-        net->Opened = 1;
+        net->Opened = onThread ? CM_NET_OPEN_MAILBOX : CM_NET_OPEN_INTERFACE;
+        net->Opening = TRUE;
+        net->SessionPdo = pdo;
+        sessionGeneration = net->SessionGeneration;
         net->WantedStns = cmNetStns(nhi, config->MaxFrame);
         net->Wanted = 1;
         net->Counters.Opens++;
     }
-    KeReleaseSpinLock(&net->Lock, irql);
+    KeReleaseSpinLock(&net->Lock, netIrql);
+    KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+    KeReleaseSpinLock(&net->PdoLock, irql);
+#if defined(XHCI_FLAVOUR_QEMU)
+    if (state != 0) {
+        CmLogImageNote("cm.net.open.st", state);
+    }
+#endif
     if (rc == XHCI_CM_NET_OK) {
         CmLogNote(nhi, "cm.net.open", config->MaxFrame);
-        cmNetApply(nhi);
+        cmNetApply(nhi, onThread);
+        KeAcquireSpinLock(&net->Lock, &netIrql);
+        if (!net->Opened || net->SessionPdo != pdo ||
+            net->SessionGeneration != sessionGeneration) {
+            /* Failed Open leaves the client free to discard its context. */
+            KeReleaseSpinLock(&net->Lock, netIrql);
+            cmNetWaitCallbacks(nhi);
+            KeAcquireSpinLock(&net->Lock, &netIrql);
+            rc = XHCI_CM_NET_E_STATE;
+        } else if (!onThread) {
+            /* The v1 Close takes only the PDO context. Keep its claim
+             * across START until that client closes. */
+            pdo->InterfaceOpen = TRUE;
+        }
+        net->Opening = FALSE;
+        KeReleaseSpinLock(&net->Lock, netIrql);
     }
     cmNetLeave(pdo);
     return rc;
 }
 
-/* IRQL: PASSIVE_LEVEL (the file header; it waits and sleeps). Takes
- * net->Lock in two short sections and holds it across no wait or callback.
- * Called by the network driver through the interface; a lock the caller
- * holds is not established here (it can be no spin lock). */
+/* IRQL: PASSIVE_LEVEL; no spin lock held. The interface's Open. */
+static LONG NTAPI cmNetOpen(PVOID context, const XHCI_CM_NET_CALLBACKS *callbacks,
+                            PVOID clientContext, const XHCI_CM_NET_CONFIG *config)
+{
+    return cmNetOpenImpl(context, callbacks, clientContext, config, FALSE);
+}
+
+/* IRQL: <= DISPATCH_LEVEL. Caller holds net->Lock. With a PDO, match
+ * that PDO's session. A nonzero owner restricts the match to its route. */
+static BOOLEAN cmNetBeginClose(PCM_NET net, PCM_NETPDO pdo, ULONG owner)
+{
+    ULONG sessionOwner = net->Opened ? net->Opened : net->CloseOwner;
+
+    if (sessionOwner == 0 || (owner != 0 && sessionOwner != owner) ||
+        (pdo != NULL && net->SessionPdo != pdo)) {
+        return FALSE;
+    }
+    if (net->CloseUsers++ == 0) {
+        /* Prevent new reservations and callbacks before asking the worker
+         * to apply the close. Existing reservations cannot commit. */
+        net->CloseOwner = net->Opened;
+        net->Opened = 0;
+        net->SessionGeneration++;
+        net->Generation++;
+        net->Wanted = 0;
+        net->WantedStns = 0;
+        if (net->TxDonePending != 0) {
+            net->TxDonePending = 0;
+            cmNetCbLeave(net);
+        }
+        net->Counters.Closes++;
+    }
+    return TRUE;
+}
+
+/* IRQL: PASSIVE_LEVEL. Takes net->Lock after waiting. Call after a
+ * successful cmNetBeginClose, with no spin lock held. Concurrent closers
+ * drain independently: the worker can close a mailbox while a PnP closer
+ * is waiting for a worker pass. The last closer releases the session. */
+static VOID cmNetDrainClose(PCM_NHI nhi, BOOLEAN onThread)
+{
+    PCM_NET net = &nhi->Net;
+    KIRQL irql;
+    BOOLEAN applying;
+
+    /* An earlier worker pass may already have sampled Wanted. Let it
+     * finish before requesting the pass that applies this close. Any
+     * later pass sees the revoked state until the drain is complete. */
+    for (;;) {
+        KeAcquireSpinLock(&net->Lock, &irql);
+        applying = net->ApplyingOpen;
+        KeReleaseSpinLock(&net->Lock, irql);
+        if (!applying) {
+            break;
+        }
+        cmNetSleepMs(1);
+    }
+    cmNetApply(nhi, onThread);
+    cmNetResWait(nhi);
+    cmNetWaitCallbacks(nhi);
+    KeAcquireSpinLock(&net->Lock, &irql);
+    CmZero(&net->Cb, sizeof(net->Cb));
+    net->ClientContext = NULL;
+    if (--net->CloseUsers == 0) {
+        net->SessionPdo = NULL;
+        net->CloseOwner = 0;
+    }
+    KeReleaseSpinLock(&net->Lock, irql);
+}
+
+/* IRQL: PASSIVE_LEVEL. No spin lock held. Takes net->Lock to revoke,
+ * then drops it before logging or draining. */
+static VOID cmNetCloseNhi(PCM_NHI nhi, PCM_NETPDO pdo, BOOLEAN onThread)
+{
+    PCM_NET net = &nhi->Net;
+    KIRQL irql;
+    BOOLEAN drain = FALSE;
+
+    KeAcquireSpinLock(&net->Lock, &irql);
+    if (onThread) {
+        drain = cmNetBeginClose(net, NULL, CM_NET_OPEN_MAILBOX);
+    } else if (pdo->InterfaceOpen) {
+        pdo->InterfaceOpen = FALSE;
+        drain = cmNetBeginClose(net, pdo, CM_NET_OPEN_INTERFACE);
+    }
+    KeReleaseSpinLock(&net->Lock, irql);
+    if (drain) {
+        CmLogNote(nhi, "cm.net.close", 0);
+        cmNetDrainClose(nhi, onThread);
+    }
+}
+
+/* IRQL: PASSIVE_LEVEL; no spin lock held. The interface's Close. */
 static VOID NTAPI cmNetClose(PVOID context)
 {
     PCM_NETPDO pdo;
     PCM_NHI nhi;
-    PCM_NET net;
-    KIRQL irql;
-    ULONG waited;
-    BOOLEAN logged;
-    BOOLEAN was;
 
     pdo = (PCM_NETPDO)context;
     nhi = cmNetEnter(pdo);
-    if (nhi == NULL) {
-        return;
+    if (nhi != NULL) {
+        cmNetCloseNhi(nhi, pdo, FALSE);
+        cmNetLeave(pdo);
     }
-    net = &nhi->Net;
-    KeAcquireSpinLock(&net->Lock, &irql);
-    was = (BOOLEAN)(net->Opened != 0);
-    net->Opened = 0;
-    if (was) {
-        /* No reservation is made after this (TxReserve asks Opened), and
-         * a token of one made before is refused at its commit. */
-        net->Generation++;
-        net->Wanted = 0;
-        net->Counters.Closes++;
-    }
-    KeReleaseSpinLock(&net->Lock, irql);
-    if (was) {
-        CmLogNote(nhi, "cm.net.close", 0);
-        cmNetApply(nhi);
-        /* Close's rundown (rdcu_cmnet.h): the reservation released by its
-         * sender, and every callback ended, however long either takes. */
-        cmNetResWait(nhi);
-        waited = cmNetTick();
-        logged = FALSE;
-        while (net->CbActive != 0) {
-            if (!logged && cmNetSinceMs(waited) >= CM_NET_CB_WAIT_MS) {
-                logged = TRUE;
-                CmLogNote(nhi, "cm.net.close.busy", (ULONG)net->CbActive);
-            }
-            cmNetSleepMs(1);
-        }
-        KeAcquireSpinLock(&net->Lock, &irql);
-        if (!net->Opened) {
-            CmZero(&net->Cb, sizeof(net->Cb));
-            net->ClientContext = NULL;
-        }
-        KeReleaseSpinLock(&net->Lock, irql);
-    }
-    cmNetLeave(pdo);
 }
 
 /* IRQL: <= DISPATCH_LEVEL (the file header; spin locks only). Takes the
@@ -1585,6 +1886,7 @@ static ULONG NTAPI cmNetTxReserve(PVOID context, ULONG count, PVOID *buffers,
     PCM_NET net;
     KIRQL irql;
     ULONG got;
+    ULONG reaped;
     ULONG first;
     ULONG i;
 
@@ -1599,8 +1901,17 @@ static ULONG NTAPI cmNetTxReserve(PVOID context, ULONG count, PVOID *buffers,
     net = &nhi->Net;
     got = 0;
     KeAcquireSpinLock(&net->Lock, &irql);
-    if (net->Opened && net->Up && net->RingsOn && !net->Closing) {
-        net->Counters.TxReaped += CmNetrTxReap(&net->Tx);
+    if (net->Opened && net->SessionPdo == pdo && net->Up && net->RingsOn && !net->Closing) {
+        reaped = CmNetrTxReap(&net->Tx);
+        net->Counters.TxReaped += reaped;
+        if (reaped != 0) {
+            if (net->TxDonePending == 0) {
+                /* The DPC takes this hold or Close cancels it. */
+                (VOID)InterlockedIncrement(&net->CbActive);
+            }
+            net->TxDonePending += reaped;
+            cmNetKick(net);
+        }
         got = CmNetrReserve(&net->Tx, &net->Res, net->Generation, count, &first);
         if (got != 0) {
             for (i = 0; i < got; i++) {
@@ -1720,8 +2031,9 @@ static VOID NTAPI cmNetLog(PVOID context, const char *label, ULONG value)
 }
 
 /* The table, with the one reference the caller then owns. */
-/* IRQL: any (an interlocked increment through cmNetRef); no lock. Called
- * by cmNetQueryInterface and CmNetPdoOther, with no lock held. */
+/* IRQL: any (an interlocked increment through cmNetRef); takes no lock.
+ * Called by cmNetAcquireTable under PdoLock and the PDO lock, and by
+ * the NHI's mailbox publisher for its current PDO. */
 static VOID cmNetFill(PCM_NETPDO pdo, PXHCI_CM_NET_INTERFACE out)
 {
     out->Header.Size = (USHORT)sizeof(XHCI_CM_NET_INTERFACE);
@@ -1739,6 +2051,317 @@ static VOID cmNetFill(PCM_NETPDO pdo, PXHCI_CM_NET_INTERFACE out)
     cmNetRef(pdo);
 }
 
+#if defined(_X86_)
+#include "../net/ndisn/rdcu_nc_mbox.h"
+
+/* IRQL: any; no lock. Inline on x86 to avoid new NTKERN imports. */
+static RDCU_U32 cmMboxRead(volatile RDCU_U32 *field)
+{
+    RDCU_U32 value;
+
+    __asm {
+        mov ecx, field
+        xor eax, eax
+        lock cmpxchg [ecx], eax
+        mov value, eax
+    }
+    return value;
+}
+
+/* IRQL: any; no lock. xchg with memory is interlocked. */
+static RDCU_U32 cmMboxWrite(volatile RDCU_U32 *field, RDCU_U32 value)
+{
+    RDCU_U32 prior;
+
+    __asm {
+        mov ecx, field
+        mov eax, value
+        xchg [ecx], eax
+        mov prior, eax
+    }
+    return prior;
+}
+
+#include "rdcu_cm_mbox.h"
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. VMM.H's Get_DDB
+ * (0001:0146) takes EAX=0 and EDI=name, returning the DDB in ECX.
+ * Use the private nonpaged dynalink thunk form of rdcu_cm_cfgmg.c. */
+static RDCU_MBOX *cmNetMboxGetBox(PUCHAR thunk)
+{
+    static const char name[] = RDCU_MBOX_DDB_NAME;
+    const UCHAR *ddb;
+    const char *target;
+
+    target = name;
+    __asm {
+        push ebx
+        push esi
+        push edi
+        xor eax, eax
+        xor ecx, ecx
+        mov edi, target
+        call dword ptr [thunk]
+        mov ddb, ecx
+        pop edi
+        pop esi
+        pop ebx
+    }
+    return ddb != NULL ? *(RDCU_MBOX * const *)(ddb + 0x2C) : NULL;
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. A completed
+ * lookup can return no mailbox. Allocation failure leaves it pending. */
+static BOOLEAN cmNetMboxLookup(RDCU_MBOX **box)
+{
+    static const UCHAR code[] = {0xCD, 0x20, 0x46, 0x81, 0x01, 0x00, 0xC3, 0xCC};
+    PUCHAR thunk;
+
+    thunk = (PUCHAR)CmAlloc(sizeof(code));
+    if (thunk == NULL) {
+        return FALSE;
+    }
+    RtlCopyMemory(thunk, code, sizeof(code));
+    *box = cmNetMboxGetBox(thunk);
+    CmFree(thunk);
+    return TRUE;
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no spin lock held. */
+static LONG NTAPI cmNetMboxOpen(PVOID pdo, const XHCI_CM_NET_CALLBACKS *callbacks,
+                                PVOID context, const XHCI_CM_NET_CONFIG *config)
+{
+    return cmNetOpenImpl(pdo, callbacks, context, config, TRUE);
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no spin lock held. */
+static VOID NTAPI cmNetMboxClose(PVOID nhi)
+{
+    cmNetCloseNhi((PCM_NHI)nhi, NULL, TRUE);
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. A timed-out claim
+ * keeps the table alive across stop or removal. The next publisher of
+ * this ordinal can finish the rundown after release or handover.
+ * Takes PdoLock to close the first-report gate before revoking. */
+static VOID cmNetMboxWithdraw(PCM_NHI nhi, RDCU_MBOX_SLOT *slot)
+{
+    ULONG waited;
+    RDCU_U32 prior;
+    KIRQL irql;
+
+    cmNetCloseNhi(nhi, NULL, TRUE);
+    KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+    nhi->Net.Mailbox = NULL;
+    KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
+    prior = cmMboxRevoke(slot);
+    cmMboxRevokedGeneration(slot);
+    waited = cmNetTick();
+    while (!cmMboxCanEmpty(slot, (BOOLEAN)(prior == RDCU_MBOX_CLAIMED))) {
+        if (cmNetSinceMs(waited) >= CM_NET_REF_WAIT_MS) {
+            nhi->Net.MailboxWait = slot;
+            if (!nhi->Net.MailboxBusyLogged) {
+                nhi->Net.MailboxBusyLogged = TRUE;
+                CmLogNote(nhi, "cm.net.mbox.busy", nhi->Net.Ordinal);
+            }
+            return;
+        }
+        cmNetSleepMs(1);
+    }
+    cmMboxEmpty(slot);
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; takes PdoLock to check eligibility
+ * before invalidating with the lock released. Takes the PDO Lock after
+ * PdoLock to read the acknowledgement. The Windows 95 host can drop the
+ * child even after BusRelations succeeds. */
+static VOID cmNetMboxReport(PCM_NHI nhi, PCM_NETPDO pdo)
+{
+    PCM_NET net = &nhi->Net;
+    KIRQL irql;
+    KIRQL pdoIrql;
+    BOOLEAN ask = FALSE;
+
+    if (net->MailboxReportAttempts >= CM_NET_MBOX_REPORT_LIMIT ||
+        (net->MailboxReportAttempts != 0 &&
+         cmNetSinceMs(net->MailboxReportTick) < CM_NET_MBOX_RETRY_MS)) {
+        return;
+    }
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    if (net->Pdo == pdo->Common.Self && net->Report && !pdo->RemoveReceived &&
+        nhi->Stage == CM_STAGE_ACTIVE && !nhi->PnpStopPending) {
+        KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+        ask = (BOOLEAN)!pdo->ReportAck;
+        KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+    }
+    KeReleaseSpinLock(&net->PdoLock, irql);
+    if (ask) {
+        net->MailboxReportAttempts++;
+        net->MailboxReportTick = cmNetTick();
+        IoInvalidateDeviceRelations(nhi->Common.Pdo, BusRelations);
+    }
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held at entry. Takes
+ * PdoLock to sample the current PDO and to commit publication. Mailbox
+ * service and IoInvalidateDeviceRelations run with the lock released. */
+static VOID cmNetMboxWork(PCM_NHI nhi)
+{
+    PCM_NET net;
+    PCM_NETPDO pdo;
+    RDCU_MBOX *box;
+    RDCU_MBOX_SLOT *slot;
+    XHCI_CM_NET_INTERFACE table;
+    KIRQL irql;
+    BOOLEAN want;
+
+    net = &nhi->Net;
+    slot = net->MailboxWait;
+    if (slot != NULL) {
+        if (!cmMboxCanEmpty(slot, TRUE)) {
+            return;
+        }
+        cmMboxEmpty(slot);
+        net->MailboxWait = NULL;
+    }
+    slot = net->Mailbox;
+    if (slot == NULL &&
+        (nhi->Values.Value[CM_VAL_NET] != 2 || !RdcuPlatIsVmm() || net->Ordinal != 0)) {
+        net->MailboxLookupPending = FALSE;
+        return;
+    }
+
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    pdo = net->Pdo != NULL ? (PCM_NETPDO)net->Pdo->DeviceExtension : NULL;
+    /* A disabled, still reported PDO may restart before the next poll. */
+    if (pdo != NULL && (nhi->Stage != CM_STAGE_ACTIVE ||
+                        (pdo->RemoveReceived && (!net->Report || !pdo->Reported)))) {
+        pdo = NULL;
+    }
+    want = (BOOLEAN)(pdo != NULL && net->Report && net->MacValid);
+    KeReleaseSpinLock(&net->PdoLock, irql);
+
+    if (slot != NULL) {
+        if (pdo == slot->Table.Header.Context) {
+            if (!cmMboxAbandoned(slot)) {
+                cmMboxService(slot, cmNetMboxOpen, cmNetMboxClose, pdo, nhi);
+                cmNetMboxReport(nhi, pdo);
+                return;
+            }
+            if (want) {
+                /* Keep identity visible to Initialize while Close drains.
+                 * Only the publisher can release this transferred claim. */
+                cmNetMboxClose(nhi);
+                cmMboxRetireClaim(slot);
+                cmMboxWrite(&slot->State, RDCU_MBOX_PUBLISHED);
+                cmNetMboxReport(nhi, pdo);
+                return;
+            }
+        }
+        cmNetMboxWithdraw(nhi, slot);
+        if (net->MailboxWait != NULL) {
+            return;
+        }
+    }
+    if (!want) {
+        net->MailboxLookupPending = FALSE;
+        return;
+    }
+    if (!net->MailboxLookedUp) {
+        if (net->MailboxLookupPending &&
+            cmNetSinceMs(net->MailboxLookupTick) < CM_NET_MBOX_RETRY_MS) {
+            return;
+        }
+        if (!cmNetMboxLookup(&box)) {
+            net->MailboxLookupPending = TRUE;
+            net->MailboxLookupTick = cmNetTick();
+            if (!net->MailboxAllocLogged) {
+                net->MailboxAllocLogged = TRUE;
+                CmLogNote(nhi, "cm.net.mbox.alloc", net->Ordinal);
+            }
+            return;
+        }
+        net->MailboxLookupPending = FALSE;
+        net->MailboxSlot = cmMboxSlot(box, net->Ordinal);
+        net->MailboxLookedUp = TRUE;
+        if (net->MailboxSlot == NULL) {
+            CmLogNote(nhi, "cm.net.mbox.none", net->Ordinal);
+        }
+    }
+    slot = net->MailboxSlot;
+    if (slot == NULL) {
+        return;
+    }
+    if (cmMboxRead(&slot->State) == RDCU_MBOX_REVOKED) {
+        if (cmMboxCanEmpty(slot, TRUE)) {
+            cmMboxEmpty(slot);
+        } else {
+            net->MailboxWait = slot;
+        }
+    }
+    if (cmMboxRead(&slot->State) != RDCU_MBOX_EMPTY) {
+        if (!net->MailboxBusyLogged) {
+            net->MailboxBusyLogged = TRUE;
+            CmLogNote(nhi, "cm.net.mbox.busy", net->Ordinal);
+        }
+        return;
+    }
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    pdo = net->Pdo != NULL ? (PCM_NETPDO)net->Pdo->DeviceExtension : NULL;
+    if (pdo == NULL || !net->Report || (pdo->RemoveReceived && !pdo->Reported) ||
+        nhi->Stage != CM_STAGE_ACTIVE) {
+        KeReleaseSpinLock(&net->PdoLock, irql);
+        return;
+    }
+    /* The NHI thread owns identity discovery and publication. QueryInfo
+     * must have the MAC before the first BusRelations can report the PDO. */
+    cmNetFill(pdo, &table);
+    KeReleaseSpinLock(&net->PdoLock, irql);
+
+    cmNetPin(net);
+    cmMboxPublish(slot, &table);
+    KeAcquireSpinLock(&net->PdoLock, &irql);
+    net->Mailbox = slot;
+    KeReleaseSpinLock(&net->PdoLock, irql);
+    net->MailboxReportAttempts = 0;
+    cmNetMboxReport(nhi, pdo);
+}
+#endif
+
+/* IRQL: any; no lock. The query seed samples these pointers without
+ * dereferencing them. */
+BOOLEAN CmNetMboxActive(PCM_NHI nhi)
+{
+    return (BOOLEAN)(nhi->Net.Mailbox != NULL || nhi->Net.MailboxWait != NULL);
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. */
+VOID CmNetMboxWork(PCM_NHI nhi)
+{
+#if defined(_X86_)
+    cmNetMboxWork(nhi);
+#else
+    UNREFERENCED_PARAMETER(nhi);
+#endif
+}
+
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. */
+VOID CmNetMboxStop(PCM_NHI nhi)
+{
+#if defined(_X86_)
+    nhi->Net.MailboxLookupPending = FALSE;
+    if (nhi->Net.Mailbox != NULL) {
+        cmNetMboxWithdraw(nhi, nhi->Net.Mailbox);
+    } else if (nhi->Net.MailboxWait != NULL &&
+               cmMboxCanEmpty(nhi->Net.MailboxWait, TRUE)) {
+        cmMboxEmpty(nhi->Net.MailboxWait);
+        nhi->Net.MailboxWait = NULL;
+    }
+#else
+    UNREFERENCED_PARAMETER(nhi);
+#endif
+}
+
 /* ---------------------------------------------------------------------- */
 /* The PDO, from the NHI's side                                           */
 /* ---------------------------------------------------------------------- */
@@ -1747,9 +2370,9 @@ static VOID cmNetFill(PCM_NETPDO pdo, PXHCI_CM_NET_INTERFACE out)
  * FILE_AUTOGENERATED_DEVICE_NAME is not a Windows 98 promise (hcd_rh.c). */
 /* IRQL: any; pure, no lock; writes only the caller's buffer. Called by
  * cmNetPdoCreate. */
-static VOID cmNetName(PWCHAR buffer, ULONG serial)
+static VOID cmNetName(PUNICODE_STRING name, PWCHAR buffer, const WCHAR *prefix,
+                      ULONG serial)
 {
-    static const WCHAR prefix[] = L"\\Device\\RdcuCmNet";
     WCHAR digits[12];
     ULONG n;
     ULONG i;
@@ -1768,6 +2391,21 @@ static VOID cmNetName(PWCHAR buffer, ULONG serial)
         buffer[n++] = digits[--d];
     }
     buffer[n] = 0;
+    name->Buffer = buffer;
+    name->Length = (USHORT)(n * sizeof(WCHAR));
+    name->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
+}
+
+/* IRQL: PASSIVE_LEVEL, no lock held. A retired PDO can outlive its NHI. */
+static VOID cmNetUnlink(PCM_NETPDO pdo)
+{
+    WCHAR buffer[40];
+    UNICODE_STRING link;
+
+    if (pdo->LinkLive != 0 && InterlockedIncrement(&pdo->LinkLive) == 2) {
+        cmNetName(&link, buffer, L"\\DosDevices\\RdcuCmNet", pdo->LinkIndex);
+        (VOID)IoDeleteSymbolicLink(&link);
+    }
 }
 
 /* A network PDO made, initialised and not yet given to the NHI; NULL where
@@ -1780,17 +2418,11 @@ static PDEVICE_OBJECT cmNetPdoCreate(PCM_NHI nhi)
     PDEVICE_OBJECT obj;
     PCM_NETPDO pdo;
     ULONG serial;
-    ULONG n;
     NTSTATUS status;
 
     serial = (ULONG)InterlockedIncrement(&cmNetSerial);
-    cmNetName(nameBuffer, serial);
-    for (n = 0; nameBuffer[n] != 0; n++) {
-    }
-    name.Buffer = nameBuffer;
-    name.Length = (USHORT)(n * sizeof(WCHAR));
-    name.MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
-    status = IoCreateDevice(CmDriverObject, sizeof(CM_NETPDO), &name,
+    cmNetName(&name, nameBuffer, L"\\Device\\RdcuCmNet", serial);
+    status = IoCreateDevice(CmDriverObject, sizeof(CM_NETPDO), CmVmmHosted ? NULL : &name,
                             FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &obj);
     if (!NT_SUCCESS(status)) {
         CmLogNote(nhi, "cm.net.pdo.fail", (ULONG)status);
@@ -1805,15 +2437,29 @@ static PDEVICE_OBJECT cmNetPdoCreate(PCM_NHI nhi)
     pdo->FinalRemove = nhi->Net.FinalRemove;
     obj->Flags |= DO_POWER_PAGABLE;
     obj->Flags &= ~DO_DEVICE_INITIALIZING;
+    if (cmNetHosted() && nhi->Net.Ordinal != CM_NET_NO_ORDINAL) {
+        WCHAR linkBuffer[40];
+        UNICODE_STRING link;
+
+        pdo->LinkIndex = nhi->Net.Ordinal;
+        cmNetName(&link, linkBuffer, L"\\DosDevices\\RdcuCmNet", pdo->LinkIndex);
+        (VOID)IoDeleteSymbolicLink(&link);
+        status = IoCreateSymbolicLink(&link, &name);
+        if (NT_SUCCESS(status)) {
+            pdo->LinkLive = 1;
+        } else {
+            CmLogNote(nhi, "cm.net.link.fail", (ULONG)status);
+        }
+    }
     CmLogNote(nhi, "cm.net.pdo", serial);
     return obj;
 }
 
 /* A PDO made where the NHI has none and none is retired (record 35 section
  * 6.6): one of an instance at a time, so a fresh one never meets an old
- * one the PnP manager is still removing. FALSE where one was wanted and
- * could not be made. PASSIVE_LEVEL, PdoLock not held. */
-static BOOLEAN cmNetPdoEnsure(PCM_NHI nhi)
+ * one the PnP manager is still removing. STATUS_RETRY while the slot is
+ * reserved. PASSIVE_LEVEL, PdoLock not held. */
+static NTSTATUS cmNetPdoEnsure(PCM_NHI nhi)
 {
     PCM_NET net;
     PDEVICE_OBJECT obj;
@@ -1822,35 +2468,52 @@ static BOOLEAN cmNetPdoEnsure(PCM_NHI nhi)
 
     net = &nhi->Net;
     KeAcquireSpinLock(&net->PdoLock, &irql);
+    if (net->PdoMaking) {
+        KeReleaseSpinLock(&net->PdoLock, irql);
+        return STATUS_RETRY;
+    }
     need = (BOOLEAN)(net->Pdo == NULL && net->Retired == NULL);
+    if (need) {
+        net->PdoMaking = 1;
+    }
     KeReleaseSpinLock(&net->PdoLock, irql);
     if (!need) {
-        return TRUE;
+        return STATUS_SUCCESS;
     }
     obj = cmNetPdoCreate(nhi);
-    if (obj == NULL) {
-        return FALSE;
-    }
     KeAcquireSpinLock(&net->PdoLock, &irql);
-    if (net->Pdo == NULL && net->Retired == NULL) {
-        net->Pdo = obj;
-        obj = NULL;
-    }
+    net->Pdo = obj;
+    net->PdoMaking = 0;
     KeReleaseSpinLock(&net->PdoLock, irql);
-    if (obj != NULL) {
-        /* Another path installed one meanwhile (not while the NHI's own
-         * IRPs are serial): this one was never reported. */
-        IoDeleteDevice(obj);
+    return obj != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* IRQL: DISPATCH_LEVEL, caller holds PdoLock. An existing binding
+ * remains visible across revoke and republish. */
+static BOOLEAN cmNetReportReady(PCM_NET net, BOOLEAN native)
+{
+#if defined(_X86_)
+    PCM_NETPDO pdo;
+
+    if (native && net->Pdo != NULL) {
+        pdo = (PCM_NETPDO)net->Pdo->DeviceExtension;
+        return (BOOLEAN)(pdo->Reported || (!pdo->RemoveReceived &&
+                         net->Mailbox != NULL && net->Mailbox->Table.Header.Context == pdo));
     }
+#else
+    UNREFERENCED_PARAMETER(net);
+    UNREFERENCED_PARAMETER(native);
+#endif
     return TRUE;
 }
 
 /* After a start's PnP half returned: the PDO created at the first start
- * that wants it, and reported while RdcUsbCmNet is 1 under either
- * connection manager (record 35 section 6.1); the PnP manager asked again
- * when that changes. With a retired PDO not yet removed, none is made
- * here: that one's removal asks again (section 6.6). PASSIVE_LEVEL.
- * No lock held at entry; PdoLock is taken for the report flag alone and
+ * that wants it, and reported while RdcUsbCmNet is enabled under either
+ * connection manager (record 35 section 6.1). Native VMM mode leaves the
+ * first invalidation to the mailbox publisher (record 0267 section 5).
+ * With a retired PDO not yet removed, none is made here: that one's
+ * removal asks again (section 6.6). PASSIVE_LEVEL.
+ * No lock held at entry; PdoLock protects the report decision and is
  * dropped before IoInvalidateDeviceRelations. Called from CmNhiPnp's start
  * and BusRelations cases. */
 VOID CmNetStarted(PCM_NHI nhi)
@@ -1859,11 +2522,16 @@ VOID CmNetStarted(PCM_NHI nhi)
     KIRQL irql;
     ULONG want;
     BOOLEAN ask;
+    BOOLEAN native;
 
     net = &nhi->Net;
+    native = (BOOLEAN)(nhi->Values.Value[CM_VAL_NET] == 2 && RdcuPlatIsVmm());
     want = (ULONG)(nhi->Values.Value[CM_VAL_NET] != 0 && (nhi->U4On || net->Fw) &&
                    nhi->Stage == CM_STAGE_ACTIVE);
-    if (want && !cmNetPdoEnsure(nhi)) {
+    /* Windows 95's native miniport can only claim slot zero.
+     * On STATUS_RETRY keep the report request for the unlink path. */
+    if (want && ((native && net->Ordinal != 0) ||
+                 cmNetPdoEnsure(nhi) == STATUS_INSUFFICIENT_RESOURCES)) {
         want = 0;
     }
     KeAcquireSpinLock(&net->PdoLock, &irql);
@@ -1871,7 +2539,13 @@ VOID CmNetStarted(PCM_NHI nhi)
                     (want && net->Pdo != NULL &&
                      !((PCM_NETPDO)net->Pdo->DeviceExtension)->Reported));
     net->Report = want;
+    if (want && (net->PdoMaking || !cmNetReportReady(net, native))) {
+        ask = FALSE;
+    }
     KeReleaseSpinLock(&net->PdoLock, irql);
+    if (want && native) {
+        (VOID)CmThrQueue(nhi, CM_WORK_NET, NULL);
+    }
     if (ask) {
         IoInvalidateDeviceRelations(nhi->Common.Pdo, BusRelations);
     }
@@ -1958,8 +2632,10 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
     ULONG action;
     ULONG reapEpoch = 0;
     ULONG i;
+    BOOLEAN native;
 
     net = &nhi->Net;
+    native = (BOOLEAN)(nhi->Values.Value[CM_VAL_NET] == 2 && RdcuPlatIsVmm());
     reap = NULL;
     KeAcquireSpinLock(&net->PdoLock, &irql);
     if (!net->FinalRemove && net->Retired != NULL) {
@@ -1977,7 +2653,9 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
     KeReleaseSpinLock(&net->PdoLock, irql);
     if (i) {
         /* Wanted again after a retired PDO's removal: a fresh one. */
-        (VOID)cmNetPdoEnsure(nhi);
+        if (cmNetPdoEnsure(nhi) == STATUS_SUCCESS && native) {
+            (VOID)CmThrQueue(nhi, CM_WORK_NET, NULL);
+        }
     }
     old = (PDEVICE_RELATIONS)irp->IoStatus.Information;
     count = old != NULL ? old->Count : 0;
@@ -1986,7 +2664,7 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
     rel = (PDEVICE_RELATIONS)CmAlloc(sizeof(DEVICE_RELATIONS) + count * sizeof(PDEVICE_OBJECT));
     obj = NULL;
     KeAcquireSpinLock(&net->PdoLock, &irql);
-    if (net->Pdo == NULL) {
+    if (net->Pdo == NULL || (net->Report && !cmNetReportReady(net, native))) {
         action = CM_NET_REL_NONE;
     } else if (!net->Report) {
         action = CM_NET_REL_OMIT;
@@ -2069,6 +2747,7 @@ NTSTATUS CmNetBusRelations(PCM_NHI nhi, PIRP irp)
             }
             KeReleaseSpinLock(&net->PdoLock, irql);
             if (retired) {
+                cmNetUnlink((PCM_NETPDO)obj->DeviceExtension);
                 CmLogNote(nhi, "cm.net.pdo.retired", 0);
             }
         }
@@ -2132,13 +2811,18 @@ static BOOLEAN cmNetRefsGone(PCM_NETPDO pdo)
 /* IoDeleteDevice once, by whichever of the PDO's removal and the NHI's
  * wins the claim (record 35 section 6.6); each holds a reference on the
  * object while it looks, so the loser never reads a freed extension. */
-/* IRQL: PASSIVE_LEVEL (IoDeleteDevice); no lock taken or held by its
- * callers (cmNetOrphan, CmNetPdoPnp and cmNetReapRetired). The claim is an
- * interlocked counter. */
+/* IRQL: PASSIVE_LEVEL (IoDeleteDevice). No lock held at entry by
+ * cmNetOrphan, CmNetPdoPnp or cmNetReapRetired. The claim is interlocked.
+ * Takes the PDO lock to publish deletion before deleting without locks. */
 static VOID cmNetDelete(PCM_NETPDO pdo)
 {
+    KIRQL irql;
+
     if (InterlockedIncrement(&pdo->DeleteClaim) == 1) {
+        cmNetUnlink(pdo);
+        KeAcquireSpinLock(&pdo->Lock, &irql);
         pdo->Deleted = 1;
+        KeReleaseSpinLock(&pdo->Lock, irql);
         IoDeleteDevice(pdo->Common.Self);
     }
 }
@@ -2197,6 +2881,7 @@ static VOID cmNetOrphan(PDEVICE_OBJECT obj)
     KIRQL irql;
 
     pdo = (PCM_NETPDO)obj->DeviceExtension;
+    cmNetUnlink(pdo);
     KeAcquireSpinLock(&pdo->Lock, &irql);
     CmNetrGateClose(&pdo->Gate, FALSE);
     KeReleaseSpinLock(&pdo->Lock, irql);
@@ -2212,14 +2897,16 @@ static VOID cmNetOrphan(PDEVICE_OBJECT obj)
 
 /* The NHI's removal: its PDO, and a retired one whose removal has not
  * come, orphaned (record 35 sections 6.1 and 6.6). PASSIVE_LEVEL.
- * Called by CmNhiPnp's remove case with no lock held; PdoLock is taken for
- * the unlink and dropped before cmNetOrphan or any wait. */
+ * Called by CmNhiPnp's remove case with no lock held. Takes PdoLock
+ * then net->Lock to unlink and revoke. Both are released before draining
+ * or orphaning so an existing sender can release its reservation. */
 VOID CmNetRemove(PCM_NHI nhi)
 {
     PCM_NET net;
     PDEVICE_OBJECT cur;
     PDEVICE_OBJECT retired;
-    KIRQL irql;
+    KIRQL irql, netIrql;
+    BOOLEAN drain;
 
     net = &nhi->Net;
     KeAcquireSpinLock(&net->PdoLock, &irql);
@@ -2234,7 +2921,14 @@ VOID CmNetRemove(PCM_NHI nhi)
     if (retired != NULL) {
         ObReferenceObject(retired);
     }
+    KeAcquireSpinLock(&net->Lock, &netIrql);
+    drain = cmNetBeginClose(net, NULL, 0);
+    KeReleaseSpinLock(&net->Lock, netIrql);
     KeReleaseSpinLock(&net->PdoLock, irql);
+    if (drain) {
+        CmLogNote(nhi, "cm.net.close", 0);
+        cmNetDrainClose(nhi, FALSE);
+    }
     if (cur != NULL) {
         cmNetOrphan(cur);
         ObDereferenceObject(cur);
@@ -2302,7 +2996,7 @@ static NTSTATUS cmNetCapabilities(PIRP irp)
     caps->DockDevice = FALSE;
     caps->UniqueID = FALSE;
     caps->SilentInstall = FALSE;
-    caps->RawDeviceOK = FALSE;
+    caps->RawDeviceOK = cmNetHosted();
     caps->SurpriseRemovalOK = TRUE;
     caps->Address = 0;
     caps->UINumber = 0;
@@ -2315,10 +3009,40 @@ static NTSTATUS cmNetCapabilities(PIRP irp)
     return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
 }
 
-/* IRQL: PASSIVE_LEVEL (PnP, from CmNetPdoPnp); no lock held or taken. */
+/* IRQL: <= DISPATCH_LEVEL. No lock held on entry. Takes the NHI gate,
+ * then PdoLock and the PDO lock to serialize the reference with removal.
+ * Both dispatch routes complete their IRPs after all locks are released. */
+static NTSTATUS cmNetAcquireTable(PCM_NETPDO pdo, PXHCI_CM_NET_INTERFACE table)
+{
+    PCM_NHI nhi;
+    KIRQL irql, pdoIrql;
+    NTSTATUS status = STATUS_NO_SUCH_DEVICE;
+
+    nhi = cmNetEnter(pdo);
+    if (nhi != NULL) {
+        KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+        KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+        /* 98 FE can initialize again before START on a kept PDO. */
+        if (cmNetPdoCurrent(nhi, pdo) &&
+            ((!pdo->RemoveReceived && !pdo->SurpriseRemoved) ||
+             (pdo->RemoveReceived && nhi->Net.Report && pdo->Reported))) {
+            cmNetFill(pdo, table);
+            status = STATUS_SUCCESS;
+        }
+        KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+        KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
+        cmNetLeave(pdo);
+    }
+    return status;
+}
+
+/* IRQL: PASSIVE_LEVEL (PnP, from CmNetPdoPnp); no lock held on entry.
+ * cmNetAcquireTable takes and releases locks before IRP completion. */
 static NTSTATUS cmNetQueryInterface(PCM_NETPDO pdo, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
+    PXHCI_CM_NET_INTERFACE table;
+    NTSTATUS status;
 
     stack = IoGetCurrentIrpStackLocation(irp);
     if (!cmNetIsGuid(stack->Parameters.QueryInterface.InterfaceType)) {
@@ -2329,8 +3053,51 @@ static NTSTATUS cmNetQueryInterface(PCM_NETPDO pdo, PIRP irp)
         stack->Parameters.QueryInterface.Size < sizeof(XHCI_CM_NET_INTERFACE)) {
         return CmCompleteIrp(irp, STATUS_NOT_SUPPORTED, 0);
     }
-    cmNetFill(pdo, (PXHCI_CM_NET_INTERFACE)stack->Parameters.QueryInterface.Interface);
-    return CmCompleteIrp(irp, STATUS_SUCCESS, irp->IoStatus.Information);
+    table = (PXHCI_CM_NET_INTERFACE)stack->Parameters.QueryInterface.Interface;
+    status = cmNetAcquireTable(pdo, table);
+    return CmCompleteIrp(irp, status, NT_SUCCESS(status) ? irp->IoStatus.Information : 0);
+}
+
+/* IRQL: PASSIVE_LEVEL (drains the session). Called by child PnP with no
+ * locks held. Revoke interface admission and its session together under
+ * the Open lock order, then drain before completing the PnP IRP. The
+ * mailbox worker owns the lifetime of a mailbox session. Returns whether
+ * the PDO was already deleted. */
+static BOOLEAN cmNetPdoRevoke(PCM_NETPDO pdo, UCHAR minor)
+{
+    PCM_NHI nhi;
+    KIRQL irql, pdoIrql, netIrql;
+    BOOLEAN drain = FALSE;
+    BOOLEAN deleted;
+
+    nhi = cmNetEnter(pdo);
+    if (nhi != NULL) {
+        KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+    }
+    KeAcquireSpinLock(&pdo->Lock, &pdoIrql);
+    deleted = (BOOLEAN)(pdo->Deleted != 0);
+    pdo->Started = 0;
+    pdo->Stopped = TRUE;
+    if (minor == IRP_MN_SURPRISE_REMOVAL) {
+        pdo->SurpriseRemoved = TRUE;
+    } else if (minor == IRP_MN_REMOVE_DEVICE && !deleted) {
+        pdo->RemoveReceived = 1;
+    }
+    if (nhi != NULL) {
+        KeAcquireSpinLock(&nhi->Net.Lock, &netIrql);
+        drain = cmNetBeginClose(&nhi->Net, pdo, CM_NET_OPEN_INTERFACE);
+        KeReleaseSpinLock(&nhi->Net.Lock, netIrql);
+    }
+    KeReleaseSpinLock(&pdo->Lock, pdoIrql);
+    if (nhi != NULL) {
+        KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
+        if (drain) {
+            CmLogNote(nhi, "cm.net.close", 0);
+            cmNetDrainClose(nhi, FALSE);
+        }
+        cmNetLeave(pdo);
+    }
+    return deleted;
 }
 
 /* IRQL: PASSIVE_LEVEL (PnP dispatch, as the file header says; the remove
@@ -2344,8 +3111,29 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
     PWCHAR text;
     PDEVICE_RELATIONS rel;
     PCM_NHI nhi;
+    KIRQL stateIrql;
+    BOOLEAN wasRemoved;
 
     stack = IoGetCurrentIrpStackLocation(irp);
+#if defined(XHCI_FLAVOUR_QEMU)
+    CmLogImageNote("cm.net.pdo.pnp", (ULONG)stack->MinorFunction |
+                   ((ULONG)(pdo->Started != 0) << 8) |
+                   ((ULONG)(pdo->Reported != 0) << 9) |
+                   ((ULONG)(pdo->RemoveReceived != 0) << 10) |
+                   ((ULONG)(pdo->Retired != 0) << 11) |
+                   ((ULONG)(pdo->Deleted != 0) << 12));
+#endif
+#if defined(_X86_)
+    /* The host has linked the child before sending these requests. */
+    if ((stack->MinorFunction == IRP_MN_QUERY_CAPABILITIES ||
+         stack->MinorFunction == IRP_MN_START_DEVICE) && RdcuPlatIsVmm()) {
+        KIRQL irql;
+
+        KeAcquireSpinLock(&pdo->Lock, &irql);
+        pdo->ReportAck = TRUE;
+        KeReleaseSpinLock(&pdo->Lock, irql);
+    }
+#endif
     if (stack->MinorFunction == IRP_MN_START_DEVICE && !pdo->FinalRemove) {
         KIRQL irql;
 
@@ -2364,8 +3152,24 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
     }
     switch (stack->MinorFunction) {
     case IRP_MN_START_DEVICE:
+        KeAcquireSpinLock(&pdo->Lock, &stateIrql);
         pdo->Started = 1;
+        wasRemoved = (BOOLEAN)(pdo->RemoveReceived != 0);
         pdo->RemoveReceived = 0;
+        pdo->Stopped = FALSE;
+        if (wasRemoved) {
+            pdo->SurpriseRemoved = FALSE;
+        }
+        KeReleaseSpinLock(&pdo->Lock, stateIrql);
+        if (wasRemoved) {
+            nhi = cmNetEnter(pdo);
+            if (nhi != NULL) {
+                if (nhi->Values.Value[CM_VAL_NET] == 2 && RdcuPlatIsVmm()) {
+                    (VOID)CmThrQueue(nhi, CM_WORK_NET, NULL);
+                }
+                cmNetLeave(pdo);
+            }
+        }
         return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
 
     case IRP_MN_QUERY_STOP_DEVICE:
@@ -2376,15 +3180,13 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
 
     case IRP_MN_STOP_DEVICE:
     case IRP_MN_SURPRISE_REMOVAL:
-        pdo->Started = 0;
+        (VOID)cmNetPdoRevoke(pdo, stack->MinorFunction);
         return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
 
     case IRP_MN_REMOVE_DEVICE:
-        pdo->Started = 0;
-        if (pdo->Deleted) {
+        if (cmNetPdoRevoke(pdo, IRP_MN_REMOVE_DEVICE)) {
             return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
         }
-        pdo->RemoveReceived = 1;
         /* Its own reference while it looks (section 6.6): the NHI's
          * removal may delete it meanwhile. */
         ObReferenceObject(pdo->Common.Self);
@@ -2394,6 +3196,7 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
             KIRQL pdoIrql;
             BOOLEAN keep;
             BOOLEAN ask;
+            BOOLEAN unlinkCurrent = FALSE;
             ULONG removeEpoch;
 
             /* The NHI held before either link is cleared (record 35
@@ -2402,6 +3205,9 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
              * hold instead, until every call that entered the gate before
              * it closed has left. */
             (VOID)InterlockedIncrement(&nhi->Net.PdoCalls);
+            if (nhi->Values.Value[CM_VAL_NET] == 2 && RdcuPlatIsVmm()) {
+                (VOID)CmThrQueue(nhi, CM_WORK_NET, NULL);
+            }
             /* Decided under PdoLock against the NHI's start and
              * BusRelations, whatever their order. */
             keep = FALSE;
@@ -2416,6 +3222,8 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
                      * Until then PnP may still have it listed. */
                     keep = TRUE;
                 } else {
+                    unlinkCurrent = TRUE;
+                    nhi->Net.PdoMaking = 1;
                     nhi->Net.Pdo = NULL;
                 }
             } else if (nhi->Net.Retired == pdo->Common.Self) {
@@ -2459,6 +3267,14 @@ NTSTATUS CmNetPdoPnp(PCM_NETPDO pdo, PIRP irp)
                 (VOID)InterlockedDecrement(&nhi->Net.PdoCalls);
                 ObDereferenceObject(pdo->Common.Self);
                 return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
+            }
+            if (unlinkCurrent) {
+                cmNetUnlink(pdo);
+                KeAcquireSpinLock(&nhi->Net.PdoLock, &irql);
+                nhi->Net.PdoMaking = 0;
+                /* START can request a replacement during alias unlink. */
+                ask = (BOOLEAN)(nhi->Net.Report != 0);
+                KeReleaseSpinLock(&nhi->Net.PdoLock, irql);
             }
             /* No way to the NHI from now, and this call out with the same
              * step; the calls already inside waited out under the hold. */
@@ -2558,8 +3374,8 @@ NTSTATUS CmNetPdoPower(PCM_NETPDO pdo, PIRP irp)
  * the rest is refused. */
 /* IRQL: <= DISPATCH_LEVEL at most (cmNetFill and CmCompleteIrp need no
  * more; an internal device control may arrive at DISPATCH_LEVEL, create,
- * close and cleanup at PASSIVE_LEVEL); takes no lock and is called with
- * none held by cmDispatchOther. */
+ * close and cleanup at PASSIVE_LEVEL). Called by cmDispatchOther without
+ * locks. cmNetAcquireTable releases its locks before completion. */
 NTSTATUS CmNetPdoOther(PCM_NETPDO pdo, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
@@ -2574,8 +3390,7 @@ NTSTATUS CmNetPdoOther(PCM_NETPDO pdo, PIRP irp)
                 out->Header.Size < sizeof(XHCI_CM_NET_INTERFACE)) {
                 return CmCompleteIrp(irp, STATUS_NOT_SUPPORTED, 0);
             }
-            cmNetFill(pdo, out);
-            return CmCompleteIrp(irp, STATUS_SUCCESS, 0);
+            return CmCompleteIrp(irp, cmNetAcquireTable(pdo, out), 0);
         }
         return CmCompleteIrp(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     case IRP_MJ_CREATE:

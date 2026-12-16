@@ -86,6 +86,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 . (Join-Path $PSScriptRoot "driverver.ps1")
+. (Join-Path $PSScriptRoot "pe-imports.ps1")
 if ($env:RDCU_RELEASE_BUILD -eq "1") {
     . (Join-Path $PSScriptRoot "release-command.ps1")
     # WDK/DDK build.exe is x86, so check PATH in the same filesystem view.
@@ -431,6 +432,14 @@ function Build-ConnectionManager {
         $top += @(Get-Item -LiteralPath $p)
     }
     foreach ($f in $top) { Copy-Item -LiteralPath $f.FullName -Destination $cstage }
+    $mboxHeaders = Join-Path $cstage "net\ndisn"
+    [void](New-Item -ItemType Directory -Path $mboxHeaders)
+    foreach ($n in @("rdcu_nc.h", "rdcu_nc_mbox.h")) {
+        Copy-Item -LiteralPath (Join-Path $wdm "net\ndisn\$n") -Destination $mboxHeaders
+    }
+    $versionHeaders = Join-Path $cstage "net\ndis5"
+    [void](New-Item -ItemType Directory -Path $versionHeaders)
+    Copy-Item -LiteralPath (Join-Path $wdm "net\ndis5\rdcu_n5_fe.h") -Destination $versionHeaders
     # Names in the core's USB4 sources must be distinct from local CM files.
     $cseen = @{}
     foreach ($f in @(Get-ChildItem -LiteralPath $coreUsb4 -File | Where-Object { $_.Extension -in @(".c", ".h") })) {
@@ -631,7 +640,139 @@ function Build-Network {
     Write-Ok "${nname}: out\wdm\$A\$Fl\net\$Image.sys, $nsize bytes, 0 warnings"
 }
 
+$nt31Source = Join-Path $netDir "ndisn"
+$nt31Carried = Test-Path -LiteralPath (Join-Path $nt31Source "sources31") -PathType Leaf
+$native95Carried = Test-Path -LiteralPath (Join-Path $nt31Source "sources95") -PathType Leaf
+$nativeNtCarried = Test-Path -LiteralPath (Join-Path $nt31Source "sources") -PathType Leaf
+
+function Build-NativeMiniports([string]$Fl, [string]$Kit, [string]$Dest) {
+    $msvc6 = if ($env:RDCU_MSVC6) { $env:RDCU_MSVC6 } else { Join-Path $Root "tools\MSVC600" }
+    $nativeDest = Join-Path $Dest "ndisn"
+    if ($native95Carried) {
+        Write-Step "src\wdm\net\ndisn: rdcun95.sys x86 $Fl"
+        $stage95 = Join-Path $Root "out\wdm\stage\x86-$Fl-net95"
+        & (Join-Path $PSScriptRoot "build-n95.ps1") -Root $Root -OutDir $stage95 -Msvc6 $msvc6 -W2kDdk $Kit -CoreDir $CoreDir -Flavour $Fl
+        [void](New-Item -ItemType Directory -Path $nativeDest -Force)
+        Move-Item -LiteralPath (Join-Path $stage95 "rdcun95.sys") -Destination $nativeDest
+    }
+    if ($nativeNtCarried) {
+        Write-Step "src\wdm\net\ndisn: rdcunet.sys NT x86 $Fl"
+        $stageNt = Join-Path $Root "out\wdm\stage\x86-$Fl-netnt"
+        & (Join-Path $PSScriptRoot "build-rdcunet-nt.ps1") -Root $Root -CoreDir $CoreDir -Ddk $Kit -Msvc (Join-Path $msvc6 "VC98") -StageDir $stageNt -Flavour $Fl
+        $image = Join-Path $stageNt "src\wdm\net\ndisn\rdcunet.sys"
+        & (Join-Path $PSScriptRoot "check-imports.ps1") -Root $Root -Path $image -Flavour $Fl
+        if ($LASTEXITCODE -ne 0) { Fail "rdcunet.sys NT x86 ${Fl}: image import check failed"; return }
+        [void](New-Item -ItemType Directory -Path $nativeDest -Force)
+        Move-Item -LiteralPath $image -Destination $nativeDest
+    }
+}
+
+function Assert-Nt31PeHeader {
+    param([hashtable]$Pe, [string]$Label)
+
+    if ($Pe.Arch -ne "x86" -or $Pe.Subsystem -ne 1 -or $Pe.OsMajor -ne 3 -or $Pe.OsMinor -ne 10 -or
+        $Pe.SubsystemMajor -ne 3 -or $Pe.SubsystemMinor -ne 10) {
+        throw "$Label must have x86 native PE OS and subsystem versions 3.10"
+    }
+    if ($Pe.SectionAlignment -ne 0x1000) {
+        throw ("{0}: PE SectionAlignment is 0x{1:X}; expected 0x1000 (the NT 3.1 loader refuses 0x20)" -f $Label, $Pe.SectionAlignment)
+    }
+}
+
+function Build-Nt31Network {
+    param([string]$Fl, [string]$Alt, [string]$Kit, [string]$Env1, [string]$Dest)
+    $label = "rdcun31.sys x86 $Fl"
+    Write-Step "src\wdm\net\ndisn: $label"
+    $nativeDest = Join-Path $Dest "ndisn"
+    $media = Join-Path $nativeDest "nt31"
+
+    $stage = Join-Path $Root "out\wdm\stage\x86-$Fl-net31"
+    if (Test-Path -LiteralPath $stage) {
+        $stage = (Resolve-Path -LiteralPath $stage).Path
+        $parent = (Resolve-Path -LiteralPath (Join-Path $Root "out\wdm\stage")).Path
+        if (-not $stage.StartsWith($parent + "\", [StringComparison]::OrdinalIgnoreCase)) {
+            Fail "$label has a build stage outside $parent"
+            return
+        }
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+    $netStage = Join-Path $stage "net"
+    $nt31Stage = Join-Path $netStage "ndisn"
+    [void](New-Item -ItemType Directory -Path $nt31Stage)
+    Copy-Item -LiteralPath (Join-Path $wdm "rdcu_cmnet.h") -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $CoreDir "src\usb4\net_frame.c"),
+        (Join-Path $CoreDir "src\usb4\net_frame.h"),
+        (Join-Path $CoreDir "src\include\rdcutypes.h") -Destination $netStage
+    Copy-Item -LiteralPath (Join-Path $CoreDir "src\xhci\xhci_types.h"),
+        (Join-Path $netDir "ndis5\makefile") -Destination $nt31Stage
+    foreach ($file in (Get-ChildItem -LiteralPath $nt31Source -File | Where-Object {
+        $_.Name -match '^rdcu_31_.*\.[ch]$' -or
+        $_.Name -in "rdcu_nc.c", "rdcu_nc.h", "rdcu_nc_priv.h", "rdcu_nc_lookup.h",
+                     "rdcu_nc_lookup_nt.c", "rdcu_nc_oid.c", "rdcu_nc_oid.h"
+    })) {
+        Copy-Item -LiteralPath $file.FullName -Destination $nt31Stage
+    }
+    Copy-Item -LiteralPath (Join-Path $nt31Source "sources31") -Destination (Join-Path $nt31Stage "sources")
+    $inf = Join-Path $nt31Stage "OEMSETUP.INF"
+    Copy-Item -LiteralPath (Join-Path $nt31Source "oemsetup31.inf") -Destination $inf
+
+    # Keep the kit's image version and let sources31 supply the OS version.
+    $options = "-nmake LINK_OS_VERSIONS=-version:5.00"
+    $batch = Join-Path $stage "rdcu-build.cmd"
+    [IO.File]::WriteAllLines($batch, [string[]]@(
+        "@echo off",
+        "set ""DDKROOT=""",
+        "call ""$Kit\bin\setenv.bat"" $Kit $Env1 w2k x86",
+        "set ""CL=""",
+        "set ""BUILD_ALT_DIR=$Alt""",
+        "cd /d ""$nt31Stage""",
+        $(if ($env:RDCU_RELEASE_BUILD -eq "1") { "$releaseBuildCommand -BuildOptions ""$options""" } else { "build -cZ $options" })
+    ), [Text.Encoding]::ASCII)
+    if ($env:RDCU_RELEASE_BUILD -eq "1") { Assert-ReleaseBatch $batch }
+    & cmd /d /c $batch | Out-Host
+    $image = Join-Path $nt31Stage "obj$Alt\i386\rdcun31.sys"
+    $log = Join-Path $nt31Stage "build$Alt.log"
+    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $nt31Stage "build$Alt.err")) -or
+        -not (Test-Path -LiteralPath $image -PathType Leaf)) {
+        Fail "$label build failed. See $log"
+        return
+    }
+    & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log $log -IncludeLinker
+    if ($LASTEXITCODE -ne 0) { Fail "$label build warning check failed"; return }
+    $pe = Read-PeImports ([IO.File]::ReadAllBytes($image))
+    try {
+        Assert-Nt31PeHeader $pe $label
+    } catch {
+        Fail $_.Exception.Message
+        return
+    }
+    & (Join-Path $PSScriptRoot "check-imports.ps1") -Root $Root -Path $image -Flavour $Fl
+    if ($LASTEXITCODE -ne 0) { Fail "$label image import check failed"; return }
+    $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+    & $python -I (Join-Path $Root "scripts\check-nt31-imports.py")
+    if ($LASTEXITCODE -ne 0) { Fail "NT 3.1 export check failed"; return }
+    & $python -I (Join-Path $Root "scripts\check-nt31-imports.py") --self-test
+    if ($LASTEXITCODE -ne 0) { Fail "NT 3.1 export self-test failed"; return }
+
+    if (-not (Set-ImagePdbName $image)) { Fail "${label}: the .pdb's name in the image could not be set"; return }
+    [void](New-Item -ItemType Directory -Path $media -Force)
+    Copy-Item -LiteralPath $inf -Destination $media
+    Copy-Item -LiteralPath $image -Destination $nativeDest
+    $pdb = [IO.Path]::ChangeExtension($image, ".pdb")
+    if (Test-Path -LiteralPath $pdb) { Copy-Item -LiteralPath $pdb -Destination $nativeDest }
+    Remove-Item -LiteralPath $image
+    Write-Ok ("{0}: PE OS and subsystem versions 3.10, SectionAlignment 0x{1:X}, FileAlignment 0x{2:X}, imports checked" -f
+        $label, $pe.SectionAlignment, $pe.FileAlignment)
+}
+
 foreach ($a in $Arch) {
+    if ($a -eq "x86" -and $Target -in @("All", "Network")) {
+        foreach ($fl in $Flavour) {
+            $nativeDest = Join-Path $Root "out\wdm\x86\$fl\ndisn"
+            if (-not (Clear-PublishedOutput $nativeDest "native NDIS x86 $fl" @(
+                "rdcun31.sys", "rdcun31.pdb", "nt31\OEMSETUP.INF", "rdcun95.sys", "rdcunet.sys"))) { exit 1 }
+        }
+    }
     if ($a -eq "x86") { $kit = $Ddk; $envArgs = "w2k x86"; $objArch = "i386"; $inf = "rdcuxhci.inf" }
     else { $kit = $Wdk; $envArgs = "x64 WNET no_oacr"; $objArch = "amd64"; $inf = "rdcuxhci-amd64.inf" }
     if (-not (Test-Path -LiteralPath (Join-Path $kit "bin\setenv.bat"))) {
@@ -706,6 +847,10 @@ foreach ($a in $Arch) {
         }
         if ($Target -in @("All", "Cm") -and $cmOwn.Count -gt 0) {
             Build-ConnectionManager $a $fl $alt $kit $envArgs $env1 $objArch $dest
+        }
+        if ($Target -in @("All", "Network") -and $a -eq "x86") {
+            if ($nt31Carried) { Build-Nt31Network $fl $alt $kit $env1 $dest }
+            Build-NativeMiniports $fl $kit $dest
         }
         if ($Target -in @("All", "Network") -and $netOwn.Count -gt 0) {
             # Both miniports publish the same INF. Finish both cleanups

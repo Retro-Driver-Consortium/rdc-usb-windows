@@ -667,6 +667,8 @@ typedef struct _TR_OPTS {
     int Restart;                /* /restart id=: the controller's restart  */
     char RestartId[TR_ID_CHARS]; /* (record 25 section 27, task 50.32)     */
     int Devices;                /* /devices: the list (design record 0036) */
+    int Collect;                /* /report (record 0262)                  */
+    char CollectPath[TR_PATH_CHARS]; /* /report <file>                      */
 } TR_OPTS;
 
 /* /set Name=Value [Name=Value ...] [/on <instance id>], /set /show, and
@@ -690,6 +692,20 @@ typedef struct _TR_OPTS {
  * (its elevated or Run As run, section 27 item 9). Design record 0036:
  * /devices stands alone too. */
 int tr_parse_args(int argc, char **argv, TR_OPTS *o, char *err, size_t cap);
+
+/* The window starts this private command with the selected path. */
+#define TR_COL_WINDOW_SWITCH "/collect-window"
+TR_U32 tr_snap_share_mode(int envNt, TR_U32 envMajor);
+int tr_col_argv_window(int argc, char **argv);
+
+typedef enum {
+    TR_COL_ARG_NONE,
+    TR_COL_ARG_NAMED
+} TR_COL_ARG;
+
+/* Route results even when the parser refuses a collection command line. */
+TR_COL_ARG tr_col_argv_mode(int argc, char **argv);
+size_t tr_col_result_line(char *line, size_t cap, const char *text);
 
 /* RDCUTR32 /devices (design record 0036, section 2): the devices the
  * Tree's Safely Remove takes, in its tray menu's groups, TR_DEV_USB then

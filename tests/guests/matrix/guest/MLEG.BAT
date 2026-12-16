@@ -36,7 +36,9 @@ echo E0 USBD BEFORE %XUSBD%>COM1
 set XUSBD=
 echo E0 RUN install>COM1
 if exist %XC%:\X98.TXT goto ph1x
-%XC%:\PKG\TOOLS\RDCUINST\RDCUINST.EXE /yes /nopause /notray /log C:\E0\INSTALL.LOG>C:\E0\INSTALL.TXT
+set UASOPT=
+if exist %XC%:\UASCOPY.VBS set UASOPT=/uas
+%XC%:\PKG\TOOLS\RDCUINST\RDCUINST.EXE %UASOPT% /yes /nopause /notray /log C:\E0\INSTALL.LOG>C:\E0\INSTALL.TXT
 goto ph1y
 :ph1x
 %XC%:
@@ -215,6 +217,10 @@ call %XC%:\E0WKBD.BAT ckbd
 echo E0 WANT move cmouse>COM1
 call %XC%:\E0NAP.BAT xxxxx
 call %XC%:\E0STICK.BAT stick-cold xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx RAND7.BIN
+if not exist %XC%:\UASCOPY.VBS goto coldend
+echo E0 WANT install-uas>COM1
+cscript //nologo %XC%:\UASCOPY.VBS %XC%: E0 E0DATA 98-ME >COM1
+:coldend
 call %XC%:\M9SNAP.BAT cold2
 echo E0 END>COM1
 goto off

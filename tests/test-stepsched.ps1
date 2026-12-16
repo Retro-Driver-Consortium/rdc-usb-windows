@@ -37,6 +37,18 @@ function Report([string]$What, [bool]$Ok) {
     if ($Ok) { Write-Host "ok: $What" } else { Write-Host "FAILED: $What"; $script:failed++ }
 }
 
+function New-Sleeper([string]$Dir) {
+    $path = Join-Path $Dir "sleeper.ps1"
+    [IO.File]::WriteAllLines($path, @("Start-Sleep -Seconds 180"), [Text.Encoding]::ASCII)
+    return $path
+}
+
+function Get-Sleepers([string]$Path) {
+    $name = Split-Path -Leaf $ps
+    Get-CimInstance Win32_Process -Filter "Name='$name'" |
+        Where-Object { ([string]$_.CommandLine).Contains($Path) }
+}
+
 function New-Case([string]$Name) {
     $dir = Join-Path $base $Name
     New-Item -ItemType Directory -Path $dir | Out-Null
@@ -263,39 +275,39 @@ try {
 
         # What a step leaves running after its program has ended is ended, and the step ends.
         $dir = New-Case "descendant"
-        $mark = 800 + (Get-Random -Minimum 10 -Maximum 99)
+        $sleeper = New-Sleeper $dir
         $stubDesc = Join-Path $dir "desc.ps1"
-        [System.IO.File]::WriteAllText($stubDesc, "Start-Process -FilePath (Join-Path `$env:SystemRoot 'System32\PING.EXE') -ArgumentList @('-n', '$mark', '127.0.0.1') -WindowStyle Hidden | Out-Null`r`nexit 0`r`n", (New-Object System.Text.ASCIIEncoding))
+        [System.IO.File]::WriteAllText($stubDesc, "Start-Process -FilePath '$ps' -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('`"' + '$sleeper' + '`"')) -WindowStyle Hidden | Out-Null`r`nexit 0`r`n", (New-Object System.Text.ASCIIEncoding))
         $cmdDesc = {
             param([int]$n, [string]$log)
             return @{ Exe = $ps; Args = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $stubDesc) }
         }.GetNewClosure()
         $r = Invoke-StepsParallel -Names @("a") -Deps (Get-StepDeps @("P")) -Jobs 1 -Command $cmdDesc -WorkDir (Join-Path $dir "work") 6>&1 | Where-Object { $_ -is [int] }
-        $left = @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like "*-n $mark *" })
+        $left = @(Get-Sleepers $sleeper)
         foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force } catch { } }
         Report "a program a step started and left running is ended with the step, which ends" ($left.Count -eq 0 -and "$r" -eq "0")
 
         # Stopping the build the way Ctrl+C does, with the calling shell alive, ends what the steps started and leaves no folder.
         $dir = New-Case "stop"
-        $mark = 600 + (Get-Random -Minimum 10 -Maximum 99)
+        $sleeper = New-Sleeper $dir
         $stubStop = Join-Path $dir "stop.ps1"
-        [System.IO.File]::WriteAllText($stubStop, "Start-Process -FilePath (Join-Path `$env:SystemRoot 'System32\PING.EXE') -ArgumentList @('-n', '$mark', '127.0.0.1') -WindowStyle Hidden | Out-Null`r`nStart-Sleep -Seconds 60`r`n", (New-Object System.Text.ASCIIEncoding))
+        [System.IO.File]::WriteAllText($stubStop, "Start-Process -FilePath '$ps' -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('`"' + '$sleeper' + '`"')) -WindowStyle Hidden | Out-Null`r`nStart-Sleep -Seconds 60`r`n", (New-Object System.Text.ASCIIEncoding))
         $workStop = Join-Path $dir "work"
         $shell = [powershell]::Create()
         [void]$shell.AddScript(". '$(Join-Path $scripts "stepsched.ps1")'; `$cmd = { param([int]`$n, [string]`$log) return @{ Exe = '$ps'; Args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', '$stubStop') } }; Invoke-StepsParallel -Names @('a', 'b') -Deps (Get-StepDeps @('P', 'P')) -Jobs 2 -Command `$cmd -WorkDir '$workStop'")
         $async = $shell.BeginInvoke()
-        $pings = @()
+        $running = @()
         for ($k = 0; $k -lt 100; $k++) {
             Start-Sleep -Milliseconds 200
-            $pings = @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like "*-n $mark *" })
-            if ($pings.Count -ge 2) { break }
+            $running = @(Get-Sleepers $sleeper)
+            if ($running.Count -ge 2) { break }
         }
-        Report "the steps' descendants started" ($pings.Count -eq 2)
+        Report "the steps' descendants started" ($running.Count -eq 2)
         $shell.Stop()
         $left = @()
         for ($k = 0; $k -lt 100; $k++) {
             Start-Sleep -Milliseconds 200
-            $left = @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like "*-n $mark *" })
+            $left = @(Get-Sleepers $sleeper)
             if ($left.Count -eq 0 -and -not (Test-Path -LiteralPath $workStop)) { break }
         }
         foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force } catch { } }
@@ -336,29 +348,29 @@ try {
 
         # The steps' processes end with the build's.
         $dir = New-Case "orphan"
-        $mark = 700 + (Get-Random -Minimum 10 -Maximum 99)
+        $sleeper = New-Sleeper $dir
         $driver = Join-Path $dir "driver.ps1"
         $driverText = @"
     `$ErrorActionPreference = 'Stop'
     . '$(Join-Path $scripts "stepsched.ps1")'
-    `$cmd = { param([int]`$n) return @{ Exe = (Join-Path `$env:SystemRoot 'System32\PING.EXE'); Args = @('-n', '$mark', '127.0.0.1') } }
+    `$cmd = { param([int]`$n) return @{ Exe = '$ps'; Args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', '$sleeper') } }
     `$null = Invoke-StepsParallel -Names @('a', 'b') -Deps (Get-StepDeps @('P', 'P')) -Jobs 2 -Command `$cmd -WorkDir '$(Join-Path $dir "work")'
 "@
         [System.IO.File]::WriteAllText($driver, $driverText, (New-Object System.Text.ASCIIEncoding))
         $sched = Start-Process -FilePath $ps -ArgumentList @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ('"' + $driver + '"')) -PassThru -WindowStyle Hidden
         $null = $sched.Handle
-        $pings = @()
+        $running = @()
         for ($k = 0; $k -lt 100; $k++) {
             Start-Sleep -Milliseconds 200
-            $pings = @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like "*-n $mark *" })
-            if ($pings.Count -ge 2) { break }
+            $running = @(Get-Sleepers $sleeper)
+            if ($running.Count -ge 2) { break }
         }
-        Report "the steps' programs started" ($pings.Count -eq 2)
+        Report "the steps' programs started" ($running.Count -eq 2)
         try { $sched.Kill() } catch { }
         $left = @()
         for ($k = 0; $k -lt 50; $k++) {
             Start-Sleep -Milliseconds 200
-            $left = @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like "*-n $mark *" })
+            $left = @(Get-Sleepers $sleeper)
             if ($left.Count -eq 0) { break }
         }
         foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force } catch { } }
@@ -537,7 +549,7 @@ try {
     $after = @($rows | Where-Object { $_.N -gt $pk[0].N })
     Report "the checks of what was built wait for the packages alone" ($after.Count -ge 5 -and @($after | Where-Object { $_.Kind -ne "P" -or $_.Deps -ne "$($pk[0].N)" }).Count -eq 0)
     $names = @($rows | ForEach-Object { $_.Name })
-    Report "the import checks, the names check, the path check and the key check follow the packages" ((@($after | ForEach-Object { $_.Name }) -join "|") -eq "import check, flavour release|import check, flavour qemu|names check|path check|key check")
+    Report "the import, names, native NDIS, path and key checks follow the packages" ((@($after | ForEach-Object { $_.Name }) -join "|") -eq "import check, flavour release|import check, flavour qemu|names check|native NDIS check|path check|key check")
     Report "no step is named twice" (@($names | Select-Object -Unique).Count -eq $names.Count)
     # A folder the plan does not know stays serial, whatever its name begins with.
     $dir = New-Case "unknown"

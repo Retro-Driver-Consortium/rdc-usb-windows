@@ -5,9 +5,13 @@
 #include "../installer/rdcu_inst_stk.h"
 #include "../installer/rdcu_inst_wwdm.h"
 #include "../installer/rdcu_release.h"
+#include "../installer/rdcu_inst_regstr.h"
 #include "ext_ntw_types.h"
 
 #define KEY_QUERY_VALUE 1
+#define KEY_READ 0x20019
+#define ERROR_NO_MORE_ITEMS 259
+#define ERROR_ALREADY_EXISTS 183
 #define GENERIC_READ 0x80000000UL
 #define OPEN_EXISTING 3
 #define FILE_SHARE_READ 1
@@ -19,9 +23,15 @@ typedef struct FX_KEY { char path[1024]; } FX_KEY;
 typedef struct FX_VAL { HKEY key; char name[128]; DWORD type, n; BYTE data[8192]; } FX_VAL;
 static FX_KEY keys[128]; static int keyCount;
 static FX_VAL vals[512]; static int valCount;
-static char recText[16384];
+static char recText[16384], savedRec[16384];
+static char recPath[MAX_PATH + 1], recDir[MAX_PATH + 1];
+static int ntwDeferred, hostScm, watchStart, startWrites;
+static int failStartWrite, failStartReadback, failStartRecord, failNetRecord, failNetWrite;
+static int failFinalSave, netWrites, startVerified, editStartOnSave;
+static void seed_host_start(DWORD type, DWORD value);
 static const NTW_FRONT *fr;
 static int failRegistry, bootKey, failKeyDelete;
+static const char *unreadableKey;
 static int key_there(const char *p)
 {
     int i;
@@ -47,23 +57,110 @@ static int key_delete_tree(HKEY k, const char *p)
 }
 static LONG fx_set(HKEY k, const char *name, DWORD zero, DWORD t, const BYTE *b, DWORD n)
 {
-    FX_VAL *v = &vals[valCount++]; (void)zero;
+    FX_VAL *v; (void)zero;
     if (failRegistry) return ERROR_ACCESS_DENIED;
+    if (watchStart && strcmp(name, "RdcUsbCmNet") == 0) {
+        if (b[0] == 1 && startWrites == 1) {
+            CHECK(startVerified, "Setup verifies system start before writing networking");
+        }
+        if (failNetWrite) {
+            failNetWrite = 0;
+            return ERROR_ACCESS_DENIED;
+        }
+        netWrites++;
+    }
+    if (watchStart && k != NULL &&
+        strcmp(((FX_KEY *)k)->path, NTI_HOST_KEY) == 0 &&
+        strcmp(name, "Start") == 0) {
+        if (b[0] == 1) {
+            if (failStartWrite) {
+                failStartWrite = 0;
+                return ERROR_ACCESS_DENIED;
+            }
+            CHECK(inst_nt_host_prior(savedRec) == 2 || inst_nt_host_prior(savedRec) == 3,
+                  "prior Start on disk before writing system start");
+            CHECK(file_state("C:\\INSTALL\\tbnet\\oemsetup.inf") == NTI_PRESENT,
+                  "native adapter staged before promotion");
+        }
+        startWrites++;
+        startVerified = 0;
+    }
+    v = &vals[valCount++];
     v->key = k; strcpy(v->name, name); v->type = t; v->n = n; memcpy(v->data, b, n); writes++; return 0;
 }
 static LONG fx_query(HKEY k, const char *name, LPDWORD reserved, LPDWORD t, LPBYTE b, LPDWORD n)
 {
     int i; (void)reserved;
+    if (failStartReadback && startWrites == 1 &&
+        strcmp(((FX_KEY *)k)->path, NTI_HOST_KEY) == 0 &&
+        strcmp(name, "Start") == 0) {
+        failStartReadback = 0;
+        return ERROR_ACCESS_DENIED;
+    }
     for (i = valCount - 1; i >= 0; i--) if (vals[i].key == k && strcmp(vals[i].name, name) == 0) {
         if (*n < vals[i].n) return ERROR_MORE_DATA;
-        *t = vals[i].type; *n = vals[i].n; memcpy(b, vals[i].data, *n); return 0;
+        *t = vals[i].type; *n = vals[i].n; memcpy(b, vals[i].data, *n);
+        if (watchStart && startWrites == 1 && strcmp(name, "Start") == 0 &&
+            strcmp(((FX_KEY *)k)->path, NTI_HOST_KEY) == 0 && b[0] == 1) {
+            startVerified = 1;
+        }
+        return 0;
     }
     return ERROR_FILE_NOT_FOUND;
 }
-static LONG fx_delval(HKEY k, const char *name) { (void)k; (void)name; return ERROR_FILE_NOT_FOUND; }
+static LONG fx_delval(HKEY k, const char *name)
+{
+    int i;
+    LONG result = ERROR_FILE_NOT_FOUND;
+
+    for (i = 0; i < valCount; i++) {
+        if (vals[i].key == k && strcmp(vals[i].name, name) == 0) {
+            vals[i].name[0] = '\0';
+            result = ERROR_SUCCESS;
+        }
+    }
+    return result;
+}
 static LONG fx_close(HKEY k) { (void)k; return 0; }
-static LONG fx_open(HKEY a, const char *b, DWORD c, DWORD d, HKEY *e)
-{ (void)a; (void)b; (void)c; (void)d; (void)e; return ERROR_FILE_NOT_FOUND; }
+static LONG fx_open(HKEY parent, const char *leaf, DWORD reserved, DWORD access, HKEY *out)
+{
+    char path[1024];
+    int i;
+    (void)reserved; (void)access;
+    if (parent == HKEY_LOCAL_MACHINE) strcpy(path, leaf);
+    else sprintf(path, "%s\\%s", ((FX_KEY *)parent)->path, leaf);
+    if (unreadableKey != NULL && strcmp(path, unreadableKey) == 0) return ERROR_ACCESS_DENIED;
+    for (i = 0; i < keyCount; i++) {
+        if (strcmp(keys[i].path, path) == 0) {
+            *out = &keys[i];
+            return ERROR_SUCCESS;
+        }
+    }
+    return ERROR_FILE_NOT_FOUND;
+}
+static LONG fx_create_key(HKEY parent, const char *p, DWORD reserved, char *cls,
+                          DWORD options, DWORD access, void *sa, HKEY *out, DWORD *disp)
+{
+    (void)reserved; (void)cls; (void)options; (void)access; (void)sa; (void)disp;
+    return key_make(parent, p, out) ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+}
+static LONG fx_reg_info(HKEY k, char *cls, DWORD *cl, DWORD *r, DWORD *sub,
+                        DWORD *ms, DWORD *mc, DWORD *values, DWORD *mv,
+                        DWORD *mvl, DWORD *sd, void *ft)
+{
+    int i;
+    (void)cls; (void)cl; (void)r; (void)ms; (void)mc; (void)mv; (void)mvl; (void)sd; (void)ft;
+    *sub = *values = 0;
+    for (i = 0; i < valCount; i++) {
+        if (vals[i].key == k && vals[i].name[0]) (*values)++;
+    }
+    return ERROR_SUCCESS;
+}
+#define RegCreateKeyExA fx_create_key
+#define RegQueryInfoKeyA fx_reg_info
+#define RegDeleteKeyA(h, p) (key_delete_tree(h, p) ? ERROR_SUCCESS : ERROR_ACCESS_DENIED)
+#define RegFlushKey fx_close
+#define REG_OPTION_NON_VOLATILE 0
 #define RegSetValueExA fx_set
 #define RegQueryValueExA fx_query
 #define RegDeleteValueA fx_delval
@@ -72,11 +169,35 @@ static LONG fx_open(HKEY a, const char *b, DWORD c, DWORD d, HKEY *e)
 static int file_hash(const char *p, unsigned long *n, char *h) { return fx_hash(p, n, h); }
 static int rec_add(int kind, const char *p, unsigned long n, const char *h)
 {
-    char b[2048]; int len = inst_nt_rec_line(b, sizeof(b), kind, p, n, h);
-    if (!len) return 0;
-    strcat(recText, b); return 1;
+    return inst_nt_rec_text_add(recText, sizeof(recText), kind, p, n, h);
 }
-static int rec_save(void) { saved = !failSave; return saved; }
+static int rec_save(void)
+{
+    if (failStartRecord && inst_nt_host_prior(recText) != 0) {
+        failStartRecord = 0;
+        return 0;
+    }
+    if (failNetRecord && startWrites == 1 &&
+        strstr(recText, "\\RdcUsbCmNet|") != NULL) {
+        CHECK(startVerified, "Setup verifies system start before recording networking");
+        failNetRecord = 0;
+        return 0;
+    }
+    if (failFinalSave && netWrites != 0) {
+        failFinalSave = 0;
+        if (editStartOnSave) {
+            seed_host_start(REG_DWORD, (DWORD)editStartOnSave);
+        }
+        return 0;
+    }
+    saved = !failSave;
+    if (saved) strcpy(savedRec, recText);
+    return saved;
+}
+static int rec_save_cb(void *ctx) { (void)ctx; return rec_save(); }
+static BOOL fx_mkdir(const char *path, void *security)
+{ (void)path; (void)security; return TRUE; }
+#define CreateDirectoryA fx_mkdir
 static int rec_find(const char *p, int *kind, unsigned long *n, char *h)
 {
     return inst_nt_rec_text_find(recText, p, kind, n, h);
@@ -94,7 +215,7 @@ static int install_file(const char *src, const char *dir, const char *name, cons
     if (!file_hash(src, n, h)) return 0;
     sprintf(p, "%s\\%s", dir, name);
     if (!rec_add(kind, p, *n, h) || !rec_save() || failCopy) return 0;
-    fx_add(p, badCopy ? "changed" : h); writes++; return 1;
+    fx_add(p, badCopy ? "changed" : h)->size = *n; writes++; return 1;
 }
 static void install_dir(const NTW_RUN *r, char *d, size_t n, char *p, size_t m, int *c)
 { (void)r; inst_copy(d, "C:\\INSTALL", n); inst_copy(p, "", m); *c = 0; }
@@ -117,23 +238,16 @@ static int fx_close_file(HANDLE h) { (void)h; return 1; }
 #define CreateFileA fx_open_file
 #define CloseHandle fx_close_file
 static int set_check(const NTW_RUN *r) { (void)r; return 1; }
-static int net_read(int *value) { *value = 0; return 1; }
 static const char bootPath[] = "C:\\WIN\\SYSTEM32\\drivers\\rdcuboot.sys";
 static int boot_read(char *path, size_t cap)
 {
     inst_copy(path, bootKey ? bootPath : "", cap);
     return bootKey;
 }
-static void key_start(const char *path, int *key, int *start,
-                      unsigned long *type, unsigned long *value)
-{
-    (void)path; *key = NTI_ABSENT; *start = NTI_ABSENT; *type = 0; *value = 0;
-}
+static int scm_state(const char *name) { (void)name; return hostScm; }
 static void ver_read(const char *p, NTW_VER *v) { (void)p; memset(v, 0, sizeof(*v)); }
 static int ver_ours(const NTW_VER *v, const char *a, const char *b) { (void)v; (void)a; (void)b; return 0; }
 static int delete_later(const char *p) { (void)p; return 0; }
-static int set_delete_one(const char *p) { (void)p; return 1; }
-static int end_code(int f) { return f ? INST_EXIT_FAILED : INST_EXIT_DONE; }
 static int audioAsked;
 static int ask(int k, const char *p, int r, int d, char *b, size_t n)
 {
@@ -148,7 +262,6 @@ static int ask(int k, const char *p, int r, int d, char *b, size_t n)
 static NTW_WINDOW window;
 static HANDLE ntwGuard;
 static int guarded, takes, gives, stopRead, installCalls, installResult;
-const char *inst_eng_wpa_plan(void) { return NULL; }
 static int guard_take(void) { ntwGuard = (HANDLE)1; return 1; }
 
 static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
@@ -157,7 +270,7 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
     if (held) {
         CHECK(guarded && p == window.Held->Install,
               "install receives the confirmed Summary plan under the guard");
-        CHECK(p->Boxes[NTI_T_XHCI] && p->Audio && p->Net && p->In[2] && p->In[5] &&
+        CHECK(p->Boxes[NTI_T_XHCI] && p->Audio && p->In[2] &&
               p->In[NTW_AUDIO_FIRST], "edited selections reach install");
     }
     r->Changed = installResult != INST_EXIT_FAILED;
@@ -165,6 +278,29 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
     return installResult;
 }
 
+static LONG fx_enum_key(HKEY key, DWORD index, char *name, LPDWORD len,
+                        void *reserved, void *cls, void *size, void *time)
+{
+    const char *parent = ((FX_KEY *)key)->path;
+    size_t prefix = strlen(parent);
+    int i;
+
+    (void)reserved; (void)cls; (void)size; (void)time;
+    for (i = 0; i < keyCount; i++) {
+        const char *path = keys[i].path;
+        if (strncmp(path, parent, prefix) == 0 && path[prefix] == '\\' &&
+            strchr(path + prefix + 1, '\\') == NULL && index-- == 0) {
+            DWORD n = (DWORD)strlen(path + prefix + 1);
+            if (*len <= n) return ERROR_MORE_DATA;
+            strcpy(name, path + prefix + 1);
+            *len = n;
+            return ERROR_SUCCESS;
+        }
+    }
+    return ERROR_NO_MORE_ITEMS;
+}
+
+#define RegEnumKeyExA fx_enum_key
 #include "ext_ntw_body.h"
 #include "ext_ntwf_body.h"
 
@@ -199,11 +335,553 @@ static void reset(void)
     audioAsked = 0;
     keyCount = valCount = failRegistry = bootKey = failKeyDelete = 0;
     guarded = takes = gives = stopRead = installCalls = 0;
+    unreadableKey = NULL;
+    watchStart = startWrites = ntwDeferred = 0;
+    failStartWrite = failStartReadback = failStartRecord = 0;
+    failNetRecord = failNetWrite = 0;
+    failFinalSave = netWrites = startVerified = editStartOnSave = 0;
+    hostScm = NTI_SCM_STOPPED;
+    savedRec[0] = '\0';
     installResult = INST_EXIT_DONE;
     strcpy(recText, NTI_REC_HEAD "\r\n");
     strcpy(plan.Root, "C:\\PKG"); strcpy(plan.Drv, "C:\\WIN\\SYSTEM32\\drivers"); strcpy(plan.Dir, "C:\\INSTALL");
     answers[0] = "1"; answers[1] = "USB\\VID_0403&PID_6001";
+    /* Other route tests start with the ordinary demand-start host. */
+    {
+        DWORD start = 3;
+        HKEY key;
+
+        strcpy(keys[keyCount].path, NTI_HOST_KEY);
+        key = &keys[keyCount++];
+        fx_set(key, "Start", 0, REG_DWORD, (const BYTE *)&start, sizeof(start));
+        writes--;
+    }
 }
+static void native_net_install(void)
+{
+    static const char hosted[] = NTI_HOST_KEY "\\Drivers\\rdcunet";
+    static const char image[] = "C:\\WIN\\SYSTEM32\\drivers\\rdcunet.sys";
+    static const char media[] = "C:\\INSTALL\\tbnet\\oemsetup.inf";
+    char path[NTI_PATH], hash[65];
+    unsigned long size;
+    int kind;
+    HKEY key;
+
+    reset();
+    run.Major = 4;
+    run.Yes = 1;
+    run.TbNet = 1;
+    CHECK(!net_plan(&run, &plan), "/tbnet refuses absent media");
+    run.TbNet = 0;
+    run.NoTbNet = 1;
+    CHECK(net_plan(&run, &plan) && !plan.Net.Write,
+          "/notbnet without media or an installed CM changes nothing");
+    plan.D[2] = (NTI_DRV *)1;
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    fx_pkg("rdcunet.sys", hash)->size = 6;
+    CHECK(!net_plan(&run, &plan), "a native image without the INF is incomplete");
+    inst_sha256((const unsigned char *)"script", 6, hash);
+    fx_pkg("oemsetup.inf", hash)->size = 6;
+    run.NoTbNet = 0;
+    run.TbNet = 1;
+    CHECK(!net_plan(&run, &plan) && !plan.Net.Value && !plan.Net.Write,
+          "carrying the CM alone cannot enable networking");
+    plan.In[2] = 1;
+    run.TbNet = 0;
+    CHECK(net_plan(&run, &plan) && plan.Net.Enabled && !plan.Net.Value &&
+          !plan.Net.Write, "/yes leaves a new install off");
+    run.TbNet = 1;
+    CHECK(net_plan(&run, &plan) && plan.Net.Value == 1 && plan.Net.Write,
+          "NT requests mode 1");
+    plan.In[2] = 0;
+    CHECK(rec_save() && key_make(HKEY_LOCAL_MACHINE, NTI_HOST_KEY "\\Drivers\\rdcucm", &key) &&
+          !net_plan(&run, &plan),
+          "an installed CM alone cannot enable networking without the package CM");
+    plan.In[2] = 1;
+    CHECK(net_plan(&run, &plan) && plan.Net.Value == 1,
+          "include the package CM when enabling networking on an installed CM");
+    CHECK(rec_save() && key_make(HKEY_LOCAL_MACHINE, hosted, &key), "seed the hosted binding");
+    CHECK(!net_stage(&run, &plan) && file_state(image) == NTI_ABSENT,
+          "staging refuses while the hosted key exists");
+    CHECK(retire_net(&run, &plan) && key_there(hosted) == NTI_ABSENT,
+          "retirement removes the hosted key first");
+    failCopy = 1;
+    CHECK(!net_stage(&run, &plan) && key_there(hosted) == NTI_ABSENT &&
+          net_current(INST_MW_KEY) < 0, "failed copy leaves the hosted key gone and networking off");
+    failCopy = 0;
+    CHECK(net_stage(&run, &plan) && net_current(INST_MW_KEY) < 0,
+          "stage the image and INF before enabling networking");
+    CHECK(net_finish(&run, &plan, 0) == INST_EXIT_RESTART &&
+          net_current(INST_MW_KEY) == 1, "write NT mode after staging");
+    CHECK(rec_find(image, &kind, &size, hash) && kind == NTI_REC_FILE &&
+          rec_find(media, &kind, &size, hash) && kind == NTI_REC_INF &&
+          inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)) &&
+          rec_find(path, &kind, &size, hash) && kind == NTI_REC_SET,
+          "record the image, OEMSETUP and setting");
+    run.TbNet = 0;
+    CHECK(net_plan(&run, &plan) && plan.Net.Value == 1 && !plan.Net.Write,
+          "/yes preserves enabled networking on update");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, hosted, &key) &&
+          net_plan(&run, &plan) && plan.Net.Value == 1 && plan.Net.Write,
+          "a hosted upgrade rewrites the saved value even when it was already enabled");
+    CHECK(key_delete_tree(HKEY_LOCAL_MACHINE, hosted), "remove the hosted key for the next run");
+    run.NoTbNet = 1;
+    strcpy(plan.Prev, plan.Dir);
+    strcpy(plan.Dir, "C:\\NEW");
+    CHECK(net_plan(&run, &plan) && !plan.Net.Value && plan.Net.Write &&
+          retire_net(&run, &plan) && net_finish(&run, &plan, 0) == INST_EXIT_DONE &&
+          net_current(INST_MW_KEY) == 0 && file_state(image) == NTI_PRESENT &&
+          file_state(media) == NTI_PRESENT,
+          "/notbnet after moving Setup saves 0 and keeps the native image and INF");
+    strcpy(plan.Prev, plan.Dir);
+    strcpy(plan.Dir, "C:\\NEXT");
+    CHECK(retire_net(&run, &plan) && file_state(image) == NTI_PRESENT,
+          "a second move still protects the native image from retirement");
+    run.Major = 3;
+    run.Minor = 10;
+    run.TbNet = 1;
+    run.NoTbNet = 0;
+    CHECK(!net_plan(&run, &plan), "NT 3.1 requires its own pair");
+    fx_pkg("rdcun31.sys", "mac")->size = 3;
+    fx_pkg("nt31\\oemsetup.inf", "nt31")->size = 4;
+    CHECK(net_plan(&run, &plan) && inst_eq(plan.NetImage, "rdcun31.sys") &&
+          inst_eq(plan.NetInf, "nt31\\oemsetup.inf") && plan.Net.Value == 1,
+          "NT 3.1 uses its pair and mode 1");
+}
+
+static void seed_host_start(DWORD type, DWORD value)
+{
+    HKEY key;
+    int watch = watchStart;
+
+    watchStart = 0;
+    if (fx_open(HKEY_LOCAL_MACHINE, NTI_HOST_KEY, 0, 0, &key) == ERROR_SUCCESS)
+        fx_set(key, "Start", 0, type, (const BYTE *)&value, sizeof(value));
+    watchStart = watch;
+}
+
+static unsigned long current_host_start(void)
+{
+    unsigned long value;
+    int key, start;
+    unsigned long type;
+
+    key_start(NTI_HOST_KEY, &key, &start, &type, &value);
+    return start == NTI_PRESENT && type == REG_DWORD ? value : 99;
+}
+
+static void check_net_state(int mode)
+{
+    char path[NTI_PATH];
+    char line[NTI_REC_LINE];
+    DWORD value = (DWORD)mode;
+
+    CHECK_EQ(net_current(INST_MW_KEY), mode, "machine-wide networking after Setup");
+    CHECK(inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)), "network record path");
+    if (mode < 0) {
+        CHECK(strstr(savedRec, path) == NULL && strstr(recText, path) == NULL,
+              "no networking row after rollback");
+    } else {
+        CHECK(inst_nt_set_line(line, sizeof(line), path, REG_DWORD,
+                               sizeof(value), (const BYTE *)&value) &&
+              strstr(savedRec, line) != NULL && strstr(recText, line) != NULL,
+              "previous networking row survives rollback");
+    }
+}
+
+static void boot_net_setup(int major, DWORD start)
+{
+    char hash[65];
+
+    reset();
+    run.Major = major;
+    run.Minor = major == 3 ? 10 : 0;
+    run.Yes = run.TbNet = 1;
+    plan.In[2] = 1;
+    inst_sha256((const unsigned char *)"image", 5, hash);
+    fx_pkg(major == 3 ? "rdcun31.sys" : "rdcunet.sys", hash)->size = 5;
+    inst_sha256((const unsigned char *)"script", 6, hash);
+    fx_pkg(major == 3 ? "nt31\\oemsetup.inf" : "oemsetup.inf", hash)->size = 6;
+    seed_host_start(REG_DWORD, start);
+    watchStart = 1;
+}
+
+static void net_saved_record(char *record)
+{
+    char footer[32];
+    FX_FILE *file;
+
+    strcpy(record, savedRec);
+    CHECK(inst_nt_rec_footer(footer, sizeof(footer), inst_nt_rec_text_count(record)),
+          "seal the saved networking record");
+    strcat(record, footer);
+    file = fx_add("C:\\INSTALL\\" NTI_REC_NAME, "record");
+    file->bytes = record;
+    file->size = strlen(record);
+}
+
+static void net_prompt_off(void)
+{
+    DWORD prior;
+
+    for (prior = 2; prior <= 3; prior++) {
+        boot_net_setup(4, prior);
+        CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) == INST_EXIT_RESTART,
+              "enable networking before the console opt-out");
+        CHECK_EQ(current_host_start(), 1, "Setup promoted the host to system start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), prior, "Setup recorded the prior Start");
+
+        run.TbNet = run.Yes = 0;
+        answers[0] = "N";
+        CHECK(net_plan(&run, &plan) && asked == 1 && plan.Net.First &&
+              plan.Net.Write && plan.Net.Value == 0,
+              "the console answer turns enabled networking off");
+        CHECK(net_finish(&run, &plan, 0) != INST_EXIT_FAILED, "console opt-out succeeds");
+        CHECK_EQ(net_current(INST_MW_KEY), 0, "console opt-out saves networking off");
+        CHECK_EQ(current_host_start(), prior, "console opt-out restores the prior Start");
+        CHECK_EQ(startWrites, 2, "console opt-out writes Start once after promotion");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "console opt-out drops the Start row");
+    }
+}
+
+static void net_host_start(void)
+{
+    int major;
+    int i;
+    char record[16384];
+
+    for (major = 3; major <= 4; major++) {
+        DWORD prior = major == 3 ? 3 : 2;
+        int writesBefore;
+        const char *restore = prior == 3 ?
+            "Setup set the rdc-winwdm host back to demand start." :
+            "Setup set the rdc-winwdm host back to automatic start.";
+
+        boot_net_setup(major, prior);
+        CHECK(net_plan(&run, &plan), "accept a readable, enabled host");
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART, "stopped host needs restart");
+        CHECK_EQ(current_host_start(), 1, "promote to system start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), prior, "save pre-install Start");
+        CHECK(strstr(output, "stopped and starts on demand") == NULL, "omit demand-start note");
+
+        run.HostChanged = 0;
+        hostScm = NTI_SCM_ACTIVE;
+        CHECK_EQ(end_code(0, 1, run.HostChanged), INST_EXIT_RESTART,
+                 "a pending host still needs a restart");
+        hostScm = NTI_SCM_RUNNING;
+        CHECK(net_plan(&run, &plan) && plan.Net.Value == 1, "repeat /tbnet keeps networking");
+        writesBefore = writes;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_DONE,
+                 "unchanged /tbnet repeat on a running system-start host is done");
+        CHECK_EQ(run.HostChanged, 0, "repeat leaves the staged files and networking value alone");
+        CHECK_EQ(writes, writesBefore, "repeat makes no fixture registry or file writes");
+        ntwDeferred = 1;
+        CHECK_EQ(end_code(0, 1, run.HostChanged), INST_EXIT_RESTART,
+                 "deferred work still needs a restart");
+        ntwDeferred = 0;
+        CHECK_EQ(startWrites, 1, "repeat does not write Start again");
+        CHECK_EQ(inst_nt_host_prior(savedRec), prior, "repeat keeps the first prior Start");
+
+        hostScm = NTI_SCM_STOPPED;
+        run.TbNet = 0;
+        run.NoTbNet = 1;
+        CHECK(net_plan(&run, &plan) && !plan.Net.Value, "/notbnet plans release");
+        CHECK(net_finish(&run, &plan, 0) != INST_EXIT_FAILED, "/notbnet succeeds");
+        CHECK_EQ(current_host_start(), prior, "/notbnet restores the prior Start");
+        CHECK(strstr(output, restore) != NULL, "/notbnet reports the restored Start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "/notbnet drops the Start row");
+
+        run.TbNet = 1;
+        run.NoTbNet = 0;
+        CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) == INST_EXIT_RESTART,
+              "enable again before full uninstall");
+        net_saved_record(record);
+        output[0] = '\0';
+        CHECK(run_uninstall(&run) != INST_EXIT_FAILED, "remove the installed networking package");
+        CHECK_EQ(current_host_start(), prior, "full uninstall restores the prior Start");
+        CHECK(strstr(output, restore) != NULL, "uninstall reports the restored Start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "uninstall drops the Start row");
+
+        boot_net_setup(major, 3);
+        CHECK(net_plan(&run, &plan), "plan the failure cases");
+        failCopy = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "staging failure blocks promotion");
+        check_net_state(-1);
+        failCopy = 0;
+        failStartRecord = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "record save failure blocks promotion");
+        CHECK_EQ(startWrites, 0, "no write before a successful prior-state save");
+        check_net_state(-1);
+        failStartWrite = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "Start write fails install");
+        CHECK_EQ(current_host_start(), 3, "failed promotion leaves Start alone");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "failed promotion drops the Start row");
+        check_net_state(-1);
+        failStartReadback = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "failed Start readback fails install");
+        CHECK_EQ(current_host_start(), 3, "rollback on readback failure");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "drop the rolled-back promotion");
+        check_net_state(-1);
+        CHECK_EQ(netWrites, 0, "failed Start readback never writes networking");
+
+        startWrites = 0;
+        failNetRecord = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "network record save fails install");
+        CHECK_EQ(current_host_start(), 3, "network record failure restores Start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "network record failure drops the Start row");
+        check_net_state(-1);
+
+        startWrites = 0;
+        failNetWrite = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "network value write fails install");
+        CHECK_EQ(current_host_start(), 3, "network write failure restores Start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "network write failure drops the Start row");
+        check_net_state(-1);
+
+        startWrites = 0;
+        failFinalSave = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "final save failure fails install");
+        CHECK_EQ(current_host_start(), 3, "rollback on final save failure");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "final save failure drops the Start row");
+        check_net_state(-1);
+
+        plan.Net.Value = 0;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_DONE, "seed a recorded opt-out");
+        plan.Net.Value = 1;
+        startWrites = netWrites = 0;
+        failFinalSave = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "final save fails over existing value");
+        CHECK_EQ(current_host_start(), 3, "restore Start with a previous networking value");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "restore the previous Start record");
+        check_net_state(0);
+
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART, "retry the network enable");
+        run.NoTbNet = 1;
+        plan.Net.Value = 0;
+        netWrites = 0;
+        failFinalSave = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED, "final save fails on opt-out");
+        CHECK_EQ(current_host_start(), 1, "failed opt-out restores system start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 3, "failed opt-out keeps the prior Start row");
+        check_net_state(1);
+
+        startWrites = netWrites = 0;
+        editStartOnSave = 4;
+        failFinalSave = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED,
+                 "failed opt-out save with an administrative edit");
+        CHECK_EQ(current_host_start(), 4, "opt-out rollback preserves the new Start");
+        CHECK_EQ(startWrites, 1, "Setup only wrote the prior Start during opt-out");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "completed opt-out clears the Start row");
+        check_net_state(0);
+
+        boot_net_setup(major, 3);
+        CHECK(net_plan(&run, &plan), "plan promotion with an administrative edit");
+        editStartOnSave = 4;
+        failFinalSave = 1;
+        CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_FAILED,
+                 "failed promotion save with an administrative edit");
+        CHECK_EQ(current_host_start(), 4, "promotion rollback preserves the new Start");
+        CHECK_EQ(startWrites, 1, "Setup only wrote system start during promotion");
+        check_net_state(-1);
+    }
+
+    for (i = 0; i <= 1; i++) {
+        boot_net_setup(4, (DWORD)i);
+        CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) == INST_EXIT_RESTART,
+              "installer accepts an existing boot or system start");
+        run.TbNet = 0;
+        run.NoTbNet = 1;
+        CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) != INST_EXIT_FAILED,
+              "/notbnet accepts a host Setup did not promote");
+        CHECK_EQ(startWrites, 0, "Setup never writes an unowned boot or system Start");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "Setup records no prior Start");
+    }
+
+    for (i = 0; i < 4; i++) {
+        boot_net_setup(4, 4);
+        if (i == 1) seed_host_start(REG_SZ, 3);
+        if (i == 2) unreadableKey = NTI_HOST_KEY;
+        if (i == 3) key_delete_tree(HKEY_LOCAL_MACHINE, NTI_HOST_KEY);
+        CHECK(!net_plan(&run, &plan), "refuse disabled, wrong-type, unreadable or absent Start");
+        CHECK_EQ(startWrites, 0, "refused plan leaves Start alone");
+    }
+
+    for (i = 0; i < 3; i++) {
+        boot_net_setup(4, 3);
+        CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) == INST_EXIT_RESTART,
+              "promote before relinquishing ownership");
+        if (i == 2) key_delete_tree(HKEY_LOCAL_MACHINE, NTI_HOST_KEY);
+        else seed_host_start(REG_DWORD, 2);
+        if (i == 0) {
+            run.TbNet = 0;
+            run.NoTbNet = 1;
+            CHECK(net_plan(&run, &plan) && net_finish(&run, &plan, 0) != INST_EXIT_FAILED,
+                  "/notbnet gives up ownership after a change");
+        } else {
+            net_saved_record(record);
+            CHECK(run_uninstall(&run) != INST_EXIT_FAILED, "uninstall gives up ownership");
+        }
+        CHECK_EQ(startWrites, 1, "restore leaves the administrator's value or absent key alone");
+        CHECK(strstr(output, "host back to") == NULL, "no restore message without a Start write");
+        CHECK_EQ(current_host_start(), i == 2 ? 99 : 2, "administrator's change survives");
+        CHECK_EQ(inst_nt_host_prior(savedRec), 0, "release drops the saved prior value");
+    }
+}
+
+static void net_restart(void)
+{
+    static NTI_DRV cm;
+    HKEY key;
+
+    boot_net_setup(4, 1);
+    hostScm = NTI_SCM_RUNNING;
+    strcpy(cm.Name, "rdcucm");
+    strcpy(cm.Image, "rdcucm.sys");
+    CHECK(net_plan(&run, &plan), "plan the first /tbnet install on a running system-start host");
+    CHECK(rec_save() && write_driver(&run, &cm), "register the hosted connection manager");
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "first /tbnet install on a running system-start host needs a restart");
+    CHECK_EQ(startWrites, 0, "the host was already configured for system start");
+
+    run.HostChanged = 0;
+    CHECK(write_driver(&run, &cm), "rewrite the hosted connection manager registration");
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "writing a hosted registration alone needs a restart");
+
+    run.HostChanged = 0;
+    CHECK(fx_delete("C:\\INSTALL\\tbnet\\oemsetup.inf"), "remove a staged INF");
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "restaging the adapter files alone needs a restart");
+
+    run.HostChanged = 0;
+    CHECK(fx_open(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, 0, &key) == ERROR_SUCCESS &&
+          fx_delval(key, "RdcUsbCmNet") == ERROR_SUCCESS,
+          "remove the saved networking setting");
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "writing the networking setting alone needs a restart");
+
+    run.HostChanged = 0;
+    seed_host_start(REG_DWORD, 3);
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "promoting a running host alone needs a restart");
+    CHECK_EQ(startWrites, 1, "write only the promoted Start");
+
+    boot_net_setup(4, 3);
+    hostScm = NTI_SCM_RUNNING;
+    run.TbNet = 0;
+    CHECK(net_plan(&run, &plan) && plan.Net.Value == 0, "plan with networking off");
+    CHECK_EQ(net_finish(&run, &plan, 0), INST_EXIT_RESTART,
+             "a running demand-start host still needs a restart");
+    CHECK_EQ(current_host_start(), 3, "leaving networking off preserves demand start");
+}
+
+static void native_net_applet(void)
+{
+    static const char cards[] = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkCards";
+    HKEY list, card;
+    int before;
+
+    reset();
+    CHECK(!network_adapter_configured(), "no warning when the adapter is absent");
+    CHECK(rec_save() && key_make(HKEY_LOCAL_MACHINE, cards, &list) &&
+          key_make(list, "1", &card), "seed the applet's card list");
+    CHECK(fx_set(card, "ServiceName", 0, REG_SZ, (const BYTE *)"foreign", 8) == ERROR_SUCCESS &&
+          !network_adapter_configured(), "ignore another manufacturer's card");
+    CHECK(fx_set(card, "ServiceName", 0, REG_SZ, (const BYTE *)"RdcuNet1",
+                 sizeof("RdcuNet1")) == ERROR_SUCCESS, "seed the NT miniport card service");
+    before = writes;
+    CHECK(network_adapter_configured() && writes == before,
+          "detect the miniport instance without editing its entry");
+    CHECK(fx_set(card, "ServiceName", 0, REG_SZ, (const BYTE *)"RDCUNET311",
+                 sizeof("RDCUNET311")) == ERROR_SUCCESS, "seed the NT 3.1 MAC card service");
+    before = writes;
+    CHECK(network_adapter_configured() && writes == before,
+          "detect the NT 3.1 MAC instance case-insensitively");
+}
+
+static void retired_net_upgrade(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM32\\drivers\\rdcunet.sys";
+    static const char inf[] = "C:\\INSTALL\\rdcunetw.inf";
+    char key[NTI_PATH];
+    char cm[NTI_PATH];
+    char hash[65];
+    char changed[65];
+    HKEY k;
+
+    reset();
+    inst_sha256((const unsigned char *)"old", 3, hash);
+    inst_sha256((const unsigned char *)"changed", 7, changed);
+    inst_nt_drv_key(retiredNet.Name, key, sizeof(key));
+    inst_nt_drv_key("rdcucm", cm, sizeof(cm));
+    CHECK(rec_add(NTI_REC_FILE, image, 3, hash) &&
+          rec_add(NTI_REC_INF, inf, 3, hash) &&
+          rec_add(NTI_REC_KEY, key, 0, NULL) && rec_save(), "record the old install");
+    fx_add(image, hash)->size = 3;
+    fx_add(inf, hash)->size = 3;
+    CHECK(key_make(HKEY_LOCAL_MACHINE, key, &k) &&
+          key_make(HKEY_LOCAL_MACHINE, cm, &k), "seed older hosted keys");
+    CHECK(retire_net(&run, &plan) && run.Changed, "upgrade takes out legacy networking");
+    CHECK(!file_state(image) && !file_state(inf) && key_there(key) == NTI_ABSENT &&
+          key_there(cm) == NTI_PRESENT, "remove miniport files and key while keeping CM");
+    CHECK(rec_add(NTI_REC_FILE, image, 3, hash), "record the old image bytes again");
+    fx_add(image, changed)->size = 7;
+    CHECK(retire_net(&run, &plan) && file_state(image) == NTI_PRESENT,
+          "a changed image survives the upgrade");
+}
+
+static void retired_net_registry(void)
+{
+    static const char param[] = NTI_HOST_KEY "\\Drivers\\rdcucm\\Parameters";
+    static const char addReg[] = NTI_HOST_KEY "\\Drivers\\rdcucm\\AddReg";
+    static const char *const settingKeys[] = {
+        param, NTI_HOST_KEY "\\Drivers\\rdcucm\\AddReg\\First\\Driver",
+        NTI_HOST_KEY "\\Drivers\\rdcucm\\AddReg\\Second\\Driver", INST_MW_KEY
+    };
+    HKEY k[4], ids, id;
+    DWORD value = 1;
+    DWORD type, n;
+    char path[NTI_PATH], hash[65], line[1024];
+    int i, kind;
+    unsigned long size;
+
+    reset();
+    CHECK(rec_save(), "save the old install record");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, addReg, &ids) &&
+          key_make(ids, "First", &id) && key_make(ids, "Second", &id),
+          "seed AddReg IDs for enumeration");
+    for (i = 0; i < 4; i++) {
+        CHECK(key_make(HKEY_LOCAL_MACHINE, settingKeys[i], &k[i]) &&
+              fx_set(k[i], "RdcUsbCmNet", 0, REG_DWORD, (BYTE *)&value, sizeof(value)) == ERROR_SUCCESS,
+              "seed the saved networking value");
+    }
+    CHECK(fx_set(k[3], "Other", 0, REG_DWORD, (BYTE *)&value, sizeof(value)) == ERROR_SUCCESS,
+          "seed an unrelated machine-wide setting");
+    CHECK(inst_nt_set_key("RdcUsbCmNet", path, sizeof(path)) &&
+          inst_nt_set_line(line, sizeof(line), path, REG_DWORD, sizeof(value),
+                           (const BYTE *)&value), "record the machine-wide value");
+    strcat(recText, line);
+
+    unreadableKey = settingKeys[2];
+    CHECK_EQ(install_dir_step(&run, &plan), INST_EXIT_FAILED, "unreadable AddReg driver key fails install");
+    CHECK(key_there(INST_DIR_KEY) == NTI_ABSENT && rec_find(path, &kind, &size, hash),
+          "failed retirement neither writes InstallDir nor drops the SET row");
+
+    unreadableKey = NULL;
+    CHECK_EQ(install_dir_step(&run, &plan), INST_EXIT_DONE, "retry completes retirement and writes InstallDir");
+    CHECK(key_there(INST_DIR_KEY) == NTI_PRESENT && !rec_find(path, &kind, &size, hash),
+          "successful retirement drops the SET row");
+    for (i = 0; i < 4; i++) {
+        n = sizeof(value);
+        CHECK_EQ(fx_query(k[i], "RdcUsbCmNet", NULL, &type, (BYTE *)&value, &n),
+                 ERROR_FILE_NOT_FOUND, "retired setting removed");
+    }
+    n = sizeof(value);
+    CHECK_EQ(fx_query(k[3], "Other", NULL, &type, (BYTE *)&value, &n),
+             ERROR_SUCCESS, "unrelated machine-wide setting survives");
+}
+
 static void boot_upgrade(void)
 {
     static const char source[] = "C:\\PKG\\BOOT\\CONVERT\\NT\\RDCUBOOT.SYS";
@@ -292,7 +970,7 @@ static void plan_inf(const char *name, char *bytes, size_t cap)
     char path[NTI_PATH];
     FILE *in;
     FX_FILE *f;
-    sprintf(path, "..\\nt3-4\\%s", name);
+    sprintf(path, "../nt3-4/%s", name);
     in = fopen(path, "rb");
     CHECK(in != NULL, "staged plan INF opens");
     if (in == NULL) return;
@@ -586,13 +1264,11 @@ static void window_begin(int uninstall)
 static void window_package(void)
 {
     static char ctlInf[65536], audioInf[2][8192];
-    static char cmInf[16384], filterInf[16384], netInf[16384];
+    static char cmInf[16384], filterInf[16384];
 
     plan_inf("rdcucmw.inf", cmInf, sizeof(cmInf));
     plan_inf("rdcucmf.inx", filterInf, sizeof(filterInf));
-    plan_inf("rdcunetw.inf", netInf, sizeof(netInf));
     fx_pkg("rdcucm.sys", "fixture image");
-    fx_pkg("rdcunet.sys", "fixture image");
     plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
     plan_inf("rdcuauwn.inf", audioInf[0], sizeof(audioInf[0]));
     plan_inf("rdcumdwn.inf", audioInf[1], sizeof(audioInf[1]));
@@ -620,11 +1296,12 @@ static void window_install(void)
             continue;
         }
         CHECK(strstr(output, "(host path)") && strstr(output, "The plan:") &&
-              strstr(output, "[ ] Class: USB audio and MIDI") && !writes,
+              strstr(output, "[ ] Class: USB audio and MIDI") &&
+              !strstr(output, "Thunderbolt networking") && !writes,
               "read emits the plan and owns its begin-time input");
         CHECK_EQ(inst_ntwf_plan(&window, NULL), -1, "plan is ready for Summary");
         memcpy(selected, window.Choices.On, sizeof(selected));
-        selected[NTI_T_XHCI] = selected[NTW_C_AUDIO] = selected[NTW_C_NET] = 1;
+        selected[NTI_T_XHCI] = selected[NTW_C_AUDIO] = 1;
         if (scenario == 6) {
             fx_pkg("rdcuaud.sys", "missing")->state = NTI_ABSENT;
             CHECK_EQ(inst_ntwf_plan(&window, selected), INST_EXIT_REFUSED,
@@ -639,8 +1316,6 @@ static void window_install(void)
               "edited Summary text and uninterrupted guard");
         CHECK(window_ask(INST_Q_NTAUDIO, "", 0, 0, answer, sizeof(answer)) &&
               !strcmp(answer, "Y"), "ask uses recorded audio choice");
-        CHECK(window_ask(INST_Q_TBNET, "", 0, 1, answer, sizeof(answer)) &&
-              !strcmp(answer, "Y"), "ask uses recorded networking choice");
         CHECK(window_ask(INST_Q_TB, "", 0, 1, answer, sizeof(answer)) &&
               !strcmp(answer, "Y"), "ask uses recorded Thunderbolt choice");
         CHECK(!window_ask(999, "", 0, 0, answer, sizeof(answer)) &&
@@ -730,11 +1405,22 @@ static void console_routes(void)
     }
 }
 
+#include "test_inst_net_nt.h"
+
 int main(void)
 {
     static NTW_FRONT front = { fx_out, fx_out, ask, NULL, NULL };
     RdcuHostNoDialogs();
     fr = &front;
+    native_net_install();
+    net_prompt_off();
+    net_host_start();
+    net_restart();
+    native_net_applet();
+    native_net_refuses_uninstall();
+    native_net_selects_nt_cm();
+    retired_net_upgrade();
+    retired_net_registry();
     boot_upgrade();
     base_receipt_uninstall(0);
     base_receipt_uninstall(1);

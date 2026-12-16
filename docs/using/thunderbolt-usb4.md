@@ -67,7 +67,22 @@ On 2000 to 10, `rdcucm.sys` is the upper filter of each tunnel bridge. `rdcucmf.
 
 ## USB4 networking
 
-Two computers joined by one Thunderbolt or USB4 cable share a network connection, in the frame format of Linux's Thunderbolt networking. It is off unless turned on: `RdcUsbCmNet` `1` lets the controller answer another computer and carry the network adapter's traffic, and the INF writes `0` until the installer's networking choice sets it. The adapter's driver is `rdcunet.sys` (NDIS 5, for 98 SE to 7) or `rdcunet6.sys` (NDIS 6.20, for 8, 8.1 and 10). The controller's side is set by `RdcUsbCmNetPollMs` (`1` to `100` ms, `1` by default), `RdcUsbCmNetRxFrames` and `RdcUsbCmNetTxFrames` (`32` to `1024` buffers of 4 KB each, `128` each by default), `RdcUsbCmNetE2E` (`1` by default) and `RdcUsbCmNetInterrupt` (`1` by default). `RdcUsbNetMtu`, in the adapter's own driver key, is the largest IP packet (`1500` to `65522` bytes, `1500` by default); raise it on both computers together.
+Two computers joined by one Thunderbolt or USB4 cable share a network connection, in the frame format of Linux's Thunderbolt networking. Networking starts out off. When you turn it on, Setup writes `RdcUsbCmNet` `2` on Windows 95 for native-client mode and `1` on other systems to carry the network adapter's traffic. The controller's side is set by `RdcUsbCmNetPollMs` (`1` to `100` ms, `1` by default), `RdcUsbCmNetRxFrames` and `RdcUsbCmNetTxFrames` (`32` to `1024` buffers of 4 KB each, `128` each by default), `RdcUsbCmNetE2E` (`1` by default) and `RdcUsbCmNetInterrupt` (`1` by default).
+
+On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 first edition through Windows 10), `RdcUsbNetMtu` in the adapter's driver key sets the largest IP packet (`1500` to `65522` bytes, `1500` by default). Raise it on both computers together.
+
+USB4 and Thunderbolt networking is offered on Windows 98 first edition, Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS. USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. See the adapter installation and removal steps for [Windows 95](install-winwdm.md#usb4-networking-on-windows-95) and [Windows NT 3.1 to 4.0](install-winwdm.md#usb4-networking-on-windows-nt). Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
+
+Windows 95 uses rdcun95.sys. Windows NT 3.1 uses rdcun31.sys, and
+Windows NT 3.5 to 4.0 uses rdcunet.sys. Windows 98 first edition uses
+the 98-me rdcunet.sys image. Windows 98 SE to 7 uses rdcunet.sys,
+and Windows 8, 8.1 and 10 use rdcunet6.sys.
+
+### USB4 networking on Windows 98 first edition
+
+1. Run Setup with `/thunderbolt /tbnet`. Setup uses the `98-me` network INF and image.
+2. Restart Windows. If the Add New Hardware wizard opens, direct it to the install folder when asked for the driver.
+3. To remove the adapter, run Setup with `/notbnet` and restart Windows.
 
 ## NVMe drives behind a tunnel
 

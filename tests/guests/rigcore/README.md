@@ -172,3 +172,5 @@ identified auxiliary frames to bridge an incomplete capture.
 - `rawlog.py` seals a leg's raw logs in `RAW.sha256` and records each verdict in `JUDGED.jsonl` with the seal's
   hash, so a re-judged verdict names the raw logs it rests on. A re-judge calls `require_raw` and refuses to run
   when the logs are missing or changed.
+
+- `sfr.py` reads the start-failure record, `RdcUsbStartFailure` (design record 0261), from rdcudev's driver-key dump and from a regedit export, and checks it field by field against the test build's failed start and the cleared record; `test_sfr.py` holds it (`python -B -I test_sfr.py`).

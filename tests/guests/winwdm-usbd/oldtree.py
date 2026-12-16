@@ -13,6 +13,9 @@ import oldinf as O
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "cmdline"))
 import cl_check as C
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from rigcore import tree_report
+
 PASS, FAIL, NOT_READ = O.PASS, O.FAIL, O.NOT_READ
 STICK = C.STICK_HW
 # The old stock image refuses the window on NT 3.1 and 3.5; design record
@@ -41,7 +44,7 @@ LIMIT_VALUES = ("(not reported)", "not read on this version of Windows.")
 TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)", "USB 2.0 and 1.1 (rdcuehci)")
 EHCI_TAB = "USB 2.0 and 1.1 (rdcuehci)"
 EHCI_ROWS = ("RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig", "RdcUsbUsb3Hubs",
-             "RdcUsbHubMultiTt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets")
+             "RdcUsbHubMultiTt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets", "RdcUsbInterruptMode")
 ROW_START = re.compile(r"^    RdcUsb\w+( \(advanced\))?: ")
 # the runner's Windows 95 settings steps (design record 0255)
 EHCI_STEPS = ["setehci", "settings2", "setback", "settings3", "settings4", "setfb", "seton"]
@@ -603,16 +606,18 @@ def footer_faults(lst):
     return []
 
 
-def driver_log_ok(lines):  # (ok, holds the driver's own lines)
-    """A controller section holds its 'Driver log (<driver>)' node with the
-    driver's own lines (the log's heading, the 'oldest first' line and at
-    least one driver line), and not an answer that says the log is unread."""
-    text = chr(10).join(lines)
-    if not re.search(r"^      Driver log \(rdcuehci\)\s*$", text, re.M):
-        return False, False
-    part = text.split("Driver log (rdcuehci)", 1)[1]
+def driver_log_ok(lines, unified=False):  # (ok, holds the driver's own lines)
+    """Check the controller's own EHCI log or its reference to the shared log."""
+    text = "\n".join(lines)
+    if unified:
+        heading = re.search(r"^rdcuehci driver log\r?$", text, re.M)
+        part = text[heading.start():] if heading else ""
+    else:
+        if not re.search(r"^      Driver log \(rdcuehci\)[ \t]*$", text, re.M):
+            return False, False
+        part = tree_report.nested_log(text.split("Driver log (rdcuehci)", 1)[1], "rdcuehci driver log")
     own = ("The driver's lines, oldest first:" in part and
-           re.search(r"^ +\| usbnt: ", part, re.M) is not None)
+           re.search(r"^usbnt: ", part, re.M) is not None)
     # the driver's lines are one log for all its controllers: the first
     # controller's node holds them, the others give the ring's state and say so
     shared = ("Text ring:" in part and "one log for all its controllers" in part)
@@ -748,7 +753,7 @@ def disk_rows(add, files, codes, lst, host_tree, debug, claims, missing, replug=
     r2 = files.get("REPORT2.TXT", b"")
     add("second report written", None if "REPORT2.TXT" not in files and not claims else
         re.match(rb"RDC USB Tree [0-9]+(\.[0-9]+){1,3} - report\r\n", r2) is not None and
-        r2.endswith(b"\r\nend of device report\r\n\r\n") and r2.count(b"end of device report") == 1 and b"\0" not in r2 and
+        tree_report.complete(r2.decode("latin-1")) and
         [x[0] for x in controller_sections(r2.decode("latin-1"))] == [x[0] for x in controller_sections(r)],
         "REPORT2.TXT: the Tree's header, its one end line and the first report's controllers")
     blocks = [b for s_ in controller_sections(r) for b in device_blocks(s_[2]) if "VID:PID:       46F4:0001" in b]
@@ -1011,10 +1016,8 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
         re.fullmatch(r"RDC USB Tree [0-9]+(\.[0-9]+){1,3} - report", first) is not None,
         "the first line is the Tree's header, 'RDC USB Tree <version> - report'")
     if "REPORT.TXT" in files and claims:
-        ends = [ln for ln in r.splitlines() if ln.startswith("end of device report")]
-        add("report complete", (r.endswith("\r\nend of device report\r\n\r\n") or r.endswith("\nend of device report\n\n")) and
-            ends == ["end of device report"] and b"\0" not in files["REPORT.TXT"],
-            "the report's last line is 'end of device report' (a whole line), and it ends the report once")
+        add("report complete", tree_report.complete(r),
+            "the report's final line is its single complete end marker")
     sections = controller_sections(r)
     for ctl in O.LEGS[leg]["ctl"]:
         pci = O.CTL[ctl]["pci"]
@@ -1154,10 +1157,17 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     rep = txt("REPORT.TXT")
     if nt and rep:
         secs = [x for x in controller_sections(rep) if any(x[0].upper().startswith(O.CTL[c]["pci"].upper()) for c in O.LEGS[leg]["ctl"])]
-        ans = [driver_log_ok(x[2]) for x in secs]
+        part = tree_report.controller_part(rep)
+        if part is None:
+            ans = [driver_log_ok(lines) for _, _, lines in secs]
+        else:
+            entries = list(tree_report.controller_entries(part))
+            hits = [[entry for instance, entry in entries if instance == pci.upper()] for pci, _, _ in secs]
+            ans = [driver_log_ok(hit[0].splitlines(), unified=True) if len(hit) == 1 else (False, False)
+                   for hit in hits]
         bad = [x[0] for x, a in zip(secs, ans) if not a[0]]
         add("driver log", bool(secs) and not bad and any(a[1] for a in ans),
-            "the report's 'Driver log (rdcuehci)' of each controller: the driver's own lines in one, the shared log named in the others" +
+            "each controller's rdcuehci log: the driver's own lines in one, the shared log named in the others" +
             ("; not in: " + ", ".join(bad) if bad else ""))
     else:
         add("driver log", None, "a separate reading of 0065 section 8")

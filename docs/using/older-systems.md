@@ -10,7 +10,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 
 These hold for Windows 95 and for NT 3.1, 3.5, 3.51 and 4.0 alike.
 
-**What the package offers.** The xHCI controller driver; the EHCI controller driver with its UHCI and OHCI binding (on the first release of Windows 95 since 0.1.6.0; **draft wording**); hubs and SuperSpeed devices; a USB keyboard, a mouse and a stick, USB floppy drive or disk, including a UAS drive served by `rdcumsc.sys` ([USB storage](storage.md)); a USB serial adapter as a COM port; hosted USB network adapters; printer transport and USB4 networking through the routes below; optional hosted USB audio and MIDI; the console installer and the script installer; the settings; the USB Tree and its report; and the shutdown.
+**What the package offers.** The xHCI controller driver; the EHCI controller driver with its UHCI and OHCI binding (on the first release of Windows 95 since 0.1.6.0); hubs and SuperSpeed devices; a USB keyboard, a mouse and a stick, USB floppy drive or disk, including a UAS drive served by `rdcumsc.sys` ([USB storage](storage.md)); a USB serial adapter as a COM port; printer transport; the Thunderbolt and USB4 connection manager; optional hosted USB audio and MIDI; the console installer and the script installer; the settings; the USB Tree and its report; and the shutdown.
 
 **Printing** (records 0077, section 2.4, and 0082). The older systems' printer
 set is `rdcuprnw.inf`, `rdcuprn.sys` and `rdcuprmn.dll`. Windows 95 uses
@@ -25,17 +25,15 @@ in HKLM. The Windows 95 section of `rdcuprnw.inf` and the Windows 95
 installer both set it to zero if it is absent. A nonzero value asks the
 monitor to reset the printer when cancelling a job.
 
-**USB4 networking** (design record 0032, section 15). Install rdc-winwdm's
-optional NDIS component and add its translator to the system's network
-settings first. Select Thunderbolt / USB4 support and networking in the
-console, or pass `/thunderbolt` and `/tbnet`. The hosted miniport is
-`rdcunet.sys` with `rdcunetw.inf`. The installer sets `RdcUsbCmNet` through the
-networking choice, using `rdcucm.sys` and `rdcucmw.inf` for the connection
-manager. See [the connection manager and networking settings](settings.md).
+USB4 and Thunderbolt networking is offered on Windows 98 first edition, Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS.
+
+USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
+
+Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
 
 ## Optional drivers written by others
 
-Draft wording. From 0.1.2.0 the release carries no external drivers for
+From 0.1.2.0 the release carries no external drivers for
 Windows 95 or NT 3.1 to 4.0.
 
 The earlier offers and their limits are in [design record 0083](../design/0083-older-systems-external-drivers.md). See also [the Windows 95 FTDI issue](../issues/older-external-ftdi.md).
@@ -44,7 +42,7 @@ The earlier offers and their limits are in [design record 0083](../design/0083-o
 
 - **Native USB class bindings and Bulk-Only storage** (design record 0077, section 2.6). Hosted class drivers supply the USB class bindings in place of later Windows USB drivers such as `usbstor.sys`. RDC storage uses `rdcumsc.sys` for Bulk-Only, CBI and UAS. xHCI uses streams where supported, and UAS can run without streams over USB 2.0. See [USB storage](storage.md) for drive settings and upper drivers.
 - **UAS command size** (design record 0077, section 2.8). The hosted storage driver's UAS path takes its command limit of 64 KiB from the WDM adapter. The xHCI controller setting `RdcUsbMaxTransferKB` does not change that limit.
-- **Graphical Setup** (design record 0057, sections 5, 6, 11 and 15). On Windows 95 the Setup window installs and uninstalls: Welcome, Summary (the plan, with an Install button), Progress and Finish, with the restart left to you at Finish; it offers no component choice, so the Thunderbolt, networking and audio answers are the plan's own, and `INSTALL /console` still offers the questions (design record 0232, section 9). On NT 3.1 and 3.5, SETUP.EXE opens RDCUWZ31.EXE for interactive runs and RDCUSCR.EXE for /unattended or /yes (design record 0232, section 9). On NT 3.51 and 4.0 the Setup window installs and uninstalls (design record 0232, section 9). Unattended Setup can also install on those two systems.
+- **Graphical Setup** (design record 0057, sections 5, 6, 11 and 15). On Windows 95 the Setup window installs and uninstalls: Welcome, Summary (the plan, with an Install button), Progress and Finish, with the restart left to you at Finish; it offers no component choice, so the Thunderbolt and audio answers are the plan's own, and `INSTALL /console` still offers the questions (design record 0232, section 9). On NT 3.1 and 3.5, SETUP.EXE opens RDCUWZ31.EXE for interactive runs and RDCUSCR.EXE for /unattended or /yes (design record 0232, section 9). On NT 3.51 and 4.0 the Setup window installs and uninstalls (design record 0232, section 9). Unattended Setup can also install on those two systems.
 - **Installer updates** (design record 0077, section 2.10). The installer allows one run at a time. The older install routes do not compare the installed release against the package before updating. On Windows 95, the controller helper accepts the force choice. The NT hosted install uses its ordinary update path.
 - **Device list and eject** (design records 0057 and 0065). Use the USB Tree's command-line modes on these systems. The installer supplies the install plan and settings.
 - **Tunnel safe removal** (design records 0017, 0065 and 0066). Use the USB Tree for safe removal. The separate mark service belongs to Windows 2000 to 10.
@@ -61,7 +59,7 @@ The earlier offers and their limits are in [design record 0083](../design/0083-o
 - **Shell balloons** (design record 0065, sections 2 and 6). Where a tray icon is available, the USB Tree supplies its own notices.
 - **The RDCUPFW bridge-window fix** (design record 0077, section 2.9). Windows 95 Setup installs RDCUPFW.VXD from the `95` folder with Thunderbolt / USB4 support. It closes prefetchable PCI bridge windows wholly above 4 GB at the next start. On NT 3.1 to 4.0 the tunnel filter places devices within firmware-reserved windows. Those systems have no RDCUPFW startup repair.
 - **PCI hot plug of a port no tunnel serves** (design record 0066, sections 4 and 7). Planned for a later release on NT 3.1 to 4.0 and Windows 95.
-- **WINUSB** (design record 0057; maintainers: "Drop the detection"). Setup does not check for WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0. Do not install this package beside it: both drive the USB controllers directly; uninstall it first (**draft wording**).
+- **WINUSB** (design record 0057; maintainers: "Drop the detection"). Setup does not check for WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0. Do not install this package beside it: both drive the USB controllers directly; uninstall it first.
 
 ## A HID device's polling interval
 
@@ -137,11 +135,12 @@ information returned by the controller and hub.
 The first release, OSR2 and OSR 2.5 use the same install route; the OSR 2.1 USB supplement stops the install (below).
 
 - See "Every system". To install a supported controller by hand: remove its entry in Device Manager, let Windows find it again and give it the INF from the package's `winwdm` folder ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). APM standby and suspend are carried by rdc-winwdm's translation of `CONFIG_APM` into system power requests, merged there (design record 0067, section 6).
+- On Windows 95 OSR2, Windows may open the Update Device Driver Wizard for the USB controller before you run Setup. Choose Next and Finish to complete the wizard. If you cancel the wizard, Setup has no controller to install and its plan says "none found".
 - **The Update Device Driver Wizard on OSR2** (design record 0238, issue 0082). After the restart, OSR2 opens the Update Device Driver Wizard for a device that Windows matches by compatible id, for example a USB stick or a keyboard. Answer it with Next and Finish: the drivers are already in place, so it asks for no driver disk and no Windows CD (earlier builds showed an Insert Disk box here).
-- **UHCI and OHCI controllers on the first release** (design record 0257). The first release's PCI enumerator gives a controller its vendor and device ids and no class code with its programming interface, so no model of `rdcuehcw.inf` matches a UHCI or OHCI controller there. Setup reads the controller's type from the controller and installs it by the type's class-code model; OSR2 gives the class code with its interface and Windows matches it directly (**draft wording**).
+- **UHCI and OHCI controllers on the first release** (design record 0257). The first release's PCI enumerator gives a controller its vendor and device ids and no class code with its programming interface, so no model of `rdcuehcw.inf` matches a UHCI or OHCI controller there. Setup reads the controller's type from the controller and installs it by the type's class-code model; OSR2 gives the class code with its interface and Windows matches it directly.
 - **The first release's root hub box** (issue 0082). On the first release (RTM) the restart shows the New Hardware Found box for "USB 3 Root Hub (RDC)" with four choices and no driver installed for the hub. Closing it leaves the hub without a driver; no answer to the box that installs the hub has been read (the driver-from-disk choice did not finish in the readings), so USB devices behind the controller are not served on the first release. Not cured in this release; single emulator readings.
 - Does not carry, beside "Every system":
   - **The OSR 2.1 USB supplement** (design record 0061, section 4.4): Setup stops before any change and leaves the supplement's own USB drivers serving their controllers.
   - **CD or DVD drives** (design record 0071 and [USB storage](storage.md)). The Windows 95 storage port driver supplies disk units. The CD/DVD upper side is available on NT.
-  - **A USB storage device on an xHCI controller (DRAFT wording, not approved)** ([readings](../testing/w95-osr2-hubs-and-network.md)). In the readings on OSR2 with rdc-winwdm 1.2, a USB disk on `rdcuxhci.sys` was seen by the driver but did not become a drive: after the storage driver started, rdc-winwdm made no device for the disk, and no drive letter appeared. A disk on an EHCI hub became a drive. This is recorded as a limit inherited from rdc-winwdm 1.2, whose ownership is not shown.
+  - **A USB storage device on an xHCI controller** ([readings](../testing/w95-osr2-hubs-and-network.md)). In the readings on OSR2 with rdc-winwdm 1.2, a USB disk on `rdcuxhci.sys` was seen by the driver but did not become a drive: after the storage driver started, rdc-winwdm made no device for the disk, and no drive letter appeared. A disk on an EHCI hub became a drive. This is recorded as a limit inherited from rdc-winwdm 1.2, whose ownership is not shown.
   - **PCI hot plug behind a tunnel** (design record 0066, section 6). Re-enumeration requires the CONFIGMG guard to pass. Numbering a chain the firmware did not number also requires the `PCI.VXD` guard to pass, and device placement depends on `PCI.VXD`. Windows 95 keeps control of PCI enumeration, so the hosted NT bridge filter does not take over its ports.

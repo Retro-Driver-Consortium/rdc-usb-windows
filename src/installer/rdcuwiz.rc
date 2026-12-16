@@ -146,7 +146,7 @@ BEGIN
     CONTROL         "", IDC_NTW_FIRST + 4, "Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 68, 284, 10
     CONTROL         "", IDC_NTW_FIRST + 5, "Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 20, 84, 272, 10
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 84, 284, 10
     CONTROL         "", IDC_NTW_LAST, "Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 100, 284, 10
 #endif

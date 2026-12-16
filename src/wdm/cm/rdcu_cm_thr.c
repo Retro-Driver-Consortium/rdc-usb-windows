@@ -46,6 +46,9 @@
 #include "rdcu_cm_nvlink.h"
 #include "rdcu_cm_call.h"
 #include "rdcu_cm_pwrr.h"
+#if defined(_X86_)
+#include "../net/ndisn/rdcu_nc_mbox.h"
+#endif
 
 /* The most ticks one clock read counts: 2^32 us / 15625 us at the usual
  * period's largest, well under the 32-bit product's limit for any period
@@ -1061,7 +1064,8 @@ BOOLEAN CmThrInertNext(PCM_NHI nhi)
      * activation is deferred (record 32 section 12.8.15.16), so not inert
      * then. */
     return (BOOLEAN)(!cmPolling(nhi) && CmLiveWaitMs(&nhi->Live) == 0 &&
-                     !CmNvlinkPending() && !nhi->OscDeferred);
+                     !CmNvlinkPending() && !nhi->OscDeferred &&
+                     !CmNetMboxActive(nhi));
 }
 
 /*
@@ -1108,6 +1112,30 @@ static ULONG cmThrCap(ULONG ms, ULONG hpMs)
     return hpMs < ms ? hpMs : ms;
 }
 
+/* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. */
+static ULONG cmThrMboxWait(PCM_NHI nhi, ULONG idleMs)
+{
+    if (nhi->Net.MailboxLookupPending) {
+        return idleMs < CM_NET_MBOX_RETRY_MS ? idleMs : CM_NET_MBOX_RETRY_MS;
+    }
+    if (!CmNetMboxActive(nhi)) {
+        return 0xFFFFFFFFUL;
+    }
+#if defined(_X86_)
+    /* The aligned x86 loads only choose the poll interval. Mailbox
+     * work checks release and ownership atomically before retiring. */
+    if (nhi->Net.MailboxWait != NULL &&
+        (nhi->Net.MailboxWait->Released == 1 ||
+         nhi->Net.MailboxWait->Owner == 0xFFFFFFFFUL)) {
+        return 1UL;
+    }
+    if (nhi->Net.Mailbox != NULL && nhi->Net.Mailbox->State == RDCU_MBOX_CLAIMED) {
+        return 10UL;
+    }
+#endif
+    return idleMs;
+}
+
 /* IRQL: PASSIVE_LEVEL (the system thread CmThrStart creates; it waits and
  * ends with PsTerminateSystemThread). Takes WorkLock only to take the work
  * bits and IRPs, and holds no lock across any work it runs. */
@@ -1129,11 +1157,11 @@ static VOID NTAPI cmThread(PVOID context)
         /* The hot plug handle's next deadline on NT 3.1 to 4.0 shortens
          * whichever wait is taken (design record 0066, section 5.4);
          * 0xFFFFFFFF elsewhere. */
-        hpMs = CmHpWaitMs(nhi);
         /* The wait recorded before it is entered and cleared after it
          * returns (an aligned volatile ULONG: one store), for the query
          * device's seed (task 42-A.7). */
         period = CmNvlinkIdleMs(nhi->Values.Value[CM_VAL_POLL_IDLE_MS]);
+        hpMs = cmThrCap(CmHpWaitMs(nhi), cmThrMboxWait(nhi, period));
         if (cmPolling(nhi)) {
             /* With the ring interrupt armed the wait runs to the
              * maintenance pass's deadline, not for a fresh period
@@ -1173,7 +1201,7 @@ static VOID NTAPI cmThread(PVOID context)
             (VOID)KeWaitForSingleObject(&nhi->WorkEvent, Executive,
                                         KernelMode, FALSE, &due);
         } else if (hpMs != 0xFFFFFFFFUL) {
-            /* Nothing else due, but the hot plug handle's deadline. */
+            /* Nothing else due, but a hot plug or mailbox check. */
             CmRelativeMs(&due, hpMs);
             nhi->ThreadWait = CM_Q_WAIT_TIMED;
             (VOID)KeWaitForSingleObject(&nhi->WorkEvent, Executive,
@@ -1237,6 +1265,10 @@ static VOID NTAPI cmThread(PVOID context)
         if (bits & CM_WORK_NET) {
             /* The network driver's Open or Close (cm_net.c, task 45.59). */
             CmNhiNetWork(nhi);
+        }
+        if ((bits & (CM_WORK_STOP | CM_WORK_EXIT)) == 0 &&
+            !nhi->PnpStopPending) {
+            CmNetMboxWork(nhi);
         }
         if (bits & CM_WORK_STOP) {
             CmNhiStopWork(nhi);

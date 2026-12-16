@@ -147,7 +147,9 @@ The release cut runs `build.ps1 -SourceChecksOnly -Jobs 1`, and gives all its wo
 
 ## The checks
 
-The build runs the checks for the selected release scope and stops on a failed one (task 0.2). Each check is a script in `scripts/` that also runs on its own (`check-text.ps1`, `check-lists.ps1`, `check-arrival-sha.ps1`, `check-platform.ps1`, `check-settings.ps1`, `check-imports.ps1`, `check-names.ps1`, `check-paths.ps1`, `check-keys.ps1`; `scripts/README.md`), and `tests/test-checks.ps1` holds their self-tests: faults planted in a scratch tree that each check must catch, and cases it must let through. The checks, as the roadmap states them:
+The build runs the checks for the selected release scope and stops on a failed one (task 0.2). Each check is a script in `scripts/` that also runs on its own (`check-text.ps1`, `check-lists.ps1`, `check-arrival-sha.ps1`, `check-platform.ps1`, `check-settings.ps1`, `check-imports.ps1`, `check-names.ps1`, `check-no-winwdm-ndis.ps1`, `check-paths.ps1`, `check-keys.ps1`; `scripts/README.md`), and `tests/test-checks.ps1` holds their self-tests: faults planted in a scratch tree that each check must catch, and cases it must let through. The native NDIS check also runs during the cut. It reads PE imports from `rdcunet.sys`, `rdcun31.sys` and `rdcun95.sys` in `out\wdm\x86\<flavour>\ndisn\` and scans the network INFs, installer C, header, RC and INX files, and native guest rig for hosted NDIS names. At the cut it requires the release image for each native part carried by the source tree.
+
+The checks, as the roadmap states them:
 
 - **The text check** (task 0.4): source is ASCII with CRLF line endings, with no byte of 0x80 or above and no control byte other than TAB, CR and LF. Documents count as source (maintainers: "Docs count as source").
 - **The import check** (task 0.3): an explicit list of the imports each binary may use, checked in the build (`AGENTS.md`, "The rules that define this repository"). For a VxD, an LE image with no import table, the check finds its VMM and VxD service calls and holds them to an allow-list (maintainers: "Write a VxD service reader"; task 0.10); the reader is part of `scripts/check-imports.ps1` (`scripts/README.md`, "How a VxD's service calls are read").
@@ -192,8 +194,8 @@ python -B -I tests/guests/install/gate.py collect --out <install-out> --queue <q
 
 Use `run` with the same submission options to wait and collect in one command. With an unsigned base-download out folder as the candidate, submit and run can compute the payload inventory directly from the folder.
 
-- The stress suite installs the candidate fresh on single-CPU Windows 98 SE and XP. It uses hubs on RDC xHCI and EHCI controllers and covers hot-plug, Bulk-Only and UAS copies, Safely Remove, USB Tree report and quick save, and Restart Controller. The default stress selection includes every required leg, including the Windows 98 SE load with Safely Remove (`98se-load-clean`). Select `98se-load` explicitly for forced-removal diagnostics. Its verdict is nonblocking. See [the stress suite](../tests/guests/stress/).
-- The upgrade suite defaults to every required xHCI98 3.6.0.0 bridge leg in plan, submit and run. An omitted required leg leaves the gate INCOMPLETE unless another required leg fails. `--release-blocking` sets queue priority metadata. See [the upgrade suite](../tests/guests/upgrade/) and [the xHCI98 upgrade legs](../tests/guests/upgrade/x98/).
+- The stress suite installs the candidate fresh on single-CPU Windows 98 SE and XP. It uses hubs on RDC xHCI and EHCI controllers and covers hot-plug, Bulk-Only and UAS copies, Safely Remove, USB Tree report and quick save, and Restart Controller. The default stress selection includes the required Windows 98 SE loads (`98se-load` and `98se-load-clean`) and the required XP load (`xp-load`). The load runs for at least 30 guest minutes. The `98se-load` leg forces UAS detach during active load, re-plugs the disk and requires a fresh copy and compare. The `98se-load-clean` leg uses Safely Remove before UAS detach. See [the stress suite](../tests/guests/stress/).
+- The upgrade suite defaults to every required xHCI98 3.6.0.0 bridge leg in plan, submit and run. With `--previous <previous.zip>` it also selects the four native legs `98se-upg`, `98se-uas`, `xp-upg` and `7x64-uas`, which are then required. An omitted required leg leaves the gate INCOMPLETE unless another required leg fails. `--release-blocking` sets queue priority metadata. See [the upgrade suite](../tests/guests/upgrade/) and [the xHCI98 upgrade legs](../tests/guests/upgrade/x98/).
 
 | Guest | Required upgrade legs |
 | --- | --- |
@@ -204,11 +206,19 @@ Use `run` with the same submission options to wait and collect in one command. W
 | Windows 7 x64 | `x98-7x64-present` |
 
 Use `--legs` to select optional shakedown legs. The native legs
-(`98se-upg`, `98se-uas`, `xp-upg`, `7x64-uas`, `10x64-restage`)
-use the unpublished RDC 0.1.1.0 package as an old-driver control and require
-`--previous <previous.zip>`. The optional `x98-10x64-present` uses the bridge.
+(`98se-upg`, `98se-uas`, `xp-upg`, `7x64-uas`) are required whenever
+`--previous <previous.zip>` is given; without it they are not selected, and
+selecting one with `--legs` needs `--previous`. The optional `10x64-restage`
+leg also needs `--previous`, and the release runner requires it. The route
+comes from the previous release (`previous_route` in plan.json and in each
+leg's run result): `control` for the unpublished RDC 0.1.1.0 package on
+`98se-upg`, `setup-binds` when Setup binds the listed drivers, `probe-bind`
+when the leg binds them by probe (`xp-upg`, or a `98se-upg` controller INF
+with a missing or unparsable DriverVer), and `none` for legs with no previous
+binds (`98se-uas`, `7x64-uas`). The optional `x98-10x64-present` uses the
+bridge.
 
-- The install suite (roadmap task 13.15) installs the signed download fresh on Windows ME, 2000, XP x64, Vista, 7 x64, 8.1 x64 and 10 x64 (the Windows 10 leg keeps the inbox USBXHCI under default Setup), with Windows 98 SE and XP x86 covered by the stress suite. Each leg records the archive and its SHA-256, the guest Windows version and architecture, the install path and the result. After the gates pass the cut writes these rows as `docs/testing/release-install-<version>.md` in its record patch and links it from the release's section of `releases/README.md`. See [the install suite](../tests/guests/install/README.md). Earlier readings: [7 x64 installer readings](testing/installer-first-installs.md) and [10 x64 installer readings](testing/installer-first-installs-more-systems.md).
+- The install suite (roadmap task 13.15) installs the signed download fresh on Windows ME, 2000, XP x64, Vista, 7 x64, 8.1 x64 and 10 x64 (the Windows 10 leg keeps the inbox USBXHCI under default Setup), with Windows 98 SE and XP x86 covered by the stress suite. The required `me-uas`, `2000sp4-uas` and `xp-x64-uas` legs install with `/uas`, cold boot, write and read back 64 MiB on a SuperSpeed UAS disk, and verify SHA-256 from the disk image. Each leg records the archive and its SHA-256, the guest Windows version and architecture, the install path and the result. After the gates pass the cut writes these rows as `docs/testing/release-install-<version>.md` in its record patch and links it from the release's section of `releases/README.md`. See [the install suite](../tests/guests/install/README.md). Earlier readings: [7 x64 installer readings](testing/installer-first-installs.md) and [10 x64 installer readings](testing/installer-first-installs-more-systems.md).
 - Previous release upgrade legs: with `-PreviousZip <previous release ZIP>` the gate script adds the native upgrade legs (`98se-upg`, `98se-uas`, `xp-upg`, `7x64-uas`, `10x64-restage`) to the upgrade suite and requires each of them to pass. They install the previous release, bind devices, install the candidate over it and check that the old drivers are replaced (roadmap task 13.17).
 
 Read each output's `verdict.json`. The top-level `verdict` is the suite decision, `legs` gives the required flag, checks, flakes and evidence for each leg, and `counts` tallies all leg verdicts. FLAKE-PASS means the leg recorded an allowed flake and all its required checks passed. INCOMPLETE means the evidence is missing or the reading is unfinished or invalid. Rerun the named legs under a new round and keep the original evidence intact. A release verdict must cover every required leg.

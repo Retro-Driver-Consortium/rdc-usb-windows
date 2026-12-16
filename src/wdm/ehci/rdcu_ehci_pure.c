@@ -7,11 +7,84 @@
 
 #include "rdcu_ehci_pure.h"
 
-/* IRQL: any; no lock required (design record 0081). */
+/* OpenHCI 1.0a, section 7.1.1: revision 10h, optional Legacy bit 8.
+   IRQL: any; no lock required. */
+int RdcuEhciOhciRevisionOk(RDCU_EHCI_U32 Revision)
+{
+    return (Revision & ~0x100UL) == 0x10UL;
+}
+
+/* OpenHCI 1.0a, section 7.4.1: NDP is bits 7:0, at most 15.
+   IRQL: any; no lock required. */
+int RdcuEhciOhciPortsOk(RDCU_EHCI_U32 RhDescriptorA)
+{
+    RDCU_EHCI_U32 ports = RhDescriptorA & 0xFFUL;
+
+    return ports >= 1 && ports <= 15;
+}
+
+/* EHCI 1.0, section 2.2: CAPLENGTH at 00h and HCIVERSION at 02h.
+   IRQL: any; no lock required. */
+int RdcuEhciCapsOk(RDCU_EHCI_U32 CapHeader)
+{
+    RDCU_EHCI_U32 version = CapHeader >> 16;
+
+    return (CapHeader & 0xFFUL) >= 0x0CUL && version != 0 &&
+           version <= 0x01FFUL;
+}
+
+/* Record 0052, section 5.8. IRQL and locking follow Read. */
+int RdcuEhciProbeWindow(RDCU_EHCI_U32 Type, RDCU_EHCI_U32 PciId, void *Window,
+                       RDCU_EHCI_U32 Length, RDCU_EHCI_READ32 Read, RDCU_EHCI_U32 *Report)
+{
+    RDCU_EHCI_U32 descriptor, mask;
+    unsigned attempt;
+
+    *Report = 0;
+    if (Length < sizeof(RDCU_EHCI_U32)) {
+        return 0;
+    }
+    *Report = Read(Window, 0x00);
+    if (Type != RDCU_EHCI_HC_OHCI) {
+        return RdcuEhciCapsOk(*Report);
+    }
+    if (!RdcuEhciOhciRevisionOk(*Report)) {
+        return 0;
+    }
+    /* HcRhDescriptorA (OpenHCI 1.0a, section 7.4.1). */
+    if (Length < 0x48UL + sizeof(RDCU_EHCI_U32)) {
+        *Report = 0;
+        return 0;
+    }
+    /* OpenHCI reserves bits 23:13. Linux OHCI read_roothub uses a
+       different mask for the AMD-756 root-hub read erratum. */
+    mask = PciId == 0x740C1022UL ? 0xFC0FE000UL : 0x00FFE000UL;
+    for (attempt = 0; attempt < 5; attempt++) {
+        descriptor = Read(Window, 0x48);
+        *Report = 0x48000000UL | (descriptor & 0xFFUL);
+        if ((descriptor & mask) == 0 && RdcuEhciOhciPortsOk(descriptor)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Windows 98 DDK inc/win98/VMM.H:3365; Windows 95 DDK INC32/VMM.H:3007. */
+#define RDCU_EHCI_SYSSTATE_KERNEL32INITED 0x50000000UL
+
+/* Leave the controller alone during the Win32 bootstrap (issue 0021,
+   design record 0081). IRQL: any; no lock required. */
 int RdcuEhciTakeOverWait(RDCU_EHCI_U32 Vmm, RDCU_EHCI_U32 InitState, RDCU_EHCI_U32 Hold)
 {
-    return Vmm != 0 && (Hold != 0 || InitState < 0x40000000UL);
+    return Vmm != 0 && (Hold != 0 || InitState < RDCU_EHCI_SYSSTATE_KERNEL32INITED);
 }
+/* Bootstrap pacing, from the pending init decision or its published flag.
+   IRQL: any; no lock required. */
+RDCU_EHCI_U32 RdcuEhciQuietPace(int Pending, RDCU_EHCI_U32 NormalMs)
+{
+    return Pending ? 1000UL : NormalMs;
+}
+
 #include "rdculvl.h"
 #include "xhci_xport.h"
 
@@ -988,19 +1061,18 @@ static int PlanCopy(const RDCU_EHCI_U8 *From, RDCU_EHCI_U8 *Steps, int Max)
 }
 
 static const RDCU_EHCI_U8 PlanSync[] = { RDCU_EHCI_STEP_SYNC, RDCU_EHCI_STEP_LOWER, 0 };
-static const RDCU_EHCI_U8 PlanStoppedLower[] = { RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE,
-                                                 RDCU_EHCI_STEP_LOWER, 0 };
+static const RDCU_EHCI_U8 PlanStoppedLower[] = { RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
 static const RDCU_EHCI_U8 PlanLogLower[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_LOWER, 0 };
-static const RDCU_EHCI_U8 PlanLogStoppedLower[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_DISCONNECT,
-                                                    RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
+static const RDCU_EHCI_U8 PlanDropLineLower[] = { RDCU_EHCI_STEP_DROP_LINE, RDCU_EHCI_STEP_LOG,
+                                                  RDCU_EHCI_STEP_LOWER, 0 };
+static const RDCU_EHCI_U8 PlanLogStoppedLower[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE,
+                                                    RDCU_EHCI_STEP_LOWER, 0 };
 static const RDCU_EHCI_U8 PlanNone[] = { 0 };
-static const RDCU_EHCI_U8 PlanStopped[] = { RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE, 0 };
-static const RDCU_EHCI_U8 PlanLogStopped[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_DISCONNECT,
-                                               RDCU_EHCI_STEP_RELEASE, 0 };
-static const RDCU_EHCI_U8 PlanGone[] = { RDCU_EHCI_STEP_STOP_GONE, RDCU_EHCI_STEP_DISCONNECT,
-                                         RDCU_EHCI_STEP_RELEASE, 0 };
+static const RDCU_EHCI_U8 PlanStopped[] = { RDCU_EHCI_STEP_RELEASE, 0 };
+static const RDCU_EHCI_U8 PlanLogStopped[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE, 0 };
+static const RDCU_EHCI_U8 PlanGone[] = { RDCU_EHCI_STEP_STOP_GONE, RDCU_EHCI_STEP_RELEASE, 0 };
 
-/* Section 5.4.6's rows of the suspend. IRQL: any. */
+/* Section 5.4.6's rows of the suspend. IRQL: any; no lock required. */
 int RdcuEhciSuspendPlan(int Status, RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 *Flags)
 {
     switch (Status) {
@@ -1014,6 +1086,9 @@ int RdcuEhciSuspendPlan(int Status, RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 
     case RDCU_EHCI_R_IO:
         *Flags = RDCU_EHCI_F_NORESUME | RDCU_EHCI_F_REPORT;
         return PlanCopy(PlanStoppedLower, Steps, Max);
+    case RDCU_EHCI_R_NOT_SUPPLIED:
+        *Flags = RDCU_EHCI_F_NORESUME;
+        return PlanCopy(PlanDropLineLower, Steps, Max);
     case RDCU_EHCI_R_BUSY:
         *Flags = RDCU_EHCI_F_NORESUME;
         return PlanCopy(PlanLogLower, Steps, Max);
@@ -1023,7 +1098,7 @@ int RdcuEhciSuspendPlan(int Status, RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 
     }
 }
 
-/* Section 5.4.6's rows of the resume. IRQL: any. */
+/* Section 5.4.6's rows of the resume. IRQL: any; no lock required. */
 int RdcuEhciResumePlan(int Status, RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 *Flags)
 {
     switch (Status) {
@@ -1053,7 +1128,7 @@ int RdcuEhciGonePlan(RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 *Flags)
     return PlanCopy(PlanGone, Steps, Max);
 }
 
-/* IRQL: any. */
+/* IRQL: any; no lock required. */
 int RdcuEhciWakeGate(int LowerOk, int Suspended, int SleepStopped, RDCU_EHCI_U32 SuspendFlags)
 {
     if (SleepStopped) {
@@ -1095,12 +1170,10 @@ int RdcuEhciHeaderCheckKind(RDCU_EHCI_U32 Kind, RDCU_EHCI_U32 StartBar, RDCU_EHC
     return RDCU_EHCI_HDR_WRITE;
 }
 
-/* IRQL: any. */
+/* IRQL: any; no lock required. */
 int RdcuEhciRestartStep(int Stage, int Result, RDCU_EHCI_U32 *Flags)
 {
     switch (Stage) {
-    case RDCU_EHCI_RS_DISCONNECT:
-        return RDCU_EHCI_RS_RELEASE;
     case RDCU_EHCI_RS_RELEASE:
         if (Result == RDCU_EHCI_R_OK) {
             return RDCU_EHCI_RS_START;
@@ -1111,20 +1184,102 @@ int RdcuEhciRestartStep(int Stage, int Result, RDCU_EHCI_U32 *Flags)
         }
         return RDCU_EHCI_RS_DONE;
     case RDCU_EHCI_RS_START:
-        if (Result == RDCU_EHCI_R_OK) {
-            return RDCU_EHCI_RS_CONNECT;
+        if (Result != RDCU_EHCI_R_OK) {
+            *Flags |= RDCU_EHCI_F_REPORT;
         }
-        *Flags |= RDCU_EHCI_F_REPORT;
         return RDCU_EHCI_RS_DONE;
-    case RDCU_EHCI_RS_CONNECT:
-        if (Result == RDCU_EHCI_R_OK) {
-            return RDCU_EHCI_RS_DONE;
-        }
-        *Flags |= RDCU_EHCI_F_LOG | RDCU_EHCI_F_REPORT;
-        return RDCU_EHCI_RS_STOP;
     default:
         return RDCU_EHCI_RS_DONE;
     }
+}
+
+/* IRQL: any; no lock required. */
+RDCU_EHCI_U32 RdcuEhciIrqDefault(int Present, RDCU_EHCI_U32 Value,
+                              RDCU_EHCI_U32 Type)
+{
+    if (Present && (Value == 1 || Value == 2)) {
+        return Value == 1 ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
+    }
+    return Type == RDCU_EHCI_HC_EHCI ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
+}
+
+/* IRQL: any; no lock required. */
+RDCU_EHCI_U32 RdcuEhciIrqMode(RDCU_EHCI_U32 Preference, int Granted, int Message)
+{
+    return (Preference == RDCU_IRQ_LINE && Granted && !Message) ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
+}
+
+/* IRQL: any; no lock required. */
+void RdcuEhciIrqParameters(unsigned Flags, unsigned Share, int *Latched, int *Shared)
+{
+    *Latched = (Flags & RDCU_EHCI_INT_LATCHED) != 0;
+    *Shared = Share == RDCU_EHCI_INT_SHARE_SHARED;
+}
+
+/* IRQL: any; no lock required. */
+RDCU_EHCI_U32 RdcuEhciIrqStartMode(int Connected)
+{
+    return Connected ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
+}
+
+/* IRQL: any; no lock required. */
+int RdcuEhciIrqArmAt(RDCU_EHCI_U32 Step, int Connected)
+{
+    return Step == RDCU_STEP_BEFORE_ENABLE && Connected;
+}
+
+/* IRQL: any; no lock required. */
+int RdcuEhciIrqSyncNeeded(int Connected)
+{
+    return Connected;
+}
+
+/* IRQL: any; no lock required. */
+int RdcuEhciIrqDisconnectOwed(int Connected, int Polled)
+{
+    return Connected && Polled;
+}
+
+/* IRQL: any; no lock required. */
+int RdcuEhciIrqLineActive(int Connected, int Polled, int Suspended, int Cancelled)
+{
+    return Connected && !Polled && !Suspended && !Cancelled;
+}
+
+/* A claim or a missing snapshot breaks the evidence for this span.
+   Keep the first sample through short looks so that a busy worker cannot
+   shorten the two-second span. IRQL: any; caller serializes access to Look. */
+int RdcuEhciIrqStale(RDCU_EHCI_IRQ_STALE *Look, RDCU_EHCI_U32 PrevClaims,
+                    RDCU_EHCI_U32 Claims, int HaveDone, RDCU_EHCI_U32 Done,
+                    RDCU_EHCI_U32 NowMs)
+{
+    RDCU_EHCI_U32 prevDone;
+
+    if (Claims != PrevClaims || !HaveDone) {
+        Look->Looks = 0;
+        return 0;
+    }
+    prevDone = Look->Looks == 0 ? Done : Look->PrevDone;
+    if (Look->Looks == 0) {
+        Look->FirstMs = NowMs;
+        Look->FirstDone = Done;
+    }
+    if (Look->Looks < 3) {
+        Look->Looks++;
+    }
+    Look->PrevDone = Done;
+    if (Look->Looks < 3 || NowMs - Look->FirstMs < 2000UL) {
+        return 0;
+    }
+    if (prevDone != Look->FirstDone) {
+        return 1;
+    }
+    /* Keep a new completion for one look to let its interrupt arrive. */
+    if (Claims != 0 && Done == Look->FirstDone) {
+        Look->Looks = 1;
+        Look->FirstMs = NowMs;
+    }
+    return 0;
 }
 
 /* The names of RDCU_EHCI_SETTING_NAMES, in its order. */
@@ -1244,6 +1399,31 @@ int RdcuEhciPortInWindow(RDCU_EHCI_U32 Port, RDCU_EHCI_U32 Size,
         }
     }
     return 0;
+}
+
+/* IRQL: any; takes and requires no lock. The driver caller holds
+   CoreMutex and OwnedLock. */
+RDCU_EHCI_U32 RdcuEhciPackPortWindow(RDCU_EHCI_U32 Base, RDCU_EHCI_U32 Length)
+{
+    if (Base == 0 || Base > RDCU_EHCI_PORT_LAST ||
+        Length == 0 || Length > RDCU_EHCI_PORT_LAST ||
+        Length - 1 > RDCU_EHCI_PORT_LAST - Base) {
+        return 0;
+    }
+    return (Base << 16) | Length;
+}
+
+/* IRQL: any; takes and requires no lock. The ISR caller holds the
+   interrupt object's lock. In a synchronized callback the initiating
+   thread also holds CoreMutex and the controller lock. */
+int RdcuEhciPackedPortContains(RDCU_EHCI_U32 Row, RDCU_EHCI_U32 Port, RDCU_EHCI_U32 Size)
+{
+    RDCU_EHCI_U32 base = Row >> 16;
+    RDCU_EHCI_U32 length = Row & 0xFFFFUL;
+
+    return (Size == 1 || Size == 2 || Size == 4) &&
+           base != 0 && Size <= length && Port >= base &&
+           Port - base <= length - Size;
 }
 
 /* IRQL: any; no lock held. */

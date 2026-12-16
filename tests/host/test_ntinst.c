@@ -382,6 +382,17 @@ static NTI_DRV *read_real(const char *file, const char *name, const char *image,
     }
     CHECK(inst_nt_inf_load(&inf, text, len), "loads");
     CHECK(inst_nt_drv_read(&inf, name, image, pciType, d), file);
+    if (strcmp(file, "rdcuehcw.inf") == 0) {
+        int i = inst_nt_inf_section(&inf, "Ehci.Settings95.AddReg");
+        int found = 0;
+
+        for (; i >= 0 && i < inf.Count && inf.Line[i][0] != '['; i++) {
+            if (strcmp(inf.Line[i], "HKR,,RdcUsbInterruptMode,3,00,00,00,00") == 0) {
+                found++;
+            }
+        }
+        CHECK_EQ(found, 1, "Windows 95 writes RdcUsbInterruptMode as binary 0");
+    }
     inst_nt_inf_free(&inf);
     free(text);
     return d;
@@ -417,7 +428,8 @@ static void test_real(void)
         CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbForceBulkOnly")), 0,
                  "RdcUsbForceBulkOnly 0: UAS served on NT 3.1 to 4.0 by rdcumsc.sys (function-drivers record 0057)");
         CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbBulkOnlyOwnId")), 1, "RdcUsbBulkOnlyOwnId 1");
-        CHECK_EQ(d->Sects[s].Count, 9, "the Driver key and its eight settings");
+        CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbInterruptMode")), 0, "NT writes RdcUsbInterruptMode as DWORD 0");
+        CHECK_EQ(d->Sects[s].Count, 10, "the Driver key and its nine settings");
         s = d->Ids[find_id(d, "USB\\RDCUUHCI_ROOT_HUB")].Sect;
         CHECK_EQ(d->Sects[s].Count, 0, "a root hub's .NT section writes no value");
         CHECK_EQ(d->Sects[s].Function, 1, "rdcuehci is the root hub's function driver");
@@ -683,29 +695,6 @@ static void test_class(void)
             }
         }
         CHECK(inst_nt_drv_in(d), "no box leaves the storage driver out");
-        free(d);
-    }
-    d = read_real("rdcunetw.inf", "rdcunet", "rdcunet.sys", NTI_T_CHILD);
-    if (d != NULL) {
-        char key[256];
-        int sect = d->Ids[0].Sect;
-        CHECK_EQ(d->IdCount, 1, "one networking child");
-        CHECK(find_id(d, "RDCUCM\\TBNET") == 0, "the CM child id");
-        CHECK_EQ(inst_nt_drv_types(d, has), 0, "networking has no controller box");
-        CHECK_EQ(d->Sects[sect].Function, 1, "miniport function service");
-        CHECK(strcmp(d->Class, "Net") == 0, "network class");
-        CHECK(find_val(d, sect, "Driver", "RdcUsbNetMtu") != NULL, "MTU is installed");
-        memset(ticked, 0, sizeof(ticked));
-        (void)inst_nt_drv_filter(d, ticked);
-        CHECK(inst_nt_drv_in(d), "all boxes off still keeps networking");
-        CHECK(inst_nt_drv_key("rdcunet", key, sizeof(key)) &&
-              strcmp(key, "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\rdcunet") == 0,
-              "network hosted key");
-        CHECK(inst_nt_addreg_key("rdcunet", "RDCUCM\\TBNET", key, sizeof(key)) &&
-              strstr(key, "\\AddReg\\RDCUCM#TBNET") != NULL, "network per-id values");
-        CHECK(inst_nt_image_path("rdcunet.sys", key, sizeof(key)) &&
-              strcmp(key, "\\SystemRoot\\System32\\drivers\\rdcunet.sys") == 0,
-              "hosted miniport image path");
         free(d);
     }
     d = read_real("rdcuprnw.inf", "rdcuprn", "rdcuprn.sys", NTI_T_CHILD);
@@ -1844,29 +1833,45 @@ static void test_set_defaults(void)
     CHECK_EQ(inst_nt_rec_set_count(rec), 1, "its entry stays");
 }
 
-static void test_net_choice(void)
+static void test_host_start(void)
 {
-    NTI_DRV *d = read_real("rdcucmw.inf", "rdcucm", "rdcucm.sys", NTI_T_HOST);
-    int value, i;
-    if (d == NULL) return;
-    for (value = 1; value >= 0; value--) {
-        CHECK(inst_nt_net_values(d, value) > 0, "network default replaced");
-        for (i = 0; i < d->IdCount; i++) {
-            int section = d->Ids[i].Sect;
-            const NTI_VAL *v = find_val(d, section, "Driver", "RdcUsbCmNet");
-            CHECK(v != NULL && v->Type == NTI_REG_DWORD && v->Size == 4 &&
-                  !v->Delete && !v->KeyOnly && dword_of(v) == (unsigned long)value,
-                  "every NHI ID gets the chosen on/off value");
-        }
-    }
-    free(d);
+    static const char record[] =
+        NTI_REC_HEAD "\r\nset|" NTI_HOST_START_PATH "|4|4|03000000\r\nend|1\r\n";
+    char carried[NTI_REC_LINE] = NTI_REC_HEAD "\r\n";
+    unsigned long prior = inst_nt_host_prior(record);
+
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 3, 0, 1), NTI_HOST_PROMOTE, "demand to system");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 2, 0, 1), NTI_HOST_PROMOTE, "auto to system");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 1, 0, 1), NTI_HOST_NONE, "system unchanged");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 0, 0, 1), NTI_HOST_NONE, "boot unchanged");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 4, 0, 1), NTI_HOST_REFUSE, "disabled refused");
+    CHECK_EQ(inst_nt_host_start(NTI_ABSENT, 4, 0, 0, 1), NTI_HOST_REFUSE, "absent refused");
+    CHECK_EQ(inst_nt_host_start(NTI_UNREAD, 4, 0, 0, 1), NTI_HOST_REFUSE, "unreadable refused");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 1, 0, 0, 1), NTI_HOST_REFUSE, "wrong type refused");
+    CHECK_EQ(prior, 3, "read the original Start from the reserved row");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 1, prior, 1), NTI_HOST_NONE, "repeat keeps original Start");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 1, prior, 0), NTI_HOST_RESTORE, "restore system start we own");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 2, prior, 0), NTI_HOST_NONE, "keep administrator's value");
+    CHECK_EQ(inst_nt_host_start(NTI_ABSENT, 4, 0, prior, 0), NTI_HOST_NONE, "missing host needs no restore");
+    CHECK_EQ(inst_nt_host_start(NTI_UNREAD, 4, 0, prior, 0), NTI_HOST_REFUSE, "unreadable host can be retried");
+    CHECK_EQ(inst_nt_host_start(NTI_PRESENT, 4, 1, 0, 0), NTI_HOST_NONE, "system start we do not own");
+    CHECK_EQ(inst_nt_rec_carry(carried, sizeof(carried), record, strlen(record), NULL, 0),
+             1, "carry the Start row through upgrade");
+    CHECK_EQ(inst_nt_host_prior(carried), prior, "upgrade retains original Start");
+    CHECK_EQ(inst_nt_rec_set_count(carried), 0, "the reserved row uses no /set slot");
+    inst_nt_rec_set_drop_all(carried);
+    CHECK_EQ(inst_nt_host_prior(carried), prior, "clearing /set rows leaves host ownership");
+    strcpy(carried, NTI_REC_HEAD "\r\n");
+    CHECK_EQ(inst_nt_rec_carry(carried, sizeof(carried),
+             NTI_REC_HEAD "\r\nend|0\r\n", sizeof(NTI_REC_HEAD "\r\nend|0\r\n") - 1,
+             record, strlen(record)), 0, "an inactive folder cannot reintroduce a released prior value");
+    CHECK_EQ(inst_nt_host_prior(carried), 0, "the registered folder owns the Start row");
 }
 
 int main(void)
 {
     RdcuHostNoDialogs();
     {
-    test_net_choice();
     test_cmp();
     test_inf_lines();
     test_fixture();
@@ -1879,6 +1884,7 @@ int main(void)
     test_boxes();
     test_gb();
     test_reads();
+    test_host_start();
     test_usbd();
     test_record();
     test_whole();

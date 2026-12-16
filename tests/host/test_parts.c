@@ -210,14 +210,6 @@ static void pkg_rows(void)
         }
     }
     CHECK_EQ(twice, 0, "no name of instPkgFiles has two rows");
-    /* Roadmap task 18.10 (maintainers: "Align in next release"): the
-     * connection manager in 95\cm\ and nt3-4\cm\, Thunderbolt networking
-     * in their cm\tbnet\, as the other families carry them. */
-    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcunetw.inf"), "cm\\tbnet\\rdcunetw.inf") &&
-          is(inst_pkg_rel(INST_FAM_95, "rdcunet.sys"), "cm\\tbnet\\rdcunet.sys") &&
-          is(inst_pkg_rel(INST_FAM_NT34, "rdcunetw.inf"), "cm\\tbnet\\rdcunetw.inf") &&
-          is(inst_pkg_rel(INST_FAM_NT34, "rdcunet.sys"), "cm\\tbnet\\rdcunet.sys"),
-          "hosted networking pair is in 95\\cm\\tbnet and nt3-4\\cm\\tbnet");
     CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcucmw.inf"), "cm\\rdcucmw.inf") &&
           is(inst_pkg_rel(INST_FAM_95, "rdcucm.sys"), "cm\\rdcucm.sys") &&
           is(inst_pkg_rel(INST_FAM_NT34, "rdcucmw.inf"), "cm\\rdcucmw.inf") &&
@@ -230,14 +222,16 @@ static void pkg_rows(void)
           is(inst_pkg_rel(INST_FAM_NT34, "rdcuhdu.sys"), "USBDRV\\hid\\nt3-4\\rdcuhdu.sys") &&
           is(inst_pkg_rel(INST_FAM_NT34, "hidclass.sys"), "USBDRV\\hid\\nt3-4\\hidclass.sys"),
           "the HID pair and its stand-in are in USBDRV\\hid\\95 and \\nt3-4");
-    CHECK(inst_pkg_rel(INST_FAM_9X, "rdcunetw.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_NT86, "rdcunetw.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_NT64, "rdcunetw.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_95, "rdcunet.inf") == NULL &&
+    CHECK(is(inst_pkg_rel(INST_FAM_95, "rdcun95.sys"), "cm\\tbnet\\rdcun95.sys") &&
+          is(inst_pkg_rel(INST_FAM_95, "rdcun95.inf"), "cm\\tbnet\\rdcun95.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcunet.sys"), "cm\\tbnet\\rdcunet.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "oemsetup.inf"), "cm\\tbnet\\oemsetup.inf") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "rdcun31.sys"), "cm\\tbnet\\nt31\\rdcun31.sys") &&
+          is(inst_pkg_rel(INST_FAM_NT34, "nt31\\oemsetup.inf"), "cm\\tbnet\\nt31\\oemsetup.inf") &&
+          inst_pkg_rel(INST_FAM_95, "rdcunet.sys") == NULL &&
           inst_pkg_rel(INST_FAM_NT34, "rdcunet.inf") == NULL &&
-          inst_pkg_rel(INST_FAM_95, "rdcunet6.sys") == NULL &&
           inst_pkg_rel(INST_FAM_NT34, "rdcunet6.sys") == NULL,
-          "hosted form carries only the NDIS 5 image");
+          "older families carry their own native network pair");
     {
         static const struct {
             const char *File;
@@ -412,10 +406,14 @@ static void older_layout(void)
                     bad++;
                 }
             } else if (strncmp(rel, "cm\\tbnet\\", 9) == 0) {
-                /* Thunderbolt networking in the family's cm\tbnet\ (roadmap
-                 * task 18.10): its files alone. */
-                if (strchr(rel + 9, '\\') != NULL ||
-                    strncmp(rel + 9, "rdcunet", 7) != 0) bad++;
+                const char *leaf = rel + 9;
+                if (f == INST_FAM_95) {
+                    if (!is(leaf, "rdcun95.sys") && !is(leaf, "rdcun95.inf")) bad++;
+                } else if (!is(leaf, "rdcunet.sys") && !is(leaf, "oemsetup.inf") &&
+                           !is(leaf, "nt31\\rdcun31.sys") &&
+                           !is(leaf, "nt31\\oemsetup.inf")) {
+                    bad++;
+                }
             } else if (strncmp(rel, "cm\\", 3) == 0) {
                 /* The connection manager in the family's cm\: its files
                  * alone. */

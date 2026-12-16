@@ -1,5 +1,7 @@
 # The connection manager and Thunderbolt networking in 95\cm\ and nt3-4\cm\: readings
 
+The networking checks below describe the package layout through 0.1.7.0. The later packages carry the connection manager alone on Windows 95 and NT 3.1 to 4.0.
+
 Roadmap task 18.10 (maintainers: "Align in next release"): the connection manager (`rdcucmw.inf`, `rdcucm.sys`, and `rdcucmf.inx` on NT 3.1 to 4.0) moved from loose in `95\` and `nt3-4\` to `95\cm\` and `nt3-4\cm\`, and Thunderbolt networking (`rdcunetw.inf`, `rdcunet.sys`) moved from `USBDRV\network\95\` and `USBDRV\network\nt3-4\` to `95\cm\tbnet\` and `nt3-4\cm\tbnet\`. The installer's table `instPkgFiles` names the new places, the Windows 95 and NT routes read the files through it, and `scripts/make-packages.ps1` places them by it. These readings are emulator readings, each a single reading per leg and kit.
 
 ## What was run

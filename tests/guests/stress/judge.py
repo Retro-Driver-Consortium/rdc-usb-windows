@@ -28,6 +28,8 @@ STEPS = {1: ('hotplug',), 2: ('bot-copy',), 3: ('uas-copy',),
 PORTS = {'xhci': {'S1': '1.1', 'S2': '5.2', 'S3': '6', 'UAS': '1.3', 'LOADBOT': '5.2'},
          'ehci': {'S1': '1.2', 'S2': '1.3', 'S3': '2'}}
 RESTART_DISKS = ('S1', 'S2', 'S3', 'UAS')
+LOAD_CLOCK_SLACK_FRACTION = 0.10
+LOAD_CLOCK_SLACK_SECONDS = 60
 
 
 def read(path):
@@ -507,12 +509,13 @@ def modal_error(root, records):
     return None
 
 
-def storage_modal(root, records, boot, lines, number):
+def storage_modal(root, records, boot, lines, number, allowed=()):
     span = step_range(lines, number, allow_open=True)
     if not span:
         return False
     paths = [row.get('screenshot') for row in records
-             if row.get('event') == 'disk-error' and row.get('step') == number]
+             if row.get('event') == 'disk-error' and row.get('step') == number
+             and row.get('screenshot') not in allowed]
     for row in records:
         if row.get('event') == 'benchmark' and row.get('step') == number:
             paths.extend('screens/' + str(event.get('screenshot')) for event in
@@ -856,6 +859,71 @@ def load(root, host, lines, number, system):
     return None
 
 
+def load_duration(lines, minutes, host_times):
+    """Verify both native modes and bound the guest sum by the host receipt span."""
+    elapsed, passes, first, start, end = 0, 0, None, None, -1
+    for i, line in enumerate(lines):
+        if begin := re.fullmatch(r'E0 SD LOAD PASS BEGIN (\d+)', line):
+            if start is not None or int(begin[1]) != passes + 1:
+                return False
+            if first is None:
+                first = i
+            start = i
+        elif close := re.fullmatch(r'E0 SD LOAD PASS END (\d+) (\d+)', line):
+            if start is None or int(close[1]) != passes + 1 or int(close[2]) < elapsed:
+                return False
+            part = lines[start + 1:i]
+            if part.count('E0 SD LOADRC 0') != 1 or not all(
+                    marker(part, fr'UASLOAD END {mode} errors=0 verify=0 .+') for mode in ('buf', 'nb')):
+                return False
+            passes += 1
+            elapsed, start, end = int(close[2]), None, i
+    if (start is not None or elapsed < minutes * 60
+            or not marker(lines[end + 1:], 'COMPARE LOAD 3145728 2097152 OK')):
+        return False
+    if host_times is None:
+        return None
+    slack = elapsed * LOAD_CLOCK_SLACK_FRACTION + LOAD_CLOCK_SLACK_SECONDS
+    return host_times[end] - host_times[first] >= elapsed - slack
+
+
+def forced_replug(part, records, controller, first, unplugged):
+    sequence = ('COMPARE LOAD 3145728 2097152 OK', 'PULL BEGIN UAS', 'ASK UNPLUG UAS', 'PULL GONE UAS',
+                'PULL INTERRUPTED UAS', 'ASK PLUG UAS', 'COMPARE REPLUG 3145728 2097152 OK')
+    at = -1
+    for receipt in sequence:
+        try:
+            at = part.index('E0 SD ' + receipt, at + 1)
+        except ValueError:
+            return False
+        if receipt == 'ASK UNPLUG UAS' and unplugged.get(first + at) != 'indexed':
+            return False
+        if receipt == 'ASK PLUG UAS':
+            replug = at
+    tail = part[replug + 1:at]
+    return (len(plug(records, controller, 'UAS', 5000)) == 2
+            and uas_bound(tail, '98se'))
+
+
+def allowed_pull_errors(part, lines, records, first):
+    """Confine the disk-error allowance to the confirmed detach/replug interval."""
+    try:
+        pull = part.index('E0 SD PULL BEGIN UAS')
+        ask = part.index('E0 SD ASK UNPLUG UAS', pull + 1)
+    except ValueError:
+        return set()
+    index = sum(line.startswith('E0 ') for line in lines[:first + ask])
+    detached = [row.get('elapsed_s') for row in records if row.get('event') == 'unplug'
+                and row.get('device') == 'UAS' and row.get('serial_index') == index]
+    if len(detached) != 1 or type(detached[0]) not in (int, float):
+        return set()
+    replug = next((row['elapsed_s'] for row in records if row.get('event') == 'forced-replug'
+                   and type(row.get('elapsed_s')) in (int, float)), float('inf'))
+    return {row.get('screenshot') for row in records if row.get('event') == 'disk-error'
+            and row.get('step') == 8 and type(row.get('elapsed_s')) in (int, float)
+            and detached[0] <= row['elapsed_s'] < replug}
+
+
 def clean_uas_eject(lines):
     """Prove the same bound UAS disk and letter went away before the detach ask."""
     receipts = [line for line in lines if line.startswith((
@@ -1035,12 +1103,14 @@ def read_checks(leg, evidence_dir, flakes, result=None):
     unplugged = unplug_receipts(lines, records, PORTS[controller])
     rig_errors = [row['error'] for row in host if row['event'] == 'stop-observer-error'
                   and isinstance(row.get('error'), str)]
-    if timed_helper and done:
+    host_times = None
+    if (timed_helper and done) or leg.get('load_minutes'):
         try:
             receipts = timed_receipts(root / f'helper-{boot}.timed.tsv')
             if [line for _, line in receipts] != lines:
                 raise ValueError('helper receipt order differs from raw records')
-            if liveness(receipts)['stalled']:
+            host_times = [at for at, _ in receipts]
+            if timed_helper and done and liveness(receipts)['stalled']:
                 rig_errors.append('helper liveness gap reached 30 s')
         except (OSError, ValueError):
             rig_errors.append('missing or invalid timed helper receipts')
@@ -1114,15 +1184,28 @@ def read_checks(leg, evidence_dir, flakes, result=None):
                 rig_errors.append(detail)
         # Benchmark failure can precede a terminal guest marker.
         measure = load(root, records, part, number, system) if number in (8, 9) else None
+        forced = number == 8 and leg['id'] == '98se-load'
+        open_span = step_range(lines, number, allow_open=True) if forced else None
+        allowed = (allowed_pull_errors(lines[open_span.start:open_span.stop], lines, records, open_span.start)
+                   if open_span else ())
         disk_error = (system == '98se' and number in (2, 3, 8, 9)
-                      and storage_modal(root, records, boot, lines, number))
+                      and storage_modal(root, records, boot, lines, number, allowed))
+        if (forced and open_span and not part and 'E0 SD PULL BEGIN UAS' in lines[open_span.start:]
+                and any(row.get('event') == 'unplug' and row.get('device') == 'UAS' for row in records)):
+            checks[active[0]] = False
+            fail_reason = fail_reason or 'UAS forced removal or recovery did not complete'
         if disk_error:
             fail_reason = 'Disk Write Error (known issue 0061 family)'
         if number in (8, 9) and reported is False and fail_reason is None:
             if all(marker(part, fr'UASLOAD FAIL {mode} id=\d+ op=create off=0 bytes=0 error=3 elapsed=\d+')
                    for mode in ('buf', 'nb')):
                 fail_reason = f'{active[0]}: both file creates returned path not found (3)'
-        if reported is False or measure is False or disk_error:
+        timed_out = (leg.get('load_minutes') and number in (8, 9)
+                     and step_range(lines, number, allow_open=True).start
+                     and any(row.get('event') == 'load-timeout' and row.get('step') == number for row in records))
+        if timed_out:
+            fail_reason = fail_reason or f'{active[0]} timed out'
+        if reported is False or measure is False or disk_error or timed_out:
             checks.update(dict.fromkeys(active, False))
             continue
         if number == 5:
@@ -1170,12 +1253,24 @@ def read_checks(leg, evidence_dir, flakes, result=None):
         else:
             dev = 'UAS' if number == 8 else 'LOADBOT'
             proof = (measure and plug(records, controller, dev, 5000 if number == 8 else None)
-                     and marker(part, fr'GONE {dev} \d+s')
+                     and (forced or marker(part, fr'GONE {dev} \d+s'))
                      and (number != 8 or uas_bound(part, system)))
             if proof and number == 8 and leg.get('variant') == 'clean-load':
                 proof = (clean_uas_eject(part)
                          and dialog(root, records, 8, 'safe-remove', 'ret', '8-eject-UAS')
                          and unplugged.get(span.start + part.index('E0 SD ASK UNPLUG UAS')) == 'indexed')
+            if 'load_minutes' in leg:
+                times = host_times[span.start:span.stop] if host_times is not None else None
+                duration = load_duration(part, leg['load_minutes'], times)
+                if duration is False:
+                    checks[active[0]] = False
+                    fail_reason = fail_reason or f'{active[0]} failed the load duration check'
+                proof = proof and duration
+            if proof and forced:
+                proof = forced_replug(part, records, controller, span.start, unplugged)
+                if not proof:
+                    checks[active[0]] = False
+                    fail_reason = fail_reason or 'UAS forced removal or recovery unconfirmed'
         if proof:
             checks[active[0]] = True
     if freeze_rows and not frozen:

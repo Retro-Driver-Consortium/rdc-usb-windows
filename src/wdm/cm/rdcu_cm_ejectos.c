@@ -2329,10 +2329,10 @@ VOID CmEjectAsk(PCM_NHI nhi, BOOLEAN present, const UCHAR *bytes,
     check.EpochHi = nhi->QueryEpochHi;
     if (nhi->QueryLastBytes >= CM_Q_HDR_BYTES) {
         check.ContentGen =
-            (ULONG)nhi->QueryLast[CM_Q_O_CONTENT_GEN] |
-            ((ULONG)nhi->QueryLast[CM_Q_O_CONTENT_GEN + 1] << 8) |
-            ((ULONG)nhi->QueryLast[CM_Q_O_CONTENT_GEN + 2] << 16) |
-            ((ULONG)nhi->QueryLast[CM_Q_O_CONTENT_GEN + 3] << 24);
+            (ULONG)nhi->Big->QueryLast[CM_Q_O_CONTENT_GEN] |
+            ((ULONG)nhi->Big->QueryLast[CM_Q_O_CONTENT_GEN + 1] << 8) |
+            ((ULONG)nhi->Big->QueryLast[CM_Q_O_CONTENT_GEN + 2] << 16) |
+            ((ULONG)nhi->Big->QueryLast[CM_Q_O_CONTENT_GEN + 3] << 24);
     }
     member = cmEjMemberOf(nhi, ask.Member & 0xFFFFUL, TRUE);
     check.Member = (BOOLEAN)(member != XHCI_TBT_NO_MEMBER &&

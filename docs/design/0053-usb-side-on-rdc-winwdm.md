@@ -146,3 +146,18 @@ Decided (maintainers: "Align in next release", asked whether `95\cm\`, `95\cm\tb
 Where section 13 lists `rdcucm.sys` and `rdcucmw.inf` in both folders and `rdcucmf.inx` in `nt3-4\` alone, and its "Move under USBDRV" decision puts the USB networking files in `USBDRV\network\<family>\`, they are in the places above; the import-list check applies to the images there as to the rest.
 
 The older text stays as history.
+
+## Amendment for rdc-winwdm 1.4
+
+The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
+networking route before release. rdc-winwdm 1.4 has no NDIS host. The
+hosted miniport INF and package parts described here are retired.
+USB4 networking requires Windows 98 SE or later. The connection manager
+still serves Windows 95 and Windows NT 3.1 to 4.0.
+
+Setup removes the old miniport files on upgrade using the installed
+file records and the existing ownership checks. The hosted connection
+manager settings that enabled the miniport are retired. Verify that
+the older Setup routes no longer offer networking, that an upgrade
+removes the recorded files, and that the native routes still carry
+and offer the miniport.

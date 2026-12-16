@@ -128,7 +128,7 @@ const char *inst_w95_switches(const INST_OPTS *o)
         o->Eject || o->To[0] != '\0' ||
         o->From[0] != '\0') {
         return "Cannot continue: on Windows 95 Setup takes only /uninstall, "
-               "/list, /yes,\n/thunderbolt, /defaults, /force, /nopause, /log, /set, /rdcupfw, /nordcupfw and "
+               "/list, /yes,\n/thunderbolt, /tbnet, /notbnet, /defaults, /force, /nopause, /log, /set, /rdcupfw, /nordcupfw and "
                "the controller switches /uhci,\n/ohci, /ehci and /xhci (and "
                "their /no forms), and /audio and /noaudio.\n";
     }
@@ -661,6 +661,12 @@ int inst_w95_cm_plan(W95_CTL *c, int n, int include, STK_BOX *box)
     return count;
 }
 
+int inst_w95_nocm(const W95_CTL *c)
+{
+    return (c->DevLoader[0] != '\0' || c->Service[0] != '\0') ?
+        INST_DI_NOCM : 0;
+}
+
 int inst_w95_nocopy(int type, const int done[W95_INFS])
 {
     return inst_di_nocopy(1, done[inst_w95_slot(type)], 0);
@@ -883,6 +889,7 @@ int inst_w95_own_name(const char *name)
            eq_nocase(name, "rdcuprnw.inf") ||
            eq_nocase(name, "rdcuprn.sys") || eq_nocase(name, "rdcuprmn.dll") ||
            eq_nocase(name, "rdcunetw.inf") || eq_nocase(name, "rdcunet.sys") ||
+           eq_nocase(name, "rdcun95.inf") || eq_nocase(name, "rdcun95.sys") ||
            eq_nocase(name, "rdcumscw.inf") || eq_nocase(name, "rdcumsiw.inf") ||
            eq_nocase(name, "rdcumsio.inf") ||
            eq_nocase(name, "rdcumsc.sys") || eq_nocase(name, "rdcumsio.pdr");

@@ -18,8 +18,8 @@ with the candidate's disk bridge.
 | xp-xhci | XP SP3, local WHPX | qemu-xhci, dual hub, all stress steps |
 | xp-ehci | XP SP3, local WHPX | usb-ehci and the USB2 hub |
 | 98se-load-clean | 98 SE, TCG | Required UAS and Bulk-Only benchmark with Safely Remove before UAS detach |
-| 98se-load | 98 SE, TCG | Explicit-only diagnostic with forced UAS detach |
-| xp-load | XP SP3, local WHPX | Optional UAS and Bulk-Only benchmark |
+| 98se-load | 98 SE, TCG | Required UAS and Bulk-Only load with forced UAS detach and recovery |
+| xp-load | XP SP3, local WHPX | Required UAS and Bulk-Only benchmark |
 | xp-ehci-dump | XP SP3, local WHPX | Optional xp-ehci with a kept crash dump |
 | xp-ehci-verifier | XP SP3, local WHPX | Optional xp-ehci-dump with Driver Verifier |
 | xp-ehci-inbox | XP SP3, local WHPX | Optional steps 1, 2 and 4 on the inbox usbehci |
@@ -57,9 +57,17 @@ Each load leg uses separate 2 GiB FAT32 disks behind the hub. Windows
 98 SE tries CrystalDiskMark 2.2 9x at 100 MB. After it exits, the native
 helper runs without a dialog and supplies the fallback if CrystalDiskMark
 could not start a measurement. XP runs the native helper directly. The
-helper exercises buffered and unbuffered I/O at 100 MiB. Each disk receives
-a post-load copy and compare. The default gate requires 98se-load-clean.
-XP load remains optional.
+helper repeats the existing buffered and unbuffered 100 MiB passes on
+each disk until it has accumulated at least 30 minutes on the guest
+clock. The judge checks the pass receipts and the post-load copy and
+compare. All three load legs are required.
+
+Set a leg's `load_minutes` in `suite.json` to increase the guest duration
+and raise `max_minutes` with it. At the default, the 98 SE queue budget
+is 300 host minutes per leg and XP has 240. The 98 SE budget estimates
+up to three host minutes per guest minute for each of the two disks,
+with the rest reserved for setup, CrystalDiskMark, the final passes,
+removal and shutdown. Actual TCG timings need a guest run.
 
 Select both 98 SE variants with `--legs 98se-load,98se-load-clean`.
 After the copy and compare, the clean leg runs the candidate Tree's
@@ -68,8 +76,18 @@ confirmed dialog, exit zero and disappearance of the original drive
 letter before sending QEMU `device_del`. The site must provide
 `tools.treeleg` for this leg alongside `tools.uasload`.
 
-The forced-removal leg `98se-load` has its own PASS or FAIL and is
-nonblocking. It reports the guest-wide `VFAT\DirtyData` counter before
+After the timed load and first comparison, `98se-load` starts another
+100 MiB pass and forces removal while I/O is active. The worker must
+return from the interrupted I/O, the disk must mount again with the
+candidate UAS driver, and a fresh copy and comparison must pass. The
+recovered disk stays attached through shutdown. A hang, stop or failed
+recovery blocks the release. A recognized Disk Write Error between QEMU's
+confirmed forced detach and the replug is recorded and can be dismissed
+with Escape after a live screen check. A Disk Write Error outside that
+confirmed pull window fails the leg and requires a known-issue
+decision at the cut. Only the 98 SE text screen is matched. See [issue 0061 - Windows 98 SE, USB 2.0 (EHCI): first
+write to a USB stick right after it mounts can fail](../../../docs/issues/0061-w98se-ehci-first-write-after-mount.md).
+The leg reports the guest-wide `VFAT\DirtyData` counter before
 UAS attaches and just before requesting QEMU detach. The readings in bytes
 and host receipt-to-detach time are in `result.json` under `removal_dirty`.
 The judge and repeat report verify the readings from the timed helper
@@ -322,6 +340,12 @@ starting a guest. The XP Tree restart confirmation and benchmark use OCR.
 The 98 SE disk-write error matches the title and body through "drive"
 and reads the letter separately with OCR. The active caption and expected
 layout must match before input.
+
+The measured boots of 98se-ehci, 98se-xhci, xp-ehci and xp-xhci record
+timestamped QEMU Bulk-Only Transport events in `msd-trace-<boot>.log`.
+Run `python msd_timing.py <log> [<log> ...]` for command counts, data bytes,
+trace span and separate read and write timings for commands of at least
+4096 bytes. Add `--json` for the same report as JSON.
 
 ### XP load evidence
 

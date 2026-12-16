@@ -36,6 +36,19 @@
 #include "xhci_stage.h"
 #include "rdcu_verpk.h"
 #include "rdculvl.h"
+/* The start-failure record's builder (design record 0261). */
+#define RDCU_SFR_BUILDER
+#include "rdcu_sfr.h"
+
+/* The record names the core's InitStep values it tells steps by, restated
+ * there so the USB Tree needs no core header; held to the core's here. */
+XHCI_C_ASSERT(sfr_init_cap_sanity,
+              RDCU_SFR_INIT_CAP_SANITY == XHCI_INIT_STEP_CAP_SANITY);
+XHCI_C_ASSERT(sfr_init_cap_decode,
+              RDCU_SFR_INIT_CAP_DECODE == XHCI_INIT_STEP_CAP_DECODE);
+XHCI_C_ASSERT(sfr_init_handoff, RDCU_SFR_INIT_HANDOFF == XHCI_INIT_STEP_HANDOFF);
+XHCI_C_ASSERT(sfr_init_halt, RDCU_SFR_INIT_HALT == XHCI_INIT_STEP_HALT);
+XHCI_C_ASSERT(sfr_init_reset, RDCU_SFR_INIT_RESET == XHCI_INIT_STEP_RESET);
 
 /* The resource mask XhciInitController holds the start to
  * (XhciResourcesRequired) is the adapter's, rdc-usb-core's xhci_adapt.c,
@@ -468,6 +481,9 @@ static VOID hcdPerfStart(PHCD_CONTROLLER hc)
     ULONG value, i;
     NTSTATUS status;
     PUCHAR p;
+    KIRQL oldIrql;
+    XHCI_XSTAT_STAMP first, last;
+    XHCI_XSTAT_TIME calibration = {0};
 
     value = 0;
     status = hcdReadDword(hc, L"RdcUsbUasPerf", &value);
@@ -490,6 +506,23 @@ static VOID hcdPerfStart(PHCD_CONTROLLER hc)
     if (hc->PerfSeq == 0) {
         hc->PerfSeq = hc->PerfCadence.LastWrite;
     }
+    p = (PUCHAR)&hc->PerfStages;
+    for (i = 0; i < sizeof(hc->PerfStages); i++) {
+        p[i] = 0;
+    }
+    /* Keep the calibration on one CPU and the stamps back to back. */
+    KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
+    HcdTscStamp(&first);
+    for (i = 0; i < HCD_PERF_STAMP_READS; i++) {
+        HcdTscStamp(&last);
+    }
+    KeLowerIrql(oldIrql);
+    HcdPerfMeasure(&calibration, &hc->PerfStages.Discarded,
+                   &hc->PerfStages.Crossed, &first, &last);
+    if (calibration.Count != 0) {
+        hc->PerfStages.StampTicks = calibration.SumLo / HCD_PERF_STAMP_READS;
+        hc->PerfStages.StampReads = HCD_PERF_STAMP_READS;
+    }
 }
 
 /* Read the running counters. Takes the controller lock and then XferLock
@@ -510,6 +543,7 @@ static VOID hcdPerfRead(PHCD_CONTROLLER hc, HCD_PERF_REPORT *r)
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     KeAcquireSpinLock(&hc->XferLock, &xferIrql);
     r->Perf = hc->Perf;
+    r->Stages = hc->PerfStages;
     KeReleaseSpinLock(&hc->XferLock, xferIrql);
     r->Bounced = hc->UxBounced;
     r->Mode = c->IntrMode;
@@ -2892,6 +2926,7 @@ static NTSTATUS hcdParseResources(PHCD_CONTROLLER hc, PIRP irp)
     ULONG i;
 
     hc->HaveMemory = 0;
+    hc->BarRaw.QuadPart = 0;
     hc->HaveInterrupt = 0;
     /* A start granted no line (task 47.33's NT 5 copy) keeps nothing of
      * an earlier start's. */
@@ -2916,6 +2951,7 @@ static NTSTATUS hcdParseResources(PHCD_CONTROLLER hc, PIRP irp)
     raw = stack->Parameters.StartDevice.AllocatedResources;
     if (translated == NULL || raw == NULL || translated->Count == 0 ||
         raw->Count == 0) {
+        hc->SfrStep = RDCU_SFR_STEP_RES_NONE;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     list = &translated->List[0].PartialResourceList;
@@ -2982,6 +3018,7 @@ static NTSTATUS hcdParseResources(PHCD_CONTROLLER hc, PIRP irp)
     /* An interrupt is no longer required here: the delivery's decision
      * says what its absence means (hcdSettleDelivery). */
     if (!hc->HaveMemory) {
+        hc->SfrStep = RDCU_SFR_STEP_RES_NO_MEMORY;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     return STATUS_SUCCESS;
@@ -3427,7 +3464,7 @@ static VOID hcdIntxEnable(PHCD_CONTROLLER hc)
 static LONG g3DeadDeclineLogged;
 #endif
 
-static ULONG hcdQueueDrain(PHCD_CONTROLLER hc);
+static ULONG hcdQueueDrain(PHCD_CONTROLLER hc, PVOID Arg1, PVOID Arg2);
 
 /* IRQL: DIRQL. XhciIsr is the miniport's one-shot ISR, unchanged: it claims
  * on USBSTS.EINT, acknowledges and returns, and the DPC drains.
@@ -3439,6 +3476,8 @@ static ULONG hcdQueueDrain(PHCD_CONTROLLER hc);
 static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context)
 {
     PHCD_CONTROLLER hc;
+    XHCI_XSTAT_STAMP isr;
+    PVOID arg1, arg2;
 
     UNREFERENCED_PARAMETER(Interrupt);
 
@@ -3470,9 +3509,15 @@ static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context)
         return FALSE;
     }
 #endif
+    arg1 = arg2 = NULL;
+    if (hc->PerfEnabled) {
+        HcdTscStamp(&isr);
+        arg1 = (PVOID)(ULONG_PTR)isr.Lo;
+        arg2 = (PVOID)(ULONG_PTR)HcdPerfPackIsr(&isr);
+    }
     /* An existing kick's insertion arguments survive coalescing. */
     (VOID)InterlockedExchange((PLONG)&hc->InterruptOwed, 1);
-    (VOID)hcdQueueDrain(hc);
+    (VOID)hcdQueueDrain(hc, arg1, arg2);
     return TRUE;
 }
 
@@ -3981,8 +4026,8 @@ static NTSTATUS hcdConnect(PHCD_CONTROLLER hc)
     return STATUS_SUCCESS;
 }
 
-/* IsrDpc's SystemArgument1 when hcdRearmPeek queued it; every other
- * insertion passes NULL. */
+/* IsrDpc's arguments identify a re-arm peek when argument 1 is this
+ * marker and argument 2 is NULL. A measured ISR can pass both words. */
 #define HCD_DRAIN_FROM_PEEK ((PVOID)(ULONG_PTR)1)
 
 #define HCD_DEFER_RUN   1UL
@@ -3990,6 +4035,7 @@ static NTSTATUS hcdConnect(PHCD_CONTROLLER hc)
 #define HCD_DEFER_PEEK  4UL
 
 static VOID hcdRearmPeek(PHCD_CONTROLLER hc);
+static VOID hcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work, PULONG Events);
 
 /* IRQL: DISPATCH_LEVEL. The event drain, with the interrupter re-armed as
  * usbport's InterruptDpc(ext, TRUE) asked. A port change wakes the thread,
@@ -4003,11 +4049,20 @@ static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
     PHCD_CONTROLLER hc;
     ULONG work;
     LONG interruptOwed;
+    KIRQL oldIrql;
+    ULONG events;
+    PULONG measuredEvents;
+    XHCI_XSTAT_STAMP isr, dpc;
 
     UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(Arg2);
 
     hc = (PHCD_CONTROLLER)Context;
+    measuredEvents = NULL;
+    if (hc->PerfEnabled && Arg2 != NULL) {
+        HcdTscStamp(&dpc);
+        events = 0;
+        measuredEvents = &events;
+    }
     interruptOwed = InterlockedExchange((PLONG)&hc->InterruptOwed, 0);
     /* Mode 4's brake of strategy 1, latched before the drain (record 15
      * section 4.5.6); nothing unless the routine tripped it. */
@@ -4041,10 +4096,19 @@ static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
         work = HCD_DEFER_JUDGE;
         /* The poller peeks in the deferred entry. For interrupt delivery,
          * only an interrupt can ask for the re-arm peek. */
-        if (interruptOwed != 0 && Arg1 != HCD_DRAIN_FROM_PEEK) {
+        if (interruptOwed != 0 && (Arg1 != HCD_DRAIN_FROM_PEEK || Arg2 != NULL)) {
             work |= HCD_DEFER_PEEK;
         }
-        HcdCtlDeferredRun(hc, work);
+        hcdCtlDeferredRun(hc, work, measuredEvents);
+    }
+    if (measuredEvents != NULL) {
+        KeAcquireSpinLock(&hc->XferLock, &oldIrql);
+        HcdPerfSample(&hc->PerfStages.Events, events);
+        HcdPerfUnpackIsr(&isr, (ULONG)(ULONG_PTR)Arg1, (ULONG)(ULONG_PTR)Arg2,
+                         &dpc);
+        HcdPerfMeasure(&hc->PerfStages.IsrDpc, &hc->PerfStages.Discarded,
+                       &hc->PerfStages.Crossed, &isr, &dpc);
+        KeReleaseSpinLock(&hc->XferLock, oldIrql);
     }
     (VOID)InterlockedDecrement((PLONG)&hc->DpcsInFlight);
 }
@@ -4062,10 +4126,11 @@ static VOID NTAPI hcdIsrDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
  * Takes DeferLock to pass work and the controller lock for post-drain
  * work, never either lock across the deferred entry.
  */
-VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
+static VOID hcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work, PULONG Events)
 {
     KIRQL oldIrql;
-    ULONG lost;
+    ULONG lost, before;
+    ULONG *transferEvents;
 
     Work |= HCD_DEFER_RUN;
     KeAcquireSpinLock(&hc->DeferLock, &oldIrql);
@@ -4076,6 +4141,11 @@ VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
     }
     hc->DeferRunning = 1;
     KeReleaseSpinLock(&hc->DeferLock, oldIrql);
+    if (Events != NULL) {
+        transferEvents = &hc->Core->Hc.EventCounts[
+            XHCI_EVENT_TYPE_INDEX(XHCI_TRB_TYPE_TRANSFER_EVENT)];
+        before = *transferEvents;
+    }
     for (;;) {
         RdcuCtlDeferred(hc->Ctl);
         /* Mode 4's judge counts ISR-DPC drains that took events with no
@@ -4092,6 +4162,9 @@ VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
         KeAcquireSpinLock(&hc->DeferLock, &oldIrql);
         Work = hc->DeferOwed;
         if (Work == 0) {
+            if (Events != NULL) {
+                *Events = *transferEvents - before;
+            }
             hc->DeferRunning = 0;
             KeReleaseSpinLock(&hc->DeferLock, oldIrql);
             return;
@@ -4099,6 +4172,12 @@ VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
         hc->DeferOwed = 0;
         KeReleaseSpinLock(&hc->DeferLock, oldIrql);
     }
+}
+
+/* IRQL: DISPATCH_LEVEL; no spin lock held. Takes the deferred gate's locks. */
+VOID HcdCtlDeferredRun(PHCD_CONTROLLER hc, ULONG Work)
+{
+    hcdCtlDeferredRun(hc, Work, NULL);
 }
 
 /* --------------------------------------------------------------------- */
@@ -4256,10 +4335,10 @@ static ULONG hcdDrainAdmitted(PHCD_CONTROLLER hc)
  * calls it there). Takes no lock of its own; the caller may hold the
  * interrupt object's lock, a lock of the contract or none (RdcuSvcKick's
  * rule). */
-static ULONG hcdQueueDrain(PHCD_CONTROLLER hc)
+static ULONG hcdQueueDrain(PHCD_CONTROLLER hc, PVOID Arg1, PVOID Arg2)
 {
     (VOID)InterlockedIncrement((PLONG)&hc->DpcsInFlight);
-    if (hc->DpcClosed || !KeInsertQueueDpc(&hc->IsrDpc, NULL, NULL)) {
+    if (hc->DpcClosed || !KeInsertQueueDpc(&hc->IsrDpc, Arg1, Arg2)) {
         (VOID)InterlockedDecrement((PLONG)&hc->DpcsInFlight);
         return 0;
     }
@@ -4278,7 +4357,7 @@ static ULONG hcdQueueDrain(PHCD_CONTROLLER hc)
  */
 void RdcuSvcKick(RDCU_HOST *host)
 {
-    (VOID)hcdQueueDrain((PHCD_CONTROLLER)host);
+    (VOID)hcdQueueDrain((PHCD_CONTROLLER)host, NULL, NULL);
 }
 
 /*
@@ -4296,7 +4375,7 @@ void RdcuSvcKick(RDCU_HOST *host)
 VOID HcdThreadWakeRaised(PHCD_CONTROLLER hc)
 {
     (VOID)InterlockedExchange((PLONG)&hc->WakeOwed, 1);
-    (VOID)hcdQueueDrain(hc);
+    (VOID)hcdQueueDrain(hc, NULL, NULL);
 }
 
 /*
@@ -4315,7 +4394,7 @@ VOID HcdThreadWakeRaised(PHCD_CONTROLLER hc)
 VOID HcdCancelRaised(PHCD_CONTROLLER hc)
 {
     (VOID)InterlockedExchange((PLONG)&hc->CancelOwed, 1);
-    (VOID)hcdQueueDrain(hc);
+    (VOID)hcdQueueDrain(hc, NULL, NULL);
 }
 
 /*
@@ -5492,6 +5571,11 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
      * nothing of an earlier lifetime bars or fails this one. */
     HcdMsg4StartReset(hc);
 
+    /* Design record 0261: the step a failure below is recorded as, each
+     * failure naming its own; a failure that names none is "other". */
+    hc->SfrStep = RDCU_SFR_STEP_OTHER;
+    hc->SfrDetail = RDCU_SFR_AT_UNKNOWN;
+    hc->SfrDetail2 = 0;
     status = hcdParseResources(hc, irp);
     if (!NT_SUCCESS(status)) {
         return status;
@@ -5500,12 +5584,15 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
      * or connected. */
     status = hcdSettleDelivery(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrStep = hc->HaveInterrupt ? RDCU_SFR_STEP_DELIVERY
+                                        : RDCU_SFR_STEP_RES_NO_INT;
         hcdLogRefused(hc);
         return status;
     }
 
     hc->BarVa = MmMapIoSpace(hc->BarTranslated, hc->BarLength, MmNonCached);
     if (hc->BarVa == NULL) {
+        hc->SfrStep = RDCU_SFR_STEP_MAP;
         hcdRelease(hc);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -5513,6 +5600,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     hcdReadEventRing(hc);
     status = HcdDmaOpen(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrStep = RDCU_SFR_STEP_DMA;
         hcdRelease(hc);
         return status;
     }
@@ -5549,6 +5637,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     /* The core opens its pool after reset, using these mapping resources. */
     status = HcdStageOpen(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrStep = RDCU_SFR_STEP_DMA;
         hcdRelease(hc);
         return status;
     }
@@ -5573,6 +5662,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
      * (hcdConnect), so what reads the delivery follows it. */
     status = hcdConnect(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrStep = RDCU_SFR_STEP_CONNECT;
         /* Mode 3's message not connected (record 15 revision 7) is
          * recorded first; a line connection's own failure is as before. */
         if (hc->PollDelivery == XHCI_POLL_DELIVERY_NONE) {
@@ -5643,6 +5733,12 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
                      ? STATUS_INSUFFICIENT_RESOURCES
                      : (!NT_SUCCESS(hc->CtlStepStatus) ? hc->CtlStepStatus
                                                        : STATUS_UNSUCCESSFUL);
+        /* Design record 0261: the core's own word of where its
+         * initialisation stopped (rdc-usb-core's xhci.h, InitStep and
+         * InitStatus), which the start-failure record names. */
+        hc->SfrStep = RDCU_SFR_STEP_OF_INIT(ext->InitStep);
+        hc->SfrDetail = ext->InitStep;
+        hc->SfrDetail2 = ext->InitStatus;
         hcdPswEnd(hc);
         /* A start that failed gives the controller back to its firmware
          * after the release (question 1585). */
@@ -5695,6 +5791,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
         if (late != 0) {
             XhciLogNote(ext, "qemu.start.faillate",
                         (hc->SuspCb != NULL) ? 1UL : 0UL);
+            hc->SfrDetail = RDCU_SFR_AT_TEST;
             hc->HandBackOwed = 1;
             hcdStopBody(hc);
             return STATUS_UNSUCCESSFUL;
@@ -5707,6 +5804,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
      * start is stopped. */
     status = HcdMsg4NoOpSeen(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrDetail = RDCU_SFR_AT_NOOP;
         hcdLogRefused(hc);
         hc->HandBackOwed = 1;
         hcdStopBody(hc);
@@ -5714,6 +5812,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     }
     status = hcdThreadStart(hc);
     if (!NT_SUCCESS(status)) {
+        hc->SfrDetail = RDCU_SFR_AT_THREAD;
         hc->HandBackOwed = 1;
         hcdStopBody(hc);
         return status;
@@ -5892,6 +5991,169 @@ NTSTATUS HcdStartController(PHCD_CONTROLLER hc, PIRP irp)
         HcdUstorControllerStart(hc);
     }
     return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* The start-failure record (design record 0261)                       */
+/* ------------------------------------------------------------------ */
+
+#define HCD_SFR_VALUE           L"RdcUsbStartFailure"
+
+typedef struct _HCD_SFR_READ {
+    ULONG Present;
+    ULONG Binary;               /* a REG_BINARY                            */
+    ULONG Total;                /* the value's whole length                */
+    ULONG Length;               /* the bytes copied into Data              */
+    UCHAR Data[RDCU_SFR_O_STEP + 4];
+} HCD_SFR_READ, *PHCD_SFR_READ;
+
+/* The value's first bytes (RdcuSfrNeedsClear judges them). IRQL:
+ * PASSIVE_LEVEL. Takes no lock; the caller holds no spin
+ * lock (RtlQueryRegistryValues calls it). */
+static NTSTATUS NTAPI hcdSfrTake(PWSTR ValueName, ULONG ValueType,
+                                 PVOID ValueData, ULONG ValueLength,
+                                 PVOID Context, PVOID EntryContext)
+{
+    PHCD_SFR_READ r;
+    PUCHAR from;
+    ULONG n;
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(ValueName);
+    UNREFERENCED_PARAMETER(Context);
+
+    r = (PHCD_SFR_READ)EntryContext;
+    if (!XhciRegCallSeen(ValueType, ValueLength)) {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    r->Present = 1;
+    n = (ValueData != NULL) ? ValueLength : 0;
+    if (n > sizeof(r->Data)) {
+        n = sizeof(r->Data);
+    }
+    from = (PUCHAR)ValueData;
+    for (i = 0; i < n; i++) {
+        r->Data[i] = from[i];
+    }
+    r->Length = n;
+    r->Total = (ValueData != NULL) ? ValueLength : 0;
+    r->Binary = (ValueType == REG_BINARY) ? 1UL : 0UL;
+    return STATUS_SUCCESS;
+}
+
+/*
+ * rdcu_hcd.h: the record of this start's outcome. A failure writes the
+ * step the start recorded (hc->SfrStep, set where it failed), its status
+ * and codes, the resources the start was given where it read them (none
+ * for a refusal before the resources), the driver's version and the
+ * count of this device object's failed starts in a row. A success reads the value
+ * first and writes the cleared record only over a failure record (or a
+ * value it does not recognise), so a machine whose controllers never
+ * failed sees no write. A key that will not open, or a write that fails,
+ * changes nothing of the start; the outcome is noted in the log. IRQL:
+ * PASSIVE_LEVEL, the PnP start's thread, before the start IRP completes,
+ * so no removal can delete the extension under it. Takes no lock of its
+ * own (XhciLogNote takes the controller lock and lets it go); the caller
+ * holds no spin lock (registry calls).
+ */
+VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status)
+{
+    RTL_QUERY_REGISTRY_TABLE table[2];
+    HCD_SFR_READ read;
+    RDCU_SFR_IN in;
+    UCHAR rec[RDCU_SFR_BYTES];
+    UNICODE_STRING name;
+    HANDLE key;
+    NTSTATUS written;
+    PUCHAR p;
+    ULONG failed;
+    ULONG res;
+    ULONG i;
+
+    failed = NT_SUCCESS(status) ? 0UL : 1UL;
+    /* The count is of failed starts in a row, counted before any registry
+     * call, so a failure whose record was not written still counts. */
+    if (failed) {
+        hc->SfrAttempts++;
+    } else {
+        hc->SfrAttempts = 0;
+    }
+    if (!NT_SUCCESS(IoOpenDeviceRegistryKey(hc->Pdo, PLUGPLAY_REGKEY_DRIVER,
+                                            KEY_READ | KEY_WRITE, &key))) {
+        XhciLogNote(&hc->Core->Hc, "start.sfr.key", failed);
+        return;
+    }
+    if (!failed) {
+        p = (PUCHAR)table;
+        for (i = 0; i < sizeof(table); i++) {
+            p[i] = 0;
+        }
+        read.Present = 0;
+        read.Binary = 0;
+        read.Total = 0;
+        read.Length = 0;
+        table[0].QueryRoutine = hcdSfrTake;
+        table[0].Flags =
+            RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_NOEXPAND;
+        table[0].Name = (PWSTR)HCD_SFR_VALUE;
+        table[0].EntryContext = &read;
+        (VOID)RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)key, table,
+                                     NULL, NULL);
+        if (!read.Present ||
+            !RdcuSfrNeedsClear(read.Data, read.Length, read.Total,
+                               (int)read.Binary)) {
+            (VOID)ZwClose(key);
+            return;
+        }
+    }
+    p = (PUCHAR)&in;
+    for (i = 0; i < sizeof(in); i++) {
+        p[i] = 0;
+    }
+    in.Driver = RDCU_SFR_DRV_XHCI;
+    in.DriverVersion = XHCI_VER_PACKED;
+    in.Step = failed ? hc->SfrStep : RDCU_SFR_STEP_NONE;
+    in.Status = (ULONG)status;
+    in.Attempt = hc->SfrAttempts;
+#if defined(XHCI_FLAVOUR_QEMU)
+    in.Flags = RDCU_SFR_F_TEST;
+#endif
+    if (failed) {
+        in.Detail = hc->SfrDetail;
+        in.Detail2 = hc->SfrDetail2;
+    }
+    /* The resources this start read (hcdParseResources): none for a
+     * refusal before them, whose fields still hold an earlier start's. */
+    res = failed && hc->SfrStep != RDCU_SFR_STEP_LOWER &&
+          hc->SfrStep != RDCU_SFR_STEP_REFUSED &&
+          hc->SfrStep != RDCU_SFR_STEP_RES_NONE;
+    if (res && hc->HaveMemory) {
+        in.BarLow = hc->BarRaw.LowPart;
+        in.BarHigh = (ULONG)hc->BarRaw.HighPart;
+        in.BarLength = hc->BarLength;
+        in.Flags |= RDCU_SFR_F_MEMORY;
+    }
+    /* The grant as the raw descriptor gave it, not the delivery chosen
+     * from it (a message grant may have fallen back to polling): a
+     * message grant's Level packs its count (hcdParseResources), so the
+     * count is recorded in its place. */
+    if (res && hc->IntRaw.Count != 0) {
+        in.IntVector = hc->IntVector;
+        in.Flags |= RDCU_SFR_F_INTERRUPT;
+        if ((hc->IntRaw.Flags & CM_RESOURCE_INTERRUPT_MESSAGE) != 0) {
+            in.Flags |= RDCU_SFR_F_MESSAGE;
+            in.IntLevel = hc->MsgRawCount;
+        } else {
+            in.IntLevel = hc->IntRaw.Level;
+        }
+    }
+    RdcuSfrBuild(rec, &in);
+    RtlInitUnicodeString(&name, HCD_SFR_VALUE);
+    written = ZwSetValueKey(key, &name, 0, REG_BINARY, (PVOID)rec,
+                            RDCU_SFR_BYTES);
+    (VOID)ZwClose(key);
+    XhciLogNote(&hc->Core->Hc, "start.sfr",
+                in.Step | (NT_SUCCESS(written) ? 0UL : 0x80000000UL));
 }
 
 /* The stop's flush carries the counter block, and it is the last: the

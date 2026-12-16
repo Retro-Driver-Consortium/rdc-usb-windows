@@ -241,6 +241,8 @@ def sd_config(args):
         config.append('safe-remove-uas')
     if args.leg == '98se-load':
         config.append('sample-dirty-uas')
+    if args.load:
+        config.append(str(args.leg_row['load_minutes'] * 60))
     return config
 
 
@@ -249,8 +251,25 @@ def stage_stress(reading):
     medium = Path(reading.medium)
     name, helper, cdm_dir = tool_sources(args)
     shutil.copyfile(helper, medium / name)
-    if args.leg == '98se-load' and (probe := dirty_tool(args.settings)):
-        shutil.copyfile(probe, medium / 'SDDIRTY.EXE')
+    if args.leg == '98se-load':
+        # COMMAND.COM reports the asynchronous pass exit without WSH Exec.
+        batch_file(medium / 'SDPULL.BAT', [
+            '@echo off',
+            r'%1UASLOAD.EXE %2 100 both C:\E0\PULL.LOG',
+            'if errorlevel 2 goto failed',
+            'if errorlevel 1 goto interrupted',
+            r'echo complete>C:\E0\PULL.TMP',
+            'goto publish',
+            ':interrupted',
+            r'echo interrupted>C:\E0\PULL.TMP',
+            'goto publish',
+            ':failed',
+            r'echo failed>C:\E0\PULL.TMP',
+            ':publish',
+            r'ren C:\E0\PULL.TMP PULL.DON',
+        ])
+        if probe := dirty_tool(args.settings):
+            shutil.copyfile(probe, medium / 'SDDIRTY.EXE')
     if args.variant == 'clean-load':
         shutil.copyfile(tree_tool(args.settings), medium / 'TREELEG.EXE')
     if args.guest == 'xp':

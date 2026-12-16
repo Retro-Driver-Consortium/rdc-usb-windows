@@ -1,6 +1,6 @@
 # scripts/settings
 
-The settings check's exemption list, `exemptions.allow` (maintainers: "Exemption list, each justified"). `scripts/check-settings.ps1` holds every value a driver reads to two requirements: its driver's installation file writes it, on every target that file installs on, and `docs/using/` documents it (`AGENTS.md`; `scripts/README.md`, "The settings check"). A row here lifts the first requirement, or narrows it, for one value of one driver, with its reason; nothing lifts the second. Each row names one value: no row covers a family of names, so that each value is justified, documented and checked on its own, and a value added later needs a row of its own.
+The settings check's exemption list, `exemptions.allow` (maintainers: "Exemption list, each justified"). `scripts/check-settings.ps1` holds every value a driver reads to two requirements: its driver's installation file writes it, on every target that file installs on, and `docs/using/` documents it (`AGENTS.md`; `scripts/README.md`, "The settings check"). Each exemption gives the reason for one value of one driver and points to its documentation. The native NT QEMU startup outputs use `docs/testing/`. Each new exemption needs its own row.
 
 ## Format
 
@@ -9,7 +9,7 @@ ASCII with CRLF line endings, as every tracked file. One row per line; blank lin
 ```
 self-written | FOLDER | VALUE | KEY     | SOURCE FILE | DOCS PAGE | reason
 targets      | FOLDER | VALUE | TARGETS | DOCS PAGE   | reason
-test-build   | FOLDER | VALUE | DOCS PAGE | reason
+test-build   | FOLDER[:BUILD SUBFOLDER] | VALUE | DOCS PAGE | reason
 host-answered | FOLDER | VALUE | SOURCE FILE | DOCS PAGE | reason
 program-written | FOLDER | VALUE | PROGRAM SOURCE FILE | DOCS PAGE | reason
 other-driver | FOLDER | VALUE | OTHER FOLDER | DOCS PAGE | reason
@@ -17,7 +17,7 @@ other-driver | FOLDER | VALUE | OTHER FOLDER | DOCS PAGE | reason
 
 - `FOLDER`: the driver, the folder under `src/` that holds its installation file, with forward slashes, as `src/wdm`. A `self-written` or `program-written` row may name a folder that holds none (a driver the installer installs, as `src/vxd/pfw`); that folder is then a driver, and each value read in it needs a row.
 - `VALUE`: the setting's name, `RdcUsb` and the rest, as the source spells it. It is matched without case, as the registry matches it.
-- `DOCS PAGE`: the page under `docs/using/` (a `.md` or `.txt` file) that documents the value, as `docs/using/settings.md`. It must exist and name the value whole.
+- `DOCS PAGE`: the page under `docs/using/` (a `.md` or `.txt` file) that documents the value, as `docs/using/settings.md`. The native NT QEMU startup outputs may name a page under `docs/testing/` in their `self-written` rows. The page must exist and name the value whole.
 - The reason: why the exemption holds, in a sentence a maintainer can check.
 
 ### self-written: a value the driver writes itself
@@ -40,6 +40,10 @@ A value read only by the test build (the `qemu` flavour, never published) is wri
 
 - `VALUE` must be a test-build name: `RdcUsbQemu` and the rest, spelt so (`AGENTS.md`: `RdcUsbQemu...` for the test build's values). A row for any other name is malformed.
 - The check requires that the release build cannot read the value: every read the check follows of it (`scripts/README.md`, "The settings check") passes through code compiled in the qemu flavour alone (inside `#if defined(XHCI_FLAVOUR_QEMU)`), at the read or at a call on the way to it; there is one such read at least; every spelling of the name is in such code, or is handed whole to a function of the driver's own every way on from which passes through such code; the folder's `sources` names `XHCI_FLAVOUR_QEMU` only in the qemu flavour's branch; and no C source or header defines it. A value that cannot be shown so is not exempted: it is written by its installation file, or the code is changed.
+
+Append `:BUILD SUBFOLDER` to the driver folder when only one of its builds
+uses the value, as in `src/wdm/net:ndis5`. All uses must be in that subfolder,
+and the check reads its `sources` for the QEMU flavour.
 
 The EHCI driver uses `RDCU_EHCI_FLAVOUR_QEMU` in place of
 `XHCI_FLAVOUR_QEMU`, with the same checks of its reads, spellings,

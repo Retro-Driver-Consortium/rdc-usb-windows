@@ -43,9 +43,7 @@ Setup installs on Windows 98 first edition, 98 SE and ME, and on Windows 2000, X
 
 On Windows 8, 8.1 and 10, Setup offers the Thunderbolt / USB4 connection manager. The RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them.
 
-Setup installs on Windows 95 and Windows NT 3.1 to 4.0 only where rdc-winwdm 1.2 is installed ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm 1.2 and where it is found. **Draft wording.**
-
-Setup does not install on:
+Setup installs on Windows 95 and Windows NT 3.1 to 4.0 only where rdc-winwdm 1.2 is installed ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm 1.2 and where it is found. Setup does not install on:
 
 - Windows 95 with the OSR 2.1 USB supplement: Setup stops before any change and leaves the supplement serving every controller.
 - Windows 11 (build 22000 and later): Setup stops before any change, saying the package does not support this Windows.
@@ -96,7 +94,7 @@ NVMe drives behind Thunderbolt or USB4 need a separate NVMe driver. On Windows 9
 
 ### Basic, Class and Manufacturer drivers
 
-**Draft wording.** Setup copies all drivers for this Windows to the install folder. Only the ticked drivers are staged so Windows can install them automatically. For Have Disk or Update Driver, browse to the driver's folder under USBDRV in the install folder. Choose 98-me on Windows 98 SE or ME, nt-x86 on 32-bit NT, or nt-x64 on 64-bit NT. Unticking a driver on a later run keeps its Have Disk files.
+Setup copies all drivers for this Windows to the install folder. Only the ticked drivers are staged so Windows can install them automatically. For Have Disk or Update Driver, browse to the driver's folder under USBDRV in the install folder. Choose 98-me on Windows 98 SE or ME, nt-x86 on 32-bit NT, or nt-x64 on 64-bit NT. Unticking a driver on a later run keeps its Have Disk files.
 
 - Basic drivers start ticked where Windows needs them. UAS starts ticked on 98 SE, ME, 2000, XP, Vista and 7 when carried. Windows 8 and later use their own UAS driver. Where RDC UAS is offered, its initial selection follows the USB 3.0 (xHCI) choice.
 - Class drivers start ticked on a first install. USB audio and USB MIDI are one box, "USB Audio and MIDI (UAC 1.0, 2.0 and 3.0)": ticking it stages both rdcuaud and rdcumidi, so a device that offers only a MIDI interface still binds rdcumidi, and clearing it stages neither. An earlier install that had only one of the two staged starts with the box ticked, and the next run stages both. The USB Audio 1.0 test driver (rdcuuac1) is not offered anywhere: on 98 SE Setup copies it to the USBDRV\test folder in the install folder and never stages or binds it.
@@ -206,7 +204,7 @@ Windows 98 first edition (version 4.10.1998, the original release) takes the ste
 - Its audio and video frameworks (`ks.sys`, `portcls.sys`, `stream.sys`) are older than those of 98 SE and export fewer functions. The RDC audio, MIDI and webcam drivers import only functions the first edition's files export; a device that needs a function it lacks does not start.
 - The UAS driver is offered; UAS disks are not yet read on this edition.
 - Booting from a USB system disk is planned for release 2 and is not offered. Setup's boot conversion is for 98 SE and ME and refuses the first edition.
-- Thunderbolt and USB4 support (the connection manager and USB4 networking) is for 98 SE, ME and 2000 to 10. The first edition shares the `98-me` files, so Setup still shows its page when the package carries it, but nothing of it has been read on the first edition: leave it unticked.
+- Setup offers the shared Windows 98/Me USB4 network adapter on Windows 98 first edition. See [Windows 98 first edition networking](thunderbolt-usb4.md#usb4-networking-on-windows-98-first-edition).
 - Setup does not need rdc-winwdm on this edition: the drivers load through the edition's own `NTKERN.VXD`.
 - The USB 3 (xHCI) controller installs with no extra step. The first edition has no `usbui.dll`, so Setup gives it a copy of `rdcuxhci.inf` (the package's `98-me\fe` folder) that does not copy that file; an unattended Setup does not wait at an "Insert Disk" box. The controller's Device Manager property pages that `usbui.dll` provides are missing on this edition. This removes the `usbui.dll` request only: Windows can still ask for its own files, such as `usbd.sys`, as in the last item below. To install the xHCI controller by hand with Have Disk on this edition, browse to the package's `98-me\fe` folder, not `98-me`, whose INF asks for `usbui.dll`.
 - For the other files Windows asks for, as 98 SE does, use the Windows CD's `WIN98` folder: see [When Windows asks for its installation files](#windows-installation-files).
@@ -215,7 +213,7 @@ Windows 98 first edition (version 4.10.1998, the original release) takes the ste
 
 In Device Manager, open the device's driver update wizard. Choose **Have Disk** and browse to the folder that contains the INF. On Windows 98 SE and ME, use the same folder if the Add New Hardware wizard asks where to search.
 
-**Draft wording.** After the first Have Disk install of the RDC USB 3 driver on 32-bit Windows Vista or later, restart Windows to load the boot helper, even if Device Manager does not ask.
+After the first Have Disk install of the RDC USB 3 driver on 32-bit Windows Vista or later, restart Windows to load the boot helper, even if Device Manager does not ask.
 
 - For a controller or basic driver, use `98-me`, `nt-x86` or `nt-x64` in the extracted package. The UAS driver is there too: for UAS on 32-bit Windows 7 use `nt-x86\rdcuas.inf`. For USB 3 on Windows 8, 8.1 and 10, use Windows' own driver.
 - For an offered driver, use its exact `USBDRV\<kind>\<family>` folder. For example, for a supported Realtek card reader on Windows 98 SE or ME use `USBDRV\storage\98-me\rdcurtsm.inf`. Under the install directory, use the driver's `USBDRV\<kind>\<family>` folder for Have Disk. On Windows 98 SE and ME, the hardware wizard can also search the shared `USBDRV\98-ME` folder for ordinary drivers staged by Setup.
@@ -248,7 +246,7 @@ During an ordinary install, if you cancel and Windows cancels the device install
 
 Windows can also ask for its installation files on these systems. The EHCI INF queues `usbd.sys`, and the xHCI INF queues both `usbd.sys` and `usbui.dll`, through `layout.inf`. If Windows asks for the source and offers a location field, point it to the folder containing the requested file, such as the matching CD's `I386` folder (`E:\I386`) or the folder where you keep the Windows source files.
 
-**Draft wording for 0.1.3.0.** After the uninstall's restart, Windows 2000 can find the USB 3 controller again and open its New Hardware wizard. Click Next until Finish. If Setup asked for a restart to finish the removal automatically, the finishing service takes up the uninstall at startup. See [Uninstall](uninstall.md) for pending removal and manual retries.
+After the uninstall's restart, Windows 2000 can find the USB 3 controller again and open its New Hardware wizard. Click Next until Finish. If Setup asked for a restart to finish the removal automatically, the finishing service takes up the uninstall at startup. See [Uninstall](uninstall.md) for pending removal and manual retries.
 
 If cancelling makes Windows fail the device install, Setup reports the failure. For EHCI, Setup also reports a failure if Windows finishes installing the controller but leaves `usbd.sys` missing. If the USB 3 driver install finishes with `usbd.sys` still missing, USB devices that need it may fail to start. Run Setup again with the Windows source available.
 
@@ -256,4 +254,4 @@ If cancelling makes Windows fail the device install, Setup reports the failure. 
 
 - [The install log](install-log.md): where each front end of the installer writes its log, and what the log holds.
 - [Settings of the USB 3 controller driver](settings.md): every registry setting, its key, range and default.
-- **Draft wording.** [Installing from Windows Setup and from integrated install media](integration.md) describes slipstreaming in release 1 and the xHCI F6 floppy planned for release 2.
+- [Installing from Windows Setup and from integrated install media](integration.md) describes slipstreaming in release 1 and the xHCI F6 floppy planned for release 2.

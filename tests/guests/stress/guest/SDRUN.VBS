@@ -2,19 +2,19 @@
 ' Run as: cscript //nologo SDRUN.VBS <medium drive letter>
 ' Reads SDCFG.TXT on the medium: line 1 leg (xhci|ehci), line 2 steps (1,2,...), line 3 hot-plug cycles,
 ' line 4 guest, line 5 (optional) binding: candidate, or inbox for Windows' own controller driver.
-' line 6 (optional) safe-remove-uas or sample-dirty-uas.
+' Optional removal mode (safe-remove-uas or sample-dirty-uas), then load duration in seconds.
 ' E0HELP relays the append-only C:\E0\SDM.TXT journal. The host answers "ASK" lines (plug, unplug, keys) through QEMU and judges the result.
 Option Explicit
 Dim fso, sh, medium, leg, stepList, cycles, tree, e0data, guest, shellExe, family, binding, inboxId
 Dim FIRST_LIMIT, NEXT_LIMIT, xpStaleLetter, cleanUasLoad, sampleDirtyUas
-Dim selfTesting, testClock
+Dim selfTesting, testClock, loadSeconds
 
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 
 Function Clock()
     If selfTesting Then
-        Clock = testClock
+        Clock = testClock - 86400 * Int(testClock / 86400)
     Else
         Clock = Timer
     End If
@@ -400,12 +400,16 @@ Function ReadCfg()
     guest = Trim(ts.ReadLine)
     binding = "candidate"
     If Not ts.AtEndOfStream Then binding = Trim(ts.ReadLine)
-    If Not ts.AtEndOfStream Then
-        Select Case Trim(ts.ReadLine)
+    loadSeconds = 1800
+    Do Until ts.AtEndOfStream
+        Dim optionLine
+        optionLine = Trim(ts.ReadLine)
+        Select Case optionLine
             Case "safe-remove-uas": cleanUasLoad = True
             Case "sample-dirty-uas": sampleDirtyUas = True
+            Case Else: loadSeconds = CLng(optionLine)
         End Select
-    End If
+    Loop
     shellExe = "command.com"
     family = "98-ME"
     If guest = "xp" Then
@@ -867,6 +871,9 @@ Sub StorageLoad(stepNumber, dev, file, label)
         Say "RESULT " & stepNumber & " FAIL load disk did not mount"
     Else
         compared = LoadAndCompare(stepNumber, dev, letter)
+        If compared And sampleDirtyUas And dev = "UAS" Then
+            compared = ForceUasRemoval(stepNumber, letter, file)
+        End If
     End If
     If cleanUasLoad And dev = "UAS" Then
         If Not compared Then
@@ -875,7 +882,12 @@ Sub StorageLoad(stepNumber, dev, file, label)
         End If
         If Not CleanUasEject(letter, file) Then StorageRig "UAS Safely Remove did not complete"
     End If
-    If sampleDirtyUas And dev = "UAS" Then RecordDirtyUas "detach"
+    If sampleDirtyUas And dev = "UAS" Then
+        ' Leave the recovered volume mounted for the clean system shutdown.
+        Say "STEP " & stepNumber & " END"
+        If Not compared Then WScript.Quit 1
+        Exit Sub
+    End If
     Say "ASK UNPLUG " & dev
     If letter <> "" Then
         t0 = Clock()
@@ -927,7 +939,7 @@ Sub WaitXpCapture
 End Sub
 
 Function LoadAndCompare(stepNumber, dev, letter)
-    Dim rc, why, log, fileIn, capture
+    Dim rc, why, log, capture, t0, totalSeconds, passes
     LoadAndCompare = False
     If dev = "UAS" Then
         If Not UasBound() Then
@@ -942,35 +954,101 @@ Function LoadAndCompare(stepNumber, dev, letter)
     log = "C:\E0\LOAD" & stepNumber & ".LOG"
     capture = ""
     If guest = "xp" And dev = "LOADBOT" Then
-        DelQuiet "C:\E0\XPCAP.OK"
-        DelQuiet "C:\E0\XPCAP.ERR"
-        DelQuiet "C:\E0\XPRCPT.TXT"
         capture = " --xp-capture " & Left(medium, 2)
     End If
-    rc = sh.Run(medium & "UASLOAD.EXE " & letter & " 100 both " & log & capture, 7, True)
-    Say "LOADRC " & rc
-    If fso.FileExists(log) Then
-        Set fileIn = fso.OpenTextFile(log, 1, False)
-        Do Until fileIn.AtEndOfStream
-            why = fileIn.ReadLine
-            If Left(why, 11) = "UASLOAD END" Then Say why
-        Loop
-        fileIn.Close
-    End If
-    If rc <> 0 Then
-        Say "RESULT " & stepNumber & " FAIL load tool exit " & rc
-        If capture <> "" And rc = 1 Then WaitXpCapture
-        Exit Function
-    End If
+    totalSeconds = 0
+    passes = 0
+    Do
+        DelQuiet log
+        If capture <> "" Then
+            DelQuiet "C:\E0\XPCAP.OK"
+            DelQuiet "C:\E0\XPCAP.ERR"
+            DelQuiet "C:\E0\XPRCPT.TXT"
+        End If
+        Say "LOAD PASS BEGIN " & (passes + 1)
+        t0 = Clock()
+        rc = sh.Run(medium & "UASLOAD.EXE " & letter & " 100 both " & log & capture, 7, True)
+        totalSeconds = totalSeconds + Elapsed(t0)
+        Say "LOADRC " & rc
+        If capture <> "" And rc <= 1 Then WaitXpCapture
+        If rc <> 0 Then
+            Say "RESULT " & stepNumber & " FAIL load tool exit " & rc
+            Exit Function
+        End If
+        passes = passes + 1
+        Say "LOAD PASS END " & passes & " " & Int(totalSeconds)
+    Loop Until totalSeconds >= loadSeconds
     why = CopyCompare(letter)
     If why = "" Then
         Say "COMPARE LOAD 3145728 2097152 OK"
-        Say "RESULT " & stepNumber & " PASS post-load copy compared"
+        If Not sampleDirtyUas Or dev <> "UAS" Then Say "RESULT " & stepNumber & " PASS post-load copy compared"
         LoadAndCompare = True
     Else
         Say "RESULT " & stepNumber & " FAIL post-load copy: " & why
     End If
-    If capture <> "" Then WaitXpCapture
+End Function
+
+Function ForceUasRemoval(stepNumber, letter, file)
+    Dim done, receipt, path, t0, why, recovered
+    ForceUasRemoval = False
+    path = letter & ":\UASLD000.TMP"
+    done = "C:\E0\PULL.DON"
+    DelQuiet done
+    Say "PULL BEGIN UAS"
+    sh.Run shellExe & " /c " & medium & "SDPULL.BAT " & medium & " " & letter, 7, False
+    t0 = Clock()
+    Do While Not fso.FileExists(done) And Not fso.FileExists(path) And Elapsed(t0) < 60
+        Nap 100
+    Loop
+    If fso.FileExists(done) Or Not fso.FileExists(path) Then
+        Say "RESULT " & stepNumber & " FAIL forced load did not start"
+        Exit Function
+    End If
+    RecordDirtyUas "detach"
+    If fso.FileExists(done) Then
+        Say "RESULT " & stepNumber & " FAIL load ended before forced detach"
+        Exit Function
+    End If
+    Say "ASK UNPLUG UAS"
+    If Not WaitDetached("UAS", letter, file, 150) Then
+        Say "RESULT " & stepNumber & " FAIL forced detach left the old volume present"
+        Exit Function
+    End If
+    Say "PULL GONE UAS"
+    t0 = Clock()
+    Do While Not fso.FileExists(done) And Elapsed(t0) < 150
+        Nap 500
+    Loop
+    If Not fso.FileExists(done) Then
+        Say "RESULT " & stepNumber & " FAIL I/O did not return after forced detach"
+        Exit Function
+    End If
+    Set receipt = fso.OpenTextFile(done, 1, False)
+    why = Trim(receipt.ReadAll)
+    receipt.Close
+    If why <> "interrupted" Then
+        Say "RESULT " & stepNumber & " FAIL forced detach did not interrupt I/O"
+        Exit Function
+    End If
+    Say "PULL INTERRUPTED UAS"
+    Say "ASK PLUG UAS"
+    recovered = WaitUp("UAS", file, FIRST_LIMIT)
+    If recovered = "" Then
+        Say "RESULT " & stepNumber & " FAIL UAS did not mount after replug"
+        Exit Function
+    End If
+    If Not UasBound() Then
+        Say "RESULT " & stepNumber & " FAIL no candidate rdcuas binding after replug"
+        Exit Function
+    End If
+    why = CopyCompare(recovered)
+    If why <> "" Then
+        Say "RESULT " & stepNumber & " FAIL post-replug copy: " & why
+        Exit Function
+    End If
+    Say "COMPARE REPLUG 3145728 2097152 OK"
+    Say "RESULT " & stepNumber & " PASS post-replug copy compared"
+    ForceUasRemoval = True
 End Function
 
 ' ---- main ------------------------------------------------------------------------

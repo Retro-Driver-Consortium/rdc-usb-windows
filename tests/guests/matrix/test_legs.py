@@ -885,20 +885,37 @@ class AudioOn98(unittest.TestCase):
             M.q.image_format, M.q.new_overlay, M.q.make_fat_image, M.BIG_MIB = keep
             shutil.rmtree(t)
 
-    def summary(self, rec, tree_devices=None, tree_hub=None, tree_enabled=None):
+    def summary(self, rec, tree_devices=None, tree_hub=None, tree_enabled=None, report_start=None):
         t = tempfile.mkdtemp()
         try:
             d = os.path.join(t, 'r')
             os.makedirs(os.path.join(d, 'logs'))
             with open(os.path.join(d, 'result.json'), 'w') as f:
                 json.dump(rec, f)
-            for k, v in (('tree-devices', tree_devices), ('tree-hub', tree_hub), ('tree-enabled', tree_enabled)):
+            for k, v in (('tree-devices', tree_devices), ('tree-hub', tree_hub), ('tree-enabled', tree_enabled),
+                         ('report-start', report_start)):
                 if v is not None:
                     with open(os.path.join(d, 'logs', k + '.txt'), 'w') as f:
                         f.write(v)
             return M.evaluate(d)[1]
         finally:
             shutil.rmtree(t)
+
+    def test_summary_reads_platform_notes_in_both_report_layouts(self):
+        legacy = ('      Driver log (rdcuxhci)\n'
+                  '          | RDC USB driver log\n'
+                  '          | plat.facts=00000001\n'
+                  '          | plat.wdm=00000002\n')
+        unified = ('RDC USB Tree 0.1.8.0 - report\nMade by: /report\n\n'
+                   'USB host controllers (1)\n========================\n'
+                   'Controller 1 of 1: QEMU xHCI\nrdcuxhci driver log\n'
+                   'plat.facts=00000001\nplat.wdm=00000002\n'
+                   "Setup's log\n===========\nplat.facts=00000003\n"
+                   'The device tree\n===============\nEnd of the report.\n')
+        for report in (legacy, unified):
+            with self.subTest(report=report):
+                result = self.summary({'lines': ['E0 EXIT report-start 0']}, report_start=report)
+                self.assertIn('start (exit 0): plat.facts=00000001 plat.wdm=00000002', result['notes'])
 
     def test_summary_reports_both_certificate_store_exits(self):
         phase0 = 'E0 PHASE 0 signing'

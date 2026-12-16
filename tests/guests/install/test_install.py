@@ -1,19 +1,25 @@
 """Host-only install gate fixtures."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 GUESTS = HERE.parent
+sys.path.insert(0, str(GUESTS))
 sys.path.insert(0, str(HERE))
 from judge import judge_leg, rig_directory
-from run_install import prepare_package
+from run_install import command_for, prepare_package
+import uas_copy
 
 LEGS = {leg["id"]: leg for leg in json.loads((HERE / "suite.json").read_text())["legs"]}
 HASH = "a" * 64
@@ -250,17 +256,119 @@ class InstallTest(unittest.TestCase):
         out = self.root / "plan"
         proc = subprocess.run(
             [sys.executable, "-B", "-I", str(HERE / "gate.py"), "plan",
-             "--candidate", str(self.candidate()), "--out", str(out), "--place", "7-x64=box2"],
+             "--candidate", str(self.candidate()), "--out", str(out), "--place", "7-x64=box2,xp-x64=box2"],
             capture_output=True, text=True)
         self.assertEqual(0, proc.returncode, proc.stderr)
         plan = json.loads((out / "plan.json").read_text())
         self.assertEqual("install", plan["suite"])
         self.assertEqual(
-            {"me", "2000sp4", "xp-x64", "vista-x86", "7-x64", "81-x64", "10-x64"},
+            {"me", "me-uas", "2000sp4", "2000sp4-uas", "xp-x64", "xp-x64-uas",
+             "vista-x86", "7-x64", "81-x64", "10-x64"},
             {leg["id"] for leg in plan["legs"] if leg["required"]})
         self.assertEqual({"7-x86", "10-x86", "98se-uas"},
                          {leg["id"] for leg in plan["legs"] if not leg["required"]})
-        self.assertEqual("box2", next(leg["machine"] for leg in plan["legs"] if leg["id"] == "7-x64"))
+        placements = {leg["id"]: leg["machine"] for leg in plan["legs"]}
+        self.assertEqual("box2", placements["7-x64"])
+        self.assertEqual("box2", placements["xp-x64-uas"])
+        for base in ("me", "2000sp4", "xp-x64"):
+            self.assertEqual(placements[base], placements[base + "-uas"])
+
+    def test_uas_host_hash_reads_the_fat32_copy(self):
+        data = bytes(range(256)) * (uas_copy.COPY_BYTES // 256)
+        target = self.root / "private.qcow2"
+
+        def check_raw_conversion(command, **kwargs):
+            raw = Path(command[-2])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), uas_copy.fat32_copy_hash(raw))
+            self.assertFalse(target.exists())
+
+        with patch.object(uas_copy.subprocess, "run", side_effect=check_raw_conversion):
+            uas_copy.load_disk.create("unused-qemu-img", target, {"UAS64.BIN": data})
+
+    def test_uas_install_variants_use_the_base_rigs(self):
+        site = {"bases": str(self.root), "qemu": str(self.root / "qemu"),
+                "tools": {"install-e0cm": "E0CM.EXE", "install-rdcudev": "dev"}}
+        for base in ("me", "2000sp4", "xp-x64"):
+            with self.subTest(base=base):
+                args = self.root, self.root, site, 5900, self.root / "candidate.zip"
+                variant = command_for(LEGS[base + "-uas"], *args)
+                original = command_for(LEGS[base], *args)
+                self.assertEqual((original[0] + ["--uas-copy"], *original[1:]), variant)
+
+    def test_uas_copy_needs_cold_boot_superspeed_and_host_hash(self):
+        for name in ("2000sp4-uas", "xp-x64-uas"):
+            with self.subTest(name=name):
+                leg, work, raw, record = self.fixture(name)
+                serial = raw / "serial-boot.log"
+                serial.write_text(serial.read_text() + "R CHECK uas-copy PASS 67108864\n", encoding="ascii")
+                (raw / "uas-boot.txt").write_text("boot", encoding="ascii")
+                usb = raw / "uas-usb.txt"
+                usb.write_text("Device 0.0, Port 2, Speed 5000 Mb/s, ID: installuas\n", encoding="ascii")
+                receipt = record["uas_copy"] = dict(bytes=64 << 20, rand_sha256=MARKER,
+                                                    stick_readback_sha256={"UAS64.BIN": MARKER})
+                put_json(raw / "result.json", record)
+                self.assertEqual("PASS", judge_leg(leg, work, HASH, None)["verdict"])
+                usb.write_text(usb.read_text().replace("5000", "480"), encoding="ascii")
+                self.assertEqual("FAIL", judge_leg(leg, work, HASH, None)["verdict"])
+                usb.write_text(usb.read_text().replace("480", "5000"), encoding="ascii")
+                receipt["stick_readback_sha256"]["UAS64.BIN"] = HASH
+                put_json(raw / "result.json", record)
+                self.assertEqual("FAIL", judge_leg(leg, work, HASH, None)["verdict"])
+                shutil.rmtree(work)
+
+    def test_uas_guest_pass_requires_readable_copy(self):
+        leg, work, raw, record = self.fixture("2000sp4-uas")
+        serial = raw / "serial-boot.log"
+        without_pass = serial.read_text()
+        (raw / "uas-boot.txt").write_text("boot", encoding="ascii")
+        (raw / "uas-usb.txt").write_text("Device 0.0, Port 2, Speed 5000 Mb/s, ID: installuas\n",
+                                         encoding="ascii")
+
+        disk = uas_copy.load_disk
+        rig = SimpleNamespace(qimg="unused-qemu-img", uas_disk=self.root / "readback.qcow2",
+                              uas_source=self.root / "source.bin")
+        with rig.uas_source.open("wb") as source:
+            source.truncate(uas_copy.COPY_BYTES)
+        for fault in ("missing file", "wrong size", "truncated chain", "invalid partition", "invalid chain"):
+            with self.subTest(fault=fault):
+                name = "UASGATE.ID" if fault == "missing file" else "UAS64.BIN"
+                small_disk = disk.DATA_START + 2 * disk.SPC
+
+                def stage_raw(command, **kwargs):
+                    shutil.copyfile(command[-2], rig.uas_disk.with_suffix(".raw"))
+
+                with (patch.object(disk, "DISK_SECTORS", small_disk),
+                      patch.object(uas_copy.subprocess, "run", side_effect=stage_raw)):
+                    disk.create(rig.qimg, self.root / "fixture.qcow2", {name: b"copy"})
+
+                with rig.uas_disk.with_suffix(".raw").open("r+b") as image:
+                    if fault in ("truncated chain", "invalid chain"):
+                        image.seek(disk.DATA_START * disk.SECTOR + 28)
+                        image.write(struct.pack("<I", uas_copy.COPY_BYTES))
+                    if fault == "invalid partition":
+                        image.seek(450)
+                        image.write(b"\x00")
+                    if fault == "invalid chain":
+                        image.seek((disk.START + disk.RESERVED) * disk.SECTOR + 3 * 4)
+                        image.write(struct.pack("<I", 3))
+
+                with patch.object(uas_copy.subprocess, "run"):
+                    record["uas_copy"] = uas_copy.readback(rig)
+                put_json(raw / "result.json", record)
+                serial.write_text(without_pass + "R CHECK uas-copy PASS 67108864\n", encoding="ascii")
+                outcome = judge_leg(leg, work, HASH, None)
+                self.assertEqual("FAIL", outcome["verdict"], outcome)
+                self.assertIs(outcome["checks"]["uas-copy"], False)
+
+                serial.write_text(without_pass, encoding="ascii")
+                outcome = judge_leg(leg, work, HASH, None)
+                self.assertEqual("INCOMPLETE", outcome["verdict"], outcome)
+                self.assertIsNone(outcome["checks"]["uas-copy"])
+
+        del record["uas_copy"]
+        put_json(raw / "result.json", record)
+        serial.write_text(without_pass + "R CHECK uas-copy PASS 67108864\n", encoding="ascii")
+        self.assertIs(judge_leg(leg, work, HASH, None)["checks"]["uas-copy"], False)
 
     def test_wrapper_dry_run_uses_staged_paths(self):
         powershell = shutil.which("powershell") or shutil.which("pwsh")

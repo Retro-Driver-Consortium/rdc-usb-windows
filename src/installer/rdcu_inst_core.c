@@ -4522,6 +4522,12 @@ const char *inst_boot_inputs(const INST_BOOT *b)
 int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
                     size_t errCap)
 {
+    return inst_parse_args_for_system(argc, argv, opts, err, errCap, INST_ARGS_ORDINARY);
+}
+
+int inst_parse_args_for_system(int argc, char **argv, INST_OPTS *opts,
+                               char *err, size_t errCap, INST_ARG_ROUTE route)
+{
     int i;
     int r;
     int ordinary = 0;
@@ -4794,8 +4800,7 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
                 inst_eqn(joined, "RdcUsbCmNet=", 12)) {
                 /* The box is the setting (record 35 section 9.1): no second
                  * control can contradict it. */
-                inst_err(err, errCap, "/set RdcUsbCmNet: use /tbnet or "
-                         "/notbnet", NULL);
+                inst_err(err, errCap, "/set RdcUsbCmNet: use /tbnet or /notbnet", NULL);
                 return 1;
             }
             if (r == 0) {
@@ -5003,7 +5008,10 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
                  "networking driver for this system", NULL);
         return 1;
     }
-    if (opts->TbNet && !opts->Thunderbolt && !opts->CmOnly) {
+    /* On the hosted routes the plan checks for an installed CM when
+     * /thunderbolt is omitted. */
+    if (opts->TbNet && !opts->Thunderbolt && !opts->CmOnly &&
+        route == INST_ARGS_ORDINARY) {
         inst_err(err, errCap, "/tbnet needs /thunderbolt (or /cmonly): "
                  "Thunderbolt networking is part of the Thunderbolt / USB4 "
                  "support", NULL);
@@ -5032,7 +5040,7 @@ int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
         return 1;
     }
     if (opts->Uninstall && (opts->Defaults || opts->SetCount != 0 ||
-                            opts->Restage || opts->Force)) {
+                            opts->Restage || (opts->Force && route != INST_ARGS_HOSTED_NT))) {
         inst_err(err, errCap, "/uninstall does not take /defaults, /set, /restage or /force", NULL);
         return 1;
     }
@@ -7646,7 +7654,6 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcumsio.inf", { "rdcumsio.inf", NULL, NULL, NULL, NULL } },
     { "rdcumsiw.inf", { NULL, NULL, NULL, "rdcumsiw.inf", NULL } },
     { "rdcumsio.pdr", { "rdcumsio.pdr", NULL, NULL, "rdcumsio.pdr", NULL } },
-    { "rdcunetw.inf", { NULL, NULL, NULL, "cm\\tbnet\\rdcunetw.inf", "cm\\tbnet\\rdcunetw.inf" } },
     /* Hosted audio and MIDI (design record 0097): the NT INFs and the
      * Windows 95 INFs, each with its class's image. */
     { "rdcuauwn.inf", { NULL, NULL, NULL, NULL, "USBDRV\\audio\\nt3-4\\rdcuauwn.inf" } },
@@ -7717,13 +7724,17 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuuac1.sys", { "USBDRV\\test\\uac1\\98-me\\rdcuuac1.sys", NULL, NULL } },
     { "USBDRV\\test\\uac1\\98-me\\README.TXT", { "USBDRV\\test\\uac1\\98-me\\README.TXT", NULL, NULL } },
     /* Thunderbolt networking (record 35 section 9.5): cm\tbnet\ in the
-     * download, 95\cm\tbnet\ and nt3-4\cm\tbnet\ included, the copy's
-     * root locally; 98 SE and ME install xhcinet.sys alone. */
+     * native family folders, the copy's root locally; 98 SE and ME
+     * install rdcunet.sys alone. */
     { "rdcunet.inf",  { "cm\\tbnet\\rdcunet.inf", "cm\\tbnet\\rdcunet.inf",
                         "cm\\tbnet\\rdcunet.inf" } },
     { "rdcunet.sys",  { "cm\\tbnet\\rdcunet.sys", "cm\\tbnet\\rdcunet.sys",
-                        "cm\\tbnet\\rdcunet.sys", "cm\\tbnet\\rdcunet.sys",
-                        "cm\\tbnet\\rdcunet.sys" } },
+                        "cm\\tbnet\\rdcunet.sys", NULL, "cm\\tbnet\\rdcunet.sys" } },
+    { "oemsetup.inf", { NULL, NULL, NULL, NULL, "cm\\tbnet\\oemsetup.inf" } },
+    { "rdcun31.sys", { NULL, NULL, NULL, NULL, "cm\\tbnet\\nt31\\rdcun31.sys" } },
+    { "nt31\\oemsetup.inf", { NULL, NULL, NULL, NULL, "cm\\tbnet\\nt31\\oemsetup.inf" } },
+    { "rdcun95.sys", { NULL, NULL, NULL, "cm\\tbnet\\rdcun95.sys", NULL } },
+    { "rdcun95.inf", { NULL, NULL, NULL, "cm\\tbnet\\rdcun95.inf", NULL } },
     { "rdcunet6.sys", { NULL, "cm\\tbnet\\rdcunet6.sys",
                         "cm\\tbnet\\rdcunet6.sys" } },
     { "rdcunet.cat",  { NULL, NULL, "cm\\tbnet\\rdcunet.cat" } }
@@ -8994,6 +9005,39 @@ int inst_di_path(const char *p)
     return 1;
 }
 
+int inst_di_inf_name(const char *inf, const char *shortPath, char *out,
+                     size_t cap)
+{
+    const char *pick;
+    int r;
+
+    if (cap == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (inf == NULL) {
+        return -1;
+    }
+    if (inst_di_path(inf)) {
+        pick = inf;
+        r = 0;
+    } else if (shortPath != NULL && inst_di_path(shortPath)) {
+        if (strlen(shortPath) > DI_PATH_MAX) {
+            return -1;
+        }
+        pick = shortPath;
+        r = 1;
+    } else {
+        pick = inf;
+        r = -1;
+    }
+    if (strlen(pick) >= cap) {
+        return -1;
+    }
+    inst_copy(out, pick, cap);
+    return r;
+}
+
 static int inst_di_no_device(int job)
 {
     return job == INST_DI_PROBE || job == INST_DI_INDEX;
@@ -9143,7 +9187,7 @@ int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
         return 0;
     }
     if (job == INST_DI_INSTALL &&
-        (inf == NULL || strlen(inf) > 255 || !inst_di_path(inf) ||
+        (inf == NULL || strlen(inf) > DI_PATH_MAX || !inst_di_path(inf) ||
          (n = strlen(inf)) < 4 || !inst_eq(inf + n - 4, ".INF"))) {
         return 0;
     }
@@ -9177,8 +9221,13 @@ int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
             if (quiet) {
                 inst_cat(t, sizeof(t), " quiet");
             }
-            if (nocopy) {
+            /* nocopy's bit 0 is the FLAGS word nocopy, bit 1 nocm
+             * (INST_DI_NOCM; design record 0057). */
+            if (nocopy & 1) {
                 inst_cat(t, sizeof(t), " nocopy");
+            }
+            if (nocopy & INST_DI_NOCM) {
+                inst_cat(t, sizeof(t), " nocm");
             }
             inst_cat(t, sizeof(t), "\r\n");
         }
@@ -9189,6 +9238,29 @@ int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
     }
     inst_copy(out, t, cap);
     return 1;
+}
+
+int inst_di_prepare_job(INST_DI_PREPARED_JOB *prepared, char *out, size_t cap,
+                        int job, const char *result, unsigned long hwnd,
+                        const char *devId, const char *inf, const char *shortPath,
+                        const char *section, const char *classId,
+                        INST_DI_CLASS_WRITER classWriter, int force, int quiet,
+                        int nocopy)
+{
+    prepared->Alias[0] = '\0';
+    prepared->ReplyInf = inf;
+    if (shortPath != NULL &&
+        inst_di_inf_name(inf, shortPath, prepared->Alias,
+                         sizeof(prepared->Alias)) > 0) {
+        prepared->ReplyInf = prepared->Alias;
+    }
+    if (job == INST_DI_INSTALL && classId != NULL && classWriter != NULL) {
+        return classWriter(out, cap, result, hwnd, devId, prepared->ReplyInf,
+                           classId, force, quiet, nocopy);
+    }
+    return inst_di_jobfile_section(out, cap, job, result, hwnd, devId,
+                                   prepared->ReplyInf, section, force, quiet,
+                                   nocopy);
 }
 
 /* The next line of text without its terminator; NULL at the end. */
@@ -9396,6 +9468,13 @@ int inst_di_parse(const char *text, const char *version, int job,
     }
     r->Verdict = verdict;
     return verdict;
+}
+
+int inst_di_parse_prepared(const INST_DI_PREPARED_JOB *prepared,
+                           const char *text, const char *version, int job,
+                           const char *devId, INST_DI_RESULT *r)
+{
+    return inst_di_parse(text, version, job, devId, prepared->ReplyInf, r);
 }
 
 int inst_di_outcome(int job, int verdict)
@@ -10010,7 +10089,10 @@ static const char *const instPrnmonShipped[] = {
     "20d817a2dde385eb6fe727e1faff6c1b4b2445918b6d5f59f21e1a7f179733d6",
     "8b464205fd08646f60f6d9dc1b736838a992fda7d82e9506ec109369772ae6bb",
     "6696f39b0f9cd203ff19a6305b466339e8084db69d7debec8746f91db420a212",
-    "97b55fe6b64d4014772c60f094eb10923c70f816249a8a1e407ddc78b6e0a789"
+    "97b55fe6b64d4014772c60f094eb10923c70f816249a8a1e407ddc78b6e0a789",
+    "e70615a2ef52e3143763424d656418aae6046323a8976cd19baa15cdcac7a223",
+    "7d2fc294d7371e206317df059f62842278a089980413d18adf8a53b8a219d8d7",
+    "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a"
 };
 
 int inst_prnmon_shipped(const char *hash)

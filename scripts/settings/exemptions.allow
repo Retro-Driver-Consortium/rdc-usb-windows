@@ -4,6 +4,8 @@
 # kind         | folder | value | [key or targets |] [source file |] docs page | reason
 self-written | src/wdm | RdcUsbReadyAtStart | driver | src/wdm/rdcu_hcd_ctl.c | docs/using/settings.md | written in the volatile session key, read back the same session
 self-written | src/wdm | RdcUsbIntelPortSwitchResult | driver | src/wdm/rdcu_hcd_ctl.c | docs/using/settings.md | a record, never read
+self-written | src/wdm | RdcUsbStartFailure | driver | src/wdm/rdcu_hcd_ctl.c | docs/using/settings.md | the start-failure record, written by rdcuxhci.sys at a failed start and read back by it to write the cleared record over a failure record at the next start that succeeds; the USB Tree reads it (design record 0261)
+self-written | src/wdm/ehci | RdcUsbStartFailure | driver | src/wdm/ehci/rdcu_ehci_os.c | docs/using/settings.md | the start-failure record, written by rdcuehci.sys at a failed start and read back by it to write the cleared record over a failure record at the next start that succeeds; the USB Tree reads it (design record 0261)
 self-written | src/wdm | RdcUsbMode4Refusal | driver | src/wdm/rdcu_hcd_msg4.c | docs/using/settings.md | the record of a start interrupt mode 4 refused, written by the driver on 2000 and later and read back by it to mark the record cleared at the next start mode 4 does not refuse (design record 0009)
 self-written | src/ntboot | RdcUsbBootKeysPending | service | src/ntboot/rdcuboot.c | docs/using/settings-ntboot.md | the boot piece's mark of a boot start's key list not written whole, set before the list is written and cleared once all of it is, read at the next boot start; the installer deletes it, and nothing installs it (design record 0068, question 1761)
 targets | src/wdm | RdcUsbIntelPortSwitchReady | x86,amd64 | docs/using/settings.md | the check runs on 2000 and later only
@@ -83,9 +85,9 @@ host-answered | src/wdm/cm | RdcUsbBootProbe | src/wdm/cm/rdcu_cm_oscnt.c | docs
 other-driver | src/wdm/cm | RdcUsbInterruptMode | src/wdm | docs/using/settings.md | the bus driver's interrupt mode, which the connection manager reads machine-wide alone, from HKLM\System\CurrentControlSet\Services\RdcUsb, as xHCI98's reads XhciInterruptMode; rdcuxhci.inf writes it in each controller's driver key (roadmap question 334)
 # USB4 networking's NDIS 5 miniport, rdcunet.sys (src/wdm/net; design record
 # 0032, section 6): its test build's values, read from the adapter's key.
-test-build | src/wdm/net | RdcUsbQemuThreadRefNet | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
-test-build | src/wdm/net | RdcUsbQemuThreadExitSleep | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
-test-build | src/wdm/net | RdcUsbQemuThreadExitOld | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
+test-build | src/wdm/net:ndis5 | RdcUsbQemuThreadRefNet | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
+test-build | src/wdm/net:ndis5 | RdcUsbQemuThreadExitSleep | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
+test-build | src/wdm/net:ndis5 | RdcUsbQemuThreadExitOld | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 # RDCUPFW.VXD (src/vxd/pfw): it has no INF, the installer installs it (design
 # record 0017, section 6).
 self-written | src/vxd/pfw | RdcUsbPfwResult | machine | src/vxd/pfw/rdcu_pfw.c | docs/using/settings.md | the result bits of the step at the last start: a record RDCUPFW.VXD writes at Device_Init in its own key, Services\VxD\RDCUPFW, and never reads
@@ -127,3 +129,18 @@ self-written | src/wdm | RdcUsbPfwBars | service | src/wdm/pfw/rdcu_pfw_nt.c | d
 self-written | src/wdm | RdcUsbPfwXhci | service | src/wdm/pfw/rdcu_pfw_nt.c | docs/using/settings.md | a record of each such xHCI controller at the last start: a record RDCUPFW.SYS writes under its service key's Parameters and never reads
 self-written | src/wdm | RdcUsbPfwVersion | service | src/wdm/pfw/rdcu_pfw_nt.c | docs/using/settings.md | the stamp of the image that ran at the last start: a record RDCUPFW.SYS writes under its service key's Parameters and never reads
 test-build | src/wdm/ehci | RdcUsbQemuTakeOverHold | docs/using/settings-ehci.md | rigs write the QEMU-only pending take-over hold; no release read (record 0081)
+
+# Native NT QEMU Initialize results (design record 0267).
+self-written | src/wdm/net/ndisn | RdcUsbQemuDrvEntryCount | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuDrvWrapperNull | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuDrvRegStatus | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuInitEnterCount | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitStatus | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitExit | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitStartMs | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitEndMs | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitWaitSec | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitCount | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitTableMs | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitMacMs | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key
+self-written | src/wdm/net/ndisn | RdcUsbQemuSvcLastInitOpen | service | src/wdm/net/ndisn/rdcu_nt_main.c | docs/testing/native-ndis-diagnostics.md | QEMU startup record under the rdcunet service Parameters key

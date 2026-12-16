@@ -44,10 +44,17 @@ UAS_EARLIER = {"usbdrv/uas/98-me/rdcuas.sys", "usbdrv/uas/nt-x86/rdcuas.sys"}
 # networking in their cm/tbnet/; 0.1.5.0 had them loose and in
 # usbdrv/network/<95|nt3-4>/.
 CM_FOLDER_FROM = (0, 1, 6, 0)
+HOSTED_NET_DROP = (0, 1, 8, 0)
 CM_OLDER = {"95/cm/rdcucmw.inf", "95/cm/rdcucm.sys",
             "nt3-4/cm/rdcucmw.inf", "nt3-4/cm/rdcucm.sys", "nt3-4/cm/rdcucmf.inx"}
 NET_OLDER = {"95/cm/tbnet/rdcunetw.inf", "95/cm/tbnet/rdcunet.sys",
              "nt3-4/cm/tbnet/rdcunetw.inf", "nt3-4/cm/tbnet/rdcunet.sys"}
+# Record 0267. Each version-specific pair can arrive independently.
+NATIVE_NET_OLDER = (
+    {"95/cm/tbnet/rdcun95.sys", "95/cm/tbnet/rdcun95.inf"},
+    {"nt3-4/cm/tbnet/rdcunet.sys", "nt3-4/cm/tbnet/oemsetup.inf"},
+    {"nt3-4/cm/tbnet/nt31/rdcun31.sys", "nt3-4/cm/tbnet/nt31/oemsetup.inf"},
+)
 # The base files of 95/ and nt3-4/ in a download whose scope carries them.
 OLDER_BASE = ("rdcuxhcw.inf", "rdcuxhci.sys", "rdcuehcw.inf", "rdcuehci.sys", "rdcuusbd.sys")
 # The same as package paths, for the fixtures that stand for a full download.
@@ -92,17 +99,8 @@ def check_uas_layout(names, uas_family):
         raise ValueError(f"UAS files outside the family folders: {stray}")
 
 
-def check_cm_layout(names, cm_folder, older=False):
-    """The connection manager and Thunderbolt networking of 95/ and nt3-4/
-    in the place the archive's version puts them. cm_folder True (0.1.6.0
-    on, and unversioned build outputs): 95/cm/ and 95/cm/tbnet/ (with
-    nt3-4's); False (published earlier versions): loose in 95/ and nt3-4/
-    and in usbdrv/network/<95|nt3-4>/; None (0.1.5.0, published, or a
-    candidate whose source still names it): either layout, never both. In
-    the layout read, each set whole or absent, nothing else in its folders,
-    networking only with the connection manager; with older (the scope
-    carries 95/ and nt3-4/), a set the other families carry (their
-    cm/rdcucm.sys, their cm/tbnet/rdcunet.sys) is there too."""
+def check_cm_layout(names, cm_folder, older=False, hosted_net=False):
+    """Check the connection manager layout and, for old releases, its miniport."""
     if older:
         missing = sorted(f"{family}/{name}" for family in ("95", "nt3-4") for name in OLDER_BASE
                          if f"{family}/{name}" not in names)
@@ -123,30 +121,33 @@ def check_cm_layout(names, cm_folder, older=False):
         if placed:
             raise ValueError(f"cm/ folders in 95/ or nt3-4/ of an earlier download: {placed}")
         cm_set, net_set, found = CM_EARLIER, NET_EARLIER, old
-    payload = {PurePosixPath(name).name for name in CM_OLDER | NET_OLDER}
+    native_groups = NATIVE_NET_OLDER if cm_folder and not hosted_net else ()
+    native_paths = set().union(*NATIVE_NET_OLDER)
+    if not hosted_net:
+        net_set = set()
+    payload = {PurePosixPath(name).name for name in CM_OLDER | NET_OLDER | native_paths}
     in_family = {name for name in names if name.startswith(("95/", "nt3-4/"))
                  and PurePosixPath(name).name in payload}
-    stray = sorted((set(found) | in_family) - cm_set - net_set)
+    stray = sorted((set(found) | in_family) - cm_set - net_set - set().union(*native_groups))
     if stray:
         raise ValueError(f"Unexpected connection manager or networking files for 95 and NT 3.1 to 4.0: {stray}")
-    for group, label in ((cm_set, "connection manager"), (net_set, "Thunderbolt networking")):
+    groups = [(cm_set, "connection manager"), (net_set, "Thunderbolt networking")]
+    groups.extend((group, "native Thunderbolt networking pair") for group in native_groups)
+    for group, label in groups:
         have = group & names
         if have and have != group:
             raise ValueError(f"Incomplete {label} in 95/ and nt3-4/: {sorted(group - have)}")
-    if (net_set & names) and not (cm_set & names):
+    if ((net_set | set().union(*native_groups)) & names) and not (cm_set & names):
         raise ValueError("Thunderbolt networking in 95/ and nt3-4/ without the connection manager")
     if older:
-        # A part is carried for 98 to 10 where any file of its own is there:
-        # the connection manager's rdcucm and rdcucmf files in cm/ (not the
-        # PCI port filter RDCUPFW, which is carried on its own), and any
-        # file of cm/tbnet/.
-        native = {"cm": any(n.startswith(f"{fam}/cm/rdcucm") and "/" not in n[len(f"{fam}/cm/"):]
-                            for n in names for fam in ("98-me", "nt-x86", "nt-x64")),
-                  "net": any(n.startswith(f"{fam}/cm/tbnet/")
-                             for n in names for fam in ("98-me", "nt-x86", "nt-x64"))}
-        for group, part, label in ((cm_set, "cm", "connection manager"),
-                                   (net_set, "net", "Thunderbolt networking")):
-            if native[part] and not group <= names:
+        families = ("98-me", "nt-x86", "nt-x64")
+        native_cm = any(n.startswith(f"{fam}/cm/rdcucm") and "/" not in n[len(f"{fam}/cm/"):]
+                        for n in names for fam in families)
+        native_net = hosted_net and any(n.startswith(f"{fam}/cm/tbnet/")
+                                        for n in names for fam in families)
+        for group, carried, label in ((cm_set, native_cm, "connection manager"),
+                                      (net_set, native_net, "Thunderbolt networking")):
+            if carried and not group <= names:
                 raise ValueError(f"The {label} is carried for 98 to 10 but not whole for 95 and NT 3.1 to 4.0: "
                                  f"{sorted(group - names)}")
 
@@ -260,7 +261,7 @@ def ascii_crlf(data):
 
 
 def extract(archive, target, deny=None, published=False, require_fe=True, uas_family=True, integrate=False,
-            cm_folder=True, older=False, storage_family=True):
+            cm_folder=True, older=False, storage_family=True, hosted_net=False):
     with zipfile.ZipFile(archive) as z:
         entries = {}
         for entry in z.infolist():
@@ -297,7 +298,7 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
         # older: the scope carries Windows 95 and NT 3.1 to 4.0 (full and
         # noboot, from 0.1.5.0 on): their base files are required, and the
         # connection manager's and networking's sets with them.
-        check_cm_layout(set(entries.keys()), cm_folder, older=older)
+        check_cm_layout(set(entries.keys()), cm_folder, older=older, hosted_net=hosted_net)
         check_storage_layout(set(entries.keys()), storage_family)
         if integrate and not ascii_crlf(z.read(entries["integrate.txt"])):
             raise ValueError("INTEGRATE.TXT must be ASCII with CRLF line endings")
@@ -386,6 +387,7 @@ def main():
     payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published,
                                 require_fe=require_fe, uas_family=uas_family, integrate=integrate,
                                 cm_folder=cm_folder, storage_family=storage_family,
+                                hosted_net=bool(a.version and tuple(map(int, a.version.split("."))) < HOSTED_NET_DROP),
                                 older=(a.release_scope in ("full", "noboot") and
                                        (tuple(map(int, a.version.split("."))) >= OLDER_FROM if a.version
                                         else not published)))

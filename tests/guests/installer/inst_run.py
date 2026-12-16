@@ -110,6 +110,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'rdcu-nt'))
 sys.path.insert(0, HERE)
 sys.path.append(os.path.dirname(HERE))
 from usb_qtree import usb_scsi_disk_on_port  # noqa: E402
+from rigcore import tree_report  # noqa: E402
 import qemuguest as q     # noqa: E402
 import run_rdcu           # noqa: E402
 import tb_eval            # noqa: E402
@@ -200,8 +201,8 @@ def psw_checks(leg, logs, lines, snapshots, driver_trace, readback, boots, model
     if leg == 'fresh':
         phase_boots = [snapshots.get(phase, {}).get('boot') for phase in ('before', 'guard', 'final')]
         checks['fresh-boot-order'] = len(boots) == 3 and phase_boots == boots
-        verdicts = re.findall(r'\bpsw\.setup\.verdict=([0-9a-fA-F]{8})\b',
-                              logs.get('psw-guard-driver', ''))
+        report_log = tree_report.xhci_log_text(logs.get('psw-guard-driver', ''))
+        verdicts = re.findall(r'\bpsw\.setup\.verdict=([0-9a-fA-F]{8})\b', report_log)
         # The verdict occupies the low byte, with the reason above it.
         checks['first-session-guard'] = any(int(v, 16) & 0xff == 0x0d for v in verdicts)
         checks['guard-value'] = value('guard') == 1
@@ -302,6 +303,10 @@ class Install(EhciMachine, run_rdcu.Reading):
         return super().install_seen()
 
     def on_line(self, line, watcher):
+        if getattr(self.a, 'uas_copy', False) and line == 'R WANT install-uas':
+            from install import uas_copy
+            uas_copy.attach(self)
+            return
         if getattr(self.a, 'psw', None) and line.startswith('R WANT psw '):
             self.note('guest: ' + line)
             phase = line.split()[-1]
@@ -516,6 +521,9 @@ class Install(EhciMachine, run_rdcu.Reading):
             f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
         shutil.copy(os.path.join(src, 'TESTDATA.BIN'), os.path.join(m, 'RDATA'))
         self.medium = m
+        if getattr(self.a, 'uas_copy', False):
+            from install import uas_copy
+            uas_copy.prepare(self, 'RDATA')
         self.stick = os.path.join(self.dir, 'stick.qcow2')
         q.make_fat_image(self.qimg, src, self.stick)
         self.pkg_hashes = {}
@@ -625,6 +633,9 @@ class Install(EhciMachine, run_rdcu.Reading):
             'logs': sorted(logs), 'qemu_args': self.qemu_args('<tag>'),
             'snap_diff': run_rdcu.snap_diff(logs),
         }
+        if getattr(self.a, 'uas_copy', False):
+            from install import uas_copy
+            rec['uas_copy'] = uas_copy.readback(self)
         if getattr(self.a, 'psw', None):
             model_routes = {}
             for tag in self.boots:
@@ -802,6 +813,7 @@ def main():
     ap.add_argument('--elevate', choices=['start-alt-c', 'start-alt-y', 'winx', 'runas', 'vbs', 'runbox'])
     ap.add_argument('--bare-setup', action='store_true', help='no USB controller at the set-up start')
     ap.add_argument('--two-runs', action='store_true', help='the install run without and then with /xhci')
+    ap.add_argument('--uas-copy', action='store_true', help='install-gate SuperSpeed copy after cold boot')
     ap.add_argument('--short', action='store_true', help='the install and the uninstall alone, each with its start')
     ap.add_argument('--move', action='store_true',
                     help="with --short: after the install, the class drivers' CLASS folder moved, updated and as a junction")

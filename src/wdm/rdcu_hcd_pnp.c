@@ -21,6 +21,7 @@
 #include "xhci_hw.h"
 #include "xhci_dbg.h"
 #include "rdcu_coexk.h"
+#include "rdcu_sfr.h"
 
 /* A completion routine, run in the lower driver's completion context. IRQL:
  * <= DISPATCH_LEVEL; takes no lock of its own and holds no spin lock; it only sets
@@ -77,6 +78,28 @@ NTSTATUS HcdForwardStart(PDEVICE_OBJECT lower, PIRP irp)
     return irp->IoStatus.Status;
 }
 
+/*
+ * A start that failed (design record 0261): the start-failure record
+ * written with the step the start recorded, and on Windows 98 SE and ME,
+ * where Plug and Play keeps the device object after a failed start (it
+ * stops it; on NT it removes it), the door's names made, if no earlier
+ * start made them, with the door limited to the log, so the USB Tree can
+ * read why. Then the IRP completed with the start's status. IRQL:
+ * PASSIVE_LEVEL (the PnP manager's start thread). Holds no lock on entry
+ * and takes none itself: the callees take their own locks and let them
+ * go.
+ */
+static NTSTATUS hcdStartFailed(PHCD_CONTROLLER hc, PIRP irp, NTSTATUS status,
+                               ULONG_PTR information)
+{
+    HcdCtlSfrRecord(hc, status);
+    if (RdcuPlatIsVmm()) {
+        hc->StartFailed = 1;
+        HcdDoorControllerFailed(hc);
+    }
+    return HcdCompleteIrp(irp, status, information);
+}
+
 /* IRQL: PASSIVE_LEVEL (the PnP manager's start thread). Holds no lock on
  * entry and takes none itself: the power gate (not a spin lock) is entered
  * and left around the poller's grant, and the callees take their own locks
@@ -114,7 +137,10 @@ static NTSTATUS hcdStart(PHCD_CONTROLLER hc, PIRP irp)
             HcdStopController(hc);
             hc->Common.PnpState = HCD_PNP_STOPPED;
         }
-        return HcdCompleteIrp(irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0);
+        hc->SfrStep = RDCU_SFR_STEP_REFUSED;
+        hc->SfrDetail = 0xFFFFFFFFUL;
+        hc->SfrDetail2 = 0;
+        return hcdStartFailed(hc, irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0);
     }
 
     /*
@@ -138,7 +164,11 @@ static NTSTATUS hcdStart(PHCD_CONTROLLER hc, PIRP irp)
                             (ULONG)coexStatus);
             }
             XHCI_DBG_TEXT(RdcuCoexWhy(coex));
-            return HcdCompleteIrp(irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0);
+            hc->SfrStep = RDCU_SFR_STEP_REFUSED;
+            hc->SfrDetail = coex;
+            hc->SfrDetail2 = (ULONG)coexStatus;
+            return hcdStartFailed(hc, irp, STATUS_DEVICE_CONFIGURATION_ERROR,
+                                  0);
         }
     }
 
@@ -148,10 +178,22 @@ static NTSTATUS hcdStart(PHCD_CONTROLLER hc, PIRP irp)
     HcdPirqStartAttempt(hc);
     status = HcdForwardStart(hc->LowerDevice, irp);
     if (!NT_SUCCESS(status)) {
-        return HcdCompleteIrp(irp, status, irp->IoStatus.Information);
+        hc->SfrStep = RDCU_SFR_STEP_LOWER;
+        hc->SfrDetail = 0;
+        hc->SfrDetail2 = 0;
+        return hcdStartFailed(hc, irp, status, irp->IoStatus.Information);
     }
 
     status = HcdStartController(hc, irp);
+    if (!NT_SUCCESS(status)) {
+        return hcdStartFailed(hc, irp, status, 0);
+    }
+    /* A start that succeeded clears a failure record left there, and the
+     * door serves in full again (design record 0261, section 3): the flag
+     * set by a failed start stays through a retry, so no request admitted
+     * as the log alone runs against a start that fails again. */
+    HcdCtlSfrRecord(hc, status);
+    hc->StartFailed = 0;
     if (NT_SUCCESS(status)) {
         hc->Common.PnpState = HCD_PNP_STARTED;
         hc->Common.DevicePower = PowerDeviceD0;

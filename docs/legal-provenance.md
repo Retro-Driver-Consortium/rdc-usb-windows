@@ -173,6 +173,37 @@ The rules for a row:
 - **Documents count.** A document or part of one taken from a source project's documentation gets a row too, with the licence that project states for its documentation (for xHCI98, CC BY 4.0 by its `LICENSE-docs.md`). A document carried from xHCI98 keeps CC BY 4.0 with xHCI98's attribution, recorded per file in its row and in the file's head (`LICENSE-docs.md`, "Documents that come from xHCI98").
 - **No binary arrives.** The source projects' release binaries, their tracked tool binaries and their build outputs are not brought in; this repository builds its own (`AGENTS.md`).
 
+**Native NDIS NT 3.5 to 4.0 edge** (design record 0267, section 1.2). The following
+files carry material from rdc-winwdm at commit `905ac1928247bc18df4ecd9a19ad0a475a79b94f`.
+The RDC copyright and GPL-2.0-or-later notices are kept where present.
+
+| Windows file | rdc-winwdm path | Git blob SHA-1 | Raw source SHA-256 |
+|---|---|---|---|
+| `src/wdm/net/ndisn/rdcu_nt_main.c` | `src/ndis/wkn3mini.c` | `67e5d0840f0bf5f731f12fe6a8f473c115f7a47b` | `e9fa0a467479bb6770a8083283b49f6c16421d73c3aea89f136bd24416725fb1` |
+| `src/wdm/net/ndisn/rdcu_nt_main.c` | `src/ndis/wkntrnt.c` | `1ee0e41c55d37a0cbf8b54b90a65761ab083120d` | `f446f3a8d0ecfe565b03a73446a2facca99eabe75773b43a045261df443cd129` |
+| `src/wdm/net/ndisn/rdcu_nt_data.c` | `src/ndis/wkn3mini.c` | `67e5d0840f0bf5f731f12fe6a8f473c115f7a47b` | `e9fa0a467479bb6770a8083283b49f6c16421d73c3aea89f136bd24416725fb1` |
+| `src/wdm/net/ndisn/rdcu_nt_data.c` | `src/ndis/wkntr.c` | `84799280c092e964168886368fa2143fbe152311` | `f7a849c69aa830077aa4fd6f5974ba01637dad48106378f00c0f41028cc0e592` |
+| `src/wdm/net/ndisn/rdcu_nt_data.c` | `src/ndis/wkntrnt.c` | `1ee0e41c55d37a0cbf8b54b90a65761ab083120d` | `f446f3a8d0ecfe565b03a73446a2facca99eabe75773b43a045261df443cd129` |
+| `src/wdm/net/ndisn/rdcu_nc_lookup_nt.c` | `src/ndis/wkntrnt.c` | `1ee0e41c55d37a0cbf8b54b90a65761ab083120d` | `f446f3a8d0ecfe565b03a73446a2facca99eabe75773b43a045261df443cd129` |
+| `src/wdm/net/ndisn/rdcu_nc_lookup_nt.c` | `src/ndis/wkntr.c` | `84799280c092e964168886368fa2143fbe152311` | `f7a849c69aa830077aa4fd6f5974ba01637dad48106378f00c0f41028cc0e592` |
+| `src/wdm/net/ndisn/oemsetup.inf` | `src/ndis/oemsetup.inf` | `09e3249591c756a3dd5663441e07fce56ece358e` | `ab4a839919f27f3b2e5e13160e4c60107ba822e43c030f5022961795c2c7be21` |
+
+**Native NDIS NT 3.1 full MAC** (design record 0267, section 6). The following
+files carry material from rdc-winwdm at commit `905ac1928247bc18df4ecd9a19ad0a475a79b94f`.
+The RDC copyright and GPL-2.0-or-later notices are kept where present.
+
+| Windows file | rdc-winwdm path | Git blob SHA-1 | Raw source SHA-256 |
+|---|---|---|---|
+| `src/wdm/net/ndisn/rdcu_31_mac.c` | `src/ndis/wkn31mac.c` | `f2f9f6017af0947453f10f8abb2f98e95e3b6f34` | `6ea47a00d377722d2345e9b48f865962debebd925ef665a10f60dfe3420fe937` |
+| `src/wdm/net/ndisn/rdcu_31_image.c` | `src/ndis/wknimage.c` | `35112926f8eb400311ecb112f157365c8894a426` | `8994fd1929cf405d51c3cc39c89c129016648a7eef9783a5f9a4c2541dbf248b` |
+| `src/wdm/net/ndisn/rdcu_31_image.h` | `src/ndis/wknimage.h` | `8c36c6fd7c0c4e9f05dd16bb8722255dc0decf9c` | `d09156b8b423fbec0b37f3993d48d03bc1850a52f3bc93062763336cfc4acf5a` |
+| `src/wdm/net/ndisn/rdcu_31_nt.c` | `src/ndis/wkntrnt.c` | `1ee0e41c55d37a0cbf8b54b90a65761ab083120d` | `f446f3a8d0ecfe565b03a73446a2facca99eabe75773b43a045261df443cd129` |
+| `src/wdm/net/ndisn/rdcu_31_nt.h` | `src/ndis/wkntrnt.h` | `46f63522de17c871ade9fd0ac17d81af6d951053` | `7e3271384297e7d8c24e91a51341bca7162ab9918a61c571eab7ed06a9cc3e8e` |
+| `src/wdm/net/ndisn/rdcu_31_nt.h` | `src/kernel/nt_legacy.h` | `965beeea027a399f66f366bc8cc1248cc5bb1f49` | `2f5986ecab636741a833f972c5b996c0223336117055d67ed09408dd85fd45af` |
+| `src/wdm/net/ndisn/rdcu_31_abi.h` | `src/ndis/wkntrabi.h` | `14efb3e35c384210c9d632ecf6e319415cfbde0c` | `c5620a50a40258f9d582cb3fc4305180ccedd66ad7ba4527aa64061d9edb250e` |
+| `src/wdm/net/ndisn/rdcu_31_abi.h` | `src/ndis/wkndisabi.h` | `04885046d8b79e08dc6f33cc88f155ff7f4c54ea` | `3c4555432593cf030b8bc39751024ba7955d4ff415abc3435db169eb9f5e3fc8` |
+| `src/wdm/net/ndisn/oemsetup31.inf` | `src/ndis/oemsetup.inf` | `09e3249591c756a3dd5663441e07fce56ece358e` | `ab4a839919f27f3b2e5e13160e4c60107ba822e43c030f5022961795c2c7be21` |
+
 ## Facts from other open-source stacks
 
 Other open-source stacks are interface documentation, not source (`AGENTS.md`). The rules below restate those xHCI98's record set for its own use of ReactOS, Linux, FreeBSD and Haiku (its `docs/contributing/legal-provenance.md`, section 3, at 3.6.0.0), as far as they apply here.
@@ -421,3 +452,16 @@ client slots, settlement and workers. The permitted regions record the
 calls to the common bodies, the request-kind wrapper and the retained
 worker provisioning. The setting and readiness cache and the no-client
 service definitions in rdcu_hcd_csvc.c are new code for this step.
+
+**Windows 95 native NDIS edge** (design record 0267, section 1.2). The following
+files carry material from rdc-winwdm at commit `905ac1928247bc18df4ecd9a19ad0a475a79b94f`. The RDC copyright and GPL-2.0-or-later notices are kept.
+
+| Windows file | rdc-winwdm path | Git blob SHA-1 | Raw source SHA-256 |
+|---|---|---|---|
+| `src/wdm/net/ndisn/rdcu_95_main.c` | `src/ndis/wkn95.c` | `504773dbb480351121f6960bd441a43b64191d8e` | `81c19ccef0324fc3fdad6fc8f4a59d222be3c0095d1090b7ab8fb3bd4b41ac5f` |
+| `src/wdm/net/ndisn/rdcu_95_data.c` | `src/ndis/wkn95.c` | `504773dbb480351121f6960bd441a43b64191d8e` | `81c19ccef0324fc3fdad6fc8f4a59d222be3c0095d1090b7ab8fb3bd4b41ac5f` |
+| `src/wdm/net/ndisn/rdcu_95_ndis.h` | `src/ndis/wkn95.h` | `89e8f5e96749b5e717e04e5b26f6eb4741727e3b` | `e813b46b6c1746e60b838241c7ea8d09e5592e0727350c9858a829bdb8ec3f97` |
+| `src/wdm/net/ndisn/rdcu_95_ndis.h` | `src/ndis/wkndisabi.h` | `04885046d8b79e08dc6f33cc88f155ff7f4c54ea` | `3c4555432593cf030b8bc39751024ba7955d4ff415abc3435db169eb9f5e3fc8` |
+| `src/wdm/net/ndisn/rdcu_95_vmm.c` | `src/ndis/wkn95vmm.asm` | `c206130f6f7b5705998616c9e4543929737f1b37` | `a8d82468b731d2b1db8646dbf92f60ae08355ab2e2a352a16023b07ff0664f17` |
+| `src/wdm/net/ndisn/rdcu_95_vmm.h` | `src/ndis/wkn95vmm.asm` | `c206130f6f7b5705998616c9e4543929737f1b37` | `a8d82468b731d2b1db8646dbf92f60ae08355ab2e2a352a16023b07ff0664f17` |
+| `src/wdm/net/ndisn/rdcun95.inf` | `src/ndis/wkndis95.inf` | `fe97f5f3f81625b5d0a6e4f8f90f5041255516af` | `30cdf732eedf65b148a1807abc74295d36d050f234046776cd27ab69d4cfc789` |

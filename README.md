@@ -14,21 +14,15 @@ Supported:
 - UAS (USB Attached SCSI) storage
 - Thunderbolt 2 and 3 and USB4 docks, enclosures and NVMe drives, through the connection manager
 
-Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in rdc-usb-function-drivers; the package includes selected files from it. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
+Class and manufacturers' drivers (storage, UAS, HID, audio and more) live in [rdc-usb-function-drivers](https://github.com/Retro-Driver-Consortium/rdc-usb-function-drivers); the package includes selected files from it. DOS and Windows 1 to 3 are covered by rdc-usb-dos.
 
 This is a community project with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
 
-**Contents:** [Architecture](#architecture) - [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
+**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Settings](#settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
 *A ThinkPad P14s on Windows 98 SE with RDC USB 0.1.2.0: an NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port (CrystalDiskMark about 920 MB/s), beside USB 3 storage, hub, camera USB Audio and a mouse.*
-
-## Architecture
-
-![rdc-usb-windows architecture](docs/architecture.svg)
-
-How the drivers, Setup and the tools fit together on each Windows, and what comes from rdc-winwdm, rdc-usb-function-drivers and rdc-usb-core: [Architecture](docs/architecture.md).
 
 ## Motivation
 
@@ -50,6 +44,7 @@ The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb
 - Setup offers the USB 2.0 driver on eligible controllers and shows what it will do with each driver before it installs.
 - Which UHCI, OHCI, EHCI and xHCI controllers each driver takes, and which other stacks stop Setup: [Controller coexistence](docs/using/controller-coexistence.md)
 - USB 3 controller names in Device Manager, by PCI ID: [Controller names](docs/using/controller-names.md)
+- Machines and controllers users have tried, with their results: [Hardware Compatibility List reports](https://github.com/Retro-Driver-Consortium/rdc-usb-windows/wiki/Hardware-Compatibility-List-Reports) on the project wiki
 
 ## Thunderbolt 3 and USB4
 
@@ -57,7 +52,9 @@ The project started with [xHCI98](https://github.com/yeokm1/xhci98/) and [WINusb
 
 - Thunderbolt 2 and 3 and USB4 controllers whose firmware runs its own connection manager: the driver approves each device the firmware announces.
 - USB4 hosts whose firmware has none: the driver is the connection manager.
-- It also provides safe removal, standby and hibernation, USB4 networking (NDIS 5 and 6) and NVMe drives behind a tunnel. [Thunderbolt and USB4](docs/using/thunderbolt-usb4.md)
+- It also provides safe removal, standby and hibernation, USB4 networking (NDIS 5 and 6, plus native NDIS on Windows 95, Windows 98 first edition and Windows NT 3.1 to 4.0) and NVMe drives behind a tunnel. [Thunderbolt and USB4](docs/using/thunderbolt-usb4.md)
+  USB4 and Thunderbolt networking does not work on Windows 95 yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
+- An external NVMe drive also needs an NVMe driver, such as [rdc-nvmewin](https://github.com/Retro-Driver-Consortium/rdc-nvmewin).
 
 **Device approval.** By default every device is approved (`RdcUsbCmApprove` `1`). A device with a PCI Express tunnel can read and write all of the computer's memory. Set `RdcUsbCmApprove` to `0` where untrusted people can reach the port.
 
@@ -139,9 +136,9 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 
 ## Known limitations
 
-The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues), [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues), [0.1.5.0](docs/using/release-notes-0.1.5.0.md#known-issues), [0.1.6.0](docs/using/release-notes-0.1.6.0.md#known-limits) and [0.1.7.0](docs/using/release-notes-0.1.7.0.md#known-limits).
+The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems by system, with workarounds, and links each to [Issues](docs/issues/README.md). The release notes list what is known for each release: [0.1.2.0](docs/using/release-notes-0.1.2.0.md#known-limitations), [0.1.3.0](docs/using/release-notes-0.1.3.0.md#known-issues), [0.1.4.0](docs/using/release-notes-0.1.4.0.md#known-issues), [0.1.5.0](docs/using/release-notes-0.1.5.0.md#known-issues), [0.1.6.0](docs/using/release-notes-0.1.6.0.md#known-limits), [0.1.7.0](docs/using/release-notes-0.1.7.0.md#known-limits) and [0.1.8.0](docs/using/release-notes-0.1.8.0.md#known-limits).
 
-- 98 first edition: ordinary USB and EHCI only; USB boot is for a later release.
+- 98 first edition: USB boot is for a later release.
 - 98 SE with RDC USB storage: unplugging a disk while
   Windows is still writing to it can end in a blue screen and lost data.
   Let copies finish, stop the disk in the USB Tree (Action > Safely Remove,
@@ -150,6 +147,12 @@ The [troubleshooting guide](docs/using/troubleshooting.md) lists known problems 
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 - 64-bit Vista to 10: keep test-signing mode on while the drivers are installed.
 - Windows 95 and NT 3.1 to 4.0: the limits of rdc-winwdm on each system; [list](#windows-95-and-windows-nt-31-to-40).
+
+## Architecture
+
+![rdc-usb-windows architecture](docs/architecture.svg)
+
+How the drivers, Setup and the tools fit together on each Windows, and what comes from rdc-winwdm, rdc-usb-function-drivers and rdc-usb-core: [Architecture](docs/architecture.md).
 
 ## Building
 

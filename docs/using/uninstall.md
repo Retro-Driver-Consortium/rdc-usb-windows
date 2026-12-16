@@ -15,7 +15,7 @@ Add/Remove Programs lists the package as `RDC USB 3 drivers <version>`, or as `R
 
 Setup then starts a copy of itself in a new folder of its own under `TEMP`, its name beginning `RDCU`, so that the install folder can be removed. On Windows 2000 to 10 the Setup you started waits for that copy, ends with its exit code and deletes it. On Windows 98 SE and ME it ends at once and the copy stays; the run says so, and you can delete it by hand or with a disk cleanup.
 
-**Draft wording for 0.1.3.0.** On 32-bit Windows 2000 and XP, run
+On 32-bit Windows 2000 and XP, run
 `INSTALL.BAT /uninstall` once. If Setup asks you to restart to finish the
 removal automatically, restart Windows. Removal continues when Windows
 starts, before anyone logs on. When Setup verifies that the restart is
@@ -35,7 +35,7 @@ On Windows 2000 to 10, a controller the uninstall could not give back does not s
 
 When a function driver such as UAS needs a manual retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
 
-**Draft wording.** Uninstall removes the Have Disk copies that Setup put in the install folder under USBDRV and withdraws its staged drivers. Where Windows still needs a staged driver, Setup reports the files and records it keeps for a retry.
+Uninstall removes the Have Disk copies that Setup put in the install folder under USBDRV and withdraws its staged drivers. Where Windows still needs a staged driver, Setup reports the files and records it keeps for a retry.
 
 ## From the command line
 

@@ -61,12 +61,7 @@
 #             (design record 0057, section 6; question 1263), and the folders
 #             are held to it: each such file a row, each row there where its
 #             part is carried; rdc-usb-function-drivers' files are not rows.
-#             The connection manager (rdcucmw.inf, rdcucm.sys, and rdcucmf.inx
-#             on NT alone) is in 95\cm\ and nt3-4\cm\, and Thunderbolt
-#             networking (rdcunetw.inf, rdcunet.sys) in 95\cm\tbnet\ and
-#             nt3-4\cm\tbnet\, as the other families carry them in cm\ and
-#             cm\tbnet\ (roadmap task 18.10; maintainers: "Align in next
-#             release").
+#             The connection manager is in 95\cm\ and nt3-4\cm\.
 #
 #   SETUP.EXE and INSTALL.BAT at the root start the installer in
 #   tools\rdcuinst\: RDCUWZ31.EXE (full and noboot scopes), plus
@@ -544,12 +539,20 @@ $netFiles = [ordered]@{
 $netNotRead = @{ "98-me" = @("rdcunet6.sys") }
 # The older systems' folders, 95\ and nt3-4\ (design record 0053, section 11;
 # maintainers: "95\ and nt3-4\ (Recommended)"), built flat in a staging folder
-# and placed by the installer's table. Each
-# row: its name there and its source, "inf:" an INF of src\ with this
+# and placed by the installer's table. The NT 3.1 OEMSETUP.INF has a
+# subfolder in both places to keep the two OEMSETUP.INFs distinct. Each
+# row has its staging name and its source, "inf:" an INF of src\ with this
 # flavour's DriverVer date written in, "out:" out\wdm\x86\<flavour>\,
 # "ehci:" out\ehci\x86\<flavour>\, "cm:" out\wdm\x86\<flavour>\cm\, "usbd:"
 # out\usbd\x86\, and "pages:" out\pages\win16\. A row with a Part is
 # carried when that part's source is in the tree, as the build builds it then.
+# The source INF marks each native pair as carried. The native builds
+# publish the three images separately from the 98-me and NT 5+ builds.
+$olderNet = @(
+    @{ Part = "net95"; Folder = "95\cm\tbnet"; Inf = "rdcun95.inf"; SourceInf = "rdcunet95.inf"; LocalInf = "rdcun95.inf"; Image = "rdcun95.sys" }
+    @{ Part = "netnt"; Folder = "nt3-4\cm\tbnet"; Inf = "oemsetup.inf"; SourceInf = "oemsetup.inf"; LocalInf = "oemsetup.inf"; Image = "rdcunet.sys" }
+    @{ Part = "net31"; Folder = "nt3-4\cm\tbnet\nt31"; Inf = "oemsetup.inf"; SourceInf = "oemsetup31.inf"; LocalInf = "nt31\oemsetup.inf"; Image = "rdcun31.sys" }
+)
 $wwFiles = @(
     @{ Name = "rdcuxhcw.inf"; From = "inf:src\wdm\rdcuxhcw.inf" }
     @{ Name = "rdcuxhci.sys"; From = "out:rdcuxhci.sys" }
@@ -557,8 +560,6 @@ $wwFiles = @(
     @{ Name = "rdcuehci.sys"; From = "ehci:rdcuehci.sys" }
     @{ Name = "rdcupg.dll"; From = "pages:rdcupg.dll" }
     @{ Name = "RDCUPFW.VXD"; From = "vxd:RDCUPFW.VXD"; Part = "pfwvxd" }
-    @{ Name = "rdcunetw.inf"; From = "inf:src\wdm\net\rdcunetw.inf"; Part = "net" }
-    @{ Name = "rdcunet.sys"; From = "net:rdcunet.sys"; Part = "net" }
     @{ Name = "rdcucmw.inf";  From = "inf:src\wdm\cm\rdcucmw.inf"; Part = "cm" }
     @{ Name = "rdcucm.sys";   From = "cm:rdcucm.sys"; Part = "cm" }
     # The tunnel ports' filter for HOSTCTL on NT 3.1 to 4.0, under a name
@@ -570,7 +571,16 @@ $wwFiles = @(
 $script:olderTableRead = $false
 $script:olderTable = $null
 $script:olderTableError = $null
-$wwCarried = @{ "pfwvxd" = $cmCarried["pfwvxd"]; "net" = $netCarried; "cm" = $cmCarried["cm"]; "usbd" = (Test-Path -LiteralPath (Join-Path $Root "src\wdm\usbd\rdcu_usbd.c") -PathType Leaf) }
+$wwCarried = @{ "pfwvxd" = $cmCarried["pfwvxd"]; "cm" = $cmCarried["cm"]; "usbd" = (Test-Path -LiteralPath (Join-Path $Root "src\wdm\usbd\rdcu_usbd.c") -PathType Leaf) }
+foreach ($net in $olderNet) {
+    $inf = "src\wdm\net\ndisn\$($net.SourceInf)"
+    if ($net.Part -eq "net95" -and (Test-Path -LiteralPath (Join-Path $Root "src\wdm\net\ndisn\rdcun95.inf") -PathType Leaf)) {
+        $inf = "src\wdm\net\ndisn\rdcun95.inf"
+    }
+    $wwCarried[$net.Part] = Test-Path -LiteralPath (Join-Path $Root $inf) -PathType Leaf
+    $wwFiles += @{ Name = $net.LocalInf; From = "netinf:$inf"; Part = $net.Part }
+    $wwFiles += @{ Name = $net.Image; From = "net:$($net.Image)"; Part = $net.Part }
+}
 # The import lists held to rdc-winwdm's answers (scripts\imports\
 # systems-winwdm.list, design record 0053, section 5): each image of this
 # repository in 95\ and nt3-4\ must have its list there.
@@ -744,17 +754,16 @@ function Get-OlderPlaces {
     if ($null -ne $script:olderTableError) { return @() }
     $only95 = @("rdcupg.dll", "RDCUPFW.VXD", "rdcumsiw.inf", "rdcumsio.pdr", "rdcuau95.inf", "rdcumd95.inf")
     $onlyNt = @("rdcuauwn.inf", "rdcumdwn.inf")
-    # The HID pair with its stand-in are class files (maintainers: "Move under
-    # USBDRV"): USBDRV\hid\. The connection manager is in cm\ and Thunderbolt
-    # networking in cm\tbnet\ (roadmap task 18.10; maintainers: "Align in
-    # next release").
+    # The HID pair and its stand-in are in USBDRV\hid\.
     $hidNames = @("rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys")
     $cmNames = @("rdcucmw.inf", "rdcucm.sys")
-    $netNames = @("rdcunetw.inf", "rdcunet.sys")
     if ($hidNames -contains $Name) { return @("USBDRV\hid\95\$Name", "USBDRV\hid\nt3-4\$Name") }
     if ($cmNames -contains $Name) { return @("95\cm\$Name", "nt3-4\cm\$Name") }
     if ($Name -ieq "rdcucmf.inx") { return @("nt3-4\cm\$Name") }
-    if ($netNames -contains $Name) { return @("95\cm\tbnet\$Name", "nt3-4\cm\tbnet\$Name") }
+    foreach ($net in $olderNet) {
+        if ($Name -eq $net.LocalInf) { return @("$($net.Folder)\$($net.Inf)") }
+        if ($Name -eq $net.Image) { return @("$($net.Folder)\$Name") }
+    }
     if ($only95 -contains $Name) { return @("95\$Name") }
     if ($onlyNt -contains $Name) { return @("nt3-4\$Name") }
     return @("95\$Name", "nt3-4\$Name")
@@ -1335,7 +1344,7 @@ function Test-ScopedInstallerContent([string]$Pkg, [string]$Rel) {
     if ($ReleaseScope -eq "98-up" -and !$text.Contains("This system is supported from release 2")) {
         throw "missing release 2 refusal in 98-up installer: $Rel"
     }
-    $legacyHelp = if ($ReleaseScope -eq "98-up") { '/audio[ \t]+select USB audio and MIDI|WPA supplicant \(rdc-winwdm\):|/boot:convert \[/bootctl:' }
+    $legacyHelp = if ($ReleaseScope -eq "98-up") { '/audio[ \t]+select USB audio and MIDI|/boot:convert \[/bootctl:' }
                   else { '/boot:convert \[/bootctl:' }
     if ($text -match $legacyHelp) {
         throw "legacy installer help or plan under ${ReleaseScope}: $Rel"
@@ -1457,38 +1466,40 @@ function Test-OfferTree([string]$Pkg) {
 
 function Test-NormalTree([string]$Pkg) {
     if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { return }
-    # Roadmap task 18.10 (maintainers: "Align in next release"): the
-    # connection manager in 95\cm\ and nt3-4\cm\ and Thunderbolt networking
-    # in their cm\tbnet\, each set whole where its part is carried, and
-    # nothing of either in its earlier places.
+    # The older systems carry the connection manager in cm.
     if ($ReleaseScope -ne "98-up" -or (Test-Path -LiteralPath (Join-Path $Pkg "95") -PathType Container) -or
         (Test-Path -LiteralPath (Join-Path $Pkg "nt3-4") -PathType Container)) {
         foreach ($rel in @("95\rdcucmw.inf", "95\rdcucm.sys", "nt3-4\rdcucmw.inf", "nt3-4\rdcucm.sys",
                            "nt3-4\rdcucmf.inx", "95\rdcucmf.inx", "95\rdcunetw.inf", "95\rdcunet.sys", "nt3-4\rdcunetw.inf",
                            "nt3-4\rdcunet.sys", "USBDRV\network\95", "USBDRV\network\nt3-4")) {
-            if (Test-Path -LiteralPath (Join-Path $Pkg $rel)) { throw "${rel}: the connection manager and Thunderbolt networking are in 95\cm\ and nt3-4\cm\ (task 18.10), not here" }
+            if (Test-Path -LiteralPath (Join-Path $Pkg $rel)) { throw "${rel}: unexpected file or folder for Windows 95 and NT 3.1 to 4.0" }
         }
         $cmSet = @("95\cm\rdcucmw.inf", "95\cm\rdcucm.sys", "nt3-4\cm\rdcucmw.inf", "nt3-4\cm\rdcucm.sys", "nt3-4\cm\rdcucmf.inx")
-        $netSet = @("95\cm\tbnet\rdcunetw.inf", "95\cm\tbnet\rdcunet.sys", "nt3-4\cm\tbnet\rdcunetw.inf", "nt3-4\cm\tbnet\rdcunet.sys")
-        foreach ($set in @(@{ Files = $cmSet; Want = [bool]$wwCarried["cm"] }, @{ Files = $netSet; Want = [bool]($wwCarried["cm"] -and $wwCarried["net"]) })) {
-            foreach ($rel in $set.Files) {
+        foreach ($rel in $cmSet) {
+            $there = Test-Path -LiteralPath (Join-Path $Pkg $rel) -PathType Leaf
+            if ($wwCarried["cm"] -and -not $there) { throw "${rel}: missing; its part is carried" }
+            if (-not $wwCarried["cm"] -and $there) { throw "${rel}: in the package, but its part is not carried" }
+        }
+        foreach ($net in $olderNet) {
+            foreach ($name in @($net.Inf, $net.Image)) {
+                $rel = "$($net.Folder)\$name"
                 $there = Test-Path -LiteralPath (Join-Path $Pkg $rel) -PathType Leaf
-                if ($set.Want -and -not $there) { throw "${rel}: missing; its part is carried" }
-                if (-not $set.Want -and $there) { throw "${rel}: in the package, but its part is not carried" }
+                if ($wwCarried[$net.Part] -and -not $there) { throw "${rel}: missing; its part is carried" }
+                if ($there -and -not $wwCarried[$net.Part]) { throw "${rel}: in the package, but its part is not carried" }
+                $cmSet += $rel
             }
         }
         # The cm folders hold only their payload, and each payload basename
         # has a single place within its system folder.
-        $cmAll = @($cmSet + $netSet)
-        $cmNames = @($cmAll | ForEach-Object { Split-Path -Leaf $_ } | Select-Object -Unique)
+        $cmNames = @($cmSet | ForEach-Object { Split-Path -Leaf $_ } | Select-Object -Unique)
         foreach ($fam in @("95", "nt3-4")) {
             $famDir = Join-Path $Pkg $fam
             if (-not (Test-Path -LiteralPath $famDir -PathType Container)) { continue }
             $famDir = (Resolve-Path -LiteralPath $famDir).Path.TrimEnd('\')
             foreach ($f in @(Get-ChildItem -LiteralPath $famDir -Recurse -File -Force)) {
                 $rel = "$fam\" + $f.FullName.Substring($famDir.Length).TrimStart('\')
-                if (($rel -like "$fam\cm\*" -or $cmNames -contains $f.Name) -and $cmAll -notcontains $rel) {
-                    throw "${rel}: not a file of the connection manager or Thunderbolt networking for this folder"
+                if (($rel -like "$fam\cm\*" -or $cmNames -contains $f.Name) -and $cmSet -notcontains $rel) {
+                    throw "${rel}: not a file of the connection manager for this folder"
                 }
             }
         }
@@ -1704,9 +1715,7 @@ function New-BootTree([string]$Pkg, [string]$Boot, [string]$Flavour) {
     $powershell = (Get-Process -Id $PID).Path
     try {
         if (-not (Copy-TreeVerified (Join-Path $Pkg "nt3-4") $hosted "BOOT provider inputs")) { throw "cannot stage provider inputs" }
-        # The connection manager is in nt3-4\cm\ and Thunderbolt networking in
-        # nt3-4\cm\tbnet\ (roadmap task 18.10); the provider build reads them
-        # beside the rest, flat.
+        # The provider build reads the connection manager files beside the rest.
         $hostedCm = Join-Path $hosted "cm"
         if (Test-Path -LiteralPath $hostedCm -PathType Container) {
             foreach ($cf in @(Get-ChildItem -LiteralPath $hostedCm -File -Recurse)) {
@@ -2163,7 +2172,8 @@ foreach ($fl in $Flavour) {
 
     # The older systems' folders, 95\ and nt3-4\ (design record 0053, section 11;
     # maintainers: "95\ and nt3-4\ (Recommended)"): built flat in a staging
-    # folder, each file then placed where the installer's table says.
+    # folder with the NT 3.1 OEMSETUP.INF in nt31\. Each file goes where
+    # the installer's table says.
     if ($ReleaseScope -ne "98-up") {
         $wwDst = Join-Path $pkg "older-stage"
         New-Item -ItemType Directory -Path $wwDst | Out-Null
@@ -2185,23 +2195,29 @@ foreach ($fl in $Flavour) {
             foreach ($e in $wwFiles) {
                 if ($e.Contains("Part") -and -not $wwCarried[$e.Part]) { continue }
                 $name = $e.Name
-                if (-not (Test-ShortName $name)) { Fail "$(Get-OlderLabel $name): not an 8.3 name"; continue }
+                if (@($name.Split('\') | Where-Object { -not (Test-ShortName $_) }).Count -ne 0) {
+                    Fail "$(Get-OlderLabel $name): not an 8.3 name"; continue
+                }
                 $to = Join-Path $wwDst $name
                 if (Test-Path -LiteralPath $to) { Fail "$(Get-OlderLabel $name): the name is in the folder twice"; continue }
                 $kind, $file = $e.From -split ":", 2
-                if ($kind -eq "inf") {
+                if ($kind -in "inf", "netinf") {
                     $src = Join-Path $Root $file
                     if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail "$(Get-OlderLabel $name): its source $src is not there"; continue }
                     $text = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::ASCII)
-                    if (-not $text.Contains("@DRIVERVER_DATE@")) { Fail "$(Get-OlderLabel $name): $file holds no @DRIVERVER_DATE@"; continue }
+                    if ($kind -eq "inf" -and -not $text.Contains("@DRIVERVER_DATE@")) { Fail "$(Get-OlderLabel $name): $file holds no @DRIVERVER_DATE@"; continue }
+                    if ($e.Contains("Part") -and $e.Part -eq "net95") {
+                        $text = $text -ireplace 'rdcunet95(?=\.(sys|inf)\b)', 'rdcun95'
+                    }
+                    New-Item -ItemType Directory -Path (Split-Path -Parent $to) -Force | Out-Null
                     [System.IO.File]::WriteAllText($to, (Set-DriverVerDate $text $wwDate $Root), [System.Text.Encoding]::ASCII)
                     continue
                 }
                 $src = switch ($kind) {
                     "out"  { Join-Path $Root ("out\wdm\x86\{0}\{1}" -f $fl, $file) }
                     "ehci" { Join-Path $Root ("out\ehci\x86\{0}\{1}" -f $fl, $file) }
-                    "net"  { Join-Path $Root ("out\wdm\x86\{0}\net\{1}" -f $fl, $file) }
                     "cm"   { Join-Path $Root ("out\wdm\x86\{0}\cm\{1}" -f $fl, $file) }
+                    "net"  { Join-Path $Root ("out\wdm\x86\{0}\ndisn\{1}" -f $fl, $file) }
                     "usbd" { Join-Path $Root "out\usbd\x86\$file" }
                     "pages" { Join-Path $Root "out\pages\win16\$file" }
                     "vxd" {
@@ -2395,10 +2411,11 @@ foreach ($fl in $Flavour) {
             if ($null -ne $script:olderTableError) { Fail "$script:olderTableError" }
             $olderPlaced = @{ "95" = @{}; "nt3-4" = @{} }
             $wwBad = 0
-            foreach ($f in (Get-ChildItem -LiteralPath $wwDst -File)) {
-                $places = @(Get-OlderPlaces $f.Name)
+            foreach ($f in (Get-ChildItem -LiteralPath $wwDst -File -Recurse)) {
+                $local = $f.FullName.Substring($wwDst.Length + 1)
+                $places = @(Get-OlderPlaces $local)
                 if ($places.Count -eq 0) {
-                    Fail "$(Get-OlderLabel $f.Name): in the package, but no row of instPkgFiles (src\installer\rdcu_inst_core.c) names it for 95 or nt3-4"
+                    Fail "$(Get-OlderLabel $local): in the package, but no row of instPkgFiles (src\installer\rdcu_inst_core.c) names it for 95 or nt3-4"
                     $wwBad++
                     continue
                 }
@@ -2409,7 +2426,7 @@ foreach ($fl in $Flavour) {
                     if (Test-Path -LiteralPath $to) { Fail "${rel}: the name is in the folder twice"; continue }
                     if (Copy-PackageFile $f.FullName $to $rel "the staged copy") {
                         $olderFam = Get-OlderFamily $rel
-                        $olderPlaced[$olderFam][$f.Name.ToLowerInvariant()] = $rel
+                        $olderPlaced[$olderFam][$local.ToLowerInvariant()] = $rel
                     }
                 }
             }
@@ -2436,7 +2453,7 @@ foreach ($fl in $Flavour) {
             # both folders.
             foreach ($olderFam in @("95", "nt3-4")) {
                 foreach ($nm in ($olderPlaced[$olderFam].Keys | Sort-Object)) {
-                    if ([IO.Path]::GetExtension($nm) -ine ".sys" -or $wwClass.ContainsKey($nm)) { continue }
+                    if ([IO.Path]::GetExtension($nm) -ine ".sys" -or $wwClass.ContainsKey($nm) -or $nm -in $olderNet.Image) { continue }
                     if ($wwListed -notcontains "$nm-x86.allow") {
                         Fail "$($olderPlaced[$olderFam][$nm]): scripts\imports\systems-winwdm.list names no $nm-x86.allow, so nothing holds its imports to what rdc-winwdm answers"
                     }

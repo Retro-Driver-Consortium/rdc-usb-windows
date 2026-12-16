@@ -36,6 +36,11 @@
 #include "rdcuplatp.h"
 #include "rdcu_coexk.h"
 #include "usblogx.h"
+#include "rdcu_sfr.h"
+
+#if RDCU_CONTRACT_MAJOR != 0 || RDCU_CONTRACT_MINOR < 41
+#error rdcuehci needs rdc-usb-core host contract 0.41 or later (interrupt mask proof); update src/wdm/ehci/core.commit
+#endif
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath);
 
@@ -85,7 +90,18 @@ static volatile ULONG WorkerPassMs;
 static volatile LONG PollsByTimer;
 static volatile LONG PollsByRelease;
 static volatile LONG PollsMarked;
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+static volatile LONG IsrClaims;
+static volatile LONG IsrDeclines;
+static volatile LONG IsrQueues;
+static volatile LONG PollIrqPending;
+static volatile LONG PollsByInterrupt;
+#endif
 static volatile LONG Stopping;
+/* DriverEntry sets the flag before either caller can run. Only the worker
+   samples and publishes VMM init state and clears the flag. */
+static volatile LONG QuietDeferral;
+static volatile ULONG VmmInitState;
 static BOOLEAN OnNt;                    /* the NT kernel, by the platform answer; DriverEntry asks once */
 /* The worker thread's handle, kept open for the unload to wait on: the
    wait is on the handle itself (on 98 SE and ME on WorkerExited), so there is no reference to take that
@@ -99,6 +115,26 @@ static PRDCU_EHCI_EXT Fdos[RDCU_EHCI_HC_MAX];
 
 /* IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static void TakeOverStarts(void);
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void IntDisconnect(PRDCU_EHCI_EXT Ext);
+static RDCU_STATUS IntMaskLine(PRDCU_EHCI_EXT Ext);
+static BOOLEAN HeaderOk(PRDCU_EHCI_EXT Ext, BOOLEAN Line);
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static BOOLEAN IntConnect(PRDCU_EHCI_EXT Ext);
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void IntBaseline(PRDCU_EHCI_EXT Ext);
+static void IntObserve(PRDCU_EHCI_EXT Ext, ULONG Now);
+static BOOLEAN IntWatchAll(void);
+
+/* A quiet line is meaningful only when its connected handler can run.
+   IRQL: <= DISPATCH_LEVEL; CoreMutex held. */
+static BOOLEAN IntLineActive(PRDCU_EHCI_EXT Ext)
+{
+    return (BOOLEAN)RdcuEhciIrqLineActive(Ext->Interrupt != NULL, Ext->IntPolled != 0,
+                                        Ext->Suspended || Ext->IntPowerBusy || Ext->IntDxDropped ||
+                                        Ext->DState != RDCU_EHCI_D0 || Ext->IntArmed == 0,
+                                        Ext->Host->Cancel != RDCU_CANCEL_NONE);
+}
 /* The image's text ring, given to rdc-usb-core once at DriverEntry
    (RdcuLogSetup; design record 0064, section 4.3): 16 KB, record 0037's
    size, nonpaged as the image's data is, the core's from then on. */
@@ -115,13 +151,12 @@ USBD_STATUS RdcuEhciCanceled = (USBD_STATUS)0xC0010000L;
 /* ------------------------------------------------------------------ */
 
 /* The poll DPC queued, unless the unload has closed it. A DPC queued
-   already answers FALSE and polls after this all the same. IRQL: <=
-   DISPATCH_LEVEL; no lock held. */
-static void PollQueue(void)
+   already answers FALSE and polls after this all the same. IRQL: any.
+   Isr holds the interrupt object's lock; CoreRelease calls after
+   releasing the gate and CoreGate. PollQueue takes no lock. */
+static BOOLEAN PollQueue(void)
 {
-    if (PollClosed == 0) {
-        (void)KeInsertQueueDpc(&PollDpc, NULL, NULL);
-    }
+    return PollClosed == 0 && KeInsertQueueDpc(&PollDpc, NULL, NULL);
 }
 
 /* The release of the gate by a thread or a DPC: the wake set after the
@@ -141,7 +176,7 @@ static void CoreRelease(void)
         (void)KeSetEvent(&CoreWake, 0, FALSE);
     }
     if (r & RDCU_EHCI_CGATE_QUEUE) {
-        PollQueue();
+        (void)PollQueue();
     }
 }
 
@@ -444,12 +479,18 @@ BOOLEAN RdcuEhciInDeferred(void)
 void RdcuEhciPollAll(void)
 {
     ULONG i;
+    BOOLEAN passive = (BOOLEAN)(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     for (i = 0; i < RDCU_EHCI_HC_MAX; i++) {
-        struct RdcuHost *h = (Fdos[i] != NULL) ? Fdos[i]->Host : NULL;
+        PRDCU_EHCI_EXT ext = Fdos[i];
+        struct RdcuHost *h = (ext != NULL) ? ext->Host : NULL;
 
         if (h == NULL || h->State != RDCU_EHCI_HS_RUNNING) {
             continue;
+        }
+        /* The work entry can hold the gate across many such polls. */
+        if (passive && IntLineActive(ext)) {
+            IntObserve(ext, RdcuSvcClockMs());
         }
         if (InterlockedExchange((PLONG)&h->InDeferred, 1) != 0) {
             continue;
@@ -472,7 +513,8 @@ static void WorkAll(void)
     ULONG i;
 
     for (i = 0; i < RDCU_EHCI_HC_MAX; i++) {
-        struct RdcuHost *h = (Fdos[i] != NULL) ? Fdos[i]->Host : NULL;
+        PRDCU_EHCI_EXT ext = Fdos[i];
+        struct RdcuHost *h = (ext != NULL) ? ext->Host : NULL;
         RDCU_U32 notBefore = 0;
         ULONG now;
 
@@ -512,19 +554,30 @@ void RdcuEhciDoorEndReceiverReads(PRDCU_EHCI_EXT Recv)
    its request, the class driver's completion routine and the next
    request's start, as record 0023, section 8.1 lists them. What needs the
    worker (cancels on the wire, the cancelled list, buffers, ports and
-   hubs) waits for it as before (section 8.6). TRUE when it polled. IRQL:
+   hubs) waits for it as before (section 8.6). IRQL:
    DISPATCH_LEVEL; no lock held. */
-static BOOLEAN DpcPoll(void)
+static void DpcPoll(BOOLEAN Timer)
 {
     if (!CoreTry()) {
-        return FALSE;
+        return;
+    }
+    if (Timer) {
+        (void)InterlockedIncrement((PLONG)&PollsByTimer);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    } else if (InterlockedExchange((PLONG)&PollIrqPending, 0) != 0) {
+        /* Count a coalesced interrupt request only once, after taking
+           the gate so a missed try cannot lose the attribution. */
+        (void)InterlockedIncrement((PLONG)&PollsByInterrupt);
+#endif
+    } else {
+        (void)InterlockedIncrement((PLONG)&PollsByRelease);
     }
     RdcuEhciPollAll();
     CoreRelease();
-    return TRUE;
 }
 
-/* The poll DPC, queued by a release that found a mark. At the unload the
+/* The poll DPC, queued by an interrupt or a release that found a mark.
+   At the unload the
    run that sees PollClosed signals PollEnded and polls nothing; it is the
    last (section 5.1). IRQL: DISPATCH_LEVEL; no lock held. */
 static VOID NTAPI PollDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
@@ -537,13 +590,15 @@ static VOID NTAPI PollDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg
         (void)KeSetEvent(&PollEnded, 0, FALSE);
         return;
     }
-    if (DpcPoll()) {
-        (void)InterlockedIncrement((PLONG)&PollsByRelease);
+    DpcPoll(FALSE);
+    if (InterlockedExchange((PLONG)&RdcuEhciWorkerWakeOwed, 0) != 0) {
+        (void)KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
     }
 }
 
-/* The timer's poll (section 6; question 662): every 10 ms, when the worker
-   has ended no pass for more than 100 ms, one poll through the gate. Its
+/* The timer's poll (section 6; question 662): every 10 ms (one second
+   during quiet deferral), when the worker has ended no pass for more than
+   100 ms, one poll through the gate. Its
    timer is one-shot and armed again by each run, so at the unload the run
    that sees PollTimerClosing, which does not arm it, is the last. */
 #define POLL_PERIOD_MS  10
@@ -560,7 +615,7 @@ static void PollTimerArm(void)
 {
     LARGE_INTEGER due;
 
-    due.QuadPart = -(LONGLONG)POLL_PERIOD_MS * 10000;
+    due.QuadPart = -(LONGLONG)(RdcuEhciQuietPace(QuietDeferral != 0, POLL_PERIOD_MS) * 10000UL);
     (void)KeSetTimer(&PollTimer, due, &PollTimerDpc);
 }
 
@@ -581,8 +636,8 @@ static VOID NTAPI PollTimerRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID A
        processor a stamp written after the clock was read cannot be newer
        than it and wrap the age */
     passAt = WorkerPassMs;
-    if (RdcuEhciTimerPolls(OsTimeMs(), passAt, POLL_STALL_MS) && DpcPoll()) {
-        (void)InterlockedIncrement((PLONG)&PollsByTimer);
+    if (RdcuEhciTimerPolls(OsTimeMs(), passAt, POLL_STALL_MS)) {
+        DpcPoll(TRUE);
     }
     PollTimerArm();
 }
@@ -608,6 +663,17 @@ static void PollStart(void)
     PollTimerArmed = TRUE;
     PollTimerArm();
 }
+
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+/* IRQL: <= DISPATCH_LEVEL; no lock held. */
+static void PollLogCounts(void)
+{
+    UsbLog(LOG_ERR, "interrupts: %u claims, %u declines, %u DPC queues; "
+           "DPC polls: %u by interrupt, %u by timer, %u by release, %u gate misses\n",
+           (ULONG)IsrClaims, (ULONG)IsrDeclines, (ULONG)IsrQueues, (ULONG)PollsByInterrupt,
+           (ULONG)PollsByTimer, (ULONG)PollsByRelease, (ULONG)PollsMarked);
+}
+#endif
 
 /* At the unload, which comes on 98 SE and ME alone (PollStart), after the
    worker has ended and every controller is gone: the timer told to end and
@@ -636,11 +702,13 @@ static void PollStop(void)
     (void)KeInsertQueueDpc(&PollDpc, NULL, NULL);
     KeReleaseSpinLock(&PollLock, irql);
     (void)KeWaitForSingleObject(&PollEnded, Executive, KernelMode, FALSE, NULL);
-    UsbLog(LOG_INFO, "polls in a DPC: %u by the timer, %u by a release, %u tries found the gate held\n",
-           (ULONG)PollsByTimer, (ULONG)PollsByRelease, (ULONG)PollsMarked);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    PollLogCounts();
+#endif
 }
 
-/* The FDO's controller by its type's name, for the log. IRQL: any. */
+/* The FDO's controller by its type's name, for the log. IRQL: any;
+   no lock required. */
 static const char *TypeName(ULONG Type)
 {
     return Type == RDCU_EHCI_HC_UHCI ? "uhci" : Type == RDCU_EHCI_HC_OHCI ? "ohci" : "ehci";
@@ -660,6 +728,49 @@ static void CoreKeepIf(PRDCU_EHCI_EXT Fdo, const char *What, int R)
     RdcuEhciDmaKeepForever();
 }
 
+/* No handler may touch the controller past the contract's step 4.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void HcClose(PRDCU_EHCI_EXT Fdo)
+{
+    IntDisconnect(Fdo);
+    RdcuCtlClose(Fdo->Host->Ctl);
+}
+
+/* Retry an unproven source mask before mandatory disconnect while the
+   handler, if present, can still synchronize. A polled start also needs
+   mask proof. PCI failures have their own service log.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock held. */
+static void IntFinalMask(PRDCU_EHCI_EXT Fdo)
+{
+    RDCU_STATUS status;
+
+    status = RdcuCtlDelivery(Fdo->Host->Ctl, RDCU_IRQ_NONE);
+    if (status != RDCU_OK && status != RDCU_E_GONE) {
+        status = RdcuCtlDelivery(Fdo->Host->Ctl, RDCU_IRQ_NONE);
+    }
+    if (status != RDCU_OK && status != RDCU_E_GONE) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: could not mask the controller's interrupt before disconnecting it (status %d)\n",
+               TypeName(Fdo->HcType), Fdo->PciBus, Fdo->PciDev, Fdo->PciFn, status);
+    }
+}
+
+/* Mask before stopping a present controller while the handler can
+   still synchronize with the core. The stop reports halt proof alone.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock held. */
+static RDCU_BOOL HcStopCore(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone)
+{
+    RDCU_BOOL halted;
+
+    if (!Gone) {
+        (void)IntMaskLine(Fdo);
+    }
+    halted = RdcuCtlStop(Fdo->Host->Ctl, Gone ? RDCU_TRUE : RDCU_FALSE);
+    if (!Gone) {
+        IntFinalMask(Fdo);
+    }
+    return halted;
+}
+
 /* The host's lifecycle in the contract's stop order (rdcuhost.h,
    RdcuCtlStop, RdcuCtlClose, RdcuCtlRelease; rdc-usb-core record 0056,
    section 5.5), each answering as the interim seam's entry it replaces
@@ -669,10 +780,8 @@ static void CoreKeepIf(PRDCU_EHCI_EXT Fdo, const char *What, int R)
 
    The stop's steps 1 to 3: the cancel word set to stopping, or gone, the
    work entry called until it answers RDCU_WORK_IDLE (it answers that at
-   its first call: WorkAll), RdcuCtlStop, then the interrupt (none
-   connected) and the close. A controller whose start failed, or whose
-   resume answered RDCU_E_LOST or RDCU_E_FAILED, made its stop's steps
-   already: only the close. IRQL: PASSIVE_LEVEL; CoreMutex held. */
+   its first call: WorkAll), RdcuCtlStop, then the disconnect and close.
+   Failed start and resume unwind through HcClose in their own paths. IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static int HcStop(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone)
 {
     struct RdcuHost *h = Fdo->Host;
@@ -688,11 +797,11 @@ static int HcStop(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone)
         RdcuSvcWaitCancel(h, Gone ? RDCU_CANCEL_GONE : RDCU_CANCEL_STOPPING);
         while (RdcuCtlWork(h->Ctl, &notBefore) != RDCU_WORK_IDLE) {
         }
-        proven = RdcuCtlStop(h->Ctl, Gone ? RDCU_TRUE : RDCU_FALSE);
-        RdcuCtlClose(h->Ctl);
+        proven = HcStopCore(Fdo, Gone);
+        HcClose(Fdo);
         h->State = RDCU_EHCI_HS_STOPPED;
     } else if (h->State == RDCU_EHCI_HS_CREATED) {
-        RdcuCtlClose(h->Ctl);
+        HcClose(Fdo);
         h->State = RDCU_EHCI_HS_STOPPED;
     }
     return (proven && !h->DmaKept) ? USB_OK : USB_ERR_DMAKEPT;
@@ -724,12 +833,12 @@ static int HcRelease(PRDCU_EHCI_EXT Fdo)
 }
 
 /* The start: RDCU_START from the FDO's window and the settings as last
-   read, polled (RDCU_IRQ_NONE), the Command register as CoreAdd first read
+   read, the delivery mode from the connection result, and the Command
+   register as CoreAdd first read
    it, before any start (Fdo->FirstCmd, so the hand-back puts back the
-   firmware's); the cancel word cleared first. A
-   start that fails is closed and released at once (rdcuhost.h, "A failed
-   start"), so that the hand-back and the destroy may follow. IRQL:
-   PASSIVE_LEVEL; CoreMutex held. */
+   firmware's); the cancel word cleared first. A failed start does the
+   host's handshake before any return to the firmware (RdcuCtlBiosReturn
+   requires release). IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static int HcStart(PRDCU_EHCI_EXT Fdo)
 {
     struct RdcuHost *h = Fdo->Host;
@@ -768,7 +877,6 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     start.Settings = h->Settings;
     start.SettingCount = RDCU_SET_COUNT;
     start.SettingsVersion = RDCU_SET_TABLE_VERSION;
-    start.IrqMode = RDCU_IRQ_NONE;
     step = RdcuEhciClockResolutionMs();
     if (step > 16) {
         UsbLog(LOG_ERR, "the tick is %u ms, above the 16 ms the core is stated for\n", step);
@@ -777,18 +885,29 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     start.ClockResolutionMs = step;
     start.TickMs = 10;
     start.FineRate = 0;
-    start.Caps = RDCU_CAP_WORK_THREAD;
+    start.Caps = RDCU_CAP_WORK_THREAD | RDCU_CAP_INTX_OWNED;
     start.PciCommand = Fdo->FirstCmd;
     start.PciCommandValid = Fdo->FirstCmdValid ? RDCU_TRUE : RDCU_FALSE;
     (void)InterlockedExchange((PLONG)&h->Cancel, RDCU_CANCEL_NONE);
+    /* Start switches delivery on itself, after BEFORE_ENABLE. */
+    Fdo->IntDxDropped = FALSE;
+    start.IrqMode = RdcuEhciIrqStartMode(IntConnect(Fdo));
     r = RdcuCtlStart(h->Ctl, &start, &started);
     if (r != RDCU_OK) {
-        /* the failed start's handshake: no connector, no interrupt; the
-           close and the release, never the stop */
-        RdcuCtlClose(h->Ctl);
+        /* RdcuSvcCtlStep routed no connectors to hand back. The gate
+           excludes deferred runs, and a queued poll skips this controller
+           after release. Discard any work request before releasing it. */
+        HcClose(Fdo);
+        (void)InterlockedExchange((PLONG)&h->WorkOwed, 0);
         RdcuCtlRelease(h->Ctl);
         h->State = RDCU_EHCI_HS_RELEASED;
         return RdcuEhciSeamStatus(r, h->DmaKept);
+    }
+    if (start.IrqMode == RDCU_IRQ_LINE) {
+        IntBaseline(Fdo);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+        UsbLog(LOG_ERR, "%02x:%02x.%u: interrupt live\n", Fdo->PciBus, Fdo->PciDev, Fdo->PciFn);
+#endif
     }
     h->State = RDCU_EHCI_HS_RUNNING;
     h->WorkPeriodMs = (started.WorkPeriodMs != 0) ? started.WorkPeriodMs : 100;
@@ -801,11 +920,12 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
    each answering as the seam's entry did for the power path's plans,
    which on a failure release the controller with no stop of their own
    (RdcuEhciSuspendPlan, RdcuEhciResumePlan): so every failure but
-   RDCU_E_BUSY ends here with the stop's steps 1 to 3 made and the close,
-   the release left to the plan or the restart (RunSteps, Restart).
+   RDCU_E_BUSY or RDCU_E_NOT_SUPPLIED ends here with the stop, disconnect
+   and close made. The plan or restart releases it (RunSteps, Restart).
+   NOT_SUPPLIED leaves the controller running; its plan drops the line.
    A resume that answers RDCU_E_LOST, RDCU_E_GONE or RDCU_E_FAILED has made
    those steps itself (rdc-usb-core src/ehci/hcehci.c, EhciCtlResume: each
-   after its UsbCtlStop): only the close. A suspend that answers
+   after its UsbCtlStop): disconnect and close follow. A suspend that answers
    RDCU_E_GONE or RDCU_E_FAILED may have made them (after its own stop) or
    not (refused before any step), which the answer does not tell: the stop
    is made here, the cancel word set and the work entry idle first, a
@@ -822,15 +942,23 @@ static int HcSuspend(PRDCU_EHCI_EXT Fdo)
         return USB_ERR_BUSY;
     }
     RdcuEhciDoorEndHubRead(Fdo, NULL, STATUS_DEVICE_NOT_READY, FALSE);
+    Fdo->IntPowerBusy = TRUE;
     r = RdcuCtlSuspend(h->Ctl);
-    if (r == RDCU_E_GONE || r == RDCU_E_FAILED) {
+    Fdo->IntPowerBusy = FALSE;
+    if (r == RDCU_E_NOT_SUPPLIED) {
+        return RDCU_EHCI_R_NOT_SUPPLIED;
+    }
+    if (r == RDCU_OK) {
+        /* A silent span cannot count time when the core is asleep. */
+        Fdo->IntStale.Looks = 0;
+    } else if (r == RDCU_E_GONE || r == RDCU_E_FAILED) {
         RDCU_U32 notBefore = 0;
 
         RdcuSvcWaitCancel(h, r == RDCU_E_GONE ? RDCU_CANCEL_GONE : RDCU_CANCEL_STOPPING);
         while (RdcuCtlWork(h->Ctl, &notBefore) != RDCU_WORK_IDLE) {
         }
-        (void)RdcuCtlStop(h->Ctl, r == RDCU_E_GONE ? RDCU_TRUE : RDCU_FALSE);
-        RdcuCtlClose(h->Ctl);
+        (void)HcStopCore(Fdo, (BOOLEAN)(r == RDCU_E_GONE));
+        HcClose(Fdo);
         h->State = RDCU_EHCI_HS_STOPPED;
     }
     return RdcuEhciSeamStatus(r, h->DmaKept);
@@ -845,9 +973,17 @@ static int HcResume(PRDCU_EHCI_EXT Fdo)
     if (h == NULL || h->State != RDCU_EHCI_HS_RUNNING) {
         return USB_ERR_BUSY;
     }
+    Fdo->IntPowerBusy = TRUE;
     r = RdcuCtlResume(h->Ctl);
+    Fdo->IntPowerBusy = FALSE;
+    if (r == RDCU_OK && Fdo->Interrupt != NULL) {
+        IntBaseline(Fdo);
+    }
     if (r == RDCU_E_LOST || r == RDCU_E_GONE || r == RDCU_E_FAILED) {
-        RdcuCtlClose(h->Ctl);
+        if (r != RDCU_E_GONE) {
+            IntFinalMask(Fdo);
+        }
+        HcClose(Fdo);
         h->State = RDCU_EHCI_HS_STOPPED;
     }
     return RdcuEhciSeamStatus(r, h->DmaKept);
@@ -908,6 +1044,31 @@ static ULONG RootPorts(PRDCU_EHCI_EXT Fdo)
     return (v == 0x0FUL && Fdo->HcsParams == 0xFFFFFFFFUL) ? 0 : v;
 }
 
+/* The FDO's picked register window, raw, for the start-failure record.
+   IRQL: any; the caller holds what guards the FDO's fields. */
+static const RDCU_EHCI_RES *ExtWindow(PRDCU_EHCI_EXT Fdo, RDCU_EHCI_RES *R)
+{
+    R->Kind = (RDCU_EHCI_U8)Fdo->WinKind;
+    R->Low = Fdo->MmioRaw;
+    R->High = 0;
+    R->Length = Fdo->MmioLen;
+    return R;
+}
+
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static RDCU_EHCI_U32 WindowRead(void *Window, RDCU_EHCI_U32 Offset)
+{
+    return RdcuSvcRegRead32(Window, Offset);
+}
+
+/* The assigned PCI BAR can match a range decoded as RAM (record 0052,
+   section 5.8). Check it before the core can write to it.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static int WindowProbe(ULONG Type, ULONG PciId, PVOID Window, ULONG Length, ULONG *Report)
+{
+    return RdcuEhciProbeWindow(Type, PciId, Window, Length, WindowRead, Report);
+}
+
 /* The controller of a started FDO made and started, in the order of record
    0041, section 8: its row already joined, so that its port window is
    reachable. The function is found by its window's address and kind, and
@@ -924,12 +1085,14 @@ static ULONG RootPorts(PRDCU_EHCI_EXT Fdo)
    offset an OHCI has its HcControl. IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static void CoreAdd(PRDCU_EHCI_EXT Fdo)
 {
+    RDCU_EHCI_RES win;
     UCHAR hdr[0x40];
     struct RdcuHost *h;
     RDCU_PCI_ID id;
     UCHAR bus, dev, fn;
     ULONG type;
     RDCU_STATUS rs;
+    ULONG probe;
     int r;
 
     Fdo->Host = NULL;
@@ -939,19 +1102,24 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
     if (!RdcuEhciLocate(Fdo->MmioRaw, Fdo->WinKind, &bus, &dev, &fn, &type)) {
         UsbLog(LOG_ERR, "no UHCI, OHCI or EHCI function has its registers at %08x (%s)\n", Fdo->MmioRaw,
                Fdo->WinKind == RDCU_WINDOW_IO ? "ports" : "memory");
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_NO_SUCH_DEVICE, RDCU_SFR_AT_PCI, ExtWindow(Fdo, &win));
         return;
     }
     Fdo->HcType = type;
+    Fdo->IrqPreference = RdcuEhciOsIrqPreference(type);
     Fdo->PciKnown = TRUE;
     Fdo->PciBus = bus;
     Fdo->PciDev = dev;
     Fdo->PciFn = fn;
     if (RdcuEhciCfgHeader(bus, dev, fn, hdr, sizeof(hdr)) < sizeof(hdr)) {
         UsbLog(LOG_ERR, "%02x:%02x.%u: its configuration header not read\n", bus, dev, fn);
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_NO_SUCH_DEVICE, RDCU_SFR_AT_PCI, ExtWindow(Fdo, &win));
         return;
     }
     if (RdcuEhciTypeDisabled(type, RdcuEhciOsSetting("RdcUsbDisableControllers", 0))) {
         UsbLog(LOG_INFO, "%02x:%02x.%u: a %s left alone (RdcUsbDisableControllers)\n", bus, dev, fn, TypeName(type));
+        /* A failure from an earlier start would trigger collection at login. */
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_NONE, (ULONG)STATUS_SUCCESS, 0, NULL);
         return;
     }
     Fdo->PciId = (ULONG)hdr[0] | ((ULONG)hdr[1] << 8) | ((ULONG)hdr[2] << 16) | ((ULONG)hdr[3] << 24);
@@ -967,6 +1135,8 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
     h = (struct RdcuHost *)ExAllocatePoolWithTag(NonPagedPool, sizeof(*h), RDCU_EHCI_TAG);
     if (h == NULL) {
         UsbLog(LOG_ERR, "%02x:%02x.%u: no memory for its state\n", bus, dev, fn);
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_INSUFFICIENT_RESOURCES, RDCU_SFR_AT_STATE,
+                              ExtWindow(Fdo, &win));
         return;
     }
     RtlZeroMemory(h, sizeof(*h));
@@ -983,6 +1153,19 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
         if (h->Window == NULL) {
             UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x not mapped\n", bus, dev, fn, Fdo->MmioRaw);
             ExFreePool(h);
+            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_MAP, (ULONG)STATUS_INSUFFICIENT_RESOURCES, 0, ExtWindow(Fdo, &win));
+            return;
+        }
+        if (!WindowProbe(type, Fdo->PciId, h->Window, h->WindowLen, &probe)) {
+            const char *probeType = type == RDCU_EHCI_HC_OHCI ? "OHCI" : "EHCI";
+
+            UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x do not answer as %s registers (%08x); "
+                   "not written, not started: the range may be system memory\n", bus, dev, fn, Fdo->MmioRaw,
+                   probeType, probe);
+            MmUnmapIoSpace(h->Window, h->WindowLen);
+            ExFreePool(h);
+            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CAPS, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, probe,
+                                  ExtWindow(Fdo, &win));
             return;
         }
     }
@@ -998,6 +1181,8 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
             MmUnmapIoSpace(h->Window, h->WindowLen);
         }
         ExFreePool(h);
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CAPS, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)rs,
+                              ExtWindow(Fdo, &win));
         return;
     }
     Fdo->Host = h;
@@ -1009,17 +1194,20 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
     if (r == USB_OK) {
         UsbLog(LOG_INFO, "%02x:%02x.%u (%04x:%04x): started, %u ports\n", bus, dev, fn, id.Vendor, id.Device,
                h->Ports);
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_NONE, (ULONG)STATUS_SUCCESS, 0, NULL);
     } else {
         UsbLog(LOG_ERR, "the controller at %08x was not started by the core (%d)\n", Fdo->MmioRaw, r);
         HandBack(Fdo, RDCU_EHCI_HB_START_FAILED, FALSE, "after a failed start");
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CONTROLLER, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)r,
+                              ExtWindow(Fdo, &win));
     }
 }
 
-/* The controller of a stopping FDO stopped, released and destroyed, in the
+/* Stop, release and destroy the stopping FDO's controller, in the
    order of record 0041, section 8: the stop (with Gone for a controller no
    longer on the bus, which the core then does not touch and keeps), the
-   interrupt disconnected and waited out where one is connected (none: the
-   image polls), the release, the destroy, and only then the register
+   interrupt disconnected and waited out before close (HcStop), the
+   release, the destroy, and only then the register
    window unmapped. A controller whose memory is kept keeps its host state
    and its window mapped for the run, since the core's state, kept with it,
    names them. Its row stays reachable until all of this is done, so that
@@ -1130,6 +1318,9 @@ static VOID NTAPI WatchDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Ar
     if (WatchRuns == 1) {
         UsbLog(LOG_ERR, "watch: the timer's DPC runs, every %u ms\n", (ULONG)WATCH_PERIOD_MS);
     }
+    if (WatchRuns % 10 == 0) {
+        PollLogCounts();
+    }
     if (gap > 2 * WATCH_PERIOD_MS) {
         UsbLog(LOG_ERR, "watch: dpc run %u came %u ms after the one before\n", WatchRuns, gap);
     }
@@ -1146,8 +1337,8 @@ static VOID NTAPI WatchDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Ar
             KeAcquireSpinLock(&CoreGate, &irql);
             held = CoreState.Held;
             KeReleaseSpinLock(&CoreGate, irql);
-            UsbLog(LOG_ERR, "watch: polls in a DPC: %u by the timer, %u by a release; %u tries found the gate held; the gate %s now, owner thread %p\n",
-                   (ULONG)PollsByTimer, (ULONG)PollsByRelease, (ULONG)PollsMarked, held ? "held" : "free",
+            PollLogCounts();
+            UsbLog(LOG_ERR, "watch: the gate %s now, owner thread %p\n", held ? "held" : "free",
                    (PVOID)CoreOwner);
         }
     }
@@ -1216,8 +1407,36 @@ static VOID WorkerEnd9x(VOID)
     }
 }
 
-/* The core's work: every running controller's deferred entry every 10 ms
-   and on a kick (this image takes no interrupt), and its work entry, its
+#define WORKER_PERIOD_MS 10
+
+/* Worker kicks may wake the event while PnP is still deferring starts.
+   Keep waiting for the rest of the interval unless unload has begun.
+   IRQL: PASSIVE_LEVEL; no lock held. */
+static void QuietWorkerWait(ULONG PeriodMs)
+{
+    ULONG start = OsTimeMs();
+    ULONG elapsed = 0;
+
+    do {
+        LARGE_INTEGER due;
+        NTSTATUS wait;
+
+        due.QuadPart = -(LONGLONG)((PeriodMs - elapsed) * 10000UL);
+        wait = KeWaitForSingleObject(&RdcuEhciWorkerEvent, Executive, KernelMode, FALSE, &due);
+        if (Stopping || wait == STATUS_TIMEOUT) {
+            return;
+        }
+        /* NTKERN can return an unsatisfied wait immediately. */
+        if (wait != STATUS_SUCCESS) {
+            (void)KeDelayExecutionThread(KernelMode, FALSE, &due);
+            return;
+        }
+        elapsed = OsTimeMs() - start;
+    } while (elapsed < PeriodMs);
+}
+
+/* After quiet deferral, every running controller's deferred entry every 10 ms
+   and on a kick, and its work entry, its
    ports and hubs, every 100 ms or when it is woken (RdcuEhciPollAll,
    WorkAll; question 1352); then the device layer's: usbdi.c's service
    (cancelled requests, buffers, requests waiting, the functions to give
@@ -1227,11 +1446,36 @@ static VOID WorkerEnd9x(VOID)
 static VOID NTAPI WorkerThread(PVOID Context)
 {
     LARGE_INTEGER t;
+    BOOLEAN live = FALSE;
 
     (void)Context;
     for (;;) {
-        t.QuadPart = -(LONGLONG)(10 * 10000);
-        (void)KeWaitForSingleObject(&RdcuEhciWorkerEvent, Executive, KernelMode, FALSE, &t);
+        NTSTATUS wait = STATUS_SUCCESS;
+
+        if (QuietDeferral != 0) {
+            ULONG period;
+
+            VmmInitState = RdcuEhciOsInitState();
+            period = RdcuEhciQuietPace(RdcuEhciTakeOverWait(1, VmmInitState, 0), WORKER_PERIOD_MS);
+            if (period != WORKER_PERIOD_MS) {
+                QuietWorkerWait(period);
+                if (Stopping) {
+                    break;
+                }
+                continue;
+            }
+            (void)InterlockedExchange((PLONG)&QuietDeferral, 0);
+        }
+        t.QuadPart = -(LONGLONG)WORKER_PERIOD_MS * 10000;
+        if (!live) {
+            wait = KeWaitForSingleObject(&RdcuEhciWorkerEvent, Executive, KernelMode, FALSE, &t);
+        }
+        /* A pass can signal its own event. With an eligible handler leave
+           the gate free for DPCs for a slice even if another pass is owed.
+           NTKERN can also return an unsatisfied wait immediately. */
+        if (live || (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT)) {
+            (void)KeDelayExecutionThread(KernelMode, FALSE, &t);
+        }
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
         WatchWakeMs = OsTimeMs();
 #endif
@@ -1243,6 +1487,7 @@ static VOID NTAPI WorkerThread(PVOID Context)
         }
         TakeOverStarts();
         RdcuEhciPollAll();
+        (void)IntWatchAll();
         WorkAll();
         (void)UsbdiService();
         RdcuEhciTreeService();
@@ -1258,6 +1503,7 @@ static VOID NTAPI WorkerThread(PVOID Context)
                 }
             }
         }
+        live = IntWatchAll();
         CoreLeave();
         WorkerPassMs = OsTimeMs();
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
@@ -1596,30 +1842,392 @@ static void StartNextAt(PIRP Irp, LONG Path, int Place)
     }
 }
 
-/* The FDO's interrupt (section 5.4.7). This image connects none and polls
-   (section 5.6; README, "Polling"), so the synchronization after a
-   suspend, the disconnect before a release and the connection after a
-   restart are nothing, and the connection succeeds: the steps stand where
-   the interrupt of section 5.6 will make them (roadmap question 410).
-   IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static void IntSync(PRDCU_EHCI_EXT Ext)
+/* IRQL: DIRQL; the interrupt object's lock is held by the kernel,
+   no lock of this driver held. */
+static BOOLEAN NTAPI Isr(PKINTERRUPT Interrupt, PVOID Context)
 {
-    (void)Ext;
+    PRDCU_EHCI_EXT ext = (PRDCU_EHCI_EXT)Context;
+
+    (void)Interrupt;
+    if (InterlockedCompareExchange((PLONG)&ext->IntArmed, 0, 0) == 0 ||
+        !RdcuCtlInterrupt(ext->IntCtl)) {
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+        (void)InterlockedIncrement((PLONG)&IsrDeclines);
+#endif
+        return FALSE;
+    }
+    (void)InterlockedIncrement((PLONG)&ext->IntClaims);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    (void)InterlockedIncrement((PLONG)&IsrClaims);
+    (void)InterlockedExchange((PLONG)&PollIrqPending, 1);
+    if (PollQueue()) {
+        (void)InterlockedIncrement((PLONG)&IsrQueues);
+    }
+#else
+    (void)PollQueue();
+#endif
+    return TRUE;
 }
 
-/* The disconnect before a release: nothing, as above. IRQL: PASSIVE_LEVEL;
-   CoreMutex held. */
+/* IRQL: DIRQL; the interrupt object's lock is held by the kernel,
+   no lock of this driver required. */
+static BOOLEAN NTAPI IntSyncGate(PVOID Context)
+{
+    PRDCU_EHCI_EXT ext = (PRDCU_EHCI_EXT)Context;
+
+    if (ext != NULL) {
+        (void)InterlockedExchange((PLONG)&ext->IntArmed, 0);
+    }
+    return TRUE;
+}
+
+/* Wait out a handler that already entered before lowering power. Close
+   the gate under the same exclusion when the register window can go away.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void IntSync(PRDCU_EHCI_EXT Ext, BOOLEAN CloseGate)
+{
+    if (Ext->Interrupt != NULL) {
+        (void)KeSynchronizeExecution(Ext->Interrupt, IntSyncGate, CloseGate ? Ext : NULL);
+    }
+}
+
+/* Keep the interrupt object connected through the synchronized mask.
+   With no object there is no mask result. IRQL: PASSIVE_LEVEL;
+   CoreMutex held, no contract lock held. */
+static RDCU_STATUS IntMaskLine(PRDCU_EHCI_EXT Ext)
+{
+    if (Ext->Interrupt == NULL) {
+        return RDCU_E_NOT_SUPPLIED;
+    }
+    return RdcuCtlDelivery(Ext->IntCtl, RDCU_IRQ_NONE);
+}
+
+/* A late handler may still read IntCtl until the disconnect returns.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static void IntDisconnect(PRDCU_EHCI_EXT Ext)
 {
-    (void)Ext;
+    (void)InterlockedExchange((PLONG)&Ext->IntArmed, 0);
+    if (Ext->Interrupt != NULL) {
+        IoDisconnectInterrupt(Ext->Interrupt);
+        Ext->Interrupt = NULL;
+    }
+    Ext->IntCtl = NULL;
+    Ext->IntRestoreOwed = FALSE;
+    Ext->IntContainmentDeferred = FALSE;
+    (void)InterlockedExchange((PLONG)&Ext->IntPolled, 0);
 }
 
-/* The connection after a restart: STATUS_SUCCESS, nothing connected, as
-   above. IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static NTSTATUS IntConnect(PRDCU_EHCI_EXT Ext)
+/* The kernel can call the handler as soon as it connects. Publish the
+   handle with the gate closed until the core reaches BEFORE_ENABLE.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static BOOLEAN IntConnect(PRDCU_EHCI_EXT Ext)
 {
-    (void)Ext;
-    return STATUS_SUCCESS;
+    NTSTATUS status;
+
+    if (Ext->Interrupt != NULL) {
+        UsbLog(LOG_ERR, "%02x:%02x.%u: interrupt already connected\n",
+               Ext->PciBus, Ext->PciDev, Ext->PciFn);
+        return TRUE;
+    }
+    Ext->IntSnapshotFailed = FALSE;
+    if (RdcuEhciIrqMode(Ext->IrqPreference, Ext->IntGranted, Ext->IntMessage) == RDCU_IRQ_NONE) {
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+        const char *reason = Ext->IrqPreference == RDCU_IRQ_NONE ? "RdcUsbInterruptMode" :
+                             Ext->IntMessage ? "message grant" : "no translated line";
+        UsbLog(LOG_ERR, "%02x:%02x.%u: polled: %s\n", Ext->PciBus, Ext->PciDev, Ext->PciFn, reason);
+#endif
+        return FALSE;
+    }
+    (void)InterlockedExchange((PLONG)&Ext->IntArmed, 0);
+    (void)InterlockedExchange((PLONG)&Ext->IntClaims, 0);
+    Ext->IntCtl = Ext->Host->Ctl;
+    status = IoConnectInterrupt(&Ext->Interrupt, Isr, Ext, NULL, Ext->IntVector,
+                                Ext->IntIrql, Ext->IntIrql, Ext->IntMode, Ext->IntShared,
+                                Ext->IntAffinity, FALSE);
+    if (NT_SUCCESS(status)) {
+        return TRUE;
+    }
+    /* A failed connection supplies no interrupt object to disconnect. */
+    Ext->Interrupt = NULL;
+    Ext->IntCtl = NULL;
+    UsbLog(LOG_ERR, "%02x:%02x.%u: polled: connect failed (%08x)\n",
+           Ext->PciBus, Ext->PciDev, Ext->PciFn, (ULONG)status);
+    return FALSE;
+}
+
+/* The kernel stack is resident while the core takes its controller lock.
+   Keep just the snapshot prefix through the last completion counter.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, controller lock not held. */
+static int IntCompletions(RDCU_CTL *Ctl, RDCU_EHCI_U32 *Done)
+{
+    RDCU_U32 snap[RDCU_SNAPH_WORDS + RDCU_SNAPB_WORDS + RDCU_SNAPS_WORDS +
+                  RDCU_CTLC_XFERS_FAILED + 1];
+    RDCU_SIZE bytes;
+    RDCU_U32 at;
+    RDCU_U32 core;
+
+    if (RdcuCtlSnapshot(Ctl, snap, sizeof(snap), &bytes) != RDCU_OK ||
+        bytes < RDCU_SNAP_HEADER_BYTES || snap[RDCU_SNAPH_MAGIC] != RDCU_SNAP_MAGIC ||
+        snap[RDCU_SNAPH_VERSION] != RDCU_SNAP_VERSION ||
+        snap[RDCU_SNAPH_BODY_VERSION] != RDCU_SNAP_BODY_USB ||
+        snap[RDCU_SNAPH_COUNTER_WORDS] <= RDCU_CTLC_XFERS_FAILED) {
+        return 0;
+    }
+    core = snap[RDCU_SNAPH_CORE];
+    if (core != RDCU_LOG_CORE_UHCI && core != RDCU_LOG_CORE_OHCI && core != RDCU_LOG_CORE_EHCI) {
+        return 0;
+    }
+    at = snap[RDCU_SNAPH_COUNTERS_AT];
+    if (at < RDCU_SNAP_HEADER_BYTES || (at & 3UL) != 0 || at > bytes ||
+        bytes - at < 4UL * (RDCU_CTLC_XFERS_FAILED + 1)) {
+        return 0;
+    }
+    at /= 4;
+    *Done = snap[at + RDCU_CTLC_XFERS_OK] + snap[at + RDCU_CTLC_XFERS_SHORT] +
+            snap[at + RDCU_CTLC_XFERS_STALLED] + snap[at + RDCU_CTLC_XFERS_FAILED];
+    return 1;
+}
+
+/* Start a new span at line start or resume, before a deferred entry
+   can fold a whole burst of completions into the first periodic look.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void IntBaseline(PRDCU_EHCI_EXT Ext)
+{
+    ULONG now = RdcuSvcClockMs();
+
+    Ext->IntLookMs = now;
+    Ext->IntSampleClaims = (ULONG)Ext->IntClaims;
+    Ext->IntSampleMs = now - RDCU_EHCI_IRQ_LOOK_MS;
+    Ext->IntStale.Looks = 0;
+    Ext->IntSilent = FALSE;
+    IntObserve(Ext, now);
+}
+
+/* A passive poll can sample diagnostics inside a core wait. Runtime
+   fallback is decided by the core watchdog in RdcuCtlWork.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static void IntObserve(PRDCU_EHCI_EXT Ext, ULONG Now)
+{
+    ULONG prev = Ext->IntSampleClaims;
+    ULONG claims;
+    RDCU_EHCI_U32 done = 0;
+    int haveDone = 0;
+    BOOLEAN silent;
+
+    if (Now - Ext->IntSampleMs < RDCU_EHCI_IRQ_LOOK_MS) {
+        return;
+    }
+    claims = (ULONG)Ext->IntClaims;
+    if (claims == prev) {
+        haveDone = IntCompletions(Ext->IntCtl, &done);
+        /* The ISR can claim a cause while the worker copies the counters. */
+        claims = (ULONG)Ext->IntClaims;
+        if (!haveDone && !Ext->IntSnapshotFailed) {
+            Ext->IntSnapshotFailed = TRUE;
+            UsbLog(LOG_ERR, "%s at %02x:%02x.%u: interrupt watchdog could not read completion counters\n",
+                   TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
+        }
+    }
+    silent = (BOOLEAN)RdcuEhciIrqStale(&Ext->IntStale, prev, claims, haveDone, done, Now);
+    if (silent && !Ext->IntSilent) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: no interrupts arrive although transfers complete; polling keeps serving the controller\n",
+               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
+    }
+    Ext->IntSilent = silent;
+    Ext->IntSampleClaims = claims;
+    Ext->IntSampleMs = Now;
+}
+
+/* Keep the line eligible until delivery is settled or the core is gone.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static RDCU_STATUS IntRestoreLine(PRDCU_EHCI_EXT Ext)
+{
+    RDCU_STATUS status = RdcuCtlDelivery(Ext->IntCtl, RDCU_IRQ_LINE);
+
+    if (status != RDCU_OK && status != RDCU_E_GONE &&
+        (!Ext->IntRestoreOwed || (status != RDCU_E_FAILED && status != RDCU_E_BUSY))) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: interrupt restore answered %d\n",
+               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn, status);
+    }
+    Ext->IntRestoreOwed = (BOOLEAN)(status != RDCU_OK && status != RDCU_E_GONE);
+    if (status == RDCU_OK) {
+        (void)InterlockedExchange((PLONG)&Ext->IntPolled, 0);
+    }
+    return status;
+}
+
+/* PCI Local Bus 2.3, section 6.2.2, Command bits 2 and 10. */
+#define EHCI_PCI_BUS_MASTER 0x0004UL
+#define EHCI_PCI_INT_DISABLE 0x0400UL
+
+typedef struct {
+    ULONG Id;
+    ULONG Bar;
+    ULONG Command;
+} EHCI_POWER_HEADER;
+
+/* Reject absent functions and unusable BAR/Command values before a write.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static BOOLEAN PowerHeader(const UCHAR *Bytes, ULONG Got, ULONG BarAt, EHCI_POWER_HEADER *Header)
+{
+    if (Got < BarAt + 4) {
+        return FALSE;
+    }
+    Header->Id = (ULONG)Bytes[0] | ((ULONG)Bytes[1] << 8) |
+                 ((ULONG)Bytes[2] << 16) | ((ULONG)Bytes[3] << 24);
+    Header->Command = (ULONG)Bytes[4] | ((ULONG)Bytes[5] << 8);
+    Header->Bar = (ULONG)Bytes[BarAt] | ((ULONG)Bytes[BarAt + 1] << 8) |
+                  ((ULONG)Bytes[BarAt + 2] << 16) | ((ULONG)Bytes[BarAt + 3] << 24);
+    return (BOOLEAN)((Header->Id & 0xFFFFUL) != 0xFFFFUL &&
+                     Header->Command != 0xFFFFUL && Header->Bar != 0xFFFFFFFFUL);
+}
+
+/* Retry an unreadable header without writing. A readable replacement
+   function fails immediately. IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static BOOLEAN ReadPowerHeader(PRDCU_EHCI_EXT Ext, EHCI_POWER_HEADER *Header)
+{
+    UCHAR bytes[0x24];
+    ULONG at = RdcuEhciHeaderBar(Ext->WinKind);
+    int pass;
+
+    for (pass = 0; pass < 2; pass++) {
+        ULONG got = RdcuEhciCfgHeader(Ext->PciBus, Ext->PciDev, Ext->PciFn, bytes, at + 4);
+
+        if (PowerHeader(bytes, got, at, Header)) {
+            return (BOOLEAN)(Header->Id == Ext->PciId);
+        }
+    }
+    return FALSE;
+}
+
+/* Unsupported suspend leaves the core running. Keep the interrupt
+   object through Dx, with the ISR gate closed while decode can be off.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static void IntDropForDx(PRDCU_EHCI_EXT Ext)
+{
+    RDCU_STATUS status;
+
+    if (Ext->Interrupt == NULL) {
+        return;
+    }
+    Ext->IntDxDropped = TRUE;
+    status = IntMaskLine(Ext);
+    if (status != RDCU_OK) {
+        status = IntMaskLine(Ext);
+    }
+    if (status != RDCU_OK) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: could not mask the controller's interrupt before low power (status %d); its interrupt line may fire with no handler\n",
+               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn, status);
+    }
+    IntSync(Ext, TRUE);
+}
+
+/* A successful lower D0 lets an already-running core use its line again
+   after the saved PCI header checks out, or rearm a polled handler
+   still owed containment. FALSE asks the caller to stop
+   the host as gone. IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static BOOLEAN IntReturnFromDx(PRDCU_EHCI_EXT Ext)
+{
+    RDCU_STATUS status;
+
+    if (!Ext->IntDxDropped) {
+        return TRUE;
+    }
+    Ext->IntDxDropped = FALSE;
+    if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
+        return TRUE;
+    }
+    if (!HeaderOk(Ext, TRUE)) {
+        return FALSE;
+    }
+    if (Ext->Interrupt == NULL && !IntConnect(Ext)) {
+        return TRUE;
+    }
+    (void)InterlockedExchange((PLONG)&Ext->IntArmed, 1);
+    if (Ext->IntPolled != 0) {
+        return TRUE;
+    }
+    status = IntRestoreLine(Ext);
+    if (status == RDCU_E_GONE) {
+        IntDisconnect(Ext);
+    } else {
+        IntBaseline(Ext);
+    }
+    return TRUE;
+}
+
+/* PASSIVE_LEVEL, CoreMutex held, no contract lock. */
+static void IntWatch(PRDCU_EHCI_EXT Ext, ULONG Now)
+{
+    RDCU_STATUS status;
+
+    if (!Ext->IntRestoreOwed) {
+        IntObserve(Ext, Now);
+        return;
+    }
+    if (Now - Ext->IntLookMs < RDCU_EHCI_IRQ_LOOK_MS) {
+        return;
+    }
+    status = IntRestoreLine(Ext);
+    if (status == RDCU_E_GONE) {
+        IntDisconnect(Ext);
+    } else if (status == RDCU_OK) {
+        IntBaseline(Ext);
+    } else {
+        Ext->IntLookMs = Now;
+    }
+}
+
+/* Check each line before work and again before letting a DPC run.
+   The answer sets the worker's wait for the next pass.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static BOOLEAN IntWatchAll(void)
+{
+    ULONG i;
+    BOOLEAN live = FALSE;
+
+    for (i = 0; i < RDCU_EHCI_HC_MAX; i++) {
+        PRDCU_EHCI_EXT ext = Fdos[i];
+
+        if (ext == NULL || ext->Host == NULL || ext->Host->State != RDCU_EHCI_HS_RUNNING ||
+            ext->DState != RDCU_EHCI_D0) {
+            continue;
+        }
+        if (RdcuEhciIrqDisconnectOwed(ext->Interrupt != NULL, ext->IntPolled != 0)) {
+            /* Polling can begin before UHCI's fatal sources are contained. */
+            ext->IntRestoreOwed = FALSE;
+            if (ext->IntArmed && !ext->Suspended && !ext->IntPowerBusy &&
+                ext->Host->Cancel == RDCU_CANCEL_NONE) {
+                if (!ext->IntContainmentDeferred ||
+                    RdcuSvcClockMs() - ext->IntContainmentMs >= RDCU_EHCI_IRQ_LOOK_MS) {
+                    RDCU_STATUS status = IntMaskLine(ext);
+
+                    if (status == RDCU_OK || status == RDCU_E_GONE) {
+                        IntSync(ext, TRUE);
+                        IntDisconnect(ext);
+                        continue;
+                    }
+                    ext->IntContainmentMs = RdcuSvcClockMs();
+                    ext->IntContainmentDeferred = TRUE;
+                }
+                /* NONE can signal the event even when containment fails. */
+                live = TRUE;
+            }
+            continue;
+        }
+        if (ext->IntRestoreOwed) {
+            if (!ext->Suspended && !ext->IntPowerBusy && ext->Host->Cancel == RDCU_CANCEL_NONE) {
+                IntWatch(ext, RdcuSvcClockMs());
+            }
+            live |= IntLineActive(ext);
+            continue;
+        }
+        if (IntLineActive(ext)) {
+            IntWatch(ext, RdcuSvcClockMs());
+            live |= IntLineActive(ext);
+        }
+    }
+    return live;
 }
 
 /* The power state the function's PCI power management capability reads
@@ -1649,6 +2257,7 @@ static void PowerAtStart(PRDCU_EHCI_EXT Ext)
 {
     UCHAR hdr[256];
     ULONG got;
+    EHCI_POWER_HEADER header;
 
     Ext->DState = RDCU_EHCI_D0;
     Ext->Suspended = FALSE;
@@ -1657,20 +2266,19 @@ static void PowerAtStart(PRDCU_EHCI_EXT Ext)
     Ext->PowerFailed = FALSE;
     Ext->SuspendFlags = 0;
     Ext->PmCap = 0;
+    Ext->StartHeaderValid = FALSE;
     if (!Ext->PciKnown) {
         return;
     }
     got = RdcuEhciCfgHeader(Ext->PciBus, Ext->PciDev, Ext->PciFn, hdr, sizeof(hdr));
-    if (got >= 0x40) {
-        ULONG at = RdcuEhciHeaderBar(Ext->WinKind);
-
-        Ext->StartCmd = (ULONG)hdr[4] | ((ULONG)hdr[5] << 8);
-        Ext->StartBar0 = (ULONG)hdr[at] | ((ULONG)hdr[at + 1] << 8) | ((ULONG)hdr[at + 2] << 16) |
-                         ((ULONG)hdr[at + 3] << 24);
-        Ext->PmCap = RdcuEhciPmCap(hdr, got);
-    } else {
-        Ext->PciKnown = FALSE;
+    if (got < 0x40 || !PowerHeader(hdr, got, RdcuEhciHeaderBar(Ext->WinKind), &header) ||
+        header.Id != Ext->PciId) {
+        return;
     }
+    Ext->StartCmd = header.Command;
+    Ext->StartBar0 = header.Bar;
+    Ext->StartHeaderValid = TRUE;
+    Ext->PmCap = RdcuEhciPmCap(hdr, got);
     UsbLog(LOG_INFO, "power: BAR at %02x %08x, command %04x, power management capability at %02x, power state %u\n",
            RdcuEhciHeaderBar(Ext->WinKind), Ext->StartBar0, Ext->StartCmd, Ext->PmCap, PmState(Ext));
 }
@@ -1714,7 +2322,7 @@ static void TakeOverStarts(void)
         if (ext->TakeOverPending != 1) {
             continue;
         }
-        state = RdcuEhciOsInitState();
+        state = VmmInitState;
         if (RdcuEhciTakeOverWait(1, state, RDCU_EHCI_TAKE_OVER_HOLD(ext))) {
             continue;
         }
@@ -1745,16 +2353,16 @@ static void RunSteps(PRDCU_EHCI_EXT Ext, const UCHAR *Steps, int N, ULONG Flags,
     for (i = 0; i < N; i++) {
         switch (Steps[i]) {
         case RDCU_EHCI_STEP_SYNC:
-            IntSync(Ext);
+            IntSync(Ext, FALSE);
+            break;
+        case RDCU_EHCI_STEP_DROP_LINE:
+            IntDropForDx(Ext);
             break;
         case RDCU_EHCI_STEP_LOG:
             UsbLog(LOG_ERR, "power: %s answered %d, not expected\n", What, Status);
             break;
         case RDCU_EHCI_STEP_STOP_GONE:
             (void)HcStop(Ext, TRUE);
-            break;
-        case RDCU_EHCI_STEP_DISCONNECT:
-            IntDisconnect(Ext);
             break;
         case RDCU_EHCI_STEP_RELEASE:
             if (Ext->Host != NULL) {
@@ -1771,46 +2379,53 @@ static void RunSteps(PRDCU_EHCI_EXT Ext, const UCHAR *Steps, int N, ULONG Flags,
     }
 }
 
-/* The configuration header at D0 (section 5.4.4; question 293): TRUE when
-   the window's base address register and its enable, Memory Space Enable
-   or for a UHCI's ports I/O Space Enable (design record 0052, section 5.8;
-   RdcuEhciHeaderCheckKind), read as at the start, or once written back do.
+/* Check the saved window and decode bit (section 5.4.4; question 293).
+   LINE also needs bus mastering as at start. Write only the Command low
+   byte because the core owns Interrupt Disable in the high byte.
    IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static BOOLEAN HeaderOk(PRDCU_EHCI_EXT Ext)
+static BOOLEAN HeaderOk(PRDCU_EHCI_EXT Ext, BOOLEAN Line)
 {
-    UCHAR hdr[0x24];
+    EHCI_POWER_HEADER header;
     ULONG at = RdcuEhciHeaderBar(Ext->WinKind);
-    ULONG bar, cmd, wbar, wcmd;
-    int pass;
+    ULONG bar, cmd;
 
-    if (!Ext->PciKnown) {
+    if (!Line && (!Ext->PciKnown || !Ext->StartHeaderValid)) {
         return TRUE;
     }
-    for (pass = 0; pass < 2; pass++) {
-        if (RdcuEhciCfgHeader(Ext->PciBus, Ext->PciDev, Ext->PciFn, hdr, at + 4) < at + 4) {
-            bar = 0xFFFFFFFFUL;
-            cmd = 0xFFFFUL;
-        } else {
-            cmd = (ULONG)hdr[4] | ((ULONG)hdr[5] << 8);
-            bar = (ULONG)hdr[at] | ((ULONG)hdr[at + 1] << 8) | ((ULONG)hdr[at + 2] << 16) | ((ULONG)hdr[at + 3] << 24);
-        }
-        if (RdcuEhciHeaderCheckKind(Ext->WinKind, Ext->StartBar0, Ext->StartCmd, bar, cmd, &wbar, &wcmd) ==
-            RDCU_EHCI_HDR_SAME) {
-            return TRUE;
-        }
-        if (pass == 0) {
-            RdcuEhciCfgWrite(Ext, at, wbar, 4);
-            RdcuEhciCfgWrite(Ext, 0x04, wcmd, 2);
-            UsbLog(LOG_INFO, "resume: configuration header restore attempted (BAR at %02x %08x, command %04x)\n", at, wbar, wcmd);
+    if (!Ext->StartHeaderValid) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: the PCI header saved at start is missing or invalid; controller stopped as removed\n",
+               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
+        return FALSE;
+    }
+    header.Bar = 0xFFFFFFFFUL;
+    header.Command = 0xFFFFUL;
+    if (!ReadPowerHeader(Ext, &header)) {
+        goto gone;
+    }
+    (void)RdcuEhciHeaderCheckKind(Ext->WinKind, Ext->StartBar0, Ext->StartCmd,
+                                header.Bar, header.Command, &bar, &cmd);
+    if (Line) {
+        cmd = (cmd & ~EHCI_PCI_BUS_MASTER) | (Ext->StartCmd & EHCI_PCI_BUS_MASTER);
+    }
+    if (header.Bar != bar || header.Command != cmd) {
+        RdcuEhciCfgWrite(Ext, at, bar, 4);
+        RdcuEhciCfgWrite(Ext, 0x04, cmd, 1);
+        UsbLog(LOG_INFO, "resume: configuration header restore attempted (BAR at %02x %08x, command %04x)\n", at, bar, cmd);
+        if (!ReadPowerHeader(Ext, &header) || header.Bar != bar ||
+            ((header.Command ^ cmd) & ~EHCI_PCI_INT_DISABLE) != 0) {
+            goto gone;
         }
     }
+    return TRUE;
+
+gone:
     UsbLog(LOG_ERR, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as gone\n",
-           at, bar, cmd);
+           at, header.Bar, header.Command);
     return FALSE;
 }
 
 /* The restart (section 5.4.4, step 6; rdcu_ehci_pure.c, RdcuEhciRestartStep)
-   from Stage: after USB_ERR_LOST from the disconnect, for a controller
+   from Stage: after USB_ERR_LOST from the release, for a controller
    stopped for the sleep from the start. Its flags. IRQL: PASSIVE_LEVEL;
    CoreMutex held. */
 static ULONG Restart(PRDCU_EHCI_EXT Ext, int Stage)
@@ -1824,13 +2439,8 @@ static ULONG Restart(PRDCU_EHCI_EXT Ext, int Stage)
     }
     while (st != RDCU_EHCI_RS_DONE) {
         int res = RDCU_EHCI_R_OK;
-        int r;
-        NTSTATUS ns;
 
         switch (st) {
-        case RDCU_EHCI_RS_DISCONNECT:
-            IntDisconnect(Ext);
-            break;
         case RDCU_EHCI_RS_RELEASE:
             res = HcRelease(Ext);
             if (res != USB_OK) {
@@ -1846,20 +2456,6 @@ static ULONG Restart(PRDCU_EHCI_EXT Ext, int Stage)
                 }
             } else {
                 UsbLog(LOG_INFO, "resume: %02x:%02x.%u started again, %u ports\n", hc->Bus, hc->Dev, hc->Fn, hc->Ports);
-            }
-            break;
-        case RDCU_EHCI_RS_CONNECT:
-            ns = IntConnect(Ext);
-            if (!NT_SUCCESS(ns)) {
-                UsbLog(LOG_ERR, "resume: interrupt not connected (%08x); controller stopped\n", ns);
-                res = RDCU_EHCI_R_IO;
-            }
-            break;
-        case RDCU_EHCI_RS_STOP:
-            (void)HcStop(Ext, FALSE);
-            r = HcRelease(Ext);
-            if (r != USB_OK) {
-                flags |= RDCU_EHCI_F_KEEP;
             }
             break;
         default:
@@ -1886,7 +2482,10 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
 
     switch (Gate) {
     case RDCU_EHCI_WAKE_RESUME:
-        if (!HeaderOk(Ext)) {
+        if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
+            break;
+        }
+        if (!HeaderOk(Ext, FALSE)) {
             n = RdcuEhciGonePlan(steps, RDCU_EHCI_STEPS_MAX, &flags);
             RunSteps(Ext, steps, n, flags, "the header", 0);
             break;
@@ -1896,18 +2495,24 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
         n = RdcuEhciResumePlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
         RunSteps(Ext, steps, n, flags, "the resume", r);
         if ((flags & RDCU_EHCI_F_RESTART) != 0) {
-            flags |= Restart(Ext, RDCU_EHCI_RS_DISCONNECT);
+            flags |= Restart(Ext, RDCU_EHCI_RS_RELEASE);
         }
         break;
     case RDCU_EHCI_WAKE_START:
         Ext->SleepStopped = FALSE;
-        if (!HeaderOk(Ext)) {
+        if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RELEASED) {
+            break;
+        }
+        if (!HeaderOk(Ext, FALSE)) {
             flags = RDCU_EHCI_F_REPORT;
             break;
         }
         flags = Restart(Ext, RDCU_EHCI_RS_START);
         break;
     case RDCU_EHCI_WAKE_GONE:
+        if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
+            break;
+        }
         n = RdcuEhciGonePlan(steps, RDCU_EHCI_STEPS_MAX, &flags);
         RunSteps(Ext, steps, n, flags, "the wake", 0);
         break;
@@ -1920,7 +2525,7 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
     }
     Ext->Suspended = FALSE;
     Ext->SuspendFlags = 0;
-    return (BOOLEAN)((flags & RDCU_EHCI_F_REPORT) != 0 && Report(Ext));
+    return (BOOLEAN)((flags & RDCU_EHCI_F_REPORT) != 0 && !Ext->PowerFailed && Report(Ext));
 }
 
 /* The core's stop for a shutdown or restart (section 5.4.5, question 291),
@@ -1938,14 +2543,11 @@ static void ShutStop(PRDCU_EHCI_EXT Ext)
     if (Ext->Host != NULL) {
         CoreKeepIf(Ext, "its stop", HcStop(Ext, gone));
         if (gone) {
-            IntDisconnect(Ext);
             CoreKeepIf(Ext, "its release", HcRelease(Ext));
             RdcuEhciDmaKeepForever();
         } else {
-            /* given back to its firmware where it has no companions
-               (section 5.3.1); the hand-back releases it first, so the
-               interrupt is disconnected first */
-            IntDisconnect(Ext);
+            /* Given back to its firmware where it has no companions
+               (section 5.3.1). HcStop has disconnected the line. */
             HandBack(Ext, RDCU_EHCI_HB_S5, FALSE, "at S5");
         }
     }
@@ -1956,40 +2558,36 @@ static void ShutStop(PRDCU_EHCI_EXT Ext)
 }
 
 /* A device request to D1, D2 or D3, in the device work item (section
-   5.4.3): from D0 the suspend, the plan of its answer, then the state
-   lowered; under a held S5 the core's stop in place of the suspend, from
+   5.4.3): apply the suspend plan before lowering the state. If suspend
+   is unavailable, leave the controller running and keep the interrupt
+   object. Close the host gate after NONE and any retry, regardless
+   of the final answer.
+   Under a held S5 make the shutdown stop instead, from
    D0 or as gone from a low state (questions 413 and 416). The request's
    last step: the rundown released. IRQL: PASSIVE_LEVEL; no lock held. */
 static void PowerSuspend(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     UCHAR steps[RDCU_EHCI_STEPS_MAX];
     POWER_STATE ps;
-    BOOLEAN entered;
     ULONG flags;
     int n;
     int r;
 
-    /* A gate miss skips the core transition but the bus still needs Dx. */
-    entered = CoreEnter(CoreRequest);
-    if (entered) {
-        if (Ext->DevStage == DEV_SHUT) {
-            ShutStop(Ext);
-        } else {
-            /* a controller the core does not hold (not added at the start) is
-               refused as one not running: nothing changed, no resume at the
-               wake */
-            r = HcSuspend(Ext);
-            n = RdcuEhciSuspendPlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
-            RunSteps(Ext, steps, n, flags, "the suspend", r);
-            Ext->Suspended = (BOOLEAN)(r == USB_OK);
-            Ext->SuspendFlags = flags;
-            UsbLog(LOG_INFO, "power: D%u: the core's suspend answered %d\n", Ext->DevTarget - 1, r);
-        }
+    /* Keep the IRP in this work item until the lifecycle owner leaves.
+       Gate owners do not wait for power IRPs; release before forwarding. */
+    RdcuEhciCoreEnterRundown();
+    if (Ext->DevStage == DEV_SHUT) {
+        ShutStop(Ext);
+    } else {
+        r = HcSuspend(Ext);
+        n = RdcuEhciSuspendPlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
+        RunSteps(Ext, steps, n, flags, "the suspend", r);
+        Ext->Suspended = (BOOLEAN)(r == USB_OK);
+        Ext->SuspendFlags = flags;
+        UsbLog(LOG_INFO, "power: D%u: the core's suspend answered %d\n", Ext->DevTarget - 1, r);
     }
     Ext->DState = Ext->DevTarget;
-    if (entered) {
-        CoreLeave();
-    }
+    CoreLeave();
     ps.DeviceState = (DEVICE_POWER_STATE)Ext->DevTarget;
     (void)PoSetPowerState(Ext->Self, DevicePowerState, ps);
     StartNextAt(Irp, RDCU_EHCI_PATH_SUSPEND, RDCU_EHCI_AT_DEV_ITEM);
@@ -2000,30 +2598,29 @@ static void PowerSuspend(PRDCU_EHCI_EXT Ext, PIRP Irp)
 
 /* A device request to D0, back from the lower drivers, in the device work
    item (section 5.4.4, steps 2 to 7): the gate on their answer, the
-   resume, the state recorded and the request completed here, at
+   resume, or the return of a dropped line, then the state recorded and
+   the request completed here, at
    PASSIVE_LEVEL; a failure reported after; the rundown released last.
    IRQL: PASSIVE_LEVEL; no lock held. */
 static void PowerResume(PRDCU_EHCI_EXT Ext, PIRP Irp)
 {
     NTSTATUS lower = Irp->IoStatus.Status;
     BOOLEAN ok = (BOOLEAN)NT_SUCCESS(lower);
-    BOOLEAN entered;
-    BOOLEAN report = FALSE;
+    BOOLEAN report;
     POWER_STATE ps;
     int gate;
 
     UsbLog(LOG_INFO, "power: D0 answered %08x below, power state %u\n", lower, PmState(Ext));
-    entered = CoreEnter(CoreRequest);
-    if (entered) {
-        gate = RdcuEhciWakeGate(ok, Ext->Suspended, Ext->SleepStopped, Ext->SuspendFlags);
-        report = WakeHandle(Ext, gate);
-    }
+    RdcuEhciCoreEnterRundown();
+    gate = RdcuEhciWakeGate(ok, Ext->Suspended, Ext->SleepStopped, Ext->SuspendFlags);
+    report = WakeHandle(Ext, gate);
     if (ok) {
+        if (!IntReturnFromDx(Ext)) {
+            report |= WakeHandle(Ext, RDCU_EHCI_WAKE_GONE);
+        }
         Ext->DState = RDCU_EHCI_D0;
     }
-    if (entered) {
-        CoreLeave();
-    }
+    CoreLeave();
     if (ok) {
         ps.DeviceState = PowerDeviceD0;
         (void)PoSetPowerState(Ext->Self, DevicePowerState, ps);
@@ -2136,7 +2733,6 @@ static void SleepStop(PRDCU_EHCI_EXT Ext)
 
     if (Ext->Host != NULL) {
         CoreKeepIf(Ext, "its stop", HcStop(Ext, gone));
-        IntDisconnect(Ext);
         CoreKeepIf(Ext, "its release", HcRelease(Ext));
         if (gone) {
             RdcuEhciDmaKeepForever();
@@ -2172,15 +2768,13 @@ static VOID NTAPI SysWork(PVOID Context)
         }
         break;
 
+    /* Question 298 (a): without a device request, stop and release the
+       controller for the sleep. */
     case SYS_SLEEP_STOP:
-        /* question 298 (a): no device request will come, so the
-           controller is stopped and released for the sleep, not
-           suspended */
-        if (CoreEnter(CoreRequest)) {
-            SleepStop(ext);
-            ext->SleepStopped = TRUE;
-            CoreLeave();
-        }
+        RdcuEhciCoreEnterRundown();
+        SleepStop(ext);
+        ext->SleepStopped = TRUE;
+        CoreLeave();
         ext->SysIrp = NULL;
         SysPassDown(ext, irp);
         break;
@@ -2188,23 +2782,20 @@ static VOID NTAPI SysWork(PVOID Context)
     case SYS_SHUT:
         /* S5 with no device request (question 413): the core's stop all
            the same, then the system request goes on */
-        if (CoreEnter(CoreRequest)) {
-            ShutStop(ext);
-            CoreLeave();
-        }
+        RdcuEhciCoreEnterRundown();
+        ShutStop(ext);
+        CoreLeave();
         ext->SysIrp = NULL;
         SysPassDown(ext, irp);
         break;
 
     case SYS_WAKE_NOD0:
-        if (CoreEnter(CoreRequest)) {
-            /* no D0 was reached: only a controller stopped for the sleep,
-               whose function its bus driver still holds in D0, is touched */
-            r = RdcuEhciWakeGate(ext->SleepStopped && NT_SUCCESS(ext->SysStatus), ext->Suspended,
-                                 ext->SleepStopped, ext->SuspendFlags);
-            report = WakeHandle(ext, r);
-            CoreLeave();
-        }
+        RdcuEhciCoreEnterRundown();
+        /* The bus driver still holds the function in D0 on this path. */
+        r = RdcuEhciWakeGate(ext->SleepStopped && NT_SUCCESS(ext->SysStatus), ext->Suspended,
+                             ext->SleepStopped, ext->SuspendFlags);
+        report = WakeHandle(ext, r);
+        CoreLeave();
         /* fall through: the system request completed */
     case SYS_WAKE_DONE:
     default:
@@ -2512,6 +3103,101 @@ static void StartRes(const CM_PARTIAL_RESOURCE_DESCRIPTOR *D, RDCU_EHCI_RES *R)
     }
 }
 
+/* The PCI window picker only uses the first full resource descriptor.
+   The failure record can still report an interrupt elsewhere in the list.
+   IRQL: any; no lock held. */
+static const CM_PARTIAL_RESOURCE_DESCRIPTOR *StartInterrupt(const CM_RESOURCE_LIST *List)
+{
+    const CM_FULL_RESOURCE_DESCRIPTOR *full;
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *d;
+    ULONG i, j;
+
+    if (List == NULL) {
+        return NULL;
+    }
+    full = List->List;
+    for (i = 0; i < List->Count; i++) {
+        d = full->PartialResourceList.PartialDescriptors;
+        for (j = 0; j < full->PartialResourceList.Count; j++) {
+            if (d->Type == CmResourceTypeInterrupt) {
+                return d;
+            }
+            if (d->Type == CmResourceTypeDeviceSpecific) {
+                /* The payload follows the last partial descriptor. */
+                d = (const CM_PARTIAL_RESOURCE_DESCRIPTOR *)
+                    ((const UCHAR *)(d + 1) + d->u.DeviceSpecificData.DataSize);
+            } else {
+                d++;
+            }
+        }
+        full = (const CM_FULL_RESOURCE_DESCRIPTOR *)d;
+    }
+    return NULL;
+}
+
+#ifndef CM_RESOURCE_INTERRUPT_MESSAGE
+#define CM_RESOURCE_INTERRUPT_MESSAGE 2
+#endif
+
+/* The grant is kept on the FDO because CoreAdd can run after the start
+   IRP is gone. IRQL: any; caller owns the start, no lock held. */
+static void StartInterruptGrant(PRDCU_EHCI_EXT Ext, const CM_RESOURCE_LIST *Raw, const CM_RESOURCE_LIST *Translated)
+{
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *raw = StartInterrupt(Raw);
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *tr = StartInterrupt(Translated);
+
+    typedef char IntLatchedMatchesKit[(RDCU_EHCI_INT_LATCHED == CM_RESOURCE_INTERRUPT_LATCHED) ? 1 : -1];
+    typedef char IntSharedMatchesKit[(RDCU_EHCI_INT_SHARE_SHARED == CmResourceShareShared) ? 1 : -1];
+    int latched, shared;
+
+    Ext->IntGranted = tr != NULL;
+    Ext->IntMessage = (raw != NULL && (raw->Flags & CM_RESOURCE_INTERRUPT_MESSAGE) != 0) ||
+                      (tr != NULL && (tr->Flags & CM_RESOURCE_INTERRUPT_MESSAGE) != 0);
+    Ext->IntVector = 0;
+    Ext->IntIrql = 0;
+    Ext->IntAffinity = 0;
+    Ext->IntMode = LevelSensitive;
+    Ext->IntShared = FALSE;
+    if (tr != NULL && !Ext->IntMessage) {
+        RdcuEhciIrqParameters(tr->Flags, tr->ShareDisposition, &latched, &shared);
+        Ext->IntVector = tr->u.Interrupt.Vector;
+        Ext->IntIrql = (KIRQL)tr->u.Interrupt.Level;
+        Ext->IntAffinity = tr->u.Interrupt.Affinity;
+        Ext->IntMode = latched ? Latched : LevelSensitive;
+        Ext->IntShared = (BOOLEAN)shared;
+    }
+
+    Ext->SfrIntFlags = 0;
+    Ext->SfrIntLevel = raw != NULL ? raw->u.Interrupt.Level : 0;
+    Ext->SfrIntVector = tr != NULL ? tr->u.Interrupt.Vector : 0;
+    if (raw != NULL || tr != NULL) {
+        Ext->SfrIntFlags = RDCU_SFR_F_INTERRUPT;
+        if (Ext->IntMessage) {
+            Ext->SfrIntFlags |= RDCU_SFR_F_MESSAGE;
+            /* As in hcdParseResources, the raw message count is in
+               Level[31:16] in the older kits' descriptor layout. */
+            Ext->SfrIntLevel = (Ext->SfrIntLevel >> 16) & 0xFFFFUL;
+        }
+    }
+}
+
+/* A start that failed before the controller was made (design record
+   0261): the start-failure record, Win the register window the start
+   picked or refused (NULL none), and on Windows 98 SE and ME, where Plug
+   and Play keeps the FDO after a failed start, the door's names and the
+   door opened, as a stop leaves them, so the USB Tree can read the log
+   (the driver's one text ring); then the IRP completed. IRQL:
+   PASSIVE_LEVEL; no lock held. */
+static NTSTATUS FdoStartFailed(PRDCU_EHCI_EXT Ext, PIRP Irp, NTSTATUS Status, ULONG_PTR Information, ULONG Step,
+                               ULONG Detail, const RDCU_EHCI_RES *Win)
+{
+    RdcuEhciOsStartRecord(Ext, Step, (ULONG)Status, Detail, Win);
+    if (RdcuPlatIsVmm()) {
+        RdcuEhciDoorCtrlFailed(Ext);
+    }
+    return Complete(Irp, Status, Information);
+}
+
 /* The start, the stack below started first: the controller's register
    window, its first memory resource or, where it has none, its first port
    resource (a UHCI's; design record 0052, section 5.3; RdcuEhciPickWindow),
@@ -2542,14 +3228,15 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
        while that driver is loaded, asked again at every start; the start
        fails unforwarded, before anything is touched, and the log says
        why. */
+    StartInterruptGrant(Ext, raw, tr);
     coex = RdcuCoexLook(OnNt ? 1UL : 0UL, &st);
     if (!RdcuCoexTakes(coex)) {
         UsbLog(LOG_ERR, "controller start refused: %s (verdict %x, status %x)\n", RdcuCoexWhy(coex), coex, st);
-        return Complete(Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0);
+        return FdoStartFailed(Ext, Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0, RDCU_SFR_STEP_REFUSED, coex, NULL);
     }
     st = ForwardAndWait(Ext, Irp);
     if (!NT_SUCCESS(st)) {
-        return Complete(Irp, st, Irp->IoStatus.Information);
+        return FdoStartFailed(Ext, Irp, st, Irp->IoStatus.Information, RDCU_SFR_STEP_LOWER, 0, NULL);
     }
     if (raw != NULL && tr != NULL && raw->Count >= 1 && tr->Count >= 1) {
         PCM_PARTIAL_RESOURCE_LIST rl = &raw->List[0].PartialResourceList;
@@ -2570,7 +3257,9 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
                pick == RDCU_EHCI_PICK_NONE ? "neither memory nor ports" :
                pick == RDCU_EHCI_PICK_HIGH ? "memory at 0 or above 4 GB" :
                pick == RDCU_EHCI_PICK_PORT_XLATE ? "ports not translated to themselves" : "ports outside 1 to FFFFh");
-        return Complete(Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0);
+        return FdoStartFailed(Ext, Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0,
+                              n == 0 ? RDCU_SFR_STEP_RES_NONE : RDCU_SFR_STEP_RES_NO_MEMORY, pick,
+                              (pick != RDCU_EHCI_PICK_NONE && i < n) ? &rres[i] : NULL);
     }
     Ext->WinKind = kind;
     Ext->MmioRaw = rres[i].Low;
@@ -2579,13 +3268,15 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
     Ext->MmioTranslated.HighPart = (LONG)tres[i].High;
 
     if (!CoreEnter(CoreRequest)) {
-        return Complete(Irp, STATUS_IO_TIMEOUT, 0);
+        return FdoStartFailed(Ext, Irp, STATUS_IO_TIMEOUT, 0, RDCU_SFR_STEP_OTHER, RDCU_SFR_AT_BUSY,
+                              ExtWindow(Ext, &rres[0]));
     }
     Ext->Slot = RdcuEhciOwnedJoin(Ext->MmioRaw, Ext->MmioLen, Ext->MmioTranslated, Ext->WinKind);
     if (Ext->Slot == 0) {
         CoreLeave();
         UsbLog(LOG_ERR, "more controllers than this driver serves (%u)\n", (ULONG)RDCU_EHCI_HC_MAX);
-        return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+        return FdoStartFailed(Ext, Irp, STATUS_INSUFFICIENT_RESOURCES, 0, RDCU_SFR_STEP_OTHER, RDCU_SFR_AT_SLOTS,
+                              ExtWindow(Ext, &rres[0]));
     }
     /* On VMM, power dispatch must see preparation before the started
        FDO is published and throughout the configuration and state reads. */
@@ -2601,7 +3292,7 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
     RdcuEhciOsReadOwn();
     UsbLog(LOG_INFO, "controller start: registers at %08x, %u bytes of %s\n", Ext->MmioRaw, Ext->MmioLen,
            Ext->WinKind == RDCU_WINDOW_IO ? "ports" : "memory");
-    initState = RdcuPlatIsVmm() ? RdcuEhciOsInitState() : 0;
+    initState = VmmInitState;
     wait = (BOOLEAN)RdcuEhciTakeOverWait(RdcuPlatIsVmm(), initState, RDCU_EHCI_TAKE_OVER_HOLD(Ext));
     if (wait) {
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
@@ -2640,8 +3331,8 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
 }
 
 /* The stop, a surprise removal or the remove of a started controller: the
-   core's stop, release and destroy of its controller alone (CoreRemove),
-   then its row swept out of the set whose ports the core may reach. Gone
+   pending take-over cancelled, CoreRemove called, then the row swept
+   out of the set whose ports the core may reach. Gone
    marks a controller that is no longer on the bus, which the core then
    does not touch (RdcuCtlStop's gone); Point the PnP request
    (RDCU_EHCI_HB_*), for the hand-back's rule (section 5.3.1). IRQL:
@@ -2665,7 +3356,9 @@ static void FdoStop(PRDCU_EHCI_EXT Ext, BOOLEAN Gone, int Point)
 #endif
     if (Ext->Started) {
         UsbLog(LOG_INFO, "controller stop: registers at %08x%s\n", Ext->MmioRaw, Gone ? ", gone from the bus" : "");
+        /* CoreRemove disconnects before the sweep hides the port window. */
         CoreRemove(Ext, Gone, Point);
+        Ext->IntDxDropped = FALSE;
         RdcuEhciOwnedLeaveSlot(Ext->Slot);
         RdcuEhciOwnedSweepAll();
         Fdos[Ext->Slot - 1] = NULL;
@@ -3073,6 +3766,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
         return STATUS_UNSUCCESSFUL;
     }
     OnNt = (side == RDCU_EHCI_PLAT_NT) ? TRUE : FALSE;
+    QuietDeferral = (side == RDCU_EHCI_PLAT_VMM) ? 1 : 0;
     KeInitializeSpinLock(&CoreGate);
     KeInitializeEvent(&CoreWake, SynchronizationEvent, FALSE);
     KeInitializeEvent(&WorkerExited, NotificationEvent, FALSE);

@@ -393,11 +393,6 @@ int inst_eng_pfw_default(int *shown, int *nt);
 void inst_eng_pfw_choose(int ticked);
 const char *inst_eng_pfw_plan(void);
 
-/* The WPA supplicant's one plan-and-summary line (design record 0069):
- * whether rdc-winwdm's supplicant is installed, read from its service or
- * its RunServices value; NULL where this system is not offered it. */
-const char *inst_eng_wpa_plan(void);
-
 /* 1 when the xHCI98 USB Tree is started at login now (its Run value is
  * there). */
 int inst_eng_tray_started(void);

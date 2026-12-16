@@ -340,6 +340,36 @@ def self_test():
     print('callcheck self-test: ok')
 
 
+def check_mailbox(data, objects, publics, fixups):
+    le, = struct.unpack_from('<I', data, 0x3c)
+    entry, = struct.unpack_from('<I', data, le + 0x5c)
+    count, kind, ddb_obj, _, ddb_offset = struct.unpack_from('<BBHBI', data, le + entry)
+    if (count, kind) != (1, 3):
+        raise Refuse('LE entry table does not open with a 32-bit DDB entry')
+    ddb = publics.get('RDCUPFW_DDB')
+    mailbox = publics.get('_PfwMailbox')
+    if ddb is None or (ddb_obj, ddb_offset) != ddb[:2]:
+        raise Refuse('LE entry does not name RDCUPFW_DDB')
+    if mailbox is None or mailbox[0] != 2 or mailbox[1] % 4:
+        raise Refuse('PfwMailbox is missing or unaligned in the LE data object')
+    mailbox_bytes, stub_bytes, stub_header_bytes = 464, 140, 12
+    stub_start = mailbox[1] + mailbox_bytes
+    if stub_start + stub_bytes > len(objects[2][1]):
+        raise Refuse('PfwMailbox and its forwarding table lie outside the LE data object')
+    page_bytes, = struct.unpack_from('<I', data, le + 0x28)
+    # LINK's LE page is smaller than an x86 page. Keep the probe within
+    # one LE page as well, so it works at either alignment.
+    if (4096 % page_bytes or
+            (stub_start - 1) // page_bytes != (stub_start + stub_header_bytes - 1) // page_bytes):
+        raise Refuse('the forwarding header probe crosses the last mailbox page')
+    if fixups.get((ddb_obj, ddb_offset + 0x2c)) != mailbox[:2]:
+        raise Refuse('DDB+2Ch does not point to PfwMailbox')
+    print('callcheck: DDB+2Ch -> PfwMailbox (object 2, offset %#x, 4-byte aligned)' %
+          mailbox[1])
+    print('callcheck: STB1 storage at %#x (%d bytes, header in the last mailbox page)' %
+          (stub_start, stub_bytes))
+
+
 def main(args):
     if args == ['--self-test']:
         self_test()
@@ -347,7 +377,8 @@ def main(args):
     if len(args) == 2 and args[0] == '--code-start':
         print(code_start(*read_coff(Path(args[1]).read_bytes())))
         return
-    vxd, map_file, *objs = map(Path, args)
+    mailbox = args[:1] == ['--mailbox']
+    vxd, map_file, *objs = map(Path, args[1:] if mailbox else args)
     data = vxd.read_bytes()
     image = read_le(data)
     objects = image[0]
@@ -361,6 +392,8 @@ def main(args):
         except (Refuse, ValueError, struct.error) as error:
             raise Refuse('%s: %s' % (path.name, error)) from error
     calls, absolutes = check_references(objects, references, fixups)
+    if mailbox:
+        check_mailbox(data, objects, publics, fixups)
     print('callcheck: %d linker-resolved REL32 references, 0 mismatching' % calls)
     print('callcheck: %d DIR32 relocations, %d LE fixups, 0 mismatching' % (absolutes, len(fixups)))
 

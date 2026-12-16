@@ -55,7 +55,7 @@ typedef struct INST_W95_OPS {
     void (*Changed)(void);
     /* Validate the package VxD, or run its owned-file transaction. */
     int (*PfwRead)(const char *packageRoot, int *present);
-    int (*PfwRun)(int mode);
+    int (*PfwRun)(int mode, int needMailbox);
     const INST_OPTS *Opts;
     const char *SelfName;   /* the program's own file name               */
     const char *Version;    /* the package's version, a.b.c.d            */
@@ -69,7 +69,7 @@ void inst_w95_start(const INST_W95_OPS *ops);
 int inst_w95_read(void);
 int inst_w95_plan_out(void);
 /* The choices printed in the held install plan. */
-void inst_w95_plan_choices(int *tb, int *net, int *audio);
+void inst_w95_plan_choices(int *tb, int *audio, int *net);
 int inst_w95_ask(void);
 int inst_w95_run(void);
 int inst_w95_uninstall(void);

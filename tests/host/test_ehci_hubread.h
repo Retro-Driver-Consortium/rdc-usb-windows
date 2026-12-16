@@ -28,6 +28,13 @@ struct RdcuHost {
     struct _DOOR_HUB_READ *DoorHubActive, *DoorHubRetired;
     unsigned int DoorHubRetiredCount;
     PRDCU_EHCI_EXT Fdo;
+    struct _CASE_EXT *PowerFdo;
+    volatile LONG WorkOwed;
+    ULONG WorkAt, WorkPeriodMs;
+    void *Window;
+    ULONG WindowLen;
+    RDCU_SETTING Settings[RDCU_SET_COUNT];
+    volatile LONG InDeferred;
     unsigned int State;
     RDCU_CTL *Ctl;
     LONG Cancel;
@@ -248,6 +255,20 @@ RDCU_BOOL RdcuXferCancelOne(RDCU_PIPE *pipe, RDCU_XFER *xfer)
 #define USB_ERR_BUSY RDCU_EHCI_R_BUSY
 #define USB_ERR_DMAKEPT RDCU_EHCI_R_DMAKEPT
 
+static int HubStopStep;
+
+static void HubIntDisconnect(PRDCU_EHCI_EXT fdo)
+{
+    CHECK(fdo == &HubCtrl && HubStopStep == 0, "disconnect is step 4, before close");
+    HubStopStep++;
+}
+
+void RdcuCtlClose(RDCU_CTL *ctl)
+{
+    CHECK(ctl == HubHost.Ctl && HubStopStep == 1, "close follows interrupt rundown");
+    HubStopStep++;
+}
+
 void RdcuCtlRelease(RDCU_CTL *ctl)
 {
     CHECK(ctl == HubHost.Ctl && HubHost.DoorHubActive == NULL &&
@@ -256,7 +277,7 @@ void RdcuCtlRelease(RDCU_CTL *ctl)
     complete_hub_transfer(RDCU_E_CANCELLED);
 }
 
-static LONG InterlockedExchange(LONG *value, LONG next)
+static LONG InterlockedExchange(volatile LONG *value, LONG next)
 {
     LONG old = *value;
     *value = next;
@@ -264,7 +285,9 @@ static LONG InterlockedExchange(LONG *value, LONG next)
 }
 
 typedef LONG *PLONG;
+#define IntDisconnect HubIntDisconnect
 #include "test_ehci_release.inc"
+#undef IntDisconnect
 
 static void reset_hub_read(void)
 {
@@ -435,6 +458,9 @@ static void test_hub_read(void)
 
     reset_hub_read();
     RdcuEhciDoorService(&HubCtrl);
+    HubStopStep = 0;
+    HcClose(&HubCtrl);
+    CHECK_EQ(HubStopStep, 2, "interrupt rundown and close both finished");
     HubHost.State = RDCU_EHCI_HS_STOPPED;
     CHECK(HcRelease(&HubCtrl) == USB_OK && HubHost.State == RDCU_EHCI_HS_RELEASED,
           "release finishes a stopped host even with an active read");

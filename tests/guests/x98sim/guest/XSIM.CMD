@@ -29,9 +29,9 @@ start "" /b "%XTR%" /report %XL%\XSREP.TXT
 set /a XRW=0
 :xsrw
 if exist %XL%\XSREP.TXT (
-    type %XL%\XSREP.TXT >NUL 2>&1 && goto xsrd
+    findstr /b /c:"End of the report." %XL%\XSREP.TXT >NUL 2>&1 && goto xsrd
 )
-if %XRW% GEQ 60 goto xsrt
+if %XRW% GEQ 120 goto xsrt
 ping -n 2 127.0.0.1 >NUL 2>&1
 set /a XRW+=1
 goto xsrw
@@ -326,9 +326,9 @@ start "" /b "%XTREE%" /report %XL%\G2REP.TXT
 set /a XRW=0
 :g2rw
 if exist %XL%\G2REP.TXT (
-    type %XL%\G2REP.TXT >NUL 2>&1 && goto g2rd
+    findstr /b /c:"End of the report." %XL%\G2REP.TXT >NUL 2>&1 && goto g2rd
 )
-if %XRW% GEQ 90 goto g2rt
+if %XRW% GEQ 180 goto g2rt
 ping -n 2 127.0.0.1 >NUL 2>&1
 set /a XRW+=1
 goto g2rw

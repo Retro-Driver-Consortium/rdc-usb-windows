@@ -1090,6 +1090,25 @@ int inst_nt_svc_value_refused(const char *name)
     return 0;
 }
 
+int inst_nt_host_start(int start, unsigned long type, unsigned long value,
+                       unsigned long prior, int enable)
+{
+    if (enable) {
+        if (start != NTI_PRESENT || type != 4UL || value > 3UL) {
+            return NTI_HOST_REFUSE;
+        }
+        return value >= 2UL ? NTI_HOST_PROMOTE : NTI_HOST_NONE;
+    }
+    if (prior != 2UL && prior != 3UL) {
+        return NTI_HOST_NONE;
+    }
+    if (start == NTI_UNREAD) {
+        return NTI_HOST_REFUSE;
+    }
+    return start == NTI_PRESENT && type == 4UL && value == 1UL ?
+           NTI_HOST_RESTORE : NTI_HOST_NONE;
+}
+
 int inst_nt_restart(int hostScm, int start, unsigned long startType,
                     unsigned long startValue)
 {
@@ -1739,6 +1758,31 @@ int inst_nt_set_parse(const char *line, char *path, size_t pcap,
 }
 
 /* How many set| entries text holds (task 19.4). */
+unsigned long inst_nt_host_prior(const char *text)
+{
+    const char *line = text;
+
+    while (line != NULL && *line != '\0') {
+        char path[NTI_PATH];
+        unsigned long type;
+        unsigned long size;
+        unsigned char data[4];
+
+        if (inst_nt_set_parse(line, path, sizeof(path), &type, &size,
+                              data, sizeof(data)) &&
+            nti_eq(path, NTI_HOST_START_PATH) && type == 4UL && size == 4UL &&
+            (data[0] == 2 || data[0] == 3) &&
+            data[1] == 0 && data[2] == 0 && data[3] == 0) {
+            return data[0];
+        }
+        line = strstr(line, "\r\n");
+        if (line != NULL) {
+            line += 2;
+        }
+    }
+    return 0;
+}
+
 int inst_nt_rec_set_count(const char *text)
 {
     const char *at = text;
@@ -1754,7 +1798,7 @@ int inst_nt_rec_set_count(const char *text)
             break;
         }
         if (inst_nt_set_parse(at, p, sizeof(p), &type, &size, data,
-                              sizeof(data))) {
+                              sizeof(data)) && !nti_eq(p, NTI_HOST_START_PATH)) {
             n++;
         }
         at = end + 2;
@@ -1794,7 +1838,8 @@ int inst_nt_rec_set_add(char *text, size_t cap, const char *path,
         }
         at = end + 2;
     }
-    if (dropAt == NULL && inst_nt_rec_set_count(text) >= NTI_SET_MAX) {
+    if (dropAt == NULL && !nti_eq(path, NTI_HOST_START_PATH) &&
+        inst_nt_rec_set_count(text) >= NTI_SET_MAX) {
         return 0;   /* the 16 distinct settings are already recorded */
     }
     if (strlen(text) - drop + strlen(line) >= cap) {
@@ -1931,7 +1976,7 @@ void inst_nt_rec_set_drop_all(char *text)
             break;
         }
         if (nti_line_entry(at, (size_t)(end - at), &k, p, sizeof(p), &s, h) &&
-            k == NTI_REC_SET) {
+            k == NTI_REC_SET && !nti_eq(p, NTI_HOST_START_PATH)) {
             memmove(at, end + 2, strlen(end + 2) + 1);
             /* at stays: the next line moved into its place */
         } else {
@@ -1958,7 +2003,7 @@ int inst_nt_rec_set_collect(const char *text, NTI_VAL *vals, int max)
             break;
         }
         if (inst_nt_set_parse(at, p, sizeof(p), &type, &size, data,
-                              sizeof(data))) {
+                              sizeof(data)) && !nti_eq(p, NTI_HOST_START_PATH)) {
             name = strrchr(p, '\\');
             name = name != NULL ? name + 1 : p;
             if (strlen(name) < sizeof(vals[n].Name)) {
@@ -2002,7 +2047,8 @@ void inst_nt_rec_text_drop(char *text, const char *path)
 
 /* Every entry of a whole record into text; -1 where it is not whole or
  * text has no room. */
-static int nti_carry_one(char *text, size_t cap, const char *rec, size_t len)
+static int nti_carry_one(char *text, size_t cap, const char *rec, size_t len,
+                         int carryHost)
 {
     size_t pos = 0;
     int n = 0;
@@ -2027,6 +2073,13 @@ static int nti_carry_one(char *text, size_t cap, const char *rec, size_t len)
             if (kind == NTI_REC_SET) {
                 unsigned long type;
                 unsigned char data[NTI_DATA];
+
+                /* Only the registered install owns the host setting when
+                 * moving back into a folder with an older record. */
+                if (!carryHost && nti_eq(p, NTI_HOST_START_PATH)) {
+                    pos = e + 1;
+                    continue;
+                }
                 if (!inst_nt_set_parse(rec + pos, p, sizeof(p), &type, &size,
                                        data, sizeof(data)) ||
                     !inst_nt_rec_set_add(text, cap, p, type, size, data)) {
@@ -2056,8 +2109,8 @@ int inst_nt_rec_carry(char *text, size_t cap, const char *prev,
         return -1;
     }
     memcpy(keep, text, n);
-    a = nti_carry_one(text, cap, prev, prevLen);
-    b = a < 0 ? -1 : nti_carry_one(text, cap, cur, curLen);
+    a = nti_carry_one(text, cap, prev, prevLen, 1);
+    b = a < 0 ? -1 : nti_carry_one(text, cap, cur, curLen, prevLen == 0);
     if (a < 0 || b < 0) {
         memcpy(text, keep, n);
         free(keep);
@@ -2254,24 +2307,4 @@ int inst_nt_boot_keeps(int boot, int kind)
     /* Task 19.4: the machine-wide setting values stay too, beside the
      * hosted drivers' keys (design record 0057, section 14). */
     return boot && (kind == NTI_REC_KEY || kind == NTI_REC_SET);
-}
-
-/* Every model sharing an install section gets the selected value. */
-int inst_nt_net_values(NTI_DRV *d, int value)
-{
-    int i;
-    int count = 0;
-    for (i = 0; i < d->ValCount; i++) {
-        NTI_VAL *v = &d->Vals[i];
-        if (nti_eq(v->Key, "Driver") && nti_eq(v->Name, "RdcUsbCmNet")) {
-            v->KeyOnly = 0;
-            v->Delete = 0;
-            v->Type = NTI_REG_DWORD;
-            v->Size = 4;
-            v->Data[0] = value ? 1 : 0;
-            v->Data[1] = v->Data[2] = v->Data[3] = 0;
-            count++;
-        }
-    }
-    return count;
 }

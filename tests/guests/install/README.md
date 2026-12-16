@@ -10,6 +10,9 @@ install path and the result.
 | me | Windows ME x86 | remote-tcg | Matrix, RDC installer and cold xHCI boot | Required |
 | 2000sp4 | Windows 2000 SP4 x86 | remote-tcg | Installer and cold xHCI boot, guest signing policy Ignore (without it the rig loops on the Digital Signature Not Found box) | Required |
 | xp-x64 | Windows XP Professional x64 Edition SP2 | remote-tcg | Native x64 installer and cold xHCI boot | Required |
+| me-uas | Windows ME x86 | Follows me | Signed installer with /uas, cold xHCI boot and SuperSpeed copy | Required |
+| 2000sp4-uas | Windows 2000 SP4 x86 | Follows 2000sp4 | Signed installer with /uas, cold xHCI boot and SuperSpeed copy | Required |
+| xp-x64-uas | Windows XP Professional x64 Edition SP2 | Follows xp-x64 | Signed x64 installer with /uas, cold xHCI boot and SuperSpeed copy | Required |
 | vista-x86 | Windows Vista x86 | local | Matrix, RDC installer and cold xHCI boot | Required |
 | 7-x64 | Windows 7 x64 | local | Native x64 installer and cold xHCI boot | Required |
 | 81-x64 | Windows 8.1 x64 | local | Matrix, RDCUIN64 /xhci and cold xHCI boot | Required |
@@ -26,7 +29,9 @@ move a WHPX leg. The shared engine can also fall back to box2 under TCG
 for TCG-only guests when the site omits remote-tcg. The default selection
 includes the required and diagnostic rows. Use `--legs` for the explicit
 controls or a subset. A subset missing required legs leaves the suite
-incomplete unless a required leg fails.
+incomplete unless a required leg fails. Each UAS copy variant inherits
+its base leg's placement, including a base leg's `--place` override.
+An explicit override for the variant takes precedence.
 
 ## Site settings
 
@@ -48,7 +53,9 @@ an ISO stored elsewhere. Its bytes still have to match the pin.
 Use site machine paths or stage local assets using `--stage-tool`.
 TreeFreeze checks its existing helper and GUIEJ pins, and the fresh
 adapter checks the UAS fixture pin. Supply the QEMU build the TreeFreeze
-rig expects when running that diagnostic.
+rig expects when running that diagnostic. The three required UAS copy
+variants use the base leg's QEMU with the `usb-uas` and `scsi-hd` models.
+The rig builds a private FAT32 disk for each run.
 
 ## Run and rejudge
 
@@ -73,7 +80,10 @@ Keep `gate-inputs.json` and each collected leg directory, including
 `result.json`, the wrapper log and the underlying rig record and serial
 logs. The judge reads the installer exit and the cold boot binding from
 COM1, then checks keyboard receipts and host FAT readback hashes for the
-workload legs. Windows 10 reads the default install exit and healthy
+workload legs. The UAS variants attach the FAT32 disk at 5000 Mb/s on
+the cold boot. Each guest copies 64 MiB to it, copies the file back and
+compares the bytes. After shutdown the host compares the source SHA-256
+with the copy read directly from the FAT32 image. Windows 10 reads the default install exit and healthy
 inbox binding before and after install. The UAS diagnostic uses the
 TreeFreeze fresh wizard and mount result. Missing evidence leaves a leg
 INCOMPLETE and a failed product check makes it FAIL. The install record

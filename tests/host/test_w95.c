@@ -286,10 +286,10 @@ static void test_switches(void)
     CHECK(inst_w95_switches(&o) == NULL, "/nordcupfw is taken");
     o.NoPfw = 0;
     o.TbNet = 1;
-    CHECK(inst_w95_switches(&o) == NULL, "/tbnet is taken");
+    CHECK(inst_w95_switches(&o) == NULL, "/tbnet reaches the package check");
     o.TbNet = 0;
     o.NoTbNet = 1;
-    CHECK(inst_w95_switches(&o) == NULL, "/notbnet is taken");
+    CHECK(inst_w95_switches(&o) == NULL, "/notbnet reaches the package check");
     o.NoTbNet = 0;
     refused[n++] = &o.Devices;
     refused[n++] = &o.Eject;
@@ -958,6 +958,20 @@ static void test_plan(void)
     n = inst_w95_plan(c, 0, tick, untick, b, first, &why);
     CHECK(n == 0 && b[STK_T_XHCI].State == STK_B_NONE && !first[STK_T_XHCI],
           "no controller, no box");
+}
+
+static void test_nocm(void)
+{
+    W95_CTL ctl;
+
+    memset(&ctl, 0, sizeof(ctl));
+    CHECK_EQ(inst_w95_nocm(&ctl), 0, "no driver keeps the live start");
+    strcpy(ctl.DevLoader, "*NTKERN");
+    CHECK_EQ(inst_w95_nocm(&ctl), INST_DI_NOCM, "DevLoader defers the start");
+    strcpy(ctl.Service, "rdcuehci");
+    CHECK_EQ(inst_w95_nocm(&ctl), INST_DI_NOCM, "both driver names defer the start");
+    ctl.DevLoader[0] = '\0';
+    CHECK_EQ(inst_w95_nocm(&ctl), INST_DI_NOCM, "NTMPDriver defers the start");
 }
 
 static void test_nocopy(void)
@@ -1873,6 +1887,7 @@ int main(void)
     test_classify();
     test_cm();
     test_plan();
+    test_nocm();
     test_nocopy();
     test_uninstall_takes();
     test_usbd();

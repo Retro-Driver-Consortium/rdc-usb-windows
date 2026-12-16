@@ -5,6 +5,7 @@ import types
 import unittest
 import uuid
 import json
+import re
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -81,6 +82,24 @@ def report_text(leg, hub=True, key="(not reported)", extra=None, drop=()):
     return out + "  PCI and bridge diagnostics\n    OS   x\nend of device report\n\n"
 
 
+def unified_report(legacy, leg):
+    title, _, tree = legacy.partition("\n\n")
+    tree = re.sub(r"(?m)^(      Driver log \(rdcuehci\)\n)(?: +\|[^\n]*\n)+",
+                  r"\1          | The driver log is in the USB host controllers part above.\n", tree)
+    ctls = R.O.LEGS[leg]["ctl"]
+    controllers = []
+    for i, ctl in enumerate(ctls, 1):
+        lines = ("  The driver's lines, oldest first:\nusbnt: rdcuehci.sys loaded\n" if i == 1 else
+                 "  Text ring:   16384 bytes\n  The driver's lines are one log for all its controllers.\n")
+        controllers.append("Controller %d of %d: QEMU EHCI\n\nDevice Manager entry\n"
+                           "  Instance ID:   %s&SUBSYS_11001AF4&REV_00\n  Driver:        rdcuehci\n\n"
+                           "rdcuehci driver log\n%s" % (i, len(ctls), R.O.CTL[ctl]["pci"], lines))
+    return (title + "\nMade by: /report\n\n"
+            "USB host controllers (%d)\n========================\n\n" % len(ctls) +
+            "\n".join(controllers) + "\nSetup's log\n===========\n\n"
+            "The device tree\n===============\n\n" + tree.replace("end of device report\n\n", "End of the report.\n"))
+
+
 def host_tree(stick=True):
     text = "0 started rdcuehci PCI\\VEN_8086&DEV_2934 [0] \\Device\\WdmPdo0\n"
     text += "  1 no-driver - USB\\VID_0627&PID_0001 [1-2] \\Device\\RDCUEHD1 caps:00000094\n"
@@ -120,7 +139,8 @@ EHCI_ROWS_TEXT = (
     "    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports);\n"
     "                                 default 0 (one translator for all its ports)\n"
     "    RdcUsbDisableControllers (advanced): 0; default 0\n"
-    "    RdcUsbOhciOutPackets (advanced): 0; default 0\n")
+    "    RdcUsbOhciOutPackets (advanced): 0; default 0\n"
+    "    RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\n")
 EHCI_SET1 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="1 (choose the vendor-specific one)")
 EHCI_SET2 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="1 (Bulk-Only)", vc="0 (keep the first configuration)")
 EHCI_SET4 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="0 (keep the first configuration)")
@@ -1883,6 +1903,33 @@ class DiskChecks(unittest.TestCase):
         self.assertEqual(T.PASS, self.rows(f, self.TREE)["driver log"])
         f["REPORT.TXT"] = f["REPORT.TXT"].replace(b"usbnt: rdcuehci.sys loaded", b"nothing")
         self.assertEqual(T.FAIL, self.rows(f, self.TREE)["driver log"])
+
+    def test_unified_reports_use_controller_logs_and_new_footer(self):
+        f = self.files()
+        for name in ("REPORT.TXT", "REPORT2.TXT"):
+            f[name] = b(unified_report(f[name].decode("ascii").replace("\r\n", "\n"), "ohci"))
+        rows = self.rows(f, self.TREE)
+        for row in ("driver log", "report complete", "second report written"):
+            self.assertEqual(T.PASS, rows[row], row)
+        report = f["REPORT.TXT"]
+        f["REPORT.TXT"] = report.replace(b"usbnt: rdcuehci.sys loaded\r\n", b"").replace(
+            b"Setup's log\r\n", b"Setup's log\r\nusbnt: rdcuehci.sys loaded\r\n")
+        self.assertEqual(T.FAIL, self.rows(f, self.TREE)["driver log"])
+        f["REPORT.TXT"] = report.replace(b"End of the report.", b"End of the report. Incomplete: device tree.")
+        self.assertEqual(T.FAIL, self.rows(f, self.TREE)["report complete"])
+        f["REPORT.TXT"] = report + b"extra text\r\nend of device report\r\n"
+        self.assertEqual(T.FAIL, self.rows(f, self.TREE)["report complete"])
+        f["REPORT2.TXT"] += b"extra text\r\n"
+        self.assertEqual(T.FAIL, self.rows(f, self.TREE)["second report written"])
+
+    def test_unified_shared_log_is_matched_to_each_controller(self):
+        report = unified_report(report_text("ich9"), "ich9")
+        files = {"REPORT.TXT": b(report)}
+        rows = {w: v for w, v, _ in T.checks("nt351", "ich9", files)}
+        self.assertEqual(T.PASS, rows["driver log"])
+        files["REPORT.TXT"] = b(report.replace("one log for all its controllers", "the log could not be read"))
+        rows = {w: v for w, v, _ in T.checks("nt351", "ich9", files)}
+        self.assertEqual(T.FAIL, rows["driver log"])
 
     def test_identical_devices_need_two_distinct_blocks(self):
         f = self.files()

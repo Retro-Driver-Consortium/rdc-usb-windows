@@ -26,7 +26,9 @@ def file_sha(path):
 
 
 def unchanged_files(paths, previous, candidate):
-    if all(path in previous and path in candidate and previous[path] == candidate[path]
+    from profiles import release_path
+
+    if all(path in previous and previous[path] == candidate.get(release_path(path, candidate))
            for path in paths):
         return paths
     return ()
@@ -56,15 +58,16 @@ def package_problem(package, controller_image, label):
 
 
 def plan_warnings(plan):
-    from profiles import drivers, replacement_files
+    from profiles import drivers, release_path, replacement_files
 
     legs = [leg for leg in plan["legs"] if "previous" in leg["needs"]]
     if not legs or not plan["previous"]:
         return
     previous = Path(plan["previous"]["path"])
     candidate = Path(plan["candidate"]["path"])
-    roles = {path for leg in legs for path in replacement_files(leg["id"])}
     with Package(previous) as old:
+        leg_paths = {leg["id"]: replacement_files(leg["id"], old) for leg in legs}
+        roles = {path for paths in leg_paths.values() for path in paths}
         old_hashes = {path: digest(old.read(path)) for path in roles if path in old.inventory}
         old_problems = {leg["id"]: package_problem(old, drivers(leg["id"])[0].image, "previous")
                         for leg in legs}
@@ -72,7 +75,8 @@ def plan_warnings(plan):
         if candidate.is_dir():
             paths = {path.relative_to(candidate).as_posix().lower(): path
                      for path in candidate.rglob("*") if path.is_file()}
-            inventory = {path: file_sha(paths[path]) for path in roles if path in paths}
+            resolved = {release_path(path, paths) for path in roles}
+            inventory = {path: file_sha(paths[path]) for path in resolved if path in paths}
             for leg in legs:
                 image = paths.get(drivers(leg["id"])[0].image)
                 if image:
@@ -81,13 +85,14 @@ def plan_warnings(plan):
             with Package(candidate) as new:
                 problems = {leg["id"]: package_problem(new, drivers(leg["id"])[0].image, "candidate")
                             for leg in legs}
-                inventory = {path: digest(new.read(path)) for path in roles if path in new.inventory}
+                resolved = {release_path(path, new.inventory) for path in roles}
+                inventory = {path: digest(new.read(path)) for path in resolved if path in new.inventory}
         for leg in legs:
             problem = old_problems[leg["id"]] or problems.get(leg["id"])
             if problem:
                 yield f'{leg["id"]}: {problem}'
                 continue
-            same = unchanged_files(replacement_files(leg["id"]), old_hashes, inventory)
+            same = unchanged_files(leg_paths[leg["id"]], old_hashes, inventory)
             if same:
                 yield f'{leg["id"]}: candidate does not differ from previous for ' + ", ".join(same)
 

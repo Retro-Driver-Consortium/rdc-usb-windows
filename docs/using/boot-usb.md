@@ -2,7 +2,7 @@
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
-**Draft wording.** USB boot is planned for release 2. This includes Windows Setup driver media
+USB boot is planned for release 2. This includes Windows Setup driver media
 and conversion of an installed Windows system. The steps below apply to
 builds that carry BOOT.
 

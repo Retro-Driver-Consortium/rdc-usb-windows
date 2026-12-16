@@ -1,0 +1,20 @@
+# Native x86 NDIS 3.0 edge (record 0267).
+TARGETNAME=rdcunet
+TARGETTYPE=DRIVER
+TARGETPATH=obj
+TARGETLIBS=$(DDK_LIB_PATH)\ndis.lib $(DDK_LIB_PATH)\hal.lib
+INCLUDES=.;..;$(BASEDIR)\inc;$(BASEDIR)\inc\ddk
+C_DEFINES=$(C_DEFINES) -DNDIS_MINIPORT_DRIVER=1 -DNDIS30_MINIPORT=1 -DNDIS_WDM=1 -DUSE_KLOCKS=1
+# build-rdcunet-nt.ps1 supplies the same define for its direct CL build.
+!IF "$(BUILD_ALT_DIR)" == "chk_qemu"
+C_DEFINES=$(C_DEFINES) -DXHCI_FLAVOUR_QEMU
+!ENDIF
+NTNOFPO=1
+LINKER_FLAGS=-subsystem:native,3.50 -osversion:3.50
+SOURCES=..\net_frame.c \
+        rdcu_nt_main.c \
+        rdcu_nt_data.c \
+        rdcu_nc_lookup_nt.c \
+        rdcu_nc.c \
+        rdcu_nc_oid.c \
+        rdcunet.rc

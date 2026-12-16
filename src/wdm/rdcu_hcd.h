@@ -978,6 +978,18 @@ typedef struct _HCD_CONTROLLER {
      * RdcuCtlBiosReturn returns; and the last outcome. */
     ULONG HandBackOwed;
     ULONG HandBackOutcome;
+    /* Design record 0261: the start-failure record's step of this
+     * start (RDCU_SFR_STEP_*, src/include/rdcu_sfr.h) and its two codes,
+     * set where the start fails; the failed starts in a row this
+     * device object has had; and, on Windows 98 SE and ME, whether the last start
+     * failed, which keeps the door's names for the log alone (section
+     * 3). Written by the PnP start's thread alone; StartFailed read by
+     * the door's dispatch. */
+    ULONG SfrStep;
+    ULONG SfrDetail;
+    ULONG SfrDetail2;
+    ULONG SfrAttempts;
+    volatile ULONG StartFailed;
 
     /* IRPs inside the driver on this object, the remove handler's wait. The
      * IO_REMOVE_LOCK family is absent on Windows 98 SE (the allowlist's
@@ -1757,6 +1769,7 @@ typedef struct _HCD_CONTROLLER {
     ULONG UxBounced;        /* a piece that went by a bounce block         */
     HCD_PERF Perf;
     ULONG PerfEnabled;
+    HCD_PERF_STAGES PerfStages;     /* XferLock, except start's initialization */
     volatile LONG PerfActivity;
     HCD_PERF_CADENCE PerfCadence;
     ULONG PerfSeq;
@@ -2264,7 +2277,8 @@ VOID HcdStreamsDeclDrop(PHCD_CONTROLLER hc, PHCD_DEVICE_PDO pdo,
 /* hcd_io.c */
 NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                      struct _HCD_DEVICE_PDO *pdo, PIRP irp, PVOID urb,
-                     const HCD_IO_REQUEST *req);
+                     const HCD_IO_REQUEST *req,
+                     const XHCI_XSTAT_STAMP *dispatch);
 VOID HcdIoCancelPdo(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                     struct _HCD_DEVICE_PDO *pdo);
 /* Design record 0060, step W4: the transfer object's objects at AddDevice;
@@ -2275,6 +2289,10 @@ VOID HcdIoCancelPdo(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
  * pass (HcdIoDeferred) is the adapter's (rdc-usb-core's xhci_adapt.c). */
 VOID HcdIoInitObjects(PHCD_CONTROLLER hc);
 PHCD_URB_XFER HcdIoUxOfClient(RDCU_XFER *t);
+#define HCD_IO_UX_MEASURED(u) \
+    ((u)->Controller->PerfEnabled && (u)->PipeType == XHCI_PIPE_XFER_BULK && \
+     !(u)->Control && !(u)->Isoch)
+HCD_PERF_URB *HcdIoUxPerf(PHCD_URB_XFER u);
 #if defined(_M_AMD64)
 VOID HcdIoUxReleaseKeptWork(PHCD_CONTROLLER hc);
 #endif
@@ -2466,6 +2484,13 @@ ULONG HcdMsg4Failed(PHCD_CONTROLLER hc);
  * refused, cleared by any other start; NT only. From HcdStartController
  * after the start, outside the door gate. IRQL: PASSIVE_LEVEL. */
 VOID HcdMsg4RecordStart(PHCD_CONTROLLER hc, NTSTATUS status);
+/* Design record 0261: the start-failure record, RdcUsbStartFailure, in
+ * the controller's driver key: written for a start that failed, with
+ * hc->SfrStep and its codes, and rewritten as cleared for a start that
+ * succeeded where a failure record is there. IRQL: PASSIVE_LEVEL, the PnP
+ * start's thread, before the IRP completes; no lock held (registry
+ * calls). */
+VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status);
 /* hcd_msgnt.c: msi4nt's seam, 2000 to XP x64 (sections 4.5.3, 4.5.4 and
  * 4.5.21; HcdMsgNtEnd from DriverUnload alone). Each returns an
  * MSGIRQ_STATUS_* value (or HCD_MSG4_ST_*). IRQL: PASSIVE_LEVEL, but
@@ -2599,6 +2624,10 @@ VOID HcdDoorInit(VOID);
 VOID HcdDoorGateEnter(PHCD_CONTROLLER hc);
 VOID HcdDoorGateLeave(PHCD_CONTROLLER hc);
 VOID HcdDoorControllerStart(PHCD_CONTROLLER hc);
+/* Design record 0261, section 3: on Windows 98 SE and ME, the door's
+ * names after a start that failed, so the USB Tree can read the log.
+ * IRQL: PASSIVE_LEVEL; no lock held. */
+VOID HcdDoorControllerFailed(PHCD_CONTROLLER hc);
 VOID HcdDoorControllerStop(PHCD_CONTROLLER hc);
 /* hcd_acpi.c (task 46.21; design record 13 section 8.13): HcdAcpiInit at
  * AddDevice; HcdAcpiForget at the stop, surprise removal and removal;

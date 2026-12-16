@@ -14,6 +14,10 @@
  */
 
 #include "rdcu_cm.h"
+#if defined(_X86_)
+#define RDCU_READ_9X_VERSION
+#include "../net/ndis5/rdcu_n5_fe.h"
+#endif
 #include "../rdcu_version.h"
 #include "../rdcu_coex.h"
 #include "rdcu_cm_nvlink.h"
@@ -38,8 +42,29 @@ PDEVICE_OBJECT CmResidentObject;
  * task 48.29): the system, the detach owner and the callback ---- */
 
 ULONG CmKeptOn;
+BOOLEAN CmVmmHosted;
+BOOLEAN CmWin98Fe;
 static FAST_IO_DISPATCH cmFastIo;
 static KSPIN_LOCK cmDetachLock;
+
+/* IRQL: PASSIVE_LEVEL in DriverEntry after pool initialization. No locks.
+ * The answers are fixed before dispatch is installed. */
+static VOID cmRead9xPlatform(VOID)
+{
+#if defined(_X86_)
+    RDCU_N5_VERSION version = { 0, 0, 0 };
+    ULONG vmmVersion;
+
+    if (RdcuPlatIsVmm()) {
+        vmmVersion = CmVmmVersion();
+        /* The hosted naming rule applies only to Windows 95. */
+        CmVmmHosted = (BOOLEAN)(vmmVersion == 0x0400UL && CmVmmHasHost());
+        RdcuRead9xVersion(&version, vmmVersion);
+        CmWin98Fe = (BOOLEAN)RdcuPlatIs98Fe(version.Major, version.Minor,
+                                          version.Build, vmmVersion);
+    }
+#endif
+}
 
 /* IRQL: <= DISPATCH_LEVEL (KeInitializeEvent); called by each AddDevice
  * that makes an attached object (cm_filt.c, cm_nhi.c, cm_oscnt.c,
@@ -580,6 +605,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     }
     KeInitializeSpinLock(&cmDetachLock);
     CmPoolInit();
+    cmRead9xPlatform();
     /* The unload routine is set here: on NT, the load that publishes the
      * link-state table takes the routine away at the start that turns the
      * channel on (cm_nvlinkos.c, cmNvTurnOn; design record 0028), before
@@ -597,6 +623,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     CmEjectInit();
     CmLogClockInit();
     CmQueryInit();
+    CmNetOrdinalInit();
     CmNhiCarryInit();
     CmHpInit();
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++) {

@@ -5,6 +5,7 @@ import importlib.util
 import io
 from itertools import product
 import json
+from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
@@ -27,7 +28,7 @@ import x98_bridge
 from inf_media import projected_matches
 from legs_x98 import PREMISE
 from package_input import certificate_thumbprint, digest, file_sha, plan_warnings
-from profiles import disks, drivers, previous_bindings, setup_options
+from profiles import disks, drivers, previous_bindings, previous_route, setup_options
 from wizard import XPWatcher
 from suite_load import load_suite
 
@@ -74,7 +75,13 @@ def make_archive(path, rows, version, include_cert, same_image=False, qemu_image
     return files
 
 
-def model(root, leg, mutation):
+def legacy_uas(row):
+    if row.role in ("uas", "uas-bridge") and row.inf:
+        return replace(row, inf="usbdrv/uas/" + row.inf, image="usbdrv/uas/" + row.image)
+    return row
+
+
+def model(root, leg, mutation, *, legacy_previous=False):
     mutation, _, paired_fault = mutation.partition("+")
     root.mkdir()
     logs = root / "logs"
@@ -82,7 +89,8 @@ def model(root, leg, mutation):
     name = leg["id"]
     rows = drivers(name)
     prev, cand = root / "previous.zip", root / "candidate.zip"
-    files_a = make_archive(prev, rows, "1.0.0.0", name == "7x64-uas")
+    old_rows = [legacy_uas(row) for row in rows] if legacy_previous else rows
+    files_a = make_archive(prev, old_rows, "1.0.0.0", name == "7x64-uas")
     files_b = make_archive(cand, rows, "1.0.0.0" if mutation == "same-files" else "2.0.0.0",
                            name == "7x64-uas", same_image=mutation == "same-image",
                            qemu_image=mutation.startswith("qemu-"), mixed_image=mutation == "mixed-flavours")
@@ -119,9 +127,9 @@ def model(root, leg, mutation):
         c_lines.append(f"{role}\t{'G' if role == 'uas' else 'F'}\t1\n")
         (logs / ("C" + role[0].upper() + ".BIN")).write_bytes(challenge)
     write(logs / "CDISK.TXT", "".join(c_lines))
-    for tag, files in (("A", files_a), ("B", files_b)):
+    for tag, files, bound_rows in (("A", files_a, old_rows), ("B", files_b, rows)):
         records = []
-        for index, row in enumerate(rows):
+        for index, row in enumerate(bound_rows):
             if tag == "A" and mutation == "previous-unbound":
                 continue
             service = row.service
@@ -349,11 +357,13 @@ class UpgradeTest(unittest.TestCase):
         folders = judge.install_folders(root, "PREV", [])
         with judge.Package(root / "previous.zip") as package:
             original = package.read(uas.inf)
-            per_class = inf.read_bytes()
-            flat = per_class.replace(b"usbdrv\\uas\\98-me", b"USBDRV\\98-ME")
-            self.assertNotEqual(flat, per_class)
+            family = inf.read_bytes()
+            per_class = family.replace(b"\\98-me", b"\\USBDRV\\uas\\98-me")
+            flat = family.replace(b"\\98-me", b"\\USBDRV\\98-ME")
+            self.assertNotEqual(flat, family)
             for label, data, expected in (
                     ("package", original, True),
+                    ("family", family, True),
                     ("per-class", per_class, True),
                     ("flat", flat, True),
                     ("wrong folder", flat.replace(b"RDCUSB~1", b"OUTSIDE"), False),
@@ -1674,6 +1684,89 @@ class UpgradeTest(unittest.TestCase):
                 self.assertIn("bot", roles)
                 self.assertIn("controller", roles)
 
+    def test_uas_upgrade_across_both_package_layouts(self):
+        for name, family in (("98se-uas", "98-me"), ("xp-upg", "nt-x86"), ("7x64-uas", "nt-x64")):
+            for legacy in (False, True):
+                with self.subTest(name=name, legacy=legacy):
+                    leg = self.legs[name]
+                    root = self.root / f"{name}-{legacy}"
+                    candidate, previous = model(root, leg, "projected-short", legacy_previous=legacy)
+                    folder = ("usbdrv/uas/" if legacy else "") + family
+                    with judge.Package(root / "previous.zip") as release:
+                        by_role = {row.role: row for row in drivers(name, release)}
+                        self.assertEqual(by_role["uas"].inf, f"{folder}/rdcuas.inf")
+                        self.assertEqual(by_role["uas"].image, f"{folder}/rdcuas.sys")
+                        if name == "98se-uas":
+                            self.assertEqual(by_role["uas-bridge"].inf, f"{folder}/rdcuasio.inf")
+                            self.assertEqual(by_role["uas-bridge"].image, f"{folder}/rdcuasio.pdr")
+                    outcome = judge.judge_leg(leg, root, candidate, previous)
+                    self.assertEqual(outcome["verdict"], "PASS", outcome)
+
+    def test_uas_layout_is_resolved_per_file(self):
+        rows = drivers("98se-uas")
+        controller, uas, bridge = rows
+        old_uas, old_bridge = legacy_uas(uas), legacy_uas(bridge)
+        path = self.root / "mixed-layout.zip"
+        make_archive(path, [controller, replace(uas, image=old_uas.image),
+                            replace(bridge, inf=old_bridge.inf)], "1.0.0.0", False,
+                     inf_overrides={old_uas.inf: b"duplicate legacy INF"})
+        with judge.Package(path) as release:
+            _, resolved_uas, resolved_bridge = drivers("98se-uas", release)
+            self.assertEqual((resolved_uas.inf, resolved_uas.image), ("98-me/rdcuas.inf", old_uas.image))
+            self.assertEqual((resolved_bridge.inf, resolved_bridge.image), (old_bridge.inf, "98-me/rdcuasio.pdr"))
+            for row in (resolved_uas, resolved_bridge):
+                self.assertTrue(release.read(row.inf))
+                self.assertTrue(release.read(row.image))
+            from package_input import unchanged_files
+            hashes = release.inventory
+            paths = (resolved_uas.inf, resolved_uas.image, resolved_bridge.inf, resolved_bridge.image)
+            moved = {uas.inf: hashes[resolved_uas.inf], uas.image: hashes[resolved_uas.image],
+                     bridge.inf: hashes[resolved_bridge.inf], bridge.image: hashes[resolved_bridge.image]}
+            self.assertEqual(unchanged_files(paths, hashes, moved), paths)
+            del moved[bridge.image]
+            self.assertEqual(unchanged_files(paths, hashes, moved), ())
+
+    def test_98se_previous_route_selects_only_listed_drivers(self):
+        leg = self.legs["98se-upg"]
+        rows = [row for row in drivers(leg["id"]) if row.role != "midi"]
+        controller = rows[0].inf
+        self.assertEqual(previous_route(leg["id"], None), "probe-bind")
+        for version, override, route in (
+            ("0.1.1.0", None, "control"),
+            ("0.1.0.0", None, "setup-binds"),
+            ("0.1.7.0", None, "setup-binds"),
+            ("missing", b"[Version]\r\n", "probe-bind"),
+            ("unparsable", b"[Version]\r\nDriverVer=01/01/2000,invalid\r\n", "probe-bind"),
+        ):
+            with self.subTest(version=version, route=route):
+                work = self.root / version
+                work.mkdir()
+                previous = work / "previous.zip"
+                make_archive(previous, rows, version, False,
+                             inf_overrides={controller: override} if override is not None else None)
+                with judge.Package(previous) as package:
+                    self.assertEqual(previous_route(leg["id"], package), route)
+                shutil.copyfile(previous, work / "candidate.zip")
+                write(work / "serial-previous.log", "UPG exit PREV.OUT 3\n")
+                args = SimpleNamespace(work=work, inputs=work, port=47000)
+                reading = run_leg.Reading(args, leg, {"qemu": "unused"}, {}, accel="tcg")
+                reading.cd = None
+                with (patch.object(reading, "prepare"), patch.object(reading, "boot") as boot,
+                      patch.object(reading, "collect") as collect,
+                      patch.object(run_leg, "assess", return_value={"previous-installed": None})):
+                    reading.run()
+                setup_binds = route == "setup-binds"
+                self.assertEqual(reading.result["previous_route"], route)
+                phases = [entry.args[0] for entry in boot.call_args_list]
+                self.assertEqual(phases, ["previous"] if setup_binds else ["previous", "bind"])
+                recipe = boot.call_args_list[0].args[1]
+                setup = next(command.split() for command in recipe if command.startswith("exec PREV.OUT"))
+                self.assertIn("/storage", setup)
+                self.assertIn("/nouas", setup)
+                self.assertEqual([arg for arg in setup if arg.startswith("/drv:")],
+                                 ["/drv:rdcuser", "/drv:rdcupad"] if setup_binds else [])
+                collect.assert_called_once_with("baseline", "A")
+
     def test_candidate_only_roles_are_still_checked_in_the_final_snapshot(self):
         leg = self.legs["98se-upg"]
         root = self.root / "candidate-only"
@@ -1713,7 +1806,6 @@ class UpgradeTest(unittest.TestCase):
                 self.assertTrue(filtered)  # the filtered one reports them unchanged
 
     def test_a_damaged_previous_row_keeps_its_bind(self):
-        from dataclasses import replace
         from package_input import Package
         rows = drivers("98se-upg")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1800,7 +1892,6 @@ class UpgradeTest(unittest.TestCase):
         missing = next(l for l in suite["legs"] if l["id"] == "x98")
         self.assertTrue(missing["placeholder"] and missing["required"])
         self.assertEqual(missing["reason"], "x98 legs not present in this tree")
-        self.assertEqual([leg for leg in suite["legs"] if leg["required"]], [missing])
         gate = HERE.parent / "gate" / "gate.py"
         if gate.is_file():
             spec = importlib.util.spec_from_file_location("_upgrade_test_gate", gate)
@@ -1834,33 +1925,46 @@ class UpgradeTest(unittest.TestCase):
         spec.loader.exec_module(module)
         suite = module.load_suite(HERE)
         native = [leg for leg in suite["legs"] if "previous" in leg["needs"]]
-        required = [leg for leg in suite["legs"] if leg["required"]]
-        self.assertTrue(native)
-        self.assertTrue(required)
-        self.assertTrue(all(leg.get("placeholder") or leg["id"].startswith("x98-")
-                            for leg in required))
-        self.assertEqual(module.selected_legs(suite, None), required)
+        bridge = [leg for leg in suite["legs"] if leg["required"] and leg not in native]
+        self.assertTrue(bridge)
+        self.assertTrue(all(leg.get("placeholder") or leg["id"].startswith("x98-") for leg in bridge))
+        self.assertEqual(module.selected_legs(suite, None), bridge)
         for leg in suite["legs"]:
             self.assertEqual(module.selected_legs(suite, leg["id"]), [leg])
 
         candidate = self.root / "candidate.zip"
-        with zipfile.ZipFile(candidate, "w") as archive:
-            archive.writestr("SETUP.EXE", b"fixture")
+        previous = self.root / "previous.zip"
+        routes = {"98se-upg": "setup-binds", "98se-uas": "none",
+                  "xp-upg": "probe-bind", "7x64-uas": "none"}
+        rows = [row for leg in routes for row in drivers(leg)]
+        make_archive(candidate, rows, "0.1.8.0", True)
+        make_archive(previous, rows, "0.1.7.0", True)
         args = ["--candidate", str(candidate), "--out", str(self.root)]
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(module.main(HERE, ["plan", *args]), 0)
             default_plan = module.read_json(self.root / "plan.json")
-            self.assertEqual(default_plan["legs"], required)
+            self.assertEqual(default_plan["legs"], bridge)
             self.assertIsNone(default_plan["previous"])
             self.assertEqual(module.main(HERE, ["plan", *args, "--legs", native[0]["id"]]), 3)
             self.assertIn("--previous is required for the selected legs", err.getvalue())
             self.assertEqual(module.main(HERE, ["plan", *args, "--legs", native[0]["id"],
                                                 "--previous", str(candidate)]), 0)
-        plan = module.read_json(self.root / "plan.json")
-        self.assertEqual(plan["legs"], [native[0]])
-        self.assertEqual(plan["previous"]["sha256"], file_sha(candidate))
+        explicit_plan = module.read_json(self.root / "plan.json")
+        self.assertEqual(explicit_plan["legs"], [native[0]])
+        self.assertEqual(explicit_plan["previous"]["sha256"], file_sha(candidate))
 
-    def test_only_x98_evidence_blocks_upgrade_verdict(self):
+        process = subprocess.run([sys.executable, "-B", "-I", str(HERE / "gate.py"), "plan", *args,
+                                  "--previous", str(previous)], capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        plan = module.read_json(self.root / "plan.json")
+        planned_native = [leg for leg in plan["legs"] if "previous" in leg["needs"]]
+        self.assertEqual({leg["id"]: leg["previous_route"] for leg in planned_native}, routes)
+        self.assertTrue(all(leg["required"] for leg in planned_native))
+        self.assertEqual([leg for leg in plan["legs"] if leg not in planned_native], bridge)
+        self.assertEqual({line for line in process.stdout.splitlines() if "previous_route:" in line},
+                         {f"{leg} previous_route: {route}" for leg, route in routes.items()})
+
+    def test_upgrade_verdict_requires_native_evidence_with_previous_input(self):
         gate = HERE.parent / "gate" / "gate.py"
         if not gate.is_file():
             self.skipTest("shared gate engine is absent")
@@ -1875,14 +1979,18 @@ class UpgradeTest(unittest.TestCase):
         suite = load_suite(self.root)
         metadata = dict(schema=1, suite="upgrade", round=None, previous=None,
                         candidate=dict(path="candidate.zip", sha256="a" * 64))
-        for ids, expected, failure in (
-            (["xp-upg"], 2, "xp-upg"),
-            (["xp-upg", "x98-xp-present"], 2, "xp-upg"),
-            (["xp-upg", "x98-xp-present", "x98-xp-late"], 0, "xp-upg"),
-            (["x98-xp-present", "x98-xp-late"], 0, None),
-            (["x98-xp-present", "x98-xp-late"], 1, "x98-xp-late"),
+        bridge = ["x98-xp-present", "x98-xp-late"]
+        native = ["98se-upg", "98se-uas", "xp-upg", "7x64-uas"]
+        for has_previous, ids, expected, failure in (
+            (False, bridge, 0, None),
+            (False, bridge, 1, "x98-xp-late"),
+            (False, bridge[:1], 2, None),
+            (True, bridge, 2, None),
+            (True, bridge + ["xp-upg"], 1, "xp-upg"),
+            (True, bridge + native, 0, None),
         ):
-            with self.subTest(ids=ids, failure=failure):
+            with self.subTest(has_previous=has_previous, ids=ids, failure=failure):
+                metadata["previous"] = dict(path="previous.zip", sha256="b" * 64) if has_previous else None
                 metadata["legs"] = [dict(id=lid, required=True) for lid in ids]
 
                 def judge_fixture(suite_dir, leg, directory, metadata, queued, judges):
@@ -1895,7 +2003,8 @@ class UpgradeTest(unittest.TestCase):
                                                           metadata), expected)
                 report = module.read_json(self.root / "verdict.json")
                 legs = {leg["id"]: leg for leg in report["legs"]}
-                self.assertEqual(legs["xp-upg"]["required"], False)
+                self.assertEqual(legs["xp-upg"]["required"], has_previous)
+                self.assertFalse(legs["10x64-restage"]["required"])
                 self.assertEqual(legs["x98-xp-late"]["required"], True)
                 if failure:
                     self.assertEqual(legs[failure]["verdict"], "FAIL")

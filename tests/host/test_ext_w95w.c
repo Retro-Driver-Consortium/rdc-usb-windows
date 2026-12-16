@@ -9,6 +9,7 @@ static int failRename, failMidi, confirmed, question;
 static const INST_W95_OPS *ops;
 static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
+static int cmPresent;
 static char record[W95_REC_BYTES];
 static const char hosted_id[] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
 /* hashSwap: after the first hash of that file its bytes change (record 0250). */
@@ -25,7 +26,7 @@ static int file_hash(const char *p, char *h, DWORD *n)
 static int ctl_read(W95_CTL *c, int *classOnly)
 {
     *classOnly = 0; c->Facts.HasDriver = bound;
-    strcpy(c->Service, bound ? "libusb0" : "");
+    strcpy(c->Service, cmPresent ? "rdcucm" : bound ? "libusb0" : "");
     strcpy(c->DevLoader, wrongLoader ? "FOREIGN" : "*WDMKIT");
     return ctlState;
 }
@@ -186,16 +187,9 @@ static void usbd_read(const char *p, W95_USBD_SEEN *s)
 /* These paths have no network, changed settings or controllers to give
  * back, and register no printer monitor. Fail if the route reaches them. */
 static int prn_register(void) { CHECK(0, "unexpected printer registration"); return 0; }
-static int set_defaults_clear(void) { CHECK(0, "unexpected defaults"); return 0; }
 static int set_write(const INST_OPTS *o)
 {
     CHECK_EQ(o->SetCount, 0, "no settings in audio route");
-    return 1;
-}
-static int net_write(void)
-{
-    CHECK(!netChoice && !options.TbNet && !options.NoTbNet,
-          "no networking changes in audio route");
     return 1;
 }
 static int gb_run(int failed, int restart, int steps, int allOk)
@@ -203,7 +197,6 @@ static int gb_run(int failed, int restart, int steps, int allOk)
     CHECK(!gbAny && allOk, "no controller give-back in audio route");
     return inst_exit_code(0, failed, restart, steps);
 }
-static int w95_set_delete(const char *p) { (void)p; return 1; }
 static void record_paths(char *a, char *b, char *c)
 { strcpy(a, "C:\\WIN\\RDCUW95.REC"); strcpy(b, "C:\\WIN\\RDCUW95.TMP"); strcpy(c, "C:\\WIN\\RDCUW95.BAK"); }
 /* The actual remove_copies loop sees only the matching fixture files. */
@@ -245,9 +238,231 @@ static const char *prnDriver;
 static DWORD prnSub;
 static int prnDeletes;
 static HKEY prnKey = (HKEY)&prnSub;
+typedef DWORD REGSAM;
+#define ERROR_NO_MORE_ITEMS 259
+typedef struct FX_NODE {
+    const char *instance;
+    const char *hardware;
+    const char *driver;
+    int present;
+    int classPresent;
+} FX_NODE;
+static FX_NODE netNodes[] = {
+    { "0000", "RDCUCM\\TBNET", "Net\\0001", 0, 0 },
+    { "0001", "RDCUCM\\OTHER,rdcucm\\tbnet", "Net\\0002", 0, 0 },
+    { "0002", "RDCUCM\\TBNET_OTHER", "Net\\0003", 0, 0 },
+    { "0003", "RDCUCM\\TBNET", "Net\\0004", 0, 0 }
+};
+static int netBranch, cmValue, mwValue, mwExists, failNetClass, cmDriverGone;
+static int cmSecondValue, failNetSet, failMwSet, pfwRemovals;
+static int failSecondRead, failMwRead, failMwOpen, ignoreMwSet, failCmDelete;
+static int failReadAfterHostedCleanup;
+static HKEY enumRoot = (HKEY)&enumRoot;
+static HKEY enumPci = (HKEY)&enumPci;
+static HKEY enumCm = (HKEY)&enumCm;
+static DWORD cmSecondType;
+static HKEY nativeNetClass = (HKEY)&nativeNetClass;
+static const char *nativeNetDriver;
+static int failNativeClass, failNativeNode;
+static const char *cmImage, *cmLoader;
+static const char *inUse;
+static HKEY netBranchKey = (HKEY)&netBranch;
+static HKEY cmNodeKey = (HKEY)&cmPresent;
+static HKEY cmDriverKey = (HKEY)&cmValue;
+static HKEY cmSecondNodeKey = (HKEY)&cmSecondNodeKey;
+static HKEY cmSecondDriverKey = (HKEY)&cmSecondValue;
+static HKEY mwKey = (HKEY)&mwValue;
+
+#include "test_inst_net_w95_registry.h"
+
+static LONG fx_enum_key(HKEY parent, DWORD index, char *name, DWORD *len,
+                        void *r, void *cls, void *size, void *time)
+{
+    int i;
+    const char *entry = NULL;
+
+    (void)r; (void)cls; (void)size; (void)time;
+
+    if (parent != netBranchKey) {
+        if (parent == enumRoot && cmPresent && index == 0) entry = "PCI";
+        if (protoFixture && parent == enumRoot && index == (DWORD)(cmPresent != 0))
+            entry = "RDCUCM";
+        if (protoFixture && parent == enumRoot && index == (DWORD)(cmPresent != 0) + 1)
+            entry = "Network";
+        if (rootNetPresent && parent == enumRoot && index == (DWORD)(cmPresent != 0) + 2)
+            entry = "Root";
+        if (parent == enumRootDevices && index == 0) entry = "Net";
+        if (parent == enumRootNet && index == 0) entry = "0000";
+        if (parent == enumNetwork && index < 2) entry = index == 0 ? "MSTCP" : "VREDIR";
+        if (parent == enumMstcp || parent == enumVredir) {
+            for (i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+                if (protocols[i].present &&
+                    (i == 2 ? enumVredir : enumMstcp) == parent && index-- == 0) {
+                    entry = strchr(protocols[i].binding, '\\') + 1;
+                    break;
+                }
+            }
+        }
+        if (parent == enumRdcu && index == 0) entry = "TBNET";
+        if (parent == enumPci && index == 0) entry = "CM";
+        if (parent == enumCm && index < (DWORD)cmPresent)
+            entry = index == 0 ? "0" : "1";
+        if (entry == NULL) return ERROR_NO_MORE_ITEMS;
+        *len = (DWORD)strlen(entry);
+        strcpy(name, entry);
+        return ERROR_SUCCESS;
+    }
+    for (i = 0; i < sizeof(netNodes) / sizeof(netNodes[0]); i++) {
+        if (netNodes[i].present && index-- == 0) {
+            *len = (DWORD)strlen(netNodes[i].instance);
+            strcpy(name, netNodes[i].instance);
+            return ERROR_SUCCESS;
+        }
+    }
+    return ERROR_NO_MORE_ITEMS;
+}
+
+static int delete_file(const char *path)
+{
+    if (inUse != NULL && strcmp(path, inUse) == 0) {
+        attrError = ERROR_ACCESS_DENIED;
+        return 0;
+    }
+    return fx_delete(path);
+}
+#undef DeleteFileA
+#define DeleteFileA delete_file
+#define RegEnumKeyExA fx_enum_key
+#define RegEnumValueA fx_enum_binding
+
 static LONG fx_reg_open(HKEY h, const char *k, DWORD z, DWORD a, HKEY *out)
 {
+    int i;
     (void)z; (void)a;
+    if (inst_eq(k, "Bindings") && h != HKEY_LOCAL_MACHINE) {
+        if (protoFixture && h == &netNodes[3]) {
+            *out = adapterBindings;
+            return ERROR_SUCCESS;
+        }
+        if (protoFixture && h == cmNodeKey) {
+            *out = otherBindings;
+            return ERROR_SUCCESS;
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (h == enumRoot && inst_eq(k, "RDCUCM") && protoFixture) {
+        *out = enumRdcu;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumRoot && inst_eq(k, "Network") && protoFixture) {
+        *out = enumNetwork;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumRoot && inst_eq(k, "Root") && rootNetPresent) {
+        *out = enumRootDevices;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumRootDevices && inst_eq(k, "Net")) {
+        *out = enumRootNet;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumRootNet && inst_eq(k, "0000")) {
+        *out = rootNetNode;
+        return rootNetOpenError;
+    }
+    if (h == enumNetwork && (inst_eq(k, "MSTCP") || inst_eq(k, "VREDIR"))) {
+        *out = inst_eq(k, "MSTCP") ? enumMstcp : enumVredir;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumMstcp || h == enumVredir) {
+        for (i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+            if (protocols[i].present && (i == 2 ? enumVredir : enumMstcp) == h &&
+                inst_eq(k, strchr(protocols[i].binding, '\\') + 1)) {
+                *out = &protocols[i];
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (h == enumRdcu && inst_eq(k, "TBNET")) {
+        *out = netBranchKey;
+        return netBranch ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
+    if (h == HKEY_LOCAL_MACHINE && inst_starts(k, "Enum\\Network\\")) {
+        int p = fx_protocol(k + sizeof("Enum\\Network\\") - 1);
+
+        if (p < 0 || !protocols[p].present) return ERROR_FILE_NOT_FOUND;
+        *out = &protocols[p];
+        return ERROR_SUCCESS;
+    }
+    if (h == netBranchKey) {
+        for (i = 0; i < sizeof(netNodes) / sizeof(netNodes[0]); i++) {
+            if (netNodes[i].present && strcmp(k, netNodes[i].instance) == 0) {
+                *out = &netNodes[i];
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (h == HKEY_LOCAL_MACHINE && strcmp(k, "Enum\\RDCUCM\\TBNET") == 0) {
+        *out = netBranchKey;
+        return netBranch ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
+    if (h == HKEY_LOCAL_MACHINE && strcmp(k, INST_MW_KEY) == 0) {
+        *out = mwKey;
+        if (failMwOpen) return ERROR_ACCESS_DENIED;
+        return (mwValue || mwExists) ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
+    if (h == HKEY_LOCAL_MACHINE && inst_eq(k, "Enum")) {
+        *out = enumRoot;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumRoot && inst_eq(k, "PCI")) {
+        *out = enumPci;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumPci && inst_eq(k, "CM")) {
+        *out = enumCm;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumCm && inst_eq(k, "0")) {
+        *out = cmNodeKey;
+        return ERROR_SUCCESS;
+    }
+    if (h == enumCm && inst_eq(k, "1")) {
+        *out = cmSecondNodeKey;
+        return ERROR_SUCCESS;
+    }
+    if (cmPresent && h == HKEY_LOCAL_MACHINE) {
+        if (strcmp(k, "Enum\\PCI\\CM\\0") == 0) {
+            *out = cmNodeKey;
+            return ERROR_SUCCESS;
+        }
+        if (cmPresent == 2 && strcmp(k, "Enum\\PCI\\CM\\1") == 0) {
+            *out = cmSecondNodeKey;
+            return ERROR_SUCCESS;
+        }
+        if (cmPresent == 2 && strcmp(k, INST_CLASS_ROOT_9X "\\System\\0002") == 0) {
+            *out = cmSecondDriverKey;
+            return ERROR_SUCCESS;
+        }
+        if (strcmp(k, INST_CLASS_ROOT_9X "\\System\\0001") == 0) {
+            *out = cmDriverKey;
+            return cmDriverGone ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
+        }
+    }
+    if (h == HKEY_LOCAL_MACHINE && rootNetPresent &&
+        inst_eq(k, INST_CLASS_ROOT_9X "\\NetTrans\\0007")) {
+        *out = &protocols[0].classPresent;
+        return protocols[0].classPresent ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
+    if (h == HKEY_LOCAL_MACHINE && inst_starts(k, INST_CLASS_ROOT_9X "\\Net\\")) {
+        if (netNodes[3].classPresent && inst_eq(k, INST_CLASS_ROOT_9X "\\Net\\0004")) {
+            *out = nativeNetClass;
+            return ERROR_SUCCESS;
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
     CHECK(h == HKEY_LOCAL_MACHINE && strcmp(k, W95_PRN_KEY) == 0,
           "only the monitor key is opened");
     if (prnOpen == ERROR_SUCCESS) *out = prnKey;
@@ -256,14 +471,63 @@ static LONG fx_reg_open(HKEY h, const char *k, DWORD z, DWORD a, HKEY *out)
 static LONG fx_reg_query(HKEY k, const char *n, DWORD *r, DWORD *type, BYTE *b, DWORD *size)
 {
     DWORD need;
+    const char *value = NULL;
+    int i;
     (void)r;
-    CHECK(k == prnKey && strcmp(n, "Driver") == 0, "only the Driver value is read");
-    if (prnQuery != ERROR_SUCCESS) return prnQuery;
-    if (prnDriver == NULL) return ERROR_FILE_NOT_FOUND;
-    need = (DWORD)strlen(prnDriver) + 1;
+    for (i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+        if (k == &protocols[i] && inst_eq(n, "Driver")) value = protocols[i].driver;
+    }
+    if (k == rootNetNode && inst_eq(n, "Driver")) {
+        if (rootNetDriverError != ERROR_SUCCESS) return rootNetDriverError;
+        value = "nettrans\\0007";
+    }
+    if ((k == mwKey || k == cmDriverKey || k == cmSecondDriverKey) &&
+        inst_eq(n, "RdcUsbCmNet")) {
+        DWORD v = (DWORD)*(int *)k;
+
+        if ((k == cmSecondDriverKey && failSecondRead) || (k == mwKey && failMwRead))
+            return ERROR_ACCESS_DENIED;
+        if (!v && (k == mwKey ? !mwExists : cmPresent != 2))
+            return ERROR_FILE_NOT_FOUND;
+        if (*size < sizeof(v)) return ERROR_MORE_DATA;
+        *type = k == cmSecondDriverKey ? cmSecondType : REG_DWORD;
+        *size = sizeof(v);
+        memcpy(b, &v, sizeof(v));
+        return ERROR_SUCCESS;
+    }
+    if (k == &protocols[1] && value != NULL && failProtocolDriver) {
+        return ERROR_ACCESS_DENIED;
+    }
+    if (k == prnKey) {
+        CHECK(strcmp(n, "Driver") == 0, "only the monitor Driver value is read");
+        if (prnQuery != ERROR_SUCCESS) return prnQuery;
+        value = prnDriver;
+    } else if (k == nativeNetClass) {
+        if (inst_eq(n, "DevLoader")) value = "*ndis";
+        if (inst_eq(n, "DeviceVxDs")) value = nativeNetDriver;
+    } else if (k == cmSecondNodeKey && strcmp(n, "Driver") == 0) {
+        value = "System\\0002";
+    } else if (k == cmNodeKey && strcmp(n, "Driver") == 0) {
+        value = "System\\0001";
+    } else if (k == cmSecondDriverKey) {
+        if (strcmp(n, "NTMPDriver") == 0) value = "rdcucm.sys";
+    } else if (k == cmDriverKey) {
+        if (strcmp(n, "NTMPDriver") == 0) value = cmImage;
+        if (strcmp(n, "DevLoader") == 0) value = cmLoader;
+    } else {
+        for (i = 0; i < sizeof(netNodes) / sizeof(netNodes[0]); i++) {
+            if (k == &netNodes[i]) {
+                if (strcmp(n, "HardwareID") == 0) value = netNodes[i].hardware;
+                if (strcmp(n, "Driver") == 0) value = netNodes[i].driver;
+                break;
+            }
+        }
+    }
+    if (value == NULL) return ERROR_FILE_NOT_FOUND;
+    need = (DWORD)strlen(value) + 1;
     if (type != NULL) *type = REG_SZ;
     if (*size < need) { *size = need; return ERROR_MORE_DATA; }
-    memcpy(b, prnDriver, need);
+    memcpy(b, value, need);
     *size = need;
     return ERROR_SUCCESS;
 }
@@ -272,6 +536,11 @@ static LONG fx_reg_info(HKEY k, char *c, DWORD *cl, DWORD *r, DWORD *sub, DWORD 
 {
     (void)c; (void)cl; (void)r; (void)ms; (void)mc; (void)v; (void)mv; (void)mvl;
     (void)sd; (void)ft;
+    if (k == mwKey) {
+        *sub = 0;
+        *v = 1;
+        return ERROR_SUCCESS;
+    }
     CHECK(k == prnKey, "only the monitor key is counted");
     if (prnInfo != ERROR_SUCCESS) return prnInfo;
     *sub = prnSub;
@@ -279,6 +548,35 @@ static LONG fx_reg_info(HKEY k, char *c, DWORD *cl, DWORD *r, DWORD *sub, DWORD 
 }
 static LONG fx_reg_delete(HKEY h, const char *k)
 {
+    int i;
+
+    if (h == HKEY_LOCAL_MACHINE && protoFixture) {
+        LONG result = fx_delete_protocol_key(k);
+        if (result != ERROR_PATH_NOT_FOUND) return result;
+    }
+    if (h == HKEY_LOCAL_MACHINE &&
+        inst_eq(k, "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\rdcunet")) {
+        if (failReadAfterHostedCleanup) failSecondRead = 1;
+        return ERROR_FILE_NOT_FOUND;
+    }
+    for (i = 0; i < sizeof(netNodes) / sizeof(netNodes[0]); i++) {
+        char path[INST_DRIVER_PATH_CHARS];
+
+        if (h == netBranchKey && strcmp(k, netNodes[i].instance) == 0) {
+            if (!netNodes[i].present) return ERROR_FILE_NOT_FOUND;
+            if (i == 3 && failNativeNode) return ERROR_ACCESS_DENIED;
+            netNodes[i].present = 0;
+            return ERROR_SUCCESS;
+        }
+        inst_driver_key_path(path, sizeof(path), 0, netNodes[i].driver);
+        if (h == HKEY_LOCAL_MACHINE && strcmp(k, path) == 0) {
+            if (!netNodes[i].classPresent) return ERROR_FILE_NOT_FOUND;
+            if ((i == 0 && failNetClass) || (i == 3 && failNativeClass))
+                return ERROR_ACCESS_DENIED;
+            netNodes[i].classPresent = 0;
+            return ERROR_SUCCESS;
+        }
+    }
     CHECK(h == HKEY_LOCAL_MACHINE && strcmp(k, W95_PRN_KEY) == 0 && prnSub == 0 &&
           prnOpen == ERROR_SUCCESS, "only a monitor key without subkeys is deleted");
     prnDeletes++;
@@ -293,9 +591,80 @@ static LONG fx_reg_close(HKEY k) { (void)k; return ERROR_SUCCESS; }
 #define RegQueryInfoKeyA fx_reg_info
 #define RegDeleteKeyA fx_reg_delete
 #define RegCloseKey fx_reg_close
+static LONG fx_reg_delval(HKEY k, const char *name)
+{
+    int *value = (int *)k;
+
+    if ((k == cmDriverKey || k == cmSecondDriverKey || k == mwKey) &&
+        strcmp(name, "RdcUsbCmNet") == 0 && (*value || (k == mwKey && mwExists))) {
+        if (k != mwKey && failCmDelete) return ERROR_ACCESS_DENIED;
+        if (k == mwKey) mwExists = 0;
+        *value = 0;
+        return ERROR_SUCCESS;
+    }
+    return ERROR_FILE_NOT_FOUND;
+}
+#define RegDeleteValueA fx_reg_delval
+static LONG fx_net_create(HKEY parent, const char *path, DWORD reserved,
+                          char *cls, DWORD opts, DWORD access, void *sa,
+                          HKEY *key, DWORD *disp)
+{
+    (void)reserved; (void)cls; (void)opts; (void)access; (void)sa; (void)disp;
+    CHECK(parent == HKEY_LOCAL_MACHINE && inst_eq(path, INST_MW_KEY),
+          "save the native network value machine-wide");
+    *key = mwKey;
+    return ERROR_SUCCESS;
+}
+static LONG fx_net_set(HKEY key, const char *name, DWORD reserved, DWORD type,
+                       const BYTE *data, DWORD size)
+{
+    DWORD value;
+
+    (void)reserved;
+    CHECK((key == mwKey || key == cmDriverKey || key == cmSecondDriverKey) &&
+          inst_eq(name, "RdcUsbCmNet") && type == REG_DWORD &&
+          size == sizeof(value), "write the network DWORD");
+    memcpy(&value, data, sizeof(value));
+    if (key != mwKey) {
+        CHECK(value == 0 && *(int *)key > 0, "only opt out enabled CM keys");
+        if (key == cmSecondDriverKey && failNetSet) return ERROR_ACCESS_DENIED;
+        if (key == cmSecondDriverKey) cmSecondType = REG_DWORD;
+    } else {
+        if (failMwSet) return ERROR_ACCESS_DENIED;
+        if (ignoreMwSet) return ERROR_SUCCESS;
+        mwExists = 1;
+    }
+    *(int *)key = (int)value;
+    return ERROR_SUCCESS;
+}
+#define RegCreateKeyExA fx_net_create
+#define RegSetValueExA fx_net_set
+static int net_binding_used(HKEY parent, const char *binding);
 #include "ext_w95w_body.h"
 static void reset(void)
 {
+    int i;
+    cmPresent = cmValue = mwValue = mwExists = netBranch = failNetClass = nCtl = 0;
+    cmSecondValue = failNetSet = failMwSet = pfwRemovals = 0;
+    cmSecondType = REG_DWORD;
+    failSecondRead = failMwRead = failMwOpen = ignoreMwSet = failCmDelete = 0;
+    failReadAfterHostedCleanup = 0;
+    nativeNetDriver = "rdcun95.sys";
+    failNativeClass = failNativeNode = 0;
+    protoFixture = failProtoClass = failProtoNode = failBindingQuery = 0;
+    failProtocolDriver = rootNetPresent = 0;
+    rootNetOpenError = rootNetDriverError = ERROR_SUCCESS;
+    netThere = cmThere = cmInclude = pfwPresent = pfwMailbox = 0;
+    pfwMode = INST_VSD_INACTIVE;
+    memset(&cmBox, 0, sizeof(cmBox));
+    memset(&nativeNet, 0, sizeof(nativeNet));
+    inUse = NULL;
+    cmDriverGone = 0;
+    cmImage = "rdcucm.sys";
+    cmLoader = "*WDMKIT";
+    for (i = 0; i < sizeof(netNodes) / sizeof(netNodes[0]); i++) {
+        netNodes[i].present = netNodes[i].classPresent = 0;
+    }
     fx_reset(); memset(&rec, 0, sizeof(rec)); memset(&options, 0, sizeof(options));
     prnOpen = ERROR_FILE_NOT_FOUND; prnQuery = prnInfo = prnDelete = ERROR_SUCCESS;
     prnDriver = NULL; prnSub = 0; prnDeletes = 0;
@@ -307,9 +676,45 @@ static void reset(void)
     strcpy(root, "C:\\PKG"); strcpy(winDir, "C:\\WIN");
     answers[0] = "1"; answers[1] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
 }
-static int pfw_run_for_uninstall(int mode)
+static void controller_registry_read(void)
 {
+    W95_CTL c;
+    int classOnly;
+
+    reset();
+    memset(&c, 0, sizeof(c));
+    strcpy(c.Id, "PCI\\CM\\0");
+    cmPresent = 1;
+    cmImage = ".sys";
+    cmLoader = "*WDMKIT";
+    CHECK_EQ(real_ctl_read(&c, &classOnly), 1, "read the controller driver key");
+    CHECK(strcmp(c.DevLoader, "*WDMKIT") == 0, "DevLoader read from the driver key");
+    CHECK(strcmp(c.Service, ".sys") == 0, "a leading dot stays in Service");
+
+    cmDriverGone = 1;
+    CHECK_EQ(real_ctl_read(&c, &classOnly), 1, "reread the same controller after its driver key is gone");
+    CHECK(c.Facts.KeyGone, "the devnode still names the missing driver key");
+    CHECK(c.DevLoader[0] == '\0' && c.Service[0] == '\0', "the reread clears the stale driver names");
+}
+
+static int pfwCode, pfwCalls;
+static int pfw_run(int mode, int needMailbox)
+{
+    if (needMailbox) {
+        CHECK_EQ(mode, INST_VSD_SELECTED, "native networking selects the VxD");
+        CHECK(mwValue == 0 && !file_state("C:\\WIN\\SYSTEM\\rdcun95.sys"),
+              "the VxD runs before the network files and setting are published");
+        pfwCalls++;
+        return pfwCode;
+    }
+    if (mode == INST_VSD_DESELECTED && cmPresent == 2) {
+        CHECK(mwValue == 0 && cmValue == 0 && cmSecondValue == 0,
+              "the VxD is removed after both CM keys and the machine-wide key are off");
+        pfwRemovals++;
+        return INST_EXIT_DONE;
+    }
     CHECK_EQ(mode, INST_VSD_UNINSTALL, "the hosted uninstall dispatches the VxD removal");
+    CHECK(!needMailbox, "uninstall needs no mailbox");
     return INST_EXIT_DONE;
 }
 
@@ -377,6 +782,14 @@ static void audio_nt_only(void)
         fx_add(ntOnly[i], "fixture file");
     }
     CHECK(package_read(0), "Windows 95 accepts a package with only NT audio");
+    options.TbNet = 1;
+    CHECK(!package_read(0) && !writes, "/tbnet rejects a package without the Windows 95 pair");
+    options.TbNet = 0;
+    options.NoTbNet = 1;
+    options.List = 1;
+    CHECK(package_read(0) && !writes, "/list /notbnet accepts absent media without writes");
+    options.NoTbNet = options.List = 0;
+    CHECK(package_read(0), "the same package is usable without a network switch");
     for (i = 0; i < sizeof(clsInfThere) / sizeof(clsInfThere[0]); i++) {
         CHECK(!clsInfThere[i], "NT audio does not enter the Windows 95 class list");
     }
@@ -530,27 +943,35 @@ static void audio_retry(void)
     CHECK(!file_state(copy_inf), "updated INF retires an older SetupX copy");
 }
 
-static void audio_route(void)
+static void base_package(void)
 {
     static const char *const required[] = {
         W95_INF_XHCI, "rdcuxhci.sys", W95_INF_EHCI, "rdcuehci.sys",
         W95_PAGE, W95_USBD_SRC
     };
-    static const char *const destinations[] = {
-        wave_image, midi_image, wave_inf, midi_inf
-    };
-    static char cleanIni[] = "[386Enh]\r\n";
-    char path[W95_PATH], hash[65], oldHash[65];
-    FX_FILE *f;
+    char path[W95_PATH], hash[65];
     unsigned int i;
 
-    reset();
-    /* An audio-only choice, with an already usable usbd.sys. */
     for (i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         at95(path, sizeof(path), required[i]);
         inst_sha256((const unsigned char *)required[i], strlen(required[i]), hash);
         fx_add(path, hash);
     }
+}
+
+static void audio_route(void)
+{
+    static const char *const destinations[] = {
+        wave_image, midi_image, wave_inf, midi_inf
+    };
+    static char cleanIni[] = "[386Enh]\r\n";
+    char hash[65], oldHash[65];
+    FX_FILE *f;
+    unsigned int i;
+
+    reset();
+    /* An audio-only choice, with an already usable usbd.sys. */
+    base_package();
     f = fx_add("C:\\WIN\\SYSTEM.INI", "clean INI");
     f->bytes = cleanIni;
     f->size = strlen(cleanIni);
@@ -644,6 +1065,424 @@ static void hosted_receipt_uninstall(void)
         CHECK_EQ(file_state(inf), i == 3 ? 1 : 0,
                  "only the recorded hosted INF is removed");
     }
+}
+
+static void native_net_install(void)
+{
+    char hash[65];
+
+    reset();
+    options.Yes = 1;
+    netThere = cmThere = 1;
+    options.TbNet = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "/tbnet alone is refused at the plan");
+    CHECK_EQ(inst_w95_ask(), INST_EXIT_REFUSED, "/tbnet refuses a CM that is only carried");
+    CHECK(!nativeNet.Value && !nativeNet.Write && !mwExists,
+          "refusing networking without a CM leaves the value alone");
+
+    options.Thunderbolt = 1;
+    options.NoPfw = 1;
+    pfwPresent = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED,
+             "/thunderbolt /tbnet /nordcupfw is refused at the plan");
+    CHECK_EQ(inst_w95_ask(), INST_EXIT_REFUSED,
+             "/thunderbolt /tbnet /nordcupfw is refused before confirmation");
+    CHECK(strstr(output, "/nordcupfw cannot be used") && !confirmed &&
+          !saved && !writes && !changed && !mwExists,
+          "a conflicting VxD switch is explained without writes");
+    options.NoPfw = 0;
+    CHECK_EQ(inst_w95_plan_out(), -1, "plan /thunderbolt /tbnet with no controller");
+    CHECK(cmInclude && planned == 0 && nativeNet.Value == 2 && nativeNet.Write,
+          "the plan includes the CM files and native networking");
+    CHECK_EQ(inst_w95_ask(), -1, "confirm /thunderbolt /tbnet with no controller");
+    CHECK(cmInclude && planned == 0 && nativeNet.Value == 2 && nativeNet.Write &&
+          confirmed == 1 && !asked && !saved && !writes && !mwExists,
+          "an explicit request needs no selection prompt and planning makes no writes");
+
+    options.TbNet = 0;
+    CHECK_EQ(inst_w95_plan_out(), -1, "plan /thunderbolt alone with no controller");
+    CHECK_EQ(inst_w95_ask(), -1, "confirm staging only the CM files");
+    CHECK(cmInclude && !nativeNet.Value && !nativeNet.Write,
+          "staging the CM leaves networking off by default");
+
+    options.TbNet = 1;
+    cmThere = 0;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "/tbnet still needs CM media or an installed CM");
+    cmThere = 1;
+    options.Thunderbolt = 0;
+    nCtl = 1;
+    memset(&ctls[0], 0, sizeof(ctls[0]));
+    ctls[0].Ctrl.Type = W95_T_CM;
+    ctls[0].Ctrl.State = STK_S_UNREAD;
+    options.Thunderbolt = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "an unread CM is still refused");
+    ctls[0].Ctrl.State = STK_S_UNSERVED;
+    ctls[0].Model = 1;
+    options.Thunderbolt = 0;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "a fresh /tbnet request still needs /thunderbolt");
+    options.Thunderbolt = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "requesting a CM that will be bound allows /tbnet");
+    CHECK(ctls[0].Install, "the detected CM controller is selected for binding");
+
+    options.Thunderbolt = 0;
+    cmThere = 0;
+    ctls[0].Ctrl.State = STK_S_SERVED;
+    ctls[0].Ctrl.Owner = STK_O_OURS;
+    pfwPresent = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED,
+             "/tbnet with an installed CM also needs a CM in the package");
+    cmThere = 1;
+    pfwPresent = 0;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED,
+             "/tbnet with an installed CM needs the package VxD");
+    CHECK_EQ(inst_w95_ask(), INST_EXIT_REFUSED,
+             "missing VxD media is refused before confirmation");
+    CHECK(strstr(output, "requires RDCUPFW.VXD from this package") &&
+          !saved && !writes && !changed && !mwExists,
+          "missing VxD media is explained without writes");
+    pfwPresent = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "/tbnet alone can update an installed CM");
+    CHECK_EQ(inst_w95_ask(), -1, "/tbnet with an installed CM can proceed");
+    CHECK(cmBox.Ours == 1 && cmInclude && ctls[0].Install &&
+          nativeNet.Value == 2 && nativeNet.Write &&
+          pfwMode == INST_VSD_SELECTED && pfwMailbox,
+          "networking selects the package CM and VxD together");
+    options.TbNet = 0;
+    net_plan95(-1, &nativeNet);
+    CHECK(nativeNet.Enabled && !nativeNet.Value && !nativeNet.Write,
+          "/yes leaves networking off by default");
+    options.TbNet = 1;
+    net_plan95(-1, &nativeNet);
+    CHECK(nativeNet.Value == 2 && nativeNet.Write, "/tbnet selects native-client mode");
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    fx_add("C:\\PKG\\95\\cm\\tbnet\\rdcun95.sys", hash);
+    fx_add("C:\\PKG\\95\\cm\\tbnet\\rdcun95.inf", hash);
+    failCopy = 1;
+    CHECK(!native_net_stage() && !mwValue, "a failed copy leaves the value alone");
+    failCopy = 0;
+    CHECK(native_net_stage() && !mwValue &&
+          file_state("C:\\WIN\\INF\\OTHER\\rdcun95.inf") &&
+          file_state("C:\\WIN\\SYSTEM\\rdcun95.sys"), "stage both files before writing");
+    CHECK(native_net_commit() && mwValue == 2, "write Windows 95 mode");
+    CHECK(inst_w95_rec_parse(record, &rec) && audio_recorded(netInf95) &&
+          audio_recorded(netImage95) && inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+          "record both native names and the setting");
+    options.TbNet = 0;
+    net_plan95(-1, &nativeNet);
+    CHECK(nativeNet.Value == 2 && !nativeNet.Write, "/yes preserves native mode");
+    options.NoTbNet = 1;
+    netThere = 0;
+    net_plan95(-1, &nativeNet);
+    CHECK(!nativeNet.Value && nativeNet.Write && native_net_commit() && !mwValue &&
+          file_state("C:\\WIN\\INF\\OTHER\\rdcun95.inf") &&
+          file_state("C:\\WIN\\SYSTEM\\rdcun95.sys"),
+          "/notbnet without network media writes 0 and leaves the staged files");
+}
+
+static void native_net_vxd_run(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM\\rdcun95.sys";
+    static char models[] = "[Manufacturer]\r\n%Mfg%=CmModels\r\n"
+                           "[CmModels]\r\n%CM%=Cm.Dev,PCI\\VEN_8086&DEV_15BF\r\n";
+    char path[W95_PATH], hash[65];
+    FX_FILE *inf;
+
+    reset();
+    options.Yes = options.TbNet = pfwPresent = 1;
+    base_package();
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    fx_add("C:\\PKG\\95\\cm\\tbnet\\rdcun95.sys", hash);
+    fx_add("C:\\PKG\\95\\cm\\tbnet\\rdcun95.inf", hash);
+    join(path, sizeof(path), "C:\\PKG", rel95(W95_INF_CM));
+    inst_sha256((const unsigned char *)models, strlen(models), hash);
+    inf = fx_add(path, hash);
+    inf->bytes = models;
+    inf->size = strlen(models);
+    join(path, sizeof(path), "C:\\PKG", rel95("rdcucm.sys"));
+    inst_sha256((const unsigned char *)"CM image", 8, hash);
+    fx_add(path, hash);
+    CHECK(package_read(0), "read the Windows 95 package with native network and CM media");
+    usbdHow = W95_USBD_KEEP;
+    nCtl = 1;
+    memset(&ctls[0], 0, sizeof(ctls[0]));
+    ctls[0].Ctrl.Type = W95_T_CM;
+    ctls[0].Ctrl.State = STK_S_SERVED;
+    ctls[0].Ctrl.Owner = STK_O_OURS;
+    CHECK_EQ(inst_w95_plan_out(), -1, "plan /tbnet with an installed CM");
+    CHECK_EQ(inst_w95_ask(), -1, "confirm staging the native VxD and network pair");
+
+    pfwCalls = 0;
+    pfwCode = INST_EXIT_FAILED;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_FAILED, "report VxD staging failure");
+    CHECK(pfwCalls == 1 && !mwExists && !file_state(image),
+          "a VxD staging failure leaves the network pair and mode unpublished");
+    pfwCode = INST_EXIT_RESTART;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_RESTART, "publish after a queued VxD upgrade");
+    CHECK(pfwCalls == 2 && mwExists && mwValue == 2 && file_state(image) &&
+          file_state("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcucm.sys"),
+          "the queued VxD upgrade permits mode 2 and the staged CM and network images");
+}
+
+static void native_net_multiple_cm(void)
+{
+    static char models[] = "[Manufacturer]\r\n%Mfg%=CmModels\r\n"
+                           "[CmModels]\r\n%CM%=Cm.Dev,PCI\\VEN_8086&DEV_15BF\r\n";
+    char path[W95_PATH];
+    char hash[65];
+    FX_FILE *inf;
+    int i;
+
+    reset();
+    base_package();
+    inst_sha256((const unsigned char *)models, strlen(models), hash);
+    join(path, sizeof(path), "C:\\PKG", rel95(W95_INF_CM));
+    inf = fx_add(path, hash);
+    inf->bytes = models;
+    inf->size = strlen(models);
+    inst_sha256((const unsigned char *)"CM image", 8, hash);
+    join(path, sizeof(path), "C:\\PKG", rel95("rdcucm.sys"));
+    fx_add(path, hash);
+    CHECK(package_read(0) && cmThere && !netThere, "read the CM package without network media");
+    options.Yes = options.Thunderbolt = options.NoPfw = pfwPresent = 1;
+    usbdHow = W95_USBD_KEEP;
+    nCtl = cmPresent = 2;
+    for (i = 0; i < nCtl; i++) {
+        memset(&ctls[i], 0, sizeof(ctls[i]));
+        ctls[i].Ctrl.Type = W95_T_CM;
+        ctls[i].Ctrl.State = STK_S_SERVED;
+        ctls[i].Ctrl.Owner = STK_O_OURS;
+    }
+    strcpy(ctls[0].Id, "PCI\\CM\\0");
+    strcpy(ctls[1].Id, "PCI\\CM\\1");
+    CHECK_EQ(inst_w95_plan_out(), -1, "plan removal with two readable off settings");
+    failSecondRead = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "refuse an unreadable second CM");
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "recheck the second value before setup writes");
+    failSecondRead = 0;
+    failMwOpen = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "refuse an unreadable machine-wide key");
+    failMwOpen = 0;
+    mwExists = failMwRead = 1;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "refuse an unreadable machine-wide value");
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "recheck the machine-wide value at runtime");
+    mwExists = failMwRead = 0;
+
+    nCtl = 1;
+    cmSecondValue = 2;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED,
+             "mode 2 in a persistent CM absent from the live list requires the VxD");
+    cmSecondType = REG_BINARY;
+    CHECK_EQ(inst_w95_ask(), INST_EXIT_REFUSED,
+             "the binary form of mode 2 also blocks removal before confirmation");
+    CHECK(!confirmed && !mwExists && !changed && !pfwRemovals,
+          "refusing removal leaves both CM keys alone");
+
+    options.Defaults = mwExists = 1;
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    fx_add("C:\\WIN\\INF\\OTHER\\rdcun95.inf", hash);
+    CHECK(inst_w95_rec_sum(&rec, netInf95, hash) &&
+          inst_w95_rec_set(&rec, RETIRED_NET_VALUE) && record_write(),
+          "record the native INF and the machine-wide zero");
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_REFUSED, "/defaults cannot expose masked mode 2");
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "keep the override on refusal");
+    CHECK(mwExists && cmSecondValue == 2 && !pfwRemovals,
+          "neither the masking zero nor the VxD is removed");
+
+    options.NoTbNet = cmValue = rec.NetSet = 1;
+    CHECK(record_write(), "record pending retired-network cleanup alongside the native INF");
+    CHECK_EQ(inst_w95_plan_out(), -1, "an explicit opt-out permits planning VxD removal");
+    CHECK_EQ(inst_w95_ask(), -1, "confirm the multi-CM opt-out and VxD removal");
+    netBranch = failNetClass = 1;
+    netNodes[0].present = netNodes[0].classPresent = 1;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "refuse after retired cleanup fails");
+    CHECK(mwExists && cmSecondValue == 2 && !pfwRemovals,
+          "a cleanup failure preserves the override and VxD");
+    failNetClass = 0;
+    failNetSet = 1;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "refuse after the persistent CM opt-out fails");
+    CHECK(!cmValue && cmSecondValue == 2 && mwExists && !pfwRemovals &&
+          strstr(output, "/nordcupfw cannot be used") != NULL,
+          "a failed opt-out preserves the machine-wide override and VxD");
+
+    failNetSet = 0;
+    failMwSet = 1;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "refuse after the machine-wide opt-out fails");
+    CHECK(!cmValue && !cmSecondValue && mwExists && !pfwRemovals,
+          "the VxD remains until the machine-wide zero is saved");
+    failMwSet = mwExists = 0;
+    ignoreMwSet = 1;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "an acknowledged write needs read-back");
+    CHECK(!mwExists && !pfwRemovals, "a dropped machine-wide write keeps the VxD");
+
+    ignoreMwSet = 0;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_RESTART, "retry the opt-out and remove the VxD");
+    CHECK(pfwRemovals == 1 && mwExists && mwValue == 0,
+          "successful retry preserves the explicit zero through /defaults");
+
+    options.NoTbNet = 0;
+    CHECK_EQ(inst_w95_plan_out(), -1, "plan /defaults with all persistent CM keys off");
+    CHECK_EQ(inst_w95_ask(), -1, "confirm removal with no pending network write");
+    CHECK_EQ(inst_w95_run(), INST_EXIT_DONE, "remove the VxD after clearing the saved zero");
+    CHECK(pfwRemovals == 2 && !mwExists, "all persistent CM keys remain off after /defaults");
+
+    options.Defaults = 0;
+    failReadAfterHostedCleanup = 1;
+    CHECK_EQ(inst_w95_run(), INST_EXIT_REFUSED, "verify again after cleanup and before removal");
+    CHECK(pfwRemovals == 2, "a value that becomes unreadable keeps the VxD");
+}
+
+static void native_net_uninstall(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM\\rdcun95.sys";
+    char hash[65];
+
+    reset();
+    options.Yes = 1;
+    netBranch = 1;
+    netNodes[2].present = netNodes[2].classPresent = 1;
+    netNodes[3].present = netNodes[3].classPresent = 1;
+    nativeNetDriver = "other.sys";
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_DONE, "uninstall with a foreign Net binding");
+    CHECK(netNodes[3].present && netNodes[3].classPresent,
+          "a different miniport on the same hardware is left alone");
+
+    nativeNetDriver = "rdcun95.sys";
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    fx_add(image, hash);
+    CHECK(inst_w95_rec_sum(&rec, netImage95, hash) && record_write(),
+          "record the installed miniport");
+    failNativeClass = 1;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_FAILED, "report failed native class delete");
+    CHECK(netNodes[3].present && netNodes[3].classPresent && file_state(image),
+          "the native instance and image are kept while the class key remains");
+
+    failNativeClass = 0;
+    failNativeNode = 1;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_FAILED, "report failed native node delete");
+    CHECK(netNodes[3].present && !netNodes[3].classPresent && file_state(image),
+          "the image is kept after a partial registry cleanup");
+
+    failNativeNode = 0;
+    CHECK_EQ(inst_w95_uninstall(), INST_EXIT_RESTART, "retry cleans the remaining node");
+    CHECK(!netNodes[3].present && !netNodes[3].classPresent && !file_state(image),
+          "native instance, class key and image removed");
+    CHECK(netNodes[2].present && netNodes[2].classPresent,
+          "an unrelated hardware ID keeps both keys");
+}
+
+static void retired_net_upgrade(void)
+{
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcunetw.inf";
+    static const char copy[] = "C:\\WIN\\INF\\OEM1.INF";
+    static const char image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcunet.sys";
+    static const char foreign[] = "C:\\WIN\\INF\\OEM2.INF";
+    char hash[65], other[65];
+    int failed = 0, steps = 0, restart = 0;
+
+    reset();
+    inst_sha256((const unsigned char *)"owned", 5, hash);
+    inst_sha256((const unsigned char *)"foreign", 7, other);
+    fx_add(inf, hash);
+    fx_add(copy, hash);
+    fx_add(image, hash);
+    fx_add(foreign, other);
+    rec.NetSet = 1;
+    rec.Net = 1;
+    CHECK(inst_w95_rec_sum(&rec, retiredNetInf, hash) &&
+          inst_w95_rec_sum(&rec, retiredNetImage, hash), "seed the old miniport receipt");
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && !steps && !rec.NetSet && changed && restart &&
+          !file_state(inf) && !file_state(copy) && !file_state(image) &&
+          file_state(foreign), "upgrade removes the recorded miniport and its INF copies");
+}
+
+static void retired_net_registry(void)
+{
+    int failed = 0, steps = 0, restart = 0;
+
+    reset();
+    nCtl = cmPresent = cmValue = mwValue = 1;
+    memset(&ctls[0], 0, sizeof(ctls[0]));
+    ctls[0].Ctrl.Type = W95_T_CM;
+    strcpy(ctls[0].Id, "PCI\\CM\\0");
+    CHECK(inst_w95_rec_set(&rec, RETIRED_NET_VALUE), "record the old machine-wide value");
+    failCmDelete = 1;
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(failed && cmValue == 1 && mwValue == 1 &&
+          inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+          "a per-key cleanup error preserves the machine-wide override");
+    failCmDelete = failed = 0;
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && !steps && restart && changed == 2 && !cmValue && !mwValue &&
+          !inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+          "retirement deletes both settings and drops the SET row");
+
+    reset();
+    failed = steps = restart = 0;
+    netBranch = failNetClass = rec.NetSet = 1;
+    netNodes[0].present = netNodes[0].classPresent = 1;
+    netNodes[1].present = netNodes[1].classPresent = 1;
+    netNodes[2].present = netNodes[2].classPresent = 1;
+    netNodes[3].present = netNodes[3].classPresent = 1;
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(failed == 1 && !steps && restart && rec.NetSet &&
+          netNodes[0].present && netNodes[0].classPresent &&
+          !netNodes[1].present && !netNodes[1].classPresent,
+          "a failed class deletion keeps its instance for retry and other owned entries go");
+    CHECK(netNodes[2].present && netNodes[2].classPresent, "a foreign hardware ID keeps both keys");
+    CHECK(netNodes[3].present && netNodes[3].classPresent,
+          "the native NDIS binding keeps both keys even with an old hosted receipt");
+
+    failNetClass = failed = restart = 0;
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && !steps && restart && !rec.NetSet &&
+          !netNodes[0].present && !netNodes[0].classPresent &&
+          netNodes[2].present && netNodes[2].classPresent,
+          "retry deletes the remaining owned instance and class key only");
+}
+
+static void native_net_receipt(void)
+{
+    char hash[65];
+    int failed = 0, steps = 0, restart = 0;
+
+    reset();
+    mwValue = 2;
+    inst_sha256((const unsigned char *)"native", 6, hash);
+    CHECK(inst_w95_rec_sum(&rec, netInf95, hash) &&
+          inst_w95_rec_set(&rec, RETIRED_NET_VALUE), "seed the native INF and setting receipts");
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && !steps && !restart && mwValue == 2 &&
+          inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+          "retirement preserves the native setting when its INF is recorded");
+}
+
+static void retired_net_plan_and_steps(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcunet.sys";
+    char hash[65];
+    int failed = 0, steps = 0, restart = 0;
+
+    reset();
+    cmThere = pfwPresent = gbAny = 0;
+    pfwMode = INST_VSD_INACTIVE;
+    options.Yes = 1;
+    CHECK_EQ(inst_w95_ask(), INST_EXIT_DONE, "no recorded retirement means no work");
+    CHECK(inst_w95_rec_set(&rec, RETIRED_NET_VALUE), "seed an already absent SET value");
+    rec.NetSet = 1;
+    CHECK_EQ(inst_w95_ask(), -1, "a recorded retirement runs even with no controller work");
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && !steps && !restart && !changed && !rec.NetSet &&
+          !inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+          "nothing found clears the record without requesting a restart");
+
+    inst_sha256((const unsigned char *)"owned", 5, hash);
+    fx_add(image, hash);
+    CHECK(inst_w95_rec_sum(&rec, retiredNetImage, hash), "record the old miniport hash");
+    inUse = image;
+    remove_retired_net(&failed, &steps, &restart);
+    CHECK(!failed && steps == 1 && !restart && rec.NetSet && file_state(image),
+          "an in-use miniport leaves a step and keeps the NET row for retry");
 }
 
 /* Record 0250: the Windows 95 uninstall's monitor plan over the real
@@ -934,15 +1773,35 @@ static void printer_monitor_95_entry(void)
           "subkeys keep the key, the DLL and the record");
 }
 
+#include "test_inst_net_w95.h"
+#include "test_inst_net_w95_cleanup.h"
+
 int main(void)
 {
     static INST_W95_OPS front;
     RdcuHostNoDialogs();
+    front.Refuse = fx_out;
     front.Ask = ask; front.Confirm = confirm; front.Guard = ready;
     front.PfwRead = pfw_read; front.HelperReady = ready; front.HelperJob = job;
     front.HelperStopped = stopped; front.Changed = change; front.Opts = &options; ops = &front;
-    front.PfwRun = pfw_run_for_uninstall;
+    front.PfwRun = pfw_run;
     front.SelfName = "RDCUINST.EXE";
+    native_net_install();
+    native_net_vxd_run();
+    native_net_multiple_cm();
+    native_net_receipt();
+    controller_registry_read();
+    native_net_uninstall();
+    native_net_removes_protocols(0);
+    native_net_removes_protocols(1);
+    native_net_shared_class_key(0, 0);
+    native_net_shared_class_key(1, 0);
+    native_net_shared_class_key(0, 1);
+    native_net_shared_class_key(1, 1);
+    native_net_opt_out_without_cm();
+    retired_net_upgrade();
+    retired_net_registry();
+    retired_net_plan_and_steps();
     hosted_receipt_uninstall();
     audio_nt_only();
     audio_cases();

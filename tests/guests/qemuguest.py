@@ -26,6 +26,14 @@ import time
 import zlib
 
 
+def msd_trace_args(run, boot):
+    """QEMU log-backend events used by stress/msd_timing.py."""
+    args = []
+    for event in ('cmd_submit', 'data_in', 'data_out', 'send_status', 'cmd_complete'):
+        args += ['-trace', 'usb_msd_' + event]
+    return args + ['-msg', 'timestamp=on', '-D', os.path.join(run, 'msd-trace-%s.log' % boot)]
+
+
 class QmpError(Exception):
     pass
 

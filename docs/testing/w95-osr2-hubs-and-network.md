@@ -1,5 +1,7 @@
 # Windows 95 OSR2 on rdc-winwdm 1.2: external hubs, SuperSpeed and a USB network adapter
 
+The networking reading below used the retired rdc-winwdm NDIS host. The route is no longer carried with rdc-winwdm 1.4. The hub and storage readings still apply to the versions they name.
+
 Readings of tasks 18.4-R (hubs, SuperSpeed) and 17.2-R (a USB network adapter carrying traffic) on Windows 95 OSR2 under rdc-winwdm 1.2, in QEMU under TCG, each single. The hub readings use a local QEMU build with a USB 2.0 hub model (usb-hub with tt=) and a SuperSpeed hub model (the rel1w build; stock QEMU has neither, and a run on it stops at "Property 'usb-hub.tt' not found", which is the rig's fault and no reading). Base: the Windows 95 OSR2 disk, SHA-256 `61DA28E6123DAFEDB79430A635AFA5FD291C366306F51C5E0552BEB2AEA74D50`. Rig: rdc-usb-function-drivers `tests/guests/winwdm` (hub topology) and `tests/guests/wkndis` (network), copies kept with the readings.
 
 ## Answer

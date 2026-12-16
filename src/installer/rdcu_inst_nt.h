@@ -206,9 +206,6 @@ int inst_nt_image_path(const char *image, char *out, size_t cap);
  * shared key Services\RdcUsb, then the value's name. 1 made, 0 too long. */
 int inst_nt_set_key(const char *name, char *out, size_t cap);
 
-/* Override the hosted CM networking default in every parsed section. */
-int inst_nt_net_values(NTI_DRV *d, int value);
-
 /* ---- the boxes on NT 3.1 to 4.0 (design record 0002, section 8.8) ------- */
 
 /* The first state of each box (the rule's, inst_stk_box_ntold, from the
@@ -269,6 +266,7 @@ int inst_nt_audio_keys_gone(int audio, int midi);
 #define NTI_SCM_ABSENT  0   /* OpenService: ERROR_SERVICE_DOES_NOT_EXIST   */
 #define NTI_SCM_STOPPED 1   /* SERVICE_STOPPED                             */
 #define NTI_SCM_ACTIVE  2   /* running, starting, stopping, paused ...    */
+#define NTI_SCM_RUNNING 3   /* SERVICE_RUNNING                            */
 #define NTI_SCM_UNREAD  (-1)
 
 /* Services\<NAME> of a hosted driver (question 1321): the installer writes
@@ -286,6 +284,15 @@ int inst_nt_svc_value_refused(const char *name);
 /* The end (design record 0057, section 6, item 5): 1 a restart asked for
  * (the host running, or its state not read, or its Start 0, 1 or 2, or
  * Start not read); 0 left to the host's demand start (stopped, Start 3). */
+#define NTI_HOST_NONE     0
+#define NTI_HOST_PROMOTE  1
+#define NTI_HOST_REFUSE   2
+#define NTI_HOST_RESTORE  3
+
+/* Prior is 2 or 3 when Setup owns the promotion, 0 otherwise.
+ * Enable is 1 for /tbnet in force, 0 for /notbnet or uninstall. */
+int inst_nt_host_start(int start, unsigned long type, unsigned long value,
+                       unsigned long prior, int enable);
 int inst_nt_restart(int hostScm, int start, unsigned long startType,
                     unsigned long startValue);
 
@@ -331,6 +338,12 @@ int inst_nt_usbd(int present, int ours, const unsigned long have[4],
  *                                  section 14); type a REG_* number; size
  *                                  the byte count; hex the bytes in
  *                                  lower-case hex, two per byte */
+/* This reserved set| path stores the prior DWORD (2 or 3) while Setup
+ * owns the change to system start (1). It is outside the /set table.
+ * It uses the version 1 grammar, so earlier readers still carry the row. */
+#define NTI_HOST_START_PATH NTI_HOST_KEY "\\Start"
+unsigned long inst_nt_host_prior(const char *text);
+
 #define NTI_REC_HEAD    "RDCU NT INSTALL RECORD 1"
 #define NTI_REC_NAME    "rdcuwwnt.txt"
 #define NTI_REC_KEY     1

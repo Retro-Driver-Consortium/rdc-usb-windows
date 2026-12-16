@@ -113,7 +113,7 @@ if (-not (Test-Path -LiteralPath $probeDir)) {
 }
 
 $buildFiles = @("build-all.cmd", "build.ps1", "stepsched.ps1", "common.psm1", "check-text.ps1", "check-lists.ps1", "check-suites.py", "check-f6-oem.py", "check-imports.ps1",
-                "check-settings.ps1", "check-names.ps1", "names\kept.allow", "check-platform.ps1", "check-paths.ps1", "pe-paths.py", "paths\kept.allow", "check-keys.ps1",
+                "check-settings.ps1", "check-names.ps1", "check-no-winwdm-ndis.ps1", "pe-imports.ps1", "names\kept.allow", "check-platform.ps1", "check-paths.ps1", "pe-paths.py", "paths\kept.allow", "check-keys.ps1",
                 "check-arrival-sha.ps1", "refresh-arrival-sha.ps1", "arrival-sha.psm1", "check-wwinf.ps1", "check-driverver.ps1", "driverver.ps1", "check-version.ps1",
                 "check-ehci-inf.ps1", "check-video-inf.ps1", "release-command.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
 
@@ -182,6 +182,11 @@ function New-Fixture {
     Write-Text (Join-Path $fx "docs/roadmap-release-2.md") @("# fixture, release 2", "", "- [ ] 1.1 d")
     foreach ($f in @("src/vxd", "src/wdm", "src/installer", "src/tree", "docs/using")) {
         Write-Text (Join-Path $fx "$f/README.md") @("# $f")
+    }
+    # The native NDIS check scans these folders; they are made empty, as a file
+    # in them would be src/wdm source (only src/wdm's own README.md is not).
+    foreach ($f in @("src/wdm/net/ndisn", "src/wdm/net/ndis5")) {
+        New-Item -ItemType Directory -Path (Join-Path $fx $f) -Force | Out-Null
     }
     [void](Invoke-FixtureGit $fx @("init", "-q"))
     # Added to the index, so that a fault planted in one of these files is a
@@ -317,6 +322,140 @@ function Test-Fact {
     Test-Case $Name @{ Code = $(if ($Condition) { 0 } else { 1 }); Output = "" } "pass" -CallLine $MyInvocation.ScriptLineNumber
 }
 
+if (Select-CheckGroup 39) {
+    # The scan only needs filesystem fixtures.
+    $fx = Join-Path $runDir "native-ndis"
+    New-Item -ItemType Directory -Path (Join-Path $fx "scripts") -Force | Out-Null
+    foreach ($name in @("check-no-winwdm-ndis.ps1", "pe-imports.ps1", "common.psm1")) {
+        Copy-Item -LiteralPath (Join-Path $repo "scripts\$name") -Destination (Join-Path $fx "scripts")
+    }
+    $ndisn = Join-Path $fx "out/wdm/x86/release/ndisn"
+    $inf = Join-Path $fx "src/wdm/net/ndisn/oemsetup.inf"
+    $inf31 = Join-Path $fx "src/wdm/net/ndisn/oemsetup31.inf"
+    $inf95 = Join-Path $fx "src/wdm/net/ndisn/rdcunet95.inf"
+    $source = Join-Path $fx "src/installer/setup.c"
+    $resource = Join-Path $fx "src/installer/setup.rc"
+    $inx = Join-Path $fx "src/installer/driver.inx"
+    $inf5 = Join-Path $fx "src/wdm/net/ndis5/rdcunet.inf"
+    Write-Text $inf @("[Identification]", 'Option = "oemsetup.inf"')
+    Write-Text $source @('const char *inf = "oemsetup.inf";')
+    foreach ($file in $inf31, $inf95, $resource, $inx) { Write-Text $file @("fixture") }
+    Test-Case "native NDIS rejects a missing source directory" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "fail" @("src\wdm\net\ndis5: source directory is missing")
+    Write-Text $inf5 @("[Version]")
+    Test-Case "native NDIS checks sources with no built image" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "pass" @("skipping PE imports")
+    $native = New-PeFixture "x86" @(@{ Module = "NDIS.SYS"; Names = @("NdisRegisterMac") })
+    Write-Binary (Join-Path $fx "out/wdm/x86/release/net/rdcunet.sys") $native
+    Test-Case "a non-native rdcunet.sys cannot satisfy the cut" (Invoke-Script $fx "check-no-winwdm-ndis.ps1" @("-Require")) "fail" @("rdcunet.sys: missing", "rdcun31.sys: missing", "rdcun95.sys: missing")
+    $hosted = New-PeFixture "x86" @(@{ Module = "wKn51r.sys"; Names = @("NdisRegisterMac") })
+    foreach ($name in @("rdcunet.sys", "rdcun31.sys", "rdcun95.sys")) {
+        $image = Join-Path $ndisn $name
+        Write-Binary $image $hosted
+        # Case count: 3
+        Test-Case "$name rejects a hosted NDIS import" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "fail" @(("{0}: forbidden import wkn51r.sys!" -f $name))
+        Write-Binary $image $native
+    }
+    Write-Binary (Join-Path $ndisn "rdcunet95.sys") $hosted
+    Test-Case "the three shipped images and OEMSETUP are accepted" (Invoke-Script $fx "check-no-winwdm-ndis.ps1" @("-Require")) "pass" @("3 image(s)")
+    foreach ($plant in @(
+        @{ File = $inf; Line = 'Include = "WkNdis31.inf"'; Token = "WkNdis" },
+        @{ File = $source; Line = 'const char *option = "NdisMaxLevel";'; Token = "NdisMaxLevel" },
+        @{ File = $inf5; Line = 'Include = "RDCN51P.inf"'; Token = "RDCN51P" }
+    )) {
+        $clean = [IO.File]::ReadAllBytes($plant.File)
+        Write-Text $plant.File @($plant.Line)
+        # Case count: 3
+        Test-Case "native NDIS rejects $($plant.Token) in $($plant.File | Split-Path -Leaf)" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "fail" @("forbidden name $($plant.Token)")
+        Write-Binary $plant.File $clean
+    }
+    Write-Text $resource @('1 RCDATA "wkn6.sys"')
+    Test-Case "native NDIS scans installer resources" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "fail" @("setup.rc: line 1: forbidden name wkn6")
+    Write-Text $resource @("fixture")
+    Write-Text $inx @('Include = "wkn6.inf"')
+    Test-Case "native NDIS scans installer INX files" (Invoke-Script $fx "check-no-winwdm-ndis.ps1") "fail" @("driver.inx: line 1: forbidden name wkn6")
+    $script:fixtures += $fx
+}
+
+if (Select-CheckGroup 40) {
+    $fx = Join-Path $runDir "rdcunet-imports"
+    $lists = Join-Path $fx "scripts/imports"
+    New-Item -ItemType Directory -Path $lists -Force | Out-Null
+    foreach ($file in @("check-imports.ps1", "pe-imports.ps1", "common.psm1",
+                       "imports/rdcunet.sys-nt3-x86.allow", "imports/rdcunet.sys-x86.allow")) {
+        Copy-Item -LiteralPath (Join-Path $repo "scripts/$file") -Destination (Join-Path $fx "scripts/$file")
+    }
+    $ntImage = Join-Path $fx "out/pkg/release/NT3-4/cM/tBNeT/rdcunet.sys"
+    $laterImage = Join-Path $fx "out/pkg/release/98-me/cm/tbnet/rdcunet.sys"
+    $laterPe = New-PeFixture "x86" @(@{ Module = "NDIS.SYS"; Names = @("NdisMRegisterMiniport") })
+    $ntPe = New-PeFixture "x86" @(@{ Module = "NDIS.SYS"; Names = @("NdisMRegisterMiniport", "EthFilterDprIndicateReceive") })
+    Write-Binary $ntImage $ntPe
+    Write-Binary $laterImage $laterPe
+    Test-Case "both rdcunet.sys variants pass in their own package folders" (Invoke-Imports $fx) "pass" @("2 binaries within their lists")
+
+    $neutralImage = Join-Path $fx "copied/rdcunet.sys"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $neutralImage) | Out-Null
+    Copy-Item -LiteralPath $ntImage -Destination $neutralImage
+    Test-Case "the NT rdcunet.sys passes in a neutral folder" `
+        (Invoke-Script $fx "check-imports.ps1" @("-Path", $neutralImage)) "pass" @("2 imports, each in its list")
+
+    Copy-Item -LiteralPath $laterImage -Destination $neutralImage -Force
+    Test-Case "the 98 SE+ rdcunet.sys passes in a neutral folder" `
+        (Invoke-Script $fx "check-imports.ps1" @("-Path", $neutralImage)) "pass" @("1 imports, each in its list")
+
+    Write-Binary $ntImage $laterPe
+    $ntImage = $ntImage.Replace('\', '/')
+    Test-Case "the 98 SE+ rdcunet.sys fails in the NT package folder" `
+        (Invoke-Script $fx "check-imports.ps1" @("-Path", $ntImage)) "fail" `
+        @($ntImage, "rdcunet.sys-nt3-x86.allow requires at least one import absent from rdcunet.sys-x86.allow")
+
+    foreach ($folder in @("pkg/release/98-ME/cm/tbnet", "pkg/release/NT-X86/cm/tbnet",
+                          "pkg/release/NT-X64/cm/tbnet", "wdm/x86/qemu/NET")) {
+        $wrongImage = Join-Path $fx "out/$folder/rdcunet.sys"
+        Write-Binary $wrongImage $ntPe
+        $wrongImage = $wrongImage.Replace('\', '/')
+        # Case count: 4
+        Test-Case "the NT rdcunet.sys fails in the 98 SE+ folder $folder" `
+            (Invoke-Script $fx "check-imports.ps1" @("-Path", $wrongImage)) "fail" `
+            @($wrongImage, "rdcunet.sys-x86.allow rejects imports exclusive to rdcunet.sys-nt3-x86.allow", "ndis.sys!EthFilterDprIndicateReceive")
+    }
+}
+
+if (Select-CheckGroup 42) {
+    . (Join-Path $repo "scripts/pe-imports.ps1")
+    # Load the build's header check without staging sources or invoking the kit.
+    $wdmAst = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $repo "scripts/build-wdm.ps1"), [ref]$null, [ref]$null)
+    $headerCheck = $wdmAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq "Assert-Nt31PeHeader"
+    }, $true).Body.GetScriptBlock()
+
+    $image = New-PeFixture "x86"
+    $opt = [BitConverter]::ToInt32($image, 0x3C) + 24
+    Set-U16 $image ($opt + 40) 3
+    Set-U16 $image ($opt + 42) 10
+    Set-U16 $image ($opt + 48) 3
+    Set-U16 $image ($opt + 50) 10
+    Set-U16 $image ($opt + 68) 1
+
+    $checkImage = {
+        $pe = Read-PeImports $image
+        try {
+            & $headerCheck $pe "rdcun31.sys"
+            return @{ Code = 0; Output = ("FileAlignment 0x{0:X}" -f $pe.FileAlignment) }
+        } catch {
+            return @{ Code = 1; Output = $_.Exception.Message }
+        }
+    }
+    Set-U32 $image ($opt + 32) 0x20
+    Set-U32 $image ($opt + 36) 0x20
+    Test-Case "NT 3.1 rejects SectionAlignment 0x20" (& $checkImage) "fail" @("PE SectionAlignment is 0x20", "expected 0x1000")
+
+    Set-U32 $image ($opt + 32) 0x1000
+    Set-U32 $image ($opt + 36) 0x200
+    Test-Case "NT 3.1 accepts SectionAlignment 0x1000 and reads FileAlignment 0x200" (& $checkImage) "pass" @("FileAlignment 0x200")
+}
+
 if (Select-CheckGroup 0) {
 $classReleaseFixture = Join-Path $PSScriptRoot "test-class-release-infs.ps1"
 $classReleaseOutput = & $powershell -NoProfile -ExecutionPolicy Bypass -File $classReleaseFixture -WorkDir $runDir
@@ -378,7 +517,8 @@ $ehciInf = @(
     "[SourceDisksNames]", "1 = ""disk"",,,", "[SourceDisksFiles]", "rdcuehci.sys=1",
     "[DestinationDirs]", "Ehci.CopyOS=10,System32\Drivers",
     "[Ehci.Dev]", $ehciCopy, "[Ehci.Dev.NTx86]", $ehciCopy,
-    "[Ehci.CopyOS]", "usbd.sys,,,16"
+    "[Ehci.CopyOS]", "usbd.sys,,,16",
+    "[Ehci.Settings.AddReg]", "HKR,,RdcUsbInterruptMode,0x00010003,0"
 )
 
 if (-not $DownloadsOnly) {
@@ -868,6 +1008,8 @@ Test-Case "PFW Watcom compiler warning" @{ Code = $LASTEXITCODE; Output = ($out 
 $markerSetup = {
     param($Root, $published, $marker, $warnLeg)
     $ErrorActionPreference = "Stop"
+    # The release cut runs these stand-in builds in developer mode.
+    $env:RDCU_RELEASE_BUILD = $null
     Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
     $Flavour = @("release")
     $Arch = @("amd64")
@@ -1243,6 +1385,7 @@ Copy-BuildStep $fx "build-ehci.ps1"
 Write-Text (Join-Path $fx "src/wdm/ehci/rdcuehci.inf") $ehciInf
 Write-Text (Join-Path $fx "kit/bin/setenv.bat") @("@rem fixture")
 Write-Text (Join-Path $fx "src/include/rdcu_version.h") @("/* fixture */")
+Write-Text (Join-Path $fx "src/include/rdcu_sfr.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/include/rdculogx.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/include/rdculvl.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcu_dname.c") @("/* fixture */")
@@ -2220,22 +2363,6 @@ Write-Text $table @("module,name,98 SE,ME", "kernel32.dll,ExitProcess,yes,yes")
 Test-Case "the W9X converter uses its own Setup import list" `
     (Invoke-Script $fx "check-imports.ps1" @("-BootConverter", "w9x", "-ListDir", $w9xLists)) "pass" @("systems-user.list")
 
-# Hosted NDIS resolves only its dependency module; kernel rows stay native.
-$fx = New-Fixture "imports-hosted-ndis"
-Write-Text (Join-Path $fx "scripts\imports\systems-winwdm.list") @("rdcunet.sys-x86.allow  NT 4.0 SP1")
-Write-Text (Join-Path $fx "docs\gap-analysis\winwdm-names.csv") @("module,name,NT 4.0 SP1", "ntoskrnl.exe,IoCreateDevice,WDMHOST.SYS")
-Write-Text (Join-Path $fx "scripts\imports\rdcunet.sys-x86.allow") @("ntoskrnl.exe!IoCreateDevice all", "ndis.sys!NdisMRegisterMiniport all")
-Test-Case "a hosted NDIS import without its dependency surface fails" (Invoke-Imports $fx) "fail" @("ndis.sys!NdisMRegisterMiniport is in no row")
-Write-Text (Join-Path $fx "scripts\imports\wkndis.exports") @("NdisMRegisterMiniport")
-Test-Case "WKNDIS answers the hosted NDIS import" (Invoke-Imports $fx) "pass" @("every row answered on each system named")
-foreach ($bad in @("ndis.sys!NdisMissing", "ndis.sys!#1", "other.sys!NdisMRegisterMiniport", "ntoskrnl.exe!NdisMRegisterMiniport", "ndis.sys!ndismregisterminiport")) {
-    Write-Text (Join-Path $fx "scripts\imports\rdcunet.sys-x86.allow") @("ntoskrnl.exe!IoCreateDevice all", "$bad all")
-    # Case count: 5
-    Test-Case "WKNDIS does not answer $bad" (Invoke-Imports $fx) "fail" @("$bad is in no row")
-}
-Write-Text (Join-Path $fx "scripts\imports\rdcunet.sys-x86.allow") @("ntoskrnl.exe!IoCreateDevice all", "ndis.sys!NdisMRegisterMiniport all")
-Write-Text (Join-Path $fx "docs\gap-analysis\winwdm-names.csv") @("module,name,NT 4.0 SP1", "ntoskrnl.exe,IoCreateDevice,missing")
-Test-Case "WKNDIS cannot hide a missing kernel import" (Invoke-Imports $fx) "fail" @("ntoskrnl.exe!IoCreateDevice is answered neither")
 
 }
 if (Select-CheckGroup 10) {
@@ -3339,13 +3466,12 @@ foreach ($phrase in @('Windows NT 4.0', 'Windows 95', 'rdc-winwdm')) {
 $scopedImage = Join-Path $scopeInstaller "x86/RDCUWIZ.EXE"
 foreach ($fault in @(
     @{ Text = "fixture without marker"; Error = "missing release 2 refusal" },
-    @{ Text = "/audio        select USB audio and MIDI"; Error = "legacy installer help or plan" },
-    @{ Text = "WPA supplicant (rdc-winwdm):"; Error = "legacy installer help or plan" }
+    @{ Text = "/audio        select USB audio and MIDI"; Error = "legacy installer help or plan" }
 )) {
     $imageText = @($fault.Text)
     if ($fault.Error -ne "missing release 2 refusal") { $imageText += "This system is supported from release 2" }
     Write-Text $scopedImage $imageText
-    # Case count: 3
+    # Case count: 2
     Test-Case "98-up rejects a wizard with $($fault.Error)" `
         (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "fail" `
         @($fault.Error, "RDCUWIZ.EXE")
@@ -3449,7 +3575,7 @@ foreach ($bootName in @("RDCUNT4.IMG", "RDCUNT35.IMG", "RDCUNT31.IMG", "RDCUNT4X
     # Case count: 7
     Test-Fact "noboot rejects $bootName outside BOOT" (("tools/rdcuinst/$bootName" -match "(?i)$nobootDeny") -and ($bootName -match "(?i)$nobootDeny"))
 }
-Test-Fact "noboot still permits the carried older systems' files beside those names" (("95/rdcuxhcw.inf" -notmatch "(?i)$nobootDeny") -and ("USBDRV/hid/95/hidclass.sys" -notmatch "(?i)$nobootDeny") -and ("nt3-4/cm/tbnet/rdcunet.sys" -notmatch "(?i)$nobootDeny"))
+Test-Fact "noboot still permits the carried older systems' files beside those names" (("95/rdcuxhcw.inf" -notmatch "(?i)$nobootDeny") -and ("USBDRV/hid/95/hidclass.sys" -notmatch "(?i)$nobootDeny") -and ("nt3-4/cm/rdcucm.sys" -notmatch "(?i)$nobootDeny"))
 $nobootImage = Join-Path $nobootDownload "tools/rdcuinst/RDCUNT4X.IMG"
 Write-Text $nobootImage @("an NT floppy image")
 Write-TreeSums $nobootDownload
@@ -5193,7 +5319,6 @@ Test-Case "an instPkgFiles row the check cannot read stops the packaging" (Invok
 function Add-PkgNet {
     param([string]$Fixture, [string[]]$X64NetInf = @())
     Write-Text (Join-Path $Fixture "src\wdm\net\ndis5\sources") @("fixture")
-    Write-Text (Join-Path $Fixture "src\wdm\net\rdcunetw.inf") @("[Version]", "DriverVer=@DRIVERVER_DATE@,0.1.0.0", "[SourceDisksFiles]", "rdcunet.sys=1")
     Add-Content -LiteralPath (Join-Path $Fixture "scripts\imports\systems-winwdm.list") -Encoding ASCII -Value "rdcunet.sys-x86.allow  NT 4.0 SP1"
     $disk = @("[SourceDisksNames]", "1 = `"disk`",rdcunet.sys,,", "[SourceDisksFiles]", "rdcunet.sys=1", "rdcunet6.sys=1")
     $n86 = Join-Path $Fixture "out\wdm\x86\release\net"
@@ -5232,25 +5357,13 @@ Test-Case "src\wdm\net without the connection manager stops the packaging" (Invo
 $fx = New-PkgFixture "pkg-net-hosted" $x64Plain
 Add-PkgCm $fx
 Add-PkgNet $fx
-Test-Case "the hosted networking pair goes to 95\cm\tbnet and nt3-4\cm\tbnet" (Invoke-Packages $fx) "pass" `
-    @("95\cm\tbnet\rdcunetw.inf", "95\cm\tbnet\rdcunet.sys", "nt3-4\cm\tbnet\rdcunetw.inf", "nt3-4\cm\tbnet\rdcunet.sys") @("USBDRV\network\95", "USBDRV\network\nt3-4")
-foreach ($netFam in @("95", "nt3-4")) {
+Test-Case "Thunderbolt networking is packaged for the native families" (Invoke-Packages $fx) "pass" `
+    @("98-me\cm\tbnet\rdcunet.sys", "nt-x86\cm\tbnet\rdcunet.sys", "nt-x64\cm\tbnet\rdcunet.sys")
+foreach ($olderFam in @("95", "nt3-4")) {
     # Case count: 2
-    Test-Fact "hosted miniport in $netFam is the native x86 image" `
-        ((Get-FixtureHash (Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunet.sys")) -eq (Get-FixtureHash (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys")))
-    # Case count: 2
-    Test-Fact "hosted INF in $netFam has a stamped DriverVer and no NDIS 6 image" `
-        (-not [System.IO.File]::ReadAllText((Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunetw.inf")).Contains("@DRIVERVER_DATE@") -and
-         -not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$netFam\cm\tbnet\rdcunet6.sys")))
-    # Case count: 2
-    Test-Fact "no USBDRV\network\$netFam folder is made" `
-        (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\USBDRV\network\$netFam")))
+    Test-Fact "no hosted Thunderbolt networking folder in $olderFam" `
+        (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$olderFam\cm\tbnet")))
 }
-Remove-Item -LiteralPath (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys")
-Test-Case "hosted networking without its image stops packaging" (Invoke-Packages $fx) "fail" @("95\cm\tbnet\rdcunet.sys: its source")
-Write-Text (Join-Path $fx "out\wdm\x86\release\net\rdcunet.sys") @("x86 ndis5 image")
-Remove-Item -LiteralPath (Join-Path $fx "src\wdm\net\rdcunetw.inf")
-Test-Case "hosted networking without its INF stops packaging" (Invoke-Packages $fx) "fail" @("95\cm\tbnet\rdcunetw.inf: its source")
 }
 if (Select-CheckGroup 26) {
 # RDCUQUAL from a stand-in core: a git repository holding the field guide,
@@ -5682,6 +5795,7 @@ $fx = New-Fixture "wwinf-ehci"
 $toEhci = { param([string]$t) $t.Replace("rdcuxhci", "rdcuehci").Replace("RDCUXHCI_ROOT_HUB", "RDCUEHCI_ROOT_HUB").Replace("PCI\CC_0C0330", "PCI\CC_0C0320").Replace("%D%=X.Dev,PCI\VEN_1B36&DEV_000D`r`n", "") }
 $eh98 = & $toEhci (($ww98 -join "`r`n") + "`r`n")
 $ehBus = (& $toEhci $wwBusText).Replace("%D%=X.Dev,PCI\CC_0C0320`r`n", "%D%=X.Dev,PCI\CC_0C0300`r`n%D%=X.Dev,PCI\CC_0C0310`r`n%D%=X.Dev,PCI\CC_0C0320`r`n%D%=X.Dev,PCI\VEN_1033&DEV_00E0`r`n%D%=X.Dev,PCI\VEN_1106&DEV_3104`r`n%D%=X.Dev,PCI\VEN_8086&DEV_24CD`r`n%D%=X.Dev,PCI\VEN_8086&DEV_293A`r`n%D%=X.Dev,PCI\VEN_8086&DEV_293C`r`n").Replace("%R%=R.Dev,USB\RDCUEHCI_ROOT_HUB`r`n", "%R%=R.Dev,USB\RDCUUHCI_ROOT_HUB`r`n%R%=R.Dev,USB\RDCUOHCI_ROOT_HUB`r`n%R%=R.Dev,USB\RDCUEHCI_ROOT_HUB`r`n")
+$ehBus += "[Ehci.Settings.AddReg]`r`nHKR,,RdcUsbInterruptMode,0x00010003,0`r`n[Ehci.Settings95.AddReg]`r`nHKR,,RdcUsbInterruptMode,3,00,00,00,00`r`n"
 $ehInf = Join-Path $fx "src/wdm/ehci/rdcuehcw.inf"
 Write-Text (Join-Path $fx "src/wdm/ehci/rdcuehci.inf") @($eh98.TrimEnd("`r", "`n") -split "`r`n")
 [System.IO.File]::WriteAllBytes($ehInf, [System.Text.Encoding]::ASCII.GetBytes($ehBus))
@@ -5745,25 +5859,8 @@ foreach ($c in $xhValueCases) {
 $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\check-wwinf.ps1") -Root $repo
 $r = @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
 Test-Case "the repository's own older systems' INFs pass, each INF named" $r "pass" `
-    @("OK: older systems' INF check: 11 INF(s): rdcuau95.inf (rdcuaud.sys), rdcuhdu.inf (rdcuhdu.sys), rdcumd95.inf (rdcumidi.sys), rdcumscw.inf (rdcumsc.sys), rdcumsiw.inf (rdcumsio.pdr), rdcuprnw.inf (rdcuprn.sys), rdcuserw.inf (rdcuser.sys), rdcuxhcw.inf (rdcuxhci.sys; ids and values as rdcuxhci.inf's), rdcuehcw.inf (rdcuehci.sys; ids and values as rdcuehci.inf's), rdcunetw.inf (rdcunet.sys; ids and values as rdcunet.inf's), rdcucmw.inf (rdcucm.sys; ids and values as rdcucm.inf's)")
+    @("OK: older systems' INF check: 10 INF(s): rdcuau95.inf (rdcuaud.sys), rdcuhdu.inf (rdcuhdu.sys), rdcumd95.inf (rdcumidi.sys), rdcumscw.inf (rdcumsc.sys), rdcumsiw.inf (rdcumsio.pdr), rdcuprnw.inf (rdcuprn.sys), rdcuserw.inf (rdcuser.sys), rdcuxhcw.inf (rdcuxhci.sys; ids and values as rdcuxhci.inf's), rdcuehcw.inf (rdcuehci.sys; ids and values as rdcuehci.inf's), rdcucmw.inf (rdcucm.sys; ids and values as rdcucm.inf's)")
 
-$fx = New-Fixture "wwinf-network"
-$netHosted = [System.IO.File]::ReadAllText((Join-Path $repo "src\wdm\net\rdcunetw.inf"))
-$netNative = [System.IO.File]::ReadAllText((Join-Path $repo "src\wdm\net\rdcunet.inf"))
-Write-Text (Join-Path $fx "src\wdm\net\rdcunet.inf") @($netNative)
-Write-Text (Join-Path $fx "src\wdm\net\rdcunetw.inf") @($netHosted)
-Test-Case "the hosted network INF passes" (Invoke-WwInf $fx) "pass" @("rdcunetw.inf (rdcunet.sys")
-foreach ($change in @(
-    @{ From = "*WDMKIT"; To = "*ndis"; Why = "native loader" },
-    @{ From = '"1500"'; To = '"1501"'; Why = "MTU differs" },
-    @{ From = 'RDCUCM\TBNET'; To = 'RDCUCM\OTHER'; Why = "other child" },
-    @{ From = 'CopyFiles=Net.CopyFiles'; To = '; no copy'; Why = "separate image not copied" },
-    @{ From = 'AddService=rdcunet,0x00000002'; To = 'AddService=rdcunet,0'; Why = "no function service" }
-)) {
-    Write-Text (Join-Path $fx "src\wdm\net\rdcunetw.inf") @($netHosted.Replace($change.From, $change.To))
-    # Case count: 5
-    Test-Case "hosted networking refuses $($change.Why)" (Invoke-WwInf $fx) "fail" @("older systems' INF check")
-}
 
 }
 if (Select-CheckGroup 31) {

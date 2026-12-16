@@ -134,7 +134,7 @@ A line that is absent, not connected, or whose switch on is refused leaves the c
 **98 SE and ME (below WDM 1.10): unloaded, behind a last run.** They may load a new image at a later start of a device (design record 0001, section 6.6), so an image kept at every unload would be kept once for each; and they run one processor. The order at the unload:
 
 1. Every controller has been removed, so every line is disconnected; the worker is told to end and waited for (below). From here nothing but the timer's own DPC queues anything.
-2. **The timer's DPC.** The timer is one-shot, armed by the image's first start (the watch's by `DriverEntry`) and then only by its own DPC's run, as its last act. The unload sets `Closing` by an interlocked exchange and waits, with no bound, for an event that the first run to see `Closing` sets instead of arming the timer. That run is the last: no other is armed, queued or dequeued, since each exists only by the one before. No cancel and no removal from the queue is used, so nothing depends on what those prove of a timer or DPC on its way.
+2. **The timer's DPC.** The timer is one-shot, armed by `DriverEntry` (as is the watch's) and then only by its own DPC's run, as its last act. The unload sets `Closing` by an interlocked exchange and waits, with no bound, for an event that the first run to see `Closing` sets instead of arming the timer. That run is the last: no other is armed, queued or dequeued, since each exists only by the one before. No cancel and no removal from the queue is used, so nothing depends on what those prove of a timer or DPC on its way.
 3. **The interrupt's DPC.** `DpcClosed` is set, then the DPC is queued once more by the unload itself (or is queued already: the insert answers FALSE), and the unload waits for an event that the run that sees `DpcClosed` sets. With every source gone, it is the last.
 4. **The return.** The last run sets its event at DISPATCH_LEVEL and then returns. On one processor no thread runs until the processor's IRQL is below DISPATCH_LEVEL, which is after the DPC has returned to the system; so when the unload's wait ends, the routine is not running in the image. This is WDM's rule for DISPATCH_LEVEL, the one record 0013's test driver rests on for one processor (roadmap question 303), and nothing of `ntkern.vxd`'s is assumed beside it.
 
@@ -148,7 +148,9 @@ The qemu flavour's watch follows this section now: its timer is one-shot and end
 
 ## 6. The fallback (question 662)
 
-The worker's 10 ms poll stays, unchanged: it finds port changes and what a lost interrupt left, and serves where no line is connected. But the worker is what ME holds, so where no line is connected, or the line's interrupt is not delivered in a stop, its poll alone would leave the stop as it is. Question 662 therefore takes the reading's own evidence: **a timer's DPC, its timer armed again by each run for 10 ms later, polls through the same gate when the worker has ended no pass for 100 ms.** Its cost while the worker runs is one subtraction. A timer's DPC is the one part of this design whose running in the stop has been read. The timer is armed at the first controller's start, once, and keeps running for as long as the image is loaded; its end is section 5.1's. In an ordinary run it does nothing, and section 9's counters tell its passes from the interrupt's.
+On VMM, quiet deferral pauses worker passes and sets the timer interval
+to one second until the worker observes KERNEL32INITED (record 0081,
+section 7). After that, and on NT from load, the worker polls every 10 ms: it finds port changes and what a lost interrupt left, and serves where no line is connected. But the worker is what ME holds, so where no line is connected, or the line's interrupt is not delivered in a stop, its poll alone would leave the stop as it is. Question 662 therefore takes the reading's own evidence: **a timer's DPC, its timer armed again by each run for 10 ms later, polls through the same gate when the worker has ended no pass for 100 ms.** Its cost while the worker runs is one subtraction. A timer's DPC is the one part of this design whose running in the stop has been read. DriverEntry arms the timer through PollStart after the worker exists. The timer keeps running for as long as the image is loaded; its end is section 5.1's. In an ordinary run it does nothing, and section 9's counters tell its passes from the interrupt's.
 
 `WatchPassMs`, today the qemu flavour's, becomes the release image's `WorkerPassMs`, one aligned `ULONG` written by the worker and read by the DPC with no lock.
 
@@ -274,3 +276,301 @@ Built in `src/wdm/ehci/rdcu_ehci_pnp.c`, with the gate's operations as pure code
 - **The unload's close of the poll DPC and its last queueing are one step at DISPATCH_LEVEL** (a spin lock of their own, `PollLock`): a run queued earlier and run between the two would see the close, set the event and leave the unload's own queueing to run after the unload had returned. The host test's model of the rundown found that order when the two were separate steps.
 - **Not done:** the IRQL and lock statements section 8.1 asks of `usbdi.c`'s functions on the completion path; `usbdi.c` is an arrival file whose differences from WINUSB 1.4 are held to its permitted regions, and its statements are task 2.10's, file by file.
 - **Read:** `docs/testing/issue-0016-0020-gate-and-timer-poll.md`, emulator readings on Windows ME on `usb-ehci`: issue 0020's stop at `E0CM.EXE`'s disable in 0 of 8 trials with this image and in 4 of 4 with `dev`'s; issue 0016 seen in neither, so not compared; whether the timer's poll ran in the trials not read, the watch reporting only a worker held for 5 s.
+
+## 13. Step 4 on the host contract: the interrupt, on every controller type and system
+
+**What asks for it.** A field report on Windows 98 SE (issue 0095, `../issues/0095-w98se-ehci-bulk-only-throughput.md`): a USB 2.0 stick on a VIA EHCI under this driver reads and writes at about 1.5 MB/s, against 15 MB/s on the same machine's xHCI under `rdcuxhci.sys`. Every Bulk-Only command takes about 31 ms at 4 KB, three transfers, each completion found by the worker's next 10 ms poll. The maintainers decided that step 4 of section 11 goes into the release in progress, on every controller type the image drives (maintainers, as relayed: "option B, the full record 0023 interrupt connection, into 0.1.8.0"; then "Include all three controller types and the 95/NT 3.x/NT 4.0 connection paths"). The worker's poll and the timer's poll stay as the fallback.
+
+**What changed since sections 4 and 5 were written.** The image now runs rdc-usb-core through its host contract (`rdcuhost.h`; that repository's record 0056, step 9). The seam names of sections 4 and 5 map as follows: `UsbInterruptController` is `RdcuCtlInterrupt`, `UsbControllerInterrupts` is `RdcuCtlDelivery`, `OsInterruptSync` is `RdcuSvcIrqSync`, and `UsbPollAll` is `RdcuEhciPollAll` (each running controller's `RdcuCtlDeferred`). Question 663's precondition is met at the pin `src/wdm/ehci/core.commit` names. Each of the three cores starts masked: the EHCI core writes `USBINTR` 0 before `RDCU_STEP_BEFORE_ENABLE` and enables `USBINT`, `USBERRINT` and Host System Error only in its `IrqStep` (`USB_IRQ_ON`), reached by the switch inside `RdcuCtlStart` for a line start. The UHCI and OHCI cores have the same entries (`UhciCtlInterrupt`, `UhciCtlDelivery`, `OhciCtlInterrupt`, `OhciCtlDelivery`, each with its `IrqStep`). UHCI's PCI part is `USBPIRQDEN`, bit 13 of `LEGSUP` (UHCI 1.1, section 5.2.1). Each core's descriptors raise the interrupt only where the start asked for it (`IrqBuilt`, from `RDCU_START.IrqMode`). rdc-usb-dos's DOS host already starts these three cores `RDCU_IRQ_LINE` (its `src/dos/rdcuhcc.c`). So no change to rdc-usb-core is needed.
+
+### 13.1 The setting
+
+`RdcUsbInterruptMode` is read as the image's other values are, with the default in section 13.11. It is written by `rdcuehci.inf` (98 SE to XP) and `rdcuehcw.inf` (95 and NT 3.1 to 4.0, under rdc-winwdm), documented in `docs/using/settings-ehci.md` and `settings.md`, and held by the settings check. With `2`, the start is `RDCU_IRQ_NONE` and nothing is connected, as today.
+
+### 13.2 The start, the connection and the switch on
+
+For each controller, under the gate, in `HcStart`:
+
+1. **The grant.** The translated interrupt descriptor (vector, level, affinity, `CM_RESOURCE_INTERRUPT_LATCHED`, share disposition) is kept on the FDO as `rdcuxhci.sys` keeps it (`hcdParseResources`). `StartInterruptGrant` already finds the descriptor for the start-failure record. A message descriptor, or none, means no line.
+2. **The connection.** With the setting enabled and a line granted, publish `IntCtl` and connect with the FDO's ISR gate closed. `IoConnectInterrupt(&Ext->Interrupt, Isr, Ext, NULL, vector, level, level, mode, shared, affinity, FALSE)`. `ShareVector` is TRUE when the grant is shared, as `rdcuxhci.sys` gives it, on every system. On 98 SE and ME the call is NTKERN's. On Windows 95 and NT 3.1 to 4.0 it is rdc-winwdm's: on 95, VPICD with one virtualisation per IRQ and the hosted handlers of a shared line called in turn (rdc-winwdm `src/kernel/vxd_irq.c`, its record 0120, section 3.6); on NT, the kernel's own call. An EHCI and its companions, all driven by this image on 95 and NT, each connect their own object on the shared line.
+3. **The start.** Call `RdcuCtlStart` with `RDCU_IRQ_LINE` only after a successful connection. A refused connection is logged once and the start uses `RDCU_IRQ_NONE`, which builds a polled controller. The host leaves the ISR gate closed at `RDCU_STEP_BEFORE_RESET`. The masked bring-up precedes the switch on. At `RDCU_STEP_BEFORE_ENABLE`, the host arms the connected FDO's ISR. The core then switches on delivery inside `RdcuCtlStart`.
+4. **The result.** `RDCU_OK` on a line start means the core has switched delivery on. If the core fails the start, the host clears the ISR gate, disconnects and waits out the ISR, then closes and releases the controller as required by the failed-start handshake.
+
+The handler is connected before the core applies its mask at start. In the rare case that another device asserts a level-triggered shared line in that window, the kernel calls the gated ISR. The ISR declines the interrupt by design.
+
+A lost-sleep restart uses the same `HcStart` sequence after closing and releasing the previous start.
+
+### 13.3 The handler and the DPC
+
+**The handler** (DIRQL, the interrupt object's lock held by the kernel, none of this driver's). With the FDO's gate closed it returns FALSE. With the gate open it reads the FDO's `IntCtl`, the controller handle published before the connection and cleared only after the disconnect. When `RdcuCtlInterrupt(IntCtl)` answers FALSE, the handler answers FALSE. Otherwise it counts a claim and queues `PollDpc` (`PollQueue`, the one image-wide DPC of section 5, already built for the gate's missed marks), then answers TRUE. At DIRQL, `RdcuSvcKick` sets no event. The claim relies on the ISR's queued DPC.
+
+**The DPC** is `PollDpcRoutine` as built: `CoreTry`, `RdcuEhciPollAll`, `CoreRelease`. When the gate is held, the mark makes its holder's release queue the DPC again (section 3.2). The completions and the next request's start run in it, as section 12 already reads them for the release's and the timer's polls.
+
+**`RdcuSvcIrqSync`** becomes `KeSynchronizeExecution(Ext->Interrupt, ...)` while an object is connected, and stays a direct call otherwise. **`RdcuSvcDeliveryPolled`** marks the FDO's delivery as polled if a core reports that it has switched to polling (section 13.9). The worker handles that notice under the gate as described in sections 13.10 and 13.11.
+
+### 13.4 Suspend, resume, stop, removal, shutdown
+
+- `IntSync` (after a suspend's `RDCU_OK`, before the device state is lowered): `KeSynchronizeExecution` with a routine that does nothing. A handler already running on another processor has then returned, and the core's suspend has masked the enables. Across an ordinary sleep the line stays connected and the live mode is kept (section 4.4).
+- **History (superseded by section 13.11):** When suspend answers `RDCU_E_NOT_SUPPLIED`, the host stops and releases the controller in D0 under `CoreMutex`, whether started with LINE or NONE. The ordinary stop cancels and drains work, masks a connected line before stopping, and disconnects before close. Release follows close. A safe stop and release leave a restart owed at the completed device D0. If either cannot prove release of DMA, the memory stays kept and the FDO is reported failed at wake.
+- **History (same former path):** The pending device restart is distinct from the system-only sleep stop, which suppresses the D0 request at S0. With a pending device restart, S0 still requests D0. Only a successful device D0 can start it again, after checking the PCI header. The start reconnects according to policy and the hub and devices are enumerated as after lost state.
+- Before stopping a present controller with a live line, including the host stop after a suspend failure, the host calls `RdcuCtlDelivery(ctl, RDCU_IRQ_NONE)` under `CoreMutex` with the interrupt object still connected. Under core contract 0.41 this requests a verified register mask under interrupt synchronization and a verified PCI PIRQ mask for UHCI. The host keeps the handler through the stop. It requests final NONE after each present stop, including suspend failure and the internal stop on resume LOST or FAILED, even if the controller started polled. OK proves the source masks and GONE permits disconnect. Mandatory teardown retries once on any other answer, with interrupt exclusion available. If the retry still gives neither OK nor GONE, the host reports its result before disconnect and close. A stop as gone skips the delivery calls.
+- `IntDisconnect` clears the ISR gate before `IoDisconnectInterrupt`. On return no handler of this controller runs on any processor. `IntCtl` is then cleared. In the stop order this is step 4, after `RdcuCtlStop` and before `RdcuCtlClose`. The failed-start handshake also disconnects before closing.
+- A queued power work item keeps its IRP and rundown reference while it waits for `CoreMutex`. It serves the core under the gate, then releases the gate before forwarding or completing the request.
+- `HcStart` reconnects before starting a controller again, as in section 13.2.
+- The unload (section 5.1) is unchanged. Every line is disconnected before the worker ends, because every controller has been removed. The poll DPC's last run is the existing one.
+
+### 13.5 What each system gets
+
+| System | Image | Connection | Controller types |
+|---|---|---|---|
+| 98 SE, ME | `rdcuehci.sys` (`rdcuehci.inf`) | NTKERN `IoConnectInterrupt` | EHCI (the companions keep Windows' own drivers) |
+| 2000, XP | `rdcuehci.sys` (`rdcuehci.inf`) | the kernel's | EHCI |
+| 95 | `rdcuehci.sys` under rdc-winwdm (`rdcuehcw.inf`) | rdc-winwdm's, VPICD | UHCI, OHCI, EHCI |
+| NT 3.1 to 4.0 | `rdcuehci.sys` under rdc-winwdm (`rdcuehcw.inf`) | rdc-winwdm's, the kernel's | UHCI, OHCI, EHCI |
+
+On 2000 and XP the image is already kept loaded (section 5.1). On 98 SE and ME the unload's order is unchanged.
+
+`RDCUMSBV.VXD` (rdc-usb-function-drivers' record 0049, section 13; this repository's record 0075) is not changed. Its polled host serves the boot disk from its `Device_Init` until this driver's take-over notice, polling inline with no timer step (`src/vxd/msbv/rdcumsbh.c`, `BH_WORK_BUDGET_MS`). After the take-over the boot disk is served through this driver, which this section speeds up.
+
+### 13.6 Imports
+
+`IoConnectInterrupt`, `IoDisconnectInterrupt` and `KeSynchronizeExecution` join `scripts/imports/rdcuehci.sys-x86.allow`. `rdcuxhci.sys` already imports all three on the same systems (`scripts/imports/rdcuxhci.sys-x86.allow`). `KeInsertQueueDpc` is there already.
+
+### 13.7 Tests and readings
+
+**Host tests** (`tests/host/test_ehci.c`, with each decision as pure code in `rdcu_ehci_pure.c`, each held by a test with an altered copy that fails):
+
+- line eligibility from the setting and grant, and the start mode from the connection result;
+- the connection's arguments from the descriptor (mode and share);
+- connect before start, ISR arming only at `RDCU_STEP_BEFORE_ENABLE`, and disconnect before close on failed start;
+- the packed UHCI port window and its access bounds;
+- `RdcuSvcIrqSync`'s choice;
+- host observation without a delivery request during silence or a storm, containment before disconnect on the core's polled notice, timed retries of explicit LINE restoration, and final NONE status handling and retry before close, with or without a connected handler.
+
+**Builds:** both flavours, the import check and the settings and text checks.
+
+**Emulator readings**, each on the release flavour and the qemu flavour, with QEMU's Bulk-Only trace (`../testing/`, the stress rig's `msd-trace-<boot>.log` and `msd_timing.py`):
+
+- **Throughput before and after:** a stick copy on 98 SE, ME, 2000 SP4 and XP SP3 on `usb-ehci` and on ICH9 (EHCI with its UHCI companions, the line shared), and on 95 and NT 4.0 with a UHCI or OHCI and an EHCI.
+- **Regression:** the existing EHCI stress and regression legs on each of those systems: hot plug, the hub, safe removal, disable and enable, suspend and resume where the guest offers it, the unload and reload on 98 SE and ME.
+- **Polled fallback:** `RdcUsbInterruptMode` `2` on one system, which must read as before.
+
+The qemu flavour's watch reports the claims and the DPC's passes by source.
+
+### 13.8 Not in this step
+
+- The EHCI core's queueing of more than one request per pipe (`QueueOk`; the roadmap's "Queued transfers and no copy").
+- VIA's VT6212 configuration quirk.
+- The cancelled list in the DPC (question 664).
+
+### 13.9 As built
+
+- The FDO keeps its interrupt setting from PnP start through sleep restarts. `HcStart` connects before starting and chooses `RDCU_IRQ_NONE` when connection fails. The interlocked ISR gate opens at `RDCU_STEP_BEFORE_ENABLE`. The line start switches delivery on in the core, so the host omits a second delivery call. The synchronization service uses the host's existing FDO back-pointer, including when a core calls it from deferred context.
+- `HcClose` makes disconnect and close one ordered step after stop, including on suspend and resume failure. Shutdown, sleep stop and removal reach it through `HcStop`. Power plans and restart omit their former later disconnect steps.
+- The UHCI, OHCI and EHCI cores decide runtime fallback in `RdcuCtlWork` (rdc-usb-core record 0109). The host observes line activity and disconnects on `RdcuSvcDeliveryPolled` after work. The worker and timer continue polling.
+- UHCI's DIRQL port services read one aligned, packed base and length per owned I/O row without taking the owned-table lock or logging. A row that cannot fit is unpublished. The row stays published through interrupt disconnect and is cleared at the sweep before PnP relinquishes the ports.
+- A kick from above DISPATCH_LEVEL relies on the ISR's DPC queueing for the same claim. Work and deferred callers can still wake the worker directly because their IRQL allows `KeSetEvent`.
+- The qemu watch reports successful ISR queue insertions separately from DPC passes. A poll DPC that takes the gate with a pending ISR request counts as an interrupt pass, including after a release retries a missed try.
+
+### 13.10 When the line cannot serve, case by case
+
+USBWIN 1.3 (`temp/USBWIN-1.3/src` in a maintainer's checkout, read only, nothing taken as text) also takes the interrupt first on UHCI, OHCI and EHCI and keeps polling beside it:
+
+- **The fallback to polling** (`core/usb.c`, `usb_irq_setup`, lines 208-233): for its `/POLL` switch, for no IRQ assigned, for an edge-triggered ISA IRQ, and for an attach that is refused.
+- **The handler**: acknowledges, and the poll reaps.
+- **On NT** (`nt/src/ntirq.c`): a watchdog moves a controller to polling when interrupts never arrive (line 193) or storm (line 185).
+- **A backstop poll**: a 1 ms `KeSetTimer` DPC always runs (`wdmmain.c`, 938-950). On its 9x VxD it is `VPICD_Virtualize_IRQ` with a 16 ms poll beside it.
+
+rdc-usb-core should quiesce interrupt delivery in the stop itself for a present controller, even when a halt cannot be proved. The register half needs interrupt synchronization while the handler is still connected, and UHCI needs its PCI PIRQ disabled outside the controller lock. A stop as gone must leave the registers alone.
+
+The same cases here:
+
+| Case | Here |
+|---|---|
+| `RdcUsbInterruptMode` `2` (its `/POLL`) | Started `RDCU_IRQ_NONE`; nothing connected (section 13.1). |
+| No line granted, or a message grant | Started `RDCU_IRQ_NONE` (section 13.2, step 3). |
+| The connection refused | Started `RDCU_IRQ_NONE` and polled. One log line (step 3). |
+| The switch on refused inside `RdcuCtlStart` | The start fails. The host disarms and disconnects before closing (step 4). |
+| An edge-triggered (latched) grant | Connected as granted, as `rdcuxhci.sys` connects one. The worker polls for completions if an edge is lost (section 4.3), subject to the live OHCI hold below. This differs from USBWIN 1.3, which polls an edge ISA line. PCI INTx is level-triggered (PCI Local Bus 2.2, section 2.2.6), so a latched grant is the system's report of the line, not the controller's. |
+| Interrupts never arrive | The worker still polls on its 10 ms cadence, with the timer's DPC as a backstop (section 6). On a silent live OHCI line the core can hold a pending WritebackDoneHead for up to 36 ms from the first poll that sees it. Collection then waits for a poll at or after that age (rdc-usb-core, `src/ohci/hcohci.c`, `DoneHeld`). While live, the EHCI core's poll leaves `USBINT` and `USBERRINT` to the handler (`hcehci.c`, `EhciPoll`). So a line connected at the wrong vector leaves the controller's level INTx asserted on the IRQ it really drives, and another driver's handler there runs without end. The core's work watchdog can move such a controller to polling. |
+| A storm | The core's work watchdog can move the controller to polling. |
+
+**The watchdog.** The core's watchdog in `RdcuCtlWork` decides runtime
+fallback for UHCI, OHCI and EHCI (rdc-usb-core record 0109). It counts
+claims, checks pending causes and verifies the register mask before
+calling `RdcuSvcDeliveryPolled`. UHCI can give that notice while both
+PIRQ and PCI Interrupt Disable are still unproven. A fresh claim at
+excluded register OFF vetoes
+a silent-line move. A storm move commits from the over-threshold
+sample. The host handles the polled notice before any pending LINE
+restore and retries containment as described in section 13.11.
+
+The host can log sustained completion progress without claims using
+`RdcuCtlSnapshot`. Sampling starts with a fresh baseline on line
+start or resume and also runs during passive polls. The observation
+makes no delivery request. The pre-work pass can retry an explicit
+power LINE restoration at 100 ms intervals. A successful retry
+starts a fresh baseline, GONE disconnects, and other answers keep
+the restoration owed.
+
+**Device power with a connected line.** When suspend is unsupported,
+the host requests NONE and retries once after a non-OK answer. For
+UHCI, OHCI and EHCI the host gives the core ownership of Interrupt Disable
+in PCI Command (PCI Local Bus 2.3, section 6.2.2, bit 10) with
+`RDCU_CAP_INTX_OWNED` at every start. The core
+sets the bit on each line quiesce and reads it back as an additional
+mask. RDCU_OK means all applicable source masks were verified.
+RDCU_E_FAILED means a source mask is still owed, even when the bit
+reads back set. RDCU_E_GONE identifies a removed or
+retired controller, and NONE after close on a present controller
+answers RDCU_E_BUSY.
+
+The host logs a non-OK final answer once, then takes the same path as
+for RDCU_OK. It fences and closes its ISR gate under interrupt
+exclusion, keeping the interrupt object through Dx. A present source
+whose mask is still owed can assert with no claimer. The closed gate
+protects the old register window when decode is unavailable. The device power request is
+forwarded once in every case.
+
+Ordinary wake resume and restart skip header validation if the start
+snapshot is missing or invalid. A return to LINE needs a valid start
+snapshot of the PCI function identity, BAR and Command. Short or
+invalid wake reads get one retry without a write. The host repairs
+only a readable header for the saved vendor and device. The repair
+writes only the Command low byte and verifies the BAR and Command
+apart from Interrupt Disable, including Bus Master Enable. The host
+DMA fence also writes only the Command low byte and reads back Bus
+Master Enable. A core high-byte write can complete after the host
+reads Command, including on the 9x PCI PDO path. After validation the host arms the gate and requests LINE.
+Under the ownership rule the core clears Interrupt Disable and reads
+it back on that switch. If header validation fails the host reports
+the controller gone. The host tests exercise lower power forwarding,
+shared ISR entry with decode unavailable, the retry and residual log,
+and D0 repair and reopening with bit 10 owned by the core.
+
+On 98 and ME the VMM hold postpones CoreAdd itself. TakeOverStarts calls the ordinary CoreAdd when the hold clears. CoreAdd links the host to its FDO before RdcuCtlCreate and publishes the host on the FDO before HcStart. The core's BEFORE_ENABLE step therefore opens the same FDO's gate on this path. The qemu readings of zero claims and zero declines describe no entry to the handler. Line observation requires a running controller in D0 with a connected line and an armed ISR gate, outside power entries, suspend and cancellation.
+
+A worker pass calls the deferred entry once per controller, observes
+the line or retries an explicit power restore, then runs core work.
+Port enumeration in core work can sleep or wait for transfers while
+holding the host gate. The sleep and event waits call the deferred
+entries between slices. The ME qemu log with the held gate reports the
+same last completed pass while the timer misses the gate, which
+distinguishes an unfinished pass from repeated completed passes. The
+log gives no stack for that pass. The post-work pass handles any polled
+notice before releasing the gate.
+
+A deferred run can request another pass through RdcuSvcKick, or ask for work through RdcuSvcWakeWork. The device layer can also signal the worker when a completion or another request queues service. These set the same synchronization event, so the worker's next wait can return at once even if the signal came from its own pass. WorkOwed determines which work entries run and does not itself repeat the worker loop. EHCI's live poll leaves the interrupt status for the handler but does not kick for that status. With any connected, awake line still in use the worker gives up its processor for a 10 ms slice after releasing the gate, even if the event is set. The event and work word still record requests made in that slice. A timed wait that returns unsatisfied on NTKERN also gets a delay. The interrupt and timer DPCs continue to collect completions through the gate.
+
+The host tests cover observation and restore timing, the worker
+passes, and containment and disconnect after the core's notice. The guest reading still
+owed is a forced line on ME with transfer activity, with a working
+line on XP as the comparison.
+
+On one processor, a misrouted level interrupt or a storm can starve
+the worker and the poll DPC. In that case the core watchdog cannot
+run. Each eligible quiet observation also takes a snapshot that
+walks device and pipe state and reads registers.
+
+**The backstop poll.** The worker's 10 ms poll and the timer's DPC
+(section 6) continue serving completions. With the line live, its DPC
+normally collects the interrupt's completions.
+
+### 13.11 The default by controller type, and the power gate
+
+The maintainers direct this driver to use the same registry name as
+`rdcuxhci.sys`, `RdcUsbInterruptMode`. The installation writes `0`
+(automatic), which selects the default for the controller type. `1` selects the interrupt line when available, and `2` selects
+polling. Only these three modes are offered. A value outside this
+range, including xHCI's `3` and `4`, is read as `0`, as is a lookup
+that supplies no usable DWORD or four-byte binary value. The driver
+still reads its own driver key first, then the machine-wide key where
+the driver key supplies no usable number. The installed driver-key
+value takes precedence over the machine-wide value. Tree's default
+writes `0`; the existing /set routing selects the EHCI row by controller
+or by its explicit `ehci:` prefix.
+
+EHCI prefers the line on Windows 95, 98 SE, ME, 2000, XP and NT 3.1 to 4.0.
+UHCI and OHCI prefer polling on every system. A line still needs a
+translated line grant and a successful connection before core start.
+The same default applies on each system, so the driver drops the
+Get_VMM_Version call that distinguished ME.
+
+ME returns to the line default with the amended take-over boundary in
+record 0081. The KERNEL32INITED threshold and quiet wait are mitigations
+for issue 0021 in both delivery modes. Confirming readings on the package
+are pending. The no-driver baseline on rig98 me-ich9 (winme-stock-base.qcow2)
+observed zero faults in ten emulator runs, ehcislow-d7e0a through
+ehcislow-d7e0j. The package's rdcuehci.inf hardware ID was changed so
+that nothing binds to the EHCI controller.
+
+The instrumented emulator readings are rounds ehcislow-d7e1a through
+ehcislow-d7e1e, ehcislow-d7e2ba through ehcislow-d7e2be,
+ehcislow-d7e3a through ehcislow-d7e3e, ehcislow-d7e4a through
+ehcislow-d7e4e, ehcislow-d7e5aa through ehcislow-d7e5ao,
+ehcislow-d7e5ba through ehcislow-d7e5be, ehcislow-d7e6aa through
+ehcislow-d7e6ae, and ehcislow-d7e6ba through ehcislow-d7e6be.
+
+PnP START can succeed while take-over waits. The controller FDO exists,
+and the root hub and its devices appear only after CoreAdd. If sleep
+cancels a pending take-over, wake leaves it cancelled and the controller
+needs a fresh PnP START.
+
+The existing PASSIVE_LEVEL power work items wait for the lifecycle gate
+before suspending or stopping a controller, then release it before
+forwarding power. They keep the request and its existing rundown
+reference during the wait. D0 and the system-only wake take the same
+gate before serving the matching resume or restart. No gate owner waits
+for these power requests. Request ownership and PoStartNextPowerIrp
+remain as in record 0015, section 5.4.
+
+The power path for a normal device Dx keeps the controller running
+if the core answers RDCU_E_NOT_SUPPLIED, as UHCI and OHCI do (issue 0097,
+core request R8). With a connected line the host requests delivery NONE
+while the ISR is still eligible. Section 13.10 gives the retry,
+containment and closed-gate policy. The host retains the interrupt
+object through Dx, and the watchdog leaves delivery alone until D0.
+
+On a watchdog polled-delivery notice the passive worker requests
+delivery NONE under CoreMutex with the handler still armed and
+connected. The notice requires a committed register mask. OK or GONE
+lets the host fence the handler, close its gate and disconnect. With
+FAILED or BUSY, the controller continues polling and the armed handler
+can still claim residual causes. The first
+worker attempt is immediate. After an unsuccessful attempt, both
+worker checks wait until 100 ms have elapsed for that controller.
+An eligible retained handler keeps the worker on its 10 ms delay
+because delivery NONE can signal the worker event even on failure.
+The notice takes precedence over a pending LINE restoration. Mandatory
+teardown disconnects after the final NONE sequence in section 13.4.
+
+The host watchdog fixture signals the worker event on every NONE with
+persistent FAILED. It checks that the worker delays with the gate free,
+and that the next NONE is due only after the full retry interval.
+
+After lower D0 succeeds, the host requires the saved PCI identity, BAR
+and Command checks in section 13.10 before restoring LINE. Delivery
+returns to LINE if it was live or its restoration was owed before Dx.
+A controller running polled after a watchdog notice stays polled. If
+its handler was retained through Dx, the host validates the header and
+arms the handler in D0 so the worker can finish containment.
+
+The driver uses its existing shutdown and system-only sleep paths, and
+its normal PnP stop and removal sequence. The former host stop and
+release for unsupported device suspend, its PnP admission and quiescence
+protocol, and generation-bound power publications were removed.
+
+When core resume stops a controller that is still present, the host
+runs the same final NONE sequence, even for a polled controller. The
+host retries once if the first answer is neither OK nor GONE. It reports
+a remaining failure before closing the ISR gate, draining any connected
+handler and closing the controller.
+
+Host checks cover controller defaults and explicit overrides, held power
+requests and completion order, the unsupported-suspend line drop and D0
+line return, and ISR claims around synchronized register OFF. Tree
+checks cover its three choices and /set routing. The INF checks require
+the default value in both
+templates, including the four-byte Windows 95 form. The XP poll-only
+rig writes `2` to the controller's driver key and checks the log for
+polling under that setting.

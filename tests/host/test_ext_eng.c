@@ -41,6 +41,7 @@ typedef int (*FARPROC)(void);
 #define KEY_READ 0x00020019UL
 #define KEY_QUERY_VALUE 1
 #define ERROR_NO_MORE_ITEMS 259
+#define REG_NONE 0
 #define REG_EXPAND_SZ 2
 #define FILE_SHARE_READ 1
 #define GENERIC_READ 0x80000000UL
@@ -1685,9 +1686,11 @@ static void step(int state, const char *format, ...)
         "The driver index could not be rebuilt after UAS INF rollback");
 }
 
+static int carriesTb;
+
 static int fixture_part_carried(int part)
 {
-    return part == INST_PART_UAS && carriesUas;
+    return part == INST_PART_UAS ? carriesUas : carriesTb && inst_part_carried(part);
 }
 
 static int file_exists(const char *path, DWORD *size)
@@ -3690,6 +3693,19 @@ static void refusal_out(const char *fmt, ...)
     out("%s", refusalText);
 }
 
+static int rdcu_inst_os_read(OSVERSIONINFOA *v)
+{
+    *v = osv;
+    return 1;
+}
+
+static int tbIntel, tbNhiPresent, tbAlone, tbPorts, tbPortKnown, upgTb;
+static int netBox = -1, sbState;
+static char tbIntelName[INST_ID_CHARS], tbNhiName[INST_ID_CHARS];
+static char *infKeep[INST_INF_COUNT];
+static INST_IDLIST infIds[INST_INF_COUNT];
+static void sb_read(void) { sbState = INST_SB_UNKNOWN; }
+
 #include "ext_eng_body.h"
 
 #define XHCIINST_VERSION XHCI_VER_STR
@@ -3733,7 +3749,19 @@ static int w95_pfw_read(const char *root, int *present)
     *present = 0;
     return 1;
 }
-static int w95_pfw_run(int mode) { (void)mode; return 0; }
+static INST_VSDFACTS w95PfwFacts;
+static int w95PfwRegistered;
+static int pfw_run(int mode);
+static int pfw_key_is_set(void) { return w95PfwRegistered; }
+static int vsd_facts(const int *d, int mode, INST_VSDFACTS *f,
+                     char *file, char *pend, size_t cap)
+{
+    (void)file; (void)pend; (void)cap;
+    CHECK(d == &pfwDesc && mode == INST_VSD_SELECTED,
+          "verify the selected RDCUPFW.VXD");
+    *f = w95PfwFacts;
+    return 1;
+}
 static void w95_changed(void) {}
 static void w95_out(const char *line) { out("%s", line); }
 static void w95_log(const char *line) { (void)line; }
@@ -9578,6 +9606,61 @@ static void test_offer_current(void)
           "unticking the offer invalidates the tag and starts a new copy");
 }
 
+#include "test_inst_net_args.h"
+
+static void test_net_switch_without_package(void)
+{
+    INST_TBNET plan;
+    int nt;
+
+    for (nt = 0; nt <= 1; nt++) {
+        package_fixture(nt ? "nt-x86" : "98-me", nt, INST_ARCH_X86, NULL);
+        if (nt) {
+            osv.dwMajorVersion = envNow.Major = 5;
+            osv.dwMinorVersion = envNow.Minor = 0;
+        } else {
+            osv.dwBuildNumber = 2222;
+        }
+        opts.NoTbNet = 1;
+        CHECK(check_package() && !haveNet, "/notbnet accepts a package without networking");
+        inst_tbnet_decide(INST_TBNET_WIRED, haveNet, 0, 0, -1, 0, 0, &plan);
+        CHECK(!plan.Enabled && !plan.Write, "no networking package means no setting write");
+        opts.NoTbNet = 0;
+        opts.Thunderbolt = opts.TbNet = 1;
+        CHECK(!check_package() && strstr(output,
+              "/tbnet: this package has no Thunderbolt networking driver for this system."),
+              "/tbnet refuses absent networking media with the approved message");
+    }
+}
+
+static void test_net_set_refusal(void)
+{
+    static const struct {
+        DWORD platform, major, minor;
+        const char *message;
+    } cases[] = {
+        { VER_PLATFORM_WIN32_WINDOWS, 4, 0, "/set RdcUsbCmNet: use /tbnet or /notbnet" },
+        { VER_PLATFORM_WIN32_NT, 3, 10, "/set RdcUsbCmNet: use /tbnet or /notbnet" },
+        { VER_PLATFORM_WIN32_NT, 4, 0, "/set RdcUsbCmNet: use /tbnet or /notbnet" },
+        { VER_PLATFORM_WIN32_WINDOWS, 4, 10, "/set RdcUsbCmNet: use /tbnet or /notbnet" },
+        { VER_PLATFORM_WIN32_NT, 5, 0, "/set RdcUsbCmNet: use /tbnet or /notbnet" }
+    };
+    char *joined[] = { "setup", "/set", "RdcUsbCmNet=1" };
+    char *split[] = { "setup", "/set", "rdcusbcmnet", "0" };
+    char err[160];
+    unsigned i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        osv.dwPlatformId = cases[i].platform;
+        osv.dwMajorVersion = cases[i].major;
+        osv.dwMinorVersion = cases[i].minor;
+        CHECK(inst_eng_parse(3, joined, err, sizeof(err)) &&
+              strcmp(err, cases[i].message) == 0, "network setting refusal matches the route");
+        CHECK(inst_eng_parse(4, split, err, sizeof(err)) &&
+              strcmp(err, cases[i].message) == 0, "split network setting has the same refusal");
+    }
+}
+
 static void test_nt_allclass_gate(void)
 {
     static const int kinds[] = { WWDM_SYS_NT3, WWDM_SYS_NT4 };
@@ -9628,6 +9711,53 @@ static void test_nt_allclass_gate(void)
     run_guard_give();
     memset(&ntwWindow, 0, sizeof(ntwWindow));
     instWindow = 0;
+}
+
+static void test_nt_network_switches(void)
+{
+    reset(1);
+    envNow.Minor = 51;
+    instWindow = 1;
+    instUnattended = 0;
+    opts.TbNet = opts.Force = 1;
+    CHECK(wwdm_gate(WWDM_SYS_NT3) < 0 && ntwWindow.Run.TbNet && ntwWindow.Run.Force &&
+          ntwWindow.Run.NoThunderbolt, "/tbnet alone cannot select a fresh CM on NT");
+    memset(&ntwWindow, 0, sizeof(ntwWindow));
+    opts.Thunderbolt = 1;
+    CHECK(wwdm_gate(WWDM_SYS_NT3) < 0 && ntwWindow.Run.TbNet &&
+          !ntwWindow.Run.NoThunderbolt, "/thunderbolt lets the NT plan select the CM");
+    memset(&ntwWindow, 0, sizeof(ntwWindow));
+    instWindow = 0;
+}
+
+static void test_w95_pfw_mailbox(void)
+{
+    flagFailed = flagSteps = flagRestart = 0;
+    memset(&w95PfwFacts, 0, sizeof(w95PfwFacts));
+    w95PfwFacts.Dest = INST_VF_FILE;
+    w95PfwFacts.Entry = INST_VE_ABSENT;
+    w95PfwRegistered = 1;
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_FAILED,
+             "an older registered VxD without the queued upgrade blocks networking");
+
+    flagFailed = 0;
+    flagRestart = 1;
+    w95PfwFacts.Entry = INST_VE_EXACT;
+    w95PfwFacts.Tmp = INST_VF_PENDING;
+    w95PfwFacts.PkgIsPending = 1;
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_RESTART,
+             "a registered old VxD with the package upgrade queued allows networking");
+
+    flagRestart = 0;
+    w95PfwFacts.Entry = INST_VE_ABSENT;
+    w95PfwFacts.Tmp = INST_VF_ABSENT;
+    w95PfwFacts.PkgIsPending = 0;
+    w95PfwFacts.PkgIsFile = 1;
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_DONE,
+             "the registered package VxD already in SYSTEM allows networking");
+    w95PfwRegistered = 0;
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_FAILED,
+             "the package VxD without static registration blocks networking");
 }
 
 static void test_w95_window(void)
@@ -15003,7 +15133,9 @@ int main(void)
     test_wizard_short_source();
     test_offer_current();
     test_uas_manual_steps();
+    test_net_set_refusal();
     test_nt_allclass_gate();
+    test_w95_pfw_mailbox();
     test_w95_window();
     test_select_all();
     test_audio_systems();
@@ -15082,6 +15214,10 @@ int main(void)
     test_98_ehci_offer();
     test_nusb_override();
     storage_plan_cases();
+    test_nt_network_switches();
+    test_net_switch_without_package();
+    test_inst_net_args();
+    test_tbnet_intel_cm();
     printf("test_ext_eng: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

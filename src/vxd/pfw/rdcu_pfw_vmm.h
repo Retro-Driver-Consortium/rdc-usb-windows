@@ -12,6 +12,8 @@
 #ifndef RDCU_PFW_VMM_H
 #define RDCU_PFW_VMM_H
 
+#include <stddef.h>
+
 /* VMM.H 5214-5237, struct VxD_Desc_Block, field for field. */
 typedef struct PFW_DDB {
     unsigned long Next;
@@ -37,6 +39,9 @@ typedef struct PFW_DDB {
     unsigned long Reserved2;
     unsigned long Reserved3;
 } PFW_DDB;
+
+typedef char PFW_DDB_REFERENCE_DATA_OFFSET[
+    offsetof(PFW_DDB, ReferenceData) == 0x2C ? 1 : -1];
 
 /* VMM.H 5203, DDK_VERSION under WIN40COMPAT: 4.00. Stamped 4.10, as xHCI98
  * has it, the image is not loaded by Windows 95 OSR2 (roadmap question 710;

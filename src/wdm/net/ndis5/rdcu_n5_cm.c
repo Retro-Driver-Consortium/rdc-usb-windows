@@ -42,15 +42,16 @@ VOID NetCmRelease(PNET_ADAPTER a)
 
 /* IRQL: PASSIVE_LEVEL. The service's enable (section 6.3): callbacks
  * may run from the moment Open returns. Takes no lock; none held by its
- * callers (netInitialize, netWorker). */
-NDIS_STATUS NetCmOpen(PNET_ADAPTER a)
+ * callers (netOpenInitial, netRetryOpen, netPowerOpen). Deferred E_STATE
+ * is logged only at exhaustion by the worker. */
+LONG NetCmOpen(PNET_ADAPTER a, BOOLEAN deferState)
 {
     XHCI_CM_NET_CALLBACKS cb;
     XHCI_CM_NET_CONFIG cfg;
     LONG status;
 
     if (!a->CmHeld || a->CmOpen) {
-        return NDIS_STATUS_SUCCESS;
+        return XHCI_CM_NET_OK;
     }
     cb.Size = sizeof(cb);
     cb.LinkChange = NetCbLinkChange;
@@ -60,13 +61,14 @@ NDIS_STATUS NetCmOpen(PNET_ADAPTER a)
     cfg.Size = sizeof(cfg);
     cfg.MaxFrame = a->MaxFrame;
     status = a->Cm.Open(a->Cm.Header.Context, &cb, a, &cfg);
-    if (status != XHCI_CM_NET_OK) {
+    NET_TRACE_EVENT("net.cm.open.status", status);
+    if (status == XHCI_CM_NET_OK) {
+        a->CmOpen = 1;
+        NetCmLog(a, "net.open", a->MaxFrame);
+    } else if (!deferState || status != XHCI_CM_NET_E_STATE) {
         NetCmLog(a, "net.open.fail", (ULONG)status);
-        return NDIS_STATUS_FAILURE;
     }
-    a->CmOpen = 1;
-    NetCmLog(a, "net.open", a->MaxFrame);
-    return NDIS_STATUS_SUCCESS;
+    return status;
 }
 
 /* IRQL: PASSIVE_LEVEL. Close waits until no callback runs or can start
@@ -81,6 +83,7 @@ VOID NetCmClose(PNET_ADAPTER a)
     }
     a->Cm.Close(a->Cm.Header.Context);
     a->CmOpen = 0;
+    NET_TRACE_EVENT("net.dp.cm.close", a->TxOk);
     NetCmLog(a, "net.close", a->TxOk);
 }
 

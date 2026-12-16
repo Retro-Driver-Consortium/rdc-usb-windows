@@ -7,9 +7,16 @@
 
 #include "xhci_xstat.h"
 
-#define HCD_PERF_VERSION 1UL
-#define HCD_PERF_LINES 24UL
-#define HCD_PERF_LINE_BYTES 224
+#define HCD_PERF_VERSION 2UL
+#define HCD_PERF_LINES 31UL
+#define HCD_PERF_LINE_BYTES 480
+
+#define HCD_PERF_STAMP_READS 64UL
+#define HCD_PERF_IU_COMMAND 0
+#define HCD_PERF_IU_STATUS  1
+#define HCD_PERF_IU_OUT     2
+#define HCD_PERF_IU_IN      3
+#define HCD_PERF_IU_COUNT   4
 
 typedef struct _HCD_PERF {
     ULONG OutLo, OutHi;
@@ -21,6 +28,23 @@ typedef struct _HCD_PERF {
     ULONG Discarded, Crossed;
 } HCD_PERF;
 
+typedef struct _HCD_PERF_URB {
+    XHCI_XSTAT_STAMP PieceSubmit, Dispatch, MapRequest, Map, Submit, Callback;
+    ULONG Kind;
+} HCD_PERF_URB;
+
+typedef struct _HCD_PERF_URB_TIME {
+    XHCI_XSTAT_TIME DispatchMap, MapSubmit, SubmitCallback, CallbackComplete;
+    XHCI_XSTAT_TIME Total;
+} HCD_PERF_URB_TIME;
+
+typedef struct _HCD_PERF_STAGES {
+    HCD_PERF_URB_TIME Urb[HCD_PERF_IU_COUNT];
+    XHCI_XSTAT_TIME DeferredMap, IsrDpc, Events;
+    ULONG MapsInline, MapsDeferred, MapDoneDpcs, StampTicks, StampReads;
+    ULONG Discarded, Crossed;
+} HCD_PERF_STAGES;
+
 typedef struct _HCD_PERF_CADENCE {
     ULONG LastActivity, LastWrite, Seen;
     ULONG Active, Changed, IdleWritten, Stopped;
@@ -29,6 +53,7 @@ typedef struct _HCD_PERF_CADENCE {
 
 typedef struct _HCD_PERF_REPORT {
     HCD_PERF Perf;
+    HCD_PERF_STAGES Stages;
     ULONG Bounced, Mode, Delivery, Reason, MsiMessages, MsiCapability;
     ULONG ImodRequested, ImodInterval, ImodReadback, ImodStatus;
     ULONG Promoted, Pipelined, Tds, BigTds, TdMaxTrbs;
@@ -93,10 +118,24 @@ static void HcdPerfAdd64(ULONG *lo, ULONG *hi, ULONG value)
     }
 }
 
-/* The same stamp rules as XhciXstatInterval. Freeze the accepted samples
- * together at the count's limit so the sum still describes that count. */
-static void HcdPerfInterval(HCD_PERF *p, const XHCI_XSTAT_STAMP *from,
-                            const XHCI_XSTAT_STAMP *to)
+/* Freeze count, sum and max together at the count's limit.
+ * IRQL: any; caller serializes the destination. */
+static void HcdPerfSample(XHCI_XSTAT_TIME *t, ULONG value)
+{
+    if (t->Count != 0xFFFFFFFFUL) {
+        t->Count++;
+        HcdPerfAdd64(&t->SumLo, &t->SumHi, value);
+        if (value > t->Max) {
+            t->Max = value;
+        }
+    }
+}
+
+/* The same stamp rules as XhciXstatInterval.
+ * IRQL: any; caller serializes the destination and rejection counters. */
+static void HcdPerfMeasure(XHCI_XSTAT_TIME *t, ULONG *discarded,
+                           ULONG *crossed, const XHCI_XSTAT_STAMP *from,
+                           const XHCI_XSTAT_STAMP *to)
 {
     ULONG lo, hi;
 
@@ -104,23 +143,79 @@ static void HcdPerfInterval(HCD_PERF *p, const XHCI_XSTAT_STAMP *from,
         return;
     }
     if (from->Cpu != to->Cpu) {
-        p->Crossed++;
+        (*crossed)++;
         return;
     }
     lo = to->Lo - from->Lo;
     hi = to->Hi - from->Hi - (to->Lo < from->Lo);
     if (hi != 0 || lo > XHCI_XSTAT_INTERVAL_MAX) {
-        p->Discarded++;
+        (*discarded)++;
         return;
     }
-    if (p->Service.Count == 0xFFFFFFFFUL) {
-        return;
+    HcdPerfSample(t, lo);
+}
+
+/* IRQL: any; caller serializes the performance counters. */
+static void HcdPerfInterval(HCD_PERF *p, const XHCI_XSTAT_STAMP *from,
+                            const XHCI_XSTAT_STAMP *to)
+{
+    HcdPerfMeasure(&p->Service, &p->Discarded, &p->Crossed, from, to);
+}
+
+/* UAS commands use the streamless pipe and status reads use a 288-byte
+ * buffer. Other short bulk requests can match these candidates as well.
+ * IRQL: any; value arguments, no lock needed. */
+static ULONG HcdPerfIuKind(ULONG in, ULONG stream, ULONG length)
+{
+    if (in) {
+        return length <= 288UL ? HCD_PERF_IU_STATUS : HCD_PERF_IU_IN;
     }
-    p->Service.Count++;
-    HcdPerfAdd64(&p->Service.SumLo, &p->Service.SumHi, lo);
-    if (lo > p->Service.Max) {
-        p->Service.Max = lo;
+    return stream == 0 && length <= 64UL ? HCD_PERF_IU_COMMAND : HCD_PERF_IU_OUT;
+}
+
+/* IRQL: any; caller serializes the destination. */
+static void HcdPerfRecordUrb(HCD_PERF_STAGES *p, const HCD_PERF_URB *u,
+                             const XHCI_XSTAT_STAMP *complete)
+{
+    HCD_PERF_URB_TIME *t;
+
+    t = &p->Urb[u->Kind];
+    HcdPerfMeasure(&t->DispatchMap, &p->Discarded, &p->Crossed,
+                   &u->Dispatch, &u->Map);
+    HcdPerfMeasure(&t->MapSubmit, &p->Discarded, &p->Crossed,
+                   &u->Map, &u->Submit);
+    HcdPerfMeasure(&t->SubmitCallback, &p->Discarded, &p->Crossed,
+                   &u->Submit, &u->Callback);
+    HcdPerfMeasure(&t->CallbackComplete, &p->Discarded, &p->Crossed,
+                   &u->Callback, complete);
+    HcdPerfMeasure(&t->Total, &p->Discarded, &p->Crossed,
+                   &u->Dispatch, complete);
+}
+
+/* The DPC arguments carry the low count and tagged high bits plus CPU.
+ * The interval bound fits in one low word; the 23 high bits disambiguate
+ * wrap without needing shared storage at DIRQL. IRQL: any; no lock. */
+static ULONG HcdPerfPackIsr(const XHCI_XSTAT_STAMP *isr)
+{
+    if ((isr->Lo | isr->Hi) == 0) {
+        return 0;
     }
+    return 0x80000000UL | ((isr->Hi & 0x007FFFFFUL) << 8) | isr->Cpu;
+}
+
+/* IRQL: any; caller owns the stamps, no lock needed. */
+static void HcdPerfUnpackIsr(XHCI_XSTAT_STAMP *isr, ULONG lo, ULONG packed,
+                             const XHCI_XSTAT_STAMP *dpc)
+{
+    ULONG hi;
+
+    hi = (packed >> 8) & 0x007FFFFFUL;
+    isr->Lo = lo;
+    isr->Hi = (dpc->Hi & 0xFF800000UL) | hi;
+    if (hi > (dpc->Hi & 0x007FFFFFUL)) {
+        isr->Hi -= 0x00800000UL;
+    }
+    isr->Cpu = packed & 0xFFUL;
 }
 
 /* A quotient bounded to a ULONG, without a compiler's 64-bit helper. */
@@ -161,12 +256,13 @@ static ULONG HcdPerfPerMs(const XHCI_XSTAT *s)
     return hi < ms ? HcdPerfDivide(lo, hi, ms) : 0;
 }
 
-static ULONG HcdPerfUs(ULONG ticks, ULONG perMs)
+/* Split the product so the scale (at most 10000) needs no 64-bit helper. */
+static ULONG HcdPerfScale(ULONG ticks, ULONG perMs, ULONG unitsPerMs)
 {
     ULONG low, high, lo;
 
-    low = (ticks & 0xFFFFUL) * 1000UL;
-    high = (ticks >> 16) * 1000UL;
+    low = (ticks & 0xFFFFUL) * unitsPerMs;
+    high = (ticks >> 16) * unitsPerMs;
     lo = low + (high << 16);
     return HcdPerfDivide(lo, (high >> 16) + (lo < low), perMs);
 }
@@ -227,8 +323,8 @@ static void HcdPerfTime(HCD_PERF_WRITER *w, const char *name,
     avg = t->Count == 0 ? 0 : HcdPerfDivide(t->SumLo, t->SumHi, t->Count);
     max = t->Max;
     if (perMs != 0) {
-        avg = HcdPerfUs(avg, perMs);
-        max = HcdPerfUs(max, perMs);
+        avg = HcdPerfScale(avg, perMs, 1000UL);
+        max = HcdPerfScale(max, perMs, 1000UL);
     }
     HcdPerfText(w, name);
     HcdPerfField(w, ": count=", t->Count);
@@ -273,8 +369,13 @@ static void HcdPerfLine(const HCD_PERF_REPORT *r, ULONG line, char *out,
         "none", "line interrupt", "polled", "MSI", "MSI-X",
         "message interrupt (capability unread)"
     };
+    static const char *const iu[] = {
+        "Command candidate", "Status candidate", "Data OUT", "Data IN"
+    };
     HCD_PERF_WRITER w;
-    ULONG i;
+    const HCD_PERF_URB_TIME *t;
+    const HCD_PERF_STAGES *p;
+    ULONG i, stampTenths;
 
     if (cap == 0) {
         return;
@@ -294,6 +395,20 @@ static void HcdPerfLine(const HCD_PERF_REPORT *r, ULONG line, char *out,
         HcdPerfText(&w, "Chunks per bulk URB ");
         HcdPerfText(&w, chunks[i]);
         HcdPerfField(&w, ": ", r->Xstat.ChunkHist[i]);
+        return;
+    }
+    p = &r->Stages;
+    if (line >= 25 && line < 25 + HCD_PERF_IU_COUNT) {
+        i = line - 25;
+        t = &p->Urb[i];
+        HcdPerfText(&w, "Bulk timing ");
+        HcdPerfText(&w, iu[i]);
+        HcdPerfTime(&w, "; dispatch to map", &t->DispatchMap, r->PerMs);
+        HcdPerfTime(&w, "; map to core submit", &t->MapSubmit, r->PerMs);
+        HcdPerfTime(&w, "; core submit to callback", &t->SubmitCallback, r->PerMs);
+        HcdPerfTime(&w, "; callback to IoCompleteRequest", &t->CallbackComplete,
+                    r->PerMs);
+        HcdPerfTime(&w, "; dispatch to IoCompleteRequest", &t->Total, r->PerMs);
         return;
     }
     switch (line) {
@@ -363,6 +478,38 @@ static void HcdPerfLine(const HCD_PERF_REPORT *r, ULONG line, char *out,
         HcdPerfField(&w, " 257=", r->Td257);
         HcdPerfField(&w, " 512=", r->Td512);
         HcdPerfField(&w, " 513=", r->Td513);
+        break;
+    case 29:
+        HcdPerfField(&w, "Bulk timing DMA grants: inline=", p->MapsInline);
+        HcdPerfField(&w, " deferred=", p->MapsDeferred);
+        HcdPerfTime(&w, "; deferred request to execute", &p->DeferredMap, r->PerMs);
+        break;
+    case 30:
+        HcdPerfTime(&w, "Bulk timing ISR to DPC", &p->IsrDpc, r->PerMs);
+        HcdPerfField(&w, "; transfer events per ISR DPC: count=", p->Events.Count);
+        HcdPerfText(&w, " sum=");
+        HcdPerfNumber(&w, p->Events.SumLo, p->Events.SumHi);
+        HcdPerfField(&w, " avg=", p->Events.Count
+                     ? HcdPerfDivide(p->Events.SumLo, p->Events.SumHi, p->Events.Count)
+                     : 0);
+        HcdPerfField(&w, " max=", p->Events.Max);
+        HcdPerfField(&w, "; MapDoneDpc runs=", p->MapDoneDpcs);
+        break;
+    case 31:
+        HcdPerfField(&w, "Bulk timing stamp estimate: samples=", p->StampReads);
+        if (r->PerMs != 0) {
+            stampTenths = HcdPerfScale(p->StampTicks, r->PerMs, 10000UL);
+            HcdPerfField(&w, " avg=", stampTenths / 10UL);
+            HcdPerfField(&w, ".", stampTenths % 10UL);
+            HcdPerfField(&w, " us (", p->StampTicks);
+            HcdPerfText(&w, " TSC counts)");
+        } else {
+            HcdPerfField(&w, " avg=", p->StampTicks);
+            HcdPerfText(&w, " TSC counts");
+        }
+        HcdPerfText(&w, "; CPUID serializes before RDTSC and can cause a VM exit");
+        HcdPerfField(&w, "; discarded=", p->Discarded);
+        HcdPerfField(&w, " crossed processors=", p->Crossed);
         break;
     }
 }

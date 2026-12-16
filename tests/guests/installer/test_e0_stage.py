@@ -78,7 +78,7 @@ class StageHelper(unittest.TestCase):
                     ('answered', ['seen', r'typed C:\SYS', r'accepted C:\SYS']),
                     ('skipped', ['seen', 'skipped']),
                     ('none', [])):
-                watcher = Mock(usbd_prompt=state, usbd_copy_events=events)
+                watcher = Mock(usbd_prompt=state, usbd_copy_events=events, copy_skips=[])
                 e0.track_usbd(watcher)
                 e0.track_usbd(watcher)
                 self.assertTrue(watcher.watch_usbd)
@@ -104,6 +104,13 @@ class StageHelper(unittest.TestCase):
                            '--e0cm', str(self.e0cm)])):
             self.assertEqual(old_tbnet.main(), 0)
         self.assertEqual(json.loads((work / 'result.json').read_text())['e0help_sha256'], self.digest)
+
+    def test_legacy_nt_networking_leg_is_retired(self):
+        with (patch.object(sys, "argv", ["old_tbnet.py", "--system", "nt40"]),
+              patch("sys.stderr")):
+            with self.assertRaises(SystemExit) as error:
+                old_tbnet.main()
+        self.assertEqual(error.exception.code, 2)
 
     def test_usbd_presence_is_read_from_the_preinstall_serial_line(self):
         reader = object.__new__(run_e0.Reading)

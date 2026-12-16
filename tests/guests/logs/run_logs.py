@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'matrix'))
 sys.path.insert(0, os.path.join(HERE, '..', 'tree'))
 import run_matrix as rm    # noqa: E402
 import run_tree as rt      # noqa: E402
+from rigcore import tree_report  # noqa: E402
 
 L_GUEST = os.path.join(HERE, 'guest')
 
@@ -77,31 +78,23 @@ class Logs(rt.Tree):
 # ---------------------------------------------------------------- check
 
 def section(text):
-    """The report's "RDC USB driver log" section, as the device report
-    nests it ("Driver log (rdcuxhci)", each line behind "| "): its lines
-    with that prefix taken off."""
-    lines = text.replace('\r', '').split('\n')
-    for i, l in enumerate(lines):
-        k = l.find('RDC USB driver log')
-        if k < 0 or '|' not in l[:k]:
-            continue
-        pre = l[:k]
-        out = [l[k:]]
-        for m in lines[i + 1:]:
-            if not m.startswith(pre.rstrip()):
-                break
-            out.append(m[len(pre):] if m.startswith(pre) else '')
-        return out
+    """The xHCI driver's log as a list of lines."""
+    part = tree_report.controller_part(text)
+    if part is None:
+        return tree_report.nested_log(text, tree_report.XHCI_LOG).splitlines()
+    for entry in tree_report.CONTROLLER_ENTRY.split(part):
+        match = re.search(r'(?m)^' + tree_report.XHCI_LOG + r'\r?$', entry)
+        if match:
+            return entry[match.start():].splitlines()
     return []
 
 
 def log_lines(sec):
-    """The records under "Log (... records ...):" in the section: the
-    lines shaped as a record, the notes in brackets left out."""
+    """The records under either renderer's ring heading."""
     out = []
     on = False
     for l in sec:
-        if l.startswith('  Log ('):
+        if l.startswith('  Log (') or l == "  The controller's log, oldest first:":
             on = True
             continue
         if on and RECORD.match(l.strip()):
@@ -149,12 +142,13 @@ def check(a):
                 say('  report: NOT READ: missing or unreadable driver-log section (%d bytes)' % len(rep))
                 sec = None
             for l in (sec or []):
-                if re.match(r'\s+(Build|Version|Recording|RdcUsbLogVerbosity|Level 4|\(RdcUsbLogDebugView|\(empty|Log \(|\(\d+ of \d+ nonzero)', l):
+                if re.match(r'\s+(Build|Version|Recording|RdcUsbLogVerbosity|Level:|Level 4|Text ring:|'
+                            r'\(RdcUsbLogDebugView|\(empty|Log \(|\(\d+ of \d+ nonzero)', l):
                     say('  report: ' + l.strip())
             if sec:
                 say('  report: %d log records shown; PORTSC table in the file: %s; channel refused (status 6): %s' % (
                     len(log_lines(sec)), 'yes' if re.search(r'^\s+port\s+PORTSC', text, re.M) else 'no',
-                    'yes' if 'status 6' in text else 'no'))
+                    'yes' if any('status 6' in line for line in sec) else 'no'))
                 addr = [l for l in log_lines(sec) if ADDRESS.match(l)]
                 say('  report: %d log records of the address labels, first: %s' % (len(addr), addr[:4]))
         dvl = files.get('DV%s.LOG' % name)

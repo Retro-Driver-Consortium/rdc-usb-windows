@@ -18,10 +18,25 @@
 typedef unsigned long  RDCU_EHCI_U32;
 typedef unsigned char  RDCU_EHCI_U8;
 
+/* Read-only MMIO window identity checks (record 0052). IRQL: any;
+   no lock required. */
+int RdcuEhciOhciRevisionOk(RDCU_EHCI_U32 Revision);
+int RdcuEhciOhciPortsOk(RDCU_EHCI_U32 RhDescriptorA);
+int RdcuEhciCapsOk(RDCU_EHCI_U32 CapHeader);
+
+typedef RDCU_EHCI_U32 (*RDCU_EHCI_READ32)(void *Window, RDCU_EHCI_U32 Offset);
+/* Probe a mapped OHCI or EHCI window. PciId is the PCI header dword 00h
+   (vendor low, device high). On failure Report holds the header,
+   zero for a short window, or 480000xxh for the last OHCI descriptor's
+   port count xxh. IRQL and locking follow the read callback. */
+int RdcuEhciProbeWindow(RDCU_EHCI_U32 Type, RDCU_EHCI_U32 PciId, void *Window,
+                       RDCU_EHCI_U32 Length, RDCU_EHCI_READ32 Read, RDCU_EHCI_U32 *Report);
+
 /* Record 0081: unsigned VMM lifecycle order, not a bit test. IRQL: any;
    no lock required. NT never waits for the VMM lifecycle. Hold is the
    QEMU-only override; the release caller always passes zero. */
 int RdcuEhciTakeOverWait(RDCU_EHCI_U32 Vmm, RDCU_EHCI_U32 InitState, RDCU_EHCI_U32 Hold);
+RDCU_EHCI_U32 RdcuEhciQuietPace(int Pending, RDCU_EHCI_U32 NormalMs);
 
 /* The class code of an EHCI controller, the top three bytes of the dword
    at offset 08h of its configuration header (PCI Local Bus 2.x, the Class
@@ -551,6 +566,7 @@ int RdcuEhciDormantStart(int Dormant, RDCU_EHCI_U32 Waited, RDCU_EHCI_U32 Bound)
 #define RDCU_EHCI_R_NODEV           (-5)
 #define RDCU_EHCI_R_BUSY            (-9)
 #define RDCU_EHCI_R_DMAKEPT         (-10)
+#define RDCU_EHCI_R_NOT_SUPPLIED    (-11)
 #define RDCU_EHCI_R_LOST            (-12)
 
 /*
@@ -737,12 +753,11 @@ int RdcuEhciStartNextHere(int Path, int Place);
  *
  *  STEP_SYNC        KeSynchronizeExecution with the FDO's interrupt, where
  *                   one is connected
+ *  STEP_DROP_LINE   mask and disconnect a connected line before lowering
  *  STEP_LOG         the answer logged as unexpected
- *  STEP_STOP_GONE   UsbStopController(hc, TRUE): no register read
- *  STEP_DISCONNECT  the interrupt disconnected and waited out, where one is
- *                   connected
- *  STEP_RELEASE     UsbReleaseController; the core's memory kept unless it
- *                   answers USB_OK
+ *  STEP_STOP_GONE   HcStop as gone, including the interrupt disconnect
+ *  STEP_RELEASE     HcRelease after disconnect and close; the core's memory
+ *                   kept unless it answers USB_OK
  *  STEP_LOWER       PoSetPowerState with the low state, PoStartNextPowerIrp,
  *                   the request passed down: the state lowered
  *
@@ -758,7 +773,7 @@ int RdcuEhciStartNextHere(int Path, int Place);
 #define RDCU_EHCI_STEP_SYNC         1
 #define RDCU_EHCI_STEP_LOG          2
 #define RDCU_EHCI_STEP_STOP_GONE    3
-#define RDCU_EHCI_STEP_DISCONNECT   4
+#define RDCU_EHCI_STEP_DROP_LINE   4
 #define RDCU_EHCI_STEP_RELEASE      5
 #define RDCU_EHCI_STEP_LOWER        6
 
@@ -830,30 +845,20 @@ int RdcuEhciHeaderCheck(RDCU_EHCI_U32 StartBar, RDCU_EHCI_U32 StartCmd, RDCU_EHC
 /*
  * The restart after USB_ERR_LOST, or of a controller stopped for the sleep
  * (section 5.4.4, step 6; question 294): the next stage after a stage's
- * answer, the flags of its outcome added to *Flags. The interrupt's
- * disconnect has no answer; Result is the core's status for the release
- * and the start, and RDCU_EHCI_R_OK or not for the connection.
+ * answer, the flags of its outcome added to *Flags. Result is the
+ * controller's status for the release and the start.
  *
- *  RS_DISCONNECT  the interrupt disconnected and waited out, where one is
- *                 connected; then RELEASE
- *  RS_RELEASE     UsbReleaseController: USB_OK, then START; USB_ERR_DMAKEPT,
+ *  RS_RELEASE     HcRelease after disconnect and close: USB_OK, then START; USB_ERR_DMAKEPT,
  *                 DONE with F_KEEP and F_REPORT; any other answer (not
  *                 expected after a stop), DONE with F_LOG, F_KEEP and
  *                 F_REPORT
- *  RS_START       UsbStartController: USB_OK, then CONNECT; a failure, DONE
- *                 with F_REPORT (the memory kept where the core marked the
- *                 controller kept: the caller reads DmaKept)
- *  RS_CONNECT     the interrupt connected again, where the start chose one:
- *                 done, then DONE; a failure, STOP with F_LOG and F_REPORT
- *  RS_STOP        UsbStopController(hc, FALSE) then UsbReleaseController,
- *                 the memory kept unless it answers USB_OK; then DONE
+ *  RS_START       HcStart connects first where possible. On failure it
+ *                 handles the disconnect and close, then DONE with F_REPORT
+ *                 (the caller reads DmaKept). On success, DONE.
  *  RS_DONE        the end
  */
-#define RDCU_EHCI_RS_DISCONNECT     1
 #define RDCU_EHCI_RS_RELEASE        2
 #define RDCU_EHCI_RS_START          3
-#define RDCU_EHCI_RS_CONNECT        4
-#define RDCU_EHCI_RS_STOP           5
 #define RDCU_EHCI_RS_DONE           6
 
 int RdcuEhciRestartStep(int Stage, int Result, RDCU_EHCI_U32 *Flags);
@@ -881,8 +886,8 @@ RDCU_EHCI_U32 RdcuEhciPmCap(const RDCU_EHCI_U8 *Hdr, RDCU_EHCI_U32 Len);
  * is the OHCI core's (hcohci.c, read at its start; rdc-usb-core record
  * 0009), read on every system since the image reads its one list on each
  * (design record 0052, section 5.4). Not here, and so
- * answered with the core's own default: the core's RdcUsbMaxPciBus and
- * RdcUsbUseInterrupts (rdcu_ehci_os.c says why); RdcUsbAmdSmbusRev is
+ * answered with the core's own default: RdcUsbMaxPciBus. The host uses
+ * RdcUsbInterruptMode to choose RDCU_START.IrqMode. RdcUsbAmdSmbusRev is
  * answered from the machine, not the registry (section 3.5).
  * RdcUsbForceBulkOnly and RdcUsbBulkOnlyOwnId are this host's own, never
  * asked by the core: the inputs of a storage drive's transport (design
@@ -898,8 +903,9 @@ RDCU_EHCI_U32 RdcuEhciPmCap(const RDCU_EHCI_U8 *Hdr, RDCU_EHCI_U32 Len);
     X("RdcUsbHubMultiTt")           \
     X("RdcUsbOhciOutPackets")       \
     X("RdcUsbForceBulkOnly")        \
-    X("RdcUsbBulkOnlyOwnId")
-#define RDCU_EHCI_SETTING_COUNT     8
+    X("RdcUsbBulkOnlyOwnId")        \
+    X("RdcUsbInterruptMode")
+#define RDCU_EHCI_SETTING_COUNT     9
 
 /*
  * Row 0, RdcUsbLogVerbosity, is a level of the one logging scale
@@ -911,6 +917,37 @@ RDCU_EHCI_U32 RdcuEhciPmCap(const RDCU_EHCI_U8 *Hdr, RDCU_EHCI_U32 Len);
  * as 2 (RdcuEhciDebugLevel).
  */
 #define RDCU_EHCI_ROW_LOG           0
+#define RDCU_EHCI_ROW_INTERRUPT_MODE 8
+
+/* The WDM interrupt descriptor values, checked against the kit in pnp.c. */
+#define RDCU_EHCI_INT_LATCHED      1U
+#define RDCU_EHCI_INT_SHARE_SHARED 3U
+
+/* Record 0023, section 13.10. */
+#define RDCU_EHCI_IRQ_LOOK_MS 100UL
+
+typedef struct {
+    unsigned Looks;
+    RDCU_EHCI_U32 FirstMs;
+    RDCU_EHCI_U32 FirstDone;
+    RDCU_EHCI_U32 PrevDone;
+} RDCU_EHCI_IRQ_STALE;
+
+/* IRQL: any; no lock required. */
+RDCU_EHCI_U32 RdcuEhciIrqDefault(int Present, RDCU_EHCI_U32 Value,
+                              RDCU_EHCI_U32 Type);
+RDCU_EHCI_U32 RdcuEhciIrqMode(RDCU_EHCI_U32 Preference, int Granted, int Message);
+void RdcuEhciIrqParameters(unsigned Flags, unsigned Share, int *Latched, int *Shared);
+RDCU_EHCI_U32 RdcuEhciIrqStartMode(int Connected);
+int RdcuEhciIrqArmAt(RDCU_EHCI_U32 Step, int Connected);
+int RdcuEhciIrqSyncNeeded(int Connected);
+int RdcuEhciIrqDisconnectOwed(int Connected, int Polled);
+int RdcuEhciIrqLineActive(int Connected, int Polled, int Suspended, int Cancelled);
+
+/* IRQL: any; caller serializes access to Look. */
+int RdcuEhciIrqStale(RDCU_EHCI_IRQ_STALE *Look, RDCU_EHCI_U32 PrevClaims,
+                    RDCU_EHCI_U32 Claims, int HaveDone, RDCU_EHCI_U32 Done,
+                    RDCU_EHCI_U32 NowMs);
 
 /* The UsbDebugLevel for row 0 as read: Present 0 the default level's.
  * IRQL: any. */
@@ -975,6 +1012,8 @@ int RdcuEhciHcIsOwned(RDCU_EHCI_U32 ClassReg, RDCU_EHCI_U32 Bar0, RDCU_EHCI_U32 
  * 0052, section 5.2). 0 for any other size, a memory row, a free row or a
  * row shorter than Size. IRQL: any.
  */
+RDCU_EHCI_U32 RdcuEhciPackPortWindow(RDCU_EHCI_U32 Base, RDCU_EHCI_U32 Length);
+int RdcuEhciPackedPortContains(RDCU_EHCI_U32 Row, RDCU_EHCI_U32 Port, RDCU_EHCI_U32 Size);
 int RdcuEhciPortInWindow(RDCU_EHCI_U32 Port, RDCU_EHCI_U32 Size,
                          const RDCU_EHCI_U32 *Starts, const RDCU_EHCI_U32 *Lens,
                          const RDCU_EHCI_U8 *Kinds, RDCU_EHCI_U32 Count);

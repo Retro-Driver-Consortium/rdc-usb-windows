@@ -30,6 +30,10 @@ The report lists nonzero counters only, so a counter it does not list is 0.
 import json
 import os
 import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from rigcore import tree_report
 
 # What a case should show: counter -> value, or a test word for the
 # timer's requests: 'paired' (at least one hold, each given back but the
@@ -102,7 +106,8 @@ def counters(text):
     counter the report does not list (it lists nonzero ones only)."""
     out = dict((n, 0) for n in NAMES)
     seen = set()
-    for line in text.splitlines():
+    part = tree_report.controller_part(text)
+    for line in (text if part is None else part).splitlines():
         m = re.match(r'^[\s|]*([A-Za-z][A-Za-z0-9]+)\s+(\d+)\s*$', line)
         if m and m.group(1) in out and m.group(1) not in seen:
             out[m.group(1)] = int(m.group(2))

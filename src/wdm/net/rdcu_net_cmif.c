@@ -21,6 +21,12 @@
 #endif
 #include "rdcu_net_cmif.h"
 
+#if defined(_M_IX86) && defined(XHCI_FLAVOUR_QEMU) && defined(NDIS50_MINIPORT)
+#define netCmIfTrace(label, value) netEarlyTrace(label, value)
+#else
+#define netCmIfTrace(label, value) ((VOID)0)
+#endif
+
 static const GUID netCmGuid = XHCI_CM_NET_GUID_INIT;
 
 /* The destination volatile: an optimising compiler (WDK 7.1's cl 15 at
@@ -67,8 +73,11 @@ static NTSTATUS netCmIfAsk(PDEVICE_OBJECT Lower, BOOLEAN ioctl,
     NTSTATUS status;
 
     netCmIfZero(got, sizeof(*got));
+    netCmIfTrace(ioctl ? "net.cm.ioctl.target" : "net.cm.qi.target", (ULONG)Lower);
     irp = IoAllocateIrp(Lower->StackSize, FALSE);
     if (irp == NULL) {
+        netCmIfTrace(ioctl ? "net.cm.ioctl.final" : "net.cm.qi.final",
+                     (ULONG)STATUS_INSUFFICIENT_RESOURCES);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
@@ -99,6 +108,8 @@ static NTSTATUS netCmIfAsk(PDEVICE_OBJECT Lower, BOOLEAN ioctl,
     next->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR |
                     SL_INVOKE_ON_CANCEL;
     status = IoCallDriver(Lower, irp);
+    netCmIfTrace(ioctl ? "net.cm.ioctl.immediate" : "net.cm.qi.immediate",
+                 (ULONG)status);
     if (status == STATUS_PENDING) {
         /* Windows 98 can return from the wait unsatisfied
          * (docs/usb-xhci-info/win98-wdm.md): wait again after 1 ms. */
@@ -109,6 +120,10 @@ static NTSTATUS netCmIfAsk(PDEVICE_OBJECT Lower, BOOLEAN ioctl,
         }
     }
     status = irp->IoStatus.Status;
+    netCmIfTrace(ioctl ? "net.cm.ioctl.final" : "net.cm.qi.final", (ULONG)status);
+    /* An unanswered IOCTL can leave the caller's size and version intact. */
+    netCmIfTrace(ioctl ? "net.cm.ioctl.ver" : "net.cm.qi.ver", got->Header.Version);
+    netCmIfTrace(ioctl ? "net.cm.ioctl.size" : "net.cm.qi.size", got->Header.Size);
     IoFreeIrp(irp);
     return status;
 }
@@ -137,7 +152,7 @@ NTSTATUS NetCmIfAcquire(PDEVICE_OBJECT Lower, PXHCI_CM_NET_INTERFACE Iface,
             /* Answered by something that filled no table: nothing held. */
             status = STATUS_NOT_SUPPORTED;
         }
-        if (status == STATUS_INSUFFICIENT_RESOURCES) {
+        if (status == STATUS_INSUFFICIENT_RESOURCES || status == STATUS_NO_SUCH_DEVICE) {
             return status;
         }
         status = netCmIfAsk(Lower, TRUE, &got);

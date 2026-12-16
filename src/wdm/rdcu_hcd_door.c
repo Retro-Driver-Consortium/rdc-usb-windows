@@ -97,6 +97,19 @@ XHCI_C_ASSERT(door_perf_crossed,
               XHCI_FIELD_OFFSET(HCD_PERF, Crossed) ==
                   (HCD_PERF_SNAP_CROSSED - 2) * sizeof(ULONG));
 
+XHCI_C_ASSERT(door_perf_timing_words,
+              sizeof(HCD_PERF_STAGES) ==
+                  (HCD_PERF_SNAP_WORDS - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_timing_map,
+              XHCI_FIELD_OFFSET(HCD_PERF_STAGES, DeferredMap) ==
+                  (HCD_PERF_SNAP_MAP - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_timing_isr,
+              XHCI_FIELD_OFFSET(HCD_PERF_STAGES, IsrDpc) ==
+                  (HCD_PERF_SNAP_ISR - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
+XHCI_C_ASSERT(door_perf_timing_events,
+              XHCI_FIELD_OFFSET(HCD_PERF_STAGES, Events) ==
+                  (HCD_PERF_SNAP_EVENTS - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
+
 /* rdcu_perf.h takes the core's speed classes and transfer types. */
 XHCI_C_ASSERT(door_perf_low, RDCU_PERF_BUS_LOW == XHCI_SPEED_LOW);
 XHCI_C_ASSERT(door_perf_full, RDCU_PERF_BUS_FULL == XHCI_SPEED_FULL);
@@ -692,23 +705,11 @@ VOID HcdDoorGateLeave(PHCD_CONTROLLER hc)
     (VOID)KeSetEvent(&hc->DoorGate, IO_NO_INCREMENT, FALSE);
 }
 
-/*
- * The controller's names, at every successful start: the door's
- * \DosDevices name (HCD<n> on 98 SE and ME, RDCUXHC<k> on NT) to the
- * FDO's name and, on 2000, XP and XP x64, the alias HCD<m> to the door's
- * name - the door's from 0 up, the alias from HCD9 down, above the
- * numbers usbport takes (rdcu_dname.h) - each at its first free number
- * (hcdNameMake), made once and kept until the remove (a Windows 98
- * disable is a stop with no remove, and its re-enable a start); the host
- * controller interface enabled; and SymbolicName written, the door's
- * name. The alias names a link, not the FDO: on 2000 a create of HCD<m>
- * by another stack after this one holds it leaves its reference on the
- * alias's link, which keeps nothing of this driver's. IRQL: PASSIVE_LEVEL.
- * Called after HcdStartController has let the door gate go, with no lock
- * held; takes none itself: hcdNameMake's claims take hcdNameLock and let it
- * go, as XhciLogNote does the controller lock.
- */
-VOID HcdDoorControllerStart(PHCD_CONTROLLER hc)
+/* The door's \DosDevices names and the alias, each made once.
+ * IRQL: PASSIVE_LEVEL. No lock held; takes none itself (hcdNameMake's
+ * claims take hcdNameLock and let it go, as XhciLogNote does the
+ * controller lock). */
+static VOID hcdDoorNames(PHCD_CONTROLLER hc)
 {
     WCHAR target[40];
     WCHAR door[40];
@@ -730,6 +731,27 @@ VOID HcdDoorControllerStart(PHCD_CONTROLLER hc)
                                                ? hc->HcdAliasIndex
                                                : 0xFFFFFFFFUL);
     }
+}
+
+/*
+ * The controller's names, at every successful start: the door's
+ * \DosDevices name (HCD<n> on 98 SE and ME, RDCUXHC<k> on NT) to the
+ * FDO's name and, on 2000, XP and XP x64, the alias HCD<m> to the door's
+ * name - the door's from 0 up, the alias from HCD9 down, above the
+ * numbers usbport takes (rdcu_dname.h) - each at its first free number
+ * (hcdNameMake), made once and kept until the remove (a Windows 98
+ * disable is a stop with no remove, and its re-enable a start); the host
+ * controller interface enabled; and SymbolicName written, the door's
+ * name. The alias names a link, not the FDO: on 2000 a create of HCD<m>
+ * by another stack after this one holds it leaves its reference on the
+ * alias's link, which keeps nothing of this driver's. IRQL: PASSIVE_LEVEL.
+ * Called after HcdStartController has let the door gate go, with no lock
+ * held; takes none itself. The names are made by hcdDoorNames, which a
+ * failed start on 98 SE and ME calls too (HcdDoorControllerFailed).
+ */
+VOID HcdDoorControllerStart(PHCD_CONTROLLER hc)
+{
+    hcdDoorNames(hc);
     hcdInterfaceOn(hc->Pdo, &hcdGuidHostController, &hc->HcInterface,
                    &hc->HcInterfaceOn);
     if (hc->HcdLinkMade) {
@@ -738,6 +760,26 @@ VOID HcdDoorControllerStart(PHCD_CONTROLLER hc)
     XhciLogNote(&hc->Core->Hc, "door.hcd", hc->HcdLinkMade ? hc->HcdIndex
                                                      : 0xFFFFFFFFUL);
     XhciLogNote(&hc->Core->Hc, "door.interface", hc->HcInterfaceOn);
+}
+
+/*
+ * rdcu_hcd.h: after a start that failed on Windows 98 SE and ME (design
+ * record 0261, section 3), the door's names as a successful start makes
+ * them, and SymbolicName, but no interface: the USB Tree finds the door
+ * by its name, and the pages find nothing to manage. The names stay to the
+ * remove, as a stop leaves them; while hc->StartFailed is set the door
+ * answers the log, the driver key's name and nothing else
+ * (HcdDoorControllerIoctl). IRQL: PASSIVE_LEVEL. No lock held; takes none
+ * itself (as HcdDoorControllerStart).
+ */
+VOID HcdDoorControllerFailed(PHCD_CONTROLLER hc)
+{
+    hcdDoorNames(hc);
+    if (hc->HcdLinkMade) {
+        hcdWriteSymbolicName(hc->Pdo, hc->HcdLinkName, hc->HcdLinkChars);
+    }
+    XhciLogNote(&hc->Core->Hc, "door.failed", hc->HcdLinkMade ? hc->HcdIndex
+                                                        : 0xFFFFFFFFUL);
 }
 
 /* At a stop or a surprise removal: Vista's and 7's pages stop finding the
@@ -2003,6 +2045,7 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
     PHCD_PIPE isoPipes[XHCI_SNAPSHOT_HCD_ISOP_COUNT];
     ULONG isoCount, perfEnabled;
     HCD_PERF perf;
+    HCD_PERF_STAGES timing;
     KIRQL xferIrql;
     ULONG stageLo, stageHi;
     RDCU_TOKEN token;
@@ -2025,15 +2068,15 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
         header->Status |= XHCI_SNAPSHOT_S_TRUNCATED;
     }
     perfEnabled = hc->PerfEnabled;
-    if (perfEnabled &&
-        first < HCD_PERF_SNAP_AT + HCD_PERF_SNAP_STAGE_BYTES &&
+    if (perfEnabled && first < HCD_PERF_SNAP_HEAD_WORDS &&
         first + count > HCD_PERF_SNAP_AT + HCD_PERF_SNAP_OUT) {
         KeAcquireSpinLock(&hc->XferLock, &xferIrql);
         perf = hc->Perf;
+        timing = hc->PerfStages;
         KeReleaseSpinLock(&hc->XferLock, xferIrql);
     }
     stageLo = stageHi = 0;
-    if (perfEnabled && first < HCD_PERF_SNAP_HEAD_WORDS &&
+    if (perfEnabled && first < HCD_PERF_SNAP_AT + HCD_PERF_SNAP_V1_WORDS &&
         first + count > HCD_PERF_SNAP_AT + HCD_PERF_SNAP_STAGE_BYTES) {
         token = RdcuSvcStageLock((RDCU_HOST *)hc);
         stageLo = hc->Core->StageCopyBytesLo;
@@ -2059,6 +2102,8 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
                 value = perfEnabled;
             } else if (word == HCD_PERF_SNAP_MARKER) {
                 value = HCD_PERF_SNAP_MAGIC;
+            } else if (word == HCD_PERF_SNAP_VERSION) {
+                value = HCD_PERF_SNAP_VERSION_2;
             } else if (!perfEnabled || (word >= HCD_PERF_SNAP_RESERVED &&
                                        word < HCD_PERF_SNAP_SERVICE)) {
                 value = 0;
@@ -2066,8 +2111,10 @@ static VOID hcdDoorHcd(PHCD_CONTROLLER hc, XHCI_SNAPSHOT_HEADER *header,
                 value = hc->UxBounced;
             } else if (word < HCD_PERF_SNAP_STAGE_BYTES) {
                 value = ((const ULONG *)&perf)[word - 2];
-            } else {
+            } else if (word < HCD_PERF_SNAP_V1_WORDS) {
                 value = word == HCD_PERF_SNAP_STAGE_BYTES ? stageLo : stageHi;
+            } else {
+                value = ((const ULONG *)&timing)[word - HCD_PERF_SNAP_TIMING];
             }
             hcdPut32(payload, i * 4, value);
             continue;
@@ -2952,6 +2999,14 @@ static NTSTATUS hcdDoorUserRequest(PHCD_CONTROLLER hc, PUCHAR buf,
     return STATUS_SUCCESS;
 }
 
+/* A failed start leaves only the log and the key name readable, since
+ * other requests can read state that the start never made (record 0261).
+ * IRQL: any; takes no lock and needs none held. */
+static int hcdDoorStartRefuses(int StartFailed, ULONG Code)
+{
+    return StartFailed && Code != RDCU_LGX_IOCTL && Code != HCD_IOCTL_HCD_DRIVERKEY;
+}
+
 /*
  * IRP_MJ_DEVICE_CONTROL on the controller FDO. Anything else is
  * STATUS_INVALID_DEVICE_REQUEST, as usbport's switch answers it, and nothing
@@ -2981,6 +3036,9 @@ NTSTATUS HcdDoorControllerIoctl(PHCD_CONTROLLER hc, PIRP irp)
     hc->DoorRequests++;
     if (buf == NULL && (inLen != 0 || outLen != 0)) {
         return HcdCompleteIrp(irp, STATUS_INVALID_PARAMETER, 0);
+    }
+    if (hcdDoorStartRefuses(hc->StartFailed, stack->Parameters.DeviceIoControl.IoControlCode)) {
+        return HcdCompleteIrp(irp, STATUS_DEVICE_NOT_READY, 0);
     }
 
     switch (stack->Parameters.DeviceIoControl.IoControlCode) {

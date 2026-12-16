@@ -65,8 +65,8 @@
  *
  * A failed write is counted and tried again at the next pass; it never
  * touches the connection manager. The import allowlists hold
- * ZwSetValueKey, RtlInitUnicodeString and KeQuerySystemTime to this file
- * and add it to the SITES of IoOpenDeviceRegistryKey,
+ * ZwSetValueKey and RtlInitUnicodeString to this file and include it
+ * in the SITES of KeQuerySystemTime, IoOpenDeviceRegistryKey,
  * RtlQueryRegistryValues and ZwClose.
  *
  * IRQL: PASSIVE_LEVEL. CmStatusOpen in the PnP start's dispatch, before the
@@ -102,7 +102,7 @@ static BOOLEAN cmStNt(VOID)
  * CmStatusEjectWrite, cmStQueryNameWrite and CmStatusStopped. */
 static VOID cmStDefer(PCM_NHI nhi)
 {
-    if (nhi->StatusPub.Deferred++ == 0) {
+    if (nhi->Big->StatusPub.Deferred++ == 0) {
         CmLogNote(nhi, "cm.status.deferred.first", (ULONG)nhi->SystemPower);
     }
 }
@@ -192,7 +192,7 @@ static VOID cmStReadConfirm(PCM_NHI nhi)
     UCHAR v[CM_QC_BYTES];
     UCHAR none;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     CmZero(table, sizeof(table));
     CmZero(v, sizeof(v));
     table[0].QueryRoutine = cmStTakeConfirm;
@@ -260,7 +260,7 @@ static VOID cmStReadEject(PCM_NHI nhi)
         return;
     }
     present = (BOOLEAN)NT_SUCCESS(RtlQueryRegistryValues(
-        RTL_REGISTRY_HANDLE, (PWSTR)nhi->StatusPub.DrvKey, table, NULL,
+        RTL_REGISTRY_HANDLE, (PWSTR)nhi->Big->StatusPub.DrvKey, table, NULL,
         NULL));
     CmRegLeave(nhi);
     CmEjectAsk(nhi, present, v, CM_EJ_ASK_BYTES);
@@ -276,7 +276,7 @@ BOOLEAN CmStatusEjectWrite(PCM_NHI nhi, BOOLEAN result, const UCHAR *bytes,
     UNICODE_STRING name;
     BOOLEAN done;
 
-    if (nhi->StatusPub.DevKey == NULL) {
+    if (nhi->Big->StatusPub.DevKey == NULL) {
         return FALSE;
     }
     if (!CmRegEnter(nhi)) {
@@ -285,7 +285,7 @@ BOOLEAN CmStatusEjectWrite(PCM_NHI nhi, BOOLEAN result, const UCHAR *bytes,
     }
     RtlInitUnicodeString(&name, result ? L"RdcUsbCmEjectResult"
                                        : L"RdcUsbCmEjectReply");
-    done = (BOOLEAN)NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->StatusPub.DevKey,
+    done = (BOOLEAN)NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->Big->StatusPub.DevKey,
                                              &name, 0, REG_BINARY,
                                              (PVOID)bytes, length));
     CmRegLeave(nhi);
@@ -301,7 +301,7 @@ static VOID cmStReadAsk(PCM_NHI nhi)
     RTL_QUERY_REGISTRY_TABLE table[2];
     ULONG ask;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     if (s->DrvKey == NULL || nhi->ClockMs - s->AskAtMs < CM_ST_ASK_MS) {
         return;
     }
@@ -341,7 +341,7 @@ static VOID cmStPath(PCM_NHI nhi, ULONG i, PCM_STATUS_IN in)
     ULONG k;
     BOOLEAN again;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     bdf = nhi->Reenum.Port[i].Bdf;
     again = (BOOLEAN)(s->PathBdf[i] != bdf + 1UL ||
                       (s->PathCount[i] == 0 &&
@@ -386,28 +386,28 @@ static VOID cmStInput(PCM_NHI nhi, PCM_STATUS_IN in)
     in->Profile = nhi->Profile;
     in->Stage = nhi->Stage;
     in->Inert = nhi->Inert;
-    in->Echo = nhi->StatusPub.Echo;
+    in->Echo = nhi->Big->StatusPub.Echo;
     /* Whatever the stage: an inert start reports its tier too (record 32
      * section 12.8.11). */
     in->Handover = CmOscReport(nhi);
     if (nhi->Stage == CM_STAGE_ACTIVE || nhi->Stage == CM_STAGE_FAILED) {
         if (nhi->U4On) {
             in->Cm = CM_ST_CM_USB4;
-        } else if (nhi->Icm.Ring != NULL) {
+        } else if (nhi->Big->Icm.Ring != NULL) {
             in->Cm = CM_ST_CM_ICM;
             /* The running row's generation (the AddDevice profile is
              * not read on 98 SE and ME); Maple Ridge runs the Titan Ridge
              * row but is a USB4 host, told apart by its hardware row's
              * ownership predicate (record 21 section 5.3). */
-            in->IcmNoUsb3 = (ULONG)(nhi->Icm.Profile != NULL &&
+            in->IcmNoUsb3 = (ULONG)(nhi->Big->Icm.Profile != NULL &&
                                     !(nhi->Hw != NULL &&
                                       nhi->Hw->Ownership ==
                                           TBT_HW_OWN_AUTH_DONE) &&
-                                    (nhi->Icm.Profile->Generation ==
+                                    (nhi->Big->Icm.Profile->Generation ==
                                          TBT_ICM_GEN_FALCON_RIDGE ||
-                                     nhi->Icm.Profile->Generation ==
+                                     nhi->Big->Icm.Profile->Generation ==
                                          TBT_ICM_GEN_ALPINE_RIDGE ||
-                                     nhi->Icm.Profile->Generation ==
+                                     nhi->Big->Icm.Profile->Generation ==
                                          TBT_ICM_GEN_TITAN_RIDGE));
         }
     }
@@ -432,7 +432,7 @@ static VOID cmStInput(PCM_NHI nhi, PCM_STATUS_IN in)
     if (nhi->U4On && nhi->U4Infer.ClosedPort != 0) {
         /* Record 22 section 7.6.2: for the connection whose closure it
          * confirmed, never a later one on the port. */
-        p = TbtU4Port(&nhi->U4, nhi->U4Infer.ClosedPort);
+        p = TbtU4Port(&nhi->Big->U4, nhi->U4Infer.ClosedPort);
         if (p != NULL && p->Generation == nhi->U4Infer.ClosedGen) {
             in->InferPort = nhi->U4Infer.ClosedPort;
             in->InferBdf = nhi->U4Infer.ClosedBdf;
@@ -469,7 +469,7 @@ static VOID cmStPublish(PCM_NHI nhi, ULONG bytes, BOOLEAN always)
     LARGE_INTEGER now;
     ULONG i;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     if (!always && s->LastBytes != 0 && !s->Dirty &&
         !CmStatusChanged(s->Built, bytes, s->Last, s->LastBytes)) {
         return;
@@ -536,7 +536,7 @@ VOID CmStatusOpen(PCM_NHI nhi)
     ULONG bytes;
     BOOLEAN admitted;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     /* Refused admission (98 SE and ME away from S0): the keys an earlier
      * stop could not close are kept, as the same devnode's, and nothing
      * is opened; the first record is then owed (cmStPublish). */
@@ -675,7 +675,7 @@ ULONG CmStatusMarkerRead(PCM_NHI nhi, PULONG kind)
     ULONG v;
 
     *kind = 0;
-    if (nhi->StatusPub.DevKey == NULL || !cmStNt()) {
+    if (nhi->Big->StatusPub.DevKey == NULL || !cmStNt()) {
         return 2UL;     /* CM_OSCG_M_UNREADABLE */
     }
     v = 0;
@@ -685,7 +685,7 @@ ULONG CmStatusMarkerRead(PCM_NHI nhi, PULONG kind)
     table[0].Name = CM_ST_MARKER;
     table[0].EntryContext = &v;
     status = RtlQueryRegistryValues(RTL_REGISTRY_HANDLE,
-                                    (PWSTR)nhi->StatusPub.DevKey, table, NULL,
+                                    (PWSTR)nhi->Big->StatusPub.DevKey, table, NULL,
                                     NULL);
     if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
         return 0UL;     /* CM_OSCG_M_ABSENT */
@@ -709,18 +709,18 @@ VOID CmStatusMarkerWrite(PCM_NHI nhi, ULONG kind, BOOLEAN *written,
 
     *written = FALSE;
     *flushed = FALSE;
-    if (nhi->StatusPub.DevKey == NULL || !cmStNt()) {
+    if (nhi->Big->StatusPub.DevKey == NULL || !cmStNt()) {
         return;
     }
     RtlInitUnicodeString(&name, CM_ST_MARKER);
-    status = ZwSetValueKey((HANDLE)nhi->StatusPub.DevKey, &name, 0,
+    status = ZwSetValueKey((HANDLE)nhi->Big->StatusPub.DevKey, &name, 0,
                            REG_DWORD, &kind, sizeof(kind));
     *written = (BOOLEAN)NT_SUCCESS(status);
     if (!*written) {
         CmLogNote(nhi, "cm.osc.guard.set", (ULONG)status);
     }
     if (*written) {
-        status = cmStFlush((HANDLE)nhi->StatusPub.DevKey);
+        status = cmStFlush((HANDLE)nhi->Big->StatusPub.DevKey);
         *flushed = (BOOLEAN)NT_SUCCESS(status);
         if (!*flushed) {
             CmLogNote(nhi, "cm.osc.guard.flush", (ULONG)status);
@@ -735,10 +735,10 @@ BOOLEAN CmStatusMarkerFlushable(PCM_NHI nhi)
 {
     NTSTATUS status;
 
-    if (nhi->StatusPub.DevKey == NULL || !cmStNt()) {
+    if (nhi->Big->StatusPub.DevKey == NULL || !cmStNt()) {
         return FALSE;
     }
-    status = cmStFlush((HANDLE)nhi->StatusPub.DevKey);
+    status = cmStFlush((HANDLE)nhi->Big->StatusPub.DevKey);
     if (!NT_SUCCESS(status)) {
         CmLogNote(nhi, "cm.osc.guard.preflush", (ULONG)status);
         return FALSE;
@@ -753,7 +753,7 @@ VOID CmStatusMarkerDelete(PCM_NHI nhi, BOOLEAN *deleted, BOOLEAN *flushed)
 {
     *deleted = FALSE;
     *flushed = FALSE;
-    if (nhi->StatusPub.DevKey == NULL || !cmStNt()) {
+    if (nhi->Big->StatusPub.DevKey == NULL || !cmStNt()) {
         return;
     }
     {
@@ -761,10 +761,10 @@ VOID CmStatusMarkerDelete(PCM_NHI nhi, BOOLEAN *deleted, BOOLEAN *flushed)
 
         RtlInitUnicodeString(&name, CM_ST_MARKER);
         *deleted = (BOOLEAN)NT_SUCCESS(
-            cmStDelete((HANDLE)nhi->StatusPub.DevKey, &name));
+            cmStDelete((HANDLE)nhi->Big->StatusPub.DevKey, &name));
         if (*deleted) {
             *flushed = (BOOLEAN)NT_SUCCESS(
-                cmStFlush((HANDLE)nhi->StatusPub.DevKey));
+                cmStFlush((HANDLE)nhi->Big->StatusPub.DevKey));
         }
     }
 }
@@ -781,7 +781,7 @@ VOID CmStatusClose(PCM_NHI nhi)
     BOOLEAN admitted;
 
     admitted = CmRegEnter(nhi);
-    cmStClose(&nhi->StatusPub);
+    cmStClose(&nhi->Big->StatusPub);
     if (admitted) {
         CmRegLeave(nhi);
     }
@@ -799,7 +799,7 @@ VOID CmStatusPass(PCM_NHI nhi)
     ULONG i;
     ULONG k;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     if (nhi->Stage == CM_STAGE_STOPPED) {
         return;
     }
@@ -824,7 +824,7 @@ VOID CmStatusPass(PCM_NHI nhi)
             }
         }
     }
-    bytes = CmStatusBuild(s->Built, &in, &nhi->Icm, &nhi->U4, &nhi->Binds);
+    bytes = CmStatusBuild(s->Built, &in, &nhi->Big->Icm, &nhi->Big->U4, &nhi->Binds);
     s->BuiltBytes = bytes;
     if (s->DevKey == NULL) {
         return;
@@ -855,7 +855,7 @@ static VOID cmStQueryNameWrite(PCM_NHI nhi)
     KIRQL irql;
     BOOLEAN done;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     if (s->DevKey == NULL) {
         return;
     }
@@ -899,7 +899,7 @@ VOID CmStatusQueryName(PCM_NHI nhi, PCUNICODE_STRING name)
     ULONG i;
     KIRQL irql;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     n = (ULONG)name->Length / sizeof(WCHAR);
     if (n >= CM_ST_QNAME_CHARS) {
         n = CM_ST_QNAME_CHARS - 1UL;
@@ -935,7 +935,7 @@ static VOID cmStBrDiag(PCM_NHI nhi)
 
     cmStNiDiag(nhi);
     cmStBqDiag(nhi);
-    if (nhi->StatusPub.DevKey == NULL) {
+    if (nhi->Big->StatusPub.DevKey == NULL) {
         return;
     }
     KeAcquireSpinLock(&nhi->BrDiagLock, &irql);
@@ -951,7 +951,7 @@ static VOID cmStBrDiag(PCM_NHI nhi)
         return;
     }
     RtlInitUnicodeString(&name, L"RdcUsbCmBridgeDiag");
-    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->StatusPub.DevKey, &name, 0,
+    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->Big->StatusPub.DevKey, &name, 0,
                                  REG_BINARY, (PVOID)copy, sizeof(copy)))) {
         nhi->BrDiagWritten = seq;
     }
@@ -973,7 +973,7 @@ static VOID cmStBqDiag(PCM_NHI nhi)
     ULONG i;
     KIRQL irql;
 
-    if (nhi->StatusPub.DevKey == NULL) {
+    if (nhi->Big->StatusPub.DevKey == NULL) {
         return;
     }
     KeAcquireSpinLock(&nhi->BrDiagLock, &irql);
@@ -989,7 +989,7 @@ static VOID cmStBqDiag(PCM_NHI nhi)
         return;
     }
     RtlInitUnicodeString(&name, L"RdcUsbCmBridgeReqDiag");
-    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->StatusPub.DevKey, &name, 0,
+    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->Big->StatusPub.DevKey, &name, 0,
                                  REG_BINARY, (PVOID)copy, sizeof(copy)))) {
         nhi->BqDiagWritten = gen;
     }
@@ -1009,7 +1009,7 @@ static VOID cmStNiDiag(PCM_NHI nhi)
     ULONG i;
     KIRQL irql;
 
-    if (nhi->StatusPub.DevKey == NULL) {
+    if (nhi->Big->StatusPub.DevKey == NULL) {
         return;
     }
     KeAcquireSpinLock(&nhi->BrDiagLock, &irql);
@@ -1025,7 +1025,7 @@ static VOID cmStNiDiag(PCM_NHI nhi)
         return;
     }
     RtlInitUnicodeString(&name, L"RdcUsbCmNoIrqDiag");
-    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->StatusPub.DevKey, &name, 0,
+    if (NT_SUCCESS(ZwSetValueKey((HANDLE)nhi->Big->StatusPub.DevKey, &name, 0,
                                  REG_BINARY, (PVOID)copy, sizeof(copy)))) {
         nhi->NiDiagWritten = seq;
     }
@@ -1042,7 +1042,7 @@ VOID CmStatusStopped(PCM_NHI nhi)
     CM_STATUS_IN in;
     ULONG bytes;
 
-    s = &nhi->StatusPub;
+    s = &nhi->Big->StatusPub;
     s->Started = 0;
     if (s->DevKey != NULL) {
         CmZero(&in, sizeof(in));

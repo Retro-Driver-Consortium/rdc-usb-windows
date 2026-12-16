@@ -10,14 +10,19 @@
 #include <string.h>
 #include "rdcuhost.h"
 #include "../include/xhci_poll.h"
+#include "../wdm/rdcu_hcdperf.h"
 #include "test_harness.h"
 
 typedef PVOID PKINTERRUPT, PKDPC;
 typedef UCHAR KIRQL;
 typedef LONG *PLONG;
 
+#define XHCI_TRB_TYPE_TRANSFER_EVENT 32
+#define XHCI_EVENT_TYPE_INDEX(type) ((type) - XHCI_TRB_TYPE_TRANSFER_EVENT)
+
 typedef struct {
     ULONG EventDelivery;
+    ULONG EventCounts[1];
 } XHCI_EXTENSION;
 
 typedef struct {
@@ -42,12 +47,17 @@ typedef struct {
     LONG InterruptOwed, WakeOwed, CancelOwed, DpcsInFlight;
     int DpcClosed, DeferLock;
     ULONG DeferRunning, DeferOwed;
+    ULONG PerfEnabled;
+    HCD_PERF_STAGES PerfStages;
+    int XferLock;
 } HCD_CONTROLLER, *PHCD_CONTROLLER;
 
 static HCD_CONTROLLER Hc;
 static XHCI_ADAPT_CTL Adapter;
 static XHCI_CORE Core;
 static int Claim, Claims, Queued, Drains, Peeks, BeforeClaimDrain;
+static PVOID QueuedArg1, QueuedArg2;
+static ULONG Tick;
 
 static int InterruptDuringDrain, Completed, PeekAfter;
 static int Mode4Live, Judges, JudgesAfterRepeat;
@@ -67,12 +77,14 @@ static LONG InterlockedDecrement(LONG *word)
     return --*word;
 }
 
-static ULONG hcdQueueDrain(PHCD_CONTROLLER hc)
+static ULONG hcdQueueDrain(PHCD_CONTROLLER hc, PVOID arg1, PVOID arg2)
 {
     if (Queued) {
         return 0;
     }
     Queued = 1;
+    QueuedArg1 = arg1;
+    QueuedArg2 = arg2;
     hc->DpcsInFlight++;
     return 1;
 }
@@ -81,7 +93,7 @@ static void run_drain(PVOID arg1)
 {
     CHECK(Queued, "a DPC is queued");
     Queued = 0;
-    hcdIsrDpc(NULL, &Hc, arg1, NULL);
+    hcdIsrDpc(NULL, &Hc, arg1 != NULL ? arg1 : QueuedArg1, QueuedArg2);
 }
 
 static BOOLEAN XhciIsr(XHCI_EXTENSION *ext)
@@ -96,7 +108,7 @@ static BOOLEAN XhciIsr(XHCI_EXTENSION *ext)
 
 void RdcuSvcKick(RDCU_HOST *host)
 {
-    (void)hcdQueueDrain((PHCD_CONTROLLER)host);
+    (void)hcdQueueDrain((PHCD_CONTROLLER)host, NULL, NULL);
 }
 
 /* The brake, thread wake and cancel signalling are outside these cases. */
@@ -136,10 +148,18 @@ static void KeReleaseSpinLock(int *lock, KIRQL irql)
 
 static BOOLEAN NTAPI hcdIsr(PKINTERRUPT Interrupt, PVOID Context);
 
+static void HcdTscStamp(XHCI_XSTAT_STAMP *stamp)
+{
+    stamp->Lo = Tick;
+    stamp->Hi = 7;
+    stamp->Cpu = 1;
+}
+
 void RdcuCtlDeferred(RDCU_CTL *ctl)
 {
     CHECK(ctl == Hc.Ctl && !Hc.DeferLock, "deferred call runs unlocked");
     Drains++;
+    Core.Hc.EventCounts[0] += 3;
     if (InterruptDuringDrain) {
         InterruptDuringDrain = 0;
         CHECK(hcdIsr(NULL, &Hc), "the second CPU claims the interrupt");
@@ -219,6 +239,8 @@ static void reset_fixture(void)
     Adapter.HostPolled = 0;
     Core.Hc.EventDelivery = XHCI_POLL_DELIVERY_LINE;
     Claim = 1;
+    Tick = 1;
+    QueuedArg1 = QueuedArg2 = NULL;
     Claims = Queued = Drains = Peeks = BeforeClaimDrain = 0;
     InterruptDuringDrain = Completed = PeekAfter = 0;
     Mode4Live = Judges = JudgesAfterRepeat = 0;
@@ -260,7 +282,7 @@ static void test_peek(void)
     CHECK_EQ(Peeks, 1, "ISR-queued drain peeks");
 
     reset_fixture();
-    (void)hcdQueueDrain(&Hc);
+    (void)hcdQueueDrain(&Hc, NULL, NULL);
     CHECK(hcdIsr(NULL, &Hc), "ISR is absorbed by the queued drain");
     /* Supply Arg1 directly to exercise the DPC branch with debt present. */
     run_drain(HCD_DRAIN_FROM_PEEK);
@@ -329,6 +351,43 @@ static void test_deferred_owner(void)
     CHECK(!Hc.DeferRunning && Hc.DeferOwed == 0, "uncontended timer leaves the gate idle");
 }
 
+static void test_perf_drain(void)
+{
+    reset_fixture();
+    Hc.PerfEnabled = 1;
+    CHECK(hcdIsr(NULL, &Hc), "timed ISR claims");
+    Tick = 22;
+    CHECK(hcdIsr(NULL, &Hc), "second ISR coalesces");
+    Tick = 31;
+    run_drain(NULL);
+    CHECK_EQ(Peeks, 1, "ISR low count of one is still an interrupt");
+    CHECK_EQ(Hc.PerfStages.IsrDpc.Count, 1, "one matched ISR insertion");
+    CHECK_EQ(Hc.PerfStages.IsrDpc.Max, 30, "coalescing keeps first stamp");
+    CHECK_EQ(Hc.PerfStages.Events.Count, 1, "one ISR DPC event sample");
+    CHECK_EQ(Hc.PerfStages.Events.Max, 3, "transfer events from actual drain");
+
+    RdcuSvcKick(Adapter.Host);
+    run_drain(NULL);
+    CHECK_EQ(Hc.PerfStages.IsrDpc.Count, 1, "kick has no ISR timestamp");
+    CHECK_EQ(Drains, 2, "kick DPC still drains");
+    CHECK_EQ(Hc.PerfStages.Events.Count, 1, "kick DPC has no ISR event sample");
+    CHECK_EQ(Hc.PerfStages.Events.SumLo, 3, "only ISR DPC events counted");
+
+    Hc.DpcClosed = 1;
+    RdcuSvcKick(Adapter.Host);
+    run_drain(NULL);
+    CHECK_EQ(Hc.PerfStages.Events.Count, 1, "closed kick is not sampled");
+    CHECK_EQ(Hc.PerfStages.Events.SumLo, 3, "closed DPC drains nothing");
+
+    reset_fixture();
+    Hc.PerfEnabled = 1;
+    CHECK(hcdIsr(NULL, &Hc), "timed ISR queues a DPC");
+    Hc.DpcClosed = 1;
+    run_drain(NULL);
+    CHECK_EQ(Hc.PerfStages.Events.Count, 1, "closed ISR DPC is sampled");
+    CHECK_EQ(Hc.PerfStages.Events.SumLo, 0, "closed ISR DPC sample is zero");
+}
+
 /* Host process entry, no kernel IRQL or lock. */
 int main(void)
 {
@@ -338,6 +397,7 @@ int main(void)
     test_peek();
     test_debt_after_claim();
     test_deferred_owner();
+    test_perf_drain();
     printf("test_hcddrain: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

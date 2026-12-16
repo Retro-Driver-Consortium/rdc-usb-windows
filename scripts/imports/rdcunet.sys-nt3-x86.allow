@@ -1,0 +1,56 @@
+# rdcunet.sys, NT 3.50 to 4.0 x86, NDIS 3.0 (record 0267).
+# The NT3 qualifier avoids sharing rdcunet.sys-x86.allow with NDIS 5.
+
+hal.dll!KeAcquireSpinLock   all   Retail NT 3.50 export in nt35-native-exports.txt
+hal.dll!KeReleaseSpinLock   all   Retail NT 3.50 export in nt35-native-exports.txt
+hal.dll!KfAcquireSpinLock   all   Native NT 3.50 export in winwdm-names.csv
+hal.dll!KfLowerIrql   all   Native NT 3.50 export in winwdm-names.csv
+hal.dll!KfRaiseIrql   all   Native NT 3.50 export in winwdm-names.csv
+hal.dll!KfReleaseSpinLock   all   Native NT 3.50 export in winwdm-names.csv
+ndis.sys!EthFilterDprIndicateReceive   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!EthFilterDprIndicateReceiveComplete   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisAllocateMemory   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisCloseConfiguration   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisFreeMemory   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisInitializeWrapper   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMCancelTimer   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMDeregisterAdapterShutdownHandler   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMInitializeTimer   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMRegisterAdapterShutdownHandler   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMRegisterMiniport   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMSendComplete   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMSendResourcesAvailable   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisMSetAttributes   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisOpenConfiguration   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisQueryBuffer   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisReadConfiguration   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisSetTimer   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisTerminateWrapper   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ndis.sys!NdisWriteErrorLogEntry   all   Retail NT 3.50 NDIS.SYS export in nt35-ndis-exports.txt
+ntoskrnl.exe!DbgPrint   all   Retail NT 3.50 NTOSKRNL.EXE export in calls.csv
+ntoskrnl.exe!ExAllocatePool   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!ExFreePool   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!ExQueueWorkItem   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!IoAllocateIrp   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!IoCallDriver   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!IoFreeIrp   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!IoGetDeviceObjectPointer   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeDelayExecutionThread   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeInitializeDpc   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeInitializeEvent   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeInitializeSpinLock   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeInitializeTimer   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeInsertQueueDpc   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeQueryTickCount   all   Retail NT 3.50 export in nt35-native-exports.txt
+ntoskrnl.exe!KeQueryTimeIncrement   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeSetEvent   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeSetTimer   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeTickCount   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!KeWaitForSingleObject   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!ObDereferenceObject   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!ObReferenceObjectByPointer   all   NT 3.50 export in usbnt-exports.csv; retains the native miniport image through asynchronous callback returns
+ntoskrnl.exe!RtlCreateRegistryKey   qemu   Retail NT 3.50 export in usbnt-exports.csv
+ntoskrnl.exe!RtlExtendedIntegerMultiply   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!RtlExtendedLargeIntegerDivide   all   Native NT 3.50 export in winwdm-names.csv
+ntoskrnl.exe!RtlWriteRegistryValue   qemu   Retail NT 3.50 export in usbnt-exports.csv
+ntoskrnl.exe!RtlZeroMemory   all   Native NT 3.50 export in winwdm-names.csv

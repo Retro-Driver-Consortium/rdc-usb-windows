@@ -30,6 +30,11 @@ function Fail([string]$Message) {
     $script:failed = $true
 }
 
+$interrupts = @(@($sections["Ehci.Settings.AddReg"]) -match '^(?:HKR|HKLM)\s*,[^,]*,\s*"?RdcUsbInterruptMode"?\s*(,|$)')
+if ($interrupts.Count -ne 1 -or $interrupts[0] -notmatch '^HKR\s*,\s*,\s*"?RdcUsbInterruptMode"?\s*,\s*0x00010003\s*,\s*0$') {
+    Fail "[Ehci.Settings.AddReg] must write RdcUsbInterruptMode once as DWORD 0"
+}
+
 if ((@($sections["Manufacturer"]) -match '^%Mfg%\s*=\s*EhciModels\s*,\s*NTx86\.5\.1\s*,\s*NTx86\.6\.0$').Count -eq 0) {
     Fail "[Manufacturer] must name the undecorated, XP and Vista models"
 }

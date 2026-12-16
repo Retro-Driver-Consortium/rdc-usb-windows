@@ -242,7 +242,6 @@ static void stale_files_nt(void)
 static void usbui_place_nt(void) {}
 static const char *inst_action_text(int action) { (void)action; return ""; }
 static void write_values(void) { settingsWritten += setting; }
-static void net_write(void) {}
 static int pfw_mode(int mode) { return mode; }
 static void pfw_run(int mode) { (void)mode; }
 static void cm_xhci_entries(void) {}
@@ -352,7 +351,7 @@ static const char *upg_plan_text(void) { return "upgrade"; }
 static const struct { const char *Inf, *Inf2; } ntwDefs[] = {
     { "rdcuxhcw.inf", NULL }, { "rdcuehcw.inf", NULL },
     { "rdcucmw.inf", "rdcucmf.inx" }, { "rdcuhdu.inf", NULL },
-    { "rdcumscw.inf", NULL }, { "rdcunetw.inf", NULL },
+    { "rdcumscw.inf", NULL },
     { "rdcuserw.inf", NULL }, { "rdcuprnw.inf", NULL }
 };
 #define NTW_DEFS ((int)(sizeof(ntwDefs) / sizeof(ntwDefs[0])))
@@ -367,7 +366,7 @@ static int inst_nt_drv_filter(int *driver, const int *boxes)
     return *driver;
 }
 static int inst_nt_drv_in(const int *driver) { return *driver; }
-static int first[4], gbInf[2], cmInclude, netChoice, mscThere;
+static int first[4], gbInf[2], cmInclude, mscThere;
 static const char *winDir = "WINDOWS";
 static const char *infName[] = { "rdcuxhcw.inf", "rdcuehcw.inf", "rdcucmw.inf" };
 static const char *infSrc[] = { "xhci", "ehci", "cm" };
@@ -426,6 +425,7 @@ static int uas_boot_trigger(const char *command)
     return command == NULL;
 }
 
+static void net_write(void) {}
 #include "ehci_stage_routes.h"
 
 static int checks, failures;

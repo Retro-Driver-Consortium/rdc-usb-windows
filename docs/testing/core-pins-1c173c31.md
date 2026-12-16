@@ -1,7 +1,5 @@
 # Windows xHCI and EHCI core pins at 1c173c31
 
-(Draft wording for the maintainers.)
-
 For Windows release 0.1.7.0, `src/wdm/core.commit` and `src/wdm/ehci/core.commit` both name rdc-usb-core `e2e4f52fcf99290d12f3ad2d38a35b806e154bd8` (the squash of rdc-usb-core 0.1.5.0, whose tree is that of `1c173c31e7c5fee3aa92710a62c7cb8628fa65b7`, the commit the readings below were made at; host contract 0.40). The change in the Windows drivers is the call sites of the core's optional port routing hook (0.39) in the xHCI image's start, stop, resume and shutdown; Windows leaves the hook unbound, and the driver does not use the optional Bus Master Enable grant (0.40) (`docs/using/release-notes.md`, "Changes in 0.1.7.0").
 
 ## Guest smoke readings
