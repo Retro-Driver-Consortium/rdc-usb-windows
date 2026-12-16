@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="992" viewBox="0 0 1000 992" role="img" aria-label="rdc-usb-windows architecture by system" aria-describedby="architecture-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="992" viewBox="0 0 1000 992" role="img" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+<title id="architecture-title">rdc-usb-windows architecture by system, including USB4 networking on native NDIS</title>
 <desc id="architecture-desc">
 Setup, RDC USB Tree and the safe-removal mark service sit above four system columns.
 Windows 98 to 10 loads WDM drivers itself; Windows 11 is not supported.
-Windows NT 3.1 to 4.0 and Windows 95 use rdc-winwdm, installed first, with
-WDMHOST.SYS on NT and WINWDM.386 on 95. Client drivers share source and are
-built for each family. Their upper sides come from rdc-usb-function-drivers.
+Windows NT 3.1 to 4.0 and Windows 95 use rdc-winwdm, installed first, to
+load WDM drivers. WDMHOST.SYS serves NT and WINWDM.386 serves 95. Client
+drivers share source and are built for each family. Their upper sides come
+from rdc-usb-function-drivers.
 
 The three Windows columns share the x86 images of rdcuxhci.sys, rdcuehci.sys and
 rdcucm.sys where offered; x64 images of rdcuxhci.sys, rdcucm.sys and the
@@ -17,9 +19,14 @@ driver by default.
 
 rdcuusbd.sys provides usbd.sys on NT 3.1 to 4.0 and Windows 95 where needed.
 rdcuhlpr.sys serves x86 Windows 2000 to 10. RDCUPFW.VXD serves 95, 98 SE and
-ME, and RDCUPFW.SYS serves x86 Windows 2000 to 10. The rdcunet.sys NDIS 5
-USB4 networking miniport serves 95 to 7, and rdcunet6.sys (NDIS 6.20)
-serves Windows 8, 8.1 and 10.
+ME, and RDCUPFW.SYS serves x86 Windows 2000 to 10.
+
+The USB4 networking drivers connect to rdcucm.sys and use each system's
+own NDIS. NT 3.1 uses rdcun31.sys, an NDIS 3.0 full MAC. NT 3.5 to 4.0
+uses rdcunet.sys, an NDIS 3.0 miniport. Windows 95 uses the rdcun95.sys
+miniport. Windows 98 first edition, 98 SE, ME and 2000 to 7 use the
+NDIS 5 rdcunet.sys miniport. Windows 8, 8.1 and 10 use rdcunet6.sys,
+an NDIS 6.20 miniport.
 
 rdc-usb-dos provides monolithic drivers for DOS and Windows 1 to 3.x,
 plus a separate Windows 95 driver. Its drivers and the RDC Windows host
@@ -186,10 +193,13 @@ tree but not in the download; they are planned for a later release.
 <text class="tc" x="335" y="598" text-anchor="middle">RDCUPFW.VXD, RDCUPFW.SYS</text>
 <text class="tm" x="335" y="615" text-anchor="middle">PCI bridge windows above 4 GB</text>
 <text class="tm" x="335" y="631" text-anchor="middle">VxD: 95, 98 SE, ME. SYS: x86 2000-10</text>
-<rect class="box" x="470" y="580" width="248" height="60" rx="3"/>
-<text class="tc" x="594" y="598" text-anchor="middle">rdcunet.sys, rdcunet6.sys</text>
-<text class="tm" x="594" y="615" text-anchor="middle">USB4 networking via rdcucm.sys</text>
-<text class="tm" x="594" y="631" text-anchor="middle">NDIS 5 on 95 to 7, NDIS 6.20 on 8 to 10</text>
+<rect class="box" x="470" y="572" width="256" height="74" rx="3"/>
+<text class="tb" x="598" y="582.5" text-anchor="middle">USB4 networking on native NDIS</text>
+<text class="tm" x="598" y="595.5" text-anchor="middle"><tspan class="tc">rdcun31.sys</tspan> NT 3.1 (NDIS 3.0 full MAC)</text>
+<text class="tm" x="598" y="607.25" text-anchor="middle"><tspan class="tc">rdcunet.sys</tspan> NT 3.5-4.0 (NDIS 3.0 miniport)</text>
+<text class="tm" x="598" y="619" text-anchor="middle"><tspan class="tc">rdcun95.sys</tspan> Windows 95 miniport</text>
+<text class="tm" x="598" y="630.75" text-anchor="middle"><tspan class="tc">rdcunet.sys</tspan> NDIS 5 (98FE/SE, ME, 2000-7)</text>
+<text class="tm" x="598" y="642.5" text-anchor="middle"><tspan class="tc">rdcunet6.sys</tspan> Windows 8-10 (NDIS 6.20)</text>
 <text class="tm" x="380" y="656" text-anchor="middle">On 98 to 10 Windows' own UHCI and OHCI drivers stay, and rdcuehci.sys is offered only</text>
 <text class="tm" x="380" y="671" text-anchor="middle">where the system has no EHCI driver of its own (98, ME, 2000 before SP4, XP as first released)</text>
 <text class="tm" x="380" y="686" text-anchor="middle">x64 builds of rdcuxhci.sys, rdcucm.sys and the networking miniports serve XP x64 to 64-bit 10</text>

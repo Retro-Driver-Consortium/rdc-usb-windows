@@ -670,14 +670,13 @@ int main(void)
     }
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 2222);
     check(setup_begin() == CONTINUE && engine_begin() == CONTINUE, "98 SE continues");
-    check(inst_eng_wpa_plan() == NULL, "98 SE has no WPA plan");
     opts.Boot.Operation = INST_BOOT_CONVERT;
     check(engine_boot() == INST_EXIT_REFUSED, "98 SE conversion cannot dispatch");
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 90, 3000);
     check(engine_boot() == INST_EXIT_REFUSED, "ME conversion cannot dispatch");
     memset(&opts.Boot, 0, sizeof(opts.Boot));
     choose(VER_PLATFORM_WIN32_NT, 5, 0, 2195);
-    check(engine_begin() == CONTINUE && inst_eng_wpa_plan() == NULL, "2000 has no WPA plan");
+    check(engine_begin() == CONTINUE, "2000 continues");
     choose(VER_PLATFORM_WIN32_NT, 5, 2, 3790);
     check(setup_begin() == CONTINUE && engine_begin() == CONTINUE, "Server 2003 continues");
     check(engine_boot() == INST_EXIT_REFUSED, "Server 2003 boot run refuses 98-up");

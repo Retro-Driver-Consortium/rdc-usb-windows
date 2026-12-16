@@ -1,0 +1,11 @@
+# Additional retail Windows NT 3.50 x86 exports for the shared network lookup.
+# Read with the MSVC 6.0 dumpbin /exports on the retail files below.
+# hal.dll SHA-256 14204502601c03bbfffa24a7688926b80cf38b21b0bfafaced2614c7a2eb05f5
+hal.dll!KeAcquireSpinLock
+hal.dll!KeReleaseSpinLock
+# ntoskrnl.exe SHA-256 53fbab64fc65db823540bb6987ffeac0b869b09744739c94eb5cdd1ecf3eea58
+ntoskrnl.exe!KeQueryTickCount
+
+# Also recorded in usbnt-exports.csv (kernel NT 3.5, ntoskrnl.exe 3.50.800.1).
+ntoskrnl.exe!RtlCreateRegistryKey
+ntoskrnl.exe!RtlWriteRegistryValue

@@ -825,6 +825,9 @@ static VOID hcdMapStart(PHCD_CONTROLLER hc)
 
     u = CONTAINING_RECORD(entry, HCD_URB_XFER, MapLink);
     KeRaiseIrql(DISPATCH_LEVEL, &raised);
+    if (HCD_IO_UX_MEASURED(u)) {
+        HcdTscStamp(&HcdIoUxPerf(u)->MapRequest);
+    }
     status = hc->Dma->DmaOperations->AllocateAdapterChannel(
         hc->Dma, hc->Common.Self, u->MapCount, hcdMapExecute, u);
     /* Under the lock, so the drain's quarantine never sees a request still
@@ -867,6 +870,11 @@ static VOID NTAPI hcdMapDoneDpc(PKDPC Dpc, PVOID Context, PVOID Arg1,
     hc->MapBusy = 0;
     hc->MapPhase = HCD_MAP_PHASE_IDLE;
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
+    if (hc->PerfEnabled) {
+        KeAcquireSpinLock(&hc->XferLock, &oldIrql);
+        hc->PerfStages.MapDoneDpcs++;
+        KeReleaseSpinLock(&hc->XferLock, oldIrql);
+    }
     hcdMapStart(hc);
     (VOID)InterlockedDecrement((PLONG)&hc->MapDpcsInFlight);
 }
@@ -927,7 +935,10 @@ static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
     ULONG ok;
     ULONG fit;
     ULONG quarantined;
+    ULONG synchronous;
     BOOLEAN toDevice;
+    HCD_PERF_URB *perf;
+    XHCI_XSTAT_STAMP executed;
 
     UNREFERENCED_PARAMETER(Irp);
     hc = (PHCD_CONTROLLER)DeviceObject->DeviceExtension;
@@ -949,10 +960,27 @@ static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
     if (quarantined) {
         return DeallocateObject;
     }
-    if (hc->MapInCall) {
+    synchronous = hc->MapInCall;
+    if (synchronous) {
         hc->MapsSynchronous++;
     } else {
         hc->MapsDeferred++;
+    }
+    if (HCD_IO_UX_MEASURED(u)) {
+        HcdTscStamp(&executed);
+        perf = HcdIoUxPerf(u);
+        if (u->PieceStart == 0) {
+            perf->Map = executed;
+        }
+        KeAcquireSpinLock(&hc->XferLock, &oldIrql);
+        if (synchronous) {
+            hc->PerfStages.MapsInline++;
+        } else {
+            hc->PerfStages.MapsDeferred++;
+            HcdPerfMeasure(&hc->PerfStages.DeferredMap, &hc->PerfStages.Discarded,
+                           &hc->PerfStages.Crossed, &perf->MapRequest, &executed);
+        }
+        KeReleaseSpinLock(&hc->XferLock, oldIrql);
     }
     u->MapBase = MapRegisterBase;
     toDevice = (BOOLEAN)(u->X.Xfer.Direction == RDCU_DIR_OUT);

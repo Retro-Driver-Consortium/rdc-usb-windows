@@ -14,6 +14,7 @@
 #include "rdcu_tr_log.h"
 #include "../include/rdculogx.h"
 #include "../include/rdculvl.h"
+#include "../include/rdcu_sfr.h"
 
 #define TRX_HEADER_BYTES        64UL
 #define TRX_ENTRY_BYTES         48UL
@@ -318,12 +319,24 @@ static void trxLines(TR_TEXT *t, const TR_LGX *x, const TR_LGXE *e)
     }
 }
 
-void tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
+void tr_lgx_shared_text(TR_TEXT *t, const char *sharedAt)
+{
+    if (sharedAt != NULL) {
+        tr_printf(t, "\n  The driver's lines are one log for all its "
+                     "controllers: they are\n  shown under %s.\n", sharedAt);
+    } else {
+        tr_put(t, "\n  The driver's lines are one log for all its controllers.\n"
+                  "  They are shown under an earlier controller.\n");
+    }
+}
+
+int tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
                  const char *sharedAt)
 {
     TR_U32 i;
     TR_U32 unknown = 0;
-    int haveLines = 0;
+    int wroteBody = 0;
+    int cutByMax = (x->Flags & RDCU_LGX_F_CUT_BY_MAX) != 0;
 
     tr_printf(t, "%s driver log\n", driver != NULL ? driver : "RDC USB");
     for (i = 0; i < x->Read; i++) {
@@ -345,8 +358,10 @@ void tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
         case RDCU_LGX_K_XHCI_NOTES:
             if (lines) {
                 trxLines(t, x, e);
-            } else {
-                haveLines = 1;
+                cutByMax |= (e->Flags & RDCU_LGX_S_CUT_BY_MAX) != 0;
+                if (e->Inside && !(e->Flags & (RDCU_LGX_S_OFF | RDCU_LGX_S_BUSY))) {
+                    wroteBody = 1;
+                }
             }
             break;
         default:
@@ -354,15 +369,8 @@ void tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
             break;
         }
     }
-    if (haveLines) {
-        if (sharedAt != NULL) {
-            tr_printf(t, "\n  The driver's lines are one log for all its "
-                         "controllers: they are\n  shown under %s.\n",
-                      sharedAt);
-        } else {
-            tr_put(t, "\n  The driver's lines are one log for all its "
-                      "controllers.\n");
-        }
+    if (!lines) {
+        tr_lgx_shared_text(t, sharedAt);
     }
     if (x->Flags & RDCU_LGX_F_CUT_BY_MAX) {
         tr_put(t, "\n  (the answer was cut to fit: press F5 to read it "
@@ -376,4 +384,443 @@ void tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
         tr_printf(t, "  (%lu sections of a kind this tool does not read)\n",
                   (unsigned long)unknown);
     }
+    return wroteBody && !t->Overflow && !cutByMax;
+}
+
+/* ------------------------------------------------------------------------ */
+/* The start-failure record (design record 0261)                            */
+/* ------------------------------------------------------------------------ */
+
+int tr_sfr_parse(const unsigned char *b, size_t n, TR_SFR *s)
+{
+    TR_U32 i;
+
+    memset(s, 0, sizeof(*s));
+    /* A later version keeps version 1's fields at their offsets and may
+     * grow (rdcu_sfr.h), so it is read by them; its length word must lie
+     * within the value. */
+    if (b == NULL || n < RDCU_SFR_BYTES ||
+        trxGet(b, RDCU_SFR_O_MAGIC) != RDCU_SFR_MAGIC ||
+        trxGet(b, RDCU_SFR_O_VERSION) == 0 ||
+        trxGet(b, RDCU_SFR_O_BYTES) < RDCU_SFR_BYTES ||
+        trxGet(b, RDCU_SFR_O_BYTES) > n) {
+        return 0;
+    }
+    s->Version = trxGet(b, RDCU_SFR_O_VERSION);
+    s->Driver = trxGet(b, RDCU_SFR_O_DRIVER);
+    s->DriverVer = trxGet(b, RDCU_SFR_O_DRIVER_VER);
+    s->Step = trxGet(b, RDCU_SFR_O_STEP);
+    s->Status = trxGet(b, RDCU_SFR_O_STATUS);
+    s->Detail = trxGet(b, RDCU_SFR_O_DETAIL);
+    s->Detail2 = trxGet(b, RDCU_SFR_O_DETAIL2);
+    s->BarLow = trxGet(b, RDCU_SFR_O_BAR_LOW);
+    s->BarHigh = trxGet(b, RDCU_SFR_O_BAR_HIGH);
+    s->BarLength = trxGet(b, RDCU_SFR_O_BAR_LENGTH);
+    s->IntLevel = trxGet(b, RDCU_SFR_O_INT_LEVEL);
+    s->IntVector = trxGet(b, RDCU_SFR_O_INT_VECTOR);
+    s->Flags = trxGet(b, RDCU_SFR_O_FLAGS);
+    s->Attempt = trxGet(b, RDCU_SFR_O_ATTEMPT);
+    /* The text as far as its NUL, printable ASCII alone. */
+    for (i = 0; i < RDCU_SFR_TEXT_BYTES && i < sizeof(s->Text) - 1; i++) {
+        unsigned char c = b[RDCU_SFR_O_TEXT + i];
+        if (c == 0) {
+            break;
+        }
+        s->Text[i] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
+    }
+    s->Text[i] = '\0';
+    return 1;
+}
+
+int tr_sfr_failed(const TR_SFR *s)
+{
+    return s->Step != RDCU_SFR_STEP_NONE;
+}
+
+const char *tr_sfr_step_words(TR_U32 step)
+{
+    switch (step) {
+    case RDCU_SFR_STEP_LOWER:
+        return "Windows' bus driver refused to start the controller";
+    case RDCU_SFR_STEP_REFUSED:
+        return "the driver refused the start before it used the controller";
+    case RDCU_SFR_STEP_RES_NONE:
+        return "Windows gave the controller no resources";
+    case RDCU_SFR_STEP_RES_NO_MEMORY:
+        return "Windows gave the controller no register window the driver "
+               "can use";
+    case RDCU_SFR_STEP_RES_NO_INT:
+        return "Windows gave the controller no interrupt the driver can use";
+    case RDCU_SFR_STEP_DELIVERY:
+        return "the interrupt delivery the settings ask for was refused";
+    case RDCU_SFR_STEP_MAP:
+        return "the controller's registers could not be mapped";
+    case RDCU_SFR_STEP_DMA:
+        return "no DMA memory could be had for the controller";
+    case RDCU_SFR_STEP_CONNECT:
+        return "the controller's interrupt could not be connected";
+    case RDCU_SFR_STEP_HANDOFF:
+        return "the BIOS did not hand the controller over";
+    case RDCU_SFR_STEP_HALT_RESET:
+        return "the controller did not halt or reset";
+    case RDCU_SFR_STEP_CAPS:
+        return "the controller's capabilities or version were refused";
+    case RDCU_SFR_STEP_CONTROLLER:
+        return "the controller's initialisation failed";
+    case RDCU_SFR_STEP_OTHER:
+        return "another step of the start failed";
+    default:
+        return NULL;
+    }
+}
+
+/* RDCU_SFR_STEP_OTHER's place. */
+static const char *trsAt(TR_U32 at)
+{
+    switch (at) {
+    case RDCU_SFR_AT_THREAD:
+        return "the controller's thread was not started";
+    case RDCU_SFR_AT_NOOP:
+        return "interrupt mode 4's first interrupt did not come";
+    case RDCU_SFR_AT_TEST:
+        return "the test build's RdcUsbQemuStartFailLate";
+    case RDCU_SFR_AT_SLOTS:
+        return "more controllers than the driver serves";
+    case RDCU_SFR_AT_BUSY:
+        return "the driver was busy and the start timed out";
+    case RDCU_SFR_AT_PCI:
+        return "the controller's PCI function was not found";
+    case RDCU_SFR_AT_STATE:
+        return "no memory for the controller's state";
+    default:
+        return NULL;
+    }
+}
+
+void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
+{
+    const char *w;
+    const char *at;
+    int xhci = s->Driver == RDCU_SFR_DRV_XHCI;
+
+    if (!tr_sfr_failed(s)) {
+        tr_put(t, "  Start failure: none; the last start succeeded.\n");
+        return;
+    }
+    w = tr_sfr_step_words(s->Step);
+    tr_printf(t, "  Start failure: %s.\n",
+              w != NULL ? w : (s->Text[0] != '\0' ? s->Text : "a step this "
+                                                         "tool does not know"));
+    tr_printf(t, "  Status:        0x%08lX\n", (unsigned long)s->Status);
+    switch (s->Step) {
+    case RDCU_SFR_STEP_REFUSED:
+        if (s->Detail == 0xFFFFFFFFUL) {
+            tr_put(t, "  Detail:        the controller was already started, "
+                      "or its map pump was quarantined\n");
+        } else {
+            tr_printf(t, "  Detail:        WINUSB's NT driver check, verdict "
+                         "0x%08lX\n", (unsigned long)s->Detail);
+        }
+        break;
+    case RDCU_SFR_STEP_HANDOFF:
+    case RDCU_SFR_STEP_HALT_RESET:
+    case RDCU_SFR_STEP_CAPS:
+    case RDCU_SFR_STEP_CONTROLLER:
+        if (xhci) {
+            tr_printf(t, "  Detail:        initialisation step %lu, code %lu\n",
+                      (unsigned long)s->Detail, (unsigned long)s->Detail2);
+        } else {
+            tr_printf(t, "  Detail:        code %ld\n", (long)(int)s->Detail);
+        }
+        break;
+    case RDCU_SFR_STEP_RES_NO_MEMORY:
+        if (!xhci && s->Detail != 0) {
+            at = s->Detail == RDCU_SFR_EHCI_PICK_NONE
+                     ? "neither memory nor ports were given"
+                 : s->Detail == RDCU_SFR_EHCI_PICK_HIGH
+                     ? "the memory window is at 0 or above 4 GB"
+                 : s->Detail == RDCU_SFR_EHCI_PICK_PORT_XLATE
+                     ? "the ports are not translated to themselves"
+                 : s->Detail == RDCU_SFR_EHCI_PICK_PORT_RANGE
+                     ? "the ports lie outside 1 to FFFFh"
+                     : NULL;
+            if (at != NULL) {
+                tr_printf(t, "  Detail:        %s\n", at);
+            } else {
+                tr_printf(t, "  Detail:        window check %lu\n",
+                          (unsigned long)s->Detail);
+            }
+        }
+        break;
+    case RDCU_SFR_STEP_OTHER:
+        at = trsAt(s->Detail);
+        if (at != NULL) {
+            tr_printf(t, "  Detail:        %s\n", at);
+        }
+        break;
+    default:
+        break;
+    }
+    if (s->Flags & RDCU_SFR_F_MEMORY) {
+        if ((s->Flags & RDCU_SFR_F_PORTS) && s->BarHigh != 0) {
+            /* a port above 32 bits is itself what refused it */
+            tr_printf(t, "  Registers:     I/O ports at %08lX%08lXh, %lu bytes\n",
+                      (unsigned long)s->BarHigh, (unsigned long)s->BarLow,
+                      (unsigned long)s->BarLength);
+        } else if (s->Flags & RDCU_SFR_F_PORTS) {
+            tr_printf(t, "  Registers:     I/O ports at %04lXh, %lu bytes\n",
+                      (unsigned long)s->BarLow, (unsigned long)s->BarLength);
+        } else {
+            tr_printf(t, "  Registers:     memory at %08lX%08lXh, %lu bytes\n",
+                      (unsigned long)s->BarHigh, (unsigned long)s->BarLow,
+                      (unsigned long)s->BarLength);
+        }
+    } else if (s->Step != RDCU_SFR_STEP_LOWER &&
+               s->Step != RDCU_SFR_STEP_REFUSED) {
+        tr_put(t, "  Registers:     none given\n");
+    }
+    if (xhci || s->Driver == RDCU_SFR_DRV_EHCI) {
+        if ((s->Flags & RDCU_SFR_F_INTERRUPT) &&
+            (s->Flags & RDCU_SFR_F_MESSAGE)) {
+            tr_printf(t, "  Interrupt:     message-signalled, %lu message%s, "
+                         "vector %lu\n",
+                      (unsigned long)s->IntLevel, s->IntLevel == 1 ? "" : "s",
+                      (unsigned long)s->IntVector);
+        } else if (s->Flags & RDCU_SFR_F_INTERRUPT) {
+            tr_printf(t, "  Interrupt:     line, level %lu, vector %lu\n",
+                      (unsigned long)s->IntLevel, (unsigned long)s->IntVector);
+        } else if (xhci && s->Step != RDCU_SFR_STEP_LOWER &&
+                   s->Step != RDCU_SFR_STEP_REFUSED &&
+                   s->Step != RDCU_SFR_STEP_RES_NONE &&
+                   s->Step != RDCU_SFR_STEP_RES_NO_MEMORY) {
+            tr_put(t, "  Interrupt:     none given\n");
+        }
+    }
+    tr_printf(t, "  Driver:        %s %lu.%lu.%lu.%lu%s\n",
+              xhci ? "rdcuxhci"
+              : s->Driver == RDCU_SFR_DRV_EHCI ? "rdcuehci" : "unknown",
+              (unsigned long)((s->DriverVer >> 24) & 0xFFUL),
+              (unsigned long)((s->DriverVer >> 16) & 0xFFUL),
+              (unsigned long)((s->DriverVer >> 8) & 0xFFUL),
+              (unsigned long)(s->DriverVer & 0xFFUL),
+              (s->Flags & RDCU_SFR_F_TEST) ? " (test build)" : "");
+    if (s->Attempt > 1) {
+        tr_printf(t, "  Failed starts: %lu in a row\n", (unsigned long)s->Attempt);
+    }
+}
+
+/* ---- the report's collection (design record 0262) ------------- */
+
+int tr_down_controller_match(int controllerNode, const char *controllerKey,
+                             int node, const char *nodeKey)
+{
+    return controllerNode == node || tr_eq(controllerKey, nodeKey);
+}
+
+void tr_col_log_tail(TR_U32 size, TR_U32 sizeHigh, TR_U32 *offset,
+                     TR_U32 *offsetHigh, TR_U32 *length)
+{
+    *length = sizeHigh != 0 || size > COL_LOG_TAIL ? COL_LOG_TAIL : size;
+    *offset = (size - *length) & 0xFFFFFFFFUL;
+    *offsetHigh = sizeHigh - (size < *length);
+}
+
+int tr_col_log_read_ok(int readOk, TR_U32 expected, TR_U32 got)
+{
+    return readOk && expected == got;
+}
+
+int tr_col_same_path(const char *dest, const char *source)
+{
+    return dest[0] != '\0' && tr_eq(dest, source);
+}
+
+int tr_col_can_overwrite(int existed, TR_COL_IDENTITY identity)
+{
+    return identity != TR_COL_ALIAS && (!existed || identity == TR_COL_DISTINCT);
+}
+
+int tr_col_shared_log(int sharedWritten, int readOk)
+{
+    if (sharedWritten) {
+        return TR_COL_LOG_REFERENCE;
+    }
+    return readOk ? TR_COL_LOG_BODY : TR_COL_LOG_NONE;
+}
+
+void tr_col_entry_written(int *allOk, int *sharedAt, int entrySharedAt,
+                          int written, int cut)
+{
+    if (!written) {
+        *allOk = 0;
+    } else if (!cut) {
+        *sharedAt = entrySharedAt;
+    }
+}
+
+int tr_col_snap_output_owned(int rc, int tracked)
+{
+    return rc != -2 || !tracked;
+}
+
+int tr_col_walk_state(int count, int bad)
+{
+    if (bad != 0) {
+        return TR_COL_WALK_PARTIAL;
+    }
+    return count > 0 ? TR_COL_WALK_COMPLETE : TR_COL_WALK_FAILED;
+}
+
+/* Cap the next wait at a poll interval or the remaining time. */
+TR_U32 tr_col_wait_ms(TR_U32 elapsedMs, TR_U32 limitMs, TR_U32 stepMs)
+{
+    TR_U32 left = elapsedMs < limitMs ? limitMs - elapsedMs : 0;
+
+    return left < stepMs ? left : stepMs;
+}
+
+int tr_col_root_file(const char *sysDir, const char *name, char *out,
+                     size_t cap)
+{
+    char c;
+
+    if (sysDir == NULL || name == NULL || cap == 0) {
+        return 0;
+    }
+    c = sysDir[0];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ||
+        sysDir[1] != ':' || sysDir[2] != '\\' || 3 + strlen(name) + 1 > cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    out[0] = c;
+    out[1] = ':';
+    out[2] = '\\';
+    strcpy(out + 3, name);
+    return 1;
+}
+
+int tr_col_end(TR_TEXT *t, const int ok[TR_COL_PART_COUNT])
+{
+    static const char * const part[TR_COL_PART_COUNT] = {
+        "head", "USB host controllers", "Setup log", "device tree", "end"
+    };
+    int whole = 1;
+    int i;
+
+    tr_put(t, "\n" TR_COL_HEADING_END);
+    for (i = 0; i < TR_COL_PART_COUNT; i++) {
+        if (!ok[i]) {
+            tr_put(t, whole ? " Incomplete: " : ", ");
+            tr_put(t, part[i]);
+            whole = 0;
+        }
+    }
+    tr_put(t, whole ? "\n" : ".\n");
+    return whole;
+}
+
+static int col_line_is(const char *line, size_t len, const char *heading)
+{
+    return len == strlen(heading) && memcmp(line, heading, len) == 0;
+}
+
+static int col_controller_heading(const char *line, size_t len)
+{
+    const size_t countedLen = sizeof(TR_COL_HEADING_CONTROLLERS) - 1;
+
+    return (len >= countedLen &&
+            memcmp(line, TR_COL_HEADING_CONTROLLERS, countedLen) == 0) ||
+           col_line_is(line, len, TR_COL_HEADING_CONTROLLERS_BARE);
+}
+
+int tr_col_shape(const char *text, const char *logMark, int *logCount)
+{
+    static const char * const heading[] = {
+        TR_COL_HEADING_SETUP, TR_COL_HEADING_TREE
+    };
+    static const char incomplete[] = " Incomplete: ";
+    const size_t endLen = sizeof(TR_COL_HEADING_END) - 1;
+    const size_t incompleteLen = sizeof(incomplete) - 1;
+    const char *line;
+    const char *last = text;
+    size_t lastLen = 0;
+    size_t part = 0;
+    int controllers = 0;
+
+    if (logCount != NULL) {
+        *logCount = 0;
+        if (logMark != NULL && *logMark != '\0') {
+            size_t markLen = strlen(logMark);
+            const char *mark = text;
+
+            while ((mark = strstr(mark, logMark)) != NULL) {
+                (*logCount)++;
+                mark += markLen;
+            }
+        }
+    }
+    if (strncmp(text, TR_COL_HEADING_HEAD, sizeof(TR_COL_HEADING_HEAD) - 1) != 0) {
+        return TR_COL_SHAPE_ORDER;
+    }
+    for (line = text; *line != '\0'; ) {
+        size_t len = strcspn(line, "\r\n");
+
+        if (len > 0) {
+            last = line;
+            lastLen = len;
+            if (!controllers) {
+                controllers = col_controller_heading(line, len);
+            } else if (part < sizeof(heading) / sizeof(heading[0]) &&
+                       col_line_is(line, len, heading[part])) {
+                part++;
+            }
+        }
+        line += len;
+        line += strspn(line, "\r\n");
+    }
+    if (part != sizeof(heading) / sizeof(heading[0])) {
+        return TR_COL_SHAPE_ORDER;
+    }
+    if (lastLen < endLen || memcmp(last, TR_COL_HEADING_END, endLen) != 0 ||
+        (lastLen != endLen &&
+         (lastLen <= endLen + incompleteLen ||
+          memcmp(last + endLen, incomplete, incompleteLen) != 0))) {
+        return TR_COL_SHAPE_END;
+    }
+    return TR_COL_SHAPE_OK;
+}
+
+int tr_col_log_bodies(const char *text)
+{
+    static const char ring[] = "  Log, oldest record first (";
+    static const char query[] = "  Log (";
+    const char *line;
+    int controllers = 0;
+    int count = 0;
+
+    for (line = text; *line != '\0'; ) {
+        size_t len = strcspn(line, "\r\n");
+
+        if (col_line_is(line, len, TR_COL_HEADING_SETUP) ||
+            col_line_is(line, len, TR_COL_HEADING_TREE)) {
+            break;
+        }
+        if (!controllers) {
+            controllers = col_controller_heading(line, len);
+        } else if (col_line_is(line, len, "  The driver's lines, oldest first:") ||
+                   col_line_is(line, len, "  The controller's log, oldest first:") ||
+                   (len >= sizeof(ring) - 1 &&
+                    memcmp(line, ring, sizeof(ring) - 1) == 0) ||
+                   (len >= sizeof(query) - 1 &&
+                    memcmp(line, query, sizeof(query) - 1) == 0)) {
+            /* The body openings from trxLines, tr_hcd_ring_text and
+             * tr_xhq_log_text. Driver headings also appear for references
+             * and failed reads. */
+            count++;
+        }
+        line += len;
+        line += strspn(line, "\r\n");
+    }
+    return count;
 }

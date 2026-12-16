@@ -28,6 +28,19 @@ typedef struct _IRP *PIRP;
 #define NonPagedPool 0
 #define RDCU_EHCI_TAG 1234
 #define UsbMemCpy memcpy
+#define LOG_ERR 0
+#define LOG_INFO 2
+
+static void UsbLog(int level, const char *format, ...)
+{
+    if (strcmp(format, "resume: configuration header restore attempted (BAR at %02x %08x, command %04x)\n") == 0) {
+        CHECK(level == LOG_INFO, "D0 reports its repair attempt");
+        return;
+    }
+    CHECK(level == LOG_INFO &&
+          strcmp(format, "%02x:%02x.%u: PCI configuration write at offset %02xh failed (status %d, %u of %u bytes written)\n") == 0,
+          "PCI write failures use the warning level and report the byte count");
+}
 #define PASSIVE_LEVEL 0
 #define DISPATCH_LEVEL 2
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBUL)
@@ -69,7 +82,8 @@ struct _IRP {
 };
 
 typedef struct {
-    ULONG HcType;
+    ULONG HcType, WinKind, PciId, StartBar0, StartCmd;
+    BOOLEAN PciKnown, StartHeaderValid;
     LONG PciWriteActive;
     UCHAR PciBus, PciDev, PciFn;
     PDEVICE_OBJECT Self, Pdo;
@@ -88,7 +102,9 @@ static LONG RdcuEhciJobs;
 static struct { void (*DriverUnload)(void); } Driver;
 static void Unload(void) {}
 #define RdcuEhciDriver (&Driver)
-static unsigned char Command;
+static UCHAR Command[2];
+static ULONG Bar;
+static int CompleteAfterRead, RepairBar;
 static int ReadsUntilGone = -1;
 static NTSTATUS PciStatus;
 static ULONG_PTR PciCount;
@@ -159,13 +175,31 @@ static void CompleteWrite(void)
     CHECK(memcmp(Request.Next.Parameters.ReadWriteConfig.Buffer, Expected, ExpectedLength) == 0,
           "PDO still has the original payload");
     if (ApplyWrite) {
-        CHECK(ExpectedOffset == 4 && ExpectedLength == 2, "apply the Command word");
-        Command = *(UCHAR *)Request.Next.Parameters.ReadWriteConfig.Buffer;
+        ULONG at = Request.Next.Parameters.ReadWriteConfig.Offset;
+        ULONG count = Request.Next.Parameters.ReadWriteConfig.Length;
+        const UCHAR *bytes = Request.Next.Parameters.ReadWriteConfig.Buffer;
+
+        if (at >= 4 && at <= 5 && count <= 6 - at) {
+            memcpy(Command + at - 4, bytes, count);
+        } else if (at == 0x10 && count == 4) {
+            Bar = (ULONG)bytes[0] | ((ULONG)bytes[1] << 8) |
+                  ((ULONG)bytes[2] << 16) | ((ULONG)bytes[3] << 24);
+            RepairBar = 0;
+            ExpectedOffset = 4;
+            ExpectedLength = 1;
+            Expected[0] = 6;
+            Expected[1] = 0;
+        } else {
+            CHECK(0, "apply a Command or BAR write");
+        }
     }
     Complete = 1;
     Request.IoStatus.Status = PciStatus;
     if (PciCount != (ULONG_PTR)-1) {
         Request.IoStatus.Information = PciCount;
+    }
+    if (ApplyWrite && Request.Next.Parameters.ReadWriteConfig.Offset == 0x10) {
+        PciCount = 1;
     }
     CHECK_EQ(Request.Next.CompletionRoutine(PciPdo, &Request, Request.Next.Context),
              STATUS_MORE_PROCESSING_REQUIRED, "stop I/O manager disposal");
@@ -228,9 +262,10 @@ static NTSTATUS KeDelayExecutionThread(int Mode, int Alertable, LARGE_INTEGER *D
     return STATUS_SUCCESS;
 }
 
-static ULONG RawRead(UCHAR Bus, UCHAR Dev, UCHAR Fn, UCHAR *Header, ULONG Size)
+static ULONG RdcuEhciCfgHeader(ULONG Bus, ULONG Dev, ULONG Fn, UCHAR *Header, ULONG Size)
 {
-    CHECK(Bus == 4 && Dev == 9 && Fn == 1 && Size == 8, "read the controller's PCI header");
+    CHECK(Bus == 4 && Dev == 9 && Fn == 1 && (Size == 8 || Size == 0x14),
+          "read the controller's PCI header");
     if (ReadsUntilGone == 0) {
         return 0;
     }
@@ -239,8 +274,47 @@ static ULONG RawRead(UCHAR Bus, UCHAR Dev, UCHAR Fn, UCHAR *Header, ULONG Size)
     }
     memset(Header, 0, Size);
     Header[0] = 0x86;
-    Header[4] = Command;
+    memcpy(Header + 4, Command, sizeof(Command));
+    if (Size >= 0x14) {
+        unsigned int i;
+
+        for (i = 0; i < 4; i++) {
+            Header[0x10 + i] = (UCHAR)(Bar >> (8 * i));
+        }
+    }
+    /* The returned header is already stale when the host write is admitted. */
+    if (CompleteAfterRead) {
+        CompleteAfterRead = 0;
+        CompleteWrite();
+        Pending = NeverComplete = 0;
+        if (RepairBar) {
+            ExpectedOffset = 0x10;
+            ExpectedLength = 4;
+            Expected[0] = 0;
+            Expected[1] = 0x10;
+            Expected[2] = 0xBC;
+            Expected[3] = 0xFA;
+            PciCount = 4;
+        } else {
+            ExpectedOffset = 4;
+            ExpectedLength = 1;
+            Expected[0] = 3;
+            Expected[1] = 0;
+            PciCount = 1;
+        }
+    }
     return Size;
+}
+
+static ULONG RawRead(UCHAR Bus, UCHAR Dev, UCHAR Fn, UCHAR *Header, ULONG Size)
+{
+    return RdcuEhciCfgHeader(Bus, Dev, Fn, Header, Size);
+}
+
+static const char *TypeName(ULONG Type)
+{
+    (void)Type;
+    return "EHCI";
 }
 
 static ULONG HalSetBusDataByOffset(int Space, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
@@ -296,7 +370,7 @@ static void TimeoutCase(RDCU_HOST *Host, int Early)
 
     CHECK_EQ(RdcuSvcPciWrite(Host, 0x04, Payload, 2, &moved), RDCU_E_BUSY, "no overlapping write after timeout");
     CHECK(Calls == calls + 1 && moved == 0, "no second request sent");
-    Command = 0;
+    Command[0] = 0;
     CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO, "pending write prevents a bus-master proof");
 
     ReadsUntilGone = 1;
@@ -323,12 +397,12 @@ static void FenceTimeoutCase(RDCU_HOST *Host)
     int calls = Calls, waits = Waits, frees = Frees;
 
     ExpectedOffset = 4;
-    ExpectedLength = 2;
+    ExpectedLength = 1;
     Expected[0] = 0;
     Expected[1] = 0;
-    Command = 0; /* a read alone would prove a clear BME */
+    Command[0] = 0; /* a read alone would prove a clear BME */
     PciStatus = STATUS_SUCCESS;
-    PciCount = 2;
+    PciCount = 1;
     Pending = NeverComplete = 1;
     Clock = (ULONG)-30;
     DelayMs = 60;
@@ -349,10 +423,51 @@ static void FenceTimeoutCase(RDCU_HOST *Host)
 
     ReadsUntilGone = 1;
     Pending = NeverComplete = 0;
-    Command = 4;
+    Command[0] = 4;
     CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "a gone read after a completed write proves the fence");
     CHECK(Calls == calls + 2 && Frees == frees + 2, "the completed request was released");
     ReadsUntilGone = -1;
+}
+
+static void LateInterruptMaskCase(RDCU_HOST *Host, int Wake)
+{
+    RDCU_U32 moved;
+    UCHAR disable = 4;  /* Bit 10 in the Command high byte. */
+    int calls = Calls;
+
+    Host->Fdo->WinKind = RDCU_WINDOW_MEMORY;
+    Host->Fdo->PciKnown = Host->Fdo->StartHeaderValid = TRUE;
+    Host->Fdo->PciId = 0x86;
+    Host->Fdo->StartBar0 = 0xFABC1000UL;
+    Host->Fdo->StartCmd = 6;
+    Bar = 0;
+    Command[0] = Wake ? 0 : 7;
+    Command[1] = 0;
+    ApplyWrite = 1;
+    ExpectedOffset = 5;
+    ExpectedLength = 1;
+    Expected[0] = disable;
+    PciCount = 1;
+    PciStatus = STATUS_SUCCESS;
+    Pending = NeverComplete = 1;
+    WaitLeft = 100;
+    CHECK_EQ(RdcuSvcPciWrite(Host, 5, &disable, 1, &moved), RDCU_E_TIMEOUT,
+             "the PDO still owns the core's high-byte write");
+    CHECK(Host->Fdo->PciWriteActive && Command[1] == 0,
+          "the first read will see Interrupt Disable clear");
+    RepairBar = Wake;
+    CompleteAfterRead = 1;
+    if (Wake) {
+        CHECK(HeaderOk(Host->Fdo, TRUE), "D0 verifies the repaired BAR, decode and BME");
+        CHECK(Command[0] == 6 && Bar == Host->Fdo->StartBar0 && Calls == calls + 3,
+              "D0 repaired the PCI window through the PDO");
+    } else {
+        CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "the DMA fence verifies BME clear");
+        CHECK(Command[0] == 3 && Calls == calls + 2, "the DMA fence writes through the PDO");
+    }
+    CHECK(Command[1] == disable && !Host->Fdo->PciWriteActive && !PoolLive,
+          "the late core Interrupt Disable write survives the host repair or fence");
+    ApplyWrite = 0;
 }
 
 int main(void)
@@ -434,15 +549,18 @@ int main(void)
     CHECK_EQ(Calls, calls, "D0 header repair uses the PCI PDO");
 
     ApplyWrite = 1;
-    Command = 7;
+    Command[0] = 7;
     ExpectedOffset = 4;
-    ExpectedLength = 2;
+    ExpectedLength = 1;
     Expected[0] = 3;
-    Expected[1] = 0;
     CHECK_EQ(RdcuSvcBusMasterOff(&host), RDCU_OK, "fence verifies the uncounted Command write");
     calls++;
-    CHECK(Calls == calls && Command == 3, "fence uses the PDO and clears bus mastering");
+    CHECK(Calls == calls && Command[0] == 3, "fence uses the PDO and clears bus mastering");
     ApplyWrite = 0;
+
+    LateInterruptMaskCase(&host, 0);
+    LateInterruptMaskCase(&host, 1);
+    calls = Calls;
     CHECK_EQ(HalCalls, 0, "no HAL write on 9x EHCI");
 
     ExpectedOffset = 0x6B;

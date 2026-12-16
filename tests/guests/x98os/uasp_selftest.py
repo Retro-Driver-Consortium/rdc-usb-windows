@@ -56,6 +56,28 @@ class UaspTests(unittest.TestCase):
         logs['x50uasp-report']=logs['x50uasp-report'].replace('XferShortRefused 7','XferShortRefused 0')
         self.assertEqual(uasp.judge(rec,logs)['verdict'],'PASS')
 
+    def test_unified_report_uses_only_the_selected_controller_log(self):
+        rec, logs = evidence()
+        report = (
+            'RDC USB Tree 0.1.8.0 - report\r\nMade by: /report\r\n\r\n'
+            'USB host controllers (2)\r\n========================\r\n'
+            'Controller 1 of 2: QEMU xHCI\r\n'
+            '  Instance ID: PCI\\VEN_1B36&DEV_000D\\0\r\nrdcuxhci driver log\r\n'
+            '    UsbdxV1Answered 1\r\n    (1 of 320 nonzero.)\r\n'
+            'Controller 2 of 2: Other xHCI\r\n'
+            '  Instance ID: PCI\\VEN_1B36&DEV_000E\\0\r\nrdcuxhci driver log\r\n'
+            '    XferShortRefused 7\r\n    (1 of 320 nonzero.)\r\n'
+            "Setup's log\r\n===========\r\n    XferShortRefused 8\r\n"
+            'The device tree\r\n===============\r\nEnd of the report.\r\n'
+        )
+        logs['x50uasp-report'] = report
+        reading = uasp.judge(rec, logs)
+        self.assertEqual(reading['verdict'], 'PASS')
+        self.assertTrue(reading['counters']['readable'])
+        self.assertEqual(reading['counters']['UsbdxV1Answered'], 1)
+        logs['x50uasp-report'] = report.replace('    UsbdxV1Answered 1', '    XferShortRefused 1')
+        self.assertEqual(uasp.judge(rec, logs)['verdict'], 'FAIL')
+
     def test_plan_and_script(self):
         self.assertEqual(plan.plan('764','x50uasp'),('x50uasp',))
         for system in plan.SYSTEMS:

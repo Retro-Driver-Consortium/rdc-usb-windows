@@ -507,3 +507,10 @@ Decided (maintainers: "Align in next release", asked whether `95\cm\`, `95\cm\tb
 Where section 11.16 and its "Move under USBDRV" decision put `rdcunetw.inf` and `rdcunet.sys` in `USBDRV\network\95\` and `USBDRV\network\nt3-4\`, and the connection manager's files in `95\` and `nt3-4\`, they are in the places above.
 
 The older text stays as history.
+
+## Amendment for rdc-winwdm 1.4
+
+The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
+networking route before release. rdc-winwdm 1.4 has no NDIS host. The
+connection manager remains in the older packages. USB4 networking
+requires Windows 98 SE or later.

@@ -244,6 +244,29 @@ def rig_checks(leg, folder, record):
     copies = () if matrix else tuple(f"stick{i}-{op}" for i in (1, 2, 3) for op in ("write", "read"))
     checks["kbd"] = kbd_state
     checks["stick-readback"] = parts_check(check_tokens(lines, prefix, copies), readback(record, names))
+    if leg.get("uas_copy"):
+        phase = "E0 PHASE 4 cold" if matrix else "R PHASE 2 "
+        cold = [tag for tag, boot in zip(record["boots"], boots)
+                if any(line.startswith(phase) for line in boot)]
+        receipt = record.get("uas_copy") or {}
+        attached = folder / "uas-usb.txt"
+        attached_boot = folder / "uas-boot.txt"
+        hashed = readback(receipt, ("UAS64.BIN",))
+        passed = [tag for tag, boot in zip(record["boots"], boots)
+                  if tag in cold and f"{prefix} CHECK uas-copy PASS 67108864" in boot]
+        failed = any(line.startswith(f"{prefix} CHECK uas-copy FAIL ") for line in lines)
+        if failed:
+            checks["uas-copy"] = False
+        elif not any(line.startswith(f"{prefix} CHECK uas-copy PASS ") for line in lines):
+            checks["uas-copy"] = None
+        elif (passed and receipt.get("bytes") == 64 << 20 and hashed is True
+              and attached_boot.is_file() and attached_boot.read_text(encoding="ascii").strip() in passed
+              and attached.is_file() and any(
+                  re.search(r"\bspeed\s*:?\s*5000(?:\.0+)?\s*mb", row, re.I)
+                  and row.rstrip().endswith("ID: installuas") for row in transcript(attached))):
+            checks["uas-copy"] = True
+        else:
+            checks["uas-copy"] = False
     return checks
 
 

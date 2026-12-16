@@ -9,10 +9,15 @@ only in the USB Tree's report, which the guest takes at the leg's end
 when that report was not read or the ring had overwritten it, never PASS."""
 # Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
 
+import os
 import re
+import sys
 
 import x98sim_check as C
 import x98sim_legs as XL
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from rigcore import tree_report
 
 need = C.need
 Verdict = C.Verdict
@@ -54,6 +59,9 @@ def trace_args(ctx, event, after):
 def report_state(report):
     """'none' (not read), 'lost' (the ring was unreadable or off), 'ok'."""
     report = report or ''
+    if tree_report.CONTROLLERS.search(report) and not tree_report.complete(report):
+        return 'lost'
+    report = tree_report.xhci_log_text(report)
     heading = "The controller's log, oldest first:"
     if heading in report:
         log = report.split(heading, 1)[1]
@@ -71,11 +79,13 @@ def report_state(report):
 
 
 def ring(report, label, tail=r'[0-9A-F]{8}'):
-    return re.search(r'(?m)^\s*%s=%s\b' % (re.escape(label), tail), report or '') is not None
+    return re.search(r'(?m)^[ \t]*%s=%s\b' % (re.escape(label), tail),
+                     tree_report.xhci_log_text(report or '')) is not None
 
 
 def overwritten(report):
-    return any(message in (report or '') for message in (
+    log = tree_report.xhci_log_text(report or '')
+    return any(message in log for message in (
         'bytes overwritten by newer ones', '(older lines were given up to make room)',
         '(the oldest lines did not fit the answer)',
     ))
@@ -249,7 +259,8 @@ def judge_sibling(ctx, leg):
             if move_seen and event == 'usb_xhci_ep_set_dequeue' and re.match(target, args):
                 raise Verdict('RIG', 'Set TR Dequeue rewrote the injected sibling before it was verified')
         if not trace_args(ctx, 'usb_xhci_ep_set_dequeue', t_arm):
-            need(not re.search(r'(?m)^ +QemuStreamResyncs +[1-9]\d*\b', report), 'RIG',
+            need(not re.search(r'(?m)^[ \t]*QemuStreamResyncs[ \t]+[1-9]\d*\b',
+                               tree_report.xhci_log_text(report)), 'RIG',
                  'legacy trace cannot show the sibling survived post-Stop resync')
         need(not overwritten(report), 'RIG', 'the ring overwrote its oldest notes')
         raise Verdict('FAIL', 'the injected sibling was not noted (cfg.deq.verify code 5)')
@@ -276,6 +287,8 @@ def judge_sibling(ctx, leg):
 
 def _uas_report(ctx):
     rep = ctx.get('report') or ''
+    if tree_report.CONTROLLERS.search(rep):
+        need(tree_report.complete(rep), 'RIG', 'the USB Tree report did not finish')
     need(UAS_FAILURES.search(rep), 'RIG', 'the UAS failure records were not read')
     return rep
 

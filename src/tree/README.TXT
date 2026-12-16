@@ -116,9 +116,11 @@ balloon (on 98 SE, a pop-up), once for each hold. It is off unless you
 tick it; off, the icon does not watch the ports at all.
 
   File > Refresh (F5)      reads everything again
-  File > Save Report...    writes the whole tree with every detail, the
-                           drivers' logs and the driver's snapshot to a
-                           text file, for a problem report
+  File > Save Report...    writes one report to a file you pick, for a
+                           problem report: the USB host controllers'
+                           details and drivers' logs, Setup's log, the
+                           whole tree with every detail, and the
+                           driver's snapshot
   File > Save Snapshot...  writes the driver's snapshot files in a
                            folder you pick (below)
   File > Save Firmware Tables...
@@ -643,9 +645,13 @@ From a command line
                                each with whether it can be stopped now
                                and its Device Manager instance ID as
                                /eject takes it, and exits
-  RDCUTR32 /report <file>        writes the report, the drivers' logs, PCI
-                               configuration and the snapshot included,
-                               to <file> and exits
+  RDCUTR32 /report <file>        writes the report to <file> and exits:
+                               every USB host controller's state,
+                               resources, start-failure record and
+                               log, RDCUINST.LOG, the tree with every
+                               detail, PCI configuration and the
+                               snapshot's text, ending "End of the
+                               report."
   RDCUTR32 /eject id=<id>        stops the USB device or Thunderbolt/USB4
                                device with that Device Manager instance
                                ID and exits; the ID of a device inside
@@ -686,6 +692,10 @@ From a command line
   RDCUTR32 /probe                checks the route to the driver and
                                writes nothing
   RDCUTR32 /snapshot /?          the snapshot's long help
+
+Setup's log is copied in full as written, up to 256 KB. For a longer
+log, the file includes its last 256 KB. Read the report before sharing
+it.
 
 The snapshot commands and /devices show their text in a message box, or
 write it to where their output is redirected.

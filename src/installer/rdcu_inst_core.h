@@ -1304,6 +1304,14 @@ typedef struct _INST_OPTS {
 /* Returns 0 with opts filled, 1 refused with why in err. */
 int inst_parse_args(int argc, char **argv, INST_OPTS *opts, char *err,
                     size_t errCap);
+typedef enum _INST_ARG_ROUTE {
+    INST_ARGS_ORDINARY,
+    INST_ARGS_HOSTED_95,
+    INST_ARGS_HOSTED_NT
+} INST_ARG_ROUTE;
+
+int inst_parse_args_for_system(int argc, char **argv, INST_OPTS *opts,
+                               char *err, size_t errCap, INST_ARG_ROUTE route);
 
 #define INST_EXIT_DONE      0
 #define INST_EXIT_REFUSED   1
@@ -2132,7 +2140,7 @@ typedef struct _INST_PKG_FILE {
     const char *Fam[INST_FAM_COUNT];
 } INST_PKG_FILE;
 
-#define INST_PKG_FILE_MAX 80
+#define INST_PKG_FILE_MAX 88
 extern const INST_PKG_FILE instPkgFiles[];
 extern const int instPkgFileCount;
 
@@ -2451,6 +2459,17 @@ int inst_wizard_title(const char *title);
 /* 1 when p is drive-rooted and every part of it an 8.3 name. */
 int inst_di_path(const char *p);
 
+/* The INF a helper job names (issue 0092). inf is the path as found, shortPath
+ * what the system gave as its 8.3 form (NULL when it gave none). Writes the
+ * name to put in the job to out: shortPath when inf is not 8.3 and shortPath
+ * is 8.3 in every part and fits the protocol path limit, else inf.
+ * Returns 1 when the short form was taken, 0 when inf is already 8.3,
+ * and -1 when inf is not 8.3 and has no usable short form (copies inf
+ * if it fits). An oversized 8.3 alias, NULL inf or insufficient cap
+ * also returns -1 and leaves out empty if cap is nonzero. */
+int inst_di_inf_name(const char *inf, const char *shortPath, char *out,
+                     size_t cap);
+
 /* The job file's path: <dir>\DIJOB.TXT when that fits in 80 characters
  * and is 8.3, else XHCIDIJ.TXT at the root of dir's drive. 1, or 0. */
 int inst_di_jobpath(char *out, size_t cap, const char *dir);
@@ -2482,10 +2501,37 @@ int inst_di_jobfile_ex(char *out, size_t cap, int job, const char *result,
 int inst_di_uas_section(int bound, const char *service, const char *current,
                         const char **section);
 
+/* Bit 1 of nocopy: the FLAGS word nocm, which has the helper set
+ * DI_DONOTCALLCONFIGMG and DI_NEEDREBOOT (Windows 95, a controller that
+ * already has a driver; design record 0057). Bit 0 stays nocopy. */
+#define INST_DI_NOCM 2
+
 /* A non-NULL section adds SECTION after INF and before FLAGS. */
 int inst_di_jobfile_section(char *out, size_t cap, int job, const char *result,
                             unsigned long hwnd, const char *devId, const char *inf,
                             const char *section, int force, int quiet, int nocopy);
+
+typedef struct _INST_DI_PREPARED_JOB {
+    char Alias[DI_PATH_MAX + 1];
+    const char *ReplyInf;
+} INST_DI_PREPARED_JOB;
+
+/* The Windows 95 install route supplies its class job writer. */
+typedef int (*INST_DI_CLASS_WRITER)(char *out, size_t cap, const char *result,
+                                    unsigned long hwnd, const char *devId,
+                                    const char *inf, const char *classId,
+                                    int force, int quiet, int nocopy);
+
+/* Write the job and keep its INF name for the reply check. The name points
+ * to inf or into prepared. Keep both in place until the reply is read.
+ * shortPath is the system's 8.3 form, or NULL. A class install uses
+ * classWriter when both it and classId are supplied, and omits SECTION. */
+int inst_di_prepare_job(INST_DI_PREPARED_JOB *prepared, char *out, size_t cap,
+                        int job, const char *result, unsigned long hwnd,
+                        const char *devId, const char *inf, const char *shortPath,
+                        const char *section, const char *classId,
+                        INST_DI_CLASS_WRITER classWriter, int force, int quiet,
+                        int nocopy);
 
 /* 1 when a 98 SE or ME install job passes nocopy: a later controller of an
  * INF a controller's job of this run copied (task 45.38), or a device of
@@ -2541,6 +2587,11 @@ int inst_di_ended(const char *text);
  * names none). */
 int inst_di_parse(const char *text, const char *version, int job,
                   const char *devId, const char *inf, INST_DI_RESULT *r);
+
+/* Check the reply against the INF selected when the job was written. */
+int inst_di_parse_prepared(const INST_DI_PREPARED_JOB *prepared,
+                           const char *text, const char *version, int job,
+                           const char *devId, INST_DI_RESULT *r);
 
 /* What the installer does with a verdict (record 26 section 7, record 27
  * section 5.4): */

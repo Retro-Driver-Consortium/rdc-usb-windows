@@ -34,7 +34,7 @@ static void test_lines(void)
         memset(text, 'x', sizeof(text));
         CHECK(HcdPerfLineName(i, text, sizeof(text)), "name fits");
         CHECK(strlen(text) == 6 && text[4] == (char)('0' + i / 10) &&
-              text[5] == (char)('0' + i % 10), "Line01 through Line24");
+              text[5] == (char)('0' + i % 10), "all report lines are named");
         HcdPerfLine(&r, i, text, HCD_PERF_LINE_BYTES);
         CHECK(text[0] != 0 && text[HCD_PERF_LINE_BYTES] == 'x',
               "each line is nonempty and bounded");
@@ -42,7 +42,7 @@ static void test_lines(void)
     memset(tiny, 'x', sizeof(tiny));
     CHECK(!HcdPerfLineName(24, tiny, 5), "short name reports truncation");
     CHECK(strcmp(tiny, "Line") == 0 && tiny[5] == 'x', "name terminates");
-    CHECK(!HcdPerfLineName(25, tiny, sizeof(tiny)) && tiny[0] == 0,
+    CHECK(!HcdPerfLineName(HCD_PERF_LINES + 1, tiny, sizeof(tiny)) && tiny[0] == 0,
           "unknown line name");
     CHECK(!HcdPerfLineName(1, NULL, 0), "zero name capacity");
     HcdPerfLine(&r, 1, NULL, 0);
@@ -147,9 +147,115 @@ static void test_interval(void)
     clock.TscStartLo = 1;
     clock.TscNowLo = 100000001;
     CHECK_EQ(HcdPerfPerMs(&clock), 100000, "counts per millisecond");
-    CHECK_EQ(HcdPerfUs(2147483647UL, 100000), 21474836, "scale without overflow");
+    CHECK_EQ(HcdPerfScale(2147483647UL, 100000, 1000UL), 21474836, "scale without overflow");
     CHECK_EQ(HcdPerfDivide(0xFFFFFFFEUL, 0xFFFFFFFEUL, 0xFFFFFFFFUL),
              0xFFFFFFFFUL, "top bit in division remainder");
+}
+
+static void test_bulk_timing(void)
+{
+    HCD_PERF_REPORT r;
+    HCD_PERF_URB u;
+    HCD_PERF_URB_TIME *t;
+    XHCI_XSTAT_STAMP complete = {141, 1, 0};
+    char text[HCD_PERF_LINE_BYTES];
+
+    memset(&r, 0, sizeof(r));
+    memset(&u, 0, sizeof(u));
+    CHECK_EQ(HcdPerfIuKind(0, 0, 32), HCD_PERF_IU_COMMAND, "command IU");
+    CHECK_EQ(HcdPerfIuKind(0, 0, 64), HCD_PERF_IU_COMMAND, "command limit");
+    CHECK_EQ(HcdPerfIuKind(0, 0, 65), HCD_PERF_IU_OUT, "long streamless OUT");
+    CHECK_EQ(HcdPerfIuKind(0, 7, 32), HCD_PERF_IU_OUT, "short streamed OUT");
+    CHECK_EQ(HcdPerfIuKind(1, 0, 64), HCD_PERF_IU_STATUS, "short streamless IN");
+    CHECK_EQ(HcdPerfIuKind(1, 7, 288), HCD_PERF_IU_STATUS, "streamed status buffer");
+    CHECK_EQ(HcdPerfIuKind(1, 7, 289), HCD_PERF_IU_IN, "above status limit");
+
+    u.Kind = HCD_PERF_IU_STATUS;
+    u.Dispatch.Hi = u.Map.Hi = u.Submit.Hi = u.Callback.Hi = 1;
+    u.Dispatch.Lo = 100;
+    u.Map.Lo = 103;
+    u.Submit.Lo = 108;
+    u.Callback.Lo = 130;
+    t = &r.Stages.Urb[HCD_PERF_IU_STATUS];
+    HcdPerfRecordUrb(&r.Stages, &u, &complete);
+    complete.Lo = 145;
+    HcdPerfRecordUrb(&r.Stages, &u, &complete);
+
+    CHECK_EQ(t->DispatchMap.SumLo, 6, "dispatch to first map");
+    CHECK_EQ(t->MapSubmit.SumLo, 10, "map to first core submit");
+    CHECK_EQ(t->SubmitCallback.Max, 22, "first submit to final callback");
+    CHECK_EQ(t->CallbackComplete.SumLo, 26, "callback to complete sum");
+    CHECK_EQ(t->CallbackComplete.Max, 15, "callback to complete max");
+    CHECK_EQ(t->Total.SumLo, 86, "total sum");
+    CHECK_EQ(t->Total.Count, 2, "total count");
+    CHECK_EQ(t->Total.Max, 45, "total max");
+    CHECK_EQ(r.Stages.Urb[0].Total.Count, 0, "different IU unaffected");
+    HcdPerfLine(&r, 26, text, sizeof(text));
+    CHECK(strstr(text, "Status candidate") != NULL &&
+          strstr(text, "dispatch to IoCompleteRequest: count=2 avg=43 max=45 TSC counts") != NULL,
+          "timing report has class, final stage and unit");
+
+    u.Map.Lo = u.Map.Hi = 0;
+    HcdPerfRecordUrb(&r.Stages, &u, &complete);
+    CHECK_EQ(t->DispatchMap.Count, 2, "missing map skips first edge");
+    CHECK_EQ(t->MapSubmit.Count, 2, "missing map skips second edge");
+    CHECK_EQ(t->Total.Count, 3, "missing map still has end-to-end timing");
+
+    r.Stages.MapsInline = 12;
+    r.Stages.MapsDeferred = 2;
+    HcdPerfSample(&r.Stages.DeferredMap, 90);
+    HcdPerfSample(&r.Stages.Events, 0);
+    HcdPerfSample(&r.Stages.Events, 4);
+    r.Stages.MapDoneDpcs = 12;
+    r.Stages.StampTicks = 50;
+    r.Stages.StampReads = HCD_PERF_STAMP_READS;
+    r.PerMs = 250000;
+    HcdPerfLine(&r, 29, text, sizeof(text));
+    CHECK(strstr(text, "inline=12 deferred=2") != NULL &&
+          strstr(text, "deferred request to execute: count=1 avg=0 max=0 us") != NULL,
+          "map grant report");
+    HcdPerfLine(&r, 30, text, sizeof(text));
+    CHECK(strstr(text, "count=2 sum=4 avg=2 max=4; MapDoneDpc runs=12") != NULL,
+          "transfer event and map DPC report");
+    HcdPerfLine(&r, 31, text, sizeof(text));
+    CHECK(strstr(text, "samples=64 avg=0.2 us (50 TSC counts)") != NULL &&
+          strstr(text, "CPUID serializes before RDTSC and can cause a VM exit") != NULL,
+          "stamp estimate and cost");
+
+    r.PerMs = 0;
+    HcdPerfLine(&r, 31, text, sizeof(text));
+    CHECK(strstr(text, "samples=64 avg=50 TSC counts;") != NULL,
+          "stamp estimate without a calibrated clock");
+    t->Total.Count = 0xFFFFFFFFUL;
+    t->Total.SumHi = 0xFFFFFFFEUL;
+    t->Total.Max = 0xFFFFFFFFUL;
+    t->DispatchMap = t->MapSubmit = t->SubmitCallback = t->CallbackComplete = t->Total;
+    HcdPerfLine(&r, 26, text, sizeof(text));
+    CHECK(strstr(text, "dispatch to IoCompleteRequest: count=4294967295 "
+                       "avg=4294967295 max=4294967295 TSC counts") != NULL,
+          "full-width timing line fits");
+}
+
+static void test_dpc_stamp(void)
+{
+    XHCI_XSTAT_STAMP isr = {0xFFFFFFFEUL, 0x017FFFFFUL, 178};
+    XHCI_XSTAT_STAMP dpc = {0x00000002UL, 0x01800000UL, 178};
+    XHCI_XSTAT_STAMP decoded;
+    HCD_PERF_STAGES p;
+    ULONG packed;
+
+    memset(&p, 0, sizeof(p));
+    packed = HcdPerfPackIsr(&isr);
+    CHECK_EQ(packed, 0xFFFFFFB2UL, "tag, high bits and CPU");
+    HcdPerfUnpackIsr(&decoded, isr.Lo, packed, &dpc);
+    CHECK_EQ(decoded.Lo, isr.Lo, "ISR low count");
+    CHECK_EQ(decoded.Hi, isr.Hi, "ISR high count across packed wrap");
+    CHECK_EQ(decoded.Cpu, isr.Cpu, "ISR CPU");
+    HcdPerfMeasure(&p.IsrDpc, &p.Discarded, &p.Crossed, &decoded, &dpc);
+    CHECK_EQ(p.IsrDpc.Max, 4, "ISR to DPC across low count wrap");
+
+    isr.Lo = isr.Hi = 0;
+    CHECK_EQ(HcdPerfPackIsr(&isr), 0, "no TSC has no DPC tag");
 }
 
 static void test_cadence(void)
@@ -257,7 +363,7 @@ static void test_off(void)
     check_source(io, "static VOID hcdUxIsoCopyOut(", "\n}\n",
                  "PerfEnabled", 0, "no perf read in isochronous copy");
     check_gate(io, "if (measure) {\n"
-                   "        bytes += sizeof(XHCI_XSTAT_STAMP);\n"
+                   "        bytes += sizeof(HCD_PERF_URB);\n"
                    "    }\n"
                    "    u = (PHCD_URB_XFER)HcdPoolAlloc(bytes);",
                "stamp room added only under allocation guard");
@@ -285,12 +391,15 @@ static void test_off(void)
                "off skips OUT byte count and bounced piece count");
     check_gate(io, "if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&\n"
                    "            !u->Control && !u->Isoch) {\n"
+                   "            HCD_PERF_URB *perf;\n\n"
+                   "            perf = HcdIoUxPerf(u);\n"
                    "            (VOID)InterlockedIncrement((PLONG)&hc->PerfActivity);\n"
-                   "            HcdTscStamp(hcdUxStamp(u));",
+                   "            HcdTscStamp(&perf->PieceSubmit);",
                "only measured bulk pieces get a submission stamp");
     check_gate(io, "if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&\n"
                    "        !u->Control && !u->Isoch) {\n"
                    "        HcdTscStamp(&ended);\n"
+                   "        HcdIoUxPerf(u)->Callback = ended;\n"
                    "        stamp = &ended;",
                "only measured bulk pieces get a completion stamp");
     check_gate(ctl, "if (!hc->PerfEnabled) {\n"
@@ -327,6 +436,8 @@ int main(void)
 {
     test_lines();
     test_interval();
+    test_bulk_timing();
+    test_dpc_stamp();
     test_cadence();
     test_off();
     printf("test_hcdperf: %d checks, %d failures\n", checks, failures);

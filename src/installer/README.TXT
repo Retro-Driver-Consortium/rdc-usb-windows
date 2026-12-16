@@ -23,8 +23,10 @@ driver unless Have Disk is used; Vista and 7 keeping an old build of the
 same version; the root hub's own update).
 
 Windows 98 first edition is treated as 98 SE wherever this file says 98 SE
-and ME, except that it has no NUSB, no boot conversion and no connection
-manager reading yet.
+and ME, except that it has no NUSB and no boot conversion.
+
+Setup offers the shared Windows 98/Me USB4 network
+adapter on Windows 98 first edition.
 
 On Windows 98 SE and ME it copies the package's drivers to the install
 folder (C:\RDCUSB unless you choose another), adds that folder to the
@@ -52,6 +54,21 @@ the INFs and the files again; Windows then finds each controller at its
 next start. By hand, Device Manager's Remove and Refresh on the controller
 install it from the INF Windows finds. What was installed is recorded in
 RDCUW95.REC in the Windows folder.
+
+On Windows 95 OSR2, choose Next and Finish if the Update Device Driver
+Wizard opens for the USB controller before Setup, since cancelling it
+leaves Setup with no controller to install.
+
+USB4 and Thunderbolt networking is offered on Windows 98 first edition,
+Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS.
+Before moving to rdc-winwdm v1.4, remove v1.3 first with its own
+uninstaller. Run Setup with /thunderbolt /tbnet. Add the adapter in the
+Network applet on NT. On Windows 95 and NT 3.1 to 4.0, /tbnet without
+/thunderbolt requires an installed connection manager. Setup updates it
+from the package. Windows 95 binds the adapter through a Net-class INF.
+USB4 and Thunderbolt networking does not work on Windows 95 yet.
+On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4
+network adapter or adding it again.
 
 @SCOPE:legacy:98-up@
 Windows 98 first edition (4.10.1998) uses the RDC drivers for USB mass
@@ -248,9 +265,9 @@ The window walks you through:
                    (only with Thunderbolt / USB4 support ticked)
                    RDCUPFW where the system supports it, whether
                    PCIe devices connect automatically (RdcUsbCmApprove),
-                   and Thunderbolt networking. Settings... opens one
-                   dialog with a tab for Thunderbolt; Advanced... on a
-                   tab has the rest of its settings
+                   and Thunderbolt networking.
+                   Settings... opens one dialog with a tab for Thunderbolt;
+                   Advanced... on a tab has the rest of its settings
   Summary          everything that will happen, the warnings again;
                    nothing is changed before you click Install
   Progress         each step as it runs; Cancel stops at the next step
@@ -335,8 +352,9 @@ install folder, preselected), /thunderbolt, /rdcupfw and /nordcupfw (98 SE, ME, 
 XP and the 32-bit Vista to 10: RDCUPFW.VXD or RDCUPFW.SYS, which finds
 controllers and devices above 4 GB, ticked or unticked; /rdcupfw only with
 /thunderbolt or /cmonly), /tbnet and /notbnet (Thunderbolt networking ticked
-or unticked; /tbnet only with /thunderbolt or /cmonly), /faster and
-/nofaster (the "can run faster" notification on or off), /notray, /nouas,
+or unticked), /faster and
+/nofaster (the "can run faster" notification on or off),
+/notray, /nouas,
 /allclass (select all eligible offered function drivers from USBDRV),
 /takeover (the box that replaces another manufacturer's driver, ticked),
 /xhci and /noxhci (the box of the USB 3 controllers, ticked or unticked;
@@ -357,6 +375,8 @@ may still be setting up a device, and Setup could install over it),
 package), /leftovers (the box that removes what an uninstalled xHCI98 left,
 ticked; never what Windows or NUSB uses; unattended, the one way they are
 removed), /log path.
+
+On the Windows 98 to 10 route, /tbnet requires /thunderbolt or /cmonly.
 
 Unattended: /unattended, or /yes, runs the window with no page and no
 message. Every choice is the switches' or its default, as INSTALL /console
@@ -434,14 +454,11 @@ The console tool
                                 drivers too, over Windows' own
   INSTALL /console /thunderbolt /tbnet
                                 turns Thunderbolt networking on without
-                                asking: network with another computer
-                                over a TB / USB4 cable, the network
-                                adapter there after restart;
+                                asking;
                                 without /tbnet the console asks, Enter
                                 and /yes for N on a new install and for
                                 the choice in force on an update
-  INSTALL /console /notbnet     turns it off (the adapter is removed after
-                                restart); the driver stays installed
+  INSTALL /console /notbnet     turns it off; the driver stays installed
   INSTALL /console /nouas       installs without the UAS disk driver
                                 (rdcuas.sys); an installed one is
                                 kept

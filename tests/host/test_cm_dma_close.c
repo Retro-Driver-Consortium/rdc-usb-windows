@@ -84,6 +84,8 @@ typedef struct {
     PVOID RxDescVa, TxDescVa, RxBufVa[CM_NETR_MAX_FRAMES], TxBufVa[CM_NETR_MAX_FRAMES];
     ULONG RxDescPa, TxDescPa, RxBufPa[CM_NETR_MAX_FRAMES], TxBufPa[CM_NETR_MAX_FRAMES];
     ULONG RxFrames, TxFrames, Ring, RingsOn, MemOn, MemMayRun, MemKept;
+    int Lock;
+    ULONG Applied, AppliedStns;
     struct { ULONG MemKept; } Counters;
 } CM_NET, *PCM_NET;
 typedef struct { ULONG StackSize; } DEVICE_OBJECT, *PDEVICE_OBJECT;
@@ -100,7 +102,12 @@ typedef struct {
     struct { NTSTATUS Status; ULONG Information; } IoStatus;
 } IRP, *PIRP;
 typedef int KEVENT;
+typedef int KIRQL;
 typedef void *PDRIVER_OBJECT;
+#ifndef CM_DMA_BASELINE
+typedef struct { struct { PVOID Ring; } Icm; } CM_NHI_STORAGE;
+static CM_NHI_STORAGE big;
+#endif
 typedef struct {
     CM_COMMON Common;
     struct {
@@ -112,7 +119,11 @@ typedef struct {
     ULONG OscNetOwed, PnpStopPending, Stops;
     ULONG DevicePower, ReenumOn, U4On, BusMasterSetHere, BarLength;
     PVOID BarVa;
+#ifdef CM_DMA_BASELINE
     struct { PVOID Ring; } Icm;
+#else
+    CM_NHI_STORAGE *Big;
+#endif
     struct { ULONG Running, DmaMayRun; } Ring;
     struct { ULONG BuffersKept, ConfigFailures; } Counters;
     ADAPTER *Dma;
@@ -291,6 +302,21 @@ static void CmLogNote(PCM_NHI nhi, const char *name, ULONG value)
 
 static void CmZero(void *memory, size_t bytes) { memset(memory, 0, bytes); }
 static BOOLEAN CmNhiHwAccess(PCM_NHI nhi) { (void)nhi; return FALSE; }
+#ifndef CM_DMA_BASELINE
+static void KeAcquireSpinLock(int *lock, KIRQL *irql)
+{
+    expect(!*lock, "acquire the network lock to record completed teardown");
+    *irql = 0;
+    *lock = 1;
+}
+
+static void KeReleaseSpinLock(int *lock, KIRQL irql)
+{
+    expect(*lock && !irql, "release the network lock after recording teardown");
+    *lock = 0;
+}
+#endif
+
 static void cmNetRundown(PCM_NHI nhi, BOOLEAN lost)
 {
     expect(lost, "surprise rundown sees access already revoked");
@@ -386,6 +412,8 @@ static void CmThrRunPnp(PCM_NHI nhi, ULONG work);
 #define cmU4Contained(nhi) ((nhi)->Live.Revoked != 0)
 #define CmNhiU4ContainEx(nhi, reconcile) (void)(nhi)
 #define CmHpStop(nhi) (void)(nhi)
+#define CmNetMboxStop(nhi) (void)(nhi)
+#define CmNetOrdinalRelease(nhi) (void)(nhi)
 #define CmReenumStop(nhi) (void)(nhi)
 #define CmNhiUnbind(nhi) (void)(nhi)
 #define CmNhiDrainActions(nhi) (void)(nhi)
@@ -469,11 +497,25 @@ static void CmLogEmit(PCM_NHI nhi, ULONG reason)
     }
 }
 
+#ifndef CM_DMA_BASELINE
+static ULONG bigFrees;
+
+static void CmFree(PVOID address)
+{
+    expect(address == &big && ++bigFrees == 1, "one free of the NHI storage");
+    expect(poweredDrained && pdoDrained && putCount == getCount,
+           "NHI storage survives power, PDO and DMA rundown");
+}
+#endif
+
 static void IoDeleteDevice(PDEVICE_OBJECT device)
 {
     expect(device == &self && putCount == getCount,
            "no outstanding adapter at device deletion");
     expect(bmeEmitted == bmeUnconfirmed, "isolation note emitted before deletion");
+#ifndef CM_DMA_BASELINE
+    expect(bigFrees == 1, "NHI storage freed before device deletion");
+#endif
     ++deletes;
 }
 
@@ -504,6 +546,11 @@ static NTSTATUS pnp(PCM_NHI nhi, UCHAR minor)
 static void setup(PCM_NHI nhi)
 {
     memset(nhi, 0, sizeof(*nhi));
+#ifndef CM_DMA_BASELINE
+    memset(&big, 0, sizeof(big));
+    nhi->Big = &big;
+    bigFrees = 0;
+#endif
     memset(blocks, 0, sizeof(blocks));
     nhi->Common.Pdo = &pdo;
     nhi->Common.Lower = &lower;
@@ -585,7 +632,12 @@ static void orderly(void)
     nhi.Stage = CM_STAGE_ACTIVE;
     nhi.DevicePower = PowerDeviceD0;
     nhi.U4On = 1;
+    nhi.Net.Applied = nhi.Net.AppliedStns = 1;
     CmNhiStopWork(&nhi);
+#ifndef CM_DMA_BASELINE
+    expect(!nhi.Net.Applied && !nhi.Net.AppliedStns,
+           "completed teardown clears the engine's applied network request");
+#endif
     expect(busMasterCalls == 1, "orderly active stop uses the BME helper");
     CmDmaClose(&nhi, FALSE);
     counts(1, 7, 7, 1, "orderly: all buffers released and one Put");
@@ -637,6 +689,7 @@ static void removeRetained(ULONG ids, ULONG command, CONFIG_RESPONSE response,
     nhi.Ring.DmaMayRun = ringMayRun && response != CONFIG_STUCK;
     nhi.Started = nhi.ThreadRunning = 1;
     nhi.Net.RingsOn = nhi.Net.MemMayRun = 1;
+    nhi.Net.Applied = nhi.Net.AppliedStns = 1;
     if (priorSurprise) {
         /* Exercise the active D0 branch with ordinary access revoked. */
         nhi.Stage = CM_STAGE_ACTIVE;
@@ -648,6 +701,10 @@ static void removeRetained(ULONG ids, ULONG command, CONFIG_RESPONSE response,
     expect(pnp(&nhi, (UCHAR)(priorSurprise ? IRP_MN_SURPRISE_REMOVAL : IRP_MN_STOP_DEVICE)) ==
            STATUS_SUCCESS, "pre-REMOVE stop succeeds");
     CmDmaClose(&nhi, FALSE);
+#ifndef CM_DMA_BASELINE
+    expect(nhi.Net.Applied && nhi.Net.AppliedStns,
+           "an unconfirmed network stop leaves the applied request outstanding");
+#endif
     counts(1, 7, releasedBeforeRemove, 0, "stop retains DMA until final REMOVE");
     expect((nhi.Live.Revoked != 0) == priorSurprise && !nhi.ThreadRunning &&
            rundownCount == 1 && nhi.Net.Counters.MemKept == 1,

@@ -452,6 +452,57 @@ static void test_class_job(void)
           "no class id: no node");
 }
 
+/* Issue 0092: the class writer and reply parser use the same INF name. */
+static void test_class_inf_handoff(void)
+{
+    static const char longInf[] = "C:\\LongFolder\\95\\RDCUEHCW.INF";
+    static const char alias[] = "C:\\LONGFO~1\\95\\RDCUEHCW.INF";
+    static const char ok83[] = "C:\\RDCUSB\\95\\RDCUEHCW.INF";
+    INST_DI_PREPARED_JOB prepared;
+    INST_DI_RESULT r;
+    char job[INST_DI_JOB_BYTES + 1];
+    char line[DI_PATH_MAX + 16];
+    char reply[1024];
+
+    CHECK(inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                              RES, 7UL, xhci, longInf, alias, NULL,
+                              "PCI\\CC_0C0330", inst_w95_class_jobfile, 0, 1, 0),
+          "the engine prepares a class install job with the alias");
+    CHECK(prepared.ReplyInf == prepared.Alias && prepared.ReplyInf != alias,
+          "the class reply uses the prepared job's copy of the alias");
+    sprintf(line, "\r\nINF %s\r\n", alias);
+    CHECK(strstr(job, line) != NULL && strstr(job, longInf) == NULL,
+          "the class job's INF line names the alias");
+    CHECK(strstr(job, "\r\nCLASSID PCI\\CC_0C0330\r\n") != NULL,
+          "the prepared job carries the class id");
+    sprintf(reply, "RDCUDI " V "\r\nJOB install %s %s\r\n"
+            "RESULT installed\r\nEND 3\r\n", xhci, alias);
+    CHECK(inst_di_parse_prepared(&prepared, reply, V, INST_DI_INSTALL, xhci,
+                                 &r) == INST_DI_V_INSTALLED,
+          "the alias confirms the class install verdict");
+    sprintf(reply, "RDCUDI " V "\r\nJOB install %s %s\r\n"
+            "RESULT installed\r\nEND 3\r\n", xhci, longInf);
+    CHECK(inst_di_parse_prepared(&prepared, reply, V, INST_DI_INSTALL, xhci,
+                                 &r) == INST_DI_V_NONE,
+          "a reply echoing the long name fails the class install check");
+
+    CHECK(inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                              RES, 7UL, xhci, ok83, alias, NULL,
+                              "PCI\\CC_0C0330", inst_w95_class_jobfile, 0, 1, 0),
+          "the class writer accepts an already 8.3 INF");
+    CHECK(prepared.ReplyInf == ok83,
+          "the class reply keeps the caller's already 8.3 INF");
+    sprintf(line, "\r\nINF %s\r\n", ok83);
+    CHECK(strstr(job, line) != NULL, "the class job names the already 8.3 INF");
+
+    CHECK(!inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                               RES, 7UL, xhci, longInf, NULL, NULL,
+                               "PCI\\CC_0C0330", inst_w95_class_jobfile, 0, 1, 0),
+          "the class writer refuses a long INF without a short path");
+    CHECK(prepared.ReplyInf == longInf,
+          "the class reply keeps the caller's INF when no short path is given");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -459,6 +510,7 @@ int main(void)
     test_job();
     test_results();
     test_class_job();
+    test_class_inf_handoff();
     printf("test_w95pci: %d checks, %d failures\n", checks, failures);
     return failures;
     }

@@ -22,6 +22,7 @@
  */
 
 #include "rdcu_pfw.h"
+#include "rdcu_pfw_mbox.h"
 #ifdef PFW_DEBUGCON
 #include <conio.h>
 #endif
@@ -238,6 +239,7 @@ int PfwCtrl(PFW_U32 msg)
 {
     if (msg == PFW_SYS_CRITICAL_INIT) {
         PFW_LINE("sys_critical_init order", PFW_INIT_ORDER, 0, 0);
+        PfwMboxInit(&PfwMailbox);
         PfwRun(&PfwRes);
         PfwReadSwitch();
         PfwLines(&PfwRes);

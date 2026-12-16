@@ -1,0 +1,19 @@
+# rdcun95.sys, native NDIS 3.0 image (design record 0267).
+# NDIS.SYS names supplied by retail NDIS.VXD.
+ndis.sys!EthFilterDprIndicateReceive         all  Ethernet lookahead
+ndis.sys!EthFilterDprIndicateReceiveComplete all  Ethernet batch completion
+ndis.sys!NdisAllocateMemory                  all  nonpaged allocation
+ndis.sys!NdisCloseConfiguration              all  adapter configuration
+ndis.sys!NdisFreeMemory                      all  nonpaged allocation
+ndis.sys!NdisInitializeWrapper               all  miniport entry
+ndis.sys!NdisMCancelTimer                    all  serialized timer rundown
+ndis.sys!NdisMInitializeTimer                all  serialized timer setup
+ndis.sys!NdisMRegisterMiniport                all  miniport entry
+ndis.sys!NdisMSendResourcesAvailable         all  send queue wake
+ndis.sys!NdisMSetAttributes                  all  serialized miniport attributes
+ndis.sys!NdisOpenConfiguration               all  adapter configuration
+ndis.sys!NdisQueryBuffer                     all  mapped packet fragment
+ndis.sys!NdisReadConfiguration               all  lookup wait setting
+ndis.sys!NdisSetTimer                        all  serialized timer rearm
+ndis.sys!NdisTerminateWrapper                all  failed registration
+ndis.sys!NdisWriteErrorLogEntry               all  deferred error log

@@ -2,6 +2,10 @@
 
 Known problems a user can meet, by system, with the workaround where one is known. Each entry names its issue in `docs/issues/`, where the observations and the current state are. "None known" means no workaround is recorded; it does not mean the problem cannot be worked around. Where an issue says its cause is not established, no cause is given here. The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
+## USB4 networking on Windows 95 and NT 3.1 to 4.0
+
+Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller. See [adapter installation and removal](install-winwdm.md#usb4-networking-on-windows-nt).
+
 ## Windows 98 SE and ME
 
 - **Windows 98 SE: the computer can hang after a USB stick is unplugged during a write.** Windows shows "Disk Write Error"; the desktop can then freeze or go black, and a stick plugged in again may not be seen. The issue records the hang with NUSB 3.3's own USB 2.0 stack and with this driver not loaded. The cause is not established. Workaround: none known. (issue 0002)
@@ -40,4 +44,8 @@ No entry here applies to every system. The "Known limitations" section of the re
 
 The installer writes a log of every run that installs, updates, uninstalls or sets a value. Without `/log <path>` it is `RDCUINST.LOG` at the root of the drive Windows is on, `C:\RDCUINST.LOG` on most machines; `/log <path>` puts it in that file and nowhere else. Where it goes when that file cannot be written, and what it holds: [The install log](install-log.md). To report a problem with an install, send this file.
 
-The USB 3 and the USB 2.0 controller drivers' logs are read through the USB Tree, each controller's under its "Driver log" item. Each driver's level is `RdcUsbLogVerbosity`, `0` to `2`, `1` when the value is absent: [Settings](settings.md), "The driver's log" and "The USB 2.0 controller driver's settings". `rdcuehci.sys` also writes its log to the kernel debugger. `RdcUsbLogDebugView` sends the log to DebugView as well; on Windows 98 on a real machine, do not run DebugView (issue 0003).
+The USB 3 and the USB 2.0 controller drivers' logs are read through the USB Tree, each controller's under its "Driver log" item.
+
+A controller that Device Manager shows at Code 10 ("This device cannot start") is in the USB Tree as `not started (Code 10)`. Select its "Driver log" item to see why its last start failed: the step (no resources, no interrupt, the BIOS hand-off, the controller's halt or reset, its version, and so on), the status, and the register window and interrupt Windows gave it. The driver keeps this in the controller's driver key, `RdcUsbStartFailure`, so it can be read after a restart and where Windows has removed the driver from the controller. To report such a problem, use File > Save Report (Ctrl+S) or run `RDCUTR32 /report <file>` from a command line. The one report holds every USB host controller's state, resources and record, `RDCUINST.LOG` and the device tree. If the affected controller serves your keyboard and mouse, use a PS/2 keyboard or a keyboard on another controller. Setup's log is copied in full as written, up to 256 KB. For a longer log, the file includes its last 256 KB. Read the report before sharing it. See [The USB Tree](usb-tree.md), "The report".
+
+Each driver's level is `RdcUsbLogVerbosity`, `0` to `2`, `1` when the value is absent: [Settings](settings.md), "The driver's log" and "The USB 2.0 controller driver's settings". `rdcuehci.sys` also writes its log to the kernel debugger. `RdcUsbLogDebugView` sends the log to DebugView as well; on Windows 98 on a real machine, do not run DebugView (issue 0003).

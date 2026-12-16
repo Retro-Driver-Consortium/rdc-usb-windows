@@ -570,8 +570,8 @@ static int di_line_is(const DI_TOK *t, int n, const char *key, int words)
  *                                 model the class route takes when the
  *                                 compatible list is empty, on Windows 95
  *                                 (design record 0257)
- *   FLAGS <flag> [<flag> [<flag>]]  install, optional: force, quiet,
- *                                 nocopy (each at most once)
+ *   FLAGS <flag> [<flag> [<flag> [<flag>]]]  install, optional: force,
+ *                                 quiet, nocopy, nocm (each at most once)
  *   END
  *
  * The RESULT line is found first, wherever it is, since with no usable
@@ -706,7 +706,7 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
         p = di_line(p, t, DI_MAX_TOKENS, &n);
     }
     if (cmd->job == DI_JOB_INSTALL && n >= 1 && di_tok_is(&t[0], "FLAGS")) {
-        if (n < 2 || n > 4) {
+        if (n < 2 || n > 5) {
             cmd->job = DI_JOB_NONE;
             cmd->why = "flags";
             return DI_PARSE_COMMAND;
@@ -719,6 +719,8 @@ int di_parse(const char *cmdline, const char *jobtext, const char *own_version,
                 bit = DI_FLAG_QUIET;
             } else if (di_tok_is(&t[i], "nocopy")) {
                 bit = DI_FLAG_NOCOPY;
+            } else if (di_tok_is(&t[i], "nocm")) {
+                bit = DI_FLAG_NOCM;
             } else {
                 bit = 0;
             }

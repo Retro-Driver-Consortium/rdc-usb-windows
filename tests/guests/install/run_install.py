@@ -101,6 +101,8 @@ def command_for(leg, stage, work, site, port, candidate):
             command.append("--signing-ignore")
         if leg["binding"] == "usbxhci":
             command += ["--name", "default", "--short"]
+    if leg.get("uas_copy"):
+        command.append("--uas-copy")
     return command, base, qemu, Path(media[1]) if media else None
 
 

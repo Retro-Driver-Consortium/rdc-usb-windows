@@ -53,6 +53,9 @@ sys.path.insert(0, os.path.join(HERE, "..", "nt"))
 sys.path.insert(0, os.path.join(HERE, "..", "winwdm"))
 import inst_ntw as N  # noqa: E402
 
+sys.path.insert(0, os.path.join(HERE, '..'))
+from qemuguest import msd_trace_args  # noqa: E402
+
 LETTERS = "C D E F G H I J K L"
 FOREIGN_SHA256 = "8ca67b58b2104bc7bd66f5b3fcd64700e40face89a5a88ecad0ce5841bab3b3c"
 SHUTDOWN_BOX_SHA256 = "3d8194a40694fb4896dcc4ea5f6692ab132eeb79424cd45321418eaac2ad0965"
@@ -133,6 +136,8 @@ def qemu_args(leg, disk, fl, medium, run, start):
     if case() == "topo":
         args += ["-device", "usb-hub3,id=hubss,bus=xh.0,port=2,serial=RDCHUB3001",
                  "-trace", "usb_set_interface", "-trace", "usb_uas_*", "-D", fwd(os.path.join(run, "uas-trace.log"))]
+    if case() == 'ehci' and os.environ.get('RDCU_MSD_TRACE') == '1':
+        args += msd_trace_args(run, start)
     for name, port, _ in sticks():
         img = make_stick(run, name)
         args += ["-drive", "if=none,id=d%s,format=raw,file=%s" % (name, fwd(img))]

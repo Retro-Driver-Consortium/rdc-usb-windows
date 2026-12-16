@@ -1,14 +1,12 @@
 # Architecture
 
-(Draft wording for the maintainers.)
-
 How the code of rdc-usb-windows is divided, what each part owns, and the interfaces between the parts, as the repository stands at 0.1.7.0 and as the roadmaps plan it after that. The first part, "The overview at 0.1.7.0", is a plain account for contributors and maintainers; each claim names the document it rests on. The parts from "One set of WDM client drivers for every system" on are the earlier design intent for the shim and the upper side; they are kept as written, and where the overview and they differ, the overview and the design records it cites hold.
 
 ## The overview at 0.1.7.0
 
 The figure shows the parts by system: the programs at the top, the four columns of systems, the drivers each column loads and what loads them, and rdc-usb-core beneath; the legend marks what is written once and shared, the upper sides that rdc-usb-function-drivers supplies, and rdc-winwdm.
 
-![The four groups of systems over the shared controller cores: which parts are written once, where rdc-winwdm and the upper side sit, and which repository holds each](architecture.svg)
+![Architecture by system, showing the shared controller cores, WDM hosts, client drivers and USB4 networking on each system's own NDIS](architecture.svg)
 
 ### Purpose and scope
 
@@ -34,7 +32,21 @@ Windows 95 and NT 3.1 to 4.0 on rdc-winwdm (1.2 or 1.3) are supported from 0.1.5
 
 There are two controller drivers. `rdcuxhci.sys` is the xHCI (USB 3) driver in `src/wdm`; `rdcuehci.sys` is in `src/wdm/ehci` (`src/wdm/README.md`; `src/wdm/ehci/README.md`). `rdcuehci.sys` is the function driver of each EHCI controller it is installed on and the bus driver of everything behind it, on rdc-usb-core's EHCI core. The same image also carries the core's UHCI and OHCI cores, which is how those controller types are served on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm (`src/wdm/ehci/README.md`; design records 0015 and 0052). On Windows 98 SE to 10 no UHCI or OHCI driver of this project is installed: Windows' own stay (`docs/roadmap.md`, Phase 21, "The first release"). There is no separate OHCI or UHCI driver file in the tree.
 
-Each driver is built against a pinned commit of rdc-usb-core, named in `src/wdm/core.commit` for the xHCI image and `src/wdm/ehci/core.commit` for the EHCI image; the build stops when the core checkout is not that commit unless the files it builds from are the same (the comments in those files; `scripts/build-wdm.ps1`). At 0.1.7.0 both name rdc-usb-core 0.1.5.0, commit `e2e4f52f`, host contract 0.40. The xHCI image carries the call sites of the core's optional port routing hook (0.39) in start, stop, resume and shutdown; Windows leaves the hook unbound and keeps its existing Intel port routing code, and the driver does not use the optional Bus Master Enable grant (0.40) (`docs/using/release-notes.md`, "Changes in 0.1.7.0"). The core talks to the driver through its host contract, `rdcuhost.h`, whose services the driver implements on the kernel (`src/wdm/ehci/README.md`, `rdcu_ehci_os.c`; design records 0001, 0018 and 0025). Two more images sit beside the xHCI driver: `rdcuhlpr.sys`, an x86 helper the 32-bit INF installs on Windows 2000 and later; it gives the one x86 `rdcuxhci.sys`, which may import nothing Windows 98 lacks, the kernel routines for message-signalled interrupts on Vista and later and the finer timer (`src/wdm/README.md`), and `rdcucm.sys`, the Thunderbolt and USB4 connection manager, with its USB4 networking miniports (`src/wdm/cm`, `src/wdm/net`; design record 0017): `rdcunet.sys` at NDIS 5 for Windows 95 to 7, through rdc-winwdm's NDIS host on Windows 95 and NT 3.1 to 4.0, and `rdcunet6.sys` at NDIS 6.20 for Windows 8, 8.1 and 10 (`src/wdm/net/ndis5`, `src/wdm/net/ndis6`; `docs/using/thunderbolt-usb4.md`; `docs/using/install-winwdm.md`). `rdcuxhci.sys`, `rdcucm.sys` and both miniports also have x64 images, with their `-amd64` INFs, for XP x64, Server 2003 x64 and 64-bit Vista to 10; `rdcuehci.sys`, `rdcuhlpr.sys` and `RDCUPFW.SYS` are x86 only (`src/wdm`, `src/wdm/cm`, `src/wdm/net`, `src/wdm/ehci`). `rdcuusbd.sys` supplies the `usbd.sys` descriptor routines that Windows 95 and NT 3.1 to 4.0 lack (`src/wdm/usbd/README.md`; design record 0024). `RDCUPFW.VXD` (Windows 95, 98 SE, ME) and `RDCUPFW.SYS` (x86 2000 to 10) close each PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges (`src/vxd/pfw`, `src/wdm/pfw`). The mark service `rdcumark` (`RDCUMARK.EXE`, `RDCUMK64.EXE`, a Win32 service on 2000 to 10) keeps the connection manager's child filter on a tunnelled device across a rebuild of its stack (`src/wdm/mark`; design record 0017).
+Each driver is built against a pinned commit of rdc-usb-core, named in `src/wdm/core.commit` for the xHCI image and `src/wdm/ehci/core.commit` for the EHCI image; the build stops when the core checkout is not that commit unless the files it builds from are the same (the comments in those files; `scripts/build-wdm.ps1`). At 0.1.7.0 both name rdc-usb-core 0.1.5.0, commit `e2e4f52f`, host contract 0.40. The xHCI image carries the call sites of the core's optional port routing hook (0.39) in start, stop, resume and shutdown; Windows leaves the hook unbound and keeps its existing Intel port routing code, and the driver does not use the optional Bus Master Enable grant (0.40) (`docs/using/release-notes.md`, "Changes in 0.1.7.0"). The core talks to the driver through its host contract, `rdcuhost.h`, whose services the driver implements on the kernel (`src/wdm/ehci/README.md`, `rdcu_ehci_os.c`; design records 0001, 0018 and 0025). Two more images sit beside the xHCI driver: `rdcuhlpr.sys`, an x86 helper the 32-bit INF installs on Windows 2000 and later; it gives the one x86 `rdcuxhci.sys`, which may import nothing Windows 98 lacks, the kernel routines for message-signalled interrupts on Vista and later and the finer timer (`src/wdm/README.md`), and `rdcucm.sys`, the Thunderbolt and USB4 connection manager (`src/wdm/cm`; design record 0017). `rdcuxhci.sys`, `rdcucm.sys` and the NDIS 5 and NDIS 6.20 networking miniports also have x64 images, with their `-amd64` INFs, for XP x64, Server 2003 x64 and 64-bit Vista to 10; `rdcuehci.sys`, `rdcuhlpr.sys` and `RDCUPFW.SYS` are x86 only (`src/wdm`, `src/wdm/cm`, `src/wdm/net`, `src/wdm/ehci`). `rdcuusbd.sys` supplies the `usbd.sys` descriptor routines that Windows 95 and NT 3.1 to 4.0 lack (`src/wdm/usbd/README.md`; design record 0024). `RDCUPFW.VXD` (Windows 95, 98 SE, ME) and `RDCUPFW.SYS` (x86 2000 to 10) close each PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges (`src/vxd/pfw`, `src/wdm/pfw`). The mark service `rdcumark` (`RDCUMARK.EXE`, `RDCUMK64.EXE`, a Win32 service on 2000 to 10) keeps the connection manager's child filter on a tunnelled device across a rebuild of its stack (`src/wdm/mark`; design record 0017).
+
+### USB4 networking
+
+The USB4 networking drivers connect to `rdcucm.sys` and use each system's own NDIS. On Windows 95 and NT 3.1 to 4.0, rdc-winwdm provides WDM services for the connection manager.
+
+| System | Driver | NDIS interface |
+|---|---|---|
+| Windows NT 3.1 | `rdcun31.sys` | NDIS 3.0 full MAC |
+| Windows NT 3.5, 3.51 and 4.0 | `rdcunet.sys` | NDIS 3.0 miniport |
+| Windows 95 | `rdcun95.sys` | Native NDIS miniport |
+| Windows 98 first edition, 98 SE, ME and 2000 to 7 | `rdcunet.sys` | NDIS 5 miniport |
+| Windows 8, 8.1 and 10 | `rdcunet6.sys` | NDIS 6.20 miniport |
+
+See [design record 0267](design/0267-native-ndis-usb4-networking.md) and the [package layout](../scripts/make-packages.ps1).
 
 ### rdc-winwdm, WDMHOST and the VxDs on the 9x family
 
@@ -77,7 +89,7 @@ Facts of this part not confirmed from this repository alone: the later direction
 
 ## Earlier design intent: the shim and the upper side
 
-The sections below are kept as first written.
+The sections below describe the earlier design. The rdc-winwdm plan quoted under "One set of WDM client drivers for every system" included an NDIS layer. Design record 0267 supersedes that part of the plan. USB4 networking uses each system's own NDIS.
 
 ## One set of WDM client drivers for every system
 
@@ -138,7 +150,7 @@ Some differences are not a missing call and cannot be fixed by supplying one. A 
 
 ### The upper side, by device kind
 
-WDM 1.0 fixes the lower side of a driver, the kernel and USB, but not the upper side. What the upper side connects to on each older system: (Since roadmap question 491 the drivers there, the upper sides with them, are loaded by rdc-winwdm; the upper sides stay rdc-usb-function-drivers', and NDIS 5.0 is given there by rdc-winwdm in the maintainers' model.)
+WDM 1.0 defines the kernel and USB interfaces on the lower side of a driver. The upper side connects to the layers listed below. rdc-winwdm loads the WDM drivers on these systems, and rdc-usb-function-drivers supplies their class-specific upper sides.
 
 | Device kind | Windows 95 | Windows NT 3.1 to 4.0 |
 |---|---|---|
@@ -151,21 +163,7 @@ WDM 1.0 fixes the lower side of a driver, the kernel and USB, but not the upper 
 
 A device that an application opens directly is the one case where the same binary runs everywhere with the shim below alone.
 
-NDIS is not at one level even on Windows 98: Microsoft lists Windows 98 first edition at NDIS 4.1, Windows 98 Second Edition and ME at 5.0, and Windows NT 4.0 with Service Pack 3 at 4.1. So the rule for kernel calls, import only what both editions export, has to be made again for NDIS: the network design record names the NDIS level the drivers are written to and the calls they may import. Source: Microsoft, "Overview of NDIS versions", https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
-
-**Proposed, not decided: NDIS 5.0** (maintainers: "Record 5.0 as proposed; verify 98 first edition first"). This is the proposal for the level the network design record names. The network drivers are written to NDIS 5.0, and the NDIS stand-in presents NDIS 5.0 to them, as a stated subset: Ethernet (connectionless) miniports with the WDM lower edge; not connection-oriented NDIS, task offload or WMI; power requests answered minimally. Below, the stand-in connects to the system's own NDIS. The reasons:
-
-- 5.0 is the lowest level with a WDM lower edge, which a USB network driver needs to send its USB requests (to be checked, below: Windows 98 first edition, which Microsoft lists at 4.1, already registers `NdisMGetDeviceProperty`, the lower edge's call, `gap-analysis/facts.md`, F10).
-- It is the level Windows 98 Second Edition, ME and 2000 have natively (Microsoft's table, above).
-- It is the level the existing drivers for 98 SE and ME are written to, and the stand-ins serve drivers written by others too.
-- Not 5.1: a driver written to it would not load natively on 98 SE, ME or 2000.
-
-To be verified, not facts yet (the roadmap, task 14.4):
-
-- **Windows 98 first edition,** which Microsoft lists at NDIS 4.1: whether it already has what a 5.0 miniport with a WDM lower edge imports, read in a first-edition guest from the version its NDIS reports and from its export names, as data. If it does not, it needs the stand-in too, by the same mechanism as Windows 95 and NT 4.0, which also have an NDIS of their own under the same module name. Read so far from the files, not a guest: by export names its NDIS registers `NdisMGetDeviceProperty` and everything two 5.0 miniports with a WDM lower edge import, and lacks 16 names Second Edition has (`gap-analysis/facts.md`, F10 and F11); the guest reading is still to do.
-- **The NDIS level of each older system.** Microsoft's table lists Windows 95 at 3.1, Windows 95 OSR2 at 4.0, Windows NT 3.5 at 3.0, Windows NT 4.0 at 4.0 and Windows NT 4.0 with Service Pack 3 at 4.1. It does not list Windows NT 3.1 or 3.51: their levels are not verified.
-
-The newest systems break the other way: Windows 8 and later no longer load a driver written to NDIS 5.x or earlier. So a network driver written to the Windows 98 level does not load there as it is, and "Windows 98 and later load the drivers as they are" does not hold for network on Windows 8 to 10. The network design record says what serves those systems: a translation to NDIS 6 that keeps the one binary, or no network driver of this project there. Source: Microsoft, "NDIS 6.30 backward compatibility", https://learn.microsoft.com/en-us/windows-hardware/drivers/network/ndis-6-30-backward-compatibility
+The NDIS interface a driver uses can differ from the version the system provides. For example, the NDIS 5 USB4 miniport uses the system's NDIS directly on Windows 98 first edition. Windows 8, 8.1 and 10 use the NDIS 6.20 miniport. See [USB4 networking](#usb4-networking) and [the Windows 98 NDIS interfaces](gap-analysis/facts.md#f11-windows-98-first-editions-ndis-and-nt-31-and-351).
 
 ### The upper side on Windows 98 itself
 
@@ -179,7 +177,7 @@ On Windows 98 many device kinds are not served by one driver alone. The driver i
 
 - **This project's drivers import the frameworks, as ordinary WDM drivers do.** They are not written around them.
 - **On an older system a stand-in takes the framework's place.** It is a module with the framework's name and exports, found by the shim's loader, and it is the upper side for its kind: it connects the drivers to what that system has. Since roadmap question 491 the loader is rdc-winwdm's.
-- **Planned stand-ins: the HID class and NDIS.** They serve this project's drivers and drivers written by others alike.
+- **HID class stand-in.** It serves this project's drivers and drivers written by others alike. USB4 networking uses the system's own NDIS.
 - **Later: kernel streaming, the audio port layers and the stream class** (maintainers: "Stand-ins later, in the class drivers repository"). Until they exist, audio and video drivers are not offered on Windows 95 or Windows NT 3.1 to 4.0.
 - **Kinds with no framework on Windows 98** (mass storage, serial, printers) have no stand-in: the driver carries its own upper side.
 - The stand-ins are in rdc-usb-function-drivers. No framework file of Windows is copied.
@@ -231,8 +229,6 @@ These statements in this document are written from general knowledge and are not
 - That Windows 8 is the first Windows whose USB driver interface defines stream requests, and their names: to be tied to the driver kit header that declares them, with the kit's version. Checked: see [gap-analysis/facts.md, F7](gap-analysis/facts.md#f7-windows-8-and-the-stream-requests): confirmed from Microsoft's reference, the Windows 11 kit's `usb.h` (behind `NTDDI_WIN8`) and the earlier kits; not read: a Windows 8 kit itself.
 - What xHCI98 does: that its UAS driver opens streams by a private request of its own bus driver and has none above another, and that its bus driver and UAS driver share written recovery rules and a flag for a controller that must not be sent a change of one stream's position. To be tied to the files of the xHCI98 repository that hold them (at this writing `src/xhci98_streams.h` and `src/uas/uas_streams.h`), with the snapshot identified. Checked: see [gap-analysis/facts.md, F8](gap-analysis/facts.md#f8-what-xhci98-does): corrected there (the flag is a handshake, and xHCI98 also answers the Windows 8 stream requests).
 - That the stream requests Windows 8 and later define for client drivers (`URB_FUNCTION_OPEN_STATIC_STREAMS` and what goes with it) can be offered by a bus driver to a client written at WDM 1.0 on Windows 98 to 7: which structures, request header sizes and interface versions they need, what a client asks the bus driver first, and how a UAS driver of those systems uses them. Checked: see [gap-analysis/facts.md, F9](gap-analysis/facts.md#f9-the-windows-8-shape-for-a-wdm-10-client) and [gap-analysis/streams.md](gap-analysis/streams.md); the x64 `usbdex.lib` of the Windows 11 kit imports six calls Windows 98 lacks, and so does the x86 one, read from the Windows 11 22H2 kit (10.0.22621.0) because the 10.0.28000.2526 kit ships no x86 kernel library ([gap-analysis/streams.md](gap-analysis/streams.md), section 1.5).
-- That NDIS 5.0 is the lowest NDIS level with a WDM lower edge ("The upper side, by device kind", the NDIS proposal): to be tied to the NDIS documentation of the Windows 98 and Windows 2000 driver kits. Belongs to task 14.4: see [gap-analysis/facts.md, F10](gap-analysis/facts.md#f10-ndis-50-and-the-wdm-lower-edge): the 2000 kit's `ndis.h` has the WDM lower edge and the NT 4.0 kit's does not, but 98 first edition's NDIS already registers its call; not settled by files.
-- What Windows 98 first edition's NDIS gives a 5.0 miniport with a WDM lower edge, and the NDIS levels of Windows NT 3.1 and 3.51, which Microsoft's table does not list (the same proposal). Belongs to task 14.4: see [gap-analysis/facts.md, F11](gap-analysis/facts.md#f11-windows-98-first-editions-ndis-and-nt-31-and-351): by export names, the first edition's NDIS gives everything two 5.0 miniports with a WDM lower edge import (a reading of files); still to do: the first-edition guest reading of the level its NDIS reports, and the NT 3.1 and 3.51 levels as each running system accepts them; by the kits' headers, NT 3.1 writes for NDIS 3.0 with MAC drivers only and NT 3.51 for NDIS 3.0 with miniports too, neither with the WDM lower edge.
 
 ### Limits
 

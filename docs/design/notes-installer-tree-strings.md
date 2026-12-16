@@ -513,7 +513,6 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | 0062 | `src/installer/rdcu_inst_vid.c inst_vid_line and inst_vid_plan_line (the plan's and the Summary's line)` |  | `rdcuvdu.inf: installed (no usbvideo.inf) / rdcuvdu.inf: not installed (usbvideo.inf has a driver) / rdcuvdu.inf: removed (usbvideo.inf now has a driver) / rdcuvdu.inf: not installed (usbvideo.inf could not be read) / rdcuvdu.inf: not installed (the package has one of its two files)` |
 | 0062 | `src/installer/rdcu_inst_eng.c vid_nodes_remove, vid_stage, vid_uninstall_nodes` |  | `Removing %s ... (/list) / not removed (error 0x%08lX). / removed at the restart. / removed. / The cameras installed from %s cannot be listed: a routine of setupapi.dll is missing. / The device list could not be opened (error 0x%08lX): the cameras installed from %s are kept. / The device list could not be read to its end (error 0x%08lX). / Not every device's driver could be read: the cameras installed from %s may not all be found. / HKLM\%s\%s could not be read: %s is left as it is. / The staged %s (%s) is kept, with the cameras installed from it: this Windows has no SetupUninstallOEMInf. / The staged %s (%s) is kept for the next run: a camera installed from it was not removed. / The staged %s (%s) is kept for the next uninstall: a camera installed from it was not removed. / Windows was not asked to look at the devices again: unplug each camera and plug it in again, or restart Windows.` |
 | 28 | `src/installer/rdcu_inst_eng.c stk_read` |  | `stack: EHCI box acts beside Windows' own companions (%s, %s).` |
-| 0069 | `src/installer/rdcu_inst_wpa.c inst_wpa_line (the plan's and the Summary's line)` |  | `WPA supplicant (rdc-winwdm): installed / WPA supplicant (rdc-winwdm): not installed; offered by rdc-winwdm's setup` |
 | 0072 | `src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR` |  | `USB storage on Win 98 SE` |
 | 0072 | `src/installer/rdcu_inst_core.c inst_page_text INST_PT_STOR_T` |  | `Ticked: the RDC storage driver is installed where none serves the disks; unticked, NUSB's storage keeps serving them.` |
 | 0072 | `src/installer/rdcu_inst_eng.c stor_print_plan` |  | `USB storage on Windows 98 SE:` |
@@ -1171,6 +1170,16 @@ For a disabled snapshot it says "HCD performance counters are off
 (RdcUsbUasPerf absent or 0)." The matching settings and registry report
 wording is draft.
 
+Draft additions from [design record 0264](0264-bulk-urb-timing.md) are
+"Bulk URB timing" in the Tree and "Bulk timing" in the registry report.
+The headings use "Command candidate", "Status candidate", "Data OUT"
+and "Data IN". A command candidate is streamless OUT up to 64 bytes, and
+a status candidate is IN up to 288 bytes. "Core submit to callback" names
+the interval across the controller boundary. "Transfer events per ISR DPC"
+uses only runs with an ISR tag. The registry stamp line shows tenths of a
+microsecond when calibrated and keeps the raw TSC count. It says that
+CPUID serializes before RDTSC and can cause a VM exit.
+
 ## UAS request size wording
 
 Draft wording from [design record 0249](0249-uas-request-size-in-settings.md):
@@ -1182,3 +1191,13 @@ drive's own value, where one is set, wins over this one. Takes effect when
 the drive is plugged in again or Windows restarts.", the choice text "the
 default" for 64, and the matching paragraphs of the installation guide,
 the settings page and the USB Tree page.
+
+## One report wording
+
+The maintainers approved the wording from [design record 0262](0262-diagnostics-collection.md), sections 7 and 8 (set 0262-report in `scripts/arrival-installer/drafts.json`). The Tree's report is one file. Its head reads "RDC USB Tree <version> - report" and either "Made by: File > Save Report" or "Made by: /report". Its device tree part is headed "The device tree" and starts with the count of USB and Thunderbolt/USB4 devices. Its last line is "End of the report.", or that line followed by "Incomplete:" and the parts "head", "USB host controllers", "Setup log", "device tree" and "end". The result messages of the report say "report" where those of the earlier Collect Diagnostics said "diagnostics". The quick save's `README.TXT` describes `REPORT.TXT` as "the report: the USB host controllers, Setup's log, the device tree and the snapshot's text". The approval includes the matching paragraphs of the USB Tree page, the command-line page, the troubleshooting page and the Tree's readme.
+
+## Controller start log
+
+rdcuehci.sys, rejected OHCI or EHCI register window (approved as drafted by the maintainers):
+
+`%02x:%02x.%u: its registers at %08x do not answer as %s registers (%08x); not written, not started: the range may be system memory\n`

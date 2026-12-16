@@ -10,6 +10,11 @@
 #include "../../rdcu_version.h"
 #include "rdcuplat.h"
 #include "rdcuplatp.h"
+#if defined(_M_IX86)
+#define RDCU_READ_9X_VERSION
+#define RDCU_N5_READ_VMM_VERSION
+#include "rdcu_n5_fe.h"
+#endif
 
 #if defined(XHCI_FLAVOUR_QEMU)
 #define NET_FLAVOUR_NAME "RDCUXHCI_FLAVOUR_QEMU"
@@ -323,48 +328,176 @@ static VOID netWorkerEnd9x(PNET_ADAPTER a)
 }
 #endif
 
-/* The power OIDs' work (section 7.7): Close at D3, Open at D0, then the
- * pended set completed. IRQL: PASSIVE_LEVEL. Takes TxLock in short steps,
- * never across NetCmClose, NetCmOpen, an indication, netSendsQuiet or a
- * wait; no lock held at entry. */
+/* IRQL: PASSIVE_LEVEL; no lock held at entry. Publish the retry only
+ * after the initial Open has returned, so the worker is its sole caller
+ * until joined. OID_GEN_MEDIA_CONNECT_STATUS already answers down. */
+static NDIS_STATUS netOpenInitial(PNET_ADAPTER a, BOOLEAN deferState)
+{
+    LONG status = NetCmOpen(a, deferState);
+
+    if (deferState && status == XHCI_CM_NET_E_STATE) {
+        NdisAcquireSpinLock(&a->TxLock);
+        a->OpenRetry = 1;
+        NdisReleaseSpinLock(&a->TxLock);
+        (VOID)KeSetEvent(&a->WorkEvent, IO_NO_INCREMENT, FALSE);
+        return NDIS_STATUS_SUCCESS;
+    }
+    return status == XHCI_CM_NET_OK ? NDIS_STATUS_SUCCESS
+                                    : NDIS_STATUS_FAILURE;
+}
+
+/* IRQL: DISPATCH_LEVEL, TxLock held, no lock acquired. */
+static int netRetryReady(PNET_ADAPTER a)
+{
+    return !a->Halting && !a->WorkStop && !a->PowerD3 &&
+           a->WorkReq == NET_WORK_NONE && a->OpenRetry != 0 &&
+           a->OpenRetry <= NET_OPEN_RETRY_LIMIT;
+}
+
+/* IRQL: PASSIVE_LEVEL. No lock held at entry. Recheck admission under
+ * TxLock after the timed wait. From admission onward an Open is in flight:
+ * Halt joins this worker before closing it. Open can wait for callbacks
+ * that take TxLock, so the call must run with that lock released. */
+static ULONG netTakeWork(PNET_ADAPTER a, PULONG attempt)
+{
+    ULONG req;
+    ULONG remaining = NET_OPEN_RETRY_US;
+    LARGE_INTEGER timeout;
+    NTSTATUS wait;
+
+    *attempt = 0;
+    NdisAcquireSpinLock(&a->TxLock);
+    while (netRetryReady(a)) {
+        /* Discard the startup wake. Work queued after this check signals
+         * the event, including work queued before the wait starts. */
+        KeClearEvent(&a->WorkEvent);
+        NdisReleaseSpinLock(&a->TxLock);
+        timeout.QuadPart = -(LONG)remaining * 10;
+        wait = KeWaitForSingleObject(&a->WorkEvent, Executive, KernelMode,
+                                     FALSE, &timeout);
+        if (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT) {
+            /* A 9x wait can return unsatisfied. Yield and keep the retry
+             * bounded even if every wait returns early. */
+            NdisMSleep(1000);
+            remaining -= 1000;
+        }
+        NdisAcquireSpinLock(&a->TxLock);
+        if (wait == STATUS_TIMEOUT || remaining == 0) {
+            if (netRetryReady(a)) {
+                *attempt = a->OpenRetry++;
+            }
+            break;
+        }
+    }
+    req = a->WorkReq;
+    a->WorkReq = NET_WORK_NONE;
+    if (!a->WorkStop) {
+        KeClearEvent(&a->WorkEvent);
+    } else if (req == NET_WORK_NONE) {
+        req = NET_WORK_EXIT;
+    }
+    NdisReleaseSpinLock(&a->TxLock);
+    return req;
+}
+
+/* IRQL: PASSIVE_LEVEL, no lock at entry. TxLock protects the retry
+ * state update; Open and the log run without it. */
+static VOID netRetryOpen(PNET_ADAPTER a, ULONG attempt)
+{
+    LONG status;
+
+#if NET_DP_TRACE
+    netEarlyTrace("net.cm.open.retry", attempt);
+#endif
+    status = NetCmOpen(a, TRUE);
+#if NET_DP_TRACE
+    netEarlyTrace("net.cm.open.late", (ULONG)status);
+#endif
+    if (status != XHCI_CM_NET_E_STATE) {
+        NdisAcquireSpinLock(&a->TxLock);
+        a->OpenRetry = status == XHCI_CM_NET_OK ? 0
+                                               : NET_OPEN_RETRY_LIMIT + 1;
+        NdisReleaseSpinLock(&a->TxLock);
+    } else if (attempt == NET_OPEN_RETRY_LIMIT) {
+        NetCmLog(a, "net.open.timeout", attempt);
+    }
+}
+
+/* IRQL: PASSIVE_LEVEL, no lock held at entry. TxLock protects admission
+ * and the retry state update. A live startup retry owns Open. After
+ * exhaustion, D0 tries Open unlocked and clears the retry state on success.
+ * If Open still fails, complete D0 successfully with media disconnected
+ * and keep the exhausted state so a later D0 can try again. */
+static NDIS_STATUS netPowerOpen(PNET_ADAPTER a)
+{
+    ULONG halting;
+    ULONG retry;
+
+    NdisAcquireSpinLock(&a->TxLock);
+    halting = a->Halting;
+    retry = a->OpenRetry;
+    NdisReleaseSpinLock(&a->TxLock);
+    if (halting) {
+        return NDIS_STATUS_FAILURE;
+    }
+    if (retry != 0 && retry <= NET_OPEN_RETRY_LIMIT) {
+        return NDIS_STATUS_SUCCESS;
+    }
+    if (NetCmOpen(a, FALSE) != XHCI_CM_NET_OK) {
+        return retry == 0 ? NDIS_STATUS_FAILURE : NDIS_STATUS_SUCCESS;
+    }
+    if (retry > NET_OPEN_RETRY_LIMIT) {
+        NdisAcquireSpinLock(&a->TxLock);
+        a->OpenRetry = 0;
+        NdisReleaseSpinLock(&a->TxLock);
+    }
+    return NDIS_STATUS_SUCCESS;
+}
+
+/* Power OIDs and the late initial CM Open. IRQL: PASSIVE_LEVEL. Takes
+ * TxLock in short steps, released before calls and waits. No lock held
+ * at entry. */
 static VOID netWorker(PVOID ctx)
 {
     PNET_ADAPTER a = (PNET_ADAPTER)ctx;
     ULONG req;
     ULONG was;
+    ULONG attempt;
 
     for (;;) {
-        netWait(&a->WorkEvent);
-        NdisAcquireSpinLock(&a->TxLock);
-        req = a->WorkReq;
-        a->WorkReq = NET_WORK_NONE;
-        if (req == NET_WORK_NONE && a->WorkStop) {
-            NdisReleaseSpinLock(&a->TxLock);
+        req = netTakeWork(a, &attempt);
+        if (req == NET_WORK_EXIT) {
             break;
         }
-        /* A stop already asked keeps the event set, so the wait after
-         * this work ends and the stop is seen. */
-        if (!a->WorkStop) {
-            KeClearEvent(&a->WorkEvent);
-        }
-        NdisReleaseSpinLock(&a->TxLock);
-
-        if (req == NET_WORK_D3) {
+        if (attempt != 0) {
+            netRetryOpen(a, attempt);
+        } else if (req == NET_WORK_D3) {
             NetCmClose(a);
             NdisAcquireSpinLock(&a->TxLock);
             was = a->LinkUp;
             a->LinkUp = 0;
             a->LinkGen++;
+            /* Close admits no LinkChange after it, so report the link's
+             * end here (NDIS 6 does the same at D3). */
+#if NET_DEFER
+            if (a->Serialized && was) {
+                NetUpMedia(a, FALSE);
+                was = 0;
+            }
+#endif
             NdisReleaseSpinLock(&a->TxLock);
-            /* Close admits no LinkChange after it, so the stack hears of
-             * the link's end here (NDIS 6 does the same at D3). */
             if (was) {
+                NET_TRACE_EVENT("net.dp.media.worker", NDIS_STATUS_MEDIA_DISCONNECT);
                 NdisMIndicateStatus(a->Handle, NDIS_STATUS_MEDIA_DISCONNECT,
                                     NULL, 0);
                 NdisMIndicateStatusComplete(a->Handle);
             }
             netSendsQuiet(a, NET_STATUS_DOWN);
 #if NET_DEFER
+            if (a->Serialized) {
+                NetUpPowerDone(a, NDIS_STATUS_SUCCESS, 1);
+                continue;
+            }
             NetUpQuiet(a);
 #endif
             NdisMSetInformationComplete(a->Handle, NDIS_STATUS_SUCCESS);
@@ -374,12 +507,20 @@ static VOID netWorker(PVOID ctx)
 #if NET_DEFER
             NetUpWake(a);
 #endif
-            status = NetCmOpen(a);
+            status = netPowerOpen(a);
 
+#if NET_DEFER
+            if (a->Serialized) {
+                NetUpPowerDone(a, status, 0);
+                continue;
+            }
+#endif
             if (status == NDIS_STATUS_SUCCESS) {
                 a->PowerD3 = 0;
             }
             NdisMSetInformationComplete(a->Handle, status);
+        } else {
+            netWait(&a->WorkEvent);
         }
     }
 #if defined(_M_IX86)
@@ -558,6 +699,80 @@ static VOID netFreeAdapter(PNET_ADAPTER a)
     NdisFreeMemory(a, sizeof(*a), 0);
 }
 
+#if defined(_M_IX86) && defined(XHCI_FLAVOUR_QEMU)
+/* IRQL: <= DISPATCH_LEVEL. Takes no lock; a caller may hold a lock.
+ * Use the same debug console as the CM mirror without a HAL import.
+ * The caller supplies at most eight values. */
+static VOID netEarlyTraceValues(const char *label, const ULONG *values,
+                                UINT count)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    char line[30 + 8 * 9 + 1];
+    UINT i = 0;
+    UINT field;
+    UINT shift;
+    UCHAR outByte;
+
+    while (*label != '\0' && i < 30) {
+        line[i++] = *label++;
+    }
+    for (field = 0; field < count; field++) {
+        line[i++] = ' ';
+        for (shift = 32; shift != 0; shift -= 4) {
+            line[i++] = hex[(values[field] >> (shift - 4)) & 0xF];
+        }
+    }
+    line[i++] = '\n';
+    for (shift = 0; shift < i; shift++) {
+        /* A C name equal to a register name (ch, cl, al, ...) is read by the
+         * inline assembler as the register: the byte must not be called ch. */
+        outByte = (UCHAR)line[shift];
+        __asm {
+            mov al, outByte
+            out 0E9h, al
+        }
+    }
+}
+/* IRQL: <= DISPATCH_LEVEL. Takes no lock; a caller may hold a lock. */
+VOID netEarlyTrace(const char *label, ULONG value)
+{
+    netEarlyTraceValues(label, &value, 1);
+}
+#else
+#define netEarlyTrace(label, value) ((VOID)0)
+#endif
+
+#if NET_DP_TRACE
+/* IRQL: <= DISPATCH_LEVEL. Uses netLiveLock as a leaf even when the
+ * caller holds TxLock. Release it before any port write or NDIS upcall. */
+ULONG NetTraceIncrement(ULONG *count)
+{
+    ULONG value;
+
+    NdisAcquireSpinLock(&netLiveLock);
+    value = ++(*count);
+    NdisReleaseSpinLock(&netLiveLock);
+    return value;
+}
+
+/* IRQL: <= DISPATCH_LEVEL, no lock held by the caller or taken here.
+ * Query observes a running adapter; Halt observes it after the drain. */
+static VOID netTraceSummary(PNET_ADAPTER a, const char *label)
+{
+    ULONG values[8];
+
+    values[0] = a->TxOk;
+    values[1] = a->TraceSendFail;
+    values[2] = a->TraceRxCb;
+    values[3] = a->RxOk;
+    values[4] = 0; /* RX has no miniport packet-filter drops. */
+    values[5] = a->TraceRxDropOther;
+    values[6] = a->TraceLinkUp;
+    values[7] = a->TraceLinkDown;
+    netEarlyTraceValues(label, values, 8);
+}
+#endif
+
 /* MiniportInitialize. IRQL: PASSIVE_LEVEL. Takes no lock itself (netLiveSet
  * takes netLiveLock, released at once); none held at entry. */
 static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
@@ -575,7 +790,14 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     NDIS_STATUS status;
     UINT i;
     ULONG asked;
+    ULONG attributes = NDIS_ATTRIBUTE_DESERIALIZE;
+    int serial = 0;
+#if defined(_M_IX86)
+    RDCU_N5_VERSION version = { 0, 0, 0 };
+    ULONG vmmVersion;
+#endif
 
+    netEarlyTrace("net.init.enter", mediaCount);
     *openError = NDIS_STATUS_SUCCESS;
     for (i = 0; i < mediaCount; i++) {
         if (media[i] == NdisMedium802_3) {
@@ -583,6 +805,7 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
         }
     }
     if (i == mediaCount) {
+        netEarlyTrace("net.init.fail.1", NDIS_STATUS_UNSUPPORTED_MEDIA);
         return NDIS_STATUS_UNSUPPORTED_MEDIA;
     }
     *medium = i;
@@ -593,6 +816,7 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     status = NdisAllocateMemory((PVOID *)&a, sizeof(*a), 0, high);
 #endif
     if (status != NDIS_STATUS_SUCCESS) {
+        netEarlyTrace("net.init.fail.2", NDIS_STATUS_RESOURCES);
         return NDIS_STATUS_RESOURCES;
     }
     NetZero(a, sizeof(*a));
@@ -607,14 +831,26 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     a->Mtu = netReadMtu(wcc, &asked);
     a->MaxFrame = a->Mtu + NET_ETH_HDR;
 
-    NdisMSetAttributesEx(handle, a, 0,
-                         NDIS_ATTRIBUTE_DESERIALIZE
-#if defined(NDIS51_MINIPORT)
-                         | NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK
+#if defined(_M_IX86)
+    vmmVersion = RdcuN5VmmVersion();
+    RdcuRead9xVersion(&version, vmmVersion);
+    serial = RdcuPlatIs98Fe(version.Major, version.Minor, version.Build,
+                           vmmVersion);
+    netEarlyTrace("net.fe.serial", (ULONG)serial);
+    netEarlyTrace("net.fe.build", version.Build);
+    attributes = RdcuN5Attributes(serial, attributes);
 #endif
-                         , NdisInterfaceInternal);
+#if defined(NDIS51_MINIPORT)
+    attributes |= NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK;
+#endif
+#if NET_DEFER
+    a->Serialized = !(attributes & NDIS_ATTRIBUTE_DESERIALIZE);
+#endif
+    NdisMSetAttributesEx(handle, a, 0, attributes, NdisInterfaceInternal);
+    netEarlyTrace("net.init.attrs", attributes);
 #if NET_DEFER
     if (NetUpInit(a) != NDIS_STATUS_SUCCESS) {
+        netEarlyTrace("net.init.fail.3", NDIS_STATUS_RESOURCES);
         netFreeAdapter(a);
         return NDIS_STATUS_RESOURCES;
     }
@@ -624,7 +860,11 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     fdo = NULL;
     lower = NULL;
     NdisMGetDeviceProperty(handle, &pdo, &fdo, &lower, NULL, NULL);
+    netEarlyTrace("net.dev.pdo", (ULONG)pdo);
+    netEarlyTrace("net.dev.fdo", (ULONG)fdo);
+    netEarlyTrace("net.dev.lower", (ULONG)lower);
     if (lower == NULL) {
+        netEarlyTrace("net.init.fail.4", NDIS_STATUS_ADAPTER_NOT_FOUND);
         netFreeAdapter(a);
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
@@ -632,6 +872,7 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
 
     status = NetCmAcquire(a);
     if (status != NDIS_STATUS_SUCCESS) {
+        netEarlyTrace("net.init.fail.5", status);
         netFreeAdapter(a);
         return status;
     }
@@ -641,7 +882,9 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     if (!NetCmIfMacWait(&a->Cm, &info)) {
         /* No MAC from this start (record 35 section 6.5): the adapter is
          * not registered with 00:00:00:00:00:00. */
+        netEarlyTrace("net.mac.timeout", NET_CMIF_MAC_WAIT_MS);
         NetCmLog(a, "net.mac.none", NET_CMIF_MAC_WAIT_MS);
+        NetCmLog(a, "net.init.fail.6", NDIS_STATUS_ADAPTER_NOT_FOUND);
         netFreeAdapter(a);
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
@@ -652,6 +895,7 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     status = NetRxAlloc(a);
     if (status != NDIS_STATUS_SUCCESS) {
         NetCmLog(a, "net.nomem", a->MaxFrame);
+        NetCmLog(a, "net.init.fail.7", status);
         netFreeAdapter(a);
         return status;
     }
@@ -664,6 +908,7 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     status = netStartWorker(a, 0);
 #endif
     if (status != NDIS_STATUS_SUCCESS) {
+        NetCmLog(a, "net.init.fail.8", status);
         netFreeAdapter(a);
         return status;
     }
@@ -672,14 +917,16 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
      * when this one fails. */
     if (!netLiveSet(NULL, a)) {
         NetCmLog(a, "net.live.full", NET_LIVE_MAX);
+        NetCmLog(a, "net.init.fail.9", NDIS_STATUS_RESOURCES);
         netStopWorker(a);
         netFreeAdapter(a);
         return NDIS_STATUS_RESOURCES;
     }
 
-    status = NetCmOpen(a);
+    status = netOpenInitial(a, (BOOLEAN)(RdcuPlatIsVmm() != 0));
     if (status != NDIS_STATUS_SUCCESS) {
         (VOID)netLiveSet(a, NULL);
+        NetCmLog(a, "net.init.fail.10", status);
         netStopWorker(a);
         netFreeAdapter(a);
         return status;
@@ -703,10 +950,10 @@ static VOID netHalt(NDIS_HANDLE ctx)
     PNET_ADAPTER a = (PNET_ADAPTER)ctx;
     ULONG out;
 
-    (VOID)netLiveSet(a, NULL);
     NdisAcquireSpinLock(&a->TxLock);
     a->Halting = 1;
     NdisReleaseSpinLock(&a->TxLock);
+    (VOID)netLiveSet(a, NULL);
 
     netStopWorker(a);
     NetCmClose(a);
@@ -736,6 +983,7 @@ static VOID netHalt(NDIS_HANDLE ctx)
         }
         netWait(&a->RxDrained);
     }
+    NET_TRACE_SAMPLE(netTraceSummary(a, "net.dp.summary.halt"));
     netFreeAdapter(a);
 }
 
@@ -812,6 +1060,7 @@ static NDIS_STATUS netQuery(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
         break;
     case OID_GEN_CURRENT_LOOKAHEAD:
         v = a->Lookahead;
+        NET_TRACE_EVENT("net.dp.lookahead.query", v);
         break;
     case OID_GEN_MAXIMUM_TOTAL_SIZE:
     case OID_GEN_TRANSMIT_BLOCK_SIZE:
@@ -827,6 +1076,7 @@ static NDIS_STATUS netQuery(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
             v = 10000UL;
         }
         v *= 10000UL;
+        NET_TRACE_EVENT("net.dp.speed.query", v);
         break;
     case OID_GEN_TRANSMIT_BUFFER_SPACE:
         v = a->MaxFrame * 32UL;
@@ -860,6 +1110,10 @@ static NDIS_STATUS netQuery(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
         break;
     case OID_GEN_MEDIA_CONNECT_STATUS:
         v = a->LinkUp ? NdisMediaStateConnected : NdisMediaStateDisconnected;
+        NET_TRACE_SAMPLE({
+            netEarlyTrace("net.dp.media.query", v);
+            netTraceSummary(a, "net.dp.summary.media");
+        });
         break;
     case OID_GEN_MAXIMUM_SEND_PACKETS:
         v = 16;
@@ -887,9 +1141,11 @@ static NDIS_STATUS netQuery(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
     case OID_802_3_MULTICAST_LIST:
         src = a->Mcast;
         size = a->McCount * 6;
+        NET_TRACE_EVENT("net.dp.mcast.query", a->McCount);
         break;
     case OID_802_3_MAXIMUM_LIST_SIZE:
         v = NET_MCAST_MAX;
+        NET_TRACE_EVENT("net.dp.mcast.max", v);
         break;
     case OID_802_3_RCV_ERROR_ALIGNMENT:
     case OID_802_3_XMIT_ONE_COLLISION:
@@ -940,6 +1196,7 @@ static NDIS_STATUS netSet(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
 
     switch (oid) {
     case OID_802_3_MULTICAST_LIST:
+        NET_TRACE_EVENT("net.dp.mcast.set.bytes", len);
         if (len % 6 != 0) {
             return NDIS_STATUS_INVALID_LENGTH;
         }
@@ -968,8 +1225,10 @@ static NDIS_STATUS netSet(NDIS_HANDLE ctx, NDIS_OID oid, PVOID buf,
         /* Every filter accepted: a point-to-point link passes up every
          * frame the peer sends, and the stack filters (section 7.5). */
         a->Filter = v;
+        NET_TRACE_EVENT("net.dp.filter.set", v);
         return NDIS_STATUS_SUCCESS;
     case OID_GEN_CURRENT_LOOKAHEAD:
+        NET_TRACE_EVENT("net.dp.lookahead.set", v);
         if (v > a->Mtu) {
             return NDIS_STATUS_INVALID_DATA;
         }
@@ -1010,6 +1269,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     NDIS_MINIPORT_CHARACTERISTICS chars;
     NDIS_STATUS status;
 
+    netEarlyTrace("net.entry", 0);
     /* A missing or unusual 9x path can leave the platform unsure. Only
      * a positive NT answer permits the thread-object wait or direct upcalls. */
     RDCU_PLAT_INIT_PATH(path);
@@ -1032,8 +1292,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     chars.AdapterShutdownHandler = netShutdown;
     chars.PnPEventNotifyHandler = netPnpEvent;
 #endif
+    netEarlyTrace("net.reg.ver", (chars.MajorNdisVersion << 8) |
+                               chars.MinorNdisVersion);
+    netEarlyTrace("net.reg.size", sizeof(chars));
     status = NdisMRegisterMiniport(netWrapper, &chars, sizeof(chars));
+    netEarlyTrace("net.reg.status", (ULONG)status);
     if (status != NDIS_STATUS_SUCCESS) {
+        netEarlyTrace("net.reg.fail", (ULONG)status);
         NdisTerminateWrapper(netWrapper, NULL);
         return STATUS_UNSUCCESSFUL;
     }

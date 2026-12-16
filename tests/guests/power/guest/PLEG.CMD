@@ -261,11 +261,11 @@ del /q %XL%\WAKEREP.TXT >NUL 2>&1
 start "" /b "%XTR%" /report %XL%\WAKEREP.TXT
 set /a XRW=0
 :wakereportwait
-rem Tree holds the file exclusively while it writes the report.
+rem The Tree shares the file for reading while it writes, so only its end line says finished.
 if exist %XL%\WAKEREP.TXT (
-    type %XL%\WAKEREP.TXT >NUL 2>&1 && goto wakereportdone
+    findstr /b /c:"End of the report." %XL%\WAKEREP.TXT >NUL 2>&1 && goto wakereportdone
 )
-if %XRW% GEQ 30 goto wakereporttimeout
+if %XRW% GEQ 120 goto wakereporttimeout
 ping -n 2 127.0.0.1 >NUL 2>&1
 set /a XRW+=1
 goto wakereportwait
@@ -274,7 +274,8 @@ taskkill /f /im RDCUTR32.EXE >NUL 2>&1
 >COM1 echo E0 EXIT wake-report timeout
 goto :eof
 :wakereportdone
-findstr /i /l /c:"resume.keep" /c:"pnp.pdo" %XL%\WAKEREP.TXT >%XL%\WAKERING.TXT
+rem Send the section boundaries with the matches so the host can scope the notes.
+findstr /i /l /c:"USB host controllers" /c:"Setup's log" /c:"resume.keep" /c:"pnp.pdo" %XL%\WAKEREP.TXT >%XL%\WAKERING.TXT
 >COM1 echo E0 EXIT wake-report 0
 call :send wake-ring %XL%\WAKERING.TXT
 goto :eof

@@ -1810,17 +1810,17 @@ VOID CmRirqWake(PCM_NHI nhi)
     r = &nhi->Rirq;
     r->Wakes++;
     if (nhi->U4On) {
-        TbtU4RingWake(&nhi->U4);
+        TbtU4RingWake(&nhi->Big->U4);
     } else {
-        TbtIcmRingWake(&nhi->Icm);
+        TbtIcmRingWake(&nhi->Big->Icm);
     }
     CmNhiDrainActions(nhi);
-    if (nhi->U4On && nhi->U4.Failed && nhi->Stage == CM_STAGE_ACTIVE) {
+    if (nhi->U4On && nhi->Big->U4.Failed && nhi->Stage == CM_STAGE_ACTIVE) {
         /* A failure after activation inside the wake's port check, as
          * CmNhiPollPass marks one inside the tick (record 22 section
          * 3.5). */
         nhi->Stage = CM_STAGE_FAILED;
-        CmLogNote(nhi, "u4.failed", nhi->U4.InertReason);
+        CmLogNote(nhi, "u4.failed", nhi->Big->U4.InertReason);
     }
     if (r->Armed) {
         CmRirqWatchDrained(&r->Watch, (ULONG)r->Claims0);

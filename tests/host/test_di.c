@@ -138,8 +138,19 @@ static void test_parse_ok(void)
     CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF nocopy nocopy", &c),
              DI_PARSE_COMMAND, "nocopy twice");
     CHECK_EQ(c.flags, 0, "nocopy twice: no flags kept");
+    CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF nocm", &c),
+             DI_PARSE_OK, "nocm alone");
+    CHECK_EQ(c.flags, DI_FLAG_NOCM, "nocm bit");
+    CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF force quiet nocopy nocm", &c),
+             DI_PARSE_OK, "all four flags");
+    CHECK_EQ(c.flags, DI_FLAG_FORCE | DI_FLAG_QUIET | DI_FLAG_NOCOPY | DI_FLAG_NOCM,
+             "all four bits");
+    CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF nocm nocm", &c),
+             DI_PARSE_COMMAND, "nocm twice");
+    CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF force quiet nocopy nocm force", &c),
+             DI_PARSE_COMMAND, "five flags");
     CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF force quiet nocopy quiet", &c),
-             DI_PARSE_COMMAND, "four flags");
+             DI_PARSE_COMMAND, "four flags with a duplicate");
     CHECK_EQ(parse("install C:\\X\\R.TXT 0 USB\\A\\B C:\\X\\A.INF NoCopy", &c),
              DI_PARSE_COMMAND, "nocopy in another case");
 

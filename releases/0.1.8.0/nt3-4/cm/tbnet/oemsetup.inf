@@ -1,0 +1,387 @@
+; NT Network Setup script for the NDIS 3.0 USB4 miniport (record 0267).
+; Adapted from rdc-winwdm src/ndis/oemsetup.inf (905ac1928).
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Identification]
+    OptionType = NetAdapter
+
+[PlatformsSupported]
+    ISA
+    EISA
+    MCA
+    PCI
+
+[Options]
+    RdcuNet
+
+[LanguagesSupported]
+    ENG
+
+[OptionsTextENG]
+    RdcuNet  = "USB4 and Thunderbolt Network (RDC)"
+
+[Source Media Descriptions]
+    1 = "RDC network driver folder", TAGFILE = OEMSETUP.INF
+
+[ProductType]
+STF_PRODUCT  = Winnt
+STF_PLATFORM = I386
+
+[Files-RdcuNet]
+1,rdcunet.sys , SIZE=999
+
+[FileConstants]
+UtilityInf       = "UTILITY.INF"
+SubroutineInf    = "SUBROUTN.INF"
+Manufacturer     = "Retro Driver Consortium"
+VersionMajor     = "1"
+VersionMinor     = "0"
+EventFile        = "%SystemRoot%\System32\netevent.dll"
+MaxAccess        = 33554432
+NoTitle          = 0
+WaitSecondsValue = 10
+WaitValueList    = {{RdcUsbNetWaitSeconds,$(NoTitle),$(!REG_VT_DWORD),$(WaitSecondsValue)}}
+
+Driver             = "RdcuNet"
+Image              = "\SystemRoot\System32\drivers\rdcunet.sys"
+Card               = "RdcuNetA"
+DriverRuleType     = "rdcunetSys ndisDriver rdcunetDriver"
+DriverRuleBindForm = """rdcunetSys"" yes no container"
+DriverRuleClass    = {"rdcunetDriver basic"}
+DriverRuleBindable = {"rdcunetDriver rdcunetAdapter non exclusive 100"}
+CardRuleType       = "rdcunet rdcunetAdapter"
+CardRuleBindForm   = " yes yes container"
+CardRuleClass      = {"rdcunetAdapter basic"}
+DriverKey          = $(!NTN_SoftwareBase)"\"$(Manufacturer)"\"$(Driver)"\CurrentVersion"
+
+[StringsENG]
+SetupTitle   = "USB4 and Thunderbolt Network Setup"
+NoSourceText = "Setup could not find the RDC network driver folder."
+NoCopyText   = "Setup could not copy the RDC network driver."
+ShellText    = "Setup could not run a network setup routine."
+RegistryText = "Setup could not write the network settings."
+ProCaption   = "Windows NT Setup"
+ProCancel    = "Cancel"
+ProCancelMsg = "The RDC network driver is not copied yet. Stop copying?"
+ProCancelCap = "Network Setup Message"
+ProText1     = "Copying:"
+ProText2     = "To:"
+
+DriverTitle       = "USB4 and Thunderbolt Network (RDC)"
+DriverDescription = "USB4 and Thunderbolt Network (RDC)"
+CardTitle         = "USB4 and Thunderbolt Network (RDC)"
+CardDescription   = "USB4 and Thunderbolt Network (RDC)"
+
+[Identify]
+    read-syms Identification
+    set Media = #("Source Media Descriptions", 1, 1)
+    Return STATUS_SUCCESSFUL $(OptionType) $(Media)
+
+[ReturnOptions]
+    set Languages = ^(LanguagesSupported, 1)
+    set Platforms = ^(PlatformsSupported, 1)
+    Ifcontains(i) $($0) NOT-IN $(Languages)
+        Return STATUS_NOLANGUAGE {} {}
+    endif
+    ifstr(i) $($1) != ""
+        Ifcontains(i) $($1) NOT-IN $(Platforms)
+            Return STATUS_NOTSUPPORTED {} {}
+        endif
+    endif
+    set Names = ^(Options, 1)
+    set Texts = ^(OptionsText$($0), 1)
+    Return STATUS_SUCCESSFUL $(Names) $(Texts)
+
+[InstallOption]
+    set Option   = $($1)
+    set SrcDir   = $($2)
+    set AddCopy  = $($3)
+    set DoCopy   = $($4)
+    set Languages = ^(LanguagesSupported, 1)
+    set Known     = ^(Options, 1)
+    Ifcontains(i) $($0) NOT-IN $(Languages)
+        Return STATUS_NOLANGUAGE
+    endif
+    Ifcontains(i) $(Option) NOT-IN $(Known)
+        Return STATUS_FAILED
+    endif
+    read-syms FileConstants
+    read-syms StringsENG
+    set-title $(SetupTitle)
+    set Result     = STATUS_SUCCESSFUL
+    set Error      = ""
+    set Status     = NO_ERROR
+    set MadeDriver = NO
+    set MadeCard   = ""
+    StartWait
+    goto check_version
+
+run_mode = +
+    ifstr(i) $(!NTN_InstallMode) == install
+        goto add_card
+    else-ifstr(i) $(!NTN_InstallMode) == deinstall
+        goto remove_entry
+    else-ifstr(i) $(!NTN_InstallMode) == Update
+        goto update_image
+    else-ifstr(i) $(!NTN_InstallMode) == configure
+        set Result = STATUS_USERCANCEL
+        goto done
+    endif
+    goto done
+
+; Each of these NT versions takes the same NDIS 3.0 image.
+check_version = +
+    OpenRegKey $(!REG_H_LOCAL) "" "SOFTWARE\Microsoft\Windows NT\CurrentVersion" $(!REG_KEY_READ) OsKey
+    ifstr $(OsKey) != ""
+        GetRegValue $(OsKey), "CurrentVersion", OsVersionInfo
+        CloseRegKey $(OsKey)
+        set OsVersion = *($(OsVersionInfo), 4)
+        ifstr(i) $(OsVersion) == "3.50"
+            goto run_mode
+        else-ifstr(i) $(OsVersion) == "3.51"
+            goto run_mode
+        else-ifstr(i) $(OsVersion) == "4.0"
+            goto run_mode
+        endif
+    endif
+    set Result = STATUS_NOTSUPPORTED
+    goto done
+
+add_card = +
+    OpenRegKey $(!REG_H_LOCAL) "" $(DriverKey) $(MaxAccess) Existing
+    ifstr $(Existing) != ""
+        CloseRegKey $(Existing)
+        goto make_card
+    endif
+    ifstr(i) $(DoCopy) == "YES"
+        Shell $(UtilityInf), DoAskSource, $(!STF_CWDDIR), $(SrcDir) YES
+        ifint $($ShellCode) != $(!SHELL_CODE_OK)
+            goto shell_failed
+        endif
+        ifstr(i) $($R0) == STATUS_USERCANCEL
+            set Result = STATUS_USERCANCEL
+            goto done
+        else-ifstr(i) $($R0) != STATUS_SUCCESSFUL
+            set Error = $(NoSourceText)
+            goto failed
+        endif
+        set SrcDir = $($R1)
+    endif
+    Shell $(UtilityInf), AddSoftwareComponent, $(Manufacturer), $(Driver), $(Driver), +
+        $(DriverTitle), $(STF_CONTEXTINFNAME), $(Image), "kernel", "NDIS", {"WDMHOST"}, "", $(EventFile)
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    set MadeDriver    = YES
+    set Status        = $($R0)
+    set DriverProduct = $($R1)
+    set DriverRules   = $($R2)
+    CloseRegKey $($R3)
+    set DriverParameters = $($R4)
+    CloseRegKey $($R5)
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        CloseRegKey $(DriverParameters)
+        goto registry_failed
+    endif
+    ; Give both the RdcuNet service and the card configuration the default.
+    Shell $(UtilityInf), AddValueList, $(DriverParameters), $(WaitValueList)
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(DriverParameters)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        goto registry_failed
+    endif
+    install "Copy-Image"
+    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        set Error = $(NoCopyText)
+        goto failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(DriverProduct), +
+        {{SoftwareType,$(NoTitle),$(!REG_VT_SZ),"driver"},+
+         {MajorVersion,$(NoTitle),$(!REG_VT_DWORD),$(VersionMajor)},+
+         {MinorVersion,$(NoTitle),$(!REG_VT_DWORD),$(VersionMinor)},+
+         {Title,$(NoTitle),$(!REG_VT_SZ),$(DriverTitle)},+
+         {Description,$(NoTitle),$(!REG_VT_SZ),$(DriverDescription)},+
+         {ServiceName,$(NoTitle),$(!REG_VT_SZ),$(Driver)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(DriverProduct)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(DriverRules)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(DriverRules)
+        goto registry_failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(DriverRules), +
+        {{type,$(NoTitle),$(!REG_VT_SZ),$(DriverRuleType)},+
+         {use,$(NoTitle),$(!REG_VT_SZ),"driver"},+
+         {bindform,$(NoTitle),$(!REG_VT_SZ),$(DriverRuleBindForm)},+
+         {class,$(NoTitle),$(!REG_VT_MULTI_SZ),$(DriverRuleClass)},+
+         {bindable,$(NoTitle),$(!REG_VT_MULTI_SZ),$(DriverRuleBindable)},+
+         {InfOption,$(NoTitle),$(!REG_VT_SZ),$(Option)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(DriverRules)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto make_card
+
+make_card = +
+    Shell $(UtilityInf), AddHardwareComponent, $(Card), $(STF_CONTEXTINFNAME), $(DriverKey)
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifint $($R4) != -1
+        set MadeCard = $(!NTN_SoftwareBase)"\Microsoft\Windows NT\CurrentVersion\NetworkCards\"$($R4)
+    endif
+    set Status         = $($R0)
+    set CardEntry      = $($R1)
+    set CardRules      = $($R2)
+    set CardParameters = $($R3)
+    set CardNumber     = $($R4)
+    set CardService    = $($R5)
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardEntry)
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(CardEntry), +
+        {{Manufacturer,$(NoTitle),$(!REG_VT_SZ),$(Manufacturer)},+
+         {Title,$(NoTitle),$(!REG_VT_SZ),"["$(CardNumber)"] "$(CardTitle)},+
+         {Description,$(NoTitle),$(!REG_VT_SZ),$(CardDescription)},+
+         {ProductName,$(NoTitle),$(!REG_VT_SZ),$(Card)},+
+         {ServiceName,$(NoTitle),$(!REG_VT_SZ),$(CardService)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardEntry)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    set CardBindForm = """"$(Card)$(CardNumber)""""$(CardRuleBindForm)
+    Shell $(UtilityInf), AddValueList, $(CardRules), +
+        {{type,$(NoTitle),$(!REG_VT_SZ),$(CardRuleType)},+
+         {bindform,$(NoTitle),$(!REG_VT_SZ),$(CardBindForm)},+
+         {class,$(NoTitle),$(!REG_VT_MULTI_SZ),$(CardRuleClass)},+
+         {InfOption,$(NoTitle),$(!REG_VT_SZ),$(Option)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardRules)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(CardParameters)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(CardParameters), $(WaitValueList)
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardParameters)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto done
+
+remove_entry = +
+    ifstr(i) $(!NTN_RegBase) == $(DriverKey)
+        Shell $(UtilityInf), RemoveSoftwareComponent, $(Manufacturer), $(Driver)
+    else
+        Shell $(UtilityInf), RemoveHardwareComponent, $(Manufacturer), $(Driver), $(!NTN_RegBase)
+    endif
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    set Status = $($R0)
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto done
+
+update_image = +
+    install "Update-Image"
+    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
+        set Error = $(NoCopyText)
+        goto failed
+    endif
+    goto done
+
+registry_failed = +
+    Shell $(UtilityInf) RegistryErrorString $(Status)
+    ifint $($ShellCode) == $(!SHELL_CODE_OK)
+        set Error = $($R0)
+    else
+        set Error = $(RegistryText)
+    endif
+    goto failed
+
+shell_failed = +
+    set Error = $(ShellText)
+    goto failed
+
+failed = +
+    ifstr(i) $(MadeCard) != ""
+        Shell $(UtilityInf), RemoveHardwareComponent, $(Manufacturer), $(Driver), $(MadeCard)
+        set MadeCard = ""
+    endif
+    ifstr(i) $(MadeDriver) == YES
+        Shell $(UtilityInf), RemoveSoftwareComponent, $(Manufacturer), $(Driver), FALSE
+        set MadeDriver = NO
+    endif
+    ifstr(i) $(Error) != ""
+        Shell $(SubroutineInf) SetupMessage, $(!STF_LANGUAGE), "FATAL", $(Error)
+    endif
+    set Result = STATUS_FAILED
+    goto done
+
+done = +
+    EndWait
+    Return $(Result)
+
+[Copy-Image]
+    set STF_VITAL = ""
+    ifstr(i) $(AddCopy) == "YES"
+        AddSectionFilesToCopyList Files-$(Option) $(SrcDir) $(!STF_WINDOWSSYSPATH)\drivers
+    endif
+    ifstr(i) $(DoCopy) == "YES"
+        set !STF_NCPA_FLUSH_COPYLIST = TRUE
+        CopyFilesInCopyList
+    endif
+    Exit
+
+[Update-Image]
+    set STF_VITAL     = ""
+    set STF_OVERWRITE = "VERIFYSOURCEOLDER"
+    AddSectionFilesToCopyList Files-$(Option) $(SrcDir) $(!STF_WINDOWSSYSPATH)\drivers
+    set !STF_NCPA_FLUSH_COPYLIST = TRUE
+    CopyFilesInCopyList
+    Exit

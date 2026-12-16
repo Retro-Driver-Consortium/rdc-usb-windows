@@ -70,8 +70,8 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 if ($Kept -eq "") { $Kept = Join-Path $Root "scripts\names\kept.allow" }
 
 $names = [regex]'(?i)xhci98|xhcicm|xhcipf|xhcimark|xhcinet'
-$imageNames = @("rdcucm.sys", "rdcupfw.sys", "rdcupfw.vxd", "rdcumark.exe", "rdcumk64.exe", "rdcunet.sys", "rdcunet6.sys")
-$textNames = @("rdcucm.inf", "rdcucm-amd64.inf", "rdcucmf.inf", "rdcucmf-amd64.inf", "rdcucmf.inx", "rdcunet.inf", "rdcunet-amd64.inf")
+$imageNames = @("rdcucm.sys", "rdcupfw.sys", "rdcupfw.vxd", "rdcumark.exe", "rdcumk64.exe", "rdcunet.sys", "rdcunet6.sys", "rdcun31.sys", "rdcun95.sys")
+$textNames = @("rdcucm.inf", "rdcucm-amd64.inf", "rdcucmf.inf", "rdcucmf-amd64.inf", "rdcucmf.inx", "rdcunet.inf", "rdcunet-amd64.inf", "rdcun95.inf", "rdcunet95.inf", "oemsetup.inf", "oemsetup31.inf")
 $partFolders = @("src\wdm\cm", "src\wdm\pfw", "src\vxd\pfw", "src\wdm\mark", "src\wdm\net")
 $textExts = @(".inf", ".inx", ".def")
 

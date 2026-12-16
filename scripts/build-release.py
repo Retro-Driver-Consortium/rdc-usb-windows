@@ -827,9 +827,16 @@ def build_targets(args):
             bus, [stage, stage + "-hlpr"], *common, "-Target", "Bus")
         add(f"cm-{arch}", "build-wdm.ps1", ["src/wdm", "src/include"],
             [f"{wdm}/cm"], [stage + "-cm"], *common, "-Target", "Cm")
+        network_outputs = [f"{wdm}/net"]
+        network_logs = [stage + "-net", stage + "-net6"]
+        if arch == "x86":
+            for sources, suffix in (("sources31", "-net31"), ("sources95", "-net95"), ("sources", "-netnt")):
+                if (root / "src/wdm/net/ndisn" / sources).is_file():
+                    network_logs.append(stage + suffix)
+            if len(network_logs) > 2:
+                network_outputs.append(f"{wdm}/ndisn")
         add(f"network-{arch}", "build-wdm.ps1", ["src/wdm", "src/include"],
-            [f"{wdm}/net"], [stage + "-net", stage + "-net6"],
-            *common, "-Target", "Network")
+            network_outputs, network_logs, *common, "-Target", "Network")
         add(f"mark-{arch}", "build-mark.ps1", program_inputs,
             [f"out/wdm/mark/{arch}"], [f"out/wdm/mark/stage-{arch}"], *core_args, "-Arch", arch, "-IndependentArch")
         add(f"tree-{arch}", "build-tree.ps1", program_inputs, [f"out/tree/{arch}"],

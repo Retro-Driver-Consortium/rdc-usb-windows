@@ -67,8 +67,9 @@ SOURCES=$(SOURCES) ..\rdcu_net_upq.c
 # The flavours, derived from BUILD_ALT_DIR exactly as src\cm\sources
 # derives them for xhcicm.sys (design record 08), so the same flavour
 # marker check and packaging refusals apply: release and qemu. The qemu
-# flavour is a checked build; this driver has no port-0xE9 mirror (its log
-# lines go through the connection manager's Log, record 35 section 8.4).
+# flavour is a checked build. The x86 build's early net.* diagnostics
+# use port 0xE9 before the connection manager's Log is available
+# (record 0267 section 4.2).
 #
 # NTNOFPO: the release flavour keeps frame pointers on the MSVC 6.0 x86
 # build, as every x86 driver here does (task 45.45).

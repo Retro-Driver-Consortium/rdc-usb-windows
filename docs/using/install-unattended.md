@@ -26,7 +26,7 @@ It refuses `/devices` and `/eject` (the USB Tree's: `RDCUTR32 /devices`, then `R
 
 ## Offered function drivers
 
-**Draft wording.** The switch starts off. Pass `/allclass` to select the eligible Class and Manufacturer offers from `USBDRV\<kind>\<family>\`. For example, use `INSTALL /unattended /allclass`, `INSTALL /console /yes /allclass` or `RDCUSCR /allclass`. Setup applies the staging rules for each driver and skips ineligible drivers. The switch takes precedence over individual and group choices for the offers it covers. The Basic NT floppy and the UAC1 test choice follow their own selections.
+The switch starts off. Pass `/allclass` to select the eligible Class and Manufacturer offers from `USBDRV\<kind>\<family>\`. For example, use `INSTALL /unattended /allclass`, `INSTALL /console /yes /allclass` or `RDCUSCR /allclass`. Setup applies the staging rules for each driver and skips ineligible drivers. The switch takes precedence over individual and group choices for the offers it covers. The Basic NT floppy and the UAC1 test choice follow their own selections.
 
 A new unattended or script install selects UAS where offered when the USB 3 (xHCI) drivers are selected. Use `/nouas` to leave it out or `/uas` to select it explicitly. Other offers require an individual or group switch. On an update, the earlier owned selections are the starting point. An upgrade that replaces xHCI98 UAS includes its RDC replacement even with `/nouas`.
 
@@ -47,7 +47,7 @@ applies to NT install and uninstall and Windows 98 SE and ME install.
 
 ## Boot from USB switches
 
-**Draft wording.** Boot from USB switches are planned for release 2.
+Boot from USB switches are planned for release 2.
 Use these forms with builds that carry BOOT.
 
     INSTALL /boot:disk /bootsys:<system> /bootmedia:floppy|folder /bootdst:<path> [/bootcd:<I386-path>] /yes
@@ -67,7 +67,7 @@ for package contents and the steps in Windows Setup.
 
 ### Direct converter
 
-**Draft wording.** The direct converter is planned for release 2.
+The direct converter is planned for release 2.
 
 Use the [installed-system conversion steps](boot-usb.md#prepare-the-installed-system)
 on Windows 2000, XP or Server 2003 x86, or on XP x64 or Server 2003 x64.

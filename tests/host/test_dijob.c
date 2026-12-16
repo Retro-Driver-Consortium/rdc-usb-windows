@@ -141,6 +141,29 @@ static void test_sections(void)
           "a different service retains the unqualified install route");
 }
 
+static void test_copy_and_configmg_flags(void)
+{
+    static const struct {
+        int bits;
+        const char *text;
+    } cases[] = {
+        { 0, UAS_JOB_HEAD "END\r\n" },
+        { 1, UAS_JOB_HEAD "FLAGS nocopy\r\nEND\r\n" },
+        { INST_DI_NOCM, UAS_JOB_HEAD "FLAGS nocm\r\nEND\r\n" },
+        { 1 | INST_DI_NOCM, UAS_JOB_HEAD "FLAGS nocopy nocm\r\nEND\r\n" }
+    };
+    char text[INST_DI_JOB_BYTES + 1];
+    unsigned i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CHECK(inst_di_jobfile_ex(text, sizeof(text), INST_DI_INSTALL,
+                                 "C:\\RDCUSB\\RDCUDI.RES", 0UL,
+                                 "USB\\VID_1234&PID_5678\\0", "C:\\RDCUSB\\RDCUAS.INF",
+                                 0, 0, cases[i].bits) &&
+              strcmp(text, cases[i].text) == 0, "copy and ConfigMgr flags are independent");
+    }
+}
+
 static void test_jobs(void)
 {
     char longId[201];
@@ -628,6 +651,141 @@ static void test_stale_enum(void)
           "keep an unreadable Enum instance");
 }
 
+/* Issue 0092: the name a helper job gives an INF. */
+static void test_inf_name(void)
+{
+    char o[520];
+    const char *lng = "C:\\My Documents\\My Drivers\\PKG\\98-me\\rdcuehci.inf";
+    const char *sh = "C:\\MYDOCU~1\\MYDRIV~1\\PKG\\98-me\\rdcuehci.inf";
+    const char *ok83 = "C:\\RDC017\\98-me\\rdcuehci.inf";
+
+    CHECK(inst_di_inf_name(lng, sh, o, sizeof(o)) == 1 && strcmp(o, sh) == 0,
+          "a long path is named by its 8.3 form");
+    CHECK(inst_di_inf_name(ok83, sh, o, sizeof(o)) == 0 && strcmp(o, ok83) == 0,
+          "a path already 8.3 is kept, whatever short form is given");
+    CHECK(inst_di_inf_name(ok83, NULL, o, sizeof(o)) == 0 && strcmp(o, ok83) == 0,
+          "a path already 8.3 is kept with no short form");
+    CHECK(inst_di_inf_name(lng, NULL, o, sizeof(o)) == -1 && strcmp(o, lng) == 0,
+          "no short form: the path is kept and said so");
+    CHECK(inst_di_inf_name(lng, lng, o, sizeof(o)) == -1 && strcmp(o, lng) == 0,
+          "a short form that is not 8.3 is kept out");
+    CHECK(inst_di_inf_name(lng, "C:\\MYDOCU~1\\My Drivers\\a.inf", o,
+                           sizeof(o)) == -1 && strcmp(o, lng) == 0,
+          "a short form with one part not 8.3 is kept out");
+    CHECK(inst_di_inf_name(NULL, sh, o, sizeof(o)) == -1 && o[0] == '\0',
+          "no path");
+    CHECK(inst_di_inf_name(lng, sh, o, 10) == -1 && o[0] == '\0',
+          "a name that does not fit is not given");
+    CHECK(inst_di_inf_name(lng, sh, o, 0) == -1, "no room at all");
+    {
+        size_t n, i, need = strlen(sh) + 1;
+        int bad = 0;
+        int guardChanged = 0;
+
+        for (n = 0; n < need; n++) {
+            memset(o, 'x', sizeof(o));
+            if (inst_di_inf_name(lng, sh, o, n) != -1 ||
+                (n != 0 && o[0] != '\0')) {
+                bad = 1;
+            }
+            for (i = n; i < sizeof(o); i++) {
+                if (o[i] != 'x') {
+                    guardChanged = 1;
+                }
+            }
+        }
+        CHECK(!bad, "a buffer one short of the name, or smaller, is refused");
+        memset(o, 'x', sizeof(o));
+        CHECK(inst_di_inf_name(lng, sh, o, need) == 1 &&
+              memcmp(o, sh, need) == 0, "a buffer exactly the name's size takes it");
+        for (i = need; i < sizeof(o); i++) {
+            if (o[i] != 'x') {
+                guardChanged = 1;
+            }
+        }
+        CHECK(!guardChanged, "the selector leaves every byte past capacity alone");
+    }
+    CHECK(inst_di_inf_name(lng, "C:\\MYDOCU~1\\MYDRIV~1\\R~1.INF", o,
+                           sizeof(o)) == 1 && strcmp(o, "C:\\MYDOCU~1\\MYDRIV~1\\R~1.INF") == 0,
+          "short directories and a short file name");
+    CHECK(inst_di_inf_name(lng, "MYDOCU~1\\a.inf", o, sizeof(o)) == -1,
+          "a short form that is not drive-rooted is kept out");
+    {
+        char alias[257];
+        int i;
+
+        strcpy(alias, "C:\\");
+        for (i = 0; i < 27; i++) {
+            strcat(alias, "ABCDEFGH\\");
+        }
+        strcat(alias, "ABCDE.INF");
+        CHECK(strlen(alias) == 255 && inst_di_path(alias) &&
+              inst_di_inf_name(lng, alias, o, sizeof(o)) == 1 &&
+              strcmp(o, alias) == 0,
+              "a 255-character alias is used");
+        strcpy(alias + 246, "ABCDEF.INF");
+        CHECK(strlen(alias) == 256 && inst_di_path(alias) &&
+              inst_di_inf_name(lng, alias, o, sizeof(o)) == -1 && o[0] == '\0',
+              "a 256-character alias is refused with empty output");
+    }
+}
+
+static void test_inf_handoff(void)
+{
+    const char *lng = "C:\\MyDocuments\\MyDrivers\\PKG\\98-me\\rdcuehci.inf";
+    const char *alias = "C:\\MYDOCU~1\\MYDRIV~1\\PKG\\98-me\\rdcuehci.inf";
+    const char *result = "C:\\RDCUSB\\RDCUDI.RES";
+    const char *ok83 = "C:\\RDC017\\98-me\\rdcuehci.inf";
+    INST_DI_PREPARED_JOB prepared;
+    char job[INST_DI_JOB_BYTES + 1];
+    char line[DI_PATH_MAX + 16];
+    char reply[1024];
+    INST_DI_RESULT r;
+
+    CHECK(inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                              result, 0, rootHub, ok83, alias, NULL, NULL, NULL,
+                              0, 1, 0) && prepared.ReplyInf == ok83,
+          "an already 8.3 path remains the caller's INF");
+    CHECK(!inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                               result, 0, rootHub, lng, NULL, NULL, NULL, NULL,
+                               0, 1, 0) && prepared.ReplyInf == lng,
+          "a long path without an alias is kept and the job is refused");
+    CHECK(inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_INSTALL,
+                              result, 0, rootHub, lng, alias, "Ehci.Dev",
+                              NULL, NULL, 0, 1, 0),
+          "the engine prepares an install job with the alias");
+    CHECK(prepared.ReplyInf == prepared.Alias && prepared.ReplyInf != alias,
+          "the reply uses the prepared job's copy of the alias");
+    sprintf(line, "\r\nINF %s\r\n", alias);
+    CHECK(strstr(job, line) != NULL && strstr(job, lng) == NULL,
+          "the job's INF line names the alias");
+    sprintf(reply, "RDCUDI " V "\r\nJOB install %s %s\r\n"
+            "RESULT installed\r\nEND 3\r\n", rootHub, alias);
+    CHECK(inst_di_parse_prepared(&prepared, reply, V, INST_DI_INSTALL, rootHub,
+                                 &r) == INST_DI_V_INSTALLED,
+          "the job's alias confirms the install verdict");
+
+    /* Keep the long name a single protocol word so this checks identity,
+     * even when the echo of the original path is otherwise readable. */
+    sprintf(reply, "RDCUDI " V "\r\nJOB install %s %s\r\n"
+            "RESULT installed\r\nEND 3\r\n", rootHub, lng);
+    CHECK(inst_di_parse(reply, V, INST_DI_INSTALL, rootHub, lng, &r) ==
+          INST_DI_V_INSTALLED, "the long name is readable as a reply operand");
+    CHECK(inst_di_parse_prepared(&prepared, reply, V, INST_DI_INSTALL, rootHub,
+                                 &r) == INST_DI_V_NONE,
+          "a reply echoing the original path fails the alias check");
+
+    CHECK(inst_di_prepare_job(&prepared, job, sizeof(job), INST_DI_PROBE,
+                              result, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+                              0, 1, 0) && prepared.ReplyInf == NULL &&
+          strstr(job, "\r\nINF ") == NULL,
+          "a probe has no INF name in the job or in the reply check");
+    CHECK(inst_di_parse_prepared(&prepared, "RDCUDI " V "\r\nJOB probe\r\n"
+                                 "RESULT probed\r\nEND 3\r\n", V,
+                                 INST_DI_PROBE, NULL, &r) == INST_DI_V_PROBED,
+          "a probe reply still confirms the verdict");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -636,12 +794,15 @@ int main(void)
     test_shipped_media();
     test_undo_nocopy();
     test_sections();
+    test_copy_and_configmg_flags();
     test_jobs();
     test_driver_section();
     test_driver_index_job();
     test_results();
     test_kept();
     test_stale_enum();
+    test_inf_name();
+    test_inf_handoff();
     printf("test_dijob: %d checks, %d failures\n", checks, failures);
     return failures;
     }

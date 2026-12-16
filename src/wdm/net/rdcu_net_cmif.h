@@ -14,6 +14,12 @@
 
 #include "../rdcu_cmnet.h"
 
+#if defined(_M_IX86) && defined(XHCI_FLAVOUR_QEMU) && defined(NDIS50_MINIPORT)
+/* NDIS 5's port 0xE9 trace before the CM table is available.
+ * IRQL: PASSIVE_LEVEL, no locks held. */
+VOID netEarlyTrace(const char *label, ULONG value);
+#endif
+
 /* Asks the device object below for the table (the network PDO answers):
  * IRP_MN_QUERY_INTERFACE, then, where that is not answered, the 98 SE and
  * ME fallback's XHCI_CM_NET_IOCTL_INTERFACE (xhci_cmnet.h). STATUS_SUCCESS

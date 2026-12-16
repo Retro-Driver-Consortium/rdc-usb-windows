@@ -1,13 +1,19 @@
 # Guest upgrade release gate
 
-The required legs exercise migration from xHCI98 3.6.0.0 through the
-bridge. Plan, submit and run select those legs by default.
+Plan, submit and run select the required xHCI98 3.6.0.0 bridge legs by
+default. With `--previous <previous.zip>`, they also select and require
+`98se-upg`, `98se-uas`, `xp-upg` and `7x64-uas`. Without a previous ZIP,
+the gate grades the bridge legs alone and rejects an explicit native
+selection. Use `--legs` with `--previous` to select the optional native
+`10x64-restage` leg.
 See [the release gate leg list](../../../docs/build-and-test.md#the-release-gates).
 
-The optional native shakedown legs below use the unpublished RDC 0.1.1.0
-package as an old-driver control. Select them with `--legs` and supply
-`--previous <previous.zip>`. They establish live device bindings, run the
-candidate's normal Setup over the control, and read the same devices
+The previous release's SHA256.TXT supplies the driver paths. The plan
+prints the expected files and previous binding route for each selected
+native leg and records the route in plan.json and in each leg's run result
+(`none` for legs with no previous binds). The legs establish live
+device bindings, run the candidate's normal Setup over the previous
+release, and read the same devices
 after a cold restart. See roadmap task 13.17 and issues
 [0060](../../../docs/issues/0060-upgrade-keeps-old-drivers-bound.md) and
 [0064](../../../docs/issues/0064-w98se-uas-driver-staging.md).
@@ -22,12 +28,14 @@ after a cold restart. See roadmap task 13.17 and issues
 
 Both packages use the same guest install folder. The candidate runs
 without manual binding or an explicit /restage switch. Windows 10
-requires a changed controller image to prove replacement. Selecting
-the function drivers during 0.1.1.0 Setup on Windows 98 SE can cause
-Setup to exit 2. The 98se-upg leg first installs that release's controller
-and Bulk-Only components and then selects the published function-driver
-INFs through guest SetupAPI to establish the previous bindings. The 98se-uas leg uses the separate storage /uas
-option, which does not select a function-driver image row. The XP leg
+requires a changed controller image to prove replacement. The 98se-upg
+leg uses previous Setup to offer its listed serial, MIDI and gamepad
+drivers. For the unpublished 0.1.1.0 control, Setup can exit 2 when it
+selects function drivers. With that control the leg installs the
+controller and Bulk-Only components, then attempts the previous binds
+through guest SetupAPI. It also uses probe binds when the previous
+controller INF has a missing or unparsable DriverVer. The 98se-uas leg
+uses the separate storage /uas option. The XP leg
 selects the published MIDI, CDC and GIP gamepad INFs for the previous bindings after
 Setup copies those rows. The host watches for recognized XP hardware and
 signing dialogs during guest preparation and Setup.
@@ -77,7 +85,7 @@ From the repository root, plan or rejudge without running a guest.
 
 ```
 python -B -I tests/guests/upgrade/gate.py plan --candidate CANDIDATE.zip --out OUT
-python -B -I tests/guests/upgrade/gate.py plan --candidate CANDIDATE.zip --out NATIVE-OUT --legs xp-upg --previous PREVIOUS.zip
+python -B -I tests/guests/upgrade/gate.py plan --candidate CANDIDATE.zip --out NATIVE-OUT --previous PREVIOUS.zip
 python -B -I tests/guests/upgrade/gate.py judge --out OUT --evidence EVIDENCE
 python -B -I tests/guests/upgrade/test_upgrade.py
 ```
@@ -231,8 +239,9 @@ supply QMP, profiles and the FAT reader.
   (DriverPath, DI_ENUMSINGLEINF, DIF_INSTALLDEVICE) answers error 2 on 98 SE
   while the system's own Add New Hardware wizard binds both from the same
   folder (rg37 evidence); SourcePath, the CD source and the source folder are
-  ruled out (rg39). A wizard-driven previous bind is the follow-up; the
-  probe change needs a rebuilt startup seed (the seed receipt pins the probe).
+  ruled out (rg39). The probe path is still used for the unpublished
+  0.1.1.0 control. The later previous-release path uses Setup's driver
+  offer and needs a guest reading.
 - The product's upgrade does not rebind these two drivers: for a verified
   binding it queues the changed rdcuser.sys or rdcupad.sys for replacement at
   the next start (WININIT.INI rename) and leaves the bound INF in place

@@ -88,6 +88,7 @@ if exist %XC%:\ROUTE.TXT (
     set /p XROUTE=<%XC%:\ROUTE.TXT
     call :route-arm
 )
+if exist %XC%:\FAILSTART.TXT call :fs-arm
 goto off
 
 rem ---------------------------------------------------------------- phase 2
@@ -96,6 +97,7 @@ echo x>%XL%\P3.ON
 echo R PHASE 2 read>COM1
 call :state boot
 if exist %XC%:\ROUTE.TXT goto route
+if exist %XC%:\FAILSTART.TXT goto failstart
 if exist %XC%:\DISABLE.TXT goto dis
 if exist %XC%:\FLAP.TXT goto flap
 "%XT%" tree >%XL%\TREE.TXT 2>&1
@@ -220,6 +222,119 @@ ping -n 21 127.0.0.1 >NUL 2>&1
 :route-end
 >COM1 echo R END route-%XROUTE%
 goto off
+
+rem ---------------------------------------------------------------- failed start
+rem The start-failure record (run_rdcu.py --fail-start, FAILSTART.TXT on the
+rem medium; design record 0261): the install armed the test build's late
+rem start fault (RFAIL.REG), so this start failed. The controller at Code 10
+rem with RdcUsbStartFailure in its driver key, the USB Tree's report listing
+rem it as not started with the record; then the fault set to 0
+rem (RFAILOFF.REG), the controller disabled and enabled, and the same read
+rem again: started, the record cleared.
+:fs-arm
+regedit /s %XC%:\RFAIL.REG
+>COM1 echo R EXIT failstart-armed %ERRORLEVEL%
+rem Design record 0262: the Tree's start at login as Setup writes it, the
+rem Tree on the disk and the Run value naming it with /tray (RFRUN.REG).
+if not exist %XC%:\RTREE.EXE goto :eof
+copy /y %XC%:\RTREE.EXE %XL%\RDCUTR32.EXE >NUL
+regedit /s %XC%:\RFRUN.REG
+>COM1 echo R EXIT failstart-login %ERRORLEVEL%
+if exist C:\RDCUDIAG.TXT del C:\RDCUDIAG.TXT >NUL 2>&1
+goto :eof
+
+:failstart
+if exist %XC%:\RTREE.EXE call :fs-login
+"%XT%" show "%XHC%" >%XL%\FS.TXT 2>&1
+call :send ctrl-failstart %XL%\FS.TXT
+call :fscheck failstart-code10 "problem = 10 (not started)"
+call :fscheck failstart-record "RdcUsbStartFailure"
+rem The record's magic RSFR, version 1, 96 bytes, rdcuxhci, as rdcudev dumps
+rem a binary value (little-endian dwords); its step 14 (other) and code 3
+rem (the test build's fault); its text "other".
+call :fscheck failstart-record-head " 52465352 00000001 00000060 00000001 "
+call :fscheck failstart-record-step " 0000000E C0000001 00000003 "
+call :fscheck failstart-record-text " 6568746F 00000072 "
+if not exist %XC%:\RTREE.EXE goto fs-clear
+del %XL%\REP.TXT >NUL 2>&1
+start "" /wait %XC%:\RTREE.EXE /report %XL%\REP.TXT
+>COM1 echo R EXIT report-failstart %ERRORLEVEL%
+call :send report-failstart %XL%\REP.TXT
+copy /y %XL%\REP.TXT %XL%\FS.TXT >NUL
+call :fscheck failstart-tree-listed "not started (Code 10)"
+call :fscheck failstart-tree-record "Start failure: another step of the start failed."
+call :fscheck failstart-tree-detail "RdcUsbQemuStartFailLate"
+rem Write the unified report to the second output path as well.
+del %XL%\DIAG.TXT >NUL 2>&1
+start "" /wait %XC%:\RTREE.EXE /report %XL%\DIAG.TXT
+>COM1 echo R EXIT collect-failstart %ERRORLEVEL%
+call :send collect-failstart %XL%\DIAG.TXT
+copy /y %XL%\DIAG.TXT %XL%\FS.TXT >NUL 2>&1
+call :fscheck failstart-collect-made "Made by: /report"
+call :fscheck failstart-collect-code "Problem code:  10"
+call :fscheck failstart-collect-record "Start failure: another step of the start failed."
+call :fscheck failstart-collect-setup "Setup's log"
+call :fscheck failstart-collect-report "(rdcuxhci)  not started (Code 10)"
+call :fscheck failstart-collect-pointer "The driver log is in the USB host controllers part above."
+call :fscheck failstart-collect-end "End of the report."
+:fs-clear
+regedit /s %XC%:\RFAILOFF.REG
+>COM1 echo R EXIT failstart-disarmed %ERRORLEVEL%
+"%XT%" disable "%XHC%" >%XL%\FSD.TXT 2>&1
+>COM1 echo R EXIT failstart-disable %ERRORLEVEL%
+ping -n 11 127.0.0.1 >NUL 2>&1
+"%XT%" enable "%XHC%" >>%XL%\FSD.TXT 2>&1
+>COM1 echo R EXIT failstart-enable %ERRORLEVEL%
+call :send failstart-restart %XL%\FSD.TXT
+ping -n 31 127.0.0.1 >NUL 2>&1
+"%XT%" show "%XHC%" >%XL%\FS.TXT 2>&1
+call :send ctrl-failstart-cleared %XL%\FS.TXT
+call :fscheck failstart-restarted "problem = 0 (started)"
+rem The cleared record: step 0 and the text "cleared".
+call :fscheck failstart-record-cleared " 61656C63 00646572 "
+if not exist %XC%:\RTREE.EXE goto fs-end
+del %XL%\REP.TXT >NUL 2>&1
+start "" /wait %XC%:\RTREE.EXE /report %XL%\REP.TXT
+>COM1 echo R EXIT report-failstart-cleared %ERRORLEVEL%
+call :send report-failstart-cleared %XL%\REP.TXT
+copy /y %XL%\REP.TXT %XL%\FS.TXT >NUL 2>&1
+call :fscheck failstart-tree-cleared-report "The driver log is in the USB host controllers part above."
+findstr /c:"not started (Code" %XL%\FS.TXT >NUL 2>&1
+if errorlevel 1 (>COM1 echo R CHECK failstart-tree-running PASS) else (>COM1 echo R CHECK failstart-tree-running FAIL)
+if exist C:\RDCUDIAG.TXT (>COM1 echo R CHECK failstart-cleared-nofile FAIL) else (>COM1 echo R CHECK failstart-cleared-nofile PASS)
+:fs-end
+>COM1 echo R END failstart
+goto off
+
+:fs-login
+rem The poller runs after login. Allow 90 s for the Tree to settle.
+ping -n 91 127.0.0.1 >NUL 2>&1
+if exist C:\RDCUDIAG.TXT (>COM1 echo R CHECK failstart-login-nofile FAIL) else (>COM1 echo R CHECK failstart-login-nofile PASS)
+rem Run directly: a batch file waits for the program, and start /wait /b
+rem lost the redirected output on XP.
+%XL%\RDCUTR32.EXE /collect /auto >%XL%\REFUSE.TXT 2>&1
+set "XE=%ERRORLEVEL%"
+>COM1 echo R EXIT collect-refused %XE%
+call :send collect-refused %XL%\REFUSE.TXT
+if "%XE%"=="0" goto fs-collect-fail
+if exist C:\RDCUDIAG.TXT goto fs-collect-fail
+findstr /l /c:"Unknown switch" %XL%\REFUSE.TXT >NUL 2>&1
+if errorlevel 1 goto fs-collect-fail
+>COM1 echo R CHECK failstart-collect-refused PASS
+goto :eof
+:fs-collect-fail
+>COM1 echo R CHECK failstart-collect-refused FAIL
+goto :eof
+
+rem :fscheck name text - R CHECK name PASS when %XL%\FS.TXT holds the text.
+:fscheck
+findstr /c:%2 %XL%\FS.TXT >NUL 2>&1
+if errorlevel 1 goto fscheck-no
+>COM1 echo R CHECK %1 PASS
+goto :eof
+:fscheck-no
+>COM1 echo R CHECK %1 FAIL
+goto :eof
 
 rem ---------------------------------------------------------------- phase 4
 rem After the uninstall and a restart: the state read again, then what the

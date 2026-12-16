@@ -307,7 +307,75 @@ section 9.13 gives the restart message.
 - `RdcUsbHubMultiTt`: "run a USB 2.0 hub that has a transaction translator for each port with a translator for each port"; "one translator for all its ports", "a translator for each port"
 - `RdcUsbDisableControllers`: "controller types this driver leaves alone, added together: 1 UHCI, 2 OHCI, 4 EHCI, 8 xHCI"; "a controller type left alone has no driver here: its devices stop working at the controller's next start."
 - `RdcUsbOhciOutPackets`: "a test setting: on an OHCI controller, the most packets an OUT transfer is queued in at once (0: no limit)"; "leave it as the INF writes it unless a test asks for another value."
+- `RdcUsbInterruptMode` (draft): "how to receive controller signals"; "automatic", "the interrupt line", "polling". The matching draft text is in design record 0023, section 13; the "Interrupts and polling" section of `docs/using/ehci.md`; the setting's rows and explanatory paragraphs in `docs/using/settings-ehci.md` and `docs/using/settings.md`; and the "Interrupts and polling" limit of `src/wdm/ehci/README.md`.
 - The `RdcUsbDisableControllers` caution (the window asks it before Apply, with "Apply this change?"; `/set` prints it and refuses without `/yes`, adding "To set it anyway, add /yes. Nothing was changed."): "RdcUsbDisableControllers <value>: rdcuehci leaves the <UHCI, OHCI and EHCI> controllers this change is for alone from their next start. The devices on them stop working, a USB keyboard or mouse included, and Windows does not start if it starts from a disk on one of them. To keep them working, set RdcUsbDisableControllers back to 0 before Windows or the controllers start again."
 - `src/tree/README.TXT`, the Settings section: the "USB 2.0 and 1.1" tab's line, the paragraph on where its values are written and when they take effect, and the `RdcUsbDisableControllers` caution
 - `/set`'s result lines and restart summary name the tab's shared rows by their key, as "ehci:RdcUsbForceBulkOnly set to 1 (Bulk-Only) for <controller>."
 - `docs/using/usb-tree.md`, the tab list's item 3, and the paragraph on the tab in `docs/using/settings.md` and `docs/using/settings-ehci.md`
+
+## USB4 networking on Windows 95, 98 first edition and NT 3.1 to 4.0 (record 0267)
+
+Approved by the maintainers (maintainers: the final wording list of this record's installer strings and documents, as drafted). A later change to any of these strings or passages goes back to the maintainers. The document passages below carry the approved wording.
+
+| Place | Approved wording |
+|---|---|
+| `docs/using/install-winwdm.md`, `docs/using/thunderbolt-usb4.md`, `docs/using/install.md`, `docs/using/troubleshooting.md` | Adapter installation and removal, plus "remove v1.3 first with its own uninstaller". |
+| NT networking steps in `docs/using/install-winwdm.md` | /tbnet without /thunderbolt leaves an installed connection manager as it is. |
+| `docs/using/settings.md` | `RdcUsbNetWaitSeconds` and `RdcUsbCmNet` native-client mode. |
+| `README.md` (the USB4 networking line) and `docs/using/release-notes.md` (the "USB4 networking" bullet), with `docs/using/release-notes-0.1.8.0.md` | Native networking on Windows 95, 98 first edition and NT 3.1 to 4.0 through each system's own NDIS, as drafted and approved by the maintainers. |
+| `src/installer/README.TXT` (the networking paragraph and the shortened `/tbnet` and `/notbnet` help lines), `docs/using/readme-0.1.8.0.txt`, `docs/using/older-systems.md`, `docs/using/integrate.txt`, `docs/using/integration.md`, `README.md` (the first-edition limitation) | The approved native networking sentences reused, as committed; approved by the maintainers. |
+| `docs/using/thunderbolt-usb4.md` (the sentence naming the network driver per system) | Approved by the maintainers as drafted. |
+| `docs/using/settings.md` (NT 3.1) | The maintainers approved the 10-second startup default, 10 seconds for zero, a 60-second startup cap, and unlimited background discovery after startup. |
+| `src/wdm/net/ndisn/oemsetup31.inf`, `oemsetup.inf`, `rdcun95.inf` | The INF addendum, with the shared NT setup title "USB4 and Thunderbolt Network Setup" and "RDC network driver folder" wording. |
+| `src/installer/rdcu_inst_core.c`, `rdcu_inst_eng.c`, `rdcu_inst_ntw.c`, `rdcu_inst_w95.c`, `rdcu_inst_w95w.c`, `rdcuwiz.c` | Switch usage and refusals for absent or incomplete network files or a missing connection manager, the network question, staging and setting messages, recovery by running Setup again, and the NT uninstall warning to remove the adapter in Network. |
+
+## NT host system start for Thunderbolt networking (record 0267)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_ntw.c` | /tbnet requires an enabled rdc-winwdm host with a readable Start value. | approved |
+| `src/installer/rdcu_inst_ntw.c` | Setup could not set the rdc-winwdm host to start with Windows. Run Setup again. | approved |
+| `src/installer/rdcu_inst_ntw.c` | Setup could not restore the rdc-winwdm host's Start value. Run Setup again. | approved |
+| `src/installer/rdcu_inst_ntw.c` | Setup set the rdc-winwdm host back to demand start. | approved |
+| `src/installer/rdcu_inst_ntw.c` | Setup set the rdc-winwdm host back to automatic start. | approved |
+
+## USB4 networking support and limits (record 0267)
+
+| Place | Wording | Status |
+|---|---|---|
+| `README.md`, `docs/using/release-notes.md` and `docs/using/release-notes-0.1.8.0.md` (Known limits), `docs/using/readme-0.1.8.0.txt`, `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `src/installer/README.TXT` | Setting the adapter's address through the TCP/IP dialog is not yet verified on Windows NT 3.5 and 3.51. | withdrawn: the shipped driver set the address through the TCP/IP dialog and passed the address, ping and transfer checks on NT 3.5 and 3.51 |
+| `README.md`, `docs/using/release-notes.md` and `docs/using/release-notes-0.1.8.0.md` (Known limits), `docs/using/readme-0.1.8.0.txt`, `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `src/installer/README.TXT` | USB4 and Thunderbolt networking does not work on Windows 95 yet. | approved |
+| `README.md`, `docs/using/release-notes.md` and `docs/using/release-notes-0.1.8.0.md` (Known limits), `docs/using/readme-0.1.8.0.txt`, `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `src/installer/README.TXT` | On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. | approved |
+| `README.md`, `docs/using/release-notes.md` and `docs/using/release-notes-0.1.8.0.md` (Known limits), `docs/using/readme-0.1.8.0.txt`, `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `src/installer/README.TXT` | On Windows NT 3.5, the system can stop with a blue screen (STOP 0x0000001E) or stop responding shortly after USB4 networking starts. | withdrawn: the shipped driver passes on NT 3.5; the stop came from the test build's own recording only |
+| `docs/using/install.md`, `src/installer/README.TXT` (Windows 98 first edition) | Setup offers the shared Windows 98/Me USB4 network adapter on Windows 98 first edition. | approved |
+
+## Installer and networking guide follow-up (record 0267)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_ntw.c` | The hosted Thunderbolt network driver key must be removed before staging. | approved |
+| `src/installer/rdcu_inst_w95w.c` | The hosted Thunderbolt network driver key could not be removed. | approved |
+| `src/installer/README.TXT` (native route) | On the Windows 95 route, /tbnet without /thunderbolt requires an installed connection manager. | approved |
+| `src/installer/README.TXT` (switch reference) | On the Windows 98 to 10 route, /tbnet requires /thunderbolt or /cmonly. | approved |
+| `docs/using/thunderbolt-usb4.md` | Networking starts out off. When you turn it on, Setup writes `RdcUsbCmNet` `2` on Windows 95 for native-client mode and `1` on other systems to carry the network adapter's traffic. | approved |
+| `docs/using/thunderbolt-usb4.md` | On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 first edition through Windows 10), `RdcUsbNetMtu` in the adapter's driver key sets the largest IP packet (`1500` to `65522` bytes, `1500` by default). Raise it on both computers together. | approved |
+
+## Windows 95 VxD prerequisite and networking switch (record 0267)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_w95w.c` | /nordcupfw cannot be used while Windows 95 Thunderbolt networking is enabled. Use /notbnet to turn networking off. | approved |
+| `src/installer/rdcu_inst_w95w.c` | Windows 95 Thunderbolt networking requires RDCUPFW.VXD from this package. | approved |
+| `src/installer/rdcu_inst_eng.c` | Setup could not stage or verify RDCUPFW.VXD for Windows 95 Thunderbolt networking. | approved |
+| `src/installer/rdcu_inst_core.c` | /set RdcUsbCmNet: use /tbnet or /notbnet | approved |
+
+## Installer networking dependency and removal (record 0267)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_ntw.c` | Setup could not check the Network applet's adapter list. | approved |
+| `src/installer/rdcu_inst_ntw.c`, `src/installer/rdcu_inst_w95w.c` | /tbnet requires the connection manager from this package. | approved |
+| `src/installer/rdcu_inst_w95w.c` | The Thunderbolt network adapter could not be removed. Run Setup again. | approved |
+| `src/installer/README.TXT` | On Windows 95 and NT 3.1 to 4.0, /tbnet without /thunderbolt requires an installed connection manager. Setup updates it from the package. Windows 95 binds the adapter through a Net-class INF. | approved |
+| `docs/using/install-winwdm.md` | /tbnet without /thunderbolt requires an installed connection manager. Setup updates it from the package. | approved |
+| `docs/using/settings.md` (Windows 95 `RdcUsbNetWaitSeconds`) | Seconds before the Windows 95 miniport slows its search for the connection manager's network device. After that interval, the miniport logs the delay once and checks for the network service once per second. Zero keeps the regular polling rate until the adapter is halted. | approved |

@@ -43,6 +43,22 @@ typedef struct {
 typedef struct _CASE_EXT {
     RDCU_EHCI_GATE Gate;
     int DoorLock, DoorIdle, PowerIdle;
+    struct RdcuHost *Host;
+    RDCU_CTL *IntCtl;
+    int *Interrupt;
+    volatile LONG IntArmed, IntClaims, IntPolled;
+    ULONG IntLookMs, IntSampleMs, IntSampleClaims, IntContainmentMs;
+    ULONG HcType, PciBus, PciDev, PciFn;
+    ULONG WinKind, StartBar0, StartCmd;
+    ULONG PciId, PmCap, PciClass, PciRev, MmioLen, FirstCmd;
+    struct { ULONG LowPart; } MmioTranslated;
+    BOOLEAN FirstCmdValid;
+    BOOLEAN PciKnown, StartHeaderValid, ShutStopped, PowerFailed;
+    ULONG IrqPreference, IntVector, IntIrql, IntMode, IntAffinity;
+    BOOLEAN IntGranted, IntMessage, IntShared, IntDxDropped;
+    BOOLEAN IntSilent, IntPowerBusy, IntRestoreOwed;
+    BOOLEAN IntSnapshotFailed, IntContainmentDeferred;
+    RDCU_EHCI_IRQ_STALE IntStale;
     LONG PowerRefs;
     ULONG Kind, DevStage, DevTarget, DState, SysStage, SuspendFlags, PnpBusy;
     BOOLEAN Suspended, SleepStopped, Present, PnpStarted, RemoveReceived, Reported;
@@ -95,6 +111,7 @@ typedef struct { int Kind; } DOOR_FWDREQ;
 
 static struct _CASE_EXT CaseExt, *Nodes, *Fdos[1];
 static struct _CASE_DEV CaseDevice, PdoParent, PdoOtherParent, PdoDevice;
+static PIRP CasePowerIrp;
 static unsigned int CaseWork, PowerReports, WorkerWaits, PdoDeletes, PdoInvalidates, PdoFrees;
 static ULONG NodeCount;
 static unsigned int PdoKicks;
@@ -103,6 +120,28 @@ static int Stopping, OnNt = 1;
 static LONG PnpVersion;
 static ULONG NtMajor, NtVersionReads;
 static ULONG WorkerPassMs;
+static volatile LONG QuietDeferral;
+static volatile ULONG VmmInitState;
+static ULONG WorkerInitReads;
+static BOOLEAN WorkerBootstrap, WorkerUnloadQuiet;
+static int PollTimer, PollTimerDpc;
+static LONGLONG PollDue;
+
+static ULONG RdcuEhciOsInitState(void)
+{
+    CHECK(!OnNt && !CoreState.Held && QuietDeferral != 0, "only the quiet VMM worker reads init state");
+    return ++WorkerInitReads == 1 ? 0x4FFFFFFFUL : 0x50000000UL;
+}
+
+static void KeSetTimer(int *timer, LARGE_INTEGER due, int *dpc)
+{
+    CHECK(timer == &PollTimer && dpc == &PollTimerDpc, "poll timer is armed with its DPC");
+    PollDue = due.QuadPart;
+}
+static NTSTATUS WorkerWaitResult = STATUS_TIMEOUT;
+static unsigned int WorkerDelays, WorkerLooks;
+static BOOLEAN WorkerLine;
+static BOOLEAN (*WorkerWatch)(void);
 static LONG RdcuEhciJobs;
 
 static void CaseLog(int level, const char *format, ...)
@@ -131,11 +170,17 @@ static void IoSkipCurrentIrpStackLocation(PIRP irp)
     irp->Skipped++;
 }
 
+static void (*CaseLowerPower)(void);
+
 static NTSTATUS PoCallDriver(PDEVICE_OBJECT lower, PIRP irp)
 {
     CHECK(lower == CaseExt.Lower && irp->Next == 1 && irp->Skipped == 1,
           "pass the power IRP after starting the next one and skipping the stack slot");
+    CHECK(!CoreState.Held && CaseWork != 0, "forward only after gated work and gate release");
     irp->Passed++;
+    if (CaseLowerPower != NULL) {
+        CaseLowerPower();
+    }
     IoCompleteRequest(irp, 0);  /* the fake lower driver owns completion */
     return irp->IoStatus.Status;
 }
@@ -155,10 +200,56 @@ static LONG InterlockedDecrement(LONG *count)
 
 static int CaseWait(int *event, int reason, int mode, int alertable, const LARGE_INTEGER *due)
 {
+    static const LONGLONG bootDue[] = { -10000000L, -9000000L, -100000L, -100000L };
+
     CHECK(event == &RdcuEhciWorkerEvent && reason == Executive && mode == KernelMode &&
-          !alertable && due->QuadPart == -100000L, "worker waits for its next pass");
-    Stopping = ++WorkerWaits == 2;
-    return STATUS_TIMEOUT;
+          !alertable, "worker waits on its event");
+    WorkerWaits++;
+    if (WorkerUnloadQuiet) {
+        CHECK(due->QuadPart == -10000000L && CaseWork == 0, "unload wakes the quiet wait");
+        Stopping = TRUE;
+        return STATUS_SUCCESS;
+    }
+    if (WorkerBootstrap) {
+        CHECK(WorkerWaits <= 4 && due->QuadPart == bootDue[WorkerWaits - 1],
+              "quiet worker waits one second in total and resumes 10 ms slices");
+        if (WorkerWaits <= 2) {
+            CHECK(QuietDeferral && WorkerInitReads == 1 && CaseWork == 0 && !CoreState.Held,
+                  "quiet worker skips the pass and keeps the gate free");
+            if (WorkerWaits == 1) {
+                EventMs += 100;
+                return STATUS_SUCCESS;
+            }
+        } else {
+            CHECK(!QuietDeferral && WorkerInitReads == 2, "worker clears quiet deferral at the boundary");
+            Stopping = WorkerWaits >= 4;
+        }
+        return STATUS_TIMEOUT;
+    }
+    CHECK(due->QuadPart == -100000L, "ordinary worker slice is 10 ms");
+    Stopping = WorkerWaits == 2;
+    if (*event) {
+        *event = 0;
+        return STATUS_SUCCESS;
+    }
+    return WorkerWaitResult;
+}
+
+static int CaseWorkerDelay(int mode, int alertable, const LARGE_INTEGER *due)
+{
+    CHECK(mode == KernelMode && !alertable && due->QuadPart == -100000L,
+          "worker gives up a full slice");
+    CHECK(!CoreState.Held && CoreOwner == NULL, "worker delays with the DPC gate free");
+    WorkerDelays++;
+    Stopping = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN WorkerWatchLines(void)
+{
+    CHECK(CoreState.Held && CoreOwner == KeGetCurrentThread(), "worker checks lines under the gate");
+    WorkerLooks++;
+    return WorkerWatch != NULL ? WorkerWatch() : WorkerLine;
 }
 
 static void PsTerminateSystemThread(NTSTATUS st)
@@ -167,6 +258,31 @@ static void PsTerminateSystemThread(NTSTATUS st)
 }
 
 static void CaseWorkRan(void) { CaseWork++; }
+
+static void CasePowerWork(PIRP irp)
+{
+    CHECK(CoreState.Held && CoreOwner == KeGetCurrentThread() &&
+          irp->Passed == 0 && irp->Completed == 0,
+          "power controller work owns the gate and still holds the request");
+    CaseWorkRan();
+}
+
+static BOOLEAN (*CaseReturnLine)(PRDCU_EHCI_EXT);
+static void (*CaseDropLine)(PRDCU_EHCI_EXT);
+static unsigned int CaseWakeGone, PowerInvalidates;
+
+#define IntReturnFromDx(ext) (CaseReturnLine == NULL || CaseReturnLine(ext))
+
+static BOOLEAN CaseWake(PRDCU_EHCI_EXT ext, int gate)
+{
+    CHECK(CoreState.Held && CoreOwner == KeGetCurrentThread(), "wake owns the gate");
+    if (gate == RDCU_EHCI_WAKE_GONE) {
+        CaseWakeGone++;
+    }
+    ext->SleepStopped = ext->Suspended = FALSE;
+    CaseWorkRan();
+    return gate == RDCU_EHCI_WAKE_GONE;
+}
 static void CaseCoreLeave(void)
 {
     CHECK(CoreOwner == KeGetCurrentThread() && CoreState.Held, "release the owned core gate");
@@ -179,20 +295,34 @@ static void CaseCoreLeave(void)
 #define RdcuEhciCoreEnterRundown() ((void)CoreEnter(CoreRundown))
 #define TakeOverStarts() CaseWorkRan()
 #define RdcuEhciPollAll() CaseWorkRan()
-#define WorkAll() CaseWorkRan()
+static void WorkAll(void);
 #define UsbdiService() (CaseWorkRan(), 0)
 #define RdcuEhciTreeService() CaseWorkRan()
 #define RdcuEhciDoorService(ext) ((void)(ext), CaseWorkRan())
 #define WorkerEnd9x() CaseWorkRan()
 #define RDCU_EHCI_HC_MAX 1
-#define ShutStop(ext) ((void)(ext), CaseWorkRan())
-#define SleepStop(ext) ((void)(ext), CaseWorkRan())
-#define WakeHandle(ext, gate) ((void)(ext), (void)(gate), CaseWorkRan(), FALSE)
-#define HcSuspend(ext) ((void)(ext), CaseWorkRan(), USB_OK)
+#define ShutStop(ext) ((void)(ext), CasePowerWork(CasePowerIrp))
+#define SleepStop(ext) ((void)(ext), CasePowerWork(CasePowerIrp))
+#define WakeHandle(ext, gate) CaseWake(ext, gate)
+#define HcSuspend(ext) ((void)(ext), CasePowerWork(Irp), \
+                        CaseDropLine == NULL ? USB_OK : RDCU_EHCI_R_NOT_SUPPLIED)
+
+static void CasePowerSteps(PRDCU_EHCI_EXT ext, const UCHAR *steps, int n)
+{
+    int i;
+
+    CaseWorkRan();
+    for (i = 0; i < n; i++) {
+        if (steps[i] == RDCU_EHCI_STEP_DROP_LINE && CaseDropLine != NULL) {
+            CaseDropLine(ext);
+        }
+    }
+}
+
 #define RunSteps(ext, steps, n, flags, msg, r) \
-    ((void)(ext), (void)(steps), (void)(n), (void)(flags), (void)(msg), (void)(r), CaseWorkRan())
+    ((void)(flags), (void)(msg), (void)(r), CasePowerSteps(ext, steps, n))
 #define PmState(ext) ((void)(ext), 0)
-#define IoInvalidateDeviceState(dev) ((void)(dev), CaseWorkRan())
+#define IoInvalidateDeviceState(dev) ((void)(dev), PowerInvalidates++, CaseWorkRan())
 #define DoorIsPdo(ext) ((void)(ext), FALSE)
 #define DoorIsHubFdo(ext) ((void)(ext), TRUE)
 #define DoorCtrlLogx(ext, buf, in, out, info) \
@@ -284,16 +414,59 @@ static void JobW(void *ctx)
 static struct _CASE_STACK CaseStack;
 #define IoGetCurrentIrpStackLocation(irp) ((void)(irp), &CaseStack)
 #define KeWaitForSingleObject CaseWait
+#define KeDelayExecutionThread CaseWorkerDelay
 #define KeAcquireSpinLock HubLock
 #define KeReleaseSpinLock HubUnlock
+#define IntWatchAll WorkerWatchLines
 #include "test_ehci_callers.inc"
+#undef IntWatchAll
 #undef KeWaitForSingleObject
+#undef KeDelayExecutionThread
 #undef KeAcquireSpinLock
 #undef KeReleaseSpinLock
+
+static void test_quiet_callers(void)
+{
+    memset(&CoreState, 0, sizeof(CoreState));
+    CoreOwner = NULL;
+    Fdos[0] = NULL;
+    WorkerLine = FALSE;
+    WorkerWaitResult = STATUS_TIMEOUT;
+    OnNt = FALSE;
+    QuietDeferral = 1;
+    Stopping = WorkerWaits = WorkerInitReads = CaseWork = 0;
+    WorkerBootstrap = TRUE;
+    PollTimerArm();
+    CHECK(PollDue == -10000000L, "VMM timer arms for one second during bootstrap");
+    WorkerThread(NULL);
+    WorkerBootstrap = FALSE;
+    CHECK(WorkerWaits == 4 && WorkerInitReads == 2 && CaseWork > 1,
+          "VMM worker resumes service and stops reading the init state");
+    PollTimerArm();
+    CHECK(PollDue == -(LONGLONG)POLL_PERIOD_MS * 10000, "VMM timer returns to its normal period");
+
+    QuietDeferral = 1;
+    Stopping = WorkerWaits = WorkerInitReads = CaseWork = 0;
+    WorkerUnloadQuiet = TRUE;
+    WorkerThread(NULL);
+    WorkerUnloadQuiet = FALSE;
+    CHECK(WorkerWaits == 1 && WorkerInitReads == 1 && CaseWork == 1 && QuietDeferral,
+          "unload ends quiet deferral promptly without doing a work pass");
+
+    OnNt = TRUE;
+    QuietDeferral = 0;
+    Stopping = WorkerWaits = WorkerInitReads = CaseWork = 0;
+    PollTimerArm();
+    CHECK(PollDue == -(LONGLONG)POLL_PERIOD_MS * 10000, "NT timer starts at its normal period");
+    WorkerThread(NULL);
+    CHECK(WorkerWaits == 2 && WorkerInitReads == 0 && CaseWork != 0,
+          "NT worker starts with ordinary pacing and never reads VMM state");
+}
 
 static void reset_gate_caller(PIRP irp, unsigned int limit)
 {
     memset(irp, 0, sizeof(*irp));
+    CasePowerIrp = irp;
     memset(&CaseStack, 0, sizeof(CaseStack));
     memset(&CaseExt, 0, sizeof(CaseExt));
     CaseDevice.DeviceExtension = &CaseExt;
@@ -310,7 +483,9 @@ static void reset_gate_caller(PIRP irp, unsigned int limit)
     GateWaitCount = limit + 1;       /* Let an unbounded variant finish. */
     GateReleaseDelay = limit + 2;
     GateLimit = limit;
-    CaseWork = PowerReports = 0;
+    CaseWork = PowerReports = CaseWakeGone = PowerInvalidates = 0;
+    CaseReturnLine = NULL;
+    CaseDropLine = NULL;
 }
 
 static void check_gate_caller(void)
@@ -327,7 +502,8 @@ static void check_power_caller(PIRP irp, NTSTATUS status, unsigned int passed)
           irp->Passed == passed && irp->Next == 1, "set-power is disposed of once with the lower status");
     CHECK(CaseExt.PowerRefs == 0 && CaseExt.PowerIdle && RdcuEhciJobs == 0,
           "power rundown and queued job count are released");
-    check_gate_caller();
+    CHECK(GateDelays == GateReleaseDelay && !CoreState.Held && CoreOwner == NULL && CaseWork >= 2,
+          "power waits beyond the ordinary request limit, serves the controller and releases the gate");
 }
 
 static void test_gate_callers(void)
@@ -347,6 +523,23 @@ static void test_gate_callers(void)
     WorkerThread(NULL);
     CHECK(WorkerWaits == 2 && WorkerPassMs == 0, "skipped worker returns to its wait without publishing a pass");
     check_gate_caller();
+
+    memset(&CoreState, 0, sizeof(CoreState));
+    CoreOwner = NULL;
+    Stopping = WorkerWaits = WorkerDelays = WorkerLooks = 0;
+    WorkerLine = TRUE;
+    WorkerWaitResult = STATUS_SUCCESS;
+    WorkerThread(NULL);
+    CHECK(WorkerWaits == 1 && WorkerDelays == 1 && WorkerLooks == 2,
+          "live worker yields after one pass even if its next event would be signalled");
+
+    Stopping = WorkerWaits = WorkerDelays = WorkerLooks = 0;
+    WorkerLine = FALSE;
+    WorkerWaitResult = STATUS_UNSUCCESSFUL;
+    WorkerThread(NULL);
+    CHECK(WorkerWaits == 1 && WorkerDelays == 1 && WorkerLooks == 0,
+          "unsatisfied wait gives up a slice before trying the gate");
+    WorkerWaitResult = STATUS_TIMEOUT;
 
     reset_gate_caller(&irp, 600000);
     RdcuEhciGateOpen(&CaseExt.Gate);
@@ -395,15 +588,18 @@ static void test_gate_callers(void)
         check_gate_caller();
     }
 
-    reset_gate_caller(&irp, 600000);
-    CaseExt.DevStage = DEV_SUSPEND;
-    CaseExt.DevTarget = PowerDeviceD0 + 3;
-    CaseExt.DState = PowerDeviceD0;
-    irp.IoStatus.Status = STATUS_SUCCESS;
-    PowerSuspend(&CaseExt, &irp);
-    check_power_caller(&irp, STATUS_SUCCESS, 1);
-    CHECK(PowerReports == 1 && CaseExt.DState == CaseExt.DevTarget && !CaseExt.Suspended,
-          "Dx still reports its state without suspending core state");
+    for (i = 0; i < 2; i++) {
+        reset_gate_caller(&irp, 600000);
+        CaseExt.DevStage = i == 0 ? DEV_SUSPEND : DEV_SHUT;
+        CaseExt.DevTarget = PowerDeviceD0 + 3;
+        CaseExt.DState = PowerDeviceD0;
+        irp.IoStatus.Status = STATUS_SUCCESS;
+        PowerSuspend(&CaseExt, &irp);
+        check_power_caller(&irp, STATUS_SUCCESS, 1);
+        CHECK(PowerReports == 1 && CaseExt.DState == CaseExt.DevTarget &&
+              CaseExt.Suspended == (i == 0),
+              "Dx reports its state after suspend or S5 stop");
+    }
 
     for (i = 0; i < 2; i++) {
         NTSTATUS lower = i == 0 ? STATUS_SUCCESS : STATUS_DEVICE_NOT_CONNECTED;
@@ -414,9 +610,9 @@ static void test_gate_callers(void)
         StartNextAt(&irp, RDCU_EHCI_PATH_RESUME, RDCU_EHCI_AT_DCOMPLETION);
         PowerResume(&CaseExt, &irp);
         check_power_caller(&irp, lower, 0);
-        CHECK(PowerReports == (i == 0 ? 1U : 0U) && CaseExt.Suspended &&
+        CHECK(PowerReports == (i == 0 ? 1U : 0U) && !CaseExt.Suspended &&
               CaseExt.DState == (ULONG)(PowerDeviceD0 + (i == 0 ? 0 : 3)),
-              "D0 records a lower success without changing core suspend state");
+              "D0 serves the suspended core and records only a successful device transition");
     }
 
     for (i = 0; i < sizeof(sysStages) / sizeof(sysStages[0]); i++) {
@@ -430,8 +626,8 @@ static void test_gate_callers(void)
         StartNextAt(&irp, sysPaths[i], i < 2 ? RDCU_EHCI_AT_DISPATCH_FAIL : RDCU_EHCI_AT_SCOMPLETION);
         SysWork(&CaseExt);
         check_power_caller(&irp, lower, i < 2 ? 1 : 0);
-        CHECK(CaseExt.SysIrp == NULL && CaseExt.SleepStopped == (i >= 2),
-              "system work clears the IRP slot and preserves core stop state");
+        CHECK(CaseExt.SysIrp == NULL && CaseExt.SleepStopped == (i == 0),
+              "system work clears the IRP slot and records or serves the stopped state");
     }
 }
 
@@ -747,3 +943,6 @@ static void test_tree_pdo_callers(void)
     }
     OnNt = 1;
 }
+
+#undef IntReturnFromDx
+#include "test_ehci_power.h"

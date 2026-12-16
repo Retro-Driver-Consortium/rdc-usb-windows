@@ -85,7 +85,142 @@ const char *tr_lgx_core_name(TR_U32 core);
  * controllers; question 1636); sharedAt NULL says only that. Sections of
  * a kind this tool does not read are counted, not shown.
  */
-void tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
+void tr_lgx_shared_text(TR_TEXT *t, const char *sharedAt);
+/* Return 1 when a readable log body was rendered whole. */
+int tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
                  const char *sharedAt);
+
+/*
+ * The start-failure record, RdcUsbStartFailure (src/include/rdcu_sfr.h;
+ * design record 0261), as the controller's driver key holds it: the
+ * fields of version 1, a later version read by them.
+ */
+typedef struct _TR_SFR {
+    TR_U32 Version;
+    TR_U32 Driver;              /* RDCU_SFR_DRV_*                            */
+    TR_U32 DriverVer;           /* a byte a field from the most significant  */
+    TR_U32 Step;                /* RDCU_SFR_STEP_*                           */
+    TR_U32 Status;
+    TR_U32 Detail;
+    TR_U32 Detail2;
+    TR_U32 BarLow;
+    TR_U32 BarHigh;
+    TR_U32 BarLength;
+    TR_U32 IntLevel;
+    TR_U32 IntVector;
+    TR_U32 Flags;               /* RDCU_SFR_F_*                              */
+    TR_U32 Attempt;
+    char Text[33];              /* the record's own text, NUL-terminated    */
+} TR_SFR;
+
+/* A value of n bytes: 1 a record, s filled; 0 not one this tool reads
+ * (shorter than version 1's, another magic, version 0, or a length word
+ * below version 1's). */
+int tr_sfr_parse(const unsigned char *b, size_t n, TR_SFR *s);
+
+/* 1 when the record says the last start failed (any step but cleared). */
+int tr_sfr_failed(const TR_SFR *s);
+
+/* A step's words for the reader: "Windows gave the controller no
+ * resources" and so on; NULL for a step this tool does not know, whose
+ * record's own text is shown instead. */
+const char *tr_sfr_step_words(TR_U32 step);
+
+/* The record's lines under the heading "Start failure:", for the "Driver
+ * log" item and the controller's details: the step, the status, the
+ * step's codes where it has any, the register window and the interrupt
+ * the start was given, the driver and its version, and the failed starts
+ * counted. A cleared record says the last start succeeded. */
+void tr_sfr_text(TR_TEXT *t, const TR_SFR *s);
+
+#define TR_DRV_OTHER    0
+#define TR_DRV_XHCI     1       /* rdcuxhci                                */
+#define TR_DRV_EHCI     2       /* rdcuehci: EHCI, UHCI or OHCI            */
+
+/* Design record 0261: an existing controller for a down node. */
+int tr_down_controller_match(int controllerNode, const char *controllerKey,
+                             int node, const char *nodeKey);
+
+#define TR_COL_PROBLEM_DISABLED 22UL /* CM_PROB_DISABLED                     */
+
+#define COL_LOG_TAIL    262144UL        /* of each Setup log (section 2.3) */
+
+/* A nonzero offset means the collection says the log's start was left out. */
+void tr_col_log_tail(TR_U32 size, TR_U32 sizeHigh, TR_U32 *offset,
+                     TR_U32 *offsetHigh, TR_U32 *length);
+int tr_col_log_read_ok(int readOk, TR_U32 expected, TR_U32 got);
+
+/* Paths must already be made absolute by the caller. */
+int tr_col_same_path(const char *dest, const char *source);
+
+typedef enum {
+    TR_COL_DISTINCT,
+    TR_COL_ALIAS,
+    TR_COL_UNVERIFIED
+} TR_COL_IDENTITY;
+
+int tr_col_can_overwrite(int existed, TR_COL_IDENTITY identity);
+
+enum {
+    TR_COL_LOG_NONE,
+    TR_COL_LOG_BODY,
+    TR_COL_LOG_REFERENCE
+};
+int tr_col_shared_log(int sharedWritten, int readOk);
+/* Only a whole write can publish a shared body. A failed write is sticky. */
+void tr_col_entry_written(int *allOk, int *sharedAt, int entrySharedAt,
+                          int written, int cut);
+/* After a supervised stop the supervisor owns the temporary output. */
+int tr_col_snap_output_owned(int rc, int tracked);
+
+enum {
+    TR_COL_WALK_FAILED,
+    TR_COL_WALK_COMPLETE,
+    TR_COL_WALK_PARTIAL
+};
+
+int tr_col_walk_state(int count, int bad);
+
+TR_U32 tr_col_wait_ms(TR_U32 elapsedMs, TR_U32 limitMs, TR_U32 stepMs);
+
+/* The file at the root of the drive the system folder sysDir is on
+ * ("C:\WINDOWS\system32" gives "C:\<name>"): 1 made; 0 where sysDir does
+ * not begin with a drive letter, a colon and a backslash, or out is too
+ * short. */
+int tr_col_root_file(const char *sysDir, const char *name, char *out,
+                     size_t cap);
+
+enum {
+    TR_COL_PART_HEAD,
+    TR_COL_PART_CONTROLLERS,
+    TR_COL_PART_SETUP,
+    TR_COL_PART_REPORT,
+    TR_COL_PART_END,
+    TR_COL_PART_COUNT
+};
+
+/* Write the end line naming every incomplete part. Return 1 if all
+ * parts were written whole. */
+int tr_col_end(TR_TEXT *t, const int ok[TR_COL_PART_COUNT]);
+
+#define TR_COL_HEADING_HEAD        "RDC USB Tree "
+#define TR_COL_HEADING_CONTROLLERS_BARE "USB host controllers"
+#define TR_COL_HEADING_CONTROLLERS TR_COL_HEADING_CONTROLLERS_BARE " ("
+#define TR_COL_HEADING_SETUP       "Setup's log"
+#define TR_COL_HEADING_TREE        "The device tree"
+#define TR_COL_HEADING_END         "End of the report."
+
+enum {
+    TR_COL_SHAPE_OK,
+    TR_COL_SHAPE_ORDER,
+    TR_COL_SHAPE_END
+};
+
+/* Check the report's headings and final line. If logCount is given, count
+ * occurrences of the caller's log marker even when the shape is wrong. */
+int tr_col_shape(const char *text, const char *logMark, int *logCount);
+
+/* Count driver log body openings in the USB host controllers part. */
+int tr_col_log_bodies(const char *text);
 
 #endif /* RDCU_TR_LGX_H */

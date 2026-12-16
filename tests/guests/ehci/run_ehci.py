@@ -37,9 +37,9 @@ restart ends QEMU and the host starts again):
   b2  read: the tree, the controllers, the keyboard's token, the stick
       written and read, the shutdown
 
-Exit: 0 every check passed, 2 the reading ended and a check failed or
-was not read, 1 it did not end, 4 a file is missing or an argument is
-not taken.
+Exit: 0 every required check passed, 2 the reading ended and a required
+check failed or was not read, 1 it did not end, 4 a file is missing or an
+argument is not taken.
 """
 
 import argparse
@@ -166,13 +166,16 @@ class Rig(object):
             # Design record 0255: the USB Tree, whose settings the read start lists and sets.
             shutil.copy(self.a.tree, os.path.join(m, 'RDCUTR32.EXE'))
         rnd = random.Random()
+        copy_bytes = getattr(self.a, 'copy_mib', 1) << 20
         with open(os.path.join(m, 'RDATA', 'RAND.BIN'), 'wb') as f:
-            f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
+            f.write(rnd.randbytes(copy_bytes))
         src = os.path.join(self.dir, 'stick-src')
         os.makedirs(src)
         with open(os.path.join(src, 'TESTDATA.BIN'), 'wb') as f:
-            f.write(bytes(rnd.getrandbits(8) for _ in range(1 << 20)))
+            f.write(rnd.randbytes(copy_bytes))
         shutil.copy(os.path.join(src, 'TESTDATA.BIN'), os.path.join(m, 'RDATA'))
+        if getattr(self.a, 'poll_only', False):
+            open(os.path.join(m, 'POLL.TAG'), 'wb').close()
         self.medium = m
         self.stick = os.path.join(self.dir, 'stick.qcow2')
         q.make_fat_image(self.qimg, src, self.stick)
@@ -204,6 +207,8 @@ class Rig(object):
             '-device', 'usb-uas,id=ehuas,bus=ehci.0,port=3,serial=EHUAS0001',
             '-device', 'scsi-hd,bus=ehuas.0,scsi-id=0,lun=0,drive=st0']
         a += ICH9 + devices + ['-boot', 'order=c']
+        if getattr(self.a, 'msd_trace', False):
+            a += q.msd_trace_args(self.dir, tag)
         return a
 
     def start(self, tag):
@@ -564,6 +569,7 @@ class Rig(object):
             'device': self.a.device,
             'flavour': self.a.flavour,
             'tree': bool(self.a.tree),
+            'poll_only': getattr(self.a, 'poll_only', False),
             'base': os.path.basename(self.a.base),
             'boots': self.boots,
             'package_files': self.pkg,
@@ -650,6 +656,10 @@ def main():
                    help='starts allowed for each phase (default %d); the 2000 base needs more at some loads' % STARTS)
     o.add_argument('--device', choices=('stick', 'uas'), default='stick')
     o.add_argument('--uas-pkg')
+    o.add_argument('--msd-trace', action='store_true', help='keep timestamped Bulk-Only trace per boot')
+    o.add_argument('--copy-mib', type=int, choices=range(1, 17), default=1, metavar='1..16')
+    o.add_argument('--poll-only', action='store_true',
+                   help='set RdcUsbInterruptMode to 2 in the XP controller driver key (requires qemu flavour)')
     o.add_argument('--flavour', choices=('qemu', 'release'), default='qemu')
     o.add_argument('--tree', help='RDCUTR32.EXE: the read start lists and sets the settings (design record 0255)')
     c = sub.add_parser('check')
@@ -657,9 +667,13 @@ def main():
     a = ap.parse_args()
     if a.cmd == 'check':
         return check(a)
+    if a.poll_only and a.flavour == 'release':
+        ap.error('--poll-only requires --flavour qemu')
     start_names('b1', a.starts)
     if a.device == 'uas':
         uas_files(a.uas_pkg)
+    if a.poll_only and a.guest != 'xp':
+        ap.error('--poll-only requires XP (REG.EXE)')
     for f in (a.base,):
         if not os.path.isfile(f):
             raise SystemExit('missing: ' + f)

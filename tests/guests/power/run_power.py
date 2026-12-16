@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'matrix'))
 import qemuguest as q      # noqa: E402
 import run_e0              # noqa: E402
 import run_matrix          # noqa: E402
+from rigcore import tree_report  # noqa: E402
 
 P_GUEST = os.path.join(HERE, 'guest')
 QXL_FILES = ('qxl.inf', 'qxl.cat', 'qxl.sys', 'qxldd.dll')
@@ -674,12 +675,15 @@ def standby_grid(a, rec, logs, s3, wake_trace):
     if a.expect_bot:
         result['expect-bot'] = {'kept': 'kept', 'dropped': 'LOST'}[a.expect_bot] == bot
     ring = logs.get('wake-ring')
+    if ring is not None:
+        ring = tree_report.xhci_log_text(ring)
+        ring = re.findall(r'(?im)^[ \t]*(?:\|[ \t]*)?((?:resume\.keep|pnp\.pdo)[^\r\n]*)', ring)
     return result, {
         'guest': a.guest, 'uas_removable': a.uas, 'keepbot': a.keepbot or (2 if a.standby == 'keep' else 0),
         'ss': a.ss, 'uas_old_handle': uas, 'bot_old_handle': bot,
         'prun': prun, 'prun_at_wake': wake, 'fresh_io': result['fresh-io'] and result['host-readback'],
         'reinitialized': result['reinitialized'], 'incomplete': incomplete,
-        'driver_log': [line.strip() for line in ring.splitlines()] if ring is not None else None,
+        'driver_log': [line.strip() for line in ring] if ring is not None else None,
     }
 
 

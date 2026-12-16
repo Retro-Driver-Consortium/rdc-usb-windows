@@ -21,6 +21,7 @@
 #include "../installer/rdcu_inst_core.h"
 #include "../include/rdcu_qry.h"
 #include "test_harness.h"
+#include "../include/rdculogx.h"
 
 #define QB_ID "PCI\\VEN_8086&DEV_15EB&SUBSYS_00000000&REV_06\\4&2B3C0E5&0&00E4"
 #define QB_EPOCH_HI 0x01D9ABCDUL
@@ -1813,8 +1814,9 @@ static void test_keys_args_report(void)
     CHECK(err[0] == '\0', "no switch: no error");
 
     a1[1] = "/tray";
-    CHECK(tr_parse_args(2, a1, &o, err, sizeof(err)) == 0 && o.Tray == 1,
-          "/tray");
+    CHECK(tr_parse_args(2, a1, &o, err, sizeof(err)) == 0 &&
+          o.Tray == 1 && o.Collect == 0,
+          "/tray starts without collecting a report");
     a1[1] = "-TRAY";
     CHECK(tr_parse_args(2, a1, &o, err, sizeof(err)) == 0 && o.Tray == 1,
           "-TRAY");
@@ -1825,14 +1827,90 @@ static void test_keys_args_report(void)
     a2[1] = "/report";
     a2[2] = "C:\\out\\tree.txt";
     CHECK(tr_parse_args(3, a2, &o, err, sizeof(err)) == 0, "/report file");
-    CHECK(o.Report == 1 && strcmp(o.ReportPath, "C:\\out\\tree.txt") == 0,
-          "/report: its file");
+    CHECK(o.Report == 1 && strcmp(o.ReportPath, "C:\\out\\tree.txt") == 0 &&
+          o.Collect == 1 &&
+          strcmp(o.CollectPath, o.ReportPath) == 0,
+          "/report: its file dispatches as a named collection");
+    CHECK(tr_col_argv_mode(3, a2) == TR_COL_ARG_NAMED,
+          "/report file uses the named result");
     CHECK_EQ(tr_parse_args(2, a2, &o, err, sizeof(err)), 1,
              "/report without a file");
     CHECK(has(err, "/report needs"), "/report: why");
     a2[2] = "";
     CHECK_EQ(tr_parse_args(3, a2, &o, err, sizeof(err)), 1,
              "/report with an empty file");
+
+    {
+        char path[256];
+        char line[sizeof(path) + 2];
+        char shortLine[7] = "xxxxxxx";
+        size_t n;
+
+        memset(path, 'a', sizeof(path) - 1);
+        path[sizeof(path) - 1] = '\0';
+        n = tr_col_result_line(line, sizeof(line), path);
+        CHECK(n == strlen(path) + 2 && memcmp(line, path, strlen(path)) == 0 &&
+              strcmp(line + strlen(path), "\r\n") == 0,
+              "named collection keeps a long result on one line");
+        CHECK(tr_col_result_line(line, sizeof(line), "first\nsecond") == 14 &&
+              strcmp(line, "first second\r\n") == 0,
+              "named collection emits just one line terminator");
+        n = tr_col_result_line(shortLine, sizeof(shortLine) - 1, path);
+        CHECK(n == 5 && memcmp(shortLine, "aaa\r\n\0", 6) == 0 &&
+              shortLine[6] == 'x',
+              "a long result fits the available bytes with its terminator");
+        shortLine[0] = 'x';
+        CHECK(tr_col_result_line(shortLine, 2, path) == 0 && shortLine[0] == 'x',
+              "a buffer too short for CRLF and NUL is left alone");
+    }
+
+    /* The private collection process receives exactly one nonempty path. */
+    a2[1] = TR_COL_WINDOW_SWITCH;
+    a2[2] = "C:\\out\\diag.txt";
+    CHECK(tr_col_argv_window(3, a2), "window child takes the selected path");
+    CHECK(tr_parse_args(3, a2, &o, err, sizeof(err)) != 0,
+          "the private child switch stays out of public argument parsing");
+    CHECK(!tr_col_argv_window(2, a2), "window child requires a path");
+    CHECK(!tr_col_argv_window(4, a2), "window child takes no further switches");
+    a2[2] = "";
+    CHECK(!tr_col_argv_window(3, a2), "window child refuses an empty path");
+
+    a1[1] = "/collect";
+    CHECK_EQ(tr_parse_args(2, a1, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "bare /collect refused");
+    CHECK(strncmp(err, "Unknown switch /collect.",
+                  sizeof("Unknown switch /collect.") - 1) == 0 &&
+          tr_col_argv_mode(2, a1) == TR_COL_ARG_NONE && o.Collect == 0,
+          "bare /collect uses the ordinary unknown-switch result");
+    a1[1] = "-CoLlEcT";
+    CHECK_EQ(tr_parse_args(2, a1, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "alternate spelling of bare /collect refused");
+    CHECK(strncmp(err, "Unknown switch -CoLlEcT.",
+                  sizeof("Unknown switch -CoLlEcT.") - 1) == 0 &&
+          tr_col_argv_mode(2, a1) == TR_COL_ARG_NONE,
+          "alternate spelling uses the ordinary unknown-switch result");
+
+    a2[1] = "/collect";
+    a2[2] = "/auto";
+    CHECK_EQ(tr_parse_args(3, a2, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "/collect /auto refused");
+    CHECK(strncmp(err, "Unknown switch /collect.",
+                  sizeof("Unknown switch /collect.") - 1) == 0 &&
+          tr_col_argv_mode(3, a2) == TR_COL_ARG_NONE && o.Collect == 0,
+          "/collect /auto uses the ordinary unknown-switch result");
+    a2[2] = "C:\\out\\diag.txt";
+    CHECK_EQ(tr_parse_args(3, a2, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "/collect file refused");
+    CHECK(strncmp(err, "Unknown switch /collect.",
+                  sizeof("Unknown switch /collect.") - 1) == 0 &&
+          tr_col_argv_mode(3, a2) == TR_COL_ARG_NONE && o.Collect == 0,
+          "/collect file uses the ordinary unknown-switch result");
+
+    a1[1] = "/auto";
+    CHECK_EQ(tr_parse_args(2, a1, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "/auto alone is not a switch");
+    CHECK(tr_col_argv_mode(2, a1) == TR_COL_ARG_NONE,
+          "/auto alone uses the ordinary parser result");
 
     a2[1] = "/eject";
     a2[2] = "id=PCI\\VEN_8086&DEV_15EB\\4&1";
@@ -1855,7 +1933,15 @@ static void test_keys_args_report(void)
     a3[2] = "/report";
     a3[3] = "f";
     CHECK_EQ(tr_parse_args(4, a3, &o, err, sizeof(err)), 1, "/tray /report f");
-    CHECK(has(err, "used alone"), "/tray /report: why");
+    CHECK(has(err, "each used alone"), "/tray /report: why");
+    CHECK(tr_col_argv_mode(4, a3) == TR_COL_ARG_NAMED,
+          "refused /tray /report uses the named result");
+    a3[1] = "/bogus";
+    CHECK_EQ(tr_parse_args(4, a3, &o, err, sizeof(err)), INST_EXIT_REFUSED,
+             "/bogus /report f refused");
+    CHECK(has(err, "Unknown switch /bogus.") &&
+          tr_col_argv_mode(4, a3) == TR_COL_ARG_NAMED,
+          "/report with an unknown switch uses the named result");
     a2[1] = "/tray";
     a2[2] = "/selftest";
     CHECK_EQ(tr_parse_args(3, a2, &o, err, sizeof(err)), 1, "/tray /selftest");
@@ -7376,10 +7462,77 @@ static void test_early_tree(void)
           tr_tree_pane_height(10, 20) == 0, "status height never makes a negative pane");
 }
 
+/* The staged dispatch uses only the failed-start mark and buffer shape. */
+typedef unsigned long ULONG;
+typedef ULONG NTSTATUS;
+#define STATUS_SUCCESS 0UL
+#define STATUS_INVALID_PARAMETER 0xC000000DUL
+#define STATUS_DEVICE_NOT_READY 0xC00000A3UL
+typedef struct {
+    int StartFailed;
+} HCD_CONTROLLER, *PHCD_CONTROLLER;
+typedef struct {
+    struct {
+        struct {
+            ULONG IoControlCode;
+        } DeviceIoControl;
+    } Parameters;
+} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+typedef struct {
+    NTSTATUS Status;
+    ULONG Information;
+} IRP, *PIRP;
+
+static NTSTATUS HcdCompleteIrp(PIRP irp, NTSTATUS status, ULONG information)
+{
+    irp->Status = status;
+    irp->Information = information;
+    return status;
+}
+
+#include "hcd_start_gate.h"
+
+static void test_hcd_failed_start(void)
+{
+    static const ULONG codes[] = {
+        RDCU_LGX_IOCTL, 0x00220424UL, 0x00220408UL, 0x00220420UL,
+        RDCU_LGX_IOCTL | 3UL, 0x00220424UL | 3UL, 0UL, ~0UL
+    };
+    unsigned i;
+    char buffer;
+    HCD_CONTROLLER state;
+    IO_STACK_LOCATION stack;
+    IRP irp;
+
+    for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        stack.Parameters.DeviceIoControl.IoControlCode = codes[i];
+        state.StartFailed = 0;
+        irp.Information = 1;
+        CHECK_EQ(hcd_start_gate(&state, &irp, &stack, &buffer, 0, 1),
+                 STATUS_SUCCESS, "normal start reaches dispatch");
+        state.StartFailed = 1;
+        CHECK_EQ(hcd_start_gate(&state, &irp, &stack, &buffer, 0, 1),
+                 i < 2 ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY,
+                 "failed start admits only the log and key name");
+        CHECK_EQ(irp.Information, i < 2 ? 1 : 0, "refusal completes with no bytes");
+    }
+    CHECK_EQ(hcd_start_gate(&state, &irp, &stack, NULL, 0, 1),
+             STATUS_INVALID_PARAMETER, "buffer validation still comes first");
+}
+
+static void test_snap_share_mode(void)
+{
+    CHECK(tr_snap_share_mode(0, 4) == 0x01UL, "9x snapshot shares reads only");
+    CHECK(tr_snap_share_mode(1, 3) == 0x01UL, "NT 3.x snapshot shares reads only");
+    CHECK(tr_snap_share_mode(1, 4) == 0x05UL, "NT 4.0 snapshot shares deletes too");
+    CHECK(tr_snap_share_mode(1, 10) == 0x05UL, "modern NT shares deletes too");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    test_snap_share_mode();
     test_early_tree();
     test_devices();
     test_main_title();
@@ -7972,6 +8125,7 @@ int main(void)
             CHECK(strcmp(e5, "ab\n\n") == 0, "join: a trailing paragraph break");
         }
     }
+    test_hcd_failed_start();
     printf("test_tr: %d checks, %d failures\n", checks, failures);
     return failures;
     }

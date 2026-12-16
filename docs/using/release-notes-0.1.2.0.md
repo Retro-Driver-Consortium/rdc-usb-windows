@@ -1,7 +1,5 @@
 # Release notes for 0.1.2.0
 
-**Draft wording.**
-
 ## This release
 
 RDC USB for Windows supplies USB host controller drivers, Thunderbolt

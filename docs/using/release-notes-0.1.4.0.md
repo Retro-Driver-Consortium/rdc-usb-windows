@@ -1,6 +1,6 @@
 # Release notes for 0.1.4.0
 
-**Draft wording.** These notes list only what 0.1.4.0 changes since 0.1.3.0; the rest of the package is described in the [0.1.3.0 notes](release-notes-0.1.3.0.md) and the [0.1.2.0 notes](release-notes-0.1.2.0.md).
+These notes list only what 0.1.4.0 changes since 0.1.3.0; the rest of the package is described in the [0.1.3.0 notes](release-notes-0.1.3.0.md) and the [0.1.2.0 notes](release-notes-0.1.2.0.md).
 
 ## New systems
 

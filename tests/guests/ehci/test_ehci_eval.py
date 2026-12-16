@@ -84,6 +84,9 @@ GOOD_SVC = 'service rdcuehci: state 4 (1 stopped, 4 running), win32 exit 0, serv
 GOOD_LOGX = ('logx: RDCUEHC0 header ask 64 bytes, flags 00000000, needed 2048\n'
              'logx: end, entries 5, errors 0\n')
 
+LIVE_LINE = 'usbnt: 00:1d.7: interrupt live\n'
+IRQ_COUNTS = ('usbnt: interrupts: 4 claims, 2 declines, 4 DPC queues; '
+              'DPC polls: 3 by interrupt, 10 by timer, 0 by release, 1 gate misses\n')
 GOOD_LOG = '\n'.join([
     'usbnt: rdcuehci.sys loaded: EHCI host controllers and their devices',
     'usbnt: controller start: registers at febff000, 4096 bytes of memory',
@@ -91,7 +94,7 @@ GOOD_LOG = '\n'.join([
     'usbnt: ehci: 6 ports, 3 companion controller(s)',
     'usbnt: 00:1d.7 (8086:293a): started, 6 ports',
     'usbnt: power: BAR0 febff000, command 0107, power management capability at 00, power state 255',
-]) + '\n'
+]) + '\n' + LIVE_LINE + IRQ_COUNTS
 
 SHA = 'a' * 64
 
@@ -371,6 +374,52 @@ class Shutdown(unittest.TestCase):
         self.assertEqual(quiet, 4)
 
 
+class PollFallback(unittest.TestCase):
+    def test_requires_the_write_and_the_poll_reason(self):
+        for setting, log, expected in (
+            ('PASS', '00:1d.7: polled: RdcUsbInterruptMode', True),
+            ('FAIL', '00:1d.7: polled: RdcUsbInterruptMode', False),
+            ('PASS', '00:1d.7: polled: no line grant', False),
+        ):
+            rec = dict(poll_only=True, lines=['EH CHECK poll-setting ' + setting],
+                       logs={'logx-read': log})
+            res = E.evaluate(rec)
+            self.assertEqual(res['polled-fallback']['ok'], expected)
+            self.assertNotIn('interrupt-live', res)
+
+    def test_release_poll_only_is_refused_before_setup(self):
+        from io import StringIO
+        from unittest.mock import patch
+        import run_ehci
+
+        args = ['run_ehci.py', 'one', '--guest', 'xp', '--base', 'b', '--package', 'p',
+                '--tool', 't', '--work', 'w', '--port', '1', '--poll-only', '--flavour', 'release']
+        with patch.object(sys, 'argv', args), patch.object(sys, 'stderr', new_callable=StringIO) as err, \
+                patch.object(run_ehci, 'Rig') as rig:
+            with self.assertRaises(SystemExit) as exit:
+                run_ehci.main()
+            self.assertEqual(exit.exception.code, 2)
+            self.assertIn('--poll-only requires --flavour qemu', err.getvalue())
+            rig.assert_not_called()
+
+    def test_timestamped_trace_is_opt_in_per_boot(self):
+        from types import SimpleNamespace
+        import run_ehci
+
+        args = SimpleNamespace(guest='xp', work='run', port=46000, layout=None,
+                               qemu='qemu', device='stick', msd_trace=False)
+        rig = run_ehci.Rig(args)
+        rig.disk, rig.medium, rig.stick = 'disk', 'medium', 'stick'
+        default = rig.qemu_args('b2')
+        args.msd_trace = True
+        traced = rig.qemu_args('b2b')
+        self.assertNotIn('-trace', default)
+        for event in ('cmd_submit', 'data_in', 'data_out', 'send_status', 'cmd_complete'):
+            self.assertIn('usb_msd_' + event, traced)
+        self.assertEqual(traced[-3:-1], ['timestamp=on', '-D'])
+        self.assertEqual(os.path.basename(traced[-1]), 'msd-trace-b2b.log')
+
+
 class LogDoor(unittest.TestCase):
     def test_errors_or_no_entry_or_no_log_fail(self):
         for text in ('logx: end, entries 5, errors 1\n', 'logx: end, entries 0, errors 0\n',
@@ -382,7 +431,7 @@ class LogDoor(unittest.TestCase):
 class Good(unittest.TestCase):
     def test_all_checks_pass(self):
         res = E.evaluate(good_rec())
-        for n in ('install', 'driver', 'ehci-log', 'companions', 'kbd', 'stick', 'ended', 'logdoor'):
+        for n in ('install', 'driver', 'ehci-log', 'companions', 'kbd', 'stick', 'ended', 'logdoor', 'interrupt-live'):
             self.assertIs(res[n]['ok'], True, '%s: %s' % (n, res[n]['said']))
         self.assertEqual(E.verdict(res), 0)
 
@@ -432,6 +481,10 @@ class Good(unittest.TestCase):
         rec['debugcon'] = {}
         res = E.evaluate(rec)
         self.assertIsNone(res['ehci-log']['ok'])
+        self.assertIs(res['stick']['ok'], True)
+        self.assertIsNone(res['interrupt-live']['ok'])
+        self.assertIn('interrupt-live NOT READ', E.summary(res))
+        self.assertEqual(E.verdict({n: c for n, c in res.items() if n != 'ehci-log'}), 0)
         self.assertEqual(E.verdict(res), 2)
 
     def test_summary_names_every_check(self):
@@ -448,6 +501,24 @@ class Altered(unittest.TestCase):
         self.assertIs(res[name]['ok'], False, res[name]['said'])
         self.assertEqual(E.verdict(res), verdict)
         return res[name]['said']
+
+    def test_passing_copy_requires_interrupt_evidence_on_its_own_boot(self):
+        no_irq = GOOD_LOG.replace(LIVE_LINE, '').replace(IRQ_COUNTS, '')
+        no_claims = IRQ_COUNTS.replace('4 claims', '0 claims')
+        no_irq_polls = IRQ_COUNTS.replace('3 by interrupt', '0 by interrupt')
+        for evidence in ('', LIVE_LINE, IRQ_COUNTS, LIVE_LINE.replace('1d.7', '1d.0') + IRQ_COUNTS,
+                         LIVE_LINE + no_claims, LIVE_LINE + no_irq_polls,
+                         LIVE_LINE + no_claims + no_irq_polls):
+            with self.subTest(evidence=evidence):
+                rec = good_rec()
+                rec['read_boot'] = 'b2b'
+                rec['shutdowns']['b2b'] = True
+                rec['debugcon']['b2b'] = no_irq + evidence
+                res = E.evaluate(rec)
+                self.assertIs(res['stick']['ok'], True)
+                self.assertIs(res['ehci-log']['ok'], True)
+                self.assertIs(res['interrupt-live']['ok'], False, res['interrupt-live']['said'])
+                self.assertEqual(E.verdict(res), 2)
 
     def test_install_fails(self):
         rec = with_lines(good_rec(), [l.replace('install-havedisk 0', 'install-havedisk 2')
@@ -1101,6 +1172,9 @@ class Screens(unittest.TestCase):
         self.assertEqual(logged, [])
 
 
+TREE_IRQ_ROW = '    RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\r\n'
+
+
 TREE_ROWS_TEXT = (
     'Settings\r\n'
     '  USB 2.0 and 1.1 (rdcuehci)\r\n'
@@ -1112,7 +1186,8 @@ TREE_ROWS_TEXT = (
     '                               SuperSpeed part too)\r\n'
     '    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports); default 0\r\n'
     '    RdcUsbDisableControllers (advanced): 0; default 0\r\n'
-    '    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n')
+    '    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n'
+    + TREE_IRQ_ROW)
 TREE_ONE = TREE_ROWS_TEXT.format(fbo='0 (UAS where supported)', vc='1 (choose the vendor-specific one)')
 TREE_TWO = TREE_ROWS_TEXT.format(fbo='1 (Bulk-Only)', vc='0 (keep the first configuration)')
 
@@ -1226,7 +1301,7 @@ class TreeSettings(unittest.TestCase):
 
     def test_listing_form(self):
         self.assertFalse(E.evaluate(tree_rec(three='garbage\r\n' + TREE_ONE))['tree-settings']['ok'])
-        self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE + '    some garbage here\r\n'))['tree-settings']['ok'])
+        self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE + '    junk\r\n'))['tree-settings']['ok'])
         self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE + '    RdcUsbLogVerbosity: 1 (the\r\n'))['tree-settings']['ok'])
         self.assertFalse(E.evaluate(tree_rec(three=TREE_ONE[:-2]))['tree-settings']['ok'])
         self.assertNotEqual('', E.tree_list_faults('Settings\r\n    RdcUsbUsb3Hubs (advanced): 1; default 1\r\n'))
@@ -1246,7 +1321,7 @@ class TreeSettings(unittest.TestCase):
 
     def test_altered_copies_fail(self):
         for rec in (tree_rec(one=''), tree_rec(two=TREE_ONE), tree_rec(code=1),
-                    tree_rec(one=TREE_ONE.replace('    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n', '')),
+                    tree_rec(one=TREE_ONE.replace(TREE_IRQ_ROW, '')),
                     tree_rec(one=TREE_ONE.replace('USB 2.0 and 1.1 (rdcuehci)', 'USB (rdcuxhci)')),
                     tree_rec(one=TREE_TWO), tree_rec(three=TREE_TWO), tree_rec(back=1),
                     tree_rec(shows=(0, 1, 0, 0)), tree_rec(shows=(0, 0, 2, 0)),

@@ -1,5 +1,7 @@
 # USB4 networking E1 on the older systems
 
+The NT readings below describe the retired route. rdc-winwdm 1.4 removes its NDIS host, and Windows 95 and NT 3.1 to 4.0 no longer carry USB4 networking. The Windows 98 first edition reading remains a historical experiment.
+
 Task 19.1; design record 0077 section 2.2 and record 0032 sections 11.3 and 15. These are single emulator readings in QEMU with usb4-emu's host interface model on q35. E1 is INF acceptance and staging. A child, a successful driver entry or a start is additional evidence, not a linked-peer or traffic reading. No real machine was read.
 
 ## Results
@@ -16,7 +18,7 @@ The NT 4.0 and NT 3.1 observations do not establish a working network adapter ca
 
 ## What was read
 
-The rig is `tests/guests/installer/old_tbnet.py`, importing the existing installer and rdc-winwdm guest helpers. The run folders are identified above by run ID. Queue evidence is `<run ID>.log`; the NT runs also retain `result.json`, `cmdline-nt.txt`, `debugcon.log`, `qemu-nt.log`, guest command files under `floppy/` and screenshots. The first edition's files are under its `98fe/` subfolder. No raw log, screenshot or binary is tracked with this record.
+The former NT rig was in `tests/guests/installer/old_tbnet.py`, importing the existing installer and rdc-winwdm guest helpers. The run folders are identified above by run ID. Queue evidence is `<run ID>.log`; the NT runs also retain `result.json`, `cmdline-nt.txt`, `debugcon.log`, `qemu-nt.log`, guest command files under `floppy/` and screenshots. The first edition's files are under its `98fe/` subfolder. No raw log, screenshot or binary is tracked with this record.
 
 The NT package uses rdc-winwdm's `WDMHOST.SYS` and `HOSTCTL.EXE`, the connection manager `rdcucm.sys` with `rdcucmw.inf`, and `rdcunet.sys` with its hosted INF named `rdcunet.inf` on the medium; NDIS host inputs are `WKNDIS3.SYS`, `WKNDIS31.SYS` and `OEMSETUP.INF`. The rig's medium enables `RdcUsbCmNet` before host start. The successful child observations are with that rig input, not a reading of the release installer's default choice. The retained NT 4.0 and NT 3.1 media inputs have these SHA-256 values:
 
@@ -36,7 +38,7 @@ The run logs identify QEMU's invocation and model, but contain no version banner
 
 ## Rig corrections and readings still owed
 
-The staged rig corrections now carried in `old_tbnet.py` are:
+The NT rig used these staging corrections:
 
 - Capture NT command status with `IF ERRORLEVEL` and `IF NOT ERRORLEVEL`, with a space before `>`; NT 3.1 to 3.51's command interpreter did not expand the old `%errorlevel%` capture.
 - Keep NT 3.51's APIC by using `pentium` without `-apic`; the USB4 model needs MSI-X.

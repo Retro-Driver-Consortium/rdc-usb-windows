@@ -275,7 +275,7 @@ static void test_ehci_tab(void)
     static const char *const want[] = {
         "RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig",
         "RdcUsbUsb3Hubs", "RdcUsbHubMultiTt", "RdcUsbDisableControllers",
-        "RdcUsbOhciOutPackets"
+        "RdcUsbOhciOutPackets", "RdcUsbInterruptMode"
     };
     TRS_ENV e;
     TRS_ENV none;
@@ -314,7 +314,49 @@ static void test_ehci_tab(void)
         CHECK(r != NULL && r->Cycle == 1, "taken at the controller's start: a cycle applies it too");
         shown += r != NULL && trs_state(r, &e) == TRS_SHOW;
     }
-    CHECK_EQ(shown, 7, "seven rdcuehci rows");
+    CHECK_EQ(shown, 8, "eight rdcuehci rows");
+    r = trs_row_find(TRS_EHCI_PREFIX "RdcUsbInterruptMode");
+    if (r != NULL) {
+        static const char *const labels[] = {
+            "0 - automatic (the default for the controller type)",
+            "1 - the interrupt line", "2 - polling only"
+        };
+        INST_U32 choices[5];
+        char label[100];
+        TRS_RAW raw;
+        int how = 0;
+        unsigned int k;
+
+        CHECK(r->AbsentDef == 0UL && r->InstallDef == 0UL &&
+              r->Apply == TRS_AP_CTRL, "the interrupt setting defaults to 0 at start");
+        CHECK_EQ(trs_choices(r, &e, 1, choices, 5), 3, "three interrupt choices");
+        memset(&raw, 0, sizeof(raw));
+        raw.State = TRS_RAW_DWORD;
+        for (k = 0; k < sizeof(labels) / sizeof(labels[0]); k++) {
+            char number[2];
+
+            number[0] = (char)('0' + k);
+            number[1] = '\0';
+            CHECK_EQ(choices[k], k, "interrupt choices in numerical order");
+            raw.Value = k;
+            trs_raw_text(r, &raw, label, sizeof(label));
+            CHECK(strcmp(label, labels[k]) == 0, "interrupt choice label");
+            CHECK(trs_parse(r, &e, number, canon, sizeof(canon), &why) &&
+                  strcmp(canon, number) == 0, "each interrupt choice can be written");
+        }
+        CHECK(trs_parse(r, &e, "default", canon, sizeof(canon), &why) &&
+              strcmp(canon, "0") == 0, "default writes 0");
+        CHECK(!trs_parse(r, &e, "3", canon, sizeof(canon), &why), "refuse message-signalled mode");
+        CHECK(!trs_parse(r, &e, "4", canon, sizeof(canon), &why), "refuse xHCI test mode");
+        CHECK(trs_effective(r, 1, 3UL, TRS_NO_HOLD, &how) == 0UL &&
+              how == TRS_HOW_DEFAULT, "message-signalled mode uses the interrupt default");
+        CHECK(trs_effective(r, 1, 4UL, TRS_NO_HOLD, &how) == 0UL &&
+              how == TRS_HOW_DEFAULT, "the xHCI test mode uses the interrupt default");
+        CHECK(trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how) == 0UL &&
+              how == TRS_HOW_DEFAULT, "an absent value uses the interrupt default");
+    } else {
+        CHECK(0, "interrupt setting row exists");
+    }
     /* The USB tab's row of a shared name stays rdcuxhci's: hidden with no
      * rdcuxhci controller, its plain name the USB tab's. */
     r = trs_row_find("RdcUsbForceBulkOnly");
@@ -322,8 +364,9 @@ static void test_ehci_tab(void)
     CHECK(r != NULL && trs_state(r, &e) == TRS_HIDE, "the USB tab's row hidden with no rdcuxhci");
     CHECK(trs_row_ehci_twin(r) == trs_row_find(TRS_EHCI_PREFIX "RdcUsbForceBulkOnly"),
           "its twin is the rdcuehci tab's row");
-    CHECK(trs_row_ehci_twin(trs_row_find("RdcUsbInterruptMode")) == NULL,
-          "an rdcuxhci-only row has no twin");
+    CHECK(trs_row_ehci_twin(trs_row_find("RdcUsbInterruptMode")) ==
+          trs_row_find(TRS_EHCI_PREFIX "RdcUsbInterruptMode"),
+          "the shared interrupt name has its own rdcuehci row");
     r = trs_row_find("RdcUsbVendorConfig");
     {
         char key[TRS_NAME_CHARS];
@@ -402,7 +445,8 @@ static void test_ehci_route_disable(void)
     static const char bareHw[] = "PCI\\VEN_8086&DEV_7020\0";
     const TRS_ROW *usb = trs_row_find("RdcUsbForceBulkOnly");
     const TRS_ROW *twin = trs_row_find(TRS_EHCI_PREFIX "RdcUsbForceBulkOnly");
-    const TRS_ROW *only = trs_row_find("RdcUsbInterruptMode");
+    const TRS_ROW *xhciIrq = trs_row_find("RdcUsbInterruptMode");
+    const TRS_ROW *ehciIrq = trs_row_find(TRS_EHCI_PREFIX "RdcUsbInterruptMode");
     const TRS_ROW *dis = trs_row_find("RdcUsbDisableControllers");
     const TRS_ROW *vc = trs_row_find("RdcUsbVendorConfig");
     TRS_ENV e;
@@ -410,9 +454,9 @@ static void test_ehci_route_disable(void)
     char out[600];
     char key[TRS_NAME_CHARS];
 
-    CHECK(usb != NULL && twin != NULL && usb != twin && only != NULL &&
+    CHECK(usb != NULL && twin != NULL && usb != twin && xhciIrq != NULL && ehciIrq != NULL &&
           dis != NULL && vc != NULL, "the rows routed and asked about");
-    if (usb == NULL || twin == NULL || only == NULL || dis == NULL ||
+    if (usb == NULL || twin == NULL || xhciIrq == NULL || ehciIrq == NULL || dis == NULL ||
         vc == NULL) {
         return;
     }
@@ -427,7 +471,11 @@ static void test_ehci_route_disable(void)
     CHECK(trs_route_name(usb, 0, 0, 0, 0) == usb, "neither: the USB tab's");
     /* rows that are never routed */
     CHECK(trs_route_name(twin, 1, 1, 0, 1) == twin, "an ehci: key stays rdcuehci's");
-    CHECK(trs_route_name(only, 0, 1, 1, 0) == only, "an rdcuxhci-only name is not routed");
+    CHECK(trs_route_name(xhciIrq, 1, 1, 0, 0) == xhciIrq, "shared interrupt name goes to USB when both drivers are present");
+    CHECK(trs_route_name(xhciIrq, 0, 1, 0, 0) == ehciIrq, "shared interrupt name goes to EHCI when it is alone");
+    CHECK(trs_route_name(xhciIrq, 1, 1, 1, 0) == ehciIrq, "shared interrupt name follows an EHCI /on");
+    CHECK(trs_route_name(xhciIrq, 1, 1, 0, 1) == xhciIrq, "shared interrupt name follows an xHCI /on");
+    CHECK(trs_route_name(ehciIrq, 1, 1, 0, 0) == ehciIrq, "an explicit EHCI interrupt key stays on the EHCI tab");
     CHECK(trs_route_name(vc, 1, 1, 0, 0) == vc, "an rdcuehci-only name stays its own");
     CHECK(trs_route_name(NULL, 0, 1, 1, 0) == NULL, "no row");
 
@@ -1877,7 +1925,7 @@ static void test_uas_request(void)
         CHECK_EQ(dwonly, 6, "five DWORD-only rows and one text row are not promoted");
         /* Record 0252's 106, and design record 0255's eight of rdcuehci's
          * tab, each read by its EhciTakeDword in either type. */
-        CHECK_EQ(trs_row_count(), 114, "the table's rows are the 114 read");
+        CHECK_EQ(trs_row_count(), 115, "the table's rows are the 115 read");
     }
     trs_raw_from_query_row(r, TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
     CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");

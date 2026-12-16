@@ -27,6 +27,13 @@
 
 #include "rdcu_ehci.h"
 #include "rdcuplat.h"
+#include "rdcu_version.h"
+/* The start-failure record's builder (design record 0261). */
+#define RDCU_SFR_BUILDER
+#include "rdcu_sfr.h"
+
+/* The shared log has no separate warning level. */
+#define LOG_WARN LOG_INFO
 
 /* The Windows 98 DDK inc/win98/VMM.H, Begin_Service_Table(VMM, VMM):
    Get_VMM_Version is ordinal 0; count every VMM_Service/StdCall/FastCall
@@ -34,12 +41,12 @@
    preceding entries give VMM_GetSystemInitState ordinal 0111h; no explicit
    numbering override precedes it. VMM.INC's table gives the same count.
    Device id 0001h, hence dword 00010111h, little endian below. NTKERN has
-   no equivalent export. Supported 98 SE/ME VMMs provide this documented
+   no equivalent export. The Windows 95, 98 SE and ME VMMs provide this documented
    service; no missing-service recovery is promised (record 0081).
-   IRQL: PASSIVE_LEVEL; CoreMutex held; only VMM executes the dynalink. */
+   IRQL: PASSIVE_LEVEL; no lock held; only VMM executes the dynalink. */
 ULONG RdcuEhciOsInitState(void)
 {
-    ULONG state = 0;
+    ULONG answer = 0;
 
     if (!RdcuPlatIsVmm()) {
         return 0;
@@ -52,15 +59,16 @@ ULONG RdcuEhciOsInitState(void)
         _emit 0x01
         _emit 0x01
         _emit 0x00
-        mov state, eax
+        mov answer, eax
         popad
     }
 #endif
-    return state;
+    return answer;
 }
 
 PDRIVER_OBJECT RdcuEhciDriver;
 KEVENT RdcuEhciWorkerEvent;
+volatile LONG RdcuEhciWorkerWakeOwed;
 
 static KSPIN_LOCK TimeLock;         /* the clock */
 static KSPIN_LOCK LogLock;          /* the log's output */
@@ -80,11 +88,9 @@ static RDCU_CLOCK Clock;
 
 /* Every name this host reads (record 0015, section 8), from
    rdcu_ehci_pure.h's one list, for the registry reads; rdcu_ehci_pure.c's
-   RdcuEhciSettingAnswer answers the table of RDCU_START.Settings from the
-   same rows (RdcuEhciStartSettings). Not read: RdcUsbMaxPciBus, given as
-   the contract's default (the host answers RdcUsbAmdSmbusRev itself, so
-   the core searches no bus), and RdcUsbUseInterrupts (this image connects
-   no interrupt: RDCU_START.IrqMode is RDCU_IRQ_NONE). */
+   RdcuEhciStartSettings fills RDCU_START.Settings from the same rows.
+   RdcUsbMaxPciBus uses the contract's default because the host answers
+   RdcUsbAmdSmbusRev itself and the core searches no bus. */
 #define EHCI_CFG_WIDE(s) L ## s,
 
 static const PCWSTR EhciConfigNames[] = {
@@ -222,12 +228,151 @@ void RdcuEhciOsReadConfig(PDEVICE_OBJECT Pdo)
     }
 }
 
+#define EHCI_SFR_VALUE  L"RdcUsbStartFailure"
+
+/* The record's copies of the window checks' answers, which the USB Tree
+   says in words, held to the driver's (rdcu_ehci_pure.h). */
+typedef char EhciSfrPickHigh[(RDCU_SFR_EHCI_PICK_HIGH == RDCU_EHCI_PICK_HIGH) ? 1 : -1];
+typedef char EhciSfrPickXlate[(RDCU_SFR_EHCI_PICK_PORT_XLATE == RDCU_EHCI_PICK_PORT_XLATE) ? 1 : -1];
+typedef char EhciSfrPickRange[(RDCU_SFR_EHCI_PICK_PORT_RANGE == RDCU_EHCI_PICK_PORT_RANGE) ? 1 : -1];
+typedef char EhciSfrPickNone[(RDCU_SFR_EHCI_PICK_NONE == RDCU_EHCI_PICK_NONE) ? 1 : -1];
+
+typedef struct _EHCI_SFR_READ {
+    BOOLEAN Present;
+    BOOLEAN Binary;     /* a REG_BINARY */
+    ULONG   Total;      /* the value's whole length */
+    ULONG   Length;     /* the bytes copied into Data */
+    UCHAR   Data[RDCU_SFR_O_STEP + 4];
+} EHCI_SFR_READ;
+
+/* The start-failure record's first bytes, its type and its whole length
+   (RdcuSfrNeedsClear judges them); an empty REG_NONE is absent, as the
+   settings' reading has it. IRQL:
+   PASSIVE_LEVEL; no spin lock held (RtlQueryRegistryValues calls it); the
+   caller may hold the core's mutex. */
+static NTSTATUS NTAPI EhciTakeSfr(PWSTR ValueName, ULONG ValueType, PVOID ValueData,
+                                  ULONG ValueLength, PVOID Context, PVOID EntryContext)
+{
+    EHCI_SFR_READ *r = (EHCI_SFR_READ *)EntryContext;
+    ULONG n;
+    ULONG i;
+
+    (void)ValueName;
+    (void)Context;
+    if (ValueType == REG_NONE && ValueLength == 0) {
+        return STATUS_SUCCESS;
+    }
+    r->Present = TRUE;
+    n = (ValueData != NULL) ? ValueLength : 0;
+    if (n > sizeof(r->Data)) {
+        n = sizeof(r->Data);
+    }
+    for (i = 0; i < n; i++) {
+        r->Data[i] = ((const UCHAR *)ValueData)[i];
+    }
+    r->Length = n;
+    r->Total = (ValueData != NULL) ? ValueLength : 0;
+    r->Binary = (BOOLEAN)(ValueType == REG_BINARY);
+    return STATUS_SUCCESS;
+}
+
+/* The resource grant describes the start even when delivery is polled.
+   IRQL: any; caller owns the start or holds the core's mutex. */
+static void EhciSfrResources(RDCU_SFR_IN *In, PRDCU_EHCI_EXT Ext, const RDCU_EHCI_RES *Win)
+{
+    if (In->Step == RDCU_SFR_STEP_NONE) {
+        return;
+    }
+    if (Win != NULL && Win->Kind != RDCU_WINDOW_NONE) {
+        In->BarLow = Win->Low;
+        In->BarHigh = Win->High;
+        In->BarLength = Win->Length;
+        In->Flags |= RDCU_SFR_F_MEMORY;
+        if (Win->Kind == RDCU_WINDOW_IO) {
+            In->Flags |= RDCU_SFR_F_PORTS;
+        }
+    }
+    if ((Ext->SfrIntFlags & RDCU_SFR_F_INTERRUPT) != 0) {
+        In->IntLevel = Ext->SfrIntLevel;
+        In->IntVector = Ext->SfrIntVector;
+        In->Flags |= Ext->SfrIntFlags;
+    }
+}
+
+/* rdcu_ehci.h: the start-failure record. A key that will not open, or a
+   write that fails, changes nothing of the start. IRQL: PASSIVE_LEVEL; no
+   spin lock held; the core's mutex may be held. */
+void RdcuEhciOsStartRecord(PRDCU_EHCI_EXT Ext, ULONG Step, ULONG Status, ULONG Detail,
+                           const RDCU_EHCI_RES *Win)
+{
+    RTL_QUERY_REGISTRY_TABLE table[2];
+    EHCI_SFR_READ read;
+    RDCU_SFR_IN in;
+    UCHAR rec[RDCU_SFR_BYTES];
+    UNICODE_STRING name;
+    HANDLE key = NULL;
+    NTSTATUS st;
+
+    /* the count is of failed starts in a row, counted before any registry
+       call, so a failure whose record was not written still counts */
+    if (Step == RDCU_SFR_STEP_NONE) {
+        Ext->SfrAttempts = 0;
+    } else {
+        Ext->SfrAttempts++;
+    }
+    if (!NT_SUCCESS(IoOpenDeviceRegistryKey(Ext->Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_READ | KEY_WRITE, &key))) {
+        UsbLog(LOG_ERR, "start record: the driver key did not open\n");
+        return;
+    }
+    if (Step == RDCU_SFR_STEP_NONE) {
+        UsbMemSet(table, 0, sizeof(table));
+        UsbMemSet(&read, 0, sizeof(read));
+        table[0].QueryRoutine = EhciTakeSfr;
+        table[0].Flags = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_NOEXPAND;
+        table[0].Name = (PWSTR)EHCI_SFR_VALUE;
+        table[0].EntryContext = &read;
+        (void)RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)key, table, NULL, NULL);
+        if (!read.Present || !RdcuSfrNeedsClear(read.Data, read.Length, read.Total, read.Binary ? 1 : 0)) {
+            ZwClose(key);
+            return;
+        }
+    }
+    UsbMemSet(&in, 0, sizeof(in));
+    in.Driver = RDCU_SFR_DRV_EHCI;
+    in.DriverVersion = ((ULONG)(RDCU_VERSION_MAJOR & 0xFF) << 24) | ((ULONG)(RDCU_VERSION_MINOR & 0xFF) << 16) |
+                       ((ULONG)(RDCU_VERSION_PATCH & 0xFF) << 8) | (ULONG)(RDCU_VERSION_BUILD & 0xFF);
+    in.Step = Step;
+    in.Status = Status;
+    in.Detail = Detail;
+    in.Attempt = Ext->SfrAttempts;
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    in.Flags = RDCU_SFR_F_TEST;
+#endif
+    EhciSfrResources(&in, Ext, Win);
+    RdcuSfrBuild(rec, &in);
+    RtlInitUnicodeString(&name, EHCI_SFR_VALUE);
+    st = ZwSetValueKey(key, &name, 0, REG_BINARY, (PVOID)rec, RDCU_SFR_BYTES);
+    ZwClose(key);
+    UsbLog(Step == RDCU_SFR_STEP_NONE ? LOG_INFO : LOG_ERR, "start record: step %u, status %x, detail %x (%x)\n",
+           Step, Status, Detail, st);
+}
+
 /* rdcu_ehci.h: one setting as last read, Default where it is absent (the
    host's own: RdcUsbDisableControllers, rdc-usb-core record 0056, section
    6.2). IRQL: any; the core's mutex held. */
 ULONG RdcuEhciOsSetting(const char *Name, ULONG Default)
 {
     return RdcuEhciSettingAnswer(Name, Default, EhciConfigValues, EhciConfigPresent);
+}
+
+/* Select the controller-type default unless the setting overrides it.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+ULONG RdcuEhciOsIrqPreference(ULONG Type)
+{
+    int present = EhciConfigPresent[RDCU_EHCI_ROW_INTERRUPT_MODE] != 0;
+    ULONG value = EhciConfigValues[RDCU_EHCI_ROW_INTERRUPT_MODE];
+
+    return RdcuEhciIrqDefault(present, value, Type);
 }
 
 /* The installer's RdcUsbEhciSystemOwn value (record 0015, section 6.4,
@@ -586,9 +731,20 @@ RDCU_U32 RdcuSvcWaitCancelled(RDCU_HOST *Host)
     return (RDCU_U32)Host->Cancel;
 }
 
-/* Set once; gone replaces stopping, never the other way (rdcuhost.h). The
-   waits read it at each slice, so a wait ends within 10 ms of it. IRQL:
-   any. */
+/* At DIRQL the claim queues a poll DPC, which can wake the worker at
+   DISPATCH_LEVEL. IRQL: any; any contract lock or none. */
+static void WakeWorker(void)
+{
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL) {
+        (void)InterlockedExchange((PLONG)&RdcuEhciWorkerWakeOwed, 1);
+    } else {
+        (void)KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
+    }
+}
+
+/* Gone takes precedence over stopping (rdcuhost.h). The waits read
+   the cancel word between slices of at most 10 ms. IRQL: any;
+   any contract lock or none. */
 void RdcuSvcWaitCancel(RDCU_HOST *Host, RDCU_U32 Reason)
 {
     LONG old;
@@ -599,7 +755,7 @@ void RdcuSvcWaitCancel(RDCU_HOST *Host, RDCU_U32 Reason)
             return;
         }
     } while (InterlockedCompareExchange((PLONG)&Host->Cancel, (LONG)Reason, old) != old);
-    KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
+    WakeWorker();
 }
 
 /* The sleep, in slices of at most 10 ms, the controllers' deferred entries
@@ -665,10 +821,13 @@ OS_ASSERT(EhciOwnedRowsAreTheCores, RDCU_EHCI_OWNED_MAX == EHCI_OWNED_MAX);
 
 static RDCU_EHCI_OWNED Owned;
 static ULONG OwnedLen[EHCI_OWNED_MAX];
+/* One naturally aligned LONG per row on x86. DIRQL readers load it once;
+   OwnedLock serializes the interlocked publications. */
+static volatile LONG OwnedPorts[EHCI_OWNED_MAX];
 
 /* A started controller joins the table, with its window's kind
    (RDCU_WINDOW_MEMORY or RDCU_WINDOW_IO); its row + 1, or 0 when the table is
-   full. IRQL: <= DISPATCH_LEVEL; no lock held. */
+   full. IRQL: <= DISPATCH_LEVEL; CoreMutex held, OwnedLock acquired here. */
 ULONG RdcuEhciOwnedJoin(ULONG Raw, ULONG Len, PHYSICAL_ADDRESS Translated, ULONG Kind)
 {
     KIRQL old;
@@ -679,13 +838,16 @@ ULONG RdcuEhciOwnedJoin(ULONG Raw, ULONG Len, PHYSICAL_ADDRESS Translated, ULONG
     slot = RdcuEhciOwnedAddKind(&Owned, Raw, Kind);
     if (slot != 0) {
         OwnedLen[slot - 1] = Len;
+        (void)InterlockedExchange((PLONG)&OwnedPorts[slot - 1],
+            Kind == RDCU_WINDOW_IO ? (LONG)RdcuEhciPackPortWindow(Raw, Len) : 0);
     }
     KeReleaseSpinLock(&OwnedLock, old);
     return slot;
 }
 
-/* Its FDO stopping: the controller stays reachable until RdcuEhciOwnedSweepAll,
-   after the core's stop. IRQL: <= DISPATCH_LEVEL; no lock held. */
+/* Leaving rows stay reachable, including for DIRQL readers, until the
+   sweep after disconnect. IRQL: <= DISPATCH_LEVEL; CoreMutex held,
+   OwnedLock acquired here. */
 void RdcuEhciOwnedLeaveSlot(ULONG Slot)
 {
     KIRQL old;
@@ -695,13 +857,20 @@ void RdcuEhciOwnedLeaveSlot(ULONG Slot)
     KeReleaseSpinLock(&OwnedLock, old);
 }
 
-/* The leaving controllers hidden, once the core has stopped and fenced
-   them. IRQL: <= DISPATCH_LEVEL; no lock held. */
+/* Hide leaving rows after the core is stopped and its interrupt
+   disconnected, before the window is relinquished. IRQL: <= DISPATCH_LEVEL;
+   CoreMutex held, OwnedLock acquired here. */
 void RdcuEhciOwnedSweepAll(void)
 {
     KIRQL old;
+    ULONG i;
 
     KeAcquireSpinLock(&OwnedLock, &old);
+    for (i = 0; i < EHCI_OWNED_MAX; i++) {
+        if (Owned.State[i] == RDCU_EHCI_ROW_LEAVING) {
+            (void)InterlockedExchange((PLONG)&OwnedPorts[i], 0);
+        }
+    }
     RdcuEhciOwnedSweep(&Owned);
     KeReleaseSpinLock(&OwnedLock, old);
 }
@@ -982,19 +1151,23 @@ static RDCU_STATUS PciWrite(PRDCU_EHCI_EXT Fdo, UCHAR Bus, UCHAR Dev, UCHAR Fn,
 {
     PCI_SLOT_NUMBER slot;
     ULONG n;
+    RDCU_STATUS status;
 
     if (RdcuPlatIsVmm() && Fdo->HcType == RDCU_EHCI_HC_EHCI) {
-        return PciWrite9x(Fdo, Offset, Buffer, Length, Moved);
+        status = PciWrite9x(Fdo, Offset, Buffer, Length, Moved);
+    } else {
+        slot.u.AsULONG = 0;
+        slot.u.bits.DeviceNumber = Dev;
+        slot.u.bits.FunctionNumber = Fn;
+        n = HalSetBusDataByOffset(PCIConfiguration, Bus, slot.u.AsULONG, (PVOID)Buffer, Offset, Length);
+        *Moved = n;
+        status = n == 0 ? RDCU_E_IO : n < Length ? RDCU_E_SHORT : RDCU_OK;
     }
-    slot.u.AsULONG = 0;
-    slot.u.bits.DeviceNumber = Dev;
-    slot.u.bits.FunctionNumber = Fn;
-    n = HalSetBusDataByOffset(PCIConfiguration, Bus, slot.u.AsULONG, (PVOID)Buffer, Offset, Length);
-    *Moved = n;
-    if (n == 0) {
-        return RDCU_E_IO;
+    if (status != RDCU_OK && status != RDCU_E_PCI_UNCOUNTED) {
+        UsbLog(LOG_WARN, "%02x:%02x.%u: PCI configuration write at offset %02xh failed (status %d, %u of %u bytes written)\n",
+               Bus, Dev, Fn, Offset, status, *Moved, Length);
     }
-    return (n < Length) ? RDCU_E_SHORT : RDCU_OK;
+    return status;
 }
 
 /* IRQL: PASSIVE_LEVEL; CoreMutex may be held, no spin lock held. */
@@ -1056,6 +1229,7 @@ static int BusMasterRead(struct RdcuHost *Host, ULONG *Cmd)
 RDCU_STATUS RdcuSvcBusMasterOff(RDCU_HOST *Host)
 {
     ULONG cmd = 0;
+    UCHAR low;
     RDCU_U32 moved;
     RDCU_STATUS status;
     int r;
@@ -1069,8 +1243,9 @@ RDCU_STATUS RdcuSvcBusMasterOff(RDCU_HOST *Host)
         }
         return (r > 0) ? RDCU_OK : RDCU_E_IO;
     }
-    cmd &= ~0x0004UL;
-    status = RdcuSvcPciWrite(Host, 0x04, &cmd, 2, &moved);
+    /* The core can complete a Command high-byte write after the read. */
+    low = (UCHAR)(cmd & ~0x0004UL);
+    status = RdcuSvcPciWrite(Host, 0x04, &low, 1, &moved);
     /* A pending PDO write makes even a gone read insufficient. */
     if (status == RDCU_E_BUSY || status == RDCU_E_TIMEOUT) {
         return RDCU_E_IO;
@@ -1097,7 +1272,8 @@ RDCU_STATUS RdcuSvcBusMasterOff(RDCU_HOST *Host)
 static LONG PortRefusedLogged;
 
 /* Whether Size bytes at Port lie inside a reachable port row's window.
-   IRQL: <= DISPATCH_LEVEL; takes and releases OwnedLock. */
+   IRQL: through DIRQL; takes OwnedLock only at <= DISPATCH_LEVEL.
+   The controller lock or interrupt object's lock may be held. */
 static BOOLEAN PortOk(ULONG Port, ULONG Size)
 {
     ULONG raws[EHCI_OWNED_MAX];
@@ -1105,6 +1281,16 @@ static BOOLEAN PortOk(ULONG Port, ULONG Size)
     BOOLEAN ok;
     KIRQL old;
 
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL) {
+        ULONG i;
+
+        for (i = 0; i < EHCI_OWNED_MAX; i++) {
+            if (RdcuEhciPackedPortContains((ULONG)OwnedPorts[i], Port, Size)) {
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
     KeAcquireSpinLock(&OwnedLock, &old);
     RdcuEhciOwnedReachableKinds(&Owned, raws, kinds);
     ok = (BOOLEAN)RdcuEhciPortInWindow(Port, Size, raws, OwnedLen, kinds, EHCI_OWNED_MAX);
@@ -1115,25 +1301,29 @@ static BOOLEAN PortOk(ULONG Port, ULONG Size)
     return ok;
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 RDCU_U8 RdcuSvcIoIn8(RDCU_U32 Port)
 {
     return PortOk(Port, 1) ? READ_PORT_UCHAR((PUCHAR)(ULONG_PTR)Port) : (UCHAR)0xFF;
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 RDCU_U16 RdcuSvcIoIn16(RDCU_U32 Port)
 {
     return PortOk(Port, 2) ? READ_PORT_USHORT((PUSHORT)(ULONG_PTR)Port) : (USHORT)0xFFFF;
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 RDCU_U32 RdcuSvcIoIn32(RDCU_U32 Port)
 {
     return PortOk(Port, 4) ? READ_PORT_ULONG((PULONG)(ULONG_PTR)Port) : 0xFFFFFFFFUL;
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 void RdcuSvcIoOut8(RDCU_U32 Port, RDCU_U8 Val)
 {
     if (PortOk(Port, 1)) {
@@ -1141,7 +1331,8 @@ void RdcuSvcIoOut8(RDCU_U32 Port, RDCU_U8 Val)
     }
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 void RdcuSvcIoOut16(RDCU_U32 Port, RDCU_U16 Val)
 {
     if (PortOk(Port, 2)) {
@@ -1149,7 +1340,8 @@ void RdcuSvcIoOut16(RDCU_U32 Port, RDCU_U16 Val)
     }
 }
 
-/* IRQL: <= DISPATCH_LEVEL (PortOk); the controller lock may be held. */
+/* IRQL: through DIRQL (PortOk); the controller lock or interrupt
+   object's lock may be held. */
 void RdcuSvcIoOut32(RDCU_U32 Port, RDCU_U32 Val)
 {
     if (PortOk(Port, 4)) {
@@ -1161,24 +1353,43 @@ void RdcuSvcIoOut32(RDCU_U32 Port, RDCU_U32 Val)
 /* The interrupt's exclusion, the atomic operations                     */
 /* ------------------------------------------------------------------ */
 
-/* This image connects no interrupt and switches no controller on
-   (RDCU_IRQ_NONE), so there is no run of a handler to exclude and the call
-   is direct (rdcuhost.h: "Where no interrupt is connected, fn is called
-   directly"); the image's interrupt (record 0015, section 5.6) brings
-   KeSynchronizeExecution. IRQL: <= DISPATCH_LEVEL; the controller lock may
-   be held. */
-RDCU_U32 RdcuSvcIrqSync(RDCU_HOST *Host, RDCU_IRQ_FN Fn, void *Context)
+typedef struct _EHCI_IRQ_SYNC {
+    RDCU_IRQ_FN Fn;
+    void *Context;
+    RDCU_U32 Result;
+} EHCI_IRQ_SYNC;
+
+/* IRQL: DIRQL; the kernel holds the interrupt object's lock. The caller
+   may hold the controller lock. */
+static BOOLEAN NTAPI EhciIrqSyncRun(PVOID Context)
 {
-    (void)Host;
-    return Fn(Context);
+    EHCI_IRQ_SYNC *sync = (EHCI_IRQ_SYNC *)Context;
+
+    sync->Result = sync->Fn(sync->Context);
+    return TRUE;
 }
 
-/* Never called: the core moves delivery to polling only from a live
-   interrupt, and this image starts every controller polled. Logged, should
-   it come. IRQL: any. */
+/* The gate keeps the object connected across the call. IRQL: <=
+   DISPATCH_LEVEL; CoreMutex held, controller lock may be held. */
+RDCU_U32 RdcuSvcIrqSync(RDCU_HOST *Host, RDCU_IRQ_FN Fn, void *Context)
+{
+    PKINTERRUPT interrupt = Host->Fdo->Interrupt;
+    EHCI_IRQ_SYNC sync;
+
+    if (!RdcuEhciIrqSyncNeeded(interrupt != NULL)) {
+        return Fn(Context);
+    }
+    sync.Fn = Fn;
+    sync.Context = Context;
+    sync.Result = 0;
+    (void)KeSynchronizeExecution(interrupt, EhciIrqSyncRun, &sync);
+    return sync.Result;
+}
+
+/* Only the worker may disconnect. IRQL: any; any contract lock or none. */
 void RdcuSvcDeliveryPolled(RDCU_HOST *Host)
 {
-    UsbLog(LOG_INFO, "%02x:%02x.%u: delivery polled\n", Host->Bus, Host->Dev, Host->Fn);
+    (void)InterlockedExchange((PLONG)&Host->Fdo->IntPolled, 1);
 }
 
 /* Windows 98 exports the increment and the decrement alone (rdcuhost.h, the
@@ -1250,14 +1461,17 @@ void RdcuSvcEventInit(RDCU_HOST *Host, RDCU_EVENT *Storage, RDCU_U32 Kind)
     ev->Kind = Kind;
 }
 
-/* IRQL: <= DISPATCH_LEVEL; the controller lock may be held. */
+/* At DIRQL the waiter finds the signal word at its next slice.
+   IRQL: any; the controller lock may be held. */
 void RdcuSvcEventSet(RDCU_HOST *Host, RDCU_EVENT *Storage)
 {
     EHCI_EVENT *ev = (EHCI_EVENT *)Storage;
 
     (void)Host;
     (void)InterlockedExchange((PLONG)&ev->Signaled, 1);
-    KeSetEvent(&ev->Event, 0, FALSE);
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL) {
+        (void)KeSetEvent(&ev->Event, 0, FALSE);
+    }
 }
 
 /* IRQL: <= DISPATCH_LEVEL; the controller lock may be held. */
@@ -1346,21 +1560,24 @@ RDCU_U32 RdcuSvcEventWait(RDCU_HOST *Host, RDCU_EVENT *Storage, RDCU_U32 Ms)
     }
 }
 
-/* The worker runs the deferred entry at its next wake (rdcu_ehci_pnp.c).
-   IRQL: any. */
+/* The worker can run the deferred entry at its next wake. At DIRQL the
+   claim queues PollDpc, which runs the deferred entry itself.
+   IRQL: any; any contract lock or none. */
 void RdcuSvcKick(RDCU_HOST *Host)
 {
     (void)Host;
-    KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL) {
+        KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
+    }
 }
 
 /* The worker runs the work entry at its next wake: a wake made while the
    work entry runs is kept in WorkOwed and brings the next call forward.
-   IRQL: any. */
+   IRQL: any; any contract lock or none. */
 void RdcuSvcWakeWork(RDCU_HOST *Host)
 {
     (void)InterlockedExchange((PLONG)&Host->WorkOwed, 1);
-    KeSetEvent(&RdcuEhciWorkerEvent, 0, FALSE);
+    WakeWorker();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1396,15 +1613,17 @@ void RdcuSvcKeptDone(RDCU_HOST *Host)
     (void)Host;
 }
 
-/* The host's steps inside the start and the stop (record 0039 of
-   rdc-usb-core): nothing to do at any of them. No connector is routed (an
-   EHCI's companions keep the system's own drivers; record 0015, section
-   5), no interrupt is connected, and the FDO's stop path makes its own
-   steps after RdcuCtlStop returns. IRQL: PASSIVE_LEVEL; no lock held. */
+/* The handler is connected before start. Open its gate after the masked
+   bring-up so it can claim as soon as the core switches delivery on.
+   No connectors are routed at BEFORE_RESET; the host completes the stop
+   order after HALTED. IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
 RDCU_STATUS RdcuSvcCtlStep(RDCU_HOST *Host, RDCU_U32 Step)
 {
-    (void)Host;
-    (void)Step;
+    PRDCU_EHCI_EXT ext = Host->Fdo;
+
+    if (RdcuEhciIrqArmAt(Step, ext->Interrupt != NULL)) {
+        (void)InterlockedExchange((PLONG)&ext->IntArmed, 1);
+    }
     return RDCU_OK;
 }
 

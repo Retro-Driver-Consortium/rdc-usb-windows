@@ -92,3 +92,18 @@ All of it exists except the table of section 3:
 
 - **Q2110. Lifting the OSR 2.1 supplement stop.** (a) Keep the stop until question 1109's reading passes, then lift it in the same change as the reading's record. (b) Lift it now, as the bypass decision reads. Recommended: (a): the decision says the loader bypasses the supplement; no reading shows a hosted bus driver's children keep working there. Delegated: taken as recommended, for the maintainers to confirm.
 - **Q2111. User wording of the per-release limits.** (a) Print `WWL_DISK_LATE` and `WWL_NO_USB_OWN` to the user at the plan, as one drafted sentence each. (b) Keep them in `docs/using/install-winwdm.md` and the log only. Recommended: (b) while the later-release gate is closed; new strings are drafts until the maintainers approve them. Delegated: taken as recommended.
+
+## Amendment for rdc-winwdm 1.4
+
+The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
+networking route before release. rdc-winwdm 1.4 has no NDIS host. The
+hosted miniport INF and package parts described here are retired.
+USB4 networking requires Windows 98 SE or later. The connection manager
+still serves Windows 95 and Windows NT 3.1 to 4.0.
+
+Setup removes the old miniport files on upgrade using the installed
+file records and the existing ownership checks. The hosted connection
+manager settings that enabled the miniport are retired. Verify that
+the older Setup routes no longer offer networking, that an upgrade
+removes the recorded files, and that the native routes still carry
+and offer the miniport.

@@ -29,11 +29,10 @@ typedef struct _NTW_RUN {
     int Kind;               /* WWDM_SYS_NT3 or WWDM_SYS_NT4              */
     const char *Found;      /* the 0054 check's line: where it found the host */
     int Uninstall;          /* /uninstall                                 */
+    int Force;              /* /force                                     */
     int List;               /* /list: the plan, nothing changed           */
     int Audio;
     int NoAudio;
-    int TbNet;
-    int NoTbNet;
     int Yes;                /* /yes: no question asked                    */
     int Window;             /* the window, not its unattended mode        */
     int Refused;            /* a switch this route does not take, set by
@@ -52,8 +51,11 @@ typedef struct _NTW_RUN {
     int Defaults;           /* /defaults: an update keeps the INF's values */
     int Major;              /* the OS version, for the value gate          */
     int Minor;
+    int TbNet;
+    int NoTbNet;
     int NoThunderbolt;      /* the hosted window's Components page */
     int Changed;            /* out: something was written                 */
+    int HostChanged;        /* a write affecting the hosted install       */
 } NTW_RUN;
 
 /* The run: the reads before any change, the plan said, the question, the
@@ -61,8 +63,8 @@ typedef struct _NTW_RUN {
 int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f);
 
 #define NTW_C_TB    NTI_TYPES
-#define NTW_C_NET   (NTI_TYPES + 1)
-#define NTW_C_AUDIO (NTI_TYPES + 2)
+#define NTW_C_AUDIO (NTI_TYPES + 1)
+#define NTW_C_NET   (NTI_TYPES + 2)
 #define NTW_CHOICES (NTI_TYPES + 3)
 
 typedef struct _NTW_CHOICES_STATE {

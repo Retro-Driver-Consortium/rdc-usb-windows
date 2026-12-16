@@ -76,13 +76,12 @@
     },
     {
       "id": "98se-load",
-      "required": false,
-      "explicit_only": true,
+      "required": true,
       "os": "98se",
       "controller": "xhci",
       "machine": "remote-tcg",
       "kind": "windows",
-      "max_minutes": 150,
+      "max_minutes": 300,
       "wrapper": "leg.ps1",
       "args": [
         "98se-load"
@@ -103,7 +102,8 @@
         "no-freeze",
         "clean-shutdown"
       ],
-      "note": "Diagnostic load with a VFAT Dirty Data sample before forced UAS removal."
+      "note": "Required load with forced UAS removal, VFAT DirtyData sampling and post-replug comparison. A Disk Write Error (only the 98 SE text screen is matched) outside the confirmed pull window fails the leg and requires a known-issue decision at the cut (issue 0061 - Windows 98 SE, USB 2.0 (EHCI): first write to a USB stick right after it mounts can fail).",
+      "load_minutes": 30
     },
     {
       "id": "98se-load-clean",
@@ -113,7 +113,7 @@
       "controller": "xhci",
       "machine": "remote-tcg",
       "kind": "windows",
-      "max_minutes": 150,
+      "max_minutes": 300,
       "wrapper": "leg.ps1",
       "args": [
         "98se-load-clean"
@@ -134,7 +134,8 @@
         "no-freeze",
         "clean-shutdown"
       ],
-      "note": "Required load with Windows 98 SE Safely Remove before UAS detach."
+      "note": "Required load with Windows 98 SE Safely Remove before UAS detach. A Disk Write Error (only the 98 SE text screen is matched) outside the confirmed pull window fails the leg and requires a known-issue decision at the cut (issue 0061 - Windows 98 SE, USB 2.0 (EHCI): first write to a USB stick right after it mounts can fail).",
+      "load_minutes": 30
     },
     {
       "id": "xp-xhci",
@@ -303,12 +304,12 @@
     },
     {
       "id": "xp-load",
-      "required": false,
+      "required": true,
       "os": "xp",
       "controller": "xhci",
       "machine": "local",
       "kind": "windows",
-      "max_minutes": 150,
+      "max_minutes": 240,
       "wrapper": "leg.ps1",
       "args": [
         "xp-load"
@@ -326,8 +327,8 @@
         "no-freeze",
         "clean-shutdown"
       ],
-      "note": "CrystalDiskMark 2.2 style load on separate UAS and Bulk-Only disks behind the dual hub.",
-      "required_reason": "joins the gate when the 98 SE / XP UAS load fix merges (issue 0061 family)"
+      "note": "CrystalDiskMark 2.2 style load on separate UAS and Bulk-Only disks behind the dual hub. A Disk Write Error (only the 98 SE text screen is matched) outside the confirmed pull window fails the leg and requires a known-issue decision at the cut (issue 0061 - Windows 98 SE, USB 2.0 (EHCI): first write to a USB stick right after it mounts can fail).",
+      "load_minutes": 30
     }
   ],
   "shared": [
@@ -338,6 +339,9 @@
     "rig98/rig98_plan.py",
     "run_e0.py",
     "guest/E0OFF.VBS",
-    "guest/E0SEND.BAT"
+    "guest/E0SEND.BAT",
+    "gate/gate.py",
+    "rigcore/__init__.py",
+    "rigcore/rerun.py"
   ]
 }

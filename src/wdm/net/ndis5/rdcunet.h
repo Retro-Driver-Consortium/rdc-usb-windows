@@ -18,6 +18,7 @@
 #include "..\net_frame.h"
 #include "..\rdcu_net_cmif.h"
 #include "..\rdcu_net_upq.h"
+#include "rdcu_n5_trace.h"
 
 typedef XHCI_CM_NET_INFO NET_CM_INFO, *PNET_CM_INFO;
 
@@ -68,6 +69,10 @@ typedef XHCI_CM_NET_INFO NET_CM_INFO, *PNET_CM_INFO;
 #define NET_WORK_NONE           0UL
 #define NET_WORK_D0             1UL     /* OID_PNP_SET_POWER D0: Open    */
 #define NET_WORK_D3             2UL     /* OID_PNP_SET_POWER D3: Close   */
+#define NET_WORK_EXIT           3UL
+
+#define NET_OPEN_RETRY_US       250000UL
+#define NET_OPEN_RETRY_LIMIT    240UL
 
 typedef struct _NET_ADAPTER {
     NDIS_HANDLE Handle;
@@ -123,6 +128,8 @@ typedef struct _NET_ADAPTER {
     PVOID WorkThread;       /* the join on NT (WDM 1.10 and later)        */
     ULONG WorkStop;
     ULONG WorkReq;          /* NET_WORK_*, under TxLock                   */
+    ULONG OpenRetry;        /* under TxLock: 0 normal, 1..limit next try,
+                               limit + 1 ended with no open              */
 #if defined(XHCI_FLAVOUR_QEMU) && defined(_M_IX86)
     /* The worker's end on 98 SE and ME seen (record 35 section 19), from
      * the adapter's key at the initialisation: XhciQemuThreadExitSleep
@@ -158,6 +165,11 @@ typedef struct _NET_ADAPTER {
      * Ethernet frames the receive callback assembled; its completed sends
      * are linked through NET_NEXT, each with its status in
      * NET_DONE_STATUS. */
+    ULONG Serialized;       /* from NdisMSetAttributesEx at initialize   */
+    ULONG UpMedia;          /* latest media status, or zero if none      */
+    ULONG UpPowerPending;   /* one pended OID_PNP_SET_POWER               */
+    ULONG UpPowerStop;      /* stop delivery at D3 completion            */
+    NDIS_STATUS UpPowerStatus;
     ULONG Defer;            /* set at initialisation, never changed       */
     NDIS_SPIN_LOCK UpLock;
     NET_UPQ Upq;
@@ -167,6 +179,13 @@ typedef struct _NET_ADAPTER {
     NDIS_MINIPORT_TIMER UpTimer[2]; /* set in turn, never the one whose
                                routine may still be returning            */
     ULONG UpNext;
+#endif
+#if NET_DP_TRACE
+    ULONG TraceSendFail;    /* completions with a failure status         */
+    ULONG TraceRxCb;        /* CM fragments, including refused ones      */
+    ULONG TraceRxDropOther; /* refusals before an NDIS indication        */
+    ULONG TraceLinkUp;      /* CM link callbacks, before coalescing      */
+    ULONG TraceLinkDown;
 #endif
 #if NET_DIAG
     ULONG DgInCb;           /* inside a connection manager callback       */
@@ -187,7 +206,7 @@ typedef struct _NET_ADAPTER {
 /* n5_cm.c - the interface glue. */
 NDIS_STATUS NetCmAcquire(PNET_ADAPTER a);         /* PASSIVE */
 VOID NetCmRelease(PNET_ADAPTER a);                /* PASSIVE */
-NDIS_STATUS NetCmOpen(PNET_ADAPTER a);            /* PASSIVE */
+LONG NetCmOpen(PNET_ADAPTER a, BOOLEAN deferState); /* PASSIVE, CM status */
 VOID NetCmClose(PNET_ADAPTER a);                  /* PASSIVE */
 /* 1 when the connection manager answered, else 0 and *i zeroed. */
 ULONG NetCmQuery(PNET_ADAPTER a, PNET_CM_INFO i); /* <= DISPATCH */
@@ -209,6 +228,8 @@ VOID NTAPI NetCbTxDone(PVOID ctx, ULONG count);              /* DISPATCH */
 NDIS_STATUS NetRxAlloc(PNET_ADAPTER a);           /* PASSIVE */
 VOID NetRxFree(PNET_ADAPTER a);                   /* PASSIVE */
 #if NET_DEFER
+VOID NetUpMedia(PNET_ADAPTER a, BOOLEAN up);      /* DISPATCH, TxLock */
+VOID NetUpPowerDone(PNET_ADAPTER a, NDIS_STATUS status, ULONG stop); /* PASSIVE */
 NDIS_STATUS NetUpInit(PNET_ADAPTER a);            /* PASSIVE */
 VOID NetUpFree(PNET_ADAPTER a);                   /* PASSIVE */
 VOID NetUpStop(PNET_ADAPTER a);                   /* PASSIVE */

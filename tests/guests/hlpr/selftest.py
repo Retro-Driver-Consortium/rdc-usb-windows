@@ -44,6 +44,15 @@ ok(c['IntrDelivery'] == 2, 'the first listing stands')
 ok(c['TmrDesired'] == 10000, 'the plain layout read')
 ok(c['TmrHeld'] == 0 and 'TmrHeld' not in listed, 'a counter not listed is 0')
 ok('Version' not in c, 'a line not a counter of the list is not taken')
+UNIFIED = ('RDC USB Tree 0.1.8.0 - report\r\nMade by: /report\r\n\r\n'
+           'USB host controllers (1)\r\n========================\r\n'
+           'Controller 1 of 1: QEMU xHCI\r\nrdcuxhci driver log\r\n'
+           '    IntrDelivery                         2\r\n'
+           "Setup's log\r\n===========\r\n  IntrDelivery 7\r\n"
+           'The device tree\r\n===============\r\n  TmrHeld 1\r\nEnd of the report.\r\n')
+flat, names = h.counters(UNIFIED)
+ok(flat['IntrDelivery'] == 2 and flat['TmrHeld'] == 0 and names == ['IntrDelivery'],
+   'unified counters come from the USB host controllers part')
 ok(h.judge(h.NT5_FINE, dict(c, HlprMsiVerdict=4, TmrSwitch=1)) == [], 'N1 as the source says: %s'
    % h.judge(h.NT5_FINE, dict(c, HlprMsiVerdict=4, TmrSwitch=1)))
 ok(h.judge({'timer': 'paired'}, dict(c, TmrHolds=3, TmrReleases=2, TmrHeld=1)) == [], 'one still held is paired')

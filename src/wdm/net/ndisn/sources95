@@ -1,0 +1,20 @@
+# Windows 2000 DDK x86 build description for the native Windows 95 image.
+# The Windows 98 FE fallback can also use this native NDIS 3 image.
+TARGETNAME=rdcun95
+TARGETTYPE=MINIPORT
+TARGETPATH=obj
+# The stage places net_frame beside ndisn and the core types at the WDM root.
+INCLUDES=..;..\..
+USE_NOLIBS=1
+LINKER_FLAGS=$(LINKER_FLAGS) -nodefaultlib
+TARGETLIBS=$(DDK_LIB_PATH)\ndis.lib
+C_DEFINES=$(C_DEFINES) -DNDIS30_MINIPORT=1
+
+# TARGETTYPE=MINIPORT selects the DDK's DriverEntry link entry point.
+SOURCES=rdcu_95_main.c \
+        rdcu_95_data.c \
+        rdcu_95_vmm.c \
+        rdcu_nc_lookup_95.c \
+        rdcu_nc.c \
+        rdcu_nc_oid.c \
+        ..\net_frame.c

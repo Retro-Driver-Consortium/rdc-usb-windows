@@ -1,10 +1,10 @@
 """The installer on Windows 95 under rdc-winwdm: one reading (one leg) of
 design record 0057, step 6, on QEMU.
 
-  inst_w95.py leg LEG --base IMG --boot IMG --pkg DIR [--winwdm FILE]
+  inst_w95.py leg LEG --base IMG --boot IMG --pkg DIR [--winwdm FILE] [--prev-pkg DIR]
                   --run DIR [--qemu EXE] [--port N] [--seconds S] [--hash-base]
   inst_w95.py check LEG DIR     the checks again over a run folder
-  inst_w95.py selftest --pkg DIR --boot IMG --work DIR
+  inst_w95.py selftest --pkg DIR --boot IMG --work DIR [--prev-pkg DIR]
                                 host only: each leg's media made and read back,
                                 the checks against logs made up for them
 
@@ -36,6 +36,12 @@ regedit's exports of HKEY_DYN_DATA\\Config Manager\\Enum, HKLM\\Enum\\PCI and
 the USB class's driver keys; the folders INF\\OTHER, INF and SYSTEM32\\DRIVERS;
 the record RDCUW95.REC (and RDCUW95.RE$, RDCUW95.RE~) and RDCUDI.RES. The debug
 console (port 0xE9, WINWDM.386's log) is kept per start.
+
+Leg u1 upgrades OSR2 with an OHCI controller from --prev-pkg. Pass the
+unpacked earlier release, including its tools and 95\\cm\\tbnet binaries.
+The rig installs it with /thunderbolt /tbnet, restarts, adds a linked hosted
+adapter registry fixture, then runs candidate Setup. The last start reads
+the cleanup and the surviving connection manager and controller.
 
 Two legs serve the release's last guest round on OSR2: w1, design record
 0054's check with no rdc-winwdm (the install refused with its message,
@@ -110,7 +116,7 @@ LEGS = {
     "r5": {"base": "rtm", "winwdm": True, "hc": "ehci", "starts": [["install"], []]},
     "r6": {"base": "rtm", "winwdm": True, "hc": "ohci", "starts": [["install"], []]},
     "r7": {"base": "osr2", "winwdm": True, "hc": "xhci",
-           "starts": [["list", "install"], [], ["uninstall"], []]},
+           "starts": [["list", "install"], [], ["uninstall"], []], "wizard": "ret"},
     "r8": {"base": "osr2s", "winwdm": True, "hc": "xhci", "starts": [["install"]]},
     "r9": {"base": "rtm", "winwdm": True, "hc": "xhci", "starts": [["window"]]},
     "r10": {"base": "rtm", "winwdm": True, "hc": "xhci",
@@ -120,10 +126,12 @@ LEGS = {
     # of Services\RdcUsb in SETUP.REG and exports that key in every start.
     "w1": {"base": "osr2", "winwdm": False, "hc": "xhci", "starts": [["install"]]},
     "m2": {"base": "osr2", "winwdm": True, "hc": "xhci", "starts": [["install"], []], "mode4": True},
-    # Roadmap task 18.10: the install with Thunderbolt and its networking
-    # chosen, read from 95\cm\ and 95\cm\tbnet\, then the uninstall.
+    # Roadmap task 18.10: the install with Thunderbolt
+    # chosen, read from 95\cm\, then the uninstall.
     "t1": {"base": "rtm", "winwdm": True, "hc": "xhci",
            "starts": [["tbinstall"], [], ["uninstall"], []]},
+    "u1": {"base": "osr2", "winwdm": True, "hc": "ohci",
+           "starts": [["previnstall"], ["netfixture", "upgrade"], []], "wizard": "ret"},
     # Roadmap task 18.8 (design record 0257): a UHCI alone on the first
     # release (r6 is its OHCI), and OSR2's OHCI, whose ids carry
     # PCI\CC_0C0310 (the 0.1.5.0 reading): its Update Device Driver Wizard
@@ -133,6 +141,8 @@ LEGS = {
     # installed.
     "r12": {"base": "rtm", "winwdm": True, "hc": "uhci", "starts": [["install"], []]},
     "r15": {"base": "osr2", "winwdm": True, "hc": "ohci", "starts": [["install"], []], "wizard": "ret"},
+    "r16": {"base": "osr2", "winwdm": True, "hc": "ohci",
+            "starts": [["list", "install"], [], ["uninstall"], []], "wizard": "ret"},
 }
 
 # The key both values of leg m2 are read from first (rdcu_hcd_ctl.c,
@@ -143,8 +153,20 @@ RDCUSB_KEY = "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\RdcUsb"
 
 TOOL = "TOOLS\\RDCUINST\\RDCUINST.EXE"
 SWITCHES = {"list": "/list /nopause", "install": "/yes /nopause",
-            "tbinstall": "/thunderbolt /tbnet /yes /nopause",
-            "uninstall": "/uninstall /yes /nopause"}
+            "tbinstall": "/thunderbolt /yes /nopause",
+            "uninstall": "/uninstall /yes /nopause",
+            "previnstall": "/thunderbolt /tbnet /yes /nopause",
+            "upgrade": "/thunderbolt /yes /nopause"}
+SERVICES_KEY = RDCUSB_KEY.rsplit("\\", 1)[0]
+ENUM_KEY = r"HKEY_LOCAL_MACHINE\Enum"
+NET_ENUM = ENUM_KEY + r"\RDCUCM\TBNET"
+NET_CLASS = SERVICES_KEY + r"\Class\Net"
+NET_FIXTURE = (
+    'REGEDIT4\n\n[%s\\RDCUTEST]\n' % NET_ENUM +
+    '"HardwareID"="RDCUCM\\\\TBNET"\n"Driver"="Net\\\\9876"\n"Class"="Net"\n\n'
+    '[%s\\9876]\n' % NET_CLASS +
+    '"InfPath"="rdcunetw.inf"\n"DevLoader"="*WDMKIT"\n"NTMPDriver"="rdcunet.sys"\n'
+)
 BOOT_DROP = ["JO.SYS", "AUTOEXEC.BAT", "CONFIG.SYS"]
 # The standard VGA with an id, so that the USB keyboard can be bound to its
 # console (display=rdvga, as tests/guests/rdcu-9x does): keys sent by QMP's
@@ -196,6 +218,9 @@ def collect_bat(leg=None):
             ("vxd", "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT")]
     if leg is not None and LEGS[leg].get("mode4"):
         keys.append(("rdcusb", RDCUSB_KEY))
+    if leg == "u1":
+        # Export parents so an absent child can be distinguished from a failed export.
+        keys += [("enum", ENUM_KEY), ("svc", SERVICES_KEY)]
     for tag, key in keys:
         f = "%s\\%%1%s.REG" % (out, tag.upper())
         lines += ["if exist %s del %s" % (f, f),
@@ -228,10 +253,14 @@ def step_lines(n, k, step):
                 "C:\\WINDOWS\\COMMAND\\CHOICE.COM /c:y /t:y,60 /n > nul",
                 "echo RD WINDOW %d>COM1" % n,
                 "C:\\WINDOWS\\COMMAND\\CHOICE.COM /c:y /t:y,30 /n > nul"]
+    if step == "netfixture":
+        # The rig has no Thunderbolt NHI, so no network PDO appears by itself.
+        return [r"start /w C:\WINDOWS\REGEDIT.EXE /s C:\RDC\TBNET.REG",
+                r"call C:\RDC\COLLECT.BAT B"]
     lab = "x%d_%d" % (n, k)
     lines = ["echo RD STEP %d %s>COM1" % (n, step),
              "C:",
-             "cd \\RDC\\PKG",
+             "cd \\RDC\\" + ("PREV" if step == "previnstall" else "PKG"),
              "%s /dir 98-me %s /log %s\\%s.LOG > %s\\%s.TXT" % (TOOL, SWITCHES[step], out, name, out, name)]
     for code in range(9, -1, -1):
         lines += ["if errorlevel %d echo RD EXIT %d %s %d>COM1" % (code, n, step, code),
@@ -330,16 +359,17 @@ def autoexec(leg, dirs):
     return "\n".join(lines) + "\n"
 
 
-def medium_subs(pkg):
+def medium_subs(pkg, previous=False):
     """The package folders the medium carries: tools\\rdcuinst, 95\\, the
-    connection manager's 95\\cm\\ and Thunderbolt networking's 95\\cm\\tbnet\\
+    connection manager's 95\\cm\\
     (roadmap task 18.10) where the package has them, and the class folders
     USBDRV\\<class>\\95\\ (design record 0053, section 11; maintainers: "95\\
     and nt3-4\\ (Recommended)")."""
     subs = ["tools\\rdcuinst", "95"]
-    for sub in ("95\\cm", "95\\cm\\tbnet"):
-        if os.path.isdir(os.path.join(pkg, sub)):
-            subs.append(sub)
+    if os.path.isdir(os.path.join(pkg, "95", "cm")):
+        subs.append("95\\cm")
+    if previous:
+        subs.append("95\\cm\\tbnet")
     usbdrv = os.path.join(pkg, "USBDRV")
     if os.path.isdir(usbdrv):
         for cls in sorted(os.listdir(usbdrv)):
@@ -348,17 +378,43 @@ def medium_subs(pkg):
     return subs
 
 
-def medium_dirs(subs):
+def medium_dirs(subs, root="PKG"):
     """The medium's folders under RDC, each once, parents first: what the
     set-up start makes on C:\\RDC (autoexec)."""
-    dirs = ["PKG"]
+    dirs = [root]
     for sub in subs:
         parts = sub.upper().split("\\")
         for i in range(len(parts)):
-            p = "PKG\\" + "\\".join(parts[:i + 1])
+            p = root + "\\" + "\\".join(parts[:i + 1])
             if p not in dirs:
                 dirs.append(p)
     return dirs
+
+
+def require_tbnet(pkg, family):
+    for name in ("rdcunetw.inf", "rdcunet.sys"):
+        path = os.path.join(pkg, family, "cm", "tbnet", name)
+        if not os.path.isfile(path):
+            raise SystemExit("--prev-pkg lacks %s (use the unpacked earlier release with binaries)" % path)
+
+
+def stage_package(pkg, pkgdst, subs, hashes, prefix="", window=False):
+    for sub in subs:
+        src = os.path.join(pkg, *sub.split("\\"))
+        if not os.path.isdir(src):
+            raise SystemExit("package %s lacks %s" % (pkg, sub))
+        dst = os.path.join(pkgdst, sub.upper())
+        os.makedirs(dst)
+        for f in sorted(os.listdir(src)):
+            s = os.path.join(src, f)
+            if os.path.isfile(s):
+                if len(f.split(".")[0]) > 8:
+                    raise SystemExit("%s: not an 8.3 name" % s)
+                shutil.copyfile(s, os.path.join(dst, f.upper()))
+                hashes[prefix + "%s\\%s" % (sub, f)] = sha256(s)
+    for f in ("RDCUINST.EXE", "RDCUDI.EXE") + (("RDCUWIZ.EXE",) if window else ()):
+        if not os.path.isfile(os.path.join(pkgdst, "TOOLS", "RDCUINST", f)):
+            raise SystemExit("package %s lacks tools\\rdcuinst\\%s" % (pkg, f))
 
 
 def media(a, leg, run):
@@ -371,22 +427,17 @@ def media(a, leg, run):
     pkgdst = os.path.join(rdc, "PKG")
     subs = medium_subs(a.pkg)
     dirs = medium_dirs(subs)
-    for sub in subs:
-        src = os.path.join(a.pkg, sub)
-        if not os.path.isdir(src):
-            raise SystemExit("package %s lacks %s" % (a.pkg, sub))
-        dst = os.path.join(pkgdst, sub.upper())
-        os.makedirs(dst)
-        for f in sorted(os.listdir(src)):
-            s = os.path.join(src, f)
-            if os.path.isfile(s):
-                if len(f.split(".")[0]) > 8:
-                    raise SystemExit("%s: not an 8.3 name" % s)
-                shutil.copyfile(s, os.path.join(dst, f.upper()))
-                hashes["%s\\%s" % (sub, f)] = sha256(s)
-    for f in ("RDCUINST.EXE", "RDCUDI.EXE") + (("RDCUWIZ.EXE",) if "window" in sum(LEGS[leg]["starts"], []) else ()):
-        if not os.path.isfile(os.path.join(pkgdst, "TOOLS", "RDCUINST", f)):
-            raise SystemExit("package %s lacks tools\\rdcuinst\\%s" % (a.pkg, f))
+    stage_package(a.pkg, pkgdst, subs, hashes, window="window" in sum(LEGS[leg]["starts"], []))
+    if leg == "u1":
+        prev = getattr(a, "prev_pkg", None)
+        if not prev:
+            raise SystemExit("u1 needs --prev-pkg DIR (unpacked earlier release with binaries)")
+        require_tbnet(prev, "95")
+        prev_subs = medium_subs(prev, previous=True)
+        stage_package(prev, os.path.join(rdc, "PREV"), prev_subs, hashes, prefix="PREV\\")
+        dirs += medium_dirs(prev_subs, "PREV")
+        with open(os.path.join(rdc, "TBNET.REG"), "wb") as f:
+            f.write(crlf(NET_FIXTURE))
     shutil.copyfile(a.install_bat, os.path.join(pkgdst, "INSTALL.BAT"))
     hashes["INSTALL.BAT"] = sha256(a.install_bat)
     mode4 = bool(LEGS[leg].get("mode4"))
@@ -438,7 +489,8 @@ DESKTOP = (87, 168, 168)
 def read_ppm(path):
     """A binary PPM (P6, maximum 255): (width, height, RGB bytes); ValueError
     for anything else or a file cut short."""
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     fields = []
     i = 0
     while len(fields) < 4:
@@ -492,30 +544,54 @@ def is_box(w, h, rgb, marks=None):
     return all(region_hash(w, rgb, rows, xs) == want for (rows, xs), want in (marks or BOX_MARKS).items())
 
 
-# OSR2 shows its Update Device Driver Wizard for such a controller instead
-# (the w1 shakedown's screen, 640 x 480): the title bar, colour (0, 0, 168),
-# whole on rows 25 and 42 from x 25 to 459, the desktop beside it, and its
-# fingerprint: the title bar with its text "Update Device Driver Wizard"
-# and the row of the Next and Cancel buttons.
+# OSR2 shows its Update Device Driver Wizard for such a controller instead.
+# In the first position (640 x 480), its title bar is colour (0, 0, 168)
+# from x 25 to 459 on rows 25 and 42. Cascaded windows move down and right
+# by 22 pixels per step. The title bar fingerprint is shared by pages with
+# Next and Finish buttons.
 WIZ_ROWS = (25, 42)
 WIZ_SPAN = (25, 459)
-WIZ_MARKS = {((25, 42), (25, 459)): "14a4909d549918fe877920def86ae1d318613e0f412410d224e91234099fd921",
-             ((308, 330), (395, 449)): "eb2c1a48a2bdd2716b8c8ed71536d6c491a7b4691e06caf2e1b55e94b495d9d0"}
+WIZ_OFFSETS = (0, 22, 44)
+WIZ_MARKS = {(WIZ_ROWS, WIZ_SPAN): "14a4909d549918fe877920def86ae1d318613e0f412410d224e91234099fd921"}
+
+
+# The flat top of the picture panel is desktop teal (87, 168, 168).
+# Include both edges so a bare patch of desktop cannot match the strip.
+WIZ_PANEL_ROWS = (56, 75)
+WIZ_PANEL_LEFT = 36
+WIZ_PANEL_ROW = bytes((135, 136, 143)) + bytes(DESKTOP) * 118 + bytes((255, 255, 255))
 
 
 def is_wizard(w, h, rgb, marks=None):
-    """The screen holds OSR2's Update Device Driver Wizard where and as the
-    w1 shakedown's screen shows it (WIZ_MARKS pixel for pixel)."""
+    """Match OSR2's wizard by its title bar, picture panel and nearby desktop.
+
+    Check the first position and two diagonal cascade steps. Caller-supplied
+    marks replace WIZ_MARKS and shift with the bar at each position.
+    """
     if (w, h) != (640, 480) or len(rgb) != w * h * 3:
         return False
     px = lambda x, y: tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
-    for y in WIZ_ROWS:
-        if px(WIZ_SPAN[0], y) != BOX_BAR or px(WIZ_SPAN[1], y) != BOX_BAR or \
-                px(WIZ_SPAN[0] - 3, y) == BOX_BAR or px(WIZ_SPAN[1] + 3, y) == BOX_BAR:
-            return False
     if px(10, 400) != DESKTOP or px(600, 400) != DESKTOP:
         return False
-    return all(region_hash(w, rgb, rows, xs) == want for (rows, xs), want in (marks or WIZ_MARKS).items())
+    if marks is None:
+        marks = WIZ_MARKS
+    for d in WIZ_OFFSETS:
+        top, bottom = WIZ_ROWS[0] + d, WIZ_ROWS[1] + d
+        left, right = WIZ_SPAN[0] + d, WIZ_SPAN[1] + d
+        if not all(px(left, y) == BOX_BAR and px(right, y) == BOX_BAR and
+                   px(left - 3, y) != BOX_BAR and px(right + 3, y) != BOX_BAR
+                   for y in (top, bottom)):
+            continue
+        panel_left = WIZ_PANEL_LEFT + d
+        first_row = ((WIZ_PANEL_ROWS[0] + d) * w + panel_left) * 3
+        last_row = ((WIZ_PANEL_ROWS[1] + d) * w + panel_left) * 3
+        if any(rgb[i:i + len(WIZ_PANEL_ROW)] != WIZ_PANEL_ROW
+               for i in range(first_row, last_row + 1, w * 3)):
+            continue
+        if all(region_hash(w, rgb, (y0 + d, y1 + d), (x0 + d, x1 + d)) == want
+               for ((y0, y1), (x0, x1)), want in marks.items()):
+            return True
+    return False
 
 
 def answer_box(g, run, label, serial, wizard="esc"):
@@ -523,8 +599,10 @@ def answer_box(g, run, label, serial, wizard="esc"):
     driver holds a start before the Run key's GO.BAT. Where the screen holds
     it (is_box) and GO.BAT has not begun, it is answered as a user without a
     driver for it does: Alt+D ("Do not install a driver"), Enter. OSR2's
-    Update Device Driver Wizard in its place (is_wizard) is cancelled (Esc),
-    or stepped through with Enter where the leg says so (wizard "ret").
+    Update Device Driver Wizard (is_wizard) is recognized by its title bar
+    and picture panel at the first or either cascaded position. It is
+    cancelled (Esc), or answered with Enter for Next or Finish where the
+    leg says so (wizard "ret").
     Every look, each key sent and any failure is in host.log, the screen
     kept."""
     if b"RD START" in open(serial, "rb").read():
@@ -570,12 +648,55 @@ def answer_box(g, run, label, serial, wizard="esc"):
             return
 
 
+def answer_scandisk(g, run, label, serial):
+    """Start ScanDisk only on the DOS prompt seen after an unclean shutdown."""
+    ppm = os.path.join(run, "%s-scandisk.ppm" % label)
+    try:
+        g.q.cmd("screendump", filename=ppm)
+        w, h, rgb = read_ppm(ppm)
+        # The "Press any key to run ScanDisk" line, without the blinking cursor.
+        if (w, h) != (720, 400) or region_hash(w, rgb, (112, 127), (207, 636)) != \
+                "fb9f00b2d73c5bc53ef73e654797e09ce2b05404503203d35a455fa69ceb56ce":
+            return
+        with open(serial, "rb") as log:
+            if b"RD START" in log.read():
+                return
+        g.q.key("ret")
+        ww.say(run, "%s: ScanDisk prompt on the screen: Enter sent" % label)
+    except Exception as e:
+        ww.say(run, "%s: ScanDisk prompt check failed: %s" % (label, e))
+    finally:
+        try:
+            os.remove(ppm)
+        except OSError:
+            pass
+
+
+def hmp_dump(g, run, label):
+    """diag-w95-reinstall-freeze: at a start's limit, with the guest still
+    running, what QEMU says of the OHCI's BAR, of who decodes its range,
+    of the CPU and of the bytes there. Read only; written to
+    <label>-hmp.txt."""
+    cmds = ["info pci", "info mtree -f", "info registers",
+            "xp /64wx 0x03fdf000", "xp /16wx 0xfebf1000"]
+    with open(os.path.join(run, "%s-hmp.txt" % label), "w") as f:
+        for c in cmds:
+            try:
+                r = g.q.cmd("human-monitor-command", **{"command-line": c})
+                text = r.get("return", r) if isinstance(r, dict) else r
+            except Exception as e:
+                text = "failed: %r" % (e,)
+            f.write("==== %s\n%s\n" % (c, text))
+
+
 def boot(a, run, label, args, limit, done, shots=True, answer=False):
     """One start; ends at done(serial) and the guest's own power-off (or
     120 s after done), or at limit. Returns 'done', 'stopped' or 'limit'.
-    With answer, from 150 s into the start and at most once a minute,
-    answer_box (answer the key for OSR2's wizard, "esc" or "ret", or True
-    for "esc")."""
+    On Windows starts, send Enter every 15 s after the end line to accept
+    the shutdown dialog. Before GO.BAT begins, look for the DOS ScanDisk
+    prompt from 150 s into the start and at most once a minute. Match the
+    prompt's pixels before sending Enter. With answer, also call answer_box
+    on its existing schedule ("esc" or "ret", or True for "esc")."""
     serial = os.path.join(run, "%s-serial.log" % label)
     debug = os.path.join(run, "%s-debugcon.log" % label)
     for f in (serial, debug):
@@ -587,25 +708,39 @@ def boot(a, run, label, args, limit, done, shots=True, answer=False):
     state = "limit"
     n = 0
     next_try = t0 + 150
+    next_enter = None
     try:
         while time.time() - t0 < limit:
             time.sleep(3)
             ended = g.p.poll() is not None
             # the serial log read before the process's end is judged, so an
             # end line written just before QEMU ended counts
-            if seen is None and done(open(serial, "rb").read()):
-                seen = time.time()
+            if seen is None:
+                with open(serial, "rb") as log:
+                    data = log.read()
+                if done(data):
+                    seen = time.time()
+                    next_enter = seen + 15
             if ended:
-                state = "done" if seen else "stopped"
+                state = "done" if seen is not None else "stopped"
                 break
             if label == "setup" and time.time() - t0 > 20 and int(time.time() - t0) % 15 < 3:
                 try:
                     g.q.key("ret")       # a DOS prompt such as "press any key"
                 except Exception:
                     pass
-            if answer and seen is None and time.time() >= next_try:
+            if label != "setup" and seen is not None and time.time() >= next_enter:
+                next_enter = time.time() + 15
+                try:
+                    g.q.key("ret")
+                except Exception:
+                    pass
+            if seen is None and time.time() >= next_try:
                 next_try = time.time() + 60
-                answer_box(g, run, label, serial, answer if isinstance(answer, str) else "esc")
+                if label != "setup" and b"RD START" not in data:
+                    answer_scandisk(g, run, label, serial)
+                if answer:
+                    answer_box(g, run, label, serial, answer if isinstance(answer, str) else "esc")
             if shots and int(time.time() - t0) // 60 > n:
                 n += 1
                 g.shot(os.path.join(run, "%s-%03d.png" % (label, n)))
@@ -616,10 +751,12 @@ def boot(a, run, label, args, limit, done, shots=True, answer=False):
                 break
         if g.p.poll() is None:
             g.shot(os.path.join(run, "%s-final.png" % label))
+            if state == "limit":
+                hmp_dump(g, run, label)
     finally:
         g.quit()
     ww.say(run, "%s start: %.0f s, %s%s" % (label, time.time() - t0, state,
-                                            ", end line seen" if seen else ", no end line"))
+                                            ", end line seen" if seen is not None else ", no end line"))
     return state
 
 
@@ -653,7 +790,7 @@ def go(a):
             mark = ("RD START %d end" % n).encode()
             # no answer in a start after an install: a box there (the
             # root hub's, say) is what the reading is to show
-            after_install = n > 1 and any(s in ("install", "tbinstall") for s in LEGS[leg]["starts"][n - 2]) \
+            after_install = n > 1 and any(s in ("install", "tbinstall", "previnstall", "upgrade") for s in LEGS[leg]["starts"][n - 2]) \
                 and "wizard" not in LEGS[leg]
             r = boot(a, run, "start%d" % n, drive + ["-boot", "c"] + devs, a.seconds,
                      lambda s, mark=mark: mark in s,
@@ -940,6 +1077,78 @@ PKG_FILES = r"^(RDCUXHCI|RDCUEHCI)\s+SYS"
 PKG_INF = r"RDCU(XHCW|EHCW)"
 
 
+def upgrade_checks(b, serial, dbg, hc):
+    def registry(tag):
+        return {k.upper(): v for k, v in reg_keys(b.get(tag))}
+
+    before_enum = registry("B-enum")
+    before_svc = registry("B-svc")
+    after_enums = [registry("%d-enum" % n) for n in (2, 3)]
+    after_services = [registry("%d-svc" % n) for n in (2, 3)]
+    node_prefix = NET_ENUM.upper() + "\\"
+    class_prefix = NET_CLASS.upper() + "\\"
+
+    def net_nodes(keys):
+        return {k: v for k, v in keys.items() if k.startswith(node_prefix) or
+                r"RDCUCM\TBNET" in (value_text(v.get("HardwareID")) or "").upper().split(",")}
+
+    def net_setting(values):
+        return next((v for name, v in values.items() if name.upper() == "RDCUSBCMNET"), None)
+
+    old_nodes = net_nodes(before_enum)
+    linked = set()
+    for values in old_nodes.values():
+        driver = value_text(values.get("Driver"))
+        if driver and re.fullmatch(r"Net\\\d{4}", driver, re.I):
+            linked.add(class_prefix + driver[-4:])
+    net_inf = r"^\s*RDCUNETW(?:\s+|\.)INF\b"
+    net_sys = r"^\s*RDCUNET(?:\s+|\.)SYS\b"
+    console = b.get("2-upgrade-text")
+    cm_sys = r"^\s*RDCUCM(?:\s+|\.)SYS\b"
+    return [
+        ("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111")),
+        ("previous Setup succeeded with networking selected",
+         exit_of(serial, 1, "previnstall") in (0, 3) and
+         _has(b.get("1-previnstall-text"), r"\[x\]\s+Thunderbolt networking")),
+        ("before upgrade: previous miniport image and INF installed",
+         _has(b.get("B-drivers"), net_sys) and any(_has(b.get("B-" + d), net_inf) for d in ("inf", "other"))),
+        ("before upgrade: RdcUsbCmNet present",
+         any(net_setting(v) is not None for k, v in before_svc.items()
+             if k == RDCUSB_KEY.upper() or k.startswith(SERVICES_KEY.upper() + "\\CLASS\\"))),
+        ("before upgrade: hosted adapter and linked Class\\Net key present",
+         NET_ENUM.upper() + "\\RDCUTEST" in old_nodes and
+         class_prefix + "9876" in linked and linked.issubset(before_svc)),
+        ("candidate Setup requested a restart (exit 3)", exit_of(serial, 2, "upgrade") == 3),
+        ("candidate plan and summary omit the networking choice",
+         _has(console, r"^USB host controllers \(Windows 95, under rdc-winwdm\):") and
+         not _has(console, r"^\s*(?:\[[ x]\]\s*)?Thunderbolt networking\b")),
+        ("candidate console reports removal of the retired miniport image and INF",
+         all(_has(console, r"%s: removed\s*$" % name) for name in (r"\\rdcunet\.sys", r"\\rdcunetw\.inf"))),
+        ("candidate console reports deletion of the saved RdcUsbCmNet value",
+         _has(console, r"\\RdcUsbCmNet: the saved value\s+was\s+deleted\.")),
+        ("after restart: rdcunet.sys gone from SYSTEM32\\DRIVERS",
+         _has(b.get("3-drivers"), cm_sys) and lacks(b, "3-drivers", net_sys)),
+        ("after restart: rdcunetw.inf gone from INF and INF\\OTHER",
+         all(_has(b.get("3-" + d), r"Directory of") and lacks(b, "3-" + d, net_inf)
+             for d in ("inf", "other"))),
+        ("after restart: networking is off: RdcUsbCmNet absent or 0 in driver and machine-wide keys",
+         all(SERVICES_KEY.upper() in keys and not any(
+             net_setting(v) in (("dword", 1), ("hex", b"\x01\x00\x00\x00"))
+             for k, v in keys.items() if k == RDCUSB_KEY.upper() or k.startswith(SERVICES_KEY.upper() + "\\CLASS\\"))
+             for keys in after_services)),
+        ("after candidate Setup and after restart: RDCUCM\\TBNET devnodes gone",
+         all(ENUM_KEY.upper() in keys and not net_nodes(keys) for keys in after_enums)),
+        ("after candidate Setup and after restart: linked Class\\Net keys gone",
+         all(NET_CLASS.upper() in keys and not any(
+             k == drv or k.startswith(drv + "\\") for drv in linked for k in keys)
+             for keys in after_services)),
+        ("after restart: rdcucm remains installed",
+         _has(b.get("3-drivers"), cm_sys) and _has(b.get("3-other"), r"^\s*RDCUCMW(?:\s+|\.)INF\b")),
+        ("after restart: the %s controller is served" % hc.upper(),
+         served(dbg, b.get("3-pci"), b.get("3-cls"), hc)),
+    ]
+
+
 def checks(leg, run):
     """[(what, passed)] and the facts, over a run folder's serial and debug
     console logs. What the checks do not hold (the rows' wording, the root
@@ -949,9 +1158,15 @@ def checks(leg, run):
     dbg = {}
     for n in range(1, len(LEGS[leg]["starts"]) + 1):
         p = os.path.join(run, "start%d-serial.log" % n)
-        serial[n] = open(p, "rb").read().decode("latin-1").replace("\x00", "") if os.path.exists(p) else ""
+        serial[n] = ""
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                serial[n] = f.read().decode("latin-1").replace("\x00", "")
         p = os.path.join(run, "start%d-debugcon.log" % n)
-        dbg[n] = open(p, "rb").read().decode("latin-1") if os.path.exists(p) else ""
+        dbg[n] = ""
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                dbg[n] = f.read().decode("latin-1")
     allser = "\n".join(serial[n] for n in sorted(serial))
     b = blocks(allser)
     hc = LEGS[leg]["hc"]
@@ -1004,7 +1219,7 @@ def checks(leg, run):
         if leg == "r15":
             c.append(("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111")))
         c += route_checks(leg, text_of(b, 1, "install"))
-    elif leg in ("r4", "r7", "r10"):
+    elif leg in ("r4", "r7", "r10", "r16"):
         c += [("install exit 3", exit_of(allser, 1, "install") == 3),
               ("after the restart (start 2) a controller started on WINWDM.386 with this project's image",
                served(dbg[2], b.get("2-pci"), b.get("2-cls"), hc)),
@@ -1016,40 +1231,38 @@ def checks(leg, run):
               ("no driver image left in SYSTEM32\\DRIVERS (start 4)", lacks(b, "4-drivers", PKG_FILES)),
               ("no controller on WINWDM.386 after the uninstall's restart (start 4)",
                dbg[4] != "" and not _has(dbg[4], r"^WINWDM PnP: PCI\\[^:]*: START_DEVICE 00000000"))]
-        if leg == "r7":
+        if leg in ("r7", "r16"):
             c += [("/list exit 0", exit_of(allser, 1, "list") == 0),
                   ("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111"))]
         if leg == "r10":
             c.append(("the record deleted before the uninstall", "RD STEP 3 delrec" in serial[3]))
     elif leg == "t1":
-        tb_inf = r"^RDCU(CMW|NETW)\s+INF"
-        tb_sys = r"^RDCU(CM|NET)\s+SYS"
+        tb_inf = r"^RDCUCMW\s+INF"
+        tb_sys = r"^RDCUCM\s+SYS"
         med = os.path.join(run, "medium", "RDC", "PKG", "95")
-        c += [("the medium holds the connection manager in 95\\CM and networking in 95\\CM\\TBNET, "
-               "none of it loose or in USBDRV\\NETWORK",
-               all(os.path.isfile(os.path.join(med, *p)) for p in
-                   (("CM", "RDCUCMW.INF"), ("CM", "RDCUCM.SYS"), ("CM", "TBNET", "RDCUNETW.INF"),
-                    ("CM", "TBNET", "RDCUNET.SYS"))) and
+        c += [("the medium holds the connection manager in 95\\CM",
+               all(os.path.isfile(os.path.join(med, "CM", n)) for n in ("RDCUCMW.INF", "RDCUCM.SYS")) and
                not any(os.path.isfile(os.path.join(med, n)) for n in
-                       ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUNETW.INF", "RDCUNET.SYS", "RDCUCMF.INX",
-                        os.path.join("CM", "RDCUCMF.INX"))) and
-               not os.path.isdir(os.path.join(run, "medium", "RDC", "PKG", "USBDRV", "NETWORK"))),
+                       ("RDCUCMW.INF", "RDCUCM.SYS", "RDCUCMF.INX", os.path.join("CM", "RDCUCMF.INX")))),
               ("install exit 0 or 3", exit_of(allser, 1, "tbinstall") in (0, 3)),
-              ("the plan ticks Thunderbolt networking",
-               _has(text_of(b, 1, "tbinstall"), r"\[x\] Thunderbolt networking")),
-              ("rdcucmw.inf and rdcunetw.inf in INF\\OTHER (start 1)",
-               _has(b.get("1-other"), r"^RDCUCMW\s+INF") and _has(b.get("1-other"), r"^RDCUNETW\s+INF")),
-              ("rdcucm.sys and rdcunet.sys in SYSTEM32\\DRIVERS (start 1)",
-               _has(b.get("1-drivers"), r"^RDCUCM\s+SYS") and _has(b.get("1-drivers"), r"^RDCUNET\s+SYS")),
-              ("the record sums rdcucmw.inf and rdcunetw.inf",
-               _has(b.get("1-rec"), r"^SUM\s+rdcucmw\.inf\b") and _has(b.get("1-rec"), r"^SUM\s+rdcunetw\.inf\b")),
+              ("the plan omits Thunderbolt networking",
+               bool(text_of(b, 1, "tbinstall")) and
+               not _has(text_of(b, 1, "tbinstall"), r"Thunderbolt networking")),
+              ("rdcucmw.inf in INF\\OTHER (start 1)",
+               _has(b.get("1-other"), r"^RDCUCMW\s+INF")),
+              ("rdcucm.sys in SYSTEM32\\DRIVERS (start 1)",
+               _has(b.get("1-drivers"), r"^RDCUCM\s+SYS")),
+              ("the record sums rdcucmw.inf",
+               _has(b.get("1-rec"), r"^SUM\s+rdcucmw\.inf\b")),
               ("after the restart (start 2) a controller started on WINWDM.386 with this project's image",
                served(dbg[2], b.get("2-pci"), b.get("2-cls"), hc)),
               ("uninstall exit 0 or 3", exit_of(allser, 3, "uninstall") in (0, 3)),
-              ("no connection manager or networking INF left in INF\\OTHER (start 4)", lacks(b, "4-other", tb_inf)),
-              ("no connection manager or networking image left in SYSTEM32\\DRIVERS (start 4)",
+              ("no connection manager INF left in INF\\OTHER (start 4)", lacks(b, "4-other", tb_inf)),
+              ("no connection manager image left in SYSTEM32\\DRIVERS (start 4)",
                lacks(b, "4-drivers", tb_sys)),
               ("no package INF left in INF\\OTHER (start 4)", lacks(b, "4-other", PKG_INF))]
+    elif leg == "u1":
+        c += upgrade_checks(b, allser, dbg[3], hc)
     elif leg == "r8":
         c += [("install exit 1", exit_of(allser, 1, "install") == 1),
               ("SYSTEM\\VMM32\\NTKERN.VXD named",
@@ -1157,7 +1370,10 @@ def selftest(a):
         if not cond:
             fails.append(what)
     work = os.path.abspath(a.work)
-    for leg in sorted(LEGS, key=lambda k: int(k[1:])):
+    for leg in sorted(LEGS, key=lambda k: (k[0], int(k[1:]))):
+        if leg == "u1" and not a.prev_pkg:
+            print("SKIP  u1: pass --prev-pkg to read back the upgrade medium")
+            continue
         run = os.path.join(work, leg)
         if os.path.exists(run):
             shutil.rmtree(run)
@@ -1172,8 +1388,11 @@ def selftest(a):
             shutil.rmtree(run)
             continue
         fs = ww.Fat12(open(fl, "rb").read())
+        dirs = medium_dirs(medium_subs(a.pkg))
+        if leg == "u1":
+            dirs += medium_dirs(medium_subs(a.prev_pkg, previous=True), "PREV")
         ok("%s: AUTOEXEC.BAT read back as written" % leg,
-           fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, medium_dirs(medium_subs(a.pkg)))))
+           fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, dirs)))
         ok("%s: no JO.SYS on the boot floppy" % leg, "JO.SYS" not in [n.upper() for n in fs.names()])
         go_text = open(os.path.join(m, "RDC", "GO.BAT"), "rb").read()
         ok("%s: GO.BAT ASCII with CRLF" % leg, b"\n" not in go_text.replace(b"\r\n", b""))
@@ -1183,6 +1402,24 @@ def selftest(a):
            os.path.exists(os.path.join(m, "WINWDM.386")) == LEGS[leg]["winwdm"])
         ok("%s: RDCUINST.EXE and RDCUDI.EXE staged" % leg, all(os.path.isfile(os.path.join(
             m, "RDC", "PKG", "TOOLS", "RDCUINST", f)) for f in ("RDCUINST.EXE", "RDCUDI.EXE")))
+        if leg == "u1":
+            boot_text = fs.read("AUTOEXEC.BAT")
+            ok("u1: previous networking and both Setup executables staged with their own bytes",
+               all(sha256(os.path.join(m, "RDC", tree, *path.upper().split("/"))) ==
+                   sha256(os.path.join(pkg, *path.split("/")))
+                   for tree, pkg, path in (
+                       ("PREV", a.prev_pkg, "95/cm/tbnet/rdcunet.sys"),
+                       ("PREV", a.prev_pkg, "95/cm/tbnet/rdcunetw.inf"),
+                       ("PREV", a.prev_pkg, "tools/rdcuinst/RDCUINST.EXE"),
+                       ("PKG", a.pkg, "tools/rdcuinst/RDCUINST.EXE"))))
+            ok("u1: the hosted adapter fixture reads back as written",
+               open(os.path.join(m, "RDC", "TBNET.REG"), "rb").read() == crlf(NET_FIXTURE))
+            ok("u1: boot copies the previous networking, and GO.BAT switches to candidate after restart",
+               b"COPY D:\\RDC\\PREV\\95\\CM\\TBNET\\*.*" in boot_text and
+               go_text.index(b"cd \\RDC\\PREV") < go_text.index(b"/tbnet") <
+               go_text.index(b":s2\r\n") < go_text.index(b"REGEDIT.EXE /s C:\\RDC\\TBNET.REG") <
+               go_text.index(b"COLLECT.BAT B") <
+               go_text.index(b"cd \\RDC\\PKG") < go_text.index(b":s3\r\n"))
         shutil.rmtree(run)
     # the checks over made-up logs
     dyn = ("REGEDIT4\r\n\r\n[HKEY_DYN_DATA\\Config Manager\\Enum\\C29A1234]\r\n"
@@ -1390,17 +1627,26 @@ def selftest(a):
     ok("a bar 40 pixels to the right: no box", not is_box(*screen(40), marks=own))
     ok("a screen of another size: no box", not is_box(800, 600, bytes(DESKTOP) * (800 * 600), own))
 
-    def wscreen(shift):
+    def wscreen(dx, dy, panel=True):
         rgb = bytearray(bytes(DESKTOP) * (640 * 480))
-        for y in range(WIZ_ROWS[0], WIZ_ROWS[1] + 1):
-            for x in range(WIZ_SPAN[0] + shift, WIZ_SPAN[1] + shift + 1):
+        for y in range(WIZ_ROWS[0] + dy, WIZ_ROWS[1] + dy + 1):
+            for x in range(WIZ_SPAN[0] + dx, WIZ_SPAN[1] + dx + 1):
                 rgb[(y * 640 + x) * 3:(y * 640 + x) * 3 + 3] = bytes(BOX_BAR)
+        if panel:
+            for y in range(WIZ_PANEL_ROWS[0] + dy, WIZ_PANEL_ROWS[1] + dy + 1):
+                start = (y * 640 + WIZ_PANEL_LEFT + dx) * 3
+                rgb[start:start + len(WIZ_PANEL_ROW)] = WIZ_PANEL_ROW
         return 640, 480, bytes(rgb)
-    w1s = wscreen(0)
+    w1s = wscreen(0, 0)
     wown = {k: region_hash(w1s[0], w1s[2], *k) for k in WIZ_MARKS}
-    ok("a wizard's bar where the wizard's stands, its own marks: a wizard", is_wizard(*w1s, marks=wown))
-    ok("the same without the wizard's title and buttons: no wizard", not is_wizard(*w1s))
-    ok("a wizard's bar 40 pixels to the right: no wizard", not is_wizard(*wscreen(40), marks=wown))
+    ok("a wizard's title bar and picture panel: a wizard", is_wizard(*w1s, marks=wown))
+    ok("the same title bar without the picture panel: no wizard",
+       not is_wizard(*wscreen(0, 0, panel=False), marks=wown))
+    for d in (22, 44):
+        ok("a wizard's title bar and picture panel %d pixels down and right: a wizard" % d,
+           is_wizard(*wscreen(d, d), marks=wown))
+    ok("the same without the wizard's title: no wizard", not is_wizard(*w1s))
+    ok("a wizard's bar 40 pixels to the right: no wizard", not is_wizard(*wscreen(40, 0), marks=wown))
     ok("the box's screen: no wizard", not is_wizard(w0, h0, s0, wown))
     ppm = os.path.join(work, "cut.ppm")
     with open(ppm, "wb") as fh:
@@ -1508,6 +1754,7 @@ def main():
             s.add_argument("--work", required=True)
         s.add_argument("--boot", required=True)
         s.add_argument("--pkg", required=True)
+        s.add_argument("--prev-pkg", help="unpacked earlier release with binaries (required for u1)")
         s.add_argument("--winwdm")
         s.add_argument("--install-bat", default=os.path.join(HERE, "..", "..", "..", "src", "installer",
                                                              "INSTALL.BAT"))

@@ -358,3 +358,35 @@ Host cases cover switches, selected and unselected pairs, preservation,
 on/off changes, hosted AddReg values and Windows 95 record round trips.
 Run the full host suites, installer build and repository checks. No guest
 reading or network traffic is claimed by these cases.
+
+## Amendment for rdc-winwdm 1.4
+
+The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
+networking route before release. rdc-winwdm 1.4 has no NDIS host. The
+hosted miniport INF and package parts described here are retired.
+The connection manager still serves Windows 95 and Windows NT 3.1 to 4.0.
+
+On Windows NT 3.1 to 4.0, Setup removes the earlier miniport files,
+Drivers\rdcunet and RdcUsbCmNet on upgrade. On Windows 95, Setup removes
+the earlier miniport files, the hosted adapter's entry and RdcUsbCmNet
+on upgrade. If rdc-winwdm's translator adapter was added to Network
+settings for USB4 networking, remove it in Network settings before
+moving to rdc-winwdm 1.4, following the network guide in the
+rdc-winwdm 1.3 kit (docs\using\ndis.md).
+On Windows 95, also remove in Network settings any network protocols
+that were bound to the old USB4 network adapter.
+
+Setup still uses the installed file records and the existing ownership
+checks. On Windows 95 it removes only Enum instances with hardware ID
+RDCUCM\TBNET and their linked Class\Net driver keys. It retains the
+retirement record if cleanup fails or files remain in use, and requests
+a restart for retirement only if it removed something. Under this
+amendment, Setup required Windows 98 SE or later for both
+/set RdcUsbCmNet and /tbnet. Verify ownership, retry, restart and no-work cases in the
+installer host suites, and verify cleanup on an upgrade from 0.1.7.0
+in Windows 95 OSR2 and NT 4.0 guests. The native routes still carry and
+offer the miniport.
+
+[Design record 0267](0267-native-ndis-usb4-networking.md) supplies USB4
+and Thunderbolt networking through each system's own NDIS on Windows 95,
+Windows 98 first edition and Windows NT 3.1 to 4.0 (roadmap task 17.3).

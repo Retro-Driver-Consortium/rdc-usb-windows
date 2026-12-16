@@ -1,7 +1,11 @@
 """Fixture IDs, shipped package paths and Setup options for each leg."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import re
+
+from package_input import inf_version
 
 INSTALL_FOLDER = r"C:\RDCUSB"
+SETUP_IMAGE_UPDATE_CONTROL = "0.1.1.0"
 
 
 @dataclass(frozen=True)
@@ -13,20 +17,29 @@ class Driver:
     image: str = ""
 
 
-def shipped(rows, previous):
-    """The rows a previous release ships: a function-driver row whose INF or image its own
-    manifest does not list is not expected to bind (the release decides, not this table)."""
-    if previous is None:
+def release_path(path, inventory):
+    # Downloads moved the UAS set from USBDRV/uas to the controller folders.
+    # Check each file independently, including the 9x bridge.
+    family_path = path.removeprefix("usbdrv/uas/")
+    family, _, name = family_path.partition("/")
+    if (family in ("98-me", "nt-x86", "nt-x64") and
+            name in ("rdcuas.inf", "rdcuas.sys", "rdcuasio.inf", "rdcuasio.pdr")):
+        legacy = "usbdrv/uas/" + family_path
+        if family_path not in inventory and legacy in inventory:
+            return legacy
+        return family_path
+    return path
+
+
+def shipped(rows, package):
+    if package is None:
         return list(rows)
-    names = set(previous.inventory)  # the previous release's own SHA256.TXT
-
-    def listed(path):
-        return not path or path.lower() in names
-
-    # A row is dropped only when the release lists none of its files. One file listed and the other not
-    # is a damaged package: the row stays, so its bind fails where the gate can see it.
-    return [row for row in rows if row.role in ("controller", "bot", "bot-bridge", "uas", "uas-bridge")
-            or any(path and path.lower() in names for path in (row.inf, row.image))]
+    inventory = package.inventory
+    resolved = [replace(row, inf=release_path(row.inf, inventory),
+                        image=release_path(row.image, inventory)) for row in rows]
+    # A partial row stays so the gate can see the missing file.
+    return [row for row in resolved if row.role in ("controller", "bot", "bot-bridge", "uas", "uas-bridge")
+            or row.inf in inventory or row.image in inventory]
 
 
 def drivers(leg, previous=None):
@@ -62,9 +75,9 @@ def _drivers(leg):
             fd("gamepad", r"usb\vid_045e&pid_02d1", "rdcupad", "gamepad", "rdcupadx", "rdcupad.sys"),
         ]
     if leg in ("98se-uas", "xp-upg", "7x64-uas"):
-        rows.append(fd("uas", r"usb\vid_46f4&pid_0003", "rdcuas", "uas", "rdcuas", "rdcuas.sys"))
+        rows.append(core("uas", r"usb\vid_46f4&pid_0003", "rdcuas"))
     if leg == "98se-uas":
-        rows.append(fd("uas-bridge", r"rdcuuas\iosdisk", "rdcuasio", "uas", "rdcuasio", "rdcuasio.pdr"))
+        rows.append(core("uas-bridge", r"rdcuuas\iosdisk", "rdcuasio", ".pdr"))
     if leg == "10x64-restage":
         rows.append(Driver("uas", r"usb\vid_174c&pid_5106", "uaspstor"))
     return rows
@@ -93,7 +106,34 @@ def replacement_files(leg, previous=None):
     return tuple(dict.fromkeys(path for row in roles for path in (row.inf, row.image) if path))
 
 
-def setup_options(leg, previous):
+def previous_route(leg, package):
+    """Keep function-driver selection out of 0.1.1.0 Setup on 98 SE.
+
+    That control can exit 2 while applying its own staged drivers (issue 0063).
+    Use probe binds if the 98se-upg controller INF cannot identify the release.
+    XP uses separate binds for its published MIDI, CDC and gamepad INFs.
+    """
+    if not previous_bindings(leg):
+        # 98se-uas, 7x64-uas and 10x64-restage list no previous binds.
+        return "none"
+    if leg == "xp-upg":
+        return "probe-bind"
+    controller = drivers(leg)[0].inf
+    if package is None or controller not in package.inventory:
+        return "probe-bind"
+    try:
+        version = inf_version(package.read(controller))
+    except UnicodeError:
+        return "probe-bind"
+    match = re.fullmatch(r"[0-9]{1,2}/[0-9]{1,2}/[0-9]{4},([0-9]+(?:\.[0-9]+){3})", version or "")
+    if match is None:
+        return "probe-bind"
+    if match[1] == SETUP_IMAGE_UPDATE_CONTROL:
+        return "control"
+    return "setup-binds"
+
+
+def setup_options(leg, previous, package=None):
     common = f"/yes /nopause /usb /notray /nomfr /noclass /to {INSTALL_FOLDER}"
     choices = {
         "98se-upg": "/storage /nouas /drv:rdcuser /drv:rdcumidi /drv:rdcupad",
@@ -103,8 +143,8 @@ def setup_options(leg, previous):
         "10x64-restage": "",
     }
     if leg == "98se-upg" and previous:
-        # 0.1.1.0's image-apply regression can make Setup exit 2 when
-        # these rows are selected. Establish the previous FD bindings
-        # separately from its media once the core and BOT Setup succeeds.
-        return common + " /storage /nouas"
+        options = common + " /storage /nouas"
+        if previous_route(leg, package) == "setup-binds":
+            options += "".join(f" /drv:{row.service}" for row in previous_bindings(leg, package))
+        return options
     return common + " " + choices[leg]

@@ -1,0 +1,56 @@
+# NT 3.1 full MAC imports, recorded under a level-specific list name.
+# Adapted from rdc-winwdm scripts/imports/wkndis31.sys.allow, commit 905ac1928.
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+hal.dll!KeAcquireSpinLock   all   NT 3.1 HAL export
+hal.dll!KeLowerIrql   all   NT 3.1 HAL export
+hal.dll!KeRaiseIrql   all   NT 3.1 HAL export
+hal.dll!KeReleaseSpinLock   all   NT 3.1 HAL export
+ndis.sys!EthChangeFilterAddresses   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthCreateFilter   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthDeleteFilter   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthDeleteFilterOpenAdapter   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthFilterAdjust   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthFilterIndicateReceive   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthFilterIndicateReceiveComplete   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthNoteFilterOpenAdapter   all   NT 3.1 NDIS.SYS export
+ndis.sys!EthShouldAddressLoopBack   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisAllocateMemory   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisCloseConfiguration   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisCompleteCloseAdapter   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisDeregisterAdapter   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisFreeMemory   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisInitializeTimer   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisInitializeWrapper   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisOpenConfiguration   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisQueryBuffer   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisReadConfiguration   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisRegisterAdapter   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisRegisterMac   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisSetTimer   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisTerminateWrapper   all   NT 3.1 NDIS.SYS export
+ndis.sys!NdisWriteErrorLogEntry   all   NT 3.1 NDIS.SYS export
+ntoskrnl.exe!DbgPrint   all   NT 3.1 kernel export
+ntoskrnl.exe!ExAllocatePool   all   NT 3.1 kernel export
+ntoskrnl.exe!ExFreePool   all   NT 3.1 kernel export
+ntoskrnl.exe!ExQueueWorkItem   all   NT 3.1 kernel export
+ntoskrnl.exe!IoAllocateIrp   all   NT 3.1 kernel export
+ntoskrnl.exe!IoCallDriver   all   NT 3.1 kernel export
+ntoskrnl.exe!IoFreeIrp   all   NT 3.1 kernel export
+ntoskrnl.exe!IoGetDeviceObjectPointer   all   NT 3.1 kernel export
+ntoskrnl.exe!KeCancelTimer   all   NT 3.1 kernel export
+ntoskrnl.exe!KeDelayExecutionThread   all   NT 3.1 kernel export
+ntoskrnl.exe!KeInitializeDpc   all   NT 3.1 kernel export
+ntoskrnl.exe!KeInitializeEvent   all   NT 3.1 kernel export
+ntoskrnl.exe!KeInitializeSpinLock   all   NT 3.1 kernel export
+ntoskrnl.exe!KeInitializeTimer   all   NT 3.1 kernel export
+ntoskrnl.exe!KeQueryTickCount   all   NT 3.1 kernel export
+ntoskrnl.exe!KeQueryTimeIncrement   all   NT 3.1 kernel export
+ntoskrnl.exe!KeSetEvent   all   NT 3.1 kernel export
+ntoskrnl.exe!KeSetTimer   all   NT 3.1 kernel export
+ntoskrnl.exe!KeWaitForSingleObject   all   NT 3.1 kernel export
+ntoskrnl.exe!ObDereferenceObject   all   NT 3.1 kernel export
+ntoskrnl.exe!RtlExtendedIntegerMultiply   all   NT 3.1 kernel export
+ntoskrnl.exe!RtlExtendedLargeIntegerDivide   all   NT 3.1 kernel export
+ntoskrnl.exe!RtlZeroMemory   all   NT 3.1 kernel export

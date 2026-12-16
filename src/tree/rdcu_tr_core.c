@@ -2281,6 +2281,48 @@ static int tr_switch(const char *a, const char *name)
     return (a[0] == '/' || a[0] == '-') && tr_eq(a + 1, name);
 }
 
+TR_U32 tr_snap_share_mode(int envNt, TR_U32 envMajor)
+{
+    /* FILE_SHARE_READ plus FILE_SHARE_DELETE where CreateFile accepts it. */
+    return 0x01UL | (envNt && envMajor >= 4 ? 0x04UL : 0);
+}
+
+/* The window starts a private copy so the worker owns its model. */
+int tr_col_argv_window(int argc, char **argv)
+{
+    return argc == 3 && tr_eq(argv[1], TR_COL_WINDOW_SWITCH) &&
+           argv[2][0] != '\0';
+}
+
+size_t tr_col_result_line(char *line, size_t cap, const char *text)
+{
+    size_t n = 0;
+
+    if (cap < 3) {
+        return 0;
+    }
+    while (*text != '\0' && n < cap - 3) {
+        char c = *text++;
+        line[n++] = c == '\r' || c == '\n' ? ' ' : c;
+    }
+    line[n++] = '\r';
+    line[n++] = '\n';
+    line[n] = '\0';
+    return n;
+}
+
+TR_COL_ARG tr_col_argv_mode(int argc, char **argv)
+{
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (tr_switch(argv[i], "report")) {
+            return TR_COL_ARG_NAMED;
+        }
+    }
+    return TR_COL_ARG_NONE;
+}
+
 int tr_parse_args(int argc, char **argv, TR_OPTS *o, char *err, size_t cap)
 {
     int i;
@@ -2307,7 +2349,9 @@ int tr_parse_args(int argc, char **argv, TR_OPTS *o, char *err, size_t cap)
                 return 1;
             }
             o->Report = 1;
+            o->Collect = 1;
             tr_copy(o->ReportPath, argv[++i], sizeof(o->ReportPath));
+            tr_copy(o->CollectPath, argv[i], sizeof(o->CollectPath));
             alone++;
         } else if (tr_switch(a, "acpi")) {
             if (i + 1 >= argc || argv[i + 1][0] == '\0' ||
@@ -2442,7 +2486,8 @@ int tr_parse_args(int argc, char **argv, TR_OPTS *o, char *err, size_t cap)
                        "[/eject id=<instance id>] [/restart id=<instance "
                        "id>] [/setlevel rdcuxhci=<0-2> rdcuehci=<0-2> "
                        "rdcucm=<0-2>] [/set Name=Value ... [/on <instance "
-                       "id>] [/yes]] [/set /show] [/report <file>] [/acpi <folder>], "
+                       "id>] [/yes]] [/set /show] [/report <file>] "
+                       "[/acpi <folder>], "
                        "or RDCUTR32 /snapshot, /dump or /probe (RDCUTR32 "
                        "/snapshot /? for their help).", a);
             return 1;

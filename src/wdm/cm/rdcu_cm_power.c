@@ -180,10 +180,10 @@ static VOID cmU4Suspend(PCM_NHI nhi)
     ULONG i;
     ULONG n;
 
-    TbtU4Suspend(&nhi->U4);
+    TbtU4Suspend(&nhi->Big->U4);
     n = 0;
     for (i = 0; i < TBT_U4_OBLIGATIONS; i++) {
-        if (nhi->U4.Obligations[i].Used) {
+        if (nhi->Big->U4.Obligations[i].Used) {
             n++;
         }
     }
@@ -236,7 +236,7 @@ VOID CmNhiQuiesce(PCM_NHI nhi)
             CmReenumStop(nhi);
             nhi->ReenumOn = 0;
         }
-        if (CmNhiHwAccess(nhi) && !(nhi->U4On && nhi->U4.Contained)) {
+        if (CmNhiHwAccess(nhi) && !(nhi->U4On && nhi->Big->U4.Contained)) {
             CmNhiUnbind(nhi);
             CmNhiDrainActions(nhi);
             if (CmPowerShutdownConfig((ULONG)nhi->SystemPower,
@@ -283,7 +283,7 @@ VOID CmNhiQuiesce(PCM_NHI nhi)
     if (nhi->U4On) {
         cmU4Suspend(nhi);
     } else {
-        TbtIcmSuspend(&nhi->Icm);
+        TbtIcmSuspend(&nhi->Big->Icm);
         /* Record 22 section 11.1.7 (task 48.35): the ICL row's link
          * controller told of the sleep, with no wake (decision U35), as
          * Linux's pci.c icl_nhi_suspend_noirq does through the firmware;
@@ -325,7 +325,7 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
         /* Record 22 section 7.7 part 5: back in D0, a contained instance
          * is probed at once; an attempt the suspend cancelled starts a
          * new episode with no second outage asked of it. */
-        TbtU4Snapshot(&nhi->U4);
+        TbtU4Snapshot(&nhi->Big->U4);
         CmLogNote(nhi, "u4.recover.snapshot", CmLiveEpisode(&nhi->Live));
     }
     if (!nhi->Suspended || nhi->DevicePower != PowerDeviceD0) {
@@ -339,13 +339,13 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
     CmWpuResumeBegin(nhi);
     CmRirqHwGateOpen(nhi);
     ran = FALSE;
-    if (nhi->U4On && (nhi->U4.Contained || !CmNhiHwAccess(nhi))) {
+    if (nhi->U4On && (nhi->Big->U4.Contained || !CmNhiHwAccess(nhi))) {
         /* Record 22 section 7.7: a contained instance is never restarted
          * - no platform step, no Bus Master write, no ring; a hold the
          * suspend published is released through the failure path
          * (decision U15's order: release, then invalidate), then the
          * driver's containment if it has not run. */
-        TbtU4Contain(&nhi->U4);
+        TbtU4Contain(&nhi->Big->U4);
         nhi->Counters.U4ContainRefused++;
         CmLogNote(nhi, "u4.resume.contained", nhi->Live.State);
         if (nhi->ReenumOn) {
@@ -383,12 +383,12 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
     held = FALSE;
     if (ok && nhi->U4On) {
         ran = TRUE;
-        rc = TbtU4Resume(&nhi->U4);
+        rc = TbtU4Resume(&nhi->Big->U4);
         if (rc == TBT_OK || rc == TBT_E_STATE) {
             /* The router answered the resume (12.8.15.13). */
             CmOscntRouter(nhi);
         }
-        if (rc == TBT_E_STATE && !nhi->U4.Failed) {
+        if (rc == TBT_E_STATE && !nhi->Big->U4.Failed) {
             /* Record 22 section 7.6: the domain runs, but an obligation
              * was not met (a port HELD, a budget spent): the hold is
              * released by the failure path, nothing is torn down. */
@@ -397,7 +397,7 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
             held = TRUE;
         } else if (rc != TBT_OK) {
             CmLogNote(nhi, "cm.resume-failed", (ULONG)(-rc));
-            CmLogNote(nhi, "u4.inert-reason", nhi->U4.InertReason);
+            CmLogNote(nhi, "u4.inert-reason", nhi->Big->U4.InertReason);
             ok = FALSE;
         } else if (nhi->ReenumOn) {
             /* Record 22 section 11.1.14 (task 49.11): every obligation
@@ -422,7 +422,7 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
             lost = TRUE;
             /* The core at once, so nothing it rebuilt is published (UP)
              * by the take below; the driver's half after the release. */
-            TbtU4Contain(&nhi->U4);
+            TbtU4Contain(&nhi->Big->U4);
             if (ok) {
                 CmLogNote(nhi, "cm.resume-failed", v);
                 ok = FALSE;
@@ -432,7 +432,7 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
             (VOID)CmLiveArm(&nhi->Live, v, nhi->Host.NowMs(nhi));
         }
     } else if (ok) {
-        rc = TbtIcmResume(&nhi->Icm);
+        rc = TbtIcmResume(&nhi->Big->Icm);
         if (rc != TBT_OK) {
             CmLogNote(nhi, "cm.resume-failed", (ULONG)(-rc));
             ok = FALSE;
@@ -442,15 +442,15 @@ BOOLEAN CmNhiReinit(PCM_NHI nhi)
              * resumed table's UPs discarded and every entry gone - before
              * the holds are released and anything is drained. */
             CmLogNote(nhi, "cm.resume-failed", 0x100UL);
-            TbtIcmUnbind(&nhi->Icm);
-            TbtIcmLost(&nhi->Icm);
+            TbtIcmUnbind(&nhi->Big->Icm);
+            TbtIcmLost(&nhi->Big->Icm);
             if (nhi->ReenumOn) {
                 /* The drain below is the loss's (CmReenumLossBegin); the
                  * CONTROLLER_UNAVAILABLE request follows it. */
                 CmReenumLossBegin(nhi);
                 lost = TRUE;
             }
-            nhi->Icm.Failed = TRUE;
+            nhi->Big->Icm.Failed = TRUE;
             ok = FALSE;
         }
     }

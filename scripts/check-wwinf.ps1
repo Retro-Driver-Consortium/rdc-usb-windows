@@ -94,7 +94,6 @@ $name83 = '^[A-Za-z0-9_\-~!#$%&@^]{1,8}(\.[A-Za-z0-9_\-~!#$%&@^]{1,3})?$'
 $busInfs = [ordered]@{
     "src\wdm\rdcuxhcw.inf"      = @{ Pair = "src\wdm\rdcuxhci.inf";      Extra = @() }
     "src\wdm\ehci\rdcuehcw.inf" = @{ Pair = "src\wdm\ehci\rdcuehci.inf"; Extra = @("PCI\CC_0C0300", "PCI\CC_0C0310", "USB\RDCUUHCI_ROOT_HUB", "USB\RDCUOHCI_ROOT_HUB", "PCI\VEN_1033&DEV_00E0", "PCI\VEN_1106&DEV_3104", "PCI\VEN_8086&DEV_24CD", "PCI\VEN_8086&DEV_293A", "PCI\VEN_8086&DEV_293C") }
-    "src\wdm\net\rdcunetw.inf" = @{ Pair = "src\wdm\net\rdcunet.inf"; Extra = @() }
     "src\wdm\cm\rdcucmw.inf"    = @{ Pair = "src\wdm\cm\rdcucm.inf";     Extra = @() }
 }
 
@@ -281,11 +280,24 @@ function Test-WwInf {
     $image = $null
     $only95 = $FileName -in @("rdcuau95.inf", "rdcumd95.inf")
     $storageUnit = $FileName -ieq "rdcumsiw.inf"
-    $preinstalled95 = -not $Bus -or $FileName -ieq "rdcunetw.inf"
+    $preinstalled95 = -not $Bus
     if ($FileName -notmatch $name83) { $errs.Add("the file name is not within 8.3") }
     if ($Text -match '(?i)\*ntkern') { $errs.Add("it names *NTKERN, Windows 98's loader; these systems' is *WDMKIT") }
     Test-IdText $Text $errs
     $s = Read-Inf $Text
+    if ($FileName -ieq "rdcuehcw.inf") {
+        $irqSettings = @{
+            "Ehci.Settings.AddReg" = '0x00010003\s*,\s*0'
+            "Ehci.Settings95.AddReg" = '3\s*,\s*00\s*,\s*00\s*,\s*00\s*,\s*00'
+        }
+        foreach ($name in $irqSettings.Keys) {
+            $rows = @(@($s[$name]) -match '^(?:HKR|HKLM)\s*,[^,]*,\s*"?RdcUsbInterruptMode"?\s*(,|$)')
+            $write = '^HKR\s*,\s*,\s*"?RdcUsbInterruptMode"?\s*,\s*' + $irqSettings[$name] + '$'
+            if ($rows.Count -ne 1 -or $rows[0] -notmatch $write) {
+                $errs.Add("[$name] must write RdcUsbInterruptMode once as 0 in the system's registry format")
+            }
+        }
+    }
 
     $sig = @(Get-Values $s "version" "Signature")
     if ($sig.Count -ne 1 -or $sig[0].Trim('"') -ine '$CHICAGO$') { $errs.Add("[Version] has no Signature `$CHICAGO`$") }
@@ -388,7 +400,6 @@ function Test-WwInf {
                 elseif (-not $idInst.ContainsKey($idU)) { $idInst[$idU] = $inst }
                 if ($Bus) {
                     if ($f[$i] -match '^(?i)PCI\\\S+$') { $pciBound[$inst] = $true }
-                    elseif ($image -ieq 'rdcunet.sys' -and $f[$i] -ceq 'RDCUCM\TBNET') { }
                     elseif ($f[$i] -match '^(?i)USB\\RDCU\S+$') { $childBound[$inst] = $true }
                     else { $errs.Add("[$m] id '$($f[$i])' is neither a PCI id nor this project's own child id (USB\RDCU...)") }
                 } elseif ($f[$i] -notmatch '^(?i)USB\\\S+$') { $errs.Add("[$m] id '$($f[$i])' is not a USB\ id") }
@@ -579,11 +590,6 @@ function Test-WwInf {
                 $seen[$key] = $true
                 $a = Get-HkrValues $s $t.Mine -Win95:($t.On -eq "Windows 95")
                 $b = Get-HkrValues $p $t.Theirs
-                if ($image -ieq "rdcunet.sys") {
-                    # The hosted translator owns native network binding keys.
-                    foreach ($v in @($a.Keys)) { if ($v -notmatch '^\\rdcusb') { $a.Remove($v) } }
-                    foreach ($v in @($b.Keys)) { if ($v -notmatch '^\\rdcusb') { $b.Remove($v) } }
-                }
                 foreach ($k in @($b.Keys | Sort-Object)) {
                     if (-not $a.ContainsKey($k)) { $errs.Add("[$($t.Mine)] on $($t.On) does not write $k, which ${PairName}'s [$($t.Theirs)] writes on $($t.There)") }
                     elseif ($a[$k] -ne $b[$k]) { $errs.Add("[$($t.Mine)] on $($t.On) writes $k as $($a[$k]), ${PairName}'s [$($t.Theirs)] on $($t.There) as $($b[$k])") }

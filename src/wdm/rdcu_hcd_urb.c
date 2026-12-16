@@ -776,7 +776,8 @@ LONG HcdUrbIoRequest(PVOID urbv, PHCD_IO_REQUEST req)
  * and the controller lock by HcdIoSubmit (rdcu_hcd_io.c). */
 static NTSTATUS hcdTransferParsed(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
                                   PIRP irp, PURB urb,
-                                  const HCD_IO_REQUEST *req)
+                                  const HCD_IO_REQUEST *req,
+                                  const XHCI_XSTAT_STAMP *dispatch)
 {
     PHCD_USB_DEVICE dev;
 
@@ -784,14 +785,15 @@ static NTSTATUS hcdTransferParsed(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
     if (dev == NULL) {
         return hcdGoneLater(pdo, irp, urb);
     }
-    return HcdIoSubmit(hc, dev, pdo, irp, urb, req);
+    return HcdIoSubmit(hc, dev, pdo, irp, urb, req, dispatch);
 }
 
 /* A control, bulk, interrupt or isochronous URB at a PDO that is not a
  * function's: parsed (HcdUrbIoRequest), then submitted or refused. IRQL:
  * <= DISPATCH_LEVEL, no lock held; its one caller is hcdSubmitUrb. */
 static NTSTATUS hcdTransferUrb(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
-                               PIRP irp, PURB urb)
+                               PIRP irp, PURB urb,
+                               const XHCI_XSTAT_STAMP *dispatch)
 {
     HCD_IO_REQUEST req;
     LONG usbd;
@@ -805,7 +807,7 @@ static NTSTATUS hcdTransferUrb(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
         }
         return hcdUrbComplete(irp, urb, usbd, STATUS_INVALID_PARAMETER);
     }
-    return hcdTransferParsed(pdo, hc, irp, urb, &req);
+    return hcdTransferParsed(pdo, hc, irp, urb, &req, dispatch);
 }
 
 /*
@@ -1083,7 +1085,7 @@ static NTSTATUS hcdFunctionControl(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
                            ((ULONG)req.Setup[3] << 8) | req.Setup[2]);
         return HcdIoRefuseLater(pdo, irp, urb, USBD_STATUS_INVALID_PARAMETER);
     }
-    return hcdTransferParsed(pdo, hc, irp, urb, &req);
+    return hcdTransferParsed(pdo, hc, irp, urb, &req, NULL);
 }
 
 #if defined(XHCI_FLAVOUR_QEMU)
@@ -1314,11 +1316,19 @@ static NTSTATUS hcdSubmitUrb(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
     KIRQL lockIrql;
     PHCD_USB_DEVICE dev;
     NTSTATUS status;
+    XHCI_XSTAT_STAMP entered;
+    const XHCI_XSTAT_STAMP *dispatch;
 
     if (urb == NULL) {
         return HcdCompleteIrp(irp, STATUS_INVALID_PARAMETER, 0);
     }
     function = urb->UrbHeader.Function;
+    dispatch = NULL;
+    if (hc != NULL && hc->PerfEnabled &&
+        function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER) {
+        HcdTscStamp(&entered);
+        dispatch = &entered;
+    }
     if (function < HCD_URB_FUNCTIONS) {
         if (InterlockedIncrement(&hcdUrbSeen[function]) == 1) {
             XHCI_DBG_VALUE("hcd: first URB of function", function);
@@ -1423,7 +1433,7 @@ static NTSTATUS hcdSubmitUrb(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
     if (hcdIsControl(function) ||
         function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER ||
         function == URB_FUNCTION_ISOCH_TRANSFER) {
-        return hcdTransferUrb(pdo, hc, irp, urb);
+        return hcdTransferUrb(pdo, hc, irp, urb, dispatch);
     }
     switch (function) {
     case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:

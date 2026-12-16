@@ -36,10 +36,10 @@ Each object disassembled by `wdis`, against the reference's, in both flavours:
 | Object | Result |
 |---|---|
 | `rdcu_pfw_scan`, `rdcu_pfw_line`, `rdcu_pfw_io`, `rdcu_pfw_ids` | the listing the same, byte for byte, but for the module's name |
-| `rdcu_pfw_data` | the same but for the module's name, the stamp, the DDB's name and the exported name |
-| `rdcu_pfw` | the instructions the same, in the same order (219 release, 410 test; the labels, which number the strings, masked); the strings renamed, and placed in another order by the compiler |
+| `rdcu_pfw_data` | the same but for the module's name, the stamp, the DDB's name and the exported name; the DDB now also points at the mailbox |
+| `rdcu_pfw` | the instructions the same, in the same order (219 release, 410 test; the labels, which number the strings, masked); the strings renamed, and placed in another order by the compiler. The current listing also includes the mailbox initialization call |
 
-So the code is xHCI98's and only the names and the version differ.
+The initial comparison above records the arrival. Later link and mailbox changes are recorded below.
 
 ## A check is shown to stop the build (B4)
 
@@ -218,3 +218,26 @@ request. The shutdown stall did not recur in r8.
 Earlier ME attempts with a VxD stopped on rig issues involving wizard
 templates or the ME install batch, before a complete image reading.
 The earlier r6 no-VxD control passed with a different rig manifest.
+
+## Resident mailbox callbacks
+
+Built both flavours with Open Watcom 2 and the Windows 98 SE DDK's
+`LINK.EXE` 5.12 using `scripts/build-pfw.ps1`. Both passed the link,
+port, and image checks with zero build warnings.
+
+| Flavour | Image bytes | SHA-256 | REL32 references | LE fixups |
+|---|---:|---|---:|---:|
+| Release | 12,957 | `624acce9573b90d8de8195bc7695f449044a9a67936d4788517cdef1d3706fa5` | 55 | 65 |
+| QEMU | 14,493 | `ce318cd9b3e1f19ea97806c721aa9d17ab473f0a899e9058cf0488f76000c6e5` | 55 | 120 |
+
+In both images the DDB reference at 2Ch points to object 2, offset BE4h.
+The 464-byte mailbox starts there and the 140-byte forwarding table
+starts at DB4h. Its header lies in the same page as the last mailbox
+byte. The Watcom disassembly shows all four entry points pop their
+stdcall arguments, pass the real callback arguments on the stack, and
+use locked increment and decrement instructions for the active count.
+
+The 32-bit GCC and MSVC 6 host suites exercised layout, callback
+forwarding and a detach between the increment and second attachment
+check. The fake publisher also called Receive after the claimant
+orphaned the slot and freed the edge. These were host readings.

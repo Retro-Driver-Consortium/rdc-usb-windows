@@ -1,0 +1,2 @@
+# Native NT kernel, HAL and NDIS exports for the NT 3.50 miniport.
+rdcunet.sys-nt3-x86.allow   NT 3.5

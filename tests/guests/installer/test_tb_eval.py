@@ -7,11 +7,14 @@ library only.
   python test_tb_eval.py
 """
 
+import argparse
 import contextlib
 import io
 import os
+from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -996,6 +999,46 @@ class Guest(unittest.TestCase):
             self.assertEqual(b.count(b'\n'), b.count(b'\r\n'), f)
 
 
+class HostedConnectionManager(unittest.TestCase):
+    def test_older_media_keep_cm_without_a_networking_folder(self):
+        import inst_ntw
+        import inst_w95
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / 'package'
+            sources = {
+                '95/cm/rdcucmw.inf', '95/cm/rdcucm.sys', '95/cm/tbnet/obsolete.inf',
+                'nt3-4/cm/rdcucmw.inf', 'nt3-4/cm/rdcucm.sys',
+                'nt3-4/cm/rdcucmf.inx', 'nt3-4/cm/tbnet/obsolete.inf',
+                'nt3-4/rdcuxhci.sys', 'nt3-4/rdcuxhcw.inf',
+                'nt3-4/rdcuehci.sys', 'nt3-4/rdcuehcw.inf',
+                'nt3-4/rdcuusbd.sys', 'tools/rdcuinst/RDCUINST.EXE',
+            }
+            for rel in sources:
+                path = pkg / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'fixture')
+            kit = root / 'kit' / 'SETUP.EXE'
+            kit.parent.mkdir()
+            kit.write_bytes(b'fixture')
+            medium, _ = inst_ntw.media(
+                argparse.Namespace(pkg=str(pkg), wwdm_setup=str(kit)), 'j1t', str(root / 'nt'))
+            nt_cm = Path(medium) / 'PKG/NT3-4/CM'
+            self.assertEqual({p.name for p in nt_cm.iterdir()},
+                             {'RDCUCMW.INF', 'RDCUCM.SYS', 'RDCUCMF.INX'})
+            self.assertIn('95\\cm', inst_w95.medium_subs(str(pkg)))
+            self.assertNotIn('95\\cm\\tbnet', inst_w95.medium_subs(str(pkg)))
+
+    def test_older_thunderbolt_legs_request_cm(self):
+        import inst_ntw
+        import inst_w95
+
+        for command in (inst_ntw.run_cmd('j1t', 1), inst_w95.go_bat('t1')):
+            self.assertIn('/thunderbolt /yes', command)
+            self.assertNotIn('/tbnet', command)
+
+
 class Switches(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, os.path.join(HERE, '..', 'rdcu-nt'))
@@ -1101,6 +1144,164 @@ class Switches(unittest.TestCase):
         base = ['--guest', '98se', '--base', 'b', '--package', 'p', '--e0cm', 'e', '--work', 'w', '--port', '1']
         self.refused(tb_9x, base + ['--tb', 'pkg', '--tbnet'])
         self.refused(tb_9x, base)
+
+
+class HostedNetworkingUpgrade(unittest.TestCase):
+    def assert_checks(self, checks, failing=None):
+        failed = [name for name, passed in checks if not passed]
+        if failing is None:
+            self.assertEqual(failed, [])
+        else:
+            self.assertTrue(any(failing in name for name in failed), failed)
+
+    def test_win95_upgrade_evidence_and_leftovers(self):
+        import inst_w95 as rig
+
+        node = rig.NET_ENUM + r"\RDCUTEST"
+        driver = rig.NET_CLASS + r"\9876"
+        cm_key = rig.SERVICES_KEY + r"\Class\System\0001"
+        inst = r"PCI\VEN_106B&DEV_003F\BUS_00&DEV_05&FUNC_00"
+        net_value = '"rdcusbcMneT"=dword:00000001\n'
+        enum = "REGEDIT4\n[%s]\n" % rig.ENUM_KEY
+        services = "REGEDIT4\n[%s]\n[%s]\n[%s]\n" % (rig.SERVICES_KEY, rig.NET_CLASS, cm_key)
+        old_enum = enum + '[%s]\n"HardwareID"="RDCUCM\\\\TBNET"\n"Driver"="Net\\\\9876"\n' % node
+        ledgers = {
+            "1-ver": "Windows 95. [Version 4.00.1111]",
+            "1-previnstall-text": "  [x] Thunderbolt networking",
+            "B-drivers": "RDCUNET SYS\nRDCUCM SYS",
+            "B-other": "RDCUNETW INF",
+            "B-svc": services + "[%s]\n%s[%s]\n" % (rig.RDCUSB_KEY, net_value, driver),
+            "B-enum": old_enum,
+            "2-enum": enum,
+            "2-svc": services,
+            "2-upgrade-text": ("USB host controllers (Windows 95, under rdc-winwdm):\n"
+                               "  [x] Thunderbolt / USB4\n"
+                               "C:\\WINDOWS\\INF\\OTHER\\RDCUNETW.INF: removed\n"
+                               "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCUNET.SYS: removed\n"
+                               "HKLM\\Services\\RdcUsb\\RdcUsbCmNet: the saved value was deleted.\n"),
+            "3-drivers": "RDCUCM SYS",
+            "3-other": "Directory of C:\\WINDOWS\\INF\\OTHER\nRDCUCMW INF",
+            "3-inf": "Directory of C:\\WINDOWS\\INF\nUSB INF",
+            "3-svc": services,
+            "3-enum": enum,
+        }
+        pci = ('REGEDIT4\n\n[%s\\PCI]\n\n[%s\\%s]\n"Driver"="USB\\\\0000"\n'
+               % (rig.ENUM_KEY, rig.ENUM_KEY, inst))
+        cls = ('REGEDIT4\n\n[%s\\Class\\USB]\n\n[%s\\Class\\USB\\0000]\n'
+               '"DevLoader"="*WDMKIT"\n"NTMPDriver"="rdcuehci.sys"\n'
+               % (rig.SERVICES_KEY, rig.SERVICES_KEY))
+        mutations = [
+            ("3-pci", None, "after restart: the OHCI controller is served"),
+            ("3-cls", None, "after restart: the OHCI controller is served"),
+            ("3-drivers", "\nrdcunet.sys", "rdcunet.sys gone"),
+            ("3-inf", "\nRDCUNETW INF", "rdcunetw.inf gone"),
+            ("3-other", "\nRDCUNETW INF", "rdcunetw.inf gone"),
+            ("2-svc", net_value, "networking is off"),
+            ("3-svc", net_value, "networking is off"),
+            ("3-svc", net_value.replace("dword:00000001", "hex:01,00,00,00"), "networking is off"),
+            ("3-svc", "[%s]\n%s" % (rig.RDCUSB_KEY, net_value), "networking is off"),
+            ("2-enum", old_enum, "devnodes gone"),
+            ("3-enum", old_enum, "devnodes gone"),
+            ("3-svc", "[%s]\n" % driver, "linked Class\\Net keys gone"),
+            ("2-upgrade-text", "\n  [x] Thunderbolt networking", "omit the networking choice"),
+            ("B-drivers", None, "before upgrade: previous miniport"),
+            ("3-svc", None, "networking is off"),
+            ("2-upgrade-text", None, "console reports removal"),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            run = Path(work)
+            (run / "start3-debugcon.log").write_text(
+                "WINWDM PnP: %s: START_DEVICE 00000000\n" % inst, encoding="ascii")
+
+            def judge(values, restart="3"):
+                for n in range(1, 4):
+                    packets = {"%d-dyn" % n: "REGEDIT4", "%d-pci" % n: pci,
+                               "%d-cls" % n: cls, "%d-other" % n: "Directory of X",
+                               "%d-drivers" % n: "RDCUCM SYS"}
+                    packets.update({k: v for k, v in values.items() if k.startswith(str(n) + "-") or
+                                    n == 2 and k.startswith("B-")})
+                    if n == 1:
+                        packets["0-reg-wdmkit"] = '"StaticVxD"="WINWDM.386"'
+                    serial = ["RD START %d end u1" % n]
+                    serial += ["RD EXIT 1 previnstall 3"] if n == 1 else []
+                    serial += ["RD EXIT 2 upgrade " + restart] if n == 2 else []
+                    serial += ["RD LOG-BEGIN %s\n%s\nRD LOG-END %s" % (k, v, k)
+                               for k, v in packets.items() if v is not None]
+                    (run / ("start%d-serial.log" % n)).write_text("\n".join(serial) + "\n", encoding="ascii")
+                return rig.checks("u1", work)[0]
+
+            self.assert_checks(judge(ledgers))
+            zero = net_value.replace("dword:00000001", "dword:00000000")
+            binary_zero = zero.replace("dword:00000000", "hex:00,00,00,00")
+            self.assert_checks(judge(dict(ledgers, **{
+                "2-svc": services + binary_zero,
+                "3-svc": services + binary_zero + "[%s]\n%s" % (rig.RDCUSB_KEY, zero),
+            })))
+            self.assert_checks(judge(ledgers, restart="0"), "requested a restart")
+            for key, extra, failing in mutations:
+                with self.subTest(key=key, extra=extra):
+                    changed = dict(ledgers)
+                    changed[key] = changed[key] + extra if extra is not None else None
+                    self.assert_checks(judge(changed), failing)
+
+    def test_nt_upgrade_evidence_and_leftovers(self):
+        import inst_ntw as rig
+
+        root = rig.O.HOST_KEY
+        cm = root + r"\Drivers\rdcucm"
+        net = root + r"\Drivers\rdcunet"
+        addreg = cm + r"\AddReg\PCI\Driver"
+        other_addreg = cm + r"\AddReg\OTHER\Driver"
+        val = '"rDcUsBcMnEt"=dword:00000001\n'
+        installed = "REGEDIT4\n[%s]\n[%s]\n" % (root, cm)
+        old = installed + "[%s]\n[%s\\Parameters]\n%s[%s]\n%s[%s]\n%s" % (
+            net, cm, val, addreg, val, rig.RDCUSB_KEY, val)
+        listing = "10/02/00  11:49a           123,456 "
+        first = {"DONE": "DONE", "WWSETX": "0", "INSTX": "0"}
+        second = {"DONE": "DONE", "UPGX": "0", "SERVICES": old,
+                  "DRIVERS": listing + "rdcunet.sys\n", "OLD": listing + "rdcunetw.inf\n"}
+        third = {"DONE": "DONE", "SERVICES": installed, "OLD": "File Not Found",
+                 "NEW": listing + "rdcuwwnt.txt\n       1 File(s)\n",
+                 "DRIVERS": listing + "rdcucm.sys\n",
+                 "RDCUSB": 'REGEDIT4\n[%s]\n"InstallDir"="C:\\\\RDCNEW"\n' % rig.SW,
+                 "START4X": "0", "TREE4X": "0",
+                 "TREE4": "1 started rdcuxhci %s\\1\n" % rig.XHCI_CTL["pci"]}
+        mutations = [
+            ("DRIVERS", listing + "rdcunet.sys\n", "rdcunet.sys gone"),
+            ("OLD", "\n" + listing + "rdcunetw.inf\n", "rdcunetw.inf gone"),
+            ("NEW", listing + "rdcunetw.inf\n", "rdcunetw.inf gone"),
+            ("SERVICES", "[%s]\n" % net, "rdcunet key gone"),
+            ("SERVICES", "[%s\\Parameters]\n%s" % (cm, val), "networking is off"),
+            ("SERVICES", "[%s]\n%s" % (addreg, val), "networking is off"),
+            ("SERVICES", "[%s]\n%s" % (rig.RDCUSB_KEY, val), "networking is off"),
+            ("SERVICES", None, "networking is off"),
+            ("TREE4", None, "HOSTCTL tree shows"),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            for n in range(1, 4):
+                (Path(work) / ("floppy%d" % n)).mkdir()
+
+            def judge(after):
+                for n, values in enumerate((first, second, after), 1):
+                    out = Path(work) / ("floppy%d" % n)
+                    for name, value in values.items():
+                        (out / (name + ".TXT")).write_text(value or "", encoding="ascii")
+                return rig.checks("uj1", work)[0]
+
+            self.assert_checks(judge(third))
+            zero = val.replace("dword:00000001", "dword:00000000")
+            disabled = installed + "[%s\\Parameters]\n%s[%s]\n%s" % (cm, zero, addreg, zero)
+            self.assert_checks(judge(dict(third, SERVICES=disabled)))
+            self.assert_checks(judge(dict(third, SERVICES=disabled + "[%s]\n%s" % (rig.RDCUSB_KEY, zero))))
+            self.assert_checks(judge(dict(third, SERVICES=disabled + "[%s]\n%s" % (other_addreg, val))),
+                               "networking is off")
+            for key, extra, failing in mutations:
+                with self.subTest(key=key, extra=extra):
+                    changed = dict(third)
+                    changed[key] = changed[key] + extra if extra is not None else None
+                    self.assert_checks(judge(changed), failing)
+            second["SERVICES"] = installed
+            self.assert_checks(judge(third), "before upgrade: the RdcUsbCmNet")
 
 
 if __name__ == '__main__':

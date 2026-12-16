@@ -29,8 +29,10 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import qemuguest as q          # noqa: E402
 import screens                 # noqa: E402
+from rigcore import sfr, tree_report        # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUEST_DIR = os.path.join(HERE, 'guest')
@@ -359,6 +361,11 @@ class Reading(object):
         if getattr(self.a, 'flap_read', False):
             with open(os.path.join(m, 'FLAP.TXT'), 'w') as f:
                 f.write('flap' + chr(10))
+        if getattr(self.a, 'fail_start', False):
+            # Design record 0261: RLEG.CMD arms RFAIL.REG after the install
+            # and reads the start-failure record at the next start.
+            with open(os.path.join(m, 'FAILSTART.TXT'), 'w') as f:
+                f.write('failstart' + chr(10))
         if getattr(self.a, 'disable_read', False):
             with open(os.path.join(m, 'DISABLE.TXT'), 'w') as f:
                 f.write('disable' + chr(10))
@@ -1068,7 +1075,7 @@ class Reading(object):
         }
         rep = logs.get('report-boot')
         if rep:
-            notes = interrupt_notes(rep)
+            notes = interrupt_notes(tree_report.xhci_log_text(rep))
             if notes:
                 intr.append(('report-boot', notes))
         rec['interrupt'] = intr
@@ -1131,6 +1138,82 @@ def route_state(data):
     owners = re.findall(rb'usb_ehci_mux port 0 -> (partner|ehci)', data)
     return (int(writes[-1], 16) & 1 if writes else None,
             owners[-1] if owners else None)
+
+
+REPORT_END = 'End of the report.'
+LOG_POINTER = 'The driver log is in the USB host controllers part above.'
+
+
+def report_parts(text):
+    """Read the head, controllers and tree around the ordered section headings."""
+    m = re.match(r"(?ms)\A(.*?)^USB host controllers \(\d+\)\r?\n(.*?)"
+                 r"^Setup's log\r?\n.*?^The device tree\r?\n(.*)", text)
+    return m.groups() if m else ('', '', '')
+
+
+def complete_report(text):
+    return text.rstrip('\r\n').splitlines()[-1:] == [REPORT_END]
+
+
+def report_title(head):
+    return re.match(r'^RDC USB Tree [^\r\n]+ - report\r?\n', head) is not None
+
+
+def failed_report_missing(text):
+    head, controllers, tree = report_parts(text)
+    missing = [w for part, words in (
+        (controllers, ('Problem code:  10', 'Resources:', 'Start failure: another step of the start failed.',
+                       'RdcUsbQemuStartFailLate', 'rdcuxhci driver log',
+                       'The log cannot be read while the controller is not started')),
+        (tree, ('(rdcuxhci)  not started (Code 10)', 'Driver log (rdcuxhci)', LOG_POINTER)),
+    ) for w in words if w not in part]
+    if not report_title(head):
+        missing.append('report head or ordered section headings')
+    if 'Made by: /report' not in head.splitlines():
+        missing.append('Made by: /report')
+    if not complete_report(text):
+        missing.append(REPORT_END)
+    return missing
+
+
+def check_fail_start(r, tree):
+    """Design record 0261: the record in the controller's driver key read
+    whole from rdcudev's dump, field by field, the failed one and then the
+    cleared one; with the Tree, both reports made, the first listing the
+    controller as not started with the record, the second listing it
+    running. The failures, as host check lines."""
+    logs = r.logs()
+    lines = r.all_lines()
+    ver = sfr.repo_version(os.path.join(HERE, '..', '..', '..'))
+    out = []
+    bad = sfr.check_failed_test(sfr.parse(sfr.from_rdcudev(logs.get('ctrl-failstart', ''))), ver)
+    if bad:
+        out.append('HOST CHECK failstart record: %s' % '; '.join(bad))
+    bad = sfr.check_cleared(sfr.parse(sfr.from_rdcudev(logs.get('ctrl-failstart-cleared', ''))), ver)
+    if bad:
+        out.append('HOST CHECK failstart cleared record: %s' % '; '.join(bad))
+    if tree:
+        for tag in ('report-failstart', 'collect-failstart'):
+            miss = failed_report_missing(logs.get(tag, ''))
+            if miss:
+                out.append('HOST CHECK %s: %s' % (tag, '; '.join(miss)))
+        for tag in ('report-failstart', 'report-failstart-cleared', 'collect-failstart'):
+            if 'R EXIT %s 0' % tag not in lines:
+                out.append('HOST CHECK %s: the Tree did not end 0' % tag)
+        rep = logs.get('report-failstart-cleared', '')
+        head, controllers, device_tree = report_parts(rep)
+        if (not report_title(head) or 'Made by: /report' not in head.splitlines() or not complete_report(rep) or
+                'rdcuxhci driver log' not in controllers or '(rdcuxhci)  not started' in device_tree or
+                any(w not in device_tree for w in ('Driver log (rdcuxhci)', LOG_POINTER, 'Root hub'))):
+            out.append('HOST CHECK report-failstart-cleared: missing complete report of the running controller')
+        for name in ('failstart-login-nofile', 'failstart-cleared-nofile', 'failstart-collect-refused'):
+            if 'R CHECK %s PASS' % name not in lines or 'R CHECK %s FAIL' % name in lines:
+                out.append('HOST CHECK %s not passed' % name)
+        exits = [line for line in lines if line.startswith('R EXIT collect-refused ')]
+        if (len(exits) != 1 or not re.fullmatch(r'R EXIT collect-refused -?[1-9][0-9]*', exits[0]) or
+                'Unknown switch' not in logs.get('collect-refused', '')):
+            out.append('HOST CHECK failstart-collect-refused: expected Unknown switch and a nonzero exit')
+    return out
 
 
 def check_route_action(r, action):
@@ -1217,8 +1300,8 @@ def main():
                     help="a driver-key value set in the medium's rdcuxhci.inf (repeatable), e.g. "
                          "RdcUsbInterruptMode=4; the catalog no longer covers the INF")
     ap.add_argument('--tree', metavar='RDCUTR32.EXE',
-                    help="the USB Tree put on the medium; phase 2 sends its /report (the driver log) as report-boot, "
-                         "which --expect-delivery reads beside port 0xE9")
+                    help="the USB Tree put on the medium; phase 2 sends its /report as report-boot; "
+                         "--expect-delivery reads its controllers part beside port 0xE9")
     ap.add_argument('--expect-delivery', choices=sorted(DELIVERY) + ['refused'],
                     help="the interrupt delivery every start after the install must log on port 0xE9 "
                          "(intr.delivery); needs the qemu flavour and RdcUsbLogDebugView=1")
@@ -1232,6 +1315,15 @@ def main():
     ap.add_argument('--renesas-device', choices=('0014', '0015'), default='0014')
     ap.add_argument('--route-action', choices=('disable', 'remove', 'shutdown', 'failed-start'),
                     help='read the Intel fixture around one controller lifecycle action')
+    ap.add_argument('--unsigned-package', dest='unsigned_package', action='store_true',
+                    help='a package with no catalog or certificate (XP, whose set-up start sets unsigned drivers '
+                         'to be installed): <package>\\x86 holds the build\'s rdcuxhci.inf, rdcuxhci.sys and '
+                         'rdcuhlpr.sys as out\\wdm\\x86\\<flavour> gives them')
+    ap.add_argument('--fail-start', action='store_true',
+                    help="the test build's late start fault (RFAIL.REG) armed after the install: the controller "
+                         "at Code 10, its RdcUsbStartFailure record and, with --tree, the Tree's report; then "
+                         "the fault off, the controller disabled and enabled, and the record cleared "
+                         "(RLEG.CMD, :failstart; design record 0261). Needs the qemu flavour's package")
     ap.add_argument('--disable-read', action='store_true',
                     help="phase 2 reads the controller's and root hub's Device Manager status with nothing, "
                          "a stick and a keyboard attached, and does Disable then Enable (RLEG.CMD, :dis)")
@@ -1242,6 +1334,11 @@ def main():
                     help="phase 2 runs a full-speed mouse that reconnects every 0.3 s and reads the tree, the "
                          "Tree's report and the driver's log through it, then a normal replug (RLEG.CMD, :flap)")
     a = ap.parse_args()
+    if a.unsigned_package and a.guest != 'xp':
+        ap.error('--unsigned-package is for the XP guest, whose set-up start sets the signing policy to Ignore')
+    if a.fail_start and (a.route_action or a.disable_read or a.flap_read or a.renesas or a.setup_only):
+        ap.error('--fail-start stands alone: no --route-action, --disable-read, --flap-read, --renesas '
+                 'or --setup-only')
     if a.route_action:
         if a.usb3_hub:
             ap.error('--route-action cannot be combined with --usb3-hub (it redirects the route trace)')
@@ -1302,6 +1399,24 @@ def main():
         r.note('route %s: %s' % (a.route_action, route))
         if not all(route['checks'].values()):
             fails.append('HOST CHECK Intel route action FAIL')
+    if a.fail_start:
+        # Design record 0261: the leg's own end and every check it makes, so
+        # no other phase's end passes it.
+        lines = r.all_lines()
+        want = ['failstart-code10', 'failstart-record', 'failstart-record-head', 'failstart-record-step',
+                'failstart-record-text', 'failstart-restarted', 'failstart-record-cleared']
+        if a.tree:
+            want += ['failstart-tree-listed', 'failstart-tree-record', 'failstart-tree-detail',
+                     'failstart-tree-cleared-report', 'failstart-tree-running',
+                     'failstart-collect-made',
+                     'failstart-collect-code', 'failstart-collect-record', 'failstart-collect-setup',
+                     'failstart-collect-report', 'failstart-collect-pointer', 'failstart-collect-end']
+        if 'R END failstart' not in lines:
+            fails.append('HOST CHECK failstart end not seen')
+        for name in want:
+            if 'R CHECK %s PASS' % name not in lines:
+                fails.append('HOST CHECK %s not passed' % name)
+        fails += check_fail_start(r, bool(a.tree))
     if a.renesas and record.get('renesas_check', ['FAIL'])[0] != 'PASS':
         fails.append('HOST CHECK Renesas FAIL')
     if fails:

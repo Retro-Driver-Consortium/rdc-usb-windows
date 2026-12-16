@@ -567,7 +567,9 @@ VOID CmQueryOpen(PCM_NHI nhi)
     ULONG i;
     NTSTATUS status;
 
-    if (nhi->QueryDev != NULL) {
+    /* This endpoint requires a device name and a DOS link, so skip it
+     * when running under rdc-winwdm's VMM host. */
+    if (CmVmmHosted || nhi->QueryDev != NULL) {
         return;
     }
     cmQEpoch(&nhi->QueryEpochLo, &nhi->QueryEpochHi);
@@ -599,9 +601,9 @@ VOID CmQueryOpen(PCM_NHI nhi)
         KeInitializeSpinLock(&q->Lock);
         q->Index = n;
         q->Connected = 1;
-        q->Log = &nhi->Log;
+        q->Log = &nhi->Big->Log;
         q->LogLock = &nhi->LogLock;
-        q->LogHead = nhi->LogHead;
+        q->LogHead = nhi->Big->LogHead;
         q->LogHeadBytes = &nhi->LogHeadBytes;
         q->LogDroppedEmitted = &nhi->LogDroppedEmitted;
         q->EpochLo = nhi->QueryEpochLo;
@@ -629,7 +631,7 @@ VOID CmQueryOpen(PCM_NHI nhi)
         }
         /* The thread's previous answer, before it can see the device. */
         for (i = 0; i < q->Bytes; i++) {
-            nhi->QueryLast[i] = q->Answer[i];
+            nhi->Big->QueryLast[i] = q->Answer[i];
         }
         nhi->QueryLastBytes = q->Bytes;
         self->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -769,16 +771,16 @@ VOID CmQueryPublish(PCM_NHI nhi, BOOLEAN inert)
     ULONG i;
 
     self = (PDEVICE_OBJECT)nhi->QueryDev;
-    if (self == NULL || nhi->StatusPub.BuiltBytes == 0) {
+    if (self == NULL || nhi->Big->StatusPub.BuiltBytes == 0) {
         return;
     }
-    n = CmQueryExt(nhi->QueryExt, CM_ST_MAX_ROUTERS, nhi->StatusPub.Built,
-                   nhi->StatusPub.BuiltBytes, &nhi->Icm,
-                   nhi->U4On ? &nhi->U4 : NULL);
+    n = CmQueryExt(nhi->Big->QueryExt, CM_ST_MAX_ROUTERS, nhi->Big->StatusPub.Built,
+                   nhi->Big->StatusPub.BuiltBytes, &nhi->Big->Icm,
+                   nhi->U4On ? &nhi->Big->U4 : NULL);
     CmZero(&qi, sizeof(qi));
-    qi.Record = nhi->StatusPub.Built;
-    qi.RecordBytes = nhi->StatusPub.BuiltBytes;
-    qi.Ext = nhi->QueryExt;
+    qi.Record = nhi->Big->StatusPub.Built;
+    qi.RecordBytes = nhi->Big->StatusPub.BuiltBytes;
+    qi.Ext = nhi->Big->QueryExt;
     qi.ExtCount = n;
     qi.Live = nhi->Live.State;
     qi.Inert = (ULONG)inert;
@@ -791,25 +793,25 @@ VOID CmQueryPublish(PCM_NHI nhi, BOOLEAN inert)
     CmReenumRemovals(nhi, rm);
     qi.Removal = rm;
     qi.RingIrq = CmRirqQueryWord(nhi);
-    bytes = CmQueryBuild(nhi->QueryBuf, &qi);
+    bytes = CmQueryBuild(nhi->Big->QueryBuf, &qi);
     /* The record as CmStatusBuild makes it: the registry write's stamp,
      * which cm_statos.c puts in Built when it writes, is cleared. */
     if (bytes >= CM_Q_REC_AT + CM_ST_HDR_BYTES) {
-        CmStatusStamp(nhi->QueryBuf + CM_Q_REC_AT, 0, 0, 0, 0);
+        CmStatusStamp(nhi->Big->QueryBuf + CM_Q_REC_AT, 0, 0, 0, 0);
     }
-    (VOID)CmQueryContentGen(nhi->QueryBuf, bytes, nhi->QueryLast,
+    (VOID)CmQueryContentGen(nhi->Big->QueryBuf, bytes, nhi->Big->QueryLast,
                             nhi->QueryLastBytes);
-    nhi->QueryCtrBytes = cmQCounters(nhi, nhi->QueryCtr, CM_QL_CTR_MAX,
+    nhi->QueryCtrBytes = cmQCounters(nhi, nhi->Big->QueryCtr, CM_QL_CTR_MAX,
                                      &nhi->QueryCtrCut);
     /* The bytes, the counter and the publish time together. */
     q = (PCM_QUERY_DEV)self->DeviceExtension;
     KeAcquireSpinLock(&q->Lock, &irql);
     for (i = 0; i < bytes; i++) {
-        q->Answer[i] = nhi->QueryBuf[i];
+        q->Answer[i] = nhi->Big->QueryBuf[i];
     }
     q->Bytes = bytes;
     for (i = 0; i < nhi->QueryCtrBytes; i++) {
-        q->Ctr[i] = nhi->QueryCtr[i];
+        q->Ctr[i] = nhi->Big->QueryCtr[i];
     }
     q->CtrBytes = nhi->QueryCtrBytes;
     q->CtrCut = nhi->QueryCtrCut;
@@ -831,15 +833,15 @@ VOID CmQueryPublish(PCM_NHI nhi, BOOLEAN inert)
     }
     KeReleaseSpinLock(&q->Lock, irql);
     for (i = 0; i < bytes; i++) {
-        nhi->QueryLast[i] = nhi->QueryBuf[i];
+        nhi->Big->QueryLast[i] = nhi->Big->QueryBuf[i];
     }
     nhi->QueryLastBytes = bytes;
     /* The marks: built outside the device's lock (the registration list's
      * lock is taken inside), copied in under it. */
-    mbytes = CmReenumMarksBuild(nhi, nhi->MarksBuf, readAny, readGen);
+    mbytes = CmReenumMarksBuild(nhi, nhi->Big->MarksBuf, readAny, readGen);
     KeAcquireSpinLock(&q->Lock, &irql);
     for (i = 0; i < mbytes; i++) {
-        q->Marks[i] = nhi->MarksBuf[i];
+        q->Marks[i] = nhi->Big->MarksBuf[i];
     }
     q->MarksBytes = mbytes;
     KeReleaseSpinLock(&q->Lock, irql);
@@ -848,7 +850,7 @@ VOID CmQueryPublish(PCM_NHI nhi, BOOLEAN inert)
     nbytes = CmNetQueryFill(nhi);
     KeAcquireSpinLock(&q->Lock, &irql);
     for (i = 0; i < nbytes; i++) {
-        q->NetQ[i] = nhi->NetQBuf[i];
+        q->NetQ[i] = nhi->Big->NetQBuf[i];
     }
     q->NetQBytes = nbytes;
     q->NetQPass = q->Pass;

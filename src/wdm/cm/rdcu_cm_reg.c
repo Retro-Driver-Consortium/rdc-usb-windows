@@ -426,7 +426,12 @@ VOID CmReadValues(PCM_NHI nhi)
     }
     for (i = 0; i < CM_VAL_COUNT; i++) {
         cmQuery(key, cmValueNames[i], &take, 0);
-        CmValuesTake(&nhi->Values, i, take.Found, take.Dword);
+        if (i == CM_VAL_NET && take.Found && take.Dword == 2 && RdcuPlatIsVmm()) {
+            /* Native clients on VMM need no PnP start (record 0267). */
+            nhi->Values.Value[i] = 2;
+        } else {
+            CmValuesTake(&nhi->Values, i, take.Found, take.Dword);
+        }
     }
     cmQuery(key, CM_VALUE_TUNNEL_BRIDGE, &take, 1);
     if (take.Found) {

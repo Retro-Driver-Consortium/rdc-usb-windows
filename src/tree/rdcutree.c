@@ -65,6 +65,7 @@
 #include "rdcu_tr_popw.h"
 #include "rdcu_tr_res.h"
 #include "../include/rdcu_qry.h"
+#include "../include/rdcu_sfr.h"
 #include "rdcu_tr_set.h"
 #include "rdcu_tr_reg.h"
 #include "rdcu_tr_rst.h"
@@ -269,6 +270,7 @@ typedef struct _DNODE {
     DWORD CompatBytes;
     ULONG Status;
     ULONG Problem;
+    int HasStatus;          /* Status and Problem were read                */
     ULONG Caps;
     int HasCaps;
     ULONG Bus;
@@ -327,10 +329,6 @@ typedef struct _NHI {
 } NHI;
 
 /* UCTRL.Drv: the driver a controller runs on, by its service. */
-#define TR_DRV_OTHER    0
-#define TR_DRV_XHCI     1       /* rdcuxhci                                */
-#define TR_DRV_EHCI     2       /* rdcuehci: EHCI, UHCI or OHCI            */
-
 typedef struct _UCTRL {
     char Path[TR_NAME_LEN];
     char Hcd[16];
@@ -373,6 +371,14 @@ typedef struct _UCTRL {
     int RecFailed;
     TR_XHR Rec;
     char RecName[96];
+    /* Design record 0261: a controller of this project's drivers whose
+     * start failed or that is not started. Down 1; DownDrv the driver
+     * (TR_DRV_*), while Ours and Drv read as another driver's, so that no
+     * reading of a running controller asks it. Path is empty where no door
+     * opened (NT removes the driver's device after a failed start), else
+     * the door that serves its log (98 SE and ME). */
+    int Down;
+    int DownDrv;
 } UCTRL;
 
 typedef struct _UPORT {
@@ -481,6 +487,7 @@ static char detailFit[TR_DETAIL_BYTES];
 
 static HWND hTray;
 static HWND hMain;
+static HANDLE colWindowProcess;
 static HWND hTree;
 static HWND hEdit;
 static HWND hStatus;
@@ -555,6 +562,8 @@ static int trayUnitCount;
 static int quitting;
 static int firstBuild = 1;
 static int reportMode;     /* a report decodes every descriptor */
+/* Design record 0262: the controllers part carries the controller logs. */
+static int collectMode;
 /* Device-change broadcasts counted by the watcher thread (record 25
  * section 6.5), and the count read just before the model was. */
 static volatile LONG chgCount;
@@ -597,6 +606,9 @@ static void net_read_nhi(NHI *h);
 static void details_net(TR_TEXT *t, int k, int link);
 static void say(const char *text, int warn);
 static void say_titled(const char *text, int warn, const char *title);
+static void save_report_dialog(void);
+static void collect_window_poll(void);
+static int tree_model_alloc(void);
 static void fast_scan(void);
 static void stor_scan(void);
 static int stor_setting(void);
@@ -789,6 +801,13 @@ static const char *first_hw(const DNODE *d)
 static int dn_started(const DNODE *d)
 {
     return (d->Status & INST_DN_STARTED) != 0 && d->Problem == 0;
+}
+
+static int dn_known_down(const DNODE *d)
+{
+    /* A status that was not read says nothing: such a controller is taken
+     * as running, as before. */
+    return d->HasStatus && !dn_started(d);
 }
 
 static const char *dn_name(const DNODE *d)
@@ -1326,6 +1345,7 @@ static int dn_read(DNODE *t)
     if (api.Status(&status, &problem, t->Dn, 0) == TR_CR_SUCCESS) {
         t->Status = status;
         t->Problem = (status & INST_DN_HAS_PROBLEM) ? problem : 0;
+        t->HasStatus = 1;
     } else {
         ok = 0;
     }
@@ -2481,7 +2501,11 @@ static int ctrl_add(const char *path, const char *hcd)
     c->Drv = c->Ours ? TR_DRV_XHCI
              : c->Dn >= 0 && tr_eq(gw.N[c->Dn].Service, "rdcuehci") ? TR_DRV_EHCI
              : TR_DRV_OTHER;
-    usb_name(h, TR_IOCTL_USB_GET_ROOT_HUB_NAME, 0, c->RootHub, sizeof(c->RootHub));
+    /* A controller not started has no root hub to name (design record
+     * 0261; rdcuxhci refuses the request after a failed start). */
+    if (!(c->Dn >= 0 && gw.N[c->Dn].HasStatus && !dn_started(&gw.N[c->Dn]))) {
+        usb_name(h, TR_IOCTL_USB_GET_ROOT_HUB_NAME, 0, c->RootHub, sizeof(c->RootHub));
+    }
     CloseHandle(h);
     return ucCount++;
 }
@@ -2510,12 +2534,64 @@ static int usb_door_missed(void)
         }
     }
     for (i = 0; i < gw.Count; i++) {
-        if (tr_eq(gw.N[i].Service, "rdcuxhci") &&
+        /* A controller not started has no door (design record 0261). */
+        if (tr_eq(gw.N[i].Service, "rdcuxhci") && !dn_known_down(&gw.N[i]) &&
             strncmp(gw.N[i].Id, "PCI\\", 4) == 0) {
             return 1;
         }
     }
     return 0;
+}
+
+/* Design record 0261: the controllers of this project's two drivers that
+ * are not started. A door that opened for a controller whose devnode is
+ * not started (Code 10 after a failed start, or Code 22 disabled: 98 SE
+ * and ME keep the device and its door) is marked down; and a devnode on
+ * either driver, not
+ * started, whose door did not open (NT removes the driver's device after
+ * a failed start, and a disabled controller has none) is added with no
+ * door, so that the tree lists it and its record can be read. */
+static void usb_down_controllers(void)
+{
+    UCTRL *c;
+    int i;
+    int k;
+
+    for (i = 0; i < ucCount; i++) {
+        c = &uc[i];
+        if (c->Drv != TR_DRV_OTHER && c->Dn >= 0 && dn_known_down(&gw.N[c->Dn])) {
+            c->Down = 1;
+            c->DownDrv = c->Drv;
+            c->Ours = 0;
+            c->Drv = TR_DRV_OTHER;
+        }
+    }
+    for (i = 0; i < gw.Count && ucCount < TR_MAX_CTRL; i++) {
+        const DNODE *d = &gw.N[i];
+        int drv = tr_eq(d->Service, "rdcuxhci")   ? TR_DRV_XHCI
+                  : tr_eq(d->Service, "rdcuehci") ? TR_DRV_EHCI
+                                                  : TR_DRV_OTHER;
+        if (drv == TR_DRV_OTHER || !dn_known_down(d) || d->Driver[0] == '\0' ||
+            strncmp(d->Id, "PCI\\", 4) != 0) {
+            continue;
+        }
+        for (k = 0; k < ucCount; k++) {
+            if (tr_down_controller_match(uc[k].Dn, uc[k].DrvKey, i, d->Driver)) {
+                break;
+            }
+        }
+        if (k < ucCount) {
+            continue;
+        }
+        c = &uc[ucCount];
+        memset(c, 0, sizeof(*c));
+        tr_copy(c->DrvKey, d->Driver, sizeof(c->DrvKey));
+        c->Dn = i;
+        c->Down = 1;
+        c->DownDrv = drv;
+        c->Drv = TR_DRV_OTHER;
+        ucCount++;
+    }
 }
 
 static void usb_controllers(void)
@@ -2570,16 +2646,17 @@ static void usb_controllers(void)
             api.Destroy(set);
         }
     }
+    usb_down_controllers();
 }
 
 /* Every controller's ports, whatever the view shows (section 6.5). */
-static void usb_scan_all(void)
+static void usb_scan_ports(void)
 {
     int i;
 
-    usb_controllers();
     for (i = 0; i < ucCount; i++) {
-        if (uc[i].RootHub[0] != '\0') {
+        /* A controller not started has no ports to read (record 0261). */
+        if (uc[i].RootHub[0] != '\0' && !uc[i].Down) {
             usb_scan_hub(i, uc[i].RootHub, "", 0, -1);
         }
     }
@@ -2685,6 +2762,33 @@ static void behind_name(int dn, char *out, size_t cap)
     }
 }
 
+/* Design record 0261: a controller that is not started, its label saying
+ * so with the problem code Device Manager shows, and its Driver log item. */
+static void down_node_add(int u, int i)
+{
+    const UCTRL *c = &uc[i];
+    const DNODE *d = &gw.N[c->Dn];
+    char label[200];
+    char state[40];
+    char key[280];
+    int t;
+
+    if (d->Problem != 0) {
+        tr_sprintf(state, sizeof(state), "not started (Code %lu)",
+                   (unsigned long)d->Problem);
+    } else {
+        tr_copy(state, "not started", sizeof(state));
+    }
+    tr_sprintf(label, sizeof(label), "%s  (%s)  %s", dn_name(d),
+               c->DownDrv == TR_DRV_XHCI ? "rdcuxhci" : "rdcuehci", state);
+    tr_key(key, sizeof(key), "C", c->DrvKey, c->Path);
+    t = add_tnode(u, K_CTRL, i, 0, 0, c->Dn, label, key);
+    if (t >= 0) {
+        log_node_add(t, c->DownDrv == TR_DRV_XHCI ? LOG_HCD : LOG_EHCI, i,
+                     c->DrvKey);
+    }
+}
+
 static void build_usb(int root)
 {
     int u = add_tnode(root, K_USBROOT, 0, 0, 0, -1, "USB", "R:usb");
@@ -2706,6 +2810,12 @@ static void build_usb(int root)
         int k;
         int t;
         int rh;
+        if (c->Down) {
+            /* Design record 0261: not started, so no root hub; its Driver
+             * log item shows the start-failure record. */
+            down_node_add(u, i);
+            continue;
+        }
         if (!c->Ours && !(viewFlags & TR_V_WINUSB)) {
             continue;
         }
@@ -3351,13 +3461,12 @@ static const char *uport_xport_service(const UPORT *p, const TR_XPORT *r)
     return NULL;
 }
 
+static void model_from_walk(int withUsb, int haveControllers);
+
 /* The device tree, the NHIs and their units; the USB branch too when
  * withUsb. */
 static void refresh_model(int withUsb)
 {
-    int root;
-    int s;
-
     /* The Settings window holds indexes into gw: no new walk until it
      * closes (refresh_window after it runs this again). */
     if (setOpen) {
@@ -3374,12 +3483,22 @@ static void refresh_model(int withUsb)
         return;
     }
     model_free_usb();
-    tnCount = 0;
-    usbDevices = 0;
-    tbDevices = 0;
     if (!walk(&gw)) {
         gw.Count = 0;
     }
+    model_from_walk(withUsb, 0);
+}
+
+/* Collection may have already used these controllers to write their logs.
+ * Only the port scan is still needed in that case. */
+static void model_from_walk(int withUsb, int haveControllers)
+{
+    int root;
+    int s;
+
+    tnCount = 0;
+    usbDevices = 0;
+    tbDevices = 0;
     /* A new model: the poll compares against it again, not against an
      * answer the model may not hold. */
     for (root = 0; root < TR_SNAP_NHI; root++) {
@@ -3398,7 +3517,10 @@ static void refresh_model(int withUsb)
     }
     nhi_find(&gw);
     derive(&gw, nhi, nhiCount);
-    usb_scan_all();
+    if (!haveControllers) {
+        usb_controllers();
+    }
+    usb_scan_ports();
     usb_derive();
     ver_refresh();
     /* The window's and the report's reading; the tray alone reads the
@@ -4705,27 +4827,51 @@ static void lgx_failed(TR_TEXT *t, const char *driver, int r, DWORD err)
     }
 }
 
+static const char *log_ehci_writer_name(int c)
+{
+    return c >= 0 && uc[c].Dn >= 0 ? dn_name(&gw.N[uc[c].Dn]) : NULL;
+}
+
 /* rdcuehci's log (section 9.2) of controller c, whatever its type. The
  * text ring is the driver's, one for all its controllers (question 1636):
- * its lines are shown under the first rdcuehci controller alone. */
-static void log_ehci(TR_TEXT *t, int c)
+ * only one controller's entry shows its lines. A controller whose start
+ * failed can still serve the log on 98 SE and ME. The bundle passes the
+ * entry that has already written the body, or -1 to try this entry. */
+static void log_ehci(TR_TEXT *t, int c, int *sharedAt)
 {
-    unsigned char *b;
+    unsigned char *b = NULL;
     TR_LGX x;
     DWORD err;
     int first;
-    int r;
+    int r = lgx_get(c, &b, &x, &err);
 
-    for (first = 0; first < ucCount; first++) {
-        if (uc[first].Drv == TR_DRV_EHCI) {
+    if (sharedAt != NULL) {
+        const char *name = log_ehci_writer_name(*sharedAt);
+        int action = tr_col_shared_log(*sharedAt >= 0, r == 1);
+        if (r == 1) {
+            /* An export cut by the driver's limit leaves the next door eligible. */
+            if (tr_lgx_text(t, &x, "rdcuehci", action == TR_COL_LOG_BODY, name)) {
+                *sharedAt = c;
+            }
+        } else {
+            lgx_failed(t, "rdcuehci", r, err);
+            if (action == TR_COL_LOG_REFERENCE) {
+                tr_lgx_shared_text(t, name);
+            }
+        }
+        free(b);
+        return;
+    }
+    for (first = 0; first < c; first++) {
+        if (uc[first].Drv == TR_DRV_EHCI ||
+            (uc[first].Down && uc[first].DownDrv == TR_DRV_EHCI &&
+             uc[first].Path[0] != '\0')) {
             break;
         }
     }
-    r = lgx_get(c, &b, &x, &err);
     if (r == 1) {
         tr_lgx_text(t, &x, "rdcuehci", first >= c,
-                    first < c && uc[first].Dn >= 0 ? dn_name(&gw.N[uc[first].Dn])
-                                                   : NULL);
+                    first < c ? log_ehci_writer_name(first) : NULL);
     } else {
         lgx_failed(t, "rdcuehci", r, err);
     }
@@ -4914,8 +5060,139 @@ static void log_cm(TR_TEXT *t, int k)
     free(b);
 }
 
-static void details_log(TR_TEXT *t, int index, int which)
+/* Design record 0261: controller c's start-failure record, read from its
+ * driver key (it is there whether or not the driver's device is): 1 and
+ * *s filled when there is one this tool reads. */
+static int sfr_read_dn(int dn, TR_SFR *s);
+
+static int rdc_hc_driver(const DNODE *d)
 {
+    return tr_eq(d->Service, "rdcuxhci") ? TR_DRV_XHCI
+         : tr_eq(d->Service, "rdcuehci") ? TR_DRV_EHCI : TR_DRV_OTHER;
+}
+
+static int sfr_read(int c, TR_SFR *s)
+{
+    if (c < 0 || c >= ucCount) {
+        memset(s, 0, sizeof(*s));
+        return 0;
+    }
+    return sfr_read_dn(uc[c].Dn, s);
+}
+
+/* The same, for device node dn of the walk (design record 0262). */
+static int sfr_read_dn(int dn, TR_SFR *s)
+{
+    char path[300];
+    /* The parser accepts extended records given their full length. */
+    unsigned char b[1024];
+    DWORD type = 0;
+    DWORD n = sizeof(b);
+    HKEY key;
+    LONG r;
+
+    memset(s, 0, sizeof(*s));
+    if (dn < 0 || dn >= gw.Count || gw.N[dn].Driver[0] == '\0' ||
+        rdc_hc_driver(&gw.N[dn]) == TR_DRV_OTHER) {
+        return 0;
+    }
+    driver_key_path(&gw.N[dn], path, sizeof(path));
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return 0;
+    }
+    r = RegQueryValueExA(key, "RdcUsbStartFailure", NULL, &type, b, &n);
+    RegCloseKey(key);
+    if (r != ERROR_SUCCESS || type != REG_BINARY || n > sizeof(b)) {
+        return 0;
+    }
+    return tr_sfr_parse(b, (size_t)n, s);
+}
+
+static const char sfrEarlier[] = "  This record may be from an earlier start.\n";
+
+/* The Driver log item of a controller that is not started (design record
+ * 0261): its start-failure record, then the log where its door still
+ * serves it (98 SE and ME after a failed start), else why there is none. */
+static void log_down(TR_TEXT *t, int c, int *sharedAt)
+{
+    const char *driver = uc[c].DownDrv == TR_DRV_XHCI ? "rdcuxhci" : "rdcuehci";
+    unsigned char *b;
+    TR_SFR s;
+    TR_LGX x;
+    DWORD err;
+    int r;
+    int dn = uc[c].Dn;
+    int disabled = dn >= 0 && dn < gw.Count && gw.N[dn].HasStatus &&
+                   gw.N[dn].Problem == TR_COL_PROBLEM_DISABLED;
+
+    if (disabled) {
+        tr_put(t, "This controller is disabled (Code 22).\n");
+    } else {
+        tr_printf(t, "%s has not started this controller.\n", driver);
+    }
+    if (sfr_read(c, &s)) {
+        tr_sfr_text(t, &s);
+        tr_put(t, sfrEarlier);
+    } else if (!disabled) {
+        tr_put(t, "  Start failure: not recorded (a driver from before the "
+                  "record, or no start\n                 reached the driver).\n");
+    }
+    tr_put(t, "\n");
+    if (uc[c].Path[0] != '\0') {
+        if (uc[c].DownDrv == TR_DRV_EHCI) {
+            log_ehci(t, c, sharedAt);
+            return;
+        }
+        r = lgx_get(c, &b, &x, &err);
+        if (r == 1) {
+            tr_lgx_text(t, &x, driver, 1, NULL);
+        } else {
+            lgx_failed(t, driver, r, err);
+        }
+        free(b);
+        return;
+    }
+    tr_printf(t, "%s driver log\n", driver);
+    if (disabled) {
+        tr_put(t, "  The log cannot be read while the controller is disabled.\n");
+    } else if (envNt && envMajor < 5) {
+        tr_put(t, "  The log cannot be read while the controller is not started: "
+                  "the rdc-winwdm host removes the device from a controller "
+                  "whose start failed.\n");
+    } else if (envNt) {
+        tr_put(t, "  The log cannot be read while the controller is not started: on "
+                  "Windows 2000\n  and later, Windows removes the driver from a "
+                  "controller whose start failed.\n");
+    } else {
+        tr_put(t, "  No door was found for this controller (an older driver,\n"
+                  "  or it did not make its names).\n");
+    }
+    if (!disabled) {
+        tr_put(t, "  The record above is kept in the controller's driver key.\n");
+    }
+    if (uc[c].DownDrv == TR_DRV_EHCI && sharedAt != NULL && *sharedAt >= 0) {
+        tr_lgx_shared_text(t, log_ehci_writer_name(*sharedAt));
+    }
+}
+
+static void details_log(TR_TEXT *t, int index, int which, int *sharedAt)
+{
+    if (collectMode && which != LOG_CM) {
+        /* The report (design record 0262, section 2):
+         * logs for matched nodes are in its controllers part, read once. */
+        tr_printf(t, "\001%s\n\n", uc[index].Dn >= 0 ? dn_name(&gw.N[uc[index].Dn])
+                                                    : "USB host controller");
+        tr_put(t, uc[index].Dn >= 0
+                  ? "The driver log is in the USB host controllers part above.\n"
+                  : "The driver log is not in the USB host controllers part above.\n");
+        return;
+    }
+    if (which != LOG_CM && uc[index].Down) {
+        tr_printf(t, "\001%s\n\n", uc[index].Dn >= 0 ? dn_name(&gw.N[uc[index].Dn])
+                                                    : "USB host controller");
+        log_down(t, index, sharedAt);
+        return;
+    }
     if (which == LOG_CM) {
         tr_printf(t, "\001%s\n\n", dn_name(&gw.N[nhi[index].Node]));
         log_cm(t, index);
@@ -4924,7 +5201,7 @@ static void details_log(TR_TEXT *t, int index, int which)
                   uc[index].Dn >= 0 ? dn_name(&gw.N[uc[index].Dn])
                                     : "USB host controller",
                   uc[index].Hcd[0] ? uc[index].Hcd : uc[index].Path);
-        log_ehci(t, index);
+        log_ehci(t, index, sharedAt);
     } else {
         tr_printf(t, "\001%s (%s)\n\n",
                   uc[index].Dn >= 0 ? dn_name(&gw.N[uc[index].Dn])
@@ -5457,6 +5734,18 @@ static void details_of(TR_TEXT *t, int i, int fetch)
         const UCTRL *c = &uc[n->A];
         unsigned int ports = 0;
         int bus;
+        if (c->Down) {
+            /* Design record 0261: not started; its record, then the
+             * device node. */
+            TR_SFR sfr;
+            tr_printf(t, "\001USB host controller (%s), not started\n",
+                      c->DownDrv == TR_DRV_XHCI ? "rdcuxhci" : "rdcuehci");
+            if (sfr_read(n->A, &sfr)) {
+                tr_sfr_text(t, &sfr);
+            }
+            details_devnode(t, c->Dn, 0, 0);
+            break;
+        }
         tr_printf(t, "\001USB host controller (%s)\n",
                   tr_ctrl_driver(c->Ours, c->Dn >= 0 ? gw.N[c->Dn].Service : NULL));
         tr_printf(t, "\001  Opened as:     %s\n", c->Hcd[0] ? c->Hcd : c->Path);
@@ -5467,6 +5756,15 @@ static void details_of(TR_TEXT *t, int i, int fetch)
                   c->RootHub[0] ? c->RootHub : "(not reported)");
         if (c->Behind[0]) {
             tr_printf(t, "\001  Location:      %s\n", c->Behind);
+        }
+        if (c->Ours || c->Drv == TR_DRV_EHCI) {
+            /* Design record 0261: a failure record left by the last start
+             * (rdcuehci's start can fail inside a devnode Windows calls
+             * started). */
+            TR_SFR sfr;
+            if (sfr_read(n->A, &sfr) && tr_sfr_failed(&sfr)) {
+                tr_sfr_text(t, &sfr);
+            }
         }
         details_hci_version(t, n->A);
         if (c->Ours) {
@@ -5530,7 +5828,7 @@ static void details_of(TR_TEXT *t, int i, int fetch)
         details_uport(t, n->A, fetch);
         break;
     case K_LOG:
-        details_log(t, n->A, n->B);
+        details_log(t, n->A, n->B, NULL);
         break;
     case K_PCI:
         details_pci(t, n->A, n->B);
@@ -5730,37 +6028,23 @@ static int report_keys(HANDLE f, int i, int depth)
     return tr_reg_tree_walk(&w, (TR_U32)dn) >= 0;
 }
 
-static int write_report(const char *path)
+/* The device tree and snapshots in the open report (design record 0262). */
+static int write_report_to(HANDLE f)
 {
     static char text[TR_DETAIL_BYTES];
     char *node = NULL;
     size_t nodeCap = 0;
     TR_TEXT t;
     TR_TEXT d;
-    HANDLE f;
-    SYSTEMTIME st;
     DWORD w;
     int i;
     int ok = 1;
 
-    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
     reportMode = 1;
-    GetLocalTime(&st);
     tr_text_init(&t, text, sizeof(text));
-    tr_printf(&t, "RDC USB Tree %s - report\nWindows %lu.%lu%s, %04u-%02u-%02u "
-                  "%02u:%02u\n%d USB device%s, %d Thunderbolt/USB4 device%s\n\n",
-              XHCITR_VERSION, (unsigned long)envMajor, (unsigned long)envMinor,
-              envNt ? "" : " (98/ME)", (unsigned int)st.wYear,
-              (unsigned int)st.wMonth, (unsigned int)st.wDay,
-              (unsigned int)st.wHour, (unsigned int)st.wMinute, usbDevices,
-              tr_plural(usbDevices), tbDevices, tr_plural(tbDevices));
-    tr_text_init(&d, detailFit, sizeof(detailFit));
-    tr_fit_text(&d, text, TR_TEXT_COLS);
-    ok = WriteFile(f, detailFit, (DWORD)d.Len, &w, NULL) && w == d.Len;
+    tr_printf(&t, "%d USB device%s, %d Thunderbolt/USB4 device%s\n\n",
+              usbDevices, tr_plural(usbDevices), tbDevices, tr_plural(tbDevices));
+    ok = WriteFile(f, text, (DWORD)t.Len, &w, NULL) && w == t.Len;
     /* The drivers' logging levels (section 7.5), before the tree. */
     tr_text_init(&t, text, sizeof(text));
     tr_put(&t, "Logging levels\n");
@@ -5805,11 +6089,9 @@ static int write_report(const char *path)
              WriteFile(f, "\r\n", 2, &w, NULL) && w == 2;
     }
     free(node);
+    ok = FlushFileBuffers(f) && ok;
     /* What XHCISNAP's field report carried (section 15). */
     ok = ok && report_snapshots(f);
-    if (!CloseHandle(f)) {
-        ok = 0;
-    }
     reportMode = 0;
     return ok;
 }
@@ -13570,31 +13852,6 @@ static void layout(void)
     MoveWindow(hEdit, drawnSplit + 4, 0, rc.right - drawnSplit - 4, h, TRUE);
 }
 
-static void save_report_dialog(void)
-{
-    OPENFILENAMEA ofn;
-    char file[MAX_PATH];
-    char msg[MAX_PATH + 64];
-
-    tr_copy(file, "rdcutr32-report.txt", sizeof(file));
-    memset(&ofn, 0, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = hMain;
-    ofn.lpstrFilter = "Text files (*.txt)\0*.txt\0All files\0*.*\0";
-    ofn.lpstrFile = file;
-    ofn.nMaxFile = sizeof(file);
-    ofn.lpstrDefExt = "txt";
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
-    if (!GetSaveFileNameA(&ofn)) {
-        return;
-    }
-    if (!write_report(file)) {
-        tr_sprintf(msg, sizeof(msg), "The report could not be written to %s.", file);
-        MessageBoxA(hMain, msg, "RDC USB Tree", MB_OK | MB_ICONWARNING);
-    }
-    show_details();
-}
-
 static void copy_details(void)
 {
     DWORD s = 0;
@@ -15138,6 +15395,8 @@ static void init_menu(HMENU m)
                       MF_BYCOMMAND | ((viewFlags & viewMenu[i].Flag) ? MF_CHECKED
                                                                     : MF_UNCHECKED));
     }
+    EnableMenuItem(m, IDM_SAVE, MF_BYCOMMAND |
+                   (colWindowProcess == NULL ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_EJECT, MF_BYCOMMAND |
                                      (u >= 0 && (usb_port_device(u) ? usb_why(u) == NULL
                                                                : ej_offered(u))
@@ -16838,6 +17097,9 @@ static int snap_all(const char *dir, const char *given, int sysinfo,
                     const int *hcds, int nh, TR_SNAP_ONE *one, char *base,
                     char *msg, size_t cap);
 
+#define COL_WORK_MS    600000UL         /* the copy's limit (section 3.6) */
+#define COL_STOP_MS      8000UL
+
 /* What the tray's thread hands the worker and gets back: allocated and
  * freed by the tray's thread alone (XHCITR.EXE's CRT is the
  * single-threaded one, so the worker allocates nothing). Task 49.35: every
@@ -16970,7 +17232,7 @@ static DWORD WINAPI qs_thread(LPVOID param)
         goto post;
     }
     tr_sprintf(args, sizeof(args), "/report \"%s\\REPORT.TXT\"", dir);
-    rcReport = snap_child(args, dir, out, 600000);
+    rcReport = snap_child(args, dir, out, COL_WORK_MS + COL_STOP_MS + 30000UL);
     if (out[0] != '\0') {
         DeleteFileA(out);
     }
@@ -17010,8 +17272,8 @@ static DWORD WINAPI qs_thread(LPVOID param)
         tr_sprintf(r, sizeof(r),
                    "RDC USB Tree %s - quick save, %04u-%02u-%02u "
                    "%02u:%02u:%02u\r\n\r\n"
-                   "REPORT.TXT    the report, the drivers' logs and the "
-                   "snapshot's text (%s)\r\n"
+                   "REPORT.TXT    the report: the USB host controllers, Setup's "
+                   "log, the device tree and the snapshot's text (%s)\r\n"
                    "%-13s the driver's snapshots, a set for each "
                    "controller (%s)\r\n"
                    "RDCUSET.TXT   the settings (%s)\r\n",
@@ -17608,6 +17870,10 @@ static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
                 quit_all();
                 return 0;
             }
+            if (colWindowProcess != NULL) {
+                collect_window_poll();
+                return 0;
+            }
             if (usbJob != NULL) {
                 return 0;
             }
@@ -17622,6 +17888,9 @@ static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             }
             tray_hover_poll();
         } else if (wp == TIMER_CHANGE) {
+            if (colWindowProcess != NULL) {
+                return 0;   /* keep the refresh queued until collection ends */
+            }
             KillTimer(w, TIMER_CHANGE);
             if (usbJob != NULL) {
                 return 0;
@@ -17671,6 +17940,69 @@ static LRESULT CALLBACK tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 /* The one-shot modes and the start                                          */
 /* ======================================================================== */
 
+#define COL_OUTPUT_MS 500UL
+
+typedef struct _COLOUTPUT {
+    HANDLE Out;
+    const char *Line;
+    DWORD Bytes;
+} COLOUTPUT;
+
+static HANDLE col_stdout(void)
+{
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+
+    if (out == NULL || out == INVALID_HANDLE_VALUE) {
+        return NULL;
+    }
+    return GetFileType(out) != FILE_TYPE_UNKNOWN ? out : NULL;
+}
+
+static DWORD WINAPI col_output_thread(LPVOID param)
+{
+    const COLOUTPUT *output = (const COLOUTPUT *)param;
+    DWORD written;
+
+    return WriteFile(output->Out, output->Line, output->Bytes, &written, NULL) &&
+           written == output->Bytes ? 0 : 1;
+}
+
+static DWORD col_output_wait(COLOUTPUT *output, HANDLE *writer)
+{
+    DWORD id;
+    HANDLE th = CreateThread(NULL, 0, col_output_thread, output, 0, &id);
+    DWORD got;
+
+    if (writer != NULL) {
+        *writer = th;
+    }
+    if (th == NULL) {
+        return WAIT_FAILED;
+    }
+    got = WaitForSingleObject(th, COL_OUTPUT_MS);
+    if (writer == NULL) {
+        CloseHandle(th);
+    }
+    return got;
+}
+
+static void col_write_result(HANDLE out, const char *text)
+{
+    /* One result per process. A full pipe can outlive the wait and must
+     * never hold up Setup, so give the writer storage until process exit. */
+    static char line[TR_PATH_CHARS + 256];
+    static COLOUTPUT output;
+    size_t bytes;
+
+    output.Out = out;
+    if (output.Out != NULL) {
+        output.Line = line;
+        bytes = tr_col_result_line(line, sizeof(line), text);
+        output.Bytes = (DWORD)(bytes < sizeof(line) ? bytes : sizeof(line) - 1);
+        col_output_wait(&output, NULL);
+    }
+}
+
 /* Where a one-shot mode's words go: the redirected standard output when
  * there is one, else a message box. */
 static void say(const char *text, int warn)
@@ -17697,18 +18029,909 @@ static void say_titled(const char *text, int warn, const char *title)
                 MB_OK | (warn ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
-static int run_report(void)
-{
-    char msg[TR_PATH_CHARS + 64];
+/* ======================================================================== */
+/* The report file (design record 0262)                                     */
+/* ======================================================================== */
 
-    refresh_model(1);
-    if (!write_report(opts.ReportPath)) {
-        tr_sprintf(msg, sizeof(msg), "The report could not be written to %s.",
-                   opts.ReportPath);
-        say(msg, 1);
-        return INST_EXIT_FAILED;
+enum {
+    COL_WINDOW,
+    COL_NAMED
+};
+
+typedef struct _COLBOX {
+    LONG Claimed;
+    char Text[TR_PATH_CHARS + 256];
+    int Warn;
+} COLBOX;
+
+static int col_box_claim(COLBOX *box, const char *text, int warn)
+{
+    /* Setup can end the wait while the box still uses this storage. */
+    if (InterlockedExchange(&box->Claimed, 1) != 0) {
+        return 0;
     }
-    return INST_EXIT_DONE;
+    tr_copy(box->Text, text, sizeof(box->Text));
+    box->Warn = warn;
+    return 1;
+}
+
+static DWORD WINAPI col_result_box(LPVOID param)
+{
+    const COLBOX *box = (const COLBOX *)param;
+
+    if (!quit_asked()) {
+        MessageBoxA(NULL, box->Text, "RDC USB Tree",
+                    MB_OK | (box->Warn ? MB_ICONWARNING : MB_ICONINFORMATION));
+    }
+    return 0;
+}
+
+static void col_collect_result(int source, const char *text, int warn)
+{
+    static COLBOX box;
+    HANDLE out;
+    HANDLE thread;
+    DWORD id;
+
+    if (source == COL_WINDOW || quit_asked()) {
+        return;
+    }
+    out = col_stdout();
+    if (out != NULL) {
+        col_write_result(out, text);
+    } else if (col_box_claim(&box, text, warn)) {
+        /* Leave Setup free to close the process while the box is up. */
+        thread = CreateThread(NULL, 0, col_result_box, &box, 0, &id);
+        if (thread != NULL) {
+            while (!quit_asked() &&
+                   WaitForSingleObject(thread, 100) == WAIT_TIMEOUT) {
+            }
+            CloseHandle(thread);
+        }
+    }
+}
+
+/* Private result codes for the window's child. */
+enum {
+    COL_OPEN_FAILED = 10,
+    COL_COLLISION,
+    COL_START_FAILED,
+    COL_TIMED_OUT,
+    COL_SETUP_QUIT,
+    COL_WAIT_FAILED,
+    COL_INCOMPLETE
+};
+
+static const char colStartFailed[] =
+    "The report could not be collected: the worker could not be started.";
+static const char colTimedOut[] =
+    "The report is not whole: the collection did not end in 10 minutes.";
+static const char colSetupQuit[] =
+    "The report is not whole: Setup asked the Tree to close.";
+static const char colWaitFailed[] =
+    "The report is not whole: the collection could not be waited for.";
+
+static void report_snap_remove(const char *dir);
+
+/* The worker publishes a duplicate so cancellation can take ownership
+ * even when the gate is held, without racing the worker's handle close. */
+static HANDLE colSnapGate;
+static HANDLE volatile colSnapChild;
+static HANDLE colSnapStop;
+static char colSnapDir[MAX_PATH];
+static char colSnapOut[MAX_PATH];
+static void (*colSnapBeforePublish)(HANDLE);     /* self-test only */
+
+static int col_snap_stopped(void)
+{
+    return colSnapStop != NULL &&
+           WaitForSingleObject(colSnapStop, 0) == WAIT_OBJECT_0;
+}
+
+/* A text of this module's lines fitted as the report fits them, written
+ * and flushed to the disk. 1 written whole. */
+static int col_text_fit(HANDLE f, const char *text, int *cut)
+{
+    TR_TEXT d;
+    DWORD w;
+
+    tr_text_init(&d, detailFit, sizeof(detailFit));
+    tr_fit_text(&d, text, TR_TEXT_COLS);
+    if (cut != NULL) {
+        *cut = d.Overflow;
+    }
+    tr_text_mark_cut(&d);
+    if (!WriteFile(f, detailFit, (DWORD)d.Len, &w, NULL) || w != d.Len) {
+        return 0;
+    }
+    return FlushFileBuffers(f) != 0;
+}
+
+static int col_text(HANDLE f, const char *text)
+{
+    return col_text_fit(f, text, NULL);
+}
+
+/* Both the reader and the destination check use Setup's default paths. */
+static int col_log_path(int which, char *path, size_t cap)
+{
+    char dir[MAX_PATH];
+    DWORD n;
+
+    if (which == 0) {
+        n = GetWindowsDirectoryA(dir, sizeof(dir));
+        return n >= 3 && n < sizeof(dir) &&
+               tr_col_root_file(dir, INST_LOG_NAME, path, cap);
+    }
+    n = GetTempPathA(sizeof(dir), dir);
+    return n > 0 && n < sizeof(dir) && inst_log_temp_path(path, cap, dir, NULL);
+}
+
+static int col_full_path(const char *path, char full[MAX_PATH])
+{
+    char *part;
+    DWORD n = GetFullPathNameA(path, MAX_PATH, full, &part);
+
+    return n > 0 && n < MAX_PATH;
+}
+
+static int col_same_log(const char *dest, const char *source)
+{
+    /* Use Windows' case comparison as well for non-ASCII folder names. */
+    return tr_col_same_path(dest, source) || lstrcmpiA(dest, source) == 0;
+}
+
+typedef BOOL (WINAPI *PFN_COL_FILE_INFO)(HANDLE, LPBY_HANDLE_FILE_INFORMATION);
+
+static TR_COL_IDENTITY col_log_alias(HANDLE dest, char sources[2][MAX_PATH],
+                                     int count)
+{
+    PFN_COL_FILE_INFO info = (PFN_COL_FILE_INFO)GetProcAddress(
+        GetModuleHandleA("kernel32.dll"), "GetFileInformationByHandle");
+    BY_HANDLE_FILE_INFORMATION d;
+    TR_COL_IDENTITY result = TR_COL_DISTINCT;
+    int i;
+
+    if (info == NULL || !info(dest, &d)) {
+        return TR_COL_UNVERIFIED;
+    }
+    if (d.nFileIndexHigh == 0 && d.nFileIndexLow == 0) {
+        return TR_COL_UNVERIFIED;
+    }
+    for (i = 0; i < count; i++) {
+        BY_HANDLE_FILE_INFORMATION s;
+        HANDLE log = CreateFileA(sources[i], 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        BOOL got;
+
+        if (log == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                result = TR_COL_UNVERIFIED;
+            }
+            continue;
+        }
+        got = info(log, &s);
+        CloseHandle(log);
+        if (!got || (s.nFileIndexHigh == 0 && s.nFileIndexLow == 0)) {
+            result = TR_COL_UNVERIFIED;
+        } else if (s.dwVolumeSerialNumber == d.dwVolumeSerialNumber &&
+                   s.nFileIndexHigh == d.nFileIndexHigh &&
+                   s.nFileIndexLow == d.nFileIndexLow) {
+            return TR_COL_ALIAS;
+        }
+    }
+    return result;
+}
+
+static const char colLogCollision[] =
+    "The report cannot be written to %s because it is a Setup log.";
+static const char colLogUnverified[] =
+    "The report cannot be written to %s because the Tree could not verify "
+    "that it is a separate file from the Setup logs.";
+
+/* Keep the checked destination handle through truncation so an alias
+ * cannot lose the Setup log before its identity has been checked. */
+static HANDLE col_open(const char *path, TR_COL_IDENTITY *identity)
+{
+    char dest[MAX_PATH];
+    char source[MAX_PATH + 32];
+    char sources[2][MAX_PATH];
+    int count = envNt ? 1 : 2;
+    HANDLE f;
+    TR_COL_IDENTITY checked;
+    int i;
+
+    *identity = TR_COL_DISTINCT;
+    if (!col_full_path(path, dest)) {
+        return INVALID_HANDLE_VALUE;
+    }
+    for (i = 0; i < count; i++) {
+        if (!col_log_path(i, source, sizeof(source)) ||
+            !col_full_path(source, sources[i])) {
+            *identity = TR_COL_UNVERIFIED;
+            return INVALID_HANDLE_VALUE;
+        }
+        if (col_same_log(dest, sources[i])) {
+            *identity = TR_COL_ALIAS;
+            return INVALID_HANDLE_VALUE;
+        }
+    }
+    if (col_snap_stopped()) {
+        return INVALID_HANDLE_VALUE;
+    }
+    /* A normal open lets cloud and dedup filters serve the file. */
+    f = CreateFileA(dest, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND && !col_snap_stopped()) {
+            /* CREATE_NEW also refuses a file that appeared after the open. */
+            f = CreateFileA(dest, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+                            FILE_ATTRIBUTE_NORMAL, NULL);
+        }
+        return f;
+    }
+    checked = col_log_alias(f, sources, count);
+    if (!tr_col_can_overwrite(1, checked)) {
+        *identity = checked;
+        CloseHandle(f);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (col_snap_stopped() || !SetEndOfFile(f)) {
+        CloseHandle(f);
+        return INVALID_HANDLE_VALUE;
+    }
+    return f;
+}
+
+/* A USB host controller of section 2.2: an id of class 0C03 but not an
+ * NHI (IsUsbHc) nor 0C03FE (a device controller), or either driver. */
+static int col_is_hc(const DNODE *d)
+{
+    if (rdc_hc_driver(d) != TR_DRV_OTHER) {
+        return 1;
+    }
+    return d->IsUsbHc && !inst_msz_has_class(d->Hw, d->HwBytes, "0C03FE") &&
+           !inst_msz_has_class(d->Compat, d->CompatBytes, "0C03FE");
+}
+
+/* Section 2.1. made says what made the file. */
+static int col_head(HANDLE f, const char *made)
+{
+    char text[512];
+    SYSTEMTIME st;
+    TR_TEXT t;
+
+    GetLocalTime(&st);
+    tr_text_init(&t, text, sizeof(text));
+    tr_printf(&t, TR_COL_HEADING_HEAD "%s - report\nWindows %lu.%lu%s, "
+                  "%04u-%02u-%02u %02u:%02u, %lu minutes since Windows "
+                  "started\nMade by: %s\n",
+              XHCITR_VERSION, (unsigned long)envMajor, (unsigned long)envMinor,
+              envNt ? "" : " (98/ME)", (unsigned int)st.wYear,
+              (unsigned int)st.wMonth, (unsigned int)st.wDay,
+              (unsigned int)st.wHour, (unsigned int)st.wMinute,
+              (unsigned long)(GetTickCount() / 60000UL), made);
+    if (trWow64Limited) {
+        /* Keep the limits notice on one line in the saved report. */
+        tr_put(&t, "\001Limits: this is the 32-bit RDC USB Tree on 64-bit Windows "
+                   "without RDCUTR64.EXE beside it; it reads the 32-bit view of "
+                   "HKLM\\Software, does not show the devices' resources, and "
+                   "Eject may fail.\n");
+    }
+    tr_put(&t, "\n");
+    return !col_snap_stopped() && col_text(f, text);
+}
+
+/* Section 2.2: every USB host controller of the walk, in its order, each
+ * matched to the controller list by its node. */
+static int col_controllers(HANDLE f, int walkState)
+{
+    TR_TEXT t;
+    TR_SFR s;
+    int sharedAt = -1;
+    int n = 0;
+    int at = 0;
+    int allOk;
+    int i;
+    int k;
+
+    if (walkState == TR_COL_WALK_FAILED) {
+        col_text(f, TR_COL_HEADING_CONTROLLERS_BARE "\n====================\n\n"
+                    "The devices could not be read.\n\n");
+        return 0;
+    }
+    for (i = 0; i < gw.Count; i++) {
+        n += col_is_hc(&gw.N[i]);
+    }
+    tr_text_init(&t, detail, sizeof(detail));
+    tr_printf(&t, TR_COL_HEADING_CONTROLLERS "%d)\n========================\n\n", n);
+    if (walkState == TR_COL_WALK_PARTIAL) {
+        tr_put(&t, "The devices could not be fully read.\n\n");
+    } else if (n == 0) {
+        tr_put(&t, "No USB host controller was found.\n\n");
+    }
+    allOk = col_text(f, detail);
+    for (i = 0; i < gw.Count; i++) {
+        const DNODE *d = &gw.N[i];
+        int ours = rdc_hc_driver(d) != TR_DRV_OTHER;
+        int c = -1;
+        int entrySharedAt = sharedAt;
+        int fitCut;
+        int written;
+
+        if (!col_is_hc(d)) {
+            continue;
+        }
+        at++;
+        for (k = 0; k < ucCount; k++) {
+            if (uc[k].Dn == i) {
+                c = k;
+                break;
+            }
+        }
+        tr_text_init(&t, detail, sizeof(detail));
+        tr_printf(&t, "\001Controller %d of %d: %s\n", at, n, dn_name(d));
+        details_devnode(&t, i, 0, 0);
+        tr_put(&t, "\n");
+        if (c >= 0 && uc[c].Down) {
+            /* Its Driver log item below gives the record (log_down). */
+        } else if (sfr_read_dn(i, &s)) {
+            tr_sfr_text(&t, &s);
+            if (dn_known_down(d)) {
+                tr_put(&t, sfrEarlier);
+            }
+        } else if (ours && d->Driver[0] == '\0' && envNt && tr_wcm_on()) {
+            tr_put(&t, "  Start failure: not read on this version of Windows.\n");
+        } else if (ours) {
+            tr_put(&t, "  Start failure: not recorded.\n");
+        }
+        tr_put(&t, "\n");
+        if (c >= 0 && (uc[c].Down || uc[c].Ours || uc[c].Drv == TR_DRV_EHCI)) {
+            int which = uc[c].Down ? (uc[c].DownDrv == TR_DRV_XHCI ? LOG_HCD
+                                                                    : LOG_EHCI)
+                        : uc[c].Ours ? LOG_HCD
+                                     : LOG_EHCI;
+            details_log(&t, c, which, &entrySharedAt);
+        } else {
+            tr_put(&t, "Driver log: not read by this tool (another driver's "
+                       "controller, or one the tool could not open).\n");
+        }
+        tr_text_mark_cut(&t);
+        tr_put(&t, "\n");
+        written = col_text_fit(f, detail, &fitCut);
+        /* Later entries can refer to this body only once it is on disk. */
+        tr_col_entry_written(&allOk, &sharedAt, entrySharedAt, written,
+                             t.Overflow || fitCut);
+    }
+    return allOk && walkState == TR_COL_WALK_COMPLETE;
+}
+
+/* The low word of a valid file position can equal the error sentinel. */
+static int col_seek(HANDLE f, DWORD *low, LONG *high, DWORD move)
+{
+    SetLastError(NO_ERROR);
+    *low = SetFilePointer(f, (LONG)*low, high, move);
+    return *low != 0xFFFFFFFFUL || GetLastError() == NO_ERROR;
+}
+
+/* One Setup log of section 2.3. Return 0 only for an absent log.
+ * An error reading this log or writing any of it clears *ok. */
+static int col_one_log(HANDLE f, const char *path, int *ok)
+{
+    char line[MAX_PATH + 160];
+    const char *problem = NULL;
+    unsigned char *b = NULL;
+    HANDLE h;
+    DWORD size;
+    DWORD highSize = 0;
+    DWORD offset;
+    LONG highOffset;
+    TR_U32 from;
+    TR_U32 fromHigh;
+    TR_U32 length;
+    DWORD got = 0;
+    DWORD w;
+
+    h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+            return 0;
+        }
+        tr_sprintf(line, sizeof(line),
+                   "\001%s could not be opened (error %lu).\n\n",
+                   path, (unsigned long)err);
+        col_text(f, line);
+        *ok = 0;
+        return 1;
+    }
+    SetLastError(NO_ERROR);
+    size = GetFileSize(h, &highSize);
+    if (size == 0xFFFFFFFFUL && GetLastError() != NO_ERROR) {
+        tr_sprintf(line, sizeof(line),
+                   "\001%s: the log's size could not be read.\n\n",
+                   path);
+        col_text(f, line);
+        *ok = 0;
+        CloseHandle(h);
+        return 1;
+    }
+    tr_col_log_tail(size, highSize, &from, &fromHigh, &length);
+    if (highSize != 0) {
+        tr_sprintf(line, sizeof(line), "\001%s, 0x%lX%08lX bytes; "
+                   "its start is left out, the last 256 KB follow\n",
+                   path, (unsigned long)highSize, (unsigned long)size);
+    } else {
+        tr_sprintf(line, sizeof(line), "\001%s, %lu bytes%s\n", path,
+                   (unsigned long)size,
+                   from != 0 ? "; its start is left out, the last 256 KB follow" : "");
+    }
+    if (!col_text(f, line)) {
+        *ok = 0;
+    }
+    offset = from;
+    highOffset = (LONG)fromHigh;
+    if (length != 0) {
+        b = (unsigned char *)malloc(length);
+        if (b == NULL) {
+            problem = "  Not read: out of memory.\n\n";
+        } else if ((from != 0 || fromHigh != 0) &&
+                   (!col_seek(h, &offset, &highOffset, FILE_BEGIN) ||
+                    offset != from || (TR_U32)highOffset != fromHigh)) {
+            problem = "  The log could not be positioned for reading.\n\n";
+        } else {
+            int readOk = ReadFile(h, b, length, &got, NULL) != 0;
+
+            if (!tr_col_log_read_ok(readOk, length, got)) {
+                problem = readOk || GetLastError() == ERROR_HANDLE_EOF
+                        ? "\n  The log shrank while it was being copied.\n\n"
+                        : "  The log could not be read.\n\n";
+            }
+            if (readOk && got > 0 && (!WriteFile(f, b, got, &w, NULL) || w != got)) {
+                *ok = 0;
+            }
+        }
+    }
+    free(b);
+    CloseHandle(h);
+    if (!col_text(f, problem != NULL ? problem : "\n\n") || problem != NULL) {
+        *ok = 0;
+    }
+    return 1;
+}
+
+/* Section 2.3: the Windows drive's root and, on 98 SE and ME, GetTempPath. */
+static int col_setup_logs(HANDLE f)
+{
+    char path[MAX_PATH + 32];
+    int count = envNt ? 1 : 2;
+    char root[MAX_PATH + 32] = { 0 };
+    int reported = 0;
+    int ok;
+    int i;
+
+    ok = col_text(f, TR_COL_HEADING_SETUP "\n===========\n\n");
+    for (i = 0; i < count; i++) {
+        if (col_log_path(i, path, sizeof(path))) {
+            if (i == 0) {
+                tr_copy(root, path, sizeof(root));
+            }
+            if (i == 0 || !col_same_log(root, path)) {
+                reported |= col_one_log(f, path, &ok);
+            }
+        } else {
+            reported = 1;
+            col_text(f, "A location for Setup's log could not be determined.\n\n");
+            ok = 0;
+        }
+    }
+    if (!reported) {
+        ok = col_text(f, "No RDCUINST.LOG was found where Setup writes it. A "
+                         "log Setup wrote elsewhere with /log is not looked "
+                         "for.\n\n") && ok;
+    }
+    return ok;
+}
+
+static int col_truncate_at(HANDLE f, DWORD low, LONG high)
+{
+    return col_seek(f, &low, &high, FILE_BEGIN) && SetEndOfFile(f);
+}
+
+static int col_finish(HANDLE f, int ok[TR_COL_PART_COUNT])
+{
+    char end[128];
+    TR_TEXT t;
+    DWORD markerLow = 0;
+    LONG markerHigh = 0;
+    int whole;
+
+    ok[TR_COL_PART_END] = col_seek(f, &markerLow, &markerHigh, FILE_CURRENT);
+    if (col_snap_stopped()) {
+        ok[TR_COL_PART_REPORT] = 0;
+    }
+    tr_text_init(&t, end, sizeof(end));
+    whole = tr_col_end(&t, ok);
+    if (col_text(f, end)) {
+        return whole;
+    }
+    /* A partial write or failed flush may have left a clean end marker. */
+    if (ok[TR_COL_PART_END] && col_truncate_at(f, markerLow, markerHigh)) {
+        ok[TR_COL_PART_END] = 0;
+        tr_text_init(&t, end, sizeof(end));
+        tr_col_end(&t, ok);
+        if (!col_text(f, end) && col_truncate_at(f, markerLow, markerHigh)) {
+            FlushFileBuffers(f);
+        }
+    }
+    return 0;
+}
+
+static int col_collect(HANDLE f, int source)
+{
+    static const char * const made[] = {
+        "File > Save Report", "/report"
+    };
+    int ok[TR_COL_PART_COUNT];
+    int walkState;
+    int reportWritten;
+
+    if (col_snap_stopped()) {
+        return 0;
+    }
+    ok[TR_COL_PART_HEAD] = col_head(f, made[source]);
+    if (col_snap_stopped()) {
+        return 0;
+    }
+    walkState = tr_col_walk_state(gw.Count, gw.Bad);
+    model_free_usb();
+    if (gw.Count > 0) {
+        usb_controllers();
+    }
+    ok[TR_COL_PART_CONTROLLERS] = col_controllers(f, walkState);
+    ok[TR_COL_PART_SETUP] = col_setup_logs(f);
+    /* A port read can hang after the controller and Setup logs are saved. */
+    model_from_walk(1, 1);
+    collectMode = 1;
+    reportWritten = col_text(f, TR_COL_HEADING_TREE "\n===============\n\n");
+    if (!write_report_to(f)) {
+        reportWritten = 0;
+    }
+    collectMode = 0;
+    ok[TR_COL_PART_REPORT] = FlushFileBuffers(f) && reportWritten &&
+                             walkState == TR_COL_WALK_COMPLETE;
+    return col_finish(f, ok);
+}
+
+typedef struct _COLJOB {
+    int Source;
+    const char *Path;
+    int Code;
+    char Message[TR_PATH_CHARS + 160];
+} COLJOB;
+
+static void col_run(COLJOB *j)
+{
+    const char *path = j->Path;
+    HANDLE f;
+    TR_COL_IDENTITY identity = TR_COL_DISTINCT;
+    int ok;
+
+    j->Code = COL_INCOMPLETE;
+    if (col_snap_stopped()) {
+        return;
+    }
+    if (!walk(&gw)) {
+        gw.Count = 0;
+    }
+    if (col_snap_stopped()) {
+        return;
+    }
+    f = col_open(path, &identity);
+    if (col_snap_stopped()) {
+        if (f != INVALID_HANDLE_VALUE) {
+            CloseHandle(f);
+        }
+        return;
+    }
+    if (f == INVALID_HANDLE_VALUE) {
+        if (identity == TR_COL_ALIAS) {
+            j->Code = COL_COLLISION;
+            tr_sprintf(j->Message, sizeof(j->Message), colLogCollision, path);
+        } else if (identity == TR_COL_UNVERIFIED) {
+            j->Code = INST_EXIT_FAILED;
+            tr_sprintf(j->Message, sizeof(j->Message), colLogUnverified, path);
+        } else {
+            j->Code = COL_OPEN_FAILED;
+            tr_sprintf(j->Message, sizeof(j->Message),
+                       "The report could not be written to %s.", path);
+        }
+        return;
+    }
+    ok = col_collect(f, j->Source);
+    ok = CloseHandle(f) && ok;
+    j->Code = ok ? INST_EXIT_DONE : COL_INCOMPLETE;
+    if (!ok) {
+        tr_sprintf(j->Message, sizeof(j->Message),
+                   "The report in %s is not whole: "
+                   "one or more parts are incomplete.", path);
+    }
+}
+
+static DWORD WINAPI col_thread(LPVOID param)
+{
+    COLJOB *j = (COLJOB *)param;
+
+    load_routines();
+    settings_load();
+    col_run(j);
+    return 0;
+}
+
+static int col_snap_lock(DWORD ms)
+{
+    DWORD got;
+
+    if (colSnapGate == NULL) {
+        return 0;
+    }
+    got = WaitForSingleObject(colSnapGate, ms);
+    return got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
+}
+
+static HANDLE col_snap_exchange(HANDLE child)
+{
+#ifdef _WIN64
+    return InterlockedExchangePointer(&colSnapChild, child);
+#else
+    return (HANDLE)InterlockedExchange((LONG *)&colSnapChild, (LONG)child);
+#endif
+}
+
+static int col_snap_duplicate(HANDLE child, HANDLE *copy)
+{
+    HANDLE self = GetCurrentProcess();
+
+    return DuplicateHandle(self, child, self, copy, 0, FALSE,
+                           DUPLICATE_SAME_ACCESS) != 0;
+}
+
+static int col_snap_cancel(DWORD waitMs)
+{
+    DWORD start = GetTickCount();
+    HANDLE child;
+    int locked;
+    int stopped;
+
+    if (colSnapStop != NULL) {
+        SetEvent(colSnapStop);
+    }
+    /* Leave time for the child even if the worker never releases the gate. */
+    locked = col_snap_lock(tr_col_wait_ms(0, waitMs, 1000));
+    child = col_snap_exchange(NULL);
+    if (locked) {
+        ReleaseMutex(colSnapGate);
+    }
+    if (child == NULL) {
+        return 1;
+    }
+    TerminateProcess(child, INST_EXIT_FAILED);
+    waitMs = tr_col_wait_ms(GetTickCount() - start, waitMs, waitMs);
+    stopped = WaitForSingleObject(child, waitMs) == WAIT_OBJECT_0;
+    CloseHandle(child);
+    return stopped;
+}
+
+/* A redirected TEMP can stop answering too. Keep file removal off the
+ * supervisor thread, which must release the image for Setup. */
+static DWORD WINAPI col_snap_cleanup(LPVOID unused)
+{
+    (void)unused;
+    if (colSnapOut[0] != '\0') {
+        DeleteFileA(colSnapOut);
+    }
+    if (colSnapDir[0] != '\0') {
+        report_snap_remove(colSnapDir);
+    }
+    return 0;
+}
+
+static int run_collect_bounded(int source, const char *path)
+{
+    static COLJOB job;    /* still live when ExitProcess stops the worker */
+    HANDLE th;
+    HANDLE cleanup;
+    DWORD id;
+    DWORD start;
+    DWORD got;
+    DWORD waitMs;
+    int code;
+    int childStopped;
+    const char *notice;
+
+    if (quit_asked()) {
+        return source == COL_WINDOW ? COL_SETUP_QUIT : INST_EXIT_FAILED;
+    }
+    memset(&job, 0, sizeof(job));
+    job.Source = source;
+    job.Path = path;
+    colSnapGate = CreateMutexA(NULL, FALSE, NULL);
+    colSnapStop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    start = GetTickCount();
+    th = colSnapGate != NULL && colSnapStop != NULL
+         ? CreateThread(NULL, 0, col_thread, &job, 0, &id) : NULL;
+    if (th == NULL) {
+        if (colSnapGate != NULL) {
+            CloseHandle(colSnapGate);
+        }
+        if (colSnapStop != NULL) {
+            CloseHandle(colSnapStop);
+        }
+        col_collect_result(source, colStartFailed, 1);
+        return source == COL_WINDOW ? COL_START_FAILED : INST_EXIT_FAILED;
+    }
+
+    for (;;) {
+        if (quit_asked()) {
+            code = COL_SETUP_QUIT;
+            notice = colSetupQuit;
+            break;
+        }
+        waitMs = tr_col_wait_ms(GetTickCount() - start, COL_WORK_MS, 1000);
+        got = WaitForSingleObject(th, waitMs);
+        if (got == WAIT_OBJECT_0) {
+            CloseHandle(th);
+            CloseHandle(colSnapGate);
+            CloseHandle(colSnapStop);
+            if (source == COL_WINDOW) {
+                return job.Code;
+            }
+            if (quit_asked()) {
+                return INST_EXIT_FAILED;
+            }
+            if (job.Message[0] != '\0') {
+                col_collect_result(source, job.Message, job.Code != INST_EXIT_DONE);
+            }
+            return job.Code == INST_EXIT_DONE ? INST_EXIT_DONE : INST_EXIT_FAILED;
+        }
+        if (got != WAIT_TIMEOUT) {
+            code = COL_WAIT_FAILED;
+            notice = colWaitFailed;
+            break;
+        }
+        if (waitMs == 0) {
+            code = COL_TIMED_OUT;
+            notice = colTimedOut;
+            break;
+        }
+    }
+
+    /* Keep cancellation and the worker wait within the same stop budget. */
+    start = GetTickCount();
+    childStopped = col_snap_cancel(COL_STOP_MS);
+    got = WaitForSingleObject(th, tr_col_wait_ms(GetTickCount() - start,
+                                                COL_STOP_MS, COL_STOP_MS));
+    CloseHandle(th);
+    if (childStopped && got == WAIT_OBJECT_0 &&
+        (colSnapOut[0] != '\0' || colSnapDir[0] != '\0')) {
+        cleanup = CreateThread(NULL, 0, col_snap_cleanup, NULL, 0, &id);
+        if (cleanup != NULL) {
+            WaitForSingleObject(cleanup, 1000);
+            CloseHandle(cleanup);
+        }
+    }
+    if (source != COL_WINDOW) {
+        if (code != COL_SETUP_QUIT) {
+            col_collect_result(source, notice, 1);
+        }
+        code = INST_EXIT_FAILED;
+    }
+    /* The worker might still be inside a file operation or IOCTL. */
+    ExitProcess(code);
+    return code;
+}
+
+/* The window keeps its own model even if the collection worker is stuck
+ * in a controller door. The tray timer observes the child's result. */
+static char colWindowPath[MAX_PATH];
+
+static void collect_window_result(DWORD code)
+{
+    char msg[MAX_PATH + 96];
+    const char *fmt;
+
+    if (hMain == NULL) {
+        return;
+    }
+    switch (code) {
+    case INST_EXIT_DONE: fmt = "The report was written to %s."; break;
+    case COL_OPEN_FAILED: fmt = "The report could not be written to %s."; break;
+    case COL_COLLISION: fmt = colLogCollision; break;
+    case INST_EXIT_FAILED: fmt = colLogUnverified; break;
+    case COL_START_FAILED: fmt = colStartFailed; break;
+    case COL_TIMED_OUT: fmt = colTimedOut; break;
+    case COL_SETUP_QUIT: fmt = colSetupQuit; break;
+    case COL_WAIT_FAILED: fmt = colWaitFailed; break;
+    default:
+        fmt = "The report in %s is not whole: one or more parts are incomplete.";
+        break;
+    }
+    tr_sprintf(msg, sizeof(msg), fmt, colWindowPath);
+    MessageBoxA(hMain, msg, "RDC USB Tree",
+                MB_OK | (code == INST_EXIT_DONE ? MB_ICONINFORMATION : MB_ICONWARNING));
+}
+
+static void collect_window_close(void)
+{
+    if (colWindowProcess != NULL) {
+        CloseHandle(colWindowProcess);
+        colWindowProcess = NULL;
+    }
+}
+
+static void collect_window_poll(void)
+{
+    DWORD got;
+    DWORD code;
+
+    if (colWindowProcess == NULL) {
+        return;
+    }
+    got = WaitForSingleObject(colWindowProcess, 0);
+    if (got == WAIT_TIMEOUT) {
+        return;
+    }
+    if (got != WAIT_OBJECT_0 || !GetExitCodeProcess(colWindowProcess, &code)) {
+        code = COL_WAIT_FAILED;
+    }
+    collect_window_close();
+    collect_window_result(code);
+}
+
+static void save_report_dialog(void)
+{
+    OPENFILENAMEA ofn;
+    char self[MAX_PATH];
+    char cmd[2 * MAX_PATH + 40];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD n;
+
+    if (colWindowProcess != NULL) {
+        return;
+    }
+    tr_copy(colWindowPath, "rdcutr32-report.txt", sizeof(colWindowPath));
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hMain;
+    ofn.lpstrFilter = "Text files (*.txt)\0*.txt\0All files\0*.*\0";
+    ofn.lpstrFile = colWindowPath;
+    ofn.nMaxFile = sizeof(colWindowPath);
+    ofn.lpstrDefExt = "txt";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetSaveFileNameA(&ofn)) {
+        return;
+    }
+    n = GetModuleFileNameA(NULL, self, sizeof(self));
+    if (n == 0 || n >= sizeof(self)) {
+        collect_window_result(COL_START_FAILED);
+        return;
+    }
+    tr_sprintf(cmd, sizeof(cmd), "\"%s\" " TR_COL_WINDOW_SWITCH " \"%s\"",
+               self, colWindowPath);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_FORCEOFFFEEDBACK;
+    if (!CreateProcessA(self, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        collect_window_result(COL_START_FAILED);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    colWindowProcess = pi.hProcess;
 }
 
 /* ======================================================================== */
@@ -18060,19 +19283,117 @@ static int run_snap(int argc, char **argv)
     return rc;
 }
 
+/* The private arguments identify the inherited handles without changing
+ * the collector's environment. */
+static const char snapGuardMode[] = "/snapshot-child";
+
+static void snap_guard_command(char *cmd, size_t cap, const char *exe,
+                               HANDLE parent, HANDLE stop, const char *args)
+{
+    char parentText[2 * sizeof(HANDLE) + 3];
+    char stopText[2 * sizeof(HANDLE) + 3];
+
+    sprintf(parentText, "%p", (void *)parent);
+    sprintf(stopText, "%p", (void *)stop);
+    tr_sprintf(cmd, cap, "\"%s\" %s %s %s %s", exe, snapGuardMode,
+               parentText, stopText, args);
+}
+
+static HANDLE snap_guard_handle(const char *text)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t value = 0;
+    size_t digits = 0;
+
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        text += 2;
+    }
+    while (*text != '\0' && digits < 2 * sizeof(value)) {
+        int c = (unsigned char)*text++;
+        const char *digit = strchr(hex, c >= 'a' && c <= 'f' ? c - 'a' + 'A' : c);
+
+        if (digit == NULL) {
+            return NULL;
+        }
+        value = (value << 4) | (size_t)(digit - hex);
+        digits++;
+    }
+    return *text == '\0' ? (HANDLE)value : NULL;
+}
+
+static DWORD WINAPI snap_guard_watch(LPVOID param)
+{
+    HANDLE *handles = (HANDLE *)param;
+
+    WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+    ExitProcess(INST_EXIT_FAILED);
+    return 0;
+}
+
+static int snap_guard_start(int argc, char **argv)
+{
+    static HANDLE handles[2];
+    HANDLE thread;
+    DWORD id;
+
+    if (argc < 2 || strcmp(argv[1], snapGuardMode) != 0) {
+        return 0;
+    }
+    if (argc < 4) {
+        ExitProcess(INST_EXIT_FAILED);
+    }
+    handles[0] = snap_guard_handle(argv[2]);
+    handles[1] = snap_guard_handle(argv[3]);
+    if (handles[0] == NULL || handles[1] == NULL ||
+        handles[0] == INVALID_HANDLE_VALUE || handles[1] == INVALID_HANDLE_VALUE ||
+        WaitForMultipleObjects(2, handles, FALSE, 0) != WAIT_TIMEOUT) {
+        ExitProcess(INST_EXIT_FAILED);
+    }
+    thread = CreateThread(NULL, 0, snap_guard_watch, handles, 0, &id);
+    if (thread == NULL) {
+        ExitProcess(INST_EXIT_FAILED);
+    }
+    CloseHandle(thread);
+    if (argc == 4) {
+        /* The self-test probe has no snapshot work. Only the guard ends it. */
+        Sleep(INFINITE);
+        ExitProcess(INST_EXIT_FAILED);
+    }
+    if (lstrcmpiA(argv[4], "/snapshot") != 0) {
+        ExitProcess(INST_EXIT_FAILED);
+    }
+    argv[3] = argv[0];
+    return 1;
+}
+
+static HANDLE snap_output_open(const char *path, SECURITY_ATTRIBUTES *sa)
+{
+    /* An ordinary report may have to remove its output while the child
+     * still holds the inherited handle. NT 3.x rejects delete sharing. */
+    DWORD share = tr_snap_share_mode(envNt, envMajor);
+
+    return CreateFileA(path, GENERIC_WRITE, share, sa, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
 /* This executable run with `args` in `dir`, its output to a temporary
  * file whose path comes back in outPath; waits up to waitMs. Returns the
- * exit code, or -1 when it did not start or end. */
+ * exit code, -1 when it did not start or timed out and was ended, or
+ * -2 on a supervisor stop or when a child may still be writing dumps. */
 static int snap_child(const char *args, const char *dir, char *outPath,
                       DWORD waitMs)
 {
     char exe[MAX_PATH];
-    char cmd[MAX_PATH * 2 + 64];
+    char cmd[MAX_PATH * 2 + 128];
     SECURITY_ATTRIBUTES sa;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     HANDLE out;
+    HANDLE parent = NULL;
+    HANDLE stop = NULL;
     DWORD code = (DWORD)-1;
+    int tracked = colSnapGate != NULL;
+    int started;
 
     outPath[0] = '\0';
     if (GetModuleFileNameA(NULL, exe, sizeof(exe)) == 0 || !snap_temp(outPath)) {
@@ -18082,42 +19403,102 @@ static int snap_child(const char *args, const char *dir, char *outPath,
     memset(&sa, 0, sizeof(sa));
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
-    out = CreateFileA(outPath, GENERIC_WRITE, FILE_SHARE_READ, &sa,
-                      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    out = snap_output_open(outPath, &sa);
     if (out == INVALID_HANDLE_VALUE) {
         DeleteFileA(outPath);
         outPath[0] = '\0';
         return -1;
     }
-    tr_sprintf(cmd, sizeof(cmd), "\"%s\" %s", exe, args);
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     si.hStdOutput = out;
     si.hStdError = out;
-    if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, dir, &si, &pi)) {
+    if (tracked) {
+        HANDLE self = GetCurrentProcess();
+
+        if (!col_snap_lock(INFINITE)) {
+            CloseHandle(out);
+            return -1;
+        }
+        tr_copy(colSnapDir, dir != NULL ? dir : "", sizeof(colSnapDir));
+        tr_copy(colSnapOut, outPath, sizeof(colSnapOut));
+
+        if (col_snap_stopped()) {
+            ReleaseMutex(colSnapGate);
+            CloseHandle(out);
+            return -2;
+        }
+        parent = OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId());
+        if (parent == NULL ||
+            !DuplicateHandle(self, colSnapStop, self, &stop, SYNCHRONIZE,
+                             TRUE, 0)) {
+            if (parent != NULL) {
+                CloseHandle(parent);
+            }
+            ReleaseMutex(colSnapGate);
+            CloseHandle(out);
+            return -1;
+        }
+        snap_guard_command(cmd, sizeof(cmd), exe, parent, stop, args);
+    } else {
+        tr_sprintf(cmd, sizeof(cmd), "\"%s\" %s", exe, args);
+    }
+    started = CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, dir, &si, &pi);
+    if (tracked) {
+        CloseHandle(stop);
+        CloseHandle(parent);
+    }
+    if (!started) {
+        if (tracked) {
+            ReleaseMutex(colSnapGate);
+        }
         CloseHandle(out);
         return -1;
+    }
+    if (tracked) {
+        HANDLE child;
+
+        if (colSnapBeforePublish != NULL) {
+            colSnapBeforePublish(pi.hProcess);
+        }
+        started = col_snap_duplicate(pi.hProcess, &child);
+        if (started) {
+            /* The child watches its inherited handles even before publication. */
+            col_snap_exchange(child);
+            started = !col_snap_stopped();
+        }
+        if (!started) {
+            TerminateProcess(pi.hProcess, INST_EXIT_FAILED);
+        }
+        ReleaseMutex(colSnapGate);
     }
     CloseHandle(out);
     CloseHandle(pi.hThread);
     if (WaitForSingleObject(pi.hProcess, waitMs) != WAIT_OBJECT_0) {
-        /* Not ended in time: ended here, and waited for, so nothing it
-         * writes can race the caller's reads and removals. */
         TerminateProcess(pi.hProcess, 2);
-        /* Task 49.35: at most ten seconds more, so a child that cannot be
-         * ended keeps no later controller waiting; -2 says it may still be
-         * writing, and the caller then touches none of its files. */
+        /* Task 49.35: at most ten seconds more for an ordinary report.
+         * A supervised child must stay published while it can write. */
         if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) {
-            CloseHandle(pi.hProcess);
-            return -2;
+            if (tracked) {
+                WaitForSingleObject(pi.hProcess, INFINITE);
+            } else {
+                code = (DWORD)-2;
+            }
         }
-        CloseHandle(pi.hProcess);
-        return -1;
-    }
-    if (!GetExitCodeProcess(pi.hProcess, &code)) {
+    } else if (!started || !GetExitCodeProcess(pi.hProcess, &code)) {
         code = (DWORD)-1;
+    }
+    if (tracked) {
+        HANDLE child = col_snap_exchange(NULL);
+
+        if (child != NULL) {
+            CloseHandle(child);
+        }
+        if (col_snap_stopped()) {
+            code = (DWORD)-2;
+        }
     }
     CloseHandle(pi.hProcess);
     return (int)code;
@@ -18458,6 +19839,22 @@ static int snap_all(const char *dir, const char *given, int sysinfo,
                     cap);
 }
 
+static void report_snap_remove(const char *dir)
+{
+    static const char *const ext[] = { ".DEV", ".TXT", ".BIN", ".PSC" };
+    char file[MAX_PATH + 16];
+    int k;
+
+    tr_cms_remove(dir, "RDCUTR32");
+    for (k = 0; k < 4; k++) {
+        tr_sprintf(file, sizeof(file), "%s\\RDCUTR32%s", dir, ext[k]);
+        DeleteFileA(file);
+        tr_sprintf(file, sizeof(file), "%s\\RDCUTR32%s.TMP", dir, ext[k]);
+        DeleteFileA(file);
+    }
+    RemoveDirectoryA(dir);
+}
+
 /* The report's snapshot part (section 15): one /snapshot run per xhci98
  * controller, each in a new directory under %TEMP%, as a child process of
  * this executable. The .DEV, the machine's device report, comes from the
@@ -18470,7 +19867,6 @@ static int snap_all(const char *dir, const char *given, int sysinfo,
  * the raw .BIN and .PSC never reach the report. */
 static int report_snapshots(HANDLE f)
 {
-    static const char *const ext[] = { ".DEV", ".TXT", ".BIN", ".PSC" };
     int hcds[TR_MAX_CTRL];
     char dir[MAX_PATH];
     char out[MAX_PATH];
@@ -18482,7 +19878,6 @@ static int report_snapshots(HANDLE f)
     int devDone = 0;
     int cmsDone = 0;
     int i;
-    int k;
 
     for (i = 0; i < ucCount && nh < TR_MAX_CTRL; i++) {
         int h;
@@ -18505,6 +19900,9 @@ static int report_snapshots(HANDLE f)
         /* Task 50.29: the driver keys are under each device above. */
         tr_sprintf(args, sizeof(args), "/snapshot RDCUTR32 /c %d /nokeys", hcd);
         rc = snap_child(args, dir, out, 120000);
+        if (!tr_col_snap_output_owned(rc, colSnapGate != NULL)) {
+            return 0;
+        }
         if (out[0] != '\0') {
             DeleteFileA(out);
         }
@@ -18524,7 +19922,7 @@ static int report_snapshots(HANDLE f)
                    rc);
         ok = snap_say(f, line);
         if (rc == -2) {
-            /* Task 49.35: it may still be writing; its files stay. */
+            /* Task 49.35: leave any dumps the child may still be writing. */
             continue;
         }
         if (rc != -1) {
@@ -18559,14 +19957,7 @@ static int report_snapshots(HANDLE f)
                 ok = ok && tr_cms_append(f, dir, "RDCUTR32");
             }
         }
-        tr_cms_remove(dir, "RDCUTR32");
-        for (k = 0; k < 4; k++) {
-            tr_sprintf(file, sizeof(file), "%s\\RDCUTR32%s", dir, ext[k]);
-            DeleteFileA(file);
-            tr_sprintf(file, sizeof(file), "%s\\RDCUTR32%s.TMP", dir, ext[k]);
-            DeleteFileA(file);
-        }
-        RemoveDirectoryA(dir);
+        report_snap_remove(dir);
     }
     return ok;
 }
@@ -19518,7 +20909,459 @@ answer:
     return code;
 }
 
-/* The pure half's checks on the built image (selftest.cmd). */
+static HANDLE col_guard_probe(HANDLE parent, HANDLE stop)
+{
+    char exe[MAX_PATH];
+    char cmd[MAX_PATH + 80];
+    HANDLE self = GetCurrentProcess();
+    HANDLE inheritedStop;
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    BOOL started;
+
+    if (n == 0 || n >= sizeof(exe) ||
+        !DuplicateHandle(self, stop, self, &inheritedStop, SYNCHRONIZE, TRUE, 0)) {
+        return NULL;
+    }
+    snap_guard_command(cmd, sizeof(cmd), exe, parent, inheritedStop, "");
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    started = CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    CloseHandle(inheritedStop);
+    if (!started) {
+        return NULL;
+    }
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+static int col_guard_exited(HANDLE child)
+{
+    DWORD code;
+
+    return WaitForSingleObject(child, 5000) == WAIT_OBJECT_0 &&
+           GetExitCodeProcess(child, &code) && code == INST_EXIT_FAILED;
+}
+
+static int col_guard_selftest(void)
+{
+    HANDLE self = GetCurrentProcess();
+    HANDLE parent = OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId());
+    HANDLE setStop = CreateEventA(NULL, TRUE, TRUE, NULL);
+    HANDLE clearStop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    HANDLE first = NULL;
+    HANDLE exitedParent = NULL;
+    HANDLE second = NULL;
+    int ok = 0;
+
+    /* Neither child is published. The first sees stop set at entry;
+     * the second sees an exited parent with a clear stop event. */
+    if (parent != NULL && setStop != NULL && clearStop != NULL) {
+        first = col_guard_probe(parent, setStop);
+        if (first != NULL && col_guard_exited(first) &&
+            DuplicateHandle(self, first, self, &exitedParent, SYNCHRONIZE, TRUE, 0)) {
+            second = col_guard_probe(exitedParent, clearStop);
+            ok = second != NULL && col_guard_exited(second);
+        }
+    }
+    if (second != NULL) {
+        if (!ok) {
+            TerminateProcess(second, INST_EXIT_FAILED);
+            WaitForSingleObject(second, 5000);
+        }
+        CloseHandle(second);
+    }
+    if (exitedParent != NULL) {
+        CloseHandle(exitedParent);
+    }
+    if (first != NULL) {
+        if (!ok) {
+            TerminateProcess(first, INST_EXIT_FAILED);
+            WaitForSingleObject(first, 5000);
+        }
+        CloseHandle(first);
+    }
+    if (clearStop != NULL) {
+        CloseHandle(clearStop);
+    }
+    if (setStop != NULL) {
+        CloseHandle(setStop);
+    }
+    if (parent != NULL) {
+        CloseHandle(parent);
+    }
+    return ok;
+}
+
+static DWORD WINAPI col_cancel_selftest(LPVOID result)
+{
+    *(int *)result = col_snap_cancel(5000);
+    return 0;
+}
+
+/* Holding the gate from this thread exercises the supervisor's timeout path. */
+static int col_stop_selftest(int holdGate)
+{
+    char temp[MAX_PATH];
+    HANDLE parent = OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId());
+    HANDLE probe = NULL;
+    int cancelled = 0;
+    int ok = 0;
+
+    colSnapGate = CreateMutexA(NULL, FALSE, NULL);
+    colSnapStop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (colSnapGate != NULL && colSnapStop != NULL && snap_temp(temp)) {
+        tr_copy(colSnapOut, temp, sizeof(colSnapOut));
+        if (snap_temp_dir(temp, sizeof(temp))) {
+            tr_copy(colSnapDir, temp, sizeof(colSnapDir));
+        }
+    }
+    if (colSnapDir[0] != '\0' && parent != NULL) {
+        probe = col_guard_probe(parent, colSnapStop);
+    }
+    if (probe != NULL) {
+        HANDLE child;
+
+        if (col_snap_duplicate(probe, &child)) {
+            col_snap_exchange(child);
+            if (!holdGate) {
+                cancelled = col_snap_cancel(5000);
+            } else if (col_snap_lock(0)) {
+                DWORD id;
+                HANDLE th = CreateThread(NULL, 0, col_cancel_selftest,
+                                         &cancelled, 0, &id);
+
+                if (th != NULL) {
+                    WaitForSingleObject(th, INFINITE);
+                    CloseHandle(th);
+                }
+                ReleaseMutex(colSnapGate);
+            }
+            child = col_snap_exchange(NULL);
+            if (child != NULL) {
+                CloseHandle(child);
+            }
+        }
+        ok = cancelled &&
+             WaitForSingleObject(colSnapStop, 0) == WAIT_OBJECT_0 &&
+             col_guard_exited(probe);
+        if (!ok) {
+            SetEvent(colSnapStop);
+            TerminateProcess(probe, INST_EXIT_FAILED);
+            WaitForSingleObject(probe, 5000);
+        }
+        CloseHandle(probe);
+    }
+    if (parent != NULL) {
+        CloseHandle(parent);
+    }
+    col_snap_cleanup(NULL);
+    ok = ok && GetFileAttributesA(colSnapOut) == 0xFFFFFFFFUL &&
+               GetFileAttributesA(colSnapDir) == 0xFFFFFFFFUL;
+    colSnapOut[0] = '\0';
+    colSnapDir[0] = '\0';
+    if (colSnapStop != NULL) {
+        CloseHandle(colSnapStop);
+        colSnapStop = NULL;
+    }
+    if (colSnapGate != NULL) {
+        CloseHandle(colSnapGate);
+        colSnapGate = NULL;
+    }
+    return ok;
+}
+
+static HANDLE colTestSnapshot;
+static int colTestUnpublished;
+
+static void col_stop_before_publish(HANDLE child)
+{
+    col_snap_duplicate(child, &colTestSnapshot);
+    colTestUnpublished = colSnapChild == NULL;
+    /* The child must notice stop before the worker can publish its handle. */
+    colTestUnpublished = col_snap_cancel(0) && colTestUnpublished &&
+                         col_guard_exited(child);
+}
+
+static int col_stop_report_selftest(void)
+{
+    char path[MAX_PATH];
+    char tail[256];
+    HANDLE f = INVALID_HANDLE_VALUE;
+    DWORD code;
+    int parts[TR_COL_PART_COUNT] = { 1, 1, 1, 1, 1 };
+    int ok = 0;
+
+    if (!snap_temp(path)) {
+        return 0;
+    }
+    colSnapGate = CreateMutexA(NULL, FALSE, NULL);
+    colSnapStop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (colSnapGate != NULL && colSnapStop != NULL) {
+        f = CreateFileA(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+    if (f != INVALID_HANDLE_VALUE) {
+        int reportOk;
+        int whole;
+
+        colSnapBeforePublish = col_stop_before_publish;
+        reportOk = report_snapshots(f);
+        colSnapBeforePublish = NULL;
+        /* Finish with otherwise successful parts to check the stop event
+         * as well as report_snapshots' own return value. */
+        whole = col_finish(f, parts);
+        CloseHandle(f);
+        snap_read_tail(path, tail, sizeof(tail));
+        ok = !reportOk && !whole && colTestUnpublished && colSnapChild == NULL &&
+             colTestSnapshot != NULL &&
+             GetExitCodeProcess(colTestSnapshot, &code) && code == INST_EXIT_FAILED &&
+             strstr(tail, "End of the report. Incomplete: device tree.\r\n") != NULL;
+    }
+    if (colTestSnapshot != NULL) {
+        CloseHandle(colTestSnapshot);
+        colTestSnapshot = NULL;
+    }
+    col_snap_cleanup(NULL);
+    colSnapOut[0] = '\0';
+    colSnapDir[0] = '\0';
+    if (colSnapStop != NULL) {
+        CloseHandle(colSnapStop);
+        colSnapStop = NULL;
+    }
+    if (colSnapGate != NULL) {
+        CloseHandle(colSnapGate);
+        colSnapGate = NULL;
+    }
+    DeleteFileA(path);
+    return ok;
+}
+
+static int col_output_selftest(void)
+{
+    static char line[65536];
+    static COLOUTPUT output;
+    char buf[1024];
+    HANDLE readEnd;
+    HANDLE writeEnd;
+    HANDLE writer;
+    DWORD got;
+    DWORD start;
+    DWORD available;
+    DWORD read;
+    DWORD total = 0;
+    int ok = 0;
+    int done;
+
+    if (!CreatePipe(&readEnd, &writeEnd, NULL, 1024)) {
+        return 0;
+    }
+    /* The unread pipe cannot hold this write. After the bounded wait,
+     * drain it before joining the writer and closing either pipe end. */
+    memset(line, 'a', sizeof(line));
+    output.Out = writeEnd;
+    output.Line = line;
+    output.Bytes = sizeof(line);
+    got = col_output_wait(&output, &writer);
+    if (writer != NULL) {
+        start = GetTickCount();
+        while (total < sizeof(line) && GetTickCount() - start < 5000) {
+            done = WaitForSingleObject(writer, 0) == WAIT_OBJECT_0;
+            if (!PeekNamedPipe(readEnd, NULL, 0, NULL, &available, NULL)) {
+                break;
+            }
+            if (available == 0) {
+                if (done) {
+                    break;
+                }
+                Sleep(1);
+                continue;
+            }
+            if (!ReadFile(readEnd, buf, available < sizeof(buf) ? available
+                                                               : sizeof(buf),
+                          &read, NULL) || read == 0) {
+                break;
+            }
+            total += read;
+        }
+        if (WaitForSingleObject(writer, 1000) != WAIT_OBJECT_0) {
+            /* Leave the pipe and the writer's storage live until exit. */
+            CloseHandle(writer);
+            return 0;
+        }
+        CloseHandle(writer);
+        ok = got == WAIT_TIMEOUT && total == sizeof(line);
+    }
+    CloseHandle(readEnd);
+    CloseHandle(writeEnd);
+    return ok;
+}
+
+static int col_snap_delete_selftest(void)
+{
+    char out[MAX_PATH];
+    HANDLE writer;
+    int ok;
+
+    if (!snap_temp(out)) {
+        return 0;
+    }
+    writer = snap_output_open(out, NULL);
+    if (writer == INVALID_HANDLE_VALUE) {
+        DeleteFileA(out);
+        return 0;
+    }
+    ok = !envNt || envMajor < 4 || DeleteFileA(out);
+    CloseHandle(writer);
+    if (envNt && envMajor >= 4 && ok) {
+        return GetFileAttributesA(out) == 0xFFFFFFFFUL;
+    }
+    return DeleteFileA(out) && ok;
+}
+
+static int col_box_selftest(void)
+{
+    COLBOX box;
+    char message[] = "collection result";
+
+    memset(&box, 0, sizeof(box));
+    if (!col_box_claim(&box, message, 1)) {
+        return 0;
+    }
+    message[0] = '\0';
+    return !col_box_claim(&box, "later result", 0) &&
+           strcmp(box.Text, "collection result") == 0 && box.Warn == 1;
+}
+
+static int col_replace_selftest(void)
+{
+    char path[MAX_PATH];
+    char text[128];
+    TR_COL_IDENTITY identity;
+    HANDLE f;
+    int parts[TR_COL_PART_COUNT] = { 1, 1, 1, 1, 1 };
+    int ok = 0;
+
+    if (!snap_temp(path)) {
+        return 0;
+    }
+    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        /* Make the seed longer than the new output to catch a stale tail. */
+        ok = col_text(f, "Old report with a tail that must be removed.\r\n");
+        CloseHandle(f);
+    }
+    if (ok) {
+        colSnapStop = CreateEventA(NULL, TRUE, TRUE, NULL);
+        ok = colSnapStop != NULL;
+        if (ok) {
+            COLJOB job;
+
+            memset(&job, 0, sizeof(job));
+            job.Path = path;
+            job.Source = COL_NAMED;
+            col_run(&job);
+            ok = job.Code == COL_INCOMPLETE;
+            job.Source = COL_WINDOW;
+            job.Code = INST_EXIT_DONE;
+            col_run(&job);
+            ok = job.Code == COL_INCOMPLETE && ok;
+            f = col_open(path, &identity);
+            if (f != INVALID_HANDLE_VALUE) {
+                CloseHandle(f);
+                ok = 0;
+            }
+            f = CreateFileA(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, NULL);
+            if (f != INVALID_HANDLE_VALUE) {
+                ok = !col_collect(f, COL_NAMED) && ok;
+                CloseHandle(f);
+            } else {
+                ok = 0;
+            }
+            CloseHandle(colSnapStop);
+            colSnapStop = NULL;
+            snap_read_tail(path, text, sizeof(text));
+            ok = ok && strcmp(text, "Old report with a tail that must "
+                                    "be removed.\r\n") == 0;
+        }
+    }
+    if (ok) {
+        f = col_open(path, &identity);
+        ok = 0;
+        if (f != INVALID_HANDLE_VALUE) {
+            ok = col_finish(f, parts);
+            CloseHandle(f);
+            snap_read_tail(path, text, sizeof(text));
+            ok = ok && strcmp(text, "\r\nEnd of the report.\r\n") == 0;
+        } else if (!envNt && identity == TR_COL_UNVERIFIED) {
+            /* FAT can omit file indices, so a named overwrite is refused. */
+            snap_read_tail(path, text, sizeof(text));
+            ok = strcmp(text, "Old report with a tail that must "
+                              "be removed.\r\n") == 0;
+        }
+    }
+    DeleteFileA(path);
+    return ok;
+}
+
+static int col_shape_selftest(void)
+{
+    char path[MAX_PATH];
+    char *text;
+    HANDLE f;
+    DWORD size;
+    DWORD read;
+    int ok = 0;
+
+    if (!snap_temp(path)) {
+        return 0;
+    }
+    f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        if (tree_model_alloc()) {
+            int savedLimited = trWow64Limited;
+
+            /* An empty walk is incomplete, but still has every part. */
+            trWow64Limited = 1;
+            col_collect(f, COL_NAMED);
+            trWow64Limited = savedLimited;
+            size = GetFileSize(f, NULL);
+            if (size != 0xFFFFFFFFUL && SetFilePointer(f, 0, NULL, FILE_BEGIN) == 0) {
+                text = (char *)malloc((size_t)size + 1);
+                if (text != NULL) {
+                    if (ReadFile(f, text, size, &read, NULL) && read == size) {
+                        text[size] = '\0';
+                        ok = tr_col_shape(text, NULL, NULL) == TR_COL_SHAPE_OK &&
+                             tr_col_log_bodies(text) <= 1 &&
+                             strstr(text, "Made by: /report\r\n"
+                                          "Limits: this is the 32-bit RDC USB Tree "
+                                          "on 64-bit Windows without RDCUTR64.EXE "
+                                          "beside it; it reads the 32-bit view of "
+                                          "HKLM\\Software, does not show the devices' "
+                                          "resources, and Eject may fail.\r\n") != NULL;
+                    }
+                    free(text);
+                }
+            }
+            model_free_usb();
+            free(uc);
+            free(up);
+            free(tn);
+            uc = NULL;
+            up = NULL;
+            tn = NULL;
+            tnCount = 0;
+        }
+        CloseHandle(f);
+    }
+    return DeleteFileA(path) && ok;
+}
+
+/* Checks on the built image (selftest.cmd). */
 static int run_selftest(void)
 {
     static const unsigned char dev[18] = {
@@ -19536,6 +21379,34 @@ static int run_selftest(void)
     char line[96];
 
 #define ST(cond) do { checks++; if (!(cond)) { fails++; } } while (0)
+    ST(col_guard_selftest());
+    ST(col_stop_selftest(0));
+    ST(col_stop_selftest(1));
+    ST(col_stop_report_selftest());
+    ST(col_snap_delete_selftest());
+    ST(col_output_selftest());
+    ST(col_box_selftest());
+    ST(col_snap_cancel(0));
+    ST(col_replace_selftest());
+    {
+        unsigned char record[RDCU_SFR_BYTES] = { 0 };
+        TR_SFR sfr = { 0 };
+
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_MAGIC, RDCU_SFR_MAGIC);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_VERSION, RDCU_SFR_VERSION);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_BYTES, RDCU_SFR_BYTES);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_DRIVER, RDCU_SFR_DRV_EHCI);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_STEP, RDCU_SFR_STEP_MAP);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_INT_LEVEL, 11);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_INT_VECTOR, 43);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_FLAGS, RDCU_SFR_F_INTERRUPT);
+        ST(tr_sfr_parse(record, sizeof(record), &sfr) && tr_sfr_failed(&sfr));
+        tr_text_init(&t, text, sizeof(text));
+        tr_sfr_text(&t, &sfr);
+        ST(strstr(text, "line, level 11, vector 43") != NULL);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_STEP, RDCU_SFR_STEP_NONE);
+        ST(tr_sfr_parse(record, sizeof(record), &sfr) && !tr_sfr_failed(&sfr));
+    }
     tr_text_init(&t, text, sizeof(text));
     tr_dec_device(&t, dev, sizeof(dev));
     ST(strstr(text, "0x0781") != NULL);
@@ -19672,6 +21543,101 @@ static int run_selftest(void)
         uc = savedUc;
         ucCount = saved;
     }
+    {
+        static const char deviceClass[] = "PCI\\CC_0C03FE\0";
+        static DNODE testNodes[4];
+        static UCTRL testUc[4];
+        WALK savedWalk = gw;
+        UCTRL *savedUc = uc;
+        int savedCount = ucCount;
+        int i;
+        int savedNt = envNt;
+        char path[MAX_PATH];
+
+        memset(testNodes, 0, sizeof(testNodes));
+        memset(testUc, 0, sizeof(testUc));
+        gw.N = testNodes;
+        gw.Count = 4;
+        uc = testUc;
+        ucCount = 1;
+
+        for (i = 0; i < gw.Count; i++) {
+            tr_copy(testNodes[i].Id, "PCI\\VEN_1234", sizeof(testNodes[i].Id));
+            tr_copy(testNodes[i].Service, "rdcuxhci", sizeof(testNodes[i].Service));
+            testNodes[i].HasStatus = 1;
+        }
+        tr_copy(testNodes[0].Desc, "Matched xHCI", sizeof(testNodes[0].Desc));
+        tr_copy(testNodes[0].Driver, "USB\\0000", sizeof(testNodes[0].Driver));
+        testNodes[0].Problem = 10;
+        uc[0].Dn = 0;
+        uc[0].Drv = TR_DRV_XHCI;
+        uc[0].Ours = 1;
+        tr_copy(uc[0].Path, "RDCUXHC0", sizeof(uc[0].Path));
+
+        tr_copy(testNodes[1].Desc, "Unmatched EHCI", sizeof(testNodes[1].Desc));
+        tr_copy(testNodes[1].Service, "rdcuehci", sizeof(testNodes[1].Service));
+        tr_copy(testNodes[1].Driver, "USB\\0001", sizeof(testNodes[1].Driver));
+        testNodes[1].Problem = 10;
+        testNodes[2].Problem = 22;
+
+        usb_down_controllers();
+        ST(ucCount == 2);
+        ST(uc[0].Dn == 0 && uc[0].Down && uc[0].DownDrv == TR_DRV_XHCI &&
+           uc[0].Drv == TR_DRV_OTHER && !uc[0].Ours &&
+           strcmp(uc[0].Path, "RDCUXHC0") == 0);
+        ST(uc[1].Dn == 1 && uc[1].Down && uc[1].DownDrv == TR_DRV_EHCI &&
+           uc[1].Drv == TR_DRV_OTHER && uc[1].Path[0] == '\0' &&
+           strcmp(uc[1].DrvKey, testNodes[1].Driver) == 0);
+
+        ST(col_is_hc(&testNodes[0]) && col_is_hc(&testNodes[1]));
+        testNodes[3].Service[0] = '\0';
+        ST(rdc_hc_driver(&testNodes[3]) == TR_DRV_OTHER);
+        ST(!col_is_hc(&testNodes[3]));
+        testNodes[3].IsUsbHc = 1;
+        ST(col_is_hc(&testNodes[3]));
+        memcpy(testNodes[3].Hw, deviceClass, sizeof(deviceClass));
+        testNodes[3].HwBytes = sizeof(deviceClass);
+        ST(!col_is_hc(&testNodes[3]));
+        testNodes[3].HwBytes = 0;
+        memcpy(testNodes[3].Compat, deviceClass, sizeof(deviceClass));
+        testNodes[3].CompatBytes = sizeof(deviceClass);
+        ST(!col_is_hc(&testNodes[3]));
+
+        /* The Win32 path adapter resolves dot segments before comparing. */
+        ST(col_full_path("C:\\WINDOWS\\..\\rdcuinst.log", path) &&
+           col_same_log(path, "C:\\RDCUINST.LOG"));
+        gw.Bad = 1;
+        ST(tr_col_walk_state(gw.Count, gw.Bad) == TR_COL_WALK_PARTIAL);
+
+        {
+            int writer = 0;
+
+            tr_text_init(&t, text, sizeof(text));
+            log_down(&t, 1, &writer);
+            ST(strstr(text, "shown under Matched xHCI.") != NULL);
+            uc[writer].Dn = -1;
+            tr_text_init(&t, text, sizeof(text));
+            log_down(&t, 1, &writer);
+            ST(strstr(text, "They are shown under an earlier controller.") != NULL);
+            uc[writer].Dn = 0;
+        }
+
+        /* The no-door log for Code 22 must be truthful on both families. */
+        testNodes[1].Problem = TR_COL_PROBLEM_DISABLED;
+        for (envNt = 0; envNt <= 1; envNt++) {
+            tr_text_init(&t, text, sizeof(text));
+            log_down(&t, 1, NULL);
+            ST(strstr(text, "disabled (Code 22)") != NULL &&
+               strstr(text, "cannot be read while the controller is disabled") != NULL &&
+               strstr(text, "whose start failed") == NULL &&
+               strstr(text, "Start failure:") == NULL);
+        }
+        envNt = savedNt;
+        gw = savedWalk;
+        uc = savedUc;
+        ucCount = savedCount;
+    }
+    ST(col_shape_selftest());
     ST(sizeof(TR_USB_CONN_EX) == 35 && sizeof(TR_USB_CONN_V2) == 16);
 #ifndef _WIN64
     ST(sizeof(TR_NIDA) == TR_NIDA_V2_BYTES);
@@ -19801,7 +21767,7 @@ static int wow64_handoff(int *code)
             "resources, and Eject may fail. For the full tool, put "
             "RDCUTR64.EXE from the package's tools\\rdcutree folder beside it.";
         trWow64Limited = 1;
-        if (opts.Result) {
+        if (opts.Result || opts.Collect) {
             return 0;
         }
         if (opts.Report || opts.Acpi || opts.Eject || opts.SetLevel ||
@@ -19825,7 +21791,11 @@ static int wow64_handoff(int *code)
     }
     cmd = (char *)malloc(strlen(self) + strlen(tail) + 4);
     if (cmd == NULL) {
-        say("Out of memory.", 1);
+        if (opts.Collect) {
+            col_collect_result(COL_NAMED, "Out of memory.", 1);
+        } else {
+            say("Out of memory.", 1);
+        }
         *code = INST_EXIT_FAILED;
         return 1;
     }
@@ -19845,9 +21815,15 @@ static int wow64_handoff(int *code)
     memset(&pi, 0, sizeof(pi));
     if (!CreateProcessA(self, cmd, NULL, NULL, inherit, 0, NULL, NULL, &si,
                         &pi)) {
+        static const char failed[] =
+            "RDCUTR64.EXE, the RDC USB Tree for 64-bit Windows, did not start.";
+
         free(cmd);
-        say("RDCUTR64.EXE, the RDC USB Tree for 64-bit Windows, did not "
-            "start.", 1);
+        if (opts.Collect) {
+            col_collect_result(COL_NAMED, failed, 1);
+        } else {
+            say(failed, 1);
+        }
         *code = INST_EXIT_FAILED;
         return 1;
     }
@@ -19855,7 +21831,7 @@ static int wow64_handoff(int *code)
     CloseHandle(pi.hThread);
     rc = INST_EXIT_DONE;
     if (opts.Report || opts.Acpi || opts.Eject || opts.SetLevel || opts.Set ||
-        opts.Restart || opts.Devices) {
+        opts.Restart || opts.Devices || opts.Collect) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         if (!GetExitCodeProcess(pi.hProcess, &rc)) {
             rc = INST_EXIT_FAILED;
@@ -19882,6 +21858,20 @@ static int tree_view_class(void)
 
 #endif
 
+static int tree_model_alloc(void)
+{
+    uc = (UCTRL *)calloc(TR_MAX_CTRL, sizeof(UCTRL));
+    up = (UPORT *)calloc(TR_MAX_UPORTS, sizeof(UPORT));
+    tn = (TNODE *)calloc(TR_MAX_TNODES, sizeof(TNODE));
+    if (uc == NULL || up == NULL || tn == NULL) {
+        free(uc);
+        free(up);
+        free(tn);
+        return 0;
+    }
+    return 1;
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
 {
     OSVERSIONINFOA osv;
@@ -19889,12 +21879,18 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
     HANDLE single;
     MSG msg;
     int code;
+    int colWindow;
+    TR_COL_ARG colMode;
+    int snapChild = snap_guard_start(__argc, __argv);
 
     (void)prev;
     (void)cmdLine;
     (void)show;
     hInst = inst;
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    colWindow = tr_col_argv_window(__argc, __argv);
+    colMode = tr_col_argv_mode(__argc, __argv);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX |
+                 (colWindow ? SEM_NOGPFAULTERRORBOX : 0));
     memset(&osv, 0, sizeof(osv));
     osv.dwOSVersionInfoSize = sizeof(osv);
     GetVersionExA(&osv);
@@ -19906,11 +21902,24 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
      * (design record 0065). */
     tr_wcm_setup(envNt, envMajor, envMinor);
     /* XHCISNAP's reading (42-A.4): the whole command line is the mode's. */
+    if (snapChild) {
+        return run_snap(__argc - 3, __argv + 3);
+    }
     if (__argc >= 2 && snap_is_mode(__argv[1])) {
         return run_snap(__argc, __argv);
     }
+    if (colWindow) {
+        if (!tree_model_alloc()) {
+            return COL_START_FAILED;
+        }
+        return run_collect_bounded(COL_WINDOW, __argv[2]);
+    }
     if (tr_parse_args(__argc, __argv, &opts, err, sizeof(err)) != 0) {
-        say(err, 1);
+        if (colMode != TR_COL_ARG_NONE) {
+            col_collect_result(COL_NAMED, err, 1);
+        } else {
+            say(err, 1);
+        }
         return INST_EXIT_REFUSED;
     }
     if (opts.SelfTest) {
@@ -19918,6 +21927,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
     }
     if (wow64_handoff(&code)) {
         return code;
+    }
+    /* A one-shot collection must leave the user's settings alone and let
+     * Setup's quit request take precedence over the report read. */
+    if (opts.Collect) {
+        if (!tree_model_alloc()) {
+            col_collect_result(COL_NAMED, "Out of memory.", 1);
+            return INST_EXIT_FAILED;
+        }
+        return run_collect_bounded(COL_NAMED, opts.CollectPath);
     }
     /* The settings an earlier build kept under its name, moved before
      * anything reads them (design record 0002, section 2). */
@@ -19931,7 +21949,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
         /* The start at login: the user's choice first, before any window,
          * icon or thread (record 25 section 7.4). */
         DWORD v;
-        int have = login_read(&v);
+        int have;
+        have = login_read(&v);
         if (!tr_tray_login_start(1, have, v)) {
             return INST_EXIT_DONE;
         }
@@ -19956,15 +21975,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
     load_routines();
     watch_start();
     settings_load();
-    uc = (UCTRL *)calloc(TR_MAX_CTRL, sizeof(UCTRL));
-    up = (UPORT *)calloc(TR_MAX_UPORTS, sizeof(UPORT));
-    tn = (TNODE *)calloc(TR_MAX_TNODES, sizeof(TNODE));
-    if (uc == NULL || up == NULL || tn == NULL) {
+    if (!tree_model_alloc()) {
         say("Out of memory.", 1);
         return INST_EXIT_FAILED;
-    }
-    if (opts.Report) {
-        return run_report();
     }
     if (opts.Devices) {
         return run_devices();
@@ -20101,6 +22114,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdLine, int show)
         }
     }
 done:
+    collect_window_close();   /* the child enforces its own deadline */
     tray_remove();
     if (hFixed != NULL) {
         DeleteObject(hFixed);

@@ -110,6 +110,8 @@ HKR,,RdcUsbOhciOutPackets,0x00010003,0
 ; (design record 0079, section 2), as rdcuxhci.inf writes them.
 HKR,,RdcUsbForceBulkOnly,0x00010003,0
 HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+; RdcUsbInterruptMode 0 selects the default for the controller type.
+HKR,,RdcUsbInterruptMode,0x00010003,0
 
 ; The root hub, a hub and a composite device copy nothing: their devnodes
 ; exist only under a running rdcuehci.sys, as rdcuxhci.inf's root hub, hubs

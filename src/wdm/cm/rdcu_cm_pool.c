@@ -6,8 +6,8 @@
  * frame, but for CmAllocPaged's: the replacement lists whose IRPs' contracts
  * put them in paged pool, all three in cm_filt.c (the rewritten
  * BusQueryCompatibleIDs answer, design record 31 section 4.2; a child's
- * interrupt requirements; a bridge's requirements). The NHI's own state is
- * its device extension; the nonpaged users are the stor98 link-state table
+ * interrupt requirements; a bridge's requirements). The nonpaged users
+ * include the NHI's large state block and the stor98 link-state table
  * and its thunks (cm_nvlinkos.c), the member call workers (cm_callwk.c), on
  * Windows 98 SE and ME the CONFIGMG thunks, worker and PCI requests
  * (cm_cfgmg.c, cm_cfgwk.c), the filters' bridge snapshot and stripped

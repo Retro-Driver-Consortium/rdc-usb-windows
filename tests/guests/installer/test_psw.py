@@ -69,6 +69,18 @@ class PswTests(unittest.TestCase):
     def test_fresh(self):
         self.assertTrue(all(self.checks().values()))
 
+    def test_guard_verdict_in_unified_report(self):
+        report = ('RDC USB Tree 0.1.8.0 - report\r\nMade by: /report\r\n\r\n'
+                  'USB host controllers (1)\r\n========================\r\n'
+                  'Controller 1 of 1: QEMU xHCI\r\nrdcuxhci driver log\r\n'
+                  'psw.setup.verdict=0000020D\r\n'
+                  "Setup's log\r\n===========\r\npsw.setup.verdict=0000030D\r\n"
+                  'The device tree\r\n===============\r\nEnd of the report.\r\n')
+        self.logs['psw-guard-driver'] = report
+        self.assertTrue(all(self.checks().values()))
+        self.logs['psw-guard-driver'] = report.replace('0000020D', '00000200')
+        self.assertFalse(self.checks()['first-session-guard'])
+
     def test_fresh_requires_the_guard_on_a_separate_boot(self):
         good = self.logs.pop('psw-guard-driver')
         self.assertFalse(all(self.checks().values()))

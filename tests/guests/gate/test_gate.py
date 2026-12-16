@@ -82,15 +82,14 @@ class GateTest(unittest.TestCase):
                 if scenario == "fail":
                     self.assertEqual(result["legs"][1]["reason"], "missing result.json")
 
-    def test_stress_required_clean_load_decides_gate(self):
+    def test_each_required_stress_load_can_block_the_gate(self):
         suite = gate.read_json(HERE.parent / "stress" / "suite.json")
-        legs = [dict(leg, verdict="PASS") for leg in suite["legs"]]
-        forced = next(leg for leg in legs if leg["id"] == "98se-load")
-        clean = next(leg for leg in legs if leg["id"] == "98se-load-clean")
-        for forced["verdict"] in ("FAIL", "INCOMPLETE"):
-            for clean["verdict"] in ("PASS", "FAIL", "INCOMPLETE"):
-                with self.subTest(forced=forced["verdict"], clean=clean["verdict"]):
-                    self.assertEqual(clean["verdict"], gate.suite_verdict(legs))
+        for lid in ("98se-load", "98se-load-clean", "xp-load"):
+            for outcome in ("FAIL", "INCOMPLETE"):
+                with self.subTest(leg=lid, verdict=outcome):
+                    legs = [dict(leg, verdict=outcome if leg["id"] == lid else "PASS")
+                            for leg in suite["legs"]]
+                    self.assertEqual(outcome, gate.suite_verdict(legs))
 
     def test_stress_omitting_required_clean_load_is_incomplete(self):
         stress = HERE.parent / "stress"
@@ -102,14 +101,13 @@ class GateTest(unittest.TestCase):
 
         def judge_selected(suite_dir, leg, *args):
             self.assertNotEqual("98se-load-clean", leg["id"])
-            verdict = "FAIL" if leg["id"] == "98se-load" else "PASS"
-            return dict(verdict=verdict, reason="fixture")
+            return dict(verdict="PASS", reason="fixture")
 
         output = io.StringIO()
         with patch.object(gate, "judge_leg", side_effect=judge_selected), contextlib.redirect_stdout(output):
             status = gate.write_verdict(stress, suite, self.out, self.root / "evidence", metadata)
         self.assertEqual(2, status)
-        self.assertIn("98se-load FAIL fixture", output.getvalue())
+        self.assertIn("98se-load PASS fixture", output.getvalue())
         self.assertIn("98se-load-clean INCOMPLETE leg was not selected", output.getvalue())
         self.assertEqual("INCOMPLETE", gate.read_json(self.out / "verdict.json")["verdict"])
 

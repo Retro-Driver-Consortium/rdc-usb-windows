@@ -1,4 +1,4 @@
-# 0081 - Keep the firmware's controller until VxD initialisation completes
+# 0081 - Keep the firmware's controller until KERNEL32 initialisation completes
 
 **Status:** Agreed under the maintainers' blanket decision (AGENTS.md). The lane instructed the boundary and the implementation choices in this record are agreed.
 
@@ -10,7 +10,9 @@ rdc-usb-windows commit 56c700f2: rdcu_ehci_pnp.c (FdoStart, CoreAdd,
 HcStart, WorkerThread, FdoStop and the power path), rdcu_ehci_os.c,
 record 0023's gate and record 0075. The Windows 98 DDK inc/win98/VMM.H:
 Begin_Service_Table at line 353, VMM's table at 1324, the service at 2120,
-and SYSSTATE_VXDINITCOMPLETED at 3363; VMM.INC's corresponding table.
+SYSSTATE_VXDINITCOMPLETED at 3363 and SYSSTATE_KERNEL32INITED at 3365;
+VMM.INC's corresponding table. The Windows 95 DDK INC32/VMM.H at line
+3007 gives the same SYSSTATE_KERNEL32INITED value.
 The package and hashes are recorded in docs/references/README.md and
 src/wdm/cm/rdcu_cm_cfgmg.h. No third-party text or binary is added here.
 
@@ -26,7 +28,10 @@ last read before the driver's EHCI and port resets, followed by firmware
 transfer timeouts. This is a single emulator timing reading, not a reading
 of this fix. The take-over ended the firmware path before IOS finished.
 
-## 1. The boundary (question 1970)
+## 1. The original boundary (question 1970)
+
+The choices below record the original decision. The amended boundary
+after them replaces VXDINITCOMPLETED.
 
 (a) Recommended and instructed: on RdcuPlatIsVmm(), complete PnP START
 successfully but defer CoreAdd, including its first RdcuCtlStart, until
@@ -41,8 +46,15 @@ there is no reliable cheap disk-ownership test in this host, and checking
 it would add controller-specific policy. All controllers this image serves
 on VMM wait, even one firmware never used. NT and the xHCI driver stay as
 they are. USB devices on 98 SE and ME may appear a few seconds later.
-Later values (0x50000000 and exit states 0xE0000000 upward) do not wait;
-normal stop, shutdown and power state still prohibit a pending start.
+
+The amended boundary is SYSSTATE_KERNEL32INITED (0x50000000).
+SYSSTATE_VXDINITCOMPLETED could leave the controller start inside the
+Win32 bootstrap. Issue 0021 records faults with that timing and faults
+while take-over was still deferred. The current boundary defers all of
+CoreAdd through bootstrap completion as a mitigation in every interrupt
+mode. The boundary itself and later values, including
+exit states 0xE0000000 upward, allow take-over. Stop, shutdown and power
+state still prohibit a pending start.
 
 ## 2. The service (question 1971)
 
@@ -53,8 +65,8 @@ and every VMM_Service, VMM_StdCall_Service and VMM_FastCall_Service advances
 it once. Count Get_VMM_Version as 0 through the 273 preceding entries;
 there is no explicit numbering override in that part of the table.
 VMM.INC gives the same count. VMM's device id is 0001h. The wrapper is
-called only on RdcuPlatIsVmm(), at PASSIVE_LEVEL under CoreMutex, never on
-NT. It preserves the other general registers. It adds no PE import.
+called only on RdcuPlatIsVmm(), at PASSIVE_LEVEL outside CoreMutex by the
+worker (section 7). It preserves the other general registers. It adds no PE import.
 This is a documented VMM service of the Windows 98 DDK, called from a WDM
 image through the documented dynalink because NTKERN exports no equivalent.
 This records why that interface is necessary under AGENTS.md's OS-internals
@@ -83,8 +95,8 @@ compare-exchange before CoreAdd; a failed claim skips CoreAdd and root-hub
 creation and leaves cancellation for the worker. Otherwise atomically arm
 4 -> 1 only after the controller door's initialisation. Neither claim may
 overwrite a power cancellation. Publish no root hub until CoreAdd has run.
-The existing 10 ms worker checks the pure decision, claims the pending
-start once, reads that controller's settings, calls CoreAdd and PowerAtStart,
+Once the worker observes the boundary (section 7), it checks the pending
+start decision and claims the start once, reads that controller's settings, calls CoreAdd and PowerAtStart,
 then makes the root hub and invalidates BusRelations. All are serialized
 with PnP by record 0023's gate (CoreMutex). Log one deferral and one
 proceed line, each with the state. Existing start failure logging remains;
@@ -101,7 +113,7 @@ if the claim won, the ordinary started-controller power path waits for the
 gate as before. A query alone does not cancel.
 
 WorkerThread is created at DriverEntry and sleeps between passes; this code
-does not establish whether 9x schedules it before VxD init completes. That
+does not establish whether 9x schedules it before Win32 init completes. That
 is not needed: PnP START never waits for the worker or for VMM state. If it
 first runs afterwards it simply takes the controller then. No timer DPC
 calls the VMM service, and no gate is held while waiting for the state.
@@ -113,9 +125,9 @@ existing worker and gate.
 
 (a) Recommended: keep record 0075 and rdc-usb-function-drivers record
 0049's boot-from-USB design. This delay retains the firmware path until
-VxD init completes; it is compatible with and does not replace the boot
-VxD's earlier take-over and its later hand-off to this driver. There is no
-boot VxD link implemented by this change. Between our eventual take-over
+KERNEL32 initialisation completes. The boot VxD can still take over earlier
+and later hand off to this driver. This change implements no boot VxD
+link. Between our eventual take-over
 and DISKTSD's USB disk configuration, the real-mode mapper's E: still goes
 to SeaBIOS and can fail: the controller is then ours. This fix protects
 IOS's initial table, not all later firmware I/O or a USB system disk.
@@ -152,6 +164,12 @@ after the desktop. None of these guest readings has been made for this fix.
 (b) Treat the pure test as proof of the disk fix: it does not read IOS,
 firmware, worker scheduling or DISKTSD and cannot close the issue.
 
+For the amended boundary, check VXDINITCOMPLETED, the value just below
+KERNEL32INITED, KERNEL32INITED itself and later states. The confirming ME
+readings must show take-over at or above KERNEL32INITED, a completed boot
+with the line default and with forced polling, and interrupt claims in use
+with the line.
+
 ## 6. QEMU-only pending take-over hold
 
 The instructed test hook is RdcUsbQemuTakeOverHold, a DWORD defaulting to
@@ -164,9 +182,9 @@ an already pending start. NT ignores the hold. The release flavour passes
 zero to the extended pure predicate and compiles no hold read or new log.
 
 Any nonzero hold makes the VMM decision wait indefinitely, even at or
-above 0x40000000, exercising the state-remaining-zero path without changing
-the service's actual answer. PnP START still completes; no core or hub is
-created. There is no sleep under the gate and no retry timeout. Existing
+above SYSSTATE_KERNEL32INITED. This exercises the state-remaining-zero
+path while leaving the service's answer intact. PnP START still completes
+and leaves core and hub creation pending. There is no sleep under the gate and no retry timeout. Existing
 stop, remove, surprise removal and SET_POWER-away-from-S0/D0 cancellation
 paths dispose of the pending start. Shutdown must pass through those power
 paths and complete without clearing the hold. Query requests do not cancel.
@@ -182,7 +200,8 @@ The QEMU debug port emits these lines (each ends in a newline):
 The hold line is emitted once per held start. A cancellation line is emitted
 only when that request cancels a preparing or waiting start; the atomic
 power transition emits it once even if both cancellation checks run.
-Existing defer/proceed lines retain their real VMM state. Host cases cover
+Existing defer/proceed lines use the worker's published state (section 7).
+Host cases cover
 zero and nonzero hold at every boundary and exit state, and NT ignoring it.
 Guest readings must show the hold, absence of proceed, the relevant
 cancellation line and completed shutdown. Host checks alone establish no
@@ -190,7 +209,45 @@ guest reading and do not tick 24.12-R. No driver build is made in this lane.
 The settings check also recognises the EHCI flavour macro and checks its
 sources file for definition in the QEMU branch alone.
 
-## 7. Questions
+## 7. Quiet deferral during Win32 bootstrap
+
+On rig98 me-ich9, using the release flavour with port-E9 markers,
+emulator readings with take-over at KERNEL32INITED saw one fault in five
+polled runs. The fault came during deferral while the worker woke every
+10 ms. With the threshold and the interrupt line, there were no faults
+in 15 runs. With quiet deferral there were no faults in ten runs, five
+with the line and five polled. The instrumented emulator readings are rounds ehcislow-d7e1a through
+ehcislow-d7e1e, ehcislow-d7e2ba through ehcislow-d7e2be,
+ehcislow-d7e3a through ehcislow-d7e3e, ehcislow-d7e4a through
+ehcislow-d7e4e, ehcislow-d7e5aa through ehcislow-d7e5ao,
+ehcislow-d7e5ba through ehcislow-d7e5be, ehcislow-d7e6aa through
+ehcislow-d7e6ae, and ehcislow-d7e6ba through ehcislow-d7e6be.
+
+The no-driver baseline on rig98 me-ich9 (winme-stock-base.qcow2)
+observed zero faults in ten emulator runs, ehcislow-d7e0a through
+ehcislow-d7e0j. The package's rdcuehci.inf hardware ID was changed so
+that nothing binds to the EHCI controller.
+The KERNEL32INITED threshold and quiet wait are mitigations pending
+confirming readings on the package. The cause remains open.
+
+On VMM the worker checks the init state at PASSIVE_LEVEL outside the gate
+and waits up to one second per check during bootstrap, with no work pass.
+The worker event wakes it for unload. PnP uses the last state published
+by the worker, initially zero, so a START that arrives before the worker
+observes the boundary follows the pending start path. Once the worker
+observes KERNEL32INITED or later it clears the quiet flag interlocked,
+keeps the last state for pending and future starts, and resumes ordinary
+10 ms slices. NT starts with the flag clear. The timer uses the flag alone
+to arm for one second while quiet and returns to 10 ms on its next arm
+after the flag clears. The QEMU hold still applies to controller take-over.
+
+Host checks cover the state boundary and both pacing choices, drive the
+worker and timer arm through the transition and NT paths. They also
+check the take-over predicates and cached-state reads at both START sites.
+Separate mutations bypass each predicate, cached-state read and pacing
+decision.
+
+## 8. Questions
 
 Questions 1970 to 1974 are recorded in the lane's roadmap fragment, each
 with the options above. The instructed boundary and the recommended implementation choices are

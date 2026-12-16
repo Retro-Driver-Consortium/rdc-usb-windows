@@ -139,7 +139,6 @@ typedef struct {
 #include "rdcu_inst_ext.h"
 #include "rdcu_inst_vid.h"
 #include "rdcu_inst_pdr.h"
-#include "rdcu_inst_wpa.h"
 #include "rdcu_inst_x98.h"
 #include "rdcu_inst_left.h"
 #include "rdcu_inst_leftw.h"
@@ -763,7 +762,6 @@ static int pdr_remove_row(const INST_PDR *r, int list);
 static void stor_front_install(void);
 static int stor_front_inf(int list);
 static void stor_front_sys(int list);
-static void wpa_plan_out(void);
 static int other_uninstall(void);
 static void pkg_src(const char *rel, char *path, size_t cap);
 static int pkg_path(const char *local, char *path, size_t cap);
@@ -1850,25 +1848,6 @@ static int reg_text3(HKEY rootKey, const char *path, const char *name,
         return -1;
     }
     return 1;
-}
-
-/* A value's presence, its data not read: 1 there, 0 absent
- * (ERROR_FILE_NOT_FOUND, the one answer that proves it), -1 unreadable
- * (the key did not open, or the query failed). */
-static int reg_value3(HKEY rootKey, const char *path, const char *name)
-{
-    HKEY k;
-    LONG r;
-
-    if (RegOpenKeyExA(rootKey, path, 0, KEY_READ, &k) != ERROR_SUCCESS) {
-        return -1;
-    }
-    r = RegQueryValueExA(k, name, NULL, NULL, NULL, NULL);
-    RegCloseKey(k);
-    if (r == ERROR_FILE_NOT_FOUND) {
-        return 0;
-    }
-    return r == ERROR_SUCCESS ? 1 : -1;
 }
 
 /* version.dll, looked up at run time like everything else. */
@@ -5425,10 +5404,10 @@ static int check_package(void)
         netText = haveNet ? infText[INST_INF_NET] : NULL;
         if (!haveNet) {
             infText[INST_INF_NET] = NULL;
-        }
-        if (opts.TbNet && !haveNet) {
-            return refuse("/tbnet: this package has no Thunderbolt networking driver for "
-                          "this system.", NULL);
+            if (opts.TbNet) {
+                return refuse("/tbnet: this package has no Thunderbolt networking driver for "
+                              "this system.", NULL);
+            }
         }
     }
     if (!inst_ver_parse(XHCIINST_VERSION, pkgVersion)) {
@@ -13361,7 +13340,6 @@ static int plan_nt(void)
     ehciRestagePlanned = ehci_restage_plan();
     print_plan();
     stk_print_plan();
-    wpa_plan_out();
     memset(refusalSeen, 0, sizeof(refusalSeen));
     note_refusals(1);
     if (!signingFirst) {
@@ -16529,8 +16507,25 @@ static int helper_job_section(int job, const DEVREC *d, const char *inf,
     int timedOut = 0;
     int verdict;
     const char *id = d != NULL ? d->Id : NULL;
+    char shortRaw[INST_PATH_CHARS];
+    INST_DI_PREPARED_JOB prepared;
+    const char *shortPath = NULL;
+    int needShort = inf != NULL && !inst_di_path(inf);
+    int jobWritten;
 
+    memset(&prepared, 0, sizeof(prepared));
     memset(r, 0, sizeof(*r));
+    /* The job file takes 8.3 paths alone (inst_di_jobfile). An INF read
+     * from the package where Setup runs, as the EHCI part's rdcuehci.inf,
+     * sits under that folder's long names when the package was unpacked
+     * under one (issue 0092): the INF is named by its 8.3 form. */
+    if (needShort) {
+        DWORD m = GetShortPathNameA(inf, shortRaw, sizeof(shortRaw));
+
+        if (m != 0 && m < sizeof(shortRaw)) {
+            shortPath = shortRaw;
+        }
+    }
     /* The window's handle owns the helper's dialogs; on 9x a window handle
      * is 16 bits, and anything else is passed as 0, no owner. */
     owner = (unsigned long)(size_t)front.Owner;
@@ -16541,23 +16536,37 @@ static int helper_job_section(int job, const DEVREC *d, const char *inf,
     /* Windows 95's pciread (design record 0057, question 1333) is written
      * and read by the route's own rules (rdcu_inst_w95.c). */
     helperPciConfig = 0;
-    if (!(job == W95_DI_PCIREAD ?
-              inst_w95_pci_jobfile(jobText, sizeof(jobText), helperResult,
-                                   owner, id) :
-          job == INST_DI_INSTALL && helperClassId != NULL ?
-              inst_w95_class_jobfile(jobText, sizeof(jobText), helperResult,
-                                     owner, id, inf, helperClassId, force, 1,
-                                     helperNoCopy) :
-#else
-    if (!(
+    if (job == W95_DI_PCIREAD) {
+        prepared.ReplyInf = inf;
+        jobWritten = inst_w95_pci_jobfile(jobText, sizeof(jobText), helperResult,
+                                          owner, id);
+    } else
 #endif
-              inst_di_jobfile_section(jobText, sizeof(jobText), job, helperResult,
-                                      owner, id, inf, section, force, 1, helperNoCopy)) ||
+    {
+        jobWritten = inst_di_prepare_job(&prepared, jobText, sizeof(jobText),
+                                         job, helperResult, owner, id, inf,
+                                         shortPath, section,
+#ifndef RDCU_SCOPE_98UP
+                                         helperClassId, inst_w95_class_jobfile,
+#else
+                                         NULL, NULL,
+#endif
+                                         force, 1, helperNoCopy);
+    }
+    if (needShort) {
+        if (prepared.ReplyInf != inf) {
+            logonly("helper: INF %s named %s\n", inf, prepared.ReplyInf);
+        } else {
+            logonly("helper: INF %s has no usable 8.3 form\n", inf);
+        }
+    }
+    if (!jobWritten ||
         !inst_di_cmdline(tail, sizeof(tail), XHCIINST_VERSION,
                          helperJobFile)) {
         logonly("helper: the job cannot be written (%s %s, result %s, job "
                 "file %s)\n", id != NULL ? id : "probe",
-                inf != NULL ? inf : "", helperResult, helperJobFile);
+                prepared.ReplyInf != NULL ? prepared.ReplyInf : "",
+                helperResult, helperJobFile);
         r->Verdict = INST_DI_V_NONE;
         inst_copy(r->Detail, "the job could not be saved",
                   sizeof(r->Detail));
@@ -16731,7 +16740,8 @@ static int helper_job_section(int job, const DEVREC *d, const char *inf,
 #else
     verdict =
 #endif
-              inst_di_parse(text, XHCIINST_VERSION, job, id, inf, r);
+              inst_di_parse_prepared(&prepared, text, XHCIINST_VERSION, job,
+                                     id, r);
     free(text);
     if (section != NULL &&
         (verdict == INST_DI_V_INSTALLED || verdict == INST_DI_V_INSTALLED_RESTART) &&
@@ -18337,7 +18347,6 @@ static int plan_9x(void)
     stk_print_plan();
     stor_print_plan();
     uas_map_print_plan();
-    wpa_plan_out();
     if (tools_only_run()) {
         /* Task 46.22: run_tools_only_9x's. */
         out("On Windows 98 SE and ME Setup will copy only the RDC USB tools "
@@ -20299,36 +20308,6 @@ static int svc_state(const char *name)
 {
     int state = svc_delete_state(name);
     return state == 2 ? 0 : state;
-}
-
-/* A service's registration, read without asking to change it: 1 registered,
- * 0 not, -1 unreadable. svc_state asks for SERVICE_CHANGE_CONFIG to tell a
- * service marked for deletion apart, so a caller allowed to read the service
- * but not to change it reads -1 there; this asks for SERVICE_QUERY_STATUS
- * alone, and such a caller reads it registered (the WPA supplicant's line;
- * design record 0069). */
-static int svc_present(const char *name)
-{
-    SC_HANDLE scm;
-    SC_HANDLE s;
-    DWORD e;
-    int r;
-
-    scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
-    if (scm == NULL) {
-        return -1;
-    }
-    s = OpenServiceA(scm, name, SERVICE_QUERY_STATUS);
-    e = GetLastError();
-    if (s != NULL) {
-        r = 1;
-        CloseServiceHandle(s);
-    } else {
-        r = (e == ERROR_SERVICE_DOES_NOT_EXIST ||
-             e == ERROR_SERVICE_MARKED_FOR_DELETE) ? 0 : -1;
-    }
-    CloseServiceHandle(scm);
-    return r;
 }
 
 /* The helper's service, which xhci98.inf and xhcicm.inf both install
@@ -25671,9 +25650,10 @@ static void tb_question(void)
     } else if (upgTb) {
         out("  The upgrade from xHCI98 puts it in place of xHCI98's: "
             "installed without\n  asking.\n");
-    } else if (tbInclude && !tbIntel && !opts.Thunderbolt &&
-               (tbAlone == INST_TB_ALONE_IF_FOUND ||
-                tbAlone == INST_TB_ALONE_REQUESTED)) {
+    } else if (tbInclude && !opts.Thunderbolt &&
+               (opts.TbNet || (!tbIntel &&
+                (tbAlone == INST_TB_ALONE_IF_FOUND ||
+                 tbAlone == INST_TB_ALONE_REQUESTED)))) {
         out("  Connection manager only: installed without asking.\n");
     } else if (opts.Thunderbolt) {
         out("  /thunderbolt: installed without asking.\n");
@@ -25735,7 +25715,7 @@ static int tb_decide(int *asked, int *def, int *installed)
     include = inst_tb_decide(haveCm, tbNhiPresent ? 1 :
                              tbPorts ? INST_TB_ROUTER_UNLISTED :
                              tbPortKnown ? INST_TB_PORT_FOUND : 0,
-                             opts.Yes, opts.Thunderbolt,
+                             opts.Yes, opts.Thunderbolt || opts.TbNet,
                              tbAlone, tbIntel, opts.List,
                              *installed && !inst_cm_sb_refused(INST_MY_ARCH,
                                  osKind, haveCm, sbState),
@@ -26700,55 +26680,6 @@ static void vxd_list(const VXDDESC *d)
 }
 
 /* ======================================================================== */
-/* The WPA supplicant's one plan-and-summary line (design record 0069):
- * whether rdc-winwdm's supplicant is installed, read from its service
- * (NT 3.1 to 4.0 and 2000) or its RunServices value (95, 98 and ME).
- * NULL where this system is not offered it. Nothing is installed. A
- * marker that cannot be read counts as not installed (the line's purpose
- * is the offer), and the engine's log names the failed read. */
-const char *inst_eng_wpa_plan(void)
-{
-#ifdef RDCU_SCOPE_98UP
-    return NULL;
-#else
-    int sys = inst_wpa_sys(envNow.Nt, (unsigned long)envNow.Major,
-                           (unsigned long)envNow.Minor);
-    int installed;
-    int v;
-
-    if (sys == INST_WPA_SYS_NONE) {
-        return NULL;
-    }
-    if (sys == INST_WPA_SYS_9X) {
-        v = reg_value3(HKEY_LOCAL_MACHINE, INST_WPA_RUNSVC_KEY,
-                       INST_WPA_RUNSVC_VALUE);
-        if (v < 0) {
-            logonly("wpa: the RunServices value %s\\%s could not be read\n",
-                    INST_WPA_RUNSVC_KEY, INST_WPA_RUNSVC_VALUE);
-        }
-        installed = v == 1;
-    } else {
-        v = svc_present(INST_WPA_SERVICE);
-        if (v < 0) {
-            logonly("wpa: the service %s could not be read\n",
-                    INST_WPA_SERVICE);
-        }
-        installed = v == 1;
-    }
-    return inst_wpa_line(sys, installed);
-#endif
-}
-
-/* The line in the console's and the window's plan, for both routes. */
-static void wpa_plan_out(void)
-{
-    const char *l = inst_eng_wpa_plan();
-
-    if (l != NULL) {
-        out("%s\n", l);
-    }
-}
-
 /* The Summary's and the plan's names for the two files (task 46.18:
  * the boxes' words). */
 #define VSD_L "Stor98 transfer chunks up to 2 MiB (S98VSD.VXD): "
@@ -32316,8 +32247,8 @@ void inst_eng_usage(void)
 "  /audio        select USB audio and MIDI on Windows 95 or NT 3.1 to 4.0\n"
 "  /noaudio      leave USB audio and MIDI out of this install\n"
 #endif
-"  /tbnet        with /thunderbolt or /cmonly: turn Thunderbolt networking\n"
-"                on without asking\n"
+"  /tbnet        with /thunderbolt (or /cmonly where supported):\n"
+"                turn Thunderbolt networking on without asking\n"
 "  /notbnet      turn Thunderbolt networking off\n"
 "  /basic, /nobasic  select or clear eligible Basic function drivers\n"
 "  /class, /noclass  select or clear eligible Class drivers, including UAS\n"
@@ -33734,7 +33665,23 @@ void inst_eng_owner(HWND owner)
 
 int inst_eng_parse(int argc, char **argv, char *err, size_t cap)
 {
-    int result = inst_parse_args(argc, argv, &opts, err, cap);
+    INST_ARG_ROUTE route = INST_ARGS_ORDINARY;
+    int result;
+#ifndef RDCU_SCOPE_98UP
+    OSVERSIONINFOA v;
+
+    if (rdcu_inst_os_read(&v) &&
+        (v.dwPlatformId == VER_PLATFORM_WIN32_NT ||
+         v.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS)) {
+        int kind = inst_wwdm_kind(v.dwPlatformId == VER_PLATFORM_WIN32_NT,
+                                  v.dwMajorVersion, v.dwMinorVersion);
+
+        if (kind != WWDM_SYS_NONE) {
+            route = kind == WWDM_SYS_95 ? INST_ARGS_HOSTED_95 : INST_ARGS_HOSTED_NT;
+        }
+    }
+#endif
+    result = inst_parse_args_for_system(argc, argv, &opts, err, cap, route);
 #ifdef RDCU_SCOPE_98UP
     if (result == 0 && (opts.Audio || opts.NoAudio)) {
         inst_copy(err, "/audio and /noaudio are unavailable in release 1.", cap);
@@ -33893,11 +33840,14 @@ static int wwdm_gate(int kind)
         r.Kind = kind;
         r.Found = line;
         r.Uninstall = opts.Uninstall;
+        r.Force = opts.Force;
         r.List = opts.List;
         r.Audio = opts.Audio;
         r.NoAudio = opts.NoAudio;
         r.TbNet = opts.TbNet;
         r.NoTbNet = opts.NoTbNet;
+        /* Without /thunderbolt, /tbnet requires an installed CM to update. */
+        r.NoThunderbolt = opts.TbNet && !opts.Thunderbolt;
         r.Yes = opts.Yes;
         r.Window = instWindow && !instUnattended;
         r.Tick = opts.StkTick;
@@ -34044,11 +33994,31 @@ static int w95_pfw_read(const char *packageRoot, int *present)
     return 1;
 }
 
-static int w95_pfw_run(int mode)
+/* The VxD installer can leave a foreign image in SYSTEM and return success.
+ * Native networking needs our package bytes and a loadable registration. */
+static int w95_pfw_mailbox_ready(void)
+{
+    INST_VSDFACTS f;
+    char file[80];
+    char pend[80];
+
+    if (!vsd_facts(&pfwDesc, INST_VSD_SELECTED, &f, file, pend, sizeof(file)) ||
+        !pfw_key_is_set()) {
+        return 0;
+    }
+    return (f.Entry == INST_VE_ABSENT && f.Dest == INST_VF_FILE && f.PkgIsFile) ||
+           (f.Entry == INST_VE_EXACT && f.Tmp == INST_VF_PENDING && f.PkgIsPending);
+}
+
+static int w95_pfw_run(int mode, int needMailbox)
 {
     if (!pfw_run(mode)) {
         return flagSteps && !flagFailed && !runCancelled ?
                INST_EXIT_STEPS : INST_EXIT_FAILED;
+    }
+    if (needMailbox && !w95_pfw_mailbox_ready()) {
+        out("Setup could not stage or verify RDCUPFW.VXD for Windows 95 Thunderbolt networking.\n");
+        flagFailed = 1;
     }
     return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
 }
@@ -36312,10 +36282,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "6e09a762c84d8a3a66e1c65841026a3b6b72d236be0b3434a9bb425df73d121e"
-#define FN_TRUST_PAD_CAT_SHA256 "0f7427d28f7afb1abfec70e8e2037209455b59e71c02830794bb85e7f89b232b"
-#define FN_TRUST_MIDI_CAT_SHA256 "6630992c0c337a20d43c7beb1e177e804d4bf4275ea5520c1fe11557670827c6"
-#define FN_TRUST_AUDIO_CAT_SHA256 "a806899d8620353c65ad697baa79ea3e65603a86b02eaeaf9f092729dad53c13"
+#define FN_TRUST_UAS_CAT_SHA256 "2fe749828c4f9ceb877f08c3c63fac82b85991422ddf39e91b71204faf6d3a73"
+#define FN_TRUST_PAD_CAT_SHA256 "577dee4878c27b4aa3271d33f6c2926cd2ac4a878977556b3a88eec45e872b88"
+#define FN_TRUST_MIDI_CAT_SHA256 "370dc7ce37b42dcb699b485308b15fd062ef43c13fd430f6b2a81887c3a6d9fa"
+#define FN_TRUST_AUDIO_CAT_SHA256 "3db09bc018ce9e4f490c8139c47fe63b1b31eacd563fdfb5bd14c383f90db07c"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -50395,15 +50365,15 @@ const char *inst_eng_comp_refusal(int usb, int tb)
 
 int inst_eng_tb_forced(void)
 {
-    return upgTb && haveCm;
+    return haveCm && (upgTb || opts.TbNet);
 }
 
 void inst_eng_tb_choose(int include)
 {
-    /* Record 0056, section 8 (Q1300): an upgrade that replaces xHCI98's
-     * Thunderbolt part keeps the support in the run. */
     if (inst_eng_tb_forced() && !include) {
-        logonly("thunderbolt: the upgrade keeps the support in the run\n");
+        if (upgTb) {
+            logonly("thunderbolt: the upgrade keeps the support in the run\n");
+        }
         include = 1;
     }
     tb_apply(include);

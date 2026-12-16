@@ -36,6 +36,7 @@
 static const INST_W95_OPS *ops;
 
 static int pfwPresent;
+static int pfwMailbox;
 static int pfwMode;
 static char root[W95_PATH];         /* the package root                     */
 static char winDir[W95_PATH];       /* the Windows folder                   */
@@ -45,19 +46,19 @@ static const char *const infName[W95_INFS] = { W95_INF_XHCI, W95_INF_EHCI, W95_I
 static const char *const imgName[W95_INFS] = { "rdcuxhci.sys", "rdcuehci.sys", "rdcucm.sys" };
 /* The class drivers of design record 0071, beside the controllers': the
  * HID minidriver rdcuhdu.sys with its class stand-in hidclass.sys, the
- * serial front end rdcuser.sys, the hosted miniport rdcunet.sys, and the storage front end's set rdcumscw.inf,
+ * serial front end rdcuser.sys, and the storage front end's set rdcumscw.inf,
  * rdcumsiw.inf, rdcumsc.sys and rdcumsio.pdr. Each class INF goes in
  * INF\OTHER, each image in SYSTEM32\DRIVERS, and the storage port driver
  * file in SYSTEM\IOSUBSYS, where the I/O Supervisor loads it for a unit's
  * child devnode; a file the class build did not make is not a fault, and
  * nothing of it is put in place. */
-static char clsInfSrc[4][W95_PATH];
-static char clsImgSrc[4][W95_PATH];
+static char clsInfSrc[3][W95_PATH];
+static char clsImgSrc[3][W95_PATH];
 static char clsExtraSrc[W95_PATH];
-static const char *const clsInfName[4] = { "rdcuhdu.inf", "rdcuserw.inf", "rdcunetw.inf", "rdcuprnw.inf" };
-static const char *const clsImgName[4] = { "rdcuhdu.sys", "rdcuser.sys", "rdcunet.sys", "rdcuprn.sys" };
+static const char *const clsInfName[3] = { "rdcuhdu.inf", "rdcuserw.inf", "rdcuprnw.inf" };
+static const char *const clsImgName[3] = { "rdcuhdu.sys", "rdcuser.sys", "rdcuprn.sys" };
 static const char *const clsExtraName = "hidclass.sys";
-static int clsInfThere[4];      /* the INF and its image both carried      */
+static int clsInfThere[3];      /* the INF and its image both carried      */
 static char prnMonSrc[W95_PATH];
 static int clsHid;              /* hidclass.sys carried                    */
 /* The storage set of design record 0071, carried whole or not at all. */
@@ -93,8 +94,11 @@ static int first[STK_TYPES];
 static int planned;
 static STK_BOX cmBox;
 static int cmInclude;
-static int netChoice;
 static int cmThere;
+static int netThere;
+static INST_TBNET nativeNet;
+static const char netInf95[] = "rdcun95.inf";
+static const char netImage95[] = "rdcun95.sys";
 static char cmModels[65536]; /* the package INF, empty without a package */
 /* The give-back at an update (design record 0061, section 6.1): each
  * controller's W95_GB_*, and whether rdcuxhcw.inf's and rdcuehcw.inf's
@@ -484,6 +488,7 @@ static int ctl_read(W95_CTL *c, int *classOnly)
     }
     c->Facts.HasDriver = r > 0 && drv[0] != '\0';
     c->Facts.FileState = 1;
+    c->DevLoader[0] = '\0';
     c->Service[0] = '\0';
     if (!c->Facts.HasDriver) {
         return 1;
@@ -519,7 +524,7 @@ static int ctl_read(W95_CTL *c, int *classOnly)
         }
         c->Facts.FileState = s;
         dot = strrchr(image, '.');
-        if (dot != NULL) {
+        if (dot != NULL && dot != image) {
             *dot = '\0';
         }
         inst_copy(c->Service, image, sizeof(c->Service));
@@ -717,7 +722,7 @@ static int types_read(const int pending[W95_MAX_CTLS])
             continue;
         }
         k = inst_w95_slot(c->Facts.Type);
-        c->Model = ops->Opts->Uninstall ? 0 :
+        c->Model = (ops->Opts->Uninstall || (k == 2 && !cmThere)) ? 0 :
                    inst_w95_model((const char *)inf[k], c->Facts.Type,
                                   c->ClassOnly, c->Ids, c->IdsBytes);
         if (c->Model < 0) {
@@ -826,6 +831,27 @@ static int package_read(int quiet)
             return 0;
         }
     }
+    {
+        char inf[W95_PATH];
+        int pair;
+
+        src95(inf, sizeof(inf), netInf95);
+        src95(path, sizeof(path), netImage95);
+        pair = inst_w95_class_pair(file_state(inf), file_state(path));
+        netThere = pair == W95_CLS_CARRY;
+        if (pair != W95_CLS_CARRY && pair != W95_CLS_NONE) {
+            if (!quiet) {
+                reject("The Thunderbolt network package is incomplete or unreadable. Nothing has been changed.\n");
+            }
+            return 0;
+        }
+        if (!netThere && ops->Opts->TbNet) {
+            if (!quiet) {
+                reject("/tbnet: this package has no Thunderbolt networking driver for this system.\n");
+            }
+            return 0;
+        }
+    }
     src95(pageSrc, sizeof(pageSrc), W95_PAGE);
     if (file_state(pageSrc) != 1) {
         if (!quiet) {
@@ -858,7 +884,7 @@ static int package_read(int quiet)
      * change. hidclass.sys is the HID minidriver's class stand-in: where
      * the minidriver is carried it must be too, or the minidriver would be
      * installed with no class driver to load it. */
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
         int verdict;
 
         src95(clsInfSrc[i], sizeof(clsInfSrc[i]), clsInfName[i]);
@@ -879,8 +905,8 @@ static int package_read(int quiet)
              clsInfThere[i] ? "carried" : "not carried");
     }
     src95(prnMonSrc, sizeof(prnMonSrc), "rdcuprmn.dll");
-    if (inst_w95_prn_set(file_state(clsInfSrc[3]),
-                          file_state(clsImgSrc[3]), file_state(prnMonSrc)) ==
+    if (inst_w95_prn_set(file_state(clsInfSrc[2]),
+                          file_state(clsImgSrc[2]), file_state(prnMonSrc)) ==
         W95_CLS_PARTIAL) {
         if (!quiet) reject("The printer set is incomplete or unreadable.\n");
         return 0;
@@ -992,8 +1018,8 @@ static int package_sums(int skipXhci)
     /* The class drivers' INFs and images, by their bytes too, so that the
      * uninstall takes away the copies SETUPX makes of them (design record
      * 0071); a part not carried adds nothing. */
-    for (i = 0; i < 4; i++) {
-        if (!clsInfThere[i] || (i == 2 && (!netChoice || !cmInclude))) {
+    for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
+        if (!clsInfThere[i]) {
             continue;
         }
         if (!file_hash(clsInfSrc[i], hash, NULL)) {
@@ -1011,7 +1037,7 @@ static int package_sums(int skipXhci)
             return record_full();
         }
     }
-    if (clsInfThere[3]) {
+    if (clsInfThere[2]) {
         if (!file_hash(prnMonSrc, hash, NULL) ||
             !inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash)) return 0;
     }
@@ -1062,7 +1088,8 @@ static void sum_path(const char *name, char *out, size_t cap)
 {
     const char *dot = strrchr(name, '.');
 
-    if (_stricmp(name, "rdcuprmn.dll") == 0 || _stricmp(name, "rdcupg.dll") == 0) {
+    if (inst_eq(name, netImage95) || _stricmp(name, "rdcuprmn.dll") == 0 ||
+        _stricmp(name, "rdcupg.dll") == 0) {
         join(out, cap, winDir, "SYSTEM");
         join(out, cap, out, name);
     } else if (_stricmp(name, "rdcumsio.pdr") == 0) {
@@ -1421,118 +1448,114 @@ int inst_w95_read(void)
 
 static int record_read(int take);
 static int uninstall_plan(int take);
+static int net_plan95(int answer, INST_TBNET *plan);
 
-/* The driver key SETUPX bound to an owned connection-manager devnode. */
-static int net_key(const W95_CTL *c, REGSAM access, HKEY *key)
+static int cm_stage_only(void)
 {
-    char path[INST_DRIVER_PATH_CHARS];
-    char driver[INST_DRIVER_BYTES];
-    HKEY node;
-    LONG e;
-    join(path, sizeof(path), "Enum", c->Id);
-    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &node);
-    if (e != ERROR_SUCCESS) return 0;
-    e = w95_reg_text(node, "Driver", driver, sizeof(driver));
-    RegCloseKey(node);
-    if (e <= 0 || !inst_driver_key_path(path, sizeof(path), 0, driver)) return 0;
-    return RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, access, key) == ERROR_SUCCESS;
+    /* Stage the INF and image for Plug and Play when the NHI appears. */
+    return cmInclude && cmBox.Count == 0;
 }
 
-static int net_read(void)
+static int net_cm_available(void)
 {
     int i;
-    int value = 0;
-    int seen = 0;
+
+    if (cmBox.Ours != 0 || cm_stage_only()) {
+        return 1;
+    }
     for (i = 0; i < nCtl; i++) {
-        HKEY k;
-        DWORD v = 0, type = 0, bytes = 4;
-        LONG e;
-        if (ctls[i].Ctrl.Type != W95_T_CM ||
-            ctls[i].Ctrl.Owner != STK_O_OURS) continue;
-        if (!net_key(&ctls[i], KEY_READ, &k)) return -1;
-        e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, (BYTE *)&v, &bytes);
-        RegCloseKey(k);
-        if (!absent(e) && (e != ERROR_SUCCESS || bytes != 4 ||
-            (type != REG_BINARY && type != REG_DWORD))) return -1;
-        if (e == ERROR_SUCCESS) {
-            seen = 1;
-            if (v == 1) value = 1;
+        if (ctls[i].Ctrl.Type == W95_T_CM && ctls[i].Install) {
+            return 1;
         }
     }
-    {
-        HKEY k;
-        LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, KEY_READ, &k);
-        if (e == ERROR_SUCCESS) {
-            DWORD v = 0, type = 0, bytes = 4;
-            e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, (BYTE *)&v, &bytes);
-            RegCloseKey(k);
-            if (e == ERROR_SUCCESS) {
-                if (bytes != 4 || (type != REG_BINARY && type != REG_DWORD)) return -1;
-                return v == 1;
-            }
+    return 0;
+}
+
+static int net_cm_required(void)
+{
+    if (ops->Opts->TbNet) {
+        if ((!ops->Opts->Thunderbolt && cmBox.Ours == 0) ||
+            (cmThere && !net_cm_available())) {
+            reject("/tbnet requires /thunderbolt or an installed connection manager.\n");
+            return 0;
         }
-        if (e != ERROR_SUCCESS && !absent(e)) return -1;
+        if (!cmThere) {
+            reject("/tbnet requires the connection manager from this package.\n");
+            return 0;
+        }
     }
-    return seen ? value : rec.NetSet ? rec.Net : 0;
+    return 1;
+}
+
+static const char retiredNetInf[] = "rdcunetw.inf";
+static const char retiredNetImage[] = "rdcunet.sys";
+#define RETIRED_NET_VALUE "RdcUsbCmNet"
+
+static int native_net_recorded(void)
+{
+    int i;
+
+    for (i = 0; i < rec.SumCount; i++) {
+        if (inst_eq(rec.SumName[i], netInf95)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int retired_net_recorded(void)
+{
+    int i;
+
+    if (rec.NetSet) {
+        return 1;
+    }
+    if (native_net_recorded()) {
+        return 0;
+    }
+    if (inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE)) {
+        return 1;
+    }
+    for (i = 0; i < rec.SumCount; i++) {
+        if (inst_eq(rec.SumName[i], retiredNetInf) ||
+            inst_eq(rec.SumName[i], retiredNetImage)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int w95_read_back(HKEY k, const char *name, DWORD type,
                           const void *data, DWORD size);
 
 static int record_write(void);
+static int net_removal_ready(int optOut);
 
-static int net_write(void)
+static int net_pfw_refuse(void)
 {
-    int i;
-    int ok = 1;
-    int wrote = 0;
-    DWORD v = netChoice ? 1 : 0;
-    for (i = 0; i < nCtl; i++) {
-        HKEY k;
-        W95_CTL c;
-        int classOnly;
-        if (ctls[i].Ctrl.Type != W95_T_CM) continue;
-        c = ctls[i];
-        if (ctl_read(&c, &classOnly) <= 0) { ok = 0; continue; }
-        if (!inst_eq(c.Service, "rdcucm")) continue;
-        if (!inst_w95_rec_ctl(&rec, c.Id) || !record_write()) return 0;
-        if (!net_key(&c, KEY_SET_VALUE | KEY_QUERY_VALUE, &k)) {
-            ok = 0;
-            continue;
-        }
-        if (RegSetValueExA(k, "RdcUsbCmNet", 0, REG_BINARY, (BYTE *)&v, 4) !=
-                ERROR_SUCCESS || !w95_read_back(k, "RdcUsbCmNet", REG_BINARY, &v, 4)) {
-            ok = 0;
-        } else {
-            wrote++;
-            ops->Changed();
-        }
-        RegCloseKey(k);
+    reject("/nordcupfw cannot be used while Windows 95 Thunderbolt networking "
+           "is enabled. Use /notbnet to turn networking off.\n");
+    return INST_EXIT_REFUSED;
+}
+
+static int net_pfw_required(int needMailbox)
+{
+    if (ops->Opts->NoPfw &&
+        (needMailbox || !net_removal_ready(nativeNet.Write && !nativeNet.Value))) {
+        net_pfw_refuse();
+        return 0;
     }
-    {
-        HKEY k;
-        LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0,
-                               KEY_QUERY_VALUE | KEY_SET_VALUE, &k);
-        if (absent(e) && wrote == 0 &&
-            (ops->Opts->NoTbNet || (cmInclude && netChoice))) {
-            e = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, NULL,
-                REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE,
-                NULL, &k, NULL);
-        }
-        if (e == ERROR_SUCCESS) {
-            DWORD type = 0, bytes = 0;
-            e = RegQueryValueExA(k, "RdcUsbCmNet", NULL, &type, NULL, &bytes);
-            if (e == ERROR_SUCCESS || (absent(e) && wrote == 0 &&
-                (ops->Opts->NoTbNet || (cmInclude && netChoice)))) {
-                if (!inst_w95_rec_set(&rec, "RdcUsbCmNet") || !record_write() ||
-                    RegSetValueExA(k, "RdcUsbCmNet", 0, REG_DWORD, (BYTE *)&v, 4) !=
-                    ERROR_SUCCESS || !w95_read_back(k, "RdcUsbCmNet", REG_DWORD, &v, 4)) ok = 0;
-                else ops->Changed();
-            } else if (!absent(e)) ok = 0;
-            RegCloseKey(k);
-        } else if (!absent(e)) ok = 0;
+    if (needMailbox && !pfwPresent) {
+        reject("Windows 95 Thunderbolt networking requires RDCUPFW.VXD from this package.\n");
+        return 0;
     }
-    return ok;
+    return 1;
+}
+
+static int pfw_mode95(int needMailbox)
+{
+    return inst_pfw_mode(INST_PFW_SYS_9X, 0, pfwPresent, cmInclude || needMailbox,
+                         !ops->Opts->NoPfw);
 }
 
 static void pfw_plan(void)
@@ -1565,7 +1588,8 @@ int inst_w95_plan_out(void)
     planned = inst_w95_plan(ctls, nCtl, o->StkTick, o->StkUntick, box,
                             first, &refusal);
     (void)inst_w95_cm_plan(ctls, nCtl, 0, &cmBox);
-    cmInclude = inst_tb_box_default(cmThere, cmBox.Count != 0, o->Thunderbolt,
+    cmInclude = inst_tb_box_default(cmThere, cmBox.Count != 0,
+                                    o->Thunderbolt || o->TbNet,
                                     cmBox.Other != 0, cmBox.Ours != 0);
     planned += inst_w95_cm_plan(ctls, nCtl, cmInclude, &cmBox);
     /* The give-back (design record 0061, section 6.1; questions 1467, 1469,
@@ -1615,18 +1639,6 @@ int inst_w95_plan_out(void)
             }
         }
     }
-    netChoice = net_read();
-    if (netChoice < 0) {
-        reject("RdcUsbCmNet could not be read. Nothing has been changed.\n");
-        return INST_EXIT_REFUSED;
-    }
-    if (o->TbNet && (!cmThere || !clsInfThere[2])) {
-        reject("/tbnet: this package has no Thunderbolt networking driver for "
-            "this system\n");
-        return INST_EXIT_REFUSED;
-    }
-    netChoice = o->TbNet ? 1 : o->NoTbNet ? 0 : netChoice;
-    say("  [%c] Thunderbolt networking\n", netChoice ? 'x' : ' ');
     say("USB host controllers (Windows 95, under rdc-winwdm):\n");
     for (t = 0; t < STK_TYPES; t++) {
         if (box[t].State == STK_B_NONE) {
@@ -1654,9 +1666,6 @@ int inst_w95_plan_out(void)
     if (cmThere) {
         say("  [%c] Thunderbolt / USB4\n", cmInclude ? 'x' : ' ');
     }
-    pfwMode = inst_pfw_mode(INST_PFW_SYS_9X, 0, pfwPresent, cmInclude,
-                            !o->NoPfw);
-    pfw_plan();
     switch (usbdHow) {
     case W95_USBD_COPY:
         say("usbd.sys: placed in %s\n", usbdPath[0]);
@@ -1685,8 +1694,8 @@ int inst_w95_plan_out(void)
             say("The INF %s: put in %s\\INF\\OTHER\n", infName[i], winDir);
         }
     }
-    for (i = 0; i < 4; i++) {
-        if (clsInfThere[i] && (i != 2 || (netChoice && cmInclude))) {
+    for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
+        if (clsInfThere[i]) {
             say("The class driver %s and %s: put in %s\\INF\\OTHER and "
                 "%s\\SYSTEM32\\DRIVERS\n", clsInfName[i], clsImgName[i],
                 winDir, winDir);
@@ -1695,7 +1704,7 @@ int inst_w95_plan_out(void)
     if (clsInfThere[0] && clsHid) {
         say("%s: put in %s\\SYSTEM32\\DRIVERS\n", clsExtraName, winDir);
     }
-    if (clsInfThere[3]) {
+    if (clsInfThere[2]) {
         say("rdcuprmn.dll: put in %s\\SYSTEM and register USB Printer Port (RDC)\n", winDir);
     }
     if (mscThere) {
@@ -1708,7 +1717,8 @@ int inst_w95_plan_out(void)
         say("  [%c] Class: USB audio and MIDI (/audio or /noaudio)\n",
             audioSelected ? 'x' : ' ');
         say("  USB audio and MIDI use rdc-winwdm's Windows 95 WinMM driver.\n"
-            "  See the kit's hosted WinMM instructions for availability.\n");
+            "  See the kit's hosted WinMM instructions for availability.\n"
+            "  The kit has HOSTCTL.EXE in 95\\ in 1.4 and HOST\\ in earlier kits.\n");
         if (audioSelected) {
             say("  %s and %s: put in %s\\SYSTEM32\\DRIVERS\n"
                 "  %s and %s: put in %s\\INF\\OTHER\n",
@@ -1716,24 +1726,28 @@ int inst_w95_plan_out(void)
                 winDir);
         }
     }
-    {
-        /* rdc-winwdm's WPA supplicant, whether it is installed (design
-         * record 0069): the line the plan shows, nothing installed. */
-        const char *w = inst_eng_wpa_plan();
-
-        if (w != NULL) {
-            say("%s\n", w);
-        }
-    }
     say("\n");
     if (refusal != NULL) {
         reject("Cannot continue: %s\n", refusal);
         return INST_EXIT_REFUSED;
     }
+    if (!net_cm_required()) {
+        return INST_EXIT_REFUSED;
+    }
+    pfwMailbox = net_plan95(-1, &nativeNet);
+    pfwMode = pfw_mode95(pfwMailbox);
+    if ((o->TbNet || o->List || o->Yes) && !net_pfw_required(pfwMailbox)) {
+        return INST_EXIT_REFUSED;
+    }
     if ((o->List || o->Yes || o->Thunderbolt) && o->Pfw &&
-        (!cmInclude || !pfwPresent)) {
+        pfwMode != INST_VSD_SELECTED) {
         reject("RDCUPFW is part of the Thunderbolt / USB4 support.\n");
         return INST_EXIT_REFUSED;
+    }
+    pfw_plan();
+    if (nativeNet.Enabled) {
+        say("  [%c] Thunderbolt networking (/tbnet or /notbnet)\n",
+            nativeNet.Value ? 'x' : ' ');
     }
     if (o->List) {
         say("(/list: nothing will be changed.)\n");
@@ -1741,19 +1755,20 @@ int inst_w95_plan_out(void)
     }
     if (planned == 0 && !audioSelected &&
         !(audioAvailable && !o->Yes && !o->NoAudio) &&
-        !gbAny && !o->NoTbNet && !o->TbNet && !(cmThere && cmBox.Count) &&
-        pfwMode == INST_VSD_INACTIVE && !o->Pfw) {
+        !gbAny && !retired_net_recorded() && !nativeNet.Value &&
+        !nativeNet.Write && !cm_stage_only() && !(cmThere && cmBox.Count) &&
+        pfwMode == INST_VSD_INACTIVE && !o->Pfw && !o->NoTbNet) {
         no_work();
         return INST_EXIT_DONE;
     }
     return -1;
 }
 
-void inst_w95_plan_choices(int *tb, int *net, int *audio)
+void inst_w95_plan_choices(int *tb, int *audio, int *net)
 {
     *tb = cmInclude;
-    *net = netChoice;
     *audio = audioSelected;
+    *net = nativeNet.Value != 0;
 }
 
 static int audio_ask(void)
@@ -1777,6 +1792,199 @@ static int audio_ask(void)
     return 1;
 }
 
+/* -2 unreadable or invalid, -1 absent (the CM defaults to off).
+ * Group out-of-range DWORDs as 3. The driver defaults them to off, but
+ * each per-CM value must be zero or absent before removing the VxD. */
+static int net_value(HKEY k)
+{
+    DWORD type = 0;
+    DWORD value = 0;
+    DWORD n = sizeof(value);
+    LONG e = RegQueryValueExA(k, RETIRED_NET_VALUE, NULL, &type,
+                              (BYTE *)&value, &n);
+
+    if (absent(e)) {
+        return -1;
+    }
+    if (e != ERROR_SUCCESS || (type != REG_DWORD && type != REG_BINARY) ||
+        n != sizeof(value)) {
+        return -2;
+    }
+    return value > 2 ? 3 : (int)value;
+}
+
+static int net_machine_mode(void)
+{
+    HKEY key;
+    int mode;
+    LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, KEY_QUERY_VALUE, &key);
+
+    if (e != ERROR_SUCCESS) {
+        return absent(e) ? -1 : -2;
+    }
+    mode = net_value(key);
+    RegCloseKey(key);
+    return mode == 3 ? 0 : mode;
+}
+
+static int net_write_mode(HKEY key, DWORD mode)
+{
+    if (RegSetValueExA(key, RETIRED_NET_VALUE, 0, REG_DWORD,
+                       (const BYTE *)&mode, sizeof(mode)) != ERROR_SUCCESS ||
+        !w95_read_back(key, RETIRED_NET_VALUE, REG_DWORD, &mode, sizeof(mode))) {
+        return 0;
+    }
+    ops->Changed();
+    return 1;
+}
+
+typedef enum _W95_NET_OP {
+    W95_NET_READ,
+    W95_NET_OPT_OUT,
+    W95_NET_RETIRE
+} W95_NET_OP;
+
+static int net_binding(HKEY node, W95_NET_OP op, int *mode, int *changed)
+{
+    char driver[INST_DRIVER_BYTES];
+    char path[INST_DRIVER_PATH_CHARS];
+    char image[W95_PATH];
+    HKEY key;
+    LONG e;
+    int r = w95_reg_text(node, "Driver", driver, sizeof(driver));
+    int value;
+
+    if (r <= 0 || !driver[0]) {
+        return r >= 0;
+    }
+    if (!inst_driver_key_path(path, sizeof(path), 0, driver) ||
+        RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key) !=
+            ERROR_SUCCESS) {
+        return 0;
+    }
+    r = w95_reg_text(key, "NTMPDriver", image, sizeof(image));
+    if (r <= 0 || (!inst_eq(image, "rdcucm.sys") && !inst_eq(image, "rdcucm"))) {
+        RegCloseKey(key);
+        return r >= 0;
+    }
+    value = net_value(key);
+    RegCloseKey(key);
+    if (value == -2) {
+        return 0;
+    }
+    /* Prefer native mode, then hosted mode, for the networking plan. */
+    if (value == 2 || (*mode < 1 && value > *mode) || (value == 1 && *mode == 3)) {
+        *mode = value;
+    }
+    /* Mode 2 belongs to the native client. Only an opt-out may clear it. */
+    if ((op == W95_NET_OPT_OUT && value > 0) ||
+        (op == W95_NET_RETIRE && value >= 0 && value < 2)) {
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE | KEY_QUERY_VALUE,
+                          &key) != ERROR_SUCCESS) {
+            return 0;
+        }
+        if (op == W95_NET_OPT_OUT) {
+            r = net_write_mode(key, 0);
+        } else {
+            e = RegDeleteValueA(key, RETIRED_NET_VALUE);
+            if (e == ERROR_SUCCESS) {
+                ops->Changed();
+                *changed = 1;
+            }
+            r = e == ERROR_SUCCESS || absent(e);
+        }
+        RegCloseKey(key);
+        return r;
+    }
+    return 1;
+}
+
+/* Enum\\enumerator\\device\\instance includes bindings for absent hardware.
+ * The bound image identifies the CM independently of this package's INF. */
+static int net_enum_bindings(HKEY parent, int depth, W95_NET_OP op,
+                             int *mode, int *changed)
+{
+    DWORD i;
+    int ok = 1;
+
+    for (i = 0;; i++) {
+        char name[INST_ID_CHARS];
+        DWORD n = sizeof(name);
+        HKEY key;
+        LONG e = RegEnumKeyExA(parent, i, name, &n, NULL, NULL, NULL, NULL);
+
+        if (e == ERROR_NO_MORE_ITEMS) {
+            return ok;
+        }
+        if (e != ERROR_SUCCESS) {
+            return 0;
+        }
+        /* Network holds protocol instances. A failed protocol removal can
+         * leave a Driver link there after its NetTrans key is gone. */
+        if (depth == 2 && inst_eq(name, "Network")) {
+            continue;
+        }
+        if (RegOpenKeyExA(parent, name, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+            ok = 0;
+            continue;
+        }
+        if (depth ? !net_enum_bindings(key, depth - 1, op, mode, changed)
+                  : !net_binding(key, op, mode, changed)) {
+            ok = 0;
+        }
+        RegCloseKey(key);
+    }
+}
+
+static int net_driver_modes(int *mode, W95_NET_OP op, int *changed)
+{
+    HKEY root;
+    int ok;
+
+    *mode = -1;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum", 0, KEY_READ, &root) !=
+        ERROR_SUCCESS) {
+        return 0;
+    }
+    ok = net_enum_bindings(root, 2, op, mode, changed);
+    RegCloseKey(root);
+    return ok;
+}
+
+static int net_removal_ready(int optOut)
+{
+    int mw = net_machine_mode();
+    int mode;
+
+    return mw != -2 && net_driver_modes(&mode, W95_NET_READ, NULL) &&
+           (optOut || (mw != 2 && mode <= 0));
+}
+
+/* A plan without network media can still leave an existing native setting. */
+static int net_plan95(int answer, INST_TBNET *plan)
+{
+    const INST_OPTS *o = ops->Opts;
+    int mw = net_machine_mode();
+    int current = mw;
+    int sw = o->TbNet ? 1 : o->NoTbNet ? 0 : -1;
+
+    if (mw == -1) {
+        /* Keep the settings found for the UI. The removal gate also
+         * requires the scan to have completed successfully. */
+        (void)net_driver_modes(&current, W95_NET_READ, NULL);
+    }
+    inst_tbnet_decide(INST_TBNET_WIRED,
+                      o->NoTbNet || (net_cm_available() && netThere),
+                      sw, current == 1 || current == 2, answer, 0, 1, plan);
+    if (plan->Value) {
+        plan->Value = 2;
+        if (mw != 2) {
+            plan->Write = 1;  /* Keep native-client mode when Setup rewrites the CM key. */
+        }
+    }
+    return plan->Enabled ? plan->Value != 0 : current == 2;
+}
+
 int inst_w95_ask(void)
 {
     if (ops->Opts->Uninstall) {
@@ -1791,7 +1999,7 @@ int inst_w95_ask(void)
         const INST_OPTS *o = ops->Opts;
 
         cmInclude = inst_tb_decide(cmThere, cmBox.Count != 0, o->Yes,
-            o->Thunderbolt, 0, cmBox.Other != 0, 0, cmBox.Ours != 0,
+            o->Thunderbolt || o->TbNet, 0, cmBox.Other != 0, 0, cmBox.Ours != 0,
             &ask, &def);
         if (ask) {
             inst_yesno_question(text, sizeof(text),
@@ -1808,32 +2016,40 @@ int inst_w95_ask(void)
         }
         (void)inst_w95_cm_plan(ctls, nCtl, cmInclude, &cmBox);
     }
-    if (ops->Opts->Pfw && (!cmInclude || !pfwPresent)) {
+    if (!net_cm_required()) {
+        return INST_EXIT_REFUSED;
+    }
+    pfwMailbox = net_plan95(-1, &nativeNet);
+    if (nativeNet.Enabled && !ops->Opts->TbNet &&
+        !ops->Opts->NoTbNet && !ops->Opts->Yes && !ops->Opts->List) {
+        char question[256];
+        char line[16];
+        int answer;
+
+        inst_yesno_question(question, sizeof(question), "Install Thunderbolt networking?",
+                            "turn it on", "leave it off", nativeNet.First);
+        do {
+            if (!ops->Ask(INST_Q_TBNET, question, line, sizeof(line))) {
+                return INST_EXIT_REFUSED;
+            }
+            answer = inst_tb_answer(line, nativeNet.First);
+        } while (answer < 0);
+        pfwMailbox = net_plan95(answer, &nativeNet);
+    }
+    if (!net_pfw_required(pfwMailbox)) {
+        return INST_EXIT_REFUSED;
+    }
+    if (ops->Opts->Pfw && pfw_mode95(pfwMailbox) != INST_VSD_SELECTED) {
         say("RDCUPFW is part of the Thunderbolt / USB4 support.\n");
         return INST_EXIT_REFUSED;
     }
     {
-        int mode = inst_pfw_mode(INST_PFW_SYS_9X, 0, pfwPresent, cmInclude,
-                                 !ops->Opts->NoPfw);
+        int mode = pfw_mode95(pfwMailbox);
 
         if (pfwMode != mode) {
             pfwMode = mode;
             pfw_plan();
         }
-    }
-    if (cmInclude && clsInfThere[2] && !ops->Opts->Yes &&
-        !ops->Opts->TbNet && !ops->Opts->NoTbNet) {
-        char text[1024];
-        char line[16];
-        int answer;
-        inst_yesno_question(text, sizeof(text), "Install Thunderbolt networking?",
-                            "turn it on", "leave it off", netChoice);
-        do {
-            if (!ops->Ask(INST_Q_TBNET, text, line, sizeof(line)))
-                return INST_EXIT_REFUSED;
-            answer = inst_tb_answer(line, netChoice);
-        } while (answer < 0);
-        netChoice = answer;
     }
     planned = 0;
     {
@@ -1844,9 +2060,9 @@ int inst_w95_ask(void)
     }
     if (!audio_ask()) return INST_EXIT_REFUSED;
     if (planned == 0 && !audioSelected &&
-        !gbAny && !ops->Opts->NoTbNet &&
-        !ops->Opts->TbNet && pfwMode != INST_VSD_SELECTED &&
-        pfwMode != INST_VSD_DESELECTED) {
+        !gbAny && !retired_net_recorded() && !nativeNet.Value &&
+        !nativeNet.Write && !cm_stage_only() && pfwMode != INST_VSD_SELECTED &&
+        pfwMode != INST_VSD_DESELECTED && !ops->Opts->NoTbNet) {
         if (audioAvailable && !ops->Opts->Yes && !ops->Opts->NoAudio) {
             no_work();
         }
@@ -2154,7 +2370,7 @@ static int record_failed(void)
     return INST_EXIT_FAILED;
 }
 
-static void remove_copies(const char *dir, const char *pattern, int byName,
+static int remove_copies(const char *dir, const char *pattern, int byName,
                           int *failed, int *steps, const char *as);
 
 /* The give-back at an update (design record 0061, section 6.1; question
@@ -2499,7 +2715,7 @@ static int prn_unregister(void)
     return plan;
 }
 
-static int w95_set_delete(const char *name);
+static int w95_set_delete(const char *name, int *changed);
 
 /* The machine-wide setting values this run writes (task 19.4): each /set
  * value into Services\RdcUsb, read back, and its name recorded as a SET
@@ -2584,26 +2800,40 @@ static int set_write(const INST_OPTS *o)
     return ok;
 }
 
-/* One recorded /set value's deletion: 1 deleted, 0 the deletion failed. */
-static int w95_del_cb(void *ctx, const char *name)
-{
-    (void)ctx;
-    return w95_set_delete(name);
-}
-
-/* /defaults (task 19.4): each recorded machine-wide /set value deleted
- * from Services\RdcUsb, its SET line dropped on success, so a later run or
- * uninstall does not bring the value back; a value whose deletion fails
- * keeps its line, and the run reports the failure. 1 all gone (or none
- * recorded), 0 said. */
+/* /defaults (task 19.4) drops a SET line after clearing its value.
+ * A pending opt-out owns the network setting and saves its replacement. */
 static int set_defaults_clear(void)
 {
-    int net = inst_w95_rec_has_set(&rec, "RdcUsbCmNet");
-    int ok;
-    /* Networking has its own choice, independent of /defaults. */
-    if (net) inst_w95_rec_unset(&rec, "RdcUsbCmNet");
-    ok = inst_w95_rec_defaults(&rec, w95_del_cb, NULL);
-    if (net && !inst_w95_rec_set(&rec, "RdcUsbCmNet")) ok = 0;
+    int i = 0;
+    int ok = 1;
+
+    while (i < rec.SetCount) {
+        const char *name = rec.SetName[i];
+
+        if (inst_eq(name, RETIRED_NET_VALUE)) {
+            int mode;
+            int mw;
+
+            if (nativeNet.Write && !nativeNet.Value) {
+                i++;
+                continue;
+            }
+            mw = net_machine_mode();
+            if (mw == -2 ||
+                (mw >= 0 && mw != 2 &&
+                 (!net_driver_modes(&mode, W95_NET_READ, NULL) || mode == 2))) {
+                ok = 0;
+                i++;
+                continue;
+            }
+        }
+        if (w95_set_delete(name, NULL)) {
+            inst_w95_rec_unset(&rec, name);
+        } else {
+            ok = 0;
+            i++;
+        }
+    }
     return ok;
 }
 
@@ -2679,6 +2909,406 @@ static int audio_install(void)
     return 1;
 }
 
+/* A Bindings value name is an Enum instance ID. Its data is irrelevant. */
+static int net_binding_used(HKEY parent, const char *binding)
+{
+    HKEY key;
+    DWORD i;
+    int used = 0;
+    LONG e = RegOpenKeyExA(parent, "Bindings", 0, KEY_QUERY_VALUE, &key);
+
+    if (e != ERROR_SUCCESS) {
+        return absent(e) ? 0 : -1;
+    }
+    for (i = 0;; i++) {
+        char name[INST_ID_CHARS];
+        DWORD n = sizeof(name);
+
+        e = RegEnumValueA(key, i, name, &n, NULL, NULL, NULL, NULL);
+        if (e != ERROR_SUCCESS) {
+            used = e == ERROR_NO_MORE_ITEMS ? 0 : -1;
+            break;
+        }
+        if (inst_eq(name, binding)) {
+            used = 1;
+            break;
+        }
+    }
+    RegCloseKey(key);
+    return used;
+}
+
+/* Follow Enum instances, including absent hardware. Exclude the instance
+ * being removed when checking either Bindings or Driver references. */
+static int net_reference_used(HKEY parent, int depth, const char *const *owner,
+                              const char *binding, const char *driver)
+{
+    DWORD i;
+    int found = 0;
+
+    if (depth == 0) {
+        char value[INST_DRIVER_BYTES];
+        int r;
+
+        if (owner != NULL) {
+            return 0;
+        }
+        if (driver == NULL) {
+            return net_binding_used(parent, binding);
+        }
+        r = w95_reg_text(parent, "Driver", value, sizeof(value));
+        return r > 0 ? inst_eq(driver, value) : r;
+    }
+    for (i = 0;; i++) {
+        char name[INST_ID_CHARS];
+        DWORD n = sizeof(name);
+        HKEY key;
+        int used;
+        LONG e = RegEnumKeyExA(parent, i, name, &n, NULL, NULL, NULL, NULL);
+
+        if (e == ERROR_NO_MORE_ITEMS) {
+            return found;
+        }
+        if (e != ERROR_SUCCESS) {
+            return -1;
+        }
+        e = RegOpenKeyExA(parent, name, 0, KEY_READ, &key);
+        if (driver == NULL && absent(e)) {
+            continue;
+        }
+        if (e != ERROR_SUCCESS) {
+            return -1;
+        }
+        used = net_reference_used(key, depth - 1,
+                                   owner != NULL && inst_eq(name, *owner) ?
+                                   owner + 1 : NULL, binding, driver);
+        RegCloseKey(key);
+        if (used < 0 || (used > 0 && driver == NULL)) {
+            return used;
+        }
+        /* A shared Driver link still requires a readable walk. */
+        if (used > 0) {
+            found = 1;
+        }
+    }
+}
+
+static int net_remove_key(HKEY parent, const char *path, int *changed)
+{
+    LONG e = RegDeleteKeyA(parent, path);
+
+    if (e == ERROR_SUCCESS) {
+        ops->Changed();
+        *changed = 1;
+    }
+    return e == ERROR_SUCCESS || absent(e);
+}
+
+/* A binding value names the protocol's Enum instance. Its Driver names
+ * the NetTrans key. Keep that link on a failed class delete for retry. */
+static int remove_net_protocol(HKEY root, const char *const *owner,
+                               const char *binding, int *changed)
+{
+    static const char classPrefix[] = "NetTrans\\";
+    const char *slash = strchr(binding, '\\');
+    char path[sizeof("Enum\\Network\\") + INST_ID_CHARS];
+    char device[INST_ID_CHARS];
+    const char *protocol[3];
+    char driver[INST_DRIVER_BYTES];
+    const char *classNumber = driver + sizeof(classPrefix) - 1;
+    char classPath[INST_DRIVER_PATH_CHARS];
+    HKEY key;
+    LONG e;
+    int r;
+
+    if (slash == NULL || slash == binding ||
+        strlen(slash + 1) != 4 || strspn(slash + 1, "0123456789") != 4) {
+        return 1;
+    }
+    join(path, sizeof(path), "Enum\\Network", binding);
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key);
+    if (e != ERROR_SUCCESS) {
+        return absent(e);
+    }
+    r = w95_reg_text(key, "Driver", driver, sizeof(driver));
+    RegCloseKey(key);
+    if (r < 0) {
+        return 0;
+    }
+    if (!r || !inst_starts(driver, classPrefix) || strlen(classNumber) != 4 ||
+        strspn(classNumber, "0123456789") != 4 ||
+        !inst_driver_key_path(classPath, sizeof(classPath), 0, driver)) {
+        return 1;
+    }
+    r = net_reference_used(root, 3, owner, binding, NULL);
+    if (r != 0) {
+        return r > 0;
+    }
+    memcpy(device, binding, slash - binding);
+    device[slash - binding] = '\0';
+    protocol[0] = "Network";
+    protocol[1] = device;
+    protocol[2] = slash + 1;
+    r = net_reference_used(root, 3, protocol, NULL, driver);
+    return r >= 0 &&
+           (r > 0 || net_remove_key(HKEY_LOCAL_MACHINE, classPath, changed)) &&
+           net_remove_key(HKEY_LOCAL_MACHINE, path, changed);
+}
+
+static int remove_net_protocols(HKEY node, const char *instance, int *changed)
+{
+    const char *owner[3];
+    HKEY bindings;
+    HKEY root;
+    DWORD i;
+    int ok = 1;
+    LONG e = RegOpenKeyExA(node, "Bindings", 0, KEY_QUERY_VALUE, &bindings);
+
+    if (e != ERROR_SUCCESS) {
+        return absent(e);
+    }
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum", 0, KEY_READ, &root);
+    if (e != ERROR_SUCCESS) {
+        RegCloseKey(bindings);
+        return 0;
+    }
+    owner[0] = "RDCUCM";
+    owner[1] = "TBNET";
+    owner[2] = instance;
+    for (i = 0;; i++) {
+        char binding[INST_ID_CHARS];
+        DWORD n = sizeof(binding);
+
+        e = RegEnumValueA(bindings, i, binding, &n, NULL, NULL, NULL, NULL);
+        if (e != ERROR_SUCCESS) {
+            ok = e == ERROR_NO_MORE_ITEMS;
+            break;
+        }
+        if (!remove_net_protocol(root, owner, binding, changed)) {
+            ok = 0;
+            break;
+        }
+    }
+    RegCloseKey(root);
+    RegCloseKey(bindings);
+    return ok;
+}
+
+/* Delete the class key first so a failed delete leaves the Enum link
+ * available on retry. Windows 95's RegDeleteKey also deletes subkeys. */
+static int remove_net_nodes(int native, int recorded, int *changed)
+{
+    static const char branch[] = "Enum\\RDCUCM\\TBNET";
+    HKEY parent;
+    DWORD index = 0;
+    int ok = 1;
+    LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, branch, 0, KEY_READ, &parent);
+
+    if (e != ERROR_SUCCESS) {
+        return absent(e);
+    }
+    for (;;) {
+        char instance[INST_ID_CHARS];
+        DWORD n = sizeof(instance);
+        char hw[1024];
+        char driver[INST_DRIVER_BYTES];
+        char path[INST_DRIVER_PATH_CHARS];
+        HKEY node;
+        int r;
+
+        e = RegEnumKeyExA(parent, index, instance, &n, NULL, NULL, NULL, NULL);
+        if (e == ERROR_NO_MORE_ITEMS) {
+            break;
+        }
+        if (e != ERROR_SUCCESS) {
+            ok = 0;
+            break;
+        }
+        index++;
+        e = RegOpenKeyExA(parent, instance, 0, KEY_READ, &node);
+        if (e != ERROR_SUCCESS) {
+            if (!absent(e)) ok = 0;
+            continue;
+        }
+        r = w95_reg_text(node, "HardwareID", hw, sizeof(hw));
+        if (r <= 0 || !inst_msz_has(hw, inst_ids_split(hw, sizeof(hw)),
+                                   "RDCUCM\\TBNET")) {
+            RegCloseKey(node);
+            if (r < 0) ok = 0;
+            continue;
+        }
+        r = w95_reg_text(node, "Driver", driver, sizeof(driver));
+        RegCloseKey(node);
+        if (r < 0) {
+            ok = 0;
+            continue;
+        }
+        if (r > 0 && strlen(driver) == 8 && inst_starts(driver, "Net\\") &&
+            strspn(driver + 4, "0123456789") == 4 &&
+            inst_driver_key_path(path, sizeof(path), 0, driver)) {
+            HKEY binding;
+            char loader[32];
+            char image[32];
+            int owned = recorded;
+
+            e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &binding);
+            if (e == ERROR_SUCCESS) {
+                int l = w95_reg_text(binding, "DevLoader", loader, sizeof(loader));
+                int m = w95_reg_text(binding, native ? "DeviceVxDs" : "NTMPDriver",
+                                     image, sizeof(image));
+
+                RegCloseKey(binding);
+                if (l < 0 || m < 0) {
+                    ok = 0;
+                    continue;
+                }
+                if (native || l > 0 || m > 0) {
+                    owned = l > 0 && m > 0 &&
+                            inst_eq(loader, native ? "*ndis" : "*WDMKIT") &&
+                            inst_eq(image, native ? netImage95 : retiredNetImage);
+                }
+            } else if (!absent(e)) {
+                ok = 0;
+                continue;
+            } else if (native) {
+                /* An orphaned link may remain after a failed node delete. */
+                owned = 1;
+            }
+            if (!owned) {
+                continue;
+            }
+            if (native) {
+                e = RegOpenKeyExA(parent, instance, 0, KEY_READ, &node);
+                if (e == ERROR_SUCCESS) {
+                    r = remove_net_protocols(node, instance, changed);
+                    RegCloseKey(node);
+                } else {
+                    r = absent(e);
+                }
+                if (!r) {
+                    ok = 0;
+                    continue;
+                }
+            }
+            if (!net_remove_key(HKEY_LOCAL_MACHINE, path, changed)) {
+                ok = 0;
+                continue;
+            }
+        } else if (!recorded) {
+            continue;
+        }
+        e = RegDeleteKeyA(parent, instance);
+        if (e == ERROR_SUCCESS || absent(e)) {
+            index--;
+            if (e == ERROR_SUCCESS) {
+                ops->Changed();
+                *changed = 1;
+            }
+        } else {
+            ok = 0;
+        }
+    }
+    RegCloseKey(parent);
+    return ok;
+}
+
+/* Retire the miniport without treating any other INF or image as ours. */
+static void remove_retired_net(int *failed, int *steps, int *restart)
+{
+    char dir[W95_PATH];
+    int changed = 0;
+    int recorded = retired_net_recorded();
+
+    if (!remove_net_nodes(0, recorded, &changed)) {
+        say("The retired Thunderbolt networking adapter could not be removed; run Setup again.\n");
+        (*failed)++;
+    }
+    *restart |= changed;
+    if (!recorded) {
+        return;
+    }
+    join(dir, sizeof(dir), winDir, "INF\\OTHER");
+    changed |= remove_copies(dir, "*.INF", 0, failed, steps, retiredNetInf);
+    join(dir, sizeof(dir), winDir, "INF");
+    changed |= remove_copies(dir, "*.INF", 0, failed, steps, retiredNetInf);
+    join(dir, sizeof(dir), winDir, "SYSTEM32\\DRIVERS");
+    changed |= remove_copies(dir, retiredNetImage, 0, failed, steps, retiredNetImage);
+    if (!native_net_recorded()) {
+        int mode;
+
+        if (!net_driver_modes(&mode, W95_NET_RETIRE, &changed)) {
+            (*failed)++;
+        }
+        if (!*failed && !*steps && mode != 2 && !nativeNet.Write &&
+            inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE)) {
+            if (w95_set_delete(RETIRED_NET_VALUE, &changed)) {
+                inst_w95_rec_unset(&rec, RETIRED_NET_VALUE);
+            } else {
+                (*failed)++;
+            }
+        }
+    }
+    *restart |= changed;
+    rec.NetSet = *failed != 0 || *steps != 0;
+}
+
+static int native_net_stage(void)
+{
+    char source[W95_PATH];
+    char target[W95_PATH];
+    char hash[2][65];
+    const char *names[2];
+    int i;
+
+    names[0] = netImage95;
+    names[1] = netInf95;
+    for (i = 0; i < 2; i++) {
+        src95(source, sizeof(source), names[i]);
+        if (!file_hash(source, hash[i], NULL) ||
+            !inst_w95_rec_sum(&rec, names[i], hash[i])) {
+            return 0;
+        }
+    }
+    if (!record_write()) {
+        return 0;
+    }
+    for (i = 0; i < 2; i++) {
+        src95(source, sizeof(source), names[i]);
+        sum_path(names[i], target, sizeof(target));
+        if (!put_file_checked(source, target, hash[i])) {
+            return 0;
+        }
+        ops->Changed();
+    }
+    return 1;
+}
+
+static int native_net_commit(void)
+{
+    DWORD value = (DWORD)nativeNet.Value;
+    int mode;
+    HKEY k;
+    LONG e;
+
+    if (!nativeNet.Write) {
+        return 1;
+    }
+    if (!inst_w95_rec_set(&rec, RETIRED_NET_VALUE) || !record_write()) {
+        return 0;
+    }
+    if (!value && !net_driver_modes(&mode, W95_NET_OPT_OUT, NULL)) {
+        return 0;
+    }
+    e = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, NULL, 0,
+                        KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &k, NULL);
+    if (e != ERROR_SUCCESS) {
+        return 0;
+    }
+    mode = net_write_mode(k, value);
+    RegCloseKey(k);
+    return mode;
+}
+
 int inst_w95_run(void)
 {
     char dir[W95_PATH];
@@ -2704,13 +3334,15 @@ int inst_w95_run(void)
             "was installed by its names.\n", winDir, W95_REC_NAME);
         return INST_EXIT_REFUSED;
     }
-    if (clsInfThere[3] && !prn_owned()) {
+    if (ops->Opts->NoPfw &&
+        (nativeNet.Value || !net_removal_ready(nativeNet.Write))) {
+        return net_pfw_refuse();
+    }
+    if (clsInfThere[2] && !prn_owned()) {
         say("The printer monitor is unowned or unreadable: nothing is changed.\n");
         return INST_EXIT_REFUSED;
     }
-    if (clsInfThere[3]) rec.Printer = 1;
-    rec.NetSet = 1;
-    rec.Net = netChoice;
+    if (clsInfThere[2]) rec.Printer = 1;
     rec.InfCount = 0;
     /* A give-back left pending by an earlier run whose INF this run
      * installs again: the INF is needed, the mark goes. */
@@ -2766,8 +3398,8 @@ int inst_w95_run(void)
     /* The class drivers' INFs (design record 0071), beside the
      * controllers', so that a device's devnode is matched from them when
      * it appears. */
-    for (i = 0; i < 4; i++) {
-        if (!clsInfThere[i] || (i == 2 && (!netChoice || !cmInclude))) {
+    for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
+        if (!clsInfThere[i]) {
             continue;
         }
         join(to, sizeof(to), dir, clsInfName[i]);
@@ -2846,8 +3478,8 @@ int inst_w95_run(void)
     CreateDirectoryA(dir, NULL);
     join(dir, sizeof(dir), dir, "DRIVERS");
     CreateDirectoryA(dir, NULL);
-    for (i = 0; i < 4; i++) {
-        if (!clsInfThere[i] || (i == 2 && (!netChoice || !cmInclude))) {
+    for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
+        if (!clsInfThere[i]) {
             continue;
         }
         join(to, sizeof(to), dir, clsImgName[i]);
@@ -2860,7 +3492,7 @@ int inst_w95_run(void)
             failed++;
         }
     }
-    if (clsInfThere[3]) {
+    if (clsInfThere[2]) {
         const W95_INF_NEW *nw = inf_new("rdcuprnw.inf");
         char hash[65];
         char pkgHash[65];
@@ -2868,7 +3500,7 @@ int inst_w95_run(void)
         int ok = nw != NULL && nw->ok;
         sum_path("rdcuprn.sys", img, sizeof(img));
         ok = ok && file_hash(img, hash, NULL) &&
-             file_hash(clsImgSrc[3], pkgHash, NULL) &&
+             file_hash(clsImgSrc[2], pkgHash, NULL) &&
              _stricmp(hash, pkgHash) == 0;
         sum_path("rdcuprmn.dll", to, sizeof(to));
         if (!ok || !put_file(prnMonSrc, to) ||
@@ -2967,7 +3599,8 @@ int inst_w95_run(void)
                                      inst_w95_class_id(ctls[i].Ctrl.Type) :
                                      NULL,
                                  ops->Opts->Force,
-                                 inst_w95_nocopy(ctls[i].Ctrl.Type, done),
+                                 inst_w95_nocopy(ctls[i].Ctrl.Type, done) |
+                                     inst_w95_nocm(&ctls[i]),
                                  detail, sizeof(detail));
         say("  %s%s%s\n", inst_di_verdict_text(verdict),
             detail[0] ? ": " : "", detail);
@@ -2989,24 +3622,50 @@ int inst_w95_run(void)
             return inst_exit_code(0, failed, restart, steps);
         }
     }
-    if (failed == 0 && (pfwMode == INST_VSD_SELECTED ||
-                        pfwMode == INST_VSD_DESELECTED)) {
-        int code = ops->PfwRun(pfwMode);
+    if (failed == 0 && pfwMode == INST_VSD_SELECTED) {
+        int code = ops->PfwRun(pfwMode, pfwMailbox);
 
         failed += code == INST_EXIT_FAILED;
         restart |= code == INST_EXIT_RESTART;
         steps += code == INST_EXIT_STEPS;
     }
-    if ((!netChoice || failed == 0) && !net_write()) {
-        say("RdcUsbCmNet could not be written whole.\n");
-        failed++;
+    if (!failed && allOk) {
+        LONG e = RegDeleteKeyA(HKEY_LOCAL_MACHINE,
+            "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\rdcunet");
+
+        if (e == ERROR_SUCCESS) {
+            ops->Changed();
+            restart = 1;
+        } else if (!absent(e)) {
+            say("The hosted Thunderbolt network driver key could not be removed.\n");
+            if (ops->Opts->NoPfw) {
+                return net_pfw_refuse();
+            }
+            failed++;
+        }
+        if (!failed) {
+            remove_retired_net(&failed, &steps, &restart);
+            if (failed && ops->Opts->NoPfw) {
+                (void)record_write();
+                return net_pfw_refuse();
+            }
+            if (nativeNet.Value && !failed && !steps) {
+                if (!native_net_stage()) {
+                    say("The Thunderbolt network adapter files could not be staged. Run Setup again.\n");
+                    failed++;
+                }
+            }
+        }
     }
-    if (netChoice != 0 || ops->Opts->NoTbNet) restart = 1;
     /* Task 19.4: the machine-wide /set values, after the controllers.
      * /defaults clears the recorded ones instead, then drops their SET
      * lines, as the NT route does. */
     if (ops->Opts->Defaults) {
         if (!set_defaults_clear()) {
+            if (ops->Opts->NoPfw) {
+                (void)record_write();
+                return net_pfw_refuse();
+            }
             failed++;
         }
         if (!record_write()) {
@@ -3019,6 +3678,32 @@ int inst_w95_run(void)
         }
         if (sw == 0) {
             failed++;
+        }
+    }
+    if (!failed && allOk && !steps && !native_net_commit()) {
+        if (ops->Opts->NoPfw) {
+            return net_pfw_refuse();
+        }
+        say("RdcUsbCmNet could not be saved.\n");
+        failed++;
+    }
+    if (!failed && allOk && !steps && ops->Opts->NoTbNet &&
+        !remove_net_nodes(1, 0, &restart)) {
+        say("The Thunderbolt network adapter could not be removed. Run Setup again.\n");
+        failed++;
+    }
+    if (!failed && allOk && !steps) {
+        restart |= nativeNet.Write;
+        if (pfwMode == INST_VSD_DESELECTED) {
+            int code;
+
+            if (!net_removal_ready(0)) {
+                return net_pfw_refuse();
+            }
+            code = ops->PfwRun(pfwMode, 0);
+            failed += code == INST_EXIT_FAILED;
+            restart |= code == INST_EXIT_RESTART;
+            steps += code == INST_EXIT_STEPS;
         }
     }
     {
@@ -3045,7 +3730,7 @@ int inst_w95_run(void)
  * uninstall unfinished (*failed), so that its record is kept. With as (the
  * give-back, design record 0061, section 6.1), only the bytes of the
  * record's files of that name (inst_w95_rec_ours_as). */
-static void remove_copies(const char *dir, const char *pattern, int byName,
+static int remove_copies(const char *dir, const char *pattern, int byName,
                           int *failed, int *steps, const char *as)
 {
     WIN32_FIND_DATAA fd;
@@ -3054,6 +3739,7 @@ static void remove_copies(const char *dir, const char *pattern, int byName,
     char path[W95_PATH];
     char hash[65];
     DWORD e;
+    int changed = 0;
 
     join(find, sizeof(find), dir, pattern);
     f = FindFirstFileA(find, &fd);
@@ -3065,7 +3751,7 @@ static void remove_copies(const char *dir, const char *pattern, int byName,
                 (unsigned long)e);
             (*failed)++;
         }
-        return;
+        return 0;
     }
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
@@ -3087,6 +3773,7 @@ static void remove_copies(const char *dir, const char *pattern, int byName,
         if (DeleteFileA(path)) {
             say("%s: removed\n", path);
             ops->Changed();
+            changed = 1;
         } else {
             say("%s could not be removed (error %lu): delete it after the "
                 "restart.\n", path, (unsigned long)GetLastError());
@@ -3100,12 +3787,13 @@ static void remove_copies(const char *dir, const char *pattern, int byName,
             (unsigned long)e);
         (*failed)++;
     }
+    return changed;
 }
 
 /* A machine-wide setting value deleted by name (task 19.4), the key left
  * where it existed before or still holds another value; an empty key is
  * removed. 1 done (or nothing there), 0 failed. */
-static int w95_set_delete(const char *name)
+static int w95_set_delete(const char *name, int *changed)
 {
     HKEY k;
     LONG e;
@@ -3125,6 +3813,7 @@ static int w95_set_delete(const char *name)
     if (e == ERROR_SUCCESS) {
         say("HKLM\\%s\\%s: the saved value was deleted.\n", INST_MW_KEY, name);
         ops->Changed();
+        if (changed != NULL) *changed = 1;
     } else if (!absent(e)) {
         say("HKLM\\%s\\%s: the saved value could not be deleted (error "
             "%ld).\n", INST_MW_KEY, name, (long)e);
@@ -3240,7 +3929,7 @@ static int uninstall_plan(int take)
             INST_MW_KEY);
     }
     if (ops->Opts->List) {
-        (void)ops->PfwRun(INST_VSD_UNINSTALL);
+        (void)ops->PfwRun(INST_VSD_UNINSTALL, 0);
         say("(/list: nothing will be changed.)\n");
         return INST_EXIT_DONE;
     }
@@ -3371,8 +4060,11 @@ int inst_w95_uninstall(void)
             "the\nrecord is kept for the next uninstall.\n");
         return inst_exit_code(0, failed, restart, steps);
     }
+    if (!remove_net_nodes(1, 0, &restart)) {
+        return inst_exit_code(0, 1, restart, steps);
+    }
     {
-        int code = ops->PfwRun(INST_VSD_UNINSTALL);
+        int code = ops->PfwRun(INST_VSD_UNINSTALL, 0);
 
         failed += code == INST_EXIT_FAILED;
         restart |= code == INST_EXIT_RESTART;
@@ -3403,6 +4095,7 @@ int inst_w95_uninstall(void)
     remove_copies(dir, "rdcumsio.pdr", byName, &failed, &steps, NULL);
     /* A lost record never grants ownership of these DLLs by name. */
     join(dir, sizeof(dir), winDir, "SYSTEM");
+    remove_copies(dir, netImage95, byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcupg.dll", 0, &failed, &steps, "rdcupg.dll");
     prn = prn_unregister();
     if (prn & INST_PM_DLL) {
@@ -3469,12 +4162,12 @@ int inst_w95_uninstall(void)
             !inst_w95_rec_has_set(&rec, instValues[i].Name)) {
             continue;
         }
-        if (!w95_set_delete(instValues[i].Name)) {
+        if (!w95_set_delete(instValues[i].Name, NULL)) {
             failed++;
         }
     }
     if (inst_w95_rec_has_set(&rec, "RdcUsbCmNet") &&
-        !w95_set_delete("RdcUsbCmNet")) failed++;
+        !w95_set_delete("RdcUsbCmNet", NULL)) failed++;
     /* 4. The record, once nothing it names is left to do, its two other
      * names (record_write's) first and its own last; kept otherwise for
      * the next uninstall. */

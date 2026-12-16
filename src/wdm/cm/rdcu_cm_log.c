@@ -38,9 +38,8 @@
 /*
  * The qemu flavour's port-0xE9 mirror (record 21 section 8): the
  * emulator's debug console takes the bytes as they are emitted. Its
- * import, HAL.dll!WRITE_PORT_UCHAR, is a qemu row of the x86 allowlist
- * alone (design record 08: the flavour that carries it is never
- * published). IRQL: PASSIVE_LEVEL (CmLogEmit's).
+ * x86 uses OUT directly as in the NDIS 5 miniport (record 0267 section
+ * 4.2), including under NTKERN. IRQL: PASSIVE_LEVEL (CmLogEmit's).
  */
 /* IRQL: PASSIVE_LEVEL, as its comment says, called by cmLogLine and
  * CmLogImageNote; a port write, so no lock held or taken. */
@@ -49,7 +48,16 @@ static VOID cmLogMirrorE9(const UCHAR *bytes, ULONG n)
     ULONG i;
 
     for (i = 0; i < n; i++) {
+#if defined(_M_IX86)
+        UCHAR outByte = bytes[i];
+
+        __asm {
+            mov al, outByte
+            out 0E9h, al
+        }
+#else
         WRITE_PORT_UCHAR((PUCHAR)0xE9, bytes[i]);
+#endif
     }
 }
 #endif
@@ -147,7 +155,7 @@ static VOID cmLogHeadLocked(PCM_NHI nhi, const char *label, ULONG value)
     ULONG bytes;
 
     if (nhi->LogHeadArmed && !nhi->LogHeadFull) {
-        (VOID)CmLogHeadPut(nhi->LogHead, CM_LOG_HEAD_BYTES,
+        (VOID)CmLogHeadPut(nhi->Big->LogHead, CM_LOG_HEAD_BYTES,
                            &nhi->LogHeadBytes, &nhi->LogHeadFull, label,
                            value, &bytes);
     }
@@ -176,13 +184,13 @@ VOID CmLogRecord(PCM_NHI nhi, const char *label, ULONG value, ULONG address)
     ULONG full0;
 
     KeAcquireSpinLock(&nhi->LogLock, &irql);
-    if (!nhi->Log.Enabled ||
-        (address && nhi->Log.Verbosity < XHCI_LOG_VERBOSITY_FULL)) {
+    if (!nhi->Big->Log.Enabled ||
+        (address && nhi->Big->Log.Verbosity < XHCI_LOG_VERBOSITY_FULL)) {
         /* What the ring refuses it counts itself. */
         if (address) {
-            XhciLogAppendAddress(&nhi->Log, label, value);
+            XhciLogAppendAddress(&nhi->Big->Log, label, value);
         } else {
-            XhciLogAppend(&nhi->Log, label, value, 1);
+            XhciLogAppend(&nhi->Big->Log, label, value, 1);
         }
         KeReleaseSpinLock(&nhi->LogLock, irql);
         return;
@@ -196,7 +204,7 @@ VOID CmLogRecord(PCM_NHI nhi, const char *label, ULONG value, ULONG address)
         stamped = 1;
     }
     if (CmLogStampDue(nhi->LogStampMs, now, nhi->LogStampBytes)) {
-        XhciLogAppend(&nhi->Log, "cm.ms", now, 1);
+        XhciLogAppend(&nhi->Big->Log, "cm.ms", now, 1);
         if (!stamped) {
             cmLogHeadLocked(nhi, "cm.ms", now);
         }
@@ -204,9 +212,9 @@ VOID CmLogRecord(PCM_NHI nhi, const char *label, ULONG value, ULONG address)
         nhi->LogStampBytes = CM_LOG_STAMP_BYTES;
     }
     if (address) {
-        XhciLogAppendAddress(&nhi->Log, label, value);
+        XhciLogAppendAddress(&nhi->Big->Log, label, value);
     } else {
-        XhciLogAppend(&nhi->Log, label, value, 1);
+        XhciLogAppend(&nhi->Big->Log, label, value, 1);
     }
     cmLogHeadLocked(nhi, label, value);
     /* The record's bytes as the ring wrote them (CmLogHeadPut counts the
@@ -243,8 +251,8 @@ VOID CmLogApply(PCM_NHI nhi)
                 ? RDCU_LVL_FROM_STORED(nhi->Values.Value[CM_VAL_LOG_VERBOSITY])
                 : RDCU_LVL_DEFAULT;
     KeAcquireSpinLock(&nhi->LogLock, &irql);
-    nhi->Log.SwitchRead = 1;
-    (VOID)XhciLogApplySwitches(&nhi->Log, rung[level], sink);
+    nhi->Big->Log.SwitchRead = 1;
+    (VOID)XhciLogApplySwitches(&nhi->Big->Log, rung[level], sink);
     KeReleaseSpinLock(&nhi->LogLock, irql);
 }
 
@@ -334,28 +342,28 @@ VOID CmLogEmit(PCM_NHI nhi, ULONG reason)
     ULONG partial;
 
     KeAcquireSpinLock(&nhi->LogLock, &irql);
-    decision = XhciLogFlushBegin(&nhi->Log, reason);
+    decision = XhciLogFlushBegin(&nhi->Big->Log, reason);
     if (decision != XHCI_LOG_FLUSH_GO) {
         KeReleaseSpinLock(&nhi->LogLock, irql);
         return;
     }
-    verbosity = nhi->Log.Verbosity;
-    partial = (ULONG)(nhi->Log.BytesDropped != nhi->LogDroppedEmitted);
-    n = XhciLogDrain(&nhi->Log, nhi->LogEmit, XHCI_LOG_RING_BYTES);
-    nhi->LogDroppedEmitted = nhi->Log.BytesDropped;
+    verbosity = nhi->Big->Log.Verbosity;
+    partial = (ULONG)(nhi->Big->Log.BytesDropped != nhi->LogDroppedEmitted);
+    n = XhciLogDrain(&nhi->Big->Log, nhi->Big->LogEmit, XHCI_LOG_RING_BYTES);
+    nhi->LogDroppedEmitted = nhi->Big->Log.BytesDropped;
     /* Task 46.13: the drain may have taken the stamp the next record
      * would be timed by; that record gets its own. */
     if (n != 0) {
         nhi->LogStampBytes = CM_LOG_STAMP_FORCE;
     }
     KeReleaseSpinLock(&nhi->LogLock, irql);
-    (VOID)CmQueryLogEmitLines(nhi->LogEmit, n, partial, verbosity, cmLogLine,
+    (VOID)CmQueryLogEmitLines(nhi->Big->LogEmit, n, partial, verbosity, cmLogLine,
                               NULL);
     KeAcquireSpinLock(&nhi->LogLock, &irql);
     if (n != 0) {
-        nhi->Log.DebugViewEmits++;
-        nhi->Log.DebugViewBytes += n;
+        nhi->Big->Log.DebugViewEmits++;
+        nhi->Big->Log.DebugViewBytes += n;
     }
-    XhciLogFlushEnd(&nhi->Log, n, 1);
+    XhciLogFlushEnd(&nhi->Big->Log, n, 1);
     KeReleaseSpinLock(&nhi->LogLock, irql);
 }

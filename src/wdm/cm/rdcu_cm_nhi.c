@@ -240,7 +240,7 @@ static VOID cmU4CarryOut(PCM_NHI nhi)
     ULONG i;
     ULONG n;
 
-    TbtU4GetCarry(&nhi->U4, &c);
+    TbtU4GetCarry(&nhi->Big->U4, &c);
     n = 0;
     for (i = 0; i < TBT_U4_MAX_PORTS; i++) {
         n += (c.Port[i].Pcie.Up ? 1UL : 0UL) + (c.Port[i].Usb3.Up ? 1UL : 0UL);
@@ -281,6 +281,11 @@ NTSTATUS CmNhiAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo,
     }
     nhi = (PCM_NHI)self->DeviceExtension;
     CmZero(nhi, sizeof(CM_NHI));
+    nhi->Big = (PCM_NHI_STORAGE)CmAlloc(sizeof(CM_NHI_STORAGE));
+    if (nhi->Big == NULL) {
+        IoDeleteDevice(self);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     nhi->Common.Kind = CM_KIND_NHI;
     nhi->Common.Self = self;
     CmCommonInit(&nhi->Common);
@@ -296,9 +301,11 @@ NTSTATUS CmNhiAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo,
     CmNetInit(nhi);
     nhi->Common.Lower = IoAttachDeviceToDeviceStack(self, pdo);
     if (nhi->Common.Lower == NULL) {
+        CmFree(nhi->Big);
         IoDeleteDevice(self);
         return STATUS_NO_SUCH_DEVICE;
     }
+    CmNetOrdinalTake(nhi);
     self->Flags |= DO_POWER_PAGABLE;
     self->Flags &= ~DO_DEVICE_INITIALIZING;
     /* Record 21 section 6.3.1: RdcUsbCmWakePowerUp not read yet. */
@@ -391,12 +398,12 @@ static VOID cmLogTable(PCM_NHI nhi)
     const TBT_ICM_DEVICE *d;
     ULONG slot;
 
-    if (nhi->Icm.Ring == NULL) {
+    if (nhi->Big->Icm.Ring == NULL) {
         return;
     }
-    CmLogNote(nhi, "cm.dev.count", TbtIcmDeviceCount(&nhi->Icm));
+    CmLogNote(nhi, "cm.dev.count", TbtIcmDeviceCount(&nhi->Big->Icm));
     for (slot = 0; slot < TBT_ICM_MAX_DEVICES; slot++) {
-        d = TbtIcmDevice(&nhi->Icm, slot);
+        d = TbtIcmDevice(&nhi->Big->Icm, slot);
         if (d == NULL) {
             continue;
         }
@@ -469,12 +476,12 @@ static VOID cmLogCounters(PCM_NHI nhi)
         cmU4LogCounters(nhi);
         return;
     }
-    if (nhi->Icm.Ring != NULL) {
+    if (nhi->Big->Icm.Ring != NULL) {
         cmLogBlock(nhi, cmRingCounterNames,
                    (const ULONG *)&nhi->Ring.Counters,
                    sizeof(TBT_RING_COUNTERS) / sizeof(ULONG));
         cmLogBlock(nhi, cmIcmCounterNames,
-                   (const ULONG *)&nhi->Icm.Counters,
+                   (const ULONG *)&nhi->Big->Icm.Counters,
                    sizeof(TBT_ICM_COUNTERS) / sizeof(ULONG));
     }
 }
@@ -502,10 +509,10 @@ VOID CmNhiDrainActions(PCM_NHI nhi)
         cmU4Drain(nhi);
         return;
     }
-    if (nhi->Icm.Ring == NULL) {
+    if (nhi->Big->Icm.Ring == NULL) {
         return;
     }
-    while (TbtIcmNextAction(&nhi->Icm, &a)) {
+    while (TbtIcmNextAction(&nhi->Big->Icm, &a)) {
         up = (BOOLEAN)(a.Kind == TBT_ICM_ACT_TUNNEL_UP);
         if (up) {
             /* Admitted under WorkLock against CmNhiRevoke, which waits
@@ -537,7 +544,7 @@ VOID CmNhiDrainActions(PCM_NHI nhi)
             CmLogNote(nhi, "cm.action.place",
                       ((a.Link & 0xFUL) << 8) | ((a.Depth & 0xFUL) << 12) |
                           (a.WasApproved ? 1UL : 0) | (a.Boot ? 2UL : 0));
-            if (!TbtIcmActionLive(&nhi->Icm, &a)) {
+            if (!TbtIcmActionLive(&nhi->Big->Icm, &a)) {
                 nhi->Counters.ActionsNotLive++;
             }
         }
@@ -567,13 +574,15 @@ VOID CmNhiDrainActions(PCM_NHI nhi)
  * callers at the call. */
 VOID CmNhiNetWork(PCM_NHI nhi)
 {
+    ULONG request = CmNetApplyRequest(nhi);
+
     if (nhi->Stage == CM_STAGE_ACTIVE && nhi->DevicePower == PowerDeviceD0 &&
         !nhi->Suspended &&
         (nhi->U4On ? !cmU4Contained(nhi)
-                   : (nhi->Net.Fw && nhi->Icm.Bound && !nhi->Icm.Failed))) {
+                   : (nhi->Net.Fw && nhi->Big->Icm.Bound && !nhi->Big->Icm.Failed))) {
         CmNetPass(nhi);
     }
-    CmNetAck(nhi);
+    CmNetAck(nhi, request);
 }
 
 /* IRQL: PASSIVE_LEVEL, on the connection-manager thread (the file's header;
@@ -590,25 +599,25 @@ VOID CmNhiPollPass(PCM_NHI nhi)
         /* Record 35 (task 45.59): the network driver's Open or Close and
          * this domain's MAC, before the tick that acts on them. */
         CmNetPass(nhi);
-        TbtU4Poll(&nhi->U4);
+        TbtU4Poll(&nhi->Big->U4);
         CmNhiDrainActions(nhi);
         /* Record 34 section 3.12: the chained tunnels' bindings. */
         cmChainPass(nhi);
         cmU4LearnPending(nhi);
-        if (nhi->U4.Failed && nhi->Stage == CM_STAGE_ACTIVE) {
+        if (nhi->Big->U4.Failed && nhi->Stage == CM_STAGE_ACTIVE) {
             /* A failure after activation inside the tick (record 22
              * section 3.5): the core stopped its rings. */
             nhi->Stage = CM_STAGE_FAILED;
-            CmLogNote(nhi, "u4.failed", nhi->U4.InertReason);
+            CmLogNote(nhi, "u4.failed", nhi->Big->U4.InertReason);
         }
         return;
     }
     /* Record 35 section 3.10: the same pass under the firmware connection
      * manager, before the poll whose engine ticks act on it. */
-    if (nhi->Net.Fw && nhi->Icm.Bound && !nhi->Icm.Failed) {
+    if (nhi->Net.Fw && nhi->Big->Icm.Bound && !nhi->Big->Icm.Failed) {
         CmNetPass(nhi);
     }
-    TbtIcmPoll(&nhi->Icm);
+    TbtIcmPoll(&nhi->Big->Icm);
     CmNhiDrainActions(nhi);
 }
 
@@ -724,7 +733,7 @@ XHCI_C_ASSERT(cm_u4_counter_names,
  * path, none holding a lock at the call. */
 static BOOLEAN cmU4Contained(PCM_NHI nhi)
 {
-    return (BOOLEAN)(nhi->U4On && (nhi->U4.Contained || !CmNhiHwAccess(nhi)));
+    return (BOOLEAN)(nhi->U4On && (nhi->Big->U4.Contained || !CmNhiHwAccess(nhi)));
 }
 
 /* Failed after activation, or contained: what the suspend and the resume
@@ -734,8 +743,8 @@ static BOOLEAN cmU4Contained(PCM_NHI nhi)
  * the NHI's state without one. */
 BOOLEAN CmNhiFailed(PCM_NHI nhi)
 {
-    return nhi->U4On ? (BOOLEAN)(nhi->U4.Failed || cmU4Contained(nhi))
-                     : nhi->Icm.Failed;
+    return nhi->U4On ? (BOOLEAN)(nhi->Big->U4.Failed || cmU4Contained(nhi))
+                     : nhi->Big->Icm.Failed;
 }
 
 /* A client the idle poll serves: the ICM bound, or the USB4 profile
@@ -746,11 +755,11 @@ BOOLEAN CmNhiFailed(PCM_NHI nhi)
 BOOLEAN CmNhiRunning(PCM_NHI nhi)
 {
     if (nhi->U4On) {
-        return (BOOLEAN)(nhi->U4.Stage == TBT_U4_STAGE_RUNNING &&
-                         !nhi->U4.Failed && !nhi->U4.Suspended &&
+        return (BOOLEAN)(nhi->Big->U4.Stage == TBT_U4_STAGE_RUNNING &&
+                         !nhi->Big->U4.Failed && !nhi->Big->U4.Suspended &&
                          !cmU4Contained(nhi));
     }
-    return nhi->Icm.Bound;
+    return nhi->Big->Icm.Bound;
 }
 
 /* The client's unbind: the ICM's (ring 0 stopped, mailbox 0x07 where
@@ -770,8 +779,8 @@ VOID CmNhiUnbind(PCM_NHI nhi)
              * writes nothing; force power stays, the buffer follows
              * DmaMayRun (cm_pool.c). */
             nhi->U4ClearOk = 0;
-            TbtU4Contain(&nhi->U4);
-            TbtU4Stop(&nhi->U4);
+            TbtU4Contain(&nhi->Big->U4);
+            TbtU4Stop(&nhi->Big->U4);
             cmU4CarryOut(nhi);
             nhi->Counters.U4ContainRefused++;
             CmLogNote(nhi, "u4.stop.contained", nhi->Live.State);
@@ -782,16 +791,16 @@ VOID CmNhiUnbind(PCM_NHI nhi)
          * cleared (CmNhiMayClearPower). */
         nhi->U4ClearOk = 0;
         if (nhi->Power.ForcePowerSetHere && nhi->Stage == CM_STAGE_ACTIVE &&
-            !nhi->Suspended && TbtU4AllPortsDisconnected(&nhi->U4)) {
+            !nhi->Suspended && TbtU4AllPortsDisconnected(&nhi->Big->U4)) {
             nhi->U4ClearOk = 1;
         }
-        TbtU4Stop(&nhi->U4);
-        CmLogNote(nhi, "u4.stop", (nhi->U4.Failed ? 1UL : 0UL) |
+        TbtU4Stop(&nhi->Big->U4);
+        CmLogNote(nhi, "u4.stop", (nhi->Big->U4.Failed ? 1UL : 0UL) |
                                       (nhi->U4ClearOk ? 2UL : 0UL));
         cmU4CarryOut(nhi);
         return;
     }
-    TbtIcmUnbind(&nhi->Icm);
+    TbtIcmUnbind(&nhi->Big->Icm);
 }
 
 /*
@@ -822,8 +831,8 @@ BOOLEAN CmNhiMayClearPower(PCM_NHI nhi)
     }
     if (cmU4Contained(nhi) ||
         !nhi->U4ClearOk || nhi->Stage != CM_STAGE_ACTIVE || nhi->Suspended ||
-        nhi->U4.Failed || nhi->U4.Suspended || nhi->Power.FwReadyFailed ||
-        nhi->U4.PortCount == 0 || TbtU4AnyRouterConnected(&nhi->U4)) {
+        nhi->Big->U4.Failed || nhi->Big->U4.Suspended || nhi->Power.FwReadyFailed ||
+        nhi->Big->U4.PortCount == 0 || TbtU4AnyRouterConnected(&nhi->Big->U4)) {
         return FALSE;
     }
     /* Affirmative disconnect evidence on every port: the last check left
@@ -831,8 +840,8 @@ BOOLEAN CmNhiMayClearPower(PCM_NHI nhi)
      * owed to it. A port FAILED, UNSUPPORTED, in a sequence, or with a
      * check, an unplug or a residual sweep outstanding may have a router
      * on its link that this instance never enumerated. */
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL || p->State != TBT_U4_EMPTY || p->Dev.Present ||
             p->CheckPending || p->UnplugPending || p->HostResidual ||
             p->AsFoundOwed) {
@@ -943,7 +952,7 @@ VOID CmNhiU4ContainEx(PCM_NHI nhi, BOOLEAN reconcile)
     nhi->U4ContainDone = 1;
     /* 1: the core contained - requests refused, waits ended, actions and
      * deferred tails retired, anchors invalidated - with no access. */
-    TbtU4Contain(&nhi->U4);
+    TbtU4Contain(&nhi->Big->U4);
     /* Record 22 section 7.6.2: an inference rests on nothing after the
      * loss, and a read-back it interrupted confirms nothing: the port is
      * conflicted for the inference. No access. */
@@ -1145,7 +1154,7 @@ static VOID cmLiveRecover(PCM_NHI nhi, BOOLEAN full)
     }
     if (rc == TBT_OK) {
         CmRirqIntent(nhi);
-        rc = TbtIcmRecover(&nhi->Icm, full);
+        rc = TbtIcmRecover(&nhi->Big->Icm, full);
     }
     nhi->AccessClass = CM_ACCESS_ORDINARY;
     CmLiveTransition(&nhi->Live, FALSE);
@@ -1177,7 +1186,7 @@ static VOID cmLiveRecover(PCM_NHI nhi, BOOLEAN full)
  * and none held by its callers at the call. */
 VOID CmNhiLost(PCM_NHI nhi, ULONG episode, BOOLEAN request)
 {
-    TbtIcmLost(&nhi->Icm);
+    TbtIcmLost(&nhi->Big->Icm);
     if (nhi->ReenumOn) {
         CmReenumLossBegin(nhi);
     }
@@ -1401,7 +1410,7 @@ static VOID cmU4ShpcRefresh(PCM_NHI nhi)
 static BOOLEAN cmChainOn(PCM_NHI nhi)
 {
     return (BOOLEAN)(nhi->U4On && nhi->Reenum.Route == CM_ROUTE_FILTER &&
-                     !nhi->U4.Failed && !cmU4Contained(nhi) &&
+                     !nhi->Big->U4.Failed && !cmU4Contained(nhi) &&
                      CmLiveTransport(&nhi->Live) && cmTopoUsable(nhi));
 }
 
@@ -1415,7 +1424,7 @@ static BOOLEAN cmChainBlocked(PCM_NHI nhi, ULONG kid)
     ULONG i;
 
     for (i = 1; i <= TBT_U4_MAX_KIDS; i++) {
-        k = TbtU4Kid(&nhi->U4, i);
+        k = TbtU4Kid(&nhi->Big->U4, i);
         if (i != kid && k != NULL && k->Used &&
             XhciChainOfKid(&nhi->Chain, i, k->Generation) ==
                 XHCI_CHAIN_BINDS) {
@@ -1423,7 +1432,7 @@ static BOOLEAN cmChainBlocked(PCM_NHI nhi, ULONG kid)
         }
     }
     for (i = 0; i < TBT_U4_MAX_LINKS; i++) {
-        if (nhi->U4.Links[i].Used) {
+        if (nhi->Big->U4.Links[i].Used) {
             return TRUE;
         }
     }
@@ -1440,8 +1449,8 @@ static BOOLEAN cmChainKidOf(PCM_NHI nhi, ULONG port, ULONG kid, ULONG gen,
     const TBT_U4_KID *k;
     ULONG member;
 
-    p = TbtU4Port(&nhi->U4, port);
-    k = TbtU4Kid(&nhi->U4, kid);
+    p = TbtU4Port(&nhi->Big->U4, port);
+    k = TbtU4Kid(&nhi->Big->U4, kid);
     if (p == NULL || k == NULL || !k->Used || k->Port != port) {
         return FALSE;
     }
@@ -1590,8 +1599,8 @@ static VOID cmChainTry(PCM_NHI nhi)
         return;
     }
     kid = t->K.Kid;
-    k = TbtU4Kid(&nhi->U4, kid);
-    p = TbtU4Port(&nhi->U4, t->K.Port);
+    k = TbtU4Kid(&nhi->Big->U4, kid);
+    p = TbtU4Port(&nhi->Big->U4, t->K.Port);
     live = (BOOLEAN)(cmChainOn(nhi) && k != NULL && k->Used &&
                      k->Port == t->K.Port && k->Generation == t->K.KidGen &&
                      k->Pcie.Up && !k->Ejected && p != NULL &&
@@ -1639,7 +1648,7 @@ static VOID cmChainPass(PCM_NHI nhi)
         XhciChainWithdrawAll(&nhi->Chain);
     } else {
         for (i = 1; i <= TBT_U4_MAX_KIDS; i++) {
-            k = TbtU4Kid(&nhi->U4, i);
+            k = TbtU4Kid(&nhi->Big->U4, i);
             if (k == NULL) {
                 continue;
             }
@@ -1653,9 +1662,9 @@ static VOID cmChainPass(PCM_NHI nhi)
                 }
             }
         }
-        for (port = 1; port <= nhi->U4.PortCount && port <= TBT_U4_MAX_PORTS;
+        for (port = 1; port <= nhi->Big->U4.PortCount && port <= TBT_U4_MAX_PORTS;
              port++) {
-            p = TbtU4Port(&nhi->U4, port);
+            p = TbtU4Port(&nhi->Big->U4, port);
             if (p != NULL) {
                 (VOID)XhciChainPortCheck(
                     &nhi->Chain, port,
@@ -1710,7 +1719,7 @@ static BOOLEAN cmU4KidEject(PCM_NHI nhi, const CM_KID_EJECT *post)
     if (why == 0) {
         i = XhciChainOfKid(&nhi->Chain, kid, post->Tok[1]);
         b = i < XHCI_CHAIN_BINDS ? &nhi->Chain.Bind[i] : NULL;
-        p = TbtU4Port(&nhi->U4, port);
+        p = TbtU4Port(&nhi->Big->U4, port);
         if (b == NULL || !XhciChainTokenLive(&nhi->Chain, i, post->Tok) ||
             b->ArmSeq != post->Tok[3] || b->LearnSeq != post->Tok[4] ||
             b->Port != port || b->MemberBdf != post->MemberBdf ||
@@ -1728,7 +1737,7 @@ static BOOLEAN cmU4KidEject(PCM_NHI nhi, const CM_KID_EJECT *post)
         why = 6;
     }
     if (why == 0) {
-        k = TbtU4Kid(&nhi->U4, kid);
+        k = TbtU4Kid(&nhi->Big->U4, kid);
         if (k == NULL || !k->Used || k->Port != port ||
             k->Generation != post->Tok[1] || !k->Pcie.Up || k->Ejected ||
             k->State == TBT_U4_TEARDOWN || k->SweepOwed) {
@@ -1742,7 +1751,7 @@ static BOOLEAN cmU4KidEject(PCM_NHI nhi, const CM_KID_EJECT *post)
         CmLogNote(nhi, "cm.chain.eject.refused", (why << 16) | kid);
         return FALSE;
     }
-    rc = TbtU4EjectKid(&nhi->U4, port, kid);
+    rc = TbtU4EjectKid(&nhi->Big->U4, port, kid);
     CmLogNote(nhi, "u4.eject.kid",
               (kid << 16) | (port << 8) | ((ULONG)(-rc) & 0xFFUL));
     if (rc != TBT_OK) {
@@ -1916,7 +1925,7 @@ static VOID cmU4Unlearn(PCM_NHI nhi, ULONG changed)
     while (i < b->Count && i < XHCI_TBT_MAX_BINDS) {
         keep = TRUE;
         if (b->How[i] == XHCI_TBT_CORR_LEARNED) {
-            p = TbtU4Port(&nhi->U4, b->Port[i]);
+            p = TbtU4Port(&nhi->Big->U4, b->Port[i]);
             member = XHCI_TBT_NO_MEMBER;
             for (k = 0; k < nhi->Reenum.Topo.Tunnels && k < 32; k++) {
                 if (nhi->Reenum.Topo.Set[k] == b->Bdf[i]) {
@@ -2015,15 +2024,15 @@ static BOOLEAN cmU4Revalidate(PCM_NHI nhi)
     }
     changed |= nhi->RecLostUp;
     if (changed != 0) {
-        for (i = 1; i <= nhi->U4.PortCount; i++) {
-            p = TbtU4Port(&nhi->U4, i);
+        for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+            p = TbtU4Port(&nhi->Big->U4, i);
             if (p == NULL || !p->Pcie.Up) {
                 continue;
             }
             member = XhciTbtPortMember(&r->Topo, &nhi->Binds, i);
             if (member == XHCI_TBT_NO_MEMBER || member >= 32 ||
                 (changed & (1UL << member)) != 0) {
-                (VOID)TbtU4RecoverDemote(&nhi->U4, i);
+                (VOID)TbtU4RecoverDemote(&nhi->Big->U4, i);
             }
         }
     }
@@ -2034,8 +2043,8 @@ static BOOLEAN cmU4Revalidate(PCM_NHI nhi)
      * withdrawn only after that commit (cmU4AfterCommit), so a later
      * attempt still names the member a port's debt was taken against. */
     kept = 0;
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL || !p->Pcie.Up || (p->RecVerified & 1) == 0) {
             continue;
         }
@@ -2044,8 +2053,8 @@ static BOOLEAN cmU4Revalidate(PCM_NHI nhi)
             kept |= 1UL << member;
         }
     }
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL || !p->RemovalDebt) {
             continue;
         }
@@ -2084,8 +2093,8 @@ ULONG CmNhiU4WorkerHold(PCM_NHI nhi)
     ULONG i;
 
     hold = nhi->RecBarred;
-    for (i = 1; i <= nhi->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL || !p->RebuildPcie || p->Pcie.Up) {
             continue;
         }
@@ -2221,8 +2230,8 @@ VOID CmNhiU4Barrier(PCM_NHI nhi)
             }
         }
     }
-    for (i = 1; i <= nhi->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL) {
             continue;
         }
@@ -2254,7 +2263,7 @@ VOID CmNhiU4Barrier(PCM_NHI nhi)
             }
         }
         if (barred != p->Barred) {
-            TbtU4SetBarred(&nhi->U4, i, barred);
+            TbtU4SetBarred(&nhi->Big->U4, i, barred);
             CmLogNote(nhi, "u4.recover.barred", (i << 8) | (barred ? 1UL : 0UL));
         }
     }
@@ -2296,8 +2305,8 @@ static VOID cmU4AfterCommit(PCM_NHI nhi)
     bound = 0;
     open = 0;
     unknownOpen = FALSE;
-    for (i = 1; i <= nhi->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount && i <= TBT_U4_MAX_PORTS; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL) {
             continue;
         }
@@ -2305,7 +2314,7 @@ static VOID cmU4AfterCommit(PCM_NHI nhi)
             nhi->U4UpGen[i - 1] == p->Generation) {
             nhi->U4UpValid |= 1UL << (i - 1);
         }
-        debt = TbtU4TakeDebt(&nhi->U4, i);
+        debt = TbtU4TakeDebt(&nhi->Big->U4, i);
         if (debt) {
             CmLogNote(nhi, "u4.recover.debt", i);
         }
@@ -2318,7 +2327,7 @@ static VOID cmU4AfterCommit(PCM_NHI nhi)
         if (nhi->Reenum.Deferred != 0) {
             proved = (BOOLEAN)((debt && !p->Pcie.Up && !p->RecDrainPcie &&
                                 !p->HostResidual) ||
-                               (!debt && TbtU4PortVacant(&nhi->U4, i)));
+                               (!debt && TbtU4PortVacant(&nhi->Big->U4, i)));
             member = cmTopoUsable(nhi)
                          ? XhciTbtPortMember(&nhi->Reenum.Topo, &nhi->Binds,
                                              i)
@@ -2430,7 +2439,7 @@ static VOID cmU4Recover(PCM_NHI nhi)
     nhi->AccessClass = CM_ACCESS_RECOVERY;
     if (!cmU4StopWaiting(nhi)) {
         CmRirqIntent(nhi);
-        rc = TbtU4Recover(&nhi->U4, &final);
+        rc = TbtU4Recover(&nhi->Big->U4, &final);
     }
     CmLogNote(nhi, "u4.recover.core", (ULONG)(-rc));
     if (rc == TBT_OK && !cmU4Revalidate(nhi)) {
@@ -2454,7 +2463,7 @@ static VOID cmU4Recover(PCM_NHI nhi)
              * no second outage (part 5's suspend row). */
             ones = TRUE;
         }
-        TbtU4RecoverFail(&nhi->U4);
+        TbtU4RecoverFail(&nhi->Big->U4);
     }
     nhi->AccessClass = CM_ACCESS_ORDINARY;
     sample = CmThrProbe32(nhi, TBT_RX_RING(0) + TBT_RING_SIZE_REG);
@@ -2464,7 +2473,7 @@ static VOID cmU4Recover(PCM_NHI nhi)
         rc = TBT_E_HW;
         ones = (BOOLEAN)(sample == 0xFFFFFFFFUL || nhi->RecOnes);
         nhi->AccessClass = CM_ACCESS_RECOVERY;
-        TbtU4RecoverFail(&nhi->U4);
+        TbtU4RecoverFail(&nhi->Big->U4);
         nhi->AccessClass = CM_ACCESS_ORDINARY;
     }
     committed = FALSE;
@@ -2484,7 +2493,7 @@ static VOID cmU4Recover(PCM_NHI nhi)
         committed = CmLiveU4Recovered(&nhi->Live, episode, TRUE, FALSE, FALSE,
                                       sample, nhi->Host.NowMs(nhi));
         if (committed) {
-            TbtU4RecoverCommit(&nhi->U4);
+            TbtU4RecoverCommit(&nhi->Big->U4);
             nhi->U4ContainDone = 0;
             nhi->Stage = CM_STAGE_ACTIVE;
             if (nhi->Delivering++ == 0) {
@@ -2501,7 +2510,7 @@ static VOID cmU4Recover(PCM_NHI nhi)
             /* The commit refused (another episode, a revocation, the
              * sample): what the attempt restarted is stopped where the
              * gate still admits it, else the buffer is kept. */
-            TbtU4RecoverFail(&nhi->U4);
+            TbtU4RecoverFail(&nhi->Big->U4);
         }
         nhi->Counters.U4RecoverRefused++;
         if (final) {
@@ -2582,7 +2591,7 @@ VOID CmNhiU4Probe(PCM_NHI nhi, ULONG nowMs)
     act = CmLiveProbe(&nhi->Live, nowMs, result);
     if (act & CM_LIVE_ACT_SNAPSHOT) {
         /* A new episode: the snapshot of what was changed meanwhile. */
-        TbtU4Snapshot(&nhi->U4);
+        TbtU4Snapshot(&nhi->Big->U4);
         CmLogNote(nhi, "u4.recover.snapshot", CmLiveEpisode(&nhi->Live));
     }
     if (act & CM_LIVE_ACT_LOG) {
@@ -2640,8 +2649,8 @@ VOID CmNhiNamePorts(PCM_NHI nhi)
     if (!nhi->U4On || nhi->Reenum.Cfg.Read == NULL || cmU4Contained(nhi)) {
         return;
     }
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL || !p->MapValid || p->PcieDown == 0) {
             continue;
         }
@@ -2672,7 +2681,7 @@ VOID CmNhiNamePorts(PCM_NHI nhi)
 VOID CmNhiWaitService(PCM_NHI nhi)
 {
     if (!nhi->U4On) {
-        TbtIcmService(&nhi->Icm);
+        TbtIcmService(&nhi->Big->Icm);
     }
     /* The servicing point of every bounded wait inside a pass: the
      * stor98 acknowledgement waits stepped at least as often as the wait
@@ -2696,18 +2705,18 @@ BOOLEAN CmNhiActionLive(PCM_NHI nhi, const TBT_ICM_ACTION *action)
     ULONG kid;
 
     if (!nhi->U4On) {
-        return TbtIcmActionLive(&nhi->Icm, action);
+        return TbtIcmActionLive(&nhi->Big->Icm, action);
     }
-    p = TbtU4Port(&nhi->U4, action->Link);
+    p = TbtU4Port(&nhi->Big->U4, action->Link);
     kid = (action->Slot >> 8) & 0xFFUL;
     if (kid != 0) {
-        k = TbtU4Kid(&nhi->U4, kid);
-        return (BOOLEAN)(p != NULL && k != NULL && !nhi->U4.Failed && !cmU4Contained(nhi) &&
+        k = TbtU4Kid(&nhi->Big->U4, kid);
+        return (BOOLEAN)(p != NULL && k != NULL && !nhi->Big->U4.Failed && !cmU4Contained(nhi) &&
                          p->Dev.Present && k->Used && k->Port == action->Link &&
                          k->Generation == action->Serial && k->Dev.Present &&
                          (action->Kind != TBT_ICM_ACT_TUNNEL_UP || k->Pcie.Up));
     }
-    return (BOOLEAN)(p != NULL && !nhi->U4.Failed && !cmU4Contained(nhi) &&
+    return (BOOLEAN)(p != NULL && !nhi->Big->U4.Failed && !cmU4Contained(nhi) &&
                      p->Generation == action->Serial && p->Dev.Present &&
                      (action->Kind != TBT_ICM_ACT_TUNNEL_UP || p->Pcie.Up));
 }
@@ -2854,17 +2863,17 @@ static VOID cmU4InferIn(PCM_NHI nhi, PXHCI_TBT_INFER_IN in, PULONG active)
     ULONG i;
 
     CmZero(in, sizeof(*in));
-    in->Usb4Host = nhi->U4.HostRouter.Tbt3 ? 0UL : 1UL;
-    in->Ports = nhi->U4.PortCount;
+    in->Usb4Host = nhi->Big->U4.HostRouter.Tbt3 ? 0UL : 1UL;
+    in->Ports = nhi->Big->U4.PortCount;
     if (in->Ports > XHCI_TBT_MAX_PORTS) {
         in->Ports = XHCI_TBT_MAX_PORTS;
     }
     for (i = 1; i <= in->Ports; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p != NULL && p->Pcie.Up) {
             in->UpMask |= 1UL << (i - 1);
         }
-        in->RouterLink[i - 1] = TbtU4PcieLinkClass(&nhi->U4, i);
+        in->RouterLink[i - 1] = TbtU4PcieLinkClass(&nhi->Big->U4, i);
     }
     in->Conflict = nhi->U4Infer.Conflict;
     for (i = 0; i < XHCI_TBT_MAX_TUNNELS; i++) {
@@ -2925,7 +2934,7 @@ static VOID cmU4InferTry(PCM_NHI nhi, ULONG port)
         return;
     }
     rc = cmU4InferRead(nhi, &out);
-    p = TbtU4Port(&nhi->U4, out.Port);
+    p = TbtU4Port(&nhi->Big->U4, out.Port);
     if (rc == XHCI_TBT_INFER_MADE && p != NULL) {
         nhi->U4Infer.Valid = 1;
         nhi->U4Infer.Port = out.Port;
@@ -2967,7 +2976,7 @@ static VOID cmU4InferPass(PCM_NHI nhi, BOOLEAN contained)
     BOOLEAN member;
 
     if (nhi->U4Infer.Valid) {
-        p = TbtU4Port(&nhi->U4, nhi->U4Infer.Port);
+        p = TbtU4Port(&nhi->Big->U4, nhi->U4Infer.Port);
         bit = 1UL << (nhi->U4Infer.Port - 1);
         member = FALSE;
         if (cmTopoUsable(nhi)) {
@@ -3072,7 +3081,7 @@ static BOOLEAN cmU4Quarantined(PCM_NHI nhi, ULONG port)
     ULONG k;
 
     for (k = 0; k < TBT_U4_QUARANTINE; k++) {
-        if (nhi->U4.Quarantine[k].Used && nhi->U4.Quarantine[k].Port == port) {
+        if (nhi->Big->U4.Quarantine[k].Used && nhi->Big->U4.Quarantine[k].Port == port) {
             return TRUE;
         }
     }
@@ -3103,9 +3112,9 @@ static VOID cmU4Reconcile(PCM_NHI nhi)
     ULONG bit;
     BOOLEAN uncertain;
 
-    for (port = 1; port <= nhi->U4.PortCount && port <= XHCI_TBT_MAX_PORTS;
+    for (port = 1; port <= nhi->Big->U4.PortCount && port <= XHCI_TBT_MAX_PORTS;
          port++) {
-        p = TbtU4Port(&nhi->U4, port);
+        p = TbtU4Port(&nhi->Big->U4, port);
         if (p == NULL) {
             continue;
         }
@@ -3162,7 +3171,7 @@ static VOID cmU4LearnPending(PCM_NHI nhi)
     }
     cmU4ShpcRefresh(nhi);
     cmU4InferPass(nhi, FALSE);
-    for (port = 1; port <= nhi->U4.PortCount && port <= XHCI_TBT_MAX_PORTS;
+    for (port = 1; port <= nhi->Big->U4.PortCount && port <= XHCI_TBT_MAX_PORTS;
          port++) {
         bit = 1UL << (port - 1);
         if ((nhi->Binds.Pending & bit) != 0 &&
@@ -3176,7 +3185,7 @@ static VOID cmU4LearnPending(PCM_NHI nhi)
             XhciTbtLearnEnd(&nhi->U4LearnClock, port);
             continue;
         }
-        p = TbtU4Port(&nhi->U4, port);
+        p = TbtU4Port(&nhi->Big->U4, port);
         gen = p != NULL ? p->Generation : 0UL;
         if (((nhi->U4LearnClock.Open | nhi->U4LearnClock.Closed) & bit) !=
                 0 &&
@@ -3202,7 +3211,7 @@ static VOID cmU4LogRouter(PCM_NHI nhi, ULONG port)
 {
     const TBT_U4_PORT *p;
 
-    p = TbtU4Port(&nhi->U4, port);
+    p = TbtU4Port(&nhi->Big->U4, port);
     if (p == NULL || !p->Dev.Present) {
         return;
     }
@@ -3287,7 +3296,7 @@ VOID CmNhiU4Take(PCM_NHI nhi)
     }
     n = 0;
     while (n < TBT_U4_ACTION_QUEUE &&
-           TbtU4NextAction(&nhi->U4, &nhi->U4Batch[n])) {
+           TbtU4NextAction(&nhi->Big->U4, &nhi->Big->U4Batch[n])) {
         n++;
     }
     nhi->U4BatchCount = n;
@@ -3300,7 +3309,7 @@ VOID CmNhiU4Take(PCM_NHI nhi)
      * closure was the port's LearnDown, and the stale UP must not undo
      * it. A TUNNEL_DOWN alone is never closure. */
     for (i = 0; i < n; i++) {
-        u = &nhi->U4Batch[i];
+        u = &nhi->Big->U4Batch[i];
         /* Every TUNNEL_UP of the port ends its at-start mark (record 22
          * section 7.6.3): a tunnel brought up again may bring a function
          * anew. */
@@ -3328,7 +3337,7 @@ VOID CmNhiU4Take(PCM_NHI nhi)
             return;
         }
         for (i = 0; i < n; i++) {
-            u = &nhi->U4Batch[i];
+            u = &nhi->Big->U4Batch[i];
             if (u->Kind != TBT_U4_ACT_TUNNEL_UP || u->Kid != 0) {
                 continue;
             }
@@ -3374,7 +3383,7 @@ static VOID cmU4Deliver(PCM_NHI nhi)
      * live unattributed path is pending (cmU4Reconcile). */
     cmU4Reconcile(nhi);
     for (i = 0; i < n; i++) {
-        u = &nhi->U4Batch[i];
+        u = &nhi->Big->U4Batch[i];
         if (u->Kind == TBT_U4_ACT_TUNNEL_UP) {
             nhi->Counters.U4ActionsUp++;
         } else if (u->Kind == TBT_U4_ACT_TUNNEL_DOWN) {
@@ -3589,9 +3598,9 @@ ULONG CmNhiMemberGen(PCM_NHI nhi, ULONG member)
     if (!nhi->U4On || !cmTopoUsable(nhi)) {
         return 0;
     }
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
         if (XhciTbtPortMember(&nhi->Reenum.Topo, &nhi->Binds, i) == member) {
-            p = TbtU4Port(&nhi->U4, i);
+            p = TbtU4Port(&nhi->Big->U4, i);
             return p != NULL ? p->Generation : 0;
         }
     }
@@ -3609,7 +3618,7 @@ ULONG CmNhiMemberPort(PCM_NHI nhi, ULONG member)
     if (!nhi->U4On || !cmTopoUsable(nhi)) {
         return 0;
     }
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
         if (XhciTbtPortMember(&nhi->Reenum.Topo, &nhi->Binds, i) == member) {
             return i;
         }
@@ -3660,7 +3669,7 @@ static BOOLEAN cmU4EjectBridge(PCM_NHI nhi, ULONG bdf)
         }
     }
     if (member != XHCI_TBT_NO_MEMBER) {
-        for (i = 1; i <= nhi->U4.PortCount; i++) {
+        for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
             if (XhciTbtPortMember(&nhi->Reenum.Topo, &nhi->Binds, i) ==
                 member) {
                 port = i;
@@ -3673,7 +3682,7 @@ static BOOLEAN cmU4EjectBridge(PCM_NHI nhi, ULONG bdf)
         /* Record 22 section 7.6.2: the inferred port, every condition read
          * again now, the same answer required. */
         why = cmU4InferRead(nhi, &out);
-        p = TbtU4Port(&nhi->U4, nhi->U4Infer.Port);
+        p = TbtU4Port(&nhi->Big->U4, nhi->U4Infer.Port);
         if (why == XHCI_TBT_INFER_MADE &&
             (out.Port != nhi->U4Infer.Port || out.Bdf != bdf ||
              out.Buses != nhi->U4Infer.Buses || p == NULL ||
@@ -3694,7 +3703,7 @@ static BOOLEAN cmU4EjectBridge(PCM_NHI nhi, ULONG bdf)
         CmLogNote(nhi, "u4.eject.unmapped", bdf);
         return FALSE;
     }
-    p = TbtU4Port(&nhi->U4, port);
+    p = TbtU4Port(&nhi->Big->U4, port);
     if (p == NULL || !p->Dev.Present || !p->Pcie.Up ||
         (nhi->U4SeamValid & (1UL << (port - 1))) == 0 ||
         nhi->U4SeamGen[port - 1] != p->Generation) {
@@ -3708,7 +3717,7 @@ static BOOLEAN cmU4EjectBridge(PCM_NHI nhi, ULONG bdf)
     }
     /* The PCIe tunnel alone: a USB3 tunnel on the same port carries the
      * host xHCI's devices, which this eject never asked to stop. */
-    rc = TbtU4EjectPcie(&nhi->U4, port);
+    rc = TbtU4EjectPcie(&nhi->Big->U4, port);
     CmLogNote(nhi, "u4.eject", (port << 8) | ((ULONG)(-rc) & 0xFFUL));
     if (rc != TBT_OK) {
         nhi->Counters.U4EjectsFailed++;
@@ -3764,13 +3773,13 @@ static VOID cmU4LogPorts(PCM_NHI nhi)
     ULONG i;
 
     CmLogNote(nhi, "u4.host.id",
-              (nhi->U4.HostRouter.Vendor << 16) | nhi->U4.HostRouter.Device);
-    CmLogNote(nhi, "u4.host.version", nhi->U4.HostRouter.Usb4Version);
-    CmLogNote(nhi, "u4.host.ports", nhi->U4.PortCount);
-    CmLogNote(nhi, "u4.stage", nhi->U4.Stage);
-    CmLogNote(nhi, "u4.inert-reason", nhi->U4.InertReason);
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+              (nhi->Big->U4.HostRouter.Vendor << 16) | nhi->Big->U4.HostRouter.Device);
+    CmLogNote(nhi, "u4.host.version", nhi->Big->U4.HostRouter.Usb4Version);
+    CmLogNote(nhi, "u4.host.ports", nhi->Big->U4.PortCount);
+    CmLogNote(nhi, "u4.stage", nhi->Big->U4.Stage);
+    CmLogNote(nhi, "u4.inert-reason", nhi->Big->U4.InertReason);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL) {
             continue;
         }
@@ -3848,7 +3857,7 @@ static VOID cmU4Activate(PCM_NHI nhi)
     /* The bind takes the tunnel ports' learning baseline between the
      * start and the first tick, before any cold device is connected. */
     nhi->U4Cfg.DeferFirstPoll = TRUE;
-    TbtU4Init(&nhi->U4, &nhi->Ring, &nhi->Host, &nhi->U4Cfg);
+    TbtU4Init(&nhi->Big->U4, &nhi->Ring, &nhi->Host, &nhi->U4Cfg);
     /* Record 35 (task 45.59): the service's operations, before the start. */
     CmNetBindOps(nhi, FALSE);
     /* Section 9.4: the record of the earlier instance on this NHI, taken
@@ -3856,11 +3865,11 @@ static VOID cmU4Activate(PCM_NHI nhi)
     if (nhi->U4CarryIds != nhi->LiveIds || nhi->U4CarrySub != nhi->SubVendor) {
         CmZero(&nhi->U4Carry, sizeof(nhi->U4Carry));
     }
-    TbtU4SetCarry(&nhi->U4, &nhi->U4Carry);
+    TbtU4SetCarry(&nhi->Big->U4, &nhi->U4Carry);
     CmLogNote(nhi, "u4.carry.in", nhi->U4Carry.Valid ? 1UL : 0UL);
-    TbtU4SetLinkDown(&nhi->U4, cmU4LinkDown, nhi);
+    TbtU4SetLinkDown(&nhi->Big->U4, cmU4LinkDown, nhi);
     /* Record 34 section 3.12: the kid gate, and no binding yet. */
-    TbtU4SetKidGate(&nhi->U4, cmU4KidGate, nhi);
+    TbtU4SetKidGate(&nhi->Big->U4, cmU4KidGate, nhi);
     XhciChainInit(&nhi->Chain, TRUE);
     CmZero(nhi->ChainPushed, sizeof(nhi->ChainPushed));
     nhi->ChainHeldLogged = 0;
@@ -3907,26 +3916,26 @@ static VOID cmU4Bind(PCM_NHI nhi)
     ULONG v;
 
     nhi->Counters.U4Starts++;
-    rc = TbtU4Start(&nhi->U4, nhi->CommonVa, nhi->CommonPa.LowPart,
+    rc = TbtU4Start(&nhi->Big->U4, nhi->CommonVa, nhi->CommonPa.LowPart,
                     nhi->DmaBytes);
     CmLogNote(nhi, "u4.start", (ULONG)(-rc));
     /* Record 32 section 12.8.15.13: the host router answered after a
      * handover's send, whatever follows, clears the boot guard's marker. */
     if (rc == TBT_OK ||
-        (nhi->U4.InertReason != TBT_INERT_HOST_ROUTER &&
-         nhi->U4.HostRouter.Vendor != 0 &&
-         nhi->U4.HostRouter.Vendor != 0xFFFFUL)) {
+        (nhi->Big->U4.InertReason != TBT_INERT_HOST_ROUTER &&
+         nhi->Big->U4.HostRouter.Vendor != 0 &&
+         nhi->Big->U4.HostRouter.Vendor != 0xFFFFUL)) {
         CmOscntRouter(nhi);
     }
     if (rc != TBT_OK) {
-        if (nhi->U4.Failed || nhi->Ring.Running || nhi->Ring.DmaMayRun) {
+        if (nhi->Big->U4.Failed || nhi->Ring.Running || nhi->Ring.DmaMayRun) {
             /* Failure after activation (record 22 section 3.5): the core
              * stopped its rings; tunnels are left as found. Unless the
              * host interface itself is gone (section 7.7): all ones, the
              * gate revoked, or a size other than the one programmed -
              * then contained, nothing announced yet. */
             nhi->Stage = CM_STAGE_FAILED;
-            CmLogNote(nhi, "u4.failed", nhi->U4.InertReason);
+            CmLogNote(nhi, "u4.failed", nhi->Big->U4.InertReason);
             if (!CmNhiHwAccess(nhi) ||
                 CmThrProbe32(nhi, TBT_RX_RING(0) + TBT_RING_SIZE_REG) !=
                     CM_U4_RX_SIZE_VALUE) {
@@ -3941,10 +3950,10 @@ static VOID cmU4Bind(PCM_NHI nhi)
         return;
     }
     CmLogNote(nhi, "u4.host.id",
-              (nhi->U4.HostRouter.Vendor << 16) | nhi->U4.HostRouter.Device);
-    CmLogNote(nhi, "u4.host.ports", nhi->U4.PortCount);
-    for (i = 1; i <= nhi->U4.PortCount; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+              (nhi->Big->U4.HostRouter.Vendor << 16) | nhi->Big->U4.HostRouter.Device);
+    CmLogNote(nhi, "u4.host.ports", nhi->Big->U4.PortCount);
+    for (i = 1; i <= nhi->Big->U4.PortCount; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p != NULL) {
             CmLogNote(nhi, "u4.port.start",
                       (p->Index << 24) | ((p->State & 0xFFUL) << 16) |
@@ -3998,8 +4007,8 @@ static VOID cmU4BindRest(PCM_NHI nhi)
      * everything), FAILED, a residual or an incomplete inventory - every
      * port the start did not leave EMPTY. With DeferFirstPoll, a port found
      * empty is still EMPTY here; only those carry no uncertainty. */
-    for (i = 1; i <= nhi->U4.PortCount && i <= XHCI_TBT_MAX_PORTS; i++) {
-        p = TbtU4Port(&nhi->U4, i);
+    for (i = 1; i <= nhi->Big->U4.PortCount && i <= XHCI_TBT_MAX_PORTS; i++) {
+        p = TbtU4Port(&nhi->Big->U4, i);
         if (p == NULL) {
             continue;
         }
@@ -4030,7 +4039,7 @@ static VOID cmU4BindRest(PCM_NHI nhi)
  * the call. */
 static VOID cmU4LogCounters(PCM_NHI nhi)
 {
-    cmLogBlock(nhi, cmU4CounterNames, (const ULONG *)&nhi->U4.Counters,
+    cmLogBlock(nhi, cmU4CounterNames, (const ULONG *)&nhi->Big->U4.Counters,
                sizeof(TBT_U4_COUNTERS) / sizeof(ULONG));
     cmU4LogPorts(nhi);
     CmLogNote(nhi, "cm.chain.armed",
@@ -4058,7 +4067,7 @@ VOID CmNhiCounterLines(PCM_NHI nhi, UCHAR *out, ULONG room, PULONG at,
     (VOID)CmQueryLines(out, room, at, cmNhiCounterNames,
                        (const ULONG *)&nhi->Counters,
                        sizeof(CM_COUNTERS) / sizeof(ULONG), cut);
-    if (!nhi->U4On && nhi->Icm.Ring == NULL) {
+    if (!nhi->U4On && nhi->Big->Icm.Ring == NULL) {
         return;
     }
     (VOID)CmQueryLines(out, room, at, cmRingCounterNames,
@@ -4066,11 +4075,11 @@ VOID CmNhiCounterLines(PCM_NHI nhi, UCHAR *out, ULONG room, PULONG at,
                        sizeof(TBT_RING_COUNTERS) / sizeof(ULONG), cut);
     if (nhi->U4On) {
         (VOID)CmQueryLines(out, room, at, cmU4CounterNames,
-                           (const ULONG *)&nhi->U4.Counters,
+                           (const ULONG *)&nhi->Big->U4.Counters,
                            sizeof(TBT_U4_COUNTERS) / sizeof(ULONG), cut);
     } else {
         (VOID)CmQueryLines(out, room, at, cmIcmCounterNames,
-                           (const ULONG *)&nhi->Icm.Counters,
+                           (const ULONG *)&nhi->Big->Icm.Counters,
                            sizeof(TBT_ICM_COUNTERS) / sizeof(ULONG), cut);
     }
 }
@@ -4154,19 +4163,19 @@ static VOID cmStartActivate(PCM_NHI nhi, ULONG mode)
         cmInert(nhi, CM_INERT_BUS_MASTER);
         return;
     }
-    TbtIcmInit(&nhi->Icm, nhi->Hw->Icm, &nhi->Ring, &nhi->Host,
+    TbtIcmInit(&nhi->Big->Icm, nhi->Hw->Icm, &nhi->Ring, &nhi->Host,
                TbtHwRingFlags(nhi->Hw));
-    TbtIcmSetApprovePolicy(&nhi->Icm,
+    TbtIcmSetApprovePolicy(&nhi->Big->Icm,
                            (BOOLEAN)(nhi->Values.Value[CM_VAL_APPROVE] != 0));
-    TbtIcmSetTimeouts(&nhi->Icm, nhi->Values.Value[CM_VAL_CMD_TIMEOUT_MS],
+    TbtIcmSetTimeouts(&nhi->Big->Icm, nhi->Values.Value[CM_VAL_CMD_TIMEOUT_MS],
                       nhi->Values.Value[CM_VAL_APPROVE_TIMEOUT_MS]);
     /* Record 21 section 5.3: on every row, each announced router's USB4
      * Version is read - the generation is the router's, whatever the
      * host (the ORICO behind Alpine Ridge reads 20h). */
-    TbtIcmSetReadVersion(&nhi->Icm, TRUE);
+    TbtIcmSetReadVersion(&nhi->Big->Icm, TRUE);
     /* Design record 35 section 3.10: RdcUsbCmNet gates the host-to-host
      * links under the firmware connection manager too. */
-    TbtIcmSetNetConfig(&nhi->Icm, (BOOLEAN)(nhi->Values.Value[CM_VAL_NET] != 0),
+    TbtIcmSetNetConfig(&nhi->Big->Icm, (BOOLEAN)(nhi->Values.Value[CM_VAL_NET] != 0),
                        cmNetRevision());
     /* The service's operations and the NHI's serial for the MAC, before
      * the start (record 35 section 3.10). */
@@ -4404,24 +4413,24 @@ VOID CmNhiBind(PCM_NHI nhi)
         cmU4Bind(nhi);
         return;
     }
-    rc = TbtIcmStart(&nhi->Icm, nhi->CommonVa, nhi->CommonPa.LowPart,
+    rc = TbtIcmStart(&nhi->Big->Icm, nhi->CommonVa, nhi->CommonPa.LowPart,
                      TBT_RING_DMA_BYTES);
     CmLogNote(nhi, "cm.bind", (ULONG)(-rc));
     if (rc == TBT_OK && !CmNhiLiveArm(nhi)) {
         /* Bound, then not answering (cm_live.h): the failure after
          * activation; the rings stop with whatever verification they get. */
-        TbtIcmUnbind(&nhi->Icm);
-        nhi->Icm.Failed = TRUE;
+        TbtIcmUnbind(&nhi->Big->Icm);
+        nhi->Big->Icm.Failed = TRUE;
         CmNhiLost(nhi, CmLiveEpisode(&nhi->Live), TRUE);
         rc = TBT_E_HW;
     }
     if (rc == TBT_OK) {
-        CmLogNote(nhi, "cm.driver-ready", nhi->Icm.Ready.Flags);
-        CmLogNote(nhi, "cm.dev.count", TbtIcmDeviceCount(&nhi->Icm));
+        CmLogNote(nhi, "cm.driver-ready", nhi->Big->Icm.Ready.Flags);
+        CmLogNote(nhi, "cm.dev.count", TbtIcmDeviceCount(&nhi->Big->Icm));
         CmNhiDrainActions(nhi);
         return;
     }
-    if (nhi->Icm.Failed) {
+    if (nhi->Big->Icm.Failed) {
         /* Failure after activation (section 1.4.2): the client stopped
          * its rings; the stop sends 0x07 only if driver ready went out. */
         nhi->Stage = CM_STAGE_FAILED;
@@ -4462,6 +4471,7 @@ VOID CmNhiStopWork(PCM_NHI nhi)
     /* NT 3.1 to 4.0: the hot plug handle's teardown while the members'
      * filters are still listed, with no wait for the host's PnP work
      * (design record 0066, section 5.2); nothing elsewhere. */
+    CmNetMboxStop(nhi);
     CmHpStop(nhi);
     if (nhi->ReenumOn) {
         CmReenumStop(nhi);
@@ -4482,7 +4492,7 @@ VOID CmNhiStopWork(PCM_NHI nhi)
             CmLogNote(nhi, "cm.unbind.unpowered", nhi->DevicePower);
         }
         CmNhiDrainActions(nhi);
-    } else if (nhi->Icm.Ring != NULL) {
+    } else if (nhi->Big->Icm.Ring != NULL) {
         if (powered && !CmNhiHwAccess(nhi)) {
             /* The liveness gate is closed (record 21 section 5.6): no ring
              * stop and no 0x07 to a host interface that stopped answering
@@ -4491,7 +4501,7 @@ VOID CmNhiStopWork(PCM_NHI nhi)
             CmLogNote(nhi, "cm.unbind.no-access", nhi->Live.State);
             powered = FALSE;
         } else if (powered) {
-            TbtIcmUnbind(&nhi->Icm);
+            TbtIcmUnbind(&nhi->Big->Icm);
         } else {
             /* Out of D0 the rings were stopped by the suspend's sequence
              * and nothing is sent to a function the bus has powered down. */
@@ -4688,11 +4698,11 @@ static NTSTATUS cmNhiStart(PCM_NHI nhi, PIRP irp)
     }
 
     /* A fresh client per start: nothing of a previous one is reused. */
-    CmZero(&nhi->Icm, sizeof(nhi->Icm));
+    CmZero(&nhi->Big->Icm, sizeof(nhi->Big->Icm));
     CmZero(&nhi->Ring, sizeof(nhi->Ring));
     CmZero(&nhi->Sel, sizeof(nhi->Sel));
     CmZero(&nhi->Counters, sizeof(nhi->Counters));
-    CmZero(&nhi->U4, sizeof(nhi->U4));
+    CmZero(&nhi->Big->U4, sizeof(nhi->Big->U4));
     CmZero(&nhi->Binds, sizeof(nhi->Binds));
     CmZero(&nhi->U4LearnClock, sizeof(nhi->U4LearnClock));
     CmZero(&nhi->U4Infer, sizeof(nhi->U4Infer));
@@ -4908,6 +4918,7 @@ NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
         /* Record 35 section 6.1: the network PDO orphaned, and deleted
          * once the PnP manager has removed it. */
         CmNetRemove(nhi);
+        CmNetOrdinalRelease(nhi);
         /* The original PDO and DMA tuples are still valid here.
          * Reclaim before forwarding and before deleting the owner. */
         CmDmaClose(nhi, TRUE);
@@ -4916,6 +4927,7 @@ NTSTATUS CmNhiPnp(PCM_NHI nhi, PIRP irp)
         status = IoCallDriver(nhi->Common.Lower, irp);
         /* The one detach owner (design record 31 section 4.10, K6). */
         (VOID)CmDetachOnce(&nhi->Common, TRUE);
+        CmFree(nhi->Big);
         IoDeleteDevice(nhi->Common.Self);
         return status;
 

@@ -27,6 +27,7 @@ ntoskrnl.exe!KeInitializeDpc  all
 ntoskrnl.exe!KeInitializeEvent  all
 ntoskrnl.exe!KeInitializeTimerEx  all
 ntoskrnl.exe!KeInsertQueueDpc  all
+ntoskrnl.exe!KeQueryTimeIncrement  all  Added by the 0.1.8.0 function drivers (FD release 0.1.8.0)
 ntoskrnl.exe!KeReleaseSpinLock  all
 ntoskrnl.exe!KeSetEvent  all
 ntoskrnl.exe!KeSetTimer  all

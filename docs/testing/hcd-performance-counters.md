@@ -265,3 +265,73 @@ the counters' code.
   and an end without a stamp is not accounted. `test_xhci_work` then passed
   69 checks (x86), 157 (amd64) and 153 (amd64, free work items), all with 0
   failures.
+
+## P14s UAS comparison
+
+On one ThinkPad P14s running Windows 98 SE with the same UAS drive, a
+single RDC reading with counters off gave about 140 MB/s (461 us per
+63 KiB piece, one in flight). A single xHCI98 reading on the same machine
+and drive gave about 206 MB/s. These are the readings cited by record 0263.
+
+## Bulk URB timing host checks
+
+The Windows host runner staged the fixtures for design record 0264 and
+returned 0 for the following selection. All checks passed.
+
+| Suite | MSVC 6.0 x86 checks | WDK 7.1 amd64 checks |
+|---|---:|---:|
+| `test_hcdperf` | 205 | |
+| `test_snap` | 51 | |
+| `test_hcddrain` | 193 | |
+| `test_xhci_work` | 110 | 199 |
+| `test_xhci_work_free` | | 195 |
+
+WSL built and ran the four x86 fixtures with 32-bit GCC. Each original
+returned 0 with the same check count as MSVC 6.0. All 13 altered copies
+compiled and returned 1 with a failed assertion, including the door timing
+word index, inline or deferred map grant, ISR tag gate, completion path
+gate, and dispatch stamp gate. The altered-copy runner returned 0.
+
+The affected WDM units compiled for x86 and amd64. Both USB Tree builds
+and both `/snaptest -selftest-hcdperf` runs returned 0. The fixture
+checks the legacy output and the absence of the timing block for a v1
+head and for an unversioned suffix. It checks the v2 output for an interval,
+DMA grants, ISR DPC events, and the calibrated stamp estimate.
+
+The unmodified full runner passed staging and returned 1 when the
+existing `tests/guests/install/test_install.py` gate could not import
+`rigcore` from its staged installer wrapper. A scratch copy of the runner
+omitted that gate and returned 0 with all 175 Windows host legs passing.
+
+No guest or physical Windows 98 SE reading was made for this revision.
+
+## Reading bulk URB timing
+
+A data IN of 288 bytes or less (INQUIRY, READ CAPACITY, MODE SENSE,
+REPORT LUNS) counts as a status candidate. On USB 2 UAS, a short
+streamless data OUT counts as a command candidate. The buckets are per
+controller, so a Bulk-Only stick on the same controller also contributes.
+Take readings with one UAS device alone on its controller and read the
+maxima with caution.
+
+## First real reading of the bulk URB timing
+
+Single reading, Windows 98 SE on a laptop with an Intel xHCI controller at
+SuperSpeed, one UAS drive alone on its port, the counters-off then the
+counters-on run (kit of record 0264's counters on the instrumented UAS and
+bus drivers), CrystalDiskMark 2.2, 500 MB, 3 passes, All, one run each.
+
+| Counters | Seq R / W | 512K R / W | 4K R / W |
+|---|---|---|---|
+| Off | 139.2 / 138.9 | 126.4 / 129.5 | 10.01 / 11.97 |
+| On | 136.4 / 135.2 | 123.8 / 126.2 | 9.857 / 11.48 |
+
+The stamps cost about 2 percent. The clock ran at 2,302,745,356 Hz (the UAS
+counters' clock line); a stamp cost 0.27 us in the bus driver and 0.02 us in
+the UAS driver. Interrupt moderation was programmed at 40 us. All 828,848 bulk
+URBs had inline DMA grants. The stage means are in record 0263, section 9,
+with the ranking they give. The Tree showed counts only (issue 0093); the
+averages were read from the registry export's `HcdPerfLine25` to
+`HcdPerfLine31`. The counters mix the Seq, 512K and 4K tests of the All run.
+A counters-on run of the Seq button alone is needed for 64 KiB figures. This
+is one run on one machine; the spread between runs is not known.

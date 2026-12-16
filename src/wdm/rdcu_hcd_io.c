@@ -680,7 +680,7 @@ static ULONG hcdUxLimit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev)
 /* A transfer for a request: its page list's room (the pages a piece spans
  * at most: the request's span, held to the piece's room for a request the
  * split cuts), an isochronous URB's packets and their USBD words, all in
- * one block of the pool, zeroed. A measured bulk transfer has its stamp
+ * one block of the pool, zeroed. A measured bulk transfer has its stamps
  * after the page list. NULL when the pool refuses. IRQL:
  * <= DISPATCH_LEVEL; no lock held. */
 static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
@@ -710,7 +710,7 @@ static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
     bytes = (ULONG)sizeof(HCD_URB_XFER) + pages * (ULONG)sizeof(RDCU_DEVADDR) +
             packets * (ULONG)(sizeof(RDCU_ISO_PACKET) + sizeof(RDCU_U32));
     if (measure) {
-        bytes += sizeof(XHCI_XSTAT_STAMP);
+        bytes += sizeof(HCD_PERF_URB);
     }
     u = (PHCD_URB_XFER)HcdPoolAlloc(bytes);
     if (u == NULL) {
@@ -740,7 +740,8 @@ static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
  */
 NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                      PHCD_DEVICE_PDO pdo, PIRP irp, PVOID urb,
-                     const HCD_IO_REQUEST *req)
+                     const HCD_IO_REQUEST *req,
+                     const XHCI_XSTAT_STAMP *dispatch)
 {
     PHCD_URB_XFER u;
     PHCD_PIPE pipe;
@@ -756,7 +757,10 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
     ULONG maxPacket;
     ULONG pipeType;
     ULONG pipeIn;
+    ULONG kind;
+    HCD_PERF_URB *perf;
 
+    kind = 0;
     parent = NULL;
     maxPacket = 0;
     pipeType = 0;
@@ -819,6 +823,9 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         maxPacket = pipe->MaxPacketSize;
         pipeType = pipe->TransferType;
         pipeIn = pipe->Ep.DirectionIn ? 1UL : 0UL;
+        if (hc->PerfEnabled && pipeType == XHCI_PIPE_XFER_BULK) {
+            kind = HcdPerfIuKind(pipeIn, pipe->StreamId, req->Length);
+        }
     }
     XhciControllerLockRelease(&hc->Core->Hc, oldIrql);
     if (gone) {
@@ -866,6 +873,13 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         u->X.Xfer.Context = u;
         u->X.Xfer.Complete = hcdUxDone;
         usbd = hcdUxOfRequest(hc, u, req);
+        if (usbd == XHCI_USBD_STATUS_SUCCESS && HCD_IO_UX_MEASURED(u)) {
+            perf = HcdIoUxPerf(u);
+            perf->Kind = kind;
+            if (dispatch != NULL) {
+                perf->Dispatch = *dispatch;
+            }
+        }
     }
     if (usbd != XHCI_USBD_STATUS_SUCCESS) {
         if ((req->Flags & HCD_IO_ISOCH) != 0) {
@@ -1098,9 +1112,9 @@ XHCI_C_ASSERT(io_stamp_after_pages, sizeof(RDCU_DEVADDR) % 4 == 0);
 /* Only measured URBs have room here. No URB outlives a controller start,
  * and PerfEnabled is set before admission. IRQL: <= DISPATCH_LEVEL;
  * takes no lock. */
-static XHCI_XSTAT_STAMP *hcdUxStamp(PHCD_URB_XFER u)
+HCD_PERF_URB *HcdIoUxPerf(PHCD_URB_XFER u)
 {
-    return (XHCI_XSTAT_STAMP *)(PUCHAR)(u->Pages + u->PageRoom);
+    return (HCD_PERF_URB *)(PUCHAR)(u->Pages + u->PageRoom);
 }
 
 /* Account the callback's stamp under the transfer lock that settles the
@@ -1111,7 +1125,7 @@ static VOID hcdUxPerfDone(PHCD_URB_XFER u, const XHCI_XSTAT_STAMP *ended)
     PHCD_CONTROLLER hc;
 
     hc = u->Controller;
-    HcdPerfInterval(&hc->Perf, hcdUxStamp(u), ended);
+    HcdPerfInterval(&hc->Perf, &HcdIoUxPerf(u)->PieceSubmit, ended);
     (VOID)InterlockedIncrement((PLONG)&hc->PerfActivity);
 }
 
@@ -1147,6 +1161,9 @@ static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how,
     ULONG parked;
     ULONG bounceLater;
     int last;
+    HCD_PERF_URB timing;
+    int measure;
+    XHCI_XSTAT_STAMP complete;
 
     hc = u->Controller;
     dev = u->Device;
@@ -1203,6 +1220,11 @@ static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how,
             u->Bounce = NULL;
         }
     }
+    measure = how == HCD_UX_END_DONE && HCD_IO_UX_MEASURED(u);
+    if (measure) {
+        /* A reference holder can free u as soon as the end lets go of it. */
+        timing = *HcdIoUxPerf(u);
+    }
     last = RdcuWsvcXferLifeEnd(&u->Life);
     KeReleaseSpinLock(&hc->XferLock, oldIrql);
 
@@ -1230,7 +1252,15 @@ static VOID hcdUxEnd(PHCD_URB_XFER u, LONG usbd, ULONG moved, ULONG how,
         irp->IoStatus.Status = (NTSTATUS)XhciPipeNtStatus((ULONG)usbd);
         irp->IoStatus.Information = 0;
         HCD_URB_OUT(irp);
-        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        if (measure) {
+            HcdTscStamp(&complete);
+            IoCompleteRequest(irp, IO_NO_INCREMENT);
+            KeAcquireSpinLock(&hc->XferLock, &oldIrql);
+            HcdPerfRecordUrb(&hc->PerfStages, &timing, &complete);
+            KeReleaseSpinLock(&hc->XferLock, oldIrql);
+        } else {
+            IoCompleteRequest(irp, IO_NO_INCREMENT);
+        }
     }
     if (!parked) {
         (VOID)InterlockedIncrement((PLONG)&hc->UrbsCompleted);
@@ -1558,8 +1588,14 @@ static VOID hcdUxSubmitPiece(PHCD_URB_XFER u)
         }
         if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&
             !u->Control && !u->Isoch) {
+            HCD_PERF_URB *perf;
+
+            perf = HcdIoUxPerf(u);
             (VOID)InterlockedIncrement((PLONG)&hc->PerfActivity);
-            HcdTscStamp(hcdUxStamp(u));
+            HcdTscStamp(&perf->PieceSubmit);
+            if (u->PieceStart == 0) {
+                perf->Submit = perf->PieceSubmit;
+            }
         }
         status = RdcuXferSubmit(ph, t);
     }
@@ -1624,6 +1660,7 @@ static VOID hcdUxDone(RDCU_XFER *t)
     if (hc->PerfEnabled && u->PipeType == XHCI_PIPE_XFER_BULK &&
         !u->Control && !u->Isoch) {
         HcdTscStamp(&ended);
+        HcdIoUxPerf(u)->Callback = ended;
         stamp = &ended;
     }
     status = t->Status;

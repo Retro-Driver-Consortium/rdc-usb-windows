@@ -160,8 +160,8 @@ int inst_ntwf_answer(const NTW_WINDOW *w, int kind, int retry,
 
     switch (kind) {
     case INST_Q_TB: choice = NTW_C_TB; break;
-    case INST_Q_TBNET: choice = NTW_C_NET; break;
     case INST_Q_NTAUDIO: choice = NTW_C_AUDIO; break;
+    case INST_Q_TBNET: choice = NTW_C_NET; break;
     default: choice = -1; break;
     }
     if (!retry && cap >= 2 && w->Held != NULL && choice >= 0) {

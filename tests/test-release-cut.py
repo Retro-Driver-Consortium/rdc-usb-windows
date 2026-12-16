@@ -1383,6 +1383,18 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         self.assertNotEqual(shipped.returncode, 0)
         self.assertIn(r"out\wdm\amd64\release\cm\rdcucm.sys is missing", shipped.stdout + shipped.stderr)
 
+    def test_build_warning_fixtures_with_release_flag(self):
+        suite = SCRIPTS.parent / "tests/test-checks.ps1"
+        result = subprocess.run(
+            PS(suite, "-WorkDir", self.work, "-Shard", "3/100"),
+            env=dict(os.environ, RDCU_RELEASE_BUILD="1"), capture_output=True, text=True,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("PASS  build-ehci clean reaches the image step with pending output", output)
+        self.assertIn("PASS  build-ehci clean publishes fresh output and clears its marker", output)
+        self.assertIn("PASS  build-ehci image reports the failure", output)
+
     def test_shard_inventory(self):
         shard = CUT["verify_check_shards"]
         inventory = CUT["check_case_inventory"]
@@ -1988,11 +2000,18 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             if name == "package-text-scope":
                 with self.assertRaisesRegex(ValueError, "disagrees with release scope 98-up"):
                     action(log)
+            if name == "package-draft-markers":
+                action(log)
 
+        command = Mock()
         with patch.dict(CUT["check_outputs"].__globals__, step=step, check_version=Mock(),
-                        checked_payload=Mock(), expected_unsigned=Mock(return_value={}), command=Mock()):
+                        checked_payload=Mock(), expected_unsigned=Mock(return_value={}), command=command):
             CUT["check_outputs"](self.work, meta, {}, staged, self.work / "baseline")
         self.assertIn("package-text-scope", names)
+        root = Path(meta["root"])
+        command.assert_called_once_with(
+            PS(SCRIPTS / "check-draft-markers.ps1", "-Root", root, "-PackageDir", staged),
+            root, self.work / "package-draft-markers.log", {})
 
     def prepare_fixture(self, version, readme_text, integrate=(SCRIPTS.parent / "docs/using/integrate.txt").read_bytes(),
                         **options):
@@ -2002,6 +2021,9 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         (root / "releases").mkdir()
         (root / "releases/.gitkeep").write_bytes(b"")
         (root / "docs/using").mkdir(parents=True)
+        (root / "README.md").write_bytes(b"Package documentation\r\n")
+        (root / "src/installer").mkdir()
+        (root / "src/installer/README.TXT").write_bytes(b"Installer instructions\r\n")
         if integrate:
             (root / "docs/using/integrate.txt").write_bytes(integrate)
         major, minor, patch_, build = version.split(".")
@@ -2030,7 +2052,12 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
     def test_prepare_runs_the_scope_gates(self):
         clean = "Windows 98 and later.\r\n"
         rows = self.prepare_fixture("0.1.5.0", clean)
-        self.assertEqual((rows["scope-guard"], rows["readme-scope"]), ("PASS", "PASS"))
+        self.assertEqual((rows["scope-guard"], rows["readme-scope"], rows["check-draft-markers"]),
+                         ("PASS", "PASS", "PASS"))
+
+    def test_prepare_refuses_draft_marker_in_download_readme(self):
+        rows = self.prepare_fixture("0.1.5.0", "Windows 98 and later. DRAFT, NOT APPROVED.\r\n")
+        self.assertEqual(rows["check-draft-markers"], "FAIL")
 
     def test_prepare_refuses_wrong_scope_for_0150(self):
         shutil_rmtree = __import__("shutil").rmtree

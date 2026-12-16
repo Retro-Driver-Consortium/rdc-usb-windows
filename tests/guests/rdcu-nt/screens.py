@@ -70,9 +70,10 @@ def dialog98(s):
     at least 420 pixels wide: the Add New Hardware wizard), 'copy-files'
     (a smaller one with a white edit field), 'box' (a smaller one without:
     Insert Disk, or a question such as System Settings Change), 'other'
-    (no active title bar) or 'unknown'. The fixed points xHCI98 read on
-    its q35 screens do not hold on these images, whose windows sit
-    elsewhere; the title bar is looked for instead."""
+    (no active title bar or a mostly black client area) or 'unknown'.
+    The fixed points xHCI98 read on its q35 screens do not hold on
+    these images, whose windows sit elsewhere; the title bar is looked
+    for instead."""
     if s is None:
         return 'unknown'
     t = titlebar(s)
@@ -80,6 +81,13 @@ def dialog98(s):
         return 'other'
     y, x0, x1 = t
     if y > s.h - 60:
+        return 'other'
+    # A DOS console can have a white font field in its toolbar. Sample
+    # below the title and toolbar, inset from the sides of the window.
+    xs = range(x0 + 8, x1 - 7, 8)
+    ys = range(y + 40, min(s.h, y + 120), 8)
+    black = sum(s.px(x, row) == (0, 0, 0) for row in ys for x in xs)
+    if black > 0.7 * len(xs) * len(ys):
         return 'other'
     white = white_field(s, y, x0, x1)
     # The wizard's picture panel fills its left part with teal; the file

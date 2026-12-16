@@ -3,6 +3,8 @@ hal.dll!KeGetCurrentIrql  all
 hal.dll!KeQueryPerformanceCounter  all  Added by the 0.1.4.0 function drivers (FD release 0.1.4.0)
 hal.dll!KeStallExecutionProcessor  all
 hal.dll!KfAcquireSpinLock  all
+hal.dll!KfLowerIrql  all  Added by the 0.1.8.0 function drivers (FD release 0.1.8.0)
+hal.dll!KfRaiseIrql  all  Added by the 0.1.8.0 function drivers (FD release 0.1.8.0)
 hal.dll!KfReleaseSpinLock  all
 ntoskrnl.exe!DbgPrint  all
 ntoskrnl.exe!ExAllocatePoolWithTag  all
@@ -41,8 +43,10 @@ ntoskrnl.exe!KeInitializeSpinLock  all
 ntoskrnl.exe!KeInitializeTimerEx  all
 ntoskrnl.exe!KeInsertQueueDpc  all
 ntoskrnl.exe!KeQueryInterruptTime  all
+ntoskrnl.exe!KeQueryTimeIncrement  all  Added by the 0.1.8.0 function drivers (FD release 0.1.8.0)
 ntoskrnl.exe!KeSetEvent  all
 ntoskrnl.exe!KeSetTimer  all
+ntoskrnl.exe!KeTickCount  all  Added by the 0.1.8.0 function drivers (FD release 0.1.8.0)
 ntoskrnl.exe!KeWaitForMultipleObjects  all
 ntoskrnl.exe!KeWaitForSingleObject  all
 ntoskrnl.exe!MmMapLockedPages  all

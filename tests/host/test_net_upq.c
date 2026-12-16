@@ -10,7 +10,9 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "../wdm/net/rdcu_net_upq.h"
+#include "../src/wdm/net/ndis5/rdcu_n5_trace.h"
 #include "test_harness.h"
 
 /* A fake packet: its link slot and an id. */
@@ -381,16 +383,470 @@ static void testPower(void)
     CHECK_EQ(NetUpqResume(&q), 0UL, "and its D0 sets no timer");
 }
 
+
+/* Compile the real upcall routing and worker against a small NDIS double. */
+#define NET_DEFER 1
+#define NET_DIAG 0
+#define NET_WORK_NONE 0UL
+#define NET_WORK_D0 1UL
+#define NET_WORK_D3 2UL
+#define NET_WORK_EXIT 3UL
+#define NET_OPEN_RETRY_US 250000UL
+#define NET_OPEN_RETRY_LIMIT 240UL
+#define XHCI_CM_NET_OK 0L
+#define XHCI_CM_NET_E_STATE (-2L)
+#define NDIS_STATUS_FAILURE 0xC0000001UL
+#define NET_RX_PACKET 1
+#define NET_RX_DROPPED 2
+#define NET_RXF_CRC_ERROR 1
+#define NET_RXF_OVERFLOW 2
+#define NET_UP_HALT_MS 2000UL
+#define IO_NO_INCREMENT 0
+#define DISPATCH_LEVEL 2
+#define STATUS_SUCCESS 0
+#define STATUS_TIMEOUT 0x102L
+#define Executive 0
+#define KernelMode 0
+#define NDIS_STATUS_SUCCESS 0UL
+#define NDIS_STATUS_RESOURCES 0xC000009AUL
+#define NDIS_STATUS_MEDIA_CONNECT 0x4001000BUL
+#define NDIS_STATUS_MEDIA_DISCONNECT 0x4001000CUL
+#define NET_STATUS_DOWN 0xC001001FUL
+#define NDIS_SET_PACKET_STATUS(p, s) ((p)->Status = (s))
+#define NDIS_GET_PACKET_STATUS(p) ((p)->Status)
+#define NET_NEXT(p) (*(PNDIS_PACKET *)&(p)->MiniportReserved[0])
+#define NET_DONE_STATUS(p) ((p)->Status)
+#ifndef UNREFERENCED_PARAMETER
+#define UNREFERENCED_PARAMETER(p) ((VOID)(p))
+#endif
+
+typedef ULONG NDIS_STATUS;
+typedef ULONG KIRQL;
+typedef LONG NTSTATUS;
+typedef struct { LONG QuadPart; } LARGE_INTEGER;
+typedef struct {
+    PVOID MiniportReserved[1];
+    NDIS_STATUS Status;
+} NDIS_PACKET, *PNDIS_PACKET;
+typedef struct {
+    ULONG PeerPrtcstns;
+    UCHAR Mac[6];
+} NET_CM_INFO;
+typedef struct {
+    PVOID Handle;
+    NET_UPQ Upq;
+    ULONG UpLock, TxLock, UpTimer[2], UpNext, UpGen;
+    ULONG Serialized, Defer, UpMedia, UpPowerPending, UpPowerStop;
+    NDIS_STATUS UpPowerStatus;
+    ULONG WorkReq, WorkStop, WorkEvent, WorkExited, OpenRetry;
+    ULONG PowerD3, Halting, ResetGate, ResetPending, TxActive;
+    ULONG LinkUp, LinkGen, RxSeenGen, PeerStns, RateMbps, BigLogged;
+    ULONG Rx, RxNotUp, RxNoBuffer;
+    ULONG Filter, TxOk;
+#if NET_DP_TRACE
+    ULONG TraceSendFail, TraceRxCb, TraceRxDropOther;
+    ULONG TraceLinkUp, TraceLinkDown;
+#endif
+    UCHAR Mac[6];
+} NET_ADAPTER, *PNET_ADAPTER;
+
+enum call_kind { MEDIA, MEDIA_COMPLETE, SET_COMPLETE, SEND, RECEIVE, RESET };
+enum call_context { FOREIGN, TIMER };
+static struct {
+    enum call_kind kind;
+    enum call_context context;
+    NDIS_STATUS status;
+    ULONG power_d3;
+} calls[32];
+static unsigned int call_count;
+static enum call_context context;
+static unsigned int locks;
+static int timer_armed;
+static LONG open_status;
+static int open_link;
+static NET_ADAPTER adapter;
+static NDIS_PACKET rx_packet;
+
+#if NET_DP_TRACE
+static int trace_recording;
+static ULONG completion_traces;
+static ULONG drop_traces;
+static ULONG trace_status;
+static ULONG trace_drops;
+
+ULONG NetTraceIncrement(ULONG *count)
+{
+    return ++(*count);
+}
+
+VOID netEarlyTrace(const char *label, ULONG value)
+{
+    if (!trace_recording) {
+        return;
+    }
+    if (strcmp(label, "net.dp.tx.complete") == 0) {
+        completion_traces++;
+        trace_status = value;
+    } else if (strcmp(label, "net.dp.rx.drop.state") == 0) {
+        drop_traces++;
+        trace_drops = value;
+    }
+}
+#endif
+
+static VOID record(enum call_kind kind, PVOID handle, NDIS_STATUS status)
+{
+    CHECK(handle == &adapter && locks == 0, "upcall uses adapter without driver locks");
+    CHECK(call_count < sizeof(calls) / sizeof(calls[0]), "recorder capacity");
+    if (call_count < sizeof(calls) / sizeof(calls[0])) {
+        calls[call_count].kind = kind;
+        calls[call_count].context = context;
+        calls[call_count].status = status;
+        calls[call_count++].power_d3 = adapter.PowerD3;
+    }
+}
+
+static VOID expect_call(unsigned int index, enum call_kind kind,
+                        enum call_context where, NDIS_STATUS status)
+{
+    CHECK(index < call_count && calls[index].kind == kind &&
+          calls[index].context == where && calls[index].status == status,
+          "upcall kind, context and status match");
+}
+
+#define NdisMIndicateStatus(h, s, b, n) record(MEDIA, h, s)
+#define NdisMIndicateStatusComplete(h) record(MEDIA_COMPLETE, h, 0)
+#define NdisMSetInformationComplete(h, s) record(SET_COMPLETE, h, s)
+#define NdisMSendComplete(h, p, s) ((VOID)(p), record(SEND, h, s))
+#define NdisMIndicateReceivePacket(h, p, n) record(RECEIVE, h, (*(p))->Status)
+#define NdisMResetComplete(h, s, b) record(RESET, h, s)
+
+#define NdisAcquireSpinLock(p) (++*(p), ++locks)
+#define NdisReleaseSpinLock(p) (--*(p), --locks)
+#define NdisMSetTimer(p, ms) ((VOID)(p), ++timer_armed)
+#define NdisMCancelTimer(p, c) ((VOID)(p), *(c) = FALSE)
+#define KeRaiseIrql(level, old) (*(old) = 0)
+#define KeLowerIrql(old) ((VOID)(old))
+#define KeClearEvent(p) ((VOID)(p))
+#define KeSetEvent(p, i, w) ((VOID)(p))
+#define KeWaitForSingleObject(p, r, m, a, t) ((VOID)(p), (VOID)(t), STATUS_TIMEOUT)
+#define PsTerminateSystemThread(s) ((VOID)(s))
+#define NetCmLog(a, l, v) ((VOID)(a), (VOID)(v))
+#define NetServe(a) ((VOID)(a))
+#define NetCmClose(a) ((VOID)(a))
+#define netWait(p) ((VOID)(p))
+#define netSendsQuiet(a, s) ((VOID)(a))
+#define NetCmIfMacMoved(m, i) 0
+#define NetCmIfRateMbps(i) 0
+#define NetRxReset(r) ((VOID)(r))
+#define NetReturnPacket(a, p) ((VOID)(a), (VOID)(p))
+
+VOID NTAPI NetCbLinkChange(PVOID ctx, BOOLEAN up);
+
+static LONG NetCmOpen(PNET_ADAPTER a, BOOLEAN deferState)
+{
+    (VOID)deferState;
+    if (open_link) {
+        NetCbLinkChange(a, TRUE);
+    }
+    return open_status;
+}
+
+static ULONG NetCmQuery(PNET_ADAPTER a, NET_CM_INFO *info)
+{
+    (VOID)a;
+    memset(info, 0, sizeof(*info));
+    return 1;
+}
+
+static ULONG NetRxFrame(ULONG *rx, const UCHAR *frame, ULONG length,
+                        ULONG flags, const UCHAR **pkt, PULONG len, PULONG why)
+{
+    (VOID)rx;
+    (VOID)flags;
+    *pkt = frame;
+    *len = length;
+    *why = 0;
+    return NET_RX_PACKET;
+}
+
+static VOID netResetDone(PNET_ADAPTER a);
+static VOID netUpcalls(PVOID s1, PVOID ctx, PVOID s2, PVOID s3);
+
+static VOID run_timer(void)
+{
+    enum call_context previous = context;
+
+    CHECK_EQ(timer_armed, 1, "exactly one NDIS timer armed");
+    timer_armed = 0;
+    context = TIMER;
+    netUpcalls(NULL, &adapter, NULL, NULL);
+    context = previous;
+}
+
+static VOID NdisMSleep(ULONG us)
+{
+    (VOID)us;
+    run_timer();
+}
+
+/* Model the packet-pool handoff through the real receive upcall wrapper. */
+static VOID netIndicateUp(PNET_ADAPTER a, PNDIS_PACKET p, ULONG len, ULONG low);
+static VOID netDeliver(PNET_ADAPTER a, const UCHAR *pkt, ULONG len)
+{
+    CHECK(pkt != NULL && len == 60, "assembled frame reaches receive delivery");
+    netIndicateUp(a, &rx_packet, len, a->Defer);
+}
+
+/* The worker shutdown shim is specific to the kernel thread exit path. */
+#define RdcuPlatIsNt() 1
+#define IoIsWdmVersionAvailable(m, n) 1
+#define netWorkerEnd9x(a) ((VOID)(a))
+#include "n5_upcalls.inc"
+
+static void init_adapter(ULONG serialized, ULONG defer)
+{
+    memset(&adapter, 0, sizeof(adapter));
+    adapter.Handle = &adapter;
+    adapter.Serialized = serialized;
+    adapter.Defer = defer;
+    NetUpqInit(&adapter.Upq, ring, sizeof(ring));
+    call_count = 0;
+    context = FOREIGN;
+    timer_armed = 0;
+    open_link = 0;
+}
+
+static void testContexts(ULONG serialized, ULONG defer)
+{
+    NDIS_PACKET packet;
+    enum call_context data_context = defer ? TIMER : FOREIGN;
+    enum call_context control_context = serialized ? TIMER : FOREIGN;
+
+    init_adapter(serialized, defer);
+    NetCbLinkChange(&adapter, TRUE);
+    NetCbReceive(&adapter, mk(0, 60), 60, 0);
+    netSendDone(&adapter, &packet, NET_STATUS_DOWN);
+    adapter.ResetPending = 1;
+    adapter.ResetGate = 1;
+    adapter.TxActive = 1;
+    NdisAcquireSpinLock(&adapter.TxLock);
+    (VOID)netTxEnd(&adapter);
+    CHECK_EQ(call_count, serialized ? 0 : defer ? 2 : 5,
+             "only direct routes call NDIS on the calling thread");
+    if (defer) {
+        run_timer();
+    }
+    CHECK_EQ(call_count, 5, "status pair, receive, send and reset delivered");
+    expect_call(0, MEDIA, control_context, NDIS_STATUS_MEDIA_CONNECT);
+    expect_call(1, MEDIA_COMPLETE, control_context, 0);
+    expect_call(defer ? 2 : 3, SEND, data_context, NET_STATUS_DOWN);
+    expect_call(defer ? 3 : 2, RECEIVE, data_context,
+                defer ? NDIS_STATUS_RESOURCES : NDIS_STATUS_SUCCESS);
+    expect_call(4, RESET, data_context, NDIS_STATUS_SUCCESS);
+    CHECK_EQ(adapter.ResetGate, 0, "reset gate retired");
+
+    NetCbLinkChange(&adapter, FALSE);
+    CHECK_EQ(call_count, serialized ? 5 : 7, "link callback disconnect context");
+    if (serialized) {
+        run_timer();
+    }
+    expect_call(5, MEDIA, control_context, NDIS_STATUS_MEDIA_DISCONNECT);
+    expect_call(6, MEDIA_COMPLETE, control_context, 0);
+
+    NetCbLinkChange(&adapter, TRUE);
+    if (serialized) {
+        run_timer();
+    }
+    call_count = 0;
+    NetCbReceive(&adapter, mk(1, 60), 60, 0);
+    netSendDone(&adapter, &packet, NET_STATUS_DOWN);
+    adapter.PowerD3 = 1;
+    NdisAcquireSpinLock(&adapter.TxLock);
+    NetUpSleep(&adapter);
+    NdisReleaseSpinLock(&adapter.TxLock);
+    adapter.WorkStop = 1;
+    adapter.WorkReq = NET_WORK_D3;
+    netWorker(&adapter);
+    CHECK_EQ(call_count, serialized ? 0 : defer ? 4 : 5,
+             "serialized worker makes no upcalls on its own thread");
+    if (serialized) {
+        CHECK(adapter.UpPowerPending && adapter.UpPowerStop &&
+              adapter.UpMedia == NDIS_STATUS_MEDIA_DISCONNECT,
+              "D3 completion and disconnect are both queued before the timer");
+        run_timer();
+    }
+    CHECK_EQ(call_count, defer ? 4 : 5, "one D3 completion after the send and disconnect");
+    if (defer) {
+        expect_call(0, MEDIA, control_context, NDIS_STATUS_MEDIA_DISCONNECT);
+        expect_call(1, MEDIA_COMPLETE, control_context, 0);
+        expect_call(2, SEND, TIMER, NET_STATUS_DOWN);
+        CHECK_EQ(adapter.Upq.Stopped, 1, "D3 stopped data delivery");
+    } else {
+        expect_call(2, MEDIA, FOREIGN, NDIS_STATUS_MEDIA_DISCONNECT);
+        expect_call(3, MEDIA_COMPLETE, FOREIGN, 0);
+    }
+    expect_call(defer ? 3 : 4, SET_COMPLETE, control_context, NDIS_STATUS_SUCCESS);
+
+    call_count = 0;
+    adapter.WorkReq = NET_WORK_D0;
+    open_status = XHCI_CM_NET_E_STATE;
+    netWorker(&adapter);
+    CHECK_EQ(call_count, serialized ? 0 : 1, "D0 completion follows registration mode");
+    if (serialized) {
+        run_timer();
+    }
+    expect_call(0, SET_COMPLETE, control_context, NDIS_STATUS_FAILURE);
+    CHECK_EQ(adapter.PowerD3, 1, "failed D0 leaves the adapter asleep");
+
+    adapter.WorkReq = NET_WORK_D0;
+    open_status = XHCI_CM_NET_OK;
+    open_link = serialized != 0;
+    netWorker(&adapter);
+    if (serialized) {
+        CHECK_EQ(adapter.PowerD3, 1, "receive gate stays closed until the timer completes D0");
+        CHECK(adapter.UpPowerPending && adapter.UpMedia == NDIS_STATUS_MEDIA_CONNECT,
+              "D0 completion and connect are both queued before the timer");
+        CHECK_EQ(call_count, 1, "serialized D0 makes no upcalls from the worker");
+        run_timer();
+    }
+    CHECK_EQ(call_count, serialized ? 4 : 2, "one completion per D0 and one deferred link pair");
+    expect_call(1, SET_COMPLETE, control_context, NDIS_STATUS_SUCCESS);
+    CHECK_EQ(calls[1].power_d3, 0, "receive gate clears before the successful D0 upcall");
+    if (serialized) {
+        expect_call(2, MEDIA, TIMER, NDIS_STATUS_MEDIA_CONNECT);
+        expect_call(3, MEDIA_COMPLETE, TIMER, 0);
+    }
+    CHECK_EQ(adapter.PowerD3, 0, "successful D0 wakes the adapter");
+    CHECK_EQ(adapter.Upq.Stopped, 0, "delivery resumed");
+    CHECK_EQ(NetUpqBusy(&adapter.Upq), 0, "timer idle after the last upcall");
+}
+
+static void testHaltPendingPower(void)
+{
+    init_adapter(1, 1);
+    adapter.Halting = 1;
+    adapter.PowerD3 = 1;
+    NetUpPowerDone(&adapter, NDIS_STATUS_SUCCESS, 1);
+    CHECK(adapter.UpPowerPending && timer_armed == 1 && call_count == 0,
+          "halt starts with a queued D3 completion");
+
+    NetUpStop(&adapter);
+    CHECK_EQ(call_count, 1, "halt delivers the pending power completion once");
+    expect_call(0, SET_COMPLETE, TIMER, NDIS_STATUS_SUCCESS);
+    CHECK(!adapter.UpPowerPending && adapter.Upq.Stopped &&
+          !NetUpqBusy(&adapter.Upq) && timer_armed == 0,
+          "halt returns with the power request retired and the timer idle");
+}
+
+static void testHaltAfterD3(void)
+{
+    NDIS_PACKET packet;
+
+    init_adapter(1, 1);
+    adapter.PowerD3 = 1;
+    NetUpPowerDone(&adapter, NDIS_STATUS_SUCCESS, 1);
+    run_timer();
+    CHECK(adapter.Upq.Stopped && !NetUpqBusy(&adapter.Upq) && timer_armed == 0,
+          "D3 leaves delivery stopped and the timer idle");
+    CHECK_EQ(call_count, 1, "D3 completes before halt");
+
+    adapter.Halting = 1;
+    netSendDone(&adapter, &packet, NET_STATUS_DOWN);
+    CHECK(NetUpqPending(&adapter.Upq) && timer_armed == 0,
+          "a send completion queued while stopped waits for halt");
+    NetUpStop(&adapter);
+    CHECK_EQ(call_count, 2, "halt drains the send without repeating the D3 completion");
+    expect_call(0, SET_COMPLETE, TIMER, NDIS_STATUS_SUCCESS);
+    expect_call(1, SEND, TIMER, NET_STATUS_DOWN);
+    CHECK(adapter.Upq.Stopped && !NetUpqPending(&adapter.Upq) &&
+          !NetUpqBusy(&adapter.Upq) && timer_armed == 0,
+          "halt returns with delivery stopped and the queues empty");
+}
+
+static void testMediaCoalesces(void)
+{
+    init_adapter(1, 1);
+    NetCbLinkChange(&adapter, TRUE);
+    NetCbLinkChange(&adapter, FALSE);
+    CHECK(call_count == 0 && timer_armed == 1,
+          "both link changes wait for the same timer");
+    run_timer();
+    CHECK_EQ(call_count, 2, "the latest link change produces one indication pair");
+    expect_call(0, MEDIA, TIMER, NDIS_STATUS_MEDIA_DISCONNECT);
+    expect_call(1, MEDIA_COMPLETE, TIMER, 0);
+    CHECK(!adapter.LinkUp && adapter.UpMedia == 0 &&
+          !NetUpqBusy(&adapter.Upq) && timer_armed == 0,
+          "link state and queue converge after one timer run");
+}
+
+/* Exercise the production event sites before any other upcall test has
+ * advanced their static counters. The release leg has no trace sink. */
+static void testDataTrace(void)
+{
+    ULONG i;
+#if NET_DP_TRACE
+    /* The two sites run at different rates. Neither may borrow the other's
+     * first 16 samples or its interval. */
+    ULONG send_samples = 0;
+    ULONG drop_samples = 0;
+    ULONG drops = 0;
+
+    trace_recording = 1;
+#endif
+    init_adapter(0, 0);
+    for (i = 1; i <= 129; i++) {
+        call_count = 0;
+        netSendUp(&adapter, &rx_packet, NET_STATUS_DOWN);
+        if (i % 2 != 0) {
+            NetCbReceive(&adapter, frame, 60, 0);
+#if NET_DP_TRACE
+            drops++;
+            if (drops <= 16 || drops == 64) {
+                drop_samples++;
+                CHECK_EQ(trace_drops, 0, "receive rejected while link is down");
+            }
+#endif
+        }
+        CHECK_EQ(call_count, 1, "sampling preserves the send completion");
+#if NET_DP_TRACE
+        if (i <= 16 || i == 64 || i == 128) {
+            send_samples++;
+            CHECK_EQ(trace_status, NET_STATUS_DOWN, "send completion trace status");
+        }
+        CHECK_EQ(completion_traces, send_samples, "send trace first 16 and every 64th");
+        CHECK_EQ(drop_traces, drop_samples, "receive drop has independent sampling");
+#endif
+    }
+#if NET_DP_TRACE
+    trace_recording = 0;
+    CHECK_EQ(adapter.TraceSendFail, 129, "unsampled failures also counted");
+    CHECK_EQ(adapter.TraceRxCb, 65, "all callbacks counted");
+    CHECK_EQ(adapter.TraceRxDropOther, 65, "all receive refusals counted");
+#endif
+#if !NET_DP_TRACE
+    /* There is no declaration for this value in the release build. */
+    NET_TRACE_EVENT("net.dp.test.argument", qemu_only_value);
+#endif
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    testDataTrace();
     testArm();
     testOrder();
     testRing();
     testBig();
     testStop();
     testPower();
+    testContexts(1, 1); /* 98 FE: serialized, all upcalls through the timer. */
+    testContexts(0, 1); /* 98 SE and Me: only data upcalls through the timer. */
+    testContexts(0, 0); /* NT: direct data and control upcalls. */
+    testHaltPendingPower();
+    testHaltAfterD3();
+    testMediaCoalesces();
     printf("test_net_upq: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

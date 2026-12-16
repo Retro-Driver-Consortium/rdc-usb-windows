@@ -400,7 +400,7 @@ const char *inst_wwdm_system_name(int id)
 
 #define WWO_PIECES (WWO_XHCI | WWO_EHCI | WWO_CM | WWO_USBD | WWO_HID | \
                     WWO_MSC | WWO_SERIAL | WWO_PRINTER | WWO_AUDIO | \
-                    WWO_USB4NET | WWO_CONSOLE)
+                    WWO_CONSOLE)
 
 unsigned long inst_wwdm_offer(int id)
 {

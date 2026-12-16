@@ -861,7 +861,7 @@ def xl12_arm(xs):
 
 
 def judge_xl12(ctx, leg):
-    from x98sim_check_g2 import overwritten, report_state
+    from x98sim_check_g2 import overwritten, report_state, tree_report
 
     xs = ctx['xs']
     need(not seen(ctx['lines'] + ctx.get('serial_lines', []),
@@ -904,8 +904,10 @@ def judge_xl12(ctx, leg):
     before, after = ctx.get('report_before', ''), ctx.get('report', '')
     need(all(report_state(r) == 'ok' and not overwritten(r) for r in (before, after)),
          'RIG', 'complete before and after controller log reports are required')
-    pattern = r'(?m)^\s*xfer\.unmatched=%04X[0-9A-F]{4}\b' % int(stop[1])
-    need(len(re.findall(pattern, after)) == len(re.findall(pattern, before)),
+    pattern = r'(?m)^[ \t]*xfer\.unmatched=%04X[0-9A-F]{4}\b' % int(stop[1])
+    before_log = tree_report.xhci_log_text(before)
+    after_log = tree_report.xhci_log_text(after)
+    need(len(re.findall(pattern, after_log)) == len(re.findall(pattern, before_log)),
          'FAIL', 'new xfer.unmatched on the isochronous device slot')
     return ['one interior Stop, both tones heard, no new unmatched event for slot ' + stop[1]]
 

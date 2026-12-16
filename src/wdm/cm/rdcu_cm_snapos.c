@@ -35,8 +35,8 @@ static const UCHAR cmQsVersion[4] = { XHCI_VER_CSV };
 static ULONG cmQsDetector(const CM_NHI *nhi)
 {
     const volatile ULONG *passes = &nhi->Counters.Passes;
-    const volatile ULONG *appends = &nhi->Log.Appends;
-    const volatile ULONG *suppressed = &nhi->Log.Suppressed;
+    const volatile ULONG *appends = &nhi->Big->Log.Appends;
+    const volatile ULONG *suppressed = &nhi->Big->Log.Suppressed;
     const volatile LONG *dpcs = &nhi->Rirq.DpcSeq;
 
     return *passes + *appends + *suppressed + (ULONG)*dpcs;
@@ -61,20 +61,20 @@ static ULONG cmQsTables(const CM_NHI *nhi, CM_QS_TABLE *t)
 
     CM_QS_T("nhi", CM_NHI, nhi, 1);
     CM_QS_T("cm.ctr", CM_COUNTERS, &nhi->Counters, 1);
-    CM_QS_T("u4", TBT_U4CM, u4 ? &nhi->U4 : NULL, 1);
-    CM_QS_T("u4.port", TBT_U4_PORT, u4 ? nhi->U4.Ports : NULL,
+    CM_QS_T("u4", TBT_U4CM, u4 ? &nhi->Big->U4 : NULL, 1);
+    CM_QS_T("u4.port", TBT_U4_PORT, u4 ? nhi->Big->U4.Ports : NULL,
             TBT_U4_MAX_PORTS);
-    CM_QS_T("u4.link", TBT_U4_LINK, u4 ? nhi->U4.Links : NULL,
+    CM_QS_T("u4.link", TBT_U4_LINK, u4 ? nhi->Big->U4.Links : NULL,
             TBT_U4_MAX_LINKS);
-    CM_QS_T("u4.kid", TBT_U4_KID, u4 ? nhi->U4.Kids : NULL, TBT_U4_MAX_KIDS);
-    CM_QS_T("u4.oblig", TBT_U4_OBLIGATION, u4 ? nhi->U4.Obligations : NULL,
+    CM_QS_T("u4.kid", TBT_U4_KID, u4 ? nhi->Big->U4.Kids : NULL, TBT_U4_MAX_KIDS);
+    CM_QS_T("u4.oblig", TBT_U4_OBLIGATION, u4 ? nhi->Big->U4.Obligations : NULL,
             TBT_U4_OBLIGATIONS);
-    CM_QS_T("u4.xd", TBT_U4_XD, u4 ? nhi->U4.Xd : NULL, TBT_U4_MAX_PORTS);
-    CM_QS_T("u4.ctr", TBT_U4_COUNTERS, u4 ? &nhi->U4.Counters : NULL, 1);
-    CM_QS_T("icm", TBT_ICM, u4 ? NULL : &nhi->Icm, 1);
-    CM_QS_T("icm.dev", TBT_ICM_DEVICE, u4 ? NULL : nhi->Icm.Devices,
+    CM_QS_T("u4.xd", TBT_U4_XD, u4 ? nhi->Big->U4.Xd : NULL, TBT_U4_MAX_PORTS);
+    CM_QS_T("u4.ctr", TBT_U4_COUNTERS, u4 ? &nhi->Big->U4.Counters : NULL, 1);
+    CM_QS_T("icm", TBT_ICM, u4 ? NULL : &nhi->Big->Icm, 1);
+    CM_QS_T("icm.dev", TBT_ICM_DEVICE, u4 ? NULL : nhi->Big->Icm.Devices,
             TBT_ICM_MAX_DEVICES);
-    CM_QS_T("icm.ctr", TBT_ICM_COUNTERS, u4 ? NULL : &nhi->Icm.Counters, 1);
+    CM_QS_T("icm.ctr", TBT_ICM_COUNTERS, u4 ? NULL : &nhi->Big->Icm.Counters, 1);
     CM_QS_T("ring", TBT_RING, &nhi->Ring, 1);
     CM_QS_T("rirq", CM_RIRQ_DRV, &nhi->Rirq, 1);
     CM_QS_T("reenum", CM_REENUM, &nhi->Reenum, 1);
@@ -211,7 +211,7 @@ NTSTATUS CmQuerySnap(PCM_QUERY_DEV q, PIRP irp, BOOLEAN nt)
     }
     in.Driver = CM_QS_DRIVER_OF(cmQsVersion[0], cmQsVersion[1],
                                 cmQsVersion[2], cmQsVersion[3]);
-    in.Level = nhi->Log.Verbosity;
+    in.Level = nhi->Big->Log.Verbosity;
     in.ClockMs = nhi->ClockMs;
     in.Layout = (ULONG)sizeof(CM_NHI);
     count = cmQsTables(nhi, tables);

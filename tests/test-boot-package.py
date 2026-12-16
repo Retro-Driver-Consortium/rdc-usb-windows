@@ -240,8 +240,7 @@ class InstallerBuild(unittest.TestCase):
 
 class CmLayout(unittest.TestCase):
     """Roadmap task 18.10: the connection manager and Thunderbolt networking
-    of 95/ and nt3-4/ in cm/ and cm/tbnet/ from 0.1.6.0 on, the earlier
-    places for the earlier downloads (verify-downloads.py check_cm_layout)."""
+    of 95/ and nt3-4/ across earlier releases and the current layout."""
 
     def test_cm_layout(self):
         v = runpy.run_path(str(ROOT / "scripts/verify-downloads.py"))
@@ -252,13 +251,16 @@ class CmLayout(unittest.TestCase):
         native_net = native | {"98-me/cm/tbnet/rdcunet.sys"}
         check(base, True)
         check(base | cm, True)
-        check(base | cm | net, True)
-        check(base | cm_old | net_old, False)
-        check(base | cm_old | net_old, None)
-        check(base | cm_old | net_old | native_net, None, older=True)
-        check(base | cm | net, None)
+        check(base | cm | net, True, hosted_net=True)
+        check(base | cm_old | net_old, False, hosted_net=True)
+        check(base | cm_old | net_old, None, hosted_net=True)
+        check(base | cm_old | net_old | native_net, None, older=True, hosted_net=True)
+        check(base | cm | net, None, hosted_net=True)
         check(base | native, True)
-        check(base | cm | net | native_net, True, older=True)
+        check(base | cm | native_net, True, older=True)
+        with self.assertRaisesRegex(ValueError, "Unexpected connection manager or networking files"):
+            check(base | cm | net | native_net, True, older=True)
+        check(base | cm | net | native_net, True, older=True, hosted_net=True)
         # The PCI port filter alone is no connection manager (carried on its own).
         check(base | {"98-me/cm/rdcupfw.vxd", "nt-x86/cm/rdcupfw.sys"}, True, older=True)
         for names, folder, message in (
@@ -292,7 +294,21 @@ class CmLayout(unittest.TestCase):
         ):
             with self.subTest(message=message, names=sorted(names - base)):
                 with self.assertRaisesRegex(ValueError, message):
-                    check(names, folder, older=True)
+                    check(names, folder, older=True, hosted_net=True)
+
+    def test_native_older_network_pairs(self):
+        v = runpy.run_path(str(ROOT / "scripts/verify-downloads.py"))
+        check, cm = v["check_cm_layout"], v["CM_OLDER"]
+        pairs = v["NATIVE_NET_OLDER"]
+        check(cm | set().union(*pairs), True)
+        for pair in pairs:
+            check(cm | pair, True)
+            with self.assertRaisesRegex(ValueError, "Incomplete native Thunderbolt networking pair"):
+                check(cm | {min(pair)}, True)
+            with self.assertRaisesRegex(ValueError, "without the connection manager"):
+                check(pair, True)
+            with self.assertRaisesRegex(ValueError, "Unexpected"):
+                check(cm | pair | v["NET_OLDER"], True)
 
     def test_storage_layout(self):
         # Design record 0072, section 2.5 (task 18.7): the storage set of 95/

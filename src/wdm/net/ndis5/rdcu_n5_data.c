@@ -196,6 +196,16 @@ static VOID netSendUp(PNET_ADAPTER a, PNDIS_PACKET p, NDIS_STATUS status)
 #if NET_DIAG
     netDgComplete(a, p);
 #endif
+#if NET_DP_TRACE
+    if (status != NDIS_STATUS_SUCCESS) {
+        NET_TRACE_COUNT(a->TraceSendFail);
+    }
+#endif
+    NET_TRACE_SAMPLE({
+        netEarlyTrace("net.dp.tx.complete", (ULONG)status);
+        netEarlyTrace("net.dp.tx.sent", a->TxOk);
+        netEarlyTrace("net.dp.tx.fail", a->TraceSendFail);
+    });
     NdisMSendComplete(a->Handle, p, status);
 }
 
@@ -218,6 +228,10 @@ static VOID netIndicateUp(PNET_ADAPTER a, PNDIS_PACKET p, ULONG len,
 #else
     UNREFERENCED_PARAMETER(len);
 #endif
+    NET_TRACE_SAMPLE({
+        netEarlyTrace("net.dp.rx.ind.len", len);
+        netEarlyTrace("net.dp.rx.ind.status", (ULONG)NDIS_GET_PACKET_STATUS(p));
+    });
     NdisMIndicateReceivePacket(a->Handle, &p, 1);
 #if NET_DIAG
     a->DgInInd--;
@@ -258,6 +272,44 @@ static VOID netUpSet(PNET_ADAPTER a)
     a->UpNext ^= 1UL;
 }
 
+/* Arm for adapter-local control work using the data queue's timer state.
+ * IRQL: DISPATCH_LEVEL, UpLock held, no lock taken. */
+static VOID netUpKick(PNET_ADAPTER a)
+{
+    if (!a->Upq.Armed && !a->Upq.Stopped) {
+        a->Upq.Armed = 1;
+        netUpSet(a);
+    }
+}
+
+/* Publish LinkUp with its pending indication before a receive can queue
+ * behind it. IRQL: DISPATCH_LEVEL, TxLock held; takes UpLock under it. */
+VOID NetUpMedia(PNET_ADAPTER a, BOOLEAN up)
+{
+    NdisAcquireSpinLock(&a->UpLock);
+    a->UpMedia = up ? NDIS_STATUS_MEDIA_CONNECT : NDIS_STATUS_MEDIA_DISCONNECT;
+    a->LinkUp = up ? 1UL : 0UL;
+    netUpKick(a);
+    NdisReleaseSpinLock(&a->UpLock);
+}
+
+/* Only one power set is outstanding. A further sleep request can arrive
+ * with delivery already stopped, so open the queue for this final drain.
+ * IRQL: PASSIVE_LEVEL, no lock at entry; takes UpLock. */
+VOID NetUpPowerDone(PNET_ADAPTER a, NDIS_STATUS status, ULONG stop)
+{
+    NdisAcquireSpinLock(&a->UpLock);
+    a->UpPowerStatus = status;
+    a->UpPowerStop = stop;
+    a->UpPowerPending = 1;
+    if (NetUpqResume(&a->Upq) == 1) {
+        netUpSet(a);
+    } else {
+        netUpKick(a);
+    }
+    NdisReleaseSpinLock(&a->UpLock);
+}
+
 /* An assembled Ethernet frame copied into the ring for the routine, which
  * passes it up (split when longer than the maximum) as the receive
  * callback does elsewhere; refused and counted when the ring is full.
@@ -277,6 +329,13 @@ static VOID netUpRx(PNET_ADAPTER a, const UCHAR *frame, ULONG len)
     NdisReleaseSpinLock(&a->UpLock);
     if (r == 2) {
         a->RxNoBuffer++;
+        NET_TRACE_COUNT(a->TraceRxDropOther);
+        NET_TRACE_EVENT(len == 0 || len > a->Upq.Size ?
+                        "net.dp.rx.drop.ringlen" : "net.dp.rx.drop.ring", len);
+#if NET_DP_TRACE
+    } else {
+        NET_TRACE_EVENT("net.dp.rx.queued", len);
+#endif
     }
 }
 
@@ -310,10 +369,10 @@ static VOID netUpReset(PNET_ADAPTER a)
 static VOID netDeliver(PNET_ADAPTER a, const UCHAR *pkt, ULONG len);
 
 /*
- * The routine (an NDIS miniport timer's, DISPATCH_LEVEL): the queued send
- * completions, the oldest queued frame passed up (dropped once a halt or
- * a D3 began), then the reset's completion and the sends gathered behind
- * its gate, until a take finds every queue empty. Until then the queues
+ * Serialized link status precedes the next frame and a power completion
+ * follows the drain. Each data pass delivers queued send completions, the
+ * oldest frame (dropped once a halt or D3 began), then the reset completion
+ * and sends gathered behind its gate. Until the queues are empty they
  * ask for no timer (a timer set again from inside its own routine is not
  * relied on), and what is queued meanwhile is delivered here. The final
  * release of UpLock is its last access to the adapter.
@@ -333,6 +392,8 @@ static VOID netUpcalls(PVOID s1, PVOID ctx, PVOID s2, PVOID s3)
     ULONG gen;
     ULONG more;
     ULONG reset;
+    ULONG resumed;
+    NDIS_STATUS status;
 
     UNREFERENCED_PARAMETER(s1);
     UNREFERENCED_PARAMETER(s2);
@@ -342,6 +403,48 @@ static VOID netUpcalls(PVOID s1, PVOID ctx, PVOID s2, PVOID s3)
     NdisReleaseSpinLock(&a->UpLock);
     for (;;) {
         NdisAcquireSpinLock(&a->UpLock);
+        if (a->Serialized) {
+            if (a->Upq.Stopped) {
+                /* D3 completed. D0 or halt can arm for work left here. */
+                a->Upq.Armed = 0;
+                a->Upq.Running = 0;
+                NdisReleaseSpinLock(&a->UpLock);
+                return;
+            }
+            /* NDIS must see D0 before its link indication, and the D3
+             * disconnect before delivery stops. */
+            if (a->UpPowerPending && (!a->UpPowerStop || a->UpMedia == 0) &&
+                !NetUpqPending(&a->Upq)) {
+                status = a->UpPowerStatus;
+                a->UpPowerPending = 0;
+                resumed = !a->UpPowerStop && status == NDIS_STATUS_SUCCESS;
+                if (a->UpPowerStop) {
+                    NetUpqStop(&a->Upq);
+                }
+                NdisReleaseSpinLock(&a->UpLock);
+                if (resumed) {
+                    /* Pair the D0 state change with worker admission. */
+                    NdisAcquireSpinLock(&a->TxLock);
+                    a->PowerD3 = 0;
+                    NdisReleaseSpinLock(&a->TxLock);
+                }
+                NdisMSetInformationComplete(a->Handle, status);
+                if (resumed) {
+                    /* A deferred startup Open can run again in D0. */
+                    (VOID)KeSetEvent(&a->WorkEvent, IO_NO_INCREMENT, FALSE);
+                }
+                continue;
+            }
+            if (a->UpMedia != 0 && (!a->UpPowerPending || a->UpPowerStop)) {
+                status = a->UpMedia;
+                a->UpMedia = 0;
+                NdisReleaseSpinLock(&a->UpLock);
+                NET_TRACE_EVENT("net.dp.media.timer", status);
+                NdisMIndicateStatus(a->Handle, status, NULL, 0);
+                NdisMIndicateStatusComplete(a->Handle);
+                continue;
+            }
+        }
         more = NetUpqTake(&a->Upq, &item, &reset, &frame, &len, &tag);
         gen = a->UpGen;
         NdisReleaseSpinLock(&a->UpLock);
@@ -360,6 +463,11 @@ static VOID netUpcalls(PVOID s1, PVOID ctx, PVOID s2, PVOID s3)
             /* A frame from before a D3 is never passed up after it. */
             if (tag == gen && !a->Halting && !a->PowerD3) {
                 netDeliver(a, frame, len);
+#if NET_DP_TRACE
+            } else {
+                NET_TRACE_COUNT(a->TraceRxDropOther);
+                NET_TRACE_EVENT("net.dp.rx.drop.stale", len);
+#endif
             }
             NdisAcquireSpinLock(&a->UpLock);
             NetUpqRxPop(&a->Upq);
@@ -393,7 +501,8 @@ NDIS_STATUS NetUpInit(PNET_ADAPTER a)
     a->UpRing = NULL;
     a->UpRingSize = 0;
     NetUpqInit(&a->Upq, NULL, 0);
-    a->Defer = (RdcuPlatIsNt() && IoIsWdmVersionAvailable(1, 0x10)) ? 0UL : 1UL;
+    a->Defer = (!a->Serialized && RdcuPlatIsNt() &&
+                IoIsWdmVersionAvailable(1, 0x10)) ? 0UL : 1UL;
     if (!a->Defer) {
         return NDIS_STATUS_SUCCESS;
     }
@@ -469,7 +578,18 @@ static VOID netUpQuiesce(PNET_ADAPTER a, const char *label)
     NdisReleaseSpinLock(&a->UpLock);
     for (waited = 1;; waited++) {
         NdisAcquireSpinLock(&a->UpLock);
-        quiet = NetUpqQuiesce(&a->Upq);
+        if (a->Serialized && (a->UpMedia != 0 || a->UpPowerPending ||
+                             (a->Upq.Stopped && NetUpqPending(&a->Upq)))) {
+            /* A D3 completion may have stopped the timer after resume. */
+            if (NetUpqResume(&a->Upq) == 1) {
+                netUpSet(a);
+            } else {
+                netUpKick(a);
+            }
+            quiet = 0;
+        } else {
+            quiet = NetUpqQuiesce(&a->Upq);
+        }
         NdisReleaseSpinLock(&a->UpLock);
         if (quiet) {
             break;
@@ -502,7 +622,7 @@ VOID NetUpSleep(PNET_ADAPTER a)
     }
 }
 
-/* A D3 (the adapter's thread, after the sends are quiet): the request
+/* A deserialized D3 (the adapter's thread, after sends are quiet): the request
  * stays pending until the routine has made every queued completion (the
  * frames dropped) and both timers are cancelled, as OID_PNP_SET_POWER
  * asks before a sleep state; delivery stays stopped until NetUpWake.
@@ -526,6 +646,8 @@ VOID NetUpWake(PNET_ADAPTER a)
     NdisAcquireSpinLock(&a->UpLock);
     if (NetUpqResume(&a->Upq) == 1) {
         netUpSet(a);
+    } else if (a->Serialized && (a->UpMedia != 0 || a->UpPowerPending)) {
+        netUpKick(a);
     }
     NdisReleaseSpinLock(&a->UpLock);
 }
@@ -682,6 +804,8 @@ static ULONG netSendOne(PNET_ADAPTER a, PNDIS_PACKET p, ULONG stns)
     ULONG why;
     ULONG left;
     ULONG take;
+    ULONG reserved;
+    ULONG posted;
     PUCHAR dst;
     const UCHAR *src;
     UINT have;
@@ -690,13 +814,19 @@ static ULONG netSendOne(PNET_ADAPTER a, PNDIS_PACKET p, ULONG stns)
     m = NetTxFrames((ULONG)total, a->MaxFrame, stns, &why);
     if (m == 0) {
         a->TxDrops[why]++;
+        NET_TRACE_SAMPLE({
+            netEarlyTrace("net.dp.tx.drop.size", (ULONG)total);
+            netEarlyTrace("net.dp.tx.drop.size.why", why);
+        });
         if (why == NET_TXDROP_PEER && !a->BigLogged) {
             a->BigLogged = 1;
             NetCmLog(a, "net.peer.nobig", (ULONG)total);
         }
         return NET_FAILED;
     }
-    if (!NetCmIfReserve(&a->Cm, m, bufs, &token)) {
+    reserved = NetCmIfReserve(&a->Cm, m, bufs, &token);
+    NET_TRACE_EVENT("net.dp.tx.cm.reserve", reserved);
+    if (!reserved) {
         return NET_FULL;
     }
     id = NetTxPacketId(&a->Tx, stns);
@@ -744,7 +874,9 @@ static ULONG netSendOne(PNET_ADAPTER a, PNDIS_PACKET p, ULONG stns)
             left -= take;
         }
     }
-    if (!NetCmIfCommit(&a->Cm, &token, m, lens)) {
+    posted = NetCmIfCommit(&a->Cm, &token, m, lens);
+    NET_TRACE_EVENT("net.dp.tx.cm.commit", posted);
+    if (!posted) {
         a->TxErrors++;
         return NET_FAILED;
     }
@@ -786,7 +918,13 @@ VOID NetServe(PNET_ADAPTER a)
             NdisReleaseSpinLock(&a->TxLock);
             return;
         }
+        NET_TRACE_EVENT("net.dp.tx.serve.link", a->LinkUp);
         if (!a->LinkUp || !a->CmOpen || a->PowerD3 || a->Halting) {
+            NET_TRACE_SAMPLE({
+                netEarlyTrace("net.dp.tx.drop.down", a->LinkUp);
+                netEarlyTrace("net.dp.tx.drop.state",
+                              a->CmOpen | (a->PowerD3 << 1) | (a->Halting << 2));
+            });
             list = netDetach(a);
             a->TxDown++;
             a->TxActive++;
@@ -832,6 +970,7 @@ VOID NetServe(PNET_ADAPTER a)
                 continue;
             }
             a->TxFullWaits++;
+            NET_TRACE_EVENT("net.dp.tx.wait.ring", a->TxFullWaits);
             NdisReleaseSpinLock(&a->TxLock);
             return;
         }
@@ -858,6 +997,26 @@ VOID NetServe(PNET_ADAPTER a)
     }
 }
 
+#if NET_DP_TRACE
+/* Read the lengths without asking NDIS to fill the packet's cached counts.
+ * IRQL: <= DISPATCH_LEVEL, no lock held or taken. */
+static UINT netTracePacketLength(PNDIS_PACKET packet)
+{
+    PNDIS_BUFFER buffer;
+    UINT bytes;
+    UINT offset;
+    UINT total = 0;
+
+    NdisQueryPacket(packet, NULL, NULL, &buffer, NULL);
+    while (buffer != NULL) {
+        NdisQueryBufferOffset(buffer, &offset, &bytes);
+        total += bytes;
+        NdisGetNextBuffer(buffer, &buffer);
+    }
+    return total;
+}
+#endif
+
 /* MiniportSendPackets. IRQL: <= DISPATCH_LEVEL. Takes TxLock to queue the
  * packets and releases it before NetServe; no lock held at entry. */
 VOID NetSendPackets(NDIS_HANDLE ctx, PPNDIS_PACKET packets, UINT count)
@@ -865,6 +1024,14 @@ VOID NetSendPackets(NDIS_HANDLE ctx, PPNDIS_PACKET packets, UINT count)
     PNET_ADAPTER a = (PNET_ADAPTER)ctx;
     UINT i;
 
+    NET_TRACE_SAMPLE({
+        UINT first = count != 0 ? netTracePacketLength(packets[0]) : 0;
+
+        netEarlyTrace("net.dp.tx.entry.count", count);
+        netEarlyTrace("net.dp.tx.entry.firstlen", first);
+        netEarlyTrace("net.dp.tx.entry.link", a->LinkUp);
+        netEarlyTrace("net.dp.tx.entry.filter", a->Filter);
+    });
     NdisAcquireSpinLock(&a->TxLock);
     for (i = 0; i < count; i++) {
         PNDIS_PACKET p = packets[i];
@@ -882,6 +1049,7 @@ VOID NetSendPackets(NDIS_HANDLE ctx, PPNDIS_PACKET packets, UINT count)
         a->TxTail = p;
     }
     NdisReleaseSpinLock(&a->TxLock);
+    NET_TRACE_EVENT("net.dp.tx.queued", count);
     NetServe(a);
 }
 
@@ -940,6 +1108,7 @@ VOID NTAPI NetCbTxDone(PVOID ctx, ULONG count)
     PNET_ADAPTER a = (PNET_ADAPTER)ctx;
 
     UNREFERENCED_PARAMETER(count);
+    NET_TRACE_EVENT("net.dp.tx.cm.done", count);
 #if NET_DIAG
     a->DgInCb++;
 #endif
@@ -1076,6 +1245,8 @@ static PNDIS_PACKET netRxTake(PNET_ADAPTER a, PNDIS_BUFFER *b, PVOID *va,
     if (a->RxFreeCount == 0) {
         NdisReleaseSpinLock(&a->RxLock);
         a->RxNoBuffer++;
+        NET_TRACE_COUNT(a->TraceRxDropOther);
+        NET_TRACE_EVENT("net.dp.rx.drop.pool", a->RxNoBuffer);
         return NULL;
     }
     p = a->RxFree[--a->RxFreeCount];
@@ -1178,6 +1349,11 @@ static VOID netDeliver(PNET_ADAPTER a, const UCHAR *pkt, ULONG len)
     }
     if (!NetSegBegin(&a->Seg, pkt, len, a->MaxFrame, &why)) {
         a->SegDrops[why]++;
+        NET_TRACE_COUNT(a->TraceRxDropOther);
+        NET_TRACE_SAMPLE({
+            netEarlyTrace("net.dp.rx.drop.split", len);
+            netEarlyTrace("net.dp.rx.drop.split.why", why);
+        });
         return;
     }
     a->RxSplit++;
@@ -1205,30 +1381,51 @@ VOID NTAPI NetCbReceive(PVOID ctx, const VOID *frame, ULONG length,
     const UCHAR *pkt;
     ULONG len;
     ULONG why;
+    ULONG result;
     ULONG gen = a->LinkGen;
 
+    NET_TRACE_COUNT(a->TraceRxCb);
+    NET_TRACE_SAMPLE({
+        netEarlyTrace("net.dp.rx.cb.len", length);
+        netEarlyTrace("net.dp.rx.cb.link", a->LinkUp);
+        netEarlyTrace("net.dp.rx.cb.filter", a->Filter);
+        /* Every destination passes the miniport's filter stage. */
+        netEarlyTrace("net.dp.rx.cb.allow", 1);
+    });
     if (gen != a->RxSeenGen) {
         a->RxSeenGen = gen;
         NetRxReset(&a->Rx);
     }
     if (!a->LinkUp || a->Halting || a->PowerD3) {
         a->RxNotUp++;
+        NET_TRACE_COUNT(a->TraceRxDropOther);
+        NET_TRACE_EVENT("net.dp.rx.drop.state",
+                        a->LinkUp | (a->PowerD3 << 1) | (a->Halting << 2));
         return;
     }
 #if NET_DIAG
     a->DgInCb++;
 #endif
     /* XHCI_CM_NET_RX_CRC_ERROR and _OVERFLOW are the core's bits. */
-    if (NetRxFrame(&a->Rx, (const UCHAR *)frame, length,
-                   flags & (NET_RXF_CRC_ERROR | NET_RXF_OVERFLOW), &pkt,
-                   &len, &why) ==
-        NET_RX_PACKET) {
+    result = NetRxFrame(&a->Rx, (const UCHAR *)frame, length,
+                        flags & (NET_RXF_CRC_ERROR | NET_RXF_OVERFLOW),
+                        &pkt, &len, &why);
+    if (result == NET_RX_PACKET) {
+        NET_TRACE_EVENT("net.dp.rx.assembled", len);
 #if NET_DEFER
         if (a->Defer) {
             netUpRx(a, pkt, len);
         } else
 #endif
         netDeliver(a, pkt, len);
+#if NET_DP_TRACE
+    } else if (result == NET_RX_DROPPED) {
+        NET_TRACE_COUNT(a->TraceRxDropOther);
+        NET_TRACE_SAMPLE({
+            netEarlyTrace("net.dp.rx.drop.frame", length);
+            netEarlyTrace("net.dp.rx.drop.frame.why", why);
+        });
+#endif
     }
 #if NET_DIAG
     a->DgInCb--;
@@ -1253,10 +1450,32 @@ VOID NTAPI NetCbLinkChange(PVOID ctx, BOOLEAN up)
                  ((ULONG)info.Mac[4] << 8) | (ULONG)info.Mac[5]);
     }
     NdisAcquireSpinLock(&a->TxLock);
+    if (a->Halting) {
+        NdisReleaseSpinLock(&a->TxLock);
+        return;
+    }
     a->LinkGen++;
+#if NET_DP_TRACE
+    if (up) {
+        NET_TRACE_COUNT(a->TraceLinkUp);
+    } else {
+        NET_TRACE_COUNT(a->TraceLinkDown);
+    }
+#endif
+    NET_TRACE_SAMPLE({
+        netEarlyTrace("net.dp.link.up", up ? 1UL : 0UL);
+        netEarlyTrace("net.dp.link.gen", a->LinkGen);
+    });
     a->PeerStns = info.PeerPrtcstns;
     a->RateMbps = NetCmIfRateMbps(&info);
-    a->LinkUp = up ? 1UL : 0UL;
+#if NET_DEFER
+    if (a->Serialized) {
+        NetUpMedia(a, up);
+    } else
+#endif
+    {
+        a->LinkUp = up ? 1UL : 0UL;
+    }
     a->BigLogged = 0;
     NdisReleaseSpinLock(&a->TxLock);
     NetCmLog(a, up ? "net.link.up" : "net.link.down", info.PeerPrtcstns);
@@ -1269,6 +1488,13 @@ VOID NTAPI NetCbLinkChange(PVOID ctx, BOOLEAN up)
         a->DgInCb--;
 #endif
     }
+#if NET_DEFER
+    if (a->Serialized) {
+        return;
+    }
+#endif
+    NET_TRACE_EVENT("net.dp.media.callback", up ? NDIS_STATUS_MEDIA_CONNECT
+                                               : NDIS_STATUS_MEDIA_DISCONNECT);
     NdisMIndicateStatus(a->Handle, up ? NDIS_STATUS_MEDIA_CONNECT
                                       : NDIS_STATUS_MEDIA_DISCONNECT,
                         NULL, 0);

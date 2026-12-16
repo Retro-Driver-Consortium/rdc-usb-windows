@@ -1,6 +1,6 @@
 # Installing from Windows Setup and from integrated install media
 
-**Draft wording.** Integrate the USB 3 controller driver, `rdcuxhci.sys`, by adding the driver to the install media beforehand with nLite (Windows 2000, XP and Server 2003), NTLite or DISM (Windows 7 to 10). Where the driver loads during Setup, a USB keyboard and a USB stick on a USB 3 controller can be used during the install. An integrated Plug and Play driver loads when Windows configures the controller (on 64-bit Windows Vista and later, once test signing is on, as below).
+Integrate the USB 3 controller driver, `rdcuxhci.sys`, by adding the driver to the install media beforehand with nLite (Windows 2000, XP and Server 2003), NTLite or DISM (Windows 7 to 10). Where the driver loads during Setup, a USB keyboard and a USB stick on a USB 3 controller can be used during the install. An integrated Plug and Play driver loads when Windows configures the controller (on 64-bit Windows Vista and later, once test signing is on, as below).
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
@@ -25,9 +25,9 @@ test-signed driver and `rdcuas.cat`, signed by rdc-usb-function-drivers'
 certificate, beside `rdcuxhci.inf` and its own catalog. The Windows 98 SE and ME set is in
 `98-me\`, with its bridge (`rdcuasio.inf` and `rdcuasio.pdr`).
 
-**Draft wording.** When included, `rdcuvdu.inf`, `rdcuvdu.sys` and the standalone viewer `RDCUCAM.EXE` are in `USBDRV\video\98-me\` and `USBDRV\video\nt-x86\`. Run the viewer directly from the matching folder without installation to preview the camera or take snapshots.
+When included, `rdcuvdu.inf`, `rdcuvdu.sys` and the standalone viewer `RDCUCAM.EXE` are in `USBDRV\video\98-me\` and `USBDRV\video\nt-x86\`. Run the viewer directly from the matching folder without installation to preview the camera or take snapshots.
 
-**Draft wording.** Windows Setup driver media are planned for release 2. The text-mode Setup files for builds that carry BOOT are in the base download under `BOOT\SETUP-NT`. Use `X86` for 32-bit Windows 2000, XP and Server 2003, and `X64` for XP x64 and Server 2003 x64. Each folder holds `TXTSETUP.OEM` beside its controller INF, driver and catalog. Ready floppy images are under `BOOT\IMAGES`. For NT 3.1 to 4.0 use the [NT provider disk](install-winwdm.md#installing-windows-nt-from-the-driver-disk). The ordinary installer staging folders contain no `TXTSETUP.OEM`.
+Windows Setup driver media are planned for release 2. The text-mode Setup files for builds that carry BOOT are in the base download under `BOOT\SETUP-NT`. Use `X86` for 32-bit Windows 2000, XP and Server 2003, and `X64` for XP x64 and Server 2003 x64. Each folder holds `TXTSETUP.OEM` beside its controller INF, driver and catalog. Ready floppy images are under `BOOT\IMAGES`. For NT 3.1 to 4.0 use the [NT provider disk](install-winwdm.md#installing-windows-nt-from-the-driver-disk). The ordinary installer staging folders contain no `TXTSETUP.OEM`.
 
 `rdcuehci.inf` and `rdcuehci.sys` are the USB 2.0 (EHCI) controller driver. To put the EHCI driver on install media for a supported system, add `rdcuehci.inf` with the integration tool. To install it after Windows Setup finishes, run the RDC package's `INSTALL.BAT` or `SETUP.EXE` from within Windows. The package's installer offers and installs its EHCI driver by default where the [EHCI offer rules](ehci.md) allow it.
 
@@ -41,7 +41,7 @@ The `95` and `nt3-4` folders also hold the storage driver, `rdcumscw.inf` and `r
 
 ## Which drivers are x86 only
 
-The xHCI driver, the connection manager and the networking miniports each have an amd64 INF. The EHCI driver, the helper, `RDCUPFW.SYS` and `rdcuusbd.sys` are x86 only. The folders `95\` and `nt3-4\` hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0; in each, as in the other family folders, the connection manager is in `cm\` and Thunderbolt networking in `cm\tbnet\`.
+The xHCI driver, the connection manager and the networking miniports each have an amd64 INF. The EHCI driver, the helper, `RDCUPFW.SYS` and `rdcuusbd.sys` are x86 only. The folders `95\` and `nt3-4\` hold the drivers that rdc-winwdm loads on Windows 95 and Windows NT 3.1 to 4.0; in each, the connection manager is in `cm\`.
 
 ## The class INFs
 
@@ -70,7 +70,7 @@ The connection manager and Thunderbolt networking are in the family folder's `cm
 
 ## The F6 floppy
 
-**Draft wording.** The F6 floppy is planned for release 2. The controller floppy carries `rdcuxhci.sys` and the Setup files for the selected option. EHCI, class drivers and UAS are separate F6 work for release 2. In release 1 (0.1.1.0), slipstream from the controller family folder and the applicable offered-driver folders under `USBDRV\`.
+The F6 floppy is planned for release 2. The controller floppy carries `rdcuxhci.sys` and the Setup files for the selected option. EHCI, class drivers and UAS are separate F6 work for release 2. In release 1 (0.1.1.0), slipstream from the controller family folder and the applicable offered-driver folders under `USBDRV\`.
 
 1. For XP x64 and Server 2003 x64, use `BOOT\IMAGES\RDCUX64.IMG`. For 32-bit Windows 2000, XP and Server 2003, the ready controller-only images are `RDCU2K.IMG`, `RDCUXP.IMG` and `RDCU2003.IMG`. For a USB system install on 32-bit Windows, assemble full local media with the matching Windows CD's `I386` folder. To assemble the image with the repository script, run `scripts\make-f6-floppy.ps1 -BootFamily X86 -Package <BOOT\SETUP-NT\X86> -CdI386 <the target CD's I386 folder> -BootTarget <w2k|xp|w2003> -Out <image>`. Write the selected image to a 1.44 MB floppy or give it to the virtual machine as drive A:.
 2. Start Setup from the Windows CD. When the bottom line reads "Press F6 if you need to install a third party SCSI or RAID driver", press F6.
@@ -94,14 +94,14 @@ The Recovery Console, started from the CD, takes the floppy the same way (F6, th
 
 ## nLite: Windows 2000, XP and Server 2003
 
-**Draft wording.** For release 1, copy the Windows CD with nLite and choose
+For release 1, copy the Windows CD with nLite and choose
 Drivers among the tasks. Add the controller and applicable EHCI INF from the
 root family folder as Plug and Play drivers, with the UAS INF from the same
 folder where it applies. Add any applicable class INF
 from its `USBDRV\<kind>\<family>\` folder as a Plug and Play driver. Write
 the image and start Setup from it.
 
-**Draft wording.** Text-mode integration with the BOOT Setup files is
+Text-mode integration with the BOOT Setup files is
 planned for release 2. For a build that carries BOOT, use the following steps.
 
 nLite copies the CD to a folder, adds drivers to it and writes a new CD image. For controller-only text-mode integration on 32-bit Windows 2000, XP or Server 2003, start with `BOOT\SETUP-NT\X86`. For the full 32-bit option, use the F6 command above with `-LocalFolder <new folder>` in place of `-Out <image>` and use the resulting folder. For XP x64 or Server 2003 x64, use `BOOT\SETUP-NT\X64`.
@@ -116,7 +116,7 @@ See [Booting Windows from a USB disk](boot-usb.md) for media choices and install
 
 ## x64 WinPE test signing for NTLite and DISM
 
-**Draft wording.** When adding the test-signed x64 driver to `boot.wim` with
+When adding the test-signed x64 driver to `boot.wim` with
 either tool, put `nt-x64\rdcutest.cer` into the Local Computer Root and
 TrustedPublisher stores of each `boot.wim` image that gets the driver.
 

@@ -134,6 +134,7 @@ Class TestShell
             testFiles("C:\E0\RESTART.OUT") = "restart receipt"
             Run = testTreeRc
         ElseIf InStr(cmd, "UASLOAD.EXE") Then
+            testClock = testClock + 700
             Run = testLoadRc
             testFiles("C:\E0\LOAD9.LOG") = "UASLOAD END buf errors=0"
             testFiles("C:\E0\XPCAP.OK") = ""
@@ -395,12 +396,19 @@ Sub RunSelfTest()
     CheckRow "RESULT 6 PASS Restart Controller exit 0; all four disks mounted again"
 
     ResetFixture "xp"
+    loadSeconds = 1800
     testLoadRc = 1
     LoadAndCompare 9, "LOADBOT", "D"
     CheckRow "RESULT 9 FAIL load tool exit 1"
     CheckRow "XPLOAD export sent"
     testLoadRc = 0
+    testRows = ""
+    testClock = 85700
     LoadAndCompare 9, "LOADBOT", "D"
+    CheckRow "LOAD PASS END 1 700"
+    CheckRow "LOAD PASS END 2 1400"
+    CheckRow "LOAD PASS END 3 2100"
+    Check InStr(testRows, "LOAD PASS BEGIN 4") = 0, "load stops after sufficient guest time"
     CheckRow "RESULT 9 PASS post-load copy compared"
     testBefore = True
     testStale = "LOADBOT"

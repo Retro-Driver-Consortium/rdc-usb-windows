@@ -41,7 +41,22 @@ call :send show-ehci %XL%\SHOW.TXT
 call :send show-roothub %XL%\SHOW.TXT
 "%XT%" svc rdcuehci >%XL%\SVC.TXT 2>&1
 call :send svc-install %XL%\SVC.TXT
+if exist %XC%:\POLL.TAG call :pollonly
 goto off
+
+:pollonly
+rem Set the controller's driver key before the cold read.
+"%XT%" show "%XHW%" >%XL%\PDRV.TXT 2>&1
+set "XDK="
+for /f "usebackq tokens=1,* delims== " %%a in ("%XL%\PDRV.TXT") do if /i "%%a"=="driver" if not defined XDK set "XDK=%%b"
+if not "%XDK:~0,1%"=="{" goto pollfail
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Class\%XDK%" /v RdcUsbInterruptMode /t REG_DWORD /d 2 /f >%XL%\POLL.TXT 2>&1
+if errorlevel 1 goto pollfail
+>COM1 echo EH CHECK poll-setting PASS
+goto :eof
+:pollfail
+>COM1 echo EH CHECK poll-setting FAIL
+goto :eof
 
 rem ---------------------------------------------------------------- read
 :read

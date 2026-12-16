@@ -38,32 +38,127 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "../ehci/rdcu_ehci_pure.h"
 #include "../include/xhci_func.h"
 #include "../include/xhci_xport.h"
 #include "test_harness.h"
 
+typedef struct {
+    RDCU_EHCI_U32 Header;
+    RDCU_EHCI_U32 Descriptors[6];
+    unsigned HeaderReads, DescriptorReads;
+} PROBE_WINDOW;
+
+static RDCU_EHCI_U32 probe_read(void *window, RDCU_EHCI_U32 offset)
+{
+    PROBE_WINDOW *w = (PROBE_WINDOW *)window;
+
+    if (offset == 0) {
+        w->HeaderReads++;
+        return w->Header;
+    }
+    CHECK(offset == 0x48 && w->HeaderReads == 1, "OHCI descriptor read after revision");
+    if (w->DescriptorReads >= sizeof(w->Descriptors) / sizeof(w->Descriptors[0])) {
+        CHECK(0, "too many descriptor reads");
+        return 0;
+    }
+    return w->Descriptors[w->DescriptorReads++];
+}
+
+static void test_window_probe(void)
+{
+    static const struct {
+        RDCU_EHCI_U32 Type, PciId, Length, Header, Descriptors[6], Report;
+        unsigned HeaderReads, DescriptorReads;
+        int Accept;
+    } cases[] = {
+        /* POTPGT 4 and 63, with only the device or vendor matching. */
+        { RDCU_EHCI_HC_OHCI, 0x740C1234UL, 0x4C, 0x110, { 0x04000004UL }, 0, 1, 1, 1 },
+        { RDCU_EHCI_HC_OHCI, 0x740D1022UL, 0x4C, 0x10, { 0x3F00000FUL }, 0, 1, 1, 1 },
+        { RDCU_EHCI_HC_OHCI, 0x740C1022UL, 0x4C, 0x10, { 0x80000004UL, 4 }, 0, 1, 2, 1 },
+        /* The AMD-756 mask also differs in bits 23:20. */
+        { RDCU_EHCI_HC_OHCI, 0x740C1022UL, 0x4C, 0x10, { 0x00800004UL }, 0, 1, 1, 1 },
+        { RDCU_EHCI_HC_OHCI, 0, 0x4C, 0x10, { 0, 16, 0x2001, 0x00800002UL, 15 }, 0, 1, 5, 1 },
+        { RDCU_EHCI_HC_OHCI, 0, 0x4C, 0x10,
+          { 0x2001, 0x00800002UL, 0x2001, 0x00800002UL, 0x00800002UL, 3 }, 0x48000002UL, 1, 5, 0 },
+        { RDCU_EHCI_HC_OHCI, 0x740C1022UL, 0x4C, 0x10,
+          { 0x80000004UL, 0x2001, 0x04000002UL, 0x2001, 0xFFFFFFFFUL, 3 }, 0x480000FFUL, 1, 5, 0 },
+        { RDCU_EHCI_HC_OHCI, 0, 0x4C, 0xC0010010UL, { 1 }, 0xC0010010UL, 1, 0, 0 },
+        { RDCU_EHCI_HC_OHCI, 0, 0x4B, 0x10, { 1 }, 0, 1, 0, 0 },
+        { RDCU_EHCI_HC_OHCI, 0, 3, 0x10, { 1 }, 0, 0, 0, 0 },
+        { RDCU_EHCI_HC_EHCI, 0, 4, 0x0100000CUL, { 0 }, 0, 1, 0, 1 },
+        { RDCU_EHCI_HC_EHCI, 0, 4, 0x10, { 1 }, 0x10, 1, 0, 0 },
+        { RDCU_EHCI_HC_EHCI, 0, 3, 0x0100000CUL, { 0 }, 0, 0, 0, 0 }
+    };
+    PROBE_WINDOW window;
+    RDCU_EHCI_U32 report;
+    unsigned i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        window.Header = cases[i].Header;
+        memcpy(window.Descriptors, cases[i].Descriptors, sizeof(window.Descriptors));
+        window.HeaderReads = window.DescriptorReads = 0;
+        report = 0xFFFFFFFFUL;
+        CHECK_EQ(RdcuEhciProbeWindow(cases[i].Type, cases[i].PciId, &window, cases[i].Length,
+                                    probe_read, &report), cases[i].Accept, "window probe verdict");
+        CHECK_EQ(window.HeaderReads, cases[i].HeaderReads, "probe header read count");
+        CHECK_EQ(window.DescriptorReads, cases[i].DescriptorReads, "probe descriptor read count");
+        if (!cases[i].Accept) {
+            CHECK_EQ(report, cases[i].Report, "window probe failure detail");
+        }
+    }
+
+    CHECK(RdcuEhciOhciRevisionOk(0x10UL), "OHCI revision 1.0");
+    CHECK(RdcuEhciOhciRevisionOk(0x110UL), "OHCI revision with the Legacy bit");
+    CHECK(!RdcuEhciOhciRevisionOk(0x11UL), "OHCI revision 11h");
+    CHECK(!RdcuEhciOhciRevisionOk(0x210UL), "OHCI reserved bit 9");
+    CHECK(!RdcuEhciOhciRevisionOk(0x80000010UL), "OHCI reserved bit 31");
+    CHECK(!RdcuEhciOhciRevisionOk(0xC0010010UL), "OHCI RAM-like header");
+    CHECK(!RdcuEhciOhciRevisionOk(0xFFFFFFFFUL), "OHCI all-ones header");
+    CHECK(!RdcuEhciOhciRevisionOk(0), "OHCI zero header");
+    CHECK(RdcuEhciOhciPortsOk(0x02000101UL), "OHCI one port with other fields set");
+    CHECK(RdcuEhciOhciPortsOk(15UL), "OHCI 15 ports");
+    CHECK(!RdcuEhciOhciPortsOk(0x02000100UL), "OHCI no ports");
+    CHECK(!RdcuEhciOhciPortsOk(16UL), "OHCI 16 ports");
+    CHECK(!RdcuEhciOhciPortsOk(0xFFFFFFFFUL), "OHCI all-ones descriptor");
+
+    CHECK(RdcuEhciCapsOk(0x0100000CUL), "EHCI 0100h, minimum CAPLENGTH");
+    CHECK(RdcuEhciCapsOk(0x00950020UL), "EHCI 0095h");
+    CHECK(!RdcuEhciCapsOk(0x01000004UL), "EHCI CAPLENGTH 4");
+    CHECK(!RdcuEhciCapsOk(0x02000020UL), "EHCI major version 2");
+    CHECK(!RdcuEhciCapsOk(0x00000020UL), "EHCI version 0000h");
+    CHECK(!RdcuEhciCapsOk(0xC0010020UL), "EHCI RAM-like header");
+    CHECK(!RdcuEhciCapsOk(0xFFFFFFFFUL), "EHCI all-ones header");
+}
+
 static void test_take_over_wait(void)
 {
-    static const RDCU_EHCI_U32 states[] = {
-        0, 0x10000000UL, 0x20000000UL, 0x3FFFFFFFUL,
-        0x40000000UL, 0x50000000UL, 0xE0000000UL,
-        0xE4000000UL, 0xF0000000UL, 0xF4000000UL,
-        0xFFF00000UL, 0xFFFF0000UL, 0xFFFFF000UL,
-        0xFFFFFF00UL, 0xFFFFFFFFUL
+    static const struct {
+        RDCU_EHCI_U32 State;
+        int Wait;
+    } cases[] = {
+        { 0, 1 }, { 0x10000000UL, 1 }, { 0x20000000UL, 1 },
+        { 0x3FFFFFFFUL, 1 }, { 0x40000000UL, 1 }, { 0x4FFFFFFFUL, 1 },
+        { 0x50000000UL, 0 }, { 0x50000001UL, 0 }, { 0xE0000000UL, 0 },
+        { 0xE4000000UL, 0 }, { 0xF0000000UL, 0 }, { 0xF4000000UL, 0 },
+        { 0xFFF00000UL, 0 }, { 0xFFFF0000UL, 0 }, { 0xFFFFF000UL, 0 },
+        { 0xFFFFFF00UL, 0 }, { 0xFFFFFFFFUL, 0 }
     };
     unsigned int i;
 
-    for (i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
-        CHECK_EQ(RdcuEhciTakeOverWait(0, states[i], 0), 0, "NT does not wait");
-        CHECK_EQ(RdcuEhciTakeOverWait(1, states[i], 0), i < 4,
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CHECK_EQ(RdcuEhciTakeOverWait(0, cases[i].State, 0), 0, "NT does not wait");
+        CHECK_EQ(RdcuEhciTakeOverWait(1, cases[i].State, 0), cases[i].Wait,
                  "VMM lifecycle boundary, including unsigned exit states");
-        CHECK_EQ(RdcuEhciTakeOverWait(1, states[i], 1), 1, "held VMM never proceeds");
-        CHECK_EQ(RdcuEhciTakeOverWait(1, states[i], 0xFFFFFFFFUL), 1, "any nonzero hold");
-        CHECK_EQ(RdcuEhciTakeOverWait(0, states[i], 1), 0, "NT ignores hold");
-        CHECK_EQ(RdcuEhciTakeOverWait(0, states[i], 0xFFFFFFFFUL), 0, "NT ignores any hold");
+        CHECK_EQ(RdcuEhciTakeOverWait(1, cases[i].State, 1), 1, "held VMM never proceeds");
+        CHECK_EQ(RdcuEhciTakeOverWait(1, cases[i].State, 0xFFFFFFFFUL), 1, "any nonzero hold");
+        CHECK_EQ(RdcuEhciTakeOverWait(0, cases[i].State, 1), 0, "NT ignores hold");
+        CHECK_EQ(RdcuEhciTakeOverWait(0, cases[i].State, 0xFFFFFFFFUL), 0, "NT ignores any hold");
     }
     CHECK_EQ(RdcuEhciTakeOverWait(2, 0, 0), 1, "any nonzero VMM answer");
+    CHECK_EQ(RdcuEhciQuietPace(1, 10), 1000, "bootstrap pacing is one second");
+    CHECK_EQ(RdcuEhciQuietPace(0, 17), 17, "ordinary pacing uses the caller's period");
 }
 
 static void test_owned(void)
@@ -1657,12 +1752,14 @@ static void test_s5_held(void)
 static void test_suspend_plan(void)
 {
     static const RDCU_EHCI_U8 sync[] = { RDCU_EHCI_STEP_SYNC, RDCU_EHCI_STEP_LOWER, 0 };
-    static const RDCU_EHCI_U8 stopped[] = { RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
+    static const RDCU_EHCI_U8 stopped[] = { RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
     static const RDCU_EHCI_U8 busy[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_LOWER, 0 };
-    static const RDCU_EHCI_U8 other[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE,
+    static const RDCU_EHCI_U8 dropLine[] = { RDCU_EHCI_STEP_DROP_LINE, RDCU_EHCI_STEP_LOG,
+                                             RDCU_EHCI_STEP_LOWER, 0 };
+    static const RDCU_EHCI_U8 other[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE,
                                           RDCU_EHCI_STEP_LOWER, 0 };
     static const int all[] = { RDCU_EHCI_R_OK, RDCU_EHCI_R_DMAKEPT, RDCU_EHCI_R_IO, RDCU_EHCI_R_NODEV,
-                               RDCU_EHCI_R_BUSY, RDCU_EHCI_R_LOST, -1, -7, 3 };
+                               RDCU_EHCI_R_BUSY, RDCU_EHCI_R_NOT_SUPPLIED, RDCU_EHCI_R_LOST, -1, -7, 3 };
     RDCU_EHCI_U8 s[RDCU_EHCI_STEPS_MAX];
     RDCU_EHCI_U32 f;
     int n;
@@ -1683,36 +1780,40 @@ static void test_suspend_plan(void)
     n = RdcuEhciSuspendPlan(RDCU_EHCI_R_BUSY, s, RDCU_EHCI_STEPS_MAX, &f);
     CHECK(PlanIs(s, n, busy), "USB_ERR_BUSY: logged, the state lowered, nothing released");
     CHECK_EQ(f, RDCU_EHCI_F_NORESUME, "USB_ERR_BUSY: no resume, nothing reported");
+    n = RdcuEhciSuspendPlan(RDCU_EHCI_R_NOT_SUPPLIED, s, RDCU_EHCI_STEPS_MAX, &f);
+    CHECK(PlanIs(s, n, dropLine), "unsupported suspend drops the line before lowering power");
+    CHECK_EQ(f, RDCU_EHCI_F_NORESUME, "unsupported suspend keeps the no-resume plan");
     n = RdcuEhciSuspendPlan(-7, s, RDCU_EHCI_STEPS_MAX, &f);
     CHECK(PlanIs(s, n, other), "an unexpected answer: logged and handled as USB_ERR_IO");
     CHECK_EQ(f, RDCU_EHCI_F_NORESUME | RDCU_EHCI_F_REPORT, "an unexpected answer: as USB_ERR_IO");
     /* no answer falls outside the table: the state is lowered last, the
-       synchronization only after USB_OK, and on every stopped path the
-       disconnect before the release, both before the state is lowered */
+       synchronization only after USB_OK, and the release on stopped paths
+       before the state is lowered */
     for (i = 0; i < (int)(sizeof(all) / sizeof(all[0])); i++) {
-        int low, rel, dis;
+        int low, rel;
 
         n = RdcuEhciSuspendPlan(all[i], s, RDCU_EHCI_STEPS_MAX, &f);
         low = StepAt(s, n, RDCU_EHCI_STEP_LOWER);
         rel = StepAt(s, n, RDCU_EHCI_STEP_RELEASE);
-        dis = StepAt(s, n, RDCU_EHCI_STEP_DISCONNECT);
         CHECK(n >= 1 && low == n - 1, "the state lowered last, on every answer");
         CHECK((StepAt(s, n, RDCU_EHCI_STEP_SYNC) >= 0) == (all[i] == RDCU_EHCI_R_OK), "the synchronization after USB_OK alone");
-        CHECK(rel < 0 || (dis >= 0 && dis < rel), "the disconnect before the release");
+        CHECK(rel < 0 || rel < low, "the release before the state is lowered");
+        CHECK((StepAt(s, n, RDCU_EHCI_STEP_DROP_LINE) >= 0) ==
+              (all[i] == RDCU_EHCI_R_NOT_SUPPLIED), "only unsupported suspend drops the line");
         CHECK(StepAt(s, n, RDCU_EHCI_STEP_STOP_GONE) < 0, "the suspend's own stop is the core's: none here");
         CHECK(((f & RDCU_EHCI_F_NORESUME) != 0) == (all[i] != RDCU_EHCI_R_OK), "no resume after any answer but USB_OK");
     }
-    n = RdcuEhciSuspendPlan(RDCU_EHCI_R_DMAKEPT, s, 2, &f);
-    CHECK_EQ(n, 2, "no step written past Max");
+    n = RdcuEhciSuspendPlan(RDCU_EHCI_R_DMAKEPT, s, 1, &f);
+    CHECK_EQ(n, 1, "no step written past Max");
 }
 
 /* Every row of section 5.4.6's table for the resume. */
 static void test_resume_plan(void)
 {
     static const RDCU_EHCI_U8 none[] = { 0 };
-    static const RDCU_EHCI_U8 stopped[] = { RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE, 0 };
-    static const RDCU_EHCI_U8 other[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE, 0 };
-    static const RDCU_EHCI_U8 gone[] = { RDCU_EHCI_STEP_STOP_GONE, RDCU_EHCI_STEP_DISCONNECT, RDCU_EHCI_STEP_RELEASE, 0 };
+    static const RDCU_EHCI_U8 stopped[] = { RDCU_EHCI_STEP_RELEASE, 0 };
+    static const RDCU_EHCI_U8 other[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE, 0 };
+    static const RDCU_EHCI_U8 gone[] = { RDCU_EHCI_STEP_STOP_GONE, RDCU_EHCI_STEP_RELEASE, 0 };
     RDCU_EHCI_U8 s[RDCU_EHCI_STEPS_MAX];
     RDCU_EHCI_U32 f;
     int n;
@@ -1735,7 +1836,7 @@ static void test_resume_plan(void)
     n = RdcuEhciResumePlan(4, s, RDCU_EHCI_STEPS_MAX, &f);
     CHECK(PlanIs(s, n, other) && f == RDCU_EHCI_F_REPORT, "an unexpected answer: logged, as USB_ERR_IO");
     n = RdcuEhciGonePlan(s, RDCU_EHCI_STEPS_MAX, &f);
-    CHECK(PlanIs(s, n, gone), "gone: the stop with no register read, the disconnect, the release");
+    CHECK(PlanIs(s, n, gone), "gone: the stop with no register read, then the release");
     CHECK_EQ(f, RDCU_EHCI_F_REPORT | RDCU_EHCI_F_KEEP, "gone: memory kept, reported");
 }
 
@@ -1776,18 +1877,17 @@ static void test_header(void)
     CHECK_EQ(c, 0x0106UL, "the command written is 16 bits, the status half not carried into it");
 }
 
-/* The restart's four steps with each failure and its outcome (section
+/* The restart after the stop and disconnect, with each failure (section
    5.4.4, step 6; question 294). Results[] are the answers of the stages
    met in order; Want[] the stages met, ending in RS_DONE. */
 static int RestartWalk(const int *Results, RDCU_EHCI_U32 *Flags, int *Met)
 {
-    int st = RDCU_EHCI_RS_DISCONNECT;
+    int st = RDCU_EHCI_RS_RELEASE;
     int n = 0;
-    int k = 0;
 
     *Flags = 0;
     while (st != RDCU_EHCI_RS_DONE && n < 8) {
-        int res = (st == RDCU_EHCI_RS_DISCONNECT || st == RDCU_EHCI_RS_STOP) ? 0 : Results[k++];
+        int res = Results[n];
         Met[n++] = st;
         st = RdcuEhciRestartStep(st, res, Flags);
     }
@@ -1797,34 +1897,31 @@ static int RestartWalk(const int *Results, RDCU_EHCI_U32 *Flags, int *Met)
 
 static void test_restart_step(void)
 {
-    static const int whole[] = { RDCU_EHCI_R_OK, RDCU_EHCI_R_OK, RDCU_EHCI_R_OK };
+    static const int whole[] = { RDCU_EHCI_R_OK, RDCU_EHCI_R_OK };
     static const int relkept[] = { RDCU_EHCI_R_DMAKEPT };
     static const int relother[] = { RDCU_EHCI_R_BUSY };
     static const int startfail[] = { RDCU_EHCI_R_OK, RDCU_EHCI_R_IO };
-    static const int connfail[] = { RDCU_EHCI_R_OK, RDCU_EHCI_R_OK, RDCU_EHCI_R_IO };
     RDCU_EHCI_U32 f;
     int met[10];
     int n;
 
     n = RestartWalk(whole, &f, met);
-    CHECK(n == 4 && met[0] == RDCU_EHCI_RS_DISCONNECT && met[1] == RDCU_EHCI_RS_RELEASE && met[2] == RDCU_EHCI_RS_START &&
-          met[3] == RDCU_EHCI_RS_CONNECT && met[4] == RDCU_EHCI_RS_DONE, "whole: disconnect, release, start, connect");
+    CHECK(n == 2 && met[0] == RDCU_EHCI_RS_RELEASE && met[1] == RDCU_EHCI_RS_START &&
+          met[2] == RDCU_EHCI_RS_DONE, "restart releases, then starts with its internal connection");
     CHECK_EQ(f, 0, "whole: nothing reported, nothing kept");
     n = RestartWalk(relkept, &f, met);
-    CHECK(n == 2 && met[1] == RDCU_EHCI_RS_RELEASE && met[2] == RDCU_EHCI_RS_DONE, "release kept: no start");
+    CHECK(n == 1 && met[0] == RDCU_EHCI_RS_RELEASE && met[1] == RDCU_EHCI_RS_DONE, "release kept: no start");
     CHECK_EQ(f, RDCU_EHCI_F_KEEP | RDCU_EHCI_F_REPORT, "release kept: memory kept, reported");
     n = RestartWalk(relother, &f, met);
-    CHECK(n == 2 && met[2] == RDCU_EHCI_RS_DONE, "release another error: no start");
+    CHECK(n == 1 && met[1] == RDCU_EHCI_RS_DONE, "release another error: no start");
     CHECK_EQ(f, RDCU_EHCI_F_KEEP | RDCU_EHCI_F_REPORT | RDCU_EHCI_F_LOG, "release another error: logged, kept, reported");
     n = RestartWalk(startfail, &f, met);
-    CHECK(n == 3 && met[2] == RDCU_EHCI_RS_START && met[3] == RDCU_EHCI_RS_DONE, "start failed: no interrupt connected");
+    CHECK(n == 2 && met[1] == RDCU_EHCI_RS_START && met[2] == RDCU_EHCI_RS_DONE, "start failed: no interrupt connected");
     CHECK_EQ(f, RDCU_EHCI_F_REPORT, "start failed: reported, memory by the core's mark");
-    n = RestartWalk(connfail, &f, met);
-    CHECK(n == 5 && met[3] == RDCU_EHCI_RS_CONNECT && met[4] == RDCU_EHCI_RS_STOP && met[5] == RDCU_EHCI_RS_DONE,
-          "interrupt not connected: the controller stopped and released, not left polled");
-    CHECK_EQ(f, RDCU_EHCI_F_LOG | RDCU_EHCI_F_REPORT, "interrupt not connected: logged, reported");
     f = 0;
-    CHECK_EQ(RdcuEhciRestartStep(RDCU_EHCI_RS_START, RDCU_EHCI_R_OK, &f), RDCU_EHCI_RS_CONNECT, "a stopped-for-sleep restart from the start");
+    CHECK_EQ(RdcuEhciRestartStep(RDCU_EHCI_RS_START, RDCU_EHCI_R_OK, &f), RDCU_EHCI_RS_DONE,
+             "successful restart has no further connection step");
+    CHECK_EQ(f, 0, "successful restart sets no controller failure flags");
     CHECK_EQ(RdcuEhciRestartStep(RDCU_EHCI_RS_DONE, 0, &f), RDCU_EHCI_RS_DONE, "done stays done");
 }
 
@@ -1878,6 +1975,123 @@ static int test_setting_row(const char *Name)
     return -1;
 }
 
+static void test_interrupts(void)
+{
+    static const struct {
+        RDCU_EHCI_U32 Type, Default;
+    } defaults[] = {
+        { RDCU_EHCI_HC_EHCI, RDCU_IRQ_LINE },
+        { RDCU_EHCI_HC_UHCI, RDCU_IRQ_NONE },
+        { RDCU_EHCI_HC_OHCI, RDCU_IRQ_NONE }
+    };
+    unsigned int i;
+    int latched, shared;
+
+    CHECK_EQ(test_setting_row("RdcUsbInterruptMode"), RDCU_EHCI_ROW_INTERRUPT_MODE,
+             "the host reads the interrupt override from its registry row");
+    for (i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
+        CHECK_EQ(RdcuEhciIrqDefault(0, 0, defaults[i].Type),
+                 defaults[i].Default, "absent override takes the controller default");
+        CHECK_EQ(RdcuEhciIrqDefault(0, 1, defaults[i].Type),
+                 defaults[i].Default, "absent override ignores a stale value");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 0, defaults[i].Type),
+                 defaults[i].Default, "an installed 0 takes the controller default");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 1, defaults[i].Type),
+                 RDCU_IRQ_LINE, "an explicit one selects the line");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 2, defaults[i].Type),
+                 RDCU_IRQ_NONE, "an explicit 2 selects polling");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 3, defaults[i].Type),
+                 defaults[i].Default, "message-signalled mode takes the controller default");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 4, defaults[i].Type),
+                 defaults[i].Default, "the xHCI test mode takes the controller default");
+        CHECK_EQ(RdcuEhciIrqDefault(1, 0xFFFFFFFFUL, defaults[i].Type),
+                 defaults[i].Default, "the largest number also takes the default");
+    }
+
+    CHECK_EQ(RdcuEhciIrqMode(RDCU_IRQ_LINE, 1, 0), RDCU_IRQ_LINE, "enabled with a translated line");
+    CHECK_EQ(RdcuEhciIrqMode(RDCU_IRQ_NONE, 1, 0), RDCU_IRQ_NONE, "disabled with a line");
+    CHECK_EQ(RdcuEhciIrqMode(RDCU_IRQ_LINE, 0, 0), RDCU_IRQ_NONE, "no translated grant");
+    CHECK_EQ(RdcuEhciIrqMode(RDCU_IRQ_LINE, 1, 1), RDCU_IRQ_NONE, "message grant is not a line");
+    RdcuEhciIrqParameters(0, 3, &latched, &shared);
+    CHECK(!latched && shared, "level-sensitive shared line");
+    RdcuEhciIrqParameters(1 | 4, 2, &latched, &shared);
+    CHECK(latched && !shared, "latched private line with another flag set");
+    RdcuEhciIrqParameters(4, 1, &latched, &shared);
+    CHECK(!latched && !shared, "unrelated flags and disposition do not change mode or share");
+
+    CHECK_EQ(RdcuEhciIrqStartMode(0), RDCU_IRQ_NONE, "failed connection starts in NONE");
+    CHECK_EQ(RdcuEhciIrqStartMode(1), RDCU_IRQ_LINE, "connected line starts in LINE");
+    CHECK(!RdcuEhciIrqArmAt(RDCU_STEP_BEFORE_RESET, 1), "gate closed at BEFORE_RESET");
+    CHECK(RdcuEhciIrqArmAt(RDCU_STEP_BEFORE_ENABLE, 1), "gate opens at BEFORE_ENABLE");
+    CHECK(!RdcuEhciIrqArmAt(RDCU_STEP_BEFORE_ENABLE, 0), "polled start leaves gate closed");
+    CHECK(!RdcuEhciIrqArmAt(RDCU_STEP_HALTED, 1), "HALTED never arms the gate");
+    CHECK(RdcuEhciIrqSyncNeeded(1), "synchronize on a connected object");
+    CHECK(!RdcuEhciIrqSyncNeeded(0), "call directly without a connection");
+    CHECK(RdcuEhciIrqDisconnectOwed(1, 1), "disconnect the moved line in the worker");
+    CHECK(!RdcuEhciIrqDisconnectOwed(1, 0), "retain the line until the core moves delivery");
+    CHECK(!RdcuEhciIrqDisconnectOwed(0, 1), "no disconnect owed without the object");
+}
+
+static void test_irq_watch_line(void)
+{
+    CHECK(RdcuEhciIrqLineActive(1, 0, 0, 0), "awake connected line is watched regardless of the ISR gate");
+    CHECK(!RdcuEhciIrqLineActive(0, 0, 0, 0), "no watchdog without a connection");
+    CHECK(!RdcuEhciIrqLineActive(1, 1, 0, 0), "core fallback stops sampling");
+    CHECK(!RdcuEhciIrqLineActive(1, 0, 1, 0), "suspend stops sampling");
+    CHECK(!RdcuEhciIrqLineActive(1, 0, 0, 1), "cancellation stops sampling");
+}
+
+static void test_irq_stale(void)
+{
+    RDCU_EHCI_IRQ_STALE look = { 0 };
+
+    CHECK(!RdcuEhciIrqStale(&look, 4, 4, 1, 10, 0), "first look is the baseline");
+    CHECK(!RdcuEhciIrqStale(&look, 4, 4, 1, 11, 1000), "second look is too early");
+    CHECK(RdcuEhciIrqStale(&look, 4, 4, 1, 11, 2000),
+          "one completion from the previous look makes the silent line stale at 2000 ms");
+    CHECK(!RdcuEhciIrqStale(&look, 4, 5, 1, 13, 3000) && look.Looks == 0,
+          "a claim ends the stale span");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 20, 3100), "new baseline after a claim");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 20, 4100), "second idle look");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 20, 5100), "stale span without completions is idle");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 21, 7100), "two looks with completions over 2000 ms are too few");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 0, 0, 7200) && look.Looks == 0,
+          "a missing snapshot ends the stale span");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 21, 8000), "baseline for a short span");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 22, 9000), "second look of a short span");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 23, 9999), "stale span of 1999 ms is too short");
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 0, 0, 10000) && look.Looks == 0,
+          "a missing snapshot clears a span with completions");
+
+    (void)RdcuEhciIrqStale(&look, 5, 5, 1, 25, 10100);
+    (void)RdcuEhciIrqStale(&look, 5, 5, 1, 25, 11100);
+    CHECK(!RdcuEhciIrqStale(&look, 5, 5, 1, 26, 12100),
+          "a completion counted only at the evaluation look does not fire");
+    CHECK(RdcuEhciIrqStale(&look, 5, 5, 1, 26, 12200),
+          "the same completion fires one look later if the claims stay unchanged");
+
+    CHECK(!RdcuEhciIrqStale(&look, 0xFFFFFFFFUL, 0, 1, 30, 12300) && look.Looks == 0,
+          "a wrapped claim counter still breaks silence");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 0xFFFFFFFFUL, 0xFFFFFFFFUL - 999),
+          "baseline before the clock and completion count wrap");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 0, 0), "second look after both wraps");
+    CHECK(RdcuEhciIrqStale(&look, 0, 0, 1, 0, 1000),
+          "a silent line is stale across clock and completion count wraps");
+
+    look.Looks = 0;
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 20, 0), "baseline precedes the first transfer");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 25, 100), "burst before the first periodic look");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 25, 1999), "no silent observation before two seconds");
+    CHECK(RdcuEhciIrqStale(&look, 0, 0, 1, 25, 2000), "early burst is still evidence at two seconds");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 1, 1, 25, 2100), "a claim clears the silent observation");
+
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 30, 0), "baseline for an idle connection");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 30, 100), "second idle sample");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 30, 2000), "a silent idle controller keeps its line");
+    CHECK(!RdcuEhciIrqStale(&look, 0, 0, 1, 31, 2100), "a late first completion gets another look");
+    CHECK(RdcuEhciIrqStale(&look, 0, 0, 1, 31, 2200), "zero claims retain the baseline through idle");
+}
+
 static void test_settings(void)
 {
     RDCU_EHCI_U32 values[RDCU_EHCI_SETTING_COUNT];
@@ -1896,7 +2110,6 @@ static void test_settings(void)
     CHECK_EQ(hubs >= 0, 1, "RdcUsbUsb3Hubs is in the list");
     CHECK_EQ(test_setting_row("RdcUsbAmdSmbusRev"), -1, "RdcUsbAmdSmbusRev is answered from the machine, not listed");
     CHECK_EQ(test_setting_row("RdcUsbMaxPciBus"), -1, "RdcUsbMaxPciBus is left to the core's default");
-    CHECK_EQ(test_setting_row("RdcUsbUseInterrupts"), -1, "RdcUsbUseInterrupts is left to the core's default");
     if (mtt < 0 || hubs < 0) {
         return;
     }
@@ -2051,6 +2264,23 @@ static void test_hc_owned(void)
 }
 
 /* Design record 0052, section 5.2: the ports OsIn* and OsOut* may reach. */
+static void test_packed_port_window(void)
+{
+    RDCU_EHCI_U32 row = RdcuEhciPackPortWindow(0xC040UL, 32);
+
+    CHECK_EQ(row, 0xC0400020UL, "UHCI window packs its base and 32-byte length");
+    CHECK(RdcuEhciPackedPortContains(row, 0xC042UL, 2), "USBSTS is inside the packed window");
+    CHECK(RdcuEhciPackedPortContains(row, 0xC05CUL, 4), "last dword fits");
+    CHECK(!RdcuEhciPackedPortContains(row, 0xC060UL, 1), "after the packed window");
+    CHECK(!RdcuEhciPackedPortContains(row, 0xC03FUL, 1), "before the packed window");
+    CHECK(!RdcuEhciPackedPortContains(row, 0xC05FUL, 2), "access straddles the packed window");
+    CHECK(!RdcuEhciPackedPortContains(row, 0xC042UL, 0), "zero-byte access refused");
+    CHECK(!RdcuEhciPackedPortContains(0, 0, 1), "cleared row is unreachable");
+    CHECK_EQ(RdcuEhciPackPortWindow(0x10000UL, 32), 0, "base too wide to publish");
+    CHECK_EQ(RdcuEhciPackPortWindow(0xC040UL, 0x10000UL), 0, "length too wide to publish");
+    CHECK_EQ(RdcuEhciPackPortWindow(0xFFF0UL, 32), 0, "range exceeds the port address space");
+}
+
 static void test_port_window(void)
 {
     static const RDCU_EHCI_U32 st[4] = { 0x0000C040UL, 0xFEBF1000UL, 0x0000C080UL, 0x0000FFE0UL };
@@ -2451,7 +2681,7 @@ static void test_root_type(void)
 }
 
 /* Design record 0052, section 5.4: the OHCI core's setting answered from
-   the registry and by default, RdcUsbUseInterrupts still by default. */
+   the registry and by default. */
 static void test_settings_ohci(void)
 {
     RDCU_EHCI_U32 values[RDCU_EHCI_SETTING_COUNT];
@@ -2472,7 +2702,6 @@ static void test_settings_ohci(void)
     present[row] = 1;
     values[row] = 32;
     CHECK_EQ(RdcuEhciSettingAnswer("RdcUsbOhciOutPackets", 0, values, present), 32, "read: 32 passed to the core");
-    CHECK_EQ(RdcuEhciSettingAnswer("RdcUsbUseInterrupts", 0, values, present), 0, "RdcUsbUseInterrupts still the core's default");
 }
 
 static void test_door_route(void)
@@ -3593,6 +3822,84 @@ static char *slurp_squeezed(const char *path)
     return b;
 }
 
+/* Hold both production callers to the shared pacing decision. */
+static void test_quiet_pace_wiring(void)
+{
+    char *pnp = slurp_squeezed("../ehci/rdcu_ehci_pnp.c");
+
+    CHECK(pnp != NULL, "quiet pacing source read");
+    if (pnp != NULL) {
+        CHECK(strstr(pnp, "if(QuietDeferral!=0){ULONGperiod;"
+                     "VmmInitState=RdcuEhciOsInitState();"
+                     "period=RdcuEhciQuietPace(RdcuEhciTakeOverWait(1,VmmInitState,0),WORKER_PERIOD_MS);"
+                     "if(period!=WORKER_PERIOD_MS){QuietWorkerWait(period);if(Stopping){break;}continue;}"
+                     "(void)InterlockedExchange((PLONG)&QuietDeferral,0);}") != NULL,
+              "WorkerThread uses the quiet pacing helper before entering the gate");
+        CHECK(strstr(pnp, "staticvoidPollTimerArm(void){LARGE_INTEGERdue;"
+                     "due.QuadPart=-(LONGLONG)(RdcuEhciQuietPace(QuietDeferral!=0,POLL_PERIOD_MS)*10000UL);"
+                     "(void)KeSetTimer(&PollTimer,due,&PollTimerDpc);}") != NULL,
+              "PollTimerArm uses the quiet pacing helper and published flag");
+        CHECK(strstr(pnp, "QuietDeferral=(side==RDCU_EHCI_PLAT_VMM)?1:0;") != NULL,
+              "DriverEntry enables quiet deferral only on VMM");
+        CHECK(strstr(pnp, "wait=(BOOLEAN)RdcuEhciTakeOverWait(RdcuPlatIsVmm(),initState,"
+                     "RDCU_EHCI_TAKE_OVER_HOLD(Ext));if(wait){") != NULL,
+              "FdoStart gates take-over on the VMM boundary and hold");
+        CHECK(strstr(pnp, "if(RdcuEhciTakeOverWait(1,state,RDCU_EHCI_TAKE_OVER_HOLD(ext))){continue;}") != NULL,
+              "TakeOverStarts gates pending starts on the VMM boundary and hold");
+        CHECK(strstr(pnp, "initState=VmmInitState;wait=") != NULL,
+              "FdoStart reads the published VMM state");
+        CHECK(strstr(pnp, "state=VmmInitState;if(RdcuEhciTakeOverWait(") != NULL,
+              "TakeOverStarts reads the published VMM state");
+    }
+    free(pnp);
+}
+
+/* Tie observation and notice consumption to the poll and worker boundaries. */
+static void test_irq_watch_order(void)
+{
+    char *pnp = slurp_squeezed("../ehci/rdcu_ehci_pnp.c");
+
+    CHECK(pnp != NULL, "interrupt watchdog source read");
+    if (pnp != NULL) {
+        CHECK(strstr(pnp, "h->Fdo=Fdo;h->Number=") != NULL &&
+              strstr(pnp, "Fdo->Host=h;") != NULL &&
+              strstr(pnp, "CoreAdd(ext);PowerAtStart(ext);") != NULL,
+              "deferred take-over uses the same reciprocal host link");
+        CHECK(strstr(pnp, "if(start.IrqMode==RDCU_IRQ_LINE){IntBaseline(Fdo);") != NULL,
+              "take a snapshot baseline on successful line start");
+        CHECK(strstr(pnp, "if(passive&&IntLineActive(ext)){IntObserve(ext,RdcuSvcClockMs());}") != NULL,
+              "passive wait polls sample active lines");
+        CHECK(strstr(pnp, "Fdo->IntPowerBusy=TRUE;r=RdcuCtlSuspend(h->Ctl);Fdo->IntPowerBusy=FALSE;") != NULL &&
+              strstr(pnp, "Fdo->IntPowerBusy=TRUE;r=RdcuCtlResume(h->Ctl);Fdo->IntPowerBusy=FALSE;") != NULL &&
+              strstr(pnp, "Ext->Suspended||Ext->IntPowerBusy||") != NULL,
+              "power entries can stop the core without a nested watchdog snapshot");
+        CHECK(strstr(pnp, "RdcuEhciPollAll();(void)IntWatchAll();WorkAll();") != NULL &&
+              strstr(pnp, "live=IntWatchAll();CoreLeave();") != NULL,
+              "observe before work and consume core notices before releasing the gate");
+        CHECK(strstr(pnp, "if(live||(wait!=STATUS_SUCCESS&&wait!=STATUS_TIMEOUT)){"
+                     "(void)KeDelayExecutionThread(KernelMode,FALSE,&t);}") != NULL,
+              "a live pass yields its slice even with a signalled event");
+    }
+    free(pnp);
+}
+
+/* Verify the unsupported-suspend plan reaches the runtime-tested line drop. */
+static void test_irq_power_order(void)
+{
+    char *pnp = slurp_squeezed("../ehci/rdcu_ehci_pnp.c");
+
+    CHECK(pnp != NULL, "interrupt power source read");
+    if (pnp != NULL) {
+        CHECK(strstr(pnp, "r=RdcuCtlSuspend(h->Ctl);Fdo->IntPowerBusy=FALSE;"
+                     "if(r==RDCU_E_NOT_SUPPLIED){"
+                     "returnRDCU_EHCI_R_NOT_SUPPLIED;}") != NULL,
+              "unsupported suspend selects the line drop plan");
+        CHECK(strstr(pnp, "caseRDCU_EHCI_STEP_DROP_LINE:IntDropForDx(Ext);break;") != NULL,
+              "suspend plan drops the line for unsupported suspend");
+    }
+    free(pnp);
+}
+
 /* The door's names follow the system DriverEntry read once (record 0020,
    section 3; record 0015, section 8): rdcu_ehci_door.c asks the kernel
    nothing itself, which scripts/platform/wdm-version.allow forbids adding
@@ -4440,7 +4747,7 @@ static void test_xport_flags(void)
     CHECK_EQ(RdcuEhciXportFlags(0, 1), XHCI_XPORT_F_BOT_OWN_ID, "own id only");
     CHECK_EQ(RdcuEhciXportFlags(5, 7), XHCI_XPORT_F_FORCE_BOT | XHCI_XPORT_F_BOT_OWN_ID,
              "any nonzero values turn the flags on");
-    CHECK_EQ(RDCU_EHCI_SETTING_COUNT, 8, "eight EHCI settings");
+    CHECK_EQ(RDCU_EHCI_SETTING_COUNT, 9, "nine EHCI settings");
     CHECK_EQ(test_setting_row("RdcUsbForceBulkOnly"), 6, "force is row 6");
     CHECK_EQ(test_setting_row("RdcUsbBulkOnlyOwnId"), 7, "own id is row 7");
     memset(values, 0, sizeof(values));
@@ -4924,6 +5231,113 @@ static void test_usbdi_config_descriptor(void)
 #include "test_ehci_hubread.h"
 #include "test_ehci_callers.h"
 
+/* Supply the two registry keys through the same callback the kernel uses. */
+typedef wchar_t WCHAR;
+typedef WCHAR *PWSTR;
+typedef const WCHAR *PCWSTR;
+typedef void *HANDLE;
+typedef struct {
+    NTSTATUS (NTAPI *QueryRoutine)(PWSTR, ULONG, PVOID, ULONG, PVOID, PVOID);
+    ULONG Flags;
+    PWSTR Name;
+    PVOID EntryContext;
+} RTL_QUERY_REGISTRY_TABLE;
+
+#define REG_NONE 0
+#define REG_SZ 1
+#define REG_BINARY 3
+#define REG_DWORD 4
+#define RTL_REGISTRY_SERVICES 1
+#define RTL_REGISTRY_HANDLE 0x40000000UL
+#define RTL_QUERY_REGISTRY_REQUIRED 4
+#define RTL_QUERY_REGISTRY_NOEXPAND 16
+#define PLUGPLAY_REGKEY_DRIVER 2
+#define KEY_READ 0x20019UL
+
+typedef struct {
+    ULONG Type;
+    ULONG Number;
+} CONFIG_VALUE;
+
+static CONFIG_VALUE DriverMode, MachineMode;
+static int DriverKeyOpen;
+
+static NTSTATUS IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ULONG access, HANDLE *key)
+{
+    CHECK(pdo == &CaseDevice && which == PLUGPLAY_REGKEY_DRIVER && access == KEY_READ &&
+          !DriverKeyOpen, "open the controller's driver key once");
+    DriverKeyOpen = TRUE;
+    *key = &DriverMode;
+    return STATUS_SUCCESS;
+}
+
+static void ZwClose(HANDLE key)
+{
+    CHECK(key == &DriverMode && DriverKeyOpen, "close the controller's driver key");
+    DriverKeyOpen = FALSE;
+}
+
+static NTSTATUS RtlQueryRegistryValues(ULONG relative, PWSTR path, RTL_QUERY_REGISTRY_TABLE *table,
+                                      PVOID context, PVOID environment)
+{
+    CONFIG_VALUE *value;
+    WCHAR string[] = L"1";
+
+    CHECK(environment == NULL && table[1].QueryRoutine == NULL &&
+          table[0].Flags == (RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_NOEXPAND),
+          "look up one named value without expanding it");
+    if (relative == RTL_REGISTRY_HANDLE) {
+        CHECK((HANDLE)path == &DriverMode && DriverKeyOpen, "query the open driver key");
+        value = &DriverMode;
+    } else {
+        CHECK(relative == RTL_REGISTRY_SERVICES && wcscmp(path, L"RdcUsb") == 0,
+              "query the machine-wide RdcUsb key");
+        value = &MachineMode;
+    }
+    if (wcscmp(table[0].Name, L"RdcUsbInterruptMode") != 0 || value->Type == REG_NONE) {
+        return STATUS_UNSUCCESSFUL;
+    }
+    if (value->Type == REG_SZ) {
+        return table[0].QueryRoutine(table[0].Name, REG_SZ, string, sizeof(string),
+                                     context, table[0].EntryContext);
+    }
+    return table[0].QueryRoutine(table[0].Name, value->Type, &value->Number,
+                                 sizeof(value->Number), context, table[0].EntryContext);
+}
+
+#define UsbMemSet memset
+#define OS_ASSERT(name, condition) typedef char name[(condition) ? 1 : -1]
+#include "test_ehci_config.inc"
+#undef OS_ASSERT
+#undef UsbMemSet
+
+static void test_interrupt_mode_registry(void)
+{
+    static const struct {
+        CONFIG_VALUE Driver, Machine;
+        ULONG Ohci, Ehci;
+        const char *What;
+    } cases[] = {
+        { { REG_DWORD, 2 }, { REG_DWORD, 1 }, RDCU_IRQ_NONE, RDCU_IRQ_NONE,
+          "driver mode 2 overrides machine-wide mode 1" },
+        { { REG_DWORD, 3 }, { REG_DWORD, 1 }, RDCU_IRQ_NONE, RDCU_IRQ_LINE,
+          "driver mode 3 selects automatic even with a machine-wide override" },
+        { { REG_SZ, 0 }, { REG_DWORD, 2 }, RDCU_IRQ_NONE, RDCU_IRQ_NONE,
+          "a driver string falls through to machine-wide mode 2" },
+        { { REG_NONE, 0 }, { REG_NONE, 0 }, RDCU_IRQ_NONE, RDCU_IRQ_LINE,
+          "a value absent from both keys selects automatic" }
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        DriverMode = cases[i].Driver;
+        MachineMode = cases[i].Machine;
+        RdcuEhciOsReadConfig(&CaseDevice);
+        CHECK(!DriverKeyOpen && RdcuEhciOsIrqPreference(RDCU_EHCI_HC_OHCI) == cases[i].Ohci &&
+              RdcuEhciOsIrqPreference(RDCU_EHCI_HC_EHCI) == cases[i].Ehci, cases[i].What);
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -4932,6 +5346,7 @@ int main(void)
     test_xport_decide();
     test_xport_ids();
     test_fit_high();
+    test_window_probe();
     test_take_over_wait();
     test_owned();
     test_hidden();
@@ -4970,10 +5385,14 @@ int main(void)
     test_restart_step();
     test_pmcap();
     test_settings();
+    test_interrupts();
+    test_irq_watch_line();
+    test_irq_stale();
     test_system_own();
     test_hc_window();
     test_hc_owned();
     test_port_window();
+    test_packed_port_window();
     test_pick_window();
     test_hc_type();
     test_table_kinds();
@@ -4993,6 +5412,9 @@ int main(void)
     test_door_fwd();
     test_door_gate();
     test_door_remove();
+    test_quiet_pace_wiring();
+    test_irq_watch_order();
+    test_irq_power_order();
     test_door_init_platform();
     test_plat_side();
     test_contract_host();
@@ -5002,6 +5424,16 @@ int main(void)
     test_gate_wait_bound();
     test_hub_read();
     test_gate_callers();
+    test_quiet_callers();
+    test_interrupt_mode_registry();
+    test_start_interrupt_caps();
+    test_watchdog_delivery();
+    test_passive_poll_in_dx();
+    test_final_mask();
+    test_dx_line_policy();
+    test_dx_forward_and_return();
+    test_dx_header_restore();
+    test_missing_start_header();
     test_tree_pdo_callers();
     printf("test_ehci: %d checks, %d failures\n", checks, failures);
     return failures != 0;

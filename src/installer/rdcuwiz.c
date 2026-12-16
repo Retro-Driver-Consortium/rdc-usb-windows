@@ -654,7 +654,7 @@ static unsigned __stdcall job_main(void *arg)
                 planCode = inst_eng_plan();
                 planFirst = planCode;
                 if (planCode < 0 && !uninstallMode) {
-                    inst_w95_plan_choices(&tbChoice, &netChoice, &w95AudioChoice);
+                    inst_w95_plan_choices(&tbChoice, &w95AudioChoice, &netChoice);
                 }
             }
             goto done;
@@ -2198,15 +2198,14 @@ static void ntw_comp_fill(HWND dlg)
     for (i = 0; i < NTW_CHOICES; i++) {
         int id = IDC_NTW_FIRST + i;
         const char *label = i < NTI_TYPES ? inst_nt_type_name(i) :
-                            i == NTW_C_NET ? inst_page_text(INST_PT_TBNET) :
                             i == NTW_C_TB ? inst_page_text(INST_PT_TB) :
+                            i == NTW_C_NET ? "Thunderbolt networking" :
                             "USB audio and MIDI";
 
         SetDlgItemTextA(dlg, id, label);
         ShowWindow(GetDlgItem(dlg, id), c.Offered[i] ? SW_SHOW : SW_HIDE);
         CheckDlgButton(dlg, id, c.On[i] ? BST_CHECKED : BST_UNCHECKED);
     }
-    EnableWindow(GetDlgItem(dlg, IDC_NTW_FIRST + NTW_C_NET), c.On[NTW_C_TB]);
 }
 
 static void ntw_comp_take(HWND dlg)
@@ -2219,11 +2218,6 @@ static void ntw_comp_take(HWND dlg)
     inst_eng_ntw_choices(&c);
     for (i = 0; i < NTW_CHOICES; i++) {
         selected[i] = IsDlgButtonChecked(dlg, IDC_NTW_FIRST + i) == BST_CHECKED;
-    }
-    if (!selected[NTW_C_TB]) {
-        /* Turning off the parent leaves the installed networking setting
-         * alone. When the parent is selected again, its choice returns. */
-        selected[NTW_C_NET] = c.On[NTW_C_NET];
     }
     for (i = 0; i < NTW_CHOICES; i++) {
         edit |= c.Offered[i] && selected[i] != c.On[i];
@@ -5074,16 +5068,6 @@ static void summary_fill(HWND dlg)
                 tb_add(&t, line);
             }
         }
-        {
-            /* rdc-winwdm's WPA supplicant, whether it is installed
-             * (design record 0069): a status line, nothing installed. */
-            const char *wl = inst_eng_wpa_plan();
-            if (wl != NULL) {
-                _snprintf(line, sizeof(line) - 1, "- %s\n", wl);
-                line[sizeof(line) - 1] = '\0';
-                tb_add(&t, line);
-            }
-        }
         if (tbChoice && netShown) {
             const char *nl = inst_eng_net_plan();
             if (nl != NULL) {
@@ -5650,14 +5634,6 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-#ifndef RDCU_SCOPE_98UP
-        case IDC_NTW_FIRST + NTW_C_TB:
-            if (page == P_COMP && inst_eng_ntw_window() && HIWORD(wp) == BN_CLICKED) {
-                EnableWindow(GetDlgItem(dlg, IDC_NTW_FIRST + NTW_C_NET),
-                             IsDlgButtonChecked(dlg, LOWORD(wp)) == BST_CHECKED);
-            }
-            return TRUE;
-#endif
         case IDC_BOOT_GATE:
             bootGate = IsDlgButtonChecked(dlg, IDC_BOOT_GATE) == BST_CHECKED;
             if (!bootGate) boot_clear();

@@ -4,7 +4,37 @@ These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13
 
 Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
 
-See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0, and the [0.1.7.0 release notes](release-notes-0.1.7.0.md) for what changed since 0.1.6.0.
+See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0, the [0.1.7.0 release notes](release-notes-0.1.7.0.md) for what changed since 0.1.6.0, and the [0.1.8.0 release notes](release-notes-0.1.8.0.md) for what changed since 0.1.7.0.
+
+## Changes in 0.1.8.0
+
+See also the [0.1.8.0 release notes](release-notes-0.1.8.0.md).
+
+- **USB4 networking.** USB4 and Thunderbolt networking is offered on Windows 95, Windows NT 3.1 to 4.0, Windows 98 first edition, Windows 98 SE and Windows Me through each system's own NDIS. Each system family uses a native network driver. The drivers use no rdc-winwdm NDIS component. Run Setup with `/thunderbolt /tbnet`. Add the adapter in the Network applet on NT. Windows 95 binds it through a Net-class INF. Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller. [Windows 98 first edition](thunderbolt-usb4.md#usb4-networking-on-windows-98-first-edition), [Windows 95](install-winwdm.md#usb4-networking-on-windows-95), [Windows NT](install-winwdm.md#usb4-networking-on-windows-nt)
+- **UAS watchdog timer.** Fixed in the function drivers (0.1.8.0); an improvement is expected; the reading is owed.
+- **Tree.** Bulk transfer timing counts with `RdcUsbUasPerf` on (no times yet, issue 0093); Save Report now holds everything for a problem report (records 0261 and 0262).
+- **USB 2.0 controller interrupt (GitHub issue 7).** `rdcuehci.sys` uses a USB 2.0 controller's interrupt line by default on Windows 95, 98 SE, Me, 2000, XP and NT 3.1 to 4.0, where Windows grants one; UHCI and OHCI stay polled. `RdcUsbInterruptMode` is `0` automatic, `1` the line, `2` polling. A faster USB 2.0 stick on Windows 98 SE is expected; no figure is stated (issue 0095).
+- **Windows Me start-up fault.** On Windows 95, 98 SE and Me the EHCI driver takes over the controller only after `KERNEL32INITED`, and is quiet until then (issue 0021).
+- **Setup.** Names the helper's INF by its short path, so the EHCI driver installs from a long folder path on Windows 98 SE (issue 0092). Setup no longer shows the rdc-winwdm WPA supplicant line because rdc-winwdm 1.4 no longer has a WPA supplicant.
+- **Core.** `rdcuehci.sys` builds against rdc-usb-core 0.1.6.0 (pin `9c407d0c`, host contract 0.41); `rdcuxhci.sys` stays on rdc-usb-core 0.1.5.0 (pin `e2e4f52f`, host contract 0.40).
+- **Function drivers.** rdc-usb-function-drivers 0.1.7.0 and 0.1.8.0 (pin `ee353977`). From 0.1.7.0, a failed or short write is no longer forgotten by the cache flush (a write is marked as holding unflushed data when it is issued, and a refused flush of a write-protected or ejected drive is reported unless nothing was written). From 0.1.8.0, the UAS and storage drivers read a millisecond clock in their per-command path on every system they serve. USB storage on Windows NT 3.1 to 4.0: fixed a blue screen (STOP 0x50) at startup when rdc-winwdm's host starts with Windows and a USB disk is attached; a disk plugged in after Windows has started gets a drive letter again.
+
+### Known limits
+
+- **USB4 networking.** USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
+- **Windows NT 3.1 to 3.51, USB disk at startup.** On Windows NT 3.1 to 3.51, a USB disk that is attached while Windows starts gets no drive letter when rdc-winwdm's host starts with Windows: plug the disk in after Windows has started. On Windows NT 3.1, a disk that is unplugged and plugged in again gets no drive letter; restart Windows without the disk attached, then plug it in.
+
+- **Windows 98 SE, unplugging a USB disk during a write (approved wording).**
+  With RDC USB storage (`rdcumsc.sys`), unplugging a USB disk while Windows
+  is still writing to it, as during a large copy, can end in a fatal
+  exception 0E in the I/O Supervisor and lose data on the disk. Let copies
+  finish, then select the disk in the USB Tree window and choose Action >
+  Safely Remove, or run `RDCUTR32 /eject "id=<instance id>"` with the id
+  from `RDCUTR32 /devices`, and unplug once its drive letter is gone. A fix
+  is planned for a later function-driver release. See
+  rdc-usb-function-drivers, `docs/issues/0004-98se-storage-pull-during-write.md`.
+
+- **Windows Me, standby does not wake (field report).** The cause is not known. [Issue 0094](../issues/0094-me-standby-does-not-wake-field-report.md)
 
 ## Changes in 0.1.7.0
 
@@ -51,7 +81,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 
 ## Changes in 0.1.5.0
 
-**Draft wording for 0.1.5.0.** See also the [0.1.5.0 release notes](release-notes-0.1.5.0.md). The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\` for the first time (the 0.1.4.0 download left them out by mistake, although its notes described them), and Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2 from this release. Booting Windows from a USB disk is not in this release; it comes in a later release.
+See also the [0.1.5.0 release notes](release-notes-0.1.5.0.md). The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\` for the first time (the 0.1.4.0 download left them out by mistake, although its notes described them), and Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2 from this release. Booting Windows from a USB disk is not in this release; it comes in a later release.
 
 - **USB printer monitor, uninstall.** On Windows 95, 98 first edition, 98 SE and ME, uninstall removes the "USB Printer Port (RDC)" registration and `rdcuprmn.dll` when Setup can show both are this package's, and leaves in place anything it cannot show is this package's (issue 0087, design record 0250).
 - **RDC USB Settings.** The row for `RdcUsbUasMaxRequestKB`, the UAS request ceiling on Windows 98 SE and ME, is shown and set in the window. Every registry setting the drivers and tools read was audited against its INF default, type, range and Settings row.
@@ -71,13 +101,13 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 
 ## Changes in 0.1.4.0
 
-**Draft wording for 0.1.4.0.** See also the [0.1.4.0 release notes](release-notes-0.1.4.0.md).
+See also the [0.1.4.0 release notes](release-notes-0.1.4.0.md).
 
 - Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2, which you install first, and on each only what rdc-winwdm supports there. Setup no longer stops on these systems where rdc-winwdm is installed. Where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm and where it is found. With the OSR 2.1 USB supplement on Windows 95 Setup still stops before any change. See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md).
 - **Correction.** The 0.1.4.0 download did not carry the `95` and `nt3-4` folders; Windows 95 and NT 3.1 to 4.0 are supported from 0.1.5.0.
 - The limits rdc-winwdm 1.2 lists for these systems are this package's too; they are listed in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12) and in the README.
 - The package's older-systems folder `winwdm` is replaced by `95` and `nt3-4`, beside `98-me`, `nt-x86` and `nt-x64`; the offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
-- Setup no longer checks for WINUSB on Windows 95 and NT 3.1 to 4.0: do not install this package beside WINUSB (USBNT, USBWIN) there, as both drive the USB controllers directly; uninstall it first (**draft wording**).
+- Setup no longer checks for WINUSB on Windows 95 and NT 3.1 to 4.0: do not install this package beside WINUSB (USBNT, USBWIN) there, as both drive the USB controllers directly; uninstall it first.
 - **USB Tree, Safely Remove of a USB disk on NT 3.1 to 4.0.** The USB Tree now offers Safely Remove for a USB stick's disk under rdc-winwdm. The removal flushes, locks and dismounts the disk's volumes and is refused while a file on it is open. The Tree shows a refusal for access denied as such (design record 0246).
 - **Networking on Windows 95 and NT 3.1 to 4.0.** The package includes the Thunderbolt and USB4 networking driver. USB Ethernet adapters require a separate driver.
 - **USB disks on NT 3.5 and 3.51.** A fresh install avoids the startup failure caused by the older USB disk driver. If that driver has already run, see the recovery instructions in the [install guide](install-winwdm.md).
@@ -99,7 +129,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 - The installation instructions now say to run Setup with compatibility mode off. A compatibility mode can change the Windows version Setup uses to decide whether to continue and which drivers to offer. See [Troubleshooting](troubleshooting.md#setup-refused-to-start-or-chose-the-wrong-drivers).
 - Thunderbolt/USB4 NVMe on Windows 98 SE/ME needs RDC NVMe driver 3.5 or later; an older driver may fail to start (Code 10) on a machine where the tunnel gives no interrupt.
 
-**Draft wording for 0.1.3.0.** On 32-bit Windows 2000 and XP, one
+On 32-bit Windows 2000 and XP, one
 uninstall run is enough when Setup asks for a restart to finish the
 removal automatically. Restart Windows and removal continues before
 logon. When Setup verifies that the restart is owed only for deletion
@@ -130,7 +160,7 @@ Source commit: `bcf186819e0f0d60af30f43652afe29c819ab432`. See [the release dire
 
 The USB host controller drivers of the Retro Driver Consortium for Windows, with their installer and tools: what each file is and on which systems it runs (`README.md`; `architecture.md`).
 
-**Draft wording.** The download includes the [RDC USB Tree](usb-tree.md) in `tools\rdcutree\`, with 32-bit and 64-bit programs and a readme. Setup installs the program for your version of Windows and offers to start it at login.
+The download includes the [RDC USB Tree](usb-tree.md) in `tools\rdcutree\`, with 32-bit and 64-bit programs and a readme. Setup installs the program for your version of Windows and offers to start it at login.
 
 ## The systems
 
@@ -138,7 +168,7 @@ Windows 98 SE, ME, 2000 SP4, XP SP3, XP x64 SP2 and Server 2003 (x86/x64), and V
 
 Windows 98 first edition is supported for ordinary USB and EHCI through its own NTKERN, with the limits in the [installation guide](install.md#windows-98-first-edition); booting it from a USB system disk is planned for release 2.
 
-**Draft wording.** USB boot is planned for release 2 on all targets, including Windows Setup driver media and conversion of an installed Windows system.
+USB boot is planned for release 2 on all targets, including Windows Setup driver media and conversion of an installed Windows system.
 
 ## What this does not carry, beside xHCI98
 
@@ -190,9 +220,9 @@ Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kin
 
 ## Installing
 
-- With the installer, and its unattended mode; with the script installer. **Draft wording.** On Windows 98 SE and ME, Setup supplies the install folder to the hardware wizard for staged RDC files. Windows still uses its own setup source for system files.
+- With the installer, and its unattended mode; with the script installer. On Windows 98 SE and ME, Setup supplies the install folder to the hardware wizard for staged RDC files. Windows still uses its own setup source for system files.
 - In Device Manager, choose **Have Disk** and browse to the INF in the matching family folder for a controller or basic driver. For an offered driver, browse to its INF under `USBDRV\<kind>\<family>\`. See [Installing by hand](install.md#installing-by-hand).
-- **Draft wording.** Use slipstreaming to add the applicable controller, EHCI, class and UAS drivers to release 1 install media. The F6 floppy for Windows Setup and the Recovery Console is planned for release 2.
+- Use slipstreaming to add the applicable controller, EHCI, class and UAS drivers to release 1 install media. The F6 floppy for Windows Setup and the Recovery Console is planned for release 2.
 - Integration into install media. [Integration guide](integration.md). <!-- Draft link wording for the maintainers (roadmap question 30). -->
 - Updating, upgrading from xHCI98, and uninstalling.
 - The install log, and where it is written: [The install log](install-log.md).
@@ -265,7 +295,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 - Finish copies to a USB disk before standby or hibernation.
 - Shut Down can hang with a USB disk not opened since the start, or after the controller was disabled and enabled in the same session.
 - Shut Down can stop at a black text screen, with or without the USB Tree having changed a logging level before it; switch the computer off at its button (issue 0031; the cause is not established).
-- **Draft wording.** Windows ME can veto standby while this package's EHCI driver is loaded. The veto's cause is unknown, and the available evidence does not attribute it to the EHCI driver. See the [standby test record](../testing/power-standby-me.md) for the evidence and [issue 0025](../issues/0025-me-fault-at-shut-down-after-refused-standby.md) for the related shutdown fault.
+- Windows ME can veto standby while this package's EHCI driver is loaded. The veto's cause is unknown, and the available evidence does not attribute it to the EHCI driver. See the [standby test record](../testing/power-standby-me.md) for the evidence and [issue 0025](../issues/0025-me-fault-at-shut-down-after-refused-standby.md) for the related shutdown fault.
 - A standby that Windows ME refuses can end, at the shut down after it, with a fatal exception 0E in VMM; it was seen with either image of `rdcuehci.sys` and with none of this project's drivers loaded (issue 0025).
 - With the USB 2.0 driver `rdcuehci.sys`, a read from a USB disk can wait and not end, and disabling the controller in Device Manager with a USB disk mounted can stop Windows. The cause is narrowed: the disk's last request completed at the controller, and Windows ME did not run the driver's worker thread again to collect it; why ME does not is not established (issues 0016 and 0020).
 - A UAS drive plugged in before any ordinary USB stick shows Code 2: plug in an ordinary stick once, then plug the UAS drive in again.
@@ -322,9 +352,9 @@ The maintainers approved the wording inventoried at the revision named in roadma
 
 ## Untested parts
 
-**Draft wording.** The [untested parts list](../testing/untested-release-1.md) records what was left unread for release 1.
+The [untested parts list](../testing/untested-release-1.md) records what was left unread for release 1.
 
-- **Draft wording.** Windows 2000 SP4 standby (S3 suspend and resume) with this package's drivers was left unread for release 1. A reading on a real machine follows after release 1. See the [standby test record](../testing/power-standby-2000.md).
+- Windows 2000 SP4 standby (S3 suspend and resume) with this package's drivers was left unread for release 1. A reading on a real machine follows after release 1. See the [standby test record](../testing/power-standby-2000.md).
 
 ## Licensing
 

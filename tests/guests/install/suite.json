@@ -45,6 +45,50 @@
       }
     },
     {
+      "id": "me-uas",
+      "required": true,
+      "os": "me",
+      "guest_os": "Windows ME",
+      "guest_arch": "x86",
+      "profile": "me",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "me-uas"
+      ],
+      "bases": [
+        "winme-stock-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory",
+        "uas-copy"
+      ],
+      "rig": "matrix",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci with /uas and a 64 MiB SuperSpeed FAT32 copy",
+      "base_sha256": "4578c938fb42e9732727039984d4c86ac80d044517e2d1b5afd4a5787749b7b2",
+      "cdrom": [
+        "winme-4.90.3000-oem.iso",
+        "aa7b36e0249e3fe4f100a976a98d2e06f94635cbd6b247610001a4f37ccb67c4"
+      ],
+      "inventory": {
+        "check": "driver-file"
+      },
+      "placement_from": "me",
+      "uas_copy": true
+    },
+    {
       "id": "2000sp4",
       "required": true,
       "os": "2000",
@@ -98,6 +142,62 @@
       "signing_ignore": true
     },
     {
+      "id": "2000sp4-uas",
+      "required": true,
+      "os": "2000",
+      "guest_os": "Windows 2000 SP4",
+      "guest_arch": "x86",
+      "profile": "2000",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "2000sp4-uas"
+      ],
+      "bases": [
+        "win2k-clean.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory",
+        "uas-copy"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUINST, restart and cold boot on rdcuxhci, guest signing policy Ignore with /uas and a 64 MiB SuperSpeed FAT32 copy",
+      "base_sha256": "6c77e4f02bcdd251b25f2551646a62a5db8cd6f0b6173b15f29838037ccf32df",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuinst.exe"
+          ],
+          "c:\\winnt\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys"
+          ],
+          "oem infs": [
+            "oem0.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      },
+      "signing_ignore": true,
+      "placement_from": "2000sp4",
+      "uas_copy": true
+    },
+    {
       "id": "xp-x64",
       "required": true,
       "os": "xp64",
@@ -149,6 +249,62 @@
           ]
         }
       }
+    },
+    {
+      "id": "xp-x64-uas",
+      "required": true,
+      "os": "xp64",
+      "guest_os": "Windows XP Professional x64 Edition SP2",
+      "guest_arch": "x64",
+      "profile": "xp64",
+      "controller": "xhci",
+      "kind": "windows",
+      "machine": "remote-tcg",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-x64-uas"
+      ],
+      "bases": [
+        "winxp64-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "setup-exit",
+        "bound-after-cold-boot",
+        "kbd",
+        "stick-readback",
+        "inventory",
+        "uas-copy"
+      ],
+      "rig": "installer",
+      "binding": "rdcuxhci",
+      "note": "RDCUIN64, restart and cold boot on rdcuxhci with /uas and a 64 MiB SuperSpeed FAT32 copy",
+      "base_sha256": "68a3c6049d0407e80db9e7e8f10b7a61d0e8f5ce6206d43be79fe1290a799f13",
+      "inventory": {
+        "block": "files-install",
+        "sections": {
+          "c:\\rdcusb": [
+            "rdcuin64.exe"
+          ],
+          "c:\\windows\\rdcusb": [
+            "rdcuxhci.inf",
+            "rdcuxhci.sys",
+            "rdcuxhci.cat"
+          ],
+          "oem infs": [
+            "oem0.inf"
+          ],
+          "drivers": [
+            "rdcuxhci.sys"
+          ]
+        }
+      },
+      "placement_from": "xp-x64",
+      "uas_copy": true
     },
     {
       "id": "vista-x86",
@@ -626,6 +782,8 @@
     "run_e0.py",
     "evaluate_e0.py",
     "screens.py",
+    "screens_selftest.py",
+    "capture_shell_template.py",
     "screen-templates",
     "helper_stream.py",
     "guest",
@@ -633,8 +791,27 @@
     "matrix",
     "installer",
     "rdcu-nt",
+    "rigcore/__init__.py",
+    "rigcore/sfr.py",
+    "rigcore/tree_report.py",
     "ehci",
     "usb_qtree.py",
-    "treefreeze"
+    "treefreeze",
+    "install/uas_copy.py",
+    "install/UASCOPY.VBS",
+    "stress/load_disk.py",
+    "detect/detect_nt.py",
+    "gate/gate.py",
+    "nt/ntvm.py",
+    "nt/textsetup.py",
+    "power/run_power.py",
+    "tray/tray_check.py",
+    "winwdm-usbd/oldinf.py",
+    "winwdm-usbd/run_oldinf.py",
+    "winwdm-usbd/run_wwusbd.py",
+    "winwdm/ntboot.py",
+    "nt/floppy.py",
+    "rigcore/rerun.py",
+    "winwdm-usbd/test_oldinf.py"
   ]
 }

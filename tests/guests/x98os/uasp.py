@@ -2,6 +2,10 @@
 import os
 import shutil
 import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from rigcore import tree_report
 
 HWID = r'USB\Class_08&SubClass_06&Prot_62'
 
@@ -117,9 +121,15 @@ def judge(rec, logs):
     if rec.get('host_errors'):
         absent.append('host collection error')
     report = logs.get('x50uasp-report', '')
-    blocks = re.split(r'USB host controller \(', report, flags=re.I)[1:]
-    selected = [v for v in blocks if re.search(r'Instance ID:\s*PCI\\VEN_1B36&DEV_000D', v, re.I)
-                and re.search(r'Opened as:\s*\S+', v)]
+    part = tree_report.controller_part(report)
+    pci = r'PCI\VEN_1B36&DEV_000D'
+    if part is None:
+        blocks = re.split(r'USB host controller \(', report, flags=re.I)[1:]
+        selected = [v for v in blocks if re.search(r'Instance ID:\s*' + re.escape(pci), v, re.I)
+                    and re.search(r'Opened as:\s*\S+', v)]
+    else:
+        selected = [entry for instance, entry in tree_report.controller_entries(part)
+                    if instance.startswith(pci) and re.search(r'(?m)^rdcuxhci driver log\r?$', entry)]
     counter_text = selected[0] if len(selected) == 1 else ''
     counts = re.findall(r'\(\d+ of (\d+) nonzero\.\)', counter_text)
     readable = any(int(v) >= 320 for v in counts)

@@ -30,3 +30,38 @@ function Assert-ReleaseCommand([string]$Command, [int]$WarningLevel = 3, [switch
     }
     if ($LASTEXITCODE -ne 0) { throw "Release command audit failed" }
 }
+
+# Run a direct tool under the same batch and runtime audits as a kit build.
+function Invoke-ReleaseTool([string]$Name, [string]$Exe, [string[]]$Arguments) {
+    if ($env:RDCU_RELEASE_BUILD -eq "1") {
+        $parts = @($Exe) + $Arguments
+        $quoted = foreach ($part in $parts) {
+            if ($part -cmatch '["%\r\n\u0080-\uFFFF]') {
+                throw "Cannot encode tool argument in release batch: $part"
+            }
+            '"' + $part + '"'
+        }
+        $releaseBuildCommand = $quoted -join " "
+        $batch = Join-Path (Get-Location).Path "$Name.cmd"
+        $log = Join-Path (Get-Location).Path "$Name.log"
+        $lines = @(
+            "@echo off"
+            (Get-ReleaseCommandCheck 3)
+            "$releaseBuildCommand > $Name.log 2>&1 || exit /b 1"
+        )
+        [IO.File]::WriteAllLines($batch, $lines, [Text.Encoding]::ASCII)
+        Assert-ReleaseBatch $batch
+        if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
+        & cmd.exe /d /v:off /c ('"{0}"' -f $batch)
+        if ($LASTEXITCODE -ne 0) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Out-Host }
+            throw "$Exe failed (exit $LASTEXITCODE)"
+        }
+        if ((Get-Item -LiteralPath $log).Length -gt 0) {
+            & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log $log -IncludeLinker | Out-Host
+        }
+    } else {
+        & $Exe @Arguments
+    }
+    if ($LASTEXITCODE -ne 0) { throw "$Exe failed (exit $LASTEXITCODE)" }
+}

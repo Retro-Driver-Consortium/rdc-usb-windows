@@ -2066,7 +2066,7 @@ static void test_engine_tb(const char *eng)
               != NULL,
           "the Thunderbolt question not asked in such an upgrade");
     CHECK(strstr(eng, "if(inst_eng_tb_forced()&&!include){") != NULL &&
-          strstr(eng, "intinst_eng_tb_forced(void){returnupgTb&&haveCm;}")
+          strstr(eng, "intinst_eng_tb_forced(void){returnhaveCm&&(upgTb||opts.TbNet);}")
               != NULL,
           "the window's choice cannot take the support out of such an upgrade");
     CHECK(st != NULL &&
@@ -3342,7 +3342,6 @@ static void print_plan(void)
     sprintf(planOutput, "%s\nPlan details", signingOutput);
 }
 static void stk_print_plan(void) {}
-static void wpa_plan_out(void) {}
 static void note_refusals(int show) { (void)show; }
 static void PropSheet_SetWizButtons(HWND h, DWORD flags)
 {

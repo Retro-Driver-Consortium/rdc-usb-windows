@@ -147,8 +147,8 @@ Run $py @("-I", (Join-Path $checks "callcheck.py"), "--self-test")
 Run $powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $checks "check-pfw.ps1"), "-SelfTest")
 
 # Every unit, the data's after the code's, in xHCI98's link order.
-$units = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io", "rdcu_pfw_data", "rdcu_pfw_ids")
-$withCode = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io")
+$units = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io", "rdcu_pfw_data", "rdcu_pfw_mbox", "rdcu_pfw_ids")
+$withCode = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io", "rdcu_pfw_mbox")
 $pfw = Join-Path $Root "src\vxd\pfw"
 foreach ($c in (Get-ChildItem -LiteralPath $pfw -Filter "*.c")) {
     if ($units -notcontains $c.BaseName) { Write-Err "src\vxd\pfw\$($c.Name) is not one of the units this build compiles"; exit 1 }
@@ -186,7 +186,7 @@ function Build-Flavour {
     if (-not (Test-Path -LiteralPath $new -PathType Leaf)) { Write-Err "link.exe made no image; see $log"; exit 1 }
     & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log $log -IncludeLinker
     if ($LASTEXITCODE -ne 0) { Write-Err "RDCUPFW.VXD ${Flavour}: the build must be warning-free (above)"; exit 1 }
-    Run $py (@("-I", (Join-Path $checks "callcheck.py"), $new, $map) + $objs)
+    Run $py (@("-I", (Join-Path $checks "callcheck.py"), "--mailbox", $new, $map) + $objs)
 
     # Every object is disassembled. In the release image no port instruction
     # may be outside rdcu_pfw_io.obj (the test build's debug-console writes

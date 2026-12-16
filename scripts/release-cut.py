@@ -406,7 +406,7 @@ def prepare(args):
     if not args.dry_run:
         for leaf in ("release-cut.ps1", "release-cut.py", "release-signing.ps1",
                      "build-release.py", "repack-release.py", "verify-downloads.py", "stamp-pe.py",
-                     "make-packages.ps1", "check-version.ps1",
+                     "make-packages.ps1", "check-version.ps1", "check-draft-markers.ps1",
                      "release-cut-gates.ps1"):
             require((tooling / leaf).read_bytes() == (HERE / leaf).read_bytes(),
                     f"Run the cut from the tagged tooling ({leaf} differs)")
@@ -432,6 +432,10 @@ def prepare(args):
         log.write_text(check_scope_texts(texts, tooling, args.scope), encoding="ascii")
 
     step(out, "readme-scope", readme_scope, keep_going=args.dry_run)
+    check = HERE / "check-draft-markers.ps1"
+    step(out, "check-draft-markers", lambda log: command(
+        PS(check, "-Root", root, "-Readme", Path(readme or out / "readme.txt")), root, log),
+        keep_going=args.dry_run)
     pins = {name: read_pin(root, name) for name in PIN_FILES}
     sources = {"core": args.core, "ehci": args.core, "function": args.function}
     copies = {}
@@ -812,7 +816,8 @@ def check_outputs(out, meta, env, staged, baseline):
 
     for name, command_flags in (
             ("check-imports", ["-Flavour", "release", "-ReleaseScope", meta["scope"]]),
-            ("check-names", ["-ReleaseOnly"]), ("check-paths", ["-CoreDir", core]),
+            ("check-names", ["-ReleaseOnly"]), ("check-no-winwdm-ndis", ["-Require"]),
+            ("check-paths", ["-CoreDir", core]),
             ("check-keys", []), ("check-driverver", ["-Release"])):
         run(name, lambda log: run_output_check(name, ["-Root", root, *command_flags], log))
     run("check-98me", lambda log: run_output_check("check-98me", ["-Root", staged, "-RequireOffers"], log,
@@ -829,6 +834,8 @@ def check_outputs(out, meta, env, staged, baseline):
         log.write_text(check_scope_texts(package_texts(staged), scripts, meta["scope"]), encoding="ascii")
 
     run("package-text-scope", staged_texts)
+    run("package-draft-markers", lambda log: command(
+        PS(HERE / "check-draft-markers.ps1", "-Root", root, "-PackageDir", staged), root, log, env))
     check_version(out, meta, staged, Path(meta["readme"]), env, "unsigned-version")
     run("audit-unsigned-payload", lambda log: command(audit_args(meta, staged) +
          ["--unsigned-zip", baseline / "rdcu-release.zip"], root, log, env))

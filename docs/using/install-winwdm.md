@@ -15,7 +15,7 @@ Before it changes anything, Setup looks for the host rdc-winwdm installs:
 - On Windows NT 3.1 to 4.0, its service `WDMHOST`, with a `Start` of 0 to 3, and the file its `ImagePath` names.
 - On Windows 95, its `WDMKIT` entry (the VxD `WINWDM.386`) and the file its `StaticVxD` names.
 
-Where the host is not found, Setup stops: it installs no driver and changes nothing, names rdc-winwdm as what to install first and where it is found (the releases of the Retro-Driver-Consortium rdc-winwdm repository on GitHub; the `SETUP.EXE` in its `NT3` folder on NT 3.1 to 3.51, in its `DESKTOP` folder on Windows 95 and NT 4.0). **Draft wording**: the message's words are for the maintainers to approve. Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
+Where the host is not found, Setup stops: it installs no driver and changes nothing, names rdc-winwdm as what to install first and where it is found (the releases of the Retro-Driver-Consortium rdc-winwdm repository on GitHub; the `SETUP.EXE` in its `NT3` folder on NT 3.1 to 3.51, in its `DESKTOP` folder on Windows 95 and NT 4.0). Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
 
 The separate Windows NT Setup disk below carries the pinned rdc-winwdm host.
 
@@ -26,9 +26,11 @@ The package carries one folder for each of these families beside `98-me`, `nt-x8
 | File | Folder | What it is |
 |---|---|---|
 | `rdcuxhcw.inf`, `rdcuxhci.sys` | `95`, `nt3-4` | the USB 3 (xHCI) controller driver |
-| `rdcuehcw.inf`, `rdcuehci.sys` | `95`, `nt3-4` | the USB 2.0 (EHCI) controller driver; its INF also binds UHCI and OHCI controllers on NT 3.1 to 4.0 and on Windows 95 (**draft wording**) |
+| `rdcuehcw.inf`, `rdcuehci.sys` | `95`, `nt3-4` | the USB 2.0 (EHCI) controller driver; its INF also binds UHCI and OHCI controllers on NT 3.1 to 4.0 and on Windows 95 |
 | `rdcucmw.inf`, `rdcucm.sys` | `95\cm`, `nt3-4\cm` | Thunderbolt and USB4, when the package carries the connection manager |
-| `rdcunetw.inf`, `rdcunet.sys` | `95\cm\tbnet`, `nt3-4\cm\tbnet` | USB4 networking through rdc-winwdm's NDIS host |
+| `rdcun95.inf`, `rdcun95.sys` | `95\cm\tbnet` | The Windows 95 native adapter |
+| `oemsetup.inf`, `rdcunet.sys` | `nt3-4\cm\tbnet` | The Windows NT 3.5 to 4.0 adapter |
+| `oemsetup.inf`, `rdcun31.sys` | `nt3-4\cm\tbnet\nt31` | The Windows NT 3.1 adapter |
 | `rdcuusbd.sys` | `95`, `nt3-4` | this project's `usbd.sys`, placed where the Windows has none |
 | `rdcuhdu.inf`, `rdcuhdu.sys`, `hidclass.sys` | `USBDRV\hid\95`, `USBDRV\hid\nt3-4` | the HID minidriver and its HID class stand-in, for a USB keyboard and mouse |
 | `rdcupg.dll`, `RDCUPFW.VXD` | `95` | the property-page provider and the safe-removal part, for Windows 95 Setup |
@@ -42,47 +44,25 @@ The package carries one folder for each of these families beside `98-me`, `nt-x8
 
 The class drivers (`rdcuhdu`, `rdcumsc` and `rdcuser` with `hidclass.sys`) are carried when the class-drivers build has made them. These INFs serve Windows 95 and NT 3.1 to 4.0 under rdc-winwdm.
 
-On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids (design record 0257; **draft wording**). The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
+On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids (design record 0257). The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
 
-For USB4 networking, install rdc-winwdm with its optional NDIS component
-first. Follow rdc-winwdm's `docs/using/ndis.md`: on NT, add the translator
-from OEMSETUP.INF with WKNDIS3 or WKNDIS31 in the network settings; on
-Windows 95, use WKNDIS95.INF when the translator wizard appears after
-the hosted network adapter starts. Select Thunderbolt networking when Setup asks, or run
-`RDCUINST.EXE /thunderbolt /tbnet` from the package's `tools\rdcuinst`
-folder. Setup installs `rdcunetw.inf` and `rdcunet.sys` only when networking
-is selected and writes `RdcUsbCmNet` as 1. `/notbnet` writes 0 and stops
-selecting the networking pair; an already installed pair stays recorded
-for uninstall. Restart to apply the choice. `/yes` keeps the current choice
-unless `/tbnet` or `/notbnet` is given; networking starts off on a new install.
+USB4 networking is off by default. See the adapter steps below for [Windows NT 3.1 to 4.0](#usb4-networking-on-windows-nt) and [Windows 95](#usb4-networking-on-windows-95). Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
 
-On NT the choice is retained under
-`Services\WDMHOST\Drivers\rdcucm\Parameters` and applied to the function
-IDs' `AddReg\<id>\Driver` keys for WDMHOST. On Windows 95 it is written
-as four binary bytes in the connection-manager devnode's driver key and
-retained in Setup's record for update. An existing machine-wide
-`RdcUsbCmNet` follows the choice too. With no connection-manager devnode
-on Windows 95, Setup saves the choice in the machine-wide key for a
-subsequently bound controller. `/defaults` keeps the networking choice.
-Setup records the miniport files and
-owned setting for update and uninstall; remove the native translator
-adapter separately using rdc-winwdm's instructions.
 
 ## Limits inherited from rdc-winwdm 1.2
 
-This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2, with the connection manager layout also read on a test kit of a later rdc-winwdm; this release does not wait for a later rdc-winwdm. **Draft wording** for the maintainers.
+This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2, with the connection manager layout also read on a test kit of a later rdc-winwdm; this release does not wait for a later rdc-winwdm.
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that rdc-winwdm's issue 0001 records is answered on Windows 95 OSR2 by one emulator reading; on the first release it is open. Issues 0002 to 0004 (Windows 95 OSR2 and the first release, on an emulator) are open too.
 - **WDM levels.** By default rdc-winwdm reports WDM 1.0 on Windows 95 and WDM 1.10 on NT 3.1 to 4.0; WDM 1.20 is reported only where the user chooses approximate WDM 1.20 in rdc-winwdm's Setup. Some drivers need that option to load. Full WDM 6.0 compatibility is open: which drivers load depends on the services rdc-winwdm has implemented.
 - **The Windows 95 gateway is limited.** `METHOD_NEITHER` and overlapped controls are refused, `ReadFile` and `WriteFile` do not reach a hosted driver, a buffer is at most 256 KB, at most 8 controls run at once and a control not completed in 30 seconds is cancelled.
 - **Audio.** The class modules `PORTCLS.SYS` and `KS.SYS` on native NT leave open the PortCls wave and topology ports and adapter registration, and hardware playback on NT before WDM; hosted PortCls on Windows 95 needs the loader's second stage that rdc-winwdm lists. Use USB audio and MIDI only where rdc-winwdm's own pages say it works.
 - **Cameras and capture.** Hosted KS provides AVStream capture only for selected x86 Windows XP minidrivers on NT, and the Windows 95 images refuse the video operations of rdc-winwdm's kit.
-- **Wireless networking.** rdc-winwdm's WPA and WPA2 supplicant does WPA-PSK and WPA2-PSK, besides open and WEP networks: no WPA-Enterprise and no WPA3-only network. Where CryptoAPI is absent (NT 3.x and Windows 95 without it) its random values come from a fallback that credits no entropy, which the maintainers accepted so that WPA and WPA2 work there at all.
 - **Large pings on Windows 95 OSR2.** With a hosted CDC-ECM adapter, one or more requests in a burst of 100 pings with 8000-byte payloads can time out before the adapter is unplugged and reconnected.
 - **Suspend on Windows 95.** Normal APM suspend can stall under an emulator with an APM BIOS and emulated VGA, with or without rdc-winwdm (rdc-winwdm's issue 0003).
-- **WINUSB and hosted drivers together.** Installing, enabling or starting WINUSB while hosted drivers drive controllers can give a controller to both stacks. Do not install this package beside WINUSB (USBNT, USBWIN): both drive the USB controllers directly; uninstall it first (**draft wording**). Setup does not check for it on these systems.
+- **WINUSB and hosted drivers together.** Installing, enabling or starting WINUSB while hosted drivers drive controllers can give a controller to both stacks. Do not install this package beside WINUSB (USBNT, USBWIN): both drive the USB controllers directly; uninstall it first. Setup does not check for it on these systems.
 - **Drivers stay loaded on NT 3.1 to 4.0.** After the last device on a controller is removed, rdc-winwdm 1.2 keeps the driver image loaded instead of unloading it; the next plug starts it again without reloading. This is rdc-winwdm 1.2's behaviour, inherited, and does not affect use.
-- **NT 3.5 and NT 3.51 stop in the boot loader after a start in which a driver left a volatile registry key under `Services` (draft wording).** The loader of these two systems cannot start when the SYSTEM registry file records a volatile subkey of the `Services` key: it stops before the kernel, at "OS Loader" with a page fault, on the next start after the one that made the key; Last Known Good does not help, as it runs after the loader. It is not a limit on the size of the registry file (files of up to 16 MB start). The cause in 0.1.4.0's earlier readings was the hosted storage driver `rdcumsc.sys` of the older function-driver release, which made the volatile key `Services\RdcUsbDiskClassAlias`; the `rdcumsc.sys` that 0.1.4.0 ships makes that key under `HKLM\HARDWARE`, which the loader never reads, so a fresh 0.1.4.0 install does not trigger the stop. A system on which a package with the older `rdcumsc.sys` was installed and started once may already hold the volatile count in its SYSTEM file and stop at its next start; install 0.1.4.0 before the older driver runs (before the first start in which it loads a disk class), or repair the file offline (rdc-winwdm's test record `nt35-volatile-services-key.md` shows the count that is to be zero). Any other driver that makes a volatile key under `Services` stops these two systems the same way. Windows NT 3.1 and NT 4.0 are not affected.
+- **NT 3.5 and NT 3.51 stop in the boot loader after a start in which a driver left a volatile registry key under `Services`.** The loader of these two systems cannot start when the SYSTEM registry file records a volatile subkey of the `Services` key: it stops before the kernel, at "OS Loader" with a page fault, on the next start after the one that made the key; Last Known Good does not help, as it runs after the loader. It is not a limit on the size of the registry file (files of up to 16 MB start). The cause in 0.1.4.0's earlier readings was the hosted storage driver `rdcumsc.sys` of the older function-driver release, which made the volatile key `Services\RdcUsbDiskClassAlias`; the `rdcumsc.sys` that 0.1.4.0 ships makes that key under `HKLM\HARDWARE`, which the loader never reads, so a fresh 0.1.4.0 install does not trigger the stop. A system on which a package with the older `rdcumsc.sys` was installed and started once may already hold the volatile count in its SYSTEM file and stop at its next start; install 0.1.4.0 before the older driver runs (before the first start in which it loads a disk class), or repair the file offline (rdc-winwdm's test record `nt35-volatile-services-key.md` shows the count that is to be zero). Any other driver that makes a volatile key under `Services` stops these two systems the same way. Windows NT 3.1 and NT 4.0 are not affected.
 - **The OSR 2.1 USB supplement.** On Windows 95 with the OSR 2.1 USB supplement Setup stops before any change and leaves the supplement serving every controller ([controller coexistence](controller-coexistence.md)).
 
 Where a limit above is an open issue of rdc-winwdm, it stays open there; this package does not work around it.
@@ -94,7 +74,7 @@ The same package folder serves all of these Windows; the installer offers the sa
 | | Windows 95 | NT 3.1 and 3.5 | NT 3.51 and 4.0 |
 |---|---|---|---|
 | USB 3 (xHCI), USB 2 (EHCI), UHCI and OHCI controllers | yes | yes | yes |
-| Thunderbolt and USB4, and USB4 networking | yes | yes | yes |
+| Thunderbolt and USB4 connection manager | yes | yes | yes |
 | Keyboard and mouse | yes | yes | yes |
 | USB disks | yes | yes | yes |
 | USB serial adapters | yes | yes | yes |
@@ -194,6 +174,16 @@ After the console's question (or `/yes` for a script), the install:
 
 `/uninstall` removes what this route wrote, after the word REMOVE (`/yes` for a script), and asks for a restart where one is needed. `/devices` and `/eject` are refused before any change on these systems. `/set` writes the machine-wide settings described below.
 
+If Setup fails after removing the hosted Thunderbolt network driver, run Setup again to finish staging the native adapter.
+
+### USB4 networking on Windows NT
+
+1. Run Setup with `/thunderbolt /tbnet`. Note the staged `tbnet` folder shown by Setup. On NT 3.1, Setup takes the pair from `nt3-4\cm\tbnet\nt31` in the package.
+
+   /tbnet without /thunderbolt requires an installed connection manager. Setup updates it from the package.
+2. In Control Panel, open Network, select Adapters, then Add and Have Disk. Open the staged folder and select the RDC adapter. Restart Windows when asked.
+3. To remove the adapter, return to Network, Adapters, select the RDC adapter and choose Remove. Restart Windows when asked, then run Setup's uninstall or use `/notbnet` to turn networking off and leave the staged files in place.
+
 ### USB audio and MIDI on NT
 
 In the console installer, choose **USB audio and MIDI** or run
@@ -202,11 +192,11 @@ In the console installer, choose **USB audio and MIDI** or run
 for the current install or update. Restart Windows after installation.
 
 Use an rdc-winwdm kit with the hosted MIDI support from its design
-record 0049. In the kit's HOST folder, run `HOSTCTL wave install` for
-audio and `HOSTCTL midi install` for MIDI. On NT 3.1, wave registration
-saves an existing primary wave driver, and MIDI registration requires
-a free primary MIDI slot. Reopen the application to select a hosted
-device.
+record 0049. From `nt3-4\host\` in the 1.4 kit or `HOST\` in earlier
+kits, run `HOSTCTL wave install` for audio and `HOSTCTL midi install`
+for MIDI. On NT 3.1, wave registration saves an existing primary wave
+driver, and MIDI registration requires a free primary MIDI slot.
+Reopen the application to select a hosted device.
 
 RDC USB uninstall uses its install record to remove the hosted USB
 drivers and staged INFs. Without a readable record, Setup leaves the
@@ -235,7 +225,12 @@ With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL
 - It keeps a record of the install, `RDCUW95.REC` in the Windows folder, and asks for a restart where one is needed.
 - `/uninstall` removes the controllers the record names, the INFs Setup placed, the images and this project's `usbd.sys`; Windows finds each controller again at its next start.
 
-The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model (design record 0257; **draft wording**).
+The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model (design record 0257).
+
+### USB4 networking on Windows 95
+
+1. Run Setup with `/thunderbolt /tbnet` and restart Windows. The Net-class INF binds the adapter when Windows finds it. If Windows asks for the INF, point it to `95\cm\tbnet\rdcun95.inf` in the package.
+2. To remove the adapter, run Setup with `/notbnet` and restart Windows. This turns networking off and leaves the staged files in place. If the adapter is still listed in Control Panel, Network, select it and choose Remove.
 
 ### USB audio and MIDI on Windows 95
 
@@ -248,7 +243,8 @@ PortCls library. They use the settings and defaults in the NT audio
 and MIDI section above.
 
 For WinMM playback, capture and MIDI on Windows 95, see the external
-rdc-winwdm kit's hosted WinMM instructions. Its desktop Setup stages
+rdc-winwdm kit's hosted WinMM instructions. The kit has `HOSTCTL.EXE` in
+`95\` in 1.4 and `HOST\` in earlier kits. Its desktop Setup stages
 WDMWAV16.DRV and its MEDIA INF in the kit's AUDIO folder. The kit manages
 the shared WinMM registration and its removal. RDC Setup's `/uninstall`
 removes its own recorded audio and MIDI files where their bytes still
@@ -262,15 +258,9 @@ Setup stops, says what it found and changes nothing where:
 - a read of the system fails, or another Setup is running;
 - Windows 95 has the OSR 2.1 USB supplement, found by `NTKERN.VXD` in the Windows folder's `SYSTEM\VMM32`: the message says the supplement is installed and this package's drivers are not installed beside it yet. The supplement's own USB drivers keep working;
 
-Setup does not check for WINUSB on these systems: do not install this package beside WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0, as both drive the USB controllers directly; uninstall it first (**draft wording**). A WINUSB installed after this package is not noticed either ([what stops the installer](controller-coexistence.md#what-stops-the-installer)).
+Setup does not check for WINUSB on these systems: do not install this package beside WINUSB (USBNT, USBWIN) on Windows 95 or NT 3.1 to 4.0, as both drive the USB controllers directly; uninstall it first. A WINUSB installed after this package is not noticed either ([what stops the installer](controller-coexistence.md#what-stops-the-installer)).
 
 ## Settings
-
-The common connection-manager settings, such as `/set RdcUsbCmMode=1`
-and `/set RdcUsbCmNetE2E=1`, are accepted on Windows 95 as on NT. The
-system-specific connection-manager settings keep their existing restrictions.
-`RdcUsbCmNet` itself is controlled separately: `/set RdcUsbCmNet` is refused
-on every route. Follow the networking instructions above to enable it.
 
 The drivers here are `rdcuxhci.sys`, `rdcuehci.sys` and, when the package carries it, `rdcucm.sys`. Their settings are the `RdcUsb` values [Settings of the USB 3 controller driver](settings.md) documents, under the same names; that page gives each one's meaning, range and default. Setup writes the values the INFs carry; on Windows 95, whose setup has no `DWORD` type, each as four bytes of binary, the lowest byte first, which the drivers read as the `DWORD`.
 

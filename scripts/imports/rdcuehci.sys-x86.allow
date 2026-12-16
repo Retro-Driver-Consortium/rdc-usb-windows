@@ -91,6 +91,8 @@ ntoskrnl.exe!IoAcquireCancelSpinLock     all   the user-mode door: a forwarded o
 ntoskrnl.exe!IoAllocateIrp               all   the door's own request carrying a forwarded descriptor URB to usbdi.c (design record 0020, section 6.3); the PCI PDO configuration write request; 98 FE: ntkern.vxd
 ntoskrnl.exe!IoAttachDeviceToDeviceStack all   AddDevice; 98 FE: ntkern.vxd
 ntoskrnl.exe!IoCancelIrp                 all   that request cancelled by the outer request's cancel, the cleanup, a remove or the timeout (design record 0020, section 6.3); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoConnectInterrupt           all   connect a translated interrupt line (design record 0023, section 13); 98 FE: ntkern.vxd
+ntoskrnl.exe!IoDisconnectInterrupt        all   disconnect and wait out the interrupt handler (design record 0023, section 13); 98 FE: ntkern.vxd
 ntoskrnl.exe!IoCreateDevice              all   AddDevice; the root hub's PDO; 98 FE: ntkern.vxd
 ntoskrnl.exe!IoCreateSymbolicLink        all   the user-mode door: the controller's, the root hub's and each hub's \DosDevices names (design record 0020, section 3); 98 FE: ntkern.vxd
 ntoskrnl.exe!IoDeleteDevice              all   the remove of each device; 98 FE: ntkern.vxd
@@ -119,6 +121,7 @@ ntoskrnl.exe!KeQueryTimeIncrement        all   RdcuSvcClockMs: the length of a t
 ntoskrnl.exe!KeSetEvent                  all   RdcuSvcEventSet, RdcuSvcKick and RdcuSvcWakeWork, the core's mutex; signal PCI PDO write completion; 98 FE: ntkern.vxd
 ntoskrnl.exe!KeSetTimer                  all   the timer's poll and the qemu flavour's watch of the worker, each one-shot timer armed again by each run of its DPC (design record 0023, section 6; roadmap question 580); 98 FE: vwin32.vxd
 ntoskrnl.exe!KeTickCount                 all   RdcuSvcClockMs: the tick count, a variable read through its import slot; the function KeQueryTickCount is registered by no Windows 98 (design record 0015, section 3.3); 98 FE: vtd.vxd
+ntoskrnl.exe!KeSynchronizeExecution       all   exclude a handler during the core step or before sleep (design record 0023, section 13); 98 FE: ntkern.vxd
 ntoskrnl.exe!KeWaitForSingleObject       all   RdcuSvcEventWait, the worker's wait, the core's mutex, the forwarded start, the unload's wait for the worker; wait within the PCI PDO write deadline; 98 FE: ntkern.vxd
 ntoskrnl.exe!memmove                     all   RtlMoveMemory on x86: usbdi.c's list of functions to plan; 98 FE: ntkern.vxd
 ntoskrnl.exe!MmAllocateContiguousMemory  all   RdcuSvcDmaAlloc: contiguous memory below 4 GB (roadmap question 187); 98 FE: ntkern.vxd

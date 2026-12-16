@@ -14,7 +14,11 @@
 #include "rdcu_pfw_vmm.h"
 #include "rdcu_pfw_scan.h"
 
+#ifdef RDCU95_HOST_TEST
+void PfwControl(void);
+#else
 void __declspec(naked) PfwControl(void);
+#endif
 
 extern PFW_DDB RDCUPFW_DDB;
 extern PFW_RESULT PfwRes;

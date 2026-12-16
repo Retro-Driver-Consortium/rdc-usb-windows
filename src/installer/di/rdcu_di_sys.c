@@ -13,7 +13,8 @@
  * DiCallClassInstaller, with DI_NODI_DEFAULTACTION left clear so the
  * engine's default (DiSelectBestCompatDrv, DiInstallDevice,
  * DiRemoveDevice) runs when the class installer answers ERR_DI_DO_DEFAULT
- * or there is none. Never DI_FORCECOPY or DI_DONOTCALLCONFIGMG, and
+ * or there is none. Never DI_FORCECOPY; DI_DONOTCALLCONFIGMG only for a
+ * Windows 95 install job whose FLAGS line says nocm (record 0057), and
  * DI_NOFILECOPY only for a job whose FLAGS line says nocopy (record 27
  * decision H4, task 45.38); never a registry write. The one call outside
  * SETUPX is pciread's read of a PCI class through the configuration
@@ -387,6 +388,20 @@ void di_sys_install(DI_RUN *run, const DI_CMD *cmd, HWND hwnd)
             di_call(run, "CtlSetLddPath", dir, err);
             ldd_saved = 1;
         }
+    }
+
+    /*
+     * Both the Windows 95 and 98 SE DDK inc16\setupx.h define
+     * DI_DONOTCALLCONFIGMG (0x00020000) and DI_NEEDREBOOT (0x00000100).
+     * The installer asks for it on Windows 95 for a controller that
+     * already has a driver: without it, DiInstallDevice stops, removes and
+     * re-adds the PCI devnode, and Windows 95 then gives the function a
+     * new memory range, which can lie inside system memory
+     * (record 0057). The new driver takes over at the
+     * restart DI_NEEDREBOOT asks for, from the firmware's range.
+     */
+    if (cmd->flags & DI_FLAG_NOCM) {
+        lpdi->Flags |= DI_DONOTCALLCONFIGMG | DI_NEEDREBOOT;
     }
 
     err = DiCallClassInstaller(DIF_INSTALLDEVICE, lpdi);

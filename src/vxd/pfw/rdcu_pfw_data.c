@@ -12,10 +12,15 @@
  */
 
 #include "rdcu_pfw.h"
+#include "rdcu_pfw_mbox.h"
+#ifdef RDCU95_HOST_TEST
+#include "../../include/rdcu_version.h"
+#else
 #include "../rdcu_version.h"
 
 /* The export the .def names (RDCUPFW_DDB @1), undecorated. */
 #pragma aux RDCUPFW_DDB "*";
+#endif
 
 PFW_DDB RDCUPFW_DDB = {
     0, PFW_DDK_VERSION, PFW_UNDEFINED_DEVICE_ID,
@@ -23,7 +28,7 @@ PFW_DDB RDCUPFW_DDB = {
     { 'R', 'D', 'C', 'U', 'P', 'F', 'W', ' ' },
     PFW_INIT_ORDER,
     (unsigned long)PfwControl, 0, 0, 0, 0,
-    0, 0, 0, 0,
+    (unsigned long)&PfwMailbox, 0, 0, 0,
     PFW_DDB_PREV, sizeof(PFW_DDB),
     PFW_DDB_RSV1, PFW_DDB_RSV2, PFW_DDB_RSV3
 };

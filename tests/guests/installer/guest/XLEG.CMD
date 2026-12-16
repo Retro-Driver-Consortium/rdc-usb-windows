@@ -111,7 +111,9 @@ call :list two-xhci /xhci
 set "XSZ=0"
 for /f %%s in ('%XI% size "%XSL%"') do set "XSZ=%%s"
 if "%XSZ%"=="-1" set "XSZ=0"
-call :inst install /notray
+set "UASOPT="
+if exist %XC%:\UASCOPY.VBS set "UASOPT=/uas"
+call :inst install /notray %UASOPT%
 if not exist %XC%:\XHCI.TXT goto inst1d
 ping -n 31 127.0.0.1 >NUL 2>&1
 call :state default
@@ -182,6 +184,8 @@ ping -n 61 127.0.0.1 >NUL 2>&1
 call :kbd kbd
 echo R WANT plug stick>COM1
 call :stick stick1 300 RAND1.BIN
+if exist %XC%:\UASCOPY.VBS echo R WANT install-uas>COM1
+if exist %XC%:\UASCOPY.VBS cscript //nologo %XC%:\UASCOPY.VBS %XC%: R RDATA %XF% >COM1
 "%XT%" show "USB\VID_" >%XL%\SHOW.TXT 2>&1
 call :send usb-read %XL%\SHOW.TXT
 "%XT%" show "USBSTOR\DISK" >%XL%\SHOW.TXT 2>&1

@@ -109,6 +109,8 @@ HKR,,RdcUsbOhciOutPackets,0x00010003,0
 ; (function-drivers record 0057; design record 0079, section 8).
 HKR,,RdcUsbForceBulkOnly,0x00010003,0
 HKR,,RdcUsbBulkOnlyOwnId,0x00010003,1
+; RdcUsbInterruptMode 0 selects the default for the controller type.
+HKR,,RdcUsbInterruptMode,0x00010003,0
 
 ; [Ehci.Settings.AddReg] as Windows 95 reads it, for the [Ehci.Dev] above;
 ; Windows 95's setup has no DWORD type: it would write 0x00010003,1 as
@@ -125,6 +127,8 @@ HKR,,RdcUsbHubMultiTt,3,00,00,00,00
 HKR,,RdcUsbOhciOutPackets,3,00,00,00,00
 HKR,,RdcUsbForceBulkOnly,3,00,00,00,00
 HKR,,RdcUsbBulkOnlyOwnId,3,01,00,00,00
+; RdcUsbInterruptMode 0 selects the default for the controller type.
+HKR,,RdcUsbInterruptMode,3,00,00,00,00
 
 [RootHub.Dev]
 AddReg=Child.Load,Hub.Page

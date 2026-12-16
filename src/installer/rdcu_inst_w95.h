@@ -198,6 +198,9 @@ int inst_w95_slot(int type);
  * boxes and switches are unchanged; include is the Thunderbolt choice. */
 int inst_w95_cm_plan(W95_CTL *c, int n, int include, STK_BOX *box);
 
+/* Defer an already served controller to the next boot (record 0057). */
+int inst_w95_nocm(const W95_CTL *c);
+
 /* Whether a controller's install job passes nocopy, decided as the jobs
  * run (inst_di_nocopy): only after a job of the same INF (xHCI's, or the
  * one of EHCI, UHCI and OHCI, or the connection manager) has installed, so that its files are in
@@ -360,7 +363,7 @@ typedef struct W95_REC {
                                and the images the uninstall takes away    */
     char SumName[W95_SUM_MAX][16];
     char SumHash[W95_SUM_MAX][65];
-    int NetSet;             /* NET line: networking choice retained     */
+    int NetSet;             /* Legacy NET line read for upgrade cleanup */
     int Net;
     int Usbd;               /* usbd.sys written by this install          */
     char UsbdPath[260];

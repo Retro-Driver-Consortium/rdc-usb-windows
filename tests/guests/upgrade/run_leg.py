@@ -32,7 +32,8 @@ import pad_xusb
 from judge import (assess, driver_hashes, exit_for, flake_proved, guest_shutdown,
                    judge_leg, serial)
 from package_input import Package, archive_matches, certificate_thumbprint, file_sha, package_problem
-from profiles import INSTALL_FOLDER, disks, drivers, previous_bindings, previous_bind_command, setup_options
+from profiles import (INSTALL_FOLDER, disks, drivers, previous_bindings, previous_bind_command,
+                      previous_route, setup_options)
 from qmp_events import shutdown_event, watch_shutdown
 from wizard import XPWatcher
 
@@ -252,8 +253,10 @@ class Reading:
                  "[HKEY_LOCAL_MACHINE" + chr(92) + "Software" + chr(92) + "Microsoft" + chr(92) + "Windows" + chr(92) +
                  "CurrentVersion" + chr(92) + "Setup]" + chr(13) + chr(10) +
                  '"SourcePath"="F:' + chr(92) + chr(92) + 'WIN98' + chr(92) + chr(92) + '"' + chr(13) + chr(10)).encode("ascii"))
+        with Package(self.work / "previous.zip") as package:
+            rows = previous_bindings(self.leg["id"], package)
         if self.nine and self.cd:
-            for number, row in enumerate(previous_bindings(self.leg["id"])):
+            for number, row in enumerate(rows):
                 if row.role in ("serial", "gamepad"):
                     folder = "D:" + chr(92) + "PREV" + chr(92) + row.inf.replace("/", chr(92)).rpartition(chr(92))[0]
                     (self.media / f"SRC{number}.REG").write_bytes(
@@ -268,7 +271,7 @@ class Reading:
         if self.nine and (self.a.inputs / "wizard-control.flag").is_file():
             merged = self.media / "W"
             merged.mkdir()
-            for row in previous_bindings(self.leg["id"]):
+            for row in rows:
                 if row.role in ("serial", "gamepad"):
                     folder = (self.media / "PREV").joinpath(*row.inf.split("/")[:-1])
                     for source in folder.iterdir():
@@ -705,6 +708,10 @@ class Reading:
     def setup(self, phase):
         previous = phase == "previous"
         label = "PREV" if previous else "CAND"
+        options = setup_options(self.leg["id"], previous)
+        if previous and self.leg["id"] == "98se-upg" and not (self.a.inputs / "wizard-control.flag").is_file():
+            with Package(self.work / "previous.zip") as package:
+                options = setup_options(self.leg["id"], previous, package)
         exe = "RDCUIN64.EXE" if self.wide else "RDCUINST.EXE"
         recipe = ["sleep 90" if self.guest == "xp" else "sleep 45"]
         if not previous:
@@ -716,7 +723,7 @@ class Reading:
             f"cwd {label}",
             fr"exec {label}.OUT @:\{label}\TOOLS\RDCUINST\{exe} " +
             f"/dir {'98-me' if self.nine else 'nt-x64' if self.wide else 'nt-x86'} " +
-            setup_options(self.leg["id"], previous) + fr" /log C:\{label}.LOG",
+            options + fr" /log C:\{label}.LOG",
             fr"save {label}.LOG C:\{label}.LOG",
         ]
         if self.nine:
@@ -810,12 +817,14 @@ class Reading:
         with Package(self.work / "previous.zip") as previous:
             # What the previous release ships decides what is expected to bind.
             rows = previous_bindings(self.leg["id"], previous)
+            route = previous_route(self.leg["id"], previous)
+        self.result["previous_route"] = route
         if rows and self.nine and (self.a.inputs / "wizard-control.flag").is_file():
             # Control for the bind errors: the same devices through the system's own Add New Hardware
             # wizard, pointed at one folder holding the previous INFs and images (no probe bind).
             self.wizard_control(rows)
             return
-        if rows:
+        if rows and route != "setup-binds":
             recipe = ["sleep 60"]
             if self.nine and self.cd:
                 # What SourcePath was, kept as evidence, and then the CD.

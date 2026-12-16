@@ -338,7 +338,7 @@ static void test_system(void)
     };
     const unsigned long common = WWO_XHCI | WWO_EHCI | WWO_CM | WWO_USBD | WWO_HID |
                                  WWO_MSC | WWO_SERIAL | WWO_PRINTER | WWO_AUDIO |
-                                 WWO_USB4NET | WWO_CONSOLE;
+                                 WWO_CONSOLE;
     unsigned i;
     int id;
     char line[64];

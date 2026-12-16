@@ -202,6 +202,7 @@ typedef struct _RDCU_EHCI_EXT {
                                            for a UHCI the one at 20h
                                            (question 293; design record
                                            0052, section 5.8) */
+    BOOLEAN             StartHeaderValid;
     ULONG               StartCmd;       /* the command register at the start */
     ULONG               PmCap;          /* its power management capability's
                                            offset, 0 none */
@@ -214,6 +215,38 @@ typedef struct _RDCU_EHCI_EXT {
                                            before any start (RDCU_START.PciCommand) */
     BOOLEAN             FirstCmdValid;
     UCHAR               Pad3[3];
+    ULONG               SfrAttempts;    /* failed starts of this FDO in a
+                                           row, for the start-failure
+                                           record (design record 0261) */
+    /* Grant and policy survive a lost sleep. CoreMutex serializes the
+       interrupt object's use and teardown outside the ISR. */
+    BOOLEAN             IntGranted;
+    BOOLEAN             IntMessage;
+    ULONG               IntVector;
+    KIRQL               IntIrql;
+    KAFFINITY           IntAffinity;
+    KINTERRUPT_MODE     IntMode;
+    BOOLEAN             IntShared;
+    ULONG               IrqPreference;
+    PKINTERRUPT         Interrupt;
+    volatile LONG       IntArmed;       /* opened at BEFORE_ENABLE, closed before disconnect */
+    RDCU_CTL           *IntCtl;         /* published before connect, cleared after disconnect */
+    volatile LONG       IntClaims;
+    ULONG               IntLookMs;
+    ULONG               IntContainmentMs;
+    ULONG               IntSampleMs;
+    ULONG               IntSampleClaims;
+    RDCU_EHCI_IRQ_STALE IntStale;
+    BOOLEAN             IntPowerBusy;   /* the core can stop inside a power entry */
+    BOOLEAN             IntSilent;      /* silent-line observation already logged */
+    BOOLEAN             IntDxDropped;   /* Reapply line policy after a successful D0 */
+    BOOLEAN             IntRestoreOwed;  /* Explicit LINE restoration after power return */
+    BOOLEAN             IntSnapshotFailed;
+    BOOLEAN             IntContainmentDeferred;
+    volatile LONG       IntPolled;      /* the core has handed delivery back to polling */
+    ULONG               SfrIntFlags;    /* grant saved for deferred CoreAdd */
+    ULONG               SfrIntLevel;    /* raw level or message count */
+    ULONG               SfrIntVector;   /* translated vector */
     PIRP                SysIrp;         /* the system request held */
     PIRP                DevIrp;         /* the device request pended */
     LONG                SysPath;        /* RDCU_EHCI_PATH_* of each */
@@ -364,6 +397,7 @@ void    RdcuEhciDoorInit(BOOLEAN OnNt);
 void    RdcuEhciDoorFdoInit(PRDCU_EHCI_EXT Ext);
 NTSTATUS RdcuEhciDoorCtrlName(ULONG Serial, PUNICODE_STRING Name, PWCHAR Buf, ULONG Cap);
 void    RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT Ext);
+void    RdcuEhciDoorCtrlFailed(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorCtrlStop(PRDCU_EHCI_EXT Ext);
 void    RdcuEhciDoorCtrlRemove(PRDCU_EHCI_EXT Ext);
 NTSTATUS RdcuEhciDoorHubStart(PRDCU_EHCI_EXT Ext);
@@ -398,6 +432,7 @@ extern PDRIVER_OBJECT RdcuEhciDriver;
 extern LONG RdcuEhciJobs;
 /* The worker thread's wake (RdcuSvcKick, RdcuSvcWakeWork). */
 extern KEVENT RdcuEhciWorkerEvent;
+extern volatile LONG RdcuEhciWorkerWakeOwed;
 
 int     RdcuEhciOsInit(void);
 /* The settings read again for a starting controller (each from its driver
@@ -405,6 +440,15 @@ int     RdcuEhciOsInit(void);
    where absent; a starting controller's table of RDCU_START.Settings
    from them. IRQL: PASSIVE_LEVEL; the core's mutex held. */
 void    RdcuEhciOsReadConfig(PDEVICE_OBJECT Pdo);
+/* The start-failure record, RdcUsbStartFailure, in the controller's
+   driver key (design record 0261): Step a RDCU_SFR_STEP_* of
+   src/include/rdcu_sfr.h, written with Status and Detail and Win, the
+   register window the start picked or refused (NULL none);
+   RDCU_SFR_STEP_NONE writes the cleared record, and only over a failure
+   record. IRQL: PASSIVE_LEVEL; no spin lock held (registry calls); the
+   core's mutex may be held, as for the settings' read. */
+void    RdcuEhciOsStartRecord(PRDCU_EHCI_EXT Ext, ULONG Step, ULONG Status, ULONG Detail,
+                              const RDCU_EHCI_RES *Win);
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
 /* Last configuration read; IRQL: PASSIVE_LEVEL; CoreMutex held. */
 extern ULONG RdcuEhciQemuTakeOverHold;
@@ -417,7 +461,9 @@ ULONG   RdcuEhciOsSetting(const char *Name, ULONG Default);
    read once at a controller's start and logged once where it is 1.
    IRQL: PASSIVE_LEVEL; the core's mutex held. */
 void    RdcuEhciOsReadOwn(void);
+/* IRQL: PASSIVE_LEVEL; no lock held. */
 ULONG   RdcuEhciOsInitState(void);
+ULONG   RdcuEhciOsIrqPreference(ULONG Type);
 void    RdcuEhciOsStartSettings(struct RdcuHost *Host);
 /* RdcuSvcClockMs's resolution, whole milliseconds rounded up. IRQL: any. */
 ULONG   RdcuEhciClockResolutionMs(void);
