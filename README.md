@@ -114,7 +114,7 @@ On Vista and 7, F8 "Disable Driver Signature Enforcement" loads the drivers for 
 
 For text-mode Setup and the Recovery Console, use the F6 floppy:
 
-1. Write the image to a floppy disk. For 32-bit Windows, then copy to the root of the floppy the four files from your Windows CD that [the F6 floppy](docs/using/integration.md#the-f6-floppy) lists.
+1. Write the image to a floppy disk. For 32-bit Windows, then copy these four files from the `I386` folder of the Windows 2000 or XP CD you are installing to the root of the floppy: `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` and `USBSTOR.SY_` ([the F6 floppy](docs/using/integration.md#the-f6-floppy)).
 2. Press F6 at the start of Setup.
 
 The 32-bit floppy offers two choices. Both load the same USB 3 controller driver.
