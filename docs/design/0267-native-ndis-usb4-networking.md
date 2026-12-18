@@ -825,6 +825,93 @@ timeout alone does not make the slot available. Host cases cover a queued
 TxDone, a DPC already delivering it, revoke during apply, the previous
 Open's Close across START, and retry after a timed-out or skipped pass.
 
+#### 4.2.2 Serialized receive ownership at halt
+
+The XP DDK pages NdisMIndicateReceivePacket, MiniportReturnPacket and
+NDIS_GET_PACKET_STATUS describe the two ownership rules. After a serialized
+SUCCESS indication, SUCCESS on return gives the packet back immediately
+and PENDING defers its return to MiniportReturnPacket. A deserialized
+SUCCESS indication always gets MiniportReturnPacket. For both modes,
+RESOURCES gives the packet back at the end of the indication without
+a callback. The deserialized path decides from the status it supplied.
+
+The high-pool SUCCESS path on 98 FE left implicitly returned packets
+counted in RxOut, so the halt waited for a callback NDIS would never make.
+Use RESOURCES for every serialized indication and reclaim the packet
+with NetReturnPacket as soon as the call returns. Whether to reclaim follows
+from the status the driver supplied, as on the deserialized path, so the
+status is not read back and there is no receive return to wait for. NDIS then
+gives the data to the protocols through ProtocolReceive (XP DDK, "Indicating
+Receive Packets with NdisM(Co)IndicateReceivePacket" and "ProtocolReceive"),
+and a protocol that accepts the data copies what it needs during the
+indication, which is the cost.
+
+With VMM 4.10 and an unread build, use RESOURCES for every receive and
+reclaim it on return from the indication. The fallback keeps the
+NDIS_ATTRIBUTE_DESERIALIZE registration and leaves the serialized media
+and power paths inactive. Link changes are indicated from the CM
+callback, and the D3 disconnect and D0/D3 power OID completions are
+indicated by the worker. The miniport timer still handles deferred
+receives, sends and resets on 9x. It does not coalesce or order media
+and power with those upcalls, stop delivery at the serialized D3
+completion, or use the serialized drain and rearm rules for queued
+media, power or stopped work. If rdcucm's own version read fails,
+CmWin98Fe stays clear and normal PnP mode still requires PDO START
+before Open. Other deserialized starts keep the existing low-pool
+threshold and order.
+
+NetSendPackets marks each send PENDING, and the timer completes queued
+sends with NdisMSendComplete and the reset with NdisMResetComplete.
+The worker handles the pended power request and queues its timer
+completion with NdisMSetInformationComplete. None needs a packet return.
+Halt wakes and joins the worker, closes CM, drains sends, and quiesces
+and cancels both upcall timers. Worker exit, active sends and timer
+quiescence have no timeout if their work stops making progress. Host
+tests cover the serialized pool, the halt's receive count after the timer
+has run, deserialized returns, and a split frame through the upcall routine.
+The timer's quiescence and the first edition's scheduling are for the guest
+readings.
+
+Found in the same pass by reading, older than this change and not changed
+here; no reading has shown either
+([issue 0108](../issues/0108-ndis5-reset-while-asleep-and-link-before-wake.md)):
+
+- a MiniportReset that NDIS makes while the upcall queue is stopped for D3
+  pends until the queue is started again (D0, the halt, or a further sleep
+  request if one is dispatched), on 98 SE and Me also;
+- on the first edition a link up during D0 can be indicated before the power
+  request is completed. The XP DDK's page for OID_PNP_SET_POWER asks for an
+  immediate SUCCESS, while this driver pends it as its general page for
+  MiniportSetInformation allows.
+
+#### 4.2.3 Reading the version through VMM
+
+The VMM registry services can change EAX, ECX and EDX. The inline assembly of
+RdcuRead9xVersion did not show the compiler that ECX and EDX change, so both
+x86 flavours of rdcunet.sys and rdcucm.sys compared the saved _RegOpenKey
+result with a zero kept in ECX across the dynalink. A nonzero ECX made a
+successful open look like a failure: the build stayed unread and the key open.
+Before the fix, the build was read in every adapter start during Windows
+startup and stayed unread in every start after startup on the emulator guests:
+xdpepoch-crit3-01 through xdpepoch-crit3-04 (98 first edition, install start on
+all eight guests and the start after disable and enable where reached),
+xdpepoch-fixreg-98se-1 and xdpepoch-restart-98se-2 through xdpepoch-restart-98se-4
+(98 SE), and xdpepoch-restart-me-1 and xdpepoch-fixreg-me-1 (Me).
+The probe with saved registers read "4.10.2222" in xdpepoch-vprobe-se-1
+(98 SE) and build 1998 in xdpepoch-vprobe-fe-1 (98 first edition), in both
+emulator guests at the install start of each pair.
+
+In a separate 98 FE reading before the fix, the failed read made the
+miniport register deserialized, leaving the serialized media and power paths
+inactive. The early Open still followed the decision rdcucm made at its own
+load, and the data upcalls were still deferred.
+
+The general registers are saved around each VMM dynalink of the version read,
+and the result is taken from EAX before they are restored. A new dynalink in
+compiled code saves the general registers across the call, and a wrapper that
+returns a service output in a register goes into the check's list of reviewed
+calls.
+
 ### 4.3 95 (and the 98 FE fallback): the `RDCUPFW.VXD` mailbox
 
 The 95 miniport is an `NDIS.VXD`-loaded PE image that can import `NDIS.SYS`
@@ -917,8 +1004,9 @@ rdcucm device extensions in both flavours and architectures.
 
   The publisher caches the completed RDCUPFW lookup for the NHI's
   lifetime and logs cm.net.mbox.none once if the mailbox is absent or
-  incompatible. Thunk allocation failure leaves lookup pending for a
-  later pass, at intervals of at least 250 ms, and has its own one-shot
+  incompatible. Design record 0275 adds cm.net.mbox.why immediately after
+  it with the lookup failure code. Thunk allocation failure leaves lookup
+  pending for a later pass, at intervals of at least 250 ms, and has its own one-shot
   diagnostic. If a previous
   owner still holds the slot, it logs cm.net.mbox.busy once and checks the
   cached slot on later passes. It takes the PDO reference for publication
@@ -1476,3 +1564,22 @@ Order: 98 FE reading and NT 3.5 to 4.0 first, then 95, then NT 3.1.
 4. **NT 3.1 full MAC** (`rdcu_31_mac.c`).
 5. **98 FE reading**, a task: the existing image and INF on the 98 FE base; its
    result picks the 98 FE route (section 2).
+
+## 12. Windows 98 first edition: networking not supported
+
+Maintainers' decision, from 0.1.9.0: USB4 and Thunderbolt networking is not
+supported on Windows 98 first edition. Nothing else changes: Setup,
+`rdcunet.inf`, the package lists, the upgrade path and the network device
+`rdcucm` reports stay as they are, so networking selected in Setup (`/tbnet`
+with `/thunderbolt` or `/cmonly`, or the Thunderbolt networking box) still
+installs the shared `98-me` `rdcunet.sys` and its INF on the first edition. The connection
+manager and USB4 and Thunderbolt controller and device support stay on the
+first edition.
+
+There is no notice (maintainers): no release-note line and no limit
+sentence. The user documents list the systems networking supports without
+the first edition; the first edition's networking steps and limit sentences
+are removed from them. The 98 FE leg of section 8, the 98 FE reading of
+section 11 and the early Open and marker reading of section 4.2 are no longer
+owed; sections 2, 4.2 and 4.3 stand as written for
+the code that ships.

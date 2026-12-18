@@ -363,7 +363,8 @@ class CmLayout(unittest.TestCase):
                 out = root / ("out-" + scope + str(version))
                 out.mkdir()
                 argv = ["verify-downloads.py", str(out), str(root / ("dest-" + scope + str(version))),
-                        "--release-scope", scope] + (["--version", version] if version else [])
+                        "--release-scope", scope] + (["--version", version] if version else
+                                                     ["--build-version", "0.1.9.0"])
                 with patch.object(sys, "argv", argv), self.assertRaises(RuntimeError):
                     main()
                 self.assertEqual(seen[-1]["older"], want, (scope, version))
@@ -555,13 +556,25 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                                       "--release-scope", scope, "--frontends", base)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("--frontends is no longer supported", result.stderr)
+            for family, template in (("nt-x86", X86), ("nt-x64", X64)):
+                folder = base / family
+                folder.mkdir()
+                shutil.copyfile(template, folder / "txtsetup.oem")
+                (folder / "rdcuxhci.sys").write_bytes(b"driver")
+                inf = b"[Version]\r\n"
+                if family == "nt-x64":
+                    inf += b"CatalogFile.NTamd64=rdcuxhci.cat\r\n"
+                    (folder / "rdcuxhci.cat").write_bytes(b"fixture catalog")
+                    (folder / "rdcutest.cer").write_bytes(b"fixture certificate")
+                (folder / "rdcuxhci.inf").write_bytes(inf)
+            (base / "nt-x86/rdcuhlpr.sys").write_bytes(b"helper")
             for script in ("boot-package.py", "check-ntboot.py", "check-f6-oem.py"):
                 args = [sys.executable, "-I", str(ROOT / "scripts" / script)]
                 if script == "boot-package.py":
                     args.append("check")
                 args.extend(("--release-scope", "98-up", "--package", str(base)))
                 result = subprocess.run(args, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 if script != "boot-package.py":
                     with self.subTest(script=script, option="--self-test"):
                         result = subprocess.run(args + ["--self-test"], capture_output=True, text=True)
@@ -680,12 +693,28 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
         base_files = {name: name.encode("ascii") for name in native}
         with BOOT["private_dir"](WORK) as root:
             base = root / "rdcu-release.zip"
-            archive(base, base_files)
+            ordinary = {**base_files, "nt-x86/txtsetup.oem": X86.read_bytes(),
+                        "nt-x64/txtsetup.oem": X64.read_bytes()}
+            images = root / "f6/release"
+            images.mkdir(parents=True)
+            version = "0.1.9.0"
+            pack = runpy.run_path(str(ROOT / "scripts/repack-release.py"))
+            for family, name in pack["f6_image_names"](version).items():
+                payload = {name.split("/")[1]: data for name, data in ordinary.items()
+                           if name.startswith(family + "/")
+                           and name.split("/")[1] in ("txtsetup.oem", "rdcuxhci.sys",
+                                                       "rdcuxhci.inf", "rdcuhlpr.sys")}
+                image = images / name
+                image.write_bytes(BOOT["f6"].fixture_floppy(payload))
+                BOOT["f6"].hash_path(image).write_bytes(BOOT["f6"].image_manifest(image))
+            archive(base, ordinary)
             verifier = ROOT / "scripts/verify-downloads.py"
 
-            def verify(destination):
-                return subprocess.run([sys.executable, "-I", str(verifier), str(root),
-                                       str(root / destination), "--release-scope", "98-up"],
+            def verify(destination, *, build=True):
+                version_args = ["--build-version", version, "--allow-unsigned"] if build else []
+                downloads = root if build else root / "published-downloads"
+                return subprocess.run([sys.executable, "-I", str(verifier), str(downloads),
+                                       str(root / destination), "--release-scope", "98-up", *version_args],
                                       capture_output=True, text=True)
 
             result = verify("valid")
@@ -694,7 +723,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
             extracted = root / "valid" / "base"
             self.assertFalse((extracted / "BOOT").exists())
             self.assertEqual((extracted / "SETUP.EXE").read_bytes(), base_files["SETUP.EXE"])
-            archive(base, dict(base_files, **{"BOOT/IMAGES/RDCU2003.IMG": b"leak"}))
+            archive(base, dict(ordinary, **{"BOOT/IMAGES/RDCU2003.IMG": b"leak"}))
             result = verify("leaked")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Legacy payload under 98-up", result.stderr)
@@ -706,7 +735,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
                 ("tools/rdcutree/README.TXT", "tools/rdcutree/readme.txt"),
             ):
                 with self.subTest(name=name):
-                    archive(base, {key: val for key, val in base_files.items() if key != name})
+                    archive(base, {key: val for key, val in ordinary.items() if key != name})
                     result = verify("missing-" + Path(name).stem)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(message, result.stderr)
@@ -716,9 +745,11 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
             uas_family = runpy.run_path(str(verifier))["UAS_FAMILY"]
             base_files = {("USBDRV/uas/" + name if name.lower() in uas_family else name): data
                           for name, data in base_files.items()}
-            published_base = root / "rdc-usb-windows-0.1.1.0.zip"
+            published_downloads = root / "published-downloads"
+            published_downloads.mkdir()
+            published_base = published_downloads / "rdc-usb-windows-0.1.1.0.zip"
             archive(published_base, base_files)
-            result = verify("published")
+            result = verify("published", build=False)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("payload files verified", result.stdout)
             self.assertEqual((root / "published/base/SHA256.TXT").read_bytes(),
@@ -923,6 +954,9 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
 class UasPackage(unittest.TestCase):
     def test_download_rejects_unexpected_uas_even_when_inventory_matches(self):
         with BOOT["private_dir"](WORK) as root:
+            header = root / "src/include/rdcu_version.h"
+            header.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / header.relative_to(root), header)
             parts = root / "src/installer/rdcu_inst_parts.c"
             parts.parent.mkdir(parents=True)
             parts.write_bytes(b"#define INST_CARRIES_UAS 0\r\n")
@@ -945,6 +979,14 @@ class UasPackage(unittest.TestCase):
             rel = "98-me/rdcuxhci.sys"
             (pkg / rel).parent.mkdir(parents=True)
             (pkg / rel).touch()
+            for family, template in (("nt-x86", X86), ("nt-x64", X64)):
+                folder = pkg / family
+                folder.mkdir()
+                shutil.copyfile(template, pin.parent / template.name)
+                shutil.copyfile(template, folder / "txtsetup.oem")
+                (folder / "rdcuxhci.sys").write_bytes(b"driver")
+                (folder / "rdcuxhci.inf").write_bytes(b"[Version]\r\n")
+            (pkg / "nt-x86/rdcuhlpr.sys").touch()
             ps(*args, "-DownloadsOnly")
             ps(*args, "-CheckDownloads")
 
@@ -955,11 +997,13 @@ class UasPackage(unittest.TestCase):
             (dl / bad).parent.mkdir(parents=True, exist_ok=True)
             (dl / bad).touch()
             sums = dl / "SHA256.TXT"
+            members = sorted(path.relative_to(dl).as_posix() for path in dl.rglob("*")
+                             if path.is_file() and path != sums)
             sums.write_bytes("".join(f"{BOOT['digest'](dl / name)}  {name}\r\n"
-                                     for name in sorted((rel, bad))).encode("ascii"))
+                                     for name in members).encode("ascii"))
             archive = root / "out/dl/rdcu-release-partial.zip"
             with zipfile.ZipFile(archive, "w") as z:
-                for name in sorted((rel, bad, sums.name)):
+                for name in sorted((*members, sums.name)):
                     z.write(dl / name, name)
             error = f"unexpected UAS part file for this installer build: {bad}"
             self.assertIn(error, ps(*args, "-CheckDownloads", accept=False))
@@ -1193,6 +1237,7 @@ class Package(unittest.TestCase):
             "scripts/release-scope-deny.txt", "src/bootconv/README-98UP.TXT",
             "src/installer/rdcu_inst_parts.c",
             "scripts/check-ntboot.py", "scripts/check-f6-oem.py", "scripts/gap/pe.py",
+            "scripts/repack-release.py", "scripts/verify-downloads.py", "src/include/rdcu_version.h",
         ):
             (cls.root / p).parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(ROOT / p, cls.root / p)
@@ -1222,9 +1267,10 @@ class Package(unittest.TestCase):
                            "param($Winwdm, $Out, $Root, $ProviderSet)\n"
                            'New-Item -Type Directory -Path $Out -Force | Out-Null\n'
                            'Copy-Item -Path (Join-Path $Root "provider\\$ProviderSet\\*") -Destination $Out\n')
-        for fam, arch in (("nt-x86", "x86"), ("nt-x64", "amd64")):
+        for fam, arch, template in (("nt-x86", "x86", X86), ("nt-x64", "amd64", X64)):
             folder = cls.pkg / fam
             folder.mkdir()
+            shutil.copyfile(template, folder / "txtsetup.oem")
             (folder / "rdcuxhci.sys").write_bytes(pe(arch, marker=arch.encode()))
             BOOT["write_text"](folder / "rdcuxhci.inf", "[Version]\nSignature=\"$Windows NT$\"\n"
                                                        "[SourceDisksFiles]\nrdcuxhci.sys=1\n")

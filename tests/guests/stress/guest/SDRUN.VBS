@@ -7,7 +7,7 @@
 Option Explicit
 Dim fso, sh, medium, leg, stepList, cycles, tree, e0data, guest, shellExe, family, binding, inboxId
 Dim FIRST_LIMIT, NEXT_LIMIT, xpStaleLetter, cleanUasLoad, sampleDirtyUas
-Dim selfTesting, testClock, loadSeconds
+Dim selfTesting, testClock, loadSeconds, captureUas, surpriseUas, captureDriverLog, stallDevice
 
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
@@ -351,7 +351,7 @@ Function InstanceId(bus, serial, service)
                     If matched Then
                         If guest = "xp" And service <> "" Then
                             matched = StrComp(ReadValue(key & "\Service"), service, vbTextCompare) = 0
-                        ElseIf guest = "98se" And service <> "" Then
+                        ElseIf guest <> "xp" And service <> "" Then
                             driver = ReadValue(key & "\Driver")
                             If driver = "" Then
                                 matched = False
@@ -407,6 +407,11 @@ Function ReadCfg()
         Select Case optionLine
             Case "safe-remove-uas": cleanUasLoad = True
             Case "sample-dirty-uas": sampleDirtyUas = True
+            Case "capture-uas": captureUas = True
+            Case "surprise-uas": surpriseUas = True
+            Case "stall-uas": stallDevice = "UAS"
+            Case "stall-bot": stallDevice = "BOTSTALL"
+            Case "capture-driver-log": captureDriverLog = True
             Case Else: loadSeconds = CLng(optionLine)
         End Select
     Loop
@@ -496,7 +501,7 @@ Function UasBound()
     Dim id, pdr
     id = InstanceId("USB", "SDUAS", "rdcuas")
     UasBound = (id <> "" And CandidateDriver("RDCUAS", family))
-    If UasBound And guest = "98se" Then
+    If UasBound And guest <> "xp" Then
         pdr = fso.GetSpecialFolder(0).Path & "\SYSTEM\IOSUBSYS\RDCUASIO.PDR"
         UasBound = SameFile(medium & "PKG\98-ME\RDCUASIO.PDR", pdr)
         If UasBound Then Say "UAS BRIDGE MATCH rdcuasio.pdr"
@@ -504,28 +509,159 @@ Function UasBound()
     If UasBound Then Say "UAS BOUND rdcuas " & id
 End Function
 
+Sub CaptureUasCounters()
+    Dim path, output, line, rc
+    If Not captureUas Then Exit Sub
+    path = "C:\E0\UASPERF.TXT"
+    DelQuiet path
+    rc = sh.Run("""" & tree & """ /report " & path, 0, True)
+    Say "UAS REPORT EXIT " & rc
+    If rc <> 0 Or Not fso.FileExists(path) Then Exit Sub
+    Set output = fso.OpenTextFile(path, 1, False)
+    Do Until output.AtEndOfStream
+        line = output.ReadLine
+        If InStr(line, "Own-client map pump:") > 0 Or InStr(line, "MapDoneDpc runs") > 0 Then
+            Say "UAS REPORT " & Trim(line)
+        End If
+    Loop
+    output.Close
+End Sub
+
+Sub StartDriverLog()
+    If Not captureDriverLog Then Exit Sub
+    DelQuiet "C:\E0\UASDBG.LOG"
+    fso.CopyFile medium & "DBGVIEW.EXE", "C:\E0\DBGVIEW.EXE", True
+    sh.Run "regedit /s " & medium & "LDV.REG", 0, True
+    sh.Run "C:\E0\DBGVIEW.EXE /l C:\E0\UASDBG.LOG", 7, False
+    Nap 15000
+End Sub
+
+Sub ReadDriverLog()
+    Dim stream, line, path
+    If Not captureDriverLog Then Exit Sub
+    path = "C:\E0\UASDBG.LOG"
+    If SendWindowKey("DebugView", "%{F4}", "UAS DRIVER LOG CLOSE ERROR") Then
+        Nap 2000
+    End If
+    If Not fso.FileExists(path) Then
+        Say "UAS DRIVER LOG MISSING"
+        Exit Sub
+    End If
+    Set stream = fso.OpenTextFile(path, 1, False)
+    Do Until stream.AtEndOfStream
+        line = stream.ReadLine
+        If stallDevice <> "" And InStr(1, line, "rdcu", vbTextCompare) > 0 Then
+            Say "UAS DRIVER LOG " & line
+        ElseIf InStr(1, line, "transfer policy", vbTextCompare) Or _
+               InStr(1, line, "streams extension query", vbTextCompare) Then
+            Say "UAS DRIVER LOG " & line
+        End If
+    Loop
+    stream.Close
+End Sub
+
+Function SendWindowKey(title, key, errorTag)
+    Dim active, action, number, description
+    SendWindowKey = False
+    active = False
+    action = "AppActivate"
+    On Error Resume Next
+    Err.Clear
+    active = sh.AppActivate(title)
+    If Err.Number = 0 And active Then
+        action = "SendKeys"
+        sh.SendKeys key
+    End If
+    number = Err.Number
+    description = Err.Description
+    Err.Clear
+    On Error GoTo 0
+    If number <> 0 Then
+        Say errorTag & " " & action & " " & title & " " & number & " " & description
+    ElseIf Not active Then
+        Say errorTag & " AppActivate " & title & " returned False"
+    Else
+        SendWindowKey = True
+    End If
+End Function
+
+Function BotStallBinding()
+    Dim id, driver, image, pdr
+    id = InstanceId("USB", "SDBOTSTALL", "")
+    image = ""
+    If id <> "" Then
+        driver = ReadValue(EnumRoot() & id & "\Driver")
+        If driver <> "" Then
+            image = LCase(ReadValue("HKLM\System\CurrentControlSet\Services\Class\" & driver & "\NTMPDriver"))
+        End If
+    End If
+    If image = "" Then
+        Say "BOT DRIVER unknown " & id
+        BotStallBinding = "RIG STALL BOT fixture binding unreadable"
+        If id = "" Then BotStallBinding = "RIG STALL BOT fixture did not enumerate"
+        Exit Function
+    End If
+    Say "BOT DRIVER " & image & " " & id
+    BotStallBinding = "RESULT 3 FAIL BOT bound to " & image
+    If image <> "rdcumsc.sys" Then Exit Function
+    BotStallBinding = "RESULT 3 FAIL BOT candidate rdcumsc.sys differs from package"
+    If Not CandidateDriver("RDCUMSC", family) Then Exit Function
+    pdr = fso.GetSpecialFolder(0).Path & "\SYSTEM\IOSUBSYS\RDCUMSIO.PDR"
+    BotStallBinding = "RESULT 3 FAIL BOT candidate rdcumsio.pdr differs from package"
+    If Not SameFile(medium & "PKG\98-ME\RDCUMSIO.PDR", pdr) Then Exit Function
+    Say "BOT BRIDGE MATCH rdcumsio.pdr"
+    Say "BOT BOUND rdcumsc " & id
+    BotStallBinding = ""
+End Function
+
 Sub Step3()
-    Dim letter, why, t0, secs
-    Say "STEP 3 BEGIN uas-copy"
-    Say "ASK PLUG UAS"
+    Dim letter, why, t0, secs, dev, file, check, transport, bound
+    dev = "UAS"
+    file = "SDU.ID"
+    transport = "UAS"
+    If stallDevice = "BOTSTALL" Then
+        dev = stallDevice
+        transport = "BOT"
+    End If
+    If stallDevice <> "" Then file = "SDSTALL.ID"
+    check = LCase(transport) & "-copy"
+    Say "STEP 3 BEGIN " & check
+    StartDriverLog
+    Say "ASK PLUG " & dev
     t0 = Clock()
-    letter = WaitUp("UAS", "SDU.ID", FIRST_LIMIT)
-    If letter = "" Then
-        Say "RESULT 3 FAIL the UAS disk did not mount"
-    ElseIf Not UasBound() Then
+    letter = WaitUp(dev, file, FIRST_LIMIT)
+    If dev = "BOTSTALL" Then
+        why = BotStallBinding()
+        bound = (why = "")
+    ElseIf letter <> "" Then
+        bound = UasBound()
+    End If
+    If dev = "BOTSTALL" And Not bound Then
+        Say why
+    ElseIf letter = "" Then
+        Say "RESULT 3 FAIL the " & transport & " disk did not mount"
+    ElseIf Not bound Then
         Say "RESULT 3 FAIL the mounted disk has no candidate rdcuas binding"
     Else
         secs = 0
         If guest = "xp" Then secs = CInt(Elapsed(t0))
-        Say "UP UAS " & letter & " " & secs & "s"
+        Say "UP " & dev & " " & letter & " " & secs & "s"
         why = CopyCompare(letter)
         If why = "" Then
-            Say "COMPARE UAS 3145728 2097152 OK"
-            Say "RESULT 3 PASS 3 MB to and from the UAS disk compared"
+            Say "COMPARE " & transport & " 3145728 2097152 OK"
+            CaptureUasCounters
+            If stallDevice <> "" Then
+                If StallReading(3, dev, letter, file) Then CaptureUasCounters
+            ElseIf surpriseUas Then
+                If ForceUasRemoval(3, letter, file) Then CaptureUasCounters
+            Else
+                Say "RESULT 3 PASS 3 MB to and from the UAS disk compared"
+            End If
         Else
             Say "RESULT 3 FAIL " & why
         End If
     End If
+    ReadDriverLog
     Say "STEP 3 END"
 End Sub
 
@@ -871,6 +1007,7 @@ Sub StorageLoad(stepNumber, dev, file, label)
         Say "RESULT " & stepNumber & " FAIL load disk did not mount"
     Else
         compared = LoadAndCompare(stepNumber, dev, letter)
+        If compared And dev = "UAS" Then CaptureUasCounters
         If compared And sampleDirtyUas And dev = "UAS" Then
             compared = ForceUasRemoval(stepNumber, letter, file)
         End If
@@ -988,6 +1125,233 @@ Function LoadAndCompare(stepNumber, dev, letter)
     End If
 End Function
 
+Function StallReceipt(path)
+    Dim stream
+    StallReceipt = ""
+    If Not fso.FileExists(path) Then Exit Function
+    Set stream = fso.OpenTextFile(path, 1, False)
+    StallReceipt = Trim(Replace(Replace(stream.ReadAll, vbCr, ""), vbLf, ""))
+    stream.Close
+End Function
+
+Function StallConsole(letter)
+    Dim t0, reply, key, launchError
+    StallConsole = False
+    key = "C:\E0\STALL.KEY"
+    DelQuiet key
+    DelQuiet "C:\E0\STALL.KTM"
+    On Error Resume Next
+    sh.Run shellExe & " /c " & medium & "SDSTALL.BAT " & letter, 1, False
+    launchError = Err.Number
+    On Error GoTo 0
+    If launchError <> 0 Then
+        Say "RIG STALL console launch failed " & launchError
+        Exit Function
+    End If
+    Say "ASK STALL CONSOLE"
+    t0 = Clock()
+    Do While Not fso.FileExists(key) And Elapsed(t0) < 35
+        Nap 250
+    Loop
+    reply = StallReceipt(key)
+    StallConsole = (reply = "x")
+    If StallConsole Then
+        Say "STALL CONSOLE KEY x"
+    Else
+        If reply = "" Then reply = "no receipt"
+        Say "RIG STALL console proof failed (" & reply & ")"
+    End If
+End Function
+
+Function StallProbe(route, letter, file, dev)
+    Dim tag, path, t0, outcome, launchError, detached
+    tag = UCase(Left(route, 1))
+    path = "C:\E0\PROBE" & tag
+    DelQuiet path & ".ID"
+    DelQuiet path & ".TMP"
+    DelQuiet path & ".DON"
+    DelQuiet path & ".OUT"
+    DelQuiet path & ".GON"
+    DelQuiet path & ".UP"
+    On Error Resume Next
+    sh.Run shellExe & " /c " & medium & "SDPROBE.BAT " & letter & " " & file & " " & tag, 7, False
+    launchError = Err.Number
+    On Error GoTo 0
+    t0 = Clock()
+    detached = False
+    If launchError <> 0 Then
+        outcome = "failed launch=" & launchError
+    Else
+        If route = "replug" Then
+            Do Until fso.FileExists(path & ".GON") Or fso.FileExists(path & ".DON") Or Elapsed(t0) >= 90
+                Nap 500
+            Loop
+            detached = fso.FileExists(path & ".GON")
+            If detached Then
+                Say "STALL PROBE old marker gone"
+                Say "ASK PLUG " & dev
+                t0 = Clock()
+            Else
+                Say "STALL PROBE old marker not cleared"
+            End If
+        End If
+        If route = "direct" Or detached Then
+            Do Until fso.FileExists(path & ".DON") Or Elapsed(t0) >= 90
+                Nap 500
+            Loop
+        End If
+        If route = "replug" And detached Then
+            If fso.FileExists(path & ".UP") Then
+                Say "STALL PROBE marker returned"
+            Else
+                Say "STALL PROBE marker not found"
+            End If
+        End If
+        outcome = "no answer"
+        If fso.FileExists(path & ".DON") Then
+            outcome = "failed"
+            If route = "direct" Or (detached And fso.FileExists(path & ".UP")) Then
+                If fso.FileExists(path & ".ID") Then
+                    If SameFile(e0data & file, path & ".ID") Then outcome = "ok"
+                End If
+            End If
+        End If
+    End If
+    Say "STALL PROBE " & route & " " & outcome & " " & CInt(Elapsed(t0)) & "s"
+    StallProbe = (outcome = "ok")
+End Function
+
+' Only the batch touches the stalled volume. After a failed copy, the separate
+' probe can get stuck too, so the worker polls only its local receipt.
+Function StallReading(stepNumber, dev, letter, file)
+    Dim done, t0, outcome, route, keyAt, started, early, released
+    StallReading = False
+    done = "C:\E0\STALL.DON"
+    released = "C:\E0\STALL.REL"
+    DelQuiet released
+    DelQuiet "C:\E0\REL.TMP"
+    DelQuiet done
+    DelQuiet "C:\E0\STALL.TMP"
+    DelQuiet "C:\E0\STALLRD.BIN"
+    started = "C:\E0\STALL.RUN"
+    DelQuiet started
+    DelQuiet "C:\E0\START.TMP"
+    If Not StallConsole(letter) Then Exit Function
+    Say "STALL IDLE BEGIN"
+    Nap 46000
+    Say "STALL IDLE END"
+    Say "ASK STALL " & dev
+    t0 = Clock()
+    Do Until fso.FileExists(started) Or Elapsed(t0) >= 180
+        Nap 1000
+    Loop
+    If StallReceipt(started) <> "g" Then
+        Say "ASK UNSTALL " & dev
+        Say "RIG STALL throttle acknowledgement timed out"
+        Exit Function
+    End If
+    t0 = Clock()
+    Say "STALL LOAD BEGIN"
+    Do While Not fso.FileExists(done) And Elapsed(t0) < 120
+        Nap 1000
+    Loop
+    early = fso.FileExists(done)
+    If early Then
+        Say "STALL ENDED " & CInt(Elapsed(t0)) & "s"
+    Else
+        Say "STALL HELD " & CInt(Elapsed(t0)) & "s"
+    End If
+    Say "ASK STALL LOOK"
+    Say "ASK UNSTALL " & dev
+    t0 = Clock()
+    keyAt = 30
+    Do While Not fso.FileExists(done) And Elapsed(t0) < 400
+        Nap 1000
+        If Elapsed(t0) >= keyAt And Not fso.FileExists(done) Then
+            Say "ASK STALL CHECK"
+            keyAt = keyAt + 20
+        End If
+    Loop
+    outcome = StallReceipt(done)
+    If outcome <> "" Then
+        Say "ASK STALL RELEASE"
+        t0 = Clock()
+        ' An early copy can ask while the host is still confirming QMP release.
+        Do Until fso.FileExists(released) Or Elapsed(t0) >= 240
+            Nap 1000
+        Loop
+        If StallReceipt(released) <> "u" Then
+            Say "RIG STALL release acknowledgement timed out"
+            Exit Function
+        End If
+        Say "STALL RELEASE KEY u"
+    End If
+    If outcome = "complete" Then
+        If Not SameFile(e0data & "STALLRD.BIN", "C:\E0\STALLRD.BIN") Then outcome = "failed"
+    End If
+    If outcome = "" Then outcome = "timeout"
+    Say "STALL OUTCOME " & outcome
+    If outcome <> "complete" Then
+        If Not StallProbe("direct", letter, file, dev) Then
+            Say "ASK UNPLUG " & dev
+            StallProbe "replug", letter, file, dev
+        End If
+        Say "RESULT " & stepNumber & " FAIL stalled copy " & outcome
+        Exit Function
+    End If
+    Say "STALL RECOVERY BEGIN"
+    route = StallRecovery(stepNumber, dev, letter, file)
+    Say "STALL RECOVERY END"
+    If route = "" Then Exit Function
+    Say "STALL RECOVERED " & route
+    Say "RESULT " & stepNumber & " PASS stall released and the disk compared (" & route & ")"
+    StallReading = True
+End Function
+
+Function StallRecovery(stepNumber, dev, letter, file)
+    Dim again, why, route
+    StallRecovery = ""
+    route = "direct"
+    again = WaitUp(dev, file, 90)
+    If again <> "" Then
+        why = CopyCompare(again)
+    Else
+        why = "the volume did not answer after the stall"
+    End If
+    If why <> "" Then
+        Say "STALL DIRECT " & why
+        route = "replug"
+        Say "ASK UNPLUG " & dev
+        If Not WaitDetached(dev, letter, file, 150) Then
+            Say "RESULT " & stepNumber & " FAIL the old volume stayed present after the stall"
+            Exit Function
+        End If
+        Say "ASK PLUG " & dev
+        again = WaitUp(dev, file, FIRST_LIMIT)
+        If again = "" Then
+            Say "RESULT " & stepNumber & " FAIL " & dev & " did not mount after the stall and replug"
+            Exit Function
+        End If
+        If dev = "BOTSTALL" Then
+            why = BotStallBinding()
+            If why <> "" Then
+                Say why
+                Exit Function
+            End If
+        ElseIf Not UasBound() Then
+            Say "RESULT " & stepNumber & " FAIL no candidate binding after the stall and replug"
+            Exit Function
+        End If
+        why = CopyCompare(again)
+        If why <> "" Then
+            Say "RESULT " & stepNumber & " FAIL post-stall copy: " & why
+            Exit Function
+        End If
+    End If
+    Say "COMPARE STALL 3145728 2097152 OK"
+    StallRecovery = route
+End Function
+
 Function ForceUasRemoval(stepNumber, letter, file)
     Dim done, receipt, path, t0, why, recovered
     ForceUasRemoval = False
@@ -1024,9 +1388,10 @@ Function ForceUasRemoval(stepNumber, letter, file)
         Exit Function
     End If
     Set receipt = fso.OpenTextFile(done, 1, False)
-    why = Trim(receipt.ReadAll)
+    why = Trim(Replace(Replace(receipt.ReadAll, vbCr, ""), vbLf, ""))
     receipt.Close
-    If why <> "interrupted" Then
+    Say "PULL RECEIPT " & why
+    If LCase(why) <> "interrupted" Then
         Say "RESULT " & stepNumber & " FAIL forced detach did not interrupt I/O"
         Exit Function
     End If
@@ -1046,6 +1411,8 @@ Function ForceUasRemoval(stepNumber, letter, file)
         Say "RESULT " & stepNumber & " FAIL post-replug copy: " & why
         Exit Function
     End If
+    ' The interrupted load left its file on the recovered volume; it fills the volume and raises Hard Disk is Full.
+    DelQuiet recovered & ":\UASLD000.TMP"
     Say "COMPARE REPLUG 3145728 2097152 OK"
     Say "RESULT " & stepNumber & " PASS post-replug copy compared"
     ForceUasRemoval = True

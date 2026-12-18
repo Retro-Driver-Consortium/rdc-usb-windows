@@ -8,7 +8,7 @@
 #include "xhci_xstat.h"
 
 #define HCD_PERF_VERSION 2UL
-#define HCD_PERF_LINES 31UL
+#define HCD_PERF_LINES 32UL
 #define HCD_PERF_LINE_BYTES 480
 
 #define HCD_PERF_STAMP_READS 64UL
@@ -43,6 +43,7 @@ typedef struct _HCD_PERF_STAGES {
     XHCI_XSTAT_TIME DeferredMap, IsrDpc, Events;
     ULONG MapsInline, MapsDeferred, MapDoneDpcs, StampTicks, StampReads;
     ULONG Discarded, Crossed;
+    ULONG PumpRetiredInline, PumpLoopStarts, PumpHandOffs;
 } HCD_PERF_STAGES;
 
 typedef struct _HCD_PERF_CADENCE {
@@ -355,7 +356,7 @@ static int HcdPerfLineName(ULONG line, char *out, ULONG cap)
     return cap >= 7;
 }
 
-/* The line numbers map directly to the core's exported histogram buckets. */
+/* Formats a caller-owned report. IRQL: any; no lock held or taken. */
 static void HcdPerfLine(const HCD_PERF_REPORT *r, ULONG line, char *out,
                         ULONG cap)
 {
@@ -510,6 +511,11 @@ static void HcdPerfLine(const HCD_PERF_REPORT *r, ULONG line, char *out,
         HcdPerfText(&w, "; CPUID serializes before RDTSC and can cause a VM exit");
         HcdPerfField(&w, "; discarded=", p->Discarded);
         HcdPerfField(&w, " crossed processors=", p->Crossed);
+        break;
+    case 32:
+        HcdPerfField(&w, "Own-client map pump: inline retirements=", p->PumpRetiredInline);
+        HcdPerfField(&w, " loop starts=", p->PumpLoopStarts);
+        HcdPerfField(&w, " DPC handoffs=", p->PumpHandOffs);
         break;
     }
 }

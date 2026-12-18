@@ -1,7 +1,7 @@
 @echo off
 rem EHLEG.CMD - the guest side of an rdcuehci reading on Windows 2000 and
 rem XP on QEMU's ICH9 set (tests/guests/ehci/README.md), run by the host
-rem from Start, Run: %1 the medium's drive letter, %2 install or read. The
+rem from Start, Run: %1 the medium's drive letter, %2 install, read or failstart. The
 rem guest only reports: what it ran and what it saw goes to COM1, and the
 rem host reads the record there. The install is RDCUDEV's Have Disk
 rem install of the package's rdcuehci.inf on the EHCI; the read start
@@ -18,6 +18,7 @@ if not exist "%XL%" mkdir "%XL%"
 set "XHW=PCI\VEN_8086&DEV_293A"
 if /i "%XP%"=="install" goto install
 if /i "%XP%"=="read" goto read
+if /i "%XP%"=="failstart" goto failstart
 >COM1 echo EH CHECK phase FAIL unknown phase %XP%
 goto end
 
@@ -42,6 +43,7 @@ call :send show-roothub %XL%\SHOW.TXT
 "%XT%" svc rdcuehci >%XL%\SVC.TXT 2>&1
 call :send svc-install %XL%\SVC.TXT
 if exist %XC%:\POLL.TAG call :pollonly
+if exist %XC%:\FAILSTART.TXT call :fsfault RFAIL.REG armed
 goto off
 
 :pollonly
@@ -210,6 +212,40 @@ goto off
 :st9
 >COM1 echo EH CHECK stick-write FAIL no drive with TESTDATA.BIN in 300 s
 >COM1 echo EH CHECK stick-read FAIL no drive
+
+rem --------------------------------------------------------- failed start
+rem Design record 0261: the install armed the fault for this cold start.
+:failstart
+echo EH PHASE failstart>COM1
+"%XT%" show "%XHW%" >%XL%\FS.TXT 2>&1
+call :send ctrl-failstart %XL%\FS.TXT
+if exist %XC%:\RDCUTR32.EXE call :fsreport report-failstart
+call :fsfault RFAILOFF.REG disarmed
+"%XT%" disable "%XHW%" >%XL%\FSD.TXT 2>&1
+>COM1 echo EH EXIT failstart-disable %ERRORLEVEL%
+ping -n 11 127.0.0.1 >NUL 2>&1
+"%XT%" enable "%XHW%" >>%XL%\FSD.TXT 2>&1
+>COM1 echo EH EXIT failstart-enable %ERRORLEVEL%
+call :send failstart-restart %XL%\FSD.TXT
+ping -n 31 127.0.0.1 >NUL 2>&1
+"%XT%" show "%XHW%" >%XL%\FS.TXT 2>&1
+call :send ctrl-failstart-cleared %XL%\FS.TXT
+if exist %XC%:\RDCUTR32.EXE call :fsreport report-failstart-cleared
+>COM1 echo EH END failstart
+goto off
+
+:fsfault
+start "" /wait regedit /s %XC%:\%1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\RdcUsb" /v RdcUsbQemuStartFailLate >%XL%\FAULT.TXT 2>&1
+call :send failstart-%2 %XL%\FAULT.TXT
+goto :eof
+
+:fsreport
+if exist %XL%\REP.TXT del %XL%\REP.TXT
+start "" /wait %XC%:\RDCUTR32.EXE /report %XL%\REP.TXT
+>COM1 echo EH EXIT %1 %ERRORLEVEL%
+call :send %1 %XL%\REP.TXT
+goto :eof
 
 rem ---------------------------------------------------------------- off
 :off

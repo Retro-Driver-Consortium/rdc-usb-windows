@@ -11,9 +11,13 @@ d2 (the floppy, once the user has copied the files from their own CD) and
 declared Start 3 by [Config.*] sections, and the option that carries them
 is the default.
 
-    python -I scripts/check-f6-oem.py [--self-test]
+    python -I scripts/check-f6-oem.py [--self-test | --package <folder-or-zip>]
 
-Always:
+--package checks the ordinary F6 folders. Use --kit-images DIR and
+--version VERSION to check the two floppy images beside the package.
+Use --release-scope full for a download with its separate BOOT tree.
+
+Source-tree checks:
   - src/wdm/txtsetup.oem: [Defaults] names RDCUXW2K, the option that
     carries the three import copies (usbd.sys, hidclass.sys, hidparse.sys)
     on disk d2 and usbstor.sys beside them (the 32-bit entry's addition for
@@ -27,32 +31,66 @@ Always:
 
 Exit 0 when every check passes; 1 otherwise, each failure on its own line.
 Standard library only; the files are read as data, nothing in them run.
-A tree with neither file passes with a note (a scratch tree of the checks'
-own self-tests). --self-test runs the altered-copy cases alone.
+The source-tree check passes with a note when both templates are absent.
+--self-test also exercises altered source copies and packages.
+--image IMAGE --folder FAMILY_DIR checks an individual F6 image.
+--folder may also name a package ZIP. Use --family if the family cannot
+be inferred from the image or folder name.
 """
 
 import os
+from hashlib import sha256
 import re
 from pathlib import Path
 import argparse
 import runpy
 import sys
+import subprocess
+from tempfile import TemporaryDirectory
+import struct
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 OEM32 = os.path.join("src", "wdm", "txtsetup.oem")
 OEM64 = os.path.join("src", "wdm", "txtsetup-amd64.oem")
 
+F6_TEMPLATES = {"nt-x86/txtsetup.oem": (OEM32, "RDCUXW2K"),
+                "nt-x64/txtsetup.oem": (OEM64, "RDCUXHCI")}
+F6_FAMILIES = ("nt-x86", "nt-x64")
+F6_IMAGE_NAME = re.compile(r"rdc-usb-f6-2kxp-(x86|x64)-[0-9]+(?:\.[0-9]+){3}\.img")
+SHORT_NAME = re.compile(r"[A-Z0-9_-]{1,8}(?:\.[A-Z0-9_-]{1,3})?")
+F6_CATALOG = "rdcuxhci.cat"
+F6_CERTIFICATE = "nt-x64/rdcutest.cer"
+IMAGE_SUFFIXES = (".img", ".ima", ".vfd", ".flp", ".dsk", ".fdi")
+FLOPPY_SIZES = {kib * 1024 for kib in (160, 180, 320, 360, 720, 1200, 1440, 2880)}
+D2_MEDIA = {"usbd.sy_", "hidclass.sy_", "hidparse.sy_", "usbstor.sy_"}
+
+# Full developer kits have a separate BOOT inventory, checked by boot-package.py.
+BOOT_OEM = re.compile(r"boot/(?:setup-nt/(?:x86|x64|nt(?:31|35|4)x?)|convert/nt)/txtsetup\.oem")
+BOOT_IMAGE = re.compile(r"boot/images/rdcu(?:2k|xp|2003|x64|nt(?:31|35|4x?)|n(?:31|35)x)\.img")
+
 IMPORTS = ("usbd.sys", "hidclass.sys", "hidparse.sys")
 CONFIG_START = 'value = "", Start, REG_DWORD, 3'
-# The (disk, service) each import copy and usbstor.sys must carry on its
-# driver line: the exact triple, so a line that drops or changes the service
-# key is a fault (setupldr refuses a driver line without a service key).
-WANTED_DRIVERS = {
-    "usbd.sys": ("d2", "usbd"),
-    "hidclass.sys": ("d2", "hidclass"),
-    "hidparse.sys": ("d2", "hidparse"),
-    "usbstor.sys": ("d2", "usbstor"),
+D1_TAG = "\\rdcuxhci.sys"
+D2_TAG = "\\usbd.sy_"
+XHCI_DRIVER = "driver=d1,rdcuxhci.sys,rdcuxhci"
+XHCI_INF = "inf=d1,rdcuxhci.inf"
+# Setup loads only the first driver line in text mode.
+X86_FILES = {
+    "RDCUXHCI": [XHCI_DRIVER, "dll=d1,rdcuhlpr.sys", XHCI_INF],
+    "RDCUXW2K": [
+        XHCI_DRIVER, "driver=d1,rdcuhlpr.sys,rdcuhlpr", XHCI_INF,
+        "driver=d2,usbd.sys,usbd",
+        "driver=d2,hidclass.sys,hidclass",
+        "driver=d2,hidparse.sys,hidparse",
+        "driver=d2,usbstor.sys,usbstor",
+    ],
+}
+X64_FILES = {"RDCUXHCI": [XHCI_DRIVER, XHCI_INF]}
+XHCI_HARDWARE_IDS = {
+    r"pci\cc_0c0330", r"usb\rdcuxhci_root_hub", r"usb\rdcuxhci_hub",
+    r"usb\rdcuxhci_hub30", r"usb\rdcuxhci_composite",
 }
 
 
@@ -105,128 +143,91 @@ def sections(text):
 
 def scsi_options(s):
     """The F6 option names [scsi] lists, in order."""
-    out = []
-    for line in s.get("scsi", []):
-        m = re.match(r"^([A-Za-z0-9_]+)\s*=", line)
-        if m:
-            out.append(m.group(1))
-    return out
+    return [line.partition("=")[0].strip() if "=" in line else ""
+            for line in s.get("scsi", [])]
 
 
-def driver_lines(s, option):
-    """The [driver = disk, file, service] triples of [Files.scsi.<option>],
-    the disk, file and service lower-cased; the directive is exactly
-    `driver`, so a line that begins "driverfoo" is no driver line."""
-    out = []
-    for line in s.get("files.scsi.%s" % option.lower(), []):
-        if "=" not in line:
+def scsi_defaults(s):
+    return [line.split("=", 1)[1].strip() for line in s.get("defaults", [])
+            if re.match(r"^scsi\s*=", line, re.I)]
+
+
+def check_file_directives(s, options):
+    allowed = {f"files.scsi.{option.lower()}" for option in options}
+    fails = [f"unexpected [Files.*] section: [{name}]" for name in s
+             if name.startswith("files.") and name not in allowed]
+    for option, expected in options.items():
+        section = f"Files.scsi.{option}"
+        rows = s.get(section.lower(), [])
+        directives = [re.sub(r"\s*([=,])\s*", r"\1", row.lower()) for row in rows]
+        if directives != expected:
+            fails.append(f"[{section}] must contain these directives in order: {expected}; got {rows}")
+    return fails
+
+
+def check_hardware_ids(s, options):
+    fails = []
+    expected = sorted(XHCI_HARDWARE_IDS)
+    for option in options:
+        section = f"HardwareIds.scsi.{option}"
+        rows = s.get(section.lower(), [])
+        bindings = [re.fullmatch(r'id\s*=\s*"([^"]+)"\s*,\s*"rdcuxhci"', row, re.I)
+                    for row in rows]
+        if sorted(match[1].lower() for match in bindings if match) != expected or len(rows) != len(expected):
+            fails.append(f"[{section}] must bind the five xHCI hardware IDs to rdcuxhci")
+    return fails
+
+
+def check_disks(s, expected):
+    disks = {}
+    fails = []
+    for row in s.get("disks", []):
+        match = re.fullmatch(r'(\w+)\s*=\s*"[^"]+"\s*,\s*([^,]+?)\s*,\s*([^,]+)', row.lower())
+        if not match:
+            fails.append(f"[Disks] invalid declaration: {row}")
             continue
-        if line.split("=", 1)[0].strip().lower() != "driver":
+        disk, tag, directory = match.groups()
+        if disk in disks:
+            fails.append(f"[Disks] duplicate declaration for {disk}")
+        disks[disk] = (tag, directory)
+    if disks.keys() != expected.keys():
+        fails.append(f"[Disks] must declare exactly {', '.join(expected)}")
+    for disk, expected_tag in expected.items():
+        if disk not in disks:
             continue
-        parts = [p.strip() for p in line.split("=", 1)[1].split(",")]
-        if len(parts) >= 3:
-            out.append((parts[0].lower(), parts[1].lower(), parts[2].lower()))
-    return out
+        tag, directory = disks[disk]
+        if tag != expected_tag:
+            fails.append(f"[Disks] {disk}'s tag must be {expected_tag}, got {tag}")
+        if directory != "\\":
+            fails.append(f"[Disks] {disk}'s directory must be the floppy root, got {directory}")
+    return fails
 
 
-def import_copies(drivers):
-    """Whether the three import copies are among the driver lines, each the
-    exact (disk, file, service) triple it must carry, and usbstor.sys beside
-    them."""
-    by_file = {}
-    for disk, f, svc in drivers:
-        by_file.setdefault(f, (disk, svc))
-    for f, want in WANTED_DRIVERS.items():
-        if f not in by_file:
-            return "no driver line for %s" % f
-        if by_file[f] != want:
-            return "%s is %s, not %s" % (f, by_file[f], want)
-    return None
-
-
-def disk_declarations(s):
-    """{disk-name: (tag, directory)} of [Disks], each name, tag and directory
-    lower-cased; a line whose form is not disk = "description", tag,
-    directory is left out."""
-    out = {}
-    for line in s.get("disks", []):
-        m = re.match(r'^([A-Za-z0-9_]+)\s*=\s*(.+)$', line)
-        if not m:
-            continue
-        rest = m.group(2).strip()
-        if not rest.startswith('"'):
-            continue
-        end = rest.find('"', 1)
-        if end < 0:
-            continue
-        tail = rest[end + 1:].strip()
-        if tail.startswith(","):
-            tail = tail[1:].strip()
-        parts = [p.strip() for p in tail.split(",")]
-        if len(parts) >= 2:
-            out[m.group(1).lower()] = (parts[0].lower(), parts[1].lower())
-    return out
-
-
-def disk_d2(s):
-    """Whether [Disks] declares d2 with the tag usbd.sy_ (backslash-tagged)
-    and the root directory (a lone backslash), so Setup finds the import
-    copies on the floppy's root (issue 16's floppy-root tag arrangement)."""
-    disks = disk_declarations(s)
-    if "d2" not in disks:
-        return "no disk d2 declared in [Disks]"
-    tag, dirn = disks["d2"]
-    if tag != "\\usbd.sy_":
-        return "[Disks] d2's tag is %s, not \\usbd.sy_" % tag
-    if dirn != "\\":
-        return "[Disks] d2's directory is %s, not \\" % dirn
-    return None
-
-
-def config_declared(s):
-    """The three [Config.*] sections, each exactly Start 3."""
-    for f in IMPORTS:
-        stem = f[:-4]  # usbd, hidclass, hidparse
-        got = s.get("config.%s" % stem)
-        if got is None:
-            return "no [Config.%s] section" % stem
-        if got != [CONFIG_START]:
-            return "[Config.%s] is not %r: %s" % (stem, CONFIG_START, got)
-    return None
+def check_config(s, imports=()):
+    expected = {f"config.{filename[:-4]}" for filename in imports}
+    fails = [f"unexpected [Config.*] section: [{name}]" for name in s
+             if name.startswith("config.") and name not in expected]
+    for name in sorted(expected):
+        rows = s.get(name)
+        if rows is None:
+            fails.append(f"missing [{name}] section")
+        elif rows != [CONFIG_START]:
+            fails.append(f"[{name}] must contain exactly {CONFIG_START!r}: got {rows}")
+    return fails
 
 
 def check_oem32(text):
     fails = []
     s = sections(text)
     opts = scsi_options(s)
-    defaults = s.get("defaults", [])
-    m = [re.match(r"^scsi\s*=\s*(\S+)$", d, re.I) for d in defaults]
-    default = next((x.group(1) for x in m if x), None)
-    if default is None:
-        fails.append("txtsetup.oem: [Defaults] names no scsi option")
-    elif default != "RDCUXW2K":
-        fails.append("txtsetup.oem: the default option is %s, not RDCUXW2K, "
-                     "the one with the import copies" % default)
-    for want in ("RDCUXHCI", "RDCUXW2K"):
-        if want not in opts:
-            fails.append("txtsetup.oem: [scsi] lists no %s" % want)
-    if opts and opts[0] != "RDCUXHCI":
-        fails.append("txtsetup.oem: [scsi] does not list RDCUXHCI first: %s" % opts)
-    w2k = driver_lines(s, "RDCUXW2K")
-    bad = import_copies(w2k)
-    if bad:
-        fails.append("txtsetup.oem: [Files.scsi.RDCUXW2K] " + bad)
-    bad = config_declared(s)
-    if bad:
-        fails.append("txtsetup.oem: " + bad)
-    bad = disk_d2(s)
-    if bad:
-        fails.append("txtsetup.oem: " + bad)
-    # The first entry keeps the limitation: none of the d2 imports there.
-    for f in IMPORTS + ("usbstor.sys",):
-        if any(d[1] == f for d in driver_lines(s, "RDCUXHCI")):
-            fails.append("txtsetup.oem: [Files.scsi.RDCUXHCI] carries %s, but "
-                         "the first entry must lack the import copies" % f)
+    if scsi_defaults(s) != ["RDCUXW2K"]:
+        fails.append("txtsetup.oem: [Defaults] must name RDCUXW2K once")
+    if opts != ["RDCUXHCI", "RDCUXW2K"]:
+        fails.append("txtsetup.oem: [scsi] must list exactly RDCUXHCI, RDCUXW2K in order: %s" % opts)
+    fails.extend("txtsetup.oem: " + fault for fault in check_disks(s, {"d1": D1_TAG, "d2": D2_TAG}))
+    fails.extend("txtsetup.oem: " + fault for fault in check_file_directives(s, X86_FILES))
+    fails.extend("txtsetup.oem: " + fault for fault in check_hardware_ids(s, X86_FILES))
+    fails.extend("txtsetup.oem: " + fault for fault in check_config(s, IMPORTS))
     return fails
 
 
@@ -234,27 +235,423 @@ def check_oem64(text):
     fails = []
     s = sections(text)
     opts = scsi_options(s)
-    defaults = s.get("defaults", [])
-    m = [re.match(r"^scsi\s*=\s*(\S+)$", d, re.I) for d in defaults]
-    default = next((x.group(1) for x in m if x), None)
-    if default is None:
-        fails.append("txtsetup-amd64.oem: [Defaults] names no scsi option")
-    elif default != "RDCUXHCI":
-        fails.append("txtsetup-amd64.oem: the default option is %s, not "
-                     "RDCUXHCI" % default)
+    if scsi_defaults(s) != ["RDCUXHCI"]:
+        fails.append("txtsetup-amd64.oem: [Defaults] must name RDCUXHCI once")
     if opts != ["RDCUXHCI"]:
         fails.append("txtsetup-amd64.oem: [scsi] is not RDCUXHCI alone: %s" % opts)
-    # XP x64 keeps the limitation, as xHCI98's does: no import copies, no
-    # [Config.*] sections.
-    for f in IMPORTS + ("usbstor.sys",):
-        if any(d[1] == f for d in driver_lines(s, "RDCUXHCI")):
-            fails.append("txtsetup-amd64.oem: [Files.scsi.RDCUXHCI] carries %s, "
-                         "but XP x64 must lack the import copies" % f)
-    for f in IMPORTS:
-        if s.get("config.%s" % f[:-4]) is not None:
-            fails.append("txtsetup-amd64.oem: it has a [Config.%s] section, "
-                         "but XP x64 must lack them" % f[:-4])
+    fails.extend("txtsetup-amd64.oem: " + fault for fault in check_disks(s, {"d1": D1_TAG}))
+    fails.extend("txtsetup-amd64.oem: " + fault for fault in check_file_directives(s, X64_FILES))
+    fails.extend("txtsetup-amd64.oem: " + fault for fault in check_hardware_ids(s, X64_FILES))
+    fails.extend("txtsetup-amd64.oem: " + fault for fault in check_config(s))
     return fails
+
+
+def read_floppy(data, name, *, boot=False):
+    """Read a flat RDCU 1.44 MB floppy and count its free clusters and slots."""
+    def require(ok, message):
+        if not ok:
+            raise ValueError(f"{name}: {message}")
+
+    require(len(data) == 1474560 and data[510:512] == b"\x55\xaa" and
+            data[11:24] == bytes.fromhex("000201010002e000400bf00900") and
+            struct.unpack_from("<HHII", data, 24) == (18, 2, 0, 0), "wrong FAT12 geometry")
+    require(data[:3] == b"\xeb\x3c\x90", "wrong FAT12 boot jump")
+    label = b"RDCU_F6    "
+    require(data[38] != 0x29 or data[43:54] == label, "wrong FAT12 label")
+    fat = data[512:5120]
+    require(fat == data[5120:9728] and fat[:3] == b"\xf0\xff\xff", "invalid FAT copies")
+
+    def fat_entry(cluster):
+        index = cluster * 3 // 2
+        word, = struct.unpack_from("<H", fat, index)
+        return (word >> (4 * (cluster % 2))) & 0xfff
+
+    used = set()
+    files = {}
+    slots = 0
+    labeled = False
+    for offset in range(9728, 16896, 32):
+        entry = data[offset:offset + 32]
+        first, attr = entry[0], entry[11]
+        if first == 0:
+            if boot:
+                require(not any(data[offset:16896]), "entries after root terminator")
+            slots += (16896 - offset) // 32
+            break
+        if first == 0xe5 and not boot:
+            slots += 1
+            continue
+        if boot and offset == 9728:
+            require(attr == 8, "wrong FAT12 label")
+        cluster, size = struct.unpack_from("<HI", entry, 26)
+        require(entry[20:22] == b"\0\0", "invalid FAT12 root entry")
+        if attr == 8:
+            require(not labeled and entry[:11] == label and cluster == size == 0, "wrong FAT12 label")
+            labeled = True
+            continue
+        require(attr == 32 if boot else attr & ~0x27 == 0, "invalid FAT12 root entry")
+        base, ext = entry[:8].rstrip(b" "), entry[8:11].rstrip(b" ")
+        filename = (base + (b"." + ext if ext else b"")).decode("ascii", "replace")
+        require(SHORT_NAME.fullmatch(filename) and filename.lower() not in files,
+                f"invalid or duplicate FAT12 short name {filename!r}")
+        require(size <= 2847 * 512 and (size or cluster == 0), f"invalid FAT12 size for {filename}")
+        payload = bytearray()
+        for start in range(0, size, 512):
+            require(2 <= cluster <= 2848 and cluster not in used, f"invalid FAT12 chain for {filename}")
+            used.add(cluster)
+            pos = 16896 + (cluster - 2) * 512
+            payload.extend(data[pos:pos + min(size - start, 512)])
+            cluster = fat_entry(cluster)
+        if size:
+            require(cluster == 0xfff if boot else cluster >= 0xff8, f"FAT12 chain has no end for {filename}")
+        files[filename.lower()] = bytes(payload)
+    require(labeled, "missing FAT12 volume label")
+    require(all(fat_entry(cluster) == 0 for cluster in range(2, 2849) if cluster not in used),
+            "orphan FAT12 cluster")
+    return files, (2847 - len(used)) * 512, slots
+
+
+def check_floppy(name, data, expected, tag, reserve):
+    try:
+        files, free, slots = read_floppy(data, name)
+    except ValueError as error:
+        return [str(error)]
+    faults = []
+    if tag and tag not in files:
+        faults.append(f"{name}: missing [Disks] d1 tag {tag}")
+    for filename in sorted(files.keys() & D2_MEDIA):
+        faults.append(f"{name}: CD file {filename}")
+    for filename in sorted(files.keys() - expected.keys() - D2_MEDIA):
+        faults.append(f"{name}: unexpected FAT12 file {filename}")
+    for filename in sorted(expected):
+        if filename not in files:
+            faults.append(f"{name}: missing FAT12 file {filename}")
+        elif files[filename] != expected[filename]:
+            faults.append(f"{name}: FAT12 bytes differ for {filename}")
+    if reserve and (free < 131072 or slots < 4):
+        faults.append(f"{name}: requires 131072 free bytes and 4 free root entries "
+                      f"(has {free} bytes and {slots} entries)")
+    return faults
+
+
+def missing_templates(source_root):
+    return [f"missing source template: {source_root / template}"
+            for template, _ in F6_TEMPLATES.values() if not (source_root / template).is_file()]
+
+
+def is_image_file(name, size, read_member):
+    if name.lower().removesuffix(".sha256").endswith(IMAGE_SUFFIXES):
+        return True
+    if size not in FLOPPY_SIZES:
+        return False
+    # A driver or archive can occupy the same number of bytes as a floppy.
+    sector = read_member(name)[:512]
+    return (sector[510:512] == b"\x55\xaa" or
+            (sector[11:13] == b"\x00\x02" and int.from_bytes(sector[19:21], "little") * 512 == size))
+
+
+def archive_media_faults(members, read_member, *, full=False):
+    return [f"unexpected F6 media file: {name}" for name, size in members
+            if is_image_file(name, size, read_member) and not (full and BOOT_IMAGE.fullmatch(name.lower()))]
+
+
+def check_package_files(names, read_member, member_size, source_root, *, full=False, allow_unsigned=False):
+    """Check ordinary F6 members using a directory or archive's file reader."""
+    files = {}
+    fails = missing_templates(source_root)
+    notes = []
+    if fails:
+        return fails, notes
+    for name in names:
+        key = name.lower()
+        if key in files:
+            fails.append(f"duplicate package path: {name}")
+        files[key] = name
+        leaf = key.rsplit("/", 1)[-1]
+        if leaf == "txtsetup.oem" and key not in F6_TEMPLATES:
+            if not (full and BOOT_OEM.fullmatch(key)):
+                fails.append(f"unexpected txtsetup.oem: {name}")
+        if leaf in D2_MEDIA:
+            fails.append(f"unexpected F6 media file: {name}")
+        if leaf.startswith("rdcuboot") and not (full and key.startswith("boot/")):
+            fails.append(f"unexpected USB boot file: {name}")
+
+    sizes = ((name, member_size(name)) for name in files.values())
+    fails.extend(archive_media_faults(sizes, read_member, full=full))
+    for oem in F6_TEMPLATES:
+        _, _, faults, messages = family_members(
+            oem, files, read_member, source_root, allow_unsigned=allow_unsigned)
+        fails.extend(faults)
+        notes.extend(messages)
+    # The integration guide tells users to trust this certificate.
+    if F6_CERTIFICATE in files:
+        if member_size(files[F6_CERTIFICATE]) == 0:
+            fails.append(f"empty {F6_CERTIFICATE}")
+    elif not allow_unsigned:
+        fails.append(f"missing {F6_CERTIFICATE}")
+    return fails, notes
+
+
+def family_members(oem, files, read_member, source_root, *, require_catalogs=True, allow_unsigned=False):
+    """Validate the ordinary F6 files and return the exact image inventory."""
+    fails = []
+    notes = []
+    if oem not in files:
+        return {}, "", [f"missing {oem}"], notes
+    template, _ = F6_TEMPLATES[oem]
+    data = read_member(files[oem])
+    rest = data.replace(b"\r\n", b"")
+    if not data.endswith(b"\r\n") or any(c != 9 and not 32 <= c < 127 for c in rest):
+        fails.append(f"{oem} must be ASCII with CRLF line endings")
+        return {}, "", fails, notes
+    if data != (source_root / template).read_bytes():
+        fails.append(f"{oem} differs from its source template")
+    text = data.decode("ascii")
+    check_oem = check_oem32 if template == OEM32 else check_oem64
+    fails.extend(f"{oem}: {fault}" for fault in check_oem(text))
+    family = oem.split("/", 1)[0]
+    tag = D1_TAG[1:]
+    options = X86_FILES if family == "nt-x86" else X64_FILES
+    # Use the approved directives so the OEM and INF cannot enlarge the image.
+    approved = {"txtsetup.oem", tag}
+    approved.update(row.split(",")[1] for rows in options.values()
+                    for row in rows if "=d1," in row)
+    if f"{family}/{tag}" not in files:
+        fails.append(f"{oem}: missing [Disks] d1 tag file {tag}")
+    expected = {}
+    for name in sorted(approved):
+        path = f"{family}/{name}"
+        if path in files:
+            expected[name] = read_member(files[path])
+        else:
+            fails.append(f"{oem}: [Files.*] d1 file missing: {path}")
+    if "rdcuxhci.inf" not in expected:
+        return expected, tag, fails, notes
+
+    inf = f"{family}/rdcuxhci.inf"
+    text = expected["rdcuxhci.inf"].decode("ascii", "replace")
+    declaration = re.compile(r"(catalogfile(?:\.[a-z0-9_.]+)?)\s*=\s*(.*)", re.I)
+    catalogs = {}
+    for row in sections(text).get("version", []):
+        match = declaration.fullmatch(row)
+        if match:
+            catalogs[match[1].lower()] = match[2].strip().strip('"').strip().lower()
+    # Match the packaging precedence for the target architecture.
+    arch = "ntx86" if family == "nt-x86" else "ntamd64"
+    catalog = next((catalogs[key] for key in
+                    (f"catalogfile.{arch}", "catalogfile.nt", "catalogfile")
+                    if key in catalogs), None)
+    if catalog is not None and (family == "nt-x86" or catalog != F6_CATALOG):
+        fails.append(f"{inf}: unexpected catalog {catalog!r}")
+    if family == "nt-x64":
+        path = f"{family}/{F6_CATALOG}"
+        if catalog == F6_CATALOG and path in files:
+            expected[F6_CATALOG] = read_member(files[path])
+        elif require_catalogs and not (allow_unsigned and catalog is None):
+            if catalog != F6_CATALOG:
+                fails.append(f"{inf}: must declare {F6_CATALOG} for amd64")
+            elif allow_unsigned and F6_CERTIFICATE not in files:
+                notes.append(f"{path} is absent in the unsigned kit")
+            else:
+                fails.append(f"{inf}: missing catalog {path}")
+    return expected, tag, fails, notes
+
+
+def check_family_image(image, family, names, read_member, source_root, *,
+                       require_catalogs=False, allow_unsigned=False):
+    faults = missing_templates(source_root)
+    if faults:
+        raise ValueError("; ".join(faults))
+    files = {}
+    for name in names:
+        key = name.lower()
+        if key in files:
+            raise ValueError(f"duplicate family path: {name}")
+        files[key] = name
+    expected, tag, faults, _ = family_members(
+        f"{family}/txtsetup.oem", files, read_member, source_root,
+        require_catalogs=require_catalogs, allow_unsigned=allow_unsigned)
+    if not faults:
+        faults = check_floppy(image.name, image.read_bytes(), expected, tag, family == "nt-x86")
+    if faults:
+        raise ValueError("; ".join(faults))
+    print(f"OK: {image.name}: FAT12 root matches {family}")
+
+
+def check_folder_image(image, family, folder, source_root, **catalog_options):
+    files = {f"{family}/{path.name}": path for path in folder.iterdir() if path.is_file()}
+    check_family_image(image, family, files, lambda name: files[name].read_bytes(), source_root,
+                       **catalog_options)
+
+
+def manifest(files):
+    return "".join(f"{files[name]}  {name}\r\n" for name in sorted(files)).encode("ascii")
+
+
+def hash_path(path):
+    return path.with_suffix(path.suffix + ".sha256")
+
+
+def image_manifest(image):
+    return manifest({image.name: sha256(image.read_bytes()).hexdigest()})
+
+
+def check_image_inventory(directory, images, *, build=False, full=False):
+    image_dirs = ("f6/release", "f6/qemu") if build else ("",)
+    allowed = {Path(folder, name) for folder in image_dirs for name in images.values()}
+    allowed |= {hash_path(path) for path in allowed}
+    allowed = {path.as_posix() for path in allowed}
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file() or not is_image_file(path.name, path.stat().st_size, lambda _: path.read_bytes()):
+            continue
+        relative = path.relative_to(directory).as_posix()
+        if relative in allowed:
+            continue
+        # A full build's unpacked base trees also hold the legacy BOOT media.
+        if build and full:
+            base = re.fullmatch(r"base/(?:release|qemu)/(.+)", relative, re.I)
+            if base and BOOT_IMAGE.fullmatch(base[1].lower()):
+                continue
+        raise ValueError(f"Unexpected floppy image in {directory}: {relative}")
+
+
+def check_download_images(directory, base, source_root, images, *, allow_unsigned=False):
+    check_image_inventory(directory, images)
+    for family, name in images.items():
+        image = directory / name
+        sidecar = hash_path(image)
+        if sidecar.read_bytes() != image_manifest(image):
+            raise ValueError(f"{sidecar.name}: SHA-256 differs for {name}")
+        check_folder_image(image, family, base / family, source_root,
+                           require_catalogs=True, allow_unsigned=allow_unsigned)
+
+
+def make_download_images(directory, base, source_root, images, powershell=None, *, allow_unsigned=False):
+    if powershell is None:
+        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    builder = Path(__file__).with_name("make-f6-floppy.ps1")
+    directory.mkdir(parents=True, exist_ok=True)
+    check_image_inventory(directory, images)
+    with TemporaryDirectory(dir=directory, prefix=".f6-") as temp:
+        stage = Path(temp)
+        for family, name in images.items():
+            image = stage / name
+            options = ["-NoCdFiles"] if family == "nt-x86" else []
+            result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                     "Bypass", "-File", builder, "-Package", base / family,
+                                     "-Out", image, *options], stdin=subprocess.DEVNULL)
+            if result.returncode:
+                raise ValueError(f"could not make {name}")
+            hash_path(image).write_bytes(image_manifest(image))
+        check_download_images(stage, base, source_root, images, allow_unsigned=allow_unsigned)
+        for file in stage.iterdir():
+            file.replace(directory / file.name)
+
+
+def fixture_floppy(files):
+    """Small independent writer for package checker fixtures."""
+    image = bytearray(1474560)
+    image[:3] = b"\xeb\x3c\x90"
+    image[11:36] = bytes.fromhex("000201010002e000400bf00900120002000000000000000000")
+    image[38] = 0x29
+    image[43:62] = b"RDCU_F6    FAT12   "
+    image[510:512] = b"\x55\xaa"
+    image[9728:9740] = b"RDCU_F6    \x08"
+    fat = bytearray(4608)
+    fat[:3] = b"\xf0\xff\xff"
+    cluster = 2
+    for index, (name, payload) in enumerate(files.items(), 1):
+        base, _, ext = name.upper().partition(".")
+        entry = 9728 + 32 * index
+        image[entry:entry + 12] = f"{base:8}{ext:3} ".encode("ascii")
+        struct.pack_into("<HI", image, entry + 26, cluster if payload else 0, len(payload))
+        start = 16896 + (cluster - 2) * 512
+        image[start:start + len(payload)] = payload
+        end = cluster + (len(payload) + 511) // 512
+        for number in range(cluster, end):
+            offset, shift = number * 3 // 2, 4 * (number % 2)
+            value = 0xfff if number + 1 == end else number + 1
+            old, = struct.unpack_from("<H", fat, offset)
+            struct.pack_into("<H", fat, offset, old | (value << shift))
+        cluster = end
+    image[512:5120] = image[5120:9728] = fat
+    return bytes(image)
+
+
+def package_self_test():
+    source = Path(ROOT)
+    files = {name: (source / template).read_bytes() for name, (template, _) in F6_TEMPLATES.items()}
+    files.update({"nt-x86/rdcuxhci.sys": b"driver", "nt-x64/rdcuxhci.sys": b"driver",
+                  "nt-x86/rdcuhlpr.sys": b"helper", "nt-x86/rdcuxhci.inf": b"[Version]\r\n",
+                  "nt-x64/rdcuxhci.inf": b"[Version]\r\nCatalogFile=rdcuxhci.cat\r\n"})
+    member_cases = (
+        ("rdcuf632.img", b"stray", "unexpected F6 media file"),
+        ("nt-x86/txtsetup.oem", None, "missing nt-x86/txtsetup.oem"),
+        ("nt-x64/txtsetup.oem", b"bad\r\n", "source template"),
+        ("nt-x86/txtsetup.oem", b"\x80\n", "ASCII with CRLF"),
+        ("nt-x64/rdcuxhci.sys", None, "d1 tag file"),
+        ("nt-x86/rdcuhlpr.sys", None, "[Files.*] d1 file missing"),
+        ("nt3-4/txtsetup.oem", b"stray", "unexpected txtsetup.oem"),
+        ("BOOT/SETUP-NT/X86/txtsetup.oem", b"stray", "unexpected txtsetup.oem"),
+        ("nt-x86/usbd.sy_", b"stray", "unexpected F6 media file"),
+        ("tools/floppy.img", b"stray", "unexpected F6 media file"),
+        ("nt-x64/rdcutest.cer", b"certificate", "missing catalog nt-x64/rdcuxhci.cat"),
+    )
+    cases = tuple((name, {name: data}, expected) for name, data, expected in member_cases)
+    def check(members, root=source, *, allow_unsigned=False):
+        return check_package_files(members, members.__getitem__, lambda name: len(members[name]),
+                                   root, allow_unsigned=allow_unsigned)
+
+    good, notes = check(files, allow_unsigned=True)
+    signed = {**files, "nt-x64/rdcutest.cer": b"certificate", "nt-x64/rdcuxhci.cat": b"catalog"}
+    signed_fails, signed_notes = check(signed)
+    bad = []
+    failures, _ = check({**signed, F6_CERTIFICATE: b""})
+    if f"empty {F6_CERTIFICATE}" not in failures:
+        bad.append(f"empty {F6_CERTIFICATE}")
+    for name, edits, expected in cases:
+        changed = {key: data for key, data in (files | edits).items() if data is not None}
+        failures, _ = check(changed, allow_unsigned=True)
+        if not any(expected in fault for fault in failures):
+            bad.append(name)
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        failures, _ = check(files, root)
+        for template, _ in F6_TEMPLATES.values():
+            path = root / template
+            if not any(str(path) in fault for fault in failures):
+                bad.append(f"missing template {template}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((source / template).read_bytes())
+
+        name = "nt-x86/txtsetup.oem"
+        original = files[name]
+        mutations = (
+            (re.sub(rb'^id = .*\r\n', b'', original, flags=re.M), "[HardwareIds.scsi.RDCUXHCI]", {}),
+            (original.replace(b'[HardwareIds.scsi.RDCUXW2K]', b'[HardwareIds.scsi.Other]'),
+             "[HardwareIds.scsi.RDCUXW2K]", {}),
+            (original.replace(b"\\usbd.sy_", b"\\usbd0.sy_"), "d2's tag", {}),
+            (original.replace(b"\\rdcuxhci.sys, \\\r\n", b"\\rdcuxhci.sys, \\SUBDIR\r\n"),
+             "d1's directory", {}),
+            (original.replace(b"driver = d1, rdcuxhci.sys, rdcuxhci",
+                              b"driver = d1, rdcuehci.sys, rdcuehci"),
+             "[Files.scsi.RDCUXHCI]", {"nt-x86/rdcuehci.sys": b"driver"}),
+            (original.replace(b"[Files.scsi.RDCUXHCI]", b'RDCUEHCI = "EHCI"\r\n\r\n[Files.scsi.RDCUXHCI]')
+             + b"\r\n[Files.scsi.RDCUEHCI]\r\ndriver = d1, rdcuehci.sys, rdcuehci\r\n",
+             "[scsi] must list exactly", {"nt-x86/rdcuehci.sys": b"driver"}),
+            (original + b"\r\n[Files.scsi.Other]\r\ndriver = d1, other.sys, other\r\n",
+             "unexpected [Files.*] section", {"nt-x86/other.sys": b"unrelated"}),
+        )
+        for changed_oem, expected, extra in mutations:
+            (root / OEM32).write_bytes(changed_oem)
+            changed = {**files, **extra, name: changed_oem}
+            failures, _ = check(changed, root, allow_unsigned=True)
+            if not any(expected in fault for fault in failures):
+                bad.append(f"matching template and package: {expected}")
+    print(f"check-f6-oem package self-test: {len(cases) + len(F6_TEMPLATES) + len(mutations) + 1} mutations, {len(bad)} not caught")
+    for name in bad:
+        print(f"  not caught: {name}")
+    return not bad and not good and bool(notes) and not signed_fails and not signed_notes
 
 
 def self_test(oem32, oem64):
@@ -262,9 +659,14 @@ def self_test(oem32, oem64):
     are made on LF-normalised text, so a mutation spanning lines matches."""
     oem32 = oem32.replace("\r\n", "\n")
     oem64 = oem64.replace("\r\n", "\n")
+    disables_xhci = '\n[Config.rdcuxhci]\nvalue = "", Start, REG_DWORD, 4\n'
     cases = [
+        ("the 32-bit file disabling the xHCI service", check_oem32(oem32 + disables_xhci)),
+        ("the 64-bit file disabling the xHCI service", check_oem64(oem64 + disables_xhci)),
         ("the default not the import-carrying option",
          check_oem32(oem32.replace("scsi = RDCUXW2K", "scsi = RDCUXHCI"))),
+        ("a second 32-bit default",
+         check_oem32(oem32.replace("scsi = RDCUXW2K", "scsi = RDCUXW2K\nscsi = RDCUXHCI"))),
         ("an import copy dropped",
          check_oem32(oem32.replace("driver = d2, usbd.sys, usbd",
                                    "driver = d2, usbd0.sys, usbd"))),
@@ -288,12 +690,23 @@ def self_test(oem32, oem64):
         ("an import copy's service key empty",
          check_oem32(oem32.replace("driver = d2, hidclass.sys, hidclass",
                                    "driver = d2, hidclass.sys,"))),
+        ("disk d1's directory not the root",
+         check_oem64(oem64.replace("\\rdcuxhci.sys, \\", "\\rdcuxhci.sys, \\SUBDIR"))),
+        ("a second disk d1 declaration",
+         check_oem64(oem64.replace("[Disks]", '[Disks]\nD1 = "duplicate", \\rdcuxhci.sys, \\'))),
+        ("EHCI substituted for the xHCI driver",
+         check_oem64(oem64.replace("driver = d1, rdcuxhci.sys, rdcuxhci",
+                                   "driver = d1, rdcuehci.sys, rdcuehci"))),
         ("the disk d2 not declared",
          check_oem32(oem32.replace("d2 = ", "d3 = "))),
         ("disk d2's tag wrong",
          check_oem32(oem32.replace("\\usbd.sy_", "\\usbd0.sy_"))),
         ("disk d2's directory not the root",
          check_oem32(oem32.replace("\\usbd.sy_, \\", "\\usbd.sy_, \\subdir"))),
+        ("an extra 32-bit option",
+         check_oem32(oem32.replace("[Files.scsi.RDCUXHCI]", 'RDCUEHCI = "EHCI"\n\n[Files.scsi.RDCUXHCI]'))),
+        ("an extra 64-bit option",
+         check_oem64(oem64.replace("[Files.scsi.RDCUXHCI]", 'RDCUEHCI = "EHCI"\n\n[Files.scsi.RDCUXHCI]'))),
         ("the 64-bit default changed",
          check_oem64(oem64.replace("scsi = RDCUXHCI", "scsi = RDCUXW2K"))),
         ("the 64-bit entry given an import copy",
@@ -314,25 +727,99 @@ def self_test(oem32, oem64):
 
 def main(argv):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--release-scope", choices=("full", "98-up", "noboot"), default="full")
+    cli.add_argument("--release-scope", choices=("full", "98-up", "noboot"))
     cli.add_argument("--package", type=Path)
+    cli.add_argument("--image", type=Path, help="Check a standalone F6 image")
+    cli.add_argument("--folder", type=Path, help="Family folder or package zip for --image")
+    cli.add_argument("--family", choices=F6_FAMILIES, help="Family inside a package zip")
+    cli.add_argument("--kit-images", type=Path, help="Check the two sidecar images against --package")
+    cli.add_argument("--version", help="Version of the sidecar images for --kit-images")
+    cli.add_argument("--make-images", action="store_true", help="Build the images before checking")
+    cli.add_argument("--powershell", type=Path, help=argparse.SUPPRESS)
+    cli.add_argument("--root", type=Path, default=Path(ROOT), help="Source tree for the package templates")
+    cli.add_argument("--allow-unsigned", action="store_true", help="Check an unsigned candidate before the x64 catalog and certificate are added")
     cli.add_argument("--self-test", action="store_true")
     args = cli.parse_args(argv[1:])
-    if args.release_scope != "full":
-        if args.package is None:
-            cli.error(f"--release-scope {args.release_scope} requires --package")
-        if args.self_test:
-            cli.error(f"--self-test cannot be combined with --release-scope {args.release_scope} --package")
-        verifier = runpy.run_path(str(Path(__file__).with_name("verify-downloads.py")))
+    if args.allow_unsigned and not args.package:
+        cli.error("--allow-unsigned needs --package")
+    if args.version is not None and not args.kit_images:
+        cli.error("--version needs --kit-images")
+    if args.image or args.folder or args.family:
+        if not (args.image and args.folder) or args.package or args.kit_images or args.self_test:
+            cli.error("--image and --folder must be used together")
+        image_name = F6_IMAGE_NAME.fullmatch(args.image.name.lower())
+        family = args.family or (f"nt-{image_name[1]}" if image_name else args.folder.name.lower())
+        if family not in F6_FAMILIES:
+            cli.error("specify --family nt-x86 or --family nt-x64")
         try:
-            verifier["check_scoped_tree"](args.package, args.release_scope)
+            if args.folder.is_dir():
+                check_folder_image(args.image, family, args.folder, args.root)
+            else:
+                with zipfile.ZipFile(args.folder) as archive:
+                    names = [entry.filename for entry in archive.infolist()
+                             if not entry.is_dir() and entry.filename.lower().startswith(family + "/")]
+                    check_family_image(args.image, family, names, archive.read, args.root)
+        except (ValueError, OSError, zipfile.BadZipFile) as error:
+            cli.exit(1, f"FAIL: {error}\n")
+        return 0
+    if args.kit_images:
+        if not args.package or not args.package.is_dir() or args.self_test:
+            cli.error("--kit-images needs --package pointing to the base tree")
+        if not args.version:
+            cli.error("--kit-images needs --version")
+        try:
+            pack = runpy.run_path(str(Path(__file__).with_name("repack-release.py")))
+            images = pack["f6_image_names"](args.version)
+            if args.make_images:
+                make_download_images(args.kit_images, args.package, args.root, images, args.powershell,
+                                     allow_unsigned=args.allow_unsigned)
+            else:
+                check_download_images(args.kit_images, args.package, args.root, images,
+                                      allow_unsigned=args.allow_unsigned)
         except (ValueError, OSError) as error:
+            cli.exit(1, f"FAIL: {error}\n")
+        return 0
+    if args.make_images:
+        cli.error("--make-images needs --kit-images")
+    if args.release_scope in ("98-up", "noboot") and args.package is None:
+        cli.error(f"--release-scope {args.release_scope} requires --package")
+    if args.package is not None:
+        if args.self_test:
+            cli.error("--self-test cannot be combined with --package")
+        full = args.release_scope == "full"
+        try:
+            scoped = args.release_scope in ("98-up", "noboot")
+            verifier = runpy.run_path(str(Path(__file__).with_name("verify-downloads.py")))
+            if args.package.is_dir():
+                if scoped:
+                    verifier["check_scoped_tree"](args.package, args.release_scope)
+                members = {p.relative_to(args.package).as_posix(): p
+                           for p in args.package.rglob("*") if p.is_file()}
+                fails, notes = check_package_files(members, lambda name: members[name].read_bytes(),
+                                                   lambda name: members[name].stat().st_size, args.root,
+                                                   full=full, allow_unsigned=args.allow_unsigned)
+            else:
+                with zipfile.ZipFile(args.package) as archive:
+                    entries = verifier["archive_entries"](archive)
+                    names = [entry.filename for entry in entries.values()]
+                    if scoped:
+                        verifier["check_scoped_members"](names, archive.read,
+                                                         verifier["scope_deny"](args.release_scope),
+                                                         args.release_scope)
+                    fails, notes = check_package_files(names, archive.read,
+                                                       lambda name: archive.getinfo(name).file_size,
+                                                       args.root, full=full,
+                                                       allow_unsigned=args.allow_unsigned)
+        except (ValueError, OSError, zipfile.BadZipFile) as error:
             print(f"FAIL: {error}")
             return 1
-        print(f"OK: no USB boot payload under {args.release_scope}")
-        return 0
-    if args.package is not None:
-        cli.error("--package requires --release-scope 98-up or noboot")
+        for note in notes:
+            print(f"NOTE: {note}")
+        for fault in fails:
+            print(f"FAIL: {fault}")
+        if not fails:
+            print("OK: check-f6-oem: both family F6 descriptions checked")
+        return int(bool(fails))
     test = args.self_test
     oem32 = read(OEM32)
     oem64 = read(OEM64)
@@ -341,7 +828,7 @@ def main(argv):
             print("check-f6-oem: --self-test needs %s and %s, and neither is "
                   "in the tree" % (OEM32, OEM64))
             return 1
-        if not self_test(oem32, oem64):
+        if not self_test(oem32, oem64) or not package_self_test():
             return 1
     if oem32 is None and oem64 is None:
         print("NOTE: check-f6-oem: no %s or %s in the tree, nothing checked"

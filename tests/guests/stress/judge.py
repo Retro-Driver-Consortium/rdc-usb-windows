@@ -1,6 +1,7 @@
 
 """Re-read stress results from guest serial and retained host evidence."""
 from collections import defaultdict
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -9,8 +10,11 @@ import zlib
 
 import crashdump
 import dialogs
-from guest_stage import HELPER_RECEIPT
-from stress_stream import HEARTBEAT, boot_records, liveness, timed_receipts
+from guest_stage import HELPER_RECEIPT, STALL_COMPARE_LIMIT, STALL_READ_LBAS, stall_device
+from stall_console import (
+    GRAPHICS, MAX_RETRIES, WINDOWS_ERRORS, WINDOWS_MESSAGES, WINDOWS_PROMPT, delivered, windows_error,
+)
+from stress_stream import HEARTBEAT, STALL_S, boot_records, liveness, timed_receipts
 
 
 from guest_stage import VERIFIED, VERIFY_FLAGS
@@ -25,8 +29,8 @@ STEPS = {1: ('hotplug',), 2: ('bot-copy',), 3: ('uas-copy',),
          4: ('safe-remove',), 5: ('tree-report', 'tree-quicksave'),
          6: ('restart-controller', 'restart-controller-refused-cleanly'),
          8: ('uas-load',), 9: ('bot-load',)}
-PORTS = {'xhci': {'S1': '1.1', 'S2': '5.2', 'S3': '6', 'UAS': '1.3', 'LOADBOT': '5.2'},
-         'ehci': {'S1': '1.2', 'S2': '1.3', 'S3': '2'}}
+PORTS = {'xhci': {'S1': '1.1', 'S2': '5.2', 'S3': '6', 'UAS': '1.3', 'LOADBOT': '5.2', 'BOTSTALL': '1.3'},
+         'ehci': {'UAS': '3', 'S1': '1.2', 'S2': '1.3', 'S3': '2'}}
 RESTART_DISKS = ('S1', 'S2', 'S3', 'UAS')
 LOAD_CLOCK_SLACK_FRACTION = 0.10
 LOAD_CLOCK_SLACK_SECONDS = 60
@@ -509,7 +513,7 @@ def modal_error(root, records):
     return None
 
 
-def storage_modal(root, records, boot, lines, number, allowed=()):
+def storage_modal(root, records, boot, lines, number, allowed=(), device=None):
     span = step_range(lines, number, allow_open=True)
     if not span:
         return False
@@ -521,7 +525,7 @@ def storage_modal(root, records, boot, lines, number, allowed=()):
             paths.extend('screens/' + str(event.get('screenshot')) for event in
                          row.get('report', {}).get('events', []) if event.get('kind') == 'disk-write-error')
     if span.stop == len(lines):
-        dev = {2: 'S1', 3: 'UAS', 8: 'UAS', 9: 'LOADBOT'}[number]
+        dev = device or {2: 'S1', 3: 'UAS', 8: 'UAS', 9: 'LOADBOT'}[number]
         asks = [i for i in span if lines[i] == f'E0 SD ASK PLUG {dev}']
         if len(asks) == 1:
             # The runner indexes serial receipts over complete E0 lines.
@@ -711,7 +715,7 @@ def stale_restart_letter(part, first, unplugged):
 
 def uas_bound(lines, system):
     return (marker(lines, r'UAS BOUND rdcuas USB\\.+')
-            and (system != '98se' or marker(lines, r'UAS BRIDGE MATCH rdcuasio\.pdr')))
+            and (system == 'xp' or marker(lines, r'UAS BRIDGE MATCH rdcuasio\.pdr')))
 
 
 def plug(receipts, controller, device, speed=None):
@@ -887,8 +891,9 @@ def load_duration(lines, minutes, host_times):
     return host_times[end] - host_times[first] >= elapsed - slack
 
 
-def forced_replug(part, records, controller, first, unplugged):
-    sequence = ('COMPARE LOAD 3145728 2097152 OK', 'PULL BEGIN UAS', 'ASK UNPLUG UAS', 'PULL GONE UAS',
+def forced_replug(part, records, controller, first, unplugged, system='98se',
+                  compare='COMPARE LOAD 3145728 2097152 OK'):
+    sequence = (compare, 'PULL BEGIN UAS', 'ASK UNPLUG UAS', 'PULL GONE UAS',
                 'PULL INTERRUPTED UAS', 'ASK PLUG UAS', 'COMPARE REPLUG 3145728 2097152 OK')
     at = -1
     for receipt in sequence:
@@ -901,8 +906,9 @@ def forced_replug(part, records, controller, first, unplugged):
         if receipt == 'ASK PLUG UAS':
             replug = at
     tail = part[replug + 1:at]
-    return (len(plug(records, controller, 'UAS', 5000)) == 2
-            and uas_bound(tail, '98se'))
+    speed = 5000 if controller == 'xhci' else 480
+    return (len(plug(records, controller, 'UAS', speed)) == 2
+            and uas_bound(tail, system))
 
 
 def allowed_pull_errors(part, lines, records, first):
@@ -993,6 +999,309 @@ def attestation(root, leg, boot, install, lines):
     return missing
 
 
+def stall_binding(lines, records, leg):
+    dev = stall_device(leg)
+    if dev == 'BOTSTALL':
+        bound = (marker(lines, r'BOT BOUND rdcumsc USB\\.+\\SDBOTSTALL')
+                 and marker(lines, r'BOT BRIDGE MATCH rdcumsio\.pdr'))
+    else:
+        bound = uas_bound(lines, leg['os'])
+    return bound and plug(records, leg['controller'], dev, 5000)
+
+
+def stalled_read(trace, transport, on, off):
+    """Match a pending fixture read to a transport reset or a Bulk-Only cancel."""
+    prefix = r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6})Z ('
+    submit, reset = ('usb_uas_command', 'usb_uas_reset') if transport == 'uas' else (
+        'usb_msd_cmd_submit', 'usb_msd_reset')
+    completions = ('usb_uas_scsi_complete',) if transport == 'uas' else (
+        'usb_msd_cmd_complete', 'usb_msd_send_status')
+    cancels = () if transport == 'uas' else ('usb_msd_cmd_cancel',)
+    kinds = (submit, reset, *completions, *cancels, 'scsi_req_parsed_lba')
+    event = re.compile(prefix + '|'.join(kinds) + r')\b(.*)')
+    pending = {}
+    last_submit = None
+    for line in trace:
+        match = event.match(line)
+        if not match:
+            continue
+        stamp, kind, fields = match.groups()
+        at = datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc).timestamp()
+        if not on <= at < off:
+            continue
+        dev = re.search(r'\bdev (\d+)\b', fields) if transport == 'uas' else None
+        address = dev[1] if dev else None
+        if transport == 'uas' and kind != 'scsi_req_parsed_lba' and address is None:
+            continue
+        if kind == reset:
+            if any(key[0] == address and read_at is not None and at - read_at >= 15
+                   for key, read_at in pending.items()):
+                return True
+            pending = {key: read_at for key, read_at in pending.items() if key[0] != address}
+            last_submit = None
+        elif kind == 'scsi_req_parsed_lba':
+            parsed = re.search(r'\btag (\d+) command (\d+) lba (\d+)\b', fields)
+            if parsed and last_submit is not None:
+                key, submitted = last_submit
+                if (key[1] == int(parsed[1]) and int(parsed[2]) in (8, 40, 136, 168)
+                        and int(parsed[3]) in STALL_READ_LBAS):
+                    pending[key] = submitted
+            last_submit = None
+        elif tag := re.search(r'\btag (0x[0-9a-f]+)\b', fields, re.I):
+            key = address, int(tag[1], 16)
+            if kind == submit:
+                pending[key] = None
+                last_submit = key, at
+            else:
+                read_at = pending.pop(key, None)
+                if kind == 'usb_msd_cmd_cancel' and read_at is not None and at - read_at >= 15:
+                    return True
+                last_submit = None
+    return False
+
+
+def stall_timeout(root, boot, records, dev):
+    changes = [[row for row in records if row['event'] == event and row.get('device') == dev]
+               for event in ('stall', 'unstall')]
+    if any(len(group) != 1 for group in changes):
+        return False
+    applied, released = (group[0] for group in changes)
+    transport = 'uas' if dev == 'UAS' else 'bot'
+    try:
+        on, off = applied.get('unix_s'), released.get('unix_s')
+        if (type(on) not in (int, float) or type(off) not in (int, float)
+                or not 15 <= off - on < float('inf')):
+            return False
+        with (root / f'{transport}-trace-{boot}.log').open(encoding='ascii', errors='replace') as trace:
+            return stalled_read(trace, transport, on, off)
+    except (OSError, ValueError):
+        return False
+
+
+def indexed_receipts(receipts, lines, *, e0_only=False):
+    if e0_only:
+        receipts = [(at, line) for at, line in receipts if line.startswith('E0 ')]
+    if [line for _, line in receipts] != lines:
+        raise ValueError('helper receipt order differs from raw records')
+    return receipts
+
+
+def stall_timed(root, boot, lines):
+    return indexed_receipts(timed_receipts(root / f'helper-{boot}.timed.tsv'), lines, e0_only=True)
+
+
+def stall_replug(root, boot, lines, records, dev):
+    """A guest can see a stale letter before the host completes device_del."""
+    try:
+        timed = stall_timed(root, boot, lines)
+        gone = lines.index('E0 SD STALL PROBE old marker gone')
+        unplug = lines.index(f'E0 SD ASK UNPLUG {dev}', lines.index('E0 SD STALL LOAD BEGIN') + 1)
+        plug_at = lines.index(f'E0 SD ASK PLUG {dev}', gone + 1)
+        returned = lines.index('E0 SD STALL PROBE marker returned', plug_at + 1)
+        ok = next(i for i in range(returned + 1, len(lines)) if lines[i].startswith('E0 SD STALL PROBE replug ok '))
+    except (OSError, ValueError, StopIteration):
+        return False
+    if not unplug < gone < plug_at < returned < ok:
+        return False
+    return stall_replug_receipts(timed, records, dev, unplug, plug_at, ok)
+
+
+def stall_replug_receipts(timed, records, dev, unplug, plug_at, next_receipt):
+    host = [(row.get('event'), row.get('serial_index'), row.get('elapsed_s')) for row in records
+            if row.get('device') == dev and (row.get('event'), row.get('serial_index')) in
+            (('unplug', unplug), ('plug', plug_at))]
+    if len(host) != 2 or [row[:2] for row in host] != [('unplug', unplug), ('plug', plug_at)]:
+        return False
+    off, on = (row[2] for row in host)
+    return (type(off) in (int, float) and type(on) in (int, float)
+            and round(timed[unplug][0], 3) <= off <= on < timed[next_receipt][0]
+            and round(timed[plug_at][0], 3) <= on)
+
+
+def stall_replug_compare(root, boot, lines, records, leg, span):
+    dev = stall_device(leg)
+    try:
+        timed = stall_timed(root, boot, lines)
+        complete = lines.index('E0 SD STALL OUTCOME complete', span.start, span.stop)
+        detach = lines.index(f'E0 SD ASK UNPLUG {dev}', complete + 1, span.stop)
+        attach = lines.index(f'E0 SD ASK PLUG {dev}', detach + 1, span.stop)
+        compare = lines.index('E0 SD COMPARE STALL 3145728 2097152 OK', attach + 1, span.stop)
+        lines.index('E0 SD STALL RECOVERED replug', compare + 1, span.stop)
+    except (OSError, ValueError):
+        return False
+    binding = lines[attach + 1:compare]
+    plugs = [row for row in plug(records, leg['controller'], dev, 5000) if row.get('serial_index') == attach]
+    if not plugs or not stall_binding(binding, plugs, leg):
+        return False
+    first = next(i for i in range(attach + 1, compare) if lines[i].startswith(
+        ('E0 SD BOT BOUND ', 'E0 SD BOT BRIDGE MATCH ', 'E0 SD UAS BOUND ', 'E0 SD UAS BRIDGE MATCH ')))
+    return stall_replug_receipts(timed, records, dev, detach, attach, first)
+
+
+def stall_recovery_timeout(root, boot, lines, deadline):
+    if type(deadline) not in (int, float):
+        return False
+    try:
+        timed = [(at, line) for at, line in stall_timed(root, boot, lines) if round(at, 3) <= deadline]
+        before = [line for _, line in timed]
+        span = step_range(before, 3, allow_open=True)
+        if not span or span.stop != len(before) or 'E0 POWEROFF' in before:
+            return False
+        part = before[span.start:span.stop]
+        begin = part.index('E0 SD STALL RECOVERY BEGIN')
+    except (OSError, ValueError):
+        return False
+    if (part.count('E0 SD STALL RECOVERY BEGIN') != 1
+            or 'E0 SD STALL RECOVERY END' in part or status(part, 3) is not None):
+        return False
+    recovery = timed[span.start + begin:]
+    beats = [at for at, line in recovery if HEARTBEAT.fullmatch(line)]
+    live = liveness(recovery)
+    return (deadline >= round(recovery[0][0] + STALL_COMPARE_LIMIT, 3) and len(beats) >= 2
+            and deadline - beats[-1] < STALL_S and live['max_guest_s'] > 0 and not live['stalled'])
+
+
+def stall_sample(root, image, value):
+    if (not isinstance(image, str) or not re.fullmatch(r'screens/stall-text-\d+(?:-after-\d+)?\.png', image)
+            or not isinstance(value, str)):
+        return False
+    try:
+        path = root / image
+        return path.is_file() and path.with_suffix('.txt').read_text(encoding='utf-8') == value + '\n'
+    except (OSError, UnicodeError):
+        return False
+
+
+def stall_review(root, boot, lines, records, leg):
+    """Summarize the guest copy and probe receipts and check console delivery."""
+    proof = [r for r in records if r['event'] == 'stall-console']
+    all_looks = [r for r in records if r['event'] == 'stall-key']
+    looks = [r for r in all_looks if r.get('classification') not in ('unreadable', 'graphics')
+             and r.get('before') != GRAPHICS and stall_sample(root, r.get('screenshot'), r.get('before'))
+             and (not (r.get('key') or r.get('after') is not None or r.get('after_classification'))
+                  or stall_sample(root, r.get('after_screenshot'), r.get('after')))]
+    screen_error = len(looks) != len(all_looks) or any(r.get('error') for r in all_looks)
+    questions = [r for r in looks if r.get('classification') == 'dos-question']
+    blues = [r for r in looks if r.get('classification') in WINDOWS_MESSAGES]
+
+    def answered(row, key):
+        return (row.get('key') == key and row.get('delivered') is True
+                and delivered(row.get('before'), row.get('after'), key))
+
+    retries = sum(answered(r, 'r') for r in questions)
+    failed = any(answered(r, 'f') for r in questions)
+    messages = list(dict.fromkeys(
+        f'{kind}: {" ".join(text.split())}'
+        for r in looks for field, classification in (('before', 'classification'), ('after', 'after_classification'))
+        if isinstance(text := r.get(field), str) and (kind := r.get(classification)) in WINDOWS_ERRORS
+        and WINDOWS_PROMPT in text.lower() and windows_error(text) == kind))
+    modal = 'MODAL-ERROR: ' + ' | '.join(messages) if messages else None
+    copy = next((line.split()[-1] for line in lines if line.startswith('E0 SD STALL OUTCOME ')), None)
+    route = next((line.split()[-1] for line in lines if line.startswith('E0 SD STALL RECOVERED ')), None)
+    probes = [line.removeprefix('E0 SD STALL PROBE ') for line in lines if line.startswith('E0 SD STALL PROBE ')]
+    detail = ('DOS question shown' if questions else 'no DOS question observed') + f', {retries} delivered Retries'
+    if any(line.startswith(('E0 SD UAS DRIVER LOG ', 'E0 SD STALL DRIVER LOG ')) and re.search(
+            r'rdcumsis: (?:unit \d+: IOP answered 1e|IOP \d+ callback IOR/SRB 1e00)\b', line, re.I)
+           for line in lines):
+        detail += ', driver logged 1e'
+    if messages:
+        detail += ', ' + ' | '.join(messages)
+    elif blues:
+        detail += ', Windows blue message shown'
+    outcome = 'Fail key delivered' if failed else {
+        'complete': 'copy returned a file', 'failed': 'copy failed', 'timeout': 'copy timed out',
+    }.get(copy, 'copy outcome unrecorded')
+    detail += f', {outcome}'
+    if route:
+        detail += f', {route} comparison'
+    elif probes:
+        detail += ', probe ' + ', probe '.join(probes)
+        if any(probe.startswith('replug ok ') for probe in probes):
+            if not stall_replug(root, boot, lines, records, stall_device(leg)):
+                detail += ' (replug unproven)'
+    elif any(line.startswith('E0 SD STALL DIRECT ') for line in lines):
+        detail += ', replug attempted'
+
+    error = next((line.removeprefix('E0 SD RIG STALL ') for line in lines
+                  if line.startswith('E0 SD RIG STALL ')), None)
+    ask = 'E0 SD ASK STALL CONSOLE'
+    guest_key = 'E0 SD STALL CONSOLE KEY x'
+    began = 'E0 SD STALL IDLE BEGIN'
+    load = 'E0 SD STALL LOAD BEGIN'
+    if ask in lines or load in lines or copy or any(line.startswith('E0 SD RESULT 3 PASS ') for line in lines):
+        if (lines.count(ask) != 1 or lines.count(guest_key) != 1 or lines.count(began) != 1
+                or len(proof) != 1 or proof[0].get('sent') is not True
+                or proof[0].get('serial_index') != lines.index(ask)
+                or not lines.index(ask) < lines.index(guest_key) < lines.index(began)):
+            error = error or 'stall console input proof failed'
+    if not error and (load in lines or copy):
+        dev = stall_device(leg)
+        idle_end = 'E0 SD STALL IDLE END'
+        on = f'E0 SD ASK STALL {dev}'
+        off = f'E0 SD ASK UNSTALL {dev}'
+        recovery = 'E0 SD STALL RECOVERY BEGIN'
+        host = [r for r in records if r['event'] == 'stall-start'
+                or (r['event'] in ('stall', 'unstall') and r.get('device') == dev)]
+        try:
+            timed = stall_timed(root, boot, lines)
+            marks = (began, idle_end, on, load, off)
+            first, idle, start, copying, release = (lines.index(mark) for mark in marks)
+            worker = [i for i, line in enumerate(lines) if line.startswith('E0 SD ')]
+            copy_states = [match[1] for line in lines[copying:release]
+                           if (match := re.fullmatch(r'E0 SD STALL (HELD|ENDED) \d+s', line))]
+            if (not all(lines.count(mark) == 1 for mark in marks)
+                    or not first < idle < start < copying < release
+                    or worker[worker.index(idle) + 1] != start
+                    or timed[idle][0] - timed[first][0] < 45):
+                error = 'missing or short stall idle interval'
+            elif (len(copy_states) != 1 or lines[worker[worker.index(release) - 1]] != 'E0 SD ASK STALL LOOK'
+                  or [(r['event'], r.get('serial_index'), r.get('sent')) for r in host] != [
+                    ('stall', start, None), ('stall-start', start, True), ('unstall', release, None)]):
+                error = 'missing or out-of-order throttle, copy start or release receipts'
+            else:
+                outcome = lines.index(f'E0 SD STALL OUTCOME {copy}') if copy else len(lines)
+                recovered_at = lines.index(recovery) if recovery in lines else len(lines)
+                unstall = host[-1].get('elapsed_s')
+                if (type(unstall) not in (int, float) or not round(timed[release][0], 3) <= unstall
+                        or (copy and (not release < outcome or not unstall < timed[outcome][0]))
+                        or (recovery in lines and not (copy == 'complete' and outcome < recovered_at))):
+                    error = 'backend release was not confirmed before the copy outcome or recovery'
+                elif copy in ('complete', 'failed'):
+                    ask_release = 'E0 SD ASK STALL RELEASE'
+                    guest_ack = 'E0 SD STALL RELEASE KEY u'
+                    if (lines.count(ask_release) != 1 or lines.count(guest_ack) != 1
+                            or not release < lines.index(ask_release) < lines.index(guest_ack) < outcome
+                            or not unstall < timed[lines.index(guest_ack)][0]
+                            or [(r.get('serial_index'), r.get('sent')) for r in records
+                                if r['event'] == 'stall-release-key'] != [(lines.index(ask_release), True)]):
+                        error = 'missing or out-of-order release key acknowledgement'
+        except (OSError, ValueError):
+            error = 'missing or invalid stall timing receipts'
+    asks = [(i, 'held' if line.endswith('LOOK') else 'released') for i, line in enumerate(lines)
+            if line in ('E0 SD ASK STALL LOOK', 'E0 SD ASK STALL CHECK')]
+    if asks != [(r.get('serial_index'), r.get('phase')) for r in all_looks] or (copy and (not asks or asks[0][1] != 'held')):
+        error = error or 'missing or out-of-order stall screen receipts'
+        screen_error = True
+    elif screen_error:
+        error = error or 'stall screen evidence is missing, unreadable or inconsistent'
+    if not error:
+        if any(r.get('key') and (r.get('key') not in (
+                ('r', 'f') if r in questions else ('ret',) if r in blues else ())
+                or not answered(r, r['key'])) for r in looks):
+            error = 'stall prompt key delivery was not verified'
+        elif ((questions and not retries)
+              or any(r.get('phase') == 'released' and not (answered(r, 'r') or answered(r, 'f'))
+                     for r in questions)
+              or any(r.get('phase') == 'released' and not answered(r, 'ret') for r in blues)
+              or (blues and not any(answered(r, 'ret') for r in blues))):
+            error = 'stall prompt was shown without a delivered answer'
+        elif any(r.get('phase') == 'held' and r.get('key') for r in looks):
+            error = 'stall key sent before backend release'
+        elif retries > MAX_RETRIES or (failed and retries != MAX_RETRIES):
+            error = 'invalid stall Retry and Fail sequence'
+    return detail, error, failed or copy in ('failed', 'timeout'), modal, screen_error
+
+
 def read_checks(leg, evidence_dir, flakes, result=None):
     root = Path(evidence_dir)
     wanted = leg['required_checks']
@@ -1019,6 +1328,8 @@ def read_checks(leg, evidence_dir, flakes, result=None):
             details.append(detail)
         stall_failure = 'STALL-RECOVERED: ' + ', '.join(details)
     lines = boot_records(root, boot)
+    if leg.get('storage_stall'):
+        lines = [line for line in lines if line.startswith('E0 ')]
     setup = serial(root / 'serial-setup.log')
     timed_helper = HELPER_RECEIPT in setup or OLD_HELPER_RECEIPT in setup
     install = serial(root / 'serial-install.log')
@@ -1038,6 +1349,20 @@ def read_checks(leg, evidence_dir, flakes, result=None):
                 break
     stop_claim = xp and (any(row.get('event') == 'xp-stop' for row in host) or bool(stop_frames(root)))
     blue = xp and any(row.get('event') == 'xp-blue-unread' for row in host)
+    if 'uas-pump-counters' in checks and done:
+        counts = [int(value) for line in lines if line.startswith('E0 SD UAS REPORT ')
+                  for value in re.findall(r'inline retirements[= ](\d+)', line)]
+        if counts:
+            checks['uas-pump-counters'] = any(counts)
+    if 'stall-timeout' in checks:
+        if stall_timeout(root, boot, records, stall_device(leg)):
+            checks['stall-timeout'] = True
+    if 'foreign-policy' in checks and done:
+        reports = '\n'.join(line for line in lines if line.startswith('E0 SD UAS DRIVER LOG '))
+        debug = reports + '\n' + read(root / f'debugcon-{boot}.log')
+        checks['foreign-policy'] = bool(re.search(
+            r'rdcuas: transfer policy not supported|streams extension query (?:refused|not sent)',
+            debug, re.I))
     if 'no-bugcheck' in checks and done and not (stop or stop_claim or blue):
         checks['no-bugcheck'] = True
     stop_lines = lines if stop_boot == boot else boot_records(root, stop_boot)
@@ -1107,9 +1432,8 @@ def read_checks(leg, evidence_dir, flakes, result=None):
     if (timed_helper and done) or leg.get('load_minutes'):
         try:
             receipts = timed_receipts(root / f'helper-{boot}.timed.tsv')
-            if [line for _, line in receipts] != lines:
-                raise ValueError('helper receipt order differs from raw records')
-            host_times = [at for at, _ in receipts]
+            indexed = indexed_receipts(receipts, lines, e0_only=leg.get('storage_stall'))
+            host_times = [at for at, _ in indexed]
             if timed_helper and done and liveness(receipts)['stalled']:
                 rig_errors.append('helper liveness gap reached 30 s')
         except (OSError, ValueError):
@@ -1123,6 +1447,11 @@ def read_checks(leg, evidence_dir, flakes, result=None):
     if any(row.get('event') == 'modal-error' for row in records):
         rig_errors.append('modal claim lacks two matching text-mode screenshots')
     for number, names in STEPS.items():
+        if leg.get('bulk_only'):
+            if number == 2:
+                continue
+            if number == 3:
+                names = ('bot-copy',)
         active = [name for name in names if name in checks]
         if not active:
             continue
@@ -1189,7 +1518,8 @@ def read_checks(leg, evidence_dir, flakes, result=None):
         allowed = (allowed_pull_errors(lines[open_span.start:open_span.stop], lines, records, open_span.start)
                    if open_span else ())
         disk_error = (system == '98se' and number in (2, 3, 8, 9)
-                      and storage_modal(root, records, boot, lines, number, allowed))
+                      and storage_modal(root, records, boot, lines, number, allowed,
+                                        stall_device(leg) if number == 3 else None))
         if (forced and open_span and not part and 'E0 SD PULL BEGIN UAS' in lines[open_span.start:]
                 and any(row.get('event') == 'unplug' and row.get('device') == 'UAS' for row in records)):
             checks[active[0]] = False
@@ -1205,6 +1535,14 @@ def read_checks(leg, evidence_dir, flakes, result=None):
                      and any(row.get('event') == 'load-timeout' and row.get('step') == number for row in records))
         if timed_out:
             fail_reason = fail_reason or f'{active[0]} timed out'
+        if number == 3 and leg.get('bulk_only') and reported is False:
+            binding_failure = next((line.removeprefix('E0 SD RESULT 3 FAIL ') for line in part
+                                    if line.startswith('E0 SD RESULT 3 FAIL BOT ')), None)
+            if binding_failure:
+                if not plug(records, controller, 'BOTSTALL', 5000):
+                    rig_errors.append('Bulk-Only fixture attachment unconfirmed')
+                    continue
+                fail_reason = fail_reason or binding_failure
         if reported is False or measure is False or disk_error or timed_out:
             checks.update(dict.fromkeys(active, False))
             continue
@@ -1236,8 +1574,23 @@ def read_checks(leg, evidence_dir, flakes, result=None):
         elif number == 2:
             proof = marker(part, 'COMPARE BOT 3145728 2097152 OK')
         elif number == 3:
-            proof = uas_bound(part, system) and marker(part, 'COMPARE UAS 3145728 2097152 OK')
-            proof = proof and plug(records, controller, 'UAS', 5000)
+            dev = stall_device(leg) or 'UAS'
+            if leg.get('storage_stall'):
+                transport = 'BOT' if dev == 'BOTSTALL' else 'UAS'
+                routes = [line for line in part if line.startswith('E0 SD STALL RECOVERED ')]
+                proof = (stall_binding(part, records, leg) and marker(part, f'COMPARE {transport} 3145728 2097152 OK')
+                         and marker(part, 'STALL OUTCOME complete')
+                         and marker(part, 'COMPARE STALL 3145728 2097152 OK')
+                         and routes in (['E0 SD STALL RECOVERED direct'], ['E0 SD STALL RECOVERED replug']))
+                if proof and routes == ['E0 SD STALL RECOVERED replug']:
+                    proof = stall_replug_compare(root, boot, lines, records, leg, span)
+            else:
+                speed = 5000 if controller == 'xhci' else 480
+                proof = (uas_bound(part, system) and marker(part, 'COMPARE UAS 3145728 2097152 OK')
+                         and plug(records, controller, dev, speed))
+            if proof and leg.get('uas_surprise'):
+                proof = forced_replug(part, records, controller, span.start, unplugged,
+                                      system, 'COMPARE UAS 3145728 2097152 OK')
         elif number == 4:
             proof = (marker(part, 'EJECT RC 0') and marker(part, 'EJECT GONE [A-Z]')
                      and dialog(root, records, 4, 'safe-remove', 'ret'))
@@ -1373,9 +1726,14 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
     checks = dict.fromkeys(leg['required_checks'])
     flakes = []
     dirty = None
+    stall_detail = None
 
     def verdict(state, reason):
         outcome = dict(verdict=state, checks=checks, flakes=flakes, reason=reason)
+        if stall_detail is not None:
+            outcome['stall_detail'] = stall_detail
+            if stall_detail != reason:
+                outcome['reason'] = f'{reason} | {stall_detail}' if reason else stall_detail
         if dirty is not None:
             outcome['removal_dirty'] = dirty
             summary = dirty_summary(dirty)
@@ -1404,11 +1762,76 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
         if (not candidate_sha256 or result.get('candidate_sha256') != candidate_sha256
                 or result.get('previous_sha256') != previous_sha256):
             return verdict('INCOMPLETE', 'candidate or previous SHA-256 differs')
+        stall_error = stall_modal = None
+        if leg.get('storage_stall'):
+            root = Path(evidence_dir)
+            boot = ('stress-retry' if any((root / f'{stream}-stress-retry.log').is_file()
+                                          for stream in ('serial', 'debugcon')) else 'stress')
+            records = [row for row in rows(root / 'host-evidence.jsonl') if row['boot'] == boot]
+            lines = [line for line in boot_records(root, boot) if line.startswith('E0 ')]
+            stall_detail, stall_error, failed, stall_modal, screen_error = stall_review(root, boot, lines, records, leg)
         if fail_reason and fail_reason.startswith(('BUGCHECK:', dialogs.VERIFIER)):
             return verdict('FAIL', fail_reason)
         if evidence_error and any(tag in evidence_error for tag in (STOP_UNCONFIRMED, STOP_UNATTESTED, BLUE_UNREAD)):
             # A stop page explains any later failure, but an unread or unattested one is no verdict.
             return verdict('INCOMPLETE', evidence_error)
+        if leg.get('storage_stall'):
+            dev = stall_device(leg)
+            copy_check = 'bot-copy' if leg.get('bulk_only') else 'uas-copy'
+            span = step_range(lines, 3, allow_open=True)
+            load_at = next((i for i in span if lines[i] == 'E0 SD STALL LOAD BEGIN'), span.stop)
+            bound = stall_binding(lines[span.start:load_at], records, leg)
+            screen = stall_modal
+            if not screen and fail_reason and fail_reason.startswith('MODAL-ERROR:'):
+                screen = fail_reason
+            if not screen and storage_modal(root, records, boot, lines, 3, device=dev):
+                screen = 'Disk Write Error (known issue 0061 family)'
+            if screen:
+                if 'E0 SD STALL RECOVERY BEGIN' in lines and stall_error:
+                    checks[copy_check] = None
+                    return verdict('INCOMPLETE', screen + ' | rig error: ' + stall_error)
+                install = serial(root / 'serial-install.log')
+                missing = attestation(root, leg, boot, install, lines)
+                if not bound:
+                    missing.append('stalled device binding')
+                if screen_error:
+                    missing.append('usable stall screen evidence')
+                if missing:
+                    checks[copy_check] = None
+                    return verdict('INCOMPLETE', screen + ' | missing ' + ', '.join(missing))
+                checks[copy_check] = False
+                return verdict('FAIL', screen)
+            if fail_reason and fail_reason.startswith('STALL-RECOVERED:'):
+                return verdict('FAIL', fail_reason)
+            if checks.get('no-freeze') is False:
+                return verdict('FAIL', 'confirmed freeze')
+            deadlines = [(row['event'], row.get('elapsed_s')) for row in records if row.get('step') == 3
+                         and row['event'] in ('stall-step-timeout', 'stall-recovery-timeout')]
+            if deadlines:
+                if (len(deadlines) == 1 and deadlines[0][0] == 'stall-recovery-timeout' and bound
+                        and not (stall_error or evidence_error) and checks['stall-timeout'] is True
+                        and stall_recovery_timeout(root, boot, lines, deadlines[0][1])):
+                    checks[copy_check] = False
+                    return verdict('FAIL', 'recovery I/O did not return')
+                checks[copy_check] = None
+                detail = 'Stress step 3 timed out'
+                if missing := stall_error or evidence_error or (None if bound else 'missing stalled device binding'):
+                    detail += ' | ' + missing
+                return verdict('INCOMPLETE', 'rig error: ' + detail)
+            if 'E0 SD STALL LOAD BEGIN' in lines or failed:
+                if not bound:
+                    stall_error = stall_error or 'missing stalled device binding'
+                if failed and evidence_error:
+                    stall_error = stall_error or evidence_error
+                if not stall_error and checks['stall-timeout'] is not True:
+                    checks[copy_check] = None
+                    return verdict('INCOMPLETE', 'no timed-out fixture read proved by the QEMU trace')
+            if stall_error:
+                checks[copy_check] = checks['stall-timeout'] = None
+                return verdict('INCOMPLETE', 'rig error: ' + stall_error)
+            if failed:
+                checks[copy_check] = False
+                fail_reason = fail_reason or 'stalled copy failed'
         if fail_reason and fail_reason.startswith(('MODAL-ERROR:', 'STALL-RECOVERED:')):
             return verdict('FAIL', fail_reason)
         if any(value is False for value in checks.values()):

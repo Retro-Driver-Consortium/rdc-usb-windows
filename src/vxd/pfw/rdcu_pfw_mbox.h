@@ -5,7 +5,7 @@
 #ifndef RDCU_PFW_MBOX_H
 #define RDCU_PFW_MBOX_H
 
-#include <stddef.h>
+#include "rdcu_pfw_vmm.h"
 #include "rdcu_pfw_stubs.h"
 
 #define PFW_MBOX_MAGIC       0x3158424DU
@@ -44,6 +44,7 @@ typedef char PFW_STUB_LAYOUT[
 
 extern PFW_MAILBOX_STORAGE PfwMailbox;
 void PfwMboxInit(PFW_MAILBOX_STORAGE *storage);
+void PfwMboxPublish(PFW_DDB *ddb, PFW_MAILBOX_STORAGE *storage);
 
 /* Host interleaver runs between the increment and second attachment read. */
 #ifdef RDCU95_HOST_TEST

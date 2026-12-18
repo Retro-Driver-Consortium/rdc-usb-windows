@@ -34,6 +34,7 @@ ABI_ASSERT(StubWords, offsetof(PFW_STUBS, Slot) % 4 == 0 &&
            offsetof(PFW_STUB_SLOT, Active) == 4 && sizeof(PFW_STUB_SLOT) == 28);
 
 static unsigned checks = 15, failures;
+static PFW_U32 vmmVersion;
 static unsigned forwarded, interleaves, cut;
 static unsigned char frame[32];
 static PFW_STUB_SLOT *current;
@@ -98,6 +99,104 @@ void PfwControl(void)
 {
 }
 
+int PfwCtrl(PFW_U32 msg);
+
+PFW_U32 PfwGetVmmVersion(void)
+{
+    return vmmVersion;
+}
+
+/* The absent VxD key leaves the line-pass switch at its default. */
+PFW_U32 PfwRegOpenKey(PFW_U32 hkey, const char *sub, PFW_U32 *result)
+{
+    (void)hkey;
+    (void)sub;
+    (void)result;
+    return PFW_RC_NOT_FOUND;
+}
+
+PFW_U32 PfwRegQueryValueEx(PFW_U32 hkey, const char *name, PFW_U32 *reserved,
+                           PFW_U32 *type, void *data, PFW_U32 *bytes)
+{
+    (void)hkey;
+    (void)name;
+    (void)reserved;
+    (void)type;
+    (void)data;
+    (void)bytes;
+    return PFW_RC_NOT_FOUND;
+}
+
+PFW_U32 PfwRegCloseKey(PFW_U32 hkey)
+{
+    (void)hkey;
+    return 0;
+}
+
+PFW_U32 PfwRegCreateKey(PFW_U32 hkey, const char *sub, PFW_U32 *result)
+{
+    (void)hkey;
+    (void)sub;
+    (void)result;
+    return PFW_RC_NOT_FOUND;
+}
+
+PFW_U32 PfwRegSetValueEx(PFW_U32 hkey, const char *name, PFW_U32 reserved,
+                         PFW_U32 type, const void *data, PFW_U32 bytes)
+{
+    (void)hkey;
+    (void)name;
+    (void)reserved;
+    (void)type;
+    (void)data;
+    (void)bytes;
+    return PFW_RC_NOT_FOUND;
+}
+
+PFW_U32 PfwCfgRead(PFW_U32 bus, PFW_U32 devfn, PFW_U32 off)
+{
+    (void)bus;
+    (void)devfn;
+    (void)off;
+    return 0xFFFFFFFFUL;
+}
+
+void PfwCfgWrite(PFW_U32 bus, PFW_U32 devfn, PFW_U32 off, PFW_U32 val)
+{
+    (void)bus;
+    (void)devfn;
+    (void)off;
+    (void)val;
+    CHECK(0); /* An empty PCI bus gives the scan nothing to write. */
+}
+
+void PfwCfgWrite8(PFW_U32 bus, PFW_U32 devfn, PFW_U32 off, PFW_U32 val)
+{
+    PfwCfgWrite(bus, devfn, off, val);
+}
+
+static void CheckCriticalInit(PFW_U32 version)
+{
+    PFW_MBOX *box = &PfwMailbox.Mailbox;
+    unsigned prior = failures;
+
+    /* Model the loader clearing the reference and require fresh headers
+     * on each run so the previous case cannot mask a missing init. */
+    RDCUPFW_DDB.ReferenceData = 0;
+    box->Magic = 0;
+    box->Version = 0;
+    box->Size = 0;
+    box->Slots = 0;
+
+    vmmVersion = version;
+    CHECK(PfwCtrl(PFW_SYS_CRITICAL_INIT) == 0);
+    CHECK(RDCUPFW_DDB.ReferenceData == (unsigned long)&PfwMailbox);
+    CHECK(box->Magic == RDCU_MBOX_MAGIC && box->Version == RDCU_MBOX_VERSION &&
+          box->Size == sizeof(RDCU_MBOX) && box->Slots == RDCU_MBOX_SLOTS);
+    if (failures != prior)
+        printf("Sys_Critical_Init with VMM %04lX failed\n", version);
+}
+
 int main(void)
 {
     unsigned i;
@@ -110,13 +209,19 @@ int main(void)
           (unsigned long)box % 4 == 0 && (unsigned long)stubs % 4 == 0 &&
           (unsigned long)stubs - reference == sizeof(RDCU_MBOX) &&
           offsetof(PFW_MBOX, Slot) % 4 == 0 && sizeof(RDCU_MBOX_SLOT) % 4 == 0);
-    PfwMboxInit(&PfwMailbox);
+    RDCUPFW_DDB.ReferenceData = 0;
+    PfwMboxPublish(&RDCUPFW_DDB, &PfwMailbox);
+    CHECK(RDCUPFW_DDB.ReferenceData == (unsigned long)&PfwMailbox);
     CHECK(box->Magic == RDCU_MBOX_MAGIC && box->Version == RDCU_MBOX_VERSION &&
           box->Size == sizeof(RDCU_MBOX) && box->Slots == RDCU_MBOX_SLOTS);
     for (i = 0; i < sizeof(box->Slot); ++i)
         CHECK(box->Slot[i] == 0);
     CHECK(stubs->Magic == PFW_STUB_MAGIC && stubs->Version == PFW_STUB_VERSION &&
           stubs->Size == sizeof(*stubs));
+
+    CheckCriticalInit(0x0400UL);
+    CheckCriticalInit(0x040AUL);
+
     for (i = 0; i < PFW_STUB_SLOTS; ++i) {
         unsigned prior = forwarded;
 

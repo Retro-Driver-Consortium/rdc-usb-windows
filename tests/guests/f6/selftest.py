@@ -1,4 +1,4 @@
-"""Host checks of run_f6.py's screen readers, on made-up screens; no guest.
+"""Host checks of run_f6.py's screen readers, on reconstructed screens; no guest.
 
   python selftest.py
 
@@ -110,6 +110,37 @@ def main():
     check('selected_rows: the key line left out', r.selected_rows(pscreen([6])) == [6])
     ok, b, a, why = r.highlight_moved(pscreen([6]), pscreen([10]), pw, r.partition_entry)
     check('highlight_moved: row 6 to row 10 moved down', ok and b == [6] and a == [10])
+
+    # Windows 2000 Setup, screens 014 and 015 of the F6 setup reading.
+    w2k_before = [''] * 50
+    for row, line in (
+        (1, ' Windows 2000 Professional Setup'),
+        (4, '   The following list shows the existing partitions and'),
+        (5, '   unpartitioned space on this computer.'),
+        (7, '   Use the UP and DOWN ARROW keys to select an item in the list.'),
+        (9, '         To set up Windows 2000 on the selected item, press ENTER.'),
+        (11, '         To create a partition in the unpartitioned space, press C.'),
+        (13, '         To delete the selected partition, press D.'),
+        (16, '   4095 MB Disk 0 at Id 0 on bus 0 on atapi'),
+        (18, '           Unpartitioned space                 4095 MB'),
+        (20, '   504 MB Disk on unknown adapter'),
+        (22, '       C:  FAT (QEMU VVFAT)                     504 MB (   503 MB free)'),
+        (32, '  ENTER=Install  C=Create Partition  F3=Quit'),
+    ):
+        w2k_before[row] = line
+    w2k_after = list(w2k_before)
+    w2k_after[32] = '  ENTER=Install  D=Delete Partition  F3=Quit'
+    before_cells = r.text_cells(screen(w2k_before, hl=[18, 32]))
+    after_cells = r.text_cells(screen(w2k_after, hl=[22, 32]))
+    ok, b, a, why = r.highlight_moved(before_cells, after_cells, pw, r.partition_entry)
+    check('highlight_moved: Windows 2000 changed the key line and moved down',
+          ok and b == [18] and a == [22])
+    w2k_after[20] = '   512 MB Disk on unknown adapter'
+    after_cells = r.text_cells(screen(w2k_after, hl=[22, 32]))
+    ok, b, a, why = r.highlight_moved(before_cells, after_cells, pw, r.partition_entry)
+    check('highlight_moved: Windows 2000 also changed a disk line',
+          not ok and why == 'the text of the screen changed after the key')
+
     ok, b, a, why = r.highlight_moved(pscreen([6]), pscreen([6]), pw, r.partition_entry)
     check('highlight_moved: the same row is not a move', not ok)
     ok, b, a, why = r.highlight_moved(pscreen([10]), pscreen([6]), pw, r.partition_entry)

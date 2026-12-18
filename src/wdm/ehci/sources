@@ -66,13 +66,13 @@ SOURCES=rdcu_ehci_pnp.c  \
 # The core on its host contract (rdc-usb-core design record 0056, step 9):
 # src\common's contract build, its front (rdcufront.c) and its device
 # layer (rdcudev.c, rdcukept.c) in place of the interim seam's discovery
-# (usbdisc.c), and the register accessors inline, as the seam's were.
+# (usbdisc.c), and the host's out-of-line register accessors.
 # With the isochronous slice (rdc-usb-core design record 0063, steps 2 and
 # 3u, 3o and 3e): src\common's usbiso.c and rdcuiso.c, the frame axis and
 # the placement of a transfer's packets, which the device layer and the
 # three cores call.
 #
-C_DEFINES=$(C_DEFINES) -DRDCU_ON_CONTRACT -DRDCU_REG_INLINE
+C_DEFINES=$(C_DEFINES) -DRDCU_ON_CONTRACT
 
 #
 # The flavours, as src\wdm\sources names them: release (BUILD_ALT_DIR=fre)

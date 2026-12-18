@@ -14,7 +14,6 @@
 #include "rdcu_tr_log.h"
 #include "../include/rdculogx.h"
 #include "../include/rdculvl.h"
-#include "../include/rdcu_sfr.h"
 
 #define TRX_HEADER_BYTES        64UL
 #define TRX_ENTRY_BYTES         48UL
@@ -394,16 +393,16 @@ int tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
 int tr_sfr_parse(const unsigned char *b, size_t n, TR_SFR *s)
 {
     TR_U32 i;
+    TR_U32 length;
 
     memset(s, 0, sizeof(*s));
-    /* A later version keeps version 1's fields at their offsets and may
-     * grow (rdcu_sfr.h), so it is read by them; its length word must lie
-     * within the value. */
-    if (b == NULL || n < RDCU_SFR_BYTES ||
+    if (b == NULL || n < RDCU_SFR_V1_BYTES ||
         trxGet(b, RDCU_SFR_O_MAGIC) != RDCU_SFR_MAGIC ||
-        trxGet(b, RDCU_SFR_O_VERSION) == 0 ||
-        trxGet(b, RDCU_SFR_O_BYTES) < RDCU_SFR_BYTES ||
-        trxGet(b, RDCU_SFR_O_BYTES) > n) {
+        trxGet(b, RDCU_SFR_O_VERSION) == 0) {
+        return 0;
+    }
+    length = trxGet(b, RDCU_SFR_O_BYTES);
+    if (length < RDCU_SFR_V1_BYTES || length > n) {
         return 0;
     }
     s->Version = trxGet(b, RDCU_SFR_O_VERSION);
@@ -429,6 +428,39 @@ int tr_sfr_parse(const unsigned char *b, size_t n, TR_SFR *s)
         s->Text[i] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
     }
     s->Text[i] = '\0';
+    if (s->Version >= 2 && s->Driver == RDCU_SFR_DRV_XHCI &&
+        length >= RDCU_SFR_INIT_END && (s->Flags & RDCU_SFR_F_INIT)) {
+        s->HaveInit = 1;
+        for (i = 0; i < RDCU_SFR_ID_WORDS; i++) {
+            s->InitIdentity[i] = trxGet(b, RDCU_SFR_O_IDENTITY + 4 * i);
+        }
+        for (i = 0; i < RDCU_SFR_STEP_WORDS; i++) {
+            s->InitWord[i] = trxGet(b, RDCU_SFR_O_STEP_WORD + 4 * i);
+        }
+        s->WaitedUs = trxGet(b, RDCU_SFR_O_WAITED_US);
+        s->InitValid = trxGet(b, RDCU_SFR_O_INIT_VALID);
+        s->InitStep = trxGet(b, RDCU_SFR_O_INIT_STEP);
+    }
+    if (s->Version >= 2 && s->Driver == RDCU_SFR_DRV_XHCI &&
+        length >= RDCU_SFR_V2_BYTES &&
+        (s->Flags & RDCU_SFR_F_PORTMAP)) {
+        TR_U32 count = trxGet(b, RDCU_SFR_O_USB_COUNT);
+        TR_U32 stored = trxGet(b, RDCU_SFR_O_MAP_STORED);
+
+        if (stored <= count && stored <= RDCU_SFR_MAP_MAX) {
+            s->HavePortMap = 1;
+            s->UsbCapabilityCount = count;
+            s->StoredCapabilityCount = stored;
+            s->SkippedProtocolCount = trxGet(b, RDCU_SFR_O_MAP_SKIPPED);
+            s->TrimmedProtocolCount = trxGet(b, RDCU_SFR_O_MAP_TRIMMED);
+            for (i = 0; i < stored; i++) {
+                TR_U32 offset = RDCU_SFR_O_MAP_ENTRIES + RDCU_SFR_MAP_ENTRY_BYTES * i;
+
+                s->UsbCapabilityEvidence[i] = trxGet(b, offset);
+                s->UsbCapabilityDetail[i] = trxGet(b, offset + 4);
+            }
+        }
+    }
     return 1;
 }
 
@@ -497,6 +529,307 @@ static const char *trsAt(TR_U32 at)
     }
 }
 
+/* The capability codes shared by the two xHCI port-map steps. */
+static const char *trsPortMapCode(TR_U32 code)
+{
+    switch (code) {
+    case RDCU_SFR_CAPS_NO_LIST:
+        return "no capability list";
+    case RDCU_SFR_CAPS_OUT_OF_RANGE:
+        return "a capability outside the registers";
+    case RDCU_SFR_CAPS_LOOP:
+        return "the capability list loops";
+    case RDCU_SFR_CAPS_TOO_MANY_PROTOCOLS:
+        return "more port groups than drivers before 0.1.9.0 accepted";
+    case RDCU_SFR_CAPS_BAD_PORT_RANGE:
+        return "a port range outside the controller's ports";
+    case RDCU_SFR_CAPS_OVERLAPPING_PORT:
+        return "two capabilities naming one port";
+    case RDCU_SFR_CAPS_NO_MANAGED_PORTS:
+        return "no port to manage";
+    case RDCU_SFR_CAPS_LEGACY_MOVED:
+        return "the legacy support capability moved after hand-off";
+    case RDCU_SFR_CAPS_TOPOLOGY_CHANGED:
+        return "the port map changed after the reset";
+    case RDCU_SFR_CAPS_NOT_DECODING:
+        return "the firmware hand-off registers stopped answering";
+    default:
+        return NULL;
+    }
+}
+
+/* xHCI 1.2, section 5.3. Print only identity DWORDs the core read. */
+static void trsIdentityText(TR_TEXT *t, const TR_SFR *s)
+{
+    const TR_U32 *id = s->InitIdentity;
+    TR_U32 v;
+
+    if (s->InitValid & RDCU_SFR_VALID_CAP_DWORD0) {
+        v = id[RDCU_SFR_ID_CAP_DWORD0];
+        tr_printf(t, "  CAPLENGTH/HCIVERSION 0x%08lX (CAPLENGTH %lu, xHCI %lX.%02lX)\n",
+                  v, v & 0xFFUL, v >> 24, (v >> 16) & 0xFFUL);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_HCSPARAMS1) {
+        v = id[RDCU_SFR_ID_HCSPARAMS1];
+        tr_printf(t, "  HCSPARAMS1 0x%08lX (MaxSlots %lu, MaxIntrs %lu, MaxPorts %lu)\n",
+                  v, v & 0xFFUL, (v >> 8) & 0x7FFUL, v >> 24);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_HCSPARAMS2) {
+        v = id[RDCU_SFR_ID_HCSPARAMS2];
+        tr_printf(t, "  HCSPARAMS2 0x%08lX (scratchpads %lu, SPR %lu, ERSTMax %lu, IST %lu)\n",
+                  v, ((v >> 16) & 0x3E0UL) | (v >> 27),
+                  (v >> 26) & 1UL, (v >> 4) & 0xFUL, v & 0xFUL);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_HCSPARAMS3) {
+        v = id[RDCU_SFR_ID_HCSPARAMS3];
+        tr_printf(t, "  HCSPARAMS3 0x%08lX (U1 exit latency %lu, U2 exit latency %lu)\n",
+                  v, v & 0xFFUL, v >> 16);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_HCCPARAMS1) {
+        v = id[RDCU_SFR_ID_HCCPARAMS1];
+        tr_printf(t, "  HCCPARAMS1 0x%08lX (AC64 %lu, CSZ %lu, xECP 0x%lX DWORDs)\n",
+                  v, v & 1UL, (v >> 2) & 1UL, v >> 16);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_HCCPARAMS2) {
+        v = id[RDCU_SFR_ID_HCCPARAMS2];
+        tr_printf(t, "  HCCPARAMS2 0x%08lX (FSC %lu, LEC %lu)\n",
+                  v, (v >> 2) & 1UL, (v >> 4) & 1UL);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_DBOFF) {
+        v = id[RDCU_SFR_ID_DBOFF];
+        tr_printf(t, "  DBOFF 0x%08lX (byte offset 0x%lX)\n", v, v & 0xFFFFFFFCUL);
+    }
+    if (s->InitValid & RDCU_SFR_VALID_RTSOFF) {
+        v = id[RDCU_SFR_ID_RTSOFF];
+        tr_printf(t, "  RTSOFF 0x%08lX (byte offset 0x%lX)\n", v, v & 0xFFFFFFE0UL);
+    }
+}
+
+static const char *trsInitStepName(TR_U32 step)
+{
+    switch (step) {
+    case RDCU_SFR_INIT_RESOURCES: return "resources";
+    case RDCU_SFR_INIT_INTERRUPT: return "interrupt";
+    case RDCU_SFR_INIT_BUS_MASTER: return "bus master";
+    case RDCU_SFR_INIT_CAP_SANITY: return "capability check";
+    case RDCU_SFR_INIT_CAP_DECODE: return "capability decode";
+    case RDCU_SFR_INIT_PORT_MAP: return "port map";
+    case RDCU_SFR_INIT_HANDOFF: return "BIOS hand-off";
+    case RDCU_SFR_INIT_HALT: return "halt";
+    case RDCU_SFR_INIT_RESET: return "reset";
+    case RDCU_SFR_INIT_RECHECK: return "capability recheck";
+    case RDCU_SFR_INIT_PORT_MAP_RECHECK: return "port map recheck";
+    case RDCU_SFR_INIT_PAGESIZE: return "page size";
+    case RDCU_SFR_INIT_LAYOUT: return "DMA layout";
+    case RDCU_SFR_INIT_DCBAA: return "DCBAA";
+    case RDCU_SFR_INIT_COMMAND_RING: return "command ring";
+    case RDCU_SFR_INIT_EVENT_RING: return "event ring";
+    case RDCU_SFR_INIT_BUS_MASTER_RESTORE: return "bus master restore";
+    case RDCU_SFR_INIT_RUN: return "run";
+    case RDCU_SFR_INIT_PORT_POWER: return "port power";
+    case RDCU_SFR_INIT_ROOT_HUB: return "root hub";
+    case RDCU_SFR_INIT_NOOP: return "No Op";
+    case RDCU_SFR_INIT_DONE: return "done";
+    case RDCU_SFR_INIT_PSW: return "private routing";
+    case RDCU_SFR_INIT_FAIL_INJECT: return "injected failure";
+    default: return "unknown step";
+    }
+}
+
+static const char *trsWaitCondition(TR_U32 v)
+{
+    switch (v) {
+    case RDCU_SFR_WAIT_HCH_SET: return "HCHalted set";
+    case RDCU_SFR_WAIT_HCH_CLEAR: return "HCHalted clear";
+    case RDCU_SFR_WAIT_HCRST_CLEAR: return "HCRST clear";
+    case RDCU_SFR_WAIT_CNR_CLEAR: return "CNR clear";
+    case RDCU_SFR_WAIT_FW_SETTLE: return "firmware settle";
+    default: return "unknown";
+    }
+}
+
+/* xHCI 1.2, sections 5.4 and 7.1. PCI Configuration Space, section 6.2. */
+static void trsUsbStatus(TR_TEXT *t, TR_U32 v)
+{
+    tr_printf(t, "  USBSTS 0x%08lX (HCHalted %lu, CNR %lu, HSE %lu)\n",
+              v, v & 1UL, (v >> 11) & 1UL, (v >> 2) & 1UL);
+}
+
+static void trsPageSize(TR_TEXT *t, TR_U32 v)
+{
+    unsigned int bit;
+    const char *sep = " (";
+
+    tr_printf(t, "  PAGESIZE 0x%08lX", v);
+    if ((v & 0xFFFFUL) == 0) {
+        tr_put(t, " (no page sizes)\n");
+        return;
+    }
+    for (bit = 0; bit < 16; bit++) {
+        if (v & (1UL << bit)) {
+            tr_printf(t, "%s%lu KB", sep, 4UL << bit);
+            sep = ", ";
+        }
+    }
+    tr_put(t, ")\n");
+}
+
+static void trsInitWordText(TR_TEXT *t, TR_U32 step, unsigned int i, TR_U32 v)
+{
+    switch (step) {
+    case RDCU_SFR_INIT_HANDOFF:
+        if (i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE || i == RDCU_SFR_HANDOFF_LEGSUP_AFTER) {
+            tr_printf(t, "  USBLEGSUP %s 0x%08lX (BIOS owned %lu, OS owned %lu)\n",
+                      i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE ? "before" : "after",
+                      v, (v >> 16) & 1UL, (v >> 24) & 1UL);
+        } else {
+            tr_printf(t, "  USBLEGCTLSTS %s 0x%08lX (SMI enables 0x%04lX, SMI status 0x%lX)\n",
+                      i == RDCU_SFR_HANDOFF_LEGCTL_BEFORE ? "before" : "after",
+                      v, v & 0xE011UL, (v >> 29) & 7UL);
+        }
+        break;
+    case RDCU_SFR_INIT_HALT:
+    case RDCU_SFR_INIT_RESET:
+    case RDCU_SFR_INIT_RUN:
+        if (i == RDCU_SFR_WAIT_USBCMD) {
+            tr_printf(t, "  USBCMD 0x%08lX (Run %lu, HCRST %lu)\n", v, v & 1UL, (v >> 1) & 1UL);
+        } else if (i == RDCU_SFR_WAIT_USBSTS) {
+            trsUsbStatus(t, v);
+        } else if (i == RDCU_SFR_WAIT_CONDITION) {
+            tr_printf(t, "  Wait condition 0x%08lX (%s)\n", v, trsWaitCondition(v));
+        }
+        break;
+    case RDCU_SFR_INIT_PAGESIZE:
+    case RDCU_SFR_INIT_LAYOUT:
+    case RDCU_SFR_INIT_DCBAA:
+        switch (i) {
+        case RDCU_SFR_DMA_PAGESIZE:
+            trsPageSize(t, v);
+            break;
+        case RDCU_SFR_DMA_SCRATCHPADS:
+            tr_printf(t, "  Scratchpads 0x%08lX (%lu)\n", v, v);
+            break;
+        case RDCU_SFR_DMA_FLAGS:
+            tr_printf(t, "  DMA flags 0x%08lX (AC64 %u, scratchpads above 4 GB %u, "
+                      "common buffer or DCBAA above 4 GB %u, size refused %u)\n", v,
+                      (v & RDCU_SFR_DMA_AC64) != 0, (v & RDCU_SFR_DMA_SCRATCH_HIGH) != 0,
+                      (v & RDCU_SFR_DMA_COMMON_HIGH) != 0, (v & RDCU_SFR_DMA_SIZE_REFUSED) != 0);
+            break;
+        case RDCU_SFR_DMA_COMMON_BYTES:
+            tr_printf(t, "  Common buffer 0x%08lX (%lu bytes)\n", v, v);
+            break;
+        }
+        break;
+    case RDCU_SFR_INIT_INTERRUPT:
+    case RDCU_SFR_INIT_BUS_MASTER:
+    case RDCU_SFR_INIT_BUS_MASTER_RESTORE:
+        if (i == RDCU_SFR_PCI_COMMAND) {
+            tr_printf(t, "  PCI Command 0x%08lX (memory %lu, bus master %lu, INTx disable %lu)\n",
+                      v, (v >> 1) & 1UL, (v >> 2) & 1UL, (v >> 10) & 1UL);
+        } else if (i == RDCU_SFR_PCI_INTERRUPT_PIN) {
+            tr_printf(t, "  Interrupt Pin 0x%08lX", v);
+            if (v >= 1 && v <= 4) {
+                tr_printf(t, " (%c)", (int)('A' + v - 1));
+            }
+            tr_put(t, "\n");
+        }
+        break;
+    case RDCU_SFR_INIT_NOOP:
+        if (i == RDCU_SFR_NOOP_STATUS) {
+            tr_printf(t, "  No Op submit status 0x%08lX\n", v);
+        } else if (i == RDCU_SFR_NOOP_COMMAND_RING || i == RDCU_SFR_NOOP_EVENT_RING) {
+            tr_printf(t, "  %s 0x%08lX (index %lu, cycle %lu)\n",
+                      i == RDCU_SFR_NOOP_COMMAND_RING ? "Command enqueue" : "Event dequeue",
+                      v, v & ((1UL << RDCU_SFR_RING_CYCLE_SHIFT) - 1),
+                      v >> RDCU_SFR_RING_CYCLE_SHIFT);
+        }
+        break;
+    case RDCU_SFR_INIT_PORT_MAP:
+    case RDCU_SFR_INIT_PORT_MAP_RECHECK:
+        switch (i) {
+        case RDCU_SFR_MAP_STATUS: tr_printf(t, "  Parser status 0x%08lX\n", v); break;
+        case RDCU_SFR_MAP_PROTOCOLS: tr_printf(t, "  Retained groups 0x%08lX (%lu)\n", v, v); break;
+        case RDCU_SFR_MAP_SKIPPED: tr_printf(t, "  Skipped groups 0x%08lX (%lu)\n", v, v); break;
+        case RDCU_SFR_MAP_TRIMMED: tr_printf(t, "  Trimmed groups 0x%08lX (%lu)\n", v, v); break;
+        }
+        break;
+    }
+}
+
+static void trsInitText(TR_TEXT *t, const TR_SFR *s)
+{
+    unsigned int i;
+
+    trsIdentityText(t, s);
+    tr_printf(t, "  xHCI step %lu (%s)\n", s->InitStep, trsInitStepName(s->InitStep));
+    for (i = 0; i < RDCU_SFR_STEP_WORDS; i++) {
+        if (s->InitValid & RDCU_SFR_VALID_STEP_WORD(i)) {
+            trsInitWordText(t, s->InitStep, i, s->InitWord[i]);
+        }
+    }
+    if (s->InitValid & RDCU_SFR_VALID_WAITED_US) {
+        tr_printf(t, "  Waited %lu.%03lu ms\n", s->WaitedUs / 1000, s->WaitedUs % 1000);
+    }
+}
+
+static const char *trsPortOutcome(TR_U32 detail)
+{
+    switch (RDCU_SFR_MAP_DETAIL_OUTCOME(detail)) {
+    case RDCU_SFR_MAP_DETAIL_KEPT: return "kept";
+    case RDCU_SFR_MAP_DETAIL_CLAMPED: return "kept, range cut to the controller's ports";
+    case RDCU_SFR_MAP_DETAIL_TRIMMED: return "kept trimmed";
+    case RDCU_SFR_MAP_DETAIL_PSI_TRUNCATED: return "PSI truncated";
+    case RDCU_SFR_MAP_DETAIL_PAST_LIMIT: return "skipped (more than sixteen)";
+    case RDCU_SFR_MAP_DETAIL_SKIPPED: return "skipped (no ports or unsupported revision)";
+    case RDCU_SFR_MAP_DETAIL_NO_RANGE: return "skipped (wholly overlapped or out of range)";
+    case RDCU_SFR_MAP_DETAIL_REFUSED: return "refused";
+    default: return "unknown outcome";
+    }
+}
+
+static void trsPortMapText(TR_TEXT *t, const TR_SFR *s)
+{
+    unsigned long i;
+
+    tr_printf(t, "  Port map:      %lu USB protocol capabilit%s",
+              (unsigned long)s->UsbCapabilityCount,
+              s->UsbCapabilityCount == 1 ? "y" : "ies");
+    for (i = 0; i < s->StoredCapabilityCount; i++) {
+        unsigned long entry = s->UsbCapabilityEvidence[i];
+        unsigned long minor = RDCU_SFR_MAP_MINOR(entry);
+        unsigned long offset = RDCU_SFR_MAP_OFFSET(entry);
+        unsigned long count = RDCU_SFR_MAP_COUNT(entry);
+
+        /* xHCI 1.2, section 7.2: the revision is BCD. Omit a trailing
+         * zero in the minor revision (USB 3.10 is usually USB 3.1). */
+        if ((minor & 0xFUL) == 0) {
+            minor >>= 4;
+        }
+        tr_printf(t, "%sUSB %lX.%lX ", i == 0 ? ": " : "; ",
+                  RDCU_SFR_MAP_MAJOR(entry), minor);
+        if (count == 1) {
+            tr_printf(t, "port %lu", offset);
+        } else if (count > 1) {
+            tr_printf(t, "ports %lu-%lu", offset, offset + count - 1);
+        } else {
+            tr_printf(t, "port offset %lu, count 0", offset);
+        }
+        tr_printf(t, " (%s)", trsPortOutcome(s->UsbCapabilityDetail[i]));
+    }
+    if (s->UsbCapabilityCount > s->StoredCapabilityCount) {
+        tr_printf(t, "%sand %lu more not stored",
+                  s->StoredCapabilityCount == 0 ? ": " : "; ",
+                  (unsigned long)(s->UsbCapabilityCount - s->StoredCapabilityCount));
+    }
+    if (s->SkippedProtocolCount != 0) {
+        tr_printf(t, "; %lu skipped", (unsigned long)s->SkippedProtocolCount);
+    }
+    if (s->TrimmedProtocolCount != 0) {
+        tr_printf(t, "; %lu trimmed", (unsigned long)s->TrimmedProtocolCount);
+    }
+    tr_put(t, "\n");
+}
+
 void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
 {
     const char *w;
@@ -526,7 +859,20 @@ void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
     case RDCU_SFR_STEP_HALT_RESET:
     case RDCU_SFR_STEP_CAPS:
     case RDCU_SFR_STEP_CONTROLLER:
-        if (xhci) {
+        if (xhci && (s->Detail == RDCU_SFR_INIT_PORT_MAP ||
+                     s->Detail == RDCU_SFR_INIT_PORT_MAP_RECHECK)) {
+            at = trsPortMapCode(s->Detail2);
+            tr_printf(t, "  Detail:        %s (initialisation step %lu)",
+                      s->Detail == RDCU_SFR_INIT_PORT_MAP ? "the port map"
+                                                         : "the port map after the reset",
+                      (unsigned long)s->Detail);
+            if (at != NULL) {
+                tr_printf(t, ", %s", at);
+                tr_printf(t, " (code %lu)\n", (unsigned long)s->Detail2);
+            } else {
+                tr_printf(t, ", code %lu\n", (unsigned long)s->Detail2);
+            }
+        } else if (xhci) {
             tr_printf(t, "  Detail:        initialisation step %lu, code %lu\n",
                       (unsigned long)s->Detail, (unsigned long)s->Detail2);
         } else {
@@ -552,14 +898,37 @@ void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
             }
         }
         break;
+    case RDCU_SFR_STEP_MAP:
+        if (xhci && s->Detail == RDCU_SFR_AT_BAR_HIGH) {
+            /* Wording approved by the maintainers (record 0271). */
+            tr_put(t, "  Detail:        This Windows cannot reach registers "
+                      "above 4 GB. Turn off Above 4G Decoding in firmware setup.\n");
+        }
+        break;
     case RDCU_SFR_STEP_OTHER:
-        at = trsAt(s->Detail);
-        if (at != NULL) {
-            tr_printf(t, "  Detail:        %s\n", at);
+        if (xhci && s->Detail == RDCU_SFR_AT_BRIDGE) {
+            /* Wording approved by the maintainers (record 0271). */
+            tr_printf(t, "  Detail:        PCI bridge %02lX:%02lX.%lX blocks memory "
+                         "or DMA (Command %04lXh).\n",
+                      (unsigned long)((s->Detail2 >> 24) & 0xFFUL),
+                      (unsigned long)((s->Detail2 >> 19) & 0x1FUL),
+                      (unsigned long)((s->Detail2 >> 16) & 7UL),
+                      (unsigned long)(s->Detail2 & 0xFFFFUL));
+        } else {
+            at = trsAt(s->Detail);
+            if (at != NULL) {
+                tr_printf(t, "  Detail:        %s\n", at);
+            }
         }
         break;
     default:
         break;
+    }
+    if (s->HaveInit) {
+        trsInitText(t, s);
+    }
+    if (xhci && s->HavePortMap) {
+        trsPortMapText(t, s);
     }
     if (s->Flags & RDCU_SFR_F_MEMORY) {
         if ((s->Flags & RDCU_SFR_F_PORTS) && s->BarHigh != 0) {

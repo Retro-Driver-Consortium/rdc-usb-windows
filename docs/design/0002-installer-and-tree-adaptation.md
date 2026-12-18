@@ -2569,9 +2569,10 @@ Every sentence the code of sets 7 and 8 could show when this wording was submitt
 | Item, filters and reads | `%d device filter(s) naming a file that is not there`; `%d reading(s) failed` |
 | Box label, the type (singular without the `s`) | `USB 1.1 controllers (UHCI): `; `USB 1.1 controllers (OHCI): `; `USB 2.0 controllers (EHCI): `; `USB 3 controllers (xHCI): ` |
 | Box label, nothing serves | `no driver runs %s` |
-| Box label, Windows' own | `Windows' own driver runs %s` |
+| Box label, Windows' own | `Windows' own driver runs %s`. For xHCI this wording applies to the inbox driver on Windows 8, 8.1 and 10. |
 | Box label, NUSB's | `NUSB's driver runs %s` |
-| Box label, another's | `%s runs %s`; with more than one, `Another driver runs %s` |
+| Box label, another's | `%s runs %s`. With more than one service, `Another driver runs %s`. For xHCI, the label includes the shared provider, service and INF where available for a vendor driver or the recognised Windows 7 backport. |
+| Line under the xHCI box, ticked and keeping the current drivers | `The RDC USB 3 driver is stored; these controllers keep their current driver. To switch one, use Device Manager (Update Driver).` |
 | Box label, this project's | `the RDC driver runs %s (it is updated)`; with others that have none, `RDC driver on %d of %d; the rest have none` |
 | Box label, not working | `%s: not working (Code %lu)`; started with its file gone, `%s: its file is missing` |
 | Box label, disabled | `disabled in Device Manager` |
@@ -2621,6 +2622,19 @@ Every sentence the code of sets 7 and 8 could show when this wording was submitt
 | No helper started without its marker (set 19) | `The helper's marker could not be written in the Windows folder, so the helper is not started.` |
 | The installer's readme, the unattended mode (set 19) | `Unattended: /unattended, or /yes, runs the window with no page and no message. Every choice is the switches' or its default, as INSTALL /console /yes takes it; every line goes to the log; the window ends with the exit code (below). INSTALL /unattended waits for it and ends with that code; SETUP.EXE ends at once. Not with /list, /devices, /eject or /dir. On 98 SE and ME it stops before any change where Windows would ask for the Windows CD (usbd.sys or usbui.dll not installed and no setup files at Windows' source path), and stops waiting for a dialog after 15 minutes.` |
 | The installer's readme, the script installer (set 19) | `TOOLS\RDCUINST\RDCUSCR.EXE runs the install, update or uninstall as INSTALL /console /yes /nopause does, with the same switches: it never asks and never waits for Enter, prints what the console prints, writes the same log and ends with the same exit code. /list shows what it would do; /set Name=Value changes a setting. Not /devices or /eject. On 64-bit Windows it runs RDCUSC64.EXE, beside it, and ends with its exit code.` |
+
+The xHCI label uses the INF only when its reading succeeded. The window
+detail fits within 66 characters by dropping the INF first and then
+shortening the provider to whole words. It preserves the service as read
+into the stack record. The console keeps the available details and wraps
+the label within its line width. The keep line applies when all the
+controllers stay on their current drivers. A tick that replaces the inbox
+driver, an explicit takeover and an upgrade from xHCI98 each use their
+installation plan wording.
+
+Host checks cover mixed inbox and vendor controllers, shared backport
+details, the window and console label widths, and the keep line with and
+without an xHCI98 upgrade.
 
 The label's second half in the table above ("Tick to use the RDC driver instead.") is not shown: a box's label is one line of the page. The log's lines (`nusb: ...`, `stack: ...`) are for the maintainers and a script, in the forms sections 7.5 and 8.7 give.
 

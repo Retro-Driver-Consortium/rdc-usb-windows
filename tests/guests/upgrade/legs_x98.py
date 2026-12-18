@@ -124,6 +124,9 @@ def expand(path, required):
             checks.extend(CHECKS["gone"])
         if spec.get("single"):
             checks.extend(CHECKS["single"])
+        giveup = spec.get("giveup", False)
+        if giveup:
+            checks.extend(CHECKS["giveup"])
         if spec.get("force_rollback_fail"):
             # Issue 0089: the rollback is made to fail; only the registrations staying out
             # and the premises are judged.
@@ -139,6 +142,8 @@ def expand(path, required):
                    bases=[spec["base"]], max_minutes=spec["max_minutes"],
                    allowed_flakes=[],
                    required_checks=checks, note="xHCI98 to RDC Setup and uninstall")
+        if giveup:
+            leg.update(required=False, explicit_only=True)
         legs.append(leg)
     return legs
 

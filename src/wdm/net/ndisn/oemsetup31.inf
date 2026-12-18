@@ -2,7 +2,6 @@
 ; Adapted from rdc-winwdm src/ndis/oemsetup.inf, commit 905ac1928.
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Display strings are drafts.
 
 [Identification]
     OptionType = NetAdapter

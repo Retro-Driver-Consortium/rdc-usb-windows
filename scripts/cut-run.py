@@ -19,6 +19,7 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 CUT = runpy.run_path(str(HERE / "release-cut.py"))
+PACK = CUT["PACK"]
 git, require, checkout, read_pin = (CUT[name] for name in ("git", "require", "checkout", "read_pin"))
 PS = CUT["PS"]
 PIN_PATHS = {key: f"src/wdm/{value}.commit" for key, value in CUT["PIN_FILES"].items()}
@@ -346,7 +347,7 @@ def xhci_host(root, core, candidate, log, env):
                    core / "tests/xhci98", log, host_env)
 
 
-def keep_candidate(cut, base_zip, heads, candidate, pins, cut_seconds, log):
+def keep_candidate(cut, base_zip, images, heads, candidate, pins, cut_seconds, log):
     child_report = cut / "CUT-REPORT.txt"
     timing = None
     if child_report.is_file():
@@ -361,7 +362,7 @@ def keep_candidate(cut, base_zip, heads, candidate, pins, cut_seconds, log):
         staged.mkdir()
         archive = staged / base_zip.name
         shutil.copyfile(base_zip, archive)
-        digest = CUT["PACK"]["zip_digest"](archive)
+        digest = PACK["zip_digest"](archive)
         with ZipFile(archive) as payload:
             (staged / "SHA256.TXT").write_bytes(payload.read("SHA256.TXT"))
         write_line(staged / (archive.name + ".sha256"), f"{digest}  {archive.name}")
@@ -377,6 +378,16 @@ def keep_candidate(cut, base_zip, heads, candidate, pins, cut_seconds, log):
             ("Build timing source", timing_source),
         ):
             write_line(staged / "CANDIDATE.txt", f"{key}: {value}")
+        for image in images:
+            sidecar = PACK["F6"]["hash_path"](image)
+            for path in (image, sidecar):
+                shutil.copyfile(path, staged / path.name)
+            saved_image = staged / image.name
+            image_digest = PACK["zip_digest"](saved_image)
+            require((staged / sidecar.name).read_bytes() == PACK["manifest"]({image.name: image_digest}),
+                    f"{sidecar}: SHA-256 differs for {image.name}")
+            write_line(staged / "CANDIDATE.txt",
+                       f"{image_digest}  {saved_image.stat().st_size} bytes  {image.name}")
         staged.rename(saved)
     write_line(log, f"Saved unsigned candidate to {saved}")
 
@@ -510,6 +521,9 @@ def cut_run(args, run, work, heads, candidate):
     flags = ["-DryRun", "-Commit", candidate, "-Sign", "None", "-WholeCheckSuite",
              "-ReleaseDate", args.date.isoformat(), "-Out", cut, "-CacheDir", args.cache,
              "-CoreDir", args.core, "-ClassDir", args.function]
+    scope = CUT["expected_scope"](CUT["version_at"](root))
+    if scope is not None:
+        flags += ["-ReleaseScope", scope]
     if args.readme:
         flags += ["-Readme", args.readme]
 
@@ -537,26 +551,35 @@ def cut_run(args, run, work, heads, candidate):
             if started is not None and not cut_seconds:
                 cut_seconds = monotonic() - started
 
-    def zip_details(log):
-        for path in (download, base_zip):
+    def download_details(log):
+        for path in paths:
             if path.is_file():
-                write_line(log, f"{CUT['PACK']['zip_digest'](path)}  {path.stat().st_size} bytes  {path}")
+                write_line(log, f"{PACK['zip_digest'](path)}  {path.stat().st_size} bytes  {path}")
 
     base_zip = cut / "src/windows/out/dl/rdcu-release.zip"
+    downloads_dir = cut / "downloads"
     try:
         run.step("release-cut", build)
+        paths = []
+        images = []
+        has_base = base_zip.is_file()
+        if has_base or downloads_dir.is_dir():
+            version = CUT["cut_version"](CUT["load_meta"](cut))
+            _, *image_names = PACK["downloads"](version)
+            images = [base_zip.parent / "f6/release" / name for name in image_names]
+            paths = [downloads_dir / name for name in PACK["download_files"](version)]
+            for artifact in (base_zip, *images):
+                paths.extend((artifact, PACK["F6"]["hash_path"](artifact)))
         if args.keep_candidate:
-            if base_zip.is_file():
+            if has_base:
                 run.step("keep-candidate", lambda log: keep_candidate(
-                    cut, base_zip, heads, candidate, pins, cut_seconds, log))
+                    cut, base_zip, images, heads, candidate, pins, cut_seconds, log))
             else:
                 run.skip("keep-candidate", "no unsigned base ZIP was produced")
-        name, = CUT["PACK"]["downloads"](CUT["version_at"](root))
-        download = cut / "downloads" / name
-        if download.is_file() or base_zip.is_file():
-            run.step("zip-sha256", zip_details)
+        if any(path.is_file() for path in paths):
+            run.step("zip-sha256", download_details)
         else:
-            run.skip("zip-sha256", "no ZIP was produced")
+            run.skip("zip-sha256", "no download artifacts were produced")
         if args.fill_sign_win:
             run.step("fill-sign-win", lambda log: command(
                 [sys.executable, "-I", "-B", HERE / "fill-sign-win.py", args.fill_sign_win, cut], root, log, env))

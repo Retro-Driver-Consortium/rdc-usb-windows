@@ -8482,7 +8482,8 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
         rows[i] = r;
         if (r == NULL) {
             tr_printf(t, "%s is not a setting the RDC USB Tree changes; "
-                         "see tuning.md. Nothing was changed.", c[i].Name);
+                         "see SETTINGS.TXT in the download. Nothing was changed.",
+                         c[i].Name);
             return INST_EXIT_REFUSED;
         }
         /* refusals name the row as /set takes it (ehci: for a twin) */
@@ -21406,6 +21407,30 @@ static int run_selftest(void)
         ST(strstr(text, "line, level 11, vector 43") != NULL);
         RDCU_SFR_PUT32(record, RDCU_SFR_O_STEP, RDCU_SFR_STEP_NONE);
         ST(tr_sfr_parse(record, sizeof(record), &sfr) && !tr_sfr_failed(&sfr));
+
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_DRIVER, RDCU_SFR_DRV_XHCI);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_STEP, RDCU_SFR_STEP_CONTROLLER);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_DETAIL, RDCU_SFR_INIT_PORT_MAP_RECHECK);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_DETAIL2, RDCU_SFR_CAPS_TOPOLOGY_CHANGED);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_FLAGS, RDCU_SFR_F_PORTMAP | RDCU_SFR_F_INIT);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_INIT_STEP, RDCU_SFR_INIT_PORT_MAP_RECHECK);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_INIT_VALID,
+                       RDCU_SFR_VALID_CAP_DWORD0 | RDCU_SFR_VALID_STEP_WORD(RDCU_SFR_MAP_STATUS));
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_IDENTITY, 0x01100040UL);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_STEP_WORD, RDCU_SFR_CAPS_TOPOLOGY_CHANGED);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_USB_COUNT, 1);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_MAP_STORED, 1);
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_MAP_ENTRIES, RDCU_SFR_MAP_PACK(3, 0x10, 5, 1));
+        RDCU_SFR_PUT32(record, RDCU_SFR_O_MAP_ENTRIES + 4,
+                       RDCU_SFR_MAP_DETAIL_PACK(0, 0, RDCU_SFR_MAP_DETAIL_KEPT));
+        ST(tr_sfr_parse(record, sizeof(record), &sfr) && sfr.HavePortMap && sfr.HaveInit);
+        tr_text_init(&t, text, sizeof(text));
+        tr_sfr_text(&t, &sfr);
+        ST(strstr(text, "the port map after the reset (initialisation step 11), "
+                        "the port map changed after the reset (code 11)") != NULL);
+        ST(strstr(text, "CAPLENGTH/HCIVERSION 0x01100040") != NULL);
+        ST(strstr(text, "Parser status 0x0000000B") != NULL);
+        ST(strstr(text, "Port map:      1 USB protocol capability: USB 3.1 port 5 (kept)") != NULL);
     }
     tr_text_init(&t, text, sizeof(text));
     tr_dec_device(&t, dev, sizeof(dev));
@@ -21430,8 +21455,8 @@ static int run_selftest(void)
        trs_value(trs_row_find("RdcUsbIntelPortSwitch")) ==
            &instValues[inst_value_find("RdcUsbIntelPortSwitch")]);
     {
-        /* Setup's rows each once, and the rdcuehci tab's own eight (design
-         * record 0255: seven listed, its logging row kept out) */
+        /* Setup's rows each once. EHCI has eight settings rows, including
+         * interrupt mode, and one row for the separate Logging dialog. */
         int q;
         int nu = 0;
         int ne = 0;
@@ -21442,7 +21467,7 @@ static int run_selftest(void)
                 nu++;
             }
         }
-        ST(nu == instValueCount && ne == 8);
+        ST(nu == instValueCount && ne == 9);
     }
     argv1[1] = "/tray";
     ST(tr_parse_args(2, argv1, &o, err, sizeof(err)) == 0 && o.Tray);

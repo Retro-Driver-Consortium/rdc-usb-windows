@@ -1019,6 +1019,166 @@ static void test_started(void)
              STK_BACK_OK, "not started before, working now");
 }
 
+static void check_console_width(const char *text)
+{
+    const char *end;
+
+    while ((end = strchr(text, '\n')) != NULL) {
+        CHECK(end - text <= 79, "console line fits within 79 columns");
+        text = end + 1;
+    }
+    CHECK(strlen(text) <= 79, "last console line fits within 79 columns");
+}
+
+static void test_driver_details(void)
+{
+    STK_ENV env = env_nt(0, 1);
+    STK_FACTS f = facts(STK_T_XHCI, 1, STK_DN_STARTED, 0, 1, "USBXHCI", 1);
+    STK_CTRL c[3];
+    STK_BOX b;
+    char label[200];
+    char provider[65], inf[65];
+    const char *service = "LongControllerService23";
+    const char *longService = "LongControllerService23Extra";
+    const char *backport = "USB 3 controllers (xHCI): Microsoft USBXHCI "
+                           "(oem4.inf) runs them";
+
+    env.XhciBackport = 1;
+    f.Provider = "Microsoft";
+    f.Inf = "oem4.inf";
+    inst_stk_classify(&f, &env, &c[0]);
+    CHECK(c[0].Owner == STK_O_WINDOWS && c[0].State == STK_S_SERVED &&
+          c[0].Backport, "Microsoft backport is still served and Windows-owned");
+    c[1] = c[2] = c[0];
+    inst_stk_box(c, 3, STK_T_XHCI, &b);
+    CHECK(b.Backport == 3 && inst_stk_keeps(&b), "three backport drivers stay");
+    label_is(c, 3, STK_T_XHCI, backport);
+    inst_stk_console_label(&b, label, sizeof(label));
+    CHECK(strcmp(label, backport) == 0, "console names the backport and its INF");
+    label_is(c, 1, STK_T_XHCI,
+             "USB 3 controller (xHCI): Microsoft USBXHCI (oem4.inf) runs it");
+
+    strcpy(c[1].Inf, "oem5.inf");
+    label_is(c, 2, STK_T_XHCI,
+             "USB 3 controllers (xHCI): Microsoft USBXHCI runs them");
+    strcpy(c[1].Provider, "Vendor");
+    strcpy(c[1].Inf, c[0].Inf);
+    label_is(c, 2, STK_T_XHCI,
+             "USB 3 controllers (xHCI): USBXHCI (oem4.inf) runs them");
+    strcpy(c[1].Inf, "oem5.inf");
+    strcpy(c[1].Driver, "USBXHCI2");
+    label_is(c, 2, STK_T_XHCI,
+             "USB 3 controllers (xHCI): Another driver runs them");
+
+    env.XhciBackport = 0;
+    inst_stk_classify(&f, &env, &c[1]);
+    c[2] = c[1];
+    label_is(c + 1, 2, STK_T_XHCI,
+             "USB 3 controllers (xHCI): Windows' own driver runs them");
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    CHECK(!inst_stk_keeps(&b), "inbox driver does not get the keep line");
+
+    env.OwnXhci = 0;
+    f.Service = "nusb3xhc";
+    f.Provider = "Renesas Electronics";
+    f.Inf = "oem7.inf";
+    inst_stk_classify(&f, &env, &c[1]);
+    inst_stk_box(c + 1, 1, STK_T_XHCI, &b);
+    CHECK(b.State == STK_B_OTHER && inst_stk_keeps(&b), "vendor driver stays");
+    label_is(c + 1, 1, STK_T_XHCI,
+             "USB 3 controller (xHCI): Renesas Electronics nusb3xhc runs it");
+    inst_stk_console_label(&b, label, sizeof(label));
+    CHECK(strcmp(label, "USB 3 controller (xHCI): Renesas Electronics "
+                        "nusb3xhc (oem7.inf) runs it") == 0,
+          "console names the vendor, service and INF");
+    inst_stk_box(c, 2, STK_T_XHCI, &b);
+    CHECK(b.State == STK_B_OTHERS && inst_stk_keeps(&b),
+          "backport and vendor drivers both stay");
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    CHECK(b.State == STK_B_OTHERS && !inst_stk_keeps(&b),
+          "a tick replaces the inbox driver in a box with a vendor driver");
+
+    c[2] = c[1];
+    strcpy(c[2].Inf, "oem9.inf");
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    CHECK(strcmp(b.Driver, "nusb3xhc") == 0 && !b.Provider[0] && !b.Inf[0],
+          "different INFs leave only the common service");
+    strcpy(c[2].Driver, "iusb3xhc");
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    CHECK(!b.Driver[0] && !b.Provider[0] && !b.Inf[0],
+          "different services leave no common details");
+
+    f.Provider = NULL;
+    f.Inf = "";
+    inst_stk_classify(&f, &env, &c[1]);
+    label_is(c + 1, 1, STK_T_XHCI, "USB 3 controller (xHCI): nusb3xhc runs it");
+    f.Service = service;
+    inst_stk_classify(&f, &env, &c[1]);
+    label_is(c + 1, 1, STK_T_XHCI, "USB 3 controller (xHCI): LongControll runs it");
+
+    f.Service = longService;
+    f.Provider = "Long Provider Name for USB";
+    f.Inf = "abcdefghijkl.inf";
+    inst_stk_classify(&f, &env, &c[1]);
+    c[2] = c[1];
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    inst_stk_label(&b, label, sizeof(label));
+    CHECK(strlen(label) <= 66 &&
+          strcmp(label, "USB 3 controllers (xHCI): Long "
+                        "LongControllerService23 runs them") == 0,
+          "window drops INF and keeps only whole provider words");
+    strcpy(b.Provider, "Vendor");
+    inst_stk_label(&b, label, sizeof(label));
+    CHECK(strlen(label) <= 66 && strstr(label, "Vendor ") != NULL &&
+          strstr(label, b.Inf) == NULL, "window drops INF before provider");
+
+    memset(provider, 'P', sizeof(provider) - 1);
+    provider[sizeof(provider) - 1] = '\0';
+    memset(inf, 'I', sizeof(inf) - 1);
+    inf[sizeof(inf) - 1] = '\0';
+    f.Provider = provider;
+    f.Inf = inf;
+    inst_stk_classify(&f, &env, &c[1]);
+    CHECK(strlen(c[1].Provider) == 63 && strlen(c[1].Inf) == 63,
+          "classification stores and terminates long metadata");
+    c[2] = c[1];
+    inst_stk_box(c + 1, 2, STK_T_XHCI, &b);
+    inst_stk_label(&b, label, sizeof(label));
+    CHECK(strlen(label) <= 66 &&
+          strcmp(label, "USB 3 controllers (xHCI): "
+                        "LongControllerService23 runs them") == 0,
+          "window drops the entire provider when no word fits");
+    inst_stk_console_label(&b, label, sizeof(label));
+    CHECK(strchr(label, '\n') != NULL && strstr(label, b.Provider) != NULL &&
+          strstr(label, service) != NULL && strstr(label, longService) == NULL &&
+          strstr(label, b.Inf) != NULL, "wrapped console retains stored details");
+    check_console_width(label);
+    inst_wrap_lines("", inst_page_text(INST_PT_DRIVERS_KEEP),
+                    INST_WARN_COLUMNS, label, sizeof(label));
+    check_console_width(label);
+
+    c[1] = ctrl(STK_T_XHCI, STK_S_SERVED, STK_O_OURS, "rdcuxhci", 0);
+    label_is(c + 1, 1, STK_T_XHCI,
+             "USB 3 controller (xHCI): the RDC driver runs it (it is updated)");
+    inst_stk_box(c + 1, 1, STK_T_XHCI, &b);
+    CHECK(!inst_stk_keeps(&b), "RDC has its own update line");
+    c[1] = ctrl(STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE, "", 28);
+    inst_stk_box(c, 2, STK_T_XHCI, &b);
+    CHECK(b.State == STK_B_MIXED && !inst_stk_keeps(&b), "mixed drivers");
+    inst_stk_box(c + 1, 1, STK_T_XHCI, &b);
+    CHECK(b.State == STK_B_FREE && !inst_stk_keeps(&b), "free controller");
+
+    CHECK(strcmp(inst_stk_found_none_text(1),
+                 "USB 3 controllers found; another driver runs them.") == 0 &&
+          strcmp(inst_stk_found_none_text(0), "No supported device found.") == 0,
+          "empty found list distinguishes a driver from no device");
+    CHECK(strcmp(inst_stk_found_none_plan(1),
+                 "USB 3 controllers found; another driver runs them: "
+                 "drivers stored for later.") == 0 &&
+          strcmp(inst_stk_found_none_plan(0), "none found: drivers stored for later.") == 0,
+          "empty plan distinguishes a driver from no device");
+}
+
 static void test_texts(void)
 {
     STK_CTRL c[3];
@@ -2685,6 +2845,7 @@ int main(void)
     test_started();
     test_rec_left();
     test_texts();
+    test_driver_details();
     test_ehci_family();
     test_ehci_own_value();
     test_ehci_rows();

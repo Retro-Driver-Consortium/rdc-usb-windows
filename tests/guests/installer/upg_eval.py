@@ -547,6 +547,60 @@ def _gate_uas_redo(rec, log):
     return True, detail
 
 
+_GATE_UNJ = r'Software\RdcUsb\Uninstall'
+_GATE_FIN_NODE = r'SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN'
+_GATE_GAVE_UP = 'uninstall journal: removal incomplete, will retry at the next start'
+_GATE_REMOVED_NODE = r'legacy node ROOT\LEGACY_RDCUFIN\0000: removed'
+_GATE_REMOVAL_DONE = 'No part of this package was found. Removal complete.'
+
+
+def _gate_finish_line_count(text, message):
+    return sum(re.sub(r'^(?:\[\d\d:\d\d:\d\d\.\d+\] )?(?:finish: )?', '', line) == message
+               for line in text.splitlines())
+
+
+def _gate_dump_absent(text, key):
+    # The probe uses the same label for failed opens. Require Windows' missing-key code.
+    return text.lower().splitlines() in ([key.lower() + '\t\tabsent\t2'],
+                                        [key.lower() + '\t\tabsent\t3'])
+
+
+def _gate_giveup_checks(rec, log, add, uninstall, pre_boot_log):
+    first, second = log('U1RUN.LOG'), log('U0RUN.LOG')
+    pending, final = log('U1JRN.TXT'), log('U0JRN.TXT')
+    registry = log('U1REG.TXT')
+    trigger = any(name == 'rdcufin' for name, _, _ in _gate_rows(registry, 'svc', 3))
+    retry_pending = any(re.fullmatch(r'resuming(?::[12])?', value)
+                        for name, kind, value in _gate_rows(pending.lower(), _GATE_UNJ.lower(), 3)
+                        if name == 'state' and kind == 'sz')
+    gave_up = _gate_finish_line_count(first, _GATE_GAVE_UP) > _gate_finish_line_count(
+        pre_boot_log, _GATE_GAVE_UP)
+    wizard = rec.get('giveup_wizard') is True
+    identity_changed = 'identity changed' in first.lower()
+    giveup_read = None
+    if identity_changed:
+        giveup_read = False
+    elif first and pending and _gate_read(registry, 'services'):
+        giveup_read = gave_up and retry_pending and trigger and wizard
+    add('giveup-read', giveup_read,
+        f'U1 give-up line {gave_up}, pending journal {retry_pending}, trigger {trigger}, '
+        f'unanswered wizard screenshot {wizard}, identity changed {identity_changed}')
+
+    dump = log('U1NODE.TXT')
+    removed = _gate_finish_line_count(first, _GATE_REMOVED_NODE) > _gate_finish_line_count(
+        pre_boot_log, _GATE_REMOVED_NODE)
+    absent = _gate_dump_absent(dump, _GATE_FIN_NODE)
+    add('node-removed-at-giveup', removed and absent if first and dump else None,
+        f'U1 legacy node removal line {removed}, Enum key absent {absent}')
+
+    closed = _gate_dump_absent(final, _GATE_UNJ)
+    completed = _gate_finish_line_count(second, _GATE_REMOVAL_DONE) > _gate_finish_line_count(
+        first, _GATE_REMOVAL_DONE)
+    add('retry-finishes', uninstall == 'PASS' and closed and completed
+        if first and second and final and uninstall != 'NOT-READ' else None,
+        f'U0 uninstall {uninstall}, journal absent {closed}, new completion line {completed}')
+
+
 def gate_checks(rec, log):
     """Read the release gate logs. A missing prerequisite cannot pass a check."""
     checks = {}
@@ -790,6 +844,9 @@ def gate_checks(rec, log):
         add('uninstall', None if keyboard_unread else bool(ok),
             f'{u_exit}; desktop {desktop}; controller {binding}; '
             f'USB keyboard {keyboard}; PS/2 {ps2}; residue {bad_node or svcs or run or residue_infs}' + suffix)
+    if rec.get('giveup'):
+        _gate_giveup_checks(rec, log, add, checks['uninstall']['status'],
+                            log(retry_log_name) if retry_required else remove_log)
     return checks
 
 

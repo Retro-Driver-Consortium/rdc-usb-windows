@@ -5,6 +5,7 @@
   "me-present": {"guest": "me", "mode": "present", "machine": "box3", "base": "winme-sl-base.qcow2", "max_minutes": 450, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
   "me-late": {"guest": "me", "mode": "late", "machine": "box3", "base": "winme-sl-base.qcow2", "max_minutes": 525, "uas_fixture": "storejet", "uas_before": "xhciuas", "uas_after": "rdcuas"},
   "2000-present": {"guest": "2000", "mode": "present", "machine": "box3", "base": "win2k-clean.qcow2", "max_minutes": 458, "uas_before": "xhciuas", "uas_after": "rdcuas"},
+  "2000-giveup": {"guest": "2000", "mode": "present", "machine": "box3", "base": "win2k-clean.qcow2", "max_minutes": 577, "uas_before": "xhciuas", "uas_after": "rdcuas", "giveup": true},
   "2000-late": {"guest": "2000", "mode": "late", "machine": "box3", "base": "win2k-clean.qcow2", "max_minutes": 518, "uas_before": "xhciuas", "uas_after": "rdcuas"},
   "xp-present": {"guest": "xp", "mode": "present", "machine": "local", "base": "winxp-base.qcow2", "max_minutes": 278, "uas_before": "xhciuas", "uas_after": "rdcuas"},
   "xp-late": {"guest": "xp", "mode": "late", "machine": "local", "base": "winxp-base.qcow2", "max_minutes": 298, "uas_before": "xhciuas", "uas_after": "rdcuas"},

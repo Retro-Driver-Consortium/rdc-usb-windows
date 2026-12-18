@@ -9,8 +9,8 @@ controller type (README.md):
 The machine and the guest scripts are tests/guests/rdcu-9x/vm9x.py's (the
 hand-driven readings), driven here by the host: the package's driver put on
 the controller through the system's own Add New Hardware wizards by keys, a
-restart, a start with the USB keyboard and the stick present from power-on,
-the keyboard read through its token, the stick written and compared, and
+restart, a use start with the USB keyboard and stick, the keyboard read
+through its token, and, where required, the stick written and compared and
 the stick image read back on the host. The judging is rig98_eval.py's.
 
 --real puts a real device, passed by QEMU's usb-host by its vendor and
@@ -78,6 +78,9 @@ class Rig(object):
         self.tag = ''
         self.plan_started = 0
         self.real = getattr(a, 'real', None)
+        self.defer_stick = (a.controller == 'ich9' and a.guest == '98se'
+                            and not self.real and a.stick_rw == 'none')
+        self.skip_storage = False
         self.usbinfo = ''
         self.libusb_stopped = False
 
@@ -115,7 +118,7 @@ class Rig(object):
         if devices:
             kbd, stick = plan.controller_devices(a.controller)
             stick = [s.replace('{stick}', os.path.join(self.dir, 'stick.qcow2')) for s in stick]
-            extra = kbd if self.real else kbd + stick
+            extra = kbd if self.real or self.defer_stick else kbd + stick
         if getattr(a, 'msd_trace', False):
             extra += q.msd_trace_args(self.dir, tag)
         return extra
@@ -155,7 +158,8 @@ class Rig(object):
         # install), No in the use start
         w.question_key = 'alt-n' if tag == 'use' else 'ret'
         self.w = w
-        self.note('start %s (devices %s)' % (tag, ('kbd' if self.real else 'kbd+stick') if devices else 'none'))
+        attached = 'kbd' if self.real or self.defer_stick else 'kbd+stick'
+        self.note('start %s (devices %s)' % (tag, attached if devices else 'none'))
 
     def wait(self, cond, limit, what):
         """Look at the screen every few seconds, answering what the plan
@@ -296,16 +300,21 @@ class Rig(object):
             for what in (('kbd',) if self.real else ('kbd', 'stick')):
                 V.plug(types.SimpleNamespace(what=what, port=a.port, dir=self.dir, at=None, props=None))
         else:
-            self.note('use start: %s present from power-on' % ('keyboard' if self.real else 'keyboard and stick'))
+            self.note('use start: %s present from power-on' %
+                      ('keyboard' if self.real or self.defer_stick else 'keyboard and stick'))
         if self.real:
             self.plug_real()
         t = time.time()
-        r = self.wait(lambda: self.quiet_for(70) and (self.sess.n >= 1 or time.time() - t > 300), 900,
+        r = self.wait(lambda: self.quiet_for(70) and (self.sess.n >= 1 or time.time() - t > 300)
+                      and (not self.defer_stick or self.desk_since is not None), 900,
                       'the device wizards to end')
         if r == 'ended':
             return 'ended'
+        if self.defer_stick and r == 'limit':
+            self.shot('keyboard-wizard-limit')
+            return 'limit'
         self.note('%d wizard sessions seen' % self.sess.n)
-        if not self.snapshot('use'):
+        if not self.defer_stick and not self.snapshot('use'):
             self.shot('use-nosnap')
         # the keyboard, through the USB keyboard alone
         for i in range(3):
@@ -321,6 +330,19 @@ class Rig(object):
         if self.real:
             self.unplug_real()
             self.shot('after-real')
+        elif self.defer_stick:
+            # The storage wizard must not get the HID search or block the token.
+            self.skip_storage = True
+            self.desk_since = None
+            self.note('use start: plugging the enumeration-only stick on EHCI port 3')
+            V.plug(types.SimpleNamespace(what='stick', port=a.port, dir=self.dir, at=None, props=None))
+            r = self.wait(lambda: self.desk_since is not None and time.monotonic() - self.desk_since >= 70,
+                          400, 'the storage wizard to end')
+            if r != 'cond':
+                self.shot('storage-wizard-' + r)
+                return r
+            if not self.snapshot('use'):
+                self.shot('use-nosnap')
         else:
             self.run_and_wait('D:\\RDSTICK.BAT D stick RAND1.BIN', 'RD CHECK stick-read', 300, tries=2)
             self.shot('after-stick')
@@ -349,16 +371,18 @@ class Rig(object):
         the door the driver keeps); the fault set to 0; a start that
         succeeds, its snapshot (the record cleared) and the report again."""
         a = self.a
+        fault = 'RdcUsbQemuCoreFail' if a.fail_core else 'RdcUsbQemuStartFailLate'
+        suffix = ' core' if a.fail_core else ''
         if self.quiet_start('fail'):
             self.run_and_wait('D:\\RDFAIL.BAT nofile D', 'RD CHECK failstart-login-nofile ', 300, tries=1)
             self.snapshot('fail')
             self.run_and_wait('D:\\RDFAIL.BAT tree D fail-report', 'RD FAIL tree fail-report end', 300, tries=2)
             self.run_and_wait('D:\\RDFAIL.BAT collect D fail-collect', 'RD FAIL collect fail-collect end', 300,
                               tries=2)
-            self.run_and_wait('D:\\RDFAIL.BAT off D', 'RD FAIL off', 120)
+            self.run_and_wait('D:\\RDFAIL.BAT off D' + suffix, 'RD FAIL off', 120)
             _, flogs = ev.split_serial(self.serial_text('fail'))
-            self.disarmed = fault_value(flogs.get('fault-off', '')) == 0
-            self.note('late start fault off: %s' % self.disarmed)
+            self.disarmed = fault_value(flogs.get('fault-off', ''), fault) == 0
+            self.note('start fault off: %s' % self.disarmed)
         # switched off whatever the start reached, so the next start has the
         # ports and no QEMU is left behind
         self.shutdown()
@@ -374,14 +398,23 @@ class Rig(object):
         ended = any(l.strip() == 'RD END' for l in clines)
         rows = [ev.check_install(a.controller, self.read_install(n)),
                 ev.row('armed', ev.PASS if getattr(self, 'armed', False) else ev.FAIL,
-                       'RdcUsbQemuStartFailLate 1 read back'),
+                       fault + ' 1 read back'),
                 ev.row('disarmed', ev.PASS if getattr(self, 'disarmed', False) else ev.FAIL,
-                       'RdcUsbQemuStartFailLate 0 read back')]
-        rows += fail_rows(a.controller, ev.snap_logs(flogs, 'fail'), flogs.get('fail-report', ''),
+                       fault + ' 0 read back')]
+        fsnap = ev.snap_logs(flogs, 'fail')
+        debugcon = ''
+        if a.fail_core:
+            try:
+                with open(os.path.join(self.dir, 'debugcon-fail.log'), encoding='latin-1') as f:
+                    debugcon = f.read()
+            except OSError:
+                pass
+        rows += fail_rows(a.controller, fsnap, flogs.get('fail-report', ''),
                           ev.snap_logs(clogs, 'clr'), clogs.get('clr-report', ''),
-                          sfr.repo_version(os.path.join(HERE, '..', '..', '..')))
+                          sfr.repo_version(os.path.join(HERE, '..', '..', '..')), core_fail=a.fail_core,
+                          debugcon=debugcon)
         rows += [login_nofile_row('login-nofile', flines),
-                 collect_row(flogs.get('fail-collect', '')),
+                 collect_row(flogs.get('fail-collect', ''), a.controller, fsnap, core_fail=a.fail_core),
                  login_nofile_row('clear-login-nofile', clines)]
         code = ev.verdict(rows, ended)
         out = ev.summary(a.controller, a.guest, rows, code)
@@ -389,7 +422,8 @@ class Rig(object):
         with open(os.path.join(self.dir, 'summary.txt'), 'w') as f:
             f.write(out + '\n')
         with open(os.path.join(self.dir, 'result.json'), 'w') as f:
-            json.dump({'guest': a.guest, 'controller': a.controller, 'flavour': a.flavour, 'fail_start': True,
+            json.dump({'guest': a.guest, 'controller': a.controller, 'flavour': a.flavour, 'fail_start': a.fail_start,
+                       'fail_core': a.fail_core,
                        'base': os.path.basename(a.base), 'installs': n, 'rows': rows, 'exit': code}, f, indent=1)
         for name, body in list(flogs.items()) + list(clogs.items()):
             with open(os.path.join(self.dir, 'log-%s.txt' % name), 'w', encoding='latin-1') as f:
@@ -504,16 +538,18 @@ class Rig(object):
                 # a restart asked for or not, the next start is cold
                 self.shutdown()
             elif ok:
-                if a.fail_start:
-                    # design record 0261: the next start fails by the test
-                    # build's late fault
-                    self.run_and_wait('D:\\RDFAIL.BAT on D', 'RD FAIL on', 120)
+                if a.fail_start or a.fail_core:
+                    fault = 'RdcUsbQemuCoreFail' if a.fail_core else 'RdcUsbQemuStartFailLate'
+                    suffix = ' core' if a.fail_core else ''
+                    self.run_and_wait('D:\\RDFAIL.BAT on D' + suffix, 'RD FAIL on', 120)
                     _, ilogs = ev.split_serial(self.serial_text('b%d' % n))
-                    self.armed = fault_value(ilogs.get('fault-on', '')) == 1
-                    self.note('late start fault armed: %s' % self.armed)
+                    self.armed = fault_value(ilogs.get('fault-on', ''), fault) == 1
+                    self.note('start fault armed: %s' % self.armed)
+                elif a.clear_bme:
+                    self.run_and_wait('D:\\RDFAIL.BAT bme D', 'RD FAIL bme', 120)
                 self.shutdown()
             time.sleep(3)
-        if a.fail_start:
+        if a.fail_start or a.fail_core:
             return self.fail_reading(n)
         try:
             use = self.use_start()
@@ -538,6 +574,9 @@ class Rig(object):
         else:
             rows, code = ev.evaluate(a.controller, a.flavour, self.read_install(n), ev.snap_logs(logs, 'use'), debug,
                                      lines, TOKEN, host, a.stick_rw, ended)
+        if a.clear_bme:
+            rows.append(ev.check_bme_cleared(debug))
+            code = ev.verdict(rows, ended)
         out = ev.summary(a.controller, a.guest, rows, code)
         print(out)
         with open(os.path.join(self.dir, 'summary.txt'), 'w') as f:
@@ -546,6 +585,7 @@ class Rig(object):
             json.dump({'guest': a.guest, 'controller': a.controller, 'flavour': a.flavour, 'driver': a.driver,
                        'base': os.path.basename(a.base), 'cdrom': os.path.basename(a.cdrom) if a.cdrom else None,
                        'installs': n, 'rows': rows, 'exit': code, 'real': self.real,
+                       'clear_bme': a.clear_bme,
                        'usbinfo': self.usbinfo,
                        'libusb': dict(zip(('ignored', 'other'), ev.libusb_lines(self.qemu_text())),
                                       stopped=self.libusb_stopped)}, f, indent=1)
@@ -555,11 +595,10 @@ class Rig(object):
         return code
 
 
-def fault_value(export):
-    """RdcUsbQemuStartFailLate as a regedit export of the machine-wide key
-    gives it, or None."""
+def fault_value(export, name='RdcUsbQemuStartFailLate'):
+    """The selected DWORD from a regedit export of the machine-wide key."""
     key = ev.reg_blocks(export or '').get('HKEY_LOCAL_MACHINE\\SYSTEM\\CURRENTCONTROLSET\\SERVICES\\RDCUSB', {})
-    m = re.match(r'^dword:([0-9a-fA-F]{8})$', key.get('RdcUsbQemuStartFailLate', ''))
+    m = re.match(r'^dword:([0-9a-fA-F]{8})$', key.get(name, ''))
     return int(m.group(1), 16) if m else None
 
 
@@ -597,14 +636,38 @@ def complete_report(text):
     return text.rstrip('\r\n').splitlines()[-1:] == [REPORT_END]
 
 
-FAILED_CONTROLLER = ('Problem code:  10', 'Start failure: another step of the start failed.',
+FAILED_CONTROLLER = ('Start failure: another step of the start failed.',
                      "Detail:        the test build's RdcUsbQemuStartFailLate")
-FAILED_TREE = ('(rdcuxhci)  not started (Code 10)', 'Driver log (rdcuxhci)', LOG_POINTER)
 
 
-def door_log(controllers):
-    return ('rdcuxhci driver log' in controllers and 'Controller:  xHCI' in controllers and
-            'The log cannot be read' not in controllers)
+CORE_FAILED_CONTROLLER = ("Start failure: the controller's initialisation failed.",
+                          'Detail:        code -13')
+
+
+def failed_controller_missing(controllers, problem, core_fail):
+    fields = ('Problem code:  %d' % problem,) + (CORE_FAILED_CONTROLLER if core_fail else FAILED_CONTROLLER)
+    lines = {line.strip() for line in controllers.splitlines()}
+    return [field for field in fields if field not in lines]
+
+
+def failed_tree_fields(kind, problem):
+    c = ev.CONTROLLERS[kind]
+    service = c['service']
+    label = '%s  (%s)' % (c['desc'], service) if kind == 'ich9' else '(%s)' % service
+    return (label + '  not started (Code %d)' % problem, 'Driver log (%s)' % service, LOG_POINTER)
+
+
+def door_log(kind, controllers, failed=False):
+    service = ev.CONTROLLERS[kind]['service']
+    if kind == 'ich9' and failed:
+        # No core controller exists at this point. Its door exports the
+        # driver's shared text ring, with no controller identity section.
+        body = ("The driver's lines, oldest first:" in controllers and
+                all(w not in controllers for w in ('the log was busy', 'does not hold it whole',
+                                                    'The log could not be read')))
+    else:
+        body = ('Controller:  EHCI, PCI 8086:293A' if kind == 'ich9' else 'Controller:  xHCI') in controllers
+    return service + ' driver log' in controllers and body and 'The log cannot be read' not in controllers
 
 
 def report_head(head, made):
@@ -612,45 +675,67 @@ def report_head(head, made):
             'Made by: ' + made in head.splitlines())
 
 
-def fail_rows(kind, fsnap, frep, csnap, crep, version):
-    """The failed-start reading's rows (design record 0261), pure."""
+def failed_devnode(kind, snapshot):
+    return ev.devnode_of(snapshot.get('dyn', ''), 'VEN_%s&DEV_%s' % ev.CONTROLLERS[kind]['ids'])
+
+
+def failed_problem_allowed(problem, core_fail):
+    return problem == 10 or (core_fail and problem == 33)
+
+
+def fail_rows(kind, fsnap, frep, csnap, crep, version, core_fail=False, debugcon=''):
+    """The failed-start reading's rows (design records 0261 and 0271), pure."""
     rows = []
-    r = ev.devnode_of(fsnap.get('dyn', ''), 'VEN_%s&DEV_%s' % ev.CONTROLLERS[kind]['ids'])
-    if r is None:
+    problem, status = failed_devnode(kind, fsnap) or (None, None)
+    allowed = failed_problem_allowed(problem, core_fail)
+    if problem is None:
         rows.append(ev.row('fail-code', ev.FAIL, 'no devnode names the controller'))
     else:
-        p, st = r
-        # Code 10 (CM_PROB_FAILED_START), the status read and not started
-        ok = p == 10 and st is not None and not st & ev.DN_STARTED
-        rows.append(ev.row('fail-code', ev.PASS if ok else ev.FAIL, 'problem %d, status %s' % (
-            p, '%08x' % st if st is not None else '-')))
-    bad = sfr.check_failed_test(sfr.parse(record_of(kind, fsnap)), version)
-    rows.append(ev.row('fail-record', ev.FAIL if bad else ev.PASS, '; '.join(bad) or 'step 14, code 3'))
+        ok = allowed and status is not None and not status & ev.DN_STARTED
+        detail = 'problem %d, status %s' % (problem, '%08x' % status if status is not None else '-')
+        if core_fail and problem == 33:
+            # A failure reported after take-over has no failed start IRP.
+            for pattern, message in (
+                (r'^usbnt: controller take-over deferred:.*$', 'no deferred take-over in debugcon'),
+                (r'^usbnt: power: the controller at [0-9a-f]+ is reported failed\r?$', 'no failed report in debugcon'),
+            ):
+                if not re.search(pattern, debugcon, re.M):
+                    ok = False
+                    detail += '; ' + message
+        rows.append(ev.row('fail-code', ev.PASS if ok else ev.FAIL, detail))
+    driver = sfr.DRV_EHCI if kind == 'ich9' else sfr.DRV_XHCI
+    service = ev.CONTROLLERS[kind]['service']
+    bad = sfr.check_failed_test(sfr.parse(record_of(kind, fsnap)), version, driver, core_fail=core_fail)
+    rows.append(ev.row('fail-record', ev.FAIL if bad else ev.PASS, '; '.join(bad) or ('step 13, code -13' if core_fail else 'step 14, code 3')))
     head, controllers, tree = report_parts(frep)
-    listed = (report_head(head, '/report') and complete_report(frep) and
-              all(w in controllers for w in FAILED_CONTROLLER) and all(w in tree for w in FAILED_TREE))
+    listed = (allowed and report_head(head, '/report') and complete_report(frep) and
+              not failed_controller_missing(controllers, problem, core_fail) and
+              all(w in tree for w in failed_tree_fields(kind, problem)))
     rows.append(ev.row('fail-tree', ev.PASS if listed else (ev.NOTREAD if not frep else ev.FAIL),
                        'not started with its record' if listed else 'report'))
-    door = door_log(controllers)
+    door = door_log(kind, controllers, failed=True)
     rows.append(ev.row('fail-door-log', ev.PASS if door else (ev.NOTREAD if not frep else ev.FAIL),
                        'the log read through the door' if door else 'no log through the door'))
     rows.append(ev.check_started(kind, csnap))
-    bad = sfr.check_cleared(sfr.parse(record_of(kind, csnap)), version)
+    bad = sfr.check_cleared(sfr.parse(record_of(kind, csnap)), version, driver)
     rows.append(ev.row('clear-record', ev.FAIL if bad else ev.PASS, '; '.join(bad) or 'cleared'))
     head, controllers, tree = report_parts(crep)
-    running = (report_head(head, '/report') and complete_report(crep) and door_log(controllers) and
-               '(rdcuxhci)  not started' not in tree and
-               all(w in tree for w in ('Driver log (rdcuxhci)', LOG_POINTER, 'Root hub')))
+    running = (report_head(head, '/report') and complete_report(crep) and door_log(kind, controllers) and
+               ('(%s)  not started' % service) not in tree and
+               all(w in tree for w in ('Driver log (%s)' % service, LOG_POINTER, 'Root hub')))
     rows.append(ev.row('clear-tree', ev.PASS if running else (ev.NOTREAD if not crep else ev.FAIL),
                        'listed running' if running else 'report'))
     return rows
 
 
-def failed_report_missing(text):
+def failed_report_missing(text, kind, problem, core_fail):
+    if not failed_problem_allowed(problem, core_fail):
+        return ['no supported devnode problem for the failed start']
     head, controllers, tree = report_parts(text)
-    missing = ([w for w in FAILED_CONTROLLER + ('Resources:',) if w not in controllers] +
-               [w for w in FAILED_TREE if w not in tree])
-    if not door_log(controllers):
+    missing = (failed_controller_missing(controllers, problem, core_fail) +
+               (['Resources:'] if 'Resources:' not in controllers else []) +
+               [w for w in failed_tree_fields(kind, problem) if w not in tree])
+    if not door_log(kind, controllers, failed=True):
         missing.append('no log through the door')
     if not report_head(head, '/report'):
         missing.append('report head, origin or ordered section headings')
@@ -669,8 +754,9 @@ def login_nofile_row(name, lines):
     return ev.row(name, ev.NOTREAD, 'no login file check result')
 
 
-def collect_row(report):
-    miss = failed_report_missing(report)
+def collect_row(report, kind, fsnap, core_fail=False):
+    problem, _ = failed_devnode(kind, fsnap) or (None, None)
+    miss = failed_report_missing(report, kind, problem, core_fail)
     return ev.row('diag-collect', ev.NOTREAD if not report else (ev.FAIL if miss else ev.PASS),
                   '; '.join(miss) or '/report file whole')
 
@@ -728,6 +814,14 @@ class Watch(screens.Watcher):
                 r.pending = 'drv'
             elif fp == 'companion':
                 r.pending = None
+        if d == 'wizard' and r.skip_storage:
+            if stable and fp == 'other':
+                name = self.keep(s, 'storage-cancel')
+                q.send_chord(r.a.port, 'esc', r.a.layout)
+                r.note('storage wizard: Escape (%s)' % name)
+                self.prev = None
+                time.sleep(3)
+            return
         if fp is not None and stable and r.tag == 'use':
             r.pending = 'hid' if fp == 'other' else None
         if d == 'box' and stable and not plan.is_restart_box(s.px, screens.titlebar(s)):
@@ -780,16 +874,28 @@ def main():
                         "(--package is its bin/WIN9X) on ich9 or xhci")
     p.add_argument('--real', choices=sorted(ev.REAL_DEVICES),
                    help='a real device by usb-host in place of the stick: a SuperSpeed root port (xhci), or port 4 of the EHCI at high speed (ich9)')
-    p.add_argument('--fail-start', dest='fail_start', action='store_true',
+    reading = p.add_mutually_exclusive_group()
+    reading.add_argument('--fail-start', dest='fail_start', action='store_true',
                    help="design record 0261: after the install the test build's late start fault is set "
                         "(RDFAIL.BAT on), the failed start's record, Tree report and log read, the fault set "
-                        "to 0 and the record read cleared at the next start; needs --controller xhci, "
+                        "to 0 and the record read cleared at the next start; needs --controller xhci or ich9, "
                         "--flavour qemu and --tree")
+    reading.add_argument('--fail-core', action='store_true',
+                         help='read an ICH9 core start fault with --flavour qemu and --tree')
+    reading.add_argument('--clear-bme', action='store_true',
+                         help='start xHCI with BME cleared using --flavour qemu')
     p.add_argument('--tree', metavar='RDCUTR32.EXE', help='the USB Tree, put on the medium as RTREE.EXE')
     a = ap.parse_args()
-    if a.fail_start and (a.controller != 'xhci' or a.flavour != 'qemu' or a.driver != 'rdcu' or a.real
+    if a.fail_start and (a.controller not in ('xhci', 'ich9') or a.flavour != 'qemu' or a.driver != 'rdcu' or a.real
                          or not a.tree):
-        print('--fail-start needs --controller xhci, --flavour qemu, --driver rdcu, no --real, and --tree')
+        print('--fail-start needs --controller xhci or ich9, --flavour qemu, --driver rdcu, no --real, and --tree')
+        return 4
+    if a.fail_core and (a.controller != 'ich9' or a.flavour != 'qemu' or a.driver != 'rdcu' or a.real
+                        or not a.tree):
+        print('--fail-core needs --controller ich9, --flavour qemu, --driver rdcu, no --real, and --tree')
+        return 4
+    if a.clear_bme and (a.controller != 'xhci' or a.flavour != 'qemu' or a.driver != 'rdcu'):
+        print('--clear-bme needs --controller xhci, --flavour qemu, and --driver rdcu')
         return 4
     if a.real:
         if a.controller not in ('xhci', 'ich9'):

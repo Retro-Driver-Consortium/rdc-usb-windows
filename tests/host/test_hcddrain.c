@@ -15,6 +15,7 @@
 
 typedef PVOID PKINTERRUPT, PKDPC;
 typedef UCHAR KIRQL;
+typedef unsigned short USHORT;
 typedef LONG *PLONG;
 
 #define XHCI_TRB_TYPE_TRANSFER_EVENT 32
@@ -23,7 +24,7 @@ typedef LONG *PLONG;
 typedef struct {
     ULONG EventDelivery;
     ULONG EventCounts[1];
-} XHCI_EXTENSION;
+} XHCI_EXTENSION, *PXHCI_EXTENSION;
 
 typedef struct {
     XHCI_EXTENSION Hc;
@@ -43,6 +44,9 @@ typedef struct {
     XHCI_CORE *Core;
     RDCU_CTL *Ctl;
     ULONG PollDelivery, BarLength;
+    ULONG RestoreBme, BmeNoteValue;
+    const char *BmeNote;
+    LONG LineConnectStatus;
     PUCHAR BarVa;
     LONG InterruptOwed, WakeOwed, CancelOwed, DpcsInFlight;
     int DpcClosed, DeferLock;
@@ -198,7 +202,17 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
     return StartStatus;
 }
 
+/* This release fixture tests delivery on a Windows-owned PCI bus. */
+#define hcdBmeHost() 0
+#define XHCI_PCI_COMMAND 4
+#define MP_STATUS_SUCCESS 0
+#define XhciReadPciConfig(ext, reg, value, size) 1
+#define XHCI_DBG_VALUE(note, value) ((void)0)
 #define HcdQuirkPowerAccess(core, on) ((void)(core), (void)(on))
+#define NT_SUCCESS(status) ((status) >= 0)
+#define XhciLogNote(ext, note, value) ((void)(ext), (void)(note), (void)(value))
+#define hcdLogLineFallback(hc) ((void)(hc))
+#define HcdBmeNotes(hc) ((void)(hc))
 #include "test_hcdstart.inc"
 
 /* Host fixture, no kernel IRQL or lock. */

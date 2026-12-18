@@ -154,9 +154,9 @@ typedef struct _RDCU_EHCI_EXT {
     BOOLEAN             Started;        /* also a node FDO's: a start that
                                            succeeded, no stop or removal
                                            since (question 414) */
-    /* Record 0081: 0 idle/claimed, 1 waiting, 2 cancelled, 3 cancellation
-       reported, 4 preparing the decision and door. Gate held except the power
-       dispatch's atomic 4/1 -> 2. */
+    /* Record 0081: 0 idle, 1 waiting, 2 cancelled, 3 failed or cancelled
+       and reported, 4 preparing the decision and door, 5 worker claimed.
+       Gate held except the power dispatch's atomic 4/1 -> 2. */
     LONG                TakeOverPending;
     LONG                PciWriteActive;  /* interlocked; PDO completion at <= DISPATCH_LEVEL */
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
@@ -228,6 +228,8 @@ typedef struct _RDCU_EHCI_EXT {
     KINTERRUPT_MODE     IntMode;
     BOOLEAN             IntShared;
     ULONG               IrqPreference;
+    NTSTATUS            IntConnectFailure;
+    BOOLEAN             IntLineRequired;
     PKINTERRUPT         Interrupt;
     volatile LONG       IntArmed;       /* opened at BEFORE_ENABLE, closed before disconnect */
     RDCU_CTL           *IntCtl;         /* published before connect, cleared after disconnect */
@@ -240,6 +242,7 @@ typedef struct _RDCU_EHCI_EXT {
     BOOLEAN             IntPowerBusy;   /* the core can stop inside a power entry */
     BOOLEAN             IntSilent;      /* silent-line observation already logged */
     BOOLEAN             IntDxDropped;   /* Reapply line policy after a successful D0 */
+    BOOLEAN             IntLineRefused; /* Poll until the next PnP start */
     BOOLEAN             IntRestoreOwed;  /* Explicit LINE restoration after power return */
     BOOLEAN             IntSnapshotFailed;
     BOOLEAN             IntContainmentDeferred;
@@ -457,6 +460,14 @@ extern ULONG RdcuEhciQemuTakeOverHold;
 #define RDCU_EHCI_TAKE_OVER_HOLD(Ext) 0
 #endif
 ULONG   RdcuEhciOsSetting(const char *Name, ULONG Default);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+/* RdcUsbQemuStartFailLate, the test build's forced failed start (design
+   record 0261, section 6): its value from the machine-wide key alone,
+   0 where absent. IRQL: PASSIVE_LEVEL; no lock held. */
+ULONG   RdcuEhciOsQemuStartFailLate(void);
+/* Test build only. IRQL: PASSIVE_LEVEL; CoreMutex held. */
+ULONG   RdcuEhciOsQemuCoreFail(void);
+#endif
 /* The installer's RdcUsbEhciSystemOwn value (record 0015, section 6.4),
    read once at a controller's start and logged once where it is 1.
    IRQL: PASSIVE_LEVEL; the core's mutex held. */
@@ -465,6 +476,9 @@ void    RdcuEhciOsReadOwn(void);
 ULONG   RdcuEhciOsInitState(void);
 ULONG   RdcuEhciOsIrqPreference(ULONG Type);
 void    RdcuEhciOsStartSettings(struct RdcuHost *Host);
+/* Keep an unproven window out of reach until it is verified or removed.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+void    RdcuEhciOsWindowClose(struct RdcuHost *Host, BOOLEAN Closed);
 /* RdcuSvcClockMs's resolution, whole milliseconds rounded up. IRQL: any. */
 ULONG   RdcuEhciClockResolutionMs(void);
 /* The table of the started controllers whose port windows the core's

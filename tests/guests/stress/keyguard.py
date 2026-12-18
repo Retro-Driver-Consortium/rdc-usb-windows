@@ -265,6 +265,21 @@ def xp_setup_window(s):
     return title
 
 
+def me_setup_window(s):
+    """Recognize active Me Run when AutoComplete splits its caption."""
+    title = active_title(s)
+    # me-run-autocomplete.png: the left caption and Open label still match
+    # the shared Run template. Check the right active caption and the list's
+    # bottom edge at the edit field as well. List contents and typed text vary.
+    boxes = ((321, 286, 34, 23), (68, 369, 253, 1), (321, 369, 18, 18))
+    digest = 'be8953e7a26d285d0e1edf7e28580dc83ae4cc5cd0b614511d1287dcb876e17f'
+    if (title is None and (s.w, s.h) == (640, 480)
+            and _screens.patch_matches(s, 0, 0, boxes, digest)
+            and _screens.input_match(s, 'run')):
+        return 'Run'
+    return title
+
+
 def _wait_window(port, scratch, titles, what, wait, log, identify):
     deadline = time.monotonic() + wait
     moved = False

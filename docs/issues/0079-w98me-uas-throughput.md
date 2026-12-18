@@ -29,3 +29,7 @@ None needed; the drive works. Bulk-Only mode (`RdcUsbForceBulkOnly` `1`) is not 
 ## Fix
 
 Open, for the next release (maintainers: "Ship with 5.9 as a known limit"; roadmap task 5.9): larger requests where the device allows them, more than one request in flight, and a shorter per-request path. Each change needs a Windows 98 SE and ME reading and a CrystalDiskMark run with no freeze.
+
+## Later readings and the next step
+
+Release 0.1.8.0 reads about 147 MB/s on the same laptop and drive (CrystalDiskMark sequential, a single reading), against about 207 MB/s for xHCI98 3.6.0.0, both with one 63 KiB command in flight. The per-command profile and its ranking are in [design record 0268](../design/0268-uas-per-command-cost.md): the largest host-side cost this project controls is the UAS driver's watchdog timer, still set twice and cancelled once per command. The function drivers' record 0104 leaves the timer armed while idle and asks no wake for an action the turn is about to run; record 0268 adds a map pump for this project's own UAS client behind `RdcUsbXhciUasMapPump`, off by default. Both await a real-machine reading.

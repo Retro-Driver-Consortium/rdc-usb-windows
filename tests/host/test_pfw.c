@@ -717,12 +717,51 @@ static void asm4242(void)
     nhiOf->Cfg[0] = 0x24251B21UL;
 }
 
-static void lines(PFW_RESULT *r, PFW_U32 setting)
+static void lines(PFW_RESULT *r, PFW_U32 setting, PFW_U32 version)
 {
     memset(r, 0, sizeof(*r));
     r->Switch.Setting = setting;
     bytes8 = 0;
-    PfwLines(r);
+    PfwLines(r, version);
+}
+
+static void test_line_versions(void)
+{
+    static PFW_RESULT r;
+
+    CHECK(!PfwLineSystem(0x0000), "zero version leaves the line");
+    CHECK(!PfwLineSystem(0x03FF), "older VMM leaves the line");
+    CHECK(!PfwLineSystem(0x0400), "Windows 95 leaves the line");
+    CHECK(!PfwLineSystem(0x0409), "before 4.10 leaves the line");
+    CHECK(PfwLineSystem(0x040A), "4.10 allows the pass");
+    CHECK(PfwLineSystem(0x045A), "4.90 allows the pass");
+
+    asm4242();
+    lines(&r, PFW_SW_ON, 0x0400);
+    CHECK_EQ(r.NLines, 2, "Windows 95 records the NHI and its port");
+    CHECK_EQ(r.Lines[0].Role, PFW_ROLE_NHI, "first the NHI");
+    CHECK_EQ(r.Lines[1].Role, PFW_ROLE_PORT, "then its port");
+    CHECK_EQ(r.Lines[0].Outcome, PFW_LN_LEFT, "the NHI's line was left");
+    CHECK_EQ(r.Lines[1].Outcome, PFW_LN_LEFT, "the port's line was left");
+    CHECK_EQ(nhiOf->Cfg[0x3C / 4], 0x12340104UL, "the NHI's line stays");
+    CHECK_EQ(dspOf->Cfg[0x3C / 4], 0x12350104UL, "the port's line stays");
+    CHECK_EQ(bytes8, 0, "no byte writes");
+    CHECK_EQ(writes, 0, "no dword writes");
+    CHECK(r.Result & PFW_RES_LINE_95, "the Windows 95 result bit");
+    CHECK(!(r.Result & PFW_RES_LINE), "no line written result bit");
+
+    dspOf->Cfg[0x04 / 4] = 0x00100000UL;
+    lines(&r, PFW_SW_ON, 0x0400);
+    CHECK_EQ(r.Lines[1].Outcome, PFW_LN_NODECODE, "decode off still recorded");
+    CHECK_EQ(bytes8, 0, "decode off does not enable the pass");
+
+    asm4242();
+    lines(&r, PFW_SW_ON, 0x045A);
+    CHECK_EQ(nhiOf->Cfg[0x3C / 4], 0x123401FFUL, "ME frees the NHI's line");
+    CHECK_EQ(dspOf->Cfg[0x3C / 4], 0x123501FFUL, "ME frees the port's line");
+    CHECK_EQ(bytes8, 2, "ME writes both lines");
+    CHECK(r.Result & PFW_RES_LINE, "ME records the writes");
+    CHECK(!(r.Result & PFW_RES_LINE_95), "ME made the pass");
 }
 
 static void test_lines(void)
@@ -754,7 +793,7 @@ static void test_lines(void)
     asm4242();
     tun = tunOf->Cfg[0x3C / 4];
     xhc = xhcOf->Cfg[0x3C / 4];
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 2, "the NHI and its own port");
     CHECK_EQ(nhiOf->Cfg[0x3C / 4], 0x123401FFUL, "the NHI's line FFh, the rest kept");
     CHECK_EQ(dspOf->Cfg[0x3C / 4], 0x123501FFUL, "the port's line FFh, Bridge Control kept");
@@ -772,52 +811,53 @@ static void test_lines(void)
     CHECK_EQ(r.Lines[1].DevFn, 3 << 3, "02:03.0's devfn");
     CHECK_EQ(r.Lines[1].Hdr, 1, "a type 1 header");
     CHECK(r.Result & PFW_RES_LINE, "a line written");
+    CHECK(!(r.Result & PFW_RES_LINE_95), "98 SE made the pass");
 
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.Lines[0].Outcome, PFW_LN_ALREADY, "the next start: FFh already");
     CHECK_EQ(bytes8, 0, "and nothing written");
 
     asm4242();
-    lines(&r, PFW_SW_OFF);
+    lines(&r, PFW_SW_OFF, 0x040A);
     CHECK_EQ(r.NLines, 2, "the switch 0: both recorded");
     CHECK_EQ(r.Lines[0].Outcome, PFW_LN_LEFT, "left");
     CHECK_EQ(bytes8, 0, "nothing written");
     CHECK(r.Result & PFW_RES_LINE_OFF, "the switch 0 in the result");
-    lines(&r, PFW_SW_FAILED);
+    lines(&r, PFW_SW_FAILED, 0x040A);
     CHECK_EQ(bytes8, 0, "the switch not read: nothing written");
     CHECK(r.Result & PFW_RES_LINE_NOREAD, "and said");
 
     /* The port's bus holds something else: the NHI alone. */
     asm4242();
     lined(add(0x64, 1, 0, 0, 0x020000UL), 0x0B, 1);
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 1, "a second device on the NHI's bus: no port");
     CHECK_EQ(dspOf->Cfg[0x3C / 4] & 0xFF, 0x04, "the port left");
     asm4242();
     lined(add(0x64, 0, 1, 0, 0x020000UL), 0x0B, 1);
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 1, "a second function of the NHI's device: no port");
 
     /* Two bridges claiming the NHI's bus: none taken. */
     asm4242();
     bridge(0x50, 0, 0, 0x64, 0x64, 0, 0, 0);
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 1, "two ports claim the bus: none taken");
 
     /* Decode off; pin 0; a line that does not read back. */
     asm4242();
     dspOf->Cfg[0x04 / 4] = 0x00100000UL;
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.Lines[1].Outcome, PFW_LN_NODECODE, "decode off: left");
     CHECK_EQ(dspOf->Cfg[0x3C / 4] & 0xFF, 0x04, "its line kept");
     asm4242();
     nhiOf->Cfg[0x3C / 4] &= 0xFFFF00FFUL;
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 0, "an NHI with pin 0 is not selected");
     CHECK_EQ(dspOf->Cfg[0x3C / 4] & 0xFF, 0x04, "nor its port");
     asm4242();
     lineLock = 1;
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     lineLock = 0;
     CHECK_EQ(r.Lines[0].Outcome, PFW_LN_REFUSED, "a line that does not read back: refused");
     CHECK(r.Result & PFW_RES_LINE_BAD, "and said");
@@ -827,14 +867,14 @@ static void test_lines(void)
     lined(add(0, 0x0D, 0, 0x80, 0x0C0330UL), 0x0A, 1);
     f = lined(add(0, 0x0D, 2, 0, 0x0C0340UL), 0x0A, 1);
     f->Cfg[0] = 0x9A1B8086UL;
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 1, "an NHI on the root bus: itself alone");
     CHECK_EQ(f->Cfg[0x3C / 4] & 0xFF, 0xFF, "its line FFh");
 
     /* No NHI: nothing. */
     reset();
     lined(add(0, 2, 0, 0, 0x0C0330UL), 0x0B, 1);
-    lines(&r, PFW_SW_ON);
+    lines(&r, PFW_SW_ON, 0x040A);
     CHECK_EQ(r.NLines, 0, "no host interface: nothing");
     CHECK_EQ(bytes8, 0, "and nothing written");
 }
@@ -927,6 +967,7 @@ int main(void)
     test_emulator();
     test_ntdec();
     test_lines();
+    test_line_versions();
     test_line_ids();
     printf("test_pfw: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -31,6 +31,14 @@ SCOPE_DENY_FILES = {"98-up": "release-scope-deny.txt", "noboot": "release-scope-
 EXPECTED_SCOPE = (((0, 1, 5, 0), "noboot"),)
 WORD = r"[\w.<>-]"
 FOLDER_TOKEN = re.compile(rf"(?<!{WORD})({WORD}+(?:[\\/]{WORD}+)*[\\/]?)")
+SHIPPED_SOURCE_READMES = ("src/installer/README.TXT", "src/tree/README.TXT", "src/wdm/mark/README.TXT")
+SOURCE_RELEASE_NOTES = ("docs/using/release-notes.md", "docs/using/release-notes-{version}.md")
+# Keep the shared source patterns in step with md2txt.py.
+# Its LICENSE-docs.md allowance applies only to the generated reference.
+# The download file has no allowance in md2txt.py.
+SOURCE_POINTER = re.compile(r"(?<![\w.-])(?:docs|src)[\\/](?:[\w.-]+[\\/])*[\w.-]*|"
+                            r"[\w.-]+\.md(?![\w-]|\.\w)|\bdesign(?:[ \t]+|[ \t]*\n[ \t]*)records?\b|\broadmap\b",
+                            re.IGNORECASE)
 # What a package text may say of a family of systems; the folders that carry
 # each family are asked of the deny list itself (probe path), never listed here.
 FAMILY_CLAIMS = (
@@ -87,6 +95,35 @@ def readme_scope_problems(name, text, deny):
     return problems
 
 
+def draft_marker_problems(name, text):
+    """Report each inline wording status at the line where it starts."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # Bold DRAFT. (closed or not), plain DRAFT. at a line start (with optional
+    # Markdown prefixes) or after a sentence, (draft, and draft wording.
+    # Consume "wording" after "(draft" so the overlapping phrase is reported once.
+    markdown_prefix = (r"(?:(?:#{1,6}|[0-9]+[.)])[ \t]+|"
+                       r"[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]*)")
+    markers = re.finditer(
+        r"(\*\*DRAFT\.(?:\*\*)?|__DRAFT\.(?:__)?)|"
+        rf"(?:^[ \t]*{markdown_prefix}*|(?<=[.!?] )[ \t]*)(DRAFT\.)|"
+        r"(?i:(\(draft\b)(?:\s+wording\b)?|(\bdraft\s+wording\b))",
+        text, re.MULTILINE)
+    problems = []
+    for match in markers:
+        line = text.count("\n", 0, match.start()) + 1
+        marker = " ".join(match[match.lastindex].split())
+        problems.append(f"{name}:{line}: draft marker {marker}")
+    return problems
+
+
+def check_draft_markers(texts, log, *, dry_run):
+    problems = [problem for name, text in texts for problem in draft_marker_problems(name, text)]
+    require(dry_run or not problems, "draft wording must be approved before a release cut\n" + "\n".join(problems))
+    if problems:
+        with log.open("a", encoding="utf-8") as stream:
+            stream.writelines(f"warning: {problem}\n" for problem in problems)
+
+
 def package_texts(tree):
     """(name, text) of every text file of a package tree, USBDRV included."""
     tree = Path(tree)
@@ -95,11 +132,33 @@ def package_texts(tree):
             if path.is_file() and path.suffix.lower() in (".txt", ".bat", ".cmd", ".md")]
 
 
-def check_scope_texts(texts, scripts, scope):
-    """Fail naming every folder or claim in the package texts that the scope strips."""
+def source_pointer_problems(name, text):
+    """Name source-only references in a shipped text, with their line numbers."""
+    text = "\n".join(text.splitlines())
+    problems = []
+    for match in SOURCE_POINTER.finditer(text):
+        if match[0] != "LICENSE-docs.md":
+            number = text.count("\n", 0, match.start()) + 1
+            reference = " ".join(match[0].rstrip(".").split())
+            problems.append(f"{name}:{number}: names source reference {reference}")
+    return problems
+
+
+def package_pointer_problems(texts):
+    """Report source references in staged text."""
+    return [problem for name, text in texts for problem in source_pointer_problems(name, text)]
+
+
+def check_scope_texts(texts, scripts, scope, *, pointer_problems=()):
+    """Fail naming every scope violation and any supplied source-reference findings."""
     deny = scope_deny(scripts, scope)
     problems = [problem for name, text in texts for problem in readme_scope_problems(name, text, deny)]
-    require(not problems, f"The package text disagrees with release scope {scope}: " + "; ".join(problems))
+    messages = []
+    if problems:
+        messages.append(f"The package text disagrees with release scope {scope}: " + "; ".join(problems))
+    if pointer_problems:
+        messages.append("The package text names source references:\n" + "\n".join(pointer_problems))
+    require(not messages, "\n".join(messages))
     return f"{len(texts)} package text(s) agree with scope {scope}.\n"
 
 
@@ -363,6 +422,8 @@ def readme_for(args, root, version, previous):
     require(source.is_file(), f"{source}: supply the approved release readme with -Readme")
     content = source.read_bytes()
     require(content.isascii(), f"{source}: release readme must be ASCII")
+    require(args.dry_run or b"TO BE WRITTEN" not in content,
+            f"{source}: release readme contains TO BE WRITTEN; complete it before a release cut")
     retired = f"rdc-usb-windows-{version}-external.zip".encode("ascii")
     require(retired not in content.lower(), f"{source}: release readme names {retired.decode('ascii')}")
     if args.dry_run and not args.readme:
@@ -405,12 +466,15 @@ def prepare(args):
         tooling = HERE
     if not args.dry_run:
         for leaf in ("release-cut.ps1", "release-cut.py", "release-signing.ps1",
-                     "build-release.py", "repack-release.py", "verify-downloads.py", "stamp-pe.py",
-                     "make-packages.ps1", "check-version.ps1", "check-draft-markers.ps1",
+                     "build-release.py", "repack-release.py", "verify-downloads.py", "check-f6-oem.py",
+                     "stamp-pe.py", "make-packages.ps1", "make-f6-floppy.ps1", "check-version.ps1", "check-draft-markers.ps1",
                      "release-cut-gates.ps1"):
             require((tooling / leaf).read_bytes() == (HERE / leaf).read_bytes(),
                     f"Run the cut from the tagged tooling ({leaf} differs)")
     version = version_at(root)
+    if not args.dry_run and PACK["settings_wanted"](version):
+        require((tooling / "md2txt.py").read_bytes() == (HERE / "md2txt.py").read_bytes(),
+                "Run the cut from the tagged tooling (md2txt.py differs)")
     require(not args.version or args.version == version, f"-Version must agree with the source header ({version})")
     previous = previous_snapshot(args, root, version)
     require(args.dry_run or not (root / "releases" / version / "SHA256.TXT").is_file(),
@@ -429,7 +493,21 @@ def prepare(args):
             integrate = root / "docs/using/integrate.txt"
             require(integrate.is_file(), f"{integrate}: the download's INTEGRATE.TXT source is missing")
             texts.append(("INTEGRATE.TXT", integrate.read_text(encoding="ascii")))
-        log.write_text(check_scope_texts(texts, tooling, args.scope), encoding="ascii")
+        if PACK["settings_wanted"](version):
+            command([sys.executable, "-I", "-B", tooling / "md2txt.py", "--root", root,
+                     "--out", "docs/using/settings.txt", "--check"], root, log)
+            settings = root / PACK["SETTINGS_SOURCE"]
+            texts.append((PACK["SETTINGS"], settings.read_text(encoding="ascii")))
+        shipped_texts = texts + [(name, (root / name).read_text(encoding="ascii"))
+                                 for name in SHIPPED_SOURCE_READMES if (root / name).is_file()]
+        release_notes = [root / name.format(version=version) for name in SOURCE_RELEASE_NOTES]
+        notes_texts = [(path.relative_to(root).as_posix(), path.read_text(encoding="ascii"))
+                       for path in release_notes if path.is_file()]
+        check_draft_markers(shipped_texts + notes_texts, log, dry_run=args.dry_run)
+        problems = [problem for name, text in shipped_texts for problem in source_pointer_problems(name, text)]
+        require(not problems, "Shipped text names source references:\n" + "\n".join(problems))
+        with log.open("a", encoding="ascii") as stream:
+            stream.write(check_scope_texts(texts, tooling, args.scope))
 
     step(out, "readme-scope", readme_scope, keep_going=args.dry_run)
     check = HERE / "check-draft-markers.ps1"
@@ -738,9 +816,9 @@ def prepare_cut(args):
         return judge(root, out, args.gate_evidence, meta["commit"], args.dry_run, log,
                      meta.get("unsigned_payload_sha256"))
     def unsigned(log):
-        files = checked_payload(staged, expected_unsigned(baseline))
+        files = checked_payload(staged, expected_unsigned(baseline, meta["version"]))
         inventory = {name: PACK["zip_digest"](file) for name, file in files.items()}
-        require({name.lower(): digest for name, digest in inventory.items()} == expected_unsigned(baseline),
+        require({name.lower(): digest for name, digest in inventory.items()} == expected_unsigned(baseline, meta["version"]),
                 "Unsigned package bytes differ from the manifest")
         meta["unsigned"] = inventory
         meta["unsigned_payload_sha256"] = sha256(PACK["manifest"](meta["unsigned"])).hexdigest()
@@ -796,22 +874,36 @@ def manifest_at(path):
     return PACK["VERIFY"]["sums"](path.read_bytes())
 
 
-def expected_unsigned(baseline):
+def cut_version(meta):
+    version = meta.get("version")
+    require(isinstance(version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version),
+            "cut.json must contain a release version with four numeric components")
+    return version
+
+
+version_has_f6 = PACK["VERIFY"]["version_has_f6"]
+
+
+def expected_unsigned(baseline, version):
     require_files(baseline / "rdcu-release.zip")
     names = manifest_at(baseline / "base/release/SHA256.TXT")
     verify = PACK["VERIFY"]
-    missing = (verify["REQUIRED"] | verify["TREE_REQUIRED"]) - names.keys()
+    required = verify["REQUIRED"] | verify["TREE_REQUIRED"]
+    if version_has_f6(version):
+        required |= verify["F6_REQUIRED"]
+    missing = required - names.keys()
     require(not missing, f"Unsigned package inventory is missing {sorted(missing)}")
     return names
 
 
 def check_outputs(out, meta, env, staged, baseline):
     root, scripts, core, _, fd = paths(meta)
+    version = cut_version(meta)
     run = partial(step, out, keep_going=meta["dry_run"])
 
     def run_output_check(name, command_flags, log, *, package=False):
         if package or not meta["dry_run"]:
-            checked_payload(staged, expected_unsigned(baseline))
+            checked_payload(staged, expected_unsigned(baseline, version))
         command(PS(scripts / (name + ".ps1"), *command_flags), root, log, env)
 
     for name, command_flags in (
@@ -824,14 +916,26 @@ def check_outputs(out, meta, env, staged, baseline):
                                                    package=True))
 
     def verify_unsigned(log):
-        checked_payload(staged, expected_unsigned(baseline))
-        command([sys.executable, "-I", scripts / "verify-downloads.py", baseline,
-                 out / "verified-unsigned", "--release-scope", meta["scope"]], root, log, env)
+        checked_payload(staged, expected_unsigned(baseline, version))
+        verifier = scripts / "verify-downloads.py"
+        args = [sys.executable, "-I", verifier, baseline, out / "verified-unsigned",
+                "--release-scope", meta["scope"]]
+        # Rehearsals can select a verifier from before the F6 version gate.
+        options = verifier.read_text(encoding="ascii")
+        if "--build-version" in options:
+            args += ["--root", root, "--build-version", version]
+        if "--allow-unsigned" in options:
+            args.append("--allow-unsigned")
+        command(args, root, log, env)
 
     run("verify-unsigned-downloads", verify_unsigned)
 
     def staged_texts(log):
-        log.write_text(check_scope_texts(package_texts(staged), scripts, meta["scope"]), encoding="ascii")
+        texts = package_texts(staged)
+        check_draft_markers(texts, log, dry_run=meta["dry_run"])
+        pointers = package_pointer_problems(texts)
+        with log.open("a", encoding="ascii") as stream:
+            stream.write(check_scope_texts(texts, scripts, meta["scope"], pointer_problems=pointers))
 
     run("package-text-scope", staged_texts)
     run("package-draft-markers", lambda log: command(
@@ -849,7 +953,8 @@ def check_outputs(out, meta, env, staged, baseline):
         required.add(out / "logs/build/package-base.log")
         required |= {out / "logs" / (name + ".log")
                      for name in ("shipped-build", "source-checks", "check-self-tests", "windows-host", "core-host")}
-        audit_cut_warnings(audit_logs(out / "logs"), log, required=required, defaults=defaults)
+        audit_cut_warnings(audit_logs(out / "logs"), log, required=required, defaults=defaults,
+                           dry_run=meta["dry_run"])
 
     run("warning-audit", warnings)
 
@@ -859,7 +964,7 @@ def audit_logs(directory):
             if child.suffix.lower() in BUILD["LOG_TYPES"]}
 
 
-def audit_cut_warnings(files, log, *, required=(), defaults=()):
+def audit_cut_warnings(files, log, *, required=(), defaults=(), dry_run=False):
     files = sorted(set(files) - {log})
     require(files, "No check or build logs to audit")
     require_files(*required)
@@ -871,6 +976,8 @@ def audit_cut_warnings(files, log, *, required=(), defaults=()):
             kit = BUILD["target_kit_defaults"](child.stem, defaults) if child.parent.name == "build" else ()
             reports = defaults if child.name == "shipped-build.log" else ()
             warnings = BUILD["warning_lines"](child, kit, kit_report=reports)
+            if dry_run and child in (log.with_name("readme-scope.log"), log.with_name("package-text-scope.log")):
+                warnings = [line for line in warnings if not re.fullmatch(r"warning: .+:\d+: draft marker .+", line)]
             count += len(warnings)
             stream.write(f"{len(warnings)} warning(s) {child}\n")
             for diagnostic in warnings:
@@ -895,6 +1002,17 @@ def check_version(out, meta, base, readme, env, name):
     step(out, name, check, keep_going=meta["dry_run"])
 
 
+def verify_signing_delta(original, signed, images, catalogs, *, certificate=True):
+    additions = catalogs | ({"nt-x64/rdcutest.cer"} if certificate else set())
+    require(images and catalogs and images <= original.keys() and
+            all(path.startswith("nt-x64/") for path in images | additions),
+            "Unexpected Windows signing plan")
+    require(not original.keys() & additions and signed.keys() == original.keys() | additions,
+            "Signing changed the release inventory")
+    require({name for name in original if original[name] != signed[name]} == images,
+            "Signing changed bytes outside its driver list or left a driver unchanged")
+
+
 def verify_sign_changes(base, meta, plan_path):
     original = meta.get("unsigned")
     require(original, "Unsigned package inventory was not verified")
@@ -904,14 +1022,7 @@ def verify_sign_changes(base, meta, plan_path):
         return
     plan = json.loads(plan_path.read_text(encoding="ascii"))
     images = set(plan["Images"])
-    additions = {row["Path"] for row in plan["Catalogs"]} | {"nt-x64/rdcutest.cer"}
-    require(images and plan["Catalogs"] and images <= original.keys() and
-            all(path.startswith("nt-x64/") for path in images | additions),
-            "Unexpected Windows signing plan")
-    require(not original.keys() & additions and signed.keys() == original.keys() | additions,
-            "Signing changed the release inventory")
-    require({name for name in original if original[name] != signed[name]} == images,
-            "Signing changed bytes outside its driver list or left a driver unchanged")
+    verify_signing_delta(original, signed, images, {row["Path"] for row in plan["Catalogs"]})
     audit = runpy.run_path(str(Path(meta["tooling"]) / "audit-release.py"))
     for name in images:
         unsigned = Path(meta["root"]) / "out/dl/base/release" / name
@@ -920,7 +1031,9 @@ def verify_sign_changes(base, meta, plan_path):
                 f"{name}: signing changed the COFF timestamp")
 
 
-def finish_cut(out):
+def finish_cut(out, signer_thumbprint=None):
+    if signer_thumbprint is not None:
+        require(HEX40.fullmatch(signer_thumbprint), "Expected a 40-digit SHA-1 signer thumbprint")
     meta = load_meta(out)
     root, scripts, _, _, _ = paths(meta)
     base = out / "signed-base"
@@ -938,18 +1051,28 @@ def finish_cut(out):
         # The release download is made by the launcher's packaging script (a
         # rehearsal of an older candidate has none of its own), from the signed
         # payload, and read back by its own check (tasks 13.11, 13.13).
+        unsigned = ["-AllowUnsigned"] if meta["sign"] == "None" else []
         command(PS(HERE / "make-packages.ps1", "-ReleaseZip", "-Root", root, "-Payload", base,
                    "-Readme", Path(meta["readme"]), "-ZipOut", dest, "-ReleaseDate", meta["date"],
-                   "-Version", meta["version"], "-ReleaseScope", meta["scope"]), root, log)
+                   "-Version", meta["version"], "-ReleaseScope", meta["scope"], *unsigned), root, log)
 
     run("check-signing-changes", lambda log: verify_sign_changes(base, meta, plan))
     run("repack", repack)
 
     final = out / "verified-final"
     def verify_final(log):
-        require_files(*(dest / name for name in PACK["downloads"](meta["version"])))
-        command([sys.executable, "-I", scripts / "verify-downloads.py", dest, final, "--version",
-                 meta["version"], "--release-scope", meta["scope"]], root, log)
+        require_files(*(dest / name for name in PACK["download_files"](meta["version"])))
+        verifier = scripts / "verify-downloads.py"
+        args = [sys.executable, "-I", verifier, dest, final, "--version",
+                meta["version"], "--release-scope", meta["scope"]]
+        options = verifier.read_text(encoding="ascii")
+        if "--root" in options:
+            args += ["--root", root]
+        if "--candidate" in options:
+            args.append("--candidate")
+        if meta["sign"] == "None" and "--allow-unsigned" in options:
+            args.append("--allow-unsigned")
+        command(args, root, log)
     run("verify-final-downloads", verify_final)
     check_version(out, meta, final / "base", final / "base/readme.txt", None, "final-version")
 
@@ -964,8 +1087,12 @@ def finish_cut(out):
         if meta["sign"] != "None":
             require_files(plan)
             extra = ["--signing-plan", plan]
-        args = (PS(scripts / "verify-release-signing.ps1", "-Base", payload, "-Plan", plan)
-                if signing else audit_args(meta, payload) + extra)
+        if signing:
+            # The verifier's interface must match the launcher when cutting an older candidate.
+            signer = [] if signer_thumbprint is None else ["-SignerThumbprint", signer_thumbprint]
+            args = PS(HERE / "verify-release-signing.ps1", "-Base", payload, "-Plan", plan, *signer)
+        else:
+            args = audit_args(meta, payload) + extra
         command(args, root, log)
 
     run("final-base-catalogs", check_final)
@@ -997,15 +1124,16 @@ def finish_cut(out):
     def signed_fd(log):
         archive = dest / PACK["downloads"](meta["version"])[0]
         require_files(archive)
-        command([sys.executable, "-I", "-B", scripts / "fill-sign-win.py", "--check-signed", archive, out],
-                root, log)
+        signer = [] if signer_thumbprint is None else ["--signer-thumbprint", signer_thumbprint]
+        command([sys.executable, "-I", "-B", HERE / "fill-sign-win.py", "--check-signed", archive, out,
+                 *signer], root, log)
 
     if meta["sign"] != "None":
         run("signed-fd-check", signed_fd)
 
     def record(log):
         archive = dest / PACK["downloads"](meta["version"])[0]
-        require_files(*(dest / name for name in PACK["downloads"](meta["version"])))
+        require_files(*(dest / name for name in PACK["download_files"](meta["version"])))
         require_signed_fd(out, meta)
         record_cut(out, meta, final_payload(), dest, log)
         # record-gates holds the gates to exactly this ZIP.
@@ -1068,6 +1196,10 @@ def record_cut(out, meta, snapshot, downloads, log, folder="record"):
     root = Path(meta["root"])
     record = out / folder
     version = meta["version"]
+    if version_has_f6(version):
+        require_files(*(downloads / name for name in PACK["download_files"](version)))
+        PACK["F6"]["check_download_images"](downloads, snapshot, root, PACK["f6_image_names"](version),
+                                          allow_unsigned=meta["sign"] == "None")
     release = record / "releases" / version
     shutil.copytree(snapshot, release)
     readme = record / "releases/README.md"
@@ -1301,6 +1433,8 @@ def main():
     start.add_argument("--scope-strip-reason", default="")
     end = sub.add_parser("finish")
     end.add_argument("--out", required=True, type=directory)
+    end.add_argument("--signer-thumbprint", metavar="SHA1",
+                     help="Override the approved release certificate for a rehearsal")
     gates = sub.add_parser("record-gates")
     gates.add_argument("--out", required=True, type=directory)
     gates.add_argument("--gate-evidence", required=True, type=directory)
@@ -1314,7 +1448,7 @@ def main():
     elif args.mode == "record-gates":
         record_gates(args.out, args.gate_evidence)
     else:
-        finish_cut(args.out)
+        finish_cut(args.out, signer_thumbprint=args.signer_thumbprint)
 
 
 if __name__ == "__main__":

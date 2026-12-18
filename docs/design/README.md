@@ -200,6 +200,15 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0265](0265-native-upgrade-package-paths.md) | Resolve native upgrade gate driver files from each release inventory | Directed correction | 13.17 |
 | [0266](0266-release-guest-load-evidence.md) | Release guest load and UAS copy evidence | Agreed | 13.15 |
 | [0267](0267-native-ndis-usb4-networking.md) | USB4 networking through the system's own NDIS on 98 first edition, 95 and NT 3.1 to 4.0: one core, an NDIS 3.0 miniport for NT 3.5 to 4.0, a 95 miniport with an RDCUPFW.VXD mailbox, an NT 3.1 full MAC, the existing NDIS 5 image first on 98 FE | Proposed | 17.3 |
+| [0268](0268-uas-per-command-cost.md) | UAS per-command cost on Windows 98 SE: the profile and ranking, the function drivers' idle watchdog timer, and the xHCI map pump for the own UAS client behind a setting, off by default | Proposed | None |
+| [0269](0269-installer-owned-inf-and-finisher-cleanup.md) | Refresh owned 9x INFs and retry finisher node cleanup | Agreed | Issues 0100 and 0101 |
+| [0270](0270-upgrade-new-model-detection.md) | Detect the new serial model from staged upgrade inputs | Agreed | 98se-upg new-model reading |
+| [0271](0271-host-controller-start-refusals.md) | Host controller start refusals: rdcuxhci polls when a line cannot be connected on every Windows, refuses a BAR above 4 GB on 95, 98 SE and ME, and on 95, 98 SE, ME and NT 3.1 to 4.0 grants the core the Bus Master Enable set after an upstream bridge check; rdcuehci fails the start when its core fails, and its register accessors are out of line | Proposed; the maintainers' choices from the start-refusal audit |
+| [0272](0272-guest-stick-and-shutdown-evidence.md) | Correct the 98 SE stick and XP EHCI shutdown readings | Agreed for the directed rig corrections | None |
+| [0273](0273-rig98-ich9-use-wizards.md) | Separate the 98 SE ICH9 keyboard and storage wizards | Agreed for the directed rig correction | None |
+| [0274](0274-release-f6-install-reading.md) | Release-flavour F6 install readings | Agreed | 8.14 |
+| [0275](0275-rdcupfw-windows-95-line-pass-and-mailbox.md) | RDCUPFW.VXD on Windows 95: no interrupt-line pass, the mailbox address written into the device block at start, and the connection manager's mailbox lookup logging why it failed | Proposed | 25.13 |
+| [0276](0276-w95-native-net-inf-copies-nothing.md) | Windows 95: the native network adapter's INF copies nothing, as the class INFs and the 98 SE and ME adapter INF do; Setup already places the image | Proposed | None |
 
 ## What a record contains
 

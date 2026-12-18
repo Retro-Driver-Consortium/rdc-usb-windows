@@ -2140,7 +2140,7 @@ static const INST_U32 instUasRequestPicks[] = {
 
 const INST_VALUE instValues[] = {
     /* The meanings and choices are the release notes' and
-     * docs\using\tuning.md's; the question prints each choice on its own
+     * docs\using\settings.md's; the question prints each choice on its own
      * line (owner), and the console wraps the cautions. */
     { "RdcUsbIntelPortSwitch", INST_INF_XHCI, INST_APPLY_PSW, 0x3UL, 0x7UL,
       "Move the shared ports from EHCI controller to xHCI",
@@ -2165,7 +2165,7 @@ const INST_VALUE instValues[] = {
       "choose \"Last Known Good Configuration\".", 0x10UL },
     /* Task 45.54 (the owner; record 26 section 5.4.1): never
      * asked, the USB page's Advanced rows and /set, in the owner's order,
-     * the interrupt mode first; the ranges are docs\using\tuning.md's.
+     * the interrupt mode first; the ranges are docs\using\settings.md's.
      * Where the driver takes any value but 0 as on, 0 and 1 are offered,
      * as for XhciPollFineTimer. */
     { "RdcUsbLinkKeep", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
@@ -2259,7 +2259,7 @@ const INST_VALUE instValues[] = {
       NULL, 0,
       { "no: one entry everywhere (before 3.4.2.0)", "yes", NULL, NULL } },
     /* Owner: never asked, the USB page's "Advanced..." row
-     * and /set; 1 is not a mode (docs\using\tuning.md). */
+     * and /set; 1 is not a mode (docs\using\settings.md). */
     { "RdcUsbFastPollFsLs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL,
       0x1DUL, "poll a mouse faster than 1000 Hz, with SweetLow's hidusbf",
       "this is outside the xHCI specification for Low- and Full-Speed "
@@ -2333,7 +2333,7 @@ const INST_VALUE instValues[] = {
       "1 and 2 may disconnect a device the firmware connected before Windows "
       "started.", 0x6UL,
       { "keep", "remove those that fail checks", "remove all", NULL } },
-    /* Task 45.54: a bench switch tuning.md says to leave at 1. */
+    /* Task 45.54: a bench switch settings.md says to leave at 1. */
     { "RdcUsbCmUsb4V2", INST_INF_CM, INST_APPLY_CM, 0x0UL, 0x3UL,
       "USB4: run version 2 routers as version 2, with Gen 4 links",
       "a test switch: leave it at 1. 0 runs every router as version 1, as "
@@ -2444,7 +2444,7 @@ const INST_VALUE instValues[] = {
     /* Task 49.38 (the owner: Setup and the xHCI98 USB Tree
      * cover every registry value): never asked, the Advanced rows and /set,
      * in groups; the meanings, ranges and defaults are
-     * docs\using\tuning.md's. The draft texts are the owner's to rephrase. */
+     * docs\using\settings.md's. The draft texts are the owner's to rephrase. */
     { "RdcUsbIntelIrqRoute", INST_INF_XHCI, INST_APPLY_PIRQ, 0x0UL, 0x7UL,
       "repair the Intel 7/8/9-series interrupt routing, pointing the "
       "controller's interrupt at the line Windows assigned",
@@ -2687,7 +2687,7 @@ const INST_VALUE instValues[] = {
     /* Task 50.28 (design record 13 section 10.5.3, point 13): the name and
      * the default are the owner's; the texts are the owner's
      * (revised: not every transfer ends, and a
-     * removal can still wait; tuning.md's section lists which). */
+     * removal can still wait; settings.md's section lists which). */
     { "RdcUsbUnplugComplete", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x3UL,
       "what happens to the transfers a USB device still has outstanding "
       "when it is unplugged: on Windows 2000 and later they are ended once "
@@ -3309,6 +3309,7 @@ const char *const instClassMwValues[] = {
     "RdcUsbUasFixedTag",
     "RdcUsbUasMaxPieceKB",
     "RdcUsbUasPerf",
+    "RdcUsbXhciUasMapPump",
     "RdcUsbUasMaxRequestKB"
 };
 
@@ -7509,13 +7510,13 @@ const char *inst_tools_only_text(void)
     return "Install/update only the RDC USB tools now (no driver changes)";
 }
 
-int inst_drivers_line(int notHere, int usb, int tb)
+int inst_drivers_line(int notHere, int usb, int tb, int keeps)
 {
     if (notHere) {
         return INST_PT_DRIVERS_T8;
     }
     if (usb) {
-        return INST_PT_DRIVERS_T;
+        return keeps ? INST_PT_DRIVERS_KEEP : INST_PT_DRIVERS_T;
     }
     return tb ? INST_PT_DRIVERS_OFF : INST_PT_DRIVERS_TOOLS;
 }
@@ -9929,6 +9930,11 @@ const INST_PAGE_TEXT instPageTexts[] = {
     { INST_PT_DRIVERS_TOOLS,
       "Setup adds the RDC USB tools. Installed RDC USB drivers stay.",
       272, 16 },
+    /* A draft for the maintainers. */
+    { INST_PT_DRIVERS_KEEP,
+      "The RDC USB 3 driver is stored; these controllers keep their current "
+      "driver. To switch one, use Device Manager (Update Driver).",
+      272, 24 },
     { INST_PT_UN_TITLE_CM, "Remove the RDC USB connection manager", 284, 10 },
     { INST_PT_UN_WARN_CM,
       "This removes the RDC USB Thunderbolt / USB4 connection manager from "
@@ -10092,7 +10098,8 @@ static const char *const instPrnmonShipped[] = {
     "97b55fe6b64d4014772c60f094eb10923c70f816249a8a1e407ddc78b6e0a789",
     "e70615a2ef52e3143763424d656418aae6046323a8976cd19baa15cdcac7a223",
     "7d2fc294d7371e206317df059f62842278a089980413d18adf8a53b8a219d8d7",
-    "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a"
+    "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a",
+    "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d"
 };
 
 int inst_prnmon_shipped(const char *hash)

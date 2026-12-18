@@ -166,6 +166,7 @@ typedef struct _NET_ADAPTER {
      * are linked through NET_NEXT, each with its status in
      * NET_DONE_STATUS. */
     ULONG Serialized;       /* from NdisMSetAttributesEx at initialize   */
+    ULONG CopyReceives;      /* force RESOURCES regardless of pool depth */
     ULONG UpMedia;          /* latest media status, or zero if none      */
     ULONG UpPowerPending;   /* one pended OID_PNP_SET_POWER               */
     ULONG UpPowerStop;      /* stop delivery at D3 completion            */

@@ -3103,7 +3103,7 @@ static int is_controller(const DEVREC *d) { return d->Controller; }
 static void sb_read(void) { sbState = secureBootFixture; }
 static void sb_say_x64(void) {}
 static void tb_apply(int include) { tbInclude = haveCm && include; }
-static int usbOffered, usbChoice, usbNotHere;
+static int usbOffered, usbChoice, usbNotHere, xhciKeeps;
 static int w95Route, ntwRan, flagChanged, relaunched, relaunchWaited;
 static int hlprInstalled, hlprRestart;
 static const char *devLast;
@@ -3472,6 +3472,24 @@ static void progress_bar(HWND h) { (void)h; }
 static int una_run(void);
 
 #include "wizard_upgrade_routes.h"
+
+static void test_upgrade_stk_keeps(void)
+{
+    STK_BOX *box = &stkBox[STK_T_XHCI];
+
+    memset(box, 0, sizeof(*box));
+    box->Type = STK_T_XHCI;
+    box->State = STK_B_OTHER;
+    box->Count = box->Other = 1;
+    stkRead = 1;
+    upgOn = 1;
+    CHECK(!inst_eng_stk_keeps(), "the upgrade moves the xHCI98 controllers");
+    upgOn = 0;
+    CHECK(inst_eng_stk_keeps(), "an ordinary tick leaves the other driver");
+    stkRead = 0;
+    CHECK(!inst_eng_stk_keeps(), "an unread box cannot claim to keep a driver");
+    memset(box, 0, sizeof(*box));
+}
 
 static int decide_98se_upgrade(void)
 {
@@ -4541,6 +4559,7 @@ int main(void)
     test_uas_upgrade();
     test_uas_reinstall();
     test_engine();
+    test_upgrade_stk_keeps();
     test_upgrade_window();
     test_worker_failures();
     test_optional_cm();

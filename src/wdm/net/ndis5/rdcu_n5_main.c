@@ -836,6 +836,9 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
     RdcuRead9xVersion(&version, vmmVersion);
     serial = RdcuPlatIs98Fe(version.Major, version.Minor, version.Build,
                            vmmVersion);
+#if NET_DEFER
+    a->CopyReceives = RdcuN5CopyReceives(serial, vmmVersion, version.Build);
+#endif
     netEarlyTrace("net.fe.serial", (ULONG)serial);
     netEarlyTrace("net.fe.build", version.Build);
     attributes = RdcuN5Attributes(serial, attributes);

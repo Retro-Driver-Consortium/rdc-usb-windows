@@ -56,6 +56,9 @@ static ULONG hcdPoolPageMinor;
  * after. */
 static ULONG hcdPoolLegacyNt;
 
+/* CurrentVersion's NT major, or zero if unread. Written at DriverEntry. */
+static ULONG hcdPoolNtMajor;
+
 /* DriverEntry, before the first allocation, after RdcuPlatInit: NT 3.1 to
  * 4.0 told once, by its CurrentVersion or, where that cannot be read yet
  * (a boot start), by the registry path the NT host gives the driver it
@@ -74,6 +77,7 @@ VOID HcdPoolInit(PUNICODE_STRING RegistryPath)
     nt = RdcuPlatIsNt() ? 1U : 0U;
     reg = 0;
     have = nt ? RdcuCoexNtMajor(&reg) : 0U;
+    hcdPoolNtMajor = have ? reg : 0UL;
     hcdPoolLegacyNt = (ULONG)RdcuCoexLegacyNt(
         nt, have, reg,
         RegistryPath != NULL ? (const unsigned short *)RegistryPath->Buffer
@@ -101,6 +105,12 @@ VOID HcdPoolInit(PUNICODE_STRING RegistryPath)
 ULONG HcdPoolLegacyNt(VOID)
 {
     return hcdPoolLegacyNt;
+}
+
+/* IRQL: any; takes no lock, a read of a word written at DriverEntry. */
+ULONG HcdPoolNtMajor(VOID)
+{
+    return hcdPoolNtMajor;
 }
 
 /* 1 with the shared page's version when HcdPoolInit read it, else 0 and

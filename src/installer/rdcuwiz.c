@@ -43,6 +43,7 @@
 #include "../include/rdcu_version.h"
 #include "rdcu_inst_core.h"
 #include "rdcu_inst_eng.h"
+#include "rdcu_inst_stk.h"
 #ifndef RDCU_SCOPE_98UP
 #include "rdcu_inst_w95w.h"
 #include "rdcu_inst_ntw.h"
@@ -197,6 +198,7 @@ static int ehciChoice;
 static int ehciFixed;
 static int usbOffered;
 static int usbNotHere;
+static int xhciKeeps;
 static int tbOwn;
 /* The takeover box (record 26 section 5.3.10, task 49.44): shown when the
  * reading found a controller another manufacturer's driver runs; unticked
@@ -681,6 +683,7 @@ static unsigned __stdcall job_main(void *arg)
 #endif
         if (readCode < 0 && !uninstallMode) {
             usbChoice = inst_eng_usb_state(&usbOffered, &usbNotHere);
+            xhciKeeps = inst_eng_stk_keeps();
             ehciHere = inst_eng_ehci_box(&ehciChoice, &ehciFixed);
             inst_eng_tb_state(&tbHave, &tbPresent, &tbDefault, &tbInstalled);
             /* Owner: unticked unless asked for, a
@@ -1516,7 +1519,7 @@ static void found_fill(HWND dlg)
     if (n == 0) {
         memset(&it, 0, sizeof(it));
         it.mask = LVIF_TEXT;
-        it.pszText = "No supported device found.";
+        it.pszText = (char *)inst_stk_found_none_text(xhciKeeps);
         ListView_InsertItem(lv, &it);
         ListView_SetItemText(lv, 0, 2, "drivers stored for later");
     }
@@ -1626,7 +1629,9 @@ static void comp_usb_state(HWND dlg)
     /* The sentence by both boxes: with both unticked, the tools alone. */
     SetDlgItemTextA(dlg, IDC_C_DRIVERS_T, inst_page_text(inst_drivers_line(
                     usbNotHere, usb, tbHave && IsDlgButtonChecked(dlg,
-                    IDC_C_TB) == BST_CHECKED)));
+                    IDC_C_TB) == BST_CHECKED,
+                    xhciKeeps && !(takeHere && IsDlgButtonChecked(dlg,
+                    IDC_C_TAKE) == BST_CHECKED))));
     /* Settings... opens the USB tab alone (record 26 section 5.4.2):
      * greyed where it has nothing to show. The rows are the last plan's;
      * one made with the USB drivers out of the run has none, so where
@@ -5012,8 +5017,13 @@ static void summary_fill(HWND dlg)
             tb_add(&t, "- " INST_STALE_MORE_TEXT "\n");
         }
         if (!any) {
-            tb_add(&t, toolsOnly ? "- none changed (no driver in this run).\n"
-                                 : "- none found: drivers stored for later.\n");
+            if (toolsOnly) {
+                tb_add(&t, "- none changed (no driver in this run).\n");
+            } else {
+                tb_add(&t, "- ");
+                tb_add(&t, inst_stk_found_none_plan(xhciKeeps));
+                tb_add(&t, "\n");
+            }
         }
         tb_add(&t, usbChoice ? "\nComponents:\n- rdcuxhci.sys (USB 3 driver)\n" :
                tbHave && tbChoice ? "\nComponents:\n- rdcuxhci.sys and rdcuas.sys: "
@@ -5674,6 +5684,7 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_C_TAKE:
             if (HIWORD(wp) == BN_CLICKED) {
                 takeOwn = IsDlgButtonChecked(dlg, IDC_C_TAKE) == BST_CHECKED;
+                comp_usb_state(dlg);
             }
             return TRUE;
         case IDC_C_DRIVERS:
@@ -6567,16 +6578,46 @@ static void st_comp_longest(HWND d, int id, const int *texts, int n)
 static void st_comp_words(HWND d, const char *note)
 {
     static const int drv[] = {
-        INST_PT_DRIVERS_T, INST_PT_DRIVERS_T8, INST_PT_DRIVERS_OFF
+        INST_PT_DRIVERS_T, INST_PT_DRIVERS_T8, INST_PT_DRIVERS_OFF,
+        INST_PT_DRIVERS_KEEP
     };
     static const int tb[] = {
         INST_PT_TB_T, INST_PT_TB_ABSENT, INST_PT_TB_INTEL, INST_PT_TB_PORTS
     };
 
     char text[1200];
+    STK_BOX box;
+    HWND check = GetDlgItem(d, IDC_C_DRIVERS);
+    HDC dc;
+    HFONT font, old;
+    RECT client;
+    SIZE extent;
+    int labelFits = 0;
 
-    SetDlgItemTextA(d, IDC_C_DRIVERS, inst_page_text(INST_PT_DRIVERS));
-    st_comp_longest(d, IDC_C_DRIVERS_T, drv, 3);
+    memset(&box, 0, sizeof(box));
+    box.Type = STK_T_XHCI;
+    box.Count = 3;
+    box.State = STK_B_OTHER;
+    strcpy(box.Provider, "Advanced Micro Devices");
+    strcpy(box.Driver, "amdxhc31");
+    strcpy(box.Inf, "oem123.inf");
+    inst_stk_label(&box, text, sizeof(text));
+    SetDlgItemTextA(d, IDC_C_DRIVERS, text);
+    dc = check != NULL ? GetDC(check) : NULL;
+    if (dc != NULL) {
+        font = (HFONT)SendMessageA(check, WM_GETFONT, 0, 0);
+        old = font != NULL ? (HFONT)SelectObject(dc, font) : NULL;
+        labelFits = GetClientRect(check, &client) &&
+                    GetTextExtentPoint32A(dc, text, (int)strlen(text), &extent) &&
+                    extent.cx <= client.right - client.left -
+                                 GetSystemMetrics(SM_CXMENUCHECK) - 4;
+        if (old != NULL) {
+            SelectObject(dc, old);
+        }
+        ReleaseDC(check, dc);
+    }
+    st(labelFits, "the USB 3 driver label fits on one line beside the checkbox");
+    st_comp_longest(d, IDC_C_DRIVERS_T, drv, 4);
     /* The takeover row at its longest (record 26 section 5.3.10): two
      * digits, a name as long as the sentence says. */
     inst_take_box_text(99, text, sizeof(text));
@@ -7714,11 +7755,22 @@ static void st_set_split(HWND parent)
          * Thunderbolt box ticked the connection manager's. */
         int savedHave = tbHave;
         int savedNot = usbNotHere;
+        int savedKeeps = xhciKeeps;
+        int savedTake = takeOwn;
         int pass;
         tbHave = 1;
+        xhciKeeps = 1;
+        takeOwn = 0;
         for (pass = 0; pass < 2; pass++) {
             char got[400];
             usbNotHere = pass;
+            if (!pass) {
+                CheckDlgButton(d, IDC_C_DRIVERS, BST_CHECKED);
+                comp_usb_state(d);
+                GetDlgItemTextA(d, IDC_C_DRIVERS_T, got, sizeof(got));
+                st(strcmp(got, inst_page_text(INST_PT_DRIVERS_KEEP)) == 0,
+                   "Components: USB ticked, the current drivers stay");
+            }
             CheckDlgButton(d, IDC_C_TB, BST_UNCHECKED);
             CheckDlgButton(d, IDC_C_DRIVERS, BST_UNCHECKED);
             comp_usb_state(d);
@@ -7740,6 +7792,8 @@ static void st_set_split(HWND parent)
         }
         tbHave = savedHave;
         usbNotHere = savedNot;
+        xhciKeeps = savedKeeps;
+        takeOwn = savedTake;
     }
     rows[0] = savedRow;
     rowCount = savedCount;
@@ -7927,7 +7981,8 @@ static void st_comp_back(HWND parent)
                                 parent, st_proc, 0);
     enum {
         SAVE_TB_HAVE, SAVE_TB_PRESENT, SAVE_TB_CHOICE, SAVE_TB_OWN,
-        SAVE_USB_CHOICE, SAVE_USB_OFFERED, SAVE_USB_NOT_HERE, SAVE_TRAY_CHOICE,
+        SAVE_USB_CHOICE, SAVE_USB_OFFERED, SAVE_USB_NOT_HERE, SAVE_XHCI_KEEPS,
+        SAVE_TRAY_CHOICE,
         SAVE_FAST_CHOICE, SAVE_STOR_SHOWN, SAVE_PFW_SHOWN, SAVE_RESTAGE_HERE,
         SAVE_RESTAGE_CHOICE, SAVE_STOR_CHOICE, SAVE_PFW_CHOICE, SAVE_COMP_OWED,
         SAVE_LEFT_HERE, SAVE_LEFT_CHOICE, SAVE_COUNT
@@ -7946,6 +8001,7 @@ static void st_comp_back(HWND parent)
     saved[SAVE_USB_CHOICE] = usbChoice;
     saved[SAVE_USB_OFFERED] = usbOffered;
     saved[SAVE_USB_NOT_HERE] = usbNotHere;
+    saved[SAVE_XHCI_KEEPS] = xhciKeeps;
     saved[SAVE_TRAY_CHOICE] = trayChoice;
     saved[SAVE_FAST_CHOICE] = fastChoice;
     saved[SAVE_STOR_SHOWN] = storShown;
@@ -7966,6 +8022,7 @@ static void st_comp_back(HWND parent)
     usbChoice = 1;
     usbOffered = 1;
     usbNotHere = 0;
+    xhciKeeps = 0;
     trayChoice = 1;
     fastChoice = 1;
     storShown = 0;
@@ -8031,6 +8088,7 @@ static void st_comp_back(HWND parent)
     usbChoice = saved[SAVE_USB_CHOICE];
     usbOffered = saved[SAVE_USB_OFFERED];
     usbNotHere = saved[SAVE_USB_NOT_HERE];
+    xhciKeeps = saved[SAVE_XHCI_KEEPS];
     trayChoice = saved[SAVE_TRAY_CHOICE];
     fastChoice = saved[SAVE_FAST_CHOICE];
     storShown = saved[SAVE_STOR_SHOWN];
@@ -8260,8 +8318,10 @@ static int selftest(void)
     static const int s4Texts[] = { INST_PT_TBSET, INST_PT_TB_LATER_ROUTER };
     static const int c4Ids[] = { IDC_C_PFW, IDC_C_PFW };
     static const int c4Texts[] = { INST_PT_PFW, INST_PT_PFW_SYS };
-    static const int c3Ids[] = { IDC_C_DRIVERS_T, IDC_C_DRIVERS_T };
-    static const int c3Texts[] = { INST_PT_DRIVERS_T8, INST_PT_DRIVERS_OFF };
+    static const int c3Ids[] = { IDC_C_DRIVERS_T, IDC_C_DRIVERS_T,
+                                 IDC_C_DRIVERS_T };
+    static const int c3Texts[] = { INST_PT_DRIVERS_T8, INST_PT_DRIVERS_OFF,
+                                   INST_PT_DRIVERS_KEEP };
     /* Task 46.22: both boxes unticked. */
     static const int c6Ids[] = { IDC_C_DRIVERS_T };
     static const int c6Texts[] = { INST_PT_DRIVERS_TOOLS };
@@ -8351,7 +8411,7 @@ static int selftest(void)
                 "the router not listed");
         st_page(parent, IDD_SETTINGS, s4Ids, s4Texts, 2, "the Thunderbolt "
                 "settings, the router not listed");
-        st_page(parent, IDD_COMPONENTS, c3Ids, c3Texts, 2, "the components, "
+        st_page(parent, IDD_COMPONENTS, c3Ids, c3Texts, 3, "the components, "
                 "the connection manager alone");
         st_page(parent, IDD_COMPONENTS, c6Ids, c6Texts, 1, "the components, "
                 "the tools alone");

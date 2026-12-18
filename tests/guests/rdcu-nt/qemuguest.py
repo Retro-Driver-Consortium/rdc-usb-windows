@@ -16,9 +16,11 @@ is written for this repository.
 import hashlib
 import json
 import os
+from pathlib import Path
 import socket
 import struct
 import subprocess
+import tempfile
 import time
 import zlib
 
@@ -365,6 +367,12 @@ def start_qemu(exe, args, run_dir, tag, qmp_port, guest=None):
     profile key (None: no vetted default); once QMP answers, the one QEMU
     names is written to accel-<tag>.txt ('not read' if the query fails)."""
     args, how = accel_args(exe, args, guest=guest)
+    if '-L' not in args:
+        exe_dir = Path(exe).parent
+        for directory in (exe_dir / 'pc-bios', exe_dir.parent / 'pc-bios'):
+            if directory.is_dir():
+                args = ['-L', str(directory)] + args
+                break
     with open(os.path.join(run_dir, 'cmdline-%s.txt' % tag), 'w') as f:
         f.write(subprocess.list2cmdline([exe] + args) + '\n')
     err = open(os.path.join(run_dir, 'qemu-%s.err' % tag), 'wb')
@@ -513,7 +521,9 @@ def sha256_file(path):
 
 
 def _self_test():
-    """accel_args's cases; run as: python qemuguest.py --self-test"""
+    """Run as: python qemuguest.py --self-test"""
+    from unittest.mock import patch
+
     x64 = r'C:\q\qemu-system-x86_64.exe'
     i386 = r'C:\q\qemu-system-i386.exe'
     on = {ACCEL_VAR: 'whpx'}
@@ -566,7 +576,35 @@ def _self_test():
         except ValueError:
             pass
     print('accel_args: %d cases, %d failed' % (len(cases) + 3, bad))
-    return 1 if bad else 0
+
+    bios_bad = 0
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ACCEL_VAR: 'tcg'}):
+        run = Path(tmp)
+        bin_dir = run / 'bin'
+        bin_dir.mkdir()
+        exe = str(bin_dir / 'qemu-system-x86_64.exe')
+        near = bin_dir / 'pc-bios'
+        far = run / 'pc-bios'
+        explicit = ['-L', 'caller firmware'] + m256
+        for label, directory, args, want in (
+                ('no directory', None, m256, m256),
+                ('parent directory', far, m256, ['-L', str(far)] + m256),
+                ('executable directory', near, m256, ['-L', str(near)] + m256),
+                ('explicit -L', None, explicit, explicit)):
+            if directory is not None:
+                directory.mkdir()
+            with patch.object(subprocess, 'Popen') as popen, patch(
+                    __name__ + '.qmp', return_value={'enabled': 'tcg'}):
+                start_qemu(exe, args, run, 'bios', 1)
+                popen.call_args.kwargs['stdout'].close()
+                popen.call_args.kwargs['stderr'].close()
+            argv = [exe] + want
+            cmd = (run / 'cmdline-bios.txt').read_text()
+            if popen.call_args.args[0] != argv or cmd != subprocess.list2cmdline(argv) + '\n':
+                bios_bad += 1
+                print('FAIL start_qemu BIOS: %s' % label)
+    print('start_qemu BIOS: 4 cases, %d failed' % bios_bad)
+    return 1 if bad or bios_bad else 0
 
 
 if __name__ == '__main__':

@@ -326,6 +326,7 @@ typedef struct _HCD_URB_XFER {
     ULONG Isoch;
     ULONG MaxPacket;                /* the pipe's, read at the dispatch    */
     ULONG PipeType;                 /* XHCI_PIPE_XFER_*, read there too    */
+    ULONG PumpOk;                   /* own UAS bulk at dispatch, immutable */
     ULONG PipeIn;                   /* the endpoint's direction, as well   */
     ULONG ZeroAsked;                /* the URB asked the zero packet       */
     ULONG Limit;                    /* a piece's page-list room, bytes     */
@@ -940,6 +941,11 @@ typedef struct _HCD_SUSP_BATCH {
     HCD_SUSP_ITAKEN Idle;
 } HCD_SUSP_BATCH;
 
+typedef struct _HCD_BME_HOP {
+    ULONG Bdf;
+    UCHAR Header[0x1B];
+} HCD_BME_HOP;
+
 typedef struct _HCD_CONTROLLER {
     HCD_COMMON Common;
     PDEVICE_OBJECT Pdo;
@@ -1043,6 +1049,18 @@ typedef struct _HCD_CONTROLLER {
     ULONG PowerRequestFailures;
     DEVICE_POWER_STATE PowerDirectWant;
     ULONG SuspendedInD0;
+    ULONG RestoreBme;            /* this start granted core ownership of BME */
+    const char *BmeNote;
+    ULONG BmeNoteValue;
+    ULONG BmeFence;
+    ULONG BmeFenceValid;
+    ULONG BmeSet[8];
+    ULONG BmeSetCount;
+    ULONG BmeFailed;
+    ULONG BmeBlocked;           /* unrepairable bridge: BDF and Command */
+    HCD_BME_HOP BmeRoute[16];
+    ULONG BmeHopCount;
+    NTSTATUS LineConnectStatus;  /* the failure that made automatic delivery poll */
     KEVENT PowerGate;
     /* 50.32 (eject wait), design record 13 section 8.8.1: the power gate's
      * releases, counted by HcdPowerGateLeave before it sets the event (the
@@ -1274,6 +1292,9 @@ typedef struct _HCD_CONTROLLER {
     LIST_ENTRY MapQueue;
     ULONG MapBusy;
     ULONG MapInCall;
+    ULONG MapGrantPump;             /* eligibility copied under MapLock */
+    ULONG MapGrantState;             /* eligible grant or DPC continuation */
+    ULONG_PTR MapProcessor;
     ULONG MapRefusals;
     /* Where the outstanding channel request is (HCD_MAP_PHASE_*, under
      * MapLock), and the quarantine of a request a fail-closed stop left
@@ -1646,6 +1667,9 @@ typedef struct _HCD_CONTROLLER {
     ULONG NoRouteGrant;
     ULONG QemuNoRouteGsi;       /* XHCI_PIRQ_NO_GSI unless injected       */
     ULONG QemuLineConnFail;
+#if defined(XHCI_FLAVOUR_QEMU)
+    ULONG QemuBmeTrace;        /* route the start's debug sink to E9h on VMM */
+#endif
     ULONG NoRouteStrip;
     ULONG QemuNoRouteListed;    /* 1: QEMU's controller taken as listed;
                                  * 2: the same, its run ended at a failed
@@ -1769,6 +1793,7 @@ typedef struct _HCD_CONTROLLER {
     ULONG UxBounced;        /* a piece that went by a bounce block         */
     HCD_PERF Perf;
     ULONG PerfEnabled;
+    ULONG UasMapPump;                 /* set at start before admission */
     HCD_PERF_STAGES PerfStages;     /* XferLock, except start's initialization */
     volatile LONG PerfActivity;
     HCD_PERF_CADENCE PerfCadence;
@@ -2277,7 +2302,7 @@ VOID HcdStreamsDeclDrop(PHCD_CONTROLLER hc, PHCD_DEVICE_PDO pdo,
 /* hcd_io.c */
 NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                      struct _HCD_DEVICE_PDO *pdo, PIRP irp, PVOID urb,
-                     const HCD_IO_REQUEST *req,
+                     const HCD_IO_REQUEST *req, ULONG pumpCandidate,
                      const XHCI_XSTAT_STAMP *dispatch);
 VOID HcdIoCancelPdo(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                     struct _HCD_DEVICE_PDO *pdo);
@@ -2465,6 +2490,14 @@ VOID HcdMsg4Gone(PHCD_CONTROLLER hc, ULONG surprise);
 BOOLEAN HcdCtlMsg4Isr(PHCD_CONTROLLER hc, ULONG messageId);
 ULONG HcdCtlMsgCapability(PHCD_CONTROLLER hc);
 ULONG HcdCtlMsg4Location(PHCD_CONTROLLER hc, PULONG bdf, PULONG matches);
+typedef enum {
+    HcdBmeRefuse,
+    HcdBmeRepair,
+    HcdBmeRepairOrContinue
+} HCD_BME_MODE;
+/* IRQL: PASSIVE_LEVEL. Door or power gate held, no spin lock. */
+NTSTATUS HcdBmeCheck(PHCD_CONTROLLER hc, PULONG refused, HCD_BME_MODE mode);
+VOID HcdBmeNotes(PHCD_CONTROLLER hc);
 ULONG HcdCtlLineShared(PHCD_CONTROLLER hc, PULONG bdf, PULONG id,
                        PULONG functions);
 /* hcd_msg4.c for the seam: the refusal table's entry with the image kept,
@@ -2857,6 +2890,8 @@ VOID HcdCfgFlushPdoDeferred(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
 
 /* hcd_pool.c */
 VOID HcdPoolInit(PUNICODE_STRING RegistryPath);
+/* NT major from CurrentVersion, or zero if unread. IRQL: any; no lock. */
+ULONG HcdPoolNtMajor(VOID);
 ULONG HcdPoolPageVersion(PULONG major, PULONG minor);
 /* 1 on NT 3.1 to 4.0 by CurrentVersion or by the NT host's registry path
  * (RdcuCoexLegacyNt), as HcdPoolInit found it at DriverEntry, whatever WDM

@@ -26,4 +26,4 @@ The download is cut with the scope `noboot`. It carries `95\` and `nt3-4\` for W
 - **Windows 95 OSR2, disks on xHCI.** A disk behind a SuperSpeed hub may fail to appear as a drive. The same symptom can occur at a root port. [Hub and storage record](../testing/w95-osr2-hubs-and-network.md)
 - **Windows 2000, CDC ACM board with an interface association.** `rdcuehci.sys` names a single-configuration board of this kind as composite. Windows' own hub keeps it whole. [Design record 0251](../design/0251-whole-device-compatible-ids.md)
 - **Windows 2000 SP4 standby.** S3 suspend and resume with the RDC USB drivers remains unverified. [Standby test record](../testing/power-standby-2000.md)
-- The [limits inherited from rdc-winwdm 1.2](install-winwdm.md#limits-inherited-from-rdc-winwdm-12) still apply on Windows 95 and NT 3.1 to 4.0.
+- The [limits inherited from rdc-winwdm 1.2](install-winwdm.md#limits-inherited-from-rdc-winwdm) still apply on Windows 95 and NT 3.1 to 4.0.

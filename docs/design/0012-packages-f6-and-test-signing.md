@@ -514,3 +514,25 @@ The maintainers dropped the Windows 95 and Windows NT 3.1 to 4.0 USB4
 networking route before release. rdc-winwdm 1.4 has no NDIS host. The
 connection manager remains in the older packages. USB4 networking
 requires Windows 98 SE or later.
+
+## Amendment: `txtsetup.oem` in the release download
+
+Decided (maintainers; roadmap question 2259): from 0.1.9.0 the release
+download carries `nt-x86\txtsetup.oem` and `nt-x64\txtsetup.oem`, as the
+table of section 3 lists them and as xHCI98 does, so text-mode Setup of
+Windows 2000, XP and Server 2003 can take the controller driver from a
+floppy holding the files of that folder (section 4). Question 2036 and
+design record 0110 had moved all Setup driver media to release 2; record
+0110's amendment says what returns (these two files alone) and what stays
+in release 2 (the `BOOT` tree, the NT 3.1 to 4.0 driver disk, ready
+BOOT floppy images, installing onto a USB disk). Each release also has
+two ready images of section 4 as separate files beside the zip, not in it:
+`rdc-usb-f6-2kxp-x86-<version>.img` (from `nt-x86`, for Windows 2000 and 32-bit XP
+and Server 2003) and `rdc-usb-f6-2kxp-x64-<version>.img` (from `nt-x64`), which
+replace section 3's `rdcu-f6-x86.img` and `rdcu-f6-x64.img`. They are made
+after signing from the signed folder files. The 32-bit image is made with
+`make-f6-floppy.ps1 -NoCdFiles`: it leaves out the four files of the
+user's CD and leaves room for them, and the user copies them to the
+written floppy, so the default option `RDCUXW2K` finds its disk `d2` on
+the same floppy (record 0110's amendment says why this way). The work is task 8.14
+and its readings task 8.14-R.

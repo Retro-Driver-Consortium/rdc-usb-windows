@@ -200,8 +200,16 @@ int inst_unjw_same_file(const char *a, const char *b)
     return strcmp(a, b) == 0;
 }
 
+static int nodeRemoved, nodeWaited;
+
 void inst_unj_remove_fin_node(void)
 {
+    nodeRemoved++;
+}
+
+static void wait_remove_fin_node(void)
+{
+    nodeWaited++;
 }
 
 static const char target[] = "USB\\VID_46F4&PID_0003\\X98UAS01|oem1.inf";
@@ -313,6 +321,26 @@ void test_unjw_adapter(int *checks, int *failures)
            strcmp(un.Fin.Marker, service.Fin.Marker) == 0 &&
            strcmp(un.Fin.Marker, "C:\\WINDOWS\\" UNJW_MARKER) == 0,
            "owner and finisher use the shared Windows directory");
+    VERIFY(un.RemoveFinNode == inst_unj_remove_fin_node,
+           "Setup's journal adapter defaults to immediate node cleanup");
+    inst_unjw_fin_node_mode(&service, 1, wait_remove_fin_node);
+    service.RemoveFinNode();
+    VERIFY(nodeWaited == 1 && nodeRemoved == 0,
+           "service retirement waits for the node");
+    inst_unjw_fin_node_mode(&service, 0, wait_remove_fin_node);
+    service.RemoveFinNode();
+    VERIFY(nodeWaited == 1 && nodeRemoved == 1,
+           "hand-started finisher removes the node immediately");
+
+    inst_unjw_fin_dispatch_done(0, 0);
+    VERIFY(nodeRemoved == 1, "successful dispatch without a wait needs no extra pass");
+    inst_unjw_fin_dispatch_done(1, 0);
+    VERIFY(nodeRemoved == 2, "successful waited dispatch repeats the removal immediately");
+    inst_unjw_fin_dispatch_done(0, INST_EXIT_STEPS);
+    VERIFY(nodeRemoved == 3, "failed dispatch repeats the removal even without a wait");
+    inst_unjw_fin_dispatch_done(1, INST_EXIT_STEPS);
+    VERIFY(nodeRemoved == 4, "waited failure still runs just one extra removal pass");
+
     serviceSession = 0;
     VERIFY(upgrade_io(&upg), "upgrade I/O after uninstall initialization");
     memset(longSource, 'x', sizeof(longSource) - 1);

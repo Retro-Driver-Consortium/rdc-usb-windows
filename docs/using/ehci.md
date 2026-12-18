@@ -28,7 +28,7 @@ For the controller, `rdcuehci.inf` matches `PCI\CC_0C0320` alone: the class code
 
 Where Windows' own INF names that class code (Windows 2000 SP4, Windows XP SP1 and later), Windows' driver wins every ranking: a controller found again, an unforced update and the Update Driver wizard's search all take it. On Windows 98 SE a ranking exists, but no tie-break by date or version is established; the installer does not rely on it: where NUSB's USB 2.0 part is present, nothing of this project's is offered or staged. (Design record 0015, section 6.2; `docs/design/notes-driver-ranking.md`.)
 
-The F6 floppy and its EHCI option are planned for release 2. Run the installer from within Windows. (Design record 0015, section 7.4.)
+The F6 floppy carries the USB 3 controller driver (and, on the 32-bit floppy, its helper `rdcuhlpr.sys`) and no EHCI driver. Install the EHCI driver by running the installer from within Windows. (Design record 0015, section 7.4.)
 
 Do not install it by hand on a system that has an EHCI driver of its own: where one is present, the installer offers nothing for EHCI, and Windows' own stack is the one to use.
 
@@ -70,13 +70,17 @@ The USB Tree walks the controller as it walks any controller: its root hub, each
 
 ## Interrupts and polling
 
-The installation writes `RdcUsbInterruptMode` as `0`. `rdcuehci.sys` offers three values. `0` is automatic and uses the default for the controller type. `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable. `2` polls every controller. The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`. With the default, EHCI uses its interrupt line when available on Windows 95, 98 SE, ME, 2000, XP and NT 3.1 to 4.0. UHCI and OHCI use polling on every system. Polling continues alongside the line as a backup. See [Settings of the USB 2.0 controller driver](settings-ehci.md).
+The installation writes `RdcUsbInterruptMode` as `0`. `rdcuehci.sys` offers three values. `0` is automatic and uses the default for the controller type. `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable. `2` polls every controller. The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`. The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI. In automatic mode each bound controller uses its interrupt line when granted and connected, and polls otherwise. Polling continues alongside the line as a backup. See [Settings of the USB 2.0 controller driver](settings-ehci.md).
+
+0: if Windows grants a line that cannot be connected, the controller is polled; 1: the start fails instead. If the core fails to start with a connected line, mode 0 can retry in polling mode. Mode 1 fails the start.
 
 ## The driver's log
 
 The driver keeps its log in memory, 16 KB for all its controllers, and writes each line to the kernel debugger too. The USB Tree shows it: select a controller's "Driver log (rdcuehci)" item, or save the report, which carries it. `RdcUsbLogVerbosity` chooses how much it writes: `0` off, `1` the log (the default), `2` the most detailed lines, for a maintainer's report. The USB Tree's View > Logging level... sets it; it applies once a controller starts again: disable and enable the controller, or restart Windows. `RdcUsbLogVerbosity` replaces `RdcUsbDebugLevel`, which this driver no longer reads. The setting is documented in [Settings of the USB 2.0 controller driver](settings-ehci.md). For what the installer did, see [The install log](install-log.md).
 
 ## The companion controllers
+
+This section describes the EHCI-only installation on Windows 98 SE, ME, 2000 and XP.
 
 The companion UHCI or OHCI controllers of a USB 2.0 controller keep Windows' own drivers. The driver never binds to a companion and never writes its registers. A full- or low-speed device plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there, so a keyboard or mouse on a companion works through that driver. (Design record 0015, sections 5.1 and 6.1.)
 
@@ -92,7 +96,7 @@ At a sleep, the controller is suspended with its devices kept and resumed at the
 
 ## What it does not do
 
-- It does not drive the companion UHCI or OHCI controllers. Windows' own drivers keep them, and this driver never binds to a companion or writes its registers.
+- On Windows 98 SE, ME, 2000 and XP, companion UHCI and OHCI controllers stay with Windows' own drivers.
 - It does not use Windows' hub driver: `usbhub.sys` is never loaded on a device of this driver. Every hub is the driver's own.
 - It does not serve a full- or low-speed device on a root port of a controller with no companions; such a device is logged and not served.
 - It does not wake the computer over USB.

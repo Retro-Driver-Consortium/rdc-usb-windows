@@ -436,7 +436,7 @@ typedef struct {
     PVOID Handle;
     NET_UPQ Upq;
     ULONG UpLock, TxLock, UpTimer[2], UpNext, UpGen;
-    ULONG Serialized, Defer, UpMedia, UpPowerPending, UpPowerStop;
+    ULONG Serialized, CopyReceives, Defer, UpMedia, UpPowerPending, UpPowerStop;
     NDIS_STATUS UpPowerStatus;
     ULONG WorkReq, WorkStop, WorkEvent, WorkExited, OpenRetry;
     ULONG PowerD3, Halting, ResetGate, ResetPending, TxActive;
@@ -609,6 +609,7 @@ static void init_adapter(ULONG serialized, ULONG defer)
     memset(&adapter, 0, sizeof(adapter));
     adapter.Handle = &adapter;
     adapter.Serialized = serialized;
+    adapter.CopyReceives = serialized;
     adapter.Defer = defer;
     NetUpqInit(&adapter.Upq, ring, sizeof(ring));
     call_count = 0;

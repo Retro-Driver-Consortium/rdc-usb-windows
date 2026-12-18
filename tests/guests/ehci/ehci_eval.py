@@ -16,6 +16,8 @@ the window's kind).
 
 import re
 
+from rigcore import sfr
+
 # The ICH9 set's functions: the EHCI at 00:1d.7 and its three UHCI
 # companions at 00:1d.0 to 00:1d.2 (docs/testing/rdcuhcd-ehci-ohci.md).
 EHCI_ID = 'PCI\\VEN_8086&DEV_293A'
@@ -276,6 +278,76 @@ def _problem(d):
     return 'problem %s' % ('?' if p is None else p)
 
 
+def fail_start_report_missing(text, failed):
+    """Check the unified report for the ICH9 EHCI and its log item."""
+    m = re.match(r"(?ms)\A(.*?)^USB host controllers \(\d+\)\r?\n(.*?)"
+                 r"^Setup's log\r?\n.*?^The device tree\r?\n(.*)", text)
+    if not m:
+        return ['ordered report sections']
+    head, controllers, tree = m.groups()
+    missing = []
+    if not re.match(r'^RDC USB Tree [^\r\n]+ - report\r?\n', head) or 'Made by: /report' not in head.splitlines():
+        missing.append('report title or origin')
+    if text.rstrip('\r\n').splitlines()[-1:] != ['End of the report.']:
+        missing.append('End of the report.')
+    label = TREE_CTL_DESC + '  (rdcuehci)'
+    part = next((block for block in re.split(r'(?m)^Controller \d+ of \d+: ', controllers)
+                 if block.splitlines()[:1] == [TREE_CTL_DESC] and EHCI_ID in block), '')
+    words = ('rdcuehci driver log', 'Resources:')
+    tree_words = ('Driver log (rdcuehci)', 'The driver log is in the USB host controllers part above.')
+    if failed:
+        words += ('Problem code:  10', 'Start failure: another step of the start failed.',
+                  "the test build's RdcUsbQemuStartFailLate",
+                  'The log cannot be read while the controller is not started')
+        tree_words += (label + '  not started (Code 10)',)
+    else:
+        words += ('Controller:  EHCI, PCI 8086:293A',)
+        tree_words += (label, 'Root hub')
+        if label + '  not started' in tree:
+            missing.append('controller still listed as not started')
+    return missing + [w for w in words if w not in part] + [w for w in tree_words if w not in tree]
+
+
+def fail_start_checks(rec, res):
+    logs = rec.get('logs') or {}
+    read_lines = rec.get('read_lines') or []
+    exits = parse_exits(read_lines)
+
+    def put(name, ok, said):
+        res[name] = {'ok': ok, 'said': said}
+
+    for tag, value in (('armed', 1), ('disarmed', 0)):
+        name = 'failstart-' + tag
+        fault = (reg_machine_wide(latest(logs, name)) or {}).get('rdcusbqemustartfaillate')
+        put(name, fault == ('REG_DWORD', value), 'RdcUsbQemuStartFailLate read back as %s' % (fault,))
+
+    for failed, suffix in ((True, ''), (False, '-cleared')):
+        text = latest(logs, 'ctrl-failstart' + suffix)
+        ctl = device(parse_show(text), EHCI_ID)
+        problem = 10 if failed else 0
+        ok = (len(ctl) == 1 and ctl[0].get('problem') == problem and ctl[0].get('started') is not failed and
+              ctl[0]['fields'].get('description') == TREE_CTL_DESC and
+              ctl[0]['fields'].get('service', '').lower() == 'rdcuehci')
+        put('failstart-code10' if failed else 'failstart-restarted', ok,
+            'expected %s at problem %d, read %s' % (EHCI_ID, problem, _problem(ctl[0]) if ctl else 'no controller'))
+
+        check = sfr.check_failed_test if failed else sfr.check_cleared
+        bad = check(sfr.parse(sfr.from_rdcudev(text)) if ok else None, rec.get('sfr_version'), sfr.DRV_EHCI)
+        put('failstart-record' + suffix, not bad, '; '.join(bad) or ('step 14, code 3' if failed else 'cleared'))
+
+        if rec.get('tree'):
+            tag = 'report-failstart' + suffix
+            missing = fail_start_report_missing(latest(logs, tag), failed)
+            if exits.get(tag) != 0:
+                missing.append('the Tree did not end 0')
+            put(tag, not missing, '; '.join(missing) or 'complete report')
+
+    ended = ('EH END failstart' in read_lines and 'EH POWEROFF' in read_lines and
+             bool((rec.get('shutdowns') or {}).get(rec.get('read_boot'))))
+    put('ended', ended, 'EH END failstart and switch-off %s' % ('seen' if ended else 'not both seen'))
+    return res
+
+
 def evaluate(rec):
     """Every check of one reading, from its record (run_ehci.py's
     result.json): name -> {'ok': True, False or None (not read), 'said':
@@ -295,6 +367,8 @@ def evaluate(rec):
     # EHCI; a restart needed (3) is the second start's own.
     rc = exits.get('install-havedisk')
     put('install', rc in (0, 3), 'EH EXIT install-havedisk %s' % ('-' if rc is None else rc))
+    if rec.get('fail_start'):
+        return fail_start_checks(rec, res)
 
     # 2. The controller and its root hub: present, problem 0, started; the
     # service running.
@@ -817,6 +891,8 @@ def summary(res):
     order = ['install', 'driver', 'ehci-log', 'companions', 'kbd', 'stick', 'ended', 'logdoor']
     out = []
     for n in order + sorted(set(res) - set(order)):
+        if n not in res:
+            continue
         c = res[n]
         state = 'PASS' if c['ok'] else ('NOT READ' if c['ok'] is None else 'FAIL')
         out.append('%-12s %-8s %s' % (n, state, c['said']))

@@ -14,7 +14,7 @@ report = "C:\E0\HUBTREE.TXT"
 allEnum = "C:\E0\ENUMALL.REG"
 usbEnum = "C:\E0\HUBENUM.REG"
 
-If guest = "98se" Then
+If guest <> "xp" Then
     family = "98-ME"
     enumKey = "HKEY_LOCAL_MACHINE\Enum"
     exportSwitch = "/e"

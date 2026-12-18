@@ -10,8 +10,9 @@ The method is reading E0's (`tests/guests/README.md`, `run_e0.py`): the same mac
 |---|---|
 | `run_ehci.py` | One reading on one guest: the overlay, the medium (the guest scripts, `RDCUDEV.EXE`, the package's `nt-x86` folder as `PKG`, `RDATA\RAND.BIN` and `RDATA\TESTDATA.BIN`), the stick, two cold starts, the host's answers, the record and the verdict |
 | `ehci_eval.py` | The pure functions the reading is judged by: the tree `RDCUDEV tree` prints, the devices `RDCUDEV show` prints, the driver's log on port 0xE9, the guest's check lines and the stick read back on the host; `evaluate` answers each check, `verdict` the exit code |
-| `test_ehci_eval.py` | The host self-test of `ehci_eval.py`, of the formats it parses and of the guest scripts' labels, with an altered copy per check proving it can fail (`python test_ehci_eval.py`; no guest) |
+| `test_ehci_eval.py` | The host self-test of `ehci_eval.py`, of the formats it parses and of the guest scripts' labels, with an altered copy per check proving it can fail (`python -I -B test_ehci_eval.py`; no guest) |
 | `guest\EHLEG.CMD` | The guest side: `install` has `RDCUDEV havedisk` install `PKG\RDCUEHCI.INF` on the EHCI and reports the tree, the controller, the root hub and the service; `read` reports the tree and the controllers, waits for a line typed through the USB keyboard alone, writes and reads the stick, and switches off |
+| `guest\RFAIL.REG`, `guest\RFAILOFF.REG` | The qemu flavour sets the machine-wide late start fault to 1 and then 0 |
 | `guest\EHKBD.CMD` | The line the host types through the USB keyboard: the token on COM1 and in `C:\EHCI\KBD.ON`, which `EHLEG.CMD` waits for |
 
 ## The machine
@@ -54,6 +55,46 @@ A start that shows XP's boot screen again has restarted: the driver's install ca
 
 Exit: 0 every check passed, 2 the reading ended and a check failed or was not read, 1 it did not end, 4 a file is missing or an argument is not taken. A run writes `<work>/<guest>/`: the overlay, the medium, the stick, `serial-<start>.log`, `debugcon-<start>.log`, `cmdline-<start>.txt`, `host.log`, `screens/`, `result.json` and `summary.txt`. Nothing of it is tracked.
 
+## The failed-start reading (design record 0261)
+
+```powershell
+python -I -B tests\guests\ehci\run_ehci.py one --guest xp --base XP.qcow2 --package out\pkg\qemu --tool TOOL --work WORK-XP --port 48930 --flavour qemu --fail-start --tree RDCUTR32.EXE
+```
+
+Run from the repository root. The install start sends its usual readings, sets the machine-wide `RdcUsbQemuStartFailLate` to 1 with `RFAIL.REG`, and switches off. On the next cold start, `EHLEG.CMD failstart` sends `RDCUDEV show`'s controller state and whole driver-key record (`ctrl-failstart`). The host checks `PCI\VEN_8086&DEV_293A`, `USB 2.0 Enhanced Host Controller (RDC)`, service `rdcuehci`, problem 10 and the test-build record with step 14, status `C0000001` and detail 3. `RFAILOFF.REG` sets the fault to 0 and RDCUDEV disables and enables the controller. The script sends the dump again (`ctrl-failstart-cleared`) and the host checks problem 0, started, and the cleared record. The guest sends a read-back of the setting after each change.
+
+With `--tree`, the guest sends both `/report` files (`report-failstart` and `report-failstart-cleared`). The failed report shows `not started (Code 10)`, `Driver log (rdcuehci)`, the record, and why XP cannot read the controller log. The second report lists the running controller with its root hub and log pointer. Each report must finish with exit 0 and the complete end line. This mode replaces the keyboard, stick and Tree settings checks with the failed-start checks. The final start must say `EH END failstart` and switch off.
+
 ## What it does not read
 
 98 SE and ME on the same set (the hand-driven `rdcu-9x` readings, design record 0015, section 9.2, and the 9.3 legs that use them), the release flavour's log (it writes none), a hub or a composite device, and the Device Manager's own disable and enable.
+
+## UHCI and OHCI standby
+
+`run_sleep.py` reads issue 0097 on the power rig's XP SP3 ACPI base.
+It uses one virtual CPU, QXL and `PIIX4_PM.disable_s3=0` on the QEMU pc
+machine. Set `RDCU_QEMU_ACCEL=whpx` and run the power rig's XP QXL S3
+control first. The base is opened through a new overlay for each controller.
+
+The rig derives a test INF in a new scratch package directory. It adds
+the PIIX3 UHCI (8086:7020) or PCI OHCI (106B:003F) and its RDC root hub
+to the XP models section. The OHCI test INF sets
+`RdcUsbOhciOutPackets=32` to stay within QEMU's OHCI OUT transfer limit
+(design record 0246). Have Disk installs the qemu build. A BOT stick is on
+that controller from the install start. In the read start, the guest
+writes and compares a file on the stick, calls PSLEEP, compares the old
+file after the QMP wake, and writes and compares a new file. The host
+checks both files against the stick image and records the controller,
+USB storage devnode, service and E9 start, suspend and resume evidence.
+The result records any controller restart that the driver logged.
+
+```
+python -B run_sleep.py --selftest
+python -B run_sleep.py --controller uhci --base IMAGE --source QEMU_BUILD --package NEW_SCRATCH_DIR --work WORK --port N --qemu QEMU.EXE --e0cm E0CM.EXE --e0help E0HELP.EXE --psleep PSLEEP.EXE --xp-qxl QXL_DIR --rdcudev RDCUDEV_BUILD
+```
+
+Use the same QXL and helper inputs as the power rig. For optional
+pre-standby playback, build `guest\playusb.c` with Visual C++ 6.0 and
+`winmm.lib`, and pass the executable as `--audio PLAYUSB.EXE`. The guest
+plays and closes the wave output before asking for standby. The audio
+reading also checks for nonzero samples in the QEMU WAV capture.

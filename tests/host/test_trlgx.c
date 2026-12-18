@@ -16,12 +16,12 @@
 
 #include <stdio.h>
 #include <string.h>
+#define RDCU_SFR_BUILDER
+#include "../include/rdcu_sfr.h"
 #include "../tree/rdcu_tr_lgx.h"
 #include "../tree/rdcu_tr_log.h"
 #include "../include/rdculogx.h"
 #include "../include/rdculvl.h"
-#define RDCU_SFR_BUILDER
-#include "../include/rdcu_sfr.h"
 #include "test_harness.h"
 
 static unsigned char img[8192];
@@ -363,6 +363,12 @@ typedef struct { const WCHAR *Buffer; } UNICODE_STRING;
 #define STATUS_SUCCESS 0L
 #define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5UL)
 #define RDCU_EHCI_HC_MAX 8
+#define RDCU_EHCI_HB_REMOVE 2
+#define RDCU_EHCI_D0 1
+#define RDCU_EHCI_TAKE_OVER_HOLD(ext) 0
+#define BusRelations 0
+#define IO_NO_INCREMENT 0
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001UL)
 #define STATUS_NO_SUCH_DEVICE ((NTSTATUS)0xC000000EUL)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AUL)
 #define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xC0000182UL)
@@ -434,6 +440,12 @@ typedef struct {
     ULONG PciId, PciRev, PciClass, FirstCmd;
     UCHAR PciBus, PciDev, PciFn;
     BOOLEAN PciKnown, FirstCmdValid;
+    BOOLEAN IntLineRefused, IntLineRequired, IntDxDropped;
+    BOOLEAN Started, Removed, PowerFailed;
+    NTSTATUS IntConnectFailure;
+    LONG TakeOverPending;
+    ULONG DState;
+    PVOID RootHub;
     ULONG SfrAttempts, SfrIntFlags, SfrIntLevel, SfrIntVector;
     ULONG IrqPreference;
     BOOLEAN IntGranted, IntMessage, IntShared;
@@ -452,7 +464,7 @@ struct RdcuHost {
     PRDCU_EHCI_EXT Fdo;
     ULONG Number, State, WindowLen, Ports;
     UCHAR Bus, Dev, Fn;
-    int Lock;
+    int Lock, DmaKept;
     void *Window, *Ctl;
 };
 typedef struct { ULONG Vendor, Device, Class, Revision; } RDCU_PCI_ID;
@@ -462,7 +474,7 @@ typedef int RDCU_STATUS;
 
 enum {
     START_OK, START_LOCATE, START_HEADER, START_ALLOC,
-    START_MAP, START_PROBE, START_CREATE, START_CONTROLLER
+    START_MAP, START_PROBE, START_CREATE, START_CONTROLLER, START_CONNECT
 };
 
 #define RAM_HEADER 0xC0010020UL
@@ -476,7 +488,10 @@ static int vmm, OnNt, amd756;
 static unsigned descriptorReads;
 static ULONG coexVerdict, ownedSlot;
 static NTSTATUS lowerStatus;
-static int CoreRequest, coreEntered, coreLeaves;
+static int CoreRequest, coreEntered, coreLeaves, RdcuEhciWorkerEvent;
+static ULONG VmmInitState, irqSetting;
+static int coreHeld, rootHubs, stateChanges, relationChanges, ownedLeaves, ownedSweeps, destroys;
+static PRDCU_EHCI_EXT Fdos[RDCU_EHCI_HC_MAX];
 static const char DoorStem[] = "HCD";
 static unsigned char recordData[RDCU_SFR_BYTES];
 
@@ -563,8 +578,8 @@ static ULONG RdcuEhciCfgHeader(UCHAR bus, UCHAR dev, UCHAR fn, UCHAR *hdr, ULONG
 
 static ULONG RdcuEhciOsSetting(const char *name, ULONG fallback)
 {
-    (void)name; (void)fallback;
-    return disableTypes;
+    (void)fallback;
+    return strcmp(name, "RdcUsbInterruptMode") == 0 ? irqSetting : disableTypes;
 }
 
 static ULONG RdcuEhciOsIrqPreference(ULONG type) { (void)type; return 0; }
@@ -611,9 +626,9 @@ static ULONG RdcuSvcRegRead32(PVOID window, ULONG offset)
 static ULONG RootPorts(PRDCU_EHCI_EXT ext) { (void)ext; return 4; }
 static int HcStart(PRDCU_EHCI_EXT ext)
 {
-    (void)ext;
     startCalls++;
-    return failAt == START_CONTROLLER ? -3 : USB_OK;
+    ext->IntConnectFailure = failAt == START_CONNECT ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    return failAt == START_CONTROLLER || failAt == START_CONNECT ? -3 : USB_OK;
 }
 static void HandBack(PRDCU_EHCI_EXT ext, int reason, int surprise, const char *when)
 {
@@ -636,13 +651,126 @@ static NTSTATUS ForwardAndWait(PRDCU_EHCI_EXT ext, PIRP irp)
     (void)ext; (void)irp;
     return lowerStatus;
 }
-static int CoreEnter(int request) { (void)request; return coreEntered; }
-static void CoreLeave(void) { coreLeaves++; }
+static int CoreEnter(int request)
+{
+    (void)request;
+    coreHeld = coreEntered;
+    return coreEntered;
+}
+
+static void CoreLeave(void)
+{
+    CHECK(coreHeld, "leave only a held core gate");
+    coreHeld = 0;
+    coreLeaves++;
+}
 static ULONG RdcuEhciOwnedJoin(ULONG raw, ULONG length, PHYSICAL_ADDRESS translated, ULONG kind)
 {
     (void)raw; (void)length; (void)translated; (void)kind;
     return ownedSlot;
 }
+
+static LONG InterlockedExchange(LONG *word, LONG value)
+{
+    LONG old = *word;
+
+    *word = value;
+    return old;
+}
+
+static LONG InterlockedCompareExchange(LONG *word, LONG value, LONG expected)
+{
+    LONG old = *word;
+
+    if (old == expected) {
+        *word = value;
+    }
+    return old;
+}
+
+static void RdcuEhciOwnedLeaveSlot(ULONG slot)
+{
+    CHECK(coreHeld && slot == ownedSlot && Fdos[slot - 1] != NULL &&
+          Fdos[slot - 1]->Host == NULL, "withdraw the owned row after core cleanup");
+    ownedLeaves++;
+}
+
+static void RdcuEhciOwnedSweepAll(void) { ownedSweeps++; }
+static void RdcuEhciOsReadConfig(PVOID pdo) { (void)pdo; }
+static void RdcuEhciOsReadOwn(void) {}
+static int RdcuEhciTakeOverWait(int isVmm, ULONG state, ULONG hold)
+{
+    (void)hold;
+    return isVmm && state == 0;
+}
+
+static void KeSetEvent(int *event, int boost, int wait)
+{
+    (void)event; (void)boost; (void)wait;
+}
+
+static void PowerAtStart(PRDCU_EHCI_EXT ext)
+{
+    CHECK(coreHeld, "power initializes under the core gate");
+    ext->DState = RDCU_EHCI_D0;
+    ext->PowerFailed = FALSE;
+}
+
+static void RootHubCreate(PRDCU_EHCI_EXT ext)
+{
+    ext->RootHub = ext;
+    rootHubs++;
+}
+
+static void IoInvalidateDeviceRelations(PVOID pdo, int kind)
+{
+    (void)pdo; (void)kind;
+    relationChanges++;
+}
+
+static void IoInvalidateDeviceState(PVOID pdo)
+{
+    PRDCU_EHCI_EXT ext = (PRDCU_EHCI_EXT)pdo;
+
+    CHECK(ext->PowerFailed && ext->Host == NULL, "report the deferred failure after core cleanup");
+    stateChanges++;
+}
+
+static void DoorCtrlOpen(PRDCU_EHCI_EXT ext);
+
+static void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT ext)
+{
+    ext->IfaceOn = TRUE;
+    DoorCtrlNames(ext);
+    DoorCtrlOpen(ext);
+}
+
+static void RdcuEhciDoorCtrlStop(PRDCU_EHCI_EXT ext) { ext->IfaceOn = FALSE; }
+static int RdcuEhciStopGone(int gone, ULONG state) { return gone || state != RDCU_EHCI_D0; }
+static int HcStop(PRDCU_EHCI_EXT ext, BOOLEAN gone) { (void)ext; (void)gone; return USB_OK; }
+static int HcRelease(PRDCU_EHCI_EXT ext) { (void)ext; return USB_OK; }
+static void CoreKeepIf(PRDCU_EHCI_EXT ext, const char *what, int answer)
+{
+    (void)ext; (void)what; (void)answer;
+}
+
+static int windowOpenOwed;
+
+static void RdcuCtlDestroy(PVOID ctl)
+{
+    (void)ctl;
+    destroys++;
+    windowOpenOwed = 1;
+}
+
+/* CoreRemove opens the host's register window once the core is gone. */
+static void RdcuEhciOsWindowClose(struct RdcuHost *host, BOOLEAN closed)
+{
+    CHECK(host != NULL && !closed && windowOpenOwed, "open the window only after the destroy");
+    windowOpenOwed = 0;
+}
+
+static void CoreRemove(PRDCU_EHCI_EXT ext, BOOLEAN gone, int point);
 
 #include "ehci_start_failure.h"
 
@@ -790,6 +918,24 @@ static void test_ehci_start_failure(void)
     raw.List.Count = 1;
     irp.Stack.Parameters.StartDevice.AllocatedResources = &raw.List;
     irp.Stack.Parameters.StartDevice.AllocatedResourcesTranslated = &translated;
+    translated.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.HighPart = 2;
+    translated.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart = 0x12345000UL;
+    vmm = 1;
+    CHECK_EQ((ULONG)FdoStart(&ext, &irp), (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR,
+             "VMM refuses translated memory above 4 GB before entering the core");
+    CHECK(tr_sfr_parse(recordData, recordBytes, &rec), "read translated window refusal");
+    CHECK_EQ(rec.Step, RDCU_SFR_STEP_RES_NO_MEMORY, "translated window refusal step");
+    CHECK_EQ(rec.Detail, RDCU_EHCI_PICK_HIGH, "translated window refusal verdict");
+    CHECK_EQ(rec.Flags, RDCU_SFR_F_MEMORY, "translated window refusal flags");
+    CHECK_EQ(rec.BarHigh, 2, "recorded translated high part");
+    CHECK_EQ(rec.BarLow, 0x12345000UL, "recorded translated low part");
+    CHECK_EQ(rec.BarLength, 4096, "recorded translated window length");
+    vmm = 0;
+    CHECK_EQ((ULONG)FdoStart(&ext, &irp), (ULONG)STATUS_IO_TIMEOUT,
+             "NT accepts the same translated window and reaches the core gate");
+    CHECK_EQ(ext.MmioTranslated.HighPart, 2, "NT retains the translated high part");
+    translated.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.HighPart = 0;
+    translated.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart = 0xF7F00000UL;
     CHECK_EQ((ULONG)FdoStart(&ext, &irp), (ULONG)STATUS_IO_TIMEOUT, "core gate timeout");
     CHECK(tr_sfr_parse(recordData, recordBytes, &rec) && rec.Step == RDCU_SFR_STEP_OTHER &&
           rec.Detail == RDCU_SFR_AT_BUSY && rec.Flags == RDCU_SFR_F_MEMORY, "gate timeout recorded");
@@ -837,6 +983,78 @@ static void test_ehci_start_failure(void)
     CHECK_EQ(descriptorReads, 2, "PCI header selects the AMD-756 retry mask");
     CHECK_EQ(startCalls, starts + 2, "AMD-756 starts after the clean read");
     amd756 = 0;
+
+    translated.List[0].PartialResourceList.PartialDescriptors[0] =
+        raw.List.List[0].PartialResourceList.PartialDescriptors[0];
+    ownedSlot = 1;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int leaves = coreLeaves;
+        unsigned oldUnmaps = unmapCalls;
+        int oldDestroys = destroys;
+
+        memset(&ext, 0, sizeof(ext));
+        failAt = cases[i].failure;
+        writes = recordWrites;
+        CHECK_EQ((ULONG)FdoStart(&ext, &irp), (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR,
+                 "CoreAdd failure completes START with Code 10");
+        CHECK(recordWrites == writes + 1 && tr_sfr_parse(recordData, recordBytes, &rec) &&
+              rec.Step == cases[i].step && rec.Status == cases[i].status &&
+              rec.Detail == cases[i].detail && rec.Attempt == 1,
+              "failed START keeps the original CoreAdd record");
+        CHECK(!ext.Host && !ext.Started && !ext.TakeOverPending && !ext.Slot &&
+              !ext.Gate.Open && !ext.RootHub && !coreHeld && coreLeaves == leaves + 1 &&
+              Fdos[0] == NULL && !rootHubs && ownedLeaves == ownedSweeps,
+              "failed START withdraws its owned row and leaves no hub");
+        if (failAt == START_CONTROLLER) {
+            CHECK(destroys == oldDestroys + 1 && unmapCalls == oldUnmaps + 1,
+                  "failed core start destroys the core and unmaps once");
+        }
+    }
+
+    memset(Fdos, 0, sizeof(Fdos));
+    memset(&ext, 0, sizeof(ext));
+    failAt = START_CONNECT;
+    irqSetting = 1;
+    vmm = 1;
+    VmmInitState = 1;
+    CHECK_EQ((ULONG)FdoStart(&ext, &irp), (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR,
+             "required interrupt connection fails START");
+    CHECK(tr_sfr_parse(recordData, recordBytes, &rec) && rec.Step == RDCU_SFR_STEP_CONNECT &&
+          rec.Detail == (ULONG)STATUS_UNSUCCESSFUL, "the connection status reaches the Tree");
+    CHECK(ext.Gate.Open && !ext.IfaceOn && !ext.Started && !ext.RootHub,
+          "synchronous VMM failure keeps the log door open");
+    irqSetting = 0;
+
+    memset(Fdos, 0, sizeof(Fdos));
+    memset(&ext, 0, sizeof(ext));
+    ext.Pdo = &ext;
+    VmmInitState = 0;
+    failAt = START_CONTROLLER;
+    writes = recordWrites;
+    starts = startCalls;
+    CHECK_EQ(FdoStart(&ext, &irp), STATUS_SUCCESS, "VMM defers take-over after completing START");
+    CHECK(ext.TakeOverPending == 1 && ext.Gate.Open && startCalls == starts && recordWrites == writes,
+          "pending take-over has no controller or failure record");
+    VmmInitState = 1;
+    CHECK(CoreEnter(CoreRequest), "deferred work owns the core gate");
+    TakeOverStarts();
+    TakeOverStarts();
+    CoreLeave();
+    CHECK(ext.PowerFailed && stateChanges == 1 && relationChanges == 0 && rootHubs == 0 &&
+          !ext.RootHub && !ext.Host && ext.Gate.Open, "deferred failure reports once without a hub");
+    CHECK(recordWrites == writes + 1 && tr_sfr_parse(recordData, recordBytes, &rec) &&
+          rec.Step == RDCU_SFR_STEP_CONTROLLER && rec.Detail == (ULONG)-3,
+          "deferred failure keeps the core start record");
+
+    memset(Fdos, 0, sizeof(Fdos));
+    memset(&ext, 0, sizeof(ext));
+    vmm = 0;
+    disableTypes = 4;
+    failAt = START_OK;
+    starts = startCalls;
+    CHECK_EQ(FdoStart(&ext, &irp), STATUS_SUCCESS, "disabled controller completes START successfully");
+    CHECK(ext.Started && !ext.Host && startCalls == starts && tr_sfr_parse(recordData, recordBytes, &rec) &&
+          !tr_sfr_failed(&rec), "disabled controller stays untouched and clears the failure record");
 }
 
 static void test_sfr_layout(void)
@@ -846,8 +1064,8 @@ static void test_sfr_layout(void)
 
     /* The layout's words at their offsets, and the text after them. */
     CHECK_EQ(RDCU_SFR_O_TEXT, 64, "text at 64");
-    CHECK_EQ(RDCU_SFR_O_TEXT + RDCU_SFR_TEXT_BYTES, RDCU_SFR_BYTES,
-             "the record ends with its text");
+    CHECK_EQ(RDCU_SFR_O_TEXT + RDCU_SFR_TEXT_BYTES, RDCU_SFR_V1_BYTES,
+             "the version 1 prefix ends with its text");
     CHECK_EQ(RDCU_SFR_O_ATTEMPT + 4, RDCU_SFR_O_TEXT, "words then text");
     sfr_in(&in, RDCU_SFR_DRV_XHCI, RDCU_SFR_STEP_HANDOFF);
     in.Detail = 7;
@@ -864,15 +1082,15 @@ static void test_sfr_layout(void)
     CHECK_EQ(RDCU_SFR_GET32(sfr, 0), 0x52465352UL, "magic RSFR");
     CHECK(sfr[0] == 'R' && sfr[1] == 'S' && sfr[2] == 'F' && sfr[3] == 'R',
           "magic reads RSFR in a registry editor");
-    CHECK_EQ(RDCU_SFR_GET32(sfr, 4), 1, "version 1");
-    CHECK_EQ(RDCU_SFR_GET32(sfr, 8), 96, "96 bytes");
+    CHECK_EQ(RDCU_SFR_GET32(sfr, 4), 2, "version 2");
+    CHECK_EQ(RDCU_SFR_GET32(sfr, 8), 300, "300 bytes");
     CHECK_EQ(RDCU_SFR_GET32(sfr, 20), RDCU_SFR_STEP_HANDOFF, "step at 20");
     CHECK_EQ(RDCU_SFR_GET32(sfr, 24), 0xC000009AUL, "status at 24");
     CHECK_EQ(RDCU_SFR_GET32(sfr, 36), 0xF7F00000UL, "BAR at 36");
     CHECK(strcmp((const char *)sfr + 64, "BIOS hand-off") == 0,
           "the step's name as text");
     CHECK(sfr[95] == 0, "the text NUL-padded to the end");
-    CHECK(sfr[96] == 0xEE, "nothing written past the record");
+    CHECK(sfr[300] == 0xEE, "nothing written past the record");
     CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 1, "read back");
     CHECK_EQ(x.Driver, RDCU_SFR_DRV_XHCI, "driver");
     CHECK_EQ(x.DriverVer, 0x00010800UL, "version");
@@ -1113,13 +1331,13 @@ static void test_sfr_refusals(void)
     sfr[0] ^= 1;
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 0UL);
     CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 0, "version 0");
-    RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 2UL);
+    RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 3UL);
     CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 1 && x.Step == RDCU_SFR_STEP_DMA,
           "a later version read by version 1's fields");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 95UL);
     CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 0, "a length below 96");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 100UL);
-    CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 0,
+    CHECK(tr_sfr_parse(sfr, 99, &x) == 0,
           "a length past the value");
     CHECK(tr_sfr_parse(sfr, 100, &x) == 1, "a longer record whole");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 96UL);
@@ -1129,6 +1347,282 @@ static void test_sfr_refusals(void)
     CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) == 1 &&
               strlen(x.Text) == RDCU_SFR_TEXT_BYTES && x.Text[1] == '?',
           "the text bounded and made printable");
+}
+
+/* The 0.1.8.0 reader's fixed offsets and length rules. */
+static int sfr_v1_fields(const unsigned char *b, size_t n)
+{
+    return n >= 96 && RDCU_SFR_GET32(b, 0) == 0x52465352UL &&
+           RDCU_SFR_GET32(b, 4) != 0 && RDCU_SFR_GET32(b, 8) >= 96 &&
+           RDCU_SFR_GET32(b, 8) <= n &&
+           RDCU_SFR_GET32(b, 12) == 1 && RDCU_SFR_GET32(b, 16) == 0x00010800UL &&
+           RDCU_SFR_GET32(b, 20) == 13 && RDCU_SFR_GET32(b, 24) == 0xC000009AUL &&
+           RDCU_SFR_GET32(b, 28) == 6 && RDCU_SFR_GET32(b, 32) == 5 &&
+           RDCU_SFR_GET32(b, 60) == 1 &&
+           strcmp((const char *)b + 64, "controller initialisation") == 0;
+}
+
+static void test_sfr_port_map_build(void)
+{
+    RDCU_SFR_IN in;
+    TR_SFR x;
+    unsigned long i;
+
+    sfr_in(&in, RDCU_SFR_DRV_XHCI, RDCU_SFR_STEP_CONTROLLER);
+    in.Detail = 6;
+    in.Detail2 = 5;
+    in.Flags = RDCU_SFR_F_PORTMAP | RDCU_SFR_F_INIT;
+    in.InitStep = 6;
+    in.InitValid = 0x1FFF;
+    in.WaitedUs = 1200;
+    for (i = 0; i < 8; i++) {
+        in.InitIdentity[i] = i + 1;
+    }
+    for (i = 0; i < 4; i++) {
+        in.InitWord[i] = i + 10;
+    }
+    in.UsbCapabilityCount = 16;
+    for (i = 0; i < 16; i++) {
+        in.UsbCapabilityEvidence[i] = RDCU_SFR_MAP_PACK(3, 0x10, i + 1, 1);
+        in.UsbCapabilityDetail[i] = RDCU_SFR_MAP_DETAIL_PACK(1, 2, RDCU_SFR_MAP_DETAIL_KEPT);
+    }
+    RdcuSfrBuild(sfr, &in);
+    CHECK(RDCU_SFR_BYTES <= 512 && RDCU_SFR_GET32(sfr, 8) == 300,
+          "largest record fits in 512 bytes");
+    CHECK(RDCU_SFR_GET32(sfr, 96) == 1 && RDCU_SFR_GET32(sfr, 124) == 8 &&
+          RDCU_SFR_GET32(sfr, 128) == 10 && RDCU_SFR_GET32(sfr, 140) == 13 &&
+          RDCU_SFR_GET32(sfr, 144) == 1200 && RDCU_SFR_GET32(sfr, 148) == 0x1FFF &&
+          RDCU_SFR_GET32(sfr, 152) == 6, "snapshot offsets");
+    CHECK(sfr_v1_fields(sfr, 300), "0.1.8.0 reads the version 1 fields of version 2");
+    CHECK(RDCU_SFR_GET32(sfr, 56) == 0x30 && RDCU_SFR_GET32(sfr, 156) == 16 &&
+          RDCU_SFR_GET32(sfr, 160) == 16 && RDCU_SFR_GET32(sfr, 164) == 0,
+          "version 2 tail words at 156, 160 and 164");
+    CHECK(RDCU_SFR_GET32(sfr, 172) == 0x03100101UL &&
+          RDCU_SFR_GET32(sfr, 292) == 0x03101001UL &&
+          RDCU_SFR_GET32(sfr, 296) == 0x221UL, "entries at 172 through 299");
+    CHECK(tr_sfr_parse(sfr, 300, &x) && x.HavePortMap &&
+          x.StoredCapabilityCount == 16 && x.UsbCapabilityCount == 16 &&
+          !x.SkippedProtocolCount, "read the full tail");
+    for (i = 0; i < 16; i++) {
+        CHECK_EQ(x.UsbCapabilityEvidence[i], in.UsbCapabilityEvidence[i], "packed entry");
+        CHECK_EQ(x.UsbCapabilityDetail[i], in.UsbCapabilityDetail[i], "packed detail");
+    }
+
+    in.UsbCapabilityCount = 19;
+    in.SkippedProtocolCount = 3;
+    in.TrimmedProtocolCount = 2;
+    RdcuSfrBuild(sfr, &in);
+    CHECK(tr_sfr_parse(sfr, 300, &x) && x.HavePortMap &&
+          x.StoredCapabilityCount == 16 && x.UsbCapabilityCount == 19 &&
+          x.SkippedProtocolCount == 3 && x.TrimmedProtocolCount == 2, "oversized list keeps first sixteen entries");
+    CHECK(strstr(sfr_render(&x), "USB 3.1 port 16 (kept); and 3 more not stored; 3 skipped; 2 trimmed")
+          != NULL, "omitted evidence and skipped groups are reported");
+    RDCU_SFR_PUT32(sfr, 160, 17);
+    CHECK(tr_sfr_parse(sfr, 300, &x) && !x.HavePortMap, "invalid entry count ignored");
+
+    in.Flags = 0;
+    RdcuSfrBuild(sfr, &in);
+    CHECK(RDCU_SFR_GET32(sfr, 96) == 0 && RDCU_SFR_GET32(sfr, 168) == 0,
+          "flag clear leaves no tail evidence");
+    CHECK(tr_sfr_parse(sfr, 300, &x) && !x.HavePortMap, "unflagged tail ignored");
+}
+
+static void test_sfr_port_map_text(void)
+{
+    TR_SFR x;
+    static const unsigned long amd[] = {
+        0x02000104UL, 0x03100501UL, 0x03100601UL, 0x03100701UL, 0x03100801UL
+    };
+    unsigned long i;
+
+    memset(sfr, 0, sizeof(sfr));
+    RDCU_SFR_PUT32(sfr, 0, 0x52465352UL);
+    RDCU_SFR_PUT32(sfr, 4, 2);
+    RDCU_SFR_PUT32(sfr, 8, 300);
+    RDCU_SFR_PUT32(sfr, 12, 1);
+    RDCU_SFR_PUT32(sfr, 20, 13);
+    RDCU_SFR_PUT32(sfr, 28, 6);
+    RDCU_SFR_PUT32(sfr, 32, 5);
+    RDCU_SFR_PUT32(sfr, 56, 0x10);
+    RDCU_SFR_PUT32(sfr, 156, 5);
+    RDCU_SFR_PUT32(sfr, 160, 5);
+    for (i = 0; i < 5; i++) {
+        RDCU_SFR_PUT32(sfr, 172 + 8 * i, amd[i]);
+        RDCU_SFR_PUT32(sfr, 176 + 8 * i, 0x200);
+    }
+    CHECK(tr_sfr_parse(sfr, 300, &x), "read the AMD port map");
+    CHECK(strstr(sfr_render(&x),
+                 "  Detail:        the port map (initialisation step 6), "
+                 "more port groups than drivers before 0.1.9.0 accepted "
+                 "(code 5)\r\n"
+                 "  Port map:      5 USB protocol capabilities: USB 2.0 ports 1-4 (kept); "
+                 "USB 3.1 port 5 (kept); USB 3.1 port 6 (kept); "
+                 "USB 3.1 port 7 (kept); USB 3.1 port 8 (kept)\r\n")
+          != NULL, "AMD port-map explanation and capability layout");
+    CHECK(!tr_sfr_parse(sfr, 299, &x), "a truncated value is refused");
+    RDCU_SFR_PUT32(sfr, 8, 299);
+    CHECK(tr_sfr_parse(sfr, 300, &x) &&
+          strstr(sfr_render(&x), "Port map:") == NULL,
+          "the length word must cover the tail");
+    RDCU_SFR_PUT32(sfr, 4, 1);
+    RDCU_SFR_PUT32(sfr, 8, 96);
+    RDCU_SFR_PUT32(sfr, 56, 0);
+    CHECK(tr_sfr_parse(sfr, 96, &x) && x.Detail == 6 && x.Detail2 == 5 &&
+          strstr(sfr_render(&x), "Port map:") == NULL, "version 1 still reads");
+}
+
+static void test_sfr_v2_wire(void)
+{
+    TR_SFR x;
+    unsigned char record[300];
+    unsigned long version;
+
+    memset(record, 0, sizeof(record));
+    RDCU_SFR_PUT32(record, 0, 0x52465352UL);
+    RDCU_SFR_PUT32(record, 8, sizeof(record));
+    RDCU_SFR_PUT32(record, 12, 1);
+    RDCU_SFR_PUT32(record, 20, 10);
+    RDCU_SFR_PUT32(record, 28, 7);
+    RDCU_SFR_PUT32(record, 56, 0x30);
+    RDCU_SFR_PUT32(record, 96, 0x01100040UL);
+    RDCU_SFR_PUT32(record, 128, 0x00010000UL);
+    RDCU_SFR_PUT32(record, 144, 1234);
+    RDCU_SFR_PUT32(record, 148, 0x1101);
+    RDCU_SFR_PUT32(record, 152, 7);
+    RDCU_SFR_PUT32(record, 156, 1);
+    RDCU_SFR_PUT32(record, 160, 1);
+    RDCU_SFR_PUT32(record, 172, 0x02000104UL);
+    RDCU_SFR_PUT32(record, 176, 0x0200);
+    for (version = 2; version <= 3; version++) {
+        const char *text;
+
+        RDCU_SFR_PUT32(record, 4, version);
+        CHECK(tr_sfr_parse(record, sizeof(record), &x) && x.Version == version,
+              "read the wire fixture at version 2 or 3");
+        text = sfr_render(&x);
+        CHECK(strstr(text, "CAPLENGTH/HCIVERSION 0x01100040") != NULL, "identity DWORD");
+        CHECK(strstr(text, "USBLEGSUP before 0x00010000") != NULL, "handoff DWORD");
+        CHECK(strstr(text, "1.234 ms") != NULL, "accounted wait");
+        CHECK(strstr(text, "USB 2.0 ports 1-4 (kept)") != NULL, "paired evidence words");
+    }
+}
+
+static void test_sfr_port_outcomes(void)
+{
+    static const char * const outcomes[] = {
+        "kept", "kept, range cut to the controller's ports", "kept trimmed", "PSI truncated",
+        "skipped (more than sixteen)", "skipped (no ports or unsupported revision)",
+        "skipped (wholly overlapped or out of range)", "refused"
+    };
+    RDCU_SFR_IN in;
+    TR_SFR x;
+    unsigned long i;
+    char expected[100];
+
+    sfr_in(&in, RDCU_SFR_DRV_XHCI, RDCU_SFR_STEP_CONTROLLER);
+    in.Flags = RDCU_SFR_F_PORTMAP;
+    in.UsbCapabilityCount = 8;
+    for (i = 0; i < in.UsbCapabilityCount; i++) {
+        in.UsbCapabilityEvidence[i] = RDCU_SFR_MAP_PACK(3, 0x10, i + 5, 1);
+        in.UsbCapabilityDetail[i] = RDCU_SFR_MAP_DETAIL_PACK(3, 1, i + 1);
+    }
+    RdcuSfrBuild(sfr, &in);
+    CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x), "read the outcome fixture");
+    for (i = 0; i < in.UsbCapabilityCount; i++) {
+        sprintf(expected, "USB 3.1 port %lu (%s)", i + 5, outcomes[i]);
+        CHECK(strstr(sfr_render(&x), expected) != NULL, expected);
+    }
+}
+
+static void test_sfr_init_steps(void)
+{
+    static const struct {
+        unsigned long step;
+        unsigned long valid;
+        unsigned long word[4];
+        const char *name;
+        const char *text[4];
+    } cases[] = {
+        {7, 0xF00, {0x10000, 0x1000000, 0x8001, 0x8000}, "7 (BIOS hand-off)",
+         {"BIOS owned 1, OS owned 0", "BIOS owned 0, OS owned 1",
+          "SMI enables 0x8001, SMI status 0x0", "USBLEGCTLSTS after 0x00008000"}},
+        {8, 0x700, {0, 4, 1}, "8 (halt)",
+         {"Run 0, HCRST 0", "HCHalted 0, CNR 0, HSE 1", "HCHalted set"}},
+        {9, 0x700, {2, 0x801, 3}, "9 (reset)",
+         {"Run 0, HCRST 1", "HCHalted 1, CNR 1, HSE 0", "HCRST clear"}},
+        {18, 0x700, {1, 1, 2}, "18 (run)",
+         {"Run 1, HCRST 0", "HCHalted 1, CNR 0, HSE 0", "HCHalted clear"}},
+        {12, 0x300, {5, 3}, "12 (page size)",
+         {"PAGESIZE 0x00000005 (4 KB, 16 KB)", "Scratchpads 0x00000003 (3)"}},
+        {13, 0xC00, {0, 0, 0xF, 4096}, "13 (DMA layout)",
+         {NULL, NULL, "DMA flags 0x0000000F (AC64 1, scratchpads above 4 GB 1, "
+                       "common buffer or DCBAA above 4 GB 1, size refused 1)",
+          "Common buffer 0x00001000 (4096 bytes)"}},
+        {14, 0x700, {1, 2, 4}, "14 (DCBAA)",
+         {"PAGESIZE 0x00000001 (4 KB)", "Scratchpads 0x00000002",
+          "common buffer or DCBAA above 4 GB 1"}},
+        {2, 0x200, {0, 1}, "2 (interrupt)", {NULL, "Interrupt Pin 0x00000001 (A)"}},
+        {3, 0x300, {6, 2}, "3 (bus master)",
+         {"memory 1, bus master 1, INTx disable 0", "Interrupt Pin 0x00000002 (B)"}},
+        {17, 0x300, {0x402, 4}, "17 (bus master restore)",
+         {"memory 1, bus master 0, INTx disable 1", "Interrupt Pin 0x00000004 (D)"}},
+        {21, 0xF00, {3, 0xFFFFFFFFUL, 0x80000012UL, 0x15}, "21 (No Op)",
+         {"No Op submit status 0x00000003", NULL, "Command enqueue 0x80000012 (index 18, cycle 1)",
+          "Event dequeue 0x00000015 (index 21, cycle 0)"}},
+        {6, 0xF00, {3, 4, 5, 6}, "6 (port map)",
+         {"Parser status 0x00000003", "Retained groups 0x00000004",
+          "Skipped groups 0x00000005", "Trimmed groups 0x00000006"}},
+        {11, 0xF00, {11, 4, 5, 6}, "11 (port map recheck)",
+         {"Parser status 0x0000000B", "Retained groups 0x00000004",
+          "Skipped groups 0x00000005", "Trimmed groups 0x00000006"}},
+        {10, 0, {0}, "10 (capability recheck)", {NULL}}
+    };
+    static const unsigned long identity[8] = {
+        0x01100040, 0x08000420, 0x18400000, 0x56780012,
+        0x01000005, 0x14, 0x1001, 0x201F
+    };
+    RDCU_SFR_IN in;
+    TR_SFR x;
+    unsigned int c;
+    unsigned int i;
+
+    for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const char *text;
+
+        sfr_in(&in, RDCU_SFR_DRV_XHCI, RDCU_SFR_STEP_OF_INIT(cases[c].step));
+        in.Detail = cases[c].step;
+        in.Flags = RDCU_SFR_F_INIT;
+        in.InitStep = cases[c].step;
+        in.InitValid = cases[c].valid | 0x10F7;
+        in.WaitedUs = 25;
+        memcpy(in.InitIdentity, identity, sizeof(identity));
+        memcpy(in.InitWord, cases[c].word, sizeof(in.InitWord));
+        RdcuSfrBuild(sfr, &in);
+        CHECK(tr_sfr_parse(sfr, RDCU_SFR_BYTES, &x) && x.HaveInit, cases[c].name);
+        CHECK_EQ(x.InitStep, in.InitStep, "init step");
+        CHECK_EQ(x.InitValid, in.InitValid, "validity mask");
+        CHECK_EQ(x.WaitedUs, in.WaitedUs, "waited microseconds");
+        for (i = 0; i < 8; i++) {
+            CHECK_EQ(x.InitIdentity[i], identity[i], "raw identity DWORD");
+        }
+        text = sfr_render(&x);
+        CHECK(strstr(text, cases[c].name) != NULL, cases[c].name);
+        if (cases[c].step == RDCU_SFR_INIT_NOOP) {
+            CHECK(strstr(text, "USBSTS") == NULL && strstr(text, "0xFFFFFFFF") == NULL,
+                  "reserved No Op word omitted even if marked valid");
+        }
+        CHECK(strstr(text, "xHCI 1.10") && strstr(text, "MaxSlots 32, MaxIntrs 4, MaxPorts 8") &&
+              strstr(text, "scratchpads 67") && strstr(text, "AC64 1, CSZ 1, xECP 0x100") &&
+              strstr(text, "HCCPARAMS2 0x00000014 (FSC 1, LEC 1)") && strstr(text, "DBOFF 0x00001001") &&
+              strstr(text, "RTSOFF 0x0000201F") && strstr(text, "HCSPARAMS3") == NULL &&
+              strstr(text, "Waited 0.025 ms"), "decoded identity, validity and wait");
+        for (i = 0; i < 4; i++) {
+            CHECK_EQ(x.InitWord[i], cases[c].word[i], "step DWORD");
+            if (cases[c].text[i] != NULL) {
+                CHECK(strstr(text, cases[c].text[i]) != NULL, cases[c].text[i]);
+            }
+        }
+    }
 }
 
 static void test_sfr_clear(void)
@@ -1170,15 +1664,17 @@ static void test_sfr_clear(void)
      * is written over with this layout's. */
     sfr_in(&in, RDCU_SFR_DRV_XHCI, RDCU_SFR_STEP_NONE);
     RdcuSfrBuild(sfr, &in);
-    RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 2UL);
+    RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 3UL);
     CHECK(RdcuSfrNeedsClear(sfr, RDCU_SFR_BYTES, RDCU_SFR_BYTES, 1) == 1,
           "another version");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_VERSION, 1UL);
+    RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 96UL);
+    CHECK(!RdcuSfrNeedsClear(sfr, 24, 96, 1), "a cleared version 1 stays");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 64UL);
     CHECK(RdcuSfrNeedsClear(sfr, RDCU_SFR_BYTES, RDCU_SFR_BYTES, 1) == 1,
           "a short length word");
     RDCU_SFR_PUT32(sfr, RDCU_SFR_O_BYTES, 100UL);
-    CHECK(RdcuSfrNeedsClear(sfr, RDCU_SFR_BYTES, RDCU_SFR_BYTES, 1) == 1,
+    CHECK(RdcuSfrNeedsClear(sfr, 24, 96, 1) == 1,
           "a length word past the value");
 }
 
@@ -1537,6 +2033,11 @@ int main(void)
     test_sfr_steps();
     test_sfr_refusals();
     test_sfr_clear();
+    test_sfr_port_map_build();
+    test_sfr_port_map_text();
+    test_sfr_v2_wire();
+    test_sfr_init_steps();
+    test_sfr_port_outcomes();
     test_down_controller_match();
     test_col_log_tail();
     test_col_log_read_ok();

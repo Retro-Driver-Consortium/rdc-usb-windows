@@ -28,7 +28,8 @@ static unsigned checked[4000];
 static int enabled[4000];
 static int bootOnComp, ehciHere, pfwShown, trayHere, restageSys, leftHere;
 static int storageTick, storageWrites;
-static int usbChoice, usbOffered, usbNotHere, tbHave, tbOwn, tbChoice;
+static int usbChoice, usbOffered, usbNotHere, xhciKeeps, tbHave, tbOwn, tbChoice;
+static char driversText[160];
 static int storShown, storOffered, storChoice;
 static int fastChoice, trayChoice, compOwed, restageHere, restageChoice;
 static int leftChoice, takeHere, takeOwn, takeChoiceW;
@@ -61,7 +62,12 @@ static void EnableWindow(HWND win, int on)
 { enabled[(int)win] = on; }
 
 static void SetDlgItemTextA(HWND dlg, int id, const char *s)
-{ (void)dlg; (void)id; (void)s; }
+{
+    (void)dlg;
+    if (id == IDC_C_DRIVERS_T) {
+        inst_copy(driversText, s, sizeof(driversText));
+    }
+}
 
 static int comp_owed(void) { return compOwed; }
 static int set_usb_rows(void) { return 0; }
@@ -241,6 +247,52 @@ static void test_kept_storage_layout(void)
 }
 
 
+static void test_usb_driver_line(void)
+{
+    static const int lines[2][2][2] = {
+        { { INST_PT_DRIVERS_TOOLS, INST_PT_DRIVERS_TOOLS },
+          { INST_PT_DRIVERS_OFF, INST_PT_DRIVERS_OFF } },
+        { { INST_PT_DRIVERS_T, INST_PT_DRIVERS_KEEP },
+          { INST_PT_DRIVERS_T, INST_PT_DRIVERS_KEEP } }
+    };
+    const INST_PAGE_TEXT *t = NULL;
+    int notHere, usb, tb, keeps, i;
+
+    for (notHere = 0; notHere < 2; notHere++) {
+        for (usb = 0; usb < 2; usb++) {
+            for (tb = 0; tb < 2; tb++) {
+                for (keeps = 0; keeps < 2; keeps++) {
+                    CHECK(inst_drivers_line(notHere, usb, tb, keeps) ==
+                          (notHere ? INST_PT_DRIVERS_T8 : lines[usb][tb][keeps]),
+                          "USB driver line follows all box states");
+                }
+            }
+        }
+    }
+    for (i = 0; i < instPageTextCount; i++) {
+        if (instPageTexts[i].Id == INST_PT_DRIVERS_KEEP) {
+            t = &instPageTexts[i];
+        }
+    }
+    CHECK(t != NULL && t->Width == 272 && t->Height == 24 &&
+          strcmp(t->Text, "The RDC USB 3 driver is stored; these controllers "
+                          "keep their current driver. To switch one, use "
+                          "Device Manager (Update Driver).") == 0 &&
+          inst_text_lines(t->Text, inst_page_cols(t->Width)) <=
+          inst_page_rows(t->Height + 2), "keep text and its page dimensions");
+
+    xhciKeeps = takeHere = takeOwn = 1;
+    checked[IDC_C_DRIVERS] = BST_CHECKED;
+    comp_usb_state(NULL);
+    CHECK(strcmp(driversText, inst_page_text(INST_PT_DRIVERS_T)) == 0,
+          "checked takeover suppresses the keep sentence");
+    takeOwn = 0;
+    comp_usb_state(NULL);
+    CHECK(strcmp(driversText, inst_page_text(INST_PT_DRIVERS_KEEP)) == 0,
+          "cleared takeover shows the keep sentence");
+    xhciKeeps = takeHere = 0;
+}
+
 int main(void)
 {
     TEXTBUF text;
@@ -365,6 +417,7 @@ int main(void)
     CHECK(comp_shown(IDC_C_STOR) && comp_shown(IDC_C_STOR_T) && storChoice,
           "clean absence shows the checked storage box");
 
+    test_usb_driver_line();
     test_kept_storage_layout();
     printf("test_wizchoices: %d checks, %d failures\n", checks, failures);
     return failures != 0;

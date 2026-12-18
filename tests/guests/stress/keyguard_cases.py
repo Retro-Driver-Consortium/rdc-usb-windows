@@ -1,10 +1,13 @@
-"""Replay confirmed and rejected input on captured 98 SE and XP screens."""
+"""Replay confirmed and rejected input on captured 9x and XP screens."""
 import base64
 import sys
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from guest_stage import HELPER_RECEIPT, HELPER_SHA256
 from guarded import EXPLORER_98_BOXES, EXPLORER_98_HASH, Watcher, dialog98, fnh_page
@@ -15,7 +18,7 @@ from setup_guest import SetupGuest
 from titlerefs import REFS
 from pngread import read_png
 
-fixtures = Path(__file__).resolve().parent / 'fixtures' / 'keyguard'
+fixtures = HERE / 'fixtures' / 'keyguard'
 keyguard.install(q, screens, REFS)
 
 FAILS = []
@@ -128,11 +131,13 @@ ok(focused == 'Found New Hardware Wizard' and SENT == ['alt+tab', 'esc'],
 del CUR['after_key']
 
 # 2b. 9x watcher on each dialog: which keys go out.
-def look9x(frame, looks=3, close_at=None, note=lambda _: None):
+def look9x(frame, looks=3, close_at=None, note=lambda _: None, evidence=None):
     SENT.clear()
     CUR['s'] = png(frame) if isinstance(frame, str) else frame
     w = Watcher(1, 'qwerty', '9x', str(fixtures), note)
     w.keep = lambda s, what: what
+    if evidence is not None:
+        w.evidence = evidence
     err = None
     try:
         for look in range(looks):
@@ -165,6 +170,20 @@ for name in ('98-copy-files.png', '98-copy-files-over-explorer.png'):
        '98 SE %s: active Copying Files prompt classified as copy-files' % name)
     keys, err = look9x(frame)
     ok(keys == copy_keys and err is None, '98 SE %s: complete copy path and Enter (%s)' % (name, keys))
+disk_full = png('98-hard-disk-full.png')
+ok(keyguard.active_title(disk_full) == 'Hard Disk is Full' and dialog98(disk_full) == 'hard-disk-full',
+   '98 SE Hard Disk is Full title and dialog recognized')
+notes = []
+rows = []
+keys, err = look9x(disk_full, note=notes.append, evidence=lambda event, **f: rows.append((event, f)))
+ok(keys == ['esc'] and err is None and '9x hard-disk-full: esc' in notes,
+   '98 SE Hard Disk is Full confirmed: Escape only, logged')
+ok(rows == [('hard-disk-full-dismissed', {'screenshot': 'screens/hard-disk-full', 'key': 'esc'})],
+   '98 SE Hard Disk is Full dismissal is host evidence')
+with patch.object(q, 'grab', return_value=png('98-run.png')):
+    keys, err = look9x(disk_full, looks=6)
+ok(not keys and err and err.startswith('RIG: hard-disk-full stayed on screen'),
+   '98 SE Hard Disk is Full with a different live title: no key, RIG')
 notes = []
 keys, err = look9x('98-new-hardware-found.png', looks=8, close_at=4, note=notes.append)
 ok(not keys and err is None and any('New Hardware Found' in line for line in notes),
@@ -303,22 +322,22 @@ class Clock:
         self.now += seconds
 
 
-def run_box(desktop, after, text='C:\\E0\\X.BAT', after_text=None, after_first=None,
-            after_retry=None, before_shortcut=None):
+def run_box(desktop, after, text='C:\\E0\\X.BAT', after_text=None, after_prefix=None,
+            after_retry=None, before_shortcut=None, guest=None, prefix_length=1):
     SENT.clear()
     CUR['s'] = png(desktop)
 
     def advance(k):
         if k.startswith('meta_l'):
             CUR['s'] = png(after_retry if after_retry and len(SENT) == 2 else after)
-        elif after_first and len(SENT) == 2:
-            CUR['s'] = png(after_first)
+        elif after_prefix and len(SENT) == 1 + prefix_length:
+            CUR['s'] = png(after_prefix)
         elif after_text and len(SENT) == 1 + len(text):
             CUR['s'] = png(after_text)
 
     CUR['after_key'] = advance
     reading = FakeReading()
-    reading.a = SimpleNamespace(guest='98se' if desktop.startswith('98-') else 'xp')
+    reading.a = SimpleNamespace(guest=guest or ('98se' if desktop.startswith('98-') else 'xp'))
     clock = Clock()
 
     def sleep(seconds):
@@ -343,9 +362,35 @@ ok(err is None and keys == path_keys,
    '98 SE run_box: Win+R, text, Enter into the confirmed Run box (%d keys)' % len(keys))
 keys, err = run_box('xp-desktop.png', 'xp-run.png')
 ok(err is None and keys == path_keys, 'XP run_box: Win+R, text, Enter into the confirmed Run box')
-keys, err = run_box('xp-desktop.png', 'xp-run.png', text='Dev', after_first='xp-run-autocomplete.png')
+keys, err = run_box('xp-desktop.png', 'xp-run.png', text='Dev', after_prefix='xp-run-autocomplete.png')
 ok(err is None and keys == ['meta_l+r', 'shift+d', 'e', 'v', 'ret'],
    'XP run_box: AutoComplete after D allows all text and Enter (%s, %s)' % (keys, err))
+me_autocomplete = png('me-run-autocomplete.png')
+ok(keyguard.active_title(me_autocomplete) is None and screens.input_match(me_autocomplete, 'run'),
+   'Me AutoComplete splits the active caption but leaves the Run fingerprint visible')
+# A damaged right caption must not pass on the left caption and Open label alone.
+changed = bytearray(me_autocomplete.rgb)
+right_caption = (288 * me_autocomplete.w + 321) * 3
+changed[right_caption:right_caption + 3] = bytes((192, 199, 200))
+changed = q.Screen(me_autocomplete.w, me_autocomplete.h, bytes(changed))
+ok(screens.input_match(changed, 'run') and keyguard.me_setup_window(changed) is None,
+   'Me Run requires the visible right active caption while AutoComplete is open')
+me_path = r'D:\E0SETUP.BAT D'
+me_prefix = ['meta_l+r', 'shift+d', 'shift+semicolon', 'backslash', 'shift+e']
+me_path_keys = me_prefix + ['0', *('shift+' + c for c in 'setup'), 'dot',
+                            'shift+b', 'shift+a', 'shift+t', 'spc', 'shift+d']
+keys, err = run_box('98-desktop.png', '98-run.png', text=me_path, guest='me',
+                    after_prefix='me-run-autocomplete.png', prefix_length=4)
+ok(err is None and keys == me_path_keys + ['ret'],
+   'Me run_box: AutoComplete after D:\\E allows every character and Enter (%s, %s)' % (keys, err))
+keys, err = run_box('98-desktop.png', '98-run.png', text=me_path, guest='me',
+                    after_prefix='98-desktop.png', prefix_length=4)
+ok(err and 'no longer holds the focus' in err and keys == me_prefix,
+   'Me run_box: desktop during typing withholds remaining characters')
+keys, err = run_box('98-desktop.png', '98-run.png', text=me_path, guest='me',
+                    after_prefix='me-run-autocomplete.png', prefix_length=4, after_text='98-wizard.png')
+ok(err and err.startswith('RIG:') and keys == me_path_keys,
+   'Me run_box: hardware wizard after typing withholds Enter')
 keys, err = run_box('98-desktop.png', '98-desktop.png')
 ok(err and err.startswith('RIG:') and keys == ['meta_l+r'] * 2,
    '98 SE run_box: no Run box after either Win+R -> RIG, no text sent (%s)' % keys)

@@ -22,7 +22,10 @@ def read_json(path):
 
 
 def transcript(path):
-    raw = path.read_text(encoding="latin-1")
+    # Guest cscript can interleave UTF-16 ASCII receipts with the serial log.
+    raw = path.read_bytes().decode("latin-1")
+    raw = raw.replace("\x00", "").replace("\xff\xfe", "").replace("\xfe\xff", "")
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     return [line.rstrip() for line in raw[:raw.rfind("\n") + 1].splitlines()]
 
 

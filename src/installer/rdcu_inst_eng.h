@@ -420,6 +420,7 @@ void inst_eng_stor_short(char *out, size_t cap);
  * what the stack detection found for them (design record 0002, section
  * 8.7; rdcu_inst_stk.h). "" where it has none. */
 void inst_eng_stk_label(char *out, size_t cap);
+int inst_eng_stk_keeps(void);
 /* The EHCI line (which 0) and the line under it where its box only
  * reports (which 1); "" where there is none (design record 0002, section
  * 8.12). */

@@ -2,7 +2,7 @@
 
 The Windows 95 and Windows NT 3.1 to 4.0 routes described here run under rdc-winwdm.
 
-`rdcucm.sys` is the Thunderbolt and USB4 connection manager. It brings the devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 98 SE, ME and Windows 2000 to 10 (x86 and x64). It is the function driver of each Thunderbolt or USB4 host interface, the upper filter of each tunnel bridge on 2000 to 10, and the child filter of a device behind an active tunnel. A fifth INF, `rdcucmw.inf`, packaged in `95\cm\` and `nt3-4\cm\`, installs it on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form. Every `RdcUsb` value named below is on the settings page.
+`rdcucm.sys` is the Thunderbolt and USB4 connection manager. It brings the devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 98 first edition, 98 SE, ME and Windows 2000 to 10 (x86 and x64). It is the function driver of each Thunderbolt or USB4 host interface, the upper filter of each tunnel bridge on 2000 to 10, and the child filter of a device behind an active tunnel. A fifth INF, `rdcucmw.inf`, packaged in `95\cm\` and `nt3-4\cm\`, installs it on Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, in the older systems' form. Every `RdcUsb` value named below is on the settings page.
 
 ## Which computers and controllers are served
 
@@ -59,7 +59,7 @@ On 2000 to 10, `rdcucm.sys` is the upper filter of each tunnel bridge. `rdcucmf.
 
 ### XHCIPFW
 
-`RDCUPFW.SYS`, x86 only, closes every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges. On 2000 to 7 it does so at its own start, as a boot-start driver (service `rdcupfw`); on 8, 8.1 and 10 it is an upper filter of each PCI root bus (service `rdcupff`). On 98 SE and ME the same step is `RDCUPFW.VXD`, a static VxD that runs at `Sys_Critical_Init` and also frees the controller's IRQ where `RdcUsbPfwNhiLine` asks. That value, `1` by default, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port at each start, so that Windows starts them where the BIOS gave them an IRQ already in use; `0` leaves the BIOS's IRQ. The installer writes `1`. No INF installs either image; the installer does.
+`RDCUPFW.SYS`, x86 only, closes every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB before the PCI driver reads the bridges. On 2000 to 7 it does so at its own start, as a boot-start driver (service `rdcupfw`); on 8, 8.1 and 10 it is an upper filter of each PCI root bus (service `rdcupff`). On 98 SE and ME the same step is `RDCUPFW.VXD`, a static VxD that runs at `Sys_Critical_Init` and also frees the controller's IRQ where `RdcUsbPfwNhiLine` asks. That value, `1` by default, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port at each start, so that Windows starts them where the BIOS gave them an IRQ already in use; `0` leaves the BIOS's IRQ. On Windows 95 the value has no effect: the IRQ is left as the BIOS gave it, because the connection manager uses it there. The installer writes `1`. No INF installs either image; the installer does.
 
 ### The safe-removal mark service
 
@@ -71,18 +71,11 @@ Two computers joined by one Thunderbolt or USB4 cable share a network connection
 
 On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 first edition through Windows 10), `RdcUsbNetMtu` in the adapter's driver key sets the largest IP packet (`1500` to `65522` bytes, `1500` by default). Raise it on both computers together.
 
-USB4 and Thunderbolt networking is offered on Windows 98 first edition, Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS. USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. See the adapter installation and removal steps for [Windows 95](install-winwdm.md#usb4-networking-on-windows-95) and [Windows NT 3.1 to 4.0](install-winwdm.md#usb4-networking-on-windows-nt). Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
+USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0 through its own NDIS. USB4 and Thunderbolt networking does not work on Windows 95 yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. See the adapter installation and removal steps for [Windows NT 3.1 to 4.0](install-winwdm.md#usb4-networking-on-windows-nt). Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart.
 
 Windows 95 uses rdcun95.sys. Windows NT 3.1 uses rdcun31.sys, and
-Windows NT 3.5 to 4.0 uses rdcunet.sys. Windows 98 first edition uses
-the 98-me rdcunet.sys image. Windows 98 SE to 7 uses rdcunet.sys,
-and Windows 8, 8.1 and 10 use rdcunet6.sys.
-
-### USB4 networking on Windows 98 first edition
-
-1. Run Setup with `/thunderbolt /tbnet`. Setup uses the `98-me` network INF and image.
-2. Restart Windows. If the Add New Hardware wizard opens, direct it to the install folder when asked for the driver.
-3. To remove the adapter, run Setup with `/notbnet` and restart Windows.
+Windows NT 3.5 to 4.0 uses rdcunet.sys. Windows 98 first edition to 7
+uses rdcunet.sys, and Windows 8, 8.1 and 10 use rdcunet6.sys.
 
 ## NVMe drives behind a tunnel
 

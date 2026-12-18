@@ -1,24 +1,21 @@
-"""Windows 2000 and XP installed onto a disk behind the USB controller
+"""Windows 2000 and XP installed using the F6 USB driver
 (README.md), roadmap task 8.3's "install onto a USB disk": text-mode Setup
 with the F6 floppy sees no disk but the one on the `qemu-xhci`, puts the
 system on it, restarts, and the machine starts again from that disk with
 rdcuxhci.sys as its boot driver.
 
   python run_f6install.py --guest 2000|xp|xp64 --cd <CD.iso> --floppy <f6.img>
-         --oem-from <the package folder> [--choice RDCUXW2K|RDCUXHCI]
+         [--oem-from <the package folder>] [--choice RDCUXW2K|RDCUXHCI]
          [--usb-mb 4096] [--boot-minutes 8] --work <folder> [--port N]
          [--qemu <exe>]
 
-The rig is tests/guests/f6/run_f6.py's, imported, not edited: its machines,
-its screen readers, its keys to the USB keyboard alone and its answers to
-the F6 screens. What differs: the only disk is a blank one on the
-controller (no IDE disk, no stick); after the F6 screens the list of
-partitions is answered with Enter on the unpartitioned space of the USB
-disk, the format question with Enter, and the file copy is waited out until
-Setup says it will restart. Stage 2 then starts the same disk with the CD
-and the floppy gone and reads, for --boot-minutes, whether the machine
-stops with a STOP screen, whether the screen goes on changing, and (with
-the qemu flavour's port 0xE9 trace) whether rdcuxhci.sys started.
+The rig imports tests/guests/f6/run_f6.py for the machines, screen readers,
+USB input and F6 answers. --target usb is the default and installs to a
+blank USB disk. --target ide installs to a blank IDE disk (--ide-mb 8192)
+and attaches the F6 rig's USB stick on root port 4. After the partition
+and format answers, Setup copies files and restarts from the target disk.
+The IDE route removes the floppy after text mode and keeps the CD for
+graphical Setup under --stage3.
 
 Without --stage3, graphical-mode Setup is not driven, and a run ends where
 the first start from the disk has shown the system loading.
@@ -28,11 +25,16 @@ driven to the desktop: the run's copy of the floppy gets an answer file,
 WINNT.SIF (answer_file), beside the packaged files, which stay as they
 are; stage 2 becomes graphical Setup's session up to its restart, with the
 product key read from the user's key file (--keys, --key-image) inside
-this process and typed when the screen stands still; stage 3 is the
+this process and typed at an OCR-recognized XP prompt or a still Windows
+2000 screen; stage 3 is the
 second start from the disk to the desktop and an orderly shutdown; the
 legs persist and replug add stage 4, the start after a shutdown whose
-value was set to 3 by hand. Each session's port 0xE9 trace is then judged
-by ustor_check.py.
+value was set to 3 by hand. The USB qemu-flavour legs use ustor_check.py.
+--judge offline checks the installed files and SetupAPI log after shutdown.
+Offline runs need 7-Zip and, on x86, an explicit --choice.
+With --judge auto and --stage3, the IDE route and non-qemu drivers
+select offline evidence, except for the persist and replug trace legs.
+Without --stage3, use a qemu-flavour floppy on the USB route.
 
   python run_f6install.py ... --stage3 --keys <key file> --key-image <its
          image column> [--leg f6|persist|replug|none]
@@ -40,9 +42,11 @@ by ustor_check.py.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -58,6 +62,7 @@ import run_f6 as f6        # noqa: E402
 import qemuguest as q      # noqa: E402
 import ntvm                # noqa: E402
 import floppy              # noqa: E402
+import offline             # noqa: E402
 import rfb                 # noqa: E402
 import ustor_check         # noqa: E402
 
@@ -238,6 +243,9 @@ def read_key(path, image):
 # would be refused as an empty key; a third with both.
 CLEAR = ['tab'] * 4 + ['end'] + ['backspace'] * 30
 KEY_TRIES = (['ret', '*', 'ret'], CLEAR + ['*', 'ret'], ['ret'] + CLEAR + ['*', 'ret'])
+XP_SETUP_KEY_TRIES = (['*', 'ret'], CLEAR + ['*', 'ret'], CLEAR + ['*', 'ret'])
+XP_USB_KEY_ATTEMPTS = 2
+XP64_KEY_IMAGE = 'winxp/winxp-pro-sp2-vl-x64.iso'
 
 
 def caret_only(a, b):
@@ -254,11 +262,22 @@ def caret_only(a, b):
     return n <= 64 and box[2] - box[0] < 4
 
 
-def key_presses(attempt, chars):
-    """The PS/2 key names of try number attempt (0, 1 or 2) with the key's
-    characters chars."""
+def xp_key_fields_empty(scr):
+    """Check the five edit interiors of XP SP3's 640x480 Setup key page."""
+    if (scr.w, scr.h) != (640, 480):
+        return False
+    for left in (186, 270, 354, 438, 522):
+        # Exclude the first pixel column, where an empty field's caret blinks.
+        if any(scr.px(x, y) != (255, 255, 255)
+               for y in range(300, 318) for x in range(left + 2, left + 58)):
+            return False
+    return True
+
+
+def key_presses(attempt, chars, graphical_xp=False):
+    """The QEMU key names for attempt (0, 1 or 2) with the key's characters."""
     out = []
-    for k in KEY_TRIES[attempt]:
+    for k in (XP_SETUP_KEY_TRIES if graphical_xp else KEY_TRIES)[attempt]:
         if k == '*':
             out += [c.lower() for c in chars]
         else:
@@ -266,23 +285,49 @@ def key_presses(attempt, chars):
     return out
 
 
-def setup_verdict(reset, reason, unread, traced):
+def xp_setup_prompt(rows):
+    """Classify prompts from in-memory OCR of XP graphical Setup."""
+    t = ' '.join(' '.join(rows).lower().split())
+    if 'continue anyway' in t and any(s in t for s in (
+            'windows logo testing', 'hardware installation', 'software installation')):
+        return 'unsigned-driver'
+    if ('setup parameter' in t and 'missing or invalid' in t) or re.search(
+            r'the product (?:id|key) you entered is not valid', t):
+        return 'product-key-message'
+    if re.search(r'type the (?:volume licen[cs]e )?product key below', t):
+        return 'product-key'
+    return None
+
+
+def xp_setup_advanced(rows):
+    """Recognise a later activity in XP graphical Setup."""
+    return any(' '.join(row.lower().split()) in (
+        'installing components', 'registering components', 'saving settings',
+    ) for row in rows)
+
+
+def setup_verdict(reset, reason, unread, traced, *, screens_read, blocking_prompt=None):
     """Stage 2's verdict under --stage3, graphical Setup's session: (verdict,
     why). reset: the guest restarted by itself; reason: the SHUTDOWN
     event's reason, None when the time ran out; unread: screens not read;
-    traced: the trace names rdcuxhci."""
+    traced: the trace names rdcuxhci; screens_read: successful screen samples;
+    blocking_prompt: a recognised prompt still pending in the screen evidence."""
     if reason is None:
         return 'FAIL', 'Setup did not end within the time given'
     if not reset:
         return 'FAIL', 'Setup ended with %s, not a restart' % reason
     if unread:
         return 'NOT READ', '%d screen(s) could not be read: a STOP screen may have been missed' % unread
+    if not screens_read:
+        return 'NOT READ', 'no screen was sampled before the session ended'
+    if blocking_prompt:
+        return 'NOT READ', 'Setup restarted with an unresolved blocking prompt: ' + blocking_prompt
     if not traced:
         return 'NOT READ', 'the trace has no line naming rdcuxhci'
     return 'PASS', None
 
 
-def desktop_verdict(desktop, reason, unread):
+def desktop_verdict(desktop, reason, unread, *, screens_read):
     """Stage 3's and 4's verdict: the desktop reached (the logon's line on
     COM1) and the session ended by the guest itself, a shutdown or a
     restart (an orderly end: the shutdown request was sent)."""
@@ -294,6 +339,8 @@ def desktop_verdict(desktop, reason, unread):
         return 'FAIL', 'the session ended with %s, not by the guest' % reason
     if unread:
         return 'NOT READ', '%d screen(s) could not be read' % unread
+    if not screens_read:
+        return 'NOT READ', 'no screen was sampled before the session ended'
     return 'PASS', None
 
 
@@ -421,25 +468,153 @@ def usb_only_disks(disks):
     return [d for d in disks if 'atapi' not in d.lower()]
 
 
+def ide_partition_action(cells):
+    """Return (key, row) for the unique IDE unpartitioned entry, or (None, None)."""
+    rows = f6.rows_text(cells)
+    entries, choices = [], []
+    ide = False
+    for i, row in enumerate(rows):
+        if f6.partition_disks([row]):
+            ide = bool(re.search(r'\bon atapi\b', row, re.I))
+        elif f6.partition_entry(row):
+            entries.append(i)
+            if ide and row.strip().startswith('Unpartitioned space'):
+                choices.append(i)
+    highlighted = [i for i in f6.selected_rows(cells) if i in entries]
+    if len(choices) != 1 or len(highlighted) != 1:
+        return None, None
+    want, current = choices[0], highlighted[0]
+    return ('ret' if want == current else 'up' if want < current else 'down'), want
+
+
 class Install(f6.Run):
+    target = 'usb'
+    offline_mode = False
+
+    def usb(self, keys, gap=0.25):
+        self.result['usb_keys_after_cd'] = self.result.get('usb_keys_after_cd', 0) + len(keys)
+        super().usb(keys, gap)
+
+    def ps2(self, key):
+        self.result['ps2_after_cd'] = self.result.get('ps2_after_cd', 0) + 1
+        super().ps2(key)
+
+    def xp_setup_ps2(self, key, purpose):
+        """Send and account for PS/2 input in XP graphical Setup."""
+        self.g.cmd('send-key', keys=[{'type': 'qcode', 'data': k} for k in key.split('-')])
+        self.result['ps2_after_cd'] += 1
+        self.result[self.a.guest + '_ps2'][purpose] += 1
+
+    def setup_key(self, key):
+        if self.offline_mode:
+            self.usb([key])
+        else:
+            self.ps2(key)
+
+    def keep_stop_frame(self, stage, scr):
+        name = 'stage%d-stop.png' % stage
+        try:
+            q.write_png(os.path.join(self.dir, name), scr)
+        except (OSError, ValueError):
+            return None
+        return name
+
+    def graphical_stop(self, stage, scr, shot):
+        details = {'code': None}
+        try:
+            details = offline.stop_details(offline.ocr_rows(q.png_bytes(scr))) or details
+        except (OSError, ValueError, subprocess.SubprocessError):
+            details['ocr'] = 'unavailable'
+        self.record_stop(stage, details, graphical=True, shot=shot)
+
+    def record_stop(self, stage, details, **fields):
+        tag = 'stage%d' % stage
+        self.result.setdefault('stops', []).append(dict(stage=stage, **details, **fields))
+        code = details['code']
+        why = 'a STOP screen' + (' (' + code + ')' if code else '')
+        if code == 'c000026c':
+            why += ' (issue 0044)'
+            self.result['issue_0044_stop_c000026c'] = True
+        self.result[tag] = 'FAIL'
+        self.result[tag + '_why'] = why
+        self.step('stop-screen-' + tag, code=code, **fields)
+
     def prepare(self):
         a = self.a
-        self.choices = []
-        oem = os.path.join(a.oem_from, 'txtsetup.oem') if a.oem_from else None
-        if oem and os.path.exists(oem):
-            with open(oem, 'r', errors='replace') as f:
-                self.choices = f6.oem_choices(f.read())
+        self.target = getattr(a, 'target', 'usb')
+        self.owned_disks = []
+        xp64_stage3 = a.guest == 'xp64' and getattr(a, 'stage3', False)
+        try:
+            oem = floppy.get(a.floppy, 'txtsetup.oem')
+        except KeyError:
+            raise SystemExit('the floppy has no txtsetup.oem') from None
+        if a.oem_from:
+            try:
+                with open(os.path.join(a.oem_from, 'txtsetup.oem'), 'rb') as f:
+                    package_oem = f.read()
+            except OSError as exc:
+                raise SystemExit('cannot read --oem-from txtsetup.oem: %s' % exc) from None
+            if package_oem != oem:
+                raise SystemExit('--oem-from txtsetup.oem differs from the floppy')
+        self.choices = f6.oem_choices(oem.decode('ascii'))
         self.want = f6.resolve_choice(self.choices, a.choice)
         if os.path.exists(self.dir):
             raise SystemExit('%s exists: give a new --work' % self.dir)
+        try:
+            driver = floppy.get(a.floppy, 'rdcuxhci.sys')
+        except KeyError:
+            driver = b''
+        flavour = 'unknown'
+        if b'RDCUXHCI_FLAVOUR_QEMU' in driver:
+            flavour = 'qemu'
+        elif b'RDCUXHCI_FLAVOUR_RELEASE' in driver:
+            flavour = 'release'
+        if not a.stage3:
+            if self.target == 'ide':
+                raise SystemExit('--target ide requires --stage3')
+            if a.judge == 'offline':
+                raise SystemExit('--judge offline needs --stage3')
+            if flavour != 'qemu':
+                raise SystemExit('a floppy without the qemu flavour marker requires --stage3')
+        # The judge also determines the keyboard path, so select it before boot.
+        trace_leg = a.leg in ('persist', 'replug')
+        if trace_leg and flavour != 'qemu':
+            raise SystemExit('--leg persist or replug requires a qemu-flavour floppy')
+        self.offline_mode = a.stage3 and not trace_leg and (
+            a.judge == 'offline' or self.target == 'ide' or flavour != 'qemu')
+        if self.offline_mode:
+            if not xp64_stage3 and not a.choice:
+                raise SystemExit('x86 offline runs require --choice')
+            self.seven_zip = offline.find_seven_zip()
+            if not self.seven_zip:
+                raise SystemExit('offline runs require 7z.exe on PATH or at ' + offline.SEVEN_ZIP)
         os.makedirs(self.dir)
         self.log = open(os.path.join(self.dir, 'host.log'), 'a')
-        self.disk = os.path.join(self.dir, 'usbdisk.qcow2')
-        subprocess.run([self.qimg, 'create', '-f', 'qcow2', self.disk, '%dM' % a.usb_mb],
-                       check=True, capture_output=True)
-        self.note('USB disk: empty, %d MB' % a.usb_mb)
         self.floppy = os.path.join(self.dir, 'f6.img')
         shutil.copyfile(a.floppy, self.floppy)
+        mb = a.ide_mb if self.target == 'ide' else a.usb_mb
+        self.disk = os.path.join(self.dir, self.target + 'disk.qcow2')
+        self.owned_disks.append(self.disk)
+        self.result.update(target=self.target, target_mb=mb, target_disk=os.path.basename(self.disk),
+                           choice=a.choice, choice_description=self.want, choice_loaded=False, floppy_flavour=flavour,
+                           floppy_rdcuxhci_sha256=hashlib.sha256(driver).hexdigest() if driver else None,
+                           ps2_after_cd=0, usb_keys_after_cd=0, stops=[])
+        if xp64_stage3:
+            self.result['xp64_ps2'] = {'issue': '0038', 'keyboard': 'QEMU PS/2 send-key',
+                                      'unsigned_driver_answers': 0, 'product_key_presses': 0,
+                                      'logon_presses': 0}
+        subprocess.run([self.qimg, 'create', '-f', 'qcow2', self.disk, '%dM' % mb],
+                       check=True, capture_output=True, creationflags=offline.NO_WINDOW)
+        self.note('%s disk: empty, %d MB' % (self.target.upper(), mb))
+        if self.target == 'ide':
+            sdir = os.path.join(self.dir, 'stickfiles')
+            os.makedirs(sdir)
+            with open(os.path.join(sdir, f6.TOKEN_FILE), 'w', newline='\r\n') as f:
+                f.write('RDCUF6-' + secrets.token_hex(8).upper() + '\n')
+            self.ide_stick = os.path.join(self.dir, 'stick.qcow2')
+            self.owned_disks.append(self.ide_stick)
+            q.make_fat_image(self.qimg, sdir, self.ide_stick)
+            self.note('USB stick: root port 4, holding ' + f6.TOKEN_FILE)
         self.result.update(floppy_sha256=q.sha256_file(self.floppy), cd=os.path.basename(a.cd),
                            qemu=q.qemu_version(self.qemu), usb_mb=a.usb_mb, mode='install',
                            cd_sha256=q.sha256_file(a.cd) if a.hash_cd else 'not computed', base=None)
@@ -462,12 +637,27 @@ class Install(f6.Run):
                 with open(os.path.join(sdir, 'RDCU.TXT'), 'w') as f:
                     f.write('rdcu replug stick\n')
                 self.stick = os.path.join(self.dir, 'stick.qcow2')
+                self.owned_disks.append(self.stick)
                 q.make_fat_image(self.qimg, sdir, self.stick)
                 shutil.rmtree(sdir)
 
+    def disk_args(self, boot):
+        if self.target == 'ide':
+            return [
+                '-drive', 'file=%s,format=qcow2,if=none,id=ided' % self.disk,
+                '-device', 'ide-hd,bus=ide.0,unit=0,drive=ided' + (',bootindex=1' if boot else ''),
+                '-drive', 'file=%s,format=qcow2,if=none,id=stick' % self.ide_stick,
+                '-device', 'usb-storage,bus=xhci.0,port=4,id=ustick,drive=stick',
+            ]
+        return [
+            '-drive', 'file=%s,format=qcow2,if=none,id=usbd' % self.disk,
+            '-device', 'usb-storage,bus=xhci.0,port=4,drive=usbd,id=ustick,removable=off'
+            + (',bootindex=1' if boot else ''),
+        ]
+
     def args(self):
         p = self.p
-        # Stage 1: CD first, the floppy in A:, the only disk on the controller.
+        # Stage 1: CD first, with the F6 floppy in A:.
         return p['hw'] + [
             '-display', 'none', '-vga', 'none', '-device', '%s,id=%s' % (p['vga'], DISPLAY),
             '-rtc', 'base=localtime', '-net', 'none', '-no-reboot',
@@ -476,8 +666,7 @@ class Install(f6.Run):
             '-drive', 'file=%s,format=raw,if=floppy,index=0' % self.floppy,
             '-device', 'qemu-xhci,id=xhci,p2=4,p3=4',
             '-device', 'usb-kbd,bus=xhci.0,port=1,display=%s,id=ukbd' % DISPLAY,
-            '-drive', 'file=%s,format=qcow2,if=none,id=usbd' % self.disk,
-            '-device', 'usb-storage,bus=xhci.0,port=4,drive=usbd,id=ustick,removable=off',
+        ] + self.disk_args(False) + [
             '-chardev', 'file,id=dbg,path=%s' % os.path.join(self.dir, 'e9.log'),
             '-device', 'isa-debugcon,iobase=0xe9,chardev=dbg',
             '-boot', 'order=dc',
@@ -492,20 +681,14 @@ class Install(f6.Run):
             '-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.port,
             '-device', 'qemu-xhci,id=xhci,p2=4,p3=4',
             '-device', 'usb-kbd,bus=xhci.0,port=1,display=%s,id=ukbd' % DISPLAY,
-            '-drive', 'file=%s,format=qcow2,if=none,id=usbd' % self.disk,
-            '-device', 'usb-storage,bus=xhci.0,port=4,drive=usbd,id=ustick,removable=off,bootindex=1',
+        ] + self.disk_args(True) + [
             '-chardev', 'file,id=dbg,path=%s' % os.path.join(self.dir, 'e9-stage2.log'),
             '-device', 'isa-debugcon,iobase=0xe9,chardev=dbg',
         ]
 
     def args_s(self, stage):
-        """--stage3's sessions from the disk: stage 2 (graphical Setup, the
-        CD attached for the files it copies), 3 and 4. Each also has its
-        serial port in a file (the logon's lines), the VNC server the
-        screens are read from (rfb.py; the QMP port's next one), and stays
-        stopped at the guest's own shutdown or restart (-no-shutdown with
-        -no-reboot), so that the SHUTDOWN event's reason is read before
-        QEMU is quit. Replug's second stick is added from QMP (replug)."""
+        """Stages 2, 3 and 4 boot from the disk with the CD attached, never
+        as a boot device."""
         p = self.p
         args = p['hw'] + [
             '-display', 'none', '-vga', 'none', '-device', '%s,id=%s' % (p['vga'], DISPLAY),
@@ -515,13 +698,13 @@ class Install(f6.Run):
             '-serial', 'file:%s' % os.path.join(self.dir, 'serial-stage%d.log' % stage),
             '-device', 'qemu-xhci,id=xhci,p2=4,p3=4',
             '-device', 'usb-kbd,bus=xhci.0,port=1,display=%s,id=ukbd' % DISPLAY,
-            '-drive', 'file=%s,format=qcow2,if=none,id=usbd' % self.disk,
-            '-device', 'usb-storage,bus=xhci.0,port=4,drive=usbd,id=ustick,removable=off,bootindex=1',
+        ] + self.disk_args(True) + [
             '-chardev', 'file,id=dbg,path=%s' % os.path.join(self.dir, 'e9-stage%d.log' % stage),
             '-device', 'isa-debugcon,iobase=0xe9,chardev=dbg',
         ]
-        if stage == 2:
-            args += ['-drive', 'file=%s,media=cdrom,if=ide,index=2,readonly=on' % os.path.abspath(self.a.cd)]
+        # The CD stays in its drive, as a user leaves it: Windows 2000 SP3's graphical
+        # Setup goes on after a restart and asks for its files again.
+        args += ['-drive', 'file=%s,media=cdrom,if=ide,index=2,readonly=on' % os.path.abspath(self.a.cd)]
         return args
 
     def session(self, stage, loop):
@@ -529,7 +712,7 @@ class Install(f6.Run):
         loop; True when the stage passed."""
         time.sleep(3)
         self.proc = q.start_qemu(self.qemu, self.args_s(stage), self.dir, 'stage%d' % stage, self.port)
-        self.note('stage %d: QEMU started from the USB disk, pid %d' % (stage, self.proc.pid))
+        self.note('stage %d: QEMU started from the %s disk, pid %d' % (stage, self.target.upper(), self.proc.pid))
         try:
             self.g = EvQmp(self.port, timeout=60)
             loop(stage)
@@ -543,6 +726,63 @@ class Install(f6.Run):
 
     # -- the run
     def go(self):
+        try:
+            return self.install()
+        finally:
+            if self.offline_mode and 'qcow2_cleanup' not in self.result:
+                self.clean_disks()
+
+    def clean_disks(self):
+        deleted, errors = [], []
+        for path in getattr(self, 'owned_disks', []):
+            try:
+                os.remove(path)
+                deleted.append(os.path.basename(path))
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                errors.append(str(exc))
+        return dict(deleted=deleted, errors=errors)
+
+    def offline_result(self):
+        r = self.result
+        r['judge'] = 'offline'
+        r['usb_keyboard'] = dict(ps2_keys_after_cd=r.get('ps2_after_cd', 0),
+                                 usb_keys_after_cd=r.get('usb_keys_after_cd', 0),
+                                 text_setup_advanced=r.get('stage1') == 'PASS',
+                                 after_cd='USB' if not r.get('ps2_after_cd') else 'USB and PS/2')
+        reasons = []
+        if not r.get('choice_loaded'):
+            reasons.append('the requested F6 choice was not confirmed by the load-support screen')
+        xp64 = self.a.guest == 'xp64' and self.target == 'ide'
+        ps2 = r.get(self.a.guest + '_ps2', {}) if xp64 or self.a.guest == 'xp' else {}
+        expected_ps2 = sum(ps2.get(name, 0) for name in (
+            'unsigned_driver_answers', 'product_key_presses', 'logon_presses'))
+        if r.get('ps2_after_cd', 0) != expected_ps2:
+            reasons.append('unexpected PS/2 input was used after the CD prompt')
+        if not r.get('usb_keys_after_cd'):
+            reasons.append('no USB input was sent after the CD prompt')
+        if r.get('stops'):
+            reasons.append('a STOP screen was seen')
+        desktop = r.get('stage3_desktop', False)
+        shutdown = r.get('stage3_end') in ('guest-shutdown', 'safe-to-turn-off')
+        r['orderly_shutdown'] = shutdown
+        r['booted_from_target_to_desktop'] = desktop
+        r['booted_from_usb_to_desktop'] = self.target == 'usb' and desktop
+        if desktop and shutdown:
+            r['offline'] = offline.disk_evidence(self.qimg, self.disk, self.dir, r['floppy_rdcuxhci_sha256'],
+                                                 seven_zip=self.seven_zip, guest=self.a.guest)
+            reasons.extend(r['offline']['reasons'])
+        else:
+            reasons.append('offline disk reading requires a stage 3 desktop and orderly shutdown')
+        r['qcow2_cleanup'] = self.clean_disks()
+        reasons.extend('qcow2 cleanup failed: ' + error for error in r['qcow2_cleanup']['errors'])
+        r['offline_reasons'] = reasons
+        if not reasons:
+            return 'PASS'
+        return 'FAIL' if (desktop and shutdown) or r.get('stops') else 'NOT READ'
+
+    def install(self):
         self.prepare()
         code = 1
         stage3 = getattr(self.a, 'stage3', False)
@@ -565,7 +805,7 @@ class Install(f6.Run):
             elif ok:
                 time.sleep(3)
                 self.proc = q.start_qemu(self.qemu, self.args2(), self.dir, 'stage2', self.port)
-                self.note('stage 2: QEMU started from the USB disk, pid %d' % self.proc.pid)
+                self.note('stage 2: QEMU started from the %s disk, pid %d' % (self.target.upper(), self.proc.pid))
                 try:
                     self.g = ntvm.Qmp(self.port, timeout=60)
                     self.loop2()
@@ -576,35 +816,53 @@ class Install(f6.Run):
                         pass
                     q.stop_qemu(self.proc, self.port)
         finally:
-            for name in ('e9.log', 'e9-stage2.log', 'e9-stage3.log', 'e9-stage4.log'):
+            r = self.result
+            stage_traces = {'stage1': 'e9.log', 'stage2': 'e9-stage2.log',
+                            'stage3': 'e9-stage3.log', 'stage4': 'e9-stage4.log'}
+            available = set()
+            for name in stage_traces.values():
                 e9 = os.path.join(self.dir, name)
                 if os.path.exists(e9):
-                    with open(e9, 'rb') as f:
-                        lines = f.read().decode('ascii', 'replace').splitlines()
+                    raw = f6.read_output(self.dir, name)
+                    if raw.strip():
+                        available.add(name)
+                    lines = raw.splitlines()
                     bad = f6.e9_flagged(lines)
-                    self.result[name[:-4] + '_lines'] = len(lines)
-                    self.result[name[:-4] + '_flagged_count'] = len(bad)
-                    self.result[name[:-4] + '_flagged'] = bad[:50]
-            r = self.result
-            if not stage3:
-                r['verdict'] = 'PASS' if r.get('stage1') == 'PASS' and r.get('stage2') == 'PASS' else (
-                    'FAIL' if 'FAIL' in (r.get('stage1'), r.get('stage2')) else 'NOT READ')
-                stages = 'stage 1 %s, stage 2 %s' % (r.get('stage1'), r.get('stage2'))
+                    r[name[:-4] + '_lines'] = len(lines)
+                    r[name[:-4] + '_flagged_count'] = len(bad)
+                    r[name[:-4] + '_flagged'] = bad[:50]
+            if self.offline_mode:
+                names = ['stage1', 'stage2', 'stage3']
+                r['offline_verdict'] = self.offline_result()
+                r['verdict'] = overall([r.get(n, 'NOT READ') for n in names], [r['offline_verdict']])
+                stages = ', '.join('%s %s' % (n, r.get(n, 'NOT READ')) for n in names)
+                stages += ', offline %s' % r['offline_verdict']
             else:
-                names = ['stage1', 'stage2', 'stage3'] + (['stage4'] if self.a.leg in ('persist', 'replug') else [])
+                names = ['stage1', 'stage2']
+                if stage3:
+                    names.append('stage3')
+                    if self.a.leg in ('persist', 'replug'):
+                        names.append('stage4')
+                missing = [stage_traces[n] for n in names if n in r and stage_traces[n] not in available]
+                r['judge'] = 'trace'
+                r['missing_traces'] = missing
                 judged = []
-                r['ustor'] = []
-                for trace, judge in leg_judges(self.a.leg):
-                    p = os.path.join(self.dir, trace)
-                    if os.path.exists(p):
-                        v, why = ustor_check.JUDGES[judge](ustor_check.read([p]))
-                    else:
-                        v, why = 'NOT READ', ['no %s' % trace]
-                    r['ustor'].append(dict(trace=trace, judge=judge, verdict=v, reasons=why))
-                    judged.append(v)
+                stages = ', '.join('%s %s' % (n, r.get(n, 'NOT READ')) for n in names)
+                if stage3:
+                    r['ustor'] = []
+                    for trace, judge in leg_judges(self.a.leg):
+                        if trace in available:
+                            p = os.path.join(self.dir, trace)
+                            v, why = ustor_check.JUDGES[judge](ustor_check.read([p]))
+                        else:
+                            v, why = 'NOT READ', ['missing or empty %s' % trace]
+                        r['ustor'].append(dict(trace=trace, judge=judge, verdict=v, reasons=why))
+                        judged.append(v)
+                    stages += ', trace judges %s' % (' '.join(judged) or 'none')
+                if missing:
+                    judged.append('NOT READ')
+                    stages += ', missing or empty traces: %s' % ', '.join(missing)
                 r['verdict'] = overall([r.get(n, 'NOT READ') for n in names], judged)
-                stages = ', '.join('%s %s' % (n, r.get(n)) for n in names) + \
-                    ', trace judges %s' % (' '.join(judged) or 'none')
             with open(os.path.join(self.dir, 'result.json'), 'w') as f:
                 json.dump(r, f, indent=1)
             self.note('VERDICT %s (%s)' % (r['verdict'], stages))
@@ -620,6 +878,7 @@ class Install(f6.Run):
         f6_sent = False
         boot_key = 0
         moves = 0
+        partition_moves = 0
         seen = set()
         copying_since = None
         phases = []
@@ -640,7 +899,7 @@ class Install(f6.Run):
             t = time.time()
             while self.proc.poll() is None and time.time() - t < 15:
                 time.sleep(1)
-            if self.proc.poll() is not None:
+            if self.proc.poll() == 0:
                 self.step('text-mode-restarted', phases=phases, seconds=round(time.time() - t0))
                 self.result['copy_seconds'] = round(time.time() - copying_since) if copying_since else None
                 self.result['stage1'] = 'PASS'
@@ -675,13 +934,13 @@ class Install(f6.Run):
                 if install_screen(rows) not in ('copying',) or once('copying-kept'):
                     self.keep(rows)
             stale = time.time() - same_since
-            if f6.has(rows, ['STOP:']) or f6.has(rows, ['*** STOP']):
-                self.step('stop-screen', rows=[r for r in rows if r.strip()][:12])
-                self.result['stage1'] = 'FAIL'
+            stop = offline.stop_details(rows)
+            if stop:
+                self.record_stop(1, stop, rows=[r for r in rows if r.strip()][:12])
                 return False
             if f6.has(rows, ['Press any key to boot from CD']) and boot_key < 3 and not f6_sent:
                 boot_key += 1
-                self.ps2('ret')
+                super().ps2('ret')
                 self.step('boot-from-cd', key='ps2 ret')
                 time.sleep(2)
                 continue
@@ -738,6 +997,9 @@ class Install(f6.Run):
                     self.usb(['ret'])
                     self.step('load-support', listed=listed, key='usb ret')
                     self.result['loaded'] = listed
+                    if self.want is not None and f6.choice_rows(listed, [self.want])[self.want] is not None:
+                        self.result['choice_loaded'] = any(step['what'] == 'choice' and step['wanted'] == self.want
+                                                           for step in self.result['steps'])
                     same_since = time.time()
                 time.sleep(2)
                 continue
@@ -775,12 +1037,26 @@ class Install(f6.Run):
                     if not other:
                         self.result['stage1'] = 'FAIL'
                         return False
+                    if self.target == 'usb':
+                        self.usb(['ret'])
+                        self.step('install-on-listed', key='usb ret (the highlighted unpartitioned space)')
+                        same_since = time.time()
+                elif self.target == 'usb' and stale > 60:
                     self.usb(['ret'])
-                    self.step('install-on-listed', key='usb ret (the highlighted unpartitioned space)')
                     same_since = time.time()
-                elif stale > 60:
-                    self.usb(['ret'])
-                    same_since = time.time()
+                if self.target == 'ide':
+                    if 'ide-entered' not in seen or stale > 60:
+                        key, row = ide_partition_action(cells)
+                        if key is None or partition_moves >= 12:
+                            self.result.update(stage1='FAIL', stage1_why='cannot select the IDE unpartitioned space')
+                            return False
+                        self.usb([key])
+                        self.step('ide-partition-select', key='usb ' + key, target_row=rows[row].strip(),
+                                  highlighted=[rows[i].strip() for i in f6.selected_rows(cells)])
+                        if key == 'ret':
+                            seen.add('ide-entered')
+                        partition_moves += 1
+                        same_since = time.time()
                 time.sleep(2)
                 continue
             if kind == 'format':
@@ -860,11 +1136,10 @@ class Install(f6.Run):
                 rows = f6.rows_text(self.read())
             except (RuntimeError, OSError):
                 rows = []
-            if f6.has(rows, ['STOP:']) or f6.has(rows, ['*** STOP']):
+            stop = offline.stop_details(rows)
+            if stop:
                 self.keep(rows)
-                self.step('stop-screen-stage2', rows=[r for r in rows if r.strip()][:12])
-                self.result['stage2'] = 'FAIL'
-                self.result['stage2_why'] = 'a STOP screen'
+                self.record_stop(2, stop, rows=[r for r in rows if r.strip()][:12])
                 return
             n += 1
             if n % 6 == 0:
@@ -885,10 +1160,7 @@ class Install(f6.Run):
                     digests.append(scr.digest())
                     name = keep_dump(self.dir, n // 6, ppm, scr)
                     if stop_blue(scr):
-                        self.step('stop-screen-stage2', graphical=True, shot=name)
-                        self.result['stage2'] = 'FAIL'
-                        self.result['stage2_why'] = ('a STOP screen (graphics mode; its code, read by eye, '
-                                                     'is in %s)' % name)
+                        self.graphical_stop(2, scr, name)
                         return
             time.sleep(5)
         lines = 0
@@ -927,29 +1199,53 @@ class Install(f6.Run):
             return None
         return self.g.shutdown_reason() or st.get('status')
 
-    def type_key(self, attempt):
-        """One try at the product key page (KEY_TRIES), from the PS/2
-        keyboard. The key is read here and goes nowhere but the key
-        presses; only the count of its characters is recorded."""
+    def type_key(self, attempt, xp_fallback=False):
+        """One try at the product key page. The key is passed
+        only to the input path. Only the character count is recorded."""
         chars = [c for c in read_key(self.a.keys, self.a.key_image) if c.isalnum()]
         n = len(chars)
+        xp64 = self.a.guest == 'xp64'
+        xp = self.a.guest == 'xp'
+        usb = (xp and not xp_fallback) or (not (xp or xp64) and self.offline_mode)
         try:
-            for k in key_presses(attempt, chars):
-                self.g.hmp('sendkey %s' % k)
-                time.sleep(0.15)
+            keys = key_presses(attempt, chars, xp or xp64)
+            if xp64 or xp_fallback:
+                for k in keys:
+                    self.xp_setup_ps2(k, 'product_key_presses')
+                    time.sleep(0.15)
+            elif usb:
+                self.usb(keys)
+            else:
+                for k in keys:
+                    self.result['ps2_after_cd'] += 1
+                    self.g.hmp('sendkey %s' % k)
+                    time.sleep(0.15)
+        except (OSError, RuntimeError, ValueError):
+            raise RuntimeError('product-key input failed') from None
         finally:
-            chars = None
-        self.step('product-key', attempt=attempt + 1, characters=n)
+            chars = keys = None
+        keyboard = 'usb' if usb else 'ps2'
+        if xp:
+            self.result['product_key_keyboard'] = keyboard
+        self.step('product-key', attempt=attempt + 1, characters=n, keyboard=keyboard)
 
     def loop_setup(self, stage):
         """Graphical Setup's session (stage 2 under --stage3), until the
         guest restarts by itself. A screen every 10 s, read into memory;
         until the key is first typed one in three is kept as
         stage2-NNN.png, after it none is written. A STOP screen (by its
-        colour, stop_blue) fails the stage. A screen that has not changed,
-        but for a caret (caret_only), for --key-static seconds is taken to be the product key page: a
-        try of KEY_TRIES, at most three."""
+        colour, stop_blue) fails the stage. XP recognizes Setup prompts
+        by OCR. On Windows 2000, a screen that has not changed for
+        --key-static seconds, but for a caret, is taken to be the key page.
+        The rig tries the product key at most three times."""
         a = self.a
+        xp64 = a.guest == 'xp64'
+        xp = a.guest == 'xp'
+        if xp:
+            self.result.update(usb_key_failed=False, xp_ps2=dict(
+                unsigned_driver_answers=0, product_key_presses=0))
+        xp_key_ref = unsigned_ref = key_message_ref = None
+        usb_key_misses = key_message_usb_answers = 0
         t0 = time.time()
         self.result['stage2'] = 'NOT READ'
         unread = []
@@ -957,6 +1253,8 @@ class Install(f6.Run):
         keep = True
         ref = None
         same_since = time.time()
+        last_prompt = screen_prompt = prompt_frame = None
+        next_answer = 0
         n = 0
         reason = None
         while time.time() - t0 < a.setup_minutes * 60:
@@ -970,9 +1268,7 @@ class Install(f6.Run):
                 unread.append('screen %d: %s' % (n, e))
                 scr = None
             if scr is not None:
-                # Still: the screen as it was when it last changed, but for
-                # a blinking caret (caret_only).
-                if ref is None or not caret_only(ref, scr):
+                if not (xp or xp64) and (ref is None or not caret_only(ref, scr)):
                     ref = scr
                     same_since = time.time()
                 if keep and n % 3 == 1:
@@ -984,12 +1280,67 @@ class Install(f6.Run):
                 else:
                     name = None
                 if stop_blue(scr):
-                    self.step('stop-screen-stage2', graphical=True, shot=name)
-                    self.result['stage2'] = 'FAIL'
-                    self.result['stage2_why'] = 'a STOP screen (its code, read by eye, in %s)' % (
-                        name or 'no kept screen: the key had been typed')
+                    if keep and name is None:
+                        name = self.keep_stop_frame(stage, scr)
+                    self.graphical_stop(stage, scr, name)
                     return
-                if time.time() - same_since >= a.key_static and tries < len(KEY_TRIES):
+                if xp or xp64:
+                    try:
+                        rows = offline.ocr_rows(q.png_bytes(scr))
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        unread.append('screen %d: OCR failed' % n)
+                        rows = []
+                    prompt = xp_setup_prompt(rows)
+                    if prompt:
+                        screen_prompt, prompt_frame = prompt, scr
+                    elif screen_prompt and xp_setup_advanced(rows) and not caret_only(prompt_frame, scr):
+                        # Partial OCR can read the Setup heading while missing the prompt.
+                        screen_prompt = prompt_frame = None
+                    if key_message_ref is not None and (
+                            prompt not in (None, 'product-key-message') or not caret_only(key_message_ref, scr)):
+                        key_message_ref = None
+                        key_message_usb_answers = 0
+                    if xp_key_ref is not None and not caret_only(xp_key_ref, scr):
+                        xp_key_ref = None
+                    if unsigned_ref is not None and not caret_only(unsigned_ref, scr):
+                        unsigned_ref = None
+                    now = time.monotonic()
+                    # An OCR miss on XP SP3 should not rearm a pending answer.
+                    if (not xp or prompt is not None) and (prompt != last_prompt or now >= next_answer):
+                        last_prompt, next_answer = prompt, now + 30
+                        if prompt == 'unsigned-driver':
+                            if xp64 or unsigned_ref is not None:
+                                self.xp_setup_ps2('alt-c', 'unsigned_driver_answers')
+                                self.step('unsigned-driver-answer', issue='0038', keyboard='ps2', key='alt-c',
+                                          count=self.result[a.guest + '_ps2']['unsigned_driver_answers'])
+                            else:
+                                self.usb(['alt-c'])
+                                self.step('unsigned-driver-answer', issue='0038', keyboard='usb', key='alt-c')
+                                unsigned_ref = scr
+                        elif prompt == 'product-key-message' and (xp or tries < len(XP_SETUP_KEY_TRIES)):
+                            use_ps2 = xp64 or key_message_usb_answers >= XP_USB_KEY_ATTEMPTS
+                            if use_ps2:
+                                if xp:
+                                    self.result.update(usb_key_failed=True, usb_key_failed_reason=(
+                                        'Two USB Enter answers left the same product-key message open.'))
+                                self.xp_setup_ps2('ret', 'product_key_presses')
+                            else:
+                                self.usb(['ret'])
+                                key_message_ref = scr
+                                key_message_usb_answers += 1
+                            self.step('product-key-message', keyboard='ps2' if use_ps2 else 'usb', key='ret')
+                        elif prompt == 'product-key' and tries < len(XP_SETUP_KEY_TRIES):
+                            keep = False
+                            if xp:
+                                empty = xp_key_fields_empty(scr)
+                                usb_key_misses = usb_key_misses + 1 if xp_key_ref is not None and empty else 0
+                                xp_key_ref = scr if empty else None
+                                if usb_key_misses == XP_USB_KEY_ATTEMPTS:
+                                    self.result.update(usb_key_failed=True, usb_key_failed_reason=(
+                                        'Two USB attempts left the same product-key page with empty fields.'))
+                            self.type_key(tries, xp_fallback=usb_key_misses == XP_USB_KEY_ATTEMPTS)
+                            tries += 1
+                elif time.time() - same_since >= a.key_static and tries < len(KEY_TRIES):
                     keep = False
                     self.type_key(tries)
                     tries += 1
@@ -998,15 +1349,15 @@ class Install(f6.Run):
         self.result['stage2_seconds'] = round(time.time() - t0)
         self.result['stage2_key_tries'] = tries
         self.result['stage2_end'] = reason
-        e9 = os.path.join(self.dir, 'e9-stage2.log')
-        traced = False
-        if os.path.exists(e9):
-            with open(e9, 'rb') as f:
-                traced = b'rdcuxhci' in f.read()
+        trace = f6.read_output(self.dir, 'e9-stage2.log')
+        traced = 'rdcuxhci' in trace
         self.result['stage2_trace_names_driver'] = traced
+        screens_read = n - len(unread)
+        self.result['stage2_screens_read'] = screens_read
         self.step('stage2-read', seconds=self.result['stage2_seconds'], end=reason, key_tries=tries,
-                  screens_unread=unread[:20])
-        verdict, why = setup_verdict(reason == 'guest-reset', reason, len(unread), traced)
+                  screens_read=screens_read, screens_unread=unread[:20])
+        verdict, why = setup_verdict(reason == 'guest-reset', reason, len(unread), traced or self.offline_mode,
+                                     screens_read=screens_read, blocking_prompt=screen_prompt)
         self.result['stage2'] = verdict
         if why:
             self.result['stage2_why'] = why
@@ -1078,10 +1429,23 @@ class Install(f6.Run):
                     except (OSError, ValueError):
                         name = None
                 if stop_blue(scr):
-                    self.step('stop-screen-' + tag, graphical=True, shot=name)
-                    self.result[tag] = 'FAIL'
-                    self.result[tag + '_why'] = 'a STOP screen (its code, read by eye, in %s)' % name
+                    self.graphical_stop(stage, scr, name or self.keep_stop_frame(stage, scr))
                     return
+                if self.offline_mode and a.guest == '2000' and downs:
+                    # Non-ACPI Windows can finish shutdown without powering off.
+                    try:
+                        rows = offline.ocr_rows(q.png_bytes(scr))
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        rows = []
+                    if re.search(r"it(?: is|'s) now safe to turn off your computer", ' '.join(rows), re.I):
+                        reason = 'safe-to-turn-off'
+                        shot = 'stage%d-safe-to-turn-off.png' % stage
+                        try:
+                            q.write_png(os.path.join(self.dir, shot), scr)
+                        except (OSError, ValueError):
+                            shot = None
+                        self.step('safe-to-turn-off', stage=stage, shot=shot)
+                        break
             text = ''
             if os.path.exists(serial):
                 with open(serial, 'rb') as f:
@@ -1091,9 +1455,13 @@ class Install(f6.Run):
                 self.step('desktop-' + tag, seconds=round(desktop_at - t0))
             if desktop_at is None:
                 if time.time() - t0 > 480 and time.time() - same_since > 60 and enters < 3:
-                    self.ps2('ret')
+                    if a.guest == 'xp64':
+                        self.xp_setup_ps2('ret', 'logon_presses')
+                    else:
+                        self.setup_key('ret')
                     enters += 1
-                    self.step('logon-enter', attempt=enters)
+                    self.step('logon-enter', attempt=enters,
+                              keyboard='usb' if self.offline_mode and a.guest != 'xp64' else 'ps2')
                     same_since = time.time()
             else:
                 if stage == 3 and a.leg == 'replug' and not plugged:
@@ -1101,11 +1469,11 @@ class Install(f6.Run):
                     self.replug()
                 since = time.time() - desktop_at
                 if a.guest == '2000' and since > 60 + 90 * downs and downs < 3:
-                    self.ps2('alt-f4')
+                    self.setup_key('alt-f4')
                     time.sleep(5)
-                    self.ps2('ret')
+                    self.setup_key('ret')
                     downs += 1
-                    self.step('shut-down-keys', attempt=downs)
+                    self.step('shut-down-keys', attempt=downs, keyboard='usb' if self.offline_mode else 'ps2')
                 elif a.guest != '2000' and since > 300 and downs == 0:
                     self.g.cmd('system_powerdown')
                     downs = 1
@@ -1115,24 +1483,35 @@ class Install(f6.Run):
         if os.path.exists(serial):
             with open(serial, 'rb') as f:
                 text = f.read().decode('ascii', 'replace')
+        desktop = desktop_at is not None or '[Version 5.' in text
+        screens_read = n - len(unread)
         self.result[tag + '_serial'] = [l.strip() for l in text.splitlines() if l.strip()][:40]
         self.result[tag + '_seconds'] = round(time.time() - t0)
         self.result[tag + '_end'] = reason
+        self.result[tag + '_desktop'] = desktop
+        self.result[tag + '_screens_read'] = screens_read
         self.step(tag + '-read', seconds=self.result[tag + '_seconds'], end=reason,
-                  desktop=desktop_at is not None, screens_unread=unread[:20])
-        verdict, why = desktop_verdict(desktop_at is not None, reason, len(unread))
+                  desktop=desktop, screens_read=screens_read, screens_unread=unread[:20])
+        judged_end = 'guest-shutdown' if reason == 'safe-to-turn-off' else reason
+        if self.offline_mode and reason == 'guest-reset':
+            judged_end = 'unexpected guest-reset'
+        verdict, why = desktop_verdict(desktop, judged_end, len(unread), screens_read=screens_read)
         self.result[tag] = verdict
         if why:
             self.result[tag + '_why'] = why
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--guest', required=True, choices=sorted(f6.PROFILES))
     ap.add_argument('--cd', required=True, help='the install CD, only read')
     ap.add_argument('--floppy', required=True, help='the F6 floppy image (copied into the run folder)')
-    ap.add_argument('--oem-from', help='the package folder whose txtsetup.oem names the choices')
-    ap.add_argument('--choice', help='the txtsetup.oem option to take')
+    ap.add_argument('--oem-from', help='optional package folder whose txtsetup.oem must match the floppy')
+    ap.add_argument('--choice', help='the txtsetup.oem option to take (required for x86 offline runs)')
+    ap.add_argument('--target', choices=('usb', 'ide'), default='usb', help='installation disk (default usb)')
+    ap.add_argument('--ide-mb', type=int, default=8192, help='size of the IDE disk (default 8192)')
+    ap.add_argument('--judge', choices=('auto', 'offline'), default='auto',
+                    help='offline image evidence, or select by target, floppy and leg before boot (default auto)')
     ap.add_argument('--usb-mb', type=int, default=4096, help='the size of the USB disk (default 4096)')
     ap.add_argument('--boot-minutes', type=int, default=8, help='how long stage 2 is read (default 8)')
     ap.add_argument('--work', required=True)
@@ -1150,20 +1529,41 @@ def main():
     ap.add_argument('--setup-minutes', type=int, default=150, help='graphical Setup\'s time (default 150)')
     ap.add_argument('--desktop-minutes', type=int, default=30, help='each later start\'s time (default 30)')
     ap.add_argument('--key-static', type=int, default=120,
-                    help='seconds of one unchanged screen taken as the product key page (default 120)')
-    a = ap.parse_args()
+                    help='Windows 2000: seconds of one unchanged screen taken as the product key page (default 120)')
+    a = ap.parse_args(argv)
+    if a.judge == 'offline':
+        if a.leg in ('persist', 'replug'):
+            ap.error('--judge offline cannot be used with --leg persist or replug')
+        if not a.stage3:
+            ap.error('--judge offline needs --stage3')
+    if a.stage3 and a.guest == 'xp64':
+        if a.target == 'usb':
+            ap.error('--stage3 with xp64 requires --target ide (record 0058, question 1253)')
+        if a.leg in ('persist', 'replug'):
+            ap.error('XP x64 IDE uses --leg f6 or none')
+        if a.choice is None:
+            a.choice = 'RDCUXHCI'
+        if a.choice != 'RDCUXHCI':
+            ap.error('XP x64 IDE uses --choice RDCUXHCI')
+        if a.key_image is None:
+            a.key_image = XP64_KEY_IMAGE
     if a.stage3 and not (a.keys and a.key_image):
         ap.error('--stage3 needs --keys and --key-image')
-    if a.stage3 and a.guest == 'xp64':
-        ap.error('--stage3 is for 2000 and 32-bit XP (record 0058, question 1253)')
     if a.stage3 and a.guest == '2000' and a.leg in ('persist', 'replug'):
         ap.error('Windows 2000 has no reg.exe or shutdown.exe: its leg is f6 or none')
+    if a.target == 'ide' and a.leg in ('persist', 'replug'):
+        ap.error('--target ide cannot be used with --leg persist or replug')
+    a.qemu = shutil.which(a.qemu) or a.qemu
     a.mode = 'install'
     a.base = None
     a.f6_key = 'usb'
     a.blank = None
     a.fat_blank = False
-    return Install(a).go()
+    return a
+
+
+def main():
+    return Install(parse_args()).go()
 
 
 if __name__ == '__main__':

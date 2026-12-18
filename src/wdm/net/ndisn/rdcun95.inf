@@ -2,6 +2,8 @@
 ; translator in rdc-winwdm, commit 905ac1928.
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
+; Setup places rdcun95.sys in SYSTEM, where DeviceVxDs finds it; an
+; install by hand needs it copied there first.
 
 [Version]
 Signature="$CHICAGO$"
@@ -34,22 +36,7 @@ HKR,Ndi\Install,ndis3,,Net.Ndis3
 HKR,,RdcUsbNetWaitSeconds,0x00000002,"30"
 
 [Net.Ndis3]
-CopyFiles=Net.CopyFiles
-
-[Net.CopyFiles]
-rdcun95.sys
-
-[SourceDisksNames]
-1=%DiskName%,,0000-0000
-
-[SourceDisksFiles]
-rdcun95.sys=1
-
-[DestinationDirs]
-DefaultDestDir=11
-Net.CopyFiles=11
 
 [Strings]
 RDC="Retro Driver Consortium"
-DiskName="RDC USB Driver Disk"
 NetDesc="USB4 and Thunderbolt Network (RDC)"

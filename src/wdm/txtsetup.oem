@@ -1,8 +1,11 @@
 # txtsetup.oem - the text-mode Setup driver description for rdcuxhci.sys,
 # the 32-bit package: Windows 2000 and 32-bit Windows XP (roadmap task 8.3;
-# design record 0001, sections 4.5 and 6.1). The base download uses this
-# template in BOOT\SETUP-NT\X86 and at the root of its X86 F6 image under
-# BOOT\IMAGES (design record 0002, section 9.8).
+# design record 0001, sections 4.5 and 6.1; task 8.14, question 2259). The
+# release download carries this file as nt-x86\txtsetup.oem, and at the
+# root of the floppy image rdc-usb-f6-2kxp-x86-<version>.img published
+# beside it (design records 0110 and 0012, amendments). Builds that carry
+# BOOT also use it in BOOT\SETUP-NT\X86 and BOOT\IMAGES (design record
+# 0002, section 9.8).
 #
 # At the start of text-mode Setup, press F6, then S at the "Setup could not
 # determine the type of one or more mass storage devices" screen, and give
@@ -39,9 +42,12 @@
 #
 # RDCUXW2K is the default (roadmap question 128; xHCI98's default is its
 # first option): with it a USB keyboard keeps working through graphical
-# Setup's Installing Devices on 2000 and XP, so this floppy is made with
-# the four files on it (scripts\make-f6-floppy.ps1 refuses this file
-# without -CdI386). RDCUXHCI, which never asks for disk d2, stays in the
+# Setup's Installing Devices on 2000 and XP. The release image is made
+# without the four files and with room for them (scripts\make-f6-floppy.ps1
+# -NoCdFiles); the user copies them from the CD to the floppy's root, and
+# Setup finds disk d2 there. scripts\make-f6-floppy.ps1 -CdI386 makes a
+# floppy with them from the user's own CD, and refuses this file with
+# neither switch. RDCUXHCI, which never asks for disk d2, stays in the
 # list.
 #
 # setupldr refuses a driver line without a service key, and setupdd makes

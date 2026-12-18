@@ -41,7 +41,7 @@ A Bulk-Only command is three transfers, one after the other: the command, the da
 
 ## Fix
 
-In automatic mode, EHCI uses the line when granted and connected, and UHCI and OHCI prefer polling. The driver's DPC collects completions from the interrupt, and the worker's poll stays as the fallback. See [design record 0023, section 13.11](../design/0023-rdcuehci-completions-in-the-interrupt-dpc.md#1311-the-default-by-controller-type-and-the-power-gate) and the [throughput test record](../testing/rdcuehci-interrupt-throughput.md).
+In automatic mode, EHCI, UHCI and OHCI use the line when granted and connected. The driver's DPC collects completions from the interrupt, and the worker's poll stays as the fallback. See [design record 0023, section 13.11](../design/0023-rdcuehci-completions-in-the-interrupt-dpc.md#1311-the-default-by-controller-type-and-the-power-gate) and the [throughput test record](../testing/rdcuehci-interrupt-throughput.md).
 
 ## Workaround
 

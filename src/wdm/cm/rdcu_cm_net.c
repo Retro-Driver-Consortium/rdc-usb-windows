@@ -2087,7 +2087,7 @@ static RDCU_U32 cmMboxWrite(volatile RDCU_U32 *field, RDCU_U32 value)
 /* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. VMM.H's Get_DDB
  * (0001:0146) takes EAX=0 and EDI=name, returning the DDB in ECX.
  * Use the private nonpaged dynalink thunk form of rdcu_cm_cfgmg.c. */
-static RDCU_MBOX *cmNetMboxGetBox(PUCHAR thunk)
+static RDCU_MBOX *cmNetMboxGetBox(PUCHAR thunk, BOOLEAN *ddbFound)
 {
     static const char name[] = RDCU_MBOX_DDB_NAME;
     const UCHAR *ddb;
@@ -2107,12 +2107,13 @@ static RDCU_MBOX *cmNetMboxGetBox(PUCHAR thunk)
         pop esi
         pop ebx
     }
+    *ddbFound = (BOOLEAN)(ddb != NULL);
     return ddb != NULL ? *(RDCU_MBOX * const *)(ddb + 0x2C) : NULL;
 }
 
 /* IRQL: PASSIVE_LEVEL on the NHI thread; no lock held. A completed
  * lookup can return no mailbox. Allocation failure leaves it pending. */
-static BOOLEAN cmNetMboxLookup(RDCU_MBOX **box)
+static BOOLEAN cmNetMboxLookup(RDCU_MBOX **box, BOOLEAN *ddbFound)
 {
     static const UCHAR code[] = {0xCD, 0x20, 0x46, 0x81, 0x01, 0x00, 0xC3, 0xCC};
     PUCHAR thunk;
@@ -2122,7 +2123,7 @@ static BOOLEAN cmNetMboxLookup(RDCU_MBOX **box)
         return FALSE;
     }
     RtlCopyMemory(thunk, code, sizeof(code));
-    *box = cmNetMboxGetBox(thunk);
+    *box = cmNetMboxGetBox(thunk, ddbFound);
     CmFree(thunk);
     return TRUE;
 }
@@ -2210,6 +2211,7 @@ static VOID cmNetMboxWork(PCM_NHI nhi)
     PCM_NET net;
     PCM_NETPDO pdo;
     RDCU_MBOX *box;
+    BOOLEAN ddbFound;
     RDCU_MBOX_SLOT *slot;
     XHCI_CM_NET_INTERFACE table;
     KIRQL irql;
@@ -2272,7 +2274,7 @@ static VOID cmNetMboxWork(PCM_NHI nhi)
             cmNetSinceMs(net->MailboxLookupTick) < CM_NET_MBOX_RETRY_MS) {
             return;
         }
-        if (!cmNetMboxLookup(&box)) {
+        if (!cmNetMboxLookup(&box, &ddbFound)) {
             net->MailboxLookupPending = TRUE;
             net->MailboxLookupTick = cmNetTick();
             if (!net->MailboxAllocLogged) {
@@ -2286,6 +2288,7 @@ static VOID cmNetMboxWork(PCM_NHI nhi)
         net->MailboxLookedUp = TRUE;
         if (net->MailboxSlot == NULL) {
             CmLogNote(nhi, "cm.net.mbox.none", net->Ordinal);
+            CmLogNote(nhi, "cm.net.mbox.why", cmMboxWhy(box, net->Ordinal, ddbFound));
         }
     }
     slot = net->MailboxSlot;

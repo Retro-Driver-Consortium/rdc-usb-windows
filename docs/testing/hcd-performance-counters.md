@@ -305,6 +305,32 @@ omitted that gate and returned 0 with all 175 Windows host legs passing.
 
 No guest or physical Windows 98 SE reading was made for this revision.
 
+## Own-client UAS map pump host checks (record 0268)
+
+The Windows host runner returned 0 for ten selected legs against the
+pinned core. MSVC 6.0 x86 passed `test_hcdmap` (3,128 checks),
+`test_hcdperf` (209), `test_snap` (56), `test_hcddrain` (193),
+`test_xhci_work` (110), `test_ext_eng` (12,139), `test_trset` (9,906),
+and `test_cls` (3,152). WDK 7.1 amd64 passed `test_xhci_work` (199)
+and `test_xhci_work_free` (195). No checks failed or were skipped.
+
+The WSL host mutation runner built five fixtures with 32-bit GCC
+against the pinned rdc-usb-core sources. All five originals passed.
+`test_hcdmap` passed 3,128 checks. Its scheduler and DMA fakes read
+the released DPC sequence with the setting off, mixed eligible and
+ordinary queues, local and remote grants, the eight-grant budget,
+quarantine, allocation refusal, bounce, and drain. All 19 altered
+copies compiled and failed an assertion. The six pump mutations
+covered a disabled setting, a foreign client, a non-UAS transport,
+a transfer read after the allocator, an ordinary next head, and
+an increment of the released inline counter by pump retirement.
+
+The unsigned x86 and amd64 WDM bus and Tree builds passed. The import
+check passed for both xHCI images, the x86 helper, and both Trees.
+Both Tree `/snaptest -selftest-hcdperf` runs passed, including a
+released v2 header and a header with the three appended pump words.
+This work made no emulator or real-machine readings.
+
 ## Reading bulk URB timing
 
 A data IN of 288 bytes or less (INQUIRY, READ CAPACITY, MODE SENSE,

@@ -15,6 +15,10 @@
     ((vmmVersion) == 0x040AUL && (major) == 4UL && (minor) == 10UL && \
      (build) != 0UL && (build) < 2222UL)
 
+/* Any IRQL, no lock. An unread 4.10 build could be first edition. */
+#define RdcuN5CopyReceives(serial, vmmVersion, build) \
+    ((serial) || ((vmmVersion) == 0x040AUL && (build) == 0UL))
+
 /* Any IRQL, no lock. Serialized registration has no attribute flags. */
 #define RdcuN5Attributes(serial, defaults) ((serial) ? 0UL : (defaults))
 
@@ -58,6 +62,8 @@ static int RdcuN5ParseVersion(const char *text, RDCU_N5_VERSION *version)
 }
 
 #if defined(_M_IX86) && defined(RDCU_READ_9X_VERSION)
+/* VMM dynalinks can change registers the compiler cannot see. Save the
+ * general registers and capture each result we use before restoring. */
 #if defined(RDCU_N5_READ_VMM_VERSION)
 /* IRQL: PASSIVE_LEVEL from MiniportInitialize, no locks held. VMM.INC
  * service 0 returns the VMM version in AH.AL (record 0267). */
@@ -69,6 +75,7 @@ static ULONG RdcuN5VmmVersion(VOID)
         return 0;
     }
     __asm {
+        pushad
         int 20h
         _emit 0x00
         _emit 0x00
@@ -76,6 +83,7 @@ static ULONG RdcuN5VmmVersion(VOID)
         _emit 0x00
         movzx eax, ax
         mov version, eax
+        popad
     }
     return version;
 }
@@ -99,6 +107,7 @@ static VOID RdcuRead9xVersion(RDCU_N5_VERSION *version, ULONG vmmVersion)
         return;
     }
     __asm {
+        pushad
         lea eax, key
         push eax
         push offset path
@@ -110,11 +119,13 @@ static VOID RdcuRead9xVersion(RDCU_N5_VERSION *version, ULONG vmmVersion)
         _emit 0x00
         add esp, 12
         mov result, eax
+        popad
     }
     if (result != 0) {
         return;
     }
     __asm {
+        pushad
         lea eax, bytes
         push eax
         lea eax, text
@@ -131,7 +142,10 @@ static VOID RdcuRead9xVersion(RDCU_N5_VERSION *version, ULONG vmmVersion)
         _emit 0x00
         add esp, 24
         mov result, eax
-
+        popad
+    }
+    __asm {
+        pushad
         push key
         int 20h
         _emit 0x49
@@ -139,6 +153,7 @@ static VOID RdcuRead9xVersion(RDCU_N5_VERSION *version, ULONG vmmVersion)
         _emit 0x01
         _emit 0x00
         add esp, 4
+        popad
     }
     if (result == 0 && valueType == REG_SZ && bytes < sizeof(text)) {
         text[bytes] = '\0';

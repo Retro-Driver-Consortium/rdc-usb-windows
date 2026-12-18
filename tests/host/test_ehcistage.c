@@ -15,7 +15,8 @@
 #define INST_INF_COUNT 6
 #define INF_BIT(k) (1U << (k))
 #define INST_STAGE_ALL (INF_BIT(INST_INF_COUNT) - 1U)
-#define INST_FIRST_WAIT_MS 60000
+#define INST_FIRST_WAIT_MS 60000UL
+#define INST_INSTALL_WAIT_MS 600000UL
 #define INST_BUSY_TRIES 3
 #define INST_PATH_CHARS 80
 #define INST_GROUP_OK 0
@@ -45,8 +46,8 @@ typedef struct {
 } DEVREC;
 
 static TEST_OPTS opts;
-/* These routes exercise interactive installation. */
-static int unjUnattended;
+static int unjUnattended, unjServiceContext;
+static unsigned long settleLimit;
 static DEVREC devs[INST_INF_COUNT];
 static int devCount;
 static struct { int Nt; } envNow;
@@ -148,7 +149,8 @@ static int devicepath_update(const char *dir)
 static int settle(unsigned long limit, unsigned long quiet,
                   unsigned long floor, int cancel)
 {
-    (void)limit; (void)quiet; (void)floor;
+    settleLimit = limit;
+    (void)quiet; (void)floor;
     return cancel ? firstSettle : 1;
 }
 static int settle_first_consent(void)
@@ -819,10 +821,29 @@ static void check_upgrade_headings(void)
            "9x upgrade with EHCI work", "both headings describe ordinary driver work");
 }
 
+static void check_finisher_wait(void)
+{
+    int mode;
+
+    for (mode = 0; mode < 3; mode++) {
+        reset(1);
+        unjUnattended = mode != 0;
+        inst_unj_set_service_context(mode == 2);
+        settleLimit = 0;
+        expect(nothing_pending() > 0 &&
+               settleLimit == (mode == 2 ? INST_INSTALL_WAIT_MS : INST_FIRST_WAIT_MS),
+               "first install wait", mode == 2 ? "finisher service needs ten minutes" :
+               mode == 1 ? "hand-started finisher needs one minute" : "Setup needs one minute");
+    }
+    unjUnattended = 0;
+    inst_unj_set_service_context(0);
+}
+
 int main(void)
 {
     int nt;
 
+    check_finisher_wait();
     for (nt = 0; nt <= 1; nt++) {
         check_modern(nt);
         check_old(nt, 0);

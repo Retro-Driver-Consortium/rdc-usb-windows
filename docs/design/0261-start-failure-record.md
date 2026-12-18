@@ -24,13 +24,27 @@ Every field is a little-endian 32-bit word at a fixed offset, read as bytes:
 | 20 | step (below) |
 | 24 | the start's `NTSTATUS` |
 | 28, 32 | the step's codes (below) |
-| 36, 40, 44 | the register window: raw address low and high, length |
+| 36, 40, 44 | the register window: address low and high, length. The address is raw except for EHCI's translated window refusal on VMM (record 0052, section 5.3). |
 | 48, 52 | the interrupt: raw level or line (for a message-signalled grant, the messages granted), translated vector; the grant as the raw descriptor gave it, whatever delivery the start then chose |
 | 56 | flags: window given, interrupt given, message-signalled, window is I/O ports, written by a test build |
 | 60 | failed starts in a row of this device object, from 1 |
 | 64 | the step's short name, 32 bytes of ASCII, NUL-padded |
 
 The steps: 0 cleared (the last start succeeded or the EHCI driver left a disabled controller type alone); 1 the bus driver below refused the start; 2 the driver refused it before using the controller (WINUSB's NT driver loaded on NT 3.1 to 4.0, design record 0061, the code its verdict; or an xHCI start when the controller was already started or its map pump was quarantined); 3 no resources; 4 no usable register window (`rdcuehci`: the code is its window check, `RdcuEhciPickWindow`, and the window recorded is the one it refused, if any); 5 no usable interrupt; 6 the interrupt delivery the settings ask for refused; 7 the registers not mapped; 8 no DMA adapter or memory; 9 the interrupt not connected; 10 the BIOS hand-off; 11 the controller's halt or reset; 12 capabilities or version refused; 13 another step of the controller's initialisation; 14 other (the code says where: the controller's thread, interrupt mode 4's first interrupt, the test build's `RdcUsbQemuStartFailLate`, more controllers than `rdcuehci` serves, its lock, its PCI function, its state's memory).
+
+| xHCI step | Detail | Evidence |
+|---|---|---|
+| 7 (map) | 8 (`RDCU_SFR_AT_BAR_HIGH`) | VMM cannot map the register window. The BAR fields hold the translated address if it is above 4 GB, otherwise the raw address. |
+| 14 (other) | 9 (`RDCU_SFR_AT_BRIDGE`) | An upstream bridge has Memory Space Enable clear, or Bus Master Enable clear and the driver could not set it and prove it set (design record 0271, section 4.1). Detail2 holds the PCI bus:device:function in its upper word (8:5:3 bits) and the Command register as last read in its lower word. On NT where the bridge cannot be written (more than one processor, or no proof of processor 0 alone), a failed core start that only lost DMA explains is recorded this way too, in place of the core's step (record 0271, section 4.1, "Where the bridge cannot be written"). |
+
+Both details use the version 2 layout. The Tree renders them from the
+common prefix, including when reading version 1. Host cases cover an
+unconnectable line in modes 0 through 2 on each Windows family, raw
+and translated high BARs on VMM, the legacy host's BME grant and its
+exclusion for message delivery, bridge refusals and the resume check.
+The host never sets Bus Master Enable itself; on a granting host the core
+sets it after HCRST (section 8 and record 0271).
+The [host test record](../testing/xhci-start-refusals.md) gives the results.
 
 For a refusal in the controller's initialisation, `rdcuxhci` takes the step from rdc-usb-core's own word of where the initialisation stopped, `XHCI_EXTENSION.InitStep` with `InitStatus` (rdc-usb-core's `xhci.h`): step 7 is the hand-off, 8 and 9 the halt and reset, 4 and 5 the capability checks (HCIVERSION among them), any other is "controller initialisation"; the two codes are those words. `rdcu_hcd_ctl.c` holds the record's copies of those numbers to the core's at compile time. `rdcuehci`'s controller start can fail inside a start Plug and Play saw succeed (its devnode runs with no root hub); that failure is recorded the same way, with the code the driver's own start answer.
 
@@ -64,4 +78,86 @@ Design record 0262 covers collecting each controller's Device Manager status, re
 - Driver paths on the host: `test_tr` compiles the xHCI controller door's failed-start check and early completion. `test_trlgx` compiles EHCI's start up to the slot join, `CoreAdd`, the failed-start door open and the registry record writer with synthetic kernel, PCI and core calls. It checks the interrupt grant on coexistence refusal and lower start failure, the other early start failures, all `CoreAdd` failure records, line and message grants, incomplete lists, and the disabled-type clear. The host does not run the later start and deferred worker, the IOCTL handlers after the xHCI check, or Windows Plug and Play, actual resource lists, registry access, door opens and log reads. Those need the driver on Windows.
 - Tree self-test: render an EHCI grant from a failure record and recognise the cleared state.
 - Builds: `rdcuxhci.sys` (x86 and amd64, release and test) and `rdcuehci.sys`, with their import lists unchanged; the USB Tree (32 and 64 bits).
+- Test switch in `rdcuehci.sys` (task 12.11-E): its qemu flavour reads `RdcUsbQemuStartFailLate` from the machine-wide key and, for any value but 0, fails the start after the register window is picked and before `CoreEnter` (step 14, detail 3), so it unwinds as the busy refusal does. The release flavour has no such read. Guest (emulator): `tests/guests/ehci/run_ehci.py one --fail-start --tree` on XP and `tests/guests/rig98/run_rig98.py one --controller ich9 --flavour qemu --fail-start --tree` on 98 SE, read through `/report` (`testing/tree-diagnostics-readings.md`).
 - Guest (emulator, task 12.11-R): the test build of `rdcuxhci.sys` with `RdcUsbQemuStartFailLate` 1 (`tests/guests/rdcu-nt/guest/RFAIL.REG`; on 2000 and later the rig's `run_rdcu.py --fail-start`, which checks each point below in the guest; on 98 SE `tests/guests/rig98/run_rig98.py --fail-start`; both read the record whole on the host, `tests/guests/rigcore/sfr.py`) on XP and on 98 SE: the controller at Code 10, `RdcUsbStartFailure` in its driver key with step 14 and code 3, the Tree's report listing the controller as not started with the record's lines; on 98 SE the log under its "Driver log" item as well; and after `RdcUsbQemuStartFailLate` is removed and the controller started again, the record cleared (step 0) and the controller listed as running.
+
+## 7. Amendment: version 2 and xHCI initialization evidence
+
+The No Op step reserves word 1. The core leaves its validity bit clear
+and Tree skips the word. The host wire fixture also checks version 3
+with the version 2 layout.
+
+Version 2 keeps all offsets in the 96-byte version 1 prefix. The earlier
+172-byte version 2 layout never shipped. The layout below is version 2.
+The 0.1.8.0 Tree accepts the nonzero version and length from 96 through
+the available bytes and shows the prefix. The new Tree also reads
+version 1 and reads the version 2 blocks from version 2 and later
+records when their flags and length permit. Both writers use the same
+builder. A cleared version 1 or 2 record can stay in the key.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 96 | Version 1 prefix, section 2 |
+| 96 | 32 | Identity DWORDs in order: CAPLENGTH/HCIVERSION, HCSPARAMS1/2/3, HCCPARAMS1/2, DBOFF, RTSOFF |
+| 128 | 16 | Four step words |
+| 144 | 4 | WaitedUs |
+| 148 | 4 | Valid |
+| 152 | 4 | Core initialization step |
+| 156 | 4 | USB-named Supported Protocol capability count |
+| 160 | 4 | Entries stored |
+| 164 | 4 | Skipped protocol group count |
+| 168 | 4 | Trimmed protocol group count |
+| 172 | 128 | Sixteen entries, eight bytes each: raw revision/range word then detail word |
+
+The total is 300 bytes, within the 512-byte budget and Tree's 1024-byte
+registry read limit. Flag 0x20 marks the core snapshot at any xHCI
+initialization failure. A start refused before the core's initialization
+begins carries the flag with step 0 and no valid word. A start the host
+ends outside `RdcuCtlStart` carries no flag, also where mode 4's quiet
+step had already run the core's first reads. Core record 0112 defines
+the validity bits, step words and accounted waits. Tree uses the bit for
+each observation and leaves unread values out. In particular HCSPARAMS3
+is unread. The report and controller details share the decoded text.
+
+Flag 0x10 marks the port block. The writer takes the preflight evidence
+until the post-reset re-parse and its evidence thereafter, including a
+partial parse on refusal. Failures before either parse leave this flag
+clear. Core record 0111 defines the two words in each entry, including
+the advertised PSIC, slot type (zero where unread) and parser outcome.
+Only the first sixteen entries are stored. The skipped count also
+covers groups past the protocol table limit, which lie after that
+prefix. The snapshot's .DEV has its own device report.
+
+On Windows 98 SE and ME the x86 rdcuxhci.sys writes the same value from
+HcdCtlSfrRecord. The x86 RDCUTR reads it from the controller's driver key
+through the same registry read and parser. The DOS host has no matching
+persistent start-failure record. Its next core re-pin owes the pool model
+update in core record 0111. A DOS record, if wanted, belongs to that host.
+
+Host checks cover the encoded words and text for the steps in core
+record 0112, the five-capability AMD layout, the full size, omitted
+observations, a version 1 value and the 0.1.8.0 read rules. The Tree
+self-test renders both blocks. Driver start decisions and registry
+access follow the paths in sections 2 through 4.
+
+## 8. xHCI Command evidence and guest fault readings
+
+Line delivery clears PCI Interrupt Disable at the existing post-HCRST
+step. Ordinary starts preserve BME in host Command writes. The core
+alone can set BME on a start granted that operation.
+
+The host reads and records the original Command on VMM and NT 4-class
+hosts before the contract starts. The QEMU flavour can clear just BME
+before the contract when the start grants BME restoration. It reports
+the read-back and makes the core's actual start notes visible on port
+E9h for the 98 SE and ME reading. A clear bit stops mastering (PCI Local
+Bus 3.0, section 6.2.2). The test switch defaults to off.
+
+The host test models PCI Command and the before-reset and before-enable
+steps. It checks the ordinary write's timing and mask, the QEMU write
+and read-back, and the unarmed and release paths. The 98 SE and ME rig
+arms the switch after checking installation and requires the hook, the
+core's clear-BME grant note and a successful start with ports. Its ICH9
+core-fault variant uses the existing failed-start report sequence and
+checks Code 10 and the controller-initialisation failure record. Host
+fixtures alter the log and records to check refusals.

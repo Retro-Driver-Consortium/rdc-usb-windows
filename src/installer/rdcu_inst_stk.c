@@ -223,6 +223,11 @@ void inst_stk_classify(const STK_FACTS *f, const STK_ENV *env, STK_CTRL *c)
         return;
     }
     c->Owner = owner(f, env, &unread);
+    copy(c->Provider, sizeof(c->Provider),
+         f->Provider != NULL ? f->Provider : "");
+    copy(c->Inf, sizeof(c->Inf), f->Inf != NULL ? f->Inf : "");
+    c->Backport = c->Owner == STK_O_WINDOWS && f->Type == STK_T_XHCI &&
+                  env->XhciBackport;
     if (started && f->Problem == 0) {
         if (!env->Nt && f->FileState == 0) {
             /* 98 SE read started with the file already deleted. */
@@ -420,13 +425,41 @@ void inst_stk_box(const STK_CTRL *c, int n, int type, STK_BOX *b)
             }
         } else if (c[i].Owner == STK_O_WINDOWS) {
             b->Windows++;
+            if (c[i].Backport) {
+                if (b->Backport++ == 0 && b->Failed == 0 && b->Other == 0) {
+                    copy(b->Driver, sizeof(b->Driver), c[i].Driver);
+                    copy(b->Provider, sizeof(b->Provider), c[i].Provider);
+                    copy(b->Inf, sizeof(b->Inf), c[i].Inf);
+                } else if (b->Failed == 0 && b->Other == 0) {
+                    if (!eq_nocase(b->Driver, c[i].Driver)) {
+                        b->Driver[0] = '\0';
+                    }
+                    if (!eq_nocase(b->Provider, c[i].Provider)) {
+                        b->Provider[0] = '\0';
+                    }
+                    if (!eq_nocase(b->Inf, c[i].Inf)) {
+                        b->Inf[0] = '\0';
+                    }
+                }
+            }
         } else if (c[i].Owner == STK_O_NUSB) {
             b->Nusb++;
         } else {
             if (b->Other++ == 0 && b->Failed == 0) {
                 copy(b->Driver, sizeof(b->Driver), c[i].Driver);
-            } else if (b->Failed == 0 && !eq_nocase(b->Driver, c[i].Driver)) {
-                b->Driver[0] = '\0';    /* more than one other driver */
+                copy(b->Provider, sizeof(b->Provider), c[i].Provider);
+                copy(b->Inf, sizeof(b->Inf), c[i].Inf);
+            } else if (b->Failed == 0) {
+                int same = eq_nocase(b->Driver, c[i].Driver);
+
+                if (!same || !eq_nocase(b->Provider, c[i].Provider) ||
+                    !eq_nocase(b->Inf, c[i].Inf)) {
+                    b->Provider[0] = '\0';
+                    b->Inf[0] = '\0';
+                }
+                if (!same) {
+                    b->Driver[0] = '\0';    /* more than one other driver */
+                }
             }
         }
     }
@@ -458,6 +491,28 @@ void inst_stk_box(const STK_CTRL *c, int n, int type, STK_BOX *b)
     } else {
         b->State = STK_B_OTHER;
     }
+}
+
+int inst_stk_keeps(const STK_BOX *b)
+{
+    return b->Count > 0 && b->Free + b->Ours == 0 && b->Unread == 0 &&
+           b->Windows == b->Backport &&
+           ((b->State == STK_B_WINDOWS && b->Backport > 0) ||
+            b->State == STK_B_OTHER || b->State == STK_B_OTHERS);
+}
+
+/* A draft for the maintainers. */
+const char *inst_stk_found_none_text(int keeps)
+{
+    return keeps ? "USB 3 controllers found; another driver runs them."
+                 : "No supported device found.";
+}
+
+const char *inst_stk_found_none_plan(int keeps)
+{
+    return keeps ? "USB 3 controllers found; another driver runs them: "
+                   "drivers stored for later."
+                 : "none found: drivers stored for later.";
 }
 
 const char *inst_stk_ntold_known(const char *service)
@@ -1898,6 +1953,36 @@ size_t inst_stk_inf_narrow(char *buf, size_t n, size_t cap)
     return o;
 }
 
+/* Both labels keep the service as read into the stack record. */
+static void stk_label_detail(char *out, size_t head, const STK_BOX *b,
+                             const char *obj, int console)
+{
+    const char *inf = b->Inf;
+    int provider = (int)strlen(b->Provider);
+    int room = 66 - (int)(head + strlen(b->Driver) + strlen(" runs ") +
+                          strlen(obj));
+
+    if (!console) {
+        if (provider + (provider > 0) + (int)strlen(inf) + 3 > room) {
+            inf = "";
+        }
+        if (provider > 0 && provider + 1 > room) {
+            provider = room > 0 ? room - 1 : 0;
+            while (provider > 0 && b->Provider[provider] != ' ' &&
+                   b->Provider[provider] != '\t') {
+                provider--;
+            }
+            while (provider > 0 && (b->Provider[provider - 1] == ' ' ||
+                                    b->Provider[provider - 1] == '\t')) {
+                provider--;
+            }
+        }
+    }
+    sprintf(out, "%.*s%s%s%s%s%s runs %s", provider, b->Provider,
+            provider > 0 ? " " : "", b->Driver, inf[0] ? " (" : "", inf,
+            inf[0] ? ")" : "", obj);
+}
+
 static void stk_label(const STK_BOX *b, int console, char *out, size_t cap)
 {
     static const char *const head[STK_TYPES] = {
@@ -1941,13 +2026,24 @@ static void stk_label(const STK_BOX *b, int console, char *out, size_t cap)
         }
         break;
     case STK_B_WINDOWS:
-        sprintf(t + n, "Windows' own driver runs %s", obj);
+        if (b->Backport != b->Windows || b->Backport == 0) {
+            sprintf(t + n, "Windows' own driver runs %s", obj);
+        } else if (b->Driver[0] != '\0') {
+            stk_label_detail(t + n, n, b, obj, console);
+        } else {
+            sprintf(t + n, "%s runs %s", name, obj);
+        }
         break;
     case STK_B_NUSB:
         sprintf(t + n, "NUSB's driver runs %s", obj);
         break;
     case STK_B_OTHER:
-        sprintf(t + n, "%s runs %s", name, obj);
+        if (b->Driver[0] != '\0' &&
+            (b->Provider[0] != '\0' || b->Inf[0] != '\0')) {
+            stk_label_detail(t + n, n, b, obj, console);
+        } else {
+            sprintf(t + n, "%s runs %s", name, obj);
+        }
         break;
     case STK_B_FAILED:
         if (b->Problem == 0) {
@@ -1981,7 +2077,16 @@ void inst_stk_label(const STK_BOX *b, char *out, size_t cap)
 
 void inst_stk_console_label(const STK_BOX *b, char *out, size_t cap)
 {
-    stk_label(b, 1, out, cap);
+    char label[200];
+    char block[200];
+    size_t n;
+
+    stk_label(b, 1, label, sizeof(label));
+    n = inst_wrap_lines("", label, INST_WARN_COLUMNS, block, sizeof(block));
+    if (n > 0) {
+        block[n - 1] = '\0';
+    }
+    copy(out, cap, block);
 }
 
 void inst_stk_ctrl_line(const char *id, const STK_CTRL *c, char *out,

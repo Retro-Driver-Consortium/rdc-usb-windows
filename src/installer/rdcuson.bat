@@ -2,11 +2,9 @@
 rem silent-on.bat - turns the xhci98 silent install on: merges SILENT.REG,
 rem checks that the list reads back as its six values, and only then sets
 rem XhciSilentInstall to 1 machine-wide through silent.vbs,
-rem which is beside it in the download's tools\silent directory (roadmap-hcd
-rem task 38.2, design record 13 section 6.11.8), in
-rem HKLM\System\CurrentControlSet\Services\RdcUsb, which every controller
-rem reads first; the controllers' own values are left alone (roadmap-usb4
-rem task 42-A.17).
+rem which is beside it in the download's tools\silent directory. The value
+rem is in HKLM\System\CurrentControlSet\Services\RdcUsb, which every
+rem controller reads first. The controllers' own values are left alone.
 rem
 rem Windows 98 SE and ME only: double-click it, or run it at a prompt in
 rem this directory, then restart Windows. With no wizard, 98 SE may ask

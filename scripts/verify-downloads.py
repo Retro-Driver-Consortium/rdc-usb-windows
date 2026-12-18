@@ -1,8 +1,10 @@
 """Verify and extract published downloads or their build inputs."""
 import argparse
+from contextlib import nullcontext
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shutil
 import zipfile
 
@@ -33,8 +35,15 @@ UAS_FAMILY = {
     "nt-x64/rdcuas.inf", "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat",
 }
 UAS_FAMILY_FROM = (0, 1, 5, 0)
+F6_FROM = (0, 1, 9, 0)
+PUBLISHED_NOBOOT_FROM = (0, 1, 9, 0)
+F6_REQUIRED = {"nt-x86/txtsetup.oem", "nt-x64/txtsetup.oem"}
 # INTEGRATE.TXT rides at the root of every download from 0.1.5.0 on.
 INTEGRATE_FROM = (0, 1, 5, 0)
+INTEGRATE_SOURCE = "docs/using/integrate.txt"
+SETTINGS_SOURCE = "docs/using/settings-download.txt"
+# SETTINGS.TXT rides at the root of every download from 0.1.9.0 on.
+SETTINGS_FROM = (0, 1, 9, 0)
 # The published downloads of the 98-up scope, which carry no boot/: read by
 # version without a scope, they are read in it.
 PUBLISHED_98UP = {"0.1.1.0", "0.1.2.0", "0.1.3.0", "0.1.4.0"}
@@ -224,17 +233,30 @@ def check_name(name):
         raise ValueError(f"Unsafe archive path: {name!r}")
 
 
-def check_scope(names, deny):
+def scope_deny(scope):
+    return re.compile(Path(__file__).with_name(DENY_FILES[scope]).read_text(
+        encoding="ascii").strip(), re.IGNORECASE)
+
+
+def check_scope(names, deny, scope=None):
     if deny is not None:
         for name in sorted(names):
             if deny.search(name):
-                raise ValueError(f"Legacy payload under {SCOPE}: {name}")
+                raise ValueError(f"Legacy payload under {scope or SCOPE}: {name}")
 
 
-def check_scoped_setup(name, data):
+def check_scoped_setup(name, data, scope=None):
     # The root launcher and the USB boot front end share the basename.
     if b"\\BOOT\\W9X\\SETUP.EXE" in data:
-        raise ValueError(f"Legacy payload under {SCOPE}: {name} (9x USB boot front end)")
+        raise ValueError(f"Legacy payload under {scope or SCOPE}: {name} (9x USB boot front end)")
+
+
+def check_scoped_members(names, read_member, deny, scope=None):
+    check_scope(names, deny, scope)
+    if deny is not None:
+        for name in names:
+            if PurePosixPath(name).name.lower() == "setup.exe":
+                check_scoped_setup(name, read_member(name), scope)
 
 
 def check_scoped_tree(root, scope="98-up"):
@@ -242,8 +264,7 @@ def check_scoped_tree(root, scope="98-up"):
     SCOPE = scope
     if not root.is_dir():
         raise ValueError(f"Package directory is missing: {root}")
-    deny = re.compile(Path(__file__).with_name(DENY_FILES[scope]).read_text(
-        encoding="ascii").strip(), re.IGNORECASE)
+    deny = scope_deny(scope)
     paths = {path.relative_to(root).as_posix(): path for path in root.rglob("*")}
     for name in paths:
         check_name(name)
@@ -260,25 +281,44 @@ def ascii_crlf(data):
             and data.count(b"\n") == data.count(b"\r") == data.count(b"\r\n"))
 
 
-def extract(archive, target, deny=None, published=False, require_fe=True, uas_family=True, integrate=False,
-            cm_folder=True, older=False, storage_family=True, hosted_net=False):
-    with zipfile.ZipFile(archive) as z:
-        entries = {}
-        for entry in z.infolist():
-            check_name(entry.filename)
-            key = entry.filename.lower()
-            if key in entries or entry.is_dir() or entry.external_attr >> 28 == 10:
-                raise ValueError(f"Unsupported or duplicate entry: {entry.filename}")
-            entries[key] = entry
-        check_scope(entries, deny)
-        if deny is not None:
-            for name, entry in entries.items():
-                if PurePosixPath(name).name == "setup.exe":
-                    check_scoped_setup(entry.filename, z.read(entry))
+def version_has_f6(version):
+    return tuple(map(int, version.split("."))) >= F6_FROM
+
+
+def archive_entries(archive):
+    entries = {}
+    for entry in archive.infolist():
+        check_name(entry.orig_filename)
+        key = entry.filename.lower()
+        if key in entries or entry.is_dir() or entry.external_attr >> 28 == 10:
+            raise ValueError(f"Unsupported or duplicate entry: {entry.filename}")
+        entries[key] = entry
+    return entries
+
+
+def extract(archive, target=None, deny=None, published=False, require_fe=True, uas_family=True,
+            integrate=False, cm_folder=True, older=False, storage_family=True, hosted_net=False,
+            f6=False, source_root=None, *, settings=False, allow_unsigned=False, scope=None,
+            integrate_guide=None, settings_source=None):
+    scope = scope or SCOPE
+    # Callers checking a ZIP before publication share the open archive and
+    # can verify its payload hashes without extracting them.
+    opened = nullcontext(archive) if isinstance(archive, zipfile.ZipFile) else zipfile.ZipFile(archive)
+    with opened as z:
+        entries = archive_entries(z)
+        check_scoped_members([entry.filename for entry in entries.values()], z.read, deny, scope)
+        if published and not f6:
+            # Older full downloads can still carry the BOOT tree's OEM files.
+            if deny is not None:
+                check_scope(entries, re.compile(r"(?:^|/)txtsetup\.oem$", re.IGNORECASE), scope)
+            elif F6_REQUIRED & entries.keys():
+                raise ValueError(f"Unexpected F6 entries: {sorted(F6_REQUIRED & entries.keys())}")
+        if SUMS.lower() not in entries:
+            raise ValueError(f"{z.filename}: missing {SUMS}")
         manifest = z.read(entries.pop(SUMS.lower()))
         expected = sums(manifest)
         if entries.keys() != expected.keys():
-            raise ValueError(f"{archive.name}: archive and manifest inventories differ")
+            raise ValueError(f"{z.filename}: archive and manifest inventories differ")
         empty = {key for key, entry in entries.items() if not entry.file_size}
         if empty:
             raise ValueError(f"Empty release entries: {sorted(empty)}")
@@ -288,8 +328,12 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
         if published:
             required |= PUBLISHED_ROOT
         required |= TREE_REQUIRED
+        if f6:
+            required |= F6_REQUIRED
         if integrate:
             required.add("integrate.txt")
+        if settings:
+            required.add("settings.txt")
         if require_fe:
             required.add("98-me/fe/rdcuxhci.inf")
         if not required <= entries.keys():
@@ -300,8 +344,21 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
         # connection manager's and networking's sets with them.
         check_cm_layout(set(entries.keys()), cm_folder, older=older, hosted_net=hosted_net)
         check_storage_layout(set(entries.keys()), storage_family)
-        if integrate and not ascii_crlf(z.read(entries["integrate.txt"])):
-            raise ValueError("INTEGRATE.TXT must be ASCII with CRLF line endings")
+        if integrate:
+            guide = z.read(entries["integrate.txt"])
+            if not ascii_crlf(guide):
+                raise ValueError("INTEGRATE.TXT must be ASCII with CRLF line endings")
+            source = integrate_guide
+            if source is None and f6:
+                source = (source_root or Path(__file__).resolve().parents[1]) / INTEGRATE_SOURCE
+            if source is not None and guide != source.read_bytes():
+                raise ValueError(f"INTEGRATE.TXT differs from {source}")
+        if settings:
+            settings_text = z.read(entries["settings.txt"])
+            if not ascii_crlf(settings_text):
+                raise ValueError("SETTINGS.TXT must be ASCII with CRLF line endings")
+            if settings_source is not None and settings_text != settings_source.read_bytes():
+                raise ValueError(f"SETTINGS.TXT differs from {settings_source}")
         if deny is not None:
             required = {
                 "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf",
@@ -314,22 +371,72 @@ def extract(archive, target, deny=None, published=False, require_fe=True, uas_fa
             tools = ("rdcudi", "rdcuwiz", "rdcuscr", "rdcufin",
                      "rdcuin64", "rdcuwz64", "rdcusc64", "rdcufn64")
             required.update(f"tools/rdcuinst/{name}.exe" for name in tools)
-            if SCOPE == "noboot":
+            if scope == "noboot":
                 required.add("tools/rdcuinst/rdcuwz31.exe")
                 for family in ("95", "nt3-4"):
                     required.update(f"{family}/{name}" for name in OLDER_BASE)
             if not required <= entries.keys():
-                raise ValueError(f"Incomplete {SCOPE} base: {sorted(required - entries.keys())}")
+                raise ValueError(f"Incomplete {scope} base: {sorted(required - entries.keys())}")
+        if f6 or deny is not None:
+            checker = runpy.run_path(str(Path(__file__).with_name("check-f6-oem.py")))
+            sizes = {entry.filename: entry.file_size for entry in entries.values()}
+            if f6:
+                faults, notes = checker["check_package_files"](
+                    sizes, z.read, sizes.__getitem__, source_root, full=deny is None,
+                    allow_unsigned=allow_unsigned)
+            else:
+                faults, notes = checker["archive_media_faults"](sizes.items(), z.read), []
+            if faults:
+                raise ValueError("F6 package: " + "; ".join(faults))
+            for note in notes:
+                print(f"NOTE: {note}")
         for key, entry in entries.items():
-            path = target / entry.filename
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as f, z.open(entry) as source:
-                shutil.copyfileobj(source, f)
-            with path.open("rb") as f:
-                if digest(f) != expected[key]:
-                    raise ValueError(f"SHA-256 mismatch: {path}")
-        print(f"{archive.name}: {archive.stat().st_size} bytes, {len(expected)} payload files verified")
+            if target is None:
+                with z.open(entry) as stream:
+                    actual = digest(stream)
+            else:
+                path = target / entry.filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as f, z.open(entry) as source:
+                    shutil.copyfileobj(source, f)
+                with path.open("rb") as stream:
+                    actual = digest(stream)
+            if actual != expected[key]:
+                raise ValueError(f"SHA-256 mismatch: {entry.filename}")
         return expected, manifest
+
+
+def verify_versioned_archive(archive, version, scope, root=None, *, target=None, allow_unsigned=False,
+                             candidate=False):
+    parts = tuple(map(int, version.split(".")))
+    source_root = root or Path(__file__).resolve().parents[1]
+    f6 = version_has_f6(version)
+    guide = None
+    settings_source = None
+    if parts >= INTEGRATE_FROM and candidate:
+        guide = source_root / INTEGRATE_SOURCE
+        if parts >= SETTINGS_FROM:
+            settings_source = source_root / SETTINGS_SOURCE
+    elif parts >= INTEGRATE_FROM:
+        # Published snapshots preserve the guide from their own cut.
+        snapshot_version = ".".join(map(str, parts))
+        snapshot = source_root / "releases" / snapshot_version / "INTEGRATE.TXT"
+        if snapshot.is_file():
+            guide = snapshot
+        elif not f6:
+            raise ValueError(f"Missing historical INTEGRATE.TXT snapshot: {snapshot}")
+    # Older downloads and candidates can carry either layout, each whole.
+    deny = scope_deny(scope) if scope != "full" else None
+    return extract(archive, target, deny=deny, scope=scope, published=True,
+                   f6=f6, source_root=source_root,
+                   require_fe=parts >= (0, 1, 3, 0), uas_family=parts >= UAS_FAMILY_FROM,
+                   integrate=parts >= INTEGRATE_FROM, settings=parts >= SETTINGS_FROM,
+                   integrate_guide=guide, settings_source=settings_source,
+                   cm_folder=True if parts >= CM_FOLDER_FROM else None,
+                   storage_family=True if parts >= STORAGE_FAMILY_FROM else None,
+                   hosted_net=parts < HOSTED_NET_DROP,
+                   older=scope in ("full", "noboot") and parts >= OLDER_FROM,
+                   allow_unsigned=allow_unsigned)
 
 
 def check_tree(root, expected, deny=None):
@@ -349,51 +456,72 @@ def main():
     p.add_argument("destination", type=Path, help="New extraction directory")
     p.add_argument("--release-scope", choices=("full", "98-up", "noboot"),
                    help="Default: 98-up for the published versions 0.1.1.0 to 0.1.4.0 "
-                        "(those downloads carry no boot/), else full")
-    p.add_argument("--version", help="Read the published download of this version")
+                        "and noboot for published versions from 0.1.9.0 on, else full")
+    versions = p.add_mutually_exclusive_group()
+    versions.add_argument("--version", help="Read the versioned download of this version")
+    versions.add_argument("--build-version", help="Version of an unversioned build archive")
+    p.add_argument("--candidate", action="store_true",
+                   help="With --version, compare the integration guide and settings text to the source tree used to pack the archive")
+    p.add_argument("--root", type=Path,
+                   help="Release source tree for INTEGRATE.TXT, SETTINGS.TXT and the F6 templates")
+    p.add_argument("--allow-unsigned", action="store_true",
+                   help="Verify an unsigned candidate before the x64 F6 catalog and certificate are added")
     a = p.parse_args()
-    if a.version and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", a.version):
-        p.error("--version must have four numeric components")
+    if a.candidate and not a.version:
+        p.error("--candidate requires --version")
+    root = a.root or Path(__file__).resolve().parents[1]
+    version = a.version or a.build_version
+    if version and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version):
+        p.error("The version must have four numeric components")
+    version_parts = tuple(map(int, version.split("."))) if version else ()
     if a.release_scope is None:
-        a.release_scope = "98-up" if a.version in PUBLISHED_98UP else "full"
+        if a.version in PUBLISHED_98UP:
+            a.release_scope = "98-up"
+        elif a.version and version_parts >= PUBLISHED_NOBOOT_FROM:
+            a.release_scope = "noboot"
+        else:
+            a.release_scope = "full"
+    published = bool(a.version) or (not a.build_version and (a.out / PUBLISHED_BASE).is_file())
+    if not published and not a.build_version:
+        p.error("--build-version is required for an unsigned build archive")
+    pack = runpy.run_path(str(Path(__file__).with_name("repack-release.py")))
+    base_zip = pack["downloads"](a.version)[0] if a.version else (PUBLISHED_BASE if published else BASE)
+    image_dir = a.out if published else a.out / "f6/release"
+    # Older build archives may predate sidecars. Check them if the build made them.
+    f6 = version is not None and (version_has_f6(version)
+                                 or (not published and image_dir.is_dir()))
+    images = pack["f6_image_names"](version) if f6 else {}
     for path in a.out.iterdir():
         if path.is_file() and path.name.lower().endswith(("-external.zip", "-external.zip.sha256")):
-            p.exit(1, f"FAIL: unexpected external download: {path.name}\n")
-    published = bool(a.version) or (a.out / PUBLISHED_BASE).is_file()
-    base_zip = f"rdc-usb-windows-{a.version}.zip" if a.version else (PUBLISHED_BASE if published else BASE)
-    deny = None
-    global SCOPE
-    if a.release_scope != "full":
-        SCOPE = a.release_scope
-    if a.release_scope != "full" or (published and not a.version):
-        rule = Path(__file__).with_name(DENY_FILES[SCOPE])
-        deny = re.compile(rule.read_text(encoding="ascii").strip(), re.IGNORECASE)
+            raise ValueError(f"unexpected external download: {path.name}")
+    pack["F6"]["check_image_inventory"](a.out, images, build=not published, full=a.release_scope == "full")
+    scope = "98-up" if published and not a.version and a.release_scope == "full" else a.release_scope
     a.destination.mkdir(parents=True, exist_ok=False)
     target = a.destination / "base"
-    # Unversioned build outputs use the current layout. The implicit
-    # published filename is the original 0.1.1.0 download.
-    require_fe = (tuple(map(int, a.version.split("."))) >= (0, 1, 3, 0)
-                  if a.version else not published)
-    uas_family = (tuple(map(int, a.version.split("."))) >= UAS_FAMILY_FROM
-                  if a.version else not published)
-    integrate = bool(a.version) and tuple(map(int, a.version.split("."))) >= INTEGRATE_FROM
-    # A version before 0.1.6.0 is the published 0.1.5.0 or a candidate whose
-    # source still names it: either layout, whole (check_cm_layout).
-    cm_folder = ((True if tuple(map(int, a.version.split("."))) >= CM_FOLDER_FROM else None)
-                 if a.version else not published)
-    # Before 0.1.6.0, either storage layout, whole (check_storage_layout).
-    storage_family = ((True if tuple(map(int, a.version.split("."))) >= STORAGE_FAMILY_FROM else None)
-                      if a.version else not published)
-    payload, manifest = extract(a.out / base_zip, target, deny=deny, published=published,
-                                require_fe=require_fe, uas_family=uas_family, integrate=integrate,
-                                cm_folder=cm_folder, storage_family=storage_family,
-                                hosted_net=bool(a.version and tuple(map(int, a.version.split("."))) < HOSTED_NET_DROP),
-                                older=(a.release_scope in ("full", "noboot") and
-                                       (tuple(map(int, a.version.split("."))) >= OLDER_FROM if a.version
-                                        else not published)))
+    archive_path = a.out / base_zip
+    deny = scope_deny(scope) if scope != "full" else None
+    if a.version:
+        payload, manifest = verify_versioned_archive(
+            archive_path, a.version, scope, a.root, target=target, allow_unsigned=a.allow_unsigned,
+            candidate=a.candidate)
+    else:
+        # Build outputs use the current layout. The implicit published
+        # filename is the original 0.1.1.0 download.
+        payload, manifest = extract(
+            archive_path, target, deny=deny, scope=scope, published=published, f6=f6, source_root=root,
+            allow_unsigned=a.allow_unsigned, require_fe=not published, uas_family=not published,
+            cm_folder=not published, storage_family=not published,
+            older=scope in ("full", "noboot") and not published)
+    print(f"{base_zip}: {archive_path.stat().st_size} bytes, {len(payload)} payload files verified")
     (target / SUMS).write_bytes(manifest)
     check_tree(target, payload, deny)
+    if f6:
+        pack["F6"]["check_download_images"](image_dir, target, root, images,
+                                            allow_unsigned=a.allow_unsigned)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        raise SystemExit(f"FAIL: {error}") from None

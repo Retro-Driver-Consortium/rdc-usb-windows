@@ -1,8 +1,10 @@
 """Active caption masks from the Windows 98 SE and XP fixtures."""
 REFS = {
+    'ab2d1d9be9eaae40d4b51f0f67d9f005c408028e': r'C:\command.com',
     '47b43c56701ef0f649378bce5fd21ab90da855e0': 'Add New Hardware Wizard',
     '4094ffa964c8eaf7a4693b18bf5fe650a1e79481': 'Insert Disk',
     'de26c1c6bbf797eef0e2c99fdbdabca948fd0b05': 'Copying Files...',
+    '39e195eee9852109c329f2ef973db3584b4a486c': 'Hard Disk is Full',
     'c3c22d4eeb0c04c089bfbdcec2b1682b0d57f332': 'System Settings Change',
     'fafdb56aa4c903c738d325cb38a12e282ea6171e': 'New Hardware Found',
     'c621651722ccf907f8bc0b5c5c072dc94534c0cf': 'Run',

@@ -110,6 +110,10 @@ XHCI_C_ASSERT(door_perf_timing_events,
               XHCI_FIELD_OFFSET(HCD_PERF_STAGES, Events) ==
                   (HCD_PERF_SNAP_EVENTS - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
 
+XHCI_C_ASSERT(door_perf_timing_pump,
+              XHCI_FIELD_OFFSET(HCD_PERF_STAGES, PumpRetiredInline) ==
+                  (HCD_PERF_SNAP_PUMP_RETIRED - HCD_PERF_SNAP_TIMING) * sizeof(ULONG));
+
 /* rdcu_perf.h takes the core's speed classes and transfer types. */
 XHCI_C_ASSERT(door_perf_low, RDCU_PERF_BUS_LOW == XHCI_SPEED_LOW);
 XHCI_C_ASSERT(door_perf_full, RDCU_PERF_BUS_FULL == XHCI_SPEED_FULL);

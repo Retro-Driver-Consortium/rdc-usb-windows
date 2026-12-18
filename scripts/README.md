@@ -16,7 +16,7 @@ Build, check and packaging scripts. They run under Windows PowerShell 5.1 and ne
 8. the path check, over the images under `out\`.
 9. the key check, over the tracked files and those not yet added, everything under `out\` and the `.log` files under `obj\`.
 
-For a release 1 cut, run `scripts\build-all.cmd -CoreDir <core-checkout> -ReleaseScope 98-up`
+For a release 1 cut, run `scripts\build-all.cmd -CoreDir <core-checkout> -ReleaseScope noboot`
 from the repository root. `build.ps1` builds both flavours of `RDCUPFW.VXD`
 through `build-vxd.ps1` and, when the commit pinned by `src\wdm\core.commit`
 contains `rdcuqual\hardware-testing.md`, builds `RDCUQUAL.EXE` with the core's
@@ -43,7 +43,7 @@ The builds written are `src\wdm`'s (`build-wdm.ps1`, and `build-ehci.ps1` for `s
 
 `check-ntboot.py` holds the boot piece's import list to NT 3.1, 3.5, 3.51 and 4.0 SP1's kernel exports in `docs/gap-analysis/usbnt-exports.csv`, and checks `txtsetup.oem` and `rdcuboot.reg`. `--built <built-folder> --winwdm <package-winwdm-folder>` also checks the built piece's imports, resources and key list against that folder. `--disk <disk-folder>` checks the disk. Both check that the provider's resource section is non-discardable and nonpaged. `--self-test` checks altered inputs.
 
-`check-f6-oem.py` holds the two F6 `txtsetup.oem` files (`src\wdm\txtsetup.oem`, `src\wdm\txtsetup-amd64.oem`) to the import copies and Start declarations xHCI98's "files from CD" option fixes its issues 10 and 16: the default option is the one that carries usbd.sys, hidclass.sys and hidparse.sys on disk d2, usbstor.sys beside them, each on a `driver` line of the exact `d2, file, service` triple, with `[Config.usbd]`, `[Config.hidclass]` and `[Config.hidparse]` each `Start 3`, and `d2` declared with tag `\usbd.sy_` and root directory `\`; the other option and the 64-bit file's single option keep the limitation and carry none. `--self-test` checks fifteen altered copies.
+`check-f6-oem.py` holds the two F6 `txtsetup.oem` files (`src\wdm\txtsetup.oem`, `src\wdm\txtsetup-amd64.oem`) to the import copies and Start declarations xHCI98's "files from CD" option fixes its issues 10 and 16: the default option is the one that carries usbd.sys, hidclass.sys and hidparse.sys on disk d2, usbstor.sys beside them, each on a `driver` line of the exact `d2, file, service` triple, with `[Config.usbd]`, `[Config.hidclass]` and `[Config.hidparse]` each `Start 3`, and `d2` declared with tag `\usbd.sy_` and root directory `\`; the other option and the 64-bit file's single option keep the limitation and carry none. `--package <folder or zip>` checks a package or download (question 2259, task 8.14): `nt-x86\txtsetup.oem` and `nt-x64\txtsetup.oem` present and equal to the two templates (`--root` names the source tree), ASCII with CRLF, the 32-bit default `RDCUXW2K` and the 64-bit `RDCUXHCI`, the `[Disks]` d1 tag file and every d1 file beside each, the effective AMD64 catalog `nt-x64\rdcuxhci.cat` and a nonempty `nt-x64\rdcutest.cer` by default, and no other `txtsetup.oem`, no `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` or `USBSTOR.SY_`, no image and no `rdcuboot` file (with `--release-scope full`, the `BOOT` tree's own are allowed). For pre-signing kits, pass `--allow-unsigned` to allow an absent certificate and report a missing catalog as a note when the certificate is absent. `make-packages.ps1` runs it on each base download tree before the zip is written, and `verify-downloads.py` runs its checks on every download from 0.1.9.0 on. `--image <img> --folder <family folder or zip>` checks one F6 floppy image's FAT12 root against its folder (the same files byte for byte, the `[Disks]` tag file, label `RDCU_F6`; for the 32-bit image none of the four CD files and at least 128 KiB and four root entries free). From 0.1.9.0 each release has two such images beside its zip, not in it, `rdc-usb-f6-2kxp-x86-<version>.img` (from `nt-x86`, made with `make-f6-floppy.ps1 -NoCdFiles`) and `rdc-usb-f6-2kxp-x64-<version>.img` (from `nt-x64`), each with a `.sha256` file; their names come from `repack-release.py` with the zip's. `make-packages.ps1` writes a kit's pair under `out\dl\f6\<flavour>\` (named with the version of `src\include\rdcu_version.h`), the cut makes the release pair from the signed base after signing, and `verify-downloads.py` checks them and allows only the full scope BOOT images inside the zip (question 2259). Versioned ZIPs before 0.1.9.0 omit the two family OEM files. `fill-sign-win.py --make-images` checks the signed ZIP against the cut's verified unsigned ZIP, checks the INF date and version, and verifies Windows x64 Authenticode signatures against the approved signer thumbprint before it builds the release images. `--check-signed` also verifies those signatures before checking the images. `--self-test` exercises altered source templates and packages.
 
 `build-ehci.ps1` builds `src\wdm\ehci` into `rdcuehci.sys`, the EHCI driver
 for Windows 98 SE, ME and 32-bit 2000 and XP (design records 0015 and 0016).
@@ -110,8 +110,8 @@ download (the earlier record stays as record-pending); any other result
 exits 1: recut. There is no waiver of gates.
 
 Before a signed cut writes its release record, the signed-fd-check step runs
-python -I -B scripts\fill-sign-win.py --check-signed <signed zip> <Out>: every
-protected function-driver file of the signed download (the audio, gamepad and
+`python -I -B scripts\fill-sign-win.py --check-signed <signed zip> <Out>`.
+Every protected function-driver file of the signed download (the audio, gamepad and
 MIDI sets under USBDRV\, the UAS set in nt-x64\ and the shared certificate)
 must have its pinned bytes, and no UAS file may sit outside the family
 folders (design record 0072, section 2.4). It is the authoritative check of
@@ -120,6 +120,14 @@ whose report has no signed-fd-check PASS row. When preparing a copy of the
 release signing script, fill-sign-win.py also requires its preservation
 guard verbatim (the $protectedFdPath line, Confirm-PreservedFd and its two
 call lines) and refuses a protected file in its $images or $catalogs lists.
+
+The cut, `--make-images` and `--check-signed` default to the approved release
+certificate named in `releases/README.md`. For a rehearsal with another
+certificate, pass its 40 hexadecimal SHA-1 digits with `--signer-thumbprint`
+(`-SignerThumbprint` in PowerShell). Verification checks each Windows-owned
+x64 driver and catalog signature against that thumbprint. A signing return
+whose integration guide directs users to `nt-x64/rdcutest.cer` must include
+that public certificate, and the certificate must match the signer.
 
 scripts\release-run.ps1 is the one release script (roadmap tasks 13.15,
 13.17 and 13.18). It takes the release-cut.ps1 inputs plus -Site, -Queue and
@@ -235,13 +243,12 @@ upgrades preserve existing publications and uninstall removes owned items.
 
 Base packaging takes `-BootInputs <folder>` (or `RDCU_BOOT_INPUTS`). In full scope the folder supplies `README.TXT`, `CONVERT\RDCUBOOT.EXE` and its `X86` and `X64` workers, `W9X\SETUP.EXE`, `W9X\RDCUMSBV.VXD`, `OWN.JSON` from the pinned standalone Own build, and `WDMHOST.SYS` with its pinned release notice. Packaging takes `W9X\RDCUMSBV.INF` from `src/vxd/msbv/RDCUMSBV.INF`. See `docs/legal-provenance.md` for the host pin. Missing or stale inputs stop the base zip. The package builds the NT provider from a private copy of the hosted inputs. Each Setup folder and image has an explicit inventory, a checked catalog and exact file hashes in the download sums. `-NoFloppy` selects developer staging and `rdcu-<flavour>-partial.zip` for base. A complete release refuses that switch.
 
-Release 1 uses `-ReleaseScope 98-up`. Its base download omits BOOT and the older systems' folders `95\` and `nt3-4\`
-and uses the complete base zip name. Packaging reports that it ignores
+Release 1 uses `-ReleaseScope noboot`. Its base download omits BOOT, carries the older systems' folders `95\` and `nt3-4\`, and uses the complete base zip name. The narrower developer scope `-ReleaseScope 98-up` also omits the older systems' folders. Every scope carries `nt-x86\txtsetup.oem` and `nt-x64\txtsetup.oem`; the deny lists allow these two paths and no other `txtsetup.oem` (question 2259). Packaging reports that it ignores
 `-BootInputs` (or `RDCU_BOOT_INPUTS`), `-NoFloppy`, `-CdI386` and
-`-BootSignedX64` when supplied in this scope.
+`-BootSignedX64` when supplied in either scoped build.
 The native installer and package completeness checks run during base
 assembly and `-CheckDownloads`. Check extracted package trees with
-`check-ntboot.py --release-scope 98-up --package <folder>` or the same
+`check-ntboot.py --release-scope noboot --package <folder>` or the same
 arguments to `check-f6-oem.py`.
 
 For local media, `make-f6-floppy.ps1 -BootFamily X86 -Package <ready X86 folder> -CdI386 <target I386>` takes `-LocalFolder <new folder>`, `-Out <image>`, or both. `-BootTarget w2k|xp|w2003` checks the selected target, and `-FullOem` can supply the standalone full template. The default template is `src\wdm\txtsetup.oem`. Base packaging with `-CdI386` writes a local image under `out\local\f6`. `make-nt-setup-disk.ps1 -BootFamily NT31|NT35|NT4|NT31X|NT35X|NT4X -Package <ready folder> -Out <new folder>` accepts `-CdI386` and `-Image` independently.
@@ -310,7 +317,7 @@ Use `-Readme` for the approved download text and `-ReleaseDate` to set the cut
 date. The runner's `-DryRun` uses the release head and discards the cut's
 source copies. Omit it to retain those copies or select an ancestor of the
 release head with `-Commit`. Set `RDCU_PYTHON` to an interpreter executable.
-`-KeepCandidate` saves the unsigned base ZIP for guest testing, its SHA-256 sidecar, payload inventory and build metadata in `<Out>/candidate/`, even if the cut fails after building the ZIP or uses `-DryRun`.
+`-KeepCandidate` saves the unsigned base ZIP for guest testing, its SHA-256 sidecar, payload inventory and build metadata, plus both unsigned F6 images and their sidecars from 0.1.9.0, in `<Out>/candidate/`, even if the cut fails after building the ZIP or uses `-DryRun`.
 
 `-BumpClassPin` refreshes the pin, mapped manifest hashes, function-driver
 release date and Setup's certificate and catalog digests. It also refreshes
@@ -373,9 +380,23 @@ packaging scripts. The installer README and batch help use named scope
 sections rendered during packaging.
 
 - `verify-downloads.py` extracts the base ZIP and validates its SHA-256
-  manifest and tree. Use `--version <version>` for the published archive
-  and `--release-scope 98-up` or `noboot` for scoped archives. It rejects a retired
-  external ZIP beside the base ZIP and any `EXTDRV\` archive member.
+  manifest and tree. Use `--version <version>` for a versioned ZIP and
+  `--build-version <version>` for an unversioned build archive. Published
+  verification, including `make-packages.ps1 -CheckReleaseZip`, requires
+  `releases/<version>/INTEGRATE.TXT` for versions 0.1.5.0 through 0.1.8.0.
+  For a freshly packed versioned ZIP, add `--candidate` to compare
+  `INTEGRATE.TXT` with the packer's `docs/using/integrate.txt` from 0.1.5.0 on.
+  `make-packages.ps1 -ReleaseZip`, final cut verification and the signed
+  return check use this mode.
+  `--root <source checkout>` selects the checkout supplying guides and the
+  F6 templates under `src/wdm/`. By default the verifier uses its own
+  checkout. For published ZIPs from 0.1.9.0 on, it uses the snapshot when
+  present and the source guide otherwise. A signed versioned ZIP from
+  0.1.9.0 on must contain `nt-x64/rdcutest.cer`. Add `--allow-unsigned`
+  for a pre-signing kit whose x64 F6 catalog is absent.
+  Use `--release-scope 98-up` or `noboot` for scoped archives. The check
+  rejects a retired external ZIP beside the base ZIP and any `EXTDRV\`
+  archive member.
 - `release-cut.py prepare` checks, before it builds, that the release readme
   (`readme-scope`) and, after packaging, the package's `.txt`, `.bat`, `.cmd`
   and `.md` files, `USBDRV\` texts included (`package-text-scope`) agree with the scope.
@@ -401,6 +422,7 @@ Each runs on its own as well, against the repository or, with `-Root`, against a
 
 - `check-text.ps1` (roadmap task 0.4): every file git tracks, and every file not yet added that `.gitignore` does not exclude, is ASCII with CRLF line endings, with no control byte other than TAB, CR and LF (`AGENTS.md`). Documents count as source (maintainers: "Docs count as source"). The working tree's bytes are read.
 - `check-lists.ps1` (`-Check`, the default, `-Fix`, `-Lint [-Strict]`, `-SelfTest`): the roadmap is two files, `docs/roadmap.md` (release 1, with its final section "Superseded") and `docs/roadmap-release-2.md`, and the check reads both. Every task line `- [ ] N.M` or `- [x] N.M` is in the two files once, and a number in both files or twice in one fails; a phase's numbers run from N.1 to its last, and a number missing fails; a reading task `- [ ] N.M-R` follows its task N.M (or another reading task of it) directly, in the same file, or fails. Every sentence "Tasks a, b and c are ticked" in `docs/roadmap.md` and `AGENTS.md` names exactly the tasks either roadmap file ticks (`- [x] N.M`), in numeric order; `-Check` reports a stale one with the sentence it should be and exits 1, `-Fix` rewrites it in place with its CRLF kept, and a "begun" list that names a ticked task is reported too (it is not rewritten). The check also rejects duplicate four-digit Markdown filename prefixes within `docs/issues` and within `docs/design`. `-Lint` warns, exit 0 unless `-Strict`, of a phrase that calls a question open ("Adopted for the work, open to the maintainers", "Stays the maintainers'", "proposed, not decided", "(proposed; roadmap question N)") in the entry of an Open question the roadmap marks decided (a line of its entry holds "Decided" or "Answered"), text inside double quotes skipped. Its 49 self-test cases run on every invocation, before anything is read. The build runs it after the text check, the check stopping the build and the lint only warning.
+- `md2txt.py --root <tree> --out docs/using/settings.txt [--check]` generates the repository's full plain-text reference from `docs/using/settings.md` and `docs/using/settings-ehci.md`. It wraps prose at 76 columns, writes table rows as blocks of labelled values, keeps link text and drops comments. `--check` verifies the generated reference and checks that the hand-written `docs/using/settings-download.txt` names exactly the settings found in both Markdown pages, including comments. The download file uses ASCII with CRLF, keeps each paragraph on one line and omits source references. Source checks and the cut run `--check`. The repack ships the hand-written file as `SETTINGS.TXT` at the zip root from 0.1.9.0. `verify-downloads.py` and `make-packages.ps1 -CheckReleaseZip` require that entry. For candidate archives, `verify-downloads.py` compares that entry byte for byte with its source.
 - `check-draft-markers.ps1 [-Root <tree>] [-Readme <file>] [-PackageDir <folder>]` checks user and package text for inline wording status, regardless of case. The cut checks the selected download readme during preparation and the package files after staging. The draft register stays under `docs/design`.
 - `check-driverver.ps1` (see "The DriverVer date" above): Windows-owned INFs of the packages carry one date and none the token. The default scan checks the function-driver INF hashes; `-Source` holds the tracked INFs to the token.
 - `check-version.ps1` checks release version bindings in the header, resources, INF and INX templates, and RDC application manifests. It includes tracked files and untracked files Git does not ignore. Run `check-version.ps1 -ReleaseFiles` once the base download is in `releases/<version>/` to check its readme against the version header and the release notes and to read the version resources of `SETUP.EXE` and `tools/rdcuinst/RDCUINST.EXE`. A missing or empty folder, or a folder holding only `.gitkeep` or `README.md` files, is skipped. A subdirectory counts as payload even when empty.

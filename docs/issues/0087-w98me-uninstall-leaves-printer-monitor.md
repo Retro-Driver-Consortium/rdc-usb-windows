@@ -1,6 +1,6 @@
 # 0087 - Windows 98 and Me uninstall can leave the RDC printer monitor registered
 
-**State.** Open. Known issue of 0.1.4.0, planned for the next release.
+**State.** Fixed in 0.1.5.0 (design record [0250](../design/0250-uninstall-removes-printer-monitor.md); readings in [prnmon-uninstall-readings.md](../testing/prnmon-uninstall-readings.md)). Known issue of 0.1.4.0.
 
 ## What was seen
 

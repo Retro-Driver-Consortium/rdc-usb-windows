@@ -27,8 +27,10 @@ import run_leg
 import x98_bridge
 from inf_media import projected_matches
 from legs_x98 import PREMISE
-from package_input import certificate_thumbprint, digest, file_sha, plan_warnings
-from profiles import disks, drivers, previous_bindings, previous_route, setup_options
+from make_newmodel_previous import make_previous
+from package_input import Package, certificate_thumbprint, digest, file_sha, plan_warnings
+from profiles import (NEW_MODEL, NEW_MODEL_FLAG, disks, drivers, new_model_enabled,
+                      previous_bindings, previous_route, setup_options)
 from wizard import XPWatcher
 from suite_load import load_suite
 
@@ -36,6 +38,8 @@ sys.path.append(str(HERE.parent / "stress"))
 from pngread import read_png
 
 CASES = json.loads((FIXTURES / "cases.json").read_text(encoding="ascii"))
+PICO_MODELS = (b"[Models]\r\n%Pico%=RDCUSER,USB\\VID_2E8A&PID_000A\r\n"
+               b'[Strings]\r\nPico="Raspberry Pi Pico SDK serial (RDC)"\r\n')
 
 
 def patch_guest_input():
@@ -81,7 +85,7 @@ def legacy_uas(row):
     return row
 
 
-def model(root, leg, mutation, *, legacy_previous=False):
+def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
     mutation, _, paired_fault = mutation.partition("+")
     root.mkdir()
     logs = root / "logs"
@@ -93,7 +97,8 @@ def model(root, leg, mutation, *, legacy_previous=False):
     files_a = make_archive(prev, old_rows, "1.0.0.0", name == "7x64-uas")
     files_b = make_archive(cand, rows, "1.0.0.0" if mutation == "same-files" else "2.0.0.0",
                            name == "7x64-uas", same_image=mutation == "same-image",
-                           qemu_image=mutation.startswith("qemu-"), mixed_image=mutation == "mixed-flavours")
+                           qemu_image=mutation.startswith("qemu-"), mixed_image=mutation == "mixed-flavours",
+                           inf_overrides=candidate_infs)
     candidate, previous = file_sha(cand), file_sha(prev)
     for phase, label in (("previous", "PREV"), ("candidate", "CAND")):
         code = 2 if (mutation, phase) in (("previous-fails", "previous"), ("setup-fails", "candidate")) else 3
@@ -247,6 +252,140 @@ class UpgradeTest(unittest.TestCase):
         path = self.root / "serial.log"
         write(path, "UPG probe 2\r\nUPG done marker\n")
         self.assertEqual(path.read_bytes(), b"UPG probe 2\r\nUPG done marker\r\n")
+
+    def test_make_newmodel_previous(self):
+        source = self.root / "source.zip"
+        output = self.root / "previous.zip"
+        name = "USBDRV/serial/98-me/rdcuser9.inf"
+        unrelated = b"\x00\xff\r\n"
+        manifest_name = name.replace("/", "\\")
+        inf = (b"; Pico model\r\n[Models]\r\n%Uno%=RDCUSER,USB\\VID_2341&PID_0043\r\n"
+               b"%Pico%=RDCUSER,USB\\VID_2E8A&PID_000A\r\n"
+               b"%Alias%=RDCUSER,usb\\vid_2e8a&pid_000a\r\n"
+               b'[Strings]\r\nPico="Raspberry Pi Pico SDK serial (RDC)"\r\nUno="Uno"\r\n')
+        expected = b'[Models]\r\n%Uno%=RDCUSER,USB\\VID_2341&PID_0043\r\n[Strings]\r\nUno="Uno"\r\n'
+        first = f"{digest(inf)}  {manifest_name}\r\n"
+        rest = f"{digest(unrelated).upper()}  Other.bin"
+        with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.comment = b"fixture"
+            archive.writestr("Release/", b"")
+            archive.writestr("Release/" + name, inf)
+            archive.writestr("Release/Other.bin", unrelated)
+            archive.writestr("Release/SHA256.TXT", ("\ufeff" + first + rest).encode("utf-8"))
+        source_hash = file_sha(source)
+        make_previous(source, output)
+        self.assertEqual(file_sha(source), source_hash)
+        with Package(output) as package, zipfile.ZipFile(source) as original:
+            self.assertEqual(package.zip.namelist(), original.namelist())
+            self.assertEqual(package.zip.comment, original.comment)
+            self.assertEqual(package.read(name), expected)
+            self.assertEqual(package.read("Other.bin"), unrelated)
+            want = f"\ufeff{digest(expected)}  {manifest_name}\r\n{rest}".encode("utf-8")
+            self.assertEqual(package.manifest, want)
+
+    def test_new_model_enabled_when_only_candidate_lists_pico(self):
+        make_archive(self.root / "previous.zip", drivers("98se-upg"), "1.0.0.0", False)
+        make_archive(self.root / "candidate.zip", (), "2.0.0.0", False,
+                     inf_overrides={NEW_MODEL.inf: PICO_MODELS})
+        self.assertTrue(new_model_enabled("98se-upg", self.root))
+        self.assertFalse(new_model_enabled("98se-uas", self.root))
+
+    def test_new_model_disabled_when_both_packages_list_pico(self):
+        for name in ("previous.zip", "candidate.zip"):
+            make_archive(self.root / name, (), "1.0.0.0", False,
+                         inf_overrides={NEW_MODEL.inf: PICO_MODELS})
+        self.assertFalse(new_model_enabled("98se-upg", self.root))
+        (self.root / NEW_MODEL_FLAG).touch()
+        self.assertTrue(new_model_enabled("98se-upg", self.root))
+        self.assertFalse(new_model_enabled("98se-uas", self.root))
+
+    def test_new_model_disabled_when_archive_is_unreadable(self):
+        make_archive(self.root / "candidate.zip", (), "2.0.0.0", False,
+                     inf_overrides={NEW_MODEL.inf: PICO_MODELS})
+        (self.root / "previous.zip").write_bytes(b"invalid ZIP")
+        self.assertFalse(new_model_enabled("98se-upg", self.root))
+
+    def test_setupx_source_path_is_the_only_difference_accepted(self):
+        original = b"[SourceDisksNames]\r\n1=%Disk%,,,\r\n\r\n[Strings]\r\nDisk=\"x,,,\"\r\n"
+        installed = original.replace(b"1=%Disk%,,,", b'1=%Disk%,,,"C:\\RDCUSB\\USBDRV\\98-ME"')
+        self.assertEqual(judge.setupx_source_path_removed(installed), original)
+        self.assertEqual(judge.setupx_source_path_removed(original), original)
+        changed = installed.replace(b"[Strings]", b"[Strings2]")
+        self.assertNotEqual(judge.setupx_source_path_removed(changed), original)
+
+    def test_new_model_judge_requires_the_final_binding_without_flag(self):
+        leg = self.legs["98se-upg"]
+        root = self.root / "evidence"
+        candidate, previous = model(
+            root, leg, "none",
+            candidate_infs={NEW_MODEL.inf: b"[Version]\r\nDriverVer=01/01/2000,2.0.0.0\r\n" + PICO_MODELS})
+        def outcome():
+            return judge.judge_leg(leg, root, candidate, previous)
+
+        self.assertIs(outcome()["checks"]["new-model-binds"], False)
+
+        logs = root / "logs"
+        instance = r"USB\VID_2E8A&PID_000A&MI_00\PicoFixture"
+        final = logs / "BNODE.TXT"
+        nodes = final.read_text(encoding="ascii")
+        other = r"C:\WINDOWS\INF\OTHER"
+        long_name = "Retro Driver Consortiumrdcuser9.inf"
+        short_name = "RETROD~5.INF"
+        main = r"C:\WINDOWS\INF"
+        main_listing = (" Volume in drive C is W98\n"
+                        f" Directory of {main}\n\n"
+                        "MSPORTS  INF         8,192  04-23-99 10:22p\n"
+                        "         1 file(s)        8,192 bytes\n")
+        write(logs / "MAINDIR.TXT", main_listing)
+        write(logs / "SERDIR.TXT", f" Directory of {other}\n\n"
+              "RETROD~4 INF         2,012  04-23-99 10:22p Retro Driver Consortiumrdcuacm9.inf\n"
+              f"RETROD~5 INF         1,024  04-23-99 10:22p {long_name}\n"
+              "         2 file(s)        3,036 bytes\n")
+        pico_inf = logs / "SERINF.INF"
+        for binding, cls_driver, state, problem, inf_path, inf_bytes, expected in (
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, short_name, candidate, True),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, long_name, candidate, True),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, rf"C:\\WINDOWS\\INF\\OTHER\\{short_name}", candidate, True),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, rf"C:\\WINDOWS\\INF\\{short_name}", candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, "RETROD~4.INF", candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, "other.inf", candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, r"C:\\CAND\\rdcuser9.inf", candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "8", 0, short_name, previous, False),
+                ("", "rdcuser.sys", "8", 0, short_name, candidate, False),
+                (r"Ports\\0008", "rdcuser.sys", "8", 0, short_name, candidate, False),
+                (r"Ports\\0007", "other.sys", "8", 0, short_name, candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "0", 0, short_name, candidate, False),
+                (r"Ports\\0007", "rdcuser.sys", "8", 28, short_name, candidate, False)):
+            with self.subTest(binding=binding, driver=cls_driver, state=state, problem=problem,
+                              inf_path=inf_path, current=inf_bytes is candidate):
+                row = "\t".join(["node", instance, "1", state, str(problem), "rdcuser", "", "", "", ""])
+                write(final, nodes.removesuffix("complete\n") + row + "\ncomplete\n")
+                archive = "candidate.zip" if inf_bytes == candidate else "previous.zip"
+                with Package(root / archive) as package:
+                    pico_inf.write_bytes(package.read(NEW_MODEL.inf))
+                write(logs / "PICOENUM.REG",
+                      f'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\Enum\\{instance}]\n"Driver"="{binding}"\n')
+                write(logs / "PICOCLAS.REG", 'REGEDIT4\n\n'
+                      '[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Class\\Ports\\0007]\n'
+                      f'"NTMPDriver"="{cls_driver}"\n"InfPath"="{inf_path}"\n')
+                result = outcome()
+                self.assertIs(result["checks"]["new-model-binds"], expected)
+                self.assertEqual(result["verdict"], "PASS" if expected else "FAIL")
+        write(final, final.read_text(encoding="ascii").replace("\t28\t", "\t0\t"))
+        self.assertIs(outcome()["checks"]["new-model-binds"], True)
+        # A bare alias also present in the main INF directory resolves there first.
+        write(logs / "MAINDIR.TXT", main_listing.replace("MSPORTS ", "RETROD~5"))
+        self.assertIs(outcome()["checks"]["new-model-binds"], False)
+        write(logs / "MAINDIR.TXT", main_listing)
+        for name in ("PICOCLAS.REG", "MAINDIR.TXT", "SERDIR.TXT", "SERINF.INF"):
+            with self.subTest(missing=name):
+                path = logs / name
+                data = path.read_bytes()
+                path.unlink()
+                result = outcome()
+                self.assertIsNone(result["checks"]["new-model-binds"])
+                self.assertEqual(result["verdict"], "INCOMPLETE")
+                path.write_bytes(data)
 
     def test_evidence(self):
         for index, (label, _, fault, want) in enumerate(CASES):
@@ -1115,6 +1254,57 @@ class UpgradeTest(unittest.TestCase):
         reading = run_leg.Reading(args, leg, dict(bases=str(self.root), qemu="unused"), {})
         with self.assertRaisesRegex(ValueError, r"site\.json requires isos\.98se"):
             reading.prepare()
+
+    def test_98se_new_model_fixture_is_final_only(self):
+        args = SimpleNamespace(work=self.root, port=47000)
+        reading = run_leg.Reading(args, self.legs["98se-upg"], dict(qemu="unused"), {})
+        self.assertNotIn(NEW_MODEL.role, reading.fixtures("final", True))
+        make_archive(self.root / "previous.zip", drivers("98se-upg"), "1.0.0.0", False)
+        make_archive(self.root / "candidate.zip", (), "2.0.0.0", False,
+                     inf_overrides={NEW_MODEL.inf: PICO_MODELS})
+        for phase in ("previous", "bind", "baseline", "candidate"):
+            self.assertNotIn(NEW_MODEL.role, reading.fixtures(phase, True))
+        self.assertNotIn(NEW_MODEL.role, reading.fixtures("final", False))
+        self.assertEqual(reading.fixtures("final", True), ["serial", "midi", "gamepad", NEW_MODEL.role])
+        spec = reading.usb_devices([NEW_MODEL.role])[-1]
+        self.assertEqual((spec["driver"], spec["chardev"], spec["port"]), ("usb-redir", NEW_MODEL.role, "7"))
+        with contextlib.ExitStack() as stage, patch.object(run_leg, "Redirect") as redirect:
+            reading.start_fixtures(stage, "final", [NEW_MODEL.role], lambda: True)
+            port, _, model_factory = redirect.call_args.args
+            self.assertEqual(port, 47007)
+            self.assertIs(model_factory.func, run_leg.acmemu.Model)
+            self.assertEqual(model_factory.keywords, {"profile": "pico"})
+            redirect.return_value.error = None
+        with patch.object(run_leg.q, "port_free", side_effect=lambda port: port != 47007):
+            with self.assertRaisesRegex(RuntimeError, "port 47007 is occupied"):
+                reading.boot("final", [])
+
+    def test_98se_snapshots_pico_status_after_the_wizard_wait(self):
+        args = SimpleNamespace(work=self.root, port=47000)
+        reading = run_leg.Reading(args, self.legs["98se-upg"], dict(qemu="unused"), {})
+        (self.root / NEW_MODEL_FLAG).touch()
+        with patch.object(reading, "boot") as boot:
+            reading.collect("baseline", "A")
+            reading.collect("final", "B")
+        baseline, final = [record.args[1] for record in boot.call_args_list]
+        self.assertNotIn("sleep 300", baseline)
+        self.assertEqual(final.count("snapshot B"), 1)
+        self.assertLess(final.index("sleep 300"), final.index("snapshot B"))
+        evidence = [
+            r"save SERINF.INF C:\WINDOWS\INF\OTHER\Retro Driver Consortiumrdcuser9.inf",
+            r"exec SERLIST.TXT command.com /c dir /a /-b /-p /-w C:\WINDOWS\INF\OTHER > C:\SERDIR.TXT",
+            r"save SERDIR.TXT C:\SERDIR.TXT",
+            r"exec MAINLIST.TXT command.com /c dir /a /-b /-p /-w C:\WINDOWS\INF > C:\MAINDIR.TXT",
+            r"save MAINDIR.TXT C:\MAINDIR.TXT",
+            r"exec PICOENUM.TXT regedit /e C:\PICOENUM.REG HKEY_LOCAL_MACHINE\Enum\usb\vid_2e8a&pid_000a&MI_00",
+            r"save PICOENUM.REG C:\PICOENUM.REG",
+            r"exec PICOCLAS.TXT regedit /e C:\PICOCLAS.REG HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Ports",
+            r"save PICOCLAS.REG C:\PICOCLAS.REG",
+        ]
+        start = final.index("snapshot B") + 2
+        self.assertEqual(final[start:start + len(evidence)], evidence)
+        self.assertEqual(run_leg.probe_recipe(final).decode("ascii").splitlines(), final)
+        self.assertTrue(set(baseline).isdisjoint(evidence))
 
     def test_98se_attaches_usb_only_after_disk_handoff(self):
         for name in ("98se-upg", "98se-uas"):
@@ -2215,6 +2405,36 @@ class UpgradeTest(unittest.TestCase):
         self.assertIsNone(uninstall())
         write(retry, "1\tX98 begin abcd-remove-retry\n2\tX98 exit REMOVE2.TXT 3\n")
         self.assertIs(uninstall(), False)
+
+    def test_x98_replay_reads_giveup_after_delayed_service_start(self):
+        import runpy
+
+        fixture = runpy.run_path(str(HERE.parent / "installer" / "test_upg_eval.py"))["ReleaseGate"]
+        case = fixture()
+        case.setUp()
+        case.giveup_fixture()
+        root = self.root / "giveup"
+        (root / "logs").mkdir(parents=True)
+        (root / "screens").mkdir()
+        (root / "screens/uninstalled-unanswered-wizard.png").write_bytes(
+            judge_x98.PNG_SIGNATURE + judge_x98.PNG_END)
+        write(root / "host.log", "uninstalled: unanswered wizard screenshot retained\n")
+        write(root / "serial-final.log", "X98 exit REMOVE.TXT 3\nX98 exit FINBLOCK.TXT 0\n")
+        write(root / "serial-uninstalled.log",
+              "X98 begin abcd-uninstalled\nX98 giveup-ready abcd-uninstalled\n"
+              "X98 exit CLIPDEM.TXT 0\nX98 exit CLIPMODE.TXT 0\n"
+              "X98 exit NETSTART.TXT 0\nX98 exit U1TREE.TXT 0\n"
+              "X98 exit FINREST.TXT 0\nX98 giveup-read abcd-uninstalled\n")
+        write(root / "serial-uninstalled2.log", "X98 exit U0TREE.TXT 0\n")
+        for name, log in case.logs.items():
+            write(root / "logs" / name, log)
+        checks = judge_x98.reading(root, case.rec, judge_x98.evaluator())
+        for name in ("giveup-read", "node-removed-at-giveup", "retry-finishes", "uninstall"):
+            self.assertIs(checks[name], True, name)
+        write(root / "logs/U1RUN.LOG", case.logs["U1RUN.LOG"] +
+              "finish: uninstall journal: the finisher's identity changed\n")
+        checks = judge_x98.reading(root, case.rec, judge_x98.evaluator())
+        self.assertIs(checks["giveup-read"], False)
 
     def test_cold_stop_before_rdc_is_not_a_shutdown_failure(self):
         root = self.root / "cold-stop"

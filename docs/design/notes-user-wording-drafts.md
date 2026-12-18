@@ -25,6 +25,33 @@ the parked restart diagnostics, and the issue 0064 manual recovery
 steps in the package README and release notes are drafts. The message
 for a legacy disk check trigger that Setup cannot withdraw is a draft.
 
+## The wait in an xHCI start-failure record
+
+Both sentences are approved by the maintainers as drafted. The record adds up the waits
+the driver asked for in the step that failed, which can be shorter than
+the time that passed and leave out the steps before it.
+
+- `docs/using/usb-tree.md`: "For a failed xHCI initialisation, the record
+  can show the register values read by the controller driver, the failing
+  step's observations and the time the driver asked to wait in that
+  step." (was "the
+  time spent waiting")
+- `docs/using/tree-command-line.md`: "An xHCI start-failure record can
+  include the observed controller registers and step details, the time the
+  driver asked to wait in that step, and the controller's USB revisions,
+  port ranges and parser outcomes." (was "the elapsed wait")
+
+## The RDCUQUAL guide's paragraph on emulators
+
+`tools/rdcuqual/RDCUQUAL.TXT`, from rdc-usb-core 0.1.7.0, carries this
+paragraph in place of the Limits paragraph approved below in this note. It
+is approved by the maintainers as drafted: "An emulator can show how RDCUQUAL runs and
+cleans up with the controller, devices and firmware that the emulator
+models. Checking a board's BIOS hand-off, physical port routing or
+interrupt wiring requires readings from that board." It leaves out that
+nothing has been read on real hardware, that AMD xHCI controllers are
+untested, and that check C7 has never run on a real machine.
+
 ## What is counted
 
 - the user pages under `docs/using`, and the readme texts the package carries (`README.TXT`);
@@ -307,7 +334,7 @@ section 9.13 gives the restart message.
 - `RdcUsbHubMultiTt`: "run a USB 2.0 hub that has a transaction translator for each port with a translator for each port"; "one translator for all its ports", "a translator for each port"
 - `RdcUsbDisableControllers`: "controller types this driver leaves alone, added together: 1 UHCI, 2 OHCI, 4 EHCI, 8 xHCI"; "a controller type left alone has no driver here: its devices stop working at the controller's next start."
 - `RdcUsbOhciOutPackets`: "a test setting: on an OHCI controller, the most packets an OUT transfer is queued in at once (0: no limit)"; "leave it as the INF writes it unless a test asks for another value."
-- `RdcUsbInterruptMode` (draft): "how to receive controller signals"; "automatic", "the interrupt line", "polling". The matching draft text is in design record 0023, section 13; the "Interrupts and polling" section of `docs/using/ehci.md`; the setting's rows and explanatory paragraphs in `docs/using/settings-ehci.md` and `docs/using/settings.md`; and the "Interrupts and polling" limit of `src/wdm/ehci/README.md`.
+- `RdcUsbInterruptMode` (approved, record 0271): "how to receive controller signals"; "automatic", "the interrupt line", "polling". The matching draft text is in design record 0023, section 13; the "Interrupts and polling" section of `docs/using/ehci.md`; the setting's rows and explanatory paragraphs in `docs/using/settings-ehci.md` and `docs/using/settings.md`; and the "Interrupts and polling" limit of `src/wdm/ehci/README.md`.
 - The `RdcUsbDisableControllers` caution (the window asks it before Apply, with "Apply this change?"; `/set` prints it and refuses without `/yes`, adding "To set it anyway, add /yes. Nothing was changed."): "RdcUsbDisableControllers <value>: rdcuehci leaves the <UHCI, OHCI and EHCI> controllers this change is for alone from their next start. The devices on them stop working, a USB keyboard or mouse included, and Windows does not start if it starts from a disk on one of them. To keep them working, set RdcUsbDisableControllers back to 0 before Windows or the controllers start again."
 - `src/tree/README.TXT`, the Settings section: the "USB 2.0 and 1.1" tab's line, the paragraph on where its values are written and when they take effect, and the `RdcUsbDisableControllers` caution
 - `/set`'s result lines and restart summary name the tab's shared rows by their key, as "ehci:RdcUsbForceBulkOnly set to 1 (Bulk-Only) for <controller>."
@@ -360,6 +387,20 @@ Approved by the maintainers (maintainers: the final wording list of this record'
 | `docs/using/thunderbolt-usb4.md` | Networking starts out off. When you turn it on, Setup writes `RdcUsbCmNet` `2` on Windows 95 for native-client mode and `1` on other systems to carry the network adapter's traffic. | approved |
 | `docs/using/thunderbolt-usb4.md` | On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 first edition through Windows 10), `RdcUsbNetMtu` in the adapter's driver key sets the largest IP packet (`1500` to `65522` bytes, `1500` by default). Raise it on both computers together. | approved |
 
+## USB4 networking systems without Windows 98 first edition (record 0267, section 12)
+
+The maintainers' decision: networking is not supported on Windows 98 first edition, with no notice. The passages below drop the first edition from the networking systems; the rest of each is the approved wording, unchanged. The first edition's limit sentence ("USB4 and Thunderbolt networking does not work on Windows 98 first edition yet.") is removed from `docs/using/release-notes.md` here; beside the Windows 95 lines of `README.md`, `docs/using/older-systems.md` and `docs/using/thunderbolt-usb4.md` it is removed with those lines' own change. The first edition's networking steps (`docs/using/thunderbolt-usb4.md`, "USB4 networking on Windows 98 first edition") are removed. Two approved rows above are superseded by this section and stand as history: "Setup offers the shared Windows 98/Me USB4 network adapter on Windows 98 first edition." (`docs/using/install.md`, `src/installer/README.TXT`), removed from both; and the `RdcUsbNetMtu` sentence of `docs/using/thunderbolt-usb4.md`, whose range now starts at Windows 98 SE (row below). The 0.1.8.0 release notes and readme keep their text.
+
+| Place | Wording | Status |
+|---|---|---|
+| `README.md` (the Thunderbolt and USB4 line) | USB4 networking (NDIS 5 and 6, plus native NDIS on Windows 95 and Windows NT 3.1 to 4.0) | maintainers' decision as directed (first edition removed from the list) |
+| `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `src/installer/README.TXT` | USB4 and Thunderbolt networking is offered on Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS. | maintainers' decision as directed (first edition removed from the list) |
+| `docs/using/release-notes.md` (the "USB4 networking" bullet) | USB4 and Thunderbolt networking is offered on Windows 95, Windows NT 3.1 to 4.0, Windows 98 SE and Windows Me through each system's own NDIS. | maintainers' decision as directed (first edition and its link removed) |
+| `docs/using/release-notes.md` (supported systems) | The closing clause "NDIS 5 on Windows 98 first edition is planned for a later release" is removed. | maintainers' decision as directed |
+| `docs/using/thunderbolt-usb4.md` | On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 SE through Windows 10), `RdcUsbNetMtu` in the adapter's driver key sets the largest IP packet (`1500` to `65522` bytes, `1500` by default). Raise it on both computers together. | maintainers' decision as directed (98 SE in place of the first edition) |
+| `docs/using/thunderbolt-usb4.md` (the sentence naming the network driver per system) | Windows 95 uses rdcun95.sys. Windows NT 3.1 uses rdcun31.sys, and Windows NT 3.5 to 4.0 uses rdcunet.sys. Windows 98 SE to 7 uses rdcunet.sys, and Windows 8, 8.1 and 10 use rdcunet6.sys. | maintainers' decision as directed (first edition sentence removed) |
+| `docs/using/install.md` (Windows 98 first edition limits) | The networking bullet is removed. | maintainers' decision as directed |
+
 ## Windows 95 VxD prerequisite and networking switch (record 0267)
 
 | Place | Wording | Status |
@@ -379,3 +420,188 @@ Approved by the maintainers (maintainers: the final wording list of this record'
 | `src/installer/README.TXT` | On Windows 95 and NT 3.1 to 4.0, /tbnet without /thunderbolt requires an installed connection manager. Setup updates it from the package. Windows 95 binds the adapter through a Net-class INF. | approved |
 | `docs/using/install-winwdm.md` | /tbnet without /thunderbolt requires an installed connection manager. Setup updates it from the package. | approved |
 | `docs/using/settings.md` (Windows 95 `RdcUsbNetWaitSeconds`) | Seconds before the Windows 95 miniport slows its search for the connection manager's network device. After that interval, the miniport logs the delay once and checks for the network service once per second. Zero keeps the regular polling rate until the adapter is halted. | approved |
+
+The `RdcUsbXhciUasMapPump` row in `docs/using/settings.md` and the Tree's
+own-client map pump counter line are approved by the maintainers as drafted
+(design record 0268).
+
+## README section "Important registry settings"
+
+The section of `README.md` named "Important registry settings" is approved by the maintainers as drafted: its wording, the choice of the twenty values it lists, and the sentence on what an update keeps. The README carries no inline marker (`scripts/check-draft-markers.ps1` refuses one), so the section is registered here. The values, keys, ranges and defaults in it are taken from `docs/using/settings.md`, `settings-ehci.md`, `thunderbolt-usb4.md`, `storage.md` and `serial-ports.md`.
+
+## Windows 95 adapter install pages (record 0276)
+
+DRAFT, not approved. Proposed for the Windows 95 steps of `docs/using/install-winwdm.md`:
+
+- "On the first release of Windows 95, Windows shows New Hardware Found for the USB 3 root hub and for the USB4 and Thunderbolt network adapter without finding their drivers: choose Driver from disk provided by hardware manufacturer, click OK, and type the package's `95` folder for the root hub and its `95\cm\tbnet` folder for the adapter."
+- "If Windows asks for a file of the Windows 95 CD, type the folder that holds the Windows 95 setup files."
+
+## Finisher wait and INF refresh (record 0269)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_eng.c` (finisher wait, timeout and Setup refusal) | answer any Found New Hardware windows and wait for the removal to finish | approved |
+| `src/installer/rdcu_inst_eng.c` (INF refresh failure) | %s: the installed INF could not be updated. | approved |
+| `src/installer/rdcu_inst_eng.c` (finisher timeout) | Windows is still installing something after ten minutes. | approved |
+| `src/installer/rdcu_inst_eng.c` (finisher wait check) | The finishing service could not check whether Windows is installing something. | approved |
+| `src/installer/rdcu_inst_eng.c` (finisher retry advice) | At the next start, answer any Found New Hardware windows and wait for the removal to finish. | approved |
+| `src/installer/rdcu_inst_eng.c` (finisher wait advice) | Please answer any Found New Hardware windows and wait for the removal to finish. | approved |
+| `src/installer/rdcu_inst_eng.c` (finisher wait) | Windows is installing something; waiting up to ten minutes for it to finish ... | approved |
+| `src/installer/rdcu_inst_eng.c` (Setup and hand-started finisher wait) | Windows is installing something; waiting up to a minute for it to finish ... | approved |
+| `src/installer/rdcu_inst_eng.c` (Setup refusal) | Restart Windows, then answer any Found New Hardware windows and wait for the removal to finish before running Setup again. | approved |
+
+## Components page: USB 3 box with another driver
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_stk.c` (stk_label, Windows 7 backport) | `<head>: [Provider ]Service[ (INF)] runs <it or them>` | approved |
+| `src/installer/rdcu_inst_stk.c` (stk_label, vendor driver) | `<head>: [Provider ]Service[ (INF)] runs <it or them>` | approved |
+| `src/installer/rdcu_inst_core.c` (INST_PT_DRIVERS_KEEP on Components) | The RDC USB 3 driver is stored; these controllers keep their current driver. To switch one, use Device Manager (Update Driver). | approved |
+| `src/installer/rdcu_inst_stk.c` (inst_stk_found_none_text, used by found_fill in rdcuwiz.c and steps_9x in rdcu_inst_eng.c) | USB 3 controllers found; another driver runs them. | approved |
+| `src/installer/rdcu_inst_stk.c` (inst_stk_found_none_plan, used by summary_fill in rdcuwiz.c) | - USB 3 controllers found; another driver runs them: drivers stored for later. | approved |
+| `src/installer/rdcu_inst_eng.c` (stk_print_plan, using INST_PT_DRIVERS_KEEP) | The RDC USB 3 driver is stored; these controllers keep their current driver. To switch one, use Device Manager (Update Driver). | approved |
+| `src/installer/README.TXT` (Components) | When another driver runs every USB 3 controller, the box names the shared driver by provider, service and INF where the details fit. This includes a manufacturer's driver on Windows 8, 8.1 and 10 and the recognised Microsoft backport on Windows 7. For USB 3, the label "Windows' own driver" applies to the built-in driver on Windows 8, 8.1 and 10. When ticking the USB 3 box stores the RDC driver for later, the line under it says that the controllers keep their current driver. To switch one, use Device Manager (Update Driver). The console plan gives the same information. | approved |
+| `docs/using/install.md` (Welcome) | When the table would otherwise be empty and another driver runs every USB 3 controller, it says "USB 3 controllers found; another driver runs them." | approved |
+| `docs/using/install.md` (Components, RDC USB 3 driver) | Where a manufacturer's driver or the recognised Microsoft backport on Windows 7 runs every USB 3 controller, the label shows the shared provider, service and INF where the details fit, for example "Microsoft USBXHCI (oem4.inf)". Manufacturer details can also appear on Windows 8, 8.1 and 10. For USB 3, "Windows' own driver" refers to the built-in driver on those three systems. 1. Read the label and the line under the box. The line follows the tick. 2. Leave the USB 3 box unticked to skip storing or changing its driver. The line under the box says Setup adds the RDC USB tools. With the Thunderbolt / USB4 box ticked, the line says Setup adds the connection manager. 3. Tick the box to store the RDC USB 3 driver for later when the line says the controllers keep their current driver. Leave takeover unticked if it is offered. Windows may ask you to allow the driver. 4. To switch a controller to the RDC USB 3 driver, open Device Manager, right-click the controller, choose Update Driver > Browse my computer > Let me pick, and choose the RDC USB 3 driver. | approved |
+| `docs/using/install.md` (Components, takeover) | Shown on Windows 2000 to 10 when Setup finds a USB 3 driver eligible for takeover. The line under the box names that driver. Candidates include Microsoft's USB 3 driver on Vista and USBXHCI on Windows 7. On Windows 7, Setup leaves only the recognised Microsoft Windows 8 backport (6.2.9200) outside the takeover among USBXHCI drivers. | approved |
+| `docs/using/install.md` (USB 3 controller selection) | When another driver supplies USB 3, Setup leaves the controller on that driver by default. The takeover box starts unticked where offered. | approved |
+| `docs/using/install.md` (Components, RDC USB 3 driver default) | The box also starts unticked where every controller has another driver, including the built-in driver on Windows 8, 8.1 and 10. | approved |
+| `docs/using/controller-coexistence.md` (What the boxes do) | Windows' own driver runs them: unticked, "Windows' own driver runs it". For xHCI, this label applies to the built-in driver on Windows 8, 8.1 and 10. NUSB's or another driver runs them: unticked, the driver named. For xHCI, a manufacturer's driver or the recognised Microsoft backport on Windows 7 is named by its shared provider, service and INF where the details fit. When a tick stores the RDC USB 3 driver for later, the line under the box says the controllers keep their current driver. | approved |
+| `src/installer/rdcu_inst_stk.c` (inst_stk_console_label) | The label wraps onto following lines as needed within 78 columns. | approved |
+| `src/installer/rdcuwiz.c` (Components self-test) | the USB 3 driver label fits on one line beside the checkbox | approved |
+
+## EHCI interrupt mode
+
+| Place | Wording | Status |
+|---|---|---|
+| `docs/using/ehci.md`, `docs/using/settings-ehci.md` | 0: if Windows grants a line that cannot be connected, the controller is polled; 1: the start fails instead. If the core fails to start with a connected line, mode 0 can retry in polling mode. Mode 1 fails the start. | approved |
+
+## xHCI start refusals and interrupt mode (record 0271)
+
+| Place | Wording | Status |
+|---|---|---|
+| `docs/using/settings.md` (`RdcUsbInterruptMode`) | `0`: if Windows grants a line that cannot be connected, the controller is polled; `1`: the start fails instead. | approved |
+| `src/tree/rdcu_tr_lgx.c` (`tr_sfr_text`, BAR above 4 GB) | This Windows cannot reach registers above 4 GB. Turn off Above 4G Decoding in firmware setup. | approved |
+| `src/tree/rdcu_tr_lgx.c` (`tr_sfr_text`, upstream bridge refusal) | PCI bridge %02lX:%02lX.%lX blocks memory or DMA (Command %04lXh). | approved |
+
+## Settings reference in the download
+
+The following wording is approved by the maintainers as drafted, with no wording changes. The issue 0103 item of the readme and release notes named in the readme row was approved later, in the wording of the section "Readme and release notes of 0.1.9.0, later approvals".
+
+| Place | Approved wording |
+|---|---|
+| `src/installer/README.TXT` (Settings dialogs paragraph) | "SETTINGS.TXT, at the root of the download, says what each does."; "(SETTINGS.TXT says when)"; "The drivers' own install writes each value SETTINGS.TXT lists at its default". |
+| `src/tree/README.TXT` (Advanced settings, Thunderbolt tab) | "SETTINGS.TXT, at the root of the download, says what each setting does."; "SETTINGS.TXT, at the root of the download, says what each does." |
+| `src/tree/rdcutree.c` (the /set refusal) | "%s is not a setting the RDC USB Tree changes; see SETTINGS.TXT in the download. Nothing was changed." |
+| `scripts/md2txt.py` (title and introduction of SETTINGS.TXT) | Title "RDC USB settings reference"; introduction "Every registry setting the RDC USB drivers read, where it is, its range and default, and what it does." |
+| `docs/using/settings.md`, `docs/using/settings-ehci.md` (link texts and rewordings for the text form) | "the USB 3 settings section"; "the USB 2.0 section"; "USB Tree"; the documentation licence named as LICENSE-docs.md; "The maintainers approved the wording of the descriptions."; the `RdcUsbCmLinkState` sentence on where down notifications are published; the UAS values paragraphs (INF defaults, the forms the driver accepts, plug the drive in again after a change); "this project does not ship Stor98"; "`DefaultRcvWindow` is Windows' own setting for networking on 98 SE and ME." |
+| `docs/using/readme-0.1.9.0.txt` | SETTINGS.TXT in "THIS DOWNLOAD" ("lists every registry setting the drivers read, where it is, its range and default, and what it does") and in the contents list ("the plain-text list of the registry settings the drivers read"); the two known-issue pointers reworded to name rdc-usb-function-drivers without a path; section 1 "Changes since 0.1.8.0" is approved by the maintainers as drafted, with `docs/using/release-notes.md` "Changes in 0.1.9.0" stating the same: the F6, Windows 95 networking, AMD port group, interrupt line, Bus Master Enable, registers above 4 GB, `rdcuehci.sys` problem code, USB 1.1 interrupt line, USB Tree record, Setup (issues 0100, 0101, 0102 and the Components page), SETTINGS.TXT and rdc-usb-core 0.1.7.0 items. The one item on issue 0103 was approved later, in the wording of the section "Readme and release notes of 0.1.9.0, later approvals". |
+| `docs/using/settings.md` (the `RdcUsbStartFailure` record) | "The first 96 bytes contain sixteen little-endian 32-bit fields, starting with `RSFR`, and a 32-byte, NUL-padded ASCII step name. Version 2 keeps that layout and adds space for xHCI register and port-mapping diagnostics." |
+| `src/installer/INSTALL.BAT` (its second comment line) | "rem INSTALL.BAT - install, update or uninstall this package's drivers." and "rem To install or update, double-click SETUP.EXE" (the design-record reference removed). |
+| `rdcuqual/hardware-testing.md` of rdc-usb-core, shipped as `tools/rdcuqual/RDCUQUAL.TXT` (lines 3 to 15 and "Where this guide came from") | The pointers to the program's README, its issues record and the provenance record are removed. New "Limits" paragraph: "RDCUQUAL has been read on emulators only; nothing has been read on real hardware yet. AMD xHCI controllers are untested, and the classifier for the Intel 7- and 8-series port routing (check C7) has never run on a real machine. An emulator proves the program's code paths and its cleanup, not real firmware: it cannot show the BIOS hand-off, the physical routing of ports or the board's interrupt controller wiring. Other limits are stated where they apply in the sections below." Provenance: "Carried, rewritten, from the XHCIQUAL field guide in the xHCI98 3.6.0.0 snapshot." Carried by the core branch `wt/qualtxt`; approved here only, and the pin moves with 13.14-P. |
+
+## The F6 file in the release download (question 2259)
+
+Approved by the maintainers as drafted (question 2259's wording, every item below). The choice and disk names inside `txtsetup.oem` are unchanged (question 30).
+
+- `docs/using/integration.md`, section "The F6 floppy": its opening paragraph, numbered steps 1 to 8, the paragraph on making the floppy without the image, the sentence on the 64-bit floppy's one choice, and the subsection "Known issues" (three items); the paragraph after "Which folder"'s table on `txtsetup.oem`, the sentence on the `noboot` download at the top, and the `txtsetup.oem` (F6) entries in the folder table. The subsection "Setup media in builds that carry BOOT" moves earlier text without new wording.
+- `docs/using/integrate.txt`, section "TEXT-MODE SETUP (F6)": the whole section.
+- `docs/using/readme-0.1.9.0.txt`: the two image entries under "THIS DOWNLOAD", the F6 entry under "Changes since 0.1.8.0" and the `txtsetup.oem` additions to the `nt-x86\` and `nt-x64\` lines of section 6.
+- `src/wdm/txtsetup.oem` and `src/wdm/txtsetup-amd64.oem`: the comment paragraphs that say where the release carries the file and how the release image is made (shipped in the package's `nt-x86` and `nt-x64` folders and on the images).
+- Each carried the inline draft marker that `scripts/check-draft-markers.ps1` refuses at the cut until the approval; the markers are removed.
+- `README.md`, "Installing from Windows 2000, XP or Server 2003 Setup": the first sentence; "Downloads": the sentence on the two F6 images (their names are the maintainers').
+- `docs/using/README.md`, `docs/using/install.md` and `docs/using/ehci.md`: the changed sentence on the F6 floppy in each.
+
+## F6 Setup preparation and release downloads
+
+Approved by the maintainers as drafted.
+
+- `docs/using/integration.md` and `docs/using/integrate.txt` (before the F6 steps): "For the initial F6 and floppy-selection prompts on either architecture, use a keyboard that works before the RDC driver loads, such as a USB keyboard with firmware support, a PS/2 keyboard, or equivalent virtual machine input."
+- `docs/using/integration.md` and `docs/using/integrate.txt` (before the F6 steps): "Before starting Setup on XP x64 or Server 2003 x64, have a PS/2 keyboard or equivalent virtual machine input available for graphical Setup, including product-key entry and unsigned-driver questions."
+- `README.md` (Downloads): "The release ZIP is `rdc-usb-windows-<version>.zip` and has a `.sha256` file. From 0.1.9.0, the release page also offers `rdc-usb-f6-2kxp-x86-<version>.img` and `rdc-usb-f6-2kxp-x64-<version>.img` for text-mode Setup of Windows 2000, XP and Server 2003. Each image has its own `.sha256` file."
+- `docs/using/integration.md` and `docs/using/integrate.txt` (F6 step 7): "Select a disk on the computer's own disk controller. Setup may list the USB stick as an install target, but Windows installed there may fail to boot. When text-mode Setup finishes copying files, eject the floppy, leave the Windows CD available for graphical Setup, and boot from the target disk."
+- `docs/using/integration.md` (making the 32-bit floppy locally): "The command uses the ordinary `nt-x86` folder from a `noboot`, `98-up` or `full` build."
+
+## Architecture overview and figure
+
+Approved by the maintainers as drafted: the overview in `docs/architecture.md` and its figure, with the Windows 95 `rdcun95.sys` row (rdc-winwdm 1.5 as its minimum) and no Windows 98 first edition networking limit note. The paragraph on the core pins now says that both name rdc-usb-core 0.1.7.0.
+
+## Known issue, Windows Me start with USB4 networking
+
+Approved by the maintainers as drafted; in `docs/using/readme-0.1.9.0.txt` ("Known issues, new or carried from 0.1.8.0") and `docs/using/release-notes.md` ("Changes in 0.1.9.0", "Known limits"); [issue 0112](../issues/0112-me-kernel32-fault-at-start-with-the-usb4-network-drivers.md).
+
+> Windows Me, blue screen at a start with USB4 networking installed. Some starts of Windows Me can stop before the desktop at a blue screen that says "An error has occurred" and "Error: 0E". Switch the computer off and on again. Windows Me then usually starts in Safe mode. Restart from there. If the blue screen comes again, repeat these steps.
+
+## Windows 95 USB4 networking (design record 0275)
+
+Approved by the maintainers as drafted, with record 0275's wording; the `DRAFT.` marker is removed from each place:
+
+| Place | Approved wording |
+|---|---|
+| `docs/using/settings.md` (the `RdcUsbPfwNhiLine` row; `settings.txt` generated from it) | "On Windows 95 the value has no effect: the IRQ is left as the BIOS gave it, because the connection manager uses it there" |
+| `docs/using/thunderbolt-usb4.md` (XHCIPFW section) | the same sentence, ending with a full stop |
+| `docs/using/thunderbolt-usb4.md`, `docs/using/older-systems.md`, `src/installer/README.TXT`, `README.md` (USB4 networking line and Known limitations; the Windows 98 first edition sentence beside it removed, as decided separately) | "On Windows 95, USB4 and Thunderbolt networking needs rdc-winwdm 1.5 or later." (replaces "does not work on Windows 95 yet"); the Known limitations line of `README.md` reads "USB4 networking: On Windows 95 it needs rdc-winwdm 1.5 or later." |
+| `docs/using/readme-0.1.9.0.txt` (Changes since 0.1.8.0) | "Windows 95: USB4 and Thunderbolt networking needs rdc-winwdm 1.5 or later. RDCUPFW.VXD leaves the controller's IRQ as the BIOS gave it and publishes the network adapter's mailbox address at startup." |
+| `docs/using/release-notes.md` (Changes in 0.1.9.0) | "USB4 networking on Windows 95." bullet: needs rdc-winwdm 1.5 or later; the IRQ left as the BIOS gave it; the mailbox address published at startup; the record and issue links |
+| `docs/using/install-winwdm.md` (USB4 networking on Windows 95, lead sentence) | "USB4 and Thunderbolt networking on Windows 95 needs rdc-winwdm 1.5 or later. Install rdc-winwdm 1.5 first." |
+| `docs/using/install-winwdm.md` (USB4 networking on Windows 95, step 2) | the New Hardware Found step for "USB4 and Thunderbolt Network (RDC)": Next and Finish, the Windows 95 CD prompt, the package's `95\cm\tbnet` folder, the computer and workgroup names on the Identification tab, then TCP/IP |
+
+### Windows 95 and NT 3.1 to 4.0 support sentence
+
+Approved by the maintainers as drafted; the `DRAFT.` marker is removed.
+
+| Place | Approved wording |
+|---|---|
+| `docs/using/install.md` (line 40, replacing "Windows 95, Windows NT 3.1 to 4.0 and rdc-winwdm support are planned for a later release.") | "Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.5.0 on rdc-winwdm; see Installing on Windows 95 and NT 3.1 to 4.0." |
+
+## Readme and release notes of 0.1.9.0, later approvals
+
+Approved by the maintainers as drafted; no inline marker is left in these places. Where the table names both the readme and `docs/using/release-notes.md`, the release notes carry the same sentences in their bullet form, as for the earlier approved items of "Changes in 0.1.9.0": the sentence's opening words become a bold lead-in, and an issue number, where the sentence has one, is a link.
+
+| Place | Approved wording |
+|---|---|
+| `docs/using/readme-0.1.9.0.txt` (Changes since 0.1.8.0) and `docs/using/release-notes.md` (Changes in 0.1.9.0), interrupt line item | "USB 3 controller driver: in automatic mode, when Windows grants an interrupt line that cannot be connected, the driver polls the controller on every Windows, where it failed to start before except on 2000 and XP. RdcUsbInterruptMode=1 makes the start fail instead." |
+| the same two places, registers above 4 GB item | "... and, for a USB 3 controller, USB Tree says to turn off Above 4G Decoding in the firmware setup." |
+| the same two places, `rdcuehci.sys` item | "USB 2.0 and 1.1 controller driver (rdcuehci.sys): a controller whose initialisation fails is now shown with a problem code in Device Manager. It was shown as working before." |
+| the same two places, issue 0103 item | "Windows 98 SE and Me, USB storage: a disk under load could stop after a cache flush with "Error Reading Disk". The cause found in our tests is fixed in rdc-usb-function-drivers 0.1.9.0 (issue 0103)." and its limit sentence "A file-system read that Windows 98 runs inside one of the driver's own transfers could still wait about 20 seconds; this was not seen in our tests." |
+| `docs/using/readme-0.1.9.0.txt` (Changes since 0.1.8.0) | "Windows NT 3.1, USB storage: a disk that is unplugged and plugged in again now keeps its drive letter. It got none before." |
+| `docs/using/release-notes.md` (Changes in 0.1.9.0) | "Windows NT 3.1, replugged disk. `rdcumsc.sys` reads the disk geometry before the partition layout on NT 3.1, so a replugged disk gets its drive letter back (function drivers 0.1.9.0)." |
+| `docs/using/readme-0.1.9.0.txt` (Changes since 0.1.8.0) | "USB keyboard input is never written to a driver log. The HID and gamepad trace lines now record only the event, its time and the length of the report. These trace lines could not be turned on by any setting." |
+| `docs/using/release-notes.md` (Changes in 0.1.9.0) | "Keyboard input is not logged. `hidclass.sys` and `rdcuhdu.sys` kept key bytes in a trace that no user setting could turn on; the trace now holds the event, its time and the report length. A source check keeps it so." `rdcupad.sys` is left out, as the draft's note asks. |
+| `docs/using/readme-0.1.9.0.txt` (Known issues, new or carried from 0.1.8.0) and `README.md` (Known limitations) | The NT 3.1 sentence on a disk that is unplugged and plugged in again is removed; the sentence on a disk attached while Windows starts stays. |
+| `docs/using/readme-0.1.9.0.txt` (Known issues, new or carried from 0.1.8.0, UAS throughput) | "remains a known limit in 0.1.9.0" (was "in 0.1.8.0"); the figures are unchanged. |
+| `docs/using/readme-0.1.9.0.txt` (Known issues, new or carried from 0.1.8.0) and `docs/using/release-notes.md` (Changes in 0.1.9.0, Known limits) | "USB4 networking, connected but no traffic. On Windows 95 to Me, NT 3.1 to 4.0, 2000, XP and Server 2003, two computers joined by a Thunderbolt 3 cable can in rare cases choose the same network address; both then show a connection but exchange nothing. Try restarting one of the two. This mostly concerns two copies of one virtual machine started at the same moment." The draft's recommended form, naming the systems, is the approved one. |
+| `src/installer/README.TXT` (uninstall on 32-bit Windows 2000 and XP) | The paragraph from "On 32-bit Windows 2000 and XP, run the uninstall once." to "follow the steps it gives." is approved; the words "Draft for 0.1.3.0." are removed. |
+| `src/wdm/net/ndisn/oemsetup31.inf` | Its display strings are approved with the list of record 0267; the comment "Display strings are drafts." is removed. |
+| Stalled UAS disk on Windows 98 SE | No known-issue sentence: a stalled read gives the usual DOS or Windows question, and Retry continues once the drive answers (`docs/testing/uas-per-command-readings.md`, "Stalled-device reading"; issue 0103). |
+
+Also approved by the maintainers:
+
+| Place | Approved wording |
+|---|---|
+| `docs/using/readme-0.1.9.0.txt` (the heading of section 1's known issues) | "Known issues, new or carried from 0.1.8.0:", the heading of the 0.1.7.0 and 0.1.8.0 readmes with the version moved on. |
+| `docs/using/readme-0.1.9.0.txt` (Changes since 0.1.8.0) and `docs/using/release-notes.md` (Changes in 0.1.9.0) | "USB 1.1 controllers (OHCI): a transfer slot of an audio or video stream could be reused too early. This is fixed." (rdc-usb-core 0.1.7.0's fix), in the same form in both. |
+| `docs/using/install-winwdm.md`, `docs/using/older-systems.md`, `docs/using/install.md`, `docs/using/README.md` | The rdc-winwdm minimum is "rdc-winwdm 1.5 or later" for everything (maintainers: "1.5 or later for everything"); statements of what an earlier release ran on stay as they are. The two introductions keep "supported from 0.1.5.0", say "(then 1.2 or 1.3)" and add "this release needs rdc-winwdm 1.5 or later"; the storage, serial, controller and unattended pages say "run on rdc-winwdm 1.5 or later"; `docs/using/integrate.txt` (INTEGRATE.TXT) and `docs/using/integration.md` say "rdc-winwdm 1.5 or later" in their install instructions; the install steps of `README.md` and section 2 of `docs/using/readme-0.1.9.0.txt` say "install rdc-winwdm 1.5 or later first"; the release notes' "The systems" and `docs/architecture.md` name 1.5 or later for 0.1.9.0, and "The systems" now says 0.1.5.0, the first download that carried the `95` and `nt3-4` folders; `docs/using/install.md` says that Setup installs only where rdc-winwdm is installed, adds "rdc-winwdm 1.5 or later" as the requirement, and says that Setup names rdc-winwdm and where it is found, as Setup's message does (Setup checks that the host is present, not its version). The section "Limits inherited from rdc-winwdm 1.2" of `docs/using/install-winwdm.md` becomes "Limits inherited from rdc-winwdm", its paragraph "This package needs rdc-winwdm 1.5 or later. The limits below are those of rdc-winwdm; see its release notes for the ones a later version lifts.", and the list stays; links to the section follow its new anchor, and the two introductions say "the limits this package inherits from rdc-winwdm" to match it. |
+| `docs/using/install-winwdm.md`, `docs/using/older-systems.md`, `docs/using/thunderbolt-usb4.md`, `docs/using/troubleshooting.md`, `src/installer/README.TXT` | "Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart." replaces "Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller."; the 0.1.8.0 notes and readme keep the old sentence. |
+| `docs/using/release-notes-0.1.8.0.md` (the USB4 networking bullet of the changes) | Windows 98 first edition is dropped from the systems the networking is offered on, and the bullet says "In 0.1.8.0, USB4 and Thunderbolt networking on Windows 98 first edition is not supported." |
+
+Exceptions to the rule on testing status in user documents (`AGENTS.md`, "Commits and tracked text"), decided by the maintainers ("Keep, as an exception"): the AMD item's "This has not been tried on the reported computer yet (issue 0105)." and the issue 0103 limit sentence's "this was not seen in our tests", in `docs/using/readme-0.1.9.0.txt` and `docs/using/release-notes.md`.
+
+## Readme and release notes of 0.1.9.0, testing remarks and the keyboard item removed
+
+The maintainers withdrew the exceptions above ("Remove testing-status remarks from release text"): the 0.1.9.0 release texts (`docs/using/readme-0.1.9.0.txt` section 1, the "Changes in 0.1.9.0" section of `docs/using/release-notes.md` and `docs/using/release-notes-0.1.9.0.md`) say nothing of what was or was not tried, read, emulated or awaited. The 0.1.8.0 and earlier sections are unchanged. The rows above stay as the record of the earlier approvals; these replace them in the 0.1.9.0 texts.
+
+| Place | Change |
+|---|---|
+| readme and both release notes, AMD item | "This has not been tried on the reported computer yet" is removed; the issue 0105 reference stays on the sentence before. |
+| readme and both release notes, issue 0103 item | "The cause found in our tests is fixed" becomes "The cause is fixed"; "; this was not seen in our tests" is removed after "about 20 seconds". |
+| readme and both release notes, keyboard item | The item ("USB keyboard input is never written to a driver log ..." and "Keyboard input is not logged ...") is removed from the release texts; the repository records keep it. |
+| readme and `release-notes-0.1.9.0.md`, UAS throughput | The known limit is removed from the 0.1.9.0 texts. |
+| readme and `release-notes-0.1.9.0.md`, Windows Me standby | "the reporter's split test is awaited" is removed; "The cause is not known." stays. |
+| Windows 2000 SP4 standby | "S3 suspend and resume with the RDC USB drivers remains unverified." stays as it is, in `release-notes-0.1.9.0.md` too (maintainers). |
+| readme, rdc-winwdm limits | "Windows 95 retail is open (the stop before Init_Complete is answered on OSR2 by one emulator reading only)" becomes "on Windows 95 retail, the stop before Init_Complete is open". |
+| readme, Windows Me UAS 16 KiB piece setting | "No fault was seen in runs at the default piece size." is removed. |
+| readme, the first-write fix of record 0079 | "; it was read on the emulator" is removed. |
+| readme and both release notes, Bus Master Enable item | "USB 3 controller driver, Bus Master Enable. On Windows 95, 98 SE, Me and NT 3.1 to 4.0, a controller that the firmware left without Bus Master Enable now starts. If a PCI bridge above it has Bus Master Enable off, the driver turns it on, except on NT 3.1 to 4.0 with more than one processor." (the readme in its plain-text form) replaces "..., unless a PCI bridge above it does not pass memory access or DMA." |
+| readme, `release-notes.md` and `release-notes-0.1.9.0.md`, known issue "USB4 networking, connected but no traffic" | With USB4 networking on Windows 95 not supported in 0.1.9.0, "On Windows 95 to Me" becomes "On Windows 98 to Me" (maintainers); the row above records the earlier approval. |
+| readme, `release-notes.md` and `release-notes-0.1.9.0.md`, known issue on Windows 98 first edition (issue 0114) | "After the USB4 network adapter is disabled and enabled again on Windows 98 first edition, no traffic passes, and network programs on the other computer can stop responding. This is not fixed yet. (issue 0114)" (maintainers: supported, with the known issue; no restart claim). |

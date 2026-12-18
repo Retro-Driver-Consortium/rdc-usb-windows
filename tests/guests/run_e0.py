@@ -116,6 +116,8 @@ PORTS = {'98se': 48720, 'me': 48723, '2000': 48726, 'xp': 48729, 'vista': 48732,
 
 
 class Reading(object):
+    answer_restart_2000 = False
+
     def __init__(self, a):
         self.a = a
         self.p = PROFILES[a.guest]
@@ -330,6 +332,11 @@ class Reading(object):
             time.sleep(4)
             screen = watcher.capture()
         if not screens.input_match(screen, kind):
+            if (kind == 'run' and self.a.guest == '2000'
+                    and screens.run_desktop_match(screen, 'desktop-2000', console=console)):
+                self.note('Run input withheld: Windows 2000 desktop still visible after Win+R')
+                watcher.keep(screen, 'run-not-open')
+                return False
             watcher.unrecognised(screen)
             if ((kind in screens.SHELL_MENU_BOXES or kind == 'desktop-vista64')
                     and screens.load_captured_template(kind) is None):
@@ -363,31 +370,72 @@ class Reading(object):
     SETUP_2000_MEDIA_LIMIT = 3
     setup_2000_media_dismissals = 0
 
+    @classmethod
+    def setup_2000_media_error(cls, screen):
+        return (screens.fixed_match(screen, cls.SETUP_2000_MEDIA_PROMPT)
+                or screens.input_match(screen, 'w2k-run-media-error'))
+
+    def dismiss_2000_media_errors(self, watcher, screen):
+        while (self.setup_2000_media_dismissals < self.SETUP_2000_MEDIA_LIMIT
+               and self.setup_2000_media_error(screen)):
+            name = watcher.keep(screen, 'setup-media-dismissed')
+            self.send_input('ret')
+            self.setup_2000_media_dismissals += 1
+            self.note('setup: dismissed Windows 2000 drive error (%s)' % name)
+            time.sleep(3)
+            screen = watcher.capture()
+        return screen
+
     RESTART_2000_PROMPT = 'corepin-2000-restart'
+    SETUP_2000_VVFAT_RESTART = 'corepin-2000-vvfat-restart'
     RESTART_2000_LIMIT = 3
     restart_2000_dismissals = 0
 
-    def defer_2000_restart(self, watcher, screen, ready):
-        if (self.restart_2000_dismissals >= self.RESTART_2000_LIMIT
-                or not screens.fixed_match(screen, self.RESTART_2000_PROMPT)):
-            return screen
+    def answer_2000_restart(self, watcher, prompt):
+        if self.restart_2000_dismissals >= self.RESTART_2000_LIMIT:
+            return False
         screen = watcher.capture()
-        if not screens.fixed_match(screen, self.RESTART_2000_PROMPT):
+        if not screens.fixed_match(screen, prompt):
             watcher.unrecognised(screen)
-            self.note('Win+R withheld: Windows 2000 restart prompt changed before confirmation')
-            return None
+            self.note('Windows 2000 restart prompt changed before confirmation')
+            return False
         name = watcher.keep(screen, 'restart-deferred')
         self.send_input('alt-n')
+        watcher.unmatched = None
         self.restart_2000_dismissals += 1
         self.note('deferred Windows 2000 restart (%s)' % name)
+        return True
+
+    def defer_2000_restart(self, watcher, screen, ready, *, setup=False):
+        vvfat = setup and screens.fixed_match(screen, self.SETUP_2000_VVFAT_RESTART)
+        prompt = self.SETUP_2000_VVFAT_RESTART if vvfat else self.RESTART_2000_PROMPT
+        if (self.restart_2000_dismissals >= self.RESTART_2000_LIMIT
+                or not screens.fixed_match(screen, prompt)):
+            return screen
+        if not self.answer_2000_restart(watcher, prompt):
+            self.note('Win+R withheld: Windows 2000 restart prompt was not confirmed')
+            return None
         screen, _ = screens.settled_desktop(watcher.capture, ready, tries=3, pause=2, sleep=time.sleep)
-        if (screen is not None and not ready(screen)
-                and screens.window_match(screen, 'w2k-explorer-d') is not None):
-            # The D: folder window is under the prompt, at a place the desktop gate does not know: closed.
+        if vvfat:
+            close_explorer = screens.fixed_match(screen, 'corepin-2000-explorer-1024')
+        else:
+            close_explorer = (screen is not None and not ready(screen)
+                              and screens.window_match(screen, 'w2k-explorer-d') is not None)
+        if close_explorer:
             name = watcher.keep(screen, 'explorer-closed')
             self.send_input('alt-f4')
             self.note('closed the D: folder window (%s)' % name)
-            screen, _ = screens.settled_desktop(watcher.capture, ready, tries=3, pause=2, sleep=time.sleep)
+            if vvfat:
+                # The setup variant also accepts Explorer, so require the desktop after closing it.
+                def ready(shot):
+                    return (screens.run_desktop_match(shot, 'desktop-2000')
+                            or self.setup_2000_media_error(shot))
+            screen, matched = screens.settled_desktop(watcher.capture, ready, tries=3, pause=2, sleep=time.sleep)
+            if vvfat and not matched:
+                watcher.unrecognised(screen)
+                self.gate_miss(watcher, screen, 'desktop-2000')
+                self.note('Win+R withheld: no matching desktop-2000 template after closing D:')
+                return None
         return screen
 
     def open_run(self, watcher, *, console=False, setup=False):
@@ -399,25 +447,21 @@ class Reading(object):
                     or (setup and screens.setup_run_variant(screen, kind)))
 
         screen = watcher.capture()
+        if not console and kind == 'desktop-2000':
+            if setup:
+                screen = self.dismiss_2000_media_errors(watcher, screen)
+            if screen is not None:
+                screen = self.defer_2000_restart(watcher, screen, ready, setup=setup)
+                if screen is None:
+                    return False
+            if setup:
+                screen = self.dismiss_2000_media_errors(watcher, screen)
         if screen is not None and self.dismiss_shell(screen, 'run', console=console):
             time.sleep(1)
             screen = watcher.capture()
         if screen is None:
             self.note('Win+R withheld: screen capture unavailable')
             return False
-        if not console and kind == 'desktop-2000':
-            screen = self.defer_2000_restart(watcher, screen, ready)
-            if screen is None:
-                return False
-        if setup and kind == 'desktop-2000':
-            while (self.setup_2000_media_dismissals < self.SETUP_2000_MEDIA_LIMIT
-                   and screens.fixed_match(screen, self.SETUP_2000_MEDIA_PROMPT)):
-                name = watcher.keep(screen, 'setup-media-dismissed')
-                self.send_input('ret')
-                self.setup_2000_media_dismissals += 1
-                self.note('setup: dismissed Windows 2000 D: not accessible (%s)' % name)
-                time.sleep(3)
-                screen = watcher.capture()
         for _ in range(3):
             # Vista's Activate Windows page or restart box in front: closed by the watcher's handler, then
             # the screen is read again before any key goes out.
@@ -730,18 +774,11 @@ class Reading(object):
     setup_watch_class = None
 
     def clear_error_box(self, fam):
-        """Between two set-up attempts on an NT guest: Escape closes the error box a wrong drive letter
-        raises ("The system cannot find the drive specified"), which would block the next attempt."""
-        if fam == '9x':
+        """Close a wrong-drive error before retrying setup on the other NT profiles."""
+        if fam == '9x' or self.a.guest == '2000':
+            # Windows 2000 handles captured errors and stale Run at the next Run gate.
             return
         try:
-            if (self.setup_2000_media_dismissals >= self.SETUP_2000_MEDIA_LIMIT
-                    or self.restart_2000_dismissals >= self.RESTART_2000_LIMIT):
-                # The alternate drive letter also goes through the Run gate.
-                screen = self.setup_watcher().capture()
-                if (screen is None or screens.fixed_match(screen, self.SETUP_2000_MEDIA_PROMPT)
-                        or screens.fixed_match(screen, self.RESTART_2000_PROMPT)):
-                    return
             q.send_chord(self.qmp, 'esc', self.layout)
             time.sleep(2)
         except Exception as e:
@@ -784,7 +821,9 @@ class Reading(object):
                 screens.settled_desktop(w.capture, lambda shot: (
                     screens.run_desktop_match(shot, kind)
                     or screens.setup_run_variant(shot, kind, allow_balloon=False)
-                    or (kind == 'desktop-2000' and screens.fixed_match(shot, 'corepin-2000-restart'))),
+                    or (kind == 'desktop-2000' and (
+                        self.setup_2000_media_error(shot) or any(screens.fixed_match(shot, prompt) for prompt in
+                            (self.RESTART_2000_PROMPT, self.SETUP_2000_VVFAT_RESTART))))),
                     sleep=time.sleep)
             self.shot('setup-desktop')
             ok = False
@@ -986,10 +1025,12 @@ class Reading(object):
             self.serial = os.path.join(self.dir, 'serial-%s.log' % tag)
             self.restart_2000_dismissals = 0
             proc = self.start(tag)
-            if make_watcher is None:
-                w = screens.Watcher(self.qmp, self.layout, mode, self.shots, self.note)
-            else:
+            if make_watcher is not None:
                 w = make_watcher(mode)
+            else:
+                w = screens.Watcher(self.qmp, self.layout, mode, self.shots, self.note)
+            if self.a.guest == '2000' and self.answer_restart_2000:
+                w.answer_windows_2000_restart = self.answer_2000_restart
             self.watcher = w
             w.prefix = tag + '-'
             if fam == '9x':

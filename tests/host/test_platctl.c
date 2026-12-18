@@ -405,10 +405,9 @@ int main(void)
     site(code, "if(!RdcuPlatIsNt()||hc->LowerDevice==NULL){return;}",
          "the filter's isochronous interface asked on NT alone");
 
-    /* A line that cannot be connected: polled wherever VMM is not sure,
-       below Vista, as on 2000 and XP. */
-    site(code, "if(!NT_SUCCESS(status)&&!RdcuPlatIsVmm()&&!IoIsWdmVersionAvailable(6,0)&&",
-         "a failed connect polled where the answer is not VMM, below Vista");
+    /* The connect fallback depends on delivery mode across platforms. */
+    site(code, "if(!NT_SUCCESS(status)&&hc->PollInput.EffectiveMode==XHCI_POLL_MODE_AUTO)",
+         "a failed connect falls back only in automatic mode");
 
     /* The thread's end and join, paired (question 1334). */
     site(code, "if(RdcuPlatIsNt()){failed=HcdThreadReference(hc,handle,&hc->ThreadObject,",

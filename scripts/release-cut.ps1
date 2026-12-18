@@ -20,6 +20,7 @@ param(
     [string]$ClassDir = $env:RDCU_FUNCTION_DIR,
     [string]$BootInputs = $env:RDCU_BOOT_INPUTS,
     [ValidateSet("Release", "Test", "None")][string]$Sign = "None",
+    [ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignerThumbprint,
     [string]$ReleaseKeyDir = "D:/OneDrive/git-projects/rdc-admin-release-sign-keys/rdc-usb-windows",
     [string]$TestPfx = $env:RDCU_TESTSIGN_PFX,
     [string]$TestPasswordFile = $env:RDCU_TESTSIGN_PASSWORD_FILE
@@ -41,6 +42,9 @@ if ($Commit -and (-not $DryRun -or $Commit -notmatch '\A[0-9a-fA-F]{40}\z')) {
 $day = [DateTime]::ParseExact($ReleaseDate, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture)
 if ($day.Year -lt 1980 -or $day.Year -gt 2049) { throw "Release date is outside the ZIP and CTL date range" }
 if ($ReleaseScope -eq "full" -and -not $BootInputs) { throw "Full scope requires -BootInputs" }
+if ($Sign -eq "Test" -and -not $SignerThumbprint) {
+    throw "Test signing requires -SignerThumbprint with the test certificate's SHA-1 thumbprint"
+}
 if ($Sign -eq "Test" -and (-not $TestPfx -or -not $TestPasswordFile)) {
     throw "Test signing requires -TestPfx and -TestPasswordFile (or their RDCU variables)"
 }
@@ -176,7 +180,11 @@ try {
         if ($null -ne $releasePassword) { $releasePassword.Dispose(); $releasePassword = $null }
     }
 
-    & $python -I -B $cut finish --out $Out
+    $verifySigner = @()
+    if ($PSBoundParameters.ContainsKey("SignerThumbprint")) {
+        $verifySigner = @("--signer-thumbprint", $SignerThumbprint)
+    }
+    & $python -I -B $cut finish --out $Out @verifySigner
     if ($LASTEXITCODE -ne 0) { throw "Release verification or record failed. See $report" }
     $success = -not (Select-String -LiteralPath $report -Pattern '^[a-z][a-z0-9-]* FAIL ' -CaseSensitive -Quiet)
 } finally {

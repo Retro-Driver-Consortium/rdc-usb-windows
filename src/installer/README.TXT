@@ -25,9 +25,6 @@ same version; the root hub's own update).
 Windows 98 first edition is treated as 98 SE wherever this file says 98 SE
 and ME, except that it has no NUSB and no boot conversion.
 
-Setup offers the shared Windows 98/Me USB4 network
-adapter on Windows 98 first edition.
-
 On Windows 98 SE and ME it copies the package's drivers to the install
 folder (C:\RDCUSB unless you choose another), adds that folder to the
 places Windows' hardware wizard searches, and installs each device's
@@ -59,13 +56,14 @@ On Windows 95 OSR2, choose Next and Finish if the Update Device Driver
 Wizard opens for the USB controller before Setup, since cancelling it
 leaves Setup with no controller to install.
 
-USB4 and Thunderbolt networking is offered on Windows 98 first edition,
-Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS.
-Before moving to rdc-winwdm v1.4, remove v1.3 first with its own
-uninstaller. Run Setup with /thunderbolt /tbnet. Add the adapter in the
-Network applet on NT. On Windows 95 and NT 3.1 to 4.0, /tbnet without
-/thunderbolt requires an installed connection manager. Setup updates it
-from the package. Windows 95 binds the adapter through a Net-class INF.
+USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0
+through its own NDIS.
+Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its
+own uninstaller and restart. Run Setup with /thunderbolt /tbnet. Add the
+adapter in the Network applet on NT. On Windows 95 and NT 3.1 to 4.0,
+/tbnet without /thunderbolt requires an installed connection manager.
+Setup updates it from the package. Windows 95 binds the adapter through
+a Net-class INF.
 USB4 and Thunderbolt networking does not work on Windows 95 yet.
 On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4
 network adapter or adding it again.
@@ -531,6 +529,17 @@ update, the box starts ticked if Setup can read the xHCI controllers,
 this package's driver runs one, and no other driver runs or has failed
 on any of them. With the RDC USB drivers left out, Setup selects the
 connection manager as described above.
+
+When another driver runs every USB 3 controller, the box names the shared
+driver by provider, service and INF where the details fit. This includes
+a manufacturer's driver on Windows 8, 8.1 and 10 and the recognised
+Microsoft backport on Windows 7. For USB 3, the label "Windows' own
+driver" applies to the built-in driver on Windows 8, 8.1 and 10.
+When ticking the USB 3 box stores the RDC driver for later, the line
+under it says that the controllers keep their current driver. To switch
+one, use Device Manager (Update Driver). The console plan gives the same
+information.
+
 Clear the Thunderbolt / USB4 box or answer N in the console and Setup
 installs only the RDC USB tools. Setup admits every
 release of Windows 10, 1507 to 22H2 and the LTSC releases, and Windows
@@ -684,12 +693,12 @@ RdcUsbSilentInstall (Windows 98 SE and ME only, off by default: on does what
 tools\silent\rdcuson.bat does), RdcUsbCmMode, RdcUsbCmApprove and
 RdcUsbCmSafeEject (with the Thunderbolt support), and
 RdcUsbCmAsm4242Structural (98 SE and ME, with an ASMedia ASM4242 whose
-firmware Setup does not know as a known build). docs/using/tuning.md
-says what each does. A change takes effect at the
+firmware Setup does not know as a known build). SETTINGS.TXT, at the root
+of the download, says what each does. A change takes effect at the
 driver's next start; with RdcUsbIntelPortSwitch on, on Windows 2000 and
 later, the shared connectors can move at a later start of Windows, once
 Windows Setup has finished and Windows has been restarted since the
-switchover was first turned on (docs/using/tuning.md says when). Advanced...
+switchover was first turned on (SETTINGS.TXT says when). Advanced...
 on each tab has the settings to change only if the release notes advise
 it. On the USB tab: RdcUsbIntelPortSwitchSetup (with an Intel 7-, 8- or
 9-series controller), RdcUsbInterruptMode,
@@ -710,7 +719,7 @@ RdcUsbCmNoIrqStart and RDCUPFW.VXD's RdcUsbPfwNhiLine on 98 SE and ME,
 RdcUsbCmBridgeReq on 2000 and XP, and the
 mark service's Restart on 2000 to 10. A value of another system is shown
 greyed. The console sets them only with /set Name=Value. The drivers' own
-install writes each value docs/using/tuning.md lists at its default
+install writes each value SETTINGS.TXT lists at its default
 where it is missing, so it is already in the controller's key, every
 value the drivers read (each on the systems that read it:
 RdcUsbCmBridgeNumbering and RdcUsbCmNoIrqStart on 98 SE and ME alone,
@@ -811,7 +820,7 @@ Windows kept and the driver files. Then the RDC USB tools and Setup, the
 settings it saved, its records in the registry, the Add/Remove Programs
 entry and the install folder if nothing else is in it.
 
-Draft for 0.1.3.0. On 32-bit Windows 2000 and XP, run the uninstall once.
+On 32-bit Windows 2000 and XP, run the uninstall once.
 If Setup asks you to restart to finish the removal automatically, restart
 Windows. Removal continues before logon. A later step can need a further
 restart. The Add/Remove Programs entry stays while the removal is

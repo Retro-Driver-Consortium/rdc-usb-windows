@@ -134,6 +134,49 @@ function Resolve-CoreRoot {
     return (Join-Path $Root "..\rdc-usb-core")
 }
 
+function Get-EhciOwnStageFiles {
+    param([string]$Root)
+
+    Get-ChildItem -LiteralPath (Join-Path $Root "src\wdm\ehci") -File | Where-Object {
+        $_.Extension -in @(".c", ".h", ".rc") -or $_.Name -in @("sources", "makefile")
+    }
+
+    $shared = @(
+        "src\include\rdcu_version.h"
+        # The start-failure record's layout and builder (design record 0261).
+        "src\include\rdcu_sfr.h"
+        # The controller's \DosDevices names, their pure half, built by path from
+        # src\wdm (design record 0020, section 3.1).
+        "src\wdm\rdcu_dname.c"
+        "src\wdm\rdcu_dname.h"
+        # A whole CDC device's compatible-id triple, the pure half rdcuxhci.sys shares,
+        # built by path from src\wdm (design record 0251).
+        "src\wdm\rdcu_usbid.c"
+        "src\wdm\rdcu_usbid.h"
+        # Which kernel, asked by fact: the helper and its DriverEntry macro, built
+        # by path from src\wdm (design record 0025, sections 3 and 9.3).
+        "src\wdm\rdcuplat.c"
+        "src\wdm\rdcuplat.h"
+        "src\wdm\rdcuplatp.h"
+        # The start's check beside WINUSB's NT driver, its pure and kernel halves,
+        # built by path from src\wdm (design record 0061, section 7 and step 5).
+        "src\wdm\rdcu_coex.c"
+        "src\wdm\rdcu_coex.h"
+        "src\wdm\rdcu_coexk.c"
+        "src\wdm\rdcu_coexk.h"
+        # The log export's door, its pure half and the request's layout, built by
+        # path from src\wdm and src\include (design record 0064, section 4).
+        "src\wdm\rdcu_lgx.c"
+        "src\wdm\rdcu_lgx.h"
+        "src\include\rdculogx.h"
+        # The one logging scale's table (design record 0064, section 9.3).
+        "src\include\rdculvl.h"
+    )
+    foreach ($path in $shared) {
+        Get-Item -LiteralPath (Join-Path $Root $path)
+    }
+}
+
 function Get-CoreStageFiles {
     # The core's files a build stages, flat, from the checkout $CoreRoot
     # (design record 0018, section 3): the C files and headers of each folder
@@ -223,11 +266,11 @@ function Get-PinnedCheckout {
     # The checkout a build takes a pinned repository from: $Checkout itself
     # when its head is the commit the pin file names, with its working tree as
     # it stands; else a clone of it at that commit, obj\pins\<repository>-
-    # <commit> under $Root, made once and used again. The pins of this
-    # repository name different commits of one repository, which no one
-    # checkout can be at. The clone shares the checkout's objects, and the
-    # checkout is only read. Throws when the pin names no commit of it, or a
-    # clone there already is not that commit, clean.
+    # <commit> under $Root, made once and used again. Multiple pins can
+    # name the same commit or different commits of one repository. The
+    # clone shares the checkout's objects and only reads the checkout.
+    # Throws when the pin names no commit of it, or an existing clone
+    # there is dirty or at a different commit.
     param([string]$Root, [string]$PinFile, [string]$Checkout)
     $pin = @(Get-Content -LiteralPath $PinFile | Where-Object { $_ -notmatch "^\s*(#|$)" })
     if ($pin.Count -ne 1 -or $pin[0].Trim() -notmatch "^[0-9a-f]{40}$") { throw "$PinFile holds no single 40-digit commit" }
@@ -334,4 +377,4 @@ function Assert-9xOfferNames([string]$Root) {
     }
 }
 
-Export-ModuleMember -Function Assert-9xOfferNames, Start-BuildOutput, Complete-BuildOutput, Get-Wdk71MakeCat, Get-FunctionDriversEnvDir, Get-PinnedCheckout, New-NamedKitHeaders, Set-ImagePdbName, Copy-NamedSource, Get-RepoRoot, Write-Step, Write-Ok, Write-Err, Invoke-Git, Get-SourceFiles, Get-SupersededCoreFiles, Get-CoreStageFolders, Resolve-CoreRoot, Get-CoreStageFiles
+Export-ModuleMember -Function Get-EhciOwnStageFiles, Assert-9xOfferNames, Start-BuildOutput, Complete-BuildOutput, Get-Wdk71MakeCat, Get-FunctionDriversEnvDir, Get-PinnedCheckout, New-NamedKitHeaders, Set-ImagePdbName, Copy-NamedSource, Get-RepoRoot, Write-Step, Write-Ok, Write-Err, Invoke-Git, Get-SourceFiles, Get-SupersededCoreFiles, Get-CoreStageFolders, Resolve-CoreRoot, Get-CoreStageFiles

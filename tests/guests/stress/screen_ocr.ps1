@@ -1,4 +1,4 @@
-param([string]$Image, [switch]$Probe)
+param([string]$Image, [switch]$Probe, [switch]$FromStdin)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -11,7 +11,7 @@ Add-Type -AssemblyName System.Drawing
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
 if (!$engine) { throw 'Windows OCR needs the en-US recognizer' }
 if ($Probe) { return }
-if (!$Image) { throw 'An image path is required' }
+if (!$Image -and !$FromStdin) { throw 'An image path or stdin is required' }
 $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetParameters().Count -eq 1 -and
     $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
@@ -21,8 +21,17 @@ function Await($Operation, [Type]$Type) {
     $task.GetAwaiter().GetResult()
 }
 # Upscale the guest's VGA text and 9x UI before passing it to Windows OCR.
-$src = [Drawing.Bitmap]::new($Image)
+$inputBytes = $null
+$src = $null
 try {
+    if ($FromStdin) {
+        $inputBytes = [IO.MemoryStream]::new()
+        [Console]::OpenStandardInput().CopyTo($inputBytes)
+        $inputBytes.Position = 0
+        $src = [Drawing.Bitmap]::new($inputBytes)
+    } else {
+        $src = [Drawing.Bitmap]::new($Image)
+    }
     $big = [Drawing.Bitmap]::new($src.Width * 2, $src.Height * 2)
     try {
         $g = [Drawing.Graphics]::FromImage($big)
@@ -48,4 +57,7 @@ try {
             ConvertTo-Json -InputObject $rows -Depth 6 -Compress
         } finally { $bytes.Dispose() }
     } finally { $big.Dispose() }
-} finally { $src.Dispose() }
+} finally {
+    if ($src) { $src.Dispose() }
+    if ($inputBytes) { $inputBytes.Dispose() }
+}

@@ -37,6 +37,29 @@ function Report([string]$What, [bool]$Ok) {
     if ($Ok) { Write-Host "ok: $What" } else { Write-Host "FAILED: $What"; $script:failed++ }
 }
 
+function ConvertFrom-BuildPlan([string[]]$Plan) {
+    foreach ($line in $Plan) {
+        if ($line -match '^(\d+) ([SP]) \[([0-9,]*)\] (\d+) (.+)$') {
+            [pscustomobject]@{ N = [int]$Matches[1]; Kind = $Matches[2]; Deps = $Matches[3]; Weight = [int]$Matches[4]; Name = $Matches[5] }
+        }
+    }
+}
+
+function Add-MmioFixture([string]$Dir) {
+    Import-Module (Join-Path $scripts "common.psm1")
+    $root = (Resolve-Path -LiteralPath (Join-Path $scripts "..")).ProviderPath
+    # The check needs the EHCI folder, the staged source files and the build flags.
+    New-Item -ItemType Directory -Path (Join-Path $Dir "src\wdm\ehci") -Force | Out-Null
+    foreach ($file in @(Get-EhciOwnStageFiles $root)) {
+        $target = Join-Path $Dir ($file.FullName.Substring($root.Length + 1))
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
+    foreach ($name in @("check-mmio-width.ps1", "build-ehci.ps1")) {
+        Copy-Item -LiteralPath (Join-Path $scripts $name) -Destination (Join-Path $Dir "scripts")
+    }
+}
+
 function New-Sleeper([string]$Dir) {
     $path = Join-Path $Dir "sleeper.ps1"
     [IO.File]::WriteAllLines($path, @("Start-Sleep -Seconds 180"), [Text.Encoding]::ASCII)
@@ -539,7 +562,7 @@ try {
     # The real build's plan.
     $build = Join-Path $scripts "build.ps1"
     $plan = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $build -ShowPlan)
-    $rows = @($plan | ForEach-Object { if ($_ -match '^(\d+) ([SP]) \[([0-9,]*)\] (\d+) (.+)$') { [pscustomobject]@{ N = [int]$Matches[1]; Kind = $Matches[2]; Deps = $Matches[3]; Weight = [int]$Matches[4]; Name = $Matches[5] } } })
+    $rows = @(ConvertFrom-BuildPlan $plan)
     Report "every step of the plan has a number, a kind and a name" ($rows.Count -eq $plan.Count -and $rows.Count -gt 25 -and (@($rows | ForEach-Object { $_.N }) -join ",") -eq ((1..$rows.Count) -join ","))
     Report "the self-tests of the checks come first" ($rows[0].Name -eq "self-tests of the checks")
     $builds = @($rows | Where-Object { $_.Name -like "build *" -or $_.Name -like "RDCUQUAL*" })
@@ -578,11 +601,15 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $dir "src\wdm") -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $dir "src\wdm\a.c"), "int a;`r`n")
     $pp = @(& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fs "build.ps1") -Root $dir -ShowPlan -Jobs 2 -SkipSelfTests -ReleaseScope 98-up)
-    $bn = @($pp | Where-Object { $_ -like "*the pinned checkouts*" })
-    $wn = @($pp | Where-Object { $_ -like "* build src/wdm: *" })
-    Report "the fixture's plan has the barrier and the src/wdm build" ($bn.Count -eq 1 -and $wn.Count -eq 1)
-    if ($bn.Count -eq 1 -and $wn.Count -eq 1) {
-        $bnum = [int]($bn[0] -split " ")[0]; $wnum = [int]($wn[0] -split " ")[0]
+    $pinRows = @(ConvertFrom-BuildPlan $pp)
+    $bn = @($pinRows | Where-Object { $_.Name -like "the pinned checkouts,*" })
+    $wn = @($pinRows | Where-Object { $_.Name -like "build src/wdm: *" })
+    $tn = @($pinRows | Where-Object { $_.Name -eq "text check" })
+    Report "the fixture's plan has the barrier, the src/wdm build and the text check" ($bn.Count -eq 1 -and $wn.Count -eq 1 -and $tn.Count -eq 1)
+    if ($bn.Count -eq 1 -and $wn.Count -eq 1 -and $tn.Count -eq 1) {
+        $bnum = $bn[0].N
+        $wnum = $wn[0].N
+        $tnum = $tn[0].N
         $pins = Join-Path $dir "pins.txt"
         $stepArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $fs "build.ps1"), "-Root", $dir, "-ReleaseScope", "98-up", "-SkipSelfTests", "-Jobs", "2", "-StepDate", "20260101", "-PinsFile", $pins)
         $o = @(& $ps @stepArgs -RunStep $bnum -StepLog (Join-Path $dir "b.log") 2>&1)
@@ -599,10 +626,10 @@ try {
         foreach ($f in @("build.ps1", "common.psm1", "driverver.ps1", "stepsched.ps1")) { Copy-Item -LiteralPath (Join-Path $fs $f) -Destination $fs2 }
         $bt = [System.IO.File]::ReadAllText((Join-Path $fs2 "build.ps1"))
         $anchor = 'Invoke-Step "text check" (Join-Path $PSScriptRoot "check-text.ps1") @("-Root", $Root)'
-        Report "the build's text check step can be patched for the case, and is step 1" ($bt.Contains($anchor) -and $pp[0] -like "1 P * text check")
+        Report "the build's parallel text check step can be patched for the case" ($bt.Contains($anchor) -and $tn[0].Kind -eq "P")
         [System.IO.File]::WriteAllText((Join-Path $fs2 "build.ps1"), $bt.Replace($anchor, 'Write-Error "boom"; Write-Host "after boom"'), (New-Object System.Text.ASCIIEncoding))
         $stepArgs2 = @($stepArgs); $stepArgs2[4] = Join-Path $fs2 "build.ps1"
-        $o = @(& $ps @stepArgs2 -RunStep 1 -StepLog (Join-Path $dir "e.log") 2>&1)
+        $o = @(& $ps @stepArgs2 -RunStep $tnum -StepLog (Join-Path $dir "e.log") 2>&1)
         $el = [System.IO.File]::ReadAllText((Join-Path $dir "e.log"))
         Report "a PowerShell error in a step that nothing handles ends the step with exit 1 and a marked error, and nothing after it runs" ($LASTEXITCODE -eq 1 -and (Test-Path -LiteralPath (Join-Path $dir "e.log.err")) -and $el -notmatch "after boom")
         $ec = Test-ErrorFile (Join-Path $dir "e.log.err") (Join-Path $fs2 "build.ps1")
@@ -618,9 +645,12 @@ try {
         $btL = [System.IO.File]::ReadAllText((Join-Path $fsL "build.ps1"))
         # The copied script renders at the width of a console line unless a step asks for more, whatever the host is.
         $btL = $btL.Replace('Set-StrictMode -Version 2.0', 'Set-StrictMode -Version 2.0' + "`r`n" + '$PSDefaultParameterValues[''Out-String:Width''] = 120')
-        Report "the long-path fixture's script was patched to render at 120 and to fail in step 1" ($btL.Contains("Out-String:Width") -and $btL.Contains($anchor))
+        Report "the long-path fixture's script was patched to render at 120 and to fail in the text check" ($btL.Contains("Out-String:Width") -and $btL.Contains($anchor))
         [System.IO.File]::WriteAllText((Join-Path $fsL "build.ps1"), $btL.Replace($anchor, 'Write-Error "boom"; Write-Host "after boom"'), (New-Object System.Text.ASCIIEncoding))
-        $o = @(& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fsL "build.ps1") -Root $dirL -ReleaseScope 98-up -SkipSelfTests -Jobs 2 -StepDate 20260101 -PinsFile (Join-Path $dirL "pins.txt") -RunStep 1 -StepLog (Join-Path $dirL "e.log") 2>&1)
+        $longArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $fsL "build.ps1"), "-Root", $dirL, "-ReleaseScope", "98-up", "-SkipSelfTests", "-Jobs", "2")
+        $longPlan = @(& $ps @longArgs -ShowPlan)
+        $textLong = @(ConvertFrom-BuildPlan $longPlan | Where-Object { $_.Name -eq "text check" })
+        $o = @(& $ps @longArgs -StepDate 20260101 -PinsFile (Join-Path $dirL "pins.txt") -RunStep $textLong[0].N -StepLog (Join-Path $dirL "e.log") 2>&1)
         $exitL = $LASTEXITCODE
         $ecL = Test-ErrorFile (Join-Path $dirL "e.log.err") (Join-Path $fsL "build.ps1")
         Report "the long-path fixture's script path is longer than a console line" ((Join-Path $fsL "build.ps1").Length -ge 121)
@@ -647,6 +677,7 @@ try {
     $anchor = 'Invoke-Step "text check" (Join-Path $PSScriptRoot "check-text.ps1") @("-Root", $Root)'
     Report "the build's text check step can be patched to show RDCU_PYTHON" ($bt.Contains($anchor))
     [System.IO.File]::WriteAllText((Join-Path $fs "build.ps1"), $bt.Replace($anchor, 'Write-Host ("PY=" + $env:RDCU_PYTHON)'), (New-Object System.Text.ASCIIEncoding))
+    Add-MmioFixture $dir
     $dirFull = (Resolve-Path -LiteralPath $dir).ProviderPath
     $drive = $dirFull.Substring(0, 2)
     $driveRoot = $drive + "\"
@@ -687,11 +718,13 @@ try {
         # The core checkout the directory argument names holds src\include, at the drive's root and in the folder below it.
         foreach ($coreLike in @($sdFull, $sub)) { New-Item -ItemType Directory -Path (Join-Path $coreLike "src\include") -Force | Out-Null }
         Copy-Item -Path (Join-Path $scripts "*") -Destination (Join-Path $sdFull "scripts") -Recurse -Force
+        Add-MmioFixture $sdFull
         $bt = [System.IO.File]::ReadAllText((Join-Path $sdFull "scripts\build.ps1"))
         $dated = '$dated = @{ RDCU_DRIVERVER_DATE = $buildDate }'
         Report "the build can be patched to remember a folder on a second drive" ($bt.Contains($dated) -and $bt.Contains($anchor))
         $bt = $bt.Replace($dated, ("if (`$RunStep -eq 0) { Set-Location -LiteralPath '" + $sl[0] + ":\sub'; Set-Location -LiteralPath '" + $sdFull + "' }; " + $dated))
-        $bt = $bt.Replace($anchor, 'if ($RunStep -eq 0) { Write-Host ("PY=" + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:RDCU_PYTHON)); Write-Host ("CORE=" + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CoreDir)) } else { Write-Host ("PY=" + $env:RDCU_PYTHON); Write-Host ("CORE=" + $CoreDir) }')
+        # Stop at the probe. Its Python path is a fixture, so later checks cannot run it.
+        $bt = $bt.Replace($anchor, 'if ($RunStep -eq 0) { Write-Host ("PY=" + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:RDCU_PYTHON)); Write-Host ("CORE=" + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CoreDir)) } else { Write-Host ("PY=" + $env:RDCU_PYTHON); Write-Host ("CORE=" + $CoreDir) }; $script:StepRc = 1')
         [System.IO.File]::WriteAllText((Join-Path $sdFull "scripts\build.ps1"), $bt, (New-Object System.Text.ASCIIEncoding))
         & $substExe ($sl[0] + ":") $sdFull | Out-Null
         Push-Location -LiteralPath $sdFull
@@ -752,7 +785,9 @@ try {
     Report "-Jobs 1 has no barrier step, and the default has one" ($plan1.Count -eq $plan.Count - 1 -and @($plan | Where-Object { $_ -like "*the pinned checkouts*" }).Count -eq 1 -and @($plan1 | Where-Object { $_ -like "*the pinned checkouts*" }).Count -eq 0)
     $barrier = @($rows | Where-Object { $_.Name -like "the pinned checkouts*" })[0]
     $first = @($rows | Where-Object { $_.Name -like "build src/vxd*" })[0]
-    Report "the builders wait for the barrier, and the barrier waits for the source checks and the core's tests but not the self-tests" ($barrier.Kind -eq "S" -and $first.Deps -eq "$($barrier.N)" -and $barrier.Deps -notmatch "(^|,)1(,|$)" -and $barrier.Deps -match "(^|,)2(,|$)" -and $barrier.Deps -match "(^|,)14(,|$)")
+    $beforeBarrier = @($rows | Where-Object { $_.N -lt $barrier.N -and $_.Name -ne "self-tests of the checks" })
+    $expectedDeps = ($beforeBarrier | ForEach-Object { $_.N }) -join ","
+    Report "the builders wait for the barrier, and the barrier waits for the source checks and the core's tests but not the self-tests" ($barrier.Kind -eq "S" -and $first.Deps -eq "$($barrier.N)" -and $barrier.Deps -eq $expectedDeps)
     $unknown = @($rows | Where-Object { $_.Kind -eq "S" } | ForEach-Object { $_.Name })
     Report "the serial steps are the barrier, the packages and none else" ($unknown.Count -eq 2)
     . (Join-Path $scripts "altpar.ps1")
@@ -762,6 +797,7 @@ try {
     $planRc = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $build -ShowPlan -SkipSelfTests -ReleaseScope 98-up)
     Report "the 98-up plan has no bootconv step and no self-tests" (@($planRc | Where-Object { $_ -like "*bootconv*" -or $_ -like "*self-tests*" }).Count -eq 0 -and $planRc.Count -gt 15)
     $planSrc = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $build -ShowPlan -SourceChecksOnly)
+    Report "the source checks' plan includes the md2txt check" (@($planSrc | Where-Object { $_ -like "*md2txt check" }).Count -eq 1)
     Report "the source checks' plan holds no build" ($planSrc.Count -ge 10 -and @($planSrc | Where-Object { $_ -like "* build *" -or $_ -like "*packages*" -or $_ -like "*import check*" }).Count -eq 0)
 } finally {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue

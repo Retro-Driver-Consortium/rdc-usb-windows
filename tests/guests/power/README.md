@@ -60,6 +60,23 @@ standby settings through WSH and uses the open-file probe without the
 later systems' powercfg commands. The original non-ACPI 2000 profile
 remains available for the selective suspend run.
 
+## Where a power leg can run (UAS candidate readings)
+
+- Windows 98 SE, ME, 2000 and Windows 7 legs run with the model QEMU
+  (`qhub2`) on this PC. On the remote machine (box 3) that QEMU ends at start
+  with 0xC0000135 (a DLL not found) in the guest queue's session; use the
+  `rdc-models2` QEMU there, as the stress legs do. `qemuguest.start_qemu`
+  adds `-L <qemu folder>\pc-bios` when the caller gave none and the folder is
+  next to the executable.
+- Windows XP standby needs a QEMU that has `qxl-vga` (the stock QEMU
+  11.1.0 does; the model QEMUs do not), the XP QXL package and an x86
+  `RDCUDEV.EXE` (see `--xp-qxl` above), and a `PSLEEP.EXE` built from
+  `guest\psleep.c` by `build-psleep.cmd`: an older build lacks the
+  "wake marker" line the rig requires, and the leg reads incomplete.
+- Windows 98 SE and ME standby cannot be read in QEMU: those guests ask for
+  the ACPI sleep state S1, which the PIIX4 power management does not enter,
+  so QMP never leaves "running" and the rig's slept-and-woke check fails.
+
 ## Windows 7 standby grid
 
 Use the 32-bit Windows 7 SP1 base on the `pc` machine. The leg enables

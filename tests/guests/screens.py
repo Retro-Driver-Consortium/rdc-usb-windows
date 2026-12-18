@@ -1243,11 +1243,23 @@ WINDOW_TEMPLATES = {
          ((0, 0, 79, 14), (57, 144, 76, 16)),
          '2094e6b4aeeb59ac3110933fe11dfd3e5c41dce2553764f6e89cb574979b1a2c'),
     ),
+    '9x-unsafe-removal': (
+        # Windows Me: Unsafe Removal of Device, OK button focused (install gate me, matrix/me/screens/b2-w084).
+        ((6, 10), 'ffffff0000a80000a80000a8ffffffffffff0000a80000a8ffffffffffffffffff0000a8',
+         ((0, 0, 425, 20), (0, 22, 425, 125)),
+         '3affa45962f3361492bc3ca4bfafa53b412302c4b8b3ec610903132f9b727544'),
+    ),
     '9x-insert': (
         # sleepkeep/98se/sk-fix98r3-98se-matrix/screens/b2-w016-insert-disk.png
         ((56, 9), '0000a80000a8ffffffffffff0000a80000a80000a80000a80000a80000a80000a80000a8',
          ((0, 0, 76, 12), (55, 32, 139, 13)),
          '6d99bafdc123f7872f448931c32f041f89b27d3e7b9c76551354d58afed773ae'),
+    ),
+    'w2k-run-media-error': (
+        # The active E: error over an inactive Run box after a setup fallback.
+        ((36, 5), '214184213c8429418421418429418421418429458c29418429458c29458429498c294584',
+         ((0, 0, 245, 126),),
+         'd154f1f1128a54b58f0f1b0cb2762a48ffeba80f959def93694234e00adf4b42'),
     ),
     'run': (
         # auditfix/rigT/keyguard-fixtures/98-run.png
@@ -1467,6 +1479,10 @@ WINDOW_TEMPLATES = {
 
 DESKTOP_98SE_BOXES = ((0, 0, 640, 458), (0, 458, 582, 19), (634, 458, 6, 19), (0, 477, 640, 3))
 DESKTOP_2000_800_BOXES = ((0, 0, 800, 570), (0, 570, 730, 28), (795, 570, 5, 28), (0, 598, 800, 2))
+# Keep the taskbar and tray frame, except where the keyboard indicator shifts
+# the left tray edge (928,744)-(953,766) and the clock text changes (955,751)-(1011,761).
+DESKTOP_2000_R22_BOXES = ((0, 0, 1024, 744), (0, 744, 928, 22), (953, 744, 71, 7),
+                        (953, 751, 2, 10), (1011, 751, 13, 10), (953, 761, 71, 5), (0, 766, 1024, 2))
 # The USB tray starts farther left when the removal icon appears.
 DESKTOP_2000_USB_TRAY = (703, 576, 798, 598)
 # The media contents and free-space count can change between builds.
@@ -1549,10 +1565,22 @@ FIXED_TEMPLATES = {
     'desktop-2000': ((1024, 768),
         ((0, 0, 1024, 738), (0, 738, 935, 28), (1020, 738, 4, 28), (0, 766, 1024, 2)),
         'dedbee6207b8f524d13b071e2f3beb4c8a90029f9b2b1e957fdbb0f0414bf882'),
+    # uasfast3-read-p0-r22-2000-power, b2-w004 and b2-w009.
+    'desktop-2000-r22-busy': ((1024, 768), DESKTOP_2000_R22_BOXES,
+        '2b53448365c356d970dc6a8e7878d9caf1febb20bd836982c55d877eac3b8341'),
+    'desktop-2000-r22': ((1024, 768), DESKTOP_2000_R22_BOXES,
+        '636d9fe28bdb98cfeff3e4727c564690b0b06f64ac8a2ac19183b7837c3d2da6'),
     # plat1b/remote/xp/screens/kbd-0.png and setup-desktop.png (with the balloon).
     'desktop-xp': ((1024, 768),
         ((0, 0, 1024, 737), (0, 737, 972, 29), (1020, 737, 4, 29), (0, 766, 1024, 2)),
         'ab36fd80b08e80f6f8ba9b262515835d89e511801610550013e6855b67163717'),
+    # uasfast3-read-p0-r20-xp-standby, b2-w013. QXL resizes Bliss and moves the
+    # desktop icons at 800x600. Hash all pixels except the keyboard indicator
+    # (672,578)-(688,593) and clock text (741,581)-(787,589), half-open.
+    'desktop-xp-qxl': ((800, 600),
+        ((0, 0, 800, 578), (0, 578, 672, 15), (688, 578, 112, 3),
+         (688, 581, 53, 8), (787, 581, 13, 8), (688, 589, 112, 4), (0, 593, 800, 7)),
+        'b3c5a83fa761309c5f546cf8fb5b3e0eebd6b5228cc52ad21ef096c61d388c98'),
     'desktop-xp-setup': ((1024, 768),
         ((0, 0, 1024, 737), (0, 737, 972, 29), (1020, 737, 4, 29), (0, 766, 1024, 2)),
         'cd86dfb740270e04441f2835d7a58185cae844164bf02005433b9df53ab649bf'),
@@ -1589,15 +1617,43 @@ FIXED_TEMPLATES = {
     # rigcore/corpus/rig6-2000-restart.png and on a set-up screen with the window 22 px higher and to the left.
     'corepin-2000-restart-dialog': ((800, 600), ((170, 240, 466, 16), (226, 268, 410, 24), (326, 338, 160, 26)),
         '0b931b268f9b3f78ad41ef32a8d0e4589947d693c5e724482827e0202546d195'),
+    # rigcore/corpus/uasfast3-2000-restart-over-explorer.png.b64.
+    # Keep the entire prompt, the visible Explorer chrome and VVFAT label.
+    # As with the clear Explorer template, leave out variable file and usage pixels.
+    'corepin-2000-vvfat-restart': ((1024, 768),
+        ((0, 0, 1024, 212), (0, 212, 310, 110), (742, 212, 282, 110),
+         (0, 322, 126, 198), (126, 322, 72, 28), (198, 322, 633, 139), (831, 322, 193, 139),
+         (250, 461, 60, 59), (742, 461, 282, 169), (0, 520, 310, 110),
+         (0, 630, 114, 21), (607, 630, 417, 21),
+         (0, 651, 1024, 87), (0, 738, 927, 28), (1020, 738, 4, 28), (0, 766, 1024, 2)),
+        'ebe0228ffe6656dc29458ff84f96a61eb189d1208f183f6b0da1fe0d6f7e0d50'),
     # rig10-2000-b4-w007.png: the same active prompt over the plain desktop.
     'corepin-2000-restart-desktop': ((800, 600),
         ((0, 0, 800, 576), (0, 576, 703, 22), (798, 576, 2, 22), (0, 598, 800, 2)),
         'a2ee066387314256e64b7c202212f782fe4529cdedd651837de18907b3234c98'),
+    # uasfast3-read-p0-r22-2000-power, b1-w008. Match the active dialog and desktop.
+    'corepin-2000-restart-desktop-1024': ((1024, 768), DESKTOP_2000_R22_BOXES,
+        '8eac5a64807e82c3e586a9e31572f32fa1f5d450055ab907fc3c40d628b67409'),
     'corepin-2000-explorer': ((800, 600), SETUP_2000_EXPLORER_BOXES + ((299, 260, 17, 112),),
         'aca9b51bec55e1af13773b4811f9c34761d3f40294749e7f623497003dd6c690'),
+    # rigcore/corpus/uasfast3-2000-vvfat.png: the active D: setup medium at 1024x768.
+    # Keep the caption, address, volume label and surrounding desktop.
+    # The file pane, disk usage, status counts and tray can vary.
+    'corepin-2000-explorer-1024': ((1024, 768),
+        ((0, 0, 1024, 212),
+         (0, 212, 310, 138), (0, 350, 126, 170), (250, 350, 60, 170),
+         (0, 520, 310, 110), (742, 212, 282, 418),
+         (0, 630, 114, 21), (607, 630, 417, 21),
+         (0, 651, 1024, 87), (0, 738, 927, 28), (1020, 738, 4, 28),
+         (0, 766, 1024, 2)),
+        '151cd4e4b05e64812296b4b1b6f75b44f39a588c9e21f3772880643c8d22dac5'),
     # rigcore/corpus/rig7-2000-d-not-accessible.png: match the message and the surrounding desktop.
     'corepin-2000-d-not-accessible': ((800, 600), DESKTOP_2000_800_BOXES,
         'f873b9052c96e7bc07e28820cbab0475ba8bf7c9d6ad4fc38ac72af1349f691a'),
+    # The same stale shell error at 1024x768, with the tray and clock outside the digest.
+    'corepin-2000-d-not-accessible-1024': ((1024, 768),
+        ((0, 0, 1024, 738), (0, 738, 935, 28), (1020, 738, 4, 28), (0, 766, 1024, 2)),
+        '483843ac02b9f191f304142a72ca7f46ff36980eb72d7a0110f52836a3d8e461'),
     # vdulayout/rig/runs/vdulayout-2000-old-local/2000/screens/setup-desktop.png
     'desktop-2000-800': ((800, 600), DESKTOP_2000_800_BOXES,
         'd36db13c14ba66225d86448e7054c5e58a7bda0566a28eca7edc925f79cf1b13'),
@@ -2087,6 +2143,8 @@ def run_desktop_match(s, kind, *, console=False):
     if kind == 'desktop-98se' and any(tolerant_match(s, name)
                                      for name in ('desktop-98se-nusb', 'desktop-98se-blue')):
         return True
+    if kind == 'desktop-xp' and fixed_match(s, 'desktop-xp-qxl'):
+        return True
     variant = {
         'desktop-xp': 'desktop-xp-setup',
         'desktop-xp64': 'desktop-xp64-bare',
@@ -2103,7 +2161,7 @@ def run_desktop_match(s, kind, *, console=False):
 
 
 SETUP_RUN_VARIANTS = {
-    'desktop-2000': ('corepin-2000-explorer',),
+    'desktop-2000': ('corepin-2000-explorer', 'corepin-2000-explorer-1024'),
     'desktop-xp': ('corepin-xp-clear',),
     'desktop-xp64': ('corepin-xp64-clear',),
 }
@@ -2404,9 +2462,14 @@ def fixed_match(s, kind):
     size, boxes, digest = template
     if (s.w, s.h) == size and patch_matches(s, 0, 0, boxes, digest):
         return True
+    if kind == 'corepin-2000-d-not-accessible':
+        return fixed_match(s, 'corepin-2000-d-not-accessible-1024')
     if kind == 'corepin-2000-restart':
         return (fixed_match(s, 'corepin-2000-restart-desktop')
-                or fixed_match(s, 'corepin-2000-restart-dialog'))
+                or fixed_match(s, 'corepin-2000-restart-dialog')
+                or fixed_match(s, 'corepin-2000-restart-desktop-1024'))
+    if kind == 'desktop-2000' and fixed_match(s, 'desktop-2000-r22'):
+        return True
     if kind == 'desktop-81':
         return (fixed_match(s, 'desktop-81-toast') or fixed_match(s, 'desktop-81-clear')
                 or desktop81_dither_match(s))
@@ -2661,6 +2724,7 @@ def modal98(s):
                            ('9x-insert-copy', 'insert-disk-copy'),
                            ('9x-copy', 'copy-files'), ('9x-copying-files', 'copy-files'),
                            ('9x-insert', 'insert-disk'),
+                           ('9x-unsafe-removal', 'unsafe-removal'),
                            ('9x-wizard', 'wizard')):
         origin = window_match(s, template)
         if origin is not None:
@@ -2683,6 +2747,7 @@ class ModalWatcher(Watcher):
     """Power and matrix input authorized by a fresh, specific screen match."""
 
     usbd_copy_looks = 0
+    answer_windows_2000_restart = None
 
     def look(self):
         s = self.capture()
@@ -2833,10 +2898,29 @@ class ModalWatcher(Watcher):
                         self.log('xp-fnh: mouse switch back failed (%s)' % error)
                 self.log('xp-fnh: wizard page not read, pointer moved aside (%s)' % self.keep(s, 'fnh-pointer'))
                 return False
-        self.unrecognised(s)
+        if self.watch_2000_shell(s):
+            return False
+        if fixed_match(s, 'desktop-xp-qxl'):
+            self.unmatched = None
+        else:
+            self.unrecognised(s)
         return False
 
     fnh_pointer_moves = 0
+
+    def watch_2000_shell(self, s):
+        if self.answer_windows_2000_restart is None:
+            return False
+        prompt = 'corepin-2000-restart-desktop-1024'
+        if fixed_match(s, prompt):
+            self.answer_windows_2000_restart(self, prompt)
+            return True
+        if (fixed_match(s, 'desktop-2000-r22') or fixed_match(s, 'desktop-2000-r22-busy')
+                or (s is not None and (s.w, s.h) == (800, 600)
+                    and run_desktop_match(s, 'desktop-2000'))):
+            self.unmatched = None
+            return True
+        return False
 
     def cancel_fnh(self, tries=8):
         done = 0
@@ -2848,7 +2932,8 @@ class ModalWatcher(Watcher):
                 continue
             if not any(window_match(s, kind) is not None
                        for kind in ('xp-fnh', 'xp-fnh-no-driver')):
-                self.unrecognised(s)
+                if not self.watch_2000_shell(s):
+                    self.unrecognised(s)
                 break
             self.answer(s, 'fnh-cancel', 'esc')
             done += 1

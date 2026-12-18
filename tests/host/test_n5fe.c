@@ -19,22 +19,26 @@ int main(void)
         unsigned long build;
         unsigned long vmmVersion;
         int expected;
+        int copy;
         unsigned long attributes;
     } cases[] = {
-        { "Windows 95 RTM", 4, 0, 950, 0x0400, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows 95 OSR2", 4, 0, 1111, 0x0400, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows 98 FE", 4, 10, 1998, 0x040A, 1, 0UL },
-        { "4.10 just below the SE cutoff", 4, 10, 2221, 0x040A, 1, 0UL },
-        { "Windows 98 SE", 4, 10, 2222, 0x040A, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "4.10 above the SE cutoff", 4, 10, 2223, 0x040A, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "4.10 without a build number", 4, 10, 0, 0x040A, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows Me", 4, 90, 3000, 0x045A, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows NT 4.0", 4, 0, 1381, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "FE string from Windows 95", 4, 10, 1998, 0x0400, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "FE string from Windows Me", 4, 10, 1998, 0x045A, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "FE string without a VMM version", 4, 10, 1998, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows 2000", 5, 0, 2195, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
-        { "Windows XP", 5, 1, 2600, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE }
+        { "Windows 95 RTM", 4, 0, 950, 0x0400, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows 95 OSR2", 4, 0, 1111, 0x0400, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows 98 FE", 4, 10, 1998, 0x040A, 1, 1, 0UL },
+        { "4.10 just below the SE cutoff", 4, 10, 2221, 0x040A, 1, 1, 0UL },
+        { "Windows 98 SE", 4, 10, 2222, 0x040A, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "4.10 above the SE cutoff", 4, 10, 2223, 0x040A, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "4.10 without a version read", 0, 0, 0, 0x040A, 0, 1, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows Me without a version read", 0, 0, 0, 0x045A, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows 95 without a version read", 0, 0, 0, 0x0400, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "NT without a version read", 0, 0, 0, 0, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows Me", 4, 90, 3000, 0x045A, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows NT 4.0", 4, 0, 1381, 0, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "FE string from Windows 95", 4, 10, 1998, 0x0400, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "FE string from Windows Me", 4, 10, 1998, 0x045A, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "FE string without a VMM version", 4, 10, 1998, 0, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows 2000", 5, 0, 2195, 0, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE },
+        { "Windows XP", 5, 1, 2600, 0, 0, 0, NDIS_ATTRIBUTE_DESERIALIZE }
     };
     static const struct {
         const char *text;
@@ -61,9 +65,14 @@ int main(void)
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         serial = RdcuPlatIs98Fe(cases[i].major, cases[i].minor,
                                cases[i].build, cases[i].vmmVersion);
-        checks += 2;
+        checks += 3;
         if (serial != cases[i].expected) {
             fprintf(stderr, "FAIL: %s decision\n", cases[i].name);
+            failures++;
+        }
+        if (RdcuN5CopyReceives(serial, cases[i].vmmVersion, cases[i].build) !=
+            cases[i].copy) {
+            fprintf(stderr, "FAIL: %s receive copy decision\n", cases[i].name);
             failures++;
         }
         if (RdcuN5Attributes(serial, NDIS_ATTRIBUTE_DESERIALIZE) !=

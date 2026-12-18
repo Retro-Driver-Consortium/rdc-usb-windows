@@ -49,7 +49,8 @@ class GuestGateTests(unittest.TestCase):
         (self.root / "out/dl/base/release").mkdir(parents=True)
         self.out = self.work / "cut"
         (self.out / "downloads").mkdir(parents=True)
-        (self.out / "downloads/rdc-usb-windows-1.2.3.4.zip").write_bytes(b"zip")
+        for name in GATES["PACK"]["download_files"]("1.2.3.4"):
+            (self.out / "downloads" / name).write_bytes(b"download fixture")
         self.meta = {"root": str(self.root), "version": "1.2.3.4", "commit": "a" * 40,
                      "dry_run": False, "sign": "Release", "gates": "GATES PENDING"}
         self.save()
@@ -78,6 +79,27 @@ class GuestGateTests(unittest.TestCase):
             self.meta = saved
         self.save()
         self.assertEqual(GATES["load_cut"](self.out)[1].name, "rdc-usb-windows-1.2.3.4.zip")
+
+    def test_requires_f6_downloads_from_0190(self):
+        version = "0.1.9.0"
+        self.meta["version"] = version
+        self.save()
+        archive, sidecar, *images = GATES["PACK"]["download_files"](version)
+        directory = self.out / "downloads"
+        for name in (archive, sidecar, *images):
+            (directory / name).write_bytes(b"download fixture")
+        for name in (sidecar, *images):
+            path = directory / name
+            path.unlink()
+            with self.assertRaisesRegex(GATES["GateError"], "no complete signed download"):
+                GATES["load_cut"](self.out)
+            path.write_bytes(b"download fixture")
+        self.assertEqual(GATES["load_cut"](self.out)[1], directory / archive)
+        self.meta["version"] = "0.1.8.0"
+        self.save()
+        archive = directory / "rdc-usb-windows-0.1.8.0.zip"
+        archive.write_bytes(b"zip")
+        self.assertEqual(GATES["load_cut"](self.out)[1], archive)
 
     def test_runs_all_suites_and_collects_evidence(self):
         code, text, _ = self.run_main("--place", "install-a=box2")

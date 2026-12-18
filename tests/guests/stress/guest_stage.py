@@ -10,6 +10,8 @@ import qemuguest as q
 HERE = Path(__file__).resolve().parent
 HELPER_SHA256 = '6997cc438f4a3b484c64a92d85576e2eb092344ba2adfc0d8d6da7a53bce873f'
 HELPER_RECEIPT = 'E0 HELPER SHA256 ' + HELPER_SHA256
+GUESTS_LOG_REG = next(path / 'logs/guest/LDV.REG' for path in
+                     (HERE.parent / 'guests', HERE.parent) if (path / 'qemuguest.py').is_file())
 ID_FILES = {'S1': 'SD1.ID', 'S2': 'SD2.ID', 'S3': 'SD3.ID', 'UAS': 'SDU.ID', 'LOADBOT': 'SDB.ID'}
 
 
@@ -103,6 +105,7 @@ def install_batch(old, controller, leg=None):
     lines = ['@echo off', 'set FD=%1', *cd_marker(old),
              *([] if old else [r'if exist C:\E0\TREEGO del C:\E0\TREEGO']),
              'echo E0 WANT quiet>COM1', pause(old, 45),
+             r'if exist %FD%:\HCDPERF.REG regedit /s %FD%:\HCDPERF.REG',
              run + r'install %FD% >C:\E0\I.OUT',
              *[f'if errorlevel {n} goto rc{n}' for n in (6, 5, 4, 3, 2, 1)], 'goto rc0']
     for n in range(7):
@@ -226,10 +229,35 @@ def dirty_tool(settings):
     return tool if tool and Path(tool).is_file() else None
 
 
+STALL_SEED_SIZE = 2 << 20
+STALL_READ_SIZE = 192 << 10
+# The builder allocates the root, SDSTALL.ID and FROMSTK.BIN ahead of STALLRD.BIN.
+STALL_READ_LBA = load_disk.DATA_START + 2 * load_disk.SPC + STALL_SEED_SIZE // load_disk.SECTOR
+STALL_READ_LBAS = range(STALL_READ_LBA, STALL_READ_LBA + STALL_READ_SIZE // load_disk.SECTOR)
+STALL_COMPARE_LIMIT = 720
+
+
+def stall_device(leg):
+    if leg.get('storage_stall'):
+        return 'BOTSTALL' if leg.get('bulk_only') else 'UAS'
+    return None
+
+
+def stress_disks(args):
+    if stall := stall_device(args.leg_row):
+        return [stall]
+    if args.load:
+        return ['UAS', 'LOADBOT']
+    return ['S1', 'S2', 'S3'] + (['UAS'] if args.uas else [])
+
+
 def sd_config(args):
     """SDCFG.TXT: controller, steps, cycles, guest, binding and optional UAS removal mode."""
     inbox = args.variant == 'inbox'
-    if args.load:
+    row = getattr(args, 'leg_row', {})
+    if row.get('uas_surprise') or row.get('storage_stall'):
+        steps = '3'
+    elif args.load:
         steps = '8,9'
     elif inbox:
         # Tree reports and the controller restart need the candidate driver.
@@ -237,6 +265,15 @@ def sd_config(args):
     else:
         steps = '1,2,4,5,6' if args.sleg == 'ehci' else '1,2,3,4,5,6'
     config = [args.sleg, steps, '6', args.guest, 'inbox' if inbox else 'candidate']
+    if getattr(args, 'capture_uas', False):
+        config.append('capture-uas')
+    if row.get('uas_surprise'):
+        config.append('surprise-uas')
+    if row.get('storage_stall'):
+        config.append('stall-bot' if row.get('bulk_only') else 'stall-uas')
+        config.append('capture-driver-log')
+    if inbox and row.get('uas_surprise'):
+        config.append('capture-driver-log')
     if args.variant == 'clean-load':
         config.append('safe-remove-uas')
     if args.leg == '98se-load':
@@ -251,7 +288,10 @@ def stage_stress(reading):
     medium = Path(reading.medium)
     name, helper, cdm_dir = tool_sources(args)
     shutil.copyfile(helper, medium / name)
-    if args.leg == '98se-load':
+    if args.leg == '98se-load' or args.leg_row.get('uas_surprise'):
+        if not args.load:
+            helper = args.settings.get('tools', {}).get('uasload')
+            shutil.copyfile(helper, medium / 'UASLOAD.EXE')
         # COMMAND.COM reports the asynchronous pass exit without WSH Exec.
         batch_file(medium / 'SDPULL.BAT', [
             '@echo off',
@@ -270,8 +310,89 @@ def stage_stress(reading):
         ])
         if probe := dirty_tool(args.settings):
             shutil.copyfile(probe, medium / 'SDDIRTY.EXE')
+    if args.leg_row.get('storage_stall'):
+        # CTTY restores the DOS session's console after E0HELP redirected cscript.
+        batch_file(medium / 'SDSTALL.BAT', [
+            '@echo off',
+            'ctty con',
+            'echo STALL CONSOLE READY',
+            'choice /c:tx /n /t:t,30',
+            'if errorlevel 3 goto timeout',
+            'if not errorlevel 2 goto timeout',
+            r'echo x>C:\E0\STALL.KTM',
+            r'ren C:\E0\STALL.KTM STALL.KEY',
+            'echo STALL WAITING FOR THROTTLE',
+            *(['choice /c:tg /n /t:t,90 >nul',
+               'if errorlevel 3 goto nogo',
+               'if errorlevel 2 goto read'] * 2),
+            ':nogo',
+            r'echo timeout>C:\E0\START.TMP',
+            r'ren C:\E0\START.TMP STALL.RUN',
+            'goto end',
+            ':timeout',
+            r'echo timeout>C:\E0\STALL.KTM',
+            r'ren C:\E0\STALL.KTM STALL.KEY',
+            'goto end',
+            ':read',
+            r'echo g>C:\E0\START.TMP',
+            r'ren C:\E0\START.TMP STALL.RUN',
+            r'copy %1:\STALLRD.BIN C:\E0\STALLRD.BIN',
+            r'if not exist C:\E0\STALLRD.BIN goto failed',
+            r'echo complete>C:\E0\STALL.TMP',
+            'goto done',
+            ':failed',
+            r'echo failed>C:\E0\STALL.TMP',
+            ':done',
+            'echo STALL COPY ENDED',
+            'echo STALL WAITING FOR RELEASE',
+            r'ren C:\E0\STALL.TMP STALL.DON',
+            *(['choice /c:tu /n /t:t,90 >nul',
+               'if errorlevel 3 goto end',
+               'if errorlevel 2 goto released'] * 3),
+            'goto end',
+            ':released',
+            r'echo u>C:\E0\REL.TMP',
+            r'ren C:\E0\REL.TMP STALL.REL',
+            ':end',
+        ])
+        batch_file(medium / 'SDPROBE.BAT', [
+            '@echo off',
+            'set SDLETTER=%1',
+            'if "%3"=="D" goto probe',
+            'set SDWAIT=x',
+            ':detach',
+            r'if not exist %1:\%2 goto gone',
+            'if "%SDWAIT%"=="' + 'x' * 30 + '" goto done',
+            'choice /c:t /n /t:t,3 <con >nul',
+            'set SDWAIT=%SDWAIT%x',
+            'goto detach',
+            ':gone',
+            r'echo gone>C:\E0\PROBER.GON',
+            'set SDWAIT=x',
+            ':attach',
+            'set SDLETTER=',
+            # After detach the volume can get a different letter.
+            r'for %%d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %%d:\%2 set SDLETTER=%%d',
+            'if not "%SDLETTER%"=="" goto found',
+            'if "%SDWAIT%"=="' + 'x' * 30 + '" goto done',
+            'choice /c:t /n /t:t,3 <con >nul',
+            'set SDWAIT=%SDWAIT%x',
+            'goto attach',
+            ':found',
+            r'echo found>C:\E0\PROBER.UP',
+            ':probe',
+            r'echo drive=%SDLETTER%>C:\E0\PROBE%3.OUT',
+            r'dir %SDLETTER%:\%2 >>C:\E0\PROBE%3.OUT',
+            r'copy %SDLETTER%:\%2 C:\E0\PROBE%3.ID >>C:\E0\PROBE%3.OUT',
+            ':done',
+            r'echo done>C:\E0\PROBE%3.TMP',
+            r'ren C:\E0\PROBE%3.TMP PROBE%3.DON',
+        ])
     if args.variant == 'clean-load':
         shutil.copyfile(tree_tool(args.settings), medium / 'TREELEG.EXE')
+    if ((args.variant == 'inbox' and args.leg_row.get('uas_surprise')) or args.leg_row.get('storage_stall')):
+        shutil.copyfile(args.settings['tools']['dbgview'], medium / 'DBGVIEW.EXE')
+        shutil.copyfile(GUESTS_LOG_REG, medium / 'LDV.REG')
     if args.guest == 'xp':
         shutil.copyfile(xp_ready_tool(args.settings), medium / 'SDREADY.EXE')
     if args.leg == 'xp-load':
@@ -293,16 +414,19 @@ def stage_stress(reading):
     rng = random.Random(0x5D17)
     data = medium / 'E0DATA'
     data.mkdir()
-    for name, size in [('SD3.BIN', 3 << 20), ('FROMSTK.BIN', 2 << 20)]:
+    for name, size in [('SD3.BIN', 3 << 20), ('FROMSTK.BIN', STALL_SEED_SIZE)] + (
+            [('STALLRD.BIN', STALL_READ_SIZE)] if args.leg_row.get('storage_stall') else []):
         (data / name).write_bytes(rng.randbytes(size))
     seed = (data / 'FROMSTK.BIN').read_bytes()
-    devices = ['UAS', 'LOADBOT'] if args.load else ['S1', 'S2', 'S3']
-    if args.sleg == 'xhci' and not args.load:
-        devices.append('UAS')
-    for dev in devices:
+    for dev in stress_disks(args):
         image = Path(args.scratch, dev.lower() + '.qcow2')
-        contents = {ID_FILES[dev]: (dev + '\r\n').encode('ascii'), 'FROMSTK.BIN': seed}
-        if args.load:
+        stalled = dev == stall_device(args.leg_row)
+        id_file, identity = ('SDSTALL.ID', 'STALL') if stalled else (ID_FILES[dev], dev)
+        contents = {id_file: (identity + '\r\n').encode('ascii'), 'FROMSTK.BIN': seed}
+        if stalled:
+            contents['STALLRD.BIN'] = (data / 'STALLRD.BIN').read_bytes()
+            (data / id_file).write_bytes(contents[id_file])
+        if args.load or stalled or (dev == 'UAS' and args.leg_row.get('uas_surprise')):
             load_disk.create(reading.qimg, image, contents)
         else:
             source = Path(args.scratch, 'source-' + dev.lower())

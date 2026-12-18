@@ -101,6 +101,28 @@ def hmp(port, line, timeout=30.0):
     return qmp(port, 'human-monitor-command', {'command-line': line}, timeout=timeout)
 
 
+_plain_qmp = qmp
+
+
+def _patient_qmp(*args, **kwargs):
+    """qmp() that retries a socket timeout for up to 150 s, while QEMU's main loop waits for a
+    request it cannot cancel (the stalled-disk leg)."""
+    end = time.monotonic() + 150
+    while True:
+        try:
+            return _plain_qmp(*args, **kwargs)
+        except TimeoutError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(2)
+
+
+def patient(on):
+    """Switch every qmp() and hmp() call of this module to the retrying form, or back."""
+    global qmp
+    qmp = _patient_qmp if on else _plain_qmp
+
+
 def cpu_summary(text):
     """One line from HMP's 'info registers' of an x86 guest not in long
     mode: CS, EIP, CR0's PE bit, CPL and HLT, so that a guest which has not
@@ -274,7 +296,7 @@ def read_ppm(path):
     return Screen(w, h, data[i:i + w * h * 3])
 
 
-def write_png(path, scr):
+def png_bytes(scr):
     raw = bytearray()
     row = scr.w * 3
     for y in range(scr.h):
@@ -286,8 +308,12 @@ def write_png(path, scr):
         return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', scr.w, scr.h, 8, 2, 0, 0, 0))
     png += chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b'')
+    return png
+
+
+def write_png(path, scr):
     with open(path, 'wb') as f:
-        f.write(png)
+        f.write(png_bytes(scr))
 
 
 def read_rig_png(path):
@@ -331,9 +357,9 @@ def decode_rig_png(data):
     return Screen(w, h, rgb)
 
 
-def grab(port, path_ppm):
+def grab(port, path_ppm, *, timeout=30.0):
     """The guest's screen now, as a Screen; the PPM is left at path_ppm."""
-    qmp(port, 'screendump', {'filename': str(path_ppm)})
+    qmp(port, 'screendump', {'filename': str(path_ppm)}, timeout=timeout)
     for _ in range(20):
         try:
             return read_ppm(path_ppm)
@@ -389,7 +415,8 @@ def screen_diff(a, b):
 # ---------------------------------------------------------------- QEMU
 
 def qemu_version(exe):
-    out = subprocess.run([exe, '--version'], capture_output=True, text=True).stdout
+    out = subprocess.run([exe, '--version'], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
     return out.splitlines()[0].strip() if out else ''
 
 
@@ -482,6 +509,12 @@ def start_qemu(exe, args, run_dir, tag, qmp_port, guest=None):
     profile key (None: no vetted default); once QMP answers, the one QEMU
     names is written to accel-<tag>.txt ('not read' if the query fails)."""
     args, how = accel_args(exe, args, guest=guest)
+    if '-L' not in args:
+        exe_dir = Path(exe).parent
+        for directory in (exe_dir / 'pc-bios', exe_dir.parent / 'pc-bios'):
+            if directory.is_dir():
+                args = ['-L', str(directory)] + args
+                break
     with open(os.path.join(run_dir, 'cmdline-%s.txt' % tag), 'w') as f:
         f.write(subprocess.list2cmdline([exe] + args) + '\n')
     flags = 0x08000000 if os.name == 'nt' else 0   # CREATE_NO_WINDOW
@@ -565,17 +598,18 @@ def make_fat_image(qemu_img, src_dir, path, *, disk_signature=None):
     made by QEMU's own vvfat driver read once."""
     source = 'fat:16:' + os.path.abspath(src_dir)
     convert = [qemu_img, 'convert', '-f', 'vvfat', '-O']
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     if disk_signature is None:
-        subprocess.run(convert + ['qcow2', source, path], check=True, capture_output=True)
+        subprocess.run(convert + ['qcow2', source, path], check=True, capture_output=True, creationflags=flags)
         return
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as tmp:
         raw = os.path.join(tmp, 'fat.raw')
-        subprocess.run(convert + ['raw', source, raw], check=True, capture_output=True)
+        subprocess.run(convert + ['raw', source, raw], check=True, capture_output=True, creationflags=flags)
         with open(raw, 'r+b') as f:
             f.seek(440)  # MBR disk signature, before the partition table.
             f.write(struct.pack('<I', disk_signature))
         subprocess.run([qemu_img, 'convert', '-f', 'raw', '-O', 'qcow2', raw, path],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, creationflags=flags)
 
 
 # ---------------------------------------------------------------- FAT16 read-back
@@ -657,7 +691,9 @@ def sha256_file(path):
 
 
 def _self_test():
-    """accel_args's cases; run as: python qemuguest.py --self-test"""
+    """Run as: python qemuguest.py --self-test"""
+    from unittest.mock import patch
+
     x64 = r'C:\q\qemu-system-x86_64.exe'
     i386 = r'C:\q\qemu-system-i386.exe'
     on = {ACCEL_VAR: 'whpx'}
@@ -744,7 +780,33 @@ def _self_test():
         globals()['qmp'], globals()['read_ppm'] = saved
     gbad = 0 if sent == [{'filename': 'x.ppm'}] else 1
     print('grab: 1 case, %d failed' % gbad)
-    return 1 if bad or sbad or gbad else 0
+
+    bios_bad = 0
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ACCEL_VAR: 'tcg'}):
+        run = Path(tmp)
+        bin_dir = run / 'bin'
+        bin_dir.mkdir()
+        exe = str(bin_dir / 'qemu-system-x86_64.exe')
+        near = bin_dir / 'pc-bios'
+        far = run / 'pc-bios'
+        explicit = ['-L', 'caller firmware'] + m256
+        for label, directory, args, want in (
+                ('no directory', None, m256, m256),
+                ('parent directory', far, m256, ['-L', str(far)] + m256),
+                ('executable directory', near, m256, ['-L', str(near)] + m256),
+                ('explicit -L', None, explicit, explicit)):
+            if directory is not None:
+                directory.mkdir()
+            with patch.object(subprocess, 'Popen') as popen, patch(
+                    __name__ + '.qmp', return_value={'enabled': 'tcg'}):
+                start_qemu(exe, args, run, 'bios', 1)
+            argv = [exe] + want
+            cmd = (run / 'cmdline-bios.txt').read_text()
+            if popen.call_args.args[0] != argv or cmd != subprocess.list2cmdline(argv) + '\n':
+                bios_bad += 1
+                print('FAIL start_qemu BIOS: %s' % label)
+    print('start_qemu BIOS: 4 cases, %d failed' % bios_bad)
+    return 1 if bad or sbad or gbad or bios_bad else 0
 
 
 if __name__ == '__main__':

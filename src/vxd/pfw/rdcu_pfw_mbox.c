@@ -103,3 +103,11 @@ void PfwMboxInit(PFW_MAILBOX_STORAGE *storage)
     mailbox->Slots = PFW_MBOX_SLOTS;
     mailbox->Magic = PFW_MBOX_MAGIC;
 }
+
+/* VMM's loader may write DDB_Reference_Data from the real-mode init
+ * result (design record 0275 section 1.3). Publish after that stage. */
+void PfwMboxPublish(PFW_DDB *ddb, PFW_MAILBOX_STORAGE *storage)
+{
+    PfwMboxInit(storage);
+    ddb->ReferenceData = (unsigned long)storage;
+}

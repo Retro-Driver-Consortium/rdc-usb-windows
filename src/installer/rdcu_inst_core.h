@@ -2270,10 +2270,11 @@ int inst_tb_port_known(const char *hw, size_t hwBytes);
 int inst_tools_only(int usbIn, int tbIn, int storIn);
 const char *inst_tools_only_text(void);
 /* The line under the USB drivers' box: INST_PT_DRIVERS_T8 on 8, 8.1 and
- * 10 (notHere), INST_PT_DRIVERS_T ticked, INST_PT_DRIVERS_OFF unticked
+ * 10 (notHere), INST_PT_DRIVERS_KEEP ticked with the current drivers
+ * kept, INST_PT_DRIVERS_T otherwise ticked, INST_PT_DRIVERS_OFF unticked
  * with the Thunderbolt box ticked, INST_PT_DRIVERS_TOOLS with both
  * unticked (task 46.22). */
-int inst_drivers_line(int notHere, int usb, int tb);
+int inst_drivers_line(int notHere, int usb, int tb, int keeps);
 /* 1 when a controller's service is Intel's Thunderbolt driver's, nhi (its
  * older package and its DCH driver alike; record 21 section 3.6). */
 int inst_tb_intel(const char *service);
@@ -2799,6 +2800,7 @@ const char *inst_window_refusal(const INST_OPTS *opts, int argc, char **argv);
 #define INST_PT_CLASS           64
 #define INST_PT_STOR_HALF       66
 #define INST_PT_STOR_HALF_FE    67
+#define INST_PT_DRIVERS_KEEP    68
 
 typedef struct _INST_PAGE_TEXT {
     int Id;

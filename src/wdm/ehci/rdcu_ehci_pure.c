@@ -1062,7 +1062,6 @@ static int PlanCopy(const RDCU_EHCI_U8 *From, RDCU_EHCI_U8 *Steps, int Max)
 
 static const RDCU_EHCI_U8 PlanSync[] = { RDCU_EHCI_STEP_SYNC, RDCU_EHCI_STEP_LOWER, 0 };
 static const RDCU_EHCI_U8 PlanStoppedLower[] = { RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
-static const RDCU_EHCI_U8 PlanLogLower[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_LOWER, 0 };
 static const RDCU_EHCI_U8 PlanDropLineLower[] = { RDCU_EHCI_STEP_DROP_LINE, RDCU_EHCI_STEP_LOG,
                                                   RDCU_EHCI_STEP_LOWER, 0 };
 static const RDCU_EHCI_U8 PlanLogStoppedLower[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE,
@@ -1087,11 +1086,10 @@ int RdcuEhciSuspendPlan(int Status, RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 
         *Flags = RDCU_EHCI_F_NORESUME | RDCU_EHCI_F_REPORT;
         return PlanCopy(PlanStoppedLower, Steps, Max);
     case RDCU_EHCI_R_NOT_SUPPLIED:
+    case RDCU_EHCI_R_BUSY:
+        /* A refusal may leave the controller's interrupt source enabled. */
         *Flags = RDCU_EHCI_F_NORESUME;
         return PlanCopy(PlanDropLineLower, Steps, Max);
-    case RDCU_EHCI_R_BUSY:
-        *Flags = RDCU_EHCI_F_NORESUME;
-        return PlanCopy(PlanLogLower, Steps, Max);
     default:
         *Flags = RDCU_EHCI_F_NORESUME | RDCU_EHCI_F_REPORT;
         return PlanCopy(PlanLogStoppedLower, Steps, Max);
@@ -1200,7 +1198,8 @@ RDCU_EHCI_U32 RdcuEhciIrqDefault(int Present, RDCU_EHCI_U32 Value,
     if (Present && (Value == 1 || Value == 2)) {
         return Value == 1 ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
     }
-    return Type == RDCU_EHCI_HC_EHCI ? RDCU_IRQ_LINE : RDCU_IRQ_NONE;
+    (void)Type;
+    return RDCU_IRQ_LINE;
 }
 
 /* IRQL: any; no lock required. */
@@ -1428,8 +1427,8 @@ int RdcuEhciPackedPortContains(RDCU_EHCI_U32 Row, RDCU_EHCI_U32 Port, RDCU_EHCI_
 
 /* IRQL: any; no lock held. */
 RDCU_EHCI_U32 RdcuEhciPickWindow(const RDCU_EHCI_RES *Raw, const RDCU_EHCI_RES *Tr,
-                                 RDCU_EHCI_U32 Count, RDCU_EHCI_U32 *Index,
-                                 RDCU_EHCI_U32 *Kind)
+                                 RDCU_EHCI_U32 Count, RDCU_EHCI_U32 Vmm,
+                                 RDCU_EHCI_U32 *Index, RDCU_EHCI_U32 *Kind)
 {
     RDCU_EHCI_U32 i;
 
@@ -1439,7 +1438,11 @@ RDCU_EHCI_U32 RdcuEhciPickWindow(const RDCU_EHCI_RES *Raw, const RDCU_EHCI_RES *
         if (Raw[i].Kind == RDCU_WINDOW_MEMORY && Tr[i].Kind == RDCU_WINDOW_MEMORY) {
             *Index = i;
             *Kind = RDCU_WINDOW_MEMORY;
-            return (Raw[i].High == 0 && Raw[i].Low != 0) ? RDCU_EHCI_PICK_OK : RDCU_EHCI_PICK_HIGH;
+            /* VMM's MmMapIoSpace can truncate the translated address. */
+            if (Raw[i].High != 0 || Raw[i].Low == 0 || (Vmm && Tr[i].High != 0)) {
+                return RDCU_EHCI_PICK_HIGH;
+            }
+            return RDCU_EHCI_PICK_OK;
         }
     }
     for (i = 0; i < Count; i++) {

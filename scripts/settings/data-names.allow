@@ -56,9 +56,11 @@ src/bootconv/rdcubio.c | serviceEnumOwned | Windows value name | Windows numbers
 src/installer/rdcu_inst_eng.c | fn_unstage_row | INF or file name | the selected INF's name used to look up its staged copy for retirement
 src/installer/rdcu_inst_eng.c | inf_only_recorded | INF or file name | the selected INF's name used to check whether a transaction owns the OEM copy
 src/installer/rdcu_inst_eng.c | inf_only_stage_record | INF or file name | the source INF's name used to verify the staged copy after publishing it
+src/installer/rdcu_inst_eng.c | inf_only_stage | INF or file name | the source INF's name used to look up the staged OEM copy for the committed selection
 src/installer/rdcu_inst_eng.c | stale_usb_save | device id | the Windows device instance ID names its saved Driver link in the StaleUsbBindings journal
 src/installer/rdcu_inst_eng.c | inf_only_pending_values | device id | an InfRefresh value named for a device instance, enumerated from the journal and checked before pruning
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value written before the helper changes a shared INF
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the same pending value cleared after the binding and INF are verified
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value read to decide whether to retry the binding
+src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the pending InfRefresh value cleared when the current binding is verified after restart
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the pending value read again before the helper updates the device

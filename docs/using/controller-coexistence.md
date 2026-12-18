@@ -1,12 +1,12 @@
 # Controllers this project's drivers take, and those they leave
 
-The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.2 from 0.1.4.0, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm-12).
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
 A Windows system may already have a USB driver for a host controller: the system's own, a controller maker's, NUSB's (a third-party package for Windows 98 SE), WINUSB's, or rdc-usb-dos's on Windows 95. This page says which controllers this project's drivers take on each system, which they leave to another driver, the other USB stacks that stop the installer, and how to change a controller's driver after the install. Where the installer or the drivers of this release do not yet do what the design says, the page says so.
 
-The other driver packages that exclude or coexist with this project's drivers are listed, system by system with the reason, in [otherpkgs.txt](otherpkgs.txt), which is also at the root of the release download. The installer does not read it: it reads each controller's bound driver from the system.
+The other driver packages that exclude or coexist with this project's drivers are listed, system by system with the reason, in [otherpkgs.txt](otherpkgs.txt) in this repository; it is not part of the release download. The installer does not read it: it reads each controller's bound driver from the system.
 
 A controller is served when its driver is bound and started with no problem; on Windows 98 SE and ME its driver file must also be present.
 
@@ -50,8 +50,8 @@ For the other boxes on 98 SE to 10, the label and first state reflect what detec
 
 - No driver runs them: ticked.
 - This project's driver runs them (an update): ticked, "the RDC driver runs it (it is updated)". A controller bound to this project's driver counts so even where it is not working or disabled.
-- Windows' own driver runs them: unticked, "Windows' own driver runs it".
-- NUSB's or another driver runs them: unticked, the driver named.
+- Windows' own driver runs them: unticked, "Windows' own driver runs it". For xHCI, this label applies to the built-in driver on Windows 8, 8.1 and 10.
+- NUSB's or another driver runs them: unticked, the driver named. For xHCI, a manufacturer's driver or the recognised Microsoft backport on Windows 7 is named by its shared provider, service and INF where the details fit. When a tick stores the RDC USB 3 driver for later, the line under the box says the controllers keep their current driver.
 - Another driver is bound but not working, or its file is missing: unticked, the driver and the problem code named (or "its file is missing").
 - Disabled in Device Manager, with another driver or none: unticked, the label saying so; the controller is left as it is.
 - What runs them could not be read: unticked, the label saying so.

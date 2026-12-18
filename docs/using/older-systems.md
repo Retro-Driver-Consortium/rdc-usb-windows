@@ -1,6 +1,6 @@
 # What each older system carries, and what it does not
 
-Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.5.0 on rdc-winwdm 1.2 or 1.3, and on each only what rdc-winwdm supports there; the limits this package inherits from rdc-winwdm 1.2 are in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12). This page describes the support for those systems.
+Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.5.0 on rdc-winwdm (then 1.2 or 1.3), and on each only what rdc-winwdm supports there; this release needs rdc-winwdm 1.5 or later; the limits this package inherits from rdc-winwdm are in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm). This page describes the support for those systems.
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). The same driver images serve these systems through their respective hosts. This page describes the routes the package offers, their limits, and the feasibility records in [design record 0077](../design/0077-older-systems-parity-rows.md).
 
@@ -25,11 +25,11 @@ in HKLM. The Windows 95 section of `rdcuprnw.inf` and the Windows 95
 installer both set it to zero if it is absent. A nonzero value asks the
 monitor to reset the printer when cancelling a job.
 
-USB4 and Thunderbolt networking is offered on Windows 98 first edition, Windows 95 and Windows NT 3.1 to 4.0 through each system's own NDIS.
+USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0 through its own NDIS.
 
-USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
+USB4 and Thunderbolt networking does not work on Windows 95 yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
 
-Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
+Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart.
 
 ## Optional drivers written by others
 

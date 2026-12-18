@@ -101,7 +101,7 @@ Each folder's build calls:
 
 The entry point is `scripts/build-all.cmd`, which runs `scripts/build.ps1`: the checks' self-tests, the text, lists, arrival evidence, installer guard, arrival manifest, platform and settings checks, rdc-usb-core's host tests, the VxD, WDM, installer and USB Tree builds, plus `src/bootconv` in full scope, the class drivers' binaries, RDCUQUAL, the packages, then the import, names, path and key checks, and stops at the first failure. A folder that holds anything beside its README and has no build step stops the build. `scripts/README.md` describes the scripts; `scripts/build.ps1` defines their order.
 
-Run the whole build in the scope of the release: `noboot` from 0.1.5.0 on (98-up for a release 1 cut).
+Run the whole build in the scope of the release: `noboot` from 0.1.5.0 on, the scope release 1 cuts use. `98-up` is the narrower developer scope.
 
 ```powershell
 scripts\build-all.cmd -CoreDir <core-checkout> -ReleaseScope noboot
@@ -173,7 +173,9 @@ Phase 0 is done when, from a fresh clone, following this document, the build run
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-test.ps1 -Package out\pkg\<flavour> -Pfx <key>.pfx -PasswordFile <key>.pass -Wdk <WDK 7.1 folder>
 ```
 
-`make-packages.ps1` makes the build's download tree (`out\dl\base\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The download", for the full sequence. From 0.1.2.0 the cut produces one release ZIP with a root readme and its SHA-256 sidecar. `make-packages.ps1 -ReleaseZip -Payload <signed payload> -Readme <readme.txt> -ZipOut <new folder> -ReleaseDate <yyyy-MM-dd>` makes that ZIP directly, with `readme.txt`, `INTEGRATE.TXT`, the licenses and `otherpkgs.txt` at its root and a `SHA256.TXT` for all of it, and reads it back; `-CheckReleaseZip` reads an existing one, failing on a missing readme or a stale version or release date (it runs `check-version.ps1 -ReleaseFiles`). The cut makes its download in this way from the signed payload. See [the release directory index](../releases/README.md).
+`make-packages.ps1` makes the build's download tree (`out\dl\base\<flavour>\`) from `out\pkg\<flavour>\`. A download made before signing keeps the unsigned bytes. In full scope, if the ordinary X64 driver is signed, remaking the base download with `make-packages.ps1 -DownloadsOnly` also requires `-BootSignedX64 <folder>` pointing to a ready `BOOT\SETUP-NT\X64` folder copied from the unsigned base download and signed separately with `sign-test.ps1 -BootX64`. See `scripts\README.md`, "The download", for the full sequence. From 0.1.2.0 the cut produces one release ZIP with a root readme and its SHA-256 sidecar. `make-packages.ps1 -ReleaseZip -ReleaseScope noboot -Payload <signed payload> -Readme <readme.txt> -ZipOut <new folder> -ReleaseDate <yyyy-MM-dd>` makes that ZIP directly (the scope defaults to `full`, which expects `BOOT`), with `readme.txt`, `INTEGRATE.TXT` and the licenses at its root (up to 0.1.8.0 also `otherpkgs.txt`; from 0.1.9.0 the list is not in the zip, and `SETTINGS.TXT`, the hand-written settings reference `docs/using/settings-download.txt`, is; `scripts/md2txt.py --check` checks that it names every setting `docs/using/settings.md` and `settings-ehci.md` name, and the cut runs that check and reads the file under the scope) and a `SHA256.TXT` for all of it.
+
+In `-ZipOut`, `-ReleaseZip` writes `rdc-usb-windows-<version>.zip` and its `.sha256` file. From 0.1.9.0 it also writes `rdc-usb-f6-2kxp-x86-<version>.img` and `rdc-usb-f6-2kxp-x64-<version>.img`, each with its own `.sha256` file. `-CheckReleaseZip` verifies the existing ZIP's inventory, its `SHA256.TXT` member hashes and the download SHA-256 sidecars. It checks the F6 images against the corresponding files in the archive and runs `check-version.ps1 -ReleaseFiles` to verify the release version and date. `-ReleaseZip` runs those checks after writing the outputs. The pack step also compares ZIP member bytes with the original inputs and checks ZIP metadata. The cut makes its download in this way from the signed payload. See [the release directory index](../releases/README.md).
 
 Release signing never uses the password file or the test key; it is a separate step the maintainers take by hand. `tests/test-sign-test.ps1 [-WorkDir <dir>] [-Wdk <WDK 7.1 folder>]` holds the option's cases, on a throwaway key the run makes in a scratch folder of its own: a password file inside the repository, reached through a junction, missing, with a second hard link, a folder, the `.cer`, empty, not one line of ASCII, or longer than 1,024 bytes, each refused; a `.cer` that is a symbolic link to the password file refused, where the run may make one; the key made and opened under the file's password; a wrong password stopping the signing; and, with `-Wdk`, a small image and its catalog signed. In every case the password is absent from the script's output, whole or with its white space taken out, and no certificate of the test subject is left in the current user's `My` or `CA` store.
 
@@ -295,8 +297,9 @@ No image carries the folder it was built in, or any folder of the machine it was
    needs the key (a missing key file stops the run before the build). It
    signs, repacks, verifies the download again and fills the release record,
    writing the gates as `GATES PENDING`. A rehearsal takes
-   `-Commit <full-hash> -DryRun -Sign Test` (or `-Sign None`) with the test
-   key and password file; it plans the guest suites without queueing any
+   `-Commit <full-hash> -DryRun -Sign Test -SignerThumbprint <test-cert-sha1>`
+   with the test key and password file, or `-Commit <full-hash> -DryRun -Sign None`
+   for an unsigned rehearsal. It plans the guest suites without queueing any
    guest. `RELEASE-RUN-REPORT.txt` in the output gives the seconds of each
    phase and `CUT-REPORT.txt` those of each cut step. (`release-cut.ps1`
    alone is the cut without the guest suites; its `-GateEvidence <folder>`
@@ -324,15 +327,19 @@ No image carries the folder it was built in, or any folder of the machine it was
    recut; nothing is shipped.
 4. Read CUT-REPORT.txt in the cut output. Review the generated
    record\release-record.patch and the downloaded file inventories.
-   Publish the verified ZIPs and their checksums and apply the record
-   through the release review.
+   Publish the verified ZIPs and their checksums, and from 0.1.9.0 the two
+   F6 images `rdc-usb-f6-2kxp-x86-<version>.img` and
+   `rdc-usb-f6-2kxp-x64-<version>.img` with their `.sha256` files beside
+   the ZIP, and apply the record through the release review.
 
 See [the release tooling](../scripts/README.md#cutting-a-release) for
 the optional inputs and standalone shipped build.
 
 ## Release scope
 
-Use `-ReleaseScope 98-up` for release 1. It stages the native 98 SE and ME,
+Release 1 cuts use `-ReleaseScope noboot` from 0.1.5.0 on: the full package
+without USB boot, with the `95\` and `nt3-4\` folders. `-ReleaseScope 98-up`
+is the narrower developer scope. It stages the native 98 SE and ME,
 NT x86 and NT x64 families with Setup for Windows 98 SE, ME, 2000, XP,
 Server 2003, Vista, 7, 8, 8.1 and 10 on the supported architectures.
 Windows 95, Windows 98 First Edition (4.10.1998) and NT 3.1 through 4.0
@@ -341,9 +348,14 @@ receive the release 2 refusal where the installer can load. See
 
 The default, `-ReleaseScope full`, builds the historical Windows families
 and keeps USB boot for release 2 development. Use full scope for the boot
-converter, BOOT inputs, ready Windows Setup driver media and locally
-assembled F6 images. The build runs the F6 source check
-(`scripts/check-f6-oem.py`) only in full scope. The 98-up build skips the
+converter, BOOT inputs, ready BOOT Setup media and local F6 assembly
+using the BOOT route. To assemble an ordinary 32-bit F6 image locally,
+use `make-f6-floppy.ps1 -Package <nt-x86 folder> -CdI386 <CD I386 folder>
+-Out <image>` with the ordinary `nt-x86` folder from any scope. The build
+runs the F6 source check
+(`scripts/check-f6-oem.py`) in full and noboot scopes; in every scope the
+packaging checks the two family files `nt-x86\txtsetup.oem` and
+`nt-x64\txtsetup.oem` with `check-f6-oem.py --package` (question 2259). The 98-up build skips the
 boot converter and its checks. The 98-up base download omits BOOT and WinWDM
 and uses the complete base ZIP name. Packaging reports that it ignores
 `-BootInputs` (or `RDCU_BOOT_INPUTS`), `-NoFloppy`, `-CdI386` and

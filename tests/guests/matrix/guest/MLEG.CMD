@@ -131,6 +131,7 @@ ver | find " 10." >NUL
 if not errorlevel 1 set "XI=/xhci"
 ver | find " 6.3." >NUL
 if not errorlevel 1 set "XI=/xhci"
+if exist %XC%:\UAS.ON set "XI=%XI% /uas"
 if exist %XC%:\X98.TXT goto ph1x
 if exist %XC%:\QEMU.TXT goto ph1q
 "%XP%" /yes %XI% /nopause /notray /log %XL%\INSTALL.LOG >%XL%\INSTALL.TXT 2>&1 <NUL

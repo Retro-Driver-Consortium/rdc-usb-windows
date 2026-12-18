@@ -432,19 +432,22 @@ whose mask is still owed can assert with no claimer. The closed gate
 protects the old register window when decode is unavailable. The device power request is
 forwarded once in every case.
 
-Ordinary wake resume and restart skip header validation if the start
-snapshot is missing or invalid. A return to LINE needs a valid start
-snapshot of the PCI function identity, BAR and Command. Short or
-invalid wake reads get one retry without a write. The host repairs
-only a readable header for the saved vendor and device. The repair
+EHCI retained resume and a restart skip header validation if the start
+snapshot is missing or invalid. Retained UHCI and OHCI resume and a
+return to LINE need a valid start snapshot of the PCI function
+identity, BAR and Command. Short or invalid wake reads get one retry
+without a write. The host repairs only a readable header for the saved
+vendor and device. The repair
 writes only the Command low byte and verifies the BAR and Command
 apart from Interrupt Disable, including Bus Master Enable. The host
 DMA fence also writes only the Command low byte and reads back Bus
 Master Enable. A core high-byte write can complete after the host
 reads Command, including on the 9x PCI PDO path. After validation the host arms the gate and requests LINE.
 Under the ownership rule the core clears Interrupt Disable and reads
-it back on that switch. If header validation fails the host reports
-the controller gone. The host tests exercise lower power forwarding,
+it back on that switch. If header validation fails the host stops the
+controller and reports it failed: as gone when the function no longer
+answers, else as present, after an attempt to mask its interrupt
+(record 0015, section 5.4.4.1). The host tests exercise lower power forwarding,
 shared ISR entry with decode unavailable, the retry and residual log,
 and D0 repair and reopening with bit 10 owned by the core.
 
@@ -490,9 +493,25 @@ value takes precedence over the machine-wide value. Tree's default
 writes `0`; the existing /set routing selects the EHCI row by controller
 or by its explicit `ehci:` prefix.
 
-EHCI prefers the line on Windows 95, 98 SE, ME, 2000, XP and NT 3.1 to 4.0.
-UHCI and OHCI prefer polling on every system. A line still needs a
-translated line grant and a successful connection before core start.
+The shipped `rdcuehci.inf` binds EHCI alone on Windows 98 SE, ME, 2000
+and XP. On Windows 95 and NT 3.1 to 4.0, `rdcuehcw.inf` binds UHCI,
+OHCI and EHCI. `RdcuEhciIrqDefault` selects LINE in automatic mode for
+each of those controller types. A line needs
+a translated line grant and a successful connection before core start.
+Without one the controller starts `RDCU_IRQ_NONE` and polls.
+If the core fails a LINE start, the host disconnects, closes and
+releases the failed attempt. When it can retry, it logs
+`%02x:%02x.%u: start failed with the interrupt line (status %d); retrying polled\n`
+and starts again with `RDCU_IRQ_NONE` and no interrupt object. Polling
+stays selected through a power restart or return from Dx. A new PnP
+start may try the line again. The host returns the polling attempt's
+status if that attempt fails. It skips the retry if the core reports
+`RDCU_E_GONE` or the cancel word is `RDCU_CANCEL_GONE`, because the
+controller can no longer be reached. It also skips the retry if the
+first attempt keeps DMA, because that attempt has not proved DMA safe
+to reuse. The Windows host fixture checks the fallback for each core
+type, the failed retry's unwind, each retry exclusion, and the polling
+policy on restart and return from Dx.
 The same default applies on each system, so the driver drops the
 Get_VMM_Version call that distinguished ME.
 
@@ -524,12 +543,19 @@ gate before serving the matching resume or restart. No gate owner waits
 for these power requests. Request ownership and PoStartNextPowerIrp
 remain as in record 0015, section 5.4.
 
-The power path for a normal device Dx keeps the controller running
-if the core answers RDCU_E_NOT_SUPPLIED, as UHCI and OHCI do (issue 0097,
-core request R8). With a connected line the host requests delivery NONE
-while the ISR is still eligible. Section 13.10 gives the retry,
-containment and closed-gate policy. The host retains the interrupt
-object through Dx, and the watchdog leaves delivery alone until D0.
+For UHCI and OHCI, a successful core suspend masks delivery and
+keeps devices (issue 0097, core request R8). The host retains the
+interrupt object, records that its delivery policy needs to be
+reapplied, and closes the ISR gate under interrupt exclusion. The
+watchdog leaves delivery alone until D0. If a core answers
+`RDCU_E_NOT_SUPPLIED` or `RDCU_E_BUSY`, it keeps running. The host
+requests NONE before closing the gate as described in section 13.10
+because a refused suspend may leave delivery enabled. D0 validates
+the PCI header and restores delivery without a core resume. The host
+plan fixture checks that the BUSY path drops the line before forwarding
+the lower-power request. EHCI keeps its
+existing successful suspend and resume sequence, with the core
+restoring its own delivery.
 
 On a watchdog polled-delivery notice the passive worker requests
 delivery NONE under CoreMutex with the handler still armed and
@@ -548,12 +574,27 @@ The host watchdog fixture signals the worker event on every NONE with
 persistent FAILED. It checks that the worker delays with the gate free,
 and that the next NONE is due only after the full retry interval.
 
-After lower D0 succeeds, the host requires the saved PCI identity, BAR
-and Command checks in section 13.10 before restoring LINE. Delivery
-returns to LINE if it was live or its restoration was owed before Dx.
-A controller running polled after a watchdog notice stays polled. If
-its handler was retained through Dx, the host validates the header and
-arms the handler in D0 so the worker can finish containment.
+After lower D0 succeeds, the host requires the saved PCI identity, BAR,
+decode and Bus Master Enable checks in section 13.10 before it keeps a
+retained UHCI or OHCI in service, including one started in polling mode or whose
+handler the watchdog disconnected. Their successful core resume leaves
+delivery masked. The host arms a retained handler before the resume
+(record 0015, section 5.4.4.1) and after it requests LINE if it was live
+or its restoration was owed before Dx. It takes a new watchdog baseline
+only after LINE succeeds and retries a failed restore at the existing
+100 ms interval. Passive polls keep serving completions without
+observing the line while a restore is owed. A controller running polled
+after a watchdog notice stays polled. If its handler was retained
+through Dx, the host arms it in D0 so the worker can finish containment.
+The host fixture drives the suspend and wake paths for live, owed and
+polled delivery. It checks PCI repair and read-back with no handler,
+gate ordering, restore retries, and failed resume and reconnect paths.
+
+Shared-vector claim counts show serviced local causes. A peer can
+assert the line while the controller has a pending local cause, so a
+claim alone cannot establish independent routing. Read routing with
+peer traffic quiesced, then exercise simultaneous traffic and remove
+the controller while the peer stays active.
 
 The driver uses its existing shutdown and system-only sleep paths, and
 its normal PnP stop and removal sequence. The former host stop and

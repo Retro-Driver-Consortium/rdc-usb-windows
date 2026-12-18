@@ -43,7 +43,7 @@
 # (scripts\build-vxd.ps1) takes no core.
 #
 # Each folder's build takes the core at the commit its own pin names (src\wdm,
-# src\wdm\ehci have one each, at different commits), and the class
+# src\wdm\ehci have one each, at the same commit or not), and the class
 # drivers, RDCU_FUNCTION_DIR, else ..\rdc-usb-function-drivers, at their two: the checkout
 # itself where it is at that commit, else a clone of it at that commit under obj\pins
 # (common.psm1, Get-PinnedCheckout; roadmap question 709). The installer and the Tree
@@ -233,8 +233,8 @@ function Get-FolderContent {
     return $out
 }
 
-# The checkout each build takes a pinned repository from: the pins name
-# different commits of it, so each gets its own (common.psm1,
+# The checkout each build takes a pinned repository from: the pins may
+# name different commits of it, so each commit gets its own (common.psm1,
 # Get-PinnedCheckout). A tree without the pin file takes the checkout given.
 # A failure is written, and left in $script:PinFailed. -Say writes what
 # Get-PinnedCheckout says, as the first step that names the pin does; a later
@@ -339,7 +339,10 @@ if ($SourceChecksOnly) {
 } else {
     Add-PlanStep "P" "self-tests of the checks" { Invoke-Step "self-tests of the checks" (Join-Path $PSScriptRoot "..\tests\test-checks.ps1") } -Weight 100
 }
+Add-PlanStep "P" "MMIO width check" { Invoke-Step "MMIO width check" (Join-Path $PSScriptRoot "check-mmio-width.ps1") @("-Root", $Root) }
 Add-PlanStep "P" "text check" { Invoke-Step "text check" (Join-Path $PSScriptRoot "check-text.ps1") @("-Root", $Root) }
+Add-PlanStep "P" "VMM dynalink check" { Invoke-Step "VMM dynalink check" (Join-Path $PSScriptRoot "check-vmm-dynalinks.ps1") @("-Root", $Root) }
+Add-PlanStep "P" "md2txt check" { Invoke-PyStep "md2txt check" (Join-Path $PSScriptRoot "md2txt.py") @("--root", $Root, "--out", "docs/using/settings.txt", "--check") }
 Add-PlanStep "P" "lists check" { Invoke-Step "lists check" (Join-Path $PSScriptRoot "check-lists.ps1") @("-Root", $Root) }
 Add-PlanStep "P" "lists lint (warnings only)" { Invoke-Step "lists lint (warnings only)" (Join-Path $PSScriptRoot "check-lists.ps1") @("-Root", $Root, "-Lint") }
 Add-PlanStep "P" "suites check" { Invoke-PyStep "suites check" (Join-Path $PSScriptRoot "check-suites.py") @("--root", $Root, "--core", $coreRoot) }

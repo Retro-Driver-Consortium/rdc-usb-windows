@@ -133,37 +133,7 @@ if ($dirty.Count -gt 0) {
 }
 
 # ---- the files built -----------------------------------------------------------
-$own = @(Get-ChildItem -LiteralPath $ehci -File | Where-Object {
-        $_.Extension -in @(".c", ".h", ".rc") -or $_.Name -in @("sources", "makefile") })
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdcu_version.h"))
-# The start-failure record's layout and builder (design record 0261).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdcu_sfr.h"))
-# The controller's \DosDevices names, their pure half, built by path from
-# src\wdm (design record 0020, section 3.1).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_dname.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_dname.h"))
-# A whole CDC device's compatible-id triple, the pure half rdcuxhci.sys shares,
-# built by path from src\wdm (design record 0251).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_usbid.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_usbid.h"))
-# Which kernel, asked by fact: the helper and its DriverEntry macro, built
-# by path from src\wdm (design record 0025, sections 3 and 9.3).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcuplat.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcuplat.h"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcuplatp.h"))
-# The start's check beside WINUSB's NT driver, its pure and kernel halves,
-# built by path from src\wdm (design record 0061, section 7 and step 5).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_coex.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_coex.h"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_coexk.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_coexk.h"))
-# The log export's door, its pure half and the request's layout, built by
-# path from src\wdm and src\include (design record 0064, section 4).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_lgx.c"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_lgx.h"))
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdculogx.h"))
-# The one logging scale's table (design record 0064, section 9.3).
-$own += @(Get-Item -LiteralPath (Join-Path $Root "src\include\rdculvl.h"))
+$own = @(Get-EhciOwnStageFiles $Root)
 $core = @()
 foreach ($f in $coreFolders) {
     $dir = Join-Path $CoreDir $f

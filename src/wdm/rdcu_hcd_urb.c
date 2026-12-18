@@ -766,6 +766,17 @@ LONG HcdUrbIoRequest(PVOID urbv, PHCD_IO_REQUEST req)
     return USBD_STATUS_SUCCESS;
 }
 
+/* Dispatch samples client state before the transfer is admitted. The
+ * pipe type is checked with the pipe resolved in HcdIoSubmit.
+ * IRQL: <= DISPATCH_LEVEL; no lock held or taken. */
+static ULONG hcdMapPumpCandidate(PHCD_CONTROLLER hc, PHCD_DEVICE_PDO pdo,
+                                 USHORT function)
+{
+    return hc->UasMapPump && pdo->OwnClient &&
+           pdo->Xport.Transport == XHCI_XPORT_UAS &&
+           function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
+}
+
 /* A transfer URB: parsed, then submitted with a device reference that
  * passes to the IRP (HcdIoSubmit). A URB that cannot be parsed is refused
  * inline, as every deterministic dispatch error is - except an isochronous
@@ -785,7 +796,9 @@ static NTSTATUS hcdTransferParsed(PHCD_DEVICE_PDO pdo, PHCD_CONTROLLER hc,
     if (dev == NULL) {
         return hcdGoneLater(pdo, irp, urb);
     }
-    return HcdIoSubmit(hc, dev, pdo, irp, urb, req, dispatch);
+    return HcdIoSubmit(hc, dev, pdo, irp, urb, req,
+                       hcdMapPumpCandidate(hc, pdo, urb->UrbHeader.Function),
+                       dispatch);
 }
 
 /* A control, bulk, interrupt or isochronous URB at a PDO that is not a

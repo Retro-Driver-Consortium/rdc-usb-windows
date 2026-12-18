@@ -9,12 +9,15 @@ Exit 0 when every check passes, 1 otherwise; each check is printed.
 """
 
 import argparse
+import contextlib
+import io
+import json
 import os
 import re
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -183,6 +186,61 @@ def win7_watch_checks():
               ('modal-not-recognised', 1, 0))
 
 
+def windows_2000_checks(args, marks):
+    a = argparse.Namespace(**vars(args))
+    a.guest, a.standby, a.uas = '2000', None, 'on'
+    generic = rp.run_e0.Reading(a)
+    power = rp.Power(a)
+    matrix = rp.run_matrix.Matrix(a)
+    for rig, expected_class, expected_hook in (
+            (generic, rp.run_e0.screens.Watcher, None),
+            (power, rp.run_matrix.Watch, power.answer_2000_restart),
+            (matrix, rp.run_matrix.Watch, None)):
+        rig.start = Mock(return_value=Mock(**{'poll.return_value': 0}))
+        rig.ended, rig.note = Mock(return_value=True), Mock()
+        with patch.object(rp.q, 'stop_qemu'):
+            rig.leg()
+        check('2000 %s chooses the expected watcher' % type(rig).__name__,
+              type(rig.watcher), expected_class)
+        check('2000 %s restart hook' % type(rig).__name__,
+              getattr(rig.watcher, 'answer_windows_2000_restart', None), expected_hook)
+
+    a.acpi_2000 = a.keepbot = a.ss = a.expect_uas = a.expect_bot = None
+    with patch.object(rp, 'Power') as factory, patch.object(rp.os.path, 'isfile', return_value=True):
+        mock = factory.return_value
+        mock.leg.return_value = mock.standby_pass = True
+        for binding, read, expected in (('PASS', 'uas-read PASS', 0), ('PASS', 'uas-s3-read PASS', 1),
+                                        ('PASS', 'uas-read FAIL', 1), ('FAIL', 'uas-read PASS', 1)):
+            mock.all_lines.return_value = ['E0 CHECK uas-binding ' + binding, 'E0 CHECK ' + read]
+            check('2000 verdict with binding %s and %s' % (binding, read), rp.one(a), expected)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp, '2000')
+        d.mkdir()
+        lines = ['E0 CHECK uas-binding PASS UAS0001', 'E0 CHECK uas-read PASS F:', 'E0 END']
+        shifted = re.sub(r'(port )(\d+)', lambda m: m[1] + str(int(m[2]) + 5), TRACE)
+        (d / 'trace-b4.log').write_text(shifted, encoding='ascii')
+        for guest in ('xp', '2000'):
+            a.guest = guest
+            rig = rp.Power(a)
+            rig.disk, rig.medium, rig.stick, rig.uas_disk = 'os.qcow2', 'medium', 'bot.qcow2', 'uas.qcow2'
+            qemu_args = rig.qemu_args('b4')
+            check(guest + ' UAS controller has five USB 3 ports', 'qemu-xhci,id=xh,p2=5,p3=5' in qemu_args, True)
+            rec = dict(guest=guest, lines=lines, qemu_args=qemu_args, marks=marks, hub={'plugged': True})
+            (d / 'result.json').write_text(json.dumps(rec), encoding='ascii')
+            _, result = rp.evaluate(d)
+            check(guest + ' UAS summary names USB 2 devices after the USB 3 ports',
+                  result['ss'], 'idle: ports in U3 [6, 7] (kbd, mouse); brought back to U0 after it [7]')
+            check(guest + ' UAS summary identifies the shifted hub port',
+                  result['hub'], 'hub port 9 never in U3 in that start')
+        with contextlib.redirect_stdout(io.StringIO()) as summary:
+            rp.summary(tmp)
+        report = summary.getvalue()
+        check('2000 summary reports the direct UAS read', bool(re.search(r'uas-read\s+PASS', report)), True)
+        check('2000 summary omits sleep and wake verdicts', bool(re.search(r'\b(s3|s4|sleep|standby|woken)\b',
+                                                                          report, re.I)), False)
+
+
 def main():
     argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     links = rp.parse_links(TRACE)
@@ -295,6 +353,7 @@ def main():
     check('--vga replaces the display', 'cirrus-vga,id=e0vga,addr=0x2' in vd and 'VGA,id=e0vga,addr=0x2' not in vd,
           True)
     check('--vga leaves the shared profile alone', rp.run_e0.PROFILES['xp']['vga'], 'VGA')
+    windows_2000_checks(a, marks)
 
     a.standby = 'keep'
     standby_args = r.qemu_args('b2')
@@ -569,8 +628,14 @@ def main():
     check('PLEG.CMD labels', sorted(used - defined), [])
     check('PLEG.CMD standby probe labels', {'uasbefore', 'uasfresh', 'prunstart', 'prunstop',
                                             'keepbotabs', 'standbyss', 'wakereport'} <= defined & used, True)
+    no_standby = text[text.index('if "%XNT5%"=="1" ('):text.index(':ph2ss\n')]
+    check('PLEG.CMD 2000 runs the direct UAS read before skipping sleep',
+          'call :uasfresh uas-read' in no_standby.split('goto ph2ss')[0], True)
+    uasfresh = text[text.index(':uasfresh\n'):text.index(':prunstart\n')]
+    check('PLEG.CMD emits the read check passed by the caller', uasfresh.count('echo E0 CHECK %1 '), 3)
     check('PLEG.CMD report follows fresh I/O, stop and trace mark',
-          text.index('call :uasfresh') < text.index('call :prunstop')
+          text.index('call :power s3', text.index(':standby\n')) < text.index('call :uasfresh uas-s3-read')
+          < text.index('call :prunstop')
           < text.index('mark s3-done') < text.index('call :wakereport'), True)
     check('PLEG.CMD report timeout kills Tree',
           'if %XRW% GEQ 120 goto wakereporttimeout' in text and

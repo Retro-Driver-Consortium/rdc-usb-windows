@@ -149,13 +149,14 @@ def map_drives(rows):
 
 def partition_entry(row):
     """Whether a row of Setup's list of partitions is one the highlight can
-    stand on: "Unpartitioned space" or a partition, "Partition<n>" with or
-    without its drive letter before it ("C:  Partition1 (QEMU VVFAT) [FAT]
-    504 MB"), each with its size in MB; not a disk's own line ("8190 MB
-    Disk 0 at ...") nor any other line holding a size."""
+    stand on: "Unpartitioned space", "Partition<n>" with an optional drive
+    letter, or the Windows 2000 form "C:  FAT (QEMU VVFAT)  504 MB", each
+    with its size in MB."""
     if not re.search(r'\b\d+ MB\b', row) or re.search(r'\bMB Disk\b', row):
         return False
-    return bool(re.match(r'^\s*(Unpartitioned space\b|([A-Z]:\s+)?Partition\d+\b)', row))
+    return bool(re.match(
+        r'^\s*(Unpartitioned space\b|([A-Z]:\s+)?Partition\d+\b|[A-Z]:\s+FAT\s+\([^)]*\)\s+\d+ MB\b)',
+        row))
 
 
 def partition_disks(rows):
@@ -231,25 +232,26 @@ def e9_flagged(lines):
     return [l for l in lines if E9_WORDS.search(l) and l.rstrip() not in E9_ZERO_COUNTERS]
 
 
+def last_text_row(rows):
+    """The index of the last non-blank row, or None on a blank screen."""
+    return next((i for i in range(len(rows) - 1, -1, -1) if rows[i].strip()), None)
+
+
 def selected_rows(cells):
     """The highlighted rows but the last line of text on the screen (Setup's
     key line, as "ENTER=Install  C=Create Partition  F3=Quit", is in
     another attribute than the text above it)."""
-    hl = highlighted(cells)
-    rows = rows_text(cells)
-    text = [i for i, r in enumerate(rows) if r.strip()]
-    if text:
-        hl = [i for i in hl if i != text[-1]]
-    return hl
+    key_row = last_text_row(rows_text(cells))
+    return [i for i in highlighted(cells) if i != key_row]
 
 
 def highlight_moved(before_cells, after_cells, screen_words, is_entry):
     """Whether one key moved Setup's highlight down a list: the screen
     after the key holds screen_words, no STOP screen and the same text as
-    the one before (only the attributes may differ), each has exactly one
-    selected row (selected_rows), each an entry of the list (is_entry of its
-    text), and the second's is below the first's. Returns (ok, before
-    rows, after rows, why)."""
+    the one before except for the key line. Each has exactly one selected
+    row (selected_rows), each an entry of the list (is_entry of its text),
+    and the second's is below the first's. Returns (ok, before rows, after
+    rows, why)."""
     b = selected_rows(before_cells)
     a = selected_rows(after_cells)
     after_rows = rows_text(after_cells)
@@ -257,7 +259,12 @@ def highlight_moved(before_cells, after_cells, screen_words, is_entry):
         return False, b, a, 'a STOP screen after the key'
     if not has(after_rows, screen_words):
         return False, b, a, 'another screen after the key'
-    if after_rows != rows_text(before_cells):
+    before_rows = rows_text(before_cells)
+    key_row = last_text_row(after_rows)
+    # Setup offers different keys for an existing partition and free space.
+    if key_row is not None and key_row == last_text_row(before_rows):
+        before_rows[key_row] = after_rows[key_row]
+    if after_rows != before_rows:
         return False, b, a, 'the text of the screen changed after the key'
     if len(b) != 1 or len(a) != 1:
         return False, b, a, 'not one selected row on each screen'

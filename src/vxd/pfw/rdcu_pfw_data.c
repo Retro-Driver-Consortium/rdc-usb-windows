@@ -17,9 +17,6 @@
 #include "../../include/rdcu_version.h"
 #else
 #include "../rdcu_version.h"
-
-/* The export the .def names (RDCUPFW_DDB @1), undecorated. */
-#pragma aux RDCUPFW_DDB "*";
 #endif
 
 PFW_DDB RDCUPFW_DDB = {

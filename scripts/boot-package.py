@@ -359,50 +359,10 @@ def vxd_check(path):
 
 
 def fat_check(path, folder, names):
-    data = path.read_bytes()
-    require(len(data) == 1474560 and data[510:512] == b"\x55\xaa" and
-            data[11:24] == bytes.fromhex("000201010002e000400bf00900") and
-            struct.unpack_from("<HHII", data, 24) == (18, 2, 0, 0),
-            f"{path.name}: wrong FAT12 geometry")
-    fat = data[512:5120]
-    require(fat == data[5120:9728] and fat[:3] == b"\xf0\xff\xff",
-            f"{path.name}: invalid FAT copies")
-    used = set()
-    files = set()
-    for off in range(9728, 16896, 32):
-        entry = data[off:off + 32]
-        if not any(entry):
-            require(not any(data[off:16896]), f"{path.name}: entries after root terminator")
-            break
-        if off == 9728:
-            require(entry[11] == 8 and entry[:11] == b"RDCU_F6    ", f"{path.name}: wrong label")
-            continue
-        require(entry[11] == 32, f"{path.name}: invalid FAT12 root entry")
-        base, ext = entry[:8].decode("ascii").rstrip(), entry[8:11].decode("ascii").rstrip()
-        name = base + ("." + ext if ext else "")
-        require(name in names and name not in files, f"{path.name}: unexpected FAT12 file {name}")
-        files.add(name)
-        cluster, size = struct.unpack_from("<HI", entry, 26)
-        payload = (folder / name).read_bytes()
-        require(size == len(payload), f"{path.name}: size differs for {name}")
-        if not size:
-            require(cluster == 0, f"{path.name}: empty file has a cluster")
-        for start in range(0, size, 512):
-            require(2 <= cluster <= 2848 and cluster not in used, f"{path.name}: invalid FAT12 chain")
-            used.add(cluster)
-            pos = 16896 + (cluster - 2) * 512
-            part = payload[start:start + 512]
-            require(data[pos:pos + len(part)] == part, f"{path.name}: FAT12 bytes differ for {name}")
-            index = cluster * 3 // 2
-            cluster = (int.from_bytes(fat[index:index + 2], "little") >> (4 if cluster % 2 else 0)) & 0xfff
-        if size:
-            require(cluster == 0xfff, f"{path.name}: FAT12 chain has no end")
-    require(files == set(names), f"{path.name}: incomplete FAT12 inventory")
-    for cluster in range(2, 2849):
-        if cluster not in used:
-            index = cluster * 3 // 2
-            value = (int.from_bytes(fat[index:index + 2], "little") >> (4 if cluster % 2 else 0)) & 0xfff
-            require(not value, f"{path.name}: orphan FAT12 cluster")
+    files, _, _ = f6.read_floppy(path.read_bytes(), path.name, boot=True)
+    require(files.keys() == {name.lower() for name in names}, f"{path.name}: incomplete FAT12 inventory")
+    for name in names:
+        require(files[name.lower()] == (folder / name).read_bytes(), f"{path.name}: FAT12 bytes differ for {name}")
 
 
 class Blob(c.Structure):

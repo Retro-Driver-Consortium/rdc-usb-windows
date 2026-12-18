@@ -138,7 +138,7 @@ def link_reading(links, start=None, end=None):
     return {'u3': sorted(u3), 'back': sorted(back)}
 
 
-def ss_reading(links, marks, hub_plugged):
+def ss_reading(links, marks, hub_plugged, usb3_ports=0):
     """The selective suspend start: links the parsed trace of the start
     that marked idle-start, marks the host's marks ({'name', 'boot',
     'trace_line'}), hub_plugged whether QEMU took the hub and listed it.
@@ -164,17 +164,18 @@ def ss_reading(links, marks, hub_plugged):
     whole = link_reading(links, None, m2)
     out.update({'idle_u3': idle['u3'], 'back_after': back,
                 'text': 'idle: ports in U3 %s (%s); brought back to U0 after it %s' % (
-                    idle['u3'] or 'none', ', '.join(PORT_NAMES.get(x, '?') for x in idle['u3']) or '-',
+                    idle['u3'] or 'none', ', '.join(PORT_NAMES.get(x - usb3_ports, '?') for x in idle['u3']) or '-',
                     back or 'none')})
-    seen = any(port == HUB_PORT for i, port, pls in links if i < m2)
+    hub_port = HUB_PORT + usb3_ports
+    seen = any(port == hub_port for i, port, pls in links if i < m2)
     if not hub_plugged:
         out['hub_text'] = 'not read (the hub was not plugged)'
     elif not seen:
-        out['hub_text'] = 'not read (no link state on port %d in the trace)' % HUB_PORT
+        out['hub_text'] = 'not read (no link state on port %d in the trace)' % hub_port
     else:
-        out['hub_port_u3'] = HUB_PORT in whole['u3']
+        out['hub_port_u3'] = hub_port in whole['u3']
         out['hub_text'] = 'hub port %d %s in U3 in that start' % (
-            HUB_PORT, 'WAS' if out['hub_port_u3'] else 'never')
+            hub_port, 'WAS' if out['hub_port_u3'] else 'never')
     return out
 
 
@@ -315,6 +316,8 @@ class Win7StandbyWatch(run_matrix.Watch):
 
 
 class Power(run_matrix.Matrix):
+    answer_restart_2000 = True
+
     def __init__(self, a):
         super().__init__(a)
         # --vga: another display device than the profile's, on a copy of
@@ -338,6 +341,8 @@ class Power(run_matrix.Matrix):
             # The two-processor WHPX guest stalled at the desktop after S3.
             hw[hw.index('-smp') + 1] = '1'
             self.p = dict(self.p, vga='qxl-vga', hw=hw)
+        if a.guest == 'xp' and getattr(a, 'standby', None) and not getattr(a, 'xp_qxl', None):
+            self.p = dict(self.p, hw=self.p['hw'] + ['-global', 'PIIX4_PM.disable_s3=0'])
         self.marks = []
         self.power = {}
         self.hub = None
@@ -387,8 +392,9 @@ class Power(run_matrix.Matrix):
         if self.a.uas:
             src = os.path.join(self.dir, 'uas-src')
             os.mkdir(src)
-            shutil.copy(self.a.prun, os.path.join(src, 'PRUN.EXE'))
-            self.pkg['UAS/PRUN.EXE'] = q.sha256_file(self.a.prun)
+            if self.a.prun:
+                shutil.copy(self.a.prun, os.path.join(src, 'PRUN.EXE'))
+                self.pkg['UAS/PRUN.EXE'] = q.sha256_file(self.a.prun)
             hold = bytes(i ^ 0xa5 for i in range(256)) * 16
             with open(os.path.join(src, 'UASHOLD.BIN'), 'wb') as f:
                 f.write(hold)
@@ -421,6 +427,11 @@ class Power(run_matrix.Matrix):
         self.cold_hub = False
         a = super().qemu_args(tag)
         a[a.index('-name') + 1] = 'pw-' + self.a.guest
+        uas_port = '4'
+        if getattr(self.a, 'uas', None) and self.a.guest in ('xp', '2000'):
+            index = a.index('qemu-xhci,id=xh,p2=4,p3=0')
+            a[index] = 'qemu-xhci,id=xh,p2=5,p3=5'
+            uas_port = '5'
         if getattr(self.a, 'win7_qxl', None) and tag not in ('setup', 'b1'):
             a[a.index('VGA,id=e0vga,addr=0x2')] = 'qxl-vga,id=e0vga,addr=0x2'
         if tag != 'setup':
@@ -434,7 +445,7 @@ class Power(run_matrix.Matrix):
                 a += ['-device', ','.join(d)]
             if getattr(self.a, 'uas', None):
                 a += ['-blockdev', 'node-name=e0uas,driver=qcow2,file.driver=file,file.filename=' + self.uas_disk,
-                      '-device', 'usb-uas,id=uas0,bus=xh.0,port=4,serial=UAS0001',
+                      '-device', 'usb-uas,id=uas0,bus=xh.0,port=' + uas_port + ',serial=UAS0001',
                       '-device', 'scsi-hd,bus=uas0.0,drive=e0uas,serial=UAS0001,removable=' + self.a.uas]
         for e in TRACE_EVENTS:
             a += ['-trace', e]
@@ -551,7 +562,9 @@ class Power(run_matrix.Matrix):
         rec['marks'] = self.marks
         rec['hub'] = self.hub
         rec['sleep_s'] = self.a.sleep
+        rec['uas'] = getattr(self.a, 'uas', None)
         standby = getattr(self.a, 'standby', None)
+        rec['standby'] = standby
         if standby:
             s3 = self.power.get('s3', {})
             wake_trace = []
@@ -765,7 +778,13 @@ def evaluate(d):
     marks = rec.get('marks', [])
     m0 = next((m for m in marks if m['name'] == 'idle-start'), None)
     links = parse_links(read_text(os.path.join(d, 'trace-%s.log' % m0['boot']))) if m0 else []
-    ss = ss_reading(links, marks, bool((rec.get('hub') or {}).get('plugged')))
+    usb3_ports = 0
+    for arg in rec.get('qemu_args', []):
+        match = re.match(r'qemu-xhci,id=xh,.*\bp3=(\d+)(?:,|$)', arg)
+        if match:
+            usb3_ports = int(match[1])
+            break
+    ss = ss_reading(links, marks, bool((rec.get('hub') or {}).get('plugged')), usb3_ports)
     res['ss'] = ss['text']
     res['hub'] = ss['hub_text']
     res['ssdev'] = devs('ss', 'RAND4.BIN')
@@ -777,6 +796,12 @@ def evaluate(d):
     res['boot_kinds'] = boot_kinds(serials)
     res['end'] = 'END seen' if any(l.startswith('E0 END') for l in lines) else 'did not reach END'
     res['selective'] = ss
+    if rec.get('guest') == '2000' and not rec.get('standby', 'standby_checks' in rec):
+        for key in ('s3', 's3dev', 's4', 's4dev'):
+            del res[key]
+        if rec.get('uas') or 'uas-read' in checks:
+            res['uas-binding'] = c('uas-binding')
+            res['uas-read'] = c('uas-read')
     if 'standby_grid' in rec:
         res['standby_grid'] = rec['standby_grid']
         res['standby_checks'] = rec['standby_checks']
@@ -785,7 +810,7 @@ def evaluate(d):
 
 ITEMS = [
     ('install', 'Install (RDCUINST /yes)'),
-    ('base', 'Before any sleep: keyboard, mouse, stick'),
+    ('base', 'Initial keyboard, mouse, stick'),
     ('s3', 'Standby (S3), woken over QMP'),
     ('s3dev', 'After the standby: keyboard, mouse, stick'),
     ('s4', 'Hibernation (S4), QEMU started again'),
@@ -828,7 +853,12 @@ def summary(work):
                                                  else 'not read'))
             continue
         for k, title in ITEMS:
+            if k in ('s3', 's3dev', 's4', 's4dev') and k not in res:
+                continue
             text.append('  %-50s %s' % (title, res.get(k, '-')))
+        for k in ('uas-binding', 'uas-read'):
+            if k in res:
+                text.append('  %-50s %s' % (k, res[k]))
     with open(os.path.join(work, 'power.json'), 'w') as f:
         json.dump(out, f, indent=1)
     with open(os.path.join(work, 'power.txt'), 'w') as f:
@@ -843,11 +873,14 @@ def one(a):
         raise SystemExit('--acpi-2000 requires --guest 2000 and --standby')
     if a.standby and a.guest not in ('xp', '7', '10') and not a.acpi_2000:
         raise SystemExit('--standby requires an ACPI profile')
-    if any((a.uas, a.keepbot, a.ss, a.expect_uas, a.expect_bot)) and not a.standby:
+    if any((a.keepbot, a.ss, a.expect_uas, a.expect_bot)) and not a.standby:
         raise SystemExit('UAS and standby policy or expectations require --standby')
     if a.uas:
-        if a.guest != '7' or a.standby != 'keep' or not a.prun or not os.path.isfile(a.prun):
-            raise SystemExit('--uas requires --guest 7 --standby keep and a built --prun EXE')
+        if a.guest == '2000' and not a.standby:
+            pass
+        elif (a.guest not in ('xp', '7') or a.standby != 'keep'
+              or not a.prun or not os.path.isfile(a.prun)):
+            raise SystemExit('--uas requires Windows 2000 without standby, or XP/7 --standby keep with --prun')
         for name in ('rdcuas.inf', 'rdcuas.sys'):
             if not os.path.isfile(os.path.join(a.package, 'nt-x86', name)):
                 raise SystemExit('missing nt-x86/' + name + ' in --package')
@@ -864,6 +897,9 @@ def one(a):
     finally:
         r.finish()
     r.note('reading %s' % ('ended (E0 END seen)' if ok else 'did not reach its end'))
+    if a.guest == '2000' and a.uas:
+        checks = checks_of(r.all_lines())
+        ok = ok and all(checks.get(key, ('',))[0] == 'PASS' for key in ('uas-read', 'uas-binding'))
     return 0 if ok and getattr(r, 'standby_pass', True) else 1
 
 

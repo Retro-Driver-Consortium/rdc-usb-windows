@@ -23,6 +23,8 @@ import os
 import subprocess
 import sys
 import tempfile
+from base64 import b64decode
+from pathlib import Path
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1360,6 +1362,40 @@ def me_tolerant_checks(sc):
           and mask.rgb[(200 * 640 + 300) * 3:(200 * 640 + 300) * 3 + 3] == bytes((255, 0, 0)))
 
 
+def xp_qxl_desktop_checks(sc):
+    fixture = Path(HERE, 'rigcore', 'corpus', 'uasfast3-xp-qxl-desktop.png.b64')
+    ref = q.decode_rig_png(b64decode(fixture.read_bytes()))
+    check('XP QXL desktop matches the captured 800x600 screen',
+          sc.run_desktop_match(ref, 'desktop-xp'))
+
+    canvas = Canvas(ref.w, ref.h, BLACK)
+    canvas.rgb[:] = ref.rgb
+    canvas.rect(672, 578, 688, 593, WHITE)
+    canvas.rect(741, 581, 787, 589, WHITE)
+    varied = canvas.screen()
+    check('XP QXL desktop allows keyboard indicator and clock changes together',
+          sc.run_desktop_match(varied, 'desktop-xp'))
+    check('XP QXL desktop does not authorize input for XP x64',
+          not sc.run_desktop_match(varied, 'desktop-xp64'))
+
+    for x, y in ((400, 300), (2, 2), (55, 587), (688, 587), (724, 585), (787, 588), (799, 599)):
+        changed = bytearray(varied.rgb)
+        changed[(y * ref.w + x) * 3] ^= 1
+        check('XP QXL desktop requires exact pixels at %d,%d' % (x, y),
+              not sc.run_desktop_match(q.Screen(ref.w, ref.h, bytes(changed)), 'desktop-xp'))
+
+    logs = []
+    watcher = sc.ModalWatcher(1234, 'qwerty', 'xp', HERE, logs.append)
+    canvas.rect(310, 230, 490, 370, WHITE)
+    with patch.object(watcher, 'keep', return_value='screen.png'), patch.object(q, 'send_chord') as key:
+        watcher.lookxp(canvas.screen())
+        check('XP QXL watcher still records an unrecognized foreground',
+              len(logs) == 1 and 'modal not recognised' in logs[0])
+        watcher.lookxp(varied)
+        check('XP QXL watcher idles on the desktop with no modal log or key',
+              len(logs) == 1 and watcher.unmatched is None and not key.called)
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ['--altered']:
@@ -1374,6 +1410,7 @@ def main():
         run_shortcut_checks()
         capture_checks(sc)
         me_tolerant_checks(sc)
+        xp_qxl_desktop_checks(sc)
         if args[:1] == ['--modal-evidence']:
             modal_evidence(sc, args[1])
     except Exception as e:      # an altered copy may break outright

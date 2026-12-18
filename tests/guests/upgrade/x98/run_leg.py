@@ -40,6 +40,47 @@ BOOT_ALLOWANCE = {"98se": 1500, "me": 1200, "2000": 900, "xp": 300,
                   "764": 420, "1064": 540}
 BOOT_MARGIN = 120
 LATE_WIZARD_SECONDS = 300
+GIVEUP_WIZARD_SECONDS = 240
+GIVEUP_CONFIRM_SECONDS = 10
+GIVEUP_HOLD_SECONDS = 660
+GIVEUP_TCG_MARGIN = GIVEUP_WIZARD_SECONDS + GIVEUP_CONFIRM_SECONDS + GIVEUP_HOLD_SECONDS
+GIVEUP_ANSWER_SECONDS = 240
+GIVEUP_BLOCK = r"exec FINBLOCK.TXT regedit /s @:\FINBLOCK.REG"
+GIVEUP_CLIP_DEMAND = r"exec CLIPDEM.TXT regedit /s @:\CLIPDEM.REG"
+GIVEUP_CLIP_MODE = r"exec CLIPMODE.TXT cscript.exe //nologo @:\CLIPMODE.VBS"
+GIVEUP_RESTORE = r"exec FINREST.TXT regedit /s @:\FINREST.REG"
+
+GIVEUP_SERVICES = r"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services"
+GIVEUP_FIN_KEY = f"[{GIVEUP_SERVICES}\\rdcufin]\r\n"
+GIVEUP_CLIP_KEY = f"[{GIVEUP_SERVICES}\\ClipSrv]\r\n"
+GIVEUP_CLIP_MANUAL = GIVEUP_CLIP_KEY + '"Start"=dword:00000003\r\n'
+# REGEDIT4 imports the multi-string as ANSI, with a double NUL terminator.
+GIVEUP_MEDIA = {
+    # The expected boot failure must leave the hardware wizard visible.
+    "FINBLOCK.REG": (
+        "REGEDIT4\r\n\r\n" + GIVEUP_FIN_KEY +
+        '"DependOnService"=hex(7):43,6c,69,70,53,72,76,00,00\r\n'
+        '"ErrorControl"=dword:00000000\r\n\r\n' +
+        GIVEUP_CLIP_KEY + '"Start"=dword:00000004\r\n'
+    ),
+    "CLIPDEM.REG": "REGEDIT4\r\n\r\n" + GIVEUP_CLIP_MANUAL,
+    "FINREST.REG": (
+        "REGEDIT4\r\n\r\n" + GIVEUP_FIN_KEY +
+        '"DependOnService"=-\r\n'
+        '"ErrorControl"=dword:00000001\r\n\r\n' +
+        GIVEUP_CLIP_MANUAL
+    ),
+    # SCM loaded the disabled start mode at boot. Update its live configuration.
+    "CLIPMODE.VBS": (
+        "Option Explicit\r\n"
+        "Dim service, result\r\n"
+        r'Set service = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2:'
+        'Win32_Service.Name=""ClipSrv""")' "\r\n"
+        'result = service.ChangeStartMode("Manual")' "\r\n"
+        "WScript.Echo result\r\n"
+        "WScript.Quit result\r\n"
+    ),
+}
 NO_LOGON_IDLE_SECONDS = 720
 XP_AUTOLOGON_RESTORE_DELAY_SECONDS = 400
 # Task 11.58. The XP base has one account, "test", with a blank password. XP's Welcome screen
@@ -303,6 +344,7 @@ class Reading:
         self.a, self.guest, self.mode = args, leg["guest"], leg["mode"]
         self.spec = dict(leg)
         self.nine = self.guest in NINE
+        self.giveup = bool(leg.get("giveup"))
         self.empty_handback = (self.guest, self.mode) in (("me", "present"), ("98se", "gone"))
         # Single-run uninstall (design record 0002 section 9.13): on Windows 2000 and XP only.
         self.single = None if self.guest in (*NINE, "764", "1064") else leg.get("single")
@@ -348,6 +390,8 @@ class Reading:
                        "boots": {}, "disk_sha256": {}, "hashes": {},
                        "uas_before": leg["uas_before"], "uas_after": leg["uas_after"]}
         self.result["tree_eject_reading"] = True
+        if self.giveup:
+            self.result["giveup"] = True
         if self.storejet:
             self.result["uas_fixture"] = "storejet"
         if "uas_reason" in leg:
@@ -411,6 +455,11 @@ class Reading:
             self.result["win98_cd_file_sha256"] = hashes["rig"]["W98CD/USBD.SYS"] = digest
         shutil.copyfile(a.tree, self.media / "DEVTREE.EXE")
         hashes["rig"]["DEVTREE.EXE"] = q.sha256_file(self.media / "DEVTREE.EXE")
+        if self.giveup:
+            for name, content in GIVEUP_MEDIA.items():
+                path = self.media / name
+                path.write_bytes(content.encode("ascii"))
+                hashes["rig"][name] = q.sha256_file(path)
         self.result["summary"] = gate_summary(self.result)
         for line in self.result["summary"]:
             self.note(line)
@@ -792,8 +841,15 @@ class Reading:
         self.done.append(tag)
         self.checkpoint(tag)
 
-    def boot_once(self, tag, body, storage=True, xhci=True, cut_after=None):
+    def boot_budget(self, tag, body):
         seconds = boot_seconds(self.guest, body)
+        if self.giveup and tag == "uninstalled":
+            seconds += GIVEUP_TCG_MARGIN
+        return seconds
+
+    def boot_once(self, tag, body, storage=True, xhci=True, cut_after=None):
+        seconds = self.boot_budget(tag, body)
+        giveup_hold = self.giveup and tag == "uninstalled"
         empty_handback = self.empty_handback and tag == "uninstalled"
         firmware_attach = self.nine and xhci and tag not in ("pnp9x", "source") and not empty_handback
         copy_dirs = (r"F:\WIN98", r"G:\WIN98", r"E:\WIN98",
@@ -802,7 +858,7 @@ class Reading:
         # opens its wizard; the uninstall refuses until it is finished (Next to Finish).
         wizard_boots = (("pnp9x", "source", "prime", "setup", "remove-retry", "uninstalled") if self.nine
                         else ("pnp2000", "source", "w2k-drives", "remove-retry", "remove-retry2",
-                              "resume1", "resume2", "resume3", "reinstall", "uninstalled"))
+                              "resume1", "resume2", "resume3", "reinstall", "uninstalled", "uninstalled2"))
         late = self.nine and tag == "late-pnp"
         policy = self.guest == "2000" and tag == "pnp"
         watch = late or policy or xhci and (self.nine or self.guest == "2000") and (
@@ -811,7 +867,7 @@ class Reading:
                           W2K_SIGNING_STEPS if policy else (),
                           wizard_key="ret" if tag in ("w2k-drives", "remove-retry", "remove-retry2",
                                                       "resume1", "resume2", "resume3", "reinstall",
-                                                      "uninstalled")
+                                                      "uninstalled", "uninstalled2")
                           else "esc",
                           layout=self.p["layout"], late=late)
                  if watch else None)
@@ -956,6 +1012,27 @@ class Reading:
                             self.note(f"{tag}: {marker} screenshot retained")
                         else:
                             self.note(f"{tag}: {marker} screenshot unavailable")
+                if giveup_hold and line == f"X98 giveup-ready {session}" and "giveup-ready" not in seen:
+                    screen = guard.wizard_screen()
+                    if screen is None:
+                        raise RuntimeError(f"{tag}: Found New Hardware wizard absent before net start")
+                    q.write_png(str(self.screens / "uninstalled-before-net-start.png"), screen)
+                    seen.add("giveup-ready")
+                if giveup_hold and line == "X98 exit NETSTART.TXT 0" and "giveup-ready" not in seen:
+                    raise RuntimeError(f"{tag}: net start ran without a confirmed wizard")
+                if giveup_hold and line == f"X98 giveup-read {session}" and "giveup-read" not in seen:
+                    for name in ("CLIPDEM.TXT", "CLIPMODE.TXT", "NETSTART.TXT", "FINREST.TXT"):
+                        if f"X98 exit {name} 0" not in lines:
+                            raise RuntimeError(f"{tag}: missing successful {name} exit")
+                    try:
+                        screen = guard.wizard_screen()
+                        if screen is not None:
+                            q.write_png(str(self.screens / "uninstalled-unanswered-wizard.png"), screen)
+                            seen.add("giveup-wizard")
+                            self.note(f"{tag}: unanswered wizard screenshot retained")
+                    except (OSError, q.QmpError, ValueError) as exc:
+                        self.note(f"{tag}: unanswered wizard screenshot unavailable: {exc}")
+                    seen.add("giveup-read")
                 if late and line == f"X98 wizard-end {session}" and "wizard-end" not in seen:
                     self.shot(tag + "-wizard-end")
                     seen.add("wizard-end")
@@ -1060,7 +1137,8 @@ class Reading:
                                f"last completed marker {last_marker or 'none'}"]
                     raise RuntimeError(f"{tag}: guest recipe did not reach {session} ({', '.join(details)})")
                 setup_started = f"X98 setup-start {session}" in lines
-                if (guard and (not late or "attach" in seen)
+                if (guard and (not giveup_hold or "giveup-read" in seen)
+                        and (not late or "attach" in seen)
                         and (not empty_handback or begin not in lines)
                         and (not setup_started or self.guest == "98se")
                         and (not policy or f"X98 policy {session}" in lines)):
@@ -1316,12 +1394,18 @@ class Reading:
                             *replug, *self.snapshot("A1"), *menus,
                             *self.rw("A1"), f"say screen {session}", "sleep 5",
                             *before, "cwd PKG", f"exec REMOVE.TXT {uninstall}",
+                            *([GIVEUP_BLOCK] if self.giveup else []),
                             "log REMOVE.LOG", *self.setupapi("U"), *after,
                             *([f"exec SETEARLY.TXT {front} /unattended", "log SETEARLY.LOG"]
                               if self.single == "setup" else []),
                             *no_logon],
                    storage=final_storage)
         self.result["uninstall_exit"] = self.status("final", "REMOVE.TXT")
+        if self.giveup:
+            if self.result["uninstall_exit"] != 3:
+                raise RuntimeError("final: give-up reading needs an armed uninstall journal (exit 3)")
+            if self.status("final", "FINBLOCK.TXT") != 0:
+                raise RuntimeError("final: could not block rdcufin startup with the ClipSrv dependency")
         if self.guest == "xp" and self.single == "nologon":
             self.require_success("final", "NOSHIFT.TXT", "NOLGUSR.TXT", "NOLGRST.TXT")
         if self.single:
@@ -1338,18 +1422,33 @@ class Reading:
                 self.boot("remove-retry2", ["sleep 240", "cwd PKG", f"exec REMOVE3.TXT {uninstall}",
                                             "log REMOVE3.LOG"])
                 self.result["uninstall_retry2_exit"] = self.status("remove-retry2", "REMOVE3.TXT")
-        session = self.token + "-uninstalled"
+        final_boot = "uninstalled2" if self.giveup else "uninstalled"
+        session = f"{self.token}-{final_boot}"
         handback = ["say request attach", "sleep 50"] if self.empty_handback else ["sleep 70"]
         finish_read = []
         last_exit = self.result.get("uninstall_retry2_exit",
                                     self.result.get("uninstall_retry_exit", self.result["uninstall_exit"]))
         if self.guest in LEGACY_NT and not self.single and last_exit == 3:
             finish_read = ["sleep 480", r"regdump U0JRN.TXT Software\RdcUsb", "log U0RUN.LOG"]
-        self.boot("uninstalled", [*handback, *finish_read, *self.snapshot("U0"),
-                                  f"say screen {session}", "sleep 5"],
+        if self.giveup:
+            self.read_giveup()
+            finish_read = ["sleep 480", r"regdump U0JRN.TXT Software\RdcUsb\Uninstall", "log U0RUN.LOG"]
+        self.boot(final_boot, [*handback, *finish_read, *self.snapshot("U0"),
+                              f"say screen {session}", "sleep 5"],
                   storage=not self.empty_handback)
         if self.single == "setup" and self.result.get("single", {}).get("closed"):
             self.reinstall()
+
+    def read_giveup(self):
+        session = f"{self.token}-uninstalled"
+        self.boot("uninstalled", [f"sleep {GIVEUP_WIZARD_SECONDS}", f"say giveup-ready {session}",
+                                  f"sleep {GIVEUP_CONFIRM_SECONDS}", GIVEUP_CLIP_DEMAND,
+                                  GIVEUP_CLIP_MODE, "exec NETSTART.TXT net start rdcufin",
+                                  f"sleep {GIVEUP_HOLD_SECONDS}", *self.snapshot("U1"),
+                                  r"regdump U1JRN.TXT Software\RdcUsb\Uninstall",
+                                  r"regdump U1NODE.TXT SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN",
+                                  "log U1RUN.LOG", GIVEUP_RESTORE, f"say giveup-read {session}",
+                                  f"sleep {GIVEUP_ANSWER_SECONDS}"])
 
     # ---- the single-run uninstall (design record 0002 section 9.13) ----------------------
 
@@ -1519,11 +1618,12 @@ class Reading:
         self.result["uas_trace"] = next(
             (line for line in uas_trace.read_text(errors="replace").splitlines()
              if "usb_uas_command " in line), None) if uas_trace.exists() else None
-        for boot in self.result["boots"].values():
+        for phase, boot in self.result["boots"].items():
             for line in boot["lines"]:
                 if line.startswith("X98 exit ") and line.endswith(" 0"):
                     name = line.split()[2]
-                    if name.endswith("TREE.TXT"):
+                    if name.endswith("TREE.TXT") and (
+                            not self.giveup or name != "U0TREE.TXT" or phase == "uninstalled2"):
                         self.result.setdefault("tree_reads", []).append(name)
                         tag = name.removesuffix("TREE.TXT")
                         absent = gate_registry_only(self.text(tag + "REG.TXT"), self.text(name))
@@ -1533,6 +1633,10 @@ class Reading:
         actions = self.result["boots"].get("final", {}).get("actions", ())
         self.result["tree_screenshots"] = [role for role in ("disk", "device")
                                            if f"tree-{role}" in actions]
+        if self.giveup:
+            actions = self.result["boots"].get("uninstalled", {}).get("actions", ())
+            self.result["giveup_wizard"] = ("giveup-wizard" in actions and
+                                            (self.screens / "uninstalled-unanswered-wizard.png").is_file())
         checks = gate_checks(self.result, self.text)
         if self.single:
             status, evidence = single_run.check(

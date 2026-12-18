@@ -11,10 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inf_media import LINE_CHARS, SPACE, absolute_folder, projected_matches
 from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
                            image_version, inf_version, package_problem, unchanged_files)
-from profiles import disks, drivers, previous_bindings, release_path, replacement_files
+from profiles import (NEW_MODEL, disks, drivers, lists_new_model, new_model_enabled,
+                      previous_bindings, release_path, replacement_files)
 
 OLD = re.compile(r"(?:xhci(?:98|uas|hlpr|msi)\w*|stor98\w*)", re.I)
 DRIVER_VER_VALUE = re.compile(rb"^[ \t]*DriverVer[ \t]*=[ \t]*(.*)", re.I)
+PICO_INF_DIR = r"C:\WINDOWS\INF"
+PICO_INF_NAME = "Retro Driver Consortiumrdcuser9.inf"
 
 
 @dataclass
@@ -126,6 +129,105 @@ def driver_hashes(root):
 def role_nodes(nodes, role):
     return [n for n in nodes.values() if n.present and
             (n.instance == role.instance or n.instance.startswith((role.instance + "\\", role.instance + "&")))]
+
+
+def required_checks(leg, root):
+    checks = list(leg["required_checks"])
+    if new_model_enabled(leg["id"], root):
+        checks.append("new-model-binds")
+    return checks
+
+
+def registry_strings(path):
+    if not path.is_file():
+        return None
+    lines = read_text(path).lower().splitlines()
+    if not lines or lines[0] != "regedit4":
+        return None
+    keys = {}
+    current = None
+    for line in lines[1:]:
+        if line.startswith("[") and line.endswith("]"):
+            current = keys.setdefault(line[1:-1], {})
+        elif current is not None and (match := re.fullmatch(r'"([^"]+)"="(.*)"', line)):
+            current[match[1]] = match[2].replace("\\\\", "\\")
+    return keys
+
+
+def inf_directory(path, folder):
+    if not path.is_file():
+        return None
+    lines = read_text(path).lower().splitlines()
+    if (f"directory of {folder.lower()}" not in (line.strip() for line in lines)
+            or not any(re.match(r"\s*\d[\d,.]* file\(s\)", line) for line in lines)):
+        return None
+    # Win98 DIR puts the stem and extension in separate columns, then the
+    # size, date and time. The long name is the last column when present.
+    files = {}
+    for line in lines:
+        match = re.fullmatch(
+            r"(\S{1,8})[ \t]+inf[ \t]+(?:[\d,.]+|<dir>)[ \t]+\S+[ \t]+"
+            r"\d{1,2}:\d{2}[ap]?(?:[ \t]+(.+?))?[ \t]*", line)
+        if match:
+            short_name = match[1] + ".inf"
+            files[short_name] = match[2] or short_name
+    return files
+
+
+def setupx_source_path_removed(data):
+    # SETUPX records the media path it installed from on the source-disk line
+    # (1=%Disk%,,,"C:\RDCUSB\USBDRV\98-ME"); nothing else of the INF changes.
+    return re.sub(rb'(?m)^(\d+=[^,\r\n]*,[^,\r\n]*,[^,\r\n]*,)"[^"\r\n]*"(?=\r?$)', rb'\1', data)
+
+
+def new_model_binds(root, nodes, candidate_inf):
+    # The prebuilt probe's snapshot supplies the live status.
+    # The registry export identifies the Ports binding of the Pico's serial child.
+    child = NEW_MODEL.instance + "&mi_00"
+    present = [node for node in nodes.values()
+               if node.started and node.instance.startswith(child + "\\")]
+    if not present:
+        return False
+    enum = registry_strings(root / "logs" / "PICOENUM.REG")
+    if enum is None:
+        return None
+    bindings = [enum.get("hkey_local_machine\\enum\\" + node.instance, {}).get("driver", "")
+                for node in present]
+    bindings = [binding for binding in bindings if re.fullmatch(r"ports\\\d+", binding)]
+    if not bindings:
+        return False
+    classes = registry_strings(root / "logs" / "PICOCLAS.REG")
+    if classes is None:
+        return None
+    prefix = r"hkey_local_machine\system\currentcontrolset\services\class" + "\\"
+    logs = root / "logs"
+    other_folder = PICO_INF_DIR.lower() + r"\other"
+    other = inf_directory(logs / "SERDIR.TXT", other_folder)
+    main = inf_directory(logs / "MAINDIR.TXT", PICO_INF_DIR)
+    saved = logs / "SERINF.INF"
+    expected = PICO_INF_NAME.lower()
+    missing = False
+    for binding in bindings:
+        values = classes.get(prefix + binding, {})
+        driver = values.get("ntmpdriver") or values.get("portdriver") or values.get("service", "")
+        if ntpath.basename(driver) not in (NEW_MODEL.service, NEW_MODEL.service + ".sys"):
+            continue
+        folder, name = ntpath.split(values.get("infpath", ""))
+        if not name or (folder and folder != other_folder):
+            continue
+        if other is None or (not folder and main is None):
+            missing = True
+            continue
+        names = {alias for alias, long_name in other.items() if long_name == expected}
+        if not names or name not in names | {expected}:
+            continue
+        # Win9x resolves a bare InfPath in the main INF directory first.
+        if not folder and (name in main or name in main.values()):
+            continue
+        if saved.is_file():
+            return setupx_source_path_removed(saved.read_bytes()) == candidate_inf
+        missing = True
+    return None if missing else False
 
 
 def install_folders(root, label, notes):
@@ -402,7 +504,7 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
     candidate_folders = install_folders(root, "CAND", notes) if nine else ()
     roles = drivers(name, previous)
     if checks is None:
-        checks = dict.fromkeys(leg["required_checks"])
+        checks = dict.fromkeys(required_checks(leg, root))
     before = snapshot(root, "A")
     a_disk = readings(root, "baseline", "A")
     baseline = {}
@@ -473,6 +575,13 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
     after = snapshot(root, "B")
     if after is None:
         return checks
+    if "new-model-binds" in checks:
+        if lists_new_model(previous) or not lists_new_model(candidate):
+            notes.append("Pico serial model must be listed by the candidate INF alone")
+        elif role_nodes(before, NEW_MODEL):
+            checks["new-model-binds"] = False
+        else:
+            checks["new-model-binds"] = new_model_binds(root, after, candidate.read(NEW_MODEL.inf))
     candidate_roles = {row.role: row for row in drivers(name, candidate)}
     # Keep the row even when the candidate omits it, so identity fails on its missing files.
     final_roles = [candidate_roles.get(row.role, row) for row in roles]
@@ -613,6 +722,7 @@ def check_reported_failures(result, checks):
 
 def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
     root = Path(evidence_dir)
+    leg = {**leg, "required_checks": required_checks(leg, root)}
     checks = dict.fromkeys(leg["required_checks"])
     flakes = []
     notes = []

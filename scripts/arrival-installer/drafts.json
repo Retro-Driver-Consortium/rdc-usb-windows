@@ -2,6 +2,16 @@
   "about": "The sentences design record 0002's change sets wrote in place of what they removed, and those of this project's own guard and boot converter. Hard marks entries originally put to the maintainers first. Read by arrival.py strings into docs/design/notes-installer-tree-strings.md.",
   "drafts": [
     {
+      "set": "xhci-start-refusals",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "This Windows cannot reach registers above 4 GB. Turn off Above 4G Decoding in firmware setup."
+    },
+    {
+      "set": "xhci-start-refusals",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "PCI bridge %02lX:%02lX.%lX blocks memory or DMA (Command %04lXh)."
+    },
+    {
       "set": "w95-wizard-note",
       "where": "docs/using/older-systems.md; docs/using/readme-0.1.8.0.txt",
       "text": "On Windows 95 OSR2, Windows may open the Update Device Driver Wizard for the USB controller before you run Setup."
@@ -5206,6 +5216,511 @@
       "set": "0262-report",
       "where": "src/tree/rdcutree.c col_head",
       "text": "Limits: this is the 32-bit RDC USB Tree on 64-bit Windows without RDCUTR64.EXE beside it; it reads the 32-bit view of HKLM\\Software, does not show the devices' resources, and Eject may fail."
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "no capability list"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "a capability outside the registers"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "the capability list loops"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "more port groups than drivers before 0.1.9.0 accepted"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "a port range outside the controller's ports"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "two capabilities naming one port"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "no port to manage"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "the legacy support capability moved after hand-off"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "the port map changed after the reset"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapCode",
+      "text": "the firmware hand-off registers stopped answering"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the port map (initialisation step 6), more port groups than drivers before 0.1.9.0 accepted (code 5)"
+    },
+    {
+      "set": "0261-port-map",
+      "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
+      "text": "Detail:        the port map after the reset (initialisation step 11), the port map changed after the reset (code 11)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "CAPLENGTH/HCIVERSION 0x%08lX (CAPLENGTH %lu, xHCI %lX.%02lX)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "HCSPARAMS1 0x%08lX (MaxSlots %lu, MaxIntrs %lu, MaxPorts %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "HCSPARAMS2 0x%08lX (scratchpads %lu, SPR %lu, ERSTMax %lu, IST %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "HCSPARAMS3 0x%08lX (U1 exit latency %lu, U2 exit latency %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "HCCPARAMS1 0x%08lX (AC64 %lu, CSZ %lu, xECP 0x%lX DWORDs)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "HCCPARAMS2 0x%08lX (FSC %lu, LEC %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "DBOFF 0x%08lX (byte offset 0x%lX)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsIdentityText",
+      "text": "RTSOFF 0x%08lX (byte offset 0x%lX)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "resources"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "interrupt"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "bus master"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "capability check"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "capability decode"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "port map"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "BIOS hand-off"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "halt"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "reset"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "capability recheck"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "port map recheck"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "page size"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "DMA layout"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "DCBAA"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "command ring"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "event ring"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "bus master restore"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "run"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "port power"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "root hub"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "No Op"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "done"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "private routing"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "injected failure"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitStepName",
+      "text": "unknown step"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "HCHalted set"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "HCHalted clear"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "HCRST clear"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "CNR clear"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "firmware settle"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsWaitCondition",
+      "text": "unknown"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsUsbStatus",
+      "text": "USBSTS 0x%08lX (HCHalted %lu, CNR %lu, HSE %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPageSize",
+      "text": "PAGESIZE 0x%08lX"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPageSize",
+      "text": "(no page sizes)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPageSize",
+      "text": "%s%lu KB"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "USBLEGSUP %s 0x%08lX (BIOS owned %lu, OS owned %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "before"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "after"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "USBLEGCTLSTS %s 0x%08lX (SMI enables 0x%04lX, SMI status 0x%lX)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "USBCMD 0x%08lX (Run %lu, HCRST %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Wait condition 0x%08lX (%s)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Scratchpads 0x%08lX (%lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "DMA flags 0x%08lX (AC64 %u, scratchpads above 4 GB %u,"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "common buffer or DCBAA above 4 GB %u, size refused %u)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Common buffer 0x%08lX (%lu bytes)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "PCI Command 0x%08lX (memory %lu, bus master %lu, INTx disable %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Interrupt Pin 0x%08lX"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "(%c)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "No Op submit status 0x%08lX"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "%s 0x%08lX (index %lu, cycle %lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Command enqueue"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Event dequeue"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Parser status 0x%08lX"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Retained groups 0x%08lX (%lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Skipped groups 0x%08lX (%lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitWordText",
+      "text": "Trimmed groups 0x%08lX (%lu)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitText",
+      "text": "xHCI step %lu (%s)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsInitText",
+      "text": "Waited %lu.%03lu ms"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "kept"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "kept, range cut to the controller's ports"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "kept trimmed"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "PSI truncated"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "skipped (more than sixteen)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "skipped (no ports or unsupported revision)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "skipped (wholly overlapped or out of range)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "refused"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortOutcome",
+      "text": "unknown outcome"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "Port map:      %lu USB protocol capabilit%s"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "y"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "ies"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "%sUSB %lX.%lX"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "port %lu"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "ports %lu-%lu"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "port offset %lu, count 0"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "(%s)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "%sand %lu more not stored"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "; %lu skipped"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "; %lu trimmed"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "Port map:      5 USB protocol capabilities: USB 2.0 ports 1-4 (kept); USB 3.1 port 5 (kept); USB 3.1 port 6 (kept); USB 3.1 port 7 (kept); USB 3.1 port 8 (kept)"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "USB 3.1 port 9 (skipped (more than sixteen))"
+    },
+    {
+      "set": "0261-init-evidence",
+      "where": "src/tree/rdcu_tr_lgx.c trsPortMapText",
+      "text": "and 3 more not stored; 3 skipped; 2 trimmed"
     }
   ],
   "approval": "Approved as it stands (roadmap question 30): the 497 register rows at commit aa04bf0bafa4b93c021324cbf421e2ec9a015f54, including the gathered fragments. The information line in set 2037 was approved in questions 30 and 2037. The twelve sentences of set 0250 (printer monitor removal on Windows 95, 98 and Me) were approved as drafted by the maintainers. The two sentences of set 0072 (the UAS INFs in the 98-ME folder of the extracted download, in the Setup steps and the installer readme) were approved as drafted by the maintainers. Every sentence of sets 0261 and 0262 was approved as drafted by the maintainers. The sentences of set 0262-report (the one report, design record 0262 sections 7 and 8) were approved as drafted by the maintainers. The sentences of set wwdm-usb4net-drop (USB4 networking dropped on Windows 95 and NT 3.1 to 4.0, the WPA supplicant line removal, the HOSTCTL folder hints) were approved by the maintainers with one change: the translator adapter sentence ends with following the network guide in the rdc-winwdm 1.3 kit (docs\\using\\ndis.md). The sentences of set w95-wizard-note (the Windows 95 controller wizard: finish it, do not cancel) were approved as drafted by the maintainers."

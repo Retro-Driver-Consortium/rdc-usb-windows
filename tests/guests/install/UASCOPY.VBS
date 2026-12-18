@@ -14,7 +14,9 @@ disk = ""
 Do
     For Each drive In fso.Drives
         If drive.DriveType = 1 Or drive.DriveType = 2 Then
-            If fso.FileExists(drive.DriveLetter & ":\UASGATE.ID") Then disk = drive.DriveLetter & ":"
+            If drive.IsReady Then
+                If fso.FileExists(drive.DriveLetter & ":\UASGATE.ID") Then disk = drive.DriveLetter & ":"
+            End If
         End If
     Next
     If disk <> "" Then Exit Do

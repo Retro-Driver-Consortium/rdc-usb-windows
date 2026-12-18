@@ -702,20 +702,46 @@ static void test_service_guards(const MODEL *initial)
     Now = NULL;
 }
 
+static void test_lookup(const RDCU_MBOX *valid)
+{
+    RDCU_MBOX box = *valid;
+
+    CHECK_EQ(cmMboxWhy(NULL, 0, 0), 1, "no device block");
+    CHECK_EQ(cmMboxWhy(NULL, 0, 1), 2, "no reference data");
+    CHECK(cmMboxSlot(NULL, 0) == NULL, "no mailbox is refused");
+
+    box.Magic = 0;
+    CHECK_EQ(cmMboxWhy(&box, 0, 1), 3, "bad magic");
+    CHECK(cmMboxSlot(&box, 0) == NULL, "bad magic is refused");
+    box = *valid;
+    box.Version = RDCU_MBOX_VERSION + 1;
+    CHECK_EQ(cmMboxWhy(&box, 0, 1), 4, "bad version");
+    CHECK(cmMboxSlot(&box, 0) == NULL, "bad version is refused");
+    box = *valid;
+    box.Size--;
+    CHECK_EQ(cmMboxWhy(&box, 0, 1), 5, "bad size");
+    CHECK(cmMboxSlot(&box, 0) == NULL, "bad size is refused");
+    box = *valid;
+    box.Slots--;
+    CHECK_EQ(cmMboxWhy(&box, 0, 1), 6, "bad slot count");
+    CHECK(cmMboxSlot(&box, 0) == NULL, "bad slot count is refused");
+    box = *valid;
+    CHECK_EQ(cmMboxWhy(&box, 4, 1), 7, "ordinal out of range");
+    CHECK(cmMboxSlot(&box, 4) == NULL, "ordinal is bounded");
+    CHECK_EQ(cmMboxWhy(&box, 3, 1), 0, "last slot is usable");
+    CHECK(cmMboxSlot(&box, 3) == &box.Slot[3], "last slot is returned");
+}
+
 int main(void)
 {
     MODEL m;
 
     memset(&m, 0, sizeof(m));
-    CHECK(slot_of(&m) == NULL, "bad magic is refused");
     m.Box.Magic = RDCU_MBOX_MAGIC;
-    CHECK(slot_of(&m) == NULL, "bad version is refused");
     m.Box.Version = RDCU_MBOX_VERSION;
-    CHECK(slot_of(&m) == NULL, "bad size is refused");
     m.Box.Size = sizeof(m.Box);
-    CHECK(slot_of(&m) == NULL, "bad slot count is refused");
     m.Box.Slots = RDCU_MBOX_SLOTS;
-    CHECK(cmMboxSlot(lookup(&m), RDCU_MBOX_SLOTS) == NULL, "ordinal is bounded");
+    test_lookup(&m.Box);
     m.Owner = m.LastRelease = -1;
     /* A stuck claimant must be detectable even when Halt never occurs. */
     explore(&m, 0);
